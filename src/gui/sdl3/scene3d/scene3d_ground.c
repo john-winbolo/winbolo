@@ -141,6 +141,13 @@ typedef struct GroundScratch {
   Scene3dMesh mine;
   bool        haveMine;
   unsigned    mineImage; /* the image the mine is drawn with, or 0 */
+  /* The mine split in two: the sign lying flat on the ground under it (the
+     yellow cross), laid over the ground's own triangles, and the rest. */
+  Scene3dMesh mineSign;
+  Scene3dMesh mineRest;
+  /* The map being built, whose mines' signs loose pieces keep off
+     (overMineSign). */
+  const OverviewMap *signs;
   Scene3dMesh one; /* a pillbox, base or boat, rebuilt for each */
   /* A skin's building piece, rebuilt for each, and the same read for its
      shades and rims (SCENE3D_GLTF_PIECE_REF). */
@@ -4848,8 +4855,36 @@ static int rubbleCount(int n) {
   return (int)((float)n * gLayout->rubbleAmount + 0.5f);
 }
 
+/* As scene3dModelMine draws a mine's sign, the classic view's cross: two
+ * bars along the square's diagonals, each MINE_SIGN_REACH from the middle to
+ * its end and MINE_SIGN_HALF either side of its line. */
+#define MINE_SIGN_REACH 0.45f
+#define MINE_SIGN_HALF  0.085f
+
+/* Whether a loose piece reaching `reach` round (x, z) on the map would lie
+ * over the sign of a mine shown on the square there. Brick, stones and
+ * rocks keep off it, so that the sign shows whole. */
+static bool overMineSign(const OverviewMap *om, float x, float z,
+                         float reach) {
+  int sx = (int)floorf(x), sz = (int)floorf(z);
+  float dx, dz, a, b;
+  if (om == NULL || !inMap(sx, sz) ||
+      (om->flags[sx][sz] & OVERVIEW_F_MINE) == 0) {
+    return false;
+  }
+  dx = x - (float)sx - 0.5f;
+  dz = z - (float)sz - 0.5f;
+  /* Along one diagonal and along the other. */
+  a = (dx + dz) * 0.70711f;
+  b = (dz - dx) * 0.70711f;
+  return (fabsf(a) <= MINE_SIGN_REACH + reach &&
+          fabsf(b) <= MINE_SIGN_HALF + reach) ||
+         (fabsf(b) <= MINE_SIGN_REACH + reach &&
+          fabsf(a) <= MINE_SIGN_HALF + reach);
+}
+
 /* Broken masonry lying on a rubble square: a handful of small blocks, each
- * turned and sized by the square. */
+ * turned and sized by the square, none of them on a mine's sign. */
 static bool addRubbleBlocks(Scene3dMesh *out, GroundScratch *scratch, int mx,
                             int my, const float corner[4],
                             const SoftCtx *soft, const uint8_t tint[4]) {
@@ -4874,6 +4909,11 @@ static bool addRubbleBlocks(Scene3dMesh *out, GroundScratch *scratch, int mx,
     float lo[3], hi[3];
     uint8_t col[4];
 
+    /* Turned any way, a block reaches as far as its corners. */
+    if (overMineSign(scratch->signs, (float)mx + fx, (float)my + fz,
+                     half * 1.23f)) {
+      continue;
+    }
     shaded(col, blockRgb[b % 3], 0.9f + 0.2f * hashUnit(hb >> 17), kWhite);
     lo[0] = -half;
     lo[1] = 0.0f;
@@ -6472,6 +6512,10 @@ static bool ultraStrew(Scene3dMesh *out, GroundScratch *scratch,
       tip = (hashUnit(h >> 3) - 0.5f) * 0.4f;
       ultraCol(col, kCharred, 1.0f, tint);
     }
+    if (overMineSign(scratch->signs, (float)mx + fx, (float)my + fz,
+                     sqrtf(hx * hx + hz * hz))) {
+      continue;
+    }
     ok = ultraChunk(out, scratch, (float)mx + fx, y + hy * 0.6f, (float)my + fz,
                     hx, hy, hz, turn, tip, col, SCENE3D_MATERIAL_MASONRY,
                     kind < 6u ? SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN
@@ -7511,6 +7555,10 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
         float fx = gx0 + (gx1 - gx0) * hashUnit(hs);
         float fz = gz0 + (gz1 - gz0) * hashUnit(hs >> 8);
         float gy = softHeightIn(ctx, mx, my, fx, fz);
+        if (overMineSign(scratch->signs, (float)mx + fx, (float)my + fz,
+                         0.102f)) {
+          continue;
+        }
         ok = ultraChunk(out, scratch, (float)mx + fx, gy + 0.02f,
                         (float)my + fz, 0.085f, 0.022f, 0.055f,
                         hashUnit(hs >> 16) * PI_F,
@@ -7587,6 +7635,9 @@ static bool ultraWallRubble(Scene3dMesh *out, GroundScratch *scratch,
     uint32_t hs = hashSquare(mx, my * 2 + k, 1613u);
     float fx = 0.15f + 0.7f * hashUnit(hs), fz = 0.15f + 0.7f * hashUnit(hs >> 8);
     float gy = softHeightIn(ctx, mx, my, fx, fz);
+    if (overMineSign(scratch->signs, (float)mx + fx, (float)my + fz, 0.102f)) {
+      continue;
+    }
     ok = ultraChunk(out, scratch, (float)mx + fx, gy + 0.03f, (float)my + fz,
                     0.085f, 0.022f, 0.055f, hashUnit(hs >> 16) * PI_F,
                     (hashUnit(hs >> 4) - 0.5f) * 0.6f, stone,
@@ -10459,15 +10510,517 @@ static bool addPillOver(Scene3dMesh *out, GroundScratch *scratch, int mx,
                   0.0f, tint);
 }
 
+/* The triangles from index `from` up to `to` of mesh that are a square's own
+ * surface, built before anything is put on it: what a mine's sign is laid
+ * over. */
+typedef struct GroundSpan {
+  const Scene3dMesh *mesh;
+  uint32_t           from, to;
+} GroundSpan;
+
+/* A mine model's sign lies flat under this height. */
+#define MINE_SIGN_TOP 0.03f
+/* How steep a slope the sign keeps its height over, measured square to the
+ * ground: on a steeper one it is raised as on this one, the up part of the
+ * ground's normal there. */
+#define MINE_SIGN_STEEPEST 0.35f
+
+static bool vertUnlit(const Scene3dVertex *v) {
+  return v->normal[0] == 0.0f && v->normal[1] == 0.0f && v->normal[2] == 0.0f;
+}
+
+/* Whether triangle t of a mine model is part of its sign, the classic view's
+ * cross: unlit and lying level just over the ground. */
+static bool mineSignTri(const Scene3dMesh *m, uint32_t t) {
+  const Scene3dVertex *a = &m->verts[m->indices[t]];
+  const Scene3dVertex *b = &m->verts[m->indices[t + 1]];
+  const Scene3dVertex *c = &m->verts[m->indices[t + 2]];
+  return vertUnlit(a) && vertUnlit(b) && vertUnlit(c) &&
+         a->pos[1] < MINE_SIGN_TOP && b->pos[1] < MINE_SIGN_TOP &&
+         c->pos[1] < MINE_SIGN_TOP && fabsf(a->pos[1] - b->pos[1]) < 1e-4f &&
+         fabsf(a->pos[1] - c->pos[1]) < 1e-4f;
+}
+
+/* Copies the triangles of model that are its sign into sign and the rest
+ * into rest, each with only the vertices it uses. */
+static bool splitMine(const Scene3dMesh *model, Scene3dMesh *sign,
+                      Scene3dMesh *rest) {
+  uint32_t *where[2];
+  Scene3dMesh *to[2];
+  uint32_t t;
+  int k;
+  bool ok = true;
+
+  scene3dMeshClear(sign);
+  scene3dMeshClear(rest);
+  if (model->vertCount == 0) return true;
+  to[0] = rest;
+  to[1] = sign;
+  where[0] = (uint32_t *)malloc(model->vertCount * sizeof(uint32_t));
+  where[1] = (uint32_t *)malloc(model->vertCount * sizeof(uint32_t));
+  ok = where[0] != NULL && where[1] != NULL &&
+       scene3dMeshReserve(sign, model->vertCount, model->indexCount) &&
+       scene3dMeshReserve(rest, model->vertCount, model->indexCount);
+  if (ok) {
+    memset(where[0], 0xFF, model->vertCount * sizeof(uint32_t));
+    memset(where[1], 0xFF, model->vertCount * sizeof(uint32_t));
+  }
+  for (t = 0; ok && t + 2 < model->indexCount; t += 3) {
+    int part = mineSignTri(model, t) ? 1 : 0;
+    Scene3dMesh *m = to[part];
+    for (k = 0; k < 3; k++) {
+      uint32_t v = model->indices[t + (uint32_t)k];
+      if (where[part][v] == 0xFFFFFFFFu) {
+        where[part][v] = m->vertCount;
+        m->verts[m->vertCount++] = model->verts[v];
+      }
+      m->indices[m->indexCount++] = where[part][v];
+    }
+  }
+  free(where[0]);
+  free(where[1]);
+  return ok;
+}
+
+/* Where (x, z) lies in the triangle a, b, c seen from above: its weights for
+ * b and c (that of a is what is left), against d, the triangle's doubled
+ * area there (triArea2). */
+static void triWeights(const float a[3], const float b[3], const float c[3],
+                       float d, float x, float z, float w[3]) {
+  w[1] = ((c[2] - a[2]) * (x - a[0]) - (c[0] - a[0]) * (z - a[2])) / d;
+  w[2] = ((b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0])) / d;
+  w[0] = 1.0f - w[1] - w[2];
+}
+
+static float triArea2(const float a[3], const float b[3], const float c[3]) {
+  return (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+}
+
+#define SIGN_CLIP_MAX 9
+
+/* Whether triangle t of a square's surface is the water lying over its
+ * ground (softWater), which alone is drawn less than solid. */
+static bool spanWater(const Scene3dMesh *m, uint32_t t) {
+  return m->verts[m->indices[t]].rgba[3] < 255;
+}
+
+/* Cuts the polygon in[] (x, z pairs, n of them) to the side of the line
+ * from e0 to e1 that `side` (+1 or -1) names, into out[]; returns how many
+ * points are left. */
+static int clipSide(const float in[][2], int n, const float e0[3],
+                    const float e1[3], float side, float out[][2]) {
+  int i, count = 0;
+  for (i = 0; i < n; i++) {
+    const float *p = in[i], *q = in[(i + 1) % n];
+    float dp = side * ((e1[0] - e0[0]) * (p[1] - e0[2]) -
+                       (e1[2] - e0[2]) * (p[0] - e0[0]));
+    float dq = side * ((e1[0] - e0[0]) * (q[1] - e0[2]) -
+                       (e1[2] - e0[2]) * (q[0] - e0[0]));
+    if (dp >= 0.0f && count < SIGN_CLIP_MAX) {
+      out[count][0] = p[0];
+      out[count][1] = p[1];
+      count++;
+    }
+    if ((dp >= 0.0f) != (dq >= 0.0f) && count < SIGN_CLIP_MAX) {
+      float f = dp / (dp - dq);
+      out[count][0] = p[0] + (q[0] - p[0]) * f;
+      out[count][1] = p[1] + (q[1] - p[1]) * f;
+      count++;
+    }
+  }
+  return count;
+}
+
+/* One of a sign's triangles as laySign lays it: its vertices, where they
+ * fall on the map, and its doubled area seen from above. */
+typedef struct SignTri {
+  const Scene3dVertex *v[3];
+  float                at[3][3];
+  float                area2;
+} SignTri;
+
+/* A triangle of the ground, copied, since the sign may be laid into the
+ * mesh it comes from, which can move as it grows; and its doubled area seen
+ * from above. */
+typedef struct SpanTri {
+  float        p[3][3];
+  float        area2;
+  float        rise; /* the up part of its normal, at least
+                        MINE_SIGN_STEEPEST */
+} SpanTri;
+
+static void spanTri(const Scene3dMesh *g, uint32_t u, SpanTri *t) {
+  float e1[3], e2[3], n[3], len;
+  int k;
+  for (k = 0; k < 3; k++) {
+    memcpy(t->p[k], g->verts[g->indices[u + (uint32_t)k]].pos,
+           sizeof(t->p[k]));
+  }
+  t->area2 = triArea2(t->p[0], t->p[1], t->p[2]);
+  for (k = 0; k < 3; k++) {
+    e1[k] = t->p[1][k] - t->p[0][k];
+    e2[k] = t->p[2][k] - t->p[0][k];
+  }
+  n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+  n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+  n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+  len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  t->rise = len > 0.0f ? fabsf(n[1]) / len : 1.0f;
+  if (t->rise < MINE_SIGN_STEEPEST) t->rise = MINE_SIGN_STEEPEST;
+}
+
+/* The height of triangle t's plane at (x, z). */
+static float spanTriY(const SpanTri *t, float x, float z) {
+  float w[3];
+  triWeights(t->p[0], t->p[1], t->p[2], t->area2, x, z, w);
+  return w[0] * t->p[0][1] + w[1] * t->p[1][1] + w[2] * t->p[2][1];
+}
+
+/* Whether the boxes round triangle t and the points of poly seen from
+ * above miss each other. */
+static bool spanTriMisses(const SpanTri *t, const float poly[][2], int n) {
+  float x0 = poly[0][0], x1 = poly[0][0], z0 = poly[0][1], z1 = poly[0][1];
+  int i;
+  for (i = 1; i < n; i++) {
+    x0 = fminf(x0, poly[i][0]);
+    x1 = fmaxf(x1, poly[i][0]);
+    z0 = fminf(z0, poly[i][1]);
+    z1 = fmaxf(z1, poly[i][1]);
+  }
+  return x1 < fminf(t->p[0][0], fminf(t->p[1][0], t->p[2][0])) ||
+         x0 > fmaxf(t->p[0][0], fmaxf(t->p[1][0], t->p[2][0])) ||
+         z1 < fminf(t->p[0][2], fminf(t->p[1][2], t->p[2][2])) ||
+         z0 > fmaxf(t->p[0][2], fmaxf(t->p[1][2], t->p[2][2]));
+}
+
+/* Cuts poly (n points) to triangle t into out; returns how many points are
+ * left. */
+static int clipToTri(const float poly[][2], int n, const SpanTri *t,
+                     float out[][2]) {
+  float mid[SIGN_CLIP_MAX][2];
+  float side = t->area2 > 0.0f ? 1.0f : -1.0f;
+  n = clipSide(poly, n, t->p[0], t->p[1], side, out);
+  n = clipSide((const float (*)[2])out, n, t->p[1], t->p[2], side, mid);
+  return clipSide((const float (*)[2])mid, n, t->p[2], t->p[0], side, out);
+}
+
+static float polyArea2(const float poly[][2], int n) {
+  float area = 0.0f;
+  int i;
+  for (i = 1; i + 1 < n; i++) {
+    area += (poly[i][0] - poly[0][0]) * (poly[i + 1][1] - poly[0][1]) -
+            (poly[i][1] - poly[0][1]) * (poly[i + 1][0] - poly[0][0]);
+  }
+  return fabsf(area);
+}
+
+/* Adds the piece poly (n points) of sign triangle st that lies over ground
+ * triangle gt to dest, at the sign's own height over the ground there,
+ * raised by how steep the ground is, or over the water triangle wt where
+ * that lies higher. */
+static bool signPiece(Scene3dMesh *dest, const float poly[][2], int n,
+                      const SignTri *st, const SpanTri *gt, const SpanTri *wt,
+                      const uint8_t tint[4]) {
+  uint32_t base;
+  int i, c;
+  if (!scene3dMeshReserve(dest, (uint32_t)n, (uint32_t)(n - 2) * 3)) {
+    return false;
+  }
+  base = dest->vertCount;
+  for (i = 0; i < n; i++) {
+    Scene3dVertex *o = &dest->verts[dest->vertCount++];
+    float sw[3], lift, y;
+    triWeights(st->at[0], st->at[1], st->at[2], st->area2, poly[i][0],
+               poly[i][1], sw);
+    lift = sw[0] * st->at[0][1] + sw[1] * st->at[1][1] + sw[2] * st->at[2][1];
+    y = spanTriY(gt, poly[i][0], poly[i][1]) + lift / gt->rise;
+    if (wt != NULL) y = fmaxf(y, spanTriY(wt, poly[i][0], poly[i][1]) + lift);
+    *o = *st->v[0];
+    o->pos[0] = poly[i][0];
+    o->pos[1] = y;
+    o->pos[2] = poly[i][1];
+    for (c = 0; c < 2; c++) {
+      o->uv[c] = sw[0] * st->v[0]->uv[c] + sw[1] * st->v[1]->uv[c] +
+                 sw[2] * st->v[2]->uv[c];
+    }
+    for (c = 0; c < 4; c++) {
+      float col = sw[0] * (float)st->v[0]->rgba[c] +
+                  sw[1] * (float)st->v[1]->rgba[c] +
+                  sw[2] * (float)st->v[2]->rgba[c];
+      unsigned v = col <= 0.0f    ? 0u
+                   : col >= 255.0f ? 255u
+                                   : (unsigned)(col + 0.5f);
+      if (tint != NULL) v = (v * tint[c] + 127u) / 255u;
+      o->rgba[c] = (uint8_t)v;
+    }
+  }
+  /* Cutting keeps the way round the sign's own triangle runs, and so which
+     way it faces. */
+  for (i = 1; i + 1 < n; i++) {
+    dest->indices[dest->indexCount++] = base;
+    dest->indices[dest->indexCount++] = base + (uint32_t)i;
+    dest->indices[dest->indexCount++] = base + (uint32_t)(i + 1);
+  }
+  return true;
+}
+
+/* How far the sign's piece st, laid over ground triangle gt, lies over the
+ * water triangle wt at (x, z) when laid on the ground: below 0 where the
+ * water is the higher. */
+static float signOverWater(const SignTri *st, const SpanTri *gt,
+                           const SpanTri *wt, float x, float z) {
+  float sw[3], lift;
+  triWeights(st->at[0], st->at[1], st->at[2], st->area2, x, z, sw);
+  lift = sw[0] * st->at[0][1] + sw[1] * st->at[1][1] + sw[2] * st->at[2][1];
+  return spanTriY(gt, x, z) + lift / gt->rise - spanTriY(wt, x, z) - lift;
+}
+
+/* Adds the piece poly of the sign over ground triangle gt and water
+ * triangle wt, split where the ground comes up through the water, so that
+ * each part lies wholly on the one or the other: a part lying on both,
+ * bent along that line, would be drawn flat between its corners, and cut
+ * up through the narrower bar lying over it. */
+static bool signPieceWet(Scene3dMesh *dest, const float poly[][2], int n,
+                         const SignTri *st, const SpanTri *gt,
+                         const SpanTri *wt, const uint8_t tint[4]) {
+  float part[SIGN_CLIP_MAX][2], d[SIGN_CLIP_MAX];
+  int side, i, count;
+  bool ok = true;
+  for (i = 0; i < n; i++) {
+    d[i] = signOverWater(st, gt, wt, poly[i][0], poly[i][1]);
+  }
+  for (side = 0; side < 2 && ok; side++) {
+    float want = side == 0 ? 1.0f : -1.0f;
+    count = 0;
+    for (i = 0; i < n; i++) {
+      int j = (i + 1) % n;
+      float a = want * d[i], b = want * d[j];
+      if (a >= 0.0f && count < SIGN_CLIP_MAX) {
+        part[count][0] = poly[i][0];
+        part[count][1] = poly[i][1];
+        count++;
+      }
+      if ((a >= 0.0f) != (b >= 0.0f) && count < SIGN_CLIP_MAX) {
+        float f = a / (a - b);
+        part[count][0] = poly[i][0] + (poly[j][0] - poly[i][0]) * f;
+        part[count][1] = poly[i][1] + (poly[j][1] - poly[i][1]) * f;
+        count++;
+      }
+    }
+    if (count >= 3 && polyArea2((const float (*)[2])part, count) > 1e-9f) {
+      ok = signPiece(dest, (const float (*)[2])part, count, st, gt, wt, tint);
+    }
+  }
+  return ok;
+}
+
+/* Lays the mine's sign (sign, in the model's own place about the square's
+ * middle) over the triangles of the square's
+ * ground in span: each of its triangles cut along the ground's, so that it
+ * follows every fold of the ground at the height it has over a level floor
+ * in the model, raised more where the ground is steep. Where the ground
+ * goes down under the water in the square, it lies on the water there, cut
+ * along the water's triangles too, so that no part of it dips under the
+ * water between its corners. False, with nothing added to dest, where the
+ * ground in span does not lie once under the whole sign; *ok false where
+ * there was no room for it. */
+static bool laySign(Scene3dMesh *dest, const Scene3dMesh *sign, int mx,
+                    int my, const GroundSpan *span, const uint8_t tint[4],
+                    bool *ok) {
+  const Scene3dMesh *g = span->mesh;
+  uint32_t keepVerts = dest->vertCount, keepIndices = dest->indexCount;
+  float wanted = 0.0f, laid = 0.0f;
+  uint32_t t, u, w;
+
+  *ok = true;
+  for (t = 0; t + 2 < sign->indexCount && *ok; t += 3) {
+    SignTri st;
+    float shape[3][2];
+    int k;
+    for (k = 0; k < 3; k++) {
+      st.v[k] = &sign->verts[sign->indices[t + (uint32_t)k]];
+      st.at[k][0] = st.v[k]->pos[0] + (float)mx + 0.5f;
+      st.at[k][1] = st.v[k]->pos[1];
+      st.at[k][2] = st.v[k]->pos[2] + (float)my + 0.5f;
+      shape[k][0] = st.at[k][0];
+      shape[k][1] = st.at[k][2];
+    }
+    st.area2 = triArea2(st.at[0], st.at[1], st.at[2]);
+    if (fabsf(st.area2) < 1e-9f) continue;
+    wanted += fabsf(st.area2);
+    for (u = span->from; u + 2 < span->to && *ok; u += 3) {
+      float cut[SIGN_CLIP_MAX][2], wet[SIGN_CLIP_MAX][2];
+      float area, under = 0.0f;
+      SpanTri gt;
+      int count;
+      if (spanWater(g, u)) continue;
+      spanTri(g, u, &gt);
+      if (fabsf(gt.area2) < 1e-9f) continue;
+      if (spanTriMisses(&gt, (const float (*)[2])shape, 3)) continue;
+      count = clipToTri((const float (*)[2])shape, 3, &gt, cut);
+      if (count < 3) continue;
+      area = polyArea2((const float (*)[2])cut, count);
+      if (area < 1e-9f) continue;
+      laid += area;
+      /* The water over it. Water lies over whole pieces of a square's
+         ground, so the parts of it cut to each water triangle make up the
+         piece. */
+      for (w = span->from; w + 2 < span->to && *ok; w += 3) {
+        SpanTri wt;
+        int wn;
+        if (!spanWater(g, w)) continue;
+        spanTri(g, w, &wt);
+        if (fabsf(wt.area2) < 1e-9f) continue;
+        if (spanTriMisses(&wt, (const float (*)[2])cut, count)) continue;
+        wn = clipToTri((const float (*)[2])cut, count, &wt, wet);
+        if (wn < 3 || polyArea2((const float (*)[2])wet, wn) < 1e-9f) continue;
+        under += polyArea2((const float (*)[2])wet, wn);
+        *ok = signPieceWet(dest, (const float (*)[2])wet, wn, &st, &gt, &wt,
+                           tint);
+      }
+      if (*ok && under < area * 0.999f) {
+        /* Dry, or not all of it under water: the piece on the ground, under
+           any parts of it laid on the water. */
+        *ok = signPiece(dest, (const float (*)[2])cut, count, &st, &gt, NULL,
+                        tint);
+      }
+    }
+  }
+  if (*ok && wanted > 0.0f && fabsf(laid - wanted) <= 0.02f * wanted) {
+    return true;
+  }
+  dest->vertCount = keepVerts;
+  dest->indexCount = keepIndices;
+  return false;
+}
+
+/* How far up a triangle of what lies heaped on the ground must face, the up
+ * part of its normal, for a mine's sign to be laid over it. */
+#define MINE_SIGN_FACING_UP 0.25f
+
+/* Lays the sign as laySign does over the triangles in span that
+ * face up and lie over it, and nowhere else: over what lies heaped on the
+ * square's ground, such as the masonry of a rubble square, which would
+ * otherwise cover it. */
+static bool laySignOver(Scene3dMesh *dest, const Scene3dMesh *sign, int mx,
+                        int my, const GroundSpan *span,
+                        const uint8_t tint[4]) {
+  const Scene3dMesh *g = span->mesh;
+  uint32_t t, u;
+  bool ok = true;
+
+  for (t = 0; t + 2 < sign->indexCount && ok; t += 3) {
+    SignTri st;
+    float shape[3][2];
+    int k;
+    for (k = 0; k < 3; k++) {
+      st.v[k] = &sign->verts[sign->indices[t + (uint32_t)k]];
+      st.at[k][0] = st.v[k]->pos[0] + (float)mx + 0.5f;
+      st.at[k][1] = st.v[k]->pos[1];
+      st.at[k][2] = st.v[k]->pos[2] + (float)my + 0.5f;
+      shape[k][0] = st.at[k][0];
+      shape[k][1] = st.at[k][2];
+    }
+    st.area2 = triArea2(st.at[0], st.at[1], st.at[2]);
+    if (fabsf(st.area2) < 1e-9f) continue;
+    for (u = span->from; u + 2 < span->to && ok; u += 3) {
+      float vn[3] = { 0.0f, 0.0f, 0.0f }, cut[SIGN_CLIP_MAX][2];
+      float e1[3], e2[3], face[3], len;
+      SpanTri gt;
+      int count, c;
+      spanTri(g, u, &gt);
+      if (fabsf(gt.area2) < 1e-9f) continue;
+      /* Facing up: the triangle's own direction, turned the way its
+         vertices' normals say its outside is. */
+      for (k = 0; k < 3; k++) {
+        const float *n = g->verts[g->indices[u + (uint32_t)k]].normal;
+        for (c = 0; c < 3; c++) vn[c] += n[c];
+      }
+      for (c = 0; c < 3; c++) {
+        e1[c] = gt.p[1][c] - gt.p[0][c];
+        e2[c] = gt.p[2][c] - gt.p[0][c];
+      }
+      face[0] = e1[1] * e2[2] - e1[2] * e2[1];
+      face[1] = e1[2] * e2[0] - e1[0] * e2[2];
+      face[2] = e1[0] * e2[1] - e1[1] * e2[0];
+      len = sqrtf(face[0] * face[0] + face[1] * face[1] + face[2] * face[2]);
+      if (face[0] * vn[0] + face[1] * vn[1] + face[2] * vn[2] < 0.0f) {
+        face[1] = -face[1];
+      }
+      if (len <= 0.0f || face[1] < MINE_SIGN_FACING_UP * len) continue;
+      if (spanTriMisses(&gt, (const float (*)[2])shape, 3)) continue;
+      count = clipToTri((const float (*)[2])shape, 3, &gt, cut);
+      if (count < 3 || polyArea2((const float (*)[2])cut, count) < 1e-9f) {
+        continue;
+      }
+      ok = signPiece(dest, (const float (*)[2])cut, count, &st, &gt, NULL,
+                     tint);
+    }
+  }
+  return ok;
+}
+
+/* The height of the ground in span at the square's middle, where it has
+ * any there: in a crater, the bottom of its dish. */
+static bool spanMiddle(const GroundSpan *span, int mx, int my, float *y) {
+  const Scene3dMesh *g = span->mesh;
+  float x = (float)mx + 0.5f, z = (float)my + 0.5f;
+  bool found = false;
+  uint32_t u;
+  for (u = span->from; u + 2 < span->to; u += 3) {
+    SpanTri t;
+    float w[3], at;
+    if (spanWater(g, u)) continue;
+    spanTri(g, u, &t);
+    if (fabsf(t.area2) < 1e-9f) continue;
+    triWeights(t.p[0], t.p[1], t.p[2], t.area2, x, z, w);
+    if (w[0] < -1e-4f || w[1] < -1e-4f || w[2] < -1e-4f) continue;
+    at = w[0] * t.p[0][1] + w[1] * t.p[1][1] + w[2] * t.p[2][1];
+    if (!found || at > *y) *y = at;
+    found = true;
+  }
+  return found;
+}
+
+/* Whether the ground in span is all the one plane the model is stood on
+ * (appendOnSlope with corner and centreY) and dry: most squares, where the
+ * whole model is placed as it is, sign and all. */
+static bool signOnPlane(const GroundSpan *span, int mx, int my,
+                        const float corner[4], float centreY) {
+  const Scene3dMesh *g = span->mesh;
+  float eastward = (corner[NE] + corner[SE] - corner[NW] - corner[SW]) * 0.5f;
+  float southward = (corner[SW] + corner[SE] - corner[NW] - corner[NE]) * 0.5f;
+  uint32_t u;
+  int k;
+  for (u = span->from; u + 2 < span->to; u += 3) {
+    if (spanWater(g, u)) return false;
+    for (k = 0; k < 3; k++) {
+      const float *p = g->verts[g->indices[u + (uint32_t)k]].pos;
+      float y = centreY + eastward * (p[0] - (float)mx - 0.5f) +
+                southward * (p[2] - (float)my - 0.5f);
+      if (fabsf(p[1] - y) > 1e-4f) return false;
+    }
+  }
+  return true;
+}
+
+
 /* Places the chunk's mine on the square, built the first time the chunk
  * has one. One lying in a river or the sea (afloat) rides the swell of
  * water (swellWater) at ultra quality as a moored boat does, turning about
- * the square's middle. */
+ * the square's middle. One on land with lie, the triangles of the square's
+ * ground, that are not the one plane corner gives (signOnPlane), as where
+ * the ground rounds over into a bank or down into a crater, has its sign
+ * laid over them (laySign) and over what lies heaped on them (heap,
+ * laySignOver), and the rest stood on that plane. */
 static bool addMine(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                     const float corner[4], float centreY, bool afloat,
-                    const float water[2], const uint8_t tint[4]) {
+                    const float water[2], const uint8_t tint[4],
+                    const GroundSpan *lie, const GroundSpan *heap) {
   Scene3dMesh *dest;
   uint32_t first;
+  unsigned image;
+  bool laid = false, ok = true;
   if (!scratch->haveMine) {
     scratch->mineImage = 0;
     if (!buildItemModel(&scratch->mine, SCENE3D_MODEL_MINE, 0, NULL,
@@ -10476,11 +11029,43 @@ static bool addMine(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
       return false;
     }
     scratch->haveMine = true;
+    if (!splitMine(&scratch->mine, &scratch->mineSign, &scratch->mineRest)) {
+      return false;
+    }
   }
+  image = scratch->mineImage;
   dest = itemDest(out, scratch, &scratch->mine, &scratch->mineImage);
+  if (image != scratch->mineImage &&
+      !splitMine(&scratch->mine, &scratch->mineSign, &scratch->mineRest)) {
+    /* The model lost its image above: its parts lose it with it. */
+    return false;
+  }
   first = dest->vertCount;
-  if (!appendOnSlope(dest, &scratch->mine, mx, my, corner, centreY, 0.0f,
-                     tint)) {
+  if (lie != NULL && !afloat && scratch->mineSign.indexCount > 0 &&
+      (heap != NULL || !signOnPlane(lie, mx, my, corner, centreY))) {
+    /* The mine itself stands on the ground at the square's middle, down
+       in a crater's dish. */
+    float middle = centreY;
+    spanMiddle(lie, mx, my, &middle);
+    if (!appendOnSlope(dest, &scratch->mineRest, mx, my, corner, middle,
+                       0.0f, tint)) {
+      return false;
+    }
+    /* Where water comes into the square, as round a corner of land with
+       water on two sides of it or up a beach, the sign lies on the water
+       there. */
+    laid = laySign(dest, &scratch->mineSign, mx, my, lie, tint, &ok);
+    if (!ok) return false;
+    if (laid && heap != NULL &&
+        !laySignOver(dest, &scratch->mineSign, mx, my, heap, tint)) {
+      return false;
+    }
+    if (!laid && !appendOnSlope(dest, &scratch->mineSign, mx, my, corner,
+                                centreY, 0.0f, tint)) {
+      return false;
+    }
+  } else if (!appendOnSlope(dest, &scratch->mine, mx, my, corner, centreY,
+                            0.0f, tint)) {
     return false;
   }
   if (afloat) swellMarkFrom(dest, first, mx, my, water);
@@ -12631,6 +13216,10 @@ static bool ultraShoreRocks(Scene3dMesh *out, GroundScratch *scratch,
       }
       radius = (sea ? 0.06f + 0.11f * size : 0.035f + 0.05f * size) *
                (i == 0 ? 1.0f : 0.55f);
+      if (overMineSign(scratch->signs, (float)mx + fx, (float)my + fz,
+                       radius)) {
+        continue;
+      }
       softEval(ctx, (float)mx + fx, (float)my + fz, &s);
       ok = ultraRock(out, scratch, (float)mx + fx, (float)my + fz, radius, &s,
                      sea, hr, tint);
@@ -12666,6 +13255,7 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
   bool north, south, east, west;
   Scene3dGroundKind wetKind;
   float rides[2];
+  GroundSpan surface, heap;
   int i, j, k;
 
   readSquare(&mine, om, heights, true, mx, my);
@@ -12868,12 +13458,15 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
 
   plain = mine.kind != SCENE3D_GROUND_ROAD &&
           mine.kind != SCENE3D_GROUND_CRATER && softIsPlain(&ctx, mx, my);
+  surface.mesh = out;
+  surface.from = surface.to = out->indexCount;
   if (plain && even != NULL && softIsEven(&ctx, &paint, mx, my, even)) {
     /* Its surface is drawn with its like, once the chunk's squares have all
        been read. */
   } else {
     ok = plain ? addSoftPlain(out, &ctx, &paint, mx, my)
                : addSoftFull(out, &ctx, &paint, mx, my);
+    surface.to = out->indexCount;
   }
 
   /* Nothing small is scattered on a square where a pillbox stands over the
@@ -12895,6 +13488,9 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
   if (ok && gShore && paint.miniature && !pillOver) {
     ok = ultraShoreRocks(out, scratch, &ctx, &mine, next, tint);
   }
+  /* What lies heaped on the ground, which a mine's sign is laid over too. */
+  heap.mesh = out;
+  heap.from = heap.to = out->indexCount;
   switch (mine.kind) {
     case SCENE3D_GROUND_RUBBLE:
       if (pillOver) {
@@ -12907,6 +13503,7 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
                            : plainRubble(out, scratch, &ctx, om, mx, my,
                                          corner, tint));
       }
+      heap.to = out->indexCount;
       break;
     case SCENE3D_GROUND_CRATER:
       if (gMiniature && !pillOver) {
@@ -12989,10 +13586,16 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
        square's middle, and not in the water under it. */
     float deck[4];
     for (i = 0; i < 4; i++) deck[i] = withinSquare(mine.ground, 0.5f, 0.5f);
-    ok = addMine(out, scratch, mx, my, deck, deck[0], false, rides, tint);
+    ok = addMine(out, scratch, mx, my, deck, deck[0], false, rides, tint,
+                 NULL, NULL);
   } else if (ok && (flags & OVERVIEW_F_MINE) != 0) {
+    /* On land its sign lies on the ground as it is drawn, which is not the
+       plane through the square's corners where the ground rounds over into
+       a bank or a crater's dish. */
     ok = addMine(out, scratch, mx, my, own.water ? level : corner,
-                 own.water ? own.level : centreY, own.water, rides, tint);
+                 own.water ? own.level : centreY, own.water, rides, tint,
+                 own.water || surface.to == surface.from ? NULL : &surface,
+                 heap.to == heap.from ? NULL : &heap);
   }
   return ok;
 }
@@ -13032,6 +13635,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   /* The water a boat or a mine moored here rides: a tile sheet's water is
      drawn as deep all over, and painted water as deep as its kind. */
   float rides[2];
+  GroundSpan surface;
   bool ok = true;
   int i;
 
@@ -13068,6 +13672,10 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                        (const uint8_t (*)[4])cornerCol, midCol,             \
                        SCENE3D_MATERIAL_GROUND))
 
+  /* The ground a mine's sign is laid over where it is not the plane
+     through the square's corners. */
+  surface.mesh = out;
+  surface.from = surface.to = out->indexCount;
   switch (mine.kind) {
     case SCENE3D_GROUND_BUILDING:
       ok = addBuilding(out, scratch, mx, my, &mine, next, om, heights, uv,
@@ -13077,19 +13685,21 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
       ok = addHalfBuilding(out, mx, my, &mine, tint);
       break;
     case SCENE3D_GROUND_RUBBLE:
-      ok = (uv != NULL ? addPatch(out, mx, my, mine.corner, uv, tint, 0.02f,
-                                  0.07f, 101u)
-                       : addFan(out, mx, my, mine.corner,
-                                (const uint8_t (*)[4])cornerCol, midCol,
-                                SCENE3D_MATERIAL_GROUND)) &&
-           (pillOver ||
-            addRubbleBlocks(out, scratch, mx, my, mine.corner, NULL, tint));
+      ok = uv != NULL ? addPatch(out, mx, my, mine.corner, uv, tint, 0.02f,
+                                 0.07f, 101u)
+                      : addFan(out, mx, my, mine.corner,
+                               (const uint8_t (*)[4])cornerCol, midCol,
+                               SCENE3D_MATERIAL_GROUND);
+      surface.to = out->indexCount;
+      ok = ok && (pillOver || addRubbleBlocks(out, scratch, mx, my,
+                                              mine.corner, NULL, tint));
       break;
     case SCENE3D_GROUND_CRATER:
       ok = uv != NULL ? addPatch(out, mx, my, mine.corner, uv, tint, -0.15f,
                                  -0.08f, 103u)
                       : addCrater(out, mx, my, mine.corner,
                                   (const uint8_t (*)[4])cornerCol, tint);
+      surface.to = out->indexCount;
       break;
     case SCENE3D_GROUND_FOREST:
       ok = SOFT_SURFACE() &&
@@ -13201,7 +13811,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                  withinSquare(isWater(mine.kind) ? mine.water : mine.corner,
                               0.5f, 0.5f),
                  isWater(mine.kind) && mine.kind != SCENE3D_GROUND_BRIDGE,
-                 rides, tint);
+                 rides, tint, surface.to == surface.from ? NULL : &surface,
+                 NULL);
   }
   return ok;
 }
@@ -13475,6 +14086,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
     return true;
   }
   memset(&scratch, 0, sizeof(scratch));
+  scratch.signs = om;
   scratch.detail = look->detail;
   scratch.images = images;
   gBuildDims = look->dims;
@@ -13569,6 +14181,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
     scene3dMeshFree(&scratch.treeTop[i]);
   }
   scene3dMeshFree(&scratch.mine);
+  scene3dMeshFree(&scratch.mineSign);
+  scene3dMeshFree(&scratch.mineRest);
   scene3dMeshFree(&scratch.one);
   scene3dMeshFree(&scratch.piece);
   scene3dMeshFree(&scratch.pieceRef);

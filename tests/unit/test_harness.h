@@ -5771,6 +5771,7 @@ int run_scene3d_swell_mark(void);
 int run_scene3d_swell_ultra_only(void);
 int run_scene3d_swell_mine(void);
 int run_scene3d_ground_road_mines(void);
+int run_scene3d_ground_mine_cross(void);
 int run_scene3d_swell_mark_sea(void);
 int run_scene3d_swell_sea_of(void);
 int run_scene3d_swell_sea_marks(void);

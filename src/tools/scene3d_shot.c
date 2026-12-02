@@ -41,7 +41,7 @@
  *                [--fov degrees] [--msaa 1|2|4|8]
  *                [--fog start,end] [--tile path/to/tile.bmp]
  *                [--compose]
- *    Scene3dShot --scene sample|models|effects [--slide 0..1] [--zoom z] ...
+ *    Scene3dShot --scene sample|models|effects|mines [--slide 0..1] [--zoom z] ...
  *    Scene3dShot --map file.map [--focus mx,my] [--slide 0..1] ...
  *    Scene3dShot --selftest [--out file.png]
  *
@@ -67,6 +67,8 @@
  *  looking north at them; --pill-ground draws the ground
  *  under the pillboxes of the sample map or a map file the
  *  same way, where without it they stand on grass.
+ *  --scene mines lays mines on grass beside each kind of
+ *  ground and on each kind, round a tank looking north.
  *  --scene models stands every model in rows on a floor, and
  *  --scene effects the shell and each stage of the explosion
  *  in a row, west to east, with a puff of smoke in front of
@@ -643,6 +645,60 @@ static void shotPillsMap(ShotMap *m) {
   m->item[47][45] = PILL_GOOD_15;
   /* And one on the deep sea off the island's north shore. */
   m->item[40][25] = PILL_EVIL_15;
+}
+
+/* Where the mine map's tank stands. */
+#define MINES_TANK_MX 40
+#define MINES_TANK_MY 50
+
+/* An island with mines laid on grass beside each kind of ground, north of a
+ * tank at (40, 50) looking north, so that each mine's cross shows whole or
+ * not: in three rows the other ground lies east of the mine, north east of
+ * it and north of it. Each column is one kind: river, deep sea, a moored
+ * boat, road, a crater, a wall, forest, swamp, rubble, a half building and
+ * another mine. Behind them a row of mines lies on each of those grounds
+ * (but the wall), a row of mines along a river's bank with a boat moored
+ * by them, and the island's north shore has mines along it. */
+static void shotMinesMap(ShotMap *m) {
+  static const uint8_t kBeside[11] = { RIVER,  DEEP_SEA, BOAT,   ROAD,
+                                       CRATER, BUILDING, FOREST, SWAMP,
+                                       RUBBLE, HALFBUILDING, GRASS };
+  int k;
+
+  memset(m, 0, sizeof *m);
+  memset(m->terrain, DEEP_SEA, sizeof m->terrain);
+  m->focusX = MINES_TANK_MX;
+  m->focusY = MINES_TANK_MY;
+
+  shotFill(m, 18, 22, 62, 58, GRASS);
+  for (k = 0; k < 11; k++) {
+    int x = 24 + 3 * k;
+    uint8_t t = kBeside[k];
+    m->mine[x][45] = 1;
+    m->terrain[x + 1][45] = t;
+    m->mine[x][41] = 1;
+    m->terrain[x + 1][40] = t;
+    m->mine[x][37] = 1;
+    m->terrain[x][36] = t;
+    if (t == GRASS) {
+      /* Another mine in place of other ground. */
+      m->mine[x + 1][45] = 1;
+      m->mine[x + 1][40] = 1;
+      m->mine[x][36] = 1;
+    }
+    if (t != BUILDING && t != BOAT && t != DEEP_SEA) {
+      /* A mine on the ground itself. */
+      m->terrain[x][32] = t;
+      m->mine[x][32] = 1;
+    }
+  }
+  /* A river down the east side, mines along its west bank and a boat
+     moored among them. */
+  shotFill(m, 59, 26, 62, 52, RIVER);
+  for (k = 28; k <= 50; k += 2) m->mine[58][k] = 1;
+  m->terrain[59][41] = BOAT;
+  /* The north shore. */
+  for (k = 24; k <= 56; k += 2) m->mine[k][22] = 1;
 }
 
 /* Reads a map file's terrain, pillboxes and bases. The squares are left
@@ -2128,6 +2184,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 #define SCENE_HERO   4 /* a headland, the sea and an island, for pictures */
 #define HERO_SHOTS   6 /* the hero scene's cameras (--hero-shot) */
 #define SCENE_PILLS  5 /* pillboxes on every ground they stand on */
+#define SCENE_MINES  6 /* mines beside every kind of ground */
 
 typedef struct Options {
   const char *out;
@@ -2298,7 +2355,7 @@ static int usage(void) {
           "                   [--fov degrees] [--msaa 1|2|4|8]\n"
           "                   [--fog start,end] [--tile path/to/tile.bmp]\n"
           "                   [--compose] [--skin folder]\n"
-          "       Scene3dShot --scene sample|models|effects|hero|pills\n"
+          "       Scene3dShot --scene sample|models|effects|hero|pills|mines\n"
           "                   [--slide 0..1]\n"
           "                   [--zoom 0.4..6]\n"
           "                   [--north-up] [--top-angle 45..90]\n"
@@ -2738,6 +2795,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       } else if (strcmp(value, "pills") == 0) {
         o->scene = SCENE_PILLS;
         o->pillGround = true;
+      } else if (strcmp(value, "mines") == 0) {
+        o->scene = SCENE_MINES;
       } else {
         return false;
       }
@@ -5556,6 +5615,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       }
     } else if (o->scene == SCENE_PILLS) {
       shotPillsMap(&map);
+    } else if (o->scene == SCENE_MINES) {
+      shotMinesMap(&map);
     } else {
       shotSampleMap(&map);
     }

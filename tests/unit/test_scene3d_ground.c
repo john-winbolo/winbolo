@@ -1568,6 +1568,18 @@ static bool imageUvs(const Scene3dMesh *mesh, uint32_t verts) {
     return true;
 }
 
+/* Whether any vertex of m has no image coordinates. */
+static bool anyNoUv(const Scene3dMesh *m) {
+    uint32_t i;
+    for (i = 0; i < m->vertCount; i++) {
+        if (m->verts[i].uv[0] == SCENE3D_UV_NONE ||
+            m->verts[i].uv[1] == SCENE3D_UV_NONE) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static uint32_t modelVerts(Scene3dModelKind kind, int param) {
     Scene3dMesh m;
     uint32_t n;
@@ -1581,7 +1593,8 @@ static uint32_t modelVerts(Scene3dModelKind kind, int param) {
  * base in sight and one remembered, a pillbox in a team colour, a moored
  * boat and a field of mines, built by a model builder that gives each an
  * image: each model goes into its image's mesh, one mesh for all the mines,
- * with its coordinates as built and nothing else changed, so that the
+ * with its coordinates as built and nothing else changed (but a mine's sign
+ * where it lies over a bend in the ground, cut along it), so that the
  * chunk's mesh and the images' together are the chunk built with every
  * model in it (and that is the chunk the built-in models make). Past
  * SCENE3D_GROUND_IMAGES_MAX images the rest stay in the chunk's mesh with no
@@ -1678,9 +1691,12 @@ int run_scene3d_ground_images_place(void) {
         if (pass == 0) UT_CHECK(noUv(&own));
         mesh = imageMeshOf(&images, 1000u + SCENE3D_MODEL_MINE * 32u);
         UT_CHECK(mesh != NULL);
-        UT_CHECK(mesh->vertCount ==
+        /* A mine whose sign lies over a bend in the ground has the sign cut
+           into more pieces than the model's, with coordinates from the
+           model's. */
+        UT_CHECK(mesh->vertCount >=
                  (uint32_t)mines * modelVerts(SCENE3D_MODEL_MINE, 0));
-        UT_CHECK(imageUvs(mesh, modelVerts(SCENE3D_MODEL_MINE, 0)));
+        UT_CHECK(!anyNoUv(mesh));
         mesh = imageMeshOf(&images, 1000u + SCENE3D_MODEL_PILL * 32u);
         UT_CHECK(mesh != NULL);
         UT_CHECK(mesh->vertCount == 2u * modelVerts(SCENE3D_MODEL_PILL, 0));
