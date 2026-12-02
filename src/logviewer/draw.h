@@ -456,6 +456,11 @@ void lv_drawResizeRenderTarget(void);
 *********************************************************/
 BYTE lv_drawSetupWithHandles(struct SDL_Window *window, struct SDL_Renderer *renderer);
 
+/* Rebuild the tile atlas if the active skin or the Tile Detail changed since
+ * it was built (the game's Settings window, inside WinBolo). TRUE when it was
+ * rebuilt. */
+BYTE lv_drawReloadSkinTiles(void);
+
 /*********************************************************
 *NAME:          lv_drawGetTargetWidth / lv_drawGetTargetHeight
 *PURPOSE:

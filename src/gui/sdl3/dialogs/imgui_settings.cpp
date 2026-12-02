@@ -2492,14 +2492,16 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
     ImGui::TextDisabled("%s", langGetText(STR_DLGSETTINGS_HOSTING_APPLYNOTE));
 }
 
-/* The blocking settings loop.  inEditor is the map editor's call: the editor
- * already has the window at the size it wants and its own title in it, so the
- * window is left alone, the editor's last frame (backdrop) is drawn behind the
- * panel in place of the background game, and the tutorial button is left out
- * because the editor has no way to hand over to the tutorial. The Controls tab
- * is left out too: its only control opens key setup, which resizes and
- * retitles the window, and the keys it sets are the game's, not the editor's. */
-static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
+/* The blocking settings loop.  inTool is the call of the map editor or the
+ * Log Viewer run inside WinBolo: the tool already has the window at the size
+ * it wants and its own title in it, so the window is left alone, the tool's
+ * last frame (backdrop) is drawn behind the panel in place of the background
+ * game, and the tutorial button is left out because the tool has no way to
+ * hand over to the tutorial. The Controls tab is left out too: its only
+ * control opens key setup, which resizes and retitles the window, and the
+ * keys it sets are the game's, not the tool's. */
+static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
+                             SettingsBackdropRedrawFn redraw) {
     SDL_Window *window = sdl3DrawGetWindow();
     SDL_Renderer *renderer = sdl3DrawGetRenderer();
     if (!window || !renderer) return;
@@ -2514,7 +2516,7 @@ static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
     if (screenW <= 0 || screenH <= 0) { screenW = 1024; screenH = 768; }
     float s = dialogComputeScale(screenW, screenH);
 
-    if (!inEditor) {
+    if (!inTool) {
 #if !BOLO_MOBILE
         /* Keep the window at the same size as the welcome dialog */
         dialogSetWindowSize(window, 1024, 768);
@@ -2561,7 +2563,7 @@ static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
     imguiSettingsSeedPlayerName();
 
     /* Background game */
-    BgGame *bg = inEditor ? nullptr : bgGameGetShared();
+    BgGame *bg = inTool ? nullptr : bgGameGetShared();
     bool hasBg = (bg != nullptr);
     Uint64 lastTickTime = SDL_GetTicks();
 
@@ -2570,9 +2572,9 @@ static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
     imguiWinbolonetStartValidation();
 
     bool running = true;
-    /* A quit taken while the editor's settings window was up (see the event
-       loop); pushed again for the editor after the window closes. */
-    bool quitForEditor = false;
+    /* A quit taken while the tool's settings window was up (see the event
+       loop); pushed again for the tool after the window closes. */
+    bool quitForTool = false;
 #if !defined(__ANDROID__)  /* iOS: key setup from the iPad's desktop layout */
     bool showKeySetup = false;
     /* Full screen pick from the Display tab, applied after Present alongside
@@ -2598,12 +2600,12 @@ static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
             dialogHandleGamepadCancelEvent(window, &ev);
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
             dialogHandleWindowMoveResize(window, &ev);
-            if (inEditor) {
-                /* The editor decides whether a quit ends the application, since
-                 * it may have an unsaved map to ask about; the quit is handed
-                 * back to it once this window has closed. */
+            if (inTool) {
+                /* The tool decides whether a quit ends the application (the
+                 * editor may have an unsaved map to ask about); the quit is
+                 * handed back to it once this window has closed. */
                 DialogQuitAction qa = dialogQuitClassify(&ev, SDL_GetWindowID(window));
-                if (qa == DIALOG_QUIT_APPLICATION) quitForEditor = true;
+                if (qa == DIALOG_QUIT_APPLICATION) quitForTool = true;
                 if (qa != DIALOG_QUIT_NONE) running = false;
             } else if (dialogHandleQuitEvent(window, &ev)) {
                 running = false;
@@ -2716,7 +2718,7 @@ static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
         present[STAB_HOSTING] = true;
 #endif
 #if !defined(__ANDROID__)  /* iOS: the iPad's desktop layout only, by the tablet test */
-        present[STAB_CONTROLS] = !uiModeIsTablet() && !inEditor;
+        present[STAB_CONTROLS] = !uiModeIsTablet() && !inTool;
 #else
         present[STAB_CONTROLS] = false;
 #endif
@@ -2753,7 +2755,7 @@ static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
                 imguiSettingsRenderLanguagePicker(langEntries, langCount, &ctx);
 
                 /* ---- Tutorial ---- */
-                if (!inEditor) {
+                if (!inTool) {
                     ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_TUTORIAL));
                     if (ImGui::Button(langGetText(STR_DLGSETTINGS_PLAY_TUTORIAL), ImVec2(dialogFontW(140.0f), 0))) {
                         gameFrontRequestPlayTutorial();
@@ -2924,7 +2926,7 @@ static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
             SDL_FRect overlayRect = { 0, 0, (float)winW, (float)winH };
             SDL_RenderFillRect(renderer, &overlayRect);
         } else if (backdrop) {
-            /* The map editor's frame from before the window opened, dimmed
+            /* The tool's frame from before the window opened, dimmed
              * the same way. Stretched over the whole target, which is the
              * size it was read at unless the window is resized meanwhile. */
             SDL_RenderTexture(renderer, backdrop, nullptr, nullptr);
@@ -2968,6 +2970,12 @@ static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
         if (pendingSkinReload) {
             pendingSkinReload = false;
             gameFrontReloadSkins();
+            /* The tool's frame behind the window, drawn again in the new
+             * skin (imguiSettingsShowInTool). */
+            if (inTool && redraw != nullptr) {
+                SDL_Texture *again = redraw();
+                if (again != nullptr) backdrop = again;
+            }
         }
 
 #if !defined(__ANDROID__)
@@ -3031,7 +3039,7 @@ static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
                Controls coming back out of key setup. */
             s_pgForceTab = s_pgActiveTab;
 
-            if (!inEditor) {
+            if (!inTool) {
                 dialogSetWindowSize(window, 1024, 768);
                 dialogSetWindowTitle(window, langGetText(STR_DLGSETTINGS_WINTITLE));
             }
@@ -3080,7 +3088,7 @@ static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
 
     SDL_FlushEvent(SDL_EVENT_QUIT);
 
-    if (quitForEditor) {
+    if (quitForTool) {
         SDL_Event quitEv;
         SDL_zero(quitEv);
         quitEv.type = SDL_EVENT_QUIT;
@@ -3089,9 +3097,10 @@ static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
 }
 
 extern "C" void imguiSettingsShow(void) {
-    settingsShowLoop(false, nullptr);
+    settingsShowLoop(false, nullptr, nullptr);
 }
 
-extern "C" void imguiSettingsShowInEditor(SDL_Texture *backdrop) {
-    settingsShowLoop(true, backdrop);
+extern "C" void imguiSettingsShowInTool(SDL_Texture *backdrop,
+                                        SettingsBackdropRedrawFn redraw) {
+    settingsShowLoop(true, backdrop, redraw);
 }

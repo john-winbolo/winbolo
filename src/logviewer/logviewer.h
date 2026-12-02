@@ -275,9 +275,21 @@ void logViewerSetWindowSizeText(const char *text);
  * plain quit event instead, which only ends the viewer. */
 void logViewerRequestAppQuit(void);
 
+/* "Return to main menu" from the macOS menu bar: ends the viewer and not the
+ * application.  It pushes the plain quit event and notes that it did, because
+ * the menu bar stays usable while the game's Settings window is up over the
+ * viewer, and that window hands back every quit it sees as the same plain
+ * event, the close box's included. */
+void logViewerRequestReturn(void);
+
 /* Did the run that just returned end because the player quit?  Only the
  * embedded caller asks; it hands the answer to windowSetQuitting(). */
 bool logViewerAppQuitRequested(void);
+
+/* The host's settings window: LogViewerSettingsFn and
+ * logViewerSetSettingsHandler. In a header of its own so gamefront.c, which
+ * cannot include this one, reads the same declaration. */
+#include "logviewer_settings.h"
 
 /* Full screen for the viewer's window: can it be turned on and off here
  * (not on a Steam Deck or a tablet), is it on, and the command itself, which

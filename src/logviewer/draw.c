@@ -62,6 +62,7 @@
 #include "../gui/sdl3/sdl_bmp.h"
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
+#include "../gui/sdl3/skin_source.h"   /* which skin the atlas was built from */
 #include "../gui/sdl3/map_colours.h"   /* the zoomed-out ground colours */
 #include "../gui/sdl3/gfx_settings.h"  /* the simplified view setting */
 #include "../gui/sdl3/map_markers.h"   /* the shapes a thing becomes when small */
@@ -951,10 +952,26 @@ void lv_drawTeamPanelColour(int palette, float *r, float *g, float *b) {
     *b = c.b;
 }
 
+/* The skin the tile atlas was last built from (skinSourceSerial; 0 for the
+ * built-in assets) and the Tile Detail it was built at, so
+ * lv_drawReloadSkinTiles can tell whether either changed. */
+static uint64_t      s_tilesSkinSerial = 0;
+static GfxTileDetail s_tilesTileDetail = GFX_TILE_DETAIL_CLASSIC;
+
+static uint64_t lvActiveSkinSerial(void) {
+    uint64_t serial;
+    skinSourceLock();
+    serial = skinSourceSerial(skinGetActiveSource());
+    skinSourceUnlock();
+    return serial;
+}
+
 /* Build the unified tile atlas (SVG/PNG/BMP combined sheet) at scale 1.
  * Returns NULL on failure. The log viewer always uses scale 1 — the
  * blit-time scaling is in the texture target, not the source atlas. */
 static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer) {
+    s_tilesSkinSerial = lvActiveSkinSerial();
+    s_tilesTileDetail = gfxGetTileDetail();
     SDL_Surface *sheet = tileLoaderBuildSheet(TILE_SIZE_X);
     if (!sheet) return NULL;
     SDL_Texture *tex = SDL_CreateTextureFromSurface(renderer, sheet);
@@ -967,6 +984,32 @@ static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer) {
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
     return tex;
+}
+
+/*********************************************************
+*NAME:          lv_drawReloadSkinTiles
+*PURPOSE:
+*  Rebuild the tile atlas, and the HUD shapes made from it,
+*  when the active skin or the Tile Detail is not what it was
+*  built for: the game's Settings window, opened over the
+*  viewer inside WinBolo, can change either. Keeps the old
+*  atlas when the new one cannot be built. The team sheets
+*  (tanks, boats, items) are the viewer's own BMPs, not the
+*  skin's, and stay.
+*RETURNS:
+*  TRUE when the atlas was rebuilt
+*********************************************************/
+BYTE lv_drawReloadSkinTiles(void) {
+    SDL_Texture *tex;
+    if (sdlRenderer == NULL || textureTiles == NULL) return FALSE;
+    if (lvActiveSkinSerial() == s_tilesSkinSerial &&
+        gfxGetTileDetail() == s_tilesTileDetail) return FALSE;
+    tex = buildTileAtlas(sdlRenderer);
+    if (tex == NULL) return FALSE;
+    SDL_DestroyTexture(textureTiles);
+    textureTiles = tex;
+    lv_drawDirtyScreen();
+    return TRUE;
 }
 
 /*********************************************************
