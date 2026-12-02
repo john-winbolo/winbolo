@@ -1502,10 +1502,14 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  * budget, and it is given no backlog of think time on resume.
  *
  * Every player client is told the pause state by CTRL_PAUSE_STATE: once
- * each time the flags, the reason or who paused change, and in the join
- * sync of a client that joins while a pause is on. Every spectator is told
- * the same state by the dedicated server's transport, outside the bus, at
- * the same changes and after it connects while a pause is on, whether it
+ * each time the flags, the reason or who paused change, or whether a
+ * player's pause countdown or the cooldown is running, or the Pauses per
+ * player setting or any player's pauses left, and in the join sync of a
+ * client that joins while a pause is on or the setting is above none.
+ * Every spectator is told the same state by the dedicated server's
+ * transport, outside the bus, when the flags, the reason or who paused, or
+ * whether the countdown is running change, and after it connects while a
+ * pause is on, whether it
  * watches the live lobby or the delayed game, and again every 2 seconds
  * while the whole game is paused, as the sign of life that keeps its
  * connection and its viewer's watchdog working. A player is never sent it on

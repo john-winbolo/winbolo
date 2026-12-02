@@ -911,6 +911,71 @@ bool clientSimGetVoiceEveryone(const ClientSim *cs);
 uint8_t clientSimGetServerPauseFlags(const ClientSim *cs);
 uint8_t clientSimGetServerPauseReason(const ClientSim *cs);
 
+/*********************************************************
+ *NAME:          clientSimGetServerPauseWho
+ *PURPOSE:
+ *  Who set the pause the last CTRL_PAUSE_STATE names: a
+ *  player slot (for a player's pause, the pauser) or
+ *  SIM_PAUSE_WHO_*. Read it only while a flag is on.
+ *  SIM_PAUSE_WHO_NONE for a NULL ClientSim.
+ *
+ *ARGUMENTS:
+ *  cs - The ClientSim to read
+ *********************************************************/
+uint8_t clientSimGetServerPauseWho(const ClientSim *cs);
+
+/*********************************************************
+ *NAME:          clientSimGetServerPausesPerPlayer
+ *               clientSimGetMyPausesLeft
+ *               clientSimGetPausesLeftOf
+ *PURPOSE:
+ *  The players' pauses as the last CTRL_PAUSE_STATE stated
+ *  them: the server's Pauses per player setting (0 until an
+ *  event arrives; a server where players cannot pause sends
+ *  none with nothing paused), and the pauses a player slot
+ *  may still start. clientSimGetMyPausesLeft is this
+ *  player's own entry: 0 for a spectator. 0 for a slot that
+ *  cannot pause, a slot out of range and a NULL ClientSim.
+ *  clientSimGetPausesPerPlayer is the lobby settings' copy
+ *  of the same setting.
+ *
+ *ARGUMENTS:
+ *  cs   - The ClientSim to read
+ *  slot - The player slot
+ *********************************************************/
+uint8_t clientSimGetServerPausesPerPlayer(const ClientSim *cs);
+uint8_t clientSimGetMyPausesLeft(const ClientSim *cs);
+uint8_t clientSimGetPausesLeftOf(const ClientSim *cs, uint8_t slot);
+
+/*********************************************************
+ *NAME:          clientSimGetServerPauseSecondsLeft
+ *               clientSimGetServerPauseCountdown
+ *               clientSimGetServerPauseCooldown
+ *               clientSimGetServerPauseOthersResumeIn
+ *PURPOSE:
+ *  The times of a player's pause, counted down from the last
+ *  CTRL_PAUSE_STATE: the server sends the seconds when the
+ *  state changes, and these take off the time since the
+ *  event arrived. Each is rounded up to whole seconds, so it
+ *  reads 0 only once the server acts, and never goes below
+ *  0. SecondsLeft is the time until the pause ends by
+ *  itself (0 with no player's pause, or once its countdown
+ *  has started); Countdown the countdown before play starts
+ *  again; Cooldown the time until a player may pause again;
+ *  OthersResumeIn the time until a player other than the
+ *  pauser may resume (SIM_TIMEOUT_OTHERS_RESUME_SECONDS
+ *  less the time the pause has run; 0 with no player's
+ *  pause, and in the countdown). 0 for a NULL ClientSim.
+ *
+ *ARGUMENTS:
+ *  cs    - The ClientSim to read
+ *  nowMs - SDL_GetTicks() now
+ *********************************************************/
+uint32_t clientSimGetServerPauseSecondsLeft(const ClientSim *cs, uint64_t nowMs);
+uint32_t clientSimGetServerPauseCountdown(const ClientSim *cs, uint64_t nowMs);
+uint32_t clientSimGetServerPauseCooldown(const ClientSim *cs, uint64_t nowMs);
+uint32_t clientSimGetServerPauseOthersResumeIn(const ClientSim *cs, uint64_t nowMs);
+
 bool                   clientSimIsMapSkipVote(const ClientSim *cs, BYTE n);
 uint8_t                clientSimGetBalanceProposal(const ClientSim *cs, BYTE n);
 

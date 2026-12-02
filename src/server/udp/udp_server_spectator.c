@@ -535,6 +535,7 @@ void serverAcceptSpectator(ServerSim *sim,
         udpServer.spectators[s].sentPauseFlags  = 0;
         udpServer.spectators[s].sentPauseReason = SIM_PAUSE_REASON_NONE;
         udpServer.spectators[s].sentPauseWho    = SIM_PAUSE_WHO_NONE;
+        udpServer.spectators[s].sentPauseCountdown = false;
         udpServer.spectators[s].sentPauseTick   = 0;
         serverBroadcastSpectatorSlot(s);
         return;
@@ -607,6 +608,7 @@ void serverAcceptSpectator(ServerSim *sim,
     udpServer.spectators[s].sentPauseFlags     = 0;
     udpServer.spectators[s].sentPauseReason    = SIM_PAUSE_REASON_NONE;
     udpServer.spectators[s].sentPauseWho       = SIM_PAUSE_WHO_NONE;
+    udpServer.spectators[s].sentPauseCountdown = false;
     udpServer.spectators[s].sentPauseTick      = 0;
 
     serverSendSpectatorAccept(s, sim, fromAddr);
@@ -719,6 +721,7 @@ void serverDisconnectSpectator(ServerSim *sim, int s, bool graceful) {
     udpServer.spectators[s].sentPauseFlags = 0;
     udpServer.spectators[s].sentPauseReason = SIM_PAUSE_REASON_NONE;
     udpServer.spectators[s].sentPauseWho = SIM_PAUSE_WHO_NONE;
+    udpServer.spectators[s].sentPauseCountdown = false;
     udpServer.spectators[s].sentPauseTick = 0;
     udpServer.spectators[s].playerName[0] = '\0';
     udpServer.spectators[s].outSequence = 0;
@@ -789,7 +792,8 @@ static void serverSpectatorArmCountdown(SpectatorConn *sp, uint32_t remaining) {
 /* Send spectator sp the server's pause state evt (filled by
  * serverSimFillPauseStateEvent) when it differs from what was last sent to
  * it: the flags, or with a pause on the reason or who paused (flags 0 always
- * carries reason none and who none). While the game flag is on, send it again
+ * carries reason none and who none), or whether a player's pause countdown
+ * is running. While the game flag is on, send it again
  * once SPEC_PAUSE_RESEND_TICKS have passed since the last send to this
  * spectator, as the sign of life that keeps the connection and the viewer's
  * watchdog working through the pause. Enveloped on the spectator's own
@@ -804,13 +808,15 @@ static void serverSpectatorSendPauseState(SpectatorConn *sp, int idx,
     uint8_t flags  = evt->u.pauseState.flags;
     uint8_t reason = evt->u.pauseState.reason;
     uint8_t who    = evt->u.pauseState.who;
+    bool countdown = evt->u.pauseState.countdownSec != 0;
     ControlEncodeBodyFn enc;
     uint8_t msg[CHANNEL_CONTROL_SEG];
     size_t bodyLen = 0;
 
     bool changed = flags != sp->sentPauseFlags ||
                    (flags != 0 && (reason != sp->sentPauseReason ||
-                                   who != sp->sentPauseWho));
+                                   who != sp->sentPauseWho)) ||
+                   countdown != sp->sentPauseCountdown;
     bool repeat  = (flags & SIM_PAUSE_FLAG_GAME) != 0 &&
                    udpServer.tickCount - sp->sentPauseTick >=
                        SPEC_PAUSE_RESEND_TICKS;
@@ -831,6 +837,7 @@ static void serverSpectatorSendPauseState(SpectatorConn *sp, int idx,
     sp->sentPauseFlags  = flags;
     sp->sentPauseReason = reason;
     sp->sentPauseWho    = who;
+    sp->sentPauseCountdown = countdown;
     sp->sentPauseTick   = udpServer.tickCount;
     mpDiagLog("[srv] spec idx=%d pause state flags=0x%02x reason=%u who=%u",
               idx, (unsigned)flags, (unsigned)reason, (unsigned)who);

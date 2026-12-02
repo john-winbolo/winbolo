@@ -7470,7 +7470,7 @@ set(_unit_test_names
     loopback_game_pause_prediction
     loopback_join_paused_game
     loopback_pause_set_refused
-    ctrl_pause_state_codec
+    pause_event_codec_full
     player_pauses_setting_clamps
     player_pauses_lobby_setting
     player_pauses_settings_blob
@@ -7489,6 +7489,13 @@ set(_unit_test_names
     player_pause_records
     player_pause_command_codec
     player_pause_command_dispatch
+    pause_event_fields
+    pause_event_countdown_published
+    pause_event_setting_zero_unchanged
+    pause_event_join_sync
+    pause_event_new_game_counts
+    pause_event_spectator_countdown
+    client_pause_state_applied
     memreport_flags
     memreport_process_na
     memreport_deep_walk_cap
@@ -8454,6 +8461,7 @@ set(_unit_test_names
     lv_dump_ping
     lv_dump_slow_tick
     lv_pause_event_lines
+    lv_pause_line_player
     lv_spec_feed_stalled
     lv_spec_wait_message
     lv_time_fmt_sums

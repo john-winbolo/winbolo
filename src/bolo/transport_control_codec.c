@@ -1609,12 +1609,13 @@ static bool decodeVoiceEveryoneBody(const uint8_t *buf, size_t len,
 
 /* CTRL_PAUSE_STATE body wire format (fixed length):
  *   [flags 1] [reason 1] [who 1] [timeLeftSec 2] [countdownSec 1]
- *   [pausesLeft 1] [pausesPerPlayer 1]
- * Big-endian timeLeftSec. A shorter body is refused. A longer one is read for
- * its first 8 bytes, so a later server can add fields behind them. flags is
- * kept to the two bits pause_state.h defines; the other fields are kept as
- * they arrived. Delivered body-only on CHANNEL_CONTROL. */
-#define PAUSE_STATE_BODY_PAYLOAD 8
+ *   [cooldownSec 1] [pausesPerPlayer 1] [pausesLeft MAX_TANKS]
+ * Big-endian timeLeftSec; pausesLeft is one byte per player slot, slot 0
+ * first. A shorter body is refused. A longer one is read for its first
+ * PAUSE_STATE_BODY_PAYLOAD bytes. flags is kept to the two bits
+ * pause_state.h defines; the other fields are kept as they arrived.
+ * Delivered body-only on CHANNEL_CONTROL. */
+#define PAUSE_STATE_BODY_PAYLOAD (8 + MAX_TANKS)
 
 /* recipient: safe — ignored. */
 static EncodeResult encodePauseStateBody(const ControlEvent *evt,
@@ -1628,8 +1629,9 @@ static EncodeResult encodePauseStateBody(const ControlEvent *evt,
     buf[2] = evt->u.pauseState.who;
     packU16(buf + 3, evt->u.pauseState.timeLeftSec);
     buf[5] = evt->u.pauseState.countdownSec;
-    buf[6] = evt->u.pauseState.pausesLeft;
+    buf[6] = evt->u.pauseState.cooldownSec;
     buf[7] = evt->u.pauseState.pausesPerPlayer;
+    memcpy(buf + 8, evt->u.pauseState.pausesLeft, MAX_TANKS);
     *outLen = PAUSE_STATE_BODY_PAYLOAD;
     return ENCODE_OK;
 }
@@ -1645,8 +1647,9 @@ static bool decodePauseStateBody(const uint8_t *buf, size_t len,
     outEvt->u.pauseState.who             = buf[2];
     outEvt->u.pauseState.timeLeftSec     = unpackU16(buf + 3);
     outEvt->u.pauseState.countdownSec    = buf[5];
-    outEvt->u.pauseState.pausesLeft      = buf[6];
+    outEvt->u.pauseState.cooldownSec     = buf[6];
     outEvt->u.pauseState.pausesPerPlayer = buf[7];
+    memcpy(outEvt->u.pauseState.pausesLeft, buf + 8, MAX_TANKS);
     return true;
 }
 

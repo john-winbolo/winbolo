@@ -3730,7 +3730,7 @@ int run_loopback_game_pause_prediction(void);
 int run_loopback_join_paused_game(void);
 int run_loopback_pause_set_refused(void);
 /* CTRL_PAUSE_STATE body-codec round-trip (test_pause_state_codec.c). */
-int run_ctrl_pause_state_codec(void);
+int run_pause_event_codec_full(void);
 /* The Pauses per player setting (test_player_pause.c). */
 int run_player_pauses_setting_clamps(void);
 int run_player_pauses_lobby_setting(void);
@@ -3752,6 +3752,15 @@ int run_player_pause_console_resume(void);
 int run_player_pause_records(void);
 int run_player_pause_command_codec(void);
 int run_player_pause_command_dispatch(void);
+/* What CTRL_PAUSE_STATE tells the players and what the client keeps of it
+ * (test_player_pause.c; the spectator's copy in test_sim_pause.c). */
+int run_pause_event_fields(void);
+int run_pause_event_countdown_published(void);
+int run_pause_event_setting_zero_unchanged(void);
+int run_pause_event_join_sync(void);
+int run_pause_event_new_game_counts(void);
+int run_pause_event_spectator_countdown(void);
+int run_client_pause_state_applied(void);
 int run_memreport_flags(void);
 int run_memreport_process_na(void);
 int run_memreport_deep_walk_cap(void);
@@ -5237,6 +5246,7 @@ int run_lv_dump_slow_tick(void);
 /* The dump lines and events panel lines of log_Pause and log_Resume
  * (test_lv_dump.c). */
 int run_lv_pause_event_lines(void);
+int run_lv_pause_line_player(void);
 /* The spectator host's stall and wait-message choices (lv_spec_stall.h),
  * in test_lv_dump.c. */
 int run_lv_spec_feed_stalled(void);

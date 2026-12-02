@@ -665,14 +665,20 @@ static void logEventsDeliverCb(void *ctx, const ControlEvent *evt) {
 
     case CTRL_PAUSE_STATE:
       fprintf(f, ",\"flags\":%u,\"reason\":%u,\"who\":%u,\"timeLeftSec\":%u"
-                 ",\"countdownSec\":%u,\"pausesLeft\":%u,\"pausesPerPlayer\":%u",
+                 ",\"countdownSec\":%u,\"cooldownSec\":%u,\"pausesPerPlayer\":%u"
+                 ",\"pausesLeft\":[",
               (unsigned)evt->u.pauseState.flags,
               (unsigned)evt->u.pauseState.reason,
               (unsigned)evt->u.pauseState.who,
               (unsigned)evt->u.pauseState.timeLeftSec,
               (unsigned)evt->u.pauseState.countdownSec,
-              (unsigned)evt->u.pauseState.pausesLeft,
+              (unsigned)evt->u.pauseState.cooldownSec,
               (unsigned)evt->u.pauseState.pausesPerPlayer);
+      for (int i = 0; i < MAX_TANKS; i++) {
+        fprintf(f, "%s%u", i > 0 ? "," : "",
+                (unsigned)evt->u.pauseState.pausesLeft[i]);
+      }
+      fputc(']', f);
       break;
 
     case CTRL_LOBBY_BRAIN_DOCS_CHUNK:

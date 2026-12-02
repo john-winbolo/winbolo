@@ -3070,6 +3070,8 @@ static const LangEntry langTable[] = {
     {4027, "Game resumed after {string1} (single player)"},
     {4028, "Game resumed after {string1}"},
     {4029, "AI players resumed after {string1}"},
+    {4034, "Game resumed after {string1} (pause time limit)"},
+    {4035, "Game resumed after {string1} (the player who paused left)"},
     {4004, "Whether pillboxes start the game at the fire rate the map file gives them. Off is the default: every pillbox starts at the normal rate, pill_attack_ticks. On, a pillbox the map starts heated fires faster than normal at the start of the game and cools down from there. The lobby's Pillboxes start heated option does the same for one game."},
     {4005, "Pillboxes start heated"},
     {4006, "This map has pillboxes that start heated: they fire faster than normal until they cool down. Tick this to keep them heated when the game starts. Unticked, every pillbox starts at its normal rate."},

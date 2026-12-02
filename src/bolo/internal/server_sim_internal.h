@@ -634,13 +634,19 @@ struct ServerSim {
         uint8_t  flags;           /* SIM_PAUSE_FLAG_* now on */
         uint8_t  who[SIM_PAUSE_TARGET_COUNT]; /* the slot or SIM_PAUSE_WHO_*
                                                  that turned the pause on */
-        /* The flags, reason and who of the last CTRL_PAUSE_STATE published.
-         * The sim is made zeroed, and an event with no flags always has
-         * reason none and who none, so while sentFlags is 0 the other two
-         * are not compared. */
+        /* The last CTRL_PAUSE_STATE published, in the terms compared for a
+         * change: the flags, reason and who; whether the countdown and the
+         * cooldown were running; the setting; each slot's pauses left. The
+         * sim is made zeroed, and an event with no flags always has reason
+         * none and who none, so while sentFlags is 0 those two are not
+         * compared. The seconds are not kept: the client counts them down. */
         uint8_t  sentFlags;
         uint8_t  sentReason;
         uint8_t  sentWho;
+        bool     sentCountdown;
+        bool     sentCooldown;
+        uint8_t  sentPerPlayer;
+        uint8_t  sentPausesLeft[MAX_TANKS];
         /* For the log_Pause and log_Resume records. heldReason is the
          * SimPauseReason holding each target's pause after the last change
          * (the reason a resume names); startMs the SDL_GetTicks time its
@@ -1836,10 +1842,12 @@ void serverSimFillScenarioRulesEvent(const ServerSim *sim, uint8_t seq,
 
 /* Fill a CTRL_PAUSE_STATE event with the pause state now: the flags, and the
  * reason and who of the game pause when it is on, else of the bot pause,
- * else SIM_PAUSE_REASON_NONE and SIM_PAUSE_WHO_NONE. Defined in
- * server_sim_pause.c, which publishes it on each change of the flags, the
- * reason or who; the sync replay in server_sim_control.c delivers it to a
- * joiner while a pause is on. */
+ * else SIM_PAUSE_REASON_NONE and SIM_PAUSE_WHO_NONE; the time left and the
+ * countdown of a player's pause, the cooldown, the Pauses per player setting
+ * and each slot's pauses left. Defined in server_sim_pause.c, which
+ * publishes it on each change (see CTRL_PAUSE_STATE in control_event.h);
+ * the sync replay in server_sim_control.c delivers it to a joiner while a
+ * pause is on or the setting is above 0. */
 void serverSimFillPauseStateEvent(const ServerSim *sim,
                                   struct ControlEvent *evt);
 

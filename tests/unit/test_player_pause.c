@@ -27,6 +27,15 @@
  *      records each end writes are in test_log_roundtrip.c
  *      (player_pause_records), beside the walk of a recording.
  *
+ *   5. What the players are told by CTRL_PAUSE_STATE: the fields of a
+ *      player's pause, one event for each change of the countdown and the
+ *      cooldown and none between, nothing new from a server with the
+ *      setting at 0, the join sync, and the counts a new game gives back.
+ *      The codec is in test_pause_state_codec.c and a spectator's copy at
+ *      the countdown in test_sim_pause.c.
+ *
+ *   6. The client's copy of that state and its times counted down.
+ *
  * The -playerpauses option itself is parsed in servermain.c's main(), which
  * the unit test binary does not link, so it is not driven here.
  */
@@ -54,6 +63,9 @@
 #include "bolo_addr.h"                    /* boloAddrParse */
 #include "server_sim_internal.h"          /* the pause state and the sim's
                                              state, start delay and bots */
+#include "client_sim_internal.h"          /* the arrival time of the pause
+                                             event, the seat and spectator
+                                             flag */
 #include "server_sim_join.h"              /* serverSimSetRejoinAddress */
 #include "transport_command_codec.h"      /* commandCodecEncode / Decode */
 #include "netpacks.h"                     /* PACKET_PLAYER_PAUSE */
@@ -734,5 +746,393 @@ int run_player_pause_command_dispatch(void) {
     UT_ASSERT(tp_apply(sim, 0, CMD_PLAYER_PAUSE, true) == CMD_REJECT_LOCKED);
     UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
     serverSimDestroy(sim);
+    return 0;
+}
+
+/* ── 5. What the players are told (CTRL_PAUSE_STATE) ──────────────── */
+
+/* What a bus subscriber has been sent: how many CTRL_PAUSE_STATE, the last
+ * one, and where in the stream the first of them and the first
+ * CTRL_PLAYER_JOIN came. */
+typedef struct {
+    int          count;
+    ControlEvent last;
+    int          seen;        /* events of every type so far */
+    int          firstPause;  /* index of the first CTRL_PAUSE_STATE, or -1 */
+    int          firstJoin;   /* index of the first CTRL_PLAYER_JOIN, or -1 */
+} PeSeen;
+
+static void pe_reset(PeSeen *s) {
+    memset(s, 0, sizeof(*s));
+    s->firstPause = -1;
+    s->firstJoin  = -1;
+}
+
+static void pe_count(void *ctx, const ControlEvent *evt) {
+    PeSeen *s = (PeSeen *)ctx;
+    if (evt->type == CTRL_PAUSE_STATE) {
+        if (s->firstPause < 0) {
+            s->firstPause = s->seen;
+        }
+        s->count++;
+        s->last = *evt;
+    } else if (evt->type == CTRL_PLAYER_JOIN && s->firstJoin < 0) {
+        s->firstJoin = s->seen;
+    }
+    s->seen++;
+}
+
+/* The last event's pause fields, for a failure message. */
+#define PE_LAST(s) (unsigned)(s).last.u.pauseState.flags,          \
+                   (unsigned)(s).last.u.pauseState.reason,         \
+                   (unsigned)(s).last.u.pauseState.who,            \
+                   (unsigned)(s).last.u.pauseState.timeLeftSec,    \
+                   (unsigned)(s).last.u.pauseState.countdownSec,   \
+                   (unsigned)(s).last.u.pauseState.cooldownSec
+#define PE_LAST_FMT "flags %u reason %u who %u timeLeft %u countdown %u cooldown %u"
+
+/* Setting 2, Alice pauses: the event names her pause, its full time, the
+ * setting, and each seat's count: Alice's one left, Bob's two, a bot's
+ * none. */
+int run_pause_event_fields(void) {
+    ServerSim *sim = tp_make_game(2);
+    PeSeen seen;
+    SubscriberHandle h;
+    UT_ASSERT(sim != NULL);
+    pe_reset(&seen);
+    h = serverSimRegisterSubscriber(sim, pe_count, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    /* No frame runs with the bot in, so its brain is never asked. */
+    serverSimAddPlayer(sim, 2, "Bot1", false);
+    sim->botMgr.bots[2].active = true;
+    UT_ASSERT(serverSimIsBot(sim, 2));
+
+    int before = seen.count;
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    UT_ASSERT_MSG(seen.count == before + 1, "the pause published %d events",
+                  seen.count - before);
+    UT_ASSERT_MSG(seen.last.u.pauseState.flags == SIM_PAUSE_FLAG_GAME &&
+                      seen.last.u.pauseState.reason == SIM_PAUSE_REASON_PLAYER &&
+                      seen.last.u.pauseState.who == 0 &&
+                      seen.last.u.pauseState.timeLeftSec == SIM_TIMEOUT_MAX_SECONDS &&
+                      seen.last.u.pauseState.countdownSec == 0 &&
+                      seen.last.u.pauseState.cooldownSec == 0,
+                  "the pause event: " PE_LAST_FMT, PE_LAST(seen));
+    UT_ASSERT(seen.last.u.pauseState.pausesPerPlayer == 2);
+    UT_ASSERT_MSG(seen.last.u.pauseState.pausesLeft[0] == 1 &&
+                      seen.last.u.pauseState.pausesLeft[1] == 2 &&
+                      seen.last.u.pauseState.pausesLeft[2] == 0 &&
+                      seen.last.u.pauseState.pausesLeft[3] == 0,
+                  "counts: Alice %u Bob %u bot %u empty %u (want 1 2 0 0)",
+                  (unsigned)seen.last.u.pauseState.pausesLeft[0],
+                  (unsigned)seen.last.u.pauseState.pausesLeft[1],
+                  (unsigned)seen.last.u.pauseState.pausesLeft[2],
+                  (unsigned)seen.last.u.pauseState.pausesLeft[3]);
+
+    serverSimUnregisterSubscriber(sim, h);
+    sim->botMgr.bots[2].active = false;
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* Every frame from a player's pause to the end of the cooldown after it,
+ * counting the events: the resume request gives one with the countdown
+ * (on the next frame), the end of the countdown one with flags 0 and the
+ * cooldown, the end of the cooldown one with the cooldown at 0, and nothing
+ * in between. */
+int run_pause_event_countdown_published(void) {
+    ServerSim *sim = tp_make_game(2);
+    PeSeen seen;
+    SubscriberHandle h;
+    UT_ASSERT(sim != NULL);
+    tp_frames(sim, 1);
+    pe_reset(&seen);
+    h = serverSimRegisterSubscriber(sim, pe_count, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    tp_frames(sim, 1);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    tp_frames(sim, TP_FPS);
+    int atPause = seen.count;
+    UT_ASSERT(seen.last.u.pauseState.timeLeftSec == SIM_TIMEOUT_MAX_SECONDS);
+
+    UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK);
+    tp_frames(sim, 1);
+    UT_ASSERT_MSG(seen.count == atPause + 1 &&
+                      seen.last.u.pauseState.flags == SIM_PAUSE_FLAG_GAME &&
+                      seen.last.u.pauseState.countdownSec ==
+                          SIM_TIMEOUT_COUNTDOWN_SECONDS &&
+                      seen.last.u.pauseState.timeLeftSec == 0,
+                  "after the resume request: %d new event(s), last " PE_LAST_FMT,
+                  seen.count - atPause, PE_LAST(seen));
+
+    /* The countdown: nothing more until the game runs again. */
+    uint32_t f = 0;
+    while (serverSimIsGamePaused(sim) && f < TP_COUNTDOWN + 10) {
+        tp_frames(sim, 1);
+        f++;
+        if (serverSimIsGamePaused(sim)) {
+            UT_ASSERT_MSG(seen.count == atPause + 1,
+                          "countdown frame %u published an event", (unsigned)f);
+        }
+    }
+    UT_ASSERT_MSG(!serverSimIsGamePaused(sim), "the countdown did not end");
+    UT_ASSERT_MSG(seen.count == atPause + 2 &&
+                      seen.last.u.pauseState.flags == 0 &&
+                      seen.last.u.pauseState.countdownSec == 0 &&
+                      seen.last.u.pauseState.cooldownSec ==
+                          SIM_TIMEOUT_COOLDOWN_SECONDS,
+                  "at the countdown's end: %d new event(s), last " PE_LAST_FMT,
+                  seen.count - atPause, PE_LAST(seen));
+
+    /* The cooldown: nothing more until it ends. */
+    f = 0;
+    while (serverSimGetPlayerPauseCooldown(sim) > 0 && f < TP_COOLDOWN + 10) {
+        tp_frames(sim, 1);
+        f++;
+        if (serverSimGetPlayerPauseCooldown(sim) > 0) {
+            UT_ASSERT_MSG(seen.count == atPause + 2,
+                          "cooldown frame %u published an event", (unsigned)f);
+        }
+    }
+    UT_ASSERT_MSG(seen.count == atPause + 3 &&
+                      seen.last.u.pauseState.flags == 0 &&
+                      seen.last.u.pauseState.cooldownSec == 0,
+                  "at the cooldown's end: %d new event(s), last " PE_LAST_FMT,
+                  seen.count - atPause, PE_LAST(seen));
+    tp_frames(sim, TP_FPS);
+    UT_ASSERT_MSG(seen.count == atPause + 3,
+                  "a second of play after the cooldown published %d event(s)",
+                  seen.count - atPause - 3);
+    UT_ASSERT(seen.last.u.pauseState.pausesLeft[0] == 1 &&
+              seen.last.u.pauseState.pausesLeft[1] == 2);
+
+    serverSimUnregisterSubscriber(sim, h);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* The setting at 0: a console pause and resume publish what they always
+ * did, every new field 0, and frames with nothing changing publish none. */
+int run_pause_event_setting_zero_unchanged(void) {
+    static const uint8_t noPauses[MAX_TANKS];
+    ServerSim *sim = tp_make_game(0);
+    PeSeen seen;
+    SubscriberHandle h;
+    UT_ASSERT(sim != NULL);
+    tp_frames(sim, 1);
+    pe_reset(&seen);
+    h = serverSimRegisterSubscriber(sim, pe_count, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    UT_ASSERT_MSG(seen.count == 0, "the sync sent %d event(s)", seen.count);
+    tp_frames(sim, 500);
+    UT_ASSERT_MSG(seen.count == 0, "500 frames published %d event(s)",
+                  seen.count);
+
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, true,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    UT_ASSERT_MSG(seen.count == 1 &&
+                      seen.last.u.pauseState.flags == SIM_PAUSE_FLAG_GAME &&
+                      seen.last.u.pauseState.reason == SIM_PAUSE_REASON_MANUAL &&
+                      seen.last.u.pauseState.who == SIM_PAUSE_WHO_CONSOLE &&
+                      seen.last.u.pauseState.timeLeftSec == 0 &&
+                      seen.last.u.pauseState.countdownSec == 0 &&
+                      seen.last.u.pauseState.cooldownSec == 0,
+                  "the console pause: %d event(s), last " PE_LAST_FMT,
+                  seen.count, PE_LAST(seen));
+    UT_ASSERT(seen.last.u.pauseState.pausesPerPlayer == 0 &&
+              memcmp(seen.last.u.pauseState.pausesLeft, noPauses,
+                     sizeof(noPauses)) == 0);
+    tp_frames(sim, 500);
+    UT_ASSERT_MSG(seen.count == 1, "500 paused frames published %d more",
+                  seen.count - 1);
+
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, false,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    UT_ASSERT_MSG(seen.count == 2 && seen.last.u.pauseState.flags == 0 &&
+                      seen.last.u.pauseState.reason == SIM_PAUSE_REASON_NONE &&
+                      seen.last.u.pauseState.who == SIM_PAUSE_WHO_NONE,
+                  "the console resume: %d event(s), last " PE_LAST_FMT,
+                  seen.count, PE_LAST(seen));
+    tp_frames(sim, 500);
+    UT_ASSERT_MSG(seen.count == 2, "500 frames after the resume published %d",
+                  seen.count - 2);
+
+    serverSimUnregisterSubscriber(sim, h);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* Nothing paused: a joiner's sync carries the event, ahead of the
+ * player-join roster, when players may pause, and none when they may
+ * not. */
+int run_pause_event_join_sync(void) {
+    ServerSim *sim = tp_make_game(2);
+    PeSeen seen;
+    SubscriberHandle h;
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
+    pe_reset(&seen);
+    h = serverSimRegisterSubscriber(sim, pe_count, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    UT_ASSERT_MSG(seen.count == 1 && seen.last.u.pauseState.flags == 0 &&
+                      seen.last.u.pauseState.pausesPerPlayer == 2,
+                  "setting 2: %d event(s), setting %u", seen.count,
+                  (unsigned)seen.last.u.pauseState.pausesPerPlayer);
+    UT_ASSERT(seen.last.u.pauseState.pausesLeft[0] == 2 &&
+              seen.last.u.pauseState.pausesLeft[1] == 2);
+    UT_ASSERT_MSG(seen.firstJoin >= 0 && seen.firstPause < seen.firstJoin,
+                  "CTRL_PAUSE_STATE came at %d, the first CTRL_PLAYER_JOIN "
+                  "at %d", seen.firstPause, seen.firstJoin);
+    serverSimUnregisterSubscriber(sim, h);
+    serverSimDestroy(sim);
+
+    sim = tp_make_game(0);
+    UT_ASSERT(sim != NULL);
+    pe_reset(&seen);
+    h = serverSimRegisterSubscriber(sim, pe_count, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    UT_ASSERT_MSG(seen.count == 0, "setting 0: the sync sent %d event(s)",
+                  seen.count);
+    UT_ASSERT(seen.firstJoin >= 0);
+    serverSimUnregisterSubscriber(sim, h);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* Alice uses a pause; a new game gives it back, and the players are told. */
+int run_pause_event_new_game_counts(void) {
+    ServerSim *sim = tp_make_game(2);
+    PeSeen seen;
+    SubscriberHandle h;
+    UT_ASSERT(sim != NULL);
+    tp_frames(sim, 1);
+    pe_reset(&seen);
+    h = serverSimRegisterSubscriber(sim, pe_count, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK);
+    tp_end_countdown(sim);
+    UT_ASSERT(!serverSimIsGamePaused(sim));
+    UT_ASSERT(seen.last.u.pauseState.pausesLeft[0] == 1);
+
+    int before = seen.count;
+    serverSimStartGame(sim);
+    UT_ASSERT(serverSimGetState(sim) == serverStateRunning);
+    tp_frames(sim, 1);
+    UT_ASSERT_MSG(seen.count > before, "the new game published no event");
+    UT_ASSERT_MSG(seen.last.u.pauseState.pausesLeft[0] == 2 &&
+                      seen.last.u.pauseState.pausesLeft[1] == 2 &&
+                      seen.last.u.pauseState.cooldownSec == 0,
+                  "after the new game: Alice %u Bob %u cooldown %u (want 2 2 0)",
+                  (unsigned)seen.last.u.pauseState.pausesLeft[0],
+                  (unsigned)seen.last.u.pauseState.pausesLeft[1],
+                  (unsigned)seen.last.u.pauseState.cooldownSec);
+
+    serverSimUnregisterSubscriber(sim, h);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* ── 6. What the client keeps of it ────────────────────────────────── */
+
+/* Applying the event sets every accessor; the times count down from its
+ * arrival, round up and stop at 0; a flags-0 event clears the pause and
+ * keeps the setting, the counts and the cooldown. */
+int run_client_pause_state_applied(void) {
+    ClientSim   *cs = clientSimAlloc();
+    ControlEvent evt;
+    uint64_t     t;
+    UT_ASSERT(cs != NULL);
+    clientSimCreate(cs);
+    cs->isSpectator = false;
+    cs->myPlayerNum = 1;
+    UT_ASSERT(clientSimGetServerPausesPerPlayer(cs) == 0);
+    UT_ASSERT(clientSimGetMyPausesLeft(cs) == 0);
+
+    /* Bob, in slot 1, has paused: 120 s left. */
+    memset(&evt, 0, sizeof(evt));
+    evt.type = CTRL_PAUSE_STATE;
+    evt.u.pauseState.flags           = SIM_PAUSE_FLAG_GAME;
+    evt.u.pauseState.reason          = SIM_PAUSE_REASON_PLAYER;
+    evt.u.pauseState.who             = 1;
+    evt.u.pauseState.timeLeftSec     = SIM_TIMEOUT_MAX_SECONDS;
+    evt.u.pauseState.pausesPerPlayer = 2;
+    evt.u.pauseState.pausesLeft[0]   = 2;
+    evt.u.pauseState.pausesLeft[1]   = 1;
+    clientSimApplyControl(cs, &evt);
+    t = cs->serverPauseArrivedMs;
+    UT_ASSERT(clientSimGetServerPauseFlags(cs) == SIM_PAUSE_FLAG_GAME);
+    UT_ASSERT(clientSimGetServerPauseReason(cs) == SIM_PAUSE_REASON_PLAYER);
+    UT_ASSERT(clientSimGetServerPauseWho(cs) == 1);
+    UT_ASSERT(clientSimGetServerPausesPerPlayer(cs) == 2);
+    UT_ASSERT(clientSimGetMyPausesLeft(cs) == 1);
+    UT_ASSERT(clientSimGetPausesLeftOf(cs, 0) == 2);
+    UT_ASSERT(clientSimGetPausesLeftOf(cs, 2) == 0);
+    UT_ASSERT(clientSimGetPausesLeftOf(cs, MAX_TANKS) == 0);
+    UT_ASSERT(clientSimGetServerPauseSecondsLeft(cs, t) == 120);
+    UT_ASSERT_MSG(clientSimGetServerPauseSecondsLeft(cs, t + 999) == 120,
+                  "999 ms in must still read 120 (rounded up)");
+    UT_ASSERT(clientSimGetServerPauseSecondsLeft(cs, t + 1000) == 119);
+    UT_ASSERT(clientSimGetServerPauseSecondsLeft(cs, t + 119001) == 1);
+    UT_ASSERT(clientSimGetServerPauseSecondsLeft(cs, t + 120000) == 0);
+    UT_ASSERT(clientSimGetServerPauseSecondsLeft(cs, t + 500000) == 0);
+    UT_ASSERT(clientSimGetServerPauseOthersResumeIn(cs, t) ==
+              SIM_TIMEOUT_OTHERS_RESUME_SECONDS);
+    UT_ASSERT(clientSimGetServerPauseOthersResumeIn(cs, t + 29001) == 1);
+    UT_ASSERT(clientSimGetServerPauseOthersResumeIn(cs, t + 30000) == 0);
+    UT_ASSERT(clientSimGetServerPauseOthersResumeIn(cs, t + 90000) == 0);
+    UT_ASSERT(clientSimGetServerPauseCountdown(cs, t) == 0);
+    UT_ASSERT(clientSimGetServerPauseCooldown(cs, t) == 0);
+
+    /* The same pause sent 100 s in: 20 s left, the others' wait over. */
+    evt.u.pauseState.timeLeftSec = 20;
+    clientSimApplyControl(cs, &evt);
+    t = cs->serverPauseArrivedMs;
+    UT_ASSERT(clientSimGetServerPauseSecondsLeft(cs, t) == 20);
+    UT_ASSERT(clientSimGetServerPauseOthersResumeIn(cs, t) == 0);
+
+    /* The countdown. */
+    evt.u.pauseState.timeLeftSec  = 0;
+    evt.u.pauseState.countdownSec = SIM_TIMEOUT_COUNTDOWN_SECONDS;
+    clientSimApplyControl(cs, &evt);
+    t = cs->serverPauseArrivedMs;
+    UT_ASSERT(clientSimGetServerPauseCountdown(cs, t) == 3);
+    UT_ASSERT(clientSimGetServerPauseCountdown(cs, t + 2500) == 1);
+    UT_ASSERT(clientSimGetServerPauseCountdown(cs, t + 3000) == 0);
+    UT_ASSERT(clientSimGetServerPauseCountdown(cs, t + 9000) == 0);
+    UT_ASSERT(clientSimGetServerPauseSecondsLeft(cs, t) == 0);
+    UT_ASSERT(clientSimGetServerPauseOthersResumeIn(cs, t) == 0);
+
+    /* Play starts again: flags 0, the cooldown, the setting and the counts
+     * kept. */
+    evt.u.pauseState.flags        = 0;
+    evt.u.pauseState.reason       = SIM_PAUSE_REASON_NONE;
+    evt.u.pauseState.who          = SIM_PAUSE_WHO_NONE;
+    evt.u.pauseState.countdownSec = 0;
+    evt.u.pauseState.cooldownSec  = SIM_TIMEOUT_COOLDOWN_SECONDS;
+    clientSimApplyControl(cs, &evt);
+    t = cs->serverPauseArrivedMs;
+    UT_ASSERT(clientSimGetServerPauseFlags(cs) == 0);
+    UT_ASSERT(clientSimGetServerPauseReason(cs) == SIM_PAUSE_REASON_NONE);
+    UT_ASSERT(clientSimGetServerPausesPerPlayer(cs) == 2);
+    UT_ASSERT(clientSimGetMyPausesLeft(cs) == 1);
+    UT_ASSERT(clientSimGetServerPauseCountdown(cs, t) == 0);
+    UT_ASSERT(clientSimGetServerPauseCooldown(cs, t) == 60);
+    UT_ASSERT(clientSimGetServerPauseCooldown(cs, t + 59500) == 1);
+    UT_ASSERT(clientSimGetServerPauseCooldown(cs, t + 60000) == 0);
+
+    /* A spectator holds no slot. */
+    cs->isSpectator = true;
+    UT_ASSERT(clientSimGetMyPausesLeft(cs) == 0);
+
+    UT_ASSERT(clientSimGetServerPauseWho(NULL) == SIM_PAUSE_WHO_NONE);
+    UT_ASSERT(clientSimGetServerPausesPerPlayer(NULL) == 0);
+    UT_ASSERT(clientSimGetMyPausesLeft(NULL) == 0);
+    UT_ASSERT(clientSimGetPausesLeftOf(NULL, 0) == 0);
+    UT_ASSERT(clientSimGetServerPauseSecondsLeft(NULL, t) == 0);
+    UT_ASSERT(clientSimGetServerPauseCountdown(NULL, t) == 0);
+    UT_ASSERT(clientSimGetServerPauseCooldown(NULL, t) == 0);
+    UT_ASSERT(clientSimGetServerPauseOthersResumeIn(NULL, t) == 0);
+    clientSimDestroy(cs);
     return 0;
 }

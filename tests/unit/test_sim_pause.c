@@ -40,7 +40,7 @@
  *    each change and again every 100 frames while the game is paused (not
  *    for a bot pause alone), on the delayed feed and in the live lobby, when
  *    it joins a paused game and while the server waits for a human player,
- *    and stays connected through a pause longer than the server's spectator
+ *    at once when a player's pause countdown starts, and stays connected through a pause longer than the server's spectator
  *    timeout; the Log Viewer's seam reads the state and a count of events,
  *    and the note's lines are chosen from it;
  *  - the empty time after the last human player leaves
@@ -526,10 +526,15 @@ int run_sim_pause_notice(void) {
                                       SIM_PAUSE_WHO_CONSOLE));
     PAUSE_EXPECT(seen, 1, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_MANUAL,
                  SIM_PAUSE_WHO_CONSOLE, "game pause on");
-    UT_ASSERT(seen.last.u.pauseState.timeLeftSec == 0 &&
-              seen.last.u.pauseState.countdownSec == 0 &&
-              seen.last.u.pauseState.pausesLeft == 0 &&
-              seen.last.u.pauseState.pausesPerPlayer == 0);
+    {
+        static const uint8_t noPauses[MAX_TANKS];
+        UT_ASSERT(seen.last.u.pauseState.timeLeftSec == 0 &&
+                  seen.last.u.pauseState.countdownSec == 0 &&
+                  seen.last.u.pauseState.cooldownSec == 0 &&
+                  memcmp(seen.last.u.pauseState.pausesLeft, noPauses,
+                         sizeof(noPauses)) == 0 &&
+                  seen.last.u.pauseState.pausesPerPlayer == 0);
+    }
 
     /* Three seconds of paused frames: nothing is sent again. */
     for (uint32_t f = 0; f < 3 * FPS; f++) {
@@ -1797,6 +1802,119 @@ int run_loopback_spectator_live_lobby_pause(void) {
     spStop(&h);
     UT_ASSERT_MSG(ok, "live lobby game pause: %s", why);
     UT_ASSERT_MSG(live, "the spectator left the live lobby");
+    return 0;
+}
+
+/* Pumps within which the start of a countdown must reach the spectator. The
+ * repeat every 100 frames would bring it later than this. */
+#define SP_COUNTDOWN_MAX 40
+
+/* What the spectator's client has applied of CTRL_PAUSE_STATE: how many,
+ * and the countdown the last one carried. wantAbove is the count the
+ * spCountAbove predicate waits to pass. */
+typedef struct {
+    int     count;
+    uint8_t lastCountdown;
+    int     wantAbove;
+} SpCountdownSeen;
+
+static void spCountCountdown(void *ctx, const struct ControlEvent *evt) {
+    SpCountdownSeen *s = (SpCountdownSeen *)ctx;
+    if (evt->type != CTRL_PAUSE_STATE) {
+        return;
+    }
+    s->count++;
+    s->lastCountdown = evt->u.pauseState.countdownSec;
+}
+
+static bool spCountAbove(LoopbackHarness *h, void *user) {
+    (void)h;
+    const SpCountdownSeen *s = (const SpCountdownSeen *)user;
+    return s->count > s->wantAbove;
+}
+
+/* A player's pause, taken for the first seat that may take one: the human
+ * player the harness added. Under the tick mutex, as the command arrives. */
+static bool spPlayerPaused(LoopbackHarness *h, void *user) {
+    int *slot = (int *)user;
+    bool ok = false;
+    threadsWaitForMutex();
+    for (int s = 0; s < MAX_TANKS && !ok; s++) {
+        if (serverSimPlayerPause(h->sim, (uint8_t)s, true) == SIM_PLAYER_PAUSE_OK) {
+            *slot = s;
+            ok = true;
+        }
+    }
+    threadsReleaseMutex();
+    return ok;
+}
+
+/* A spectator connected during a player's pause is sent the pause state
+ * again when the pauser resumes and the countdown starts, at once rather
+ * than with the next repeat. The resume is made right after a repeat has
+ * arrived, so the next repeat is about 100 frames away. */
+int run_pause_event_spectator_countdown(void) {
+    LoopbackHarness h;
+    SpCountdownSeen seen;
+    int slot = -1;
+
+    memset(&h, 0, sizeof(h));
+    memset(&seen, 0, sizeof(seen));
+    if (!loopbackHarnessStartSpectator(&h, "CountdownViewer", 0x9A10Eu)) {
+        spStop(&h);
+        UT_FAIL("spectator harness start failed");
+    }
+    clientSimSetControlObserver(h.cs, spCountCountdown, &seen);
+    if (loopbackHarnessPumpUntil(&h, WS_SPECTATOR_CONNECT_MAX, wsSpectating,
+                                 NULL) < 0) {
+        spStop(&h);
+        UT_FAIL("the spectator never reached SPECTATING within %d pumps",
+                WS_SPECTATOR_CONNECT_MAX);
+    }
+    threadsWaitForMutex();
+    serverSimSetPausesPerPlayer(h.sim, 2);
+    threadsReleaseMutex();
+    if (!loopbackHarnessAddClient(&h, "Pauser")) {
+        spStop(&h);
+        UT_FAIL("the human player's connect failed");
+    }
+    if (loopbackHarnessPumpUntil(&h, GP_CONNECT_MAX, spPlayerPaused, &slot) < 0) {
+        spStop(&h);
+        UT_FAIL("no player's pause was taken within %d pumps", GP_CONNECT_MAX);
+    }
+    if (loopbackHarnessPumpUntil(&h, SP_STATE_MAX, gpGamePaused, NULL) < 0) {
+        spStop(&h);
+        UT_FAIL("the spectator was not told of the player's pause within %d "
+                "pumps", SP_STATE_MAX);
+    }
+
+    /* Wait for a repeat, then resume at once. */
+    seen.wantAbove = seen.count;
+    if (loopbackHarnessPumpUntil(&h, SP_REPEAT_FRAMES, spCountAbove, &seen) < 0) {
+        spStop(&h);
+        UT_FAIL("no repeat of the pause state within %d frames",
+                SP_REPEAT_FRAMES);
+    }
+    threadsWaitForMutex();
+    SimPlayerPauseResult r = serverSimPlayerPause(h.sim, (uint8_t)slot, false);
+    threadsReleaseMutex();
+    if (r != SIM_PLAYER_PAUSE_OK) {
+        spStop(&h);
+        UT_FAIL("the pauser's resume was refused (%d)", (int)r);
+    }
+    uint8_t before = seen.lastCountdown;
+    seen.wantAbove = seen.count;
+    int toldAt = loopbackHarnessPumpUntil(&h, SP_COUNTDOWN_MAX, spCountAbove,
+                                          &seen);
+    uint8_t countdown = seen.lastCountdown;
+    spStop(&h);
+    UT_ASSERT_MSG(before == 0, "the pause state carried a countdown (%u) "
+                  "before the resume", (unsigned)before);
+    UT_ASSERT_MSG(toldAt >= 0, "the countdown's start was not sent within %d "
+                  "pumps", SP_COUNTDOWN_MAX);
+    UT_ASSERT_MSG(countdown > 0 && countdown <= SIM_TIMEOUT_COUNTDOWN_SECONDS,
+                  "the state sent at the countdown's start carried %u, want 1 "
+                  "to %d", (unsigned)countdown, SIM_TIMEOUT_COUNTDOWN_SECONDS);
     return 0;
 }
 

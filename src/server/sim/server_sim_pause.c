@@ -34,7 +34,10 @@
  *  serverSimIsGamePaused and runs serverSimPausedGameFrame
  *  in place of the sim tick. Clients are told the state by
  *  CTRL_PAUSE_STATE, published here on each change of the
- *  flags, the reason or who paused, and never on a timer.
+ *  flags, the reason or who paused, whether a player's
+ *  pause countdown or the cooldown is running, the Pauses
+ *  per player setting or any player's pauses left, and
+ *  never on a timer.
  *  Spectators are sent it directly, outside the bus, by
  *  the spectator service (serverSpectatorSendPauseState in
  *  udp_server_spectator.c), on each change and again every
@@ -181,7 +184,7 @@ void serverSimFillPauseStateEvent(const ServerSim *sim, ControlEvent *evt) {
      * one named when both are on. A game pause has three causes; the manual
      * one is named first, because neither a player's resume nor a human
      * joining ends it, then a player's pause, then no human players. The
-     * bot pause is only ever manual. The timeout fields stay 0. */
+     * bot pause is only ever manual. */
     if ((sim->pause.flags & SIM_PAUSE_FLAG_GAME) != 0) {
         if (sim->pause.manual[SIM_PAUSE_GAME]) {
             evt->u.pauseState.reason = SIM_PAUSE_REASON_MANUAL;
@@ -197,13 +200,75 @@ void serverSimFillPauseStateEvent(const ServerSim *sim, ControlEvent *evt) {
         evt->u.pauseState.reason = SIM_PAUSE_REASON_MANUAL;
         evt->u.pauseState.who    = sim->pause.who[SIM_PAUSE_BOTS];
     }
+    /* A player's pause, also when a manual pause is the one named above.
+     * The countdown reads at least 1 while it runs: its last frame rounds
+     * to 0, and a 0 would say it had ended before the game starts again. */
+    if (sim->pause.timeout.on) {
+        if (sim->pause.timeout.counting) {
+            uint32_t countdown = serverSimGetPlayerTimeoutCountdown(sim);
+            evt->u.pauseState.countdownSec =
+                (uint8_t)(countdown > 0 ? countdown : 1);
+        } else {
+            evt->u.pauseState.timeLeftSec =
+                (uint16_t)serverSimGetPlayerTimeoutSecondsLeft(sim);
+        }
+    }
+    evt->u.pauseState.cooldownSec =
+        (uint8_t)serverSimGetPlayerPauseCooldown(sim);
+    evt->u.pauseState.pausesPerPlayer = sim->pause.perPlayer;
+    if (sim->pause.perPlayer > 0) {
+        for (uint8_t slot = 0; slot < MAX_TANKS; slot++) {
+            evt->u.pauseState.pausesLeft[slot] =
+                serverSimGetPlayerPausesLeft(sim, slot);
+        }
+    }
+}
+
+/* Publish one CTRL_PAUSE_STATE to every subscriber when the state differs
+ * from the last one published: the flags; with a pause on, the reason or
+ * who; whether the countdown is running; whether the cooldown is running;
+ * the setting; any slot's pauses left. The seconds themselves are not
+ * compared, because the client counts them down. The bus is not sent it
+ * again until one of these changes: the control channel is reliable, and a
+ * joiner is given it in its sync. (Spectators, off the bus, are also sent
+ * it every 2 seconds while the game is paused; see
+ * serverSpectatorSendPauseState.) With the setting at 0 and no player's
+ * pause none of the terms after the reason and who can change. */
+static void publishPauseState(ServerSim *sim) {
+    ControlEvent evt;
+    serverSimFillPauseStateEvent(sim, &evt);
+    uint8_t flags     = evt.u.pauseState.flags;
+    uint8_t reason    = (uint8_t)evt.u.pauseState.reason;
+    uint8_t who       = evt.u.pauseState.who;
+    bool    countdown = evt.u.pauseState.countdownSec != 0;
+    bool    cooldown  = evt.u.pauseState.cooldownSec != 0;
+    bool changed = flags != sim->pause.sentFlags ||
+                   (flags != 0 && (reason != sim->pause.sentReason ||
+                                   who != sim->pause.sentWho)) ||
+                   countdown != sim->pause.sentCountdown ||
+                   cooldown != sim->pause.sentCooldown ||
+                   evt.u.pauseState.pausesPerPlayer != sim->pause.sentPerPlayer ||
+                   memcmp(evt.u.pauseState.pausesLeft, sim->pause.sentPausesLeft,
+                          sizeof(sim->pause.sentPausesLeft)) != 0;
+    if (!changed) {
+        return;
+    }
+    sim->pause.sentFlags     = flags;
+    sim->pause.sentReason    = reason;
+    sim->pause.sentWho       = who;
+    sim->pause.sentCountdown = countdown;
+    sim->pause.sentCooldown  = cooldown;
+    sim->pause.sentPerPlayer = evt.u.pauseState.pausesPerPlayer;
+    memcpy(sim->pause.sentPausesLeft, evt.u.pauseState.pausesLeft,
+           sizeof(sim->pause.sentPausesLeft));
+    serverSimPublishControl(sim, &evt);
 }
 
 /* Bring the derived state up to date after any change: the flags, the
  * start frame of each pause that has just come on, the bot manager's flag,
  * a console line and a log_Pause or log_Resume record for each edge of the
- * flags, and one CTRL_PAUSE_STATE to every subscriber when the flags, the
- * reason or who differ from the last one published. changeWho is who made
+ * flags, and one CTRL_PAUSE_STATE to every subscriber when the state differs
+ * from the last one published (publishPauseState). changeWho is who made
  * this change: the slot or SIM_PAUSE_WHO_CONSOLE of a manual pause or
  * resume, SIM_PAUSE_WHO_NONE when the server changed the wait for a human
  * player itself, and for the end of a player's pause the one who resumed
@@ -287,27 +352,8 @@ static void refreshPause(ServerSim *sim, uint8_t changeWho) {
     /* Once for each change, after the console lines. A change of cause
      * with the same flags (a manual game pause turned on or off while the
      * server also waits for a human player) is sent too, so clients name
-     * the right cause. The bus is not sent it again until one of the three
-     * changes: the control channel is reliable, and a joiner is given it in
-     * its sync. (Spectators, off the bus, are also sent it every 2 seconds
-     * while the game is paused; see serverSpectatorSendPauseState.) */
-    {
-        ControlEvent evt;
-        serverSimFillPauseStateEvent(sim, &evt);
-        uint8_t flags  = evt.u.pauseState.flags;
-        uint8_t reason = (uint8_t)evt.u.pauseState.reason;
-        uint8_t who    = evt.u.pauseState.who;
-        bool changed = flags != sim->pause.sentFlags ||
-                       (flags != 0 && (reason != sim->pause.sentReason ||
-                                       who != sim->pause.sentWho));
-        if (!changed) {
-            return;
-        }
-        sim->pause.sentFlags  = flags;
-        sim->pause.sentReason = reason;
-        sim->pause.sentWho    = who;
-        serverSimPublishControl(sim, &evt);
-    }
+     * the right cause. */
+    publishPauseState(sim);
 }
 
 bool serverSimSetManualPause(ServerSim *sim, SimPauseTarget target, bool on,
@@ -818,6 +864,11 @@ void serverSimPauseFrame(ServerSim *sim) {
         refreshPause(sim, SIM_PAUSE_WHO_NONE);
     }
     playerTimeoutFrame(sim);
+    /* The changes refreshPause does not see: a countdown that has started,
+     * a cooldown that has ended, the setting, a player who joins or leaves
+     * or gets a tank, and a new game that gives every player their pauses
+     * again. */
+    publishPauseState(sim);
 }
 
 void serverSimNoteSoloFreeze(ServerSim *sim, bool on) {

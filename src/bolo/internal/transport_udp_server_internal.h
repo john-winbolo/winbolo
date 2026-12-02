@@ -231,8 +231,9 @@ typedef struct {
     uint32_t lobbyMapSize;
     /* The server's pause state (CTRL_PAUSE_STATE) as last sent to this
      * viewer, outside the bus, by serverServiceSpectators: the
-     * SIM_PAUSE_FLAG_* bits, the SimPauseReason and who paused, and the
-     * udpServer.tickCount of that send. Sent on each change, live or
+     * SIM_PAUSE_FLAG_* bits, the SimPauseReason and who paused, whether a
+     * player's pause countdown was running, and the udpServer.tickCount of
+     * that send. Sent on each change, live or
      * delayed, as soon as the server pauses — not when the delayed picture
      * reaches the pause — and again every SPEC_PAUSE_RESEND_TICKS while the
      * whole game is paused. sentPauseFlags 0 is "nothing sent", which is
@@ -241,6 +242,7 @@ typedef struct {
     uint8_t  sentPauseFlags;
     uint8_t  sentPauseReason;
     uint8_t  sentPauseWho;
+    bool     sentPauseCountdown;
     uint32_t sentPauseTick;
 } SpectatorConn;
 

@@ -3150,4 +3150,6 @@ STR_LV_RESUME_GAME_NO_HUMANS=Game resumed after {string1}: a player joined
 STR_LV_RESUME_GAME_SOLO=Game resumed after {string1} (single player)
 STR_LV_RESUME_GAME=Game resumed after {string1}
 STR_LV_RESUME_AI=AI players resumed after {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Game resumed after {string1} (pause time limit)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Game resumed after {string1} (the player who paused left)
 

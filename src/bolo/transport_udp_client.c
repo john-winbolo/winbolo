@@ -5088,13 +5088,20 @@ Transport transportUdpClientCreate(ClientSim *clientSim,
     if (c->clientSim != NULL) {
         c->clientSim->lobbySyncSettled = false;
         /* Forget any pause state from an earlier connection. The server's
-         * join sync carries CTRL_PAUSE_STATE only while a pause is on, so
-         * nothing else would clear it; a paused server's sync sets it again.
-         * Nothing of the new sync can have been applied yet: no packet has
-         * been sent. */
+         * join sync carries CTRL_PAUSE_STATE only while a pause is on or
+         * players may pause, so nothing else would clear it; such a
+         * server's sync sets it again. Nothing of the new sync can have been
+         * applied yet: no packet has been sent. */
         c->clientSim->serverPauseFlags  = 0;
         c->clientSim->serverPauseReason = SIM_PAUSE_REASON_NONE;
         c->clientSim->serverPauseWho    = SIM_PAUSE_WHO_NONE;
+        c->clientSim->serverPauseTimeLeftSec  = 0;
+        c->clientSim->serverPauseCountdownSec = 0;
+        c->clientSim->serverPauseCooldownSec  = 0;
+        c->clientSim->serverPausesPerPlayer   = 0;
+        memset(c->clientSim->serverPausesLeft, 0,
+               sizeof(c->clientSim->serverPausesLeft));
+        c->clientSim->serverPauseArrivedMs    = 0;
         c->clientSim->serverPauseEventCount = 0;
     }
     c->joinAttempts = 0;

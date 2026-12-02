@@ -90,6 +90,19 @@ static inline langid lvPauseLineChoose(const PauseRecord *rec, bool resume,
     if (rec->reason == SIM_PAUSE_REASON_SINGLE_PLAYER) {
       return resume ? STR_LV_RESUME_GAME_SOLO : STR_LV_PAUSE_GAME_SOLO;
     }
+    /* A player's own pause: who is the pauser on a pause, and on a resume
+       the player or the console that ended it, or nobody when its game
+       ended during it. The two ends nobody chose name why. */
+    if (rec->reason == SIM_PAUSE_REASON_PLAYER) {
+      if (bySlot) return resume ? STR_LV_RESUME_GAME_BY : STR_LV_PAUSE_GAME_BY;
+      if (resume && rec->who == SIM_PAUSE_WHO_CONSOLE) return STR_LV_RESUME_GAME_CONSOLE;
+    }
+    if (resume && rec->reason == SIM_PAUSE_REASON_TIME_LIMIT) {
+      return STR_LV_RESUME_GAME_TIME_LIMIT;
+    }
+    if (resume && rec->reason == SIM_PAUSE_REASON_PAUSER_LEFT) {
+      return STR_LV_RESUME_GAME_PAUSER_LEFT;
+    }
   }
   if (resume) return game ? STR_LV_RESUME_GAME : STR_LV_RESUME_AI;
   return game ? STR_LV_PAUSE_GAME : STR_LV_PAUSE_AI;

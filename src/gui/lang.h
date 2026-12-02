@@ -3825,6 +3825,11 @@
 #define STR_LV_RESUME_GAME_SOLO                  4027
 #define STR_LV_RESUME_GAME                       4028
 #define STR_LV_RESUME_AI                         4029
+/* The end of a player's own pause that the pauser did not end: it reached
+ * the longest time a pause may last, or the player who paused left. A
+ * player's pause and its other ends use the lines above. */
+#define STR_LV_RESUME_GAME_TIME_LIMIT            4034
+#define STR_LV_RESUME_GAME_PAUSER_LEFT           4035
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler

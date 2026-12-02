@@ -400,6 +400,52 @@ int run_lv_pause_event_lines(void) {
     return 0;
 }
 
+/* The lines of a player's own pause: by a player, ended by a player, from
+ * the console, by nobody when its game ended, at the time limit and when
+ * the pauser left. Each resume carries its length. */
+int run_lv_pause_line_player(void) {
+    PauseRecord rec;
+    MessageArgs args;
+    langid      id;
+
+    memset(&rec, 0, sizeof(rec));
+    rec.target   = PAUSE_RECORD_TARGET_GAME;
+    rec.who      = 2;
+    rec.reason   = SIM_PAUSE_REASON_PLAYER;
+    rec.lengthMs = 75000u;
+
+    id = lvPauseLineChoose(&rec, false, "Bob", &args);
+    UT_ASSERT_MSG(id == STR_LV_PAUSE_GAME_BY, "pause by a player: line %u", (unsigned)id);
+    UT_ASSERT_MSG(strcmp(args.playerName, "Bob") == 0, "player '%s'", args.playerName);
+
+    id = lvPauseLineChoose(&rec, true, "Bob", &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME_BY, "resume by a player: line %u", (unsigned)id);
+    UT_ASSERT_MSG(strcmp(args.playerName, "Bob") == 0, "player '%s'", args.playerName);
+    UT_ASSERT_MSG(strcmp(args.string1, "1:15") == 0, "length '%s' (want 1:15)", args.string1);
+
+    rec.who = SIM_PAUSE_WHO_CONSOLE;
+    id = lvPauseLineChoose(&rec, true, NULL, &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME_CONSOLE, "resume from the console: line %u",
+                  (unsigned)id);
+    UT_ASSERT(strcmp(args.string1, "1:15") == 0);
+
+    rec.who = SIM_PAUSE_WHO_NONE;
+    id = lvPauseLineChoose(&rec, true, NULL, &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME, "resume by nobody: line %u", (unsigned)id);
+    UT_ASSERT(strcmp(args.string1, "1:15") == 0);
+
+    rec.reason = SIM_PAUSE_REASON_TIME_LIMIT;
+    id = lvPauseLineChoose(&rec, true, NULL, &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME_TIME_LIMIT, "time limit: line %u", (unsigned)id);
+    UT_ASSERT(strcmp(args.string1, "1:15") == 0);
+
+    rec.reason = SIM_PAUSE_REASON_PAUSER_LEFT;
+    id = lvPauseLineChoose(&rec, true, NULL, &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME_PAUSER_LEFT, "pauser left: line %u", (unsigned)id);
+    UT_ASSERT(strcmp(args.string1, "1:15") == 0);
+    return 0;
+}
+
 /* The spectator host's stalled-feed decision (lv_spec_stall.h): silence for
  * longer than the limit is a stall, and anything arriving (a record, a new
  * countdown value, a pause state the server repeats while the game is
