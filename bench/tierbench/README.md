@@ -1,5 +1,72 @@
 # 8v8 tier bench
 
+## Quick start: paste these into Claude Code
+
+You do not need to read the rest of this file. Open Claude Code (or another
+coding agent) in the root of this repository on each machine, and paste these
+prompts one at a time. Change `<N>` to the machine number: 1, 2 or 3. Give
+each machine a different number.
+
+**1. Build** (once per machine, can take an hour the first time)
+
+```
+Check out the git branch jm-8v8-tierbench and pull it. Then build the
+WinBoloDS target in Release with CMake, as bench/tierbench/README.md says
+under "Build". Install anything missing (CMake, Visual Studio C++ tools,
+Python 3) only after you ask me. When it is done, tell me the path of
+WinBoloDS.exe and check that Brains/GoalHunter/init.lua is next to it.
+```
+
+**2. Timing test and slot count** (about one hour)
+
+```
+Read bench/tierbench/README.md. From bench/tierbench, run one test game:
+python run_bench.py --one oil_r00_g01 --out results_test
+Run it in the background and tell me how far it is every 10 minutes.
+When it ends, tell me how many minutes it took and the overrun figure
+("total overruns" in its stdout.txt). Then tell me how many slots this
+machine should use: the most slots that keep overruns below 0.5% and leave
+the CPU less than about 80% busy. Use the README's "How many slots" table
+as the starting point. Do not start the full bench yet.
+```
+
+**3. Start the bench**
+
+```
+From bench/tierbench, start the bench for machine <N> with the slot count
+you found:  run_bench.cmd <slots> <N>   (on Linux: ./run_bench.sh <slots> <N>)
+Start it so it keeps running when you close this session (for example
+"start" in a new window on Windows, or nohup on Linux). Then check the
+first game's stdout.txt after 15 minutes and tell me the overrun figure.
+If it is above 0.5%, stop the runner with one Ctrl-C (or tell me how),
+and start it again with one slot less. Games that are done are kept.
+```
+
+**4. Check progress** (any time)
+
+```
+In bench/tierbench, read results/runner_machine<N>.log. Tell me how many
+games are done out of 130, how many are running, the average minutes per
+game, the time left at that rate, and any game that ended with no
+final.json or with overruns above 0.5%.
+```
+
+**5. Send the results back** (when all 130 are done, or when asked)
+
+```
+From bench/tierbench, run:  python run_bench.py --pack --machine <N>
+Tell me the path and size of results_machine<N>.zip. Do not include
+replays or snap.jsonl.
+```
+
+Then send `results_machine<N>.zip` to Andrew.
+
+If the machine must be used for something else, a single Ctrl-C in the
+runner window stops it cleanly. Running prompt 3 again later continues
+where it stopped.
+
+---
+
 This bench tests the GoalHunter bot tier levers, one at a time.
 
 Each game has 16 bots in two teams of 8 (players 0-7 are team 1, players 8-15
