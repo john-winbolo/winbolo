@@ -1594,21 +1594,33 @@ in-use slot to a new subscriber. There is no separate roster packet.
 
 ### Compatibility rules
 
-**The same version number is not the same build.** The JOIN handshake
-accepts a client only when its three version bytes equal the server's
-(`serverHandleJoinRequest` in `src/server/udp/udp_server_join.c`).
-Those bytes come from the numeric `WINBOLO_VERSION` in
-`cmake/bolo_version.cmake`, and a display suffix such as "2.1.0a" does
-not change them. A build made from main between releases carries the
-same number as the last released build, so the two pass each other's
-check. New work must therefore be safe against a peer that has the
-same version number and does not have the work, in both directions:
-an older client on a newer server, and a newer client on an older
-server. No code may decide what to send or accept by the version
-number, because the two builds share it. This covers a change to an
-existing message's layout in place as well: the older build reads the
-new bytes with its old layout. The "once frozen" rule below is the
-stricter policy for after the wire is locked for a public release.
+**Builds with different version numbers do not connect, so the wire
+does not have to stay compatible between versions.** A client sends its
+three version bytes once, in the body of its JOIN request
+(`src/bolo/transport_udp_client.c`), and the server refuses the join
+unless all three equal its own (`serverHandleJoinRequest` in
+`src/server/udp/udp_server_join.c`, which answers with the version
+mismatch reject). A spectator joins through the same request and the
+same check. The 8-byte header of an ordinary packet carries no version:
+it is two magic bytes, the packet type, a reserved byte and a 4-byte
+sequence (`packHeader` in `src/bolo/transport_udp_common.c`). The
+version bytes come from the numeric `WINBOLO_VERSION` in
+`cmake/bolo_version.cmake`; a display suffix such as "2.2.0a" does not
+change them.
+
+Every release is given a new version number, so two released builds
+whose wire formats differ never play together, and a message's layout
+may be changed in place between releases (the snapshot header and
+`InputPacket` were both shrunk in place when their dormant fields were
+retired).
+
+One case is not covered by the check: a build made from main after a
+release carries that release's number until the next release sets a new
+one, so such a build and the released build accept each other's join.
+They are not kept compatible. Do not put a build from main on a server
+that players of the released build can reach. The bullets below say
+what each kind of addition does to a peer that lacks it, for anyone who
+does mix the two.
 
 - A new `ControlEventType` variant is safe at any time if it is added
   at the end of the enum, directly before `CTRL_EVENT_TYPE_COUNT`. In
@@ -1631,12 +1643,10 @@ stricter policy for after the wire is locked for a public release.
   `cmdSeq` is exactly one more than `inboundCmdSeq`, so every later
   command from that client is dropped as well, and the
   `PACKET_COMMAND_ACK` it sends back keeps naming the last command
-  before the unknown one. A client must not send a new command to a
-  server unless it has learned from that server that the server takes
-  it. `PACKET_PAUSE_SET` is the example: its only sender today is
-  `WinBoloHeadless --server`, on a pause or resume line of its command
-  script, and its usage text warns that an older server drops it and
-  every later command. No GUI sends it.
+  before the unknown one. `PACKET_PAUSE_SET` is the example: its only
+  sender today is `WinBoloHeadless --server`, on a pause or resume line
+  of its command script, and its usage text warns that an older server
+  drops it and every later command. No GUI sends it.
 - A new top-level packet ID that is not a command is dropped by a
   server without it: `serverProcessPacket` in
   `src/server/udp/udp_server_dispatch.c` has no case for it and does
