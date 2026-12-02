@@ -2182,6 +2182,13 @@ STR_DLGKEYSETUP_MUTEMIC=Microfoon dempen
 STR_PAUSE_NOTE_GAME=Spel gepauzeerd
 STR_PAUSE_NOTE_AI=AI-spelers gepauzeerd
 STR_PAUSE_NOTE_WAITING=Wachten op een speler
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=Spel pauzeren
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=Spel pauzeren
+STR_MENU_RESUME_GAME=Spel hervatten
+STR_PAUSE_NOTE=Gepauzeerd
+STR_PAUSE_RESUME=Hervatten
 STR_MENU_PAUSE_GAME_LEFT=Spel pauzeren ({number} over)
 STR_MENU_PAUSE_GAME_IN=Spel pauzeren (over {number} s)
 STR_MENU_RESUME_GAME_IN=Spel hervatten (over {number} s)

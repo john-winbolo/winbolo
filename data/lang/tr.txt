@@ -2182,6 +2182,13 @@ STR_DLGKEYSETUP_MUTEMIC=Mikrofonu Sustur
 STR_PAUSE_NOTE_GAME=Oyun duraklatıldı
 STR_PAUSE_NOTE_AI=YZ oyuncuları duraklatıldı
 STR_PAUSE_NOTE_WAITING=Bir oyuncu bekleniyor
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=Oyunu Duraklat
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=Oyunu Duraklat
+STR_MENU_RESUME_GAME=Oyunu Sürdür
+STR_PAUSE_NOTE=Duraklatıldı
+STR_PAUSE_RESUME=Sürdür
 STR_MENU_PAUSE_GAME_LEFT=Oyunu Duraklat ({number} hak kaldı)
 STR_MENU_PAUSE_GAME_IN=Oyunu Duraklat ({number} sn sonra)
 STR_MENU_RESUME_GAME_IN=Oyunu Sürdür ({number} sn sonra)

@@ -2182,6 +2182,13 @@ STR_DLGKEYSETUP_MUTEMIC=Tysta mikrofon
 STR_PAUSE_NOTE_GAME=Spelet pausat
 STR_PAUSE_NOTE_AI=AI-spelare pausade
 STR_PAUSE_NOTE_WAITING=Väntar på en spelare
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=Pausa spelet
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=Pausa spelet
+STR_MENU_RESUME_GAME=Återuppta spelet
+STR_PAUSE_NOTE=Pausat
+STR_PAUSE_RESUME=Återuppta
 STR_MENU_PAUSE_GAME_LEFT=Pausa spelet ({number} kvar)
 STR_MENU_PAUSE_GAME_IN=Pausa spelet (om {number} s)
 STR_MENU_RESUME_GAME_IN=Återuppta spelet (om {number} s)

@@ -2181,6 +2181,13 @@ STR_DLGKEYSETUP_MUTEMIC=마이크 음소거
 STR_PAUSE_NOTE_GAME=게임 일시 정지됨
 STR_PAUSE_NOTE_AI=AI 플레이어 일시 정지됨
 STR_PAUSE_NOTE_WAITING=플레이어를 기다리는 중
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=게임 일시 정지
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=게임 일시 정지
+STR_MENU_RESUME_GAME=게임 다시 시작
+STR_PAUSE_NOTE=일시 정지됨
+STR_PAUSE_RESUME=다시 시작
 STR_MENU_PAUSE_GAME_LEFT=게임 일시 정지 ({number}회 남음)
 STR_MENU_PAUSE_GAME_IN=게임 일시 정지 ({number}초 후)
 STR_MENU_RESUME_GAME_IN=게임 다시 시작 ({number}초 후)

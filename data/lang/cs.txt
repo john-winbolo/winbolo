@@ -2180,6 +2180,13 @@ STR_DLGKEYSETUP_MUTEMIC=Ztlumit mikrofon
 STR_PAUSE_NOTE_GAME=Hra pozastavena
 STR_PAUSE_NOTE_AI=Hráči AI pozastaveni
 STR_PAUSE_NOTE_WAITING=Čeká se na hráče
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=Pozastavit hru
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=Pozastavit hru
+STR_MENU_RESUME_GAME=Obnovit hru
+STR_PAUSE_NOTE=Pozastaveno
+STR_PAUSE_RESUME=Obnovit
 STR_MENU_PAUSE_GAME_LEFT=Pozastavit hru (zbývá: {number})
 STR_MENU_PAUSE_GAME_IN=Pozastavit hru (za {number} s)
 STR_MENU_RESUME_GAME_IN=Obnovit hru (za {number} s)

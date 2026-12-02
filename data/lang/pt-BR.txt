@@ -2181,6 +2181,13 @@ STR_DLGKEYSETUP_MUTEMIC=Silenciar microfone
 STR_PAUSE_NOTE_GAME=Partida pausada
 STR_PAUSE_NOTE_AI=Jogadores IA pausados
 STR_PAUSE_NOTE_WAITING=Aguardando um jogador
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=Pausar partida
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=Pausar partida
+STR_MENU_RESUME_GAME=Retomar partida
+STR_PAUSE_NOTE=Pausada
+STR_PAUSE_RESUME=Retomar
 STR_MENU_PAUSE_GAME_LEFT=Pausar partida (restam {number})
 STR_MENU_PAUSE_GAME_IN=Pausar partida (em {number} s)
 STR_MENU_RESUME_GAME_IN=Retomar partida (em {number} s)

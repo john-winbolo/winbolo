@@ -2183,6 +2183,13 @@ STR_DLGKEYSETUP_MUTEMIC=マイクをミュート
 STR_PAUSE_NOTE_GAME=ゲーム一時停止中
 STR_PAUSE_NOTE_AI=AI プレイヤー一時停止中
 STR_PAUSE_NOTE_WAITING=プレイヤーを待機中
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=ゲームを一時停止
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=ゲームを一時停止
+STR_MENU_RESUME_GAME=ゲームを再開
+STR_PAUSE_NOTE=一時停止中
+STR_PAUSE_RESUME=再開
 STR_MENU_PAUSE_GAME_LEFT=ゲームを一時停止（残り {number} 回）
 STR_MENU_PAUSE_GAME_IN=ゲームを一時停止（{number} 秒後）
 STR_MENU_RESUME_GAME_IN=ゲームを再開（{number} 秒後）

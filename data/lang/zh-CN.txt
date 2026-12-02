@@ -2180,6 +2180,13 @@ STR_DLGKEYSETUP_MUTEMIC=麦克风静音
 STR_PAUSE_NOTE_GAME=游戏已暂停
 STR_PAUSE_NOTE_AI=AI 玩家已暂停
 STR_PAUSE_NOTE_WAITING=正在等待玩家
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=暂停游戏
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=暂停游戏
+STR_MENU_RESUME_GAME=恢复游戏
+STR_PAUSE_NOTE=已暂停
+STR_PAUSE_RESUME=恢复
 STR_MENU_PAUSE_GAME_LEFT=暂停游戏（剩余 {number} 次）
 STR_MENU_PAUSE_GAME_IN=暂停游戏（{number} 秒后）
 STR_MENU_RESUME_GAME_IN=恢复游戏（{number} 秒后）
