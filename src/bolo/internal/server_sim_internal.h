@@ -608,6 +608,8 @@ struct ServerSim {
         uint32_t frames;          /* frames since the sim was made */
         uint32_t sinceFrame[SIM_PAUSE_TARGET_COUNT]; /* frames at the start */
         uint8_t  flags;           /* SIM_PAUSE_FLAG_* now on */
+        uint8_t  who[SIM_PAUSE_TARGET_COUNT]; /* the slot or SIM_PAUSE_WHO_*
+                                                 that turned the pause on */
     } pause;
 
     /* Map reload — cached compressed map for between-round resets */
@@ -1761,6 +1763,15 @@ uint8_t serverSimScenarioRulesFragCount(const ServerSim *sim);
  * own. */
 void serverSimFillScenarioRulesEvent(const ServerSim *sim, uint8_t seq,
                                      struct ControlEvent *evt);
+
+/* Fill a CTRL_PAUSE_STATE event with the pause state now: the flags, and the
+ * reason and who of the game pause when it is on, else of the bot pause,
+ * else SIM_PAUSE_REASON_NONE and SIM_PAUSE_WHO_NONE. Defined in
+ * server_sim_pause.c, which publishes it on each change of the flags; the
+ * sync replay in server_sim_control.c delivers it to a joiner while a pause
+ * is on. */
+void serverSimFillPauseStateEvent(const ServerSim *sim,
+                                  struct ControlEvent *evt);
 
 /* The lobby's ordered script list: what it holds and what it is told.
  *

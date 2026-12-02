@@ -1450,6 +1450,15 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         clientSimSettleVoiceEveryone(cs);
         break;
 
+    case CTRL_PAUSE_STATE:
+        /* The server's pause state, kept until the next event says
+         * otherwise. The server sends one on every change and nothing in
+         * between, on a reliable channel, so it needs no ageing. */
+        cs->serverPauseFlags  = evt->u.pauseState.flags;
+        cs->serverPauseReason = evt->u.pauseState.reason;
+        cs->serverPauseWho    = evt->u.pauseState.who;
+        break;
+
     case CTRL_SHELL_DEATH: {
         /* Server closure for one of our predicted shells: cull the ghost so
          * it stops flying on past the server's impact at high ping. Owner-only

@@ -311,7 +311,8 @@ static void consoleOpMemReport(bool deep) {
 static void consoleOpSetPause(int target, bool paused, char *msg, size_t msgLen) {
   SimPauseTarget t = (target == 1) ? SIM_PAUSE_GAME : SIM_PAUSE_BOTS;
   threadsWaitForMutex();
-  bool changed = serverSimSetManualPause(serverSim, t, paused);
+  bool changed = serverSimSetManualPause(serverSim, t, paused,
+                                         SIM_PAUSE_WHO_CONSOLE);
   threadsReleaseMutex();
   const char *what = (t == SIM_PAUSE_GAME) ? "game" : "AI players";
   if (paused) {
@@ -557,7 +558,8 @@ static void processCmdStdin(CmdStdin *cs) {
                                        ? SIM_PAUSE_GAME : SIM_PAUSE_BOTS;
                 bool on = (cmd.op == CMD_OP_PAUSE_BOTS ||
                            cmd.op == CMD_OP_PAUSE_GAME);
-                (void)serverSimSetManualPause(serverSim, t, on);
+                (void)serverSimSetManualPause(serverSim, t, on,
+                                              SIM_PAUSE_WHO_CONSOLE);
                 break;
             }
             case CMD_OP_PAUSE_STATUS: {

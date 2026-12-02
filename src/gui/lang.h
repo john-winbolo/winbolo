@@ -2041,6 +2041,11 @@
 #define STR_PAUSE_NOTE                          4010
 #define STR_PAUSE_RESUME                        4011
 
+/* Game view — the note shown while the server has paused the whole game or
+   its AI players */
+#define STR_PAUSE_NOTE_GAME                     4012
+#define STR_PAUSE_NOTE_AI                       4013
+
 /* Players panel — microphone state icon */
 #define STR_PLAYER_TIP_VOICE_TALKING            2044
 #define STR_PLAYER_TIP_VOICE_IDLE               2045

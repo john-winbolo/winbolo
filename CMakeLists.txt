@@ -5151,6 +5151,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # itself comes in with server_static).
     tests/unit/test_server_console.c
     tests/unit/test_sim_pause.c
+    tests/unit/test_pause_state_codec.c
     # The T1 memory accessors on server_sim.h that the client's System Info
     # panel reads: the process figures, each bot's Lua heap and the world
     # list counts of a hosted sim.
@@ -7410,6 +7411,12 @@ set(_unit_test_names
     sim_pause_bots_no_budget_kill
     sim_pause_game_state_frozen
     sim_pause_recording_round_trip
+    sim_pause_notice
+    sim_pause_join_sync
+    client_pause_state_apply
+    loopback_game_pause_prediction
+    loopback_join_paused_game
+    ctrl_pause_state_codec
     memreport_flags
     memreport_process_na
     memreport_deep_walk_cap

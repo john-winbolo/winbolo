@@ -43,6 +43,7 @@
 #include "upload_policy.h"     /* ScriptUploadPolicy — script-upload accessors below */
 #include "spec_delay.h"        /* HOSTING_SPEC_DELAY_* — hostingSpecDelayResolve below */
 #include "scenario_identity.h" /* SCN_AUTHOR_LEN — a scenario row's author below */
+#include "pause_state.h"       /* SIM_PAUSE_FLAG_*, SIM_PAUSE_WHO_* — the pause calls below */
 
 /* MapGenConfig is defined in src/bolo/public/mapgen.h.
  * Forward-declared here so the public server_sim header doesn't
@@ -1487,20 +1488,23 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  * A pause has one cause: a manual order from the host, an admin or the
  * server console. It stays until a manual resume of the same target; a
  * human joining does not end it. A paused bot is never killed by the brain
- * time budget, and it is given no backlog of think time on resume. */
+ * time budget, and it is given no backlog of think time on resume.
+ *
+ * Every player client is told the pause state by CTRL_PAUSE_STATE: once
+ * each time the flags change, and in the join sync of a client that joins
+ * while a pause is on. The bits of the flags (SIM_PAUSE_FLAG_*) and the
+ * values the event carries are in pause_state.h. */
 typedef enum {
     SIM_PAUSE_BOTS = 0,
     SIM_PAUSE_GAME = 1,
     SIM_PAUSE_TARGET_COUNT
 } SimPauseTarget;
 
-/* Bits of serverSimGetPauseFlags: which targets are paused now. */
-#define SIM_PAUSE_FLAG_BOTS 0x01u
-#define SIM_PAUSE_FLAG_GAME 0x02u
-
-/* Turn a manual pause of one target on or off. Returns true when the
- * manual state changed. */
-bool serverSimSetManualPause(ServerSim *sim, SimPauseTarget target, bool on);
+/* Turn a manual pause of one target on or off. who is the player slot that
+ * asked, or SIM_PAUSE_WHO_CONSOLE; it is kept as who set the pause when the
+ * pause turns on. Returns true when the manual state changed. */
+bool serverSimSetManualPause(ServerSim *sim, SimPauseTarget target, bool on,
+                             uint8_t who);
 /* True when a manual pause of the target is on. */
 bool serverSimIsManualPause(const ServerSim *sim, SimPauseTarget target);
 /* True when the bots are paused. A game pause is not counted here:

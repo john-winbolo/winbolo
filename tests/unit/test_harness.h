@@ -3672,6 +3672,13 @@ int run_sim_pause_command(void);
 int run_sim_pause_bots_no_budget_kill(void);
 int run_sim_pause_game_state_frozen(void);
 int run_sim_pause_recording_round_trip(void);
+int run_sim_pause_notice(void);
+int run_sim_pause_join_sync(void);
+int run_client_pause_state_apply(void);
+int run_loopback_game_pause_prediction(void);
+int run_loopback_join_paused_game(void);
+/* CTRL_PAUSE_STATE body-codec round-trip (test_pause_state_codec.c). */
+int run_ctrl_pause_state_codec(void);
 int run_memreport_flags(void);
 int run_memreport_process_na(void);
 int run_memreport_deep_walk_cap(void);

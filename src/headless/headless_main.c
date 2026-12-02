@@ -663,6 +663,18 @@ static void logEventsDeliverCb(void *ctx, const ControlEvent *evt) {
               evt->u.voiceEveryone.on ? "true" : "false");
       break;
 
+    case CTRL_PAUSE_STATE:
+      fprintf(f, ",\"flags\":%u,\"reason\":%u,\"who\":%u,\"timeLeftSec\":%u"
+                 ",\"countdownSec\":%u,\"pausesLeft\":%u,\"pausesPerPlayer\":%u",
+              (unsigned)evt->u.pauseState.flags,
+              (unsigned)evt->u.pauseState.reason,
+              (unsigned)evt->u.pauseState.who,
+              (unsigned)evt->u.pauseState.timeLeftSec,
+              (unsigned)evt->u.pauseState.countdownSec,
+              (unsigned)evt->u.pauseState.pausesLeft,
+              (unsigned)evt->u.pauseState.pausesPerPlayer);
+      break;
+
     case CTRL_LOBBY_BRAIN_DOCS_CHUNK:
     case CTRL_LOBBY_BRAIN_ANNOUNCE:
     case CTRL_LOBBY_BOT_POOL_INFO:

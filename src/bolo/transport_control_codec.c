@@ -55,6 +55,7 @@
                             * fragment is pinned against it below */
 #include "control_event.h"
 #include "netpacks.h"
+#include "pause_state.h"   /* SIM_PAUSE_FLAG_* — the pause state's flags */
 #include "player_flags.h"  /* CLIENT_TYPE_COUNT / CLIENT_TYPE_UNKNOWN */
 #include "transport_udp_internal.h"
 
@@ -1600,6 +1601,49 @@ static bool decodeVoiceEveryoneBody(const uint8_t *buf, size_t len,
     memset(outEvt, 0, sizeof(*outEvt));
     outEvt->type = CTRL_VOICE_EVERYONE;
     outEvt->u.voiceEveryone.on = (buf[0] == 1);
+    return true;
+}
+
+/* CTRL_PAUSE_STATE body wire format (fixed length):
+ *   [flags 1] [reason 1] [who 1] [timeLeftSec 2] [countdownSec 1]
+ *   [pausesLeft 1] [pausesPerPlayer 1]
+ * Big-endian timeLeftSec. A shorter body is refused. A longer one is read for
+ * its first 8 bytes, so a later server can add fields behind them. flags is
+ * kept to the two bits pause_state.h defines; the other fields are kept as
+ * they arrived. Delivered body-only on CHANNEL_CONTROL. */
+#define PAUSE_STATE_BODY_PAYLOAD 8
+
+/* recipient: safe — ignored. */
+static EncodeResult encodePauseStateBody(const ControlEvent *evt,
+                                         const struct UdpServerClient *recipient,
+                                         uint8_t *buf, size_t bufCap,
+                                         size_t *outLen) {
+    (void)recipient;
+    if (bufCap < PAUSE_STATE_BODY_PAYLOAD) return ENCODE_OVERFLOW;
+    buf[0] = evt->u.pauseState.flags;
+    buf[1] = evt->u.pauseState.reason;
+    buf[2] = evt->u.pauseState.who;
+    packU16(buf + 3, evt->u.pauseState.timeLeftSec);
+    buf[5] = evt->u.pauseState.countdownSec;
+    buf[6] = evt->u.pauseState.pausesLeft;
+    buf[7] = evt->u.pauseState.pausesPerPlayer;
+    *outLen = PAUSE_STATE_BODY_PAYLOAD;
+    return ENCODE_OK;
+}
+
+static bool decodePauseStateBody(const uint8_t *buf, size_t len,
+                                 ControlEvent *outEvt) {
+    if (len < PAUSE_STATE_BODY_PAYLOAD) return false;
+    memset(outEvt, 0, sizeof(*outEvt));
+    outEvt->type = CTRL_PAUSE_STATE;
+    outEvt->u.pauseState.flags =
+        (uint8_t)(buf[0] & (SIM_PAUSE_FLAG_BOTS | SIM_PAUSE_FLAG_GAME));
+    outEvt->u.pauseState.reason          = buf[1];
+    outEvt->u.pauseState.who             = buf[2];
+    outEvt->u.pauseState.timeLeftSec     = unpackU16(buf + 3);
+    outEvt->u.pauseState.countdownSec    = buf[5];
+    outEvt->u.pauseState.pausesLeft      = buf[6];
+    outEvt->u.pauseState.pausesPerPlayer = buf[7];
     return true;
 }
 
@@ -4030,6 +4074,7 @@ static const ControlEncodeBodyFn s_bodyEncoders[CTRL_EVENT_TYPE_COUNT] = {
     [CTRL_LOBBY_SCRIPT_SETTING]  = encodeLobbyScriptSettingBody,
     [CTRL_LOBBY_BRAIN_ANNOUNCE]  = encodeLobbyBrainAnnounceBody,
     [CTRL_LOBBY_BOT_POOL_INFO]   = encodeLobbyBotPoolInfoBody,
+    [CTRL_PAUSE_STATE]           = encodePauseStateBody,
 };
 
 static const ControlDecodeBodyFn s_bodyDecoders[CTRL_EVENT_TYPE_COUNT] = {
@@ -4088,6 +4133,7 @@ static const ControlDecodeBodyFn s_bodyDecoders[CTRL_EVENT_TYPE_COUNT] = {
     [CTRL_LOBBY_SCRIPT_SETTING]  = decodeLobbyScriptSettingBody,
     [CTRL_LOBBY_BRAIN_ANNOUNCE]  = decodeLobbyBrainAnnounceBody,
     [CTRL_LOBBY_BOT_POOL_INFO]   = decodeLobbyBotPoolInfoBody,
+    [CTRL_PAUSE_STATE]           = decodePauseStateBody,
 };
 
 ControlEncodeFn transportControlCodecEncoder(ControlEventType type) {
@@ -4210,6 +4256,7 @@ const char *controlEventTypeName(ControlEventType type) {
     case CTRL_SCN_STATUS:             return "CTRL_SCN_STATUS";
     case CTRL_VOICE_EVERYONE:         return "CTRL_VOICE_EVERYONE";
     case CTRL_SCN_POPUP:              return "CTRL_SCN_POPUP";
+    case CTRL_PAUSE_STATE:            return "CTRL_PAUSE_STATE";
     case CTRL_EVENT_TYPE_COUNT:
         break;
     }

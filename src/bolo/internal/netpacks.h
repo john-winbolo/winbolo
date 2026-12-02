@@ -1025,7 +1025,10 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               pause of the bots (target 0)
                                               or of the whole game (target
                                               1). The command has no answer
-                                              packet. A server older than
+                                              packet of its own: a change
+                                              reaches every client as
+                                              CTRL_PAUSE_STATE. A server
+                                              older than
                                               this cannot decode it, so its
                                               command sequence for that
                                               client stops and it drops

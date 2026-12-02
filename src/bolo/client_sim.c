@@ -583,6 +583,12 @@ void clientSimDestroy(ClientSim *cs) {
   free(cs);
 }
 
+/* True while the server's last CTRL_PAUSE_STATE says the whole game is
+ * paused. The server then moves nothing, so the client predicts nothing. */
+static bool clientSimServerGamePaused(const ClientSim *cs) {
+  return (cs->serverPauseFlags & SIM_PAUSE_FLAG_GAME) != 0;
+}
+
 /*********************************************************
  *NAME:          clientSimKeysTick
  *PURPOSE:
@@ -598,6 +604,10 @@ void clientSimKeysTick(ClientSim *cs, const InputPacket *pkt) {
     return;
   }
   clientStateRecordInput(&cs->clientState, pkt);
+  if (clientSimServerGamePaused(cs)) {
+    /* Recorded but not predicted, for the reason clientSimGameTick gives. */
+    return;
+  }
   clientStatePredictTick(cs, &cs->clientState, pkt, &MY_TANK(cs), &cs->sim, TRUE, FALSE);
 }
 
@@ -618,6 +628,13 @@ void clientSimGameTick(ClientSim *cs, const InputPacket *pkt, bool isBrain) {
   bool canFire = false;
 
   if (!cs->clientState.initialized || !cs->clientState.hasPredictedTank) {
+    return;
+  }
+  if (clientSimServerGamePaused(cs)) {
+    /* The server drops this input and counts it as processed, so it is
+     * recorded but not predicted: a predicted move would only be pulled
+     * back by the next snapshot, again and again while a key is held. */
+    clientStateRecordInput(&cs->clientState, pkt);
     return;
   }
 
@@ -2676,6 +2693,16 @@ PlayerBitMap clientSimGetVoiceTalkingMap(const ClientSim *cs) {
 bool clientSimGetVoiceEveryone(const ClientSim *cs) {
   if (cs == NULL) return false;
   return cs->voiceEveryoneInRound;
+}
+
+uint8_t clientSimGetServerPauseFlags(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return cs->serverPauseFlags;
+}
+
+uint8_t clientSimGetServerPauseReason(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return cs->serverPauseReason;
 }
 
 bool clientSimIsMapSkipVote(const ClientSim *cs, BYTE n) {

@@ -1884,6 +1884,8 @@ STR_MENU_PAUSE_GAME=Pause Game
 STR_MENU_RESUME_GAME=Resume Game
 STR_PAUSE_NOTE=Paused
 STR_PAUSE_RESUME=Resume
+STR_PAUSE_NOTE_GAME=Game paused
+STR_PAUSE_NOTE_AI=AI players paused
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Talking — click to mute

@@ -24,13 +24,21 @@
  *  - the game pause: the world is the same before and after, the queued
  *    inputs are taken off, and the clock stands still;
  *  - a recording with a game pause in it plays back to the same world and
- *    the same length as one without. */
+ *    the same length as one without;
+ *  - CTRL_PAUSE_STATE: one event per change of the flags and none on a
+ *    timer, one in a join sync while a pause is on and none without, and
+ *    the client keeping what the last one said;
+ *  - a UDP client over the loopback harness: its own tank stays where the
+ *    server has it while the game is paused, and a client joining a paused
+ *    game is told so. */
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "global.h"
+#include "control_event.h"
 #include "client_command.h"
 #include "everard_map.h"
 #include "game_sim.h"
@@ -50,7 +58,12 @@
 #include "threads.h"
 #include "client_sim.h"
 #include "client_sim_internal.h"
+#include "client_sim_control.h"     /* clientSimApplyControl */
+#include "client_net.h"             /* clientBuildInputPacket, clientSimNetSendInput */
+#include "client_connect_state.h"
+#include "client_enums.h"           /* tankButton */
 #include "replay_harness.h"
+#include "loopback_harness.h"
 #include "test_harness.h"
 
 /* Frames a second, as server_sim_pause.c counts them. */
@@ -81,8 +94,8 @@ int run_sim_pause_manual_not_resumed_by_join(void) {
     ServerSim *sim = makeEmptyRunningSim();
     UT_ASSERT(sim != NULL);
     UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
-    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_BOTS, true));
-    UT_ASSERT_MSG(!serverSimSetManualPause(sim, SIM_PAUSE_BOTS, true),
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_BOTS, true, SIM_PAUSE_WHO_CONSOLE));
+    UT_ASSERT_MSG(!serverSimSetManualPause(sim, SIM_PAUSE_BOTS, true, SIM_PAUSE_WHO_CONSOLE),
                   "a second pause must report no change");
     char status[256];
     serverSimFormatPauseStatus(sim, status, sizeof(status));
@@ -97,19 +110,19 @@ int run_sim_pause_manual_not_resumed_by_join(void) {
     UT_ASSERT_MSG(strstr(status, "bots: paused (manual, 10 s)") != NULL,
                   "status: '%s'", status);
 
-    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_BOTS, false));
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_BOTS, false, SIM_PAUSE_WHO_CONSOLE));
     UT_ASSERT(!serverSimAreBotsPaused(sim) && !sim->botMgr.paused);
 
     /* The same for the game. */
-    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, true));
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, true, SIM_PAUSE_WHO_CONSOLE));
     serverSimAddPlayer(sim, 2, "Second", false);
     frames(sim, FPS);
     UT_ASSERT(serverSimIsGamePaused(sim) && !serverSimAreBotsPaused(sim));
-    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, false));
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, false, SIM_PAUSE_WHO_CONSOLE));
     UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
 
     /* A bad target changes nothing. */
-    UT_ASSERT(!serverSimSetManualPause(sim, SIM_PAUSE_TARGET_COUNT, true));
+    UT_ASSERT(!serverSimSetManualPause(sim, SIM_PAUSE_TARGET_COUNT, true, SIM_PAUSE_WHO_CONSOLE));
     UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
     serverSimDestroy(sim);
     return 0;
@@ -227,7 +240,7 @@ int run_sim_pause_bots_no_budget_kill(void) {
         serverSimTick(sim);
     }
 
-    serverSimSetManualPause(sim, SIM_PAUSE_BOTS, true);
+    serverSimSetManualPause(sim, SIM_PAUSE_BOTS, true, SIM_PAUSE_WHO_CONSOLE);
     bool brakeOnly = true;
     for (int f = 0; f < 200; f++) {
         for (int i = 0; i < 2; i++) {
@@ -277,7 +290,7 @@ int run_sim_pause_bots_no_budget_kill(void) {
         UT_ASSERT_MSG(botManagerIsBot(sim, kBots[i]),
                       "a paused bot must stay in the game (bot %d)", (int)kBots[i]);
     }
-    serverSimSetManualPause(sim, SIM_PAUSE_BOTS, false);
+    serverSimSetManualPause(sim, SIM_PAUSE_BOTS, false, SIM_PAUSE_WHO_CONSOLE);
     UT_ASSERT(!sim->botMgr.paused);
     serverSimDestroyBots(sim);
     ut_brain_stub_tick_ok(false);
@@ -376,7 +389,7 @@ int run_sim_pause_game_state_frozen(void) {
     captureWorld(sim, &before);
     UT_ASSERT_MSG(before.tanks[0].speed > 0, "the tank must be moving first");
 
-    serverSimSetManualPause(sim, SIM_PAUSE_GAME, true);
+    serverSimSetManualPause(sim, SIM_PAUSE_GAME, true, SIM_PAUSE_WHO_CONSOLE);
     for (uint32_t f = 0; f < 10 * FPS; f++) {
         queueDriveInput(sim, &nextTick);
         serverSimLocalTick(sim, frame++, NULL, NULL);
@@ -395,7 +408,7 @@ int run_sim_pause_game_state_frozen(void) {
                   (unsigned)(nextTick - 1));
     UT_ASSERT(serverSimGetPauseSeconds(sim, SIM_PAUSE_GAME) == 10);
 
-    serverSimSetManualPause(sim, SIM_PAUSE_GAME, false);
+    serverSimSetManualPause(sim, SIM_PAUSE_GAME, false, SIM_PAUSE_WHO_CONSOLE);
     for (int f = 0; f < 10; f++) {
         queueDriveInput(sim, &nextTick);
         serverSimLocalTick(sim, frame++, NULL, NULL);
@@ -424,11 +437,13 @@ static bool recordGame(const char *tag, bool withPause, ReplayHarness *h,
         serverSimLocalTick(h->sim, frame++, NULL, NULL);
     }
     if (withPause) {
-        serverSimSetManualPause(h->sim, SIM_PAUSE_GAME, true);
+        serverSimSetManualPause(h->sim, SIM_PAUSE_GAME, true,
+                                SIM_PAUSE_WHO_CONSOLE);
         for (uint32_t f = 0; f < 5 * FPS; f++) {
             serverSimLocalTick(h->sim, frame++, NULL, NULL);
         }
-        serverSimSetManualPause(h->sim, SIM_PAUSE_GAME, false);
+        serverSimSetManualPause(h->sim, SIM_PAUSE_GAME, false,
+                                SIM_PAUSE_WHO_CONSOLE);
     }
     for (int f = 0; f < 20; f++) {
         serverSimLocalTick(h->sim, frame++, NULL, NULL);
@@ -466,5 +481,401 @@ int run_sim_pause_recording_round_trip(void) {
                   "(%d ticks %u ms against %d ticks %u ms)",
                   ia.ticks, (unsigned)ia.totalTimeMs,
                   ib.ticks, (unsigned)ib.totalTimeMs);
+    return 0;
+}
+
+/* ── How the players are told (CTRL_PAUSE_STATE) ────────────────────── */
+
+/* What a bus subscriber has been sent: how many CTRL_PAUSE_STATE, the last
+ * one, and where in the stream the first of them and the first
+ * CTRL_PLAYER_JOIN came. */
+typedef struct {
+    int          count;
+    ControlEvent last;
+    int          seen;        /* events of every type so far */
+    int          firstPause;  /* index of the first CTRL_PAUSE_STATE, or -1 */
+    int          firstJoin;   /* index of the first CTRL_PLAYER_JOIN, or -1 */
+} PauseSeen;
+
+static void pauseSeenReset(PauseSeen *s) {
+    memset(s, 0, sizeof(*s));
+    s->firstPause = -1;
+    s->firstJoin  = -1;
+}
+
+static void pauseCount(void *ctx, const ControlEvent *evt) {
+    PauseSeen *s = (PauseSeen *)ctx;
+    if (evt->type == CTRL_PAUSE_STATE) {
+        if (s->firstPause < 0) {
+            s->firstPause = s->seen;
+        }
+        s->count++;
+        s->last = *evt;
+    } else if (evt->type == CTRL_PLAYER_JOIN && s->firstJoin < 0) {
+        s->firstJoin = s->seen;
+    }
+    s->seen++;
+}
+
+/* Expect exactly `n` events so far, the last of them with these fields. */
+#define PAUSE_EXPECT(s, n, f, r, w, what)                                     \
+    UT_ASSERT_MSG((s).count == (n) &&                                         \
+                  (s).last.u.pauseState.flags == (f) &&                       \
+                  (s).last.u.pauseState.reason == (r) &&                      \
+                  (s).last.u.pauseState.who == (w),                           \
+                  "%s: %d event(s), last flags %u reason %u who %u; "         \
+                  "expected %d, flags %u reason %u who %u", (what),           \
+                  (s).count, (unsigned)(s).last.u.pauseState.flags,           \
+                  (unsigned)(s).last.u.pauseState.reason,                     \
+                  (unsigned)(s).last.u.pauseState.who, (n),                   \
+                  (unsigned)(f), (unsigned)(r), (unsigned)(w))
+
+/* One event for each change of the flags, none for a call that changes
+ * nothing, and none while the pause goes on. reason and who name the game
+ * pause while it is on, else the bot pause. */
+int run_sim_pause_notice(void) {
+    ServerSim       *sim = ut_make_running_sim("Host");
+    PauseSeen        seen;
+    SubscriberHandle h;
+    uint32_t         frame = 0;
+
+    UT_ASSERT(sim != NULL);
+    pauseSeenReset(&seen);
+    h = serverSimRegisterSubscriber(sim, pauseCount, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    UT_ASSERT_MSG(seen.count == 0, "a sync with nothing paused sent %d event(s)",
+                  seen.count);
+
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, true,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    PAUSE_EXPECT(seen, 1, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_MANUAL,
+                 SIM_PAUSE_WHO_CONSOLE, "game pause on");
+    UT_ASSERT(seen.last.u.pauseState.timeLeftSec == 0 &&
+              seen.last.u.pauseState.countdownSec == 0 &&
+              seen.last.u.pauseState.pausesLeft == 0 &&
+              seen.last.u.pauseState.pausesPerPlayer == 0);
+
+    /* Three seconds of paused frames: nothing is sent again. */
+    for (uint32_t f = 0; f < 3 * FPS; f++) {
+        serverSimLocalTick(sim, frame++, NULL, NULL);
+    }
+    PAUSE_EXPECT(seen, 1, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_MANUAL,
+                 SIM_PAUSE_WHO_CONSOLE, "three seconds of pause");
+
+    UT_ASSERT(!serverSimSetManualPause(sim, SIM_PAUSE_GAME, true, 0));
+    PAUSE_EXPECT(seen, 1, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_MANUAL,
+                 SIM_PAUSE_WHO_CONSOLE, "a second game pause on");
+
+    /* The bots from slot 0: the event still names the game pause's cause. */
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_BOTS, true, 0));
+    PAUSE_EXPECT(seen, 2, SIM_PAUSE_FLAG_GAME | SIM_PAUSE_FLAG_BOTS,
+                 SIM_PAUSE_REASON_MANUAL, SIM_PAUSE_WHO_CONSOLE,
+                 "bot pause on under a game pause");
+
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, false,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    PAUSE_EXPECT(seen, 3, SIM_PAUSE_FLAG_BOTS, SIM_PAUSE_REASON_MANUAL, 0,
+                 "game pause off, bot pause on");
+
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_BOTS, false,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    PAUSE_EXPECT(seen, 4, 0, SIM_PAUSE_REASON_NONE, SIM_PAUSE_WHO_NONE,
+                 "bot pause off");
+
+    serverSimUnregisterSubscriber(sim, h);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* A subscriber that joins while the game is paused is given one
+ * CTRL_PAUSE_STATE with the flags, ahead of the player-join roster. One that
+ * joins with nothing paused is given none: nothing paused is where every
+ * client starts. */
+int run_sim_pause_join_sync(void) {
+    ServerSim       *sim = ut_make_running_sim("Host");
+    PauseSeen        seen;
+    SubscriberHandle h;
+
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, true,
+                                      SIM_PAUSE_WHO_CONSOLE));
+
+    pauseSeenReset(&seen);
+    h = serverSimRegisterSubscriber(sim, pauseCount, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    PAUSE_EXPECT(seen, 1, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_MANUAL,
+                 SIM_PAUSE_WHO_CONSOLE, "a sync of a paused game");
+    UT_ASSERT_MSG(seen.firstJoin >= 0, "the sync carried no CTRL_PLAYER_JOIN");
+    UT_ASSERT_MSG(seen.firstPause < seen.firstJoin,
+                  "CTRL_PAUSE_STATE came at %d, after the first "
+                  "CTRL_PLAYER_JOIN at %d", seen.firstPause, seen.firstJoin);
+    serverSimUnregisterSubscriber(sim, h);
+
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, false,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    pauseSeenReset(&seen);
+    h = serverSimRegisterSubscriber(sim, pauseCount, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    UT_ASSERT_MSG(seen.count == 0,
+                  "a sync with nothing paused sent %d CTRL_PAUSE_STATE",
+                  seen.count);
+    UT_ASSERT(seen.firstJoin >= 0);
+    serverSimUnregisterSubscriber(sim, h);
+
+    serverSimDestroy(sim);
+    return 0;
+}
+
+static void applyPauseState(ClientSim *cs, uint8_t flags, uint8_t reason,
+                            uint8_t who) {
+    ControlEvent evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.type = CTRL_PAUSE_STATE;
+    evt.u.pauseState.flags  = flags;
+    evt.u.pauseState.reason = reason;
+    evt.u.pauseState.who    = who;
+    clientSimApplyControl(cs, &evt);
+}
+
+/* The client keeps what the last event said, and an event with no flags
+ * clears it. */
+int run_client_pause_state_apply(void) {
+    ClientSim *cs = clientSimAlloc();
+
+    UT_ASSERT(cs != NULL);
+    clientSimCreate(cs);
+    UT_ASSERT(clientSimGetServerPauseFlags(cs) == 0);
+    UT_ASSERT(clientSimGetServerPauseReason(cs) == SIM_PAUSE_REASON_NONE);
+
+    applyPauseState(cs, SIM_PAUSE_FLAG_GAME | SIM_PAUSE_FLAG_BOTS,
+                    SIM_PAUSE_REASON_MANUAL, SIM_PAUSE_WHO_CONSOLE);
+    UT_ASSERT(clientSimGetServerPauseFlags(cs) ==
+              (SIM_PAUSE_FLAG_GAME | SIM_PAUSE_FLAG_BOTS));
+    UT_ASSERT(clientSimGetServerPauseReason(cs) == SIM_PAUSE_REASON_MANUAL);
+    UT_ASSERT(cs->serverPauseWho == SIM_PAUSE_WHO_CONSOLE);
+
+    applyPauseState(cs, SIM_PAUSE_FLAG_BOTS, SIM_PAUSE_REASON_MANUAL, 3);
+    UT_ASSERT(clientSimGetServerPauseFlags(cs) == SIM_PAUSE_FLAG_BOTS);
+    UT_ASSERT(cs->serverPauseWho == 3);
+
+    applyPauseState(cs, 0, SIM_PAUSE_REASON_NONE, SIM_PAUSE_WHO_NONE);
+    UT_ASSERT(clientSimGetServerPauseFlags(cs) == 0);
+    UT_ASSERT(clientSimGetServerPauseReason(cs) == SIM_PAUSE_REASON_NONE);
+
+    UT_ASSERT(clientSimGetServerPauseFlags(NULL) == 0);
+    UT_ASSERT(clientSimGetServerPauseReason(NULL) == 0);
+    clientSimDestroy(cs);
+    return 0;
+}
+
+/* ── A UDP client over the loopback harness ─────────────────────────── */
+
+#define GP_CONNECT_MAX   600
+#define GP_ESTABLISH_MAX 600
+#define GP_SETTLE        60
+#define GP_PAUSE_PUMPS   300
+#define GP_STATE_MAX     60
+#define GP_RESUME_PUMPS  60
+
+static uint32_t gpClientTick;
+
+static bool gpConnected(LoopbackHarness *h, void *user) {
+    (void)user;
+    return clientSimGetConnectState(h->cs) == CLIENT_CONNECT_CONNECTED;
+}
+
+static bool gpHaveTank(LoopbackHarness *h, void *user) {
+    BYTE mx = 0, my = 0;
+    (void)user;
+    return clientSimGetMyTankMapPos(h->cs, &mx, &my) == TRUE;
+}
+
+static bool gpGamePaused(LoopbackHarness *h, void *user) {
+    (void)user;
+    return (clientSimGetServerPauseFlags(h->cs) & SIM_PAUSE_FLAG_GAME) != 0;
+}
+
+static bool gpNothingPaused(LoopbackHarness *h, void *user) {
+    (void)user;
+    return clientSimGetServerPauseFlags(h->cs) == 0;
+}
+
+/* One half of a frame the way a frontend runs it: built, predicted, sent. */
+static void gpFeedOne(LoopbackHarness *h, tankButton tb, bool isGameTick) {
+    InputPacket pkt;
+    BYTE slot = clientSimGetMyPlayerNum(h->cs);
+    clientBuildInputPacket(h->cs, &pkt, tb, false, false, false, isGameTick,
+                           slot, gpClientTick);
+    if (isGameTick) {
+        clientSimGameTick(h->cs, &pkt, false);
+    } else {
+        clientSimKeysTick(h->cs, &pkt);
+    }
+    clientSimNetSendInput(h->cs, &pkt);
+    gpClientTick++;
+}
+
+static void gpFeedFrame(LoopbackHarness *h, tankButton tb) {
+    gpFeedOne(h, tb, false);
+    gpFeedOne(h, tb, true);
+}
+
+/* A remote client holds accelerate and turn through a game pause on a real
+ * UDP loopback server. The server tank must not move, the client must be
+ * told the game is paused, and once it has been, the client's own tank must
+ * stay where the server has it: no predicted move that the next snapshot
+ * pulls back. After the resume the flags read 0 and the tank moves again on
+ * both sides. */
+int run_loopback_game_pause_prediction(void) {
+    LoopbackHarness h;
+    int at;
+    BYTE slot;
+    WORLD sx0, sy0, sx, sy, cx, cy;
+
+    memset(&h, 0, sizeof(h));
+    gpClientTick = 1;
+    if (!loopbackHarnessStart(&h, "Pauser", false, NULL, 0x9A05Eu)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("harness start failed");
+    }
+    loopbackHarnessUseVirtualClock(&h, true);
+    if (loopbackHarnessPumpUntil(&h, GP_CONNECT_MAX, gpConnected, NULL) < 0 ||
+        loopbackHarnessPumpUntil(&h, GP_ESTABLISH_MAX, gpHaveTank, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the client never reached a running game with a tank");
+    }
+    slot = clientSimGetMyPlayerNum(h.cs);
+    at = -1;
+    for (int i = 0; i < GP_ESTABLISH_MAX; i++) {
+        gpFeedFrame(&h, TLEFTACCEL);
+        loopbackHarnessPump(&h);
+        if (h.sim->lastProcessedInput[slot] > 0) {
+            at = i;
+            break;
+        }
+    }
+    if (at < 0 || MY_TANK(h.cs) == NULL) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the input stream never started");
+    }
+    for (int i = 0; i < GP_SETTLE; i++) {
+        gpFeedFrame(&h, TLEFTACCEL);
+        loopbackHarnessPump(&h);
+    }
+    if (tankGetSpeed(&h.sim->sim.tanks[slot]) == 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the tank must be moving before the pause");
+    }
+
+    serverSimSetManualPause(h.sim, SIM_PAUSE_GAME, true, SIM_PAUSE_WHO_CONSOLE);
+    tankGetWorld(&h.sim->sim.tanks[slot], &sx0, &sy0);
+    int toldAt = -1;
+    int offPumps = 0;
+    int checked = 0;
+    int maxOff = 0;
+    for (int i = 0; i < GP_PAUSE_PUMPS; i++) {
+        gpFeedFrame(&h, TLEFTACCEL);
+        loopbackHarnessPump(&h);
+        tankGetWorld(&h.sim->sim.tanks[slot], &sx, &sy);
+        if (sx != sx0 || sy != sy0) {
+            loopbackHarnessStop(&h);
+            UT_FAIL("the server tank moved in a game pause (pump %d)", i);
+        }
+        if (toldAt < 0 && gpGamePaused(&h, NULL)) {
+            toldAt = i;
+        }
+        /* A few pumps for the inputs sent before the event to come back. */
+        if (toldAt >= 0 && i > toldAt + 10) {
+            tankGetWorld(&MY_TANK(h.cs), &cx, &cy);
+            int off = abs((int)cx - (int)sx) + abs((int)cy - (int)sy);
+            checked++;
+            if (off != 0) {
+                offPumps++;
+            }
+            if (off > maxOff) {
+                maxOff = off;
+            }
+        }
+    }
+    fprintf(stderr, "  game pause: told after %d pump(s); client tank off "
+                    "the server tank in %d of %d pumps, by up to %d world "
+                    "units\n", toldAt, offPumps, checked, maxOff);
+    if (toldAt < 0 || toldAt > GP_STATE_MAX) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the client must be told of the game pause within %d pumps "
+                "(got %d)", GP_STATE_MAX, toldAt);
+    }
+    if (offPumps != 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the client tank left the server tank in %d of %d pumps (up "
+                "to %d world units): a predicted move that a snapshot pulls "
+                "back", offPumps, checked, maxOff);
+    }
+
+    serverSimSetManualPause(h.sim, SIM_PAUSE_GAME, false, SIM_PAUSE_WHO_CONSOLE);
+    for (int i = 0; i < GP_RESUME_PUMPS; i++) {
+        gpFeedFrame(&h, TLEFTACCEL);
+        loopbackHarnessPump(&h);
+    }
+    tankGetWorld(&h.sim->sim.tanks[slot], &sx, &sy);
+    tankGetWorld(&MY_TANK(h.cs), &cx, &cy);
+    bool serverMoved = (sx != sx0 || sy != sy0);
+    bool clientMoved = (cx != sx0 || cy != sy0);
+    bool flagsClear  = clientSimGetServerPauseFlags(h.cs) == 0;
+    loopbackHarnessStop(&h);
+    UT_ASSERT_MSG(flagsClear, "the resume must clear the client's flags");
+    UT_ASSERT_MSG(serverMoved && clientMoved,
+                  "the tank must move again after the resume (server %d, "
+                  "client %d)", (int)serverMoved, (int)clientMoved);
+    return 0;
+}
+
+/* Run on the fresh server before the client connects. */
+static void gpPauseBeforeJoin(LoopbackHarness *h, void *user) {
+    (void)user;
+    serverSimSetManualPause(h->sim, SIM_PAUSE_GAME, true, SIM_PAUSE_WHO_CONSOLE);
+}
+
+/* The game is paused before the client connects. The client still completes
+ * its join, map download included, has its tank, and is told the game is
+ * paused by its join sync. After the resume its flags read 0. */
+int run_loopback_join_paused_game(void) {
+    LoopbackHarness h;
+
+    memset(&h, 0, sizeof(h));
+    if (!loopbackHarnessStartPrepared(&h, "LateJoiner", false, NULL, 0x9A06Eu,
+                                      gpPauseBeforeJoin, NULL)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("harness start failed");
+    }
+    loopbackHarnessUseVirtualClock(&h, true);
+    if (!serverSimIsGamePaused(h.sim)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the game must be paused before the client joins");
+    }
+    if (loopbackHarnessPumpUntil(&h, GP_CONNECT_MAX, gpConnected, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the client never connected to the paused game");
+    }
+    if (loopbackHarnessPumpUntil(&h, GP_ESTABLISH_MAX, gpHaveTank, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the client never had its tank in the paused game");
+    }
+    if (loopbackHarnessPumpUntil(&h, GP_STATE_MAX, gpGamePaused, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the joiner was never told the game is paused");
+    }
+    if (!serverSimIsGamePaused(h.sim)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the join ended the game pause");
+    }
+
+    serverSimSetManualPause(h.sim, SIM_PAUSE_GAME, false, SIM_PAUSE_WHO_CONSOLE);
+    int cleared = loopbackHarnessPumpUntil(&h, GP_STATE_MAX, gpNothingPaused,
+                                           NULL);
+    loopbackHarnessStop(&h);
+    UT_ASSERT_MSG(cleared >= 0,
+                  "the joiner's flags did not read 0 within %d pumps of the "
+                  "resume", GP_STATE_MAX);
     return 0;
 }

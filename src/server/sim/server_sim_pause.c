@@ -26,12 +26,16 @@
  *  on and the status line for the console. The bot manager
  *  reads botMgr.paused; serverSimLocalTick reads
  *  serverSimIsGamePaused and runs serverSimPausedGameFrame
- *  in place of the sim tick.
+ *  in place of the sim tick. Clients are told the state by
+ *  CTRL_PAUSE_STATE, published here on each change of the
+ *  flags.
  *********************************************************/
 
 #include <stdio.h>
+#include <string.h>
 
 #include "global.h"
+#include "control_event.h"
 #include "server_sim.h"
 #include "server_sim_internal.h"
 #include "server_sim_lifecycle.h"   /* the tick steps defined here */
@@ -54,9 +58,32 @@ static uint8_t computeFlags(const ServerSim *sim) {
     return flags;
 }
 
+void serverSimFillPauseStateEvent(const ServerSim *sim, ControlEvent *evt) {
+    memset(evt, 0, sizeof(*evt));
+    evt->type = CTRL_PAUSE_STATE;
+    evt->u.pauseState.reason = SIM_PAUSE_REASON_NONE;
+    evt->u.pauseState.who    = SIM_PAUSE_WHO_NONE;
+    if (sim == NULL) {
+        return;
+    }
+    evt->u.pauseState.flags = sim->pause.flags;
+    /* The game pause is the one a player sees first, so its cause is the
+     * one named when both are on. A manual order is the only cause. The
+     * timeout fields stay 0: no pause has a time limit, a countdown or a
+     * player's count of pauses. */
+    if ((sim->pause.flags & SIM_PAUSE_FLAG_GAME) != 0) {
+        evt->u.pauseState.reason = SIM_PAUSE_REASON_MANUAL;
+        evt->u.pauseState.who    = sim->pause.who[SIM_PAUSE_GAME];
+    } else if ((sim->pause.flags & SIM_PAUSE_FLAG_BOTS) != 0) {
+        evt->u.pauseState.reason = SIM_PAUSE_REASON_MANUAL;
+        evt->u.pauseState.who    = sim->pause.who[SIM_PAUSE_BOTS];
+    }
+}
+
 /* Bring the derived state up to date after any change: the flags, the
- * start frame of each pause that has just come on, the bot manager's flag
- * and a console line for each edge. */
+ * start frame of each pause that has just come on, the bot manager's flag,
+ * a console line for each edge, and one CTRL_PAUSE_STATE to every
+ * subscriber when the flags have changed. */
 static void refreshPause(ServerSim *sim) {
     uint8_t before = sim->pause.flags;
     uint8_t after  = computeFlags(sim);
@@ -92,9 +119,18 @@ static void refreshPause(ServerSim *sim) {
         }
         serverSimConsoleMessage(msg);
     }
+    /* Once for this change, after the console lines. Nothing sends it
+     * again until the flags change: the control channel is reliable, and a
+     * joiner is given it in its sync. */
+    {
+        ControlEvent evt;
+        serverSimFillPauseStateEvent(sim, &evt);
+        serverSimPublishControl(sim, &evt);
+    }
 }
 
-bool serverSimSetManualPause(ServerSim *sim, SimPauseTarget target, bool on) {
+bool serverSimSetManualPause(ServerSim *sim, SimPauseTarget target, bool on,
+                             uint8_t who) {
     if (sim == NULL || !validTarget(target)) {
         return false;
     }
@@ -102,6 +138,9 @@ bool serverSimSetManualPause(ServerSim *sim, SimPauseTarget target, bool on) {
         return false;
     }
     sim->pause.manual[target] = on;
+    if (on) {
+        sim->pause.who[target] = who;
+    }
     refreshPause(sim);
     return true;
 }

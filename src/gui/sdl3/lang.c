@@ -2377,6 +2377,11 @@ static const LangEntry langTable[] = {
     {4010, "Paused"},
     {4011, "Resume"},
 
+    /* Game view — the note shown while the server has paused the whole game
+       or its AI players */
+    {4012, "Game paused"},
+    {4013, "AI players paused"},
+
     /* Voice settings — which microphone and which speakers voice uses */
     {2060, "Microphone"},
     {2061, "Playback device"},

@@ -112,7 +112,7 @@ change and a return to the lobby: the next game starts paused. A manual
 game pause stops the return to the lobby when the last human leaves,
 because that return is part of the game tick. Bots count as players for
 `-autoclose` and the empty-server reset, so a paused bot game does not
-close or reset.
+close or reset. Players see a note on the screen while a pause is on.
 
 `-cmd-stdin` takes the same commands as `pause_bots`, `resume_bots`,
 `pause_game`, `resume_game` and `pause_status`. While the game is paused,

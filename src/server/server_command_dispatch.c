@@ -839,7 +839,8 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
         if (p->target != SIM_PAUSE_BOTS && p->target != SIM_PAUSE_GAME) {
             return CMD_REJECT_INVALID;
         }
-        (void)serverSimSetManualPause(sim, (SimPauseTarget)p->target, p->paused);
+        (void)serverSimSetManualPause(sim, (SimPauseTarget)p->target, p->paused,
+                                      (uint8_t)senderSlot);
         return CMD_OK;
     }
     case CMD_LOCK_TOGGLE: {

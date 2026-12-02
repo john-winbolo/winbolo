@@ -5087,6 +5087,14 @@ Transport transportUdpClientCreate(ClientSim *clientSim,
      * ends with CTRL_LOBBY_SYNC_COMPLETE, which re-sets it true. */
     if (c->clientSim != NULL) {
         c->clientSim->lobbySyncSettled = false;
+        /* Forget any pause state from an earlier connection. The server's
+         * join sync carries CTRL_PAUSE_STATE only while a pause is on, so
+         * nothing else would clear it; a paused server's sync sets it again.
+         * Nothing of the new sync can have been applied yet: no packet has
+         * been sent. */
+        c->clientSim->serverPauseFlags  = 0;
+        c->clientSim->serverPauseReason = SIM_PAUSE_REASON_NONE;
+        c->clientSim->serverPauseWho    = SIM_PAUSE_WHO_NONE;
     }
     c->joinAttempts = 0;
     c->haveJoinCookie = false; /* acquire a cookie via PACKET_JOIN_CHALLENGE */
