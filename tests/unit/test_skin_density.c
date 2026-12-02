@@ -492,14 +492,16 @@ int run_skin_density_scan(void) {
 }
 
 /* The scale a view builds its tile sheet at for a draw zoom: the zoom itself
-   up to TILE_ATLAS_MAX_SCALE, then the largest divisor of the zoom no greater
-   than that, and never below 1. */
+   up to TILE_ATLAS_MAX_SCALE, then the largest divisor of the zoom above 1 no
+   greater than that, or the cap itself when there is no such divisor, and
+   never below 1. */
 int run_tile_atlas_scale_for(void) {
     static const struct { int zoom, scale; } kCases[] = {
         { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 }, { 5, 5 },
         { 6, 6 }, { 7, 7 }, { 8, 8 }, { 9, 3 }, { 10, 5 },
-        { 12, 6 }, { 14, 7 }, { 16, 8 }, { 18, 6 }, { 20, 5 },
-        { 0, 1 }, { -1, 1 }, { -16, 1 }
+        { 11, 8 }, { 12, 6 }, { 13, 8 }, { 14, 7 }, { 15, 5 },
+        { 16, 8 }, { 17, 8 }, { 18, 6 }, { 19, 8 }, { 20, 5 },
+        { 23, 8 }, { 0, 1 }, { -1, 1 }, { -16, 1 }
     };
     UT_ASSERT_MSG(TILE_ATLAS_MAX_SCALE == 8,
                   "TILE_ATLAS_MAX_SCALE is %d; the cases below assume 8",

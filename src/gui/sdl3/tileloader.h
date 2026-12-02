@@ -106,13 +106,19 @@ void tileLoaderCleanup(void);
  * PURPOSE:
  *   The scale to build a view's tile sheet at for a
  *   given draw zoom (screen pixels per game pixel).
- *   Capped at TILE_ATLAS_MAX_SCALE, and reduced to a
- *   divisor of the draw zoom: whatever the sheet does
- *   not supply is made up by magnifying it, and only a
+ *   Up to TILE_ATLAS_MAX_SCALE it is the draw zoom
+ *   itself. Above the cap it is the largest divisor of
+ *   the draw zoom within the cap: whatever the sheet
+ *   does not supply is made up by magnifying it, and a
  *   whole-number ratio magnifies evenly. A draw zoom of
  *   9 takes a 3x sheet tripled, not an 8x sheet at
- *   1.125:1. Never below 1, so 0 and negative zooms
- *   take the 1x sheet.
+ *   1.125:1. A draw zoom above the cap whose only such
+ *   divisor is 1 (11, 13, 17, 19, ...) takes the cap
+ *   instead: 11 draws the 8x sheet at 11/8, which keeps
+ *   much more detail than the 1x sheet magnified 11
+ *   times. Callers must therefore not assume the sheet
+ *   scale divides the draw zoom. Never below 1, so 0
+ *   and negative zooms take the 1x sheet.
  *********************************************************/
 int tileLoaderAtlasScaleFor(int drawZoom);
 

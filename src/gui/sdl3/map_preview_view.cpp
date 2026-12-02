@@ -1408,9 +1408,11 @@ extern "C" void mapPreviewViewRenderOffscreen(MapPreviewView *v,
     /* Above 1x the squares are drawn from a sheet built for the size they
      * are drawn at (see viewRenderTilesToOffscreen). On this path the
      * offscreen is the view's size, so that size is the zoom step itself:
-     * 16 * zoom offscreen pixels a square. A zoom whose scale comes out at
-     * 1 (11x, 13x) or whose sheet could not be built keeps the map atlas
-     * magnified, which is the same 1x art. */
+     * 16 * zoom offscreen pixels a square. The sheet scale need not divide
+     * the zoom (11x and 13x draw the 8x sheet at 11/8 and 13/8): the squares
+     * and boats take their source and destination sizes separately. A zoom
+     * whose sheet could not be built keeps the map atlas magnified, which is
+     * the same 1x art. */
     SDL_Texture *squareSheet = NULL;
     int squareSheetScale = 1;
     if (v->zoomLevel > 1.0f) {

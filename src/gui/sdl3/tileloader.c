@@ -50,10 +50,18 @@ BOLO_STATIC_ASSERT(TILE_MAP_COUNT <= SKIN_DENSITY_MAX_SPRITES,
 BOLO_STATIC_ASSERT(TILE_ATLAS_MAX_SCALE == SKIN_DENSITY_MAX,
                    tile_atlas_cap_is_skin_density_max);
 
+/* Up to the cap the sheet is built at the draw zoom itself. Above it, the
+ * largest divisor of the zoom within the cap, so the sheet is magnified by a
+ * whole number. A zoom above the cap with no such divisor (11, 13, 17, ...)
+ * takes the cap: the 8x sheet magnified 11/8 keeps much more of the art than
+ * the 1x sheet magnified 11 times. */
 int tileLoaderAtlasScaleFor(int drawZoom) {
-    int s = (drawZoom > TILE_ATLAS_MAX_SCALE) ? TILE_ATLAS_MAX_SCALE : drawZoom;
-    while (s > 1 && (drawZoom % s) != 0) s--;
-    return (s < 1) ? 1 : s;
+    if (drawZoom <= 1) return 1;
+    if (drawZoom <= TILE_ATLAS_MAX_SCALE) return drawZoom;
+    for (int s = TILE_ATLAS_MAX_SCALE; s > 1; s--) {
+        if ((drawZoom % s) == 0) return s;
+    }
+    return TILE_ATLAS_MAX_SCALE;
 }
 
 /* HUD art: the menu indents, the status pane items, the gunsight, the
