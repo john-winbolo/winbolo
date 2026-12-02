@@ -886,12 +886,24 @@ did.
   round tree, or in the miniature look (and with `Trees=Firs`) its fir or
   broadleaf. So a skin may give two trees and have the rest built in.
 - A far crown that is missing or refused is made from the whole tree, where
-  that has no more triangles than a far crown may, and is the built-in far
-  crown of its kind otherwise. A far crown with no whole tree beside it is
+  that has no more than 64 triangles, and is the built-in far crown of its
+  kind otherwise. A far crown with no whole tree beside it is
   refused, and its kind is built in.
-- A whole tree may have at most 256 triangles, a far crown at most 64: about
-  as many as the miniature look's own firs. A forest plants thousands of
-  trees.
+- A whole tree may have at most 256 triangles, a far crown at most 128:
+  about as many as the miniature look's own, whose far crowns keep every
+  tier or ball of leaves, the trunk and a broadleaf's limbs. A forest plants
+  thousands of trees.
+- As a whole tree nears the distance where only its far crown is drawn, it
+  shrinks to a point inside the crown, so a far crown unlike its whole tree
+  takes over with no jump. A whole tree whose every vertex carries 4 more
+  than its sway in `_TAG`'s second number settles instead: it shrinks only
+  to nine tenths of its size, for a far crown that is the same tree with
+  fewer faces and a little inside it, so that the tree keeps its outline.
+  Such a tree stands in a forest's roof, on its rim and in its middle
+  alike, as its far crown without the parts named for `wood` and
+  `woodpale`, since nothing stands under a roof. The mark is dropped where
+  the far crown is missing or refused and the built-in one stands in.
+  `Scene3dExport` marks its firs and broadleaves so.
 - Seen from straight above, the whole tree and the far crown must each cover
   at least four fifths of what the built-in round tree or fir of the same
   kind covers, whichever covers less, so a forest still hides a tank in it.
@@ -914,9 +926,10 @@ did.
 - A tree from your files falls whole when its square is shot down, in either
   look. A built-in fir snaps off over a stump; a built-in round tree falls
   whole.
-- `Scene3dExport --pieces mytheme` writes the miniature look's firs as
-  `mytheme/3d/tree_0.glb` to `tree_9.glb` with their far crowns, named for
-  the palette's colours, to start from; the Miniature skin carries them. It
+- `Scene3dExport --pieces mytheme` writes the miniature look's firs and
+  broadleaves as `mytheme/3d/tree_0.glb` to `tree_9.glb` with their far
+  crowns, named for the palette's colours and with each vertex's sway, to
+  start from; the Miniature skin carries them. It
   writes the plain look's four round trees into `mytheme/3d-plain-trees`.
 
 ### The shell and the explosion

@@ -1306,7 +1306,10 @@ static bool exCaptureTree(ExSet *set, int slot, int form) {
       memcpy(e->normal, v->normal, sizeof(e->normal));
       memcpy(e->rgba, v->rgba, 4);
       e->tag[0] = SCENE3D_VERTEX_MATERIAL(v->tag[0]);
-      e->tag[1] = 0.0f;
+      /* How far it sways, as the built-in tree's own vertex has it, which
+         also says where the drawer shrinks it to; a whole fir or broadleaf
+         carries SCENE3D_CARRY_SETTLE too. */
+      e->tag[1] = v->tag[1];
       e->cls = -1;
       if (groupCls[g] >= 0) {
         int light = (int)ceilf(groupLight[g] * 20.0f - 1e-4f);

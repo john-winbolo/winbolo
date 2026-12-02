@@ -417,6 +417,13 @@ VertexOutput main(VertexInput input) {
     if (canopy && carried > 3.5) {
       carried -= 4.0;
     }
+    /* A whole tree whose far crown has every part of it carries 4 more
+     * (SCENE3D_CARRY_SETTLE): it shrinks only a little into that crown. */
+    bool settles = false;
+    if (leaves && carried > 3.5) {
+      carried -= 4.0;
+      settles = true;
+    }
     /* A spare tree (SCENE3D_CARRY_SPARE) is left out of a frame that draws
      * fewer of them. */
     if (carried > 1.5) {
@@ -428,7 +435,9 @@ VertexOutput main(VertexInput input) {
        * part of the way to uEye.w, where it is no longer drawn, so that it
        * goes into the crown that stands in for it and nothing changes at
        * once. Where its trunk is comes beside its material: two whole
-       * numbers under 128. */
+       * numbers under 128. One that settles shrinks to 0.9 of its size
+       * (SCENE3D_LEAF_SETTLED), which its far crown, the same tree a little
+       * inside, then stands just outside of. */
       float east = floor(anchor / 128.0);
       float south = anchor - east * 128.0;
       if (east > 0.5) {
@@ -437,7 +446,8 @@ VertexOutput main(VertexInput input) {
                                            (up - 0.5) * 0.93,
                                            (south - 64.0) / 128.0);
         float away = length(trunk - uEye.xyz);
-        float keep = 1.0 - smoothstep(uEye.w * 0.65, uEye.w, away);
+        float keep = 1.0 - (settles ? 0.1 : 1.0) *
+                               smoothstep(uEye.w * 0.65, uEye.w, away);
         world.xyz = lerp(trunk, world.xyz, keep);
       }
     }

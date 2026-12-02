@@ -291,10 +291,14 @@ typedef struct Scene3dSkinProvider {
 #define SCENE3D_SKIN_TREE_TRIS_MAX 256u
 /* The most a far crown (tree_<n>_far.glb) may have: far fewer, since the
  * crowns are drawn at every distance, cast every tree's shadow and make the
- * middle of every forest. The round trees' crowns have 10 and the miniature
- * look's 28 to 60, so a forest of the skin's crowns is at most about as many
- * as the miniature look's own. */
-#define SCENE3D_SKIN_TREE_CROWN_TRIS_MAX 64u
+ * middle of every forest. The round trees' crowns have 10, and the
+ * miniature look's 54 to 98, since each keeps every tier or ball of leaves,
+ * the trunk and a broadleaf's limbs so that its whole tree settles into it
+ * with its outline kept (SCENE3D_CARRY_SETTLE). */
+#define SCENE3D_SKIN_TREE_CROWN_TRIS_MAX 128u
+/* The most triangles a whole tree may have to stand as its own far crown,
+ * where its tree_<n>_far.glb is missing or refused. */
+#define SCENE3D_SKIN_TREE_CROWN_FROM_WHOLE 64u
 /* How much of what the built-in tree of the same variant covers, seen from
  * straight above, a skin's whole tree and its far crown must each cover, so
  * that a forest still hides a tank in it from a camera overhead. A round

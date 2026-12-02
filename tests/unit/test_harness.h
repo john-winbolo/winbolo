@@ -5631,6 +5631,7 @@ int run_scene3d_skin_trees_image_alpha(void);
 /* A skin's tree parts named for a colour class, and the miniature look's
  * firs filling the variants a skin does not give (test_scene3d_skin_trees.c). */
 int run_scene3d_skin_trees_classes(void);
+int run_scene3d_skin_trees_settle(void);
 int run_scene3d_ground_tree_fill(void);
 /* One skin for every view of it, and a provider's context handed back
  * (test_scene3d_skin_share.c). */

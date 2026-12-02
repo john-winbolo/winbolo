@@ -600,7 +600,8 @@ void scene3dGroundSetTrees(int trees, int slots);
 
 /* The miniature look's own tree of variant `slot` (0 to SCENE3D_TREE_SLOTS
  * - 1) in one of the forms of a model tree: 0 whole, 1 its far crown, 2 that
- * crown on a trunk, 3 its top, standing at the origin facing north at a
+ * crown on a trunk, 3 its crown with no wood, which it stands as in a roof,
+ * rim and middle alike, standing at the origin facing north at a
  * scale of 1, coloured by palette (NULL the built-in one). A fir, or for one
  * variant in five a broadleaf. It is what the forest builds where a skin
  * gives some of its trees and the rest are built in, in the miniature look

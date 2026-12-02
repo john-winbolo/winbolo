@@ -8144,6 +8144,14 @@ static bool makeTrees(GroundScratch *scratch, unsigned variant) {
   return true;
 }
 
+/* Whether a variant's whole tree settles into its far crown
+ * (SCENE3D_CARRY_SETTLE): then its far crown has its trunk and limbs, and
+ * its top form is the crown without them. */
+static bool treeSettles(const GroundScratch *scratch, unsigned variant) {
+  const Scene3dMesh *m = &scratch->tree[variant];
+  return m->vertCount > 0 && m->verts[0].tag[1] > SCENE3D_CARRY_SETTLE - 0.5f;
+}
+
 /* Where a variant's trees are placed: the mesh of its image, or out. Where
  * there is no room for the image, every form of the variant loses its
  * texture coordinates and goes in out from then on. */
@@ -8209,6 +8217,10 @@ static float ultraNoise(float x, float y);
 #define UT_EDGE     2 /* that crown on a trunk, at a forest's outer row */
 #define UT_ROOF     3 /* its crown on a roof's rim, underside and all */
 #define UT_ROOF_TOP 4 /* the top of that crown alone, further in */
+#define UT_CROWN    5 /* every ball and tier, with no wood and no tier's
+                         underside: the crown in a roof of the variants a
+                         model tree's forms are built for (firFill), rim
+                         and middle */
 
 /* One tree being built. */
 typedef struct UTree {
@@ -8227,6 +8239,8 @@ typedef struct UTree {
   bool           autumn;
   bool           lying;     /* wood lying on the ground: it neither sways
                                nor shrinks, and carries `carry` alone */
+  bool           settles;   /* whole, its far crown has every part of it:
+                               it carries SCENE3D_CARRY_SETTLE more */
   const uint8_t *tint;
   float          low;       /* 1 for a tree in the open at a forest's edge,
                                whose crown comes further down, 0 for one
@@ -8308,7 +8322,8 @@ static uint32_t utVert(UTree *t, const float p[3], const float n[3],
       }
       v->tag[0] += SCENE3D_LEAF_ANCHOR(v->pos[0] - t->foot[0],
                                        v->pos[2] - t->foot[2]);
-      v->tag[1] = utCarry(above, t->target) + t->carry;
+      v->tag[1] = utCarry(above, t->target) + t->carry +
+                  (t->settles ? SCENE3D_CARRY_SETTLE : 0.0f);
       break;
     case UT_FAR:
     case UT_EDGE:
@@ -8444,7 +8459,7 @@ static bool utTube(UTree *t, const float a[3], const float b[3], float r0,
 
 /* A ball of leaves: its middle and half sizes in the tree's own units, how
  * light it is among the tree's three tones (0 the darkest, 1 the lightest),
- * and whether its far crown and its roof keep it. */
+ * and whether its roof keeps it. */
 typedef struct UtBall {
   float   c[3], r[3];
   float   tone;
@@ -8453,7 +8468,8 @@ typedef struct UtBall {
 
 /* A length of wood from a to b, r0 to r1 across (0 a point), how much of
  * the wood's colour at each end, and whether it is the trunk, which a
- * forest's outer row keeps from far off. */
+ * forest's outer row keeps from far off, or a broadleaf's limb, which its
+ * far crown keeps with its trunk. */
 typedef struct UtStick {
   float   a[3], b[3];
   float   r0, r1;
@@ -8461,6 +8477,7 @@ typedef struct UtStick {
   float   flare;
   float   shade0, shade1;
   uint8_t trunk;
+  uint8_t limb;
   uint8_t pale; /* its far end is split wood: the pale colour */
 } UtStick;
 
@@ -8517,6 +8534,7 @@ static UtStick *utStick(UtPlant *p, const float a[3], const float b[3],
   s->shade0 = shade0;
   s->shade1 = shade1;
   s->trunk = 0;
+  s->limb = 0;
   s->pale = 0;
   return s;
 }
@@ -8729,12 +8747,19 @@ static bool utTierOut(UTree *t, const UtPlant *p, const UtTier *tr, int tips,
  * top of a roof, the upper of those alone with no undersides. A far crown
  * has no undersides either, which are seen only from close by and below:
  * the crown that stands at a forest's outer row keeps them, since a low
- * camera sees them along the forest's edge from any distance. */
+ * camera sees them along the forest's edge from any distance. A leafy
+ * tree's far crown keeps every ball and every tier, its trunk and a
+ * broadleaf's limbs, all plainer, so that it has the whole tree's outline:
+ * its whole tree settles into it (SCENE3D_CARRY_SETTLE). Its crown in a roof
+ * (UT_CROWN) is those balls and tiers with no wood, since nothing stands
+ * under a roof. */
 static bool utOut(UTree *t, const UtPlant *p) {
   bool ok = true, leafy = p->balls > 0 || p->tiers > 0;
+  bool full = leafy && t->form != UT_ROOF;
   float mid = 0.5f * (p->crownLo + p->crownHi);
   int k;
   t->target = p->target * t->tall;
+  t->settles = leafy && !t->lying;
   switch (t->form) {
     case UT_WHOLE:
       for (k = 0; k < p->sticks && ok; k++) {
@@ -8752,22 +8777,28 @@ static bool utOut(UTree *t, const UtPlant *p) {
     case UT_FAR:
     case UT_EDGE:
     case UT_ROOF:
-      for (k = 0; k < p->sticks && ok; k++) {
-        /* Bare wood keeps its trunk at any distance; a leafy tree only at a
-           forest's outer row. */
+    case UT_CROWN:
+      for (k = 0; k < p->sticks && ok && t->form != UT_CROWN; k++) {
+        /* Bare wood keeps its trunk at any distance, and a leafy tree's far
+           crown its trunk and a broadleaf's limbs, thin enough to stay
+           inside the whole tree's. */
+        if (full && p->stick[k].limb) {
+          ok = utStickOut(t, p, &p->stick[k], 3, 0.70f);
+          continue;
+        }
         if (!p->stick[k].trunk) continue;
-        if (leafy && t->form != UT_EDGE) continue;
+        if (leafy && t->form != UT_EDGE && !full) continue;
         ok = utStickOut(t, p, &p->stick[k], 3, 0.85f);
       }
       for (k = 0; k < p->tiers && ok; k++) {
-        if (!p->tier[k].keep) continue;
+        if (!p->tier[k].keep && !full) continue;
         ok = utTierOut(t, p, &p->tier[k], p->tier[k].tips > 6 ? 5 : 4,
-                       t->form != UT_FAR,
+                       t->form != UT_FAR && t->form != UT_CROWN,
                        t->form == UT_ROOF ? 1.0f : 0.92f,
                        utHash(t->seed, 300u + (uint32_t)k));
       }
       for (k = 0; k < p->balls && ok; k++) {
-        if (!p->ball[k].keep) continue;
+        if (!p->ball[k].keep && !full) continue;
         ok = utBallOut(t, p, &p->ball[k], 5, 1, false,
                        t->form == UT_ROOF ? 1.0f : 0.90f,
                        utHash(t->seed, 400u + (uint32_t)k));
@@ -8948,7 +8979,8 @@ static void utClumpTree(UtPlant *p, uint32_t s, int clumps, float split,
     ends[k][0] = top[0] + cosf(a) * reach * (0.45f + 0.15f * utUnit(s, 13u + (uint32_t)k));
     ends[k][1] = crownMid - 0.04f + 0.06f * utUnit(s, 16u + (uint32_t)k);
     ends[k][2] = top[2] + sinf(a) * reach * (0.45f + 0.15f * utUnit(s, 13u + (uint32_t)k));
-    utStick(p, top, ends[k], girth * 0.62f, girth * 0.30f, 4, 0.95f, 1.0f);
+    st = utStick(p, top, ends[k], girth * 0.62f, girth * 0.30f, 4, 0.95f, 1.0f);
+    if (st != NULL) st->limb = 1;
   }
   /* The top ball, light, a little off the middle. */
   {
@@ -9264,7 +9296,7 @@ static bool utSlotForm(Scene3dMesh *out, int slot, int form) {
   }
   t.low = edge ? 1.0f : 0.0f;
   utLayOut(&p, &t, kind, t.low);
-  if (form == UT_WHOLE || form == UT_FAR) t.wide *= 1.06f;
+  if (form == UT_WHOLE || form == UT_FAR || form == UT_CROWN) t.wide *= 1.06f;
   t.form = form;
   if (!utOut(&t, &p)) return false;
   for (i = first; i < out->vertCount; i++) {
@@ -9274,12 +9306,16 @@ static bool utSlotForm(Scene3dMesh *out, int slot, int form) {
   return true;
 }
 
+/* The ways a variant of the miniature look's model trees is built in its
+ * four forms: whole, far crown, crown on its trunk, and in a roof, rim and
+ * middle alike (addCanopy), its crown with no wood. */
+static const int kUtSlot[4] = { UT_WHOLE, UT_FAR, UT_EDGE, UT_CROWN };
+
 /* Where variant `slot` is the built-in tree and the chunk has firs, makes
  * its four forms the miniature look's fir (or broadleaf) of that variant in
  * place of the plain look's round tree, once for each build: for a forest
  * where the skin gives some of the trees, whose others are built in. */
 static bool firFill(GroundScratch *scratch, unsigned slot) {
-  static const int kUt[4] = { UT_WHOLE, UT_FAR, UT_EDGE, UT_ROOF_TOP };
   Scene3dMesh *form[4];
   int k;
   if (!gFirs || slot >= SCENE3D_TREE_SLOTS || scratch->firForms[slot] ||
@@ -9292,7 +9328,7 @@ static bool firFill(GroundScratch *scratch, unsigned slot) {
   form[3] = &scratch->treeTop[slot];
   for (k = 0; k < 4; k++) {
     scene3dMeshClear(form[k]);
-    if (!utSlotForm(form[k], (int)slot, kUt[k])) return false;
+    if (!utSlotForm(form[k], (int)slot, kUtSlot[k])) return false;
   }
   scratch->treeImage[slot] = 0;
   scratch->firForms[slot] = true;
@@ -9301,7 +9337,6 @@ static bool firFill(GroundScratch *scratch, unsigned slot) {
 
 bool scene3dGroundFirTree(Scene3dMesh *out, int slot, int form,
                           const Scene3dPalette *palette) {
-  static const int kUt[4] = { UT_WHOLE, UT_FAR, UT_EDGE, UT_ROOF_TOP };
   const Scene3dPalette *was = gPalette;
   bool ok;
   if (out == NULL || slot < 0 || slot >= SCENE3D_TREE_SLOTS || form < 0 ||
@@ -9309,7 +9344,7 @@ bool scene3dGroundFirTree(Scene3dMesh *out, int slot, int form,
     return false;
   }
   gPalette = palette != NULL ? palette : &kScene3dPaletteBuiltIn;
-  ok = utSlotForm(out, slot, kUt[form]);
+  ok = utSlotForm(out, slot, kUtSlot[form]);
   gPalette = was;
   return ok;
 }
@@ -9910,8 +9945,11 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
     }
     dest = treeDest(out, scratch, variant);
     from = dest->vertCount;
+    /* A tree that settles into its far crown has its wood in that crown:
+       its form for a roof, rim and middle, is the crown without it. */
     if (!scene3dMeshAppendAt(dest,
-                             rim ? &scratch->treeFar[variant]
+                             rim && !treeSettles(scratch, variant)
+                                 ? &scratch->treeFar[variant]
                                  : &scratch->treeTop[variant],
                              (float)mx + fx, y, (float)my + fz,
                              tree[t].heading, scale, tint)) {

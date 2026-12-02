@@ -2296,6 +2296,8 @@ typedef struct Options {
                              the first's pipelines */
   bool        playAim;    /* in place of the play: the player's tank on the
                              road facing --heading, firing along it */
+  bool        aimBoat;    /* and with it on a boat at aimAt, not firing */
+  float       aimAt[2];
   bool        playSmokeRun; /* in place of the play: the player's tank
                                standing, driving, turning west and stopping,
                                firing all the while at enemies ahead */
@@ -2534,7 +2536,8 @@ static int usage(void) {
           "       the device's pipelines and the rest share them\n"
           "       --aim the player's tank on the road facing --heading,\n"
           "       which need not be one of the sixteen frames, firing\n"
-          "       twice along it\n"
+          "       twice along it; --aim-boat x,z puts it on a boat\n"
+          "       at x,z instead, turning on the spot, not firing\n"
           "       --smoke-run the player's tank on open grass standing,\n"
           "       driving north, turning west on the move, driving on and\n"
           "       stopping, firing all the while at an enemy standing\n"
@@ -2636,6 +2639,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->groundThreads = -1;
   o->drawers = 1;
   o->playAim = false;
+  o->aimBoat = false;
   o->playSmokeRun = false;
   o->holdFire = false;
   o->enemyGiven = false;
@@ -2977,6 +2981,12 @@ static bool parseOptions(int argc, char **argv, Options *o) {
         return false;
       }
       o->build = value;
+    } else if (strcmp(arg, "--aim-boat") == 0) {
+      if (sscanf(value, "%f,%f", &o->aimAt[0], &o->aimAt[1]) != 2) {
+        return false;
+      }
+      o->playAim = true;
+      o->aimBoat = true;
     } else if (strcmp(arg, "--enemy") == 0) {
       if (sscanf(value, "%f,%f,%d", &o->enemyX, &o->enemyZ, &o->enemyAngle) !=
           3) {
@@ -3643,24 +3653,31 @@ static void fightLists(float t, screenTanks *tanks,
  * frames, and fires at 0.2 s and again at 0.9 s along that angle at 7
  * squares a second. A shell is listed as the game lists one: its frame the
  * nearest of the sixteen, its angle the full one. self is the tank. */
-static void aimLists(float t, int angle, screenTanks *tanks,
-                     struct screenBulletsObj shot[6], screenBullets *bullets,
-                     float self[3]) {
+static void aimLists(float t, int angle, const float *boatAt,
+                     screenTanks *tanks, struct screenBulletsObj shot[6],
+                     screenBullets *bullets, float self[3]) {
   const float fireAt[2] = {0.2f, 0.9f};
-  float heading = (float)angle * 6.2831853f / 256.0f;
+  float heading;
+  /* On a boat it turns on the spot, a sixteenth of the way round each half
+     second, a frame at a time, as a tank turning in the game is listed. */
+  if (boatAt != NULL) angle = (angle + 16 * (int)(t / 0.5f)) & 255;
+  heading = (float)angle * 6.2831853f / 256.0f;
   float fx = sinf(heading), fz = -cosf(heading);
   int b = 0;
 
   memset(tanks, 0, sizeof *tanks);
   memset(shot, 0, 6 * sizeof shot[0]);
   *bullets = NULL;
-  self[0] = 41.5f;
-  self[1] = 41.2f;
+  self[0] = boatAt != NULL ? boatAt[0] : 41.5f;
+  self[1] = boatAt != NULL ? boatAt[1] : 41.2f;
   self[2] = heading;
   playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
             &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
   tanks->pos[0].angle = (BYTE)angle;
-  tanks->pos[0].frame = TANK_SELF_2;
+  tanks->pos[0].frame =
+      boatAt != NULL ? (BYTE)(TANK_SELFBOAT_0 + (((angle + 8) / 16) & 15))
+                     : TANK_SELF_2;
+  if (boatAt != NULL) t = -1.0f; /* standing, never firing */
   tanks->pos[0].playerNum = 0;
   tanks->numTanksScreen = 1;
   for (int i = 0; i < 2; i++) {
@@ -5144,7 +5161,8 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                           &bullets, self);
       lgms = NULL;
     } else if (o->playAim) {
-      aimLists(t, o->heading, &tanks, shot, &bullets, self);
+      aimLists(t, o->heading, o->aimBoat ? o->aimAt : NULL, &tanks, shot,
+               &bullets, self);
       lgms = NULL;
     } else if (o->playSmokeRun) {
       smokeRunLists(t, o->holdFire, &tanks, shot, &bullets, self);

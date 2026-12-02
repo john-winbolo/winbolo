@@ -299,6 +299,13 @@ bool scene3dPaletteIsBuiltIn(const Scene3dPalette *p);
  * triangle out of the shadow map: the middle of a forest casts on nothing
  * but itself. */
 #define SCENE3D_CARRY_NO_SHADOW 4.0f
+/* Added to what a whole tree's SCENE3D_MATERIAL_LEAVES vertex carries, this
+ * says its far crown has every part of it, only plainer: the drawer shrinks
+ * it a little into that crown (to SCENE3D_LEAF_SETTLED of its size) as it
+ * nears the distance where only the crown is drawn, and not to a point, so
+ * the tree keeps its outline when the crown takes over. */
+#define SCENE3D_CARRY_SETTLE 4.0f
+#define SCENE3D_LEAF_SETTLED 0.9f /* as scene3d.vert.hlsl has it */
 /* What to add to the tag[0] of a SCENE3D_MATERIAL_LEAVES vertex (or, with the
  * same meaning, a SCENE3D_MATERIAL_TUFT one) that stands dx
  * squares east and dz south of its tree's trunk, each within 0.49: the

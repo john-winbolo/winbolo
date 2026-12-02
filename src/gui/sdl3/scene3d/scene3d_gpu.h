@@ -369,7 +369,8 @@ typedef struct Scene3dGpuFrame {
  * for them at every distance, a little inside them. Over the last third of
  * that distance a whole tree whose vertices say where its trunk is
  * (SCENE3D_LEAF_ANCHOR) shrinks into its stand-in, so no tree changes at
- * once. The stand-ins are also what casts the leaves' shadow
+ * once: to a point, or, where it carries SCENE3D_CARRY_SETTLE, a little,
+ * into a stand-in that has every part of it. The stand-ins are also what casts the leaves' shadow
  * at any distance. A forest's trees are built that way. A frame at low
  * quality leaves out the trees marked SCENE3D_CARRY_SPARE.
  *

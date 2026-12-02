@@ -25,7 +25,8 @@
  * missing, each limit refusing, the place of a trunk on a
  * planted tree, textured trees in the meshes of their
  * images, and trees kept solid whatever their files say of
- * their images' alpha.
+ * their images' alpha, and a tree whose whole tree
+ * settles into a far crown of every part of it.
  *********************************************************/
 
 #include <math.h>
@@ -673,8 +674,8 @@ int run_scene3d_skin_trees_limits(void) {
     scene3dMeshInit(&got);
 
     /* Triangles: the whole tree drawn eight times over is 264, over 256;
-       the crown seven times over is 70, over 64. Seven and six times over
-       are taken. */
+       the crown thirteen times over is 130, over 128. Seven and twelve
+       times over are taken. */
     UT_CHECK(builtForm(&part, SCENE3D_MODEL_TREE, 0));
     UT_CHECK(repeated(&m, &part, 8));
     UT_CHECK(m.indexCount / 3u > SCENE3D_SKIN_TREE_TRIS_MAX);
@@ -684,11 +685,11 @@ int run_scene3d_skin_trees_limits(void) {
     UT_CHECK(repeated(&m, &part, 7));
     UT_CHECK(trySkin(&fake, &m, false, &s, &file));
     UT_CHECK(builtForm(&part, SCENE3D_GLTF_TREE_FAR, 0));
-    UT_CHECK(repeated(&m, &part, 7));
+    UT_CHECK(repeated(&m, &part, 13));
     UT_CHECK(m.indexCount / 3u > SCENE3D_SKIN_TREE_CROWN_TRIS_MAX);
     UT_CHECK(!trySkin(&fake, &m, true, &s, &file));
     UT_CHECK(file->refused && strstr(file->reason, "triangles") != NULL);
-    UT_CHECK(repeated(&m, &part, 6));
+    UT_CHECK(repeated(&m, &part, 12));
     UT_CHECK(trySkin(&fake, &m, true, &s, &file));
 
     /* Cover: crossed boards pass the size check and cover nothing. */
@@ -1310,6 +1311,161 @@ done:
     scene3dMeshFree(&firs);
     scene3dMeshFree(&round);
     scene3dMeshFree(&m);
+    free(seen);
+    free(om);
+    return rc;
+}
+
+/* The lowest point of m that a triangle uses. */
+static float lowest(const Scene3dMesh *m) {
+    float y = 1e9f;
+    uint32_t k;
+    for (k = 0; k < m->indexCount; k++) {
+        y = fminf(y, m->verts[m->indices[k]].pos[1]);
+    }
+    return y;
+}
+
+/* Whether every vertex of m carries SCENE3D_CARRY_SETTLE (all), or none
+ * does (!all). */
+static bool settled(const Scene3dMesh *m, bool all) {
+    uint32_t i;
+    for (i = 0; i < m->vertCount; i++) {
+        bool marked = m->verts[i].tag[1] > SCENE3D_CARRY_SETTLE - 0.5f;
+        if (marked != all) return false;
+    }
+    return m->vertCount > 0;
+}
+
+/* The miniature look's firs and broadleaves keep their whole outline from
+ * far off: each far crown reaches the ground on its trunk and reaches nearly
+ * as far out and as high as the whole tree, and each whole tree carries
+ * SCENE3D_CARRY_SETTLE. A skin's whole tree that carries the mark on every
+ * vertex keeps it beside its own far crown and in the forest, has its crown
+ * for its top, and loses the mark
+ * where its far crown is the built-in one or the mark is missing from a
+ * vertex. */
+int run_scene3d_skin_trees_settle(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dGroundSeen *seen = newSeen();
+    OverviewMap *om = makeForest(NULL);
+    Scene3dMesh whole, crown, got;
+    char name[64];
+    uint32_t i, marked = 0, crownMarked = 0;
+    int rc = 0, v;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&whole);
+    scene3dMeshInit(&crown);
+    scene3dMeshInit(&got);
+    UT_CHECK(seen != NULL && om != NULL);
+    for (v = 0; v < SCENE3D_TREE_SLOTS; v++) {
+        float wlo[3], whi[3], clo[3], chi[3], wOut = 0.0f, cOut = 0.0f;
+        int k;
+        scene3dMeshClear(&whole);
+        scene3dMeshClear(&crown);
+        UT_CHECK(scene3dGroundFirTree(&whole, v, 0, NULL));
+        UT_CHECK(scene3dGroundFirTree(&crown, v, 1, NULL));
+        UT_CHECK_MSG(settled(&whole, true), "variant %d", v);
+        UT_CHECK_MSG(settled(&crown, false), "variant %d", v);
+        for (k = 0; k < 3; k++) {
+            wlo[k] = clo[k] = 1e9f;
+            whi[k] = chi[k] = -1e9f;
+        }
+        for (i = 0; i < whole.vertCount; i++) {
+            for (k = 0; k < 3; k++) {
+                wlo[k] = fminf(wlo[k], whole.verts[i].pos[k]);
+                whi[k] = fmaxf(whi[k], whole.verts[i].pos[k]);
+            }
+            wOut = fmaxf(wOut, hypotf(whole.verts[i].pos[0],
+                                      whole.verts[i].pos[2]));
+        }
+        for (i = 0; i < crown.vertCount; i++) {
+            for (k = 0; k < 3; k++) {
+                clo[k] = fminf(clo[k], crown.verts[i].pos[k]);
+                chi[k] = fmaxf(chi[k], crown.verts[i].pos[k]);
+            }
+            cOut = fmaxf(cOut, hypotf(crown.verts[i].pos[0],
+                                      crown.verts[i].pos[2]));
+        }
+        UT_CHECK_MSG(clo[1] < 0.02f, "variant %d crown foot %.3f", v,
+                     (double)clo[1]);
+        UT_CHECK_MSG(cOut > 0.80f * wOut, "variant %d: %.3f of %.3f", v,
+                     (double)cOut, (double)wOut);
+        UT_CHECK(chi[1] > whi[1] - 0.05f);
+    }
+
+    /* The broadleaf of variant 4 written out with its far crown, as
+       Scene3dExport writes them. */
+    scene3dMeshClear(&whole);
+    scene3dMeshClear(&crown);
+    UT_CHECK(scene3dGroundFirTree(&whole, 4, 0, NULL));
+    UT_CHECK(scene3dGroundFirTree(&crown, 4, 1, NULL));
+    UT_CHECK(crown.indexCount / 3u > SCENE3D_SKIN_TREE_CROWN_FROM_WHOLE);
+    UT_CHECK(put(&fake, treeName(4, false, name, sizeof(name)), &whole, NULL));
+    UT_CHECK(put(&fake, treeName(4, true, name, sizeof(name)), &crown, NULL));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL && scene3dSkinTrees(s, NULL));
+    UT_CHECK(skinForm(s, &got, SCENE3D_MODEL_TREE, 4) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(settled(&got, true));
+    UT_CHECK(skinForm(s, &got, SCENE3D_GLTF_TREE_FAR, 4) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(settled(&got, false));
+    /* Its top, which a roof stands on its rim too, is the crown without the
+       parts named for wood: here none are, so the whole crown, trunk and
+       all. The miniature look's own is its balls with no wood. */
+    UT_CHECK(skinForm(s, &got, SCENE3D_GLTF_TREE_TOP, 4) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(got.indexCount == crown.indexCount);
+    UT_CHECK(lowest(&crown) < 0.02f);
+    scene3dMeshClear(&got);
+    UT_CHECK(scene3dGroundFirTree(&got, 4, 3, NULL));
+    UT_CHECK(lowest(&got) > 0.05f && got.indexCount > 0);
+    /* Planted among the five kinds the skin's highest makes: its whole
+       trees carry the mark, and no far crown does. */
+    scene3dGroundSeenSetTrees(seen, SCENE3D_TREES_OWN,
+                              scene3dSkinTreeSlots(s, NULL));
+    UT_CHECK(forestChunk(seen, s, &got, NULL, om, NULL));
+    for (i = 0; i < got.vertCount; i++) {
+        const Scene3dVertex *p = &got.verts[i];
+        if (isMaterial(p, SCENE3D_MATERIAL_LEAVES) &&
+            p->tag[1] > SCENE3D_CARRY_SETTLE - 0.5f) {
+            marked++;
+        }
+        if (isMaterial(p, SCENE3D_MATERIAL_LEAVES_FAR) &&
+            p->tag[1] > SCENE3D_CARRY_SETTLE - 0.5f) {
+            crownMarked++;
+        }
+    }
+    UT_CHECK_MSG(marked > 0 && crownMarked == 0, "%u marked, %u crowns",
+                 (unsigned)marked, (unsigned)crownMarked);
+
+    /* With no far crown of its own it has the built-in one, too unlike it to
+       settle into. */
+    fakeFree(&fake);
+    UT_CHECK(put(&fake, treeName(4, false, name, sizeof(name)), &whole, NULL));
+    scene3dSkinDestroy(s);
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL && scene3dSkinTrees(s, NULL));
+    UT_CHECK(skinForm(s, &got, SCENE3D_MODEL_TREE, 4) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(settled(&got, false));
+
+    /* One vertex without the mark: none keeps it. */
+    fakeFree(&fake);
+    whole.verts[0].tag[1] -= SCENE3D_CARRY_SETTLE;
+    UT_CHECK(put(&fake, treeName(4, false, name, sizeof(name)), &whole, NULL));
+    UT_CHECK(put(&fake, treeName(4, true, name, sizeof(name)), &crown, NULL));
+    scene3dSkinDestroy(s);
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL && scene3dSkinTrees(s, NULL));
+    UT_CHECK(skinForm(s, &got, SCENE3D_MODEL_TREE, 4) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(settled(&got, false));
+done:
+    scene3dGroundSeenSetModels(seen, NULL, NULL);
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&whole);
+    scene3dMeshFree(&crown);
+    scene3dMeshFree(&got);
     free(seen);
     free(om);
     return rc;

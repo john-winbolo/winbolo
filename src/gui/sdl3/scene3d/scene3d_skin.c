@@ -973,11 +973,14 @@ static float leafSway(float y) {
  * named in its tag: a vertex that already sways as leaves keeps its sway,
  * less anything added to mark a spare tree or the middle of a forest, and
  * any other sways by its height; the place of a trunk is taken off its tag,
- * its normal is made a direction, and it is made solid. *swapped is set
- * where a vertex swayed as the other leaves, *seeThrough where one was not
- * solid. */
+ * its normal is made a direction, and it is made solid. A whole tree every
+ * one of whose vertices sways as leaves and carries SCENE3D_CARRY_SETTLE
+ * (as Scene3dExport writes a tree whose far crown has every part of it)
+ * keeps that on every vertex. *swapped is set where a vertex swayed as the
+ * other leaves, *seeThrough where one was not solid. */
 static void treeVertices(Scene3dMesh *m, float material, bool *swapped,
                          bool *seeThrough) {
+  bool settles = material == SCENE3D_MATERIAL_LEAVES && m->vertCount > 0;
   uint32_t i;
   for (i = 0; i < m->vertCount; i++) {
     Scene3dVertex *v = &m->verts[i];
@@ -993,12 +996,20 @@ static void treeVertices(Scene3dMesh *m, float material, bool *swapped,
         sway = v->tag[1];
         if (sway > SCENE3D_CARRY_NO_SHADOW - 0.5f) {
           sway -= SCENE3D_CARRY_NO_SHADOW;
+        } else {
+          settles = false;
         }
         if (sway > SCENE3D_CARRY_SPARE - 0.5f) sway -= SCENE3D_CARRY_SPARE;
         if (!(sway >= 0.0f)) sway = 0.0f;
-        if (sway > 1.0f) sway = 1.0f;
+        /* As high as a built-in tree's top carries (utCarry in
+           scene3d_ground.c), under what marks a spare tree. */
+        if (sway > 1.25f) sway = 1.25f;
         if (was != material) *swapped = true;
+      } else {
+        settles = false;
       }
+    } else {
+      settles = false;
     }
     /* Named in the tag, the normal's length says nothing: one that named
        the material is made a direction, and one of no length (an unlit
@@ -1017,6 +1028,20 @@ static void treeVertices(Scene3dMesh *m, float material, bool *swapped,
     if (v->rgba[3] != 255) {
       v->rgba[3] = 255;
       *seeThrough = true;
+    }
+  }
+  for (i = 0; settles && i < m->vertCount; i++) {
+    m->verts[i].tag[1] += SCENE3D_CARRY_SETTLE;
+  }
+}
+
+/* Takes SCENE3D_CARRY_SETTLE off every vertex of a whole tree that carries
+ * it: one whose far crown is not its own shrinks into it to a point. */
+static void treeUnsettle(Scene3dMesh *m) {
+  uint32_t i;
+  for (i = 0; i < m->vertCount; i++) {
+    if (m->verts[i].tag[1] > SCENE3D_CARRY_SETTLE - 0.5f) {
+      m->verts[i].tag[1] -= SCENE3D_CARRY_SETTLE;
     }
   }
 }
@@ -1326,6 +1351,61 @@ static bool treeFileReady(Scene3dSkin *s, SkinFile *f, bool crown,
   return true;
 }
 
+/* The top form of a tree whose whole tree settles into its far crown
+ * (SCENE3D_CARRY_SETTLE): the crown without its wood, the parts named for
+ * the wood and woodpale colour classes, since the ground stands it on a
+ * roof's rim as well as in a roof's middle and nothing stands under a roof.
+ * A crown with no such parts is its own top. Other trees keep the top
+ * scene3dSkinTreeForms made. False where memory ran out. */
+static bool treeSettledTop(Scene3dSkin *s, SkinTree *t) {
+  const Scene3dMesh *crown = &t->form[FORM_CROWN];
+  Scene3dMesh *top = &t->form[FORM_TOP], white;
+  SkinFile *f = t->crown != NULL ? t->crown : t->whole;
+  const char *why = NULL;
+  uint8_t *wood = NULL;
+  uint32_t i, k, kept = 0;
+  bool ok;
+  if (t->form[FORM_WHOLE].vertCount == 0 ||
+      t->form[FORM_WHOLE].verts[0].tag[1] < SCENE3D_CARRY_SETTLE - 0.5f) {
+    return true;
+  }
+  scene3dMeshClear(top);
+  if (!scene3dMeshAppend(top, crown, NULL, NULL)) return false;
+  scene3dMeshInit(&white);
+  if (f != NULL && fetch(s, f) &&
+      scene3dGltfReadRims(&white, f->data, f->size, kTreeWhite, &why) &&
+      white.vertCount == top->vertCount) {
+    wood = (uint8_t *)calloc(top->vertCount + 1u, 1);
+  }
+  for (i = 0; wood != NULL && i < top->vertCount; i++) {
+    int cls = (int)(white.verts[i].uv[1] + 0.5f) % 32;
+    wood[i] = white.verts[i].uv[1] >= 0.5f &&
+              (cls == SCENE3D_PIECE_CLASS_WOOD ||
+               cls == SCENE3D_PIECE_CLASS_WOODPALE);
+  }
+  /* The triangles with a corner that is not wood, in their order. */
+  for (k = 0; wood != NULL && k + 2 < top->indexCount; k += 3) {
+    const uint32_t *tri = &top->indices[k];
+    if (tri[0] < top->vertCount && tri[1] < top->vertCount &&
+        tri[2] < top->vertCount && wood[tri[0]] && wood[tri[1]] &&
+        wood[tri[2]]) {
+      continue;
+    }
+    memmove(&top->indices[kept], tri, 3 * sizeof(uint32_t));
+    kept += 3;
+  }
+  if (wood != NULL) top->indexCount = kept;
+  ok = top->indexCount >= 3;
+  if (!ok) {
+    /* All wood: the crown as it is. */
+    scene3dMeshClear(top);
+    ok = scene3dMeshAppend(top, crown, NULL, NULL);
+  }
+  free(wood);
+  scene3dMeshFree(&white);
+  return ok;
+}
+
 /* Whether two files carry the very same image. */
 static bool sameImage(Scene3dSkin *s, SkinFile *a, SkinFile *b) {
   if (a->imageId == 0 || b->imageId == 0 || a->imageW != b->imageW ||
@@ -1357,18 +1437,21 @@ static void treesForget(Scene3dSkin *s) {
 }
 
 /* A far crown for a tree whose tree_<n>_far.glb is missing or refused: its
- * whole tree, where it is within a far crown's triangles, and the built-in
- * far crown of its variant otherwise. */
+ * whole tree, where it is within SCENE3D_SKIN_TREE_CROWN_FROM_WHOLE
+ * triangles, and the built-in far crown of its variant otherwise, which the
+ * whole tree then shrinks into to a point. */
 static bool treeCrownFallback(Scene3dSkin *s, SkinTree *t, int slot) {
   Scene3dMesh *crown = &t->form[FORM_CROWN];
-  const Scene3dMesh *whole = &t->form[FORM_WHOLE];
+  Scene3dMesh *whole = &t->form[FORM_WHOLE];
   bool swapped = false, seeThrough = false;
   scene3dMeshClear(crown);
-  if (whole->indexCount / 3u <= SCENE3D_SKIN_TREE_CROWN_TRIS_MAX) {
+  if (whole->indexCount / 3u <= SCENE3D_SKIN_TREE_CROWN_FROM_WHOLE) {
     if (!scene3dMeshAppend(crown, whole, NULL, NULL)) return false;
   } else if (!scene3dGltfModelBuild(crown, SCENE3D_GLTF_TREE_FAR, slot,
                                     NULL)) {
     return false;
+  } else {
+    treeUnsettle(whole);
   }
   (void)s;
   treeVertices(crown, SCENE3D_MATERIAL_LEAVES_FAR, &swapped, &seeThrough);
@@ -1424,7 +1507,8 @@ static bool treesReady(Scene3dSkin *s) {
       continue;
     }
     if (!scene3dSkinTreeForms(&t->form[FORM_EDGE], &t->form[FORM_TOP],
-                              &t->form[FORM_CROWN], (unsigned)v)) {
+                              &t->form[FORM_CROWN], (unsigned)v) ||
+        !treeSettledTop(s, t)) {
       refuse(s, whole, "out of memory");
       for (k = 0; k < FORMS; k++) scene3dMeshClear(&t->form[k]);
       t->whole = t->crown = NULL;

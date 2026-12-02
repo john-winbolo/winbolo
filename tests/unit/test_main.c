@@ -3285,6 +3285,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_skin_trees_images",             run_scene3d_skin_trees_images               },
     { "scene3d_skin_trees_image_alpha",        run_scene3d_skin_trees_image_alpha          },
     { "scene3d_skin_trees_classes",            run_scene3d_skin_trees_classes              },
+    { "scene3d_skin_trees_settle",             run_scene3d_skin_trees_settle               },
     { "scene3d_ground_tree_fill",              run_scene3d_ground_tree_fill                },
     { "scene3d_skin_share_keys",               run_scene3d_skin_share_keys                 },
     { "scene3d_skin_share_kept",               run_scene3d_skin_share_kept                 },

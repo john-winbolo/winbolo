@@ -8859,6 +8859,7 @@ set(_unit_test_names
     scene3d_skin_trees_images
     scene3d_skin_trees_image_alpha
     scene3d_skin_trees_classes
+    scene3d_skin_trees_settle
     scene3d_ground_tree_fill
     scene3d_skin_share_keys
     scene3d_skin_share_kept
