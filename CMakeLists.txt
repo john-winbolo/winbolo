@@ -7448,6 +7448,9 @@ set(_unit_test_names
     loopback_spectator_joins_paused_game
     loopback_spectator_waiting_server
     loopback_spectator_live_lobby_pause
+    loopback_spectator_bot_pause_not_repeated
+    loopback_spectator_survives_long_pause
+    loopback_spectator_survives_long_wait
     spec_drain_server_pause
     pause_note_lines
     cmd_stdin_line_due
@@ -8420,6 +8423,8 @@ set(_unit_test_names
     lv_dump_ping
     lv_dump_slow_tick
     lv_pause_event_lines
+    lv_spec_feed_stalled
+    lv_spec_wait_message
     lv_time_fmt_sums
     lv_time_parse_sums
     lv_event_flash_sums

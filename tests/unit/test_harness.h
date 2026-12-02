@@ -3712,6 +3712,9 @@ int run_loopback_spectator_sees_game_pause(void);
 int run_loopback_spectator_joins_paused_game(void);
 int run_loopback_spectator_waiting_server(void);
 int run_loopback_spectator_live_lobby_pause(void);
+int run_loopback_spectator_bot_pause_not_repeated(void);
+int run_loopback_spectator_survives_long_pause(void);
+int run_loopback_spectator_survives_long_wait(void);
 int run_spec_drain_server_pause(void);
 int run_pause_note_lines(void);
 int run_cmd_stdin_line_due(void);
@@ -5205,6 +5208,10 @@ int run_lv_dump_slow_tick(void);
 /* The dump lines and events panel lines of log_Pause and log_Resume
  * (test_lv_dump.c). */
 int run_lv_pause_event_lines(void);
+/* The spectator host's stall and wait-message choices (lv_spec_stall.h),
+ * in test_lv_dump.c. */
+int run_lv_spec_feed_stalled(void);
+int run_lv_spec_wait_message(void);
 /* The log viewer's playback times as text and the ring flashed round an
  * event's place (test_lv_time_fmt.c); and a jump to an event stopping on the
  * event's own tick (test_lv_presentation.c). */

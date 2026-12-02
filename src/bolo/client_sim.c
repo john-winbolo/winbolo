@@ -4050,13 +4050,17 @@ bool specDrainLiveResumed(void *handle) {
   return clientSimSpectatorIsLiveLobby((const ClientSim *)handle);
 }
 
-void specDrainServerPause(void *handle, uint8_t *outFlags, uint8_t *outReason) {
+void specDrainServerPause(void *handle, uint8_t *outFlags, uint8_t *outReason,
+                          uint32_t *outEventCount) {
   const ClientSim *cs = (const ClientSim *)handle;
   uint8_t flags = clientSimGetServerPauseFlags(cs);
   /* A reason is only meaningful while something is paused. */
   uint8_t reason = (flags != 0) ? clientSimGetServerPauseReason(cs) : 0;
   if (outFlags != NULL) *outFlags = flags;
   if (outReason != NULL) *outReason = reason;
+  if (outEventCount != NULL) {
+    *outEventCount = (cs != NULL) ? cs->serverPauseEventCount : 0;
+  }
 }
 
 bool specSeedDecodeInfo(const uint8_t *seed, size_t seedLen, SpecSeedInfo *out) {

@@ -5095,6 +5095,7 @@ Transport transportUdpClientCreate(ClientSim *clientSim,
         c->clientSim->serverPauseFlags  = 0;
         c->clientSim->serverPauseReason = SIM_PAUSE_REASON_NONE;
         c->clientSim->serverPauseWho    = SIM_PAUSE_WHO_NONE;
+        c->clientSim->serverPauseEventCount = 0;
     }
     c->joinAttempts = 0;
     c->haveJoinCookie = false; /* acquire a cookie via PACKET_JOIN_CHALLENGE */

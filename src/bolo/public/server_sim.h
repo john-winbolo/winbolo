@@ -1503,7 +1503,10 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  * sync of a client that joins while a pause is on. Every spectator is told
  * the same state by the dedicated server's transport, outside the bus, at
  * the same changes and after it connects while a pause is on, whether it
- * watches the live lobby or the delayed game. The bits of the flags
+ * watches the live lobby or the delayed game, and again every 2 seconds
+ * while the whole game is paused, as the sign of life that keeps its
+ * connection and its viewer's watchdog working. A player is never sent it on
+ * a timer. The bits of the flags
  * (SIM_PAUSE_FLAG_*) and the values the event carries are in
  * pause_state.h. */
 typedef enum {

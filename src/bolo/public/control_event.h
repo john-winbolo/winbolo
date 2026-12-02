@@ -425,14 +425,19 @@ typedef enum {
      *
      * Broadcast: nothing in it is private. Published to players once on each
      * change of the pause flags, the reason or who paused, and replayed into
-     * a joining client's sync while a pause is on. Spectators are not sent it through the bus (it is
-     * not in the spectator allowlist): serverServiceSpectators sends it to
-     * each spectator directly on its CHANNEL_CONTROL, once on each change and
-     * once after it connects while a pause is on, in the live lobby and on
-     * the delayed feed alike, so a spectator learns of a pause when the
-     * server pauses rather than when its delayed picture reaches it. Never
-     * resent on a timer: the channel is reliable, so the client keeps the
-     * last state it was told until the next event.
+     * a joining client's sync while a pause is on; a player is never sent it
+     * on a timer: the channel is reliable, so the client keeps the last
+     * state it was told until the next event. Spectators are not sent it
+     * through the bus (it is not in the spectator allowlist):
+     * serverServiceSpectators sends it to each spectator directly on its
+     * CHANNEL_CONTROL, once on each change and once after it connects while
+     * a pause is on, in the live lobby and on the delayed feed alike, so a
+     * spectator learns of a pause when the server pauses rather than when
+     * its delayed picture reaches it. A spectator is also sent it again
+     * every 2 seconds while the whole game is paused: a paused game sends a
+     * spectator nothing else, and the repeat is the sign of life that keeps
+     * its connection (the server's spectator timeout, a network address
+     * translation mapping) and its viewer's stalled-feed watchdog working.
      *
      * Body-only on CHANNEL_CONTROL, 8 bytes. An older client has no decoder
      * for the type and skips it, which it can do because the type byte is

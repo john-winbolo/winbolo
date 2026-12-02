@@ -25,6 +25,7 @@
 #include "pause_record.h"     /* log_Pause and log_Resume payloads */
 #include "pause_state.h"      /* SIM_PAUSE_REASON_*, SIM_PAUSE_WHO_* */
 #include "lv_pause_line.h"    /* the events panel line of a pause record */
+#include "lv_spec_stall.h"    /* the spectator host's stall and wait choices */
 #include "test_harness.h"
 
 /* The whole dump file as one string, or NULL. The caller frees it. */
@@ -396,5 +397,77 @@ int run_lv_pause_event_lines(void) {
     /* From one hour, the hours go in front. */
     lvPauseFormatLength(3727000u, len, sizeof(len));
     UT_ASSERT_MSG(strcmp(len, "1:02:07") == 0, "length '%s' (want 1:02:07)", len);
+    return 0;
+}
+
+/* The spectator host's stalled-feed decision (lv_spec_stall.h): silence for
+ * longer than the limit is a stall, and anything arriving (a record, a new
+ * countdown value, a pause state the server repeats while the game is
+ * paused) starts the wait again. */
+int run_lv_spec_feed_stalled(void) {
+    const uint32_t limit = 8000u;
+    uint32_t last = 1000u;
+
+    /* Not stalled at the limit, stalled past it. */
+    UT_ASSERT(!lvSpecFeedStalled(1000u + limit, &last, false, limit));
+    UT_ASSERT(lvSpecFeedStalled(1000u + limit + 1u, &last, false, limit));
+
+    /* Progress restarts the wait. */
+    last = 0u;
+    UT_ASSERT(!lvSpecFeedStalled(7000u, &last, true, limit));
+    UT_ASSERT(last == 7000u);
+    UT_ASSERT(!lvSpecFeedStalled(7000u + limit, &last, false, limit));
+    UT_ASSERT(lvSpecFeedStalled(7000u + limit + 1u, &last, false, limit));
+
+    /* Progress every 2 seconds for an hour (a long pause with its repeated
+     * pause state) is never a stall. */
+    last = 0u;
+    for (uint32_t t = 2000u; t <= 3600000u; t += 2000u) {
+        UT_ASSERT_MSG(!lvSpecFeedStalled(t, &last, true, limit),
+                      "stalled at %u ms with progress", (unsigned)t);
+    }
+    return 0;
+}
+
+/* The centre message while a spectator waits for its seed
+ * (lv_spec_stall.h): a lost connection first, then a countdown, then the
+ * pause line when the game is paused, else "connecting". */
+int run_lv_spec_wait_message(void) {
+    langid id = 0;
+
+    UT_ASSERT(lvSpecWaitChoose(false, false, SIM_PAUSE_FLAG_GAME,
+                               SIM_PAUSE_REASON_NO_HUMANS, &id) ==
+              LV_SPEC_WAIT_PAUSED);
+    UT_ASSERT_MSG(id == STR_PAUSE_NOTE_WAITING, "waiting server: line %u",
+                  (unsigned)id);
+
+    UT_ASSERT(lvSpecWaitChoose(false, false,
+                               SIM_PAUSE_FLAG_GAME | SIM_PAUSE_FLAG_BOTS,
+                               SIM_PAUSE_REASON_MANUAL, &id) ==
+              LV_SPEC_WAIT_PAUSED);
+    UT_ASSERT_MSG(id == STR_PAUSE_NOTE_GAME, "manual pause: line %u",
+                  (unsigned)id);
+
+    /* A bot pause alone does not stand in for "connecting". */
+    UT_ASSERT(lvSpecWaitChoose(false, false, SIM_PAUSE_FLAG_BOTS,
+                               SIM_PAUSE_REASON_MANUAL, &id) ==
+              LV_SPEC_WAIT_CONNECTING);
+    UT_ASSERT(id == STR_LV_SPEC_CONNECTING);
+
+    UT_ASSERT(lvSpecWaitChoose(false, false, 0, SIM_PAUSE_REASON_NONE, &id) ==
+              LV_SPEC_WAIT_CONNECTING);
+    UT_ASSERT(id == STR_LV_SPEC_CONNECTING);
+
+    /* A known countdown is shown, paused or not. */
+    UT_ASSERT(lvSpecWaitChoose(false, true, SIM_PAUSE_FLAG_GAME,
+                               SIM_PAUSE_REASON_NO_HUMANS, &id) ==
+              LV_SPEC_WAIT_COUNTDOWN);
+    UT_ASSERT(id == STR_LV_SPEC_BEGINS_IN_FMT);
+
+    /* A lost connection comes first. */
+    UT_ASSERT(lvSpecWaitChoose(true, true, SIM_PAUSE_FLAG_GAME,
+                               SIM_PAUSE_REASON_NO_HUMANS, &id) ==
+              LV_SPEC_WAIT_LOST);
+    UT_ASSERT(id == STR_LV_SPEC_CONNECTION_LOST);
     return 0;
 }

@@ -466,6 +466,11 @@ struct ClientSim {
     uint8_t          serverPauseFlags;
     uint8_t          serverPauseReason;
     uint8_t          serverPauseWho;
+    /* How many CTRL_PAUSE_STATE events have been applied on this
+     * connection. A spectator is sent the state again every 2 s while the
+     * game is paused, so a count that moves is the sign the server is still
+     * heard from (specDrainServerPause). Cleared with the three above. */
+    uint32_t         serverPauseEventCount;
     char             lobbyChatHistory[4096]; /* Lobby chat buffer with player names */
     char             lobbyTeamChatHistory[4096]; /* Team-only lobby chat buffer */
 

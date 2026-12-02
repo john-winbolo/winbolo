@@ -34,10 +34,13 @@
  *  serverSimIsGamePaused and runs serverSimPausedGameFrame
  *  in place of the sim tick. Clients are told the state by
  *  CTRL_PAUSE_STATE, published here on each change of the
- *  flags, the reason or who paused. Spectators are sent it
- *  directly, outside the bus, by the spectator service
- *  (serverSpectatorSendPauseState in
- *  udp_server_spectator.c). The recording is given a
+ *  flags, the reason or who paused, and never on a timer.
+ *  Spectators are sent it directly, outside the bus, by
+ *  the spectator service (serverSpectatorSendPauseState in
+ *  udp_server_spectator.c), on each change and again every
+ *  2 seconds while the game is paused, as the sign of life
+ *  that keeps their connection and their viewer's watchdog
+ *  working. The recording is given a
  *  log_Pause record when a target's flag comes on and a
  *  log_Resume when it goes off, and the same two for the
  *  game client's single player freeze
@@ -216,9 +219,10 @@ static void refreshPause(ServerSim *sim, uint8_t changeWho) {
     /* Once for each change, after the console lines. A change of cause
      * with the same flags (a manual game pause turned on or off while the
      * server also waits for a human player) is sent too, so clients name
-     * the right cause. Nothing sends it again until one of the three
+     * the right cause. The bus is not sent it again until one of the three
      * changes: the control channel is reliable, and a joiner is given it in
-     * its sync. */
+     * its sync. (Spectators, off the bus, are also sent it every 2 seconds
+     * while the game is paused; see serverSpectatorSendPauseState.) */
     {
         ControlEvent evt;
         serverSimFillPauseStateEvent(sim, &evt);

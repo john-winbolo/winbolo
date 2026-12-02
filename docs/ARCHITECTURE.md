@@ -1500,7 +1500,12 @@ only source of truth for "byte-identical".
    spectator's own `CHANNEL_CONTROL` by the spectator service in
    `src/server/udp/udp_server_spectator.c`, as the pause state is
    (`serverSpectatorSendPauseState`), which keeps per-spectator "last
-   sent" state so it is sent once per change.
+   sent" state so it is sent once per change, and sends the pause state
+   again every 2 seconds while the whole game is paused. A paused game
+   sends a spectator nothing else, so that repeat is the sign of life
+   that keeps the connection and the viewer's stalled-feed watchdog
+   working. Players are sent the pause state once per change and never
+   on a timer.
 
 6. **Add a body-codec round-trip test.** One file per event, following
    `tests/unit/test_view_target_codec.c`: resolve the functions through

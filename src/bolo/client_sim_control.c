@@ -1452,11 +1452,14 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
 
     case CTRL_PAUSE_STATE:
         /* The server's pause state, kept until the next event says
-         * otherwise. The server sends one on every change and nothing in
-         * between, on a reliable channel, so it needs no ageing. */
+         * otherwise. The server sends one on every change, on a reliable
+         * channel, so it needs no ageing; a spectator is also sent it again
+         * every 2 s while the game is paused, and the count of events is
+         * how its viewer knows the server is still heard from. */
         cs->serverPauseFlags  = evt->u.pauseState.flags;
         cs->serverPauseReason = evt->u.pauseState.reason;
         cs->serverPauseWho    = evt->u.pauseState.who;
+        cs->serverPauseEventCount++;
         break;
 
     case CTRL_SHELL_DEATH: {
