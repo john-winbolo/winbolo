@@ -1456,6 +1456,7 @@ static const UnitTestEntry s_tests[] = {
     { "lobby_default_sides_random_pair", run_lobby_default_sides_random_pair },
     { "lobby_default_sides_random_map_change", run_lobby_default_sides_random_map_change },
     { "lobby_default_sides_random_joiner_start", run_lobby_default_sides_random_joiner_start },
+    { "lobby_default_sides_nolobby_teamsides", run_lobby_default_sides_nolobby_teamsides },
     { "starts_side_end_to_end_four_v_twelve",    run_starts_side_end_to_end_four_v_twelve    },
     { "starts_side_region_sweep",                run_starts_side_region_sweep                },
     { "starts_side_unsided_kept_off_chosen_side",
