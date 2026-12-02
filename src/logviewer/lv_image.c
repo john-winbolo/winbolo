@@ -79,6 +79,7 @@ typedef struct {
   bool        haveCentre;
   int         centreX, centreY;
   bool        noSprites;
+  int         sheetScale;   /* 1 to 4: the tile sheet's scale (lv_drawSetImageSheetScale) */
 } ImageOptions;
 
 typedef struct {
@@ -340,7 +341,10 @@ static int imageRun(const ImageOptions *o) {
   lv_screenSetSizeY((BYTE)lvFitTilesCover(o->height - (int)menuH, tilePx));
 
   /* The tile sheet, the team sheets, the fonts and the render target, as
-     the viewer inside the game sets them up on its window. */
+     the viewer inside the game sets them up on its window, with the tile
+     sheet at the scale asked. The window has a pixel density of 1, so the
+     render target is drawn at the zoom rounded up, at most that scale. */
+  lv_drawSetImageSheetScale(o->sheetScale);
   if (lv_drawSetupWithHandles(window, renderer) == FALSE) {
     fprintf(stderr, "-image: the art in data/ could not be loaded\n");
     result = LV_IMAGE_ERR_VIDEO;
@@ -443,6 +447,7 @@ static int imageRun(const ImageOptions *o) {
 done:
   lv_screenSetObserver(NULL);
   lv_drawSetImageClock(0);
+  lv_drawSetImageSheetScale(0);
   if (drawUp) {
     /* Not the window or the renderer: lv_drawSetupWithHandles took them as
        borrowed. */
@@ -564,7 +569,11 @@ static void imageUsage(void) {
   fprintf(stderr,
           "usage: -image <prefix> <log.wbv> (-ms M | -tick N) [-round R] [-zoom Z]\n"
           "              [-size WxH] [-teamcolours on|off] [-player SLOT]\n"
-          "              [-simple on|off] [-centre X,Y] [-nosprites]\n");
+          "              [-simple on|off] [-centre X,Y] [-nosprites]\n"
+          "              [-sheetscale 1|2|3|4]\n"
+          "  -sheetscale: the scale the tile sheet is built at (default 4, the\n"
+          "              viewer's); the map is drawn at the zoom rounded up, at\n"
+          "              most this, so at 1 it is drawn at 16 pixels a square\n");
 }
 
 int lvImageMain(int argc, char **argv) {
@@ -579,6 +588,7 @@ int lvImageMain(int argc, char **argv) {
   o.height      = IMAGE_DEFAULT_H;
   o.teamColours = TRUE;
   o.player      = -1;
+  o.sheetScale  = 4;
   if (argc < 4 || lvImageWanted(argc, argv) == 0 || argv[2][0] == '\0' || argv[3][0] == '\0') {
     imageUsage();
     return LV_IMAGE_ERR_ARGS;
@@ -619,6 +629,9 @@ int lvImageMain(int argc, char **argv) {
     } else if (strcmp(arg, "-centre") == 0) {
       ok = imageParseCentre(next, &o.centreX, &o.centreY);
       o.haveCentre = TRUE;
+    } else if (strcmp(arg, "-sheetscale") == 0) {
+      ok = imageParseU32(next, &value) && value >= 1 && value <= 4;
+      o.sheetScale = (int)value;
     } else {
       ok = FALSE;
     }

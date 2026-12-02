@@ -44,6 +44,7 @@
 #include "imgui/imgui_main_menu.h"
 #include "imgui/imgui_dock.h"
 #include "lv_dock_fit.h"
+#include "lv_target_scale.h"
 #include "lv_hud.h"
 #include "lv_team_sprite.h"
 #include "lv_team_colour.h"
@@ -105,17 +106,41 @@ static SDL_Texture *textureTanks = NULL;
 static SDL_Texture *textureBoats = NULL;
 static SDL_Texture *textureItems = NULL;
 
-/* Render Target (back buffer equivalent) */
+/* The scale the tile sheet is built at: sheet pixels per art pixel, so a
+ * 16 px square of the game's art is 16 * scale pixels of the sheet. The
+ * viewer wants LV_SHEET_SCALE_WANTED; s_sheetScale is the scale textureTiles
+ * was really built at, which is less when the renderer cannot hold a sheet
+ * that large (buildTileAtlas). The -image tool can ask for another scale
+ * (lv_drawSetImageSheetScale). */
+#define LV_SHEET_SCALE_WANTED 4
+static int s_sheetScaleWanted = LV_SHEET_SCALE_WANTED;
+static int s_sheetScale = 1;
+
+/* Render Target (back buffer equivalent). It is drawn at s_targetScale
+ * target pixels per art pixel (lvTargetScale), so it is
+ * (sizeX + 1) * 16 * s_targetScale pixels wide. */
 static SDL_Texture *textureTarget = NULL;
 static int targetWidth = 0;
 static int targetHeight = 0;
+static int s_targetScale = 1;
+/* The renderer's largest texture side, 0 when it does not say. Read when the
+ * renderer is handed over (lvDrawReadMaxTexture). */
+static int s_maxTexturePx = 0;
 
-/* The font the scenario region names are drawn into the target with. */
+/* The font the scenario region names are drawn into the target with. It is
+   opened at LV_REGION_NAME_PT, its size at a target scale of 1, and made
+   larger with the target's scale (lvDrawRegions), so a name takes the same
+   part of the map at every scale and is sharp on it. lvRegionNameScale is
+   the scale it is at now, which the names kept in lvRegionNames were
+   rendered for. */
+#define LV_REGION_NAME_PT 10
 static TTF_Font *labelFont = NULL;
+static int lvRegionNameScale = 1;
 
-/* Tank names. The render target is 1x pixel art that the blit magnifies, so a
+/* Tank names. The render target is pixel art that the blit scales, so a
  * name drawn into it would come out blocky above 1x and smeared below. Instead
- * lvDrawNoteTanks records each name and where it goes in target pixels, and the
+ * lvDrawNoteTanks records each name and where it goes in pixels of the map at
+ * 1x (16 a square, the units of the source rectangle the overlays get), and the
  * names are drawn over the blit at the blit's scale: by lvDrawBlitTargetToWindow
  * here, by the host through lvEmbedTankLabel when embedded, and by a GIF
  * export over the frame it has drawn the target into (lv_drawTankLabelsOver).
@@ -130,7 +155,7 @@ static TTF_Font *labelFont = NULL;
 #define LV_TANK_LABEL_GREY    200  /* the game's TANK_LABEL_NAME_GREY */
 typedef struct {
     char name[PLAYER_NAME_LEN];
-    int  x, y;                     /* top-left, in render-target pixels */
+    int  x, y;                     /* top-left, in pixels of the map at 1x */
     int  tex[LV_TANK_LABEL_USES];  /* slot in that use's cache, -1 for none;
                                       set by lvDrawTankLabelCount */
 } LvTankLabelPos;
@@ -155,8 +180,10 @@ static LvTankLabelCache s_tankLabelCache[LV_TANK_LABEL_USES];
  * over the blit, at the screen's own resolution, from where the game's tank
  * drawer puts each tank's picture in the target (lvDrawNoteTanks). */
 typedef struct {
-    int  x, y;                     /* the picture's top-left, in render-target pixels */
-    BYTE slot;                     /* the player's slot */
+    float x, y;                    /* the picture's top-left, in pixels of the map
+                                      at 1x (16 a square); a part pixel when the
+                                      target is drawn at more than 1 */
+    BYTE  slot;                    /* the player's slot */
 } LvTankBarPos;
 static LvTankBarPos s_tankBarPos[MAX_TANKS];
 static int          s_tankBarCount = 0;
@@ -171,7 +198,7 @@ static bool         s_pillNumbers = TRUE;
 static bool         s_baseNumbers = FALSE;
 /* The hit areas (lv_hitbox.h). Off until set. Like the bars they are drawn
    over the blit, from places lvDrawNoteTanks and lvDrawNoteBuilders note
-   in render-target pixels. */
+   in pixels of the map at 1x. */
 static bool         s_hitBoxes = FALSE;
 /* A tank's hit area goes round his place, the one shells are tested against
    (tankShellInHitZone): the middle of the art pixel the recording holds.
@@ -183,23 +210,28 @@ static bool         s_hitBoxes = FALSE;
    (lvHitboxBuilderCaught). */
 typedef struct {
     double   bx, by;               /* his place, world units from his square's top left */
-    float    sqX, sqY;             /* his square's top left, render-target pixels */
+    float    sqX, sqY;             /* his square's top left, pixels of the map at 1x */
     unsigned solid;
 } LvHitLgmPos;
 static LvHitLgmPos  s_hitLgmPos[MAX_TANKS];
 static int          s_hitLgmCount = 0;
-/* The zoom factor the places were noted at: target pixels per art pixel. */
+/* Target pixels per art pixel, written by lv_drawTanks, which nothing calls.
+   The places the overlays read are in pixels of the map at 1x whatever the
+   target is drawn at, so nothing reads it. */
 static BYTE         s_hitZoom = 1;
-/* The centre of each explosion drawn (lvDrawNoteShells), in render-target
-   pixels, for the pulsing dot (lvHitboxBlastCentreInPicture). Noted only
+/* The centre of each explosion drawn (lvDrawNoteShells), in pixels of the
+   map at 1x, for the pulsing dot (lvHitboxBlastCentreInPicture). Noted only
    while hit boxes are on, and only on the step the explosion is new
    (lv_screenNewBlasts). */
 #define LV_HIT_BLAST_MAX 256
 static SDL_FPoint   s_hitBlast[LV_HIT_BLAST_MAX];
 static int          s_hitBlastCount = 0;
+/* Written by lv_drawShells, which nothing calls; nothing reads it, as for
+   s_hitZoom. */
 static BYTE         s_hitBlastZoom = 1;
-/* The last blit of the map into the window: the slice of the target it took
- * and where it went, in framebuffer pixels. A click on the map is matched
+/* The last blit of the map into the window: the slice of the map it took, in
+ * pixels of the map at 1x (the target's pixels divided by s_targetScale), and
+ * where it went, in framebuffer pixels. A click on the map is matched
  * against the tanks with these (lv_drawTankAtPoint). */
 static SDL_FRect    s_blitSrc, s_blitDst;
 static bool         s_blitKnown = FALSE;
@@ -451,7 +483,10 @@ BYTE lv_screenGetPillTeam(BYTE x, BYTE y, BYTE *pillHealth);
 BYTE lv_screenGetBaseTeam(BYTE x, BYTE y);
 extern void lv_windowNeedRedraw(void);
 
-BYTE lv_windowGetZoomFactor(void) { return 1; }
+/* Target pixels per art pixel: the scale the render target was made for
+   (lv_drawResizeRenderTarget, lvTargetScale). Worked out when the target is
+   made, not here: this is asked many times a frame. */
+BYTE lv_windowGetZoomFactor(void) { return (BYTE)s_targetScale; }
 
 /* The target is redrawn whole each time, so there is nothing to mark. */
 void lv_drawDirtyScreen(void) {
@@ -473,6 +508,12 @@ void lv_drawSetEmbedViewport(int w, int h) {
 void lv_drawGetGameTargetSize(int *outW, int *outH) {
     if (outW != NULL) *outW = targetWidth;
     if (outH != NULL) *outH = targetHeight;
+}
+
+/* lv_drawSetImageSheetScale (draw.h): the -image tool's sheet scale. */
+void lv_drawSetImageSheetScale(int scale) {
+    if (scale <= 0 || scale > LV_SHEET_SCALE_WANTED) scale = LV_SHEET_SCALE_WANTED;
+    s_sheetScaleWanted = scale;
 }
 
 /* Vertical offset the game area starts at inside the viewer's own window.
@@ -505,16 +546,46 @@ static float lvDrawPixelScale(void) {
     return (d > 0.0f) ? d : 1.0f;
 }
 
+/* The density of the display the map is shown on, embedded too: the host
+ * draws the target at the zoom in points (lvEmbedGetZoomLevel), and its
+ * window, which is sdlWindow, has this many pixels a point. */
+static float lvDrawWindowDensity(void) {
+    float d;
+    if (sdlWindow == NULL) return 1.0f;
+    d = SDL_GetWindowPixelDensity(sdlWindow);
+    return (d > 0.0f) ? d : 1.0f;
+}
+
+/* The renderer's largest texture side, 0 when it does not say. */
+static void lvDrawReadMaxTexture(SDL_Renderer *renderer) {
+    s_maxTexturePx = 0;
+    if (renderer != NULL) {
+        s_maxTexturePx = (int)SDL_GetNumberProperty(SDL_GetRendererProperties(renderer),
+                                                    SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
+    }
+}
+
+/* The scale the render target should be drawn at now (lvTargetScale): the
+ * zoom on the display, held to the sheet's scale and to a target the
+ * renderer can make. */
+static int lvDrawWantedTargetScale(void) {
+    return lvTargetScale(g_zoomLevel, lvDrawWindowDensity(), s_sheetScale,
+                         (int)lv_screenGetSizeX() + 1, (int)lv_screenGetSizeY() + 1,
+                         s_maxTexturePx);
+}
+
 bool lv_drawGetMapBlit(float src[4], float dst[4], float *pxScale) {
     LogViewerState *lv = lv_screenGetState();
     if (g_embedded || !s_blitKnown || lv == NULL || lv->gameView) {
         return FALSE;
     }
+    /* In pixels of the render target: s_blitSrc is in pixels of the map at
+       1x. */
     if (src != NULL) {
-        src[0] = s_blitSrc.x;
-        src[1] = s_blitSrc.y;
-        src[2] = s_blitSrc.w;
-        src[3] = s_blitSrc.h;
+        src[0] = s_blitSrc.x * (float)s_targetScale;
+        src[1] = s_blitSrc.y * (float)s_targetScale;
+        src[2] = s_blitSrc.w * (float)s_targetScale;
+        src[3] = s_blitSrc.h * (float)s_targetScale;
     }
     if (dst != NULL) {
         dst[0] = s_blitDst.x;
@@ -544,7 +615,7 @@ float lv_drawZoomPercent(void) {
     }
     {
         float pxScale = lvDrawPixelScale();
-        float squarePx = (float)(lv_windowGetZoomFactor() * TILE_SIZE_X) * g_zoomLevel * pxScale;
+        float squarePx = (float)TILE_SIZE_X * g_zoomLevel * pxScale;
         return lvZoomPercent(squarePx, pxScale);
     }
 }
@@ -585,30 +656,34 @@ static void lvDrawSpriteSheetsNearest(void) {
  * (lv_drawResizeTarget) and the correct mode depends on the current zoom. */
 static void lvDrawBlitTargetToWindow(void) {
     LogViewerState *lv = lv_screenGetState();
-    BYTE zoomFactor = lv_windowGetZoomFactor();
     float pxScale = lvDrawPixelScale();
     /* The magnification actually applied to the framebuffer. The user picks
      * g_zoomLevel against a window measured in points; the density folds in on
      * top so the world keeps its physical size and gains pixels instead of
      * being stretched by the compositor. */
     float blitZoom = g_zoomLevel * pxScale;
-    SDL_FRect srcRect, dstRect;
+    SDL_FRect srcRect, dstRect, texRect;
 
     /* Sub-tile pan: the texture target is sized (sizeX+1, sizeY+1) tiles and
      * gets painted with a 1-tile margin on every edge. The srcRect picks the
      * visible (sizeX, sizeY)-tile slice starting at the sub-pixel offset, so
-     * the leading edge reveals the margin instead of empty pixels. */
+     * the leading edge reveals the margin instead of empty pixels. It is in
+     * pixels of the map at 1x, 16 a square, as the overlays below take it;
+     * the copy itself reads texRect, the same slice in target pixels. */
     srcRect.x = (float)lv->subPxX;
     srcRect.y = (float)lv->subPxY;
     srcRect.w = (float)(lv_screenGetSizeX() * TILE_SIZE_X);
     srcRect.h = (float)(lv_screenGetSizeY() * TILE_SIZE_Y);
+    texRect.x = srcRect.x * (float)s_targetScale;
+    texRect.y = srcRect.y * (float)s_targetScale;
+    texRect.w = srcRect.w * (float)s_targetScale;
+    texRect.h = srcRect.h * (float)s_targetScale;
 
     /* SDL expects client-area coordinates (0,0), not screen coordinates, and
      * the menu bar offset leaves the top strip to ImGui — which renders its own
      * geometry at the framebuffer scale, so that offset converts to pixels too.
      * Floored after scaling: the origin has to be a whole pixel or every pixel
-     * of the world sits on a half-texel. The texture target stays at native
-     * (1x) tile resolution. */
+     * of the world sits on a half-texel. */
     dstRect.x = 0.0f;
     dstRect.y = SDL_floorf(lvDrawMenuBarOffset() * pxScale);
     if (!g_embedded) {
@@ -623,13 +698,13 @@ static void lvDrawBlitTargetToWindow(void) {
         dstRect.x += SDL_floorf((float)dockL * pxScale);
         dstRect.y += SDL_floorf((float)dockT * pxScale);
     }
-    dstRect.w = (float)(zoomFactor * lv_screenGetSizeX() * TILE_SIZE_X) * blitZoom;
-    dstRect.h = (float)(zoomFactor * lv_screenGetSizeY() * TILE_SIZE_Y) * blitZoom;
+    dstRect.w = srcRect.w * blitZoom;
+    dstRect.h = srcRect.h * blitZoom;
 
     SDL_SetTextureScaleMode(textureTarget,
                             (blitZoom >= 1.0f) ? SDL_SCALEMODE_NEAREST
                                                : SDL_SCALEMODE_LINEAR);
-    SDL_RenderTexture(sdlRenderer, textureTarget, &srcRect, &dstRect);
+    SDL_RenderTexture(sdlRenderer, textureTarget, &texRect, &dstRect);
     s_blitKnown = !lv->gameView;
     if (!lv->gameView) {
         s_blitSrc = srcRect;
@@ -677,7 +752,6 @@ static void lv_drawApplyZoomStep(int newStepIndex, int mouseScreenX, int mouseSc
     int   newTilesX, newTilesY;
     int   maxOffX, maxOffY, newOffX, newOffY;
     float newOffXf, newOffYf;
-    BYTE  zf;
     float maxGx, maxGy;
     int   curTexW, curTexH;
     int   newPxX, newPxY;
@@ -717,15 +791,16 @@ static void lv_drawApplyZoomStep(int newStepIndex, int mouseScreenX, int mouseSc
      * curTilesX * TILE_SIZE_X * oldZoom, and the cursor screen X covers
      * that same range, so each on-screen pixel == 1/oldZoom texture
      * pixels. We clamp to the rendered game extents so the anchor stays
-     * within the loaded map even when the cursor sits outside it. */
-    zf = lv_windowGetZoomFactor();
+     * within the loaded map even when the cursor sits outside it. A square
+     * is TILE_SIZE_X * zoom points on the window whatever the scale the
+     * render target is drawn at. */
     curTilesX = lv_screenGetSizeX();
     curTilesY = lv_screenGetSizeY();
     lv_screenGetOffsets(&oldOffX, &oldOffY);
     int oldSubX = 0, oldSubY = 0;
     lv_screenGetSubOffset(&oldSubX, &oldSubY);
 
-    oldEffective = (float)(zf * TILE_SIZE_X) * oldZoom;
+    oldEffective = (float)TILE_SIZE_X * oldZoom;
     if (oldEffective <= 0.0f) oldEffective = (float)TILE_SIZE_X;
 
     gx = (float)(mouseScreenX - dockL);
@@ -733,9 +808,10 @@ static void lv_drawApplyZoomStep(int newStepIndex, int mouseScreenX, int mouseSc
     if (gx < 0.0f) gx = 0.0f;
     if (gy < 0.0f) gy = 0.0f;
 
-    /* Use the actual rendered area (texture target * oldZoom) to clamp. */
-    curTexW = targetWidth;
-    curTexH = targetHeight;
+    /* Use the actual rendered area (texture target * oldZoom) to clamp, the
+     * target in pixels of the map at 1x. */
+    curTexW = targetWidth / s_targetScale;
+    curTexH = targetHeight / s_targetScale;
     if (curTexW < 1) curTexW = curTilesX * TILE_SIZE_X;
     if (curTexH < 1) curTexH = curTilesY * TILE_SIZE_Y;
     maxGx = (float)curTexW * oldZoom;
@@ -753,7 +829,7 @@ static void lv_drawApplyZoomStep(int newStepIndex, int mouseScreenX, int mouseSc
      * window, so the map runs up to its edges: the last square may go a
      * little way past an edge, or under a sidebar, rather than stop short
      * (one square is 256 points at 1600%). */
-    newEffective = (float)(zf * TILE_SIZE_X) * newZoom;
+    newEffective = (float)TILE_SIZE_X * newZoom;
     if (newEffective <= 0.0f) newEffective = (float)TILE_SIZE_X;
     newTilesX = lvFitTilesCover(mapW, newEffective);
     newTilesY = lvFitTilesCover(gameH, newEffective);
@@ -850,8 +926,11 @@ void lv_drawSetZoomStepIndexRaw(int index) {
  * keep the icons' black background, as the game's panels are black too.
  *
  * Read with SDL_ReadSurfacePixel so the sheet's pixel format does not
- * matter. The sheet is built at scale 1 (see buildTileAtlas). */
-static void buildHudShapes(SDL_Renderer *renderer, SDL_Surface *sheet) {
+ * matter. The sheet is built at `scale` (see buildTileAtlas); the strip is
+ * made at 1 whatever the sheet's scale, from the pixel in the middle of each
+ * scale by scale block, so the HUD panel's cells are the same at every
+ * scale. */
+static void buildHudShapes(SDL_Renderer *renderer, SDL_Surface *sheet, int scale) {
     /* Where each shape is in the sheet, in the order of LV_HUD_SHAPE_*. The
        "hostile" icons are the solid ones; the "own" icons are hollow rings. */
     static const int src[LV_HUD_SHAPE_COUNT][2] = {
@@ -862,6 +941,7 @@ static void buildHudShapes(SDL_Renderer *renderer, SDL_Surface *sheet) {
     };
     const int cellW = STATUS_ITEM_SIZE_X + 2 * LV_HUD_SHAPE_PAD;
     const int cellH = STATUS_ITEM_SIZE_Y + 2 * LV_HUD_SHAPE_PAD;
+    const int mid = scale / 2;
 
     if (textureHudShapes) {
         SDL_DestroyTexture(textureHudShapes);
@@ -879,7 +959,8 @@ static void buildHudShapes(SDL_Renderer *renderer, SDL_Surface *sheet) {
         for (int pass = 0; pass < 2; pass++) {
             for (int y = 0; y < STATUS_ITEM_SIZE_Y; y++) {
                 for (int x = 0; x < STATUS_ITEM_SIZE_X; x++) {
-                    if (!SDL_ReadSurfacePixel(sheet, src[n][0] + x, src[n][1] + y,
+                    if (!SDL_ReadSurfacePixel(sheet, (src[n][0] + x) * scale + mid,
+                                              (src[n][1] + y) * scale + mid,
                                               &r, &g, &b, &a)) {
                         continue;
                     }
@@ -960,23 +1041,37 @@ static uint64_t lvActiveSkinSerial(void) {
     return serial;
 }
 
-/* Build the unified tile atlas (SVG/PNG/BMP combined sheet) at scale 1.
- * Returns NULL on failure. The log viewer always uses scale 1 — the
- * blit-time scaling is in the texture target, not the source atlas. */
-static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer) {
+/* Build the unified tile atlas (SVG/PNG/BMP combined sheet) at
+ * s_sheetScaleWanted, or at the largest scale under it whose sheet the
+ * renderer can hold, and put the scale it was built at in *scaleOut.
+ * Returns NULL on failure. The render target is drawn at up to that scale
+ * (lvTargetScale), so the art a skin has finer than 16 px a square shows
+ * when the map is zoomed in. */
+static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer, int *scaleOut) {
+    int maxPx = (s_maxTexturePx > 0) ? s_maxTexturePx : LV_TARGET_SAFE_MAX_PX;
+    int scale = s_sheetScaleWanted;
+    SDL_Surface *sheet = NULL;
+
     s_tilesSkinSerial = lvActiveSkinSerial();
     s_tilesTileDetail = gfxGetTileDetail();
-    SDL_Surface *sheet = tileLoaderBuildSheet(TILE_SIZE_X);
-    if (!sheet) return NULL;
+    while (scale >= 1) {
+        sheet = tileLoaderBuildSheet(TILE_SIZE_X * scale);
+        if (!sheet) return NULL;
+        if ((sheet->w <= maxPx && sheet->h <= maxPx) || scale == 1) break;
+        SDL_DestroySurface(sheet);
+        sheet = NULL;
+        scale--;
+    }
     SDL_Texture *tex = SDL_CreateTextureFromSurface(renderer, sheet);
     /* While the sheet's pixels are still in hand. Without the strip the HUD
        panel draws its grids with no owned icons, so a failure here is not a
        failure of the setup. */
-    buildHudShapes(renderer, sheet);
+    buildHudShapes(renderer, sheet, scale);
     SDL_DestroySurface(sheet);
     if (!tex) return NULL;
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    *scaleOut = scale;
     return tex;
 }
 
@@ -995,15 +1090,47 @@ static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer) {
 *********************************************************/
 BYTE lv_drawReloadSkinTiles(void) {
     SDL_Texture *tex;
+    int scale = 1;
     if (sdlRenderer == NULL || textureTiles == NULL) return FALSE;
     if (lvActiveSkinSerial() == s_tilesSkinSerial &&
         gfxGetTileDetail() == s_tilesTileDetail) return FALSE;
-    tex = buildTileAtlas(sdlRenderer);
+    tex = buildTileAtlas(sdlRenderer, &scale);
     if (tex == NULL) return FALSE;
     SDL_DestroyTexture(textureTiles);
     textureTiles = tex;
+    s_sheetScale = scale;
     lv_drawDirtyScreen();
     return TRUE;
+}
+
+/* The render target, at the size of the view and the scale lvTargetScale
+ * gives for it now, made again when either is not what it was made for.
+ * FALSE when it could not be made. */
+static bool lvDrawMakeTarget(void) {
+    int scale, newWidth, newHeight;
+
+    if (sdlRenderer == NULL) return FALSE;
+    scale = lvDrawWantedTargetScale();
+    /* +1 tile of margin in each dimension. The blit clips the margin
+     * with a srcRect so the visible window is sizeX*TILE_SIZE_X by
+     * sizeY*TILE_SIZE_Y at 1x; the margin only fills in the leading-edge
+     * pixels revealed by sub-tile scrolling. */
+    newWidth  = (lv_screenGetSizeX() + 1) * TILE_SIZE_X * scale;
+    newHeight = (lv_screenGetSizeY() + 1) * TILE_SIZE_Y * scale;
+    if (textureTarget != NULL && newWidth == targetWidth &&
+        newHeight == targetHeight && scale == s_targetScale) {
+        return TRUE;
+    }
+    if (textureTarget) {
+        SDL_DestroyTexture(textureTarget);
+        textureTarget = NULL;
+    }
+    targetWidth = newWidth;
+    targetHeight = newHeight;
+    s_targetScale = scale;
+    textureTarget = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_ARGB8888,
+                                      SDL_TEXTUREACCESS_TARGET, targetWidth, targetHeight);
+    return textureTarget != NULL;
 }
 
 /*********************************************************
@@ -1021,27 +1148,21 @@ BYTE lv_drawSetupWithHandles(SDL_Window *window, SDL_Renderer *renderer) {
     sdlWindow = window;
     sdlRenderer = renderer;
     ownsWindow = FALSE;
+    lvDrawReadMaxTexture(sdlRenderer);
 
-    /* +1 tile of margin in each dimension. The blit clips the margin
-     * with a srcRect so the visible window is sizeX*TILE_SIZE_X by
-     * sizeY*TILE_SIZE_Y; the margin only fills in the leading-edge
-     * pixels revealed by sub-tile scrolling. */
-    targetWidth  = (lv_screenGetSizeX() + 1) * TILE_SIZE_X;
-    targetHeight = (lv_screenGetSizeY() + 1) * TILE_SIZE_Y;
-    textureTarget = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_ARGB8888,
-                                      SDL_TEXTUREACCESS_TARGET, targetWidth, targetHeight);
-    if (!textureTarget) {
-        return FALSE;
-    }
     /* Tile background uses the unified atlas (SVG/PNG with skin.bmp
      * fallback) shared with the game and map editor. Tank, boat, and
      * pill/base sprites stay on their own BMPs because they use the
      * 17-row team-colour palette (lv_team_colour.h), which the unified
-     * atlas does not provide. */
-    textureTiles = buildTileAtlas(sdlRenderer);
+     * atlas does not provide. Before the render target: the target's
+     * scale is held to the sheet's. */
+    textureTiles = buildTileAtlas(sdlRenderer, &s_sheetScale);
     lvLoadTeamSheets(sdlRenderer);
 
     if (!textureTiles || !textureTanks || !textureBoats || !textureItems) {
+        return FALSE;
+    }
+    if (!lvDrawMakeTarget()) {
         return FALSE;
     }
     {
@@ -1049,7 +1170,8 @@ BYTE lv_drawSetupWithHandles(SDL_Window *window, SDL_Renderer *renderer) {
         if (!fontBase) fontBase = "./";
         char fontPath[1024];
         SDL_snprintf(fontPath, sizeof(fontPath), "%sdata/fonts/SarasaMonoSlabJ-Regular.ttf", fontBase);
-        labelFont = TTF_OpenFont(fontPath, 10);
+        labelFont = TTF_OpenFont(fontPath, LV_REGION_NAME_PT);
+        lvRegionNameScale = 1;
     }
 
     mapViewInit();
@@ -1136,19 +1258,11 @@ BYTE lv_drawSetup(void) {
         return FALSE;
     }
     SDL_SetRenderVSync(sdlRenderer, 1);
+    lvDrawReadMaxTexture(sdlRenderer);
 
-    /* See lv_drawSetupWithHandles for the +1 margin rationale. */
-    targetWidth  = (lv_screenGetSizeX() + 1) * TILE_SIZE_X;
-    targetHeight = (lv_screenGetSizeY() + 1) * TILE_SIZE_Y;
-    textureTarget = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_ARGB8888,
-                                      SDL_TEXTUREACCESS_TARGET, targetWidth, targetHeight);
-    if (!textureTarget) {
-        lv_drawCleanup();
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE, "Error creating render target", NULL);
-        return FALSE;
-    }
-    /* See lv_drawSetupWithHandles for the tile-vs-tank/items split. */
-    textureTiles = buildTileAtlas(sdlRenderer);
+    /* See lv_drawSetupWithHandles for the tile-vs-tank/items split, and for
+       why the atlas is built before the render target. */
+    textureTiles = buildTileAtlas(sdlRenderer, &s_sheetScale);
     lvLoadTeamSheets(sdlRenderer);
 
     if (!textureTiles || !textureTanks || !textureBoats || !textureItems) {
@@ -1157,12 +1271,18 @@ BYTE lv_drawSetup(void) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE, "Error loading sprite bitmaps from data/ directory", NULL);
         return FALSE;
     }
+    if (!lvDrawMakeTarget()) {
+        lv_drawCleanup();
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE, "Error creating render target", NULL);
+        return FALSE;
+    }
     {
         const char *fontBase = SDL_GetBasePath();
         if (!fontBase) fontBase = "./";
         char fontPath[1024];
         SDL_snprintf(fontPath, sizeof(fontPath), "%sdata/fonts/SarasaMonoSlabJ-Regular.ttf", fontBase);
-        labelFont = TTF_OpenFont(fontPath, 10);
+        labelFont = TTF_OpenFont(fontPath, LV_REGION_NAME_PT);
+        lvRegionNameScale = 1;
     }
 
     mapViewInit();
@@ -1189,6 +1309,7 @@ void lv_drawCleanup(void) {
     if (textureItems) { SDL_DestroyTexture(textureItems); textureItems = NULL; }
     if (textureTarget) { SDL_DestroyTexture(textureTarget); textureTarget = NULL; }
     if (labelFont) { TTF_CloseFont(labelFont); labelFont = NULL; }
+    lvRegionNameScale = 1;
     if (ownsWindow == TRUE) {
         /* Only destroy renderer/window and quit SDL if we created them */
         if (sdlRenderer) { SDL_DestroyRenderer(sdlRenderer); sdlRenderer = NULL; }
@@ -1207,39 +1328,19 @@ void lv_drawCleanup(void) {
 /*********************************************************
 *NAME:          lv_drawResizeRenderTarget
 *PURPOSE:
-*  Recreates the render target texture when screen size changes.
+*  Recreates the render target texture when screen size changes,
+*  or the scale it is drawn at (lvTargetScale) does.
 *  This is critical for correct mouse coordinate mapping -
 *  if the texture size doesn't match the screen size, SDL
 *  will scale the texture, causing coordinate drift.
 *********************************************************/
 void lv_drawResizeRenderTarget(void) {
-    int newWidth = (lv_screenGetSizeX() + 1) * TILE_SIZE_X;
-    int newHeight = (lv_screenGetSizeY() + 1) * TILE_SIZE_Y;
-    
-    if (sdlRenderer == NULL) return;
-    
-    /* Check if size actually changed */
-    if (newWidth == targetWidth && newHeight == targetHeight) {
-        return;
-    }
-    
-    /* Destroy old texture */
-    if (textureTarget) {
-        SDL_DestroyTexture(textureTarget);
-        textureTarget = NULL;
-    }
-    
-    /* Create new texture with correct size */
-    targetWidth = newWidth;
-    targetHeight = newHeight;
-    textureTarget = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_ARGB8888,
-                                       SDL_TEXTUREACCESS_TARGET, targetWidth, targetHeight);
-    if (!textureTarget) {
-        return;
-    }
-    
-    /* Mark screen as dirty to force redraw */
-    lv_drawDirtyScreen();
+    /* Made again for a new view size, and for a new scale: the zoom, the
+       display's density or the sheet's scale moved (lvTargetScale).
+       lv_drawMainScreen makes the same check before each draw, for a scale
+       that moved with nothing else (a window taken to a display of another
+       density). */
+    lvDrawMakeTarget();
 }
 
 int lv_drawGetTargetWidth(void) { return targetWidth; }
@@ -1344,6 +1445,13 @@ static void lvDrawRegions(BYTE zoomFactor) {
     if (count > LV_SCRIPTS_REGIONS_MAX) count = LV_SCRIPTS_REGIONS_MAX;
     if (count <= 0) return;
 
+    /* The names at the target's scale: rendered again when it moved. */
+    if (labelFont != NULL && (int)zoomFactor != lvRegionNameScale) {
+        lvFlushRegionNames();
+        TTF_SetFontSize(labelFont, (float)(LV_REGION_NAME_PT * (int)zoomFactor));
+        lvRegionNameScale = (int)zoomFactor;
+    }
+
     view.mapX  = -(float)lv->xOffset * side;
     view.mapY  = -(float)lv->yOffset * side;
     view.tileW = side;
@@ -1414,9 +1522,13 @@ bool lv_drawItemPicture(int isBase, int team, SDL_Texture **tex, float *sx, floa
     *sw = (float)TILE_SIZE_X;
     *sh = (float)TILE_SIZE_Y;
     if (s.fromAtlas) {
+        /* The tile atlas is built at s_sheetScale; items.bmp is 16 px a
+           cell. */
         *tex = textureTiles;
-        *sx = (float)mapViewPosX[s.tile];
-        *sy = (float)mapViewPosY[s.tile];
+        *sx = (float)(mapViewPosX[s.tile] * s_sheetScale);
+        *sy = (float)(mapViewPosY[s.tile] * s_sheetScale);
+        *sw = (float)(TILE_SIZE_X * s_sheetScale);
+        *sh = (float)(TILE_SIZE_Y * s_sheetScale);
     } else {
         *tex = textureItems;
         *sx = (float)(s.col * TILE_SIZE_X);
@@ -1431,17 +1543,18 @@ bool lv_drawItemPicture(int isBase, int team, SDL_Texture **tex, float *sx, floa
    dead builder's replacement). FALSE when the atlas is not there. */
 bool lv_drawBuilderPicture(int parachute, SDL_Texture **tex, float *sx, float *sy,
                            float *sw, float *sh) {
+    const float k = (float)s_sheetScale;   /* the atlas's scale */
     *tex = textureTiles;
     if (parachute) {
-        *sx = (float)LGM_HELICOPTER_X;
-        *sy = (float)LGM_HELICOPTER_Y;
-        *sw = (float)TILE_SIZE_X;
-        *sh = (float)TILE_SIZE_Y;
+        *sx = (float)LGM_HELICOPTER_X * k;
+        *sy = (float)LGM_HELICOPTER_Y * k;
+        *sw = (float)TILE_SIZE_X * k;
+        *sh = (float)TILE_SIZE_Y * k;
     } else {
-        *sx = (float)LGM0_X;
-        *sy = (float)LGM0_Y;
-        *sw = (float)LGM_WIDTH;
-        *sh = (float)LGM_HEIGHT;
+        *sx = (float)LGM0_X * k;
+        *sy = (float)LGM0_Y * k;
+        *sw = (float)LGM_WIDTH * k;
+        *sh = (float)LGM_HEIGHT * k;
     }
     return *tex != NULL;
 }
@@ -1477,7 +1590,7 @@ static bool lvDrawTankLook(void *user, int itemNum, SDL_Texture **tex,
 static bool lvDrawNoteShells(screenBullets *sBullets, BYTE zf, int sheetScale,
                              screenBullets *drawn);
 static void lvDrawNoteTanks(screenTanks *tks, const LvMapDraw *d);
-static void lvDrawNoteBuilders(BYTE zf);
+static void lvDrawNoteBuilders(void);
 
 void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, screenGunsight *gs, screenBullets *sBullets, screenLgm *lgms, BYTE showPillLabels, BYTE showBaseLabels, int32_t srtDelay, BYTE isPillView, int edgeX, int edgeY, BYTE useCursor, BYTE cursorLeft, BYTE cursorTop) {
     BYTE zoomFactor;
@@ -1516,6 +1629,11 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
         return;
     }
 
+    /* The target at the scale the map has on the display now: a zoom, a
+       window taken to a display of another density or a new tile sheet can
+       each have moved it since the target was made. Everything below draws
+       at zoomFactor target pixels per art pixel. */
+    if (!lvDrawMakeTarget()) return;
     zoomFactor = lv_windowGetZoomFactor();
     sheetScale = lv_drawGetSheetScale();
 
@@ -1577,7 +1695,7 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
     sprites.user        = &tankLook;
     haveShellsDrawn = lvDrawNoteShells(sBullets, zoomFactor, sheetScale, &shellsDrawn);
     lvDrawNoteTanks(tks, &sprites);
-    lvDrawNoteBuilders(zoomFactor);
+    lvDrawNoteBuilders();
     lvMapDrawSprites(&sprites, tks, haveShellsDrawn ? &shellsDrawn : sBullets, lgms,
                      0.0f, 0.0f);
     if (haveShellsDrawn) {
@@ -2047,19 +2165,17 @@ void lv_drawLGMs(screenLgm *lgms) {
     }
 }
 
-/* Note a tank's name and the target pixel it goes at (one tile to the right
- * of the tank, as the game puts it), for drawing over the blit. */
+/* Note a tank's name and the pixel of the map at 1x it goes at (one tile to
+ * the right of the tank, as the game puts it), for drawing over the blit. */
 static void lvDrawRecordTankLabel(const char *str, int mx, int my, BYTE px, BYTE py) {
     LvTankLabelPos *l;
-    BYTE zf;
     int u;
 
     if (str == NULL || str[0] == '\0' || s_tankLabelCount >= MAX_TANKS) return;
-    zf = lv_windowGetZoomFactor();
     l = &s_tankLabelPos[s_tankLabelCount++];
     SDL_strlcpy(l->name, str, sizeof(l->name));
-    l->x = (mx+1) * zf * TILE_SIZE_X + zf * (px+1);
-    l->y = my * zf * TILE_SIZE_Y + zf * py;
+    l->x = (mx+1) * TILE_SIZE_X + (px+1);
+    l->y = my * TILE_SIZE_Y + py;
     for (u = 0; u < LV_TANK_LABEL_USES; u++) l->tex[u] = -1;
 }
 
@@ -2194,7 +2310,6 @@ static bool lvDrawNoteShells(screenBullets *sBullets, BYTE zf, int sheetScale,
 
     s_shellSpriteCount = 0;
     s_hitBlastCount = 0;
-    s_hitBlastZoom = zf;
     if (sBullets == NULL) return FALSE;
     newBlastCount = lv_screenNewBlasts(&newBlast);
     if (newBlastCount <= 0) return FALSE;
@@ -2213,13 +2328,15 @@ static bool lvDrawNoteShells(screenBullets *sBullets, BYTE zf, int sheetScale,
             continue;
         }
         if (s_hitBoxes && s_hitBlastCount < LV_HIT_BLAST_MAX) {
-            /* The picture of an explosion has its top left at (fx, fy). */
+            /* The picture of an explosion has its top left at (fx, fy) in
+               the target, zf target pixels an art pixel; the centre is kept
+               in pixels of the map at 1x. */
             float fx = 0.0f, fy = 0.0f;
-            float c = (float)zf * (float)lvHitboxBlastCentreInPicture();
+            float c = (float)lvHitboxBlastCentreInPicture();
             spritePositionShell(0.0f, 0.0f, mode, (float)zf, sheetScale,
                                 mx, my, px, py, wx, wy, frame, &fx, &fy);
-            s_hitBlast[s_hitBlastCount].x = fx + c;
-            s_hitBlast[s_hitBlastCount].y = fy + c;
+            s_hitBlast[s_hitBlastCount].x = fx / (float)zf + c;
+            s_hitBlast[s_hitBlastCount].y = fy / (float)zf + c;
             s_hitBlastCount++;
         }
         if (lvHitboxDrawFrame(frame, true) != frame) change = TRUE;
@@ -2248,14 +2365,15 @@ static bool lvDrawNoteShells(screenBullets *sBullets, BYTE zf, int sheetScale,
    builder markers, the hit areas, the selection mark and a click
    (s_tankBarPos), and each name and its place (lvDrawRecordTankLabel). The
    picture's place is the one the game's drawer gives it (lvMapDrawTankPlace),
-   rounded to the nearest target pixel. */
+   rounded to the nearest target pixel and kept in pixels of the map at 1x
+   (target pixels over d->scale). */
 static void lvDrawNoteTanks(screenTanks *tks, const LvMapDraw *d) {
     BYTE count, total, mx, my, px, py, frame, tankSlot;
     char playerName[PLAYER_NAME_LEN];
+    float scale = (d->scale > 0.0f) ? d->scale : 1.0f;
 
     s_tankLabelCount = 0;
     s_tankBarCount = 0;
-    s_hitZoom = (BYTE)d->scale;
     if (tks == NULL) return;
     total = screenTanksGetNumEntries(tks);
     for (count = 1; count <= total; count++) {
@@ -2263,8 +2381,8 @@ static void lvDrawNoteTanks(screenTanks *tks, const LvMapDraw *d) {
         if (s_tankBarCount < MAX_TANKS) {
             float fx = 0.0f, fy = 0.0f;
             lvMapDrawTankPlace(d, tks, count, 0.0f, 0.0f, &fx, &fy);
-            s_tankBarPos[s_tankBarCount].x = (int)SDL_floorf(fx + 0.5f);
-            s_tankBarPos[s_tankBarCount].y = (int)SDL_floorf(fy + 0.5f);
+            s_tankBarPos[s_tankBarCount].x = SDL_floorf(fx + 0.5f) / scale;
+            s_tankBarPos[s_tankBarCount].y = SDL_floorf(fy + 0.5f) / scale;
             s_tankBarPos[s_tankBarCount].slot = tankSlot;
             s_tankBarCount++;
         }
@@ -2282,8 +2400,10 @@ static void lvDrawNoteTanks(screenTanks *tks, const LvMapDraw *d) {
    builder rewind (shellLgmRewind). With no lag view the two lists are the
    same. A builder on his parachute is dead: lgmDeathCheckAtPosition tests no
    dead builder, so he has no hit area. The areas are noted only while hit
-   boxes are on; turning them on asks for a redraw, which notes them again. */
-static void lvDrawNoteBuilders(BYTE zf) {
+   boxes are on; turning them on asks for a redraw, which notes them again.
+   They are noted in pixels of the map at 1x, the overlays' units, whatever
+   the target is drawn at. */
+static void lvDrawNoteBuilders(void) {
     LogViewerState *lv;
     screenLgm tested;
     BYTE tTotal, t, mx, my, px, py, frame;
@@ -2304,7 +2424,7 @@ static void lvDrawNoteBuilders(BYTE zf) {
     for (t = 1; t <= tTotal && s_hitLgmCount < MAX_TANKS; t++) {
         screenLgmGetItem(&tested, t, &mx, &my, &px, &py, &frame);
         if (frame != LGM_HELICOPTER_FRAME) {
-            lvDrawNoteLgmHit(mx, my, px, py, screenLgmGetSlot(&tested, t), zf);
+            lvDrawNoteLgmHit(mx, my, px, py, screenLgmGetSlot(&tested, t), 1);
         }
     }
     screenLgmDestroy(&tested);
@@ -2890,9 +3010,10 @@ static void lvDrawHitBoxesOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
     lv_clientMutexRelease();
 
     scale = dst->w / src->w;
-    /* Screen pixels to one world unit. */
-    k = (float)s_hitZoom * scale / (float)LV_HITBOX_WU_PER_PIXEL;
-    tankCentre = (float)s_hitZoom * (float)lvHitboxTankCentreInPicture();
+    /* Screen pixels to one world unit: src and the places are in pixels of
+       the map at 1x, one art pixel each. */
+    k = scale / (float)LV_HITBOX_WU_PER_PIXEL;
+    tankCentre = (float)lvHitboxTankCentreInPicture();
 
     /* The builders' outlines, once for both passes. */
     nRuns = 0;
@@ -3001,8 +3122,8 @@ static void lvDrawHitDotsOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
 
     scale = dst->w / src->w;
     /* Screen pixels to one world unit, as for the hit areas. */
-    blastK = (float)s_hitBlastZoom * scale / (float)LV_HITBOX_WU_PER_PIXEL;
-    lgmK = (float)s_hitZoom * scale / (float)LV_HITBOX_WU_PER_PIXEL;
+    blastK = scale / (float)LV_HITBOX_WU_PER_PIXEL;
+    lgmK = scale / (float)LV_HITBOX_WU_PER_PIXEL;
     now = (uint64_t)SDL_GetTicks();
     alpha = (float)lvHitboxPulseAlpha(now);
     lvHitboxDotColour(now, &hueR, &hueG, &hueB);
@@ -3029,8 +3150,8 @@ static void lvDrawHitDotsOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
     }
     for (i = 0; i < s_hitLgmCount; i++) {
         const LvHitLgmPos *h = &s_hitLgmPos[i];
-        float tx = (float)lvHitboxLgmDotAt(h->sqX, h->bx, s_hitZoom);
-        float ty = (float)lvHitboxLgmDotAt(h->sqY, h->by, s_hitZoom);
+        float tx = (float)lvHitboxLgmDotAt(h->sqX, h->bx, 1);
+        float ty = (float)lvHitboxLgmDotAt(h->sqY, h->by, 1);
         float cx = dst->x + (tx - src->x) * scale;
         float cy = dst->y + (ty - src->y) * scale;
         LvHitDotRect d = lvHitboxDotRect(cx, cy, lgmK);
@@ -3057,8 +3178,9 @@ static void lvDrawHitDotsOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
  *   - the tested place as an orange dot, the present place as an orange
  *     ring;
  *   - the label (lvServerCheckLabel) over the area.
- * Places are in world units: a world unit is zf / 16 target pixels, from
- * the view's top left square, as for the hit areas. */
+ * Places are in world units: a world unit is 1 / 16 of a pixel of the map at
+ * 1x (the units of src), from the view's top left square, as for the hit
+ * areas. */
 #define LV_SC_TESTED_R      3.5f   /* the tested dot's radius, screen pixels */
 #define LV_SC_PRESENT_IN    4.5f   /* the present ring's inner radius */
 #define LV_SC_PRESENT_OUT   6.0f   /* the present ring's outer radius */
@@ -3081,7 +3203,7 @@ static void lvDrawServerCheckOverBlit(const SDL_FRect *src, const SDL_FRect *dst
     LvServerCheckTexts t;
     uint32_t nowMs = 0;
     int n, i, j;
-    BYTE offX = 0, offY = 0, zf;
+    BYTE offX = 0, offY = 0;
     float scale, k, baseX, baseY;
     double hueR, hueG, hueB;
     SDL_Rect clip, oldClip;
@@ -3100,11 +3222,10 @@ static void lvDrawServerCheckOverBlit(const SDL_FRect *src, const SDL_FRect *dst
     lv_clientMutexRelease();
     if (n <= 0) return;
 
-    zf = lv_windowGetZoomFactor();
     scale = dst->w / src->w;
     /* Screen pixels to one world unit, and the screen place of world unit
        0 on each axis. */
-    k = (float)zf * scale / (float)LV_HITBOX_WU_PER_PIXEL;
+    k = scale / (float)LV_HITBOX_WU_PER_PIXEL;
     baseX = dst->x - src->x * scale - (float)offX * 256.0f * k;
     baseY = dst->y - src->y * scale - (float)offY * 256.0f * k;
     lvHitboxDotColour((uint64_t)SDL_GetTicks(), &hueR, &hueG, &hueB);
@@ -3242,16 +3363,15 @@ static void lvDrawMapNumbersOverBlit(const LvPillSpot *spots, int n, const SDL_F
     LvBuilderNumber nums[LV_MAP_NUMBERS_MAX];
     float scale, tilePx, pxScale, edge;
     int i, count = 0;
-    BYTE zf;
     SDL_Rect clip, oldClip;
     bool hadClip;
 
     if (n <= 0) return;
     if (n > LV_MAP_NUMBERS_MAX) n = LV_MAP_NUMBERS_MAX;
 
-    zf = lv_windowGetZoomFactor();
+    /* src is in pixels of the map at 1x, 16 a square. */
     scale = dst->w / src->w;
-    tilePx = (float)(zf * TILE_SIZE_X) * scale;
+    tilePx = (float)TILE_SIZE_X * scale;
     pxScale = lvDrawPixelScale();
     edge = lvTankBarPointsToPixels(LV_BUILDER_EDGE_POINTS, pxScale);
 
@@ -3259,8 +3379,8 @@ static void lvDrawMapNumbersOverBlit(const LvPillSpot *spots, int n, const SDL_F
     for (i = 0; i < n; i++) {
         LvBuilderNumber *num = &nums[count];
         LvPillLabelLayout l;
-        float left = dst->x + ((float)(spots[i].viewX * zf * TILE_SIZE_X) - src->x) * scale;
-        float top = dst->y + ((float)(spots[i].viewY * zf * TILE_SIZE_Y) - src->y) * scale;
+        float left = dst->x + ((float)(spots[i].viewX * TILE_SIZE_X) - src->x) * scale;
+        float top = dst->y + ((float)(spots[i].viewY * TILE_SIZE_Y) - src->y) * scale;
 
         if (lvPillNumberText(spots[i].number, num->text, sizeof(num->text)) == 0) continue;
         l = lvPillLabelLayout(left, top, tilePx, pxScale, lvBuilderTextCells(num->text));
@@ -3366,7 +3486,6 @@ static void lvDrawBaseMarkOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
     float scale, tilePx, pxScale, left, top;
     int vx = 0, vy = 0;
     bool shown;
-    BYTE zf;
     LvTankMark m;
 
     if (src->w <= 0.0f || src->h <= 0.0f) return;
@@ -3374,13 +3493,13 @@ static void lvDrawBaseMarkOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
     shown = lv_screenSelectedBaseSquare(&vx, &vy);
     lv_clientMutexRelease();
     if (!shown) return;
-    zf = lv_windowGetZoomFactor();
+    /* src is in pixels of the map at 1x, 16 a square. */
     scale = dst->w / src->w;
-    tilePx = (float)(zf * TILE_SIZE_X) * scale;
+    tilePx = (float)TILE_SIZE_X * scale;
     pxScale = lvDrawPixelScale();
     if (!lvTankBarsVisible(tilePx, pxScale)) return;
-    left = dst->x + ((float)(vx * zf * TILE_SIZE_X) - src->x) * scale;
-    top = dst->y + ((float)(vy * zf * TILE_SIZE_Y) - src->y) * scale;
+    left = dst->x + ((float)(vx * TILE_SIZE_X) - src->x) * scale;
+    top = dst->y + ((float)(vy * TILE_SIZE_Y) - src->y) * scale;
     m = lvTankMarkLayout(left, top, tilePx, pxScale);
     lvDrawMarkCorners(&m, dst);
 }
@@ -3655,7 +3774,6 @@ static TTF_Font *lvPingNameFont(void) {
 static void lvDrawPingsOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
     float scale, tilePx;
     BYTE offX = 0, offY = 0;
-    BYTE zoomFactor;
     SDL_Rect clip, oldClip;
     SDL_BlendMode oldBlend = SDL_BLENDMODE_NONE;
     bool hadClip = FALSE;
@@ -3666,9 +3784,9 @@ static void lvDrawPingsOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
 
     if (sdlRenderer == NULL) return;
     if (src->w <= 0.0f || src->h <= 0.0f) return;
+    /* src is in pixels of the map at 1x, 16 a square. */
     scale = dst->w / src->w;
-    zoomFactor = lv_windowGetZoomFactor();
-    tilePx = (float)(zoomFactor * TILE_SIZE_X) * scale;
+    tilePx = (float)TILE_SIZE_X * scale;
     /* Playback writes the ping store and the player names on the timer
        thread, under the client mutex. Copy them out under the same mutex
        (recursive, as the tank bars above say) and draw from the copy. */
@@ -3702,8 +3820,8 @@ static void lvDrawPingsOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
         }
         /* World units are 256 to a map square; the marker names the square
            the ping is in, so it goes on the middle of that square. */
-        cx = ((float)((int)(wx >> 8) - (int)offX) + 0.5f) * (float)(zoomFactor * TILE_SIZE_X);
-        cy = ((float)((int)(wy >> 8) - (int)offY) + 0.5f) * (float)(zoomFactor * TILE_SIZE_Y);
+        cx = ((float)((int)(wx >> 8) - (int)offX) + 0.5f) * (float)TILE_SIZE_X;
+        cy = ((float)((int)(wy >> 8) - (int)offY) + 0.5f) * (float)TILE_SIZE_Y;
         cx = dst->x + (cx - src->x) * scale;
         cy = dst->y + (cy - src->y) * scale;
         lv_drawOverviewPing(cx, cy, tilePx, kind, sender, names[i], ageMs,
@@ -3730,18 +3848,18 @@ int lv_drawEventFlashCell(int *mapX, int *mapY) {
 static void lvDrawEventFlashOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
     float scale, cx, cy;
     BYTE offX = 0, offY = 0;
-    BYTE zoomFactor;
     SDL_Rect view;
 
     if (!s_eventFlash.on) return;
     if (src->w <= 0.0f || src->h <= 0.0f) return;
 
+    /* src is in pixels of the map at 1x, 16 a square. */
     scale = dst->w / src->w;
-    zoomFactor = lv_windowGetZoomFactor();
     lv_screenGetOffsets(&offX, &offY);
-    /* The middle of the event's square, in the target and then on screen. */
-    cx = ((float)(s_eventFlash.mapX - (int)offX) + 0.5f) * (float)(zoomFactor * TILE_SIZE_X);
-    cy = ((float)(s_eventFlash.mapY - (int)offY) + 0.5f) * (float)(zoomFactor * TILE_SIZE_Y);
+    /* The middle of the event's square, in pixels of the map at 1x and then
+       on screen. */
+    cx = ((float)(s_eventFlash.mapX - (int)offX) + 0.5f) * (float)TILE_SIZE_X;
+    cy = ((float)(s_eventFlash.mapY - (int)offY) + 0.5f) * (float)TILE_SIZE_Y;
     cx = dst->x + (cx - src->x) * scale;
     cy = dst->y + (cy - src->y) * scale;
     view.x = (int)dst->x;
@@ -3768,7 +3886,7 @@ static void lvDrawEventFlashOverBlit(const SDL_FRect *src, const SDL_FRect *dst)
             view.h -= inT + inB;
         }
     }
-    lv_drawEventFlashAt(cx, cy, (float)(zoomFactor * TILE_SIZE_X) * scale, &view);
+    lv_drawEventFlashAt(cx, cy, (float)TILE_SIZE_X * scale, &view);
 }
 
 /* The slot of the tank drawn at a point of the window, or -1 for none. The
@@ -3884,8 +4002,9 @@ SDL_Texture* lv_drawGetStatusBackgroundTexture(void) {
     return textureStatusBackground;
 }
 
-/* Atlas is always built at scale 1 (see buildTileAtlas()) — the blit-time
- * scaling is in the texture target, not the source atlas. */
+/* The scale the tile atlas was built at (buildTileAtlas): a cell of the
+ * classic 1x layout at (x, y, w, h) is at (x, y, w, h) times this in the
+ * atlas. */
 int lv_drawGetSheetScale(void) {
-    return 1;
+    return s_sheetScale;
 }

@@ -638,7 +638,16 @@ bool lvEmbedFrameTexture(void **outTexture, int *outTexW, int *outTexH,
         return false;
     }
     if (outTexture != NULL) *outTexture = tex;
-    lv_drawGetGameTargetSize(outTexW, outTexH);
+    /* The size and the slice in pixels of the map at 1x, 16 a square. The
+     * texture holds lvEmbedTexelScale of its own pixels to each of them, so
+     * UVs made from these pick the same part of it at every scale. */
+    {
+        int texW = 0, texH = 0, k = (int)lv_windowGetZoomFactor();
+        if (k < 1) k = 1;
+        lv_drawGetGameTargetSize(&texW, &texH);
+        if (outTexW != NULL) *outTexW = texW / k;
+        if (outTexH != NULL) *outTexH = texH / k;
+    }
     if (outSrcX != NULL) *outSrcX = subX;
     if (outSrcY != NULL) *outSrcY = subY;
     if (outSrcW != NULL) *outSrcW = lv_screenGetSizeX() * TILE_SIZE_X;
@@ -657,6 +666,21 @@ float lvEmbedGetZoomLevel(void) {
     }
     zoom = lv_drawGetZoomLevel();
     return (zoom > 0.0f) ? zoom : 1.0f;
+}
+
+/* Pixels of the texture lvEmbedFrameTexture hands out to each pixel of its
+ * slice: the map is drawn into it at more than one pixel an art pixel when
+ * the reel is zoomed in (lv_windowGetZoomFactor). A host that reads the
+ * texture's pixels itself, as a GIF export does, multiplies the slice by
+ * this. 1 while no embed is running. */
+int lvEmbedTexelScale(void) {
+    int k;
+
+    if (!s_embedActive || g_lv == NULL) {
+        return 1;
+    }
+    k = (int)lv_windowGetZoomFactor();
+    return (k > 0) ? k : 1;
 }
 
 /* The tank names for the texture the last lvEmbedFrameTexture reported: the

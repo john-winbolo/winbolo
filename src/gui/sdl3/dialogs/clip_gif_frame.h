@@ -18,7 +18,7 @@
 /*********************************************************
  * Name:          clip_gif_frame.h
  * Purpose:       One GIF frame: the crop of the viewer's render
- *                target (1x pixel art) drawn into a texture at
+ *                target (pixel art) drawn into a texture at
  *                the scale the screen shows it, the tank names
  *                drawn over it as the screen draws them, and
  *                that texture read back and given to the GIF
@@ -46,24 +46,25 @@
 #define CLIP_GIF_CS_PER_FRAME 10
 #define CLIP_GIF_QUALITY      16
 
-/* Draws the tank names over a frame: src is the part of the render target
- * the frame holds and dst where it went in the frame, both in pixels of
- * their textures, so a name at target pixel (x, y) goes at
+/* Draws the tank names over a frame: src is the part of the map the frame
+ * holds, in pixels of the map at 1x (16 a square), and dst where it went in
+ * the frame, in pixels of the frame, so a name at map pixel (x, y) goes at
  * dst->x + (x - src->x) * (dst->w / src->w). The frame is the render target
  * while this runs. */
 typedef void (*ClipGifDrawNames)(void *user, SDL_Renderer *renderer,
                                  const SDL_FRect *src, const SDL_FRect *dst);
 
-/* Makes one frame: crop of world (the 1x render target) drawn into all of
- * frame (a render target of frameW x frameH) with nearest-pixel scaling, as
- * the screen magnifies it, and the tank names drawn over it by drawNames at
- * that scale. The render target the caller had is put back, as a screen
- * calls this in the middle of its own frame; so is world's scale mode, which
- * the screen's own blit relies on. False when world is now too small to
- * hold all of crop (a window resize made a new one), or a draw fails. */
+/* Makes one frame: crop of world (the render target, texelScale of its
+ * pixels to each pixel of crop) drawn into all of frame (a render target of
+ * frameW x frameH) with nearest-pixel scaling, as the screen draws it, and
+ * the tank names drawn over it by drawNames at that scale. The render target
+ * the caller had is put back, as a screen calls this in the middle of its
+ * own frame; so is world's scale mode, which the screen's own blit relies
+ * on. False when world is now too small to hold all of crop (a window
+ * resize made a new one), or a draw fails. */
 static inline bool clipGifComposeFrame(SDL_Renderer *renderer,
                                        SDL_Texture *world,
-                                       const SDL_Rect *crop,
+                                       const SDL_Rect *crop, int texelScale,
                                        SDL_Texture *frame, int frameW,
                                        int frameH, ClipGifDrawNames drawNames,
                                        void *user) {
@@ -71,10 +72,14 @@ static inline bool clipGifComposeFrame(SDL_Renderer *renderer,
         crop->w <= 0 || crop->h <= 0 || frameW <= 0 || frameH <= 0) {
         return false;
     }
+    if (texelScale < 1) {
+        texelScale = 1;
+    }
+    const float k = (float)texelScale;
     float worldW = 0.0f, worldH = 0.0f;
     if (!SDL_GetTextureSize(world, &worldW, &worldH) || crop->x < 0 ||
-        crop->y < 0 || (float)(crop->x + crop->w) > worldW ||
-        (float)(crop->y + crop->h) > worldH) {
+        crop->y < 0 || (float)(crop->x + crop->w) * k > worldW ||
+        (float)(crop->y + crop->h) * k > worldH) {
         return false;
     }
     SDL_Texture *saved = SDL_GetRenderTarget(renderer);
@@ -89,10 +94,11 @@ static inline bool clipGifComposeFrame(SDL_Renderer *renderer,
     const bool hadColor = SDL_GetRenderDrawColor(renderer, &cr, &cg, &cb, &ca);
     const SDL_FRect src = { (float)crop->x, (float)crop->y, (float)crop->w,
                             (float)crop->h };
+    const SDL_FRect texels = { src.x * k, src.y * k, src.w * k, src.h * k };
     const SDL_FRect dst = { 0.0f, 0.0f, (float)frameW, (float)frameH };
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
-    const bool ok = SDL_RenderTexture(renderer, world, &src, &dst);
+    const bool ok = SDL_RenderTexture(renderer, world, &texels, &dst);
     if (ok && drawNames != NULL) {
         drawNames(user, renderer, &src, &dst);
     }

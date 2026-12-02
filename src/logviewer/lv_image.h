@@ -11,7 +11,7 @@
  *   "Log Viewer.exe" -image <prefix> <log.wbv> (-ms M | -tick N) [-round R]
  *                    [-zoom Z] [-size WxH] [-teamcolours on|off]
  *                    [-player SLOT] [-simple on|off] [-centre X,Y]
- *                    [-nosprites]
+ *                    [-nosprites] [-sheetscale 1|2|3|4]
  *
  * Plays the log from its start to the time asked, as -dump does (lv_dump.h:
  * -ms, -tick and -round mean the same), then draws one frame the way the
@@ -30,6 +30,10 @@
  *   -centre     the map square put in the middle of the window; without it
  *               the middle of the land, as the viewer's first view of a log
  *   -nosprites  no tanks, shells or builders, and nothing drawn for them
+ *   -sheetscale the scale the tile sheet is built at; 4, the viewer's own.
+ *               The render target is drawn at the zoom rounded up (the
+ *               window's pixel density is 1), at most this: at 1 it is
+ *               16 pixels a square at every zoom
  *
  * Only plain C types here.
  */

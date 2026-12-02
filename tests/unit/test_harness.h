@@ -5179,6 +5179,11 @@ int run_lv_zoom_big_sums(void);
 int run_lv_dock_fit_margins(void);
 int run_lv_dock_layout_sides(void);
 int run_lv_dock_layout_tree(void);
+/* The scale the log viewer's map is drawn into its render target at
+ * (test_lv_dock_fit.c, lv_target_scale.h): the zoom on the display rounded
+ * up, 1 below 1x, held to the tile sheet's scale and to the largest
+ * texture. */
+int run_lv_target_scale(void);
 /* Where slot n of a status panel sits (test_status_grid.c, status_grid.h):
  * each of the sixteen slots of the bases, pillboxes and tanks panels where
  * the explicit macros of positions.h put it. */

@@ -2923,7 +2923,9 @@ playback, the capture loop, the progress window and where the GIF goes
 on each platform. Each host gives it its replay as a table of calls
 (`ClipGifReplay`), so the shared file needs nothing of the lobby or of
 the viewer. A frame is not read straight off the viewer's render
-target, which is 1x pixel art: `dialogs/clip_gif_frame.h` draws the
+target, which is pixel art at a whole number of target pixels an art
+pixel (`lv_windowGetZoomFactor`; the host gives it as `texelScale`, and
+the crop is in pixels of the map at 1x): `dialogs/clip_gif_frame.h` draws the
 crop into a texture of its own at the scale the screen shows it
 (`clipGifFrameScale`, the zoom times the pixel density, held between 1
 and 2), asks the host to draw the tank names over it as its screen

@@ -160,13 +160,15 @@ void lv_drawLGMs(screenLgm *lgms);
 *  The tank names for the world in the render target, drawn
 *  over the blit instead of into the target so they are
 *  rasterized at the size they appear. Count rasterizes them
-*  for a target drawn at `scale` screen pixels per target
-*  pixel and returns how many there are. Get gives one: a
-*  white texture of the name (tint it for the fill and the
-*  shadow), its top-left in target pixels and its pixel size;
-*  an out pointer may be NULL. A name keeps its texture across
-*  Count calls until it leaves the screen or the size changes.
-*  Both work on the screen's names (LV_TANK_LABELS_SCREEN).
+*  for a map drawn at `scale` screen pixels per pixel of the
+*  map at 1x (16 a square) and returns how many there are. Get
+*  gives one: a white texture of the name (tint it for the fill
+*  and the shadow), its top-left in pixels of the map at 1x
+*  (the render target's pixels divided by
+*  lv_windowGetZoomFactor) and its pixel size; an out pointer
+*  may be NULL. A name keeps its texture across Count calls
+*  until it leaves the screen or the size changes. Both work
+*  on the screen's names (LV_TANK_LABELS_SCREEN).
 *********************************************************/
 struct SDL_Texture;
 int  lv_drawTankLabelCount(float scale);
@@ -178,8 +180,9 @@ BYTE lv_drawTankLabelGet(int index, struct SDL_Texture **outTex, int *outX, int 
 *PURPOSE:
 *  Draws the names over an image of the render target on the
 *  current render target of the viewer's renderer: src is the
-*  part of the target the image holds, dst where it went,
-*  both in pixels of their textures. The names are rasterized
+*  part of the map the image holds, in pixels of the map at 1x
+*  (16 a square, whatever scale the target is drawn at), dst
+*  where it went, in pixels of its texture. The names are rasterized
 *  at dst->w / src->w and drawn in the game's look, grey over
 *  a black shadow. The viewer's own blit draws its names with
 *  this, and so does a GIF export over the frame it has drawn
@@ -244,6 +247,21 @@ BYTE lv_drawGetHitBoxes(void);
  * markers is drawn at time 0 instead of the wall clock, so two pictures of
  * the same moment have the same bytes. Temporary; it goes with that tool. */
 void lv_drawSetImageClock(BYTE fixed);
+
+/* Set by the -image tool (lv_image.c) only, before lv_drawSetupWithHandles:
+ * the scale the tile sheet is built at, 1 to 4; 0 puts back the viewer's
+ * own (4). The render target is never drawn at more than the sheet's scale,
+ * so at 1 every picture is drawn at 16 target pixels a square, whatever the
+ * zoom. Temporary; it goes with that tool. */
+void lv_drawSetImageSheetScale(int scale);
+
+/* Target pixels per art pixel: the scale the render target is drawn at, so
+ * a map square is 16 times this target pixels. It is the zoom the map has on
+ * the display (the zoom times the display's pixel density) rounded up, at
+ * least 1 and 1 below a zoom of 1, at most lv_drawGetSheetScale, and small
+ * enough that the target fits the renderer's largest texture
+ * (lv_target_scale.h). The target is made again when it changes. */
+BYTE lv_windowGetZoomFactor(void);
 
 /* The slot of the live tank drawn at a point of the window (in points, as
  * the mouse is), or -1 for none. The box tested is the tank's picture, and
@@ -322,8 +340,9 @@ void lv_drawSetEmbedViewport(int w, int h);
 *PURPOSE:
 *  Returns the render target's pixel dimensions, which are
 *  (sizeX+1, sizeY+1) tiles — one tile larger than the
-*  visible slice. An embedding host needs them to turn the
-*  visible slice into texture UVs. Out-params are optional.
+*  visible slice — at lv_windowGetZoomFactor pixels per art
+*  pixel. An embedding host needs them to turn the visible
+*  slice into texture UVs. Out-params are optional.
 *********************************************************/
 void lv_drawGetGameTargetSize(int *outW, int *outH);
 
@@ -332,7 +351,8 @@ void lv_drawGetGameTargetSize(int *outW, int *outH);
 *PURPOSE:
 *  The last blit of the map into the viewer's own window:
 *  the slice of the render target it took (src, x y w h in
-*  render-target pixels), where that slice went (dst, x y w
+*  render-target pixels, lv_windowGetZoomFactor of them to
+*  an art pixel), where that slice went (dst, x y w
 *  h in framebuffer pixels), and the framebuffer pixels to
 *  each window point. The recording mode's crop frame is
 *  drawn on that view and a GIF is read from it. False in
@@ -347,8 +367,11 @@ bool lv_drawGetMapBlit(float src[4], float dst[4], float *pxScale);
 *  Expose the unified SVG/PNG/BMP tile atlas (and its build
 *  scale) so the standalone game-view path (Phase D of
 *  plans/ctrailer.md) can construct a MapViewCtx pointing at
-*  the same atlas this module already maintains. Atlas scale
-*  is always 1.
+*  the same atlas this module already maintains. The atlas is
+*  built at 4 times the classic layout (64 px a square), or
+*  less when the renderer cannot hold it: a reader of a cell
+*  at (x, y, w, h) of the classic 1x layout multiplies all
+*  four by lv_drawGetSheetScale.
 *********************************************************/
 struct SDL_Texture* lv_drawGetTilesTexture(void);
 int lv_drawGetSheetScale(void);
