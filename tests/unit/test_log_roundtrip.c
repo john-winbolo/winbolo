@@ -40,6 +40,14 @@
 #include "overrun_record.h"         /* log_OverrunStats payload */
 #include "builder_check_record.h"   /* log_BuilderCheck payload */
 #include "slow_tick_record.h"       /* log_SlowTick payload */
+#include "pause_record.h"           /* log_Pause and log_Resume payloads */
+#include "pause_state.h"            /* SIM_PAUSE_REASON_*, SIM_PAUSE_WHO_* */
+#include "everard_map.h"            /* E_MAP — a game with no player in it */
+#include <SDL3/SDL.h>               /* SDL_Delay, SDL_CreateThread — wall time and a second thread */
+#include "threads.h"                /* threadsWaitForMutex — the caller of a pause record holds it */
+#include "server_sim_lifecycle.h"   /* serverSimLocalTick — a frame, paused or not */
+#include "server_sim_join.h"        /* serverSimSetRejoinAddress — a player's address */
+#include "bolo_addr.h"              /* boloAddrParse */
 #include "game_sim.h"       /* GameSim.tanks — set the stocks a snapshot records */
 #include "tank.h"           /* tankSetShells / tankSetMines / ... */
 #include "unzip.h"
@@ -111,6 +119,8 @@ static int eventFixedBytesAfterCode(uint8_t code) {
         case log_OverrunStats:     return -3;  /* 44 + 13 a bot, checked below */
         case log_BuilderCheck:     return BUILDER_CHECK_RECORD_BYTES;
         case log_SlowTick:         return SLOW_TICK_RECORD_BYTES;
+        case log_Pause:            return PAUSE_RECORD_BYTES;
+        case log_Resume:           return RESUME_RECORD_BYTES;
         default:                   return -2;  /* unknown */
     }
 }
@@ -1527,6 +1537,65 @@ int run_slow_tick_forget(void) {
     return 0;
 }
 
+/* A frame of a paused game adds no log_SlowTick record, however slow, but
+ * it is still the frame before for the next frame
+ * (serverLifecycleSlowTickCheck). A paused game runs no tick, and only the
+ * tick's log write empties the event buffer, so records added during a
+ * pause would stay there for the whole pause. A clock of 1000 counts a
+ * second, so one count is one ms. The limits (slowTickRecordReason): LONG
+ * is a frame over 20 ms; LATE is a gap over 40 ms with a pause over 20 ms. */
+int run_slow_tick_paused_frame_no_record(void) {
+    const double freq = 1000.0;
+    char fname[64];
+    bool added;
+
+    mkTempPath(fname, sizeof(fname), "slowtickpause");
+    remove(fname);
+
+    ServerSim *sim = ut_make_running_sim("Tester");
+    UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim failed");
+
+    logSetStopHook(NULL);
+    logCreate();
+    UT_ASSERT_MSG(logStart(fname, sim, 0, MAX_TANKS, FALSE), "logStart failed");
+    UT_ASSERT(logIsRecording());
+
+    /* The records are on by default; another test may have turned them off. */
+    serverLifecycleSetSlowTickRecord(true);
+    serverLifecycleSlowTickForget();
+
+    /* 1. A normal frame, 5 ms, not paused: under the LONG limit, and the
+     *    first frame (gap 0) is never late. */
+    added = serverLifecycleSlowTickCheck(7u, 1000u, 1005u, freq, false, NULL);
+    UT_ASSERT_MSG(!added, "frame 1 added a record");
+
+    /* 2. 195 ms after frame 1 ends, a frame of 40 ms, paused. Over the LONG
+     *    limit, and LATE too (gap 200, pause 195), but paused: no record. */
+    added = serverLifecycleSlowTickCheck(7u, 1200u, 1240u, freq, true, NULL);
+    UT_ASSERT_MSG(!added, "the paused frame 2 added a record");
+
+    /* 3. 5 ms after frame 2 ends, a frame of 1 ms, not paused. Measured from
+     *    frame 2: gap 45 ms, over the 40 ms gap limit, and pause 5 ms, under
+     *    the 20 ms pause limit, so not LATE; 1 ms is under LONG. Had frame 2
+     *    not been kept as the frame before, this frame would be measured from
+     *    frame 1: gap 245 ms and pause 240 ms, LATE, and a record. */
+    added = serverLifecycleSlowTickCheck(7u, 1245u, 1246u, freq, false, NULL);
+    UT_ASSERT_MSG(!added, "frame 3 added a record: measured from frame 1?");
+
+    /* 4. 20 ms after frame 3 starts, a frame of 40 ms, not paused. Gap 20 ms
+     *    is under the gap limit, so not LATE; 40 ms is over LONG: a record. */
+    added = serverLifecycleSlowTickCheck(7u, 1265u, 1305u, freq, false, NULL);
+    UT_ASSERT_MSG(added, "the slow frame 4 added no record");
+
+    serverLifecycleSlowTickForget();
+    serverLifecycleSetSlowTickRecord(true);
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    remove(fname);
+    return 0;
+}
+
 /* Every log_OverrunStats record in a log, in order, and whether one is the
  * log's last event before LOG_QUIT. Returns the count, or -1 when the stream
  * does not walk. */
@@ -2171,5 +2240,1408 @@ int run_log_roundtrip_tank_stock_record(void) {
     UT_ASSERT_MSG(stock.bytes[2] == 5,  "mines = %d", stock.bytes[2]);
     UT_ASSERT_MSG(stock.bytes[3] == 34, "armour = %d", stock.bytes[3]);
     UT_ASSERT_MSG(stock.bytes[4] == 7,  "trees = %d", stock.bytes[4]);
+    return 0;
+}
+
+/* -------- log_Pause and log_Resume -------- */
+
+/* One log_Pause or log_Resume record found in a log, and the LOG_EVENT entry
+ * it is in, counted from 0. */
+typedef struct {
+    uint8_t code;
+    int     entry;
+    int     len;
+    uint8_t bytes[16];
+} walkedPauseRecord;
+
+/* What collectPauseRecords counts besides the records. writerTicks is the
+ * ticks the writer recorded, one per logWriteTick: a LOG_NOEVENTS run of n
+ * counts n and a LOG_EVENT block counts 1. It is not the Log Viewer's
+ * playback length, which also spends a step on reading each LOG_NOEVENTS
+ * record (src/logviewer/screen.c, the comment on writer ticks above
+ * LV_WT_STEP_MS). A block that logWriteSnapshot writes around a snapshot is
+ * counted as a block too, so two counts compare only when snapshots is the
+ * same. */
+typedef struct {
+    uint32_t writerTicks;
+    int      snapshots;
+} walkedTicks;
+
+/* Every log_Pause and log_Resume record in a log.dat from pos, in order, with
+ * its entry; every other event is stepped over by its framed length, as the
+ * viewer does. ticks, when not NULL, receives the counts above. Returns 0 at
+ * a clean LOG_QUIT, -1 when the stream does not walk. */
+static int collectPauseRecords(const uint8_t *buf, size_t len, size_t pos,
+                               walkedPauseRecord *out, int max, int *n,
+                               walkedTicks *ticks) {
+    int entry = -1;
+    walkedTicks counted;
+    memset(&counted, 0, sizeof(counted));
+    *n = 0;
+    while (pos < len) {
+        int code = buf[pos++];
+        if (code == LOG_QUIT) {
+            if (ticks != NULL) *ticks = counted;
+            return 0;
+        } else if (code == LOG_NOEVENTS) {
+            if (pos + 1 > len) return -1;
+            counted.writerTicks += buf[pos];
+            pos += 1;
+        } else if (code == LOG_NOEVENTS_LONG) {
+            if (pos + 2 > len) return -1;
+            counted.writerTicks += (uint32_t)(buf[pos] | (buf[pos + 1] << 8));
+            pos += 2;
+        } else if (code == LOG_EVENT_SNAPSHOT) {
+            if (!skipSnapshot(buf, len, &pos)) return -1;
+            counted.snapshots++;
+        } else if (code == LOG_EVENT || code == LOG_EVENT_LONG) {
+            int count;
+            entry++;
+            counted.writerTicks++;
+            if (code == LOG_EVENT) {
+                if (pos + 1 > len) return -1;
+                count = buf[pos];
+                pos += 1;
+            } else {
+                if (pos + 2 > len) return -1;
+                count = (buf[pos + 1] << 8) | buf[pos];
+                pos += 2;
+            }
+            for (int i = 0; i < count; i++) {
+                if (pos + 3 > len) return -1;
+                int ev = buf[pos];
+                int plen = (buf[pos + 1] << 8) | buf[pos + 2];
+                pos += 3;
+                if (pos + (size_t)plen > len) return -1;
+                if ((ev == log_Pause || ev == log_Resume) && *n < max) {
+                    walkedPauseRecord *w = &out[*n];
+                    w->code  = (uint8_t)ev;
+                    w->entry = entry;
+                    w->len   = plen < (int)sizeof(w->bytes) ? plen : (int)sizeof(w->bytes);
+                    memcpy(w->bytes, buf + pos, (size_t)w->len);
+                    (*n)++;
+                }
+                pos += (size_t)plen;
+            }
+        } else {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+/* The pause records of the .wbv at path, and its ticks when ticks is not
+ * NULL. False when it does not read. */
+static bool readPauseRecordsTicks(const char *path, walkedPauseRecord *out,
+                                  int max, int *n, walkedTicks *ticks) {
+    uint8_t *buf = NULL;
+    size_t   blen = 0;
+    size_t   start = 0;
+    uint8_t  version = 0;
+    bool ok = extractLogDat(path, &buf, &blen) &&
+              locateSnapshotMarker(buf, blen, &start, &version) &&
+              collectPauseRecords(buf, blen, start, out, max, n, ticks) == 0;
+    free(buf);
+    return ok;
+}
+
+/* The pause records of the .wbv at path. False when it does not read. */
+static bool readPauseRecords(const char *path, walkedPauseRecord *out, int max,
+                             int *n) {
+    return readPauseRecordsTicks(path, out, max, n, NULL);
+}
+
+/* Whether w is a record of that code with these fields; its decoded record
+ * goes to *rec when rec is not NULL. */
+static bool pauseRecordIs(const walkedPauseRecord *w, uint8_t code,
+                          uint8_t target, uint8_t who, uint8_t reason,
+                          PauseRecord *rec) {
+    PauseRecord r;
+    bool decoded = w->code == code &&
+                   (code == log_Pause ? pauseRecordDecodePause(w->bytes, w->len, &r)
+                                      : pauseRecordDecodeResume(w->bytes, w->len, &r));
+    if (!decoded) return false;
+    if (rec != NULL) *rec = r;
+    return r.target == target && r.who == who && r.reason == reason;
+}
+
+/* n frames the way the server loop runs them: a paused game runs no tick. */
+static void pauseFrames(ServerSim *sim, uint32_t *frame, int n) {
+    for (int i = 0; i < n; i++) {
+        serverSimLocalTick(sim, (*frame)++, NULL, NULL);
+    }
+}
+
+/* Both payloads come back with the values written, every byte of the length
+ * where the layout puts it. A payload one byte short is refused; one byte
+ * longer reads the same values. */
+int run_pause_record_codec(void) {
+    PauseRecord in, back;
+    uint8_t     buf[RESUME_RECORD_BYTES + 1];
+
+    memset(&in, 0, sizeof(in));
+    in.target   = PAUSE_RECORD_TARGET_GAME;
+    in.who      = 7;
+    in.reason   = SIM_PAUSE_REASON_NO_HUMANS;
+    in.lengthMs = 0x12345678u;
+
+    /* log_Pause */
+    UT_ASSERT(pauseRecordEncodePause(&in, buf, PAUSE_RECORD_BYTES - 1) == 0);
+    UT_ASSERT(pauseRecordEncodePause(&in, buf, (int)sizeof(buf)) == PAUSE_RECORD_BYTES);
+    UT_ASSERT(buf[0] == 1 && buf[1] == 7 && buf[2] == SIM_PAUSE_REASON_NO_HUMANS);
+    UT_ASSERT(pauseRecordDecodePause(buf, PAUSE_RECORD_BYTES, &back));
+    UT_ASSERT(back.target == in.target && back.who == in.who &&
+              back.reason == in.reason && back.lengthMs == 0);
+    UT_ASSERT_MSG(!pauseRecordDecodePause(buf, PAUSE_RECORD_BYTES - 1, &back),
+                  "a log_Pause one byte short must be refused");
+    buf[PAUSE_RECORD_BYTES] = 0xEE;
+    UT_ASSERT(pauseRecordDecodePause(buf, PAUSE_RECORD_BYTES + 1, &back));
+    UT_ASSERT(back.target == in.target && back.who == in.who &&
+              back.reason == in.reason);
+
+    /* log_Resume */
+    in.target = PAUSE_RECORD_TARGET_BOTS;
+    in.who    = SIM_PAUSE_WHO_CONSOLE;
+    in.reason = SIM_PAUSE_REASON_MANUAL;
+    UT_ASSERT(pauseRecordEncodeResume(&in, buf, RESUME_RECORD_BYTES - 1) == 0);
+    UT_ASSERT(pauseRecordEncodeResume(&in, buf, (int)sizeof(buf)) == RESUME_RECORD_BYTES);
+    UT_ASSERT(buf[0] == 0 && buf[1] == SIM_PAUSE_WHO_CONSOLE &&
+              buf[2] == SIM_PAUSE_REASON_MANUAL);
+    UT_ASSERT_MSG(buf[3] == 0x12 && buf[4] == 0x34 && buf[5] == 0x56 && buf[6] == 0x78,
+                  "length bytes %02X %02X %02X %02X", buf[3], buf[4], buf[5], buf[6]);
+    UT_ASSERT(pauseRecordDecodeResume(buf, RESUME_RECORD_BYTES, &back));
+    UT_ASSERT(memcmp(&back, &in, sizeof(in)) == 0);
+    UT_ASSERT_MSG(!pauseRecordDecodeResume(buf, RESUME_RECORD_BYTES - 1, &back),
+                  "a log_Resume one byte short must be refused");
+    buf[RESUME_RECORD_BYTES] = 0xEE;
+    UT_ASSERT(pauseRecordDecodeResume(buf, RESUME_RECORD_BYTES + 1, &back));
+    UT_ASSERT(memcmp(&back, &in, sizeof(in)) == 0);
+
+    /* The length holds to a u32. */
+    UT_ASSERT(pauseRecordLengthMs(5u) == 5u);
+    UT_ASSERT(pauseRecordLengthMs(0x100000000ull) == 0xFFFFFFFFu);
+    return 0;
+}
+
+/* A recorded game: a bot pause from slot 0 and its end from the console,
+ * then a game pause from the console and its end from slot 0 after at least
+ * 30 ms. The four records come back in order with their fields. The bot
+ * pause's two are in different entries, since the game ran between them; the
+ * game pause's two are in one entry, since a paused game writes none. */
+int run_log_roundtrip_pause_records(void) {
+    ReplayHarness     h;
+    ReplayHarness     c;
+    walkedPauseRecord recs[8];
+    walkedPauseRecord none[2];
+    walkedTicks       ticks;
+    walkedTicks       controlTicks;
+    PauseRecord       gameResume;
+    uint32_t          frame = 0;
+    int               n = 0;
+    int               controlN = 0;
+    bool              recorded;
+    bool              controlRecorded;
+    bool              read = false;
+    bool              controlRead = false;
+
+    memset(&h, 0, sizeof(h));
+    memset(&c, 0, sizeof(c));
+    memset(&gameResume, 0, sizeof(gameResume));
+    memset(&ticks, 0, sizeof(ticks));
+    memset(&controlTicks, 0, sizeof(controlTicks));
+    logSetStopHook(NULL);
+
+    /* The control: the same frames with no pause, for the writer ticks. */
+    bolo_srand(0x9A05E7u);
+    controlRecorded = replayHarnessStartRecording(&c, "pauseRecordsControl", "Tester");
+    if (controlRecorded) {
+        pauseFrames(c.sim, &frame, 5 + 10 + 5 + 10);
+        controlRecorded = replayHarnessStopRecording(&c);
+    }
+    if (controlRecorded) {
+        controlRead = readPauseRecordsTicks(c.path, none, 2, &controlN, &controlTicks);
+    }
+    replayHarnessStop(&c);
+    frame = 0;
+
+    bolo_srand(0x9A05E7u);
+    recorded = replayHarnessStartRecording(&h, "pauseRecords", "Tester");
+    if (recorded) {
+        pauseFrames(h.sim, &frame, 5);
+        serverSimSetManualPause(h.sim, SIM_PAUSE_BOTS, true, 0);
+        pauseFrames(h.sim, &frame, 10);
+        serverSimSetManualPause(h.sim, SIM_PAUSE_BOTS, false, SIM_PAUSE_WHO_CONSOLE);
+        pauseFrames(h.sim, &frame, 5);
+        serverSimSetManualPause(h.sim, SIM_PAUSE_GAME, true, SIM_PAUSE_WHO_CONSOLE);
+        pauseFrames(h.sim, &frame, 5);
+        SDL_Delay(40);
+        serverSimSetManualPause(h.sim, SIM_PAUSE_GAME, false, 0);
+        pauseFrames(h.sim, &frame, 10);
+        recorded = replayHarnessStopRecording(&h);
+    }
+    if (recorded) {
+        read = readPauseRecordsTicks(h.path, recs, 8, &n, &ticks);
+    }
+    replayHarnessStop(&h);
+
+    UT_ASSERT_MSG(controlRecorded && controlRead, "the control game could not be recorded");
+    UT_ASSERT_MSG(controlN == 0, "the control game has %d pause records", controlN);
+    UT_ASSERT_MSG(recorded, "the game could not be recorded");
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    /* The paused frames wrote nothing, and the records went into entries
+     * the game wrote anyway: the same writer ticks as the control. */
+    UT_ASSERT_MSG(ticks.snapshots == controlTicks.snapshots,
+                  "%d snapshots against %d in the control", ticks.snapshots,
+                  controlTicks.snapshots);
+    UT_ASSERT_MSG(ticks.writerTicks == controlTicks.writerTicks,
+                  "%u writer ticks against %u in the control: a pause added an entry",
+                  (unsigned)ticks.writerTicks, (unsigned)controlTicks.writerTicks);
+    UT_ASSERT_MSG(n == 4, "%d pause records (want 4)", n);
+    UT_ASSERT_MSG(pauseRecordIs(&recs[0], log_Pause, PAUSE_RECORD_TARGET_BOTS, 0,
+                                SIM_PAUSE_REASON_MANUAL, NULL),
+                  "first: not log_Pause of the AI players from slot 0");
+    UT_ASSERT_MSG(pauseRecordIs(&recs[1], log_Resume, PAUSE_RECORD_TARGET_BOTS,
+                                SIM_PAUSE_WHO_CONSOLE, SIM_PAUSE_REASON_MANUAL, NULL),
+                  "second: not log_Resume of the AI players from the console");
+    UT_ASSERT_MSG(pauseRecordIs(&recs[2], log_Pause, PAUSE_RECORD_TARGET_GAME,
+                                SIM_PAUSE_WHO_CONSOLE, SIM_PAUSE_REASON_MANUAL, NULL),
+                  "third: not log_Pause of the game from the console");
+    UT_ASSERT_MSG(pauseRecordIs(&recs[3], log_Resume, PAUSE_RECORD_TARGET_GAME, 0,
+                                SIM_PAUSE_REASON_MANUAL, &gameResume),
+                  "fourth: not log_Resume of the game from slot 0");
+    UT_ASSERT_MSG(gameResume.lengthMs >= 30u && gameResume.lengthMs < 60000u,
+                  "the game pause lasted %u ms (want 30 to 59999)",
+                  (unsigned)gameResume.lengthMs);
+    UT_ASSERT_MSG(recs[0].entry != recs[1].entry,
+                  "the bot pause's two records are in one entry (%d)", recs[0].entry);
+    UT_ASSERT_MSG(recs[2].entry == recs[3].entry,
+                  "the game pause's records are in entries %d and %d",
+                  recs[2].entry, recs[3].entry);
+    return 0;
+}
+
+/* A recording closed while the game is paused holds the log_Pause: no frame
+ * wrote it, so the close does. */
+int run_log_pause_record_at_close(void) {
+    ReplayHarness     h;
+    walkedPauseRecord recs[4];
+    uint32_t          frame = 0;
+    int               n = 0;
+    bool              recorded;
+    bool              read = false;
+
+    memset(&h, 0, sizeof(h));
+    logSetStopHook(NULL);
+    recorded = replayHarnessStartRecording(&h, "pauseAtClose", "Tester");
+    if (recorded) {
+        pauseFrames(h.sim, &frame, 5);
+        serverSimSetManualPause(h.sim, SIM_PAUSE_GAME, true, SIM_PAUSE_WHO_CONSOLE);
+        pauseFrames(h.sim, &frame, 5);
+        recorded = replayHarnessStopRecording(&h);
+    }
+    if (recorded) {
+        read = readPauseRecords(h.path, recs, 4, &n);
+    }
+    replayHarnessStop(&h);
+
+    UT_ASSERT_MSG(recorded, "the game could not be recorded");
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == 1, "%d pause records (want 1)", n);
+    UT_ASSERT_MSG(pauseRecordIs(&recs[0], log_Pause, PAUSE_RECORD_TARGET_GAME,
+                                SIM_PAUSE_WHO_CONSOLE, SIM_PAUSE_REASON_MANUAL, NULL),
+                  "the record is not log_Pause of the game from the console");
+    return 0;
+}
+
+/* -pausewhenempty: a game with no player waits, which writes log_Pause with
+ * nobody as who and no human players as the reason; a human joining ends the
+ * wait, which writes the log_Resume with the same two. Both are in the first
+ * entry after the wait. */
+int run_log_pause_records_no_humans(void) {
+    char              fname[64];
+    BYTE              emap[6000] = E_MAP;
+    walkedPauseRecord recs[4];
+    uint32_t          frame = 0;
+    int               n = 0;
+    bool              waited;
+    bool              started;
+    bool              read;
+
+    mkTempPath(fname, sizeof(fname), "pausenohumans");
+    remove(fname);
+    ServerSim *sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island",
+                                               gameOpen, false, 0, -1);
+    UT_ASSERT_MSG(sim != NULL, "serverSimCreateCompressed failed");
+    serverSimSetLobbyEnabled(sim, false);
+    serverSimStartGame(sim);
+
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    logCreate();
+    if (!logStart(fname, sim, 0, MAX_TANKS, FALSE)) {
+        logDestroy();
+        serverSimDestroy(sim);
+        UT_FAIL("logStart failed");
+    }
+    logWriteTick();
+
+    serverSimSetPauseWhenEmpty(sim, true);
+    pauseFrames(sim, &frame, 5);
+    waited = serverSimIsPausedForEmpty(sim);
+    serverSimAddPlayer(sim, 1, "Human", false);
+    pauseFrames(sim, &frame, 5);
+    started = !serverSimIsGamePaused(sim);
+
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    read = readPauseRecords(fname, recs, 4, &n);
+    remove(fname);
+
+    UT_ASSERT_MSG(waited, "the game did not wait for a human player");
+    UT_ASSERT_MSG(started, "the human player joining did not start the game");
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == 2, "%d pause records (want 2)", n);
+    UT_ASSERT_MSG(pauseRecordIs(&recs[0], log_Pause, PAUSE_RECORD_TARGET_GAME,
+                                SIM_PAUSE_WHO_NONE, SIM_PAUSE_REASON_NO_HUMANS, NULL),
+                  "first: not log_Pause of the game for no human players");
+    UT_ASSERT_MSG(pauseRecordIs(&recs[1], log_Resume, PAUSE_RECORD_TARGET_GAME,
+                                SIM_PAUSE_WHO_NONE, SIM_PAUSE_REASON_NO_HUMANS, NULL),
+                  "second: not log_Resume of the game for no human players");
+    UT_ASSERT_MSG(recs[0].entry == recs[1].entry,
+                  "the wait's records are in entries %d and %d",
+                  recs[0].entry, recs[1].entry);
+    return 0;
+}
+
+/* A player's own pause, five times in one recorded game: resumed by the
+ * pauser, resumed by another player after 30 seconds, ended by the time
+ * limit, resumed from the console, and ended by the pauser leaving. Each
+ * writes a log_Pause naming the pauser with the player reason and, when
+ * its countdown is over, a log_Resume naming who resumed it (a slot, the
+ * console, or nobody) with the reason it ended. The cooldown after each is
+ * cut short by hand: it is not what is tested here. */
+static void playerPauseCycleEnd(ServerSim *sim, uint32_t *frame) {
+    pauseFrames(sim, frame,
+                (int)(SIM_TIMEOUT_COUNTDOWN_SECONDS * 50) + 1);
+    sim->pause.timeout.cooldownFrames = 0;
+    pauseFrames(sim, frame, 2);
+}
+
+int run_player_pause_records(void) {
+    char              fname[64];
+    walkedPauseRecord recs[16];
+    BoloAddr          addr;
+    uint32_t          frame = 0;
+    int               n = 0;
+    bool              steps = true;
+    bool              read;
+
+    mkTempPath(fname, sizeof(fname), "playerpauserecords");
+    remove(fname);
+    ServerSim *sim = ut_make_running_sim("Alice");
+    UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim failed");
+    serverSimAddPlayer(sim, 1, "Bob", false);
+    UT_ASSERT(boloAddrParse("10.0.0.1", 27500, &addr));
+    serverSimSetRejoinAddress(sim, 0, &addr);
+    UT_ASSERT(boloAddrParse("10.0.0.2", 27500, &addr));
+    serverSimSetRejoinAddress(sim, 1, &addr);
+    serverSimSetPausesPerPlayer(sim, 3);
+
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    logCreate();
+    if (!logStart(fname, sim, 0, MAX_TANKS, FALSE)) {
+        logDestroy();
+        serverSimDestroy(sim);
+        UT_FAIL("logStart failed");
+    }
+    logWriteTick();
+    pauseFrames(sim, &frame, 5);
+
+    /* 1. Alice pauses and resumes. */
+    steps = steps && serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK;
+    pauseFrames(sim, &frame, 50);
+    steps = steps && serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK;
+    playerPauseCycleEnd(sim, &frame);
+    /* 2. Bob pauses; Alice resumes after 30 seconds. */
+    steps = steps && serverSimPlayerPause(sim, 1, true) == SIM_PLAYER_PAUSE_OK;
+    pauseFrames(sim, &frame, SIM_TIMEOUT_OTHERS_RESUME_SECONDS * 50);
+    steps = steps && serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK;
+    playerPauseCycleEnd(sim, &frame);
+    /* 3. Alice pauses and nobody resumes: the time limit. */
+    steps = steps && serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK;
+    pauseFrames(sim, &frame, SIM_TIMEOUT_MAX_SECONDS * 50);
+    steps = steps && serverSimGetPlayerTimeoutCountdown(sim) > 0;
+    playerPauseCycleEnd(sim, &frame);
+    /* 4. Bob pauses; the console resumes. */
+    steps = steps && serverSimPlayerPause(sim, 1, true) == SIM_PLAYER_PAUSE_OK;
+    pauseFrames(sim, &frame, 50);
+    steps = steps && serverSimConsoleEndPlayerPause(sim);
+    playerPauseCycleEnd(sim, &frame);
+    /* 5. Alice pauses and leaves. */
+    steps = steps && serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK;
+    pauseFrames(sim, &frame, 50);
+    serverSimRemovePlayer(sim, 0);
+    playerPauseCycleEnd(sim, &frame);
+    steps = steps && !serverSimIsGamePaused(sim);
+
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    read = readPauseRecords(fname, recs, 16, &n);
+    remove(fname);
+
+    UT_ASSERT_MSG(steps, "a pause or a resume was refused, or the game "
+                         "stayed paused");
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == 10, "%d pause records (want 10)", n);
+    static const struct {
+        uint8_t     who;
+        uint8_t     reason;
+        const char *what;
+    } kResumes[5] = {
+        { 0,                     SIM_PAUSE_REASON_PLAYER,      "resumed by the pauser" },
+        { 0,                     SIM_PAUSE_REASON_PLAYER,      "resumed by another player" },
+        { SIM_PAUSE_WHO_NONE,    SIM_PAUSE_REASON_TIME_LIMIT,  "the time limit" },
+        { SIM_PAUSE_WHO_CONSOLE, SIM_PAUSE_REASON_PLAYER,      "resumed from the console" },
+        { SIM_PAUSE_WHO_NONE,    SIM_PAUSE_REASON_PAUSER_LEFT, "the pauser left" },
+    };
+    static const uint8_t kPausers[5] = { 0, 1, 0, 1, 0 };
+    for (int i = 0; i < 5; i++) {
+        UT_ASSERT_MSG(pauseRecordIs(&recs[2 * i], log_Pause,
+                                    PAUSE_RECORD_TARGET_GAME, kPausers[i],
+                                    SIM_PAUSE_REASON_PLAYER, NULL),
+                      "%s: the log_Pause does not name slot %u with the "
+                      "player reason", kResumes[i].what,
+                      (unsigned)kPausers[i]);
+        UT_ASSERT_MSG(pauseRecordIs(&recs[2 * i + 1], log_Resume,
+                                    PAUSE_RECORD_TARGET_GAME, kResumes[i].who,
+                                    kResumes[i].reason, NULL),
+                      "%s: the log_Resume does not name who %u with reason %u",
+                      kResumes[i].what, (unsigned)kResumes[i].who,
+                      (unsigned)kResumes[i].reason);
+    }
+    return 0;
+}
+
+/* The single player freeze (serverSimNoteSoloFreeze): one log_Pause when it
+ * begins and one log_Resume, with at least 30 ms, when it ends, for the game
+ * with nobody as who and the single player reason. A second "on" or "off" in
+ * a row adds nothing. */
+int run_log_solo_freeze_records(void) {
+    char              fname[64];
+    walkedPauseRecord recs[4];
+    PauseRecord       resume;
+    uint32_t          frame = 0;
+    int               n = 0;
+    bool              read;
+
+    mkTempPath(fname, sizeof(fname), "solofreeze");
+    remove(fname);
+    logSetStopHook(NULL);
+    ServerSim *sim = startTestLog(fname);
+    UT_ASSERT_MSG(sim != NULL, "startTestLog failed");
+
+    threadsWaitForMutex();
+    serverSimNoteSoloFreeze(sim, true);
+    serverSimNoteSoloFreeze(sim, true);
+    threadsReleaseMutex();
+    SDL_Delay(40);
+    threadsWaitForMutex();
+    serverSimNoteSoloFreeze(sim, false);
+    serverSimNoteSoloFreeze(sim, false);
+    threadsReleaseMutex();
+    pauseFrames(sim, &frame, 5);
+
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    memset(&resume, 0, sizeof(resume));
+    read = readPauseRecords(fname, recs, 4, &n);
+    remove(fname);
+
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == 2, "%d pause records (want 2)", n);
+    UT_ASSERT_MSG(pauseRecordIs(&recs[0], log_Pause, PAUSE_RECORD_TARGET_GAME,
+                                SIM_PAUSE_WHO_NONE, SIM_PAUSE_REASON_SINGLE_PLAYER, NULL),
+                  "first: not log_Pause of a single player game");
+    UT_ASSERT_MSG(pauseRecordIs(&recs[1], log_Resume, PAUSE_RECORD_TARGET_GAME,
+                                SIM_PAUSE_WHO_NONE, SIM_PAUSE_REASON_SINGLE_PLAYER,
+                                &resume),
+                  "second: not log_Resume of a single player game");
+    UT_ASSERT_MSG(resume.lengthMs >= 30u && resume.lengthMs < 60000u,
+                  "the freeze lasted %u ms (want 30 to 59999)",
+                  (unsigned)resume.lengthMs);
+    return 0;
+}
+
+/* A recording closed during the single player freeze holds its log_Pause. */
+int run_log_solo_freeze_record_at_close(void) {
+    char              fname[64];
+    walkedPauseRecord recs[4];
+    int               n = 0;
+    bool              read;
+
+    mkTempPath(fname, sizeof(fname), "solofreezeclose");
+    remove(fname);
+    logSetStopHook(NULL);
+    ServerSim *sim = startTestLog(fname);
+    UT_ASSERT_MSG(sim != NULL, "startTestLog failed");
+
+    threadsWaitForMutex();
+    serverSimNoteSoloFreeze(sim, true);
+    threadsReleaseMutex();
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    read = readPauseRecords(fname, recs, 4, &n);
+    remove(fname);
+
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == 1, "%d pause records (want 1)", n);
+    UT_ASSERT_MSG(pauseRecordIs(&recs[0], log_Pause, PAUSE_RECORD_TARGET_GAME,
+                                SIM_PAUSE_WHO_NONE, SIM_PAUSE_REASON_SINGLE_PLAYER, NULL),
+                  "the record is not log_Pause of a single player game");
+    return 0;
+}
+
+/* logStop writes an event added after the last logWriteTick, as one last
+ * entry. A recording with nothing waiting and no stop hook ends as it always
+ * has: its last tick's entry, then LOG_QUIT. The two are made the same way
+ * from the same sim, so they are the same bytes up to the control's LOG_QUIT,
+ * and the other has the one entry more. */
+int run_log_stop_keeps_pending_events(void) {
+    char     control[64];
+    char     pending[64];
+    uint8_t *a = NULL;
+    uint8_t *b = NULL;
+    size_t   alen = 0;
+    size_t   blen = 0;
+    bool     okA, okB;
+
+    mkTempPath(control, sizeof(control), "pendingcontrol");
+    mkTempPath(pending, sizeof(pending), "pending");
+    remove(control);
+    remove(pending);
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    ServerSim *sim = ut_make_running_sim("Tester");
+    UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim failed");
+    logCreate();
+
+    okA = logStart(control, sim, 0, MAX_TANKS, FALSE);
+    if (okA) {
+        logWriteTick();
+        logAddEvent(log_LobbyEnter, 0, 0, 0, 0, 0, NULL);
+        logWriteTick();
+        logStop();
+    }
+    okB = logStart(pending, sim, 0, MAX_TANKS, FALSE);
+    if (okB) {
+        logWriteTick();
+        logAddEvent(log_LobbyEnter, 0, 0, 0, 0, 0, NULL);
+        logWriteTick();
+        logAddEvent(log_CountdownStart, 0, 0, 0, 0, 0, NULL);
+        logStop();
+    }
+    logDestroy();
+    serverSimDestroy(sim);
+    okA = okA && extractLogDat(control, &a, &alen);
+    okB = okB && extractLogDat(pending, &b, &blen);
+    remove(control);
+    remove(pending);
+
+    bool controlEnds = okA && alen >= 7 &&
+                       a[alen - 7] == LOG_EVENT && a[alen - 6] == 1 &&
+                       a[alen - 5] == log_LobbyEnter && a[alen - 4] == 0 &&
+                       a[alen - 3] == 0 &&
+                       a[alen - 2] == LOG_QUIT && a[alen - 1] == LOG_QUIT;
+    bool samePrefix = okA && okB && blen == alen + 5 &&
+                      memcmp(a, b, alen - 2) == 0;
+    bool lastEntry = samePrefix &&
+                     b[alen - 2] == LOG_EVENT && b[alen - 1] == 1 &&
+                     b[alen] == log_CountdownStart && b[alen + 1] == 0 &&
+                     b[alen + 2] == 0 &&
+                     b[alen + 3] == LOG_QUIT && b[alen + 4] == LOG_QUIT;
+    free(a);
+    free(b);
+
+    UT_ASSERT_MSG(okA && okB, "a recording could not be made or read");
+    UT_ASSERT_MSG(controlEnds,
+                  "the recording with nothing waiting does not end with its last "
+                  "tick's entry and LOG_QUIT");
+    UT_ASSERT_MSG(samePrefix,
+                  "the recording with an event waiting is not the control's bytes "
+                  "and one entry (%u and %u bytes)", (unsigned)alen, (unsigned)blen);
+    UT_ASSERT_MSG(lastEntry,
+                  "the event waiting at the close is not the last entry before LOG_QUIT");
+    return 0;
+}
+
+/* The other thread: a caller that holds the threads mutex and is not the
+ * thread that pinned the log, as the server console is. */
+static int SDLCALL pauseFromOtherThread(void *data) {
+    ServerSim *sim = (ServerSim *)data;
+    threadsWaitForMutex();
+    /* Not the owner: logAddEvent drops this. */
+    logAddEvent(log_CountdownStart, 0, 0, 0, 0, 0, NULL);
+    serverSimSetManualPause(sim, SIM_PAUSE_BOTS, true, SIM_PAUSE_WHO_CONSOLE);
+    threadsReleaseMutex();
+    return 0;
+}
+
+/* A pause set from a thread other than the log's owner, holding the threads
+ * mutex, is in the recording (logAddEventHoldingThreadsMutex), while
+ * logAddEvent from that thread still drops its event. */
+int run_log_pause_record_other_thread(void) {
+    char              fname[64];
+    walkedPauseRecord recs[4];
+    uint8_t           got[16];
+    int               nGot = 0;
+    int               nSnap = 0;
+    int               n = 0;
+    int               rc;
+    uint8_t          *buf = NULL;
+    size_t            blen = 0;
+    size_t            blockStart = 0;
+    uint8_t           version = 0;
+
+    mkTempPath(fname, sizeof(fname), "pauseotherthread");
+    remove(fname);
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    ServerSim *sim = startTestLog(fname);   /* pins the log to this thread */
+    UT_ASSERT_MSG(sim != NULL, "startTestLog failed");
+
+    SDL_Thread *t = SDL_CreateThread(pauseFromOtherThread, "pause-console", sim);
+    if (t != NULL) {
+        SDL_WaitThread(t, NULL);
+    }
+    logWriteTick();
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+
+    bool extracted = extractLogDat(fname, &buf, &blen);
+    bool located = extracted && locateSnapshotMarker(buf, blen, &blockStart, &version);
+    rc = located ? walkLog(buf, blen, blockStart, got, &nGot, (int)sizeof(got),
+                           &nSnap, NULL)
+                 : -100;
+    free(buf);
+    bool read = readPauseRecords(fname, recs, 4, &n);
+    remove(fname);
+
+    UT_ASSERT_MSG(t != NULL, "SDL_CreateThread returned NULL");
+    UT_ASSERT_MSG(rc == 0, "walkLog rc=%d", rc);
+    UT_ASSERT_MSG(nGot == 1 && got[0] == log_Pause,
+                  "%d events, the first %u (want the log_Pause alone)", nGot,
+                  nGot > 0 ? (unsigned)got[0] : 0u);
+    UT_ASSERT_MSG(read && n == 1, "%d pause records (want 1)", n);
+    UT_ASSERT_MSG(pauseRecordIs(&recs[0], log_Pause, PAUSE_RECORD_TARGET_BOTS,
+                                SIM_PAUSE_WHO_CONSOLE, SIM_PAUSE_REASON_MANUAL, NULL),
+                  "the record is not log_Pause of the AI players from the console");
+    return 0;
+}
+
+/* Record a game, with or without a 5 s game pause in the middle, play it
+ * back to the world it recorded, and give its playback length and its
+ * writer ticks. */
+static bool recordPausedGame(const char *tag, bool withPause, ReplayHarness *h,
+                             ReplayFileInfo *info, walkedTicks *ticks,
+                             char *why, size_t whyLen) {
+    walkedPauseRecord recs[4];
+    int n = 0;
+    uint32_t frame = 0;
+
+    memset(h, 0, sizeof(*h));
+    if (!replayHarnessStartRecording(h, tag, "Tester")) {
+        snprintf(why, whyLen, "could not start the recording");
+        return false;
+    }
+    pauseFrames(h->sim, &frame, 20);
+    if (withPause) {
+        serverSimSetManualPause(h->sim, SIM_PAUSE_GAME, true,
+                                SIM_PAUSE_WHO_CONSOLE);
+        pauseFrames(h->sim, &frame, 5 * 50);   /* 5 s of 20 ms frames */
+        serverSimSetManualPause(h->sim, SIM_PAUSE_GAME, false,
+                                SIM_PAUSE_WHO_CONSOLE);
+    }
+    pauseFrames(h->sim, &frame, 20);
+    if (!replayHarnessStopRecording(h) || !replayHarnessDecode(h)) {
+        snprintf(why, whyLen, "could not stop or decode %s", h->path);
+        return false;
+    }
+    if (!replayHarnessCompare(h)) {
+        snprintf(why, whyLen, "%s", replayHarnessDiff(h));
+        return false;
+    }
+    ReplayWorld *w = (ReplayWorld *)malloc(sizeof(*w));
+    bool decoded = w != NULL && replayHarnessDecodeFile(h->path, w, info);
+    free(w);
+    if (!decoded) {
+        snprintf(why, whyLen, "could not decode %s for its length", h->path);
+        return false;
+    }
+    if (!readPauseRecordsTicks(h->path, recs, 4, &n, ticks)) {
+        snprintf(why, whyLen, "could not walk %s for its ticks", h->path);
+        return false;
+    }
+    return true;
+}
+
+/* A game recorded with a 5 s game pause, and the same game with none. Each
+ * plays back to the world it recorded. The paused frames wrote nothing: both
+ * recordings hold the same writer ticks, and the pause's two records are in
+ * an entry the game wrote anyway, the first after the resume.
+ *
+ * The playback length is not the same, and by exactly one step. The Log
+ * Viewer spends a 20 ms step reading each LOG_NOEVENTS record on top of the
+ * n steps it stands for (src/logviewer/screen.c, the comment on writer ticks
+ * above LV_WT_STEP_MS: "a LOG_NOEVENTS run ... cost[s] playback 20 ms more
+ * than the writer ticks behind them"). In a game where nothing moves the
+ * entry with the two records splits one quiet run in two, as any event
+ * written in a quiet stretch does, so the paused game plays one step longer.
+ * More than one step would be an entry the pause added. */
+int run_sim_pause_recording_round_trip(void) {
+    ReplayHarness  a, b;
+    ReplayFileInfo ia, ib;
+    walkedTicks    ta, tb;
+    char why[256] = "";
+
+    memset(&ia, 0, sizeof(ia));
+    memset(&ib, 0, sizeof(ib));
+    memset(&ta, 0, sizeof(ta));
+    memset(&tb, 0, sizeof(tb));
+    logSetStopHook(NULL);
+    bool okA = recordPausedGame("pauseGame", true, &a, &ia, &ta, why, sizeof(why));
+    replayHarnessStop(&a);
+    UT_ASSERT_MSG(okA, "the paused game: %s", why);
+    bool okB = recordPausedGame("noPause", false, &b, &ib, &tb, why, sizeof(why));
+    replayHarnessStop(&b);
+    UT_ASSERT_MSG(okB, "the plain game: %s", why);
+    UT_ASSERT_MSG(ta.snapshots == tb.snapshots, "%d snapshots against %d",
+                  ta.snapshots, tb.snapshots);
+    UT_ASSERT_MSG(ta.writerTicks == tb.writerTicks,
+                  "the pause must add no entry to the recording "
+                  "(%u writer ticks against %u)",
+                  (unsigned)ta.writerTicks, (unsigned)tb.writerTicks);
+    UT_ASSERT_MSG(ia.ticks == ib.ticks + 1 && ia.totalTimeMs == ib.totalTimeMs + 20u,
+                  "the paused game must play one step longer, for the quiet run "
+                  "its records split (%d ticks %u ms against %d ticks %u ms)",
+                  ia.ticks, (unsigned)ia.totalTimeMs,
+                  ib.ticks, (unsigned)ib.totalTimeMs);
+    return 0;
+}
+
+/* -------- Records of a long pause, past the 64 KB buffer -------- */
+
+/* The longest chat text, 255 bytes, with the record's place in the test in
+ * its first two bytes so the order can be read back. 260 bytes a record. */
+static void addBacklogChat(uint16_t id) {
+    char pstr[256];
+    pstr[0] = (char)255;
+    memset(pstr + 1, 'x', 255);
+    pstr[1] = (char)(id >> 8);
+    pstr[2] = (char)(id & 0xFF);
+    logAddEvent(log_MessageAll, 1, 0, 0, 0, 0, pstr);
+}
+
+/* A log_Pause, or a log_Resume, of the game from the console. */
+static void addBacklogPauseRecord(bool resume) {
+    PauseRecord r;
+    uint8_t     b[RESUME_RECORD_BYTES];
+    int         n;
+    memset(&r, 0, sizeof(r));
+    r.target   = PAUSE_RECORD_TARGET_GAME;
+    r.who      = SIM_PAUSE_WHO_CONSOLE;
+    r.reason   = SIM_PAUSE_REASON_MANUAL;
+    r.lengthMs = resume ? 1234u : 0u;
+    n = resume ? pauseRecordEncodeResume(&r, b, (int)sizeof(b))
+               : pauseRecordEncodePause(&r, b, (int)sizeof(b));
+    logAddEvent(resume ? log_Resume : log_Pause, 0, 0, 0, 0,
+                (unsigned short)n, (char *)b);
+}
+
+/* One record read back: its code and, for a chat record, the place in its
+ * first two text bytes. */
+typedef struct {
+    uint8_t  code;
+    uint16_t id;
+} backlogRecord;
+
+/* Every record of a log.dat from pos, in order, and the count of event
+ * entries. Returns 0 at a clean LOG_QUIT, -1 when the stream does not walk
+ * or holds more than max records. */
+static int collectBacklogRecords(const uint8_t *buf, size_t len, size_t pos,
+                                 backlogRecord *out, int max, int *n,
+                                 int *entries) {
+    *n = 0;
+    *entries = 0;
+    while (pos < len) {
+        int code = buf[pos++];
+        if (code == LOG_QUIT) {
+            return 0;
+        } else if (code == LOG_NOEVENTS) {
+            pos += 1;
+        } else if (code == LOG_NOEVENTS_LONG) {
+            pos += 2;
+        } else if (code == LOG_EVENT_SNAPSHOT) {
+            if (!skipSnapshot(buf, len, &pos)) return -1;
+        } else if (code == LOG_EVENT || code == LOG_EVENT_LONG) {
+            int count;
+            (*entries)++;
+            if (code == LOG_EVENT) {
+                if (pos + 1 > len) return -1;
+                count = buf[pos];
+                pos += 1;
+            } else {
+                if (pos + 2 > len) return -1;
+                count = (buf[pos + 1] << 8) | buf[pos];
+                pos += 2;
+            }
+            for (int i = 0; i < count; i++) {
+                if (pos + 3 > len) return -1;
+                int ev = buf[pos];
+                int plen = (buf[pos + 1] << 8) | buf[pos + 2];
+                pos += 3;
+                if (pos + (size_t)plen > len) return -1;
+                if (*n >= max) return -1;
+                out[*n].code = (uint8_t)ev;
+                out[*n].id = 0;
+                if (ev == log_MessageAll && plen >= 4) {
+                    out[*n].id = (uint16_t)((buf[pos + 2] << 8) | buf[pos + 3]);
+                }
+                (*n)++;
+                pos += (size_t)plen;
+            }
+        } else {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+/* The records and event entries of the .wbv at path. False when it does not
+ * read. */
+static bool readBacklogRecords(const char *path, backlogRecord *out, int max,
+                               int *n, int *entries) {
+    uint8_t *buf = NULL;
+    size_t   blen = 0;
+    size_t   start = 0;
+    uint8_t  version = 0;
+    bool ok = extractLogDat(path, &buf, &blen) &&
+              locateSnapshotMarker(buf, blen, &start, &version) &&
+              collectBacklogRecords(buf, blen, start, out, max, n, entries) == 0;
+    free(buf);
+    return ok;
+}
+
+#define BACKLOG_CHATS 400   /* 104,000 bytes of chat, past the 64 KB buffer */
+
+/* A pause with more records than the 64 KB buffer holds: a log_Pause, 400
+ * chat records of the longest text and a log_Resume, with no tick between
+ * them, as in a paused game. Ticks after it write them all, in order. */
+int run_pause_records_many_fit(void) {
+    char           fname[64];
+    backlogRecord *recs;
+    int            n = 0;
+    int            entries = 0;
+    int            ticks = 0;
+    bool           waited;
+    bool           read;
+    bool           inOrder = true;
+
+    mkTempPath(fname, sizeof(fname), "pausemanyfit");
+    remove(fname);
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    ServerSim *sim = startTestLog(fname);
+    UT_ASSERT_MSG(sim != NULL, "startTestLog failed");
+
+    addBacklogPauseRecord(false);
+    for (int i = 0; i < BACKLOG_CHATS; i++) {
+        addBacklogChat((uint16_t)i);
+    }
+    addBacklogPauseRecord(true);
+    waited = logHasBacklog();
+    /* Until nothing waits, then the tick that writes the last of them. */
+    while (logHasBacklog() && ticks < 100) {
+        logWriteTick();
+        ticks++;
+    }
+    logWriteTick();
+    ticks++;
+
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    recs = (backlogRecord *)calloc(BACKLOG_CHATS + 16, sizeof(*recs));
+    UT_ASSERT_MSG(recs != NULL, "calloc failed");
+    read = readBacklogRecords(fname, recs, BACKLOG_CHATS + 16, &n, &entries);
+    remove(fname);
+
+    if (read && n == BACKLOG_CHATS + 2) {
+        inOrder = recs[0].code == log_Pause &&
+                  recs[BACKLOG_CHATS + 1].code == log_Resume;
+        for (int i = 0; i < BACKLOG_CHATS && inOrder; i++) {
+            inOrder = recs[i + 1].code == log_MessageAll && recs[i + 1].id == i;
+        }
+    }
+    free(recs);
+
+    UT_ASSERT_MSG(waited, "the records fitted the buffer: nothing waited behind it");
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == BACKLOG_CHATS + 2, "%d records (want %d)", n,
+                  BACKLOG_CHATS + 2);
+    UT_ASSERT_MSG(inOrder, "the records are not in the order they were added");
+    UT_ASSERT_MSG(entries == ticks, "%d entries for %d ticks", entries, ticks);
+    return 0;
+}
+
+#define BACKLOG_ORDER_CHATS 800   /* 208,000 bytes: written off over several ticks */
+
+/* Records added while a backlog is written off go behind it: the file holds
+ * them in the order they were added, and each tick writes one entry, no
+ * more. */
+int run_pause_records_backlog_keeps_order(void) {
+    char           fname[64];
+    backlogRecord *recs;
+    int            n = 0;
+    int            entries = 0;
+    int            ticks = 0;
+    int            added = BACKLOG_ORDER_CHATS;
+    bool           waited;
+    bool           read;
+    bool           inOrder = true;
+
+    mkTempPath(fname, sizeof(fname), "backlogorder");
+    remove(fname);
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    ServerSim *sim = startTestLog(fname);
+    UT_ASSERT_MSG(sim != NULL, "startTestLog failed");
+
+    for (int i = 0; i < BACKLOG_ORDER_CHATS; i++) {
+        addBacklogChat((uint16_t)i);
+    }
+    waited = logHasBacklog();
+    /* A record or two each tick while the backlog is written off. */
+    while (logHasBacklog() && ticks < 100) {
+        addBacklogChat((uint16_t)added++);
+        if ((ticks & 1) == 0) {
+            addBacklogChat((uint16_t)added++);
+        }
+        logWriteTick();
+        ticks++;
+    }
+    addBacklogChat((uint16_t)added++);
+    logWriteTick();
+    ticks++;
+
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    recs = (backlogRecord *)calloc((size_t)added + 16, sizeof(*recs));
+    UT_ASSERT_MSG(recs != NULL, "calloc failed");
+    read = readBacklogRecords(fname, recs, added + 16, &n, &entries);
+    remove(fname);
+
+    if (read && n == added) {
+        for (int i = 0; i < added && inOrder; i++) {
+            inOrder = recs[i].code == log_MessageAll && recs[i].id == i;
+        }
+    }
+    free(recs);
+
+    UT_ASSERT_MSG(waited, "the records fitted the buffer: nothing waited behind it");
+    UT_ASSERT_MSG(ticks >= 4, "the backlog was written in %d ticks", ticks);
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == added, "%d records (want %d)", n, added);
+    UT_ASSERT_MSG(inOrder, "the records are not in the order they were added");
+    UT_ASSERT_MSG(entries == ticks,
+                  "%d entries for %d ticks: the backlog added an entry",
+                  entries, ticks);
+    return 0;
+}
+
+#define FIT_CHATS 245   /* 63,700 bytes of chat: the pause still fits */
+
+/* A pause whose records fit the buffer is written as it always was: one
+ * LOG_EVENT entry holding the records as they were added, framed
+ * [type][u16 big-endian length][payload], then LOG_QUIT. The bytes expected
+ * are built here, record by record, and must be the file's last bytes. */
+int run_pause_records_small_unchanged(void) {
+    char     fname[64];
+    uint8_t *buf = NULL;
+    uint8_t *want = NULL;
+    size_t   blen = 0;
+    size_t   wlen = 0;
+    bool     waited;
+    bool     extracted;
+    bool     same = false;
+    PauseRecord r;
+    uint8_t  pb[RESUME_RECORD_BYTES];
+    int      pn;
+
+    mkTempPath(fname, sizeof(fname), "pausesmall");
+    remove(fname);
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    ServerSim *sim = startTestLog(fname);
+    UT_ASSERT_MSG(sim != NULL, "startTestLog failed");
+
+    addBacklogPauseRecord(false);
+    for (int i = 0; i < FIT_CHATS; i++) {
+        addBacklogChat((uint16_t)i);
+    }
+    addBacklogPauseRecord(true);
+    waited = logHasBacklog();
+    logWriteTick();
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    extracted = extractLogDat(fname, &buf, &blen);
+    remove(fname);
+
+    /* The entry the single-entry path writes, then LOG_QUIT. */
+    want = (uint8_t *)malloc(LOG_MEMORY_BUFFER_SIZE + 8);
+    UT_ASSERT_MSG(want != NULL, "malloc failed");
+    want[wlen++] = LOG_EVENT;
+    want[wlen++] = (uint8_t)(FIT_CHATS + 2);
+    memset(&r, 0, sizeof(r));
+    r.target = PAUSE_RECORD_TARGET_GAME;
+    r.who    = SIM_PAUSE_WHO_CONSOLE;
+    r.reason = SIM_PAUSE_REASON_MANUAL;
+    pn = pauseRecordEncodePause(&r, pb, (int)sizeof(pb));
+    want[wlen++] = log_Pause;
+    want[wlen++] = 0;
+    want[wlen++] = (uint8_t)pn;
+    memcpy(want + wlen, pb, (size_t)pn);
+    wlen += (size_t)pn;
+    for (int i = 0; i < FIT_CHATS; i++) {
+        want[wlen++] = log_MessageAll;
+        want[wlen++] = 0x01;               /* payload length 257, big-endian: */
+        want[wlen++] = 0x01;               /* sender, length byte, 255 of text */
+        want[wlen++] = 1;                  /* sender */
+        want[wlen++] = 255;                /* text length */
+        want[wlen++] = (uint8_t)(i >> 8);
+        want[wlen++] = (uint8_t)(i & 0xFF);
+        memset(want + wlen, 'x', 253);
+        wlen += 253;
+    }
+    r.lengthMs = 1234u;
+    pn = pauseRecordEncodeResume(&r, pb, (int)sizeof(pb));
+    want[wlen++] = log_Resume;
+    want[wlen++] = 0;
+    want[wlen++] = (uint8_t)pn;
+    memcpy(want + wlen, pb, (size_t)pn);
+    wlen += (size_t)pn;
+    want[wlen++] = LOG_QUIT;
+    want[wlen++] = LOG_QUIT;
+
+    if (extracted && blen >= wlen) {
+        same = memcmp(buf + blen - wlen, want, wlen) == 0;
+    }
+    free(buf);
+    free(want);
+
+    UT_ASSERT_MSG(!waited, "a pause that fits the buffer left records waiting");
+    UT_ASSERT_MSG(extracted, "the recording could not be read");
+    UT_ASSERT_MSG(same,
+                  "the recording does not end with the one entry the pause "
+                  "has always been written as (%u bytes expected, file %u)",
+                  (unsigned)wlen, (unsigned)blen);
+    return 0;
+}
+
+/* logStop with a backlog waiting writes every record of it before LOG_QUIT,
+ * in order. */
+int run_pause_records_stop_writes_backlog(void) {
+    char           fname[64];
+    backlogRecord *recs;
+    int            n = 0;
+    int            entries = 0;
+    bool           waited;
+    bool           read;
+    bool           inOrder = true;
+
+    mkTempPath(fname, sizeof(fname), "pausestop");
+    remove(fname);
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    ServerSim *sim = startTestLog(fname);
+    UT_ASSERT_MSG(sim != NULL, "startTestLog failed");
+
+    addBacklogPauseRecord(false);
+    for (int i = 0; i < BACKLOG_CHATS; i++) {
+        addBacklogChat((uint16_t)i);
+    }
+    waited = logHasBacklog();
+    logStop();
+    bool clearedAtStop = !logHasBacklog();
+    logDestroy();
+    serverSimDestroy(sim);
+    recs = (backlogRecord *)calloc(BACKLOG_CHATS + 16, sizeof(*recs));
+    UT_ASSERT_MSG(recs != NULL, "calloc failed");
+    read = readBacklogRecords(fname, recs, BACKLOG_CHATS + 16, &n, &entries);
+    remove(fname);
+
+    if (read && n == BACKLOG_CHATS + 1) {
+        inOrder = recs[0].code == log_Pause;
+        for (int i = 0; i < BACKLOG_CHATS && inOrder; i++) {
+            inOrder = recs[i + 1].code == log_MessageAll && recs[i + 1].id == i;
+        }
+    }
+    free(recs);
+
+    UT_ASSERT_MSG(waited, "the records fitted the buffer: nothing waited behind it");
+    UT_ASSERT_MSG(clearedAtStop, "records still wait after logStop");
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == BACKLOG_CHATS + 1, "%d records (want %d)", n,
+                  BACKLOG_CHATS + 1);
+    UT_ASSERT_MSG(inOrder, "the records are not in the order they were added");
+    UT_ASSERT_MSG(entries >= 2, "the records were written in %d entries", entries);
+    return 0;
+}
+
+/* -------- No periodic snapshot while records of a pause wait -------- */
+
+/* What the walk below keeps of a log.dat, in file order. */
+enum {
+    WAIT_ITEM_CHAT,          /* a chat record of addBacklogChat, value its place */
+    WAIT_ITEM_SNAPSHOT,      /* a LOG_EVENT_SNAPSHOT */
+    WAIT_ITEM_SERVER_TICK    /* a log_ServerTick record, value the tick it names */
+};
+
+typedef struct {
+    uint8_t  kind;
+    uint32_t value;
+    int      entry;          /* the LOG_EVENT entry it is in, counted from 0 */
+} snapshotWaitItem;
+
+/* Adds one item to out. False when out is full. */
+static bool addSnapshotWaitItem(snapshotWaitItem *out, int max, int *n,
+                                uint8_t kind, uint32_t value, int entry) {
+    if (*n >= max) return false;
+    out[*n].kind  = kind;
+    out[*n].value = value;
+    out[*n].entry = entry;
+    (*n)++;
+    return true;
+}
+
+/* The chat records of addBacklogChat (log_MessageAll with a 257-byte
+ * payload), the snapshots and the log_ServerTick records of a log.dat from
+ * pos, in order. Every other record is stepped over by its framed length.
+ * Returns 0 at a clean LOG_QUIT, -1 when the stream does not walk or holds
+ * more than max items. */
+static int collectSnapshotWaitItems(const uint8_t *buf, size_t len, size_t pos,
+                                    snapshotWaitItem *out, int max, int *n) {
+    int entry = -1;
+    *n = 0;
+    while (pos < len) {
+        int code = buf[pos++];
+        if (code == LOG_QUIT) {
+            return 0;
+        } else if (code == LOG_NOEVENTS) {
+            if (pos + 1 > len) return -1;
+            pos += 1;
+        } else if (code == LOG_NOEVENTS_LONG) {
+            if (pos + 2 > len) return -1;
+            pos += 2;
+        } else if (code == LOG_EVENT_SNAPSHOT) {
+            if (!skipSnapshot(buf, len, &pos)) return -1;
+            if (!addSnapshotWaitItem(out, max, n, WAIT_ITEM_SNAPSHOT, 0, entry)) {
+                return -1;
+            }
+        } else if (code == LOG_EVENT || code == LOG_EVENT_LONG) {
+            int count;
+            entry++;
+            if (code == LOG_EVENT) {
+                if (pos + 1 > len) return -1;
+                count = buf[pos];
+                pos += 1;
+            } else {
+                if (pos + 2 > len) return -1;
+                count = (buf[pos + 1] << 8) | buf[pos];
+                pos += 2;
+            }
+            for (int i = 0; i < count; i++) {
+                if (pos + 3 > len) return -1;
+                int ev = buf[pos];
+                int plen = (buf[pos + 1] << 8) | buf[pos + 2];
+                pos += 3;
+                if (pos + (size_t)plen > len) return -1;
+                if (ev == log_MessageAll && plen == 257) {
+                    uint32_t id = (uint32_t)((buf[pos + 2] << 8) | buf[pos + 3]);
+                    if (!addSnapshotWaitItem(out, max, n, WAIT_ITEM_CHAT, id, entry)) {
+                        return -1;
+                    }
+                } else if (ev == log_ServerTick && plen == 4) {
+                    uint32_t t = ((uint32_t)buf[pos] << 24) |
+                                 ((uint32_t)buf[pos + 1] << 16) |
+                                 ((uint32_t)buf[pos + 2] << 8) |
+                                 (uint32_t)buf[pos + 3];
+                    if (!addSnapshotWaitItem(out, max, n, WAIT_ITEM_SERVER_TICK, t,
+                                             entry)) {
+                        return -1;
+                    }
+                }
+                pos += (size_t)plen;
+            }
+        } else {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+#define WAIT_SNAPSHOT_CHATS BACKLOG_ORDER_CHATS  /* 208,000 bytes: four entries */
+
+/* A recorded game whose tick reaches a multiple of FULL_SYNC_INTERVAL while
+ * the records of a long pause still wait behind the 64 KB buffer. The server
+ * writes no periodic snapshot and no log_ServerTick for that multiple: the
+ * first snapshot after the records is the next multiple's, written once
+ * nothing waits. The records are all there, in order, with no snapshot among
+ * them.
+ *
+ * The game runs from its start to the frame before the first multiple (about
+ * 125 frames), so the tick is reached by playing, not set. The chat records
+ * are added there with no frame between them, as in a paused game. */
+int run_pause_records_no_snapshot_while_waiting(void) {
+    ReplayHarness     h;
+    snapshotWaitItem *items = NULL;
+    uint8_t          *buf = NULL;
+    size_t            blen = 0;
+    size_t            start = 0;
+    uint8_t           version = 0;
+    uint32_t          multiple;
+    uint32_t          nextMultiple;
+    int               n = 0;
+    int               frames = 0;
+    int               maxItems = WAIT_SNAPSHOT_CHATS + 256;
+    bool              started;
+    bool              crossed = false;
+    bool              waitedAtMultiple = false;
+    bool              reachedNext = false;
+    bool              emptyAtNext = false;
+    bool              recorded = false;
+    bool              read = false;
+
+    memset(&h, 0, sizeof(h));
+    logSetStopHook(NULL);
+    started = replayHarnessStartRecording(&h, "noSnapshotWhileWaiting", "Tester");
+    if (!started) {
+        replayHarnessStop(&h);
+    }
+    UT_ASSERT_MSG(started, "the game could not be recorded");
+
+    multiple = (serverSimGetTick(h.sim) / FULL_SYNC_INTERVAL + 1u) * FULL_SYNC_INTERVAL;
+    nextMultiple = multiple + FULL_SYNC_INTERVAL;
+
+    /* Frames up to the one before the frame that runs the multiple. */
+    while (serverSimGetTick(h.sim) + 2u < multiple && frames < 1000) {
+        serverSimTick(h.sim);
+        frames++;
+    }
+
+    /* The records of a long pause, added with no tick between them. */
+    for (int i = 0; i < WAIT_SNAPSHOT_CHATS; i++) {
+        addBacklogChat((uint16_t)i);
+    }
+
+    /* Frames through the multiple, and on through the next one. A frame runs
+     * ticks t and t + 1, and the recording pass runs on one of them. */
+    while (frames < 2000) {
+        uint32_t t = serverSimGetTick(h.sim);
+        if (t > nextMultiple) {
+            break;
+        }
+        if (t <= multiple && multiple < t + 2u) {
+            crossed = true;
+            waitedAtMultiple = logHasBacklog();
+        }
+        if (t <= nextMultiple && nextMultiple < t + 2u) {
+            reachedNext = true;
+            emptyAtNext = !logHasBacklog();
+        }
+        serverSimTick(h.sim);
+        frames++;
+    }
+
+    recorded = replayHarnessStopRecording(&h);
+    items = (snapshotWaitItem *)calloc((size_t)maxItems, sizeof(*items));
+    if (recorded && items != NULL) {
+        read = extractLogDat(h.path, &buf, &blen) &&
+               locateSnapshotMarker(buf, blen, &start, &version) &&
+               collectSnapshotWaitItems(buf, blen, start, items, maxItems, &n) == 0;
+    }
+    free(buf);
+    replayHarnessStop(&h);
+
+    /* What the file holds. */
+    int      firstChat = -1;
+    int      lastChat = -1;
+    int      chats = 0;
+    bool     inOrder = true;
+    int      snapshotsAmong = 0;
+    int      snapshotAfter = -1;
+    bool     snapshotAfterNamed = false;
+    uint32_t snapshotAfterTick = 0;
+    bool     serverTickAtMultiple = false;
+    for (int i = 0; read && i < n; i++) {
+        if (items[i].kind == WAIT_ITEM_CHAT) {
+            if (firstChat < 0) firstChat = i;
+            lastChat = i;
+            if (items[i].value != (uint32_t)chats) inOrder = false;
+            chats++;
+        } else if (items[i].kind == WAIT_ITEM_SERVER_TICK &&
+                   items[i].value == multiple) {
+            serverTickAtMultiple = true;
+        }
+    }
+    for (int i = firstChat + 1; read && firstChat >= 0 && i < lastChat; i++) {
+        if (items[i].kind == WAIT_ITEM_SNAPSHOT) snapshotsAmong++;
+    }
+    for (int i = lastChat + 1; read && lastChat >= 0 && i < n; i++) {
+        if (snapshotAfter < 0) {
+            if (items[i].kind == WAIT_ITEM_SNAPSHOT) snapshotAfter = i;
+        } else if (items[i].kind == WAIT_ITEM_SERVER_TICK) {
+            /* The log_ServerTick of the snapshot's own tick follows it. */
+            snapshotAfterNamed = true;
+            snapshotAfterTick = items[i].value;
+            break;
+        }
+    }
+    int chatEntries = (firstChat >= 0) ? items[lastChat].entry - items[firstChat].entry + 1 : 0;
+    free(items);
+
+    UT_ASSERT_MSG(crossed, "the game never ran tick %u", (unsigned)multiple);
+    UT_ASSERT_MSG(waitedAtMultiple,
+                  "nothing waited at tick %u, so no snapshot there had to be "
+                  "left out", (unsigned)multiple);
+    UT_ASSERT_MSG(reachedNext, "the game never ran tick %u", (unsigned)nextMultiple);
+    UT_ASSERT_MSG(emptyAtNext, "records still waited at tick %u",
+                  (unsigned)nextMultiple);
+    UT_ASSERT_MSG(recorded, "the recording could not be closed");
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(chats == WAIT_SNAPSHOT_CHATS, "%d chat records (want %d)",
+                  chats, WAIT_SNAPSHOT_CHATS);
+    UT_ASSERT_MSG(inOrder, "the chat records are not in the order they were added");
+    UT_ASSERT_MSG(chatEntries >= 3, "the chat records were written in %d entries "
+                  "(want 3 or more)", chatEntries);
+    UT_ASSERT_MSG(snapshotsAmong == 0,
+                  "%d snapshots among the chat records", snapshotsAmong);
+    UT_ASSERT_MSG(!serverTickAtMultiple,
+                  "a log_ServerTick names tick %u, where records still waited",
+                  (unsigned)multiple);
+    UT_ASSERT_MSG(snapshotAfter >= 0, "no snapshot after the chat records");
+    UT_ASSERT_MSG(snapshotAfterNamed, "no log_ServerTick after that snapshot");
+    UT_ASSERT_MSG(snapshotAfterTick == nextMultiple,
+                  "the first snapshot after the chat records is for tick %u "
+                  "(want %u, the first multiple of %d after nothing waits)",
+                  (unsigned)snapshotAfterTick, (unsigned)nextMultiple,
+                  FULL_SYNC_INTERVAL);
     return 0;
 }

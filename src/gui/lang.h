@@ -1834,6 +1834,10 @@
 #define STR_DLGLOBBY_POSITIONAL_SOUND_TIP   2695
 #define STR_DLGLOBBY_PILLS_HEATED_CB        4005
 #define STR_DLGLOBBY_PILLS_HEATED_TIP       4006
+/* Pauses per player: the label, the choice that allows none, and its tooltip */
+#define STR_DLGLOBBY_PAUSES_PER_PLAYER      4031
+#define STR_DLGLOBBY_PAUSES_NONE            4032
+#define STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP  4033
 /* Map overview live block, and what blocks sight inside it */
 #define STR_DLGLOBBY_OVERVIEW_WINDOW        2154
 #define STR_DLGLOBBY_OVERVIEW_WINDOW_TIP    2155
@@ -2044,10 +2048,36 @@
 #define STR_MENU_PAUSE_GAME                     4008
 #define STR_MENU_RESUME_GAME                    4009
 
+/* WinBolo menu — the same item in a network game where the server lets
+   players pause: the pauses this player has left, and the seconds until the
+   item can be used, during the cooldown or before another player's pause
+   may be resumed */
+#define STR_MENU_PAUSE_GAME_LEFT                4036
+#define STR_MENU_PAUSE_GAME_IN                  4037
+#define STR_MENU_RESUME_GAME_IN                 4038
+
 /* Game view — the note shown while the player has paused a single player
    game, and its button that resumes it */
 #define STR_PAUSE_NOTE                          4010
 #define STR_PAUSE_RESUME                        4011
+
+/* Game view — the note shown while the server has paused the whole game or
+   its AI players, on a player's screen and a spectator's. WAITING is the game
+   line while the server waits for a human player to join. */
+#define STR_PAUSE_NOTE_GAME                     4012
+#define STR_PAUSE_NOTE_AI                       4013
+#define STR_PAUSE_NOTE_WAITING                  4030
+
+/* Game view — the same note for a player's pause of a network game: who
+   paused it, the time left, that player's pauses left (one id for 1 and one
+   for any other count), the countdown before play starts again, and the
+   Resume button with the seconds until this player may press it */
+#define STR_PAUSE_NOTE_BY                       4039
+#define STR_PAUSE_NOTE_TIME_LEFT                4040
+#define STR_PAUSE_NOTE_PAUSES_LEFT              4041
+#define STR_PAUSE_NOTE_PAUSES_LEFT_ONE          4042
+#define STR_PAUSE_NOTE_COUNTDOWN                4043
+#define STR_PAUSE_RESUME_IN                     4044
 
 /* Players panel — microphone state icon */
 #define STR_PLAYER_TIP_VOICE_TALKING            2044
@@ -3808,14 +3838,41 @@
 /* The switch in the corner of a map preview between the flat map and the
  * map in 3D, its tooltips, the reset button shown in 3D, and why the switch
  * cannot be used. */
-#define STR_MAPPREVIEW_TO_3D_TIP                 4012
-#define STR_MAPPREVIEW_TO_2D_TIP                 4013
-#define STR_MAPPREVIEW_RESET                     4014
-#define STR_MAPPREVIEW_RESET_TIP                 4015
-#define STR_MAPPREVIEW_3D_NEXT_START             4016
-#define STR_MAPPREVIEW_3D_NEVER                  4017
-#define STR_DLGSETTINGS_3D_TANK_FLAGS            4018
-#define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4019
+#define STR_MAPPREVIEW_TO_3D_TIP                 4045
+#define STR_MAPPREVIEW_TO_2D_TIP                 4046
+#define STR_MAPPREVIEW_RESET                     4047
+#define STR_MAPPREVIEW_RESET_TIP                 4048
+#define STR_MAPPREVIEW_3D_NEXT_START             4049
+#define STR_MAPPREVIEW_3D_NEVER                  4050
+#define STR_DLGSETTINGS_3D_TANK_FLAGS            4051
+#define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4052
+
+/* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
+ * the AI players or of the whole game began or ended). {player} is the player
+ * who paused or resumed; {string1} is how long the pause lasted, as m:ss or
+ * h:mm:ss. GAME and AI with no more to their name are the lines for a who or
+ * a reason the viewer does not know. */
+#define STR_LV_PAUSE_GAME_BY                     4014
+#define STR_LV_PAUSE_AI_BY                       4015
+#define STR_LV_PAUSE_GAME_CONSOLE                4016
+#define STR_LV_PAUSE_AI_CONSOLE                  4017
+#define STR_LV_PAUSE_GAME_NO_HUMANS              4018
+#define STR_LV_PAUSE_GAME_SOLO                   4019
+#define STR_LV_PAUSE_GAME                        4020
+#define STR_LV_PAUSE_AI                          4021
+#define STR_LV_RESUME_GAME_BY                    4022
+#define STR_LV_RESUME_AI_BY                      4023
+#define STR_LV_RESUME_GAME_CONSOLE               4024
+#define STR_LV_RESUME_AI_CONSOLE                 4025
+#define STR_LV_RESUME_GAME_NO_HUMANS             4026
+#define STR_LV_RESUME_GAME_SOLO                  4027
+#define STR_LV_RESUME_GAME                       4028
+#define STR_LV_RESUME_AI                         4029
+/* The end of a player's own pause that the pauser did not end: it reached
+ * the longest time a pause may last, or the player who paused left. A
+ * player's pause and its other ends use the lines above. */
+#define STR_LV_RESUME_GAME_TIME_LIMIT            4034
+#define STR_LV_RESUME_GAME_PAUSER_LEFT           4035
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler
@@ -3825,6 +3882,7 @@
 #include "global.h"
 #include "player_flags.h"
 #include "lang_message.h"
+#include "pause_state.h"   /* SIM_PAUSE_FLAG_*, SIM_PAUSE_REASON_* — langPauseNoteLines */
 
 #ifdef __cplusplus
 extern "C" {
@@ -3865,6 +3923,27 @@ char *langGetText(langid id);
  * buffers; the pointer remains valid until the calling thread makes
  * LANG_FMT_RING_BUFFERS more calls (currently 4). */
 const char *langGetTextFmt(langid id, const MessageArgs *args);
+
+/* The lines of the note that shows the server's pause (CTRL_PAUSE_STATE),
+ * from its SIM_PAUSE_FLAG_* flags and its SimPauseReason. The game line comes
+ * first: "Waiting for a player" while the server waits for a human player to
+ * join, else "Game paused". The AI players' line follows when the bots are
+ * paused. lines gets the ids in that order; returns how many, 0 to 2. The
+ * one place this choice is made, for the game client's note and the Log
+ * Viewer's spectator note alike. */
+static inline int langPauseNoteLines(uint8_t flags, uint8_t reason,
+                                     langid lines[2]) {
+    int n = 0;
+    if ((flags & SIM_PAUSE_FLAG_GAME) != 0) {
+        lines[n++] = (reason == (uint8_t)SIM_PAUSE_REASON_NO_HUMANS)
+                         ? (langid)STR_PAUSE_NOTE_WAITING
+                         : (langid)STR_PAUSE_NOTE_GAME;
+    }
+    if ((flags & SIM_PAUSE_FLAG_BOTS) != 0) {
+        lines[n++] = (langid)STR_PAUSE_NOTE_AI;
+    }
+    return n;
+}
 
 /* -------------------------------------------------------
  * Language picker — scans lang/<code>.txt files for the

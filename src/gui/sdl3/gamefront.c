@@ -618,6 +618,12 @@ void gameFrontSetServerPaused(bool paused) {
   if (spServerPaused && !paused) {
     serverLifecycleSlowTickForget();
   }
+  /* The recording's log_Pause and log_Resume of the freeze, on each edge.
+   * Every freeze reason comes through here, and a call that repeats the
+   * value writes nothing. */
+  if (spServerPaused != (paused ? true : false)) {
+    serverSimNoteSoloFreeze(spServerSim, paused);
+  }
   spServerPaused = paused ? true : false;
   threadsReleaseMutex();
 }
@@ -940,6 +946,8 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
                  "built-in assets; the choice is kept and applies once the "
                  "files are there", gameFrontSkinId);
   }
+  /* Where that skin's files are, for the standalone Log Viewer. */
+  gfxPrefsWriteSkinPath();
 
   /* Push the saved texture filter to the draw layer. There is no sheet
      yet; the mode is kept and applied when one is built. */
@@ -6030,6 +6038,8 @@ void gameFrontPutPrefs(keyItems *keys) {
   /* Skin id the player chose, "" for the built-in assets.  The choice, not
      what loaded: a skin that cannot be read right now stays saved. */
   prefsSetString(GFX_PREFS_SECTION, GFX_PREFS_SKIN_KEY, skinGetRequested());
+  /* Where the loaded skin's files are, for the standalone Log Viewer. */
+  gfxPrefsWriteSkinPath();
 
   /* Graphics settings.  Same keys the loader reads. */
   intToStr((int)gfxGetTileDetail(), buff, sizeof(buff));

@@ -39,6 +39,13 @@ static const char *kOpNames[CMD_OP__COUNT] = {
   "reapply_alliances",
   "shutdown",
   "exit",
+  "pause_bots",
+  "resume_bots",
+  "pause_game",
+  "resume_game",
+  "pause_status",
+  "player_pause",
+  "player_resume",
 };
 
 const char *cmdOpName(CmdOp op) {
@@ -382,4 +389,8 @@ bool cmdStdinPeek(CmdStdin *cs, CmdLine *out) {
 void cmdStdinConsume(CmdStdin *cs) {
   if (cs == NULL) return;
   cs->havePending = false;
+}
+
+bool cmdStdinLineDue(uint32_t lineTick, uint32_t nowTick, bool gamePaused) {
+  return gamePaused || lineTick <= nowTick;
 }

@@ -81,6 +81,15 @@ void lv_imgui_center_message(const char* text);
  * label is not under a sidebar. */
 void lv_imgui_center_message_at(const char* text, float x, float y, float w, float h);
 
+/* The note a spectator sees while the server has paused the game or its AI
+ * players: up to two lines (line2 may be NULL) in a small dark box whose top
+ * middle is at centreX, top + 8 in window pixels. Drawn in front of the other
+ * windows, taking no keyboard or mouse input, with the look of the game
+ * client's pause note. Not the viewer's own playback Pause, which is the
+ * Controls panel's button. Call between newframe and render. */
+void lv_imgui_server_pause_note_at(const char* line1, const char* line2,
+                                   float centreX, float top);
+
 /* A centred window while a log opens: title, the stage it is at (step of
  * steps) and a bar showing how far through that stage it is. */
 void lv_imgui_load_progress(const char* stageText, int step, int steps, float fraction);

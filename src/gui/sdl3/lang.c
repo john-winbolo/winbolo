@@ -2380,10 +2380,30 @@ static const LangEntry langTable[] = {
     {4008, "Pause Game"},
     {4009, "Resume Game"},
 
+    /* WinBolo menu — the same item in a network game where the server lets
+       players pause */
+    {4036, "Pause Game ({number} left)"},
+    {4037, "Pause Game (in {number} s)"},
+    {4038, "Resume Game (in {number} s)"},
+
     /* Game view — the note shown while the player has paused a single player
        game, and its button that resumes it */
     {4010, "Paused"},
     {4011, "Resume"},
+
+    /* Game view — the note shown while the server has paused the whole game
+       or its AI players, on a player's screen and a spectator's */
+    {4012, "Game paused"},
+    {4013, "AI players paused"},
+    {4030, "Waiting for a player"},
+
+    /* Game view — the same note for a player's pause of a network game */
+    {4039, "Game paused by {player}"},
+    {4040, "Time left {string1}"},
+    {4041, "{player} has {number} pauses left"},
+    {4042, "{player} has 1 pause left"},
+    {4043, "Game resumes in {number}"},
+    {4044, "Resume ({number} s)"},
 
     /* Voice settings — which microphone and which speakers voice uses */
     {2060, "Microphone"},
@@ -3058,17 +3078,41 @@ static const LangEntry langTable[] = {
     {4001, "Server overruns"},
     {4002, ", "},
     {4003, ")"},
+    /* The Log Viewer's lines for a pause of the AI players or of the game
+       that began (log_Pause) or ended (log_Resume). */
+    {4014, "Game paused by {player}"},
+    {4015, "AI players paused by {player}"},
+    {4016, "Game paused from the server console"},
+    {4017, "AI players paused from the server console"},
+    {4018, "Game paused: waiting for a player"},
+    {4019, "Game paused (single player)"},
+    {4020, "Game paused"},
+    {4021, "AI players paused"},
+    {4022, "Game resumed by {player} after {string1}"},
+    {4023, "AI players resumed by {player} after {string1}"},
+    {4024, "Game resumed from the server console after {string1}"},
+    {4025, "AI players resumed from the server console after {string1}"},
+    {4026, "Game resumed after {string1}: a player joined"},
+    {4027, "Game resumed after {string1} (single player)"},
+    {4028, "Game resumed after {string1}"},
+    {4029, "AI players resumed after {string1}"},
+    {4034, "Game resumed after {string1} (pause time limit)"},
+    {4035, "Game resumed after {string1} (the player who paused left)"},
     {4004, "Whether pillboxes start the game at the fire rate the map file gives them. Off is the default: every pillbox starts at the normal rate, pill_attack_ticks. On, a pillbox the map starts heated fires faster than normal at the start of the game and cools down from there. The lobby's Pillboxes start heated option does the same for one game."},
     {4005, "Pillboxes start heated"},
     {4006, "This map has pillboxes that start heated: they fire faster than normal until they cool down. Tick this to keep them heated when the game starts. Unticked, every pillbox starts at its normal rate."},
-    {4012, "Show the map in 3D"},
-    {4013, "Show the flat map"},
-    {4014, "Reset"},
-    {4015, "Back to the whole map. Right-drag to turn and tilt, drag to move, wheel to zoom."},
-    {4016, "The 3D map needs the GPU renderer, which WinBolo was started without."},
-    {4017, "The 3D view cannot be drawn with this graphics driver."},
-    {4018, "Flags on tanks"},
-    {4019, "Each tank flies its player's country flag on its aerial, or the bot chip for a bot. Off, or for a player whose country is not known, the tank flies a pennant in its team colour."},
+    /* Lobby — the Pauses per player setting, also shown by the Log Viewer */
+    {4031, "Pauses per player"},
+    {4032, "None"},
+    {4033, "How many times each player may pause the game for everyone in one game. None means players cannot pause it."},
+    {4045, "Show the map in 3D"},
+    {4046, "Show the flat map"},
+    {4047, "Reset"},
+    {4048, "Back to the whole map. Right-drag to turn and tilt, drag to move, wheel to zoom."},
+    {4049, "The 3D map needs the GPU renderer, which WinBolo was started without."},
+    {4050, "The 3D view cannot be drawn with this graphics driver."},
+    {4051, "Flags on tanks"},
+    {4052, "Each tank flies its player's country flag on its aerial, or the bot chip for a bot. Off, or for a player whose country is not known, the tank flies a pennant in its team colour."},
     {2810, "Whether a pillbox may pick a tank as its target."},
     {2860, "+ {number} others"},
     {2861, "+ 1 other"},

@@ -531,26 +531,30 @@ void serverLifecycleSlowTickGap(uint64_t tickStart, uint64_t tickEnd, double fre
   if (outPauseMs) *outPauseMs = pauseMs;
 }
 
-/* The log_SlowTick record for the frame that has just ended, when it took
- * more than 20 ms or started late (slowTickRecordReason). Called after the
- * frame's end is measured, so the record's own write is not part of the
- * time it reports; that cost falls in the next frame's "other". A normal
- * frame costs a few subtractions and two compares here. */
-static void serverLifecycleSlowTickCheck(uint32_t tick, Uint64 tickStart,
-                                         Uint64 tickEnd, double freq,
-                                         const SlowTickParts *parts) {
+bool serverLifecycleSlowTickCheck(uint32_t tick, uint64_t tickStart,
+                                  uint64_t tickEnd, double freq, bool gamePaused,
+                                  const SlowTickParts *parts) {
   double totalMs = serverLifecycleCountsMs(tickEnd - tickStart, freq);
   double gapMs;
   double pauseMs;
   uint8_t flags;
 
   if (!s_slowTickRecordOn) {
-    return;
+    return false;
   }
   serverLifecycleSlowTickGap(tickStart, tickEnd, freq, &gapMs, &pauseMs);
+  /* A frame of a paused game runs no tick, and only the tick's log write
+   * empties the event buffer, so a record added now would stay there for
+   * the whole pause. The frame is still the frame before for the next one
+   * (the gap call above), so the first frame after the resume is measured
+   * from the last paused frame and not from the last frame before the
+   * pause. */
+  if (gamePaused) {
+    return false;
+  }
   flags = slowTickRecordReason(totalMs, gapMs, pauseMs);
   if (flags == 0 || !logIsRecording()) {
-    return;
+    return false;
   }
   {
     SlowTickRecord rec;
@@ -562,8 +566,10 @@ static void serverLifecycleSlowTickCheck(uint32_t tick, Uint64 tickStart,
       threadsWaitForMutex();
       logAddEvent(log_SlowTick, 0, 0, 0, 0, (unsigned short)len, (char *)payload);
       threadsReleaseMutex();
+      return true;
     }
   }
+  return false;
 }
 
 /* The live delayed-stream ring for this instance, NULL when spectating is
@@ -1249,6 +1255,25 @@ void serverInstanceTick(ServerSim *sim) {
     }
   }
 
+  /* -pausewhenempty on a no-lobby server: the empty time after the last
+   * human player left a game that had one. When it is up, a new game
+   * starts the way the empty-server rotation above starts one: the next
+   * -mapdir map with -maprotate, the same map loaded again without it. The
+   * new game is at tick 0 with no human player, so the next frame's
+   * serverSimPauseFrame makes it wait. With -noemptyreset the check pauses
+   * the game where it stands and returns false. Empty here means no human
+   * player, so bots playing on do not stop the count. The rotation above is
+   * not delayed by this: with -maprotate and no bots it still starts a new
+   * game as soon as the last player leaves (with bots it never fires, as
+   * it counts bots as players). The lobby empty reset below needs a lobby
+   * and this needs none, so the two never both run. */
+  if (serverSimPauseWhenEmptyCheck(sim)) {
+    serverSimConsoleMessage("No human players. Starting a new game.");
+    /* As for the rotation above: no game-over hook on this path. */
+    lifecycleCloseBraindbgBlock();
+    serverLifecycleRotateRound(sim);
+  }
+
   /* Empty reset check — when enabled and no players are connected,
    * count down and reset to lobby with map reload after the timeout.
    * Skipped if autoCloseOnEmpty is active (it takes priority). */
@@ -1431,15 +1456,26 @@ void serverInstanceTick(ServerSim *sim) {
     parts.scenario  = scenarioMs;
     parts.recording = serverLifecycleCountsMs(partRecording, freq) + logMs;
     parts.netSend   = serverLifecycleCountsMs(partSend, freq);
-    serverLifecycleSlowTickCheck(frameTick, tickStart, tickEnd, freq, &parts);
+    /* A frame of a paused game adds no record. The pause is read here, at
+     * the end of the frame, as the overrun check below reads it, so a pause
+     * turned on or off in this frame's receive step counts as its state at
+     * the end. That is right both ways: the frame that turned the pause on
+     * ran no tick and wrote no entry, and the frame that turned it off ran
+     * one. */
+    serverLifecycleSlowTickCheck(frameTick, tickStart, tickEnd, freq,
+                                 preTickState == serverStateRunning &&
+                                     serverSimIsGamePaused(sim),
+                                 &parts);
   }
 
   /* The overrun lines on the console, once a minute into the round and then
    * every five minutes, and the overrun record in the round log, every 30
    * seconds of the round. After the tick's own time is recorded, so they
    * include this frame and the work is not part of the time they report.
-   * Only a frame that ran the round counts. */
-  if (preTickState == serverStateRunning && sim->state == serverStateRunning) {
+   * Only a frame that ran the round counts, so a frame of a paused game,
+   * which ran no tick and wrote no log entry, does not. */
+  if (preTickState == serverStateRunning && sim->state == serverStateRunning &&
+      !serverSimIsGamePaused(sim)) {
     if (serverLifecycleCountRoundFrame()) {
       threadsWaitForMutex();
       serverLifecycleReportOverrunStats(sim);

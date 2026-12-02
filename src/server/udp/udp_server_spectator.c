@@ -20,6 +20,9 @@
  *      streams for its preview.
  *    - The spectator roster row and its broadcast to
  *      players and viewers alike.
+ *    - The server's pause state, sent to every viewer
+ *      directly on each change, outside the bus, and
+ *      again every 2 s while the game is paused.
  *********************************************************/
 
 #include <stdio.h>   /* snprintf */
@@ -174,7 +177,12 @@ void serverArmSpectatorLobbyMap(int s, bool resetChannel) {
  * lobby-visible, non-player-targeted control reaches a viewer, so no future
  * CTRL_* can leak a player-private event onto a spectator. Passed events are
  * body-encoded onto the spectator's own CHANNEL_CONTROL; the carrier at the
- * bottom of serverServiceSpectators flushes it (no explicit flush here). */
+ * bottom of serverServiceSpectators flushes it (no explicit flush here).
+ * CTRL_PAUSE_STATE is left out on purpose: an in-game viewer is not a bus
+ * subscriber, so every viewer is sent it directly instead
+ * (serverSpectatorSendPauseState), once per change and again every
+ * SPEC_PAUSE_RESEND_TICKS while the game is paused, and passing it here as
+ * well would send a live viewer extra copies. */
 static void serverSpectatorDeliverControl(void *ctx, const ControlEvent *evt) {
     SpectatorConn *sp = (SpectatorConn *)ctx;
     int idx;
@@ -522,6 +530,13 @@ void serverAcceptSpectator(ServerSim *sim,
         if (udpServer.spectators[s].live) {
             serverArmSpectatorLobbyMap(s, /*resetChannel=*/true);
         }
+        /* A viewer that joins again may be a new client on the same address
+         * that holds no pause state: send it again if a pause is on. */
+        udpServer.spectators[s].sentPauseFlags  = 0;
+        udpServer.spectators[s].sentPauseReason = SIM_PAUSE_REASON_NONE;
+        udpServer.spectators[s].sentPauseWho    = SIM_PAUSE_WHO_NONE;
+        udpServer.spectators[s].sentPauseCountdown = false;
+        udpServer.spectators[s].sentPauseTick   = 0;
         serverBroadcastSpectatorSlot(s);
         return;
     }
@@ -589,6 +604,12 @@ void serverAcceptSpectator(ServerSim *sim,
     udpServer.spectators[s].controlSub         = SUBSCRIBER_HANDLE_INVALID;
     udpServer.spectators[s].lobbyMap           = NULL;
     udpServer.spectators[s].lobbyMapSize       = 0;
+    /* Nothing sent yet: a pause on now is sent by the next service pass. */
+    udpServer.spectators[s].sentPauseFlags     = 0;
+    udpServer.spectators[s].sentPauseReason    = SIM_PAUSE_REASON_NONE;
+    udpServer.spectators[s].sentPauseWho       = SIM_PAUSE_WHO_NONE;
+    udpServer.spectators[s].sentPauseCountdown = false;
+    udpServer.spectators[s].sentPauseTick      = 0;
 
     serverSendSpectatorAccept(s, sim, fromAddr);
     /* Tell every connected player client a new viewer is on the roster. */
@@ -697,6 +718,11 @@ void serverDisconnectSpectator(ServerSim *sim, int s, bool graceful) {
     udpServer.spectators[s].inCountdown = false;
     udpServer.spectators[s].countdownRemaining = 0;
     udpServer.spectators[s].countdownSentTick = 0;
+    udpServer.spectators[s].sentPauseFlags = 0;
+    udpServer.spectators[s].sentPauseReason = SIM_PAUSE_REASON_NONE;
+    udpServer.spectators[s].sentPauseWho = SIM_PAUSE_WHO_NONE;
+    udpServer.spectators[s].sentPauseCountdown = false;
+    udpServer.spectators[s].sentPauseTick = 0;
     udpServer.spectators[s].playerName[0] = '\0';
     udpServer.spectators[s].outSequence = 0;
     udpServer.spectators[s].inboundCmdSeq = 0;
@@ -727,6 +753,19 @@ void serverDisconnectSpectator(ServerSim *sim, int s, bool graceful) {
  * more than once every this many ticks (~2/s at 50 tick/s). */
 #define SPEC_COUNTDOWN_RESEND_TICKS 25u
 
+/* While the whole game is paused, send each spectator the pause state again
+ * this often (2 s at 50 tick/s), on top of the send on each change. A paused
+ * game records no ticks, so a spectator on the delayed feed, or one waiting
+ * on a server with an empty ring, is otherwise sent nothing and sends nothing
+ * for the whole pause. The repeat does three things: the spectator's ack of
+ * it refreshes its lastReceivedTick, so the server's spectator timeout
+ * (CLIENT_TIMEOUT_TICKS, 1000 ticks, 20 s; this must stay well under it)
+ * does not drop it; a packet passes each way every 2 s, which keeps a
+ * network address translation mapping open through a long pause; and the
+ * viewer has a sign of life, so its stalled-feed watchdog keeps working. A
+ * bot pause alone needs none: the game runs and the feed flows. */
+#define SPEC_PAUSE_RESEND_TICKS 100u
+
 /* Arm/refresh a spectator's "spectating begins in X" countdown carrying
  * `remaining` ticks. Updates the state every tick (so a reader sees it track
  * toward zero) but only puts a SPEC_CTRL_COUNTDOWN on CHANNEL_CONTROL on first
@@ -750,8 +789,68 @@ static void serverSpectatorArmCountdown(SpectatorConn *sp, uint32_t remaining) {
     }
 }
 
+/* Send spectator sp the server's pause state evt (filled by
+ * serverSimFillPauseStateEvent) when it differs from what was last sent to
+ * it: the flags, or with a pause on the reason or who paused (flags 0 always
+ * carries reason none and who none), or whether a player's pause countdown
+ * is running. While the game flag is on, send it again
+ * once SPEC_PAUSE_RESEND_TICKS have passed since the last send to this
+ * spectator, as the sign of life that keeps the connection and the viewer's
+ * watchdog working through the pause. Enveloped on the spectator's own
+ * CHANNEL_CONTROL as [type 1][bodyLen 2 BE][body], as the CTRL_CHANNEL_RESET
+ * send above is. Not through the bus, so it reaches an in-game viewer, which
+ * is not a subscriber, and it reaches every viewer when the server pauses,
+ * not when the delayed picture gets there. A send the channel refuses
+ * (window and backlog full) leaves the last-sent state and tick alone, so
+ * the next service pass tries again. */
+static void serverSpectatorSendPauseState(SpectatorConn *sp, int idx,
+                                          const ControlEvent *evt) {
+    uint8_t flags  = evt->u.pauseState.flags;
+    uint8_t reason = evt->u.pauseState.reason;
+    uint8_t who    = evt->u.pauseState.who;
+    bool countdown = evt->u.pauseState.countdownSec != 0;
+    ControlEncodeBodyFn enc;
+    uint8_t msg[CHANNEL_CONTROL_SEG];
+    size_t bodyLen = 0;
+
+    bool changed = flags != sp->sentPauseFlags ||
+                   (flags != 0 && (reason != sp->sentPauseReason ||
+                                   who != sp->sentPauseWho)) ||
+                   countdown != sp->sentPauseCountdown;
+    bool repeat  = (flags & SIM_PAUSE_FLAG_GAME) != 0 &&
+                   udpServer.tickCount - sp->sentPauseTick >=
+                       SPEC_PAUSE_RESEND_TICKS;
+    if (!changed && !repeat) {
+        return;
+    }
+    enc = transportControlCodecBodyEncoder(CTRL_PAUSE_STATE);
+    if (enc == NULL ||
+        enc(evt, NULL, msg + 3, sizeof(msg) - 3, &bodyLen) != ENCODE_OK) {
+        return;
+    }
+    msg[0] = (uint8_t)CTRL_PAUSE_STATE;
+    packU16(msg + 1, (uint16_t)bodyLen);
+    if (!channelSend(&sp->channelMux, CHANNEL_CONTROL, msg,
+                     (uint16_t)(3 + bodyLen))) {
+        return;
+    }
+    sp->sentPauseFlags  = flags;
+    sp->sentPauseReason = reason;
+    sp->sentPauseWho    = who;
+    sp->sentPauseCountdown = countdown;
+    sp->sentPauseTick   = udpServer.tickCount;
+    mpDiagLog("[srv] spec idx=%d pause state flags=0x%02x reason=%u who=%u",
+              idx, (unsigned)flags, (unsigned)reason, (unsigned)who);
+}
+
 void serverServiceSpectators(ServerSim *sim) {
     int i;
+    ControlEvent pauseEvt;
+
+    /* The server's pause state, once for the pass; each viewer is sent it
+     * below when it differs from what that viewer was last sent, or is due
+     * its repeat while the game is paused. */
+    serverSimFillPauseStateEvent(sim, &pauseEvt);
 
     /* While the game runs the ring head is the latest game record, so track it
      * here every running tick (this runs unconditionally, even with no
@@ -844,7 +943,11 @@ void serverServiceSpectators(ServerSim *sim) {
                         sp, (delay > history) ? delay - history : 0);
                 }
                 /* AGED_OUT at join should not occur — retention covers the
-                 * delay; leave it as a no-op and retry next tick. */
+                 * delay; leave it as a no-op and retry next tick. An empty
+                 * ring also reads AGED_OUT, and that is the normal state of a
+                 * server waiting for a human player at tick 0: no countdown
+                 * is sent for it, and the viewer shows the pause state
+                 * serverSpectatorSendPauseState sends instead. */
                 }
             }
         }
@@ -1054,6 +1157,14 @@ void serverServiceSpectators(ServerSim *sim) {
                 /* allocation failure: keep lobbyMap, retry next tick */
             }
         }
+
+        /* The pause state, for a viewer in any state: the live lobby, the
+         * cold-start countdown, the seed and the forward feed. A paused game
+         * records no ticks, so the delayed feed sends nothing during a pause,
+         * and this is the only way the viewer hears of it; its repeat every
+         * SPEC_PAUSE_RESEND_TICKS is what keeps the viewer from going silent
+         * for the whole pause. */
+        serverSpectatorSendPauseState(sp, i, &pauseEvt);
 
         /* Carrier: pump staged bytes into the mux and emit standalone
          * PACKET_CHANNEL frames — carries both the seed and the forward records.

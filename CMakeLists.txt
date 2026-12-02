@@ -1239,6 +1239,7 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_pause.c
+    src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
     src/client_frontend/client_frontend_sp.c
     src/bolo/lobby_bot_pools_json.c
@@ -2141,6 +2142,7 @@ set(CLIENT_SOURCES
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_pause.c
+    src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
     src/client_frontend/client_frontend_sp.c
     src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp
@@ -4755,14 +4757,16 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_proxy_meta_parse.c
     # Shared client-frontend cores: the tick cadence (keys-half pump gated
     # on clientSimTransportTicksServer), the connect/landing wait and the
-    # table of pause reasons. The core sources compile here against the
-    # stubs in the test files; client_frontend_common.c stays out (it drags
-    # the sdl3 draw layer).
+    # table of pause reasons and the state of the pause control. The core
+    # sources compile here against the stubs in the test files;
+    # client_frontend_common.c stays out (it drags the sdl3 draw layer).
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_pause.c
+    src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_connect.c
     tests/unit/test_client_frontend_tick.c
     tests/unit/test_client_frontend_pause.c
+    tests/unit/test_client_pause_control.c
     tests/unit/test_await_join.c
     tests/unit/test_net_impair.c
     tests/unit/test_srv_impair_peer.c
@@ -5336,6 +5340,20 @@ set(WINBOLO_UNITTESTS_SOURCES
     # with recording callbacks instead of a live server (server_console.c
     # itself comes in with server_static).
     tests/unit/test_server_console.c
+    tests/unit/test_sim_pause.c
+    # -pausewhenempty's new game after the empty time, through
+    # serverInstanceTick with no network.
+    tests/unit/test_pause_when_empty_reset.c
+    tests/unit/test_pause_state_codec.c
+    # The Pauses per player setting: the server's range, the lobby setting
+    # and its byte to the client, and the recorded game settings; and a
+    # player's own pause of the game under it.
+    tests/unit/test_player_pause.c
+    # The due rule of a queued -cmd-stdin line, which WinBoloDS and
+    # WinBoloHeadless --server share: every line is due while the game is
+    # paused.
+    tests/unit/test_cmd_stdin.c
+    src/headless/cmd_stdin.c
     # The T1 memory accessors on server_sim.h that the client's System Info
     # panel reads: the process figures, each bot's Lua heap and the world
     # list counts of a hosted sim.
@@ -6491,10 +6509,19 @@ set(_unit_test_names
     log_roundtrip_slow_tick
     slow_tick_record_rule
     slow_tick_forget
+    slow_tick_paused_frame_no_record
     lv_slow_tick_read
     log_roundtrip_ping
     log_roundtrip_snapshot_tank_stocks
     log_roundtrip_tank_stock_record
+    pause_record_codec
+    log_roundtrip_pause_records
+    log_pause_record_at_close
+    log_pause_records_no_humans
+    log_solo_freeze_records
+    log_solo_freeze_record_at_close
+    log_stop_keeps_pending_events
+    log_pause_record_other_thread
     replay_roundtrip_world
     replay_roundtrip_base_migrate
     replay_roundtrip_base_damage
@@ -7413,6 +7440,7 @@ set(_unit_test_names
     channel_mux_game_channel_still_refuses_at_window
     channel_mux_control_reset_clears_backlog
     spectator_ring
+    spectator_stream_has_pause_records
     spectator_ring_nolog
     spectator_ring_nolog_tick_anchors
     spectator_replay
@@ -7692,6 +7720,7 @@ set(_unit_test_names
     skin_source_dir_and_zip
     skin_active_vs_requested
     gfx_prefs_skin_and_tile_detail
+    gfx_prefs_skin_path
     skin_workshop_id_roundtrip
     skin_map_palette
     skin_scene3d_keys
@@ -7721,6 +7750,80 @@ set(_unit_test_names
     pascal_string_roundtrip
     console_lock_unlock
     console_mem_report
+    console_pause_commands
+    sim_pause_manual_not_resumed_by_join
+    sim_pause_command
+    sim_pause_bots_no_budget_kill
+    sim_pause_game_state_frozen
+    sim_pause_recording_round_trip
+    sim_pause_notice
+    sim_pause_join_sync
+    sim_pause_when_empty_starts_paused
+    sim_pause_when_empty_off
+    sim_pause_when_empty_lobby
+    sim_pause_when_empty_manual
+    sim_pause_when_empty_rejoin_keeps_game
+    sim_pause_when_empty_no_human_ever
+    sim_pause_when_empty_noemptyreset_pauses
+    sim_pause_when_empty_check_off
+    pause_when_empty_new_game
+    pause_when_empty_new_game_maprotate
+    sim_pause_determinism
+    loopback_join_waiting_server
+    loopback_spectator_does_not_start_waiting_game
+    loopback_spectator_sees_game_pause
+    loopback_spectator_joins_paused_game
+    loopback_spectator_waiting_server
+    loopback_spectator_live_lobby_pause
+    loopback_spectator_bot_pause_not_repeated
+    loopback_spectator_survives_long_pause
+    loopback_spectator_survives_long_wait
+    spec_drain_server_pause
+    pause_note_lines
+    cmd_stdin_line_due
+    client_pause_state_apply
+    loopback_game_pause_prediction
+    loopback_join_paused_game
+    loopback_pause_set_refused
+    pause_event_codec_full
+    player_pauses_setting_clamps
+    player_pauses_lobby_setting
+    player_pauses_settings_blob
+    player_pause_count
+    player_pause_setting_none
+    player_pause_time_limit
+    player_pause_other_resume
+    player_pause_countdown_no_tick
+    player_pause_cooldown
+    player_pause_pauser_leaves
+    player_pause_leave_clears_count
+    player_pause_bot_refused
+    player_pause_not_in_game
+    player_pause_manual_holds
+    player_pause_console_resume
+    player_pause_records
+    pause_records_many_fit
+    pause_records_backlog_keeps_order
+    pause_records_small_unchanged
+    pause_records_stop_writes_backlog
+    pause_records_no_snapshot_while_waiting
+    player_pause_command_codec
+    player_pause_command_dispatch
+    player_pause_vote_passes_in_pause
+    player_pause_vote_deadline_in_pause
+    pause_event_fields
+    pause_event_countdown_published
+    pause_event_setting_zero_unchanged
+    pause_event_join_sync
+    pause_event_new_game_counts
+    pause_event_spectator_countdown
+    client_pause_state_applied
+    client_pause_control_states
+    cmd_stdin_player_pause_ops
+    loopback_player_pause_two_clients
+    loopback_player_pause_survives_time_limit
+    loopback_player_pause_pauser_dropped
+    loopback_player_pause_vote_to_lobby
     memreport_flags
     memreport_process_na
     memreport_deep_walk_cap
@@ -8687,6 +8790,10 @@ set(_unit_test_names
     lv_ping_phase
     lv_dump_ping
     lv_dump_slow_tick
+    lv_pause_event_lines
+    lv_pause_line_player
+    lv_spec_feed_stalled
+    lv_spec_wait_message
     lv_time_fmt_sums
     lv_time_parse_sums
     lv_event_flash_sums
@@ -9089,6 +9196,14 @@ endforeach()
 # A 4 MiB package over the loopback bulk channel is a few thousand pumps of
 # at least a millisecond each; give it room on a loaded machine.
 set_tests_properties(unit.loopback_script_upload_at_cap PROPERTIES TIMEOUT 180)
+# A player's pause run to its 2 minute limit is over 6000 pumps of two
+# clients; the same room.
+set_tests_properties(unit.loopback_player_pause_survives_time_limit
+                     PROPERTIES TIMEOUT 180)
+# Two clients through the lobby's start countdown, a player's pause, the
+# return-to-lobby countdown and the game-over hold: about 1500 pumps.
+set_tests_properties(unit.loopback_player_pause_vote_to_lobby
+                     PROPERTIES TIMEOUT 120)
 # A test that needs an input given on ask returns UT_SKIP_RC (test_harness.h)
 # without it, which CTest then shows as skipped.
 set_tests_properties(unit.lv_shell_owner_recording PROPERTIES SKIP_RETURN_CODE 77)

@@ -176,10 +176,11 @@ int run_lobby_settings_codec_and_apply(void) {
      * before these fields existed) must still decode, leaving the view
      * fields at their zero-init values rather than reading past the
      * buffer. Encode a full event, then hand the decoder a body length
-     * that is nineteen bytes shorter (3 policies + 3 u16 decay values +
+     * that is twenty bytes shorter (3 policies + 3 u16 decay values +
      * classic mode + allies in trees + voice mode + overview window +
      * line of sight + smart pings off + mods off + positional sound +
-     * pillboxes start heated + heated pillbox count). */
+     * pillboxes start heated + heated pillbox count + pauses per
+     * player). */
     {
         uint8_t buf[MAX_CONTROL_PACKET];
         size_t encLen = 0;
@@ -190,7 +191,7 @@ int run_lobby_settings_codec_and_apply(void) {
         UT_ASSERT(dec != NULL);
 
         ControlEvent shortOut;
-        size_t shortBody = encLen - PACKET_HEADER_SIZE - 19;
+        size_t shortBody = encLen - PACKET_HEADER_SIZE - 20;
         UT_ASSERT_MSG(dec(buf + PACKET_HEADER_SIZE, shortBody, &shortOut),
                       "short lobby-settings payload failed to decode");
         UT_ASSERT_MSG(shortOut.u.lobbySettings.hostSlot == 3,
@@ -257,10 +258,11 @@ int run_lobby_settings_codec_and_apply(void) {
                           "body round-trip lost voice mode %d (got %d)",
                           (int)modes[m], (int)bout.u.lobbySettings.voiceMode);
 
-            /* The mode is the eighth byte from the end: the overview window,
-             * line of sight, smart-pings-off, mods-off, positional sound and
-             * the two pillbox start bytes follow it. */
-            body[bodyLen - 8] = 0x7F;
+            /* The mode is the ninth byte from the end: the overview window,
+             * line of sight, smart-pings-off, mods-off, positional sound,
+             * the two pillbox start bytes and the pauses per player byte
+             * follow it. */
+            body[bodyLen - 9] = 0x7F;
             memset(&bout, 0, sizeof(bout));
             UT_ASSERT(bdec(body, bodyLen, &bout));
             UT_ASSERT_MSG(bout.u.lobbySettings.voiceMode == serverVoiceOn,

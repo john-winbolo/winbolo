@@ -73,7 +73,7 @@ extern "C" void clientSimSetGameVoteWidgetVisible(struct ClientSim *cs,
 
 extern "C" void sdl3ImguiShowKeySetup(void);
 extern "C" void sdl3ImguiShowChangeName(void);
-extern "C" void sdl3ImguiTogglePauseGame(struct ClientSim *cs);
+extern "C" void sdl3ImguiTogglePauseGame(struct ClientSim *cs, bool keyRepeat);
 
 extern "C" void sdl3ImguiShowSendMsg(bool open);
 extern "C" void sdl3ImguiShowPlayersPanel(bool open);
@@ -465,7 +465,12 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onPauseGame:(id)sender {
     (void)sender;
-    if (g_clientSim) sdl3ImguiTogglePauseGame((struct ClientSim *)g_clientSim);
+    /* A held ⇧⌘G repeats the key equivalent; say so, since a network game
+     * must not send a resume straight after its pause. */
+    NSEvent *trigger = [NSApp currentEvent];
+    const bool keyRepeat = trigger != nil && [trigger type] == NSEventTypeKeyDown &&
+                           [trigger isARepeat];
+    if (g_clientSim) sdl3ImguiTogglePauseGame((struct ClientSim *)g_clientSim, keyRepeat);
 }
 /* Vote handlers — mirror the in-window Players menu vote items in
  * sdl3imgui.cpp. The send wrapper routes through clientSimSubmitCommand
@@ -1294,9 +1299,9 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
     s_winboloLeaveAllianceItem = leaveAllianceItem;
 
     /* Pause Game — ⇧⌘G, last in the menu after its own separator. Both are
-     * hidden until mac_menubar_refresh() is told a single player game is
-     * running, and the refresh turns the title into Resume Game while the
-     * player's pause is on. */
+     * hidden until mac_menubar_refresh() is told the item is shown (a single
+     * player game, or a network game where players may pause), and the
+     * refresh sets its title and whether it is greyed. */
     NSMenuItem *pauseGameSeparator = [NSMenuItem separatorItem];
     [pauseGameSeparator setHidden:YES];
     [winBoloMenu addItem:pauseGameSeparator];
@@ -1637,18 +1642,18 @@ void mac_menubar_refresh(const struct MacMenuState *s) {
     if (s_playersRequestAllianceItem) [s_playersRequestAllianceItem setEnabled:canRequest];
     if (s_playersLeaveAllianceItem)   [s_playersLeaveAllianceItem   setEnabled:canLeave];
 
-    /* Pause Game — shown only in a running single player game, from the same
-     * userPauseAllowed answer the in-window item is drawn on, and titled
-     * Resume Game while the player's pause is on. AppKit leaves a hidden item
-     * out of key equivalent matching; it is disabled as well so ⇧⌘G cannot
-     * reach the handler whatever AppKit does. */
+    /* Pause Game — shown, enabled and titled from the same control the
+     * in-window item is drawn from (populateMacMenuState), so the two bars
+     * agree. AppKit leaves a hidden item out of key equivalent matching; a
+     * hidden item is disabled as well so ⇧⌘G cannot reach the handler
+     * whatever AppKit does, and a greyed one takes no key equivalent. */
     const BOOL pauseShown = s->pauseGameShown ? YES : NO;
     if (s_pauseGameSeparator) [s_pauseGameSeparator setHidden:!pauseShown];
     if (s_pauseGameItem) {
         [s_pauseGameItem setHidden:!pauseShown];
-        [s_pauseGameItem setEnabled:pauseShown];
-        NSString *pauseTitle = LANG_STR(s->pauseGamePaused ? STR_MENU_RESUME_GAME : STR_MENU_PAUSE_GAME);
-        if (![s_pauseGameItem.title isEqualToString:pauseTitle]) {
+        [s_pauseGameItem setEnabled:(pauseShown && s->pauseGameEnabled) ? YES : NO];
+        NSString *pauseTitle = [NSString stringWithUTF8String:s->pauseGameTitle];
+        if (pauseTitle != nil && ![s_pauseGameItem.title isEqualToString:pauseTitle]) {
             [s_pauseGameItem setTitle:pauseTitle];
         }
     }

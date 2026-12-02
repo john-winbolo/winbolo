@@ -139,6 +139,7 @@ void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cf
   sim->originalLobbySettings.smartPingsOff       = sim->smartPingsOff;
   sim->originalLobbySettings.modsOff             = sim->modsOff;
   sim->originalLobbySettings.pillsStartHeated    = sim->pillsStartHeated;
+  sim->originalLobbySettings.pausesPerPlayer     = sim->pause.perPlayer;
 }
 
 /* ────────────────────────────────────────────────────────────────
@@ -1413,6 +1414,16 @@ static bool serverSimApplyLobbySettingInner(ServerSim *sim,
              * it: a script that wants the map's speeds sets the rule
              * pill_start_from_map, which keeps them whatever this says. */
             serverSimSetPillsStartHeated(sim, value[0] != 0);
+            return true;
+        }
+        case LST_PAUSES_PER_PLAYER: {
+            if (len != 1) return false;
+            /* A count the lobby offers as four fixed choices, so a byte
+             * above the top is a malformed command and is refused, the
+             * same reading LST_OVERVIEW_WINDOW gives a byte outside its
+             * enum. No scenario or classic mode owns it. */
+            if (value[0] > SIM_PAUSES_PER_PLAYER_MAX) return false;
+            serverSimSetPausesPerPlayer(sim, value[0]);
             return true;
         }
         case LST_MODS_OFF: {

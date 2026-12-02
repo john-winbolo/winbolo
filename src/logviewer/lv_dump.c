@@ -40,6 +40,7 @@
 #include "lv_presentation.h"
 #include "lv_dump.h"
 #include "builder_check_record.h"
+#include "pause_record.h"
 
 /* Playback time per decoder step. */
 #define DUMP_STEP_MS      20u
@@ -183,6 +184,7 @@ static const char *dumpRecordName(BYTE code) {
     DUMP_REC(MapName);          DUMP_REC(PlayerLag);       DUMP_REC(OverrunStats);
     DUMP_REC(BuilderCheck);
     DUMP_REC(SlowTick);
+    DUMP_REC(Pause);            DUMP_REC(Resume);
 #undef DUMP_REC
     default: return "Unknown";
   }
@@ -401,6 +403,23 @@ static void dumpRecordFields(DumpCtx *c, BYTE code, const BYTE *b, int len) {
                 rec.netRecv, rec.lockWait, rec.bots, rec.sim, rec.scenario,
                 rec.recording, rec.netSend, rec.other,
                 (unsigned)slowTickRecordSizeMs(&rec));
+      }
+      break;
+    }
+    /* target 0 the AI players, 1 the game; who a slot or 254 the console,
+     * 255 nobody; reason as pause_state.h numbers it. */
+    case log_Pause: {
+      PauseRecord rec;
+      if (pauseRecordDecodePause(b, len, &rec)) {
+        fprintf(out, " target=%u who=%u reason=%u", rec.target, rec.who, rec.reason);
+      }
+      break;
+    }
+    case log_Resume: {
+      PauseRecord rec;
+      if (pauseRecordDecodeResume(b, len, &rec)) {
+        fprintf(out, " target=%u who=%u reason=%u length_ms=%u", rec.target, rec.who,
+                rec.reason, (unsigned)rec.lengthMs);
       }
       break;
     }

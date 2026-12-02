@@ -1185,10 +1185,13 @@ bool transportUdpServerGetSpectatorCountdown(int s, uint32_t *outRemaining);
  * window keeps draining without a real spectator channel endpoint. */
 void transportUdpServerTestSpectatorAckBulk(int s);
 /* Read a spectator's CHANNEL_CONTROL send sequence (nextSeq). The deliver
- * allowlist (serverSpectatorDeliverControl) is the only writer of that channel
- * for a live spectator, so a test can publish one control event and check
- * whether this advanced (event passed) or held (event dropped). Returns 0 for
- * an invalid slot. */
+ * allowlist (serverSpectatorDeliverControl) is the only bus writer of that
+ * channel for a live spectator, so a test can publish one control event and
+ * check whether this advanced (event passed) or held (event dropped). Outside
+ * the bus the server also writes the countdown, a channel reset on a lobby map
+ * re-arm, and CTRL_PAUSE_STATE when the pause state changes (or a spectator
+ * connects while a pause is on) and every 2 seconds while the game is
+ * paused; with no pause on and no map change, those leave it alone. Returns 0 for an invalid slot. */
 uint32_t transportUdpServerGetSpectatorControlSeq(int s);
 
 /* Player-slot peer of the above: read a connected client's CHANNEL_CONTROL

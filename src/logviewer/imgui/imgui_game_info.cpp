@@ -131,6 +131,9 @@ static uint32_t s_lobby_locks = 0;
 /* "Allow smart pings" as the round was played. A recording written before
  * the settings-flags byte existed has none, and that reads as allowed. */
 static bool s_smart_pings_allowed = true;
+/* Pauses per player as the round was played. A recording written before the
+ * byte existed has none, and that reads as 0: players could not pause. */
+static int  s_pauses_per_player = 0;
 /* The four rows the header carries too. The event is what the round was
  * actually played under, so where it is present these win. */
 static char s_ev_game_type[32] = "";
@@ -341,6 +344,7 @@ void lv_imgui_game_info_set_settings(const unsigned char *payload, int len) {
      * allowed, which is what those servers did. */
     s_smart_pings_allowed = !s.smartPingsOff;
     s_positional_sound = s.positionalSound;
+    s_pauses_per_player = s.pausesPerPlayer;
     s_have_settings = true;
 }
 
@@ -957,6 +961,13 @@ void lv_imgui_game_info_window(void) {
                         langGetText(s_smart_pings_allowed ? STR_YES : STR_NO));
             ImGui::Text("%s: %s", langGetText(STR_DLGLOBBY_RANKED),
                         langGetText(s_ranked ? STR_YES : STR_NO));
+            if (s_pauses_per_player == 0) {
+                ImGui::Text("%s: %s", langGetText(STR_DLGLOBBY_PAUSES_PER_PLAYER),
+                            langGetText(STR_DLGLOBBY_PAUSES_NONE));
+            } else {
+                ImGui::Text("%s: %d", langGetText(STR_DLGLOBBY_PAUSES_PER_PLAYER),
+                            s_pauses_per_player);
+            }
         }
     }
     ImGui::End();

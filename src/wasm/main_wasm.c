@@ -385,8 +385,20 @@ static void main_loop_iteration(void) {
     double now = emscripten_get_now();
     double gap = now - lastFrameTime;
     lastFrameTime = now;
-    if (gameFrontGetServerSim() != NULL &&
-        (wasmPageHidden() || clientFrontAnyPause())) {
+    /* Whether the last pass had the page's game frozen. Each change is an
+     * edge of the freeze, and the recording gets its log_Pause or
+     * log_Resume (serverSimNoteSoloFreeze); a hidden page counts, since its
+     * ticks stop too. The page's thread is the only one that runs the
+     * server, and threads_wasm.c makes the threads mutex the call asks for
+     * a no-op. */
+    static bool soloFrozen = false;
+    bool frozenNow = gameFrontGetServerSim() != NULL &&
+                     (wasmPageHidden() || clientFrontAnyPause());
+    if (frozenNow != soloFrozen) {
+      serverSimNoteSoloFreeze(gameFrontGetServerSim(), frozenNow);
+      soloFrozen = frozenNow;
+    }
+    if (frozenNow) {
       gameTickAccum = 0.0;
     } else if (gap > STALL_RESET_MS) {
       gameTickAccum = 0.0;
