@@ -99,11 +99,13 @@ extern "C" {
 
 extern "C" {
 #include "client_net.h"
+#include "client_command.h" /* CMD_PLAYER_PAUSE: a refused player pause */
 #include "../clientmutex.h" /* the overview's render reads sim state */
 #include "../../server/server_lifecycle.h"
 #include "../../server/threads.h"
 }
 #include "client_frontend_pause.h"  /* clientFrontPauseIsOn: the player's own pause */
+#include "client_frontend_pause_control.h"  /* clientFrontPauseControl */
 
 /* Include input.h for keyItems — SDL3 already included, safe here */
 extern "C" {
@@ -7926,6 +7928,47 @@ static void toggleUserPause(ClientSim *cs) {
     windowUserPause(cs, !userGamePaused());
 }
 
+/* The pause control for this frame: the single player pause, or in a network
+   game the server's player pause where the server allows it. The pause key,
+   the Pause Game shortcut, both menu bars' Pause Game item and the note's
+   Resume button all read this and act through pauseControlAct, so they show
+   and do the same thing. */
+static ClientPauseControl pauseControlNow(ClientSim *cs) {
+    return clientFrontPauseControl(cs, SDL_GetTicks(), userPauseAllowed(cs),
+                                   userGamePaused());
+}
+
+/* Do what the control says, where it is enabled. The action is chosen from
+   the pause state this client holds, which changes only when the server's
+   CTRL_PAUSE_STATE arrives: a second press before then sends the same
+   request again, which the server refuses, never the opposite one. */
+static void pauseControlAct(ClientSim *cs, const ClientPauseControl &c) {
+    if (c.state != CLIENT_PAUSE_CONTROL_ENABLED) return;
+    if (!c.network) {
+        toggleUserPause(cs);
+        return;
+    }
+    clientSimNetSendPlayerPause(cs, !c.resume);
+}
+
+/* The Pause Game item's text, without an ImGui id, for the in-window menu and
+   the macOS menu bar alike. In a network game it carries this player's pauses
+   left while it can pause, or the seconds until it can be used during the
+   cooldown and before another player's pause may be resumed. */
+static void pauseControlLabel(const ClientPauseControl &c, char *buf, size_t cap) {
+    MessageArgs args = {};
+    if (c.network && c.state == CLIENT_PAUSE_CONTROL_ENABLED && !c.resume) {
+        args.number = (int)c.pausesLeft;
+        SDL_strlcpy(buf, langGetTextFmt(STR_MENU_PAUSE_GAME_LEFT, &args), cap);
+    } else if (c.network && c.state == CLIENT_PAUSE_CONTROL_DISABLED && c.waitSec > 0) {
+        args.number = (int)c.waitSec;
+        SDL_strlcpy(buf, langGetTextFmt(c.resume ? STR_MENU_RESUME_GAME_IN
+                                                 : STR_MENU_PAUSE_GAME_IN, &args), cap);
+    } else {
+        SDL_strlcpy(buf, langGetText(c.resume ? STR_MENU_RESUME_GAME : STR_MENU_PAUSE_GAME), cap);
+    }
+}
+
 /* Where the Paused note goes: the point its top middle is placed on, centred
    at the top of the main viewport's work area, which starts below the
    in-window menu bar where there is one. The same in every layout. The one
@@ -7934,6 +7977,87 @@ static ImVec2 pauseNotePos(void) {
     const ImGuiViewport *vp = ImGui::GetMainViewport();
     return ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f,
                   vp->WorkPos.y + ImGui::GetStyle().ItemSpacing.y);
+}
+
+/* The lines of the note for a player's pause of a network game, drawn into
+   the note's window: "Game paused by NAME", the time left (or, once the
+   pause has ended, the countdown before play starts again), "NAME has N
+   pauses left", the AI players' line when the bots are paused too, then the
+   Resume button. The button is left out in the countdown and where the
+   player has no pause control (a spectator); it is greyed, with the seconds
+   to wait, until this player may resume. When the server console's pause is
+   on as well, the event names the console and not the pauser, so the first
+   line is the plain "Game paused", there is no pauses left line, and the
+   countdown is not shown: the console's pause holds the game after it.
+   Returns false, having drawn nothing, when no player's pause is on, and the
+   caller draws the server's pause lines as before. */
+static bool renderPlayerPauseNote(ClientSim *cs, uint8_t flags,
+                                  const ImVec4 &colour) {
+    if ((flags & SIM_PAUSE_FLAG_GAME) == 0) return false;
+    const uint64_t now      = SDL_GetTicks();
+    const bool playerReason = clientSimGetServerPauseReason(cs) == SIM_PAUSE_REASON_PLAYER;
+    const uint32_t secLeft  = clientSimGetServerPauseSecondsLeft(cs, now);
+    const uint32_t countdown = clientSimGetServerPauseCountdown(cs, now);
+    if (!playerReason && secLeft == 0) return false;
+
+    const uint8_t who = clientSimGetServerPauseWho(cs);
+    const char *name  = (playerReason && who < MAX_TANKS)
+                            ? sdl3ImguiGetPlayerName((unsigned char)who) : "";
+    const bool named  = name != nullptr && name[0] != '\0';
+    MessageArgs args = {};
+    if (named) SDL_strlcpy(args.playerName, name, sizeof(args.playerName));
+
+    if (named) {
+        ImGui::TextColored(colour, "%s", langGetTextFmt(STR_PAUSE_NOTE_BY, &args));
+    } else {
+        ImGui::TextColored(colour, "%s", langGetText(STR_PAUSE_NOTE_GAME));
+    }
+    const bool counting = playerReason && countdown > 0;
+    if (counting) {
+        args.number = (int)countdown;
+        ImGui::TextColored(colour, "%s", langGetTextFmt(STR_PAUSE_NOTE_COUNTDOWN, &args));
+    } else {
+        SDL_snprintf(args.string1, sizeof(args.string1), "%u:%02u",
+                     (unsigned)(secLeft / 60u), (unsigned)(secLeft % 60u));
+        ImGui::TextColored(colour, "%s", langGetTextFmt(STR_PAUSE_NOTE_TIME_LEFT, &args));
+    }
+    if (named) {
+        const uint8_t left = clientSimGetPausesLeftOf(cs, who);
+        args.number = (int)left;
+        ImGui::TextColored(colour, "%s",
+                           langGetTextFmt(left == 1 ? STR_PAUSE_NOTE_PAUSES_LEFT_ONE
+                                                    : STR_PAUSE_NOTE_PAUSES_LEFT, &args));
+    }
+    if ((flags & SIM_PAUSE_FLAG_BOTS) != 0) {
+        ImGui::TextColored(colour, "%s", langGetText(STR_PAUSE_NOTE_AI));
+    }
+
+    if (counting) return true;
+    const ClientPauseControl pc = pauseControlNow(cs);
+    if (pc.state == CLIENT_PAUSE_CONTROL_HIDDEN) return true;
+    const bool canPress = pc.state == CLIENT_PAUSE_CONTROL_ENABLED && pc.resume;
+    char label[96];
+    if (pc.state == CLIENT_PAUSE_CONTROL_DISABLED && pc.waitSec > 0) {
+        MessageArgs waitArgs = {};
+        waitArgs.number = (int)pc.waitSec;
+        SDL_strlcpy(label, langGetTextFmt(STR_PAUSE_RESUME_IN, &waitArgs), sizeof(label));
+    } else {
+        SDL_strlcpy(label, langGetText(STR_PAUSE_RESUME), sizeof(label));
+    }
+    /* At least the single player button's width, and wider when the label
+       carries the seconds to wait; the id stays the same while the text
+       changes. */
+    const float textW = ImGui::CalcTextSize(label).x +
+                        ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float minW  = dialogFontW(80.0f);
+    SDL_strlcat(label, "###pauseresume", sizeof(label));
+    ImGui::BeginDisabled(!canPress);
+    if (ImGui::Button(label, ImVec2(textW > minW ? textW : minW, 0))) {
+        pauseControlAct(cs, pc);
+    }
+    ImGui::EndDisabled();
+    if (canPress) imguiHandOnHover();
+    return true;
 }
 
 /* The note shown while the player's own pause is on, with a button that
@@ -7945,7 +8069,9 @@ static ImVec2 pauseNotePos(void) {
    line for the game pause, then one for the AI pause, for each that is on
    (langPauseNoteLines in lang.h chooses them; the game line reads "Waiting
    for a player" while the server waits for a human player to join). The
-   player cannot end a server's pause from here.
+   player cannot end a server's pause from here. A player's pause of a
+   network game has its own lines and a Resume button instead
+   (renderPlayerPauseNote).
 
    NoFocusOnAppearing and NoNav keep it from taking the keyboard: it is not
    focused when it appears, and clicking it cannot make it the nav window, so
@@ -7989,7 +8115,7 @@ static void renderPauseNote(ClientSim *cs) {
                 toggleUserPause(cs);
             }
             imguiHandOnHover();
-        } else {
+        } else if (!renderPlayerPauseNote(cs, serverFlags, noteColour)) {
             langid lines[2];
             const int n = langPauseNoteLines(
                 serverFlags, clientSimGetServerPauseReason(cs), lines);
@@ -8552,15 +8678,22 @@ static void renderMenuBar(ClientSim *cs) {
 
         ImGui::Separator();
         if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),        SETTINGS_SHORTCUT_LABEL))                  sdl3ImguiOpenSettings();
-        /* Pause Game, or Resume Game while the player's pause is on. Only in
-           a running single player game; elsewhere neither the item nor its
-           separator is drawn. The macOS native bar reads the same two
-           functions through populateMacMenuState. */
-        if (userPauseAllowed(cs)) {
-            ImGui::Separator();
-            if (ImGui::MenuItem(langGetText(userGamePaused() ? STR_MENU_RESUME_GAME : STR_MENU_PAUSE_GAME),
-                                KMOD_PRIMARY_LABEL "Shift+G"))
-                toggleUserPause(cs);
+        /* Pause Game, or Resume Game while a pause is on. In a running single
+           player game, and in a network game where the server lets players
+           pause; elsewhere neither the item nor its separator is drawn. Greyed
+           while it cannot be used. The macOS native bar reads the same
+           control through populateMacMenuState. */
+        {
+            const ClientPauseControl pc = pauseControlNow(cs);
+            if (pc.state != CLIENT_PAUSE_CONTROL_HIDDEN) {
+                char label[160];
+                pauseControlLabel(pc, label, sizeof(label));
+                SDL_strlcat(label, "###pausegame", sizeof(label));
+                ImGui::Separator();
+                if (ImGui::MenuItem(label, KMOD_PRIMARY_LABEL "Shift+G", false,
+                                    pc.state == CLIENT_PAUSE_CONTROL_ENABLED))
+                    pauseControlAct(cs, pc);
+            }
         }
         ImGui::EndMenu();
     }
@@ -9941,13 +10074,19 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 windowSaveMap(cs);
                 break;
             case SDL_SCANCODE_G:
-                /* Shift+G pauses or resumes a single player game, the WinBolo
-                   menu's Pause Game item. Where pausing is not allowed it
-                   stays the gunsight toggle, as it was before. This switch
-                   runs whether or not the game is paused, so the same keys
-                   resume it. */
-                if ((ev.key.mod & SDL_KMOD_SHIFT) && userPauseAllowed(cs)) toggleUserPause(cs);
-                else                                                       windowShowGunsight_toggle(cs);
+                /* Shift+G is the WinBolo menu's Pause Game item: it pauses or
+                   resumes the game wherever that item is shown, and does
+                   nothing while the item is greyed. Where the item is not
+                   shown it stays the gunsight toggle, as it was before. This
+                   switch runs whether or not the game is paused, so the same
+                   keys resume it. */
+                if (ev.key.mod & SDL_KMOD_SHIFT) {
+                    const ClientPauseControl pc = pauseControlNow(cs);
+                    if (pc.state != CLIENT_PAUSE_CONTROL_HIDDEN) pauseControlAct(cs, pc);
+                    else                                         windowShowGunsight_toggle(cs);
+                } else {
+                    windowShowGunsight_toggle(cs);
+                }
                 break;
             case SDL_SCANCODE_A:
                 windowAutomaticScrolling_toggle(cs);
@@ -10402,7 +10541,7 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                                            (ev.key.mod & SDL_KMOD_SHIFT) != 0;
             if (ki.kiPause != 0 && (int)ev.key.scancode == ki.kiPause &&
                 !pauseGameShortcut) {
-                toggleUserPause(cs);
+                pauseControlAct(cs, pauseControlNow(cs));
             }
         }
 
@@ -10574,9 +10713,14 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
     s->aiMessages            = showAIMessages;
     s->networkStatusMessages = showNetworkStatusMessages;
     s->networkDebugMessages  = showNetworkDebugMessages;
-    /* The same two answers the in-window WinBolo menu's Pause Game item reads. */
-    s->pauseGameShown        = userPauseAllowed(cs);
-    s->pauseGamePaused       = userGamePaused();
+    /* The same control and label the in-window WinBolo menu's Pause Game
+       item is drawn from. */
+    {
+        const ClientPauseControl pc = pauseControlNow(cs);
+        s->pauseGameShown   = pc.state != CLIENT_PAUSE_CONTROL_HIDDEN;
+        s->pauseGameEnabled = pc.state == CLIENT_PAUSE_CONTROL_ENABLED;
+        pauseControlLabel(pc, s->pauseGameTitle, sizeof(s->pauseGameTitle));
+    }
 
     s->sysInfoOpen     = sdl3ImguiIsSysInfoOpen();
     s->netInfoOpen     = sdl3ImguiIsNetInfoOpen();
@@ -10742,11 +10886,22 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
  * non-WBN servers accept at any phase. Clearing the reject after
  * surfacing avoids re-showing the same line in the lobby toast on
  * return to lobby. Non-name reason codes (1-8) fall through and stay
- * pending so the lobby toast still surfaces them later. */
+ * pending so the lobby toast still surfaces them later.
+ *
+ * A refused player pause (CMD_PLAYER_PAUSE) is cleared here with no
+ * message. The Pause Game control already greys itself for every refusal
+ * the client can foresee, so a refusal only follows a second press sent
+ * before the server's answer to the first arrived, or a state change on
+ * its way; and left pending it would come up in the lobby toast after the
+ * game as a refusal nobody can place. */
 static void drainInGameNameReject(ClientSim *cs) {
     if (!cs) return;
     if (clientSimIsInLobby(cs)) return;
     if (clientSimGetLobbyLastRejectPacket(cs) == 0) return;
+    if (clientSimGetLobbyLastRejectPacket(cs) == (uint8_t)CMD_PLAYER_PAUSE) {
+        clientSimClearLobbyLastReject(cs);
+        return;
+    }
     langid msgId;
     switch (clientSimGetLobbyLastRejectReason(cs)) {
         case  9: msgId = STR_NAME_INVALID_EMPTY;           break;  /* CMD_REJECT_NAME_EMPTY */
@@ -12056,8 +12211,14 @@ void sdl3ImguiTogglePlayersPanel(void) {
     sdl3ImguiShowPlayersPanel(!playersPanelShown());
 }
 
-void sdl3ImguiTogglePauseGame(ClientSim *cs) {
-    toggleUserPause(cs);
+void sdl3ImguiTogglePauseGame(ClientSim *cs, bool keyRepeat) {
+    const ClientPauseControl pc = pauseControlNow(cs);
+    /* A held key equivalent repeats. In a network game the control turns to
+       Resume Game as soon as the server's pause arrives, so a repeat could
+       send the resume straight after the pause. The single player pause
+       keeps its behaviour. */
+    if (keyRepeat && pc.network) return;
+    pauseControlAct(cs, pc);
 }
 
 bool sdl3ImguiGameInputWindowHasFocus(void) {

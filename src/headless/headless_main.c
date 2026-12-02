@@ -922,6 +922,15 @@ static bool cmdDispatchFast(const CmdLine *cmd) {
       fprintf(stderr, "cmd-stdin: pause status: %s\n", line);
       return true;
     }
+    case CMD_OP_PLAYER_PAUSE:
+    case CMD_OP_PLAYER_RESUME:
+      /* A player's pause is a command a joined player sends to a server;
+       * --fast has no server connection and runs no pause step. Refuse it. */
+      fprintf(stderr,
+              "cmd-stdin: line %d: %s does nothing in --fast mode (it has no "
+              "server to send it to); line ignored. Use --server.\n",
+              cmd->lineNumber, cmdOpName(cmd->op));
+      return true;
     case CMD_OP_SHUTDOWN:
       /* No symmetric "stop now" path on the in-process sim — the
        * server is destroyed at process exit. Treat as a no-op. */
@@ -995,6 +1004,13 @@ static bool cmdDispatchServer(const CmdLine *cmd) {
               "only from its own console or its own -cmd-stdin; line "
               "ignored.\n",
               cmd->lineNumber, cmdOpName(cmd->op));
+      return true;
+    case CMD_OP_PLAYER_PAUSE:
+    case CMD_OP_PLAYER_RESUME:
+      /* This player's own pause or resume, under the server's Pauses per
+       * player rules. A refusal comes back as CTRL_COMMAND_REJECTED, which
+       * --log-events prints. */
+      clientSimNetSendPlayerPause(humanSim, cmd->op == CMD_OP_PLAYER_PAUSE);
       return true;
     case CMD_OP_START_GAME:
     case CMD_OP_REAPPLY_ALLIANCES:
@@ -2169,8 +2185,11 @@ static void printUsage(const char *prog) {
     "                    resume_bots, pause_game and resume_game ops are\n"
     "                    refused in both modes: a server pauses only from its\n"
     "                    own console or its own -cmd-stdin. pause_status is\n"
-    "                    --fast only. With --server, while the server's game\n"
-    "                    is paused every queued line is taken at once\n"
+    "                    --fast only. player_pause and player_resume send\n"
+    "                    this player's own pause or resume, under the\n"
+    "                    server's Pauses per player rules; --server only.\n"
+    "                    With --server, while the server's game is paused\n"
+    "                    every queued line is taken at once\n"
     "  --seed N          Seed the RNG with N for reproducible runs\n"
     "  --quiet           Suppress non-error output\n"
     "  -nocrashreporting Do not start the crash reporter (same flag as\n"

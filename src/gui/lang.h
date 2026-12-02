@@ -2040,6 +2040,14 @@
 #define STR_MENU_PAUSE_GAME                     4008
 #define STR_MENU_RESUME_GAME                    4009
 
+/* WinBolo menu — the same item in a network game where the server lets
+   players pause: the pauses this player has left, and the seconds until the
+   item can be used, during the cooldown or before another player's pause
+   may be resumed */
+#define STR_MENU_PAUSE_GAME_LEFT                4036
+#define STR_MENU_PAUSE_GAME_IN                  4037
+#define STR_MENU_RESUME_GAME_IN                 4038
+
 /* Game view — the note shown while the player has paused a single player
    game, and its button that resumes it */
 #define STR_PAUSE_NOTE                          4010
@@ -2051,6 +2059,17 @@
 #define STR_PAUSE_NOTE_GAME                     4012
 #define STR_PAUSE_NOTE_AI                       4013
 #define STR_PAUSE_NOTE_WAITING                  4030
+
+/* Game view — the same note for a player's pause of a network game: who
+   paused it, the time left, that player's pauses left (one id for 1 and one
+   for any other count), the countdown before play starts again, and the
+   Resume button with the seconds until this player may press it */
+#define STR_PAUSE_NOTE_BY                       4039
+#define STR_PAUSE_NOTE_TIME_LEFT                4040
+#define STR_PAUSE_NOTE_PAUSES_LEFT              4041
+#define STR_PAUSE_NOTE_PAUSES_LEFT_ONE          4042
+#define STR_PAUSE_NOTE_COUNTDOWN                4043
+#define STR_PAUSE_RESUME_IN                     4044
 
 /* Players panel — microphone state icon */
 #define STR_PLAYER_TIP_VOICE_TALKING            2044

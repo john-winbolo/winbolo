@@ -32,6 +32,10 @@
  *  - a UDP client over the loopback harness: its own tank stays where the
  *    server has it while the game is paused, and a client joining a paused
  *    game is told so;
+ *  - two UDP clients and a player's pause sent by one of them: both are
+ *    told who paused and the time left, neither tank moves, the other
+ *    player's early resume is refused, and the pauser's resume runs the
+ *    countdown on both before the tanks move again;
  *  - -pausewhenempty: a no-lobby game that has not started waits for a
  *    human player, a bot or a spectator does not start it, a lobby server
  *    never waits, the cause named with a manual pause on as well, and the
@@ -54,6 +58,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <SDL3/SDL.h>               /* SDL_GetTicks: the clients' pause times */
 
 #include "global.h"
 #include "bolo_rand.h"
@@ -912,6 +918,261 @@ int run_loopback_pause_set_refused(void) {
     UT_ASSERT_MSG(flags == 0 && !manual,
                   "a CMD_PAUSE_SET from the host slot paused the game "
                   "(flags %u)", (unsigned)flags);
+    return 0;
+}
+
+/* ── A player's pause seen by two UDP clients ───────────────────────── */
+
+#define TP_STATE_MAX     120   /* pumps for a command and its answer */
+#define TP_HELD_PUMPS    100   /* pumps with the drive held during the pause */
+#define TP_CLIENT_SETTLE 10    /* pumps for inputs sent before the pause */
+#define TP_RESUME_MAX    ((int)(SIM_TIMEOUT_COUNTDOWN_SECONDS * FPS) + 200)
+#define TP_MOVE_PUMPS    60
+
+typedef struct {
+    uint32_t tickA, tickB;     /* each client's own input tick */
+} TpRun;
+
+static void tpFeedOne(ClientSim *cs, uint32_t *tick, tankButton tb,
+                      bool isGameTick) {
+    InputPacket pkt;
+    BYTE slot = clientSimGetMyPlayerNum(cs);
+    clientBuildInputPacket(cs, &pkt, tb, false, false, false, isGameTick,
+                           slot, *tick);
+    if (isGameTick) {
+        clientSimGameTick(cs, &pkt, false);
+    } else {
+        clientSimKeysTick(cs, &pkt);
+    }
+    clientSimNetSendInput(cs, &pkt);
+    (*tick)++;
+}
+
+/* One frame: both clients hold accelerate and turn, then one pump. */
+static void tpStep(LoopbackHarness *h, TpRun *r) {
+    tpFeedOne(h->cs, &r->tickA, TLEFTACCEL, false);
+    tpFeedOne(h->cs, &r->tickA, TLEFTACCEL, true);
+    tpFeedOne(h->cs2, &r->tickB, TLEFTACCEL, false);
+    tpFeedOne(h->cs2, &r->tickB, TLEFTACCEL, true);
+    loopbackHarnessPump(h);
+}
+
+static void tpSetting2(LoopbackHarness *h, void *user) {
+    (void)user;
+    serverSimSetPausesPerPlayer(h->sim, 2);
+}
+
+static bool tpFirstReady(LoopbackHarness *h, void *user) {
+    BYTE mx = 0, my = 0;
+    (void)user;
+    return clientSimGetConnectState(h->cs) == CLIENT_CONNECT_CONNECTED &&
+           clientSimGetMyTankMapPos(h->cs, &mx, &my) == TRUE;
+}
+
+static bool tpSecondReady(LoopbackHarness *h, void *user) {
+    BYTE mx = 0, my = 0;
+    (void)user;
+    return clientSimGetConnectState(h->cs2) == CLIENT_CONNECT_CONNECTED &&
+           clientSimGetMyTankMapPos(h->cs2, &mx, &my) == TRUE &&
+           clientSimGetServerPausesPerPlayer(h->cs) == 2 &&
+           clientSimGetServerPausesPerPlayer(h->cs2) == 2;
+}
+
+static bool tpGamePaused(const ClientSim *cs) {
+    return (clientSimGetServerPauseFlags(cs) & SIM_PAUSE_FLAG_GAME) != 0;
+}
+
+/* Two UDP clients on a server with Pauses per player 2, both holding a drive
+ * input. Client A sends its pause: both clients are told the game is paused
+ * by a player, by A's slot, with the same time left, and neither tank moves
+ * on the server or on its own client. Client B's resume before 30 seconds is
+ * refused and changes nothing. A's resume is taken: both clients see the
+ * countdown, then nothing paused, and both tanks move again. */
+int run_loopback_player_pause_two_clients(void) {
+    LoopbackHarness h;
+    TpRun r;
+    BYTE slotA, slotB;
+    WORLD ax0, ay0, bx0, by0, x, y;
+    WORLD caX, caY, cbX, cbY;
+
+    memset(&h, 0, sizeof(h));
+    memset(&r, 0, sizeof(r));
+    r.tickA = 1;
+    r.tickB = 1;
+    if (!loopbackHarnessStartPrepared(&h, "PauserA", false, NULL, 0x9A11Eu,
+                                      tpSetting2, NULL)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("harness start failed");
+    }
+    loopbackHarnessUseVirtualClock(&h, true);
+    if (loopbackHarnessPumpUntil(&h, GP_CONNECT_MAX + GP_ESTABLISH_MAX,
+                                 tpFirstReady, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("client A never reached a running game with a tank");
+    }
+    if (!loopbackHarnessAddClient(&h, "PauserB")) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("client B could not start connecting");
+    }
+    if (loopbackHarnessPumpUntil(&h, GP_CONNECT_MAX + GP_ESTABLISH_MAX,
+                                 tpSecondReady, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("client B never reached the game with a tank, or a client "
+                "was never told Pauses per player 2");
+    }
+    slotA = clientSimGetMyPlayerNum(h.cs);
+    slotB = clientSimGetMyPlayerNum(h.cs2);
+    if (slotA >= MAX_TANKS || slotB >= MAX_TANKS || slotA == slotB) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the two clients did not get two seats (%u, %u)",
+                (unsigned)slotA, (unsigned)slotB);
+    }
+
+    /* Both tanks driving on the server before the pause. */
+    for (int i = 0; i < GP_ESTABLISH_MAX; i++) {
+        tpStep(&h, &r);
+        if (h.sim->lastProcessedInput[slotA] > 0 &&
+            h.sim->lastProcessedInput[slotB] > 0) {
+            break;
+        }
+    }
+    for (int i = 0; i < GP_SETTLE; i++) {
+        tpStep(&h, &r);
+    }
+    if (tankGetSpeed(&h.sim->sim.tanks[slotA]) == 0 ||
+        tankGetSpeed(&h.sim->sim.tanks[slotB]) == 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("both tanks must be moving before the pause");
+    }
+
+    /* A pauses. */
+    clientSimNetSendPlayerPause(h.cs, true);
+    int toldAt = -1;
+    for (int i = 0; i < TP_STATE_MAX; i++) {
+        tpStep(&h, &r);
+        if (tpGamePaused(h.cs) && tpGamePaused(h.cs2)) {
+            toldAt = i;
+            break;
+        }
+    }
+    if (toldAt < 0 || !serverSimIsGamePaused(h.sim)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("A's pause did not reach both clients within %d pumps "
+                "(server paused %d)", TP_STATE_MAX,
+                (int)serverSimIsGamePaused(h.sim));
+    }
+    {
+        uint64_t now = SDL_GetTicks();
+        uint32_t leftA = clientSimGetServerPauseSecondsLeft(h.cs, now);
+        uint32_t leftB = clientSimGetServerPauseSecondsLeft(h.cs2, now);
+        uint32_t gap   = leftA > leftB ? leftA - leftB : leftB - leftA;
+        bool reasonOk  = clientSimGetServerPauseReason(h.cs) == SIM_PAUSE_REASON_PLAYER &&
+                         clientSimGetServerPauseReason(h.cs2) == SIM_PAUSE_REASON_PLAYER;
+        bool whoOk     = clientSimGetServerPauseWho(h.cs) == slotA &&
+                         clientSimGetServerPauseWho(h.cs2) == slotA;
+        if (!reasonOk || !whoOk || leftA == 0 || gap > 1) {
+            loopbackHarnessStop(&h);
+            UT_FAIL("the clients disagree on the pause: reason ok %d, who "
+                    "%u and %u (want %u), seconds left %u and %u",
+                    (int)reasonOk, (unsigned)clientSimGetServerPauseWho(h.cs),
+                    (unsigned)clientSimGetServerPauseWho(h.cs2),
+                    (unsigned)slotA, (unsigned)leftA, (unsigned)leftB);
+        }
+    }
+
+    /* Nothing moves while both hold the drive. The clients' own tanks are
+     * read once the inputs sent before the pause have come back. */
+    tankGetWorld(&h.sim->sim.tanks[slotA], &ax0, &ay0);
+    tankGetWorld(&h.sim->sim.tanks[slotB], &bx0, &by0);
+    caX = caY = cbX = cbY = 0;
+    for (int i = 0; i < TP_HELD_PUMPS; i++) {
+        tpStep(&h, &r);
+        WORLD sax, say, sbx, sby;
+        tankGetWorld(&h.sim->sim.tanks[slotA], &sax, &say);
+        tankGetWorld(&h.sim->sim.tanks[slotB], &sbx, &sby);
+        if (sax != ax0 || say != ay0 || sbx != bx0 || sby != by0) {
+            loopbackHarnessStop(&h);
+            UT_FAIL("a server tank moved in a player's pause (pump %d)", i);
+        }
+        if (i == TP_CLIENT_SETTLE) {
+            tankGetWorld(&MY_TANK(h.cs), &caX, &caY);
+            tankGetWorld(&MY_TANK(h.cs2), &cbX, &cbY);
+        }
+    }
+    tankGetWorld(&MY_TANK(h.cs), &x, &y);
+    if (x != caX || y != caY) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("client A's own tank moved in the pause");
+    }
+    tankGetWorld(&MY_TANK(h.cs2), &x, &y);
+    if (x != cbX || y != cbY) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("client B's own tank moved in the pause");
+    }
+
+    /* B's resume, before 30 seconds: refused, nothing changes. */
+    clientSimClearLobbyLastReject(h.cs2);
+    clientSimNetSendPlayerPause(h.cs2, false);
+    int refusedAt = -1;
+    for (int i = 0; i < TP_STATE_MAX; i++) {
+        tpStep(&h, &r);
+        if (clientSimGetLobbyLastRejectPacket(h.cs2) == (uint8_t)CMD_PLAYER_PAUSE) {
+            refusedAt = i;
+            break;
+        }
+    }
+    {
+        uint8_t reason = clientSimGetLobbyLastRejectReason(h.cs2);
+        bool stillPaused = serverSimIsGamePaused(h.sim) &&
+                           tpGamePaused(h.cs) && tpGamePaused(h.cs2) &&
+                           clientSimGetServerPauseWho(h.cs2) == slotA &&
+                           clientSimGetServerPauseCountdown(h.cs, SDL_GetTicks()) == 0 &&
+                           clientSimGetServerPauseCountdown(h.cs2, SDL_GetTicks()) == 0;
+        if (refusedAt < 0 || reason != (uint8_t)CMD_REJECT_COOLDOWN || !stillPaused) {
+            loopbackHarnessStop(&h);
+            UT_FAIL("B's early resume: refused after %d pumps with reason %u "
+                    "(want %u); the pause unchanged %d", refusedAt,
+                    (unsigned)reason, (unsigned)CMD_REJECT_COOLDOWN,
+                    (int)stillPaused);
+        }
+    }
+
+    /* A's resume: the countdown on both clients, then nothing paused. */
+    clientSimNetSendPlayerPause(h.cs, false);
+    bool sawCountdownA = false, sawCountdownB = false;
+    int clearAt = -1;
+    for (int i = 0; i < TP_RESUME_MAX; i++) {
+        tpStep(&h, &r);
+        uint64_t now = SDL_GetTicks();
+        if (clientSimGetServerPauseCountdown(h.cs, now) > 0)  sawCountdownA = true;
+        if (clientSimGetServerPauseCountdown(h.cs2, now) > 0) sawCountdownB = true;
+        if (clientSimGetServerPauseFlags(h.cs) == 0 &&
+            clientSimGetServerPauseFlags(h.cs2) == 0) {
+            clearAt = i;
+            break;
+        }
+    }
+    if (clearAt < 0 || !sawCountdownA || !sawCountdownB) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("A's resume: flags 0 on both after %d pumps (want within "
+                "%d); countdown seen by A %d, by B %d", clearAt,
+                TP_RESUME_MAX, (int)sawCountdownA, (int)sawCountdownB);
+    }
+
+    for (int i = 0; i < TP_MOVE_PUMPS; i++) {
+        tpStep(&h, &r);
+    }
+    WORLD sax, say, sbx, sby;
+    tankGetWorld(&h.sim->sim.tanks[slotA], &sax, &say);
+    tankGetWorld(&h.sim->sim.tanks[slotB], &sbx, &sby);
+    tankGetWorld(&MY_TANK(h.cs), &caX, &caY);
+    tankGetWorld(&MY_TANK(h.cs2), &cbX, &cbY);
+    bool serverMoved = (sax != ax0 || say != ay0) && (sbx != bx0 || sby != by0);
+    bool clientMoved = (caX != ax0 || caY != ay0) && (cbX != bx0 || cbY != by0);
+    loopbackHarnessStop(&h);
+    UT_ASSERT_MSG(serverMoved && clientMoved,
+                  "both tanks must move again after the resume (server %d, "
+                  "clients %d)", (int)serverMoved, (int)clientMoved);
     return 0;
 }
 

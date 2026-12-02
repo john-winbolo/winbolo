@@ -70,6 +70,12 @@ typedef enum {
   CMD_OP_PAUSE_GAME,
   CMD_OP_RESUME_GAME,
   CMD_OP_PAUSE_STATUS,
+  /* The player's own pause and resume of the whole game (CMD_PLAYER_PAUSE),
+   * sent by WinBoloHeadless --server for its own player, under the server's
+   * Pauses per player rules. Refused in --fast, which has no server to send
+   * to, and by WinBoloDS, whose own stream has no player. */
+  CMD_OP_PLAYER_PAUSE,
+  CMD_OP_PLAYER_RESUME,
   CMD_OP__COUNT
 } CmdOp;
 

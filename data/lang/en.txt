@@ -1887,11 +1887,20 @@ STR_DLGKEYSETUP_PAUSE=Pause Game
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=Pause Game
 STR_MENU_RESUME_GAME=Resume Game
+STR_MENU_PAUSE_GAME_LEFT=Pause Game ({number} left)
+STR_MENU_PAUSE_GAME_IN=Pause Game (in {number} s)
+STR_MENU_RESUME_GAME_IN=Resume Game (in {number} s)
 STR_PAUSE_NOTE=Paused
 STR_PAUSE_RESUME=Resume
 STR_PAUSE_NOTE_GAME=Game paused
 STR_PAUSE_NOTE_AI=AI players paused
 STR_PAUSE_NOTE_WAITING=Waiting for a player
+STR_PAUSE_NOTE_BY=Game paused by {player}
+STR_PAUSE_NOTE_TIME_LEFT=Time left {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player} has {number} pauses left
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} has 1 pause left
+STR_PAUSE_NOTE_COUNTDOWN=Game resumes in {number}
+STR_PAUSE_RESUME_IN=Resume ({number} s)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Talking — click to mute

@@ -2372,6 +2372,12 @@ static const LangEntry langTable[] = {
     {4008, "Pause Game"},
     {4009, "Resume Game"},
 
+    /* WinBolo menu — the same item in a network game where the server lets
+       players pause */
+    {4036, "Pause Game ({number} left)"},
+    {4037, "Pause Game (in {number} s)"},
+    {4038, "Resume Game (in {number} s)"},
+
     /* Game view — the note shown while the player has paused a single player
        game, and its button that resumes it */
     {4010, "Paused"},
@@ -2382,6 +2388,14 @@ static const LangEntry langTable[] = {
     {4012, "Game paused"},
     {4013, "AI players paused"},
     {4030, "Waiting for a player"},
+
+    /* Game view — the same note for a player's pause of a network game */
+    {4039, "Game paused by {player}"},
+    {4040, "Time left {string1}"},
+    {4041, "{player} has {number} pauses left"},
+    {4042, "{player} has 1 pause left"},
+    {4043, "Game resumes in {number}"},
+    {4044, "Resume ({number} s)"},
 
     /* Voice settings — which microphone and which speakers voice uses */
     {2060, "Microphone"},

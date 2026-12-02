@@ -91,8 +91,13 @@ struct MacMenuState {
     bool aiMessages;
     bool networkStatusMessages;
     bool networkDebugMessages;
-    bool pauseGameShown;   /* a running single player game: the item is in the menu */
-    bool pauseGamePaused;  /* the player's pause is on: the item reads Resume Game */
+    /* Pause Game — the same control the in-window item is drawn from: shown
+     * in a running single player game and in a network game where the server
+     * lets players pause, greyed while it cannot be used, and titled Pause
+     * Game or Resume Game with the pauses left or the seconds to wait. */
+    bool pauseGameShown;
+    bool pauseGameEnabled;
+    char pauseGameTitle[128];  /* UTF-8 */
     /* File menu popouts */
     bool sysInfoOpen;
     bool netInfoOpen;

@@ -44,6 +44,8 @@ static const char *kOpNames[CMD_OP__COUNT] = {
   "pause_game",
   "resume_game",
   "pause_status",
+  "player_pause",
+  "player_resume",
 };
 
 const char *cmdOpName(CmdOp op) {

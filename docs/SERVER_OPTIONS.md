@@ -421,7 +421,10 @@ runs at once, in file order. Put a `resume_game` line first if a later line
 needs game time. The same holds for `WinBoloHeadless --server --cmd-stdin`
 once the server has told it the game is paused. `WinBoloHeadless` itself
 refuses the four pause ops in both of its modes, and takes `pause_status`
-only with `--fast`.
+only with `--fast`. Its `player_pause` and `player_resume` ops send its own
+player's pause and resume, under the rules above, and are taken only with
+`--server`. `WinBoloDS -cmd-stdin` refuses them, as it refuses every op a
+player sends.
 
 ## Logging and recording
 
