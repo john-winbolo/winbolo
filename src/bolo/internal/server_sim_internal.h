@@ -602,14 +602,26 @@ struct ServerSim {
      * has a manual pause from the host, an admin or the server console,
      * which stays until a manual resume. The game has a second cause,
      * waiting: with -pausewhenempty on a no-lobby server, a game that has
-     * not started stays paused while no human player is connected. frames
-     * counts every serverSimLocalTick call, so the seconds in the status are
-     * wall seconds, also while the game clock is stopped. */
+     * not started stays paused while no human player is connected, and so
+     * does a game paused where it stands when the empty time ran out with
+     * -noemptyreset. frames counts every serverSimLocalTick call, so the
+     * seconds in the status are wall seconds, also while the game clock is
+     * stopped. */
     struct {
         bool     manual[SIM_PAUSE_TARGET_COUNT];
         bool     whenEmpty;       /* the -pausewhenempty setting */
         bool     waiting;         /* the game is paused because no human
                                      player is connected */
+        bool     newGameWhenEmpty; /* when the empty time is up: start a new
+                                      game (true), or pause the game where
+                                      it stands (false, -noemptyreset) */
+        bool     gameHadHuman;    /* a human player has been connected
+                                     during this game */
+        int32_t  emptyFrames;     /* frames left of the empty time, counted
+                                     by serverSimPauseWhenEmptyCheck once a
+                                     frame; 0 or less = not counting (-1
+                                     when a count is stopped; a zeroed sim
+                                     has 0) */
         uint32_t frames;          /* frames since the sim was made */
         uint32_t sinceFrame[SIM_PAUSE_TARGET_COUNT]; /* frames at the start */
         uint8_t  flags;           /* SIM_PAUSE_FLAG_* now on */

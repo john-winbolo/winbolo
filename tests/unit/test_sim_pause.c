@@ -34,7 +34,13 @@
  *  - -pausewhenempty: a no-lobby game that has not started waits for a
  *    human player, a bot or a spectator does not start it, a lobby server
  *    never waits, the cause named with a manual pause on as well, and the
- *    setting changes nothing in a game it never pauses. */
+ *    setting changes nothing in a game it never pauses;
+ *  - the empty time after the last human player leaves
+ *    (serverSimPauseWhenEmptyCheck): a human who comes back plays on in the
+ *    same game and the time starts again, a game that never had a human
+ *    never ends one, -noemptyreset pauses the game where it stands, and with
+ *    the setting off or a lobby nothing is counted. The new game the
+ *    lifecycle starts is in test_pause_when_empty_reset.c. */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -1311,5 +1317,228 @@ int run_loopback_spectator_does_not_start_waiting_game(void) {
     UT_ASSERT_MSG(waiting && tick == 0,
                   "a spectator started the waiting game (waiting %d, tick %u)",
                   (int)waiting, (unsigned)tick);
+    return 0;
+}
+
+/* ── -pausewhenempty: the empty time after the last human leaves ────── */
+
+/* Frames of the empty time with -emptyresetmins 1. */
+#define EMPTY_FRAMES (60u * FPS)
+
+/* A no-lobby game with the setting on and the empty time at one minute,
+ * waiting for its first human player after one frame. */
+static ServerSim *makeEmptyTimeSim(bool newGame, uint32_t *frame) {
+    ServerSim *sim = makeEmptyRunningSim();
+    if (sim == NULL) {
+        return NULL;
+    }
+    serverSimSetPauseWhenEmpty(sim, true);
+    serverSimSetPauseWhenEmptyNewGame(sim, newGame);
+    serverSimSetEmptyResetMinutes(sim, 1);
+    localFrames(sim, frame, 1);
+    return sim;
+}
+
+/* One frame as serverInstanceTick runs it: the local tick, then the check.
+ * Returns what the check returned. */
+static bool emptyFrame(ServerSim *sim, uint32_t *frame) {
+    serverSimLocalTick(sim, (*frame)++, NULL, NULL);
+    return serverSimPauseWhenEmptyCheck(sim);
+}
+
+/* A human plays 100 frames: the check never asks for a new game. */
+static bool humanPlays(ServerSim *sim, uint32_t *frame) {
+    bool fired = false;
+    serverSimAddPlayer(sim, 1, "Human", false);
+    for (int f = 0; f < 100; f++) {
+        if (emptyFrame(sim, frame)) {
+            fired = true;
+        }
+    }
+    return fired;
+}
+
+/* The last human leaves; for one frame short of the empty time the game
+ * runs on. A human comes back: the count is cleared, and once they leave
+ * again it takes the whole empty time once more before the check asks for
+ * a new game. The game clock goes on the whole time: it is the same game. */
+int run_sim_pause_when_empty_rejoin_keeps_game(void) {
+    uint32_t frame = 0;
+    ServerSim *sim = makeEmptyTimeSim(true, &frame);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimIsPausedForEmpty(sim));
+    UT_ASSERT_MSG(!humanPlays(sim, &frame), "the check fired with a human in the game");
+    uint32_t tickPlayed = serverSimGetTick(sim);
+    UT_ASSERT_MSG(tickPlayed > 0, "the game must run with a human in it");
+
+    serverSimRemovePlayer(sim, 1);
+    bool fired = false;
+    bool paused = false;
+    for (uint32_t f = 0; f < EMPTY_FRAMES - 1; f++) {
+        if (emptyFrame(sim, &frame)) {
+            fired = true;
+        }
+        if (serverSimIsGamePaused(sim)) {
+            paused = true;
+        }
+    }
+    UT_ASSERT_MSG(!fired, "the check fired before the empty time was up");
+    UT_ASSERT_MSG(!paused, "the game paused in the empty time");
+    UT_ASSERT_MSG(sim->pause.emptyFrames == 1,
+                  "one frame of the empty time must be left (%d)",
+                  (int)sim->pause.emptyFrames);
+    uint32_t tickEmpty = serverSimGetTick(sim);
+    UT_ASSERT_MSG(tickEmpty > tickPlayed, "the game must run on with no human");
+
+    /* A human comes back in the last frame of the time. */
+    serverSimAddPlayer(sim, 1, "Human", false);
+    UT_ASSERT_MSG(!emptyFrame(sim, &frame),
+                  "the check fired with a human back in the game");
+    UT_ASSERT_MSG(sim->pause.emptyFrames <= 0,
+                  "a human joining must clear the count (%d)",
+                  (int)sim->pause.emptyFrames);
+
+    /* They leave again: the time starts again from the beginning. */
+    serverSimRemovePlayer(sim, 1);
+    uint32_t firedAt = 0;
+    for (uint32_t f = 1; f <= EMPTY_FRAMES + 10 && firedAt == 0; f++) {
+        if (emptyFrame(sim, &frame)) {
+            firedAt = f;
+        }
+        if (serverSimIsGamePaused(sim)) {
+            paused = true;
+        }
+    }
+    UT_ASSERT_MSG(firedAt == EMPTY_FRAMES,
+                  "after the second leave the check must fire on frame %u "
+                  "(fired on %u)", (unsigned)EMPTY_FRAMES, (unsigned)firedAt);
+    UT_ASSERT_MSG(!paused, "the game paused in the second empty time");
+    UT_ASSERT_MSG(serverSimGetTick(sim) > tickEmpty,
+                  "the clock must have gone on in the same game (%u, %u)",
+                  (unsigned)tickEmpty, (unsigned)serverSimGetTick(sim));
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* A game that has never had a human player waits at tick 0 and is never
+ * ended for being empty. */
+int run_sim_pause_when_empty_no_human_ever(void) {
+    uint32_t frame = 0;
+    ServerSim *sim = makeEmptyTimeSim(true, &frame);
+    UT_ASSERT(sim != NULL);
+    bool fired = false;
+    for (uint32_t f = 0; f < 10000; f++) {
+        if (emptyFrame(sim, &frame)) {
+            fired = true;
+        }
+    }
+    UT_ASSERT_MSG(!fired, "the check fired for a game that never had a human");
+    UT_ASSERT_MSG(serverSimIsPausedForEmpty(sim) && serverSimGetTick(sim) == 0,
+                  "the game must still wait at tick 0 (waiting %d, tick %u)",
+                  (int)serverSimIsPausedForEmpty(sim),
+                  (unsigned)serverSimGetTick(sim));
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* -noemptyreset: when the empty time is up the game is paused where it
+ * stands, not ended. Its clock stays where it stood until a human joins;
+ * then the game runs again within one frame from that tick. */
+int run_sim_pause_when_empty_noemptyreset_pauses(void) {
+    uint32_t frame = 0;
+    ServerSim *sim = makeEmptyTimeSim(false, &frame);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT_MSG(!humanPlays(sim, &frame), "the check fired with a human in the game");
+
+    serverSimRemovePlayer(sim, 1);
+    bool fired = false;
+    for (uint32_t f = 0; f < EMPTY_FRAMES; f++) {
+        if (emptyFrame(sim, &frame)) {
+            fired = true;
+        }
+    }
+    UT_ASSERT_MSG(!fired, "-noemptyreset must never ask for a new game");
+    UT_ASSERT_MSG(serverSimIsGamePaused(sim) && serverSimIsPausedForEmpty(sim),
+                  "the game must be paused for no human players when the "
+                  "empty time is up");
+    uint32_t stood = serverSimGetTick(sim);
+    UT_ASSERT_MSG(stood > 0, "the game must have run (tick %u)", (unsigned)stood);
+    for (uint32_t f = 0; f < 5 * FPS; f++) {
+        if (emptyFrame(sim, &frame)) {
+            fired = true;
+        }
+    }
+    UT_ASSERT_MSG(!fired, "the check fired while the game was paused");
+    UT_ASSERT_MSG(serverSimGetTick(sim) == stood,
+                  "the clock moved in the pause (%u to %u)", (unsigned)stood,
+                  (unsigned)serverSimGetTick(sim));
+
+    serverSimAddPlayer(sim, 1, "Human", false);
+    UT_ASSERT(!emptyFrame(sim, &frame));
+    UT_ASSERT_MSG(!serverSimIsGamePaused(sim) && !serverSimIsPausedForEmpty(sim),
+                  "a human joining must end the pause within one frame");
+    uint32_t resumed = serverSimGetTick(sim);
+    UT_ASSERT_MSG(resumed > stood && resumed - stood < 10,
+                  "the game must go on from the tick it stood at (%u, %u)",
+                  (unsigned)stood, (unsigned)resumed);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* A human joins and leaves and the empty time passes many times over: the
+ * check never fires and never pauses, nor changes the count. */
+static bool checkNeverActs(ServerSim *sim, char *why, size_t whyLen) {
+    uint32_t frame = 0;
+    serverSimAddPlayer(sim, 1, "Human", false);
+    for (int f = 0; f < 100; f++) {
+        if (emptyFrame(sim, &frame)) {
+            snprintf(why, whyLen, "the check fired with a human in the game");
+            return false;
+        }
+    }
+    serverSimRemovePlayer(sim, 1);
+    for (uint32_t f = 0; f < 10000; f++) {
+        int32_t before = sim->pause.emptyFrames;
+        if (emptyFrame(sim, &frame)) {
+            snprintf(why, whyLen, "the check fired on frame %u", (unsigned)f);
+            return false;
+        }
+        if (serverSimIsGamePaused(sim) || serverSimIsPausedForEmpty(sim)) {
+            snprintf(why, whyLen, "the game was paused on frame %u", (unsigned)f);
+            return false;
+        }
+        if (sim->pause.emptyFrames != before) {
+            snprintf(why, whyLen, "the check changed the count on frame %u",
+                     (unsigned)f);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* With the setting off, and with it on in a lobby server's game, the check
+ * does nothing. */
+int run_sim_pause_when_empty_check_off(void) {
+    char why[128] = "";
+    ServerSim *sim = makeEmptyRunningSim();
+    UT_ASSERT(sim != NULL);
+    serverSimSetEmptyResetMinutes(sim, 1);
+    bool ok = checkNeverActs(sim, why, sizeof(why));
+    serverSimDestroy(sim);
+    UT_ASSERT_MSG(ok, "setting off: %s", why);
+
+    BYTE emap[6000] = E_MAP;
+    sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island",
+                                    gameOpen, false, 0, -1);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimIsLobbyEnabled(sim));
+    serverSimSetPauseWhenEmpty(sim, true);
+    serverSimSetPauseWhenEmptyNewGame(sim, true);
+    serverSimSetEmptyResetMinutes(sim, 1);
+    serverSimStartGame(sim);
+    UT_ASSERT(serverSimGetState(sim) == serverStateRunning);
+    ok = checkNeverActs(sim, why, sizeof(why));
+    serverSimDestroy(sim);
+    UT_ASSERT_MSG(ok, "lobby server: %s", why);
     return 0;
 }

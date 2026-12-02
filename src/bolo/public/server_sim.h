@@ -1490,8 +1490,12 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  * the same target, and a human joining does not end it. The game target
  * has a second cause, no human player (the -pausewhenempty setting below):
  * a no-lobby game that has not started stays paused while no human player
- * is connected, and starts when one connects. The game is paused while
- * either cause is on. A paused bot is never killed by the brain time
+ * is connected, and starts when one connects. After the last human player
+ * leaves a game that has had one, the game runs on for the empty reset
+ * time (-emptyresetmins); then a new game starts and waits, or with
+ * -noemptyreset the game is paused where it stands until a human player
+ * connects. The game is paused while either cause is on. A paused bot is
+ * never killed by the brain time
  * budget, and it is given no backlog of think time on resume.
  *
  * Every player client is told the pause state by CTRL_PAUSE_STATE: once
@@ -1530,6 +1534,18 @@ void serverSimFormatPauseStatus(const ServerSim *sim, char *buf, size_t bufSize)
  * default. */
 void serverSimSetPauseWhenEmpty(ServerSim *sim, bool on);
 bool serverSimGetPauseWhenEmpty(const ServerSim *sim);
+/* What -pausewhenempty does when the empty time is up: start a new game
+ * (true), or pause the game where it stands (false, -noemptyreset). */
+void serverSimSetPauseWhenEmptyNewGame(ServerSim *sim, bool newGame);
+/* Once a frame, from serverInstanceTick. With -pausewhenempty on a
+ * no-lobby server, counts the time since the last human player left a
+ * running game that has had one. A human player connecting stops the
+ * count. When the count reaches the empty reset time (-emptyresetmins):
+ * returns true if a new game is to be started now, which the caller
+ * does; with -noemptyreset it pauses the game where it stands and
+ * returns false. Returns false at every other time. Bots and spectators
+ * are not human players. */
+bool serverSimPauseWhenEmptyCheck(ServerSim *sim);
 /* True while the game is paused because no human player is connected. */
 bool serverSimIsPausedForEmpty(const ServerSim *sim);
 

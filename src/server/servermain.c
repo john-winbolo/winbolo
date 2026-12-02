@@ -1023,16 +1023,26 @@ void printArgs() {
   fprintf(stderr, "                fresh round. Never auto-quits (Ctrl-C / quit only). Implies\n");
   fprintf(stderr, "                -nolobby and requires -mapdir.\n");
   fprintf(stderr, "-noemptyreset - Disable automatic lobby reset when server is empty\n");
-  fprintf(stderr, "                (enabled by default, resets after 5 minutes)\n");
+  fprintf(stderr, "                (enabled by default, resets after 5 minutes). With\n");
+  fprintf(stderr, "                -pausewhenempty on a no-lobby server: no new game, the\n");
+  fprintf(stderr, "                game is paused where it stands when the empty time is up.\n");
   fprintf(stderr, "-emptyresetmins <N> - Minutes before empty server resets to lobby, 1 or\n");
-  fprintf(stderr, "                more (default: 5). 0 or a negative number keeps 5.\n");
+  fprintf(stderr, "                more (default: 5). 0 or a negative number keeps 5. With\n");
+  fprintf(stderr, "                -pausewhenempty on a no-lobby server: how long the game\n");
+  fprintf(stderr, "                runs on after the last human player leaves.\n");
   fprintf(stderr, "-pausewhenempty - No-lobby servers only. The game starts paused and starts\n");
   fprintf(stderr, "                when the first human player joins. Empty here means no\n");
-  fprintf(stderr, "                human player: bots and spectators do not count. Without\n");
-  fprintf(stderr, "                it, a no-lobby game starts at once and any bots play from\n");
-  fprintf(stderr, "                the start. A game that is waiting does not advance, so\n");
-  fprintf(stderr, "                -ticks and -ticklimit do not count down until a human\n");
-  fprintf(stderr, "                player joins.\n");
+  fprintf(stderr, "                human player: bots and spectators do not count, unlike\n");
+  fprintf(stderr, "                the lobby empty reset, where bots count as players.\n");
+  fprintf(stderr, "                Without it, a no-lobby game starts at once and any bots\n");
+  fprintf(stderr, "                play from the start. A game that is waiting does not\n");
+  fprintf(stderr, "                advance, so -ticks and -ticklimit do not count down\n");
+  fprintf(stderr, "                until a human player joins. After the last human player\n");
+  fprintf(stderr, "                leaves, the game runs on for -emptyresetmins (default 5).\n");
+  fprintf(stderr, "                A human player who joins in that time plays on in the\n");
+  fprintf(stderr, "                same game. Then a new game starts and waits: on the next\n");
+  fprintf(stderr, "                map with -maprotate, on the same map without it. With\n");
+  fprintf(stderr, "                -noemptyreset the game is paused where it stands instead.\n");
   fprintf(stderr, "-ticks <N>    - Exit cleanly after N game-ticks of running play.\n");
   fprintf(stderr, "                \"0\" or omitted means unlimited (default).\n");
   fprintf(stderr, "-ticklimit <N> - End the current game (transition to GAME_OVER) after N\n");
@@ -2510,12 +2520,16 @@ int main(int argc, char **argv) {
 
   /* Empty reset configuration — on by default */
   bool emptyResetEnabled = (argExist(argc, argv, "noemptyreset") == FALSE);
+  /* The empty reset time, for the -pausewhenempty line below: the sim's
+   * default of 5 minutes unless -emptyresetmins gives another. */
+  int emptyResetMins = 5;
   {
     int argNum = findArg(argc, argv, "emptyresetmins");
     if (argNum != ARG_NOT_FOUND) {
       int mins = atoi((char *)argv[argNum]);
       if (mins > 0) {
         serverSimSetEmptyResetMinutes(serverSim, mins);
+        emptyResetMins = mins;
       }
     }
   }
@@ -2771,11 +2785,19 @@ int main(int argc, char **argv) {
   }
   /* The setting is read once a frame from the first frame on, so the game
    * the startup below begins is already held. A lobby server never sets
-   * it. */
+   * it. emptyResetEnabled was turned off above for a no-lobby server, so
+   * -noemptyreset is read from the command line again here: with it, the
+   * empty time ends in a pause where the game stands, not a new game. */
   if (pauseWhenEmpty) {
     if (skipLobby) {
+      bool newGame = (argExist(argc, argv, "noemptyreset") == FALSE);
       serverSimSetPauseWhenEmpty(serverSim, true);
-      fprintf(stderr, "Pause when empty: the game starts when a human player joins.\n");
+      serverSimSetPauseWhenEmptyNewGame(serverSim, newGame);
+      fprintf(stderr, "Pause when empty: the game starts when a human player "
+                      "joins. %d minute%s after the last human player leaves, %s\n",
+              emptyResetMins, emptyResetMins == 1 ? "" : "s",
+              newGame ? "a new game starts and waits."
+                      : "the game is paused (-noemptyreset).");
     } else {
       fprintf(stderr, "-pausewhenempty does nothing on a lobby server: the lobby already waits for players.\n");
     }

@@ -5151,6 +5151,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # itself comes in with server_static).
     tests/unit/test_server_console.c
     tests/unit/test_sim_pause.c
+    # -pausewhenempty's new game after the empty time, through
+    # serverInstanceTick with no network.
+    tests/unit/test_pause_when_empty_reset.c
     tests/unit/test_pause_state_codec.c
     # The due rule of a queued -cmd-stdin line, which WinBoloDS and
     # WinBoloHeadless --server share: every line is due while the game is
@@ -7423,6 +7426,12 @@ set(_unit_test_names
     sim_pause_when_empty_off
     sim_pause_when_empty_lobby
     sim_pause_when_empty_manual
+    sim_pause_when_empty_rejoin_keeps_game
+    sim_pause_when_empty_no_human_ever
+    sim_pause_when_empty_noemptyreset_pauses
+    sim_pause_when_empty_check_off
+    pause_when_empty_new_game
+    pause_when_empty_new_game_maprotate
     sim_pause_determinism
     loopback_join_waiting_server
     loopback_spectator_does_not_start_waiting_game

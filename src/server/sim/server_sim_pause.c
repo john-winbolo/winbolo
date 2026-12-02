@@ -25,9 +25,12 @@
  *  set by the host, an admin or the server console, and,
  *  for the game only, no human player (-pausewhenempty):
  *  a no-lobby game that has not started waits for a human
- *  player. Also the seconds each pause has been on and the
- *  status line for the console. The bot manager reads
- *  botMgr.paused; serverSimLocalTick reads
+ *  player, and the empty time after the last human player
+ *  leaves ends in a new game or, with -noemptyreset, a
+ *  pause where the game stands. Also the seconds each
+ *  pause has been on and the status line for the console.
+ *  The bot manager reads botMgr.paused; serverSimLocalTick
+ *  reads
  *  serverSimIsGamePaused and runs serverSimPausedGameFrame
  *  in place of the sim tick. Clients are told the state by
  *  CTRL_PAUSE_STATE, published here on each change of the
@@ -247,7 +250,11 @@ void serverSimSetPauseWhenEmpty(ServerSim *sim, bool on) {
     }
     sim->pause.whenEmpty = on;
     /* Turning it on waits for the next frame, which decides from the game
-     * and the players. Turning it off ends a wait at once. */
+     * and the players. Turning it off ends a wait at once, and stops the
+     * count of the empty time after the last human player left. */
+    if (!on) {
+        sim->pause.emptyFrames = -1;
+    }
     if (!on && sim->pause.waiting) {
         sim->pause.waiting = false;
         refreshPause(sim);
@@ -258,16 +265,91 @@ bool serverSimGetPauseWhenEmpty(const ServerSim *sim) {
     return sim != NULL && sim->pause.whenEmpty;
 }
 
+void serverSimSetPauseWhenEmptyNewGame(ServerSim *sim, bool newGame) {
+    if (sim == NULL) {
+        return;
+    }
+    sim->pause.newGameWhenEmpty = newGame;
+}
+
+/* Not counting: emptyFrames at 0 or less. -1 marks a count stopped, as
+ * emptyResetTicks does for the lobby empty reset. */
+static void stopEmptyCount(ServerSim *sim) {
+    sim->pause.emptyFrames = -1;
+}
+
+bool serverSimPauseWhenEmptyCheck(ServerSim *sim) {
+    if (sim == NULL) {
+        return false;
+    }
+    /* A lobby server has its own empty reset (serverSimCheckEmptyReset), and
+     * only a running game is counted. Nothing is changed here: turning the
+     * setting off stops a count (serverSimSetPauseWhenEmpty), and a game
+     * that leaves the running state comes back at tick 0, which stops one
+     * below. */
+    if (!sim->pause.whenEmpty || sim->lobbyEnabled ||
+        sim->state != serverStateRunning) {
+        return false;
+    }
+    /* A human player is here: the game is one that has had a human, and a
+     * count under way stops, so the time starts again when they leave. */
+    if (serverSimGetNumHumans(sim) > 0) {
+        sim->pause.gameHadHuman = true;
+        stopEmptyCount(sim);
+        return false;
+    }
+    /* No human player. Nothing to count in a game that is already waiting,
+     * one that never had a human player, or one at tick 0, which the next
+     * frame makes wait (serverSimPauseFrame): a new game started by a map
+     * rotation in this frame is at tick 0 and still carries the last game's
+     * gameHadHuman until then. */
+    if (sim->pause.waiting || !sim->pause.gameHadHuman ||
+        serverSimGetTick(sim) == 0) {
+        stopEmptyCount(sim);
+        return false;
+    }
+    if (sim->pause.emptyFrames <= 0) {
+        int minutes = sim->emptyResetMinutes;
+        char msg[96];
+        sim->pause.emptyFrames =
+            (int32_t)minutes * 60 * (int32_t)PAUSE_FRAMES_PER_SECOND;
+        snprintf(msg, sizeof(msg), "No human players. %s %d minute%s.",
+                 sim->pause.newGameWhenEmpty ? "A new game starts in"
+                                             : "The game pauses in",
+                 minutes, minutes == 1 ? "" : "s");
+        serverSimConsoleMessage(msg);
+    }
+    /* Wall frames: the count goes on while a manual pause holds the game. */
+    sim->pause.emptyFrames--;
+    if (sim->pause.emptyFrames > 0) {
+        return false;
+    }
+    stopEmptyCount(sim);
+    sim->pause.gameHadHuman = false;
+    if (sim->pause.newGameWhenEmpty) {
+        return true;
+    }
+    /* -noemptyreset: pause the game where it stands. decideWaiting keeps
+     * the wait on a game past tick 0 until a human player connects. */
+    sim->pause.waiting = true;
+    refreshPause(sim);
+    return false;
+}
+
 bool serverSimIsPausedForEmpty(const ServerSim *sim) {
     return sim != NULL && sim->pause.waiting;
 }
 
 /* Whether the game should wait for a human player this frame. Only a
  * no-lobby running game waits: a lobby already waits for players. A human
- * player ends the wait; a game that has not started (tick 0) with none
- * begins it; a game that has run keeps what it had, so the last human
- * leaving does not pause it. serverSimGetNumHumans counts connected slots
- * that are not bots, and a spectator holds no slot. */
+ * player ends the wait, and the game goes on from the tick it stood at; a
+ * game that has not started (tick 0) with none begins it; a game that has
+ * run keeps what it had, so the last human leaving does not pause it
+ * (serverSimPauseWhenEmptyCheck decides what happens after that).
+ * serverSimGetNumHumans counts connected slots that are not bots, and a
+ * spectator holds no slot. A wait at tick 0 is the start of a game, however
+ * that game was started, so it is also where the game's record of having
+ * had a human player is cleared. */
 static bool decideWaiting(ServerSim *sim) {
     if (!sim->pause.whenEmpty || sim->lobbyEnabled ||
         sim->state != serverStateRunning) {
@@ -277,6 +359,7 @@ static bool decideWaiting(ServerSim *sim) {
         return false;
     }
     if (serverSimGetTick(sim) == 0) {
+        sim->pause.gameHadHuman = false;
         return true;
     }
     return sim->pause.waiting;

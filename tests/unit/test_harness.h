@@ -3679,6 +3679,14 @@ int run_sim_pause_when_empty_starts_paused(void);
 int run_sim_pause_when_empty_off(void);
 int run_sim_pause_when_empty_lobby(void);
 int run_sim_pause_when_empty_manual(void);
+int run_sim_pause_when_empty_rejoin_keeps_game(void);
+int run_sim_pause_when_empty_no_human_ever(void);
+int run_sim_pause_when_empty_noemptyreset_pauses(void);
+int run_sim_pause_when_empty_check_off(void);
+/* -pausewhenempty's new game after the empty time, through
+ * serverInstanceTick (test_pause_when_empty_reset.c). */
+int run_pause_when_empty_new_game(void);
+int run_pause_when_empty_new_game_maprotate(void);
 int run_sim_pause_determinism(void);
 int run_loopback_join_waiting_server(void);
 int run_loopback_spectator_does_not_start_waiting_game(void);

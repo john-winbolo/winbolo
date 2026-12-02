@@ -136,7 +136,7 @@ returns to the lobby.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `-nolobby` | none | off | No lobby: the game starts as soon as the server is up. Turns off the empty-server reset (`-noemptyreset`). |
+| `-nolobby` | none | off | No lobby: the game starts as soon as the server is up. Turns off the empty-server reset to the lobby. With `-pausewhenempty`, `-emptyresetmins` and `-noemptyreset` still say what happens after the last human player leaves (see `-pausewhenempty`). |
 | `-autolock` | none | off | The lobby starts with "lock the game when it starts" turned on. |
 | `-ranked` | none | off | The lobby starts flagged Ranked. Also turns on `-autolock`. A ranked game allows no scripts, so with `-mod`, `-mod-required` or `-mod-locked` the server prints a warning and the lobby is not ranked. A ranked game has no bots: `-bots` is ignored, with a warning. |
 | `-openhost` | none | off | The lobby starts with Open Host on, so any connected player can change lobby settings. |
@@ -364,9 +364,9 @@ directory.
 | `-autoclose` | none | off | The server quits when all players have left the game. |
 | `-quitonwin` | none | off | The server quits when a player or alliance wins. |
 | `-maprotate` | none | off | No-lobby map rotation: when a player or alliance wins, or the server empties, every player is disconnected, the next `-mapdir` map is loaded and a new game starts. The server never quits by itself; stop it with Ctrl-C or the `quit` command. Turns on `-nolobby`, and needs `-mapdir`: without it the server does not start. |
-| `-noemptyreset` | none | off | Turns off the reset of an empty server to the lobby. |
-| `-emptyresetmins <N>` | minutes | `5` | How long the server must be empty before it resets to the lobby. `0` or a negative number keeps the default. |
-| `-pausewhenempty` | none | off | No-lobby servers only. The game starts paused and starts when the first human player joins. Empty here means no human player: bots and spectators do not count. Without it, a no-lobby game starts at once and any bots play from the start. A game that is waiting does not advance, so `-ticks` and `-ticklimit` do not count down until a human player joins. On a lobby server it does nothing, because the lobby already waits for players. |
+| `-noemptyreset` | none | off | Turns off the reset of an empty server to the lobby. With `-pausewhenempty` on a no-lobby server: no new game starts when the empty time is up; the game is paused where it stands. |
+| `-emptyresetmins <N>` | minutes | `5` | How long the server must be empty before it resets to the lobby. `0` or a negative number keeps the default. With `-pausewhenempty` on a no-lobby server: how long the game runs on after the last human player leaves. |
+| `-pausewhenempty` | none | off | No-lobby servers only. The game starts paused and starts when the first human player joins. Empty here means no human player: bots and spectators do not count, unlike the lobby empty reset, where bots count as players. Without it, a no-lobby game starts at once and any bots play from the start. A game that is waiting does not advance, so `-ticks` and `-ticklimit` do not count down until a human player joins. After the last human player leaves, the game runs on for `-emptyresetmins` (default 5 minutes). A human player who joins in that time plays on in the same game, and the time starts again when they leave. When the time is up a new game starts and waits for a human player: on the next `-mapdir` map with `-maprotate`, on the same map without it. With `-noemptyreset` there is no new game: the game is paused where it stands and goes on when a human player joins. On a lobby server it does nothing, because the lobby already waits for players. |
 | `-ticks <N>` | game ticks | `0` (no limit) | The server exits after N game ticks of play. A game tick is 20 ms, 50 a second. |
 | `-ticklimit <N>` | game ticks | `0` (no limit) | Ends the game after N game ticks of play, but does not exit. With a lobby, the server returns to the lobby. |
 | `-finaljson <F>` | file, or `-` | none | When the game reaches its final end (as `-ticks` makes it do), writes one JSON snapshot of the final state of the game (every tank, pillbox and base, and the winner). `-` writes it to stdout. Nothing is written when the server is stopped by hand. |

@@ -116,10 +116,16 @@ close or reset. Players see a note on the screen while a pause is on.
 
 `-pausewhenempty` is for servers with no lobby. The game starts paused and
 starts when the first human player joins. Empty here means no human
-player: bots and spectators do not count. Without it, a no-lobby game
-starts at once and any bots play from the start. A game that is waiting
-does not advance, so `-ticks` and `-ticklimit` do not count down until a
-human player joins. A manual game pause still holds the game after a human
+player: bots and spectators do not count, unlike the lobby empty reset,
+where bots count as players. Without it, a no-lobby game starts at once
+and any bots play from the start. A game that is waiting does not
+advance, so `-ticks` and `-ticklimit` do not count down until a human
+player joins. After the last human player leaves, the game runs on for
+`-emptyresetmins` (default 5 minutes), and a human player who joins in
+that time plays on in the same game. When the time is up a new game
+starts and waits for a human player: on the next map with `-maprotate`,
+on the same map without it. With `-noemptyreset` the game is paused where
+it stands instead. A manual game pause still holds the game after a human
 joins: the game starts when the manual pause is also off. `pausestatus`
 shows the game as `paused (no human players, N s)` while it waits, or
 `paused (manual + no human players, N s)` when a manual pause is on too,
