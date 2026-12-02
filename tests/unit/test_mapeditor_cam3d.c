@@ -25,10 +25,11 @@
  *                           raises the camera to straight down and
  *                           then hands over to the 2D canvas, and a
  *                           step in lowers it before it comes nearer
- *   - mapedit_cam3d_keys:   the view's keys reach it whichever panel
- *                           has the keyboard, but not while a text
- *                           field or a popup has them or the pointer
- *                           is over a panel
+ *   - mapedit_cam3d_keys:   the map's keys reach the 2D canvas or
+ *                           the 3D view whichever panel has the
+ *                           keyboard, but not while a text field or
+ *                           a popup has them or the pointer is over
+ *                           a panel (mapeditor_keys.h)
  *********************************************************/
 
 #include <math.h>
@@ -36,6 +37,7 @@
 
 #include "test_harness.h"
 #include "mapeditor/mapeditor_cam3d.h"
+#include "mapeditor/mapeditor_keys.h"
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_freecam.h"
 #include "scene3d/scene3d_view.h"
@@ -304,14 +306,16 @@ int run_mapedit_cam3d_zoom(void) {
 }
 
 int run_mapedit_cam3d_keys(void) {
-    /* A panel focused by keyboard navigation, pointer over the view: the
-       arrows, + and - and the tilt keys reach the view. */
-    UT_ASSERT(meCam3dKeysFree(true, false, false));
-    /* A text field being typed in, or a popup or modal open: they do not. */
-    UT_ASSERT(!meCam3dKeysFree(true, true, false));
+    /* A panel focused by keyboard navigation, pointer over the 2D canvas or
+       the 3D view: the arrows, + and - and Home reach the map, and over the
+       3D view the tilt keys too. Nothing in the rule depends on which view
+       is showing. */
+    UT_ASSERT(meMapKeysFree(false, false));
+    /* A text field being typed in, or a popup or modal open: they do not,
+       with the pointer over the map or not. */
+    UT_ASSERT(!meMapKeysFree(true, false));
+    UT_ASSERT(!meMapKeysFree(true, true));
     /* The pointer over a panel: they are the panel's. */
-    UT_ASSERT(!meCam3dKeysFree(true, false, true));
-    /* The 3D view not showing, or past the change to the canvas. */
-    UT_ASSERT(!meCam3dKeysFree(false, false, false));
+    UT_ASSERT(!meMapKeysFree(false, true));
     return 0;
 }

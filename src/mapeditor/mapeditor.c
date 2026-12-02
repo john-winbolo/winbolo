@@ -64,9 +64,9 @@
 #include "../gui/sdl3/height_shade.h"
 #include "mapeditor_height.h"
 #include "mapeditor_brush.h"
+#include "mapeditor_keys.h"
 #ifdef MAPEDITOR_VIEW3D
 #include "mapeditor_view3d.h"
-#include "mapeditor_cam3d.h" /* meCam3dKeysFree */
 #ifdef MAPEDITOR_VIEW3D
 #include "../gui/sdl3/scene3d/scene3d_handover.h"
 #include "../gui/sdl3/scene3d/scene3d_freecam.h" /* SCENE3D_FREECAM_ZOOM_PAST */
@@ -2068,6 +2068,35 @@ static void meEnsureOffscreen(MapEditorState *ed, int needW, int needH) {
     ed->offscreenH = needH;
 }
 
+/* The map's keys (the arrows, + and -, Home) reach the 2D canvas or the 3D
+   preview, whichever is showing, with the pointer over it whichever panel
+   keyboard navigation has focused, as a panel has from the moment the editor
+   opens until the map is clicked; over a panel, or while a text field or a
+   popup has the keys, they are the panel's (meMapKeysFree). */
+static bool meMapKeysFreeNow(void) {
+    return meMapKeysFree(mapEditorImguiTypingOrPopup(),
+                         mapEditorImguiWantMouse());
+}
+
+/* A press of an arrow or Home taken by the map on those terms, which ImGui
+   is not given: its keyboard navigation would move the highlight in the
+   panel it has focused as well. Releases still reach ImGui, so it never
+   holds a key down. */
+static bool meMapKeyKeptFromPanels(const SDL_Event *ev) {
+    if (ev->type != SDL_EVENT_KEY_DOWN) return false;
+    switch (ev->key.key) {
+    case SDLK_LEFT:
+    case SDLK_RIGHT:
+    case SDLK_UP:
+    case SDLK_DOWN:
+        return meMapKeysFreeNow();
+    case SDLK_HOME:
+        return !(ev->key.mod & SDL_KMOD_CTRL) && meMapKeysFreeNow();
+    default:
+        return false;
+    }
+}
+
 #ifdef MAPEDITOR_VIEW3D
 /* The change from the 3D preview to the 2D canvas that zooming out past the
  * preview's furthest makes, and the change back (scene3d_handover.h). The 3D
@@ -2105,14 +2134,10 @@ static bool meEditIn3d(const MapEditorState *ed) {
     return ed->showView3d && !scene3dHandoverMapHasInput(&s_meHand.h);
 }
 
-/* The arrows, + and -, and Page Up and Page Down work the 3D preview with
-   the pointer over it, whichever panel keyboard navigation has focused, as
-   a panel has from the moment the editor opens until the canvas is clicked;
-   over a panel, or while a text field or a popup has the keys, they are the
-   panel's. */
+/* Page Up and Page Down, the 3D preview's own keys, tilt it on the terms
+   of meMapKeysFreeNow. */
 static bool meView3dKeysFree(const MapEditorState *ed) {
-    return meCam3dKeysFree(meEditIn3d(ed), mapEditorImguiTypingOrPopup(),
-                           mapEditorImguiWantMouse());
+    return meEditIn3d(ed) && meMapKeysFreeNow();
 }
 #endif
 
@@ -4781,6 +4806,39 @@ static float meView3dShare(void) {
 }
 #endif
 
+/* + and - step the zoom, the 3D preview's while it has the keys, as the
+   game's keys do its 3D view (meHandHands takes them), and otherwise the 2D
+   canvas's; Home puts the canvas's middle on the map's. Returns whether k
+   was one of them. */
+static bool meMapViewKey(MapEditorState *ed, SDL_Keycode k, float pxScale) {
+    bool plus = k == SDLK_EQUALS || k == SDLK_KP_PLUS;
+    bool minus = k == SDLK_MINUS || k == SDLK_KP_MINUS;
+#ifdef MAPEDITOR_VIEW3D
+    if (meEditIn3d(ed) && (plus || minus)) {
+        s_meHand.zoomKeys += plus ? 1 : -1;
+        return true;
+    }
+#endif
+    if (plus) {
+        if (ed->zoomStepIndex < (int)ZOOM_STEP_COUNT - 1) ed->zoomStepIndex++;
+        ed->zoomLevel = zoomSteps[ed->zoomStepIndex];
+        ed->zoomFactor = meRenderZoom(ed, pxScale);
+        return true;
+    }
+    if (minus) {
+        if (ed->zoomStepIndex > 0) ed->zoomStepIndex--;
+        ed->zoomLevel = zoomSteps[ed->zoomStepIndex];
+        ed->zoomFactor = meRenderZoom(ed, pxScale);
+        return true;
+    }
+    if (k == SDLK_HOME) {
+        ed->viewCenterX = 128 << 8;
+        ed->viewCenterY = 128 << 8;
+        return true;
+    }
+    return false;
+}
+
 void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPath, bool fromMainMenu) {
     MapEditorState *ed = calloc(1, sizeof(*ed));
     ed->window = window;
@@ -4976,11 +5034,11 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             /* The canvas's own mouse made from a touch skips ImGui, which
                saw the touch itself; the touch is read for the canvas here. */
             if (!meTouchIsCanvasEvent(&ev)) {
-                mapEditorImguiProcessEvent(&ev);
+                if (!meMapKeyKeptFromPanels(&ev)) mapEditorImguiProcessEvent(&ev);
                 if (meTouchTakeEvent(ed, &ev, pxScale)) continue;
             }
 #else
-            mapEditorImguiProcessEvent(&ev);
+            if (!meMapKeyKeptFromPanels(&ev)) mapEditorImguiProcessEvent(&ev);
 #endif
 
 #ifdef MAPEDITOR_VIEW3D
@@ -5005,21 +5063,16 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 }
                 continue;
             }
-            /* And + and - stepping its zoom; with Ctrl held they are left
-               to the shortcuts below, as before. */
-            if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
-                !(ev.key.mod & SDL_KMOD_CTRL) && meView3dKeysFree(ed)) {
-                SDL_Keycode k = ev.key.key;
-                if (k == SDLK_EQUALS || k == SDLK_KP_PLUS) {
-                    s_meHand.zoomKeys++;
-                    continue;
-                }
-                if (k == SDLK_MINUS || k == SDLK_KP_MINUS) {
-                    s_meHand.zoomKeys--;
-                    continue;
-                }
-            }
 #endif
+            /* + and - and Home with the pointer over the map, 2D or 3D,
+               ahead of the keyboard test below, which a panel that keyboard
+               navigation has focused leaves on (meMapKeysFreeNow); with
+               Ctrl held they are left to the shortcuts below, as before. */
+            if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
+                !(ev.key.mod & SDL_KMOD_CTRL) && meMapKeysFreeNow() &&
+                meMapViewKey(ed, ev.key.key, pxScale)) {
+                continue;
+            }
 
             switch (ev.type) {
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -5150,46 +5203,16 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     break;
                 }
 
-#ifdef MAPEDITOR_VIEW3D
-                /* Over the 3D preview + and - step its zoom, as the game's
-                   keys do its 3D view, here with the pointer over a panel
-                   that does not have the keys; Page Up and Page Down, and
-                   + and - with the pointer over the preview, are taken
-                   above. */
-                if (meEditIn3d(ed)) {
-                    SDL_Keycode k = ev.key.key;
-                    if (k == SDLK_EQUALS || k == SDLK_KP_PLUS) {
-                        s_meHand.zoomKeys++;
-                        break;
-                    }
-                    if (k == SDLK_MINUS || k == SDLK_KP_MINUS) {
-                        s_meHand.zoomKeys--;
-                        break;
-                    }
-                }
-#endif
+                /* + and - and Home, here with the pointer over a panel that
+                   does not have the keys; with the pointer over the map they
+                   are taken above, as Page Up and Page Down are. */
+                if (meMapViewKey(ed, ev.key.key, pxScale)) break;
                 switch (ev.key.key) {
-                case SDLK_EQUALS:
-                case SDLK_KP_PLUS:
-                    if (ed->zoomStepIndex < (int)ZOOM_STEP_COUNT - 1) ed->zoomStepIndex++;
-                    ed->zoomLevel = zoomSteps[ed->zoomStepIndex];
-                    ed->zoomFactor = meRenderZoom(ed, pxScale);
-                    break;
                 case SDLK_LEFTBRACKET:
                     if (ed->brushSize > 0) ed->brushSize--;
                     break;
                 case SDLK_RIGHTBRACKET:
                     if (ed->brushSize < ME_BRUSH_SIZE_COUNT - 1) ed->brushSize++;
-                    break;
-                case SDLK_MINUS:
-                case SDLK_KP_MINUS:
-                    if (ed->zoomStepIndex > 0) ed->zoomStepIndex--;
-                    ed->zoomLevel = zoomSteps[ed->zoomStepIndex];
-                    ed->zoomFactor = meRenderZoom(ed, pxScale);
-                    break;
-                case SDLK_HOME:
-                    ed->viewCenterX = 128 << 8;
-                    ed->viewCenterY = 128 << 8;
                     break;
                 case SDLK_ESCAPE:
                     if (ed->isPasting) {
@@ -5847,10 +5870,11 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             }
         }
 
-        /* Arrow key scrolling (continuous while held). Over the 3D preview
-           they move its camera instead, at the canvas's pace in squares a
-           second, up being the way the camera faces, with the pointer over
-           it whichever panel has the keys (meView3dKeysFree). */
+        /* Arrow key scrolling (continuous while held), with the pointer
+           over the map whichever panel has the keys (meMapKeysFreeNow).
+           Over the 3D preview they move its camera instead, at the canvas's
+           pace in squares a second, up being the way the camera faces. */
+        bool arrowsForMap = !mapEditorImguiWantKeyboard() || meMapKeysFreeNow();
 #ifdef MAPEDITOR_VIEW3D
         {
             static Uint64 arrowsLastNs = 0;
@@ -5861,7 +5885,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             arrowsLastNs = now;
             if (meEditIn3d(ed)) {
                 float across = 0.0f, ahead = 0.0f;
-                if (!mapEditorImguiWantKeyboard() || meView3dKeysFree(ed)) {
+                if (arrowsForMap) {
                     if (keystate[SDL_SCANCODE_LEFT])  across -= 1.0f;
                     if (keystate[SDL_SCANCODE_RIGHT]) across += 1.0f;
                     if (keystate[SDL_SCANCODE_UP])    ahead  += 1.0f;
@@ -5870,9 +5894,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 meView3dKeys(across, ahead, ME_SCROLL_SQUARES_PER_SECOND, dt);
             }
         }
-        if (!mapEditorImguiWantKeyboard() && !meEditIn3d(ed)) {
+        if (arrowsForMap && !meEditIn3d(ed)) {
 #else
-        if (!mapEditorImguiWantKeyboard()) {
+        if (arrowsForMap) {
 #endif
             if (keystate[SDL_SCANCODE_LEFT] || keystate[SDL_SCANCODE_RIGHT] ||
                 keystate[SDL_SCANCODE_UP] || keystate[SDL_SCANCODE_DOWN]) {
