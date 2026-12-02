@@ -1265,6 +1265,13 @@ static void drawRenderTextureF(SDL_Texture *texture, int srcX, int srcY, int src
     SDL_RenderTexture(sdlRenderer, texture, &srcRect, &dstRect);
 }
 
+/* lv_drawSetImageClock (draw.h): the -image tool's fixed time. */
+static bool s_imageClock = FALSE;
+
+void lv_drawSetImageClock(BYTE fixed) {
+    s_imageClock = fixed ? TRUE : FALSE;
+}
+
 /* The markers the followed player would see, into the overview's render
  * target, whose square (0, 0) is the viewport's top-left. A marker's square
  * and the one above it, where the pointer sits, are marked for redraw the
@@ -1275,7 +1282,7 @@ static void drawRenderTextureF(SDL_Texture *texture, int srcX, int srcY, int src
 static void lvDrawScnMarkers(BYTE zoomFactor) {
     LogViewerState *lv = lv_screenGetState();
     float side = (float)(zoomFactor * TILE_SIZE_X);
-    uint32_t now = (uint32_t)SDL_GetTicks();
+    uint32_t now = s_imageClock ? 0u : (uint32_t)SDL_GetTicks();
     BYTE id;
 
     for (id = 0; id < SCN_MARKERS_MAX; id++) {

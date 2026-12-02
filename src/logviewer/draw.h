@@ -240,6 +240,11 @@ BYTE lv_drawGetBaseNumbers(void);
 void lv_drawSetHitBoxes(BYTE on);
 BYTE lv_drawGetHitBoxes(void);
 
+/* Set by the -image tool (lv_image.c) only: the breathing of the scenario
+ * markers is drawn at time 0 instead of the wall clock, so two pictures of
+ * the same moment have the same bytes. Temporary; it goes with that tool. */
+void lv_drawSetImageClock(BYTE fixed);
+
 /* The slot of the live tank drawn at a point of the window (in points, as
  * the mouse is), or -1 for none. The box tested is the tank's picture, and
  * never under 12 points a side; with two tanks under the point the nearer
