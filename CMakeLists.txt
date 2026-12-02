@@ -7495,6 +7495,7 @@ set(_unit_test_names
     pause_records_backlog_keeps_order
     pause_records_small_unchanged
     pause_records_stop_writes_backlog
+    pause_records_no_snapshot_while_waiting
     player_pause_command_codec
     player_pause_command_dispatch
     player_pause_vote_passes_in_pause

@@ -3404,3 +3404,244 @@ int run_pause_records_stop_writes_backlog(void) {
     UT_ASSERT_MSG(entries >= 2, "the records were written in %d entries", entries);
     return 0;
 }
+
+/* -------- No periodic snapshot while records of a pause wait -------- */
+
+/* What the walk below keeps of a log.dat, in file order. */
+enum {
+    WAIT_ITEM_CHAT,          /* a chat record of addBacklogChat, value its place */
+    WAIT_ITEM_SNAPSHOT,      /* a LOG_EVENT_SNAPSHOT */
+    WAIT_ITEM_SERVER_TICK    /* a log_ServerTick record, value the tick it names */
+};
+
+typedef struct {
+    uint8_t  kind;
+    uint32_t value;
+    int      entry;          /* the LOG_EVENT entry it is in, counted from 0 */
+} snapshotWaitItem;
+
+/* Adds one item to out. False when out is full. */
+static bool addSnapshotWaitItem(snapshotWaitItem *out, int max, int *n,
+                                uint8_t kind, uint32_t value, int entry) {
+    if (*n >= max) return false;
+    out[*n].kind  = kind;
+    out[*n].value = value;
+    out[*n].entry = entry;
+    (*n)++;
+    return true;
+}
+
+/* The chat records of addBacklogChat (log_MessageAll with a 257-byte
+ * payload), the snapshots and the log_ServerTick records of a log.dat from
+ * pos, in order. Every other record is stepped over by its framed length.
+ * Returns 0 at a clean LOG_QUIT, -1 when the stream does not walk or holds
+ * more than max items. */
+static int collectSnapshotWaitItems(const uint8_t *buf, size_t len, size_t pos,
+                                    snapshotWaitItem *out, int max, int *n) {
+    int entry = -1;
+    *n = 0;
+    while (pos < len) {
+        int code = buf[pos++];
+        if (code == LOG_QUIT) {
+            return 0;
+        } else if (code == LOG_NOEVENTS) {
+            if (pos + 1 > len) return -1;
+            pos += 1;
+        } else if (code == LOG_NOEVENTS_LONG) {
+            if (pos + 2 > len) return -1;
+            pos += 2;
+        } else if (code == LOG_EVENT_SNAPSHOT) {
+            if (!skipSnapshot(buf, len, &pos)) return -1;
+            if (!addSnapshotWaitItem(out, max, n, WAIT_ITEM_SNAPSHOT, 0, entry)) {
+                return -1;
+            }
+        } else if (code == LOG_EVENT || code == LOG_EVENT_LONG) {
+            int count;
+            entry++;
+            if (code == LOG_EVENT) {
+                if (pos + 1 > len) return -1;
+                count = buf[pos];
+                pos += 1;
+            } else {
+                if (pos + 2 > len) return -1;
+                count = (buf[pos + 1] << 8) | buf[pos];
+                pos += 2;
+            }
+            for (int i = 0; i < count; i++) {
+                if (pos + 3 > len) return -1;
+                int ev = buf[pos];
+                int plen = (buf[pos + 1] << 8) | buf[pos + 2];
+                pos += 3;
+                if (pos + (size_t)plen > len) return -1;
+                if (ev == log_MessageAll && plen == 257) {
+                    uint32_t id = (uint32_t)((buf[pos + 2] << 8) | buf[pos + 3]);
+                    if (!addSnapshotWaitItem(out, max, n, WAIT_ITEM_CHAT, id, entry)) {
+                        return -1;
+                    }
+                } else if (ev == log_ServerTick && plen == 4) {
+                    uint32_t t = ((uint32_t)buf[pos] << 24) |
+                                 ((uint32_t)buf[pos + 1] << 16) |
+                                 ((uint32_t)buf[pos + 2] << 8) |
+                                 (uint32_t)buf[pos + 3];
+                    if (!addSnapshotWaitItem(out, max, n, WAIT_ITEM_SERVER_TICK, t,
+                                             entry)) {
+                        return -1;
+                    }
+                }
+                pos += (size_t)plen;
+            }
+        } else {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+#define WAIT_SNAPSHOT_CHATS BACKLOG_ORDER_CHATS  /* 208,000 bytes: four entries */
+
+/* A recorded game whose tick reaches a multiple of FULL_SYNC_INTERVAL while
+ * the records of a long pause still wait behind the 64 KB buffer. The server
+ * writes no periodic snapshot and no log_ServerTick for that multiple: the
+ * first snapshot after the records is the next multiple's, written once
+ * nothing waits. The records are all there, in order, with no snapshot among
+ * them.
+ *
+ * The game runs from its start to the frame before the first multiple (about
+ * 125 frames), so the tick is reached by playing, not set. The chat records
+ * are added there with no frame between them, as in a paused game. */
+int run_pause_records_no_snapshot_while_waiting(void) {
+    ReplayHarness     h;
+    snapshotWaitItem *items = NULL;
+    uint8_t          *buf = NULL;
+    size_t            blen = 0;
+    size_t            start = 0;
+    uint8_t           version = 0;
+    uint32_t          multiple;
+    uint32_t          nextMultiple;
+    int               n = 0;
+    int               frames = 0;
+    int               maxItems = WAIT_SNAPSHOT_CHATS + 256;
+    bool              started;
+    bool              crossed = false;
+    bool              waitedAtMultiple = false;
+    bool              reachedNext = false;
+    bool              emptyAtNext = false;
+    bool              recorded = false;
+    bool              read = false;
+
+    memset(&h, 0, sizeof(h));
+    logSetStopHook(NULL);
+    started = replayHarnessStartRecording(&h, "noSnapshotWhileWaiting", "Tester");
+    if (!started) {
+        replayHarnessStop(&h);
+    }
+    UT_ASSERT_MSG(started, "the game could not be recorded");
+
+    multiple = (serverSimGetTick(h.sim) / FULL_SYNC_INTERVAL + 1u) * FULL_SYNC_INTERVAL;
+    nextMultiple = multiple + FULL_SYNC_INTERVAL;
+
+    /* Frames up to the one before the frame that runs the multiple. */
+    while (serverSimGetTick(h.sim) + 2u < multiple && frames < 1000) {
+        serverSimTick(h.sim);
+        frames++;
+    }
+
+    /* The records of a long pause, added with no tick between them. */
+    for (int i = 0; i < WAIT_SNAPSHOT_CHATS; i++) {
+        addBacklogChat((uint16_t)i);
+    }
+
+    /* Frames through the multiple, and on through the next one. A frame runs
+     * ticks t and t + 1, and the recording pass runs on one of them. */
+    while (frames < 2000) {
+        uint32_t t = serverSimGetTick(h.sim);
+        if (t > nextMultiple) {
+            break;
+        }
+        if (t <= multiple && multiple < t + 2u) {
+            crossed = true;
+            waitedAtMultiple = logHasBacklog();
+        }
+        if (t <= nextMultiple && nextMultiple < t + 2u) {
+            reachedNext = true;
+            emptyAtNext = !logHasBacklog();
+        }
+        serverSimTick(h.sim);
+        frames++;
+    }
+
+    recorded = replayHarnessStopRecording(&h);
+    items = (snapshotWaitItem *)calloc((size_t)maxItems, sizeof(*items));
+    if (recorded && items != NULL) {
+        read = extractLogDat(h.path, &buf, &blen) &&
+               locateSnapshotMarker(buf, blen, &start, &version) &&
+               collectSnapshotWaitItems(buf, blen, start, items, maxItems, &n) == 0;
+    }
+    free(buf);
+    replayHarnessStop(&h);
+
+    /* What the file holds. */
+    int      firstChat = -1;
+    int      lastChat = -1;
+    int      chats = 0;
+    bool     inOrder = true;
+    int      snapshotsAmong = 0;
+    int      snapshotAfter = -1;
+    bool     snapshotAfterNamed = false;
+    uint32_t snapshotAfterTick = 0;
+    bool     serverTickAtMultiple = false;
+    for (int i = 0; read && i < n; i++) {
+        if (items[i].kind == WAIT_ITEM_CHAT) {
+            if (firstChat < 0) firstChat = i;
+            lastChat = i;
+            if (items[i].value != (uint32_t)chats) inOrder = false;
+            chats++;
+        } else if (items[i].kind == WAIT_ITEM_SERVER_TICK &&
+                   items[i].value == multiple) {
+            serverTickAtMultiple = true;
+        }
+    }
+    for (int i = firstChat + 1; read && firstChat >= 0 && i < lastChat; i++) {
+        if (items[i].kind == WAIT_ITEM_SNAPSHOT) snapshotsAmong++;
+    }
+    for (int i = lastChat + 1; read && lastChat >= 0 && i < n; i++) {
+        if (snapshotAfter < 0) {
+            if (items[i].kind == WAIT_ITEM_SNAPSHOT) snapshotAfter = i;
+        } else if (items[i].kind == WAIT_ITEM_SERVER_TICK) {
+            /* The log_ServerTick of the snapshot's own tick follows it. */
+            snapshotAfterNamed = true;
+            snapshotAfterTick = items[i].value;
+            break;
+        }
+    }
+    int chatEntries = (firstChat >= 0) ? items[lastChat].entry - items[firstChat].entry + 1 : 0;
+    free(items);
+
+    UT_ASSERT_MSG(crossed, "the game never ran tick %u", (unsigned)multiple);
+    UT_ASSERT_MSG(waitedAtMultiple,
+                  "nothing waited at tick %u, so no snapshot there had to be "
+                  "left out", (unsigned)multiple);
+    UT_ASSERT_MSG(reachedNext, "the game never ran tick %u", (unsigned)nextMultiple);
+    UT_ASSERT_MSG(emptyAtNext, "records still waited at tick %u",
+                  (unsigned)nextMultiple);
+    UT_ASSERT_MSG(recorded, "the recording could not be closed");
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(chats == WAIT_SNAPSHOT_CHATS, "%d chat records (want %d)",
+                  chats, WAIT_SNAPSHOT_CHATS);
+    UT_ASSERT_MSG(inOrder, "the chat records are not in the order they were added");
+    UT_ASSERT_MSG(chatEntries >= 3, "the chat records were written in %d entries "
+                  "(want 3 or more)", chatEntries);
+    UT_ASSERT_MSG(snapshotsAmong == 0,
+                  "%d snapshots among the chat records", snapshotsAmong);
+    UT_ASSERT_MSG(!serverTickAtMultiple,
+                  "a log_ServerTick names tick %u, where records still waited",
+                  (unsigned)multiple);
+    UT_ASSERT_MSG(snapshotAfter >= 0, "no snapshot after the chat records");
+    UT_ASSERT_MSG(snapshotAfterNamed, "no log_ServerTick after that snapshot");
+    UT_ASSERT_MSG(snapshotAfterTick == nextMultiple,
+                  "the first snapshot after the chat records is for tick %u "
+                  "(want %u, the first multiple of %d after nothing waits)",
+                  (unsigned)snapshotAfterTick, (unsigned)nextMultiple,
+                  FULL_SYNC_INTERVAL);
+    return 0;
+}

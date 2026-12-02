@@ -1732,11 +1732,13 @@ int run_loopback_player_pause_vote_to_lobby(void) {
     bool passed = h.sim->gameVotes[0].active == GAME_VOTE_ACTIVE_NONE ||
                   h.sim->gameVotes[0].active == GAME_VOTE_ACTIVE_PASSED;
     if (lobbyAt < 0 || resumed || ticked || !sawCountdownA || !sawCountdownB) {
+        /* Read before the stop, which frees the server. */
+        int endState = (int)serverSimGetState(h.sim);
         loopbackHarnessStop(&h);
         UT_FAIL("after B's vote: both in the lobby after %d pumps (want within "
                 "%d, server state %d, vote state ok %d); the game resumed %d, "
                 "ticked %d; countdown seen by A %d, by B %d", lobbyAt,
-                TP_STATE_MAX + VL_LOBBY_MAX, (int)serverSimGetState(h.sim),
+                TP_STATE_MAX + VL_LOBBY_MAX, endState,
                 (int)passed, (int)resumed, (int)ticked, (int)sawCountdownA,
                 (int)sawCountdownB);
     }

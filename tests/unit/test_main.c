@@ -1954,6 +1954,7 @@ static const UnitTestEntry s_tests[] = {
     { "pause_records_backlog_keeps_order",       run_pause_records_backlog_keeps_order       },
     { "pause_records_small_unchanged",           run_pause_records_small_unchanged           },
     { "pause_records_stop_writes_backlog",       run_pause_records_stop_writes_backlog       },
+    { "pause_records_no_snapshot_while_waiting", run_pause_records_no_snapshot_while_waiting },
     { "player_pause_command_codec",              run_player_pause_command_codec              },
     { "player_pause_command_dispatch",           run_player_pause_command_dispatch           },
     { "player_pause_vote_passes_in_pause",       run_player_pause_vote_passes_in_pause       },

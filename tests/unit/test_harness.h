@@ -3757,6 +3757,8 @@ int run_pause_records_many_fit(void);
 int run_pause_records_backlog_keeps_order(void);
 int run_pause_records_small_unchanged(void);
 int run_pause_records_stop_writes_backlog(void);
+/* No periodic snapshot is written while those records wait. */
+int run_pause_records_no_snapshot_while_waiting(void);
 int run_player_pause_command_codec(void);
 int run_player_pause_command_dispatch(void);
 /* A vote in a player's pause: one that passes ends the game from the pause,
