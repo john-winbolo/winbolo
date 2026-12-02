@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Serwer nie był w stanie przygotować danych mapy. Spróbuj 
 STR_DLGSYSINFO_FRAMERATE=Liczba klatek:
 STR_DLGSYSINFO_GRAPHICS=Grafika:
 STR_DLGSYSINFO_AITANKS=Czołgi AI:
+STR_DLGSYSINFO_HOSTSERVER=Serwer hostowany:
+STR_DLGSYSINFO_HOSTSERVER_TIP=Czas, jaki serwer hostowany przez tę grę spędza na swoich tikach: praca sieciowa, symulacja i mózgi graczy komputerowych. Nie wchodzi w Łącznie powyżej.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Serwer:

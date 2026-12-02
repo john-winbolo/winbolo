@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Серверу не удалось подготовить д
 STR_DLGSYSINFO_FRAMERATE=Частота кадров:
 STR_DLGSYSINFO_GRAPHICS=Графика:
 STR_DLGSYSINFO_AITANKS=ИИ-танки:
+STR_DLGSYSINFO_HOSTSERVER=Сервер игры:
+STR_DLGSYSINFO_HOSTSERVER_TIP=Время, которое сервер, запущенный этой игрой, тратит на свои такты: сетевая работа, симуляция и мозги компьютерных игроков. Не входит во Всего выше.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Сервер:

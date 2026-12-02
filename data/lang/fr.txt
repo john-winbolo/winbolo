@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Le serveur n'a pas pu préparer les données de carte. Veuil
 STR_DLGSYSINFO_FRAMERATE=Fréquence d'images :
 STR_DLGSYSINFO_GRAPHICS=Graphismes :
 STR_DLGSYSINFO_AITANKS=Tanks IA :
+STR_DLGSYSINFO_HOSTSERVER=Serveur hébergé :
+STR_DLGSYSINFO_HOSTSERVER_TIP=Le temps que le serveur hébergé par cette partie passe sur ses ticks : le travail réseau, la simulation et les cerveaux des joueurs ordinateur. Il ne fait pas partie du Total ci-dessus.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Serveur :

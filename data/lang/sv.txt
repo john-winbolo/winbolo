@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Servern kunde inte förbereda kartdata. Försök igen
 STR_DLGSYSINFO_FRAMERATE=Bildfrekvens:
 STR_DLGSYSINFO_GRAPHICS=Grafik:
 STR_DLGSYSINFO_AITANKS=AI-tankar:
+STR_DLGSYSINFO_HOSTSERVER=Värdserver:
+STR_DLGSYSINFO_HOSTSERVER_TIP=Tiden som servern det här spelet är värd för lägger på sina tick: nätverksarbetet, simuleringen och datorspelarnas hjärnor. Den ingår inte i Totalt ovan.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Server:

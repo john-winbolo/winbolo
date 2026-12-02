@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=O servidor não conseguiu preparar os dados do mapa. Tente n
 STR_DLGSYSINFO_FRAMERATE=Taxa de quadros:
 STR_DLGSYSINFO_GRAPHICS=Gráficos:
 STR_DLGSYSINFO_AITANKS=Tanques IA:
+STR_DLGSYSINFO_HOSTSERVER=Servidor hospedado:
+STR_DLGSYSINFO_HOSTSERVER_TIP=O tempo que o servidor hospedado por esta partida gasta em seus ticks: o trabalho de rede, a simulação e os cérebros dos jogadores do computador. Não faz parte do Total acima.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Servidor:

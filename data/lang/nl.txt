@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=De server kon de kaartgegevens niet voorbereiden. Probeer he
 STR_DLGSYSINFO_FRAMERATE=Framerate:
 STR_DLGSYSINFO_GRAPHICS=Grafisch:
 STR_DLGSYSINFO_AITANKS=AI-tanks:
+STR_DLGSYSINFO_HOSTSERVER=Gehoste server:
+STR_DLGSYSINFO_HOSTSERVER_TIP=De tijd die de server die dit spel host aan zijn ticks besteedt: het netwerkwerk, de simulatie en de brains van de computerspelers. Dit hoort niet bij het Totaal hierboven.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Server:

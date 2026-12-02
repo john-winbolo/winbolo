@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Server nebyl schopen připravit data mapy. Zkus to prosím z
 STR_DLGSYSINFO_FRAMERATE=Snímkový kmitočet:
 STR_DLGSYSINFO_GRAPHICS=Grafika:
 STR_DLGSYSINFO_AITANKS=Tanky AI:
+STR_DLGSYSINFO_HOSTSERVER=Hostovaný server:
+STR_DLGSYSINFO_HOSTSERVER_TIP=Čas, který server hostovaný touto hrou stráví svými tiky: síťová práce, simulace a mozky počítačových hráčů. Není součástí hodnoty Celkem výše.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Server:

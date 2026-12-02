@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Sunucu harita verisini hazırlayamadı. Lütfen tekrar deney
 STR_DLGSYSINFO_FRAMERATE=Kare Hızı:
 STR_DLGSYSINFO_GRAPHICS=Grafik:
 STR_DLGSYSINFO_AITANKS=YZ Tankları:
+STR_DLGSYSINFO_HOSTSERVER=Barındırılan sunucu:
+STR_DLGSYSINFO_HOSTSERVER_TIP=Bu oyunun barındırdığı sunucunun tiklerine harcadığı süre: ağ işleri, simülasyon ve bilgisayar oyuncularının beyinleri. Yukarıdaki Toplam'a dahil değildir.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Sunucu:

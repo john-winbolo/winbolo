@@ -2247,10 +2247,6 @@ void netSecond(void) {
   /* no-op — old ring protocol timing removed */
 }
 
-int netGetNetTime(void) {
-  return 0;
-}
-
 void netSendTrackerUpdate(void) {
   /* no-op — tracker update removed */
 }

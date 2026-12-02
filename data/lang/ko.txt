@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=서버가 맵 데이터를 준비하지 못했어요. 다시
 STR_DLGSYSINFO_FRAMERATE=프레임 레이트:
 STR_DLGSYSINFO_GRAPHICS=그래픽:
 STR_DLGSYSINFO_AITANKS=AI 탱크:
+STR_DLGSYSINFO_HOSTSERVER=호스트 서버:
+STR_DLGSYSINFO_HOSTSERVER_TIP=이 게임이 호스트하는 서버가 틱에 쓰는 시간입니다: 네트워크 작업, 시뮬레이션, 컴퓨터 플레이어의 브레인. 위의 합계에는 포함되지 않습니다.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=서버:

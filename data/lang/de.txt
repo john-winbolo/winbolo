@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Der Server konnte die Kartendaten nicht vorbereiten. Bitte v
 STR_DLGSYSINFO_FRAMERATE=Bildrate:
 STR_DLGSYSINFO_GRAPHICS=Grafik:
 STR_DLGSYSINFO_AITANKS=KI-Panzer:
+STR_DLGSYSINFO_HOSTSERVER=Gehosteter Server:
+STR_DLGSYSINFO_HOSTSERVER_TIP=Die Zeit, die der von diesem Spiel gehostete Server für seine Ticks braucht: Netzwerkarbeit, Simulation und die Brains der Computerspieler. Sie ist nicht in Gesamt oben enthalten.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Server:

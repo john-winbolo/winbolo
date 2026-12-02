@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=サーバーがマップデータを準備できませんで
 STR_DLGSYSINFO_FRAMERATE=フレームレート:
 STR_DLGSYSINFO_GRAPHICS=グラフィック:
 STR_DLGSYSINFO_AITANKS=AI タンク:
+STR_DLGSYSINFO_HOSTSERVER=ホストサーバー:
+STR_DLGSYSINFO_HOSTSERVER_TIP=このゲームがホストしているサーバーがティックに費やす時間です（ネットワーク処理、シミュレーション、コンピュータープレイヤーのブレイン）。上の合計には含まれません。
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=サーバー:

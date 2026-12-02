@@ -20,6 +20,7 @@
 #define CLIENT_NET_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "client_sim.h"
 #include "client_connect_state.h"
@@ -96,6 +97,15 @@ bool clientSimNetSyncSnapshot(ClientSim *cs);
  * advancing per-tick state (no localTick advance, resends, acks, ping, or
  * timeouts).  No-op for the local transport.  Caller holds the client mutex. */
 void clientSimNetDrainSnapshots(ClientSim *cs);
+
+/* Total wall-clock time, in nanoseconds, this ClientSim has spent in its
+ * transport: the per-tick pump (receiving, decoding and applying packets,
+ * acks, resends, pings and timeouts), the render-time socket drain, input
+ * and command sends, and voice send and receive. The tick of a transport
+ * that steps the server itself (clientSimTransportTicksServer) is left
+ * out, as most of it is the server's simulation. Callers take the
+ * difference between two reads. 0 for NULL. */
+uint64_t clientSimNetGetBusyNs(const ClientSim *cs);
 
 /* Per-render-frame seam (3.3 + 3.2): drains the freshest snapshots, advances
  * the adaptive display-delay controller from measured jitter, and recomputes

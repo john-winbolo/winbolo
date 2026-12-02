@@ -272,6 +272,11 @@
 #define STR_DLGSYSINFO_GRAPHICS             483
 #define STR_DLGSYSINFO_AITANKS              484
 
+/* System Info panel — the CPU row for the server this game hosts, shown
+   after the Total, and its tooltip */
+#define STR_DLGSYSINFO_HOSTSERVER           4045
+#define STR_DLGSYSINFO_HOSTSERVER_TIP       4046
+
 /* Network Info panel additions */
 #define STR_DLGNETINFO_SERVER               485
 #define STR_DLGNETINFO_THISGAME             486

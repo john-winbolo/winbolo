@@ -190,6 +190,8 @@ static const LangEntry langTable[] = {
     {482,  "Frame Rate:"},
     {483,  "Graphics:"},
     {484,  "AI Tanks:"},
+    {4045, "Hosted Server:"},
+    {4046, "The time the server this game hosts spends on its ticks: its network work, the simulation and the computer players' brains. It is not part of the Total above."},
 
     /* Network Info panel additions */
     {485,  "Server:"},

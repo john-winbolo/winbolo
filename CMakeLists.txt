@@ -1232,6 +1232,7 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     src/gui/sdl3/gamefront.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
+    src/client_frontend/client_frontend_cpu.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
@@ -2131,6 +2132,7 @@ set(CLIENT_SOURCES
     src/gui/sdl3/winbolo.c src/gui/sdl3/gamefront.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
+    src/client_frontend/client_frontend_cpu.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
@@ -4626,10 +4628,14 @@ set(WINBOLO_UNITTESTS_SOURCES
     # sources compile here against the stubs in the test files;
     # client_frontend_common.c stays out (it drags the sdl3 draw layer).
     src/client_frontend/client_frontend_tick.c
+    src/client_frontend/client_frontend_cpu.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_connect.c
     tests/unit/test_client_frontend_tick.c
+    # The CPU Usage rows of the System Info panel: the percentages of a
+    # sample and the time a slice keeps once the slices inside it are out.
+    tests/unit/test_client_frontend_cpu.c
     tests/unit/test_client_frontend_pause.c
     tests/unit/test_client_pause_control.c
     tests/unit/test_await_join.c
@@ -7508,6 +7514,10 @@ set(_unit_test_names
     pause_event_spectator_countdown
     client_pause_state_applied
     client_pause_control_states
+    client_frontend_cpu_percent
+    client_frontend_cpu_figures
+    client_frontend_cpu_exclusive
+    client_frontend_cpu_window
     cmd_stdin_player_pause_ops
     loopback_player_pause_two_clients
     loopback_player_pause_survives_time_limit
