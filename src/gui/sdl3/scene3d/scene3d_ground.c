@@ -12983,11 +12983,16 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
                      softHeightIn(&ctx, mx, my, 0.5f, 0.5f), own.level, tint);
   }
 
-  if (ok && (flags & OVERVIEW_F_MINE) != 0) {
+  if (ok && (flags & OVERVIEW_F_MINE) != 0 &&
+      mine.kind == SCENE3D_GROUND_BRIDGE) {
+    /* On the deck addBridge lays, level at the ground's height in the
+       square's middle, and not in the water under it. */
+    float deck[4];
+    for (i = 0; i < 4; i++) deck[i] = withinSquare(mine.ground, 0.5f, 0.5f);
+    ok = addMine(out, scratch, mx, my, deck, deck[0], false, rides, tint);
+  } else if (ok && (flags & OVERVIEW_F_MINE) != 0) {
     ok = addMine(out, scratch, mx, my, own.water ? level : corner,
-                 own.water ? own.level : centreY,
-                 own.water && mine.kind != SCENE3D_GROUND_BRIDGE, rides,
-                 tint);
+                 own.water ? own.level : centreY, own.water, rides, tint);
   }
   return ok;
 }

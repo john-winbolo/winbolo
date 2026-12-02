@@ -3381,6 +3381,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_swell_mark",                    run_scene3d_swell_mark                      },
     { "scene3d_swell_ultra_only",              run_scene3d_swell_ultra_only                },
     { "scene3d_swell_mine",                    run_scene3d_swell_mine                      },
+    { "scene3d_ground_road_mines",             run_scene3d_ground_road_mines               },
     { "scene3d_swell_mark_sea",                run_scene3d_swell_mark_sea                  },
     { "scene3d_swell_sea_of",                  run_scene3d_swell_sea_of                    },
     { "scene3d_swell_sea_marks",               run_scene3d_swell_sea_marks                 },

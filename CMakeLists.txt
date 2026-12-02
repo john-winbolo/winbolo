@@ -5738,6 +5738,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_flags.c
     tests/unit/test_scene3d_tank_flag.c
     tests/unit/test_scene3d_swell.c
+    tests/unit/test_scene3d_road_mines.c
     tests/unit/test_scene3d_overlay.c
     tests/unit/test_scene3d_gltf.c
     tests/unit/test_scene3d_skin.c
@@ -8954,6 +8955,7 @@ set(_unit_test_names
     scene3d_swell_mark
     scene3d_swell_ultra_only
     scene3d_swell_mine
+    scene3d_ground_road_mines
     scene3d_swell_mark_sea
     scene3d_swell_sea_of
     scene3d_swell_sea_marks
