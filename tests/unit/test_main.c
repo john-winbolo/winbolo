@@ -1867,6 +1867,7 @@ static const UnitTestEntry s_tests[] = {
     { "skin_source_dir_and_zip",                 run_skin_source_dir_and_zip                 },
     { "skin_active_vs_requested",                run_skin_active_vs_requested                },
     { "gfx_prefs_skin_and_tile_detail",          run_gfx_prefs_skin_and_tile_detail          },
+    { "gfx_prefs_skin_path",                     run_gfx_prefs_skin_path                     },
     { "skin_workshop_id_roundtrip",              run_skin_workshop_id_roundtrip              },
     { "skin_map_palette",                        run_skin_map_palette                        },
     { "skin_density_scan",                       run_skin_density_scan                       },

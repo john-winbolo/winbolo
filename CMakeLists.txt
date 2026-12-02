@@ -7390,6 +7390,7 @@ set(_unit_test_names
     skin_source_dir_and_zip
     skin_active_vs_requested
     gfx_prefs_skin_and_tile_detail
+    gfx_prefs_skin_path
     skin_workshop_id_roundtrip
     skin_map_palette
     skin_density_scan

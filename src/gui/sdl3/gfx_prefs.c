@@ -27,7 +27,7 @@
 #include <string.h>
 
 #include "gfx_prefs.h"
-#include "skin_source.h"   /* SKIN_ID_MAX */
+#include "skin_source.h"   /* SKIN_ID_MAX, the loaded skin's path */
 #include "../../common/prefs.h"
 
 void gfxPrefsReadSkinId(char *out, size_t outLen) {
@@ -64,4 +64,53 @@ void gfxPrefsReadTileDetail(void) {
                    sizeof(buff));
     buff[sizeof(buff) - 1] = '\0';
     gfxSetTileDetail(gfxPrefsParseTileDetail(buff));
+}
+
+void gfxPrefsWriteSkinPath(void) {
+    char path[SKIN_PATH_MAX];
+
+    if (skinGetRequested()[0] == '\0') {
+        prefsSetString(GFX_PREFS_SKIN_PATH_SECTION, GFX_PREFS_SKIN_PATH_ID_KEY,
+                       "");
+        prefsSetString(GFX_PREFS_SKIN_PATH_SECTION, GFX_PREFS_SKIN_PATH_KEY,
+                       "");
+        return;
+    }
+    if (skinGetActive()[0] == '\0' ||
+        !skinGetActivePath(path, sizeof(path))) {
+        return;
+    }
+    prefsSetString(GFX_PREFS_SKIN_PATH_SECTION, GFX_PREFS_SKIN_PATH_ID_KEY,
+                   skinGetActive());
+    prefsSetString(GFX_PREFS_SKIN_PATH_SECTION, GFX_PREFS_SKIN_PATH_KEY, path);
+}
+
+bool gfxPrefsReadSkinPath(const char *id, char *out, size_t outLen) {
+    char savedId[SKIN_ID_MAX];
+    /* One longer than a path can be, so a longer saved text is seen as too
+       long instead of being cut to a path that names something else. */
+    char path[SKIN_PATH_MAX + 1];
+
+    if (out == NULL || outLen == 0) {
+        return false;
+    }
+    out[0] = '\0';
+    if (id == NULL || id[0] == '\0') {
+        return false;
+    }
+    prefsGetString(GFX_PREFS_SKIN_PATH_SECTION, GFX_PREFS_SKIN_PATH_ID_KEY, "",
+                   savedId, sizeof(savedId));
+    savedId[sizeof(savedId) - 1] = '\0';
+    if (strcmp(savedId, id) != 0) {
+        return false;
+    }
+    prefsGetString(GFX_PREFS_SKIN_PATH_SECTION, GFX_PREFS_SKIN_PATH_KEY, "",
+                   path, sizeof(path));
+    path[sizeof(path) - 1] = '\0';
+    if (path[0] == '\0' || strlen(path) >= SKIN_PATH_MAX ||
+        strlen(path) >= outLen) {
+        return false;
+    }
+    strcpy(out, path);
+    return true;
 }

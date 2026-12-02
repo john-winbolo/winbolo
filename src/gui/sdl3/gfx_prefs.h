@@ -27,6 +27,7 @@
 #ifndef GFX_PREFS_H
 #define GFX_PREFS_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "gfx_settings.h"
@@ -39,6 +40,13 @@ extern "C" {
 #define GFX_PREFS_SECTION          "SETTINGS"
 #define GFX_PREFS_SKIN_KEY         "Skin"
 #define GFX_PREFS_TILE_DETAIL_KEY  "TileDetail"
+
+/* Where the loaded skin's files are on this computer, and the skin id that
+   path belongs to. DEVICE is a section prefs.c keeps on this computer and
+   never uploads: a path from one computer means nothing on another. */
+#define GFX_PREFS_SKIN_PATH_SECTION  "DEVICE"
+#define GFX_PREFS_SKIN_PATH_KEY      "SkinPath"
+#define GFX_PREFS_SKIN_PATH_ID_KEY   "SkinPathId"
 
 /*********************************************************
  * NAME:          gfxPrefsReadSkinId
@@ -66,6 +74,30 @@ GfxTileDetail gfxPrefsParseTileDetail(const char *text);
  *   builds a sheet.
  *********************************************************/
 void gfxPrefsReadTileDetail(void);
+
+/*********************************************************
+ * NAME:          gfxPrefsWriteSkinPath
+ * PURPOSE:
+ *   The game calls this after a skin is made current and
+ *   whenever it saves its settings. Saves where the loaded
+ *   skin's files are, with its id, so the standalone Log
+ *   Viewer can open a skin it cannot find by id: a Steam
+ *   Workshop skin, or one beside the game's executable.
+ *   With the built-in assets chosen it clears both. With a
+ *   skin chosen that did not load it changes nothing, so
+ *   the path saved the last time the skin loaded is kept.
+ *********************************************************/
+void gfxPrefsWriteSkinPath(void);
+
+/*********************************************************
+ * NAME:          gfxPrefsReadSkinPath
+ * PURPOSE:
+ *   Writes the path the game saved for skin id into out.
+ *   False, with out empty, when none is saved, when the
+ *   saved path belongs to another skin or when it does not
+ *   fit.
+ *********************************************************/
+bool gfxPrefsReadSkinPath(const char *id, char *out, size_t outLen);
 
 #ifdef __cplusplus
 }
