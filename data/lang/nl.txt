@@ -2013,6 +2013,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Positioneel geluid
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Geluiden klinken vanaf de kant van het scherm waar ze gebeuren.
 STR_DLGLOBBY_PILLS_HEATED_CB=Bunkers beginnen boos
 STR_DLGLOBBY_PILLS_HEATED_TIP=Deze kaart heeft bunkers die boos beginnen: ze vuren sneller dan normaal tot ze kalmeren. Vink dit aan om ze boos te houden wanneer het spel begint. Niet aangevinkt begint elke bunker met zijn normale vuursnelheid.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Pauzes per speler
+STR_DLGLOBBY_PAUSES_NONE=Geen
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Hoe vaak elke speler het spel in één spel voor iedereen mag pauzeren. Geen betekent dat spelers het niet kunnen pauzeren.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Overzichtsvenster
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Welk blok tegels het kaartoverzicht rond je eigen tank\nlive houdt. Uitgebreid is alles waarheen de klassieke\nweergave kan scrollen; Klassiek beperkt het tot het\nvenster dat die weergave laat zien. Klassieke modus\nzet het op Klassiek en houdt het daar. De server\nstuurt hoe dan ook dezelfde kaartgegevens.
@@ -2177,6 +2182,15 @@ STR_DLGKEYSETUP_MUTEMIC=Microfoon dempen
 STR_PAUSE_NOTE_GAME=Spel gepauzeerd
 STR_PAUSE_NOTE_AI=AI-spelers gepauzeerd
 STR_PAUSE_NOTE_WAITING=Wachten op een speler
+STR_MENU_PAUSE_GAME_LEFT=Spel pauzeren ({number} over)
+STR_MENU_PAUSE_GAME_IN=Spel pauzeren (over {number} s)
+STR_MENU_RESUME_GAME_IN=Spel hervatten (over {number} s)
+STR_PAUSE_NOTE_BY=Spel gepauzeerd door {player}
+STR_PAUSE_NOTE_TIME_LEFT=Resterende tijd {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player} heeft nog {number} pauzes
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} heeft nog 1 pauze
+STR_PAUSE_NOTE_COUNTDOWN=Spel gaat verder over {number}
+STR_PAUSE_RESUME_IN=Hervatten ({number} s)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Spreekt — klik om te dempen
@@ -3127,3 +3141,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Spel hervat na {string1}: een speler is toegetreden
 STR_LV_RESUME_GAME_SOLO=Spel hervat na {string1} (singleplayer)
 STR_LV_RESUME_GAME=Spel hervat na {string1}
 STR_LV_RESUME_AI=AI-spelers hervat na {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Spel hervat na {string1} (tijdslimiet van de pauze)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Spel hervat na {string1} (de speler die pauzeerde is weggegaan)

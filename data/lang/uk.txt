@@ -2013,6 +2013,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Позиційний звук
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Звуки чути з того боку екрана, де вони відбуваються.
 STR_DLGLOBBY_PILLS_HEATED_CB=Бункери починають розлюченими
 STR_DLGLOBBY_PILLS_HEATED_TIP=На цій мапі є бункери, які починають розлюченими: вони стріляють швидше, ніж звичайно, доки не заспокояться. Позначте, щоб вони залишалися розлюченими на початку гри. Без позначки кожен бункер починає зі звичайною скорострільністю.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Пауз на гравця
+STR_DLGLOBBY_PAUSES_NONE=Немає
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Скільки разів кожен гравець може призупинити гру для всіх протягом однієї гри. «Немає» означає, що гравці не можуть її призупинити.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Вікно огляду
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Який блок клітинок навколо вашого танка Огляд карти\nтримає живим. «Розширене» — це все, що може\nохопити прокруткою класичний вид; «Класичне» звужує\nйого до вікна, яке показує цей вид. Класичний режим\nперемикає його на «Класичне» і утримує в цьому\nположенні. Сервер у будь-якому разі надсилає ті самі\nдані карти.
@@ -2177,6 +2182,15 @@ STR_DLGKEYSETUP_MUTEMIC=Заглушити мікрофон
 STR_PAUSE_NOTE_GAME=Гру призупинено
 STR_PAUSE_NOTE_AI=Гравців ІІ призупинено
 STR_PAUSE_NOTE_WAITING=Очікування гравця
+STR_MENU_PAUSE_GAME_LEFT=Призупинити гру (залишилось: {number})
+STR_MENU_PAUSE_GAME_IN=Призупинити гру (через {number} с)
+STR_MENU_RESUME_GAME_IN=Відновити гру (через {number} с)
+STR_PAUSE_NOTE_BY=Гру призупинив гравець {player}
+STR_PAUSE_NOTE_TIME_LEFT=Залишилось часу: {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player}: залишилось пауз: {number}
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player}: залишилась 1 пауза
+STR_PAUSE_NOTE_COUNTDOWN=Гра відновиться через {number}
+STR_PAUSE_RESUME_IN=Відновити (через {number} с)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Говорить — натисніть, щоб заглушити
@@ -3127,3 +3141,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Гру відновлено після {string1}: �
 STR_LV_RESUME_GAME_SOLO=Гру відновлено після {string1} (одиночна гра)
 STR_LV_RESUME_GAME=Гру відновлено після {string1}
 STR_LV_RESUME_AI=Гравців ІІ відновлено після {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Гру відновлено після {string1} (вичерпано ліміт часу паузи)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Гру відновлено після {string1} (гравець, який призупинив гру, вийшов)

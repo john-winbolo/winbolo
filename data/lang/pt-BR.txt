@@ -2012,6 +2012,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Som posicional
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Os sons vêm do lado da tela onde acontecem.
 STR_DLGLOBBY_PILLS_HEATED_CB=Bunkers começam irritados
 STR_DLGLOBBY_PILLS_HEATED_TIP=Este mapa tem bunkers que começam irritados: eles atiram mais rápido que o normal até se acalmarem. Marque para mantê-los irritados quando o jogo começar. Desmarcado, cada bunker começa na sua cadência normal.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Pausas por jogador
+STR_DLGLOBBY_PAUSES_NONE=Nenhuma
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Quantas vezes cada jogador pode pausar a partida para todos em uma partida. Nenhuma significa que os jogadores não podem pausá-la.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Janela de visão geral
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Qual bloco de tiles o Panorama do mapa mantém ativo\nao redor do seu tanque. Expandida é tudo o que a\nvisão clássica consegue alcançar rolando; Clássica\nrestringe isso à janela que essa visão está mostrando.\nO modo clássico a define como Clássica e a mantém\nassim. O servidor envia os mesmos dados do mapa de\nqualquer forma.
@@ -2176,6 +2181,15 @@ STR_DLGKEYSETUP_MUTEMIC=Silenciar microfone
 STR_PAUSE_NOTE_GAME=Partida pausada
 STR_PAUSE_NOTE_AI=Jogadores IA pausados
 STR_PAUSE_NOTE_WAITING=Aguardando um jogador
+STR_MENU_PAUSE_GAME_LEFT=Pausar partida (restam {number})
+STR_MENU_PAUSE_GAME_IN=Pausar partida (em {number} s)
+STR_MENU_RESUME_GAME_IN=Retomar partida (em {number} s)
+STR_PAUSE_NOTE_BY=Partida pausada por {player}
+STR_PAUSE_NOTE_TIME_LEFT=Tempo restante {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player} tem {number} pausas restantes
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} tem 1 pausa restante
+STR_PAUSE_NOTE_COUNTDOWN=A partida é retomada em {number}
+STR_PAUSE_RESUME_IN=Retomar ({number} s)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Falando — clique para silenciar
@@ -3128,3 +3142,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Partida retomada após {string1}: um jogador entrou
 STR_LV_RESUME_GAME_SOLO=Partida retomada após {string1} (um jogador)
 STR_LV_RESUME_GAME=Partida retomada após {string1}
 STR_LV_RESUME_AI=Jogadores IA retomados após {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Partida retomada após {string1} (limite de tempo da pausa)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Partida retomada após {string1} (o jogador que pausou saiu)

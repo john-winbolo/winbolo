@@ -2008,6 +2008,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Dźwięk pozycyjny
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Dźwięki słychać z tej strony ekranu, po której się dzieją.
 STR_DLGLOBBY_PILLS_HEATED_CB=Bunkry zaczynają rozgniewane
 STR_DLGLOBBY_PILLS_HEATED_TIP=Ta mapa ma bunkry, które zaczynają rozgniewane: strzelają szybciej niż zwykle, dopóki się nie uspokoją. Zaznacz, aby pozostały rozgniewane na początku gry. Bez zaznaczenia każdy bunkier zaczyna ze zwykłą szybkością strzelania.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Pauzy na gracza
+STR_DLGLOBBY_PAUSES_NONE=Brak
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Ile razy każdy gracz może wstrzymać grę dla wszystkich w jednej grze. Brak oznacza, że gracze nie mogą jej wstrzymać.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Okno podglądu
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Blok pól, w którym podgląd mapy jest aktywny wokół\ntwojego czołgu. Rozszerzone to wszystko, do czego może\nprzewinąć klasyczny widok; Klasyczne zawęża to do okna,\nktóre ten widok pokazuje. Tryb klasyczny ustawia je\nna Klasyczne i tak je utrzymuje. Serwer i tak wysyła\nte same dane mapy.
@@ -2172,6 +2177,15 @@ STR_DLGKEYSETUP_MUTEMIC=Wycisz mikrofon
 STR_PAUSE_NOTE_GAME=Gra wstrzymana
 STR_PAUSE_NOTE_AI=Gracze AI wstrzymani
 STR_PAUSE_NOTE_WAITING=Oczekiwanie na gracza
+STR_MENU_PAUSE_GAME_LEFT=Wstrzymaj grę (pozostało: {number})
+STR_MENU_PAUSE_GAME_IN=Wstrzymaj grę (za {number} s)
+STR_MENU_RESUME_GAME_IN=Wznów grę (za {number} s)
+STR_PAUSE_NOTE_BY=Grę wstrzymał gracz {player}
+STR_PAUSE_NOTE_TIME_LEFT=Pozostały czas: {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player}: pozostałe pauzy: {number}
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} ma jeszcze 1 pauzę
+STR_PAUSE_NOTE_COUNTDOWN=Gra zostanie wznowiona za {number}
+STR_PAUSE_RESUME_IN=Wznów (za {number} s)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Mówi — kliknij, aby wyciszyć
@@ -3124,3 +3138,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Grę wznowiono po {string1}: dołączył gracz
 STR_LV_RESUME_GAME_SOLO=Grę wznowiono po {string1} (jeden gracz)
 STR_LV_RESUME_GAME=Grę wznowiono po {string1}
 STR_LV_RESUME_AI=Graczy AI wznowiono po {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Grę wznowiono po {string1} (limit czasu pauzy)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Grę wznowiono po {string1} (gracz, który ją wstrzymał, wyszedł)

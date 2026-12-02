@@ -2013,6 +2013,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Konumsal ses
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Sesler, ekranın olayın geçtiği tarafından gelir.
 STR_DLGLOBBY_PILLS_HEATED_CB=Bunkerler kızgın başlar
 STR_DLGLOBBY_PILLS_HEATED_TIP=Bu haritada kızgın başlayan bunkerler var: sakinleşene kadar normalden hızlı ateş ederler. Oyun başladığında kızgın kalmaları için işaretleyin. İşaretlenmezse her bunker normal atış hızıyla başlar.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Oyuncu başına duraklatma
+STR_DLGLOBBY_PAUSES_NONE=Yok
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Her oyuncunun bir oyunda oyunu herkes için kaç kez duraklatabileceği. Yok, oyuncuların oyunu duraklatamayacağı anlamına gelir.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Genel Bakış penceresi
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Harita Genel Görünümü'nün kendi tankınızın etrafında\ncanlı tuttuğu kare bloğu. Genişletilmiş, klasik\ngörünümün kaydırabileceği her şeydir; Klasik ise\nbunu o görünümün gösterdiği pencereye daraltır.\nKlasik mod bunu Klasik'e ayarlar ve öyle tutar.\nSunucu her durumda aynı harita verisini gönderir.
@@ -2177,6 +2182,15 @@ STR_DLGKEYSETUP_MUTEMIC=Mikrofonu Sustur
 STR_PAUSE_NOTE_GAME=Oyun duraklatıldı
 STR_PAUSE_NOTE_AI=YZ oyuncuları duraklatıldı
 STR_PAUSE_NOTE_WAITING=Bir oyuncu bekleniyor
+STR_MENU_PAUSE_GAME_LEFT=Oyunu Duraklat ({number} hak kaldı)
+STR_MENU_PAUSE_GAME_IN=Oyunu Duraklat ({number} sn sonra)
+STR_MENU_RESUME_GAME_IN=Oyunu Sürdür ({number} sn sonra)
+STR_PAUSE_NOTE_BY=Oyun {player} tarafından duraklatıldı
+STR_PAUSE_NOTE_TIME_LEFT=Kalan süre {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player} oyuncusunun {number} duraklatma hakkı kaldı
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} oyuncusunun 1 duraklatma hakkı kaldı
+STR_PAUSE_NOTE_COUNTDOWN=Oyun {number} sn sonra sürdürülecek
+STR_PAUSE_RESUME_IN=Sürdür ({number} sn)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Konuşuyor — susturmak için tıklayın
@@ -3127,3 +3141,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Oyun sürdürüldü (duraklama süresi: {string1}):
 STR_LV_RESUME_GAME_SOLO=Oyun sürdürüldü (duraklama süresi: {string1}, tek oyunculu)
 STR_LV_RESUME_GAME=Oyun sürdürüldü (duraklama süresi: {string1})
 STR_LV_RESUME_AI=YZ oyuncuları sürdürüldü (duraklama süresi: {string1})
+STR_LV_RESUME_GAME_TIME_LIMIT=Oyun sürdürüldü (duraklama süresi: {string1}; duraklatma süre sınırı doldu)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Oyun sürdürüldü (duraklama süresi: {string1}; duraklatan oyuncu oyundan ayrıldı)

@@ -2013,6 +2013,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Räumlicher Klang
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Geräusche kommen von der Seite des Bildschirms, auf der sie passieren.
 STR_DLGLOBBY_PILLS_HEATED_CB=Bunker starten zornig
 STR_DLGLOBBY_PILLS_HEATED_TIP=Diese Karte hat Bunker, die zornig starten: Sie feuern schneller als normal, bis sie sich beruhigen. Ankreuzen, damit sie beim Spielstart zornig bleiben. Ohne Haken startet jeder Bunker mit seiner normalen Feuerrate.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Pausen pro Spieler
+STR_DLGLOBBY_PAUSES_NONE=Keine
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Wie oft jeder Spieler in einem Spiel das Spiel für alle pausieren darf. Keine bedeutet, dass Spieler es nicht pausieren können.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Übersichtsfenster
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Welchen Kachelblock die Kartenübersicht rund um deinen\neigenen Panzer aktuell hält. Erweitert ist alles, wohin die\nklassische Ansicht scrollen kann; Klassisch schränkt es auf\ndas Fenster ein, das diese Ansicht gerade zeigt. Der\nklassische Modus setzt es auf Klassisch und hält es dort.\nDer Server sendet die gleichen Kartendaten so oder so.
@@ -2177,6 +2182,15 @@ STR_DLGKEYSETUP_MUTEMIC=Mikrofon stummschalten
 STR_PAUSE_NOTE_GAME=Spiel pausiert
 STR_PAUSE_NOTE_AI=KI-Spieler pausiert
 STR_PAUSE_NOTE_WAITING=Warten auf einen Spieler
+STR_MENU_PAUSE_GAME_LEFT=Spiel pausieren ({number} übrig)
+STR_MENU_PAUSE_GAME_IN=Spiel pausieren (in {number} s)
+STR_MENU_RESUME_GAME_IN=Spiel fortsetzen (in {number} s)
+STR_PAUSE_NOTE_BY=Spiel pausiert von {player}
+STR_PAUSE_NOTE_TIME_LEFT=Verbleibende Zeit {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player} hat noch {number} Pausen
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} hat noch 1 Pause
+STR_PAUSE_NOTE_COUNTDOWN=Spiel wird fortgesetzt in {number}
+STR_PAUSE_RESUME_IN=Fortsetzen ({number} s)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Spricht — zum Stummschalten klicken
@@ -3127,3 +3141,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Spiel fortgesetzt nach {string1}: Ein Spieler ist b
 STR_LV_RESUME_GAME_SOLO=Spiel fortgesetzt nach {string1} (Einzelspieler)
 STR_LV_RESUME_GAME=Spiel fortgesetzt nach {string1}
 STR_LV_RESUME_AI=KI-Spieler fortgesetzt nach {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Spiel fortgesetzt nach {string1} (Pausenzeitlimit)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Spiel fortgesetzt nach {string1} (der Spieler, der pausiert hat, hat das Spiel verlassen)

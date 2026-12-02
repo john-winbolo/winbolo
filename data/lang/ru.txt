@@ -2012,6 +2012,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Позиционный звук
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Звуки слышны с той стороны экрана, где они происходят.
 STR_DLGLOBBY_PILLS_HEATED_CB=Бункеры начинают разозлёнными
 STR_DLGLOBBY_PILLS_HEATED_TIP=На этой карте есть бункеры, которые начинают разозлёнными: они стреляют быстрее обычного, пока не успокоятся. Отметьте, чтобы они оставались разозлёнными в начале игры. Без отметки каждый бункер начинает с обычной скорострельностью.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Пауз на игрока
+STR_DLGLOBBY_PAUSES_NONE=Нет
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Сколько раз каждый игрок может приостановить игру для всех в течение одной игры. «Нет» означает, что игроки не могут её приостановить.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Окно обзора
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Какой блок клеток вокруг вашего танка Обзор карты\nдержит живым. «Расширенное» — это всё, что может\nохватить прокруткой классический вид; «Классическое»\nсужает его до окна, которое показывает этот вид.\nКлассический режим переключает его на «Классическое»\nи удерживает в этом положении. Сервер в любом случае\nприсылает те же данные карты.
@@ -2176,6 +2181,15 @@ STR_DLGKEYSETUP_MUTEMIC=Заглушить микрофон
 STR_PAUSE_NOTE_GAME=Игра приостановлена
 STR_PAUSE_NOTE_AI=Игроки ИИ приостановлены
 STR_PAUSE_NOTE_WAITING=Ожидание игрока
+STR_MENU_PAUSE_GAME_LEFT=Приостановить игру (осталось: {number})
+STR_MENU_PAUSE_GAME_IN=Приостановить игру (через {number} с)
+STR_MENU_RESUME_GAME_IN=Возобновить игру (через {number} с)
+STR_PAUSE_NOTE_BY=Игру приостановил игрок {player}
+STR_PAUSE_NOTE_TIME_LEFT=Осталось времени: {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player}: осталось пауз: {number}
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player}: осталась 1 пауза
+STR_PAUSE_NOTE_COUNTDOWN=Игра возобновится через {number}
+STR_PAUSE_RESUME_IN=Возобновить (через {number} с)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Говорит — нажмите, чтобы заглушить
@@ -3128,3 +3142,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Игра возобновлена спустя {str
 STR_LV_RESUME_GAME_SOLO=Игра возобновлена спустя {string1} (один игрок)
 STR_LV_RESUME_GAME=Игра возобновлена спустя {string1}
 STR_LV_RESUME_AI=Игроки ИИ возобновлены спустя {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Игра возобновлена спустя {string1} (истёк лимит времени паузы)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Игра возобновлена спустя {string1} (игрок, приостановивший игру, вышел)

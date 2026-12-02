@@ -2065,6 +2065,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Sonido posicional
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Los sonidos se oyen desde el lado de la pantalla donde ocurren.
 STR_DLGLOBBY_PILLS_HEATED_CB=Los búnkeres empiezan enfadados
 STR_DLGLOBBY_PILLS_HEATED_TIP=Este mapa tiene búnkeres que empiezan enfadados: disparan más rápido de lo normal hasta que se calman. Marca esto para que sigan enfadados cuando empiece la partida. Sin marcar, cada búnker empieza con su cadencia normal.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Pausas por jugador
+STR_DLGLOBBY_PAUSES_NONE=Ninguna
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Cuántas veces puede cada jugador pausar la partida para todos durante una partida. Ninguna significa que los jugadores no pueden pausarla.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Ventana del mapa general
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=El bloque de casillas que el mapa general mantiene\nactualizado alrededor de tu tanque. Ampliado es todo lo\nque la vista clásica puede recorrer; Clásico lo reduce a\nla ventana que esa vista está mostrando. El modo clásico\nlo ajusta a Clásico y lo mantiene así. El servidor envía\nlos mismos datos del mapa en ambos casos.
@@ -2178,6 +2183,15 @@ STR_DLGKEYSETUP_MUTEMIC=Silenciar micrófono
 STR_PAUSE_NOTE_GAME=Partida en pausa
 STR_PAUSE_NOTE_AI=Jugadores IA en pausa
 STR_PAUSE_NOTE_WAITING=Esperando a un jugador
+STR_MENU_PAUSE_GAME_LEFT=Pausar partida (restantes: {number})
+STR_MENU_PAUSE_GAME_IN=Pausar partida (en {number} s)
+STR_MENU_RESUME_GAME_IN=Reanudar partida (en {number} s)
+STR_PAUSE_NOTE_BY=Partida pausada por {player}
+STR_PAUSE_NOTE_TIME_LEFT=Tiempo restante {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player} tiene {number} pausas restantes
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} tiene 1 pausa restante
+STR_PAUSE_NOTE_COUNTDOWN=La partida se reanuda en {number}
+STR_PAUSE_RESUME_IN=Reanudar ({number} s)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Hablando — clic para silenciar
@@ -3128,3 +3142,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Partida reanudada tras {string1}: se unió un jugad
 STR_LV_RESUME_GAME_SOLO=Partida reanudada tras {string1} (un solo jugador)
 STR_LV_RESUME_GAME=Partida reanudada tras {string1}
 STR_LV_RESUME_AI=Jugadores IA reanudados tras {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Partida reanudada tras {string1} (límite de tiempo de pausa)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Partida reanudada tras {string1} (el jugador que la pausó abandonó la partida)

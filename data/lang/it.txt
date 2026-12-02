@@ -2015,6 +2015,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Audio posizionale
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=I suoni arrivano dal lato dello schermo in cui avvengono.
 STR_DLGLOBBY_PILLS_HEATED_CB=I bunker partono arrabbiati
 STR_DLGLOBBY_PILLS_HEATED_TIP=Questa mappa ha bunker che partono arrabbiati: sparano più in fretta del normale finché non si calmano. Spunta per lasciarli arrabbiati all'inizio della partita. Senza spunta, ogni bunker parte alla sua cadenza normale.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Pause per giocatore
+STR_DLGLOBBY_PAUSES_NONE=Nessuna
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Quante volte ogni giocatore può mettere in pausa la partita per tutti durante una partita. Nessuna significa che i giocatori non possono metterla in pausa.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Finestra panoramica
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Il blocco di tile che la panoramica della mappa tiene\naggiornato intorno al tuo tank. Estesa è tutto ciò su cui\npuò scorrere la vista classica; Classica lo restringe alla\nfinestra che quella vista sta mostrando. La modalità\nclassica lo imposta su Classica e lo mantiene così. Il\nserver invia sempre gli stessi dati della mappa.
@@ -2179,6 +2184,15 @@ STR_DLGKEYSETUP_MUTEMIC=Disattiva microfono
 STR_PAUSE_NOTE_GAME=Partita in pausa
 STR_PAUSE_NOTE_AI=Giocatori AI in pausa
 STR_PAUSE_NOTE_WAITING=In attesa di un giocatore
+STR_MENU_PAUSE_GAME_LEFT=Metti in pausa la partita ({number} rimaste)
+STR_MENU_PAUSE_GAME_IN=Metti in pausa la partita (tra {number} s)
+STR_MENU_RESUME_GAME_IN=Riprendi la partita (tra {number} s)
+STR_PAUSE_NOTE_BY=Partita messa in pausa da {player}
+STR_PAUSE_NOTE_TIME_LEFT=Tempo rimasto {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player} ha ancora {number} pause
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} ha ancora 1 pausa
+STR_PAUSE_NOTE_COUNTDOWN=La partita riprende tra {number}
+STR_PAUSE_RESUME_IN=Riprendi ({number} s)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Parla — clicca per disattivare
@@ -3129,3 +3143,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Partita ripresa dopo {string1}: un giocatore è ent
 STR_LV_RESUME_GAME_SOLO=Partita ripresa dopo {string1} (giocatore singolo)
 STR_LV_RESUME_GAME=Partita ripresa dopo {string1}
 STR_LV_RESUME_AI=Giocatori AI ripresi dopo {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Partita ripresa dopo {string1} (limite di tempo della pausa)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Partita ripresa dopo {string1} (il giocatore che l'aveva messa in pausa è uscito)

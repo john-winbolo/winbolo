@@ -2013,6 +2013,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Son positionnel
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Les sons viennent du côté de l'écran où ils se produisent.
 STR_DLGLOBBY_PILLS_HEATED_CB=Les pillbox démarrent en colère
 STR_DLGLOBBY_PILLS_HEATED_TIP=Cette carte a des pillbox qui démarrent en colère : ils tirent plus vite que la normale jusqu'à ce qu'ils se calment. Cochez pour qu'ils restent en colère au début de la partie. Décoché, chaque pillbox démarre à sa cadence normale.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Pauses par joueur
+STR_DLGLOBBY_PAUSES_NONE=Aucune
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Combien de fois chaque joueur peut mettre la partie en pause pour tout le monde au cours d'une partie. Aucune signifie que les joueurs ne peuvent pas la mettre en pause.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Fenêtre d'ensemble
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Le bloc de cases que la vue d'ensemble de la carte garde\nà jour autour de votre tank. Étendu correspond à tout ce\nvers quoi la vue classique peut défiler ; Classique le\nréduit à la fenêtre que cette vue affiche. Le mode\nclassique le règle sur Classique et l'y maintient. Le\nserveur envoie les mêmes données de la carte dans les\ndeux cas.
@@ -2177,6 +2182,15 @@ STR_DLGKEYSETUP_MUTEMIC=Couper le micro
 STR_PAUSE_NOTE_GAME=Partie en pause
 STR_PAUSE_NOTE_AI=Joueurs IA en pause
 STR_PAUSE_NOTE_WAITING=En attente d'un joueur
+STR_MENU_PAUSE_GAME_LEFT=Mettre en pause (restant : {number})
+STR_MENU_PAUSE_GAME_IN=Mettre en pause (dans {number} s)
+STR_MENU_RESUME_GAME_IN=Reprendre la partie (dans {number} s)
+STR_PAUSE_NOTE_BY=Partie mise en pause par {player}
+STR_PAUSE_NOTE_TIME_LEFT=Temps restant {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT=Pauses restantes de {player} : {number}
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE=Il reste 1 pause à {player}
+STR_PAUSE_NOTE_COUNTDOWN=La partie reprend dans {number}
+STR_PAUSE_RESUME_IN=Reprendre ({number} s)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Parle — cliquer pour couper
@@ -3127,3 +3141,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Partie reprise après {string1} : un joueur a rejoi
 STR_LV_RESUME_GAME_SOLO=Partie reprise après {string1} (un seul joueur)
 STR_LV_RESUME_GAME=Partie reprise après {string1}
 STR_LV_RESUME_AI=Joueurs IA repris après {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Partie reprise après {string1} (limite de durée de la pause)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Partie reprise après {string1} (le joueur qui l'avait mise en pause est parti)

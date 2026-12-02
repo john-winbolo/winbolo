@@ -2011,6 +2011,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=位置音效
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=聲音從畫面上發生的那一側傳來。
 STR_DLGLOBBY_PILLS_HEATED_CB=碉堡以激怒狀態開始
 STR_DLGLOBBY_PILLS_HEATED_TIP=這張地圖上有以激怒狀態開始的碉堡：它們的射擊速度比正常快，直到平息為止。勾選後，遊戲開始時它們保持激怒狀態。不勾選時，每個碉堡都以正常射速開始。
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=每位玩家的暫停次數
+STR_DLGLOBBY_PAUSES_NONE=無
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=每局遊戲中，每位玩家可以為所有人暫停遊戲的次數。選擇無則玩家不能暫停遊戲。
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=總覽範圍
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=地圖總覽在你坦克周圍持續保持即時的圖格範圍。\n展開是主視角能捲動到的全部範圍；經典則縮小為該畫面\n正在顯示的範圍。經典模式會將其設為經典並保持不變。\n無論哪種情況伺服器送出的地圖資料都相同。
@@ -2175,6 +2180,15 @@ STR_DLGKEYSETUP_MUTEMIC=麥克風靜音
 STR_PAUSE_NOTE_GAME=遊戲已暫停
 STR_PAUSE_NOTE_AI=AI 玩家已暫停
 STR_PAUSE_NOTE_WAITING=正在等待玩家
+STR_MENU_PAUSE_GAME_LEFT=暫停遊戲（剩餘 {number} 次）
+STR_MENU_PAUSE_GAME_IN=暫停遊戲（{number} 秒後）
+STR_MENU_RESUME_GAME_IN=恢復遊戲（{number} 秒後）
+STR_PAUSE_NOTE_BY=遊戲已被 {player} 暫停
+STR_PAUSE_NOTE_TIME_LEFT=剩餘時間 {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player} 還剩 {number} 次暫停
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} 還剩 1 次暫停
+STR_PAUSE_NOTE_COUNTDOWN=遊戲將在 {number} 秒後恢復
+STR_PAUSE_RESUME_IN=恢復（{number} 秒）
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=正在說話，點擊靜音
@@ -3125,3 +3139,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=遊戲在 {string1} 後恢復：有玩家加入
 STR_LV_RESUME_GAME_SOLO=遊戲在 {string1} 後恢復（單人遊戲）
 STR_LV_RESUME_GAME=遊戲在 {string1} 後恢復
 STR_LV_RESUME_AI=AI 玩家在 {string1} 後恢復
+STR_LV_RESUME_GAME_TIME_LIMIT=遊戲在 {string1} 後恢復（已達暫停時間上限）
+STR_LV_RESUME_GAME_PAUSER_LEFT=遊戲在 {string1} 後恢復（暫停遊戲的玩家已離開）
