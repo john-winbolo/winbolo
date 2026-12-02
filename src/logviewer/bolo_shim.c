@@ -28,7 +28,7 @@
 *  bolo_static supplies them. The web viewer's source glob
 *  takes this file in as well.
 *
-*  Three parts:
+*  Four parts:
 *
 *  Part 1 - playersScreenAllience, answered from the
 *  viewer's own players (lv_playersScreenAllience).
@@ -42,6 +42,9 @@
 *
 *  Part 3 - the tank label's icon hooks and the
 *  render-thread test sdl3draw_status.c makes.
+*
+*  Part 4 - utilGetDir, which mapViewDrawTanks calls, with
+*  the body of the game's.
 *
 *  The tank, builder and shell lists and the tile joining
 *  are the game's own: these targets compile
@@ -184,11 +187,6 @@ int serverSimGetTankExplosionSnapshot(struct ServerSim *sim,
   abort();
 }
 
-BYTE utilGetDir(TURNTYPE value) {
-  (void)value;
-  abort();
-}
-
 
 /* ====================================================================
  * Part 3 — tank-label icon hooks (linker-only, return "unavailable").
@@ -240,4 +238,67 @@ bool sdl3ImguiPlayerIsAlly(unsigned char playerNum) {
  * its drawing on the main thread, so the guard is always satisfied here. */
 bool sdl3DrawOnRenderThread(void) {
   return true;
+}
+
+/* ====================================================================
+ * Part 4 - utilGetDir, with the game's body.
+ *
+ * Not a stub: mapViewDrawTanks calls it in the Classic animation mode
+ * (the default) for every tank it draws, to snap a tank facing a
+ * diagonal to the diagonal pixel lattice, and the viewer's map draws its
+ * tanks with mapViewDrawTanks. src/bolo/util.c cannot be compiled into
+ * these targets, so the body is a copy of its utilGetDir.
+ * ==================================================================== */
+
+/*********************************************************
+*NAME:          utilGetDir
+*AUTHOR:        John Morrison
+*CREATION DATE: 26/11/98
+*LAST MODIFIED: 26/11/98
+*PURPOSE:
+*  Converts BRadians to 16 direction (0-16)
+*
+*ARGUMENTS:
+*  value - The angle in brandians
+*********************************************************/
+BYTE utilGetDir(TURNTYPE value) {
+  BYTE returnValue; /* Value to return */
+
+  if (value <= 8) {
+    returnValue = 0;
+  } else if (value <= 24) {
+    returnValue = 1;
+  } else if (value <= 40) {
+    returnValue = 2;
+  } else if (value <= 56) {
+    returnValue = 3;
+  } else if (value <= 72) {
+    returnValue = 4;
+  } else if (value <= 88) {
+    returnValue = 5;
+  } else if (value <= 104) {
+    returnValue = 6;
+  } else if (value <= 120) {
+    returnValue = 7;
+  } else if (value <= 136) {
+    returnValue = 8;
+  } else if (value <= 152) {
+    returnValue = 9;
+  } else if (value <= 168) {
+    returnValue = 10;
+  } else if (value <= 184) {
+    returnValue = 11;
+  } else if (value <= 200) {
+    returnValue = 12;
+  } else if (value <= 216) {
+    returnValue = 13;
+  } else if (value <= 232) {
+    returnValue = 14;
+  } else if (value <= 248) {
+    returnValue = 15;
+  } else {
+    returnValue = 0;
+  }
+
+  return returnValue;
 }

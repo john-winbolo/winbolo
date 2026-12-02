@@ -107,8 +107,16 @@ typedef struct MapViewPreciseCam {
  * integer zoom the sample nearest each edge sits about 0.5 - inset/cellSize
  * texels inside, so 0.05 leaves 1:1 rendering picking every texel exactly
  * while absorbing float error at any scale. Every draw from the atlas goes
- * through here; a raw SDL_FRect against the sheet is the bug returning. */
+ * through here; a raw SDL_FRect against the sheet is the bug returning.
+ *
+ * The value can be set on the compiler command line. SDL's software
+ * renderer cuts a source rectangle to whole pixels, so an inset cell is read
+ * one pixel short and stretched; a build made to compare the Log Viewer's
+ * -image pictures, which are drawn on that renderer, sets it to 0. Temporary:
+ * the override goes with that tool. */
+#ifndef MAPVIEW_ATLAS_INSET
 #define MAPVIEW_ATLAS_INSET 0.05f
+#endif
 
 static inline SDL_FRect mapViewAtlasSrc(int x, int y, int w, int h, int ss) {
     SDL_FRect r;

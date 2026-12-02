@@ -56,6 +56,15 @@ typedef struct LvMapDraw {
 void lvMapDrawSprites(const LvMapDraw *d, void *tanks, void *bullets,
                       void *lgms, float originX, float originY);
 
+/* Where lvMapDrawSprites puts the top left of tank itemNum's picture (from
+   1), with the lists' square 0,0 at originX, originY: the arithmetic of
+   mapViewDrawTanks in the game's animation mode, the Classic mode's diagonal
+   snap included, or with d->simpleTanks that of mapViewDrawTankMarkers (the
+   triangle's centre less half a square). Reads d->scale, d->sheetScale and
+   d->simpleTanks. */
+void lvMapDrawTankPlace(const LvMapDraw *d, void *tanks, int itemNum,
+                        float originX, float originY, float *outX, float *outY);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

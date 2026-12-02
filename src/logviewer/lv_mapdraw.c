@@ -33,7 +33,10 @@
 #include <SDL3/SDL.h>
 
 #include "../gui/sdl3/mapview.h"
+#include "../gui/sdl3/gfx_settings.h"           /* the animation mode */
 #include "../gui/tiles.h"  /* TILE_SIZE_X */
+#include "util.h"                               /* utilGetDir */
+#include "tank_diagonal_snap.h"
 
 #include "lv_mapdraw.h"
 
@@ -112,4 +115,43 @@ void lvMapDrawSprites(const LvMapDraw *d, void *tanks, void *bullets,
     mapViewDrawLGMs(&ctx, (screenLgm *)lgms, listX, listY,
                     tile, tile, 0.0f, 0.0f);
   }
+}
+
+/* The same steps as mapViewDrawTanks (and mapViewDrawTankMarkers) take to
+   place a tank, on the base point lvMapDrawSprites gives them: originX,
+   originY. A change to how those drawers place a tank is a change here
+   too. */
+void lvMapDrawTankPlace(const LvMapDraw *d, void *tanks, int itemNum,
+                        float originX, float originY, float *outX, float *outY) {
+  screenTanks *tks = (screenTanks *)tanks;
+  int mode = (int)gfxGetAnimSmoothness();
+  BYTE mx = 0, my = 0, px = 0, py = 0, frame = 0, playerNum = 0;
+  BYTE wx, wy, angle = 0;
+  char playerName[256];
+  int apx, apy, sqX, sqY;
+
+  screenTanksGetItem(tks, (BYTE)itemNum, &mx, &my, &px, &py, &frame, &playerNum,
+                     playerName);
+  wx = (BYTE)(px << 4);
+  wy = (BYTE)(py << 4);
+  screenTanksGetSubPixel(tks, (BYTE)itemNum, &wx, &wy, &angle);
+
+  apx = (int)px;
+  apy = (int)py;
+  sqX = (int)mx;
+  sqY = (int)my;
+  /* The triangles of the simplified view are not snapped to the diagonal;
+     the sprites in the Classic mode are. */
+  if (!d->simpleTanks && mode != GFX_ANIM_SMOOTH &&
+      mode != GFX_ANIM_MATCH_PIXELATION) {
+    int dx = sqX * 256 + (int)wx;
+    int dy = sqY * 256 + (int)wy;
+    tankDiagonalSnap(utilGetDir((TURNTYPE)angle), &dx, &dy);
+    sqX = 0; apx = dx / 16;
+    sqY = 0; apy = dy / 16;
+  }
+  *outX = originX + spritePositionOffset(mode, d->scale, d->sheetScale,
+                                         sqX, apx, (int)wx);
+  *outY = originY + spritePositionOffset(mode, d->scale, d->sheetScale,
+                                         sqY, apy, (int)wy);
 }
