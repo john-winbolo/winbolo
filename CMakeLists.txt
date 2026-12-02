@@ -5152,6 +5152,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_server_console.c
     tests/unit/test_sim_pause.c
     tests/unit/test_pause_state_codec.c
+    # The due rule of a queued -cmd-stdin line, which WinBoloDS and
+    # WinBoloHeadless --server share: every line is due while the game is
+    # paused.
+    tests/unit/test_cmd_stdin.c
+    src/headless/cmd_stdin.c
     # The T1 memory accessors on server_sim.h that the client's System Info
     # panel reads: the process figures, each bot's Lua heap and the world
     # list counts of a hosted sim.
@@ -6241,6 +6246,7 @@ set(_unit_test_names
     log_roundtrip_slow_tick
     slow_tick_record_rule
     slow_tick_forget
+    slow_tick_paused_frame_no_record
     lv_slow_tick_read
     log_roundtrip_ping
     log_roundtrip_snapshot_tank_stocks
@@ -7413,6 +7419,7 @@ set(_unit_test_names
     sim_pause_recording_round_trip
     sim_pause_notice
     sim_pause_join_sync
+    cmd_stdin_line_due
     client_pause_state_apply
     loopback_game_pause_prediction
     loopback_join_paused_game

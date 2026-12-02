@@ -524,13 +524,11 @@ static void processCmdStdin(CmdStdin *cs) {
         }
 
         uint32_t serverTick = serverSimGetTick(serverSim);
-        /* A paused game's tick stands still, so a line queued for a later
-         * tick would never come due: a resume_game, an exit or a shutdown
-         * would wait for ever. While the game is paused, every queued line
-         * is taken at once, in file order. A script that wants game time
-         * between two lines puts the resume_game first. */
-        bool dueNow = serverSimIsGamePaused(serverSim);
-        if (cmd.tick > serverTick && !dueNow) {
+        /* Without the pause rule of cmdStdinLineDue, a line queued for a
+         * later tick would never come due in a paused game: a resume_game,
+         * an exit or a shutdown would wait for ever. */
+        if (!cmdStdinLineDue(cmd.tick, serverTick,
+                             serverSimIsGamePaused(serverSim))) {
 #ifdef _WIN32
             Sleep(isAsap ? 0 : 10);
 #else

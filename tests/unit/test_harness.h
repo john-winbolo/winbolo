@@ -1538,6 +1538,7 @@ int run_lv_overrun_read(void);
 int run_log_roundtrip_slow_tick(void);
 int run_slow_tick_record_rule(void);
 int run_slow_tick_forget(void);
+int run_slow_tick_paused_frame_no_record(void);
 int run_lv_slow_tick_read(void);
 /* log_Ping's six payload bytes: sender, kind, and two big-endian u16 WORLD
  * coordinates, byte for byte through the writer and back. */
@@ -3674,6 +3675,7 @@ int run_sim_pause_game_state_frozen(void);
 int run_sim_pause_recording_round_trip(void);
 int run_sim_pause_notice(void);
 int run_sim_pause_join_sync(void);
+int run_cmd_stdin_line_due(void);
 int run_client_pause_state_apply(void);
 int run_loopback_game_pause_prediction(void);
 int run_loopback_join_paused_game(void);

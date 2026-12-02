@@ -1527,6 +1527,65 @@ int run_slow_tick_forget(void) {
     return 0;
 }
 
+/* A frame of a paused game adds no log_SlowTick record, however slow, but
+ * it is still the frame before for the next frame
+ * (serverLifecycleSlowTickCheck). A paused game runs no tick, and only the
+ * tick's log write empties the event buffer, so records added during a
+ * pause would stay there for the whole pause. A clock of 1000 counts a
+ * second, so one count is one ms. The limits (slowTickRecordReason): LONG
+ * is a frame over 20 ms; LATE is a gap over 40 ms with a pause over 20 ms. */
+int run_slow_tick_paused_frame_no_record(void) {
+    const double freq = 1000.0;
+    char fname[64];
+    bool added;
+
+    mkTempPath(fname, sizeof(fname), "slowtickpause");
+    remove(fname);
+
+    ServerSim *sim = ut_make_running_sim("Tester");
+    UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim failed");
+
+    logSetStopHook(NULL);
+    logCreate();
+    UT_ASSERT_MSG(logStart(fname, sim, 0, MAX_TANKS, FALSE), "logStart failed");
+    UT_ASSERT(logIsRecording());
+
+    /* The records are on by default; another test may have turned them off. */
+    serverLifecycleSetSlowTickRecord(true);
+    serverLifecycleSlowTickForget();
+
+    /* 1. A normal frame, 5 ms, not paused: under the LONG limit, and the
+     *    first frame (gap 0) is never late. */
+    added = serverLifecycleSlowTickCheck(7u, 1000u, 1005u, freq, false, NULL);
+    UT_ASSERT_MSG(!added, "frame 1 added a record");
+
+    /* 2. 195 ms after frame 1 ends, a frame of 40 ms, paused. Over the LONG
+     *    limit, and LATE too (gap 200, pause 195), but paused: no record. */
+    added = serverLifecycleSlowTickCheck(7u, 1200u, 1240u, freq, true, NULL);
+    UT_ASSERT_MSG(!added, "the paused frame 2 added a record");
+
+    /* 3. 5 ms after frame 2 ends, a frame of 1 ms, not paused. Measured from
+     *    frame 2: gap 45 ms, over the 40 ms gap limit, and pause 5 ms, under
+     *    the 20 ms pause limit, so not LATE; 1 ms is under LONG. Had frame 2
+     *    not been kept as the frame before, this frame would be measured from
+     *    frame 1: gap 245 ms and pause 240 ms, LATE, and a record. */
+    added = serverLifecycleSlowTickCheck(7u, 1245u, 1246u, freq, false, NULL);
+    UT_ASSERT_MSG(!added, "frame 3 added a record: measured from frame 1?");
+
+    /* 4. 20 ms after frame 3 starts, a frame of 40 ms, not paused. Gap 20 ms
+     *    is under the gap limit, so not LATE; 40 ms is over LONG: a record. */
+    added = serverLifecycleSlowTickCheck(7u, 1265u, 1305u, freq, false, NULL);
+    UT_ASSERT_MSG(added, "the slow frame 4 added no record");
+
+    serverLifecycleSlowTickForget();
+    serverLifecycleSetSlowTickRecord(true);
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    remove(fname);
+    return 0;
+}
+
 /* Every log_OverrunStats record in a log, in order, and whether one is the
  * log's last event before LOG_QUIT. Returns the count, or -1 when the stream
  * does not walk. */

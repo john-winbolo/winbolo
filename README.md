@@ -121,7 +121,10 @@ Put a `resume_game` line first if a later line needs game time.
 `WinBoloHeadless --fast` has no pause step and refuses the four pause
 commands. `WinBoloHeadless --server` sends them to the server, which takes
 them only from the host or an admin and must be of this version: an older
-server drops them and every later command.
+server drops them and every later command. The rule that every queued
+line runs at once while the game is paused holds for `WinBoloDS -cmd-stdin`
+and for `WinBoloHeadless --server --cmd-stdin`. `WinBoloHeadless` takes the
+lines after a `pause_game` once the server has told it the game is paused.
 
 ## Tests
 

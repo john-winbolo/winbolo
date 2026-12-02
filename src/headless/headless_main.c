@@ -1007,15 +1007,18 @@ static bool cmdDispatchServer(const CmdLine *cmd) {
   }
 }
 
-/* Drain commands whose tick has arrived. Returns true if the
- * loop should keep running, false on "exit". `fastMode` selects
- * the dispatch table. */
-static bool cmdStreamPump(uint32_t currentTick, bool fastMode) {
+/* Drain commands that are due (cmdStdinLineDue): their tick has
+ * arrived, or the whole game is paused (`gamePaused`). Returns true
+ * if the loop should keep running, false on "exit". `fastMode`
+ * selects the dispatch table. */
+static bool cmdStreamPump(uint32_t currentTick, bool gamePaused, bool fastMode) {
   if (cmdStream == NULL) return true;
   for (;;) {
     CmdLine cmd;
     if (!cmdStdinPeek(cmdStream, &cmd)) return true;     /* EOF */
-    if (cmd.tick > currentTick) return true;             /* not yet due */
+    if (!cmdStdinLineDue(cmd.tick, currentTick, gamePaused)) {
+      return true;                                       /* not yet due */
+    }
     cmdStdinConsume(cmdStream);
     bool keepGoing = fastMode ? cmdDispatchFast(&cmd)
                               : cmdDispatchServer(&cmd);
@@ -2163,7 +2166,9 @@ static void printUsage(const char *prog) {
     "                    each command's tick (- for stdin). With --server, the\n"
     "                    pause_bots, resume_bots, pause_game and resume_game\n"
     "                    ops need a server of this version: an older one\n"
-    "                    drops them and every later command\n"
+    "                    drops them and every later command. With --server,\n"
+    "                    while the game is paused every queued line is taken\n"
+    "                    at once\n"
     "  --seed N         Seed the RNG with N for reproducible runs\n"
     "  --quiet           Suppress non-error output\n"
     "  -nocrashreporting Do not start the crash reporter (same flag as\n"
@@ -2900,7 +2905,8 @@ static int runFastMode(void) {
     if (cmdStream != NULL) {
       uint32_t serverTick = clientSimGetLastServerTick(humanSim);
       uint32_t pumpRef = serverTick > 0 ? serverTick : pumpTick;
-      if (!cmdStreamPump(pumpRef, true)) {
+      /* --fast has no pause step and refuses the pause ops: never paused. */
+      if (!cmdStreamPump(pumpRef, false, true)) {
         if (!optQuiet) {
           fprintf(stderr, "cmd-stdin: exit op received.\n");
         }
@@ -3177,7 +3183,13 @@ static int runNetworkMode(void) {
     if (cmdStream != NULL) {
       uint32_t serverTick = clientSimGetLastServerTick(humanSim);
       uint32_t pumpRef = serverTick > 0 ? serverTick : pumpTick;
-      if (!cmdStreamPump(pumpRef, false)) {
+      /* While the server's game is paused its tick stands still, so every
+       * queued line is due at once. The client learns of the pause from
+       * CTRL_PAUSE_STATE, so the lines after a pause_game become due when
+       * that event has arrived, not at the moment the command is sent. */
+      bool gamePaused =
+          (clientSimGetServerPauseFlags(humanSim) & SIM_PAUSE_FLAG_GAME) != 0;
+      if (!cmdStreamPump(pumpRef, gamePaused, false)) {
         if (!optQuiet) {
           fprintf(stderr, "cmd-stdin: exit op received.\n");
         }

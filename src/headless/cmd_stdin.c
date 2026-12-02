@@ -388,3 +388,7 @@ void cmdStdinConsume(CmdStdin *cs) {
   if (cs == NULL) return;
   cs->havePending = false;
 }
+
+bool cmdStdinLineDue(uint32_t lineTick, uint32_t nowTick, bool gamePaused) {
+  return gamePaused || lineTick <= nowTick;
+}
