@@ -201,31 +201,18 @@ bool bgGameCreate(BgGame *bg, const char *mapFile, SDL_Renderer *renderer) {
         serverInstanceStartup(bg->sim, &cfg);
     }
 
-    SDL_Surface *sheet = tileLoaderBuildSheet(16);
-    if (!sheet) {
-        WB_LOG_ERROR(WB_LOG_CAT_ASSET, "[BgGame] tileLoaderBuildSheet failed");
-        serverSimDestroy(bg->sim);
-        return false;
-    }
-    bg->tilesTex = SDL_CreateTextureFromSurface(renderer, sheet);
-    bgGameBuildSprites(bg, renderer, sheet, gfxGetTextureFilter(), 1);
-    SDL_DestroySurface(sheet);
-    if (bg->tilesTex) {
-        SDL_SetTextureScaleMode(bg->tilesTex,
-                                sdl3DrawScaleModeForFilter(gfxGetTextureFilter()));
-    }
-    if (!bg->tilesTex) {
-        WB_LOG_ERROR(WB_LOG_CAT_ASSET, "[BgGame] SDL_CreateTextureFromSurface failed");
-        bgGameDropSprites(bg, true);
-        serverSimDestroy(bg->sim);
-        return false;
-    }
+    /* No sheet yet: its size follows the zoom the scene is drawn at, which
+     * is known only at the first render. bgGameEnsureTexture builds it
+     * there, once, at that size; scale 0 is one no zoom asks for. Tiles
+     * that cannot be built leave the scene undrawn. */
+    bg->tilesTex = NULL;
+    bg->spritesTex = NULL;
+    bg->spriteAtlas = NULL;
     bg->texRenderer = renderer;
     bg->tilesGeneration = sdl3DrawGetTilesGeneration();
     bg->tilesFilter = gfxGetTextureFilter();
-    /* 1x until the first render knows the zoom (bgGameEnsureTexture). */
-    bg->sheetScale = 1;
-    bg->sheetScaleTried = 1;
+    bg->sheetScale = 0;
+    bg->sheetScaleTried = 0;
 
     bg->valid = true;
     bg->createdTicks = SDL_GetTicks();
