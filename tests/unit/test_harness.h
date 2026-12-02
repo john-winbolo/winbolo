@@ -759,6 +759,9 @@ int run_channel_mux_control_reset_clears_backlog(void);
  * previous-generation read, cold start and the retention window boundary,
  * proven with synthetic byte payloads. */
 int run_spectator_ring(void);
+/* A bot pause on and off reaches the spectator ring as log_Pause and
+ * log_Resume (test_spectator_ring.c). */
+int run_spectator_stream_has_pause_records(void);
 
 /* Spectator ring records without a .wbv log (test_spectator_ring_nolog.c):
  * a registered ring driven by serverSimTick (logWriteTick) populates and a
@@ -1550,6 +1553,19 @@ int run_log_roundtrip_snapshot_tank_stocks(void);
 /* log_TankSetStock carries the player and the four values, and is written only
  * when one of them changed since the last record for that tank. */
 int run_log_roundtrip_tank_stock_record(void);
+/* log_Pause and log_Resume (test_log_roundtrip.c): the payload codec; a
+ * recorded bot pause and game pause; a recording closed during a game pause
+ * or a single player freeze keeps its log_Pause; the wait for a human player;
+ * the single player freeze; logStop writing the events still waiting; and a
+ * pause record from a second thread that holds the threads mutex. */
+int run_pause_record_codec(void);
+int run_log_roundtrip_pause_records(void);
+int run_log_pause_record_at_close(void);
+int run_log_pause_records_no_humans(void);
+int run_log_solo_freeze_records(void);
+int run_log_solo_freeze_record_at_close(void);
+int run_log_stop_keeps_pending_events(void);
+int run_log_pause_record_other_thread(void);
 
 /* Record-and-decode round trip (test_replay_roundtrip.c, on the
  * replay_harness fixture): records a round in which a terrain cell, a base's
@@ -3672,6 +3688,7 @@ int run_sim_pause_manual_not_resumed_by_join(void);
 int run_sim_pause_command(void);
 int run_sim_pause_bots_no_budget_kill(void);
 int run_sim_pause_game_state_frozen(void);
+/* In test_log_roundtrip.c, beside the walk that counts writer ticks. */
 int run_sim_pause_recording_round_trip(void);
 int run_sim_pause_notice(void);
 int run_sim_pause_join_sync(void);
@@ -5178,6 +5195,9 @@ int run_lv_ping_marker(void);
 int run_lv_ping_phase(void);
 int run_lv_dump_ping(void);
 int run_lv_dump_slow_tick(void);
+/* The dump lines and events panel lines of log_Pause and log_Resume
+ * (test_lv_dump.c). */
+int run_lv_pause_event_lines(void);
 /* The log viewer's playback times as text and the ring flashed round an
  * event's place (test_lv_time_fmt.c); and a jump to an event stopping on the
  * event's own tick (test_lv_presentation.c). */

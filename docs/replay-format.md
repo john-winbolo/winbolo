@@ -117,6 +117,21 @@ opcode (`src/bolo/public/log.h`):
 | 4 | `LOG_EVENT_LONG` | opcode + `count:u16` (little-endian) + events |
 | 5 | `LOG_EVENT_SNAPSHOT` | opcode + snapshot body (see below) |
 
+### The end of a recording
+
+Each server frame's events are written as one entry when the frame ends.
+Events the server adds after that, between frames, wait for the next
+frame's entry. When the log closes (`logStop`), the events still waiting,
+followed by the events the round log's stop hook adds, are written as one
+last `LOG_EVENT` entry, of the same form as any other, and then comes
+`LOG_QUIT`. A log closed with no events waiting and none from the hook has
+no such entry. A reader plays the last entry as one more 20 ms step. A
+recording made by an older writer dropped the events still waiting, so its
+last entry, when it has one, holds the stop hook's events alone. One of the
+waiting events is the `log_Pause` of a game that is paused when its log
+closes: a paused game writes no entry, so the record would otherwise not be
+in the file.
+
 ## Events
 
 Events live inside `LOG_EVENT` / `LOG_EVENT_LONG` blocks. From V2 on each
@@ -171,6 +186,8 @@ Selected event types (see the `logitem` enum for the complete list):
 | 72 | `log_OverrunStats` | The server's tick timing and each bot's overruns, as the console's overrun lines print them (below) |
 | 74 | `log_BuilderCheck` | What the server tested when a shell's blast came near a builder who was out, and what it found (below). In the `.wbv` only, never in the spectator stream. Code 73 is reserved for `log_BotHostData` |
 | 75 | `log_SlowTick` | One server frame that took more than 20 ms, or started late, and the time of each of its parts (below) |
+| 76 | `log_Pause` | A pause of the AI players or of the whole game began, or a single player game was stopped: what, who and why (below) |
+| 77 | `log_Resume` | That pause ended: what, who, why and how long it lasted (below) |
 
 ### `log_GameSettings` payload
 
@@ -734,7 +751,8 @@ includes that frame, and it lands in the next entry of the log. The round
 log's stop hook (`serverLifecycleLogRoundEndOverrunStats`, set with
 `logSetStopHook`) writes one more, with the round-end flag, when the round's
 log closes, so a round shorter than 30 seconds still has one. That record
-is the last entry before `LOG_QUIT`. A log that closes without a round
+is the last event of the last entry before `LOG_QUIT` (see "The end of a
+recording" above). A log that closes without a round
 having run since the last round-end record gets none. When the log closes
 on a frame that is a multiple of 1500, the log holds two records with the
 same frame count: the timed one, and the round-end one with the round-end
@@ -867,6 +885,89 @@ other event it does not know, and a recording made before it has none.
 The Log Viewer posts each record as an events panel line of its own kind,
 "Server overruns" (`LV_EVK_OVERRUN`), so the events filter can hide them all,
 and `Log Viewer.exe -dump` prints each one's fields as text.
+
+### `log_Pause` and `log_Resume` payloads
+
+A pause of the AI players or of the whole game, from the start of each pause
+to its end. Built and read by `pauseRecordEncodePause`,
+`pauseRecordEncodeResume`, `pauseRecordDecodePause` and
+`pauseRecordDecodeResume` (`src/bolo/public/pause_record.h`).
+
+`log_Pause`, 3 bytes:
+
+| Bytes | Field | Notes |
+|---|---|---|
+| 0 | Target | `u8`, what was paused (below) |
+| 1 | Who | `u8`, who paused it (below) |
+| 2 | Reason | `u8`, why (below) |
+
+`log_Resume`, 7 bytes:
+
+| Bytes | Field | Notes |
+|---|---|---|
+| 0 | Target | `u8`, what was resumed |
+| 1 | Who | `u8`, who ended the pause |
+| 2 | Reason | `u8`, the cause that held the pause until it ended |
+| 3–6 | Length | Big-endian `u32`, the wall time the pause lasted in ms, from its `log_Pause` to this record. 4294967295 is the most it holds |
+
+Target (`SimPauseTarget`, `src/bolo/public/server_sim.h`):
+
+| Value | Meaning |
+|---|---|
+| 0 | The AI players: the bots stop, the humans and the game go on |
+| 1 | The whole game |
+
+Who (`src/bolo/public/pause_state.h`):
+
+| Value | Meaning |
+|---|---|
+| 0–15 | The player slot of the host or admin who did it |
+| 254 | The server console or `-cmd-stdin` (`SIM_PAUSE_WHO_CONSOLE`) |
+| 255 | Nobody: the server did it itself (`SIM_PAUSE_WHO_NONE`) |
+
+Reason (`SimPauseReason`, `src/bolo/public/pause_state.h`):
+
+| Value | Meaning |
+|---|---|
+| 1 | Manual: the host, an admin or the server console |
+| 2 | No human players: `-pausewhenempty` waits for one. Who is 255. A resume for this reason is a human player joining |
+| 3 | A player's timeout. Defined, and written by nothing today |
+| 4 | A player's timeout reached its longest length. Defined, and written by nothing today |
+| 5 | The player who paused left the game. Defined, and written by nothing today |
+| 6 | Single player: the game client stopped its own game (the player's pause, the pause menu, Settings, a tutorial message, the save map dialog, the Steam overlay, a lost controller, the app in the background, or a hidden browser page). Target 1, who 255 |
+
+0 is not written. A reader shows a value it does not know as a pause or a
+resume with no more detail.
+
+Written by the server (`refreshPause`, `src/server/sim/server_sim_pause.c`)
+when the AI players' pause or the game pause comes on and when it goes off.
+The game pause has two causes, a manual pause and the wait for a human
+player, and is on while either is; a change from one cause to the other while
+the game stays paused writes no record. The reason of a resume is the cause
+that held the pause just before it ended. The game client writes the
+single player pair (`serverSimNoteSoloFreeze`) when it stops its own server's
+frames and when it starts them again; the server's pause state does not
+change for it.
+
+A paused game writes no entry, so a game pause's two records are written in
+the same entry: the first entry after the resume. A pause of the AI players
+does not stop the game, so its two records are in entries apart in time, as
+far apart as the pause was long. The length is wall time, measured with
+`SDL_GetTicks`, not game time: a game pause stops the game clock, so the
+length is the only record of how long it was. A pause does not change the
+number of ticks recorded. Like any event written in a quiet stretch, though,
+the records split a `LOG_NOEVENTS` run in two, and the Log Viewer spends one
+20 ms playback step reading each `LOG_NOEVENTS` record, so each run they
+split costs one more 20 ms step of playback. When a log closes during a
+pause, the `log_Pause` is in the last entry (see "The end of a recording"),
+and the file has no `log_Resume` for it.
+
+Both are written to the `.wbv` and to the spectator stream. A reader takes
+the fields it knows and skips the rest by the framed length; a record shorter
+than its 3 or 7 bytes is consumed and ignored. A viewer made before these
+records skips them by their framed length, the same as any other event it
+does not know. The Log Viewer posts each as an events panel line of the game
+kind (`LV_EVK_GAME`), and `Log Viewer.exe -dump` prints each one's fields.
 
 ## Snapshot body
 

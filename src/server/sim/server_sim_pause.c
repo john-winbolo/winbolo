@@ -34,14 +34,21 @@
  *  serverSimIsGamePaused and runs serverSimPausedGameFrame
  *  in place of the sim tick. Clients are told the state by
  *  CTRL_PAUSE_STATE, published here on each change of the
- *  flags, the reason or who paused.
+ *  flags, the reason or who paused. The recording is given a
+ *  log_Pause record when a target's flag comes on and a
+ *  log_Resume when it goes off, and the same two for the
+ *  game client's single player freeze
+ *  (serverSimNoteSoloFreeze).
  *********************************************************/
 
 #include <stdio.h>
 #include <string.h>
+#include <SDL3/SDL.h>               /* SDL_GetTicks — the wall time of a pause */
 
 #include "global.h"
 #include "control_event.h"
+#include "log.h"                    /* logAddEventHoldingThreadsMutex, log_Pause, log_Resume */
+#include "pause_record.h"           /* the two records' payloads */
 #include "server_sim.h"
 #include "server_sim_internal.h"
 #include "server_sim_lifecycle.h"   /* the tick steps defined here */
@@ -49,8 +56,44 @@
 /* Frames (20 ms) a second. serverSimPauseFrame runs once a frame. */
 #define PAUSE_FRAMES_PER_SECOND 50u
 
+/* The records carry the target as a SimPauseTarget. */
+BOLO_STATIC_ASSERT(PAUSE_RECORD_TARGET_BOTS == (unsigned)SIM_PAUSE_BOTS &&
+                   PAUSE_RECORD_TARGET_GAME == (unsigned)SIM_PAUSE_GAME,
+                   pause_record_targets_match_sim_pause_targets);
+
 static bool validTarget(SimPauseTarget target) {
     return target == SIM_PAUSE_BOTS || target == SIM_PAUSE_GAME;
+}
+
+/* Add a log_Pause (resume false) or log_Resume record to the recording and
+ * the spectator stream. Every caller holds the threads mutex: the console
+ * and -cmd-stdin, a host's own command and the game client's freeze run on
+ * the main thread, where logAddEvent would drop the record, so this uses
+ * logAddEventHoldingThreadsMutex (log.h). With no recording and no
+ * spectator stream open it adds nothing, as logAddEvent does. */
+static void writePauseRecord(bool resume, SimPauseTarget target, uint8_t who,
+                             uint8_t reason, uint32_t lengthMs) {
+    PauseRecord rec;
+    uint8_t payload[RESUME_RECORD_BYTES];
+    int len;
+
+    rec.target   = (uint8_t)target;
+    rec.who      = who;
+    rec.reason   = reason;
+    rec.lengthMs = lengthMs;
+    len = resume ? pauseRecordEncodeResume(&rec, payload, (int)sizeof(payload))
+                 : pauseRecordEncodePause(&rec, payload, (int)sizeof(payload));
+    if (len > 0) {
+        logAddEventHoldingThreadsMutex(resume ? log_Resume : log_Pause, 0, 0, 0,
+                                       0, (unsigned short)len, (char *)payload);
+    }
+}
+
+/* The cause holding a target's pause now: the manual pause when it is on,
+ * else (only the game has a second cause) no human players. */
+static uint8_t heldReasonNow(const ServerSim *sim, SimPauseTarget target) {
+    return sim->pause.manual[target] ? (uint8_t)SIM_PAUSE_REASON_MANUAL
+                                     : (uint8_t)SIM_PAUSE_REASON_NO_HUMANS;
 }
 
 static uint8_t computeFlags(const ServerSim *sim) {
@@ -94,10 +137,14 @@ void serverSimFillPauseStateEvent(const ServerSim *sim, ControlEvent *evt) {
 
 /* Bring the derived state up to date after any change: the flags, the
  * start frame of each pause that has just come on, the bot manager's flag,
- * a console line for each edge of the flags, and one CTRL_PAUSE_STATE to
- * every subscriber when the flags, the reason or who differ from the last
- * one published. */
-static void refreshPause(ServerSim *sim) {
+ * a console line and a log_Pause or log_Resume record for each edge of the
+ * flags, and one CTRL_PAUSE_STATE to every subscriber when the flags, the
+ * reason or who differ from the last one published. changeWho is who made
+ * this change: the slot or SIM_PAUSE_WHO_CONSOLE of a manual pause or
+ * resume, SIM_PAUSE_WHO_NONE when the server changed the wait for a human
+ * player itself. A log_Resume names it, with the cause that held the pause
+ * until this change; a change of cause with no edge writes no record. */
+static void refreshPause(ServerSim *sim, uint8_t changeWho) {
     uint8_t before = sim->pause.flags;
     uint8_t after  = computeFlags(sim);
     sim->pause.flags = after;
@@ -126,19 +173,42 @@ static void refreshPause(ServerSim *sim) {
                 continue;
             }
             char msg[96];
+            SimPauseTarget target = kEdges[i].target;
             if (is) {
-                sim->pause.sinceFrame[kEdges[i].target] = sim->pause.frames;
+                sim->pause.sinceFrame[target] = sim->pause.frames;
                 const char *text = kEdges[i].on;
                 if (kEdges[i].onNoHumans != NULL &&
-                    !sim->pause.manual[kEdges[i].target]) {
+                    !sim->pause.manual[target]) {
                     text = kEdges[i].onNoHumans;
                 }
                 snprintf(msg, sizeof(msg), "%s", text);
+                /* Who set it: the manual pause's who, or nobody for a wait
+                 * for a human player. */
+                sim->pause.startMs[target] = SDL_GetTicks();
+                writePauseRecord(false, target,
+                                 sim->pause.manual[target]
+                                     ? sim->pause.who[target]
+                                     : (uint8_t)SIM_PAUSE_WHO_NONE,
+                                 heldReasonNow(sim, target), 0);
             } else {
                 snprintf(msg, sizeof(msg), "%s", kEdges[i].off);
+                /* heldReason is still the cause before this change; it is
+                 * brought up to date below. */
+                writePauseRecord(true, target, changeWho,
+                                 sim->pause.heldReason[target],
+                                 pauseRecordLengthMs(SDL_GetTicks() -
+                                                     sim->pause.startMs[target]));
             }
             serverSimConsoleMessage(msg);
         }
+    }
+    /* The cause holding each pause that is on, for the log_Resume that ends
+     * it. */
+    if ((after & SIM_PAUSE_FLAG_BOTS) != 0) {
+        sim->pause.heldReason[SIM_PAUSE_BOTS] = heldReasonNow(sim, SIM_PAUSE_BOTS);
+    }
+    if ((after & SIM_PAUSE_FLAG_GAME) != 0) {
+        sim->pause.heldReason[SIM_PAUSE_GAME] = heldReasonNow(sim, SIM_PAUSE_GAME);
     }
     /* Once for each change, after the console lines. A change of cause
      * with the same flags (a manual game pause turned on or off while the
@@ -177,7 +247,7 @@ bool serverSimSetManualPause(ServerSim *sim, SimPauseTarget target, bool on,
     if (on) {
         sim->pause.who[target] = who;
     }
-    refreshPause(sim);
+    refreshPause(sim, who);
     return true;
 }
 
@@ -257,7 +327,7 @@ void serverSimSetPauseWhenEmpty(ServerSim *sim, bool on) {
     }
     if (!on && sim->pause.waiting) {
         sim->pause.waiting = false;
-        refreshPause(sim);
+        refreshPause(sim, SIM_PAUSE_WHO_NONE);
     }
 }
 
@@ -332,7 +402,7 @@ bool serverSimPauseWhenEmptyCheck(ServerSim *sim) {
     /* -noemptyreset: pause the game where it stands. decideWaiting keeps
      * the wait on a game past tick 0 until a human player connects. */
     sim->pause.waiting = true;
-    refreshPause(sim);
+    refreshPause(sim, SIM_PAUSE_WHO_NONE);
     return false;
 }
 
@@ -373,6 +443,23 @@ void serverSimPauseFrame(ServerSim *sim) {
     bool waiting = decideWaiting(sim);
     if (waiting != sim->pause.waiting) {
         sim->pause.waiting = waiting;
-        refreshPause(sim);
+        refreshPause(sim, SIM_PAUSE_WHO_NONE);
+    }
+}
+
+void serverSimNoteSoloFreeze(ServerSim *sim, bool on) {
+    if (sim == NULL || sim->pause.soloFrozen == on) {
+        return;
+    }
+    sim->pause.soloFrozen = on;
+    if (on) {
+        sim->pause.soloStartMs = SDL_GetTicks();
+        writePauseRecord(false, SIM_PAUSE_GAME, SIM_PAUSE_WHO_NONE,
+                         SIM_PAUSE_REASON_SINGLE_PLAYER, 0);
+    } else {
+        writePauseRecord(true, SIM_PAUSE_GAME, SIM_PAUSE_WHO_NONE,
+                         SIM_PAUSE_REASON_SINGLE_PLAYER,
+                         pauseRecordLengthMs(SDL_GetTicks() -
+                                             sim->pause.soloStartMs));
     }
 }

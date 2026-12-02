@@ -1511,7 +1511,10 @@ typedef enum {
 
 /* Turn a manual pause of one target on or off. who is the player slot that
  * asked, or SIM_PAUSE_WHO_CONSOLE; it is kept as who set the pause when the
- * pause turns on. Returns true when the manual state changed. */
+ * pause turns on, and is the who of the log_Resume record when turning it off
+ * ends the pause. Returns true when the manual state changed. The caller
+ * holds the threads mutex: a pause or resume writes its record with
+ * logAddEventHoldingThreadsMutex (log.h). */
 bool serverSimSetManualPause(ServerSim *sim, SimPauseTarget target, bool on,
                              uint8_t who);
 /* True when a manual pause of the target is on. */
@@ -1548,6 +1551,16 @@ void serverSimSetPauseWhenEmptyNewGame(ServerSim *sim, bool newGame);
 bool serverSimPauseWhenEmptyCheck(ServerSim *sim);
 /* True while the game is paused because no human player is connected. */
 bool serverSimIsPausedForEmpty(const ServerSim *sim);
+/* The single player freeze, for the recording. The game client stops its
+ * hosted server's ticks while a single player game is paused (the player's
+ * own pause, Settings, a tutorial message, and so on). The server's pause
+ * state does not change; this only writes log_Pause when the freeze
+ * begins and log_Resume, with the wall time between, when it ends, both
+ * for the game target with the reason SIM_PAUSE_REASON_SINGLE_PLAYER and
+ * who SIM_PAUSE_WHO_NONE. A second "on" or a second "off" in a row writes
+ * nothing. The caller holds the threads mutex (log.h,
+ * logAddEventHoldingThreadsMutex). */
+void serverSimNoteSoloFreeze(ServerSim *sim, bool on);
 
 /*********************************************************
  *NAME:          serverSimGetNumFielded

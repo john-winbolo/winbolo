@@ -3798,6 +3798,28 @@
 #define STR_LV_SLOW_TICK_PART_SEP                4002
 #define STR_LV_SLOW_TICK_PARTS_END               4003
 
+/* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
+ * the AI players or of the whole game began or ended). {player} is the player
+ * who paused or resumed; {string1} is how long the pause lasted, as m:ss or
+ * h:mm:ss. GAME and AI with no more to their name are the lines for a who or
+ * a reason the viewer does not know. */
+#define STR_LV_PAUSE_GAME_BY                     4014
+#define STR_LV_PAUSE_AI_BY                       4015
+#define STR_LV_PAUSE_GAME_CONSOLE                4016
+#define STR_LV_PAUSE_AI_CONSOLE                  4017
+#define STR_LV_PAUSE_GAME_NO_HUMANS              4018
+#define STR_LV_PAUSE_GAME_SOLO                   4019
+#define STR_LV_PAUSE_GAME                        4020
+#define STR_LV_PAUSE_AI                          4021
+#define STR_LV_RESUME_GAME_BY                    4022
+#define STR_LV_RESUME_AI_BY                      4023
+#define STR_LV_RESUME_GAME_CONSOLE               4024
+#define STR_LV_RESUME_AI_CONSOLE                 4025
+#define STR_LV_RESUME_GAME_NO_HUMANS             4026
+#define STR_LV_RESUME_GAME_SOLO                  4027
+#define STR_LV_RESUME_GAME                       4028
+#define STR_LV_RESUME_AI                         4029
+
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler
  * ------------------------------------------------------- */

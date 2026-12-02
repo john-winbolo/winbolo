@@ -6254,6 +6254,14 @@ set(_unit_test_names
     log_roundtrip_ping
     log_roundtrip_snapshot_tank_stocks
     log_roundtrip_tank_stock_record
+    pause_record_codec
+    log_roundtrip_pause_records
+    log_pause_record_at_close
+    log_pause_records_no_humans
+    log_solo_freeze_records
+    log_solo_freeze_record_at_close
+    log_stop_keeps_pending_events
+    log_pause_record_other_thread
     replay_roundtrip_world
     replay_roundtrip_base_migrate
     replay_roundtrip_base_damage
@@ -7116,6 +7124,7 @@ set(_unit_test_names
     channel_mux_game_channel_still_refuses_at_window
     channel_mux_control_reset_clears_backlog
     spectator_ring
+    spectator_stream_has_pause_records
     spectator_ring_nolog
     spectator_ring_nolog_tick_anchors
     spectator_replay
@@ -8404,6 +8413,7 @@ set(_unit_test_names
     lv_ping_phase
     lv_dump_ping
     lv_dump_slow_tick
+    lv_pause_event_lines
     lv_time_fmt_sums
     lv_time_parse_sums
     lv_event_flash_sums

@@ -23,8 +23,7 @@
  *  - a paused bot: no overrun counted, no budget kill, a brake-only input;
  *  - the game pause: the world is the same before and after, the queued
  *    inputs are taken off, and the clock stands still;
- *  - a recording with a game pause in it plays back to the same world and
- *    the same length as one without;
+ *  - (a recording with a game pause in it is in test_log_roundtrip.c);
  *  - CTRL_PAUSE_STATE: one event per change of the flags and none on a
  *    timer, one in a join sync while a pause is on and none without, and
  *    the client keeping what the last one said;
@@ -73,7 +72,6 @@
 #include "client_net.h"             /* clientBuildInputPacket, clientSimNetSendInput */
 #include "client_connect_state.h"
 #include "client_enums.h"           /* tankButton */
-#include "replay_harness.h"
 #include "loopback_harness.h"
 #include "test_harness.h"
 
@@ -433,67 +431,9 @@ int run_sim_pause_game_state_frozen(void) {
     return 0;
 }
 
-/* Record a game with a 5 s game pause in the middle, and one with none.
- * Each plays back to the world it recorded, and both have the same length:
- * the paused frames wrote nothing to the .wbv. */
-static bool recordGame(const char *tag, bool withPause, ReplayHarness *h,
-                       ReplayFileInfo *info, char *why, size_t whyLen) {
-    memset(h, 0, sizeof(*h));
-    if (!replayHarnessStartRecording(h, tag, "Tester")) {
-        snprintf(why, whyLen, "could not start the recording");
-        return false;
-    }
-    uint32_t frame = 0;
-    for (int f = 0; f < 20; f++) {
-        serverSimLocalTick(h->sim, frame++, NULL, NULL);
-    }
-    if (withPause) {
-        serverSimSetManualPause(h->sim, SIM_PAUSE_GAME, true,
-                                SIM_PAUSE_WHO_CONSOLE);
-        for (uint32_t f = 0; f < 5 * FPS; f++) {
-            serverSimLocalTick(h->sim, frame++, NULL, NULL);
-        }
-        serverSimSetManualPause(h->sim, SIM_PAUSE_GAME, false,
-                                SIM_PAUSE_WHO_CONSOLE);
-    }
-    for (int f = 0; f < 20; f++) {
-        serverSimLocalTick(h->sim, frame++, NULL, NULL);
-    }
-    if (!replayHarnessStopRecording(h) || !replayHarnessDecode(h)) {
-        snprintf(why, whyLen, "could not stop or decode %s", h->path);
-        return false;
-    }
-    if (!replayHarnessCompare(h)) {
-        snprintf(why, whyLen, "%s", replayHarnessDiff(h));
-        return false;
-    }
-    ReplayWorld w;
-    if (!replayHarnessDecodeFile(h->path, &w, info)) {
-        snprintf(why, whyLen, "could not decode %s for its length", h->path);
-        return false;
-    }
-    return true;
-}
-
-int run_sim_pause_recording_round_trip(void) {
-    ReplayHarness a, b;
-    ReplayFileInfo ia, ib;
-    char why[256] = "";
-    memset(&ia, 0, sizeof(ia));
-    memset(&ib, 0, sizeof(ib));
-    bool okA = recordGame("pauseGame", true, &a, &ia, why, sizeof(why));
-    replayHarnessStop(&a);
-    UT_ASSERT_MSG(okA, "the paused game: %s", why);
-    bool okB = recordGame("noPause", false, &b, &ib, why, sizeof(why));
-    replayHarnessStop(&b);
-    UT_ASSERT_MSG(okB, "the plain game: %s", why);
-    UT_ASSERT_MSG(ia.ticks == ib.ticks && ia.totalTimeMs == ib.totalTimeMs,
-                  "the pause must add nothing to the recording "
-                  "(%d ticks %u ms against %d ticks %u ms)",
-                  ia.ticks, (unsigned)ia.totalTimeMs,
-                  ib.ticks, (unsigned)ib.totalTimeMs);
-    return 0;
-}
+/* The recording of a game pause, played back to the same world with no
+ * entry added (sim_pause_recording_round_trip), is in test_log_roundtrip.c,
+ * beside the walk of the log that counts the writer's ticks. */
 
 /* ── How the players are told (CTRL_PAUSE_STATE) ────────────────────── */
 

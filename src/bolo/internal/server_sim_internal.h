@@ -634,6 +634,16 @@ struct ServerSim {
         uint8_t  sentFlags;
         uint8_t  sentReason;
         uint8_t  sentWho;
+        /* For the log_Pause and log_Resume records. heldReason is the
+         * SimPauseReason holding each target's pause after the last change
+         * (the reason a resume names); startMs the SDL_GetTicks time its
+         * flag came on (the length a resume gives). */
+        uint8_t  heldReason[SIM_PAUSE_TARGET_COUNT];
+        uint64_t startMs[SIM_PAUSE_TARGET_COUNT];
+        /* The single player freeze (serverSimNoteSoloFreeze): whether the
+         * game client has the ticks stopped, and since when. */
+        bool     soloFrozen;
+        uint64_t soloStartMs;
     } pause;
 
     /* Map reload — cached compressed map for between-round resets */
