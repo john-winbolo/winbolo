@@ -598,18 +598,30 @@ struct ServerSim {
     int          emptyResetMinutes;  /* Minutes before empty reset (default 5) */
     int32_t      emptyResetTicks;    /* Countdown remaining in 20 ms frames, 50/s: serverSimCheckEmptyReset runs once a frame (-1 = not counting) */
 
-    /* The bot pause and the game pause (server_sim_pause.c). Each is a
-     * manual pause from the host, an admin or the server console, and stays
-     * until a manual resume. frames counts every serverSimLocalTick call, so
-     * the seconds in the status are wall seconds, also while the game clock
-     * is stopped. */
+    /* The bot pause and the game pause (server_sim_pause.c). Each target
+     * has a manual pause from the host, an admin or the server console,
+     * which stays until a manual resume. The game has a second cause,
+     * waiting: with -pausewhenempty on a no-lobby server, a game that has
+     * not started stays paused while no human player is connected. frames
+     * counts every serverSimLocalTick call, so the seconds in the status are
+     * wall seconds, also while the game clock is stopped. */
     struct {
         bool     manual[SIM_PAUSE_TARGET_COUNT];
+        bool     whenEmpty;       /* the -pausewhenempty setting */
+        bool     waiting;         /* the game is paused because no human
+                                     player is connected */
         uint32_t frames;          /* frames since the sim was made */
         uint32_t sinceFrame[SIM_PAUSE_TARGET_COUNT]; /* frames at the start */
         uint8_t  flags;           /* SIM_PAUSE_FLAG_* now on */
         uint8_t  who[SIM_PAUSE_TARGET_COUNT]; /* the slot or SIM_PAUSE_WHO_*
                                                  that turned the pause on */
+        /* The flags, reason and who of the last CTRL_PAUSE_STATE published.
+         * The sim is made zeroed, and an event with no flags always has
+         * reason none and who none, so while sentFlags is 0 the other two
+         * are not compared. */
+        uint8_t  sentFlags;
+        uint8_t  sentReason;
+        uint8_t  sentWho;
     } pause;
 
     /* Map reload — cached compressed map for between-round resets */
@@ -1767,9 +1779,9 @@ void serverSimFillScenarioRulesEvent(const ServerSim *sim, uint8_t seq,
 /* Fill a CTRL_PAUSE_STATE event with the pause state now: the flags, and the
  * reason and who of the game pause when it is on, else of the bot pause,
  * else SIM_PAUSE_REASON_NONE and SIM_PAUSE_WHO_NONE. Defined in
- * server_sim_pause.c, which publishes it on each change of the flags; the
- * sync replay in server_sim_control.c delivers it to a joiner while a pause
- * is on. */
+ * server_sim_pause.c, which publishes it on each change of the flags, the
+ * reason or who; the sync replay in server_sim_control.c delivers it to a
+ * joiner while a pause is on. */
 void serverSimFillPauseStateEvent(const ServerSim *sim,
                                   struct ControlEvent *evt);
 

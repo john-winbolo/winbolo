@@ -114,6 +114,18 @@ because that return is part of the game tick. Bots count as players for
 `-autoclose` and the empty-server reset, so a paused bot game does not
 close or reset. Players see a note on the screen while a pause is on.
 
+`-pausewhenempty` is for servers with no lobby. The game starts paused and
+starts when the first human player joins. Empty here means no human
+player: bots and spectators do not count. Without it, a no-lobby game
+starts at once and any bots play from the start. A game that is waiting
+does not advance, so `-ticks` and `-ticklimit` do not count down until a
+human player joins. A manual game pause still holds the game after a human
+joins: the game starts when the manual pause is also off. `pausestatus`
+shows the game as `paused (no human players, N s)` while it waits, or
+`paused (manual + no human players, N s)` when a manual pause is on too,
+and ends with `pause when empty: on` or `off`. On a lobby server the
+option does nothing, because the lobby already waits for players.
+
 `-cmd-stdin` takes the same commands as `pause_bots`, `resume_bots`,
 `pause_game`, `resume_game` and `pause_status`. While the game is paused,
 its tick stands still, so every queued line runs at once, in file order.

@@ -30,7 +30,11 @@
  *    the client keeping what the last one said;
  *  - a UDP client over the loopback harness: its own tank stays where the
  *    server has it while the game is paused, and a client joining a paused
- *    game is told so. */
+ *    game is told so;
+ *  - -pausewhenempty: a no-lobby game that has not started waits for a
+ *    human player, a bot or a spectator does not start it, a lobby server
+ *    never waits, the cause named with a manual pause on as well, and the
+ *    setting changes nothing in a game it never pauses. */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -38,6 +42,7 @@
 #include <string.h>
 
 #include "global.h"
+#include "bolo_rand.h"
 #include "control_event.h"
 #include "client_command.h"
 #include "everard_map.h"
@@ -877,5 +882,434 @@ int run_loopback_join_paused_game(void) {
     UT_ASSERT_MSG(cleared >= 0,
                   "the joiner's flags did not read 0 within %d pumps of the "
                   "resume", GP_STATE_MAX);
+    return 0;
+}
+
+/* ── -pausewhenempty: waiting for a human player ────────────────────── */
+
+static void localFrames(ServerSim *sim, uint32_t *frame, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        serverSimLocalTick(sim, (*frame)++, NULL, NULL);
+    }
+}
+
+/* With the setting on and no player, the game is paused from its first
+ * frame, for no human players, and its clock stands at 0. A bot does not
+ * start it, and the bot has its tank while it waits. A human does, within
+ * one frame. The human leaving afterwards does not pause the game again. */
+int run_sim_pause_when_empty_starts_paused(void) {
+    static const BYTE kBot = 2;
+    ServerSim *sim = makeEmptyRunningSim();
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(!serverSimGetPauseWhenEmpty(sim));
+    serverSimSetPauseWhenEmpty(sim, true);
+    UT_ASSERT(serverSimGetPauseWhenEmpty(sim));
+    UT_ASSERT_MSG(serverSimGetTick(sim) == 0, "a new game must be at tick 0 (%u)",
+                  (unsigned)serverSimGetTick(sim));
+
+    uint32_t frame = 0;
+    localFrames(sim, &frame, 1);
+    UT_ASSERT_MSG(serverSimIsGamePaused(sim) && serverSimIsPausedForEmpty(sim),
+                  "the game must wait for a human player from its first frame");
+    UT_ASSERT(!serverSimAreBotsPaused(sim));
+    {
+        ControlEvent evt;
+        serverSimFillPauseStateEvent(sim, &evt);
+        UT_ASSERT_MSG(evt.u.pauseState.flags == SIM_PAUSE_FLAG_GAME &&
+                      evt.u.pauseState.reason == SIM_PAUSE_REASON_NO_HUMANS &&
+                      evt.u.pauseState.who == SIM_PAUSE_WHO_NONE,
+                      "event: flags %u reason %u who %u",
+                      (unsigned)evt.u.pauseState.flags,
+                      (unsigned)evt.u.pauseState.reason,
+                      (unsigned)evt.u.pauseState.who);
+    }
+    localFrames(sim, &frame, 5 * FPS);
+    UT_ASSERT_MSG(serverSimGetTick(sim) == 0,
+                  "the clock moved while the game waited (%u)",
+                  (unsigned)serverSimGetTick(sim));
+    UT_ASSERT(serverSimGetPauseSeconds(sim, SIM_PAUSE_GAME) == 5);
+
+    /* A bot joins: the game still waits. */
+    ut_brain_stub_arm(true);
+    ut_brain_stub_lua(true);
+    ut_brain_stub_tick_ok(true);
+    bool added = serverSimCreateBot(sim, kBot, "brains/GoalHunter/init.lua",
+                                    "BotA", aiNone, gameOpen, false, 0, NULL);
+    UT_ASSERT_MSG(added, "serverSimCreateBot failed");
+    UT_ASSERT_MSG(sim->sim.tanks[kBot] != NULL,
+                  "a bot added to a waiting game must have its tank");
+    localFrames(sim, &frame, FPS);
+    UT_ASSERT_MSG(serverSimIsPausedForEmpty(sim) && serverSimGetTick(sim) == 0,
+                  "a bot must not start a waiting game (tick %u)",
+                  (unsigned)serverSimGetTick(sim));
+
+    /* A human joins: the game starts within one frame. */
+    serverSimAddPlayer(sim, 1, "Human", false);
+    localFrames(sim, &frame, 1);
+    UT_ASSERT_MSG(!serverSimIsGamePaused(sim) && !serverSimIsPausedForEmpty(sim),
+                  "a human joining must start the game");
+    localFrames(sim, &frame, 10);
+    uint32_t tickPlaying = serverSimGetTick(sim);
+    UT_ASSERT_MSG(tickPlaying > 0, "the clock must move once the game starts");
+
+    /* The human leaves: the game runs on. */
+    serverSimRemovePlayer(sim, 1);
+    localFrames(sim, &frame, 2 * FPS);
+    UT_ASSERT_MSG(!serverSimIsGamePaused(sim) && !serverSimIsPausedForEmpty(sim),
+                  "the last human leaving must not pause a game that has run");
+    UT_ASSERT_MSG(serverSimGetTick(sim) > tickPlaying,
+                  "the clock must go on after the human leaves (%u, %u)",
+                  (unsigned)tickPlaying, (unsigned)serverSimGetTick(sim));
+
+    serverSimDestroyBots(sim);
+    ut_brain_stub_tick_ok(false);
+    ut_brain_stub_lua(false);
+    ut_brain_stub_arm(false);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* With the setting off, an empty no-lobby game runs from its first frame,
+ * and a human coming and going pauses nothing. */
+int run_sim_pause_when_empty_off(void) {
+    ServerSim *sim = makeEmptyRunningSim();
+    UT_ASSERT(sim != NULL);
+    uint32_t frame = 0;
+    localFrames(sim, &frame, 1);
+    UT_ASSERT_MSG(serverSimGetPauseFlags(sim) == 0 && !serverSimIsPausedForEmpty(sim),
+                  "the game must not wait with the setting off");
+    UT_ASSERT_MSG(serverSimGetTick(sim) > 0,
+                  "the clock must move from the first frame");
+    uint32_t tick = serverSimGetTick(sim);
+
+    serverSimAddPlayer(sim, 1, "Human", false);
+    localFrames(sim, &frame, FPS);
+    UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
+    UT_ASSERT(serverSimGetTick(sim) > tick);
+    tick = serverSimGetTick(sim);
+
+    serverSimRemovePlayer(sim, 1);
+    localFrames(sim, &frame, FPS);
+    UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
+    UT_ASSERT(serverSimGetTick(sim) > tick);
+
+    char status[256];
+    serverSimFormatPauseStatus(sim, status, sizeof(status));
+    UT_ASSERT_MSG(strcmp(status, "bots: running; game: running; "
+                                 "pause when empty: off") == 0,
+                  "status: '%s'", status);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* A lobby server never waits: not in the lobby, and not in a game started
+ * from that lobby with no human player in it. */
+int run_sim_pause_when_empty_lobby(void) {
+    BYTE emap[6000] = E_MAP;
+    ServerSim *sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island",
+                                               gameOpen, false, 0, -1);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimIsLobbyEnabled(sim));
+    UT_ASSERT(serverSimGetState(sim) == serverStateLobby);
+    serverSimSetPauseWhenEmpty(sim, true);
+    frames(sim, 2 * FPS);
+    UT_ASSERT_MSG(serverSimGetPauseFlags(sim) == 0 && !serverSimIsPausedForEmpty(sim),
+                  "a lobby must not wait");
+
+    serverSimStartGame(sim);
+    UT_ASSERT(serverSimGetState(sim) == serverStateRunning);
+    uint32_t frame = 0;
+    localFrames(sim, &frame, FPS);
+    UT_ASSERT_MSG(serverSimGetPauseFlags(sim) == 0 && !serverSimIsPausedForEmpty(sim),
+                  "a game started from a lobby must not wait");
+    UT_ASSERT_MSG(serverSimGetTick(sim) > 0,
+                  "a game started from a lobby must run with no human");
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* The cause named with both causes on. A manual pause is named first, and a
+ * change of cause with the same flags is one event. */
+int run_sim_pause_when_empty_manual(void) {
+    PauseSeen        seen;
+    SubscriberHandle h;
+    char             status[256];
+
+    /* Waiting, then a manual pause, then a human, then the manual pause
+     * off. */
+    ServerSim *sim = makeEmptyRunningSim();
+    UT_ASSERT(sim != NULL);
+    pauseSeenReset(&seen);
+    h = serverSimRegisterSubscriber(sim, pauseCount, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    UT_ASSERT(seen.count == 0);
+    serverSimSetPauseWhenEmpty(sim, true);
+    frames(sim, 1);
+    PAUSE_EXPECT(seen, 1, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_NO_HUMANS,
+                 SIM_PAUSE_WHO_NONE, "waiting");
+    frames(sim, FPS);
+    PAUSE_EXPECT(seen, 1, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_NO_HUMANS,
+                 SIM_PAUSE_WHO_NONE, "a second of waiting");
+
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, true,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    PAUSE_EXPECT(seen, 2, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_MANUAL,
+                 SIM_PAUSE_WHO_CONSOLE, "manual pause on while waiting");
+    serverSimFormatPauseStatus(sim, status, sizeof(status));
+    UT_ASSERT_MSG(strstr(status, "game: paused (manual + no human players, 1 s)") != NULL &&
+                  strstr(status, "pause when empty: on") != NULL,
+                  "status: '%s'", status);
+
+    serverSimAddPlayer(sim, 1, "Human", false);
+    frames(sim, 1);
+    UT_ASSERT_MSG(!serverSimIsPausedForEmpty(sim) && serverSimIsGamePaused(sim),
+                  "a human ends the wait but not the manual pause");
+    PAUSE_EXPECT(seen, 2, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_MANUAL,
+                 SIM_PAUSE_WHO_CONSOLE, "a human joins under a manual pause");
+
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, false,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    PAUSE_EXPECT(seen, 3, 0, SIM_PAUSE_REASON_NONE, SIM_PAUSE_WHO_NONE,
+                 "manual pause off with a human");
+    UT_ASSERT(!serverSimIsGamePaused(sim));
+    serverSimUnregisterSubscriber(sim, h);
+    serverSimDestroy(sim);
+
+    /* The reverse: waiting, a manual pause on and off with no human. The
+     * game stays paused and the cause goes back to no human players. */
+    sim = makeEmptyRunningSim();
+    UT_ASSERT(sim != NULL);
+    pauseSeenReset(&seen);
+    h = serverSimRegisterSubscriber(sim, pauseCount, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    serverSimSetPauseWhenEmpty(sim, true);
+    frames(sim, 1);
+    PAUSE_EXPECT(seen, 1, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_NO_HUMANS,
+                 SIM_PAUSE_WHO_NONE, "waiting again");
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, true,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    PAUSE_EXPECT(seen, 2, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_MANUAL,
+                 SIM_PAUSE_WHO_CONSOLE, "manual pause on");
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, false,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    PAUSE_EXPECT(seen, 3, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_NO_HUMANS,
+                 SIM_PAUSE_WHO_NONE, "manual pause off with no human");
+    UT_ASSERT(serverSimIsGamePaused(sim) && serverSimIsPausedForEmpty(sim));
+    serverSimFormatPauseStatus(sim, status, sizeof(status));
+    UT_ASSERT_MSG(strstr(status, "game: paused (no human players") != NULL,
+                  "status: '%s'", status);
+
+    /* Turning the setting off ends the wait at once: one event. */
+    serverSimSetPauseWhenEmpty(sim, false);
+    PAUSE_EXPECT(seen, 4, 0, SIM_PAUSE_REASON_NONE, SIM_PAUSE_WHO_NONE,
+                 "setting turned off");
+    UT_ASSERT(!serverSimIsGamePaused(sim) && !serverSimIsPausedForEmpty(sim));
+    serverSimUnregisterSubscriber(sim, h);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* The setting, when it never pauses, changes nothing. The same seeded game,
+ * with a human there from before the first frame and two bots, is played
+ * with the setting off and with it on; the human is there the whole time,
+ * so the game never waits, and both must end in the same world. The bots
+ * run the stub brain (a unit test has no Lua brain), so their inputs come
+ * from the normal bot job and its no-input path.
+ *
+ * Returns false, with the step that failed in why, when the sim or a bot
+ * cannot be made or the game was paused at the end. */
+static bool playSeeded(bool whenEmpty, PauseWorld *out, char *why,
+                       size_t whyLen) {
+    static const BoloRandState kSeed = { { 0x12345678u, 0x9abcdef0u,
+                                           0x0fedcba9u, 0x87654321u } };
+    static const BYTE kBots[2] = { 1, 2 };
+    bool ok = true;
+    bolo_rand_restore(&kSeed);
+    ServerSim *sim = ut_make_running_sim("Driver");
+    if (sim == NULL) {
+        snprintf(why, whyLen, "the sim could not be created");
+        return false;
+    }
+    serverSimSetPauseWhenEmpty(sim, whenEmpty);
+    ut_brain_stub_arm(true);
+    ut_brain_stub_lua(true);
+    ut_brain_stub_tick_ok(true);
+    for (int i = 0; i < 2 && ok; i++) {
+        if (!serverSimCreateBot(sim, kBots[i], "brains/GoalHunter/init.lua",
+                                i == 0 ? "BotA" : "BotB", aiNone, gameOpen,
+                                false, 0, NULL)) {
+            snprintf(why, whyLen, "bot %d could not be created", (int)kBots[i]);
+            ok = false;
+        }
+    }
+    if (ok) {
+        uint32_t nextTick = serverSimGetTick(sim) + 1;
+        for (uint32_t f = 0; f < 500; f++) {
+            queueDriveInput(sim, &nextTick);
+            serverSimLocalTick(sim, f, NULL, NULL);
+        }
+        captureWorld(sim, out);
+        if (serverSimGetPauseFlags(sim) != 0) {
+            snprintf(why, whyLen, "the game was paused at the end (flags %u)",
+                     (unsigned)serverSimGetPauseFlags(sim));
+            ok = false;
+        }
+    }
+    serverSimDestroyBots(sim);
+    ut_brain_stub_tick_ok(false);
+    ut_brain_stub_lua(false);
+    ut_brain_stub_arm(false);
+    serverSimDestroy(sim);
+    return ok;
+}
+
+int run_sim_pause_determinism(void) {
+    PauseWorld *off = (PauseWorld *)malloc(sizeof(PauseWorld));
+    PauseWorld *on  = (PauseWorld *)malloc(sizeof(PauseWorld));
+    char whyOff[128] = "";
+    char whyOn[128]  = "";
+    UT_ASSERT(off != NULL && on != NULL);
+    memset(off, 0, sizeof(PauseWorld));
+    memset(on, 0, sizeof(PauseWorld));
+    bool okOff = playSeeded(false, off, whyOff, sizeof(whyOff));
+    bool okOn  = playSeeded(true, on, whyOn, sizeof(whyOn));
+    bool same     = okOff && okOn && memcmp(off, on, sizeof(PauseWorld)) == 0;
+    uint32_t tick = off->tick;
+    bool botTanks = off->tanks[1].inUse && off->tanks[2].inUse;
+    free(off);
+    free(on);
+    UT_ASSERT_MSG(okOff, "the game with the setting off: %s", whyOff);
+    UT_ASSERT_MSG(okOn, "the game with the setting on: %s", whyOn);
+    UT_ASSERT_MSG(tick >= 500, "the game must have run (tick %u)", (unsigned)tick);
+    UT_ASSERT_MSG(botTanks, "both bots must have a tank in the game");
+    UT_ASSERT_MSG(same, "-pausewhenempty changed a game it never paused");
+    return 0;
+}
+
+/* Over the loopback harness: what setup saw of the server before the
+ * client connected. */
+typedef struct {
+    bool     waited;   /* paused for no human players after the frames */
+    uint32_t tick;     /* the game clock after them */
+} WaitSetup;
+
+#define WAIT_SETUP_FRAMES 50
+
+/* Run on the fresh no-lobby server before the client connects: the setting
+ * on, then frames with nobody in the server. */
+static void wsPauseWhenEmpty(LoopbackHarness *h, void *user) {
+    WaitSetup *ws = (WaitSetup *)user;
+    serverSimSetPauseWhenEmpty(h->sim, true);
+    for (uint32_t f = 0; f < WAIT_SETUP_FRAMES; f++) {
+        serverSimLocalTick(h->sim, f, NULL, NULL);
+    }
+    ws->waited = serverSimIsGamePaused(h->sim) && serverSimIsPausedForEmpty(h->sim);
+    ws->tick   = serverSimGetTick(h->sim);
+}
+
+static bool wsServerRunning(LoopbackHarness *h, void *user) {
+    (void)user;
+    return !serverSimIsGamePaused(h->sim);
+}
+
+static bool wsInGameNothingPaused(LoopbackHarness *h, void *user) {
+    return gpHaveTank(h, user) && gpNothingPaused(h, user);
+}
+
+/* A server with the setting on waits at tick 0 with nobody in it. A UDP
+ * client joins: the server's game starts within a bounded number of
+ * frames, its clock moves, and the client reads nothing paused once it is
+ * in the game. */
+int run_loopback_join_waiting_server(void) {
+    LoopbackHarness h;
+    WaitSetup       ws;
+
+    memset(&h, 0, sizeof(h));
+    memset(&ws, 0, sizeof(ws));
+    if (!loopbackHarnessStartPrepared(&h, "FirstHuman", false, NULL, 0x9A07Eu,
+                                      wsPauseWhenEmpty, &ws)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("harness start failed");
+    }
+    loopbackHarnessUseVirtualClock(&h, true);
+    if (!ws.waited || ws.tick != 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the server must wait at tick 0 for %d frames with nobody in "
+                "it (waited %d, tick %u)", WAIT_SETUP_FRAMES, (int)ws.waited,
+                (unsigned)ws.tick);
+    }
+    if (loopbackHarnessPumpUntil(&h, GP_CONNECT_MAX, gpConnected, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the client never connected to the waiting server");
+    }
+    int startedAt = loopbackHarnessPumpUntil(&h, GP_STATE_MAX, wsServerRunning,
+                                             NULL);
+    if (startedAt < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the join did not start the game within %d pumps", GP_STATE_MAX);
+    }
+    uint32_t tickStarted = serverSimGetTick(h.sim);
+    loopbackHarnessPumpUntil(&h, GP_SETTLE, NULL, NULL);
+    uint32_t tickLater = serverSimGetTick(h.sim);
+    if (tickLater <= tickStarted) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the server clock did not move after the join (%u, %u)",
+                (unsigned)tickStarted, (unsigned)tickLater);
+    }
+    int clearAt = loopbackHarnessPumpUntil(&h, GP_ESTABLISH_MAX,
+                                           wsInGameNothingPaused, NULL);
+    bool paused = serverSimIsGamePaused(h.sim);
+    loopbackHarnessStop(&h);
+    UT_ASSERT_MSG(clearAt >= 0,
+                  "the client never had its tank with nothing paused within "
+                  "%d pumps", GP_ESTABLISH_MAX);
+    UT_ASSERT_MSG(!paused, "the server's game paused again");
+    return 0;
+}
+
+#define WS_SPECTATOR_CONNECT_MAX 600
+#define WS_SPECTATOR_FRAMES      100
+
+static bool wsSpectating(LoopbackHarness *h, void *user) {
+    (void)user;
+    return clientSimGetConnectState(h->cs) == CLIENT_CONNECT_SPECTATING;
+}
+
+/* A spectator holds no player slot, so one that connects to a waiting
+ * server does not start the game. */
+int run_loopback_spectator_does_not_start_waiting_game(void) {
+    LoopbackHarness h;
+
+    memset(&h, 0, sizeof(h));
+    if (!loopbackHarnessStartSpectator(&h, "Viewer", 0x9A08Eu)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("spectator harness start failed");
+    }
+    threadsWaitForMutex();
+    serverSimSetPauseWhenEmpty(h.sim, true);
+    uint32_t tick0 = serverSimGetTick(h.sim);
+    threadsReleaseMutex();
+    if (tick0 != 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the server's game must be at tick 0 before the first frame "
+                "(%u)", (unsigned)tick0);
+    }
+    if (loopbackHarnessPumpUntil(&h, WS_SPECTATOR_CONNECT_MAX, wsSpectating,
+                                 NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the spectator never reached SPECTATING within %d pumps",
+                WS_SPECTATOR_CONNECT_MAX);
+    }
+    loopbackHarnessPumpUntil(&h, WS_SPECTATOR_FRAMES, NULL, NULL);
+    bool     waiting = serverSimIsGamePaused(h.sim) &&
+                       serverSimIsPausedForEmpty(h.sim);
+    uint32_t tick    = serverSimGetTick(h.sim);
+    BYTE     humans  = serverSimGetNumHumans(h.sim);
+    loopbackHarnessStop(&h);
+    UT_ASSERT_MSG(humans == 0, "a spectator must not count as a human (%u)",
+                  (unsigned)humans);
+    UT_ASSERT_MSG(waiting && tick == 0,
+                  "a spectator started the waiting game (waiting %d, tick %u)",
+                  (int)waiting, (unsigned)tick);
     return 0;
 }

@@ -1485,15 +1485,20 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  * the game time and the scenario on_tick hook do not go on, and no bot
  * thinks. Clients stay connected.
  *
- * A pause has one cause: a manual order from the host, an admin or the
- * server console. It stays until a manual resume of the same target; a
- * human joining does not end it. A paused bot is never killed by the brain
- * time budget, and it is given no backlog of think time on resume.
+ * A pause has two causes. A manual order from the host, an admin or the
+ * server console pauses either target; it stays until a manual resume of
+ * the same target, and a human joining does not end it. The game target
+ * has a second cause, no human player (the -pausewhenempty setting below):
+ * a no-lobby game that has not started stays paused while no human player
+ * is connected, and starts when one connects. The game is paused while
+ * either cause is on. A paused bot is never killed by the brain time
+ * budget, and it is given no backlog of think time on resume.
  *
  * Every player client is told the pause state by CTRL_PAUSE_STATE: once
- * each time the flags change, and in the join sync of a client that joins
- * while a pause is on. The bits of the flags (SIM_PAUSE_FLAG_*) and the
- * values the event carries are in pause_state.h. */
+ * each time the flags, the reason or who paused change, and in the join
+ * sync of a client that joins while a pause is on. The bits of the flags
+ * (SIM_PAUSE_FLAG_*) and the values the event carries are in
+ * pause_state.h. */
 typedef enum {
     SIM_PAUSE_BOTS = 0,
     SIM_PAUSE_GAME = 1,
@@ -1517,8 +1522,16 @@ uint8_t serverSimGetPauseFlags(const ServerSim *sim);
 /* Whole seconds the target has been paused; 0 when it is not paused. */
 uint32_t serverSimGetPauseSeconds(const ServerSim *sim, SimPauseTarget target);
 /* One line of text for the console "pausestatus" command, for example
- * "bots: paused (manual, 12 s); game: running". */
+ * "bots: paused (manual, 12 s); game: running; pause when empty: off". */
 void serverSimFormatPauseStatus(const ServerSim *sim, char *buf, size_t bufSize);
+/* The -pausewhenempty setting. With it on, a no-lobby server's game that
+ * has not started stays paused while no human player is connected, and
+ * starts when one connects. Bots and spectators do not start it. Off by
+ * default. */
+void serverSimSetPauseWhenEmpty(ServerSim *sim, bool on);
+bool serverSimGetPauseWhenEmpty(const ServerSim *sim);
+/* True while the game is paused because no human player is connected. */
+bool serverSimIsPausedForEmpty(const ServerSim *sim);
 
 /*********************************************************
  *NAME:          serverSimGetNumFielded

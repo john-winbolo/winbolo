@@ -20,15 +20,18 @@
  *Filename:      server_sim_pause.c
  *Author:        John Morrison
  *Purpose:
- *  The bot pause and the game pause (server_sim.h): the
- *  manual pause of each target, set by the host, an admin
- *  or the server console, the seconds each pause has been
- *  on and the status line for the console. The bot manager
- *  reads botMgr.paused; serverSimLocalTick reads
+ *  The bot pause and the game pause (server_sim.h). A
+ *  pause has two causes: the manual pause of each target,
+ *  set by the host, an admin or the server console, and,
+ *  for the game only, no human player (-pausewhenempty):
+ *  a no-lobby game that has not started waits for a human
+ *  player. Also the seconds each pause has been on and the
+ *  status line for the console. The bot manager reads
+ *  botMgr.paused; serverSimLocalTick reads
  *  serverSimIsGamePaused and runs serverSimPausedGameFrame
  *  in place of the sim tick. Clients are told the state by
  *  CTRL_PAUSE_STATE, published here on each change of the
- *  flags.
+ *  flags, the reason or who paused.
  *********************************************************/
 
 #include <stdio.h>
@@ -52,7 +55,7 @@ static uint8_t computeFlags(const ServerSim *sim) {
     if (sim->pause.manual[SIM_PAUSE_BOTS]) {
         flags |= SIM_PAUSE_FLAG_BOTS;
     }
-    if (sim->pause.manual[SIM_PAUSE_GAME]) {
+    if (sim->pause.manual[SIM_PAUSE_GAME] || sim->pause.waiting) {
         flags |= SIM_PAUSE_FLAG_GAME;
     }
     return flags;
@@ -68,12 +71,18 @@ void serverSimFillPauseStateEvent(const ServerSim *sim, ControlEvent *evt) {
     }
     evt->u.pauseState.flags = sim->pause.flags;
     /* The game pause is the one a player sees first, so its cause is the
-     * one named when both are on. A manual order is the only cause. The
-     * timeout fields stay 0: no pause has a time limit, a countdown or a
-     * player's count of pauses. */
+     * one named when both are on. A game pause has two causes; when both
+     * are on the manual one is named, because a human joining does not end
+     * it. The bot pause is only ever manual. The timeout fields stay 0: no
+     * pause has a time limit, a countdown or a player's count of pauses. */
     if ((sim->pause.flags & SIM_PAUSE_FLAG_GAME) != 0) {
-        evt->u.pauseState.reason = SIM_PAUSE_REASON_MANUAL;
-        evt->u.pauseState.who    = sim->pause.who[SIM_PAUSE_GAME];
+        if (sim->pause.manual[SIM_PAUSE_GAME]) {
+            evt->u.pauseState.reason = SIM_PAUSE_REASON_MANUAL;
+            evt->u.pauseState.who    = sim->pause.who[SIM_PAUSE_GAME];
+        } else {
+            evt->u.pauseState.reason = SIM_PAUSE_REASON_NO_HUMANS;
+            evt->u.pauseState.who    = SIM_PAUSE_WHO_NONE;
+        }
     } else if ((sim->pause.flags & SIM_PAUSE_FLAG_BOTS) != 0) {
         evt->u.pauseState.reason = SIM_PAUSE_REASON_MANUAL;
         evt->u.pauseState.who    = sim->pause.who[SIM_PAUSE_BOTS];
@@ -82,8 +91,9 @@ void serverSimFillPauseStateEvent(const ServerSim *sim, ControlEvent *evt) {
 
 /* Bring the derived state up to date after any change: the flags, the
  * start frame of each pause that has just come on, the bot manager's flag,
- * a console line for each edge, and one CTRL_PAUSE_STATE to every
- * subscriber when the flags have changed. */
+ * a console line for each edge of the flags, and one CTRL_PAUSE_STATE to
+ * every subscriber when the flags, the reason or who differ from the last
+ * one published. */
 static void refreshPause(ServerSim *sim) {
     uint8_t before = sim->pause.flags;
     uint8_t after  = computeFlags(sim);
@@ -92,39 +102,62 @@ static void refreshPause(ServerSim *sim) {
      * own flag for a bot pause; a game pause that is lifted while a bot
      * pause stays on leaves the bots stopped. */
     sim->botMgr.paused = (after & SIM_PAUSE_FLAG_BOTS) != 0;
-    if (before == after) {
-        return;
-    }
-    static const struct {
-        uint8_t        flag;
-        SimPauseTarget target;
-        const char    *on;
-        const char    *off;
-    } kEdges[] = {
-        { SIM_PAUSE_FLAG_BOTS, SIM_PAUSE_BOTS, "AI players paused (manual).", "AI players resumed." },
-        { SIM_PAUSE_FLAG_GAME, SIM_PAUSE_GAME, "Game paused (manual).",       "Game resumed." },
-    };
-    for (size_t i = 0; i < sizeof(kEdges) / sizeof(kEdges[0]); i++) {
-        bool was = (before & kEdges[i].flag) != 0;
-        bool is  = (after & kEdges[i].flag) != 0;
-        if (was == is) {
-            continue;
+    if (before != after) {
+        static const struct {
+            uint8_t        flag;
+            SimPauseTarget target;
+            const char    *on;
+            const char    *onNoHumans; /* the game coming on with no manual
+                                          pause; NULL for the bots */
+            const char    *off;
+        } kEdges[] = {
+            { SIM_PAUSE_FLAG_BOTS, SIM_PAUSE_BOTS, "AI players paused (manual).",
+              NULL, "AI players resumed." },
+            { SIM_PAUSE_FLAG_GAME, SIM_PAUSE_GAME, "Game paused (manual).",
+              "Game paused (no human players).", "Game resumed." },
+        };
+        for (size_t i = 0; i < sizeof(kEdges) / sizeof(kEdges[0]); i++) {
+            bool was = (before & kEdges[i].flag) != 0;
+            bool is  = (after & kEdges[i].flag) != 0;
+            if (was == is) {
+                continue;
+            }
+            char msg[96];
+            if (is) {
+                sim->pause.sinceFrame[kEdges[i].target] = sim->pause.frames;
+                const char *text = kEdges[i].on;
+                if (kEdges[i].onNoHumans != NULL &&
+                    !sim->pause.manual[kEdges[i].target]) {
+                    text = kEdges[i].onNoHumans;
+                }
+                snprintf(msg, sizeof(msg), "%s", text);
+            } else {
+                snprintf(msg, sizeof(msg), "%s", kEdges[i].off);
+            }
+            serverSimConsoleMessage(msg);
         }
-        char msg[96];
-        if (is) {
-            sim->pause.sinceFrame[kEdges[i].target] = sim->pause.frames;
-            snprintf(msg, sizeof(msg), "%s", kEdges[i].on);
-        } else {
-            snprintf(msg, sizeof(msg), "%s", kEdges[i].off);
-        }
-        serverSimConsoleMessage(msg);
     }
-    /* Once for this change, after the console lines. Nothing sends it
-     * again until the flags change: the control channel is reliable, and a
-     * joiner is given it in its sync. */
+    /* Once for each change, after the console lines. A change of cause
+     * with the same flags (a manual game pause turned on or off while the
+     * server also waits for a human player) is sent too, so clients name
+     * the right cause. Nothing sends it again until one of the three
+     * changes: the control channel is reliable, and a joiner is given it in
+     * its sync. */
     {
         ControlEvent evt;
         serverSimFillPauseStateEvent(sim, &evt);
+        uint8_t flags  = evt.u.pauseState.flags;
+        uint8_t reason = (uint8_t)evt.u.pauseState.reason;
+        uint8_t who    = evt.u.pauseState.who;
+        bool changed = flags != sim->pause.sentFlags ||
+                       (flags != 0 && (reason != sim->pause.sentReason ||
+                                       who != sim->pause.sentWho));
+        if (!changed) {
+            return;
+        }
+        sim->pause.sentFlags  = flags;
+        sim->pause.sentReason = reason;
+        sim->pause.sentWho    = who;
         serverSimPublishControl(sim, &evt);
     }
 }
@@ -182,7 +215,13 @@ static void formatTarget(const ServerSim *sim, SimPauseTarget target,
         snprintf(buf, bufSize, "running");
         return;
     }
-    snprintf(buf, bufSize, "paused (manual, %u s)",
+    /* Only the game has the second cause. */
+    bool manual  = sim->pause.manual[target];
+    bool noHuman = (target == SIM_PAUSE_GAME) && sim->pause.waiting;
+    const char *cause = (manual && noHuman) ? "manual + no human players"
+                        : noHuman           ? "no human players"
+                                            : "manual";
+    snprintf(buf, bufSize, "paused (%s, %u s)", cause,
              (unsigned)serverSimGetPauseSeconds(sim, target));
 }
 
@@ -194,11 +233,53 @@ void serverSimFormatPauseStatus(const ServerSim *sim, char *buf, size_t bufSize)
         buf[0] = '\0';
         return;
     }
-    char bots[48];
-    char game[48];
+    char bots[64];
+    char game[64];
     formatTarget(sim, SIM_PAUSE_BOTS, bots, sizeof(bots));
     formatTarget(sim, SIM_PAUSE_GAME, game, sizeof(game));
-    snprintf(buf, bufSize, "bots: %s; game: %s", bots, game);
+    snprintf(buf, bufSize, "bots: %s; game: %s; pause when empty: %s", bots,
+             game, sim->pause.whenEmpty ? "on" : "off");
+}
+
+void serverSimSetPauseWhenEmpty(ServerSim *sim, bool on) {
+    if (sim == NULL) {
+        return;
+    }
+    sim->pause.whenEmpty = on;
+    /* Turning it on waits for the next frame, which decides from the game
+     * and the players. Turning it off ends a wait at once. */
+    if (!on && sim->pause.waiting) {
+        sim->pause.waiting = false;
+        refreshPause(sim);
+    }
+}
+
+bool serverSimGetPauseWhenEmpty(const ServerSim *sim) {
+    return sim != NULL && sim->pause.whenEmpty;
+}
+
+bool serverSimIsPausedForEmpty(const ServerSim *sim) {
+    return sim != NULL && sim->pause.waiting;
+}
+
+/* Whether the game should wait for a human player this frame. Only a
+ * no-lobby running game waits: a lobby already waits for players. A human
+ * player ends the wait; a game that has not started (tick 0) with none
+ * begins it; a game that has run keeps what it had, so the last human
+ * leaving does not pause it. serverSimGetNumHumans counts connected slots
+ * that are not bots, and a spectator holds no slot. */
+static bool decideWaiting(ServerSim *sim) {
+    if (!sim->pause.whenEmpty || sim->lobbyEnabled ||
+        sim->state != serverStateRunning) {
+        return false;
+    }
+    if (serverSimGetNumHumans(sim) > 0) {
+        return false;
+    }
+    if (serverSimGetTick(sim) == 0) {
+        return true;
+    }
+    return sim->pause.waiting;
 }
 
 void serverSimPauseFrame(ServerSim *sim) {
@@ -206,4 +287,9 @@ void serverSimPauseFrame(ServerSim *sim) {
         return;
     }
     sim->pause.frames++;
+    bool waiting = decideWaiting(sim);
+    if (waiting != sim->pause.waiting) {
+        sim->pause.waiting = waiting;
+        refreshPause(sim);
+    }
 }

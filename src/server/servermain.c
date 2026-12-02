@@ -313,6 +313,9 @@ static void consoleOpSetPause(int target, bool paused, char *msg, size_t msgLen)
   threadsWaitForMutex();
   bool changed = serverSimSetManualPause(serverSim, t, paused,
                                          SIM_PAUSE_WHO_CONSOLE);
+  /* Read under the same lock: a game that waits for a human player stays
+     paused after its manual pause ends. */
+  bool stillWaiting = serverSimIsPausedForEmpty(serverSim);
   threadsReleaseMutex();
   const char *what = (t == SIM_PAUSE_GAME) ? "game" : "AI players";
   if (paused) {
@@ -320,6 +323,9 @@ static void consoleOpSetPause(int target, bool paused, char *msg, size_t msgLen)
                                   : "The %s already had a manual pause.", what);
   } else if (!changed) {
     snprintf(msg, msgLen, "The %s had no manual pause.", what);
+  } else if (t == SIM_PAUSE_GAME && stillWaiting) {
+    snprintf(msg, msgLen, "Manual pause of the game is off. The game stays "
+                          "paused until a human player joins.");
   } else {
     snprintf(msg, msgLen, "Manual pause of the %s is off.", what);
   }
@@ -1020,6 +1026,13 @@ void printArgs() {
   fprintf(stderr, "                (enabled by default, resets after 5 minutes)\n");
   fprintf(stderr, "-emptyresetmins <N> - Minutes before empty server resets to lobby, 1 or\n");
   fprintf(stderr, "                more (default: 5). 0 or a negative number keeps 5.\n");
+  fprintf(stderr, "-pausewhenempty - No-lobby servers only. The game starts paused and starts\n");
+  fprintf(stderr, "                when the first human player joins. Empty here means no\n");
+  fprintf(stderr, "                human player: bots and spectators do not count. Without\n");
+  fprintf(stderr, "                it, a no-lobby game starts at once and any bots play from\n");
+  fprintf(stderr, "                the start. A game that is waiting does not advance, so\n");
+  fprintf(stderr, "                -ticks and -ticklimit do not count down until a human\n");
+  fprintf(stderr, "                player joins.\n");
   fprintf(stderr, "-ticks <N>    - Exit cleanly after N game-ticks of running play.\n");
   fprintf(stderr, "                \"0\" or omitted means unlimited (default).\n");
   fprintf(stderr, "-ticklimit <N> - End the current game (transition to GAME_OVER) after N\n");
@@ -2506,6 +2519,8 @@ int main(int argc, char **argv) {
       }
     }
   }
+  /* -pausewhenempty: applied below, once -nolobby is known. */
+  bool pauseWhenEmpty = (argExist(argc, argv, "pausewhenempty") == TRUE);
 
   /* Lobby presets — set initial values for lobby toggles the host can
    * normally flip in the UI. Only meaningful in lobby mode; if
@@ -2753,6 +2768,17 @@ int main(int argc, char **argv) {
   bool skipLobby = (argExist(argc, argv, "nolobby") == TRUE) || mapRotate;
   if (skipLobby) {
     emptyResetEnabled = false;
+  }
+  /* The setting is read once a frame from the first frame on, so the game
+   * the startup below begins is already held. A lobby server never sets
+   * it. */
+  if (pauseWhenEmpty) {
+    if (skipLobby) {
+      serverSimSetPauseWhenEmpty(serverSim, true);
+      fprintf(stderr, "Pause when empty: the game starts when a human player joins.\n");
+    } else {
+      fprintf(stderr, "-pausewhenempty does nothing on a lobby server: the lobby already waits for players.\n");
+    }
   }
 
   /* -maprotate needs a -mapdir to rotate through. */

@@ -7419,6 +7419,13 @@ set(_unit_test_names
     sim_pause_recording_round_trip
     sim_pause_notice
     sim_pause_join_sync
+    sim_pause_when_empty_starts_paused
+    sim_pause_when_empty_off
+    sim_pause_when_empty_lobby
+    sim_pause_when_empty_manual
+    sim_pause_determinism
+    loopback_join_waiting_server
+    loopback_spectator_does_not_start_waiting_game
     cmd_stdin_line_due
     client_pause_state_apply
     loopback_game_pause_prediction
