@@ -32,8 +32,9 @@ void lv_imgui_context_run_outside(void (*fn)(void));
 
 /* Run fn, which draws a frame of the viewer, with the viewer's context
  * current, from inside the window lv_imgui_context_run_outside runs, and
- * then make that window's context current again. Call between that window's
- * frames. */
+ * then make that window's context current again. The viewer's font is
+ * rebuilt first, since the language may have been changed in the window.
+ * Call between that window's frames. */
 void lv_imgui_context_run_inside(void (*fn)(void));
 
 /* Begin a new ImGui frame - call at start of each frame */

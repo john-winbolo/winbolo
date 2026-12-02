@@ -113,9 +113,9 @@ void logViewerRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
 void logViewerRunFromMemory(struct SDL_Window *window, struct SDL_Renderer *renderer,
                             uint8_t *zipData, size_t zipLen, bool fromMainMenu);
 bool logViewerAppQuitRequested(void);
-/* The same signature as LogViewerSettingsFn in logviewer.h. */
-void logViewerSetSettingsHandler(void (*fn)(struct SDL_Texture *backdrop,
-                                            struct SDL_Texture *(*redraw)(void)));
+/* logViewerSetSettingsHandler: the one viewer header that can be included
+   here, as it brings in no other. */
+#include "../../logviewer/logviewer_settings.h"
 bool spectatorRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
                   void *cs, const char *serverHost, uint16_t serverPort);
 

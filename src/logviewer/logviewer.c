@@ -2258,7 +2258,12 @@ static void lvHostRenderFrame(const char *overlay) {
     /* This frame's share of a GIF being made (the GIF button of recording mode): the log
      * moves on and the map is drawn into its render target for each frame of
      * the GIF. After the map above and before the ImGui frame. */
-    lv_clip_gif_capture_step();
+    /* Not in a frame drawn again for the Settings window's backdrop
+     * (s_settingsRedraw): that frame only draws, and the log stays where it
+     * was paused. */
+    if (!s_settingsRedraw) {
+        lv_clip_gif_capture_step();
+    }
 
     /* Render ImGui UI */
     lv_imgui_context_newframe();
@@ -2454,7 +2459,11 @@ static void lvHostRenderFrame(const char *overlay) {
         }
         lv_imgui_zoom_label();
         lv_imgui_game_viewport_draw_marks();
-        lv_imgui_game_viewport_hover();
+        /* The pointer is the Settings window's while a frame is drawn again
+         * for its backdrop: nothing on the map is under it. */
+        if (!s_settingsRedraw) {
+            lv_imgui_game_viewport_hover();
+        }
         lvHostDrawLoadProgress();
         /* Recording mode's crop frame, a GIF's progress and the Clips
          * window. */
@@ -2462,7 +2471,9 @@ static void lvHostRenderFrame(const char *overlay) {
         lv_imgui_dialogs_render();
         lv_imgui_context_render();
 
-        lv_imgui_game_viewport_process_input();
+        if (!s_settingsRedraw) {
+            lv_imgui_game_viewport_process_input();
+        }
     }
 
     /* The frame the game's Settings window is drawn over (lvHostRunSettings),
@@ -2554,6 +2565,18 @@ bool logViewerAppQuitRequested(void) {
     return s_appQuitRequested;
 }
 
+/* Return to main menu was picked in the macOS menu bar. Read only by
+ * lvHostRunSettings, which clears it before the Settings window opens. */
+static bool s_returnRequested = FALSE;
+
+void logViewerRequestReturn(void) {
+    SDL_Event quitEvent;
+    s_returnRequested = TRUE;
+    SDL_zero(quitEvent);
+    quitEvent.type = SDL_EVENT_QUIT;
+    SDL_PushEvent(&quitEvent);
+}
+
 void logViewerSetSettingsHandler(LogViewerSettingsFn fn) {
     s_settingsFn = fn;
 }
@@ -2604,16 +2627,27 @@ static void lvHostRunSettings(void) {
     if (wasPlaying) lv_windowPause();
     SDL_GetWindowSize(g_lv->window, &oldW, &oldH);
 
+    s_returnRequested = FALSE;
+#ifdef __APPLE__
+    /* The menu bar would stay usable, and its items act on the viewer, which
+     * is not drawing or taking events meanwhile. */
+    lv_mac_menubar_set_enabled(false);
+#endif
     lv_imgui_context_run_outside(lvHostCallSettings);
+#ifdef __APPLE__
+    lv_mac_menubar_set_enabled(true);
+#endif
     if (s_settingsBackdrop != NULL) {
         SDL_DestroyTexture(s_settingsBackdrop);
         s_settingsBackdrop = NULL;
     }
 
-    /* A quit taken while the window was up comes back as SDL_EVENT_QUIT; it
-     * meant the application (the window was closed), not Return to main
-     * menu, which is all a bare quit event means to this loop. */
-    if (SDL_HasEvent(SDL_EVENT_QUIT)) {
+    /* A quit taken while the window was up comes back as SDL_EVENT_QUIT. It
+     * meant the application (the window was closed), which a bare quit event
+     * does not say to this loop, unless it was Return to main menu picked in
+     * the macOS menu bar, which stays usable while the window is up
+     * (logViewerRequestReturn). */
+    if (SDL_HasEvent(SDL_EVENT_QUIT) && !s_returnRequested) {
         s_appQuitRequested = TRUE;
     }
 

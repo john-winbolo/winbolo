@@ -30,10 +30,11 @@
    run on Android, so it cannot have asked (the same body as ios_stubs.c). */
 bool logViewerAppQuitRequested(void) { return false; }
 
+#include "../logviewer/logviewer_settings.h"  /* LogViewerSettingsFn */
+
 /* gamefront.c gives the viewer the game's Settings window before it runs.
    The mobile screens that stand in for the viewer have no Settings item. */
-void logViewerSetSettingsHandler(void (*fn)(struct SDL_Texture *backdrop,
-                                            struct SDL_Texture *(*redraw)(void))) {
+void logViewerSetSettingsHandler(LogViewerSettingsFn fn) {
     (void)fn;
 }
 
