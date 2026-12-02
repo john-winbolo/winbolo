@@ -7465,6 +7465,7 @@ set(_unit_test_names
     client_pause_state_apply
     loopback_game_pause_prediction
     loopback_join_paused_game
+    loopback_pause_set_refused
     ctrl_pause_state_codec
     memreport_flags
     memreport_process_na

@@ -921,7 +921,7 @@ Who (`src/bolo/public/pause_state.h`):
 
 | Value | Meaning |
 |---|---|
-| 0–15 | The player slot of the host or admin who did it |
+| 0–15 | The player slot of a player who did it. Defined, and written by no server today: no player can pause |
 | 254 | The server console or `-cmd-stdin` (`SIM_PAUSE_WHO_CONSOLE`) |
 | 255 | Nobody: the server did it itself (`SIM_PAUSE_WHO_NONE`) |
 
@@ -929,7 +929,7 @@ Reason (`SimPauseReason`, `src/bolo/public/pause_state.h`):
 
 | Value | Meaning |
 |---|---|
-| 1 | Manual: the host, an admin or the server console |
+| 1 | Manual: the server console or `-cmd-stdin`. Who is 254 |
 | 2 | No human players: `-pausewhenempty` waits for one. Who is 255. A resume for this reason is a human player joining |
 | 3 | A player's timeout. Defined, and written by nothing today |
 | 4 | A player's timeout reached its longest length. Defined, and written by nothing today |

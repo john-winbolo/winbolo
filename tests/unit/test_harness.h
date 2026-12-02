@@ -3728,6 +3728,7 @@ int run_cmd_stdin_line_due(void);
 int run_client_pause_state_apply(void);
 int run_loopback_game_pause_prediction(void);
 int run_loopback_join_paused_game(void);
+int run_loopback_pause_set_refused(void);
 /* CTRL_PAUSE_STATE body-codec round-trip (test_pause_state_codec.c). */
 int run_ctrl_pause_state_codec(void);
 int run_memreport_flags(void);

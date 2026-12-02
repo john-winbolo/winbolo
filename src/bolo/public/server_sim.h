@@ -1485,8 +1485,9 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  * the game time and the scenario on_tick hook do not go on, and no bot
  * thinks. Clients stay connected.
  *
- * A pause has two causes. A manual order from the host, an admin or the
- * server console pauses either target; it stays until a manual resume of
+ * A pause has two causes. A manual order from the server console or the
+ * server's own -cmd-stdin pauses either target (no player can send one:
+ * the server refuses CMD_PAUSE_SET); it stays until a manual resume of
  * the same target, and a human joining does not end it. The game target
  * has a second cause, no human player (the -pausewhenempty setting below):
  * a no-lobby game that has not started stays paused while no human player
@@ -1515,8 +1516,9 @@ typedef enum {
     SIM_PAUSE_TARGET_COUNT
 } SimPauseTarget;
 
-/* Turn a manual pause of one target on or off. who is the player slot that
- * asked, or SIM_PAUSE_WHO_CONSOLE; it is kept as who set the pause when the
+/* Turn a manual pause of one target on or off. who is SIM_PAUSE_WHO_CONSOLE,
+ * or a player slot (no caller passes one at present); it is kept as who set
+ * the pause when the
  * pause turns on, and is the who of the log_Resume record when turning it off
  * ends the pause. Returns true when the manual state changed. The caller
  * holds the threads mutex: a pause or resume writes its record with

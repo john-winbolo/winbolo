@@ -599,8 +599,8 @@ struct ServerSim {
     int32_t      emptyResetTicks;    /* Countdown remaining in 20 ms frames, 50/s: serverSimCheckEmptyReset runs once a frame (-1 = not counting) */
 
     /* The bot pause and the game pause (server_sim_pause.c). Each target
-     * has a manual pause from the host, an admin or the server console,
-     * which stays until a manual resume. The game has a second cause,
+     * has a manual pause from the server console or -cmd-stdin, which
+     * stays until a manual resume. The game has a second cause,
      * waiting: with -pausewhenempty on a no-lobby server, a game that has
      * not started stays paused while no human player is connected, and so
      * does a game paused where it stands when the empty time ran out with

@@ -136,13 +136,15 @@ option does nothing, because the lobby already waits for players.
 `pause_game`, `resume_game` and `pause_status`. While the game is paused,
 its tick stands still, so every queued line runs at once, in file order.
 Put a `resume_game` line first if a later line needs game time.
-`WinBoloHeadless --fast` has no pause step and refuses the four pause
-commands. `WinBoloHeadless --server` sends them to the server, which takes
-them only from the host or an admin and must be of this version: an older
-server drops them and every later command. The rule that every queued
-line runs at once while the game is paused holds for `WinBoloDS -cmd-stdin`
-and for `WinBoloHeadless --server --cmd-stdin`. `WinBoloHeadless` takes the
-lines after a `pause_game` once the server has told it the game is paused.
+A server pauses only from its own console or its own `-cmd-stdin`: no
+player can pause or resume a server's game. `WinBoloHeadless` refuses the
+four pause commands in both modes (`--fast` has no pause step, and a
+server does not take them from a player), and takes `pause_status` only
+with `--fast`. The rule that every queued line runs at once while the game
+is paused holds for `WinBoloDS -cmd-stdin` and for
+`WinBoloHeadless --server --cmd-stdin`, where the pause comes from the
+server and `WinBoloHeadless` takes the lines once the server has told it
+the game is paused.
 
 ## Tests
 

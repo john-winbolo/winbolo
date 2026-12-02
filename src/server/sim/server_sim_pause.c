@@ -22,7 +22,7 @@
  *Purpose:
  *  The bot pause and the game pause (server_sim.h). A
  *  pause has two causes: the manual pause of each target,
- *  set by the host, an admin or the server console, and,
+ *  set by the server console or -cmd-stdin, and,
  *  for the game only, no human player (-pausewhenempty):
  *  a no-lobby game that has not started waits for a human
  *  player, and the empty time after the last human player
@@ -73,7 +73,7 @@ static bool validTarget(SimPauseTarget target) {
 
 /* Add a log_Pause (resume false) or log_Resume record to the recording and
  * the spectator stream. Every caller holds the threads mutex: the console
- * and -cmd-stdin, a host's own command and the game client's freeze run on
+ * and -cmd-stdin and the game client's freeze run on
  * the main thread, where logAddEvent would drop the record, so this uses
  * logAddEventHoldingThreadsMutex (log.h). With no recording and no
  * spectator stream open it adds nothing, as logAddEvent does. */

@@ -57,16 +57,14 @@ typedef enum {
   CMD_OP_SHUTDOWN,
   CMD_OP_EXIT,
   /* The manual pause of the bots or of the whole game, and a status line
-   * on stderr. WinBoloDS applies them to its own sim. WinBoloHeadless
-   * --server sends the four pause ops to the server (PACKET_PAUSE_SET),
-   * which takes them only from the host slot or an admin, and has no
-   * pause_status. In both, while the game is paused the tick stands still,
-   * so every queued line is taken at once, whatever its tick
-   * (cmdStdinLineDue). A server older than
-   * PACKET_PAUSE_SET cannot decode it: its command sequence for that client
-   * stops, and it drops every later command from that client.
-   * WinBoloHeadless --fast ticks the sim with no pause step, so it refuses
-   * the four pause ops with an error line. */
+   * on stderr. WinBoloDS applies all five to its own sim. WinBoloHeadless
+   * refuses the four pause ops with an error line in both modes: --server
+   * because a server takes pause commands only from its own console or its
+   * own -cmd-stdin, and --fast because it ticks the sim with no pause step.
+   * pause_status is taken by WinBoloHeadless only in --fast. In WinBoloDS,
+   * and in WinBoloHeadless --server while the server's game is paused, the
+   * tick stands still, so every queued line is taken at once, whatever its
+   * tick (cmdStdinLineDue). */
   CMD_OP_PAUSE_BOTS,
   CMD_OP_RESUME_BOTS,
   CMD_OP_PAUSE_GAME,

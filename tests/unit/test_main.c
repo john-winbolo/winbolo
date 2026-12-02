@@ -1932,6 +1932,7 @@ static const UnitTestEntry s_tests[] = {
     { "client_pause_state_apply",                run_client_pause_state_apply                },
     { "loopback_game_pause_prediction",          run_loopback_game_pause_prediction          },
     { "loopback_join_paused_game",               run_loopback_join_paused_game               },
+    { "loopback_pause_set_refused",              run_loopback_pause_set_refused              },
     { "ctrl_pause_state_codec",                  run_ctrl_pause_state_codec                  },
     { "memreport_flags",                         run_memreport_flags                         },
     { "memreport_process_na",                    run_memreport_process_na                    },

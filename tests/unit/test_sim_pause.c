@@ -18,8 +18,10 @@
 /* The bot pause and the game pause (server_sim_pause.c):
  *
  *  - the manual pause, which a human join does not end;
- *  - CMD_PAUSE_SET: who may send it (the host slot or an admin, also on an
- *    open-host server), its wire packet and the status line;
+ *  - CMD_PAUSE_SET: refused from every sender (the host slot, a guest, an
+ *    open-host guest, a player with the admin flag, a bot), its wire packet,
+ *    a UDP client's next command still taken after one is refused, and the
+ *    status line;
  *  - a paused bot: no overrun counted, no budget kill, a brake-only input;
  *  - the game pause: the world is the same before and after, the queued
  *    inputs are taken off, and the clock stands still;
@@ -163,56 +165,67 @@ static CmdResult applyPauseSet(ServerSim *sim, int sender, uint8_t target,
     return r;
 }
 
-/* CMD_PAUSE_SET from the host does the pause; from a player who is not the
- * host, or from a bot, it is refused; a bad target is refused. On an
- * open-host server a guest is still refused, and a guest with the admin
- * flag is accepted. The wire packet carries it both ways. */
+/* Every CMD_PAUSE_SET this sender could send, on and off, for both targets
+ * and for a bad one: each must be refused with CMD_REJECT_NOT_HOST and
+ * leave no pause on. what names the sender in a failure. The bad target is
+ * refused with the same code: the arm refuses every sender before it would
+ * look at the target. */
+static int expectPauseSetRefused(ServerSim *sim, int sender, const char *what) {
+    static const uint8_t kTargets[3] = { SIM_PAUSE_BOTS, SIM_PAUSE_GAME, 7 };
+    for (int t = 0; t < 3; t++) {
+        for (int on = 1; on >= 0; on--) {
+            CmdResult r = applyPauseSet(sim, sender, kTargets[t], on != 0);
+            UT_ASSERT_MSG(r == CMD_REJECT_NOT_HOST,
+                          "%s: target %u %s must be refused with "
+                          "CMD_REJECT_NOT_HOST (got %d)", what,
+                          (unsigned)kTargets[t], on ? "on" : "off", (int)r);
+            UT_ASSERT_MSG(serverSimGetPauseFlags(sim) == 0 &&
+                          !serverSimIsManualPause(sim, SIM_PAUSE_BOTS) &&
+                          !serverSimIsManualPause(sim, SIM_PAUSE_GAME),
+                          "%s: target %u %s changed the pause", what,
+                          (unsigned)kTargets[t], on ? "on" : "off");
+        }
+    }
+    return 0;
+}
+
+/* CMD_PAUSE_SET is refused from every sender and changes nothing: the host
+ * slot, a guest, a guest on an open-host server, a player with the admin
+ * flag (the host slot and a guest) and a bot. A server pauses only from its
+ * console or its own -cmd-stdin. The wire packet still carries the command
+ * both ways, so a server still decodes it. */
 int run_sim_pause_command(void) {
     ServerSim *sim = ut_make_running_sim("Host");
     UT_ASSERT(sim != NULL);
     serverSimAddPlayer(sim, 1, "Guest", false);
     serverSimAddPlayer(sim, 2, "Bot1", false);
     sim->botMgr.bots[2].active = true;
+    UT_ASSERT(serverSimGetHostSlot(sim) == 0);
 
-    UT_ASSERT(applyPauseSet(sim, 0, SIM_PAUSE_BOTS, true) == CMD_OK);
-    UT_ASSERT(serverSimIsManualPause(sim, SIM_PAUSE_BOTS));
-    UT_ASSERT(applyPauseSet(sim, 0, SIM_PAUSE_GAME, true) == CMD_OK);
-    UT_ASSERT(serverSimIsGamePaused(sim));
-    UT_ASSERT(applyPauseSet(sim, 0, SIM_PAUSE_GAME, false) == CMD_OK);
-    UT_ASSERT(!serverSimIsGamePaused(sim));
+    UT_ASSERT(expectPauseSetRefused(sim, 0, "the host slot") == 0);
+    UT_ASSERT(expectPauseSetRefused(sim, 1, "a guest") == 0);
+    UT_ASSERT(expectPauseSetRefused(sim, 2, "a bot") == 0);
 
-    CmdResult r = applyPauseSet(sim, 1, SIM_PAUSE_BOTS, false);
-    UT_ASSERT_MSG(r == CMD_REJECT_NOT_HOST, "a guest must be refused (got %d)", (int)r);
-    r = applyPauseSet(sim, 2, SIM_PAUSE_BOTS, false);
-    UT_ASSERT_MSG(r == CMD_REJECT_NOT_HOST, "a bot must be refused (got %d)", (int)r);
-    UT_ASSERT(serverSimIsManualPause(sim, SIM_PAUSE_BOTS));
-    r = applyPauseSet(sim, 0, 7, true);
-    UT_ASSERT_MSG(r == CMD_REJECT_INVALID, "a bad target must be refused (got %d)", (int)r);
-    UT_ASSERT(applyPauseSet(sim, 0, SIM_PAUSE_BOTS, false) == CMD_OK);
-    UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
-
-    /* Open host lets every connected player edit the lobby, but not pause:
-     * a guest with no admin flag is refused for both targets. */
+    /* Open host lets every connected player edit the lobby, but not pause. */
     serverSimSetOpenHost(sim, true);
-    r = applyPauseSet(sim, 1, SIM_PAUSE_BOTS, true);
-    UT_ASSERT_MSG(r == CMD_REJECT_NOT_HOST,
-                  "an open-host guest must be refused the bot pause (got %d)", (int)r);
-    r = applyPauseSet(sim, 1, SIM_PAUSE_GAME, true);
-    UT_ASSERT_MSG(r == CMD_REJECT_NOT_HOST,
-                  "an open-host guest must be refused the game pause (got %d)", (int)r);
-    UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
+    UT_ASSERT(expectPauseSetRefused(sim, 1, "an open-host guest") == 0);
+    UT_ASSERT(expectPauseSetRefused(sim, 0, "the open-host host slot") == 0);
+    serverSimSetOpenHost(sim, false);
 
-    /* A guest with the admin flag may pause both targets. */
+    /* The admin flag does not let a player pause either. */
+    playersSetClientFlags(&serverSimGetGameSim(sim)->plyrs, 0, PLAYER_FLAG_ADMIN);
     playersSetClientFlags(&serverSimGetGameSim(sim)->plyrs, 1, PLAYER_FLAG_ADMIN);
-    r = applyPauseSet(sim, 1, SIM_PAUSE_BOTS, true);
-    UT_ASSERT_MSG(r == CMD_OK, "an admin must be accepted for the bots (got %d)", (int)r);
-    UT_ASSERT(serverSimIsManualPause(sim, SIM_PAUSE_BOTS));
-    r = applyPauseSet(sim, 1, SIM_PAUSE_GAME, true);
-    UT_ASSERT_MSG(r == CMD_OK, "an admin must be accepted for the game (got %d)", (int)r);
-    UT_ASSERT(serverSimIsGamePaused(sim));
-    UT_ASSERT(applyPauseSet(sim, 1, SIM_PAUSE_BOTS, false) == CMD_OK);
-    UT_ASSERT(applyPauseSet(sim, 1, SIM_PAUSE_GAME, false) == CMD_OK);
-    UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
+    UT_ASSERT(expectPauseSetRefused(sim, 0, "the host slot with the admin flag") == 0);
+    UT_ASSERT(expectPauseSetRefused(sim, 1, "a guest with the admin flag") == 0);
+
+    /* A pause the console set is not ended by a player either. */
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, true, SIM_PAUSE_WHO_CONSOLE));
+    CmdResult r = applyPauseSet(sim, 0, SIM_PAUSE_GAME, false);
+    UT_ASSERT_MSG(r == CMD_REJECT_NOT_HOST,
+                  "a resume from the host slot must be refused (got %d)", (int)r);
+    UT_ASSERT_MSG(serverSimIsManualPause(sim, SIM_PAUSE_GAME),
+                  "a refused resume must leave the console's pause on");
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, false, SIM_PAUSE_WHO_CONSOLE));
 
     sim->botMgr.bots[2].active = false;
     serverSimDestroy(sim);
@@ -840,6 +853,60 @@ int run_loopback_join_paused_game(void) {
     UT_ASSERT_MSG(cleared >= 0,
                   "the joiner's flags did not read 0 within %d pumps of the "
                   "resume", GP_STATE_MAX);
+    return 0;
+}
+
+static bool gpSlotReady(LoopbackHarness *h, void *user) {
+    BYTE slot = *(const BYTE *)user;
+    return h->sim->lobbyPlayers[slot].ready;
+}
+
+/* A UDP client in the host slot of a lobby sends CMD_PAUSE_SET for the
+ * whole game, then CMD_READY. The server refuses the pause, and because the
+ * refused command still decodes, the client's command sequence advances and
+ * the ready that follows it is taken. Nothing is paused. */
+int run_loopback_pause_set_refused(void) {
+    LoopbackHarness h;
+    BYTE slot;
+
+    memset(&h, 0, sizeof(h));
+    if (!loopbackHarnessStart(&h, "Pauser", /*lobbyMode*/ true, NULL, 0x9A07Eu)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("harness start failed");
+    }
+    if (loopbackHarnessPumpUntil(&h, GP_CONNECT_MAX, gpConnected, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the client never connected to the lobby");
+    }
+    slot = clientSimGetServerPlayerNum(h.cs);
+    if (slot >= MAX_TANKS || !serverSimIsPlayerConnected(h.sim, slot)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the server has no connected slot for the client (%u)",
+                (unsigned)slot);
+    }
+    if (serverSimGetHostSlot(h.sim) != slot) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the client must hold the host slot (host %u, client %u)",
+                (unsigned)serverSimGetHostSlot(h.sim), (unsigned)slot);
+    }
+    if (h.sim->lobbyPlayers[slot].ready) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the client is ready before it asked to be");
+    }
+
+    clientSimNetSendPauseSet(h.cs, SIM_PAUSE_GAME, true);
+    clientSimNetSendReady(h.cs, true);
+    int readyAt = loopbackHarnessPumpUntil(&h, GP_ESTABLISH_MAX, gpSlotReady,
+                                           &slot);
+    uint8_t flags = serverSimGetPauseFlags(h.sim);
+    bool manual = serverSimIsManualPause(h.sim, SIM_PAUSE_GAME);
+    loopbackHarnessStop(&h);
+    UT_ASSERT_MSG(readyAt >= 0,
+                  "the ready sent after a refused CMD_PAUSE_SET was never "
+                  "taken: the client's command sequence stopped");
+    UT_ASSERT_MSG(flags == 0 && !manual,
+                  "a CMD_PAUSE_SET from the host slot paused the game "
+                  "(flags %u)", (unsigned)flags);
     return 0;
 }
 

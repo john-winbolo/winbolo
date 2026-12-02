@@ -81,13 +81,6 @@ bool lobbyClientMayEdit(struct ServerSim *sim, int clientIdx) {
   return true;
 }
 
-/* The same for the host-or-admin check of CMD_PAUSE_SET: an in-process
- * host has full authority over its own sim. */
-bool lobbyClientIsHostOrAdmin(struct ServerSim *sim, int clientIdx) {
-  (void)sim; (void)clientIdx;
-  return true;
-}
-
 void transportUdpServerEnforcePing(struct ServerSim *sim) { (void)sim; }
 void transportUdpServerOnLobbyMapChange(struct ServerSim *sim) { (void)sim; }
 void transportUdpServerOnGameStart(struct ServerSim *sim) { (void)sim; }

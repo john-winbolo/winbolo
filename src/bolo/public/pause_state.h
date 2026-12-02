@@ -41,15 +41,19 @@
 /* Why a pause is on, or why it ended. */
 typedef enum {
     SIM_PAUSE_REASON_NONE          = 0,
-    SIM_PAUSE_REASON_MANUAL        = 1,  /* the host, an admin or the server console */
+    SIM_PAUSE_REASON_MANUAL        = 1,  /* the server console or -cmd-stdin */
     SIM_PAUSE_REASON_NO_HUMANS     = 2,  /* the server waits for a human player */
+    /* 3 to 5 are for a player's timeout, which no server has yet: nothing
+     * produces them. */
     SIM_PAUSE_REASON_PLAYER        = 3,  /* a player's timeout */
     SIM_PAUSE_REASON_TIME_LIMIT    = 4,  /* a player's timeout reached its longest length */
     SIM_PAUSE_REASON_PAUSER_LEFT   = 5,  /* the player who paused left the game */
     SIM_PAUSE_REASON_SINGLE_PLAYER = 6   /* a single player game stopped by its own player */
 } SimPauseReason;
 
-/* Who set a pause, where it is not a player slot (0 to MAX_TANKS - 1). */
+/* Who set a pause, where it is not a player slot (0 to MAX_TANKS - 1). A
+ * player slot appears only once a player is able to pause, which nothing
+ * allows yet. */
 #define SIM_PAUSE_WHO_NONE    0xFFu  /* nobody: nothing is paused, or the server did it itself */
 #define SIM_PAUSE_WHO_CONSOLE 0xFEu  /* the server console or -cmd-stdin */
 

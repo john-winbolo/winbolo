@@ -148,19 +148,6 @@ bool lobbyClientMayEdit(ServerSim *sim, int clientIdx) {
     return serverSimGetOpenHost(sim) && serverSimIsPlayerConnected(sim, clientIdx);
 }
 
-/* True for the host slot and for a connected player with the admin flag.
- * Unlike lobbyClientMayEdit, an open-host server does not widen it. */
-bool lobbyClientIsHostOrAdmin(ServerSim *sim, int clientIdx) {
-    if (clientIdx < 0 || clientIdx >= MAX_TANKS) return FALSE;
-    if (clientIdx == serverSimGetHostSlot(sim)) return TRUE;  /* the host slot */
-    if (serverSimIsPlayerConnected(sim, clientIdx) &&
-        (playersGetClientFlags(&serverSimGetGameSim(sim)->plyrs, (BYTE)clientIdx)
-         & PLAYER_FLAG_ADMIN)) {
-        return TRUE;
-    }
-    return FALSE;
-}
-
 /* Send map chunks to a client that is downloading */
 /* Begin the armed map transfer once the bulk channel is quiescent. The
  * BulkSender's busy flag clears at staging-complete, not drain-complete, so a

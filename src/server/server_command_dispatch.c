@@ -55,9 +55,6 @@
  * lobby command handlers in transport_udp_server.c, where the function
  * is defined. */
 extern bool lobbyClientMayEdit(ServerSim *sim, int clientIdx);
-/* True for the host slot and for a connected player with the admin flag.
- * Unlike lobbyClientMayEdit, an open-host server does not widen it. */
-extern bool lobbyClientIsHostOrAdmin(ServerSim *sim, int clientIdx);
 
 /* How many connected slots other than exceptSlot are on this team. There is
  * no accessor for this — the nearest walk is the reservation pick in
@@ -827,22 +824,18 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
         }
         return CMD_OK;
     }
-    case CMD_PAUSE_SET: {
-        /* The manual pause of the bots or of the whole game. Only the host
-           slot or an admin may send it, also on an open-host server; a
-           bot's queued command is never one. */
-        if (serverSimIsBot(sim, (BYTE)senderSlot) ||
-            !lobbyClientIsHostOrAdmin(sim, senderSlot)) {
-            return CMD_REJECT_NOT_HOST;
-        }
-        const CmdPauseSet *p = &cmd->u.pauseSet;
-        if (p->target != SIM_PAUSE_BOTS && p->target != SIM_PAUSE_GAME) {
-            return CMD_REJECT_INVALID;
-        }
-        (void)serverSimSetManualPause(sim, (SimPauseTarget)p->target, p->paused,
-                                      (uint8_t)senderSlot);
-        return CMD_OK;
-    }
+    case CMD_PAUSE_SET:
+        /* The manual pause of the bots or of the whole game, asked for by a
+           client. It is refused from every sender and changes nothing: a
+           server pauses only from its own console or its own -cmd-stdin.
+           On a dedicated server the host slot is whoever sits in slot 0 or
+           joined first, no server option gives a player the admin flag, and
+           a manual pause stays until a manual resume, so a client that could
+           send this could leave a public server's game paused.
+           The case stays so the command still decodes and is answered: the
+           client's command sequence then advances and its later commands
+           are still taken. */
+        return CMD_REJECT_NOT_HOST;
     case CMD_LOCK_TOGGLE: {
         if (!lobbyClientMayEdit(sim, senderSlot)) return CMD_REJECT_NOT_HOST;
         bool allow = cmd->u.lockToggle.allow;

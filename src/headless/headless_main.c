@@ -981,18 +981,14 @@ static bool cmdDispatchServer(const CmdLine *cmd) {
     case CMD_OP_RESUME_BOTS:
     case CMD_OP_PAUSE_GAME:
     case CMD_OP_RESUME_GAME:
-      /* PACKET_PAUSE_SET. The server takes it only from the host slot or
-       * an admin. An older server cannot decode it and then drops every
-       * later command from this client; the client cannot tell the
-       * server's version, so say so on each one. */
+      /* A server refuses CMD_PAUSE_SET from every player: it pauses only
+       * from its own console or its own -cmd-stdin. Sending it would do
+       * nothing, so nothing is sent. Refuse it. */
       fprintf(stderr,
-              "cmd-stdin: line %d: %s sent. It needs a server of this "
-              "version: an older one drops it and every later command.\n",
+              "cmd-stdin: line %d: %s refused: a server takes pause commands "
+              "only from its own console or its own -cmd-stdin; line "
+              "ignored.\n",
               cmd->lineNumber, cmdOpName(cmd->op));
-      clientSimNetSendPauseSet(
-          humanSim,
-          (cmd->op == CMD_OP_PAUSE_GAME || cmd->op == CMD_OP_RESUME_GAME) ? 1 : 0,
-          cmd->op == CMD_OP_PAUSE_BOTS || cmd->op == CMD_OP_PAUSE_GAME);
       return true;
     case CMD_OP_START_GAME:
     case CMD_OP_REAPPLY_ALLIANCES:
@@ -2163,12 +2159,12 @@ static void printUsage(const char *prog) {
     "  --log-state binary  Binary observation frames to stdout (little-endian)\n"
     "  --log-events FILE Log one JSON line per ControlEvent (- for stdout)\n"
     "  --cmd-stdin FILE  Read scripted commands (JSON-per-line) and dispatch at\n"
-    "                    each command's tick (- for stdin). With --server, the\n"
-    "                    pause_bots, resume_bots, pause_game and resume_game\n"
-    "                    ops need a server of this version: an older one\n"
-    "                    drops them and every later command. With --server,\n"
-    "                    while the game is paused every queued line is taken\n"
-    "                    at once\n"
+    "                    each command's tick (- for stdin). The pause_bots,\n"
+    "                    resume_bots, pause_game and resume_game ops are\n"
+    "                    refused in both modes: a server pauses only from its\n"
+    "                    own console or its own -cmd-stdin. pause_status is\n"
+    "                    --fast only. With --server, while the server's game\n"
+    "                    is paused every queued line is taken at once\n"
     "  --seed N         Seed the RNG with N for reproducible runs\n"
     "  --quiet           Suppress non-error output\n"
     "  -nocrashreporting Do not start the crash reporter (same flag as\n"
@@ -3184,9 +3180,11 @@ static int runNetworkMode(void) {
       uint32_t serverTick = clientSimGetLastServerTick(humanSim);
       uint32_t pumpRef = serverTick > 0 ? serverTick : pumpTick;
       /* While the server's game is paused its tick stands still, so every
-       * queued line is due at once. The client learns of the pause from
-       * CTRL_PAUSE_STATE, so the lines after a pause_game become due when
-       * that event has arrived, not at the moment the command is sent. */
+       * queued line is due at once. The pause comes from the server (its
+       * console or its own -cmd-stdin), never from this client, which
+       * refuses the pause ops; the client learns of it from
+       * CTRL_PAUSE_STATE, so the lines become due once that event has
+       * arrived. */
       bool gamePaused =
           (clientSimGetServerPauseFlags(humanSim) & SIM_PAUSE_FLAG_GAME) != 0;
       if (!cmdStreamPump(pumpRef, gamePaused, false)) {
