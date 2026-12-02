@@ -598,6 +598,18 @@ struct ServerSim {
     int          emptyResetMinutes;  /* Minutes before empty reset (default 5) */
     int32_t      emptyResetTicks;    /* Countdown remaining in 20 ms frames, 50/s: serverSimCheckEmptyReset runs once a frame (-1 = not counting) */
 
+    /* The bot pause and the game pause (server_sim_pause.c). Each is a
+     * manual pause from the host, an admin or the server console, and stays
+     * until a manual resume. frames counts every serverSimLocalTick call, so
+     * the seconds in the status are wall seconds, also while the game clock
+     * is stopped. */
+    struct {
+        bool     manual[SIM_PAUSE_TARGET_COUNT];
+        uint32_t frames;          /* frames since the sim was made */
+        uint32_t sinceFrame[SIM_PAUSE_TARGET_COUNT]; /* frames at the start */
+        uint8_t  flags;           /* SIM_PAUSE_FLAG_* now on */
+    } pause;
+
     /* Map reload — cached compressed map for between-round resets */
     BYTE        *cachedMapData;      /* Compressed map buffer (malloc'd) */
     int          cachedMapDataLen;   /* Length of compressed data */

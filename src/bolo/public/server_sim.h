@@ -1475,6 +1475,47 @@ BYTE serverSimGetNumPlayers(ServerSim *sim);
  *********************************************************/
 BYTE serverSimGetNumHumans(ServerSim *sim);
 
+/* ---- Bot pause and game pause (server_sim_pause.c) ----
+ *
+ * Two pause targets. SIM_PAUSE_BOTS stops every bot: its brain does not
+ * think and its tank is sent a brake-only input, so it slows to a stop and
+ * does not fire. Humans and the sim go on. SIM_PAUSE_GAME stops the whole
+ * sim: no tank, shell, builder or pill moves, the game clock, -ticklimit,
+ * the game time and the scenario on_tick hook do not go on, and no bot
+ * thinks. Clients stay connected.
+ *
+ * A pause has one cause: a manual order from the host, an admin or the
+ * server console. It stays until a manual resume of the same target; a
+ * human joining does not end it. A paused bot is never killed by the brain
+ * time budget, and it is given no backlog of think time on resume. */
+typedef enum {
+    SIM_PAUSE_BOTS = 0,
+    SIM_PAUSE_GAME = 1,
+    SIM_PAUSE_TARGET_COUNT
+} SimPauseTarget;
+
+/* Bits of serverSimGetPauseFlags: which targets are paused now. */
+#define SIM_PAUSE_FLAG_BOTS 0x01u
+#define SIM_PAUSE_FLAG_GAME 0x02u
+
+/* Turn a manual pause of one target on or off. Returns true when the
+ * manual state changed. */
+bool serverSimSetManualPause(ServerSim *sim, SimPauseTarget target, bool on);
+/* True when a manual pause of the target is on. */
+bool serverSimIsManualPause(const ServerSim *sim, SimPauseTarget target);
+/* True when the bots are paused. A game pause is not counted here:
+ * serverSimIsGamePaused covers it. */
+bool serverSimAreBotsPaused(const ServerSim *sim);
+/* True when the whole game is paused. */
+bool serverSimIsGamePaused(const ServerSim *sim);
+/* SIM_PAUSE_FLAG_* for the pauses on now. */
+uint8_t serverSimGetPauseFlags(const ServerSim *sim);
+/* Whole seconds the target has been paused; 0 when it is not paused. */
+uint32_t serverSimGetPauseSeconds(const ServerSim *sim, SimPauseTarget target);
+/* One line of text for the console "pausestatus" command, for example
+ * "bots: paused (manual, 12 s); game: running". */
+void serverSimFormatPauseStatus(const ServerSim *sim, char *buf, size_t bufSize);
+
 /*********************************************************
  *NAME:          serverSimGetNumFielded
  *PURPOSE:

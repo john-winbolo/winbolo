@@ -306,6 +306,30 @@ static void consoleOpMemReport(bool deep) {
   serverMemReportRequest(deep);
 }
 
+/* pausebots / resumebots / pausegame / resumegame and the status line. The
+   pause state is the sim's, so both take the mutex for the whole call. */
+static void consoleOpSetPause(int target, bool paused, char *msg, size_t msgLen) {
+  SimPauseTarget t = (target == 1) ? SIM_PAUSE_GAME : SIM_PAUSE_BOTS;
+  threadsWaitForMutex();
+  bool changed = serverSimSetManualPause(serverSim, t, paused);
+  threadsReleaseMutex();
+  const char *what = (t == SIM_PAUSE_GAME) ? "game" : "AI players";
+  if (paused) {
+    snprintf(msg, msgLen, changed ? "Manual pause of the %s is on."
+                                  : "The %s already had a manual pause.", what);
+  } else if (!changed) {
+    snprintf(msg, msgLen, "The %s had no manual pause.", what);
+  } else {
+    snprintf(msg, msgLen, "Manual pause of the %s is off.", what);
+  }
+}
+
+static void consoleOpPauseStatus(char *msg, size_t msgLen) {
+  threadsWaitForMutex();
+  serverSimFormatPauseStatus(serverSim, msg, msgLen);
+  threadsReleaseMutex();
+}
+
 /* Positional, and the struct's own comment says why the newest entry goes
    last rather than beside a relative. */
 static const ServerConsoleOps serverConsoleOps = {
@@ -318,7 +342,9 @@ static const ServerConsoleOps serverConsoleOps = {
   consoleOpKick,
   consoleOpSetHost,
   consoleOpReloadScenario,
-  consoleOpMemReport
+  consoleOpMemReport,
+  consoleOpSetPause,
+  consoleOpPauseStatus
 };
 
 
@@ -497,7 +523,13 @@ static void processCmdStdin(CmdStdin *cs) {
         }
 
         uint32_t serverTick = serverSimGetTick(serverSim);
-        if (cmd.tick > serverTick) {
+        /* A paused game's tick stands still, so a line queued for a later
+         * tick would never come due: a resume_game, an exit or a shutdown
+         * would wait for ever. While the game is paused, every queued line
+         * is taken at once, in file order. A script that wants game time
+         * between two lines puts the resume_game first. */
+        bool dueNow = serverSimIsGamePaused(serverSim);
+        if (cmd.tick > serverTick && !dueNow) {
 #ifdef _WIN32
             Sleep(isAsap ? 0 : 10);
 #else
@@ -516,6 +548,24 @@ static void processCmdStdin(CmdStdin *cs) {
             case CMD_OP_REAPPLY_ALLIANCES:
                 serverSimReapplyTeamAlliances(serverSim);
                 break;
+            case CMD_OP_PAUSE_BOTS:
+            case CMD_OP_RESUME_BOTS:
+            case CMD_OP_PAUSE_GAME:
+            case CMD_OP_RESUME_GAME: {
+                SimPauseTarget t = (cmd.op == CMD_OP_PAUSE_GAME ||
+                                    cmd.op == CMD_OP_RESUME_GAME)
+                                       ? SIM_PAUSE_GAME : SIM_PAUSE_BOTS;
+                bool on = (cmd.op == CMD_OP_PAUSE_BOTS ||
+                           cmd.op == CMD_OP_PAUSE_GAME);
+                (void)serverSimSetManualPause(serverSim, t, on);
+                break;
+            }
+            case CMD_OP_PAUSE_STATUS: {
+                char line[256];
+                serverSimFormatPauseStatus(serverSim, line, sizeof(line));
+                fprintf(stderr, "cmd-stdin: pause status: %s\n", line);
+                break;
+            }
             case CMD_OP_SHUTDOWN:
             case CMD_OP_EXIT:
                 /* Both paths break the main loop. The cleanup code

@@ -732,13 +732,16 @@ void udpClientDeliverControl(void *ctx, const ControlEvent *evt);
  * from the per-tick send path;
  * src/server/udp/udp_server_join.c arms a joiner's download through
  * serverInitMapDownload and clears its re-ask limit at join.
- * lobbyClientMayEdit is the lobby authority check the upload handlers share.
- * It has no other header declaration: server_command_dispatch.c, over in
- * server_sim_static, carries its own extern, and server_stubs.c stubs it for
- * the targets that link neither file. The two remaining helpers in the same
+ * lobbyClientMayEdit is the lobby authority check the upload handlers share,
+ * and lobbyClientIsHostOrAdmin the narrower one CMD_PAUSE_SET uses, which an
+ * open-host server does not widen. Neither has another header declaration:
+ * server_command_dispatch.c, over in server_sim_static, carries its own
+ * externs, and server_stubs.c stubs both for the targets that link neither
+ * file. The two remaining helpers in the same
  * translation unit, lobbyAnyOtherUploadActive and uploadFilenameIsSafe, are
  * declared in transport_udp.h so the unit tests can reach them. */
 bool lobbyClientMayEdit(struct ServerSim *sim, int clientIdx);
+bool lobbyClientIsHostOrAdmin(struct ServerSim *sim, int clientIdx);
 void serverCleanupMapDownload(int slot);
 void serverDrainBulk(struct ServerSim *sim, int clientIdx);
 void serverInitMapDownload(int slot);
