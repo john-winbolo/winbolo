@@ -20,6 +20,8 @@
  *      streams for its preview.
  *    - The spectator roster row and its broadcast to
  *      players and viewers alike.
+ *    - The server's pause state, sent to every viewer
+ *      directly on each change, outside the bus.
  *********************************************************/
 
 #include <stdio.h>   /* snprintf */
@@ -174,7 +176,11 @@ void serverArmSpectatorLobbyMap(int s, bool resetChannel) {
  * lobby-visible, non-player-targeted control reaches a viewer, so no future
  * CTRL_* can leak a player-private event onto a spectator. Passed events are
  * body-encoded onto the spectator's own CHANNEL_CONTROL; the carrier at the
- * bottom of serverServiceSpectators flushes it (no explicit flush here). */
+ * bottom of serverServiceSpectators flushes it (no explicit flush here).
+ * CTRL_PAUSE_STATE is left out on purpose: an in-game viewer is not a bus
+ * subscriber, so every viewer is sent it directly instead
+ * (serverSpectatorSendPauseState), and passing it here as well would send a
+ * live viewer two copies. */
 static void serverSpectatorDeliverControl(void *ctx, const ControlEvent *evt) {
     SpectatorConn *sp = (SpectatorConn *)ctx;
     int idx;
@@ -522,6 +528,11 @@ void serverAcceptSpectator(ServerSim *sim,
         if (udpServer.spectators[s].live) {
             serverArmSpectatorLobbyMap(s, /*resetChannel=*/true);
         }
+        /* A viewer that joins again may be a new client on the same address
+         * that holds no pause state: send it again if a pause is on. */
+        udpServer.spectators[s].sentPauseFlags  = 0;
+        udpServer.spectators[s].sentPauseReason = SIM_PAUSE_REASON_NONE;
+        udpServer.spectators[s].sentPauseWho    = SIM_PAUSE_WHO_NONE;
         serverBroadcastSpectatorSlot(s);
         return;
     }
@@ -589,6 +600,10 @@ void serverAcceptSpectator(ServerSim *sim,
     udpServer.spectators[s].controlSub         = SUBSCRIBER_HANDLE_INVALID;
     udpServer.spectators[s].lobbyMap           = NULL;
     udpServer.spectators[s].lobbyMapSize       = 0;
+    /* Nothing sent yet: a pause on now is sent by the next service pass. */
+    udpServer.spectators[s].sentPauseFlags     = 0;
+    udpServer.spectators[s].sentPauseReason    = SIM_PAUSE_REASON_NONE;
+    udpServer.spectators[s].sentPauseWho       = SIM_PAUSE_WHO_NONE;
 
     serverSendSpectatorAccept(s, sim, fromAddr);
     /* Tell every connected player client a new viewer is on the roster. */
@@ -697,6 +712,9 @@ void serverDisconnectSpectator(ServerSim *sim, int s, bool graceful) {
     udpServer.spectators[s].inCountdown = false;
     udpServer.spectators[s].countdownRemaining = 0;
     udpServer.spectators[s].countdownSentTick = 0;
+    udpServer.spectators[s].sentPauseFlags = 0;
+    udpServer.spectators[s].sentPauseReason = SIM_PAUSE_REASON_NONE;
+    udpServer.spectators[s].sentPauseWho = SIM_PAUSE_WHO_NONE;
     udpServer.spectators[s].playerName[0] = '\0';
     udpServer.spectators[s].outSequence = 0;
     udpServer.spectators[s].inboundCmdSeq = 0;
@@ -750,8 +768,55 @@ static void serverSpectatorArmCountdown(SpectatorConn *sp, uint32_t remaining) {
     }
 }
 
+/* Send spectator sp the server's pause state evt (filled by
+ * serverSimFillPauseStateEvent) when it differs from what was last sent to
+ * it: the flags, or with a pause on the reason or who paused (flags 0 always
+ * carries reason none and who none). Enveloped on the spectator's own
+ * CHANNEL_CONTROL as [type 1][bodyLen 2 BE][body], as the CTRL_CHANNEL_RESET
+ * send above is. Not through the bus, so it reaches an in-game viewer, which
+ * is not a subscriber, and it reaches every viewer when the server pauses,
+ * not when the delayed picture gets there. A send the channel refuses
+ * (window and backlog full) leaves the last-sent state alone, so the next
+ * service pass tries again; nothing else resends it. */
+static void serverSpectatorSendPauseState(SpectatorConn *sp, int idx,
+                                          const ControlEvent *evt) {
+    uint8_t flags  = evt->u.pauseState.flags;
+    uint8_t reason = evt->u.pauseState.reason;
+    uint8_t who    = evt->u.pauseState.who;
+    ControlEncodeBodyFn enc;
+    uint8_t msg[CHANNEL_CONTROL_SEG];
+    size_t bodyLen = 0;
+
+    if (flags == sp->sentPauseFlags &&
+        (flags == 0 ||
+         (reason == sp->sentPauseReason && who == sp->sentPauseWho))) {
+        return;
+    }
+    enc = transportControlCodecBodyEncoder(CTRL_PAUSE_STATE);
+    if (enc == NULL ||
+        enc(evt, NULL, msg + 3, sizeof(msg) - 3, &bodyLen) != ENCODE_OK) {
+        return;
+    }
+    msg[0] = (uint8_t)CTRL_PAUSE_STATE;
+    packU16(msg + 1, (uint16_t)bodyLen);
+    if (!channelSend(&sp->channelMux, CHANNEL_CONTROL, msg,
+                     (uint16_t)(3 + bodyLen))) {
+        return;
+    }
+    sp->sentPauseFlags  = flags;
+    sp->sentPauseReason = reason;
+    sp->sentPauseWho    = who;
+    mpDiagLog("[srv] spec idx=%d pause state flags=0x%02x reason=%u who=%u",
+              idx, (unsigned)flags, (unsigned)reason, (unsigned)who);
+}
+
 void serverServiceSpectators(ServerSim *sim) {
     int i;
+    ControlEvent pauseEvt;
+
+    /* The server's pause state, once for the pass; each viewer is sent it
+     * below when it differs from what that viewer was last sent. */
+    serverSimFillPauseStateEvent(sim, &pauseEvt);
 
     /* While the game runs the ring head is the latest game record, so track it
      * here every running tick (this runs unconditionally, even with no
@@ -1054,6 +1119,12 @@ void serverServiceSpectators(ServerSim *sim) {
                 /* allocation failure: keep lobbyMap, retry next tick */
             }
         }
+
+        /* The pause state, for a viewer in any state: the live lobby, the
+         * cold-start countdown, the seed and the forward feed. A paused game
+         * records no ticks, so the delayed feed sends nothing during a pause,
+         * and this is the only way the viewer hears of it. */
+        serverSpectatorSendPauseState(sp, i, &pauseEvt);
 
         /* Carrier: pump staged bytes into the mux and emit standalone
          * PACKET_CHANNEL frames — carries both the seed and the forward records.

@@ -7942,8 +7942,10 @@ static ImVec2 pauseNotePos(void) {
 
    While the player's own pause is off and a game is running, the same note
    shows the server's pause instead (CTRL_PAUSE_STATE), with no button: one
-   line for the game pause, then one for the AI pause, for each that is on.
-   The player cannot end a server's pause from here.
+   line for the game pause, then one for the AI pause, for each that is on
+   (langPauseNoteLines in lang.h chooses them; the game line reads "Waiting
+   for a player" while the server waits for a human player to join). The
+   player cannot end a server's pause from here.
 
    NoFocusOnAppearing and NoNav keep it from taking the keyboard: it is not
    focused when it appears, and clicking it cannot make it the nav window, so
@@ -7988,13 +7990,11 @@ static void renderPauseNote(ClientSim *cs) {
             }
             imguiHandOnHover();
         } else {
-            if ((serverFlags & SIM_PAUSE_FLAG_GAME) != 0) {
-                ImGui::TextColored(noteColour, "%s",
-                                   langGetText(STR_PAUSE_NOTE_GAME));
-            }
-            if ((serverFlags & SIM_PAUSE_FLAG_BOTS) != 0) {
-                ImGui::TextColored(noteColour, "%s",
-                                   langGetText(STR_PAUSE_NOTE_AI));
+            langid lines[2];
+            const int n = langPauseNoteLines(
+                serverFlags, clientSimGetServerPauseReason(cs), lines);
+            for (int i = 0; i < n; i++) {
+                ImGui::TextColored(noteColour, "%s", langGetText(lines[i]));
             }
         }
     }

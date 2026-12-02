@@ -2157,6 +2157,48 @@ static void lvHostHandleResize(const SDL_Event *e) {
     g_lv->wantScreenUpdate = TRUE;
 }
 
+/* The note a live spectator sees while the server has paused the game or its
+ * AI players: the lines langPauseNoteLines chooses, NULL past the count.
+ * spectatorRun sets them each frame from the state the server last sent
+ * (specDrainServerPause) and clears them when it returns, so a log opened in
+ * the viewer never shows them. Shown as soon as the server pauses, not when
+ * the delayed picture reaches the pause. */
+static const char *s_specPauseLine[2];
+static int s_specPauseLineCount = 0;
+
+/* Read the server's pause state off the spectator's client into the lines
+ * above. A lost connection shows no note: the state is no longer known. */
+static void lvSpecReadServerPause(void *cs, bool connectionLost) {
+    uint8_t flags = 0;
+    uint8_t reason = 0;
+    langid ids[2];
+    int i;
+
+    if (!connectionLost) {
+        specDrainServerPause(cs, &flags, &reason);
+    }
+    s_specPauseLineCount = langPauseNoteLines(flags, reason, ids);
+    for (i = 0; i < 2; i++) {
+        s_specPauseLine[i] = (i < s_specPauseLineCount) ? langGetText(ids[i]) : NULL;
+    }
+}
+
+static void lvSpecClearServerPause(void) {
+    s_specPauseLineCount = 0;
+    s_specPauseLine[0] = NULL;
+    s_specPauseLine[1] = NULL;
+}
+
+/* Draw the server pause note, if there is one, with its top middle at
+ * centreX, top (window pixels). */
+static void lvSpecDrawServerPause(float centreX, float top) {
+    if (s_specPauseLineCount == 0) {
+        return;
+    }
+    lv_imgui_server_pause_note_at(s_specPauseLine[0], s_specPauseLine[1],
+                                  centreX, top);
+}
+
 /* --------------------------------------------------------------------------
  * lvHostRenderFrame -- Shared per-frame scene + ImGui render dispatch.
  *
@@ -2177,7 +2219,9 @@ static void lvHostHandleResize(const SDL_Event *e) {
  *   - the menu bar has only the items that cannot end the feed
  *     (imgui_main_menu.cpp);
  *   - the Comments panel is not drawn, because a feed has no WinBolo.net log;
- *   - the badge with the phase of the game is drawn in the corner of the map.
+ *   - the badge with the phase of the game is drawn in the corner of the map;
+ *   - the server's pause note, while there is one, is drawn at the top middle
+ *     of the map (below the menu bar in the game view).
  * In the game view a live feed also keeps the Controls panel, so the feed
  * can be moved through in time there too. */
 static void lvHostRenderFrame(const char *overlay) {
@@ -2340,6 +2384,12 @@ static void lvHostRenderFrame(const char *overlay) {
             lv_imgui_controls_window();
             lv_g_show_controls_window = save_ctrl;
             lv_imgui_spectator_badge(g_lv->gamePhase);
+            {
+                int winW = 0, winH = 0;
+                SDL_GetWindowSize(g_lv->window, &winW, &winH);
+                lvSpecDrawServerPause((float)winW * 0.5f,
+                                      lv_imgui_get_menu_bar_height());
+            }
         } else {
             /* No Controls panel for the GIF window to go over; this also
              * gives it View > Reset Window Positions. */
@@ -2451,6 +2501,11 @@ static void lvHostRenderFrame(const char *overlay) {
             if (overlay != NULL) {
                 lv_imgui_center_message_at(overlay, mapX, mapY, mapW, mapH);
             }
+        }
+        if (lv_screenSpecIsLiveMode()) {
+            float mapX, mapY, mapW, mapH;
+            lvHostMapArea(&mapX, &mapY, &mapW, &mapH);
+            lvSpecDrawServerPause(mapX + mapW * 0.5f, mapY);
         }
         lv_g_reset_window_positions = false;
         /* Popup stacks over panels, under blocking modal dialogs. */
@@ -3037,6 +3092,14 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         } else {
             lv_imgui_center_message(langGetText(STR_LV_SPEC_CONNECTING));
         }
+        /* The server's pause note, besides the message above: a server
+         * waiting for a human player holds this countdown where it is. */
+        lvSpecReadServerPause(cs, connectionLost);
+        {
+            int winW = 0, winH = 0;
+            SDL_GetWindowSize(g_lv->window, &winW, &winH);
+            lvSpecDrawServerPause((float)winW * 0.5f, 0.0f);
+        }
         lv_imgui_context_render();
         SDL_RenderPresent(g_lv->renderer);
     }
@@ -3279,6 +3342,9 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
 
         g_lv->wantScreenUpdate = TRUE;
 
+        /* The server's pause note lvHostRenderFrame draws on the map. */
+        lvSpecReadServerPause(cs, connectionLost);
+
         /* Render the current mode via the shared dispatch. In game view it
          * keeps the Controls panel; in the block-grid overview it draws the
          * viewer's menu bar, sidebars and panels (see lvHostRenderFrame). A
@@ -3294,6 +3360,8 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
     /* Leave live-DVR mode so the stream pump / transport revert to standalone
      * behaviour for any later log session in this process. */
     lv_screenSpecSetLiveMode(FALSE);
+    /* And drop the server's pause note, which belongs to this feed only. */
+    lvSpecClearServerPause();
 
     /* Restore the default gamepad UI nav the overview disabled while panning,
      * so any later log session in this process keeps controller focus nav. */

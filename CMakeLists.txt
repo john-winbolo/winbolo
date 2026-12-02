@@ -7444,6 +7444,12 @@ set(_unit_test_names
     sim_pause_determinism
     loopback_join_waiting_server
     loopback_spectator_does_not_start_waiting_game
+    loopback_spectator_sees_game_pause
+    loopback_spectator_joins_paused_game
+    loopback_spectator_waiting_server
+    loopback_spectator_live_lobby_pause
+    spec_drain_server_pause
+    pause_note_lines
     cmd_stdin_line_due
     client_pause_state_apply
     loopback_game_pause_prediction

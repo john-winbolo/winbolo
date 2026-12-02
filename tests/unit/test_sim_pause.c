@@ -34,6 +34,10 @@
  *    human player, a bot or a spectator does not start it, a lobby server
  *    never waits, the cause named with a manual pause on as well, and the
  *    setting changes nothing in a game it never pauses;
+ *  - a spectator over the loopback harness is told the pause state once for
+ *    each change, on the delayed feed and in the live lobby, when it joins a
+ *    paused game and while the server waits for a human player; the Log
+ *    Viewer's seam reads it, and the note's lines are chosen from it;
  *  - the empty time after the last human player leaves
  *    (serverSimPauseWhenEmptyCheck): a human who comes back plays on in the
  *    same game and the time starts again, a game that never had a human
@@ -72,6 +76,8 @@
 #include "client_net.h"             /* clientBuildInputPacket, clientSimNetSendInput */
 #include "client_connect_state.h"
 #include "client_enums.h"           /* tankButton */
+#include "spectator_drain.h"        /* specDrainServerPause */
+#include "lang.h"                   /* langPauseNoteLines, STR_PAUSE_NOTE_* */
 #include "loopback_harness.h"
 #include "test_harness.h"
 
@@ -1257,6 +1263,320 @@ int run_loopback_spectator_does_not_start_waiting_game(void) {
     UT_ASSERT_MSG(waiting && tick == 0,
                   "a spectator started the waiting game (waiting %d, tick %u)",
                   (int)waiting, (unsigned)tick);
+    return 0;
+}
+
+/* ── A spectator is told the server's pause state ────────────────────── */
+
+/* Pumps for a change of the pause state to reach the spectator's client. */
+#define SP_STATE_MAX 120
+/* Pumps in which no second copy of the same state may arrive. */
+#define SP_QUIET     150
+
+/* Counts the CTRL_PAUSE_STATE events the spectator's client applies. */
+static void spCountPause(void *ctx, const struct ControlEvent *evt) {
+    if (evt->type == CTRL_PAUSE_STATE) {
+        (*(int *)ctx)++;
+    }
+}
+
+/* The server console's game pause, under the tick mutex as the console
+ * takes it. */
+static void spSetGamePause(LoopbackHarness *h, bool on) {
+    threadsWaitForMutex();
+    serverSimSetManualPause(h->sim, SIM_PAUSE_GAME, on, SIM_PAUSE_WHO_CONSOLE);
+    threadsReleaseMutex();
+}
+
+/* The observer's counter is on the test's stack: take it off the client
+ * before the harness goes. */
+static void spStop(LoopbackHarness *h) {
+    if (h->cs != NULL) {
+        clientSimSetControlObserver(h->cs, NULL, NULL);
+    }
+    loopbackHarnessStop(h);
+}
+
+/* A spectator watching a running game is told when the server console
+ * pauses it, with the manual cause, is sent no second copy while the pause
+ * goes on, and is told when it ends. The delayed feed sends nothing during
+ * a pause, so this is the only news of it the spectator gets. */
+int run_loopback_spectator_sees_game_pause(void) {
+    LoopbackHarness h;
+    int applied = 0;
+
+    memset(&h, 0, sizeof(h));
+    if (!loopbackHarnessStartSpectator(&h, "Viewer", 0x9A09Eu)) {
+        spStop(&h);
+        UT_FAIL("spectator harness start failed");
+    }
+    clientSimSetControlObserver(h.cs, spCountPause, &applied);
+    if (loopbackHarnessPumpUntil(&h, WS_SPECTATOR_CONNECT_MAX, wsSpectating,
+                                 NULL) < 0) {
+        spStop(&h);
+        UT_FAIL("the spectator never reached SPECTATING within %d pumps",
+                WS_SPECTATOR_CONNECT_MAX);
+    }
+    loopbackHarnessPumpUntil(&h, GP_SETTLE, NULL, NULL);
+    threadsWaitForMutex();
+    uint32_t tick = serverSimGetTick(h.sim);
+    threadsReleaseMutex();
+    if (tick == 0) {
+        spStop(&h);
+        UT_FAIL("the server's game must be running before the pause");
+    }
+    if (applied != 0) {
+        spStop(&h);
+        UT_FAIL("a spectator of a game with nothing paused was sent %d "
+                "CTRL_PAUSE_STATE", applied);
+    }
+
+    spSetGamePause(&h, true);
+    if (loopbackHarnessPumpUntil(&h, SP_STATE_MAX, gpGamePaused, NULL) < 0) {
+        spStop(&h);
+        UT_FAIL("the spectator was not told of the game pause within %d "
+                "pumps", SP_STATE_MAX);
+    }
+    uint8_t reason = clientSimGetServerPauseReason(h.cs);
+    loopbackHarnessPumpUntil(&h, SP_QUIET, NULL, NULL);
+    int afterPause = applied;
+    bool stillPaused = gpGamePaused(&h, NULL);
+
+    spSetGamePause(&h, false);
+    int clearedAt = loopbackHarnessPumpUntil(&h, SP_STATE_MAX, gpNothingPaused,
+                                             NULL);
+    loopbackHarnessPumpUntil(&h, SP_QUIET, NULL, NULL);
+    int afterResume = applied;
+    spStop(&h);
+
+    UT_ASSERT_MSG(reason == SIM_PAUSE_REASON_MANUAL,
+                  "the spectator's reason is %u, expected manual",
+                  (unsigned)reason);
+    UT_ASSERT_MSG(afterPause == 1 && stillPaused,
+                  "the pause must be sent once and kept (%d sent, paused %d)",
+                  afterPause, (int)stillPaused);
+    UT_ASSERT_MSG(clearedAt >= 0,
+                  "the spectator's flags did not read 0 within %d pumps of "
+                  "the resume", SP_STATE_MAX);
+    UT_ASSERT_MSG(afterResume == 2,
+                  "the resume must be sent once (%d sent in all)", afterResume);
+    return 0;
+}
+
+/* The game is paused before the server accepts the spectator: once it is
+ * spectating, it is told the game is paused, and told when it resumes. */
+int run_loopback_spectator_joins_paused_game(void) {
+    LoopbackHarness h;
+
+    memset(&h, 0, sizeof(h));
+    if (!loopbackHarnessStartSpectator(&h, "LateViewer", 0x9A0AEu)) {
+        spStop(&h);
+        UT_FAIL("spectator harness start failed");
+    }
+    /* No pump yet, so the server has not seen the join. */
+    spSetGamePause(&h, true);
+    if (loopbackHarnessPumpUntil(&h, WS_SPECTATOR_CONNECT_MAX, wsSpectating,
+                                 NULL) < 0) {
+        spStop(&h);
+        UT_FAIL("the spectator never reached SPECTATING within %d pumps",
+                WS_SPECTATOR_CONNECT_MAX);
+    }
+    if (loopbackHarnessPumpUntil(&h, SP_STATE_MAX, gpGamePaused, NULL) < 0) {
+        spStop(&h);
+        UT_FAIL("a spectator that joined a paused game was never told so");
+    }
+    uint8_t reason = clientSimGetServerPauseReason(h.cs);
+    spSetGamePause(&h, false);
+    int clearedAt = loopbackHarnessPumpUntil(&h, SP_STATE_MAX, gpNothingPaused,
+                                             NULL);
+    spStop(&h);
+    UT_ASSERT_MSG(reason == SIM_PAUSE_REASON_MANUAL,
+                  "the spectator's reason is %u, expected manual",
+                  (unsigned)reason);
+    UT_ASSERT_MSG(clearedAt >= 0,
+                  "the spectator's flags did not read 0 within %d pumps of "
+                  "the resume", SP_STATE_MAX);
+    return 0;
+}
+
+/* A -pausewhenempty server waiting at tick 0: a spectator is told the game
+ * is paused because the server waits for a human player, and the game stays
+ * at tick 0. A human player joins: the game starts and the spectator's
+ * flags read 0. */
+int run_loopback_spectator_waiting_server(void) {
+    LoopbackHarness h;
+
+    memset(&h, 0, sizeof(h));
+    if (!loopbackHarnessStartSpectator(&h, "WaitViewer", 0x9A0BEu)) {
+        spStop(&h);
+        UT_FAIL("spectator harness start failed");
+    }
+    threadsWaitForMutex();
+    serverSimSetPauseWhenEmpty(h.sim, true);
+    threadsReleaseMutex();
+    if (loopbackHarnessPumpUntil(&h, WS_SPECTATOR_CONNECT_MAX, wsSpectating,
+                                 NULL) < 0) {
+        spStop(&h);
+        UT_FAIL("the spectator never reached SPECTATING within %d pumps",
+                WS_SPECTATOR_CONNECT_MAX);
+    }
+    if (loopbackHarnessPumpUntil(&h, SP_STATE_MAX, gpGamePaused, NULL) < 0) {
+        spStop(&h);
+        UT_FAIL("the spectator was not told the server is waiting within %d "
+                "pumps", SP_STATE_MAX);
+    }
+    uint8_t reason = clientSimGetServerPauseReason(h.cs);
+    threadsWaitForMutex();
+    uint32_t tick = serverSimGetTick(h.sim);
+    bool waiting = serverSimIsPausedForEmpty(h.sim);
+    threadsReleaseMutex();
+    if (reason != SIM_PAUSE_REASON_NO_HUMANS || tick != 0 || !waiting) {
+        spStop(&h);
+        UT_FAIL("expected a wait for a human player at tick 0 (reason %u, "
+                "tick %u, waiting %d)", (unsigned)reason, (unsigned)tick,
+                (int)waiting);
+    }
+
+    if (!loopbackHarnessAddClient(&h, "Human")) {
+        spStop(&h);
+        UT_FAIL("the human player's connect failed");
+    }
+    int clearedAt = loopbackHarnessPumpUntil(&h, GP_CONNECT_MAX,
+                                             gpNothingPaused, NULL);
+    threadsWaitForMutex();
+    bool paused = serverSimIsGamePaused(h.sim);
+    threadsReleaseMutex();
+    spStop(&h);
+    UT_ASSERT_MSG(clearedAt >= 0,
+                  "the spectator's flags did not read 0 within %d pumps of "
+                  "the human player's connect", GP_CONNECT_MAX);
+    UT_ASSERT_MSG(!paused, "the human player did not start the game");
+    return 0;
+}
+
+/* A spectator in a lobby server's lobby watches it live, as a bus
+ * subscriber. A manual game pause on and off reaches it once each, and the
+ * bus sends it no copy of its own. */
+int run_loopback_spectator_live_lobby_pause(void) {
+    LoopbackHarness h;
+    int applied = 0;
+
+    memset(&h, 0, sizeof(h));
+    if (!loopbackHarnessStartSpectatorLobby(&h, "LobbyViewer", 0x9A0CEu)) {
+        spStop(&h);
+        UT_FAIL("lobby spectator harness start failed");
+    }
+    clientSimSetControlObserver(h.cs, spCountPause, &applied);
+    if (loopbackHarnessPumpUntil(&h, WS_SPECTATOR_CONNECT_MAX, wsSpectating,
+                                 NULL) < 0) {
+        spStop(&h);
+        UT_FAIL("the spectator never reached SPECTATING within %d pumps",
+                WS_SPECTATOR_CONNECT_MAX);
+    }
+    loopbackHarnessPumpUntil(&h, GP_SETTLE, NULL, NULL);
+    if (!clientSimSpectatorIsLiveLobby(h.cs)) {
+        spStop(&h);
+        UT_FAIL("the spectator must be watching the live lobby");
+    }
+
+    spSetGamePause(&h, true);
+    int toldAt = loopbackHarnessPumpUntil(&h, SP_STATE_MAX, gpGamePaused, NULL);
+    uint8_t reason = clientSimGetServerPauseReason(h.cs);
+    loopbackHarnessPumpUntil(&h, SP_QUIET, NULL, NULL);
+    int afterPause = applied;
+
+    spSetGamePause(&h, false);
+    int clearedAt = loopbackHarnessPumpUntil(&h, SP_STATE_MAX, gpNothingPaused,
+                                             NULL);
+    loopbackHarnessPumpUntil(&h, SP_QUIET, NULL, NULL);
+    int afterResume = applied;
+    bool live = clientSimSpectatorIsLiveLobby(h.cs);
+    spStop(&h);
+
+    UT_ASSERT_MSG(toldAt >= 0,
+                  "the live spectator was not told of the game pause within "
+                  "%d pumps", SP_STATE_MAX);
+    UT_ASSERT_MSG(reason == SIM_PAUSE_REASON_MANUAL,
+                  "the spectator's reason is %u, expected manual",
+                  (unsigned)reason);
+    UT_ASSERT_MSG(afterPause == 1,
+                  "the pause must reach the live spectator once (%d)",
+                  afterPause);
+    UT_ASSERT_MSG(clearedAt >= 0 && afterResume == 2,
+                  "the resume must reach the live spectator once (cleared at "
+                  "%d, %d sent in all)", clearedAt, afterResume);
+    UT_ASSERT_MSG(live, "the spectator left the live lobby");
+    return 0;
+}
+
+/* The Log Viewer's spectator host reads the pause state through the
+ * spectator_drain.h seam: the flags and the reason the client was last
+ * told, and zeros for nothing paused or no client. */
+int run_spec_drain_server_pause(void) {
+    ClientSim *cs = clientSimAlloc();
+    uint8_t flags = 0xAA;
+    uint8_t reason = 0xAA;
+
+    UT_ASSERT(cs != NULL);
+    clientSimCreate(cs);
+    specDrainServerPause(cs, &flags, &reason);
+    UT_ASSERT_MSG(flags == 0 && reason == 0,
+                  "a new client read flags %u reason %u", (unsigned)flags,
+                  (unsigned)reason);
+
+    applyPauseState(cs, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_NO_HUMANS,
+                    SIM_PAUSE_WHO_NONE);
+    specDrainServerPause(cs, &flags, &reason);
+    UT_ASSERT(flags == SIM_PAUSE_FLAG_GAME);
+    UT_ASSERT(reason == SIM_PAUSE_REASON_NO_HUMANS);
+
+    applyPauseState(cs, SIM_PAUSE_FLAG_BOTS, SIM_PAUSE_REASON_MANUAL, 2);
+    specDrainServerPause(cs, &flags, &reason);
+    UT_ASSERT(flags == SIM_PAUSE_FLAG_BOTS);
+    UT_ASSERT(reason == SIM_PAUSE_REASON_MANUAL);
+
+    applyPauseState(cs, 0, SIM_PAUSE_REASON_NONE, SIM_PAUSE_WHO_NONE);
+    specDrainServerPause(cs, &flags, &reason);
+    UT_ASSERT(flags == 0 && reason == 0);
+
+    flags = 0xAA;
+    reason = 0xAA;
+    specDrainServerPause(NULL, &flags, &reason);
+    UT_ASSERT_MSG(flags == 0 && reason == 0,
+                  "a NULL handle read flags %u reason %u", (unsigned)flags,
+                  (unsigned)reason);
+    clientSimDestroy(cs);
+    return 0;
+}
+
+/* The lines of the pause note, for the game client and the Log Viewer's
+ * spectator host alike. */
+int run_pause_note_lines(void) {
+    langid lines[2];
+    int n;
+
+    n = langPauseNoteLines(0, SIM_PAUSE_REASON_NONE, lines);
+    UT_ASSERT_MSG(n == 0, "nothing paused gave %d line(s)", n);
+
+    n = langPauseNoteLines(SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_MANUAL, lines);
+    UT_ASSERT(n == 1 && lines[0] == STR_PAUSE_NOTE_GAME);
+
+    n = langPauseNoteLines(SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_NO_HUMANS,
+                           lines);
+    UT_ASSERT(n == 1 && lines[0] == STR_PAUSE_NOTE_WAITING);
+
+    n = langPauseNoteLines(SIM_PAUSE_FLAG_BOTS, SIM_PAUSE_REASON_MANUAL, lines);
+    UT_ASSERT(n == 1 && lines[0] == STR_PAUSE_NOTE_AI);
+
+    n = langPauseNoteLines(SIM_PAUSE_FLAG_GAME | SIM_PAUSE_FLAG_BOTS,
+                           SIM_PAUSE_REASON_MANUAL, lines);
+    UT_ASSERT(n == 2 && lines[0] == STR_PAUSE_NOTE_GAME &&
+              lines[1] == STR_PAUSE_NOTE_AI);
+
+    n = langPauseNoteLines(SIM_PAUSE_FLAG_GAME | SIM_PAUSE_FLAG_BOTS,
+                           SIM_PAUSE_REASON_NO_HUMANS, lines);
+    UT_ASSERT(n == 2 && lines[0] == STR_PAUSE_NOTE_WAITING &&
+              lines[1] == STR_PAUSE_NOTE_AI);
     return 0;
 }
 

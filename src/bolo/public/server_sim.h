@@ -1500,7 +1500,10 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  *
  * Every player client is told the pause state by CTRL_PAUSE_STATE: once
  * each time the flags, the reason or who paused change, and in the join
- * sync of a client that joins while a pause is on. The bits of the flags
+ * sync of a client that joins while a pause is on. Every spectator is told
+ * the same state by the dedicated server's transport, outside the bus, at
+ * the same changes and after it connects while a pause is on, whether it
+ * watches the live lobby or the delayed game. The bits of the flags
  * (SIM_PAUSE_FLAG_*) and the values the event carries are in
  * pause_state.h. */
 typedef enum {

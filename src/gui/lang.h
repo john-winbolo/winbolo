@@ -2042,9 +2042,11 @@
 #define STR_PAUSE_RESUME                        4011
 
 /* Game view — the note shown while the server has paused the whole game or
-   its AI players */
+   its AI players, on a player's screen and a spectator's. WAITING is the game
+   line while the server waits for a human player to join. */
 #define STR_PAUSE_NOTE_GAME                     4012
 #define STR_PAUSE_NOTE_AI                       4013
+#define STR_PAUSE_NOTE_WAITING                  4030
 
 /* Players panel — microphone state icon */
 #define STR_PLAYER_TIP_VOICE_TALKING            2044
@@ -3828,6 +3830,7 @@
 #include "global.h"
 #include "player_flags.h"
 #include "lang_message.h"
+#include "pause_state.h"   /* SIM_PAUSE_FLAG_*, SIM_PAUSE_REASON_* — langPauseNoteLines */
 
 #ifdef __cplusplus
 extern "C" {
@@ -3868,6 +3871,27 @@ char *langGetText(langid id);
  * buffers; the pointer remains valid until the calling thread makes
  * LANG_FMT_RING_BUFFERS more calls (currently 4). */
 const char *langGetTextFmt(langid id, const MessageArgs *args);
+
+/* The lines of the note that shows the server's pause (CTRL_PAUSE_STATE),
+ * from its SIM_PAUSE_FLAG_* flags and its SimPauseReason. The game line comes
+ * first: "Waiting for a player" while the server waits for a human player to
+ * join, else "Game paused". The AI players' line follows when the bots are
+ * paused. lines gets the ids in that order; returns how many, 0 to 2. The
+ * one place this choice is made, for the game client's note and the Log
+ * Viewer's spectator note alike. */
+static inline int langPauseNoteLines(uint8_t flags, uint8_t reason,
+                                     langid lines[2]) {
+    int n = 0;
+    if ((flags & SIM_PAUSE_FLAG_GAME) != 0) {
+        lines[n++] = (reason == (uint8_t)SIM_PAUSE_REASON_NO_HUMANS)
+                         ? (langid)STR_PAUSE_NOTE_WAITING
+                         : (langid)STR_PAUSE_NOTE_GAME;
+    }
+    if ((flags & SIM_PAUSE_FLAG_BOTS) != 0) {
+        lines[n++] = (langid)STR_PAUSE_NOTE_AI;
+    }
+    return n;
+}
 
 /* -------------------------------------------------------
  * Language picker — scans lang/<code>.txt files for the

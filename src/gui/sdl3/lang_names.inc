@@ -2424,6 +2424,7 @@ static const LangNameEntry kLangNameTable[] = {
     { "STR_PAUSE_NOTE", STR_PAUSE_NOTE },
     { "STR_PAUSE_NOTE_AI", STR_PAUSE_NOTE_AI },
     { "STR_PAUSE_NOTE_GAME", STR_PAUSE_NOTE_GAME },
+    { "STR_PAUSE_NOTE_WAITING", STR_PAUSE_NOTE_WAITING },
     { "STR_PAUSE_RESUME", STR_PAUSE_RESUME },
     { "STR_PING_ASSIST", STR_PING_ASSIST },
     { "STR_PING_ATTACK", STR_PING_ATTACK },
@@ -2768,4 +2769,4 @@ static const LangNameEntry kLangNameTable[] = {
     { "STR_YES", STR_YES },
 };
 
-#define K_LANG_NAME_TABLE_SIZE  2755
+#define K_LANG_NAME_TABLE_SIZE  2756

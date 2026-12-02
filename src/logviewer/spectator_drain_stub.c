@@ -77,6 +77,12 @@ bool specDrainLiveResumed(void *handle) {
   return false;
 }
 
+void specDrainServerPause(void *handle, uint8_t *outFlags, uint8_t *outReason) {
+  (void)handle;
+  if (outFlags != NULL) *outFlags = 0;
+  if (outReason != NULL) *outReason = 0;
+}
+
 bool specSeedDecodeInfo(const uint8_t *seed, size_t seedLen, SpecSeedInfo *out) {
   (void)seed;
   (void)seedLen;

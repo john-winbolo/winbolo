@@ -423,10 +423,16 @@ typedef enum {
      * the bot pause and the game pause are on, why and by whom, and the
      * numbers a player's own timeout will need (pause_state.h).
      *
-     * Broadcast: nothing in it is private. Published once on each change of
-     * the pause flags, and replayed into a joining client's sync while a
-     * pause is on. Never resent on a timer: the channel is reliable, so the
-     * client keeps the last state it was told until the next event.
+     * Broadcast: nothing in it is private. Published to players once on each
+     * change of the pause flags, and replayed into a joining client's sync
+     * while a pause is on. Spectators are not sent it through the bus (it is
+     * not in the spectator allowlist): serverServiceSpectators sends it to
+     * each spectator directly on its CHANNEL_CONTROL, once on each change and
+     * once after it connects while a pause is on, in the live lobby and on
+     * the delayed feed alike, so a spectator learns of a pause when the
+     * server pauses rather than when its delayed picture reaches it. Never
+     * resent on a timer: the channel is reliable, so the client keeps the
+     * last state it was told until the next event.
      *
      * Body-only on CHANNEL_CONTROL, 8 bytes. An older client has no decoder
      * for the type and skips it, which it can do because the type byte is

@@ -3707,6 +3707,13 @@ int run_pause_when_empty_new_game_maprotate(void);
 int run_sim_pause_determinism(void);
 int run_loopback_join_waiting_server(void);
 int run_loopback_spectator_does_not_start_waiting_game(void);
+/* A spectator is told the server's pause state (test_sim_pause.c). */
+int run_loopback_spectator_sees_game_pause(void);
+int run_loopback_spectator_joins_paused_game(void);
+int run_loopback_spectator_waiting_server(void);
+int run_loopback_spectator_live_lobby_pause(void);
+int run_spec_drain_server_pause(void);
+int run_pause_note_lines(void);
 int run_cmd_stdin_line_due(void);
 int run_client_pause_state_apply(void);
 int run_loopback_game_pause_prediction(void);
