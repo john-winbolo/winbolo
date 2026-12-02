@@ -94,57 +94,8 @@ from the in-game menu, without a separate server.
 
 [docs/SERVER_OPTIONS.md](docs/SERVER_OPTIONS.md) describes every server
 option: maps, lobby, bots and bot names, teams, uploads, logging and the
-testing options.
-
-### Pausing the AI players or the game
-
-The server console has these commands:
-
-| Command | What it does |
-|---|---|
-| `pausebots` / `resumebots` | Stop or restart every bot |
-| `pausegame` / `resumegame` | Stop or restart the whole game for everyone |
-| `pausestatus` (or `botstatus`) | Show what is paused and for how many seconds |
-
-A manual pause stays on until the matching resume command. A human who
-joins does not end it. A manual pause also stays on over a game end, a map
-change and a return to the lobby: the next game starts paused. A manual
-game pause stops the return to the lobby when the last human leaves,
-because that return is part of the game tick. Bots count as players for
-`-autoclose` and the empty-server reset, so a paused bot game does not
-close or reset. Players see a note on the screen while a pause is on.
-
-`-pausewhenempty` is for servers with no lobby. The game starts paused and
-starts when the first human player joins. Empty here means no human
-player: bots and spectators do not count, unlike the lobby empty reset,
-where bots count as players. Without it, a no-lobby game starts at once
-and any bots play from the start. A game that is waiting does not
-advance, so `-ticks` and `-ticklimit` do not count down until a human
-player joins. After the last human player leaves, the game runs on for
-`-emptyresetmins` (default 5 minutes), and a human player who joins in
-that time plays on in the same game. When the time is up a new game
-starts and waits for a human player: on the next map with `-maprotate`,
-on the same map without it. With `-noemptyreset` the game is paused where
-it stands instead. A manual game pause still holds the game after a human
-joins: the game starts when the manual pause is also off. `pausestatus`
-shows the game as `paused (no human players, N s)` while it waits, or
-`paused (manual + no human players, N s)` when a manual pause is on too,
-and ends with `pause when empty: on` or `off`. On a lobby server the
-option does nothing, because the lobby already waits for players.
-
-`-cmd-stdin` takes the same commands as `pause_bots`, `resume_bots`,
-`pause_game`, `resume_game` and `pause_status`. While the game is paused,
-its tick stands still, so every queued line runs at once, in file order.
-Put a `resume_game` line first if a later line needs game time.
-A server pauses only from its own console or its own `-cmd-stdin`: no
-player can pause or resume a server's game. `WinBoloHeadless` refuses the
-four pause commands in both modes (`--fast` has no pause step, and a
-server does not take them from a player), and takes `pause_status` only
-with `--fast`. The rule that every queued line runs at once while the game
-is paused holds for `WinBoloDS -cmd-stdin` and for
-`WinBoloHeadless --server --cmd-stdin`, where the pause comes from the
-server and `WinBoloHeadless` takes the lines once the server has told it
-the game is paused.
+testing options. It also describes the console commands that pause the
+game or the AI players.
 
 ## Tests
 

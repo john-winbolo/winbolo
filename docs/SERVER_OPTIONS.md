@@ -28,6 +28,7 @@ must be quoted.
 - [Teams](#teams)
 - [Brain debugging and profiling](#brain-debugging-and-profiling)
 - [Map rotation and shutdown](#map-rotation-and-shutdown)
+- [Pausing the game or the AI players](#pausing-the-game-or-the-ai-players)
 - [Logging and recording](#logging-and-recording)
 - [Testing and debug options](#testing-and-debug-options)
 
@@ -372,6 +373,41 @@ directory.
 | `-finaljson <F>` | file, or `-` | none | When the game reaches its final end (as `-ticks` makes it do), writes one JSON snapshot of the final state of the game (every tank, pillbox and base, and the winner). `-` writes it to stdout. Nothing is written when the server is stopped by hand. |
 | `-snapjson <F>` | file, or `-` | none | Writes the same snapshot every `-snapinterval` ticks, one JSON object per line, with `"reason":"snapshot"`. The file is emptied when the server starts, and a last line with `"reason":"final"` is added at the same final end. Without a positive `-snapinterval` the server prints a warning and writes nothing. |
 | `-snapinterval <N>` | game ticks | `0` (off) | How often `-snapjson` writes a snapshot. |
+
+## Pausing the game or the AI players
+
+These are commands typed at the server console while the server runs, not
+command-line options. A server pauses only from its own console or its own
+`-cmd-stdin`: no player can pause or resume a server's game.
+
+| Console command | `-cmd-stdin` op | What it does |
+|---|---|---|
+| `pausebots` / `resumebots` | `pause_bots` / `resume_bots` | Stops or restarts every bot. The bots' tanks brake to a stop; human players and the game go on. |
+| `pausegame` / `resumegame` | `pause_game` / `resume_game` | Stops or restarts the whole game for everyone. Nothing moves, and the game clock and `-ticklimit` stand still. Players stay connected and can chat. |
+| `pausestatus` (or `botstatus`) | `pause_status` | Shows what is paused, why, and for how many seconds. |
+
+A manual pause stays on until the matching resume command. A human who
+joins does not end it. A manual pause also stays on over a game end, a map
+change and a return to the lobby: the next game starts paused. A manual
+game pause stops the return to the lobby when the last human leaves,
+because that return is part of the game tick. Bots count as players for
+`-autoclose` and the empty-server reset, so a paused bot game does not
+close or reset. Players and spectators see a note on the screen while a
+pause is on.
+
+With `-pausewhenempty` (see [Map rotation and
+shutdown](#map-rotation-and-shutdown)) a manual game pause still holds the
+game after a human joins: the game starts when the manual pause is also
+off. `pausestatus` shows the game as `paused (no human players, N s)`
+while it waits, or `paused (manual + no human players, N s)` when a manual
+pause is on too, and ends with `pause when empty: on` or `off`.
+
+With `-cmd-stdin`, a paused game's tick stands still, so every queued line
+runs at once, in file order. Put a `resume_game` line first if a later line
+needs game time. The same holds for `WinBoloHeadless --server --cmd-stdin`
+once the server has told it the game is paused. `WinBoloHeadless` itself
+refuses the four pause ops in both of its modes, and takes `pause_status`
+only with `--fast`.
 
 ## Logging and recording
 

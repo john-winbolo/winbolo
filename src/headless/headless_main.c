@@ -2165,7 +2165,7 @@ static void printUsage(const char *prog) {
     "                    own console or its own -cmd-stdin. pause_status is\n"
     "                    --fast only. With --server, while the server's game\n"
     "                    is paused every queued line is taken at once\n"
-    "  --seed N         Seed the RNG with N for reproducible runs\n"
+    "  --seed N          Seed the RNG with N for reproducible runs\n"
     "  --quiet           Suppress non-error output\n"
     "  -nocrashreporting Do not start the crash reporter (same flag as\n"
     "                    WinBoloDS; keeps a test run out of the shared\n"
