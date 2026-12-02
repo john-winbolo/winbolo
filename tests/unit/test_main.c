@@ -1944,7 +1944,7 @@ static const UnitTestEntry s_tests[] = {
     { "player_pause_countdown_no_tick",          run_player_pause_countdown_no_tick          },
     { "player_pause_cooldown",                   run_player_pause_cooldown                   },
     { "player_pause_pauser_leaves",              run_player_pause_pauser_leaves              },
-    { "player_pause_rejoin_keeps_count",         run_player_pause_rejoin_keeps_count         },
+    { "player_pause_leave_clears_count",         run_player_pause_leave_clears_count         },
     { "player_pause_bot_refused",                run_player_pause_bot_refused                },
     { "player_pause_not_in_game",                run_player_pause_not_in_game                },
     { "player_pause_manual_holds",               run_player_pause_manual_holds               },

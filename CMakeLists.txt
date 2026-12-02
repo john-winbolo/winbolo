@@ -7485,7 +7485,7 @@ set(_unit_test_names
     player_pause_countdown_no_tick
     player_pause_cooldown
     player_pause_pauser_leaves
-    player_pause_rejoin_keeps_count
+    player_pause_leave_clears_count
     player_pause_bot_refused
     player_pause_not_in_game
     player_pause_manual_holds

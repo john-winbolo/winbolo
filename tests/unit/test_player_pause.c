@@ -19,9 +19,10 @@
  *      recording one byte shorter, made before the byte existed, reads as 0.
  *
  *   4. A player's own pause (serverSimPlayerPause, CMD_PLAYER_PAUSE): the
- *      count per player and its address, the setting at none, the time
- *      limit, the 30 second rule for other players, the countdown with no
- *      tick in it, the cooldown, the pauser leaving, the seats and states
+ *      count per player, kept by slot and cleared when the player leaves,
+ *      the setting at none, the time limit, the 30 second rule for other
+ *      players, the countdown with no tick in it, the cooldown, the pauser
+ *      leaving, the seats and states
  *      that may not pause, a console pause during a player's pause, the
  *      console's resume, the command's wire packet and its dispatch. The
  *      records each end writes are in test_log_roundtrip.c
@@ -297,7 +298,8 @@ static void tp_frames(ServerSim *sim, uint32_t n) {
     }
 }
 
-/* The address a seat's player connects from, as the UDP join gives it. */
+/* The address a seat's player connects from, as the UDP join gives it. Two
+ * players behind one address still have a count each. */
 static void tp_set_addr(ServerSim *sim, BYTE slot, const char *text) {
     BoloAddr addr;
     if (boloAddrParse(text, 27500, &addr)) {
@@ -306,13 +308,11 @@ static void tp_set_addr(ServerSim *sim, BYTE slot, const char *text) {
 }
 
 /* A running no-lobby game with two human players, Alice in slot 0 and Bob
- * in slot 1, from two addresses, and the setting at perPlayer. */
+ * in slot 1, and the setting at perPlayer. */
 static ServerSim *tp_make_game(uint8_t perPlayer) {
     ServerSim *sim = ut_make_running_sim("Alice");
     if (sim == NULL) return NULL;
     serverSimAddPlayer(sim, 1, "Bob", false);
-    tp_set_addr(sim, 0, "10.0.0.1");
-    tp_set_addr(sim, 1, "10.0.0.2");
     serverSimSetPausesPerPlayer(sim, perPlayer);
     tpFrame = 0;
     return sim;
@@ -507,7 +507,7 @@ int run_player_pause_pauser_leaves(void) {
     return 0;
 }
 
-int run_player_pause_rejoin_keeps_count(void) {
+int run_player_pause_leave_clears_count(void) {
     ServerSim *sim = tp_make_game(2);
     UT_ASSERT(sim != NULL);
     UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
@@ -515,27 +515,45 @@ int run_player_pause_rejoin_keeps_count(void) {
     tp_end_countdown(sim);
     UT_ASSERT(serverSimGetPlayerPausesLeft(sim, 0) == 1);
 
-    /* Alice leaves and joins again in another seat from the same host on
-     * another port, as a new connection does: one pause left. */
+    /* Alice leaves: her slot's count goes with her. Carol takes the same
+     * slot and has the full count. */
     serverSimRemovePlayer(sim, 0);
-    serverSimAddPlayer(sim, 3, "Alice", false);
-    tp_set_addr(sim, 3, "10.0.0.1:40000");
-    UT_ASSERT_MSG(serverSimGetPlayerPausesLeft(sim, 3) == 1,
-                  "the rejoin gave %u pauses, want 1",
-                  (unsigned)serverSimGetPlayerPausesLeft(sim, 3));
-    /* A player from another address has the full count. */
-    serverSimAddPlayer(sim, 4, "Carol", false);
-    tp_set_addr(sim, 4, "10.0.0.9");
-    UT_ASSERT(serverSimGetPlayerPausesLeft(sim, 4) == 2);
+    UT_ASSERT_MSG(sim->pause.timeout.used[0] == 0,
+                  "slot 0 still counts %u pauses after its player left",
+                  (unsigned)sim->pause.timeout.used[0]);
+    serverSimAddPlayer(sim, 0, "Carol", false);
+    UT_ASSERT_MSG(serverSimGetPlayerPausesLeft(sim, 0) == 2,
+                  "the next player in the slot has %u pauses, want 2",
+                  (unsigned)serverSimGetPlayerPausesLeft(sim, 0));
+    UT_ASSERT(serverSimGetPlayerPausesLeft(sim, 1) == 2);
 
-    /* A new game clears the count and the cooldown. */
+    /* A new game clears every count and the cooldown. */
     UT_ASSERT(serverSimGetPlayerPauseCooldown(sim) > 0);
+    sim->pause.timeout.used[1] = 1;
     serverSimStartGame(sim);
     UT_ASSERT(serverSimGetState(sim) == serverStateRunning);
-    UT_ASSERT_MSG(serverSimGetPlayerPausesLeft(sim, 3) == 2,
+    for (BYTE s = 0; s < MAX_TANKS; s++) {
+        UT_ASSERT_MSG(sim->pause.timeout.used[s] == 0,
+                      "a new game left slot %u counting %u pauses",
+                      (unsigned)s, (unsigned)sim->pause.timeout.used[s]);
+    }
+    UT_ASSERT_MSG(serverSimGetPlayerPausesLeft(sim, 1) == 2,
                   "a new game left %u pauses, want 2",
-                  (unsigned)serverSimGetPlayerPausesLeft(sim, 3));
+                  (unsigned)serverSimGetPlayerPausesLeft(sim, 1));
     UT_ASSERT(serverSimGetPlayerPauseCooldown(sim) == 0);
+    serverSimDestroy(sim);
+
+    /* Two players behind one address, as two players in one house are:
+     * Alice's pause is counted against her alone. */
+    sim = tp_make_game(2);
+    UT_ASSERT(sim != NULL);
+    tp_set_addr(sim, 0, "10.0.0.1:27500");
+    tp_set_addr(sim, 1, "10.0.0.1:40000");
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    UT_ASSERT(serverSimGetPlayerPausesLeft(sim, 0) == 1);
+    UT_ASSERT_MSG(serverSimGetPlayerPausesLeft(sim, 1) == 2,
+                  "Bob, on Alice's address, has %u pauses, want 2",
+                  (unsigned)serverSimGetPlayerPausesLeft(sim, 1));
     serverSimDestroy(sim);
     return 0;
 }

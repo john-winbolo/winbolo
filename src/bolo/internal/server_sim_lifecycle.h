@@ -354,9 +354,10 @@ void serverSimPauseFrame(ServerSim *sim);
  * pauses and the cooldown, and ends a player's pause that is on at once,
  * with no countdown. */
 void serverSimPauseResetGame(ServerSim *sim);
-/* From serverSimRemovePlayer, before the seat is cleared: when this slot's
- * player has a pause on whose countdown has not started, the countdown
- * starts at once. */
+/* From serverSimRemovePlayer, before the seat is cleared: sets this slot's
+ * count of pauses to 0, so the next player in the slot has every pause, and
+ * when the leaving player has a pause on whose countdown has not started,
+ * the countdown starts at once. */
 void serverSimPauseNotePlayerLeft(ServerSim *sim, BYTE slot);
 /* A running frame of a paused game, in place of the bot tick and
  * serverSimTick: clears the frame's event buffers and takes every queued

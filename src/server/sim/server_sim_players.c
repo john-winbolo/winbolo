@@ -584,9 +584,9 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
         serverSimPublishControl(sim, &leaveEvt);
     }
 
-    /* A pause of the game this player has on ends with them: its countdown
-     * starts now. Before the slot is cleared, so the console line can still
-     * name them. */
+    /* The pauses this player used go with them, and a pause of the game
+     * they have on ends with them: its countdown starts now. Before the
+     * slot is cleared, so the console line can still name them. */
     serverSimPauseNotePlayerLeft(sim, playerNum);
 
     /* The requests this player made and the ones made to them go with

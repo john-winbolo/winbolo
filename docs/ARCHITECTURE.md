@@ -641,10 +641,12 @@ the server refuses from every player. The player's pause is kept in
 another player may resume, the 3 second countdown that ends it with the
 game still paused, and the 60 second cooldown after it) are counted in
 server frames in `serverSimPauseFrame`, not in game ticks, since a
-paused game runs no tick. Each player's count of pauses is kept under
-the player's address without the port (`rejoinAddr`), so leaving and
-joining again gives no new pauses, and `serverSimResetGameWorld` clears
-the counts at the start of every game and the return to the lobby.
+paused game runs no tick. Each player's count of pauses is kept by
+player slot and set to zero when that slot's player leaves
+(`serverSimPauseNotePlayerLeft`, from `serverSimRemovePlayer`), so the
+next player in the slot, or the same player joining again, has every
+pause, and `serverSimResetGameWorld` clears the counts at the start of
+every game and the return to the lobby.
 Clients are told the state by `CTRL_PAUSE_STATE`, whose body is
 `8 + MAX_TANKS` bytes: the flags, the reason, who, the seconds the
 player's pause has left (2 bytes), the countdown, the cooldown, the

@@ -383,8 +383,8 @@ console or its own `-cmd-stdin`, and no player can end one.
 
 With `-playerpauses` or the lobby's Pauses per player setting above none,
 each human player with a tank may pause the whole game that many times in
-one game. Leaving and joining again from the same address gives no new
-pauses; a new game does. A player's pause lasts at most 2 minutes. The
+one game. A player who leaves and joins again has every pause again, and
+so does a new game. A player's pause lasts at most 2 minutes. The
 player who paused may resume at any time, and any other human player after
 30 seconds. When the pause ends, by a resume, the time limit or the player
 who paused leaving, a 3 second countdown runs with the game still paused,

@@ -53,12 +53,6 @@
 /* Cap on the current-session lobby-chat catch-up buffer (oldest dropped). */
 #define LOBBY_CHAT_BUFFER_MAX 200
 
-/* The addresses whose players' own pauses one game keeps a count of. An
- * address is added when its player first pauses, and players come and go,
- * so it is more than MAX_TANKS. When it is full, an address not in it has
- * no pauses left. */
-#define SIM_PLAYER_PAUSE_ADDRS 64
-
 /* Why a return-to-lobby countdown is running, which decides what the
  * returning lobby is told and who gets credited with the win. NONE also
  * covers a game-over that arrives with no countdown at all — a game-time
@@ -676,15 +670,13 @@ struct ServerSim {
                                          ended it, for the log_Resume */
             uint32_t cooldownFrames;  /* frames left in which nobody may
                                          pause */
-            /* The pauses each address has used in this game, by
-             * boloAddrKey of the seat's address (rejoinAddr); a seat with
-             * no address, the host on the in-process transport, has the
-             * all-zero key. Cleared at every new game. */
-            uint8_t  usedCount;
-            struct {
-                uint8_t key[BOLO_ADDR_KEY_LEN];
-                uint8_t used;
-            } used[SIM_PLAYER_PAUSE_ADDRS];
+            /* The pauses the player in each slot has used in this game.
+             * A slot's count is set to 0 when its player leaves
+             * (serverSimPauseNotePlayerLeft), so the next player in the
+             * slot, or the same player joining again, has every pause;
+             * every count is set to 0 at each new game
+             * (serverSimPauseResetGame). */
+            uint8_t  used[MAX_TANKS];
         } timeout;
     } pause;
 

@@ -1309,9 +1309,9 @@ static bool tlStartPaused(LoopbackHarness *h, TpRun *r, uint64_t seed,
  * timeout. Neither client is dropped by the server or loses its connection,
  * and no server tank moves. At the limit, and not before, the countdown
  * starts; both clients see it, then nothing paused, and both tanks move
- * again. Afterwards A has no pauses left (nor has B, on the same address),
- * both clients are told of the cooldown, and once the cooldown is over A's
- * second pause is refused for having none left. */
+ * again. Afterwards A has no pauses left and B, on the same address, still
+ * has its one, both clients are told of the cooldown, and once the cooldown
+ * is over A's second pause is refused for having none left. */
 int run_loopback_player_pause_survives_time_limit(void) {
     LoopbackHarness h;
     TpRun r;
@@ -1401,9 +1401,8 @@ int run_loopback_player_pause_survives_time_limit(void) {
     }
 
     /* What the pause left: the counts, the reason it ended and the cooldown,
-     * on the server and on both clients. The count is kept by address
-     * without the port, and both clients are on 127.0.0.1, so A's one pause
-     * used B's as well. */
+     * on the server and on both clients. The count is kept by slot, so A's
+     * one pause leaves B's alone although both clients are on 127.0.0.1. */
     {
         uint64_t now      = SDL_GetTicks();
         uint8_t  leftA    = serverSimGetPlayerPausesLeft(h.sim, slotA);
@@ -1413,12 +1412,12 @@ int run_loopback_player_pause_survives_time_limit(void) {
         bool clientsCool  = clientSimGetServerPauseCooldown(h.cs, now) > 0 &&
                             clientSimGetServerPauseCooldown(h.cs2, now) > 0;
         bool clientCounts = clientSimGetMyPausesLeft(h.cs) == 0 &&
-                            clientSimGetMyPausesLeft(h.cs2) == 0;
-        if (leftA != 0 || leftB != 0 || endedBy != SIM_PAUSE_REASON_TIME_LIMIT ||
+                            clientSimGetMyPausesLeft(h.cs2) == 1;
+        if (leftA != 0 || leftB != 1 || endedBy != SIM_PAUSE_REASON_TIME_LIMIT ||
             cooldown == 0 || cooldown > SIM_TIMEOUT_COOLDOWN_SECONDS ||
             !clientsCool || !clientCounts) {
             loopbackHarnessStop(&h);
-            UT_FAIL("after the limit: pauses left A %u B %u (want 0 and 0), "
+            UT_FAIL("after the limit: pauses left A %u B %u (want 0 and 1), "
                     "ended by reason %u (want %u), cooldown %u s, clients "
                     "told of the cooldown %d, clients' own counts right %d",
                     (unsigned)leftA, (unsigned)leftB, (unsigned)endedBy,

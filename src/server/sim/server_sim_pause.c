@@ -50,8 +50,9 @@
  *  (serverSimNoteSoloFreeze). Also holds the Pauses per
  *  player setting and the game's third cause, a player's
  *  own pause (serverSimPlayerPause): each player's count
- *  kept by address, the time limit, the countdown that
- *  ends it and the cooldown after it.
+ *  kept by slot and cleared when its player leaves, the
+ *  time limit, the countdown that ends it and the cooldown
+ *  after it.
  *********************************************************/
 
 #include <stdio.h>
@@ -59,7 +60,6 @@
 #include <SDL3/SDL.h>               /* SDL_GetTicks — the wall time of a pause */
 
 #include "global.h"
-#include "bolo_addr.h"              /* boloAddrKey — a player's count is kept by address */
 #include "control_event.h"
 #include "log.h"                    /* logAddEventHoldingThreadsMutex, log_Pause, log_Resume */
 #include "pause_record.h"           /* the two records' payloads */
@@ -603,46 +603,17 @@ static bool slotMayPause(const ServerSim *sim, uint8_t slot) {
            sim->sim.tanks[slot] != NULL;
 }
 
-/* The entry of the count kept for this slot's address, or -1 when the
- * address has not paused in this game. */
-static int usedEntry(const ServerSim *sim, uint8_t slot) {
-    uint8_t key[BOLO_ADDR_KEY_LEN];
-    boloAddrKey(&sim->rejoinAddr[slot], key);
-    for (int i = 0; i < (int)sim->pause.timeout.usedCount; i++) {
-        if (memcmp(sim->pause.timeout.used[i].key, key, sizeof(key)) == 0) {
-            return i;
-        }
-    }
-    return -1;
-}
-
+/* The pauses the player in this slot has left in this game. */
 static uint8_t pausesLeft(const ServerSim *sim, uint8_t slot) {
     uint8_t perPlayer = sim->pause.perPlayer;
-    int e = usedEntry(sim, slot);
-    if (e >= 0) {
-        uint8_t used = sim->pause.timeout.used[e].used;
-        return used < perPlayer ? (uint8_t)(perPlayer - used) : 0;
-    }
-    /* An address the full table has no room for has none left. */
-    if (sim->pause.timeout.usedCount >= SIM_PLAYER_PAUSE_ADDRS) {
-        return 0;
-    }
-    return perPlayer;
+    uint8_t used      = sim->pause.timeout.used[slot];
+    return used < perPlayer ? (uint8_t)(perPlayer - used) : 0;
 }
 
-/* Count one pause against this slot's address. The caller has checked that
- * it has one left, so the table has room for a new address. */
+/* Count one pause against the player in this slot. The caller has checked
+ * that they have one left. */
 static void countPause(ServerSim *sim, uint8_t slot) {
-    struct SimPlayerTimeout *t = &sim->pause.timeout;
-    int e = usedEntry(sim, slot);
-    if (e < 0 && t->usedCount < SIM_PLAYER_PAUSE_ADDRS) {
-        e = (int)t->usedCount++;
-        boloAddrKey(&sim->rejoinAddr[slot], t->used[e].key);
-        t->used[e].used = 0;
-    }
-    if (e >= 0) {
-        t->used[e].used++;
-    }
+    sim->pause.timeout.used[slot]++;
 }
 
 /* Start the countdown that ends a player's pause. reason is why it ends
@@ -841,16 +812,20 @@ void serverSimPauseResetGame(ServerSim *sim) {
         clearTimeout(sim);
     }
     sim->pause.timeout.cooldownFrames = 0;
-    sim->pause.timeout.usedCount      = 0;
     memset(sim->pause.timeout.used, 0, sizeof(sim->pause.timeout.used));
 }
 
 void serverSimPauseNotePlayerLeft(ServerSim *sim, BYTE slot) {
-    if (sim == NULL || !sim->pause.timeout.on ||
-        sim->pause.timeout.counting || sim->pause.timeout.slot != slot) {
+    if (sim == NULL || slot >= MAX_TANKS) {
         return;
     }
-    startCountdown(sim, SIM_PAUSE_REASON_PAUSER_LEFT, SIM_PAUSE_WHO_NONE);
+    /* The count belongs to the player, not the slot: whoever takes the slot
+     * next, or this player joining again, has every pause. */
+    sim->pause.timeout.used[slot] = 0;
+    if (sim->pause.timeout.on && !sim->pause.timeout.counting &&
+        sim->pause.timeout.slot == slot) {
+        startCountdown(sim, SIM_PAUSE_REASON_PAUSER_LEFT, SIM_PAUSE_WHO_NONE);
+    }
 }
 
 void serverSimPauseFrame(ServerSim *sim) {

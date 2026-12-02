@@ -3744,7 +3744,7 @@ int run_player_pause_other_resume(void);
 int run_player_pause_countdown_no_tick(void);
 int run_player_pause_cooldown(void);
 int run_player_pause_pauser_leaves(void);
-int run_player_pause_rejoin_keeps_count(void);
+int run_player_pause_leave_clears_count(void);
 int run_player_pause_bot_refused(void);
 int run_player_pause_not_in_game(void);
 int run_player_pause_manual_holds(void);
