@@ -3631,6 +3631,9 @@ int run_skin_density_scan(void);
 int run_sheet_bleed_edges(void);
 int run_sheet_no_key_under_alpha(void);
 int run_bmp_sheet_no_key_under_alpha(void);
+/* The tile sheet scale a view builds for a draw zoom
+ * (tileLoaderAtlasScaleFor, test_skin_density.c). */
+int run_tile_atlas_scale_for(void);
 
 /* The ring of texels around a sprite slot, on the padded atlas the tank,
  * shell and LGM drawers sample and on the packed sheet it is copied out

@@ -7381,6 +7381,7 @@ set(_unit_test_names
     sheet_bleed_edges
     sheet_no_key_under_alpha
     bmp_sheet_no_key_under_alpha
+    tile_atlas_scale_for
     sprite_atlas_isolated
     sprite_atlas_lookup
     sprite_atlas_packed_sheet_unsafe

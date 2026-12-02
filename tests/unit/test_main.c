@@ -1869,6 +1869,7 @@ static const UnitTestEntry s_tests[] = {
     { "sheet_bleed_edges",                       run_sheet_bleed_edges                       },
     { "sheet_no_key_under_alpha",                run_sheet_no_key_under_alpha                },
     { "bmp_sheet_no_key_under_alpha",            run_bmp_sheet_no_key_under_alpha            },
+    { "tile_atlas_scale_for",                    run_tile_atlas_scale_for                    },
     { "sprite_atlas_isolated",                   run_sprite_atlas_isolated                   },
     { "sprite_atlas_lookup",                     run_sprite_atlas_lookup                     },
     { "sprite_atlas_packed_sheet_unsafe",        run_sprite_atlas_packed_sheet_unsafe        },

@@ -65,6 +65,7 @@
 
 /* From tileloader.h */
 extern SDL_Surface *tileLoaderBuildSheet(int tileSize);
+extern int tileLoaderAtlasScaleFor(int drawZoom);
 /* From sdl3draw.h: moves when the skin or Tile Detail changes the tiles.
    The standalone editor has no skin picker, and its copy never moves. */
 extern unsigned int sdl3DrawGetTilesGeneration(void);
@@ -72,10 +73,6 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 #define ME_MIN_ZOOM 1
 #define ME_MAX_ZOOM 16
 #define ME_SCROLL_SPEED 4
-/* Ceiling on how large the tile atlas is rasterized. At 4 the sheet is
-   1984x704 (5.6MB) and one rebuild rasterizes 307 SVGs; past that the extra
-   detail is beyond what the eye gets back out of a magnified tile. */
-#define ME_ATLAS_MAX_SCALE 4
 #define ME_MAX_RECENT_FILES 10
 #define ME_FILL_LIMIT 65536
 
@@ -1203,23 +1200,15 @@ static float meScreenTilePixels(const MapEditorState *ed) {
     return (float)TILE_SIZE_X * (float)ed->zoomFactor * sub;
 }
 
-/* Atlas scale to rasterize at for a given render zoom. Capped, and reduced to
-   a divisor of the render zoom: whatever the atlas does not supply is made up
-   by magnifying it, and only a whole-number ratio magnifies evenly. A render
-   zoom of 6 takes a 3x atlas doubled, not a 4x atlas at 1.5:1. */
-static int meAtlasScaleFor(int renderZoom) {
-    int s = (renderZoom > ME_ATLAS_MAX_SCALE) ? ME_ATLAS_MAX_SCALE : renderZoom;
-    while (s > 1 && (renderZoom % s) != 0) s--;
-    return (s < 1) ? 1 : s;
-}
-
 /* Re-rasterize the tile atlas when the size a tile is drawn at changes. The
    sprites are SVG, so rasterizing at the drawn size keeps detail that
    magnifying a 16px sheet cannot recover — what sdl3LoadTiles already does for
-   the game with gZoomFactor. Costs one pass over 307 sprites, so it runs only
-   when the scale actually moves, and keeps the existing atlas on failure. */
+   the game with gZoomFactor. The scale comes from tileLoaderAtlasScaleFor, the
+   rule the menu background and the map preview use too. Costs one pass over
+   307 sprites, so it runs only when the scale actually moves, and keeps the
+   existing atlas on failure. */
 static void meEnsureAtlas(MapEditorState *ed, int renderZoom) {
-    int want = meAtlasScaleFor(renderZoom);
+    int want = tileLoaderAtlasScaleFor(renderZoom);
     unsigned int gen = sdl3DrawGetTilesGeneration();
     if (want == ed->sheetScale && ed->tilesTex &&
         gen == ed->tilesGeneration) return;
