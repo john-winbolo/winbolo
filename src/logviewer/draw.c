@@ -33,7 +33,7 @@
 #include <string.h>
 
 #include "lv_global.h"
-#include "lv_screenlgm.h"
+#include "screenlgm.h"
 #include "tiles.h"
 #include "lv_tilenum.h"
 #include "positions.h"
@@ -1951,13 +1951,13 @@ static void lvDrawRecordTankLabel(const char *str, int mx, int my, BYTE px, BYTE
 
 void lv_drawTanks(screenTanks *tks) {
     int x, y, srcX, srcY;
-    BYTE count, total, px, py, mx, my, team, zoomFactor, dir, frame;
+    BYTE count, total, px, py, mx, my, team, zoomFactor, dir, frame, tankSlot;
     bool onBoat, simple, allyRead;
     char playerName[PLAYER_NAME_LEN];
     SDL_BlendMode oldBlend = SDL_BLENDMODE_NONE;
     LogViewerState *lv = lv_screenGetState();
 
-    total = lv_screenTanksGetNumEntries(tks);
+    total = screenTanksGetNumEntries(tks);
     zoomFactor = lv_windowGetZoomFactor();
     s_tankLabelCount = 0;
     s_tankBarCount = 0;
@@ -1978,7 +1978,8 @@ void lv_drawTanks(screenTanks *tks) {
     allyRead = lv->allyColours || !lvDrawTeamColours(lv);
 
     for (count = 1; count <= total; count++) {
-        lv_screenTanksGetItem(tks, count, &mx, &my, &px, &py, &frame, &team, &dir, &onBoat, playerName);
+        screenTanksGetItem(tks, count, &mx, &my, &px, &py, &frame, &tankSlot, playerName);
+        screenTanksGetLook(tks, count, &team, &dir, &onBoat);
         /* The picture goes at px, py, as the game draws it
            (mapViewDrawTanks): its middle is the tank's place. The viewer
            drew it 2 art pixels right and down of that before, as the old
@@ -1990,7 +1991,7 @@ void lv_drawTanks(screenTanks *tks) {
             /* Where the picture goes, for the bars over it. */
             s_tankBarPos[s_tankBarCount].x = x;
             s_tankBarPos[s_tankBarCount].y = y;
-            s_tankBarPos[s_tankBarCount].slot = lv_screenTanksGetSlot(tks, count);
+            s_tankBarPos[s_tankBarCount].slot = tankSlot;
             s_tankBarCount++;
         }
 
@@ -2114,7 +2115,7 @@ void lv_drawLGMs(screenLgm *lgms) {
     BYTE total, count, frame, mx, my, px, py, zf;
     int x, y, srcX, srcY, srcW, srcH;
     
-    total = lv_screenLgmGetNumEntries(lgms);
+    total = screenLgmGetNumEntries(lgms);
     zf = lv_windowGetZoomFactor();
     s_hitLgmCount = 0;
 
@@ -2136,23 +2137,23 @@ void lv_drawLGMs(screenLgm *lgms) {
             int bottomEdge = (int)lv->yOffset + lv_screenGetSizeY();
             if (rightEdge > 255) rightEdge = 255;
             if (bottomEdge > 255) bottomEdge = 255;
-            lv_screenLgmCreate(&tested);
+            screenLgmCreate(&tested);
             lv_playersMakeScreenLgmTested(&tested, lv->xOffset, (BYTE)rightEdge, lv->yOffset,
                                           (BYTE)bottomEdge);
-            tTotal = lv_screenLgmGetNumEntries(&tested);
+            tTotal = screenLgmGetNumEntries(&tested);
             for (t = 1; t <= tTotal && s_hitLgmCount < MAX_TANKS; t++) {
-                lv_screenLgmGetItem(&tested, t, &mx, &my, &px, &py, &frame);
+                screenLgmGetItem(&tested, t, &mx, &my, &px, &py, &frame);
                 if (frame != LGM_HELICOPTER_FRAME) {
-                    lvDrawNoteLgmHit(mx, my, px, py, lv_screenLgmGetSlot(&tested, t), zf);
+                    lvDrawNoteLgmHit(mx, my, px, py, screenLgmGetSlot(&tested, t), zf);
                 }
             }
-            lv_screenLgmDestroy(&tested);
+            screenLgmDestroy(&tested);
         }
     }
 
     for (count = 1; count <= total; count++) {
         int picX, picY;            /* the picture's top left, art pixels into his square */
-        lv_screenLgmGetItem(lgms, count, &mx, &my, &px, &py, &frame);
+        screenLgmGetItem(lgms, count, &mx, &my, &px, &py, &frame);
         /* A walking builder's picture goes 1 art pixel left of and above his
            recorded pixel, as the game draws it (spritePositionLgm), so it
            sits round his place. The parachute is drawn from its own top

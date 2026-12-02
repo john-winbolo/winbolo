@@ -44,8 +44,8 @@
 #include "lv_pillbox.h"
 #include "lv_bases.h"
 #include "screencalc.h"
-#include "lv_screentank.h"
-#include "lv_screenlgm.h"
+#include "screentank.h"
+#include "screenlgm.h"
 #include "screenbullet.h"
 #include "lv_starts.h"
 #include "lv_util.h"
@@ -2481,9 +2481,9 @@ void lv_screenUpdate(updateType value) {
   shells lagShells = NULL;
 
 
-  lv_screenLgmCreate(&sl);
+  screenLgmCreate(&sl);
   sb = screenBulletsCreate();
-  lv_screenTanksCreate(&st);
+  screenTanksCreate(&st);
 
   if (g_lv->logLoaded == FALSE) {
     return;
@@ -2659,9 +2659,9 @@ void lv_screenUpdate(updateType value) {
   if (lagFrame != NULL) {
     lv_shellsDestroy(&lagShells);
   }
-  lv_screenTanksDestroy(&st);
+  screenTanksDestroy(&st);
   screenBulletsDestroy(&sb);
-  lv_screenLgmDestroy(&sl);
+  screenLgmDestroy(&sl);
 }
 
 /*********************************************************

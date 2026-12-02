@@ -27,13 +27,15 @@
  *   This translation unit sees the bolo-side type names
  *   (screen, screenTanks, ...) via mapview.h. It must NOT
  *   include any logviewer / *.h that pulls in backend.h —
- *   the two define the same struct names with different
- *   layouts. State the file needs from LogViewerState
- *   reaches it via a small set of accessor functions
- *   declared `extern` below; the pointers they return are
- *   ABI-safe because mapview.c only goes through accessors
- *   (routed via bolo_shim.c) and never indexes the structs
- *   directly.
+ *   the two define some of the same struct names with
+ *   different layouts. State the file needs from
+ *   LogViewerState reaches it via a small set of accessor
+ *   functions declared `extern` below. The tank, builder
+ *   and shell lists are the game's own types on both sides,
+ *   so mapview.c draws them directly. The tile and mine
+ *   buffers are the viewer's: the ground is drawn with
+ *   mapTerrainDraw, whose square callback reads them only
+ *   through lv_screenGetPos and lv_screenIsMine.
  *********************************************************/
 
 #include <SDL3/SDL.h>
@@ -43,6 +45,7 @@
 
 #include "global.h"
 #include "../gui/sdl3/mapview.h"
+#include "../gui/sdl3/map_terrain.h"  /* mapTerrainDraw -- the ground */
 #include "../gui/sdl3/sdl3draw_status.h"
 #include "../gui/sdl3/sdl_bmp.h"
 #include "../gui/positions.h"
@@ -187,7 +190,31 @@ extern void lv_screenGetSubOffset(int *x, int *y);
  * near. */
 extern bool lv_screenNearBaseStock(BYTE slot, BYTE *shells, BYTE *mines, BYTE *armour);
 
+/* screen.c: the tile on a square of the viewer's tile buffer and whether a
+ * mine is shown there. The buffers are the viewer's own types, which this
+ * file cannot name, so they are passed as void *. */
+extern BYTE lv_screenGetPos(void *value, BYTE xValue, BYTE yValue);
+extern bool lv_screenIsMine(void *value, BYTE xValue, BYTE yValue);
+
 /* --- Module statics ----------------------------------------------- */
+
+/* The viewer's tile buffer and mine buffer, for the ground's square
+ * callback. */
+typedef struct {
+  void *view;
+  void *mines;
+} GvGroundSquares;
+
+/* What mapTerrainDraw draws on square (mx, my) of the back buffer: the tile
+ * the viewer's buffer holds and whether a mine is shown over it. Every
+ * square is drawn, so this never refuses one. */
+static bool gv_groundSquare(void *user, int mx, int my, unsigned char *tile,
+                            bool *mine) {
+  GvGroundSquares *squares = (GvGroundSquares *)user;
+  *tile = lv_screenGetPos(squares->view, (BYTE)mx, (BYTE)my);
+  *mine = lv_screenIsMine(squares->mines, (BYTE)mx, (BYTE)my);
+  return true;
+}
 
 /* Mirrors live-game openInGameFonts: 4 primary + 4 SlabK fallback. */
 #define GV_NUM_FONTS 8
@@ -882,8 +909,6 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
   SDL_Renderer *renderer = lv_drawGetSDLRenderer();
   if (!renderer || s_zoom <= 0) return;
 
-  screen        *view    = (screen *)screenView;
-  screenMines   *mines   = (screenMines *)mineView;
   screenTanks   *tks     = (screenTanks *)tanks;
   screenBullets *shells  = (screenBullets *)bullets;
   screenLgm     *lgmList = (screenLgm *)lgms;
@@ -947,10 +972,28 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
     SDL_SetRenderClipRect(renderer, &clip);
   }
 
-  /* Step 3 — tiles. */
-  mapViewDrawTiles(&ctx, view, mines, NULL,
-                   originX, originY, tileW, tileH,
-                   edgeX, edgeY);
+  /* Step 3 — tiles and mines, every square of the back buffer, read from
+   * the viewer's own buffers. Square 0,0 lands one square up and left of
+   * the origin, less the edge, as in mapViewDrawTiles; no fog, as the
+   * replay has no hidden squares. */
+  {
+    GvGroundSquares squares;
+    MapTerrain terrain;
+    squares.view = screenView;
+    squares.mines = mineView;
+    SDL_zero(terrain);
+    terrain.renderer = renderer;
+    terrain.tiles = ctx.tilesTex;
+    terrain.sheetScale = ctx.sheetScale;
+    terrain.square = gv_groundSquare;
+    terrain.item = NULL;
+    terrain.user = &squares;
+    terrain.simple = false;
+    mapTerrainDraw(&terrain, 0, 0, MAIN_BACK_BUFFER_SIZE_X - 1,
+                   MAIN_BACK_BUFFER_SIZE_Y - 1,
+                   (float)(originX - tileW - edgeX),
+                   (float)(originY - tileH - edgeY), (float)tileW);
+  }
 
   /* Smart pings: on the ground, under everything that moves. Inside the
    * step-3 clip so a marker near the edge of the view is trimmed at the
@@ -1149,9 +1192,7 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
   /* Step 14 — tank labels for every visible non-camera, in-use, alive
    * tank (decision §2: "other tanks only" — camera tank's name is
    * already in the tanks status panel). Strategy (i): walk
-   * lv_playersIsInUse + lv_playersGetTankDetails directly. The
-   * playerNum=0 hardcode in the bolo_shim screenTanksGetItem adapter
-   * does not affect this path. */
+   * lv_playersIsInUse + lv_playersGetTankDetails directly. */
   {
     const BYTE viewOffX = lv_screenGetXOffset();
     const BYTE viewOffY = lv_screenGetYOffset();

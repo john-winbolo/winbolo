@@ -12,9 +12,9 @@ document is the stable reference for the rules themselves.
 | Tier | Purpose | Representative headers |
 |---|---|---|
 | **T1 — Sim runtime (public API)** | The official front door to the simulation. Opaque handles; no direct struct access. | `server_sim.h`, `client_sim.h`, `client_net.h`, `client_enums.h`, `bolo_map_validate.h` |
-| **T2 — Sim internals** | Implementation details of the sim: state structs, wire protocol, sub-systems. | `tank.h`, `players.h`, `game_sim.h`, `allience.h`, `client_sim_internal.h`, `server_sim_internal.h`, `client_sim_control.h`, `bot_manager.h`, `shells.h`, `mines.h`, `lgm.h`, `viewport.h`, `bolo_packets.h`, `netpacks.h`, `transport_udp.h`, `bolo_map.h`, `starts.h`, `pillbox.h`, `bases.h` |
+| **T2 — Sim internals** | Implementation details of the sim: state structs, wire protocol, sub-systems. | `tank.h`, `players.h`, `game_sim.h`, `allience.h`, `client_sim_internal.h`, `server_sim_internal.h`, `client_sim_control.h`, `bot_manager.h`, `shells.h`, `mines.h`, `lgm.h`, `viewport.h`, `bolo_packets.h`, `netpacks.h`, `transport_udp.h`, `bolo_map.h`, `starts.h`, `pillbox.h`, `bases.h`, `screen_prepare.h` |
 | **T3 — Presentation data** | Read-only per-frame views the sim publishes for the renderer. | `viewport_types.h`, `client_render.h`, `client_ui_events.h`, `screentank.h`, `screenbullet.h`, `screenlgm.h`, `screencalc.h`, `frontend.h` |
-| **T4 — Shared leaves** | Plain types and constants, and the handful of resolvers over an opaque `GameSim` that sit beside them. | `types.h`, `global.h`, `tilenum.h`, `gametype.h`, `platform_types.h`, `bolo_addr.h` |
+| **T4 — Shared leaves** | Plain types and constants, and the handful of resolvers over an opaque `GameSim` that sit beside them. | `types.h`, `global.h`, `game_limits.h`, `tilenum.h`, `gametype.h`, `platform_types.h`, `bolo_addr.h` |
 
 ## Who may include what
 

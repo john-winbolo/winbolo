@@ -227,15 +227,15 @@ static void imageDrawFrame(SDL_Renderer *renderer, bool noSprites) {
     screenTanks   st;
     screenBullets sb;
     screenLgm     sl;
-    lv_screenLgmCreate(&sl);
+    screenLgmCreate(&sl);
     sb = screenBulletsCreate();
-    lv_screenTanksCreate(&st);
+    screenTanksCreate(&st);
     lv_screenUpdateView(redraw);
     lv_drawMainScreen(&lv->view, &lv->mineView, &st, NULL, &sb, &sl,
                       FALSE, FALSE, 0, FALSE, 0, 0, FALSE, 0, 0);
-    lv_screenTanksDestroy(&st);
+    screenTanksDestroy(&st);
     screenBulletsDestroy(&sb);
-    lv_screenLgmDestroy(&sl);
+    screenLgmDestroy(&sl);
   } else {
     lv_screenUpdate(redraw);
   }

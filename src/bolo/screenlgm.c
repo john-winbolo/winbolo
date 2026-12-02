@@ -29,11 +29,7 @@
 *********************************************************/
 
 #include "global.h"
-#include "players.h"
-#include "lgm.h"
 #include "screenlgm.h"
-#include "client_sim.h"
-#include "client_sim_internal.h"
 
 /* Prototypes */
 
@@ -50,36 +46,6 @@
 *********************************************************/
 void screenLgmCreate(screenLgm *value) {
   (*value) = NULL;
-}
-
-/*********************************************************
-*NAME:          screenLgmPrepare
-*AUTHOR:        John Morrison
-*CREATION DATE: 19/2/99
-*LAST MODIFIED: 19/2/99
-*PURPOSE:
-*  Prepares the screenLgms data structure prior to
-*  displaying
-*
-*ARGUMENTS:
-*  value    - Pointer to the screenLgm data structure
-*  leftPos  - Left bounds of the screen
-*  rightPos - Right bounds of the screen
-*  top      - Top bounds of the screen
-*  bottom   - Bottom bounds of the screen
-*********************************************************/
-void screenLgmPrepare(ClientSim *cs, screenLgm *value, BYTE leftPos, BYTE rightPos, BYTE top, BYTE bottom) {
-  BYTE mx;   /* THIS lgm if on screen */
-  BYTE my;
-  BYTE px;
-  BYTE py;
-  BYTE frame;
-
-  if (lgmOnScreen(&MY_LGM(cs), leftPos, rightPos, top, bottom) == TRUE) {
-    lgmGetScreenCoords(&MY_LGM(cs), leftPos, top, &mx, &my, &px, &py, &frame);
-    screenLgmAddItem(value, mx, my, px ,py, frame, (BYTE) (px << TANK_SHIFT_RIGHT2), (BYTE) (py << TANK_SHIFT_RIGHT2));
-  }
-  playersMakeScreenLgm(cs, &clientSimGetGameSim(cs)->plyrs, value, leftPos, rightPos, top, bottom);
 }
 
 /*********************************************************
@@ -156,6 +122,7 @@ void screenLgmAddItem(screenLgm *value, BYTE mx, BYTE my, BYTE px, BYTE py, BYTE
   q->wx = wx;
   q->wy = wy;
   q->frame = frame;
+  q->slot = 0;
   q->next = (*value);
   (*value) = q;
 }
@@ -231,4 +198,39 @@ void screenLgmGetSubPixel(const screenLgm *value, BYTE itemNum, BYTE *wx, BYTE *
   }
 }
 
+/*********************************************************
+*NAME:          screenLgmSetLastSlot
+*PURPOSE:
+*  Sets whose builder the item added last (the head of
+*  the list) is. See screenlgm.h.
+*
+*ARGUMENTS:
+*  value - Pointer to the screenLgm data structure
+*  slot  - The player whose builder it is
+*********************************************************/
+void screenLgmSetLastSlot(screenLgm *value, BYTE slot) {
+  if (NonEmpty(*value)) {
+    (*value)->slot = slot;
+  }
+}
 
+/*********************************************************
+*NAME:          screenLgmGetSlot
+*PURPOSE:
+*  Returns whose builder an item is, or NEUTRAL for an
+*  item number off the list.
+*
+*ARGUMENTS:
+*  value   - Pointer to the screenLgm data structure
+*  itemNum - The item number to get
+*********************************************************/
+BYTE screenLgmGetSlot(const screenLgm *value, BYTE itemNum) {
+  BYTE count = 1;  /* Looping variable */
+  screenLgm q = *value;
+
+  while (count < itemNum && NonEmpty(q)) {
+    count++;
+    q = ScreenLgmsTail(q);
+  }
+  return (q != NULL && count == itemNum) ? q->slot : NEUTRAL;
+}

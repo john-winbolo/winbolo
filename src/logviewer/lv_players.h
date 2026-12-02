@@ -33,8 +33,8 @@
 #include "lv_global.h"
 
 #include "lv_allience.h"
-#include "lv_screentank.h"
-#include "lv_screenlgm.h"
+#include "screentank.h"   /* the game's tank list */
+#include "screenlgm.h"    /* the game's builder list */
 #include "lv_lag.h"
 
 /* Defines */

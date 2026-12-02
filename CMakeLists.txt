@@ -1608,8 +1608,6 @@ set(IOS_LOGVIEWER_SOURCES
     src/logviewer/lv_attribution.c
     src/logviewer/snapshot.c
     src/logviewer/screen.c
-    src/logviewer/screentank.c
-    src/logviewer/screenlgm.c
     src/logviewer/spec_seed_load.c
     src/logviewer/lv_spec_feed.c
     src/logviewer/players.c
@@ -2254,8 +2252,6 @@ set(LOGVIEWER_LIB_SOURCES
     src/logviewer/bases.c
     src/logviewer/bolo_map.c
     src/logviewer/starts.c
-    src/logviewer/screentank.c
-    src/logviewer/screenlgm.c
     src/logviewer/sounddist.c
     src/logviewer/clientmutex.c
     src/logviewer/dns.c
@@ -2292,10 +2288,11 @@ set(LOGVIEWER_LIB_SOURCES
     src/logviewer/imgui/imgui_clip_gif.cpp
     src/logviewer/platform/platform_config.c
     src/logviewer/platform/platform_dialogs.c
-    # The client links the real game-view renderer (game_view.c) plus an
-    # lv-accessor-bound copy of mapview.c through the winbolo_render_island
-    # object library (defined after the WinBolo target), so the empty
-    # game_view_stubs.c is no longer linked here.
+    # The game view (the grave key in Watch a Log). It draws through the
+    # client's own mapview.c and reaches the viewer's state through extern
+    # declarations, so it includes no viewer header that clashes with the
+    # game's. The iOS, Android and web clients link game_view_stubs.c instead.
+    src/logviewer/game_view.c
 )
 list(APPEND CLIENT_SOURCES ${LOGVIEWER_LIB_SOURCES})
 
@@ -2501,76 +2498,6 @@ else()
     target_sources(WinBolo PRIVATE src/steam/steam_wrapper_stub.c)
     message(STATUS "Steamworks SDK not found — Steam integration disabled (stubs)")
 endif()
-
-# ---------------------------------------------------------------------------
-# Render island — link the real log-viewer game-view renderer into the client.
-#
-# game_view.c draws the log viewer's reconstructed world, whose
-# screen/screenMines/screenTanks buffers use a pointer layout that differs
-# from the client's inline-array bolo layout. mapViewDraw* read those buffers
-# ONLY through the screen* accessors, so a second copy of mapview.c whose
-# accessors are rebound (at build time) to the lv_* bodies renders lv-layout
-# data correctly. The remap is target-scoped, so the client's own bolo-bound
-# mapview.o and the standalone LogViewer build are untouched.
-#
-#   * mapViewDraw{Tiles,Shells,Tanks,TankMarkers,LGMs} and the file-scope
-#     mapViewCalcSquare/mapViewRenderCentered are renamed lvg_* so the island
-#     copies don't clash with the client's live-game mapview.o; game_view.c's
-#     calls are renamed to match.
-#   * The eight screen* accessors mapView* references for the map, the mines,
-#     the tanks and the builders rebind to the existing lv_* bodies (already
-#     linked via LOGVIEWER_LIB_SOURCES — no new symbols). screenTanksGetItem
-#     has a different parameter list on the two sides, so it maps to
-#     lvg_screenTanksGetItem (render_island_screentank_adapter.c) rather than
-#     a plain macro. The two GetSubPixel accessors take the same parameters on
-#     both sides, so they map straight to their lv_ bodies. Every such
-#     accessor the Draw* path calls must appear below: an unmapped one still
-#     links, against bolo's body, and reads an lv-layout struct through the
-#     wrong offsets. The shell list accessors (screenBullets*) are not
-#     renamed: the log viewer builds its shell list with the game's own
-#     functions, so bolo's bodies are the right ones.
-#
-# game-view stays gated off by ownsWindow (draw.c), so this renderer is
-# linked-but-dormant.
-# ---------------------------------------------------------------------------
-add_library(winbolo_render_island OBJECT
-    src/gui/sdl3/mapview.c
-    src/logviewer/game_view.c
-    src/logviewer/render_island_screentank_adapter.c
-)
-# PIC so the objects link into the client regardless of its PIE setting
-# (no effect on MSVC).
-set_target_properties(winbolo_render_island PROPERTIES POSITION_INDEPENDENT_CODE ON)
-# Compile these sources against the same headers and definitions the client
-# uses for them (mirrors WinBolo's include dirs + compile defs at generate
-# time, including the bolo public-header access granted by gui rules).
-target_include_directories(winbolo_render_island PRIVATE
-    $<TARGET_PROPERTY:WinBolo,INCLUDE_DIRECTORIES>)
-target_compile_definitions(winbolo_render_island PRIVATE
-    $<TARGET_PROPERTY:WinBolo,COMPILE_DEFINITIONS>)
-bolo_apply_include_rules(winbolo_render_island gui)
-# SDL3 / SDL3_ttf headers reached by game_view.c.
-target_link_libraries(winbolo_render_island PRIVATE
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf)
-# Build-time symbol remap that makes this the lv-bound island (see comment).
-target_compile_definitions(winbolo_render_island PRIVATE
-    mapViewDrawTiles=lvg_mapViewDrawTiles
-    mapViewDrawShells=lvg_mapViewDrawShells
-    mapViewDrawTanks=lvg_mapViewDrawTanks
-    mapViewDrawTankMarkers=lvg_mapViewDrawTankMarkers
-    mapViewDrawLGMs=lvg_mapViewDrawLGMs
-    mapViewCalcSquare=lvg_mapViewCalcSquare
-    mapViewRenderCentered=lvg_mapViewRenderCentered
-    screenGetPos=lv_screenGetPos
-    screenIsMine=lv_screenIsMine
-    screenTanksGetNumEntries=lv_screenTanksGetNumEntries
-    screenLgmGetNumEntries=lv_screenLgmGetNumEntries
-    screenLgmGetItem=lv_screenLgmGetItem
-    screenLgmGetSubPixel=lv_screenLgmGetSubPixel
-    screenTanksGetItem=lvg_screenTanksGetItem
-    screenTanksGetSubPixel=lv_screenTanksGetSubPixel
-)
-target_link_libraries(WinBolo PRIVATE winbolo_render_island)
 
 # Copy data assets and brain scripts to the correct location.
 # On macOS bundles, SDL_GetBasePath() returns Contents/Resources/, so assets go there.
@@ -2934,10 +2861,6 @@ list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/game_view\\.c$")
 # real game_view.c via LOGVIEWER_IMGUI_SOURCES — drop the stubs from the
 # glob so the standalone link doesn't see duplicate symbols.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/game_view_stubs\\.c$")
-# render_island_screentank_adapter.c is a client-only shim: it bridges the
-# game-view render island's screenTanksGetItem to lv_screenTanksGetItem.
-# The standalone uses bolo_shim.c for that, so drop the adapter from the glob.
-list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/render_island_screentank_adapter\\.c$")
 # lv_fullscreen_game.c is client-only: it calls the game's full screen
 # command. The standalone has no game; its body of the function is in main.c.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_fullscreen_game\\.c$")
@@ -3042,12 +2965,15 @@ add_executable(LogViewer
     # round_stats.h / attribution_track.h), so it compiles in directly like
     # spectator_replay.c — the standalone links no bolo sim.
     src/bolo/round_stats_derive.c
-    # The game's tile joining and shell list, which the viewer and the copy
-    # of mapview.c here both call, and global.c for the allocator the shell
-    # list's New / Dispose use. The standalone links no bolo_static, so they
-    # compile in directly. Public headers and libc only.
+    # The game's tile joining and its shell, tank and builder lists, which
+    # the viewer and the copy of mapview.c here both call, and global.c for
+    # the allocator the shell and builder lists' New / Dispose use. The
+    # standalone links no bolo_static, so they compile in directly. Public
+    # headers and libc only.
     src/bolo/screencalc.c
     src/bolo/screenbullet.c
+    src/bolo/screentank.c
+    src/bolo/screenlgm.c
     src/bolo/global.c
     # No-op stubs for the spectator_drain.h seam: logviewer.c carries
     # spectatorRun, but the standalone links no bolo sim (the real wrappers
@@ -5080,6 +5006,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # River tile lookup: ROAD must read as "the river continues" in all four
     # RIVER_END arms (a bridge on a river cross drew corner pieces).
     tests/unit/test_screencalc_river.c
+    # The tank and builder lists: the log viewer's extra fields, set on the
+    # entry added last, and the name cut to fit an entry.
+    tests/unit/test_screen_lists.c
     tests/unit/test_client_type.c
     # A downloaded map's bases/pillboxes/starts are memcpy'd from the wire, so
     # the file-load setters' per-field clamps never run on that path.
@@ -5529,8 +5458,6 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/logviewer/starts.c
     src/logviewer/shells.c
     src/logviewer/bolo_map.c
-    src/logviewer/screentank.c
-    src/logviewer/screenlgm.c
     src/logviewer/sounddist.c
     src/logviewer/allience.c
     src/logviewer/labels.c
@@ -7264,6 +7191,9 @@ set(_unit_test_names
     dialog_quit
     screencalc_river_road_counts_as_water
     screencalc_river_arms_of_road_centred_cross
+    screen_lists_tank_look
+    screen_lists_tank_name_cut
+    screen_lists_lgm_slot
     mdns_discovery
     mdns_discovery_aaaa_only
     mdns_discovery_both_prefers_v4
@@ -9037,8 +8967,6 @@ if(WB_FUZZ)
         src/logviewer/starts.c
         src/logviewer/shells.c
         src/logviewer/bolo_map.c
-        src/logviewer/screentank.c
-        src/logviewer/screenlgm.c
         src/logviewer/sounddist.c
         src/logviewer/allience.c
         src/logviewer/labels.c

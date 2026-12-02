@@ -3230,6 +3230,14 @@ int run_punch_probe_reply_status(void);
 int run_screencalc_river_road_counts_as_water(void);
 int run_screencalc_river_arms_of_road_centred_cross(void);
 
+/* The tank and builder lists (test_screen_lists.c): screenTanksSetLastLook
+ * and screenLgmSetLastSlot set the entry added last and no other, an entry
+ * added with no set reads zero, and a name longer than an entry holds is
+ * cut to PLAYER_NAME_LEN - 1 characters. */
+int run_screen_lists_tank_look(void);
+int run_screen_lists_tank_name_cut(void);
+int run_screen_lists_lgm_slot(void);
+
 /* Smart-ping pure headers and wire shape (test_ping.c): the chord packing
  * and its exact-modifier match rule, the pie's slice selection including the
  * wrap at the top and the dead zone, the off-screen edge marker on all four

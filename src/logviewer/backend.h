@@ -32,10 +32,10 @@
 #define _BACKEND_H
 
 #include "lv_global.h"
-#include "lv_screenlgm.h"
+#include "screenlgm.h"       /* screenLgm, the game's builder list */
 #include "screenbullet.h"    /* screenBullets, the game's shell list */
 #include "lv_pillbox.h"
-#include "lv_screentank.h"
+#include "screentank.h"      /* screenTanks, the game's tank list */
 #include "lv_save_name.h"   /* LvRosterRow */
 #include "lv_ping_view.h"   /* LvPingShown */
 #include "lv_lag.h"         /* LvPlayerLag */
@@ -44,8 +44,9 @@
 #include "lv_overrun.h"     /* LvOverrunNow */
 #include "lv_slowtick.h"    /* LvSlowTickNow */
 
-/* The viewer calls the game's shell list (screenbullet.h, above) and the
-   game's tile joining (screencalc.h, in screen.c), whose .c files are
+/* The viewer calls the game's tank, builder and shell lists (screentank.h,
+   screenlgm.h and screenbullet.h, above) and the game's tile joining
+   (screencalc.h, in screen.c), whose .c files are
    compiled with the game's global.h. A viewer C file gets bool from
    <stdbool.h> through platform_types.h, which lv_global.h includes before
    its own "typedef BYTE bool" (skipped, as stdbool.h defines bool), so
