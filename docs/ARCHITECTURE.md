@@ -1594,70 +1594,48 @@ in-use slot to a new subscriber. There is no separate roster packet.
 
 ### Compatibility rules
 
-**Builds with different version numbers do not connect, so the wire
-does not have to stay compatible between versions.** A client sends its
-three version bytes once, in the body of its JOIN request
-(`src/bolo/transport_udp_client.c`), and the server refuses the join
-unless all three equal its own (`serverHandleJoinRequest` in
-`src/server/udp/udp_server_join.c`, which answers with the version
-mismatch reject). A spectator joins through the same request and the
-same check. The 8-byte header of an ordinary packet carries no version:
-it is two magic bytes, the packet type, a reserved byte and a 4-byte
-sequence (`packHeader` in `src/bolo/transport_udp_common.c`). The
-version bytes come from the numeric `WINBOLO_VERSION` in
-`cmake/bolo_version.cmake`; a display suffix such as "2.2.0a" does not
-change them.
+Builds with different version numbers cannot play together, so the
+network format does not have to stay compatible from one version to
+the next. It is not frozen: later versions add features and change it.
 
-Every release is given a new version number, so two released builds
-whose wire formats differ never play together, and a message's layout
-may be changed in place between releases (the snapshot header and
-`InputPacket` were both shrunk in place when their dormant fields were
-retired).
+How that is enforced: a client sends its version number once, in its
+JOIN request, and the server refuses the join unless the number is
+exactly its own (`serverHandleJoinRequest` in
+`src/server/udp/udp_server_join.c`). A spectator joins the same way.
+Ordinary game packets do not carry a version; their 8-byte header is
+`'W'` `'B'`, the packet type, one unused byte and a 4-byte sequence
+number. The original `'Bolo'` header, which had the version in every
+packet, is left only on the server-info query. The version number is
+the numeric `WINBOLO_VERSION` in `cmake/bolo_version.cmake`; a display
+suffix such as "2.2.0a" is not part of it.
 
-One case is not covered by the check: a build made from main after a
-release carries that release's number until the next release sets a new
-one, so such a build and the released build accept each other's join.
-They are not kept compatible. Do not put a build from main on a server
-that players of the released build can reach. The bullets below say
-what each kind of addition does to a peer that lacks it, for anyone who
-does mix the two.
+What this allows: between releases, a packet's layout may be changed
+in place, a packet or event may be removed, and numbers may be reused.
+Every release is given a new version number, so players on an older
+release are turned away at the join and never see the new format.
 
-- A new `ControlEventType` variant is safe at any time if it is added
-  at the end of the enum, directly before `CTRL_EVENT_TYPE_COUNT`. In
-  process, a subscriber whose `switch` has no case for it does nothing
-  with it. On the wire, each control event on `CHANNEL_CONTROL` is
-  `[type 1][bodyLen 2, big-endian][body]`, and the type byte is the
-  enum value. A client looks up the body decoder with
-  `transportControlCodecBodyDecoder`, which returns NULL for a value at
-  or above its own `CTRL_EVENT_TYPE_COUNT`; the client's receive loops
-  in `src/bolo/transport_udp_client.c` then log "ch2 control decode
-  SKIP" and go on with the next event. `CTRL_PAUSE_STATE` was added
-  this way. A type inserted anywhere else renumbers every type after
-  it, and a peer without the change then reads those type bytes as
-  different events.
-- A new client-to-server command is not safe to send to a server
-  without it. Commands ride `PACKET_COMMAND_TICK`, and
-  `handleCommandTick` in `src/server/udp/udp_server_dispatch.c` skips
-  an entry that `commandCodecDecode` cannot decode without advancing
-  that client's `inboundCmdSeq`. It applies an entry only when its
-  `cmdSeq` is exactly one more than `inboundCmdSeq`, so every later
-  command from that client is dropped as well, and the
-  `PACKET_COMMAND_ACK` it sends back keeps naming the last command
-  before the unknown one. `PACKET_PAUSE_SET` is the example: its only
-  sender today is `WinBoloHeadless --server`, on a pause or resume line
-  of its command script, and its usage text warns that an older server
-  drops it and every later command. No GUI sends it.
-- A new top-level packet ID that is not a command is dropped by a
-  server without it: `serverProcessPacket` in
-  `src/server/udp/udp_server_dispatch.c` has no case for it and does
-  nothing with it. Nothing answers it, so a client must not wait on a
-  reply from such a server.
-- **Once frozen: never reorder, renumber, or repurpose an existing
-  wire packet ID**, and **never change an existing packet's on-wire
-  layout** — add a new packet ID instead. (The retired ids `187`/`188`
-  — the old `PACKET_CONTROL_TICK`/`PACKET_CONTROL_ACK` carrier — are
-  freed but kept reserved by preference so old captures and logs stay
-  unambiguous; reuse them only deliberately.)
+The one thing to watch: a build made from main keeps the last
+release's version number until the next release sets a new one. Such
+a build and the released game will accept each other's join, and they
+are not compatible. Do not run a build from main on a server that
+players of the released game can reach.
+
+What goes wrong if the two are mixed anyway:
+
+- A new control event added at the end of `ControlEventType` is skipped
+  by a client that does not know it. One added in the middle changes
+  the number of every event after it, and a client without the change
+  reads those as different events.
+- A new command sent to a server that does not know it is not just
+  ignored: the server stops accepting every later command from that
+  client. `PACKET_PAUSE_SET` is an example of such a command.
+- A new packet type that is not a command is ignored by a server that
+  does not know it, and nothing answers it.
+
+Recordings are different. A recording is kept and opened by later
+versions of the Log Viewer, and a viewer made before a record skips it
+by its framed length, so the recording format does stay readable.
+`docs/replay-format.md` describes it.
 
 ## Adding a new client→server command
 
