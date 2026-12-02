@@ -469,6 +469,17 @@ int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
 #define SCENE3D_GROWING_MAX 8
 int scene3dEntitiesGrowingIn(const Scene3dEntityState *state,
                              float (*grow)[4], int max);
+/* The craters in sight that are filling with water at ultra quality, whose
+ * water the drawer plays coming in (scene3d_flood.h): three rows for each,
+ * flood[3 * i] to flood[3 * i + 2]. The first: the square's x and y, the
+ * sides the water comes in from (SCENE3D_FLOOD_* bits) plus 256 times which
+ * of its neighbours are water (scene3dFloodNeighbours), and the height of the
+ * ground at its middle; the second: Scene3dFloodStage's front, drop, foam
+ * and bowl; the third: its chop, ring and ringStrength, and the age in
+ * seconds. Returns how many squares were written, at most `max`; none below
+ * ultra quality. */
+int scene3dEntitiesFloodingIn(const Scene3dEntityState *state,
+                              float (*flood)[4], int max);
 const struct Scene3dMesh *scene3dEntitiesMarksIn(
     const Scene3dEntityState *state, uint32_t *revision);
 const struct Scene3dMesh *scene3dEntitiesWakesIn(

@@ -3472,6 +3472,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_reveal.c
     src/gui/sdl3/scene3d/scene3d_flags.c
     src/gui/sdl3/scene3d/scene3d_swell.c
+    src/gui/sdl3/scene3d/scene3d_flood.c
     src/gui/sdl3/scene3d/scene3d_overlay.c
     src/gui/sdl3/scene3d/scene3d_gltf.c
     src/gui/sdl3/scene3d/scene3d_skin.c
@@ -5740,6 +5741,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_swell.c
     tests/unit/test_scene3d_road_mines.c
     tests/unit/test_scene3d_mine_cross.c
+    tests/unit/test_scene3d_flood.c
     tests/unit/test_scene3d_overlay.c
     tests/unit/test_scene3d_gltf.c
     tests/unit/test_scene3d_skin.c
@@ -8961,6 +8963,15 @@ set(_unit_test_names
     scene3d_swell_mark_sea
     scene3d_swell_sea_of
     scene3d_swell_sea_marks
+    scene3d_flood_stage
+    scene3d_flood_sides
+    scene3d_flood_reach
+    scene3d_entities_crater_floods
+    scene3d_ground_flood_chunks
+    scene3d_ground_flood_threads
+    scene3d_ground_flood_owns
+    scene3d_ground_flood_lifts
+    scene3d_ground_crater_joins
     scene3d_ground_lit_by_drawer
     scene3d_ground_images_place
     scene3d_ground_images_none

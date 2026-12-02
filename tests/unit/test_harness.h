@@ -5775,6 +5775,16 @@ int run_scene3d_ground_mine_cross(void);
 int run_scene3d_swell_mark_sea(void);
 int run_scene3d_swell_sea_of(void);
 int run_scene3d_swell_sea_marks(void);
+/* A crater filling with water at ultra quality (test_scene3d_flood.c). */
+int run_scene3d_flood_stage(void);
+int run_scene3d_flood_sides(void);
+int run_scene3d_flood_reach(void);
+int run_scene3d_entities_crater_floods(void);
+int run_scene3d_ground_flood_chunks(void);
+int run_scene3d_ground_flood_threads(void);
+int run_scene3d_ground_flood_owns(void);
+int run_scene3d_ground_flood_lifts(void);
+int run_scene3d_ground_crater_joins(void);
 int run_scene3d_ground_lit_by_drawer(void);
 int run_scene3d_ground_images_place(void);
 int run_scene3d_ground_images_none(void);

@@ -43,6 +43,7 @@
 #include "scene3d_gltf.h"
 #include "scene3d_gpu.h"
 #include "scene3d_handover.h"
+#include "scene3d_flood.h"
 #include "scene3d_ground.h"
 #include "scene3d_label_reach.h"
 #include "scene3d_overlay.h"
@@ -1680,6 +1681,9 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   v->heightsTold = false;
   v->heightsSum = sum;
   v->hadHeights = heights != NULL;
+  /* At ultra quality a crater filling with water is built with the ground
+     round it as it was, which the drawer plays the water coming in over. */
+  scene3dGroundSeenSetFloods(v->seen, v->quality == SCENE3D_QUALITY_ULTRA);
   scene3dGroundSync(v->seen, om, v->dirty);
   if (v->quality >= SCENE3D_QUALITY_HIGH) {
     viewFlagsFindBases(v, om);
@@ -2928,6 +2932,15 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     total = scene3dEntitiesBuildIn(v->entities, v->placements,
                                    VIEW_MAX_PLACEMENTS,
                                  in->tanks, in->lgms, in->bullets, om, heights);
+    {
+      /* The craters the ground was built round that the drawer no longer
+         plays filling are built as they are now. */
+      float rows[SCENE3D_FLOODING_MAX * 3][4];
+      int playing = scene3dEntitiesFloodingIn(v->entities, rows,
+                                              SCENE3D_FLOODING_MAX);
+      scene3dGroundSeenKeepFloods(v->seen, (const float (*)[4])rows, playing,
+                                  v->dirty);
+    }
     if (total > VIEW_MAX_PLACEMENTS) {
       total = VIEW_MAX_PLACEMENTS;
     }

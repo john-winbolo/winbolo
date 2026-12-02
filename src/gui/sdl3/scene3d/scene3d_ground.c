@@ -328,6 +328,10 @@ typedef struct GroundBuild {
   GroundModels                  *models;
   bool                           fill;
   GroundJob                     *job;
+  /* The craters filling with water the chunk is built round
+     (Scene3dGroundSeen.flood). */
+  const uint8_t                (*flood)[2];
+  int                            floodCount;
 } GroundBuild;
 
 /* Whether the chunk being built dims its remembered squares itself. False
@@ -347,6 +351,11 @@ static GROUND_THREAD const GroundBuild *gBuild = NULL;
  * record: scene3dGroundSetItemColours. */
 static Scene3dGroundItemColour gProcessItems[SCENE3D_GROUND_ITEM_COLOURS];
 static int gProcessItemCount = 0;
+
+/* The craters filling with water that chunks built with no record are built
+ * round: scene3dGroundSetFloods. */
+static uint8_t gProcessFlood[SCENE3D_GROUND_FLOODS][2];
+static int gProcessFloodCount = 0;
 
 bool scene3dGroundSetItemColours(const Scene3dGroundItemColour *items,
                                  int count) {
@@ -879,6 +888,15 @@ static bool gProcessMiniature = false;
  * distance is read from. */
 static GROUND_THREAD bool gShore = false;
 static GROUND_THREAD const OverviewMap *gShoreMap = NULL;
+
+/* While a square round a crater filling with water is built, as it is now
+ * or as it was (Craters filling with water in scene3d_ground.h): its
+ * surface is drawn in full, in its sixteen pieces each cut along the
+ * diagonal the ground as it is now (gFloodNow) gives it, so that the
+ * square as it was and as it is now have the same points and triangles and
+ * the drawer can move the one to the other. NULL at any other time. */
+static GROUND_THREAD const OverviewMap *gFloodNow = NULL;
+static GROUND_THREAD const uint8_t *gFloodNowHeights = NULL;
 
 void scene3dGroundSetMiniature(bool on) { gProcessMiniature = on; }
 
@@ -2351,7 +2369,31 @@ typedef struct SoftNode {
   bool  unknown; /* nobody has seen the square: grass, unless it is beside
                     water, which it then carries on */
   bool  deck;    /* a bridge: water with a deck over it */
+  bool  crater;  /* a crater: a dry basin, its bed as deep as a river's */
 } SoftNode;
+
+/* A basin: water, or a crater, which is shaped as water is and holds none.
+ * Basins side by side are one body, so that craters side by side are one
+ * hollow and a crater beside water opens onto it; a basin and land keep
+ * their own levels, with a bank between. */
+#define SOFT_BASIN(n) ((n)->water || (n)->crater)
+
+/* How far under its ground a crater's bed lies: a river's bed, so that a
+ * crater that becomes river keeps its shape and only fills. */
+#define CRATER_BED (SCENE3D_RIVER_LEVEL - SCENE3D_RIVER_DEPTH)
+
+/* Where a crater opens onto water a low sill holds the water out of it: a
+ * ridge along the line where the two meet, standing SILL_TOP over the
+ * water's surface (clear of the swell's heave, SCENE3D_SWELL_HEAVE_MOST),
+ * falling SILL_IN for each square of the crater's share
+ * of the point into the crater and SILL_OUT for each of the water's into
+ * the water, and nowhere under the bed. */
+#define SILL_TOP 0.06f
+#define SILL_IN  0.60f
+#define SILL_OUT 1.30f
+/* How a crater's side is weighed against the land round it, as the fifth
+ * power weighs a bank: lower, so that the side slopes and is a dish's. */
+#define CRATER_POWER 2.5f
 
 /* What the surface is at one point. */
 typedef struct SoftSample {
@@ -2398,8 +2440,11 @@ static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
   n->deep = kind == SCENE3D_GROUND_DEEP_SEA;
   n->wall = kind == SCENE3D_GROUND_BUILDING ||
             kind == SCENE3D_GROUND_HALF_BUILDING;
+  n->crater = kind == SCENE3D_GROUND_CRATER;
   n->level = n->h + levelOfKind(kind, true);
-  n->bed = n->water ? n->level - depthOfKind(kind) : n->h;
+  n->bed = n->water    ? n->level - depthOfKind(kind)
+           : n->crater ? n->h + CRATER_BED
+                       : n->h;
   /* A pillbox on land keeps its square level under it whatever the ground
      there is; one in water is water like any other. */
   n->weight = (n->wall || kind == SCENE3D_GROUND_ROAD ||
@@ -2460,9 +2505,9 @@ static float abutLift(const SoftNode n[4], float u, float v, float *y) {
     const SoftNode *land;
     float strength;
 
-    if (a->deck && !b->water) {
+    if (a->deck && !SOFT_BASIN(b)) {
       land = b;
-    } else if (b->deck && !a->water) {
+    } else if (b->deck && !SOFT_BASIN(a)) {
       land = a;
       along = 1.0f - along;
     } else {
@@ -2478,11 +2523,11 @@ static float abutLift(const SoftNode n[4], float u, float v, float *y) {
 }
 
 /* Whether two squares side by side keep their own levels: land against
- * water, or a step too tall to be a slope. */
+ * a basin (water or a crater), or a step too tall to be a slope. */
 static bool softSplit(const SoftNode *a, const SoftNode *b) {
   int diff = a->units - b->units;
   if (diff < 0) diff = -diff;
-  return a->water != b->water || diff > SCENE3D_CLIFF_STEP;
+  return SOFT_BASIN(a) != SOFT_BASIN(b) || diff > SCENE3D_CLIFF_STEP;
 }
 
 static float ultraNoise(float x, float y);
@@ -2517,7 +2562,7 @@ static bool softBeach(const SoftNode n[4], const int group[4], float x,
   for (k = 0; k < 4; k++) {
     const SoftNode *a = &n[k];
     if (a->wall || a->deck || a->weight != 1.0f) return false;
-    if (a->water) {
+    if (SOFT_BASIN(a)) {
       if (waterGroup < 0) {
         waterGroup = group[k];
         waterLo = waterHi = a->units;
@@ -2554,16 +2599,65 @@ static float beachSteep(float x, float z) {
   return steep * steep;
 }
 
+/* The sill where a crater opens onto water (SILL_TOP), at a point of a
+ * body of basins whose water's share is f (0..1) and whose water's surface
+ * lies at level. */
+static float softSill(float f, float level) {
+  float top = level + SILL_TOP;
+  return f <= 0.5f ? top - SILL_IN * (0.5f - f) : top - SILL_OUT * (f - 0.5f);
+}
+
+/* Among four squares' middles, craters that meet only at a corner, two or
+ * more groups of them with land between: each is weighed against all the
+ * land together (weigh not yet raised to its power), not against the other
+ * craters, and the point takes the deepest: the corner they share stays
+ * near the ground's level and they stay apart as two hollows, and where
+ * one of them has no share the point is what the plain blend gives. False,
+ * with *y alone, for anything
+ * else. */
+static bool softCraterApart(const SoftNode n[4], const float share[4],
+                            const float weigh[4], const float bed[4],
+                            float *y) {
+  float land = 0.0f, landBed = 0.0f, best = 0.0f;
+  int craters = 0, c;
+  bool found = false;
+  for (c = 0; c < 4; c++) {
+    if (share[c] <= 0.0f) continue;
+    if (n[c].crater) {
+      craters++;
+    } else if (!SOFT_BASIN(&n[c])) {
+      land += weigh[c];
+      landBed += weigh[c] * bed[c];
+    }
+  }
+  if (craters < 2 || land <= 0.0f) return false;
+  landBed /= land;
+  land = powf(land, CRATER_POWER);
+  for (c = 0; c < 4; c++) {
+    float t, at, own;
+    if (share[c] <= 0.0f || !n[c].crater) continue;
+    own = powf(weigh[c], CRATER_POWER);
+    t = own / (own + land);
+    at = landBed + (bed[c] - landBed) * t;
+    if (!found || at < best) best = at;
+    found = true;
+  }
+  *y = best;
+  return true;
+}
+
 static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
   /* The four middles round the point: north west, north east, south west,
      south east. */
   static const int kPair[4][2] = { { 0, 1 }, { 1, 3 }, { 3, 2 }, { 2, 0 } };
   SoftNode n[4];
-  float b[4], weigh[4], share[4], bedSum[4];
+  float b[4], weigh[4], raw[4], share[4], bed[4], wetOf[4], craterOf[4];
+  float levelOf[4];
   float gx = x - 0.5f, gz = z - 0.5f;
   int i = (int)floorf(gx), j = (int)floorf(gz);
   float u = gx - (float)i, v = gz - (float)j;
   float total = 0.0f, wetGround = 0.0f, wetLevel = 0.0f, wetSea = 0.0f;
+  float craterShare = 0.0f;
   float power = 5.0f, bias = 1.0f;
   int group[4], k, c;
   bool one, beach;
@@ -2610,7 +2704,7 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
 
   memset(s, 0, sizeof(*s));
   for (k = 0; k < 4; k++) {
-    weigh[k] = share[k] = bedSum[k] = 0.0f;
+    weigh[k] = share[k] = bed[k] = wetOf[k] = craterOf[k] = levelOf[k] = 0.0f;
     s->wall += n[k].wall ? b[k] : 0.0f;
     if (n[k].water) {
       s->wet += b[k];
@@ -2618,42 +2712,72 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
       wetLevel += b[k] * n[k].level;
       wetSea += n[k].deep ? b[k] : 0.0f;
     }
+    if (n[k].crater) craterShare += b[k];
   }
   if (s->wet > 0.0f) {
     s->ground = wetGround / s->wet;
     s->water = wetLevel / s->wet;
     s->sea = wetSea / s->wet;
   }
-  if (one) {
-    for (k = 0; k < 4; k++) s->y += b[k] * n[k].bed;
-    return;
-  }
+  /* The inside of a crater is dry up to the line where it meets the water
+     beside it, the top of its sill. */
+  if (craterShare > s->wet) s->wet = 0.0f;
   for (k = 0; k < 4; k++) {
     weigh[group[k]] += b[k] * n[k].weight;
     share[group[k]] += b[k];
-    bedSum[group[k]] += b[k] * n[k].bed;
+    bed[group[k]] += b[k] * n[k].bed;
+    if (n[k].water) {
+      wetOf[group[k]] += b[k];
+      levelOf[group[k]] += b[k] * n[k].level;
+    }
+    if (n[k].crater) craterOf[group[k]] += b[k];
   }
+  for (c = 0; c < 4; c++) {
+    if (share[c] <= 0.0f) continue;
+    bed[c] /= share[c];
+    if (wetOf[c] > 0.0f && craterOf[c] > 0.0f) {
+      /* A crater opening onto water: the sill between them. */
+      float sill = softSill(wetOf[c] / share[c], levelOf[c] / wetOf[c]);
+      if (sill > bed[c]) bed[c] = sill;
+    }
+  }
+  if (one) {
+    s->y = bed[0];
+    return;
+  }
+  memcpy(raw, weigh, sizeof(raw));
   beach = ctx->beach && softBeach(n, group, x, z, &power, &bias);
   for (c = 0; c < 4 && beach; c++) {
     /* A group is named by its first square, which belongs to it. */
     weigh[c] = share[c] > 0.0f
-                   ? powf(weigh[c] * (n[c].water ? bias : 1.0f), power)
+                   ? powf(weigh[c] * (SOFT_BASIN(&n[c]) ? bias : 1.0f), power)
                    : 0.0f;
     total += weigh[c];
   }
   for (c = 0; c < 4 && !beach; c++) {
-    /* The fifth power: a group a little ahead takes nearly everything. */
-    float w2 = weigh[c] * weigh[c];
-    weigh[c] = w2 * w2 * weigh[c];
+    if (craterShare > 0.0f && wetLevel == 0.0f) {
+      /* A crater among land and no water: a lower power, so that its sides
+         slope as a dish's and its corners are round. */
+      weigh[c] = share[c] > 0.0f ? powf(weigh[c], CRATER_POWER) : 0.0f;
+    } else {
+      /* The fifth power: a group a little ahead takes nearly everything. */
+      float w2 = weigh[c] * weigh[c];
+      weigh[c] = w2 * w2 * weigh[c];
+    }
     total += weigh[c];
   }
-  for (c = 0; c < 4; c++) {
-    if (share[c] > 0.0f) s->y += weigh[c] / total * (bedSum[c] / share[c]);
+  if (!beach && craterShare > 0.0f && wetLevel == 0.0f &&
+      softCraterApart(n, share, raw, bed, &s->y)) {
+    /* Craters that meet only at a corner. */
+  } else {
+    for (c = 0; c < 4; c++) {
+      if (share[c] > 0.0f) s->y += weigh[c] / total * bed[c];
+    }
   }
   for (c = 0; c < 4; c++) {
     float d;
     if (share[c] <= 0.0f || n[c].water) continue;
-    d = bedSum[c] / share[c] - s->y;
+    d = bed[c] - s->y;
     if (d > 0.0f) s->above += share[c] * (d > 1.5f ? 1.5f : d);
     else s->below += share[c] * (d < -1.5f ? 1.5f : -d);
   }
@@ -2799,6 +2923,15 @@ typedef struct SoftPaint {
   bool  blended;                      /* the ground is marked with blend */
   float blend[2];                     /* for the drawer's images */
   bool  crater;               /* the inside is a scorched dish */
+  float craterGround;         /* a crater's ground, its rim's height, or
+                                 the ground under water beside one */
+  bool  craterBeside;         /* water with a crater beside it, whose sill
+                                 may stand over the water's surface on the
+                                 water's side of the edge */
+  bool  craterAt[3][3];       /* which of the nine squares round a crater,
+                                 [dx + 1][dy + 1], are craters: the dish's
+                                 colour runs across an edge or a corner
+                                 only where every square on it is one */
   bool  decked;               /* a bridge's deck lies over the square: the
                                  ground inside it is held down to deckUnder,
                                  under the deck's own underside, so that none
@@ -2961,6 +3094,17 @@ static float softShade(const SoftSample *s) {
   return 1.0f - 0.42f * above - 0.62f * s->wall;
 }
 
+/* Whether a crater colours the point (fx, fz) of its square as its dish: a
+ * point inside it, or on an edge or corner every square of which is a
+ * crater or water, which colour it alike (water only where it stands over
+ * the water's surface, the top of the crater's sill). */
+static bool craterColoured(const SoftPaint *paint, float fx, float fz) {
+  int dx = fx < 0.01f ? -1 : fx > 0.99f ? 1 : 0;
+  int dz = fz < 0.01f ? -1 : fz > 0.99f ? 1 : 0;
+  return paint->craterAt[dx + 1][1] && paint->craterAt[1][dz + 1] &&
+         paint->craterAt[dx + 1][dz + 1];
+}
+
 /* The colour of the solid ground at a vertex. */
 static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
                             int my, bool flat, float rgb[3]) {
@@ -2980,14 +3124,17 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
     if (fz < 0.0f) fz = 0.0f;
     if (fz > 1.0f) fz = 1.0f;
     softGroundColour(paint, fx, fz, rgb);
-    if (paint->crater && !paint->miniature && fx > 0.01f && fx < 0.99f &&
-        fz > 0.01f && fz < 0.99f) {
+    if (!paint->miniature &&
+        ((paint->crater && craterColoured(paint, fx, fz)) ||
+         (paint->craterBeside && v->s.wet > 0.0f && v->s.y > v->s.water))) {
       /* A ring of thrown-up earth, paler than the ground, round a dish
-         that darkens to its middle: a hole with a lip, where one dark patch
-         from edge to edge looked like a slab lying on the grass. */
-      float out = sqrtf((fx - 0.5f) * (fx - 0.5f) + (fz - 0.5f) * (fz - 0.5f)) /
-                  0.45f;
-      float in = out >= 1.0f ? 0.0f : 1.0f - out;
+         that darkens as it deepens: a hole with a lip, where one dark patch
+         from edge to edge looked like a slab lying on the grass. How deep
+         the point lies decides it, so that craters side by side are one
+         dish. Water beside a crater colours its side of the crater's sill,
+         where that stands over the water, the same way. */
+      float in = (paint->craterGround - v->pos[1]) / -CRATER_BED;
+      in = in < 0.0f ? 0.0f : in > 1.0f ? 1.0f : in;
       for (k = 0; k < 3; k++) {
         float earth = (float)gColours->craterRim[k] +
                       ((float)gColours->craterFloor[k] - (float)gColours->craterRim[k]) *
@@ -3107,7 +3254,7 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
     } else {
       float dot = 0.0f;
       for (k = 0; k < 3; k++) {
-        n[k] = paint->crater ? face[k] : t[i]->n[k];
+        n[k] = t[i]->n[k];
         dot += n[k] * face[k];
       }
       if (dot < 0.6f) {
@@ -3327,6 +3474,12 @@ static bool softIsPlain(const SoftCtx *ctx, int mx, int my) {
       softNode(ctx, mx + i - 1, my + j - 1, &n[i][j]);
       unknown = unknown || n[i][j].unknown;
       water = water || n[i][j].water;
+      /* Beside a crater the ground bends along the crater's sill or bank,
+         which needs every place along it. */
+      if (n[i][j].crater) {
+        if (known != NULL) *known = 0;
+        return false;
+      }
     }
   }
   /* Unseen squares beside water are read as water, which this does not
@@ -3635,6 +3788,13 @@ static bool addSoftPlain(Scene3dMesh *out, const SoftCtx *ctx,
   return ok;
 }
 
+/* The solid surface at a point. */
+static float softHeightAt(const SoftCtx *ctx, float x, float z) {
+  SoftSample s;
+  softEval(ctx, x, z, &s);
+  return s.y;
+}
+
 /* How far a place in the middle of a flat face may stand from the face, and
  * how far its colour (out of 255), its direction and its water may be from
  * the face's own there, for the face to be drawn without it. */
@@ -3724,7 +3884,7 @@ static void softFlatRects(const SoftPaint *paint, int mx, int my,
 
   *rects = 0;
   memset(used, 0, sizeof(bool) * SOFT_CELLS * SOFT_CELLS);
-  if (paint->crater) return;
+  if (paint->crater || gFloodNow != NULL) return;
   for (i = 0; i <= SOFT_CELLS; i++) {
     for (j = 0; j <= SOFT_CELLS; j++) {
       const SoftVert *p = &v[i][j];
@@ -3808,18 +3968,6 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
   for (i = 0; i <= SOFT_CELLS; i++) {
     for (j = 0; j <= SOFT_CELLS; j++) {
       softVert(ctx, mx, my, i, j, &v[i][j]);
-      if (paint->crater && i > 0 && i < SOFT_CELLS && j > 0 && j < SOFT_CELLS) {
-        /* The corners of the inner ring are the lip, level with the ground;
-           between them the sides fall to the middle, the deepest. Nothing
-           stands above the ground: from a low camera a raised lip made the
-           whole thing a mound. */
-        uint32_t h = hashSquare(mx, my, 103u + (uint32_t)(i * 7 + j));
-        bool across = i == SOFT_CELLS / 2, down = j == SOFT_CELLS / 2;
-        float own = 0.03f * hashUnit(h);
-        v[i][j].pos[1] += across && down    ? -0.20f - own
-                          : across || down ? -0.11f - own
-                                           : -0.01f - own;
-      }
     }
   }
   if (paint->decked) {
@@ -3848,7 +3996,7 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
       stripsZ = stripsZ && paint->flat[j][i] == paint->flat[0][i];
     }
   }
-  if (level && !paint->crater && (stripsX || stripsZ)) {
+  if (level && !paint->crater && gFloodNow == NULL && (stripsX || stripsZ)) {
     int from = 0;
     for (i = 1; i <= SOFT_CELLS && ok; i++) {
       const SoftVert *q[4], *tri[3];
@@ -3889,8 +4037,23 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
       q[1] = &v[i][j + 1];
       q[2] = &v[i + 1][j + 1];
       q[3] = &v[i + 1][j];
-      nearer = fabsf(q[0]->pos[1] - q[2]->pos[1]) <=
-               fabsf(q[1]->pos[1] - q[3]->pos[1]);
+      if (gFloodNow != NULL) {
+        /* Cut as the ground as it is now is cut, whichever this is. */
+        SoftCtx now = *ctx;
+        float y[4];
+        int c;
+        now.om = gFloodNow;
+        now.heights = gFloodNowHeights;
+        now.kept = NULL;
+        now.keptPlain = NULL;
+        for (c = 0; c < 4; c++) {
+          y[c] = softHeightAt(&now, q[c]->pos[0], q[c]->pos[2]);
+        }
+        nearer = fabsf(y[0] - y[2]) <= fabsf(y[1] - y[3]);
+      } else {
+        nearer = fabsf(q[0]->pos[1] - q[2]->pos[1]) <=
+                 fabsf(q[1]->pos[1] - q[3]->pos[1]);
+      }
       if (paint->decked && (i == 0 || i == SOFT_CELLS - 1) &&
           (j == 0 || j == SOFT_CELLS - 1)) {
         /* A corner piece under a deck is cut through its one place inside
@@ -3909,7 +4072,9 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
         tri[0] = q[1]; tri[1] = q[2]; tri[2] = q[3];
         ok = ok && softTri(out, paint, mx, my, tri, flat);
       }
-      ok = ok && softWater(out, q, 4, NULL, 0);
+      /* A crater holds no water: where it opens onto water its sill keeps
+         the water on the water's own square. */
+      if (!paint->crater) ok = ok && softWater(out, q, 4, NULL, 0);
     }
   }
   return ok;
@@ -13389,6 +13554,24 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
     }
   }
   paint.crater = mine.kind == SCENE3D_GROUND_CRATER;
+  if (own.water) {
+    for (i = 0; i < 8; i++) {
+      paint.craterBeside = paint.craterBeside ||
+                           next[i].kind == SCENE3D_GROUND_CRATER;
+    }
+    paint.craterGround = own.h;
+  }
+  if (paint.crater) {
+    paint.craterGround = own.h;
+    for (i = 0; i < 9; i++) {
+      int dx = i % 3 - 1, dy = i / 3 - 1;
+      paint.craterAt[dx + 1][dy + 1] =
+          (dx == 0 && dy == 0) ||
+          (inMap(mx + dx, my + dy) &&
+           (groundKindAt(om, mx + dx, my + dy) == SCENE3D_GROUND_CRATER ||
+            isWater(groundKindAt(om, mx + dx, my + dy))));
+    }
+  }
   if (mine.kind == SCENE3D_GROUND_BRIDGE) {
     /* Two hundredths under the deck addBridge puts over the square. */
     paint.decked = true;
@@ -13457,7 +13640,8 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
   }
 
   plain = mine.kind != SCENE3D_GROUND_ROAD &&
-          mine.kind != SCENE3D_GROUND_CRATER && softIsPlain(&ctx, mx, my);
+          mine.kind != SCENE3D_GROUND_CRATER && gFloodNow == NULL &&
+          softIsPlain(&ctx, mx, my);
   surface.mesh = out;
   surface.from = surface.to = out->indexCount;
   if (plain && even != NULL && softIsEven(&ctx, &paint, mx, my, even)) {
@@ -13989,7 +14173,13 @@ static void buildOf(const Scene3dGroundSeen *seen, GroundBuild *build) {
     build->itemColourCount = seen->itemColourCount;
     build->fn = seen->modelFn;
     build->ctx = seen->modelCtx;
+    build->flood = (const uint8_t (*)[2])seen->flood;
+    build->floodCount = seen->floodCount <= SCENE3D_GROUND_FLOODS
+                            ? seen->floodCount
+                            : 0;
   } else {
+    build->flood = (const uint8_t (*)[2])gProcessFlood;
+    build->floodCount = gProcessFloodCount;
     build->itemColour = gProcessItems;
     build->itemColourCount = gProcessItemCount;
     build->fn = gModelFn;
@@ -14062,6 +14252,397 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                     &look, &build);
 }
 
+/* Whether square (x, y), one of the nine round a crater filling with water,
+ * is built again as it was: a crater filling itself, open ground (grass,
+ * swamp, a crater, rubble or road) or plain water, whose banks the river's
+ * ground changes. */
+static bool floodBuiltAgain(const GroundBuild *build, int x, int y,
+                            Scene3dGroundKind kind) {
+  int f;
+  for (f = 0; f < build->floodCount; f++) {
+    if (build->flood[f][0] == x && build->flood[f][1] == y) return true;
+  }
+  return kind == SCENE3D_GROUND_GRASS || kind == SCENE3D_GROUND_SWAMP ||
+         kind == SCENE3D_GROUND_CRATER || kind == SCENE3D_GROUND_RUBBLE ||
+         kind == SCENE3D_GROUND_ROAD || kind == SCENE3D_GROUND_RIVER ||
+         kind == SCENE3D_GROUND_DEEP_SEA;
+}
+
+/* The group of the crater filling with water build->flood[f]: the lowest
+ * index of the craters it is joined to, two craters being joined when they
+ * are no more than two squares apart, so that some square is one of the
+ * nine round each. A group's ground as it was is built with every crater of
+ * it put back, so that every square of it as it was fits every other, and
+ * the shaders draw one or the other at each point for them all together. */
+static int floodGroupOf(const GroundBuild *build, int f) {
+  int group[SCENE3D_GROUND_FLOODS];
+  int n = build->floodCount < SCENE3D_GROUND_FLOODS ? build->floodCount
+                                                     : SCENE3D_GROUND_FLOODS;
+  int a, b;
+  bool changed = true;
+  if (f < 0 || f >= n) return f;
+  for (a = 0; a < n; a++) group[a] = a;
+  while (changed) {
+    changed = false;
+    for (a = 0; a < n; a++) {
+      for (b = 0; b < n; b++) {
+        if (group[b] < group[a] &&
+            abs((int)build->flood[a][0] - (int)build->flood[b][0]) <= 2 &&
+            abs((int)build->flood[a][1] - (int)build->flood[b][1]) <= 2) {
+          group[a] = group[b];
+          changed = true;
+        }
+      }
+    }
+  }
+  return group[f];
+}
+
+/* The crater filling with water square (x, y) is built again round, as an
+ * index into build->flood, or -1 for none: the square's own crater, else
+ * the last in the list (the one that started filling last) among those
+ * whose nine squares hold it, where it is built again (floodBuiltAgain).
+ * Each square is built again once, so that nothing of the ground as it was
+ * is built twice; any of the craters it could go with is of the same group
+ * (floodGroupOf). */
+static int floodOwnerOf(const GroundBuild *build, const OverviewMap *om,
+                        int x, int y) {
+  int f, owner = -1;
+  if (x < 0 || y < 0 || x >= MAP_ARRAY_SIZE || y >= MAP_ARRAY_SIZE) return -1;
+  for (f = 0; f < build->floodCount; f++) {
+    int mx = build->flood[f][0], my = build->flood[f][1];
+    if (abs(x - mx) > 1 || abs(y - my) > 1) continue;
+    if (x == mx && y == my) return f;
+    if (floodBuiltAgain(build, x, y,
+                        scene3dGroundKindOfTile(om->tile[x][y]))) {
+      owner = f;
+    }
+  }
+  return owner;
+}
+
+/* The crater filling with water square (x, y) is one of the nine round, as
+ * an index into build->flood, or -1 for none: the last in the list, as
+ * floodOwnerOf takes, whatever the square is. */
+static int floodNearOf(const GroundBuild *build, int x, int y) {
+  int f, found = -1;
+  for (f = 0; f < build->floodCount; f++) {
+    if (abs(x - build->flood[f][0]) <= 1 && abs(y - build->flood[f][1]) <= 1) {
+      found = f;
+    }
+  }
+  return found;
+}
+
+/* The map as it was round crater build->flood[f]: om with every crater of
+ * its group (floodGroupOf) put back. */
+static void floodWasMap(const GroundBuild *build, const OverviewMap *om,
+                        int f, OverviewMap *was) {
+  int g;
+  memcpy(was, om, sizeof(*was));
+  for (g = 0; g < build->floodCount; g++) {
+    if (floodGroupOf(build, g) == floodGroupOf(build, f)) {
+      was->tile[build->flood[g][0]][build->flood[g][1]] = CRATER;
+    }
+  }
+}
+
+/* A painted ground's surface over map om, as softEval reads it, built
+ * nowhere: for the height the ground has at a point in one map or another. */
+static void floodCtx(SoftCtx *ctx, const OverviewMap *om,
+                     const uint8_t *heights) {
+  memset(ctx, 0, sizeof(*ctx));
+  ctx->om = om;
+  ctx->heights = heights;
+  ctx->tintX = ctx->tintY = -1;
+  ctx->beach = gShore;
+}
+
+/* Puts into the vertices from `from` on of mesh how far each point of the
+ * painted ground must move to lie on the ground of map `to` from where it
+ * lies on the ground of map `at` (SCENE3D_GROUND_FLOOD_LIFT): every vertex
+ * of the surface itself, and nothing on it. */
+static void floodLifts(Scene3dMesh *mesh, uint32_t from, const OverviewMap *at,
+                       const OverviewMap *to, const uint8_t *heights) {
+  SoftCtx was, now;
+  uint32_t v;
+  floodCtx(&was, at, heights);
+  floodCtx(&now, to, heights);
+  for (v = from; v < mesh->vertCount; v++) {
+    Scene3dVertex *p = &mesh->verts[v];
+    float m = p->tag[0], lift;
+    int q;
+    if (!(m == SCENE3D_MATERIAL_GROUND || m == SCENE3D_MATERIAL_SWAMP ||
+          m == SCENE3D_MATERIAL_ROCK || m == SCENE3D_MATERIAL_PLAIN ||
+          m == SCENE3D_MATERIAL_MASONRY || m == SCENE3D_MATERIAL_PAVING) ||
+        p->tag[1] >= SCENE3D_GROUND_FLOOD_LIFT_STEP * 0.5f) {
+      continue;
+    }
+    lift = softHeightAt(&now, p->pos[0], p->pos[2]) -
+           softHeightAt(&was, p->pos[0], p->pos[2]);
+    q = (int)lroundf(lift * SCENE3D_GROUND_FLOOD_LIFT_UNIT);
+    if (q == 0) continue;
+    if (q > SCENE3D_GROUND_FLOOD_LIFT_ZERO - 1) {
+      q = SCENE3D_GROUND_FLOOD_LIFT_ZERO - 1;
+    }
+    if (q < 1 - SCENE3D_GROUND_FLOOD_LIFT_ZERO) {
+      q = 1 - SCENE3D_GROUND_FLOOD_LIFT_ZERO;
+    }
+    p->tag[1] += SCENE3D_GROUND_FLOOD_LIFT_STEP *
+                 (float)(SCENE3D_GROUND_FLOOD_LIFT_ZERO + q);
+  }
+}
+
+/* Adds mark (Craters filling with water in scene3d_ground.h) and
+ * SCENE3D_GROUND_FLOOD_PAD to the length of the normal of vertex `at` of
+ * mesh, unless it is past the mesh's end or already marked. */
+static void floodMark(Scene3dMesh *mesh, uint32_t at, float mark) {
+  float *n;
+  float len, to;
+  if (at >= mesh->vertCount) return;
+  n = mesh->verts[at].normal;
+  len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  if (len >= SCENE3D_GROUND_FLOOD_MARK) return;
+  if (len < 1e-6f) {
+    n[0] = n[2] = 0.0f;
+    n[1] = mark + SCENE3D_GROUND_FLOOD_PAD;
+    return;
+  }
+  to = (len < SCENE3D_GROUND_FLOOD_LONGEST ? len
+                                           : SCENE3D_GROUND_FLOOD_LONGEST) +
+       mark + SCENE3D_GROUND_FLOOD_PAD;
+  n[0] *= to / len;
+  n[1] *= to / len;
+  n[2] *= to / len;
+}
+
+/* How much a chunk's build had made before a square's build: what the
+ * square's build adds after it is that square's own. */
+typedef struct FloodBefore {
+  uint32_t vert, index, foam;
+  int      images;
+  uint32_t imageVert[SCENE3D_GROUND_IMAGES_MAX];
+} FloodBefore;
+
+static void floodBefore(const Scene3dMesh *out, const GroundScratch *scratch,
+                        FloodBefore *b) {
+  int i;
+  b->vert = out->vertCount;
+  b->index = out->indexCount;
+  b->foam = scratch->shoreFoam.vertCount;
+  b->images = scratch->images != NULL ? scratch->images->count : 0;
+  for (i = 0; i < b->images; i++) {
+    b->imageVert[i] = scratch->images->mesh[i].vertCount;
+  }
+}
+
+/* Marks (floodMark) what a square's build added beside the chunk's own
+ * mesh since b: the white water round its rocks and its models with images,
+ * a mesh of whose image the build may have begun. */
+static void floodMarkBeside(GroundScratch *scratch, const FloodBefore *b,
+                            float mark) {
+  uint32_t v;
+  int i;
+  for (v = b->foam; v < scratch->shoreFoam.vertCount; v++) {
+    floodMark(&scratch->shoreFoam, v, mark);
+  }
+  for (i = 0; scratch->images != NULL && i < scratch->images->count; i++) {
+    Scene3dMesh *m = &scratch->images->mesh[i];
+    for (v = i < b->images ? b->imageVert[i] : 0; v < m->vertCount; v++) {
+      floodMark(m, v, mark);
+    }
+  }
+}
+
+/* Whether triangle t (the index of its first index) of mesh, not yet
+ * marked, is water. */
+static bool floodOwnWater(const Scene3dMesh *mesh, uint32_t t) {
+  const Scene3dVertex *v = &mesh->verts[mesh->indices[t]];
+  float len = sqrtf(v->normal[0] * v->normal[0] + v->normal[1] * v->normal[1] +
+                    v->normal[2] * v->normal[2]);
+  return v->tag[0] < 0.0f && len > 1.5f && len < 2.5f;
+}
+
+/* Marks what the chunk's own build of square (x, y) made since b as the
+ * ground as it is now round the crater filling that floodOwnerOf gives it
+ * (Craters filling with water in scene3d_ground.h): that square's build and
+ * nothing else, the same build the ground as it was is made by
+ * (addFloodGround). A square among the nine round a crater that is not
+ * built again as it was is marked to be drawn always, but for a building,
+ * which is left alone. Either way its
+ * surface carries how far it lies from the ground as it was (floodLifts).
+ * Water on the crater's own square, and on any square of land round it, is
+ * marked as the crater's own instead, and a vertex of it any other triangle
+ * shares is copied for that triangle. Nothing is marked for a square no
+ * crater is beside. was is room for a map. */
+static bool floodMarkNow(Scene3dMesh *out, GroundScratch *scratch,
+                         const OverviewMap *om, const uint8_t *heights,
+                         const GroundBuild *build, int x, int y,
+                         const FloodBefore *b, OverviewMap *was) {
+  int f = floodOwnerOf(build, om, x, y), mx, my;
+  bool again = f >= 0;
+  uint32_t end = out->vertCount, span = end - b->vert, t, v;
+  float mark, own;
+  uint8_t *water;
+  uint32_t *copy = NULL;
+  bool ok = true;
+  if (!again) {
+    Scene3dGroundKind kind = scene3dGroundKindOfTile(om->tile[x][y]);
+    /* A building has no ground to move, and is never marked. */
+    if (kind == SCENE3D_GROUND_BUILDING ||
+        kind == SCENE3D_GROUND_HALF_BUILDING) {
+      return true;
+    }
+    f = floodNearOf(build, x, y);
+  }
+  if (f < 0) return true;
+  mx = build->flood[f][0];
+  my = build->flood[f][1];
+  if (was != NULL) {
+    floodWasMap(build, om, f, was);
+    floodLifts(out, b->vert, om, was, heights);
+  }
+  mark = SCENE3D_GROUND_FLOOD_MARK *
+         (float)(1 + (again ? SCENE3D_GROUND_FLOOD_NOW
+                            : SCENE3D_GROUND_FLOOD_ALWAYS) +
+                 SCENE3D_GROUND_FLOOD_CODE(mx, my, x - mx, y - my));
+  floodMarkBeside(scratch, b, mark);
+  /* The water: the crater's own on its square and on land round it, which
+     the drawer lets down into the crater; on water that was there before,
+     drawn always and never moved. The ground as it was has none. */
+  own = SCENE3D_GROUND_FLOOD_MARK *
+        (float)(1 +
+                ((x != mx || y != my) &&
+                         isWater(scene3dGroundKindOfTile(om->tile[x][y]))
+                     ? SCENE3D_GROUND_FLOOD_ALWAYS
+                     : SCENE3D_GROUND_FLOOD_OWN) +
+                SCENE3D_GROUND_FLOOD_CODE(mx, my, x - mx, y - my));
+  water = (uint8_t *)calloc(span > 0 ? span : 1, 1);
+  if (water == NULL) return false;
+  for (t = b->index; t + 2 < out->indexCount; t += 3) {
+    int k;
+    if (!floodOwnWater(out, t)) continue;
+    for (k = 0; k < 3; k++) {
+      uint32_t at = out->indices[t + (uint32_t)k];
+      if (at >= b->vert && at < end) water[at - b->vert] = 1;
+    }
+  }
+  for (t = b->index; ok && t + 2 < out->indexCount; t += 3) {
+    int k;
+    if (floodOwnWater(out, t)) continue;
+    for (k = 0; ok && k < 3; k++) {
+      uint32_t at = out->indices[t + (uint32_t)k];
+      if (at < b->vert || at >= end || !water[at - b->vert]) continue;
+      if (copy == NULL) {
+        copy = (uint32_t *)malloc(sizeof(uint32_t) * span);
+        if (copy == NULL) {
+          ok = false;
+          break;
+        }
+        memset(copy, 0xff, sizeof(uint32_t) * span);
+      }
+      if (copy[at - b->vert] == UINT32_MAX) {
+        Scene3dVertex twin = out->verts[at];
+        ok = scene3dMeshReserve(out, 1, 0);
+        if (!ok) break;
+        copy[at - b->vert] = out->vertCount;
+        out->verts[out->vertCount++] = twin;
+        floodMark(out, out->vertCount - 1, mark);
+      }
+      out->indices[t + (uint32_t)k] = copy[at - b->vert];
+    }
+  }
+  for (v = b->vert; v < end; v++) {
+    floodMark(out, v, water[v - b->vert] ? own : mark);
+  }
+  free(copy);
+  free(water);
+  return ok;
+}
+
+/* As many squares as a chunk can build round craters filling with water:
+ * the nine round each. */
+#define FLOOD_SQUARES (SCENE3D_GROUND_FLOODS * 9)
+
+/* The ground round each crater filling with water (GroundBuild.flood) that
+ * lies in the chunk, built as it was before: each of the chunk's squares
+ * round one (squares, count of them) that floodOwnerOf gives a crater, from
+ * the map with every crater of that crater's group (floodGroupOf) put back,
+ * after the chunk's own triangles, with
+ * the white water round its rocks and its models with images beside them,
+ * all marked (Craters filling with water in scene3d_ground.h). */
+static bool addFloodGround(Scene3dMesh *out, GroundScratch *scratch,
+                           const OverviewMap *om, const uint8_t *heights,
+                           const uint8_t (*squares)[2], int count,
+                           const GroundBuild *build) {
+  OverviewMap *was;
+  Scene3dMesh square;
+  bool ok = true;
+  int s;
+
+  was = (OverviewMap *)malloc(sizeof(*was));
+  if (was == NULL) return true;
+  scene3dMeshInit(&square);
+  for (s = 0; ok && s < count; s++) {
+    int x = squares[s][0], y = squares[s][1];
+    int f = floodOwnerOf(build, om, x, y), mx, my;
+    FloodBefore b;
+    float mark;
+    uint32_t v;
+    if (f < 0) continue;
+    mx = build->flood[f][0];
+    my = build->flood[f][1];
+    mark = SCENE3D_GROUND_FLOOD_MARK *
+           (float)(1 + SCENE3D_GROUND_FLOOD_CODE(mx, my, x - mx, y - my));
+    floodWasMap(build, om, f, was);
+    /* The water's shallows go by the shore as it is now, so that the water
+       round the crater is the same in both and only the crater's own
+       changes. */
+    gShoreMap = om;
+    gFloodNow = om;
+    gFloodNowHeights = heights;
+    scene3dMeshClear(&square);
+    floodBefore(&square, scratch, &b);
+    ok = buildSquareSoft(&square, scratch, was, heights, NULL, NULL, 0, 0, x,
+                         y, NULL);
+    gFloodNow = NULL;
+    gShoreMap = om;
+    if (ok) {
+      /* No water: the ground as it is now has all there is, drawn always
+         (floodMarkNow). */
+      uint32_t t, kept = 0;
+      for (t = 0; t + 2 < square.indexCount; t += 3) {
+        if (floodOwnWater(&square, t)) continue;
+        square.indices[kept] = square.indices[t];
+        square.indices[kept + 1] = square.indices[t + 1];
+        square.indices[kept + 2] = square.indices[t + 2];
+        kept += 3;
+      }
+      square.indexCount = kept;
+      floodLifts(&square, 0, was, om, heights);
+    }
+    for (v = 0; ok && v < square.vertCount; v++) floodMark(&square, v, mark);
+    if (ok) floodMarkBeside(scratch, &b, mark);
+    ok = ok && scene3dMeshAppend(out, &square, NULL, NULL);
+  }
+  scene3dMeshFree(&square);
+  free(was);
+  return ok;
+}
+
+/* Whether square (x, y) is one of the nine round a crater filling with
+ * water the chunk is built round: built by itself, never in a run of even
+ * squares, so that what is drawn of it as it is now is its own alone. */
+static bool floodNear(const GroundBuild *build, int x, int y) {
+  int f;
+  for (f = 0; f < build->floodCount; f++) {
+    if (abs(x - build->flood[f][0]) <= 1 && abs(y - build->flood[f][1]) <= 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
 static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
                        const OverviewMap *om, const Scene3dAtlas *atlas,
                        const uint8_t *heights, int chunkX, int chunkY,
@@ -14071,6 +14652,10 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   SoftNode *kept = NULL;
   SoftEven *even = NULL;
   signed char *keptPlain = NULL;
+  /* The squares round craters filling with water the chunk built. */
+  uint8_t floodSquares[FLOOD_SQUARES][2];
+  int floodSquareCount = 0;
+  OverviewMap *floodWas = NULL; /* room for the map as it was round one */
   int keptX = chunkX * SCENE3D_CHUNK_SQUARES - SOFT_KEPT_MARGIN;
   int keptY = chunkY * SCENE3D_CHUNK_SQUARES - SOFT_KEPT_MARGIN;
   bool ok = true;
@@ -14153,15 +14738,39 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
         gCaptureEnd = out->vertCount;
         continue;
       }
-      ok = atlas != NULL ? buildSquare(out, &scratch, om, atlas, heights, x, y)
-                         : buildSquareSoft(
-                               out, &scratch, om, heights, kept, keptPlain,
-                               keptX, keptY, x, y,
-                               even != NULL
-                                   ? &even[(x - chunkX * SCENE3D_CHUNK_SQUARES) *
-                                               SCENE3D_CHUNK_SQUARES +
-                                           (y - chunkY * SCENE3D_CHUNK_SQUARES)]
-                                   : NULL);
+      {
+        bool byFlood = false;
+        FloodBefore before;
+        if (atlas == NULL) byFlood = floodNear(build, x, y);
+        if (byFlood) {
+          floodBefore(out, &scratch, &before);
+          gFloodNow = om;
+          gFloodNowHeights = heights;
+          if (floodWas == NULL) {
+            floodWas = (OverviewMap *)malloc(sizeof(*floodWas));
+          }
+        }
+        ok = atlas != NULL
+                 ? buildSquare(out, &scratch, om, atlas, heights, x, y)
+                 : buildSquareSoft(
+                       out, &scratch, om, heights, kept, keptPlain, keptX,
+                       keptY, x, y,
+                       even != NULL && !byFlood
+                           ? &even[(x - chunkX * SCENE3D_CHUNK_SQUARES) *
+                                       SCENE3D_CHUNK_SQUARES +
+                                   (y - chunkY * SCENE3D_CHUNK_SQUARES)]
+                           : NULL);
+        gFloodNow = NULL;
+        if (ok && byFlood) {
+          ok = floodMarkNow(out, &scratch, om, heights, build, x, y, &before,
+                            floodWas);
+          if (floodSquareCount < FLOOD_SQUARES) {
+            floodSquares[floodSquareCount][0] = (uint8_t)x;
+            floodSquares[floodSquareCount][1] = (uint8_t)y;
+            floodSquareCount++;
+          }
+        }
+      }
     }
   }
   if (ok && even != NULL) {
@@ -14171,6 +14780,12 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
                      chunkY * SCENE3D_CHUNK_SQUARES);
   }
   free(even);
+  free(floodWas);
+  if (ok && floodSquareCount > 0) {
+    ok = addFloodGround(out, &scratch, om, heights,
+                        (const uint8_t (*)[2])floodSquares, floodSquareCount,
+                        build);
+  }
   if (ok) ok = scene3dMeshAppend(out, &scratch.shoreFoam, NULL, NULL);
   if (ok) ok = addUnseen(out, om, heights, chunkX, chunkY);
 
@@ -14309,6 +14924,9 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
     seen->style = 0;
   }
   seen->detail = 0;
+  /* The craters filling go with the map; whether to note them stays. */
+  seen->floodCount = 0;
+  if (seen->floodsOn != 1) seen->floodsOn = 0;
   /* Kept, as the style is: it is the view's for as long as the view lasts.
      Anything but a yes is a no. */
   if (seen->litByDrawer != 1) seen->litByDrawer = 0;
@@ -14342,6 +14960,103 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   }
 }
 
+/* Whether a square is in sight with water the 3D view draws on it. */
+static bool floodWaterInSight(const OverviewMap *om, int x, int y) {
+  Scene3dGroundKind kind;
+  uint8_t flags;
+  if (x < 0 || x >= MAP_ARRAY_SIZE || y < 0 || y >= MAP_ARRAY_SIZE) {
+    return false;
+  }
+  flags = om->flags[x][y];
+  if (!(flags & OVERVIEW_F_LIVE) || !(flags & OVERVIEW_F_SIGHT) ||
+      (flags & OVERVIEW_F_HIDDEN)) {
+    return false;
+  }
+  kind = scene3dGroundKindOfTile(
+      scene3dGroundTileBeneath(om->tile[x][y], om->under[x][y]));
+  return kind == SCENE3D_GROUND_RIVER || kind == SCENE3D_GROUND_DEEP_SEA ||
+         kind == SCENE3D_GROUND_BOAT || kind == SCENE3D_GROUND_BRIDGE;
+}
+
+/* Notes square (x, y), whose tile the record last saw is changing to om's,
+ * where a crater in sight has become river beside water in sight, the
+ * entity builder's own test (scene3d_entities.c) less how long the square
+ * has been in sight. */
+static void floodNote(Scene3dGroundSeen *seen, const OverviewMap *om, int x,
+                      int y) {
+  int dx, dy, i;
+  bool beside = false;
+  if (scene3dGroundKindOfTile(seen->tile[x][y]) != SCENE3D_GROUND_CRATER ||
+      scene3dGroundKindOfTile(om->tile[x][y]) != SCENE3D_GROUND_RIVER ||
+      !floodWaterInSight(om, x, y)) {
+    return;
+  }
+  for (dx = -1; dx <= 1 && !beside; dx++) {
+    for (dy = -1; dy <= 1 && !beside; dy++) {
+      if ((dx != 0 || dy != 0) && floodWaterInSight(om, x + dx, y + dy) &&
+          scene3dGroundKindOfTile(seen->tile[x + dx][y + dy]) !=
+              SCENE3D_GROUND_CRATER) {
+        beside = true;
+      }
+    }
+  }
+  if (!beside) return;
+  for (i = 0; i < seen->floodCount; i++) {
+    if (seen->flood[i][0] == x && seen->flood[i][1] == y) return;
+  }
+  if (seen->floodCount >= SCENE3D_GROUND_FLOODS) return;
+  seen->flood[seen->floodCount][0] = (uint8_t)x;
+  seen->flood[seen->floodCount][1] = (uint8_t)y;
+  seen->floodCount++;
+}
+
+void scene3dGroundSeenSetFloods(Scene3dGroundSeen *seen, bool on) {
+  seen->floodsOn = on ? 1 : 0;
+  if (!on) seen->floodCount = 0;
+}
+
+int scene3dGroundSeenKeepFloods(Scene3dGroundSeen *seen,
+                                const float (*rows)[4], int count,
+                                uint8_t dirty[SCENE3D_CHUNK_COUNT]) {
+  int i, k, kept = 0, gone = 0;
+  if (seen->floodCount > SCENE3D_GROUND_FLOODS) seen->floodCount = 0;
+  for (i = 0; i < seen->floodCount; i++) {
+    bool playing = false;
+    for (k = 0; k < count && !playing; k++) {
+      playing = (int)rows[k * 3][0] == seen->flood[i][0] &&
+                (int)rows[k * 3][1] == seen->flood[i][1];
+    }
+    if (playing) {
+      seen->flood[kept][0] = seen->flood[i][0];
+      seen->flood[kept][1] = seen->flood[i][1];
+      kept++;
+    } else {
+      scene3dGroundMarkRect(dirty, seen->flood[i][0] - 1,
+                            seen->flood[i][1] - 1, seen->flood[i][0] + 1,
+                            seen->flood[i][1] + 1);
+      gone++;
+    }
+  }
+  seen->floodCount = (uint8_t)kept;
+  return gone;
+}
+
+bool scene3dGroundSetFloods(const uint8_t (*squares)[2], int count) {
+  if (count < 0) count = 0;
+  if (count > SCENE3D_GROUND_FLOODS) count = SCENE3D_GROUND_FLOODS;
+  if (count == gProcessFloodCount &&
+      (count == 0 ||
+       memcmp(squares, gProcessFlood, sizeof(gProcessFlood[0]) *
+                                          (size_t)count) == 0)) {
+    return false;
+  }
+  if (count > 0) {
+    memcpy(gProcessFlood, squares, sizeof(gProcessFlood[0]) * (size_t)count);
+  }
+  gProcessFloodCount = count;
+  return true;
+}
+
 int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
                       uint8_t dirty[SCENE3D_CHUNK_COUNT]) {
   int changed = 0;
@@ -14369,6 +15084,10 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
       if (seen->tile[x][y] == tile && seen->look[x][y] == look &&
           seen->under[x][y] == under) {
         continue;
+      }
+      if (seen->floodsOn == 1 && seen->synced &&
+          seen->tile[x][y] != tile) {
+        floodNote(seen, om, x, y);
       }
       seen->tile[x][y] = tile;
       seen->look[x][y] = look;
@@ -14525,6 +15244,7 @@ struct GroundJob {
   Scene3dCover        cover;
   Scene3dPieceSet     pieces;
   Scene3dGroundItemColour items[SCENE3D_GROUND_ITEM_COLOURS];
+  uint8_t             flood[SCENE3D_GROUND_FLOODS][2];
   GroundBuild         build;
   /* The models it wanted, and whether there were more than it could note. */
   GroundWant          want[GROUND_WANTS_MAX];
@@ -15039,6 +15759,11 @@ bool scene3dGroundBuilderStart(Scene3dGroundBuilder *b,
            sizeof(j->items[0]) * (size_t)build.itemColourCount);
   }
   j->build.itemColour = j->items;
+  if (build.floodCount > 0) {
+    memcpy(j->flood, build.flood,
+           sizeof(j->flood[0]) * (size_t)build.floodCount);
+  }
+  j->build.flood = (const uint8_t (*)[2])j->flood;
   j->build.models = build.fn != NULL ? &b->models : NULL;
   j->build.fill = b->threads == 0;
   j->build.job = j;

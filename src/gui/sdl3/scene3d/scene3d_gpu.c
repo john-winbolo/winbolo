@@ -64,6 +64,7 @@
 #include "scene3d_camera.h"
 #include "scene3d_entities.h"
 #include "scene3d_flags.h"
+#include "scene3d_flood.h"
 #include "scene3d_ground.h"
 #include "scene3d_look.h"
 #include "scene3d_palette.h"
@@ -154,6 +155,15 @@ typedef struct Scene3dVertexUniforms {
    * ground's height at its middle. more[3] says how many there are, in a
    * draw of the ground, and is 0 in any other. */
   float grow[SCENE3D_GROWING_MAX][4];
+  /* Craters filling with water at ultra quality
+   * (scene3dEntitiesFloodingIn): x how many of flood are in use, in a draw
+   * of the ground, and 0 in any other, and y 1 in a draw of the ground,
+   * whose vertices alone may carry the ground builder's mark (Craters
+   * filling with water in scene3d_ground.h), 0 in any other; then the first
+   * two of the entity
+   * builder's three rows for each, the square and the stage. */
+  float floodInfo[4];
+  float flood[SCENE3D_FLOODING_MAX * 2][4];
 } Scene3dVertexUniforms;
 
 /* Rows of four that hold a number for each of painted ground's surfaces. */
@@ -233,6 +243,11 @@ typedef struct Scene3dFragmentUniforms {
    * a light's walls are used. */
   float blastWall[SCENE3D_GPU_BLASTS * SCENE3D_BLAST_WALLS][4];
   float blastTop[SCENE3D_GPU_BLASTS][4];
+  /* Craters filling with water at ultra quality: x how many of flood are in
+   * use, in a draw of the ground, and 0 in any other; then the entity
+   * builder's three rows for each (scene3dEntitiesFloodingIn). */
+  float floodInfo[4];
+  float flood[SCENE3D_FLOODING_MAX * 3][4];
 } Scene3dFragmentUniforms;
 
 /* The fragment shader's second cbuffer, byte for byte: what stays the same
@@ -557,6 +572,9 @@ struct Scene3dGpu {
   /* How many of the vertex uniforms' grow are in use: the entity builder's
    * (scene3dEntitiesGrowingIn), read as the frame begins. */
   int                     growing;
+  /* How many of both sets of uniforms' flood are in use: the entity
+   * builder's (scene3dEntitiesFloodingIn), read as the frame begins. */
+  int                     flooding;
   /* What is blended once the solid picture is done: the see-through part of
    * each mesh drawn this frame and every draw that asked for blending. */
   struct Scene3dKept     *kept;
@@ -3525,6 +3543,25 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                                           SCENE3D_GROWING_MAX);
   SDL_memcpy(gpu->shadowVertexUniforms.grow, gpu->vertexUniforms.grow,
              sizeof gpu->shadowVertexUniforms.grow);
+  /* Craters filling with water. */
+  gpu->flooding = scene3dEntitiesFloodingIn(gpu->entities,
+                                            gpu->fragmentUniforms.flood,
+                                            SCENE3D_FLOODING_MAX);
+  for (int i = 0; i < SCENE3D_FLOODING_MAX; i++) {
+    if (i >= gpu->flooding) {
+      SDL_memset(gpu->fragmentUniforms.flood[i * 3], 0,
+                 sizeof gpu->fragmentUniforms.flood[0] * 3);
+    }
+    SDL_memcpy(gpu->vertexUniforms.flood[i * 2],
+               gpu->fragmentUniforms.flood[i * 3],
+               sizeof gpu->vertexUniforms.flood[0] * 2);
+  }
+  SDL_memcpy(gpu->shadowVertexUniforms.flood, gpu->vertexUniforms.flood,
+             sizeof gpu->shadowVertexUniforms.flood);
+  /* The shadow map draws the same one of the ground as it was and the
+     ground as it is now at each point as the picture does. */
+  SDL_memcpy(gpu->shadowFragmentUniforms.flood, gpu->fragmentUniforms.flood,
+             sizeof gpu->shadowFragmentUniforms.flood);
   /* Where the entity builder has tanks and builders standing, the trees are
    * thinned. Only what the build placed this frame is there: a frame drawn
    * with no build before it thins nothing. */
@@ -3975,6 +4012,11 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
   gpu->vertexUniforms.more[3] =
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->growing : 0.0f;
+  gpu->vertexUniforms.floodInfo[0] =
+      (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flooding : 0.0f;
+  gpu->vertexUniforms.floodInfo[1] =
+      (draw->flags & SCENE3D_DRAW_GROUND) ? 1.0f : 0.0f;
+  gpu->fragmentUniforms.floodInfo[0] = gpu->vertexUniforms.floodInfo[0];
   gpu->fragmentUniforms.params[2] = draw->alphaCutoff;
   gpu->fragmentUniforms.params[3] = draw->haze;
   gpu->fragmentUniforms.more[2] =
@@ -4506,6 +4548,12 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
   gpu->shadowVertexUniforms.more[3] =
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->growing : 0.0f;
+  gpu->shadowVertexUniforms.floodInfo[0] =
+      (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flooding : 0.0f;
+  gpu->shadowVertexUniforms.floodInfo[1] =
+      (draw->flags & SCENE3D_DRAW_GROUND) ? 1.0f : 0.0f;
+  gpu->shadowFragmentUniforms.floodInfo[0] =
+      gpu->shadowVertexUniforms.floodInfo[0];
   gpu->shadowFragmentUniforms.params[2] = draw->alphaCutoff;
   SDL_PushGPUVertexUniformData(gpu->shadowCmd, 0, &gpu->shadowVertexUniforms,
                                sizeof gpu->shadowVertexUniforms);

@@ -59,6 +59,7 @@
 #include "tilenum.h"
 
 #include "scene3d_camera.h"
+#include "scene3d_flood.h"
 #include "scene3d_gpu.h"
 #include "scene3d_ground.h"
 #include "scene3d_mesh.h"
@@ -948,6 +949,15 @@ struct Scene3dEntityState {
   /* Squares that have just become forest, their trees growing: one to a
      square, its middle and the ground's height there. */
   FxSpot   grow[SCENE3D_GROWING_MAX];
+  /* Craters in sight that have just filled with water, at ultra quality
+     (scene3d_flood.h): the square, the sides the water came in from, when,
+     and the height of the ground there. */
+  struct {
+    bool    used;
+    uint8_t mx, my, sides, water;
+    float   born;
+    float   ground;
+  } flood[SCENE3D_FLOODING_MAX];
   /* Dead pillboxes going into the tank that drove over them: from where
      the pillbox stood (x, y, z) to the tank's middle (tx, tz). */
   struct {
@@ -1532,6 +1542,7 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < FX_CHUNKS; i++) es->chunk[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_PICKUPS; i++) es->pickup[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < SCENE3D_GROWING_MAX; i++) es->grow[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < SCENE3D_FLOODING_MAX; i++) es->flood[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_BUILDERS; i++) fxWrapTime(&es->builder[i].landedAt);
   for (i = 0; i < FX_RIPPLES; i++) es->ripple[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_BLASTS; i++) es->blast[i].born -= FX_CLOCK_WRAP;
@@ -4219,6 +4230,101 @@ int scene3dEntitiesGrowingIn(const Scene3dEntityState *state,
   return count;
 }
 
+/* Whether a square's ground holds water the 3D view draws: river, deep
+ * sea, a boat's square, a bridge's and a pillbox's standing in water. */
+static bool fxWaterSquare(const OverviewMap *om, int mx, int my) {
+  Scene3dGroundKind kind;
+  if (offMap(mx, my)) return false;
+  kind = scene3dGroundKindOfTile(
+      scene3dGroundTileBeneath(om->tile[mx][my], om->under[mx][my]));
+  return kind == SCENE3D_GROUND_RIVER || kind == SCENE3D_GROUND_DEEP_SEA ||
+         kind == SCENE3D_GROUND_BOAT || kind == SCENE3D_GROUND_BRIDGE;
+}
+
+/* A crater in view has filled with water: the drawer plays the water coming
+ * in over it from the neighbours in sight that are water, unless none is,
+ * when it is simply water at once. `filling` marks the squares that filled
+ * at this same look, which the water did not come from. */
+static void fxFloodCrater(
+    Scene3dEntityState *es, const OverviewMap *om, int mx, int my,
+    const uint8_t *heights,
+    const uint8_t filling[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE / 8]) {
+  bool water[3][3];
+  uint8_t sides;
+  int dx, dy, i, slot = 0;
+  for (dx = -1; dx <= 1; dx++) {
+    for (dy = -1; dy <= 1; dy++) {
+      int x = mx + dx, y = my + dy;
+      water[dx + 1][dy + 1] =
+          !offMap(x, y) && fxInSight(om, x, y) && fxWaterSquare(om, x, y) &&
+          (filling[x][y >> 3] & (1u << (y & 7))) == 0;
+    }
+  }
+  /* A square beside one still filling has filled too: the water now lies
+     on that side of it as well, and its bowl opens there. */
+  for (i = 0; i < SCENE3D_FLOODING_MAX; i++) {
+    int ox = mx - (int)es->flood[i].mx, oy = my - (int)es->flood[i].my;
+    bool beside[3][3];
+    uint8_t bit;
+    if (!es->flood[i].used || ox < -1 || ox > 1 || oy < -1 || oy > 1 ||
+        (ox == 0 && oy == 0)) {
+      continue;
+    }
+    memset(beside, 0, sizeof beside);
+    beside[ox + 1][oy + 1] = true;
+    bit = scene3dFloodNeighbours((const bool (*)[3])beside);
+    es->flood[i].water |= bit;
+    es->flood[i].sides |= bit;
+  }
+  sides = scene3dFloodSides((const bool (*)[3])water);
+  if (sides == 0) return;
+  for (i = 0; i < SCENE3D_FLOODING_MAX; i++) {
+    if (!es->flood[i].used ||
+        (es->flood[i].mx == mx && es->flood[i].my == my)) {
+      slot = i;
+      break;
+    }
+    if (es->flood[i].born < es->flood[slot].born) slot = i;
+  }
+  es->flood[slot].used = true;
+  es->flood[slot].mx = (uint8_t)mx;
+  es->flood[slot].my = (uint8_t)my;
+  es->flood[slot].sides = sides;
+  es->flood[slot].water = scene3dFloodNeighbours((const bool (*)[3])water);
+  es->flood[slot].born = es->clock;
+  es->flood[slot].ground =
+      fxHeightAt(es, heights, (float)mx + 0.5f, (float)my + 0.5f);
+}
+
+int scene3dEntitiesFloodingIn(const Scene3dEntityState *state,
+                              float (*flood)[4], int max) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  int i, count = 0;
+  for (i = 0; i < SCENE3D_FLOODING_MAX && count < max; i++) {
+    Scene3dFloodStage stage;
+    float age;
+    float *at = flood[count * 3], *now = flood[count * 3 + 1];
+    float *more = flood[count * 3 + 2];
+    if (!es->flood[i].used || !es->ultra) continue;
+    age = es->clock - es->flood[i].born;
+    if (!scene3dFloodStageAt(age, &stage)) continue;
+    at[0] = (float)es->flood[i].mx;
+    at[1] = (float)es->flood[i].my;
+    at[2] = (float)es->flood[i].sides + 256.0f * (float)es->flood[i].water;
+    at[3] = es->flood[i].ground;
+    now[0] = stage.front;
+    now[1] = stage.drop;
+    now[2] = stage.foam;
+    now[3] = stage.bowl;
+    more[0] = stage.chop;
+    more[1] = stage.ring;
+    more[2] = stage.ringStrength;
+    more[3] = age;
+    count++;
+  }
+  return count;
+}
+
 /* The colour the pillbox `tile` on (mx, my) was drawn in at the last look:
  * the one the host gave for its square, else its tile's own. */
 static void fxPillDrawnColour(const Scene3dEntityState *es, int mx, int my,
@@ -4306,11 +4412,14 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
   struct {
     uint8_t x, y, what; /* 1 trees fall, 2 a wall falls, 3 a stump falls,
                            4 a pillbox's wall is knocked down, 5 a dead
-                           pillbox is picked up, 6 trees grow */
+                           pillbox is picked up, 6 trees grow, 7 a crater
+                           fills with water */
     uint8_t from, to;   /* 4: the pillbox's armour before and after */
     uint8_t rgba[4];    /* 5: the colour the pillbox was drawn in */
     float   tx, tz;     /* 5: the middle of the tank that picked it up */
   } event[13];
+  /* The squares that filled with water at this look, a bit each. */
+  uint8_t filling[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE / 8];
   int x, y, events = 0, i;
   bool first = !es->haveKinds || om != es->kindMap || es->gap;
   bool counted = first || es->clock - es->kindLookAt >= FX_LOOK_EVERY;
@@ -4408,6 +4517,9 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
         event[i].what = 1;
       } else if (kind == SCENE3D_GROUND_FOREST) {
         event[i].what = 6;
+      } else if (was == SCENE3D_GROUND_CRATER &&
+                 kind == SCENE3D_GROUND_RIVER) {
+        event[i].what = 7;
       } else if (was == SCENE3D_GROUND_BUILDING &&
                  (kind == SCENE3D_GROUND_HALF_BUILDING ||
                   kind == SCENE3D_GROUND_RUBBLE)) {
@@ -4423,8 +4535,20 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
   }
   fxNotePillColours(es, om, first);
   if (events > 12) return;
+  memset(filling, 0, sizeof filling);
   for (i = 0; i < events; i++) {
-    if (event[i].what == 6) {
+    if (event[i].what == 7) {
+      filling[event[i].x][event[i].y >> 3] |=
+          (uint8_t)(1u << (event[i].y & 7));
+    }
+  }
+  for (i = 0; i < events; i++) {
+    if (event[i].what == 7) {
+      if (es->ultra) {
+        fxFloodCrater(es, om, event[i].x, event[i].y, heights,
+                      (const uint8_t (*)[MAP_ARRAY_SIZE / 8])filling);
+      }
+    } else if (event[i].what == 6) {
       fxGrowTrees(es, event[i].x, event[i].y, heights);
     } else if (event[i].what == 5) {
       fxPickUpPill(es, om, event[i].x, event[i].y, heights, event[i].rgba,

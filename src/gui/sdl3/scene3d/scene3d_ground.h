@@ -364,6 +364,74 @@ typedef struct Scene3dGroundImages {
 void scene3dGroundImagesInit(Scene3dGroundImages *images);
 void scene3dGroundImagesFree(Scene3dGroundImages *images);
 
+/* Craters filling with water (scene3d_flood.h). While a crater in sight
+ * that has just become river fills, the chunks round it are built with the
+ * ground of that square and of the open ground beside it as it was before
+ * as well: each square's ground built again from the map with the square's
+ * crater a crater again, and with it every other crater filling no more
+ * than two squares from it or from one of them, so that the squares as they
+ * were all fit together; its triangles in the chunk's mesh after the rest,
+ * the white water round its rocks and its models with images beside them.
+ * They are marked by the length of their normals, which is
+ * SCENE3D_GROUND_FLOOD_MARK times one more than a code
+ * (SCENE3D_GROUND_FLOOD_CODE), plus SCENE3D_GROUND_FLOOD_PAD, more than it
+ * would be, and so is everything the chunk's own build of each of those
+ * squares made, the ground as it is now, with SCENE3D_GROUND_FLOOD_NOW more:
+ * what that square's build made and nothing else, so that a building beside
+ * it is never taken for its ground. The water of the crater's own square as
+ * it is now, and of the land round it at the new river's bank, has
+ * SCENE3D_GROUND_FLOOD_OWN more instead: the drawer moves no other water.
+ * Water on a square that was water before is drawn always
+ * (SCENE3D_GROUND_FLOOD_ALWAYS), and the ground as it was has none. Only a
+ * draw of the ground reads the mark (SCENE3D_DRAW_GROUND), and no other vertex the ground builder makes has a
+ * normal that long: every other normal is under
+ * SCENE3D_GROUND_FLOOD_LONGEST.
+ * The shaders take the mark off and draw, at each point, one of the two and
+ * never both, chosen by the point alone whichever crater's square it is
+ * on: the ground as it was until an edge running out from the nearest
+ * crater whose nine squares hold it passes, and the ground as it is now everywhere else;
+ * the ground as it was nowhere where the drawer has no crater filling.
+ * Painted ground alone; the most at once is SCENE3D_GROUND_FLOODS, as many
+ * as the drawer plays. */
+#define SCENE3D_GROUND_FLOODS     8
+#define SCENE3D_GROUND_FLOOD_MARK 32.0f
+/* Added to a marked normal's length beside the mark, so that what is left
+ * when the shader takes the mark off is never at the edge of a multiple of
+ * the mark, where rounding on the GPU could read it as the code below. */
+#define SCENE3D_GROUND_FLOOD_PAD  4.0f
+/* Every normal the ground builder makes is shorter than this; a marked one
+ * that is not is first shortened to it. */
+#define SCENE3D_GROUND_FLOOD_LONGEST 24.0f
+/* Added to the code of the chunk's own triangles on those squares, the
+ * ground as it is now, which are marked as well (one above every code
+ * SCENE3D_GROUND_FLOOD_CODE gives). */
+#define SCENE3D_GROUND_FLOOD_NOW  144
+/* Added to the code of the water on the crater's own square as it is now,
+ * which the drawer lets down into the crater as it fills. */
+#define SCENE3D_GROUND_FLOOD_OWN  (2 * SCENE3D_GROUND_FLOOD_NOW)
+/* Added to the code of the ground as it is now of a square among the nine
+ * round a crater that is not built again as it was (a forest, a building, a
+ * boat): drawn always, whatever the ground as it was does. */
+#define SCENE3D_GROUND_FLOOD_ALWAYS (3 * SCENE3D_GROUND_FLOOD_NOW)
+/* The ground as it was and the ground as it is now round a crater are built
+ * with the same points, and each vertex of their surface whose height
+ * differs between the two carries the difference in its tag[1]: added to
+ * what tag[1] says otherwise (less than half SCENE3D_GROUND_FLOOD_LIFT_STEP),
+ * SCENE3D_GROUND_FLOOD_LIFT_STEP times SCENE3D_GROUND_FLOOD_LIFT_ZERO plus
+ * the difference in thousandths of a square: how far the vertex must rise
+ * to lie on the other. The drawer moves both, from the ground as it was to
+ * the ground as it is now, so that at every moment the two lie together
+ * and the crater changes shape without a jump. */
+#define SCENE3D_GROUND_FLOOD_LIFT_STEP 16.0f
+#define SCENE3D_GROUND_FLOOD_LIFT_ZERO 1024
+#define SCENE3D_GROUND_FLOOD_LIFT_UNIT 1000.0f
+/* The code for the square (mx + dx, my + dy), dx and dy -1..1, built as it
+ * was for the crater at (mx, my): which of the nine squares it is, and the
+ * crater's x and y each modulo 4, so that the shader tells apart the
+ * craters it plays near one another. */
+#define SCENE3D_GROUND_FLOOD_CODE(mx, my, dx, dy)                         \
+  (((dx) + 1) * 3 + ((dy) + 1) + 9 * (((mx) & 3) * 4 + ((my) & 3)))
+
 /* A view's record of its ground: what its meshes were last built from, so
  * that changes can be found, and with that everything else that is read
  * about the ground it draws, so that two views in one process (a game and
@@ -433,6 +501,12 @@ typedef struct Scene3dGroundSeen {
      (modelFn), all 0, as a zeroed record has, for none:
      scene3dGroundSeenSetPieces. */
   Scene3dPieceSet      pieces;
+  /* Craters filling with water at ultra quality (scene3d_flood.h), which
+     its chunks build with the ground as it was before as well:
+     scene3dGroundSeenSetFloods and scene3dGroundSeenKeepFloods. */
+  uint8_t              floodsOn;
+  uint8_t              floodCount;
+  uint8_t              flood[SCENE3D_GROUND_FLOODS][2];
 } Scene3dGroundSeen;
 
 /* Who builds the pillboxes, bases, empty boats and mines of the chunks built
@@ -547,6 +621,28 @@ bool scene3dGroundFirTree(Scene3dMesh *out, int slot, int form,
 bool scene3dGroundSeenSetPieces(Scene3dGroundSeen *seen,
                                 const Scene3dPieceSet *pieces);
 void scene3dGroundSetPieces(const Scene3dPieceSet *pieces);
+
+/* Whether the record's chunks are built with the ground as it was round a
+ * crater filling with water: on for a view at ultra quality, whose drawer
+ * plays the water coming in. While on, scene3dGroundSync notes each crater
+ * in sight that becomes river beside water in sight, and marks its chunks.
+ * Off forgets every crater noted. Off to begin with; a reset forgets the
+ * craters and keeps the choice. */
+void scene3dGroundSeenSetFloods(Scene3dGroundSeen *seen, bool on);
+
+/* Forgets the noted craters that the drawer is no longer playing: those not
+ * among `count` of the entity builder's rows (scene3dEntitiesFloodingIn,
+ * three rows for each), and marks their chunks, which are then built as
+ * they are now. Returns how many it forgot. */
+int scene3dGroundSeenKeepFloods(Scene3dGroundSeen *seen,
+                                const float (*rows)[4], int count,
+                                uint8_t dirty[SCENE3D_CHUNK_COUNT]);
+
+/* The same for chunks built with no record: the craters they are built
+ * round, count of them (past SCENE3D_GROUND_FLOODS left out). True when the
+ * list is not what it was; the caller builds again the chunks round every
+ * crater added or taken away. */
+bool scene3dGroundSetFloods(const uint8_t (*squares)[2], int count);
 
 /* Says that the view keeping this record colours remembered ground as it
  * draws (SCENE3D_DRAW_LIT in scene3d_gpu.h, from scene3d_reveal.h's

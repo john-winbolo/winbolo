@@ -123,6 +123,7 @@
 #include "../gui/sdl3/scene3d/scene3d_chimney.h"
 #include "../gui/sdl3/scene3d/scene3d_entities.h"
 #include "../gui/sdl3/scene3d/scene3d_flags.h"
+#include "../gui/sdl3/scene3d/scene3d_flood.h"
 #include "../gui/sdl3/scene3d/scene3d_gpu.h"
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
 #include "../gui/sdl3/scene3d/scene3d_reveal.h"
@@ -2186,6 +2187,12 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 #define SCENE_PILLS  5 /* pillboxes on every ground they stand on */
 #define SCENE_MINES  6 /* mines beside every kind of ground */
 
+/* The most squares --flood takes, and where its tank stands unless
+ * --flood-tank says. */
+#define FLOOD_SQUARES_MAX 96
+#define FLOOD_TANK_X      22.5f
+#define FLOOD_TANK_Y      35.5f
+
 typedef struct Options {
   const char *out;
   const char *tile;
@@ -2317,6 +2324,18 @@ typedef struct Options {
   bool        hills;      /* made-up hills and a cliff under the sample map */
   bool        pillGround; /* the ground under each pillbox is known */
   bool        noBeams;    /* no beams over the bases */
+  /* --flood: crater squares that flood during the play, each the square and
+     the second it becomes river; a second below 0 is river from the start. */
+  int         floodCount;
+  int         floodX[FLOOD_SQUARES_MAX], floodY[FLOOD_SQUARES_MAX];
+  float       floodAt[FLOOD_SQUARES_MAX];
+  float       floodTankX, floodTankY; /* where --flood's tank stands */
+  bool        floodChurn; /* --flood-churn: the ground round the craters
+                             keeps changing while they fill */
+  /* --flood-set: squares given another terrain as the play begins. */
+  int         floodSetCount;
+  int         floodSetX[FLOOD_SQUARES_MAX], floodSetY[FLOOD_SQUARES_MAX];
+  int         floodSetTerrain[FLOOD_SQUARES_MAX];
   const char *build;      /* the play is instead a builder making this on a
                              square ahead of the player's tank: wall, half
                              (a half building made whole), pill, repair,
@@ -2343,6 +2362,49 @@ typedef struct Options {
                              live, in squares; -1 for the default */
 } Options;
 
+/* --flood's list, "x,y,seconds" for each square, split by '/'. */
+static bool floodParse(const char *value, Options *o) {
+  const char *at = value;
+  o->floodCount = 0;
+  while (*at != '\0') {
+    int x = 0, y = 0, used = 0;
+    float when = 0.0f;
+    if (o->floodCount >= FLOOD_SQUARES_MAX ||
+        sscanf(at, "%d,%d,%f%n", &x, &y, &when, &used) != 3 || x < 0 ||
+        x > MAP_ARRAY_SIZE - 1 || y < 0 || y > MAP_ARRAY_SIZE - 1) {
+      return false;
+    }
+    o->floodX[o->floodCount] = x;
+    o->floodY[o->floodCount] = y;
+    o->floodAt[o->floodCount] = when;
+    o->floodCount++;
+    at += used;
+    if (*at == '/') at++;
+  }
+  return o->floodCount > 0;
+}
+
+/* --flood-set's list, "x,y,terrain" for each square, split by '/'. */
+static bool floodSetParse(const char *value, Options *o) {
+  const char *at = value;
+  o->floodSetCount = 0;
+  while (*at != '\0') {
+    int x = 0, y = 0, terrain = 0, used = 0;
+    if (o->floodSetCount >= FLOOD_SQUARES_MAX ||
+        sscanf(at, "%d,%d,%d%n", &x, &y, &terrain, &used) != 3 || x < 0 ||
+        x > MAP_ARRAY_SIZE - 1 || y < 0 || y > MAP_ARRAY_SIZE - 1 ||
+        terrain < 0 || terrain > DEEP_SEA) {
+      return false;
+    }
+    o->floodSetX[o->floodSetCount] = x;
+    o->floodSetY[o->floodSetCount] = y;
+    o->floodSetTerrain[o->floodSetCount] = terrain;
+    o->floodSetCount++;
+    at += used;
+    if (*at == '/') at++;
+  }
+  return o->floodSetCount > 0;
+}
 
 static bool parseVec3(const char *text, Vec3 *out) {
   return sscanf(text, "%f,%f,%f", &out->x, &out->y, &out->z) == 3;
@@ -2446,6 +2508,13 @@ static int usage(void) {
           "       unless --damage holds it\n"
           "       --grow a square of grass by the player's tank becoming\n"
           "       forest, its trees growing\n"
+          "       --flood x,y,s[/x,y,s...] the player's tank south of a\n"
+          "       river across the sample map, each square listed a crater\n"
+          "       that becomes river s seconds in (below 0: river from the\n"
+          "       start); --flood-tank x,y stands the tank there;\n"
+          "       --flood-set x,y,terrain[/...] gives those squares that\n"
+          "       terrain (the map's numbers: 0 building, 4 road, 7 grass)\n"
+          "       --flood-churn keeps changing the ground round them\n"
           "       --pickup the player's tank driving north over the dead\n"
           "       pillbox ahead of it and picking it up; --pickup-own makes\n"
           "       it the player's own pillbox, and --pickup-host R,G,B gives\n"
@@ -2548,6 +2617,11 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->pickupOwn = false;
   o->pickupHostGiven = false;
   o->playGrow = false;
+  o->floodCount = 0;
+  o->floodChurn = false;
+  o->floodSetCount = 0;
+  o->floodTankX = FLOOD_TANK_X;
+  o->floodTankY = FLOOD_TANK_Y;
   o->playWade = false;
   o->playBirds = false;
   o->playSail = false;
@@ -2671,6 +2745,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--base-dies") == 0) {
       o->playBaseDies = true;
+      continue;
+    }
+    if (strcmp(arg, "--flood-churn") == 0) {
+      o->floodChurn = true;
       continue;
     }
     if (strcmp(arg, "--grow") == 0) {
@@ -2844,6 +2922,14 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->heroBig = (float)atof(value);
     } else if (strcmp(arg, "--hero-sun") == 0) {
       o->heroSun = (float)atof(value);
+    } else if (strcmp(arg, "--flood") == 0) {
+      if (!floodParse(value, o)) return false;
+    } else if (strcmp(arg, "--flood-set") == 0) {
+      if (!floodSetParse(value, o)) return false;
+    } else if (strcmp(arg, "--flood-tank") == 0) {
+      if (sscanf(value, "%f,%f", &o->floodTankX, &o->floodTankY) != 2) {
+        return false;
+      }
     } else if (strcmp(arg, "--pickup-host") == 0) {
       int r = 0, g = 0, b = 0;
       if (sscanf(value, "%d,%d,%d", &r, &g, &b) != 3) return false;
@@ -4422,6 +4508,87 @@ static bool growLists(float t, float step, ShotMap *map, screenTanks *tanks,
   return false;
 }
 
+/* --flood: the player's tank stands on the grass south of a river laid
+ * across the sample map, looking north at it, and each square --flood
+ * lists is a crater until its second comes and then river. The river runs
+ * west to east two squares wide along rows FLOOD_RIVER_Y - 1 and
+ * FLOOD_RIVER_Y, with an arm running south from its east end down column
+ * FLOOD_ARM_X, so that a crater in the corner between the two has water on
+ * two sides. */
+#define FLOOD_RIVER_Y  27
+#define FLOOD_RIVER_X0 14
+#define FLOOD_RIVER_X1 29
+#define FLOOD_ARM_X    28
+#define FLOOD_ARM_Y1   31
+
+static bool floodLists(float t, float step, const Options *o, ShotMap *map,
+                       screenTanks *tanks, float self[3]) {
+  bool changed = false;
+  memset(tanks, 0, sizeof *tanks);
+  self[0] = o->floodTankX;
+  self[1] = o->floodTankY;
+  self[2] = 0.0f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = 0;
+  tanks->pos[0].frame = TANK_SELF_0;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  if (t < step * 0.5f) {
+    shotFill(map, FLOOD_RIVER_X0, FLOOD_RIVER_Y - 1, FLOOD_RIVER_X1,
+             FLOOD_RIVER_Y, RIVER);
+    shotFill(map, FLOOD_ARM_X, FLOOD_RIVER_Y + 1, FLOOD_ARM_X, FLOOD_ARM_Y1,
+             RIVER);
+    for (int i = 0; i < o->floodSetCount; i++) {
+      map->terrain[o->floodSetX[i]][o->floodSetY[i]] =
+          (uint8_t)o->floodSetTerrain[i];
+    }
+    for (int i = 0; i < o->floodCount; i++) {
+      map->terrain[o->floodX[i]][o->floodY[i]] =
+          o->floodAt[i] < 0.0f ? RIVER : CRATER;
+      map->item[o->floodX[i]][o->floodY[i]] = 0;
+      map->mine[o->floodX[i]][o->floodY[i]] = 0;
+    }
+    return true;
+  }
+  if (o->floodChurn && t >= 0.4f) {
+    /* Four squares round the craters change each frame between grass, a
+       crater, rubble and forest, a mine laid or gone with them, as shells
+       and mines going off round them would change them, so that the chunks
+       the craters fill in are built again and again while they fill. */
+    unsigned frame = (unsigned)(t / step + 0.5f);
+    for (int n = 0; n < 4 && o->floodCount > 0; n++) {
+      unsigned h = (frame * 4u + (unsigned)n) * 2654435761u;
+      int i = (int)((h >> 8) % (unsigned)o->floodCount);
+      int x = o->floodX[i] + (int)((h >> 16) % 5u) - 2;
+      int y = o->floodY[i] + (int)((h >> 20) % 5u) - 2;
+      static const uint8_t kinds[4] = { GRASS, CRATER, RUBBLE, FOREST };
+      bool listed = false;
+      if (x < 0 || y < 0 || x >= MAP_ARRAY_SIZE || y >= MAP_ARRAY_SIZE) {
+        continue;
+      }
+      for (int k = 0; k < o->floodCount; k++) {
+        listed = listed || (o->floodX[k] == x && o->floodY[k] == y);
+      }
+      if (listed || map->terrain[x][y] == RIVER ||
+          map->terrain[x][y] == DEEP_SEA || map->terrain[x][y] == BOAT) {
+        continue;
+      }
+      map->terrain[x][y] = kinds[(h >> 24) & 3u];
+      map->mine[x][y] = (uint8_t)((h >> 27) & 1u);
+      changed = true;
+    }
+  }
+  for (int i = 0; i < o->floodCount; i++) {
+    if (o->floodAt[i] >= 0.0f && t >= o->floodAt[i] &&
+        map->terrain[o->floodX[i]][o->floodY[i]] == CRATER) {
+      map->terrain[o->floodX[i]][o->floodY[i]] = RIVER;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 /* How far the flag of the base model the play's ground is built with comes
  * down, as the game's view measures it. */
 static float captureFlagDrop(void) {
@@ -4610,6 +4777,65 @@ static void playGroundMark(PlayGround *g, const OverviewMap *om, int frame) {
     }
   }
   memcpy(g->was, om, sizeof *om);
+}
+
+/* The craters filling with water the play's chunks are built round, as the
+ * game's view notes them at ultra quality (scene3dGroundSeenSetFloods):
+ * each --flood square that has just become river is noted before its chunks
+ * are built, and each the entity builder no longer plays filling is
+ * forgotten and its chunks built again. */
+static uint8_t gPlayFlood[SCENE3D_GROUND_FLOODS][2];
+static int gPlayFloodCount = 0;
+
+static void playFloodsMark(PlayGround *g, int mx, int my, int frame) {
+  uint8_t marked[SCENE3D_CHUNK_COUNT];
+  memset(marked, 0, sizeof marked);
+  scene3dGroundMarkRect(marked, mx - 1, my - 1, mx + 1, my + 1);
+  for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
+    if (marked[i] && !g->dirty[i]) {
+      g->dirty[i] = 1;
+      g->dirtyAt[i] = frame;
+    }
+  }
+}
+
+static void playFloodsNote(const Options *o, const ShotMap *map,
+                           const OverviewMap *was) {
+  if (o->quality != SCENE3D_QUALITY_ULTRA || o->tiles) return;
+  for (int i = 0; i < o->floodCount; i++) {
+    int x = o->floodX[i], y = o->floodY[i];
+    if (map->terrain[x][y] != RIVER ||
+        scene3dGroundKindOfTile(was->tile[x][y]) != SCENE3D_GROUND_CRATER ||
+        gPlayFloodCount >= SCENE3D_GROUND_FLOODS) {
+      continue;
+    }
+    gPlayFlood[gPlayFloodCount][0] = (uint8_t)x;
+    gPlayFlood[gPlayFloodCount][1] = (uint8_t)y;
+    gPlayFloodCount++;
+  }
+  scene3dGroundSetFloods((const uint8_t (*)[2])gPlayFlood, gPlayFloodCount);
+}
+
+static void playFloodsKeep(PlayGround *g, int frame) {
+  float rows[SCENE3D_FLOODING_MAX * 3][4];
+  int playing = scene3dEntitiesFloodingIn(NULL, rows, SCENE3D_FLOODING_MAX);
+  int kept = 0;
+  for (int i = 0; i < gPlayFloodCount; i++) {
+    bool still = false;
+    for (int k = 0; k < playing && !still; k++) {
+      still = (int)rows[k * 3][0] == gPlayFlood[i][0] &&
+              (int)rows[k * 3][1] == gPlayFlood[i][1];
+    }
+    if (still) {
+      gPlayFlood[kept][0] = gPlayFlood[i][0];
+      gPlayFlood[kept][1] = gPlayFlood[i][1];
+      kept++;
+    } else {
+      playFloodsMark(g, gPlayFlood[i][0], gPlayFlood[i][1], frame);
+    }
+  }
+  gPlayFloodCount = kept;
+  scene3dGroundSetFloods((const uint8_t (*)[2])gPlayFlood, gPlayFloodCount);
 }
 
 /* Counts how many frames late a chunk built from a change made at frame
@@ -4811,6 +5037,8 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     printf("capture: the base's flag comes down %.3f squares\n", flagDrop);
   }
   memset(ground, 0, sizeof *ground);
+  gPlayFloodCount = 0;
+  scene3dGroundSetFloods(NULL, 0);
   scene3dMeshInit(&ground->mesh);
   scene3dGroundImagesInit(&ground->images);
   ground->was = malloc(sizeof *ground->was);
@@ -4924,6 +5152,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     } else if (o->playPillFire) {
       pillFireLists(t, &tanks, shot, &bullets, self, pillDamage);
       lgms = NULL;
+    } else if (o->floodCount > 0) {
+      changed = floodLists(t, o->playStep, o, map, &tanks, self);
+      lgms = NULL;
     } else if (o->playGrow) {
       changed = growLists(t, o->playStep, map, &tanks, self);
       lgms = NULL;
@@ -4952,6 +5183,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       unsigned generation = om->generation + 1u;
       shotFillOverview(om, map, o->allLive, o->liveHalf, o->pillGround);
       om->generation = generation;
+      if (o->floodCount > 0) playFloodsNote(o, map, ground->was);
     }
     if ((o->playCapture && o->quality == SCENE3D_QUALITY_ULTRA) ||
         (o->playBaseDies && (o->quality == SCENE3D_QUALITY_ULTRA ||
@@ -4983,6 +5215,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     scene3dEntitiesSetSwellTime(10.0f + t);
     int count =scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, &lgms,
                                      &bullets, om, gHeights);
+    if (o->floodCount > 0) playFloodsKeep(ground, k);
     if (o->playFight && k + 1 == o->play) {
       int shells = 0, bursts = 0;
       for (int i = 0; i < count && i < PLAY_PLACED_MAX; i++) {
