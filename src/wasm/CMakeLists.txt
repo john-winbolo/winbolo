@@ -278,6 +278,7 @@ set(GUI_SOURCES
     # this target already has.
     ${SRC_ROOT}/gui/sdl3/map_colours.c
     ${SRC_ROOT}/gui/sdl3/map_markers.c
+    ${SRC_ROOT}/gui/sdl3/map_terrain.c
     ${SRC_ROOT}/gui/sdl3/sprite_positions.c
     ${SRC_ROOT}/gui/sdl3/tileloader.c
     ${SRC_ROOT}/gui/sdl3/skin_source.c

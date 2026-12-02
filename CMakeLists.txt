@@ -1131,6 +1131,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/mapview_overlay.c
     src/gui/sdl3/map_colours.c
     src/gui/sdl3/map_markers.c
+    src/gui/sdl3/map_terrain.c
     src/gui/sdl3/sprite_positions.c
     src/gui/sdl3/tileloader.c
     src/gui/sdl3/skin_source.c
@@ -2170,7 +2171,7 @@ set(CLIENT_SOURCES
     src/gui/sdl3/ping_marker.c
     src/gui/sdl3/ring_band.c
     src/gui/sdl3/minimap_render.c
-    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
+    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
     # Real bodies for the spectator_input.h seam: the embedded LogViewer's
     # spectatorRun reads the controller through it for overview pan/zoom. Reads
     # the singleton gamepad input_gamepad.c owns. The standalone LogViewer links
@@ -2981,6 +2982,7 @@ set(LOGVIEWER_IMGUI_SOURCES
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
     src/gui/sdl3/dialogs/dialog_quit.cpp
     src/gui/sdl3/mapview.c
+    src/gui/sdl3/map_terrain.c
     src/gui/sdl3/sdl3draw_status.c
     src/gui/sdl3/tank_label.c
     src/logviewer/bolo_shim.c
@@ -3446,6 +3448,11 @@ set(BRAINTEST_SOURCES
     src/gui/sdl3/clientmutex.c src/gui/sdl3/luabrainshandler.c
     src/gui/sdl3/lang.c
     src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
+    # map_terrain.c draws the ground of a map view; map_colours.c and
+    # map_markers.c are the flat colours and marker shapes it draws when a
+    # square is too small for its sprite, and ring_band.c is what a pillbox
+    # disc is built from.
+    src/gui/sdl3/map_terrain.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/ring_band.c
     src/server/server_stubs.c
     src/braintest/braintest_lifecycle_stub.c
     src/braintest/braintest_main.c src/braintest/braintest_frontend.c
@@ -3594,7 +3601,7 @@ set(MAPEDITOR_SOURCES
     src/gui/sdl3/lang.c
     src/gui/sdl3/sim_rules_phrase.c
     src/gui/sdl3/gamefront_stubs.c
-    src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/mapview.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
     src/server/server_stubs.c
     src/mapeditor/mapeditor.c src/mapeditor/mapeditor_imgui.cpp src/mapeditor/mapgen_imgui.cpp src/mapeditor/mapeditor_undo.c src/mapeditor/mapeditor_validate.c src/mapeditor/mapeditor_symmetry.c src/mapeditor/mapeditor_text.c src/mapeditor/mapeditor_fonts.c src/mapeditor/mapeditor_stats.c src/mapeditor/mapeditor_image.c src/mapeditor/mapeditor_stamp.c src/mapeditor/mapeditor_export.c
     # The scenario panel: the script buffer and the file handling in C, the
@@ -4752,6 +4759,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_mapview_overlay.c
     tests/unit/test_map_colours.c
     tests/unit/test_map_markers.c
+    tests/unit/test_map_terrain.c
     tests/unit/test_stall_lockout_rebase.c
     # The catch-up loop behind a hitch, driven without a sim through
     # serverTickCatchUp (server_lifecycle.c, in with server_static).
@@ -5192,8 +5200,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # test_overview_hud_layout.cpp / test_mapview_sprite_scale.c exercising
     # them directly. Like the other src/gui/sdl3 files in this target they
     # are leaves a test can call with no display attached: no ImGui, and no
-    # window, renderer or device of their own. The drawing halves
-    # (overview_view.cpp, mapview.c) stay out. They keep the gui profile's
+    # window, renderer or device of their own. The overview's drawing half
+    # (overview_view.cpp) stays out. They keep the gui profile's
     # public-only access rather than borrowing this target's T2;
     # ARCHITECTURE.md's "Linked GUI sources" carries the rule a file has to
     # meet to be added here, and when the exception lapses.
@@ -5220,6 +5228,17 @@ set(WINBOLO_UNITTESTS_SOURCES
     # which this target already has. test_map_markers.c asks it how far the
     # tank triangle reaches; nothing here draws one.
     src/gui/sdl3/map_markers.c
+    # mapview.c and map_terrain.c qualify on the same footing as map_markers.c:
+    # neither has a window, renderer or device of its own, and each draws
+    # with the SDL_Renderer it is handed. map_terrain.c is the map views'
+    # ground, drawn from the tile sheet or in the flat colours above, and
+    # test_map_terrain.c draws it into a software renderer on a surface.
+    # mapview.c's other calls are the screen lists and screencalc.c in
+    # bolo_static, the ServerSim readers in the server library, and
+    # gfx_settings.c, tileloader.c and sprite_positions.c, which this target
+    # already builds.
+    src/gui/sdl3/mapview.c
+    src/gui/sdl3/map_terrain.c
     # news_image_budget.cpp qualifies too: it is the news image cache's
     # eviction rule over URLs, byte counts and frame numbers, with no SDL,
     # no ImGui and no textures. test_news_image_budget.cpp drives it.
@@ -6783,6 +6802,9 @@ set(_unit_test_names
     map_colours_palette_key
     map_colours_team
     map_markers_tank_reach
+    map_terrain_sprite
+    map_terrain_simple
+    map_terrain_item
     stall_advances_processed_tick
     turn_release_no_overshoot
     turn_gap_preserves_ramp

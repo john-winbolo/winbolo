@@ -478,6 +478,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/wb_theme.cpp
     ${PROJ_ROOT}/src/gui/sdl3/map_colours.c
     ${PROJ_ROOT}/src/gui/sdl3/map_markers.c
+    ${PROJ_ROOT}/src/gui/sdl3/map_terrain.c
     ${PROJ_ROOT}/src/gui/sdl3/minimap_render.c
     ${PROJ_ROOT}/src/gui/sdl3/luabrainshandler.c
     ${PROJ_ROOT}/src/gui/sdl3/cursor.c

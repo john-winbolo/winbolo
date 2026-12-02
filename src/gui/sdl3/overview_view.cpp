@@ -73,6 +73,7 @@ extern "C" {
 #include "../ping_kinds.h"   /* pingDisplayAlpha */
 #include "gfx_settings.h"   /* the simplified view setting */
 #include "map_markers.h"    /* the pill disc and the base square */
+#include "map_terrain.h"    /* mapTerrainDraw — the ground, the mines and the markers */
 #include "ping_marker.h"     /* pingMarkerDraw — the on-map ping pass */
 #include "scenario_marker.h" /* scnMarkerDraw — a scenario's marks, beside it */
 #include "ping_overlay.h"    /* pingOverlayIsMenuOpen — the wheel's gate */
@@ -363,45 +364,16 @@ static bool overviewViewEnsureTarget(OverviewView *v, SDL_Renderer *r,
     return true;
 }
 
-/* A pill or a base, for the zooms where its sprite is too small to read: the
- * shapes are map_markers.h's, and what is on the square decides which shape
- * and which allegiance colour. A pill draws the same whatever its health — at
- * these sizes there is no room to show it, and the number pass is off this
- * far out too. */
-static void overviewViewDrawItem(SDL_Renderer *r, const SDL_FRect *dest,
-                                 MapColourItem kind) {
-    bool base = kind >= MAP_COLOUR_ITEM_BASE_GOOD;
-    SDL_FColor color = mapColourMarkerEvil();
-    if (kind == MAP_COLOUR_ITEM_PILL_GOOD || kind == MAP_COLOUR_ITEM_BASE_GOOD) {
-        color = mapColourMarkerGood();
-    } else if (kind == MAP_COLOUR_ITEM_BASE_NEUTRAL) {
-        color = mapColourMarkerNeutral();
-    }
-    float radius = base ? SDL_max(2.5f, dest->w * 0.42f) : SDL_max(2.0f, dest->w * 0.36f);
-    float cx = dest->x + dest->w / 2, cy = dest->y + dest->h / 2;
-    if (base) {
-        mapMarkerBase(r, cx, cy, radius, color);
-    } else {
-        mapMarkerPill(r, cx, cy, radius, color);
-    }
-}
-
-/* A pill or base square seen during the ground pass, held back so its marker
- * goes on after the ground: a marker's minimum size can run a fraction past
- * its square, and the next square's block would clip it. */
-typedef struct {
-    int              mx, my;
-    MapColourItem kind;
-} OverviewItemHit;
-
-static void overviewViewDrawItems(SDL_Renderer *r, const OverviewItemHit *hits,
-                                  int count, float originX, float originY,
-                                  float tilePx) {
-    for (int i = 0; i < count; i++) {
-        SDL_FRect dest = { originX + (float)hits[i].mx * tilePx,
-                           originY + (float)hits[i].my * tilePx, tilePx, tilePx };
-        overviewViewDrawItem(r, &dest, hits[i].kind);
-    }
+/* What the map memory holds for one square, for mapTerrainDraw: nothing for
+ * a square never seen, so the black clear shows there. */
+static bool overviewViewTerrainSquare(void *user, int mx, int my,
+                                      unsigned char *tile, bool *mine) {
+    const OverviewMap *om = static_cast<const OverviewMap *>(user);
+    BYTE seen = om->tile[mx][my];
+    if (seen == OVERVIEW_UNSEEN) return false;
+    *tile = seen;
+    *mine = (om->flags[mx][my] & OVERVIEW_F_MINE) != 0;
+    return true;
 }
 
 /* Every square the view covers, all at full brightness — what the player can
@@ -420,8 +392,6 @@ static void overviewViewDrawTerrain(SDL_Renderer *r, SDL_Texture *tiles, int ss,
 
     float zoomScale = overviewCameraZoomScale(cam);
     float tilePx = (float)OVERVIEW_TILE_PX * zoomScale;
-    SDL_FRect mineSrc = mapViewAtlasSrc(MINE_X, MINE_Y,
-                                        TILE_SIZE_X, TILE_SIZE_Y, ss);
 
     /* The camera's snapped corner of square 0,0, once: every square is a
      * whole number of tiles from it, exactly, so the grid has no seams and
@@ -429,61 +399,15 @@ static void overviewViewDrawTerrain(SDL_Renderer *r, SDL_Texture *tiles, int ss,
     float originX = 0.0f, originY = 0.0f;
     overviewCameraWorldToScreen(cam, viewW, viewH, 0.0f, 0.0f, &originX, &originY);
 
-    /* The pill and base squares met on the way, drawn after the ground. The
-     * map holds MAX_PILLS + MAX_BASES items, but the memory can keep a moved
-     * item's old square as well as its new one, so a full list is drawn out
-     * and started again rather than trusted never to fill. */
-    OverviewItemHit hits[MAX_PILLS + MAX_BASES];
-    int hitCount = 0;
-
-    SDL_BlendMode oldBlend = SDL_BLENDMODE_NONE;
-    if (simple) {
-        SDL_GetRenderDrawBlendMode(r, &oldBlend);
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    }
-
-    /* x outer, y inner: the memory is [x][y], so the inner walk is
-     * contiguous. */
-    for (int mx = left; mx <= right; mx++) {
-        float sx = originX + (float)mx * tilePx;
-        for (int my = top; my <= bottom; my++) {
-            BYTE tile = om->tile[mx][my];
-            if (tile == OVERVIEW_UNSEEN) continue;  /* the black clear shows */
-
-            BYTE flags = om->flags[mx][my];
-            SDL_FRect dest = { sx, originY + (float)my * tilePx, tilePx, tilePx };
-            SDL_Color color;
-            if (simple && mapColourTerrain(tile, &color)) {
-                SDL_SetRenderDrawColor(r, color.r, color.g, color.b, color.a);
-                SDL_RenderFillRect(r, &dest);
-                MapColourItem kind = mapColourItemKind(tile);
-                if (kind != MAP_COLOUR_ITEM_NONE) {
-                    if (hitCount == (int)(MAX_PILLS + MAX_BASES)) {
-                        overviewViewDrawItems(r, hits, hitCount, originX, originY, tilePx);
-                        hitCount = 0;
-                    }
-                    hits[hitCount].mx   = mx;
-                    hits[hitCount].my   = my;
-                    hits[hitCount].kind = kind;
-                    hitCount++;
-                }
-            } else {
-                SDL_FRect src = mapViewAtlasSrc(mapViewPosX[tile],
-                                                mapViewPosY[tile],
-                                                TILE_SIZE_X, TILE_SIZE_Y, ss);
-                SDL_RenderTexture(r, tiles, &src, &dest);
-            }
-
-            if ((flags & OVERVIEW_F_MINE) != 0) {
-                SDL_RenderTexture(r, tiles, &mineSrc, &dest);
-            }
-        }
-    }
-
-    if (simple) {
-        overviewViewDrawItems(r, hits, hitCount, originX, originY, tilePx);
-        SDL_SetRenderDrawBlendMode(r, oldBlend);
-    }
+    MapTerrain terrain = {};
+    terrain.renderer   = r;
+    terrain.tiles      = tiles;
+    terrain.sheetScale = ss;
+    terrain.square     = overviewViewTerrainSquare;
+    terrain.item       = NULL;
+    terrain.user       = const_cast<OverviewMap *>(om);
+    terrain.simple     = simple;
+    mapTerrainDraw(&terrain, left, top, right, bottom, originX, originY, tilePx);
 }
 
 /* (Re)create the fog texture when the renderer changes. White, so the fog's

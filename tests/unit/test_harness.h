@@ -2537,6 +2537,14 @@ int run_map_colours_team(void);
  * marks. */
 int run_map_markers_tank_reach(void);
 
+/* The shared ground drawer (test_map_terrain.c), drawn into a software
+ * renderer on a surface: a tile, a mine over a tile and an unseen square in
+ * the sprite view; the ground colour and a marker in the simple view; and
+ * the item callback's texture and marker colour in each. */
+int run_map_terrain_sprite(void);
+int run_map_terrain_simple(void);
+int run_map_terrain_item(void);
+
 int run_stall_advances_processed_tick(void);
 int run_turn_release_no_overshoot(void);
 int run_turn_gap_preserves_ramp(void);

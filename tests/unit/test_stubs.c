@@ -403,6 +403,10 @@ void frontEndDrawDownload(ClientSim *cs, bool justBlack) {
   (void)cs; (void)justBlack;
 }
 
+void frontEndDrawReturningToLobby(ClientSim *cs) {
+  (void)cs;
+}
+
 void frontEndAudioReturningToLobby(bool active) {
   (void)active;
 }
