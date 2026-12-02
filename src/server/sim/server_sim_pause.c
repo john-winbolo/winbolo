@@ -815,6 +815,13 @@ void serverSimPauseResetGame(ServerSim *sim) {
     memset(sim->pause.timeout.used, 0, sizeof(sim->pause.timeout.used));
 }
 
+void serverSimPauseEndForGameOver(ServerSim *sim) {
+    if (sim == NULL || !sim->pause.timeout.on) {
+        return;
+    }
+    clearTimeout(sim);
+}
+
 void serverSimPauseNotePlayerLeft(ServerSim *sim, BYTE slot) {
     if (sim == NULL || slot >= MAX_TANKS) {
         return;

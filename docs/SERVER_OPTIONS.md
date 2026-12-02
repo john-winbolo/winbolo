@@ -393,6 +393,12 @@ Nobody may pause in the lobby, in the start countdown, at game over or
 while the game is already paused. `resumegame` also ends a player's pause:
 its countdown starts at once. A `pausegame` during a player's pause holds
 the game after the player's pause ends, until `resumegame`.
+Players can start and answer a vote to go back to the lobby or to
+surrender while the game is paused, and a vote still fails
+after 60 seconds. A vote that passes in a pause runs the usual 7 second
+countdown with the game still paused and then ends the game and returns
+to the lobby without resuming; a player's pause ends with the game, and a
+`pausegame` pause stays on until `resumegame`.
 
 | Console command | `-cmd-stdin` op | What it does |
 |---|---|---|

@@ -7493,6 +7493,8 @@ set(_unit_test_names
     player_pause_records
     player_pause_command_codec
     player_pause_command_dispatch
+    player_pause_vote_passes_in_pause
+    player_pause_vote_deadline_in_pause
     pause_event_fields
     pause_event_countdown_published
     pause_event_setting_zero_unchanged
@@ -7505,6 +7507,7 @@ set(_unit_test_names
     loopback_player_pause_two_clients
     loopback_player_pause_survives_time_limit
     loopback_player_pause_pauser_dropped
+    loopback_player_pause_vote_to_lobby
     memreport_flags
     memreport_process_na
     memreport_deep_walk_cap
@@ -8655,6 +8658,10 @@ set_tests_properties(unit.loopback_script_upload_at_cap PROPERTIES TIMEOUT 180)
 # clients; the same room.
 set_tests_properties(unit.loopback_player_pause_survives_time_limit
                      PROPERTIES TIMEOUT 180)
+# Two clients through the lobby's start countdown, a player's pause, the
+# return-to-lobby countdown and the game-over hold: about 1500 pumps.
+set_tests_properties(unit.loopback_player_pause_vote_to_lobby
+                     PROPERTIES TIMEOUT 120)
 # A test that needs an input given on ask returns UT_SKIP_RC (test_harness.h)
 # without it, which CTest then shows as skipped.
 set_tests_properties(unit.lv_shell_owner_recording PROPERTIES SKIP_RETURN_CODE 77)

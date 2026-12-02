@@ -40,6 +40,9 @@
  *    client timeout: one that runs to its 2 minute limit with both clients
  *    kept connected, and one whose pauser stops sending and is dropped,
  *    which starts the countdown for the other;
+ *  - two UDP clients on a lobby server voting to go back to the lobby in a
+ *    player's pause: the vote passes, both are shown the return-to-lobby
+ *    countdown, and both reach the lobby with no resume and no pause shown;
  *  - -pausewhenempty: a no-lobby game that has not started waits for a
  *    human player, a bot or a spectator does not start it, a lobby server
  *    never waits, the cause named with a manual pause on as well, and the
@@ -1554,6 +1557,204 @@ int run_loopback_player_pause_pauser_dropped(void) {
                   "after A was dropped the game must run for B (running %d, "
                   "B's tank moved %d, B connected %d)", (int)running,
                   (int)moved, (int)connected);
+    return 0;
+}
+
+/* ── A vote to go back to the lobby passed in a player's pause ──────── */
+
+/* Pumps for the lobby's start countdown and the game's first snapshots. */
+#define VL_START_MAX  ((int)LOBBY_COUNTDOWN_TICKS + 600)
+/* Pumps for the return-to-lobby countdown (700 half-steps, 350 frames), the
+ * game-over hold and the lobby's events to reach both clients. */
+#define VL_LOBBY_MAX  (350 + (int)GAMEOVER_HOLD_TICKS + 300)
+
+static bool vlBothInLobby(LoopbackHarness *h, void *user) {
+    (void)user;
+    return h->cs2 != NULL &&
+           clientSimGetConnectState(h->cs) == CLIENT_CONNECT_CONNECTED &&
+           clientSimGetConnectState(h->cs2) == CLIENT_CONNECT_CONNECTED &&
+           clientSimIsInLobby(h->cs) && clientSimIsInLobby(h->cs2) &&
+           clientSimGetMyPlayerNum(h->cs) < MAX_TANKS &&
+           clientSimGetMyPlayerNum(h->cs2) < MAX_TANKS &&
+           serverSimIsPlayerConnected(h->sim, clientSimGetMyPlayerNum(h->cs)) &&
+           serverSimIsPlayerConnected(h->sim, clientSimGetMyPlayerNum(h->cs2));
+}
+
+static bool vlFirstConnected(LoopbackHarness *h, void *user) {
+    (void)user;
+    return clientSimGetConnectState(h->cs) == CLIENT_CONNECT_CONNECTED &&
+           clientSimIsInLobby(h->cs) &&
+           clientSimGetMyPlayerNum(h->cs) < MAX_TANKS;
+}
+
+static bool vlBothHaveTanks(LoopbackHarness *h, void *user) {
+    BYTE mx = 0, my = 0;
+    (void)user;
+    return serverSimGetState(h->sim) == serverStateRunning &&
+           clientSimGetMyTankMapPos(h->cs, &mx, &my) == TRUE &&
+           clientSimGetMyTankMapPos(h->cs2, &mx, &my) == TRUE;
+}
+
+/* One frame: tpStep while the game runs, so both clients send their input,
+ * and a plain pump once it is over. */
+static void vlStep(LoopbackHarness *h, TpRun *r) {
+    if (serverSimGetState(h->sim) == serverStateRunning) {
+        tpStep(h, r);
+    } else {
+        loopbackHarnessPump(h);
+    }
+}
+
+/* Two UDP clients on a lobby server with Pauses per player 1 start a game
+ * from the lobby. Client A pauses. A opens a vote to go back to the lobby
+ * and B votes yes, both in the pause. The vote passes, and with nobody
+ * resuming the game both clients are shown the return-to-lobby countdown,
+ * the server ends the game from the pause without running a tick, and both
+ * clients reach the lobby with the pause shown as off. */
+int run_loopback_player_pause_vote_to_lobby(void) {
+    LoopbackHarness h;
+    TpRun r;
+    BYTE slotA, slotB;
+    ClientGameVoteSnapshot vs;
+
+    memset(&h, 0, sizeof(h));
+    memset(&r, 0, sizeof(r));
+    r.tickA = 1;
+    r.tickB = 1;
+    if (!loopbackHarnessStartPrepared(&h, "VoterA", /*lobbyMode*/ true, NULL,
+                                      0x9A14Eu, tlSetting1, NULL)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("harness start failed");
+    }
+    loopbackHarnessUseVirtualClock(&h, true);
+    if (loopbackHarnessPumpUntil(&h, GP_CONNECT_MAX + GP_ESTABLISH_MAX,
+                                 vlFirstConnected, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("client A never joined the lobby");
+    }
+    if (!loopbackHarnessAddClient(&h, "VoterB")) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("client B could not start connecting");
+    }
+    if (loopbackHarnessPumpUntil(&h, GP_CONNECT_MAX + GP_ESTABLISH_MAX,
+                                 vlBothInLobby, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("client B never joined the lobby");
+    }
+    slotA = clientSimGetMyPlayerNum(h.cs);
+    slotB = clientSimGetMyPlayerNum(h.cs2);
+    if (slotA == slotB) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the two clients share slot %u", (unsigned)slotA);
+    }
+
+    /* Both ready: the lobby's countdown, then the game. */
+    threadsWaitForMutex();
+    serverSimSetReady(h.sim, slotA, true);
+    serverSimSetReady(h.sim, slotB, true);
+    serverSimLobbyCheckAllReady(h.sim);
+    threadsReleaseMutex();
+    int startedAt = -1;
+    for (int i = 0; i < VL_START_MAX; i++) {
+        vlStep(&h, &r);
+        if (vlBothHaveTanks(&h, NULL)) {
+            startedAt = i;
+            break;
+        }
+    }
+    if (startedAt < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the game never started with a tank for both clients (state "
+                "%d)", (int)serverSimGetState(h.sim));
+    }
+    for (int i = 0; i < GP_SETTLE; i++) {
+        tpStep(&h, &r);
+    }
+
+    /* A pauses. */
+    clientSimNetSendPlayerPause(h.cs, true);
+    int toldAt = -1;
+    for (int i = 0; i < TP_STATE_MAX; i++) {
+        tpStep(&h, &r);
+        if (tpGamePaused(h.cs) && tpGamePaused(h.cs2)) {
+            toldAt = i;
+            break;
+        }
+    }
+    if (toldAt < 0 || !serverSimIsPlayerTimeout(h.sim)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("A's pause did not reach both clients within %d pumps",
+                TP_STATE_MAX);
+    }
+    uint32_t pausedTick = serverSimGetTick(h.sim);
+
+    /* A opens the vote; B votes yes once B is shown it. */
+    clientSimNetSendGameVoteToggle(h.cs, GAME_VOTE_KIND_BACK_TO_LOBBY,
+                                   GAME_VOTE_TOGGLE_OPEN_ONLY);
+    int shownAt = -1;
+    for (int i = 0; i < TP_STATE_MAX; i++) {
+        tpStep(&h, &r);
+        memset(&vs, 0, sizeof(vs));
+        if (clientSimGetGameVote(h.cs2, GAME_VOTE_KIND_BACK_TO_LOBBY, &vs) &&
+            vs.active == GAME_VOTE_ACTIVE_RUNNING) {
+            shownAt = i;
+            break;
+        }
+    }
+    if (shownAt < 0 || !serverSimIsGamePaused(h.sim)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("B was not shown A's vote within %d pumps of the pause "
+                "(server paused %d)", TP_STATE_MAX,
+                (int)serverSimIsGamePaused(h.sim));
+    }
+    clientSimNetSendGameVoteToggle(h.cs2, GAME_VOTE_KIND_BACK_TO_LOBBY,
+                                   GAME_VOTE_TOGGLE_YES);
+
+    /* The vote passes, the countdown is shown on both clients with the game
+     * still paused, and both clients reach the lobby. */
+    bool sawCountdownA = false, sawCountdownB = false;
+    bool resumed = false, ticked = false;
+    int lobbyAt = -1;
+    for (int i = 0; i < TP_STATE_MAX + VL_LOBBY_MAX; i++) {
+        vlStep(&h, &r);
+        if (serverSimGetState(h.sim) == serverStateRunning) {
+            if (!serverSimIsGamePaused(h.sim)) resumed = true;
+            if (serverSimGetTick(h.sim) != pausedTick) ticked = true;
+        }
+        if (clientSimGetReturnToLobbySecs(h.cs) > 0)  sawCountdownA = true;
+        if (clientSimGetReturnToLobbySecs(h.cs2) > 0) sawCountdownB = true;
+        if (serverSimGetState(h.sim) == serverStateLobby &&
+            clientSimIsInLobby(h.cs) && clientSimIsInLobby(h.cs2)) {
+            lobbyAt = i;
+            break;
+        }
+    }
+    bool passed = h.sim->gameVotes[0].active == GAME_VOTE_ACTIVE_NONE ||
+                  h.sim->gameVotes[0].active == GAME_VOTE_ACTIVE_PASSED;
+    if (lobbyAt < 0 || resumed || ticked || !sawCountdownA || !sawCountdownB) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("after B's vote: both in the lobby after %d pumps (want within "
+                "%d, server state %d, vote state ok %d); the game resumed %d, "
+                "ticked %d; countdown seen by A %d, by B %d", lobbyAt,
+                TP_STATE_MAX + VL_LOBBY_MAX, (int)serverSimGetState(h.sim),
+                (int)passed, (int)resumed, (int)ticked, (int)sawCountdownA,
+                (int)sawCountdownB);
+    }
+
+    /* Neither client still shows the pause, and the server has none. A few
+     * more pumps first, so a late pause event would have arrived. */
+    for (int i = 0; i < 20; i++) {
+        loopbackHarnessPump(&h);
+    }
+    uint8_t flagsA = clientSimGetServerPauseFlags(h.cs);
+    uint8_t flagsB = clientSimGetServerPauseFlags(h.cs2);
+    bool serverOff = !serverSimIsGamePaused(h.sim) &&
+                     !serverSimIsPlayerTimeout(h.sim);
+    loopbackHarnessStop(&h);
+    UT_ASSERT_MSG((flagsA & SIM_PAUSE_FLAG_GAME) == 0 &&
+                      (flagsB & SIM_PAUSE_FLAG_GAME) == 0 && serverOff,
+                  "in the lobby: pause flags A %u B %u, server's pause off %d",
+                  (unsigned)flagsA, (unsigned)flagsB, (int)serverOff);
     return 0;
 }
 

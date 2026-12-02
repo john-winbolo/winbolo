@@ -37,6 +37,12 @@
  *
  *   6. The client's copy of that state and its times counted down.
  *
+ *   7. Votes in a player's pause: a vote passed in the pause ends the game
+ *      from the pause, after the return-to-lobby countdown, with the pause
+ *      ended and no tick run; a vote nobody else answers fails at its
+ *      deadline in the pause. Two clients over loopback are in
+ *      test_sim_pause.c (loopback_player_pause_vote_to_lobby).
+ *
  * The -playerpauses option itself is parsed in servermain.c's main(), which
  * the unit test binary does not link, so it is not driven here.
  */
@@ -1152,5 +1158,156 @@ int run_client_pause_state_applied(void) {
     UT_ASSERT(clientSimGetServerPauseCooldown(NULL, t) == 0);
     UT_ASSERT(clientSimGetServerPauseOthersResumeIn(NULL, t) == 0);
     clientSimDestroy(cs);
+    return 0;
+}
+
+/* ── 7. Votes in a paused game ─────────────────────────────────────── */
+
+/* What a vote's end in a paused game publishes, in the order it comes. */
+typedef struct {
+    int          gameOver;       /* CTRL_GAME_OVER events */
+    int          pauseBeforeEnd; /* CTRL_PAUSE_STATE events before the first
+                                    CTRL_GAME_OVER */
+    ControlEvent lastPause;      /* the last CTRL_PAUSE_STATE before it */
+} VpSeen;
+
+static void vp_count(void *ctx, const ControlEvent *evt) {
+    VpSeen *s = (VpSeen *)ctx;
+    if (evt->type == CTRL_GAME_OVER) {
+        s->gameOver++;
+    } else if (evt->type == CTRL_PAUSE_STATE && s->gameOver == 0) {
+        s->pauseBeforeEnd++;
+        s->lastPause = *evt;
+    }
+}
+
+/* tp_make_game on a server with a lobby, where votes exist, with one
+ * running frame behind it. */
+static ServerSim *vp_make_game(void) {
+    ServerSim *sim = tp_make_game(1);
+    if (sim == NULL) return NULL;
+    serverSimSetLobbyEnabled(sim, true);
+    tp_frames(sim, 1);
+    return sim;
+}
+
+/* Alice pauses and both players vote to go back to the lobby. The vote
+ * passes at the second vote, in the pause. The return-to-lobby countdown
+ * runs out over the same 350 frames it takes in play, with the game paused
+ * and its tick still the whole time; then the game is over through the
+ * game-over edge, with Alice's pause ended just before it and the players
+ * told so, and after the game-over hold the server is in the lobby. */
+int run_player_pause_vote_passes_in_pause(void) {
+    ServerSim *sim = vp_make_game();
+    VpSeen seen;
+    SubscriberHandle h;
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    tp_frames(sim, TP_FPS);
+    UT_ASSERT(serverSimIsGamePaused(sim));
+    memset(&seen, 0, sizeof(seen));
+    h = serverSimRegisterSubscriber(sim, vp_count, &seen);
+    UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
+    seen.pauseBeforeEnd = 0;
+
+    serverSimGameVoteToggle(sim, 0, GAME_VOTE_KIND_BACK_TO_LOBBY,
+                            GAME_VOTE_TOGGLE_OPEN_ONLY);
+    UT_ASSERT(serverSimGameVoteIsRunning(sim, GAME_VOTE_KIND_BACK_TO_LOBBY));
+    tp_frames(sim, 1);
+    UT_ASSERT_MSG(serverSimGameVoteIsRunning(sim, GAME_VOTE_KIND_BACK_TO_LOBBY),
+                  "one vote of two ended the vote in the pause");
+    serverSimGameVoteToggle(sim, 1, GAME_VOTE_KIND_BACK_TO_LOBBY,
+                            GAME_VOTE_TOGGLE_YES);
+    UT_ASSERT_MSG(sim->returnToLobbyTicks == 700 &&
+                      sim->returnToLobbyReason == RETURN_REASON_MANUAL_VOTE,
+                  "the second vote did not pass the vote (ticks %d reason %u)",
+                  (int)sim->returnToLobbyTicks,
+                  (unsigned)sim->returnToLobbyReason);
+
+    /* The countdown, with the game paused and its tick still. */
+    uint32_t tick = serverSimGetTick(sim);
+    uint32_t f = 0;
+    while (serverSimGetState(sim) == serverStateRunning && f < 400) {
+        int32_t before = sim->returnToLobbyTicks;
+        UT_ASSERT_MSG(serverSimIsGamePaused(sim),
+                      "the game resumed %u frames into the countdown",
+                      (unsigned)f);
+        tp_frames(sim, 1);
+        f++;
+        UT_ASSERT_MSG(serverSimGetTick(sim) == tick,
+                      "the game ticked %u frames into the countdown",
+                      (unsigned)f);
+        if (serverSimGetState(sim) == serverStateRunning) {
+            UT_ASSERT_MSG(sim->returnToLobbyTicks == before - 2,
+                          "frame %u took the countdown from %d to %d",
+                          (unsigned)f, (int)before,
+                          (int)sim->returnToLobbyTicks);
+        }
+    }
+    UT_ASSERT_MSG(serverSimGetState(sim) == serverStateGameOver && f == 350,
+                  "the game did not end at the countdown's end (state %d after "
+                  "%u frames, want game over after 350)",
+                  (int)serverSimGetState(sim), (unsigned)f);
+    UT_ASSERT(sim->returnToLobbyTicks == 0);
+    UT_ASSERT_MSG(seen.gameOver == 1,
+                  "the game-over edge published %d CTRL_GAME_OVER",
+                  seen.gameOver);
+    UT_ASSERT_MSG(!serverSimIsPlayerTimeout(sim) &&
+                      !serverSimIsGamePaused(sim),
+                  "Alice's pause is still on at game over");
+    UT_ASSERT_MSG(seen.pauseBeforeEnd >= 1 &&
+                      seen.lastPause.u.pauseState.flags == 0,
+                  "the players were not told the pause ended before the game "
+                  "over (%d events, last flags %u)", seen.pauseBeforeEnd,
+                  (unsigned)seen.lastPause.u.pauseState.flags);
+    UT_ASSERT(sim->returnToLobbyReason == RETURN_REASON_MANUAL_VOTE);
+
+    tp_frames(sim, GAMEOVER_HOLD_TICKS + 1);
+    UT_ASSERT_MSG(serverSimGetState(sim) == serverStateLobby,
+                  "the server is not in the lobby after the game-over hold "
+                  "(state %d)", (int)serverSimGetState(sim));
+    UT_ASSERT(!serverSimIsGamePaused(sim) && !serverSimIsPlayerTimeout(sim));
+    UT_ASSERT(serverSimGetPlayerPauseCooldown(sim) == 0);
+
+    serverSimUnregisterSubscriber(sim, h);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* Alice pauses and opens a vote to go back to the lobby, and Bob never
+ * answers. The vote runs on in the pause, and fails at its deadline, still
+ * in the pause, from the paused frame. The deadline is moved to the wall
+ * time the vote driver last saw, which is what 60 seconds of waiting would
+ * do, so the test does not wait them. */
+int run_player_pause_vote_deadline_in_pause(void) {
+    ServerSim *sim = vp_make_game();
+    ServerGameVoteSnapshot snap;
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    tp_frames(sim, 1);
+
+    serverSimGameVoteToggle(sim, 0, GAME_VOTE_KIND_BACK_TO_LOBBY,
+                            GAME_VOTE_TOGGLE_OPEN_ONLY);
+    UT_ASSERT(serverSimGameVoteIsRunning(sim, GAME_VOTE_KIND_BACK_TO_LOBBY));
+    tp_frames(sim, TP_FPS);
+    UT_ASSERT_MSG(serverSimGameVoteIsRunning(sim, GAME_VOTE_KIND_BACK_TO_LOBBY),
+                  "the vote ended before its deadline");
+    UT_ASSERT(serverSimGetGameVoteSnapshot(sim, GAME_VOTE_KIND_BACK_TO_LOBBY,
+                                           &snap));
+    UT_ASSERT_MSG(snap.secondsRemaining > 0 &&
+                      snap.secondsRemaining <= GAME_VOTE_DEADLINE_SECONDS,
+                  "the vote reads %u seconds left",
+                  (unsigned)snap.secondsRemaining);
+
+    sim->gameVotes[0].deadlineMs = sim->gameVoteWallMs;
+    tp_frames(sim, 1);
+    UT_ASSERT_MSG(!serverSimGameVoteIsRunning(sim, GAME_VOTE_KIND_BACK_TO_LOBBY) &&
+                      sim->gameVotes[0].active == GAME_VOTE_ACTIVE_FAILED,
+                  "the vote did not fail at its deadline in the pause "
+                  "(active %u)", (unsigned)sim->gameVotes[0].active);
+    UT_ASSERT(sim->returnToLobbyTicks == 0);
+    UT_ASSERT(serverSimIsGamePaused(sim) && serverSimIsPlayerTimeout(sim));
+    UT_ASSERT(serverSimGetState(sim) == serverStateRunning);
+    serverSimDestroy(sim);
     return 0;
 }

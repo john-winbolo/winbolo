@@ -634,6 +634,13 @@ wait for a human player (`-pausewhenempty`), and a player's own pause.
 state, and while the game is paused runs `serverSimPausedGameFrame` in
 place of the bot tick and the sim tick, while the caller's network work
 goes on.
+The in-game votes go on in a paused game: `serverSimPausedGameFrame`
+runs `serverSimGameVoteTick` once a frame and takes two a frame off a
+passed vote's `returnToLobbyTicks`, as the two half-steps of a running
+frame would. When that reaches 0 it ends a player's pause
+(`serverSimPauseEndForGameOver`) and enters game over, and
+`serverSimLocalTick` runs the same game-over edge as after a running
+tick, so the game ends without a resume. A manual pause stays on.
 A player asks with `CMD_PLAYER_PAUSE` (packet 238), which the dispatcher
 hands to `serverSimPlayerPause`; it is apart from `CMD_PAUSE_SET`, which
 the server refuses from every player. The player's pause is kept in
