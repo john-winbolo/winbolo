@@ -36,9 +36,10 @@ package (then show me the command and wait for my yes).
    restart the bench.
 ```
 
-When all 130 games are done, the runner makes
-`bench/tierbench/results_machine<N>.zip` by itself. Send that file to
-Andrew.
+After every finished game, the runner updates
+`bench/tierbench/results_machine<N>.zip`. It holds every game done so far,
+so you can send it to Andrew at any time, while the bench keeps running.
+Send it again later for more games; the new zip replaces the old one.
 
 To check progress later, ask Claude Code: "In bench/tierbench, read
 results/runner_machine<N>.log and tell me games done of 130 and time left."

@@ -306,25 +306,38 @@ def send_quit(proc):
 PACK_FILES = ("final.json", "meta.txt", "cmdline.txt", "stdout.txt")
 
 
+PACK_LOCK = threading.Lock()
+
+
 def pack(out, machine):
-    """Zip the result files of every game folder in `out`, keeping folders."""
+    """Zip the result files of every FINISHED game folder in `out` (one with
+    final.json), keeping folders. Writes a temp file and renames it, so the
+    zip on disk is always complete and can be sent at any time."""
+    with PACK_LOCK:
+        _pack(out, machine)
+
+
+def _pack(out, machine):
     import zipfile
     zpath = os.path.join(out, "..", "results_machine%d.zip" % machine)
     zpath = os.path.abspath(zpath)
+    tmp = zpath + ".tmp"
     n = 0
-    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
         for name in sorted(os.listdir(out)):
             gdir = os.path.join(out, name)
             if name.startswith("runner_machine") and name.endswith(".log"):
                 z.write(gdir, name)
             if not os.path.isdir(gdir) or name == "claims":
                 continue
-            if os.path.isfile(os.path.join(gdir, "final.json")):
-                n += 1
+            if not os.path.isfile(os.path.join(gdir, "final.json")):
+                continue  # running, stopped or crashed: not a result
+            n += 1
             for f in PACK_FILES:
                 p = os.path.join(gdir, f)
                 if os.path.isfile(p):
                     z.write(p, name + "/" + f)
+    os.replace(tmp, zpath)
     print("wrote %s (%d games with final.json)" % (zpath, n))
 
 
@@ -441,6 +454,12 @@ def main():
             if j is None:
                 break
             ok = run_game(j, a, slot, port, log)
+            if ok:
+                # Keep the zip up to date, so partial results can be sent.
+                try:
+                    pack(a.out, a.machine)
+                except Exception as e:
+                    log("pack failed: %s" % e)
             if not ok and STOP.is_set():
                 # Stopped by Ctrl-C: free the job so the next run plays it.
                 try:
@@ -468,10 +487,10 @@ def main():
             t.join()
     log("all slots done")
     if not STOP.is_set():
-        # Queue finished (not stopped): make the zip to send back.
+        # Queue finished (not stopped): final zip to send back.
         try:
             pack(a.out, a.machine)
-            log("packed results_machine%d.zip; send it to Andrew" % a.machine)
+            log("all games done; send results_machine%d.zip to Andrew" % a.machine)
         except Exception as e:  # keep the games even if the zip fails
             log("pack failed: %s" % e)
     return 0
