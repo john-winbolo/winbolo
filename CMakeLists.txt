@@ -4760,6 +4760,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_map_colours.c
     tests/unit/test_map_markers.c
     tests/unit/test_map_terrain.c
+    tests/unit/test_mapview_tiles.c
     tests/unit/test_stall_lockout_rebase.c
     # The catch-up loop behind a hitch, driven without a sim through
     # serverTickCatchUp (server_lifecycle.c, in with server_static).
@@ -6805,6 +6806,13 @@ set(_unit_test_names
     map_terrain_sprite
     map_terrain_simple
     map_terrain_item
+    mapview_tiles_zoom1
+    mapview_tiles_zoom2_sheet1
+    mapview_tiles_zoom2_sheet2
+    mapview_tiles_zoom3_sheet1
+    mapview_tiles_zoom3_sheet3
+    mapview_tiles_zoom4_sheet1
+    mapview_tiles_zoom4_sheet4
     stall_advances_processed_tick
     turn_release_no_overshoot
     turn_gap_preserves_ramp

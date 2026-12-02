@@ -2545,6 +2545,18 @@ int run_map_terrain_sprite(void);
 int run_map_terrain_simple(void);
 int run_map_terrain_item(void);
 
+/* The classic map view's ground (test_mapview_tiles.c): mapViewDrawTiles
+ * against the tile, mine and fog loop it drew with before it drew its tiles
+ * through mapTerrainDraw, byte for byte in a software renderer, at one zoom
+ * and sheet scale a case, every edge offset and each fog look. */
+int run_mapview_tiles_zoom1(void);
+int run_mapview_tiles_zoom2_sheet1(void);
+int run_mapview_tiles_zoom2_sheet2(void);
+int run_mapview_tiles_zoom3_sheet1(void);
+int run_mapview_tiles_zoom3_sheet3(void);
+int run_mapview_tiles_zoom4_sheet1(void);
+int run_mapview_tiles_zoom4_sheet4(void);
+
 int run_stall_advances_processed_tick(void);
 int run_turn_release_no_overshoot(void);
 int run_turn_gap_preserves_ramp(void);

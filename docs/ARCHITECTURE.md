@@ -2941,9 +2941,7 @@ saves and reads where the loaded skin's files are, which is how the
 viewer opens a Steam Workshop skin with no Steam connection; it calls
 the preferences reader, `gfx_settings.c` and `skin_source.c` and no
 SDL, and `tests/unit/test_gfx_prefs.c` drives it.
-All twenty-five but `mapview.c` are each called directly by a test
-beside them, and `mapview.c` is here so that a test can draw through
-its drawers into a software renderer as `test_map_terrain.c` does;
+All twenty-five are each called directly by a test beside them;
 `gfx_settings.c` is also here because `tileloader.c` calls it, and
 `test_fog_roads.c` drives it on its own.
 

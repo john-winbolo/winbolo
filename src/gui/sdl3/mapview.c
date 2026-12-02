@@ -26,6 +26,7 @@
  *********************************************************/
 
 #include "mapview.h"
+#include "map_terrain.h"
 #include "fog_look.h"
 #include "fog_roads_draw.h"
 #include "../tiles.h"
@@ -45,9 +46,29 @@
  * arithmetic (spritePositionOffset / Shell / Lgm) is there too, so the unit
  * tests can call it with no renderer behind it. */
 
+/* The tile buffer and the mine buffer, for mapViewDrawTiles' square
+ * callback. */
+typedef struct {
+  screen      *value;
+  screenMines *mineView;
+} MapViewTileSquares;
+
+/* What mapTerrainDraw draws on square (mx, my) of the back buffer: the tile
+ * the buffer holds and whether a mine is shown over it. Every square of the
+ * buffer is drawn, so this never refuses one. */
+static bool mapViewTileSquare(void *user, int mx, int my, unsigned char *tile,
+                              bool *mine) {
+  MapViewTileSquares *squares = (MapViewTileSquares *)user;
+  *tile = screenGetPos(squares->value, (BYTE)mx, (BYTE)my);
+  *mine = screenIsMine(squares->mineView, (BYTE)mx, (BYTE)my);
+  return true;
+}
+
 /*********************************************************
- * mapViewDrawTiles — blit the tile buffer to the renderer.
- * Moved from sdl3draw.c tile blit loop.
+ * mapViewDrawTiles — draw the tile buffer to the renderer.
+ * The tiles and mines are drawn by mapTerrainDraw, the
+ * ground function the Map Overview uses; the fog over the
+ * hidden squares is drawn here after them.
  *********************************************************/
 void mapViewDrawTiles(MapViewCtx *ctx, screen *value, screenMines *mineView,
                       screenHidden *hiddenView,
@@ -62,44 +83,57 @@ void mapViewDrawTiles(MapViewCtx *ctx, screen *value, screenMines *mineView,
   BYTE fogR = 0, fogG = 0, fogB = 0;
   bool fogWashes = fogLookColour(fogStyle, &fogR, &fogG, &fogB) != 0;
   bool fogEdge = fogLookDrawsFogEdge(fogStyle) != 0;
-  /* The hidden squares, kept as the tiles go down and washed over in one call
-     once they are all down. Collected rather than drawn a square at a time so
-     the tile blits stay one run the renderer can batch, and because the wash
-     has to sit over the mine as well as the ground under it — both are what
-     was last seen here. The whole back buffer at worst, which is what the
-     walk below can mark. */
+  /* The hidden squares, collected in the walk below once the tiles and mines
+     are down and washed over in one call. Collected rather than drawn a square
+     at a time so the wash is one fill the renderer can batch, and drawn after
+     the mines because the wash has to sit over the mine as well as the ground
+     under it — both are what was last seen here. The whole back buffer at
+     worst, which is what the walk below can mark. */
   SDL_FRect fog[MAIN_BACK_BUFFER_SIZE_X * MAIN_BACK_BUFFER_SIZE_Y];
   int fogCount = 0;
   /* The tiles themselves, and which of them are hidden, for the fog edge pass.
      Only the Darker with fog edge look needs them, so they are only filled for it:
      that look has to know what is beside a square as well as what is on it,
-     which the blit loop does not otherwise ask. The hidden flags are the same
+     which the tile drawing does not otherwise ask. The hidden flags are the same
      ones the wash above is drawn from, so the band lands exactly on the line
      the wash draws. Row-major, the way fogEdgeMasks wants it. */
   BYTE edgeTiles[MAIN_BACK_BUFFER_SIZE_X * MAIN_BACK_BUFFER_SIZE_Y];
   BYTE edgeHidden[MAIN_BACK_BUFFER_SIZE_X * MAIN_BACK_BUFFER_SIZE_Y];
   BYTE x = 0, y = 0;
   bool done = FALSE;
+  MapViewTileSquares squares;
+  MapTerrain terrain;
+
+  /* The tiles and the mines over them, every square of the back buffer, both
+     spare columns and rows included: the border squares are on screen while
+     the view is part way between two squares. Square 0,0 lands one square up
+     and left of the origin, less the edge, as the sprite lists' square 0,0
+     does. Every caller passes square tiles, so tileW is the size both ways. */
+  squares.value = value;
+  squares.mineView = mineView;
+  SDL_zero(terrain);
+  terrain.renderer = ctx->renderer;
+  terrain.tiles = ctx->tilesTex;
+  terrain.sheetScale = ss;
+  terrain.square = mapViewTileSquare;
+  terrain.item = NULL;
+  terrain.user = &squares;
+  terrain.simple = false;
+  mapTerrainDraw(&terrain, 0, 0, MAIN_BACK_BUFFER_SIZE_X - 1,
+                 MAIN_BACK_BUFFER_SIZE_Y - 1,
+                 (float)(originX - tileW - edgeX),
+                 (float)(originY - tileH - edgeY), (float)tileW);
+
   while (!done) {
     BYTE pos = screenGetPos(value, x, y);
-    /* The whole back buffer, both spare columns and rows included: the border
-       squares are on screen while the view is part way between two squares. */
     bool hidden = haveHidden && (*hiddenView)->hiddenItem[x][y];
-    SDL_FRect src = mapViewAtlasSrc(mapViewPosX[pos], mapViewPosY[pos],
-                                    TILE_SIZE_X, TILE_SIZE_Y, ss);
     SDL_FRect dest = {
       (float)(originX + ((int)x - 1) * tileW - edgeX),
       (float)(originY + ((int)y - 1) * tileH - edgeY),
       (float)tileW,
       (float)tileH
     };
-    SDL_RenderTexture(ctx->renderer, ctx->tilesTex, &src, &dest);
 
-    if (screenIsMine(mineView, x, y)) {
-      SDL_FRect mineSrc = mapViewAtlasSrc(MINE_X, MINE_Y,
-                                          TILE_SIZE_X, TILE_SIZE_Y, ss);
-      SDL_RenderTexture(ctx->renderer, ctx->tilesTex, &mineSrc, &dest);
-    }
     if (hidden) fog[fogCount++] = dest;
     if (fogEdge) {
       int slot = (int)y * MAIN_BACK_BUFFER_SIZE_X + (int)x;
