@@ -467,6 +467,13 @@ def main():
         for t in threads:
             t.join()
     log("all slots done")
+    if not STOP.is_set():
+        # Queue finished (not stopped): make the zip to send back.
+        try:
+            pack(a.out, a.machine)
+            log("packed results_machine%d.zip; send it to Andrew" % a.machine)
+        except Exception as e:  # keep the games even if the zip fails
+            log("pack failed: %s" % e)
     return 0
 
 

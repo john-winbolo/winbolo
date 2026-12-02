@@ -1,71 +1,50 @@
 # 8v8 tier bench
 
-## Quick start: paste these into Claude Code
+## Quick start: one prompt for Claude Code
 
-You do not need to read the rest of this file. Open Claude Code (or another
-coding agent) in the root of this repository on each machine, and paste these
-prompts one at a time. Change `<N>` to the machine number: 1, 2 or 3. Give
-each machine a different number.
-
-**1. Build** (once per machine; the first configure can take an hour)
+You do not need to read the rest of this file. On each machine, open Claude
+Code (or another coding agent) in the root of this repository and paste the
+prompt below. Change `<N>` to the machine number first: 1, 2 or 3. Give each
+machine a different number.
 
 ```
-Check out the git branch jm-8v8-tierbench and pull it. Then build the
-WinBoloDS target in Release, exactly as bench/tierbench/README.md says
-under "Build" (use the Linux or the Windows commands for this machine).
-If a tool or package is missing, tell me the install command and wait
-for my yes. When it is done, tell me the path of the WinBoloDS binary
-and check that Brains/GoalHunter/init.lua is next to it.
+Run the 8v8 bot bench on this machine as machine <N> of 3. Do all of these
+steps in order without stopping to ask me, except before you install a
+package (then show me the command and wait for my yes).
+
+1. Check out git branch jm-8v8-tierbench and pull it.
+2. Build the WinBoloDS target in Release exactly as
+   bench/tierbench/README.md says under "Build" (Linux or Windows
+   commands, whichever this machine is). Check that
+   Brains/GoalHunter/init.lua is next to the WinBoloDS binary.
+3. From bench/tierbench, run one timing game in the background:
+   python run_bench.py --one oil_r00_g01 --out results_test
+   Wait for it to end. Note its minutes and the "total overruns" figure in
+   results_test/oil_r00_g01/stdout.txt.
+4. Pick the slot count: start from the README's "How many slots" table.
+   Use fewer if the timing game's overruns were above 0.5%. Use one more
+   only if overruns were near 0% and the CPU was less than 60% busy.
+5. Start the full bench so it keeps running after this session ends.
+   Linux: nohup ./run_bench.sh <slots> <N> > runner.out 2>&1 &
+   Windows: start "bench" run_bench.cmd <slots> <N>
+6. Wait 15 minutes. Read the overrun figure of the running games. If it is
+   above 0.5%, stop the runner (Linux: kill <pid of run_bench.py>;
+   Windows: one Ctrl-C in its window), wait for it to end, and start it
+   again with one slot less. Games that are done are kept.
+7. Tell me: the build path, the timing game minutes and overruns, the slot
+   count, the estimated time for all 130 games, and how to stop and
+   restart the bench.
 ```
 
-**2. Timing test and slot count** (about 30 minutes)
+When all 130 games are done, the runner makes
+`bench/tierbench/results_machine<N>.zip` by itself. Send that file to
+Andrew.
 
-```
-Read bench/tierbench/README.md. From bench/tierbench, run one test game:
-python run_bench.py --one oil_r00_g01 --out results_test
-Run it in the background and tell me how far it is every 10 minutes.
-When it ends, tell me how many minutes it took and the overrun figure
-("total overruns" in its stdout.txt). Then tell me how many slots this
-machine should use: the most slots that keep overruns below 0.5% and leave
-the CPU less than about 80% busy. Use the README's "How many slots" table
-as the starting point. Do not start the full bench yet.
-```
+To check progress later, ask Claude Code: "In bench/tierbench, read
+results/runner_machine<N>.log and tell me games done of 130 and time left."
 
-**3. Start the bench**
-
-```
-From bench/tierbench, start the bench for machine <N> with the slot count
-you found. Linux: nohup ./run_bench.sh <slots> <N> > runner.out 2>&1 &
-Windows: start "bench" run_bench.cmd <slots> <N>
-It must keep running when you close this session. Then check the first
-game's stdout.txt after 15 minutes and tell me the overrun figure. If it
-is above 0.5%, stop the runner (Linux: kill <pid of run_bench.py>, one time;
-Windows: one Ctrl-C in its window) and start it again with one
-slot less. Games that are done are kept.
-```
-
-**4. Check progress** (any time)
-
-```
-In bench/tierbench, read results/runner_machine<N>.log. Tell me how many
-games are done out of 130, how many are running, the average minutes per
-game, the time left at that rate, and any game that ended with no
-final.json or with overruns above 0.5%.
-```
-
-**5. Send the results back** (when all 130 are done, or when asked)
-
-```
-From bench/tierbench, run:  python run_bench.py --pack --machine <N>
-Tell me the path and size of results_machine<N>.zip. Do not include
-replays or snap.jsonl.
-```
-
-Then send `results_machine<N>.zip` to Andrew.
-
-If the machine must be used for something else, stop the runner as in
-prompt 3 (one interrupt). It stops cleanly. Running prompt 3 again later continues
-where it stopped.
+To stop the bench, stop the runner as in step 6. To continue later, run the
+step 5 command again; it skips games that are done.
 
 ---
 
