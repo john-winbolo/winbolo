@@ -424,8 +424,8 @@ typedef enum {
      * numbers a player's own timeout will need (pause_state.h).
      *
      * Broadcast: nothing in it is private. Published to players once on each
-     * change of the pause flags, and replayed into a joining client's sync
-     * while a pause is on. Spectators are not sent it through the bus (it is
+     * change of the pause flags, the reason or who paused, and replayed into
+     * a joining client's sync while a pause is on. Spectators are not sent it through the bus (it is
      * not in the spectator allowlist): serverServiceSpectators sends it to
      * each spectator directly on its CHANNEL_CONTROL, once on each change and
      * once after it connects while a pause is on, in the live lobby and on

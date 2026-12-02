@@ -34,7 +34,10 @@
  *  serverSimIsGamePaused and runs serverSimPausedGameFrame
  *  in place of the sim tick. Clients are told the state by
  *  CTRL_PAUSE_STATE, published here on each change of the
- *  flags, the reason or who paused. The recording is given a
+ *  flags, the reason or who paused. Spectators are sent it
+ *  directly, outside the bus, by the spectator service
+ *  (serverSpectatorSendPauseState in
+ *  udp_server_spectator.c). The recording is given a
  *  log_Pause record when a target's flag comes on and a
  *  log_Resume when it goes off, and the same two for the
  *  game client's single player freeze

@@ -1447,7 +1447,8 @@ only source of truth for "byte-identical".
    `s_encoders[]` — has no callers outside the codec file itself.
    Every event added since the carrier landed is body-only:
    `CTRL_VIEW_TARGET`, `CTRL_SPECTATOR_CHAT`, `CTRL_ROUND_RATING_POSTED`,
-   `CTRL_STATS_SEED`, `CTRL_VOICE_TALKING`, `CTRL_VOICE_EVERYONE`.
+   `CTRL_STATS_SEED`, `CTRL_VOICE_TALKING`, `CTRL_VOICE_EVERYONE`,
+   `CTRL_PAUSE_STATE`.
 
    The encoder receives a per-recipient `UdpServerClient *recipient`.
    **Ignore it** — mark the function `/* recipient: safe — ignored. */`
@@ -1491,7 +1492,15 @@ only source of truth for "byte-identical".
    bitmap-carrying event touches. Some sites are deliberate non-entries
    — `serverSpectatorDeliverControl`'s allowlist is drop-by-default, so
    adding an event there is a decision about what spectators may see,
-   not a registration.
+   not a registration. The allowlist is not the only way an event
+   reaches a spectator: a spectator is a bus subscriber only in the
+   lobby and its countdown, and in a running game it is fed the
+   delayed ring and is not a subscriber. State that must reach a
+   spectator at once in every state is sent directly on the
+   spectator's own `CHANNEL_CONTROL` by the spectator service in
+   `src/server/udp/udp_server_spectator.c`, as the pause state is
+   (`serverSpectatorSendPauseState`), which keeps per-spectator "last
+   sent" state so it is sent once per change.
 
 6. **Add a body-codec round-trip test.** One file per event, following
    `tests/unit/test_view_target_codec.c`: resolve the functions through
@@ -1580,21 +1589,54 @@ in-use slot to a new subscriber. There is no separate roster packet.
 
 ### Compatibility rules
 
-**The wire is not frozen during development.** There are no deployed
-peers to keep compatible — the JOIN handshake gates on an exact
-version match, so every connected peer is running the same build by
-construction. In-place wire-layout changes are therefore fine now and
-are how the protocol evolves at this stage (the snapshot header and
-`InputPacket` were both shrunk in place when their dormant fields were
-retired). The two "never" rules below are the **post-freeze** policy —
-they become binding once the wire is locked for a public release, not
-before.
+**The same version number is not the same build.** The JOIN handshake
+accepts a client only when its three version bytes equal the server's
+(`serverHandleJoinRequest` in `src/server/udp/udp_server_join.c`).
+Those bytes come from the numeric `WINBOLO_VERSION` in
+`cmake/bolo_version.cmake`, and a display suffix such as "2.1.0a" does
+not change them. A build made from main between releases carries the
+same number as the last released build, so the two pass each other's
+check. New work must therefore be safe against a peer that has the
+same version number and does not have the work, in both directions:
+an older client on a newer server, and a newer client on an older
+server. No code may decide what to send or accept by the version
+number, because the two builds share it. This covers a change to an
+existing message's layout in place as well: the older build reads the
+new bytes with its old layout. The "once frozen" rule below is the
+stricter policy for after the wire is locked for a public release.
 
-- Adding a `ControlEventType` variant is additive. Subscribers that
-  don't know about it fall through their `switch` default and ignore
-  it. Safe at any time.
-- Adding a wire packet ID is additive. A peer that doesn't understand
-  the new ID drops the packet on the floor. Safe at any time.
+- A new `ControlEventType` variant is safe at any time if it is added
+  at the end of the enum, directly before `CTRL_EVENT_TYPE_COUNT`. In
+  process, a subscriber whose `switch` has no case for it does nothing
+  with it. On the wire, each control event on `CHANNEL_CONTROL` is
+  `[type 1][bodyLen 2, big-endian][body]`, and the type byte is the
+  enum value. A client looks up the body decoder with
+  `transportControlCodecBodyDecoder`, which returns NULL for a value at
+  or above its own `CTRL_EVENT_TYPE_COUNT`; the client's receive loops
+  in `src/bolo/transport_udp_client.c` then log "ch2 control decode
+  SKIP" and go on with the next event. `CTRL_PAUSE_STATE` was added
+  this way. A type inserted anywhere else renumbers every type after
+  it, and a peer without the change then reads those type bytes as
+  different events.
+- A new client-to-server command is not safe to send to a server
+  without it. Commands ride `PACKET_COMMAND_TICK`, and
+  `handleCommandTick` in `src/server/udp/udp_server_dispatch.c` skips
+  an entry that `commandCodecDecode` cannot decode without advancing
+  that client's `inboundCmdSeq`. It applies an entry only when its
+  `cmdSeq` is exactly one more than `inboundCmdSeq`, so every later
+  command from that client is dropped as well, and the
+  `PACKET_COMMAND_ACK` it sends back keeps naming the last command
+  before the unknown one. A client must not send a new command to a
+  server unless it has learned from that server that the server takes
+  it. `PACKET_PAUSE_SET` is the example: its only sender today is
+  `WinBoloHeadless --server`, on a pause or resume line of its command
+  script, and its usage text warns that an older server drops it and
+  every later command. No GUI sends it.
+- A new top-level packet ID that is not a command is dropped by a
+  server without it: `serverProcessPacket` in
+  `src/server/udp/udp_server_dispatch.c` has no case for it and does
+  nothing with it. Nothing answers it, so a client must not wait on a
+  reply from such a server.
 - **Once frozen: never reorder, renumber, or repurpose an existing
   wire packet ID**, and **never change an existing packet's on-wire
   layout** — add a new packet ID instead. (The retired ids `187`/`188`
