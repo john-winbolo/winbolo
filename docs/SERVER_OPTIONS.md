@@ -378,8 +378,21 @@ directory.
 ## Pausing the game or the AI players
 
 These are commands typed at the server console while the server runs, not
-command-line options. A server pauses only from its own console or its own
-`-cmd-stdin`: no player can pause or resume a server's game.
+command-line options. A manual pause comes only from the server's own
+console or its own `-cmd-stdin`, and no player can end one.
+
+With `-playerpauses` or the lobby's Pauses per player setting above none,
+each human player with a tank may pause the whole game that many times in
+one game. Leaving and joining again from the same address gives no new
+pauses; a new game does. A player's pause lasts at most 2 minutes. The
+player who paused may resume at any time, and any other human player after
+30 seconds. When the pause ends, by a resume, the time limit or the player
+who paused leaving, a 3 second countdown runs with the game still paused,
+and then the game resumes. For 60 seconds after that nobody may pause.
+Nobody may pause in the lobby, in the start countdown, at game over or
+while the game is already paused. `resumegame` also ends a player's pause:
+its countdown starts at once. A `pausegame` during a player's pause holds
+the game after the player's pause ends, until `resumegame`.
 
 | Console command | `-cmd-stdin` op | What it does |
 |---|---|---|

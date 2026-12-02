@@ -1438,6 +1438,10 @@ void serverSimResetGameWorld(ServerSim *sim) {
     memset(sim->rejoinTeam, 0, sizeof(sim->rejoinTeam));
     memset(sim->rejoinAwaitSignIn, 0, sizeof(sim->rejoinAwaitSignIn));
     memset(sim->rejoinJoinTeam, 0, sizeof(sim->rejoinJoinTeam));
+    /* And each player's count of pauses, the cooldown and a player's pause
+     * still on: every start of a game and the return to the lobby come
+     * through here. */
+    serverSimPauseResetGame(sim);
 
     /* 11. Reset player connection state and per-slot round/world state.
      * Connection identity (name, country, clientType, clientFlags, bot/WBN

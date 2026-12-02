@@ -346,9 +346,18 @@ ServerLocalEdge serverSimLocalTick(ServerSim *sim, uint32_t tickCount,
  * (server_sim_pause.c, server_sim_tick.c; the pause API is in
  * server_sim.h). */
 /* Once a frame, from serverSimLocalTick, in every state: counts the frames
- * that the pause seconds are measured in, and with -pausewhenempty decides
- * whether the game waits for a human player. */
+ * that the pause seconds are measured in, with -pausewhenempty decides
+ * whether the game waits for a human player, and runs a player's pause: its
+ * time limit, its countdown and the cooldown after it. */
 void serverSimPauseFrame(ServerSim *sim);
+/* A new game, from serverSimResetGameWorld: clears every player's count of
+ * pauses and the cooldown, and ends a player's pause that is on at once,
+ * with no countdown. */
+void serverSimPauseResetGame(ServerSim *sim);
+/* From serverSimRemovePlayer, before the seat is cleared: when this slot's
+ * player has a pause on whose countdown has not started, the countdown
+ * starts at once. */
+void serverSimPauseNotePlayerLeft(ServerSim *sim, BYTE slot);
 /* A running frame of a paused game, in place of the bot tick and
  * serverSimTick: clears the frame's event buffers and takes every queued
  * input off without running it, so the tanks stay still and nothing builds

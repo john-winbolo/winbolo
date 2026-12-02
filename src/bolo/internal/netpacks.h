@@ -1038,6 +1038,17 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               that client. No client sends
                                               it at present. */
 
+#define PACKET_PLAYER_PAUSE            238  /* client -> server
+                                              { paused 1 }
+                                              a human player asking to
+                                              pause the whole game (1) or
+                                              to resume it (0), under the
+                                              Pauses per player rules. The
+                                              server answers with a command
+                                              accept or reject, and a
+                                              change reaches every client
+                                              as CTRL_PAUSE_STATE. */
+
 #define PACKET_LOBBY_BOT_POOL_REQ      231  /* client -> server
                                               { } (header only)
                                               the server's bot-name

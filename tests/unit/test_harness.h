@@ -3735,6 +3735,23 @@ int run_ctrl_pause_state_codec(void);
 int run_player_pauses_setting_clamps(void);
 int run_player_pauses_lobby_setting(void);
 int run_player_pauses_settings_blob(void);
+/* A player's own pause of the game (test_player_pause.c; the records in
+ * test_log_roundtrip.c). */
+int run_player_pause_count(void);
+int run_player_pause_setting_none(void);
+int run_player_pause_time_limit(void);
+int run_player_pause_other_resume(void);
+int run_player_pause_countdown_no_tick(void);
+int run_player_pause_cooldown(void);
+int run_player_pause_pauser_leaves(void);
+int run_player_pause_rejoin_keeps_count(void);
+int run_player_pause_bot_refused(void);
+int run_player_pause_not_in_game(void);
+int run_player_pause_manual_holds(void);
+int run_player_pause_console_resume(void);
+int run_player_pause_records(void);
+int run_player_pause_command_codec(void);
+int run_player_pause_command_dispatch(void);
 int run_memreport_flags(void);
 int run_memreport_process_na(void);
 int run_memreport_deep_walk_cap(void);

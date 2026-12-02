@@ -148,6 +148,13 @@ void clientSimNetSendPlayerPingMute(ClientSim *cs, BYTE targetPlayer, bool muted
  * cannot decode it: its command sequence for this client then stops, and it
  * drops every later command from this client. */
 void clientSimNetSendPauseSet(ClientSim *cs, uint8_t target, bool paused);
+/* This player's own pause of the whole game (CMD_PLAYER_PAUSE): paused true
+ * asks to pause, false asks to resume. The server checks the Pauses per
+ * player setting and its rules and answers with an accept or a reject. A
+ * spectator sends nothing. A server older than PACKET_PLAYER_PAUSE cannot
+ * decode it: its command sequence for this client then stops, and it drops
+ * every later command from this client. */
+void clientSimNetSendPlayerPause(ClientSim *cs, bool paused);
 /* Report this client's own mic status. hasMic is voice enabled with an input
  * device open; selfMuted is having one but not transmitting. The server keeps
  * it in the sender's clientFlags and shows it to the players who could hear

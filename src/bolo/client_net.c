@@ -490,6 +490,14 @@ void clientSimNetSendPauseSet(ClientSim *cs, uint8_t target, bool paused) {
   clientSimSubmitCommand(cs, &cmd);
 }
 
+void clientSimNetSendPlayerPause(ClientSim *cs, bool paused) {
+  if (cs == NULL || !cs->hasTransport) return;
+  if (clientSimIsSpectator(cs)) return;
+  ClientCommand cmd = { .type = CMD_PLAYER_PAUSE };
+  cmd.u.playerPause.paused = paused;
+  clientSimSubmitCommand(cs, &cmd);
+}
+
 void clientSimNetSendVoiceState(ClientSim *cs, bool hasMic, bool selfMuted) {
   if (cs == NULL || !cs->hasTransport) return;
   ClientCommand cmd = { .type = CMD_VOICE_STATE };

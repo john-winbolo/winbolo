@@ -5162,7 +5162,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_pause_when_empty_reset.c
     tests/unit/test_pause_state_codec.c
     # The Pauses per player setting: the server's range, the lobby setting
-    # and its byte to the client, and the recorded game settings.
+    # and its byte to the client, and the recorded game settings; and a
+    # player's own pause of the game under it.
     tests/unit/test_player_pause.c
     # The due rule of a queued -cmd-stdin line, which WinBoloDS and
     # WinBoloHeadless --server share: every line is due while the game is
@@ -7473,6 +7474,21 @@ set(_unit_test_names
     player_pauses_setting_clamps
     player_pauses_lobby_setting
     player_pauses_settings_blob
+    player_pause_count
+    player_pause_setting_none
+    player_pause_time_limit
+    player_pause_other_resume
+    player_pause_countdown_no_tick
+    player_pause_cooldown
+    player_pause_pauser_leaves
+    player_pause_rejoin_keeps_count
+    player_pause_bot_refused
+    player_pause_not_in_game
+    player_pause_manual_holds
+    player_pause_console_resume
+    player_pause_records
+    player_pause_command_codec
+    player_pause_command_dispatch
     memreport_flags
     memreport_process_na
     memreport_deep_walk_cap

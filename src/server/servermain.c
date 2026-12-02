@@ -313,6 +313,9 @@ static void consoleOpSetPause(int target, bool paused, char *msg, size_t msgLen)
   threadsWaitForMutex();
   bool changed = serverSimSetManualPause(serverSim, t, paused,
                                          SIM_PAUSE_WHO_CONSOLE);
+  /* resumegame also ends a player's pause: its countdown starts. */
+  bool countdown = (t == SIM_PAUSE_GAME && !paused) &&
+                   serverSimConsoleEndPlayerPause(serverSim);
   /* Read under the same lock: a game that waits for a human player stays
      paused after its manual pause ends. */
   bool stillWaiting = serverSimIsPausedForEmpty(serverSim);
@@ -321,6 +324,11 @@ static void consoleOpSetPause(int target, bool paused, char *msg, size_t msgLen)
   if (paused) {
     snprintf(msg, msgLen, changed ? "Manual pause of the %s is on."
                                   : "The %s already had a manual pause.", what);
+  } else if (countdown) {
+    snprintf(msg, msgLen, "%sThe player's pause ends: the game resumes in "
+                          "%d seconds.",
+             changed ? "Manual pause of the game is off. " : "",
+             SIM_TIMEOUT_COUNTDOWN_SECONDS);
   } else if (!changed) {
     snprintf(msg, msgLen, "The %s had no manual pause.", what);
   } else if (t == SIM_PAUSE_GAME && stillWaiting) {
@@ -564,6 +572,10 @@ static void processCmdStdin(CmdStdin *cs) {
                            cmd.op == CMD_OP_PAUSE_GAME);
                 (void)serverSimSetManualPause(serverSim, t, on,
                                               SIM_PAUSE_WHO_CONSOLE);
+                /* As the console's resumegame: a player's pause ends too. */
+                if (cmd.op == CMD_OP_RESUME_GAME) {
+                    (void)serverSimConsoleEndPlayerPause(serverSim);
+                }
                 break;
             }
             case CMD_OP_PAUSE_STATUS: {

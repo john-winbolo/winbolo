@@ -46,6 +46,8 @@
 #include <SDL3/SDL.h>               /* SDL_Delay, SDL_CreateThread — wall time and a second thread */
 #include "threads.h"                /* threadsWaitForMutex — the caller of a pause record holds it */
 #include "server_sim_lifecycle.h"   /* serverSimLocalTick — a frame, paused or not */
+#include "server_sim_join.h"        /* serverSimSetRejoinAddress — a player's address */
+#include "bolo_addr.h"              /* boloAddrParse */
 #include "game_sim.h"       /* GameSim.tanks — set the stocks a snapshot records */
 #include "tank.h"           /* tankSetShells / tankSetMines / ... */
 #include "unzip.h"
@@ -2609,6 +2611,117 @@ int run_log_pause_records_no_humans(void) {
     UT_ASSERT_MSG(recs[0].entry == recs[1].entry,
                   "the wait's records are in entries %d and %d",
                   recs[0].entry, recs[1].entry);
+    return 0;
+}
+
+/* A player's own pause, five times in one recorded game: resumed by the
+ * pauser, resumed by another player after 30 seconds, ended by the time
+ * limit, resumed from the console, and ended by the pauser leaving. Each
+ * writes a log_Pause naming the pauser with the player reason and, when
+ * its countdown is over, a log_Resume naming who resumed it (a slot, the
+ * console, or nobody) with the reason it ended. The cooldown after each is
+ * cut short by hand: it is not what is tested here. */
+static void playerPauseCycleEnd(ServerSim *sim, uint32_t *frame) {
+    pauseFrames(sim, frame,
+                (int)(SIM_TIMEOUT_COUNTDOWN_SECONDS * 50) + 1);
+    sim->pause.timeout.cooldownFrames = 0;
+    pauseFrames(sim, frame, 2);
+}
+
+int run_player_pause_records(void) {
+    char              fname[64];
+    walkedPauseRecord recs[16];
+    BoloAddr          addr;
+    uint32_t          frame = 0;
+    int               n = 0;
+    bool              steps = true;
+    bool              read;
+
+    mkTempPath(fname, sizeof(fname), "playerpauserecords");
+    remove(fname);
+    ServerSim *sim = ut_make_running_sim("Alice");
+    UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim failed");
+    serverSimAddPlayer(sim, 1, "Bob", false);
+    UT_ASSERT(boloAddrParse("10.0.0.1", 27500, &addr));
+    serverSimSetRejoinAddress(sim, 0, &addr);
+    UT_ASSERT(boloAddrParse("10.0.0.2", 27500, &addr));
+    serverSimSetRejoinAddress(sim, 1, &addr);
+    serverSimSetPausesPerPlayer(sim, 3);
+
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    logCreate();
+    if (!logStart(fname, sim, 0, MAX_TANKS, FALSE)) {
+        logDestroy();
+        serverSimDestroy(sim);
+        UT_FAIL("logStart failed");
+    }
+    logWriteTick();
+    pauseFrames(sim, &frame, 5);
+
+    /* 1. Alice pauses and resumes. */
+    steps = steps && serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK;
+    pauseFrames(sim, &frame, 50);
+    steps = steps && serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK;
+    playerPauseCycleEnd(sim, &frame);
+    /* 2. Bob pauses; Alice resumes after 30 seconds. */
+    steps = steps && serverSimPlayerPause(sim, 1, true) == SIM_PLAYER_PAUSE_OK;
+    pauseFrames(sim, &frame, SIM_TIMEOUT_OTHERS_RESUME_SECONDS * 50);
+    steps = steps && serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK;
+    playerPauseCycleEnd(sim, &frame);
+    /* 3. Alice pauses and nobody resumes: the time limit. */
+    steps = steps && serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK;
+    pauseFrames(sim, &frame, SIM_TIMEOUT_MAX_SECONDS * 50);
+    steps = steps && serverSimGetPlayerTimeoutCountdown(sim) > 0;
+    playerPauseCycleEnd(sim, &frame);
+    /* 4. Bob pauses; the console resumes. */
+    steps = steps && serverSimPlayerPause(sim, 1, true) == SIM_PLAYER_PAUSE_OK;
+    pauseFrames(sim, &frame, 50);
+    steps = steps && serverSimConsoleEndPlayerPause(sim);
+    playerPauseCycleEnd(sim, &frame);
+    /* 5. Alice pauses and leaves. */
+    steps = steps && serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK;
+    pauseFrames(sim, &frame, 50);
+    serverSimRemovePlayer(sim, 0);
+    playerPauseCycleEnd(sim, &frame);
+    steps = steps && !serverSimIsGamePaused(sim);
+
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    read = readPauseRecords(fname, recs, 16, &n);
+    remove(fname);
+
+    UT_ASSERT_MSG(steps, "a pause or a resume was refused, or the game "
+                         "stayed paused");
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == 10, "%d pause records (want 10)", n);
+    static const struct {
+        uint8_t     who;
+        uint8_t     reason;
+        const char *what;
+    } kResumes[5] = {
+        { 0,                     SIM_PAUSE_REASON_PLAYER,      "resumed by the pauser" },
+        { 0,                     SIM_PAUSE_REASON_PLAYER,      "resumed by another player" },
+        { SIM_PAUSE_WHO_NONE,    SIM_PAUSE_REASON_TIME_LIMIT,  "the time limit" },
+        { SIM_PAUSE_WHO_CONSOLE, SIM_PAUSE_REASON_PLAYER,      "resumed from the console" },
+        { SIM_PAUSE_WHO_NONE,    SIM_PAUSE_REASON_PAUSER_LEFT, "the pauser left" },
+    };
+    static const uint8_t kPausers[5] = { 0, 1, 0, 1, 0 };
+    for (int i = 0; i < 5; i++) {
+        UT_ASSERT_MSG(pauseRecordIs(&recs[2 * i], log_Pause,
+                                    PAUSE_RECORD_TARGET_GAME, kPausers[i],
+                                    SIM_PAUSE_REASON_PLAYER, NULL),
+                      "%s: the log_Pause does not name slot %u with the "
+                      "player reason", kResumes[i].what,
+                      (unsigned)kPausers[i]);
+        UT_ASSERT_MSG(pauseRecordIs(&recs[2 * i + 1], log_Resume,
+                                    PAUSE_RECORD_TARGET_GAME, kResumes[i].who,
+                                    kResumes[i].reason, NULL),
+                      "%s: the log_Resume does not name who %u with reason %u",
+                      kResumes[i].what, (unsigned)kResumes[i].who,
+                      (unsigned)kResumes[i].reason);
+    }
     return 0;
 }
 

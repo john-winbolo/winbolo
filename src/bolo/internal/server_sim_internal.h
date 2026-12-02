@@ -53,6 +53,12 @@
 /* Cap on the current-session lobby-chat catch-up buffer (oldest dropped). */
 #define LOBBY_CHAT_BUFFER_MAX 200
 
+/* The addresses whose players' own pauses one game keeps a count of. An
+ * address is added when its player first pauses, and players come and go,
+ * so it is more than MAX_TANKS. When it is full, an address not in it has
+ * no pauses left. */
+#define SIM_PLAYER_PAUSE_ADDRS 64
+
 /* Why a return-to-lobby countdown is running, which decides what the
  * returning lobby is told and who gets credited with the win. NONE also
  * covers a game-over that arrives with no countdown at all — a game-time
@@ -649,6 +655,31 @@ struct ServerSim {
          * how many times each human player may pause the game in one
          * game. Set by -playerpauses and LST_PAUSES_PER_PLAYER. */
         uint8_t  perPlayer;
+        /* A player's own pause of the game (serverSimPlayerPause), the
+         * game's third cause. Every count is in frames of
+         * serverSimPauseFrame. on stays true through the countdown; the
+         * game flag comes off with it. */
+        struct SimPlayerTimeout {
+            bool     on;              /* a player's pause holds the game */
+            uint8_t  slot;            /* the pauser */
+            uint32_t startFrame;      /* frames when it came on */
+            bool     counting;        /* its countdown has started */
+            uint32_t countdownFrames; /* paused frames of countdown left */
+            uint8_t  endReason;       /* SimPauseReason it ended for */
+            uint8_t  resumer;         /* the slot or SIM_PAUSE_WHO_* that
+                                         ended it, for the log_Resume */
+            uint32_t cooldownFrames;  /* frames left in which nobody may
+                                         pause */
+            /* The pauses each address has used in this game, by
+             * boloAddrKey of the seat's address (rejoinAddr); a seat with
+             * no address, the host on the in-process transport, has the
+             * all-zero key. Cleared at every new game. */
+            uint8_t  usedCount;
+            struct {
+                uint8_t key[BOLO_ADDR_KEY_LEN];
+                uint8_t used;
+            } used[SIM_PLAYER_PAUSE_ADDRS];
+        } timeout;
     } pause;
 
     /* Map reload — cached compressed map for between-round resets */

@@ -73,7 +73,8 @@ typedef struct {
   void (*memReport)(bool deep);
   /* pausebots / resumebots / pausegame / resumegame — turn a manual pause
    * on or off. target 0 = the bots, 1 = the whole game (SimPauseTarget in
-   * server_sim.h). Writes one line into msg saying what changed. May be
+   * server_sim.h). resumegame also starts the countdown that ends a
+   * player's pause. Writes one line into msg saying what changed. May be
    * NULL, in which case the commands say pausing is not available. Last,
    * for the reason given above. */
   void (*setPause)(int target, bool paused, char *msg, size_t msgLen);

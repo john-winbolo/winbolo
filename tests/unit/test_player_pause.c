@@ -18,6 +18,15 @@
  *   3. The recorded game settings carry the count in their last byte, and a
  *      recording one byte shorter, made before the byte existed, reads as 0.
  *
+ *   4. A player's own pause (serverSimPlayerPause, CMD_PLAYER_PAUSE): the
+ *      count per player and its address, the setting at none, the time
+ *      limit, the 30 second rule for other players, the countdown with no
+ *      tick in it, the cooldown, the pauser leaving, the seats and states
+ *      that may not pause, a console pause during a player's pause, the
+ *      console's resume, the command's wire packet and its dispatch. The
+ *      records each end writes are in test_log_roundtrip.c
+ *      (player_pause_records), beside the walk of a recording.
+ *
  * The -playerpauses option itself is parsed in servermain.c's main(), which
  * the unit test binary does not link, so it is not driven here.
  */
@@ -42,6 +51,12 @@
 #include "threads.h"
 #include "wire_limits.h"                  /* LST_PAUSES_PER_PLAYER */
 #include "everard_map.h"
+#include "bolo_addr.h"                    /* boloAddrParse */
+#include "server_sim_internal.h"          /* the pause state and the sim's
+                                             state, start delay and bots */
+#include "server_sim_join.h"              /* serverSimSetRejoinAddress */
+#include "transport_command_codec.h"      /* commandCodecEncode / Decode */
+#include "netpacks.h"                     /* PACKET_PLAYER_PAUSE */
 #include "test_harness.h"
 
 static ServerSim *pp_make_lobby_sim(void) {
@@ -246,6 +261,478 @@ int run_player_pauses_settings_blob(void) {
     UT_ASSERT_MSG(got.positionalSound,
                   "the old length lost the settings-flags byte ahead of it");
 
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* ── 4. A player's own pause ───────────────────────────────────────── */
+
+/* Frames a second, as server_sim_pause.c counts them, and the limits in
+ * frames. */
+#define TP_FPS             50u
+#define TP_COUNTDOWN       ((uint32_t)SIM_TIMEOUT_COUNTDOWN_SECONDS * TP_FPS)
+#define TP_COOLDOWN        ((uint32_t)SIM_TIMEOUT_COOLDOWN_SECONDS * TP_FPS)
+#define TP_OTHERS_RESUME   ((uint32_t)SIM_TIMEOUT_OTHERS_RESUME_SECONDS * TP_FPS)
+#define TP_MAX             ((uint32_t)SIM_TIMEOUT_MAX_SECONDS * TP_FPS)
+
+static uint32_t tpFrame;
+
+/* n frames the way the server loop runs them: the pause step every frame,
+ * and a tick only when the game is not paused. */
+static void tp_frames(ServerSim *sim, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        serverSimLocalTick(sim, tpFrame++, NULL, NULL);
+    }
+}
+
+/* The address a seat's player connects from, as the UDP join gives it. */
+static void tp_set_addr(ServerSim *sim, BYTE slot, const char *text) {
+    BoloAddr addr;
+    if (boloAddrParse(text, 27500, &addr)) {
+        serverSimSetRejoinAddress(sim, slot, &addr);
+    }
+}
+
+/* A running no-lobby game with two human players, Alice in slot 0 and Bob
+ * in slot 1, from two addresses, and the setting at perPlayer. */
+static ServerSim *tp_make_game(uint8_t perPlayer) {
+    ServerSim *sim = ut_make_running_sim("Alice");
+    if (sim == NULL) return NULL;
+    serverSimAddPlayer(sim, 1, "Bob", false);
+    tp_set_addr(sim, 0, "10.0.0.1");
+    tp_set_addr(sim, 1, "10.0.0.2");
+    serverSimSetPausesPerPlayer(sim, perPlayer);
+    tpFrame = 0;
+    return sim;
+}
+
+/* Through the countdown to the first frame that runs a tick again. */
+static void tp_end_countdown(ServerSim *sim) {
+    tp_frames(sim, TP_COUNTDOWN + 1);
+}
+
+int run_player_pause_count(void) {
+    ServerSim *sim = tp_make_game(2);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimGetPlayerPausesLeft(sim, 0) == 2);
+
+    for (int i = 0; i < 2; i++) {
+        SimPlayerPauseResult r = serverSimPlayerPause(sim, 0, true);
+        UT_ASSERT_MSG(r == SIM_PLAYER_PAUSE_OK, "pause %d refused (%d)", i + 1,
+                      (int)r);
+        UT_ASSERT(serverSimIsGamePaused(sim) && serverSimIsPlayerTimeout(sim));
+        UT_ASSERT(serverSimGetPlayerTimeoutSlot(sim) == 0);
+        UT_ASSERT_MSG(serverSimGetPlayerPausesLeft(sim, 0) == (uint8_t)(1 - i),
+                      "after pause %d: %u left", i + 1,
+                      (unsigned)serverSimGetPlayerPausesLeft(sim, 0));
+        tp_frames(sim, TP_FPS);
+        UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK);
+        tp_end_countdown(sim);
+        UT_ASSERT(!serverSimIsGamePaused(sim) && !serverSimIsPlayerTimeout(sim));
+        tp_frames(sim, TP_COOLDOWN);
+        UT_ASSERT(serverSimGetPlayerPauseCooldown(sim) == 0);
+    }
+
+    SimPlayerPauseResult r = serverSimPlayerPause(sim, 0, true);
+    UT_ASSERT_MSG(r == SIM_PLAYER_PAUSE_NONE_LEFT,
+                  "a third pause must be refused NONE_LEFT (got %d)", (int)r);
+    UT_ASSERT(!serverSimIsGamePaused(sim));
+    UT_ASSERT(serverSimGetPlayerPausesLeft(sim, 0) == 0);
+    UT_ASSERT_MSG(serverSimGetPlayerPausesLeft(sim, 1) == 2,
+                  "Alice's pauses were counted against Bob");
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_setting_none(void) {
+    ServerSim *sim = tp_make_game(0);
+    UT_ASSERT(sim != NULL);
+    for (BYTE s = 0; s < 2; s++) {
+        UT_ASSERT(serverSimPlayerPause(sim, s, true) == SIM_PLAYER_PAUSE_OFF);
+        UT_ASSERT(serverSimPlayerPause(sim, s, false) == SIM_PLAYER_PAUSE_OFF);
+        UT_ASSERT(serverSimGetPlayerPausesLeft(sim, s) == 0);
+    }
+    UT_ASSERT(serverSimGetPauseFlags(sim) == 0 && !serverSimIsPlayerTimeout(sim));
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_time_limit(void) {
+    ServerSim *sim = tp_make_game(1);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    UT_ASSERT(serverSimGetPlayerTimeoutSecondsLeft(sim) == SIM_TIMEOUT_MAX_SECONDS);
+    tp_frames(sim, 30 * TP_FPS);
+    UT_ASSERT_MSG(serverSimGetPlayerTimeoutSecondsLeft(sim) ==
+                      SIM_TIMEOUT_MAX_SECONDS - 30,
+                  "%u s left after 30 s",
+                  (unsigned)serverSimGetPlayerTimeoutSecondsLeft(sim));
+
+    tp_frames(sim, TP_MAX - 30 * TP_FPS - 1);
+    UT_ASSERT_MSG(serverSimGetPlayerTimeoutCountdown(sim) == 0 &&
+                      serverSimGetPlayerTimeoutSecondsLeft(sim) == 1,
+                  "the countdown started before the time limit");
+    tp_frames(sim, 1);
+    UT_ASSERT_MSG(serverSimGetPlayerTimeoutCountdown(sim) ==
+                      SIM_TIMEOUT_COUNTDOWN_SECONDS,
+                  "the time limit did not start the countdown (%u)",
+                  (unsigned)serverSimGetPlayerTimeoutCountdown(sim));
+    UT_ASSERT(serverSimGetPlayerTimeoutSecondsLeft(sim) == 0);
+    UT_ASSERT(sim->pause.timeout.endReason == SIM_PAUSE_REASON_TIME_LIMIT &&
+              sim->pause.timeout.resumer == SIM_PAUSE_WHO_NONE);
+    tp_frames(sim, TP_COUNTDOWN);
+    UT_ASSERT(serverSimIsGamePaused(sim));
+    tp_frames(sim, 1);
+    UT_ASSERT_MSG(!serverSimIsGamePaused(sim) && !serverSimIsPlayerTimeout(sim),
+                  "the game did not run after the countdown");
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_other_resume(void) {
+    ServerSim *sim = tp_make_game(2);
+    UT_ASSERT(sim != NULL);
+
+    /* The pauser may resume after one second; Bob may not. */
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    tp_frames(sim, TP_FPS);
+    UT_ASSERT(serverSimPlayerPause(sim, 1, false) == SIM_PLAYER_PAUSE_TOO_SOON);
+    UT_ASSERT(serverSimGetPlayerTimeoutCountdown(sim) == 0);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK);
+    UT_ASSERT(sim->pause.timeout.resumer == 0 &&
+              sim->pause.timeout.endReason == SIM_PAUSE_REASON_PLAYER);
+    tp_end_countdown(sim);
+    tp_frames(sim, TP_COOLDOWN);
+
+    /* Bob is refused up to the last frame before 30 seconds, and taken at
+     * 30 seconds. */
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    tp_frames(sim, TP_OTHERS_RESUME - 1);
+    UT_ASSERT(serverSimPlayerPause(sim, 1, false) == SIM_PLAYER_PAUSE_TOO_SOON);
+    tp_frames(sim, 1);
+    UT_ASSERT_MSG(serverSimPlayerPause(sim, 1, false) == SIM_PLAYER_PAUSE_OK,
+                  "Bob's resume at 30 seconds was refused");
+    UT_ASSERT(sim->pause.timeout.resumer == 1 &&
+              sim->pause.timeout.endReason == SIM_PAUSE_REASON_PLAYER);
+    tp_end_countdown(sim);
+    UT_ASSERT(!serverSimIsGamePaused(sim));
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_countdown_no_tick(void) {
+    ServerSim *sim = tp_make_game(1);
+    UT_ASSERT(sim != NULL);
+    tp_frames(sim, 10);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    tp_frames(sim, TP_FPS);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK);
+    UT_ASSERT(serverSimGetPlayerTimeoutCountdown(sim) ==
+              SIM_TIMEOUT_COUNTDOWN_SECONDS);
+
+    uint32_t tick = serverSimGetTick(sim);
+    for (uint32_t f = 0; f < TP_COUNTDOWN; f++) {
+        tp_frames(sim, 1);
+        UT_ASSERT_MSG(serverSimIsGamePaused(sim),
+                      "the game resumed in countdown frame %u", (unsigned)f + 1);
+        UT_ASSERT_MSG(serverSimGetTick(sim) == tick,
+                      "the tick moved in countdown frame %u", (unsigned)f + 1);
+        if (f + 1 == TP_FPS) {
+            UT_ASSERT(serverSimGetPlayerTimeoutCountdown(sim) ==
+                      SIM_TIMEOUT_COUNTDOWN_SECONDS - 1);
+        }
+    }
+    tp_frames(sim, 1);
+    UT_ASSERT_MSG(!serverSimIsGamePaused(sim) && serverSimGetTick(sim) > tick,
+                  "the frame after the countdown must run a tick (%u, %u)",
+                  (unsigned)tick, (unsigned)serverSimGetTick(sim));
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_cooldown(void) {
+    ServerSim *sim = tp_make_game(2);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK);
+    tp_end_countdown(sim);
+    UT_ASSERT(serverSimGetPlayerPauseCooldown(sim) == SIM_TIMEOUT_COOLDOWN_SECONDS);
+
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_COOLDOWN);
+    UT_ASSERT(serverSimPlayerPause(sim, 1, true) == SIM_PLAYER_PAUSE_COOLDOWN);
+    tp_frames(sim, TP_COOLDOWN - 1);
+    UT_ASSERT(serverSimGetPlayerPauseCooldown(sim) == 1);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_COOLDOWN);
+    UT_ASSERT(serverSimPlayerPause(sim, 1, true) == SIM_PLAYER_PAUSE_COOLDOWN);
+    UT_ASSERT(!serverSimIsGamePaused(sim));
+    tp_frames(sim, 1);
+    UT_ASSERT(serverSimGetPlayerPauseCooldown(sim) == 0);
+    UT_ASSERT_MSG(serverSimPlayerPause(sim, 1, true) == SIM_PLAYER_PAUSE_OK,
+                  "a pause after the cooldown was refused");
+    /* A refused pause in the cooldown counted nothing. */
+    UT_ASSERT(serverSimGetPlayerPausesLeft(sim, 0) == 1);
+    UT_ASSERT(serverSimGetPlayerPausesLeft(sim, 1) == 1);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_pauser_leaves(void) {
+    ServerSim *sim = tp_make_game(1);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    tp_frames(sim, TP_FPS);
+    serverSimRemovePlayer(sim, 0);
+    UT_ASSERT_MSG(serverSimGetPlayerTimeoutCountdown(sim) ==
+                      SIM_TIMEOUT_COUNTDOWN_SECONDS,
+                  "the pauser leaving did not start the countdown");
+    UT_ASSERT(sim->pause.timeout.endReason == SIM_PAUSE_REASON_PAUSER_LEFT &&
+              sim->pause.timeout.resumer == SIM_PAUSE_WHO_NONE);
+    tp_frames(sim, TP_COUNTDOWN);
+    UT_ASSERT(serverSimIsGamePaused(sim));
+    tp_frames(sim, 1);
+    UT_ASSERT(!serverSimIsGamePaused(sim) && !serverSimIsPlayerTimeout(sim));
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_rejoin_keeps_count(void) {
+    ServerSim *sim = tp_make_game(2);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK);
+    tp_end_countdown(sim);
+    UT_ASSERT(serverSimGetPlayerPausesLeft(sim, 0) == 1);
+
+    /* Alice leaves and joins again in another seat from the same host on
+     * another port, as a new connection does: one pause left. */
+    serverSimRemovePlayer(sim, 0);
+    serverSimAddPlayer(sim, 3, "Alice", false);
+    tp_set_addr(sim, 3, "10.0.0.1:40000");
+    UT_ASSERT_MSG(serverSimGetPlayerPausesLeft(sim, 3) == 1,
+                  "the rejoin gave %u pauses, want 1",
+                  (unsigned)serverSimGetPlayerPausesLeft(sim, 3));
+    /* A player from another address has the full count. */
+    serverSimAddPlayer(sim, 4, "Carol", false);
+    tp_set_addr(sim, 4, "10.0.0.9");
+    UT_ASSERT(serverSimGetPlayerPausesLeft(sim, 4) == 2);
+
+    /* A new game clears the count and the cooldown. */
+    UT_ASSERT(serverSimGetPlayerPauseCooldown(sim) > 0);
+    serverSimStartGame(sim);
+    UT_ASSERT(serverSimGetState(sim) == serverStateRunning);
+    UT_ASSERT_MSG(serverSimGetPlayerPausesLeft(sim, 3) == 2,
+                  "a new game left %u pauses, want 2",
+                  (unsigned)serverSimGetPlayerPausesLeft(sim, 3));
+    UT_ASSERT(serverSimGetPlayerPauseCooldown(sim) == 0);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_bot_refused(void) {
+    ServerSim *sim = tp_make_game(2);
+    UT_ASSERT(sim != NULL);
+    serverSimAddPlayer(sim, 2, "Bot1", false);
+    sim->botMgr.bots[2].active = true;
+    UT_ASSERT(serverSimIsBot(sim, 2));
+
+    UT_ASSERT(serverSimPlayerPause(sim, 2, true) == SIM_PLAYER_PAUSE_NOT_PLAYER);
+    UT_ASSERT(serverSimGetPlayerPausesLeft(sim, 2) == 0);
+    /* An empty seat and a slot past the end. */
+    UT_ASSERT(serverSimPlayerPause(sim, 5, true) == SIM_PLAYER_PAUSE_NOT_PLAYER);
+    UT_ASSERT(serverSimPlayerPause(sim, MAX_TANKS, true) ==
+              SIM_PLAYER_PAUSE_NOT_PLAYER);
+    UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
+
+    /* Nor may a bot resume a player's pause. */
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    tp_frames(sim, TP_OTHERS_RESUME);
+    UT_ASSERT(serverSimPlayerPause(sim, 2, false) == SIM_PLAYER_PAUSE_NOT_PLAYER);
+    UT_ASSERT(serverSimGetPlayerTimeoutCountdown(sim) == 0);
+
+    sim->botMgr.bots[2].active = false;
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_not_in_game(void) {
+    /* The lobby. */
+    ServerSim *sim = pp_make_lobby_sim();
+    UT_ASSERT(sim != NULL);
+    serverSimAddPlayer(sim, 0, "Alice", false);
+    serverSimSetPausesPerPlayer(sim, 2);
+    UT_ASSERT(serverSimGetState(sim) == serverStateLobby);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_NOT_IN_GAME);
+    serverSimDestroy(sim);
+
+    sim = tp_make_game(2);
+    UT_ASSERT(sim != NULL);
+    /* The start countdown, the start delay and game over. */
+    sim->state = serverStateCountdown;
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_NOT_IN_GAME);
+    sim->state = serverStateGameOver;
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_NOT_IN_GAME);
+    sim->state = serverStateRunning;
+    sim->startDelay = 100;
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_NOT_IN_GAME);
+    sim->startDelay = 0;
+    UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
+
+    /* A console pause: no pause, and no resume of it by a player. */
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, true,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_ALREADY);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_ALREADY);
+    UT_ASSERT(serverSimIsManualPause(sim, SIM_PAUSE_GAME));
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, false,
+                                      SIM_PAUSE_WHO_CONSOLE));
+
+    /* Another player's pause, and its countdown. */
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    UT_ASSERT(serverSimPlayerPause(sim, 1, true) == SIM_PLAYER_PAUSE_ALREADY);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_ALREADY);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK);
+    UT_ASSERT(serverSimPlayerPause(sim, 1, true) == SIM_PLAYER_PAUSE_ALREADY);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_ALREADY);
+    UT_ASSERT_MSG(serverSimGetPlayerPausesLeft(sim, 1) == 2,
+                  "a refused pause was counted");
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_manual_holds(void) {
+    char status[256];
+    ServerSim *sim = tp_make_game(2);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimPlayerPause(sim, 0, true) == SIM_PLAYER_PAUSE_OK);
+    tp_frames(sim, TP_FPS);
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, true,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    serverSimFormatPauseStatus(sim, status, sizeof(status));
+    UT_ASSERT_MSG(strstr(status, "game: paused (manual + player Alice, 1 s, ") != NULL,
+                  "status: '%s'", status);
+
+    /* The pauser ends the player's pause; the console's pause holds. */
+    UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_OK);
+    tp_end_countdown(sim);
+    UT_ASSERT(!serverSimIsPlayerTimeout(sim));
+    UT_ASSERT_MSG(serverSimIsGamePaused(sim),
+                  "the game ran with the console's pause on");
+    UT_ASSERT(serverSimPlayerPause(sim, 0, false) == SIM_PLAYER_PAUSE_ALREADY);
+    UT_ASSERT(serverSimPlayerPause(sim, 1, false) == SIM_PLAYER_PAUSE_ALREADY);
+    UT_ASSERT(serverSimPlayerPause(sim, 1, true) == SIM_PLAYER_PAUSE_ALREADY);
+    tp_frames(sim, 10);
+    UT_ASSERT(serverSimIsGamePaused(sim));
+
+    /* The console's resume, as resumegame makes it. */
+    UT_ASSERT(serverSimSetManualPause(sim, SIM_PAUSE_GAME, false,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    UT_ASSERT(!serverSimConsoleEndPlayerPause(sim));
+    UT_ASSERT(!serverSimIsGamePaused(sim));
+    uint32_t tick = serverSimGetTick(sim);
+    tp_frames(sim, 1);
+    UT_ASSERT(serverSimGetTick(sim) > tick);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_console_resume(void) {
+    char status[256];
+    ServerSim *sim = tp_make_game(1);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(!serverSimConsoleEndPlayerPause(sim));
+    UT_ASSERT(serverSimPlayerPause(sim, 1, true) == SIM_PLAYER_PAUSE_OK);
+    tp_frames(sim, 2 * TP_FPS);
+    serverSimFormatPauseStatus(sim, status, sizeof(status));
+    UT_ASSERT_MSG(strstr(status, "game: paused (player Bob, 2 s, 118 s left)") != NULL,
+                  "status: '%s'", status);
+
+    /* resumegame: the manual pause had nothing to end, the player's pause
+     * starts its countdown. */
+    UT_ASSERT(!serverSimSetManualPause(sim, SIM_PAUSE_GAME, false,
+                                       SIM_PAUSE_WHO_CONSOLE));
+    UT_ASSERT(serverSimConsoleEndPlayerPause(sim));
+    UT_ASSERT(sim->pause.timeout.resumer == SIM_PAUSE_WHO_CONSOLE &&
+              sim->pause.timeout.endReason == SIM_PAUSE_REASON_PLAYER);
+    UT_ASSERT(serverSimGetPlayerTimeoutCountdown(sim) ==
+              SIM_TIMEOUT_COUNTDOWN_SECONDS);
+    serverSimFormatPauseStatus(sim, status, sizeof(status));
+    UT_ASSERT_MSG(strstr(status, "game: paused (player Bob, 2 s, countdown 3 s)") != NULL,
+                  "status: '%s'", status);
+    UT_ASSERT_MSG(!serverSimConsoleEndPlayerPause(sim),
+                  "a second resume restarted the countdown");
+    tp_end_countdown(sim);
+    UT_ASSERT(!serverSimIsGamePaused(sim) && !serverSimIsPlayerTimeout(sim));
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_player_pause_command_codec(void) {
+    for (int v = 0; v < 2; v++) {
+        ClientCommand in;
+        ClientCommand out;
+        uint8_t buf[64];
+        size_t len = 0;
+        memset(&in, 0, sizeof(in));
+        in.type = CMD_PLAYER_PAUSE;
+        in.cmdSeq = 77 + (uint32_t)v;
+        in.u.playerPause.paused = (v == 1);
+        UT_ASSERT_MSG(commandCodecEncode(&in, buf, sizeof(buf), &len),
+                      "CMD_PLAYER_PAUSE must encode");
+        UT_ASSERT(buf[2] == PACKET_PLAYER_PAUSE);
+        memset(&out, 0, sizeof(out));
+        UT_ASSERT(commandCodecDecode(buf, len, &out));
+        UT_ASSERT(out.type == CMD_PLAYER_PAUSE && out.cmdSeq == in.cmdSeq &&
+                  out.u.playerPause.paused == (v == 1));
+        UT_ASSERT_MSG(!commandCodecDecode(buf, len - 1, &out),
+                      "a short packet must not decode");
+    }
+    return 0;
+}
+
+static CmdResult tp_apply(ServerSim *sim, int sender, int type, bool paused) {
+    ClientCommand cmd;
+    CmdResult r;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = (ClientCommandType)type;
+    cmd.cmdSeq = 1;
+    if (type == CMD_PLAYER_PAUSE) {
+        cmd.u.playerPause.paused = paused;
+    } else {
+        cmd.u.pauseSet.target = SIM_PAUSE_GAME;
+        cmd.u.pauseSet.paused = paused;
+    }
+    threadsWaitForMutex();
+    r = serverSimApplyCommand(sim, sender, &cmd);
+    threadsReleaseMutex();
+    return r;
+}
+
+int run_player_pause_command_dispatch(void) {
+    /* The setting on: Bob's command pauses the game and resumes it. */
+    ServerSim *sim = tp_make_game(2);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(tp_apply(sim, 1, CMD_PLAYER_PAUSE, true) == CMD_OK);
+    UT_ASSERT(serverSimIsGamePaused(sim) && serverSimGetPlayerTimeoutSlot(sim) == 1);
+    UT_ASSERT(tp_apply(sim, 0, CMD_PLAYER_PAUSE, true) == CMD_REJECT_BAD_STATE);
+    UT_ASSERT(tp_apply(sim, 0, CMD_PLAYER_PAUSE, false) == CMD_REJECT_COOLDOWN);
+    /* CMD_PAUSE_SET stays refused, the setting on or not. */
+    UT_ASSERT(tp_apply(sim, 1, CMD_PAUSE_SET, false) == CMD_REJECT_NOT_HOST);
+    UT_ASSERT(!serverSimIsManualPause(sim, SIM_PAUSE_GAME));
+    UT_ASSERT(tp_apply(sim, 1, CMD_PLAYER_PAUSE, false) == CMD_OK);
+    tp_end_countdown(sim);
+    UT_ASSERT(!serverSimIsGamePaused(sim));
+    UT_ASSERT(tp_apply(sim, 0, CMD_PLAYER_PAUSE, true) == CMD_REJECT_COOLDOWN);
+    /* A sender that holds no slot, as a spectator would be, is refused
+     * before the arm. */
+    UT_ASSERT(tp_apply(sim, MAX_TANKS, CMD_PLAYER_PAUSE, true) == CMD_REJECT_INVALID);
+    UT_ASSERT(tp_apply(sim, -1, CMD_PLAYER_PAUSE, true) == CMD_REJECT_INVALID);
+    serverSimDestroy(sim);
+
+    /* The setting at none: refused, and nothing is paused. */
+    sim = tp_make_game(0);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(tp_apply(sim, 0, CMD_PLAYER_PAUSE, true) == CMD_REJECT_LOCKED);
+    UT_ASSERT(serverSimGetPauseFlags(sim) == 0);
     serverSimDestroy(sim);
     return 0;
 }
