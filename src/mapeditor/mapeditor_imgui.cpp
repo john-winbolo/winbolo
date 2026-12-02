@@ -431,8 +431,12 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
 
 int mapEditorImguiUnsavedModal(void) {
     int result = 0;
+    const char *title = langGetText(STR_MAPEDIT_UNSAVED_TITLE);
+    /* An open box that BeginPopupModal closes with s_unsavedOpen cleared had
+     * its title-bar X clicked; that returns 3, the same as Cancel. */
+    bool wasOpen = ImGui::IsPopupOpen(title);
     static bool s_unsavedOpen = true; s_unsavedOpen = true;
-    if (ImGui::BeginPopupModal(langGetText(STR_MAPEDIT_UNSAVED_TITLE), &s_unsavedOpen,
+    if (ImGui::BeginPopupModal(title, &s_unsavedOpen,
                                ImGuiWindowFlags_AlwaysAutoResize |
                                ImGuiWindowFlags_NoMove)) {
         ImGui::TextUnformatted(langGetText(STR_MAPEDIT_UNSAVED_BLURB));
@@ -449,14 +453,21 @@ int mapEditorImguiUnsavedModal(void) {
             result = 3; ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
+    } else if (wasOpen && !s_unsavedOpen) {
+        result = 3;
     }
     return result;
 }
 
 bool mapEditorImguiErrorModal(const char *message) {
     bool dismissed = false;
+    const char *title = langGetText(STR_ERR_TITLE);
+    /* An open box that BeginPopupModal closes with s_meErrOpen cleared had
+     * its title-bar X clicked; report that as dismissed, the same as OK,
+     * so the caller clears the error and the next one opens the box. */
+    bool wasOpen = ImGui::IsPopupOpen(title);
     static bool s_meErrOpen = true; s_meErrOpen = true;
-    if (ImGui::BeginPopupModal(langGetText(STR_ERR_TITLE), &s_meErrOpen,
+    if (ImGui::BeginPopupModal(title, &s_meErrOpen,
                                ImGuiWindowFlags_AlwaysAutoResize |
                                ImGuiWindowFlags_NoMove)) {
         ImGui::TextWrapped("%s", message);
@@ -467,6 +478,8 @@ bool mapEditorImguiErrorModal(const char *message) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
+    } else if (wasOpen && !s_meErrOpen) {
+        dismissed = true;
     }
     return dismissed;
 }
