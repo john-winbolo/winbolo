@@ -352,6 +352,7 @@ static void gameFrontSetDefaultKeys(keyItems *keys) {
   keys->kiQuickMine    = DEFAULT_QUICKMINE;
   keys->kiPushToTalk   = DEFAULT_PUSHTOTALK;
   keys->kiMuteMic      = DEFAULT_MUTEMIC;
+  keys->kiPause        = DEFAULT_PAUSE;
   /* Smart-ping chord slots. The web client runs the same pie menu as the
      desktop (ping_overlay.cpp is in the wasm build and shared sdl3imgui.cpp
      drives it), so it starts on the same chords: Ctrl and Alt with the right
@@ -1541,6 +1542,12 @@ bool gameFrontConsumeRequestedTransition(openingStates *out) {
   return TRUE;
 }
 
+/* The desktop asks this when its menu bar's Settings item is chosen with no
+ * game running, to open the welcome screen's Settings. The browser has no
+ * menu bar outside a game, and its menu page opens Settings from its own
+ * row, so nothing here has to be told the menu is showing. */
+bool gameFrontIsAtWelcome(void) { return FALSE; }
+
 
 ServerSim *gameFrontGetServerSim(void) {
   return wasmServerSim;
@@ -1636,6 +1643,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   wasmPrefsSetInt("KEYS", "Quick Wall",     keys->kiQuickWall);
   wasmPrefsSetInt("KEYS", "Quick Pillbox",  keys->kiQuickPillbox);
   wasmPrefsSetInt("KEYS", "Quick Mine",     keys->kiQuickMine);
+  wasmPrefsSetInt("KEYS", "Pause",          keys->kiPause);
   wasmPrefsSetInt("KEYS", "Ping 1",         keys->kiPing[0]);
   wasmPrefsSetInt("KEYS", "Ping 2",         keys->kiPing[1]);
   wasmPrefsSetInt("KEYS", "Ping 3",         keys->kiPing[2]);

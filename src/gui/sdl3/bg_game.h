@@ -54,6 +54,13 @@ typedef struct BgGame {
      * only needs the scale mode re-applied, not a new sheet, so this is
      * checked separately from the generation. */
     GfxTextureFilter tilesFilter;
+    /* Multiple of the 1x sheet tilesTex was built at: tileLoaderAtlasScaleFor
+     * of the zoom the scene is drawn at. sheetScaleTried is the last scale a
+     * build was attempted at on this renderer and generation, so a build
+     * that failed is not tried again every frame; the old sheet keeps
+     * drawing until the zoom, the renderer or the tiles move. */
+    int          sheetScale;
+    int          sheetScaleTried;
     /* The padded copy of the moving sprites, off the same sheet as
      * tilesTex and on the same renderer, so a filtered sample does not
      * blend in the sprite packed next door (sprite_atlas.h). Built and

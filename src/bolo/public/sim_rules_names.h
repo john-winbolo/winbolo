@@ -327,8 +327,11 @@ typedef enum {
     X(man_dead_pill_terrain_speed, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)    \
     /* The shape of open ground an explosion catches a builder in: 0 the     \
        half-square circle, 1 the Mac Bolo box, 2 the Mac Bolo equivalent     \
-       area circle. */                                                       \
+       area circle. Last for the same reason. */                             \
     X(lgm_blast_shape, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_CONSTANT_BY_DESIGN) \
+    /* Whether pillboxes start the game at the speed the map file holds.     \
+       Last for the same reason. */                                          \
+    X(pill_start_from_map, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)           \
     /* What ground height does to movement: the speed a slope costs, and    \
        the step that is too tall to cross. */                               \
     X(height_slope_speed, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_PERCENT)         \

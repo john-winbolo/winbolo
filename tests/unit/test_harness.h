@@ -419,6 +419,15 @@ int run_allies_in_trees_classic_mode(void);
 int run_positional_sound_defaults(void);
 int run_positional_sound_classic_mode(void);
 int run_positional_sound_lobby_event(void);
+/* Pillboxes start at the normal fire rate unless the lobby option or the
+ * rule pill_start_from_map keeps the map's speeds
+ * (test_pills_start_calm.c). */
+int run_pills_start_calm_default(void);
+int run_pills_start_heated_lobby_option(void);
+int run_pills_start_heated_rule(void);
+int run_pills_start_heated_lobby_event(void);
+int run_pills_start_heated_map_change_resets(void);
+int run_pills_set_normal_speed_stops_cooldown(void);
 int run_lobby_mods_enabled_defaults(void);
 int run_lobby_mods_enabled_dispatch(void);
 int run_lobby_mods_enabled_codec(void);
@@ -516,6 +525,9 @@ int run_tick_core_passive_local_pumps_keys_half(void);
 int run_tick_core_lobby_preserves_parity(void);
 int run_transport_ticks_server_lifecycle(void);
 int run_local_join_slot_after_seated_bots(void);
+int run_client_front_pause_reasons_independent(void);
+int run_client_front_pause_repeat_reports_no_edge(void);
+int run_client_front_pause_outside_table_refused(void);
 int run_await_join_connected_immediate(void);
 int run_await_join_lobby_latch(void);
 int run_await_join_timeout_and_error(void);
@@ -3725,6 +3737,9 @@ int run_skin_density_scan(void);
 int run_sheet_bleed_edges(void);
 int run_sheet_no_key_under_alpha(void);
 int run_bmp_sheet_no_key_under_alpha(void);
+/* The tile sheet scale a view builds for a draw zoom
+ * (tileLoaderAtlasScaleFor, test_skin_density.c). */
+int run_tile_atlas_scale_for(void);
 
 /* The ring of texels around a sprite slot, on the padded atlas the tank,
  * shell and LGM drawers sample and on the packed sheet it is copied out

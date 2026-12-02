@@ -113,12 +113,6 @@ static NSMenuItem *s_lv_fullScreenItem     = nil;
 
 static int s_lv_zoomStepsBuilt = -1;   /* Zoom submenu's per-step items rebuilt on count change. */
 
-static void lv_push_sdl_quit(void) {
-    SDL_Event ev;
-    SDL_zero(ev);
-    ev.type = SDL_EVENT_QUIT;
-    SDL_PushEvent(&ev);
-}
 
 @interface LVMenuBridge : NSObject
 - (void)onQuit:(id)sender;
@@ -209,7 +203,7 @@ static void lv_push_sdl_quit(void) {
     if (lv_screenSpecIsLiveMode()) {
         lv_imgui_spectator_leave_request();
     } else {
-        lv_push_sdl_quit();
+        logViewerRequestReturn();
     }
 }
 - (void)onLeaveSpectating:(id)sender {
@@ -1113,6 +1107,14 @@ void lv_mac_menubar_install(struct SDL_Window *win, struct LogViewerState *lvSta
     s_lv_zoomStepsBuilt = -1;
 
     [NSApp setMainMenu:mainMenu];
+}
+
+void lv_mac_menubar_set_enabled(bool enabled) {
+    NSMenu *mainMenu = [NSApp mainMenu];
+    /* Item 0 is the application menu. */
+    for (NSInteger i = 1; i < [mainMenu numberOfItems]; i++) {
+        [[mainMenu itemAtIndex:i] setEnabled:(enabled ? YES : NO)];
+    }
 }
 
 void lv_mac_menubar_uninstall(void) {

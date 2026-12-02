@@ -1832,6 +1832,8 @@
 #define STR_DLGLOBBY_ALLIES_TREES_TIP       2012
 #define STR_DLGLOBBY_POSITIONAL_SOUND_CB    2694
 #define STR_DLGLOBBY_POSITIONAL_SOUND_TIP   2695
+#define STR_DLGLOBBY_PILLS_HEATED_CB        4005
+#define STR_DLGLOBBY_PILLS_HEATED_TIP       4006
 /* Map overview live block, and what blocks sight inside it */
 #define STR_DLGLOBBY_OVERVIEW_WINDOW        2154
 #define STR_DLGLOBBY_OVERVIEW_WINDOW_TIP    2155
@@ -2034,6 +2036,18 @@
 
 /* Key setup — self-mute binding */
 #define STR_DLGKEYSETUP_MUTEMIC                 2059
+
+/* Key setup — pause game binding */
+#define STR_DLGKEYSETUP_PAUSE                   4007
+
+/* WinBolo menu — pause and resume a single player game */
+#define STR_MENU_PAUSE_GAME                     4008
+#define STR_MENU_RESUME_GAME                    4009
+
+/* Game view — the note shown while the player has paused a single player
+   game, and its button that resumes it */
+#define STR_PAUSE_NOTE                          4010
+#define STR_PAUSE_RESUME                        4011
 
 /* Players panel — microphone state icon */
 #define STR_PLAYER_TIP_VOICE_TALKING            2044
@@ -3125,7 +3139,8 @@
  * Viewer's strings took 3470, 3471 and 3480 to 3484 since, and the lobby's
  * IPv6 reachability text took 3429, so 3430 to 3469, 3472 to 3477 and 3479
  * are left free. The three height rules and tank_free_steering came after
- * those and took 3954 to 3957, the next free numbers at the end. The
+ * those and took 3954 to 3957, the next free numbers at the end, and
+ * pill_start_from_map took 4004, the next free one at the end after that. The
  * order of the block is SIM_RULE_LIST's throughout, which is the order that
  * matters, and a hole in the numbers costs nothing: langTable is searched by
  * id rather than indexed by it. */
@@ -3291,6 +3306,7 @@
 #define STR_RULE_DESC_height_sight               3956
 #define STR_RULE_DESC_tank_free_steering         3957
 #define STR_RULE_DESC_lgm_blast_shape            3478
+#define STR_RULE_DESC_pill_start_from_map        4004
 
 /* Rule range wording */
 
@@ -3792,14 +3808,14 @@
 /* The switch in the corner of a map preview between the flat map and the
  * map in 3D, its tooltips, the reset button shown in 3D, and why the switch
  * cannot be used. */
-#define STR_MAPPREVIEW_TO_3D_TIP                 4004
-#define STR_MAPPREVIEW_TO_2D_TIP                 4005
-#define STR_MAPPREVIEW_RESET                     4006
-#define STR_MAPPREVIEW_RESET_TIP                 4007
-#define STR_MAPPREVIEW_3D_NEXT_START             4008
-#define STR_MAPPREVIEW_3D_NEVER                  4009
-#define STR_DLGSETTINGS_3D_TANK_FLAGS            4010
-#define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4011
+#define STR_MAPPREVIEW_TO_3D_TIP                 4012
+#define STR_MAPPREVIEW_TO_2D_TIP                 4013
+#define STR_MAPPREVIEW_RESET                     4014
+#define STR_MAPPREVIEW_RESET_TIP                 4015
+#define STR_MAPPREVIEW_3D_NEXT_START             4016
+#define STR_MAPPREVIEW_3D_NEVER                  4017
+#define STR_DLGSETTINGS_3D_TANK_FLAGS            4018
+#define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4019
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler

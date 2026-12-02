@@ -222,7 +222,8 @@ BYTE pillsGetNumPills(pillboxes *value);
 *  the rest of the code can trust. The scenario arms that
 *  write a pill's armour and its speed rely on that clamp
 *  and on the cooldown it arms alongside speed, which is
-*  why this one clamps where basesSetBase does not.
+*  why this one clamps where basesSetBase does not. A
+*  speed written at the normal interval stops the cooldown.
 *
 *ARGUMENTS:
 *  sim     - Pointer to the game sim
@@ -1081,6 +1082,11 @@ BYTE pillsRemoveBorderPills(pillboxes *value);
 /* Clamps every pillbox against the sim's gameplay caps. Called by
    mapClampToRules once a sim owns the records; see bolo_map.h. */
 void pillsClampToRules(struct GameSim *sim, pillboxes *value);
+/* How many pillboxes fire faster than the normal interval. See pillbox.c. */
+BYTE pillsCountHeated(struct GameSim *sim, pillboxes *value);
+/* Puts every pillbox that fires faster than the normal interval back at it
+   and stops its cooldown. Returns how many were changed. See pillbox.c. */
+BYTE pillsCalmAll(struct GameSim *sim, pillboxes *value);
 /* Raises every pillbox to the sim's armour cap — the same walk the other way
    round, for a scenario that raises the cap and asks for the map to start at
    it. Called by serverSimScenarioFillWorldToRules, which writes the records. */

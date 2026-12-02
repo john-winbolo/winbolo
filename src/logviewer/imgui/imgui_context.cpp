@@ -111,6 +111,13 @@ void lv_imgui_context_shutdown(void) {
     g_renderer = nullptr;
 }
 
+/* The viewer's font, loaded again for the language as it is now. Between
+ * frames, with the viewer's context current. */
+static void lvRebuildFont(void) {
+    ImGui::GetIO().Fonts->Clear();
+    imguiLoadBoloFont(18.0f);
+}
+
 void lv_imgui_context_run_outside(void (*fn)(void)) {
     ImGui::SetCurrentContext(nullptr);
     fn();
@@ -122,14 +129,16 @@ void lv_imgui_context_run_outside(void (*fn)(void)) {
     ImGuiIO &io = ImGui::GetIO();
     io.ClearInputKeys();
     io.ClearInputMouse();
-    io.Fonts->Clear();
-    imguiLoadBoloFont(18.0f);
+    lvRebuildFont();
 }
 
 void lv_imgui_context_run_inside(void (*fn)(void)) {
     ImGuiContext *outer = ImGui::GetCurrentContext();
     if (!g_context) return;
     ImGui::SetCurrentContext(g_context);
+    /* The language may have been changed in the window since the viewer's
+     * font was built, and a language with its own script needs its glyphs. */
+    lvRebuildFont();
     fn();
     ImGui::SetCurrentContext(outer);
 }

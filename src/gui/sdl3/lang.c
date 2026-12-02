@@ -2373,6 +2373,18 @@ static const LangEntry langTable[] = {
     /* Key setup — self-mute binding */
     {2059, "Mute microphone"},
 
+    /* Key setup — pause game binding */
+    {4007, "Pause Game"},
+
+    /* WinBolo menu — pause and resume a single player game */
+    {4008, "Pause Game"},
+    {4009, "Resume Game"},
+
+    /* Game view — the note shown while the player has paused a single player
+       game, and its button that resumes it */
+    {4010, "Paused"},
+    {4011, "Resume"},
+
     /* Voice settings — which microphone and which speakers voice uses */
     {2060, "Microphone"},
     {2061, "Playback device"},
@@ -3046,14 +3058,17 @@ static const LangEntry langTable[] = {
     {4001, "Server overruns"},
     {4002, ", "},
     {4003, ")"},
-    {4004, "Show the map in 3D"},
-    {4005, "Show the flat map"},
-    {4006, "Reset"},
-    {4007, "Back to the whole map. Right-drag to turn and tilt, drag to move, wheel to zoom."},
-    {4008, "The 3D map needs the GPU renderer, which WinBolo was started without."},
-    {4009, "The 3D view cannot be drawn with this graphics driver."},
-    {4010, "Flags on tanks"},
-    {4011, "Each tank flies its player's country flag on its aerial, or the bot chip for a bot. Off, or for a player whose country is not known, the tank flies a pennant in its team colour."},
+    {4004, "Whether pillboxes start the game at the fire rate the map file gives them. Off is the default: every pillbox starts at the normal rate, pill_attack_ticks. On, a pillbox the map starts heated fires faster than normal at the start of the game and cools down from there. The lobby's Pillboxes start heated option does the same for one game."},
+    {4005, "Pillboxes start heated"},
+    {4006, "This map has pillboxes that start heated: they fire faster than normal until they cool down. Tick this to keep them heated when the game starts. Unticked, every pillbox starts at its normal rate."},
+    {4012, "Show the map in 3D"},
+    {4013, "Show the flat map"},
+    {4014, "Reset"},
+    {4015, "Back to the whole map. Right-drag to turn and tilt, drag to move, wheel to zoom."},
+    {4016, "The 3D map needs the GPU renderer, which WinBolo was started without."},
+    {4017, "The 3D view cannot be drawn with this graphics driver."},
+    {4018, "Flags on tanks"},
+    {4019, "Each tank flies its player's country flag on its aerial, or the bot chip for a bot. Off, or for a player whose country is not known, the tank flies a pennant in its team colour."},
     {2810, "Whether a pillbox may pick a tank as its target."},
     {2860, "+ {number} others"},
     {2861, "+ 1 other"},

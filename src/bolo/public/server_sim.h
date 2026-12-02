@@ -2860,6 +2860,17 @@ uint8_t     serverSimGetOverviewWindow(const ServerSim *sim);
 void        serverSimSetLineOfSight(ServerSim *sim, uint8_t mode);
 uint8_t     serverSimGetLineOfSight(const ServerSim *sim);
 
+/* Pillboxes start heated — whether a game starts each pillbox at the speed
+ * the map file gives it. Off, the default, starts every pillbox at the
+ * normal interval, because many maps hold a faster speed nobody chose. The
+ * host owns it from the lobby (LST_PILLS_START_HEATED) and the dedicated
+ * server's -mappillheat sets it for every map. A host's choice lasts until
+ * the map changes, and -lock mappillheat (LOBBY_LOCK_PILLS_HEATED) stops a
+ * host changing it. The rule pill_start_from_map keeps the map's speeds
+ * too, whatever this holds. */
+void        serverSimSetPillsStartHeated(ServerSim *sim, bool on);
+bool        serverSimGetPillsStartHeated(const ServerSim *sim);
+
 /* Smart pings — whether a client may drop a ping marker on the map. The
  * host owns it from the lobby (LST_SMART_PINGS_OFF), and the server
  * refuses CMD_PING outright while it is set, so a modified client gains

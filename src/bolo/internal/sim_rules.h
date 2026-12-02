@@ -272,6 +272,11 @@ typedef struct SimRules {
                                         circle, the classic value
                                         (LGM_BLAST_SHAPE_*) */
 
+    /* ---- Starting pillbox speed ---- appended to preserve rule indices */
+    int32_t pill_start_from_map;     /* pillboxes start the game at the
+                                        speed the map file holds; 0 starts
+                                        every one at pill_attack_ticks */
+
     /* ---- Ground height ---- appended to preserve rule indices.
      * Both are 0 in the classic table, where a height does nothing; on a
      * flat map they do nothing at any value. Heights are in

@@ -1238,6 +1238,7 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     src/gui/sdl3/gamefront.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
+    src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_common.c
     src/client_frontend/client_frontend_sp.c
     src/bolo/lobby_bot_pools_json.c
@@ -2139,6 +2140,7 @@ set(CLIENT_SOURCES
     src/gui/sdl3/winbolo.c src/gui/sdl3/gamefront.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
+    src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_common.c
     src/client_frontend/client_frontend_sp.c
     src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp
@@ -4660,6 +4662,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The positional-sound setting: apply, classic mode, lock and the
     # lobby-settings byte.
     tests/unit/test_positional_sound_settings.c
+    # Pillboxes start at the normal fire rate unless the game keeps the
+    # map's speeds.
+    tests/unit/test_pills_start_calm.c
     tests/unit/test_lobby_mods_enabled.c
     # The dedicated server's -mod, -mod-required and -mod-locked: name
     # matching, the CMD_SET_SCRIPT_LIST refusals, the re-apply at each new
@@ -4748,12 +4753,15 @@ set(WINBOLO_UNITTESTS_SOURCES
     # is emscripten-only but the parse compiles everywhere).
     tests/unit/test_proxy_meta_parse.c
     # Shared client-frontend cores: the tick cadence (keys-half pump gated
-    # on clientSimTransportTicksServer) and the connect/landing wait. The
-    # core sources compile here against the stubs in the test files;
-    # client_frontend_common.c stays out (it drags the sdl3 draw layer).
+    # on clientSimTransportTicksServer), the connect/landing wait and the
+    # table of pause reasons. The core sources compile here against the
+    # stubs in the test files; client_frontend_common.c stays out (it drags
+    # the sdl3 draw layer).
     src/client_frontend/client_frontend_tick.c
+    src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_connect.c
     tests/unit/test_client_frontend_tick.c
+    tests/unit/test_client_frontend_pause.c
     tests/unit/test_await_join.c
     tests/unit/test_net_impair.c
     tests/unit/test_srv_impair_peer.c
@@ -6140,6 +6148,12 @@ set(_unit_test_names
     positional_sound_defaults
     positional_sound_classic_mode
     positional_sound_lobby_event
+    pills_start_calm_default
+    pills_start_heated_lobby_option
+    pills_start_heated_rule
+    pills_start_heated_lobby_event
+    pills_start_heated_map_change_resets
+    pills_set_normal_speed_stops_cooldown
     lobby_mods_enabled_defaults
     lobby_mods_enabled_dispatch
     lobby_mods_enabled_codec
@@ -7566,6 +7580,9 @@ set(_unit_test_names
     tick_core_lobby_preserves_parity
     transport_ticks_server_lifecycle
     local_join_slot_after_seated_bots
+    client_front_pause_reasons_independent
+    client_front_pause_repeat_reports_no_edge
+    client_front_pause_outside_table_refused
     await_join_connected_immediate
     await_join_lobby_latch
     await_join_timeout_and_error
@@ -7686,6 +7703,7 @@ set(_unit_test_names
     sheet_bleed_edges
     sheet_no_key_under_alpha
     bmp_sheet_no_key_under_alpha
+    tile_atlas_scale_for
     sprite_atlas_isolated
     sprite_atlas_lookup
     sprite_atlas_packed_sheet_unsafe

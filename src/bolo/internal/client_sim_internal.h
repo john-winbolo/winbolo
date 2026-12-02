@@ -490,6 +490,13 @@ struct ClientSim {
                                      * lobby-settings event, false until the
                                      * first one lands, which plays every
                                      * sound centred */
+    bool             lobbyPillsStartHeated; /* the game will start each
+                                     * pillbox at the speed the map file
+                                     * gives it; raw mirror of the
+                                     * lobby-settings event */
+    uint8_t          lobbyHeatedPillCount; /* how many of the lobby map's
+                                     * pillboxes start faster than normal;
+                                     * raw mirror of the same event */
     uint8_t          overviewWindow; /* OverviewWindow the server asked for */
     uint8_t          lineOfSight;     /* LineOfSightMode the server asked for */
     bool             lobbySmartPingsOff; /* the server refuses smart pings; raw

@@ -154,6 +154,7 @@ void serverSimResetLobbyToDefaults(ServerSim *sim) {
         sim->lineOfSight         = sim->originalLobbySettings.lineOfSight;
         sim->smartPingsOff       = sim->originalLobbySettings.smartPingsOff;
         sim->modsOff             = sim->originalLobbySettings.modsOff;
+        sim->pillsStartHeated    = sim->originalLobbySettings.pillsStartHeated;
     }
 
     /* A fresh lobby always starts with slot 0 as host, regardless of who
@@ -1678,6 +1679,25 @@ static void serverSimResetScenarioSeats(ServerSim *sim) {
     }
 }
 
+/* Every pillbox the map starts faster than the normal interval, back at it,
+ * unless this game keeps the map's speeds: the rule pill_start_from_map, set
+ * by a script the map or the host brought, or the lobby's Pillboxes start
+ * heated option.
+ *
+ * Many maps hold a faster speed that nobody chose, and a game on one opened
+ * with pillboxes firing at about twice the normal rate for the first half
+ * minute. Both starts call this after the boot has written the game's rules,
+ * so the normal interval is that game's own, and before on_setup, so a
+ * script that writes a speed there still has the last word. It runs before
+ * the first tick and before the opening snapshot, which is what carries the
+ * speeds to every client. */
+static void serverSimCalmStartingPills(ServerSim *sim) {
+    if (sim->pillsStartHeated || sim->sim.rules.pill_start_from_map != 0) {
+        return;
+    }
+    pillsCalmAll(&sim->sim, &sim->sim.pb);
+}
+
 void serverSimStartGameInPlace(ServerSim *sim) {
     BYTE i;
 
@@ -1818,6 +1838,7 @@ void serverSimStartGameInPlace(ServerSim *sim) {
      * setup window is open across it, so the funnel takes the ops it
      * issues although the start has not finished; the publish below then
      * carries whatever rules those ops set. */
+    serverSimCalmStartingPills(sim);
     serverSimScenarioStartCall(sim, sim->scenarioRoundStart,
                                sim->scenarioRoundStartCtx);
 
@@ -1975,6 +1996,7 @@ void serverSimStartGame(ServerSim *sim) {
      * running, and the setup window is open across the call so the funnel
      * takes the ops it issues. The publish below carries whatever rules
      * those ops set. */
+    serverSimCalmStartingPills(sim);
     serverSimScenarioStartCall(sim, sim->scenarioRoundStart,
                                sim->scenarioRoundStartCtx);
 
