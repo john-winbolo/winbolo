@@ -1,0 +1,172 @@
+# 8v8 tier bench
+
+This bench tests the GoalHunter bot tier levers, one at a time.
+
+Each game has 16 bots in two teams of 8 (players 0-7 are team 1, players 8-15
+are team 2). All bots play at tier 10. In a game with a change, one team gets
+one field of its tier row changed (`cfg=BENCH_ROW_OVERRIDE`). Odd games
+change team 2. Even games change team 1. This puts the change on each start
+side equally.
+
+- 13 rows: row 00 is the control (no change), rows 01-12 each change one lever.
+- 10 games for each row on each map.
+- 3 maps: `DH-Oil Rig.map`, `Bob's Country Bunker rev. 1.1.map`,
+  `Chew Toy 3.map` (all in `data/maps`).
+- 13 x 10 x 3 = 390 games. `jobs.txt` lists them all.
+
+| row | change |
+|-----|--------|
+| 00 | control (no change) |
+| 01 | dij_short=400:dij_long=25 |
+| 02 | scan_step=45 |
+| 03 | pp_spread=50 |
+| 04 | ttl_mult=4 |
+| 05 | eval_iv=5 |
+| 06 | wsim=false |
+| 07 | place_r=2 |
+| 08 | tank_step=45 |
+| 09 | dbl_spread=25:dbl_split=50 |
+| 10 | pt2_eval=old |
+| 11 | pt2_angle_step=2 |
+| 12 | capture_route=off |
+
+Note: for now the runner skips 30 jobs: the odd games of rows 01 and 09.
+Their override text is longer than the 44 characters the server keeps, so
+the server would drop it and the game would be a control game. The runner
+log names these jobs at the start.
+
+The three machines share the 390 games. Machine 1 plays the jobs whose
+index mod 3 is 0, machine 2 the ones with 1, machine 3 the ones with 2.
+Each machine gets 130 games. No game is played twice.
+
+## What you need
+
+- Windows 10/11 (Linux works too).
+- Git, CMake 3.28 or newer, Visual Studio 2022 with C++ (on Windows).
+- Python 3.8 or newer. It uses only the standard library.
+
+## Build
+
+From the repository root, on branch `jm-8v8-tierbench`:
+
+```
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --target WinBoloDS
+```
+
+The first configure downloads the libraries and can take a long time.
+
+After the build, find `WinBoloDS.exe` (on Linux, `WinBoloDS`). The runner
+looks in `build/Release` and then in `build`. The build copies the bot
+scripts to a `Brains/GoalHunter` folder next to the exe. Make sure that
+`Brains/GoalHunter/init.lua` is there.
+
+If the exe is in another place, give `--ds <path to exe>`.
+
+## Run
+
+Windows (in `cmd`, from `bench\tierbench`):
+
+```
+run_bench.cmd <slots> <machine>
+run_bench.cmd 2 1
+```
+
+Linux, macOS or Git Bash (from `bench/tierbench`):
+
+```
+./run_bench.sh <slots> <machine>
+./run_bench.sh 2 1
+```
+
+`<machine>` is 1, 2 or 3. Give each machine a different number.
+`<slots>` is how many games the machine plays at the same time.
+
+Each game goes in `results/<job>/` (for example `results/oil_r03_g04/`), with
+`cmdline.txt`, `meta.txt`, `commit.txt`, `final.json`, `stdout.txt`,
+`stderr.txt`, `snap.jsonl` and a replay. `results/runner_machine<N>.log`
+has one line for each game start and end.
+
+To test one game first:
+
+```
+python run_bench.py --one oil_r00_g01
+```
+
+### Stop and continue
+
+Push Ctrl-C one time. The runner tells each game to quit and waits. The
+stopped games are not counted and go back in the queue. To continue, start
+the same command again. Games that are done are not played again.
+
+A game that ends with no `final.json` (for example a crash) stays done.
+To play it again, delete `results/claims/<job>` and start the runner again.
+
+### Other options
+
+| option | default | what it does |
+|--------|---------|--------------|
+| `--ds PATH` | `build/Release/WinBoloDS.exe` | the server exe |
+| `--brain PATH` | `Brains/GoalHunter/init.lua` next to the exe | the bot |
+| `--out DIR` | `results` | where the games go |
+| `--threads N` | 12 | `-threads` for each game |
+| `--port-base P` | 27600 | slot N uses UDP port P+N |
+| `--max-hours H` | 8 | tell a game to quit after H hours |
+
+## How many slots
+
+A game has 16 bots. Each bot must finish its think in its time each tick
+(16 ms). If the CPU is too busy, bots run late and the results are not
+good. So use fewer slots, not more.
+
+Start with these, and check them on the first games:
+
+| CPU | cores / threads | slots |
+|-----|-----------------|-------|
+| Ryzen 9 9900X | 12 / 24 | 2 |
+| i7-13700 | 16 (8P + 8E) / 24 | 2 |
+| i9-10900 | 10 / 20 | 1 |
+
+How to check: open `results/<job>/stdout.txt` of a running game. Every few
+minutes it writes an "Overrun stats" block. Find the line with
+`total overruns=a/b (x%)`. The runner log also writes this figure at the end
+of each game. Keep it below 0.5%. If it is higher, use one slot less. If it
+stays near 0% with the CPU less than 60% busy, you can try one slot more.
+
+`stderr.txt` also has one `[mem ...]` line every minute (memory and tick).
+
+Do not use the machine for other heavy work during the bench.
+
+## Send the results back
+
+We need these files from each game folder in `results/`: `final.json`,
+`meta.txt`, `cmdline.txt` and `stdout.txt` (`stdout.txt` has the overrun
+figures). We also need `results/runner_machine<N>.log`.
+
+This command makes the zip, with one folder for each game
+(Windows: `py -3` in place of `python` if needed):
+
+```
+python run_bench.py --pack --machine 1
+```
+
+It writes `bench/tierbench/results_machine1.zip`. Send that file back. Do
+not send the replays (`*.wbv`) or `snap.jsonl` unless we ask; they are big.
+
+## Summary
+
+```
+python summary.py results
+```
+
+You can give more than one folder (for example the unzipped results of all
+three machines). For each map and row it shows W-L-T (wins, losses, ties)
+of the changed team. The score of a team is the pillboxes plus the bases it
+owns at the end. Row 00 shows team 1 against team 2.
+
+The class of a row:
+
+- KEEP: better (W > L) on one map or more, and worse (W < L) on none.
+- STUDY: better on one map and worse on another.
+- DROP: better on none and worse on one map or more.
+- EVEN: better on none and worse on none.
