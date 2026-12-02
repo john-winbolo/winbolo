@@ -53,9 +53,7 @@
 #include "../gui/ping_kinds.h"
 #include "../gui/sdl3/ping_icons.h"   /* pingIconsInit -- the replay shares the game's icons */
 #include "../gui/sdl3/ping_marker.h"  /* pingMarkerDraw */
-#include "scenario_panel.h"           /* SCN_MARKERS_MAX */
-#include "lv_scripts.h"               /* lv_screenGetScripts -- no backend.h */
-#include "lv_region_rect.h"           /* lvRegionScreenRect */
+#include "lv_scripts.h"               /* LV_SCRIPTS_REGIONS_MAX -- no backend.h */
 #include "lv_ping_view.h"             /* LvPingShown */
 
 #include "game_view.h"
@@ -69,20 +67,23 @@
 /* --- Logviewer-side accessors. Declared extern (no logviewer header
  *     include) so this TU stays on bolo types. --- */
 extern int  lv_screenGetPings(LvPingShown *out, int max);
-/* lv_presentation.h and draw.h: a scenario marker's square for the followed
-   player, and the viewer's drawing of one. */
-extern bool lv_screenMarkerPlace(BYTE id, BYTE *mx, BYTE *my, BYTE *colour);
-extern void lv_drawScnMarker(SDL_Renderer *renderer, BYTE colour,
-                             float cx, float cy, float tileW, float tileH,
-                             uint32_t nowMs);
-/* draw.h and imgui_main_menu.h: a declared region's name and outline, and
-   whether Options -> Regions is on. */
+/* draw.h and imgui_main_menu.h: a declared region's name, and whether
+   Options -> Regions is on. */
 extern SDL_Texture *lv_drawRegionName(SDL_Renderer *renderer, TTF_Font *font,
                                       const char *name, int *outW, int *outH);
-extern void lv_drawRegion(SDL_Renderer *renderer, float x, float y,
-                          float w, float h, float tileH,
-                          SDL_Texture *name, int nameW, int nameH);
 extern bool lv_g_show_regions;
+/* draw.h: every scenario marker the followed player would see and every
+   declared region, placed from where map square (0, 0) lands and a square's
+   size. */
+extern void lv_drawScnMarkers(SDL_Renderer *renderer, float mapX, float mapY,
+                              float tileW, float tileH,
+                              const SDL_Rect *squares);
+extern void lv_drawRegions(SDL_Renderer *renderer, float mapX, float mapY,
+                           float tileW, float tileH, float viewX, float viewY,
+                           float viewW, float viewH,
+                           SDL_Texture *(*nameFor)(SDL_Renderer *renderer,
+                                                   int index, const char *name,
+                                                   int *outW, int *outH));
 
 /* The declared regions' names, rendered once and kept: this view is redrawn
  * every frame, where the overview renders its names only when it repaints. An
@@ -817,36 +818,7 @@ void lv_drawOverviewPingsFlush(void) {
   tankLabelCacheFlush(&s_overviewPingNames);
 }
 
-/* --- Scenario map markers -----------------------------------------
- * The markers the camera tank's player would see, on the same squares the
- * pings use and with the same arithmetic. The view is redrawn every frame,
- * so they breathe on the wall clock whether the replay is playing or not. */
-static void gv_drawScnMarkers(SDL_Renderer *renderer,
-                              int originX, int originY, int tileW, int tileH,
-                              int edgeX, int edgeY) {
-  uint32_t now = (uint32_t)SDL_GetTicks();
-  BYTE id;
-
-  for (id = 0; id < SCN_MARKERS_MAX; id++) {
-    BYTE mx, my, colour;
-    float cx, cy;
-
-    if (!lv_screenMarkerPlace(id, &mx, &my, &colour)) continue;
-    cx = (float)originX
-       + ((float)mx + 0.5f - (float)(lv_screenGetXOffset() + 1)) * (float)tileW
-       - (float)edgeX;
-    cy = (float)originY
-       + ((float)my + 0.5f - (float)(lv_screenGetYOffset() + 1)) * (float)tileH
-       - (float)edgeY;
-    lv_drawScnMarker(renderer, colour, cx, cy, (float)tileW, (float)tileH, now);
-  }
-}
-
-/* --- Declared regions ---------------------------------------------
- * The regions the recording's scripts.json declares, while Options -> Regions
- * is on, placed with the pings' arithmetic: the view shows squares
- * xOffset+1 onward from (originX, originY), panned by edgeX/edgeY. Inside the
- * step-3 clip, so an outline or a name crossing the border is cut there. */
+/* --- Declared regions' names --------------------------------------- */
 static void gv_flushRegionNames(void) {
   int i;
 
@@ -860,46 +832,23 @@ static void gv_flushRegionNames(void) {
   }
 }
 
-static void gv_drawRegions(SDL_Renderer *renderer,
-                           int originX, int originY, int tileW, int tileH,
-                           int edgeX, int edgeY) {
-  const LvScripts *scripts = lv_screenGetScripts();
-  LvRegionView view;
-  int count, i;
+/* The name of the region at index as this view draws it, for lv_drawRegions:
+ * the kept texture while its name and the zoom match, otherwise rendered again
+ * in the label font. */
+static SDL_Texture *gv_regionName(SDL_Renderer *renderer, int index,
+                                  const char *name, int *outW, int *outH) {
+  GvRegionName *label = &s_regionNames[index];
 
-  if (!lv_g_show_regions || scripts == NULL) return;
-  count = scripts->regionCount;
-  if (count > LV_SCRIPTS_REGIONS_MAX) count = LV_SCRIPTS_REGIONS_MAX;
-  if (count <= 0) return;
-
-  view.mapX  = (float)originX - (float)edgeX
-             - (float)(lv_screenGetXOffset() + 1) * (float)tileW;
-  view.mapY  = (float)originY - (float)edgeY
-             - (float)(lv_screenGetYOffset() + 1) * (float)tileH;
-  view.tileW = (float)tileW;
-  view.tileH = (float)tileH;
-  view.viewX = (float)originX;
-  view.viewY = (float)originY;
-  view.viewW = (float)(MAIN_SCREEN_SIZE_X * tileW);
-  view.viewH = (float)(MAIN_SCREEN_SIZE_Y * tileH);
-
-  for (i = 0; i < count; i++) {
-    const LvScriptRegion *r = &scripts->regions[i];
-    GvRegionName *label = &s_regionNames[i];
-    LvRegionRect rect;
-
-    if (!lvRegionScreenRect(&view, r->x, r->y, r->w, r->h, &rect)) continue;
-
-    if (label->zoom != s_zoom || SDL_strcmp(label->name, r->name) != 0) {
-      if (label->tex != NULL) SDL_DestroyTexture(label->tex);
-      label->tex = lv_drawRegionName(renderer, s_fonts[3], r->name,
-                                     &label->w, &label->h);
-      label->zoom = s_zoom;
-      SDL_strlcpy(label->name, r->name, sizeof(label->name));
-    }
-    lv_drawRegion(renderer, rect.x, rect.y, rect.w, rect.h, (float)tileH,
-                  label->tex, label->w, label->h);
+  if (label->zoom != s_zoom || SDL_strcmp(label->name, name) != 0) {
+    if (label->tex != NULL) SDL_DestroyTexture(label->tex);
+    label->tex = lv_drawRegionName(renderer, s_fonts[3], name,
+                                   &label->w, &label->h);
+    label->zoom = s_zoom;
+    SDL_strlcpy(label->name, name, sizeof(label->name));
   }
+  *outW = label->w;
+  *outH = label->h;
+  return label->tex;
 }
 
 /* --- Frame assembly (mirrors sdl3DrawMainScreen step-for-step) ---- */
@@ -1002,11 +951,27 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
   gv_drawPings(renderer, originX, originY, tileW, tileH, edgeX, edgeY);
 
   /* A scenario's markers, on the ground beside the pings and inside the
-   * same clip. */
-  gv_drawScnMarkers(renderer, originX, originY, tileW, tileH, edgeX, edgeY);
+   * same clip: the markers the camera tank's player would see, placed with
+   * the pings' arithmetic. The view shows squares xOffset+1 onward from
+   * (originX, originY), panned by edgeX/edgeY, so square (0, 0) lands at
+   * (mapX, mapY). Every marker is drawn and the clip trims the ones off the
+   * view. The view is redrawn every frame, so they breathe on the wall
+   * clock whether the replay is playing or not. */
+  const float mapX = (float)originX - (float)edgeX
+                   - (float)(lv_screenGetXOffset() + 1) * (float)tileW;
+  const float mapY = (float)originY - (float)edgeY
+                   - (float)(lv_screenGetYOffset() + 1) * (float)tileH;
+  lv_drawScnMarkers(renderer, mapX, mapY, (float)tileW, (float)tileH, NULL);
 
-  /* The declared regions, on the ground beside the markers. */
-  gv_drawRegions(renderer, originX, originY, tileW, tileH, edgeX, edgeY);
+  /* The declared regions, on the ground beside the markers, while Options ->
+   * Regions is on. Inside the same clip, so an outline or a name crossing
+   * the border is cut there. */
+  if (lv_g_show_regions) {
+    lv_drawRegions(renderer, mapX, mapY, (float)tileW, (float)tileH,
+                   (float)originX, (float)originY,
+                   (float)(MAIN_SCREEN_SIZE_X * tileW),
+                   (float)(MAIN_SCREEN_SIZE_Y * tileH), gv_regionName);
+  }
 
   /* Steps 4-5 — sprites. lv_screenUpdate already populated tks/shells/
    * lgmList just before calling us via lv_drawMainScreen. */

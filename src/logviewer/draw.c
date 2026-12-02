@@ -120,7 +120,7 @@ static int s_maxTexturePx = 0;
 
 /* The font the scenario region names are drawn into the target with. It is
    opened at LV_REGION_NAME_PT, its size at a target scale of 1, and made
-   larger with the target's scale (lvDrawRegions), so a name takes the same
+   larger with the target's scale (lv_drawMainScreen), so a name takes the same
    part of the map at every scale and is sharp on it. lvRegionNameScale is
    the scale it is at now, which the names kept in lvRegionNames were
    rendered for. */
@@ -407,6 +407,61 @@ void lv_drawRegion(SDL_Renderer *renderer, float x, float y, float w, float h,
         SDL_RenderTexture(renderer, name, NULL, &dst);
     }
     SDL_SetRenderDrawBlendMode(renderer, oldBlend);
+}
+
+void lv_drawScnMarkers(SDL_Renderer *renderer, float mapX, float mapY,
+                       float tileW, float tileH, const SDL_Rect *squares) {
+    uint32_t now = s_imageClock ? 0u : (uint32_t)SDL_GetTicks();
+    BYTE id;
+
+    for (id = 0; id < SCN_MARKERS_MAX; id++) {
+        BYTE mx, my, colour;
+
+        if (!lv_screenMarkerPlace(id, &mx, &my, &colour)) continue;
+        if (squares != NULL &&
+            ((int)mx < squares->x || (int)my < squares->y ||
+             (int)mx >= squares->x + squares->w ||
+             (int)my >= squares->y + squares->h)) {
+            continue;
+        }
+        lv_drawScnMarker(renderer, colour,
+                         mapX + ((float)mx + 0.5f) * tileW,
+                         mapY + ((float)my + 0.5f) * tileH, tileW, tileH, now);
+    }
+}
+
+void lv_drawRegions(SDL_Renderer *renderer, float mapX, float mapY,
+                    float tileW, float tileH, float viewX, float viewY,
+                    float viewW, float viewH, LvRegionNameFn nameFor) {
+    const LvScripts *scripts = lv_screenGetScripts();
+    LvRegionView view;
+    int count, i;
+
+    if (scripts == NULL) return;
+    count = scripts->regionCount;
+    if (count > LV_SCRIPTS_REGIONS_MAX) count = LV_SCRIPTS_REGIONS_MAX;
+    if (count <= 0) return;
+
+    view.mapX  = mapX;
+    view.mapY  = mapY;
+    view.tileW = tileW;
+    view.tileH = tileH;
+    view.viewX = viewX;
+    view.viewY = viewY;
+    view.viewW = viewW;
+    view.viewH = viewH;
+
+    for (i = 0; i < count; i++) {
+        const LvScriptRegion *r = &scripts->regions[i];
+        LvRegionRect rect;
+        SDL_Texture *name = NULL;
+        int nameW = 0, nameH = 0;
+
+        if (!lvRegionScreenRect(&view, r->x, r->y, r->w, r->h, &rect)) continue;
+        if (nameFor != NULL) name = nameFor(renderer, i, r->name, &nameW, &nameH);
+        lv_drawRegion(renderer, rect.x, rect.y, rect.w, rect.h, tileH,
+                      name, nameW, nameH);
+    }
 }
 
 /* Embed mode: a host that already owns an ImGui frame draws the world
@@ -1279,34 +1334,6 @@ void lv_drawSetImageClock(BYTE fixed) {
     s_imageClock = fixed ? TRUE : FALSE;
 }
 
-/* The markers the followed player would see, into the overview's render
- * target, whose square (0, 0) is the viewport's top-left. The target is
- * redrawn whole each time, ground first, so a marker that has moved or gone
- * leaves nothing. The target is only redrawn when the replay moves or the
- * view does, so a paused replay holds its markers still. */
-static void lvDrawScnMarkers(BYTE zoomFactor) {
-    LogViewerState *lv = lv_screenGetState();
-    float side = (float)(zoomFactor * TILE_SIZE_X);
-    uint32_t now = s_imageClock ? 0u : (uint32_t)SDL_GetTicks();
-    BYTE id;
-
-    for (id = 0; id < SCN_MARKERS_MAX; id++) {
-        BYTE mx, my, colour;
-        int sx, sy;
-
-        if (!lv_screenMarkerPlace(id, &mx, &my, &colour)) continue;
-        sx = (int)mx - (int)lv->xOffset;
-        sy = (int)my - (int)lv->yOffset;
-        if (sx < 0 || sy < 0 || sx > lv_screenGetSizeX() ||
-            sy > lv_screenGetSizeY()) {
-            continue;
-        }
-        lv_drawScnMarker(sdlRenderer, colour,
-                         (float)sx * side + side / 2.0f,
-                         (float)sy * side + side / 2.0f, side, side, now);
-    }
-}
-
 /* The declared regions' names as the overview draws them, rendered once and
  * kept: the overview repaints often while playing, and a region's name does
  * not change. An entry is good while its name matches the region at its
@@ -1337,60 +1364,22 @@ static void lvFlushRegionNames(void) {
     }
 }
 
-/* The recording's declared regions, into the overview's render target, while
- * Options -> Regions is on. The outline lies inside the region's border
- * squares and the name inside the squares at its top-left. The target is
- * redrawn whole each time, ground first, so a region that has gone - the
- * toggle off, or another recording loaded - leaves nothing. The toggle
- * also repaints the whole map (lv_imgui_toggle_regions). Not in the lobby's
- * reel, which draws a recording as background and has no menu to turn this
- * off from. */
-static void lvDrawRegions(BYTE zoomFactor) {
-    const LvScripts *scripts = lv_screenGetScripts();
-    LogViewerState *lv = lv_screenGetState();
-    float side = (float)(zoomFactor * TILE_SIZE_X);
-    LvRegionView view;
-    int count, i;
+/* The name of the region at index as the overview draws it, for
+ * lv_drawRegions: the kept texture while its name still matches, otherwise
+ * rendered again in labelFont at its present size. */
+static SDL_Texture *lvRegionNameFor(SDL_Renderer *renderer, int index,
+                                    const char *name, int *outW, int *outH) {
+    LvRegionName *label = &lvRegionNames[index];
 
-    if (!lv_g_show_regions || g_embedded || scripts == NULL) return;
-    count = scripts->regionCount;
-    if (count > LV_SCRIPTS_REGIONS_MAX) count = LV_SCRIPTS_REGIONS_MAX;
-    if (count <= 0) return;
-
-    /* The names at the target's scale: rendered again when it moved. */
-    if (labelFont != NULL && (int)zoomFactor != lvRegionNameScale) {
-        lvFlushRegionNames();
-        TTF_SetFontSize(labelFont, (float)(LV_REGION_NAME_PT * (int)zoomFactor));
-        lvRegionNameScale = (int)zoomFactor;
+    if (label->tex == NULL || SDL_strcmp(label->name, name) != 0) {
+        if (label->tex != NULL) SDL_DestroyTexture(label->tex);
+        label->tex = lv_drawRegionName(renderer, labelFont, name,
+                                       &label->w, &label->h);
+        SDL_strlcpy(label->name, name, sizeof(label->name));
     }
-
-    view.mapX  = -(float)lv->xOffset * side;
-    view.mapY  = -(float)lv->yOffset * side;
-    view.tileW = side;
-    view.tileH = side;
-    view.viewX = 0.0f;
-    view.viewY = 0.0f;
-    view.viewW = (float)(lv_screenGetSizeX() + 1) * side;
-    view.viewH = (float)(lv_screenGetSizeY() + 1) * side;
-
-    for (i = 0; i < count; i++) {
-        const LvScriptRegion *r = &scripts->regions[i];
-        LvRegionName *label = &lvRegionNames[i];
-        LvRegionRect rect;
-        int nameW, nameH;
-
-        if (!lvRegionScreenRect(&view, r->x, r->y, r->w, r->h, &rect)) continue;
-        if (label->tex == NULL || SDL_strcmp(label->name, r->name) != 0) {
-            if (label->tex != NULL) SDL_DestroyTexture(label->tex);
-            label->tex = lv_drawRegionName(sdlRenderer, labelFont, r->name,
-                                           &label->w, &label->h);
-            SDL_strlcpy(label->name, r->name, sizeof(label->name));
-        }
-        nameW = label->w;
-        nameH = label->h;
-        lv_drawRegion(sdlRenderer, rect.x, rect.y, rect.w, rect.h, side,
-                      label->tex, nameW, nameH);
-    }
+    *outW = label->w;
+    *outH = label->h;
+    return label->tex;
 }
 
 /* lv_team_sprite.h names the game's tiles by number, so it needs no other
@@ -1570,11 +1559,46 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
                    0.0f, 0.0f, (float)(zoomFactor * TILE_SIZE_X));
 
     /* A scenario's markers: on the ground, under everything that moves, as
-       the game view draws them. */
-    lvDrawScnMarkers(zoomFactor);
+       the game view draws them. The target's square (0, 0) is the
+       viewport's top-left, and only markers on the viewport's squares and
+       the one-square margin are drawn. The target is redrawn whole each
+       time, ground first, so a marker that has moved or gone leaves
+       nothing; it is only redrawn when the replay moves or the view does,
+       so a paused replay holds its markers still.
+       Then the recording's declared regions, while Options -> Regions is
+       on: the outline inside the region's border squares and the name
+       inside the squares at its top-left. A region that has gone - the
+       toggle off, or another recording loaded - leaves nothing for the
+       same reason; the toggle also repaints the whole map
+       (lv_imgui_toggle_regions). Not in the lobby's reel, which draws a
+       recording as background and has no menu to turn this off from. */
+    {
+        float side = (float)(zoomFactor * TILE_SIZE_X);
+        float mapX = -(float)lv->xOffset * side;
+        float mapY = -(float)lv->yOffset * side;
+        SDL_Rect shown;
 
-    /* The declared regions, on the ground beside the markers. */
-    lvDrawRegions(zoomFactor);
+        shown.x = (int)lv->xOffset;
+        shown.y = (int)lv->yOffset;
+        shown.w = (int)lv_screenGetSizeX() + 1;
+        shown.h = (int)lv_screenGetSizeY() + 1;
+        lv_drawScnMarkers(sdlRenderer, mapX, mapY, side, side, &shown);
+
+        if (lv_g_show_regions && !g_embedded) {
+            /* The names at the target's scale: rendered again when it
+               moved. */
+            if (labelFont != NULL && (int)zoomFactor != lvRegionNameScale) {
+                lvFlushRegionNames();
+                TTF_SetFontSize(labelFont,
+                                (float)(LV_REGION_NAME_PT * (int)zoomFactor));
+                lvRegionNameScale = (int)zoomFactor;
+            }
+            lv_drawRegions(sdlRenderer, mapX, mapY, side, side, 0.0f, 0.0f,
+                           (float)(lv_screenGetSizeX() + 1) * side,
+                           (float)(lv_screenGetSizeY() + 1) * side,
+                           lvRegionNameFor);
+        }
+    }
 
     /* The shells, the tanks and the builders, drawn by the game's drawers.
        Tanks take the game's own self, allied and hostile look unless team

@@ -410,6 +410,45 @@ void lv_drawRegion(struct SDL_Renderer *renderer, float x, float y,
                    struct SDL_Texture *name, int nameW, int nameH);
 
 /*********************************************************
+*NAME:          lv_drawScnMarkers
+*PURPOSE:
+*  Draws every scenario marker the followed player would
+*  see, in marker order, with lv_drawScnMarker. (mapX, mapY)
+*  is where the top-left corner of map square (0, 0) lands
+*  in the renderer's current coordinates, pan included, and
+*  tileW/tileH a square's size there. When squares is not
+*  NULL, a marker on a map square outside it (x, y, w, h in
+*  map squares) is skipped; NULL draws them all and leaves
+*  the trimming to the renderer's clip. The markers breathe
+*  on the wall clock, or are held at time 0 while
+*  lv_drawSetImageClock has fixed it.
+*********************************************************/
+void lv_drawScnMarkers(struct SDL_Renderer *renderer, float mapX, float mapY,
+                       float tileW, float tileH,
+                       const struct SDL_Rect *squares);
+
+/*********************************************************
+*NAME:          lv_drawRegions
+*PURPOSE:
+*  Draws every region the recording's scripts.json declares
+*  that lands on the view, in declaration order, with
+*  lv_drawRegion. (mapX, mapY) and tileW/tileH place map
+*  square (0, 0) as for lv_drawScnMarkers; (viewX, viewY,
+*  viewW, viewH) is the part of the renderer the view shows,
+*  and a region wholly outside it is skipped. nameFor gives
+*  the name texture for the region at index (its size in
+*  *outW, *outH), so each caller keeps its own rendered
+*  names and font; NULL draws no names. Does not read
+*  Options -> Regions: the caller does.
+*********************************************************/
+typedef struct SDL_Texture *(*LvRegionNameFn)(struct SDL_Renderer *renderer,
+                                              int index, const char *name,
+                                              int *outW, int *outH);
+void lv_drawRegions(struct SDL_Renderer *renderer, float mapX, float mapY,
+                    float tileW, float tileH, float viewX, float viewY,
+                    float viewW, float viewH, LvRegionNameFn nameFor);
+
+/*********************************************************
 *NAME:          lv_drawBlitGameTexture
 *PURPOSE:
 *  Blits the game render texture to the screen without
