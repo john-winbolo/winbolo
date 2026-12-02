@@ -216,6 +216,12 @@ add_executable(logviewer
     ${SRC_ROOT}/gui/sdl3/map_colours.c
     ${SRC_ROOT}/gui/sdl3/map_markers.c
     ${SRC_ROOT}/gui/sdl3/ring_band.c
+    # The game's sprite drawers and its ground function, which lv_mapdraw.c
+    # (in the glob above) calls for draw.c. Their sim reads and the tile
+    # buffer readers no viewer calls are abort() stubs in bolo_shim.c (also
+    # in the glob); everything else they call is in this list.
+    ${SRC_ROOT}/gui/sdl3/mapview.c
+    ${SRC_ROOT}/gui/sdl3/map_terrain.c
     # The tablet / Steam Deck mode the ImGui panels lay out by, the game-front
     # calls it and the panels make, and the keyboard-nav outline
     # imgui_context.cpp draws. The standalone viewer builds the same three.

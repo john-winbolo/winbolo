@@ -1623,6 +1623,9 @@ set(IOS_LOGVIEWER_SOURCES
     src/logviewer/global.c
     src/logviewer/util.c
     src/logviewer/draw.c
+    # draw.c's way to the game's sprite drawers in mapview.c, which this
+    # target already compiles for the game.
+    src/logviewer/lv_mapdraw.c
     src/logviewer/game_view_stubs.c
     src/logviewer/clientmutex.c
     src/logviewer/dns.c
@@ -2293,6 +2296,9 @@ set(LOGVIEWER_LIB_SOURCES
     # declarations, so it includes no viewer header that clashes with the
     # game's. The iOS, Android and web clients link game_view_stubs.c instead.
     src/logviewer/game_view.c
+    # draw.c's way to the client's sprite drawers in mapview.c, which draw.c
+    # cannot include; on the game's side of the header line, as game_view.c is.
+    src/logviewer/lv_mapdraw.c
 )
 list(APPEND CLIENT_SOURCES ${LOGVIEWER_LIB_SOURCES})
 
@@ -2857,6 +2863,9 @@ endif()
 # with logviewer/backend.h if pulled into a TU that also sees logviewer types.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/bolo_shim\\.c$")
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/game_view\\.c$")
+# lv_mapdraw.c is on the game's side of the header line, as game_view.c is,
+# and is added by name beside it.
+list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_mapdraw\\.c$")
 # game_view_stubs.c is the embedded-only stub set; standalone uses the
 # real game_view.c via LOGVIEWER_IMGUI_SOURCES — drop the stubs from the
 # glob so the standalone link doesn't see duplicate symbols.
@@ -2907,6 +2916,7 @@ set(LOGVIEWER_IMGUI_SOURCES
     src/gui/sdl3/tank_label.c
     src/logviewer/bolo_shim.c
     src/logviewer/game_view.c
+    src/logviewer/lv_mapdraw.c
 )
 
 # Reuse the SDL3 main-game WBN browser dialog. LogViewer provides stubs for

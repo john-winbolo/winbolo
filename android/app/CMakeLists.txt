@@ -612,6 +612,9 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/logviewer/global.c
     ${PROJ_ROOT}/src/logviewer/util.c
     ${PROJ_ROOT}/src/logviewer/draw.c
+    # draw.c's way to the game's sprite drawers in mapview.c, which this
+    # target already compiles for the game.
+    ${PROJ_ROOT}/src/logviewer/lv_mapdraw.c
     ${PROJ_ROOT}/src/logviewer/game_view_stubs.c
     ${PROJ_ROOT}/src/logviewer/clientmutex.c
     ${PROJ_ROOT}/src/logviewer/dns.c
