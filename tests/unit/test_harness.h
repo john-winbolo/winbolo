@@ -1386,6 +1386,9 @@ int run_lobby_default_sides_same_side_pick_kept(void);
 int run_lobby_ds_bot_team_naming_pools(void);
 int run_lobby_ds_bot_start_teams(void);
 int run_lobby_ds_bot_default_brain(void);
+/* -nolobby -teamsides: teams 1 and 2 get the default pair, and the
+ * re-placed tanks start on their team's side. */
+int run_lobby_default_sides_nolobby_teamsides(void);
 
 /* Team start sides end to end (test_starts_side_integration.c): lobby
  * reservations, the batch's side table and the spawn scatter put a north

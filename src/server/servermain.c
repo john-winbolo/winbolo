@@ -767,6 +767,9 @@ void printArgs() {
 
   fprintf(stderr, "\nLobby & host:\n");
   fprintf(stderr, "-nolobby      - Skip lobby, start game immediately (backward-compatible mode)\n");
+  fprintf(stderr, "-teamsides    - With -nolobby: put teams 1 and 2 on the start sides a\n");
+  fprintf(stderr, "                lobby gives them (north/south, or east/west on a wide\n");
+  fprintf(stderr, "                map). Without it, -nolobby teams have no side.\n");
   fprintf(stderr, "-autolock     - Start with auto-lock-on-game-start enabled\n");
   fprintf(stderr, "-ranked       - Start with the lobby flagged Ranked (also forces auto-lock-on-game-start)\n");
   fprintf(stderr, "-openhost     - Start with Open Host on so any connected player can edit lobby settings\n");
@@ -2735,6 +2738,14 @@ int main(int argc, char **argv) {
   if (skipLobby) {
     emptyResetEnabled = false;
   }
+  /* -teamsides: a no-lobby start puts teams 1 and 2 on the default side
+   * pair, as a lobby start does. A lobby server already does this, so the
+   * flag does nothing there. */
+  bool teamSidesNoLobby = (argExist(argc, argv, "teamsides") == TRUE);
+  if (teamSidesNoLobby && !skipLobby) {
+    fprintf(stderr, "Note: -teamsides has an effect only with -nolobby; "
+                    "a lobby already gives teams 1 and 2 their sides\n");
+  }
 
   /* -maprotate needs a -mapdir to rotate through. */
   if (mapRotate && findArg(argc, argv, "mapdir") == ARG_NOT_FOUND) {
@@ -3122,6 +3133,7 @@ int main(int argc, char **argv) {
     instCfg.noScriptSharing             =
         (argExist(argc, argv, "noscriptsharing") == TRUE);
     instCfg.skipLobby           = skipLobby;
+    instCfg.teamSidesNoLobby    = skipLobby && teamSidesNoLobby;
     instCfg.emptyResetEnabled   = emptyResetEnabled;
     instCfg.hasPassword         = (pass[0] != '\0');
     instCfg.botBrainPath        = (brainPath[0] != '\0') ? brainPath : NULL;
@@ -3765,6 +3777,16 @@ int main(int argc, char **argv) {
        * on the other team's. Only a lobby server has reservations: a
        * -nolobby round is already running here and this does nothing. */
       serverSimRepickAllLobbyStarts(serverSim);
+      /* -teamsides: the round started before the bots were added, so every
+       * bot took a start with no team and no side. Teams 1 and 2 now have
+       * their default sides, and the teams are final. Place every tank
+       * again, so each team starts on its own side. The game timer has not
+       * started yet, so no tick has run. */
+      if (skipLobby && teamSidesNoLobby && numBots > 0) {
+        serverSimReassignStarts(serverSim);
+        fprintf(stderr, "-teamsides: teams 1 and 2 start on the default side "
+                        "pair for this map\n");
+      }
     } else if (numBots > 0) {
       fprintf(stderr, "Warning: -bots specified but no -brain path given, and "
                       "no default brain (Brains/GoalHunter/init.lua) was "

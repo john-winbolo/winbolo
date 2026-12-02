@@ -151,6 +151,11 @@ typedef struct {
                                        * (tutorial, gym, bg_game, braintest,
                                        * headless --fast). Mutually exclusive
                                        * with lobbyEnabled. */
+  bool           teamSidesNoLobby;    /* -teamsides: a skipLobby start puts
+                                       * teams 1 and 2 on the default side
+                                       * pair for the map's shape, as a
+                                       * lobby start does. Not used without
+                                       * skipLobby. Zero-init = no sides. */
   bool           emptyResetEnabled;   /* serverSimSetEmptyResetEnabled */
   bool           hasPassword;         /* serverSimSetHasPassword */
   const char    *botBrainPath;        /* serverSimSetBotBrainPath; NULL =
