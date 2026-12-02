@@ -68,7 +68,7 @@ OUTPUT = REPO_ROOT / "src/gui/sdl3/scene3d/scene3d_shaders.inc"
 # accepts can compile (macOS 10.14 and iOS 12 onwards).
 MSL_OPTIONS = ["--msl", "--msl-version", "20100", "--msl-decoration-binding"]
 
-# (source file, glslc stage, dxc profile, array name stem)
+# (source file, glslc stage, dxc profile, array name stem[, defines])
 SHADERS = [
     ("scene3d.vert.hlsl", "vert", "vs_6_0", "kScene3dVert"),
     ("scene3d.frag.hlsl", "frag", "ps_6_0", "kScene3dFrag"),
@@ -77,6 +77,10 @@ SHADERS = [
     ("scene3d_bloom.frag.hlsl", "frag", "ps_6_0", "kScene3dBloomFrag"),
     ("scene3d_final.frag.hlsl", "frag", "ps_6_0", "kScene3dFinalFrag"),
     ("scene3d_contact.frag.hlsl", "frag", "ps_6_0", "kScene3dContactFrag"),
+    # The scene's fragment shader again, also writing the distance into a
+    # second image, for ultra quality's pipelines (scene3d_gpu.c).
+    ("scene3d.frag.hlsl", "frag", "ps_6_0", "kScene3dFragDistance",
+     ["SCENE3D_DISTANCE_TARGET"]),
 ]
 
 BYTES_PER_LINE = 12
@@ -167,16 +171,20 @@ def main():
     ]
 
     with tempfile.TemporaryDirectory() as tmp:
-        for source, stage, profile, stem in SHADERS:
+        for entry in SHADERS:
+            source, stage, profile, stem = entry[:4]
+            defines = entry[4] if len(entry) > 4 else []
             src = SHADER_DIR / source
-            spv = Path(tmp) / (source + ".spv")
-            dxil = Path(tmp) / (source + ".dxil")
+            spv = Path(tmp) / (stem + ".spv")
+            dxil = Path(tmp) / (stem + ".dxil")
             run([glslc, "-x", "hlsl", f"-fshader-stage={stage}",
-                 "-fentry-point=main", "-O", str(src), "-o", str(spv)])
-            run([dxc, "-nologo", "-T", profile, "-E", "main",
-                 "-Fo", tool_path(dxc, dxil), tool_path(dxc, src)])
-            msl = Path(tmp) / (source + ".metal")
-            msl_ios = Path(tmp) / (source + ".ios.metal")
+                 "-fentry-point=main", "-O"] +
+                [f"-D{name}" for name in defines] + [str(src), "-o", str(spv)])
+            run([dxc, "-nologo", "-T", profile, "-E", "main"] +
+                [arg for name in defines for arg in ("-D", name)] +
+                ["-Fo", tool_path(dxc, dxil), tool_path(dxc, src)])
+            msl = Path(tmp) / (stem + ".metal")
+            msl_ios = Path(tmp) / (stem + ".ios.metal")
             run([spirv_cross] + MSL_OPTIONS +
                 [str(spv), "--output", str(msl)])
             run([spirv_cross] + MSL_OPTIONS +

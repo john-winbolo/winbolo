@@ -2862,7 +2862,18 @@ float4 softLobe(float4 colour, float3 corner, float carried, float3 p,
   return float4(rgb, alpha);
 }
 
-float4 main(FragmentInput input) : SV_Target0 {
+/* Built a second time with SCENE3D_DISTANCE_TARGET defined (kScene3dFragDistance
+ * in scene3d_shaders.inc), for ultra quality: that one also writes the alpha,
+ * the distance, as a full float into a second image (Scene3dGpuTarget.distance),
+ * which the pass that finds creases reads, and the scene's alpha is only half
+ * a float. Without the define the shader is the same as it always was. */
+#ifdef SCENE3D_DISTANCE_TARGET
+#define SCENE3D_SHADE shadeFragment
+#else
+#define SCENE3D_SHADE main
+#endif
+
+float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
   /* How the point in the world changes across a pixel, for a skin's images
    * on painted ground: taken first, while every pixel takes it. */
   float3 posAcross = ddx(input.worldPos);
@@ -4013,3 +4024,19 @@ float4 main(FragmentInput input) : SV_Target0 {
   colour.rgb = max(colour.rgb, 0.0);
   return colour;
 }
+
+#ifdef SCENE3D_DISTANCE_TARGET
+struct FragmentOutput {
+  float4 colour   : SV_Target0;
+  /* The alpha again: the distance where uMore.z says so, unrounded. What is
+   * see-through is drawn with this image left as it is. */
+  float  distance : SV_Target1;
+};
+
+FragmentOutput main(FragmentInput input) {
+  FragmentOutput output;
+  output.colour = shadeFragment(input);
+  output.distance = output.colour.a;
+  return output;
+}
+#endif

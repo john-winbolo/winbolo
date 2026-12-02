@@ -34,7 +34,13 @@
  * through it, and none where the thinning begins.
  *
  * Ultra quality shades corners its own way (ultraOpen), and passes the
- * distance on in green for the smoothing that follows.
+ * distance on in green for the smoothing that follows. It reads the
+ * distances from an image of their own where the frame drew one (uUltra.w):
+ * the same numbers as the alpha, but full floats. The alpha's half floats
+ * keep eleven bits, a step of a 256th of a square at four squares off,
+ * which is about what flat ground changes by from one row of pixels to the
+ * next, and the slope ultraOpen takes from neighbouring pixels then tilts
+ * row by row and shades flat ground in bands.
  *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
@@ -59,7 +65,9 @@ cbuffer ContactUniforms : register(b0, space3) {
   float4 uFadeAt[16]; /* xz: where trees are thinned; w: how far round */
   float4 uUltra;  /* x: 1 shades corners as ultra quality does
                      (ultraOpen); y: how far round a pixel it looks, in
-                     squares; z: strength; w: not used */
+                     squares; z: strength; w: 1 when the image read is the
+                     image of distances, whose red is the distance, and 0
+                     when it is the scene, whose alpha is */
   float4 uSize;   /* xy: the width and height in pixels of the image read,
                      twice this one's; z: the
                      reach in v of one square one unit from the eye; w: not
@@ -91,6 +99,27 @@ struct FragmentInput {
   float2 uv : TEXCOORD0;
 };
 
+/* The distance at uv, mixed from the four pixels round it as the sampler
+ * mixes them. The image of distances is mixed here, in full floats, from
+ * the pixels themselves: not every device filters an image of 32-bit floats,
+ * and one that does may round what it returns. */
+float distanceAt(float2 uv) {
+  if (uUltra.w < 0.5) {
+    return uDistance.SampleLevel(uSampler, uv, 0.0).a;
+  }
+  float2 pos = uv * uSize.xy - 0.5;
+  float2 base = floor(pos);
+  float2 f = pos - base;
+  int2 most = int2(uSize.xy) - 1;
+  int2 p0 = clamp(int2(base), int2(0, 0), most);
+  int2 p1 = clamp(int2(base) + 1, int2(0, 0), most);
+  float a = uDistance.Load(int3(p0.x, p0.y, 0)).r;
+  float b = uDistance.Load(int3(p1.x, p0.y, 0)).r;
+  float c = uDistance.Load(int3(p0.x, p1.y, 0)).r;
+  float d = uDistance.Load(int3(p1.x, p1.y, 0)).r;
+  return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
 /* Where in the world the surface at uv is, `along` from the eye along the
  * way the eye looks. */
 float3 ultraPlace(float2 uv, float along) {
@@ -111,10 +140,10 @@ float3 ultraPlace(float2 uv, float along) {
 float ultraOpen(float2 uv, float here) {
   float2 texel = 1.0 / uSize.xy;
   float3 at = ultraPlace(uv, here);
-  float right = abs(uDistance.SampleLevel(uSampler, uv + float2(texel.x, 0.0), 0.0).a);
-  float left  = abs(uDistance.SampleLevel(uSampler, uv - float2(texel.x, 0.0), 0.0).a);
-  float down  = abs(uDistance.SampleLevel(uSampler, uv + float2(0.0, texel.y), 0.0).a);
-  float up    = abs(uDistance.SampleLevel(uSampler, uv - float2(0.0, texel.y), 0.0).a);
+  float right = abs(distanceAt(uv + float2(texel.x, 0.0)));
+  float left  = abs(distanceAt(uv - float2(texel.x, 0.0)));
+  float down  = abs(distanceAt(uv + float2(0.0, texel.y)));
+  float up    = abs(distanceAt(uv - float2(0.0, texel.y)));
   float3 across = abs(right - here) < abs(left - here)
       ? ultraPlace(uv + float2(texel.x, 0.0), right) - at
       : at - ultraPlace(uv - float2(texel.x, 0.0), left);
@@ -146,7 +175,7 @@ float ultraOpen(float2 uv, float here) {
     float outward = sqrt((float(i) + 0.5) / 8.0);
     float2 off = float2(cos(angle), sin(angle)) * outward * spread * squash;
     float2 there = uv + off;
-    float along = abs(uDistance.SampleLevel(uSampler, there, 0.0).a);
+    float along = abs(distanceAt(there));
     if (along <= 0.0 || along > 50000.0) {
       continue;
     }
@@ -160,7 +189,7 @@ float ultraOpen(float2 uv, float here) {
 }
 
 float4 main(FragmentInput input) : SV_Target0 {
-  float marked = uDistance.SampleLevel(uSampler, input.uv, 0.0).a;
+  float marked = distanceAt(input.uv);
   float here = abs(marked);
   if (uUltra.x > 0.5) {
     /* The distance goes along for the smoothing that follows. */
