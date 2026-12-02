@@ -95,7 +95,8 @@ from the in-game menu, without a separate server.
 [docs/SERVER_OPTIONS.md](docs/SERVER_OPTIONS.md) describes every server
 option: maps, lobby, bots and bot names, teams, uploads, logging and the
 testing options. It also describes the console commands that pause the
-game or the AI players.
+game or the AI players, and `-playerpauses <N>`, the number of times each
+human player may pause the game in one game (0 to 3, default 0).
 
 ## Tests
 

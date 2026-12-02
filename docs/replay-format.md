@@ -193,7 +193,7 @@ Selected event types (see the `logitem` enum for the complete list):
 
 The blob is a Pascal form like the name payloads — a 1-byte length followed by
 that many bytes — but the bytes are binary and may contain `0x00`. The length is
-17 today and the layout is append-only, so a reader takes the fields it knows
+18 today and the layout is append-only, so a reader takes the fields it knows
 and skips the rest by the framed length. A shorter payload is an older writer:
 a reader takes what is there and treats the bytes past the end as zero, which
 is the value each later field had before it was recorded.
@@ -211,6 +211,7 @@ is the value each later field had before it was recorded.
 | 12–13 | Lobby locks, low half | Big-endian — bits 0–15 of the `LOBBY_LOCK_*` mask (`src/bolo/public/wire_limits.h`), which settings the host was allowed to change |
 | 14–15 | Lobby locks, high half | Big-endian — bits 16–31 of the same mask. Absent in a recording older than the field, where it reads as zero |
 | 16 | Settings flags | bit0 smart pings banned (`LOG_SETTINGS_FLAG_SMART_PINGS_OFF`); bit1 positional sound on (`LOG_SETTINGS_FLAG_POSITIONAL_SOUND`), where sounds tell each player which side they are on and a banded distance. Absent in a recording older than the byte, where it reads as zero — smart pings allowed and every sound centred, which is what those servers did |
+| 17 | Pauses per player | `u8`, 0 to 3 (`SIM_PAUSES_PER_PLAYER_MAX`): how many times each human player could pause the game for everyone in one game. 0 means players could not pause. Absent in a recording older than the byte, where it reads as zero, which is what those servers allowed |
 
 Bit 4 of the flags says only that a password is set; the password itself is
 never recorded.

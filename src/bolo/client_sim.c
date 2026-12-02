@@ -2376,6 +2376,7 @@ bool clientSimIsMapSkipMyVote(const ClientSim *cs)        { return cs->mapSkipMy
 bool clientSimIsLobbyHiddenMines(const ClientSim *cs)     { return cs->lobbyHiddenMines; }
 bool clientSimIsLobbyPillsStartHeated(const ClientSim *cs) { return cs ? cs->lobbyPillsStartHeated : false; }
 uint8_t clientSimGetLobbyHeatedPillCount(const ClientSim *cs) { return cs ? cs->lobbyHeatedPillCount : 0; }
+uint8_t clientSimGetPausesPerPlayer(const ClientSim *cs) { return cs ? cs->lobbyPausesPerPlayer : 0; }
 /* The one place the stored negative is turned back into the positive
  * question every caller actually asks. A server that never sends the byte
  * leaves lobbySmartPingsOff false, so it reads as allowed. */

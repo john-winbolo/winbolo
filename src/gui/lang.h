@@ -1826,6 +1826,10 @@
 #define STR_DLGLOBBY_POSITIONAL_SOUND_TIP   2695
 #define STR_DLGLOBBY_PILLS_HEATED_CB        4005
 #define STR_DLGLOBBY_PILLS_HEATED_TIP       4006
+/* Pauses per player: the label, the choice that allows none, and its tooltip */
+#define STR_DLGLOBBY_PAUSES_PER_PLAYER      4031
+#define STR_DLGLOBBY_PAUSES_NONE            4032
+#define STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP  4033
 /* Map overview live block, and what blocks sight inside it */
 #define STR_DLGLOBBY_OVERVIEW_WINDOW        2154
 #define STR_DLGLOBBY_OVERVIEW_WINDOW_TIP    2155

@@ -581,6 +581,7 @@ struct ServerSim {
         bool       smartPingsOff;
         bool       modsOff;
         bool       pillsStartHeated;
+        uint8_t    pausesPerPlayer;
     } originalLobbySettings;
     bool         hadPlayersEver;     /* For auto-close detection */
     bool         roundHadHuman;      /* A human was present during this running
@@ -644,6 +645,10 @@ struct ServerSim {
          * game client has the ticks stopped, and since when. */
         bool     soloFrozen;
         uint64_t soloStartMs;
+        /* The Pauses per player setting, 0 to SIM_PAUSES_PER_PLAYER_MAX:
+         * how many times each human player may pause the game in one
+         * game. Set by -playerpauses and LST_PAUSES_PER_PLAYER. */
+        uint8_t  perPlayer;
     } pause;
 
     /* Map reload — cached compressed map for between-round resets */

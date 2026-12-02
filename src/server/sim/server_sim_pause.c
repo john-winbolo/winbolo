@@ -44,7 +44,8 @@
  *  log_Pause record when a target's flag comes on and a
  *  log_Resume when it goes off, and the same two for the
  *  game client's single player freeze
- *  (serverSimNoteSoloFreeze).
+ *  (serverSimNoteSoloFreeze). Also holds the Pauses per
+ *  player setting.
  *********************************************************/
 
 #include <stdio.h>
@@ -347,6 +348,20 @@ void serverSimSetPauseWhenEmptyNewGame(ServerSim *sim, bool newGame) {
         return;
     }
     sim->pause.newGameWhenEmpty = newGame;
+}
+
+void serverSimSetPausesPerPlayer(ServerSim *sim, uint8_t count) {
+    if (sim == NULL) {
+        return;
+    }
+    if (count > SIM_PAUSES_PER_PLAYER_MAX) {
+        count = SIM_PAUSES_PER_PLAYER_MAX;
+    }
+    sim->pause.perPlayer = count;
+}
+
+uint8_t serverSimGetPausesPerPlayer(const ServerSim *sim) {
+    return sim != NULL ? sim->pause.perPlayer : 0;
 }
 
 /* Not counting: emptyFrames at 0 or less. -1 marks a count stopped, as

@@ -828,6 +828,11 @@ void printArgs() {
   fprintf(stderr, "-openhost     - Start with Open Host on so any connected player can edit lobby settings\n");
   fprintf(stderr, "-firstjoinhost- On an empty dedicated server, promote the next joiner to host;\n");
   fprintf(stderr, "                slot re-opens when the host leaves\n");
+  fprintf(stderr, "-playerpauses <N> - The number of times each human player may pause the\n");
+  fprintf(stderr, "                game for everyone in one game, 0 to 3 (default 0: players\n");
+  fprintf(stderr, "                cannot pause). On a lobby server it is the starting value of\n");
+  fprintf(stderr, "                the lobby's Pauses per player setting, which the host can\n");
+  fprintf(stderr, "                change. Any other value is an error.\n");
   fprintf(stderr, "-lock <list>  - Comma-separated list of lobby settings to lock as read-only.\n");
   fprintf(stderr, "                Valid: gametype, ai, mines, timelimit (alias: limit),\n");
   fprintf(stderr, "                autolock, password, ranked, openhost, map, pillview,\n");
@@ -2535,6 +2540,27 @@ int main(int argc, char **argv) {
   }
   /* -pausewhenempty: applied below, once -nolobby is known. */
   bool pauseWhenEmpty = (argExist(argc, argv, "pausewhenempty") == TRUE);
+
+  /* -playerpauses <N>: how many times each human player may pause the game
+   * in one game. Set here, before serverInstanceStartup, so the lobby
+   * snapshot captures it and an emptied lobby goes back to it. On a lobby
+   * server it is the setting's starting value. argExist, not findArg, so
+   * that -playerpauses with no number after it is an error too. */
+  if (argExist(argc, argv, "playerpauses") == TRUE) {
+    int pausesArg = findArg(argc, argv, "playerpauses");
+    const char *text = pausesArg != ARG_NOT_FOUND ? argv[pausesArg] : "";
+    char *end = NULL;
+    long v = strtol(text, &end, 10);
+    if (end == text || *end != '\0' || v < 0 || v > SIM_PAUSES_PER_PLAYER_MAX) {
+      fprintf(stderr, "Error: -playerpauses must be from 0 to %d, not '%s'\n",
+              SIM_PAUSES_PER_PLAYER_MAX, text);
+#ifdef USING_SDL
+      SDL_Quit();
+#endif
+      return 1;
+    }
+    serverSimSetPausesPerPlayer(serverSim, (uint8_t)v);
+  }
 
   /* Lobby presets — set initial values for lobby toggles the host can
    * normally flip in the UI. Only meaningful in lobby mode; if

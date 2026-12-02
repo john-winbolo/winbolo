@@ -57,4 +57,9 @@ typedef enum {
 #define SIM_PAUSE_WHO_NONE    0xFFu  /* nobody: nothing is paused, or the server did it itself */
 #define SIM_PAUSE_WHO_CONSOLE 0xFEu  /* the server console or -cmd-stdin */
 
+/* The most pauses each human player may have in one game: the top of the
+ * lobby's Pauses per player setting and of -playerpauses. 0 means players
+ * cannot pause. */
+#define SIM_PAUSES_PER_PLAYER_MAX 3
+
 #endif /* PAUSE_STATE_H */

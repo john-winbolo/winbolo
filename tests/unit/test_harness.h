@@ -3731,6 +3731,10 @@ int run_loopback_join_paused_game(void);
 int run_loopback_pause_set_refused(void);
 /* CTRL_PAUSE_STATE body-codec round-trip (test_pause_state_codec.c). */
 int run_ctrl_pause_state_codec(void);
+/* The Pauses per player setting (test_player_pause.c). */
+int run_player_pauses_setting_clamps(void);
+int run_player_pauses_lobby_setting(void);
+int run_player_pauses_settings_blob(void);
 int run_memreport_flags(void);
 int run_memreport_process_na(void);
 int run_memreport_deep_walk_cap(void);

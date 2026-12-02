@@ -5161,6 +5161,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # serverInstanceTick with no network.
     tests/unit/test_pause_when_empty_reset.c
     tests/unit/test_pause_state_codec.c
+    # The Pauses per player setting: the server's range, the lobby setting
+    # and its byte to the client, and the recorded game settings.
+    tests/unit/test_player_pause.c
     # The due rule of a queued -cmd-stdin line, which WinBoloDS and
     # WinBoloHeadless --server share: every line is due while the game is
     # paused.
@@ -7467,6 +7470,9 @@ set(_unit_test_names
     loopback_join_paused_game
     loopback_pause_set_refused
     ctrl_pause_state_codec
+    player_pauses_setting_clamps
+    player_pauses_lobby_setting
+    player_pauses_settings_blob
     memreport_flags
     memreport_process_na
     memreport_deep_walk_cap

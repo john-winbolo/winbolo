@@ -191,13 +191,20 @@ typedef enum {
                                  * the classic behaviour, and classic mode
                                  * forces it off and refuses an edit while
                                  * it stays on. */
-    LST_PILLS_START_HEATED = 18 /* 1 byte bool, carried the plain way
+    LST_PILLS_START_HEATED = 18, /* 1 byte bool, carried the plain way
                                  * round: non-zero means the game starts
                                  * each pillbox at the speed the map file
                                  * gives it. Zero, the default, starts
                                  * every pillbox at the normal interval.
                                  * The server puts it back to its own
                                  * default on every map change. */
+    LST_PAUSES_PER_PLAYER = 19  /* 1 byte count, 0 to
+                                 * SIM_PAUSES_PER_PLAYER_MAX (pause_state.h):
+                                 * how many times each human player may
+                                 * pause the game in one game. Zero, the
+                                 * default, means players cannot pause. A
+                                 * byte above the top is refused. No lock
+                                 * bit. */
 } LobbySettingType;
 
 #endif /* WIRE_LIMITS_H */

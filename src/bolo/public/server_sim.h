@@ -1548,6 +1548,14 @@ bool serverSimGetPauseWhenEmpty(const ServerSim *sim);
 /* What -pausewhenempty does when the empty time is up: start a new game
  * (true), or pause the game where it stands (false, -noemptyreset). */
 void serverSimSetPauseWhenEmptyNewGame(ServerSim *sim, bool newGame);
+/* The Pauses per player setting: how many times each human player may pause
+ * the game for everyone in one game, 0 (players cannot pause) to
+ * SIM_PAUSES_PER_PLAYER_MAX. A value above the top is stored as the top.
+ * Set by -playerpauses at startup and by the lobby (LST_PAUSES_PER_PLAYER);
+ * it keeps its value from one game to the next, and an emptied lobby puts
+ * it back to the startup value. 0 for a NULL sim. */
+void    serverSimSetPausesPerPlayer(ServerSim *sim, uint8_t count);
+uint8_t serverSimGetPausesPerPlayer(const ServerSim *sim);
 /* Once a frame, from serverInstanceTick. With -pausewhenempty on a
  * no-lobby server, counts the time since the last human player left a
  * running game that has had one. A human player connecting stops the

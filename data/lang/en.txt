@@ -1683,6 +1683,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Sounds play from the side of the screen they h
 STR_DLGLOBBY_PILLS_HEATED_CB=Pillboxes start heated
 STR_DLGLOBBY_PILLS_HEATED_TIP=This map has pillboxes that start heated: they fire faster than normal until they cool down. Tick this to keep them heated when the game starts. Unticked, every pillbox starts at its normal rate.
 
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Pauses per player
+STR_DLGLOBBY_PAUSES_NONE=None
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=How many times each player may pause the game for everyone in one game. None means players cannot pause it.
+
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Overview window
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Classic: a map overview window option, or full-screen (a playable map overview).\nEven in overview/full screen, tanks have to scroll to see around them.\n\nExpanded: Like "Classic with overview" but able to see all 29x29 tiles centered on your tank

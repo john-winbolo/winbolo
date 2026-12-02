@@ -155,6 +155,7 @@ void serverSimResetLobbyToDefaults(ServerSim *sim) {
         sim->smartPingsOff       = sim->originalLobbySettings.smartPingsOff;
         sim->modsOff             = sim->originalLobbySettings.modsOff;
         sim->pillsStartHeated    = sim->originalLobbySettings.pillsStartHeated;
+        sim->pause.perPlayer     = sim->originalLobbySettings.pausesPerPlayer;
     }
 
     /* A fresh lobby always starts with slot 0 as host, regardless of who

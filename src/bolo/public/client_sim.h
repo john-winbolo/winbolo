@@ -622,6 +622,12 @@ bool         clientSimIsLobbyHiddenMines(const ClientSim *cs);
  * count is not zero. Both are raw mirrors of the lobby-settings event. */
 bool         clientSimIsLobbyPillsStartHeated(const ClientSim *cs);
 uint8_t      clientSimGetLobbyHeatedPillCount(const ClientSim *cs);
+/* The server's Pauses per player setting: how many times each human player
+ * may pause the game in one game, 0 (players cannot pause) to
+ * SIM_PAUSES_PER_PLAYER_MAX. From the lobby-settings event; a value above
+ * the top reads as the top. 0 for a NULL sim and until the first event
+ * lands. */
+uint8_t      clientSimGetPausesPerPlayer(const ClientSim *cs);
 /* Whether the server accepts smart pings. Positive on purpose: the value
  * is stored and sent in the negative sense (see lobbySmartPingsOff) so a
  * server that predates the setting reads as allowed, and this accessor is

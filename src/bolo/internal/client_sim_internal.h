@@ -510,6 +510,10 @@ struct ClientSim {
     uint8_t          lobbyHeatedPillCount; /* how many of the lobby map's
                                      * pillboxes start faster than normal;
                                      * raw mirror of the same event */
+    uint8_t          lobbyPausesPerPlayer; /* the Pauses per player setting
+                                     * from the same event, 0 to
+                                     * SIM_PAUSES_PER_PLAYER_MAX; 0 until
+                                     * the first one lands */
     uint8_t          overviewWindow; /* OverviewWindow the server asked for */
     uint8_t          lineOfSight;     /* LineOfSightMode the server asked for */
     bool             lobbySmartPingsOff; /* the server refuses smart pings; raw

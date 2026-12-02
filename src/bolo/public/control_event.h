@@ -937,6 +937,13 @@ typedef struct ControlEvent {
                                             * offers the option above only
                                             * when this is not zero. Its
                                             * byte follows that one. */
+            uint8_t  lobbyPausesPerPlayer; /* the Pauses per player
+                                            * setting, 0 to
+                                            * SIM_PAUSES_PER_PLAYER_MAX.
+                                            * Its byte follows
+                                            * heatedPillCount in the fixed
+                                            * part; a body without it
+                                            * reads as 0, no pauses. */
             /* The scenario this lobby is running, if any. scenarioSource
              * none means there is none and the five fields below are empty:
              * a lobby with no scenario writes none of these bytes, so a

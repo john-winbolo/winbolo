@@ -263,11 +263,12 @@ int run_pills_start_heated_lobby_event(void) {
                   (unsigned)out.u.lobbySettings.lobbyHeatedPillCount);
     UT_ASSERT(out.u.lobbySettings.lobbyPositionalSound);
 
-    /* A body with no scenario ends on the pair, so a body two bytes short
-     * has neither: off, none, and the byte ahead of them kept. */
+    /* A body with no scenario ends on the pair and the pauses per player
+     * byte behind it, so a body three bytes short has neither of the pair:
+     * off, none, and the byte ahead of them kept. */
     UT_ASSERT(in.u.lobbySettings.scenarioSource == lobbyScenarioNone);
     memset(&out, 0, sizeof(out));
-    UT_ASSERT_MSG(bdec(body, len - 2, &out),
+    UT_ASSERT_MSG(bdec(body, len - 3, &out),
                   "a body with no pillbox start bytes failed to decode");
     UT_ASSERT_MSG(!out.u.lobbySettings.lobbyPillsStartHeated,
                   "a body with no pillbox start bytes must read as off");

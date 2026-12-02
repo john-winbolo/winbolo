@@ -566,6 +566,11 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         cs->lobbyModsOff       = evt->u.lobbySettings.lobbyModsOff;
         cs->lobbyPillsStartHeated = evt->u.lobbySettings.lobbyPillsStartHeated;
         cs->lobbyHeatedPillCount  = evt->u.lobbySettings.lobbyHeatedPillCount;
+        /* A count above the top the setting has reads as the top. */
+        cs->lobbyPausesPerPlayer =
+            (evt->u.lobbySettings.lobbyPausesPerPlayer > SIM_PAUSES_PER_PLAYER_MAX)
+                ? (uint8_t)SIM_PAUSES_PER_PLAYER_MAX
+                : evt->u.lobbySettings.lobbyPausesPerPlayer;
         cs->serverVoiceMode = evt->u.lobbySettings.voiceMode;
         /* Adopt the server's authoritative game-timing settings. The
          * server's lobbyTimeLimit field carries its current remaining
