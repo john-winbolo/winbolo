@@ -462,10 +462,21 @@ struct ClientSim {
      * the next one: SIM_PAUSE_FLAG_* on, and the SimPauseReason and the
      * slot or SIM_PAUSE_WHO_* of the pause the event names. A new join
      * clears them (transportUdpClientCreate), because the join sync of a
-     * server with nothing paused carries no event. */
+     * server with nothing paused and no player pauses carries no event. */
     uint8_t          serverPauseFlags;
     uint8_t          serverPauseReason;
     uint8_t          serverPauseWho;
+    /* The rest of the same event: a player's pause's seconds left and its
+     * countdown, the cooldown, the Pauses per player setting and each
+     * slot's pauses left, and the SDL_GetTicks time the event arrived, from
+     * which the accessors count the seconds down. Cleared with the three
+     * above. */
+    uint16_t         serverPauseTimeLeftSec;
+    uint8_t          serverPauseCountdownSec;
+    uint8_t          serverPauseCooldownSec;
+    uint8_t          serverPausesPerPlayer;
+    uint8_t          serverPausesLeft[MAX_TANKS];
+    uint64_t         serverPauseArrivedMs;
     /* How many CTRL_PAUSE_STATE events have been applied on this
      * connection. A spectator is sent the state again every 2 s while the
      * game is paused, so a count that moves is the sign the server is still
@@ -510,6 +521,10 @@ struct ClientSim {
     uint8_t          lobbyHeatedPillCount; /* how many of the lobby map's
                                      * pillboxes start faster than normal;
                                      * raw mirror of the same event */
+    uint8_t          lobbyPausesPerPlayer; /* the Pauses per player setting
+                                     * from the same event, 0 to
+                                     * SIM_PAUSES_PER_PLAYER_MAX; 0 until
+                                     * the first one lands */
     uint8_t          overviewWindow; /* OverviewWindow the server asked for */
     uint8_t          lineOfSight;     /* LineOfSightMode the server asked for */
     bool             lobbySmartPingsOff; /* the server refuses smart pings; raw

@@ -2011,6 +2011,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Poziční zvuk
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Zvuky zní z té strany obrazovky, kde se odehrají.
 STR_DLGLOBBY_PILLS_HEATED_CB=Bunkry začínají rozzuřené
 STR_DLGLOBBY_PILLS_HEATED_TIP=Tato mapa má bunkry, které začínají rozzuřené: střílejí rychleji než obvykle, dokud se neuklidní. Zaškrtnutím zůstanou při startu hry rozzuřené. Bez zaškrtnutí začíná každý bunkr s obvyklou rychlostí střelby.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Pauz na hráče
+STR_DLGLOBBY_PAUSES_NONE=Žádné
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Kolikrát může každý hráč v jedné hře pozastavit hru pro všechny. Žádné znamená, že hráči hru pozastavit nemohou.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Okno přehledu
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Blok dlaždic, který přehled mapy udržuje živý kolem\ntvého tanku. Rozšířené je vše, kam může posunout\nklasický pohled; Klasické to zúží na okno, které tento\npohled ukazuje. Klasický režim ho nastaví na Klasické\na drží ho tak. Server posílá stejná data mapy tak jako tak.
@@ -2175,6 +2180,22 @@ STR_DLGKEYSETUP_MUTEMIC=Ztlumit mikrofon
 STR_PAUSE_NOTE_GAME=Hra pozastavena
 STR_PAUSE_NOTE_AI=Hráči AI pozastaveni
 STR_PAUSE_NOTE_WAITING=Čeká se na hráče
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=Pozastavit hru
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=Pozastavit hru
+STR_MENU_RESUME_GAME=Obnovit hru
+STR_PAUSE_NOTE=Pozastaveno
+STR_PAUSE_RESUME=Obnovit
+STR_MENU_PAUSE_GAME_LEFT=Pozastavit hru (zbývá: {number})
+STR_MENU_PAUSE_GAME_IN=Pozastavit hru (za {number} s)
+STR_MENU_RESUME_GAME_IN=Obnovit hru (za {number} s)
+STR_PAUSE_NOTE_BY=Hru pozastavil hráč {player}
+STR_PAUSE_NOTE_TIME_LEFT=Zbývající čas {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player}: zbývající pauzy: {number}
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} má ještě 1 pauzu
+STR_PAUSE_NOTE_COUNTDOWN=Hra se obnoví za {number}
+STR_PAUSE_RESUME_IN=Obnovit (za {number} s)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Mluví — klikni pro ztlumení
@@ -3125,3 +3146,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Hra obnovena po {string1}: připojil se hráč
 STR_LV_RESUME_GAME_SOLO=Hra obnovena po {string1} (jeden hráč)
 STR_LV_RESUME_GAME=Hra obnovena po {string1}
 STR_LV_RESUME_AI=Hráči AI obnoveni po {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Hra obnovena po {string1} (vypršel časový limit pauzy)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Hra obnovena po {string1} (hráč, který hru pozastavil, odešel)

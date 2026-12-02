@@ -130,7 +130,9 @@ recording made by an older writer dropped the events still waiting, so its
 last entry, when it has one, holds the stop hook's events alone. One of the
 waiting events is the `log_Pause` of a game that is paused when its log
 closes: a paused game writes no entry, so the record would otherwise not be
-in the file.
+in the file. When the waiting events are more than one entry holds, as after
+a long pause (see "`log_Pause` and `log_Resume` payloads"), they are written as
+several such entries, in order, each one more 20 ms step.
 
 ## Events
 
@@ -193,7 +195,7 @@ Selected event types (see the `logitem` enum for the complete list):
 
 The blob is a Pascal form like the name payloads — a 1-byte length followed by
 that many bytes — but the bytes are binary and may contain `0x00`. The length is
-17 today and the layout is append-only, so a reader takes the fields it knows
+18 today and the layout is append-only, so a reader takes the fields it knows
 and skips the rest by the framed length. A shorter payload is an older writer:
 a reader takes what is there and treats the bytes past the end as zero, which
 is the value each later field had before it was recorded.
@@ -211,6 +213,7 @@ is the value each later field had before it was recorded.
 | 12–13 | Lobby locks, low half | Big-endian — bits 0–15 of the `LOBBY_LOCK_*` mask (`src/bolo/public/wire_limits.h`), which settings the host was allowed to change |
 | 14–15 | Lobby locks, high half | Big-endian — bits 16–31 of the same mask. Absent in a recording older than the field, where it reads as zero |
 | 16 | Settings flags | bit0 smart pings banned (`LOG_SETTINGS_FLAG_SMART_PINGS_OFF`); bit1 positional sound on (`LOG_SETTINGS_FLAG_POSITIONAL_SOUND`), where sounds tell each player which side they are on and a banded distance. Absent in a recording older than the byte, where it reads as zero — smart pings allowed and every sound centred, which is what those servers did |
+| 17 | Pauses per player | `u8`, 0 to 3 (`SIM_PAUSES_PER_PLAYER_MAX`): how many times each human player could pause the game for everyone in one game. 0 means players could not pause. Absent in a recording older than the byte, where it reads as zero, which is what those servers allowed |
 
 Bit 4 of the flags says only that a password is set; the password itself is
 never recorded.
@@ -598,6 +601,10 @@ is written at the round's first entry, at every entry where a snapshot was
 written (`logSnapshotWrittenThisTick`), and at every entry whose tick is a
 multiple of `FULL_SYNC_INTERVAL` (250) whether or not a snapshot was written
 there. A tick that meets more than one of these still carries one record.
+While the records of a long pause still wait to be written (`logHasBacklog`)
+neither the periodic snapshot nor the interval's record is written: the
+snapshot would come ahead of records older than it, and the record would be
+written ticks after the tick it names.
 
 The interval is for a live spectator of a server that is not recording to a
 file. Such a server writes no snapshot into the stream it feeds spectators:
@@ -907,7 +914,7 @@ to its end. Built and read by `pauseRecordEncodePause`,
 |---|---|---|
 | 0 | Target | `u8`, what was resumed |
 | 1 | Who | `u8`, who ended the pause |
-| 2 | Reason | `u8`, the cause that held the pause until it ended |
+| 2 | Reason | `u8`, the cause that held the pause until it ended, or for a player's pause how it ended |
 | 3–6 | Length | Big-endian `u32`, the wall time the pause lasted in ms, from its `log_Pause` to this record. 4294967295 is the most it holds |
 
 Target (`SimPauseTarget`, `src/bolo/public/server_sim.h`):
@@ -921,7 +928,7 @@ Who (`src/bolo/public/pause_state.h`):
 
 | Value | Meaning |
 |---|---|
-| 0–15 | The player slot of a player who did it. Defined, and written by no server today: no player can pause |
+| 0–15 | The player slot of a player who did it: in a `log_Pause`, the player who paused; in a `log_Resume`, the player who resumed |
 | 254 | The server console or `-cmd-stdin` (`SIM_PAUSE_WHO_CONSOLE`) |
 | 255 | Nobody: the server did it itself (`SIM_PAUSE_WHO_NONE`) |
 
@@ -931,9 +938,9 @@ Reason (`SimPauseReason`, `src/bolo/public/pause_state.h`):
 |---|---|
 | 1 | Manual: the server console or `-cmd-stdin`. Who is 254 |
 | 2 | No human players: `-pausewhenempty` waits for one. Who is 255. A resume for this reason is a human player joining |
-| 3 | A player's timeout. Defined, and written by nothing today |
-| 4 | A player's timeout reached its longest length. Defined, and written by nothing today |
-| 5 | The player who paused left the game. Defined, and written by nothing today |
+| 3 | A player's pause. In a `log_Pause`, who is the slot of the player who paused. In a `log_Resume`, a player's pause ended by a resume: who is the slot of the player who resumed, or 254 for the server console's `resumegame` or `-cmd-stdin`'s `resume_game`; who 255 means the game ended or left the running state during the pause, which then ended with no countdown |
+| 4 | A player's pause reached its 2 minute limit. `log_Resume` only. Who is 255 |
+| 5 | The player who paused left the game. `log_Resume` only. Who is 255 |
 | 6 | Single player: the game client stopped its own game (the player's pause, the pause menu, Settings, a tutorial message, the save map dialog, the Steam overlay, a lost controller, the app in the background, or a hidden browser page). Target 1, who 255 |
 
 0 is not written. A reader shows a value it does not know as a pause or a
@@ -941,16 +948,24 @@ resume with no more detail.
 
 Written by the server (`refreshPause`, `src/server/sim/server_sim_pause.c`)
 when the AI players' pause or the game pause comes on and when it goes off.
-The game pause has two causes, a manual pause and the wait for a human
-player, and is on while either is; a change from one cause to the other while
-the game stays paused writes no record. The reason of a resume is the cause
-that held the pause just before it ended. The game client writes the
+The game pause has three causes, a manual pause, a player's pause and the
+wait for a human player, and is on while any of them is; a change from one
+cause to another while the game stays paused writes no record. The reason of a
+resume is the cause that held the pause just before it ended, named in that
+order when more than one held it; for a player's pause it is how the pause
+ended (3, 4 or 5). A player's pause ends with a 3 second countdown in which
+the game stays paused, so its `log_Resume` is written when the countdown ends,
+and its length includes the countdown. The game client writes the
 single player pair (`serverSimNoteSoloFreeze`) when it stops its own server's
 frames and when it starts them again; the server's pause state does not
 change for it.
 
 A paused game writes no entry, so a game pause's two records are written in
-the same entry: the first entry after the resume. A pause of the AI players
+the same entry: the first entry after the resume. When a pause adds more
+records than one entry holds, the rest wait in the order they were added and
+are written in the entries of the first ticks after the resume, with no entry
+added for them, so they play up to a few 20 ms ticks late, and no periodic
+snapshot is written until they all are. A pause of the AI players
 does not stop the game, so its two records are in entries apart in time, as
 far apart as the pause was long. The length is wall time, measured with
 `SDL_GetTicks`, not game time: a game pause stops the game clock, so the

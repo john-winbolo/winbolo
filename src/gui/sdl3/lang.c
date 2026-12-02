@@ -2372,6 +2372,12 @@ static const LangEntry langTable[] = {
     {4008, "Pause Game"},
     {4009, "Resume Game"},
 
+    /* WinBolo menu — the same item in a network game where the server lets
+       players pause */
+    {4036, "Pause Game ({number} left)"},
+    {4037, "Pause Game (in {number} s)"},
+    {4038, "Resume Game (in {number} s)"},
+
     /* Game view — the note shown while the player has paused a single player
        game, and its button that resumes it */
     {4010, "Paused"},
@@ -2382,6 +2388,14 @@ static const LangEntry langTable[] = {
     {4012, "Game paused"},
     {4013, "AI players paused"},
     {4030, "Waiting for a player"},
+
+    /* Game view — the same note for a player's pause of a network game */
+    {4039, "Game paused by {player}"},
+    {4040, "Time left {string1}"},
+    {4041, "{player} has {number} pauses left"},
+    {4042, "{player} has 1 pause left"},
+    {4043, "Game resumes in {number}"},
+    {4044, "Resume ({number} s)"},
 
     /* Voice settings — which microphone and which speakers voice uses */
     {2060, "Microphone"},
@@ -3070,9 +3084,15 @@ static const LangEntry langTable[] = {
     {4027, "Game resumed after {string1} (single player)"},
     {4028, "Game resumed after {string1}"},
     {4029, "AI players resumed after {string1}"},
+    {4034, "Game resumed after {string1} (pause time limit)"},
+    {4035, "Game resumed after {string1} (the player who paused left)"},
     {4004, "Whether pillboxes start the game at the fire rate the map file gives them. Off is the default: every pillbox starts at the normal rate, pill_attack_ticks. On, a pillbox the map starts heated fires faster than normal at the start of the game and cools down from there. The lobby's Pillboxes start heated option does the same for one game."},
     {4005, "Pillboxes start heated"},
     {4006, "This map has pillboxes that start heated: they fire faster than normal until they cool down. Tick this to keep them heated when the game starts. Unticked, every pillbox starts at its normal rate."},
+    /* Lobby — the Pauses per player setting, also shown by the Log Viewer */
+    {4031, "Pauses per player"},
+    {4032, "None"},
+    {4033, "How many times each player may pause the game for everyone in one game. None means players cannot pause it."},
     {2810, "Whether a pillbox may pick a tank as its target."},
     {2860, "+ {number} others"},
     {2861, "+ 1 other"},

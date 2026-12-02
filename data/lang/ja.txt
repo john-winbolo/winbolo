@@ -2014,6 +2014,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=位置に応じたサウンド
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=音は画面上で起きた側から聞こえます。
 STR_DLGLOBBY_PILLS_HEATED_CB=トーチカが怒った状態で始まる
 STR_DLGLOBBY_PILLS_HEATED_TIP=このマップには怒った状態で始まるトーチカがあり、落ち着くまで通常より速く撃ちます。チェックを入れると、ゲーム開始時も怒ったままになります。チェックを外すと、すべてのトーチカが通常の発射間隔で始まります。
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=プレイヤーごとの一時停止回数
+STR_DLGLOBBY_PAUSES_NONE=なし
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=1 回のゲームで、各プレイヤーが全員のためにゲームを一時停止できる回数です。なしの場合、プレイヤーは一時停止できません。
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=全体表示範囲
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=マップ全体表示が自分の戦車の周りに常に保つタイル\nの範囲です。拡張はメインビューがスクロールできる\n範囲すべてで、クラシックはその画面が今表示している\n範囲に絞り込みます。クラシックモードはこれを\nクラシックに設定し、そのまま固定します。サーバーは\nどちらの場合も同じマップデータを送ります。
@@ -2178,6 +2183,22 @@ STR_DLGKEYSETUP_MUTEMIC=マイクをミュート
 STR_PAUSE_NOTE_GAME=ゲーム一時停止中
 STR_PAUSE_NOTE_AI=AI プレイヤー一時停止中
 STR_PAUSE_NOTE_WAITING=プレイヤーを待機中
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=ゲームを一時停止
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=ゲームを一時停止
+STR_MENU_RESUME_GAME=ゲームを再開
+STR_PAUSE_NOTE=一時停止中
+STR_PAUSE_RESUME=再開
+STR_MENU_PAUSE_GAME_LEFT=ゲームを一時停止（残り {number} 回）
+STR_MENU_PAUSE_GAME_IN=ゲームを一時停止（{number} 秒後）
+STR_MENU_RESUME_GAME_IN=ゲームを再開（{number} 秒後）
+STR_PAUSE_NOTE_BY={player} がゲームを一時停止中
+STR_PAUSE_NOTE_TIME_LEFT=残り時間 {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player} の一時停止は残り {number} 回
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} の一時停止は残り 1 回
+STR_PAUSE_NOTE_COUNTDOWN={number} 秒後にゲームを再開
+STR_PAUSE_RESUME_IN=再開（{number} 秒）
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=話し中、クリックでミュート
@@ -3128,3 +3149,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=ゲームを再開しました（{string1} 後）: 
 STR_LV_RESUME_GAME_SOLO=ゲームを再開しました（{string1} 後、シングルプレイヤー）
 STR_LV_RESUME_GAME=ゲームを再開しました（{string1} 後）
 STR_LV_RESUME_AI=AI プレイヤーを再開しました（{string1} 後）
+STR_LV_RESUME_GAME_TIME_LIMIT=ゲームを再開しました（{string1} 後、一時停止の制限時間）
+STR_LV_RESUME_GAME_PAUSER_LEFT=ゲームを再開しました（{string1} 後、一時停止したプレイヤーが退出）

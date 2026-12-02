@@ -88,7 +88,11 @@ typedef enum {
     /* PACKET_PAUSE_SET. A manual pause on or off. The server refuses it
      * from every player at present; a server pauses from its console or
      * its own -cmd-stdin. */
-    CMD_PAUSE_SET
+    CMD_PAUSE_SET,
+    /* PACKET_PLAYER_PAUSE. A human player asking to pause the whole game,
+     * or to resume it, under the Pauses per player rules
+     * (serverSimPlayerPause). */
+    CMD_PLAYER_PAUSE
 } ClientCommandType;
 
 /* Reject codes returned by serverSimApplyCommand. The dispatcher
@@ -361,6 +365,14 @@ typedef struct {
     bool    paused;
 } CmdPauseSet;
 
+/* CMD_PLAYER_PAUSE — a player's own pause of the whole game. paused true
+ * asks to pause the game, false asks to resume it. The server checks the
+ * Pauses per player setting, the sender's count, the time limits and the
+ * game state (serverSimPlayerPause in server_sim.h). */
+typedef struct {
+    bool paused;
+} CmdPlayerPause;
+
 typedef struct {
     uint8_t _unused;
 } CmdLobbyPreviewCancel;
@@ -572,6 +584,7 @@ typedef struct ClientCommand {
         CmdSetScriptList       setScriptList;
         CmdSetScriptSetting    setScriptSetting;
         CmdPauseSet            pauseSet;
+        CmdPlayerPause         playerPause;
     } u;
 } ClientCommand;
 

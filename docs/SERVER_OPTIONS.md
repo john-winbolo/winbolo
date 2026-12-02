@@ -142,6 +142,7 @@ returns to the lobby.
 | `-ranked` | none | off | The lobby starts flagged Ranked. Also turns on `-autolock`. A ranked game allows no scripts, so with `-mod`, `-mod-required` or `-mod-locked` the server prints a warning and the lobby is not ranked. A ranked game has no bots: `-bots` is ignored, with a warning. |
 | `-openhost` | none | off | The lobby starts with Open Host on, so any connected player can change lobby settings. |
 | `-firstjoinhost` | none | off | On an empty server the next player to join becomes host. When the host leaves, the next player to join takes the place. |
+| `-playerpauses <N>` | `0` to `3` | `0` | The number of times each human player may pause the game for everyone in one game. `0` means players cannot pause. On a lobby server it is the starting value of the lobby's Pauses per player setting: the host can change it, and an emptied lobby goes back to it. A number outside `0` to `3`, or no number, stops the server at startup with an error. |
 | `-lock <list>` | comma-separated names | none | Lobby settings no one can change, the host included. The names are `gametype`, `ai`, `mines`, `timelimit` (or `limit`), `autolock`, `password`, `ranked`, `openhost`, `map`, `pillview`, `baseview`, `allyview`, `classicmode`, `alliesintrees`, `overviewwindow`, `lineofsight`, `smartpings`, `mods`, `positionalsound`, `mappillheat`. An unknown name prints a warning and is skipped. Locking `pillview`, `baseview`, `allyview`, `alliesintrees`, `overviewwindow`, `lineofsight` or `positionalsound` also locks `classicmode`, because classic mode writes those values. Example: `-lock gametype,ranked,map`. |
 | `-maxplayers <N>` | `1` to `16` | `16` | Most players on the server at once. `0`, a negative number or a number above 16 means 16. |
 | `-maxspectators <N>` | `0` to `255` | `16` | Most spectator connections. `0` turns spectating off. A negative number means 16; a number above 255 means 255. |
@@ -377,8 +378,27 @@ directory.
 ## Pausing the game or the AI players
 
 These are commands typed at the server console while the server runs, not
-command-line options. A server pauses only from its own console or its own
-`-cmd-stdin`: no player can pause or resume a server's game.
+command-line options. A manual pause comes only from the server's own
+console or its own `-cmd-stdin`, and no player can end one.
+
+With `-playerpauses` or the lobby's Pauses per player setting above none,
+each human player with a tank may pause the whole game that many times in
+one game. A player who leaves and joins again has every pause again, and
+so does a new game. A player's pause lasts at most 2 minutes. The
+player who paused may resume at any time, and any other human player after
+30 seconds. When the pause ends, by a resume, the time limit or the player
+who paused leaving, a 3 second countdown runs with the game still paused,
+and then the game resumes. For 60 seconds after that nobody may pause.
+Nobody may pause in the lobby, in the start countdown, at game over or
+while the game is already paused. `resumegame` also ends a player's pause:
+its countdown starts at once. A `pausegame` during a player's pause holds
+the game after the player's pause ends, until `resumegame`.
+Players can start and answer a vote to go back to the lobby or to
+surrender while the game is paused, and a vote still fails
+after 60 seconds. A vote that passes in a pause runs the usual 7 second
+countdown with the game still paused and then ends the game and returns
+to the lobby without resuming; a player's pause ends with the game, and a
+`pausegame` pause stays on until `resumegame`.
 
 | Console command | `-cmd-stdin` op | What it does |
 |---|---|---|
@@ -407,7 +427,10 @@ runs at once, in file order. Put a `resume_game` line first if a later line
 needs game time. The same holds for `WinBoloHeadless --server --cmd-stdin`
 once the server has told it the game is paused. `WinBoloHeadless` itself
 refuses the four pause ops in both of its modes, and takes `pause_status`
-only with `--fast`.
+only with `--fast`. Its `player_pause` and `player_resume` ops send its own
+player's pause and resume, under the rules above, and are taken only with
+`--server`. `WinBoloDS -cmd-stdin` refuses them, as it refuses every op a
+player sends.
 
 ## Logging and recording
 

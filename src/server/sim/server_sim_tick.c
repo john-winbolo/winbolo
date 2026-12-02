@@ -159,8 +159,14 @@ static void serverSimLogTick(ServerSim *sim) {
         screenBulletsDestroy(&sb);
     }
 
-    /* Periodic snapshot */
-    if ((sim->tick % FULL_SYNC_INTERVAL) == 0) {
+    /* Periodic snapshot. Not while records of a long pause still wait to be
+     * written (logHasBacklog): they were added before this tick, and the
+     * snapshot would be followed by records older than it. This one is
+     * skipped and the next interval's is written. The interval's log_ServerTick
+     * below waits too, since it would be written ticks after the tick it
+     * names. */
+    bool recordsWaiting = logHasBacklog();
+    if ((sim->tick % FULL_SYNC_INTERVAL) == 0 && !recordsWaiting) {
         logWriteSnapshot(sim, TRUE);
     }
 
@@ -193,7 +199,7 @@ static void serverSimLogTick(ServerSim *sim) {
     if (sim->state == serverStateRunning &&
         (sim->roundLogStartTick == sim->tick ||
          logSnapshotWrittenThisTick() ||
-         (sim->tick % FULL_SYNC_INTERVAL) == 0)) {
+         ((sim->tick % FULL_SYNC_INTERVAL) == 0 && !recordsWaiting))) {
         logAddEvent(log_ServerTick,
                     (BYTE)((sim->tick >> 24) & 0xFF),
                     (BYTE)((sim->tick >> 16) & 0xFF),
@@ -624,7 +630,8 @@ static void simRunHalfStep(ServerSim *sim) {
 
     /* In-game vote driver — runs in every state so timeouts, heartbeats,
      * and the post-pass 3/2/1 countdown keep firing in SP, host, and
-     * dedicated builds alike (independent of transport tick). */
+     * dedicated builds alike (independent of transport tick). A paused
+     * game runs no half-step; serverSimPausedGameFrame calls it there. */
     serverSimGameVoteTick(sim, (uint64_t)SDL_GetTicks());
 
     /* State machine gate — only run simulation in running state */
@@ -1445,10 +1452,11 @@ void serverSimTick(ServerSim *sim) {
 
 /* A running frame while the game is paused (server_sim.h). The same event
  * clear as the top of a running serverSimTick, so the UDP drain after this
- * does not send the last running frame's events again, and nothing else of
- * serverSimTick: no half-step, no scenario hook, no tick count, no log
- * entry. The map changes and pings queued between frames stay queued and
- * go out in the first frame after the resume.
+ * does not send the last running frame's events again, and of the rest of
+ * serverSimTick only the vote driver and the return-to-lobby countdown (at
+ * the end of this function): no half-step, no scenario hook, no tick count,
+ * no log entry. The map changes and pings queued between frames stay queued
+ * and go out in the first frame after the resume.
  *
  * Each player's queued inputs are taken off and dropped, and the newest
  * tick among them is counted as processed. The client keeps sending while
@@ -1490,6 +1498,34 @@ void serverSimPausedGameFrame(ServerSim *sim) {
         sim->lastInputButtons[p] = 0;
         sim->inputDryTicks[p] = 0;
         sim->inputBufferFilled[p] = 0;
+    }
+
+    /* The in-game votes go on while the game is paused: a player may start
+     * one and vote, and the 1 Hz update, the deadline and the grace before a
+     * pass run on the wall clock as they do in play. A running frame calls
+     * the vote driver from each half-step; this frame runs no half-step, so
+     * it calls it here, once. The active sim is set first, as the half-step
+     * sets it, for the records and events the driver adds. */
+    serverSimSetActive(sim);
+    serverSimGameVoteTick(sim, (uint64_t)SDL_GetTicks());
+
+    /* The return-to-lobby countdown of a passed vote or surrender, armed in
+     * this frame or before the pause. A running frame takes one off in each
+     * of its two half-steps, so this takes two, and the countdown lasts as
+     * long in seconds as it does in play while the game clock stands still.
+     * At 0 the game ends from the pause, without a resume: a player's pause
+     * that is on ends first, then the state moves to game over and
+     * serverSimLocalTick runs the same game-over edge as after a running
+     * tick. A manual pause stays on. */
+    if (sim->returnToLobbyTicks > 0) {
+        sim->returnToLobbyTicks -= 2;
+        if (sim->returnToLobbyTicks <= 0) {
+            sim->returnToLobbyTicks = 0;
+            serverSimPauseEndForGameOver(sim);
+            /* returnToLobbyReason, set when the countdown was armed, tells
+             * serverSimResolveGameOver what the returning lobby is told. */
+            serverSimEnterGameOver(sim);
+        }
     }
 }
 

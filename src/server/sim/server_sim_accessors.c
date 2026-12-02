@@ -876,6 +876,7 @@ uint32_t serverSimGetSettingLockBit(uint8_t lstSettingType) {
         case LST_MODS_OFF:          return LOBBY_LOCK_MODS;
         case LST_POSITIONAL_SOUND:  return LOBBY_LOCK_POSITIONAL_SOUND;
         case LST_PILLS_START_HEATED: return LOBBY_LOCK_PILLS_HEATED;
+        case LST_PAUSES_PER_PLAYER: return 0u;  /* no lock bit */
         default:                    return 0xFFFFFFFFu;  /* unknown setting */
     }
 }

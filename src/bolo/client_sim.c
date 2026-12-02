@@ -2376,6 +2376,7 @@ bool clientSimIsMapSkipMyVote(const ClientSim *cs)        { return cs->mapSkipMy
 bool clientSimIsLobbyHiddenMines(const ClientSim *cs)     { return cs->lobbyHiddenMines; }
 bool clientSimIsLobbyPillsStartHeated(const ClientSim *cs) { return cs ? cs->lobbyPillsStartHeated : false; }
 uint8_t clientSimGetLobbyHeatedPillCount(const ClientSim *cs) { return cs ? cs->lobbyHeatedPillCount : 0; }
+uint8_t clientSimGetPausesPerPlayer(const ClientSim *cs) { return cs ? cs->lobbyPausesPerPlayer : 0; }
 /* The one place the stored negative is turned back into the positive
  * question every caller actually asks. A server that never sends the byte
  * leaves lobbySmartPingsOff false, so it reads as allowed. */
@@ -2703,6 +2704,66 @@ uint8_t clientSimGetServerPauseFlags(const ClientSim *cs) {
 uint8_t clientSimGetServerPauseReason(const ClientSim *cs) {
   if (cs == NULL) return 0;
   return cs->serverPauseReason;
+}
+
+uint8_t clientSimGetServerPauseWho(const ClientSim *cs) {
+  if (cs == NULL) return SIM_PAUSE_WHO_NONE;
+  return cs->serverPauseWho;
+}
+
+uint8_t clientSimGetServerPausesPerPlayer(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return cs->serverPausesPerPlayer;
+}
+
+uint8_t clientSimGetPausesLeftOf(const ClientSim *cs, uint8_t slot) {
+  if (cs == NULL || slot >= MAX_TANKS) return 0;
+  return cs->serverPausesLeft[slot];
+}
+
+uint8_t clientSimGetMyPausesLeft(const ClientSim *cs) {
+  if (cs == NULL || cs->isSpectator) return 0;
+  return clientSimGetPausesLeftOf(cs, cs->myPlayerNum);
+}
+
+/* The whole seconds left of a time that had totalMs left when the pause
+ * event arrived, nowMs later; rounded up, so it reads 0 only once the time
+ * is over, and never below 0. A nowMs before the arrival counts as no time
+ * gone. */
+static uint32_t pauseSecondsLeft(const ClientSim *cs, uint64_t totalMs,
+                                 uint64_t nowMs) {
+  uint64_t gone = nowMs > cs->serverPauseArrivedMs
+                      ? nowMs - cs->serverPauseArrivedMs : 0;
+  if (gone >= totalMs) return 0;
+  return (uint32_t)((totalMs - gone + 999u) / 1000u);
+}
+
+uint32_t clientSimGetServerPauseSecondsLeft(const ClientSim *cs, uint64_t nowMs) {
+  if (cs == NULL) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)cs->serverPauseTimeLeftSec * 1000u, nowMs);
+}
+
+uint32_t clientSimGetServerPauseCountdown(const ClientSim *cs, uint64_t nowMs) {
+  if (cs == NULL) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)cs->serverPauseCountdownSec * 1000u, nowMs);
+}
+
+uint32_t clientSimGetServerPauseCooldown(const ClientSim *cs, uint64_t nowMs) {
+  if (cs == NULL) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)cs->serverPauseCooldownSec * 1000u, nowMs);
+}
+
+uint32_t clientSimGetServerPauseOthersResumeIn(const ClientSim *cs, uint64_t nowMs) {
+  /* The time a player's pause had run when the event was sent is the
+   * longest pause less the time it had left. The server rounds its time
+   * left up, so this is at most the true time run, and the wait shown never
+   * ends before the server takes another player's resume. timeLeftSec is 0
+   * with no player's pause on and once its countdown has started. */
+  if (cs == NULL || cs->serverPauseTimeLeftSec == 0) return 0;
+  int64_t ranSec = (int64_t)SIM_TIMEOUT_MAX_SECONDS - (int64_t)cs->serverPauseTimeLeftSec;
+  int64_t waitSec = (int64_t)SIM_TIMEOUT_OTHERS_RESUME_SECONDS - ranSec;
+  if (waitSec <= 0) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)waitSec * 1000u, nowMs);
 }
 
 bool clientSimIsMapSkipVote(const ClientSim *cs, BYTE n) {

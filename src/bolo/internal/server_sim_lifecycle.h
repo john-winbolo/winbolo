@@ -307,8 +307,10 @@ void serverSimLocalLobbySlotHeartbeat(ServerSim *sim, uint32_t tickCount);
  * server_sim_lifecycle_local.c.
  *
  * In the running state: BotTick, the sim tick, and on the running ->
- * game-over edge the beforeGameOver hook and then OnGameOver. In every
- * other state: the sim tick, PublishBalanceProposal, then on the countdown
+ * game-over edge the beforeGameOver hook and then OnGameOver. While the game
+ * is paused, serverSimPausedGameFrame in place of BotTick and the sim tick,
+ * and the same game-over edge when a passed vote's countdown ends in it. In
+ * every other state: the sim tick, PublishBalanceProposal, then on the countdown
  * -> running edge the beforeGameStart hook and OnGameStart (or CountdownTick
  * while the countdown goes on), on the game-over -> lobby edge the
  * beforeReturnToLobby hook and OnReturnToLobby, then LobbySlotHeartbeat and
@@ -346,13 +348,32 @@ ServerLocalEdge serverSimLocalTick(ServerSim *sim, uint32_t tickCount,
  * (server_sim_pause.c, server_sim_tick.c; the pause API is in
  * server_sim.h). */
 /* Once a frame, from serverSimLocalTick, in every state: counts the frames
- * that the pause seconds are measured in, and with -pausewhenempty decides
- * whether the game waits for a human player. */
+ * that the pause seconds are measured in, with -pausewhenempty decides
+ * whether the game waits for a human player, and runs a player's pause: its
+ * time limit, its countdown and the cooldown after it. */
 void serverSimPauseFrame(ServerSim *sim);
+/* A new game, from serverSimResetGameWorld: clears every player's count of
+ * pauses and the cooldown, and ends a player's pause that is on at once,
+ * with no countdown. */
+void serverSimPauseResetGame(ServerSim *sim);
+/* A game that ends while it is paused, from serverSimPausedGameFrame just
+ * before it enters game over: ends a player's pause that is on at once, with
+ * no countdown, as serverSimPauseResetGame does, so the log_Resume is in the
+ * recording before the game-over events close it and clients are told the
+ * pause is off. The counts and the cooldown are left to
+ * serverSimPauseResetGame. A manual pause is not touched. */
+void serverSimPauseEndForGameOver(ServerSim *sim);
+/* From serverSimRemovePlayer, before the seat is cleared: sets this slot's
+ * count of pauses to 0, so the next player in the slot has every pause, and
+ * when the leaving player has a pause on whose countdown has not started,
+ * the countdown starts at once. */
+void serverSimPauseNotePlayerLeft(ServerSim *sim, BYTE slot);
 /* A running frame of a paused game, in place of the bot tick and
  * serverSimTick: clears the frame's event buffers and takes every queued
  * input off without running it, so the tanks stay still and nothing builds
- * up for the resume. */
+ * up for the resume. It also runs the in-game votes and the return-to-lobby
+ * countdown of a passed vote, which may move the state to game over; the
+ * caller then runs the game-over edge as it does after a running tick. */
 void serverSimPausedGameFrame(ServerSim *sim);
 
 #endif

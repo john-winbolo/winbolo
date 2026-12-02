@@ -1683,6 +1683,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Sounds play from the side of the screen they h
 STR_DLGLOBBY_PILLS_HEATED_CB=Pillboxes start heated
 STR_DLGLOBBY_PILLS_HEATED_TIP=This map has pillboxes that start heated: they fire faster than normal until they cool down. Tick this to keep them heated when the game starts. Unticked, every pillbox starts at its normal rate.
 
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Pauses per player
+STR_DLGLOBBY_PAUSES_NONE=None
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=How many times each player may pause the game for everyone in one game. None means players cannot pause it.
+
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Overview window
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Classic: a map overview window option, or full-screen (a playable map overview).\nEven in overview/full screen, tanks have to scroll to see around them.\n\nExpanded: Like "Classic with overview" but able to see all 29x29 tiles centered on your tank
@@ -1882,11 +1887,20 @@ STR_DLGKEYSETUP_PAUSE=Pause Game
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=Pause Game
 STR_MENU_RESUME_GAME=Resume Game
+STR_MENU_PAUSE_GAME_LEFT=Pause Game ({number} left)
+STR_MENU_PAUSE_GAME_IN=Pause Game (in {number} s)
+STR_MENU_RESUME_GAME_IN=Resume Game (in {number} s)
 STR_PAUSE_NOTE=Paused
 STR_PAUSE_RESUME=Resume
 STR_PAUSE_NOTE_GAME=Game paused
 STR_PAUSE_NOTE_AI=AI players paused
 STR_PAUSE_NOTE_WAITING=Waiting for a player
+STR_PAUSE_NOTE_BY=Game paused by {player}
+STR_PAUSE_NOTE_TIME_LEFT=Time left {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player} has {number} pauses left
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} has 1 pause left
+STR_PAUSE_NOTE_COUNTDOWN=Game resumes in {number}
+STR_PAUSE_RESUME_IN=Resume ({number} s)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Talking — click to mute
@@ -3145,4 +3159,6 @@ STR_LV_RESUME_GAME_NO_HUMANS=Game resumed after {string1}: a player joined
 STR_LV_RESUME_GAME_SOLO=Game resumed after {string1} (single player)
 STR_LV_RESUME_GAME=Game resumed after {string1}
 STR_LV_RESUME_AI=AI players resumed after {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Game resumed after {string1} (pause time limit)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Game resumed after {string1} (the player who paused left)
 

@@ -372,6 +372,22 @@ void logAddMapName(ServerSim *ssim);
 bool logSnapshotWrittenThisTick(void);
 
 /*********************************************************
+*NAME:          logHasBacklog
+*PURPOSE:
+* Whether records are waiting behind the full memory
+* buffer, as after a long pause with many records in it.
+* They are written over the next ticks, one entry a tick,
+* in the order they were added; a record added now goes
+* behind them. A snapshot written while they wait would
+* come ahead of records older than it, so the periodic
+* snapshot is not written until this is FALSE.
+*
+*ARGUMENTS:
+*
+*********************************************************/
+bool logHasBacklog(void);
+
+/*********************************************************
 *NAME:          logSetLobbyMode
 *PURPOSE:
 * Toggles lobby recording mode. While enabled, logAddEvent

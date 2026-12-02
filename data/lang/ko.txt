@@ -2012,6 +2012,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=위치 기반 사운드
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=소리가 화면에서 일어난 쪽에서 들립니다.
 STR_DLGLOBBY_PILLS_HEATED_CB=토치카가 화난 상태로 시작
 STR_DLGLOBBY_PILLS_HEATED_TIP=이 맵에는 화난 상태로 시작하는 토치카가 있어요. 진정할 때까지 평소보다 빠르게 쏴요. 체크하면 게임이 시작될 때도 화난 상태로 남아요. 체크하지 않으면 모든 토치카가 평소 발사 간격으로 시작해요.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=플레이어당 일시 정지 횟수
+STR_DLGLOBBY_PAUSES_NONE=없음
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=한 게임에서 각 플레이어가 모두를 위해 게임을 일시 정지할 수 있는 횟수예요. 없음이면 플레이어는 일시 정지할 수 없어요.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=전체 보기 범위
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=지도 전체 보기가 내 탱크 주위에 항상 유지하는\n타일 범위입니다. 확장은 메인 보기가 스크롤할\n수 있는 범위 전체이며, 클래식은 그 화면이\n보여주는 범위로 좁힙니다. 클래식 모드는 이를\n클래식으로 설정하고 그대로 유지합니다. 서버는\n어느 쪽이든 같은 지도 데이터를 보냅니다.
@@ -2176,6 +2181,22 @@ STR_DLGKEYSETUP_MUTEMIC=마이크 음소거
 STR_PAUSE_NOTE_GAME=게임 일시 정지됨
 STR_PAUSE_NOTE_AI=AI 플레이어 일시 정지됨
 STR_PAUSE_NOTE_WAITING=플레이어를 기다리는 중
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=게임 일시 정지
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=게임 일시 정지
+STR_MENU_RESUME_GAME=게임 다시 시작
+STR_PAUSE_NOTE=일시 정지됨
+STR_PAUSE_RESUME=다시 시작
+STR_MENU_PAUSE_GAME_LEFT=게임 일시 정지 ({number}회 남음)
+STR_MENU_PAUSE_GAME_IN=게임 일시 정지 ({number}초 후)
+STR_MENU_RESUME_GAME_IN=게임 다시 시작 ({number}초 후)
+STR_PAUSE_NOTE_BY={player}님이 게임을 일시 정지함
+STR_PAUSE_NOTE_TIME_LEFT=남은 시간 {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player}님의 일시 정지 {number}회 남음
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player}님의 일시 정지 1회 남음
+STR_PAUSE_NOTE_COUNTDOWN={number}초 후 게임 다시 시작
+STR_PAUSE_RESUME_IN=다시 시작 ({number}초)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=말하는 중, 클릭하면 음소거돼요
@@ -3126,3 +3147,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=게임을 다시 시작했어요 ({string1} 후): �
 STR_LV_RESUME_GAME_SOLO=게임을 다시 시작했어요 ({string1} 후, 싱글 플레이어)
 STR_LV_RESUME_GAME=게임을 다시 시작했어요 ({string1} 후)
 STR_LV_RESUME_AI=AI 플레이어를 다시 시작했어요 ({string1} 후)
+STR_LV_RESUME_GAME_TIME_LIMIT=게임을 다시 시작했어요 ({string1} 후, 일시 정지 시간 제한)
+STR_LV_RESUME_GAME_PAUSER_LEFT=게임을 다시 시작했어요 ({string1} 후, 일시 정지한 플레이어가 나갔어요)

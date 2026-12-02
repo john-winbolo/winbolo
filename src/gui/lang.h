@@ -1826,6 +1826,10 @@
 #define STR_DLGLOBBY_POSITIONAL_SOUND_TIP   2695
 #define STR_DLGLOBBY_PILLS_HEATED_CB        4005
 #define STR_DLGLOBBY_PILLS_HEATED_TIP       4006
+/* Pauses per player: the label, the choice that allows none, and its tooltip */
+#define STR_DLGLOBBY_PAUSES_PER_PLAYER      4031
+#define STR_DLGLOBBY_PAUSES_NONE            4032
+#define STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP  4033
 /* Map overview live block, and what blocks sight inside it */
 #define STR_DLGLOBBY_OVERVIEW_WINDOW        2154
 #define STR_DLGLOBBY_OVERVIEW_WINDOW_TIP    2155
@@ -2036,6 +2040,14 @@
 #define STR_MENU_PAUSE_GAME                     4008
 #define STR_MENU_RESUME_GAME                    4009
 
+/* WinBolo menu — the same item in a network game where the server lets
+   players pause: the pauses this player has left, and the seconds until the
+   item can be used, during the cooldown or before another player's pause
+   may be resumed */
+#define STR_MENU_PAUSE_GAME_LEFT                4036
+#define STR_MENU_PAUSE_GAME_IN                  4037
+#define STR_MENU_RESUME_GAME_IN                 4038
+
 /* Game view — the note shown while the player has paused a single player
    game, and its button that resumes it */
 #define STR_PAUSE_NOTE                          4010
@@ -2047,6 +2059,17 @@
 #define STR_PAUSE_NOTE_GAME                     4012
 #define STR_PAUSE_NOTE_AI                       4013
 #define STR_PAUSE_NOTE_WAITING                  4030
+
+/* Game view — the same note for a player's pause of a network game: who
+   paused it, the time left, that player's pauses left (one id for 1 and one
+   for any other count), the countdown before play starts again, and the
+   Resume button with the seconds until this player may press it */
+#define STR_PAUSE_NOTE_BY                       4039
+#define STR_PAUSE_NOTE_TIME_LEFT                4040
+#define STR_PAUSE_NOTE_PAUSES_LEFT              4041
+#define STR_PAUSE_NOTE_PAUSES_LEFT_ONE          4042
+#define STR_PAUSE_NOTE_COUNTDOWN                4043
+#define STR_PAUSE_RESUME_IN                     4044
 
 /* Players panel — microphone state icon */
 #define STR_PLAYER_TIP_VOICE_TALKING            2044
@@ -3821,6 +3844,11 @@
 #define STR_LV_RESUME_GAME_SOLO                  4027
 #define STR_LV_RESUME_GAME                       4028
 #define STR_LV_RESUME_AI                         4029
+/* The end of a player's own pause that the pauser did not end: it reached
+ * the longest time a pause may last, or the player who paused left. A
+ * player's pause and its other ends use the lines above. */
+#define STR_LV_RESUME_GAME_TIME_LIMIT            4034
+#define STR_LV_RESUME_GAME_PAUSER_LEFT           4035
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler

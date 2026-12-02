@@ -2013,6 +2013,11 @@ STR_DLGLOBBY_POSITIONAL_SOUND_CB=Positionsljud
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=Ljud hörs från den sida av skärmen där de händer.
 STR_DLGLOBBY_PILLS_HEATED_CB=Bunkrar börjar arga
 STR_DLGLOBBY_PILLS_HEATED_TIP=Den här kartan har bunkrar som börjar arga: de skjuter snabbare än normalt tills de lugnar sig. Kryssa i för att de ska vara arga när spelet börjar. Utan kryss börjar varje bunker med sin normala eldhastighet.
+
+# Pauses per player: the label, the choice that allows none, and its tooltip
+STR_DLGLOBBY_PAUSES_PER_PLAYER=Pauser per spelare
+STR_DLGLOBBY_PAUSES_NONE=Inga
+STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP=Hur många gånger varje spelare får pausa spelet för alla under ett spel. Inga betyder att spelare inte kan pausa det.
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=Översiktsfönster
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=Vilket block rutor kartöversikten håller aktivt runt din\negen tank. Utökat är allt den klassiska vyn kan scrolla\ntill; Klassiskt begränsar det till fönstret den vyn visar.\nKlassiskt läge ställer det på Klassiskt och håller det\ndär. Servern skickar samma kartdata oavsett.
@@ -2177,6 +2182,22 @@ STR_DLGKEYSETUP_MUTEMIC=Tysta mikrofon
 STR_PAUSE_NOTE_GAME=Spelet pausat
 STR_PAUSE_NOTE_AI=AI-spelare pausade
 STR_PAUSE_NOTE_WAITING=Väntar på en spelare
+# Key setup — pause game binding
+STR_DLGKEYSETUP_PAUSE=Pausa spelet
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=Pausa spelet
+STR_MENU_RESUME_GAME=Återuppta spelet
+STR_PAUSE_NOTE=Pausat
+STR_PAUSE_RESUME=Återuppta
+STR_MENU_PAUSE_GAME_LEFT=Pausa spelet ({number} kvar)
+STR_MENU_PAUSE_GAME_IN=Pausa spelet (om {number} s)
+STR_MENU_RESUME_GAME_IN=Återuppta spelet (om {number} s)
+STR_PAUSE_NOTE_BY=Spelet pausat av {player}
+STR_PAUSE_NOTE_TIME_LEFT=Tid kvar {string1}
+STR_PAUSE_NOTE_PAUSES_LEFT={player} har {number} pauser kvar
+STR_PAUSE_NOTE_PAUSES_LEFT_ONE={player} har 1 paus kvar
+STR_PAUSE_NOTE_COUNTDOWN=Spelet återupptas om {number}
+STR_PAUSE_RESUME_IN=Återuppta ({number} s)
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Pratar — klicka för att tysta
@@ -3129,3 +3150,5 @@ STR_LV_RESUME_GAME_NO_HUMANS=Spelet återupptogs efter {string1}: en spelare ans
 STR_LV_RESUME_GAME_SOLO=Spelet återupptogs efter {string1} (enspelarsläge)
 STR_LV_RESUME_GAME=Spelet återupptogs efter {string1}
 STR_LV_RESUME_AI=AI-spelare återupptogs efter {string1}
+STR_LV_RESUME_GAME_TIME_LIMIT=Spelet återupptogs efter {string1} (tidsgräns för pausen)
+STR_LV_RESUME_GAME_PAUSER_LEFT=Spelet återupptogs efter {string1} (spelaren som pausade lämnade spelet)

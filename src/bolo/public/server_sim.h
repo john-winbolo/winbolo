@@ -1485,8 +1485,8 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  * the game time and the scenario on_tick hook do not go on, and no bot
  * thinks. Clients stay connected.
  *
- * A pause has two causes. A manual order from the server console or the
- * server's own -cmd-stdin pauses either target (no player can send one:
+ * A pause has up to three causes. A manual order from the server console or
+ * the server's own -cmd-stdin pauses either target (no player can send one:
  * the server refuses CMD_PAUSE_SET); it stays until a manual resume of
  * the same target, and a human joining does not end it. The game target
  * has a second cause, no human player (the -pausewhenempty setting below):
@@ -1495,15 +1495,21 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  * leaves a game that has had one, the game runs on for the empty reset
  * time (-emptyresetmins); then a new game starts and waits, or with
  * -noemptyreset the game is paused where it stands until a human player
- * connects. The game is paused while either cause is on. A paused bot is
+ * connects. The game target has a third cause, a player's own pause
+ * (serverSimPlayerPause below), when the Pauses per player setting is above
+ * none. The game is paused while any of its causes is on. A paused bot is
  * never killed by the brain time
  * budget, and it is given no backlog of think time on resume.
  *
  * Every player client is told the pause state by CTRL_PAUSE_STATE: once
- * each time the flags, the reason or who paused change, and in the join
- * sync of a client that joins while a pause is on. Every spectator is told
- * the same state by the dedicated server's transport, outside the bus, at
- * the same changes and after it connects while a pause is on, whether it
+ * each time the flags, the reason or who paused change, or whether a
+ * player's pause countdown or the cooldown is running, or the Pauses per
+ * player setting or any player's pauses left, and in the join sync of a
+ * client that joins while a pause is on or the setting is above none.
+ * Every spectator is told the same state by the dedicated server's
+ * transport, outside the bus, when the flags, the reason or who paused, or
+ * whether the countdown is running change, and after it connects while a
+ * pause is on, whether it
  * watches the live lobby or the delayed game, and again every 2 seconds
  * while the whole game is paused, as the sign of life that keeps its
  * connection and its viewer's watchdog working. A player is never sent it on
@@ -1548,6 +1554,68 @@ bool serverSimGetPauseWhenEmpty(const ServerSim *sim);
 /* What -pausewhenempty does when the empty time is up: start a new game
  * (true), or pause the game where it stands (false, -noemptyreset). */
 void serverSimSetPauseWhenEmptyNewGame(ServerSim *sim, bool newGame);
+/* The Pauses per player setting: how many times each human player may pause
+ * the game for everyone in one game, 0 (players cannot pause) to
+ * SIM_PAUSES_PER_PLAYER_MAX. A value above the top is stored as the top.
+ * Set by -playerpauses at startup and by the lobby (LST_PAUSES_PER_PLAYER);
+ * it keeps its value from one game to the next, and an emptied lobby puts
+ * it back to the startup value. 0 for a NULL sim. */
+void    serverSimSetPausesPerPlayer(ServerSim *sim, uint8_t count);
+uint8_t serverSimGetPausesPerPlayer(const ServerSim *sim);
+
+/* A player's own pause of the whole game (CMD_PLAYER_PAUSE), under the
+ * Pauses per player setting. Each connected human player with a tank may
+ * pause the game that many times in one game; the count is kept per player
+ * slot and set to zero when that slot's player leaves, so a player who
+ * leaves and joins again has every pause, and a new game clears every
+ * count. A pause is taken only
+ * in a running game after its start delay, while no game pause of any
+ * cause is on and outside the cooldown. It lasts at most
+ * SIM_TIMEOUT_MAX_SECONDS; the pauser may resume at any time, any other
+ * human player after SIM_TIMEOUT_OTHERS_RESUME_SECONDS, and the console's
+ * resumegame at any time (serverSimConsoleEndPlayerPause). The pauser
+ * leaving or the time limit also ends it. Every end starts a countdown of
+ * SIM_TIMEOUT_COUNTDOWN_SECONDS in which the game stays paused; then the
+ * player's pause turns off and, for SIM_TIMEOUT_COOLDOWN_SECONDS, nobody
+ * may pause. Every time is counted in server frames, which go on while the
+ * game is paused. The constants are in pause_state.h. */
+typedef enum {
+    SIM_PLAYER_PAUSE_OK = 0,
+    SIM_PLAYER_PAUSE_OFF,          /* the setting is none */
+    SIM_PLAYER_PAUSE_NOT_PLAYER,   /* a bot, an empty slot, a player with no tank */
+    SIM_PLAYER_PAUSE_NOT_IN_GAME,  /* lobby, start countdown, start delay, game over */
+    SIM_PLAYER_PAUSE_ALREADY,      /* a game pause of any cause is on (pause request), or no player timeout is on or its countdown has started (resume request) */
+    SIM_PLAYER_PAUSE_NONE_LEFT,    /* this player has used every pause */
+    SIM_PLAYER_PAUSE_COOLDOWN,     /* inside the cooldown after the last resume */
+    SIM_PLAYER_PAUSE_TOO_SOON      /* another player asked to resume before 30 seconds */
+} SimPlayerPauseResult;
+
+/* The player in slot asks to pause the game (paused true) or to resume it
+ * (paused false). On SIM_PLAYER_PAUSE_OK a pause is on, or the countdown
+ * that ends one has started; any other result changes nothing. The caller
+ * holds the threads mutex: a pause writes its record with
+ * logAddEventHoldingThreadsMutex (log.h). */
+SimPlayerPauseResult serverSimPlayerPause(ServerSim *sim, uint8_t slot, bool paused);
+/* The setting minus the pauses this slot's player has used in this game; 0
+ * for a slot that cannot pause (empty, a bot, no tank). */
+uint8_t  serverSimGetPlayerPausesLeft(const ServerSim *sim, uint8_t slot);
+/* True while a player's pause is on, its countdown included. */
+bool     serverSimIsPlayerTimeout(const ServerSim *sim);
+/* The slot of the player whose pause is on, SIM_PAUSE_WHO_NONE when none. */
+uint8_t  serverSimGetPlayerTimeoutSlot(const ServerSim *sim);
+/* Seconds until a player's pause reaches its time limit, rounded up; 0 when
+ * none is on or its countdown has started. */
+uint32_t serverSimGetPlayerTimeoutSecondsLeft(const ServerSim *sim);
+/* Seconds of countdown left, rounded up; 0 when not counting down. */
+uint32_t serverSimGetPlayerTimeoutCountdown(const ServerSim *sim);
+/* Seconds of cooldown left, rounded up; 0 when no cooldown is on. */
+uint32_t serverSimGetPlayerPauseCooldown(const ServerSim *sim);
+/* The console's resumegame (and -cmd-stdin's resume_game) for a player's
+ * pause: when one is on and its countdown has not started, starts the
+ * countdown, with the console as the one who resumed. Returns true when it
+ * did. The manual pause is ended separately, by serverSimSetManualPause. The
+ * caller holds the threads mutex. */
+bool     serverSimConsoleEndPlayerPause(ServerSim *sim);
 /* Once a frame, from serverInstanceTick. With -pausewhenempty on a
  * no-lobby server, counts the time since the last human player left a
  * running game that has had one. A human player connecting stops the

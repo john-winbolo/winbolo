@@ -566,6 +566,11 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         cs->lobbyModsOff       = evt->u.lobbySettings.lobbyModsOff;
         cs->lobbyPillsStartHeated = evt->u.lobbySettings.lobbyPillsStartHeated;
         cs->lobbyHeatedPillCount  = evt->u.lobbySettings.lobbyHeatedPillCount;
+        /* A count above the top the setting has reads as the top. */
+        cs->lobbyPausesPerPlayer =
+            (evt->u.lobbySettings.lobbyPausesPerPlayer > SIM_PAUSES_PER_PLAYER_MAX)
+                ? (uint8_t)SIM_PAUSES_PER_PLAYER_MAX
+                : evt->u.lobbySettings.lobbyPausesPerPlayer;
         cs->serverVoiceMode = evt->u.lobbySettings.voiceMode;
         /* Adopt the server's authoritative game-timing settings. The
          * server's lobbyTimeLimit field carries its current remaining
@@ -1455,10 +1460,18 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
          * otherwise. The server sends one on every change, on a reliable
          * channel, so it needs no ageing; a spectator is also sent it again
          * every 2 s while the game is paused, and the count of events is
-         * how its viewer knows the server is still heard from. */
+         * how its viewer knows the server is still heard from. The seconds
+         * are counted down from the time it arrived. */
         cs->serverPauseFlags  = evt->u.pauseState.flags;
         cs->serverPauseReason = evt->u.pauseState.reason;
         cs->serverPauseWho    = evt->u.pauseState.who;
+        cs->serverPauseTimeLeftSec  = evt->u.pauseState.timeLeftSec;
+        cs->serverPauseCountdownSec = evt->u.pauseState.countdownSec;
+        cs->serverPauseCooldownSec  = evt->u.pauseState.cooldownSec;
+        cs->serverPausesPerPlayer   = evt->u.pauseState.pausesPerPlayer;
+        memcpy(cs->serverPausesLeft, evt->u.pauseState.pausesLeft,
+               sizeof(cs->serverPausesLeft));
+        cs->serverPauseArrivedMs    = SDL_GetTicks();
         cs->serverPauseEventCount++;
         break;
 

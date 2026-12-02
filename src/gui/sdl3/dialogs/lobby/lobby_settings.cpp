@@ -1834,6 +1834,59 @@ void lobbyRenderGameSettingsBody(ClientSim *cs, int myPlayerNum, float s) {
         if (pingDisabled) ImGui::EndDisabled();
         if (pingLocked) lobbyRenderLockBadge();
 
+        /* Pauses per player: how many times each human player may pause the
+         * game in one game. Network games only: a single player game has its
+         * own pause with no count, and nobody else can join one. The same
+         * host rule as Hidden Mines above; the setting has no lock. The
+         * label drops to its own line when the column is too narrow for it
+         * and the combo side by side. */
+        if (!clientSimIsSinglePlayer(cs)) {
+            const char *pauseItems[SIM_PAUSES_PER_PLAYER_MAX + 1] = {
+                langGetText(STR_DLGLOBBY_PAUSES_NONE), "1", "2", "3",
+            };
+            const char *pauseLbl = langGetText(STR_DLGLOBBY_PAUSES_PER_PLAYER);
+            const ImGuiStyle &pst = ImGui::GetStyle();
+            int pauseCur = (int)clientSimGetPausesPerPlayer(cs);
+            if (pauseCur > SIM_PAUSES_PER_PLAYER_MAX) {
+                pauseCur = SIM_PAUSES_PER_PLAYER_MAX;
+            }
+            float pauseItemW = 0.0f;
+            for (int i = 0; i <= SIM_PAUSES_PER_PLAYER_MAX; i++) {
+                float w = ImGui::CalcTextSize(pauseItems[i]).x;
+                if (w > pauseItemW) pauseItemW = w;
+            }
+            float pauseComboW = pauseItemW + pst.FramePadding.x * 2.0f
+                              + ImGui::GetFrameHeight();
+            float pauseLblW = ImGui::CalcTextSize(pauseLbl).x;
+            bool  pauseStack = (pauseLblW + pst.ItemSpacing.x + pauseComboW)
+                               > ImGui::GetContentRegionAvail().x;
+            bool  pauseDisabled = !effectiveHost;
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(pauseLbl);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP));
+            }
+            if (!pauseStack) ImGui::SameLine();
+            if (pauseDisabled) ImGui::BeginDisabled();
+            ImGui::SetNextItemWidth(pauseComboW);
+            if (ImGui::BeginCombo("##pausesPerPlayer", pauseItems[pauseCur])) {
+                for (int i = 0; i <= SIM_PAUSES_PER_PLAYER_MAX; i++) {
+                    bool selected = (i == pauseCur);
+                    if (ImGui::Selectable(pauseItems[i], selected) && !selected) {
+                        uint8_t v = (uint8_t)i;
+                        lobbySendSetting(cs, LST_PAUSES_PER_PLAYER, &v, 1);
+                    }
+                    if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            if (pauseDisabled) ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP));
+            }
+        }
+
         /* "Allow all players to change settings" — toggles openHost
          * (the same flag that gates per-team manage-bots authority).
          * Visible to host / admin only. Regular players who got their

@@ -231,6 +231,19 @@ static void localTickHook(void (*hook)(ServerSim *, void *),
     }
 }
 
+/* After a running frame, ticked or paused: when the game ended in it, runs
+ * the caller's hook and publishes the game-over events, and returns the
+ * game-over edge; otherwise returns no edge. */
+static ServerLocalEdge localGameOverEdge(ServerSim *sim,
+                                         const ServerSimLocalTickHooks *hooks) {
+    if (sim->state != serverStateGameOver) {
+        return serverLocalEdgeNone;
+    }
+    localTickHook(hooks ? hooks->beforeGameOver : NULL, sim, hooks);
+    serverSimLocalOnGameOver(sim);
+    return serverLocalEdgeGameOver;
+}
+
 /* The sequence the steps above run in around a sim tick. The dedicated
  * server's tick (server_lifecycle.c) calls it with its network work in the
  * hooks and after it; the browser client's local tick (server_stubs_wasm.c)
@@ -252,9 +265,11 @@ ServerLocalEdge serverSimLocalTick(ServerSim *sim, uint32_t tickCount,
         /* The whole game is paused: no bot think, no sim tick, so the
          * clock, -ticklimit, the game time, the scenario hook and the
          * recording all stand still. The caller's network work goes on
-         * (receive, snapshots, timeouts). */
+         * (receive, snapshots, timeouts). The votes go on too, and a passed
+         * vote's countdown can end the game in this frame: it then takes the
+         * same game-over edge as a running tick. */
         serverSimPausedGameFrame(sim);
-        return edge;
+        return localGameOverEdge(sim, hooks);
     }
 
     if (preTickState == serverStateRunning) {
@@ -275,12 +290,7 @@ ServerLocalEdge serverSimLocalTick(ServerSim *sim, uint32_t tickCount,
                         (double)SDL_GetPerformanceFrequency();
         }
         /* If game ended during this tick, publish game-over events */
-        if (sim->state == serverStateGameOver) {
-            edge = serverLocalEdgeGameOver;
-            localTickHook(hooks ? hooks->beforeGameOver : NULL, sim, hooks);
-            serverSimLocalOnGameOver(sim);
-        }
-        return edge;
+        return localGameOverEdge(sim, hooks);
     }
 
     /* Lobby/countdown/gameover: single tick for state machine processing */

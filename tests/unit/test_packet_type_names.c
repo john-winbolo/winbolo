@@ -120,7 +120,8 @@
     X(PACKET_VOICE_STATE, "VOICE_STATE") \
     X(PACKET_MAP_PING, "MAP_PING") \
     X(PACKET_PLAYER_PING_MUTE, "PLAYER_PING_MUTE") \
-    X(PACKET_PAUSE_SET, "PAUSE_SET")
+    X(PACKET_PAUSE_SET, "PAUSE_SET") \
+    X(PACKET_PLAYER_PAUSE, "PLAYER_PAUSE")
 
 int run_packet_type_names(void) {
     /* Every mapped type returns its exact name. */
