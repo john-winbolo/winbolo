@@ -419,6 +419,34 @@ typedef enum {
      * Appended at the END, like every type above it: the tables in
      * transport_control_codec.c are indexed by this enum. */
     CTRL_SCN_POPUP,
+    /* CTRL_PAUSE_STATE — the server's pause state after a change: which of
+     * the bot pause and the game pause are on, why and by whom, and the
+     * numbers a player's own timeout will need (pause_state.h).
+     *
+     * Broadcast: nothing in it is private. Published to players once on each
+     * change of the pause flags, the reason or who paused, and replayed into
+     * a joining client's sync while a pause is on; a player is never sent it
+     * on a timer: the channel is reliable, so the client keeps the last
+     * state it was told until the next event. Spectators are not sent it
+     * through the bus (it is not in the spectator allowlist):
+     * serverServiceSpectators sends it to each spectator directly on its
+     * CHANNEL_CONTROL, once on each change and once after it connects while
+     * a pause is on, in the live lobby and on the delayed feed alike, so a
+     * spectator learns of a pause when the server pauses rather than when
+     * its delayed picture reaches it. A spectator is also sent it again
+     * every 2 seconds while the whole game is paused: a paused game sends a
+     * spectator nothing else, and the repeat is the sign of life that keeps
+     * its connection (the server's spectator timeout, a network address
+     * translation mapping) and its viewer's stalled-feed watchdog working.
+     *
+     * Body-only on CHANNEL_CONTROL, 8 bytes. An older client has no decoder
+     * for the type and skips it, which it can do because the type byte is
+     * this enum value and every event carries its length.
+     *
+     * Appended at the END, like every type above it: the tables in
+     * transport_control_codec.c are indexed by this enum, so it must stay
+     * last. */
+    CTRL_PAUSE_STATE,
     CTRL_EVENT_TYPE_COUNT   /* sentinel — must stay last */
 } ControlEventType;
 
@@ -1429,6 +1457,20 @@ typedef struct ControlEvent {
             uint32_t id;
             uint32_t len;    /* compressed blob bytes, <= LOBBY_BOT_CATALOG_WIRE_MAX */
         } lobbyBotPoolInfo;
+
+        /* CTRL_PAUSE_STATE — the server's pause state after a change. */
+        struct {
+            uint8_t  flags;           /* SIM_PAUSE_FLAG_* now on */
+            uint8_t  reason;          /* SimPauseReason of the game pause when the
+                                         game flag is on, else of the bot pause,
+                                         else SIM_PAUSE_REASON_NONE */
+            uint8_t  who;             /* the player slot that set that pause, or
+                                         SIM_PAUSE_WHO_* */
+            uint16_t timeLeftSec;     /* seconds until the pause ends by itself; 0 = no limit */
+            uint8_t  countdownSec;    /* seconds of the countdown before play starts again; 0 = none */
+            uint8_t  pausesLeft;      /* pauses the receiving player may still start */
+            uint8_t  pausesPerPlayer; /* the server's setting; 0 = players cannot pause */
+        } pauseState;
     } u;
 } ControlEvent;
 

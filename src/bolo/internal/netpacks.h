@@ -1018,6 +1018,26 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               is dropped, and the client
                                               asks again. */
 
+/* 237: 232 to 234 are the IPv6 punch packets. */
+#define PACKET_PAUSE_SET               237  /* client -> server
+                                              { target 1, paused 1 }
+                                              the manual pause of the bots
+                                              (target 0) or of the whole
+                                              game (target 1). The server
+                                              refuses it from every player
+                                              at present; a server pauses
+                                              from its console or its own
+                                              -cmd-stdin, and the change
+                                              reaches every client as
+                                              CTRL_PAUSE_STATE. A server
+                                              older than
+                                              this cannot decode it, so its
+                                              command sequence for that
+                                              client stops and it drops
+                                              every later command from
+                                              that client. No client sends
+                                              it at present. */
+
 #define PACKET_LOBBY_BOT_POOL_REQ      231  /* client -> server
                                               { } (header only)
                                               the server's bot-name

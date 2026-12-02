@@ -1198,6 +1198,17 @@ static void serverSimSyncSubscriber(
         }
     }
 
+    /* The pause state, while a pause is on, so a client that joins a paused
+     * game shows the note and stops predicting its tank. Nothing paused is
+     * a joiner's own starting value and needs no event, as with voice to
+     * everyone below. The ring's snapshot carries it too, and its readers
+     * skip a type they do not read. Placed ahead of the player-join
+     * roster for the reason the rules are. */
+    if (serverSimGetPauseFlags(sim) != 0) {
+        serverSimFillPauseStateEvent(sim, &evt);
+        deliver(ctx, &evt);
+    }
+
     /* Voice to everyone, while a script has it on, so a client that joins
      * mid-round knows who hears it. Off is a joiner's own starting value and
      * needs no event. Only to a real joiner: a spectator hears nobody, and

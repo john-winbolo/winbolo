@@ -587,6 +587,12 @@ void gameFrontSetServerPaused(bool paused) {
   if (spServerPaused && !paused) {
     serverLifecycleSlowTickForget();
   }
+  /* The recording's log_Pause and log_Resume of the freeze, on each edge.
+   * Every freeze reason comes through here, and a call that repeats the
+   * value writes nothing. */
+  if (spServerPaused != (paused ? true : false)) {
+    serverSimNoteSoloFreeze(spServerSim, paused);
+  }
   spServerPaused = paused ? true : false;
   threadsReleaseMutex();
 }

@@ -583,6 +583,12 @@ void clientSimDestroy(ClientSim *cs) {
   free(cs);
 }
 
+/* True while the server's last CTRL_PAUSE_STATE says the whole game is
+ * paused. The server then moves nothing, so the client predicts nothing. */
+static bool clientSimServerGamePaused(const ClientSim *cs) {
+  return (cs->serverPauseFlags & SIM_PAUSE_FLAG_GAME) != 0;
+}
+
 /*********************************************************
  *NAME:          clientSimKeysTick
  *PURPOSE:
@@ -598,6 +604,10 @@ void clientSimKeysTick(ClientSim *cs, const InputPacket *pkt) {
     return;
   }
   clientStateRecordInput(&cs->clientState, pkt);
+  if (clientSimServerGamePaused(cs)) {
+    /* Recorded but not predicted, for the reason clientSimGameTick gives. */
+    return;
+  }
   clientStatePredictTick(cs, &cs->clientState, pkt, &MY_TANK(cs), &cs->sim, TRUE, FALSE);
 }
 
@@ -618,6 +628,13 @@ void clientSimGameTick(ClientSim *cs, const InputPacket *pkt, bool isBrain) {
   bool canFire = false;
 
   if (!cs->clientState.initialized || !cs->clientState.hasPredictedTank) {
+    return;
+  }
+  if (clientSimServerGamePaused(cs)) {
+    /* The server drops this input and counts it as processed, so it is
+     * recorded but not predicted: a predicted move would only be pulled
+     * back by the next snapshot, again and again while a key is held. */
+    clientStateRecordInput(&cs->clientState, pkt);
     return;
   }
 
@@ -2678,6 +2695,16 @@ bool clientSimGetVoiceEveryone(const ClientSim *cs) {
   return cs->voiceEveryoneInRound;
 }
 
+uint8_t clientSimGetServerPauseFlags(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return cs->serverPauseFlags;
+}
+
+uint8_t clientSimGetServerPauseReason(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return cs->serverPauseReason;
+}
+
 bool clientSimIsMapSkipVote(const ClientSim *cs, BYTE n) {
   if (n >= 16) return false;
   return cs->mapSkipVotes[n];
@@ -4021,6 +4048,19 @@ bool specDrainPopRecord(void *handle, SpecDrainRecord *out) {
 
 bool specDrainLiveResumed(void *handle) {
   return clientSimSpectatorIsLiveLobby((const ClientSim *)handle);
+}
+
+void specDrainServerPause(void *handle, uint8_t *outFlags, uint8_t *outReason,
+                          uint32_t *outEventCount) {
+  const ClientSim *cs = (const ClientSim *)handle;
+  uint8_t flags = clientSimGetServerPauseFlags(cs);
+  /* A reason is only meaningful while something is paused. */
+  uint8_t reason = (flags != 0) ? clientSimGetServerPauseReason(cs) : 0;
+  if (outFlags != NULL) *outFlags = flags;
+  if (outReason != NULL) *outReason = reason;
+  if (outEventCount != NULL) {
+    *outEventCount = (cs != NULL) ? cs->serverPauseEventCount : 0;
+  }
 }
 
 bool specSeedDecodeInfo(const uint8_t *seed, size_t seedLen, SpecSeedInfo *out) {

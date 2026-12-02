@@ -1447,7 +1447,8 @@ only source of truth for "byte-identical".
    `s_encoders[]` — has no callers outside the codec file itself.
    Every event added since the carrier landed is body-only:
    `CTRL_VIEW_TARGET`, `CTRL_SPECTATOR_CHAT`, `CTRL_ROUND_RATING_POSTED`,
-   `CTRL_STATS_SEED`, `CTRL_VOICE_TALKING`, `CTRL_VOICE_EVERYONE`.
+   `CTRL_STATS_SEED`, `CTRL_VOICE_TALKING`, `CTRL_VOICE_EVERYONE`,
+   `CTRL_PAUSE_STATE`.
 
    The encoder receives a per-recipient `UdpServerClient *recipient`.
    **Ignore it** — mark the function `/* recipient: safe — ignored. */`
@@ -1491,7 +1492,20 @@ only source of truth for "byte-identical".
    bitmap-carrying event touches. Some sites are deliberate non-entries
    — `serverSpectatorDeliverControl`'s allowlist is drop-by-default, so
    adding an event there is a decision about what spectators may see,
-   not a registration.
+   not a registration. The allowlist is not the only way an event
+   reaches a spectator: a spectator is a bus subscriber only in the
+   lobby and its countdown, and in a running game it is fed the
+   delayed ring and is not a subscriber. State that must reach a
+   spectator at once in every state is sent directly on the
+   spectator's own `CHANNEL_CONTROL` by the spectator service in
+   `src/server/udp/udp_server_spectator.c`, as the pause state is
+   (`serverSpectatorSendPauseState`), which keeps per-spectator "last
+   sent" state so it is sent once per change, and sends the pause state
+   again every 2 seconds while the whole game is paused. A paused game
+   sends a spectator nothing else, so that repeat is the sign of life
+   that keeps the connection and the viewer's stalled-feed watchdog
+   working. Players are sent the pause state once per change and never
+   on a timer.
 
 6. **Add a body-codec round-trip test.** One file per event, following
    `tests/unit/test_view_target_codec.c`: resolve the functions through
@@ -1580,27 +1594,48 @@ in-use slot to a new subscriber. There is no separate roster packet.
 
 ### Compatibility rules
 
-**The wire is not frozen during development.** There are no deployed
-peers to keep compatible — the JOIN handshake gates on an exact
-version match, so every connected peer is running the same build by
-construction. In-place wire-layout changes are therefore fine now and
-are how the protocol evolves at this stage (the snapshot header and
-`InputPacket` were both shrunk in place when their dormant fields were
-retired). The two "never" rules below are the **post-freeze** policy —
-they become binding once the wire is locked for a public release, not
-before.
+Builds with different version numbers cannot play together, so the
+network format does not have to stay compatible from one version to
+the next. It is not frozen: later versions add features and change it.
 
-- Adding a `ControlEventType` variant is additive. Subscribers that
-  don't know about it fall through their `switch` default and ignore
-  it. Safe at any time.
-- Adding a wire packet ID is additive. A peer that doesn't understand
-  the new ID drops the packet on the floor. Safe at any time.
-- **Once frozen: never reorder, renumber, or repurpose an existing
-  wire packet ID**, and **never change an existing packet's on-wire
-  layout** — add a new packet ID instead. (The retired ids `187`/`188`
-  — the old `PACKET_CONTROL_TICK`/`PACKET_CONTROL_ACK` carrier — are
-  freed but kept reserved by preference so old captures and logs stay
-  unambiguous; reuse them only deliberately.)
+How that is enforced: a client sends its version number once, in its
+JOIN request, and the server refuses the join unless the number is
+exactly its own (`serverHandleJoinRequest` in
+`src/server/udp/udp_server_join.c`). A spectator joins the same way.
+Ordinary game packets do not carry a version; their 8-byte header is
+`'W'` `'B'`, the packet type, one unused byte and a 4-byte sequence
+number. The original `'Bolo'` header, which had the version in every
+packet, is left only on the server-info query. The version number is
+the numeric `WINBOLO_VERSION` in `cmake/bolo_version.cmake`; a display
+suffix such as "2.2.0a" is not part of it.
+
+What this allows: between releases, a packet's layout may be changed
+in place, a packet or event may be removed, and numbers may be reused.
+Every release is given a new version number, so players on an older
+release are turned away at the join and never see the new format.
+
+The one thing to watch: a build made from main keeps the last
+release's version number until the next release sets a new one. Such
+a build and the released game will accept each other's join, and they
+are not compatible. Do not run a build from main on a server that
+players of the released game can reach.
+
+What goes wrong if the two are mixed anyway:
+
+- A new control event added at the end of `ControlEventType` is skipped
+  by a client that does not know it. One added in the middle changes
+  the number of every event after it, and a client without the change
+  reads those as different events.
+- A new command sent to a server that does not know it is not just
+  ignored: the server stops accepting every later command from that
+  client. `PACKET_PAUSE_SET` is an example of such a command.
+- A new packet type that is not a command is ignored by a server that
+  does not know it, and nothing answers it.
+
+Recordings are different. A recording is kept and opened by later
+versions of the Log Viewer, and a viewer made before a record skips it
+by its framed length, so the recording format does stay readable.
+`docs/replay-format.md` describes it.
 
 ## Adding a new client→server command
 

@@ -31,6 +31,7 @@
 #include "backend.h"
 #include "spectator_drain.h"   /* dep-free seam: drive/drain the spectator feed */
 #include "lv_spec_feed.h"      /* the seed and record handling shared with the embed */
+#include "lv_spec_stall.h"     /* lvSpecFeedStalled, lvSpecWaitChoose */
 #include "spectator_input.h"   /* dep-free seam: read the controller for pan/zoom */
 #include "lv_global.h"
 #include "clientmutex.h"
@@ -2157,6 +2158,48 @@ static void lvHostHandleResize(const SDL_Event *e) {
     g_lv->wantScreenUpdate = TRUE;
 }
 
+/* The note a live spectator sees while the server has paused the game or its
+ * AI players: the lines langPauseNoteLines chooses, NULL past the count.
+ * spectatorRun sets them each frame from the state the server last sent
+ * (specDrainServerPause) and clears them when it returns, so a log opened in
+ * the viewer never shows them. Shown as soon as the server pauses, not when
+ * the delayed picture reaches the pause. */
+static const char *s_specPauseLine[2];
+static int s_specPauseLineCount = 0;
+
+/* Set the lines above from the server's pause state, as specDrainServerPause
+ * read it off the spectator's client. show false sets none: a lost connection
+ * shows no note, since the state is no longer known, and neither does a wait
+ * whose centre message is already the pause line. */
+static void lvSpecSetServerPauseNote(uint8_t flags, uint8_t reason, bool show) {
+    langid ids[2];
+    int i;
+
+    if (!show) {
+        flags = 0;
+    }
+    s_specPauseLineCount = langPauseNoteLines(flags, reason, ids);
+    for (i = 0; i < 2; i++) {
+        s_specPauseLine[i] = (i < s_specPauseLineCount) ? langGetText(ids[i]) : NULL;
+    }
+}
+
+static void lvSpecClearServerPause(void) {
+    s_specPauseLineCount = 0;
+    s_specPauseLine[0] = NULL;
+    s_specPauseLine[1] = NULL;
+}
+
+/* Draw the server pause note, if there is one, with its top middle at
+ * centreX, top (window pixels). */
+static void lvSpecDrawServerPause(float centreX, float top) {
+    if (s_specPauseLineCount == 0) {
+        return;
+    }
+    lv_imgui_server_pause_note_at(s_specPauseLine[0], s_specPauseLine[1],
+                                  centreX, top);
+}
+
 /* --------------------------------------------------------------------------
  * lvHostRenderFrame -- Shared per-frame scene + ImGui render dispatch.
  *
@@ -2177,7 +2220,9 @@ static void lvHostHandleResize(const SDL_Event *e) {
  *   - the menu bar has only the items that cannot end the feed
  *     (imgui_main_menu.cpp);
  *   - the Comments panel is not drawn, because a feed has no WinBolo.net log;
- *   - the badge with the phase of the game is drawn in the corner of the map.
+ *   - the badge with the phase of the game is drawn in the corner of the map;
+ *   - the server's pause note, while there is one, is drawn at the top middle
+ *     of the map (below the menu bar in the game view).
  * In the game view a live feed also keeps the Controls panel, so the feed
  * can be moved through in time there too. */
 static void lvHostRenderFrame(const char *overlay) {
@@ -2340,6 +2385,12 @@ static void lvHostRenderFrame(const char *overlay) {
             lv_imgui_controls_window();
             lv_g_show_controls_window = save_ctrl;
             lv_imgui_spectator_badge(g_lv->gamePhase);
+            {
+                int winW = 0, winH = 0;
+                SDL_GetWindowSize(g_lv->window, &winW, &winH);
+                lvSpecDrawServerPause((float)winW * 0.5f,
+                                      lv_imgui_get_menu_bar_height());
+            }
         } else {
             /* No Controls panel for the GIF window to go over; this also
              * gives it View > Reset Window Positions. */
@@ -2451,6 +2502,11 @@ static void lvHostRenderFrame(const char *overlay) {
             if (overlay != NULL) {
                 lv_imgui_center_message_at(overlay, mapX, mapY, mapW, mapH);
             }
+        }
+        if (lv_screenSpecIsLiveMode()) {
+            float mapX, mapY, mapW, mapH;
+            lvHostMapArea(&mapX, &mapY, &mapW, &mapH);
+            lvSpecDrawServerPause(mapX + mapW * 0.5f, mapY);
         }
         lv_g_reset_window_positions = false;
         /* Popup stacks over panels, under blocking modal dialogs. */
@@ -2965,17 +3021,27 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
      * normal liveness timeout never fires — the host times the wait itself.
      * lastProgressMs is bumped on any seam progress (a fresh countdown value, a
      * drained record); kSpecStallMs of dead air surfaces a recoverable
-     * "connection lost" the user can exit from. */
+     * "connection lost" the user can exit from. A new pause state is
+     * progress too: a paused game records no ticks, so no record and no new
+     * countdown value can arrive, and the server sends the pause state again
+     * every 2 seconds for as long as the game is paused. lastPauseEvents is
+     * the client's count of pause states seen on the previous pass; a count
+     * that has moved is progress (lvSpecFeedStalled). */
     const uint32_t kSpecStallMs = 8000;   /* ~8s with no feed progress */
     uint32_t lastProgressMs = SDL_GetTicks();
     uint32_t lastCountdown  = 0;
     bool     haveCountdown  = false;
     bool     connectionLost = false;
+    uint32_t lastPauseEvents = 0;
+    specDrainServerPause(cs, NULL, NULL, &lastPauseEvents);
 
     /* Await the captured seed: pump the transport and service events until the
      * seed is ready or the user quits. Show a "spectating begins in N" overlay
      * once the cold-start countdown arrives, a "connecting" placeholder before
-     * it, or "connection lost" if the feed stalls. When the feed stalls the seed
+     * it (or, with the game paused, the pause line: "Waiting for a player" on
+     * a server waiting for a human player at tick 0, which sends no
+     * countdown), or "connection lost" if the feed stalls (lvSpecWaitChoose).
+     * When the feed stalls the seed
      * never arrives, so this loop keeps showing the message until the user
      * quits. */
     while (!g_lv->quit && !specDrainSeedReady(cs)) {
@@ -3007,22 +3073,40 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         }
 
         /* A changed countdown value (or its first arrival) is feed progress. */
+        bool countdownProgress = false;
         if (specDrainCountdown(cs, &remaining) &&
             (!haveCountdown || remaining != lastCountdown)) {
-            haveCountdown  = true;
-            lastCountdown  = remaining;
-            lastProgressMs = SDL_GetTicks();
+            haveCountdown     = true;
+            lastCountdown     = remaining;
+            countdownProgress = true;
         }
-        if (!connectionLost && (SDL_GetTicks() - lastProgressMs) > kSpecStallMs) {
+        /* The server's pause state, and a new one is progress: the server
+         * repeats it every 2 seconds while the game is paused. */
+        uint8_t  pauseFlags  = 0;
+        uint8_t  pauseReason = 0;
+        uint32_t pauseEvents = 0;
+        specDrainServerPause(cs, &pauseFlags, &pauseReason, &pauseEvents);
+        bool pauseProgress = (pauseEvents != lastPauseEvents);
+        lastPauseEvents = pauseEvents;
+        if (!connectionLost &&
+            lvSpecFeedStalled((uint32_t)SDL_GetTicks(), &lastProgressMs,
+                              countdownProgress || pauseProgress,
+                              kSpecStallMs)) {
             connectionLost = true;
         }
 
         SDL_SetRenderDrawColor(g_lv->renderer, 0, 0, 0, 255);
         SDL_RenderClear(g_lv->renderer);
         lv_imgui_context_newframe();
-        if (connectionLost) {
-            lv_imgui_center_message(langGetText(STR_LV_SPEC_CONNECTION_LOST));
-        } else if (haveCountdown) {
+        /* A server waiting at tick 0 for a human player has recorded no tick
+         * and sends no countdown, so with the game paused and no countdown the
+         * centre says what the spectator waits for, and the note at the top is
+         * left out so the same words are not shown twice. */
+        langid waitId;
+        LvSpecWaitKind waitKind = lvSpecWaitChoose(connectionLost, haveCountdown,
+                                                   pauseFlags, pauseReason,
+                                                   &waitId);
+        if (waitKind == LV_SPEC_WAIT_COUNTDOWN) {
             /* ~50 ticks/sec; round up so the last second shows "1", not "0". */
             uint32_t secs = (lastCountdown + 49) / 50;
             if (secs == 0) {
@@ -3035,7 +3119,17 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
                 lv_imgui_center_message(overlay);
             }
         } else {
-            lv_imgui_center_message(langGetText(STR_LV_SPEC_CONNECTING));
+            lv_imgui_center_message(langGetText(waitId));
+        }
+        /* The server's pause note, besides a countdown or "connecting": a
+         * paused game holds the countdown where it is. */
+        lvSpecSetServerPauseNote(pauseFlags, pauseReason,
+                                 waitKind == LV_SPEC_WAIT_COUNTDOWN ||
+                                 waitKind == LV_SPEC_WAIT_CONNECTING);
+        {
+            int winW = 0, winH = 0;
+            SDL_GetWindowSize(g_lv->window, &winW, &winH);
+            lvSpecDrawServerPause((float)winW * 0.5f, 0.0f);
         }
         lv_imgui_context_render();
         SDL_RenderPresent(g_lv->renderer);
@@ -3265,10 +3359,18 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         }
         specDrainPump(cs);
 
-        if (drainedAny) {
-            lastProgressMs = SDL_GetTicks();
-        }
-        if (!connectionLost && (SDL_GetTicks() - lastProgressMs) > kSpecStallMs) {
+        /* A drained record is progress, and so is a new pause state: the
+         * server repeats it every 2 seconds while the game is paused, when
+         * no record can arrive. */
+        uint8_t  pauseFlags  = 0;
+        uint8_t  pauseReason = 0;
+        uint32_t pauseEvents = 0;
+        specDrainServerPause(cs, &pauseFlags, &pauseReason, &pauseEvents);
+        bool pauseProgress = (pauseEvents != lastPauseEvents);
+        lastPauseEvents = pauseEvents;
+        if (!connectionLost &&
+            lvSpecFeedStalled((uint32_t)SDL_GetTicks(), &lastProgressMs,
+                              drainedAny || pauseProgress, kSpecStallMs)) {
             connectionLost = true;
         }
 
@@ -3278,6 +3380,9 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         lv_screenSpecFrameUpdate(SDL_GetTicks());
 
         g_lv->wantScreenUpdate = TRUE;
+
+        /* The server's pause note lvHostRenderFrame draws on the map. */
+        lvSpecSetServerPauseNote(pauseFlags, pauseReason, !connectionLost);
 
         /* Render the current mode via the shared dispatch. In game view it
          * keeps the Controls panel; in the block-grid overview it draws the
@@ -3294,6 +3399,8 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
     /* Leave live-DVR mode so the stream pump / transport revert to standalone
      * behaviour for any later log session in this process. */
     lv_screenSpecSetLiveMode(FALSE);
+    /* And drop the server's pause note, which belongs to this feed only. */
+    lvSpecClearServerPause();
 
     /* Restore the default gamepad UI nav the overview disabled while panning,
      * so any later log session in this process keeps controller focus nav. */

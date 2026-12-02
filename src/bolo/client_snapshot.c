@@ -1309,11 +1309,18 @@ void clientApplySnapshot(ClientSim *csPtr,
              * tick's travel one way and then back. */
             tankSetResidualSpeed(&MY_TANK(csPtr), tanks[i].residualSpeed);
 
-            /* Replay unacknowledged inputs (suppress sounds/side effects) */
+            /* Replay unacknowledged inputs (suppress sounds/side effects).
+             * While the server's last CTRL_PAUSE_STATE says the whole game
+             * is paused, the server drops every input, so none is replayed:
+             * a replay would put the tank ahead of the server's still tank
+             * by the inputs still in flight. */
             csPtr->sim.isPredicting = TRUE;
             {
               uint32_t tick;
-              for (tick = csPtr->clientState.oldestUnacked; tick <= csPtr->clientState.newestInput; tick++) {
+              bool gamePaused = (csPtr->serverPauseFlags &
+                                 SIM_PAUSE_FLAG_GAME) != 0;
+              for (tick = csPtr->clientState.oldestUnacked;
+                   !gamePaused && tick <= csPtr->clientState.newestInput; tick++) {
                 uint8_t idx = tick & (CLIENT_INPUT_HISTORY_SIZE - 1);
                 InputPacket *histPkt = &csPtr->clientState.history[idx];
                 bool isKeysTick;

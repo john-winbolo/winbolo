@@ -153,11 +153,13 @@ typedef struct {
     uint64_t lastMs;   /* SDL_GetTicks() at last touch */
 } JoinRateEntry;
 
-/* Tankless spectator connection — a viewer that holds no tank slot, is fed
- * only from the delayed ring (2d), and is never on the control-event bus.
- * Peer to UdpServerClient but carries only the resources a viewer uses: its
- * own ChannelMux (forward events + acks) and BulkSender (seed keyframe). No
- * map-event queue / upload receiver / subscriber handle. */
+/* Tankless spectator connection — a viewer that holds no tank slot. While the
+ * server is in the lobby or its countdown it watches the live lobby as a
+ * control-event bus subscriber (live, controlSub); while a game runs it is
+ * fed only from the delayed ring and is not on the bus. Peer to
+ * UdpServerClient but carries only the resources a viewer uses: its own
+ * ChannelMux (control events + acks) and BulkSender (seed keyframe, forward
+ * records, lobby map). No map-event queue / upload receiver. */
 typedef struct {
     BoloAddr addr;
     /* The server address this viewer's join was sent to, which every send
@@ -227,6 +229,19 @@ typedef struct {
      * the channel because the seed arms only when !live and this only when live. */
     BYTE    *lobbyMap;
     uint32_t lobbyMapSize;
+    /* The server's pause state (CTRL_PAUSE_STATE) as last sent to this
+     * viewer, outside the bus, by serverServiceSpectators: the
+     * SIM_PAUSE_FLAG_* bits, the SimPauseReason and who paused, and the
+     * udpServer.tickCount of that send. Sent on each change, live or
+     * delayed, as soon as the server pauses — not when the delayed picture
+     * reaches the pause — and again every SPEC_PAUSE_RESEND_TICKS while the
+     * whole game is paused. sentPauseFlags 0 is "nothing sent", which is
+     * also what a new client holds, so a fresh slot is told only when a
+     * pause is on. Reset on accept and on disconnect. */
+    uint8_t  sentPauseFlags;
+    uint8_t  sentPauseReason;
+    uint8_t  sentPauseWho;
+    uint32_t sentPauseTick;
 } SpectatorConn;
 
 typedef struct {
@@ -735,7 +750,7 @@ void udpClientDeliverControl(void *ctx, const ControlEvent *evt);
  * lobbyClientMayEdit is the lobby authority check the upload handlers share.
  * It has no other header declaration: server_command_dispatch.c, over in
  * server_sim_static, carries its own extern, and server_stubs.c stubs it for
- * the targets that link neither file. The two remaining helpers in the same
+ * the targets that do not link this file. The two remaining helpers in the same
  * translation unit, lobbyAnyOtherUploadActive and uploadFilenameIsSafe, are
  * declared in transport_udp.h so the unit tests can reach them. */
 bool lobbyClientMayEdit(struct ServerSim *sim, int clientIdx);

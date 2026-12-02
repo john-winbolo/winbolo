@@ -24,6 +24,8 @@
 #include "spectator_ring.h"
 #include "server_lifecycle.h"       /* serverInstance*SpectatorRing, ServerInstanceConfig */
 #include "server_sim_lifecycle.h"   /* serverSimApplyInstanceConfig */
+#include "pause_record.h"           /* log_Pause and log_Resume payloads */
+#include "pause_state.h"            /* SIM_PAUSE_REASON_*, SIM_PAUSE_WHO_* */
 #include "test_harness.h"
 
 /* Fill buf with a tick-derived pattern so a later read can prove identity. */
@@ -1091,5 +1093,80 @@ int run_spectator_ring(void) {
     if (t_sim_live_ring_lifecycle()) {
         return 1;
     }
+    return 0;
+}
+
+/* A bot pause turned on from slot 0 and off from the console, in a game that
+ * feeds a spectator ring: the ring's event records carry the log_Pause and the
+ * log_Resume, in that order and with their fields, as the .wbv does. The
+ * records of each ring tick are framed [type][u16 BE length][payload]. */
+int run_spectator_stream_has_pause_records(void) {
+    char fname[64];
+    ServerSim *sim;
+    SpectatorRing *ring = NULL;
+    SpectatorRingCursor cur;
+    const uint8_t *p;
+    int plen;
+    uint32_t gt;
+    uint32_t it = 1;
+    int seen = 0;          /* pause records found, in order */
+    bool fieldsOk = true;
+    int m;
+
+    sr_tmp(fname, sizeof(fname), "pause");
+    remove(fname);
+    sim = sr_bringup(fname);
+    UT_ASSERT_MSG(sim != NULL, "bringup failed");
+    /* A wide cadence, so the ticks below are events after one keyframe. */
+    ring = spectatorRingCreate(SR_FWD_CADENCE, 100000);
+    UT_ASSERT(ring != NULL);
+    logSetSpectatorRing(ring, sim);
+
+    /* The first tick is the segment's keyframe; the pause comes after it. */
+    sr_tick_idle(sim, &it);
+    sr_tick_idle(sim, &it);
+    serverSimSetManualPause(sim, SIM_PAUSE_BOTS, true, 0);
+    for (m = 0; m < 3; m++) {
+        sr_tick_idle(sim, &it);
+    }
+    serverSimSetManualPause(sim, SIM_PAUSE_BOTS, false, SIM_PAUSE_WHO_CONSOLE);
+    sr_tick_idle(sim, &it);
+    sr_tick_idle(sim, &it);
+
+    UT_ASSERT(spectatorRingSeekDelayed(ring, 0, &cur) == SPECTATOR_RING_OK);
+    while (spectatorRingCursorNextEvents(&cur, &p, &plen, &gt)) {
+        int pos = 0;
+        while (p != NULL && pos + 3 <= plen) {
+            uint8_t code = p[pos];
+            int len = (p[pos + 1] << 8) | p[pos + 2];
+            const uint8_t *payload = p + pos + 3;
+            PauseRecord rec;
+            if (pos + 3 + len > plen) {
+                break;
+            }
+            if (code == log_Pause) {
+                if (seen != 0 || !pauseRecordDecodePause(payload, len, &rec) ||
+                    rec.target != PAUSE_RECORD_TARGET_BOTS || rec.who != 0 ||
+                    rec.reason != SIM_PAUSE_REASON_MANUAL) {
+                    fieldsOk = false;
+                }
+                seen++;
+            } else if (code == log_Resume) {
+                if (seen != 1 || !pauseRecordDecodeResume(payload, len, &rec) ||
+                    rec.target != PAUSE_RECORD_TARGET_BOTS ||
+                    rec.who != SIM_PAUSE_WHO_CONSOLE ||
+                    rec.reason != SIM_PAUSE_REASON_MANUAL) {
+                    fieldsOk = false;
+                }
+                seen++;
+            }
+            pos += 3 + len;
+        }
+    }
+
+    sr_teardown(sim, ring, fname);
+    UT_ASSERT_MSG(seen == 2, "%d pause records in the ring (want 2)", seen);
+    UT_ASSERT_MSG(fieldsOk, "the ring's pause records are out of order or have "
+                            "the wrong fields");
     return 0;
 }

@@ -2174,6 +2174,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=Push-to-talk
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=Microfoon dempen
+STR_PAUSE_NOTE_GAME=Spel gepauzeerd
+STR_PAUSE_NOTE_AI=AI-spelers gepauzeerd
+STR_PAUSE_NOTE_WAITING=Wachten op een speler
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Spreekt — klik om te dempen
@@ -3108,3 +3111,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=Overschrijdingen onder 30 ms verbergen
 STR_LV_EVT_KIND_OVERRUN=Serveroverschrijdingen
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
+STR_LV_PAUSE_GAME_BY=Spel gepauzeerd door {player}
+STR_LV_PAUSE_AI_BY=AI-spelers gepauzeerd door {player}
+STR_LV_PAUSE_GAME_CONSOLE=Spel gepauzeerd via de serverconsole
+STR_LV_PAUSE_AI_CONSOLE=AI-spelers gepauzeerd via de serverconsole
+STR_LV_PAUSE_GAME_NO_HUMANS=Spel gepauzeerd: wachten op een speler
+STR_LV_PAUSE_GAME_SOLO=Spel gepauzeerd (singleplayer)
+STR_LV_PAUSE_GAME=Spel gepauzeerd
+STR_LV_PAUSE_AI=AI-spelers gepauzeerd
+STR_LV_RESUME_GAME_BY=Spel hervat door {player} na {string1}
+STR_LV_RESUME_AI_BY=AI-spelers hervat door {player} na {string1}
+STR_LV_RESUME_GAME_CONSOLE=Spel hervat via de serverconsole na {string1}
+STR_LV_RESUME_AI_CONSOLE=AI-spelers hervat via de serverconsole na {string1}
+STR_LV_RESUME_GAME_NO_HUMANS=Spel hervat na {string1}: een speler is toegetreden
+STR_LV_RESUME_GAME_SOLO=Spel hervat na {string1} (singleplayer)
+STR_LV_RESUME_GAME=Spel hervat na {string1}
+STR_LV_RESUME_AI=AI-spelers hervat na {string1}

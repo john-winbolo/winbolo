@@ -2172,6 +2172,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=Stisknout a mluvit
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=Ztlumit mikrofon
+STR_PAUSE_NOTE_GAME=Hra pozastavena
+STR_PAUSE_NOTE_AI=Hráči AI pozastaveni
+STR_PAUSE_NOTE_WAITING=Čeká se na hráče
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Mluví — klikni pro ztlumení
@@ -3106,3 +3109,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=Skrýt překročení pod 30 ms
 STR_LV_EVT_KIND_OVERRUN=Překročení serveru
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
+STR_LV_PAUSE_GAME_BY=Hra pozastavena hráčem {player}
+STR_LV_PAUSE_AI_BY=Hráči AI pozastaveni hráčem {player}
+STR_LV_PAUSE_GAME_CONSOLE=Hra pozastavena z konzole serveru
+STR_LV_PAUSE_AI_CONSOLE=Hráči AI pozastaveni z konzole serveru
+STR_LV_PAUSE_GAME_NO_HUMANS=Hra pozastavena: čeká se na hráče
+STR_LV_PAUSE_GAME_SOLO=Hra pozastavena (jeden hráč)
+STR_LV_PAUSE_GAME=Hra pozastavena
+STR_LV_PAUSE_AI=Hráči AI pozastaveni
+STR_LV_RESUME_GAME_BY=Hra obnovena hráčem {player} po {string1}
+STR_LV_RESUME_AI_BY=Hráči AI obnoveni hráčem {player} po {string1}
+STR_LV_RESUME_GAME_CONSOLE=Hra obnovena z konzole serveru po {string1}
+STR_LV_RESUME_AI_CONSOLE=Hráči AI obnoveni z konzole serveru po {string1}
+STR_LV_RESUME_GAME_NO_HUMANS=Hra obnovena po {string1}: připojil se hráč
+STR_LV_RESUME_GAME_SOLO=Hra obnovena po {string1} (jeden hráč)
+STR_LV_RESUME_GAME=Hra obnovena po {string1}
+STR_LV_RESUME_AI=Hráči AI obnoveni po {string1}

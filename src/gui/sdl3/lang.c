@@ -2377,6 +2377,12 @@ static const LangEntry langTable[] = {
     {4010, "Paused"},
     {4011, "Resume"},
 
+    /* Game view — the note shown while the server has paused the whole game
+       or its AI players, on a player's screen and a spectator's */
+    {4012, "Game paused"},
+    {4013, "AI players paused"},
+    {4030, "Waiting for a player"},
+
     /* Voice settings — which microphone and which speakers voice uses */
     {2060, "Microphone"},
     {2061, "Playback device"},
@@ -3046,6 +3052,24 @@ static const LangEntry langTable[] = {
     {4001, "Server overruns"},
     {4002, ", "},
     {4003, ")"},
+    /* The Log Viewer's lines for a pause of the AI players or of the game
+       that began (log_Pause) or ended (log_Resume). */
+    {4014, "Game paused by {player}"},
+    {4015, "AI players paused by {player}"},
+    {4016, "Game paused from the server console"},
+    {4017, "AI players paused from the server console"},
+    {4018, "Game paused: waiting for a player"},
+    {4019, "Game paused (single player)"},
+    {4020, "Game paused"},
+    {4021, "AI players paused"},
+    {4022, "Game resumed by {player} after {string1}"},
+    {4023, "AI players resumed by {player} after {string1}"},
+    {4024, "Game resumed from the server console after {string1}"},
+    {4025, "AI players resumed from the server console after {string1}"},
+    {4026, "Game resumed after {string1}: a player joined"},
+    {4027, "Game resumed after {string1} (single player)"},
+    {4028, "Game resumed after {string1}"},
+    {4029, "AI players resumed after {string1}"},
     {4004, "Whether pillboxes start the game at the fire rate the map file gives them. Off is the default: every pillbox starts at the normal rate, pill_attack_ticks. On, a pillbox the map starts heated fires faster than normal at the start of the game and cools down from there. The lobby's Pillboxes start heated option does the same for one game."},
     {4005, "Pillboxes start heated"},
     {4006, "This map has pillboxes that start heated: they fire faster than normal until they cool down. Tick this to keep them heated when the game starts. Unticked, every pillbox starts at its normal rate."},

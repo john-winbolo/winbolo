@@ -31,6 +31,7 @@
 #include "global.h"  /* GAME_TICK_LENGTH */
 #include "server_sim.h"
 #include "server_voice_mode.h"  /* ServerVoiceMode — the voiceMode field below */
+#include "slow_tick_record.h"   /* SlowTickParts — serverLifecycleSlowTickCheck */
 #include "upload_policy.h"
 
 #define SERVER_TICK_LENGTH (GAME_TICK_LENGTH * 2)
@@ -393,6 +394,22 @@ void serverLifecycleLogRoundEndOverrunStats(ServerSim *sim);
  * each frame. */
 void serverLifecycleSlowTickGap(uint64_t tickStart, uint64_t tickEnd, double freq,
                                 double *outGapMs, double *outPauseMs);
+
+/* The log_SlowTick record for the frame that has just ended, when it took
+ * more than 20 ms or started late (slowTickRecordReason) and a round log is
+ * recording. tick is the game tick the frame started on; tickStart, tickEnd
+ * and freq as for serverLifecycleSlowTickGap, which this calls, so the frame
+ * becomes the frame before for the next one. gamePaused: the frame belongs
+ * to a paused game, which runs no tick to write the record out, so it adds
+ * none, but it is still the frame before for the next one. Called after
+ * the frame's end is measured, so the record's own write is not part of the
+ * time it reports; that cost falls in the next frame's "other". A normal
+ * frame costs a few subtractions and two compares here. Does nothing while
+ * serverLifecycleSetSlowTickRecord has the records off. Returns true when it
+ * added a record. serverInstanceTick calls it for each frame. */
+bool serverLifecycleSlowTickCheck(uint32_t tick, uint64_t tickStart,
+                                  uint64_t tickEnd, double freq, bool gamePaused,
+                                  const SlowTickParts *parts);
 
 /* Forget the frame before, so the next frame is not "started late" by the
  * time no frame ran. serverInstanceShutdown calls it (the next game hosted

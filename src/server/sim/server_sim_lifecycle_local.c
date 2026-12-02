@@ -245,6 +245,18 @@ ServerLocalEdge serverSimLocalTick(ServerSim *sim, uint32_t tickCount,
         *outSimMs = 0.0;
     }
 
+    /* Counts the frames the pause seconds are measured in, in every state. */
+    serverSimPauseFrame(sim);
+
+    if (preTickState == serverStateRunning && serverSimIsGamePaused(sim)) {
+        /* The whole game is paused: no bot think, no sim tick, so the
+         * clock, -ticklimit, the game time, the scenario hook and the
+         * recording all stand still. The caller's network work goes on
+         * (receive, snapshots, timeouts). */
+        serverSimPausedGameFrame(sim);
+        return edge;
+    }
+
     if (preTickState == serverStateRunning) {
         /* Run brain AI bots — queues two InputPackets per bot (keys + game).
          * Timed for the log_SlowTick record's bots part. */

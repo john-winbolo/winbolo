@@ -5156,6 +5156,16 @@ set(WINBOLO_UNITTESTS_SOURCES
     # with recording callbacks instead of a live server (server_console.c
     # itself comes in with server_static).
     tests/unit/test_server_console.c
+    tests/unit/test_sim_pause.c
+    # -pausewhenempty's new game after the empty time, through
+    # serverInstanceTick with no network.
+    tests/unit/test_pause_when_empty_reset.c
+    tests/unit/test_pause_state_codec.c
+    # The due rule of a queued -cmd-stdin line, which WinBoloDS and
+    # WinBoloHeadless --server share: every line is due while the game is
+    # paused.
+    tests/unit/test_cmd_stdin.c
+    src/headless/cmd_stdin.c
     # The T1 memory accessors on server_sim.h that the client's System Info
     # panel reads: the process figures, each bot's Lua heap and the world
     # list counts of a hosted sim.
@@ -6245,10 +6255,19 @@ set(_unit_test_names
     log_roundtrip_slow_tick
     slow_tick_record_rule
     slow_tick_forget
+    slow_tick_paused_frame_no_record
     lv_slow_tick_read
     log_roundtrip_ping
     log_roundtrip_snapshot_tank_stocks
     log_roundtrip_tank_stock_record
+    pause_record_codec
+    log_roundtrip_pause_records
+    log_pause_record_at_close
+    log_pause_records_no_humans
+    log_solo_freeze_records
+    log_solo_freeze_record_at_close
+    log_stop_keeps_pending_events
+    log_pause_record_other_thread
     replay_roundtrip_world
     replay_roundtrip_base_migrate
     replay_roundtrip_base_damage
@@ -7111,6 +7130,7 @@ set(_unit_test_names
     channel_mux_game_channel_still_refuses_at_window
     channel_mux_control_reset_clears_backlog
     spectator_ring
+    spectator_stream_has_pause_records
     spectator_ring_nolog
     spectator_ring_nolog_tick_anchors
     spectator_replay
@@ -7411,6 +7431,42 @@ set(_unit_test_names
     pascal_string_roundtrip
     console_lock_unlock
     console_mem_report
+    console_pause_commands
+    sim_pause_manual_not_resumed_by_join
+    sim_pause_command
+    sim_pause_bots_no_budget_kill
+    sim_pause_game_state_frozen
+    sim_pause_recording_round_trip
+    sim_pause_notice
+    sim_pause_join_sync
+    sim_pause_when_empty_starts_paused
+    sim_pause_when_empty_off
+    sim_pause_when_empty_lobby
+    sim_pause_when_empty_manual
+    sim_pause_when_empty_rejoin_keeps_game
+    sim_pause_when_empty_no_human_ever
+    sim_pause_when_empty_noemptyreset_pauses
+    sim_pause_when_empty_check_off
+    pause_when_empty_new_game
+    pause_when_empty_new_game_maprotate
+    sim_pause_determinism
+    loopback_join_waiting_server
+    loopback_spectator_does_not_start_waiting_game
+    loopback_spectator_sees_game_pause
+    loopback_spectator_joins_paused_game
+    loopback_spectator_waiting_server
+    loopback_spectator_live_lobby_pause
+    loopback_spectator_bot_pause_not_repeated
+    loopback_spectator_survives_long_pause
+    loopback_spectator_survives_long_wait
+    spec_drain_server_pause
+    pause_note_lines
+    cmd_stdin_line_due
+    client_pause_state_apply
+    loopback_game_pause_prediction
+    loopback_join_paused_game
+    loopback_pause_set_refused
+    ctrl_pause_state_codec
     memreport_flags
     memreport_process_na
     memreport_deep_walk_cap
@@ -8375,6 +8431,9 @@ set(_unit_test_names
     lv_ping_phase
     lv_dump_ping
     lv_dump_slow_tick
+    lv_pause_event_lines
+    lv_spec_feed_stalled
+    lv_spec_wait_message
     lv_time_fmt_sums
     lv_time_parse_sums
     lv_event_flash_sums

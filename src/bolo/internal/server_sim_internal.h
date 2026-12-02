@@ -598,6 +598,54 @@ struct ServerSim {
     int          emptyResetMinutes;  /* Minutes before empty reset (default 5) */
     int32_t      emptyResetTicks;    /* Countdown remaining in 20 ms frames, 50/s: serverSimCheckEmptyReset runs once a frame (-1 = not counting) */
 
+    /* The bot pause and the game pause (server_sim_pause.c). Each target
+     * has a manual pause from the server console or -cmd-stdin, which
+     * stays until a manual resume. The game has a second cause,
+     * waiting: with -pausewhenempty on a no-lobby server, a game that has
+     * not started stays paused while no human player is connected, and so
+     * does a game paused where it stands when the empty time ran out with
+     * -noemptyreset. frames counts every serverSimLocalTick call, so the
+     * seconds in the status are wall seconds, also while the game clock is
+     * stopped. */
+    struct {
+        bool     manual[SIM_PAUSE_TARGET_COUNT];
+        bool     whenEmpty;       /* the -pausewhenempty setting */
+        bool     waiting;         /* the game is paused because no human
+                                     player is connected */
+        bool     newGameWhenEmpty; /* when the empty time is up: start a new
+                                      game (true), or pause the game where
+                                      it stands (false, -noemptyreset) */
+        bool     gameHadHuman;    /* a human player has been connected
+                                     during this game */
+        int32_t  emptyFrames;     /* frames left of the empty time, counted
+                                     by serverSimPauseWhenEmptyCheck once a
+                                     frame; 0 or less = not counting (-1
+                                     when a count is stopped; a zeroed sim
+                                     has 0) */
+        uint32_t frames;          /* frames since the sim was made */
+        uint32_t sinceFrame[SIM_PAUSE_TARGET_COUNT]; /* frames at the start */
+        uint8_t  flags;           /* SIM_PAUSE_FLAG_* now on */
+        uint8_t  who[SIM_PAUSE_TARGET_COUNT]; /* the slot or SIM_PAUSE_WHO_*
+                                                 that turned the pause on */
+        /* The flags, reason and who of the last CTRL_PAUSE_STATE published.
+         * The sim is made zeroed, and an event with no flags always has
+         * reason none and who none, so while sentFlags is 0 the other two
+         * are not compared. */
+        uint8_t  sentFlags;
+        uint8_t  sentReason;
+        uint8_t  sentWho;
+        /* For the log_Pause and log_Resume records. heldReason is the
+         * SimPauseReason holding each target's pause after the last change
+         * (the reason a resume names); startMs the SDL_GetTicks time its
+         * flag came on (the length a resume gives). */
+        uint8_t  heldReason[SIM_PAUSE_TARGET_COUNT];
+        uint64_t startMs[SIM_PAUSE_TARGET_COUNT];
+        /* The single player freeze (serverSimNoteSoloFreeze): whether the
+         * game client has the ticks stopped, and since when. */
+        bool     soloFrozen;
+        uint64_t soloStartMs;
+    } pause;
+
     /* Map reload — cached compressed map for between-round resets */
     BYTE        *cachedMapData;      /* Compressed map buffer (malloc'd) */
     int          cachedMapDataLen;   /* Length of compressed data */
@@ -1749,6 +1797,15 @@ uint8_t serverSimScenarioRulesFragCount(const ServerSim *sim);
  * own. */
 void serverSimFillScenarioRulesEvent(const ServerSim *sim, uint8_t seq,
                                      struct ControlEvent *evt);
+
+/* Fill a CTRL_PAUSE_STATE event with the pause state now: the flags, and the
+ * reason and who of the game pause when it is on, else of the bot pause,
+ * else SIM_PAUSE_REASON_NONE and SIM_PAUSE_WHO_NONE. Defined in
+ * server_sim_pause.c, which publishes it on each change of the flags, the
+ * reason or who; the sync replay in server_sim_control.c delivers it to a
+ * joiner while a pause is on. */
+void serverSimFillPauseStateEvent(const ServerSim *sim,
+                                  struct ControlEvent *evt);
 
 /* The lobby's ordered script list: what it holds and what it is told.
  *

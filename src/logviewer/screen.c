@@ -84,6 +84,7 @@
 #include "shell_lgm_rewind.h"     /* the builders' shorter rewind */
 #include "lv_server_check.h"      /* the Server Check of the hit boxes */
 #include "builder_check_record.h" /* log_BuilderCheck payload */
+#include "lv_pause_line.h"        /* log_Pause / log_Resume payloads and their lines */
 
 /* The middle of the visible map from the start of the view (defined with
  * lv_screenSetViewInset). */
@@ -4543,6 +4544,32 @@ void lv_screenProcessLog(unsigned short numEvents) {
         if (lv_slowTickReadPayload(evLen, &rec, &ok) && ok) {
           lv_slowTickTrackAdd(&s_slowTickTrack, g_lv->timeRunning, &rec);
           lv_slowTickPostLine(&rec);
+        }
+      }
+      break;
+    case log_Pause:
+    case log_Resume:
+      /* A pause of the AI players or of the whole game began or ended: a
+         line of the events panel, of the game kind (lv_pause_line.h). Only a
+         framed file has them. A payload too short to be one is consumed and
+         ignored, and the frame's length below ends the record wherever the
+         read stopped. */
+      if (isV2) {
+        BYTE b[RESUME_RECORD_BYTES];
+        int want = (code == log_Pause) ? PAUSE_RECORD_BYTES : RESUME_RECORD_BYTES;
+        PauseRecord rec;
+        if (evLen >= want && logReadBytes(b, want) == want &&
+            (code == log_Pause ? pauseRecordDecodePause(b, want, &rec)
+                               : pauseRecordDecodeResume(b, want, &rec))) {
+          MessageArgs args;
+          langid lineId;
+          name[0] = '\0';
+          if (lvPauseWhoIsSlot(rec.who)) {
+            lv_playersGetPlayerName(rec.who, name, sizeof(name));
+          }
+          lineId = lvPauseLineChoose(&rec, code == log_Resume, name, &args);
+          lv_messageAdd(LV_EVK_GAME, networkMessage, MESSAGE_NETSERVER, lineId,
+                        &args);
         }
       }
       break;

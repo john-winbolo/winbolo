@@ -49,6 +49,7 @@
 #include "overrun_record.h"  /* OVERRUN_RECORD_MAX_BYTES — log_OverrunStats' payload */
 #include "builder_check_record.h"  /* BUILDER_CHECK_RECORD_BYTES — log_BuilderCheck's payload */
 #include "slow_tick_record.h" /* SLOW_TICK_RECORD_BYTES — log_SlowTick's payload */
+#include "pause_record.h"     /* PAUSE_RECORD_BYTES, RESUME_RECORD_BYTES — log_Pause and log_Resume */
 #include "log_internal.h"
 #include "byte_order.h"
 #include "../winbolonet/winbolonet_core.h"
@@ -425,30 +426,31 @@ void logWriteEvents(BYTE key) {
 void logStop() {
   BYTE data[2];
 
-  if (logIsRunning == TRUE && logStopHook != NULL && logSsim != NULL &&
-      logMem != NULL) {
-    /* The stop hook's events are written now, as one last entry. Only the
-       hook's own: what was queued before it, and not written by a
-       logWriteTick, is dropped as it always was, so the bytes before the
-       hook's entry do not change. logAddEvent takes events from the owner
-       thread only, and logStop can run on another one, so this thread is the
-       owner for the call. */
-    int keptSize = logMemSize;
+  if (logIsRunning == TRUE && logMem != NULL) {
+    /* The events no logWriteTick has written yet, then the stop hook's, are
+       written now as one last entry, the same LOG_EVENT entry a tick writes.
+       The waiting ones are events added after the last tick: a record the
+       server adds between frames, or the log_Pause of a game that is paused
+       as its log closes, since a paused game runs no tick. With none of
+       either no entry is written, and the file ends as it did before. */
     int keptNum = logNumEvents;
-    SDL_ThreadID savedOwner = logOwnerThread;
-    logOwnerThread = SDL_GetCurrentThreadID();
-    logStopHook(logSsim);
-    logOwnerThread = savedOwner;
+    if (logStopHook != NULL && logSsim != NULL) {
+      /* logAddEvent takes events from the owner thread only, and logStop can
+         run on another one, so this thread is the owner for the call. */
+      SDL_ThreadID savedOwner = logOwnerThread;
+      logOwnerThread = SDL_GetCurrentThreadID();
+      logStopHook(logSsim);
+      logOwnerThread = savedOwner;
+    }
     if (logNumEvents > keptNum) {
-      memmove(logMem, logMem + keptSize, (size_t)(logMemSize - keptSize));
-      logMemSize = (unsigned short)(logMemSize - keptSize);
-      logNumEvents = (unsigned short)(logNumEvents - keptNum);
-      logWriteEmpty();
-      logWriteEvents(logOldKey);
       /* logAddEvent also put the hook's events in the spectator buffer.
        * The tick write empties that buffer when it gives it to the ring;
        * this entry has no tick write, so empty it here. */
       logSpectatorAccLen = 0;
+    }
+    if (logNumEvents > 0) {
+      logWriteEmpty();
+      logWriteEvents(logOldKey);
       logOldKey = logKey;
     }
   }
@@ -1133,6 +1135,22 @@ static int logSerializeEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, B
       off += wordsLen;
     }
     break;
+  case log_Pause:
+  case log_Resume:
+    /* A pause that began or ended: short1 bytes that pauseRecordEncodePause
+       or pauseRecordEncodeResume wrote (pause_record.h), copied as they are,
+       the way log_SlowTick is. A reader that does not know them skips them by
+       the framed length. Layout in docs/replay-format.md. */
+    out[off++] = (BYTE) itemNum;
+    wordsLen = short1;
+    if (wordsLen > (itemNum == log_Pause ? PAUSE_RECORD_BYTES : RESUME_RECORD_BYTES)) {
+      wordsLen = (itemNum == log_Pause ? PAUSE_RECORD_BYTES : RESUME_RECORD_BYTES);
+    }
+    if (wordsLen > 0 && words != NULL) {
+      memcpy(out + off, words, wordsLen);
+      off += wordsLen;
+    }
+    break;
   default:
     return 0;
   }
@@ -1197,15 +1215,31 @@ static bool logCheckTankStockSame(BYTE playerNum, BYTE shells, BYTE mines, BYTE 
 *  short1  - Short optional argument
 *  words   - Char* optional argument
 *********************************************************/
+static void logAppendEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYTE opt4, unsigned short short1, char *words);
+
 void logAddEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYTE opt4, unsigned short short1, char *words) {
+  if (logOwnerThread != 0 && SDL_GetCurrentThreadID() != logOwnerThread) {
+    return;
+  }
+  logAppendEvent(itemNum, opt1, opt2, opt3, opt4, short1, words);
+}
+
+/* See log.h. The same append as logAddEvent, without the owner-thread test:
+   the caller holds the threads mutex, which the tick holds for all of its log
+   work, so no other writer runs while it does (the reasoning logStop relies on
+   for its stop hook). */
+void logAddEventHoldingThreadsMutex(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYTE opt4, unsigned short short1, char *words) {
+  logAppendEvent(itemNum, opt1, opt2, opt3, opt4, short1, words);
+}
+
+/* The work of logAddEvent and logAddEventHoldingThreadsMutex once the caller
+   may write: the lobby filter, the .wbv buffer and the spectator stream. */
+static void logAppendEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYTE opt4, unsigned short short1, char *words) {
   BYTE event[LOG_EVENT_MAX_BYTES]; /* Plaintext event: type + u16 len + the widest payload any record writes */
   int eventLen; /* Bytes the serializer produced */
   int count;
   bool wbvActive; /* Is a .wbv log buffer the destination this call */
 
-  if (logOwnerThread != 0 && SDL_GetCurrentThreadID() != logOwnerThread) {
-    return;
-  }
   if (logLobbyMode == TRUE && logitemMutatesWorld(itemNum) == TRUE) {
     return;
   }

@@ -2169,6 +2169,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=Naciśnij i mów
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=Wycisz mikrofon
+STR_PAUSE_NOTE_GAME=Gra wstrzymana
+STR_PAUSE_NOTE_AI=Gracze AI wstrzymani
+STR_PAUSE_NOTE_WAITING=Oczekiwanie na gracza
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Mówi — kliknij, aby wyciszyć
@@ -3105,3 +3108,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=Ukryj przekroczenia poniżej 30 ms
 STR_LV_EVT_KIND_OVERRUN=Przekroczenia serwera
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
+STR_LV_PAUSE_GAME_BY=Grę wstrzymał gracz {player}
+STR_LV_PAUSE_AI_BY=Graczy AI wstrzymał gracz {player}
+STR_LV_PAUSE_GAME_CONSOLE=Grę wstrzymano z konsoli serwera
+STR_LV_PAUSE_AI_CONSOLE=Graczy AI wstrzymano z konsoli serwera
+STR_LV_PAUSE_GAME_NO_HUMANS=Gra wstrzymana: oczekiwanie na gracza
+STR_LV_PAUSE_GAME_SOLO=Gra wstrzymana (jeden gracz)
+STR_LV_PAUSE_GAME=Gra wstrzymana
+STR_LV_PAUSE_AI=Gracze AI wstrzymani
+STR_LV_RESUME_GAME_BY=Grę wznowił gracz {player} po {string1}
+STR_LV_RESUME_AI_BY=Graczy AI wznowił gracz {player} po {string1}
+STR_LV_RESUME_GAME_CONSOLE=Grę wznowiono z konsoli serwera po {string1}
+STR_LV_RESUME_AI_CONSOLE=Graczy AI wznowiono z konsoli serwera po {string1}
+STR_LV_RESUME_GAME_NO_HUMANS=Grę wznowiono po {string1}: dołączył gracz
+STR_LV_RESUME_GAME_SOLO=Grę wznowiono po {string1} (jeden gracz)
+STR_LV_RESUME_GAME=Grę wznowiono po {string1}
+STR_LV_RESUME_AI=Graczy AI wznowiono po {string1}

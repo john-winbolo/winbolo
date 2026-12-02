@@ -40,6 +40,8 @@ int run_control_event_names(void) {
                      "CTRL_GAME_PHASE_RUNNING") == 0);
     UT_ASSERT(strcmp(controlEventTypeName(CTRL_VOICE_EVERYONE),
                      "CTRL_VOICE_EVERYONE") == 0);
+    UT_ASSERT(strcmp(controlEventTypeName(CTRL_PAUSE_STATE),
+                     "CTRL_PAUSE_STATE") == 0);
 
     UT_ASSERT(controlEventTypeName(CTRL_EVENT_TYPE_COUNT) == NULL);
     UT_ASSERT(controlEventTypeName((ControlEventType)255) == NULL);

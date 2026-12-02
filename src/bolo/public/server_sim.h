@@ -43,6 +43,7 @@
 #include "upload_policy.h"     /* ScriptUploadPolicy — script-upload accessors below */
 #include "spec_delay.h"        /* HOSTING_SPEC_DELAY_* — hostingSpecDelayResolve below */
 #include "scenario_identity.h" /* SCN_AUTHOR_LEN — a scenario row's author below */
+#include "pause_state.h"       /* SIM_PAUSE_FLAG_*, SIM_PAUSE_WHO_* — the pause calls below */
 
 /* MapGenConfig is defined in src/bolo/public/mapgen.h.
  * Forward-declared here so the public server_sim header doesn't
@@ -1474,6 +1475,100 @@ BYTE serverSimGetNumPlayers(ServerSim *sim);
  *  Returns the number of connected non-bot (human) players.
  *********************************************************/
 BYTE serverSimGetNumHumans(ServerSim *sim);
+
+/* ---- Bot pause and game pause (server_sim_pause.c) ----
+ *
+ * Two pause targets. SIM_PAUSE_BOTS stops every bot: its brain does not
+ * think and its tank is sent a brake-only input, so it slows to a stop and
+ * does not fire. Humans and the sim go on. SIM_PAUSE_GAME stops the whole
+ * sim: no tank, shell, builder or pill moves, the game clock, -ticklimit,
+ * the game time and the scenario on_tick hook do not go on, and no bot
+ * thinks. Clients stay connected.
+ *
+ * A pause has two causes. A manual order from the server console or the
+ * server's own -cmd-stdin pauses either target (no player can send one:
+ * the server refuses CMD_PAUSE_SET); it stays until a manual resume of
+ * the same target, and a human joining does not end it. The game target
+ * has a second cause, no human player (the -pausewhenempty setting below):
+ * a no-lobby game that has not started stays paused while no human player
+ * is connected, and starts when one connects. After the last human player
+ * leaves a game that has had one, the game runs on for the empty reset
+ * time (-emptyresetmins); then a new game starts and waits, or with
+ * -noemptyreset the game is paused where it stands until a human player
+ * connects. The game is paused while either cause is on. A paused bot is
+ * never killed by the brain time
+ * budget, and it is given no backlog of think time on resume.
+ *
+ * Every player client is told the pause state by CTRL_PAUSE_STATE: once
+ * each time the flags, the reason or who paused change, and in the join
+ * sync of a client that joins while a pause is on. Every spectator is told
+ * the same state by the dedicated server's transport, outside the bus, at
+ * the same changes and after it connects while a pause is on, whether it
+ * watches the live lobby or the delayed game, and again every 2 seconds
+ * while the whole game is paused, as the sign of life that keeps its
+ * connection and its viewer's watchdog working. A player is never sent it on
+ * a timer. The bits of the flags
+ * (SIM_PAUSE_FLAG_*) and the values the event carries are in
+ * pause_state.h. */
+typedef enum {
+    SIM_PAUSE_BOTS = 0,
+    SIM_PAUSE_GAME = 1,
+    SIM_PAUSE_TARGET_COUNT
+} SimPauseTarget;
+
+/* Turn a manual pause of one target on or off. who is SIM_PAUSE_WHO_CONSOLE,
+ * or a player slot (no caller passes one at present); it is kept as who set
+ * the pause when the
+ * pause turns on, and is the who of the log_Resume record when turning it off
+ * ends the pause. Returns true when the manual state changed. The caller
+ * holds the threads mutex: a pause or resume writes its record with
+ * logAddEventHoldingThreadsMutex (log.h). */
+bool serverSimSetManualPause(ServerSim *sim, SimPauseTarget target, bool on,
+                             uint8_t who);
+/* True when a manual pause of the target is on. */
+bool serverSimIsManualPause(const ServerSim *sim, SimPauseTarget target);
+/* True when the bots are paused. A game pause is not counted here:
+ * serverSimIsGamePaused covers it. */
+bool serverSimAreBotsPaused(const ServerSim *sim);
+/* True when the whole game is paused. */
+bool serverSimIsGamePaused(const ServerSim *sim);
+/* SIM_PAUSE_FLAG_* for the pauses on now. */
+uint8_t serverSimGetPauseFlags(const ServerSim *sim);
+/* Whole seconds the target has been paused; 0 when it is not paused. */
+uint32_t serverSimGetPauseSeconds(const ServerSim *sim, SimPauseTarget target);
+/* One line of text for the console "pausestatus" command, for example
+ * "bots: paused (manual, 12 s); game: running; pause when empty: off". */
+void serverSimFormatPauseStatus(const ServerSim *sim, char *buf, size_t bufSize);
+/* The -pausewhenempty setting. With it on, a no-lobby server's game that
+ * has not started stays paused while no human player is connected, and
+ * starts when one connects. Bots and spectators do not start it. Off by
+ * default. */
+void serverSimSetPauseWhenEmpty(ServerSim *sim, bool on);
+bool serverSimGetPauseWhenEmpty(const ServerSim *sim);
+/* What -pausewhenempty does when the empty time is up: start a new game
+ * (true), or pause the game where it stands (false, -noemptyreset). */
+void serverSimSetPauseWhenEmptyNewGame(ServerSim *sim, bool newGame);
+/* Once a frame, from serverInstanceTick. With -pausewhenempty on a
+ * no-lobby server, counts the time since the last human player left a
+ * running game that has had one. A human player connecting stops the
+ * count. When the count reaches the empty reset time (-emptyresetmins):
+ * returns true if a new game is to be started now, which the caller
+ * does; with -noemptyreset it pauses the game where it stands and
+ * returns false. Returns false at every other time. Bots and spectators
+ * are not human players. */
+bool serverSimPauseWhenEmptyCheck(ServerSim *sim);
+/* True while the game is paused because no human player is connected. */
+bool serverSimIsPausedForEmpty(const ServerSim *sim);
+/* The single player freeze, for the recording. The game client stops its
+ * hosted server's ticks while a single player game is paused (the player's
+ * own pause, Settings, a tutorial message, and so on). The server's pause
+ * state does not change; this only writes log_Pause when the freeze
+ * begins and log_Resume, with the wall time between, when it ends, both
+ * for the game target with the reason SIM_PAUSE_REASON_SINGLE_PLAYER and
+ * who SIM_PAUSE_WHO_NONE. A second "on" or a second "off" in a row writes
+ * nothing. The caller holds the threads mutex (log.h,
+ * logAddEventHoldingThreadsMutex). */
+void serverSimNoteSoloFreeze(ServerSim *sim, bool on);
 
 /*********************************************************
  *NAME:          serverSimGetNumFielded

@@ -7937,8 +7937,15 @@ static ImVec2 pauseNotePos(void) {
 }
 
 /* The note shown while the player's own pause is on, with a button that
-   resumes the game. Not shown for any other reason the game is paused: each
-   of those has its own window already.
+   resumes the game. Not shown for the other reasons a single player game is
+   paused: each of those has its own window already.
+
+   While the player's own pause is off and a game is running, the same note
+   shows the server's pause instead (CTRL_PAUSE_STATE), with no button: one
+   line for the game pause, then one for the AI pause, for each that is on
+   (langPauseNoteLines in lang.h chooses them; the game line reads "Waiting
+   for a player" while the server waits for a human player to join). The
+   player cannot end a server's pause from here.
 
    NoFocusOnAppearing and NoNav keep it from taking the keyboard: it is not
    focused when it appears, and clicking it cannot make it the nav window, so
@@ -7948,7 +7955,12 @@ static ImVec2 pauseNotePos(void) {
    placed at the top of the view; not while a popup is open, which has to
    stay in front of it. */
 static void renderPauseNote(ClientSim *cs) {
-    if (!userGamePaused()) return;
+    const bool own = userGamePaused();
+    uint8_t serverFlags = 0;
+    if (!own && cs != nullptr && clientSimIsRunning(cs)) {
+        serverFlags = clientSimGetServerPauseFlags(cs);
+    }
+    if (!own && serverFlags == 0) return;
 
     ImGui::SetNextWindowPos(pauseNotePos(), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.75f);
@@ -7967,15 +7979,24 @@ static void renderPauseNote(ClientSim *cs) {
         if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
             ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         }
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(ImVec4(1.0f, 0.9f, 0.47f, 1.0f), "%s",
-                           langGetText(STR_PAUSE_NOTE));
-        ImGui::SameLine();
-        if (ImGui::Button(langGetText(STR_PAUSE_RESUME),
-                          ImVec2(dialogFontW(80.0f), 0))) {
-            toggleUserPause(cs);
+        const ImVec4 noteColour(1.0f, 0.9f, 0.47f, 1.0f);
+        if (own) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(noteColour, "%s", langGetText(STR_PAUSE_NOTE));
+            ImGui::SameLine();
+            if (ImGui::Button(langGetText(STR_PAUSE_RESUME),
+                              ImVec2(dialogFontW(80.0f), 0))) {
+                toggleUserPause(cs);
+            }
+            imguiHandOnHover();
+        } else {
+            langid lines[2];
+            const int n = langPauseNoteLines(
+                serverFlags, clientSimGetServerPauseReason(cs), lines);
+            for (int i = 0; i < n; i++) {
+                ImGui::TextColored(noteColour, "%s", langGetText(lines[i]));
+            }
         }
-        imguiHandOnHover();
     }
     ImGui::End();
     ImGui::PopStyleColor();

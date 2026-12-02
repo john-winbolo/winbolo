@@ -84,7 +84,11 @@ typedef enum {
     CMD_PLAYER_PING_MUTE,
     CMD_LOBBY_RELOAD_SCENARIO,
     CMD_SET_SCRIPT_LIST,
-    CMD_SET_SCRIPT_SETTING
+    CMD_SET_SCRIPT_SETTING,
+    /* PACKET_PAUSE_SET. A manual pause on or off. The server refuses it
+     * from every player at present; a server pauses from its console or
+     * its own -cmd-stdin. */
+    CMD_PAUSE_SET
 } ClientCommandType;
 
 /* Reject codes returned by serverSimApplyCommand. The dispatcher
@@ -348,6 +352,15 @@ typedef struct {
     int32_t value;
 } CmdSetScriptSetting;
 
+/* CMD_PAUSE_SET — a manual pause turned on or off. target is a
+ * SimPauseTarget (server_sim.h): 0 = the bots, 1 = the whole game. The
+ * server refuses it from every player at present, with CMD_REJECT_NOT_HOST;
+ * a server pauses from its console or its own -cmd-stdin. */
+typedef struct {
+    uint8_t target;
+    bool    paused;
+} CmdPauseSet;
+
 typedef struct {
     uint8_t _unused;
 } CmdLobbyPreviewCancel;
@@ -558,6 +571,7 @@ typedef struct ClientCommand {
         CmdPlayerPingMute      playerPingMute;
         CmdSetScriptList       setScriptList;
         CmdSetScriptSetting    setScriptSetting;
+        CmdPauseSet            pauseSet;
     } u;
 } ClientCommand;
 

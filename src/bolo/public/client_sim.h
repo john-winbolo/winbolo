@@ -48,6 +48,7 @@
 #include "view_policy.h"   /* ViewPolicy / ViewCategory — clientSimGetViewPolicy */
 #include "ping_display.h" /* PingBand — clientSimGetPlayerPingBand return */
 #include "server_voice_mode.h" /* ServerVoiceMode — clientSimGetServerVoiceMode return */
+#include "pause_state.h"  /* SIM_PAUSE_FLAG_*, SimPauseReason — the server pause getters */
 #include "scenario_panel.h" /* ScnPanelList, SCN_PANEL_IDS, SCN_MARKERS_MAX —
                              * the scenario presentation reads below */
 
@@ -887,6 +888,22 @@ PlayerBitMap clientSimGetVoiceTalkingMap(const ClientSim *cs);
  *  cs - The ClientSim to read
  *********************************************************/
 bool clientSimGetVoiceEveryone(const ClientSim *cs);
+
+/*********************************************************
+ *NAME:          clientSimGetServerPauseFlags
+ *               clientSimGetServerPauseReason
+ *PURPOSE:
+ *  The server's pause state as the last CTRL_PAUSE_STATE
+ *  stated it: the SIM_PAUSE_FLAG_* bits on, and the
+ *  SimPauseReason of the game pause when it is on, else of
+ *  the bot pause. 0 when nothing is paused, before any
+ *  event, and for a NULL ClientSim.
+ *
+ *ARGUMENTS:
+ *  cs - The ClientSim to read
+ *********************************************************/
+uint8_t clientSimGetServerPauseFlags(const ClientSim *cs);
+uint8_t clientSimGetServerPauseReason(const ClientSim *cs);
 
 bool                   clientSimIsMapSkipVote(const ClientSim *cs, BYTE n);
 uint8_t                clientSimGetBalanceProposal(const ClientSim *cs, BYTE n);

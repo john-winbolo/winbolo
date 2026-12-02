@@ -2174,6 +2174,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=Push-to-talk
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=Tysta mikrofon
+STR_PAUSE_NOTE_GAME=Spelet pausat
+STR_PAUSE_NOTE_AI=AI-spelare pausade
+STR_PAUSE_NOTE_WAITING=Väntar på en spelare
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Pratar — klicka för att tysta
@@ -3110,3 +3113,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=Dölj överskridanden under 30 ms
 STR_LV_EVT_KIND_OVERRUN=Serveröverskridanden
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
+STR_LV_PAUSE_GAME_BY=Spelet pausat av {player}
+STR_LV_PAUSE_AI_BY=AI-spelare pausade av {player}
+STR_LV_PAUSE_GAME_CONSOLE=Spelet pausat från serverkonsolen
+STR_LV_PAUSE_AI_CONSOLE=AI-spelare pausade från serverkonsolen
+STR_LV_PAUSE_GAME_NO_HUMANS=Spelet pausat: väntar på en spelare
+STR_LV_PAUSE_GAME_SOLO=Spelet pausat (enspelarsläge)
+STR_LV_PAUSE_GAME=Spelet pausat
+STR_LV_PAUSE_AI=AI-spelare pausade
+STR_LV_RESUME_GAME_BY=Spelet återupptogs av {player} efter {string1}
+STR_LV_RESUME_AI_BY=AI-spelare återupptogs av {player} efter {string1}
+STR_LV_RESUME_GAME_CONSOLE=Spelet återupptogs från serverkonsolen efter {string1}
+STR_LV_RESUME_AI_CONSOLE=AI-spelare återupptogs från serverkonsolen efter {string1}
+STR_LV_RESUME_GAME_NO_HUMANS=Spelet återupptogs efter {string1}: en spelare anslöt
+STR_LV_RESUME_GAME_SOLO=Spelet återupptogs efter {string1} (enspelarsläge)
+STR_LV_RESUME_GAME=Spelet återupptogs efter {string1}
+STR_LV_RESUME_AI=AI-spelare återupptogs efter {string1}

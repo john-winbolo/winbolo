@@ -824,6 +824,18 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
         }
         return CMD_OK;
     }
+    case CMD_PAUSE_SET:
+        /* The manual pause of the bots or of the whole game, asked for by a
+           client. It is refused from every sender and changes nothing: a
+           server pauses only from its own console or its own -cmd-stdin.
+           On a dedicated server the host slot is whoever sits in slot 0 or
+           joined first, no server option gives a player the admin flag, and
+           a manual pause stays until a manual resume, so a client that could
+           send this could leave a public server's game paused.
+           The case stays so the command still decodes and is answered: the
+           client's command sequence then advances and its later commands
+           are still taken. */
+        return CMD_REJECT_NOT_HOST;
     case CMD_LOCK_TOGGLE: {
         if (!lobbyClientMayEdit(sim, senderSlot)) return CMD_REJECT_NOT_HOST;
         bool allow = cmd->u.lockToggle.allow;

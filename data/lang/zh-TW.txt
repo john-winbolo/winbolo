@@ -2172,6 +2172,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=按鍵說話
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=麥克風靜音
+STR_PAUSE_NOTE_GAME=遊戲已暫停
+STR_PAUSE_NOTE_AI=AI 玩家已暫停
+STR_PAUSE_NOTE_WAITING=正在等待玩家
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=正在說話，點擊靜音
@@ -3106,3 +3109,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=隱藏小於 30 ms 的超時
 STR_LV_EVT_KIND_OVERRUN=伺服器超時
 STR_LV_SLOW_TICK_PART_SEP=，
 STR_LV_SLOW_TICK_PARTS_END=）
+STR_LV_PAUSE_GAME_BY={player} 暫停了遊戲
+STR_LV_PAUSE_AI_BY={player} 暫停了 AI 玩家
+STR_LV_PAUSE_GAME_CONSOLE=已從伺服器主控台暫停遊戲
+STR_LV_PAUSE_AI_CONSOLE=已從伺服器主控台暫停 AI 玩家
+STR_LV_PAUSE_GAME_NO_HUMANS=遊戲已暫停：正在等待玩家
+STR_LV_PAUSE_GAME_SOLO=遊戲已暫停（單人遊戲）
+STR_LV_PAUSE_GAME=遊戲已暫停
+STR_LV_PAUSE_AI=AI 玩家已暫停
+STR_LV_RESUME_GAME_BY={player} 在 {string1} 後恢復了遊戲
+STR_LV_RESUME_AI_BY={player} 在 {string1} 後恢復了 AI 玩家
+STR_LV_RESUME_GAME_CONSOLE=已從伺服器主控台在 {string1} 後恢復遊戲
+STR_LV_RESUME_AI_CONSOLE=已從伺服器主控台在 {string1} 後恢復 AI 玩家
+STR_LV_RESUME_GAME_NO_HUMANS=遊戲在 {string1} 後恢復：有玩家加入
+STR_LV_RESUME_GAME_SOLO=遊戲在 {string1} 後恢復（單人遊戲）
+STR_LV_RESUME_GAME=遊戲在 {string1} 後恢復
+STR_LV_RESUME_AI=AI 玩家在 {string1} 後恢復

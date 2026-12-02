@@ -759,6 +759,9 @@ int run_channel_mux_control_reset_clears_backlog(void);
  * previous-generation read, cold start and the retention window boundary,
  * proven with synthetic byte payloads. */
 int run_spectator_ring(void);
+/* A bot pause on and off reaches the spectator ring as log_Pause and
+ * log_Resume (test_spectator_ring.c). */
+int run_spectator_stream_has_pause_records(void);
 
 /* Spectator ring records without a .wbv log (test_spectator_ring_nolog.c):
  * a registered ring driven by serverSimTick (logWriteTick) populates and a
@@ -1538,6 +1541,7 @@ int run_lv_overrun_read(void);
 int run_log_roundtrip_slow_tick(void);
 int run_slow_tick_record_rule(void);
 int run_slow_tick_forget(void);
+int run_slow_tick_paused_frame_no_record(void);
 int run_lv_slow_tick_read(void);
 /* log_Ping's six payload bytes: sender, kind, and two big-endian u16 WORLD
  * coordinates, byte for byte through the writer and back. */
@@ -1549,6 +1553,19 @@ int run_log_roundtrip_snapshot_tank_stocks(void);
 /* log_TankSetStock carries the player and the four values, and is written only
  * when one of them changed since the last record for that tank. */
 int run_log_roundtrip_tank_stock_record(void);
+/* log_Pause and log_Resume (test_log_roundtrip.c): the payload codec; a
+ * recorded bot pause and game pause; a recording closed during a game pause
+ * or a single player freeze keeps its log_Pause; the wait for a human player;
+ * the single player freeze; logStop writing the events still waiting; and a
+ * pause record from a second thread that holds the threads mutex. */
+int run_pause_record_codec(void);
+int run_log_roundtrip_pause_records(void);
+int run_log_pause_record_at_close(void);
+int run_log_pause_records_no_humans(void);
+int run_log_solo_freeze_records(void);
+int run_log_solo_freeze_record_at_close(void);
+int run_log_stop_keeps_pending_events(void);
+int run_log_pause_record_other_thread(void);
 
 /* Record-and-decode round trip (test_replay_roundtrip.c, on the
  * replay_harness fixture): records a round in which a terrain cell, a base's
@@ -3672,6 +3689,48 @@ int run_pascal_string_roundtrip(void);
  * (test_server_console.c). */
 int run_console_lock_unlock(void);
 int run_console_mem_report(void);
+int run_console_pause_commands(void);
+/* The bot pause and the game pause (test_sim_pause.c). */
+int run_sim_pause_manual_not_resumed_by_join(void);
+int run_sim_pause_command(void);
+int run_sim_pause_bots_no_budget_kill(void);
+int run_sim_pause_game_state_frozen(void);
+/* In test_log_roundtrip.c, beside the walk that counts writer ticks. */
+int run_sim_pause_recording_round_trip(void);
+int run_sim_pause_notice(void);
+int run_sim_pause_join_sync(void);
+int run_sim_pause_when_empty_starts_paused(void);
+int run_sim_pause_when_empty_off(void);
+int run_sim_pause_when_empty_lobby(void);
+int run_sim_pause_when_empty_manual(void);
+int run_sim_pause_when_empty_rejoin_keeps_game(void);
+int run_sim_pause_when_empty_no_human_ever(void);
+int run_sim_pause_when_empty_noemptyreset_pauses(void);
+int run_sim_pause_when_empty_check_off(void);
+/* -pausewhenempty's new game after the empty time, through
+ * serverInstanceTick (test_pause_when_empty_reset.c). */
+int run_pause_when_empty_new_game(void);
+int run_pause_when_empty_new_game_maprotate(void);
+int run_sim_pause_determinism(void);
+int run_loopback_join_waiting_server(void);
+int run_loopback_spectator_does_not_start_waiting_game(void);
+/* A spectator is told the server's pause state (test_sim_pause.c). */
+int run_loopback_spectator_sees_game_pause(void);
+int run_loopback_spectator_joins_paused_game(void);
+int run_loopback_spectator_waiting_server(void);
+int run_loopback_spectator_live_lobby_pause(void);
+int run_loopback_spectator_bot_pause_not_repeated(void);
+int run_loopback_spectator_survives_long_pause(void);
+int run_loopback_spectator_survives_long_wait(void);
+int run_spec_drain_server_pause(void);
+int run_pause_note_lines(void);
+int run_cmd_stdin_line_due(void);
+int run_client_pause_state_apply(void);
+int run_loopback_game_pause_prediction(void);
+int run_loopback_join_paused_game(void);
+int run_loopback_pause_set_refused(void);
+/* CTRL_PAUSE_STATE body-codec round-trip (test_pause_state_codec.c). */
+int run_ctrl_pause_state_codec(void);
 int run_memreport_flags(void);
 int run_memreport_process_na(void);
 int run_memreport_deep_walk_cap(void);
@@ -5154,6 +5213,13 @@ int run_lv_ping_marker(void);
 int run_lv_ping_phase(void);
 int run_lv_dump_ping(void);
 int run_lv_dump_slow_tick(void);
+/* The dump lines and events panel lines of log_Pause and log_Resume
+ * (test_lv_dump.c). */
+int run_lv_pause_event_lines(void);
+/* The spectator host's stall and wait-message choices (lv_spec_stall.h),
+ * in test_lv_dump.c. */
+int run_lv_spec_feed_stalled(void);
+int run_lv_spec_wait_message(void);
 /* The log viewer's playback times as text and the ring flashed round an
  * event's place (test_lv_time_fmt.c); and a jump to an event stopping on the
  * event's own tick (test_lv_presentation.c). */

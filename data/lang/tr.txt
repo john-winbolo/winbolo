@@ -2174,6 +2174,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=Bas-Konuş
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=Mikrofonu Sustur
+STR_PAUSE_NOTE_GAME=Oyun duraklatıldı
+STR_PAUSE_NOTE_AI=YZ oyuncuları duraklatıldı
+STR_PAUSE_NOTE_WAITING=Bir oyuncu bekleniyor
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Konuşuyor — susturmak için tıklayın
@@ -3108,3 +3111,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=30 ms altındaki aşımları gizle
 STR_LV_EVT_KIND_OVERRUN=Sunucu aşımları
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
+STR_LV_PAUSE_GAME_BY={player} tarafından oyun duraklatıldı
+STR_LV_PAUSE_AI_BY={player} tarafından YZ oyuncuları duraklatıldı
+STR_LV_PAUSE_GAME_CONSOLE=Oyun sunucu konsolundan duraklatıldı
+STR_LV_PAUSE_AI_CONSOLE=YZ oyuncuları sunucu konsolundan duraklatıldı
+STR_LV_PAUSE_GAME_NO_HUMANS=Oyun duraklatıldı: bir oyuncu bekleniyor
+STR_LV_PAUSE_GAME_SOLO=Oyun duraklatıldı (tek oyunculu)
+STR_LV_PAUSE_GAME=Oyun duraklatıldı
+STR_LV_PAUSE_AI=YZ oyuncuları duraklatıldı
+STR_LV_RESUME_GAME_BY={player} tarafından oyun sürdürüldü (duraklama süresi: {string1})
+STR_LV_RESUME_AI_BY={player} tarafından YZ oyuncuları sürdürüldü (duraklama süresi: {string1})
+STR_LV_RESUME_GAME_CONSOLE=Oyun sunucu konsolundan sürdürüldü (duraklama süresi: {string1})
+STR_LV_RESUME_AI_CONSOLE=YZ oyuncuları sunucu konsolundan sürdürüldü (duraklama süresi: {string1})
+STR_LV_RESUME_GAME_NO_HUMANS=Oyun sürdürüldü (duraklama süresi: {string1}): bir oyuncu katıldı
+STR_LV_RESUME_GAME_SOLO=Oyun sürdürüldü (duraklama süresi: {string1}, tek oyunculu)
+STR_LV_RESUME_GAME=Oyun sürdürüldü (duraklama süresi: {string1})
+STR_LV_RESUME_AI=YZ oyuncuları sürdürüldü (duraklama süresi: {string1})

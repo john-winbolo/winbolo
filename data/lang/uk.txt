@@ -2174,6 +2174,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=Натиснути і говорити
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=Заглушити мікрофон
+STR_PAUSE_NOTE_GAME=Гру призупинено
+STR_PAUSE_NOTE_AI=Гравців ІІ призупинено
+STR_PAUSE_NOTE_WAITING=Очікування гравця
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Говорить — натисніть, щоб заглушити
@@ -3108,3 +3111,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=Приховати перевищення менші
 STR_LV_EVT_KIND_OVERRUN=Перевищення сервера
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
+STR_LV_PAUSE_GAME_BY=Гру призупинено гравцем {player}
+STR_LV_PAUSE_AI_BY=Гравців ІІ призупинено гравцем {player}
+STR_LV_PAUSE_GAME_CONSOLE=Гру призупинено з консолі сервера
+STR_LV_PAUSE_AI_CONSOLE=Гравців ІІ призупинено з консолі сервера
+STR_LV_PAUSE_GAME_NO_HUMANS=Гру призупинено: очікування гравця
+STR_LV_PAUSE_GAME_SOLO=Гру призупинено (одиночна гра)
+STR_LV_PAUSE_GAME=Гру призупинено
+STR_LV_PAUSE_AI=Гравців ІІ призупинено
+STR_LV_RESUME_GAME_BY=Гру відновлено гравцем {player} після {string1}
+STR_LV_RESUME_AI_BY=Гравців ІІ відновлено гравцем {player} після {string1}
+STR_LV_RESUME_GAME_CONSOLE=Гру відновлено з консолі сервера після {string1}
+STR_LV_RESUME_AI_CONSOLE=Гравців ІІ відновлено з консолі сервера після {string1}
+STR_LV_RESUME_GAME_NO_HUMANS=Гру відновлено після {string1}: гравець приєднався
+STR_LV_RESUME_GAME_SOLO=Гру відновлено після {string1} (одиночна гра)
+STR_LV_RESUME_GAME=Гру відновлено після {string1}
+STR_LV_RESUME_AI=Гравців ІІ відновлено після {string1}

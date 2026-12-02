@@ -2174,6 +2174,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=Push-to-Talk
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=Mikrofon stummschalten
+STR_PAUSE_NOTE_GAME=Spiel pausiert
+STR_PAUSE_NOTE_AI=KI-Spieler pausiert
+STR_PAUSE_NOTE_WAITING=Warten auf einen Spieler
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Spricht — zum Stummschalten klicken
@@ -3108,3 +3111,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=Überschreitungen unter 30 ms ausblenden
 STR_LV_EVT_KIND_OVERRUN=Server-Überschreitungen
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
+STR_LV_PAUSE_GAME_BY=Spiel pausiert von {player}
+STR_LV_PAUSE_AI_BY=KI-Spieler pausiert von {player}
+STR_LV_PAUSE_GAME_CONSOLE=Spiel über die Serverkonsole pausiert
+STR_LV_PAUSE_AI_CONSOLE=KI-Spieler über die Serverkonsole pausiert
+STR_LV_PAUSE_GAME_NO_HUMANS=Spiel pausiert: Warten auf einen Spieler
+STR_LV_PAUSE_GAME_SOLO=Spiel pausiert (Einzelspieler)
+STR_LV_PAUSE_GAME=Spiel pausiert
+STR_LV_PAUSE_AI=KI-Spieler pausiert
+STR_LV_RESUME_GAME_BY=Spiel fortgesetzt von {player} nach {string1}
+STR_LV_RESUME_AI_BY=KI-Spieler fortgesetzt von {player} nach {string1}
+STR_LV_RESUME_GAME_CONSOLE=Spiel über die Serverkonsole fortgesetzt nach {string1}
+STR_LV_RESUME_AI_CONSOLE=KI-Spieler über die Serverkonsole fortgesetzt nach {string1}
+STR_LV_RESUME_GAME_NO_HUMANS=Spiel fortgesetzt nach {string1}: Ein Spieler ist beigetreten
+STR_LV_RESUME_GAME_SOLO=Spiel fortgesetzt nach {string1} (Einzelspieler)
+STR_LV_RESUME_GAME=Spiel fortgesetzt nach {string1}
+STR_LV_RESUME_AI=KI-Spieler fortgesetzt nach {string1}
