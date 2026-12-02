@@ -36,6 +36,8 @@
 #include "lv_dump.h"
 #include "../common/wb_log.h"
 #include "../common/prefs.h"
+#include "../gui/sdl3/skin_source.h"
+#include "../gui/sdl3/gfx_prefs.h"
 #include "../winbolonet/http.h"
 #include "../winbolonet/winbolonet_core.h"
 #include "platform/platform_config.h"
@@ -114,6 +116,29 @@ int main(int argc, char *argv[]) {
             i++;
         } else if (logPath == NULL) {
             logPath = argv[i];
+        }
+    }
+
+    /* The skin and Tile Detail the player chose in the game, made current
+       before logViewerRun builds the tile sheet, so the map draws the way the
+       game does. The viewer inside WinBolo has them already. This program has
+       no Steam connection and its own folder is not the game's, so a Steam
+       Workshop skin, or one kept beside the game, is not found by its id; the
+       game saves where it loaded the skin from and that path is opened
+       instead. An id that still does not resolve leaves the built-in assets,
+       which skinSetActive notes in the log. */
+    {
+        char skinId[SKIN_ID_MAX];
+        char skinPath[SKIN_PATH_MAX];
+        gfxPrefsReadSkinId(skinId, sizeof(skinId));
+        gfxPrefsReadTileDetail();
+        if (!skinSetActive(skinId) && skinId[0] != '\0' &&
+            gfxPrefsReadSkinPath(skinId, skinPath, sizeof(skinPath))) {
+            if (skinSetActiveFromPath(skinId, skinPath)) {
+                WB_LOG_INFO(WB_LOG_CAT_ASSET,
+                            "skin '%s' opened from the path the game saved",
+                            skinId);
+            }
         }
     }
 

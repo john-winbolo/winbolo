@@ -87,6 +87,7 @@
 #include "client_frontend_common.h"  /* clientFrontTellScenarioPlayer */
 #include "skin_source.h"
 #include "gfx_settings.h"
+#include "gfx_prefs.h"
 
 #include "everard_map.h"
 #include "lobby_bot_pools.h"
@@ -908,6 +909,8 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
                  "built-in assets; the choice is kept and applies once the "
                  "files are there", gameFrontSkinId);
   }
+  /* Where that skin's files are, for the standalone Log Viewer. */
+  gfxPrefsWriteSkinPath();
 
   /* Push the saved texture filter to the draw layer. There is no sheet
      yet; the mode is kept and applied when one is built. */
@@ -4943,21 +4946,15 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
 
   /* Skin id.  Applied in gameFrontSetup before the tile sheet is built;
      an empty value keeps the built-in assets. */
-  prefsGetString("SETTINGS", "Skin", "", buff, FILENAME_MAX);
-  strncpy(gameFrontSkinId, buff, sizeof(gameFrontSkinId) - 1);
-  gameFrontSkinId[sizeof(gameFrontSkinId) - 1] = '\0';
+  gfxPrefsReadSkinId(gameFrontSkinId, sizeof(gameFrontSkinId));
 
   /* Graphics settings.  Tile detail is 0 Classic / 1 Match to Zoom /
      2 High Detail, animation smoothness 0 Classic / 1 Match Pixelation /
      2 Smooth, texture filter 0 Nearest / 1 Linear / 2 Pixel Art.  Only tile
      detail has a reader so far; the rest are kept so all four settings load
-     and save in one place. */
-  prefsGetString("SETTINGS", "TileDetail", "0", buff, FILENAME_MAX);
-  {
-    int v = atoi(buff);
-    if (v < (int)GFX_TILE_DETAIL_CLASSIC || v > (int)GFX_TILE_DETAIL_HIGH) v = 0;
-    gfxSetTileDetail((GfxTileDetail)v);
-  }
+     and save in one place.  The skin and tile detail are read through
+     gfx_prefs.c, which the standalone Log Viewer reads them with too. */
+  gfxPrefsReadTileDetail();
   prefsGetString("SETTINGS", "AnimSmoothness", "0", buff, FILENAME_MAX);
   {
     int v = atoi(buff);
@@ -5797,11 +5794,13 @@ void gameFrontPutPrefs(keyItems *keys) {
 
   /* Skin id the player chose, "" for the built-in assets.  The choice, not
      what loaded: a skin that cannot be read right now stays saved. */
-  prefsSetString("SETTINGS", "Skin", skinGetRequested());
+  prefsSetString(GFX_PREFS_SECTION, GFX_PREFS_SKIN_KEY, skinGetRequested());
+  /* Where the loaded skin's files are, for the standalone Log Viewer. */
+  gfxPrefsWriteSkinPath();
 
   /* Graphics settings.  Same keys the loader reads. */
   intToStr((int)gfxGetTileDetail(), buff, sizeof(buff));
-  prefsSetString("SETTINGS", "TileDetail", buff);
+  prefsSetString(GFX_PREFS_SECTION, GFX_PREFS_TILE_DETAIL_KEY, buff);
   intToStr((int)gfxGetAnimSmoothness(), buff, sizeof(buff));
   prefsSetString("SETTINGS", "AnimSmoothness", buff);
   prefsSetString("SETTINGS", "SmoothShells", TRUEFALSE_TO_STR(gfxGetSmoothShells()));

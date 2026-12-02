@@ -3619,6 +3619,13 @@ int run_skin_source_dir_and_zip(void);
 /* The loaded skin vs the player's chosen one (test_skin_source.c). */
 int run_skin_active_vs_requested(void);
 
+/* The skin and Tile Detail read out of WinBolo.json (test_gfx_prefs.c). */
+int run_gfx_prefs_skin_and_tile_detail(void);
+
+/* Where the loaded skin's files are, saved by the game for the standalone
+ * Log Viewer (test_gfx_prefs.c). */
+int run_gfx_prefs_skin_path(void);
+
 /* Writing a Workshop id into a directory skin and into an archive
  * (test_skin_source.c). */
 int run_skin_workshop_id_roundtrip(void);
