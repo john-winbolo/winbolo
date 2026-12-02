@@ -7,17 +7,18 @@ coding agent) in the root of this repository on each machine, and paste these
 prompts one at a time. Change `<N>` to the machine number: 1, 2 or 3. Give
 each machine a different number.
 
-**1. Build** (once per machine, can take an hour the first time)
+**1. Build** (once per machine; the first configure can take an hour)
 
 ```
 Check out the git branch jm-8v8-tierbench and pull it. Then build the
-WinBoloDS target in Release with CMake, as bench/tierbench/README.md says
-under "Build". Install anything missing (CMake, Visual Studio C++ tools,
-Python 3) only after you ask me. When it is done, tell me the path of
-WinBoloDS.exe and check that Brains/GoalHunter/init.lua is next to it.
+WinBoloDS target in Release, exactly as bench/tierbench/README.md says
+under "Build" (use the Linux or the Windows commands for this machine).
+If a tool or package is missing, tell me the install command and wait
+for my yes. When it is done, tell me the path of the WinBoloDS binary
+and check that Brains/GoalHunter/init.lua is next to it.
 ```
 
-**2. Timing test and slot count** (about one hour)
+**2. Timing test and slot count** (about 30 minutes)
 
 ```
 Read bench/tierbench/README.md. From bench/tierbench, run one test game:
@@ -34,12 +35,13 @@ as the starting point. Do not start the full bench yet.
 
 ```
 From bench/tierbench, start the bench for machine <N> with the slot count
-you found:  run_bench.cmd <slots> <N>   (on Linux: ./run_bench.sh <slots> <N>)
-Start it so it keeps running when you close this session (for example
-"start" in a new window on Windows, or nohup on Linux). Then check the
-first game's stdout.txt after 15 minutes and tell me the overrun figure.
-If it is above 0.5%, stop the runner with one Ctrl-C (or tell me how),
-and start it again with one slot less. Games that are done are kept.
+you found. Linux: nohup ./run_bench.sh <slots> <N> > runner.out 2>&1 &
+Windows: start "bench" run_bench.cmd <slots> <N>
+It must keep running when you close this session. Then check the first
+game's stdout.txt after 15 minutes and tell me the overrun figure. If it
+is above 0.5%, stop the runner (Linux: kill <pid of run_bench.py>, one time;
+Windows: one Ctrl-C in its window) and start it again with one
+slot less. Games that are done are kept.
 ```
 
 **4. Check progress** (any time)
@@ -61,8 +63,8 @@ replays or snap.jsonl.
 
 Then send `results_machine<N>.zip` to Andrew.
 
-If the machine must be used for something else, a single Ctrl-C in the
-runner window stops it cleanly. Running prompt 3 again later continues
+If the machine must be used for something else, stop the runner as in
+prompt 3 (one interrupt). It stops cleanly. Running prompt 3 again later continues
 where it stopped.
 
 ---
@@ -103,16 +105,28 @@ Each machine gets 130 games. No game is played twice.
 
 ## What you need
 
-- Windows 10/11 (Linux works too).
-- Git, CMake 3.28 or newer, Visual Studio 2022 with C++ (on Windows).
+- Linux (for example Ubuntu 22.04+ or Mint 21+) or Windows 10/11.
+- Git and CMake 3.28 or newer.
+- Linux: a C compiler and make: `sudo apt install build-essential git cmake
+  libcurl4-openssl-dev libssl-dev python3` (newer CMake: `pip install cmake`).
+- Windows: Visual Studio 2022 with C++.
 - Python 3.8 or newer. It uses only the standard library.
 
 ## Build
 
-From the repository root, on branch `jm-8v8-tierbench`:
+From the repository root, on branch `jm-8v8-tierbench`.
+
+Linux (no screen needed; this builds the server only):
 
 ```
-cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   -DSDL_UNIX_CONSOLE_BUILD=ON -DBUILD_SHARED_LIBS=OFF   -DWINBOLO_LUAJIT=ON -DWINBOLO_LUAJIT_DETERMINISTIC=OFF   -DENABLE_SENTRY=OFF -DENABLE_ONNXRUNTIME=OFF   -DSDLTTF_VENDORED=ON -DSDLTTF_HARFBUZZ=OFF -DSDLTTF_PLUTOSVG=OFF
+cmake --build build --target WinBoloDS -j$(nproc)
+```
+
+Windows:
+
+```
+cmake -B build -DWINBOLO_LUAJIT=ON -DWINBOLO_LUAJIT_DETERMINISTIC=OFF
 cmake --build build --config Release --target WinBoloDS
 ```
 
@@ -173,6 +187,7 @@ To play it again, delete `results/claims/<job>` and start the runner again.
 | `--out DIR` | `results` | where the games go |
 | `--threads N` | 12 | `-threads` for each game |
 | `--port-base P` | 27600 | slot N uses UDP port P+N |
+| `--ticks N` | 240000 | game length in ticks (100 ticks = 1 s, so 40 min) |
 | `--max-hours H` | 8 | tell a game to quit after H hours |
 
 ## How many slots

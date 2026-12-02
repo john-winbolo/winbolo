@@ -22,6 +22,7 @@ import os
 import platform
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -336,7 +337,16 @@ def claim(a, job):
         return False
 
 
+def _stop_signal(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main():
+    # A nohup background job starts with SIGINT ignored, so "kill <pid>"
+    # (SIGTERM) and "kill -INT <pid>" both stop the runner cleanly.
+    signal.signal(signal.SIGINT, _stop_signal)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _stop_signal)
     ap = argparse.ArgumentParser(description="8v8 tier bench runner")
     ap.add_argument("--slots", type=int, default=1, help="games at the same time")
     ap.add_argument("--machine", type=int, default=1, help="this machine: 1, 2 or 3")
@@ -351,7 +361,8 @@ def main():
     ap.add_argument("--port-base", type=int, default=27600,
                     help="slot N uses port-base + N")
     ap.add_argument("--threads", type=int, default=12, help="-threads per game")
-    ap.add_argument("--ticks", type=int, default=480000, help="-ticklimit")
+    ap.add_argument("--ticks", type=int, default=240000,
+                    help="-ticklimit (100 ticks = 1 s; 240000 = 40 min game)")
     ap.add_argument("--max-hours", type=float, default=8.0,
                     help="send quit to a game after this many hours (0 = never)")
     ap.add_argument("--pack", action="store_true",
