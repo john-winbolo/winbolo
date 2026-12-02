@@ -7503,6 +7503,8 @@ set(_unit_test_names
     client_pause_control_states
     cmd_stdin_player_pause_ops
     loopback_player_pause_two_clients
+    loopback_player_pause_survives_time_limit
+    loopback_player_pause_pauser_dropped
     memreport_flags
     memreport_process_na
     memreport_deep_walk_cap
@@ -8649,6 +8651,10 @@ endforeach()
 # A 4 MiB package over the loopback bulk channel is a few thousand pumps of
 # at least a millisecond each; give it room on a loaded machine.
 set_tests_properties(unit.loopback_script_upload_at_cap PROPERTIES TIMEOUT 180)
+# A player's pause run to its 2 minute limit is over 6000 pumps of two
+# clients; the same room.
+set_tests_properties(unit.loopback_player_pause_survives_time_limit
+                     PROPERTIES TIMEOUT 180)
 # A test that needs an input given on ask returns UT_SKIP_RC (test_harness.h)
 # without it, which CTest then shows as skipped.
 set_tests_properties(unit.lv_shell_owner_recording PROPERTIES SKIP_RETURN_CODE 77)

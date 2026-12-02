@@ -1962,6 +1962,8 @@ static const UnitTestEntry s_tests[] = {
     { "client_pause_control_states",             run_client_pause_control_states             },
     { "cmd_stdin_player_pause_ops",              run_cmd_stdin_player_pause_ops              },
     { "loopback_player_pause_two_clients",       run_loopback_player_pause_two_clients       },
+    { "loopback_player_pause_survives_time_limit", run_loopback_player_pause_survives_time_limit },
+    { "loopback_player_pause_pauser_dropped",    run_loopback_player_pause_pauser_dropped    },
     { "memreport_flags",                         run_memreport_flags                         },
     { "memreport_process_na",                    run_memreport_process_na                    },
     { "memreport_deep_walk_cap",                 run_memreport_deep_walk_cap                 },

@@ -1485,8 +1485,8 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  * the game time and the scenario on_tick hook do not go on, and no bot
  * thinks. Clients stay connected.
  *
- * A pause has two causes. A manual order from the server console or the
- * server's own -cmd-stdin pauses either target (no player can send one:
+ * A pause has up to three causes. A manual order from the server console or
+ * the server's own -cmd-stdin pauses either target (no player can send one:
  * the server refuses CMD_PAUSE_SET); it stays until a manual resume of
  * the same target, and a human joining does not end it. The game target
  * has a second cause, no human player (the -pausewhenempty setting below):

@@ -21,7 +21,7 @@
  *Author:        John Morrison
  *Purpose:
  *  The bot pause and the game pause (server_sim.h). A
- *  pause has two causes: the manual pause of each target,
+ *  pause has up to three causes: the manual pause of each target,
  *  set by the server console or -cmd-stdin, and,
  *  for the game only, no human player (-pausewhenempty):
  *  a no-lobby game that has not started waits for a human

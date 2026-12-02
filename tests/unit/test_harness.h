@@ -3763,10 +3763,13 @@ int run_pause_event_spectator_countdown(void);
 int run_client_pause_state_applied(void);
 /* The player's pause control (test_client_pause_control.c), the two
  * command script ops (test_cmd_stdin.c) and a player's pause seen by two
- * UDP clients (test_sim_pause.c). */
+ * UDP clients (test_sim_pause.c), also through its time limit and through
+ * the pauser being dropped. */
 int run_client_pause_control_states(void);
 int run_cmd_stdin_player_pause_ops(void);
 int run_loopback_player_pause_two_clients(void);
+int run_loopback_player_pause_survives_time_limit(void);
+int run_loopback_player_pause_pauser_dropped(void);
 int run_memreport_flags(void);
 int run_memreport_process_na(void);
 int run_memreport_deep_walk_cap(void);

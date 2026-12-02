@@ -908,7 +908,7 @@ to its end. Built and read by `pauseRecordEncodePause`,
 |---|---|---|
 | 0 | Target | `u8`, what was resumed |
 | 1 | Who | `u8`, who ended the pause |
-| 2 | Reason | `u8`, the cause that held the pause until it ended |
+| 2 | Reason | `u8`, the cause that held the pause until it ended, or for a player's pause how it ended |
 | 3–6 | Length | Big-endian `u32`, the wall time the pause lasted in ms, from its `log_Pause` to this record. 4294967295 is the most it holds |
 
 Target (`SimPauseTarget`, `src/bolo/public/server_sim.h`):
@@ -922,7 +922,7 @@ Who (`src/bolo/public/pause_state.h`):
 
 | Value | Meaning |
 |---|---|
-| 0–15 | The player slot of a player who did it. Defined, and written by no server today: no player can pause |
+| 0–15 | The player slot of a player who did it: in a `log_Pause`, the player who paused; in a `log_Resume`, the player who resumed |
 | 254 | The server console or `-cmd-stdin` (`SIM_PAUSE_WHO_CONSOLE`) |
 | 255 | Nobody: the server did it itself (`SIM_PAUSE_WHO_NONE`) |
 
@@ -932,9 +932,9 @@ Reason (`SimPauseReason`, `src/bolo/public/pause_state.h`):
 |---|---|
 | 1 | Manual: the server console or `-cmd-stdin`. Who is 254 |
 | 2 | No human players: `-pausewhenempty` waits for one. Who is 255. A resume for this reason is a human player joining |
-| 3 | A player's timeout. Defined, and written by nothing today |
-| 4 | A player's timeout reached its longest length. Defined, and written by nothing today |
-| 5 | The player who paused left the game. Defined, and written by nothing today |
+| 3 | A player's pause. In a `log_Pause`, who is the slot of the player who paused. In a `log_Resume`, a player's pause ended by a resume: who is the slot of the player who resumed, or 254 for the server console's `resumegame` or `-cmd-stdin`'s `resume_game`; who 255 means the game ended or left the running state during the pause, which then ended with no countdown |
+| 4 | A player's pause reached its 2 minute limit. `log_Resume` only. Who is 255 |
+| 5 | The player who paused left the game. `log_Resume` only. Who is 255 |
 | 6 | Single player: the game client stopped its own game (the player's pause, the pause menu, Settings, a tutorial message, the save map dialog, the Steam overlay, a lost controller, the app in the background, or a hidden browser page). Target 1, who 255 |
 
 0 is not written. A reader shows a value it does not know as a pause or a
@@ -942,10 +942,14 @@ resume with no more detail.
 
 Written by the server (`refreshPause`, `src/server/sim/server_sim_pause.c`)
 when the AI players' pause or the game pause comes on and when it goes off.
-The game pause has two causes, a manual pause and the wait for a human
-player, and is on while either is; a change from one cause to the other while
-the game stays paused writes no record. The reason of a resume is the cause
-that held the pause just before it ended. The game client writes the
+The game pause has three causes, a manual pause, a player's pause and the
+wait for a human player, and is on while any of them is; a change from one
+cause to another while the game stays paused writes no record. The reason of a
+resume is the cause that held the pause just before it ended, named in that
+order when more than one held it; for a player's pause it is how the pause
+ended (3, 4 or 5). A player's pause ends with a 3 second countdown in which
+the game stays paused, so its `log_Resume` is written when the countdown ends,
+and its length includes the countdown. The game client writes the
 single player pair (`serverSimNoteSoloFreeze`) when it stops its own server's
 frames and when it starts them again; the server's pause state does not
 change for it.
