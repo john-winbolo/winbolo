@@ -2557,6 +2557,16 @@ int run_mapview_tiles_zoom3_sheet3(void);
 int run_mapview_tiles_zoom4_sheet1(void);
 int run_mapview_tiles_zoom4_sheet4(void);
 
+/* The tank drawers' callback (test_mapview_draw.c), in a software renderer
+ * on a surface: mapViewDrawTanks draws the picture the callback gives for a
+ * tank it answers for and the sheet's sprite for one it refuses, and draws
+ * the same bytes with no callback as with one that refuses every tank;
+ * mapViewDrawTankMarkers draws a triangle in the callback's colour, or in
+ * the allegiance colour without one. */
+int run_mapview_draw_tanks_look(void);
+int run_mapview_draw_tanks_unchanged(void);
+int run_mapview_draw_tank_markers_look(void);
+
 int run_stall_advances_processed_tick(void);
 int run_turn_release_no_overshoot(void);
 int run_turn_gap_preserves_ramp(void);

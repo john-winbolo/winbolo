@@ -27,6 +27,8 @@
 
 #include "mapview.h"
 #include "map_terrain.h"
+#include "map_colours.h"  /* the marker palette a tank's triangle is drawn in */
+#include "map_markers.h"  /* the triangle a tank becomes */
 #include "fog_look.h"
 #include "fog_roads_draw.h"
 #include "../tiles.h"
@@ -269,6 +271,17 @@ void mapViewDrawTanks(MapViewCtx *ctx, screenTanks *tks,
     BYTE wx = (BYTE)(px << 4), wy = (BYTE)(py << 4), angle = 0;
     screenTanksGetSubPixel(tks, count, &wx, &wy, &angle);
 
+    /* The caller's own picture for this tank, when it gives one. Asked before
+       the frame is read, so the frame's skip below and the position still
+       apply to a tank it answers for; only the sprite drawn changes. */
+    MapViewTankLook look;
+    bool ownLook = false;
+    SDL_zero(look);
+    if (ctx->tankLook != NULL) {
+      ownLook = ctx->tankLook(ctx->tankLookUser, count, &look) &&
+                look.tex != NULL;
+    }
+
     int srcX = 0, srcY = 0;
     switch (frame) {
       case TANK_SELF_0:      srcX=TANK_SELF_0_X;      srcY=TANK_SELF_0_Y;      break;
@@ -392,6 +405,15 @@ void mapViewDrawTanks(MapViewCtx *ctx, screenTanks *tks,
                spritePositionOffset(mode, ctx->scale, ctx->sheetScale,
                                     sqY, apy, (int)wy);
 
+    /* The caller's picture goes where the game's sprite would, at the same
+       size, and is drawn as it comes: the turn below is for the sheet's
+       north sprite, not for a picture the caller made. */
+    if (ownLook) {
+      SDL_FRect dstR = { sx, sy, tileW, tileH };
+      SDL_RenderTexture(ctx->renderer, look.tex, &look.src, &dstR);
+      continue;
+    }
+
     /* A rotating skin's tank can instead be drawn from its north sprite and
        turned here by the tank's full angle, for 256 steps rather than the
        sixteen the sheet holds.  Off by default: see
@@ -426,6 +448,49 @@ void mapViewDrawTanks(MapViewCtx *ctx, screenTanks *tks,
 #endif
     }
   }
+}
+
+/*********************************************************
+ * mapViewDrawTankMarkers — moved from mapview_overlay.c.
+ *
+ * A tank as a triangle pointing the way it faces, for the zooms where its
+ * sprite is too small to read: one shape, in the shared marker palette and
+ * stroke (map_colours.h), so a tank parked on a base is outlined the same way
+ * the base is. Positioned from the same sprite positions and allegiance
+ * frames as the normal draw, boats included. A tank ctx->tankLook answers
+ * for is drawn in the colour it gives instead of its allegiance colour.
+ *********************************************************/
+void mapViewDrawTankMarkers(MapViewCtx *ctx, screenTanks *tks,
+                            float baseX, float baseY, float tileW, float tileH) {
+  int mode = (int)gfxGetAnimSmoothness();
+  BYTE total = screenTanksGetNumEntries(tks);
+  SDL_BlendMode oldBlend;
+  SDL_GetRenderDrawBlendMode(ctx->renderer, &oldBlend);
+  SDL_SetRenderDrawBlendMode(ctx->renderer, SDL_BLENDMODE_BLEND);
+  for (BYTE count = 1; count <= total; count++) {
+    BYTE mx, my, px, py, frame, playerNum, wx, wy, angle;
+    char name[256];
+    screenTanksGetItem(tks, count, &mx, &my, &px, &py, &frame, &playerNum, name);
+    if (frame > TANK_EVILBOAT_15) continue;
+    screenTanksGetSubPixel(tks, count, &wx, &wy, &angle);
+    float cx = baseX + tileW / 2 + spritePositionOffset(mode, ctx->scale,
+                                                       ctx->sheetScale, mx, px, wx);
+    float cy = baseY + tileH / 2 + spritePositionOffset(mode, ctx->scale,
+                                                       ctx->sheetScale, my, py, wy);
+    float radius = SDL_max(3.0f, tileW * 0.45f);
+    SDL_FColor color = { 1, 1, 1, 1 };
+    if (frame >= TANK_EVIL_0) color = mapColourMarkerEvil();
+    else if (frame >= TANK_GOOD_0) color = mapColourMarkerGood();
+    if (ctx->tankLook != NULL) {
+      MapViewTankLook look;
+      SDL_zero(look);
+      if (ctx->tankLook(ctx->tankLookUser, count, &look)) color = look.marker;
+    }
+    /* The frame carries the allegiance offset as well as the heading;
+       mapMarkerTank wraps, so it takes the frame as it stands. */
+    mapMarkerTank(ctx->renderer, cx, cy, radius, (int)frame, color);
+  }
+  SDL_SetRenderDrawBlendMode(ctx->renderer, oldBlend);
 }
 
 /*********************************************************

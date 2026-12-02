@@ -930,6 +930,8 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
   ctx.spritesTex = NULL;
   ctx.sprites    = NULL;
   ctx.precise    = NULL;
+  ctx.tankLook     = NULL;
+  ctx.tankLookUser = NULL;
 
   /* Set clip rect so the map render stays within the main view (no
    * spillover into the surrounding chrome from the 1-tile mapView

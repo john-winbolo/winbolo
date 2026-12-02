@@ -936,6 +936,8 @@ static void overviewViewDrawEntities(OverviewView *v,
     ctx.spritesTex = sprites;
     ctx.sprites    = atlas;
     ctx.precise    = NULL;
+    ctx.tankLook     = NULL;
+    ctx.tankLookUser = NULL;
 
     SDL_memset(&ov, 0, sizeof(ov));
     ov.simpleTanks = simple;

@@ -2517,7 +2517,7 @@ endif()
 # data correctly. The remap is target-scoped, so the client's own bolo-bound
 # mapview.o and the standalone LogViewer build are untouched.
 #
-#   * mapViewDraw{Tiles,Shells,Tanks,LGMs} and the file-scope
+#   * mapViewDraw{Tiles,Shells,Tanks,TankMarkers,LGMs} and the file-scope
 #     mapViewCalcSquare/mapViewRenderCentered are renamed lvg_* so the island
 #     copies don't clash with the client's live-game mapview.o; game_view.c's
 #     calls are renamed to match.
@@ -2558,6 +2558,7 @@ target_compile_definitions(winbolo_render_island PRIVATE
     mapViewDrawTiles=lvg_mapViewDrawTiles
     mapViewDrawShells=lvg_mapViewDrawShells
     mapViewDrawTanks=lvg_mapViewDrawTanks
+    mapViewDrawTankMarkers=lvg_mapViewDrawTankMarkers
     mapViewDrawLGMs=lvg_mapViewDrawLGMs
     mapViewCalcSquare=lvg_mapViewCalcSquare
     mapViewRenderCentered=lvg_mapViewRenderCentered
@@ -4761,6 +4762,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_map_markers.c
     tests/unit/test_map_terrain.c
     tests/unit/test_mapview_tiles.c
+    tests/unit/test_mapview_draw.c
     tests/unit/test_stall_lockout_rebase.c
     # The catch-up loop behind a hitch, driven without a sim through
     # serverTickCatchUp (server_lifecycle.c, in with server_static).
@@ -6813,6 +6815,9 @@ set(_unit_test_names
     mapview_tiles_zoom3_sheet3
     mapview_tiles_zoom4_sheet1
     mapview_tiles_zoom4_sheet4
+    mapview_draw_tanks_look
+    mapview_draw_tanks_unchanged
+    mapview_draw_tank_markers_look
     stall_advances_processed_tick
     turn_release_no_overshoot
     turn_gap_preserves_ramp
