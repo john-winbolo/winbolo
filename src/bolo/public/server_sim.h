@@ -1565,9 +1565,10 @@ uint8_t serverSimGetPausesPerPlayer(const ServerSim *sim);
 
 /* A player's own pause of the whole game (CMD_PLAYER_PAUSE), under the
  * Pauses per player setting. Each connected human player with a tank may
- * pause the game that many times in one game; the count is kept under the
- * player's network address (host only, never port), so leaving and joining
- * again gives no new pauses, and a new game clears it. A pause is taken only
+ * pause the game that many times in one game; the count is kept per player
+ * slot and set to zero when that slot's player leaves, so a player who
+ * leaves and joins again has every pause, and a new game clears every
+ * count. A pause is taken only
  * in a running game after its start delay, while no game pause of any
  * cause is on and outside the cooldown. It lasts at most
  * SIM_TIMEOUT_MAX_SECONDS; the pauser may resume at any time, any other

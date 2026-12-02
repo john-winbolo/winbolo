@@ -194,6 +194,24 @@ int run_client_pause_control_states(void) {
                   "another's pause after 30 s: state %d wait %u",
                   (int)c.state, (unsigned)c.waitSec);
 
+    /* A player's pause whose time this client has counted down to 0 before
+     * the server's countdown event arrives: still Resume Game, greyed, for
+     * the pauser and for another player alike, never Pause Game. */
+    t = cpcApply(cs, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_PLAYER, CPC_ME,
+                 5, 0, 0, 2, 1);
+    c = clientFrontPauseControl(cs, t + 5000, false, false);
+    UT_ASSERT_MSG(c.state == CLIENT_PAUSE_CONTROL_DISABLED && c.resume &&
+                      c.network && c.waitSec == 0,
+                  "own pause at 0 s: state %d resume %d wait %u",
+                  (int)c.state, (int)c.resume, (unsigned)c.waitSec);
+    t = cpcApply(cs, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_PLAYER, CPC_OTHER,
+                 5, 0, 0, 2, 2);
+    c = clientFrontPauseControl(cs, t + 9000, false, false);
+    UT_ASSERT_MSG(c.state == CLIENT_PAUSE_CONTROL_DISABLED && c.resume &&
+                      c.waitSec == 0,
+                  "another's pause at 0 s: state %d resume %d wait %u",
+                  (int)c.state, (int)c.resume, (unsigned)c.waitSec);
+
     /* The countdown: Resume Game, greyed, no time to wait. */
     t = cpcApply(cs, SIM_PAUSE_FLAG_GAME, SIM_PAUSE_REASON_PLAYER, CPC_ME, 0,
                  SIM_TIMEOUT_COUNTDOWN_SECONDS, 0, 2, 1);

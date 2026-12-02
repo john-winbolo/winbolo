@@ -57,11 +57,17 @@ ClientPauseControl clientFrontPauseControl(const ClientSim *cs, uint64_t nowMs,
     return c;
   }
 
-  /* The game is paused with no player's pause in it: the server console's
-     pause, or the wait for a human player. A player cannot end either. */
+  /* No time left and no countdown. With any reason but a player's pause, the
+     game is paused with no player's pause in it: the server console's pause,
+     or the wait for a human player, and a player cannot end either. With a
+     player's pause named, this client has counted the pause's time down to 0
+     and the server's countdown event has not arrived yet: the pause is about
+     to end, so the control reads Resume Game, greyed, as it does in the
+     countdown, and not Pause Game. */
   if (clientSimGetServerPauseSecondsLeft(cs, nowMs) == 0 &&
       clientSimGetServerPauseCountdown(cs, nowMs) == 0) {
-    c.state = CLIENT_PAUSE_CONTROL_DISABLED;
+    c.state  = CLIENT_PAUSE_CONTROL_DISABLED;
+    c.resume = clientSimGetServerPauseReason(cs) == SIM_PAUSE_REASON_PLAYER;
     return c;
   }
 
