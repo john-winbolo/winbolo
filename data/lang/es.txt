@@ -2175,6 +2175,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=Pulsar para hablar
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=Silenciar micrófono
+STR_PAUSE_NOTE_GAME=Partida en pausa
+STR_PAUSE_NOTE_AI=Jugadores IA en pausa
+STR_PAUSE_NOTE_WAITING=Esperando a un jugador
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Hablando — clic para silenciar
@@ -3109,3 +3112,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=Ocultar excesos menores de 30 ms
 STR_LV_EVT_KIND_OVERRUN=Excesos del servidor
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
+STR_LV_PAUSE_GAME_BY=Partida pausada por {player}
+STR_LV_PAUSE_AI_BY=Jugadores IA pausados por {player}
+STR_LV_PAUSE_GAME_CONSOLE=Partida pausada desde la consola del servidor
+STR_LV_PAUSE_AI_CONSOLE=Jugadores IA pausados desde la consola del servidor
+STR_LV_PAUSE_GAME_NO_HUMANS=Partida en pausa: esperando a un jugador
+STR_LV_PAUSE_GAME_SOLO=Partida en pausa (un solo jugador)
+STR_LV_PAUSE_GAME=Partida en pausa
+STR_LV_PAUSE_AI=Jugadores IA en pausa
+STR_LV_RESUME_GAME_BY=Partida reanudada por {player} tras {string1}
+STR_LV_RESUME_AI_BY=Jugadores IA reanudados por {player} tras {string1}
+STR_LV_RESUME_GAME_CONSOLE=Partida reanudada desde la consola del servidor tras {string1}
+STR_LV_RESUME_AI_CONSOLE=Jugadores IA reanudados desde la consola del servidor tras {string1}
+STR_LV_RESUME_GAME_NO_HUMANS=Partida reanudada tras {string1}: se unió un jugador
+STR_LV_RESUME_GAME_SOLO=Partida reanudada tras {string1} (un solo jugador)
+STR_LV_RESUME_GAME=Partida reanudada tras {string1}
+STR_LV_RESUME_AI=Jugadores IA reanudados tras {string1}

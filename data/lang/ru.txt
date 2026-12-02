@@ -2173,6 +2173,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=Нажать и говорить
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=Заглушить микрофон
+STR_PAUSE_NOTE_GAME=Игра приостановлена
+STR_PAUSE_NOTE_AI=Игроки ИИ приостановлены
+STR_PAUSE_NOTE_WAITING=Ожидание игрока
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Говорит — нажмите, чтобы заглушить
@@ -3109,3 +3112,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=Скрыть превышения меньше 30 ms
 STR_LV_EVT_KIND_OVERRUN=Превышения сервера
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
+STR_LV_PAUSE_GAME_BY=Игра приостановлена игроком {player}
+STR_LV_PAUSE_AI_BY=Игроки ИИ приостановлены игроком {player}
+STR_LV_PAUSE_GAME_CONSOLE=Игра приостановлена из консоли сервера
+STR_LV_PAUSE_AI_CONSOLE=Игроки ИИ приостановлены из консоли сервера
+STR_LV_PAUSE_GAME_NO_HUMANS=Игра приостановлена: ожидание игрока
+STR_LV_PAUSE_GAME_SOLO=Игра приостановлена (один игрок)
+STR_LV_PAUSE_GAME=Игра приостановлена
+STR_LV_PAUSE_AI=Игроки ИИ приостановлены
+STR_LV_RESUME_GAME_BY=Игра возобновлена игроком {player} спустя {string1}
+STR_LV_RESUME_AI_BY=Игроки ИИ возобновлены игроком {player} спустя {string1}
+STR_LV_RESUME_GAME_CONSOLE=Игра возобновлена из консоли сервера спустя {string1}
+STR_LV_RESUME_AI_CONSOLE=Игроки ИИ возобновлены из консоли сервера спустя {string1}
+STR_LV_RESUME_GAME_NO_HUMANS=Игра возобновлена спустя {string1}: игрок присоединился
+STR_LV_RESUME_GAME_SOLO=Игра возобновлена спустя {string1} (один игрок)
+STR_LV_RESUME_GAME=Игра возобновлена спустя {string1}
+STR_LV_RESUME_AI=Игроки ИИ возобновлены спустя {string1}

@@ -2175,6 +2175,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=プッシュ・トゥ・トーク
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=マイクをミュート
+STR_PAUSE_NOTE_GAME=ゲーム一時停止中
+STR_PAUSE_NOTE_AI=AI プレイヤー一時停止中
+STR_PAUSE_NOTE_WAITING=プレイヤーを待機中
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=話し中、クリックでミュート
@@ -3109,3 +3112,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=30 ms 未満の超過を隠す
 STR_LV_EVT_KIND_OVERRUN=サーバー超過
 STR_LV_SLOW_TICK_PART_SEP=、
 STR_LV_SLOW_TICK_PARTS_END=）
+STR_LV_PAUSE_GAME_BY={player} がゲームを一時停止しました
+STR_LV_PAUSE_AI_BY={player} が AI プレイヤーを一時停止しました
+STR_LV_PAUSE_GAME_CONSOLE=サーバーコンソールからゲームを一時停止しました
+STR_LV_PAUSE_AI_CONSOLE=サーバーコンソールから AI プレイヤーを一時停止しました
+STR_LV_PAUSE_GAME_NO_HUMANS=ゲームを一時停止: プレイヤーを待機中
+STR_LV_PAUSE_GAME_SOLO=ゲームを一時停止しました（シングルプレイヤー）
+STR_LV_PAUSE_GAME=ゲームを一時停止しました
+STR_LV_PAUSE_AI=AI プレイヤーを一時停止しました
+STR_LV_RESUME_GAME_BY={player} がゲームを再開しました（{string1} 後）
+STR_LV_RESUME_AI_BY={player} が AI プレイヤーを再開しました（{string1} 後）
+STR_LV_RESUME_GAME_CONSOLE=サーバーコンソールからゲームを再開しました（{string1} 後）
+STR_LV_RESUME_AI_CONSOLE=サーバーコンソールから AI プレイヤーを再開しました（{string1} 後）
+STR_LV_RESUME_GAME_NO_HUMANS=ゲームを再開しました（{string1} 後）: プレイヤーが参加しました
+STR_LV_RESUME_GAME_SOLO=ゲームを再開しました（{string1} 後、シングルプレイヤー）
+STR_LV_RESUME_GAME=ゲームを再開しました（{string1} 後）
+STR_LV_RESUME_AI=AI プレイヤーを再開しました（{string1} 後）

@@ -2173,6 +2173,9 @@ STR_DLGKEYSETUP_PUSHTOTALK=눌러서 말하기
 
 # Key setup — self-mute binding
 STR_DLGKEYSETUP_MUTEMIC=마이크 음소거
+STR_PAUSE_NOTE_GAME=게임 일시 정지됨
+STR_PAUSE_NOTE_AI=AI 플레이어 일시 정지됨
+STR_PAUSE_NOTE_WAITING=플레이어를 기다리는 중
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=말하는 중, 클릭하면 음소거돼요
@@ -3107,3 +3110,19 @@ STR_LV_SLOW_TICK_HIDE_SMALL=30 ms 미만의 초과 숨기기
 STR_LV_EVT_KIND_OVERRUN=서버 초과
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
+STR_LV_PAUSE_GAME_BY={player}님이 게임을 일시 정지했어요
+STR_LV_PAUSE_AI_BY={player}님이 AI 플레이어를 일시 정지했어요
+STR_LV_PAUSE_GAME_CONSOLE=서버 콘솔에서 게임을 일시 정지했어요
+STR_LV_PAUSE_AI_CONSOLE=서버 콘솔에서 AI 플레이어를 일시 정지했어요
+STR_LV_PAUSE_GAME_NO_HUMANS=게임 일시 정지: 플레이어를 기다리는 중
+STR_LV_PAUSE_GAME_SOLO=게임을 일시 정지했어요 (싱글 플레이어)
+STR_LV_PAUSE_GAME=게임을 일시 정지했어요
+STR_LV_PAUSE_AI=AI 플레이어를 일시 정지했어요
+STR_LV_RESUME_GAME_BY={player}님이 게임을 다시 시작했어요 ({string1} 후)
+STR_LV_RESUME_AI_BY={player}님이 AI 플레이어를 다시 시작했어요 ({string1} 후)
+STR_LV_RESUME_GAME_CONSOLE=서버 콘솔에서 게임을 다시 시작했어요 ({string1} 후)
+STR_LV_RESUME_AI_CONSOLE=서버 콘솔에서 AI 플레이어를 다시 시작했어요 ({string1} 후)
+STR_LV_RESUME_GAME_NO_HUMANS=게임을 다시 시작했어요 ({string1} 후): 플레이어가 참가했어요
+STR_LV_RESUME_GAME_SOLO=게임을 다시 시작했어요 ({string1} 후, 싱글 플레이어)
+STR_LV_RESUME_GAME=게임을 다시 시작했어요 ({string1} 후)
+STR_LV_RESUME_AI=AI 플레이어를 다시 시작했어요 ({string1} 후)
