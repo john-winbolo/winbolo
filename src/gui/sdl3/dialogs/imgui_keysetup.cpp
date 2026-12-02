@@ -74,6 +74,7 @@ enum KeySetupField {
     ksScrollUp, ksScrollDown, ksScrollLeft, ksScrollRight,
     ksQuickTree, ksQuickRoad, ksQuickWall, ksQuickPillbox, ksQuickMine,
     ksPushToTalk, ksMuteMic,
+    ksPause,
 };
 
 static keyItems      s_keys;
@@ -116,6 +117,7 @@ static int *fieldPtr(KeySetupField f, keyItems *ki) {
         case ksQuickMine:   return &ki->kiQuickMine;
         case ksPushToTalk:  return &ki->kiPushToTalk;
         case ksMuteMic:     return &ki->kiMuteMic;
+        case ksPause:       return &ki->kiPause;
         default:            return nullptr;
     }
 }
@@ -625,6 +627,12 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
             keyRow(langGetText(STR_DLGKEYSETUP_WALL),         ksQuickWall);
             keyRow(langGetText(STR_DLGKEYSETUP_QUICKPILLBOX), ksQuickPillbox);
             keyRow(langGetText(STR_DLGKEYSETUP_QUICKMINE),    ksQuickMine);
+            endSection();
+
+            /* Pauses and resumes a single player game; does nothing in a
+               network game. */
+            section(langGetText(STR_DLGSETTINGS_GAME));
+            keyRow(langGetText(STR_DLGKEYSETUP_PAUSE), ksPause);
             endSection();
 
 #if defined(WINBOLO_VOICE)

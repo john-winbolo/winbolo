@@ -103,6 +103,7 @@ extern "C" {
 #include "../../server/server_lifecycle.h"
 #include "../../server/threads.h"
 }
+#include "client_frontend_pause.h"  /* clientFrontPauseIsOn: the player's own pause */
 
 /* Include input.h for keyItems — SDL3 already included, safe here */
 extern "C" {
@@ -233,6 +234,8 @@ extern "C" void windowResumeForeground(struct ClientSim *cs);
 extern "C" void windowControllerLostPause(struct ClientSim *cs, bool active);
 extern "C" void windowDeckPause(struct ClientSim *cs, bool active);
 extern "C" void windowTutorialPause(struct ClientSim *cs, bool active);
+extern "C" void windowUserPause(struct ClientSim *cs, bool active);
+extern "C" void windowSettingsPause(struct ClientSim *cs, bool active);
 /* The tutorial overlay's open state as windowTutorialPause last heard it:
    the render path's edge-detect, and the round-end close, which lifts the
    pause itself. */
@@ -7897,6 +7900,88 @@ static void gamepadSetupRow(const char *label, GamepadAction action) {
 }
 
 /* -------------------------------------------------------
+ * The player's own pause of a single player game.
+ * ------------------------------------------------------- */
+
+/* Whether the player may pause this game themselves: a single player game
+   that is under way, in which they have a tank. Not in the lobby or its
+   countdown, not while the game's start delay is counting down, and not
+   once the game is over. */
+static bool userPauseAllowed(ClientSim *cs) {
+    return cs != nullptr && clientSimIsSinglePlayer(cs) &&
+           clientSimIsRunning(cs) && !clientSimIsSpectator(cs) &&
+           clientSimGetNetStatus(cs) == netRunning &&
+           clientSimGetGmeStartDelay(cs) == 0;
+}
+
+/* Whether the player's own pause is on. */
+static bool userGamePaused(void) {
+    return clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_USER);
+}
+
+/* Pause the game, or resume it if the player's pause is on. Does nothing
+   where the player may not pause. */
+static void toggleUserPause(ClientSim *cs) {
+    if (!userPauseAllowed(cs)) return;
+    windowUserPause(cs, !userGamePaused());
+}
+
+/* Where the Paused note goes: the point its top middle is placed on, centred
+   at the top of the main viewport's work area, which starts below the
+   in-window menu bar where there is one. The same in every layout. The one
+   place the note's position is decided. */
+static ImVec2 pauseNotePos(void) {
+    const ImGuiViewport *vp = ImGui::GetMainViewport();
+    return ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f,
+                  vp->WorkPos.y + ImGui::GetStyle().ItemSpacing.y);
+}
+
+/* The note shown while the player's own pause is on, with a button that
+   resumes the game. Not shown for any other reason the game is paused: each
+   of those has its own window already.
+
+   NoFocusOnAppearing and NoNav keep it from taking the keyboard: it is not
+   focused when it appears, and clicking it cannot make it the nav window, so
+   io.WantCaptureKeyboard stays false and the pause key and the Pause Game
+   shortcut still reach the game. It is put in front of every other window
+   each frame, the scenario windows among them, so it is not hidden under one
+   placed at the top of the view; not while a popup is open, which has to
+   stay in front of it. */
+static void renderPauseNote(ClientSim *cs) {
+    if (!userGamePaused()) return;
+
+    ImGui::SetNextWindowPos(pauseNotePos(), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.75f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
+                                   ImGuiWindowFlags_NoResize |
+                                   ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoCollapse |
+                                   ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoScrollbar |
+                                   ImGuiWindowFlags_NoScrollWithMouse |
+                                   ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##pausenote", nullptr, flags)) {
+        if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
+            ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        }
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImVec4(1.0f, 0.9f, 0.47f, 1.0f), "%s",
+                           langGetText(STR_PAUSE_NOTE));
+        ImGui::SameLine();
+        if (ImGui::Button(langGetText(STR_PAUSE_RESUME),
+                          ImVec2(dialogFontW(80.0f), 0))) {
+            toggleUserPause(cs);
+        }
+        imguiHandOnHover();
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+}
+
+/* -------------------------------------------------------
  * Settings panel — collects Edit + WinBolo menu options
  * into a single window for in-game use and mobile.
  * ------------------------------------------------------- */
@@ -8446,6 +8531,16 @@ static void renderMenuBar(ClientSim *cs) {
 
         ImGui::Separator();
         if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),        SETTINGS_SHORTCUT_LABEL))                  sdl3ImguiOpenSettings();
+        /* Pause Game, or Resume Game while the player's pause is on. Only in
+           a running single player game; elsewhere neither the item nor its
+           separator is drawn. The macOS native bar reads the same two
+           functions through populateMacMenuState. */
+        if (userPauseAllowed(cs)) {
+            ImGui::Separator();
+            if (ImGui::MenuItem(langGetText(userGamePaused() ? STR_MENU_RESUME_GAME : STR_MENU_PAUSE_GAME),
+                                KMOD_PRIMARY_LABEL "Shift+G"))
+                toggleUserPause(cs);
+        }
         ImGui::EndMenu();
     }
 
@@ -9825,7 +9920,13 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 windowSaveMap(cs);
                 break;
             case SDL_SCANCODE_G:
-                windowShowGunsight_toggle(cs);
+                /* Shift+G pauses or resumes a single player game, the WinBolo
+                   menu's Pause Game item. Where pausing is not allowed it
+                   stays the gunsight toggle, as it was before. This switch
+                   runs whether or not the game is paused, so the same keys
+                   resume it. */
+                if ((ev.key.mod & SDL_KMOD_SHIFT) && userPauseAllowed(cs)) toggleUserPause(cs);
+                else                                                       windowShowGunsight_toggle(cs);
                 break;
             case SDL_SCANCODE_A:
                 windowAutomaticScrolling_toggle(cs);
@@ -10259,6 +10360,29 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
         if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
             ev.key.windowID == SDL_GetWindowID(s_window)) {
             windowKeyPressed(cs, (int)ev.key.scancode);
+
+            /* The pause key, read from the event rather than from the game
+               tick: no game ticks run while the game is paused, and the
+               same key has to resume it. Reached only when ImGui does not
+               want the keyboard (no text box has the caret and no modal is
+               open) and key setup is not waiting for a key, both tested
+               above.
+
+               Ctrl/Cmd+Shift+G is the Pause Game menu item's shortcut, which
+               toggles the pause itself: the shortcut switch above takes it
+               before here, and on macOS, where that switch is not built, SDL
+               passes the key press here first and then to the native menu
+               bar's item. So a pause key bound to G leaves that press alone,
+               or the one press would pause and resume. */
+            keyItems ki;
+            windowGetKeys(&ki);
+            const bool pauseGameShortcut = ev.key.scancode == SDL_SCANCODE_G &&
+                                           (ev.key.mod & KMOD_PRIMARY) != 0 &&
+                                           (ev.key.mod & SDL_KMOD_SHIFT) != 0;
+            if (ki.kiPause != 0 && (int)ev.key.scancode == ki.kiPause &&
+                !pauseGameShortcut) {
+                toggleUserPause(cs);
+            }
         }
 
         /* Pass RAW event to game handler - it does its own coordinate transform
@@ -10429,6 +10553,9 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
     s->aiMessages            = showAIMessages;
     s->networkStatusMessages = showNetworkStatusMessages;
     s->networkDebugMessages  = showNetworkDebugMessages;
+    /* The same two answers the in-window WinBolo menu's Pause Game item reads. */
+    s->pauseGameShown        = userPauseAllowed(cs);
+    s->pauseGamePaused       = userGamePaused();
 
     s->sysInfoOpen     = sdl3ImguiIsSysInfoOpen();
     s->netInfoOpen     = sdl3ImguiIsNetInfoOpen();
@@ -11190,6 +11317,30 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     renderChangeNameModal(cs);
     renderAllianceRequest(cs);
     renderGameVoteWidgets(cs);
+    /* The player's own pause is turned off on the first frame in which they
+       could no longer have turned it on: a pause left on when the game ends
+       or the player leaves it must not freeze the next game. */
+    if (userGamePaused() && !userPauseAllowed(cs)) {
+        windowUserPause(cs, false);
+    }
+    /* The in-game Settings panel pauses the game while it is open, where the
+       player could pause it themselves, and the pause ends on the first frame
+       in which the panel is closed or pausing is no longer allowed. Checked
+       here, after every place in this frame that opens or closes the panel;
+       a change made later in the frame or between frames is picked up on the
+       next one. Compared with the reason's own state rather than a copy, so
+       the driver turning it off when it leaves the game cannot leave the two
+       out of step. */
+    {
+        bool wantSettingsPause = s_showSettings && userPauseAllowed(cs);
+        if (wantSettingsPause != clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_SETTINGS)) {
+            windowSettingsPause(cs, wantSettingsPause);
+        }
+    }
+    /* The Paused note, after the two checks above so it shows the player's
+       pause as it stands from here on: there in the frame the pause turns
+       on, and gone in the frame it ends. */
+    renderPauseNote(cs);
     /* Per-frame tick that emits the 3/2/1 newswire lines while a
      * vote-driven back-to-lobby is in-flight. Counts off the local
      * clock; no per-second server broadcast involved. */
@@ -11882,6 +12033,10 @@ void sdl3ImguiShowPlayersPanel(bool open) {
 
 void sdl3ImguiTogglePlayersPanel(void) {
     sdl3ImguiShowPlayersPanel(!playersPanelShown());
+}
+
+void sdl3ImguiTogglePauseGame(ClientSim *cs) {
+    toggleUserPause(cs);
 }
 
 bool sdl3ImguiGameInputWindowHasFocus(void) {

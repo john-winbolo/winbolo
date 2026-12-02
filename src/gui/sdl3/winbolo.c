@@ -222,8 +222,9 @@ static bool finishedLoop = FALSE;
 
 /* The background suspend and the solo-game freezes (the Steam overlay, the
  * controller-disconnected dialog, the pause menu, a tutorial message and the
- * native save-map dialog) are held in client_frontend_common.c, one body
- * with iOS: clientFrontSuspend / clientFrontSoloPause / clientFrontAnyPause.
+ * native save-map dialog) are held in client_frontend_common.c and
+ * client_frontend_pause.c, one body with iOS: clientFrontSuspend /
+ * clientFrontSoloPause / clientFrontAnyPause.
  * This driver keeps only its own tick clock, which each release rebases. */
 
 /* Tick counters */
@@ -246,6 +247,8 @@ static void windowRunGameTick(ClientSim *cs);
 static void windowSteamOverlayActivated(ClientSim *cs, bool active);
 static void windowSaveDialogPause(ClientSim *cs, bool active);
 void windowTutorialPause(ClientSim *cs, bool active);
+void windowUserPause(ClientSim *cs, bool active);
+void windowSettingsPause(ClientSim *cs, bool active);
 static void windowSaveMapPoll(ClientSim *cs);
 int winboloCC(void);
 
@@ -943,6 +946,11 @@ int main(int argc, char *argv[]) {
 
     finishedLoop = TRUE;
 
+    /* The player's own pause or the Settings pause left on would stop the
+       next game's ticks. */
+    windowUserPause(NULL, false);
+    windowSettingsPause(NULL, false);
+
     /* Release the remote talkers with the game they belong to — player
      * numbers are handed out afresh next time, so a stale decoder would be
      * fed someone else's voice. */
@@ -1181,8 +1189,9 @@ bool windowIsQuitting(void) {
  * Suspend / resume — Steam Deck Verified requirement.
  * Driven by SDL_EVENT_WILL_ENTER_BACKGROUND (sleep / home
  * button / overlay) and SDL_EVENT_DID_ENTER_FOREGROUND.
- * The suspend state, the solo-session test and the hosted-
- * server pause gate are in client_frontend_common.c.
+ * The suspend state is in client_frontend_pause.c; the
+ * solo-session test and the hosted-server pause are in
+ * client_frontend_common.c.
  * ------------------------------------------------------- */
 
 void windowSuspendBackground(ClientSim *cs) {
@@ -1280,6 +1289,30 @@ void windowTutorialPause(ClientSim *cs, bool active) {
    picker, which is exactly what the poll below makes possible. */
 static void windowSaveDialogPause(ClientSim *cs, bool active) {
   if (clientFrontSoloPause(cs, CLIENT_FRONT_PAUSE_SAVE_DIALOG, active)) {
+    oldTick = SDL_GetTicks();
+    ttick = oldTick;
+  }
+}
+
+/* The player's own pause of a single player game turned on or off.  Solo
+   sessions only (single-player or tutorial): freeze the client and server sim
+   while it is on and rebase the catch-up wallclock when it is turned off, so
+   the time paused is not run in one burst on the resume, as
+   windowDeckPause does.  Multiplayer is a no-op. */
+void windowUserPause(ClientSim *cs, bool active) {
+  if (clientFrontSoloPause(cs, CLIENT_FRONT_PAUSE_USER, active)) {
+    oldTick = SDL_GetTicks();
+    ttick = oldTick;
+  }
+}
+
+/* The in-game Settings panel opened or closed in a single player game.  Solo
+   sessions only: freeze the client and server sim while the panel is open
+   and rebase the catch-up wallclock when it closes, as windowUserPause does.
+   A reason of its own, so closing Settings does not end the player's own
+   pause.  Multiplayer is a no-op. */
+void windowSettingsPause(ClientSim *cs, bool active) {
+  if (clientFrontSoloPause(cs, CLIENT_FRONT_PAUSE_SETTINGS, active)) {
     oldTick = SDL_GetTicks();
     ttick = oldTick;
   }

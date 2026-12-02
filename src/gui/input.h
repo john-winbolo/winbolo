@@ -77,6 +77,7 @@ typedef struct {
   int kiQuickMine;
   int kiPushToTalk;  /* Hold to transmit voice */
   int kiMuteMic;     /* Toggle your own microphone off and on */
+  int kiPause;       /* Pause or resume a single player game */
   /* Smart ping. Not scancodes: each slot is a packed chord (modifiers plus a
      key OR a mouse button) — see ping_binding.h. Unbound slots are 0, which
      matches nothing, so the array is always safe to walk in full.

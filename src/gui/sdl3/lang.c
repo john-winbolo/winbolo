@@ -2365,6 +2365,18 @@ static const LangEntry langTable[] = {
     /* Key setup — self-mute binding */
     {2059, "Mute microphone"},
 
+    /* Key setup — pause game binding */
+    {4007, "Pause Game"},
+
+    /* WinBolo menu — pause and resume a single player game */
+    {4008, "Pause Game"},
+    {4009, "Resume Game"},
+
+    /* Game view — the note shown while the player has paused a single player
+       game, and its button that resumes it */
+    {4010, "Paused"},
+    {4011, "Resume"},
+
     /* Voice settings — which microphone and which speakers voice uses */
     {2060, "Microphone"},
     {2061, "Playback device"},

@@ -4865,6 +4865,12 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
      saves its preferences does not apply the defaults a second time. */
   prefsSetString("KEYS", "Voice Defaults Applied", "Yes");
 
+  /* Pause game — the Pause key. A file written before the key existed has
+     no entry and takes the default; a file that holds 0 keeps it unbound. */
+  intToStr(DEFAULT_PAUSE, def, sizeof(def));
+  prefsGetString("KEYS", "Pause", def, buff, FILENAME_MAX);
+  keys->kiPause = atoi(buff);
+
   /* Smart ping — three menu chord slots and one per ping kind for the direct
      pings. Stored as the same packed int the rest of the section uses, so an
      older build reading a newer file just sees a number it does not recognise
@@ -5746,6 +5752,10 @@ void gameFrontPutPrefs(keyItems *keys) {
   /* Mute microphone — 0 is unbound, and round-trips as such. */
   intToStr(keys->kiMuteMic, buff, sizeof(buff));
   prefsSetString("KEYS", "Mute Mic", buff);
+
+  /* Pause game — 0 is unbound, and round-trips as such. */
+  intToStr(keys->kiPause, buff, sizeof(buff));
+  prefsSetString("KEYS", "Pause", buff);
 
   /* Smart ping — the menu chords, then the per-kind direct ones. */
   {

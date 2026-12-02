@@ -73,6 +73,7 @@ extern "C" void clientSimSetGameVoteWidgetVisible(struct ClientSim *cs,
 
 extern "C" void sdl3ImguiShowKeySetup(void);
 extern "C" void sdl3ImguiShowChangeName(void);
+extern "C" void sdl3ImguiTogglePauseGame(struct ClientSim *cs);
 
 extern "C" void sdl3ImguiShowSendMsg(bool open);
 extern "C" void sdl3ImguiShowPlayersPanel(bool open);
@@ -123,6 +124,8 @@ static NSMenuItem *s_assistantMessagesItem   = nil;
 static NSMenuItem *s_aiMessagesItem          = nil;
 static NSMenuItem *s_networkStatusMessagesItem = nil;
 static NSMenuItem *s_networkDebugMessagesItem  = nil;
+static NSMenuItem *s_pauseGameSeparator      = nil;
+static NSMenuItem *s_pauseGameItem           = nil;
 static NSMenuItem *s_sysInfoItem             = nil;
 static NSMenuItem *s_netInfoItem             = nil;
 static NSMenuItem *s_gameInfoItem            = nil;
@@ -280,6 +283,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onNetworkDebugMessages:(id)sender;
 - (void)onRequestAlliance:(id)sender;
 - (void)onLeaveAlliance:(id)sender;
+- (void)onPauseGame:(id)sender;
 - (void)onVoteReturnToLobby:(id)sender;
 - (void)onVoteSurrender:(id)sender;
 - (void)onShowSendMsg:(id)sender;
@@ -458,6 +462,10 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onLeaveAlliance:(id)sender {
     (void)sender;
     if (g_clientSim) clientSimLeaveAllianceSelf((struct ClientSim *)g_clientSim);
+}
+- (void)onPauseGame:(id)sender {
+    (void)sender;
+    if (g_clientSim) sdl3ImguiTogglePauseGame((struct ClientSim *)g_clientSim);
 }
 /* Vote handlers — mirror the in-window Players menu vote items in
  * sdl3imgui.cpp. The send wrapper routes through clientSimSubmitCommand
@@ -1285,6 +1293,26 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
     [winBoloMenu addItem:leaveAllianceItem];
     s_winboloLeaveAllianceItem = leaveAllianceItem;
 
+    /* Pause Game — ⇧⌘G, last in the menu after its own separator. Both are
+     * hidden until mac_menubar_refresh() is told a single player game is
+     * running, and the refresh turns the title into Resume Game while the
+     * player's pause is on. */
+    NSMenuItem *pauseGameSeparator = [NSMenuItem separatorItem];
+    [pauseGameSeparator setHidden:YES];
+    [winBoloMenu addItem:pauseGameSeparator];
+    s_pauseGameSeparator = pauseGameSeparator;
+
+    NSMenuItem *pauseGameItem = [[NSMenuItem alloc]
+        initWithTitle:LANG_STR(STR_MENU_PAUSE_GAME)
+        action:@selector(onPauseGame:)
+        keyEquivalent:@"g"];
+    [pauseGameItem setKeyEquivalentModifierMask:NSEventModifierFlagCommand | NSEventModifierFlagShift];
+    [pauseGameItem setTarget:g_bridge];
+    [pauseGameItem setHidden:YES];
+    [pauseGameItem setEnabled:NO];
+    [winBoloMenu addItem:pauseGameItem];
+    s_pauseGameItem = pauseGameItem;
+
     /* Players menu — only the static items from the ImGui Players menu in
      * renderMenuBar(). The dynamic per-player list (alliance indicator,
      * flag, ping, name) stays in the in-window Players Panel; we don't
@@ -1608,6 +1636,22 @@ void mac_menubar_refresh(const struct MacMenuState *s) {
     if (s_winboloLeaveAllianceItem)   [s_winboloLeaveAllianceItem   setEnabled:canLeave];
     if (s_playersRequestAllianceItem) [s_playersRequestAllianceItem setEnabled:canRequest];
     if (s_playersLeaveAllianceItem)   [s_playersLeaveAllianceItem   setEnabled:canLeave];
+
+    /* Pause Game — shown only in a running single player game, from the same
+     * userPauseAllowed answer the in-window item is drawn on, and titled
+     * Resume Game while the player's pause is on. AppKit leaves a hidden item
+     * out of key equivalent matching; it is disabled as well so ⇧⌘G cannot
+     * reach the handler whatever AppKit does. */
+    const BOOL pauseShown = s->pauseGameShown ? YES : NO;
+    if (s_pauseGameSeparator) [s_pauseGameSeparator setHidden:!pauseShown];
+    if (s_pauseGameItem) {
+        [s_pauseGameItem setHidden:!pauseShown];
+        [s_pauseGameItem setEnabled:pauseShown];
+        NSString *pauseTitle = LANG_STR(s->pauseGamePaused ? STR_MENU_RESUME_GAME : STR_MENU_PAUSE_GAME);
+        if (![s_pauseGameItem.title isEqualToString:pauseTitle]) {
+            [s_pauseGameItem setTitle:pauseTitle];
+        }
+    }
 
     /* Vote gating — Return-to-lobby tracks `voteRunning`; Surrender
      * additionally needs exactly two active human teams and that we

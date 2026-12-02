@@ -102,6 +102,9 @@
 #define DEFAULT_PUSHTOTALK   20   /* SDL_SCANCODE_Q */
 #define DEFAULT_MUTEMIC      29   /* SDL_SCANCODE_Z */
 
+/* Pauses and resumes a single player game. */
+#define DEFAULT_PAUSE        72   /* SDL_SCANCODE_PAUSE */
+
 #define PREFERENCE_FILE "WinBolo.ini"
 
 #define TRACKER_ADDRESS "tracker.winbolo.com"

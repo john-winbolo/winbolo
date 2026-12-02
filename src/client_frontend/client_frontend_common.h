@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "client_frontend_pause.h" /* ClientFrontPause, clientFrontAnyPause */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -36,19 +38,14 @@ void clientFrontSaveMapAutoNamed(struct ClientSim *cs, const char *dir);
 
 /* The solo-game freezes. Each pauses the game ticks, the hosted server and
  * the sound while its overlay or state is up in a solo game (single player or
- * the tutorial), and hands the sound back as it found it. A multiplayer game
+ * the tutorial). The sound is handed back as the first of them found it when
+ * the last one ends, in whatever order they end. A multiplayer game
  * keeps running. The suspend is the one that also engages outside a solo
  * game: the app going to the background. One body for the desktop and iOS;
- * the web client's pause hooks are no-ops and do not use these. */
-typedef enum {
-    CLIENT_FRONT_PAUSE_SUSPEND = 0,     /* app in the background */
-    CLIENT_FRONT_PAUSE_OVERLAY,         /* the Steam overlay */
-    CLIENT_FRONT_PAUSE_CONTROLLER_LOST, /* the controller-disconnected dialog */
-    CLIENT_FRONT_PAUSE_DECK,            /* the pause menu (Start / Escape) */
-    CLIENT_FRONT_PAUSE_TUTORIAL,        /* a popup in a shipped tutorial */
-    CLIENT_FRONT_PAUSE_SAVE_DIALOG,     /* the native save-map dialog */
-    CLIENT_FRONT_PAUSE_COUNT
-} ClientFrontPause;
+ * the web client does not use these: its own pause hooks set reasons in the
+ * table directly, and its page loop runs no game ticks while
+ * clientFrontAnyPause is true. The table of pause reasons (ClientFrontPause)
+ * and which of them are on is in client_frontend_pause.h. */
 
 /* A solo session: a single-player game. */
 bool clientFrontIsSoloSession(struct ClientSim *cs);
@@ -70,14 +67,11 @@ bool clientFrontSoloPause(struct ClientSim *cs, ClientFrontPause which, bool act
  * returns true when it newly suspended. A resume is two calls around the
  * driver's own handling of the network game it comes back to:
  * clientFrontResumeBegin clears the suspend and returns whether there was
- * one, clientFrontResumeEnd recomputes the server pause and puts the sound
- * back as the suspend found it. */
+ * one, clientFrontResumeEnd recomputes the server pause and, when no other
+ * pause reason is still on, puts the sound back as it was found. */
 bool clientFrontSuspend(struct ClientSim *cs);
 bool clientFrontResumeBegin(void);
 void clientFrontResumeEnd(struct ClientSim *cs);
-
-/* Whether any freeze or the suspend is on: the driver runs no game ticks. */
-bool clientFrontAnyPause(void);
 
 /* Once a frame in a single-player game, with the client mutex free:
  *   - hide the main menu's Tutorial button, and save that, once a shipped

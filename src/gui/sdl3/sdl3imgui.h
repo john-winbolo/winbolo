@@ -148,6 +148,10 @@ void sdl3ImguiShowOverviewInWindow(bool active);
 void sdl3ImguiToggleFullScreen(struct ClientSim *cs);
 void sdl3ImguiShowPlayersPanel(bool open);
 void sdl3ImguiTogglePlayersPanel(void);
+/* The macOS native WinBolo menu's Pause Game item: pauses a single player
+ * game, or resumes it if the player's pause is on. Does nothing where the
+ * player may not pause. */
+void sdl3ImguiTogglePauseGame(struct ClientSim *cs);
 
 /* True iff the corresponding info / send-message popout is currently
  * open. On desktop the popout lives in its own native window; on the
