@@ -51,16 +51,20 @@ ROWS = [
     ("12", "capture_route=off"),
 ]
 GAMES = 10
-TEAM1 = "p0+1+2+3+4+5+6+7"
-TEAM2 = "p8+9+10+11+12+13+14+15"
-
+# The -bot-init pairs that put the change on a team: (bot ids, player list).
 # The DS keeps each -bot-init [..] pair in a 64-byte value (63 characters).
-# "BENCH_ROW_OVERRIDE=" uses 19, so the override value may be 44 at most.
-# A longer value is dropped by the DS and the game would run as a control.
+# "BENCH_ROW_OVERRIDE=" uses 19, so the override value may be 44 at most;
+# a longer value is dropped and the game would run as a control. Team 2's
+# player list is long, so team 2 gets two pairs of 4 bots each. Bots that
+# no pair names use the -brain path with no change.
+TEAM_PAIRS = {
+    1: [("0-15", "p0+1+2+3+4+5+6+7")],
+    2: [("8-11", "p8+9+10+11"), ("12-15", "p12+13+14+15")],
+}
 MAX_OVERRIDE = 44
 
 JOBS_FILE = os.path.join(HERE, "jobs.txt")
-JOBS_HEADER = "# idx\tjob\tmap\trow\tgame\tchanged_team\toverride"
+JOBS_HEADER = "# idx\tjob\tmap\trow\tgame\tchanged_team\tchange"
 
 
 def make_jobs():
@@ -69,15 +73,11 @@ def make_jobs():
     for mkey, _ in MAPS:
         for row, val in ROWS:
             for g in range(1, GAMES + 1):
-                if val:
-                    team = 2 if g % 2 == 1 else 1
-                    ov = (TEAM2 if team == 2 else TEAM1) + ":" + val
-                else:
-                    team, ov = 0, ""
+                team = (2 if g % 2 == 1 else 1) if val else 0
                 jobs.append({
                     "idx": len(jobs), "job": "%s_r%s_g%02d" % (mkey, row, g),
                     "map": mkey, "row": row, "game": g,
-                    "changed_team": team, "override": ov,
+                    "changed_team": team, "override": val,
                 })
     return jobs
 
@@ -141,6 +141,20 @@ def git_info():
     return out
 
 
+def override_pairs(job):
+    """[(bot ids, BENCH_ROW_OVERRIDE value)] for the job; [] for control."""
+    if not job["override"]:
+        return []
+    out = []
+    for ids, plist in TEAM_PAIRS[job["changed_team"]]:
+        val = plist + ":" + job["override"]
+        if len(val) > MAX_OVERRIDE:
+            raise ValueError("%s: override '%s' is %d characters, the DS keeps %d"
+                             % (job["job"], val, len(val), MAX_OVERRIDE))
+        out.append((ids, val))
+    return out
+
+
 def build_cmd(job, a, port):
     brain = a.brain
     cmd = [a.ds, "-map", os.path.join(a.maps, dict(MAPS)[job["map"]]),
@@ -154,9 +168,11 @@ def build_cmd(job, a, port):
            "-ticklimit", str(a.ticks)]
     for p in range(16):
         cmd += ["-brain-tier-player", "%d:10" % p]
-    if job["override"]:
-        cmd += ["-bot-init",
-                "0-15=%s[cfg=BENCH_ROW_OVERRIDE=%s]" % (brain, job["override"])]
+    pairs = override_pairs(job)
+    if pairs:
+        cmd += ["-bot-init", ",".join(
+            "%s=%s[cfg=BENCH_ROW_OVERRIDE=%s]" % (ids, brain, val)
+            for ids, val in pairs)]
     return cmd
 
 
@@ -207,6 +223,7 @@ def run_game(job, a, slot, port, log):
         ("map_file", dict(MAPS)[job["map"]]), ("row", job["row"]),
         ("game", job["game"]), ("changed_team", job["changed_team"]),
         ("override", job["override"] or "-"),
+        ("bot_init", " ".join("%s=%s" % p for p in override_pairs(job)) or "-"),
         ("machine", "%d/%d" % (a.machine, a.of)), ("slot", slot),
         ("port", port), ("threads", a.threads), ("ticklimit", a.ticks),
         ("cpu", platform.processor() or platform.machine()),
@@ -378,15 +395,12 @@ def main():
                 f.write(line + "\n")
 
     jobs = read_jobs()
-    too_long = [j for j in jobs if len(j["override"]) > MAX_OVERRIDE]
+    for j in jobs:
+        override_pairs(j)   # stops here if any override is too long
     if a.one:
         js = [j for j in jobs if j["job"] == a.one]
         if not js:
             print("ERROR: no job named %s in jobs.txt" % a.one)
-            return 2
-        if js[0] in too_long:
-            print("ERROR: %s override is %d characters, the DS keeps %d" % (
-                a.one, len(js[0]["override"]), MAX_OVERRIDE))
             return 2
         return 0 if run_game(js[0], a, 1, a.port_base + 1, log) else 1
 
@@ -394,11 +408,6 @@ def main():
     # Claim order: game number first, so a run stopped early still has
     # every map and row about equally.
     mine.sort(key=lambda j: (j["game"], j["map"] != "oil", j["map"], j["row"]))
-    skip = [j for j in mine if j in too_long]
-    if skip:
-        log("NOTE: %d jobs skipped, override longer than %d characters: %s" % (
-            len(skip), MAX_OVERRIDE, " ".join(j["job"] for j in skip)))
-    mine = [j for j in mine if j not in too_long]
     log("machine %d of %d: %d jobs, %d slots, ds=%s brain=%s out=%s" % (
         a.machine, a.of, len(mine), a.slots, a.ds, a.brain, a.out))
 

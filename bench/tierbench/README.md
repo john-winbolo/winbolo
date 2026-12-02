@@ -30,11 +30,6 @@ side equally.
 | 11 | pt2_angle_step=2 |
 | 12 | capture_route=off |
 
-Note: for now the runner skips 30 jobs: the odd games of rows 01 and 09.
-Their override text is longer than the 44 characters the server keeps, so
-the server would drop it and the game would be a control game. The runner
-log names these jobs at the start.
-
 The three machines share the 390 games. Machine 1 plays the jobs whose
 index mod 3 is 0, machine 2 the ones with 1, machine 3 the ones with 2.
 Each machine gets 130 games. No game is played twice.
