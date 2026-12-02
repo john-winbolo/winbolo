@@ -223,7 +223,6 @@ static void imageDrawFrame(SDL_Renderer *renderer, bool noSprites) {
   SDL_RenderClear(renderer);
 
   lv_clientMutexWaitFor();
-  lv_drawDirtyScreen();
   if (noSprites) {
     screenTanks   st;
     screenBullets sb;

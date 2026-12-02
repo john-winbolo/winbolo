@@ -5347,7 +5347,7 @@ void lv_screenFollowCentredTank(void) {
    * host's blit origin comes from a snapshot taken at render time, so a camera
    * move that triggers no re-render would never reach the screen. Matters most
    * for the paused reel, where a focus jump is the only thing moving; during
-   * playback the sprites dirty the screen every tick anyway, so this costs
+   * playback the screen is drawn again every tick anyway, so this costs
    * nothing extra. Skipping the flag when nothing moved keeps a paused,
    * unfocused reel fully idle. */
   if ((BYTE)newOffX != g_lv->xOffset || (BYTE)newOffY != g_lv->yOffset ||
@@ -8256,7 +8256,7 @@ void lv_screenSelectItem(BYTE itemType, BYTE itemNum) {
    perspective is the viewer's "self" player (lv_players.h) with a mark that
    says it was picked on purpose. A second pick of the same player turns it
    off. A slot with no player in it changes nothing. The caller holds the
-   client mutex and marks the map for a redraw (lv_drawDirtyScreen). */
+   client mutex. */
 void lv_screenTogglePerspective(BYTE playerNum) {
   if (g_lv == NULL || g_lv->logLoaded == FALSE ||
       lv_playersIsInUse(playerNum) == FALSE) {

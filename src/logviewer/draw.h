@@ -116,45 +116,6 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
 int lv_drawGetFrameRate(void);
 
 /*********************************************************
-*NAME:          lv_drawShells
-*AUTHOR:        John Morrison
-*CREATION DATE: 26/12/98
-*LAST MODIFIED: 26/12/98
-*PURPOSE:
-*  Draws shells and explosions on the backbuffer.
-*
-*ARGUMENTS:
-*  sBullets - The screen Bullets data structure 
-*********************************************************/
-void lv_drawShells(screenBullets *sBullets);
-
-/*********************************************************
-*NAME:          lv_drawTanks
-*AUTHOR:        John Morrison
-*CREATION DATE: 6/1/99
-*LAST MODIFIED: 2/2/99
-*PURPOSE:
-*  Draws tanks on the backbuffer.
-*
-*ARGUMENTS:
-*  tks - The screen Tanks data structure 
-*********************************************************/
-void lv_drawTanks(screenTanks *tks);
-
-/*********************************************************
-*NAME:          lv_drawLGMs
-*AUTHOR:        John Morrison
-*CREATION DATE: 17/1/99
-*LAST MODIFIED: 17/1/99
-*PURPOSE:
-*  Draws the builder
-*
-*ARGUMENTS:
-*  lgms - The screenLgm data structure 
-*********************************************************/
-void lv_drawLGMs(screenLgm *lgms);
-
-/*********************************************************
 *NAME:          lv_drawTankLabelCount / lv_drawTankLabelGet
 *PURPOSE:
 *  The tank names for the world in the render target, drawn
@@ -199,12 +160,6 @@ typedef enum {
 struct SDL_FRect;
 void lv_drawTankLabelsOver(LvTankLabelUse use, const struct SDL_FRect *src,
                            const struct SDL_FRect *dst);
-
-void lv_drawDirtyScreen(void);
-
-/* True while the render target itself is the picture (a GIF capture): the
- * flying shells then go into the target instead of over the zoomed map. */
-void lv_drawSetShellsInTarget(bool on);
 
 /* The two small bars over each live tank on the map: its armour, and under
  * that its shells (lv_tank_bars.h). Off until set. Drawn over the map in the

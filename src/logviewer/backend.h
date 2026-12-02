@@ -850,8 +850,7 @@ int lv_screenHasTankStock(void);
 /* The perspective: show the game as one player sees it. Toggle turns it on
  * for the player in a slot, or off when that player has it already; Clear
  * goes back to all teams; Check turns it off when its player is gone and
- * returns TRUE when it did. Hold the client mutex, and mark the map for a
- * redraw (lv_drawDirtyScreen) after a change. */
+ * returns TRUE when it did. Hold the client mutex. */
 void lv_screenTogglePerspective(BYTE playerNum);
 int  lv_screenPerspectivePlayer(void);
 void lv_screenClearPerspective(void);
@@ -910,8 +909,7 @@ int lv_screenSlowTickCount(void);
  * is no longer in the slot is turned off. Status gives the chosen player's
  * name, the delay at the playhead, and whether the map draws the delayed
  * places (FALSE while the history has no frame that old); FALSE when the
- * view is off. Hold the client mutex, and mark the map for a redraw
- * (lv_drawDirtyScreen) after a change. */
+ * view is off. Hold the client mutex. */
 void lv_screenLagViewSet(int slot);
 int  lv_screenLagViewSlot(void);
 bool lv_screenLagViewStatus(char *name, size_t nameSize, int *behindMs, bool *drawn);

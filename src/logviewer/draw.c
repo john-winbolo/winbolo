@@ -66,7 +66,6 @@
 #include "../gui/sdl3/skin_source.h"   /* which skin the atlas was built from */
 #include "../gui/sdl3/map_colours.h"   /* the zoomed-out ground colours */
 #include "../gui/sdl3/gfx_settings.h"  /* the simplified view setting */
-#include "../gui/sdl3/map_markers.h"   /* the shapes a thing becomes when small */
 #include "../gui/sdl3/map_terrain.h"   /* the game's ground function */
 #include "lv_mapdraw.h"                /* the game's shell, tank and builder drawers */
 #include "../third_party/stb/stb_image.h"
@@ -74,14 +73,6 @@
 /* Must be included after global.h to avoid bool type conflict */
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
-
-/* A static function nothing in this file calls, kept in the file: the
-   compiler is told so it does not warn that it is unused. */
-#if defined(__GNUC__) || defined(__clang__)
-#define LV_DRAW_UNCALLED __attribute__((unused))
-#else
-#define LV_DRAW_UNCALLED
-#endif
 
 #define TEAM_IMAGE_SIZE_X (16 * 16)
 #define TEAM_IMAGE_SIZE_Y (17 * 16)
@@ -215,10 +206,6 @@ typedef struct {
 } LvHitLgmPos;
 static LvHitLgmPos  s_hitLgmPos[MAX_TANKS];
 static int          s_hitLgmCount = 0;
-/* Target pixels per art pixel, written by lv_drawTanks, which nothing calls.
-   The places the overlays read are in pixels of the map at 1x whatever the
-   target is drawn at, so nothing reads it. */
-static BYTE         s_hitZoom = 1;
 /* The centre of each explosion drawn (lvDrawNoteShells), in pixels of the
    map at 1x, for the pulsing dot (lvHitboxBlastCentreInPicture). Noted only
    while hit boxes are on, and only on the step the explosion is new
@@ -226,9 +213,6 @@ static BYTE         s_hitZoom = 1;
 #define LV_HIT_BLAST_MAX 256
 static SDL_FPoint   s_hitBlast[LV_HIT_BLAST_MAX];
 static int          s_hitBlastCount = 0;
-/* Written by lv_drawShells, which nothing calls; nothing reads it, as for
-   s_hitZoom. */
-static BYTE         s_hitBlastZoom = 1;
 /* The last blit of the map into the window: the slice of the map it took, in
  * pixels of the map at 1x (the target's pixels divided by s_targetScale), and
  * where it went, in framebuffer pixels. A click on the map is matched
@@ -261,56 +245,9 @@ static float g_zoomLevel     = 1.0f;
  * window as eight to fourteen pixels and the sprite in it is a smudge: the
  * ground goes to one map colour a square and the things standing on it to
  * marker shapes. The setting is the game's, out of the prefs document both
- * apps share (loadPreferences).
- *
- * Asked here by the ground pass and the tank pass alike, so the two cannot
- * end up in different styles on the same frame. */
+ * apps share (loadPreferences). */
 static bool lvSimpleView(void) {
     return gfxGetSimplifiedZoomOut() && g_zoomLevel < 1.0f;
-}
-
-/* A pillbox or base met during the ground pass, held back so its marker goes
- * on after the ground: a marker runs a little past its square, and the next
- * square's fill would clip it. The map holds at most MAX_PILLS + MAX_BASES of
- * them and the viewport shows a window onto that, so the list cannot fill -
- * but it is flushed and restarted if it ever does rather than trusted. */
-typedef struct {
-    int        mx, my;
-    bool       isBase;
-    SDL_FColor colour;
-} LvItemMarker;
-
-#define LV_ITEM_MARKER_MAX 32
-
-/* The blend mode belongs here rather than at the call sites: a marker's
- * outline layer is translucent, and drawn without it the outline comes out
- * opaque black and the markers gain a hard border. map_markers.h asks a
- * caller drawing a run of markers to set it once round the lot, and this is
- * that caller - both the overflow flush inside the ground pass and the batch
- * after it come through here, so neither can be the one that forgets. */
-static LV_DRAW_UNCALLED void lvDrawItemMarkers(const LvItemMarker *hits, int count,
-                                               BYTE zoomFactor) {
-    SDL_BlendMode oldBlend = SDL_BLENDMODE_NONE;
-    int i;
-
-    if (count <= 0) return;
-    SDL_GetRenderDrawBlendMode(sdlRenderer, &oldBlend);
-    SDL_SetRenderDrawBlendMode(sdlRenderer, SDL_BLENDMODE_BLEND);
-    for (i = 0; i < count; i++) {
-        float side = (float)(zoomFactor * TILE_SIZE_X);
-        float cx = (float)(zoomFactor * (hits[i].mx * TILE_SIZE_X)) + side / 2.0f;
-        float cy = (float)(zoomFactor * (hits[i].my * TILE_SIZE_Y)) + side / 2.0f;
-        /* The same fractions of a square the overview uses, so an item is the
-           same size relative to its square in both. */
-        if (hits[i].isBase) {
-            mapMarkerBase(sdlRenderer, cx, cy,
-                          SDL_max(2.5f, side * 0.42f), hits[i].colour);
-        } else {
-            mapMarkerPill(sdlRenderer, cx, cy,
-                          SDL_max(2.0f, side * 0.36f), hits[i].colour);
-        }
-    }
-    SDL_SetRenderDrawBlendMode(sdlRenderer, oldBlend);
 }
 
 /* --- Scenario map markers ---------------------------------------------
@@ -488,10 +425,6 @@ extern void lv_windowNeedRedraw(void);
    made, not here: this is asked many times a frame. */
 BYTE lv_windowGetZoomFactor(void) { return (BYTE)s_targetScale; }
 
-/* The target is redrawn whole each time, so there is nothing to mark. */
-void lv_drawDirtyScreen(void) {
-}
-
 float lv_drawGetZoomLevel(void) {
     return g_zoomLevel;
 }
@@ -630,7 +563,6 @@ static void lvDrawPingsOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 static void lvDrawPillNumbersOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 static void lvDrawBaseNumbersOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 static void lvDrawHitBoxesOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
-static void lvDrawShellsOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 static void lvDrawHitDotsOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 static void lvDrawServerCheckOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 
@@ -643,8 +575,10 @@ static void lvDrawSpriteSheetsNearest(void) {
 
 /* Paint the world render target into the viewer's own window.
  *
- * Sampling: at zoom >= 1 the blit is a whole-number magnification of pixel
- * art, so NEAREST keeps the tile edges hard. The target is created without a
+ * Sampling: at zoom >= 1 the target is drawn at the zoom on the display
+ * rounded up (lvTargetScale), so the blit copies it at that size or a little
+ * smaller, or magnifies it where the target's scale is held below the zoom,
+ * and NEAREST keeps the tile edges hard. The target is created without a
  * scale mode and SDL3's renderer default is LINEAR, which is what smeared
  * every zoom step. Below 1x the blit is a downscale at a non-integer ratio
  * (0.75x is 1.33:1) where NEAREST drifts the per-tile sampling phase and
@@ -713,10 +647,6 @@ static void lvDrawBlitTargetToWindow(void) {
            map, and all that moves over it goes over them. */
         lvDrawPillNumbersOverBlit(&srcRect, &dstRect);
         lvDrawBaseNumbersOverBlit(&srcRect, &dstRect);
-        /* Draws nothing: its list is filled only by lv_drawShells, which
-           nothing calls. The shells are drawn into the target with the
-           tanks and builders (lvMapDrawSprites). */
-        lvDrawShellsOverBlit(&srcRect, &dstRect);
         /* The map pings first: the tank names, the bars and the ring of an
            event go over them. */
         lvDrawPingsOverBlit(&srcRect, &dstRect);
@@ -874,7 +804,6 @@ static void lv_drawApplyZoomStep(int newStepIndex, int mouseScreenX, int mouseSc
      * square, held inside the map (nothing while no log is open, when the
      * whole squares above stand). */
     lv_screenPanToTotalPixels(newPxX, newPxY);
-    lv_drawDirtyScreen();
     lv_windowNeedRedraw();
 }
 
@@ -1099,7 +1028,6 @@ BYTE lv_drawReloadSkinTiles(void) {
     SDL_DestroyTexture(textureTiles);
     textureTiles = tex;
     s_sheetScale = scale;
-    lv_drawDirtyScreen();
     return TRUE;
 }
 
@@ -1143,8 +1071,6 @@ static bool lvDrawMakeTarget(void) {
 *  TRUE on success, FALSE on failure
 *********************************************************/
 BYTE lv_drawSetupWithHandles(SDL_Window *window, SDL_Renderer *renderer) {
-    lv_drawDirtyScreen();
-
     sdlWindow = window;
     sdlRenderer = renderer;
     ownsWindow = FALSE;
@@ -1182,7 +1108,6 @@ BYTE lv_drawSetup(void) {
     int width, height;
 
     ownsWindow = TRUE;
-    lv_drawDirtyScreen();
 
     /* If already initialized, skip recreation entirely.
      * ImGui depends on the SDL window/renderer staying valid. */
@@ -1346,20 +1271,6 @@ void lv_drawResizeRenderTarget(void) {
 int lv_drawGetTargetWidth(void) { return targetWidth; }
 int lv_drawGetTargetHeight(void) { return targetHeight; }
 
-static void drawRenderTexture(SDL_Texture *texture, int srcX, int srcY, int srcW, int srcH, int dstX, int dstY) {
-    SDL_FRect srcRect = { (float)srcX, (float)srcY, (float)srcW, (float)srcH };
-    SDL_FRect dstRect = { (float)dstX, (float)dstY, (float)srcW, (float)srcH };
-    SDL_RenderTexture(sdlRenderer, texture, &srcRect, &dstRect);
-}
-
-/* drawRenderTexture with the place on the target as floats, for a picture
-   placed by a half art pixel, as a shell's tip offset can be. */
-static void drawRenderTextureF(SDL_Texture *texture, int srcX, int srcY, int srcW, int srcH, float dstX, float dstY) {
-    SDL_FRect srcRect = { (float)srcX, (float)srcY, (float)srcW, (float)srcH };
-    SDL_FRect dstRect = { dstX, dstY, (float)srcW, (float)srcH };
-    SDL_RenderTexture(sdlRenderer, texture, &srcRect, &dstRect);
-}
-
 /* lv_drawSetImageClock (draw.h): the -image tool's fixed time. */
 static bool s_imageClock = FALSE;
 
@@ -1489,26 +1400,13 @@ typedef char lvTeamSpriteTileCheck[(LV_TILE_PILL_EVIL_15 == PILL_EVIL_15 &&
                                     PILL_EVIL_0 - PILL_EVIL_14 == 14 &&
                                     LV_TILE_BASE_NEUTRAL == BASE_NEUTRAL) ? 1 : -1];
 
-/* Draw a pillbox or a base in map square x,y from the sheet lv_team_sprite.h
-   picked: one of the game's own tiles, or a team's cell of items.bmp. */
-static LV_DRAW_UNCALLED void lvDrawMapItem(LvMapItemSprite s, int x, int y, BYTE zoomFactor) {
-    if (s.fromAtlas) {
-        drawRenderTexture(textureTiles, mapViewPosX[s.tile], mapViewPosY[s.tile],
-            zoomFactor * TILE_SIZE_X, zoomFactor * TILE_SIZE_Y,
-            zoomFactor * (x * TILE_SIZE_X), zoomFactor * (y * TILE_SIZE_Y));
-    } else {
-        drawRenderTexture(textureItems, s.col * zoomFactor * TILE_SIZE_X, s.row * zoomFactor * TILE_SIZE_Y,
-            zoomFactor * TILE_SIZE_X, zoomFactor * TILE_SIZE_Y,
-            zoomFactor * (x * TILE_SIZE_X), zoomFactor * (y * TILE_SIZE_Y));
-    }
-}
-
 typedef char lvItemPictureSizeCheck[(LV_ITEM_PICTURE_PX == TILE_SIZE_X &&
                                      LV_ITEM_PICTURE_PX == TILE_SIZE_Y) ? 1 : -1];
 
 /* The map's picture of a pillbox or a base, for a panel: the sheet it is in
    and where in it, in pixels of the sheet. It is the sheet and the cell
-   lvDrawMapItem draws on the map (lvPanelItemSprite has the rule). team is
+   lvDrawGroundItem hands the map's ground pass (lvPanelItemSprite has the
+   rule). team is
    a team's number; under 0 or NEUTRAL_TEAM is no team. FALSE when the sheet
    is not there. */
 bool lv_drawItemPicture(int isBase, int team, SDL_Texture **tex, float *sx, float *sy,
@@ -1538,7 +1436,7 @@ bool lv_drawItemPicture(int isBase, int team, SDL_Texture **tex, float *sx, floa
 }
 
 /* The map's picture of a builder, for a panel: the cell of the tile atlas
-   lv_drawLGMs draws him from. The standing frame (LGM0), 3 by 4, or, for
+   the game's builder drawer draws him from. The standing frame (LGM0), 3 by 4, or, for
    parachute, the 16 by 16 tile of the builder who flies in (the frame of a
    dead builder's replacement). FALSE when the atlas is not there. */
 bool lv_drawBuilderPicture(int parachute, SDL_Texture **tex, float *sx, float *sy,
@@ -1614,8 +1512,8 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
      * unless a draw callback says otherwise) into every texture it binds
      * (imgui_impl_sdlrenderer3.cpp). The mode stays on the texture after
      * ImGui is done, so without this the map samples them LINEAR: a sprite
-     * that does not sit on whole pixels (the N, E, S and W shells, and the
-     * zoomed shells over the blit) comes out smeared. The game view draws
+     * that does not sit on whole pixels (the N, E, S and W shells) comes
+     * out smeared. The game view draws
      * the same tile sheet, so this is set before the game view returns. */
     lvDrawSpriteSheetsNearest();
 
@@ -1718,204 +1616,13 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
      * the ImGui menu bar each frame. ImGui's lv_imgui_context_render() handles the final present. */
 }
 
-/* The target is redrawn whole each time, so there is nothing to mark. */
-void lv_drawMarkRedraw(int mx, int my, int px, int py, int itemSize) {
-    (void)mx; (void)my; (void)px; (void)py; (void)itemSize;
-}
-
-/* The target is redrawn whole each time, so there is nothing to mark. */
-static void lv_drawMarkRedrawRect(int mx, int my, int px, int py, int w, int h) {
-    (void)mx; (void)my; (void)px; (void)py; (void)w; (void)h;
-}
-
 int lv_drawGetFrameRate(void) { return (int)g_dwFrameTotal; }
 
-/* A shell's place is its front tip, the point the engine tests for hits.
- * spritePositionShell (src/gui/sdl3/sprite_positions.c) is what the game
- * draws a shell with: it puts the tip pixel of each direction's picture on
- * that point, not the picture's top left. The viewer calls it too, in the
- * Classic style the viewer draws in, so a shell is drawn where the game
- * draws it and where the server tests it. An explosion frame gets no tip
- * offset, as in the game.
- *
- * The game calls spritePositionShell at its own zoom, straight onto the
- * screen, so a shell is placed as the game places it at that zoom, half-pixel
- * tip offsets (1.5 for N, E, S and W) included. The sprite sheet is sampled
- * NEAREST, which keeps the picture sharp. The render target here is at 1x,
- * and a shell drawn into it at x.5 is smeared over two pixels when the map
- * is zoomed. So in the viewer's own window the flying shells are not drawn
- * into the target: they are noted here and drawn over the zoomed map by
- * lvDrawShellsOverBlit, with the same call at the zoom the map shows at.
- * Where the target itself is the picture (embedded, a GIF capture) they go
- * into the target at the pixel the game's renderer fills for x.5 at 1x: the
- * floor. Explosions are whole tiles with no offset and stay in the target.
- * A shell past the list's cap also goes into the target, floored, so that
- * it is not lost. */
-typedef struct {
-    BYTE mx, my, px, py, frame;
-    int srcX, srcY, srcW, srcH;
-} LvShellSprite;
-#define LV_MAX_SHELL_SPRITES 512
-static LvShellSprite s_shellSprite[LV_MAX_SHELL_SPRITES];
-static int           s_shellSpriteCount = 0;
-static bool          s_shellsInTarget = FALSE;
-
-void lv_drawSetShellsInTarget(bool on) {
-    if (s_shellsInTarget != on) {
-        s_shellsInTarget = on;
-        lv_drawDirtyScreen();
-    }
-}
-
-static void lvDrawShellsOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
-    float scale;
-    int i;
-    SDL_Rect clip, oldClip;
-    bool hadClip;
-
-    if (s_shellSpriteCount == 0 || textureTiles == NULL) return;
-    SDL_SetTextureScaleMode(textureTiles, SDL_SCALEMODE_NEAREST);
-    if (src == NULL || dst == NULL || src->w <= 0.0f || src->h <= 0.0f) return;
-    scale = dst->w / src->w;
-
-    hadClip = SDL_RenderClipEnabled(sdlRenderer);
-    SDL_GetRenderClipRect(sdlRenderer, &oldClip);
-    clip.x = (int)dst->x;
-    clip.y = (int)dst->y;
-    clip.w = (int)dst->w;
-    clip.h = (int)dst->h;
-    SDL_SetRenderClipRect(sdlRenderer, &clip);
-
-    for (i = 0; i < s_shellSpriteCount; i++) {
-        const LvShellSprite *s = &s_shellSprite[i];
-        float sx = 0.0f, sy = 0.0f;
-        SDL_FRect r, d;
-        /* The target's (0, 0) is where the map's square (0, 0) of the view
-           is drawn from; src is the slice of the target the blit took. */
-        spritePositionShell(dst->x - src->x * scale, dst->y - src->y * scale,
-                            GFX_ANIM_CLASSIC, scale, 1,
-                            s->mx, s->my, s->px, s->py,
-                            s->px << 4, s->py << 4, s->frame, &sx, &sy);
-        r.x = (float)s->srcX; r.y = (float)s->srcY;
-        r.w = (float)s->srcW; r.h = (float)s->srcH;
-        d.x = sx; d.y = sy;
-        d.w = (float)s->srcW * scale; d.h = (float)s->srcH * scale;
-        SDL_RenderTexture(sdlRenderer, textureTiles, &r, &d);
-    }
-
-    SDL_SetRenderClipRect(sdlRenderer, hadClip ? &oldClip : NULL);
-}
-
-void lv_drawShells(screenBullets *sBullets) {
-    int total, count, srcX, srcY, srcW, srcH;
-    float fx, fy;
-    BYTE px, py, frame, mx, my, zf;
-    bool inTarget = g_embedded || s_shellsInTarget;
-    const LvHitBlastRec *newBlast = NULL;
-    int newBlastCount = 0;
-    BYTE viewX = 0, viewY = 0;
-
-    total = screenBulletsGetNumEntries(sBullets);
-    zf = lv_windowGetZoomFactor();
-    s_shellSpriteCount = 0;
-    s_hitBlastCount = 0;
-    s_hitBlastZoom = zf;
-    /* The explosions that are new on this map, in map squares: the shell
-       list's squares are from the view's top left. They get the frame 8
-       picture (lvHitboxDrawFrame) and, with Hit Boxes on, the dot. */
-    newBlastCount = lv_screenNewBlasts(&newBlast);
-    lv_screenGetOffsets(&viewX, &viewY);
-
-    for (count = 1; count <= total; count++) {
-        screenBulletsGetItem(sBullets, count, &mx, &my, &px, &py, &frame);
-        spritePositionShell(0.0f, 0.0f, GFX_ANIM_CLASSIC, (float)zf, 1,
-                            mx, my, px, py, px << 4, py << 4, frame, &fx, &fy);
-        /* The blast point of an explosion, for the pulsing dot: only on the
-           step the explosion is new (lv_screenNewBlasts), not by its
-           frame, which the server can have lowered before it wrote the
-           step. The picture of an explosion has its top left at (fx, fy). */
-        if (newBlastCount > 0 && lvHitboxIsBlastFrame(frame)) {
-            int k;
-            for (k = 0; k < newBlastCount; k++) {
-                const LvHitBlastRec *nb = &newBlast[k];
-                if ((int)nb->mx == (int)viewX + (int)mx && (int)nb->my == (int)viewY + (int)my &&
-                    nb->px == px && nb->py == py && nb->frame == frame) {
-                    if (s_hitBoxes && s_hitBlastCount < LV_HIT_BLAST_MAX) {
-                        float c = (float)zf * (float)lvHitboxBlastCentreInPicture();
-                        s_hitBlast[s_hitBlastCount].x = fx + c;
-                        s_hitBlast[s_hitBlastCount].y = fy + c;
-                        s_hitBlastCount++;
-                    }
-                    frame = lvHitboxDrawFrame(frame, true);
-                    break;
-                }
-            }
-        }
-
-        switch (frame) {
-        case SHELL_EXPLOSION8: srcX = zf*EXPLOSION8_X; srcY = zf*EXPLOSION8_Y; srcW = zf*TILE_SIZE_X; srcH = zf*TILE_SIZE_Y; break;
-        case SHELL_EXPLOSION7: srcX = zf*EXPLOSION7_X; srcY = zf*EXPLOSION7_Y; srcW = zf*TILE_SIZE_X; srcH = zf*TILE_SIZE_Y; break;
-        case SHELL_EXPLOSION6: srcX = zf*EXPLOSION6_X; srcY = zf*EXPLOSION6_Y; srcW = zf*TILE_SIZE_X; srcH = zf*TILE_SIZE_Y; break;
-        case SHELL_EXPLOSION5: srcX = zf*EXPLOSION5_X; srcY = zf*EXPLOSION5_Y; srcW = zf*TILE_SIZE_X; srcH = zf*TILE_SIZE_Y; break;
-        case SHELL_EXPLOSION4: srcX = zf*EXPLOSION4_X; srcY = zf*EXPLOSION4_Y; srcW = zf*TILE_SIZE_X; srcH = zf*TILE_SIZE_Y; break;
-        case SHELL_EXPLOSION3: srcX = zf*EXPLOSION3_X; srcY = zf*EXPLOSION3_Y; srcW = zf*TILE_SIZE_X; srcH = zf*TILE_SIZE_Y; break;
-        case SHELL_EXPLOSION2: srcX = zf*EXPLOSION2_X; srcY = zf*EXPLOSION2_Y; srcW = zf*TILE_SIZE_X; srcH = zf*TILE_SIZE_Y; break;
-        case SHELL_EXPLOSION1: srcX = zf*EXPLOSION1_X; srcY = zf*EXPLOSION1_Y; srcW = zf*TILE_SIZE_X; srcH = zf*TILE_SIZE_Y; break;
-        case SHELL_DIR0: srcX = zf*SHELL_0_X; srcY = zf*SHELL_0_Y; srcW = zf*SHELL_0_WIDTH; srcH = zf*SHELL_0_HEIGHT; break;
-        case SHELL_DIR1: srcX = zf*SHELL_1_X; srcY = zf*SHELL_1_Y; srcW = zf*SHELL_1_WIDTH; srcH = zf*SHELL_1_HEIGHT; break;
-        case SHELL_DIR2: srcX = zf*SHELL_2_X; srcY = zf*SHELL_2_Y; srcW = zf*SHELL_2_WIDTH; srcH = zf*SHELL_2_HEIGHT; break;
-        case SHELL_DIR3: srcX = zf*SHELL_3_X; srcY = zf*SHELL_3_Y; srcW = zf*SHELL_3_WIDTH; srcH = zf*SHELL_3_HEIGHT; break;
-        case SHELL_DIR4: srcX = zf*SHELL_4_X; srcY = zf*SHELL_4_Y; srcW = zf*SHELL_4_WIDTH; srcH = zf*SHELL_4_HEIGHT; break;
-        case SHELL_DIR5: srcX = zf*SHELL_5_X; srcY = zf*SHELL_5_Y; srcW = zf*SHELL_5_WIDTH; srcH = zf*SHELL_5_HEIGHT; break;
-        case SHELL_DIR6: srcX = zf*SHELL_6_X; srcY = zf*SHELL_6_Y; srcW = zf*SHELL_6_WIDTH; srcH = zf*SHELL_6_HEIGHT; break;
-        case SHELL_DIR7: srcX = zf*SHELL_7_X; srcY = zf*SHELL_7_Y; srcW = zf*SHELL_7_WIDTH; srcH = zf*SHELL_7_HEIGHT; break;
-        case SHELL_DIR8: srcX = zf*SHELL_8_X; srcY = zf*SHELL_8_Y; srcW = zf*SHELL_8_WIDTH; srcH = zf*SHELL_8_HEIGHT; break;
-        case SHELL_DIR9: srcX = zf*SHELL_9_X; srcY = zf*SHELL_9_Y; srcW = zf*SHELL_9_WIDTH; srcH = zf*SHELL_9_HEIGHT; break;
-        case SHELL_DIR10: srcX = zf*SHELL_10_X; srcY = zf*SHELL_10_Y; srcW = zf*SHELL_10_WIDTH; srcH = zf*SHELL_10_HEIGHT; break;
-        case SHELL_DIR11: srcX = zf*SHELL_11_X; srcY = zf*SHELL_11_Y; srcW = zf*SHELL_11_WIDTH; srcH = zf*SHELL_11_HEIGHT; break;
-        case SHELL_DIR12: srcX = zf*SHELL_12_X; srcY = zf*SHELL_12_Y; srcW = zf*SHELL_12_WIDTH; srcH = zf*SHELL_12_HEIGHT; break;
-        case SHELL_DIR13: srcX = zf*SHELL_13_X; srcY = zf*SHELL_13_Y; srcW = zf*SHELL_13_WIDTH; srcH = zf*SHELL_13_HEIGHT; break;
-        case SHELL_DIR14: srcX = zf*SHELL_14_X; srcY = zf*SHELL_14_Y; srcW = zf*SHELL_14_WIDTH; srcH = zf*SHELL_14_HEIGHT; break;
-        default: srcX = zf*SHELL_15_X; srcY = zf*SHELL_15_Y; srcW = zf*SHELL_15_WIDTH; srcH = zf*SHELL_15_HEIGHT; break;
-        }
-        
-        if (frame >= SHELL_EXPLOSION8 && frame <= SHELL_EXPLOSION1) {
-            lv_drawMarkRedraw(mx, my, px, py, 0);
-        } else {
-            int left, top;
-            if (!inTarget && s_shellSpriteCount < LV_MAX_SHELL_SPRITES) {
-                /* Drawn over the blit, not into the target: nothing is
-                   left in the target to clear, so no redraw marks. */
-                LvShellSprite *s = &s_shellSprite[s_shellSpriteCount++];
-                s->mx = mx; s->my = my; s->px = px; s->py = py;
-                s->frame = frame;
-                s->srcX = srcX; s->srcY = srcY;
-                s->srcW = srcW; s->srcH = srcH;
-                continue;
-            }
-            /* Into the target: an embedded viewer, a GIF capture, or a
-               shell past the list's cap, which is drawn here floored
-               rather than not at all. The tip offset moves the picture up
-               to 4 art pixels left of and above px, py, which can be in the
-               square before: mark every square the picture is on, one pixel
-               more each way for the half-pixel offsets. */
-            left = (int)floorf(fx / (float)zf) - mx * TILE_SIZE_X;
-            top  = (int)floorf(fy / (float)zf) - my * TILE_SIZE_Y;
-            lv_drawMarkRedrawRect(mx, my, left, top,
-                                  srcW / zf + 1, srcH / zf + 1);
-            fx = floorf(fx);
-            fy = floorf(fy);
-        }
-        drawRenderTextureF(textureTiles, srcX, srcY, srcW, srcH, fx, fy);
-    }
-}
-
-/* Rows of tanks.bmp / boats.bmp the ally colouring draws from. The sheets carry
-   17 rows of team colours; row 2 is the same green and row 11 the same red the
-   game's own good and evil tank sprites use, and row 0 is the uncoloured tank
-   an unloaded tc[] already lands every team on. With team colours a team is
-   drawn from the row of its own colour (lvDrawTeamRow), row 11 for a team
-   the Team Colours dialog has red for. */
+/* A tank's side in the game's own reading - self, allied or hostile - named
+   by the rows of tanks.bmp / boats.bmp in that side's colour: row 0 is the
+   uncoloured tank, row 2 the green and row 11 the red the game's own good
+   and evil tank sprites use. The simplified view's tank callback picks the
+   marker colour by it (lvDrawTankLook). */
 #define TANK_ROW_SELF 0
 #define TANK_ROW_GOOD 2
 #define TANK_ROW_EVIL 11
@@ -1931,107 +1638,6 @@ static BYTE lv_drawTankAllyRow(BYTE frame) {
         return TANK_ROW_GOOD;
     }
     return TANK_ROW_SELF;
-}
-
-static void lvDrawRecordTankLabel(const char *str, int mx, int my, BYTE px, BYTE py);
-
-void lv_drawTanks(screenTanks *tks) {
-    int x, y, srcX, srcY;
-    BYTE count, total, px, py, mx, my, team, zoomFactor, dir, frame, tankSlot;
-    bool onBoat, simple, allyRead;
-    char playerName[PLAYER_NAME_LEN];
-    SDL_BlendMode oldBlend = SDL_BLENDMODE_NONE;
-    LogViewerState *lv = lv_screenGetState();
-
-    total = screenTanksGetNumEntries(tks);
-    zoomFactor = lv_windowGetZoomFactor();
-    s_tankLabelCount = 0;
-    s_tankBarCount = 0;
-    s_hitZoom = zoomFactor;
-
-    /* The same answer the ground pass used this frame, so the tanks and the
-       squares under them cannot end up in different styles. */
-    simple = lvSimpleView();
-    if (simple) {
-        SDL_GetRenderDrawBlendMode(sdlRenderer, &oldBlend);
-        SDL_SetRenderDrawBlendMode(sdlRenderer, SDL_BLENDMODE_BLEND);
-    }
-
-    /* Which reading the tanks take. The reel's ally colours and team colours
-       switched off both want the game's own self / ally / enemy sides; only
-       the team palette says which player is which, which is the one thing
-       that reading cannot. */
-    allyRead = lv->allyColours || !lvDrawTeamColours(lv);
-
-    for (count = 1; count <= total; count++) {
-        screenTanksGetItem(tks, count, &mx, &my, &px, &py, &frame, &tankSlot, playerName);
-        screenTanksGetLook(tks, count, &team, &dir, &onBoat);
-        /* The picture goes at px, py, as the game draws it
-           (mapViewDrawTanks): its middle is the tank's place. The viewer
-           drew it 2 art pixels right and down of that before, as the old
-           Win32 game did. The name keeps its place against the picture
-           (lvDrawRecordTankLabel). */
-        x = mx * (zoomFactor * TILE_SIZE_X) + (zoomFactor * px);
-        y = my * (zoomFactor * TILE_SIZE_Y) + (zoomFactor * py);
-        if (s_tankBarCount < MAX_TANKS) {
-            /* Where the picture goes, for the bars over it. */
-            s_tankBarPos[s_tankBarCount].x = x;
-            s_tankBarPos[s_tankBarCount].y = y;
-            s_tankBarPos[s_tankBarCount].slot = tankSlot;
-            s_tankBarCount++;
-        }
-
-        if (simple) {
-            /* A triangle pointing the way it faces, in whichever reading the
-               sprites would have used, so the two cannot disagree. A tank on
-               a boat is still a tank. */
-            SDL_FColor colour;
-            if (allyRead) {
-                BYTE row = lv_drawTankAllyRow(frame);
-                colour = (row == TANK_ROW_SELF) ? mapColourMarkerSelf()
-                       : (row == TANK_ROW_GOOD) ? mapColourMarkerGood()
-                                                : mapColourMarkerEvil();
-            } else {
-                colour = lvDrawTeamColour(team);
-            }
-            {
-                float side   = (float)(zoomFactor * TILE_SIZE_X);
-                float radius = SDL_max(3.0f, side * 0.45f);
-                /* The triangle is bigger than the square the sprite would
-                   fill: its nose is 1.2 radii from the centre, its tail
-                   corners further, and the outline sits outside that, so at
-                   this radius it reaches almost 11 px from the centre where
-                   the sprite stops at 8. Mark every square it can touch, in
-                   the target's pixels brought back to tile pixels, or the
-                   edge it put in a neighbouring square stays behind when
-                   the tank moves on, as the sprite's did before #502. */
-                int reach = (int)SDL_ceilf(mapMarkerTankReach(radius) /
-                                           (float)zoomFactor);
-                mapMarkerTank(sdlRenderer,
-                              (float)x + side / 2.0f, (float)y + side / 2.0f,
-                              radius, (int)dir, colour);
-                lv_drawMarkRedrawRect(mx, my,
-                                      px + TILE_SIZE_X / 2 - reach,
-                                      py + TILE_SIZE_Y / 2 - reach,
-                                      2 * reach + 1, 2 * reach + 1);
-            }
-        } else if (allyRead) {
-            srcX = zoomFactor * TILE_SIZE_X * dir;
-            srcY = zoomFactor * TILE_SIZE_Y * lv_drawTankAllyRow(frame);
-            drawRenderTexture(onBoat ? textureBoats : textureTanks, srcX, srcY, zoomFactor * TILE_SIZE_X, zoomFactor * TILE_SIZE_Y, x, y);
-        } else {
-            srcX = zoomFactor * TILE_SIZE_X * dir;
-            srcY = zoomFactor * TILE_SIZE_Y * lvDrawTeamRow(team);
-            drawRenderTexture(onBoat ? textureBoats : textureTanks, srcX, srcY, zoomFactor * TILE_SIZE_X, zoomFactor * TILE_SIZE_Y, x, y);
-        }
-        lvDrawRecordTankLabel(playerName, mx, my, px, py);
-        /* The sprite's own square; the marker marked its wider box above. */
-        if (!simple) {
-            lv_drawMarkRedrawRect(mx, my, px, py, TILE_SIZE_X, TILE_SIZE_Y);
-        }
-    }
-
-    if (simple) SDL_SetRenderDrawBlendMode(sdlRenderer, oldBlend);
 }
 
 /* Note a builder's hit area: his place, his square, and which of the 3 by 3
@@ -2095,74 +1701,6 @@ static void lvDrawNoteLgmHit(BYTE mx, BYTE my, BYTE px, BYTE py, BYTE slot, BYTE
     h->sqY = (float)(zf * scrMy * TILE_SIZE_Y);
     h->solid = solid;
     s_hitLgmCount++;
-}
-
-void lv_drawLGMs(screenLgm *lgms) {
-    BYTE total, count, frame, mx, my, px, py, zf;
-    int x, y, srcX, srcY, srcW, srcH;
-    
-    total = screenLgmGetNumEntries(lgms);
-    zf = lv_windowGetZoomFactor();
-    s_hitLgmCount = 0;
-
-    /* The hit areas are what the server tested, so they come from the
-       builders where the server tested them (lv_playersMakeScreenLgmTested),
-       not from the list drawn here: in the lag view the drawn builders are
-       one round trip back, as that player's screen showed them, and the
-       server tested them at its builder rewind (shellLgmRewind). With no lag
-       view the two lists are the same. A builder on his parachute is dead:
-       lgmDeathCheckAtPosition tests no dead builder, so he has no hit area.
-       The areas are noted only while hit boxes are on; turning them on asks
-       for a redraw, which notes them again. */
-    if (s_hitBoxes) {
-        LogViewerState *lv = lv_screenGetState();
-        if (lv != NULL) {
-            screenLgm tested;
-            BYTE tTotal, t;
-            int rightEdge = (int)lv->xOffset + lv_screenGetSizeX();
-            int bottomEdge = (int)lv->yOffset + lv_screenGetSizeY();
-            if (rightEdge > 255) rightEdge = 255;
-            if (bottomEdge > 255) bottomEdge = 255;
-            screenLgmCreate(&tested);
-            lv_playersMakeScreenLgmTested(&tested, lv->xOffset, (BYTE)rightEdge, lv->yOffset,
-                                          (BYTE)bottomEdge);
-            tTotal = screenLgmGetNumEntries(&tested);
-            for (t = 1; t <= tTotal && s_hitLgmCount < MAX_TANKS; t++) {
-                screenLgmGetItem(&tested, t, &mx, &my, &px, &py, &frame);
-                if (frame != LGM_HELICOPTER_FRAME) {
-                    lvDrawNoteLgmHit(mx, my, px, py, screenLgmGetSlot(&tested, t), zf);
-                }
-            }
-            screenLgmDestroy(&tested);
-        }
-    }
-
-    for (count = 1; count <= total; count++) {
-        int picX, picY;            /* the picture's top left, art pixels into his square */
-        screenLgmGetItem(lgms, count, &mx, &my, &px, &py, &frame);
-        /* A walking builder's picture goes 1 art pixel left of and above his
-           recorded pixel, as the game draws it (spritePositionLgm), so it
-           sits round his place. The parachute is drawn from its own top
-           left, as in the game. */
-        picX = px;
-        picY = py;
-        switch (frame) {
-        case LGM0: srcX = zf*LGM0_X; srcY = zf*LGM0_Y; srcW = zf*LGM_WIDTH; srcH = zf*LGM_HEIGHT; break;
-        case LGM1: srcX = zf*LGM1_X; srcY = zf*LGM1_Y; srcW = zf*LGM_WIDTH; srcH = zf*LGM_HEIGHT; break;
-        case LGM2: srcX = zf*LGM2_X; srcY = zf*LGM2_Y; srcW = zf*LGM_WIDTH; srcH = zf*LGM_HEIGHT; break;
-        default: srcX = zf*LGM_HELICOPTER_X; srcY = zf*LGM_HELICOPTER_Y; srcW = zf*TILE_SIZE_X; srcH = zf*TILE_SIZE_Y; break;
-        }
-        if (frame == LGM0 || frame == LGM1 || frame == LGM2) {
-            picX += LV_HITBOX_LGM_PICTURE_X;
-            picY += LV_HITBOX_LGM_PICTURE_Y;
-            lv_drawMarkRedrawRect(mx, my, picX, picY, LGM_WIDTH, LGM_HEIGHT);
-        } else {
-            lv_drawMarkRedraw(mx,my,px,py,1);
-        }
-        x = (zf * mx * TILE_SIZE_X) + (zf * picX);
-        y = (zf * my * TILE_SIZE_Y) + (zf * picY);
-        drawRenderTexture(textureTiles, srcX, srcY, srcW, srcH, x, y);
-    }
 }
 
 /* Note a tank's name and the pixel of the map at 1x it goes at (one tile to
@@ -2308,7 +1846,6 @@ static bool lvDrawNoteShells(screenBullets *sBullets, BYTE zf, int sheetScale,
     BYTE viewX = 0, viewY = 0;
     bool change = FALSE;
 
-    s_shellSpriteCount = 0;
     s_hitBlastCount = 0;
     if (sBullets == NULL) return FALSE;
     newBlastCount = lv_screenNewBlasts(&newBlast);

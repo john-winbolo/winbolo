@@ -316,7 +316,6 @@ static void lvWindowJumpToEvent(uint32_t ms, int hasCell, int mapX, int mapY, in
         lv_windowPause();
     }
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenSeekToTimeMs(ms);
     if (hasCell && view == LV_JUMP_VIEW_CENTRE) {
         float startX, startY, lenX, lenY;
@@ -346,7 +345,6 @@ static void lvWindowJumpToEvent(uint32_t ms, int hasCell, int mapX, int mapY, in
     } else {
         lv_drawEventFlashCancel();
     }
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     /* Only the game view puts its camera back on the followed tank. In the
      * overview the view is the user's: taking it to the camera slot's tank
@@ -402,9 +400,7 @@ void lv_windowCentreOnEvent(uint32_t ms, int hasCell, int mapX, int mapY, int te
  * again (lv_screenSpecFrameUpdate). */
 static void lvWindowFastForwardNow(void) {
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenFastForward();
-    lv_drawDirtyScreen();
     /* Defer the render to the flag consumer (embed: lvEmbedFrameTexture;
      * standalone: the main loop) so the repaint pairs with a fresh
      * blit-offset snapshot instead of tearing one frame — see
@@ -418,13 +414,11 @@ static void lvWindowFastForwardNow(void) {
 static void lvWindowRewindNow(int toKnown, uint32_t toMs) {
     char line[64];
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     if (toKnown) {
         lv_screenRewindToMs(toMs);
     } else {
         lv_screenRewind();
     }
-    lv_drawDirtyScreen();
     /* Defer to the flag — see lvWindowFastForwardNow. */
     g_lv->wantScreenUpdate = TRUE;
     lv_screenGetTime(line);
@@ -439,9 +433,7 @@ static void lvWindowRewindNow(int toKnown, uint32_t toMs) {
 /* A seek of the seek bar with no animation: to ms, a log time. */
 static void lvWindowSeekNow(uint32_t ms) {
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenSeekToTimeMs(ms);
-    lv_drawDirtyScreen();
     /* Defer to the flag — see lvWindowFastForwardNow. */
     g_lv->wantScreenUpdate = TRUE;
     lv_clientMutexRelease();
@@ -610,9 +602,7 @@ static void lvJumpAnimFrame(void) {
         s_lvJump.shown = k;
         if (s_lvJump.back ? (stepMs < nowMs) : (stepMs > nowMs)) {
             Uint64 t0 = SDL_GetTicksNS();
-            lv_drawDirtyScreen();
             lv_screenSeekToTimeMs(stepMs);
-            lv_drawDirtyScreen();
             s_lvJump.serial = lv_screenSeekSerial();
             g_lv->wantScreenUpdate = TRUE;
             slow = (SDL_GetTicksNS() - t0) > (Uint64)LV_JUMP_ANIM_STEP_MAX_MS * 1000000u;
@@ -1750,7 +1740,6 @@ static int lvHostSetup(SDL_Window *window, SDL_Renderer *renderer,
                 lv_screenSetSizeX((BYTE)newTilesX);
                 lv_screenSetSizeY((BYTE)newTilesY);
                 lv_drawResizeRenderTarget();
-                lv_drawDirtyScreen();
             }
         }
     }
@@ -1853,7 +1842,6 @@ void lv_windowToggleFullScreen(void) {
          * follows reads the size of the window. */
         SDL_SyncWindow(g_lv->window);
     }
-    lv_drawDirtyScreen();
     g_lv->wantScreenUpdate = TRUE;
 }
 
@@ -1895,7 +1883,6 @@ static void lvHostHandleFullScreenChange(const SDL_Event *e) {
         lv_drawGameViewSetup(zoom > 0 ? zoom : 3);
         lv_imgui_game_view_init_camera(g_lv);
     }
-    lv_drawDirtyScreen();
     g_lv->wantScreenUpdate = TRUE;
 }
 
@@ -1934,7 +1921,6 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
             g_lv->useTeamColours = g_lv->savedUseTeamColours;
         }
         g_lv->gameView = !g_lv->gameView;
-        lv_drawDirtyScreen();
         g_lv->wantScreenUpdate = TRUE;
         return TRUE;
     }
@@ -2065,9 +2051,7 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
         unsigned char wasPlaying = g_lv->playIsPlaying;
         if (wasPlaying) lv_windowPause();
         lv_clientMutexWaitFor();
-        lv_drawDirtyScreen();
         lv_screenSeekToTimeMs(targetMs);
-        lv_drawDirtyScreen();
         lv_clientMutexRelease();
         if (jump && g_lv->gameView) lv_imgui_game_view_init_camera(g_lv);
         lv_windowNeedRedraw();
@@ -2085,8 +2069,9 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
  * Snaps the window to the nearest zoom-effective tile boundary, updates the
  * screen tile counts and clamps the scroll offset, then recreates the
  * render-target texture (without which mouse-to-tile coordinates drift) and
- * marks the screen dirty. Game view drives a fixed window size, so a resize
- * there is ignored. Shared by logViewerRun and spectatorRun so the live
+ * asks for the screen to be drawn again. Game view drives a fixed window
+ * size, so a resize there is ignored. Shared by logViewerRun and
+ * spectatorRun so the live
  * spectator reflows its overview exactly like the standalone viewer.
  * -------------------------------------------------------------------------- */
 static void lvHostHandleResize(const SDL_Event *e) {
@@ -2154,7 +2139,6 @@ static void lvHostHandleResize(const SDL_Event *e) {
      * tile boundaries: a window resize carries no in-flight drag. */
     lv_screenSetSubOffset(0, 0);
     lv_drawResizeRenderTarget();
-    lv_drawDirtyScreen();
     g_lv->wantScreenUpdate = TRUE;
 }
 
@@ -2256,9 +2240,7 @@ static void lvHostRenderFrame(const char *overlay) {
          * teams. Asked here, before the game view below borrows "self". */
         if (lv_playersHasPerspective() == TRUE) {
             lv_clientMutexWaitFor();
-            if (lv_screenCheckPerspective() == TRUE) {
-                lv_drawDirtyScreen();
-            }
+            lv_screenCheckPerspective();
             lv_clientMutexRelease();
         }
         if (g_lv->wantScreenUpdate == TRUE || g_lv->gameView) {
@@ -2276,19 +2258,6 @@ static void lvHostRenderFrame(const char *overlay) {
                 didSetSelf = TRUE;
             }
             lv_clientMutexWaitFor();
-            /* Overview repaint is incremental: the per-tile dirty cache
-             * (lv_drawLast) combined with each sprite's lv_drawMarkRedraw
-             * (tanks/shells/LGMs/labels) erases moving overlays, so only
-             * changed tiles repaint into the persistent render target.
-             * Forcing a full-screen dirty every frame instead repaints every
-             * visible tile — at a zoomed-out 255x255 viewport (e.g. fullscreen
-             * on a 4K display) that is ~65k tile blits per frame and stalls the
-             * render. Pan/zoom/resize already dirty the whole screen on demand.
-             * Game view renders directly (no render-target cache) and needs the
-             * full update each frame. */
-            if (g_lv->gameView) {
-                lv_drawDirtyScreen();
-            }
             lv_screenUpdate(redraw);
             lv_clientMutexRelease();
             g_lv->wantScreenUpdate = FALSE;
@@ -2645,7 +2614,6 @@ static void lvHostTakeUpSettings(void) {
     lv_clientMutexWaitFor();
     lv_drawReloadSkinTiles();
     lvHostReadGameSettings();
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     g_lv->wantScreenUpdate = TRUE;
     lv_windowNeedRedraw();
@@ -2794,13 +2762,8 @@ void logViewerRun(SDL_Window *window, SDL_Renderer *renderer,
 
             lv_imgui_context_handle_event(&sdlEvent);
 
-            if (sdlEvent.type == SDL_EVENT_RENDER_TARGETS_RESET ||
-                sdlEvent.type == SDL_EVENT_RENDER_DEVICE_RESET) {
-                lv_drawDirtyScreen();
-            }
             if (sdlEvent.type == SDL_EVENT_WINDOW_EXPOSED ||
                 sdlEvent.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
-                lv_drawDirtyScreen();
                 g_lv->wantScreenUpdate = TRUE;
             }
             if (sdlEvent.type == SDL_EVENT_WINDOW_RESIZED) {
@@ -3151,7 +3114,6 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         if (g_lv->isLoaded) {
             lvSpecApplyTitle(serverHost, serverPort);
 
-            lv_drawDirtyScreen();
             g_lv->wantScreenUpdate = TRUE;
             /* A delivered seed means the feed is alive: clear any await-phase
              * stall and restart the watchdog for the record stream. */
@@ -3224,13 +3186,8 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
                 continue;
             }
             lv_imgui_context_handle_event(&sdlEvent);
-            if (sdlEvent.type == SDL_EVENT_RENDER_TARGETS_RESET ||
-                sdlEvent.type == SDL_EVENT_RENDER_DEVICE_RESET) {
-                lv_drawDirtyScreen();
-            }
             if (sdlEvent.type == SDL_EVENT_WINDOW_EXPOSED ||
                 sdlEvent.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
-                lv_drawDirtyScreen();
                 g_lv->wantScreenUpdate = TRUE;
             }
             /* Snap + reflow the overview on a drag-resize/maximize, matching
@@ -3316,7 +3273,6 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
                  * to the next frame's step. */
                 int newX = curX + lvZoomPanStep(panX * kPanSpeedPx / zoom, &specPanCarryX);
                 int newY = curY + lvZoomPanStep(panY * kPanSpeedPx / zoom, &specPanCarryY);
-                lv_drawDirtyScreen();
                 lv_screenPanToTotalPixels(newX, newY);
             }
             if (specInputPollZoom(&zoomDir)) {

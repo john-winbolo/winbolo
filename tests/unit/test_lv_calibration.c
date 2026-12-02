@@ -2031,7 +2031,7 @@ static void lagDrawHook(screenTanks *tks, screenBullets *sBullet, screenLgm *lgm
     s_lagDrawSeen.lgmMx = mx;
     s_lagDrawSeen.lgmPx = px;
   }
-  /* The list the hit boxes are drawn from (lv_drawLGMs): the builders where
+  /* The list the hit boxes are drawn from (lvDrawNoteBuilders): the builders where
      the server tested them, with the same bounds lv_screenUpdate gives
      (lagDrawOnce puts the view's left column at 55, top row at 50). */
   s_lagDrawSeen.testMx = -1;
@@ -2983,7 +2983,7 @@ static void lgmDotHook(screenTanks *tks, screenBullets *sBullet, screenLgm *lgms
     screenLgmGetItem(lgms, 1, &mx, &my, &px, &py, &frame);
     s_lgmDot.drawnAx = (55 + mx) * 16 + px;
   }
-  /* The list lv_drawLGMs notes the hit boxes from. */
+  /* The list lvDrawNoteBuilders notes the hit boxes from. */
   screenLgmCreate(&tested);
   lv_playersMakeScreenLgmTested(&tested, 55, (BYTE)(right > 255 ? 255 : right), 50,
                                 (BYTE)(bottom > 255 ? 255 : bottom));

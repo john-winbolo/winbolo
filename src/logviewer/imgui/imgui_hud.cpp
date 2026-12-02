@@ -63,7 +63,6 @@ extern "C" {
     bool lv_screenPlayerLagNow(int slot, int *rttMs, int *behindMs);
     bool lv_screenLagShown(void);
     bool lv_playersIsBot(unsigned char playerNumber);
-    void lv_drawDirtyScreen(void);
     void lv_drawTeamPanelColour(int palette, float *r, float *g, float *b);
     SDL_Texture *lv_drawGetTilesTexture(void);
     int lv_drawGetSheetScale(void);
@@ -355,7 +354,6 @@ static void hud_slot_click(int grid, int index) {
         lv_clientMutexWaitFor();
         lv_screenTogglePerspective((unsigned char)index);
         lv_clientMutexRelease();
-        lv_drawDirtyScreen();
         return;
     }
     lv_clientMutexWaitFor();
@@ -476,13 +474,11 @@ void lv_imgui_hud_window(void) {
          * timer, so what is drawn is copied out under its lock, every frame:
          * the copy is then right while playing, scrubbing and stepping. */
         LvHudSnapshot snap;
-        bool lost;
         lv_clientMutexWaitFor();
         /* The perspective's player may have left since the last frame. */
-        lost = lv_screenCheckPerspective();
+        lv_screenCheckPerspective();
         lv_screenHudSnapshot(&snap);
         lv_clientMutexRelease();
-        if (lost) lv_drawDirtyScreen();
 
         /* The line above the grids: whose view they show. With a perspective
          * on, the button that goes back to all teams comes first, so a long
@@ -507,7 +503,6 @@ void lv_imgui_hud_window(void) {
                     lv_screenClearPerspective();
                     lv_screenDeselectTank();
                     lv_clientMutexRelease();
-                    lv_drawDirtyScreen();
                 }
             } else {
                 ImGui::TextDisabled("%s", langGetText(STR_LV_HUD_ALL_TEAMS));

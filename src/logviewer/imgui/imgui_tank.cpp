@@ -93,7 +93,6 @@ extern "C" {
     uint32_t lv_screenWindowStartMs(void);
     uint32_t lv_screenServerTickAt(uint32_t ms);
     bool lv_screenHasServerTick(void);
-    void lv_drawDirtyScreen(void);
     void lv_windowNeedRedraw(void);
     SDL_Texture *lv_drawGetStatusBackgroundTexture(void);
     void lv_drawTeamPanelColour(int palette, float *r, float *g, float *b);
@@ -1141,9 +1140,7 @@ static void tank_lag_graph(const LvPlayerLag &lag, float w, float graphH) {
     if (clicked && atMs >= 0) {
         /* The seek clamps a time past the end to the end. */
         lv_clientMutexWaitFor();
-        lv_drawDirtyScreen();
         lv_screenSeekToTimeMs((uint32_t)atMs);
-        lv_drawDirtyScreen();
         lv_clientMutexRelease();
         lv_windowNeedRedraw();
     }
@@ -1187,7 +1184,6 @@ static void tank_lag(const LvTankStatus &st, const LvPlayerLag &lag, int viewSlo
         lv_clientMutexWaitFor();
         lv_screenLagViewSet(on ? (int)st.slot : -1);
         lv_clientMutexRelease();
-        lv_drawDirtyScreen();
         /* A paused game draws no new frame by itself, so ask for one now
            (as Ctrl+L does). */
         lv_windowNeedRedraw();
@@ -1295,7 +1291,6 @@ void lv_imgui_lag_banner_at(float x, float y, float w) {
             lv_clientMutexWaitFor();
             lv_screenLagViewSet(-1);
             lv_clientMutexRelease();
-            lv_drawDirtyScreen();
             lv_windowNeedRedraw();
         }
         /* Why the view moved back, in the window's own text colour so both

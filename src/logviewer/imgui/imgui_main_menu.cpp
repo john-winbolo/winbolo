@@ -450,13 +450,10 @@ int lv_imgui_has_regions(void) {
     return (scripts != NULL && scripts->regionCount > 0) ? 1 : 0;
 }
 
-/* The overview keeps its render target between frames and repaints only the
- * squares marked for it, so turning the outlines off repaints the whole map,
- * and asks for the frame now rather than at the next tick of a paused
- * replay. */
+/* Turns the region outlines on or off, and asks for the frame now rather
+ * than at the next tick of a paused replay. */
 void lv_imgui_toggle_regions(void) {
     lv_g_show_regions = !lv_g_show_regions;
-    lv_drawDirtyScreen();
     lv_windowNeedRedraw();
 }
 
@@ -486,7 +483,6 @@ static int lag_view_toggle_target(bool *on) {
 static void lag_view_apply(int target) {
     lv_clientMutexWaitFor();
     lv_screenLagViewSet(target);
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     lv_windowNeedRedraw();
 }
