@@ -22,4 +22,4 @@ goto more
 :run
 set "PY=py -3"
 where py >nul 2>nul || set "PY=python"
-%PY% "%HERE%run_bench.py" --slots %SLOTS% --machine %MACHINE% --of 3 %REST%
+%PY% "%HERE%run_bench.py" --slots %SLOTS% --machine %MACHINE% --of 4 %REST%

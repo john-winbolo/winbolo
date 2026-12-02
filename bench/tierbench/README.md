@@ -4,11 +4,11 @@
 
 You do not need to read the rest of this file. On each machine, open Claude
 Code (or another coding agent) in the root of this repository and paste the
-prompt below. Change `<N>` to the machine number first: 1, 2 or 3. Give each
+prompt below. Change `<N>` to the machine number first: 1, 2, 3 or 4. Give each
 machine a different number.
 
 ```
-Run the 8v8 bot bench on this machine as machine <N> of 3. Do all of these
+Run the 8v8 bot bench on this machine as machine <N> of 4. Do all of these
 steps in order without stopping to ask me, except before you install a
 package (then show me the command and wait for my yes).
 
@@ -32,7 +32,7 @@ package (then show me the command and wait for my yes).
    Windows: one Ctrl-C in its window), wait for it to end, and start it
    again with one slot less. Games that are done are kept.
 7. Tell me: the build path, the timing game minutes and overruns, the slot
-   count, the estimated time for all 130 games, and how to stop and
+   count, the estimated time for all of this machine's games, and how to stop and
    restart the bench.
 ```
 
@@ -42,10 +42,39 @@ so you can send it to Andrew at any time, while the bench keeps running.
 Send it again later for more games; the new zip replaces the old one.
 
 To check progress later, ask Claude Code: "In bench/tierbench, read
-results/runner_machine<N>.log and tell me games done of 130 and time left."
+results/runner_machine<N>.log and tell me games done, games left and time left."
 
 To stop the bench, stop the runner as in step 6. To continue later, run the
 step 5 command again; it skips games that are done.
+
+## Round 2 (Dec 3): one prompt per machine
+
+Round 2 drops the rows that lost or made no difference (01 dij, 06 wsim,
+09 dbl, 10 pt2_eval) and plays games 11-20 of the other 9 rows. Games
+already done are kept and not played again. Paste this on each machine,
+with the same `<N>` it had before:
+
+```
+Update the 8v8 bot bench on this machine (machine <N> of 4) to round 2
+and leave it running. Do all steps without asking me.
+1. In bench/tierbench, stop the running bench runner if there is one
+   (Linux: kill <pid of run_bench.py>, one time; Windows: one Ctrl-C in its
+   window) and wait until it and all its WinBoloDS games have ended.
+2. git pull on branch jm-8v8-tierbench. No rebuild is needed (only the
+   bench scripts changed); if git says WinBoloDS sources changed, rebuild
+   as the README says under "Build".
+3. Start the bench again with the same slot count as before, so it keeps
+   running after this session ends:
+   Linux: nohup ./run_bench.sh <slots> <N> > runner.out 2>&1 &
+   Windows: start "bench" run_bench.cmd <slots> <N>
+4. Wait 2 minutes. Check that results/runner_machine<N>.log shows
+   "machine <N> of 4" with the new job count and that games started.
+   Tell me the games left for this machine and the time left at the
+   last minutes-per-game rate.
+```
+
+As before, `results_machine<N>.zip` updates after every game; send it any
+time.
 
 ---
 
@@ -81,7 +110,7 @@ side equally.
 
 The three machines share the 390 games. Machine 1 plays the jobs whose
 index mod 3 is 0, machine 2 the ones with 1, machine 3 the ones with 2.
-Each machine gets 130 games. No game is played twice.
+Each machine gets its own share (index mod 4). No game is played twice.
 
 ## What you need
 
@@ -135,7 +164,7 @@ Linux, macOS or Git Bash (from `bench/tierbench`):
 ./run_bench.sh 2 1
 ```
 
-`<machine>` is 1, 2 or 3. Give each machine a different number.
+`<machine>` is 1, 2, 3 or 4. Give each machine a different number.
 `<slots>` is how many games the machine plays at the same time.
 
 Each game goes in `results/<job>/` (for example `results/oil_r03_g04/`), with

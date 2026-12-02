@@ -68,18 +68,32 @@ JOBS_FILE = os.path.join(HERE, "jobs.txt")
 JOBS_HEADER = "# idx\tjob\tmap\trow\tgame\tchanged_team\tchange"
 
 
+# Round 2 (Dec 3): the clear losers and the rows even in both benches are
+# out; the rest get games 11-20 on each map. Round 1 jobs keep their old
+# index, so each machine keeps its old share and skips games it has done.
+ROUND2_ROWS = {"00", "02", "03", "04", "05", "07", "08", "11", "12"}
+ROUND2_GAMES = 20
+
+
 def make_jobs():
-    """All jobs in index order: map, then row, then game."""
+    """Round 1 jobs (index order map, row, game) of the rows still in, then
+    round 2 games 11-20 of those rows, numbered from 390."""
     jobs = []
-    for mkey, _ in MAPS:
-        for row, val in ROWS:
-            for g in range(1, GAMES + 1):
-                team = (2 if g % 2 == 1 else 1) if val else 0
-                jobs.append({
-                    "idx": len(jobs), "job": "%s_r%s_g%02d" % (mkey, row, g),
-                    "map": mkey, "row": row, "game": g,
-                    "changed_team": team, "override": val,
-                })
+    n = 0
+    for gs, ge in ((1, GAMES), (GAMES + 1, ROUND2_GAMES)):
+        for mkey, _ in MAPS:
+            for row, val in ROWS:
+                for g in range(gs, ge + 1):
+                    idx = n
+                    n += 1
+                    if row not in ROUND2_ROWS:
+                        continue
+                    team = (2 if g % 2 == 1 else 1) if val else 0
+                    jobs.append({
+                        "idx": idx, "job": "%s_r%s_g%02d" % (mkey, row, g),
+                        "map": mkey, "row": row, "game": g,
+                        "changed_team": team, "override": val,
+                    })
     return jobs
 
 
@@ -388,8 +402,7 @@ def main():
     if a.write_jobs:
         write_jobs()
         return 0
-    if not os.path.isfile(JOBS_FILE):
-        write_jobs()
+    write_jobs()  # always current with ROUND2_ROWS
     a.ds = os.path.abspath(a.ds)
     if not a.brain:
         a.brain = os.path.join(os.path.dirname(a.ds), "Brains", "GoalHunter", "init.lua")

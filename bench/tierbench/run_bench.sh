@@ -12,4 +12,4 @@ SLOTS=$1; MACHINE=$2; shift 2
 HERE=$(cd "$(dirname "$0")" && pwd)
 PY=python3
 command -v python3 >/dev/null 2>&1 || PY=python
-exec "$PY" "$HERE/run_bench.py" --slots "$SLOTS" --machine "$MACHINE" --of 3 "$@"
+exec "$PY" "$HERE/run_bench.py" --slots "$SLOTS" --machine "$MACHINE" --of "${OF:-4}" "$@"
