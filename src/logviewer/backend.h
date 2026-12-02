@@ -33,7 +33,7 @@
 
 #include "lv_global.h"
 #include "lv_screenlgm.h"
-#include "lv_screenbullet.h"
+#include "screenbullet.h"    /* screenBullets, the game's shell list */
 #include "lv_pillbox.h"
 #include "lv_screentank.h"
 #include "lv_save_name.h"   /* LvRosterRow */
@@ -43,6 +43,15 @@
 #include "lv_early_blast.h" /* LvEarlyBlastStats */
 #include "lv_overrun.h"     /* LvOverrunNow */
 #include "lv_slowtick.h"    /* LvSlowTickNow */
+
+/* The viewer calls the game's shell list (screenbullet.h, above) and the
+   game's tile joining (screencalc.h, in screen.c), whose .c files are
+   compiled with the game's global.h. A viewer C file gets bool from
+   <stdbool.h> through platform_types.h, which lv_global.h includes before
+   its own "typedef BYTE bool" (skipped, as stdbool.h defines bool), so
+   both sides use the same type. This check stops the build if the
+   viewer's bool ever stops being one byte. */
+BOLO_STATIC_ASSERT(sizeof(bool) == 1, viewer_bool_is_one_byte);
 
 /* Defines */
 

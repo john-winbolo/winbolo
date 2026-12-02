@@ -1829,7 +1829,7 @@ void lv_drawShells(screenBullets *sBullets) {
     int newBlastCount = 0;
     BYTE viewX = 0, viewY = 0;
 
-    total = lv_screenBulletsGetNumEntries(sBullets);
+    total = screenBulletsGetNumEntries(sBullets);
     zf = lv_windowGetZoomFactor();
     s_shellSpriteCount = 0;
     s_hitBlastCount = 0;
@@ -1841,7 +1841,7 @@ void lv_drawShells(screenBullets *sBullets) {
     lv_screenGetOffsets(&viewX, &viewY);
 
     for (count = 1; count <= total; count++) {
-        lv_screenBulletsGetItem(sBullets, count, &mx, &my, &px, &py, &frame);
+        screenBulletsGetItem(sBullets, count, &mx, &my, &px, &py, &frame);
         spritePositionShell(0.0f, 0.0f, GFX_ANIM_CLASSIC, (float)zf, 1,
                             mx, my, px, py, px << 4, py << 4, frame, &fx, &fy);
         /* The blast point of an explosion, for the pulsing dot: only on the

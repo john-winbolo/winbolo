@@ -1740,7 +1740,6 @@ static const UnitTestEntry s_tests[] = {
     { "screencalc_river_road_counts_as_water",   run_screencalc_river_road_counts_as_water   },
     { "screencalc_river_arms_of_road_centred_cross",
                                                  run_screencalc_river_arms_of_road_centred_cross },
-    { "screencalc_river_copies_agree",           run_screencalc_river_copies_agree           },
     { "mdns_discovery",                          run_mdns_discovery                          },
     { "mdns_discovery_aaaa_only",                run_mdns_discovery_aaaa_only                },
     { "mdns_discovery_both_prefers_v4",          run_mdns_discovery_both_prefers_v4          },

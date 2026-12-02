@@ -3226,11 +3226,9 @@ int run_punch_probe_reply_status(void);
  * four orthogonal neighbours only as "wet or bridged", so RIVER / ROAD /
  * DEEP_SEA / BOAT are interchangeable there — the contract the four
  * RIVER_END1..4 arms broke by asking for == RIVER, which drew corner
- * pieces instead of end pieces around a road laid on a river cross. Also
- * pins the log viewer's hand-kept copy against the game's. */
+ * pieces instead of end pieces around a road laid on a river cross. */
 int run_screencalc_river_road_counts_as_water(void);
 int run_screencalc_river_arms_of_road_centred_cross(void);
-int run_screencalc_river_copies_agree(void);
 
 /* Smart-ping pure headers and wire shape (test_ping.c): the chord packing
  * and its exact-modifier match rule, the pie's slice selection including the

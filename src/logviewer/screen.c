@@ -43,10 +43,10 @@
 #include "tiles.h"
 #include "lv_pillbox.h"
 #include "lv_bases.h"
-#include "lv_screencalc.h"
+#include "screencalc.h"
 #include "lv_screentank.h"
 #include "lv_screenlgm.h"
-#include "lv_screenbullet.h"
+#include "screenbullet.h"
 #include "lv_starts.h"
 #include "lv_util.h"
 #include "lv_shells.h"
@@ -2235,22 +2235,22 @@ int a = (scrY*(lv_screenGetSizeX()+1))+scrX ;
 
     switch (currentPos) {
     case ROAD:
-      returnValue = lv_screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case BUILDING:
-      returnValue = lv_screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case FOREST:
-      returnValue = lv_screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case RIVER:
-      returnValue = lv_screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case DEEP_SEA:
-      returnValue = lv_screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case BOAT:
-      returnValue = lv_screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     default:
       returnValue = currentPos;
@@ -2482,7 +2482,7 @@ void lv_screenUpdate(updateType value) {
 
 
   lv_screenLgmCreate(&sl);
-  sb = lv_screenBulletsCreate();
+  sb = screenBulletsCreate();
   lv_screenTanksCreate(&st);
 
   if (g_lv->logLoaded == FALSE) {
@@ -2660,7 +2660,7 @@ void lv_screenUpdate(updateType value) {
     lv_shellsDestroy(&lagShells);
   }
   lv_screenTanksDestroy(&st);
-  lv_screenBulletsDestroy(&sb);
+  screenBulletsDestroy(&sb);
   lv_screenLgmDestroy(&sl);
 }
 

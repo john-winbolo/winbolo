@@ -597,10 +597,8 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/logviewer/lv_attribution.c
     ${PROJ_ROOT}/src/logviewer/snapshot.c
     ${PROJ_ROOT}/src/logviewer/screen.c
-    ${PROJ_ROOT}/src/logviewer/screencalc.c
     ${PROJ_ROOT}/src/logviewer/screentank.c
     ${PROJ_ROOT}/src/logviewer/screenlgm.c
-    ${PROJ_ROOT}/src/logviewer/screenbullet.c
     ${PROJ_ROOT}/src/logviewer/spec_seed_load.c
     ${PROJ_ROOT}/src/logviewer/lv_spec_feed.c
     ${PROJ_ROOT}/src/logviewer/players.c

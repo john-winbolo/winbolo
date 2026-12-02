@@ -235,6 +235,13 @@ add_executable(logviewer
     # stats, awards and highlights from the attribution track with these.
     # Only the public round_stats headers and libc, as in the standalone.
     ${SRC_ROOT}/bolo/round_stats_derive.c
+    # The game's tile joining and shell list, which the viewer calls, and
+    # global.c for the allocator the shell list's New / Dispose use. This
+    # target links no bolo_static, so they compile in directly. Public
+    # headers and libc only, as in the standalone.
+    ${SRC_ROOT}/bolo/screencalc.c
+    ${SRC_ROOT}/bolo/screenbullet.c
+    ${SRC_ROOT}/bolo/global.c
     # The panel square's drawer, the game's own. It needs ImGui, the public
     # scenario_panel.h and sprite_positions.c above, and nothing else.
     ${SRC_ROOT}/gui/sdl3/scenario_panel_draw.cpp

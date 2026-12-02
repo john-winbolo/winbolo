@@ -1608,10 +1608,8 @@ set(IOS_LOGVIEWER_SOURCES
     src/logviewer/lv_attribution.c
     src/logviewer/snapshot.c
     src/logviewer/screen.c
-    src/logviewer/screencalc.c
     src/logviewer/screentank.c
     src/logviewer/screenlgm.c
-    src/logviewer/screenbullet.c
     src/logviewer/spec_seed_load.c
     src/logviewer/lv_spec_feed.c
     src/logviewer/players.c
@@ -2256,10 +2254,8 @@ set(LOGVIEWER_LIB_SOURCES
     src/logviewer/bases.c
     src/logviewer/bolo_map.c
     src/logviewer/starts.c
-    src/logviewer/screencalc.c
     src/logviewer/screentank.c
     src/logviewer/screenlgm.c
-    src/logviewer/screenbullet.c
     src/logviewer/sounddist.c
     src/logviewer/clientmutex.c
     src/logviewer/dns.c
@@ -2521,15 +2517,18 @@ endif()
 #     mapViewCalcSquare/mapViewRenderCentered are renamed lvg_* so the island
 #     copies don't clash with the client's live-game mapview.o; game_view.c's
 #     calls are renamed to match.
-#   * The eleven screen* accessors mapView* references rebind to the existing
-#     lv_* bodies (already linked via LOGVIEWER_LIB_SOURCES — no new symbols).
-#     screenTanksGetItem has a different parameter list on the two sides, so it
-#     maps to lvg_screenTanksGetItem (render_island_screentank_adapter.c)
-#     rather than a plain macro. The three GetSubPixel accessors take the same
-#     parameters on both sides, so they map straight to their lv_ bodies.
-#     Every accessor the Draw* path calls must appear below: an unmapped one
-#     still links, against bolo's body, and reads an lv-layout struct through
-#     the wrong offsets.
+#   * The eight screen* accessors mapView* references for the map, the mines,
+#     the tanks and the builders rebind to the existing lv_* bodies (already
+#     linked via LOGVIEWER_LIB_SOURCES — no new symbols). screenTanksGetItem
+#     has a different parameter list on the two sides, so it maps to
+#     lvg_screenTanksGetItem (render_island_screentank_adapter.c) rather than
+#     a plain macro. The two GetSubPixel accessors take the same parameters on
+#     both sides, so they map straight to their lv_ bodies. Every such
+#     accessor the Draw* path calls must appear below: an unmapped one still
+#     links, against bolo's body, and reads an lv-layout struct through the
+#     wrong offsets. The shell list accessors (screenBullets*) are not
+#     renamed: the log viewer builds its shell list with the game's own
+#     functions, so bolo's bodies are the right ones.
 #
 # game-view stays gated off by ownsWindow (draw.c), so this renderer is
 # linked-but-dormant.
@@ -2564,9 +2563,6 @@ target_compile_definitions(winbolo_render_island PRIVATE
     mapViewRenderCentered=lvg_mapViewRenderCentered
     screenGetPos=lv_screenGetPos
     screenIsMine=lv_screenIsMine
-    screenBulletsGetNumEntries=lv_screenBulletsGetNumEntries
-    screenBulletsGetItem=lv_screenBulletsGetItem
-    screenBulletsGetSubPixel=lv_screenBulletsGetSubPixel
     screenTanksGetNumEntries=lv_screenTanksGetNumEntries
     screenLgmGetNumEntries=lv_screenLgmGetNumEntries
     screenLgmGetItem=lv_screenLgmGetItem
@@ -3046,6 +3042,13 @@ add_executable(LogViewer
     # round_stats.h / attribution_track.h), so it compiles in directly like
     # spectator_replay.c — the standalone links no bolo sim.
     src/bolo/round_stats_derive.c
+    # The game's tile joining and shell list, which the viewer and the copy
+    # of mapview.c here both call, and global.c for the allocator the shell
+    # list's New / Dispose use. The standalone links no bolo_static, so they
+    # compile in directly. Public headers and libc only.
+    src/bolo/screencalc.c
+    src/bolo/screenbullet.c
+    src/bolo/global.c
     # No-op stubs for the spectator_drain.h seam: logviewer.c carries
     # spectatorRun, but the standalone links no bolo sim (the real wrappers
     # live in client_sim.c / bolo_static for the WinBolo client) and never
@@ -5075,8 +5078,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # difficulty <-> word round trip -difficulty and the preference share.
     tests/unit/test_bot_init_arg.c
     # River tile lookup: ROAD must read as "the river continues" in all four
-    # RIVER_END arms (a bridge on a river cross drew corner pieces), plus the
-    # game vs log-viewer copies of screenCalcRiver never disagreeing.
+    # RIVER_END arms (a bridge on a river cross drew corner pieces).
     tests/unit/test_screencalc_river.c
     tests/unit/test_client_type.c
     # A downloaded map's bases/pillboxes/starts are memcpy'd from the wire, so
@@ -5527,10 +5529,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/logviewer/starts.c
     src/logviewer/shells.c
     src/logviewer/bolo_map.c
-    src/logviewer/screencalc.c
     src/logviewer/screentank.c
     src/logviewer/screenlgm.c
-    src/logviewer/screenbullet.c
     src/logviewer/sounddist.c
     src/logviewer/allience.c
     src/logviewer/labels.c
@@ -7264,7 +7264,6 @@ set(_unit_test_names
     dialog_quit
     screencalc_river_road_counts_as_water
     screencalc_river_arms_of_road_centred_cross
-    screencalc_river_copies_agree
     mdns_discovery
     mdns_discovery_aaaa_only
     mdns_discovery_both_prefers_v4
@@ -9038,10 +9037,8 @@ if(WB_FUZZ)
         src/logviewer/starts.c
         src/logviewer/shells.c
         src/logviewer/bolo_map.c
-        src/logviewer/screencalc.c
         src/logviewer/screentank.c
         src/logviewer/screenlgm.c
-        src/logviewer/screenbullet.c
         src/logviewer/sounddist.c
         src/logviewer/allience.c
         src/logviewer/labels.c

@@ -31,7 +31,9 @@
 #ifndef SCREENBULLETS_H
 #define SCREENBULLETS_H
 
-#include "global.h"
+/* BYTE only, so the Log Viewer's files, which have their own global.h, can
+   include this header too. */
+#include "platform_types.h"
 
 /* Empty / Non Empty / Head / Tail Macros */
 #define IsEmpty(list) ((list) ==NULL)

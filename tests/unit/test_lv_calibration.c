@@ -2465,13 +2465,13 @@ static LagShellSeen s_lagShellSeen;
 static BYTE s_lagShellLeft, s_lagShellTop;
 
 static void lagShellHook(screenTanks *tks, screenBullets *sBullet, screenLgm *lgms) {
-  int i, n = lv_screenBulletsGetNumEntries(sBullet);
+  int i, n = screenBulletsGetNumEntries(sBullet);
   (void)tks; (void)lgms;
   memset(&s_lagShellSeen, 0, sizeof(s_lagShellSeen));
   for (i = 1; i <= n && s_lagShellSeen.n < 16; i++) {
     BYTE mx, my, px, py, frame;
     int at = s_lagShellSeen.n++;
-    lv_screenBulletsGetItem(sBullet, i, &mx, &my, &px, &py, &frame);
+    screenBulletsGetItem(sBullet, i, &mx, &my, &px, &py, &frame);
     s_lagShellSeen.mx[at] = mx + s_lagShellLeft;
     s_lagShellSeen.my[at] = my + s_lagShellTop;
     s_lagShellSeen.px[at] = px;
