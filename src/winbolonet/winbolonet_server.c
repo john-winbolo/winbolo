@@ -74,6 +74,9 @@ static void winbolonetAddLobbyInfoFields(cJSON *body) {
   cJSON_AddBoolToObject(body, "allow_new_players", s_lobbyInfo.allowNewPlayers);
   cJSON_AddBoolToObject(body, "allow_spectators", s_lobbyInfo.allowSpectators);
   cJSON_AddBoolToObject(body, "auto_lock", s_lobbyInfo.autoLock);
+  /* The host lets logged-out web players join. WinBolo.net refuses guest
+   * join codes for a server that sends false or no key. */
+  cJSON_AddBoolToObject(body, "allow_guests", s_lobbyInfo.allowGuests);
   cJSON_AddBoolToObject(body, "has_lobby", s_lobbyInfo.hasLobby);
   cJSON_AddBoolToObject(body, "time_limit", s_lobbyInfo.timeLimit);
   cJSON_AddNumberToObject(body, "time_minutes", s_lobbyInfo.timeMinutes);
@@ -903,12 +906,15 @@ static cJSON *winbolonetBuildVerifyJoinCodeBody(const char *joinCode) {
 * isLoggedInOut - Whether the code names an account
 * countryOut    - ISO-2 country (>= 3)
 * userIdOut     - WBN user id, or -1
+* playerKeyOut  - The code's player_key for this game, or ""
+*                 (>= WINBOLONET_KEY_LEN)
 * errorMsg      - Filled on refusal (>= 256)
 *********************************************************/
 static bool applyVerifyJoinCodeResponse(int status, cJSON *resp,
                                         char *playerNameOut,
                                         bool *isLoggedInOut,
                                         char *countryOut, int *userIdOut,
+                                        char *playerKeyOut,
                                         char *errorMsg) {
   bool ok = FALSE;
 
@@ -916,6 +922,7 @@ static bool applyVerifyJoinCodeResponse(int status, cJSON *resp,
   if (userIdOut) *userIdOut = -1;
   if (playerNameOut) playerNameOut[0] = '\0';
   if (countryOut) countryOut[0] = '\0';
+  if (playerKeyOut) playerKeyOut[0] = '\0';
 
   if (status == 200 && resp) {
     /* "ok" gates acceptance; treat its absence as success so a lean
@@ -927,6 +934,7 @@ static bool applyVerifyJoinCodeResponse(int status, cJSON *resp,
       cJSON *nameObj = cJSON_GetObjectItem(resp, "player_name");
       cJSON *ccObj = cJSON_GetObjectItem(resp, "country_code");
       cJSON *uidObj = cJSON_GetObjectItem(resp, "user_id");
+      cJSON *keyObj = cJSON_GetObjectItem(resp, "player_key");
 
       if (isLoggedInOut && liObj && cJSON_IsBool(liObj)) {
         *isLoggedInOut = cJSON_IsTrue(liObj) ? TRUE : FALSE;
@@ -941,6 +949,13 @@ static bool applyVerifyJoinCodeResponse(int status, cJSON *resp,
       }
       if (userIdOut && uidObj && cJSON_IsNumber(uidObj)) {
         *userIdOut = uidObj->valueint;
+      }
+      /* The code's key for this game, guest or account alike. A key that
+       * would not fit the slot's buffer is left out rather than cut short,
+       * since a truncated key names nobody. */
+      if (playerKeyOut && keyObj && cJSON_IsString(keyObj) &&
+          strlen(keyObj->valuestring) < WINBOLONET_KEY_LEN) {
+        strcpy(playerKeyOut, keyObj->valuestring);
       }
       ok = TRUE;
     } else {
@@ -982,6 +997,7 @@ bool winboloNetVerifyJoinCode(const char *joinCode,
                               bool  *isLoggedInOut,
                               char  *countryOut,      /* >= 3 (ISO-2 + NUL) */
                               int   *userIdOut,       /* -1 when null */
+                              char  *playerKeyOut,    /* >= WINBOLONET_KEY_LEN */
                               char  *errorMsg) {      /* >= 256 */
   cJSON *body = NULL;
   cJSON *resp = NULL;
@@ -992,6 +1008,7 @@ bool winboloNetVerifyJoinCode(const char *joinCode,
   if (userIdOut) *userIdOut = -1;
   if (playerNameOut) playerNameOut[0] = '\0';
   if (countryOut) countryOut[0] = '\0';
+  if (playerKeyOut) playerKeyOut[0] = '\0';
 
   if (winboloNetRunning != TRUE || winboloNetServerKey[0] == '\0') {
     strcpy(errorMsg, "WinBolo.net not running");
@@ -1003,7 +1020,8 @@ bool winboloNetVerifyJoinCode(const char *joinCode,
   cJSON_Delete(body);
 
   ok = applyVerifyJoinCodeResponse(status, resp, playerNameOut, isLoggedInOut,
-                                   countryOut, userIdOut, errorMsg);
+                                   countryOut, userIdOut, playerKeyOut,
+                                   errorMsg);
 
   cJSON_Delete(resp);
   return ok;
@@ -1063,12 +1081,15 @@ uint32_t winbolonetQueueVerifyJoinCode(const char *joinCode) {
 * isLoggedInOut - Whether the code names an account
 * countryOut    - ISO-2 country (>= 3)
 * userIdOut     - WBN user id, or -1
+* playerKeyOut  - The code's player_key for this game, or ""
+*                 (>= WINBOLONET_KEY_LEN)
 * errorMsg      - Filled on refusal (>= 256)
 *********************************************************/
 bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
                                          char *playerNameOut,
                                          bool *isLoggedInOut,
                                          char *countryOut, int *userIdOut,
+                                         char *playerKeyOut,
                                          char *errorMsg) {
   cJSON *resp = NULL;
   bool ok;
@@ -1077,6 +1098,7 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
   if (userIdOut) *userIdOut = -1;
   if (playerNameOut) playerNameOut[0] = '\0';
   if (countryOut) countryOut[0] = '\0';
+  if (playerKeyOut) playerKeyOut[0] = '\0';
 
   if (winboloNetRunning != TRUE) {
     strcpy(errorMsg, "WinBolo.net not running");
@@ -1088,7 +1110,8 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
   }
 
   ok = applyVerifyJoinCodeResponse(status, resp, playerNameOut, isLoggedInOut,
-                                   countryOut, userIdOut, errorMsg);
+                                   countryOut, userIdOut, playerKeyOut,
+                                   errorMsg);
 
   cJSON_Delete(resp);
   return ok;

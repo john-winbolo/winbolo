@@ -6440,6 +6440,7 @@ set(_unit_test_names
     team_sides_rejoin_signed_in_outlives_same_name_join
     team_sides_rejoin_signed_in_outlives_same_name_rejoin
     team_sides_rejoin_signed_in_keeps_address
+    team_sides_rejoin_web_record_marked
     team_sides_rejoin_signed_in_name_taken_restored
     team_sides_rejoin_no_record_confirm_changes_nothing
     team_sides_joiner_slot_before_join
@@ -7078,6 +7079,7 @@ set(_unit_test_names
     join_locked_rejoin_wbn_timeout_rejects
     join_locked_rejoin_ask_gets_question
     join_locked_rejoin_unlocked_unchanged
+    join_locked_rejoin_web_record_no_address
     join_rate_limit
     join_rate_limit_v6_same_prefix
     join_rate_limit_v6_other_prefix
@@ -7357,7 +7359,16 @@ set(_unit_test_names
     reauth_result_lost_still_announces
     reauth_web_code_verified_off_tick
     reauth_web_code_after_slot_reuse_discarded
-    reauth_web_code_guest_stays_anonymous
+    reauth_web_code_guest_stamped
+    reauth_web_code_key_stored_and_left
+    reauth_web_guest_name_taken_suffixed
+    reauth_web_account_renames_unverified_holder
+    reauth_web_account_beside_verified_keyless
+    reauth_web_code_clears_claim
+    reauth_web_rename_refused
+    reauth_web_keepalive_reverifies
+    reauth_web_rotation_reverify_keys_join
+    reauth_web_rotation_reverify_failure_unkeyed
     maprotate_restarts_round_and_rearms
     maprotate_boot_does_not_rotate_while_empty
     maprotate_gameover_is_not_terminal
@@ -7405,6 +7416,7 @@ set(_unit_test_names
     voice_jitter_decoder_reset_on_unprime
     voice_jitter_under_loss
     voice_flood_cap_enforced
+    voice_web_unverified_dropped
     voice_map_change_talker_kept
     voice_map_change_during_redownload
     voice_map_change_listener_kept

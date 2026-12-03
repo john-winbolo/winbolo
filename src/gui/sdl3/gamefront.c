@@ -276,6 +276,7 @@ bool gameFrontUseNatTraversal = TRUE;
  * hard-coded listen-server behaviour plus the newly-exposed knobs. */
 unsigned short gameFrontHostingPort            = DEFAULT_UDP_PORT;
 bool           gameFrontHostingAllowSpec       = TRUE;
+bool           gameFrontHostingAllowGuests     = FALSE;
 bool           gameFrontHostingScripts         = TRUE;
 int            gameFrontHostingMaxSpec         = 16;
 int            gameFrontHostingSpecDelay       = HOSTING_SPEC_DELAY_DEFAULT_SECS;
@@ -3071,6 +3072,11 @@ void gameFrontSetHostingAllowSpec(bool allow) {
   prefsSetString("HOSTING", "Allow Spectators", TRUEFALSE_TO_STR(allow));
 }
 
+void gameFrontSetHostingAllowGuests(bool allow) {
+  gameFrontHostingAllowGuests = allow;
+  prefsSetString("HOSTING", "Allow Guests", TRUEFALSE_TO_STR(allow));
+}
+
 /* The map chooser's question, answered by the scenario library. The editor
    builds the chooser without that library and stubs this to false. */
 bool mapChooserMapHasScript(const char *mapPath) {
@@ -4362,6 +4368,9 @@ bool gameFrontSetupServer(void) {
   /* cfg is memset above, which would leave voiceMode at serverVoiceOn; this
    * line is what carries the [HOSTING] Voice pref to the server instead. */
   cfg.voiceMode           = (ServerVoiceMode)gameFrontHostingVoiceMode;
+  /* Whether logged-out web players may join. Only WinBolo.net reads it, so
+   * a Local game, which never registers there, carries it to no effect. */
+  cfg.allowGuests         = gameFrontHostingAllowGuests;
   /* What the game finder shows in place of this host's address. The LAN-only
    * block below leaves both alone: a LAN finder shows them too. */
   cfg.serverName          = gameFrontHostingServerName;
@@ -4573,6 +4582,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   }
   prefsGetString("HOSTING", "Allow Spectators", "Yes", buff, FILENAME_MAX);
   gameFrontHostingAllowSpec = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("HOSTING", "Allow Guests", "No", buff, FILENAME_MAX);
+  gameFrontHostingAllowGuests = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("HOSTING", "Run Map Scripts", "Yes", buff, FILENAME_MAX);
   gameFrontHostingScripts = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("HOSTING", "Script Upload Policy", "Off", buff, FILENAME_MAX);
@@ -5645,6 +5656,8 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("HOSTING", "Port", buff);
   prefsSetString("HOSTING", "Allow Spectators",
                             TRUEFALSE_TO_STR(gameFrontHostingAllowSpec));
+  prefsSetString("HOSTING", "Allow Guests",
+                            TRUEFALSE_TO_STR(gameFrontHostingAllowGuests));
   prefsSetString("HOSTING", "Run Map Scripts",
                             TRUEFALSE_TO_STR(gameFrontHostingScripts));
   intToStr(gameFrontHostingMaxSpec, buff, sizeof(buff));

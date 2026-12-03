@@ -1184,6 +1184,12 @@ extern bool gameFrontUseNatTraversal;
  * gameFrontHostingScriptUploadPolicy a ScriptUploadPolicy value. */
 extern unsigned short gameFrontHostingPort;            /* default 27500 */
 extern bool           gameFrontHostingAllowSpec;       /* default Yes   */
+extern bool           gameFrontHostingAllowGuests;     /* default No    */
+                              /* Let players who are not signed in to
+                               * WinBolo.net join from the web client.
+                               * Reaches the server as
+                               * ServerInstanceConfig.allowGuests, which
+                               * only tells WinBolo.net. */
 extern bool           gameFrontHostingScripts;          /* default Yes   */
                               /* Run the script beside a hosted map. Off
                                * hosts the map plainly, so a player with a
@@ -1251,6 +1257,7 @@ extern char           gameFrontLobbyServerName[SERVER_NAME_LEN];
 
 void gameFrontSetHostingPort(unsigned short port);
 void gameFrontSetHostingAllowSpec(bool allow);
+void gameFrontSetHostingAllowGuests(bool allow);
 void gameFrontSetHostingScripts(bool allow);
 void gameFrontSetHostingMaxSpec(int maxSpec);
 void gameFrontSetHostingSpecDelay(int seconds);

@@ -41,6 +41,11 @@
 #include "client_net.h"
 #include "client_connect_state.h"
 #include "transport_udp.h"         /* transportUdpServerGetVoiceStats */
+#include "transport_udp_server_internal.h" /* udpServer.voiceSlot */
+#include "game_sim.h"
+#include "players.h"               /* playersSetClientFlags, CLIENT_TYPE_WEB */
+#include "server_sim.h"            /* serverSimGetGameSim */
+#include "threads.h"               /* threadsWaitForMutex */
 #include "voice_core.h"
 #include "test_harness.h"
 #include "loopback_harness.h"
@@ -266,6 +271,98 @@ int run_voice_flood_cap_enforced(void) {
     if (clientSimGetConnectState(h.cs) != CLIENT_CONNECT_CONNECTED) {
         loopbackHarnessStop(&h);
         UT_FAIL("client dropped while sending voice");
+    }
+
+    loopbackHarnessStop(&h);
+    return 0;
+}
+
+/* Voice from a web slot that WinBolo.net has not verified — a guest, a slot
+ * seated without its badge, or one whose join code has not answered — is
+ * drained and dropped, and counted as its own drop reason. The same slot
+ * carrying the badge is heard. Over the real loopback transport, with the
+ * slot marked web on the server side: the harness client reports its own
+ * platform. */
+int run_voice_web_unverified_dropped(void) {
+    EncodedFrame frames[2 * BURST_FRAMES];
+    LoopbackHarness h;
+    uint32_t baseAccepted, baseDropped, baseCapped;
+    uint32_t accepted, dropped, capped;
+    uint32_t refused;
+    BYTE slot;
+    int i;
+
+    UT_ASSERT_MSG(encodeFrames(frames, 2 * BURST_FRAMES), "opus encode failed");
+    UT_ASSERT_MSG(loopbackHarnessStart(&h, kPlayerName, /*lobbyMode*/ false,
+                                       /*impairSpec*/ NULL, /*seed*/ 0xF100Eu),
+                  "harness start (voice web) failed");
+    if (loopbackHarnessPumpUntil(&h, CONNECT_MAX, pred_connected, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("client never reached CONNECTED within %d pumps", CONNECT_MAX);
+    }
+    slot = clientSimGetMyPlayerNum(h.cs);
+
+    /* An unverified web slot: a guest. */
+    threadsWaitForMutex();
+    udpServer.clients[slot].clientType = CLIENT_TYPE_WEB;
+    playersSetClientFlags(&serverSimGetGameSim(h.sim)->plyrs, slot,
+                          PLAYER_FLAG_HAS_MIC);
+    refused = udpServer.voiceSlot[slot].dropUnverifiedWeb;
+    threadsReleaseMutex();
+    for (i = 0; i < EXPECT_BURST_DEPTH + 4; i++) loopbackHarnessPump(&h);
+
+    transportUdpServerGetVoiceStats(&baseAccepted, &baseDropped, &baseCapped);
+    for (i = 0; i < BURST_FRAMES; i++) {
+        clientSimNetSendVoice(h.cs, frames[i].data, frames[i].len, 0);
+        loopbackHarnessPump(&h);
+    }
+    for (i = 1; i <= SETTLE_MAX; i++) {
+        loopbackHarnessPump(&h);
+        transportUdpServerGetVoiceStats(&accepted, &dropped, &capped);
+        if ((accepted - baseAccepted) + (dropped - baseDropped) >=
+            BURST_FRAMES) {
+            break;
+        }
+    }
+    transportUdpServerGetVoiceStats(&accepted, &dropped, &capped);
+    if (accepted != baseAccepted) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("an unverified web slot had %u voice segments accepted, "
+                "expected none", (unsigned)(accepted - baseAccepted));
+    }
+    if (dropped - baseDropped != BURST_FRAMES ||
+        udpServer.voiceSlot[slot].dropUnverifiedWeb - refused !=
+            BURST_FRAMES) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("an unverified web slot's %d segments were counted as %u "
+                "dropped, %u of them as unverified web", BURST_FRAMES,
+                (unsigned)(dropped - baseDropped),
+                (unsigned)(udpServer.voiceSlot[slot].dropUnverifiedWeb -
+                           refused));
+    }
+
+    /* The same slot, verified: heard. */
+    threadsWaitForMutex();
+    playersSetClientFlags(&serverSimGetGameSim(h.sim)->plyrs, slot,
+                          PLAYER_FLAG_HAS_MIC | PLAYER_FLAG_WBN_VERIFIED);
+    threadsReleaseMutex();
+    transportUdpServerGetVoiceStats(&baseAccepted, &baseDropped, &baseCapped);
+    for (i = 0; i < BURST_FRAMES; i++) {
+        clientSimNetSendVoice(h.cs, frames[BURST_FRAMES + i].data,
+                              frames[BURST_FRAMES + i].len, 0);
+        loopbackHarnessPump(&h);
+    }
+    for (i = 1; i <= SETTLE_MAX; i++) {
+        loopbackHarnessPump(&h);
+        transportUdpServerGetVoiceStats(&accepted, &dropped, &capped);
+        if (accepted - baseAccepted >= BURST_FRAMES) break;
+    }
+    transportUdpServerGetVoiceStats(&accepted, &dropped, &capped);
+    if (accepted - baseAccepted != BURST_FRAMES || dropped != baseDropped) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("a verified web slot's %d segments: %u accepted, %u dropped",
+                BURST_FRAMES, (unsigned)(accepted - baseAccepted),
+                (unsigned)(dropped - baseDropped));
     }
 
     loopbackHarnessStop(&h);

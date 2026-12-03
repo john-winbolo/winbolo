@@ -691,7 +691,12 @@ static LockedRejoinMatch serverLockedRejoinMatch(ServerSim *sim,
 
     if (serverSimGetState(sim) != serverStateRunning) return LOCKED_REJOIN_NONE;
     if (!playersRejoinFind(name, &team, &signedIn)) return LOCKED_REJOIN_NONE;
-    if (playersRejoinGetAddress(name, &recordAddr) &&
+    /* Never by address from a record a web player left: every browser joins
+     * through a relay, so its address is the relay's and matches any other
+     * web player. Decided from the record, not from what the joiner says it
+     * is. */
+    if (!playersRejoinWasWeb(name) &&
+        playersRejoinGetAddress(name, &recordAddr) &&
         boloAddrSameHost(&recordAddr, fromAddr)) {
         return LOCKED_REJOIN_ADDRESS;
     }
@@ -1309,11 +1314,7 @@ void serverHandleJoinRequest(const uint8_t *buf, int len,
          * definitively here (true for a WBN joiner, false otherwise) so a
          * non-WBN client reusing a slot can't inherit a stale true. */
         udpServer.clients[slot].wbnWasVerified = incomingIsWBN;
-        udpServer.clients[slot].wbnWebIdentityCached = false;
-        udpServer.clients[slot].wbnWebIsLoggedIn = false;
-        udpServer.clients[slot].wbnWebName[0] = '\0';
-        udpServer.clients[slot].wbnWebCountry[0] = '\0';
-        udpServer.clients[slot].wbnWebUserId = -1;
+        udpServerClearWebIdentity(slot);
         addPlayerInternal(sim, (BYTE)slot,
                           udpServer.clients[slot].playerName,
                           udpServer.clients[slot].countryCode,

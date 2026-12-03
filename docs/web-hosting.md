@@ -56,7 +56,7 @@ the WinBolo.net backend (so there is no CORS to configure):
 |------|--------|---------|-----------|---------|
 | `/api/v1/me` | GET | main app (8080) | game shell (`winbolo.html`) | Logged-in state for this browser |
 | `/api/v1/games` | GET | wbn backend (8081) | game (finder) | Active game list |
-| `/api/join` | POST | main app (8080) | game shell (`winbolo.html`) | Mint a single-use join code for a game key (requires login); minted per connect |
+| `/api/join` | POST | main app (8080) | game shell (`winbolo.html`) | Mint a single-use join code for a game key; minted per connect. Signed in, or as a guest with `player_name` when the host allows guests (`-allowguests`) |
 | `/api/v1/prefs` | GET / PUT | main app (8080) | game shell (`winbolo.html`) | Caller's full client-prefs document (cookie-authed, CAS on `updatedAt`) |
 | `/logdownload` | GET | main app (8080) | game shell (`winbolo.html`) | Round log for the lobby's recap reel (see `wbRoundLogFetch` in `shell.html`) |
 

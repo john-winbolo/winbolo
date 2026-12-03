@@ -12,10 +12,14 @@
  *  out of transport_udp_server.c.
  *    - Re-keying a connected client's WBN session, both to
  *      a single client and across every slot that was
- *      verified last round.
+ *      verified last round or joined from the web.
  *    - Resolving a web joiner's identity from its join
- *      code, and stamping the verified name, country and
- *      flags that come back onto its slot.
+ *      code, and stamping the name, country, flags and
+ *      player_key that come back onto its slot, settling a
+ *      clash with a name another slot holds.
+ *    - Verifying a web slot's join code again: every
+ *      WBN_WEB_REVERIFY_TICKS to keep it alive, and after
+ *      each session rotation for the new game's key.
  *    - The reauth that follows a rekey, including the
  *      provisional name claim it settles.  Its verify runs on
  *      the WinBolo.net worker — client/verify for a native
@@ -120,16 +124,17 @@ void transportUdpServerSendWbnRekey(UdpServerClient *c) {
     srvSendTo(buf, sizeof(buf), &c->addr);
 }
 
-/* Defined below near the reauth handler; used here for the web lobby-return
- * path that re-stamps identity instead of sending a REKEY. */
-static void udpServerApplyWebIdentity(ServerSim *sim, BYTE slot);
+/* Defined below near the reauth handler; used here by the rotation. */
+static void udpServerRestoreWebVerified(ServerSim *sim, BYTE slot);
+static bool udpServerQueueWebVerify(BYTE slot, bool replaceOutstanding);
 
-/* Broadcast PACKET_WBN_REKEY to every connected client that was
- * WBN-verified last round, after the server rotates its server_key
- * (post-returnToLobby).  Each client mints a fresh player_key against
- * the new key and re-auths, re-registering for the new session.
+/* Broadcast PACKET_WBN_REKEY after the server rotates its server_key
+ * (post-returnToLobby) to every connected client that was WBN-verified last
+ * round, and to every connected web client.  Each native client mints a
+ * fresh player_key against the new key and re-auths, re-registering for the
+ * new session.
  *
- * The gate is the durable per-connection wbnWasVerified bit, NOT the
+ * A native client is chosen by the durable per-connection wbnWasVerified bit, NOT the
  * sim-side PLAYER_FLAG_WBN_VERIFIED nor the per-slot WBN key.  The key is
  * out: winbolonetEndSession just wiped every key, so a key-based gate
  * (winboloNetIsPlayerParticipant) would match nobody.  The flag is out
@@ -146,49 +151,56 @@ void transportUdpServerBroadcastWbnRekey(ServerSim *sim) {
     int i;
     if (!winbolonetIsRunning()) return;
     for (i = 0; i < MAX_TANKS; i++) {
-        bool wasVerified = udpServer.clients[i].wbnWasVerified;
-        if (!wbnRekeyTargetSelected(udpServer.clients[i].connected, wasVerified))
-            continue;
-        if (udpServer.clients[i].clientType == CLIENT_TYPE_WEB) {
-            /* A web slot can't mint a fresh player_key and won't re-present its
-             * single-use join_code, so its identity is re-stamped directly from
-             * the cached join-code result (it survives the sim reset, like
-             * wbnWasVerified) rather than via a reauth round-trip. */
-            if (udpServer.clients[i].wbnWebIdentityCached &&
-                udpServer.clients[i].wbnWebIsLoggedIn) {
-                udpServerApplyWebIdentity(sim, (BYTE)i);
+        UdpServerClient *c = &udpServer.clients[i];
+        if (c->connected && c->clientType == CLIENT_TYPE_WEB) {
+            /* Every web client gets the REKEY, guest or account: it adopts
+             * the key and tells the page, to keep the shareable /join/<key>
+             * URL on the live game, but does NOT reauth.  The server verifies
+             * the join code it kept instead, which the backend accepts under
+             * every new server key, and the reply carries the new game's
+             * player_key. */
+            transportUdpServerSendWbnRekey(c);
+            /* Seated beside its own account's verified session: no key, so
+             * no join to announce and nothing to verify. */
+            if (c->wbnWebKeyless) continue;
+            /* The badge comes back at once from the cached identity, as the
+             * name never changes for a code; the key waits for the verify. */
+            if (c->wbnWebIdentityCached && c->wbnWebIsLoggedIn) {
+                udpServerRestoreWebVerified(sim, (BYTE)i);
                 if (serverSimGetState(sim) == serverStateLobby ||
                     serverSimGetState(sim) == serverStateCountdown) {
                     serverSimPublishLobbySlot(sim, (BYTE)i);
                 }
-                winbolonetAddEvent(WINBOLO_NET_EVENT_PLAYER_JOIN, TRUE,
-                                   (BYTE)i, WINBOLO_NET_NO_PLAYER, FALSE, FALSE);
             }
-            /* Still send the REKEY so the web client learns the rotated
-             * server_key: it adopts the key and notifies JS (to keep the
-             * shareable /join/<key> URL on the live game) but does NOT reauth,
-             * so there is no wbnJoinArm here — identity was just re-stamped. */
-            transportUdpServerSendWbnRekey(&udpServer.clients[i]);
+            /* A web client that never presented a code is announced like any
+             * other unverified slot: not at all. */
+            if (c->wbnWebJoinCode[0] == '\0') continue;
+            /* The verify's result announces the join keyed for the new game;
+             * if it fails, or the code is dead, the grace sweep announces it
+             * un-keyed once nothing is outstanding. */
+            wbnJoinArm(&c->wbnJoin, udpServer.tickCount,
+                       WBN_JOIN_REGISTER_GRACE_TICKS);
+            if (!c->wbnWebCodeDead) {
+                (void)udpServerQueueWebVerify((BYTE)i,
+                                              /*replaceOutstanding*/ true);
+            }
             continue;
         }
-        transportUdpServerSendWbnRekey(&udpServer.clients[i]);
-        wbnJoinArm(&udpServer.clients[i].wbnJoin,
-                   udpServer.tickCount, WBN_JOIN_REGISTER_GRACE_TICKS);
+        if (!wbnRekeyTargetSelected(c->connected, c->wbnWasVerified))
+            continue;
+        transportUdpServerSendWbnRekey(c);
+        wbnJoinArm(&c->wbnJoin, udpServer.tickCount,
+                   WBN_JOIN_REGISTER_GRACE_TICKS);
     }
 }
 
-/* Stamp a logged-in WEB slot's verified identity onto the sim + transport slot
- * from its cached join-code result.  The WBN-resolved name and country are
- * AUTHORITATIVE: a web client presents only a join_code, and the verify call
- * (unlike the native player_key route) never sends a name for the backend to
- * bind against — so the server, not the client, decides the verified display
- * name.  Without this a valid code could be paired with any spoofed name under
- * PLAYER_FLAG_WBN_VERIFIED.  serverSimSetPlayerName / serverSimSetPlayerCountry
- * publish CTRL_PLAYER_NAME / PLAYER_JOIN so the change fans out to every client.
- * Caller must hold a cached, logged-in identity. */
-static void udpServerApplyWebIdentity(ServerSim *sim, BYTE slot) {
+/* Put PLAYER_FLAG_WBN_VERIFIED back on a logged-in web slot from its cached
+ * identity after a session rotation cleared it.  The name and country are
+ * left as the first stamp set them: the code names the same account in
+ * every game. */
+static void udpServerRestoreWebVerified(ServerSim *sim, BYTE slot) {
     uint8_t flags = udpServer.clients[slot].clientHints & PLAYER_CLIENT_HINT_MASK;
-    flags |= PLAYER_FLAG_WBN_VERIFIED;  /* WEB joiners carry no Steam/supporter */
+    flags |= PLAYER_FLAG_WBN_VERIFIED;  /* WEB joiners carry no Steam link */
     /* Carry the mic bits across the rebuild. The client sends them once when
      * they change, so anything dropped here is gone for the rest of the
      * connection rather than re-reported on the next tick. */
@@ -198,21 +210,185 @@ static void udpServerApplyWebIdentity(ServerSim *sim, BYTE slot) {
     udpServer.clients[slot].wbnWasVerified = true;
     playersSetClientType(&serverSimGetGameSim(sim)->plyrs, slot,
                          udpServer.clients[slot].clientType);
+}
 
-    if (udpServer.clients[slot].wbnWebName[0] != '\0') {
-        serverSimSetPlayerName(sim, slot, udpServer.clients[slot].wbnWebName);
+/* Give a web slot the name its stamp settled on.  Nothing is published when
+ * the slot already has that name. */
+static void udpServerSetWebSlotName(ServerSim *sim, BYTE slot,
+                                    const char *name, bool sticky) {
+    if (strcmp(udpServer.clients[slot].playerName, name) != 0) {
+        serverSimSetPlayerName(sim, slot, name);
         snprintf(udpServer.clients[slot].playerName, PACKET_MAX_PLAYER_NAME,
-                 "%s", udpServer.clients[slot].wbnWebName);
-        udpServer.clients[slot].nameStickySuffix = false;
+                 "%s", name);
     }
-    if (udpServer.clients[slot].wbnWebCountry[0] != '\0') {
-        serverSimSetPlayerCountry(sim, slot,
-                                  udpServer.clients[slot].wbnWebCountry);
-        udpServer.clients[slot].countryCode[0] =
-            udpServer.clients[slot].wbnWebCountry[0];
-        udpServer.clients[slot].countryCode[1] =
-            udpServer.clients[slot].wbnWebCountry[1];
-        udpServer.clients[slot].countryCode[2] = '\0';
+    udpServer.clients[slot].nameStickySuffix = sticky;
+}
+
+/* Stamp a WEB slot's identity from its first join-code verify to succeed.
+ * The WBN-resolved name and country are AUTHORITATIVE: a web client presents
+ * only a join_code, and the verify call (unlike the native player_key route)
+ * never sends a name for the backend to bind against — so the server, not
+ * the client, decides the display name.  Without this a valid code could be
+ * paired with any spoofed name under PLAYER_FLAG_WBN_VERIFIED.
+ *
+ * Another connected slot may already hold that name:
+ *   - an account, held by an unverified slot: the holder is renamed off
+ *     to <name>-unverified[-N], as a verified native claim does it, and this
+ *     slot takes the bare name.
+ *   - an account, held by a verified slot: the same account is seated from
+ *     the desktop as well.  Both share one backend session and key, so this
+ *     slot is seated as <name>-unverified[-N] with no badge and no key, and
+ *     stays keyless for the rest of the connection.  So does an account
+ *     whose unverified holder has no suffix left.
+ *   - a guest, held by anyone: the guest takes <name>-unverified[-N] and the
+ *     holder keeps its name.
+ * Out of suffixes, the slot keeps the name it has.
+ *
+ * A guest and a keyless slot carry none of the verified, Steam-linked,
+ * Steam-build or supporter bits.  Every outcome but keyless stores the
+ * code's player_key, so the slot is a WinBolo.net participant (a guest one,
+ * which the backend records as such) and its PLAYER_JOIN goes out keyed.
+ * serverSimSetPlayerName / serverSimSetPlayerCountry publish CTRL_PLAYER_NAME
+ * / PLAYER_JOIN so the change fans out to every client. */
+static void udpServerStampWebIdentity(ServerSim *sim, BYTE slot,
+                                      bool wasParticipant,
+                                      const char *playerKey) {
+    UdpServerClient *c = &udpServer.clients[slot];
+    const char *wbnName = c->wbnWebName;
+    const char *incomingCountry =
+        c->wbnWebCountry[0] != '\0' ? c->wbnWebCountry : c->countryCode;
+    char suffixed[PACKET_MAX_PLAYER_NAME];
+    const char *finalName = NULL;   /* NULL keeps the name the slot has */
+    bool sticky = false;
+    bool verified = c->wbnWebIsLoggedIn;
+    bool keyless = false;
+    int holder = -1;
+    int s;
+    uint8_t flags;
+
+    if (wbnName[0] != '\0') {
+        for (s = 0; s < MAX_TANKS; s++) {
+            if (s == (int)slot) continue;
+            if (!udpServer.clients[s].connected) continue;
+            if (playerNameCompare(udpServer.clients[s].playerName,
+                                  wbnName) == 0) {
+                holder = s;
+                break;
+            }
+        }
+        finalName = wbnName;
+    }
+
+    if (holder >= 0) {
+        bool holderIsVerified =
+            (playersGetClientFlags(&serverSimGetGameSim(sim)->plyrs,
+                                   (BYTE)holder)
+             & PLAYER_FLAG_WBN_VERIFIED) != 0;
+        bool suffixSelf = true;
+        if (verified && !holderIsVerified) {
+            /* The holder must vacate before this slot claims the name. */
+            char holderName[PACKET_MAX_PLAYER_NAME];
+            if (serverChooseUnverifiedSuffix(
+                    udpServer.clients[holder].playerName, holder,
+                    holderName, sizeof(holderName))) {
+                serverPreemptRename(sim, holder, holderName, wbnName,
+                                    incomingCountry);
+                suffixSelf = false;
+            }
+        }
+        if (suffixSelf) {
+            if (verified) {
+                /* The account is already seated verified (or its holder
+                 * could not be moved): seat this one without its badge and
+                 * without the session's key. */
+                verified = false;
+                keyless = true;
+            }
+            if (serverChooseUnverifiedSuffix(wbnName, slot, suffixed,
+                                             sizeof(suffixed))) {
+                finalName = suffixed;
+                sticky = true;
+            } else {
+                finalName = NULL;
+            }
+        }
+    }
+
+    if (verified) {
+        flags = c->clientHints & PLAYER_CLIENT_HINT_MASK;
+        flags |= PLAYER_FLAG_WBN_VERIFIED;  /* WEB joiners carry no Steam link */
+    } else {
+        /* No client hint survives: both are Steam or supporter claims, and
+         * only a verified account may carry them. */
+        flags = 0;
+    }
+    /* Carry the mic bits across the rebuild. The client sends them once when
+     * they change, so anything dropped here is gone for the rest of the
+     * connection rather than re-reported on the next tick. */
+    flags |= (uint8_t)(playersGetClientFlags(&serverSimGetGameSim(sim)->plyrs,
+                                             slot) & PLAYER_VOICE_FLAG_MASK);
+    playersSetClientFlags(&serverSimGetGameSim(sim)->plyrs, slot, flags);
+    c->wbnWasVerified = verified;
+    c->wbnWebKeyless = keyless;
+    playersSetClientType(&serverSimGetGameSim(sim)->plyrs, slot, c->clientType);
+
+    if (finalName != NULL) {
+        udpServerSetWebSlotName(sim, slot, finalName, sticky);
+    }
+    if (c->wbnWebCountry[0] != '\0') {
+        serverSimSetPlayerCountry(sim, slot, c->wbnWebCountry);
+        c->countryCode[0] = c->wbnWebCountry[0];
+        c->countryCode[1] = c->wbnWebCountry[1];
+        c->countryCode[2] = '\0';
+    }
+
+    /* A web JOIN sets JOIN_FLAG_WILL_AUTHENTICATE, so it may have been seated
+     * on a provisional claim. The name was settled above instead, so the
+     * claim is over in every outcome. */
+    c->claimPending = false;
+    c->claimDesiredName[0] = '\0';
+
+    if (!keyless) {
+        if (playerKey[0] != '\0') {
+            winbolonetSetPlayerKey(slot, playerKey);
+        }
+        /* The keyed PLAYER_JOIN, on the slot's absent-to-present edge, and
+         * the anonymous fallback is satisfied with it. A keyless slot leaves
+         * the fallback armed: its join goes out un-keyed. */
+        if (wbnJoinOnReauth(&c->wbnJoin, wasParticipant)) {
+            winbolonetAddEvent(WINBOLO_NET_EVENT_PLAYER_JOIN, TRUE,
+                               slot, WINBOLO_NET_NO_PLAYER, FALSE, FALSE);
+        }
+    }
+    if (serverSimGetState(sim) == serverStateLobby ||
+        serverSimGetState(sim) == serverStateCountdown) {
+        serverSimPublishLobbySlot(sim, slot);
+    }
+    /* Only a verified seat's name is one WinBolo.net vouches for. */
+    if (verified) {
+        serverSimRejoinSignedIn(sim, slot);
+    }
+    WB_LOG_INFO(WB_LOG_CAT_NET,
+                "[WBN] Player %d web join code verified (%s%s)",
+                (int)slot,
+                c->wbnWebIsLoggedIn ? "account" : "guest",
+                keyless ? ", seated keyless beside the same account" : "");
+}
+
+/* A later verify of a web slot's join code succeeded: the keep-alive, or the
+ * one a session rotation queued.  The identity is already stamped and never
+ * changes for a code, so only the key moves — a rotation gives a new one —
+ * and an owed PLAYER_JOIN for the new game goes out under it. */
+static void udpServerApplyWebReverify(BYTE slot, bool wasParticipant,
+                                      const char *playerKey) {
+    UdpServerClient *c = &udpServer.clients[slot];
+    if (c->wbnWebKeyless) return;
+    if (playerKey[0] != '\0') {
+        winbolonetSetPlayerKey(slot, playerKey);
+    }
+    if (c->wbnJoin.pending && wbnJoinOnReauth(&c->wbnJoin, wasParticipant)) {
+        winbolonetAddEvent(WINBOLO_NET_EVENT_PLAYER_JOIN, TRUE,
+                           slot, WINBOLO_NET_NO_PLAYER, FALSE, FALSE);
     }
 }
 
@@ -511,11 +687,10 @@ void transportUdpServerExpireReauthHoldForTest(BYTE slot) {
     s_reauthPending[slot].holdUntilTick = udpServer.tickCount;
 }
 
-/* Apply one re-authentication's outcome to its slot: the flags, the deferred
- * PLAYER_JOIN, the lobby publish and the provisional-claim resolve.  Runs on
- * the tick thread in every case — from the completion handler for a native
- * slot, and straight from the reauth for a web slot, whose join_code verify
- * is read-only and cached for the connection.
+/* Apply one native re-authentication's outcome to its slot: the flags, the
+ * deferred PLAYER_JOIN, the lobby publish and the provisional-claim resolve.
+ * Runs on the tick thread, from the completion handler.  A web slot's
+ * join-code result is placed by udpServerStampWebIdentity instead.
  *
  * wasParticipant is the slot's keyed state read immediately before the key
  * was written, not when the re-auth was queued: a session rotation clears
@@ -530,32 +705,26 @@ static void udpServerStampReauth(ServerSim *sim, const WbnReauthCtx *rc,
     BYTE slot = rc->slot;
 
     if (verifyOk) {
-        if (rc->isWeb) {
-            /* Web slot: stamp the WBN-authoritative identity (name, country,
-             * flags) from the cached join-code result. */
-            udpServerApplyWebIdentity(sim, slot);
-        } else {
-            /* Re-merge using the clientHints captured at JOIN_REQUEST (the
-             * client doesn't re-send them on REAUTH; we re-verify against
-             * WBN, not the network). */
-            uint8_t storedHints = udpServer.clients[slot].clientHints;
-            uint8_t flags = storedHints & PLAYER_CLIENT_HINT_MASK;
-            flags |= PLAYER_FLAG_WBN_VERIFIED;
-            if (hasSteam) flags |= PLAYER_FLAG_WBN_STEAM_LINKED;
-            if (wbnIsSupporter) flags |= PLAYER_FLAG_SUPPORTER;
-            /* Carry the mic bits across the rebuild. The client sends them
-             * once when they change, so anything dropped here is gone for
-             * the rest of the connection rather than re-reported on the
-             * next tick. */
-            flags |= (uint8_t)(playersGetClientFlags(
-                                   &serverSimGetGameSim(sim)->plyrs, slot)
-                               & PLAYER_VOICE_FLAG_MASK);
-            playersSetClientFlags(&serverSimGetGameSim(sim)->plyrs, slot, flags);
-            /* Keep the durable rekey-gate bit in step with the session flag. */
-            udpServer.clients[slot].wbnWasVerified = true;
-            playersSetClientType (&serverSimGetGameSim(sim)->plyrs, slot,
-                                  udpServer.clients[slot].clientType);
-        }
+        /* Re-merge using the clientHints captured at JOIN_REQUEST (the
+         * client doesn't re-send them on REAUTH; we re-verify against
+         * WBN, not the network). */
+        uint8_t storedHints = udpServer.clients[slot].clientHints;
+        uint8_t flags = storedHints & PLAYER_CLIENT_HINT_MASK;
+        flags |= PLAYER_FLAG_WBN_VERIFIED;
+        if (hasSteam) flags |= PLAYER_FLAG_WBN_STEAM_LINKED;
+        if (wbnIsSupporter) flags |= PLAYER_FLAG_SUPPORTER;
+        /* Carry the mic bits across the rebuild. The client sends them
+         * once when they change, so anything dropped here is gone for
+         * the rest of the connection rather than re-reported on the
+         * next tick. */
+        flags |= (uint8_t)(playersGetClientFlags(
+                               &serverSimGetGameSim(sim)->plyrs, slot)
+                           & PLAYER_VOICE_FLAG_MASK);
+        playersSetClientFlags(&serverSimGetGameSim(sim)->plyrs, slot, flags);
+        /* Keep the durable rekey-gate bit in step with the session flag. */
+        udpServer.clients[slot].wbnWasVerified = true;
+        playersSetClientType (&serverSimGetGameSim(sim)->plyrs, slot,
+                              udpServer.clients[slot].clientType);
         WB_LOG_INFO(WB_LOG_CAT_NET,
                     "[WBN] Player %d re-authenticated (steam=%d)",
                     (int)slot, hasSteam ? 1 : 0);
@@ -650,13 +819,6 @@ static void udpServerStampReauth(ServerSim *sim, const WbnReauthCtx *rc,
          * under the name of a signed-in leaver gets that player's team,
          * pillboxes and bases back here, not at the join. */
         serverSimRejoinSignedIn(sim, slot);
-    } else if (rc->isWeb && udpServer.clients[slot].wbnWebIdentityCached) {
-        /* A web slot whose code verified but resolved to a guest (not logged
-         * in) returns false here — that is the expected anonymous case, not a
-         * failure, so log it at info and don't emit a scary warning. */
-        WB_LOG_INFO(WB_LOG_CAT_NET,
-                    "[WBN] Player %d web slot resolved as guest (anonymous)",
-                    (int)slot);
     } else {
         WB_LOG_WARN(WB_LOG_CAT_NET,
                     "[WBN] Player %d re-auth failed: %s", (int)slot, errorMsg);
@@ -706,41 +868,141 @@ void udpServerApplyReauthResult(ServerSim *sim, uint32_t id, int status,
     if (rc.isWeb) {
         /* The join_code route resolves an identity rather than confirming a
          * key.  What comes back is the slot's, so it is cached here, on the
-         * tick, the way the key write below is. */
+         * tick, the way the key write is. */
+        UdpServerClient *c = &udpServer.clients[rc.slot];
         char nameBuf[PACKET_MAX_PLAYER_NAME];
         char countryBuf[3];
+        char keyBuf[WINBOLONET_KEY_LEN];
         bool isLoggedIn = FALSE;
         int  userId = -1;
         nameBuf[0]    = '\0';
         countryBuf[0] = '\0';
-        if (winbolonetApplyVerifyJoinCodeResult(status, response, nameBuf,
-                                                &isLoggedIn, countryBuf,
-                                                &userId, errorMsg)) {
-            udpServer.clients[rc.slot].wbnWebIdentityCached = true;
-            udpServer.clients[rc.slot].wbnWebIsLoggedIn = isLoggedIn;
-            snprintf(udpServer.clients[rc.slot].wbnWebName,
-                     PACKET_MAX_PLAYER_NAME, "%s", nameBuf);
-            udpServer.clients[rc.slot].wbnWebCountry[0] = countryBuf[0];
-            udpServer.clients[rc.slot].wbnWebCountry[1] = countryBuf[1];
-            udpServer.clients[rc.slot].wbnWebCountry[2] = '\0';
-            udpServer.clients[rc.slot].wbnWebUserId = userId;
-            /* A code that resolves to a guest verified fine; it just names
-             * nobody, which the stamp reports as the anonymous case. */
-            verifyOk = isLoggedIn;
-        } else {
-            /* Invalid, expired or wrong-server code: leave the slot uncached
-             * so a later reauth with a still-valid code can still succeed. */
-            verifyOk = FALSE;
+        keyBuf[0]     = '\0';
+        if (!winbolonetApplyVerifyJoinCodeResult(status, response, nameBuf,
+                                                 &isLoggedIn, countryBuf,
+                                                 &userId, keyBuf, errorMsg)) {
+            /* Nothing on the slot changes: a failed verify never takes the
+             * name or the badge away.  404 means the code is gone for good,
+             * so it is never sent again on this connection; anything else
+             * (a timeout, a 5xx, no answer) is tried again at the next
+             * keep-alive. */
+            if (status == 404) {
+                c->wbnWebCodeDead = true;
+                WB_LOG_WARN(WB_LOG_CAT_NET,
+                            "[WBN] Player %d web join code is gone (404); "
+                            "it will not be verified again", (int)rc.slot);
+            } else {
+                WB_LOG_WARN(WB_LOG_CAT_NET,
+                            "[WBN] Player %d web join code verify failed: %s",
+                            (int)rc.slot, errorMsg);
+            }
+            return;
         }
-    } else {
-        /* The key write winboloNetVerifyClientKey used to do on the calling
-         * thread happens in here, on the tick. */
-        verifyOk = winbolonetApplyVerifyResult(status, response, rc.token,
-                                               rc.slot, errorMsg, &hasSteam,
-                                               &wbnIsSupporter);
+        if (c->wbnWebIdentityCached) {
+            udpServerApplyWebReverify(rc.slot, wasParticipant, keyBuf);
+            return;
+        }
+        c->wbnWebIdentityCached = true;
+        c->wbnWebIsLoggedIn = isLoggedIn;
+        snprintf(c->wbnWebName, PACKET_MAX_PLAYER_NAME, "%s", nameBuf);
+        c->wbnWebCountry[0] = countryBuf[0];
+        c->wbnWebCountry[1] = countryBuf[1];
+        c->wbnWebCountry[2] = '\0';
+        c->wbnWebUserId = userId;
+        /* The rejoin record this seat leaves behind is a web player's, whose
+         * address is the relay's and is never matched. */
+        serverSimSetRejoinWeb(sim, rc.slot, true);
+        udpServerStampWebIdentity(sim, rc.slot, wasParticipant, keyBuf);
+        return;
     }
+    /* The key write winboloNetVerifyClientKey used to do on the calling
+     * thread happens in here, on the tick. */
+    verifyOk = winbolonetApplyVerifyResult(status, response, rc.token,
+                                           rc.slot, errorMsg, &hasSteam,
+                                           &wbnIsSupporter);
     udpServerStampReauth(sim, &rc, wasParticipant, verifyOk, hasSteam,
                          wbnIsSupporter, errorMsg);
+}
+
+/* Queue a client/verify_join_code for a web slot's kept join code, with the
+ * same one-entry-per-slot bookkeeping a reauth's verify has, so the result is
+ * matched by job id and dropped if the connection has changed.  The next
+ * keep-alive falls due WBN_WEB_REVERIFY_TICKS from now whether or not this
+ * one is taken.  replaceOutstanding drops a verify already out for the slot,
+ * which a session rotation needs: that verify ran under the old server key,
+ * and its reply would carry the old game's player_key.  Without it a slot
+ * with a verify out queues nothing.  Returns true when queued. */
+static bool udpServerQueueWebVerify(BYTE slot, bool replaceOutstanding) {
+    UdpServerClient *c = &udpServer.clients[slot];
+    WbnReauthCtx rc;
+    uint32_t jobId;
+
+    c->wbnWebNextVerifyTick = udpServer.tickCount + WBN_WEB_REVERIFY_TICKS;
+    if (replaceOutstanding) {
+        s_reauthPending[slot].jobId = 0;
+    } else if (udpServerReauthVerifyOutstanding(slot, udpServer.tickCount)) {
+        return false;
+    }
+
+    memset(&rc, 0, sizeof(rc));
+    rc.slot   = slot;
+    rc.connId = c->connId;
+    rc.isWeb  = true;
+    snprintf(rc.token, sizeof(rc.token), "%s", c->wbnWebJoinCode);
+    snprintf(rc.verifyName, sizeof(rc.verifyName), "%s", c->playerName);
+
+    jobId = winbolonetQueueVerifyJoinCode(rc.token);
+    if (jobId == 0) {
+        WB_LOG_WARN(WB_LOG_CAT_NET,
+                    "[WBN] join code verify for slot %d not queued: "
+                    "client/verify_join_code was not taken", (int)slot);
+        return false;
+    }
+    s_reauthPending[slot].jobId         = jobId;
+    s_reauthPending[slot].holdUntilTick = udpServer.tickCount +
+                                          WBN_REAUTH_HOLD_TICKS;
+    s_reauthPending[slot].ctx           = rc;
+    return true;
+}
+
+void udpServerWebKeepAlive(BYTE slot) {
+    UdpServerClient *c;
+
+    if (slot >= MAX_TANKS) return;
+    c = &udpServer.clients[slot];
+    if (!c->connected || c->clientType != CLIENT_TYPE_WEB) return;
+    if (c->wbnWebJoinCode[0] == '\0' || c->wbnWebCodeDead ||
+        c->wbnWebKeyless) {
+        return;
+    }
+    if (!winbolonetIsRunning()) return;
+    /* Wrap-safe compare, as wbnJoinOnTick does it. */
+    if ((int32_t)(udpServer.tickCount - c->wbnWebNextVerifyTick) < 0) return;
+    /* One verify per slot at a time: one still out answers first, and the
+     * keep-alive goes on the first tick after. */
+    if (udpServerReauthVerifyOutstanding(slot, udpServer.tickCount)) return;
+    (void)udpServerQueueWebVerify(slot, /*replaceOutstanding*/ false);
+}
+
+void udpServerClearWebIdentity(int idx) {
+    UdpServerClient *c;
+
+    if (idx < 0 || idx >= MAX_TANKS) return;
+    c = &udpServer.clients[idx];
+    c->wbnWebIdentityCached = false;
+    c->wbnWebIsLoggedIn = false;
+    c->wbnWebName[0] = '\0';
+    c->wbnWebCountry[0] = '\0';
+    c->wbnWebUserId = -1;
+    memset(c->wbnWebJoinCode, 0, sizeof(c->wbnWebJoinCode));
+    c->wbnWebCodeDead = false;
+    c->wbnWebKeyless = false;
+    c->wbnWebNextVerifyTick = 0;
+}
+
+void transportUdpServerDueWebReverifyForTest(BYTE slot) {
+    if (slot >= MAX_TANKS) return;
+    udpServer.clients[slot].wbnWebNextVerifyTick = udpServer.tickCount;
 }
 
 void transportUdpServerHandleWbnReauth(ServerSim *sim, BYTE slot,
@@ -773,24 +1035,47 @@ void transportUdpServerHandleWbnReauth(ServerSim *sim, BYTE slot,
              rc.isPendingClaim ? udpServer.clients[slot].claimDesiredName
                                : udpServer.clients[slot].playerName);
 
-    /* A WEB slot's identity is resolved once per connection and cached: the
-     * join_code is single-use and the server_key rotates between rounds, so a
-     * re-verify would fail.  A later reauth re-stamps from the cache and never
-     * reaches the network at all. */
-    if (rc.isWeb && udpServer.clients[slot].wbnWebIdentityCached) {
-        /* The slot's keyed state as it is now. Nothing has been queued for
-         * this path, so now is also immediately before the stamp. */
-        udpServerStampReauth(sim, &rc, winboloNetIsPlayerParticipant(slot),
-                             udpServer.clients[slot].wbnWebIsLoggedIn,
-                             /*hasSteam*/ FALSE, /*wbnIsSupporter*/ FALSE, "");
+    if (rc.isWeb) {
+        UdpServerClient *c = &udpServer.clients[slot];
+        (void)sim;
+        /* A web client presents its join code once. Its identity is stamped
+         * from the first verify to succeed, and from then on the server
+         * verifies the code it kept, so a later reauth has nothing to add. */
+        if (c->wbnWebIdentityCached) {
+            WB_LOG_INFO(WB_LOG_CAT_NET,
+                        "[WBN] re-auth for web slot %d ignored: its join "
+                        "code has already verified", (int)slot);
+            return;
+        }
+        /* Keep the code: WinBolo.net never consumes it, so the keep-alive
+         * and each session rotation verify it again. A different code is a
+         * new one and starts alive. */
+        if (strcmp(c->wbnWebJoinCode, rc.token) != 0) {
+            snprintf(c->wbnWebJoinCode, sizeof(c->wbnWebJoinCode), "%s",
+                     rc.token);
+            c->wbnWebCodeDead = false;
+        }
+        if (c->wbnWebCodeDead) {
+            WB_LOG_WARN(WB_LOG_CAT_NET,
+                        "[WBN] re-auth for web slot %d ignored: its join "
+                        "code is gone", (int)slot);
+            return;
+        }
+        if (udpServerReauthVerifyOutstanding(slot, udpServer.tickCount)) {
+            WB_LOG_WARN(WB_LOG_CAT_NET,
+                        "[WBN] re-auth for slot %d ignored: verify job %u is "
+                        "still outstanding",
+                        (int)slot, (unsigned)s_reauthPending[slot].jobId);
+            return;
+        }
+        (void)udpServerQueueWebVerify(slot, /*replaceOutstanding*/ false);
         return;
     }
 
-    /* Both verifies are an HTTPS round trip, so they go to the WinBolo.net
+    /* The verify is an HTTPS round trip, so it goes to the WinBolo.net
      * worker and the outcome comes back through udpServerApplyReauthResult on
-     * a later tick.  A web slot presents a join_code and takes the read-only
-     * verify_join_code route; a native one presents a minted player_key.
-     * Nothing below this line waits for either. */
+     * a later tick.  A native slot presents a minted player_key.  Nothing
+     * below this line waits for it. */
     if (udpServerReauthVerifyOutstanding(slot, udpServer.tickCount)) {
         /* One verify per slot at a time. The client re-sends on the next
          * rekey, and a rekey's register result is drained behind the verify
@@ -804,13 +1089,11 @@ void transportUdpServerHandleWbnReauth(ServerSim *sim, BYTE slot,
                     (int)slot, (unsigned)s_reauthPending[slot].jobId);
         return;
     }
-    jobId = rc.isWeb ? winbolonetQueueVerifyJoinCode(rc.token)
-                     : winbolonetQueueVerifyClientKey(rc.token, rc.verifyName);
+    jobId = winbolonetQueueVerifyClientKey(rc.token, rc.verifyName);
     if (jobId == 0) {
         WB_LOG_WARN(WB_LOG_CAT_NET,
-                    "[WBN] re-auth for slot %d not queued: %s was not taken",
-                    (int)slot,
-                    rc.isWeb ? "client/verify_join_code" : "client/verify");
+                    "[WBN] re-auth for slot %d not queued: client/verify was "
+                    "not taken", (int)slot);
         return;
     }
     /* One entry per slot. A reauth arriving after the hold lapsed replaces

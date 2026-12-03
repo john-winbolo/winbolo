@@ -83,9 +83,10 @@ extern "C" {
  * waits. Hand-declared, as lobby_internal.h declares the reel's fetch. */
 void wasmFinderFetchStart(void);
 int  wasmFinderFetchTake(char **out);
-/* Record the game a Join picked (main_wasm.c); the finder then closes with
- * openUdpJoin and the page starts that game. */
-void wasmFinderJoin(const char *serverKey);
+/* Record the game a Join or Play as guest picked (main_wasm.c), asGuest for
+ * the latter; the finder then closes with openUdpJoin and the page starts
+ * that game. */
+void wasmFinderJoin(const char *serverKey, bool asGuest);
 /* The page's WinBolo.net account (winbolonet_wasm.c), read from
  * /api/v1/me; signing in goes to www.winbolo.net and returns to the finder. */
 bool wasmAccountPending(void);
@@ -154,6 +155,9 @@ struct ServerEntry {
     bool hasLobby;
     bool allowNewPlayers;
     bool autoLock;
+    /* The host lets logged-out web players join. WinBolo.net rows only; a
+     * LAN row leaves it false. */
+    bool allowGuests;
     bool allowSpectators;
     int  spectatorCount;
     bool timeLimit;
@@ -1100,6 +1104,7 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                         e.hasLobby = w.hasLobby;
                         e.allowNewPlayers = w.allowNewPlayers;
                         e.autoLock = w.autoLock;
+                        e.allowGuests = w.allowGuests;
                         e.allowSpectators = w.allowSpectators;
                         e.spectatorCount = w.spectatorCount;
                         e.timeLimit = w.timeLimit;
@@ -1804,7 +1809,7 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                      * selected. */
                     if (joinActivate && account == FINDER_ACCOUNT_SIGNED_IN &&
                         finderRowJoinable(e)) {
-                        wasmFinderJoin(e.serverKey);
+                        wasmFinderJoin(e.serverKey, false);
                         result = (int)openUdpJoin;
                         running = false;
                     }
@@ -2630,6 +2635,26 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                     wasmAccountSignInToFinder();
                 }
                 imguiHandOnHover();
+                /* Beside it, Play as guest: for a row that can be joined and
+                 * whose host lets logged-out web players in. The page asks
+                 * for a guest name before it connects. */
+                ImGui::SameLine();
+                const bool canGuest =
+                    selectedItem >= 0 && selectedItem < (int)servers.size() &&
+                    finderRowJoinable(servers[selectedItem]) &&
+                    servers[selectedItem].allowGuests;
+                const char *guestLabel = langGetText(STR_WEB_GUEST_PLAY);
+                float guestW = ImGui::CalcTextSize(guestLabel).x
+                             + ImGui::GetStyle().FramePadding.x * 2.0f;
+                if (guestW < btnW) guestW = btnW;
+                if (!canGuest) ImGui::BeginDisabled();
+                if (ImGui::Button(guestLabel, ImVec2(guestW, btnH))) {
+                    wasmFinderJoin(servers[selectedItem].serverKey, true);
+                    result = (int)openUdpJoin;
+                    running = false;
+                }
+                imguiHandOnHover();
+                if (!canGuest) ImGui::EndDisabled();
             } else {
                 const bool canJoin =
                     account == FINDER_ACCOUNT_SIGNED_IN &&
@@ -2637,7 +2662,7 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                     finderRowJoinable(servers[selectedItem]);
                 if (!canJoin) ImGui::BeginDisabled();
                 if (ImGui::Button(langGetText(STR_DLGTCP_JOIN), ImVec2(btnW, btnH))) {
-                    wasmFinderJoin(servers[selectedItem].serverKey);
+                    wasmFinderJoin(servers[selectedItem].serverKey, false);
                     result = (int)openUdpJoin;
                     running = false;
                 }

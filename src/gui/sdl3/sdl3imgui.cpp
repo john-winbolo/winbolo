@@ -8649,7 +8649,17 @@ static void renderMenuBar(ClientSim *cs) {
     if (ImGui::BeginMenu(langGetText(STR_MENU_WINBOLO))) {
         if (ImGui::MenuItem(langGetText(STR_ALLOW_NEW_PLAYERS),    nullptr, (bool)allowNewPlayers))           windowMenuAllowNewPlayers_toggle(cs);
         if (ImGui::MenuItem(langGetText(STR_MENU_SETKEYS),         KMOD_PRIMARY_LABEL "K"))                                 sdl3ImguiShowKeySetup();
-        if (ImGui::MenuItem(langGetText(STR_DLGCHANGENAME_TITLE)))                                            s_showChangeName = true;
+        {
+#ifdef __EMSCRIPTEN__
+            /* The server refuses a name change from a web player, so the web
+             * offers it only in a game this page runs itself: practice and
+             * the tutorial, which have a local server. */
+            const bool canChangeName = (gameFrontGetServerSim() != nullptr);
+#else
+            const bool canChangeName = true;
+#endif
+            if (ImGui::MenuItem(langGetText(STR_DLGCHANGENAME_TITLE), nullptr, false, canChangeName)) s_showChangeName = true;
+        }
         ImGui::Separator();
         if (ImGui::MenuItem(langGetText(STR_MENU_SOUND_EFFECTS),   nullptr, (bool)soundEffects))              windowSoundEffects_toggle();
         if (ImGui::MenuItem(langGetText(STR_MENU_BACKGROUND_SOUND),nullptr, (bool)backgroundSound))           windowBackgroundSoundChange_toggle();

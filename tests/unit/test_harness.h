@@ -1040,10 +1040,22 @@ int run_reauth_result_failure_releases_anonymous_join(void);
 int run_reauth_result_lost_still_announces(void);
 /* And the web slot's join code, the last WinBolo.net call that ran on the
  * tick: resolved off it, cached and stamped when the reply lands, dropped
- * when the slot was reused meanwhile. */
+ * when the slot was reused meanwhile. Its player_key is stored for guest and
+ * account alike, a name another slot holds is settled at the stamp, the code
+ * is verified again on a keep-alive and after each session rotation, and a
+ * web slot may not rename itself. */
 int run_reauth_web_code_verified_off_tick(void);
 int run_reauth_web_code_after_slot_reuse_discarded(void);
-int run_reauth_web_code_guest_stays_anonymous(void);
+int run_reauth_web_code_guest_stamped(void);
+int run_reauth_web_code_key_stored_and_left(void);
+int run_reauth_web_guest_name_taken_suffixed(void);
+int run_reauth_web_account_renames_unverified_holder(void);
+int run_reauth_web_account_beside_verified_keyless(void);
+int run_reauth_web_code_clears_claim(void);
+int run_reauth_web_rename_refused(void);
+int run_reauth_web_keepalive_reverifies(void);
+int run_reauth_web_rotation_reverify_keys_join(void);
+int run_reauth_web_rotation_reverify_failure_unkeyed(void);
 
 /* Deferred WBN PLAYER_JOIN core (test_wbn_deferred_join.c). The join
  * event is held until the slot's identity is known for the session —
@@ -1425,6 +1437,7 @@ int run_team_sides_rejoin_signed_in_leave_clears(void);
 int run_team_sides_rejoin_signed_in_outlives_same_name_join(void);
 int run_team_sides_rejoin_signed_in_outlives_same_name_rejoin(void);
 int run_team_sides_rejoin_signed_in_keeps_address(void);
+int run_team_sides_rejoin_web_record_marked(void);
 int run_team_sides_rejoin_signed_in_name_taken_restored(void);
 int run_team_sides_rejoin_no_record_confirm_changes_nothing(void);
 int run_team_sides_joiner_slot_before_join(void);
@@ -3057,6 +3070,7 @@ int run_join_locked_rejoin_wbn_other_name_rejects(void);
 int run_join_locked_rejoin_wbn_timeout_rejects(void);
 int run_join_locked_rejoin_ask_gets_question(void);
 int run_join_locked_rejoin_unlocked_unchanged(void);
+int run_join_locked_rejoin_web_record_no_address(void);
 
 /* Per-source-IP JOIN rate limit (test_join_rate_limit.c): a burst of valid
  * JOINs from distinct loopback ephemeral ports (one source IP) draws at most
@@ -3659,6 +3673,7 @@ int run_voice_jitter_under_loss(void);
  * while a steady one-frame-per-tick talker loses nothing and the separate
  * concurrent-talker cap never fires on them. */
 int run_voice_flood_cap_enforced(void);
+int run_voice_web_unverified_dropped(void);
 
 /* Voice across a lobby map change and a return to the lobby
  * (test_voice_map_change.c): over the loopback transport, a talker and a

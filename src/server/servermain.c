@@ -838,6 +838,10 @@ void printArgs() {
   fprintf(stderr, "-autolock     - Start with auto-lock-on-game-start enabled\n");
   fprintf(stderr, "-ranked       - Start with the lobby flagged Ranked (also forces auto-lock-on-game-start)\n");
   fprintf(stderr, "-openhost     - Start with Open Host on so any connected player can edit lobby settings\n");
+  fprintf(stderr, "-allowguests  - Let players who are not signed in to WinBolo.net join from the\n");
+  fprintf(stderr, "                web client as guests. WinBolo.net enforces it when it hands\n");
+  fprintf(stderr, "                out join codes; it needs WinBolo.net and cannot be changed\n");
+  fprintf(stderr, "                from the lobby.\n");
   fprintf(stderr, "-firstjoinhost- On an empty dedicated server, promote the next joiner to host;\n");
   fprintf(stderr, "                slot re-opens when the host leaves\n");
   fprintf(stderr, "-playerpauses <N> - The number of times each human player may pause the\n");
@@ -2582,6 +2586,10 @@ int main(int argc, char **argv) {
   bool autoLockOnGameStart = (argExist(argc, argv, "autolock") == TRUE);
   bool ranked              = (argExist(argc, argv, "ranked") == TRUE);
   bool openHost            = (argExist(argc, argv, "openhost") == TRUE);
+  /* -allowguests is not a lobby setting: it is only reported to
+   * WinBolo.net, which decides whether a logged-out web player may have a
+   * join code for this server. */
+  bool allowGuests         = (argExist(argc, argv, "allowguests") == TRUE);
   if (argExist(argc, argv, "firstjoinhost") == TRUE) {
     serverSimSetFirstJoinerBecomesHost(serverSim, true);
   }
@@ -3159,6 +3167,7 @@ int main(int argc, char **argv) {
     instCfg.autoLockOnGameStart = autoLockOnGameStart;
     instCfg.ranked              = ranked;
     instCfg.openHost            = openHost;
+    instCfg.allowGuests         = allowGuests;
     instCfg.serverLocks         = serverLocks;
     {
       bool natPunchOptOut = (argExist(argc, argv, "no-natpunch") == TRUE);
