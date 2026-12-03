@@ -9710,6 +9710,16 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
             }
         }
 
+        /* The game window moved to another display, or a display changed its
+           mode: the refresh rate may have changed, so the Frame rate choice
+           is applied again. On the web, iOS and Android this only stores the
+           value it already holds. Not consumed. */
+        if ((ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && s_window &&
+             ev.window.windowID == SDL_GetWindowID(s_window)) ||
+            ev.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
+            windowSetFrameRate(frameRate, false);
+        }
+
         /* Route events to pop-out windows — if the event belongs to a
            pop-out, forward it there and skip the rest of the main loop
            so it doesn't reach the game input. */

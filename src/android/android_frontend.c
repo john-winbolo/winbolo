@@ -158,6 +158,8 @@ void windowZoomChange(BYTE amount, bool fromDragResize) {
   windowSetZoomFactor(amount);
 }
 
+/* The Frame rate setting is hidden on Android, so this only stores the
+   value, a FrameLimit (frame_pacing.h). setTimer is not used. */
 void windowSetFrameRate(int newFrameRate, bool setTimer) {
   (void)setTimer;
   frameRate = newFrameRate;

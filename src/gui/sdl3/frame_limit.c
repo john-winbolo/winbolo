@@ -247,12 +247,6 @@ void frameLimitSetChoice(FrameLimit limit) {
   }
 }
 
-void frameLimitDisplayChanged(void) {
-  if (sEntered) {
-    frameLimitApply();
-  }
-}
-
 bool frameLimitFrameEnd(FrameLimitSliceFn slice, void *ctx) {
   if (!sEntered) {
     return false;

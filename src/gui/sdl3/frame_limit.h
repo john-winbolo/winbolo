@@ -53,16 +53,13 @@ void frameLimitLeave(void);
 /* Returns true between frameLimitEnter and frameLimitLeave. */
 bool frameLimitIsEntered(void);
 
-/* Called when the player picks another choice or the preferences are
- * loaded. Stores the choice, and applies it at once when entered. When not
- * entered it changes nothing on the renderer; the next frameLimitEnter
- * takes its own argument. */
+/* Called when the player picks another choice, and again with the same
+ * choice when the window moves to another display or the display's mode
+ * changes. Stores the choice, and when entered applies it at once, which
+ * reads the display's refresh rate again. When not entered it changes
+ * nothing on the renderer; the next frameLimitEnter takes its own
+ * argument. */
 void frameLimitSetChoice(FrameLimit limit);
-
-/* Called when the window moves to another display or the display's mode
- * changes. When entered, reads the refresh rate again and applies the
- * choice again. Otherwise does nothing. */
-void frameLimitDisplayChanged(void);
 
 /* Called by the game loop once after each SDL_RenderPresent. With vsync in
  * force it does not wait; it measures the frame times and, when they show

@@ -85,6 +85,7 @@
 #include "bg_game.h"
 #include "tutorial_maps.h"
 #include "client_frontend_common.h"  /* clientFrontTellScenarioPlayer */
+#include "frame_pacing.h"  /* FrameLimit, frameLimitFromPref, frameLimitToPref */
 #include "skin_source.h"
 #include "gfx_settings.h"
 #include "gfx_prefs.h"
@@ -5306,9 +5307,17 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontTrackerEnabled = YESNO_TO_TRUEFALSE(buff[0]);
 
   /* Menu Items */
-  intToStr(FRAME_RATE_30, def, sizeof(def));
-  prefsGetString("MENU", "Frame Rate", def, buff, FILENAME_MAX);
-  frameRate = atoi(buff);
+  /* The Frame rate choice is stored under "Frame Limit". "Frame Rate" is the
+   * key older versions wrote, a number with another meaning; it is read
+   * here only, to carry an old choice over when "Frame Limit" is absent,
+   * and is never written, so an older version reading the same file still
+   * finds its own value. */
+  {
+    char frameLimitBuf[32];
+    prefsGetString("MENU", "Frame Limit", "", frameLimitBuf, sizeof(frameLimitBuf));
+    prefsGetString("MENU", "Frame Rate", "0", buff, FILENAME_MAX);
+    frameRate = (int)frameLimitFromPref(frameLimitBuf, atoi(buff));
+  }
   /* Default ON for first-time players (no prefs file yet). Existing users
    * keep whatever "Show Gunsight" they already saved in their INI. */
   prefsGetString("MENU", "Show Gunsight", gunsightDefault, buff, FILENAME_MAX);
@@ -5895,8 +5904,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("TRACKER", "Enabled", TRUEFALSE_TO_STR(gameFrontTrackerEnabled));
 
   /* Menu Items */
-  intToStr(frameRate, buff, sizeof(buff));
-  prefsSetString("MENU", "Frame Rate", buff);
+  prefsSetString("MENU", "Frame Limit", frameLimitToPref((FrameLimit)frameRate));
   prefsSetString("MENU", "Show Gunsight", TRUEFALSE_TO_STR(showGunsight));
   prefsSetString("MENU", "Sound Effects", TRUEFALSE_TO_STR(soundEffects));
 #if !defined(__EMSCRIPTEN__)

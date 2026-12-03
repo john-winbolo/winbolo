@@ -54,6 +54,7 @@ extern "C" {
 #include "server_voice_mode.h"  /* ServerVoiceMode — hosting voice combo */
 #include "spec_delay.h"  /* HOSTING_SPEC_DELAY_MAX_SECS — hosting spectator delay */
 #include "playername_validate.h"
+#include "frame_pacing.h"  /* FrameLimit — the Frame rate choices */
 #include "../bg_game.h"
 #include "../skin_source.h"
 #include "../skin_preview.h"
@@ -872,28 +873,51 @@ static void renderFullScreenPanelSettings(bool touchLayout) {
 #endif
 
 extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
-    /* ---- Frame rate ---- */
+    /* ---- Frame rate — desktop only ---- The browser paces the web game and
+       the mobile game loops keep their own pace, so the choice does nothing
+       there and is left out. A pick applies at once in a game, and is
+       written to the preferences as it is made. */
+#if !defined(__EMSCRIPTEN__) && !BOLO_MOBILE
     if (!uiModeIsTablet()) {
-        const char *frLabels[] = { "60", "50", "30", "20", "15", "12", "10" };
-        int frValues[] = { FRAME_RATE_60, FRAME_RATE_50, FRAME_RATE_30,
-                           FRAME_RATE_20, FRAME_RATE_15, FRAME_RATE_12, FRAME_RATE_10 };
-        int curFrIdx = 2;
-        for (int i = 0; i < 7; i++) {
+        const int frCount = 4;
+        const char *frLabels[frCount] = {
+            langGetText(STR_FRAMELIMIT_MATCH_DISPLAY),
+            "60",
+            "30",
+            langGetText(STR_FRAMELIMIT_UNLIMITED),
+        };
+        const int frValues[frCount] = { FRAME_LIMIT_DISPLAY, FRAME_LIMIT_60,
+                                        FRAME_LIMIT_30, FRAME_LIMIT_UNLIMITED };
+        /* A value that is none of the four shows as Match display. */
+        int curFrIdx = 0;
+        for (int i = 0; i < frCount; i++) {
             if (frameRate == frValues[i]) { curFrIdx = i; break; }
+        }
+        /* Wide enough for the longest label in this language, with the
+           frame's padding and the arrow button beside it. */
+        float frComboW = dialogFontW(80.0f);
+        for (int i = 0; i < frCount; i++) {
+            float w = ImGui::CalcTextSize(frLabels[i]).x +
+                      ImGui::GetStyle().FramePadding.x * 2.0f +
+                      ImGui::GetFrameHeight();
+            if (w > frComboW) frComboW = w;
         }
         ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_FRAMERATE));
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(dialogFontW(80.0f));
+        ImGui::SetNextItemWidth(frComboW);
         if (ImGui::BeginCombo("##framerate", frLabels[curFrIdx])) {
-            for (int i = 0; i < 7; i++) {
+            for (int i = 0; i < frCount; i++) {
                 bool selected = (curFrIdx == i);
-                if (ImGui::Selectable(frLabels[i], selected)) {
+                if (ImGui::Selectable(frLabels[i], selected) && i != curFrIdx) {
                     windowSetFrameRate(frValues[i], ctx->inGame);
+                    gameFrontSaveCurrentPrefs();
                 }
             }
             ImGui::EndCombo();
         }
+        imguiHelpTooltip(langGetText(STR_FRAMELIMIT_HELP));
     }
+#endif
 
     /* The web canvas follows the page, so it has no window size to pick. */
 #ifndef __EMSCRIPTEN__

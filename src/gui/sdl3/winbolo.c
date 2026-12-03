@@ -82,6 +82,7 @@
 #endif
 #include "../winbolo.h"
 #include "sdl3draw.h"
+#include "frame_limit.h"      /* the Frame rate setting; brings in frame_pacing.h */
 #include "status_draw_hold.h" /* which status panel draws wait for the frame */
 #include "sdl3imgui.h"
 #include "dialogs/dialog_quit.h"
@@ -116,8 +117,9 @@ static void windowEnsureOnScreen(SDL_Window *win);
  * Globals declared by winbolo.h (extern in sdl3imgui.cpp)
  * ------------------------------------------------------- */
 
-/* The frame rate */
-int frameRate = FRAME_RATE_30;
+/* The choice of the Frame rate setting. Holds a FrameLimit (frame_pacing.h):
+   Match display, 60, 30 or Unlimited. */
+int frameRate = FRAME_LIMIT_DISPLAY;
 /* Time between frame updates based on frame rate */
 static int frameRateTime = (int)(MILLISECONDS / FRAME_RATE_30) - 1;
 
@@ -816,6 +818,8 @@ int main(int argc, char *argv[]) {
       sdl3ImguiNewGame(cs);
       /* The System Info panel's CPU rows start from this game view. */
       clientFrontCpuReset(cs, serverLifecycleGetBusyNs());
+      /* The Frame rate setting applies from here until the loop ends. */
+      frameLimitEnter((FrameLimit)frameRate);
 
       while (done == FALSE) {
         /* Once a second, turn the time gathered into the CPU rows. Runs
@@ -883,7 +887,9 @@ int main(int argc, char *argv[]) {
           continue;
         }
 
-        /* Redraw every frame — vsync throttles the present rate.
+        /* The frame is redrawn on every pass round the loop. How long a
+           pass takes is decided by frame_limit.c from the Frame rate
+           setting: vsync, a wait after the present, or neither.
            Previously only redrawn on timer signal, but with double-
            buffering that left stale content in the alternate backbuffer,
            causing a visible "jump-back" flicker. */
@@ -920,23 +926,19 @@ int main(int argc, char *argv[]) {
            pumps the client transport — keeps running while it is open. */
         windowSaveMapPoll(cs);
 
-        /* Cap to configured frame rate */
-        {
-          static Uint64 frameStart = 0;
-          Uint64 now = SDL_GetTicks();
-          if (frameStart > 0) {
-            Uint64 elapsed = now - frameStart;
-            if (elapsed < (Uint64)frameRateTime) {
-              SDL_Delay((Uint32)((Uint64)frameRateTime - elapsed));
-            }
-          }
-          frameStart = SDL_GetTicks();
-        }
+        /* The one wait of the frame. When the Frame rate setting paces with
+           its own wait (60 or 30 on a faster display) the wait is made
+           here; otherwise vsync did the waiting inside the present above,
+           or the choice is Unlimited and nothing waits. */
+        (void)frameLimitFrameEnd(NULL, NULL);
 
         if (finishedLoop) {
           done = TRUE;
         }
       }
+      /* The menus and the lobby run with vsync on, whatever the Frame rate
+         setting. Every way out of the loop comes through here. */
+      frameLimitLeave();
       /* Left mid-pass for the lobby: nothing is held outside the loop. */
       statusDrawHoldReset(&statusHold);
       /* The rows stop reading this ClientSim, which may go from here. */
@@ -1694,22 +1696,21 @@ void windowZoomChange(BYTE amount, bool fromDragResize) {
 
 /* -------------------------------------------------------
  * Frame rate
+ *
+ * Sets the choice of the Frame rate setting. newFrameRate is a FrameLimit
+ * (frame_pacing.h); a value outside the four choices is taken as Match
+ * display. During a game the choice applies at once; outside one it is kept
+ * for the next game. Calling this again with the current choice applies it
+ * again, which is what a change of display or of display mode needs, since
+ * applying reads the display's refresh rate. setTimer is not used.
  * ------------------------------------------------------- */
 void windowSetFrameRate(int newFrameRate, bool setTimer) {
-  switch (newFrameRate) {
-  case FRAME_RATE_10: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_10); break;
-  case FRAME_RATE_12: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_12); break;
-  case FRAME_RATE_15: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_15); break;
-  case FRAME_RATE_20: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_20) - 1; break;
-  case FRAME_RATE_30: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_30) - 1; break;
-  case FRAME_RATE_50: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_50) - 4; break;
-  case FRAME_RATE_60: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_60) - 4; break;
+  (void)setTimer;
+  if (newFrameRate < FRAME_LIMIT_DISPLAY || newFrameRate > FRAME_LIMIT_UNLIMITED) {
+    newFrameRate = FRAME_LIMIT_DISPLAY;
   }
   frameRate = newFrameRate;
-  if (setTimer == TRUE && timerFrameID != 0) {
-    SDL_RemoveTimer(timerFrameID);
-    timerFrameID = SDL_AddTimer((Uint32)frameRateTime, windowFrameRateTimer, NULL);
-  }
+  frameLimitSetChoice((FrameLimit)frameRate);
 }
 
 /* -------------------------------------------------------
