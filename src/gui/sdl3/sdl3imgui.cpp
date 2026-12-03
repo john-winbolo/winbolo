@@ -1908,7 +1908,7 @@ static void renderSysInfoContent(void) {
                 cpu.pct[CLIENT_FRONT_CPU_GRAPHICS]);
     ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_SIMMODELING),
                 cpu.pct[CLIENT_FRONT_CPU_SIM]);
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_COMPROCESSING),
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_NETWORK),
                 cpu.pct[CLIENT_FRONT_CPU_NET]);
     ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_AITANKS),
                 cpu.pct[CLIENT_FRONT_CPU_AI]);

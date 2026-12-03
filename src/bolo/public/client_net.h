@@ -107,6 +107,13 @@ void clientSimNetDrainSnapshots(ClientSim *cs);
  * difference between two reads. 0 for NULL. */
 uint64_t clientSimNetGetBusyNs(const ClientSim *cs);
 
+/* True while one of the transport calls clientSimNetGetBusyNs times is
+ * running on this ClientSim. The total only grows when the outermost call
+ * returns, so a caller timing its own work from inside one (a panel drawn
+ * as a packet is applied) uses this to know that the total will take in
+ * that work too. False for NULL. */
+bool clientSimNetIsBusy(const ClientSim *cs);
+
 /* Per-render-frame seam (3.3 + 3.2): drains the freshest snapshots, advances
  * the adaptive display-delay controller from measured jitter, and recomputes
  * remote tanks' interpolated display positions against the render clock.

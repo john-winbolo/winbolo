@@ -145,7 +145,7 @@
 #define STR_DLGSYSINFO_TITLE                280
 #define STR_DLGSYSINFO_CPUUSAGE             281
 #define STR_DLGSYSINFO_SIMMODELING          282
-#define STR_DLGSYSINFO_COMPROCESSING        283
+#define STR_DLGSYSINFO_NETWORK              283
 #define STR_DLGSYSINFO_TOTAL                286
 
 /* TCP/IP setup dialog */

@@ -109,34 +109,73 @@ static int SDLCALL cpuOtherThread(void *arg) {
     return 0;
 }
 
+/* pct of windowNs that ns is, the way the rows work it out. */
+static float cpuShare(uint64_t ns, uint64_t windowNs) {
+    return (float)((double)ns * 100.0 / (double)windowNs);
+}
+
 int run_client_frontend_cpu_window(void) {
     ClientSim *cs = clientSimAlloc();
     ClientFrontCpuFigures f;
-    uint64_t start;
+    uint64_t start, t0, simNs, aiNs, gfxNs, inNetNs, windowNs;
     SDL_Thread *th;
-    const float tol = 2.0f;  /* percentage points, for timing noise */
+    /* Percentage points. Every expected figure below is worked out from
+     * what this test measured (the length of each slice and of the window
+     * itself), so a loaded machine that stretches a spin or the wait for
+     * the window moves both sides together; the tolerance only has to cover
+     * the few clock reads between this test's and the rows' own. */
+    const float tol = 1.0f;
 
     UT_ASSERT(cs != NULL);
     clientSimCreate(cs);
 
-    clientFrontCpuReset(cs, CPU_MS(1000));
     start = SDL_GetTicksNS();
+    clientFrontCpuReset(cs, CPU_MS(1000));
     clientFrontCpuGet(&f);
     UT_ASSERT(!f.valid);
 
     /* 100 ms of simulation, 30 ms of it in the transport. */
+    t0 = SDL_GetTicksNS();
     clientFrontCpuBegin(CLIENT_FRONT_CPU_SIM);
     cpuSpin(100);
     cs->netBusyNs += CPU_MS(30);
     clientFrontCpuEnd();
+    simNs = SDL_GetTicksNS() - t0 - CPU_MS(30);
 
     /* A 50 ms brain run inside 100 ms of drawing. */
+    t0 = SDL_GetTicksNS();
     clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
     cpuSpin(25);
-    clientFrontCpuBegin(CLIENT_FRONT_CPU_AI);
-    cpuSpin(50);
-    clientFrontCpuEnd();
+    {
+        uint64_t a0 = SDL_GetTicksNS();
+        clientFrontCpuBegin(CLIENT_FRONT_CPU_AI);
+        cpuSpin(50);
+        clientFrontCpuEnd();
+        aiNs = SDL_GetTicksNS() - a0;
+    }
     cpuSpin(25);
+    clientFrontCpuEnd();
+    gfxNs = SDL_GetTicksNS() - t0 - aiNs;
+
+    /* A 20 ms draw reached from inside a 60 ms transport call, itself
+     * inside a simulation step: the draw is Graphics, the other 40 ms is
+     * Network, and the step keeps nothing. The transport's total takes in
+     * the whole call when it returns, the draw included. */
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_SIM);
+    t0 = SDL_GetTicksNS();
+    cs->netBusyDepth = 1;
+    cpuSpin(20);
+    {
+        uint64_t g0 = SDL_GetTicksNS();
+        clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
+        cpuSpin(20);
+        clientFrontCpuEnd();
+        inNetNs = SDL_GetTicksNS() - g0;
+    }
+    cpuSpin(20);
+    cs->netBusyDepth = 0;
+    cs->netBusyNs += SDL_GetTicksNS() - t0;
+    t0 = SDL_GetTicksNS() - t0;   /* the whole transport call */
     clientFrontCpuEnd();
 
     th = SDL_CreateThread(cpuOtherThread, "cpu-test", NULL);
@@ -148,26 +187,41 @@ int run_client_frontend_cpu_window(void) {
     clientFrontCpuGet(&f);
     UT_ASSERT(!f.valid);
 
-    while (SDL_GetTicksNS() - start < CLIENT_FRONT_CPU_WINDOW_NS) {
+    while (SDL_GetTicksNS() - start < CLIENT_FRONT_CPU_WINDOW_NS + CPU_MS(5)) {
         SDL_DelayNS(1000000);
     }
     /* The hosted server worked 250 ms of the window on its own thread. */
     clientFrontCpuSample(CPU_MS(1000) + CPU_MS(250));
+    windowNs = SDL_GetTicksNS() - start;
     clientFrontCpuGet(&f);
     UT_ASSERT(f.valid);
-    UT_ASSERT_MSG(cpuNear(f.pct[CLIENT_FRONT_CPU_SIM], 7.0f, tol),
-                  "sim %.2f", (double)f.pct[CLIENT_FRONT_CPU_SIM]);
-    UT_ASSERT_MSG(cpuNear(f.pct[CLIENT_FRONT_CPU_NET], 3.0f, 0.5f),
-                  "net %.2f", (double)f.pct[CLIENT_FRONT_CPU_NET]);
-    UT_ASSERT_MSG(cpuNear(f.pct[CLIENT_FRONT_CPU_AI], 5.0f, tol),
-                  "ai %.2f", (double)f.pct[CLIENT_FRONT_CPU_AI]);
-    UT_ASSERT_MSG(cpuNear(f.pct[CLIENT_FRONT_CPU_GRAPHICS], 5.0f, tol),
-                  "graphics %.2f (another thread's slice counted?)",
-                  (double)f.pct[CLIENT_FRONT_CPU_GRAPHICS]);
-    UT_ASSERT_MSG(cpuNear(f.pct[CLIENT_FRONT_CPU_SERVER], 25.0f, tol),
-                  "server %.2f", (double)f.pct[CLIENT_FRONT_CPU_SERVER]);
-    UT_ASSERT_MSG(cpuNear(f.mainThreadPct, 20.0f, 2.0f * tol),
-                  "main thread %.2f", (double)f.mainThreadPct);
+    UT_ASSERT_MSG(cpuNear(f.pct[CLIENT_FRONT_CPU_SIM], cpuShare(simNs, windowNs), tol),
+                  "sim %.2f want %.2f", (double)f.pct[CLIENT_FRONT_CPU_SIM],
+                  (double)cpuShare(simNs, windowNs));
+    UT_ASSERT_MSG(cpuNear(f.pct[CLIENT_FRONT_CPU_NET],
+                          cpuShare(CPU_MS(30) + t0 - inNetNs, windowNs), tol),
+                  "net %.2f want %.2f (a draw inside a transport call counted?)",
+                  (double)f.pct[CLIENT_FRONT_CPU_NET],
+                  (double)cpuShare(CPU_MS(30) + t0 - inNetNs, windowNs));
+    UT_ASSERT_MSG(cpuNear(f.pct[CLIENT_FRONT_CPU_AI], cpuShare(aiNs, windowNs), tol),
+                  "ai %.2f want %.2f", (double)f.pct[CLIENT_FRONT_CPU_AI],
+                  (double)cpuShare(aiNs, windowNs));
+    UT_ASSERT_MSG(cpuNear(f.pct[CLIENT_FRONT_CPU_GRAPHICS],
+                          cpuShare(gfxNs + inNetNs, windowNs), tol),
+                  "graphics %.2f want %.2f (another thread's slice counted?)",
+                  (double)f.pct[CLIENT_FRONT_CPU_GRAPHICS],
+                  (double)cpuShare(gfxNs + inNetNs, windowNs));
+    UT_ASSERT_MSG(cpuNear(f.pct[CLIENT_FRONT_CPU_SERVER],
+                          cpuShare(CPU_MS(250), windowNs), tol),
+                  "server %.2f want %.2f", (double)f.pct[CLIENT_FRONT_CPU_SERVER],
+                  (double)cpuShare(CPU_MS(250), windowNs));
+    /* The four main-thread rows add up to the work done: nothing counted
+     * twice and nothing lost. */
+    UT_ASSERT_MSG(cpuNear(f.mainThreadPct,
+                          cpuShare(simNs + CPU_MS(30) + aiNs + gfxNs + t0, windowNs),
+                          2.0f * tol),
+                  "main thread %.2f want %.2f", (double)f.mainThreadPct,
+                  (double)cpuShare(simNs + CPU_MS(30) + aiNs + gfxNs + t0, windowNs));
 
     /* The next window starts empty: with nothing done in it, every row
      * reads 0 once it has run its length. */

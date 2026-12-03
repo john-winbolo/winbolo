@@ -304,6 +304,10 @@ uint64_t clientSimNetGetBusyNs(const ClientSim *cs) {
   return cs != NULL ? cs->netBusyNs : 0;
 }
 
+bool clientSimNetIsBusy(const ClientSim *cs) {
+  return cs != NULL && cs->netBusyDepth > 0;
+}
+
 /* === Per-tick driver === */
 
 void clientSimNetTick(ClientSim *cs) {

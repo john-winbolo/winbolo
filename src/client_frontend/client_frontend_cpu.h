@@ -12,8 +12,10 @@
  * opened inside another is taken out of the outer one, so no time is
  * counted twice. The client's transport keeps its own running total
  * (clientSimNetGetBusyNs); its time is taken out of whatever slice it ran
- * in and shown on its own row. A hosted server ticking on its own thread
- * keeps a running total too (serverLifecycleGetBusyNs).
+ * in and shown on its own row. A slice opened while a transport call is
+ * running (a panel drawn as a packet is applied) keeps its time on its own
+ * row, and the Network row leaves it out. A hosted server ticking on its
+ * own thread keeps a running total too (serverLifecycleGetBusyNs).
  *
  * Once a second clientFrontCpuSample turns what was gathered into
  * percentages of the real time that passed since the last sample, so the
