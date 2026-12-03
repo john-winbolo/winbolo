@@ -47,7 +47,7 @@ endif()
 
 include(cmake/bolo_version.cmake)
 
-# The commit hash and build date go only on the two files that print them.
+# The commit hash and build date go only on the files that print them.
 # Both values are read at configure time, and every edit to this file
 # reconfigures, so as target-wide defines they changed the compile command of
 # every source in every target that carried them (about 1,000 files, the 570
@@ -58,6 +58,7 @@ include(cmake/bolo_version.cmake)
 set_source_files_properties(
     src/gui/sdl3/dialogs/imgui_about.cpp
     src/logviewer/imgui/imgui_dialogs.cpp
+    src/gui/sdl3/dialogs/imgui_bench3d.cpp
     PROPERTIES COMPILE_DEFINITIONS
     "WINBOLO_GIT_HASH=\"${WINBOLO_GIT_HASH}\";WINBOLO_BUILD_DATE=\"${WINBOLO_BUILD_DATE}\";WINBOLO_BUILD_YEAR=\"${WINBOLO_BUILD_YEAR}\""
 )
@@ -3517,6 +3518,11 @@ if(TARGET WinBolo)
                    src/gui/sdl3/map_preview_starts.c)
     # Each host's view takes its models from the active skin's model files.
     target_sources(WinBolo PRIVATE src/gui/sdl3/scene3d_skin_host.c)
+    # The benchmark opened from the foot of the Settings dialog's 3D tab: its
+    # runs, drawn through a map preview's 3D picture, its row and its window.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/bench3d.c
+                   src/gui/sdl3/bench3d_run.c
+                   src/gui/sdl3/dialogs/imgui_bench3d.cpp)
     # "Watch a Log" is the viewer's own host (logviewer.c) run in the game's
     # window, so it draws a recording through the view as the standalone
     # viewer does.
@@ -5740,6 +5746,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # test.
     tests/unit/test_map_preview_cam.c
     src/gui/sdl3/map_preview_cam.c
+    # The 3D benchmark's runs, figures, camera path, results text and
+    # window's opening and closing, with the file they test.
+    tests/unit/test_bench3d.c
+    src/gui/sdl3/bench3d.c
     # The map editor's 3D view's camera, with the file it tests.
     tests/unit/test_mapeditor_cam3d.c
     src/mapeditor/mapeditor_cam3d.c
@@ -9035,6 +9045,11 @@ set(_unit_test_names
     scene3d_freecam
     map_preview_cam_fit
     map_preview_cam_reset
+    bench3d_stats
+    bench3d_plan
+    bench3d_path
+    bench3d_text
+    bench3d_popup
     mapedit_cam3d_tilt
     mapedit_cam3d_zoom
     mapedit_cam3d_keys

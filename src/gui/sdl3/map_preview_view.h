@@ -278,6 +278,16 @@ void mapPreviewViewSetStartLabels(MapPreviewView *v,
                                   const MapPreviewStartLabel *labels,
                                   int count);
 
+#if defined(WINBOLO_SCENE3D)
+/* Reads the .map file at path into the squares a map preview's 3D picture
+ * draws (mapPreview3dSetMap), worked out the same way: om the squares,
+ * heights (256 x 256 bytes, x * 256 + y; may be NULL) and box the land with
+ * a square of sea round it. False when the file cannot be read. */
+struct OverviewMap;
+bool mapPreviewViewRead3d(const char *path, struct OverviewMap *om,
+                          uint8_t *heights, int box[4]);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

@@ -405,9 +405,9 @@ static void viewZoomAnchorAtCursor(MapPreviewView *v, float oldZoom) {
 
 /* ── Adjacency-aware tile calculation (lifted verbatim) ──────────── */
 
-static BYTE viewNeighbour(MapPreviewView *v, BYTE nx, BYTE ny) {
-    if (clientMapPreviewIsBase(v->preview, nx, ny)) return ROAD;
-    BYTE t = clientMapPreviewGetTerrain(v->preview, nx, ny);
+static BYTE viewNeighbour(MapPreview *mp, BYTE nx, BYTE ny) {
+    if (clientMapPreviewIsBase(mp, nx, ny)) return ROAD;
+    BYTE t = clientMapPreviewGetTerrain(mp, nx, ny);
     if (t >= MINE_START && t <= MINE_END) return (BYTE)(t - MINE_SUBTRACT);
     return t;
 }
@@ -427,19 +427,19 @@ static BYTE viewPillTile(BYTE armour) {
 
 /* The tile the ground of a square shows, worked out from its neighbours,
  * with any pillbox, base or start on it left out. */
-static BYTE viewCalcGround(MapPreviewView *v, BYTE xValue, BYTE yValue) {
-    BYTE currentPos = clientMapPreviewGetTerrain(v->preview, xValue, yValue);
+static BYTE viewCalcGround(MapPreview *mp, BYTE xValue, BYTE yValue) {
+    BYTE currentPos = clientMapPreviewGetTerrain(mp, xValue, yValue);
     if (currentPos >= MINE_START && currentPos <= MINE_END)
         currentPos = (BYTE)(currentPos - MINE_SUBTRACT);
 
-    BYTE aboveLeft  = viewNeighbour(v, (BYTE)(xValue-1), (BYTE)(yValue-1));
-    BYTE above      = viewNeighbour(v, xValue,            (BYTE)(yValue-1));
-    BYTE aboveRight = viewNeighbour(v, (BYTE)(xValue+1), (BYTE)(yValue-1));
-    BYTE leftPos    = viewNeighbour(v, (BYTE)(xValue-1), yValue);
-    BYTE rightPos   = viewNeighbour(v, (BYTE)(xValue+1), yValue);
-    BYTE belowLeft  = viewNeighbour(v, (BYTE)(xValue-1), (BYTE)(yValue+1));
-    BYTE below      = viewNeighbour(v, xValue,            (BYTE)(yValue+1));
-    BYTE belowRight = viewNeighbour(v, (BYTE)(xValue+1), (BYTE)(yValue+1));
+    BYTE aboveLeft  = viewNeighbour(mp, (BYTE)(xValue-1), (BYTE)(yValue-1));
+    BYTE above      = viewNeighbour(mp, xValue,            (BYTE)(yValue-1));
+    BYTE aboveRight = viewNeighbour(mp, (BYTE)(xValue+1), (BYTE)(yValue-1));
+    BYTE leftPos    = viewNeighbour(mp, (BYTE)(xValue-1), yValue);
+    BYTE rightPos   = viewNeighbour(mp, (BYTE)(xValue+1), yValue);
+    BYTE belowLeft  = viewNeighbour(mp, (BYTE)(xValue-1), (BYTE)(yValue+1));
+    BYTE below      = viewNeighbour(mp, xValue,            (BYTE)(yValue+1));
+    BYTE belowRight = viewNeighbour(mp, (BYTE)(xValue+1), (BYTE)(yValue+1));
 
     switch (currentPos) {
     case ROAD:     return screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
@@ -459,7 +459,7 @@ static BYTE viewCalcTile(MapPreviewView *v, BYTE xValue, BYTE yValue) {
     }
     if (clientMapPreviewIsBase(v->preview, xValue, yValue)) return BASE_NEUTRAL;
     if (clientMapPreviewIsStart(v->preview, xValue, yValue)) return DEEP_SEA_SOLID;
-    return viewCalcGround(v, xValue, yValue);
+    return viewCalcGround(v->preview, xValue, yValue);
 }
 
 /* ── Rendering ───────────────────────────────────────────────────── */
@@ -1147,11 +1147,11 @@ static void viewEnsureMapAtlas(MapPreviewView *v, SDL_Renderer *renderer) {
 
 /* The squares the map has anything on: its land, and every pillbox, base
  * and start, as minX, minY, maxX, maxY. False for a map of sea alone. */
-static bool viewContentBox(MapPreviewView *v, int box[4]) {
+static bool viewContentBox(MapPreview *mp, int box[4]) {
     int minX = 255, minY = 255, maxX = 0, maxY = 0;
     for (int y = 0; y < 256; y++) {
         for (int x = 0; x < 256; x++) {
-            BYTE t = clientMapPreviewGetTerrain(v->preview, (BYTE)x, (BYTE)y);
+            BYTE t = clientMapPreviewGetTerrain(mp, (BYTE)x, (BYTE)y);
             if (t != DEEP_SEA) {
                 if (x < minX) minX = x;
                 if (x > maxX) maxX = x;
@@ -1161,28 +1161,28 @@ static bool viewContentBox(MapPreviewView *v, int box[4]) {
         }
     }
     {
-        BYTE n = clientMapPreviewGetPillCount(v->preview);
+        BYTE n = clientMapPreviewGetPillCount(mp);
         for (BYTE i = 1; i <= n; i++) {
             BYTE px, py;
-            if (!clientMapPreviewGetPill(v->preview, i, &px, &py, NULL, NULL)) continue;
+            if (!clientMapPreviewGetPill(mp, i, &px, &py, NULL, NULL)) continue;
             if (px < minX) minX = px; if (px > maxX) maxX = px;
             if (py < minY) minY = py; if (py > maxY) maxY = py;
         }
     }
     {
-        BYTE n = clientMapPreviewGetBaseCount(v->preview);
+        BYTE n = clientMapPreviewGetBaseCount(mp);
         for (BYTE i = 1; i <= n; i++) {
             BYTE bx, by;
-            if (!clientMapPreviewGetBase(v->preview, i, &bx, &by, NULL)) continue;
+            if (!clientMapPreviewGetBase(mp, i, &bx, &by, NULL)) continue;
             if (bx < minX) minX = bx; if (bx > maxX) maxX = bx;
             if (by < minY) minY = by; if (by > maxY) maxY = by;
         }
     }
     {
-        BYTE n = clientMapPreviewGetStartCount(v->preview);
+        BYTE n = clientMapPreviewGetStartCount(mp);
         for (BYTE i = 1; i <= n; i++) {
             BYTE sx, sy;
-            if (!clientMapPreviewGetStart(v->preview, i, &sx, &sy, NULL)) continue;
+            if (!clientMapPreviewGetStart(mp, i, &sx, &sy, NULL)) continue;
             if (sx < minX) minX = sx; if (sx > maxX) maxX = sx;
             if (sy < minY) minY = sy; if (sy > maxY) maxY = sy;
         }
@@ -1194,7 +1194,7 @@ static bool viewContentBox(MapPreviewView *v, int box[4]) {
 static void viewAutoFitZoom(MapPreviewView *v, int viewW, int viewH) {
     if (!v->dataLoaded || !v->preview) return;
     int box[4];
-    viewContentBox(v, box);
+    viewContentBox(v->preview, box);
     int minX = box[0], minY = box[1], maxX = box[2], maxY = box[3];
 
     if (maxX < minX || maxY < minY) {
@@ -1298,35 +1298,31 @@ static bool viewWants3d(void) {
     return mapPreviewModeIs3d() && mapPreview3dCanDraw();
 }
 
-/* Hands the parsed map to the 3D picture: each square's tile as the flat
- * preview works it out, but a start's square showing its own ground, every
- * square live and in sight, the mines the map has, the ground under each
- * pillbox and the map's heights. */
-static void viewFeed3d(MapPreviewView *v) {
-    if (v->fed3d || !v->dataLoaded || !v->preview) return;
-    if (!v->view3d) v->view3d = mapPreview3dCreate();
-    if (!v->view3d) return;
-    OverviewMap *om = (OverviewMap *)SDL_calloc(1, sizeof(*om));
-    if (!om) return;
+/* The squares of a parsed map as the 3D picture reads them: each square's
+ * tile as the flat preview works it out, but a start's square showing its
+ * own ground, every square live and in sight, the mines the map has and the
+ * ground under each pillbox. box is the land's bounding box with a square of
+ * sea round it, or the whole map for a map of sea alone. */
+static void viewFill3d(MapPreview *mp, OverviewMap *om, int box[4]) {
     for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
         for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
             BYTE bx = (BYTE)x, by = (BYTE)y;
             BYTE tile;
             BYTE under = OVERVIEW_UNSEEN;
-            if (clientMapPreviewIsPill(v->preview, bx, by)) {
-                tile = viewPillTile(clientMapPreviewGetPillArmourAt(v->preview, bx, by));
-                under = viewCalcGround(v, bx, by);
-            } else if (clientMapPreviewIsBase(v->preview, bx, by)) {
+            if (clientMapPreviewIsPill(mp, bx, by)) {
+                tile = viewPillTile(clientMapPreviewGetPillArmourAt(mp, bx, by));
+                under = viewCalcGround(mp, bx, by);
+            } else if (clientMapPreviewIsBase(mp, bx, by)) {
                 tile = BASE_NEUTRAL;
             } else {
-                tile = viewCalcGround(v, bx, by);
+                tile = viewCalcGround(mp, bx, by);
             }
             /* The mines the map was laid with, as the map editor's 3D view
                shows them; not the ring the game mines round the edge, which
                would put a mine on every one of some nineteen thousand
                squares of open sea and take seconds to build; the 3D
                picture marks that ring on its squares instead. */
-            BYTE raw = clientMapPreviewGetTerrain(v->preview, bx, by);
+            BYTE raw = clientMapPreviewGetTerrain(mp, bx, by);
             bool mined = raw >= MINE_START && raw <= MINE_END;
             om->tile[x][y] = tile;
             om->under[x][y] = under;
@@ -1334,8 +1330,7 @@ static void viewFeed3d(MapPreviewView *v) {
                 (mined ? OVERVIEW_F_MINE : 0));
         }
     }
-    int box[4];
-    if (viewContentBox(v, box)) {
+    if (viewContentBox(mp, box)) {
         /* A square of sea round the land, as the flat framing leaves. */
         box[0] = box[0] > 0 ? box[0] - 1 : 0;
         box[1] = box[1] > 0 ? box[1] - 1 : 0;
@@ -1345,6 +1340,38 @@ static void viewFeed3d(MapPreviewView *v) {
         box[0] = box[1] = 0;
         box[2] = box[3] = 255;
     }
+}
+
+extern "C" bool mapPreviewViewRead3d(const char *path, OverviewMap *om,
+                                     uint8_t *heights, int box[4]) {
+    if (path == nullptr || om == nullptr || box == nullptr) return false;
+    MapPreview *mp = clientMapPreviewLoadFromFile(path);
+    if (mp == nullptr) return false;
+    SDL_memset(om, 0, sizeof(*om));
+    viewFill3d(mp, om, box);
+    if (heights != nullptr) {
+        const struct mapObj *mo = clientMapPreviewMap(mp);
+        if (mo != nullptr) {
+            SDL_memcpy(heights, &mo->height[0][0],
+                       MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+        } else {
+            SDL_memset(heights, 0, MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+        }
+    }
+    clientMapPreviewDestroy(mp);
+    return true;
+}
+
+/* Hands the parsed map to the 3D picture (viewFill3d), with its starts and
+ * its heights. */
+static void viewFeed3d(MapPreviewView *v) {
+    if (v->fed3d || !v->dataLoaded || !v->preview) return;
+    if (!v->view3d) v->view3d = mapPreview3dCreate();
+    if (!v->view3d) return;
+    OverviewMap *om = (OverviewMap *)SDL_calloc(1, sizeof(*om));
+    if (!om) return;
+    int box[4];
+    viewFill3d(v->preview, om, box);
     MapPreviewStart starts[MAX_TANKS];
     int startCount = 0;
     BYTE n = clientMapPreviewGetStartCount(v->preview);

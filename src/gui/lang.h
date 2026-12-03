@@ -3853,6 +3853,72 @@
 #define STR_DLGSETTINGS_3D_CAMERA                4055
 #define STR_DLGSETTINGS_3D_MARKERS               4056
 #define STR_DLGSETTINGS_3D_SKY                   4057
+/* The 3D (Experimental) tab's Benchmark section: its headings, choices and
+ * buttons, the line shown over a run, the results' columns and header, and
+ * why a run has no figures. */
+#define STR_BENCH3D_HEADING                      4058
+#define STR_BENCH3D_INTRO                        4059
+#define STR_BENCH3D_RESOLUTION                   4060
+#define STR_BENCH3D_SKIN                         4061
+#define STR_BENCH3D_QUALITY                      4062
+#define STR_BENCH3D_RES_WINDOW                   4063
+#define STR_BENCH3D_Q_LOW                        4064
+#define STR_BENCH3D_Q_MEDIUM                     4065
+#define STR_BENCH3D_Q_HIGH                       4066
+#define STR_BENCH3D_Q_ULTRA                      4067
+#define STR_BENCH3D_QUICK                        4068
+#define STR_BENCH3D_FULL                         4069
+#define STR_BENCH3D_COUNT_ONE                    4070
+#define STR_BENCH3D_COUNT_MANY                   4071
+#define STR_BENCH3D_MINUTE_ONE                   4072
+#define STR_BENCH3D_MINUTES                      4073
+#define STR_BENCH3D_RUN                          4074
+#define STR_BENCH3D_WHY_IN_GAME                  4075
+#define STR_BENCH3D_WHY_NO_3D                    4076
+#define STR_BENCH3D_WHY_RESTART                  4077
+#define STR_BENCH3D_WHY_NOTHING                  4078
+#define STR_BENCH3D_WHY_TOO_MANY                 4079
+#define STR_BENCH3D_RUN_LINE                     4080
+#define STR_BENCH3D_SECONDS_LEFT                 4081
+#define STR_BENCH3D_GETTING_READY                4082
+#define STR_BENCH3D_STOP_HINT                    4083
+#define STR_BENCH3D_COL_AVG                      4084
+#define STR_BENCH3D_COL_LOW                      4085
+#define STR_BENCH3D_COL_MIN                      4086
+#define STR_BENCH3D_COL_MAX                      4087
+#define STR_BENCH3D_COL_MEDIAN                   4088
+#define STR_BENCH3D_COL_CPU                      4089
+#define STR_BENCH3D_COL_WAIT                     4090
+#define STR_BENCH3D_COL_TRIANGLES                4091
+#define STR_BENCH3D_COL_DRAWS                    4092
+#define STR_BENCH3D_COL_READY                    4093
+#define STR_BENCH3D_COL_ERROR                    4094
+#define STR_BENCH3D_TABLE_TIP                    4095
+#define STR_BENCH3D_COPY                         4096
+#define STR_BENCH3D_SAVE                         4097
+#define STR_BENCH3D_COPIED                       4098
+#define STR_BENCH3D_SAVED                        4099
+#define STR_BENCH3D_SAVE_FAILED                  4100
+#define STR_BENCH3D_STOPPED_NOTE                 4101
+#define STR_BENCH3D_TITLE                        4102
+#define STR_BENCH3D_H_GPU                        4103
+#define STR_BENCH3D_H_OS                         4104
+#define STR_BENCH3D_H_BUILD                      4105
+#define STR_BENCH3D_H_SCENE                      4106
+#define STR_BENCH3D_H_LENGTH                     4107
+#define STR_BENCH3D_H_DATE                       4108
+#define STR_BENCH3D_STATIC_SCENE                 4109
+#define STR_BENCH3D_LENGTH_TEXT                  4110
+#define STR_BENCH3D_ERR_STOPPED                  4111
+#define STR_BENCH3D_ERR_SKIN                     4112
+#define STR_BENCH3D_ERR_MAP                      4113
+#define STR_BENCH3D_ERR_VIEW                     4114
+#define STR_BENCH3D_ERR_NOT_READY                4115
+#define STR_BENCH3D_ERR_NO_PICTURE               4116
+/* The 3D (Experimental) tab's Benchmark row: the button that opens the
+ * benchmark's window, and the line beside it saying what it does. */
+#define STR_BENCH3D_OPEN                         4138
+#define STR_BENCH3D_OPEN_NOTE                    4139
 
 /* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
  * the AI players or of the whole game began or ended). {player} is the player

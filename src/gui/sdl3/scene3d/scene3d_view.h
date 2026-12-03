@@ -276,6 +276,12 @@ void scene3dViewSetClouds(Scene3dView *v, bool on);
  * sky's own. On unless set; off, they are seen from above only. */
 void scene3dViewSetCloudsOverhead(Scene3dView *v, bool on);
 
+/* The time the next frames are drawn at, in seconds: what moves the water's
+ * waves, the clouds and the trees' sway (Scene3dGpuFrame.time). A host that
+ * wants the same motion on every run gives its own clock each frame; 0, as
+ * a view starts, is the drawer's own clock. Kept until it is given again. */
+void scene3dViewSetClock(Scene3dView *v, float seconds);
+
 /* Whether birds fly up out of a forest when a shell bursts in it, a tree is
  * felled or a tank drives in, all in sight, at high quality. On unless set;
  * a view a map is edited in turns them off. */
@@ -637,6 +643,11 @@ struct SDL_Texture *scene3dViewSquarePicture(Scene3dView *v, int slot,
  * chunks and models it drew. Any pointer may be NULL. */
 void scene3dViewStats(const Scene3dView *v, float *renderMs, int *chunksDrawn,
                       int *modelsDrawn);
+
+/* What the last render's frame cost the drawer: its draw calls and
+ * triangles (Scene3dGpuStats in scene3d_gpu.h). Zeroed for no view. */
+struct Scene3dGpuStats;
+void scene3dViewGpuStats(const Scene3dView *v, struct Scene3dGpuStats *out);
 
 #ifdef __cplusplus
 }

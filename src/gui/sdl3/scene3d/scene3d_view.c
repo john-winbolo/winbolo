@@ -426,6 +426,9 @@ struct Scene3dView {
    * whether they are also drawn overhead when it is below. */
   bool  clouds;
   bool  cloudsOverhead;
+  /* The time a host draws its frames at (scene3dViewSetClock); 0 for the
+   * drawer's own clock. */
+  float clock;
   /* Colours a host gave for the players' tanks, in place of the self, ally
    * and enemy ones. */
   uint8_t playerRgba[MAX_TANKS][4];
@@ -2901,7 +2904,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   int total = 0;
   /* The time the frame is drawn at, which the water's waves move by, read
    * once so that a boat riding them is placed by the same. */
-  float frameTime = scene3dGpuClock(0.0f);
+  float frameTime = scene3dGpuClock(v->clock);
   if (om != NULL && !blackout) {
     scene3dEntitiesAdvanceIn(v->entities, dt);
     scene3dEntitiesSetSwellTimeIn(v->entities, frameTime);
@@ -3711,6 +3714,12 @@ void scene3dViewSetClouds(Scene3dView *v, bool on) {
   }
 }
 
+void scene3dViewSetClock(Scene3dView *v, float seconds) {
+  if (v != NULL) {
+    v->clock = seconds > 0.0f ? seconds : 0.0f;
+  }
+}
+
 void scene3dViewSetBirds(Scene3dView *v, bool on) {
   if (v != NULL) {
     scene3dEntitiesSetBirdsIn(v->entities, on);
@@ -4265,4 +4274,13 @@ void scene3dViewStats(const Scene3dView *v, float *renderMs, int *chunksDrawn,
   if (renderMs != NULL) *renderMs = v != NULL ? v->statMs : 0.0f;
   if (chunksDrawn != NULL) *chunksDrawn = v != NULL ? v->statChunks : 0;
   if (modelsDrawn != NULL) *modelsDrawn = v != NULL ? v->statModels : 0;
+}
+
+void scene3dViewGpuStats(const Scene3dView *v, Scene3dGpuStats *out) {
+  if (out == NULL) return;
+  if (v == NULL || v->gpu == NULL) {
+    memset(out, 0, sizeof *out);
+    return;
+  }
+  scene3dGpuFrameStats(v->gpu, out);
 }

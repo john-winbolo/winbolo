@@ -121,6 +121,28 @@ bool mapPreview3dProject(const MapPreview3d *p, float mapX, float mapY,
 bool mapPreview3dPick(const MapPreview3d *p, float px, float py, int *mapX,
                       int *mapY);
 
+/* A scene held the same on every run, for the 3D view's benchmark: the
+ * camera given here in place of the preview's own (no framing, and a still
+ * picture is drawn again every frame like any other), the quality given at
+ * any of the four levels, painted ground, the clouds on whatever the player
+ * has chosen, no tanks on the starts, and the view's clock and step (dt,
+ * seconds) the host's own (scene3dViewSetClock). The host gives it again
+ * before each picture; NULL goes back to the preview's own. The first
+ * picture of a map still waits for its ground, as above. */
+typedef struct MapPreview3dFixed {
+  Scene3dFreeCam cam;
+  int            quality;  /* SCENE3D_VIEW_QUALITY_* */
+  float          clock;
+  float          dt;
+} MapPreview3dFixed;
+void mapPreview3dSetFixed(MapPreview3d *p, const MapPreview3dFixed *fixed);
+
+/* What the last picture cost: the view's own milliseconds on the CPU
+ * (scene3dViewStats) and the frame's triangles and draw calls
+ * (scene3dViewGpuStats). Zeros before a picture. Any pointer may be NULL. */
+void mapPreview3dFrameStats(const MapPreview3d *p, float *cpuMs,
+                            uint32_t *triangles, int *draws);
+
 /* How long the last map took from being given to its first picture handed
  * out, in milliseconds of wall clock, and how long the longest frame of
  * that took; 0 until then. */

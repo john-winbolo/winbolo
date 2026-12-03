@@ -39,6 +39,7 @@
 #include "mapview.h"
 #include "sdl3draw.h"
 #include "tileloader.h"
+#include "scene3d/scene3d_gpu.h"
 #include "scene3d/scene3d_view.h"
 #include "scene3d/scene3d_view_parts.h"
 #include "scene3d/scene3d_palette.h"
@@ -125,6 +126,11 @@ struct MapPreview3d {
   uint64_t        lastSkinSerial;
   bool            lastStartTanks;
   Uint64          movedNs, drawnNs;
+
+  /* A scene held for a benchmark (mapPreview3dSetFixed): its camera,
+   * quality and clock in place of the preview's own. */
+  bool              fixedOn;
+  MapPreview3dFixed fixed;
 };
 
 /* A device the preview's view could not be made on, so it is not tried on
@@ -430,6 +436,42 @@ static int previewQuality(void) {
   return q;
 }
 
+/* The quality the next picture is drawn at: a held scene's own, any of the
+   four, or the preview's. */
+static int drawnQuality(const MapPreview3d *p) {
+  if (!p->fixedOn) {
+    return previewQuality();
+  }
+  int q = p->fixed.quality;
+  if (q < SCENE3D_VIEW_QUALITY_LOW) q = SCENE3D_VIEW_QUALITY_LOW;
+  if (q > SCENE3D_VIEW_QUALITY_ULTRA) q = SCENE3D_VIEW_QUALITY_ULTRA;
+  return q;
+}
+
+void mapPreview3dSetFixed(MapPreview3d *p, const MapPreview3dFixed *fixed) {
+  if (p == NULL) {
+    return;
+  }
+  p->fixedOn = fixed != NULL;
+  if (fixed != NULL) {
+    p->fixed = *fixed;
+  }
+}
+
+void mapPreview3dFrameStats(const MapPreview3d *p, float *cpuMs,
+                            uint32_t *triangles, int *draws) {
+  Scene3dGpuStats stats;
+  memset(&stats, 0, sizeof stats);
+  float ms = 0.0f;
+  if (p != NULL && p->view != NULL) {
+    scene3dViewStats(p->view, &ms, NULL, NULL);
+    scene3dViewGpuStats(p->view, &stats);
+  }
+  if (cpuMs != NULL) *cpuMs = ms;
+  if (triangles != NULL) *triangles = stats.triangles;
+  if (draws != NULL) *draws = stats.draws;
+}
+
 SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
                                 int w, int h) {
   if (p == NULL || renderer == NULL || !p->haveMap || w < 1 || h < 1 ||
@@ -443,7 +485,7 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
     p->mapNew = false;
     p->lastNs = 0;
   }
-  if (w != p->framedW || h != p->framedH) {
+  if (!p->fixedOn && (w != p->framedW || h != p->framedH)) {
     mapPreviewCamFrame(&p->cam, p->box[0], p->box[1], p->box[2], p->box[3],
                        (float)w, (float)h);
     p->framedW = w;
@@ -452,10 +494,10 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   syncTiles(p);
 
   Uint64 now = SDL_GetTicksNS();
-  if (p->ready && p->lastTex != NULL) {
+  if (!p->fixedOn && p->ready && p->lastTex != NULL) {
     bool same = w == p->lastW && h == p->lastH &&
                 memcmp(&p->cam.cam, &p->lastCam, sizeof p->lastCam) == 0 &&
-                previewQuality() == p->lastQuality &&
+                drawnQuality(p) == p->lastQuality &&
                 gameFrontView3dTiles == p->lastTiles &&
                 p->tilesGen == p->lastTilesGen &&
                 p->skin.serial == p->lastSkinSerial &&
@@ -470,18 +512,27 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   float dt = (p->lastNs == 0) ? 0.0f : (float)(now - p->lastNs) / 1.0e9f;
   if (dt > 0.25f) dt = 0.25f;
   p->lastNs = now;
+  /* A held scene: the host's camera, time and step, painted ground and the
+     clouds, the same whatever the player has chosen. */
+  const Scene3dFreeCam *cam = p->fixedOn ? &p->fixed.cam : &p->cam.cam;
+  if (p->fixedOn) {
+    dt = p->fixed.dt;
+  }
+  scene3dViewSetClouds(p->view, p->fixedOn);
+  scene3dViewSetClock(p->view, p->fixedOn ? p->fixed.clock : 0.0f);
 
-  scene3dViewSetGroundTiles(p->view, gameFrontView3dTiles);
-  scene3dViewSetQuality(p->view, previewQuality());
-  scene3dViewSetSlide(p->view, p->cam.cam.slide);
-  scene3dViewSetZoom(p->view, p->cam.cam.zoom);
-  scene3dViewSetFocus(p->view, p->cam.cam.x, p->cam.cam.y, p->cam.cam.heading);
+  scene3dViewSetGroundTiles(p->view, p->fixedOn ? false : gameFrontView3dTiles);
+  scene3dViewSetQuality(p->view, drawnQuality(p));
+  scene3dViewSetSlide(p->view, cam->slide);
+  scene3dViewSetZoom(p->view, cam->zoom);
+  scene3dViewSetFocus(p->view, cam->x, cam->y, cam->heading);
 
   Scene3dViewParts parts;
   memset(&parts, 0, sizeof parts);
   parts.map = p->map;
   parts.heights = p->haveHeights ? p->heights : NULL;
-  parts.tanks = p->startTanks && p->startCount > 0 ? &p->tanks : NULL;
+  parts.tanks = !p->fixedOn && p->startTanks && p->startCount > 0
+                    ? &p->tanks : NULL;
   Uint64 began = SDL_GetTicksNS();
   SDL_Texture *tex = scene3dViewRenderParts(p->view, &parts, w, h, dt);
   float frameMs = (float)(SDL_GetTicksNS() - began) / 1.0e6f;
@@ -531,7 +582,7 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   p->lastW = w;
   p->lastH = h;
   p->lastCam = p->cam.cam;
-  p->lastQuality = previewQuality();
+  p->lastQuality = drawnQuality(p);
   p->lastTiles = gameFrontView3dTiles;
   p->lastTilesGen = p->tilesGen;
   p->lastSkinSerial = p->skin.serial;

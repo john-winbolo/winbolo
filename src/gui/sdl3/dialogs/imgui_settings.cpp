@@ -65,6 +65,9 @@ extern "C" {
 #include "../../../steam/steam_wrapper.h"
 #include "../workshop_sync.h"  /* workshopSyncGeneration — the skin picker */
 #include "imgui_settings.h"
+#if defined(WINBOLO_SCENE3D)
+#include "imgui_bench3d.h"
+#endif
 #include "imgui_keyboard.h"
 #include "imgui_keysetup.h"
 #include "imgui_winbolonet.h"
@@ -2133,6 +2136,7 @@ extern "C" void imguiSettingsRender3dTab(SettingsRenderCtx *ctx) {
     view3dMarkersSection();
     view3dSkySection();
     view3dSightAndFocus();
+    imguiBench3dSection(ctx);
 }
 #endif
 
@@ -3140,6 +3144,21 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
     bool        pendingSkinReload = false;
 
     while (running) {
+#if defined(WINBOLO_SCENE3D)
+        /* The 3D benchmark's runs have the window to themselves, at no frame
+           cap, with the background game held where it is. */
+        if (imguiBench3dRunning()) {
+            bool close = false, quitApp = false;
+            imguiBench3dShellFrame(window, renderer, &close, &quitApp);
+            if (close) running = false;
+            /* As the event loop below takes a quit: handed back to the tool,
+               or to the game's own quit. */
+            if (quitApp && inTool) quitForTool = true;
+            if (quitApp && !inTool) dialogRequestQuit();
+            lastTickTime = SDL_GetTicks();
+            continue;
+        }
+#endif
         Uint64 frameCapStart = dialogFrameCapBegin();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -3484,6 +3503,13 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
         ImGui::End(); /* ##SettingsPanel */
         ImGui::End(); /* ##SettingsBg */
 
+#if defined(WINBOLO_SCENE3D)
+        /* The Benchmark window, over the panel. Drawn after the panel's
+           Close row, so the Escape that closes the window is not also seen
+           there as closing Settings. */
+        imguiBench3dPopup(&ctx);
+#endif
+
         sdl3ImguiView3dSwitchNotice();
         dialogDrawNavOutline();
         keyboardUpdate();   /* controller text entry for this dialog's fields */
@@ -3631,6 +3657,13 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
      * it. The in-game overlay needs no such call: the game loop keeps
      * ticking. */
     voiceSettingsSectionClosed();
+#endif
+
+#if defined(WINBOLO_SCENE3D)
+    /* Runs still going when the window closed are stopped, putting back the
+     * skin and VSync before the settings are written below; their results go
+     * with the dialog. */
+    imguiBench3dDialogClosed();
 #endif
 
     /* Flush the in-memory settings (player name, address/ports, language,

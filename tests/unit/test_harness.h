@@ -5853,6 +5853,14 @@ int run_scene3d_freecam(void);
  * (test_map_preview_cam.c). */
 int run_map_preview_cam_fit(void);
 int run_map_preview_cam_reset(void);
+/* The 3D view's benchmark: the figures from frame times, the runs from
+ * the ticked boxes, the camera's path, the results' text and the opening
+ * and closing of its window (test_bench3d.c). */
+int run_bench3d_stats(void);
+int run_bench3d_plan(void);
+int run_bench3d_path(void);
+int run_bench3d_text(void);
+int run_bench3d_popup(void);
 /* The map editor's 3D view's camera: a tilt keeps the eye, and the zoom
  * steps go on from where it left it (test_mapeditor_cam3d.c). */
 int run_mapedit_cam3d_tilt(void);
