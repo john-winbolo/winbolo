@@ -285,8 +285,8 @@ bool clientSimHasTransport(const ClientSim *cs) {
 
 /* === Transport time ===
  * The calls below that hand work to the transport add their wall-clock
- * time to cs->netBusyNs, which the System Info panel shows as Com
- * Processing. Only the outermost timed call on the stack counts. */
+ * time to cs->netBusyNs, which the System Info panel shows as its Network
+ * row. Only the outermost timed call on the stack counts. */
 
 static void clientSimNetBusyBegin(ClientSim *cs) {
   if (cs->netBusyDepth++ == 0) {

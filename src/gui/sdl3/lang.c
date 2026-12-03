@@ -122,7 +122,7 @@ static const LangEntry langTable[] = {
     {280,  "System Info"},
     {281,  "CPU Usage:"},
     {282,  "Sim Modeling:"},
-    {283,  "Com Processing:"},
+    {283,  "Network:"},
     {286,  "Total:"},
     {289,  "To join an internet Bolo game, you must give the name (or IP address) of a host machine running Bolo, and the UDP port number of the Bolo process on that machine."},
     {290,  "Join"},
