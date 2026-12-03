@@ -334,6 +334,16 @@
  * the stripes between, as the built-in builder's parachute has them */
 #define SCENE3D_PAL_FX_CHUTE_CLOTH       242, 240, 230
 #define SCENE3D_PAL_FX_CHUTE_STRIPE      228, 100, 48
+/* The life about the water at high and ultra quality (scene3d_entities.c):
+ * a gull's body and the grey of its wings, a duck's plain brown, near the
+ * forest bird's, and its head only a shade darker and greener, and a bubble
+ * coming up through a swamp's standing water. Small and pale or drab, so none
+ * of them can be taken for anything in the game. */
+#define SCENE3D_PAL_FX_GULL              226, 228, 224
+#define SCENE3D_PAL_FX_GULL_WING         164, 170, 174
+#define SCENE3D_PAL_FX_DUCK              88, 78, 64
+#define SCENE3D_PAL_FX_DUCK_HEAD         72, 70, 58
+#define SCENE3D_PAL_FX_BUBBLE            124, 128, 112
 
 /* The small things on the plain look's ground, and the plain look's
  * buildings' and ground's bits (scene3d_ground.c). Each goes with the

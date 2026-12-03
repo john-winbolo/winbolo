@@ -72,6 +72,7 @@
 
 #include "../scene3d_palette.h"
 #include "../scene3d_palette_names.h"
+#include "../scene3d_swamp_pool.h"
 
 /* A colour of the miniature look's palette as a float3, 0..1, by its
  * number (SCENE3D_PALI_* in scene3d_palette_names.h): the built-in
@@ -1734,9 +1735,14 @@ float3 ultraForest(float2 p, float pixel, float edge) {
  * is how much of the point is standing water. */
 float3 ultraSwamp(float2 p, float pixel, float edge, out float pool) {
   float time = uShadow.z;
-  float lie = valueNoise(p * 1.7 + 31.7) * 0.65 + valueNoise(p * 4.3 + 2.0) * 0.35;
-  float level = 0.52 + 0.16 * edge;
-  pool = smoothstep(level, level + 0.025 + pixel * 2.0, lie);
+  float lie = valueNoise(p * SCENE3D_SWAMP_POOL_A_SCALE + SCENE3D_SWAMP_POOL_A_SEED) *
+                  SCENE3D_SWAMP_POOL_A_SHARE +
+              valueNoise(p * SCENE3D_SWAMP_POOL_B_SCALE + SCENE3D_SWAMP_POOL_B_SEED) *
+                  SCENE3D_SWAMP_POOL_B_SHARE;
+  float level = SCENE3D_SWAMP_POOL_LEVEL + SCENE3D_SWAMP_POOL_EDGE_RISE * edge;
+  pool = smoothstep(level, level + SCENE3D_SWAMP_POOL_SOFT +
+                               pixel * SCENE3D_SWAMP_POOL_PIXEL_SOFT,
+                    lie);
   float3 mud = PAL(SCENE3D_PALI_SWAMP_MUD) *
                (0.82 + 0.25 * valueNoise(p * 1.3 + 7.0) +
                 0.2 * (ultraLayer(p, 11.0, 0.0, pixel) - 0.5));
@@ -2005,8 +2011,14 @@ float3 ultraGroundLook(float2 p, uint slots, uint own, float pixel,
   }
   /* Where the kinds are read: the point moved a wandering way, so that the
    * borders between them wander. */
-  float2 warp = (float2(valueNoise(p * 1.15 + 7.1), valueNoise(p * 1.15 + 23.9)) - 0.5) * 0.40 +
-                (float2(ultraLayer(p, 3.3, 3.3, pixel), ultraLayer(p, 3.3, 12.2, pixel)) - 0.5) * 0.16;
+  float2 warp = (float2(valueNoise(p * SCENE3D_KINDS_WARP_SCALE + SCENE3D_KINDS_WARP_SEED_X),
+                       valueNoise(p * SCENE3D_KINDS_WARP_SCALE + SCENE3D_KINDS_WARP_SEED_Z)) -
+                0.5) * SCENE3D_KINDS_WARP_AMOUNT +
+               (float2(ultraLayer(p, SCENE3D_KINDS_WARP_FINE_SCALE,
+                                  SCENE3D_KINDS_WARP_FINE_SEED_X, pixel),
+                       ultraLayer(p, SCENE3D_KINDS_WARP_FINE_SCALE,
+                                  SCENE3D_KINDS_WARP_FINE_SEED_Z, pixel)) -
+                0.5) * SCENE3D_KINDS_WARP_FINE_AMOUNT;
   float2 g = p + warp - 0.5;
   float2 cell = floor(g);
   float2 f = g - cell;
@@ -2041,26 +2053,34 @@ float3 ultraGroundLook(float2 p, uint slots, uint own, float pixel,
   /* Each kind stands higher or lower at each point by a noise of its own,
    * and the highest takes the point, blending only with those close to it:
    * a forest's undergrowth creeps out further than the rest. */
-  float na = valueNoise(p * 2.7 + 5.5) * 0.65 + ultraLayer(p, 7.3, 1.1, pixel) * 0.35;
-  float nb = valueNoise(p * 2.3 + 17.9) * 0.65 + ultraLayer(p, 6.1, 8.8, pixel) * 0.35;
-  float4 ha = wa + float4(0.0, 0.35, 0.45, 0.35) *
+  float na = valueNoise(p * SCENE3D_KINDS_NA_SCALE + SCENE3D_KINDS_NA_SEED) *
+                 SCENE3D_KINDS_NA_SHARE +
+             ultraLayer(p, SCENE3D_KINDS_NA_LAYER_SCALE, SCENE3D_KINDS_NA_LAYER_SEED,
+                        pixel) * SCENE3D_KINDS_NA_LAYER_SHARE;
+  float nb = valueNoise(p * SCENE3D_KINDS_NB_SCALE + SCENE3D_KINDS_NB_SEED) *
+                 SCENE3D_KINDS_NB_SHARE +
+             ultraLayer(p, SCENE3D_KINDS_NB_LAYER_SCALE, SCENE3D_KINDS_NB_LAYER_SEED,
+                        pixel) * SCENE3D_KINDS_NB_LAYER_SHARE;
+  float4 ha = wa + float4(0.0, SCENE3D_KINDS_RISE_GRASS, SCENE3D_KINDS_RISE_SWAMP,
+                          SCENE3D_KINDS_RISE_RUBBLE) *
                        (float4(0.5, na, nb, 1.0 - na) - 0.5);
-  float4 hb = wb + float4(0.30, 0.55, 0.30, 0.0) *
+  float4 hb = wb + float4(SCENE3D_KINDS_RISE_BURNT, SCENE3D_KINDS_RISE_FOREST,
+                          SCENE3D_KINDS_RISE_SHORE, 0.0) *
                        (float4(0.5 * (na + nb), 1.0 - nb, nb, 0.5) - 0.5) +
-              float4(0.0, 0.05, 0.0, 0.0);
+              float4(0.0, SCENE3D_KINDS_FOREST_LIFT, 0.0, 0.0);
   /* A kind that is not there at all does not take part. */
   ha = lerp(float4(-9.0, -9.0, -9.0, -9.0), ha, step(1e-6, wa));
   hb = lerp(float4(-9.0, -9.0, -9.0, -9.0), hb, step(1e-6, wb));
   float top = max(max(max(ha.y, ha.z), ha.w), max(max(hb.x, hb.y), hb.z));
-  float band = 0.10 + pixel * 1.5;
+  float band = SCENE3D_KINDS_BAND + pixel * SCENE3D_KINDS_BAND_PIXEL;
   float4 ta = saturate((ha - top + band) / band);
   float4 tb = saturate((hb - top + band) / band);
   float sum = dot(ta, float4(1.0, 1.0, 1.0, 1.0)) + dot(tb, float4(1.0, 1.0, 1.0, 1.0));
   ta /= sum;
   tb /= sum;
   /* Towards the edge of a kind's own ground: 1 where it gives over. */
-  float4 ea = 1.0 - smoothstep(0.55, 0.9, wa);
-  float4 eb = 1.0 - smoothstep(0.55, 0.9, wb);
+  float4 ea = 1.0 - smoothstep(SCENE3D_KINDS_EDGE_FROM, SCENE3D_KINDS_EDGE_TO, wa);
+  float4 eb = 1.0 - smoothstep(SCENE3D_KINDS_EDGE_FROM, SCENE3D_KINDS_EDGE_TO, wb);
 
   float3 c = float3(0.0, 0.0, 0.0);
   if (ta.y > 0.002) {
@@ -3288,8 +3308,10 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
        * river. The puddles lie wherever a slow noise runs high, so they
        * ignore the squares' edges. */
       float2 p = input.worldPos.xz;
-      float lie = valueNoise(p * 1.9 + 31.7) * 0.7 + valueNoise(p * 4.3) * 0.3;
-      float pool = smoothstep(0.735, 0.765, lie);
+      float lie = valueNoise(p * SCENE3D_SWAMP_PUDDLE_A_SCALE + SCENE3D_SWAMP_PUDDLE_A_SEED) *
+                      SCENE3D_SWAMP_PUDDLE_A_SHARE +
+                  valueNoise(p * SCENE3D_SWAMP_PUDDLE_B_SCALE) * SCENE3D_SWAMP_PUDDLE_B_SHARE;
+      float pool = smoothstep(SCENE3D_SWAMP_PUDDLE_FROM, SCENE3D_SWAMP_PUDDLE_TO, lie);
       float mudFine = valueNoise(p * 11.0);
       mudFine = lerp(0.5, mudFine, saturate(1.0 - pixel * 14.0));
       float mudBroad = valueNoise(p * 1.3 + 7.0);
@@ -3316,7 +3338,8 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
       /* The puddle takes the mud's own colour, darker and a little greyer,
        * so remembered swamp dims with the rest of its square. */
       float3 puddle = muddy * float3(0.50, 0.60, 0.62) * (0.9 + 0.2 * ripple);
-      float rim = smoothstep(0.68, 0.735, lie) * (1.0 - pool);
+      float rim = smoothstep(SCENE3D_SWAMP_PUDDLE_RIM, SCENE3D_SWAMP_PUDDLE_FROM, lie) *
+                  (1.0 - pool);
       float3 marsh = lerp(mud * (1.0 - 0.18 * rim), puddle, pool);
       colour.rgb = lerp(colour.rgb, marsh, wet);
     }

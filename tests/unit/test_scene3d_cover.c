@@ -372,3 +372,92 @@ done:
     scene3dMeshFree(&b);
     return rc;
 }
+
+/* ---- swamps built as marsh ---- */
+
+/* The cover's vertices whose foot square is (mx, my)'s column x, counted
+ * over the rows y0..y1, and of them how many sway (U_TUFT_SWAY added). */
+static void marshCount(const Scene3dMesh *m, int x, int y0, int y1,
+                       uint32_t *tufts, uint32_t *sway) {
+    uint32_t i;
+    *tufts = *sway = 0;
+    for (i = 0; i < m->vertCount; i++) {
+        const Scene3dVertex *v = &m->verts[i];
+        if (!SCENE3D_VERTEX_NAMED(v) ||
+            SCENE3D_VERTEX_MATERIAL(v->tag[0]) != SCENE3D_MATERIAL_TUFT ||
+            (int)floorf(v->pos[0]) != x || (int)floorf(v->pos[2]) < y0 ||
+            (int)floorf(v->pos[2]) > y1) {
+            continue;
+        }
+        (*tufts)++;
+        if (v->tag[1] >= 7.5f) (*sway)++;
+    }
+}
+
+/* In each look, swamps built as marsh: the same every time; ground with no
+ * swamp exactly as before; reeds thicker in the swamp's squares beside water
+ * than before and thinner inside it; and in the plain look, swaying. */
+int run_scene3d_ground_marsh(void) {
+    OverviewMap *om = coverMap(SWAMP), *grass = coverMap(GRASS);
+    Scene3dGroundSeen *seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));
+    Scene3dMesh before, marsh, again;
+    int rc = 0, pass, x, y, inside0 = CX0 + 2, inside1 = CX0 + 5;
+    const int edge = CX0 + 7;
+
+    scene3dMeshInit(&before);
+    scene3dMeshInit(&marsh);
+    scene3dMeshInit(&again);
+    UT_CHECK(om != NULL && grass != NULL && seen != NULL);
+    /* Swamp on the chunk's west half, river on its east. */
+    for (x = CX0 + 8; x < CX0 + SCENE3D_CHUNK_SQUARES; x++) {
+        for (y = CY0; y < CY0 + SCENE3D_CHUNK_SQUARES; y++) om->tile[x][y] = RIVER;
+    }
+    for (pass = 0; pass < 2; pass++) {
+        uint32_t t0, s0, t1, s1, i0, i1, k;
+        bool miniature = pass == 1;
+        scene3dGroundSeenReset(seen);
+        scene3dGroundSeenSetDetail(seen, true);
+        scene3dGroundSeenSetMiniature(seen, miniature);
+        scene3dGroundSeenSetMarsh(seen, false);
+        UT_CHECK(buildCover(seen, &before, om));
+        UT_CHECK(buildCover(seen, &again, grass));
+        UT_CHECK(scene3dGroundSeenSetMarsh(seen, true));
+        UT_CHECK(!scene3dGroundSeenSetMarsh(seen, true));
+        UT_CHECK(buildCover(seen, &marsh, grass));
+        UT_CHECK_MSG(coverSame(&marsh, &again), "pass %d: grass changed", pass);
+        UT_CHECK(buildCover(seen, &marsh, om));
+        UT_CHECK(buildCover(seen, &again, om));
+        UT_CHECK_MSG(coverSame(&marsh, &again), "pass %d: not the same twice",
+                     pass);
+        UT_CHECK_MSG(!coverSame(&marsh, &before), "pass %d: no change", pass);
+
+        /* Beside the river: more than before. */
+        marshCount(&before, edge, CY0 + 1, CY0 + 14, &t0, &s0);
+        marshCount(&marsh, edge, CY0 + 1, CY0 + 14, &t1, &s1);
+        UT_CHECK_MSG(t1 > t0 + t0 / 2, "pass %d: %u by the water, %u before",
+                     pass, t1, t0);
+        if (!miniature) {
+            UT_CHECK_MSG(s0 == 0 && s1 == t1, "pass %d: %u of %u sway", pass,
+                         s1, t1);
+        }
+        /* Inside: fewer than before. */
+        i0 = i1 = 0;
+        for (k = (uint32_t)inside0; k <= (uint32_t)inside1; k++) {
+            marshCount(&before, (int)k, CY0 + 2, CY0 + 13, &t0, &s0);
+            marshCount(&marsh, (int)k, CY0 + 2, CY0 + 13, &t1, &s1);
+            i0 += t0;
+            i1 += t1;
+        }
+        UT_CHECK_MSG(i1 < i0 && i1 > 0, "pass %d: %u inside, %u before", pass,
+                     i1, i0);
+    }
+
+done:
+    scene3dMeshFree(&before);
+    scene3dMeshFree(&marsh);
+    scene3dMeshFree(&again);
+    free(seen);
+    free(om);
+    free(grass);
+    return rc;
+}

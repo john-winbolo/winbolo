@@ -235,6 +235,23 @@ typedef enum Scene3dGroundKind {
 
 Scene3dGroundKind scene3dGroundKindOfTile(uint8_t tile);
 
+/* The kinds of ground the miniature look's drawer tells apart (U_KIND_* in
+ * shaders/scene3d.frag.hlsl), and which a square of each kind of ground is. */
+#define SCENE3D_LOOK_KIND_NONE   0u /* a wall, or nothing seen */
+#define SCENE3D_LOOK_KIND_GRASS  1u
+#define SCENE3D_LOOK_KIND_SWAMP  2u
+#define SCENE3D_LOOK_KIND_RUBBLE 3u
+#define SCENE3D_LOOK_KIND_CRATER 4u
+#define SCENE3D_LOOK_KIND_FOREST 5u
+#define SCENE3D_LOOK_KIND_WATER  6u /* a bank and the bed under water */
+#define SCENE3D_LOOK_KIND_ROAD   7u /* a road, a bridge or a base: a worn verge */
+unsigned scene3dGroundLookKind(Scene3dGroundKind kind);
+
+/* The surface (SCENE3D_SURFACE_*) whose image a square of a kind of ground
+ * blends into its neighbours, as painted ground is built: -1 for a square
+ * that lends its neighbours none (a wall, or nothing seen). */
+int scene3dGroundBlendSurface(Scene3dGroundKind kind);
+
 /* For a pillbox tile, its armour 0..15 and whether it is friendly. False for
  * any other tile. */
 bool scene3dGroundPillOfTile(uint8_t tile, int *armour, bool *friendly);
@@ -490,6 +507,11 @@ typedef struct Scene3dGroundSeen {
      wrecks and rubble; 0, as a zeroed record has, for the plain look:
      scene3dGroundSeenSetMiniature. */
   uint8_t              miniature;
+  /* 1 when its chunks' swamps are built as marsh: reeds thick along the
+     water and thin inside, swaying in the plain look too (high and ultra
+     quality); 0, as a zeroed record has, for every swamp square alike:
+     scene3dGroundSeenSetMarsh. */
+  uint8_t              marsh;
   /* The miniature look's palette its chunks are built with, when
      havePalette is 1; the built-in one otherwise:
      scene3dGroundSeenSetPalette. */
@@ -570,6 +592,11 @@ void scene3dGroundSetSurfaces(uint32_t surfaces);
  * out of date. scene3dGroundSetMiniature is the same for chunks built with no
  * record. Ground from a tile sheet is the same either way. */
 bool scene3dGroundSeenSetMiniature(Scene3dGroundSeen *seen, bool on);
+/* Whether its chunks' swamps are built as marsh (see marsh above). True
+ * when that changed, and its chunks are to be built again. */
+bool scene3dGroundSeenSetMarsh(Scene3dGroundSeen *seen, bool on);
+/* The same for chunks built with no record. */
+void scene3dGroundSetMarsh(bool on);
 void scene3dGroundSetMiniature(bool on);
 
 /* The miniature look's palette the chunks built with this record are built

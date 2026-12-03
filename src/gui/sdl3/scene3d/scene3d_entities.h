@@ -227,6 +227,23 @@
  *             going off end them. Missed: nothing is made
  *             up; an event while three are flying makes
  *             none.
+ *    Life about the water  At high and ultra quality, made up
+ *             by the view round the player's tank (14 squares
+ *             each way), on squares in sight only, each from
+ *             where it is and the clock: a bubble now and then
+ *             in a swamp (at most three at once), a pair of
+ *             gulls, now and then three, wheeling high over
+ *             open sea near a coast (at most two pairs), and
+ *             two to four ducks sitting on calm river (at most
+ *             two groups). Ducks fly off when an explosion is
+ *             first seen within 3 squares of them or a listed
+ *             tank comes within 2.5, and that area has none
+ *             for two minutes and until its next turn. The
+ *             birds go with the birds setting, and a skin
+ *             with no gull or duck of its own hides them
+ *             (scene3dEntitiesSetWaterBirdsIn). Missed:
+ *             nothing in the lists is made, and none of it
+ *             answers anything the lists do not show.
  *
  *  Tanks leave track marks on grass, swamp and rubble, and
  *  explosions a faint stain of soot, both kept as one mesh
@@ -679,6 +696,26 @@ void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin);
  * have on land as well as its splash, to set the two looks side by side.
  * Off at the start, and kept across a reset. */
 void scene3dEntitiesSetWaterFireIn(Scene3dEntityState *state, bool on);
+/* How the swamp's water is drawn, so that a bubble comes up only from it
+ * (scene3d_swamp.h): images has bit SCENE3D_SURFACE_* set for each surface
+ * of painted ground a skin gives an image for; water is the skin's mask of
+ * its swamp image's water (3d/ground_swamp_water.png), side by side from the
+ * north-west corner, 0 ground to 255 water, or NULL for none; repeat is how
+ * many squares a copy of the swamp image covers. The mask is copied, brought
+ * down to SCENE3D_ENTITY_SWAMP_SIDE across. With a swamp image and no mask
+ * no bubble comes up. Nothing at the start (the view's own swamp), and kept
+ * across a reset. */
+#define SCENE3D_ENTITY_SWAMP_SIDE 64
+void scene3dEntitiesSetSwampIn(Scene3dEntityState *state, uint32_t images,
+                               const uint8_t *water, int side, float repeat);
+void scene3dEntitiesSetSwamp(uint32_t images, const uint8_t *water, int side,
+                             float repeat);
+/* Whether swamp square (mx, my) shows water a bubble can come up from, as
+ * the swamp is drawn now: false on a square of mud, or one that is not
+ * swamp. Mines and sight aside. The still tool marks the squares that
+ * cannot (--mark-bubbles). */
+bool scene3dEntitiesSwampBubblesIn(Scene3dEntityState *state,
+                                   const OverviewMap *om, int mx, int my);
 /* How a builder comes down to the ground, SCENE3D_LANDING_* (BuilderLanding
  * in a skin's [Scene3d]): under his parachute, which falls in round him as
  * he lands, or on the craft that a skin's builder_chute.glb is, which flies
@@ -722,9 +759,22 @@ typedef struct Scene3dModelKey {
 int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
                                   uint32_t quality, Scene3dModelKey *out,
                                   int max);
-/* Whether birds fly up out of forests (see Birds above). On at the start,
- * and kept across a reset. */
+/* Whether birds fly up out of forests (see Birds above), and gulls and
+ * ducks are about the water at high and ultra quality. On at the start, and
+ * kept across a reset. */
 void scene3dEntitiesSetBirdsIn(Scene3dEntityState *state, bool on);
+/* Whether the gulls and the ducks about the water are drawn at all, as the
+ * skin decides (scene3dSkinWaterBirds): a skin with 3D files of its own that
+ * gives no gull.glb has no gulls, and one without both duck files no ducks.
+ * Both on at the start, and kept across a reset. The birds setting
+ * (scene3dEntitiesSetBirdsIn) turns them off whatever this says. */
+void scene3dEntitiesSetWaterBirdsIn(Scene3dEntityState *state, bool gulls,
+                                    bool ducks);
+void scene3dEntitiesSetWaterBirds(bool gulls, bool ducks);
+/* Sets the clock every age and the life about the water (gulls, ducks and
+ * swamp bubbles, which come and go by it) are kept on, in seconds, from 1
+ * up: for a test or a still picture to show a chosen moment. */
+void scene3dEntitiesSetClockIn(Scene3dEntityState *state, float seconds);
 /* Whether a damaged tank gives off smoke, and at ultra quality fire. On at
  * the start, and kept across a reset. Off, the damage still shows hits. */
 void scene3dEntitiesSetHurtSmokeIn(Scene3dEntityState *state, bool on);

@@ -595,6 +595,38 @@ bool skinSourceExists(SkinSource *src, const char *relName) {
     return indexFind(src, relName) != NULL;
 }
 
+bool skinSourceHasFolder(SkinSource *src, const char *folder) {
+    char key[SKIN_PATH_MAX];
+    size_t n;
+    int i;
+    if (!src || !folder) return false;
+    normaliseName(folder, key, sizeof(key));
+    n = SDL_strlen(key);
+    if (n == 0) return false;
+    for (i = 0; i < src->count; i++) {
+        const char *k = src->entries[i].key;
+        /* Directly in it: a folder inside it is ignored, as the readers
+         * of 3d/ ignore it. */
+        if (SDL_strncmp(k, key, n) != 0 || k[n] != '/' || k[n + 1] == '\0' ||
+            SDL_strchr(k + n + 1, '/') != NULL) {
+            continue;
+        }
+        /* A folder skin's index names the folders in it too. */
+        if (!src->isZip && src->entries[i].rel != NULL) {
+            char full[SKIN_PATH_MAX * 2];
+            SDL_PathInfo info;
+            SDL_snprintf(full, sizeof(full), "%s/%s", src->path,
+                         src->entries[i].rel);
+            if (!SDL_GetPathInfo(full, &info) ||
+                info.type != SDL_PATHTYPE_FILE) {
+                continue;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
 bool skinSourceRead(SkinSource *src, const char *relName,
                     void **buf, size_t *len) {
     const SkinIndexEntry *e;

@@ -177,6 +177,17 @@ void        skinSourceClose(SkinSource *src);
 bool        skinSourceExists(SkinSource *src, const char *relName);
 
 /*********************************************************
+ * NAME:          skinSourceHasFolder
+ * PURPOSE:
+ *   True when the skin holds any file directly in folder
+ *   ("3d"), matched without regard to case; a folder
+ *   inside it does not count. A walk of the index, and
+ *   for a folder skin a look at each name in that folder
+ *   to tell a file from a folder.
+ *********************************************************/
+bool        skinSourceHasFolder(SkinSource *src, const char *folder);
+
+/*********************************************************
  * NAME:          skinSourceRead
  * PURPOSE:
  *   Reads relName into an SDL_malloc'ed buffer of len + 1

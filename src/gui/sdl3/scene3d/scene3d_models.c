@@ -3332,7 +3332,34 @@ bool scene3dModelPillChunk(Scene3dMesh *out, const uint8_t colour[4]) {
          addOutlineY(out, kLump, 4, h * 0.72f, h, dark);
 }
 
+/* A bubble in a swamp's standing water, stage by stage: a low dome a unit
+ * across that swells taller as it comes up, and is a little paler and
+ * glossier at its crown. */
+static bool bubble(Scene3dMesh *out, int stage) {
+  const uint8_t *skin = fxColour(SCENE3D_PALI_FX_BUBBLE);
+  uint8_t crown[4];
+  float tall, part;
+  int k;
+  if (stage < 0) stage = 0;
+  if (stage > SCENE3D_BUBBLE_STAGES - 1) stage = SCENE3D_BUBBLE_STAGES - 1;
+  part = (float)(stage + 1) / (float)SCENE3D_BUBBLE_STAGES;
+  tall = 0.18f + 0.30f * part;
+  for (k = 0; k < 3; k++) {
+    int c = (int)skin[k] + 30 + 20 * stage;
+    crown[k] = (uint8_t)(c > 255 ? 255 : c);
+  }
+  crown[3] = 255;
+  return scene3dMeshAddFrustum(out, 0.0f, 0.0f, -0.05f, tall * 0.55f, 0.5f,
+                               0.36f, 8, 0.0f, skin, 0) &&
+         scene3dMeshAddFrustum(out, 0.0f, 0.0f, tall * 0.55f, tall, 0.36f,
+                               0.0f, 8, 0.0f, crown, 0);
+}
+
 bool scene3dModelRipple(Scene3dMesh *out, int param) {
+  if (param >= SCENE3D_RIPPLE_BUBBLE &&
+      param < SCENE3D_RIPPLE_BUBBLE + SCENE3D_BUBBLE_STAGES) {
+    return bubble(out, param - SCENE3D_RIPPLE_BUBBLE);
+  }
   const uint8_t *kWhite = fxColour(SCENE3D_PALI_FX_RIPPLE);
   const uint8_t *kTrough = fxColour(SCENE3D_PALI_FX_RIPPLE_TROUGH);
   /* Out from the middle: calm water, a fainter ring behind the first, a
@@ -4665,34 +4692,105 @@ int scene3dModelBirdAlpha(int fade) {
   return 230 - 60 * fade;
 }
 
+/* The duck sitting on the water, y = 0 its waterline: a plump body riding
+ * low, its tail up a little, a darker head on a short neck, and its wings
+ * folded along its back. */
+static bool birdSitting(Scene3dMesh *out) {
+  const uint8_t *body = fxColour(SCENE3D_PALI_FX_DUCK);
+  const uint8_t *head = fxColour(SCENE3D_PALI_FX_DUCK_HEAD);
+  static const float kChest[3] = { 0.0f, 0.012f, -0.055f };
+  static const float kRump[3] = { 0.0f, 0.016f, 0.050f };
+  static const float kMiddle[3] = { 0.0f, 0.010f, 0.0f };
+  static const float kNeck[3] = { 0.0f, 0.026f, -0.040f };
+  static const float kCrown[3] = { 0.0f, 0.058f, -0.058f };
+  static const float kBill[3] = { 0.0f, 0.046f, -0.088f };
+  uint8_t back[4];
+  bool ok;
+  int side, k;
+  for (k = 0; k < 3; k++) back[k] = (uint8_t)(body[k] * 3 / 4);
+  back[3] = 255;
+  ok = addSpike(out, kMiddle, kChest, 0.024f, body) &&
+       addSpike(out, kMiddle, kRump, 0.022f, body) &&
+       addSpike(out, kNeck, kCrown, 0.012f, head) &&
+       addSpike(out, kCrown, kBill, 0.007f, head);
+  for (side = 0; side < 2 && ok; side++) {
+    float s = side == 0 ? 1.0f : -1.0f;
+    float front[3] = { s * 0.014f, 0.030f, -0.026f };
+    float rear[3] = { s * 0.010f, 0.032f, 0.020f };
+    float tip[3] = { s * 0.008f, 0.034f, 0.056f };
+    ok = addWing(out, front, rear, tip, 0.006f, back);
+  }
+  return ok;
+}
+
 bool scene3dModelBird(Scene3dMesh *out, int param) {
   static const uint8_t kFeather[4] = { 52, 46, 42, 255 };
   static const float kHead[3] = { 0.0f, 0.0f, -0.075f };
   static const float kTail[3] = { 0.0f, 0.005f, 0.065f };
   static const float kMiddle[3] = { 0.0f, 0.0f, 0.0f };
-  const float span = 0.12f;
+  const uint8_t *body = kFeather, *wing = kFeather;
+  float span = 0.12f, root = 0.028f, thick = 0.014f;
   uint32_t first = out->vertCount, wings;
-  bool rest = param == SCENE3D_BIRD_REST;
+  bool rest = param == SCENE3D_BIRD_REST || param == SCENE3D_BIRD_GULL_REST ||
+              param == SCENE3D_BIRD_DUCK_REST;
+  bool gull = false, duck = false;
   float raise;
   int flap, fade, side;
   bool ok;
 
-  if (rest || param < 0 || param >= SCENE3D_BIRD_PARAMS) param = 0;
+  if (param == SCENE3D_BIRD_SITTING) return birdSitting(out);
+  if (param == SCENE3D_BIRD_GULL_REST) {
+    gull = true;
+    param = 0;
+  } else if (param == SCENE3D_BIRD_DUCK_REST) {
+    duck = true;
+    param = 0;
+  } else if (param >= SCENE3D_BIRD_GULL && param < SCENE3D_BIRD_DUCK) {
+    gull = true;
+    param -= SCENE3D_BIRD_GULL;
+  } else if (param >= SCENE3D_BIRD_DUCK && param < SCENE3D_BIRD_SITTING) {
+    duck = true;
+    param -= SCENE3D_BIRD_DUCK;
+  } else if (rest || param < 0 || param >= SCENE3D_BIRD_PARAMS) {
+    param = 0;
+  }
+  if (gull) {
+    /* Long narrow wings and a pale body. */
+    body = fxColour(SCENE3D_PALI_FX_GULL);
+    wing = fxColour(SCENE3D_PALI_FX_GULL_WING);
+    span = 0.19f;
+    root = 0.022f;
+    thick = 0.015f;
+  } else if (duck) {
+    /* A plump body on short quick wings. */
+    body = fxColour(SCENE3D_PALI_FX_DUCK);
+    wing = body;
+    span = 0.10f;
+    root = 0.030f;
+    thick = 0.021f;
+  }
   flap = param % SCENE3D_BIRD_FLAPS;
   fade = param / SCENE3D_BIRD_FLAPS;
   raise = rest ? 0.0f : kBirdRaise[flap];
-  ok = addSpike(out, kMiddle, kHead, 0.014f, kFeather) &&
-       addSpike(out, kMiddle, kTail, 0.012f, kFeather);
+  ok = addSpike(out, kMiddle, kHead, thick, body) &&
+       addSpike(out, kMiddle, kTail, thick * 0.86f, body);
+  if (ok && duck) {
+    /* Its darker head, out in front. */
+    static const float kNeck[3] = { 0.0f, 0.004f, -0.060f };
+    static const float kBill[3] = { 0.0f, 0.002f, -0.105f };
+    ok = addSpike(out, kNeck, kBill, 0.012f,
+                  fxColour(SCENE3D_PALI_FX_DUCK_HEAD));
+  }
   wings = out->vertCount;
   for (side = 0; side < 2 && ok; side++) {
     float s = side == 0 ? 1.0f : -1.0f;
-    float front[3] = { s * 0.010f, 0.0f, -0.028f };
+    float front[3] = { s * 0.010f, 0.0f, -root };
     float back[3] = { s * 0.010f, 0.0f, 0.022f };
     float tip[3];
     tip[0] = s * (0.010f + span * cosf(raise));
     tip[1] = span * sinf(raise);
     tip[2] = 0.025f;
-    ok = addWing(out, front, back, tip, 0.006f, kFeather);
+    ok = addWing(out, front, back, tip, 0.006f, wing);
   }
   if (ok && rest) {
     /* The wings named, for a skin's author and for the game to raise. */

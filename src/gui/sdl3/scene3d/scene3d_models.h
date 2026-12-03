@@ -116,6 +116,12 @@ typedef enum Scene3dModelKind {
 #define SCENE3D_RIPPLE_STAGES      16
 #define SCENE3D_RIPPLE_GENTLE      SCENE3D_RIPPLE_STAGES
 #define SCENE3D_RIPPLE_PARAMS      (2 * SCENE3D_RIPPLE_STAGES)
+/* A bubble swelling up out of a swamp's standing water before it bursts:
+ * a low dome a unit across, y = 0 the surface, which the caller scales.
+ * param SCENE3D_RIPPLE_BUBBLE plus its stage, 0 (just showing) ..
+ * SCENE3D_BUBBLE_STAGES - 1 (full, about to burst). */
+#define SCENE3D_BUBBLE_STAGES      4
+#define SCENE3D_RIPPLE_BUBBLE      SCENE3D_RIPPLE_PARAMS
 #define SCENE3D_SPARK_STAGES       3
 #define SCENE3D_BIRD_FLAPS         4 /* wing beat: up, level, down, level */
 #define SCENE3D_BIRD_FADES         4 /* solid, then thinner and thinner */
@@ -123,6 +129,20 @@ typedef enum Scene3dModelKind {
 /* The bird's param for the bird as a skin's file has it: see
  * scene3dModelBird. */
 #define SCENE3D_BIRD_REST          SCENE3D_BIRD_PARAMS
+/* The birds about the water, each a run of params on from the rest bird:
+ * a gull (pale, its wings grey) and a duck (brown, its head darker), each
+ * flying by beat and fade as the forest's bird is, and a duck sitting on
+ * the water with its wings folded. */
+#define SCENE3D_BIRD_GULL          (SCENE3D_BIRD_REST + 1)
+#define SCENE3D_BIRD_DUCK          (SCENE3D_BIRD_GULL + SCENE3D_BIRD_PARAMS)
+#define SCENE3D_BIRD_SITTING       (SCENE3D_BIRD_DUCK + SCENE3D_BIRD_PARAMS)
+/* The gull and the flying duck as a skin's files have them (gull.glb and
+ * duck.glb), as SCENE3D_BIRD_REST is the forest's bird: solid, wings level
+ * and named. The sitting duck's file (duck_sitting.glb) is
+ * SCENE3D_BIRD_SITTING itself. */
+#define SCENE3D_BIRD_GULL_REST     (SCENE3D_BIRD_SITTING + 1)
+#define SCENE3D_BIRD_DUCK_REST     (SCENE3D_BIRD_GULL_REST + 1)
+#define SCENE3D_BIRD_ALL_PARAMS    (SCENE3D_BIRD_DUCK_REST + 1)
 /* Scaffold params. A course is a ring of boards SCENE3D_SCAFFOLD_COURSE tall
  * standing on y = 0, SCENE3D_SCAFFOLD_HALF out from the middle each way (a
  * whole square and a little over, round a wall); with SCENE3D_SCAFFOLD_SMALL
@@ -652,7 +672,14 @@ void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out);
  * every vertex of the wings named SCENE3D_MATERIAL_WING in its tag, carrying
  * SCENE3D_MATERIAL_PLAIN. Raised by scene3dModelBirdRaise(flap) about their
  * roots as a skin's bird is (scene3dSkinPoseBird), the rest bird's wings are
- * the built-in's at that beat. Any other param is 0. */
+ * the built-in's at that beat. From SCENE3D_BIRD_GULL and
+ * SCENE3D_BIRD_DUCK, the same beats and fades of a gull, half as big again
+ * with longer, narrower wings, pale with grey wings, and of a duck, plump,
+ * plain brown with a head a shade darker; SCENE3D_BIRD_SITTING is the duck
+ * on the water, y = 0 its waterline, wings folded along its back.
+ * SCENE3D_BIRD_GULL_REST and SCENE3D_BIRD_DUCK_REST are the gull and the
+ * flying duck as SCENE3D_BIRD_REST is the forest's bird. Any other param is
+ * 0. */
 bool scene3dModelBird(Scene3dMesh *out, int param);
 
 /* How far the bird's wings are raised at beat `flap`, in radians: up is

@@ -62,6 +62,7 @@
 #include "scene3d_flood.h"
 #include "scene3d_gpu.h"
 #include "scene3d_ground.h"
+#include "scene3d_swamp.h"
 #include "scene3d_mesh.h"
 #include "scene3d_palette.h"
 #include "scene3d_swell.h"
@@ -322,6 +323,64 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_FLOCK_UP      0.70f /* how far over the ground the birds start:
                                   in the trees' crowns */
 #define FX_BIRD_FLAP     7.0f  /* wing beats a second */
+/* Life about the water (fxDrawAmbient). Every turn below goes into
+ * FX_CLOCK_WRAP a whole number of times, so nothing changes as the clock is
+ * taken back. */
+#define AMB_REACH        14    /* squares each way round the player's tank
+                                  looked over */
+#define AMB_BUBBLE_EVERY 6.25f /* a swamp square's turn, in each of which at
+                                  most one bubble comes up in it */
+/* In ten thousand of those turns, one does, by how the swamp's water is
+ * drawn. Every swamp square that shows water bubbles (fxBubbleSpot), so the
+ * odds are what keeps them few: each look's are set so that as many come up
+ * round a tank, over the swamps of the maps in data/maps, as when only a
+ * square's wider pools gave bubbles (60 in 1000 turns, of which about one in
+ * seventeen found water in the built-in look and one in two in the
+ * miniature look). A skin's mask keeps 60 in 1000. */
+#define AMB_BUBBLE_ODDS_BUILT_IN  69u
+#define AMB_BUBBLE_ODDS_MINIATURE 317u
+#define AMB_BUBBLE_ODDS_MASK      600u
+#define AMB_BUBBLE_SWELL 1.2f  /* seconds a bubble swells */
+#define AMB_BUBBLE_RING  1.1f  /* and its ring spreads once it bursts */
+#define AMB_BUBBLE_SIZE  0.05f /* across, full grown, in squares */
+#define AMB_BUBBLE_RINGS 0.12f /* the ring's scale once spread */
+#define AMB_BUBBLES_MAX  3     /* bubbles placed at once, at most: the
+                                  nearest the player's tank */
+#define AMB_BUBBLE_TRIES 12    /* places on its square a turn's bubble tries,
+                                  the first on open water taken; with none,
+                                  the square is looked over for its water
+                                  (scene3dSwampFindWater) */
+#define AMB_BUBBLE_INSET 0.12f /* none nearer a square's edge than this */
+#define AMB_BUBBLE_KEPT  32    /* places found that are kept, so a bubble's
+                                  place is looked for once and not at every
+                                  build of its life */
+#define AMB_ROOMS        256   /* swamp squares whose water was looked over
+                                  (scene3dSwampFindWater) that are kept, so
+                                  each is looked over once */
+#define AMB_ROOM_SPOTS   8     /* places on each, a turn's bubble taking
+                                  one */
+#define AMB_GULL_AREA    10    /* squares across an area of sea a pair of
+                                  gulls may wheel over */
+#define AMB_GULL_TURN    80.0f /* each area's turn */
+#define AMB_GULL_SHARE   30u   /* in a hundred areas, gulls that turn */
+#define AMB_GULL_FADE    4.0f  /* seconds they fade in and out at its ends */
+#define AMB_GULL_HEIGHT  2.3f  /* over the water */
+#define AMB_GULL_KEEP    4.0f  /* none is drawn closer than this to the
+                                  player's tank, seen from above */
+#define AMB_GULL_COAST   3     /* squares from land, at most */
+#define AMB_GULL_GROUPS  2     /* areas with gulls drawn at once, at most */
+#define AMB_DUCK_AREA    8     /* squares across an area of river */
+#define AMB_DUCK_TURN    160.0f /* each area's turn */
+#define AMB_DUCK_SHARE   30u   /* in a hundred areas, ducks that turn */
+#define AMB_DUCK_LAND    2.5f  /* seconds they glide in at its start */
+#define AMB_DUCK_FLY     3.5f  /* and fly off for, at its end or scared */
+#define AMB_DUCK_STARTLE 3.0f  /* an explosion this near scares them off */
+#define AMB_DUCK_SHY     2.5f  /* and so does a tank or boat this near */
+#define AMB_DUCK_QUIET   120.0f /* after which they come back at the
+                                   area's next turn, no sooner */
+#define AMB_DUCK_GROUPS  2     /* areas with ducks drawn at once, at most */
+#define AMB_DUCKS_GONE   8     /* areas remembered as scared off */
+#define AMB_DUCK_FLAP    10.0f /* wing beats a second */
 #define FX_MARK_EVERY    0.30f /* squares of track mark to a piece */
 #define FX_MARK_LIFE     60.0f /* seconds a track mark lasts */
 #define FX_SCORCH_LIFE   12.0f /* and a scorch mark: soot that blows away,
@@ -893,6 +952,8 @@ struct Scene3dEntityState {
   bool     leanInMatrix;
   bool     effectsOff;
   bool     birdsOff; /* the host has no birds */
+  bool     gullsHidden, ducksHidden; /* the skin has none of its own
+                                        (scene3dEntitiesSetWaterBirdsIn) */
   bool     hurtSmokeOff; /* damaged tanks give off no smoke or fire */
   bool     haveDt;
   bool     built;
@@ -940,6 +1001,34 @@ struct Scene3dEntityState {
                           high quality */
   bool     waterFire;  /* an explosion on the water is drawn as on land as
                           well as its splash (scene3dEntitiesSetWaterFireIn) */
+  /* How the swamp's water is drawn, so that a bubble comes up from it
+     (scene3dEntitiesSetSwampIn): the surfaces a skin gives an image for,
+     and the skin's mask of its swamp image's water, swampSide across, 0
+     for none. */
+  uint32_t swampImages;
+  int      swampSide;
+  float    swampRepeat;
+  uint8_t  swampWater[SCENE3D_ENTITY_SWAMP_SIDE * SCENE3D_ENTITY_SWAMP_SIDE];
+  uint32_t swampGen;   /* counts the changes to the above */
+  /* The places bubbles were last found (fxBubbleSpot), each under what it
+     was found from: its square, its turn's hash, and a hash of the ground
+     round it and of how the swamp was drawn. */
+  struct {
+    int32_t  mx, my;
+    uint32_t h, from;
+    bool     found;
+    float    x, z, reach;
+  } bubbleKept[AMB_BUBBLE_KEPT];
+  int      bubbleKeptCount, bubbleKeptNext;
+  /* The swamp squares looked over for their water, as above. */
+  struct {
+    int32_t  mx, my;
+    uint32_t from;
+    uint8_t  count;      /* places found, 0 for none */
+    float    reach;
+    float    spot[AMB_ROOM_SPOTS][2];
+  } room[AMB_ROOMS];
+  int      roomCount, roomNext;
   uint8_t  landing;    /* how a builder lands, SCENE3D_LANDING_* */
   /* The forest's trees (scene3dEntitiesSetTreesIn): how many kinds it
      picks between, a bit for each the skin gives, which fall whole, and
@@ -1029,6 +1118,24 @@ struct Scene3dEntityState {
     uint8_t ax, ay;
     float   at; /* 0 for an empty slot */
   } quiet[FX_QUIETS];
+  /* Areas of river whose ducks were scared off: when, and from where, so
+     that they fly away from it. */
+  struct {
+    uint8_t ax, ay;
+    float   at; /* 0 for an empty slot */
+    float   fromX, fromZ;
+  } duckGone[AMB_DUCKS_GONE];
+  /* Where the player's tank was last listed, round which life about the
+     water is looked for; haveCentre is false until it has been. */
+  bool     haveCentre;
+  float    centre[2];
+  /* With no tank of the player's listed yet, where the eye was at the clock
+     eyeCentreAt, which life is looked for round while the clock stands
+     still, so that moving the camera round a paused world changes none of
+     it; eyeCentreHeld is false until the eye has been used. */
+  bool     eyeCentreHeld;
+  float    eyeCentre[2];
+  float    eyeCentreAt;
   struct {
     bool  used, claimed;
     float x, z, heading;
@@ -1218,6 +1325,24 @@ void scene3dEntitiesSetBirdsIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->birdsOff = !on;
 }
 
+void scene3dEntitiesSetWaterBirdsIn(Scene3dEntityState *state, bool gulls,
+                                    bool ducks) {
+  Scene3dEntityState *es = fxOf(state);
+  es->gullsHidden = !gulls;
+  es->ducksHidden = !ducks;
+}
+
+void scene3dEntitiesSetWaterBirds(bool gulls, bool ducks) {
+  scene3dEntitiesSetWaterBirdsIn(NULL, gulls, ducks);
+}
+
+void scene3dEntitiesSetClockIn(Scene3dEntityState *state, float seconds) {
+  Scene3dEntityState *es = fxOf(state);
+  if (!(seconds >= 1.0f)) seconds = 1.0f;
+  if (seconds >= FX_CLOCK_WRAP) seconds = FX_CLOCK_WRAP - 1.0f;
+  es->clock = seconds;
+}
+
 void scene3dEntitiesSetHurtSmokeIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->hurtSmokeOff = !on;
 }
@@ -1248,6 +1373,40 @@ void scene3dEntitiesSetStyleIn(Scene3dEntityState *state, uint32_t style) {
 
 void scene3dEntitiesSetWaterFireIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->waterFire = on;
+}
+
+void scene3dEntitiesSetSwampIn(Scene3dEntityState *state, uint32_t images,
+                               const uint8_t *water, int side, float repeat) {
+  Scene3dEntityState *es = fxOf(state);
+  uint8_t mask[sizeof es->swampWater];
+  int x, z, step = 1, across = 0;
+  if (water != NULL && side > 0) {
+    /* Brought down to SCENE3D_ENTITY_SWAMP_SIDE across at most, each texel
+       the one at its cell's corner. */
+    while (side / step > SCENE3D_ENTITY_SWAMP_SIDE) step *= 2;
+    across = side / step;
+    for (z = 0; z < across; z++) {
+      for (x = 0; x < across; x++) {
+        mask[z * across + x] = water[(size_t)z * (size_t)step * (size_t)side +
+                                     (size_t)x * (size_t)step];
+      }
+    }
+  }
+  if (es->swampImages == images && es->swampRepeat == repeat &&
+      es->swampSide == across &&
+      memcmp(es->swampWater, mask, (size_t)across * (size_t)across) == 0) {
+    return;
+  }
+  es->swampImages = images;
+  es->swampRepeat = repeat;
+  es->swampSide = across;
+  memcpy(es->swampWater, mask, (size_t)across * (size_t)across);
+  es->swampGen++;
+}
+
+void scene3dEntitiesSetSwamp(uint32_t images, const uint8_t *water, int side,
+                             float repeat) {
+  scene3dEntitiesSetSwampIn(NULL, images, water, side, repeat);
 }
 
 void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin) {
@@ -1581,6 +1740,7 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < FX_PILL_SHOTS; i++) fxWrapTime(&es->pillShot[i].at);
   for (i = 0; i < FX_FLOCKS; i++) es->flock[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_QUIETS; i++) fxWrapTime(&es->quiet[i].at);
+  for (i = 0; i < AMB_DUCKS_GONE; i++) fxWrapTime(&es->duckGone[i].at);
   for (i = 0; i < FX_BANGS; i++) fxWrapTime(&es->bang[i].seenAt);
   for (i = 0; i < FX_FIRES; i++) fxWrapTime(&es->fire[i].at);
   /* What is drawn by its age only needs to stay as old as it is. */
@@ -1651,6 +1811,7 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
   /* Birds in the air go with the pause, as if they had flown on while
      nobody was looking. */
   memset(es->flock, 0, sizeof(es->flock));
+  /* Ducks scared off stay away: their record is kept on (duckGone). */
   /* And so does a damaged tank's smoke, which trails from where each tank
      was: what is left of it starts again from where each is now. */
   fxClearHurtSmoke(es);
@@ -1773,6 +1934,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   Scene3dEntityState *es = fxOf(state);
   bool lean = es->leanInMatrix, off = es->effectsOff, wallOff = es->wallOff;
   bool birdsOff = es->birdsOff, havePoints = es->havePoints;
+  bool gullsHidden = es->gullsHidden, ducksHidden = es->ducksHidden;
   bool hurtSmokeOff = es->hurtSmokeOff;
   Scene3dFixedPoints points = es->points;
   uint32_t quality = es->quality, revision = es->marksRevision;
@@ -1781,18 +1943,30 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   uint8_t landing = es->landing;
   bool miniature = es->miniature, treeFirs = es->treeFirs;
   bool treeTold = es->treeTold;
+  uint32_t swampImages = es->swampImages, swampGen = es->swampGen;
+  int swampSide = es->swampSide;
+  float swampRepeat = es->swampRepeat;
+  uint8_t swampWater[sizeof es->swampWater];
   int treeSlots = es->treeSlots;
   uint32_t treeGiven = es->treeGiven;
   bool havePalette = es->havePalette;
   Scene3dPalette palette = es->palette;
   const Scene3dGroundSeen *ground = es->ground;
   Scene3dMesh mesh = es->marksMesh, wakes = es->wakeMesh;
+  memcpy(swampWater, es->swampWater, sizeof swampWater);
   memset(es, 0, sizeof(*es));
+  es->swampImages = swampImages;
+  es->swampGen = swampGen;
+  es->swampSide = swampSide;
+  es->swampRepeat = swampRepeat;
+  memcpy(es->swampWater, swampWater, sizeof swampWater);
   es->havePoints = havePoints;
   es->points = points;
   es->leanInMatrix = lean;
   es->effectsOff = off;
   es->birdsOff = birdsOff;
+  es->gullsHidden = gullsHidden;
+  es->ducksHidden = ducksHidden;
   es->hurtSmokeOff = hurtSmokeOff;
   es->wallOff = wallOff;
   es->quality = quality;
@@ -3970,6 +4144,655 @@ static void fxDrawFlocks(Scene3dEntityState *es, Scene3dPlacement *out,
   }
 }
 
+/* ---- life about the water ----
+ *
+ * At high and ultra quality the view makes up a little life of its own round
+ * the player's tank: now and then a bubble coming up in a swamp, a pair of
+ * gulls wheeling over the sea off a coast, and a few ducks sitting on a
+ * river, which fly off when something goes off near them or a tank comes
+ * close. Where each is and when is worked out afresh at every build from the
+ * square or area it is on and the clock, so the same place at the same time
+ * shows the same whatever the camera does, and it is drawn only on squares
+ * the player can see. None of it stands for anything in the game: it comes
+ * and goes by the clock, and answers only explosions and tanks in the
+ * lists. */
+
+static bool fxAmbientOn(const Scene3dEntityState *es) {
+  return es->quality == SCENE3D_QUALITY_HIGH;
+}
+
+/* The kind of ground on square (mx, my), unseen off the map. */
+static Scene3dGroundKind fxKindOn(const OverviewMap *om, int mx, int my) {
+  if (mx < 0 || my < 0 || mx >= MAP_ARRAY_SIZE || my >= MAP_ARRAY_SIZE) {
+    return SCENE3D_GROUND_UNSEEN;
+  }
+  return scene3dGroundKindOfTile(om->tile[mx][my]);
+}
+
+/* Where life is looked for round: the player's tank, where it was last
+ * listed, or else the eye, as it was when the clock last moved. */
+static bool fxAmbientCentre(Scene3dEntityState *es, float *cx, float *cz) {
+  if (es->selfSeen) {
+    es->haveCentre = true;
+    es->centre[0] = es->selfPos[0];
+    es->centre[1] = es->selfPos[2];
+  }
+  if (es->haveCentre) {
+    *cx = es->centre[0];
+    *cz = es->centre[1];
+    return true;
+  }
+  if (es->eyeKnown) {
+    if (!es->eyeCentreHeld || es->clock != es->eyeCentreAt) {
+      es->eyeCentreHeld = true;
+      es->eyeCentre[0] = es->eye[0];
+      es->eyeCentre[1] = es->eye[2];
+      es->eyeCentreAt = es->clock;
+    }
+    *cx = es->eyeCentre[0];
+    *cz = es->eyeCentre[1];
+    return true;
+  }
+  return false;
+}
+
+/* The turn of `length` seconds that the place (ax, ay) is in, each place's
+ * turns starting at a time of its own: its number, counted round within
+ * FX_CLOCK_WRAP so that it stays the same as the clock is taken back, and
+ * the clock when it began. */
+static uint32_t fxAreaTurn(const Scene3dEntityState *es, uint32_t ax,
+                           uint32_t ay, uint32_t salt, float length,
+                           float *began) {
+  float start = fxHashUnit(fxHash(ax, ay, salt), 0) * length;
+  float n = floorf((es->clock + start) / length);
+  uint32_t turns = (uint32_t)(FX_CLOCK_WRAP / length + 0.5f);
+  *began = n * length - start;
+  return (uint32_t)n % turns;
+}
+
+/* Keeps the `keep` nearest of what is offered in best[], by d. */
+typedef struct FxNearest {
+  float    x, z, d, began;
+  float    ring; /* a swamp bubble's ring's reach */
+  uint32_t seed;
+  int      ax, ay;
+} FxNearest;
+
+static int fxKeepNearest(FxNearest *best, int have, int keep,
+                         const FxNearest *offer) {
+  int i, worst = 0;
+  if (have < keep) {
+    best[have] = *offer;
+    return have + 1;
+  }
+  for (i = 1; i < have; i++) {
+    if (best[i].d > best[worst].d) worst = i;
+  }
+  if (offer->d < best[worst].d) best[worst] = *offer;
+  return have;
+}
+
+/* How the swamp's water is drawn, for scene3d_swamp.h. */
+static void fxSwampLook(const Scene3dEntityState *es, Scene3dSwampLook *look) {
+  look->miniature = es->miniature;
+  look->images = es->swampImages;
+  look->water = es->swampSide > 0 ? es->swampWater : NULL;
+  look->side = es->swampSide;
+  look->repeat = es->swampRepeat;
+}
+
+bool scene3dEntitiesSwampBubblesIn(Scene3dEntityState *state,
+                                   const OverviewMap *om, int mx, int my) {
+  Scene3dEntityState *es = fxOf(state);
+  Scene3dGroundKind kinds[3][3];
+  Scene3dSwampLook look;
+  float spot[1][2], reach;
+  int dx, dz;
+  if (fxKindOn(om, mx, my) != SCENE3D_GROUND_SWAMP) return false;
+  for (dz = -1; dz <= 1; dz++) {
+    for (dx = -1; dx <= 1; dx++) {
+      kinds[dz + 1][dx + 1] = fxKindOn(om, mx + dx, my + dz);
+    }
+  }
+  fxSwampLook(es, &look);
+  return scene3dSwampFindWater(&look, kinds, mx, my, spot, 1, &reach) > 0;
+}
+
+/* Where on swamp square (mx, my) the bubble of the turn whose hash is h comes
+ * up, and how far its ring may spread: the first of AMB_BUBBLE_TRIES places
+ * of the turn's own that is open water as the swamp is drawn there
+ * (scene3dSwampOpenWater), with the full ring; or, where none is, one of the
+ * square's places that takes the widest ring its water has room for
+ * (scene3dSwampFindWater). False on a square that shows no water, or whose
+ * skin's swamp image says nothing of its water. */
+static bool fxBubbleSpot(Scene3dEntityState *es, const OverviewMap *om,
+                         int mx, int my, uint32_t h, float *x, float *z,
+                         float *reach) {
+  Scene3dGroundKind kinds[3][3];
+  Scene3dSwampLook look;
+  uint32_t from = fxHash(es->swampGen, es->miniature ? 1u : 0u, 3301u);
+  int i, dx, dz, slot;
+  bool found = false;
+  for (dz = -1; dz <= 1; dz++) {
+    for (dx = -1; dx <= 1; dx++) {
+      kinds[dz + 1][dx + 1] = fxKindOn(om, mx + dx, my + dz);
+      from = fxHash(from, (uint32_t)kinds[dz + 1][dx + 1], 3307u);
+    }
+  }
+  for (i = 0; i < es->bubbleKeptCount; i++) {
+    if (es->bubbleKept[i].mx == mx && es->bubbleKept[i].my == my &&
+        es->bubbleKept[i].h == h && es->bubbleKept[i].from == from) {
+      *x = es->bubbleKept[i].x;
+      *z = es->bubbleKept[i].z;
+      *reach = es->bubbleKept[i].reach;
+      return es->bubbleKept[i].found;
+    }
+  }
+  fxSwampLook(es, &look);
+  for (i = 0; i < AMB_BUBBLE_TRIES; i++) {
+    uint32_t t = fxHash(h, (uint32_t)i, 6151u);
+    float tx = (float)mx + AMB_BUBBLE_INSET +
+               (1.0f - 2.0f * AMB_BUBBLE_INSET) *
+                   (float)(t & 0xFFFFu) / 65535.0f;
+    float tz = (float)my + AMB_BUBBLE_INSET +
+               (1.0f - 2.0f * AMB_BUBBLE_INSET) *
+                   (float)(t >> 16) / 65535.0f;
+    if (scene3dSwampOpenWater(&look, kinds, mx, my, tx, tz)) {
+      *x = tx;
+      *z = tz;
+      *reach = SCENE3D_SWAMP_OPEN_REACH;
+      found = true;
+      break;
+    }
+  }
+  if (!found) {
+    for (i = 0; i < es->roomCount; i++) {
+      if (es->room[i].mx == mx && es->room[i].my == my &&
+          es->room[i].from == from) {
+        break;
+      }
+    }
+    if (i == es->roomCount) {
+      i = es->roomCount < AMB_ROOMS ? es->roomCount++ : es->roomNext;
+      es->roomNext = (i + 1) % AMB_ROOMS;
+      es->room[i].mx = mx;
+      es->room[i].my = my;
+      es->room[i].from = from;
+      es->room[i].count = (uint8_t)scene3dSwampFindWater(
+          &look, kinds, mx, my, es->room[i].spot, AMB_ROOM_SPOTS,
+          &es->room[i].reach);
+    }
+    if (es->room[i].count > 0) {
+      int at = (int)(fxHash(h, 0u, 6163u) % es->room[i].count);
+      *x = es->room[i].spot[at][0];
+      *z = es->room[i].spot[at][1];
+      *reach = es->room[i].reach;
+      found = true;
+    }
+  }
+  slot = es->bubbleKeptCount < AMB_BUBBLE_KEPT ? es->bubbleKeptCount++
+                                               : es->bubbleKeptNext;
+  es->bubbleKeptNext = (slot + 1) % AMB_BUBBLE_KEPT;
+  es->bubbleKept[slot].mx = mx;
+  es->bubbleKept[slot].my = my;
+  es->bubbleKept[slot].h = h;
+  es->bubbleKept[slot].from = from;
+  es->bubbleKept[slot].found = found;
+  es->bubbleKept[slot].x = found ? *x : 0.0f;
+  es->bubbleKept[slot].z = found ? *z : 0.0f;
+  es->bubbleKept[slot].reach = found ? *reach : 0.0f;
+  return found;
+}
+
+/* Bubbles in the swamps round (cx, cz): each swamp square in sight has a
+ * turn of AMB_BUBBLE_EVERY seconds, in a few in ten thousand of which
+ * (AMB_BUBBLE_ODDS_*) a bubble comes up at a time of the turn's own, from a
+ * place on the square's standing water (fxBubbleSpot), if it shows any.
+ * It swells over AMB_BUBBLE_SWELL seconds, bursts, and leaves a small ring
+ * spreading, smaller on a pool with less room. The nearest AMB_BUBBLES_MAX
+ * are drawn. */
+static void fxDrawBubbles(Scene3dEntityState *es, const OverviewMap *om,
+                          const uint8_t *heights, float cx, float cz,
+                          Scene3dPlacement *out, int maxOut, int *count,
+                          Scene3dPlacement *spare) {
+  FxNearest best[AMB_BUBBLES_MAX];
+  int have = 0, mx, my, i;
+  int fromX = (int)floorf(cx), fromZ = (int)floorf(cz);
+  uint32_t odds = (es->swampImages & (1u << SCENE3D_SURFACE_SWAMP)) != 0
+                      ? AMB_BUBBLE_ODDS_MASK
+                  : es->miniature ? AMB_BUBBLE_ODDS_MINIATURE
+                                  : AMB_BUBBLE_ODDS_BUILT_IN;
+  for (my = fromZ - AMB_REACH; my <= fromZ + AMB_REACH; my++) {
+    for (mx = fromX - AMB_REACH; mx <= fromX + AMB_REACH; mx++) {
+      FxNearest offer;
+      uint32_t h, turn;
+      float began, at, age;
+      if (!fxInSight(om, mx, my) ||
+          fxKindOn(om, mx, my) != SCENE3D_GROUND_SWAMP ||
+          (om->flags[mx][my] & OVERVIEW_F_MINE) != 0) {
+        continue;
+      }
+      turn = fxAreaTurn(es, (uint32_t)mx, (uint32_t)my, 41u, AMB_BUBBLE_EVERY,
+                        &began);
+      h = fxHash((uint32_t)mx, (uint32_t)my, turn + 4099u);
+      if (h % 10000u >= odds) continue;
+      at = began + fxHashUnit(h, 10) *
+                       (AMB_BUBBLE_EVERY - AMB_BUBBLE_SWELL - AMB_BUBBLE_RING);
+      age = es->clock - at;
+      if (age < 0.0f || age >= AMB_BUBBLE_SWELL + AMB_BUBBLE_RING) continue;
+      if (!fxBubbleSpot(es, om, mx, my, h, &offer.x, &offer.z, &offer.ring)) {
+        continue;
+      }
+      offer.d = (offer.x - cx) * (offer.x - cx) + (offer.z - cz) * (offer.z - cz);
+      offer.began = age;
+      offer.seed = h;
+      offer.ax = mx;
+      offer.ay = my;
+      have = fxKeepNearest(best, have, AMB_BUBBLES_MAX, &offer);
+    }
+  }
+  for (i = 0; i < have; i++) {
+    float age = best[i].began;
+    float y = fxHeightAt(es, heights, best[i].x, best[i].z);
+    Scene3dPlacement *p;
+    if (age < AMB_BUBBLE_SWELL) {
+      float part = age / AMB_BUBBLE_SWELL;
+      int stage = (int)(part * (float)SCENE3D_BUBBLE_STAGES);
+      if (stage > SCENE3D_BUBBLE_STAGES - 1) stage = SCENE3D_BUBBLE_STAGES - 1;
+      p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_RIPPLE,
+                  SCENE3D_RIPPLE_BUBBLE + stage, kScene3dColourPlain);
+      p->pos[0] = best[i].x;
+      p->pos[1] = y + 0.002f;
+      p->pos[2] = best[i].z;
+      p->scale = AMB_BUBBLE_SIZE * (0.55f + 0.45f * part);
+    } else {
+      float part = (age - AMB_BUBBLE_SWELL) / AMB_BUBBLE_RING;
+      float spread = 1.0f - (1.0f - part) * (1.0f - part);
+      int stage = (int)(part * (float)SCENE3D_RIPPLE_STAGES);
+      if (stage > SCENE3D_RIPPLE_STAGES - 1) stage = SCENE3D_RIPPLE_STAGES - 1;
+      p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_RIPPLE,
+                  SCENE3D_RIPPLE_GENTLE + stage, kScene3dColourPlain);
+      p->pos[0] = best[i].x;
+      p->pos[1] = y + 0.006f;
+      p->pos[2] = best[i].z;
+      p->heading = fxHashUnit(best[i].seed, 2) * TWO_PI_F;
+      p->scale = AMB_BUBBLE_RINGS * (best[i].ring / SCENE3D_SWAMP_OPEN_REACH) *
+                 (0.3f + 0.7f * spread);
+    }
+  }
+}
+
+/* Whether square (mx, my) is open sea a gull may wheel over: in sight, deep
+ * sea all round, with land the player has seen within AMB_GULL_COAST
+ * squares. */
+static bool fxGullSea(const OverviewMap *om, int mx, int my) {
+  int i, j;
+  bool land = false;
+  if (!fxInSight(om, mx, my)) return false;
+  for (j = -AMB_GULL_COAST; j <= AMB_GULL_COAST; j++) {
+    for (i = -AMB_GULL_COAST; i <= AMB_GULL_COAST; i++) {
+      Scene3dGroundKind kind = fxKindOn(om, mx + i, my + j);
+      if (i >= -1 && i <= 1 && j >= -1 && j <= 1) {
+        if (kind != SCENE3D_GROUND_DEEP_SEA) return false;
+      } else if (kind != SCENE3D_GROUND_UNSEEN && !isWaterKind(kind) &&
+                 kind != SCENE3D_GROUND_BOAT) {
+        land = true;
+      }
+    }
+  }
+  return land;
+}
+
+/* Gulls over the sea round (cx, cz): of the areas AMB_GULL_AREA squares
+ * across, AMB_GULL_SHARE in a hundred have a pair (now and then three) in
+ * each turn of AMB_GULL_TURN seconds, wheeling high over a square of open
+ * sea near a coast, fading in and out at the turn's ends. The nearest
+ * AMB_GULL_GROUPS are drawn; none within AMB_GULL_KEEP of the player's tank
+ * or over a square out of sight. */
+static void fxDrawGulls(Scene3dEntityState *es, const OverviewMap *om,
+                        const uint8_t *heights, float cx, float cz,
+                        Scene3dPlacement *out, int maxOut, int *count,
+                        Scene3dPlacement *spare) {
+  FxNearest best[AMB_GULL_GROUPS];
+  int have = 0, ax, ay, i, k;
+  int a0 = (int)floorf((cx - (float)AMB_REACH) / (float)AMB_GULL_AREA);
+  int a1 = (int)floorf((cx + (float)AMB_REACH) / (float)AMB_GULL_AREA);
+  int b0 = (int)floorf((cz - (float)AMB_REACH) / (float)AMB_GULL_AREA);
+  int b1 = (int)floorf((cz + (float)AMB_REACH) / (float)AMB_GULL_AREA);
+  for (ay = b0 < 0 ? 0 : b0; ay <= b1; ay++) {
+    for (ax = a0 < 0 ? 0 : a0; ax <= a1; ax++) {
+      FxNearest offer;
+      float began;
+      uint32_t turn = fxAreaTurn(es, (uint32_t)ax, (uint32_t)ay, 53u,
+                                 AMB_GULL_TURN, &began);
+      uint32_t h = fxHash((uint32_t)ax, (uint32_t)ay, turn + 8191u);
+      int mx = ax * AMB_GULL_AREA + (int)((h >> 8) % (uint32_t)AMB_GULL_AREA);
+      int my = ay * AMB_GULL_AREA + (int)((h >> 16) % (uint32_t)AMB_GULL_AREA);
+      if (h % 100u >= AMB_GULL_SHARE || !fxGullSea(om, mx, my)) continue;
+      offer.x = (float)mx + 0.5f;
+      offer.z = (float)my + 0.5f;
+      offer.d = (offer.x - cx) * (offer.x - cx) + (offer.z - cz) * (offer.z - cz);
+      offer.began = began;
+      offer.seed = h;
+      offer.ax = ax;
+      offer.ay = ay;
+      have = fxKeepNearest(best, have, AMB_GULL_GROUPS, &offer);
+    }
+  }
+  for (i = 0; i < have; i++) {
+    float age = es->clock - best[i].began;
+    float y = fxHeightAt(es, heights, best[i].x, best[i].z) +
+              SCENE3D_RIVER_LEVEL + AMB_GULL_HEIGHT;
+    float ends = age < AMB_GULL_FADE ? 1.0f - age / AMB_GULL_FADE
+                 : age > AMB_GULL_TURN - AMB_GULL_FADE
+                     ? (age - (AMB_GULL_TURN - AMB_GULL_FADE)) / AMB_GULL_FADE
+                     : 0.0f;
+    int gulls = 2 + ((best[i].seed >> 24) % 3u == 0u ? 1 : 0);
+    for (k = 0; k < gulls; k++) {
+      uint32_t hk = fxHash(best[i].seed, (uint32_t)k, 29u);
+      float way = ((hk >> 1) & 1u) != 0u ? 1.0f : -1.0f;
+      float radius = 1.1f + 0.7f * fxHashUnit(hk, 8);
+      float rate = way * (0.28f + 0.14f * fxHashUnit(hk, 16));
+      float angle = fxHashUnit(hk, 24) * TWO_PI_F + age * rate;
+      float x = best[i].x + cosf(angle) * radius;
+      float z = best[i].z + sinf(angle) * radius;
+      float dx = x - cx, dz = z - cz;
+      float apart = sqrtf(dx * dx + dz * dz);
+      float faded = ends, glide;
+      int flap = 1, fade;
+      Scene3dPlacement *p;
+      if (apart < AMB_GULL_KEEP ||
+          !fxInSight(om, (int)floorf(x), (int)floorf(z))) {
+        continue;
+      }
+      if (apart < AMB_GULL_KEEP + 1.5f) {
+        float close = 1.0f - (apart - AMB_GULL_KEEP) / 1.5f;
+        if (close > faded) faded = close;
+      }
+      fade = (int)(faded * (float)(SCENE3D_BIRD_FADES - 1) + 0.5f);
+      /* They glide, and now and then beat their wings a few times. */
+      glide = sinf(age * 0.9f + (float)k * 2.1f + fxHashUnit(hk, 4) * 6.0f);
+      if (glide > 0.6f) {
+        flap = (int)(age * FX_BIRD_FLAP * 0.7f * (float)SCENE3D_BIRD_FLAPS) %
+               SCENE3D_BIRD_FLAPS;
+      }
+      p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_BIRD,
+                  SCENE3D_BIRD_GULL + flap + SCENE3D_BIRD_FLAPS * fade,
+                  kScene3dColourPlain);
+      p->pos[0] = x;
+      p->pos[1] = y + 0.25f * fxHashUnit(hk, 12) + 0.06f * sinf(age * 0.7f + (float)k);
+      p->pos[2] = z;
+      /* Along the circle: forward is (sin, -cos) of the heading. */
+      p->heading = atan2f(-sinf(angle) * way, -cosf(angle) * way);
+      p->roll = -0.35f * way;
+    }
+  }
+}
+
+/* Whether square (mx, my) is calm river ducks may sit on: river, with no
+ * mine the player knows of, and no deep sea beside it. */
+static bool fxCalmRiver(const OverviewMap *om, int mx, int my) {
+  int i, j;
+  if (fxKindOn(om, mx, my) != SCENE3D_GROUND_RIVER ||
+      (om->flags[mx][my] & OVERVIEW_F_MINE) != 0) {
+    return false;
+  }
+  for (j = -1; j <= 1; j++) {
+    for (i = -1; i <= 1; i++) {
+      if (fxKindOn(om, mx + i, my + j) == SCENE3D_GROUND_DEEP_SEA) return false;
+    }
+  }
+  return true;
+}
+
+/* The ducks of the area of river (ax, ay), AMB_DUCK_AREA squares across, in
+ * its turn of AMB_DUCK_TURN seconds: AMB_DUCK_SHARE in a hundred areas have
+ * them, sitting at a place of the turn's own on calm river. Gives where,
+ * when the turn began and its seed; false for none. */
+static bool fxDuckSpot(const Scene3dEntityState *es, const OverviewMap *om,
+                       int ax, int ay, FxNearest *spot) {
+  float began;
+  uint32_t turn, h;
+  int k;
+  if (ax < 0 || ay < 0) return false;
+  turn = fxAreaTurn(es, (uint32_t)ax, (uint32_t)ay, 67u, AMB_DUCK_TURN, &began);
+  h = fxHash((uint32_t)ax, (uint32_t)ay, turn + 12289u);
+  if (h % 100u >= AMB_DUCK_SHARE) return false;
+  for (k = 0; k < 4; k++) {
+    uint32_t hk = fxHash(h, (uint32_t)k, 3u);
+    int mx = ax * AMB_DUCK_AREA + (int)(hk % (uint32_t)AMB_DUCK_AREA);
+    int my = ay * AMB_DUCK_AREA + (int)((hk >> 8) % (uint32_t)AMB_DUCK_AREA);
+    if (!fxCalmRiver(om, mx, my)) continue;
+    spot->x = (float)mx + 0.3f + 0.4f * fxHashUnit(hk, 16);
+    spot->z = (float)my + 0.3f + 0.4f * fxHashUnit(hk, 24);
+    spot->began = began;
+    spot->seed = hk;
+    spot->ax = ax;
+    spot->ay = ay;
+    return true;
+  }
+  return false;
+}
+
+/* The slot of the record of the area's ducks being scared off that still
+ * keeps them away from a turn that began at `began`, or -1: one made in that
+ * turn, or less than AMB_DUCK_QUIET seconds ago. */
+static int fxDuckGone(const Scene3dEntityState *es, int ax, int ay,
+                      float began) {
+  int i;
+  for (i = 0; i < AMB_DUCKS_GONE; i++) {
+    if (es->duckGone[i].at > 0.0f && es->duckGone[i].ax == (uint8_t)ax &&
+        es->duckGone[i].ay == (uint8_t)ay &&
+        (es->duckGone[i].at >= began ||
+         es->clock - es->duckGone[i].at < AMB_DUCK_QUIET)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/* The area's ducks are scared off from (fromX, fromZ). */
+static void fxDuckScare(Scene3dEntityState *es, int ax, int ay, float fromX,
+                        float fromZ) {
+  int i, slot = 0;
+  for (i = 1; i < AMB_DUCKS_GONE; i++) {
+    if (es->duckGone[i].at < es->duckGone[slot].at) slot = i;
+  }
+  es->duckGone[slot].ax = (uint8_t)ax;
+  es->duckGone[slot].ay = (uint8_t)ay;
+  es->duckGone[slot].at = es->clock;
+  es->duckGone[slot].fromX = fromX;
+  es->duckGone[slot].fromZ = fromZ;
+}
+
+/* Whether the area's ducks are on the water, or coming down onto it, now. */
+static bool fxDucksDown(const Scene3dEntityState *es, const FxNearest *spot) {
+  return fxDuckGone(es, spot->ax, spot->ay, spot->began) < 0 &&
+         es->clock - spot->began < AMB_DUCK_TURN - AMB_DUCK_FLY;
+}
+
+/* An explosion first seen at (x, z): ducks on the water within
+ * AMB_DUCK_STARTLE of it fly off away from it. */
+static void fxDucksStartle(Scene3dEntityState *es, const OverviewMap *om,
+                           float x, float z) {
+  int a0 = (int)floorf((x - AMB_DUCK_STARTLE) / (float)AMB_DUCK_AREA);
+  int a1 = (int)floorf((x + AMB_DUCK_STARTLE) / (float)AMB_DUCK_AREA);
+  int b0 = (int)floorf((z - AMB_DUCK_STARTLE) / (float)AMB_DUCK_AREA);
+  int b1 = (int)floorf((z + AMB_DUCK_STARTLE) / (float)AMB_DUCK_AREA);
+  int ax, ay;
+  if (om == NULL || !fxAmbientOn(es) || es->birdsOff || es->ducksHidden) {
+    return;
+  }
+  for (ay = b0; ay <= b1; ay++) {
+    for (ax = a0; ax <= a1; ax++) {
+      FxNearest spot;
+      float dx, dz;
+      if (!fxDuckSpot(es, om, ax, ay, &spot) || !fxDucksDown(es, &spot)) {
+        continue;
+      }
+      dx = spot.x - x;
+      dz = spot.z - z;
+      if (dx * dx + dz * dz <= AMB_DUCK_STARTLE * AMB_DUCK_STARTLE) {
+        fxDuckScare(es, ax, ay, x, z);
+      }
+    }
+  }
+}
+
+/* One duck's flight `t` seconds after taking off from (x, y, z) the way
+ * (wx, wz), climbing and fading out at the end; coming in to land is the
+ * same flown backwards. */
+static void fxDuckFlying(const OverviewMap *om, float x, float y, float z,
+                         float wx, float wz, float t, bool landing,
+                         uint32_t seed,
+                         Scene3dPlacement *out, int maxOut, int *count,
+                         Scene3dPlacement *spare) {
+  float length = landing ? AMB_DUCK_LAND : AMB_DUCK_FLY;
+  float run = 2.4f * t * t / (t + 0.5f);
+  float px = x + wx * run, pz = z + wz * run;
+  int fade = 0, flap;
+  Scene3dPlacement *p;
+  if (t < 0.0f || !fxInSight(om, (int)floorf(px), (int)floorf(pz))) return;
+  if (t > length * 0.55f) {
+    fade = (int)((t - length * 0.55f) / (length * 0.45f) *
+                 (float)SCENE3D_BIRD_FADES);
+    if (fade > SCENE3D_BIRD_FADES - 1) fade = SCENE3D_BIRD_FADES - 1;
+  }
+  flap = (int)(t * AMB_DUCK_FLAP * (float)SCENE3D_BIRD_FLAPS +
+               fxHashUnit(seed, 6) * 4.0f) %
+         SCENE3D_BIRD_FLAPS;
+  p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_BIRD,
+              SCENE3D_BIRD_DUCK + flap + SCENE3D_BIRD_FLAPS * fade,
+              kScene3dColourPlain);
+  p->pos[0] = px;
+  p->pos[1] = y + 0.03f + 1.1f * (1.0f - expf(-1.6f * t)) + 0.12f * t;
+  p->pos[2] = pz;
+  p->heading = landing ? atan2f(-wx, wz) : atan2f(wx, -wz);
+  p->pitch = landing ? -0.15f : 0.30f;
+}
+
+/* Ducks on the rivers round (cx, cz): the nearest AMB_DUCK_GROUPS areas
+ * with ducks, two to four of them, coming down at the turn's start, sitting
+ * and turning slowly, and flying off at its end, or at once when a listed
+ * tank comes within AMB_DUCK_SHY of them (fxDucksStartle does it for an
+ * explosion). Drawn on squares in sight only. */
+static void fxDrawDucks(Scene3dEntityState *es, const OverviewMap *om,
+                        const uint8_t *heights, float cx, float cz,
+                        Scene3dPlacement *out, int maxOut, int *count,
+                        Scene3dPlacement *spare) {
+  FxNearest best[AMB_DUCK_GROUPS];
+  int have = 0, ax, ay, i, k;
+  int a0 = (int)floorf((cx - (float)AMB_REACH) / (float)AMB_DUCK_AREA);
+  int a1 = (int)floorf((cx + (float)AMB_REACH) / (float)AMB_DUCK_AREA);
+  int b0 = (int)floorf((cz - (float)AMB_REACH) / (float)AMB_DUCK_AREA);
+  int b1 = (int)floorf((cz + (float)AMB_REACH) / (float)AMB_DUCK_AREA);
+  for (ay = b0; ay <= b1; ay++) {
+    for (ax = a0; ax <= a1; ax++) {
+      FxNearest spot;
+      int gone;
+      if (!fxDuckSpot(es, om, ax, ay, &spot)) continue;
+      gone = fxDuckGone(es, ax, ay, spot.began);
+      /* Scared off before this turn: nothing to draw. */
+      if (gone >= 0 && (es->duckGone[gone].at < spot.began ||
+                        es->clock - es->duckGone[gone].at >= AMB_DUCK_FLY)) {
+        continue;
+      }
+      spot.d = (spot.x - cx) * (spot.x - cx) + (spot.z - cz) * (spot.z - cz);
+      have = fxKeepNearest(best, have, AMB_DUCK_GROUPS, &spot);
+    }
+  }
+  for (i = 0; i < have; i++) {
+    FxNearest *s = &best[i];
+    float y = fxHeightAt(es, heights, s->x, s->z) + SCENE3D_RIVER_LEVEL;
+    float age = es->clock - s->began;
+    int gone, ducks = 2 + (int)((s->seed >> 4) % 3u);
+    float wx, wz, t;
+    bool landing = false, flying = true;
+    if (fxDucksDown(es, s)) {
+      /* A listed tank close by sends them off. */
+      int j;
+      for (j = 0; j < MAX_TANKS; j++) {
+        const FxTank *tk = &es->tank[j];
+        float dx = s->x - tk->x, dz = s->z - tk->z;
+        if (tk->seen && dx * dx + dz * dz < AMB_DUCK_SHY * AMB_DUCK_SHY) {
+          fxDuckScare(es, s->ax, s->ay, tk->x, tk->z);
+          break;
+        }
+      }
+    }
+    gone = fxDuckGone(es, s->ax, s->ay, s->began);
+    if (gone >= 0) {
+      float dx = s->x - es->duckGone[gone].fromX;
+      float dz = s->z - es->duckGone[gone].fromZ;
+      float d = sqrtf(dx * dx + dz * dz);
+      if (d < 0.05f) {
+        dx = sinf(fxHashUnit(s->seed, 2) * TWO_PI_F);
+        dz = cosf(fxHashUnit(s->seed, 2) * TWO_PI_F);
+        d = 1.0f;
+      }
+      wx = dx / d;
+      wz = dz / d;
+      t = es->clock - es->duckGone[gone].at;
+    } else {
+      float a = fxHashUnit(s->seed, 12) * TWO_PI_F;
+      wx = sinf(a);
+      wz = -cosf(a);
+      if (age < AMB_DUCK_LAND) {
+        landing = true;
+        t = AMB_DUCK_LAND - age;
+      } else if (age > AMB_DUCK_TURN - AMB_DUCK_FLY) {
+        t = age - (AMB_DUCK_TURN - AMB_DUCK_FLY);
+      } else {
+        flying = false;
+        t = 0.0f;
+      }
+    }
+    for (k = 0; k < ducks; k++) {
+      uint32_t hk = fxHash(s->seed, (uint32_t)k, 31u);
+      float ox = (fxHashUnit(hk, 0) - 0.5f) * 0.5f;
+      float oz = (fxHashUnit(hk, 8) - 0.5f) * 0.5f;
+      Scene3dPlacement *p;
+      if (flying) {
+        /* One after another: they come down together, the last from
+           further off, and go up one by one. */
+        float at = landing ? t * (1.0f + 0.12f * (float)k)
+                           : t - 0.12f * (float)k;
+        fxDuckFlying(om, s->x + ox, y, s->z + oz, wx, wz, at, landing, hk,
+                     out, maxOut, count, spare);
+        continue;
+      }
+      if (!fxInSight(om, (int)floorf(s->x + ox), (int)floorf(s->z + oz))) {
+        continue;
+      }
+      p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_BIRD,
+                  SCENE3D_BIRD_SITTING, kScene3dColourPlain);
+      p->pos[0] = s->x + ox + 0.03f * sinf(es->clock * 0.13f + (float)k);
+      p->pos[1] = y + 0.004f * sinf(es->clock * 1.1f + (float)k * 1.7f);
+      p->pos[2] = s->z + oz + 0.03f * cosf(es->clock * 0.11f + (float)k);
+      p->heading = fxHashUnit(hk, 16) * TWO_PI_F +
+                   0.5f * sinf(es->clock * 0.07f + fxHashUnit(hk, 24) * 6.0f);
+    }
+  }
+}
+
+/* All of the life about the water, at high and ultra quality. */
+static void fxDrawAmbient(Scene3dEntityState *es, const OverviewMap *om,
+                          const uint8_t *heights, Scene3dPlacement *out,
+                          int maxOut, int *count, Scene3dPlacement *spare) {
+  float cx, cz;
+  if (om == NULL || !fxAmbientOn(es) || !fxAmbientCentre(es, &cx, &cz)) {
+    return;
+  }
+  fxDrawBubbles(es, om, heights, cx, cz, out, maxOut, count, spare);
+  if (es->birdsOff) return;
+  if (!es->gullsHidden) {
+    fxDrawGulls(es, om, heights, cx, cz, out, maxOut, count, spare);
+  }
+  if (!es->ducksHidden) {
+    fxDrawDucks(es, om, heights, cx, cz, out, maxOut, count, spare);
+  }
+}
+
 /* A tank has blown up: what is left of it burns where it stood. */
 static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
   FxSpot *w;
@@ -4113,8 +4936,10 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
     fxShoreRings(es, om, heights, x, z);
   }
   if (!es->bang[slot].fresh) return true;
-  /* Birds in trees on or beside it fly up. */
+  /* Birds in trees on or beside it fly up, and ducks on the water near it
+     fly off. */
   if (!onWater) fxScatterAt(es, om, heights, x, z);
+  fxDucksStartle(es, om, x, z);
   /* The aerial of a tank in this build that it went off on, or beside, is
      thrown away from it; one right on top of the tank throws it back. */
   for (i = 0; i < MAX_TANKS && !fxLowQuality(es); i++) {
@@ -7480,6 +8305,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   }
 
   fxDrawFlocks(es, out, maxOut, &count, &spare);
+  if (effects) fxDrawAmbient(es, om, heights, out, maxOut, &count, &spare);
 
   for (i = 0; i < FX_PUFFS + FX_TRACK_PUFFS; i++) {
     FxPuff *f = &es->puff[i];

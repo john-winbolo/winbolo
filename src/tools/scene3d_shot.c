@@ -954,6 +954,25 @@ static void shotDrawMaps(Scene3dGpuDraw *draw, const ShotTexture *maps) {
   draw->normalScale = maps != NULL ? maps->normalScale : 0.0f;
 }
 
+/* Whether the skin folder holds any file directly in its 3d folder, as the
+ * game's skin source counts one (skinSourceHasFolder). */
+static bool shotSkinHolds3d(const char *folder) {
+  char path[1024];
+  char **names;
+  int count = 0, i;
+  bool any = false;
+  snprintf(path, sizeof path, "%s/3d", folder);
+  names = SDL_GlobDirectory(path, NULL, 0, &count);
+  for (i = 0; names != NULL && i < count && !any; i++) {
+    char file[1200];
+    SDL_PathInfo info;
+    snprintf(file, sizeof file, "%s/%s", path, names[i]);
+    any = SDL_GetPathInfo(file, &info) && info.type == SDL_PATHTYPE_FILE;
+  }
+  SDL_free(names);
+  return any;
+}
+
 /* The colours of --skin's world, from its skin.ini, or the built-in ones. */
 static Scene3dLook gLook;
 
@@ -1123,6 +1142,19 @@ static void shotGroundImages(Scene3dGpu *gpu) {
   }
   scene3dSkinGroundFree(&ground);
   scene3dGroundSetSurfaces(surfaces);
+  /* Where its swamp image shows water, for the swamp's bubbles, as the
+   * game's view reads it. */
+  {
+    uint8_t *water = NULL;
+    int side = 0;
+    if ((surfaces & (1u << SCENE3D_SURFACE_SWAMP)) != 0 &&
+        scene3dSkinSwampWater(gSkin, &water, &side)) {
+      printf("skin: swamp water mask at %dx%d\n", side, side);
+    }
+    scene3dEntitiesSetSwamp(surfaces, water, side,
+                            repeat[SCENE3D_SURFACE_SWAMP]);
+    free(water);
+  }
   /* The skin's images for the marks in the sky. */
   for (int mark = 0; mark < 2; mark++) {
     Scene3dSkinSky sky;
@@ -1824,15 +1856,15 @@ static bool mapSceneAddMapTank(Scene3dGpu *gpu, MapScene *scene,
                                const OverviewMap *om, const ShotMap *map,
                                uint8_t heading) {
   static screenTanks tanks;
-  Scene3dPlacement placed[8];
+  Scene3dPlacement placed[64];
   memset(&tanks, 0, sizeof tanks);
   tanks.numTanksScreen = 1;
   tanks.pos[0].mx = (BYTE)map->focusX;
   tanks.pos[0].my = (BYTE)map->focusY;
   tanks.pos[0].angle = heading;
   tanks.pos[0].frame = TANK_SELF_2;
-  int count = scene3dEntitiesBuild(placed, 8, &tanks, NULL, NULL, om, gHeights);
-  for (int i = 0; i < count && i < 8; i++) {
+  int count = scene3dEntitiesBuild(placed, 64, &tanks, NULL, NULL, om, gHeights);
+  for (int i = 0; i < count && i < 64; i++) {
     if (!mapSceneAddPlacement(gpu, scene, &placed[i])) {
       return false;
     }
@@ -2074,6 +2106,44 @@ static bool mapSceneBuildModelSheet(Scene3dGpu *gpu, MapScene *scene) {
   return ok;
 }
 
+/* The birds side by side over a floor, four times their size, each turned
+ * a little so its side shows: from west to east the forest's bird, the gull,
+ * the flying duck and the duck sitting on the floor as on water; the front
+ * row (south) with the wings at the second beat, nearly level, the back row
+ * at the first beat, raised. A skin's own are drawn where --skin gives them,
+ * as the game draws them. The floor is in slot 0. */
+static bool mapSceneBuildBirdSheet(Scene3dGpu *gpu, MapScene *scene) {
+  static const uint8_t kFloor[4] = {150, 158, 140, 255};
+  static const int kFirst[3] = {0, SCENE3D_BIRD_GULL, SCENE3D_BIRD_DUCK};
+  Scene3dMesh floor;
+  float lo[3] = {-1.2f, -0.02f, -1.6f}, hi[3] = {7.2f, 0.0f, 1.6f};
+  float mat[16];
+  bool ok;
+  int row, k;
+
+  scene3dMeshInit(&floor);
+  ok = scene3dMeshAddBox(&floor, lo, hi, kFloor, SCENE3D_FACE_UP);
+  if (ok) {
+    scene->chunk[0] = scene3dGpuMeshCreate(gpu, &floor);
+    ok = scene->chunk[0] != NULL;
+  }
+  scene3dMeshFree(&floor);
+  for (row = 0; ok && row < 2; row++) {
+    float z = row == 0 ? 0.7f : -0.7f;
+    for (k = 0; ok && k < 3; k++) {
+      scene3dMatModel(mat, (float)k * 2.0f, 0.8f, z, -0.6f, 4.0f);
+      ok = mapSceneAddModelAt(gpu, scene, SCENE3D_MODEL_BIRD,
+                              kFirst[k] + (row == 0 ? 1 : 0),
+                              kScene3dColourPlain, mat, NULL);
+    }
+    scene3dMatModel(mat, 6.0f, 0.0f, z, -0.6f + (float)row * 1.2f, 4.0f);
+    ok = ok && mapSceneAddModelAt(gpu, scene, SCENE3D_MODEL_BIRD,
+                                  SCENE3D_BIRD_SITTING, kScene3dColourPlain,
+                                  mat, NULL);
+  }
+  return ok;
+}
+
 /* The shell and the explosion's eight stages in a row from west to east on
  * a floor, each as high as the game places it, the shell flying east so its
  * side shows, with a puff of smoke in front of stage 2 and one behind stage
@@ -2186,12 +2256,16 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 #define HERO_SHOTS   6 /* the hero scene's cameras (--hero-shot) */
 #define SCENE_PILLS  5 /* pillboxes on every ground they stand on */
 #define SCENE_MINES  6 /* mines beside every kind of ground */
+#define SCENE_BIRDS  7 /* the bird, the gull and the ducks, side by side */
 
 /* The most squares --flood takes, and where its tank stands unless
  * --flood-tank says. */
 #define FLOOD_SQUARES_MAX 96
 #define FLOOD_TANK_X      22.5f
 #define FLOOD_TANK_Y      35.5f
+
+/* What the --life play turns the tank to. */
+enum { LIFE_NONE, LIFE_BUBBLES, LIFE_GULLS, LIFE_DUCKS };
 
 typedef struct Options {
   const char *out;
@@ -2284,7 +2358,16 @@ typedef struct Options {
   bool        playPillFire; /* in place of the play: a pillbox firing three
                                times at the player's tank, each shell
                                hitting it */
-  bool        playHits;   /* in place of the play: shells landing all round
+  float       lifeAt;     /* the clock the life about the water is drawn at,
+                             or 0 for the entity builder's own */
+  int         life;       /* in place of the play: LIFE_* */
+  int         markBubbles; /* how many clocks a still's swamp bubbles are
+                              gathered over and ringed in the picture, 0
+                              for none (--mark-bubbles) */
+  bool        markDry;    /* and the swamp squares round the tank that show
+                             no water a bubble can come up from crossed
+                             (--mark-dry) */
+  bool        playHits;  /* in place of the play: shells landing all round
                              the player's tank many times a second, each
                              changing the square it lands on, on the sample
                              map or a map file */
@@ -2438,7 +2521,7 @@ static int usage(void) {
           "                   [--fov degrees] [--msaa 1|2|4|8]\n"
           "                   [--fog start,end] [--tile path/to/tile.bmp]\n"
           "                   [--compose] [--skin folder]\n"
-          "       Scene3dShot --scene sample|models|effects|hero|pills|mines\n"
+          "       Scene3dShot --scene sample|models|effects|hero|pills|mines|birds\n"
           "                   [--slide 0..1]\n"
           "                   [--zoom 0.4..6]\n"
           "                   [--north-up] [--top-angle 45..90]\n"
@@ -2528,6 +2611,18 @@ static int usage(void) {
           "       at ultra quality; --base-dies the player's own base\n"
           "       there dying and coming back, its flag coming down and\n"
           "       going back up at ultra quality and simply down at high;\n"
+          "       --life bubbles|gulls|ducks the player's tank standing at the\n"
+          "       focus, turned to face the nearest swamp bubble, gulls or\n"
+          "       ducks about the water a clock is found to have (at high\n"
+          "       or ultra quality), and for ducks a shell bursting by them\n"
+          "       1.5 s in; --life-at seconds draws the life about the\n"
+          "       water at that clock, in a still or a play;\n"
+          "       --mark-bubbles n rings in a still of a map every place a\n"
+          "       swamp bubble comes up over n clocks a third of a second\n"
+          "       apart from --life-at (or 1), the player's tank at the\n"
+          "       focus (high or ultra); with --mark-dry it also crosses\n"
+          "       each swamp square within 14 of the tank, not mined, that\n"
+          "       shows no water a bubble can come up from\n"
           "       --pill-fire the pillbox south of the\n"
           "       player's tank firing at it three times, each shell\n"
           "       hitting its right side and its armour going down\n"
@@ -2670,6 +2765,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playSwamp = false;
   o->playFell = false;
   o->playHits = false;
+  o->lifeAt = 0.0f;
+  o->life = LIFE_NONE;
   o->syncChunks = false;
   o->groundThreads = -1;
   o->drawers = 1;
@@ -2864,6 +2961,28 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->playHits = true;
       continue;
     }
+    if (strcmp(arg, "--life") == 0 && i + 1 < argc) {
+      const char *what = argv[++i];
+      o->life = strcmp(what, "bubbles") == 0 ? LIFE_BUBBLES
+                : strcmp(what, "gulls") == 0 ? LIFE_GULLS
+                : strcmp(what, "ducks") == 0 ? LIFE_DUCKS
+                                             : LIFE_NONE;
+      if (o->life == LIFE_NONE) return false;
+      continue;
+    }
+    if (strcmp(arg, "--life-at") == 0 && i + 1 < argc) {
+      o->lifeAt = (float)atof(argv[++i]);
+      continue;
+    }
+    if (strcmp(arg, "--mark-bubbles") == 0 && i + 1 < argc) {
+      o->markBubbles = atoi(argv[++i]);
+      if (o->markBubbles < 0) return false;
+      continue;
+    }
+    if (strcmp(arg, "--mark-dry") == 0) {
+      o->markDry = true;
+      continue;
+    }
     if (strcmp(arg, "--sync-chunks") == 0) {
       o->syncChunks = true;
       continue;
@@ -2920,6 +3039,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
         o->pillGround = true;
       } else if (strcmp(value, "mines") == 0) {
         o->scene = SCENE_MINES;
+      } else if (strcmp(value, "birds") == 0) {
+        o->scene = SCENE_BIRDS;
       } else {
         return false;
       }
@@ -4072,6 +4193,266 @@ static void smokeRunBand(int k, const float self[3], const float viewProj[16],
     printf("%s%d,%d", i == 4 ? " | " : " ", px, py);
   }
   printf("\n");
+}
+
+/* The --life play: the player's tank standing at the focus, turned to the
+ * life about the water lifeFind found, and for ducks a shell bursting
+ * LIFE_BANG_AT seconds in between them and the tank. self is the tank. */
+#define LIFE_BANG_AT 1.5f
+static struct {
+  float clock;      /* the entity builder's clock at the play's start */
+  float x, z;       /* the tank */
+  uint8_t angle;
+  bool  bang;
+  float bangX, bangZ;
+} gLife;
+
+static void lifeTank(screenTanks *tanks, float self[3]) {
+  memset(tanks, 0, sizeof *tanks);
+  self[0] = gLife.x;
+  self[1] = gLife.z;
+  self[2] = scene3dEntityHeadingFromAngle(gLife.angle);
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, gLife.x - 0.5f, gLife.z - 0.5f);
+  tanks->pos[0].angle = gLife.angle;
+  tanks->pos[0].frame = (BYTE)(TANK_SELF_0 + (((gLife.angle + 8) / 16) & 15));
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+}
+
+static void lifeLists(float t, screenTanks *tanks,
+                      struct screenBulletsObj shot[6], screenBullets *bullets,
+                      float self[3]) {
+  BYTE frame;
+  lifeTank(tanks, self);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  frame = gLife.bang ? playBangFrame(t - LIFE_BANG_AT) : 0;
+  if (frame != 0) {
+    playPlace(&shot[0].mx, &shot[0].my, &shot[0].wx, &shot[0].wy,
+              floorf((gLife.bangX - 0.5f) * 16.0f) / 16.0f,
+              floorf((gLife.bangZ - 0.5f) * 16.0f) / 16.0f);
+    shot[0].frame = frame;
+    *bullets = &shot[0];
+  }
+}
+
+/* Finds a clock at which the life o->life asks for is about the tank at the
+ * focus: steps the entity builder's clock on from 1 and builds the tank
+ * alone at each until a bubble lies 1 to 6 squares from it, gulls 4 to 10,
+ * or ducks sitting 2.6 to 7. Leaves the play's start in gLife. */
+static bool lifeFind(const Options *o, const ShotMap *map,
+                     const OverviewMap *om, Scene3dPlacement *placed,
+                     int maxPlaced) {
+  static screenTanks tanks;
+  float self[3];
+  gLife.x = (float)map->focusX + 0.5f;
+  gLife.z = (float)map->focusY + 0.5f;
+  gLife.angle = 0;
+  gLife.bang = false;
+  for (int j = 0; j < 2000; j++) {
+    float clock = o->lifeAt > 0.0f ? o->lifeAt + (float)j * 3.7f
+                                   : 1.0f + (float)j * 3.7f;
+    float sx = 0.0f, sz = 0.0f;
+    int found = 0;
+    scene3dEntitiesReset();
+    scene3dEntitiesSetWallClock(false);
+    scene3dEntitiesSetQuality(o->quality);
+    scene3dEntitiesSetClockIn(NULL, clock);
+    scene3dEntitiesAdvance(0.0f);
+    lifeTank(&tanks, self);
+    int count = scene3dEntitiesBuild(placed, maxPlaced, &tanks, NULL, NULL,
+                                     om, gHeights);
+    for (int i = 0; i < count && i < maxPlaced; i++) {
+      const Scene3dPlacement *p = &placed[i];
+      float dx = p->pos[0] - gLife.x, dz = p->pos[2] - gLife.z;
+      float d = sqrtf(dx * dx + dz * dz);
+      bool want =
+          o->life == LIFE_BUBBLES
+              ? p->kind == SCENE3D_MODEL_RIPPLE &&
+                    p->param >= SCENE3D_RIPPLE_BUBBLE && d > 1.0f && d < 6.0f
+          : o->life == LIFE_GULLS
+              ? p->kind == SCENE3D_MODEL_BIRD &&
+                    p->param >= SCENE3D_BIRD_GULL &&
+                    p->param < SCENE3D_BIRD_DUCK && d > 4.0f && d < 10.0f
+              : p->kind == SCENE3D_MODEL_BIRD &&
+                    p->param == SCENE3D_BIRD_SITTING && d > 2.6f && d < 7.0f;
+      if (want) {
+        sx += p->pos[0];
+        sz += p->pos[2];
+        found++;
+      }
+    }
+    if (found > 0) {
+      float dx, dz, d;
+      sx /= (float)found;
+      sz /= (float)found;
+      dx = sx - gLife.x;
+      dz = sz - gLife.z;
+      d = sqrtf(dx * dx + dz * dz);
+      gLife.clock = clock;
+      gLife.angle = (uint8_t)((int)(atan2f(dx, -dz) * 256.0f / 6.2831853f +
+                                    256.5f) & 255);
+      if (o->life == LIFE_DUCKS) {
+        gLife.bang = true;
+        gLife.bangX = sx - dx / d * 1.6f;
+        gLife.bangZ = sz - dz / d * 1.6f;
+      }
+      printf("life: clock %.1f, %d found about %.2f,%.2f, %.1f squares "
+             "away; the tank turned to %d\n",
+             clock, found, sx, sz, d, gLife.angle);
+      scene3dEntitiesReset();
+      return true;
+    }
+  }
+  printf("life: none found\n");
+  scene3dEntitiesReset();
+  return false;
+}
+
+/* --mark-bubbles: builds the player's tank alone at the focus at o->markBubbles
+ * clocks a third of a second apart and rings in the picture every place a
+ * swamp bubble or its ring stands at any of them, so a still shows where
+ * bubbles come up over a long play. Only the picture is marked: nothing is
+ * added to the scene. */
+static void markBubbles(const Options *o, const ShotMap *map,
+                        const OverviewMap *om, const float viewProj[16],
+                        uint8_t *rgba) {
+  static const uint8_t kRing[3] = {SCENE3D_PAL_FX_FLASH_BURST};
+  static const uint8_t kEdge[3] = {SCENE3D_PAL_CHAR};
+  static screenTanks tanks;
+  enum { MARK_MOST = 4096 };
+  static float spot[MARK_MOST][2];
+  static int dry[MARK_MOST][2];
+  Scene3dPlacement *placed;
+  int spots = 0, seen = 0, drys = 0, swamps = 0;
+  Uint64 spent = 0, worst = 0;
+  float self[3];
+  placed = (Scene3dPlacement *)malloc(PLAY_PLACED_MAX * sizeof *placed);
+  if (placed == NULL) return;
+  gLife.x = (float)map->focusX + 0.5f;
+  gLife.z = (float)map->focusY + 0.5f;
+  gLife.angle = (uint8_t)o->heading;
+  gLife.bang = false;
+  if (o->tiles) {
+    /* Ground from the tile sheet shows none of the view's pools, as the
+       game's view tells its entity builder. */
+    scene3dEntitiesSetSwamp(1u << SCENE3D_SURFACE_SWAMP, NULL, 0, 1.0f);
+  }
+  /* One state for the whole run, as the game's view keeps one, so what it
+     keeps from one build to the next is timed as it is in play. */
+  scene3dEntitiesReset();
+  scene3dEntitiesSetWallClock(false);
+  scene3dEntitiesSetQuality(o->quality);
+  scene3dEntitiesSetStyle(gLook.style);
+  for (int j = 0; j < o->markBubbles; j++) {
+    scene3dEntitiesSetClockIn(NULL, (o->lifeAt > 0.0f ? o->lifeAt : 1.0f) +
+                                        (float)j / 3.0f);
+    scene3dEntitiesAdvance(0.0f);
+    lifeTank(&tanks, self);
+    Uint64 began = SDL_GetTicksNS();
+    int count = scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, NULL,
+                                     NULL, om, gHeights);
+    Uint64 took = SDL_GetTicksNS() - began;
+    spent += took;
+    if (took > worst) worst = took;
+    for (int i = 0; i < count && i < PLAY_PLACED_MAX; i++) {
+      const Scene3dPlacement *p = &placed[i];
+      bool known = false;
+      if (p->kind != SCENE3D_MODEL_RIPPLE) continue;
+      if (p->param < SCENE3D_RIPPLE_BUBBLE &&
+          (p->param < SCENE3D_RIPPLE_GENTLE ||
+           p->param >= SCENE3D_RIPPLE_GENTLE + SCENE3D_RIPPLE_STAGES)) {
+        continue;
+      }
+      {
+        int mx = (int)floorf(p->pos[0]), my = (int)floorf(p->pos[2]);
+        if (mx < 0 || my < 0 || mx >= MAP_ARRAY_SIZE || my >= MAP_ARRAY_SIZE ||
+            scene3dGroundKindOfTile(om->tile[mx][my]) !=
+                SCENE3D_GROUND_SWAMP) {
+          continue;
+        }
+      }
+      seen++;
+      for (int k = 0; k < spots && !known; k++) {
+        known = fabsf(spot[k][0] - p->pos[0]) < 1e-4f &&
+                fabsf(spot[k][1] - p->pos[2]) < 1e-4f;
+      }
+      if (!known && spots < MARK_MOST) {
+        spot[spots][0] = p->pos[0];
+        spot[spots][1] = p->pos[2];
+        spots++;
+      }
+    }
+  }
+  if (o->markDry) {
+    for (int my = map->focusY - 14; my <= map->focusY + 14; my++) {
+      for (int mx = map->focusX - 14; mx <= map->focusX + 14; mx++) {
+        if (mx < 0 || my < 0 || mx >= MAP_ARRAY_SIZE || my >= MAP_ARRAY_SIZE ||
+            scene3dGroundKindOfTile(om->tile[mx][my]) !=
+                SCENE3D_GROUND_SWAMP ||
+            (om->flags[mx][my] & OVERVIEW_F_MINE) != 0) {
+          continue;
+        }
+        swamps++;
+        if (!scene3dEntitiesSwampBubblesIn(NULL, om, mx, my) &&
+            drys < MARK_MOST) {
+          dry[drys][0] = mx;
+          dry[drys][1] = my;
+          drys++;
+        }
+      }
+    }
+  }
+  scene3dEntitiesReset();
+  free(placed);
+  for (int k = 0; k < drys; k++) {
+    /* A cross in the middle of the square. */
+    static const uint8_t kCross[3] = {SCENE3D_PAL_FX_WAKE};
+    float cx = (float)dry[k][0] + 0.5f, cz = (float)dry[k][1] + 0.5f;
+    int px = 0, py = 0;
+    float y = scene3dGroundHeightAt(gHeights, cx, cz);
+    projectToPixel(viewProj, v3(cx, y, cz), o->width, o->height, &px, &py);
+    for (int d = -5; d <= 5; d++) {
+      for (int w = -1; w <= 1; w++) {
+        const int at[2][2] = {{px + d + w, py + d}, {px + d + w, py - d}};
+        for (int a = 0; a < 2; a++) {
+          int x = at[a][0], yy = at[a][1];
+          if (x < 0 || yy < 0 || x >= o->width || yy >= o->height) continue;
+          memcpy(rgba + ((size_t)yy * (size_t)o->width + (size_t)x) * 4,
+                 w == 0 ? kCross : kEdge, 3);
+        }
+      }
+    }
+  }
+  if (o->markDry) {
+    printf("dry: %d of %d swamp squares within 14 of the tank, not mined, "
+           "show no water a bubble can come up from\n", drys, swamps);
+  }
+  for (int k = 0; k < spots; k++) {
+    int px = 0, py = 0;
+    float y = scene3dGroundHeightAt(gHeights, spot[k][0], spot[k][1]);
+    projectToPixel(viewProj, v3(spot[k][0], y, spot[k][1]), o->width,
+                   o->height, &px, &py);
+    for (int dy = -6; dy <= 6; dy++) {
+      for (int dx = -6; dx <= 6; dx++) {
+        float r = sqrtf((float)(dx * dx + dy * dy));
+        int x = px + dx, yy = py + dy;
+        const uint8_t *c;
+        if (x < 0 || yy < 0 || x >= o->width || yy >= o->height) continue;
+        if (r >= 3.5f && r < 4.6f) c = kRing;
+        else if ((r >= 2.6f && r < 3.5f) || (r >= 4.6f && r < 5.5f)) c = kEdge;
+        else continue;
+        memcpy(rgba + ((size_t)yy * (size_t)o->width + (size_t)x) * 4, c, 3);
+      }
+    }
+  }
+  printf("marks: %d bubble places over %d clocks (%d bubbles and rings "
+         "drawn in all); the tank's build took %.3f ms on average, %.3f ms "
+         "at most\n",
+         spots, o->markBubbles, seen,
+         (double)spent / 1.0e6 / (double)(o->markBubbles > 0 ? o->markBubbles : 1),
+         (double)worst / 1.0e6);
 }
 
 /* The --swamp play: the player's tank sets off on the grass east of the
@@ -5288,6 +5669,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   ground->was = malloc(sizeof *ground->was);
   if (ground->was == NULL) return false;
   memcpy(ground->was, om, sizeof *om);
+  if (o->life != LIFE_NONE && !lifeFind(o, map, om, placed, PLAY_PLACED_MAX)) {
+    return false;
+  }
   scene3dEntitiesReset();
   /* The play steps its own time, and writing a picture may take seconds. */
   scene3dEntitiesSetWallClock(false);
@@ -5299,6 +5683,13 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   float heldSelf[3] = {0.0f, 0.0f, 0.0f};
   screenBullets heldBullets = NULL;
   screenLgm heldLgms = NULL;
+  if (o->life != LIFE_NONE) {
+    scene3dEntitiesSetQuality(o->quality);
+    scene3dEntitiesSetClockIn(NULL, gLife.clock);
+  } else if (o->lifeAt > 0.0f) {
+    scene3dEntitiesSetQuality(o->quality);
+    scene3dEntitiesSetClockIn(NULL, o->lifeAt);
+  }
   PlayTime *times = o->worst > 0 ? calloc((size_t)frames, sizeof *times)
                                  : NULL;
   if (!o->noAhead) {
@@ -5405,6 +5796,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       lgms = NULL;
     } else if (o->playFell) {
       changed = fellLists(t, o->playStep, map, &tanks, shot, &bullets, self);
+      lgms = NULL;
+    } else if (o->life != LIFE_NONE) {
+      lifeLists(t, &tanks, shot, &bullets, self);
       lgms = NULL;
     } else if (o->playHits) {
       changed = hitsLists(t, o->playStep, (float)map->focusX + 0.5f,
@@ -6076,10 +6470,17 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   }
   scene3dEntitiesSetStyle(gLook.style);
   scene3dEntitiesSetWaterFireIn(NULL, o->waterFire);
+  /* At high and ultra quality swamps are built as marsh, as the game's view
+     builds them. */
+  scene3dGroundSetMarsh(o->quality == SCENE3D_QUALITY_HIGH ||
+                        o->quality == SCENE3D_QUALITY_ULTRA);
 
   if (ok && o->scene == SCENE_MODELS) {
     ok = mapSceneBuildModelSheet(gpu, &scene);
     scene3dCameraUpdate(&cam, 4.2f, 0.0f, 1.6f, 0.0f, 0.0f);
+  } else if (ok && o->scene == SCENE_BIRDS) {
+    ok = mapSceneBuildBirdSheet(gpu, &scene);
+    scene3dCameraUpdate(&cam, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f);
   } else if (ok && o->scene == SCENE_EFFECTS) {
     ok = mapSceneBuildEffectSheet(gpu, &scene,
                                   o->quality == SCENE3D_QUALITY_ULTRA);
@@ -6225,6 +6626,10 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                                      o->enemyGiven ? enemy : NULL,
                                      o->enemyAngle, o->enemyBoat);
     } else if (ok) {
+      if (o->lifeAt > 0.0f && o->play == 0) {
+        scene3dEntitiesSetQuality(o->quality);
+        scene3dEntitiesSetClockIn(NULL, o->lifeAt);
+      }
       ok = mapSceneAddMapTank(gpu, &scene, om, &map, (uint8_t)o->heading);
     }
     scene3dCameraUpdate(&cam, (float)map.focusX + 0.5f,
@@ -6245,7 +6650,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   }
 
   if (ok && o->play > 0 && o->scene == SCENE_SAMPLE &&
-      (o->map == NULL || o->playHits)) {
+      (o->map == NULL || o->playHits || o->life != LIFE_NONE)) {
     ok = playRun(gpu, target, &scene, o, &map, om, o->tiles ? &atlas : NULL,
                  &cam, rgbaOut);
   }
@@ -6277,6 +6682,9 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     }
     ok = mapSceneDraw(gpu, target, &scene, &frame) &&
          scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
+    if (ok && o->markBubbles > 0 && o->play == 0) {
+      markBubbles(o, &map, om, frame.viewProj, rgbaOut);
+    }
     if (ok && o->frames > 0) {
       /* Reading the picture back waits for the GPU, so each turn is a whole
        * frame. */
@@ -6503,7 +6911,19 @@ int main(int argc, char **argv) {
     provider.remark = shotSkinRemark;
     provider.image = shotSkinNote;
     provider.ctx = (void *)o.skin;
+    provider.holds3d = shotSkinHolds3d(o.skin);
     scene3dSkinSetProvider(gSkin, &provider);
+    /* Its gulls and ducks: only those of its files where it has a 3d folder
+     * or a look of its own, as the game's view has them. */
+    {
+      bool gulls, ducks;
+      scene3dSkinWaterBirds(gSkin, !scene3dLookIsBuiltIn(&gLook), &gulls,
+                            &ducks);
+      scene3dEntitiesSetWaterBirds(gulls, ducks);
+      printf("skin: %s, %s%s\n", gulls ? "gulls" : "no gulls",
+             ducks ? "ducks" : "no ducks",
+             provider.holds3d ? "" : " (no 3d folder)");
+    }
     /* Its tank stands on its boat where its skin.ini says the deck is. */
     scene3dSkinSetBoatDeck(gSkin, gLook.points.boatDeck);
     /* The pillboxes, bases, boats and mines the ground builds too. */

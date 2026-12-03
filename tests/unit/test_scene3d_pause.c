@@ -35,6 +35,7 @@
 #include "scene3d/scene3d_entities.h"
 #include "scene3d/scene3d_flood.h"
 #include "scene3d/scene3d_gpu.h"
+#include "scene3d/scene3d_models.h"
 #include "scene3d/scene3d_types.h"
 #include "scene3d/scene3d_world_clock.h"
 
@@ -497,6 +498,229 @@ int run_scene3d_pause_effects(void) {
     UT_ASSERT(pausePlay(PAUSE_SPLASH, SCENE3D_QUALITY_ULTRA, 6, 40, false, 0,
                         &moved) == 0);
     UT_ASSERT_MSG(moved > 3, "the splash moved on in only %d frames", moved);
+    return 0;
+}
+
+/* ---- life about the water, given no time ---- */
+
+/* Grass with a swamp by the tank, a river beyond it, a strip of grass and
+ * then the sea, all in sight but for x < 92, never seen: the entity tests'
+ * coast (test_scene3d_entities.c run_scene3d_entities_ambient). */
+#define AMB_TX 100.5f
+#define AMB_TZ 126.5f
+
+static void ambientCoast(OverviewMap *om) {
+    int x, y;
+    memset(om, 0, sizeof *om);
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            uint8_t tile = GRASS;
+            if (y >= 135) tile = DEEP_SEA_SOLID;
+            else if (y >= 128 && y < 132 && x >= 60 && x < 140) tile = RIVER;
+            else if (y >= 116 && y < 124 && x >= 92 && x < 112) tile = SWAMP;
+            om->tile[x][y] = x < 92 ? OVERVIEW_UNSEEN : tile;
+            om->flags[x][y] = x < 92 ? 0 : OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+        }
+    }
+    om->generation = 1;
+}
+
+/* Which life about the water a placement is: 1 a gull, 2 a duck flying, 3 a
+ * duck on the water, 4 a bubble or its ring; 0 for anything else. */
+static int ambientKindOf(const Scene3dPlacement *p) {
+    if (p->kind == SCENE3D_MODEL_BIRD && p->param >= SCENE3D_BIRD_GULL) {
+        if (p->param == SCENE3D_BIRD_SITTING) return 3;
+        return p->param < SCENE3D_BIRD_DUCK ? 1 : 2;
+    }
+    if (p->kind == SCENE3D_MODEL_RIPPLE &&
+        (p->param >= SCENE3D_RIPPLE_BUBBLE || p->scale < 0.2f)) {
+        return 4;
+    }
+    return 0;
+}
+
+static int ambientCountOf(const PauseFrame *f, int kind) {
+    int i, n = 0;
+    for (i = 0; i < f->count; i++) n += ambientKindOf(&f->out[i]) == kind;
+    return n;
+}
+
+/* How a play on the coast goes: from the clock `start`, with the player's
+ * tank listed or not, a shell bursting at (shotX, shotZ) at frame shotAt
+ * (none for shotAt < 0), and the eye over the coast, moving each frame. */
+typedef struct AmbientPlay {
+    float start;
+    bool  tank;
+    int   shotAt;
+    float shotX, shotZ;
+} AmbientPlay;
+
+/* The eye at frame k: drifting along the coast as the play goes, and, while
+ * the world stands still, swung far about it as a free camera may be. */
+static void ambientEye(int k, bool still, float eye[3]) {
+    eye[0] = AMB_TX + 0.2f * (float)k + (still ? 18.0f * sinf((float)k) : 0.0f);
+    eye[1] = 6.0f;
+    eye[2] = AMB_TZ + 6.0f + (still ? 9.0f * cosf((float)k) : 0.0f);
+}
+
+static void ambientBuildAt(Scene3dEntityState *es, const OverviewMap *om,
+                           const AmbientPlay *a, int p, int k, bool still,
+                           float dt, PauseFrame *f) {
+    static screenTanks tanks;
+    struct screenBulletsObj bang;
+    screenBullets bullets = NULL;
+    float eye[3];
+    memset(&tanks, 0, sizeof tanks);
+    if (a->tank) {
+        tanks.numTanksScreen = 1;
+        tanks.pos[0].mx = (BYTE)AMB_TX;
+        tanks.pos[0].my = (BYTE)AMB_TZ;
+        tanks.pos[0].wx = 128;
+        tanks.pos[0].wy = 128;
+        tanks.pos[0].frame = TANK_SELF_0;
+        tanks.pos[0].playerNum = 0;
+    }
+    if (p == a->shotAt) {
+        memset(&bang, 0, sizeof bang);
+        bang.mx = (BYTE)a->shotX;
+        bang.my = (BYTE)a->shotZ;
+        bang.frame = SHELL_EXPLOSION1;
+        bullets = &bang;
+    }
+    ambientEye(k, still, eye);
+    scene3dEntitiesSetEyeIn(es, eye);
+    scene3dEntitiesAdvanceIn(es, dt);
+    memset(f, 0, sizeof *f);
+    f->count = scene3dEntitiesBuildIn(es, f->out, PAUSE_OUT, &tanks, NULL,
+                                      &bullets, om, NULL);
+    if (f->count > PAUSE_OUT) f->count = PAUSE_OUT;
+    f->floods = scene3dEntitiesFloodingIn(es, f->rows, SCENE3D_FLOODING_MAX);
+}
+
+/* Plays the coast straight through into gPauseRef, from a state of its own. */
+static void ambientStraight(const OverviewMap *om, const AmbientPlay *a) {
+    Scene3dEntityState *es = scene3dEntityStateCreate();
+    int p;
+    if (es == NULL) return;
+    scene3dEntitiesSetWallClockIn(es, false);
+    scene3dEntitiesSetEffectsIn(es, true);
+    scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_ULTRA);
+    scene3dEntitiesSetClockIn(es, a->start);
+    for (p = 0; p < PAUSE_FRAMES; p++) {
+        ambientBuildAt(es, om, a, p, p, false, p == 0 ? 0.0f : PAUSE_STEP,
+                       &gPauseRef[p]);
+    }
+    scene3dEntityStateDestroy(es);
+}
+
+/* The same play with pauseFor frames from pauseFrom given no time and the
+ * lists as they were, the eye swinging about: each frame of the pause is the
+ * straight play's frame before it, and each after it the straight play's
+ * frame of the same play frame. gPauseRef holds the straight play. */
+static int ambientPaused(const OverviewMap *om, const AmbientPlay *a,
+                         int pauseFrom, int pauseFor) {
+    static PauseFrame f;
+    Scene3dEntityState *es = scene3dEntityStateCreate();
+    int k, p;
+    UT_ASSERT(es != NULL);
+    scene3dEntitiesSetWallClockIn(es, false);
+    scene3dEntitiesSetEffectsIn(es, true);
+    scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_ULTRA);
+    scene3dEntitiesSetClockIn(es, a->start);
+    for (k = 0; k < PAUSE_FRAMES + pauseFor; k++) {
+        bool still = k >= pauseFrom && k < pauseFrom + pauseFor;
+        p = still ? pauseFrom - 1 : (k >= pauseFrom + pauseFor ? k - pauseFor : k);
+        ambientBuildAt(es, om, a, p, still ? k : p, still,
+                       (k == 0 || still) ? 0.0f : PAUSE_STEP, &f);
+        if (!sameFrame(&f, &gPauseRef[p])) pauseSayDiff(&f, &gPauseRef[p]);
+        UT_ASSERT_MSG(sameFrame(&f, &gPauseRef[p]),
+                      "life from clock %.2f%s: frame %d (play frame %d%s)",
+                      (double)a->start, a->tank ? "" : " with no tank", k, p,
+                      still ? ", standing still" : "");
+    }
+    scene3dEntityStateDestroy(es);
+    return 0;
+}
+
+/* Looks for a start on the coast at which life of `kind` is there in the
+ * frame before the pause and goes on moving after it, and plays it paused.
+ * *found is whether one was found. Returns the number of failures (0). */
+static int ambientPauseKind(const OverviewMap *om, AmbientPlay *a, int kind,
+                            int pauseFrom, int pauseFor, bool *found) {
+    int j, p;
+    *found = false;
+    for (j = 0; j < 600; j++) {
+        int moved = 0;
+        a->start = 2.0f + (float)j * 7.3f;
+        ambientStraight(om, a);
+        if (ambientCountOf(&gPauseRef[pauseFrom - 1], kind) == 0) continue;
+        for (p = pauseFrom; p < PAUSE_FRAMES; p++) {
+            if (!sameFrame(&gPauseRef[p], &gPauseRef[pauseFrom - 1])) moved++;
+        }
+        if (moved < 3) continue;
+        *found = true;
+        UT_ASSERT(ambientPaused(om, a, pauseFrom, pauseFor) == 0);
+        return 0;
+    }
+    return 0;
+}
+
+/* Life about the water stands as it is while the world stands still and
+ * carries on after as if there had been no pause: a bubble coming up in the
+ * swamp, gulls circling over the sea, ducks sitting on the river, and ducks
+ * taking off from a shell bursting by them. With no tank of the player's
+ * listed, life is looked for round the eye; a camera swung round the paused
+ * world changes none of it. */
+int run_scene3d_pause_ambient(void) {
+    static const int kKinds[] = { 4, 1, 3 };
+    static const char *const kNames[] = { "a bubble", "gulls", "ducks" };
+    OverviewMap *om = calloc(1, sizeof *om);
+    AmbientPlay a;
+    size_t i;
+    int t;
+    bool found;
+
+    UT_ASSERT(om != NULL);
+    ambientCoast(om);
+    for (t = 0; t < 2; t++) {
+        for (i = 0; i < sizeof kKinds / sizeof kKinds[0]; i++) {
+            memset(&a, 0, sizeof a);
+            a.tank = t == 0;
+            a.shotAt = -1;
+            UT_ASSERT(ambientPauseKind(om, &a, kKinds[i], 20, 40, &found) ==
+                      0);
+            UT_ASSERT_MSG(found, "no start found with %s in sight%s", kNames[i],
+                          t == 0 ? "" : " and no tank");
+        }
+    }
+    /* Ducks on the water, then a shell bursting by them three frames before
+       the pause: they stand still part way up, and fly on after. */
+    memset(&a, 0, sizeof a);
+    a.tank = true;
+    a.shotAt = -1;
+    UT_ASSERT(ambientPauseKind(om, &a, 3, 20, 40, &found) == 0);
+    UT_ASSERT(found);
+    {
+        const PauseFrame *f = &gPauseRef[16];
+        float dx, dz;
+        for (i = 0; i < (size_t)f->count; i++) {
+            if (ambientKindOf(&f->out[i]) != 3) continue;
+            dx = f->out[i].pos[0] - AMB_TX;
+            dz = f->out[i].pos[2] - AMB_TZ;
+            if (dx * dx + dz * dz < 2.6f * 2.6f) continue;
+            a.shotX = f->out[i].pos[0] - 0.5f;
+            a.shotZ = f->out[i].pos[2] - 1.5f;
+            break;
+        }
+        UT_ASSERT_MSG(i < (size_t)f->count, "no duck far enough from the tank");
+    }
+    a.shotAt = 17;
+    ambientStraight(om, &a);
+    UT_ASSERT_MSG(ambientCountOf(&gPauseRef[19], 2) > 0,
+                  "no duck flying as the pause starts");
+    UT_ASSERT(!sameFrame(&gPauseRef[19], &gPauseRef[20]));
+    UT_ASSERT(ambientPaused(om, &a, 20, 40) == 0);
+    free(om);
     return 0;
 }
 

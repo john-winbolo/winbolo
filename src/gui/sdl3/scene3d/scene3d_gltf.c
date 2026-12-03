@@ -1305,6 +1305,10 @@ int scene3dGltfModels(Scene3dGltfModel *out, int max) {
     listAdd(&l, false, SCENE3D_MODEL_EXPLOSION, i, "explosion_%d", i);
   }
   listAdd(&l, false, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_REST, "bird");
+  listAdd(&l, false, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_GULL_REST, "gull");
+  listAdd(&l, false, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_DUCK_REST, "duck");
+  listAdd(&l, false, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_SITTING,
+          "duck_sitting");
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
     listAdd(&l, false, SCENE3D_MODEL_TREE, i, "tree_%d", i);
     listAdd(&l, false, SCENE3D_GLTF_TREE_FAR, i, "tree_%d_far", i);
@@ -3775,12 +3779,26 @@ bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
   if (ok && what == (int)SCENE3D_MODEL_BIRD) {
     /* A bird is at least a share of the built-in as a skin's file has it,
        its wings level, and within the room the built-in fills over its
-       whole wing beat. */
+       whole wing beat: the forest's bird, the gull or the flying duck, by
+       the run of params param is in. The sitting duck does not beat, and
+       is held to its own box. */
+    int rest = SCENE3D_BIRD_REST, first = 0, beats = SCENE3D_BIRD_FLAPS;
+    if (param == SCENE3D_BIRD_GULL_REST ||
+        (param >= SCENE3D_BIRD_GULL && param < SCENE3D_BIRD_DUCK)) {
+      rest = SCENE3D_BIRD_GULL_REST;
+      first = SCENE3D_BIRD_GULL;
+    } else if (param == SCENE3D_BIRD_DUCK_REST ||
+               (param >= SCENE3D_BIRD_DUCK && param < SCENE3D_BIRD_SITTING)) {
+      rest = SCENE3D_BIRD_DUCK_REST;
+      first = SCENE3D_BIRD_DUCK;
+    } else if (param == SCENE3D_BIRD_SITTING) {
+      rest = SCENE3D_BIRD_SITTING;
+      beats = 0;
+    }
     scene3dMeshClear(&built);
-    ok = scene3dModelBird(&built, SCENE3D_BIRD_REST) &&
-         boxOf(&built, llo, lhi);
-    for (k = 0; ok && k < SCENE3D_BIRD_FLAPS; k++) {
-      ok = scene3dModelBird(&built, k);
+    ok = scene3dModelBird(&built, rest) && boxOf(&built, llo, lhi);
+    for (k = 0; ok && k < beats; k++) {
+      ok = scene3dModelBird(&built, first + k);
     }
   }
   have = ok && boxOf(&built, blo, bhi);

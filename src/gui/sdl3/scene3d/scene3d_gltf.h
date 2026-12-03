@@ -604,7 +604,10 @@ int scene3dGltfTrackAdvance(const Scene3dMesh *m, float advance[2][2]);
  * any param) is held to the same rule with two boxes: it lies within the box
  * the built-in fills over its whole wing beat (every beat, solid, and the
  * rest bird) grown so, and is at least that share of the rest bird's size,
- * whose level wings make it flat. */
+ * whose level wings make it flat. The gull and the flying duck
+ * (SCENE3D_BIRD_GULL_REST, SCENE3D_BIRD_DUCK_REST and their beats) are held
+ * so against their own beats and rest, and the sitting duck
+ * (SCENE3D_BIRD_SITTING), which does not beat, against its own box alone. */
 #define SCENE3D_GLTF_SIZE_EFFECT_GROW  0.5f
 #define SCENE3D_GLTF_SIZE_EFFECT_LEAST 0.25f
 

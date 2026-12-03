@@ -590,8 +590,8 @@ all, or the other way round.
 
 - **Models.** The tank, the tank on a boat, the empty boat, the builder's
   poses, the pillbox at each stage of damage, the base, the mine, the wreck of
-  a tank, the trees, the shell in flight, the explosion and the birds that
-  fly up out of a forest. See
+  a tank, the trees, the shell in flight, the explosion, the birds that
+  fly up out of a forest, and the gulls and ducks about the water. See
   [The model files](#the-model-files).
 - **Ground images.** An image for each painted surface: grass, roads, walls,
   a bridge and so on. See [Ground images](#ground-images).
@@ -651,7 +651,7 @@ name the skin uses:
 Scene3dExport mytheme
 ```
 
-writes `mytheme/3d/tank.glb`, `mytheme/3d/boat.glb` and the rest, 46 files in
+writes `mytheme/3d/tank.glb`, `mytheme/3d/boat.glb` and the rest, 50 files in
 all. It is not part of the game's download at present: it is built from the
 game's source code, with `cmake --build <build folder> --target
 Scene3dExport`. The models with a team colour are written in the 3D view's
@@ -692,9 +692,10 @@ the file are ignored.
 - **The units, the up direction and the facing.** One unit is one map
   square. Up is up (glTF's +y). A model faces north, which is glTF's -z, and
   east is +x. Everything stands on the ground at y = 0 with its middle at the
-  origin, except the shell, the explosion and the bird, which are centred
-  on the origin because they are drawn in the air. A tank on a boat and an empty
-  boat have y = 0 at the waterline.
+  origin, except the shell, the explosion, the bird, the gull and the flying
+  duck, which are centred on the origin because they are drawn in the air. A
+  tank on a boat, an empty boat and the duck sitting on the water have y = 0
+  at the waterline.
 - **The size.** See [The size rule](#the-size-rule).
 - **The part names.** Each part's material name says what the part does: a
   track, the gun, a team-coloured hull. Keep the names the exported file has,
@@ -717,6 +718,8 @@ the file are ignored.
 | `shell.glb` | A shell in flight, with its glow and its trail. | See [The shell and the explosion](#the-shell-and-the-explosion). |
 | `explosion_0.glb` to `explosion_7.glb` | The explosion, first flash (0) to last smoke (7). | Taken or refused together: see [The shell and the explosion](#the-shell-and-the-explosion). |
 | `bird.glb` | A bird, one of the flock that flies up out of a forest. | One model with its wings level: the game beats the wings. See [The bird](#the-bird). |
+| `gull.glb` | A gull wheeling over the sea. | As `bird.glb`. Without it your skin has no gulls. See [Gulls and ducks](#gulls-and-ducks). |
+| `duck.glb`, `duck_sitting.glb` | A duck flying, and a duck sitting on a river. | Taken or refused together: without both your skin has no ducks. See [Gulls and ducks](#gulls-and-ducks). |
 | `tree_0.glb` to `tree_3.glb`, `tree_0_far.glb` to `tree_3_far.glb` | The four kinds of tree, each whole and as its far crown. | Taken or refused together: see [Trees](#trees). |
 
 A file the game cannot use is not drawn: the built-in model is drawn in its
@@ -740,7 +743,7 @@ shade of the team colour. A name the game does not know is `plain`.
 | `foam` | White water lying on the surface, broken into drifting patches. |
 | `facing` | A flat shape, drawn in its x and y, that turns to face the eye, as the view's puffs of smoke do. |
 | `facing_glow` | The same, glowing. |
-| `wing` | A bird's wing: the game raises and lowers it as the bird flies (see [The bird](#the-bird)). Drawn as `plain`. On any other model it is `plain` and does not move. |
+| `wing` | A bird's wing: the game raises and lowers it as the bird, the gull or the flying duck flies (see [The bird](#the-bird)). Drawn as `plain`. On any other model, the sitting duck among them, it is `plain` and does not move. |
 | `wing_glow` | The same, glowing as `glow` does. |
 | `leaves`, `leaves_far` | Sway in the wind: a tree's leaves, and its far crown's. A tree's parts are made these whatever they are named (see [Trees](#trees)). |
 | `water`, `ground`, `masonry`, `swamp`, `rock`, `paving`, `canopy`, `tuft` | The 3D view's own surfaces, which its ground is made of. They are read, but they are meant for the ground: on a model, use `plain`. |
@@ -873,8 +876,9 @@ up with the game's squares and does not hide what is beside it:
 - A `facing` part is measured as it turns: as wide and as deep as it reaches
   from the model's middle.
 - The shell and each stage of the explosion are looser: see
-  [The shell and the explosion](#the-shell-and-the-explosion). So is the
-  bird: see [The bird](#the-bird).
+  [The shell and the explosion](#the-shell-and-the-explosion). So are the
+  bird, the gull and the ducks: see [The bird](#the-bird) and
+  [Gulls and ducks](#gulls-and-ducks).
 
 `Scene3dExport` writes the built-in models for you to measure against. The
 built-in tank is 0.632 of a square wide, 0.4 tall, and reaches 0.56 ahead of
@@ -987,7 +991,10 @@ textured or not. The explosion casts no shadow.
 When something bursts in a forest, a flock of birds may fly up out of it:
 four to six birds, climbing away, wings beating seven times a second, and
 fading out after three and a half seconds. It happens at the high and ultra
-quality settings only. `bird.glb` is the bird, all of them.
+quality settings only. `bird.glb` is every bird of every flock. It is the
+forest's bird alone: the gulls and ducks about the water are files of their
+own (see [Gulls and ducks](#gulls-and-ducks)), and `bird.glb` does not stand
+in for them.
 
 - **One file, wings level.** Draw the bird flying north (-z), centred on the
   origin, with its wings spread out level to each side. Name the wings' parts
@@ -1018,6 +1025,71 @@ quality settings only. `bird.glb` is the bird, all of them.
 - It is drawn many times at once, so keep it to a few hundred triangles.
 - `Scene3dExport` writes the built-in bird as `bird.glb`, wings level and
   named `wing`: used as it is, it is drawn exactly as the built-in.
+
+### Gulls and ducks
+
+**A skin's 3D view has gulls and ducks only if the skin gives their models.
+A skin that has anything in its `3d` folder, or a `[Scene3d]` look of its own,
+and gives no `gull.glb` has no gulls; one that does not give both
+`duck.glb` and `duck_sitting.glb` has no ducks.** With no skin, and with a
+skin of 2D art alone (no `3d` folder and no `[Scene3d]`, `[Scene3dPalette]`,
+`[Scene3dBuildings]` or `[Scene3dCover]` keys, so its 3D view is the game's
+own), the game's own gulls and ducks are drawn. To start from the game's own,
+run `Scene3dExport` (see
+[Starting from the game's own models](#starting-from-the-games-own-models)):
+it writes `gull.glb`, `duck.glb` and `duck_sitting.glb` with the rest, which
+used as they are look exactly as the built-in ones, and you can change their
+shapes and colours from there.
+
+At the high and ultra quality settings a pair of gulls, now and then three,
+wheel high over open sea off a coast, gliding with a flap now and then; and
+two to four ducks glide down onto a calm stretch of river, sit there bobbing
+and turning slowly, and fly off when a shell bursts or a tank comes near.
+The "birds" setting turns them off with the forest's birds. Where, when and
+how many is the game's own; a skin decides only what they look like.
+
+- **The files.** `gull.glb` is the gull and `duck.glb` the duck flying,
+  each one model drawn for every gull or flying duck, as `bird.glb` is for
+  the forest's birds. `duck_sitting.glb` is the duck on the water.
+- **The two ducks go together.** A skin gives both duck files or neither.
+  If one is missing or refused, your skin has no ducks, and the log says of
+  the other why it is not drawn. A gull needs only `gull.glb`.
+- **Flying: as `bird.glb`.** Draw the gull or the duck flying north (-z),
+  centred on the origin, with its wings spread out level to each side, and
+  name the wings' parts `wing`, or `wing_glow` for a wing that glows. The
+  game beats the wings as it beats a bird's (see [The bird](#the-bird)):
+  each side turns about a line from nose to tail through its innermost wing
+  point, so put that point where the wing meets the body; up 0.8 of a
+  radian, up 0.15, down 0.45 and up 0.1, round and round. A gull beats
+  slower than the forest's bird and glides most of the time; a duck beats
+  fast. Everything not named `wing` or `wing_glow` stays where it is. A file
+  with no wing parts is drawn as it is, and the log says so once.
+- **Fading.** As gulls come and go, and as ducks fly off, the game makes the
+  whole model see-through in three steps, whatever its colours.
+- **Sitting: as it is.** Draw `duck_sitting.glb` facing north (-z), its
+  middle at the origin, with y = 0 the waterline: the part below y = 0 is
+  under the water. The game does not beat it: a part named `wing` on it is
+  drawn as `plain` where it is, so fold the wings along the back. The game
+  bobs it a little on the water, drifts it, and turns it slowly round.
+- **Colours.** Each is drawn in its own colours: its vertex colours, its
+  materials' base colours and its image, as any other model (see
+  [Textures](#textures)). The 3D view's palette does not colour them. Name
+  their parts `plain`, `unlit`, `glow`, `wing` or `wing_glow`; a part
+  named `team` is drawn in the colour of no side, the 3D view's red, so
+  leave it out, and the other kinds (`track`, `gun`, `flag` and the rest)
+  have nothing to do on a bird.
+- **Size.** Each is held to the bird's looser rule (see
+  [The bird](#the-bird)) against the game's own gull, flying duck or sitting
+  duck. The built-in gull is 0.40 of a square from wing tip to wing tip and
+  the flying duck 0.22; a gull or a flying duck must lie within the box its
+  built-in fills over its whole wing beat made larger by half its size each
+  way, and be at least a quarter of its size, wings level, along each axis.
+  The sitting duck does not beat, so it is held to its own box: within the
+  built-in's box made larger by half each way, and at least a quarter of it.
+  If a file is too big or too small the log says which way.
+- **Triangles.** Up to six gulls and eight ducks are drawn at once. Keep each
+  to a few hundred triangles; the built-in gull has 28, the flying duck 34
+  and the sitting duck 40.
 
 ### Ground images
 
@@ -1133,6 +1205,30 @@ so on, or their images will not meet round a building's corners.
 - Painted ground only. With the 3D view's classic tiles setting the ground
   wears your tile sheet, and these images are not used.
 - There is no image for `Earth`: painted ground has no steps of bare earth.
+
+**A swamp's water.** At High and Ultra quality the 3D view now and then
+brings a bubble up out of a swamp's standing water: it swells, bursts and
+leaves a small ring spreading. It comes up only where the swamp is drawn
+as water, never on its mud or reeds:
+
+- With no `ground_swamp.png`, the swamp is the view's own, in the built-in
+  look or the miniature one (`Look=Miniature`, as the Miniature skin has
+  it). The view knows where it drew the pools, so a skin needs nothing.
+- With a `ground_swamp.png`, the view cannot tell water from mud in your
+  picture. Give `3d/ground_swamp_water.png` beside it: a mask laid exactly
+  as your swamp image is (same repeat, `SwampRepeat`, top to the north), white
+  where your image shows open water and black where it shows ground. It need
+  not be the same size as the image; the same rules apply (square, a power
+  of two, 16 to 1024 pixels). Draw the white a little inside the water's
+  edge: a bubble's ring reaches a twelfth of a square round it, and only
+  places with water all round are used. On a square whose white is too
+  small for that, the ring is drawn smaller, down to a thirtieth of a square
+  round, so a small pool still bubbles. Only nearly white (85% or more)
+  counts as water. Near the edge of a swamp, where your image fades into
+  the next square's, the water counts for less, as it shows less.
+- A skin with `ground_swamp.png` and no mask has no bubbles at all.
+- The classic tiles setting draws the tile sheet's swamp, of which nothing
+  is known, so it has no bubbles either.
 
 ### Ground cover
 

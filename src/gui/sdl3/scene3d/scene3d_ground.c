@@ -169,6 +169,9 @@ typedef struct GroundScratch {
      chunk's mesh after all of its water, so that no water is drawn over it. */
   Scene3dMesh shoreFoam;
   bool        detail; /* the small things on the ground are built */
+  bool        marsh;  /* swamps' reeds stand thick along water and thin
+                         inside, and sway in the plain look too (high and
+                         ultra quality: scene3dGroundSeenSetMarsh) */
   /* Where the models with an image of their own go, or NULL to put every
      model in the chunk's own mesh with no texture coordinates. */
   Scene3dGroundImages *images;
@@ -921,10 +924,23 @@ static GROUND_THREAD uint32_t gSurfaceFrom = 0, gSurfaceTo = 0;
 
 void scene3dGroundSetMiniature(bool on) { gProcessMiniature = on; }
 
+/* Whether chunks built with no record build swamps as marsh: see
+ * scene3dGroundSeenSetMarsh. */
+static bool gProcessMarsh = false;
+
+void scene3dGroundSetMarsh(bool on) { gProcessMarsh = on; }
+
 bool scene3dGroundSeenSetMiniature(Scene3dGroundSeen *seen, bool on) {
   uint8_t flag = (uint8_t)(on ? 1 : 0);
   if (seen == NULL || seen->miniature == flag) return false;
   seen->miniature = flag;
+  return true;
+}
+
+bool scene3dGroundSeenSetMarsh(Scene3dGroundSeen *seen, bool on) {
+  uint8_t flag = (uint8_t)(on ? 1 : 0);
+  if (seen == NULL || seen->marsh == flag) return false;
+  seen->marsh = flag;
   return true;
 }
 
@@ -10419,6 +10435,56 @@ static int coverGroundOf(Scene3dGroundKind kind) {
   }
 }
 
+/* Reeds a swamp square has along each of its sides that faces water, when
+ * swamps are built as marsh. */
+#define MARSH_EDGE_REEDS 2
+
+/* How a swamp square's reeds go when swamps are built as marsh (high and
+ * ultra quality), so that joined swamp squares read as one marsh rather than
+ * a stamp to a square: the share of its own reeds it keeps, a half inside
+ * the marsh (all eight round it swamp) and all of them elsewhere, and which
+ * of its four sides (kEdges' order) face water, a bit each, where it has
+ * MARSH_EDGE_REEDS more standing along that side. Only what the player has
+ * seen counts: a side on a square never seen faces nothing. */
+static float marshReeds(const GroundSquare next[8], unsigned *water) {
+  bool inside = true;
+  int i;
+  *water = 0u;
+  for (i = 0; i < 8; i++) {
+    Scene3dGroundKind kind = next[i].kind;
+    if (kind != SCENE3D_GROUND_SWAMP) inside = false;
+    if (i < 4 && (kind == SCENE3D_GROUND_RIVER ||
+                  kind == SCENE3D_GROUND_DEEP_SEA ||
+                  kind == SCENE3D_GROUND_BOAT)) {
+      *water |= 1u << i;
+    }
+  }
+  return inside ? 0.5f : 1.0f;
+}
+
+/* Where in its square a reed along side `edge` (kEdges' order) stands: a
+ * little in from that side, anywhere along it, by the hash h. */
+static void marshEdgeSpot(int edge, uint32_t h, float *fx, float *fz) {
+  float along = 0.08f + 0.84f * hashUnit(h >> 13);
+  float in = 0.06f + 0.16f * hashUnit(h >> 21);
+  if (kEdges[edge].dx == 0) {
+    *fx = along;
+    *fz = kEdges[edge].dy < 0 ? in : 1.0f - in;
+  } else {
+    *fz = along;
+    *fx = kEdges[edge].dx < 0 ? in : 1.0f - in;
+  }
+}
+
+/* Has the vertices from `first` on, a reed of the plain look, sway in the
+ * wind as the miniature look's do (U_TUFT_SWAY). */
+static void marshSway(Scene3dMesh *out, uint32_t first) {
+  uint32_t i;
+  for (i = first; i < out->vertCount; i++) {
+    out->verts[i].tag[1] += U_TUFT_SWAY;
+  }
+}
+
 /* The small things that stand on open ground, drawn only from close by
  * (SCENE3D_MATERIAL_TUFT): tufts on grass, with a flower here and there,
  * reeds in swamp, and stones at the foot of a cliff. None is as tall as a
@@ -10456,29 +10522,46 @@ static bool addGroundDetail(Scene3dMesh *out, GroundScratch *scratch,
                 : withinSquare(corner, (fx), (fz)))
   if (mine->kind == SCENE3D_GROUND_SWAMP &&
       coverOn(SCENE3D_COVER_REED, SCENE3D_COVER_GROUND_SWAMP)) {
-    /* Reeds: on two squares in three, a clump of two or three. */
+    /* Reeds: on two squares in three, a clump of two or three. As marsh,
+       on one square in three inside it, and more along water. */
     float sc = coverScale(SCENE3D_COVER_REED, 0.22f);
-    if (hashUnit(h) <= coverOdds(SCENE3D_COVER_REED, 0.66f)) {
+    unsigned water = 0u;
+    float share = scratch->marsh ? marshReeds(next, &water) : 1.0f;
+    int edge = 0, edges = 0;
+    if (hashUnit(h) > coverOdds(SCENE3D_COVER_REED, 0.66f) * share) {
+      count = 0;
+    } else {
       count = coverCount(SCENE3D_COVER_REED, 2 + (int)((h >> 9) & 1u), h);
-      for (i = 0; i < count && ok; i++) {
-        uint32_t hr = hashSquare(mx, my, 59u + (uint32_t)i);
-        float fx = 0.2f + 0.6f * hashUnit(h >> 3) + (hashUnit(hr) - 0.5f) * 0.16f;
-        float fz = 0.2f + 0.6f * hashUnit(h >> 7) + (hashUnit(hr >> 6) - 0.5f) * 0.16f;
-        float tall = (0.14f + 0.08f * hashUnit(hr >> 11)) * sc;
-        coverSpot(SCENE3D_COVER_REED, &fx, &fz);
-        shaded(low, reedLowRgb, 0.9f + 0.2f * hashUnit(hr >> 3), tint);
-        shaded(tip, reedTipRgb, 0.9f + 0.2f * hashUnit(hr >> 9), tint);
-        coverAt(&at, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
-                hashUnit(hr) * PI_F,
-                tall / scene3dCoverNominal(SCENE3D_COVER_REED), low, tip);
-        if (coverTake(out, scratch, SCENE3D_COVER_REED, hr, &at, &ok)) {
-          continue;
-        }
-        ok = addSpike(out, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
-                      0.026f * sc, tall, (hashUnit(hr >> 4) - 0.5f) * 0.07f,
-                      (hashUnit(hr >> 8) - 0.5f) * 0.07f, hashUnit(hr) * PI_F,
-                      low, tip);
+    }
+    for (i = 0; i < 4; i++) {
+      if (water & (1u << i)) edges += MARSH_EDGE_REEDS;
+    }
+    for (i = 0; i < count + edges && ok; i++) {
+      uint32_t hr = hashSquare(mx, my, 59u + (uint32_t)i);
+      float fx = 0.2f + 0.6f * hashUnit(h >> 3) + (hashUnit(hr) - 0.5f) * 0.16f;
+      float fz = 0.2f + 0.6f * hashUnit(h >> 7) + (hashUnit(hr >> 6) - 0.5f) * 0.16f;
+      float tall = (0.14f + 0.08f * hashUnit(hr >> 11)) * sc;
+      uint32_t first = out->vertCount;
+      if (i >= count) {
+        while (!(water & (1u << edge))) edge++;
+        marshEdgeSpot(edge, hr, &fx, &fz);
+        tall *= 1.15f;
+        if ((i - count) % MARSH_EDGE_REEDS == MARSH_EDGE_REEDS - 1) edge++;
       }
+      coverSpot(SCENE3D_COVER_REED, &fx, &fz);
+      shaded(low, reedLowRgb, 0.9f + 0.2f * hashUnit(hr >> 3), tint);
+      shaded(tip, reedTipRgb, 0.9f + 0.2f * hashUnit(hr >> 9), tint);
+      coverAt(&at, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
+              hashUnit(hr) * PI_F,
+              tall / scene3dCoverNominal(SCENE3D_COVER_REED), low, tip);
+      if (coverTake(out, scratch, SCENE3D_COVER_REED, hr, &at, &ok)) {
+        continue;
+      }
+      ok = addSpike(out, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
+                    0.026f * sc, tall, (hashUnit(hr >> 4) - 0.5f) * 0.07f,
+                    (hashUnit(hr >> 8) - 0.5f) * 0.07f, hashUnit(hr) * PI_F,
+                    low, tip);
+      if (ok && scratch->marsh) marshSway(out, first);
     }
   } else if (mine->kind == SCENE3D_GROUND_GRASS) {
     /* Stones where a neighbour stands a cliff above. */
@@ -11464,14 +11547,14 @@ static bool addKerb(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
 /* The kinds of ground the drawer tells apart, three bits for each of the nine
  * squares (SCENE3D_GROUND_SLOT). Keep in step with ultraKindBase and the
  * U_KIND_* values in scene3d.frag.hlsl. */
-#define U_KIND_NONE   0u /* a wall, or nothing seen */
-#define U_KIND_GRASS  1u
-#define U_KIND_SWAMP  2u
-#define U_KIND_RUBBLE 3u
-#define U_KIND_CRATER 4u
-#define U_KIND_FOREST 5u
-#define U_KIND_WATER  6u /* a bank and the bed under water */
-#define U_KIND_ROAD   7u /* a road, a bridge or a base: a worn verge */
+#define U_KIND_NONE   SCENE3D_LOOK_KIND_NONE
+#define U_KIND_GRASS  SCENE3D_LOOK_KIND_GRASS
+#define U_KIND_SWAMP  SCENE3D_LOOK_KIND_SWAMP
+#define U_KIND_RUBBLE SCENE3D_LOOK_KIND_RUBBLE
+#define U_KIND_CRATER SCENE3D_LOOK_KIND_CRATER
+#define U_KIND_FOREST SCENE3D_LOOK_KIND_FOREST
+#define U_KIND_WATER  SCENE3D_LOOK_KIND_WATER
+#define U_KIND_ROAD   SCENE3D_LOOK_KIND_ROAD
 /* What a square's own triangles are, beyond the kinds: a base's pad, and a
  * bridge's deck along x, along z or neither, and its kerb. */
 #define U_OWN_BASE      8u
@@ -11509,6 +11592,14 @@ static unsigned ultraKindOf(Scene3dGroundKind kind) {
     default:
       return U_KIND_GRASS;
   }
+}
+
+unsigned scene3dGroundLookKind(Scene3dGroundKind kind) {
+  return ultraKindOf(kind);
+}
+
+int scene3dGroundBlendSurface(Scene3dGroundKind kind) {
+  return blendSurfaceOf(kind);
 }
 
 /* The texture coordinates that carry the kinds of a square and its eight
@@ -13027,11 +13118,27 @@ static bool ultraGroundDetail(Scene3dMesh *out, GroundScratch *scratch,
   } else if (mine->kind == SCENE3D_GROUND_SWAMP) {
     /* Reeds: two or three clumps, tall and pale at the tips. */
     float sc = coverScale(SCENE3D_COVER_REED, 0.24f);
+    unsigned water = 0u;
+    int edges = 0, edge = 0, own;
     count = U_ON(REED, SWAMP) ? coverCount(SCENE3D_COVER_REED, 2 + (int)(h % 2u), h)
                               : 0;
+    if (scratch->marsh && count > 0) {
+      /* As marsh: one clump inside it, and more along water. */
+      if (marshReeds(next, &water) < 1.0f) count = 1;
+      for (i = 0; i < 4; i++) {
+        if (water & (1u << i)) edges += MARSH_EDGE_REEDS;
+      }
+    }
+    own = count;
+    count += edges;
     for (i = 0; i < count && ok; i++) {
       uint32_t hr = hashSquare(mx, my, 1421u + (uint32_t)i);
       float fx = 0.15f + 0.7f * hashUnit(hr), fz = 0.15f + 0.7f * hashUnit(hr >> 8);
+      if (i >= own) {
+        while (!(water & (1u << edge))) edge++;
+        marshEdgeSpot(edge, hr, &fx, &fz);
+        if ((i - own) % MARSH_EDGE_REEDS == MARSH_EDGE_REEDS - 1) edge++;
+      }
       coverSpot(SCENE3D_COVER_REED, &fx, &fz);
       follow(rgb, kReedLow, kBuiltIn.swamp, gColours->swamp);
       shaded(low, rgb, 0.85f + 0.3f * hashUnit(hr >> 4), tint);
@@ -14262,6 +14369,7 @@ typedef struct GroundLook {
   const Scene3dPieceSet      *pieces; /* NULL for none */
   bool                        miniature;
   bool                        detail;
+  bool                        marsh;
   bool                        dims;
 } GroundLook;
 
@@ -14289,6 +14397,7 @@ static void lookOf(const Scene3dGroundSeen *seen, GroundLook *look) {
   look->detail = seen != NULL && seen->detail != 0 ? seen->detail == 2
                                                    : gDetail;
   look->dims = seen == NULL || !seen->litByDrawer;
+  look->marsh = seen != NULL ? seen->marsh == 1 : gProcessMarsh;
 }
 
 static void buildOf(const Scene3dGroundSeen *seen, GroundBuild *build) {
@@ -14875,6 +14984,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   memset(&scratch, 0, sizeof(scratch));
   scratch.signs = om;
   scratch.detail = look->detail;
+  scratch.marsh = look->marsh;
   scratch.images = images;
   gBuildDims = look->dims;
   gBuild = build;
@@ -15143,6 +15253,7 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   if (seen->haveColours != 1) seen->haveColours = 0;
   /* So is whether they are built for the miniature look. */
   if (seen->miniature != 1) seen->miniature = 0;
+  if (seen->marsh != 1) seen->marsh = 0;
   /* And the buildings' rules and pieces, and the ground cover's ways. */
   if (seen->haveBuildings != 1) seen->haveBuildings = 0;
   if (seen->haveCover != 1) seen->haveCover = 0;

@@ -953,3 +953,55 @@ int run_scene3d_skin_ground_read(void) {
     free(over);
     return 0;
 }
+
+/* A skin's mask of its swamp image's water (scene3dSkinSwampWater): read as
+ * the mean of each pixel's colours, the provider told; none where the skin
+ * has no such file, and refused, with the provider told, where it is not
+ * square. */
+int run_scene3d_skin_swamp_water(void) {
+    Scene3dSkin *skin = scene3dSkinCreate();
+    Scene3dSkinProvider p;
+    FakeSkin fake;
+    Encoded mask = encodeImage(32, 32, false);
+    Encoded wide = encodeImage(64, 32, false);
+    uint8_t *water = NULL;
+    int side = -1;
+
+    UT_ASSERT(skin != NULL && mask.data != NULL && wide.data != NULL);
+    /* No provider, and a provider with no mask: none. */
+    UT_ASSERT(!scene3dSkinSwampWater(skin, &water, &side));
+    UT_ASSERT(water == NULL && side == 0);
+    memset(&fake, 0, sizeof(fake));
+    memset(&p, 0, sizeof(p));
+    p.fetch = fakeFetch;
+    p.image = fakeImage;
+    p.ctx = &fake;
+    scene3dSkinSetProvider(skin, &p);
+    UT_ASSERT(!scene3dSkinSwampWater(skin, &water, &side));
+    UT_ASSERT(water == NULL && side == 0 && fake.asked == 1);
+
+    fake.files[0].name = "3d/ground_swamp_water.png";
+    fake.files[0].data = mask.data;
+    fake.files[0].size = mask.size;
+    fake.count = 1;
+    UT_ASSERT(scene3dSkinSwampWater(skin, &water, &side));
+    UT_ASSERT(water != NULL && side == 32);
+    /* encodeImage's pixel i is (i * 7, i * 3, 128). */
+    UT_ASSERT(water[0] == (0 + 0 + 128) / 3);
+    UT_ASSERT(water[5] == (35 + 15 + 128) / 3);
+    UT_ASSERT(water[40] == ((40 * 7) % 256 + 120 + 128) / 3);
+    UT_ASSERT(named(fake.used, fake.usedCount, "3d/ground_swamp_water.png"));
+    free(water);
+
+    fake.files[0].data = wide.data;
+    fake.files[0].size = wide.size;
+    UT_ASSERT(!scene3dSkinSwampWater(skin, &water, &side));
+    UT_ASSERT(water == NULL && side == 0);
+    UT_ASSERT(named(fake.refused, fake.refusedCount,
+                    "3d/ground_swamp_water.png"));
+
+    scene3dSkinDestroy(skin);
+    free(mask.data);
+    free(wide.data);
+    return 0;
+}

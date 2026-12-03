@@ -3894,3 +3894,327 @@ int run_scene3d_entities_own_smoke_aim(void) {
     }
     return 0;
 }
+
+/* ---- life about the water ---- */
+
+/* Whether a placement is life about the water: a gull, a duck, or a bubble
+ * coming up in a swamp or its ring. Bubbles' rings are told from a shell's by
+ * their size. */
+static int ambientKind(const Scene3dPlacement *p) {
+    if (p->kind == SCENE3D_MODEL_BIRD && p->param >= SCENE3D_BIRD_GULL) {
+        if (p->param == SCENE3D_BIRD_SITTING) return 3;
+        return p->param < SCENE3D_BIRD_DUCK ? 1 : 2;
+    }
+    if (p->kind == SCENE3D_MODEL_RIPPLE &&
+        (p->param >= SCENE3D_RIPPLE_BUBBLE || p->scale < 0.2f)) {
+        return 4;
+    }
+    return 0;
+}
+
+/* How many placements of each kind of life (ambientKind) one build at
+ * `clock` makes, with the player's tank at (tx, tz) and the lists given. */
+static int ambientBuild(Scene3dEntityState *es, const OverviewMap *om,
+                        float clock, float dt, float tx, float tz,
+                        const screenTanks *more, const screenBullets *bullets,
+                        Scene3dPlacement *out, int max, int kinds[5]) {
+    static screenTanks tanks;
+    int count, i;
+    if (more != NULL) {
+        tanks = *more;
+    } else {
+        memset(&tanks, 0, sizeof(tanks));
+    }
+    tanks.pos[tanks.numTanksScreen].mx = (BYTE)tx;
+    tanks.pos[tanks.numTanksScreen].my = (BYTE)tz;
+    tanks.pos[tanks.numTanksScreen].frame = TANK_SELF_0;
+    tanks.pos[tanks.numTanksScreen].playerNum = 0;
+    tanks.numTanksScreen++;
+    if (clock > 0.0f) scene3dEntitiesSetClockIn(es, clock);
+    scene3dEntitiesAdvanceIn(es, dt);
+    count = scene3dEntitiesBuildIn(es, out, max, &tanks, NULL, bullets, om,
+                                   NULL);
+    if (count > max) count = max;
+    memset(kinds, 0, 5 * sizeof(kinds[0]));
+    for (i = 0; i < count; i++) kinds[ambientKind(&out[i])]++;
+    return count;
+}
+
+int run_scene3d_entities_ambient(void) {
+    static Scene3dPlacement out[256], again[256];
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    Scene3dEntityState *es = scene3dEntityStateCreate();
+    Scene3dEntityState *other = scene3dEntityStateCreate();
+    const float tx = 100.5f, tz = 126.5f;
+    int kinds[5], kinds2[5], seen[5] = {0, 0, 0, 0, 0};
+    int x, y, j, count, count2, i;
+    float duckClock = 0.0f, duckX = 0.0f, duckZ = 0.0f;
+
+    UT_ASSERT(om != NULL && es != NULL && other != NULL);
+    /* Grass with a swamp by the tank, a river beyond it, a strip of grass
+     * and then the sea, all in sight but for x < 92, never seen. */
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            uint8_t tile = GRASS;
+            if (y >= 135) tile = DEEP_SEA_SOLID;
+            else if (y >= 128 && y < 132 && x >= 60 && x < 140) tile = RIVER;
+            else if (y >= 116 && y < 124 && x >= 92 && x < 112) tile = SWAMP;
+            om->tile[x][y] = tile;
+            om->flags[x][y] = x < 92 ? 0 : OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+            if (x < 92) om->tile[x][y] = OVERVIEW_UNSEEN;
+        }
+    }
+    for (i = 0; i < 2; i++) {
+        Scene3dEntityState *s = i == 0 ? es : other;
+        scene3dEntitiesSetWallClockIn(s, false);
+        scene3dEntitiesSetQualityIn(s, SCENE3D_QUALITY_HIGH);
+    }
+
+    /* The models: the gull's and duck's beats and fades, the duck sitting
+     * and the bubble's stages all build. */
+    {
+        Scene3dMesh m;
+        scene3dMeshInit(&m);
+        for (i = SCENE3D_BIRD_GULL; i < SCENE3D_BIRD_ALL_PARAMS; i++) {
+            scene3dMeshClear(&m);
+            UT_ASSERT(scene3dModelBuild(&m, SCENE3D_MODEL_BIRD, i, NULL));
+            UT_ASSERT(m.indexCount > 0 && m.indexCount < 600);
+            if (i == SCENE3D_BIRD_GULL || i == SCENE3D_BIRD_DUCK ||
+                i == SCENE3D_BIRD_SITTING) {
+                printf("  %s: %u triangles\n",
+                       i == SCENE3D_BIRD_GULL   ? "gull"
+                       : i == SCENE3D_BIRD_DUCK ? "duck flying"
+                                                : "duck sitting",
+                       (unsigned)(m.indexCount / 3));
+            }
+        }
+        for (i = 0; i < SCENE3D_BUBBLE_STAGES; i++) {
+            scene3dMeshClear(&m);
+            UT_ASSERT(scene3dModelBuild(&m, SCENE3D_MODEL_RIPPLE,
+                                        SCENE3D_RIPPLE_BUBBLE + i, NULL));
+            UT_ASSERT(m.indexCount > 0);
+        }
+        printf("  bubble: %u triangles\n", (unsigned)(m.indexCount / 3));
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dModelBuild(&m, SCENE3D_MODEL_RIPPLE,
+                                    SCENE3D_RIPPLE_GENTLE, NULL));
+        printf("  bubble's ring: %u triangles\n", (unsigned)(m.indexCount / 3));
+        scene3dMeshFree(&m);
+    }
+
+    /* Over many moments: what one state builds another builds the same at
+     * the same clock, nothing is on a square out of sight, and no more than
+     * the caps at once. */
+    for (j = 0; j < 400; j++) {
+        float clock = 2.0f + (float)j * 7.3f;
+        count = ambientBuild(es, om, clock, 0.0f, tx, tz, NULL, NULL, out, 256,
+                             kinds);
+        count2 = ambientBuild(other, om, clock, 0.0f, tx, tz, NULL, NULL,
+                              again, 256, kinds2);
+        UT_ASSERT(count == count2);
+        for (i = 0; i < count; i++) {
+            if (ambientKind(&out[i]) == 0) continue;
+            UT_ASSERT(out[i].kind == again[i].kind &&
+                      out[i].param == again[i].param &&
+                      out[i].pos[0] == again[i].pos[0] &&
+                      out[i].pos[2] == again[i].pos[2]);
+            UT_ASSERT_MSG(out[i].pos[0] >= 92.0f, "life at %.2f out of sight",
+                          out[i].pos[0]);
+            if (ambientKind(&out[i]) == 4) {
+                UT_ASSERT(om->tile[(int)out[i].pos[0]][(int)out[i].pos[2]] ==
+                          SWAMP);
+            }
+            if (ambientKind(&out[i]) == 3) {
+                UT_ASSERT(om->tile[(int)out[i].pos[0]][(int)out[i].pos[2]] ==
+                          RIVER);
+            }
+            if (ambientKind(&out[i]) == 1) {
+                float dx = out[i].pos[0] - tx, dz = out[i].pos[2] - tz;
+                UT_ASSERT(dx * dx + dz * dz >= 16.0f);
+                UT_ASSERT(out[i].pos[1] > 2.0f);
+            }
+        }
+        UT_ASSERT_MSG(kinds[4] <= 3, "%d bubbles", kinds[4]);
+        UT_ASSERT_MSG(kinds[1] <= 6, "%d gulls", kinds[1]);
+        UT_ASSERT_MSG(kinds[2] + kinds[3] <= 8, "%d ducks", kinds[2] + kinds[3]);
+        for (i = 1; i < 5; i++) seen[i] += kinds[i] > 0 ? 1 : 0;
+        if (duckClock == 0.0f && kinds[3] > 0) {
+            for (i = 0; i < count; i++) {
+                if (ambientKind(&out[i]) == 3) {
+                    float dx = out[i].pos[0] - tx, dz = out[i].pos[2] - tz;
+                    if (dx * dx + dz * dz < 2.6f * 2.6f) continue;
+                    duckClock = clock;
+                    duckX = out[i].pos[0];
+                    duckZ = out[i].pos[2];
+                    break;
+                }
+            }
+        }
+    }
+    /* Each kind turns up, and none is there most of the time. */
+    UT_ASSERT_MSG(seen[1] > 10 && seen[1] < 300, "gulls in %d of 400", seen[1]);
+    UT_ASSERT_MSG(seen[3] > 10 && seen[3] < 300, "ducks in %d of 400", seen[3]);
+    UT_ASSERT_MSG(seen[4] > 10, "bubbles in %d of 400", seen[4]);
+    UT_ASSERT(duckClock > 0.0f);
+
+    /* None at medium or low, nor gulls and ducks with the birds off. */
+    for (i = 0; i < 3; i++) {
+        int none = 0;
+        scene3dEntitiesSetQualityIn(es, i == 0   ? SCENE3D_QUALITY_MEDIUM
+                                        : i == 1 ? SCENE3D_QUALITY_LOW
+                                                 : SCENE3D_QUALITY_HIGH);
+        scene3dEntitiesSetBirdsIn(es, i != 2);
+        for (j = 0; j < 400; j++) {
+            ambientBuild(es, om, 2.0f + (float)j * 7.3f, 0.0f, tx, tz, NULL,
+                         NULL, out, 256, kinds);
+            none += kinds[1] + kinds[2] + kinds[3] + (i < 2 ? kinds[4] : 0);
+        }
+        UT_ASSERT_MSG(none == 0, "%d at quality step %d", none, i);
+    }
+    scene3dEntitiesSetBirdsIn(es, true);
+    scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_HIGH);
+
+    /* A shell bursting a square and a half from the ducks sends them off:
+     * flying at once, gone within four seconds, and none back on that spot
+     * a minute later. */
+    {
+        struct screenBulletsObj bang;
+        screenBullets list = &bang;
+        int flying = 0, sitting = 0, later = 0;
+        memset(&bang, 0, sizeof(bang));
+        bang.mx = (BYTE)(duckX - 0.5f);
+        bang.my = (BYTE)(duckZ - 2.0f);
+        bang.frame = SHELL_EXPLOSION1;
+        scene3dEntitiesResetIn(es);
+        scene3dEntitiesSetWallClockIn(es, false);
+        ambientBuild(es, om, duckClock, 0.0f, tx, tz, NULL, NULL, out, 256,
+                     kinds);
+        UT_ASSERT(kinds[3] > 0);
+        for (j = 0; j < 60; j++) {
+            ambientBuild(es, om, 0.0f, 1.0f / 30.0f, tx, tz, NULL,
+                         j == 0 ? &list : NULL, out, 256, kinds);
+            if (j > 0 && j < 20) {
+                flying += kinds[2];
+                sitting += kinds[3];
+            }
+        }
+        UT_ASSERT_MSG(flying > 0 && sitting == 0, "%d flying, %d sitting",
+                      flying, sitting);
+        for (j = 0; j < 20; j++) {
+            ambientBuild(es, om, 0.0f, 0.25f, tx, tz, NULL, NULL, out, 256,
+                         kinds);
+        }
+        UT_ASSERT(kinds[2] == 0);
+        for (j = 0; j < 240; j++) {
+            ambientBuild(es, om, 0.0f, 0.25f, tx, tz, NULL, NULL, out, 256,
+                         kinds);
+            for (i = 0; i < 256 && i < 64; i++) {
+                if (ambientKind(&out[i]) == 3 &&
+                    fabsf(out[i].pos[0] - duckX) < 1.0f &&
+                    fabsf(out[i].pos[2] - duckZ) < 1.0f) {
+                    later++;
+                }
+            }
+        }
+        UT_ASSERT_MSG(later == 0, "%d ducks back within a minute", later);
+    }
+
+    /* And so does a tank coming within two squares of them. */
+    {
+        screenTanks visitor;
+        int flying = 0, sitting = 0;
+        memset(&visitor, 0, sizeof(visitor));
+        visitor.numTanksScreen = 1;
+        visitor.pos[0].mx = (BYTE)(duckX - 0.5f);
+        visitor.pos[0].my = (BYTE)(duckZ - 2.0f);
+        visitor.pos[0].frame = TANK_EVIL_0;
+        visitor.pos[0].playerNum = 3;
+        scene3dEntitiesResetIn(es);
+        scene3dEntitiesSetWallClockIn(es, false);
+        ambientBuild(es, om, duckClock, 0.0f, tx, tz, NULL, NULL, out, 256,
+                     kinds);
+        UT_ASSERT(kinds[3] > 0);
+        for (j = 0; j < 30; j++) {
+            ambientBuild(es, om, 0.0f, 1.0f / 30.0f, tx, tz, &visitor, NULL, out,
+                         256, kinds);
+            if (j > 1) {
+                flying += kinds[2];
+                sitting += kinds[3];
+            }
+        }
+        UT_ASSERT_MSG(flying > 0 && sitting == 0, "%d flying, %d sitting",
+                      flying, sitting);
+    }
+
+    scene3dEntityStateDestroy(es);
+    scene3dEntityStateDestroy(other);
+    free(om);
+    return 0;
+}
+
+/* The gulls and ducks the skin hides (scene3dEntitiesSetWaterBirdsIn): on
+ * the ambient test's coast, with the gulls hidden no gull is ever placed and
+ * the ducks still come and go, and the other way round; a reset keeps what
+ * is hidden; both shown, both turn up; and the birds setting off still
+ * leaves none. Bubbles are not touched. */
+int run_scene3d_entities_water_birds_hidden(void) {
+    static Scene3dPlacement out[256];
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    Scene3dEntityState *es = scene3dEntityStateCreate();
+    const float tx = 100.5f, tz = 126.5f;
+    int kinds[5], seen[5], x, y, j, step, i;
+
+    UT_ASSERT(om != NULL && es != NULL);
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            uint8_t tile = GRASS;
+            if (y >= 135) tile = DEEP_SEA_SOLID;
+            else if (y >= 128 && y < 132 && x >= 60 && x < 140) tile = RIVER;
+            else if (y >= 116 && y < 124 && x >= 92 && x < 112) tile = SWAMP;
+            om->tile[x][y] = tile;
+            om->flags[x][y] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+        }
+    }
+    scene3dEntitiesSetWallClockIn(es, false);
+    scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_HIGH);
+    /* 0: gulls hidden; 1: ducks hidden; 2: the same after a reset; 3: both
+       shown; 4: both shown with the birds off. */
+    for (step = 0; step < 5; step++) {
+        bool gulls = step != 0 && step != 2 ? true : false;
+        bool ducks = step != 1;
+        if (step == 2) {
+            scene3dEntitiesSetWaterBirdsIn(es, false, true);
+            scene3dEntitiesResetIn(es);
+            scene3dEntitiesSetWallClockIn(es, false);
+        } else {
+            scene3dEntitiesSetWaterBirdsIn(es, gulls, ducks);
+        }
+        scene3dEntitiesSetBirdsIn(es, step != 4);
+        memset(seen, 0, sizeof(seen));
+        for (j = 0; j < 400; j++) {
+            ambientBuild(es, om, 2.0f + (float)j * 7.3f, 0.0f, tx, tz, NULL,
+                         NULL, out, 256, kinds);
+            for (i = 1; i < 5; i++) seen[i] += kinds[i];
+        }
+        printf("  step %d: %d gulls, %d ducks flying, %d sitting, %d bubbles\n",
+               step, seen[1], seen[2], seen[3], seen[4]);
+        UT_ASSERT(seen[4] > 0);
+        if (step == 4) {
+            UT_ASSERT(seen[1] + seen[2] + seen[3] == 0);
+            continue;
+        }
+        if (gulls) {
+            UT_ASSERT(seen[1] > 0);
+        } else {
+            UT_ASSERT(seen[1] == 0);
+        }
+        if (ducks) {
+            UT_ASSERT(seen[3] > 0);
+        } else {
+            UT_ASSERT(seen[2] + seen[3] == 0);
+        }
+    }
+    scene3dEntityStateDestroy(es);
+    free(om);
+    return 0;
+}

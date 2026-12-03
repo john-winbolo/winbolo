@@ -5825,6 +5825,9 @@ int run_scene3d_skin_image_maps(void);
 int run_scene3d_skin_bird(void);
 int run_scene3d_skin_bird_refused(void);
 int run_scene3d_skin_bird_wings(void);
+int run_scene3d_skin_water_birds(void);
+int run_scene3d_skin_water_birds_hidden(void);
+int run_scene3d_skin_holds_3d(void);
 /* A skin's trees in a forest (test_scene3d_skin_trees.c). */
 int run_scene3d_skin_trees_sample(void);
 int run_scene3d_skin_trees_forms(void);
@@ -5864,6 +5867,7 @@ int run_scene3d_world_clock_pause(void);
 int run_scene3d_world_clock_replay(void);
 int run_scene3d_pause_effects(void);
 int run_scene3d_pause_no_gap(void);
+int run_scene3d_pause_ambient(void);
 int run_scene3d_ground_chimney_smoke(void);
 /* A piece's part names: its colour classes, rims, parapet and choices, read
  * from its file and taken by the ground (test_scene3d_pieces.c). */
@@ -5875,6 +5879,7 @@ int run_scene3d_ground_capture(void);
  * the ground, and the built-in cover built as pieces (test_scene3d_cover.c). */
 int run_skin_scene3d_cover(void);
 int run_scene3d_ground_cover(void);
+int run_scene3d_ground_marsh(void);
 int run_scene3d_cover_capture(void);
 /* The rest of a skin's world: its sky held to the palette, its trees, its
  * effects' colours and the plain look's small things' colours
@@ -5906,6 +5911,12 @@ int run_scene3d_entities_building(void);
 int run_scene3d_entities_aerial(void);
 int run_scene3d_entities_points(void);
 int run_scene3d_entities_birds(void);
+int run_scene3d_entities_ambient(void);
+int run_scene3d_entities_water_birds_hidden(void);
+int run_scene3d_swamp_pool_values(void);
+int run_scene3d_swamp_bubbles(void);
+int run_scene3d_swamp_bubbles_any_square(void);
+int run_scene3d_swamp_bubble_rate(void);
 int run_scene3d_entities_smoke(void);
 int run_scene3d_entities_own_smoke(void);
 int run_scene3d_entities_own_smoke_aim(void);
@@ -6051,6 +6062,7 @@ int run_scene3d_ground_surfaces_marks(void);
 int run_scene3d_ground_surfaces_some(void);
 int run_scene3d_skin_ground_fit(void);
 int run_scene3d_skin_ground_read(void);
+int run_scene3d_skin_swamp_water(void);
 /* The 3D view's sky as a skin gives it: the marks due north and due south,
  * the way round, and the marks' images (test_scene3d_sky.c). */
 int run_scene3d_sky_keys(void);

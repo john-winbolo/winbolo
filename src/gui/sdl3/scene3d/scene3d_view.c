@@ -362,6 +362,9 @@ struct Scene3dView {
    * (scene3dViewSetLook). A new look counts in modelsGen as well, since a
    * picture of a square is drawn in them. */
   Scene3dLook  look;
+  /* The look is not the built-in one (scene3dLookIsBuiltIn): a skin's own,
+   * whose gulls and ducks are only those of its files. */
+  bool         lookOwn;
   /* The skin's images for painted ground are to be read again and handed to
    * the drawer before the next chunk is built: the skin has changed. */
   bool         groundImagesStale;
@@ -369,6 +372,12 @@ struct Scene3dView {
    * for the log lines that say how long the switch to it took. */
   Uint64       madeNs;
   bool         firstFrameDrawn;
+  /* Read with them: the surfaces the skin gives an image for, and its mask
+   * of its swamp image's water (scene3dSkinSwampWater), NULL for none, which
+   * the entity builder lays its swamp bubbles by. */
+  uint32_t     groundSurfaces;
+  uint8_t     *swampWater;
+  int          swampSide;
 
   Scene3dGpuMesh *hoverMesh;
   Scene3dGpuMesh *gunsightMesh;
@@ -666,6 +675,13 @@ static void viewSyncGroundImages(Scene3dView *v) {
     scene3dGpuSetGroundImages(v->gpu, NULL, 0, 0, NULL, 0);
   }
   scene3dSkinGroundFree(&ground);
+  v->groundSurfaces = surfaces;
+  free(v->swampWater);
+  v->swampWater = NULL;
+  v->swampSide = 0;
+  if ((surfaces & (1u << SCENE3D_SURFACE_SWAMP)) != 0) {
+    scene3dSkinSwampWater(v->skin, &v->swampWater, &v->swampSide);
+  }
   if (scene3dGroundSeenSetSurfaces(v->seen, surfaces)) {
     viewDropChunks(v);
   }
@@ -838,6 +854,7 @@ void scene3dViewDestroy(Scene3dView *v) {
   scene3dOverlayFree(&v->overlay);
   free(v->subMap);
   free(v->subHeights);
+  free(v->swampWater);
   free(v->marks);
   free(v->seen);
   free(v->reveal);
@@ -1465,6 +1482,7 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
     v->aheadCount = 0;
   }
   v->look = now;
+  v->lookOwn = !scene3dLookIsBuiltIn(&v->look);
   /* How a builder lands. */
   scene3dEntitiesSetLandingIn(v->entities, v->look.landing);
   v->modelsGen++;
@@ -1710,6 +1728,11 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   /* At ultra quality a crater filling with water is built with the ground
      round it as it was, which the drawer plays the water coming in over. */
   scene3dGroundSeenSetFloods(v->seen, v->quality == SCENE3D_QUALITY_ULTRA);
+  /* At high and ultra quality a swamp's reeds stand thick along the water
+     and sway in the plain look too, which every chunk is built again for. */
+  if (scene3dGroundSeenSetMarsh(v->seen, v->quality >= SCENE3D_QUALITY_HIGH)) {
+    viewDropChunks(v);
+  }
   scene3dGroundSync(v->seen, om, v->dirty);
   if (v->quality >= SCENE3D_QUALITY_HIGH) {
     viewFlagsFindBases(v, om);
@@ -2958,6 +2981,21 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     scene3dEntitiesSetDamageIn(v->entities, v->playerDamage, MAX_TANKS);
     /* A skin's explosion is drawn as it is, at any quality. */
     scene3dEntitiesSetSkinBurstsIn(v->entities, scene3dSkinBursts(v->skin));
+    /* The gulls and ducks: the built-in ones for no skin or one of 2D art
+     * alone, and otherwise only those the skin's files give. */
+    {
+      bool gulls, ducks;
+      scene3dSkinWaterBirds(v->skin, v->lookOwn, &gulls, &ducks);
+      scene3dEntitiesSetWaterBirdsIn(v->entities, gulls, ducks);
+    }
+    /* Where the swamp shows water, for its bubbles. Ground drawn from the
+     * tile sheet shows the sheet's swamp and none of the view's pools, so it
+     * counts as a swamp image of which nothing is known. */
+    scene3dEntitiesSetSwampIn(
+        v->entities,
+        v->groundTiles ? (1u << SCENE3D_SURFACE_SWAMP) : v->groundSurfaces,
+        v->groundTiles ? NULL : v->swampWater, v->swampSide,
+        scene3dLookRepeat(&v->look, SCENE3D_SURFACE_SWAMP));
     /* The skin's trees, each variant it gives from its files and the rest
      * built in: the forests pick among as many, and the felled ones fall
      * as their kind does. */

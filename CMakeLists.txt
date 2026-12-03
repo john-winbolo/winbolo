@@ -3426,6 +3426,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_flags.c
     src/gui/sdl3/scene3d/scene3d_swell.c
     src/gui/sdl3/scene3d/scene3d_flood.c
+    src/gui/sdl3/scene3d/scene3d_swamp.c
     src/gui/sdl3/scene3d/scene3d_overlay.c
     src/gui/sdl3/scene3d/scene3d_gltf.c
     src/gui/sdl3/scene3d/scene3d_skin.c
@@ -5752,6 +5753,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/gui/sdl3/map_preview_starts.c
     tests/unit/test_scene3d_pill_fire.c
     tests/unit/test_scene3d_entities.c
+    tests/unit/test_scene3d_swamp.c
     tests/unit/test_scene3d_ground_events.c
     tests/unit/test_scene3d_inset.c
     tests/unit/test_scene3d_label_reach.c
@@ -8991,6 +8993,9 @@ set(_unit_test_names
     scene3d_skin_bird
     scene3d_skin_bird_refused
     scene3d_skin_bird_wings
+    scene3d_skin_water_birds
+    scene3d_skin_water_birds_hidden
+    scene3d_skin_holds_3d
     scene3d_skin_trees_sample
     scene3d_skin_trees_forms
     scene3d_skin_trees_wrap
@@ -9018,11 +9023,13 @@ set(_unit_test_names
     scene3d_world_clock_replay
     scene3d_pause_effects
     scene3d_pause_no_gap
+    scene3d_pause_ambient
     scene3d_ground_chimney_smoke
     scene3d_piece_parts
     scene3d_ground_capture
     skin_scene3d_cover
     scene3d_ground_cover
+    scene3d_ground_marsh
     scene3d_cover_capture
     skin_scene3d_world
     scene3d_effects_palette
@@ -9051,6 +9058,12 @@ set(_unit_test_names
     scene3d_entities_aerial
     scene3d_entities_points
     scene3d_entities_birds
+    scene3d_entities_ambient
+    scene3d_entities_water_birds_hidden
+    scene3d_swamp_pool_values
+    scene3d_swamp_bubbles
+    scene3d_swamp_bubbles_any_square
+    scene3d_swamp_bubble_rate
     scene3d_entities_smoke
     scene3d_entities_own_smoke
     scene3d_entities_own_smoke_aim
@@ -9155,6 +9168,7 @@ set(_unit_test_names
     scene3d_ground_surfaces_some
     scene3d_skin_ground_fit
     scene3d_skin_ground_read
+    scene3d_skin_swamp_water
     scene3d_sky_keys
     scene3d_sky_look
     scene3d_sky_marks

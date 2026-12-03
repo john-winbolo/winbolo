@@ -34,9 +34,9 @@
 #include "scene3d_mesh.h"
 #include "scene3d_pieces.h"
 
-/* Room for every file of the skin set: the set has 47 that are read, and
+/* Room for every file of the skin set: the set has 50 that are read, and
  * each variant of each building piece. */
-#define SKIN_FILES_MAX (48 + 2 * (SCENE3D_TREE_SLOTS - SCENE3D_TREE_VARIANTS) + \
+#define SKIN_FILES_MAX (51 + 2 * (SCENE3D_TREE_SLOTS - SCENE3D_TREE_VARIANTS) + \
                         SCENE3D_PIECES * SCENE3D_PIECE_VARIANTS)
 #define SKIN_NAME_SIZE 64
 /* Room for a sentence the skin makes up to give the provider. */
@@ -58,6 +58,12 @@
 #define BURSTS_UNASKED  0 /* not found out since the last drop */
 #define BURSTS_BUILT_IN 1 /* every stage is the built-in one */
 #define BURSTS_SKIN     2 /* every stage is from the skin's files */
+
+/* What is known of the ducks, whose two files (the duck flying and the duck
+ * sitting) a skin gives together or not at all. */
+#define DUCKS_UNASKED 0 /* not found out since the last drop */
+#define DUCKS_NONE    1 /* the skin draws no ducks of its own */
+#define DUCKS_SKIN    2 /* both are from the skin's files */
 
 /* The forms a tree is planted in, in the order SkinTree keeps them. */
 #define FORM_WHOLE 0 /* SCENE3D_MODEL_TREE */
@@ -97,6 +103,9 @@ typedef struct SkinFile {
                                     together, and whose image is made
                                     solid */
   bool     burst;                /* one of the explosion's stages, which go
+                                    together */
+  bool     gull;                 /* gull.glb */
+  bool     duck;                 /* duck.glb or duck_sitting.glb, which go
                                     together */
   bool     piece;                /* a building piece, which stands in for
                                     no built-in model */
@@ -158,6 +167,8 @@ struct Scene3dSkin {
   unsigned            meshReads;
   /* The explosion: BURSTS_*. */
   int                 burstState;
+  /* The ducks: DUCKS_*. */
+  int                 duckState;
   /* The trees: TREES_*, and the variants the skin supplies, in the order of
    * their numbers, which variants past them count round. */
   int                 treeState;
@@ -400,8 +411,10 @@ static void refuse(Scene3dSkin *s, SkinFile *f, const char *why) {
   fileRelease(s, f);
   imageRelease(s, f);
   meshForget(s, f);
-  /* One stage of the explosion refused leaves every stage built-in. */
+  /* One stage of the explosion refused leaves every stage built-in, and
+     one of the ducks' files no ducks of the skin's. */
   if (f->burst) s->burstState = BURSTS_BUILT_IN;
+  if (f->duck) s->duckState = DUCKS_NONE;
   if (!f->noted) {
     f->noted = true;
     if (why == NULL) why = "the file could not be read";
@@ -418,6 +431,14 @@ static void refuse(Scene3dSkin *s, SkinFile *f, const char *why) {
     } else if (f->burst) {
       snprintf(said, sizeof(said),
                "%s; every stage of the explosion is drawn built-in", why);
+      why = said;
+    } else if (f->gull) {
+      snprintf(said, sizeof(said), "%s; no gulls are drawn", why);
+      why = said;
+    } else if (f->duck) {
+      snprintf(said, sizeof(said),
+               "%s; no ducks are drawn, since they need both duck files",
+               why);
       why = said;
     }
     tell(s, f->name, why);
@@ -929,17 +950,92 @@ bool scene3dSkinPoseBird(Scene3dMesh *m, uint32_t first, int param) {
   return any;
 }
 
-/* The bird: bird.glb posed for param's beat and fade. */
+/* Whether the skin's gull is drawn: gull.glb is there and is not refused. */
+static bool gullReady(Scene3dSkin *s) {
+  return fileReady(s, findFile(s, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_GULL_REST));
+}
+
+/* Whether the skin's ducks are drawn: duck.glb and duck_sitting.glb are both
+ * there and neither is refused. Found out the first time either is wanted
+ * and remembered until a drop. Where one is used and the other is missing or
+ * refused, the provider is told of the one used why it is not drawn. */
+static bool ducksReady(Scene3dSkin *s) {
+  SkinFile *fly, *sit, *lone, *other;
+  bool haveFly, haveSit;
+  char said[SKIN_SAID_SIZE];
+  if (s->duckState != DUCKS_UNASKED) return s->duckState == DUCKS_SKIN;
+  fly = findFile(s, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_DUCK_REST);
+  sit = findFile(s, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_SITTING);
+  haveFly = fileReady(s, fly);
+  haveSit = fileReady(s, sit);
+  s->duckState = haveFly && haveSit ? DUCKS_SKIN : DUCKS_NONE;
+  if (haveFly == haveSit) return haveFly;
+  lone = haveFly ? fly : sit;
+  other = haveFly ? sit : fly;
+  if (!lone->noted) {
+    lone->noted = true;
+    snprintf(said, sizeof(said),
+             "no ducks are drawn: they need %s as well, which the skin %s",
+             other != NULL ? other->name : "the other duck file",
+             other != NULL && other->state == FILE_BAD ? "has refused"
+                                                       : "does not have");
+    tell(s, lone->name, said);
+  }
+  return false;
+}
+
+/* The forest's bird, the gull and the flying duck: bird.glb, gull.glb or
+ * duck.glb posed for param's beat and fade, each the rest of its run of
+ * params posed as the first beat. The sitting duck: duck_sitting.glb as it
+ * is, any wing on it drawn where it is. The gull only where gullReady, and
+ * the ducks only where ducksReady. */
 static bool birdFromFile(Scene3dSkin *s, Scene3dMesh *out, int param,
                          const uint8_t colour[4], SkinFile **from) {
-  SkinFile *f = findFile(s, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_REST);
+  SkinFile *f;
   uint32_t first = out->vertCount;
+  int pose;
+  if (param == SCENE3D_BIRD_SITTING) {
+    if (!ducksReady(s) ||
+        !fromFile(s, findFile(s, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_SITTING), out,
+                  colour, from)) {
+      return false;
+    }
+    wingsDrawn(out, first);
+    return true;
+  }
+  if (param == SCENE3D_BIRD_GULL_REST ||
+      (param >= SCENE3D_BIRD_GULL && param < SCENE3D_BIRD_DUCK)) {
+    if (!gullReady(s)) return false;
+    f = findFile(s, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_GULL_REST);
+    pose = param == SCENE3D_BIRD_GULL_REST ? 0 : param - SCENE3D_BIRD_GULL;
+  } else if (param == SCENE3D_BIRD_DUCK_REST ||
+             (param >= SCENE3D_BIRD_DUCK && param < SCENE3D_BIRD_SITTING)) {
+    if (!ducksReady(s)) return false;
+    f = findFile(s, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_DUCK_REST);
+    pose = param == SCENE3D_BIRD_DUCK_REST ? 0 : param - SCENE3D_BIRD_DUCK;
+  } else if (param <= SCENE3D_BIRD_REST) {
+    f = findFile(s, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_REST);
+    pose = param;
+  } else {
+    return false;
+  }
   if (!fromFile(s, f, out, colour, from)) return false;
-  if (!scene3dSkinPoseBird(out, first, param)) {
+  if (!scene3dSkinPoseBird(out, first, pose)) {
     remark(s, f, REMARK_NO_WINGS,
            "it has no part named wing or wing_glow, so nothing on it beats");
   }
   return true;
+}
+
+void scene3dSkinWaterBirds(Scene3dSkin *s, bool lookOwn, bool *gulls,
+                           bool *ducks) {
+  bool g = true, d = true;
+  if (s != NULL && s->haveProvider && (s->provider.holds3d || lookOwn)) {
+    g = gullReady(s);
+    d = ducksReady(s);
+  }
+  if (gulls != NULL) *gulls = g;
+  if (ducks != NULL) *ducks = d;
 }
 
 /* ---- the trees ---- */
@@ -1636,6 +1732,11 @@ Scene3dSkin *scene3dSkinCreate(void) {
     f->param = m->param;
     f->tree = treeForm(m->what) >= 0;
     f->burst = m->what == (int)SCENE3D_MODEL_EXPLOSION;
+    f->gull = m->what == (int)SCENE3D_MODEL_BIRD &&
+              m->param == SCENE3D_BIRD_GULL_REST;
+    f->duck = m->what == (int)SCENE3D_MODEL_BIRD &&
+              (m->param == SCENE3D_BIRD_DUCK_REST ||
+               m->param == SCENE3D_BIRD_SITTING);
   }
   free(list);
   /* The trees past the built-in four, which the model list does not name. */
@@ -1742,6 +1843,7 @@ void scene3dSkinDrop(Scene3dSkin *s) {
   treesForget(s);
   s->treeState = TREES_UNASKED;
   s->burstState = BURSTS_UNASKED;
+  s->duckState = DUCKS_UNASKED;
   meshForget(s, NULL);
   s->held = 0;
   s->meshHeld = 0;
@@ -1864,6 +1966,9 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
       ok = burstFromFile(s, out, param, colour, &from);
       break;
     case SCENE3D_MODEL_BIRD:
+      /* The forest's bird, the gull and the ducks, each from its own file;
+       * one the skin does not give is the built-in's, which the view draws
+       * only for a skin with nothing in 3d/ (scene3dSkinWaterBirds). */
       ok = birdFromFile(s, out, param, colour, &from);
       break;
     case SCENE3D_MODEL_BUILDER_CHUTE: {
@@ -2221,6 +2326,49 @@ bool scene3dSkinGround(Scene3dSkin *s, Scene3dSkinGround *out) {
   }
   if (!ok) scene3dSkinGroundFree(out);
   return ok;
+}
+
+bool scene3dSkinSwampWater(Scene3dSkin *s, uint8_t **mask, int *side) {
+  static const char kName[] = SCENE3D_SKIN_FOLDER "ground_swamp_water.png";
+  Scene3dGltfImage image;
+  uint8_t *data = NULL, *grey;
+  size_t size = 0, i, count;
+  const char *why = NULL;
+
+  if (mask != NULL) *mask = NULL;
+  if (side != NULL) *side = 0;
+  if (s == NULL || mask == NULL || side == NULL || !s->haveProvider) {
+    return false;
+  }
+  if (!s->provider.fetch(s->provider.ctx, kName, &data, &size)) return false;
+  if (!scene3dGltfDecodeImage(data, size, &image, true, &why)) {
+    free(data);
+    if (s->provider.image != NULL) s->provider.image(s->provider.ctx, kName, why);
+    return false;
+  }
+  free(data);
+  why = scene3dSkinGroundRefusal(image.width, image.height);
+  if (why != NULL) {
+    scene3dGltfImageFree(&image);
+    if (s->provider.image != NULL) s->provider.image(s->provider.ctx, kName, why);
+    return false;
+  }
+  count = (size_t)image.width * (size_t)image.height;
+  grey = (uint8_t *)malloc(count);
+  if (grey == NULL) {
+    scene3dGltfImageFree(&image);
+    return false;
+  }
+  /* Water where the mask is light: the mean of its three colours. */
+  for (i = 0; i < count; i++) {
+    const uint8_t *p = image.rgba + i * 4u;
+    grey[i] = (uint8_t)(((unsigned)p[0] + p[1] + p[2]) / 3u);
+  }
+  *mask = grey;
+  *side = image.width;
+  scene3dGltfImageFree(&image);
+  if (s->provider.image != NULL) s->provider.image(s->provider.ctx, kName, NULL);
+  return true;
 }
 
 /* ---- sky images ---- */

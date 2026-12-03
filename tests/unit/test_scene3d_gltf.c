@@ -368,7 +368,7 @@ int run_scene3d_gltf_read_round_trip(void) {
     scene3dGltfBufferInit(&b);
     memset(&team, 0, sizeof(team));
     loadModels();
-    UT_CHECK(s_modelCount == 180);
+    UT_CHECK(s_modelCount == 183);
     for (i = 0; i < s_modelCount; i++) {
         const Scene3dGltfModel *model = &s_models[i];
         UT_CHECK_MSG(writeModel(&b, &built, &team, model, kScene3dGltfTeamColour),

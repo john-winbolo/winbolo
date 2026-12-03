@@ -207,7 +207,12 @@
 #define SCENE3D_PALI_FX_PILL_GUN_SMOKE    165
 #define SCENE3D_PALI_FX_CHUTE_CLOTH       166
 #define SCENE3D_PALI_FX_CHUTE_STRIPE      167
-#define SCENE3D_PAL_COLOURS 168
+#define SCENE3D_PALI_FX_GULL              168
+#define SCENE3D_PALI_FX_GULL_WING         169
+#define SCENE3D_PALI_FX_DUCK              170
+#define SCENE3D_PALI_FX_DUCK_HEAD         171
+#define SCENE3D_PALI_FX_BUBBLE            172
+#define SCENE3D_PAL_COLOURS 173
 /* The colours the shaders read, the first of them; the rest are the
  * builders' alone. */
 #define SCENE3D_PAL_SHADER_COLOURS 61
@@ -381,7 +386,12 @@
   X(FX_SMOKE_CHIMNEY, "FxSmokeChimney", SCENE3D_PAL_FX_SMOKE_CHIMNEY) \
   X(FX_PILL_GUN_SMOKE, "FxPillGunSmoke", SCENE3D_PAL_FX_PILL_GUN_SMOKE) \
   X(FX_CHUTE_CLOTH, "FxChuteCloth", SCENE3D_PAL_FX_CHUTE_CLOTH) \
-  X(FX_CHUTE_STRIPE, "FxChuteStripe", SCENE3D_PAL_FX_CHUTE_STRIPE)
+  X(FX_CHUTE_STRIPE, "FxChuteStripe", SCENE3D_PAL_FX_CHUTE_STRIPE) \
+  X(FX_GULL, "FxGull", SCENE3D_PAL_FX_GULL) \
+  X(FX_GULL_WING, "FxGullWing", SCENE3D_PAL_FX_GULL_WING) \
+  X(FX_DUCK, "FxDuck", SCENE3D_PAL_FX_DUCK) \
+  X(FX_DUCK_HEAD, "FxDuckHead", SCENE3D_PAL_FX_DUCK_HEAD) \
+  X(FX_BUBBLE, "FxBubble", SCENE3D_PAL_FX_BUBBLE)
 
 /* ---- the numbers: each its place among the palette's numbers, a
  * three-number entry (LightKey, LightFill) taking three places ---- */

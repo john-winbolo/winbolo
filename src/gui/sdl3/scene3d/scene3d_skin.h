@@ -33,7 +33,8 @@
  *    writes to <dir>/3d/): tank, tank_boat, boat, the
  *    builder's poses, builder_chute, pill_00 .. pill_15,
  *    base, mine, wreck, shell, explosion_0 .. explosion_7
- *    (see Shell and explosion), bird (see Bird), and the
+ *    (see Shell and explosion), bird (see Bird), gull, duck
+ *    and duck_sitting (see Gulls and ducks), and the
  *    trees: tree_0 .. tree_3 and tree_0_far .. tree_3_far
  *    (see Trees). Every other model is always the built-in
  *    one.
@@ -113,7 +114,26 @@
  *    no wings is drawn as it is, faded as the built-in
  *    fades, and remarked on once. It is held to the looser
  *    size rule of scene3dGltfSizeCheck. A wing on any other
- *    model is drawn where it is, as plain or glow.
+ *    model is drawn where it is, as plain or glow. bird.glb
+ *    is the forest's bird alone.
+ *
+ *  Gulls and ducks
+ *    gull.glb and duck.glb are the gull and the flying duck,
+ *    each one model as bird.glb is (SCENE3D_BIRD_GULL_REST,
+ *    SCENE3D_BIRD_DUCK_REST), posed for the gull's and the
+ *    duck's params as bird.glb is for the bird's, and held to
+ *    the size rule against the built-in gull or duck.
+ *    duck_sitting.glb is the duck on the water
+ *    (SCENE3D_BIRD_SITTING), y = 0 its waterline, drawn as it
+ *    is: it does not beat, and a wing on it is drawn where it
+ *    is. The two duck files go together: with one missing or
+ *    refused the skin has no ducks, and the provider is told
+ *    of the other why it is not drawn. Which of them the view
+ *    draws is scene3dSkinWaterBirds': a skin that holds
+ *    anything in 3d/ (Scene3dSkinProvider.holds3d) or gives
+ *    the view a look of its own has only the gulls and ducks
+ *    of its files, and none it does not give; with no skin,
+ *    or a skin of 2D art alone, the built-in ones are drawn.
  *
  *  Trees
  *    The ground plants a forest's trees in four forms for
@@ -281,6 +301,9 @@ typedef struct Scene3dSkinProvider {
                                 called once with it when the skin is done
                                 with it (another provider is set, or the skin
                                 is destroyed) */
+  bool               holds3d; /* the skin has files of its own in its 3d/
+                                 folder: its gulls and ducks are then its
+                                 files' or none (see Gulls and ducks) */
 } Scene3dSkinProvider;
 
 /* The most triangles a skin's whole tree (tree_<n>.glb) may have. A forest
@@ -431,6 +454,15 @@ bool scene3dSkinBuildModelFull(void *ctx, Scene3dMesh *out, int kind,
  * where there are no wing vertices. */
 bool scene3dSkinPoseBird(Scene3dMesh *m, uint32_t first, int param);
 
+/* Whether the view draws gulls and ducks (Gulls and ducks above): with no
+ * skin, no provider, or a provider whose skin holds nothing in 3d/ and with
+ * lookOwn false (the view's look is the built-in one, scene3dLookIsBuiltIn),
+ * both, built in; otherwise *gulls where the skin's gull.glb is used and
+ * *ducks where both its duck files are. Reads the files the first time they
+ * are wanted, as building them would. Either out may be NULL. */
+void scene3dSkinWaterBirds(Scene3dSkin *s, bool lookOwn, bool *gulls,
+                           bool *ducks);
+
 /* How many variants of each building piece the skin gives
  * (scene3d_pieces.h): build_<name>.glb and on from build_<name>_2.glb, up to
  * the first that is missing or refused, each read and checked now. All 0 for
@@ -527,6 +559,15 @@ void scene3dSkinGroundFree(Scene3dSkinGround *ground);
  * what was taken, which may be none; false with no memory, out empty. A
  * skin with no provider has no images. */
 bool scene3dSkinGround(Scene3dSkin *s, Scene3dSkinGround *out);
+
+/* Reads the provider's mask of where its swamp image shows standing water,
+ * 3d/ground_swamp_water.png, laid as the swamp image is: light for water,
+ * dark for ground. True with *mask malloc'd, *side by *side bytes from the
+ * top row down, each the mean of the pixel's three colours (0 ground, 255
+ * water), and the provider told (Scene3dSkinProvider.image); false with
+ * none, as where the skin has no such file or it is refused by
+ * scene3dSkinGroundRefusal. The caller frees *mask. */
+bool scene3dSkinSwampWater(Scene3dSkin *s, uint8_t **mask, int *side);
 
 /* Whether width by height may be a ground image: square, a power of two,
  * from SCENE3D_SKIN_GROUND_SIDE_LEAST to SCENE3D_GLTF_IMAGE_SIDE_MAX. NULL

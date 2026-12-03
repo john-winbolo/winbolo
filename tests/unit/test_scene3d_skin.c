@@ -40,6 +40,10 @@
 #include "scene3d/scene3d_mesh.h"
 #include "scene3d/scene3d_models.h"
 #include "scene3d/scene3d_skin.h"
+#include "scene3d/scene3d_look.h"
+#include "skin_source.h"
+
+#include <SDL3/SDL.h>
 
 static const uint8_t kOther[4] = { 30, 140, 220, 255 };
 
@@ -337,9 +341,9 @@ int run_scene3d_skin_models(void) {
         files++;
     }
     /* The skin set less its eight tree files: 28 models, the shell and the
-       explosion's eight stages, which joined the set, the bird and the
-       builder's empty craft. */
-    UT_CHECK_MSG(files == 39, "%d files", files);
+       explosion's eight stages, which joined the set, the bird, the
+       builder's empty craft, and the gull and the two ducks. */
+    UT_CHECK_MSG(files == 42, "%d files", files);
     /* tree_1 alone, with no tree_0 and no far crown: variant 1 is the
        skin's, its far crown made from it, and variant 0 is built in; the
        file is read once and noted once, as used. */
@@ -402,10 +406,11 @@ int run_scene3d_skin_built_in(void) {
     }
     /* Every file of the set but the pillbox's stages past 0 and the
      * explosion's past 0, which are not asked for once stage 0 is found
-     * missing: of the 59 files, 39 models (the shell, the explosion's eight
-     * stages, the bird and the builder's empty craft joined the set) and
-     * the 20 tree files, which a tree asks for together. */
-    UT_CHECK_MSG(fake.count == 59 - SCENE3D_PILL_DAMAGE_MAX -
+     * missing: of the 62 files, 42 models (the shell, the explosion's eight
+     * stages, the bird, the builder's empty craft, the gull and the two
+     * ducks joined the set) and the 20 tree files, which a tree asks for
+     * together. */
+    UT_CHECK_MSG(fake.count == 62 - SCENE3D_PILL_DAMAGE_MAX -
                                    (SCENE3D_EXPLOSION_STAGES - 1),
                  "%d files asked for", fake.count);
     UT_CHECK(fakeFind(&fake, "3d/explosion_1.glb", false) == NULL);
@@ -2002,5 +2007,362 @@ done:
     scene3dSkinDestroy(s);
     fakeFree(&fake);
     scene3dMeshFree(&got);
+    return rc;
+}
+
+/* ---- gulls and ducks ---- */
+
+/* A skin whose provider says whether it holds anything in 3d/. */
+static Scene3dSkin *skinHolding(Fake *f, bool holds3d) {
+    Scene3dSkinProvider p;
+    Scene3dSkin *s = scene3dSkinCreate();
+    memset(&p, 0, sizeof(p));
+    p.fetch = fakeFetch;
+    p.note = fakeNote;
+    p.ctx = f;
+    p.holds3d = holds3d;
+    scene3dSkinSetProvider(s, &p);
+    return s;
+}
+
+/* got and want the same bird: places exactly, normals to a rounding, tags,
+ * texture coordinates and colours exactly. */
+static bool birdSame(const Scene3dMesh *got, const Scene3dMesh *want) {
+    uint32_t i;
+    int k;
+    if (got->vertCount != want->vertCount ||
+        got->indexCount != want->indexCount ||
+        memcmp(got->indices, want->indices,
+               want->indexCount * sizeof(uint32_t)) != 0) {
+        return false;
+    }
+    for (i = 0; i < want->vertCount; i++) {
+        const Scene3dVertex *a = &got->verts[i], *b = &want->verts[i];
+        for (k = 0; k < 3; k++) {
+            if (a->pos[k] != b->pos[k] ||
+                fabsf(a->normal[k] - b->normal[k]) >= 1e-5f) {
+                return false;
+            }
+        }
+        for (k = 0; k < 2; k++) {
+            if (a->uv[k] != b->uv[k] || a->tag[k] != b->tag[k]) return false;
+        }
+        if (memcmp(a->rgba, b->rgba, 4) != 0) return false;
+    }
+    return true;
+}
+
+/* The three files Scene3dExport writes, gull.glb, duck.glb and
+ * duck_sitting.glb, read as a skin's: the view draws both kinds, and every
+ * gull and duck param is the built-in's, vertex for vertex (the wings
+ * posed for each beat as bird.glb's are, faded as the built-in fades); each
+ * file is asked for once, read into a model once and noted once as used.
+ * A gull file recoloured is drawn in its own colours, and its wings beat:
+ * tips up at the first beat and down at the third, the body where it is. */
+int run_scene3d_skin_water_birds(void) {
+    static const int kFirst[2] = { SCENE3D_BIRD_GULL, SCENE3D_BIRD_DUCK };
+    static const char *const kName[3] = { "3d/gull.glb", "3d/duck.glb",
+                                          "3d/duck_sitting.glb" };
+    static const uint8_t kRed[4] = { 220, 30, 40, 255 };
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dMesh got, want;
+    unsigned reads = 0;
+    bool gulls = false, ducks = false;
+    uint32_t i;
+    int rc = 0, k, param;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    UT_CHECK(strcmp(modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_GULL_REST)->name,
+                    "gull") == 0);
+    UT_CHECK(strcmp(modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_DUCK_REST)->name,
+                    "duck") == 0);
+    UT_CHECK(strcmp(modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_SITTING)->name,
+                    "duck_sitting") == 0);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_GULL_REST),
+                   1.0f));
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_DUCK_REST),
+                   1.0f));
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_SITTING),
+                   1.0f));
+    s = skinHolding(&fake, true);
+    UT_CHECK(s != NULL);
+    scene3dSkinWaterBirds(s, false, &gulls, &ducks);
+    UT_CHECK(gulls && ducks);
+    for (k = 0; k < 2; k++) {
+        for (param = kFirst[k]; param < kFirst[k] + SCENE3D_BIRD_PARAMS;
+             param++) {
+            UT_CHECK_MSG(build(s, &got, SCENE3D_MODEL_BIRD, param,
+                               kScene3dColourPlain) == SCENE3D_SKIN_SKIN,
+                         "param %d is not the skin's", param);
+            UT_CHECK(builtIn(&want, SCENE3D_MODEL_BIRD, param,
+                             kScene3dColourPlain));
+            UT_CHECK_MSG(birdSame(&got, &want), "param %d is not the built-in",
+                         param);
+        }
+    }
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_SITTING,
+                   kScene3dColourPlain) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(builtIn(&want, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_SITTING,
+                     kScene3dColourPlain));
+    UT_CHECK(birdSame(&got, &want));
+    for (k = 0; k < 3; k++) {
+        FakeFile *file = fakeFind(&fake, kName[k], false);
+        UT_CHECK_MSG(file != NULL && file->asked == 1, "%s asked for", kName[k]);
+        UT_CHECK_MSG(file->notes == 1 && !file->refused, "%s noted %d times",
+                     kName[k], file->notes);
+    }
+    UT_CHECK(scene3dSkinMeshesHeld(s, NULL, &reads) == 3 && reads == 3);
+    /* The forest's bird is not the gull: with no bird.glb it is built in. */
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_BIRD, 0, NULL) ==
+             SCENE3D_SKIN_BUILT_IN);
+
+    /* A gull of the author's own colour: drawn in it, and beating. */
+    {
+        Scene3dMesh m;
+        Scene3dGltfBuffer b;
+        FakeFile *file = fakeFind(&fake, "3d/gull.glb", false);
+        scene3dMeshInit(&m);
+        scene3dGltfBufferInit(&b);
+        UT_CHECK(scene3dModelBird(&m, SCENE3D_BIRD_GULL_REST));
+        for (i = 0; i < m.vertCount; i++) memcpy(m.verts[i].rgba, kRed, 4);
+        UT_CHECK(scene3dGltfWrite(&b, &m, NULL, "gull"));
+        free(file->data);
+        file->data = b.data;
+        file->size = b.size;
+        scene3dMeshFree(&m);
+        scene3dSkinDrop(s);
+        UT_CHECK(build(s, &got, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_GULL,
+                       kScene3dColourPlain) == SCENE3D_SKIN_SKIN);
+        for (i = 0; i < got.vertCount; i++) {
+            UT_CHECK(memcmp(got.verts[i].rgba, kRed, 4) == 0);
+        }
+        UT_CHECK(build(s, &want, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_GULL + 2,
+                       kScene3dColourPlain) == SCENE3D_SKIN_SKIN);
+        UT_CHECK_MSG(highestOut(&got, 0.1f) > 0.1f &&
+                         highestOut(&want, 0.1f) < -0.04f,
+                     "tips at %.3f and %.3f", (double)highestOut(&got, 0.1f),
+                     (double)highestOut(&want, 0.1f));
+        for (i = 0; i < got.vertCount; i++) {
+            if (fabsf(got.verts[i].pos[0]) > 0.0101f) continue;
+            UT_CHECK(got.verts[i].pos[1] == want.verts[i].pos[1]);
+        }
+    }
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    return rc;
+}
+
+/* Which gulls and ducks are drawn, by what the skin is:
+ * - no skin, a skin with no provider, and a skin of 2D art alone (nothing
+ *   in 3d/, the built-in look): both, built in;
+ * - a skin with a look of its own and no files: neither;
+ * - a skin with a 3d folder and gull.glb alone: gulls, no ducks, and
+ *   nothing said of the ducks, which the skin simply does not give;
+ * - one duck file alone, either of them: no ducks, and the provider told
+ *   of the one there why it is not drawn;
+ * - both duck files with duck_sitting.glb too big: no ducks, the sitting
+ *   duck refused with why and the flying duck told that its partner was
+ *   refused;
+ * - a 3d folder with neither: neither.
+ * Each file is asked for once however often the view asks. */
+int run_scene3d_skin_water_birds_hidden(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL, *bare = NULL;
+    Scene3dMesh got, want;
+    bool gulls, ducks;
+    FakeFile *fly, *sit;
+    int rc = 0, k;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+
+    /* No skin, no provider. */
+    gulls = ducks = false;
+    scene3dSkinWaterBirds(NULL, true, &gulls, &ducks);
+    UT_CHECK(gulls && ducks);
+    bare = scene3dSkinCreate();
+    gulls = ducks = false;
+    scene3dSkinWaterBirds(bare, true, &gulls, &ducks);
+    UT_CHECK(gulls && ducks);
+
+    /* 2D art alone: built in, the gull and the ducks drawn as the
+     * built-in's. */
+    s = skinHolding(&fake, false);
+    gulls = ducks = false;
+    scene3dSkinWaterBirds(s, false, &gulls, &ducks);
+    UT_CHECK(gulls && ducks);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_GULL + 5, NULL) ==
+             SCENE3D_SKIN_BUILT_IN);
+    UT_CHECK(builtIn(&want, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_GULL + 5, NULL));
+    UT_CHECK(meshSame(&got, &want));
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_SITTING, NULL) ==
+             SCENE3D_SKIN_BUILT_IN);
+    UT_CHECK(fake.notes == 0);
+    /* The same skin with a look of its own (Look=Miniature, no files). */
+    scene3dSkinWaterBirds(s, true, &gulls, &ducks);
+    UT_CHECK(!gulls && !ducks);
+    scene3dSkinDestroy(s);
+    s = NULL;
+
+    /* A 3d folder with gull.glb alone. */
+    fakeFree(&fake);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_GULL_REST),
+                   1.0f));
+    s = skinHolding(&fake, true);
+    for (k = 0; k < 3; k++) {
+        gulls = false;
+        ducks = true;
+        scene3dSkinWaterBirds(s, false, &gulls, &ducks);
+        UT_CHECK(gulls && !ducks);
+    }
+    UT_CHECK(fakeFind(&fake, "3d/gull.glb", false)->asked == 1);
+    UT_CHECK(fakeFind(&fake, "3d/duck.glb", false)->asked == 1);
+    UT_CHECK(fakeFind(&fake, "3d/duck_sitting.glb", false)->asked == 1);
+    UT_CHECK(fakeFind(&fake, "3d/duck.glb", false)->notes == 0);
+    UT_CHECK(fakeFind(&fake, "3d/duck_sitting.glb", false)->notes == 0);
+    scene3dSkinDestroy(s);
+    s = NULL;
+
+    /* One duck file alone, each way round. */
+    for (k = 0; k < 2; k++) {
+        const char *there = k == 0 ? "3d/duck.glb" : "3d/duck_sitting.glb";
+        const char *other = k == 0 ? "duck_sitting.glb" : "duck.glb";
+        FakeFile *file;
+        fakeFree(&fake);
+        UT_CHECK(serve(&fake,
+                       modelOf(SCENE3D_MODEL_BIRD, k == 0
+                                                       ? SCENE3D_BIRD_DUCK_REST
+                                                       : SCENE3D_BIRD_SITTING),
+                       1.0f));
+        s = skinHolding(&fake, true);
+        gulls = ducks = true;
+        scene3dSkinWaterBirds(s, false, &gulls, &ducks);
+        scene3dSkinWaterBirds(s, false, &gulls, &ducks);
+        UT_CHECK(!gulls && !ducks);
+        file = fakeFind(&fake, there, false);
+        UT_CHECK(file != NULL && file->asked == 1);
+        UT_CHECK_MSG(file->notes == 1 && file->refused &&
+                         strstr(file->reason, other) != NULL,
+                     "%s: %d notes, \"%s\"", there, file->notes, file->reason);
+        printf("  %s alone: %s\n", there, file->reason);
+        scene3dSkinDestroy(s);
+        s = NULL;
+    }
+
+    /* Both, the sitting duck three times too big. */
+    fakeFree(&fake);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_DUCK_REST),
+                   1.0f));
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_SITTING),
+                   3.0f));
+    s = skinHolding(&fake, true);
+    scene3dSkinWaterBirds(s, false, &gulls, &ducks);
+    UT_CHECK(!ducks);
+    fly = fakeFind(&fake, "3d/duck.glb", false);
+    sit = fakeFind(&fake, "3d/duck_sitting.glb", false);
+    UT_CHECK(sit->notes == 1 && sit->refused &&
+             strstr(sit->reason, "no ducks are drawn") != NULL);
+    UT_CHECK(fly->notes == 1 && fly->refused &&
+             strstr(fly->reason, "has refused") != NULL);
+    printf("  duck_sitting.glb too big: %s\n", sit->reason);
+    printf("  duck.glb beside it: %s\n", fly->reason);
+    scene3dSkinDestroy(s);
+    s = NULL;
+
+    /* A 3d folder with neither. */
+    fakeFree(&fake);
+    s = skinHolding(&fake, true);
+    scene3dSkinWaterBirds(s, false, &gulls, &ducks);
+    UT_CHECK(!gulls && !ducks);
+    UT_CHECK(fake.notes == 0);
+done:
+    scene3dSkinDestroy(s);
+    scene3dSkinDestroy(bare);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    return rc;
+}
+
+/* What the game's skin host tells the skin of a skin folder
+ * (skinSourceHasFolder "3d"): a folder of 2D art alone holds nothing in
+ * 3d/, its look is the built-in one and its gulls and ducks are drawn; nor
+ * does one whose 3d/ holds only a folder; one file directly in 3d/, in any
+ * case, is enough. */
+#define WATER_BIRDS_DIR "scene3d_water_birds_skin_dir"
+int run_scene3d_skin_holds_3d(void) {
+    SkinSource *src = NULL;
+    FILE *f;
+    int rc = 0;
+
+    SDL_CreateDirectory(WATER_BIRDS_DIR);
+    f = fopen(WATER_BIRDS_DIR "/skin.ini", "wb");
+    UT_CHECK(f != NULL);
+    fputs("[Skin]\nName=Birds\n", f);
+    fclose(f);
+    f = fopen(WATER_BIRDS_DIR "/grass.png", "wb");
+    UT_CHECK(f != NULL);
+    fputs("x", f);
+    fclose(f);
+    src = skinSourceOpen(WATER_BIRDS_DIR);
+    UT_CHECK(src != NULL);
+    UT_CHECK(!skinSourceHasFolder(src, "3d"));
+    /* Its skin.ini says nothing of the 3D view, so the look the host makes
+       of it is the built-in one: the gulls and ducks are the built-in's. */
+    {
+        SkinInfo info;
+        Scene3dLook look;
+        bool gulls = false, ducks = false;
+        Fake fake;
+        Scene3dSkin *s;
+        skinSourceReadIni(src, &info);
+        scene3dLookFromSkin(&look, &info.scene3d);
+        scene3dLookSetPalette(&look, &info.scene3dPalette);
+        scene3dLookSetBuildings(&look, &info.scene3dBuildings);
+        scene3dLookSetCover(&look, &info.scene3dCover);
+        UT_CHECK(scene3dLookIsBuiltIn(&look));
+        memset(&fake, 0, sizeof(fake));
+        s = skinHolding(&fake, skinSourceHasFolder(src, "3d"));
+        scene3dSkinWaterBirds(s, !scene3dLookIsBuiltIn(&look), &gulls, &ducks);
+        UT_CHECK(gulls && ducks);
+        scene3dSkinDestroy(s);
+        fakeFree(&fake);
+    }
+    skinSourceClose(src);
+    SDL_CreateDirectory(WATER_BIRDS_DIR "/3d");
+    SDL_CreateDirectory(WATER_BIRDS_DIR "/3d/work");
+    f = fopen(WATER_BIRDS_DIR "/3d/work/gull.blend", "wb");
+    UT_CHECK(f != NULL);
+    fputs("x", f);
+    fclose(f);
+    src = skinSourceOpen(WATER_BIRDS_DIR);
+    UT_CHECK(src != NULL);
+    UT_CHECK(!skinSourceHasFolder(src, "3d"));
+    skinSourceClose(src);
+    f = fopen(WATER_BIRDS_DIR "/3d/Gull.GLB", "wb");
+    UT_CHECK(f != NULL);
+    fputs("x", f);
+    fclose(f);
+    src = skinSourceOpen(WATER_BIRDS_DIR);
+    UT_CHECK(src != NULL);
+    UT_CHECK(skinSourceHasFolder(src, "3d"));
+    UT_CHECK(skinSourceHasFolder(src, "3D"));
+    UT_CHECK(!skinSourceHasFolder(src, "sounds"));
+done:
+    skinSourceClose(src);
+    remove(WATER_BIRDS_DIR "/3d/Gull.GLB");
+    remove(WATER_BIRDS_DIR "/3d/work/gull.blend");
+    SDL_RemovePath(WATER_BIRDS_DIR "/3d/work");
+    SDL_RemovePath(WATER_BIRDS_DIR "/3d");
+    remove(WATER_BIRDS_DIR "/grass.png");
+    remove(WATER_BIRDS_DIR "/skin.ini");
+    SDL_RemovePath(WATER_BIRDS_DIR);
     return rc;
 }

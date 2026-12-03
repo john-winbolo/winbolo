@@ -295,6 +295,12 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
   provider.image = hostImage;
   provider.drop = hostFilesDrop;
   provider.ctx = files;
+  /* A skin with anything in 3d/ draws only the gulls and ducks its files
+   * give; one of 2D art alone keeps the built-in ones. */
+  skinSourceLock();
+  provider.holds3d = skinSourceHasFolder(
+      files->debug != NULL ? files->debug : skinGetActiveSource(), "3d");
+  skinSourceUnlock();
   scene3dViewSetSkinModels(view, &provider,
                            h->debug != NULL ? DEBUG_SHARE : serial);
   hostSetLook(h, view);
