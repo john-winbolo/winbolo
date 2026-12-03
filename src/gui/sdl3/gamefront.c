@@ -5641,7 +5641,7 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
       gameFrontView3dTopAngle > VIEW3D_TOP_ANGLE_MAX) {
     gameFrontView3dTopAngle = VIEW3D_TOP_ANGLE_MAX;
   }
-  prefsGetString("WINDOW", "3D View Turn Time", "0.5", buff, FILENAME_MAX);
+  prefsGetString("WINDOW", "3D View Turn Time", "0", buff, FILENAME_MAX);
   gameFrontView3dTurnTime = (float)atof(buff);
   if (!(gameFrontView3dTurnTime >= 0.0f) ||
       gameFrontView3dTurnTime > VIEW3D_TURN_TIME_MAX) {
