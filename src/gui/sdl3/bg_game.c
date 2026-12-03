@@ -28,6 +28,7 @@
 #include "tileloader.h"
 #include "sdl3draw.h"             /* sdl3DrawGetRenderer */
 #include "gfx_settings.h"         /* gfxGetTextureFilter */
+#include "frame_pacing.h"         /* FrameLimit, framePacingBgEveryN */
 #include "../../common/wb_log.h"
 #include "bolo_rand.h"
 #include "global.h"
@@ -42,6 +43,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+
+/* The choice of the Frame rate setting. Holds a FrameLimit (frame_pacing.h).
+ * Defined by each platform's main file. */
+extern int frameRate;
 
 /* Shared background game instance for pre-game dialogs */
 static BgGame *sharedBg = NULL;
@@ -704,26 +709,25 @@ static void bgGameEnsureTexture(BgGame *bg, int wantScale) {
     bgGameLoadSheet(bg, cur, wantScale, filter);
 }
 
-/* One refresh period of the display the window is on, in ns. An unknown
- * or implausible rate counts as 60 Hz. */
-static Sint64 bgFrameRefreshNs(SDL_Renderer *renderer) {
+/* The refresh rate of the display the window is on, in Hz. An unknown rate,
+ * or one under 20, counts as 60 (framePacingRefreshHz). */
+static double bgFrameRefreshHz(SDL_Renderer *renderer) {
     float hz = 0.0f;
     SDL_Window *win = SDL_GetRenderWindow(renderer);
     SDL_DisplayID did = win ? SDL_GetDisplayForWindow(win) : 0;
     const SDL_DisplayMode *dm = did ? SDL_GetCurrentDisplayMode(did) : NULL;
     if (dm) hz = dm->refresh_rate;
-    if (hz < 20.0f) hz = 60.0f;
-    return (Sint64)(1000000000.0 / (double)hz);
+    return framePacingRefreshHz((double)hz);
 }
 
-/* Redraw the menu game every n refreshes. Held at 1, every refresh, until
- * the Frame Rate setting means what it says (#312): its FRAME_RATE_* labels
- * are not rates, and at the default "30" the game itself runs at about 60,
- * so reading the label as Hz halved the menu game's rate. The n >= 2 paths
- * below stay for that setting to use. */
-static int bgFrameEveryN(Sint64 periodNs) {
-    (void)periodNs;
-    return 1;
+/* How many refreshes of a display at hz pass for each redraw of the menu
+ * game, by the Frame rate setting: the refresh rate over 30 for the choice
+ * 30 and over 60 for the choice 60, rounded and at least 1, and 1 (every
+ * refresh) for Match display and Unlimited. The menus present with vsync
+ * on whatever the choice, so the choice sets only how often the scene
+ * behind them is redrawn. */
+static int bgFrameEveryN(double hz) {
+    return framePacingBgEveryN((FrameLimit)frameRate, hz);
 }
 
 /* How far this draw is between the last two ticks: 0 = the tick before,
@@ -926,7 +930,8 @@ static void bgFrameNoteCall(BgGame *bg, Sint64 periodNs) {
     }
 }
 
-/* The Frame Rate setting for the menu game, n >= 2: the scene is drawn
+/* The menu game when the Frame rate setting gives n >= 2 (bgFrameEveryN;
+ * 30 on a 60 Hz display, 60 on a 120 Hz one): the scene is drawn
  * offscreen on every n-th refresh and the refreshes between copy it. The
  * menu UI itself still draws and presents every refresh.
  *
@@ -1040,12 +1045,16 @@ void bgGameRender(BgGame *bg, SDL_Renderer *renderer, int screenW, int screenH) 
      * which is then halved on the way to the window. */
     bgGameEnsureTexture(bg, tileLoaderAtlasScaleFor(zf));
 
-    /* Redraw every n refreshes by the Frame Rate setting; n = 1 draws
-     * direct every frame, and so does a renderer that cannot keep the
-     * scene offscreen or a high-density screen (below). 1.5x cannot be drawn direct, so it always goes
-     * through the kept scene; with n = 1 that is redrawn every frame. */
-    Sint64 periodNs = bgFrameRefreshNs(renderer);
-    int n = bgFrameEveryN(periodNs);
+    /* Redraw every n refreshes, n from the Frame rate setting and the
+     * display's refresh rate (bgFrameEveryN). n = 1 draws direct every
+     * frame, and so does a renderer that cannot keep the scene offscreen
+     * or a high-density screen (below). 1.5x cannot be drawn direct, so it
+     * always goes through the kept scene; with n = 1 that is redrawn every
+     * frame. The display mode is read once: the period and n both come
+     * from the one rate. */
+    double refreshHz = bgFrameRefreshHz(renderer);
+    Sint64 periodNs = (Sint64)(1000000000.0 / refreshHz);
+    int n = bgFrameEveryN(refreshHz);
     bgFrameNoteCall(bg, periodNs);
     int texW = screenW * ssScale;
     int texH = screenH * ssScale;
