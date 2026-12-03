@@ -5,14 +5,18 @@ One game = one WinBoloDS process, 16 GoalHunter bots, all on tier 10.
 On a row with an override, one team (8 bots) gets one tier field changed
 with cfg=BENCH_ROW_OVERRIDE. Odd games change team 2, even games team 1.
 
-The 390 jobs are in jobs.txt. Three machines split them: machine M of 3
-runs the jobs whose index mod 3 is M-1. Each slot is one game at a time.
+Round 3 (Dec 3): 450 jobs in jobs.txt, all on DH-Oil Rig: row 08
+(tank_step=45) games 101-500 and control row 00 games 101-150. Four
+machines split them: machine M of 4 runs the jobs whose (index // 2) mod 4
+is M-1. Each pair of jobs is one odd and one even game of the same row, so
+every machine gets the change on both teams equally. Each slot is one game
+at a time.
 A slot claims a job by making the folder claims/<job> (an atomic mkdir),
 so two slots never run the same job, and a restart skips claimed jobs.
 
 Usage:
-  python run_bench.py --slots 2 --machine 1 --of 3
-  python run_bench.py --one oil_r00_g01          (one game, for a test)
+  python run_bench.py --slots 2 --machine 1 --of 4
+  python run_bench.py --one oil_r00_g101         (one game, for a test)
   python run_bench.py --write-jobs               (make jobs.txt again)
 See README.md for all options.
 """
@@ -68,33 +72,58 @@ JOBS_FILE = os.path.join(HERE, "jobs.txt")
 JOBS_HEADER = "# idx\tjob\tmap\trow\tgame\tchanged_team\tchange"
 
 
-# Round 2 (Dec 3): the clear losers and the rows even in both benches are
-# out; the rest get games 11-20 on each map. Round 1 jobs keep their old
-# index, so each machine keeps its old share and skips games it has done.
-ROUND2_ROWS = {"00", "02", "03", "04", "05", "07", "08", "11", "12"}
-ROUND2_GAMES = 20
+# Round 3 (Dec 3): one focused test. Waves 1-2 showed row 08 (tank_step=45)
+# losing on DH-Oil Rig 8v8 (about 36% wins). Round 3 plays 400 more games of
+# row 08 on Oil Rig, plus 50 control games (row 00), to see if it is real.
+# Rounds 1-2 are done: their jobs are not listed, their results stay.
+# Game numbers start at 101, so no job name is the same as an old one.
+ROUND3_MAP = "oil"
+ROUND3_TEST = ("08", 101, 500)      # row, first game, last game
+ROUND3_CONTROL = ("00", 101, 150)
+ROUND3_IDX0 = 1000                  # job index of the first round 3 job
+TEST_PAIRS_PER_CONTROL_PAIR = 8
+
+
+def _pairs(row, g0, g1):
+    """[(odd game, even game)] for games g0..g1 (g0 odd, g1 even)."""
+    return [(g, g + 1) for g in range(g0, g1 + 1, 2)]
 
 
 def make_jobs():
-    """Round 1 jobs (index order map, row, game) of the rows still in, then
-    round 2 games 11-20 of those rows, numbered from 390."""
+    """Round 3 jobs. Each pair of jobs is one odd and one even game of the
+    same row (odd = change on team 2, even = change on team 1). After every
+    8 pairs of row 08 comes 1 pair of control games, so a partial run still
+    has controls. The machine split uses index // 2, so a pair always goes
+    to one machine and each machine gets both teams equally."""
+    t_row, t0, t1 = ROUND3_TEST
+    c_row, c0, c1 = ROUND3_CONTROL
+    test = [(t_row, p) for p in _pairs(t_row, t0, t1)]
+    ctrl = [(c_row, p) for p in _pairs(c_row, c0, c1)]
+    order = []
+    while test or ctrl:
+        order += test[:TEST_PAIRS_PER_CONTROL_PAIR]
+        del test[:TEST_PAIRS_PER_CONTROL_PAIR]
+        if ctrl:
+            order.append(ctrl.pop(0))
+    vals = dict(ROWS)
     jobs = []
-    n = 0
-    for gs, ge in ((1, GAMES), (GAMES + 1, ROUND2_GAMES)):
-        for mkey, _ in MAPS:
-            for row, val in ROWS:
-                for g in range(gs, ge + 1):
-                    idx = n
-                    n += 1
-                    if row not in ROUND2_ROWS:
-                        continue
-                    team = (2 if g % 2 == 1 else 1) if val else 0
-                    jobs.append({
-                        "idx": idx, "job": "%s_r%s_g%02d" % (mkey, row, g),
-                        "map": mkey, "row": row, "game": g,
-                        "changed_team": team, "override": val,
-                    })
+    idx = ROUND3_IDX0
+    for row, pair in order:
+        val = vals[row]
+        for g in pair:
+            team = (2 if g % 2 == 1 else 1) if val else 0
+            jobs.append({
+                "idx": idx, "job": "%s_r%s_g%02d" % (ROUND3_MAP, row, g),
+                "map": ROUND3_MAP, "row": row, "game": g,
+                "changed_team": team, "override": val,
+            })
+            idx += 1
     return jobs
+
+
+def machine_of(job, of):
+    """Machine number (1..of) that plays this job."""
+    return (job["idx"] // 2) % of + 1
 
 
 def write_jobs():
@@ -173,7 +202,7 @@ def override_pairs(job):
 def build_cmd(job, a, port):
     brain = a.brain
     cmd = [a.ds, "-map", os.path.join(a.maps, dict(MAPS)[job["map"]]),
-           "-gametype", "tournament", "-ai", "yesfull", "-nolobby", "-teamsides",
+           "-gametype", "tournament", "-ai", "yesfull", "-nolobby", "-quitonwin", "-teamsides",
            "-notracker", "-nowinbolonet", "-dontsendlog",
            "-bots", "16", "-teams", "8,8", "-threads", str(a.threads),
            "-brain", brain,
@@ -202,6 +231,24 @@ def count_override_lines(gdir):
         except OSError:
             pass
     return n
+
+
+def end_tick(gdir):
+    """The "tick" field of final.json (the real end of the game), or None.
+    With -quitonwin the "reason" field can still say tick_limit."""
+    try:
+        import json
+        with open(os.path.join(gdir, "final.json")) as f:
+            return int(json.load(f).get("tick"))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def tick_text(tick):
+    """'tick=201999 (34 min)'; 6,000 ticks = 1 game minute."""
+    if tick is None:
+        return "tick=-"
+    return "tick=%d (%d min)" % (tick, round(tick / 6000.0))
 
 
 def last_overrun(gdir):
@@ -292,8 +339,10 @@ def run_game(job, a, slot, port, log):
         os.replace(final, os.path.join(gdir, "final_stopped.json"))
     ok = os.path.isfile(final)
     seen = count_override_lines(gdir)
+    etick = end_tick(gdir) if ok else None
     meta += [("end", time.strftime("%Y-%m-%d %H:%M:%S")), ("seconds", secs),
              ("exit", rc), ("final_json", "yes" if ok else "no"),
+             ("end_tick", "-" if etick is None else etick),
              ("override_lines", seen), ("overruns", last_overrun(gdir) or "-")]
     with open(os.path.join(gdir, "meta.txt"), "w") as f:
         for k, v in meta:
@@ -303,9 +352,9 @@ def run_game(job, a, slot, port, log):
     warn = ""
     if job["override"] and seen < 8:
         warn = "  WARNING: override seen on %d bots, want 8" % seen
-    log("slot %d: end %s exit=%s %dm%02ds final.json=%s overruns=%s%s" % (
+    log("slot %d: end %s exit=%s %dm%02ds final.json=%s %s overruns=%s%s" % (
         slot, job["job"], rc, secs // 60, secs % 60, "yes" if ok else "NO",
-        last_overrun(gdir) or "-", warn))
+        tick_text(etick), last_overrun(gdir) or "-", warn))
     return ok
 
 
@@ -376,8 +425,8 @@ def main():
         signal.signal(signal.SIGTERM, _stop_signal)
     ap = argparse.ArgumentParser(description="8v8 tier bench runner")
     ap.add_argument("--slots", type=int, default=1, help="games at the same time")
-    ap.add_argument("--machine", type=int, default=1, help="this machine: 1, 2 or 3")
-    ap.add_argument("--of", type=int, default=3, help="number of machines")
+    ap.add_argument("--machine", type=int, default=1, help="this machine: 1..4")
+    ap.add_argument("--of", type=int, default=4, help="number of machines")
     ap.add_argument("--one", help="run only this job name (ignores claims)")
     ap.add_argument("--write-jobs", action="store_true", help="write jobs.txt and stop")
     ap.add_argument("--ds", default=os.environ.get("WINBOLO_DS") or default_ds())
@@ -388,8 +437,10 @@ def main():
     ap.add_argument("--port-base", type=int, default=27600,
                     help="slot N uses port-base + N")
     ap.add_argument("--threads", type=int, default=12, help="-threads per game")
-    ap.add_argument("--ticks", type=int, default=240000,
-                    help="-ticklimit (100 ticks = 1 s; 240000 = 40 min game)")
+    ap.add_argument("--ticks", type=int, default=480000,
+                    help="-ticklimit, the game cap (100 ticks = 1 s; 480000 = "
+                         "80 min game). With -quitonwin a game ends sooner "
+                         "when one team holds all bases")
     ap.add_argument("--max-hours", type=float, default=8.0,
                     help="send quit to a game after this many hours (0 = never)")
     ap.add_argument("--pack", action="store_true",
@@ -402,7 +453,7 @@ def main():
     if a.write_jobs:
         write_jobs()
         return 0
-    write_jobs()  # always current with ROUND2_ROWS
+    write_jobs()  # always the current round
     a.ds = os.path.abspath(a.ds)
     if not a.brain:
         a.brain = os.path.join(os.path.dirname(a.ds), "Brains", "GoalHunter", "init.lua")
@@ -441,12 +492,16 @@ def main():
             return 2
         return 0 if run_game(js[0], a, 1, a.port_base + 1, log) else 1
 
-    mine = [j for j in jobs if j["idx"] % a.of == a.machine - 1]
-    # Claim order: game number first, so a run stopped early still has
-    # every map and row about equally.
-    mine.sort(key=lambda j: (j["game"], j["map"] != "oil", j["map"], j["row"]))
-    log("machine %d of %d: %d jobs, %d slots, ds=%s brain=%s out=%s" % (
-        a.machine, a.of, len(mine), a.slots, a.ds, a.brain, a.out))
+    mine = [j for j in jobs if machine_of(j, a.of) == a.machine]
+    # Claim order = jobs.txt order: control pairs are spread through the
+    # list, so a run stopped early still has controls and both teams.
+    mine.sort(key=lambda j: j["idx"])
+    done = sum(1 for j in mine
+               if os.path.isdir(os.path.join(a.out, "claims", j["job"])))
+    log("machine %d of %d: %d jobs (%d already claimed, %d left), %d slots, "
+        "ticklimit=%d (%d min), ds=%s brain=%s out=%s" % (
+            a.machine, a.of, len(mine), done, len(mine) - done, a.slots,
+            a.ticks, round(a.ticks / 6000.0), a.ds, a.brain, a.out))
 
     queue_lock = threading.Lock()
     pos = [0]

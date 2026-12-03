@@ -18,9 +18,9 @@ package (then show me the command and wait for my yes).
    commands, whichever this machine is). Check that
    Brains/GoalHunter/init.lua is next to the WinBoloDS binary.
 3. From bench/tierbench, run one timing game in the background:
-   python run_bench.py --one oil_r00_g01 --out results_test
+   python run_bench.py --one oil_r00_g101 --out results_test
    Wait for it to end. Note its minutes and the "total overruns" figure in
-   results_test/oil_r00_g01/stdout.txt.
+   results_test/oil_r00_g101/stdout.txt.
 4. Pick the slot count: start from the README's "How many slots" table.
    Use fewer if the timing game's overruns were above 0.5%. Use one more
    only if overruns were near 0% and the CPU was less than 60% busy.
@@ -46,6 +46,61 @@ results/runner_machine<N>.log and tell me games done, games left and time left."
 
 To stop the bench, stop the runner as in step 6. To continue later, run the
 step 5 command again; it skips games that are done.
+
+## Round 3 (Dec 3): one prompt per machine
+
+Round 3 is one focused test. In rounds 1 and 2, row 08 (`tank_step=45`) won
+only about 36% of its games on DH-Oil Rig (5-9). That is too few games to be
+sure. Round 3 checks if this loss is real. It plays 450 games, all on
+`DH-Oil Rig.map`:
+
+- Row 08 (`tank_step=45`): games 101-500, 400 games.
+- Row 00 (control, no change): games 101-150, 50 games.
+
+The control games are spread through the list: 2 control games after every
+16 row 08 games. If you stop early, you still have control games.
+
+Odd games change team 2 (players 8-15). Even games change team 1 (players
+0-7). Each machine gets the same number of odd and even games, so each
+machine tests the change on both teams.
+
+Each game now ends when one team holds all 16 bases (`-quitonwin`). If no
+team does that, the game stops at the cap of 480,000 ticks (80 min of game
+time). Before, every game ran to 240,000 ticks (40 min).
+
+The results of rounds 1 and 2 stay in `results/`. The runner keeps them.
+`results_machine<N>.zip` keeps the old games and adds the round 3 games.
+
+Paste this on each machine, with the same `<N>` it had before:
+
+```
+Update the 8v8 bot bench on this machine (machine <N> of 4) to round 3
+and leave it running. Do all steps without asking me.
+1. In bench/tierbench, stop the bench runner if it is running.
+   Linux: kill <pid of run_bench.py>, one time only.
+   Windows: push Ctrl-C one time in its window.
+   Wait until the runner and all its WinBoloDS games have ended.
+2. Run git pull on branch jm-8v8-tierbench. Do not rebuild if only files
+   in bench/tierbench changed. The -quitonwin flag is already in the
+   WinBoloDS you built. If git says files under src/ changed, rebuild as
+   bench/tierbench/README.md says under "Build".
+3. Start the bench again with the same slot count as before and the same
+   machine number <N>. It must keep running after this session ends.
+   Linux: nohup ./run_bench.sh <slots> <N> > runner.out 2>&1 &
+   Windows: start "bench" run_bench.cmd <slots> <N>
+4. Wait 2 minutes. Read results/runner_machine<N>.log. Check that the
+   last start line says "machine <N> of 4" and about 112 jobs (machine 1
+   has 114). Check that games started ("start oil_r08_g..." lines).
+5. Tell me: the games left for this machine, and the estimated time left.
+   For the time, use the minutes per game of the last finished games in
+   the log and divide by the slot count. Note: round 3 games can be
+   longer than before (cap 80 min of game time, not 40 min), but many
+   end early when one team holds all bases. Each "end" line in the log
+   shows the end tick and game minutes, for example
+   "tick=201999 (34 min)".
+The round 1 and 2 results stay in results/. Do not delete them.
+results_machine<N>.zip now also holds the round 3 games; send it any time.
+```
 
 ## Round 2 (Dec 3): one prompt per machine
 
@@ -78,7 +133,9 @@ time.
 
 ---
 
-This bench tests the GoalHunter bot tier levers, one at a time.
+This bench tests the GoalHunter bot tier levers, one at a time. The text
+below describes rounds 1 and 2. For the current round (round 3), see
+"Round 3" above.
 
 Each game has 16 bots in two teams of 8 (players 0-7 are team 1, players 8-15
 are team 2). All bots play at tier 10. In a game with a change, one team gets
@@ -90,7 +147,7 @@ side equally.
 - 10 games for each row on each map.
 - 3 maps: `DH-Oil Rig.map`, `Bob's Country Bunker rev. 1.1.map`,
   `Chew Toy 3.map` (all in `data/maps`).
-- 13 x 10 x 3 = 390 games. `jobs.txt` lists them all.
+- Round 1: 13 x 10 x 3 = 390 games. Round 2 added games 11-20 of 9 rows.
 
 | row | change |
 |-----|--------|
@@ -108,9 +165,11 @@ side equally.
 | 11 | pt2_angle_step=2 |
 | 12 | capture_route=off |
 
-The three machines share the 390 games. Machine 1 plays the jobs whose
-index mod 3 is 0, machine 2 the ones with 1, machine 3 the ones with 2.
-Each machine gets its own share (index mod 4). No game is played twice.
+Round 3 has 450 jobs (all on DH-Oil Rig: row 08 games 101-500 and row 00
+games 101-150). Four machines share them. Machine M plays the jobs whose
+(index // 2) mod 4 is M-1. Each pair of jobs is one odd and one even game of
+the same row, so each machine gets the change on team 1 and team 2 equally.
+No game is played twice.
 
 ## What you need
 
@@ -167,15 +226,16 @@ Linux, macOS or Git Bash (from `bench/tierbench`):
 `<machine>` is 1, 2, 3 or 4. Give each machine a different number.
 `<slots>` is how many games the machine plays at the same time.
 
-Each game goes in `results/<job>/` (for example `results/oil_r03_g04/`), with
+Each game goes in `results/<job>/` (for example `results/oil_r08_g101/`), with
 `cmdline.txt`, `meta.txt`, `commit.txt`, `final.json`, `stdout.txt`,
 `stderr.txt`, `snap.jsonl` and a replay. `results/runner_machine<N>.log`
-has one line for each game start and end.
+has one line for each game start and end. The end line shows the end tick
+and the game minutes, for example `tick=201999 (34 min)`.
 
 To test one game first:
 
 ```
-python run_bench.py --one oil_r00_g01
+python run_bench.py --one oil_r00_g101
 ```
 
 ### Stop and continue
@@ -196,7 +256,7 @@ To play it again, delete `results/claims/<job>` and start the runner again.
 | `--out DIR` | `results` | where the games go |
 | `--threads N` | 12 | `-threads` for each game |
 | `--port-base P` | 27600 | slot N uses UDP port P+N |
-| `--ticks N` | 240000 | game length in ticks (100 ticks = 1 s, so 40 min) |
+| `--ticks N` | 480000 | game cap in ticks (100 ticks = 1 s, so 80 min); a game ends sooner when one team holds all bases |
 | `--max-hours H` | 8 | tell a game to quit after H hours |
 
 ## How many slots
@@ -246,9 +306,13 @@ python summary.py results
 ```
 
 You can give more than one folder (for example the unzipped results of all
-three machines). For each map and row it shows W-L-T (wins, losses, ties)
+four machines). For each map and row it shows W-L-T (wins, losses, ties)
 of the changed team. The score of a team is the pillboxes plus the bases it
 owns at the end. Row 00 shows team 1 against team 2.
+
+A second table shows each map and row by round (round 3 = games 101 and up):
+W-L-T, the median end tick with game minutes, and the number of games that
+hit the tick cap.
 
 The class of a row:
 

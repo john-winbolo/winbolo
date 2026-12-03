@@ -14,6 +14,13 @@ Per map and row: W-L-T of the CHANGED side (the team with the override)
 against the other side. Row 00 (control) has no changed side: it shows
 team 1 against team 2.
 
+A second table splits each map and row by round (round 1 = games 1-10,
+round 2 = games 11-20, round 3 = games 101 and up). It shows W-L-T, the
+median end tick with game minutes (6,000 ticks = 1 min) and how many games
+hit the tick cap (end tick >= ticklimit in meta.txt). With -quitonwin a game
+ends when one team holds all bases, so the end tick is the real game length;
+the "reason" field of final.json can still say tick_limit.
+
 Class of a row over the maps (W > L on a map = better, W < L = worse):
   KEEP  = better on at least one map, worse on none
   STUDY = better on one map, worse on another
@@ -66,6 +73,24 @@ def scores(final):
     return s
 
 
+def round_of(game):
+    if game <= 10:
+        return 1
+    if game <= 20:
+        return 2
+    if game >= 101:
+        return 3
+    return 0
+
+
+def median(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    if not n:
+        return None
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) // 2
+
+
 def find_games(roots):
     for root in roots:
         for dirpath, _dirs, files in os.walk(root):
@@ -77,6 +102,7 @@ def main(argv):
     here = os.path.dirname(os.path.abspath(__file__))
     roots = argv[1:] or [os.path.join(here, "results")]
     cells = {}      # (map, row) -> [W, L, T]
+    rcells = {}     # (map, row, round) -> {"wlt": [W, L, T], "ticks": [], "cap": n}
     seen = {}       # job -> dir, to catch the same game twice
     problems = []
     n = 0
@@ -109,7 +135,26 @@ def main(argv):
         me = changed if changed in (1, 2) else 1   # control: team 1
         diff = s[me] - s[3 - me]
         c = cells.setdefault((mkey, row), [0, 0, 0])
-        c[0 if diff > 0 else 1 if diff < 0 else 2] += 1
+        res = 0 if diff > 0 else 1 if diff < 0 else 2
+        c[res] += 1
+        try:
+            rnd = round_of(int(meta.get("game", "0")))
+        except ValueError:
+            rnd = 0
+        rc = rcells.setdefault((mkey, row, rnd), {"wlt": [0, 0, 0], "ticks": [], "cap": 0})
+        rc["wlt"][res] += 1
+        try:
+            tick = int(final.get("tick"))
+        except (TypeError, ValueError):
+            tick = None
+        if tick is not None:
+            rc["ticks"].append(tick)
+            try:
+                cap = int(meta.get("ticklimit", "0"))
+            except ValueError:
+                cap = 0
+            if cap and tick >= cap:
+                rc["cap"] += 1
         n += 1
 
     maps = [m for m in MAP_ORDER if any(k[0] == m for k in cells)]
@@ -142,6 +187,18 @@ def main(argv):
         else:
             cls = "EVEN"
         print("%-3s %-*s " % (row, w, ROW_NAMES.get(row, "?")) + " ".join(parts) + " " + cls)
+    print("\nBy round: W-L-T, median end tick (game minutes), games at the tick cap.\n")
+    print("%-5s %-3s %-5s %5s %-10s %-20s %s" % (
+        "map", "row", "round", "games", "W-L-T", "median end tick", "at cap"))
+    morder = {m: i for i, m in enumerate(maps)}
+    for (m, row, rnd) in sorted(rcells, key=lambda k: (morder.get(k[0], 99), k[1], k[2])):
+        rc = rcells[(m, row, rnd)]
+        games = sum(rc["wlt"])
+        med = median(rc["ticks"])
+        medtxt = "-" if med is None else "%d (%d min)" % (med, round(med / 6000.0))
+        print("%-5s %-3s %-5s %5d %-10s %-20s %d/%d" % (
+            m, row, rnd or "?", games, "%d-%d-%d" % tuple(rc["wlt"]), medtxt,
+            rc["cap"], len(rc["ticks"])))
     if problems:
         print("\nProblems:")
         for p in problems:

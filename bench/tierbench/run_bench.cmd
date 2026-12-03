@@ -1,12 +1,12 @@
 @echo off
 rem 8v8 tier bench queue for Windows.
-rem   run_bench.cmd <slots> <machine 1..3> [more run_bench.py options]
+rem   run_bench.cmd <slots> <machine 1..4> [more run_bench.py options]
 rem   e.g. run_bench.cmd 2 1
 rem Ctrl-C once: the runner sends "quit" to its games and waits for them.
 setlocal
 set "HERE=%~dp0"
 if "%~2"=="" (
-  echo usage: run_bench.cmd ^<slots^> ^<machine 1..3^> [options]
+  echo usage: run_bench.cmd ^<slots^> ^<machine 1..4^> [options]
   exit /b 2
 )
 set "SLOTS=%~1"

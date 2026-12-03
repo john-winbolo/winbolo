@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # 8v8 tier bench queue for Linux, macOS or Git Bash.
-#   ./run_bench.sh <slots> <machine 1..3> [more run_bench.py options]
+#   ./run_bench.sh <slots> <machine 1..4> [more run_bench.py options]
 #   e.g. ./run_bench.sh 2 1
 # Ctrl-C once: the runner sends "quit" to its games and waits for them.
 set -eu
 if [ $# -lt 2 ]; then
-  echo "usage: $0 <slots> <machine 1..3> [options]" >&2
+  echo "usage: $0 <slots> <machine 1..4> [options]" >&2
   exit 2
 fi
 SLOTS=$1; MACHINE=$2; shift 2
