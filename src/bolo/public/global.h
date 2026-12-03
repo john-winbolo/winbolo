@@ -275,6 +275,10 @@ void efree(Generic object);
 #define TANK_SUBTRACT 128        /* half a square in world units: from a tank's centre to its picture's top left; internal/tank.h defines the same */
 #define TANK_SHIFT_PIXELSIZE 12  /* world>>12 = pixel position */
 
+/* The builder's frame number for the helicopter. Map renderers outside
+ * the sim (the log viewer) test a builder's frame against it. */
+#define LGM_HELICOPTER_FRAME 3   /* internal/lgm.h defines the same */
+
 /* Sprite-frame offset for shell explosions. Used by external
  * map renderers to compute the exploding-shell frame from a
  * shell's direction. */
