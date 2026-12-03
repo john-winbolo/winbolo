@@ -11306,8 +11306,11 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     /* Auto-dismiss when a REAL controller is (re)connected.  Must use real
        presence, not inputGamepadIsConnected() — the latter is pinned true by
        the Steam Input virtual controller, which would dismiss the dialog the
-       instant it opened. */
-    if (controllerDisconnectIsOpen() && inputGamepadRealControllerConnected()) {
+       instant it opened. A solo game paused for the lost pad is let go
+       whether or not the box is up at that moment. */
+    if ((controllerDisconnectIsOpen() ||
+         clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_CONTROLLER_LOST)) &&
+        inputGamepadRealControllerConnected()) {
         controllerDisconnectClose();
         windowControllerLostPause(cs, false);
     }
@@ -12969,6 +12972,21 @@ void sdl3ImguiCleanup(void) {
     s_showGameInfo     = false;
     s_showSendMsg      = false;
     s_showPlayersPanel = false;
+    /* A tutorial message still up, or waiting to come back after another
+       popup took its place (Leave Game from the pause menu opened over it),
+       belongs to the game that is ending: drop it and lift its pause, or the
+       next game would start paused under the old message. */
+    tutorialOverlayReset();
+    if (s_lastTutorialPause) {
+        windowTutorialPause(nullptr, false);
+        s_lastTutorialPause = false;
+    }
+    /* The Controller Disconnected box goes with the game as well, up or
+       waiting to come back. Each host clears the lost-controller pause as
+       the game ends, and the pause is only turned on when a controller
+       disconnects, so a box left open would come up in the next game with a
+       single player game running behind it. */
+    controllerDisconnectClose();
     inputGamepadShutdown();
     /* All of these were made on the Map Overview pop-out's renderer. The
        renderer is kept for the next game (see popOutCreate), and each is made
