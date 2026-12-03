@@ -247,6 +247,18 @@ static SDL_Texture *gMicMutedIconTex = NULL;
 static int          gMicIconTexPx      = 0;
 static int          gMicMutedIconTexPx = 0;
 
+/* Where the classic view puts the indicator, in source pixels of the
+   background art: the draw in sdl3DrawMainScreen says why there. The click
+   test in sdl3DrawHandleEvent reads the same numbers, so the square that
+   takes the click is the square that was drawn. */
+#define MIC_CLASSIC_SRC_X    498
+#define MIC_CLASSIC_SRC_SIZE 16
+#define MIC_CLASSIC_SRC_Y    (MAN_STATUS_Y + (MAN_STATUS_HEIGHT - MIC_CLASSIC_SRC_SIZE) / 2)
+/* The click is taken this many source pixels past the icon on every side. One
+   pixel is the rest of the grey band the icon sits in, so the whole width of
+   the band answers and a 16 pixel icon is not a 16 pixel target. */
+#define MIC_CLASSIC_CLICK_PAD 1
+
 /* Texture one of them at px pixels square, reusing the cached one while the
    size holds. The icon is rasterized to order rather than scaled from a fixed
    size: the muted glyph's slash cuts gaps about a pixel wide at these sizes,
@@ -1675,6 +1687,23 @@ void sdl3DrawHandleEvent(ClientSim *cs, SDL_Event *ev) {
           if (newSelect != NO_SELECT && newSelect != clientSimGetCurrentBuildSelect(cs)) {
             clientSimSetCurrentBuildSelect(cs, newSelect);
           }
+#if defined(WINBOLO_VOICE)
+          /* A click on the microphone indicator mutes or unmutes the player's
+             own microphone, the same toggle the mute key makes. Under the
+             conditions the indicator is drawn on, so a click on the empty
+             band of a game without voice does nothing; the touch layout draws
+             no indicator there at all. */
+          if (newSelect == NO_SELECT && !uiModeIsTablet() &&
+              voiceIsEnabled() && voiceConnectionCarriesVoice()) {
+            int micLeft   = zf * (MIC_CLASSIC_SRC_X - MIC_CLASSIC_CLICK_PAD);
+            int micTop    = zf * (MIC_CLASSIC_SRC_Y - MIC_CLASSIC_CLICK_PAD);
+            int micExtent = zf * (MIC_CLASSIC_SRC_SIZE + 2 * MIC_CLASSIC_CLICK_PAD);
+            if (xPos >= micLeft && xPos < micLeft + micExtent &&
+                yPos >= micTop && yPos < micTop + micExtent) {
+              voiceSetSelfMuted(!voiceIsSelfMuted());
+            }
+          }
+#endif
         }
       }
       break;
@@ -3820,19 +3849,17 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
        centred on the LGM circle (MAN_STATUS_Y, MAN_STATUS_HEIGHT) so it reads
        as that row's right-hand neighbour. Source pixels times an integer zoom,
        so the position and the size are already whole numbers and nothing needs
-       snapping. */
+       snapping. The place is MIC_CLASSIC_SRC_X/Y/SIZE, shared with the click
+       that mutes and unmutes (sdl3DrawHandleEvent). */
     if (voiceIsEnabled() && voiceConnectionCarriesVoice()) {
-      const int micSrcX = 498;
-      const int micSrcSize = 16;
-      const int micSrcY = MAN_STATUS_Y + (MAN_STATUS_HEIGHT - micSrcSize) / 2;
       MicIndicatorState mic;
       mic.muted        = voiceIsSelfMuted();
       mic.transmitting = voiceIsTransmitting();
       mic.everyone     = clientSimGetVoiceEveryone(cs);
       mic.level        = voiceGetInputMeter();
-      micIndicatorDraw((float)(micSrcX * gZoomFactor),
-                       (float)(micSrcY * gZoomFactor),
-                       micSrcSize * gZoomFactor, &mic, 255);
+      micIndicatorDraw((float)(MIC_CLASSIC_SRC_X * gZoomFactor),
+                       (float)(MIC_CLASSIC_SRC_Y * gZoomFactor),
+                       MIC_CLASSIC_SRC_SIZE * gZoomFactor, &mic, 255);
     }
 #endif
   }
