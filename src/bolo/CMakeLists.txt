@@ -108,6 +108,7 @@ add_library(bolo_static STATIC
     treegrow.c
     udppackets.c
     util.c
+    util_dir.c
     viewport.c
     voice_segment.c
     voice_talker_select.c
