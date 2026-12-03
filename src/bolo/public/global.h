@@ -277,7 +277,7 @@ void efree(Generic object);
 
 /* The builder's frame number for the helicopter. Map renderers outside
  * the sim (the log viewer) test a builder's frame against it. */
-#define LGM_HELICOPTER_FRAME 3   /* internal/lgm.h defines the same */
+#define LGM_HELICOPTER_FRAME 3
 
 /* Sprite-frame offset for shell explosions. Used by external
  * map renderers to compute the exploding-shell frame from a

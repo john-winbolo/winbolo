@@ -24,8 +24,9 @@
  *   cannot include mapview.h, so it reaches the drawers
  *   through this file. Like game_view.c, this translation
  *   unit is on the game's side of the header line: it sees
- *   the game's global.h through mapview.h and must not
- *   include lv_global.h, backend.h or draw.h. The lists come
+ *   the game's screen and screenMines through mapview.h and
+ *   must not include backend.h or draw.h, which define the
+ *   viewer's own under the same names. The lists come
  *   in as void * and are the game's own screenTanks,
  *   screenBullets and screenLgm, which the viewer builds.
  *********************************************************/

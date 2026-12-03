@@ -23,7 +23,9 @@
  *   (mapViewDrawShells, mapViewDrawTanks,
  *   mapViewDrawTankMarkers, mapViewDrawLGMs). draw.c
  *   cannot include mapview.h: it pulls in the game's
- *   global.h, which clashes with lv_global.h. So this header
+ *   viewport_types.h, whose screen and screenMines have the
+ *   names of the viewer's own in backend.h and a different
+ *   layout. So this header
  *   includes only SDL and the C library, takes the shell,
  *   tank and builder lists as void *, and lv_mapdraw.c,
  *   which is on the game's side of that line, casts them to
