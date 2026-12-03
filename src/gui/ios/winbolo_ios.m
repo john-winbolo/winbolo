@@ -27,12 +27,14 @@
 #include "client_render.h"
 #include "input_packet.h"
 #include "client_frontend_tick.h"
+#include "client_frontend_cpu.h"
 #include "client_frontend_render.h"
 #include "client_frontend_common.h"
 #include "gui_message.h"
 #include "../../common/wb_log.h"
 #include "server_sim.h"
 #include "../../server/threads.h"
+#include "../../server/server_lifecycle.h"  /* serverLifecycleGetBusyNs */
 #include "../brainsHandler.h"
 #include "../clientmutex.h"
 #include "../gamefront.h"
@@ -120,21 +122,12 @@ bool isInMenu = FALSE;
 
 keyItems keys;
 
-/* Timing */
-DWORD dwSysFrameTotal = 0;
-DWORD dwSysFrame = 0;
-DWORD dwSysGameTotal = 0;
-DWORD dwSysGame = 0;
-DWORD dwSysBrainTotal = 0;
-DWORD dwSysBrain = 0;
-
 bool drawBusy = FALSE;
 static bool paused = FALSE;
 bool winboloQuit = FALSE;
 bool finishedLoop = FALSE;
 
 DWORD oldTick = 0;
-DWORD ttick = 0;
 time_t ticks = 0;
 
 /* Frame-based tick accumulator */
@@ -552,8 +545,13 @@ ios_game_start:
 #define IOS_FRAME_CAP_MS 16
     bool returnToLobby = FALSE;
     s_lifecycleCs = cs;
+    /* The System Info panel's CPU rows start from this game view. */
+    clientFrontCpuReset(cs, serverLifecycleGetBusyNs());
     while (!winboloQuit && !finishedLoop) {
         Uint64 frameCapStart = SDL_GetTicks();
+        /* Once a second, turn the time gathered into the CPU rows, in the
+           background too. */
+        clientFrontCpuSample(serverLifecycleGetBusyNs());
 
         /* Process SDL events */
         {
@@ -658,6 +656,7 @@ ios_game_start:
 
         /* Render */
         tick = SDL_GetTicks();
+        clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
         clientMutexWaitFor();
         if (finishedLoop == FALSE) {
             clientFrontRenderPrepare(cs, tick);
@@ -669,7 +668,7 @@ ios_game_start:
            turns the mode on, and the map is drawn inside the game view. The
            call is a no-op when no frame is waiting. */
         sdl3DrawFlushOverviewInWindow();
-        dwSysFrame += (SDL_GetTicks() - tick);
+        clientFrontCpuEnd();
 
         /* The touch layout's overlay is drawn by sdl3ImguiPumpAndRender; the
            desktop layout has none. */
@@ -690,6 +689,8 @@ ios_game_start:
     }
 
     s_lifecycleCs = NULL;
+    /* The rows stop reading this ClientSim, which may go from here. */
+    clientFrontCpuReset(NULL, serverLifecycleGetBusyNs());
 
     /* A hosted game that ends in the background (a time limit, say) leaves
        the loop still paused, and nothing else clears the pause: the lobby,
@@ -924,13 +925,13 @@ static void windowRunGameTick(ClientSim *cs) {
      * core (desktop and web call the same one); the brain run and the
      * per-second stat rollover below stay here in the driver.  The main loop
      * owns the catch-up, calling this once per owed half-step. */
-    ttick = SDL_GetTicks();
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_SIM);
     if (clientFrontRunTickStep(cs)) {
         t2++;
         ticks++;
         used = TRUE;
     }
-    dwSysGame += (SDL_GetTicks() - ttick);
+    clientFrontCpuEnd();
 
     /* AI */
     if (used == TRUE && inBrain == FALSE && brainRunning == TRUE &&
@@ -938,9 +939,9 @@ static void windowRunGameTick(ClientSim *cs) {
         clientMutexWaitFor();
         inBrain = TRUE;
         clientMutexRelease();
-        ttick = SDL_GetTicks();
+        clientFrontCpuBegin(CLIENT_FRONT_CPU_AI);
         brainHandlerRun();
-        dwSysBrain += SDL_GetTicks() - ttick;
+        clientFrontCpuEnd();
         clientMutexWaitFor();
         inBrain = FALSE;
         clientMutexRelease();
@@ -948,12 +949,6 @@ static void windowRunGameTick(ClientSim *cs) {
 
     if (t2 >= 19) {
         netSecond();
-        dwSysFrameTotal = dwSysFrame;
-        dwSysGameTotal = dwSysGame;
-        dwSysBrainTotal = dwSysBrain;
-        dwSysBrain = 0;
-        dwSysFrame = 0;
-        dwSysGame = 0;
         t2 = 0;
     }
 }
@@ -985,11 +980,6 @@ void windowApplyMenuChecks(ClientSim *cs) {
     clientSimShowMessages(cs, MSG_NETWORK, showNetworkDebugMessages);
     clientSimSetAllowNewPlayers(cs, allowNewPlayers);
 }
-
-int windowGetDrawTime(void) { return (int)dwSysFrameTotal; }
-int windowGetNetTime(void) { return netGetNetTime(); }
-int windowGetAiTime(void) { return (int)dwSysBrainTotal; }
-int windowGetSimTime(void) { return (int)dwSysGameTotal; }
 
 void windowGetKeys(keyItems *value) { *value = keys; }
 void windowSetKeys(keyItems *value) { keys = *value; }

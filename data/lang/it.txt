@@ -118,7 +118,7 @@ STR_DLGTRACKER_TRACKERPORT=Porta tracker:
 STR_DLGSYSINFO_TITLE=Informazioni sistema
 STR_DLGSYSINFO_CPUUSAGE=Utilizzo CPU:
 STR_DLGSYSINFO_SIMMODELING=Simulazione:
-STR_DLGSYSINFO_COMPROCESSING=Elaborazione comunicazioni:
+STR_DLGSYSINFO_NETWORK=Rete:
 STR_DLGSYSINFO_TOTAL=Totale:
 
 # TCP/IP setup dialog
@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Il server non è riuscito a preparare i dati della mappa. Ri
 STR_DLGSYSINFO_FRAMERATE=Frequenza fotogrammi:
 STR_DLGSYSINFO_GRAPHICS=Grafica:
 STR_DLGSYSINFO_AITANKS=Tank AI:
+STR_DLGSYSINFO_HOSTSERVER=Server ospitato:
+STR_DLGSYSINFO_HOSTSERVER_TIP=Il tempo che il server ospitato da questa partita impiega nei suoi tick: il lavoro di rete, la simulazione e i cervelli dei giocatori controllati dal computer. Non fa parte del Totale qui sopra.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Server:

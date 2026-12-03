@@ -36,6 +36,8 @@
 #include "../gui/dnsLookups.h"             /* server-address reverse DNS thread */
 #include "../common/wb_log.h"
 
+#include <SDL3/SDL.h>
+
 #include <limits.h>
 #include <math.h>
 #include <stdarg.h>
@@ -281,22 +283,60 @@ bool clientSimHasTransport(const ClientSim *cs) {
   return cs != NULL && cs->hasTransport;
 }
 
+/* === Transport time ===
+ * The calls below that hand work to the transport add their wall-clock
+ * time to cs->netBusyNs, which the System Info panel shows as its Network
+ * row. Only the outermost timed call on the stack counts. */
+
+static void clientSimNetBusyBegin(ClientSim *cs) {
+  if (cs->netBusyDepth++ == 0) {
+    cs->netBusyStartNs = SDL_GetTicksNS();
+  }
+}
+
+static void clientSimNetBusyEnd(ClientSim *cs) {
+  if (cs->netBusyDepth > 0 && --cs->netBusyDepth == 0) {
+    cs->netBusyNs += SDL_GetTicksNS() - cs->netBusyStartNs;
+  }
+}
+
+uint64_t clientSimNetGetBusyNs(const ClientSim *cs) {
+  return cs != NULL ? cs->netBusyNs : 0;
+}
+
+bool clientSimNetIsBusy(const ClientSim *cs) {
+  return cs != NULL && cs->netBusyDepth > 0;
+}
+
 /* === Per-tick driver === */
 
 void clientSimNetTick(ClientSim *cs) {
   if (cs == NULL || !cs->hasTransport) return;
+  /* A transport that steps the server inside its tick spends most of it on
+   * the server's simulation, so that tick is not counted as transport
+   * time. */
+  if (cs->transportTicksServer) {
+    cs->transport.tick(cs->transport.ctx);
+    return;
+  }
+  clientSimNetBusyBegin(cs);
   cs->transport.tick(cs->transport.ctx);
+  clientSimNetBusyEnd(cs);
 }
 
 void clientSimNetSendInput(ClientSim *cs, const InputPacket *pkt) {
   if (cs == NULL || !cs->hasTransport) return;
   if (clientSimIsSpectator(cs)) return;  /* viewer drives no tank */
+  clientSimNetBusyBegin(cs);
   cs->transport.sendInput(cs->transport.ctx, pkt);
+  clientSimNetBusyEnd(cs);
 }
 
 void clientSimNetRecordInput(ClientSim *cs, const InputPacket *pkt) {
   if (cs == NULL || !cs->hasTransport) return;
+  clientSimNetBusyBegin(cs);
   cs->transport.recordInput(cs->transport.ctx, pkt);
+  clientSimNetBusyEnd(cs);
 }
 
 bool clientSimNetGetSnapshot(ClientSim *cs, SnapshotHeader *hdr,
@@ -345,7 +385,9 @@ bool clientSimNetSyncSnapshot(ClientSim *cs) {
 void clientSimNetDrainSnapshots(ClientSim *cs) {
   if (cs == NULL || !cs->hasTransport) return;
   if (cs->transport.drainSnapshots != NULL) {
+    clientSimNetBusyBegin(cs);
     cs->transport.drainSnapshots(cs->transport.ctx);
+    clientSimNetBusyEnd(cs);
   }
 }
 
@@ -552,7 +594,9 @@ void clientSimNetSendLockToggle(ClientSim *cs, bool allow) {
 void clientSimSubmitCommand(ClientSim *cs, const ClientCommand *cmd) {
   if (cs == NULL || !cs->hasTransport || cmd == NULL) return;
   if (cs->isUdpTransport) {
+    clientSimNetBusyBegin(cs);
     transportUdpClientSubmitCommand(&cs->transport, cmd);
+    clientSimNetBusyEnd(cs);
     return;
   }
   if (cs->boundServerSim == NULL) return;
@@ -1106,14 +1150,20 @@ void clientSimNetSendPing(ClientSim *cs, uint8_t kind,
 void clientSimNetSendVoice(ClientSim *cs, const uint8_t *opus, int opusLen,
                            uint8_t flags) {
   if (cs == NULL || !cs->hasTransport || !cs->isUdpTransport) return;
+  clientSimNetBusyBegin(cs);
   transportUdpClientSendVoice(&cs->transport, opus, opusLen, flags);
+  clientSimNetBusyEnd(cs);
 }
 
 int clientSimNetReceiveVoice(ClientSim *cs, uint8_t *fromPlayer, uint8_t *seq,
                              uint8_t *flags, uint8_t *out, int outCap) {
+  int len;
   if (cs == NULL || !cs->hasTransport || !cs->isUdpTransport) return 0;
-  return transportUdpClientReceiveVoice(&cs->transport, fromPlayer, seq,
-                                        flags, out, outCap);
+  clientSimNetBusyBegin(cs);
+  len = transportUdpClientReceiveVoice(&cs->transport, fromPlayer, seq,
+                                       flags, out, outCap);
+  clientSimNetBusyEnd(cs);
+  return len;
 }
 
 bool clientSimNetHasVoiceTransport(const ClientSim *cs) {

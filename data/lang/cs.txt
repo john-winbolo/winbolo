@@ -118,7 +118,7 @@ STR_DLGTRACKER_TRACKERPORT=Port trackeru:
 STR_DLGSYSINFO_TITLE=Systémové informace
 STR_DLGSYSINFO_CPUUSAGE=Využití CPU:
 STR_DLGSYSINFO_SIMMODELING=Modelování simulace:
-STR_DLGSYSINFO_COMPROCESSING=Zpracování komunikace:
+STR_DLGSYSINFO_NETWORK=Síť:
 STR_DLGSYSINFO_TOTAL=Celkem:
 
 # TCP/IP setup dialog
@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Server nebyl schopen připravit data mapy. Zkus to prosím z
 STR_DLGSYSINFO_FRAMERATE=Snímkový kmitočet:
 STR_DLGSYSINFO_GRAPHICS=Grafika:
 STR_DLGSYSINFO_AITANKS=Tanky AI:
+STR_DLGSYSINFO_HOSTSERVER=Hostovaný server:
+STR_DLGSYSINFO_HOSTSERVER_TIP=Čas, který server hostovaný touto hrou stráví svými tiky: síťová práce, simulace a mozky počítačových hráčů. Není součástí hodnoty Celkem výše.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Server:

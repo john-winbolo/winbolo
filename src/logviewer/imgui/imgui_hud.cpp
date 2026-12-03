@@ -63,9 +63,9 @@ extern "C" {
     bool lv_screenPlayerLagNow(int slot, int *rttMs, int *behindMs);
     bool lv_screenLagShown(void);
     bool lv_playersIsBot(unsigned char playerNumber);
-    void lv_drawDirtyScreen(void);
     void lv_drawTeamPanelColour(int palette, float *r, float *g, float *b);
     SDL_Texture *lv_drawGetTilesTexture(void);
+    int lv_drawGetSheetScale(void);
     SDL_Texture *lv_drawGetHudShapesTexture(void);
     /* sdl3draw_status.h: where slot n (1..16) sits in a status panel. */
     void sdl3StatusItemPos(int n, int type, int *outX, int *outY);
@@ -128,6 +128,14 @@ static void hud_image(ImDrawList *dl, SDL_Texture *tex, float sx, float sy,
                  ImVec2(sx / tw, sy / th), ImVec2((sx + sw) / tw, (sy + sh) / th), tint);
 }
 
+/* hud_image for a cell of the tile atlas, the source in pixels of the
+ * classic 1x layout: the atlas holds it at lv_drawGetSheetScale times. */
+static void hud_atlas_image(ImDrawList *dl, float sx, float sy, float sw, float sh,
+                            ImVec2 p0, ImVec2 p1, ImU32 tint) {
+    const float k = (float)lv_drawGetSheetScale();
+    hud_image(dl, lv_drawGetTilesTexture(), sx * k, sy * k, sw * k, sh * k, p0, p1, tint);
+}
+
 /* The colour an owned slot is drawn in with all teams shown: the one the
  * Team Colours dialog has for its team, lifted where it would be too dark to
  * see on the black panel (lv_drawTeamPanelColour). */
@@ -167,7 +175,6 @@ static void hud_slot_icon(ImDrawList *dl, int grid, const LvHudSlot &slot,
                           bool perspective, int neutralPill, ImVec2 p0, ImVec2 p1) {
     const float iw = (float)STATUS_ITEM_SIZE_X;
     const float ih = (float)STATUS_ITEM_SIZE_Y;
-    SDL_Texture *atlas = lv_drawGetTilesTexture();
 
     if (perspective) {
         LvHudIcon icon = (LvHudIcon)slot.icon;
@@ -177,15 +184,15 @@ static void hud_slot_icon(ImDrawList *dl, int grid, const LvHudSlot &slot,
                                                         lvHudGameBaseIcon(icon, rel);
         float sx, sy;
         if (hud_game_icon_pos(game, &sx, &sy)) {
-            hud_image(dl, atlas, sx, sy, iw, ih, p0, p1, IM_COL32_WHITE);
+            hud_atlas_image(dl, sx, sy, iw, ih, p0, p1, IM_COL32_WHITE);
         }
         return;
     }
 
     switch (slot.icon) {
     case LV_HUD_ICON_DEAD:
-        hud_image(dl, atlas, STATUS_ITEM_DEAD_X, STATUS_ITEM_DEAD_Y, iw, ih, p0, p1,
-                  IM_COL32_WHITE);
+        hud_atlas_image(dl, STATUS_ITEM_DEAD_X, STATUS_ITEM_DEAD_Y, iw, ih, p0, p1,
+                        IM_COL32_WHITE);
         break;
     case LV_HUD_ICON_NEUTRAL:
         if (grid == HUD_GRID_PILLS && neutralPill >= 0 &&
@@ -200,11 +207,11 @@ static void hud_slot_icon(ImDrawList *dl, int grid, const LvHudSlot &slot,
                       (float)LV_HUD_SHAPE_PAD, iw, ih, p0, p1,
                       ImGui::ColorConvertFloat4ToU32(ImVec4(r, g, b, 1.0f)));
         } else if (grid == HUD_GRID_PILLS) {
-            hud_image(dl, atlas, STATUS_PILLBOX_NEUTRAL_X, STATUS_PILLBOX_NEUTRAL_Y,
-                      iw, ih, p0, p1, IM_COL32_WHITE);
+            hud_atlas_image(dl, STATUS_PILLBOX_NEUTRAL_X, STATUS_PILLBOX_NEUTRAL_Y,
+                            iw, ih, p0, p1, IM_COL32_WHITE);
         } else {
-            hud_image(dl, atlas, STATUS_BASE_NEUTRAL_X, STATUS_BASE_NEUTRAL_Y,
-                      iw, ih, p0, p1, IM_COL32_WHITE);
+            hud_atlas_image(dl, STATUS_BASE_NEUTRAL_X, STATUS_BASE_NEUTRAL_Y,
+                            iw, ih, p0, p1, IM_COL32_WHITE);
         }
         break;
     case LV_HUD_ICON_OWNED:
@@ -347,7 +354,6 @@ static void hud_slot_click(int grid, int index) {
         lv_clientMutexWaitFor();
         lv_screenTogglePerspective((unsigned char)index);
         lv_clientMutexRelease();
-        lv_drawDirtyScreen();
         return;
     }
     lv_clientMutexWaitFor();
@@ -389,8 +395,9 @@ static void hud_grid(int grid, const LvHudSlot *slots, bool perspective, int neu
             mx = STATUS_BASES_MIDDLE_ICON_X; my = STATUS_BASES_MIDDLE_ICON_Y;
         }
         ImVec2 m0(p0.x + s * mx, p0.y + s * my);
-        hud_image(dl, lv_drawGetTilesTexture(), sx, sy, TILE_SIZE_X, TILE_SIZE_Y,
-                  m0, ImVec2(m0.x + s * TILE_SIZE_X, m0.y + s * TILE_SIZE_Y), IM_COL32_WHITE);
+        hud_atlas_image(dl, sx, sy, TILE_SIZE_X, TILE_SIZE_Y,
+                        m0, ImVec2(m0.x + s * TILE_SIZE_X, m0.y + s * TILE_SIZE_Y),
+                        IM_COL32_WHITE);
     }
 
     for (int n = 0; n < LV_HUD_SLOTS; n++) {
@@ -467,13 +474,11 @@ void lv_imgui_hud_window(void) {
          * timer, so what is drawn is copied out under its lock, every frame:
          * the copy is then right while playing, scrubbing and stepping. */
         LvHudSnapshot snap;
-        bool lost;
         lv_clientMutexWaitFor();
         /* The perspective's player may have left since the last frame. */
-        lost = lv_screenCheckPerspective();
+        lv_screenCheckPerspective();
         lv_screenHudSnapshot(&snap);
         lv_clientMutexRelease();
-        if (lost) lv_drawDirtyScreen();
 
         /* The line above the grids: whose view they show. With a perspective
          * on, the button that goes back to all teams comes first, so a long
@@ -498,7 +503,6 @@ void lv_imgui_hud_window(void) {
                     lv_screenClearPerspective();
                     lv_screenDeselectTank();
                     lv_clientMutexRelease();
-                    lv_drawDirtyScreen();
                 }
             } else {
                 ImGui::TextDisabled("%s", langGetText(STR_LV_HUD_ALL_TEAMS));

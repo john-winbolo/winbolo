@@ -93,11 +93,11 @@ extern "C" {
     uint32_t lv_screenWindowStartMs(void);
     uint32_t lv_screenServerTickAt(uint32_t ms);
     bool lv_screenHasServerTick(void);
-    void lv_drawDirtyScreen(void);
     void lv_windowNeedRedraw(void);
     SDL_Texture *lv_drawGetStatusBackgroundTexture(void);
     void lv_drawTeamPanelColour(int palette, float *r, float *g, float *b);
     SDL_Texture *lv_drawGetTilesTexture(void);
+    int lv_drawGetSheetScale(void);
 }
 
 /* The part of the game's background picture the gauges stand in: the black
@@ -413,12 +413,19 @@ static float tank_builder_state_w(void) {
 }
 
 /* The tiles when they are loaded and hold the status picture of a pillbox
- * in a tank. */
+ * in a tank. *tw, *th are the atlas's size in pixels of the classic 1x
+ * layout (its own size over lv_drawGetSheetScale), so a cell of that layout
+ * over them is its UV at any sheet scale. */
 static SDL_Texture *tank_tiles(float *tw, float *th) {
     SDL_Texture *atlas = lv_drawGetTilesTexture();
+    const float k = (float)lv_drawGetSheetScale();
     *tw = 0.0f;
     *th = 0.0f;
-    if (atlas != nullptr && SDL_GetTextureSize(atlas, tw, th) &&
+    if (atlas != nullptr && SDL_GetTextureSize(atlas, tw, th)) {
+        *tw /= k;
+        *th /= k;
+    }
+    if (atlas != nullptr &&
         *tw >= (float)(STATUS_PILLBOX_TANKGOOD_X + STATUS_ITEM_SIZE_X) &&
         *th >= (float)(STATUS_PILLBOX_TANKGOOD_Y + STATUS_ITEM_SIZE_Y)) {
         return atlas;
@@ -1133,9 +1140,7 @@ static void tank_lag_graph(const LvPlayerLag &lag, float w, float graphH) {
     if (clicked && atMs >= 0) {
         /* The seek clamps a time past the end to the end. */
         lv_clientMutexWaitFor();
-        lv_drawDirtyScreen();
         lv_screenSeekToTimeMs((uint32_t)atMs);
-        lv_drawDirtyScreen();
         lv_clientMutexRelease();
         lv_windowNeedRedraw();
     }
@@ -1179,7 +1184,6 @@ static void tank_lag(const LvTankStatus &st, const LvPlayerLag &lag, int viewSlo
         lv_clientMutexWaitFor();
         lv_screenLagViewSet(on ? (int)st.slot : -1);
         lv_clientMutexRelease();
-        lv_drawDirtyScreen();
         /* A paused game draws no new frame by itself, so ask for one now
            (as Ctrl+L does). */
         lv_windowNeedRedraw();
@@ -1287,7 +1291,6 @@ void lv_imgui_lag_banner_at(float x, float y, float w) {
             lv_clientMutexWaitFor();
             lv_screenLagViewSet(-1);
             lv_clientMutexRelease();
-            lv_drawDirtyScreen();
             lv_windowNeedRedraw();
         }
         /* Why the view moved back, in the window's own text colour so both

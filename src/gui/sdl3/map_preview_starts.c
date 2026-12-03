@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include "tilenum.h"
+#include "types.h"      /* MAP_ARRAY_SIZE */
 
 void mapPreviewStartTanks(const MapPreviewStart *starts, int count,
                           screenTanks *out) {

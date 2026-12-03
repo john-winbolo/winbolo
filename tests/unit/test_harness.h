@@ -2550,6 +2550,36 @@ int run_map_colours_team(void);
  * marks. */
 int run_map_markers_tank_reach(void);
 
+/* The shared ground drawer (test_map_terrain.c), drawn into a software
+ * renderer on a surface: a tile, a mine over a tile and an unseen square in
+ * the sprite view; the ground colour and a marker in the simple view; and
+ * the item callback's texture and marker colour in each. */
+int run_map_terrain_sprite(void);
+int run_map_terrain_simple(void);
+int run_map_terrain_item(void);
+
+/* The classic map view's ground (test_mapview_tiles.c): mapViewDrawTiles
+ * against the tile, mine and fog loop it drew with before it drew its tiles
+ * through mapTerrainDraw, byte for byte in a software renderer, at one zoom
+ * and sheet scale a case, every edge offset and each fog look. */
+int run_mapview_tiles_zoom1(void);
+int run_mapview_tiles_zoom2_sheet1(void);
+int run_mapview_tiles_zoom2_sheet2(void);
+int run_mapview_tiles_zoom3_sheet1(void);
+int run_mapview_tiles_zoom3_sheet3(void);
+int run_mapview_tiles_zoom4_sheet1(void);
+int run_mapview_tiles_zoom4_sheet4(void);
+
+/* The tank drawers' callback (test_mapview_draw.c), in a software renderer
+ * on a surface: mapViewDrawTanks draws the picture the callback gives for a
+ * tank it answers for and the sheet's sprite for one it refuses, and draws
+ * the same bytes with no callback as with one that refuses every tank;
+ * mapViewDrawTankMarkers draws a triangle in the callback's colour, or in
+ * the allegiance colour without one. */
+int run_mapview_draw_tanks_look(void);
+int run_mapview_draw_tanks_unchanged(void);
+int run_mapview_draw_tank_markers_look(void);
+
 int run_stall_advances_processed_tick(void);
 int run_turn_release_no_overshoot(void);
 int run_turn_gap_preserves_ramp(void);
@@ -3209,22 +3239,37 @@ int run_punch_probe_reply_status(void);
  * four orthogonal neighbours only as "wet or bridged", so RIVER / ROAD /
  * DEEP_SEA / BOAT are interchangeable there — the contract the four
  * RIVER_END1..4 arms broke by asking for == RIVER, which drew corner
- * pieces instead of end pieces around a road laid on a river cross. Also
- * pins the log viewer's hand-kept copy against the game's. */
+ * pieces instead of end pieces around a road laid on a river cross. */
 int run_screencalc_river_road_counts_as_water(void);
 int run_screencalc_river_arms_of_road_centred_cross(void);
-int run_screencalc_river_copies_agree(void);
+
+/* The tank and builder lists (test_screen_lists.c): screenTanksSetLastLook
+ * and screenLgmSetLastSlot set the entry added last and no other, an entry
+ * added with no set reads zero, and a name longer than an entry holds is
+ * cut to PLAYER_NAME_LEN - 1 characters. */
+int run_screen_lists_tank_look(void);
+int run_screen_lists_tank_name_cut(void);
+int run_screen_lists_lgm_slot(void);
+
+/* The standalone and web Log Viewers' copy of utilGetDir (lv_shim_dir.h)
+ * gives the game's answer for every angle (test_lv_shim_dir.c). Issue #736
+ * removes the copy and this case. */
+int run_lv_shim_dir_matches_game(void);
 
 /* Crater tile lookup (test_screencalc_crater.c): the sixteen patterns of
  * open sides each pick their own piece, a side opens onto a crater, mined
  * crater, river, deep sea or boat and no other terrain, the diagonals never
- * matter, the log viewer's copy agrees with the game's, every
- * piece has a named sprite slot, and a skin with only its own crater gets
- * that crater in every piece slot. */
+ * matter, every piece has a named sprite slot, and a skin with only its own
+ * crater gets that crater in every piece slot. */
 int run_screencalc_crater_patterns(void);
 int run_screencalc_crater_neighbour_kinds(void);
-int run_screencalc_crater_copies_agree(void);
 int run_screencalc_crater_sprites(void);
+
+/* The Log Viewer's map gives a crater the same joined piece as the game: each
+ * of the sixteen patterns of open sides, each terrain that opens a side, and
+ * a mined crater, made on a decoder's map and read back through
+ * lv_screenCalcSquare (test_lv_crater_pieces.c). */
+int run_lv_crater_pieces_match_game(void);
 
 /* Smart-ping pure headers and wire shape (test_ping.c): the chord packing
  * and its exact-modifier match rule, the pie's slice selection including the
@@ -3900,6 +3945,12 @@ int run_client_pause_state_applied(void);
  * the pauser being dropped and through a vote that returns both to the
  * lobby. */
 int run_client_pause_control_states(void);
+/* The CPU Usage rows of the System Info panel
+ * (test_client_frontend_cpu.c). */
+int run_client_frontend_cpu_percent(void);
+int run_client_frontend_cpu_figures(void);
+int run_client_frontend_cpu_exclusive(void);
+int run_client_frontend_cpu_window(void);
 int run_cmd_stdin_player_pause_ops(void);
 int run_loopback_player_pause_two_clients(void);
 int run_loopback_player_pause_survives_time_limit(void);
@@ -5263,6 +5314,16 @@ int run_lv_zoom_big_sums(void);
 int run_lv_dock_fit_margins(void);
 int run_lv_dock_layout_sides(void);
 int run_lv_dock_layout_tree(void);
+/* The scale the log viewer's map is drawn into its render target at
+ * (test_lv_dock_fit.c, lv_target_scale.h): the zoom on the display rounded
+ * up, 1 below 1x, held to the tile sheet's scale and to the largest
+ * texture. */
+int run_lv_target_scale(void);
+/* The keys the log viewer's kept ground is redrawn by (test_lv_dock_fit.c,
+ * lv_terrain_cache.h): a square's key the same for the same inputs and
+ * different when any one differs; every square redrawn when the picture's
+ * key differs or the kept ground was lost. */
+int run_lv_terrain_cache(void);
 /* Where slot n of a status panel sits (test_status_grid.c, status_grid.h):
  * each of the sixteen slots of the bases, pillboxes and tanks panels where
  * the explicit macros of positions.h put it. */

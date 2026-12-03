@@ -43,10 +43,10 @@
 #include "tiles.h"
 #include "lv_pillbox.h"
 #include "lv_bases.h"
-#include "lv_screencalc.h"
-#include "lv_screentank.h"
-#include "lv_screenlgm.h"
-#include "lv_screenbullet.h"
+#include "screencalc.h"
+#include "screentank.h"
+#include "screenlgm.h"
+#include "screenbullet.h"
 #include "lv_starts.h"
 #include "lv_util.h"
 #include "lv_shells.h"
@@ -2292,25 +2292,25 @@ static BYTE lv_screenCalcGround(BYTE xValue, BYTE yValue, bool *mineOut) {
 
   switch (currentPos) {
   case ROAD:
-    returnValue = lv_screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    returnValue = screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
     break;
   case BUILDING:
-    returnValue = lv_screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    returnValue = screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
     break;
   case FOREST:
-    returnValue = lv_screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    returnValue = screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
     break;
   case RIVER:
-    returnValue = lv_screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    returnValue = screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
     break;
   case DEEP_SEA:
-    returnValue = lv_screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    returnValue = screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
     break;
   case BOAT:
-    returnValue = lv_screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    returnValue = screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
     break;
   case CRATER:
-    returnValue = lv_screenCalcCrater(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    returnValue = screenCalcCrater(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
     break;
   default:
     returnValue = currentPos;
@@ -2654,9 +2654,9 @@ void lv_screenUpdate(updateType value) {
   shells lagShells = NULL;
 
 
-  lv_screenLgmCreate(&sl);
-  sb = lv_screenBulletsCreate();
-  lv_screenTanksCreate(&st);
+  screenLgmCreate(&sl);
+  sb = screenBulletsCreate();
+  screenTanksCreate(&st);
 
   if (g_lv->logLoaded == FALSE) {
     return;
@@ -2774,9 +2774,9 @@ void lv_screenUpdate(updateType value) {
   if (lagFrame != NULL) {
     lv_shellsDestroy(&lagShells);
   }
-  lv_screenTanksDestroy(&st);
-  lv_screenBulletsDestroy(&sb);
-  lv_screenLgmDestroy(&sl);
+  screenTanksDestroy(&st);
+  screenBulletsDestroy(&sb);
+  screenLgmDestroy(&sl);
 }
 
 static void lvSceneItems(LvSceneFeed *out);
@@ -2844,9 +2844,9 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
   s_viewPb = NULL;
   s_viewMp = NULL;
 
-  lv_screenLgmCreate(&sl);
-  sb = lv_screenBulletsCreate();
-  lv_screenTanksCreate(&st);
+  screenLgmCreate(&sl);
+  sb = screenBulletsCreate();
+  screenTanksCreate(&st);
   lagFrame = lv_lagViewFrame(NULL, &lagLgmTestFrame);
   if (lagFrame != NULL) {
     /* The tanks, builders and shells as lv_screenUpdate draws them. */
@@ -2867,14 +2867,15 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
   }
 
   out->tankCount = 0;
-  n = lv_screenTanksGetNumEntries(&st);
+  n = screenTanksGetNumEntries(&st);
   for (i = 1; i <= n && out->tankCount < LV_SCENE_MAX_TANKS; i++) {
     LvSceneTank *t = &out->tanks[out->tankCount++];
     char name[FILENAME_MAX];
     BYTE team = 0, dir = 0;
     bool onBoat = FALSE;
     name[0] = '\0';
-    lv_screenTanksGetItem(&st, (BYTE) i, &t->mx, &t->my, &t->px, &t->py, &t->frame, &team, &dir, &onBoat, name);
+    screenTanksGetItem(&st, (BYTE) i, &t->mx, &t->my, &t->px, &t->py, &t->frame, &t->slot, name);
+    screenTanksGetLook(&st, (BYTE) i, &team, &dir, &onBoat);
     if (t->mx == 0 || t->my == 0 || t->mx == LV_SCENE_MAP - 1 ||
         t->my == LV_SCENE_MAP - 1) {
       /* A tank that is dead and waiting to come back is recorded on the
@@ -2885,8 +2886,7 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
       out->tankCount--;
       continue;
     }
-    lv_screenTanksGetSubPixel(&st, (BYTE) i, &t->wx, &t->wy, &t->angle);
-    t->slot = lv_screenTanksGetSlot(&st, (BYTE) i);
+    screenTanksGetSubPixel(&st, (BYTE) i, &t->wx, &t->wy, &t->angle);
     /* The recording holds 16 directions; the view is given one that turns
        steadily between them. */
     t->angle = lv_turnDrawnAngle(t->slot, (BYTE)(t->angle >> 4));
@@ -2907,23 +2907,23 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
     }
   }
   out->lgmCount = 0;
-  n = lv_screenLgmGetNumEntries(&sl);
+  n = screenLgmGetNumEntries(&sl);
   for (i = 1; i <= n && out->lgmCount < LV_SCENE_MAX_TANKS; i++) {
     LvSceneThing *t = &out->lgms[out->lgmCount++];
-    lv_screenLgmGetItem(&sl, (BYTE) i, &t->mx, &t->my, &t->px, &t->py, &t->frame);
-    lv_screenLgmGetSubPixel(&sl, (BYTE) i, &t->wx, &t->wy);
+    screenLgmGetItem(&sl, (BYTE) i, &t->mx, &t->my, &t->px, &t->py, &t->frame);
+    screenLgmGetSubPixel(&sl, (BYTE) i, &t->wx, &t->wy);
   }
   out->bulletCount = 0;
-  n = lv_screenBulletsGetNumEntries(&sb);
+  n = screenBulletsGetNumEntries(&sb);
   for (i = 1; i <= n && out->bulletCount < LV_SCENE_MAX_THINGS; i++) {
     LvSceneThing *t = &out->bullets[out->bulletCount++];
-    lv_screenBulletsGetItem(&sb, i, &t->mx, &t->my, &t->px, &t->py, &t->frame);
-    lv_screenBulletsGetSubPixel(&sb, i, &t->wx, &t->wy);
+    screenBulletsGetItem(&sb, i, &t->mx, &t->my, &t->px, &t->py, &t->frame);
+    screenBulletsGetSubPixel(&sb, i, &t->wx, &t->wy);
   }
 
-  lv_screenTanksDestroy(&st);
-  lv_screenBulletsDestroy(&sb);
-  lv_screenLgmDestroy(&sl);
+  screenTanksDestroy(&st);
+  screenBulletsDestroy(&sb);
+  screenLgmDestroy(&sl);
   return TRUE;
 }
 
@@ -5630,7 +5630,7 @@ void lv_screenFollowCentredTank(void) {
    * host's blit origin comes from a snapshot taken at render time, so a camera
    * move that triggers no re-render would never reach the screen. Matters most
    * for the paused reel, where a focus jump is the only thing moving; during
-   * playback the sprites dirty the screen every tick anyway, so this costs
+   * playback the screen is drawn again every tick anyway, so this costs
    * nothing extra. Skipping the flag when nothing moved keeps a paused,
    * unfocused reel fully idle. */
   if ((BYTE)newOffX != g_lv->xOffset || (BYTE)newOffY != g_lv->yOffset ||
@@ -8564,7 +8564,7 @@ void lv_screenSelectItem(BYTE itemType, BYTE itemNum) {
    perspective is the viewer's "self" player (lv_players.h) with a mark that
    says it was picked on purpose. A second pick of the same player turns it
    off. A slot with no player in it changes nothing. The caller holds the
-   client mutex and marks the map for a redraw (lv_drawDirtyScreen). */
+   client mutex. */
 void lv_screenTogglePerspective(BYTE playerNum) {
   if (g_lv == NULL || g_lv->logLoaded == FALSE ||
       lv_playersIsInUse(playerNum) == FALSE) {

@@ -265,62 +265,6 @@ void windowComputeAspectCorrectSize(int actualW, int actualH, int actualX, int a
                                      int *outW, int *outH, int *outX, int *outY);
 
 /*********************************************************
-*NAME:          windowGetDrawTime
-*AUTHOR:        John Morrison
-*CREATION DATE: 30/1/99
-*LAST MODIFIED: 30/1/99
-*PURPOSE:
-*  Returns number of miliseconds spent drawing
-*  last second
-*
-*ARGUMENTS:
-*
-*********************************************************/
-int windowGetDrawTime(void);
-
-/*********************************************************
-*NAME:          windowGetNetTime
-*AUTHOR:        John Morrison
-*CREATION DATE: 23/2/99
-*LAST MODIFIED: 23/2/99
-*PURPOSE:
-*  Returns number of miliseconds spent doing network work
-*  last second
-*
-*ARGUMENTS:
-*
-*********************************************************/
-int windowGetNetTime(void);
-
-/*********************************************************
-*NAME:          windowGetAiTime
-*AUTHOR:        John Morrison
-*CREATION DATE: 26/11/99
-*LAST MODIFIED: 26/11/99
-*PURPOSE:
-*  Returns number of miliseconds spent doing ai work
-*  last second
-*
-*ARGUMENTS:
-*
-*********************************************************/
-int windowGetAiTime(void);
-
-/*********************************************************
-*NAME:          windowGetSimTime
-*AUTHOR:        John Morrison
-*CREATION DATE: 30/1/99
-*LAST MODIFIED: 30/1/99
-*PURPOSE:
-*  Returns number of miliseconds spent doing sim modelling
-*  last second
-*
-*ARGUMENTS:
-*
-*********************************************************/
-int windowGetSimTime(void);
-
-/*********************************************************
 *NAME:          windowGetKeys
 *AUTHOR:        John Morrison
 *CREATION DATE: 31/1/99

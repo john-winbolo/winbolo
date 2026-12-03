@@ -1150,6 +1150,16 @@ struct ClientSim {
      * clientSimTransportTicksServer. */
     bool      transportTicksServer;
 
+    /* Time spent inside the transport calls of client_net.c (the tick, the
+     * socket drain, input sends, command submits and voice), in
+     * nanoseconds since the ClientSim was created; read with
+     * clientSimNetGetBusyNs. netBusyDepth counts the timed calls open on
+     * the stack, so a timed call made from inside another (a reply sent
+     * while a packet is processed) is not counted twice. */
+    uint64_t  netBusyNs;
+    uint64_t  netBusyStartNs;
+    int       netBusyDepth;
+
     /* Spectator feed — populated by the UDP transport's bulk sink while
      * connected as a tankless spectator; drained by the spectator session.
      * Zeroed at create, freed on teardown (clientSimSpectatorFeedClear). */

@@ -10,7 +10,7 @@
  * diagonal squares never change the answer. The callers strip mines before
  * they ask, so a mined crater normally arrives here as CRATER.
  *
- * Four things are checked:
+ * Three things are checked:
  *
  *   1. All 16 patterns, with every joining terrain on the open sides, every
  *      other terrain on the closed sides and every combination of the
@@ -18,29 +18,26 @@
  *
  *   2. Each terrain, alone on each side, opens or closes that side as listed.
  *
- *   3. lv_screenCalcCrater (src/logviewer/screencalc.c) never disagrees with
- *      screenCalcCrater (src/bolo/screencalc.c); the two are kept as copies.
- *
- *   4. Every piece has a slot named in the sprite table where sprite_positions
+ *   3. Every piece has a slot named in the sprite table where sprite_positions
  *      says it is, and a skin that draws only its own crater gets that crater
  *      in every piece slot rather than the built-in pieces.
+ *
+ * The Log Viewer calls this same function; test_lv_crater_pieces.c checks
+ * that its map gives the same pieces.
  */
 #include <stdio.h>
 #include <string.h>
 
 #include <SDL3/SDL.h>
 
-#include "screencalc.h"   /* screenCalcCrater, plus global.h + tilenum.h */
+#include "global.h"       /* the terrain numbers */
+#include "screencalc.h"   /* screenCalcCrater, plus tilenum.h */
 #include "sprite_positions.h"
 #include "skin_source.h"
 #include "tileloader.h"
 #include "tilemap.h"
 
 #include "test_harness.h"
-
-BYTE lv_screenCalcCrater(BYTE aboveLeft, BYTE above, BYTE aboveRight,
-                         BYTE left, BYTE right,
-                         BYTE belowLeft, BYTE below, BYTE belowRight);
 
 /* Open sides as bits: 1 above, 2 below, 4 left, 8 right. */
 static const struct {
@@ -167,19 +164,13 @@ int run_screencalc_crater_neighbour_kinds(void) {
                           GRASS };
             BYTE expect = kinds[k].joins ? kPieces[sides[s].bit].tile : CRATER;
             BYTE got;
-            BYTE viewer;
 
             n[sides[s].slot] = kinds[k].terrain;
             got = screenCalcCrater(n[0], n[1], n[2], n[3], n[4], n[5], n[6],
                                    n[7]);
-            viewer = lv_screenCalcCrater(n[0], n[1], n[2], n[3], n[4], n[5],
-                                         n[6], n[7]);
             UT_ASSERT_MSG(got == expect, "%s %s: tile %u, expected %u",
                           kinds[k].name, sides[s].name, (unsigned)got,
                           (unsigned)expect);
-            UT_ASSERT_MSG(viewer == expect, "log viewer, %s %s: tile %u, "
-                          "expected %u", kinds[k].name, sides[s].name,
-                          (unsigned)viewer, (unsigned)expect);
         }
     }
 
@@ -189,34 +180,6 @@ int run_screencalc_crater_neighbour_kinds(void) {
         UT_ASSERT_MSG(screenCalcCrater(t, GRASS, t, GRASS, GRASS, t, GRASS,
                                        t) == CRATER,
                       "%s on the diagonals changed the tile", kinds[k].name);
-    }
-    return 0;
-}
-
-int run_screencalc_crater_copies_agree(void) {
-    for (int p = 0; p < 16; p++) {
-        for (int j = 0; j < JOIN_COUNT; j++) {
-            for (int c = 0; c < CLOSED_COUNT; c++) {
-                for (int diag = 0; diag < 16; diag++) {
-                    BYTE n[8];
-                    BYTE game;
-                    BYTE viewer;
-
-                    neighbours(kPieces[p].open, kJoins[j], kClosed[c], diag,
-                               n);
-                    game = screenCalcCrater(n[0], n[1], n[2], n[3], n[4],
-                                            n[5], n[6], n[7]);
-                    viewer = lv_screenCalcCrater(n[0], n[1], n[2], n[3], n[4],
-                                                 n[5], n[6], n[7]);
-                    UT_ASSERT_MSG(game == viewer,
-                                  "open %d holding %u, closed %u, diagonals "
-                                  "%d: game %u, log viewer %u",
-                                  kPieces[p].open, (unsigned)kJoins[j],
-                                  (unsigned)kClosed[c], diag, (unsigned)game,
-                                  (unsigned)viewer);
-                }
-            }
-        }
     }
     return 0;
 }

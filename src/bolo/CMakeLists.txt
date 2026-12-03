@@ -86,6 +86,7 @@ add_library(bolo_static STATIC
     screenbullet.c
     screencalc.c
     screenlgm.c
+    screen_prepare.c
     screentank.c
     scroll.c
     scroll_item_list.c

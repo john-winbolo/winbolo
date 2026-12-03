@@ -369,6 +369,27 @@ static bool         s_overrunConsolePrint = FALSE;
 static double s_lastSimMs = 0.0;
 static double s_simMsEwma = 0.0;
 
+/* serverLifecycleGetBusyNs's total. The tick's thread adds to it and the
+ * client's System Info panel reads it from the main thread, so both go
+ * through the spin lock: a 64-bit value is not read or written in one
+ * step everywhere. */
+static uint64_t    s_busyNs = 0;
+static SDL_SpinLock s_busyLock = 0;
+
+uint64_t serverLifecycleGetBusyNs(void) {
+  uint64_t ns;
+  SDL_LockSpinlock(&s_busyLock);
+  ns = s_busyNs;
+  SDL_UnlockSpinlock(&s_busyLock);
+  return ns;
+}
+
+static void serverLifecycleAddBusyNs(uint64_t ns) {
+  SDL_LockSpinlock(&s_busyLock);
+  s_busyNs += ns;
+  SDL_UnlockSpinlock(&s_busyLock);
+}
+
 void serverLifecycleRecordTickMs(double ms) {
   s_lastTickMs = ms;
   if (s_tickMsEwma <= 0.0) {
@@ -1432,6 +1453,11 @@ void serverInstanceTick(ServerSim *sim) {
   double freq = (double)SDL_GetPerformanceFrequency();
   double tickMs = (double)(tickEnd - tickStart) * 1000.0 / freq;
   serverLifecycleRecordTickMs(tickMs);
+  {
+    Uint64 busy = tickEnd - tickStart;
+    busy = (busy > partLock) ? busy - partLock : 0;
+    serverLifecycleAddBusyNs((uint64_t)((double)busy * 1e9 / freq));
+  }
 
   /* The log_SlowTick record, for a frame that took more than 20 ms or
    * started late. The sim part is the two simulation steps less the

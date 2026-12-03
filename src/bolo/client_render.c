@@ -43,6 +43,7 @@
 #include "screenbullet.h"
 #include "screentank.h"
 #include "screenlgm.h"
+#include "screen_prepare.h"  /* screenTanksPrepare, screenLgmPrepare */
 #include "frontend.h"
 #include "interpolation.h"
 #include "sight.h"         /* sightBuildMask — which squares the tank can see */

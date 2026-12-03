@@ -122,7 +122,7 @@ static const LangEntry langTable[] = {
     {280,  "System Info"},
     {281,  "CPU Usage:"},
     {282,  "Sim Modeling:"},
-    {283,  "Com Processing:"},
+    {283,  "Network:"},
     {286,  "Total:"},
     {289,  "To join an internet Bolo game, you must give the name (or IP address) of a host machine running Bolo, and the UDP port number of the Bolo process on that machine."},
     {290,  "Join"},
@@ -190,6 +190,8 @@ static const LangEntry langTable[] = {
     {482,  "Frame Rate:"},
     {483,  "Graphics:"},
     {484,  "AI Tanks:"},
+    {4045, "Hosted Server:"},
+    {4046, "The time the server this game hosts spends on its ticks: its network work, the simulation and the computer players' brains. It is not part of the Total above."},
 
     /* Network Info panel additions */
     {485,  "Server:"},
@@ -3105,8 +3107,8 @@ static const LangEntry langTable[] = {
     {4031, "Pauses per player"},
     {4032, "None"},
     {4033, "How many times each player may pause the game for everyone in one game. None means players cannot pause it."},
-    {4045, "Show the map in 3D"},
-    {4046, "Show the flat map"},
+    {4141, "Show the map in 3D"},
+    {4142, "Show the flat map"},
     {4047, "Reset"},
     {4048, "Back to the whole map. Right-drag to turn and tilt, drag to move, wheel to zoom."},
     {4049, "The 3D map needs the GPU renderer, which WinBolo was started without."},

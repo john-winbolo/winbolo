@@ -178,8 +178,9 @@ void lv_efree(Generic object);
 /* The gap between north to north north east to north east etc is 16 Bradians */
 #define BRADIANS_GAP 16
 
-/* Max Tanks in the game */
-#define MAX_TANKS 16
+/* Max Tanks in the game (MAX_TANKS) and the player name length
+   (PLAYER_NAME_LEN), the game's own values */
+#include "game_limits.h"
 
 /* Largest Value that will fill the WORLD data type */
 #define WORLD_MAX 65535
@@ -194,11 +195,11 @@ void lv_efree(Generic object);
 /* Game time is set to -1 if it an untimed game */
 #define UNLIMITED_GAME_TIME -1
 
-/* Player Name string lengths — must match bolo/global.h. The value is
- * baked into the layout of MessageArgs (gui/lang.h), so a mismatch
- * shifts every field after playerName and silently breaks lang
- * substitution across the TU boundary. */
-#define PLAYER_NAME_LEN 65
+/* Player Name string lengths. PLAYER_NAME_LEN comes from game_limits.h,
+ * which the game's global.h includes too. The value is baked into the
+ * layout of MessageArgs (gui/lang.h), so a mismatch would shift every
+ * field after playerName and silently break lang substitution across
+ * the TU boundary. */
 #define PLAYER_NAME_LAST 64
 
 /* 0xFF is neutral */

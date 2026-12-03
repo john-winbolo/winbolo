@@ -68,6 +68,7 @@
 #include "mines.h"
 #include "labels.h"
 #include "players.h"
+#include "screen_prepare.h"  /* screenTanksPrepare, screenLgmPrepare */
 #include "tankexp.h"
 #include "log.h"
 #include "screenbrainmap.h"
@@ -2245,10 +2246,6 @@ void netGetOurAddressStr(ClientSim *cs, char *dest) {
 
 void netSecond(void) {
   /* no-op — old ring protocol timing removed */
-}
-
-int netGetNetTime(void) {
-  return 0;
 }
 
 void netSendTrackerUpdate(void) {

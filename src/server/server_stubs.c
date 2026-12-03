@@ -46,6 +46,11 @@ void serverLifecycleGetSimStats(double *outLastMs, double *outEwmaMs) {
   if (outEwmaMs) *outEwmaMs = 0.0;
 }
 
+/* The tick's running total, which stays 0 here for the same reason. */
+uint64_t serverLifecycleGetBusyNs(void) {
+  return 0;
+}
+
 /* The round's worst tick and its over-budget count, same story:
  * server_sim_round.c reads the pair in serverSimInformation and clears it at
  * each round start, and neither call has anything to measure on a binary

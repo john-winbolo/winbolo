@@ -22,143 +22,55 @@
 *Name:          Bolo Shim
 *Filename:      bolo_shim.c
 *Purpose:
-*  Standalone-LogViewer-only adapter that satisfies the
-*  bolo symbols referenced by gui/sdl3/mapview.c when
-*  mapview.c is linked into the LogViewer target.
+*  Standalone-LogViewer adapter that satisfies the bolo
+*  symbols referenced by the src/gui/sdl3 files it links
+*  (mapview.c, tank_label.c, sdl3draw_status.c), where no
+*  bolo_static supplies them. The web viewer's source glob
+*  takes this file in as well.
 *
-*  Two parts:
+*  Four parts:
 *
-*  Part 1 — accessor wrappers for the eight `screen*Get*`
-*  functions invoked from mapView{Tiles,Shells,Tanks,LGMs}
-*  (mapview.c lines 51-349). Each wrapper delegates to the
-*  logviewer's lv_* equivalent.
+*  Part 1 - playersScreenAllience, answered from the
+*  viewer's own players (lv_playersScreenAllience).
 *
-*  Part 2 — abort()-bodied stubs for the bolo helpers called
-*  from the dead-code path in mapview.c lines 350-end
-*  (mapViewCalcSquare / mapViewBuildTileBuffer /
-*  mapViewRenderCentered). These entry points are NEVER
-*  invoked from the logviewer at runtime; the stubs exist
-*  only to satisfy the linker.
+*  Part 2 - abort()-bodied stubs for the bolo functions
+*  mapview.c references but no viewer calls: the map and
+*  mine accessors of mapViewDrawTiles, and the sim reads of
+*  mapViewCalcSquare / mapViewBuildTileBuffer /
+*  mapViewRenderCentered. They exist only to satisfy the
+*  linker.
 *
-*  This file MUST NOT enter the WinBolo target — it would
-*  collide with bolo/ *.c definitions of the same symbols.
-*  Lives only in LOGVIEWER_IMGUI_SOURCES per
-*  plans/ctrailer.md Phase B.
+*  Part 3 - the tank label's icon hooks and the
+*  render-thread test sdl3draw_status.c makes.
 *
-*  Type-layout caveat:
-*  mapview.c includes bolo headers directly and sees the
-*  bolo struct layouts (e.g. struct screenObj's inline 2D
-*  array). The logviewer's parallel structs use a different
-*  layout (e.g. screenObj.screenItem is a pointer to an
-*  allocated buffer). At the C ABI level a pointer is just
-*  a pointer, so the chain
+*  Part 4 - utilGetDir, which mapViewDrawTanks calls, with
+*  the body of the game's.
 *
-*    logviewer caller (logviewer struct *)
-*       -> mapview.c forwards as opaque (bolo struct *)
-*       -> shim (logviewer struct *)
-*       -> lv_* (logviewer struct *, derefs)
+*  The tank, builder and shell lists and the tile joining
+*  are the game's own: these targets compile
+*  src/bolo/screentank.c, screenlgm.c, screenbullet.c and
+*  screencalc.c.
 *
-*  is safe as long as nothing between the caller and the
-*  lv_* implementation actually dereferences. mapview.c only
-*  goes through these accessors — verified for Phase B's
-*  Draw* path.
+*  This file MUST NOT enter the WinBolo target, which has
+*  bolo_static: it would collide with src/bolo's
+*  definitions of the same symbols.
 *********************************************************/
 
 #include "lv_global.h"
 #include "backend.h"
-#include "lv_screenbullet.h"
-#include "lv_screenlgm.h"
-#include "lv_screentank.h"
 #include "lv_pillbox.h"
 #include "lv_bases.h"
 #include "lv_bolo_map.h"
 #include "lv_players.h"
 
+#include "lv_shim_dir.h"  /* lvShimUtilGetDir */
+
 #include <stdlib.h>  /* abort */
 
 
 /* ====================================================================
- * Part 1 — accessor wrappers (called from mapview.c Draw* path).
- *
- * Ten thin delegates plus one adapter (screenTanksGetItem) that
- * bridges a 9-arg bolo signature to the logviewer's 11-arg variant.
- * The three GetSubPixel delegates need no adapter — unlike GetItem,
- * those signatures agree on the two sides.
+ * Part 1 - the game's players function, answered by the viewer.
  * ==================================================================== */
-
-BYTE screenGetPos(screen *value, BYTE xValue, BYTE yValue) {
-  return lv_screenGetPos(value, xValue, yValue);
-}
-
-bool screenIsMine(screenMines *value, BYTE xValue, BYTE yValue) {
-  return lv_screenIsMine(value, xValue, yValue);
-}
-
-int screenBulletsGetNumEntries(screenBullets *value) {
-  return lv_screenBulletsGetNumEntries(value);
-}
-
-void screenBulletsGetItem(screenBullets *value, int itemNum,
-                          BYTE *mx, BYTE *my, BYTE *px, BYTE *py,
-                          BYTE *frame) {
-  lv_screenBulletsGetItem(value, itemNum, mx, my, px, py, frame);
-}
-
-void screenBulletsGetSubPixel(screenBullets *value, int itemNum,
-                              BYTE *wx, BYTE *wy) {
-  lv_screenBulletsGetSubPixel(value, itemNum, wx, wy);
-}
-
-BYTE screenTanksGetNumEntries(screenTanks *value) {
-  return lv_screenTanksGetNumEntries(value);
-}
-
-/* Adapter — bolo's screenTanksGetItem returns playerNum (a single
- * BYTE), but logviewer's lv_screenTanksGetItem returns
- * (team, dir, onBoat) instead. The logviewer's screenTanks slot
- * does not carry playerNum at all, so we cannot recover it.
- *
- * mapViewDrawTanks (mapview.c:172) — the only Draw* caller — captures
- * playerNum into a local but never reads it (sdl3DrawTankLabels does
- * the label work separately). So hardcoding *playerNum = 0 here is
- * safe for the current call site.
- *
- * HAZARD: Phase D's tank-label step (plans/ctrailer.md Phase D
- * step 14, "slot != cameraSlot" check) will need real per-tank slot
- * information. When Phase D arrives, decide between (a) walking
- * lv_playersIsInUse + map-coord matching, or (b) extending
- * logviewer's screenTanks slot to carry playerNum and updating
- * lv_screenTanksAddItem/GetItem. Do NOT silently rely on this
- * adapter's playerNum=0 to stand up label rendering. */
-void screenTanksGetItem(screenTanks *value, BYTE itemNum,
-                        BYTE *mx, BYTE *my, BYTE *px, BYTE *py,
-                        BYTE *frame, BYTE *playerNum, char *playerName) {
-  BYTE team = 0, dir = 0;
-  bool onBoat = FALSE;
-  lv_screenTanksGetItem(value, itemNum, mx, my, px, py, frame,
-                        &team, &dir, &onBoat, playerName);
-  if (playerNum) *playerNum = 0;
-}
-
-void screenTanksGetSubPixel(screenTanks *value, BYTE itemNum,
-                            BYTE *wx, BYTE *wy, BYTE *angle) {
-  lv_screenTanksGetSubPixel(value, itemNum, wx, wy, angle);
-}
-
-BYTE screenLgmGetNumEntries(screenLgm *value) {
-  return lv_screenLgmGetNumEntries(value);
-}
-
-void screenLgmGetItem(screenLgm *value, BYTE itemNum,
-                      BYTE *mx, BYTE *my, BYTE *px, BYTE *py,
-                      BYTE *frame) {
-  lv_screenLgmGetItem(value, itemNum, mx, my, px, py, frame);
-}
-
-void screenLgmGetSubPixel(screenLgm *value, BYTE itemNum,
-                          BYTE *wx, BYTE *wy) {
-  lv_screenLgmGetSubPixel(value, itemNum, wx, wy);
-}
 
 /* mapview.c (shared with main game) calls the main-game
  * playersScreenAllience(); forward to the LogViewer's lv_
@@ -174,7 +86,7 @@ tankAlliance playersScreenAllience(players *plrs, BYTE selfPlayer,
 /* ====================================================================
  * Part 2 — abort stubs (linker-only).
  *
- * Never called at runtime — see plans/ctrailer.md Phase B.
+ * Never called at runtime. mapViewDrawTiles and
  * mapView{Centered,BuildTileBuffer,CalcSquare} are not invoked from
  * the logviewer; abort() makes any future accidental call obvious.
  *
@@ -190,6 +102,16 @@ struct ShellRender;
 struct ExplosionRender;
 struct LgmRender;
 struct TankExplosionRender;
+
+BYTE screenGetPos(screen *value, BYTE xValue, BYTE yValue) {
+  (void)value; (void)xValue; (void)yValue;
+  abort();
+}
+
+bool screenIsMine(screenMines *value, BYTE xValue, BYTE yValue) {
+  (void)value; (void)xValue; (void)yValue;
+  abort();
+}
 
 bool serverSimBaseExistsAt(const struct ServerSim *sim, BYTE x, BYTE y) {
   (void)sim; (void)x; (void)y;
@@ -267,74 +189,6 @@ int serverSimGetTankExplosionSnapshot(struct ServerSim *sim,
   abort();
 }
 
-BYTE screenCalcRoad(BYTE aboveLeft, BYTE above, BYTE aboveRight,
-                    BYTE left, BYTE right,
-                    BYTE belowLeft, BYTE below, BYTE belowRight) {
-  (void)aboveLeft; (void)above; (void)aboveRight;
-  (void)left; (void)right;
-  (void)belowLeft; (void)below; (void)belowRight;
-  abort();
-}
-
-BYTE screenCalcBuilding(BYTE aboveLeft, BYTE above, BYTE aboveRight,
-                        BYTE left, BYTE right,
-                        BYTE belowLeft, BYTE below, BYTE belowRight) {
-  (void)aboveLeft; (void)above; (void)aboveRight;
-  (void)left; (void)right;
-  (void)belowLeft; (void)below; (void)belowRight;
-  abort();
-}
-
-BYTE screenCalcForest(BYTE aboveLeft, BYTE above, BYTE aboveRight,
-                      BYTE left, BYTE right,
-                      BYTE belowLeft, BYTE below, BYTE belowRight) {
-  (void)aboveLeft; (void)above; (void)aboveRight;
-  (void)left; (void)right;
-  (void)belowLeft; (void)below; (void)belowRight;
-  abort();
-}
-
-BYTE screenCalcRiver(BYTE aboveLeft, BYTE above, BYTE aboveRight,
-                     BYTE left, BYTE right,
-                     BYTE belowLeft, BYTE below, BYTE belowRight) {
-  (void)aboveLeft; (void)above; (void)aboveRight;
-  (void)left; (void)right;
-  (void)belowLeft; (void)below; (void)belowRight;
-  abort();
-}
-
-BYTE screenCalcDeepSea(BYTE aboveLeft, BYTE above, BYTE aboveRight,
-                       BYTE left, BYTE right,
-                       BYTE belowLeft, BYTE below, BYTE belowRight) {
-  (void)aboveLeft; (void)above; (void)aboveRight;
-  (void)left; (void)right;
-  (void)belowLeft; (void)below; (void)belowRight;
-  abort();
-}
-
-BYTE screenCalcBoat(BYTE aboveLeft, BYTE above, BYTE aboveRight,
-                    BYTE left, BYTE right,
-                    BYTE belowLeft, BYTE below, BYTE belowRight) {
-  (void)aboveLeft; (void)above; (void)aboveRight;
-  (void)left; (void)right;
-  (void)belowLeft; (void)below; (void)belowRight;
-  abort();
-}
-
-BYTE screenCalcCrater(BYTE aboveLeft, BYTE above, BYTE aboveRight,
-                      BYTE left, BYTE right,
-                      BYTE belowLeft, BYTE below, BYTE belowRight) {
-  (void)aboveLeft; (void)above; (void)aboveRight;
-  (void)left; (void)right;
-  (void)belowLeft; (void)below; (void)belowRight;
-  abort();
-}
-
-BYTE utilGetDir(TURNTYPE value) {
-  (void)value;
-  abort();
-}
-
 
 /* ====================================================================
  * Part 3 — tank-label icon hooks (linker-only, return "unavailable").
@@ -386,4 +240,32 @@ bool sdl3ImguiPlayerIsAlly(unsigned char playerNum) {
  * its drawing on the main thread, so the guard is always satisfied here. */
 bool sdl3DrawOnRenderThread(void) {
   return true;
+}
+
+/* ====================================================================
+ * Part 4 - utilGetDir, with the game's body.
+ *
+ * Not a stub: mapViewDrawTanks calls it in the Classic animation mode
+ * (the default) for every tank it draws, to snap a tank facing a
+ * diagonal to the diagonal pixel lattice, and the viewer's map draws its
+ * tanks with mapViewDrawTanks. src/bolo/util.c cannot be compiled into
+ * these targets, so the body is a copy of its utilGetDir. The copy is
+ * lvShimUtilGetDir in lv_shim_dir.h, where the unit test
+ * lv_shim_dir_matches_game compares it with the game's. Issue #736 is to
+ * remove the copy and that test.
+ * ==================================================================== */
+
+/*********************************************************
+*NAME:          utilGetDir
+*AUTHOR:        John Morrison
+*CREATION DATE: 26/11/98
+*LAST MODIFIED: 26/11/98
+*PURPOSE:
+*  Converts BRadians to 16 direction (0-16)
+*
+*ARGUMENTS:
+*  value - The angle in brandians
+*********************************************************/
+BYTE utilGetDir(TURNTYPE value) {
+  return lvShimUtilGetDir(value);
 }

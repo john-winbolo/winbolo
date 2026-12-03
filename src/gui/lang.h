@@ -145,7 +145,7 @@
 #define STR_DLGSYSINFO_TITLE                280
 #define STR_DLGSYSINFO_CPUUSAGE             281
 #define STR_DLGSYSINFO_SIMMODELING          282
-#define STR_DLGSYSINFO_COMPROCESSING        283
+#define STR_DLGSYSINFO_NETWORK              283
 #define STR_DLGSYSINFO_TOTAL                286
 
 /* TCP/IP setup dialog */
@@ -271,6 +271,11 @@
 #define STR_DLGSYSINFO_FRAMERATE            482
 #define STR_DLGSYSINFO_GRAPHICS             483
 #define STR_DLGSYSINFO_AITANKS              484
+
+/* System Info panel — the CPU row for the server this game hosts, shown
+   after the Total, and its tooltip */
+#define STR_DLGSYSINFO_HOSTSERVER           4045
+#define STR_DLGSYSINFO_HOSTSERVER_TIP       4046
 
 /* Network Info panel additions */
 #define STR_DLGNETINFO_SERVER               485
@@ -3838,8 +3843,8 @@
 /* The switch in the corner of a map preview between the flat map and the
  * map in 3D, its tooltips, the reset button shown in 3D, and why the switch
  * cannot be used. */
-#define STR_MAPPREVIEW_TO_3D_TIP                 4045
-#define STR_MAPPREVIEW_TO_2D_TIP                 4046
+#define STR_MAPPREVIEW_TO_3D_TIP                 4141
+#define STR_MAPPREVIEW_TO_2D_TIP                 4142
 #define STR_MAPPREVIEW_RESET                     4047
 #define STR_MAPPREVIEW_RESET_TIP                 4048
 #define STR_MAPPREVIEW_3D_NEXT_START             4049

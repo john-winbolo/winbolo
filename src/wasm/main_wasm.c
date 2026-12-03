@@ -27,6 +27,7 @@
 #include "bolo_rand.h"
 #include "client_render.h"
 #include "client_frontend_tick.h"
+#include "client_frontend_cpu.h"
 #include "client_frontend_render.h"
 #include "client_frontend_common.h"
 #include "client_sim.h"
@@ -102,14 +103,6 @@ bool isInMenu = FALSE;
 
 keyItems keys;
 
-/* Timing */
-static DWORD dwSysFrameTotal = 0;
-static DWORD dwSysFrame = 0;
-static DWORD dwSysGameTotal = 0;
-static DWORD dwSysGame = 0;
-static DWORD dwSysBrainTotal = 0;
-static DWORD dwSysBrain = 0;
-
 static bool drawBusy = FALSE;
 static bool winboloQuit = FALSE;
 static bool finishedLoop = FALSE;
@@ -154,7 +147,6 @@ void wasmReportConnectFailure(const char *reason) {
 }
 
 static DWORD oldTick = 0;
-static DWORD ttick = 0;
 static time_t ticks = 0;
 
 /* Frame-based tick accumulator (replaces SDL_AddTimer) */
@@ -231,7 +223,6 @@ EM_JS(int, wasmPageHidden, (void), {
  * ------------------------------------------------------- */
 static void windowRunGameTick(ClientSim *cs) {
   static bool inBrain = FALSE;
-  static BYTE t2 = 0;
   static int trackerTime = 11500;
   bool used = FALSE;
   bool brainRunning;
@@ -243,14 +234,15 @@ static void windowRunGameTick(ClientSim *cs) {
   }
 
   /* One keys/game/lobby half-step lives in the shared client-frontend tick
-   * core (both desktop and web call it); the brain and per-second stat
-   * rollover below stay here in the single-threaded driver. */
+   * core (both desktop and web call it); the brain run below stays here in
+   * the single-threaded driver. */
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_SIM);
   if (clientFrontRunTickStep(cs)) {
-    t2++;
     trackerTime++;
     ticks++;
     used = TRUE;
   }
+  clientFrontCpuEnd();
 
   /* AI */
   if (used == TRUE && inBrain == FALSE && brainRunning == TRUE &&
@@ -258,23 +250,14 @@ static void windowRunGameTick(ClientSim *cs) {
     clientMutexWaitFor();
     inBrain = TRUE;
     clientMutexRelease();
-    ttick = SDL_GetTicks();
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_AI);
     brainHandlerRun();
-    dwSysBrain += SDL_GetTicks() - ttick;
+    clientFrontCpuEnd();
     clientMutexWaitFor();
     inBrain = FALSE;
     clientMutexRelease();
   }
 
-  if (t2 >= 19) {
-    dwSysFrameTotal = dwSysFrame;
-    dwSysGameTotal = dwSysGame;
-    dwSysBrainTotal = dwSysBrain;
-    dwSysBrain = 0;
-    dwSysFrame = 0;
-    dwSysGame = 0;
-    t2 = 0;
-  }
 }
 
 /* Tick the local server of a game whose transport does not tick it itself
@@ -291,7 +274,11 @@ static void wasmTickLocalServer(ClientSim *cs) {
   }
   s_serverTickDue = !s_serverTickDue;
   if (s_serverTickDue) {
+    /* The page's own thread runs this server, so its time is a slice here
+       rather than a running total kept by the server's thread. */
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_SERVER);
     serverInstanceTick(srv);
+    clientFrontCpuEnd();
   }
 }
 
@@ -431,6 +418,7 @@ static void main_loop_iteration(void) {
    * instead of a blank screen; the lobby is the one case that clears instead
    * of rendering (see below). */
   tick = SDL_GetTicks();
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
   clientMutexWaitFor();
   if (finishedLoop == FALSE && !s_connFailed) {
     if (cs != NULL && clientSimIsInLobby(cs)) {
@@ -464,7 +452,7 @@ static void main_loop_iteration(void) {
   /* The in-window map overview draws from the snapshot the frame above
      filled, now that the lock is off. */
   sdl3DrawFlushOverviewInWindow();
-  dwSysFrame += (SDL_GetTicks() - tick);
+  clientFrontCpuEnd();
 
   /* ImGui overlay + present */
   sdl3ImguiPumpAndRender(cs);
@@ -685,7 +673,14 @@ void wasmFinderJoin(const char *serverKey) {
  * a leave request (windowLeaveGame). Back or Forward off the game's history
  * entry leaves it the same way, network or single player. */
 static void wasmRunGame(void) {
+  /* The System Info panel's CPU rows start from this game. The page's
+     thread ticks any local server itself, as a slice, so there is no
+     server total to read. */
+  clientFrontCpuReset(humanSim, 0);
   while (!finishedLoop && !s_leaveRequested) {
+    /* Once a second, turn the time gathered into the CPU rows, paused or
+       not. */
+    clientFrontCpuSample(0);
     main_loop_iteration();
     if (wasmTakeNavRequest()) {
       s_leftByHistory = TRUE;
@@ -693,6 +688,8 @@ static void wasmRunGame(void) {
     }
     wasmFrameWait();
   }
+  /* The rows stop reading this game's ClientSim, which may go from here. */
+  clientFrontCpuReset(NULL, 0);
 }
 
 /* -------------------------------------------------------
@@ -1184,7 +1181,7 @@ bool windowIsQuitting(void)   { return quitRequested; }
 
 /* Runs before each game: put back the per-game state the last game may have
  * left behind — the pause reasons, the connection-failure latch, the loop
- * and quit flags, the tick accumulator and clocks, and the timing totals. */
+ * and quit flags, and the tick accumulator and clocks. */
 static void wasmGameStateReset(void) {
   s_connFailed = FALSE;
   s_connErrorShown = FALSE;
@@ -1199,12 +1196,6 @@ static void wasmGameStateReset(void) {
   s_serverTickDue = FALSE;
   lastFrameTime = emscripten_get_now();
   oldTick = SDL_GetTicks();
-  dwSysFrameTotal = 0;
-  dwSysFrame = 0;
-  dwSysGameTotal = 0;
-  dwSysGame = 0;
-  dwSysBrainTotal = 0;
-  dwSysBrain = 0;
 }
 
 /* Leave the game: ask wasmRunGame to end it after the current frame. main
@@ -1428,11 +1419,6 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
   }
   printf("[WASM] applied join prefs\n");
 }
-
-int windowGetDrawTime(void) { return (int)dwSysFrameTotal; }
-int windowGetNetTime(void)  { return netGetNetTime(); }
-int windowGetAiTime(void)   { return (int)dwSysBrainTotal; }
-int windowGetSimTime(void)  { return (int)dwSysGameTotal; }
 
 void windowGetKeys(keyItems *value) { *value = keys; }
 void windowSetKeys(keyItems *value) { keys = *value; }

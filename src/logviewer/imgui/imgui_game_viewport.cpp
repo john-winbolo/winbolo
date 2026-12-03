@@ -37,7 +37,6 @@ extern "C" {
     int lv_drawTankAtPoint(float xPoints, float yPoints);
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
-    void lv_drawDirtyScreen(void);
     struct SDL_Texture *lv_drawGetGameTexture(void);
     void lv_drawZoomIn(int mouseScreenX, int mouseScreenY);
     void lv_drawZoomOut(int mouseScreenX, int mouseScreenY);
@@ -519,7 +518,6 @@ int lv_imgui_game_viewport_process_input(void) {
                 int new_total_x = s_drag_start_total_px_x - delta_px_x;
                 int new_total_y = s_drag_start_total_px_y - delta_px_y;
 
-                lv_drawDirtyScreen();  /* Invalidate cache when view scrolls */
                 lv_screenPanToTotalPixels(new_total_x, new_total_y);
                 input_processed = 1;
             }
@@ -539,7 +537,6 @@ int lv_imgui_game_viewport_process_input(void) {
                 int new_total_x = s_drag_start_total_px_x - delta_px_x;
                 int new_total_y = s_drag_start_total_px_y - delta_px_y;
 
-                lv_drawDirtyScreen();  /* Invalidate cache when view scrolls */
                 lv_screenPanToTotalPixels(new_total_x, new_total_y);
             } else {
                 /* Click without drag - handle as selection */
@@ -575,7 +572,6 @@ int lv_imgui_game_viewport_process_input(void) {
                         lv_clientMutexWaitFor();
                         lv_screenChooseTank(tank);
                         lv_clientMutexRelease();
-                        lv_drawDirtyScreen();
                     } else {
                         lv_screenMouseClick(game_x, game_y);
                     }
@@ -595,12 +591,10 @@ int lv_imgui_game_viewport_process_input(void) {
                             if (view == LV_MAP_VIEW_OFF && now >= 0) {
                                 /* The HUD panel's X. The tank stays selected. */
                                 lv_screenClearPerspective();
-                                lv_drawDirtyScreen();
                             } else if (view == LV_MAP_VIEW_ON && now != tank) {
                                 /* The HUD panel's call for a click on a tank
                                  * whose view is not on. */
                                 lv_screenTogglePerspective((unsigned char)tank);
-                                lv_drawDirtyScreen();
                             }
                             lv_clientMutexRelease();
                         }
@@ -619,7 +613,6 @@ int lv_imgui_game_viewport_process_input(void) {
         if (!io.WantCaptureMouse) {
             int game_x, game_y;
             if (screen_to_game_coords(io.MousePos.x, io.MousePos.y, &game_x, &game_y)) {
-                lv_drawDirtyScreen();  /* Invalidate cache when view offset changes */
                 lv_screenMouseCentreClick(game_x, game_y);
                 input_processed = 1;
             }
@@ -629,22 +622,18 @@ int lv_imgui_game_viewport_process_input(void) {
     /* Keyboard input - arrow keys for scrolling */
     if (!io.WantCaptureKeyboard) {
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
-            lv_drawDirtyScreen();  /* Invalidate cache when view scrolls */
             lv_screenUpdate(left);
             input_processed = 1;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
-            lv_drawDirtyScreen();
             lv_screenUpdate(right);
             input_processed = 1;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
-            lv_drawDirtyScreen();
             lv_screenUpdate(up);
             input_processed = 1;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
-            lv_drawDirtyScreen();
             lv_screenUpdate(down);
             input_processed = 1;
         }
