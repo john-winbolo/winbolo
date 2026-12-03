@@ -117,6 +117,21 @@ typedef void (*sdl3ImguiExtraRenderFn)(struct ClientSim *cs);
 void sdl3ImguiSetExtraRenderCallback(sdl3ImguiExtraRenderFn fn);
 
 /*********************************************************
+*NAME:          sdl3ImguiSetDialogFrameWait
+*PURPOSE:
+*  Sets the wait that every dialog's own loop makes after
+*  its present on the desktop (dialogFrameCapEnd in
+*  dialogs/imgui_dialog_utils.h). The desktop game calls it
+*  once at startup with the Frame rate setting's wait, so a
+*  dialog opened during a game is paced when the setting has
+*  turned vsync off. Nothing else calls it; without a call,
+*  or with NULL, a dialog's loop makes no wait. Has no effect
+*  on Android, iOS and the web, whose dialog loops have a
+*  wait of their own.
+*********************************************************/
+void sdl3ImguiSetDialogFrameWait(void (*fn)(void));
+
+/*********************************************************
 *NAME:          sdl3ImguiCleanup
 *PURPOSE:
 *  Shutdown ImGui backends and destroy the ImGui context.

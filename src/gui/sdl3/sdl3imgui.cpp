@@ -11841,6 +11841,13 @@ void sdl3ImguiSetExtraRenderCallback(sdl3ImguiExtraRenderFn fn) {
     s_extraRenderFn = fn;
 }
 
+void sdl3ImguiSetDialogFrameWait(void (*fn)(void)) {
+    /* Read by dialogFrameCapEnd on the desktop. This file is also built for
+       Android, iOS and the web, where nothing calls this and the pointer
+       stays null. */
+    g_dialogFrameEndWait = fn;
+}
+
 void sdl3ImguiShowSysInfo(bool open) {
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
     if (!uiModeIsTablet()) {

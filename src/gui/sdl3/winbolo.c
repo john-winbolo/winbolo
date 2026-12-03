@@ -616,6 +616,14 @@ int main(int argc, char *argv[]) {
    * server they just left. */
   cmdLine = "";
 
+  /* A message box opened during a game runs a loop of its own inside the game
+   * loop, on the game's renderer. When the Frame rate setting has turned vsync
+   * off, that loop has nothing to wait on and would use a whole CPU core, so
+   * every dialog loop calls this wait after its present. Set once for the
+   * life of the process: the wait does nothing outside a game and nothing
+   * while vsync is in force. */
+  sdl3ImguiSetDialogFrameWait(frameLimitDialogFrameEnd);
+
   /* The server threads mutex outlives every per-session start/end cycle:
    * SDL's timer thread may still be running hostedServerTimerCb (which waits
    * on this mutex) while a session shuts down, and SDL_Quit only joins the

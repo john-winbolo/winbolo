@@ -78,8 +78,12 @@ bool frameLimitFrameEnd(FrameLimitSliceFn slice, void *ctx);
  * the wait early. */
 bool frameLimitHiddenWait(FrameLimitSliceFn slice, void *ctx);
 
-/* Called by a dialog's loop after its present. Does nothing when not
- * entered (the dialog was opened outside a game) or when vsync is in force.
+/* Called by a dialog's loop after its present. The loop reaches it through
+ * dialogFrameCapEnd (dialogs/imgui_dialog_utils.h), by a function pointer
+ * that winbolo.c sets at startup with sdl3ImguiSetDialogFrameWait; the
+ * programs that do not link this module leave the pointer null. Does nothing
+ * when not entered (the dialog was opened outside a game) or when vsync is
+ * in force.
  * Otherwise waits to the next deadline in one wait with no slices: at the
  * pacer's rate, or at the display's refresh rate when the choice is
  * Unlimited, so that a dialog does not use a whole CPU core. */
