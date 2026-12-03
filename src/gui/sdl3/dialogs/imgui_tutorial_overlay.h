@@ -35,8 +35,10 @@ struct ClientSim;
  * tutorialOverlayIsOpen() is false. Copies `text`. */
 void tutorialOverlayShowText(const char *text);
 
-/* True while the overlay is open or pending-open this frame.  Fed into
- * the input gate and the solo-pause edge-detect. */
+/* True while the overlay is open or pending-open this frame, or while its
+ * message waits to be shown again after another popup took its place.  Read
+ * by the check that keeps input from the game and by the solo-pause
+ * edge-detect. */
 bool tutorialOverlayIsOpen(void);
 
 /* Render one frame of the overlay (no-op when closed).  Call every

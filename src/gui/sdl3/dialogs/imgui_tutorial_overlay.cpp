@@ -32,6 +32,10 @@ extern "C" {
 static bool     s_open        = false;
 static bool     s_pendingOpen = false;
 static bool     s_focusFirst  = false;
+/* The message was taken off the screen unread: another popup opened in its
+   place (Key Setup on Ctrl+K, for one). It is shown again once no popup is
+   open, and counts as up until then, so the game stays paused for it. */
+static bool     s_reshow      = false;
 /* The message up. Sized past SCN_POPUP_TEXT_MAX with room. */
 static char     s_text[1024];
 /* Set by tutorialOverlayClose while the ImGui popup is open: the next render
@@ -41,7 +45,7 @@ static bool     s_closePopup  = false;
 #define TUTORIAL_POPUP_ID DIALOG_BOX_TITLE "###TutorialMsg"
 
 void tutorialOverlayShowText(const char *text) {
-    if (s_open || s_pendingOpen) return;   /* already showing — ignore */
+    if (s_open || s_pendingOpen || s_reshow) return;   /* already showing — ignore */
     if (!text || !*text) return;
     size_t len = strlen(text);
     if (len >= sizeof(s_text)) len = sizeof(s_text) - 1;
@@ -51,13 +55,14 @@ void tutorialOverlayShowText(const char *text) {
 }
 
 bool tutorialOverlayIsOpen(void) {
-    return s_open || s_pendingOpen;
+    return s_open || s_pendingOpen || s_reshow;
 }
 
 /* Clears the per-run state. */
 void tutorialOverlayReset(void) {
     s_open        = false;
     s_pendingOpen = false;
+    s_reshow      = false;
     s_focusFirst  = false;
     s_text[0]     = '\0';
 }
@@ -84,6 +89,10 @@ void tutorialOverlayRender(struct ClientSim *cs) {
                 break;
             }
         }
+    }
+    if (s_reshow && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        s_reshow      = false;
+        s_pendingOpen = true;
     }
     if (s_pendingOpen) {
         ImGui::OpenPopup(TUTORIAL_POPUP_ID);
@@ -153,6 +162,9 @@ void tutorialOverlayRender(struct ClientSim *cs) {
         }
         ImGui::EndPopup();
     } else {
-        s_open = false;
+        /* Closed without its OK: another popup opened in its place. Keep the
+           message and show it again once that popup has gone. */
+        s_open   = false;
+        s_reshow = true;
     }
 }

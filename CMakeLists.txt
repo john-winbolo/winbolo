@@ -5297,6 +5297,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The focus outline's key rule: the first Enter, Space or arrow with the
     # outline hidden only shows it (test_nav_outline.cpp).
     tests/unit/test_nav_outline.cpp
+    # The Controller Disconnected box and the tutorial message come back after
+    # another popup took their place (test_popup_reshow.cpp).
+    tests/unit/test_popup_reshow.cpp
     # The game browser's server version test (browser_version.h) and the
     # protocol bytes from WINBOLO_VERSION (test_browser_version.c).
     tests/unit/test_browser_version.c
@@ -5537,6 +5540,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/gui/sdl3/dialogs/wbn_browser_sort.c
     # The focus outline, for test_nav_outline.cpp (needs imgui_backends).
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
+    # The Controller Disconnected box and the tutorial message, for
+    # test_popup_reshow.cpp, which stubs what they call outside themselves.
+    src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp
+    src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp
     # The recap clip GIF rules, for test_clip_gif_core.c.
     src/gui/sdl3/dialogs/clip_gif_core.c
 )
@@ -5664,6 +5671,9 @@ target_include_directories(WinBoloUnitTests PRIVATE
     src/mapeditor
     ${CMAKE_SOURCE_DIR}/tests/unit
     ${cjson_SOURCE_DIR}
+    # SDL_ttf.h, reached through sdl3draw.h by imgui_controller_disconnect.cpp.
+    # Only its declarations are used, so the library itself is not linked.
+    $<TARGET_PROPERTY:SDL3_ttf::SDL3_ttf,INTERFACE_INCLUDE_DIRECTORIES>
 )
 bolo_apply_include_rules(WinBoloUnitTests unittests)
 
@@ -6340,6 +6350,11 @@ set(_unit_test_names
     nav_outline_first_home_end_shows
     nav_outline_first_page_keys_shows
     nav_outline_destroyed_context_forgets_focus
+    controller_disconnect_reshows_after_popup
+    controller_disconnect_reconnect_while_replaced
+    controller_disconnect_reconnect_as_replaced
+    tutorial_overlay_reshows_after_popup
+    tutorial_overlay_close_drops_waiting
     browser_version_parse
     version_protocol_bytes
     clip_gif_len_sync

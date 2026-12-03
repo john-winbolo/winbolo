@@ -1723,6 +1723,15 @@ int run_nav_outline_first_home_end_shows(void);
 int run_nav_outline_first_page_keys_shows(void);
 int run_nav_outline_destroyed_context_forgets_focus(void);
 
+/* Boxes another popup can take the place of (test_popup_reshow.cpp): the
+ * Controller Disconnected box and the tutorial message come back once that
+ * popup closes, and a reconnect or the round's end drops them instead. */
+int run_controller_disconnect_reshows_after_popup(void);
+int run_controller_disconnect_reconnect_while_replaced(void);
+int run_controller_disconnect_reconnect_as_replaced(void);
+int run_tutorial_overlay_reshows_after_popup(void);
+int run_tutorial_overlay_close_drops_waiting(void);
+
 /* Game browser server version test (test_browser_version.c): the old "M.mr"
  * and the "M.m.r" forms, with and without a letter suffix, against 1.1.9,
  * and text that does not parse; and the protocol bytes WINBOLO_VERSION

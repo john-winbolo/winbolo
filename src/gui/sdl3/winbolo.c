@@ -241,6 +241,7 @@ static void windowRunGameTick(ClientSim *cs);
 static void windowSteamOverlayActivated(ClientSim *cs, bool active);
 static void windowSaveDialogPause(ClientSim *cs, bool active);
 void windowTutorialPause(ClientSim *cs, bool active);
+void windowControllerLostPause(ClientSim *cs, bool active);
 void windowUserPause(ClientSim *cs, bool active);
 void windowSettingsPause(ClientSim *cs, bool active);
 static void windowSaveMapPoll(ClientSim *cs);
@@ -949,8 +950,9 @@ int main(int argc, char *argv[]) {
 
     finishedLoop = TRUE;
 
-    /* The player's own pause or the Settings pause left on would stop the
-       next game's ticks. */
+    /* The player's own pause, the Settings pause or the lost-controller
+       pause left on would stop the next game's ticks. */
+    windowControllerLostPause(NULL, false);
     windowUserPause(NULL, false);
     windowSettingsPause(NULL, false);
 
