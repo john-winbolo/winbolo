@@ -2238,6 +2238,8 @@ typedef struct Options {
                              it once it has stopped */
   bool        playWade;   /* in place of the play: a tank wading into a river
                              and firing, and a boat firing */
+  const char *splash;     /* in place of the play: --splash's case, or NULL */
+  bool        waterFire;  /* an explosion on the water drawn as on land too */
   bool        playBirds;  /* in place of the play: a tank firing twice into a
                              forest */
   bool        playSail;   /* in place of the play: a boat sailing a straight
@@ -2423,6 +2425,8 @@ static bool parseVec3(const char *text, Vec3 *out) {
   return sscanf(text, "%f,%f,%f", &out->x, &out->y, &out->z) == 3;
 }
 
+static int splashCase(const char *name);
+
 static int usage(void) {
   fprintf(stderr,
           "usage: Scene3dShot [--out file.png] [--size WxH]\n"
@@ -2568,6 +2572,14 @@ static int usage(void) {
           "       4 from the island, 5 from high up), --hero-fire S and\n"
           "       --hero-big S how many seconds before the moment drawn the\n"
           "       tank's gun goes off and the island's tank blows up\n"
+          "       --splash sea|river|bridge|boat|shore|salvo|along|across|\n"
+          "       turn plays the water's answer to a shell into the open\n"
+          "       sea, into a river one square wide, beside a bridge or a\n"
+          "       moored boat, an explosion on the bank, five shells\n"
+          "       into the sea one after another, and a tank wading along\n"
+          "       a river, across one and turning on the spot in one;\n"
+          "       --water-fire draws an explosion on the water as on\n"
+          "       land as well as its splash\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -2638,6 +2650,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->floodTankX = FLOOD_TANK_X;
   o->floodTankY = FLOOD_TANK_Y;
   o->playWade = false;
+  o->splash = NULL;
+  o->waterFire = false;
   o->playBirds = false;
   o->playSail = false;
   o->playForest = false;
@@ -2797,6 +2811,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--wade") == 0) {
       o->playWade = true;
+      continue;
+    }
+    if (strcmp(arg, "--water-fire") == 0) {
+      o->waterFire = true;
       continue;
     }
     if (strcmp(arg, "--birds") == 0) {
@@ -2985,6 +3003,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->play = atoi(value);
     } else if (strcmp(arg, "--step") == 0) {
       o->playStep = (float)atof(value);
+    } else if (strcmp(arg, "--splash") == 0) {
+      if (splashCase(value) < 0) return false;
+      o->splash = value;
     } else if (strcmp(arg, "--build") == 0) {
       if (strcmp(value, "wall") != 0 && strcmp(value, "half") != 0 &&
           strcmp(value, "pill") != 0 && strcmp(value, "repair") != 0 &&
@@ -3466,6 +3487,139 @@ static void playShot(float t, float firedAt, float x, float z, int dir,
     shot[*b].frame = frame;
     (*b)++;
   }
+}
+
+/* The --splash plays, on the sample map. Each has one tank, the player's,
+ * which the camera follows; shells are listed in flight for 0.4 s and then
+ * as an explosion at the game pixel where they stop, at a square's corner
+ * half a square before its middle, as the game lists them. */
+enum {
+  SPLASH_SEA, SPLASH_RIVER, SPLASH_BRIDGE, SPLASH_BOAT, SPLASH_SHORE,
+  SPLASH_SALVO, SPLASH_ALONG, SPLASH_ACROSS, SPLASH_TURN, SPLASH_CASES
+};
+#define SPLASH_MINE_X 46 /* where --splash shore's explosion is listed, as a */
+#define SPLASH_MINE_Y 20 /* mine's on the river's bank would be */
+static int splashCase(const char *name) {
+  static const char *const kNames[SPLASH_CASES] = {
+    "sea", "river", "bridge", "boat", "shore", "salvo", "along", "across",
+    "turn"
+  };
+  for (int i = 0; name != NULL && i < SPLASH_CASES; i++) {
+    if (strcmp(name, kNames[i]) == 0) return i;
+  }
+  return -1;
+}
+
+/* A shell from (x0, z0) landing at (x1, z1) at `lands` seconds: in flight
+ * for the 0.4 s before, then an explosion. */
+static void splashShell(float t, float lands, float x0, float z0, float x1,
+                        float z1, int dir, struct screenBulletsObj *shot,
+                        int *b) {
+  if (t >= lands - 0.4f && t < lands) {
+    float part = 1.0f - (lands - t) / 0.4f;
+    playPlace(&shot[*b].mx, &shot[*b].my, &shot[*b].wx, &shot[*b].wy,
+              x0 + (x1 - x0) * part, z0 + (z1 - z0) * part);
+    shot[*b].frame = (BYTE)(SHELL_DIR0 + dir);
+    (*b)++;
+  } else {
+    BYTE frame = playBangFrame(t - lands);
+    if (frame == 0) return;
+    playPlace(&shot[*b].mx, &shot[*b].my, &shot[*b].wx, &shot[*b].wy,
+              floorf((x1 - 0.5f) * 16.0f) / 16.0f,
+              floorf((z1 - 0.5f) * 16.0f) / 16.0f);
+    shot[*b].frame = frame;
+    (*b)++;
+  }
+}
+
+static void splashLists(float t, int which, screenTanks *tanks,
+                        struct screenBulletsObj shot[6],
+                        screenBullets *bullets, float self[3]) {
+  float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
+  float x = 40.5f, z = 61.0f, heading = 3.1415927f;
+  int b = 0, angle;
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  switch (which) {
+    case SPLASH_SEA:
+      splashShell(t, 0.8f, x, z + 0.6f, 40.5f, 65.0f, 8, shot, &b);
+      break;
+    case SPLASH_SALVO: {
+      static const float kAt[5][3] = {
+        {39.8f, 64.6f, 0.5f}, {41.2f, 65.1f, 0.7f}, {40.3f, 65.7f, 0.9f},
+        {41.0f, 64.2f, 1.1f}, {39.6f, 65.4f, 1.3f}
+      };
+      for (int i = 0; i < 5; i++) {
+        splashShell(t, kAt[i][2], x, z + 0.6f, kAt[i][0], kAt[i][1], 8, shot,
+                    &b);
+      }
+      break;
+    }
+    case SPLASH_RIVER:
+      x = 41.5f; z = 17.5f; heading = 1.5707963f;
+      splashShell(t, 0.8f, x + 0.6f, z, 44.5f, 17.5f, 4, shot, &b);
+      break;
+    case SPLASH_BRIDGE:
+      x = 41.5f; z = 15.6f; heading = 1.5707963f;
+      splashShell(t, 0.8f, x + 0.6f, z, 44.5f, 15.6f, 4, shot, &b);
+      break;
+    case SPLASH_BOAT:
+      x = 47.5f; z = 47.3f; heading = 1.5707963f;
+      splashShell(t, 0.8f, x + 0.6f, z, 50.6f, 47.3f, 4, shot, &b);
+      break;
+    case SPLASH_SHORE: {
+      BYTE frame = playBangFrame(t - 0.5f);
+      x = 43.5f; z = 20.5f; heading = 1.5707963f;
+      if (frame != 0) {
+        playPlace(&shot[0].mx, &shot[0].my, &shot[0].wx, &shot[0].wy,
+                  (float)SPLASH_MINE_X, (float)SPLASH_MINE_Y);
+        shot[0].frame = frame;
+        b = 1;
+      }
+      break;
+    }
+    case SPLASH_ALONG: {
+      /* South along the river two squares wide, and stopping. */
+      float go = k - 0.3f;
+      if (go < 0.0f) go = 0.0f;
+      if (go > 3.0f) go = 3.0f;
+      x = 51.0f; z = 50.5f + 1.6f * go; heading = 3.1415927f;
+      break;
+    }
+    case SPLASH_ACROSS: {
+      /* East off the grass, across the river and up the far bank. */
+      float go = k - 0.3f;
+      if (go < 0.0f) go = 0.0f;
+      if (go > 3.2f) go = 3.2f;
+      x = 45.2f + 1.6f * go; z = 20.5f; heading = 1.5707963f;
+      break;
+    }
+    case SPLASH_TURN: {
+      /* Standing in the river, then a turn on the spot, then standing. */
+      float go = k - 0.5f;
+      if (go < 0.0f) go = 0.0f;
+      if (go > 2.0f) go = 2.0f;
+      x = 51.0f; z = 55.0f; heading = 1.6f * go;
+      break;
+    }
+    default:
+      break;
+  }
+  self[0] = x;
+  self[1] = z;
+  self[2] = heading;
+  angle = (int)(heading * 256.0f / 6.2831853f + 0.5f) & 255;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, x - 0.5f, z - 0.5f);
+  tanks->pos[0].angle = (BYTE)angle;
+  tanks->pos[0].frame = (BYTE)(TANK_SELF_0 + (((angle + 8) / 16) & 15));
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
 }
 
 /* The --wade play: the player's tank, with no boat, drives east off the
@@ -5189,6 +5343,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     } else if (o->playWade) {
       wadeLists(t, &tanks, shot, &bullets, self);
       lgms = NULL;
+    } else if (o->splash != NULL) {
+      splashLists(t, splashCase(o->splash), &tanks, shot, &bullets, self);
+      lgms = NULL;
     } else if (o->playBirds) {
       birdsLists(t, &tanks, shot, &bullets, self);
       lgms = NULL;
@@ -5873,6 +6030,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     scene3dEntitiesSetQuality(SCENE3D_QUALITY_ULTRA);
   }
   scene3dEntitiesSetStyle(gLook.style);
+  scene3dEntitiesSetWaterFireIn(NULL, o->waterFire);
 
   if (ok && o->scene == SCENE_MODELS) {
     ok = mapSceneBuildModelSheet(gpu, &scene);

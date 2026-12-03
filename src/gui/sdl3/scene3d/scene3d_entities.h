@@ -675,6 +675,10 @@ void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on);
  * added round it, and only the built-in one is placed as the fuller blast.
  * Off at the start, and kept across a reset. */
 void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin);
+/* Whether an explosion on the water is drawn with the explosion it would
+ * have on land as well as its splash, to set the two looks side by side.
+ * Off at the start, and kept across a reset. */
+void scene3dEntitiesSetWaterFireIn(Scene3dEntityState *state, bool on);
 /* How a builder comes down to the ground, SCENE3D_LANDING_* (BuilderLanding
  * in a skin's [Scene3d]): under his parachute, which falls in round him as
  * he lands, or on the craft that a skin's builder_chute.glb is, which flies

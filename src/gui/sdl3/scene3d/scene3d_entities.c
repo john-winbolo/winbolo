@@ -235,7 +235,9 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_WRECKS        6
 #define FX_FELLED        16
 #define FX_DEBRIS        12
-#define FX_RIPPLES       20
+#define FX_RIPPLES       48    /* rings on the water at once; see fxRingSlot
+                                  for what happens when they are all in
+                                  use */
 #define FX_BUILDERS      8
 #define FX_MARKS         360
 #define FX_DEFAULT_DT    (1.0f / 60.0f)
@@ -284,6 +286,25 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_RING_SINK     1.3f  /* and a tank going down, the size of a
                                   shell's */
 #define FX_RING_GOING    0.25f /* squares a second, eased, that is moving */
+/* At high and ultra quality a wading tank on the move also sends rings out
+ * from its hull, gentle ones, one each FX_WADE_RING_EVERY squares it goes,
+ * bigger the faster it goes, and one each time it turns FX_WADE_RING_TURN
+ * radians on the spot. */
+#define FX_WADE_RING_EVERY 0.55f
+#define FX_WADE_RING_TURN  0.55f
+/* What goes off in the water or beside it sends out a set of rings at high
+ * and ultra quality: FX_BURST_RINGS of them, each a little after the one
+ * before and smaller, so they follow one another out. With every place in
+ * use, a ring that is not the first of its set takes only the place of one
+ * at least FX_RING_SPARE through its life, which by then shows little, and
+ * otherwise is not made (fxRingSlot). The lists do not tell a mine's explosion from a shell's (the map has lost the
+ * mine by the time its explosion is listed), so both are the same size;
+ * the open sea's rings are FX_BURST_SEA times a river's. */
+#define FX_BURST_RINGS   3
+#define FX_RING_SPARE    0.70f
+#define FX_BURST_SEA     1.15f
+#define FX_SHORE_REACH   0.6f  /* water this near a blast on land is rung */
+#define FX_SHORE_RINGS   0.85f /* how big those rings are, of a splash's */
 /* Birds in the forest. Only some areas of forest, FX_ROOST_AREA squares
  * across, hold birds at a time: FX_ROOST_SHARE in a hundred of them, picked
  * from where the area is and the clock, each area's turn changing every
@@ -782,6 +803,8 @@ typedef struct FxTank {
   float   hurtIn;    /* seconds until the next puff of smoke from damage */
   float   wake;      /* 0..1, how hard a boat is pushing */
   float   ringIn;    /* seconds until the next ring round it wading */
+  float   ringRun;   /* squares waded and radians turned on the spot since */
+  float   ringTurn;  /* the last ring from its hull (high and ultra) */
   float   rockAt;    /* the clock when its hull last rocked back; 0 for
                         never */
   float   markX, markZ; /* where its last track mark ended */
@@ -913,6 +936,8 @@ struct Scene3dEntityState {
                           fall where a forest goes */
   bool     skinBursts; /* the explosion is a skin's, which is drawn as at
                           high quality */
+  bool     waterFire;  /* an explosion on the water is drawn as on land as
+                          well as its splash (scene3dEntitiesSetWaterFireIn) */
   uint8_t  landing;    /* how a builder lands, SCENE3D_LANDING_* */
   /* The forest's trees (scene3dEntitiesSetTreesIn): how many kinds it
      picks between, a bit for each the skin gives, which fall whole, and
@@ -1217,6 +1242,10 @@ void scene3dEntitiesSetSwellTimeIn(Scene3dEntityState *state, float time) {
 
 void scene3dEntitiesSetStyleIn(Scene3dEntityState *state, uint32_t style) {
   fxOf(state)->miniature = style == SCENE3D_STYLE_MINIATURE;
+}
+
+void scene3dEntitiesSetWaterFireIn(Scene3dEntityState *state, bool on) {
+  fxOf(state)->waterFire = on;
 }
 
 void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin) {
@@ -1746,6 +1775,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   Scene3dFixedPoints points = es->points;
   uint32_t quality = es->quality, revision = es->marksRevision;
   bool ultra = es->ultra, skinBursts = es->skinBursts;
+  bool waterFire = es->waterFire;
   uint8_t landing = es->landing;
   bool miniature = es->miniature, treeFirs = es->treeFirs;
   bool treeTold = es->treeTold;
@@ -1767,6 +1797,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->ultra = ultra;
   es->miniature = miniature;
   es->skinBursts = skinBursts;
+  es->waterFire = waterFire;
   es->landing = landing;
   es->treeSlots = treeSlots;
   es->treeGiven = treeGiven;
@@ -2090,6 +2121,76 @@ static FxSpot *fxSpot(Scene3dEntityState *es, FxSpot *list, int count, float x,
   s->scale = 1.0f;
   s->born = es->clock;
   return s;
+}
+
+/* Whether the water's fuller rings are made: high and ultra quality. */
+static bool fxWaterRingsShown(const Scene3dEntityState *es) {
+  return es->quality == SCENE3D_QUALITY_HIGH;
+}
+
+/* How much a ring on the water still has to show, 0..1: what is left of its
+ * life, less for a gentle one. One not yet up counts its whole life. */
+static float fxRingShows(const Scene3dEntityState *es, const FxSpot *r) {
+  float age = es->clock - r->born;
+  float left = 1.0f - fmaxf(age, 0.0f) / FX_RIPPLE_LIFE;
+  return left * ((r->param & SCENE3D_RIPPLE_GENTLE) ? 0.75f : 1.0f);
+}
+
+/* A place for a ring on the water: a free one, or else the place of the
+ * ring that has least left to show. The first ring of anything always
+ * takes it; a lesser one (minor) only when that ring has no more than
+ * 1 - FX_RING_SPARE of its life left, and is not made otherwise. So a busy
+ * fight loses its gentle rings and the following rings of each set first;
+ * a first ring gives way to a newer one only once FX_RIPPLES first rings
+ * are showing at once. */
+static FxSpot *fxRingSlot(Scene3dEntityState *es, float x, float y, float z,
+                          bool minor) {
+  int i, least = 0;
+  float leastShows = 2.0f;
+  FxSpot *r;
+  for (i = 0; i < FX_RIPPLES; i++) {
+    float shows;
+    if (!es->ripple[i].used) {
+      least = i;
+      leastShows = -1.0f;
+      break;
+    }
+    shows = fxRingShows(es, &es->ripple[i]);
+    if (shows < leastShows) {
+      least = i;
+      leastShows = shows;
+    }
+  }
+  if (minor && leastShows > 1.0f - FX_RING_SPARE) return NULL;
+  r = &es->ripple[least];
+  memset(r, 0, sizeof(*r));
+  r->used = true;
+  r->pos[0] = x;
+  r->pos[1] = y;
+  r->pos[2] = z;
+  r->scale = 1.0f;
+  r->born = es->clock;
+  return r;
+}
+
+/* The rings round something that went off in the water at (x, y, z), y the
+ * water's surface: one, `delay` seconds on, at low and medium quality, as
+ * there always was; a set of FX_BURST_RINGS following one another out at
+ * high and ultra, `size` times a shell's. Returns how many were made. */
+static int fxWaterBurst(Scene3dEntityState *es, float x, float y, float z,
+                        float size, float delay) {
+  static const float kAfter[FX_BURST_RINGS] = { 0.0f, 0.28f, 0.60f };
+  static const float kSize[FX_BURST_RINGS] = { 1.0f, 0.80f, 0.62f };
+  int rings = fxWaterRingsShown(es) ? FX_BURST_RINGS : 1, k, made = 0;
+  for (k = 0; k < rings; k++) {
+    FxSpot *r = fxRingSlot(es, x, y, z, k > 0);
+    if (r == NULL) break;
+    r->born = es->clock + delay + kAfter[k];
+    r->scale = rings > 1 ? size * kSize[k] : 1.0f;
+    if (k > 0) r->param = SCENE3D_RIPPLE_GENTLE;
+    made++;
+  }
+  return made;
 }
 
 /* ---- marks on the ground ---- */
@@ -3203,7 +3304,10 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
   }
 
   /* Out of the water, the first ring as it wades in comes at once. */
-  if (boat || !isWaterKind(kind)) t->ringIn = 0.0f;
+  if (boat || !isWaterKind(kind)) {
+    t->ringIn = 0.0f;
+    t->ringRun = t->ringTurn = 0.0f;
+  }
   if (boat) {
     /* A boat leaves a wake where its stern has been, which bends as it
        turns, and pushes up white water at its bow (the model's own). */
@@ -3233,6 +3337,22 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
         r->scale = FX_RING_SCALE;
         r->param = SCENE3D_RIPPLE_GENTLE;
         t->ringIn = going ? FX_RING_SETTLE : FX_RING_STILL;
+      }
+      if (fxWaterRingsShown(es)) {
+        /* Rings from the hull as it pushes through, a little ahead of its
+           middle; and one when it swings round on the spot. */
+        t->ringRun += moved;
+        t->ringTurn = going ? 0.0f : t->ringTurn + fabsf(turned);
+        if ((going && t->ringRun >= FX_WADE_RING_EVERY) ||
+            t->ringTurn >= FX_WADE_RING_TURN) {
+          FxSpot *r = fxRingSlot(es, p->pos[0] + fx * 0.12f, y,
+                                 p->pos[2] + fz * 0.12f, true);
+          if (r != NULL) {
+            r->scale = going ? 0.45f + 0.35f * t->wake : 0.70f;
+            r->param = SCENE3D_RIPPLE_GENTLE;
+          }
+          t->ringRun = t->ringTurn = 0.0f;
+        }
       }
     }
     while (t->owed >= FX_DUST_EVERY * 0.6f && made < 2) {
@@ -3885,10 +4005,14 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
   /* On the water there is nothing for it to lie on: the hull goes down by
      the stern in a burst of spray and leaves a ring. */
   if ((t->flags & SCENE3D_ENT_ON_BOAT) || isWaterKind(kindAt(om, t->x, t->z))) {
-    FxSpot *r = fxSpot(es, es->ripple, FX_RIPPLES, t->x, t->y, t->z);
     int k;
-    r->born = es->clock + 0.2f;
-    r->scale = FX_RING_SINK;
+    if (fxWaterRingsShown(es)) {
+      fxWaterBurst(es, t->x, t->y, t->z, FX_RING_SINK, 0.2f);
+    } else {
+      FxSpot *r = fxSpot(es, es->ripple, FX_RIPPLES, t->x, t->y, t->z);
+      r->born = es->clock + 0.2f;
+      r->scale = FX_RING_SINK;
+    }
     /* 2: it was on a boat, and the boat goes down under it. */
     w->param = (uint8_t)((t->flags & SCENE3D_ENT_ON_BOAT) ? 2 : 1);
     /* A wreck on the water keeps the seconds to its next spray in its scale,
@@ -3902,6 +4026,28 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
       s->scale = 0.70f;
       s->drift[0] += sinf(turn) * 0.45f;
       s->drift[2] -= cosf(turn) * 0.45f;
+    }
+  }
+}
+
+/* An explosion on land at (x, z) with water within FX_SHORE_REACH of it, at
+ * high and ultra quality: the blast shakes the water beside it, and a set
+ * of rings, a little smaller than a splash's, goes out from the first point
+ * of water found that far from it, looking round from the north. They are
+ * laid at the water's level, so the bank, which stands over that level,
+ * hides the part of each ring that would lie on land. */
+static void fxShoreRings(Scene3dEntityState *es, const OverviewMap *om,
+                         const uint8_t *heights, float x, float z) {
+  int k;
+  if (!fxWaterRingsShown(es)) return;
+  for (k = 0; k < 8; k++) {
+    float turn = (float)k * (TWO_PI_F / 8.0f);
+    float wx = x + sinf(turn) * FX_SHORE_REACH;
+    float wz = z - cosf(turn) * FX_SHORE_REACH;
+    if (isWaterKind(kindAt(om, wx, wz))) {
+      float y = fxHeightAt(es, heights, wx, wz) + SCENE3D_RIVER_LEVEL;
+      fxWaterBurst(es, wx, y, wz, FX_SHORE_RINGS, 0.10f);
+      return;
     }
   }
 }
@@ -3951,10 +4097,14 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
   /* Marks are left only by an explosion that is in the lists, here and
      now: this is the one place a scorch or a ring is made. */
   if (onWater) {
-    FxSpot *r = fxSpot(es, es->ripple, FX_RIPPLES, x, y, z);
-    r->born = es->clock + 0.15f; /* once the splash is up */
+    /* Once the splash is up; the open sea's are bigger. */
+    fxWaterBurst(es, x, y, z,
+                 kindAt(om, x, z) == SCENE3D_GROUND_DEEP_SEA ? FX_BURST_SEA
+                                                             : 1.0f,
+                 0.15f);
   } else {
     fxScorchMark(es, heights, om, x, z);
+    fxShoreRings(es, om, heights, x, z);
   }
   if (!es->bang[slot].fresh) return true;
   /* Birds in trees on or beside it fly up. */
@@ -6847,6 +6997,23 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         if (effects && onWater) {
           p->kind = SCENE3D_MODEL_SPLASH;
           p->pos[1] = fxHeightAt(es, heights, x, z) + SCENE3D_RIVER_LEVEL;
+          if (es->waterFire) {
+            /* Drawn as on land as well, to set the two side by side. */
+            int none = FX_THROWS;
+            Scene3dPlacement *f = nextSlot(out, maxOut, count, &spare);
+            count++;
+            f->kind = SCENE3D_MODEL_EXPLOSION;
+            f->param = (uint8_t)stage;
+            f->pos[0] = x;
+            f->pos[1] = p->pos[1] - SCENE3D_RIVER_LEVEL +
+                        SCENE3D_EXPLOSION_HEIGHT;
+            f->pos[2] = z;
+            setColour(f, kScene3dColourPlain);
+            if (es->ultra) {
+              fxUltraBang(es, f, x, z, stage, false, fireball, 0.0f, om, throws,
+                          &none);
+            }
+          }
         } else {
           p->kind = SCENE3D_MODEL_EXPLOSION;
           p->pos[1] =
