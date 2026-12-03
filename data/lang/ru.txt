@@ -118,7 +118,7 @@ STR_DLGTRACKER_TRACKERPORT=Порт трекера:
 STR_DLGSYSINFO_TITLE=Сведения о системе
 STR_DLGSYSINFO_CPUUSAGE=Загрузка ЦП:
 STR_DLGSYSINFO_SIMMODELING=Моделирование симуляции:
-STR_DLGSYSINFO_COMPROCESSING=Обработка связи:
+STR_DLGSYSINFO_NETWORK=Сеть:
 STR_DLGSYSINFO_TOTAL=Всего:
 
 # TCP/IP setup dialog
@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Серверу не удалось подготовить д
 STR_DLGSYSINFO_FRAMERATE=Частота кадров:
 STR_DLGSYSINFO_GRAPHICS=Графика:
 STR_DLGSYSINFO_AITANKS=ИИ-танки:
+STR_DLGSYSINFO_HOSTSERVER=Сервер игры:
+STR_DLGSYSINFO_HOSTSERVER_TIP=Время, которое сервер, запущенный этой игрой, тратит на свои такты: сетевая работа, симуляция и мозги компьютерных игроков. Не входит во Всего выше.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Сервер:

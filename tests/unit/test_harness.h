@@ -3780,6 +3780,12 @@ int run_client_pause_state_applied(void);
  * the pauser being dropped and through a vote that returns both to the
  * lobby. */
 int run_client_pause_control_states(void);
+/* The CPU Usage rows of the System Info panel
+ * (test_client_frontend_cpu.c). */
+int run_client_frontend_cpu_percent(void);
+int run_client_frontend_cpu_figures(void);
+int run_client_frontend_cpu_exclusive(void);
+int run_client_frontend_cpu_window(void);
 int run_cmd_stdin_player_pause_ops(void);
 int run_loopback_player_pause_two_clients(void);
 int run_loopback_player_pause_survives_time_limit(void);

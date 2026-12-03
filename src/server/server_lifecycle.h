@@ -324,6 +324,15 @@ void serverLifecycleGetTickStats(double *outLastMs, double *outEwmaMs);
  * same locking rules as serverLifecycleGetTickStats. */
 void serverLifecycleGetSimStats(double *outLastMs, double *outEwmaMs);
 
+/* Total wall-clock time, in nanoseconds, serverInstanceTick has spent since
+ * the process started: every tick from its start to its end, less the time
+ * it waited for the threads mutex. Covers the whole tick — network receive
+ * and send, the simulation, the bots' brains (run on the tick's thread or
+ * on the bot pool's workers while the tick waits for them), and the
+ * WinBolo.net and tracker work. Safe to call from any thread without the
+ * server mutex; callers take the difference between two reads. */
+uint64_t serverLifecycleGetBusyNs(void);
+
 /* The worst tick recorded since the last reset, in ms, and how many ticks
  * cost at least SERVER_TICK_LENGTH ms. Both 0 until the first tick has been
  * recorded, and both describe the round in progress — the round start clears

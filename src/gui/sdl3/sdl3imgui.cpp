@@ -106,6 +106,7 @@ extern "C" {
 }
 #include "client_frontend_pause.h"  /* clientFrontPauseIsOn: the player's own pause */
 #include "client_frontend_pause_control.h"  /* clientFrontPauseControl */
+#include "client_frontend_cpu.h"  /* clientFrontCpuGet: the CPU Usage rows */
 
 /* Include input.h for keyItems — SDL3 already included, safe here */
 extern "C" {
@@ -156,10 +157,6 @@ extern "C" void windowLeaveGame(void);
  * after SDL3 is already compiled.
  * ------------------------------------------------------- */
 extern "C" int  drawGetFrameRate(void);
-extern "C" int  windowGetDrawTime(void);
-extern "C" int  windowGetSimTime(void);
-extern "C" int  windowGetNetTime(void);
-extern "C" int  windowGetAiTime(void);
 /* Dialog helpers — declared without pulling in pragma-pack headers */
 /* gameFrontSetGameOptions: now provided by gamefront.h */
 extern "C" void utilStripName(char *name);
@@ -1894,25 +1891,37 @@ static void sysInfoServerSample(ServerSim *spSim) {
 }
 
 static void renderSysInfoContent(void) {
-    float drawPct  = (windowGetDrawTime() / 1000.0f) * 100.0f;
-    float simPct   = (windowGetSimTime()  / 1000.0f) * 100.0f;
-    float netPct   = (windowGetNetTime()  / 1000.0f) * 100.0f;
-    float aiPct    = (windowGetAiTime()   / 1000.0f) * 100.0f;
-    float totalPct = drawPct + simPct + netPct + aiPct;
-
-    ImGui::Text("%s %d fps", langGetText(STR_DLGSYSINFO_FRAMERATE), drawGetFrameRate());
-    ImGui::Separator();
-    ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_CPUUSAGE));
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_GRAPHICS), drawPct);
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_SIMMODELING), simPct);
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_COMPROCESSING), netPct);
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_AITANKS), aiPct);
-    ImGui::Separator();
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_TOTAL), totalPct);
+    /* Each row is the share of the last second of real time spent on that
+     * work (client_frontend_cpu.h). Total is the sum of the four rows above
+     * it, all timed on the main thread. */
+    ClientFrontCpuFigures cpu;
+    clientFrontCpuGet(&cpu);
 
     /* The local server sim, when this process hosts one (single-player or
      * local listen-server); NULL for a game joined on a remote server. */
     ServerSim *spSim = gameFrontGetServerSim();
+
+    ImGui::Text("%s %d fps", langGetText(STR_DLGSYSINFO_FRAMERATE), drawGetFrameRate());
+    ImGui::Separator();
+    ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_CPUUSAGE));
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_GRAPHICS),
+                cpu.pct[CLIENT_FRONT_CPU_GRAPHICS]);
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_SIMMODELING),
+                cpu.pct[CLIENT_FRONT_CPU_SIM]);
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_NETWORK),
+                cpu.pct[CLIENT_FRONT_CPU_NET]);
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_AITANKS),
+                cpu.pct[CLIENT_FRONT_CPU_AI]);
+    ImGui::Separator();
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_TOTAL),
+                cpu.mainThreadPct);
+    /* The hosted server's tick, below the Total and not part of it: on the
+     * desktop and Android it runs on a thread of its own. */
+    if (spSim != NULL) {
+        ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_HOSTSERVER),
+                    cpu.pct[CLIENT_FRONT_CPU_SERVER]);
+        ImGui::SetItemTooltip("%s", langGetText(STR_DLGSYSINFO_HOSTSERVER_TIP));
+    }
 
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
     /* Memory sits above the server telemetry because it is the smaller
