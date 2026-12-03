@@ -1273,6 +1273,28 @@ static bool popOutGeometryIsOsManaged(const PopOutWindow *pw) {
     return (SDL_GetWindowFlags(pw->window) & POPOUT_OS_MANAGED_FLAGS) != 0;
 }
 
+/* True when at least one pop-out window is open, shown and not minimised.
+ * Every pop-out is in s_popOuts: the five panels, the map overview, each
+ * script's scenario panel and the Scenario Text window. `open` says the
+ * player or the game has the pop-out up; the window's own flags say whether
+ * the OS is showing it, since a pop-out can be minimised on its own and a
+ * scenario pop-out is created hidden and shown a moment later.
+ *
+ * The desktop game loop asks this while the game window is minimised. The
+ * pop-outs are drawn and presented from inside sdl3ImguiPumpAndRender, so
+ * the loop has to keep drawing frames while one can be seen. Always false
+ * where there are no pop-outs (the web, iOS, Android): none is ever opened. */
+bool sdl3ImguiAnyPopoutVisible(void) {
+    for (PopOutWindow *pw : s_popOuts) {
+        if (!pw->open || !pw->window) continue;
+        if ((SDL_GetWindowFlags(pw->window) &
+             (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Whether a remembered overview rect can still be handed back. A rect saved
  * from before the full screen guard in the resize handler is the display's
  * own — as big as the display, at its origin, which on macOS is up under the
@@ -11012,14 +11034,19 @@ static void dropStrayTextInput(void) {
 #endif
 }
 
-void sdl3ImguiPumpAndRender(ClientSim *cs) {
+/* The work of sdl3ImguiPumpAndRender that is not drawing. It is a function of
+ * its own because the desktop game loop calls it alone on a pass that draws
+ * no frame (the game window is minimised). Nothing here may start an ImGui
+ * frame, queue ImGui input or touch a renderer: on such a pass no frame
+ * follows to use any of it. */
+void sdl3ImguiPumpNoDraw(ClientSim *cs) {
     /* The preferences' trailing write and the window-settings dirty flag,
-     * once a frame in a game. Here and not in sdl3ImguiProcessEvents because
+     * once a pass in a game. Here and not in sdl3ImguiProcessEvents because
      * every driver's game loop calls this, and the touch layouts (iOS,
      * Android) handle their own events: from there a setting changed in a
      * game reached the disk only when the game ended. The throttle in
      * gameFrontSaveWindowSettings drops moves/resizes that arrive inside its
-     * 500ms window, so pumping each frame also flushes the trailing event in
+     * 500ms window, so pumping each pass also flushes the trailing event in
      * a drag burst once idle. */
     gameFrontPumpDirty();
 
@@ -11066,10 +11093,6 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        and the input wiring downstream). */
     update_steam_input_action_set(cs);
 
-    /* Feed ImGui gamepad nav from Steam Input on Path A — must run
-       before NewFrame so the events are visible to ImGui this frame. */
-    imguiSteamNavFeedCurrentContext();
-
 #ifdef __APPLE__
     if (!uiModeIsTablet()) {
         MacMenuState mms = {};
@@ -11077,6 +11100,20 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         mac_menubar_refresh(&mms);
     }
 #endif
+}
+
+void sdl3ImguiPumpAndRender(ClientSim *cs) {
+    /* The part that is not drawing: the preferences' write, the per-frame
+       mirrors, the Steam Input action set and the macOS menu bar. */
+    sdl3ImguiPumpNoDraw(cs);
+
+    if (!s_window || !s_renderer) return;
+
+    /* Feed ImGui gamepad nav from Steam Input on Path A — must run
+       before NewFrame so the events are visible to ImGui this frame. It
+       queues ImGui input, so it belongs to the part that draws: on a pass
+       with no frame the events would queue with no frame to take them. */
+    imguiSteamNavFeedCurrentContext();
 
     /* Apply a pending UI-scale change here — after the previous frame's
        SDL_RenderPresent and before this frame's NewFrame — so rebuilding the

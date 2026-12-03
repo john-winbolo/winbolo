@@ -66,6 +66,23 @@ void sdl3ImguiProcessEvents(struct ClientSim *cs);
 void sdl3ImguiResetFrameState(void);
 
 void sdl3ImguiPumpAndRender(struct ClientSim *cs);
+
+/* The work sdl3ImguiPumpAndRender does that is not drawing, for a pass of
+   the game loop that draws no frame: the preferences' trailing write, the
+   per-frame mirrors of the sim, the Steam Input action set and the macOS
+   menu bar refresh. sdl3ImguiPumpAndRender calls it first, so a loop calls
+   one or the other on a pass, never both. Starts no ImGui frame, queues no
+   ImGui input and touches no renderer. */
+void sdl3ImguiPumpNoDraw(struct ClientSim *cs);
+
+/* True when at least one pop-out window of the game (a panel, the map
+   overview, a scenario panel or the Scenario Text window) is open, shown
+   and not minimised. Pop-outs are drawn and presented by
+   sdl3ImguiPumpAndRender, so while this is true the game loop must keep
+   drawing frames even when the game window is minimised. Always false
+   where there are no pop-outs (the web, iOS, Android). */
+bool sdl3ImguiAnyPopoutVisible(void);
+
 void sdl3ImguiClearNavFocus(void);
 
 /*********************************************************

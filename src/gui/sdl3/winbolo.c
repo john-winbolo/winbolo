@@ -886,6 +886,33 @@ int main(int argc, char *argv[]) {
           continue;
         }
 
+        /* The game window is minimised and no pop-out window can be seen:
+           nothing is drawn on this pass. Skipped are the frame draw, the
+           status panel redraw, the ImGui frame (the pop-outs are drawn
+           inside it, which is why a visible pop-out keeps the loop drawing)
+           and the present. Still run are everything above this point
+           (events, so the event that restores the window is seen, the Steam
+           callbacks, the tick and the voice work), the preferences' write,
+           the Steam Input action set, the Mac menu bar, the two polls, and
+           the tick and the voice work again inside the wait.
+           The wait is 10 ms in every Frame rate choice, so the loop uses
+           almost no CPU while hidden; without it a present on a minimised
+           window can return at once and the loop would use a whole core.
+           The status draw hold opened above stays open: panel draws asked
+           for while hidden stay pending until the first frame drawn after
+           the window is shown again, which repaints the panels or has them
+           redrawn once. No graphics time is counted for this pass. */
+        if (frameLimitMainWindowMinimised() && !sdl3ImguiAnyPopoutVisible()) {
+          sdl3ImguiPumpNoDraw(cs);
+          clientFrontPollScenarioPlayer();
+          windowSaveMapPoll(cs);
+          (void)frameLimitHiddenWait(windowFrameWaitSlice, cs);
+          if (finishedLoop) {
+            done = TRUE;
+          }
+          continue;
+        }
+
         /* The frame is redrawn on every pass round the loop. How long a
            pass takes is decided by frame_limit.c from the Frame rate
            setting: vsync, a wait after the present, or neither.
@@ -1174,11 +1201,11 @@ static void windowTickAndVoice(ClientSim *cs) {
 }
 
 /* -------------------------------------------------------
- * windowFrameWaitSlice — called by frameLimitFrameEnd between
- * the slices of the frame wait (a FrameLimitSliceFn); ctx is
- * the ClientSim. Runs the tick and the voice work, and ends
- * the wait when the loop is finishing or the game has gone
- * back to the lobby.
+ * windowFrameWaitSlice — called by frameLimitFrameEnd and
+ * frameLimitHiddenWait between the slices of their wait (a
+ * FrameLimitSliceFn); ctx is the ClientSim. Runs the tick
+ * and the voice work, and ends the wait when the loop is
+ * finishing or the game has gone back to the lobby.
  * ------------------------------------------------------- */
 static bool windowFrameWaitSlice(void *ctx) {
   ClientSim *cs = (ClientSim *)ctx;

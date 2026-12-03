@@ -70,11 +70,12 @@ void frameLimitSetChoice(FrameLimit limit);
  * Returns true only when slice ended the wait early. */
 bool frameLimitFrameEnd(FrameLimitSliceFn slice, void *ctx);
 
-/* Called by the game loop in place of drawing while its window is hidden.
- * Waits 10 ms in two slices with slice(ctx) called between them, whether or
- * not entered, and forgets the pacer's deadline and the measured frame
- * times so the first frame drawn afterwards starts from nothing. Returns
- * true only when slice ended the wait early. */
+/* Called by the game loop in place of drawing on a pass where its window
+ * is minimised and no pop-out window is visible. Waits 10 ms in two slices
+ * with slice(ctx) called between them, whether or not entered, and forgets
+ * the pacer's deadline and the measured frame times so the first frame
+ * drawn afterwards starts from nothing. Returns true only when slice ended
+ * the wait early. */
 bool frameLimitHiddenWait(FrameLimitSliceFn slice, void *ctx);
 
 /* Called by a dialog's loop after its present. Does nothing when not
