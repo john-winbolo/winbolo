@@ -146,10 +146,6 @@ list(FILTER LV_SOURCES EXCLUDE REGEX ".*dns\\.c$")
 # lv_embed_stubs.c belongs to clients that embed only the reel; main_wasm.c
 # and the ImGui panels below define the same functions here.
 list(FILTER LV_SOURCES EXCLUDE REGEX ".*lv_embed_stubs\\.c$")
-# lv_image.c is the desktop viewer's -image flag (main.c), which needs SDL's
-# dummy video driver and a software renderer; the web viewer has no command
-# line to ask for it.
-list(FILTER LV_SOURCES EXCLUDE REGEX ".*logviewer/lv_image\\.c$")
 
 # Exclude files not needed in LogViewer
 list(FILTER LV_SOURCES EXCLUDE REGEX ".*memoryblock\\.c$")

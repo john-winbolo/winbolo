@@ -101,10 +101,8 @@ static SDL_Texture *textureItems = NULL;
  * 16 px square of the game's art is 16 * scale pixels of the sheet. The
  * viewer wants LV_SHEET_SCALE_WANTED; s_sheetScale is the scale textureTiles
  * was really built at, which is less when the renderer cannot hold a sheet
- * that large (buildTileAtlas). The -image tool can ask for another scale
- * (lv_drawSetImageSheetScale). */
+ * that large (buildTileAtlas). */
 #define LV_SHEET_SCALE_WANTED 4
-static int s_sheetScaleWanted = LV_SHEET_SCALE_WANTED;
 static int s_sheetScale = 1;
 
 /* Render Target (back buffer equivalent). It is drawn at s_targetScale
@@ -277,9 +275,6 @@ bool scnPanelColourRGBA(uint8_t index, uint8_t *r, uint8_t *g, uint8_t *b,
 #define LV_SCN_MARKER_POINT_W   0.30f
 #define LV_SCN_MARKER_POINT_GAP 0.12f
 
-/* lv_drawSetImageClock (draw.h): the -image tool's fixed time. */
-static bool s_imageClock = FALSE;
-
 void lv_drawScnMarker(SDL_Renderer *renderer, BYTE colour,
                       float cx, float cy, float tileW, float tileH,
                       uint32_t nowMs) {
@@ -291,7 +286,6 @@ void lv_drawScnMarker(SDL_Renderer *renderer, BYTE colour,
 
     if (renderer == NULL || tileW <= 0.0f || tileH <= 0.0f) return;
     if (!scnPanelColourRGBA(colour, &r, &g, &b, &a)) return;
-    if (s_imageClock) nowMs = 0u;  /* the -image tool's game view (temporary) */
 
     /* A cosine, so the turn at each end breathes rather than ticks. */
     phase  = fmodf((float)nowMs, LV_SCN_MARKER_BREATH_MS) /
@@ -411,7 +405,7 @@ void lv_drawRegion(SDL_Renderer *renderer, float x, float y, float w, float h,
 
 void lv_drawScnMarkers(SDL_Renderer *renderer, float mapX, float mapY,
                        float tileW, float tileH, const SDL_Rect *squares) {
-    uint32_t now = s_imageClock ? 0u : (uint32_t)SDL_GetTicks();
+    uint32_t now = (uint32_t)SDL_GetTicks();
     BYTE id;
 
     for (id = 0; id < SCN_MARKERS_MAX; id++) {
@@ -500,12 +494,6 @@ void lv_drawSetEmbedViewport(int w, int h) {
 void lv_drawGetGameTargetSize(int *outW, int *outH) {
     if (outW != NULL) *outW = targetWidth;
     if (outH != NULL) *outH = targetHeight;
-}
-
-/* lv_drawSetImageSheetScale (draw.h): the -image tool's sheet scale. */
-void lv_drawSetImageSheetScale(int scale) {
-    if (scale <= 0 || scale > LV_SHEET_SCALE_WANTED) scale = LV_SHEET_SCALE_WANTED;
-    s_sheetScaleWanted = scale;
 }
 
 /* Vertical offset the game area starts at inside the viewer's own window.
@@ -1030,14 +1018,14 @@ static uint64_t lvActiveSkinSerial(void) {
 }
 
 /* Build the unified tile atlas (SVG/PNG/BMP combined sheet) at
- * s_sheetScaleWanted, or at the largest scale under it whose sheet the
+ * LV_SHEET_SCALE_WANTED, or at the largest scale under it whose sheet the
  * renderer can hold, and put the scale it was built at in *scaleOut.
  * Returns NULL on failure. The render target is drawn at up to that scale
  * (lvTargetScale), so the art a skin has finer than 16 px a square shows
  * when the map is zoomed in. */
 static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer, int *scaleOut) {
     int maxPx = (s_maxTexturePx > 0) ? s_maxTexturePx : LV_TARGET_SAFE_MAX_PX;
-    int scale = s_sheetScaleWanted;
+    int scale = LV_SHEET_SCALE_WANTED;
     SDL_Surface *sheet = NULL;
 
     s_tilesSkinSerial = lvActiveSkinSerial();
@@ -1329,10 +1317,6 @@ void lv_drawResizeRenderTarget(void) {
 
 int lv_drawGetTargetWidth(void) { return targetWidth; }
 int lv_drawGetTargetHeight(void) { return targetHeight; }
-
-void lv_drawSetImageClock(BYTE fixed) {
-    s_imageClock = fixed ? TRUE : FALSE;
-}
 
 /* The declared regions' names as the overview draws them, rendered once and
  * kept: the overview repaints often while playing, and a region's name does

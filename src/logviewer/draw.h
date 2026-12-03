@@ -198,18 +198,6 @@ BYTE lv_drawGetBaseNumbers(void);
 void lv_drawSetHitBoxes(BYTE on);
 BYTE lv_drawGetHitBoxes(void);
 
-/* Set by the -image tool (lv_image.c) only: the breathing of the scenario
- * markers is drawn at time 0 instead of the wall clock, so two pictures of
- * the same moment have the same bytes. Temporary; it goes with that tool. */
-void lv_drawSetImageClock(BYTE fixed);
-
-/* Set by the -image tool (lv_image.c) only, before lv_drawSetupWithHandles:
- * the scale the tile sheet is built at, 1 to 4; 0 puts back the viewer's
- * own (4). The render target is never drawn at more than the sheet's scale,
- * so at 1 every picture is drawn at 16 target pixels a square, whatever the
- * zoom. Temporary; it goes with that tool. */
-void lv_drawSetImageSheetScale(int scale);
-
 /* Target pixels per art pixel: the scale the render target is drawn at, so
  * a map square is 16 times this target pixels. It is the zoom the map has on
  * the display (the zoom times the display's pixel density) rounded up, at
@@ -420,8 +408,7 @@ void lv_drawRegion(struct SDL_Renderer *renderer, float x, float y,
 *  NULL, a marker on a map square outside it (x, y, w, h in
 *  map squares) is skipped; NULL draws them all and leaves
 *  the trimming to the renderer's clip. The markers breathe
-*  on the wall clock, or are held at time 0 while
-*  lv_drawSetImageClock has fixed it.
+*  on the wall clock.
 *********************************************************/
 void lv_drawScnMarkers(struct SDL_Renderer *renderer, float mapX, float mapY,
                        float tileW, float tileH,

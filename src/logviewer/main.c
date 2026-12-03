@@ -34,7 +34,6 @@
 #include <SDL3/SDL.h>
 #include "logviewer.h"
 #include "lv_dump.h"
-#include "lv_image.h"
 #include "../common/wb_log.h"
 #include "../common/prefs.h"
 #include "../gui/sdl3/skin_source.h"
@@ -76,14 +75,6 @@ int main(int argc, char *argv[]) {
     atexit(wb_log_shutdown);
 
     lv_platform_config_init("LogViewer");
-
-    /* "-image <prefix> <log> ..." writes two pictures of the map and ends,
-       with no window on the screen (lv_image.h). Before the preferences
-       document is loaded, so no setting of the player's reaches the
-       pictures. */
-    if (lvImageWanted(argc, argv)) {
-        return lvImageMain(argc, argv);
-    }
 
     /* Load the process-global preferences document the shared winbolonet code
      * reads through. Mirror platform_config's SDL_GetPrefPath WinBolo location
