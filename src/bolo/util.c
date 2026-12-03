@@ -89,9 +89,6 @@ void utilCalcDistanceHP(int32_t *xStep, int32_t *yStep, TURNTYPE angle, int spee
 }
 
 
-/* utilGetDir is in util_dir.c, which the standalone and web Log Viewers
- * compile on their own. */
-
 /*********************************************************
 *NAME:          utilGet16Dir
 *AUTHOR:        John Morrison
