@@ -298,6 +298,20 @@ logged about it, so check your sizes against this table yourself.
 
 `grass`, `swamp`, `rubble`, `crater`, `crater_single`, `mine`, `shot_building`
 
+`crater_above`, `crater_aboveleft`, `crater_aboveright`, `crater_below`,
+`crater_bottomleft`, `crater_bottomright`, `crater_left`, `crater_right`,
+`crater_horizontal`, `crater_vertical`, `crater_edge_above`,
+`crater_edge_below`, `crater_edge_left`, `crater_edge_right`, `crater_middle`
+
+Neighbouring craters join into one patch, and these are its pieces, each
+named for the sides it opens onto (`crater_edge_above` sits on the top edge
+of a patch and is closed above only). A side opens onto another crater, a
+river, deep sea or a boat; every other terrain, road and bridges included,
+closes it. A crater with every side closed draws as `crater`. A skin that
+draws `crater` but not these pieces shows its `crater` on every crater
+square, and these pieces are never cut from a whole sheet: name them as
+files to draw them.
+
 `forest`, `forest_above`, `forest_aboveleft`, `forest_aboveright`,
 `forest_below`, `forest_bottomleft`, `forest_bottomright`, `forest_left`,
 `forest_right`, `forest_single`

@@ -321,6 +321,25 @@
 #define FOREST_LEFT 171
 #define FOREST_RIGHT 172
 
+/* Craters: the same numbers as the game's tilenum.h, where the pieces are
+ * described. */
+#define CRATER_SINGLE 173
+#define CRATER_BR 174
+#define CRATER_BL 175
+#define CRATER_AL 176
+#define CRATER_AR 177
+#define CRATER_ABOVE 178
+#define CRATER_BELOW 179
+#define CRATER_LEFT 180
+#define CRATER_RIGHT 181
+#define CRATER_HORZ 182
+#define CRATER_VERT 183
+#define CRATER_EDGE_ABOVE 184
+#define CRATER_EDGE_BELOW 185
+#define CRATER_EDGE_LEFT 186
+#define CRATER_EDGE_RIGHT 187
+#define CRATER_MIDDLE 188
+
 /* Boats */
 #define BOAT_0 138
 #define BOAT_1 139

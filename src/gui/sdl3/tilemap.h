@@ -351,6 +351,21 @@ static const TileMapEntry gTileMap[] = {
 
     /* ---- Crater variants (y=160 area) ---- */
     { "crater_single",         CRATER_SINGLE_X,   CRATER_SINGLE_Y,   16, 16 },
+    { "crater_bottomright",    CRATER_BR_X,       CRATER_BR_Y,       16, 16 },
+    { "crater_bottomleft",     CRATER_BL_X,       CRATER_BL_Y,       16, 16 },
+    { "crater_aboveleft",      CRATER_AL_X,       CRATER_AL_Y,       16, 16 },
+    { "crater_aboveright",     CRATER_AR_X,       CRATER_AR_Y,       16, 16 },
+    { "crater_right",          CRATER_RIGHT_X,    CRATER_RIGHT_Y,    16, 16 },
+    { "crater_left",           CRATER_LEFT_X,     CRATER_LEFT_Y,     16, 16 },
+    { "crater_below",          CRATER_BELOW_X,    CRATER_BELOW_Y,    16, 16 },
+    { "crater_above",          CRATER_ABOVE_X,    CRATER_ABOVE_Y,    16, 16 },
+    { "crater_horizontal",     CRATER_HORZ_X,     CRATER_HORZ_Y,     16, 16 },
+    { "crater_vertical",       CRATER_VERT_X,     CRATER_VERT_Y,     16, 16 },
+    { "crater_edge_above",     CRATER_EDGE_ABOVE_X, CRATER_EDGE_ABOVE_Y, 16, 16 },
+    { "crater_edge_below",     CRATER_EDGE_BELOW_X, CRATER_EDGE_BELOW_Y, 16, 16 },
+    { "crater_edge_left",      CRATER_EDGE_LEFT_X, CRATER_EDGE_LEFT_Y, 16, 16 },
+    { "crater_edge_right",     CRATER_EDGE_RIGHT_X, CRATER_EDGE_RIGHT_Y, 16, 16 },
+    { "crater_middle",         CRATER_MIDDLE_X,   CRATER_MIDDLE_Y,   16, 16 },
 
     /* ---- Shells (irregular sizes, packed region) ---- */
     { "shell_00",              SHELL_0_X,         SHELL_0_Y,         SHELL_0_WIDTH,  SHELL_0_HEIGHT  },

@@ -573,17 +573,35 @@ BYTE screenCalcForest(BYTE aboveLeft, BYTE above, BYTE aboveRight, BYTE left, BY
   return returnValue;
 }
 
+/* Whether a crater opens onto a side holding this terrain: another
+ * crater, mined or not, or water (river, deep sea or a boat). The callers
+ * pass a mined square without its mine and a base as ROAD, so a base, like
+ * road or a bridge, does not join. */
+static bool craterSideJoins(BYTE terrain) {
+  return terrain == CRATER || terrain == MINE_CRATER || terrain == RIVER ||
+         terrain == DEEP_SEA || terrain == BOAT;
+}
+
 /*********************************************************
 *NAME:          screenCalcCrater
 *AUTHOR:        John Morrison
 *CREATION DATE: 30/01/02
 *LAST MODIFIED: 30/01/02
 *PURPOSE:
-*  Returns the forest type of a square
+*  Returns the crater tile of a square: one of sixteen
+*  pieces, chosen by which of the four sides it opens onto.
+*  A side opens when it holds another crater, river, deep
+*  sea (which includes off the map) or a boat, so a group
+*  of craters draws as one dug-out patch that runs into the
+*  water. Any other side, road and bridges included, is
+*  closed. The diagonal squares are not looked at. The
+*  callers pass a mined crater as CRATER, so a mine, seen
+*  or not, never changes the tile. A crater with every side
+*  closed is the plain CRATER tile.
 *
 *ARGUMENTS:
-*  aboveLeft  - The square above left 
-*  above      - The square above 
+*  aboveLeft  - The square above left
+*  above      - The square above
 *  aboveRight - The square above right
 *  left       - The square left
 *  right      - The square right
@@ -592,28 +610,39 @@ BYTE screenCalcForest(BYTE aboveLeft, BYTE above, BYTE aboveRight, BYTE left, BY
 *********************************************************/
 BYTE screenCalcCrater(BYTE aboveLeft, BYTE above, BYTE aboveRight, BYTE left, BYTE right, BYTE belowLeft, BYTE below, BYTE belowRight) {
 /* NOTE: belowLeft, belowRight, aboveLeft, aboveRight UNUSED */
-  BYTE returnValue; /* Value to return */
+  /* Indexed by the open sides: 1 above, 2 below, 4 left, 8 right */
+  static const BYTE pieces[16] = {
+    CRATER,            /* none */
+    CRATER_ABOVE,      /* above */
+    CRATER_BELOW,      /* below */
+    CRATER_VERT,       /* above, below */
+    CRATER_LEFT,       /* left */
+    CRATER_AL,         /* above, left */
+    CRATER_BL,         /* below, left */
+    CRATER_EDGE_RIGHT, /* above, below, left */
+    CRATER_RIGHT,      /* right */
+    CRATER_AR,         /* above, right */
+    CRATER_BR,         /* below, right */
+    CRATER_EDGE_LEFT,  /* above, below, right */
+    CRATER_HORZ,       /* left, right */
+    CRATER_EDGE_BELOW, /* above, left, right */
+    CRATER_EDGE_ABOVE, /* below, left, right */
+    CRATER_MIDDLE      /* all four */
+  };
+  int open = 0; /* The sides the crater opens onto */
 
-  returnValue = CRATER;
-  return returnValue;
-  if (above != CRATER && left != CRATER && right == CRATER && below == CRATER) {
-    returnValue = CRATER_BR;
-  } else if (above != CRATER && left == CRATER && right != CRATER && below == CRATER) {
-    returnValue = CRATER_BL;
-  } else if (above == CRATER && left == CRATER && right != CRATER && below != CRATER) {
-    returnValue = CRATER_AL;
-  } else if (above == CRATER && left != CRATER && right == CRATER && below != CRATER) {
-    returnValue = CRATER_AR;
-  } else if (above == CRATER && left != CRATER && right != CRATER && below != CRATER) {
-    returnValue = CRATER_ABOVE;
-  } else if (above != CRATER && left != CRATER && right != CRATER && below == CRATER) {
-    returnValue = CRATER_BELOW;
-  } else if (above != CRATER && left == CRATER && right != CRATER && below != CRATER) {
-    returnValue = CRATER_LEFT;
-  } else if (above != CRATER && left != CRATER && right == CRATER && below != CRATER) {
-    returnValue = CRATER_RIGHT;
-  } else if (above != CRATER && below != CRATER && left != CRATER && right != CRATER) {
-    returnValue = CRATER_SINGLE;
+  (void)aboveLeft; (void)aboveRight; (void)belowLeft; (void)belowRight;
+  if (craterSideJoins(above)) {
+    open |= 1;
   }
-  return returnValue;
+  if (craterSideJoins(below)) {
+    open |= 2;
+  }
+  if (craterSideJoins(left)) {
+    open |= 4;
+  }
+  if (craterSideJoins(right)) {
+    open |= 8;
+  }
+  return pieces[open];
 }

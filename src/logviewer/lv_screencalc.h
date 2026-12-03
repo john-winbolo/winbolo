@@ -153,4 +153,23 @@ BYTE lv_screenCalcDeepSea(BYTE aboveLeft, BYTE above, BYTE aboveRight, BYTE left
 *********************************************************/
 BYTE lv_screenCalcForest(BYTE aboveLeft, BYTE above, BYTE aboveRight, BYTE left, BYTE right, BYTE belowLeft, BYTE below, BYTE belowRight);
 
+/*********************************************************
+*NAME:          lv_screenCalcCrater
+*AUTHOR:        John Morrison
+*CREATION DATE: 30/01/02
+*LAST MODIFIED: 30/01/02
+*PURPOSE:
+*  Returns the crater tile of a square
+*
+*ARGUMENTS:
+*  aboveLeft  - The square above left
+*  above      - The square above
+*  aboveRight - The square above right
+*  left       - The square left
+*  right      - The square right
+*  belowLeft  - The square below left
+*  belowRight - The square below right
+*********************************************************/
+BYTE lv_screenCalcCrater(BYTE aboveLeft, BYTE above, BYTE aboveRight, BYTE left, BYTE right, BYTE belowLeft, BYTE below, BYTE belowRight);
+
 #endif /* SCREEN_CALC_H */

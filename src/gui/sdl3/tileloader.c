@@ -370,6 +370,14 @@ static void rotateRGBA(const unsigned char *src, unsigned char *dst,
     }
 }
 
+/* The crater pieces: crater_single and every piece craters join with. Their
+ * slots on the built-in sheet hold filler, not crater art, and so does any
+ * whole sheet made from it, so a skin's whole sheet is never cut for them;
+ * only a file the skin names after the piece is. */
+static bool isCraterPieceSprite(const char *name) {
+    return SDL_strncmp(name, "crater_", 7) == 0;
+}
+
 /* Index of a sprite in gTileMap[] by name, -1 when there is none.  The
  * sixteen frames of one group are neither adjacent nor in order in the
  * table, so every frame is found by name rather than by offset. */
@@ -1211,7 +1219,7 @@ static SDL_Surface *buildSheet(struct SkinSource *skin, int tileSize, int mode,
                 }
             }
 
-            if (!loaded &&
+            if (!loaded && !isCraterPieceSprite(e->name) &&
                 blitSheetSprite(sheet, skinSheet, e, scale, skinSheetDensity)) {
                 loaded = true;
                 skinSheetCount++;
@@ -1244,6 +1252,25 @@ static SDL_Surface *buildSheet(struct SkinSource *skin, int tileSize, int mode,
         /* Fall back to BMP — data/skin.bmp is always drawn at 1x. */
         if (!loaded && blitSheetSprite(sheet, bmp, e, scale, 1)) {
             bmpCount++;
+        }
+    }
+
+    /* A skin that draws its own crater but not the pieces craters join with
+       keeps that crater on every crater square, as it did before craters
+       joined, rather than mixing its crater with the built-in pieces. */
+    int craterIdx = tileMapIndexOf("crater");
+    if (craterIdx >= 0 && skinSupplied[craterIdx] && tmpBuf) {
+        const TileMapEntry *c = &gTileMap[craterIdx];
+        int cw = c->width * scale;
+        int ch = c->height * scale;
+        readSheetRGBA(sheet, c->sheetX * scale, c->sheetY * scale, cw, ch,
+                      tmpBuf);
+        for (int i = 0; gTileMap[i].name != NULL; i++) {
+            const TileMapEntry *e = &gTileMap[i];
+            if (!isCraterPieceSprite(e->name) || skinSupplied[i]) continue;
+            if (e->width != c->width || e->height != c->height) continue;
+            blitRGBA(sheet, e->sheetX * scale, e->sheetY * scale, cw, ch,
+                     tmpBuf);
         }
     }
 

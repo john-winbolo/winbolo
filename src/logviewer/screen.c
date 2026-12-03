@@ -2309,6 +2309,9 @@ static BYTE lv_screenCalcGround(BYTE xValue, BYTE yValue, bool *mineOut) {
   case BOAT:
     returnValue = lv_screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
     break;
+  case CRATER:
+    returnValue = lv_screenCalcCrater(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
   default:
     returnValue = currentPos;
     break;

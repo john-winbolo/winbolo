@@ -227,7 +227,7 @@ Scene3dGroundKind scene3dGroundKindOfTile(uint8_t tile) {
   if (tile >= BOAT_0 && tile <= BOAT_8) return SCENE3D_GROUND_BOAT;
   if (tile >= PILL_GOOD_15 && tile <= PILL_GOOD_0) return SCENE3D_GROUND_PILL;
   if (tile >= FOREST_SINGLE && tile <= FOREST_RIGHT) return SCENE3D_GROUND_FOREST;
-  if (tile >= CRATER_SINGLE && tile <= CRATER_RIGHT) return SCENE3D_GROUND_CRATER;
+  if (tile >= CRATER_SINGLE && tile <= CRATER_MIDDLE) return SCENE3D_GROUND_CRATER;
   return SCENE3D_GROUND_GRASS;
 }
 

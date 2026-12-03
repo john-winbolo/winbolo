@@ -1160,6 +1160,10 @@ int run_scene3d_ground_tiles(void) {
     UT_ASSERT(scene3dGroundKindOfTile(FOREST_RIGHT) == SCENE3D_GROUND_FOREST);
     UT_ASSERT(scene3dGroundKindOfTile(CRATER_SINGLE) == SCENE3D_GROUND_CRATER);
     UT_ASSERT(scene3dGroundKindOfTile(CRATER_RIGHT) == SCENE3D_GROUND_CRATER);
+    /* Every piece craters join with is a crater too. */
+    for (tile = CRATER_SINGLE; tile <= CRATER_MIDDLE; tile++) {
+        UT_ASSERT(scene3dGroundKindOfTile((uint8_t)tile) == SCENE3D_GROUND_CRATER);
+    }
     UT_ASSERT(scene3dGroundKindOfTile(BASE_GOOD) == SCENE3D_GROUND_BASE);
     UT_ASSERT(scene3dGroundKindOfTile(BASE_NEUTRAL) == SCENE3D_GROUND_BASE);
     UT_ASSERT(scene3dGroundKindOfTile(BASE_EVIL) == SCENE3D_GROUND_BASE);

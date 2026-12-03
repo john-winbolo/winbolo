@@ -5320,6 +5320,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Needs the tile loader itself, which no other unit test pulls in.
     tests/unit/test_skin_density.c
     src/gui/sdl3/tileloader.c
+    # Crater tile lookup over all sixteen neighbour patterns, the log
+    # viewer's copy of it, and the sprite slots the pieces draw from.
+    tests/unit/test_screencalc_crater.c
     # The colour left under the built sheet's transparency, and the bleed
     # that takes it out. Runs on the real data/svg art beside the binary.
     tests/unit/test_sheet_bleed.c
@@ -7558,6 +7561,10 @@ set(_unit_test_names
     screencalc_river_road_counts_as_water
     screencalc_river_arms_of_road_centred_cross
     screencalc_river_copies_agree
+    screencalc_crater_patterns
+    screencalc_crater_neighbour_kinds
+    screencalc_crater_copies_agree
+    screencalc_crater_sprites
     mdns_discovery
     mdns_discovery_aaaa_only
     mdns_discovery_both_prefers_v4

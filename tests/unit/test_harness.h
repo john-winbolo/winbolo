@@ -3215,6 +3215,17 @@ int run_screencalc_river_road_counts_as_water(void);
 int run_screencalc_river_arms_of_road_centred_cross(void);
 int run_screencalc_river_copies_agree(void);
 
+/* Crater tile lookup (test_screencalc_crater.c): the sixteen patterns of
+ * open sides each pick their own piece, a side opens onto a crater, mined
+ * crater, river, deep sea or boat and no other terrain, the diagonals never
+ * matter, the log viewer's copy agrees with the game's, every
+ * piece has a named sprite slot, and a skin with only its own crater gets
+ * that crater in every piece slot. */
+int run_screencalc_crater_patterns(void);
+int run_screencalc_crater_neighbour_kinds(void);
+int run_screencalc_crater_copies_agree(void);
+int run_screencalc_crater_sprites(void);
+
 /* Smart-ping pure headers and wire shape (test_ping.c): the chord packing
  * and its exact-modifier match rule, the pie's slice selection including the
  * wrap at the top and the dead zone, the off-screen edge marker on all four

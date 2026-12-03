@@ -581,3 +581,70 @@ BYTE lv_screenCalcForest(BYTE aboveLeft, BYTE above, BYTE aboveRight, BYTE left,
   }
   return returnValue;
 }
+
+/* Whether a crater opens onto a side holding this terrain: another
+ * crater, mined or not, or water (river, deep sea or a boat). The callers
+ * pass a mined square without its mine and a base as ROAD, so a base, like
+ * road or a bridge, does not join. */
+static bool lv_craterSideJoins(BYTE terrain) {
+  return terrain == CRATER || terrain == MINE_CRATER || terrain == RIVER ||
+         terrain == DEEP_SEA || terrain == BOAT;
+}
+
+/*********************************************************
+*NAME:          lv_screenCalcCrater
+*AUTHOR:        John Morrison
+*CREATION DATE: 30/01/02
+*LAST MODIFIED: 30/01/02
+*PURPOSE:
+*  Returns the crater tile of a square. A copy of the
+*  game's screenCalcCrater, kept the same as it: a side
+*  opens onto another crater, river, deep sea or a boat.
+*
+*ARGUMENTS:
+*  aboveLeft  - The square above left
+*  above      - The square above
+*  aboveRight - The square above right
+*  left       - The square left
+*  right      - The square right
+*  belowLeft  - The square below left
+*  belowRight - The square below right
+*********************************************************/
+BYTE lv_screenCalcCrater(BYTE aboveLeft, BYTE above, BYTE aboveRight, BYTE left, BYTE right, BYTE belowLeft, BYTE below, BYTE belowRight) {
+/* NOTE: belowLeft, belowRight, aboveLeft, aboveRight UNUSED */
+  /* Indexed by the open sides: 1 above, 2 below, 4 left, 8 right */
+  static const BYTE pieces[16] = {
+    CRATER,            /* none */
+    CRATER_ABOVE,      /* above */
+    CRATER_BELOW,      /* below */
+    CRATER_VERT,       /* above, below */
+    CRATER_LEFT,       /* left */
+    CRATER_AL,         /* above, left */
+    CRATER_BL,         /* below, left */
+    CRATER_EDGE_RIGHT, /* above, below, left */
+    CRATER_RIGHT,      /* right */
+    CRATER_AR,         /* above, right */
+    CRATER_BR,         /* below, right */
+    CRATER_EDGE_LEFT,  /* above, below, right */
+    CRATER_HORZ,       /* left, right */
+    CRATER_EDGE_BELOW, /* above, left, right */
+    CRATER_EDGE_ABOVE, /* below, left, right */
+    CRATER_MIDDLE      /* all four */
+  };
+  int open = 0; /* The sides the crater opens onto */
+
+  (void)aboveLeft; (void)aboveRight; (void)belowLeft; (void)belowRight;
+  if (lv_craterSideJoins(above)) {
+    open |= 1;
+  }
+  if (lv_craterSideJoins(below)) {
+    open |= 2;
+  }
+  if (lv_craterSideJoins(left)) {
+    open |= 4;
+  }
+  if (lv_craterSideJoins(right)) {
+    open |= 8;
+  }
+  return pieces[open];
+}
