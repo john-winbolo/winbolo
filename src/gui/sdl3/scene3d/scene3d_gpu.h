@@ -594,6 +594,11 @@ struct SDL_GPUTexture *scene3dGpuTargetColourTexture(
 bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
                                 const Scene3dGpuTarget *target,
                                 uint8_t *rgbaOut);
+/* Waits until the GPU has run every frame handed to it. A tool that draws
+ * frame after frame to a target shows nothing on screen to pace it, and each
+ * frame still waiting keeps its own copies of the targets: call this after a
+ * frame that is not read back. */
+bool scene3dGpuWaitIdle(Scene3dGpu *gpu);
 
 /* Starts a frame: clears the target's colour and depth. Unless the frame
  * turns shadows off, every solid draw is also drawn into a shadow map as the

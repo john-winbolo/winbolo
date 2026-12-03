@@ -5284,6 +5284,12 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       ok = scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
       time.wait = SDL_GetTicksNS() - began;
     }
+    if (ok && times == NULL && k % o->playEvery != 0) {
+      /* A frame that is not read back: without this the play runs ahead of
+         the GPU and every frame still waiting keeps its targets, some
+         9 MB a frame at 1720x709 on a software GPU. */
+      ok = scene3dGpuWaitIdle(gpu);
+    }
     if (ok && k % o->playEvery == 0) {
       memcpy(path, o->out, stem);
       snprintf(path + stem, sizeof path - stem, "-%03d.png", k);

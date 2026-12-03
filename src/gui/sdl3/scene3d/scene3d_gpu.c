@@ -2729,6 +2729,16 @@ bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
   return ok;
 }
 
+bool scene3dGpuWaitIdle(Scene3dGpu *gpu) {
+  if (gpu == NULL) return false;
+  if (!SDL_WaitForGPUIdle(gpu->device)) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: wait for the GPU: %s",
+                 SDL_GetError());
+    return false;
+  }
+  return true;
+}
+
 /* Works out the matrix that looks along the light at the ground within
  * `radius` of `centre` and opens the pass that draws the shadow map. On any
  * failure the frame simply has no shadows. fu->lightDir is already unit
