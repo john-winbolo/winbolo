@@ -725,9 +725,19 @@ static double bgFrameRefreshHz(SDL_Renderer *renderer) {
  * 30 and over 60 for the choice 60, rounded and at least 1, and 1 (every
  * refresh) for Match display and Unlimited. The menus present with vsync
  * on whatever the choice, so the choice sets only how often the scene
- * behind them is redrawn. */
+ * behind them is redrawn.
+ *
+ * On Android and iOS it is always 1. The Frame rate setting is not offered
+ * there, but the preferences are still loaded, and a file brought over from
+ * a desktop can hold 30 or 60. The player would have no control to change
+ * it back. */
 static int bgFrameEveryN(double hz) {
+#if defined(__ANDROID__) || defined(__IPHONEOS__)
+    (void)hz;
+    return 1;
+#else
     return framePacingBgEveryN((FrameLimit)frameRate, hz);
+#endif
 }
 
 /* How far this draw is between the last two ticks: 0 = the tick before,
