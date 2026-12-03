@@ -47,6 +47,7 @@
 #include "../gui/sdl3/dialogs/dialog_footer.h"
 #include "../gui/sdl3/dialogs/imgui_touch.h"
 #include "../gui/sdl3/settings_shortcut.h"  /* SETTINGS_SHORTCUT_LABEL */
+#include "../gui/sdl3/native_dialog.h"      /* the system's file dialogs */
 
 static SDL_Renderer *s_meRenderer = nullptr;
 
@@ -2525,7 +2526,7 @@ bool mapEditorImguiImageImportDialog(bool *open, ImageImportConfig *cfg,
             { "Image Files", "png;bmp;jpg;jpeg;gif;tga" },
             { "All Files", "*" },
         };
-        SDL_ShowOpenFileDialog(imgBrowseCallback, nullptr, nullptr, filters, 2, nullptr, false);
+        nativeDialogShowOpenFile(imgBrowseCallback, nullptr, nullptr, filters, 2, nullptr, false);
     }
 
     /* Show error message if any */
@@ -2912,7 +2913,7 @@ int mapEditorImguiStampLibrary(StampLibrary *lib, void *rendererPtr,
                 { "Stamp Files", "bstamp" },
                 { "All Files", "*" },
             };
-            SDL_ShowOpenFileDialog(stampImportCallback, nullptr, nullptr, filters, 2, nullptr, false);
+            nativeDialogShowOpenFile(stampImportCallback, nullptr, nullptr, filters, 2, nullptr, false);
         }
 
         /* Handle import result */
@@ -3110,7 +3111,7 @@ bool mapEditorImguiExportDialog(bool *open, ExportConfig *cfg,
             };
             s_exportDialogPending = true;
             s_exportDialogGotResult = false;
-            SDL_ShowSaveFileDialog(meExportFileDialogCallback, nullptr, window, filters, 1, nullptr);
+            nativeDialogShowSaveFile(meExportFileDialogCallback, nullptr, window, filters, 1, nullptr);
         }
     } else if (f == WBUI::FOOTER_CANCEL) {
         *open = false;

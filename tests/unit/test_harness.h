@@ -5861,6 +5861,20 @@ int run_bench3d_plan(void);
 int run_bench3d_path(void);
 int run_bench3d_text(void);
 int run_bench3d_popup(void);
+/* The game window's full screen kind: the display mode list folded and
+ * ordered, its labels, the fall back at start, the prefs keys with an old
+ * file, and the Keep box's countdown (test_display_mode.c). */
+int run_display_mode_fold(void);
+int run_display_mode_label(void);
+int run_display_mode_start_kind(void);
+int run_display_mode_prefs(void);
+int run_display_mode_keep_box(void);
+/* The system's own dialogs over a full screen window: when the minimise-on-
+ * focus-loss hint is held off and given back, and what is done to the window
+ * after a dialog (test_native_dialog.c). */
+int run_native_dialog_hold(void);
+int run_native_dialog_after_close(void);
+int run_native_dialog_hint(void);
 /* The map editor's 3D view's camera: a tilt keeps the eye, and the zoom
  * steps go on from where it left it (test_mapeditor_cam3d.c). */
 int run_mapedit_cam3d_tilt(void);

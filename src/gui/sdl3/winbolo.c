@@ -51,6 +51,7 @@
 
 #include "../../common/wb_log.h"
 #include "../../winbolonet/winbolonet_core.h"
+#include "native_dialog.h"
 #include "bolo_rand.h"
 #include "platform_net.h"
 #include "client_render.h"
@@ -2018,8 +2019,8 @@ void windowSaveMap(ClientSim *cs) {
   SDL_SetAtomicInt(&saveMapState.done, 0);
 
   windowSaveDialogPause(cs, TRUE);
-  SDL_ShowSaveFileDialog(saveMapCallback, &saveMapState, sdl3DrawGetWindow(),
-                         filters, 1, NULL);
+  nativeDialogShowSaveFile(saveMapCallback, &saveMapState, sdl3DrawGetWindow(),
+                           filters, 1, NULL);
 }
 
 void windowButtonAdd(int keyCode) {

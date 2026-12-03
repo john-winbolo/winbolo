@@ -28,6 +28,7 @@
 #include "macos_pinch.h"
 #include "../gui/sdl3/settings_shortcut.h"  /* the Settings key */
 #include "../gui/sdl3/frame_readback.h"     /* frameReadBack */
+#include "../gui/sdl3/native_dialog.h"      /* the system's file dialogs */
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* macOS menu bar; iOS draws the ImGui one */
 #include "platform/mac_menubar.h"
 #endif
@@ -2900,7 +2901,7 @@ static void meShowOpenDialog(MapEditorState *ed, FileOp op) {
     (void)filters;
     meMobileFilesBegin(false, "map", NULL);
 #else
-    SDL_ShowOpenFileDialog(meFileDialogCallback, ed, ed->window, filters, 2, NULL, false);
+    nativeDialogShowOpenFile(meFileDialogCallback, ed, ed->window, filters, 2, NULL, false);
 #endif
 }
 
@@ -2916,7 +2917,7 @@ static void meShowSaveDialog(MapEditorState *ed, FileOp op) {
     /* The map's own name is offered, so saving a built-in map keeps it. */
     meMobileFilesBegin(true, "map", ed->currentFilePath);
 #else
-    SDL_ShowSaveFileDialog(meFileDialogCallback, ed, ed->window, filters, 1, NULL);
+    nativeDialogShowSaveFile(meFileDialogCallback, ed, ed->window, filters, 1, NULL);
 #endif
 }
 
@@ -2941,8 +2942,8 @@ static void meShowSaveModDialog(MapEditorState *ed) {
     (void)filters;
     meMobileFilesBegin(true, "scenario", suggested);
 #else
-    SDL_ShowSaveFileDialog(meFileDialogCallback, ed, ed->window, filters, 1,
-                           suggested[0] != '\0' ? suggested : NULL);
+    nativeDialogShowSaveFile(meFileDialogCallback, ed, ed->window, filters, 1,
+                             suggested[0] != '\0' ? suggested : NULL);
 #endif
 }
 

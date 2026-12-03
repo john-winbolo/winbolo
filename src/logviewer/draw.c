@@ -63,6 +63,7 @@
 #include "platform/platform_config.h"
 #include "../gui/lang.h"
 #include "../gui/sdl3/sdl_bmp.h"
+#include "../gui/sdl3/native_dialog.h"   /* nativeDialogWatchWindows */
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
 #include "../gui/sdl3/skin_source.h"   /* which skin the tank sheets were made from */
@@ -1548,6 +1549,8 @@ BYTE lv_drawSetup(void) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE, "Error creating SDL window", NULL);
         return FALSE;
     }
+    /* Log the window's focus, minimise and full screen changes. */
+    nativeDialogWatchWindows();
     /* Set window icon from data/icons/logviewerr-icon.png (used on Linux/Windows
        taskbar; macOS uses the .icns bundle). */
     {

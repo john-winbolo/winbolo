@@ -146,6 +146,9 @@ extern "C" {
 #include "dialogs/dialog_footer.h"
 #include "dialogs/imgui_keysetup.h"
 #include "dialogs/imgui_settings.h"
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+#include "dialogs/imgui_display_mode.h"  /* the Keep box, and the kind applied after the frame */
+#endif
 #include "dialogs/imgui_settings_workshop.h"  /* declarations only; the call is
                                                  desktop-only, like the module */
 #include "dialogs/imgui_about.h"
@@ -14181,6 +14184,21 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 
     renderBrainSettingsWindow();
     renderSettingsPanel(cs);
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+    /* The "Keep this display mode?" box after a resolution is applied in
+       Settings. Drawn here, not in the panel, so it stays up and counts down
+       with the panel closed; a revert goes out through the same deferred
+       full screen change as the panel's. */
+    {
+        SettingsRenderCtx keepCtx = {};
+        keepCtx.cs = cs;
+        keepCtx.inGame = true;
+        keepCtx.pendingZoom = 255;
+        keepCtx.pendingFullScreen = -1;
+        imguiDisplayModeKeepBox(&keepCtx);
+        if (keepCtx.pendingFullScreen >= 0) s_pendingFullScreen = keepCtx.pendingFullScreen;
+    }
+#endif
 
     /* Info panels — standard ImGui windows in the main context */
     renderSysInfoPanel();
@@ -14469,6 +14487,11 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        mid-frame.  In a game this goes through the in-window map view, the one
        path the File menu and the macOS menu bar use as well, or through the
        window where the server withholds the map (fullScreenActionNow). */
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+    /* The Settings Window group's kind of full screen, set on the window
+       before the flag below so that full screen goes straight to it. */
+    imguiDisplayModeApplyPending();
+#endif
     if (s_pendingFullScreen >= 0) {
         bool want = (s_pendingFullScreen != 0);
         s_pendingFullScreen = -1;

@@ -51,6 +51,9 @@
 
 #include "../../common/wb_log.h"
 #include "../../common/prefs.h"
+#if !defined(__EMSCRIPTEN__) && !defined(__IPHONEOS__) && !defined(__ANDROID__)
+#include "display_mode_window.h"  /* the kind of full screen set at start */
+#endif
 #include "bolo_rand.h"
 #include "brain_list.h"   /* BrainModes, brainListLoadModesForPath — bot modes */
 #include "client_frontend_connect.h"
@@ -1032,6 +1035,15 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
        switch to finish; otherwise the first dialog frames draw at the
        windowed size and the menu background jumps when the size changes.
        The dialogs' own SDL_ShowWindow is then a no-op. */
+#if !defined(__IPHONEOS__) && !defined(__ANDROID__)
+    /* The kind of full screen chosen in Settings (the desktop's own, or a
+       resolution of the player's) is set on the window before anything takes
+       it full screen, here or later from a key or a menu. A saved resolution
+       the display no longer offers falls back to the desktop's own. */
+    if (OKStart && !uiModeIsTablet() && !uiModeIsSteamDeck()) {
+      displayModeWindowStartup(sdl3DrawGetWindow());
+    }
+#endif
     if (OKStart && gameFrontFullScreen && !uiModeIsTablet() &&
         !uiModeIsSteamDeck() && !steam_is_big_picture()) {
       SDL_Window *win = sdl3DrawGetWindow();

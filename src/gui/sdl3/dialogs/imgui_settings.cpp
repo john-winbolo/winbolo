@@ -65,8 +65,12 @@ extern "C" {
 #include "../../../steam/steam_wrapper.h"
 #include "../workshop_sync.h"  /* workshopSyncGeneration — the skin picker */
 #include "imgui_settings.h"
+#include "../native_dialog.h"
 #if defined(WINBOLO_SCENE3D)
 #include "imgui_bench3d.h"
+#endif
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+#include "imgui_display_mode.h"  /* the Display tab's Window group */
 #endif
 #include "imgui_keyboard.h"
 #include "imgui_keysetup.h"
@@ -1162,6 +1166,14 @@ static void renderFullScreenPanelSettings(bool touchLayout) {
 #endif
 
 extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+    /* ---- Window: windowed, full screen, or full screen at a resolution ----
+       Its full screen flag goes out through ctx->pendingFullScreen, as the
+       Full Screen tick's did, and its kind is set on the window after the
+       frame (imguiDisplayModeApplyPending). */
+    imguiDisplayModeGroup(ctx);
+#endif
+
     /* ---- Frame rate ---- */
     if (!uiModeIsTablet()) {
         const char *frLabels[] = { "60", "50", "30", "20", "15", "12", "10" };
@@ -1267,21 +1279,8 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
         imguiHelpTooltip(langGetText(STR_DLGSETTINGS_FULLSCREEN_IPAD_TIP));
     }
 #endif
-#if !defined(__EMSCRIPTEN__) && !BOLO_MOBILE  /* a mobile window is always full screen */
-    /* ---- Full screen ---- */
-    if (!uiModeIsTablet() && !uiModeIsSteamDeck() && !uiShouldUseControllerMode()) {
-        /* Read the window itself rather than the preference, so the tick still
-           tells the truth after an OS-driven full screen change. */
-        bool fs = (SDL_GetWindowFlags(sdl3DrawGetWindow()) & SDL_WINDOW_FULLSCREEN) != 0;
-        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_FULLSCREEN), &fs)) {
-            /* Checkbox has already flipped fs to what the player asked for.
-               Moving the window here would do it inside a live frame, so only
-               record the request; each shell applies it once the frame ends. */
-            ctx->pendingFullScreen = fs ? 1 : 0;
-        }
-        imguiHelpTooltip(langGetText(STR_DLGSETTINGS_FULLSCREEN_TIP));
-    }
-#endif
+    /* The desktop's full screen choice is the Window group at the top of
+       the tab (imguiDisplayModeGroup). */
 
     /* ---- Letterbox bars ---- */
     {
@@ -2679,8 +2678,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
                     const char *loc = gameFrontHostingScriptUploadDir[0]
                                           ? gameFrontHostingScriptUploadDir
                                           : NULL;
-                    SDL_ShowOpenFolderDialog(hostingScriptUploadDirDialogCallback,
-                                             NULL, win, loc, false);
+                    nativeDialogShowOpenFolder(hostingScriptUploadDirDialogCallback,
+                                               NULL, win, loc, false);
                 }
                 ImGui::PopID();
 #endif
@@ -2753,8 +2752,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
             SDL_Window *win = sdl3DrawGetWindow();
             const char *loc = gameFrontHostingScenarioDir[0]
                                   ? gameFrontHostingScenarioDir : NULL;
-            SDL_ShowOpenFolderDialog(hostingScenarioDirDialogCallback, NULL,
-                                     win, loc, false);
+            nativeDialogShowOpenFolder(hostingScenarioDirDialogCallback, NULL,
+                                       win, loc, false);
         }
         ImGui::PopID();
 #endif
@@ -2814,8 +2813,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
                 SDL_Window *win = sdl3DrawGetWindow();
                 const char *loc = gameFrontHostingUploadDir[0]
                                       ? gameFrontHostingUploadDir : NULL;
-                SDL_ShowOpenFolderDialog(hostingUploadDirDialogCallback, NULL,
-                                         win, loc, false);
+                nativeDialogShowOpenFolder(hostingUploadDirDialogCallback, NULL,
+                                           win, loc, false);
             }
 #endif
 
@@ -2878,8 +2877,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
                 SDL_Window *win = sdl3DrawGetWindow();
                 const char *loc = gameFrontHostingLogDir[0]
                                       ? gameFrontHostingLogDir : NULL;
-                SDL_ShowOpenFolderDialog(hostingLogDirDialogCallback, NULL,
-                                         win, loc, false);
+                nativeDialogShowOpenFolder(hostingLogDirDialogCallback, NULL,
+                                           win, loc, false);
             }
             ImGui::PopID();
 #endif
@@ -3473,6 +3472,12 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
         }
         s_pgForceTab = -1;
 
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+        /* The "Keep this display mode?" box, drawn whichever tab is open; a
+           revert records its change in ctx as Apply does. */
+        imguiDisplayModeKeepBox(&ctx);
+#endif
+
         /* Translate the language picker's CJK-rebuild request into the
            pre-game atlas-rebuild flag consumed after Present.  Additive:
            never clobber an already-pending rebuild. */
@@ -3584,7 +3589,14 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
            the context while it is up, and a full screen change, which lands the
            dialog on a differently sized surface.  Both rebuild from the live
            window size below, so they share one block. */
-        if (showKeySetup || pendingFullScreen >= 0) {
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+        /* The Window group's kind of full screen changes the window's size
+           as the flag does, so it rides the same block. */
+        const bool displayPending = imguiDisplayModeHasPending();
+#else
+        const bool displayPending = false;
+#endif
+        if (showKeySetup || pendingFullScreen >= 0 || displayPending) {
             bool        doKeySetup   = showKeySetup;
             signed char doFullScreen = pendingFullScreen;
             showKeySetup = false;
@@ -3599,7 +3611,11 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
             if (doKeySetup) imguiKeySetupShow();
 
             /* Move the window before the size is read back; the SyncWindow
-               inside makes the new size readable straight away. */
+               inside makes the new size readable straight away. The kind
+               first, so the flag going on goes straight to it. */
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+            if (displayPending) imguiDisplayModeApplyPending();
+#endif
             if (doFullScreen >= 0) windowFullScreenChoose(doFullScreen != 0);
 
             /* Re-create ImGui context for the settings loop */
@@ -3638,6 +3654,10 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                where they left off — on Display for a full screen tick, on
                Controls coming back out of key setup. */
             s_pgForceTab = s_pgActiveTab;
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+            /* A Keep box up before the rebuild opens again after it. */
+            imguiDisplayModeSurfaceRebuilt();
+#endif
 
             if (!inTool) {
                 dialogSetWindowSize(window, 1024, 768);
@@ -3657,6 +3677,11 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
      * it. The in-game overlay needs no such call: the game loop keeps
      * ticking. */
     voiceSettingsSectionClosed();
+#endif
+
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+    /* Closed with the Keep box up: the last display mode goes back. */
+    imguiDisplayModeDialogClosed();
 #endif
 
 #if defined(WINBOLO_SCENE3D)

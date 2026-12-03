@@ -41,6 +41,7 @@
 #include <string.h>
 
 #include "../../common/wb_log.h"
+#include "native_dialog.h"   /* nativeDialogWatchWindows */
 
 #include "stb_image.h"
 #include "sdl3draw.h"
@@ -2964,6 +2965,8 @@ bool sdl3DrawSetup(int zoomFactor) {
     WB_LOG_ERROR(WB_LOG_CAT_GUI, "sdl3DrawSetup: SDL_CreateWindow failed: %s", SDL_GetError());
     return FALSE;
   }
+  /* Log the window's focus, minimise and full screen changes. */
+  nativeDialogWatchWindows();
 #ifdef __EMSCRIPTEN__
   /* The canvas covers the page and follows the browser window's size. */
   SDL_SetWindowFillDocument(gWindow, true);

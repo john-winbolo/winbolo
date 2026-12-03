@@ -3915,6 +3915,31 @@
 #define STR_BENCH3D_ERR_VIEW                     4114
 #define STR_BENCH3D_ERR_NOT_READY                4115
 #define STR_BENCH3D_ERR_NO_PICTURE               4116
+/* The Display tab's Window group: windowed or full screen, which kind of full
+ * screen, the resolution for the kind that has one, why it cannot be chosen
+ * where it cannot, the Apply button, and the box that asks whether to keep a
+ * new display mode. */
+#define STR_DISPLAYMODE_HEADING                  4117
+#define STR_DISPLAYMODE_MODE                     4118
+#define STR_DISPLAYMODE_WINDOWED                 4119
+#define STR_DISPLAYMODE_DESKTOP                  4120
+#define STR_DISPLAYMODE_RESOLUTION               4121
+#define STR_DISPLAYMODE_MODE_TIP                 4122
+#define STR_DISPLAYMODE_RES_LABEL                4123
+#define STR_DISPLAYMODE_DESKTOP_MARK             4124
+#define STR_DISPLAYMODE_APPLY                    4125
+#define STR_DISPLAYMODE_NOTE_WINDOWED            4126
+#define STR_DISPLAYMODE_NOTE_DESKTOP             4127
+#define STR_DISPLAYMODE_NOTE_MONITOR             4128
+#define STR_DISPLAYMODE_NOTE_SCALED              4129
+#define STR_DISPLAYMODE_WHY_NO_MODES             4130
+#define STR_DISPLAYMODE_WHY_FIXED                4131
+#define STR_DISPLAYMODE_WHY_GAMESCOPE            4132
+#define STR_DISPLAYMODE_WHY_MAC                  4133
+#define STR_DISPLAYMODE_KEEP_TITLE               4134
+#define STR_DISPLAYMODE_KEEP_TEXT                4135
+#define STR_DISPLAYMODE_KEEP                     4136
+#define STR_DISPLAYMODE_REVERT                   4137
 /* The 3D (Experimental) tab's Benchmark row: the button that opens the
  * benchmark's window, and the line beside it saying what it does. */
 #define STR_BENCH3D_OPEN                         4138

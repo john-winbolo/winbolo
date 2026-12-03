@@ -33,6 +33,7 @@
 #include "../third_party/stb/stb_image.h"
 #include "../gui/sdl3/sdl3draw.h"  /* sdl3DrawGetWindow / GetTilesGeneration */
 #include "../gui/sdl3/gpu_renderer.h"
+#include "../gui/sdl3/native_dialog.h"   /* nativeDialogWatchWindows */
 #if defined(MAPEDITOR_WBN_OPEN) && !defined(__EMSCRIPTEN__)
 #include "../winbolonet/http.h"    /* httpCreate / httpDestroy */
 #include "mapeditor_wbn_open.h"    /* meWbnOpenSetAvailable */
@@ -149,6 +150,8 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     s_window = window;
+    /* Log the window's focus, minimise and full screen changes. */
+    nativeDialogWatchWindows();
 
     mapEditorSetWindowIcon(window);
 

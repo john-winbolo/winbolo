@@ -2175,6 +2175,13 @@ set(CLIENT_SOURCES
     # The Workshop section of the Settings dialog, which opens that window
     # for mods, scenarios and scenario maps. Desktop only, the same way.
     src/gui/sdl3/dialogs/imgui_settings_workshop.cpp
+    # The Settings dialog's Window group (windowed, full screen, or full
+    # screen at a chosen resolution) and the kind of full screen set on the
+    # game's window. Desktop only: imgui_settings.cpp, sdl3imgui.cpp and
+    # gamefront.c leave their calls into these out on iOS, Android and wasm.
+    src/gui/sdl3/display_mode.c
+    src/gui/sdl3/display_mode_window.c
+    src/gui/sdl3/dialogs/imgui_display_mode.cpp
     # Smart-ping pie menu and the markers for pings that have arrived.
     src/gui/sdl3/ping_overlay.cpp
     src/gui/sdl3/ping_icons.c
@@ -5750,6 +5757,14 @@ set(WINBOLO_UNITTESTS_SOURCES
     # window's opening and closing, with the file they test.
     tests/unit/test_bench3d.c
     src/gui/sdl3/bench3d.c
+    # The game window's full screen kind, the parts with no window: the
+    # display mode list, its labels, the fall back at start, the prefs keys
+    # and the Keep box's countdown, with the file they test.
+    tests/unit/test_display_mode.c
+    src/gui/sdl3/display_mode.c
+    # The system's own dialogs over a full screen window: the decisions in
+    # the header the dialogs go through (src/gui/sdl3/native_dialog.h).
+    tests/unit/test_native_dialog.c
     # The map editor's 3D view's camera, with the file it tests.
     tests/unit/test_mapeditor_cam3d.c
     src/mapeditor/mapeditor_cam3d.c
@@ -9050,6 +9065,14 @@ set(_unit_test_names
     bench3d_path
     bench3d_text
     bench3d_popup
+    display_mode_fold
+    display_mode_label
+    display_mode_start_kind
+    display_mode_prefs
+    display_mode_keep_box
+    native_dialog_hold
+    native_dialog_after_close
+    native_dialog_hint
     mapedit_cam3d_tilt
     mapedit_cam3d_zoom
     mapedit_cam3d_keys

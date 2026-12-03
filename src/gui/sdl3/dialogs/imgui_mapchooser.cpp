@@ -60,6 +60,7 @@ extern "C" {
 #include "../map_stars.h"
 }
 #include "../../../mapeditor/mapeditor_imgui.h"
+#include "../native_dialog.h"
 #if defined(__IPHONEOS__) || defined(__ANDROID__)
 /* SDL's file dialogs are the dummy backend on iOS and Android, so "Load
    from device" asks through the map editor's picker: the player's own maps
@@ -1869,7 +1870,7 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
                     (void)filters;
                     meMobileFilesBegin(false, "map", NULL);
 #else
-                    SDL_ShowOpenFileDialog(mapChooserFileDialogCallback, state, window, filters, 2, NULL, false);
+                    nativeDialogShowOpenFile(mapChooserFileDialogCallback, state, window, filters, 2, NULL, false);
 #endif
                 }
                 if (disabled) ImGui::EndDisabled();

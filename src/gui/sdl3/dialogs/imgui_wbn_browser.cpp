@@ -48,6 +48,7 @@
 #include "nanosvg.h"
 #include "nanosvgrast.h"
 #include "../imgui_steam_nav.h"
+#include "../native_dialog.h"
 
 extern "C" {
 #include "../sdl3draw.h"
@@ -1478,7 +1479,7 @@ extern "C" WbnBrowserResult imguiWbnBrowserShow(struct SDL_Window *window_in,
                     struct FileDlgState { char *path; size_t size; volatile int *done; int *ok; };
                     auto *ctx = new FileDlgState{fileDlgState.path, sizeof(fileDlgState.path),
                                                  &fileDlgState.done, &fileDlgState.ok};
-                    SDL_ShowOpenFileDialog([](void *userdata, const char * const *filelist, int) {
+                    nativeDialogShowOpenFile([](void *userdata, const char * const *filelist, int) {
                         auto *s = (FileDlgState *)userdata;
                         if (filelist && filelist[0]) {
                             SDL_strlcpy(s->path, filelist[0], s->size);

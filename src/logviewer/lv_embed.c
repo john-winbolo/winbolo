@@ -54,6 +54,7 @@
 #include "platform/platform_config.h"
 #include "platform/platform_dialogs.h"
 #include "../gui/sdl3/macos_pinch.h"
+#include "../gui/sdl3/native_dialog.h"
 #ifdef __APPLE__
 #include "platform/mac_menubar.h"
 #endif
@@ -227,8 +228,8 @@ void lv_windowStop(int corruptLog) {
         return;
     }
     if (corruptLog == TRUE) {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE,
-                                 "Error: Corrupt Log File", NULL);
+        nativeDialogShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE,
+                                         "Error: Corrupt Log File", NULL);
     }
     lv_windowPause();
 #ifndef __EMSCRIPTEN__
