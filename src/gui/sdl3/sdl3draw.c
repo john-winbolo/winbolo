@@ -2112,6 +2112,9 @@ bool sdl3DrawSetup(int zoomFactor) {
      asserted against it (see sdl3DrawOnRenderThread). */
   gRenderThread = SDL_GetCurrentThreadID();
 
+  /* Vsync is on wherever the game is not inside its game loop: the menus,
+     the lobby and every dialog opened outside a game. frame_limit.c is the
+     one place that changes it after this call. */
   SDL_SetRenderVSync(gRenderer, 1);
 
   /* Steam Deck: scale the desktop view via SDL logical presentation, the

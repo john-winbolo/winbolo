@@ -2131,6 +2131,9 @@ set(CLIENT_SOURCES
     src/gui/sdl3/scenario_marker.c
     src/gui/sdl3/cursor.c src/gui/sdl3/flags.c src/gui/sdl3/dns_lookups.c
     src/gui/sdl3/winbolo.c src/gui/sdl3/gamefront.c
+    # The Frame rate setting applied to the game's renderer: vsync on or off
+    # and the wait between frames. Desktop game only.
+    src/gui/sdl3/frame_limit.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
