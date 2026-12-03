@@ -42,12 +42,26 @@ typedef bool (*FrameLimitSliceFn)(void *ctx);
 
 /* Called once before a loop that follows the setting starts (the game loop,
  * a Log Viewer session the game runs). Stores the choice and applies it:
- * reads the refresh rate and sets vsync on or off. Must not be called again
- * before frameLimitLeave. */
+ * reads the refresh rate and sets vsync on or off. Must not be called again,
+ * nor frameLimitEnterSpectator, before frameLimitLeave. */
 void frameLimitEnter(FrameLimit limit);
 
-/* Called straight after that loop ends, before a menu or the lobby is
- * shown. Turns vsync back on. Does nothing when not entered. */
+/* frameLimitEnter for a session in which the Log Viewer watches a game as a
+ * spectator (spectatorRun). The same in every way but one: with the choice
+ * Unlimited, frameLimitViewerFrameEnd waits at the display's refresh rate
+ * instead of not waiting. Vsync is still turned off; only the wait is added.
+ * The reason is that the spectator's loop pumps the network client once or
+ * twice per frame, and that client counts its calls as time (100 a second
+ * expected) for its resend and retry timers. A loop that ran unheld would
+ * make those timers fire in milliseconds and the client re-send to the
+ * server many times over. A recording played from a file has no network
+ * client and uses frameLimitEnter. This holds until frameLimitLeave, through
+ * any change of choice made during the session. */
+void frameLimitEnterSpectator(FrameLimit limit);
+
+/* Called straight after that loop ends (the game loop, or the Log Viewer
+ * session's run function returning), before a menu or the lobby is shown.
+ * Turns vsync back on. Does nothing when not entered. */
 void frameLimitLeave(void);
 
 /* Returns true between frameLimitEnter and frameLimitLeave. */
@@ -82,16 +96,26 @@ bool frameLimitHiddenWait(FrameLimitSliceFn slice, void *ctx);
  * dialogFrameCapEnd (dialogs/imgui_dialog_utils.h), by a function pointer
  * that winbolo.c sets at startup with sdl3ImguiSetDialogFrameWait; the
  * programs that do not link this module leave the pointer null. Does nothing
- * when not entered (the dialog was opened outside a game) or when vsync is
- * in force.
+ * when not entered (the dialog was opened outside a game and outside a Log
+ * Viewer session the game runs) or when vsync is in force.
  * Otherwise waits to the next deadline in one wait with no slices: at the
  * pacer's rate, or at the display's refresh rate when the choice is
  * Unlimited, so that a dialog does not use a whole CPU core. */
 void frameLimitDialogFrameEnd(void);
 
-/* Called by the Log Viewer's loops after their present when the game runs
- * them. The same as frameLimitDialogFrameEnd, except that it does not wait
- * when the choice is Unlimited. */
+/* Called by the Log Viewer's loops (a recording played from the menu, a game
+ * watched as a spectator) after their present when the game runs them. The
+ * loops reach it through logViewerFrameEndHook (logviewer/logviewer.h), a
+ * function pointer that winbolo.c sets at startup; the standalone Log Viewer
+ * leaves the pointer null. gamefront.c calls frameLimitEnter before a
+ * recording is played, frameLimitEnterSpectator before a game is watched,
+ * and frameLimitLeave after either. The same as frameLimitDialogFrameEnd,
+ * except that in a session entered with frameLimitEnter it does not wait
+ * when the choice is Unlimited. In a session entered with
+ * frameLimitEnterSpectator the choice Unlimited waits at the display's
+ * refresh rate, as a dialog does. A dialog opened from the viewer waits
+ * through frameLimitDialogFrameEnd, so at Unlimited it is held to the
+ * display's refresh rate in both kinds of session. */
 void frameLimitViewerFrameEnd(void);
 
 /* Returns true when the game's window exists and is minimised. A window

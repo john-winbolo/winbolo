@@ -30,6 +30,12 @@
 /* True between frameLimitEnter and frameLimitLeave. */
 static bool sEntered = false;
 
+/* True between frameLimitEnterSpectator and frameLimitLeave: the choice
+ * Unlimited then waits at the display's refresh rate in
+ * frameLimitViewerFrameEnd. Set only by the two enter functions and cleared
+ * by frameLimitLeave, so a change of choice during the session keeps it. */
+static bool sViewerHoldsUnlimited = false;
+
 /* The player's choice. */
 static FrameLimit sChoice = FRAME_LIMIT_DISPLAY;
 
@@ -192,7 +198,8 @@ static bool frameLimitPacerWait(double hz, FrameLimitSliceFn slice, void *ctx) {
 
 /* The frame end of a loop that does not tick the game: a dialog or the Log
  * Viewer. unlimitedWaits says whether the choice Unlimited waits at the
- * display's refresh rate (a dialog) or does not wait (the Log Viewer). */
+ * display's refresh rate (a dialog, and the Log Viewer watching a game as a
+ * spectator) or does not wait (the Log Viewer playing a recording). */
 static void frameLimitNestedFrameEnd(bool unlimitedWaits) {
   if (!sEntered) {
     return;
@@ -212,11 +219,22 @@ static void frameLimitNestedFrameEnd(bool unlimitedWaits) {
   }
 }
 
-void frameLimitEnter(FrameLimit limit) {
+/* The body of the two enter functions. viewerHoldsUnlimited is what
+ * sViewerHoldsUnlimited is set to for the session. */
+static void frameLimitEnterWith(FrameLimit limit, bool viewerHoldsUnlimited) {
   SDL_assert(!sEntered);
   sChoice = limit;
   sEntered = true;
+  sViewerHoldsUnlimited = viewerHoldsUnlimited;
   frameLimitApply();
+}
+
+void frameLimitEnter(FrameLimit limit) {
+  frameLimitEnterWith(limit, false);
+}
+
+void frameLimitEnterSpectator(FrameLimit limit) {
+  frameLimitEnterWith(limit, true);
 }
 
 void frameLimitLeave(void) {
@@ -230,6 +248,7 @@ void frameLimitLeave(void) {
     SDL_SetRenderVSync(renderer, 1);
   }
   sEntered = false;
+  sViewerHoldsUnlimited = false;
   sMode = FRAME_PACE_VSYNC;
   sPacerHz = 0.0;
   sPrevDeadlineNs = 0;
@@ -276,7 +295,7 @@ void frameLimitDialogFrameEnd(void) {
 }
 
 void frameLimitViewerFrameEnd(void) {
-  frameLimitNestedFrameEnd(false);
+  frameLimitNestedFrameEnd(sViewerHoldsUnlimited);
 }
 
 bool frameLimitMainWindowMinimised(void) {

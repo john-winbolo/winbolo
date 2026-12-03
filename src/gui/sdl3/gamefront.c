@@ -86,6 +86,10 @@
 #include "tutorial_maps.h"
 #include "client_frontend_common.h"  /* clientFrontTellScenarioPlayer */
 #include "frame_pacing.h"  /* FrameLimit, frameLimitFromPref, frameLimitToPref */
+/* Desktop only: iOS and Android build this file but not frame_limit.c. */
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__) && !defined(__EMSCRIPTEN__)
+#include "frame_limit.h"   /* frameLimitEnter, frameLimitEnterSpectator, frameLimitLeave */
+#endif
 #include "skin_source.h"
 #include "gfx_settings.h"
 #include "gfx_prefs.h"
@@ -1348,6 +1352,75 @@ static bool pickRandomMap(char *out, size_t outLen) {
 #endif
 }
 
+#if !defined(__EMSCRIPTEN__)
+/* The Log Viewer and the live spectator run loops of their own on the game's
+ * window and renderer. On the desktop those loops follow the Frame rate
+ * setting, as the game loop does: the setting is entered before the session
+ * and left when it returns, which turns vsync back on for the menus, the
+ * WinBolo.net log browser and the lobby. The viewer's loops make the wait
+ * through logViewerFrameEndHook, which winbolo.c sets. Changing the choice in
+ * the Settings window opened from the viewer applies at once
+ * (windowSetFrameRate).
+ *
+ * A recording played from a file is not held at all with the choice
+ * Unlimited. A game watched as a spectator is held to the display's refresh
+ * rate with that choice (frameLimitEnterSpectator): its loop pumps the
+ * network client once or twice per frame, and that client counts its calls
+ * as time, so the loop must not run unheld.
+ *
+ * These run from the menus only, never from inside the game loop, which has
+ * left the setting before the menus are shown: neither enter function may be
+ * called while already entered. Every session the game starts goes through
+ * one of the three run functions below, so none can miss the leave.
+ *
+ * iOS and Android have viewers of their own (src/gui/mobile) and no Frame
+ * rate setting, so there the three calls are not compiled. */
+static void gameFrontViewerFrameLimitEnter(void) {
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__)
+  frameLimitEnter((FrameLimit)frameRate);
+#endif
+}
+
+static void gameFrontSpectatorFrameLimitEnter(void) {
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__)
+  frameLimitEnterSpectator((FrameLimit)frameRate);
+#endif
+}
+
+static void gameFrontViewerFrameLimitLeave(void) {
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__)
+  frameLimitLeave();
+#endif
+}
+
+/* logViewerRun on the game's window. logPath NULL opens no recording. */
+static void gameFrontRunLogViewer(const char *logPath) {
+  gameFrontViewerFrameLimitEnter();
+  logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), logPath, true);
+  gameFrontViewerFrameLimitLeave();
+}
+
+/* logViewerRunFromMemory on the game's window. The viewer takes ownership of
+ * zipData. */
+static void gameFrontRunLogViewerFromMemory(uint8_t *zipData, size_t zipLen) {
+  gameFrontViewerFrameLimitEnter();
+  logViewerRunFromMemory(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
+                         zipData, zipLen, true);
+  gameFrontViewerFrameLimitLeave();
+}
+
+/* spectatorRun on the game's window; returns what it returns. */
+static bool gameFrontRunSpectator(ClientSim *spectatorSim,
+                                  const char *serverHost, uint16_t serverPort) {
+  bool liveResumed;
+  gameFrontSpectatorFrameLimitEnter();
+  liveResumed = spectatorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
+                             spectatorSim, serverHost, serverPort);
+  gameFrontViewerFrameLimitLeave();
+  return liveResumed;
+}
+#endif /* !__EMSCRIPTEN__ */
+
 static bool gameFrontDialogs(void) {
   bool done = FALSE;
   bool userQuit = FALSE;
@@ -1572,7 +1645,7 @@ static bool gameFrontDialogs(void) {
         bool haveDropped = androidDropsTakeLog(dropped, sizeof(dropped));
 #endif
         if (haveDropped) {
-          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), dropped, true);
+          gameFrontRunLogViewer(dropped);
         }
       }
 #endif
@@ -1586,14 +1659,13 @@ static bool gameFrontDialogs(void) {
          * entry and restores it on exit, so no wrapping is needed here. */
         switch (wbnResult.action) {
         case WBN_BROWSER_PLAY_FILE:
-          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), wbnResult.filePath, true);
+          gameFrontRunLogViewer(wbnResult.filePath);
           break;
         case WBN_BROWSER_PLAY_MEMORY:
-          logViewerRunFromMemory(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
-                                 wbnResult.memoryData, wbnResult.memorySize, true);
+          gameFrontRunLogViewerFromMemory(wbnResult.memoryData, wbnResult.memorySize);
           break;
         case WBN_BROWSER_OPEN_LOCAL:
-          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), NULL, true);
+          gameFrontRunLogViewer(NULL);
           reopenBrowser = true;
           break;
         case WBN_BROWSER_CLOSE:
@@ -1696,9 +1768,8 @@ static bool gameFrontDialogs(void) {
             for (;;) {
               if (clientSimSpectatorIsLiveLobby(spectatorSim)) {
                 if (imguiLobbyShow(spectatorSim) != 1) break;
-              } else if (!spectatorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
-                                       spectatorSim, gameFrontUdpAddress,
-                                       gameFrontTargetUdp)) {
+              } else if (!gameFrontRunSpectator(spectatorSim, gameFrontUdpAddress,
+                                                gameFrontTargetUdp)) {
                 break;
               }
             }

@@ -624,6 +624,19 @@ int main(int argc, char *argv[]) {
    * while vsync is in force. */
   sdl3ImguiSetDialogFrameWait(frameLimitDialogFrameEnd);
 
+  /* The Log Viewer and the live spectator, when the game runs them, draw on
+   * the game's renderer in loops of their own and call this wait after each
+   * present, so they follow the Frame rate setting. Set once for the life of
+   * the process: the wait does nothing unless gamefront.c has entered the
+   * setting around a viewer session, and nothing while vsync is in force.
+   * Declared here by hand, as logviewer.h has it: that header cannot be
+   * included in this file, because the viewer's headers and src/bolo's
+   * define the same names. */
+  {
+    extern void (*logViewerFrameEndHook)(void);
+    logViewerFrameEndHook = frameLimitViewerFrameEnd;
+  }
+
   /* The server threads mutex outlives every per-session start/end cycle:
    * SDL's timer thread may still be running hostedServerTimerCb (which waits
    * on this mutex) while a session shuts down, and SDL_Quit only joins the
