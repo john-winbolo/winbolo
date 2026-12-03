@@ -503,6 +503,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/newswire_slide.c
     ${PROJ_ROOT}/src/gui/sdl3/sdl3draw_status.c
     ${PROJ_ROOT}/src/gui/sdl3/tank_label.c
+    ${PROJ_ROOT}/src/gui/sdl3/tank_label_live.c
     ${PROJ_ROOT}/src/gui/sdl3/tileloader.c
     ${PROJ_ROOT}/src/gui/sdl3/skin_source.c
     ${PROJ_ROOT}/src/gui/sdl3/gfx_settings.c

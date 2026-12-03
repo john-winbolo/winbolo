@@ -40,7 +40,7 @@
 *  mapViewRenderCentered. They exist only to satisfy the
 *  linker.
 *
-*  Part 3 - the tank label's icon hooks and the
+*  Part 3 - the pictures the tank label asks for and the
 *  render-thread test sdl3draw_status.c makes.
 *
 *  Part 4 - utilGetDir, which mapViewDrawTanks calls, with
@@ -191,14 +191,16 @@ int serverSimGetTankExplosionSnapshot(struct ServerSim *sim,
 
 
 /* ====================================================================
- * Part 3 — tank-label icon hooks (linker-only, return "unavailable").
+ * Part 3 — tank-label pictures (linker-only, return "unavailable").
  *
  * tank_label.c (the label drawer shared with the main game) hangs a
  * country flag or AI-brain badge beside the tank name, built from
  * surfaces that live in flags.c / sdl3imgui.cpp — neither of which
- * the standalone LogViewer links. Returning NULL / false here makes
- * the drawer fall back to rendering the full "name@loc" text,
- * preserving the LogViewer's existing label appearance.
+ * the standalone LogViewer links. Returning NULL here makes the
+ * drawer draw the label text as it is given, with no icon: a recorded
+ * bot keeps the "[AI]" name the game view gives it and has no chip.
+ * What the label knows about the player comes from the recording, in
+ * the facts the game view hands it, so nothing here answers that.
  *
  * Opaque SDL_Surface forward declaration — resolved by symbol name at
  * link time; the real signatures live in flags.h / sdl3imgui.h.
@@ -214,25 +216,6 @@ struct SDL_Surface *flagsGetSurface(const char countryCode[2]) {
 struct SDL_Surface *sdl3ImguiGetBotIconSurface(bool isAlly) {
   (void)isAlly;
   return NULL;
-}
-
-bool sdl3ImguiPlayerIsBot(unsigned char playerNum) {
-  (void)playerNum;
-  return false;
-}
-
-/* The viewer has no label-length setting; the bot branch never fires here
- * anyway (see sdl3ImguiPlayerIsBot above). */
-bool sdl3ImguiTankLabelsLong(void) {
-  return true;
-}
-
-/* The log viewer compiles tank_label.c, which asks this to pick a bot's chip.
- * There are no alliances to report when replaying a recording, and the bot
- * branch above never fires here anyway, so the red chip is the answer. */
-bool sdl3ImguiPlayerIsAlly(unsigned char playerNum) {
-  (void)playerNum;
-  return false;
 }
 
 /* Render-thread guard, defined in the main client's sdl3draw.c but referenced
