@@ -388,12 +388,25 @@ void scene3dGroundImagesFree(Scene3dGroundImages *images);
  * SCENE3D_GROUND_FLOOD_LONGEST.
  * The shaders take the mark off and draw, at each point, one of the two and
  * never both, chosen by the point alone whichever crater's square it is
- * on: the ground as it was until an edge running out from the nearest
- * crater whose nine squares hold it passes, and the ground as it is now everywhere else;
- * the ground as it was nowhere where the drawer has no crater filling.
+ * on: the ground as it was until a ragged edge following the water a
+ * little behind its front reaches it (scene3d_flood.h), and the ground as
+ * it is now everywhere else; the ground as it was nowhere where the drawer
+ * has no crater filling.
  * Painted ground alone; the most at once is SCENE3D_GROUND_FLOODS, as many
  * as the drawer plays. */
-#define SCENE3D_GROUND_FLOODS     8
+#define SCENE3D_GROUND_FLOODS     128
+/* A crater beside water stands a low sill along the edge between them, so
+ * that a dry crater holds no water. One beside a square the view saw turn
+ * from crater to river has none: the bed runs on at one depth, and that
+ * square's water comes down to the bed a little short of the edge instead,
+ * a shallow edge that wanders along it. So a trench filling square by
+ * square keeps one bed throughout, and water that stops at a crater that
+ * has not turned yet stops on the bed, whether the drawer is still playing
+ * it or not. The record keeps up to SCENE3D_GROUND_FRESH such squares
+ * (Scene3dGroundSeen.fresh), the first seen giving way when it is full, and
+ * forgets each once it changes how nothing is built. With none, every
+ * crater beside water has its sill. */
+#define SCENE3D_GROUND_FRESH      64
 #define SCENE3D_GROUND_FLOOD_MARK 32.0f
 /* Added to a marked normal's length beside the mark, so that what is left
  * when the shader takes the mark off is never at the edge of a multiple of
@@ -507,6 +520,14 @@ typedef struct Scene3dGroundSeen {
   uint8_t              floodsOn;
   uint8_t              floodCount;
   uint8_t              flood[SCENE3D_GROUND_FLOODS][2];
+  /* What each of flood had on it before it changed: its tile as the record
+     last saw it, a crater's or a road's before it became a bridge. */
+  uint8_t              floodWas[SCENE3D_GROUND_FLOODS];
+  /* The squares the record saw turn from crater to river while noting them
+     that still have a crater, or a crater filling, among their eight
+     neighbours (SCENE3D_GROUND_FRESH, Craters filling with water). */
+  uint8_t              freshCount;
+  uint8_t              fresh[SCENE3D_GROUND_FRESH][2];
 } Scene3dGroundSeen;
 
 /* Who builds the pillboxes, bases, empty boats and mines of the chunks built
@@ -633,7 +654,7 @@ void scene3dGroundSeenSetFloods(Scene3dGroundSeen *seen, bool on);
 
 /* Forgets the noted craters that the drawer is no longer playing: those not
  * among `count` of the entity builder's rows (scene3dEntitiesFloodingIn,
- * three rows for each), and marks their chunks, which are then built as
+ * SCENE3D_FLOOD_ROWS rows for each), and marks their chunks, which are then built as
  * they are now. Returns how many it forgot. */
 int scene3dGroundSeenKeepFloods(Scene3dGroundSeen *seen,
                                 const float (*rows)[4], int count,
@@ -644,6 +665,18 @@ int scene3dGroundSeenKeepFloods(Scene3dGroundSeen *seen,
  * list is not what it was; the caller builds again the chunks round every
  * crater added or taken away. */
 bool scene3dGroundSetFloods(const uint8_t (*squares)[2], int count);
+
+/* What each of those squares had on it before it changed, its tile,
+ * SCENE3D_GROUND_FLOODS of them in the same order; NULL for craters, every
+ * one. The caller builds again the chunks round any square whose tile
+ * here changes. */
+void scene3dGroundSetFloodsWere(const uint8_t *tiles);
+
+/* The same for the squares seen filling (SCENE3D_GROUND_FRESH): count of
+ * them, past SCENE3D_GROUND_FRESH left out. True when the list is not what
+ * it was; the caller builds again the chunks round every square added or
+ * taken away. */
+bool scene3dGroundSetFresh(const uint8_t (*squares)[2], int count);
 
 /* Says that the view keeping this record colours remembered ground as it
  * draws (SCENE3D_DRAW_LIT in scene3d_gpu.h, from scene3d_reveal.h's

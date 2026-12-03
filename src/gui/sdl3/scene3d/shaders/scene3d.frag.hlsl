@@ -115,6 +115,9 @@ SamplerState   uFinishSampler : register(s5, space2);
  * against (uBlast.y). */
 Texture2D      uSolid         : register(t6, space2);
 SamplerState   uSolidSampler  : register(s6, space2);
+/* The flood map (scene3d.vert.hlsl), read with Load alone. */
+Texture2D<float4> uFloodMap   : register(t7, space2);
+SamplerState   uFloodSampler  : register(s7, space2);
 
 cbuffer FragmentUniforms : register(b0, space3) {
   float4   uLightDir;    /* xyz: the direction the light travels, world
@@ -197,16 +200,12 @@ cbuffer FragmentUniforms : register(b0, space3) {
      and south ones. */
   float4   uBlastWall[32];
   float4   uBlastTop[8];  /* how high each of a light's four walls stands */
-  /* Craters filling with water at ultra quality (scene3d_flood.h): x how
-     many of uFlood a draw of the ground plays, 0 in any other draw. Three
-     rows for each: x and y the square, z the sides the water comes in from
-     plus 256 times which of its neighbours are water, w the ground's height
-     at its middle; how far the front has come, how far the surface lies
-     below the river's level, the white water and how much of the bowl is
-     still held up; the new water's extra chop, how far the ring of ripples
-     has run out from the square's edge, how strong it is, and the age. */
+  /* Craters filling with water at ultra quality (scene3d_flood.h): x 1 in
+     a draw of the ground while any square is filling, 0 otherwise; z the
+     entity builder's clock the flood map's times are on. And the flood
+     map's window: x and y its north west corner, z its side in points. */
   float4   uFloodInfo;
-  float4   uFlood[24];
+  float4   uFloodWindow;
 };
 
 /* What stays the same for a whole frame (Scene3dPaletteUniforms in
@@ -246,16 +245,15 @@ struct FragmentInput {
   float  imageCut : TEXCOORD9; /* where a skin file's image's alpha cuts
                                   the part: under it a pixel is not drawn */
   float3 local    : TEXCOORD10; /* the point in the model's own space */
-  nointerpolation float4 floodLayer : TEXCOORD11; /* ground as it was round
-                                  a crater filling with water: x one more
-                                  than the crater's place in uFlood, 0 for
-                                  any other; y which of its nine squares,
-                                  4 its own; z 1 for the ground as it is
-                                  now round one, 2 for the ground as it
-                                  was, 3 for ground as it is now drawn
-                                  always, 0 for anything else; w one more
-                                  than the crater's place for its own
-                                  water, 0 for anything else */
+  nointerpolation float4 floodLayer : TEXCOORD11; /* ground round a crater
+                                  filling with water: x 1 for its ground, 0
+                                  for anything else; y which of the nine
+                                  squares round the crater, 4 its own; z 1
+                                  for the ground as it is now round one, 2
+                                  for the ground as it was, 3 for ground as
+                                  it is now drawn always, 0 for anything
+                                  else; w 1 for a crater's own water, 0 for
+                                  anything else */
   float4 pixelPos : SV_Position;
 };
 
@@ -1012,45 +1010,73 @@ float2 waterSlope(float2 p, float time, float open, float calm, float pixel,
   return s * calm;
 }
 
-/* A crater filling with water (scene3d_flood.h). floodReach and floodEdge
- * are the vertex shader's, and scene3dFloodReach and scene3dFloodEdge of
- * scene3d_flood.c; the three files must stay the same. */
-#define FLOOD_FRONT_BOW  0.22 /* SCENE3D_FLOOD_FRONT_BOW */
-#define FLOOD_RAGGED     0.10 /* SCENE3D_FLOOD_FRONT_RAGGED */
-#define FLOOD_FRONT_FOAM 0.045 /* SCENE3D_FLOOD_FRONT_FOAM */
+/* Craters filling with water (scene3d_flood.h). floodSample and floodFill
+ * are the vertex shader's, and blend and fill as scene3dFloodTimeAt and
+ * scene3dFloodLocalAt of scene3d_flood.c do; the three files must stay the
+ * same. */
 #define FLOOD_POUR_REACH 0.15 /* SCENE3D_FLOOD_POUR_REACH */
-#define FLOOD_STRIP      0.999 /* SCENE3D_FLOOD_STRIP */
 #define FLOOD_WHITE_MOST 0.55 /* SCENE3D_FLOOD_WHITE_MOST */
-#define FLOOD_WET_RIM    0.10 /* SCENE3D_FLOOD_WET_RIM */
-#define FLOOD_RING_WIDTH 0.10 /* how wide the ring of ripples is */
-#define FLOOD_RING_LEAN  0.22 /* how far its sides lean the surface */
-#define FLOOD_RING_REACH 3.0  /* how far out it is drawn, from the edge */
+#define FLOOD_FOAM_TIME  0.30 /* SCENE3D_FLOOD_FOAM_TIME */
+#define FLOOD_NEW_AT     0.80 /* SCENE3D_FLOOD_NEW_AT */
+#define FLOOD_CHOP_HOLD  0.3  /* SCENE3D_FLOOD_CHOP_HOLD */
+#define FLOOD_CHOP_FADE  2.7  /* SCENE3D_FLOOD_CHOP_FADE */
+#define FLOOD_FILL_DEPTH 0.20 /* SCENE3D_FLOOD_FILL_DEPTH */
+#define FLOOD_POOL       0.25 /* SCENE3D_FLOOD_POOL */
+#define FLOOD_RISE_RATE  2.4  /* SCENE3D_FLOOD_RISE_RATE */
+#define FLOOD_RISE_DAMP  0.55 /* SCENE3D_FLOOD_RISE_DAMP */
+#define FLOOD_SETTLE     3.2  /* SCENE3D_FLOOD_SETTLE */
+#define FLOOD_REST_FADE  1.2  /* SCENE3D_FLOOD_REST_FADE */
+#define FLOOD_WET_RIM    0.10 /* how far out on the bank the ground darkens */
 #define FLOOD_RIVER_LEVEL (-0.10) /* SCENE3D_RIVER_LEVEL */
-float floodReach(uint sides, float2 f) {
-  float alongX = 4.0 * f.x * (1.0 - f.x), alongZ = 4.0 * f.y * (1.0 - f.y);
-  float d = 8.0;
-  if ((sides & 1u) != 0u) d = min(d, f.y - FLOOD_FRONT_BOW * alongX);
-  if ((sides & 4u) != 0u) d = min(d, 1.0 - f.y - FLOOD_FRONT_BOW * alongX);
-  if ((sides & 8u) != 0u) d = min(d, f.x - FLOOD_FRONT_BOW * alongZ);
-  if ((sides & 2u) != 0u) d = min(d, 1.0 - f.x - FLOOD_FRONT_BOW * alongZ);
-  if ((sides & 16u) != 0u) d = min(d, 0.70710678 * length(float2(1.0 - f.x, f.y)));
-  if ((sides & 32u) != 0u) d = min(d, 0.70710678 * length(1.0 - f));
-  if ((sides & 64u) != 0u) d = min(d, 0.70710678 * length(float2(f.x, 1.0 - f.y)));
-  if ((sides & 128u) != 0u) d = min(d, 0.70710678 * length(f));
-  return d;
+/* How far either way, in seconds, the front's edge and the edge where the
+ * ground as it was gives way wander from place to place, so that neither
+ * is a ruled line. */
+#define FLOOD_RAGGED     0.10
+#define FLOOD_NEW_RAGGED 0.35
+
+float4 floodSample(float2 p) {
+  float side = uFloodWindow.z;
+  float2 u = (p - uFloodWindow.xy) * 2.0;
+  if (any(u < 0.0) || any(u > side - 1.0)) {
+    return float4(0.0, 0.0, 0.0, 0.0);
+  }
+  float2 i0 = min(floor(u), side - 2.0);
+  float2 f = u - i0;
+  int2 a = int2(i0);
+  float4 nw = uFloodMap.Load(int3(a, 0));
+  float4 ne = uFloodMap.Load(int3(a + int2(1, 0), 0));
+  float4 sw = uFloodMap.Load(int3(a + int2(0, 1), 0));
+  float4 se = uFloodMap.Load(int3(a + int2(1, 1), 0));
+  return lerp(lerp(nw, ne, f.x), lerp(sw, se, f.x), f.y);
 }
 
-float floodEdge(uint sides, float2 f) {
-  float d = 8.0;
-  if ((sides & 1u) != 0u) d = min(d, f.y);
-  if ((sides & 4u) != 0u) d = min(d, 1.0 - f.y);
-  if ((sides & 8u) != 0u) d = min(d, f.x);
-  if ((sides & 2u) != 0u) d = min(d, 1.0 - f.x);
-  if ((sides & 16u) != 0u) d = min(d, length(float2(1.0 - f.x, f.y)));
-  if ((sides & 32u) != 0u) d = min(d, length(1.0 - f));
-  if ((sides & 64u) != 0u) d = min(d, length(float2(f.x, 1.0 - f.y)));
-  if ((sides & 128u) != 0u) d = min(d, length(f));
-  return d;
+/* How long ago the water reached point p, wandering a little from place to
+ * place by `ragged` seconds either way: below 0 for not yet, and far in the
+ * past where no square filling is near. */
+float floodAgeAt(float2 p, float ragged) {
+  float4 m = floodSample(p);
+  if (m.w < 0.49) {
+    return 1000.0;
+  }
+  return uFloodInfo.z - m.x +
+         ((valueNoise(p * 4.3 + 1.37) - 0.5) * 2.0 +
+          (valueNoise(p * 13.0 - 0.71) - 0.5) * 0.5) * ragged;
+}
+
+float floodFill(float age) {
+  if (age < 0.0) {
+    return 0.0;
+  }
+  if (age >= FLOOD_SETTLE) {
+    return 1.0;
+  }
+  float root = sqrt(1.0 - FLOOD_RISE_DAMP * FLOOD_RISE_DAMP);
+  float wd = FLOOD_RISE_RATE * root;
+  float rise = 1.0 - exp(-FLOOD_RISE_DAMP * FLOOD_RISE_RATE * age) *
+                         (cos(wd * age) + FLOOD_RISE_DAMP / root * sin(wd * age));
+  float fill = FLOOD_POOL + (1.0 - FLOOD_POOL) * rise;
+  float rest = 1.0 - smoothstep(FLOOD_SETTLE - FLOOD_REST_FADE, FLOOD_SETTLE, age);
+  return 1.0 + (fill - 1.0) * rest;
 }
 
 /* Where the line of sight through w (in the shadow map, the light's) meets
@@ -1066,50 +1092,22 @@ float2 floodSeenAt(float3 w, float y) {
   return w.xz + way.xz * ((y - w.y) / way.y);
 }
 
-/* Crater k's level it judges by: a little under the river's. */
+/* The level the ground as it was is judged at: a little under the river's,
+ * by the square filling nearest the point seen. */
 #define FLOOD_JUDGE_DROP 0.15
 
-/* Whether crater k's ground as it was is still drawn at the pixel through
- * w: until a ragged edge running out from the crater's middle passes the
- * place it is judged at, as the bowl's amount (its stage's bowl) goes from
- * 1 to 0, under the water first and over the rim and the ground round it
- * last. It is anchored to the world, so it holds still as the eye moves.
- * Never once the bowl's amount is 0, when the vertex shader has left the
- * ground as it was out, however far off the place judged at lies. */
-bool floodWasAt(int k, float3 w) {
-  float4 at = uFlood[k * 3];
-  float4 now = uFlood[k * 3 + 1];
-  float2 p = floodSeenAt(w, at.w - FLOOD_JUDGE_DROP);
-  float r = length(p - (at.xy + 0.5)) / (0.5 + FLOOD_STRIP) * 0.75;
-  float t = r + (valueNoise(p * 3.7 + at.xy * 0.3) - 0.5) * 0.25 +
-            (valueNoise(p * 11.0 + at.xy) - 0.5) * 0.08;
-  return now.w > 0.0 && t > (1.0 - now.w) * 1.9 - 0.3;
-}
-
-/* Whether the ground as it was is drawn at the pixel through w: where the
- * crater filling nearest the place it is judged at, among those whose nine
- * squares hold it, still has it there (floodWasAt). Each crater decides
- * for the squares nearest it alone, so that one that has filled is never
- * drawn as it was again while a crater beside it fills. The same for every
- * surface drawn on one pixel, whichever crater's ground it is, so that the
- * ground as it was and as it is now never both show, nor neither, where two
- * craters' squares meet. */
+/* Whether the ground as it was is drawn at the pixel through w: until a
+ * ragged edge, following the water FLOOD_NEW_AT behind its front, reaches the
+ * place it is judged at. The same for every surface drawn on one pixel,
+ * whichever square's ground it is, so that the ground as it was and as it is
+ * now never both show, nor neither. */
 bool floodWasHere(float3 w) {
-  int nearest = -1;
-  float best = 9.0;
-  for (int k = 0; k < 8; k++) {
-    if (float(k) < uFloodInfo.x) {
-      float4 at = uFlood[k * 3];
-      float2 p = floodSeenAt(w, at.w - FLOOD_JUDGE_DROP);
-      float2 off = abs(floor(p) - at.xy);
-      float d = max(off.x, off.y) + 0.01 * length(p - (at.xy + 0.5));
-      if (all(off < 1.5) && d < best) {
-        best = d;
-        nearest = k;
-      }
-    }
+  float4 m = floodSample(w.xz);
+  if (m.w < 0.49) {
+    return false;
   }
-  return nearest >= 0 && floodWasAt(nearest, w);
+  float2 p = floodSeenAt(w, m.y - FLOOD_JUDGE_DROP);
+  return floodAgeAt(p, FLOOD_NEW_RAGGED) < FLOOD_NEW_AT;
 }
 
 /* The sky as water reflects it, looking along dir: the horizon's colour
@@ -3579,84 +3577,42 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
     bool solid = input.uv.x > -0.5 || input.colour.a > 0.998;
     float depth = solid ? 0.30
                         : input.colour.a * (254.0 / 255.0) * 0.70 - 0.10;
-    /* A crater filling with water: the water is not there until the front
-     * reaches it, and is as deep as the ground as it was is under it, which
-     * the vertex shader draws over the river's own; a narrow broken band of
-     * white lies along the front, a ragged one where it pours in over the
-     * lip and runs out into the water it comes from, and a thin line where
-     * the surface meets the bowl; the new water is choppy; and a ring of
-     * ripples runs out from it into the water beside it. */
+    /* Craters filling with water: the crater's own water is not there
+     * until the front reaches it, and is as deep as the bed is under it
+     * where the vertex shader has let it down; a narrow broken band of white
+     * lies along the front and a ragged one where it pours in from water
+     * that was there; the new water is choppy for a while, and its line
+     * along the bank comes back as it settles. */
     float floodFoam = 0.0;
-    float floodOutFoam = 0.0;
     float floodChop = 0.0;
-    float floodWhite = 0.0;
+    float floodShore = 1.0;
     bool flooding = false;
-    float2 floodRing = float2(0.0, 0.0);
-    if (uFloodInfo.x > 0.5 && !solid) {
-      for (int k = 0; k < 8; k++) {
-        if (float(k) < uFloodInfo.x) {
-          float4 at = uFlood[k * 3];
-          float4 now = uFlood[k * 3 + 1];
-          float4 more = uFlood[k * 3 + 2];
-          float2 into = p - at.xy;
-          uint sides = (uint)(at.z + 0.5) & 255u;
-          if (all(into >= 0.0) && all(into <= 1.0)) {
-            float reach = floodReach(sides, into);
-            float ragged =
-                (valueNoise(p * 4.3 + at.xy * 1.37) - 0.5) * 2.0 * FLOOD_RAGGED +
-                (valueNoise(p * 13.0 - at.xy * 0.71) - 0.5) * 0.04;
-            float behind = now.x * (1.0 + FLOOD_FRONT_BOW + FLOOD_RAGGED + 0.02) -
-                           (reach + ragged);
-            if ((int)(input.floodLayer.w + 0.5) - 1 != k) {
-              /* Water the ground builder did not mark as this crater's own:
-               * the water the crater had, as it was, kept with the ground
-               * as it was (above), or water built before the crater filled,
-               * drawn as it is. */
-              continue;
-            }
-            if (behind < 0.0) {
-              discard;
-            }
-            /* The ground under it: the river's bed, which is the crater's
-             * own, as the ground builder shapes a crater. */
-            depth = input.worldPos.y - (at.w + FLOOD_RIVER_LEVEL - depth);
-            float edgeAway = floodEdge(sides, into);
-            float bandWide = FLOOD_FRONT_FOAM *
-                             (0.4 + 1.2 * valueNoise(p * 9.0 + at.xy * 3.1));
-            float edge = (1.0 - smoothstep(0.0, bandWide, behind)) *
-                         (now.x < 0.999 ? 0.5 : 0.5 * now.z);
-            float pourWide = FLOOD_POUR_REACH *
-                             (0.25 + 0.7 * valueNoise(p * 7.0 + at.xy * 2.3 +
-                                                      float2(time * 1.7, 0.0)));
-            float lip = (1.0 - smoothstep(0.0, pourWide, edgeAway)) *
-                        saturate(now.y / 0.04) * now.z * 0.45;
-            floodFoam = min(max(edge, lip), FLOOD_WHITE_MOST);
-            /* Calm again towards the square's edges, so that the new
-             * water's chop is a patch with no edge of its own. */
-            float2 inside = min(into, 1.0 - into);
-            floodChop = more.x * smoothstep(0.0, 0.4, min(inside.x, inside.y));
-            floodWhite = now.z;
-            flooding = true;
-          } else {
-            float2 off = p - (at.xy + 0.5);
-            float2 outside = max(abs(off) - 0.5, 0.0);
-            float r = length(outside);
-            if (r > 0.0 && r < 0.3) {
-              /* The pour runs out a little way into the water it comes
-               * from, broken, so that the lip has no straight edge. */
-              float reachOut = 0.12 * valueNoise(p * 6.0 + at.xy);
-              floodOutFoam = max(floodOutFoam,
-                                 (1.0 - smoothstep(0.0, reachOut, r)) *
-                                     saturate(now.y / 0.04) * now.z * 0.3);
-            }
-            if (more.z > 0.0 && r > 0.0 && r < FLOOD_RING_REACH) {
-              float x = (r - more.y) / FLOOD_RING_WIDTH;
-              float bump = -2.0 * x * exp(-x * x) * more.z / (1.0 + 1.2 * r);
-              floodRing += (outside / r) * sign(off) * bump * FLOOD_RING_LEAN;
-            }
-          }
-        }
+    if (uFloodInfo.x > 0.5 && !solid && input.floodLayer.w > 0.5) {
+      float4 m = floodSample(p);
+      float age = floodAgeAt(p, FLOOD_RAGGED);
+      if (age < 0.0) {
+        discard;
       }
+      /* The ground under it: the river's bed, which is the crater's own, as
+       * the ground builder shapes a crater. */
+      depth = input.worldPos.y - (m.y + FLOOD_RIVER_LEVEL - depth);
+      float bandTime = FLOOD_FOAM_TIME *
+                       (0.4 + 1.2 * valueNoise(p * 9.0 + 3.1));
+      float edge = (1.0 - smoothstep(0.0, bandTime, age)) * 0.5;
+      /* Where it pours in from water that was there: brief, and broken
+       * along the side, so that it is never a line along the square's
+       * edge. */
+      float lip = smoothstep(0.55, 0.95, m.z) *
+                  (1.0 - smoothstep(0.1, 0.7, age)) *
+                  smoothstep(0.35, 0.65, valueNoise(p * 5.0 + 1.9)) * 0.45;
+      floodFoam = min(max(edge, lip), FLOOD_WHITE_MOST);
+      /* Calm towards the water it pours in from, so that the chop has no
+       * edge of its own there. */
+      floodChop = (1.0 - smoothstep(FLOOD_CHOP_HOLD,
+                                    FLOOD_CHOP_HOLD + FLOOD_CHOP_FADE, age)) *
+                  (1.0 - saturate(m.z));
+      floodShore = smoothstep(0.6, FLOOD_SETTLE, age);
+      flooding = true;
     }
     float sea = seaShare(input.colour.rgb);
     /* The waterline wanders a little with the ripples, so that it is not
@@ -3694,7 +3650,6 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
                            0.12, time, pixel, lostChop)) * floodChop;
       rough = saturate(rough + sqrt(lostChop) * floodChop / 0.10);
     }
-    slope += floodRing;
     float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
 
     float sun = 1.0;
@@ -3798,7 +3753,7 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
         water = waterOver(water, foamLit(uFoam.rgb, n, sun, cover), cover);
       }
     }
-    if (!solid && !flooding) {
+    if (!solid && floodShore > 0.001) {
       /* Along the shore: a thin lace of white at the waterline, and waves
        * that run up the bank, a line of foam in front and a fading wash
        * behind, each place along the shore at its own point in the wave so
@@ -3817,7 +3772,8 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
                    (1.0 - smoothstep(0.0, 0.040, toFront)) * 0.55;
       float lace = (1.0 - smoothstep(0.0, 0.016, wet)) * smoothstep(-0.03, 0.0, wet) *
                    lerp(0.55, 0.9, sea);
-      float amount = saturate(max((foamLine + wash) * strength, lace));
+      float amount = saturate(max((foamLine + wash) * strength, lace)) *
+                     floodShore;
       if (told && sea > 0.0 && fromLand < 1.8) {
         /* On the sea, breakers rolling in over the shallows: a broken line
          * of white that forms out past the shelf, runs in to the beach and
@@ -3865,10 +3821,10 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
         }
       }
     }
-    if (flooding || floodOutFoam > 0.01) {
+    if (flooding) {
       /* The front and the pour, never more than FLOOD_WHITE_MOST of a
        * pixel. */
-      float amount = min(max(floodFoam, floodOutFoam), FLOOD_WHITE_MOST);
+      float amount = min(floodFoam, FLOOD_WHITE_MOST);
       if (amount > 0.01) {
         float cover = foamCover(p, amount, 1.0, pixel) *
                       smoothstep(0.01, 0.08, amount);
@@ -4006,49 +3962,39 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
      * where its material's pattern would have been. */
     colour.rgb *= groundImage;
   }
-  if (input.floodLayer.x > 0.5 && input.floodLayer.z > 1.5 &&
-      input.floodLayer.z < 2.5 && !waterDone) {
-    /* Ground as it was round a crater filling with water (the vertex
-     * shader's floodLayer): wet and dark where the water has reached it and
-     * just above the water, and on the ground round the crater in a rim
-     * that the water's coming leaves. */
-    int k = (int)(input.floodLayer.x + 0.5) - 1;
-    float4 at = uFlood[k * 3];
-    float4 now = uFlood[k * 3 + 1];
-    float4 more = uFlood[k * 3 + 2];
+  if (input.floodLayer.x > 0.5 && input.floodLayer.z > 0.5 && !waterDone) {
+    /* Ground round a crater filling with water, as it was or as it is now
+     * (the vertex shader's floodLayer), alike, so that where the one gives
+     * way to the other no patch shows: wet and dark where the water has
+     * reached it, just above its surface, and on the bank in a rim the
+     * water's coming leaves, fading as it settles. */
     float2 p = input.worldPos.xz;
-    float wet = 0.0;
-    if (input.floodLayer.y > 3.5 && input.floodLayer.y < 4.5) {
-      float2 into = saturate(p - at.xy);
-      float reached = now.x * (1.0 + FLOOD_FRONT_BOW + FLOOD_RAGGED + 0.02) -
-                      floodReach((uint)(at.z + 0.5) & 255u, into) -
-                      (valueNoise(p * 4.3 + at.xy * 1.37) - 0.5) * 2.0 *
-                          FLOOD_RAGGED;
-      float surface = at.w + FLOOD_RIVER_LEVEL - now.y;
-      wet = smoothstep(-0.03, 0.02, reached) *
-            (1.0 - smoothstep(0.0, 0.035 + 0.02 * valueNoise(p * 11.0),
-                              input.worldPos.y - surface));
+    float4 m = floodSample(p);
+    if (uFloodInfo.x > 0.5 && m.w > 0.49) {
+      float age = floodAgeAt(p, FLOOD_RAGGED);
+      float surface = m.y + FLOOD_RIVER_LEVEL -
+                      (1.0 - floodFill(age)) * FLOOD_FILL_DEPTH;
+      /* Only on the squares filling: a crater beside that has not turned
+       * stays dry under the water's level. */
+      float on = m.w > 0.999 ? 1.0 : 0.0;
+      float wet = on * smoothstep(-0.05, 0.05, age) *
+                  (1.0 - smoothstep(2.0, 3.0, age)) *
+                  (1.0 - smoothstep(0.0, 0.035 + 0.02 * valueNoise(p * 11.0),
+                                    input.worldPos.y - surface));
+      /* The rim on the bank round them: how far out of the squares
+       * filling the point is, read from the map, which falls from 1 on
+       * their edge to 0.5 half a square out. */
+      float away = 1.0 - min(m.w, 1.0);
+      float rim = (1.0 - smoothstep(0.0, FLOOD_WET_RIM *
+                                             (0.35 + valueNoise(p * 7.0 + 2.0)),
+                                    away)) *
+                  smoothstep(-0.1, 0.4, age) * (1.0 - smoothstep(2.0, 3.0, age));
+      wet = max(wet, rim * 0.55);
+      float grey = lumaOf(colour.rgb);
+      float3 richer = grey + (colour.rgb - grey) * 1.2;
+      colour.rgb = lerp(colour.rgb, max(richer, 0.0) * 0.58, wet);
     }
-    /* The wet rim round the crater, from where the front has come to,
-     * measured from the square with its corners rounded, so that it is no
-     * square frame. */
-    float2 outside = max(abs(p - (at.xy + 0.5)) - 0.38, 0.0);
-    float away = max(length(outside) - 0.12, 0.0);
-    float rim = (1.0 - smoothstep(0.0, FLOOD_WET_RIM *
-                                           (0.35 + valueNoise(p * 7.0 + 2.0)),
-                                  away)) *
-                smoothstep(0.15, 0.6, now.x) *
-                (1.0 - smoothstep(2.0, 4.5, more.w));
-    if (input.floodLayer.y > 3.5 && input.floodLayer.y < 4.5) {
-      rim *= 1.0 - smoothstep(0.0, 0.12, min(min(p.x - at.x, at.x + 1.0 - p.x),
-                                            min(p.y - at.y, at.y + 1.0 - p.y)));
-    }
-    wet = max(wet, rim * 0.55);
-    float grey = lumaOf(colour.rgb);
-    float3 richer = grey + (colour.rgb - grey) * 1.2;
-    colour.rgb = lerp(colour.rgb, max(richer, 0.0) * 0.58, wet);
   }
-
 
   if (uShadow.w > 0.0 && uRich.y > 0.5) {
     /* The miniature look's line along the edges of the map's squares: thinner

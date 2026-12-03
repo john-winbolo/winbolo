@@ -2331,6 +2331,7 @@ typedef struct Options {
   int         floodCount;
   int         floodX[FLOOD_SQUARES_MAX], floodY[FLOOD_SQUARES_MAX];
   float       floodAt[FLOOD_SQUARES_MAX];
+  int         floodTo[FLOOD_SQUARES_MAX]; /* the terrain it becomes then */
   float       floodTankX, floodTankY; /* where --flood's tank stands */
   bool        floodChurn; /* --flood-churn: the ground round the craters
                              keeps changing while they fill */
@@ -2364,7 +2365,8 @@ typedef struct Options {
                              live, in squares; -1 for the default */
 } Options;
 
-/* --flood's list, "x,y,seconds" for each square, split by '/'. */
+/* --flood's list, "x,y,seconds" for each square, with ",terrain" after it
+ * for a square that becomes that and not river, split by '/'. */
 static bool floodParse(const char *value, Options *o) {
   const char *at = value;
   o->floodCount = 0;
@@ -2379,8 +2381,17 @@ static bool floodParse(const char *value, Options *o) {
     o->floodX[o->floodCount] = x;
     o->floodY[o->floodCount] = y;
     o->floodAt[o->floodCount] = when;
-    o->floodCount++;
+    o->floodTo[o->floodCount] = RIVER;
     at += used;
+    if (*at == ',') {
+      int to = 0, more = 0;
+      if (sscanf(at, ",%d%n", &to, &more) != 1 || to < 0 || to > DEEP_SEA) {
+        return false;
+      }
+      o->floodTo[o->floodCount] = to;
+      at += more;
+    }
+    o->floodCount++;
     if (*at == '/') at++;
   }
   return o->floodCount > 0;
@@ -2510,10 +2521,11 @@ static int usage(void) {
           "       unless --damage holds it\n"
           "       --grow a square of grass by the player's tank becoming\n"
           "       forest, its trees growing\n"
-          "       --flood x,y,s[/x,y,s...] the player's tank south of a\n"
+          "       --flood x,y,s[,t][/x,y,s...] the player's tank south of a\n"
           "       river across the sample map, each square listed a crater\n"
-          "       that becomes river s seconds in (below 0: river from the\n"
-          "       start); --flood-tank x,y stands the tank there;\n"
+          "       that becomes river (or the map's terrain t) s seconds in\n"
+          "       (below 0: from the start); --flood-tank x,y stands the\n"
+          "       tank there;\n"
           "       --flood-set x,y,terrain[/...] gives those squares that\n"
           "       terrain (the map's numbers: 0 building, 4 road, 7 grass)\n"
           "       --flood-churn keeps changing the ground round them\n"
@@ -4562,7 +4574,7 @@ static bool floodLists(float t, float step, const Options *o, ShotMap *map,
     }
     for (int i = 0; i < o->floodCount; i++) {
       map->terrain[o->floodX[i]][o->floodY[i]] =
-          o->floodAt[i] < 0.0f ? RIVER : CRATER;
+          o->floodAt[i] < 0.0f ? (uint8_t)o->floodTo[i] : CRATER;
       map->item[o->floodX[i]][o->floodY[i]] = 0;
       map->mine[o->floodX[i]][o->floodY[i]] = 0;
     }
@@ -4599,7 +4611,7 @@ static bool floodLists(float t, float step, const Options *o, ShotMap *map,
   for (int i = 0; i < o->floodCount; i++) {
     if (o->floodAt[i] >= 0.0f && t >= o->floodAt[i] &&
         map->terrain[o->floodX[i]][o->floodY[i]] == CRATER) {
-      map->terrain[o->floodX[i]][o->floodY[i]] = RIVER;
+      map->terrain[o->floodX[i]][o->floodY[i]] = (uint8_t)o->floodTo[i];
       changed = true;
     }
   }
@@ -4802,7 +4814,12 @@ static void playGroundMark(PlayGround *g, const OverviewMap *om, int frame) {
  * are built, and each the entity builder no longer plays filling is
  * forgotten and its chunks built again. */
 static uint8_t gPlayFlood[SCENE3D_GROUND_FLOODS][2];
+static uint8_t gPlayFloodWas[SCENE3D_GROUND_FLOODS];
 static int gPlayFloodCount = 0;
+/* Every --flood square that has become river, as the game's view keeps them
+ * while a crater is beside them (SCENE3D_GROUND_FRESH). */
+static uint8_t gPlayFresh[SCENE3D_GROUND_FRESH][2];
+static int gPlayFreshCount = 0;
 
 static void playFloodsMark(PlayGround *g, int mx, int my, int frame) {
   uint8_t marked[SCENE3D_CHUNK_COUNT];
@@ -4816,36 +4833,73 @@ static void playFloodsMark(PlayGround *g, int mx, int my, int frame) {
   }
 }
 
+/* Notes a square of flood with the tile it had before. */
+static void playFloodsAdd(int x, int y, uint8_t before) {
+  for (int i = 0; i < gPlayFloodCount; i++) {
+    if (gPlayFlood[i][0] == x && gPlayFlood[i][1] == y) return;
+  }
+  if (gPlayFloodCount >= SCENE3D_GROUND_FLOODS) return;
+  gPlayFlood[gPlayFloodCount][0] = (uint8_t)x;
+  gPlayFlood[gPlayFloodCount][1] = (uint8_t)y;
+  gPlayFloodWas[gPlayFloodCount] = before;
+  gPlayFloodCount++;
+}
+
 static void playFloodsNote(const Options *o, const ShotMap *map,
-                           const OverviewMap *was) {
+                           const OverviewMap *was, const OverviewMap *om) {
   if (o->quality != SCENE3D_QUALITY_ULTRA || o->tiles) return;
   for (int i = 0; i < o->floodCount; i++) {
     int x = o->floodX[i], y = o->floodY[i];
     if (map->terrain[x][y] != RIVER ||
-        scene3dGroundKindOfTile(was->tile[x][y]) != SCENE3D_GROUND_CRATER ||
-        gPlayFloodCount >= SCENE3D_GROUND_FLOODS) {
+        scene3dGroundKindOfTile(was->tile[x][y]) != SCENE3D_GROUND_CRATER) {
       continue;
     }
-    gPlayFlood[gPlayFloodCount][0] = (uint8_t)x;
-    gPlayFlood[gPlayFloodCount][1] = (uint8_t)y;
-    gPlayFloodCount++;
+    if (gPlayFreshCount < SCENE3D_GROUND_FRESH) {
+      gPlayFresh[gPlayFreshCount][0] = (uint8_t)x;
+      gPlayFresh[gPlayFreshCount][1] = (uint8_t)y;
+      gPlayFreshCount++;
+    }
+    playFloodsAdd(x, y, was->tile[x][y]);
+  }
+  /* A road beside one whose look has changed with it, as the game's view
+     notes it (scene3dGroundSync). */
+  for (int x = 1; x < MAP_ARRAY_SIZE - 1; x++) {
+    for (int y = 1; y < MAP_ARRAY_SIZE - 1; y++) {
+      Scene3dGroundKind before, now;
+      bool beside = false;
+      if (was->tile[x][y] == om->tile[x][y]) continue;
+      before = scene3dGroundKindOfTile(was->tile[x][y]);
+      now = scene3dGroundKindOfTile(om->tile[x][y]);
+      if ((before != SCENE3D_GROUND_ROAD && before != SCENE3D_GROUND_BRIDGE) ||
+          (now != SCENE3D_GROUND_ROAD && now != SCENE3D_GROUND_BRIDGE)) {
+        continue;
+      }
+      for (int i = 0; i < gPlayFloodCount; i++) {
+        int ox = abs(gPlayFlood[i][0] - x), oy = abs(gPlayFlood[i][1] - y);
+        beside = beside || (ox <= 1 && oy <= 1 && (ox != 0 || oy != 0));
+      }
+      if (beside) playFloodsAdd(x, y, was->tile[x][y]);
+    }
   }
   scene3dGroundSetFloods((const uint8_t (*)[2])gPlayFlood, gPlayFloodCount);
+  scene3dGroundSetFloodsWere(gPlayFloodWas);
+  scene3dGroundSetFresh((const uint8_t (*)[2])gPlayFresh, gPlayFreshCount);
 }
 
 static void playFloodsKeep(PlayGround *g, int frame) {
-  float rows[SCENE3D_FLOODING_MAX * 3][4];
+  float rows[SCENE3D_FLOODING_MAX * SCENE3D_FLOOD_ROWS][4];
   int playing = scene3dEntitiesFloodingIn(NULL, rows, SCENE3D_FLOODING_MAX);
   int kept = 0;
   for (int i = 0; i < gPlayFloodCount; i++) {
     bool still = false;
     for (int k = 0; k < playing && !still; k++) {
-      still = (int)rows[k * 3][0] == gPlayFlood[i][0] &&
-              (int)rows[k * 3][1] == gPlayFlood[i][1];
+      still = (int)rows[k * SCENE3D_FLOOD_ROWS][0] == gPlayFlood[i][0] &&
+              (int)rows[k * SCENE3D_FLOOD_ROWS][1] == gPlayFlood[i][1];
     }
     if (still) {
       gPlayFlood[kept][0] = gPlayFlood[i][0];
       gPlayFlood[kept][1] = gPlayFlood[i][1];
+      gPlayFloodWas[kept] = gPlayFloodWas[i];
       kept++;
     } else {
       playFloodsMark(g, gPlayFlood[i][0], gPlayFlood[i][1], frame);
@@ -4853,6 +4907,7 @@ static void playFloodsKeep(PlayGround *g, int frame) {
   }
   gPlayFloodCount = kept;
   scene3dGroundSetFloods((const uint8_t (*)[2])gPlayFlood, gPlayFloodCount);
+  scene3dGroundSetFloodsWere(gPlayFloodWas);
 }
 
 /* Counts how many frames late a chunk built from a change made at frame
@@ -5056,6 +5111,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   memset(ground, 0, sizeof *ground);
   gPlayFloodCount = 0;
   scene3dGroundSetFloods(NULL, 0);
+  scene3dGroundSetFloodsWere(NULL);
+  gPlayFreshCount = 0;
+  scene3dGroundSetFresh(NULL, 0);
   scene3dMeshInit(&ground->mesh);
   scene3dGroundImagesInit(&ground->images);
   ground->was = malloc(sizeof *ground->was);
@@ -5201,7 +5259,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       unsigned generation = om->generation + 1u;
       shotFillOverview(om, map, o->allLive, o->liveHalf, o->pillGround);
       om->generation = generation;
-      if (o->floodCount > 0) playFloodsNote(o, map, ground->was);
+      if (o->floodCount > 0) playFloodsNote(o, map, ground->was, om);
     }
     if ((o->playCapture && o->quality == SCENE3D_QUALITY_ULTRA) ||
         (o->playBaseDies && (o->quality == SCENE3D_QUALITY_ULTRA ||

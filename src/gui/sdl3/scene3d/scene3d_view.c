@@ -2935,7 +2935,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     {
       /* The craters the ground was built round that the drawer no longer
          plays filling are built as they are now. */
-      float rows[SCENE3D_FLOODING_MAX * 3][4];
+      float rows[SCENE3D_FLOODING_MAX * SCENE3D_FLOOD_ROWS][4];
       int playing = scene3dEntitiesFloodingIn(v->entities, rows,
                                               SCENE3D_FLOODING_MAX);
       scene3dGroundSeenKeepFloods(v->seen, (const float (*)[4])rows, playing,

@@ -477,16 +477,29 @@ int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
 int scene3dEntitiesGrowingIn(const Scene3dEntityState *state,
                              float (*grow)[4], int max);
 /* The craters in sight that are filling with water at ultra quality, whose
- * water the drawer plays coming in (scene3d_flood.h): three rows for each,
- * flood[3 * i] to flood[3 * i + 2]. The first: the square's x and y, the
- * sides the water comes in from (SCENE3D_FLOOD_* bits) plus 256 times which
- * of its neighbours are water (scene3dFloodNeighbours), and the height of the
- * ground at its middle; the second: Scene3dFloodStage's front, drop, foam
- * and bowl; the third: its chop, ring and ringStrength, and the age in
- * seconds. Returns how many squares were written, at most `max`; none below
- * ultra quality. */
+ * water the drawer plays coming in (scene3d_flood.h): SCENE3D_FLOOD_ROWS (4)
+ * rows for each, flood[4 * i] to flood[4 * i + 3]. The first: the square's
+ * x and y, the sides that were water when it turned (SCENE3D_FLOOD_* bits)
+ * plus 256 times which of its neighbours were crater or water, and the
+ * height of the ground at its middle; then twelve numbers, the rows read
+ * one after another: the times from now at which the water reaches its
+ * nine points (scene3dFloodTimes, below 0 for reached that long ago), how
+ * fast its front runs, how long from now until its body stops playing, and
+ * how long ago it turned. Returns how many squares were written, at most
+ * `max`; none below ultra quality. */
 int scene3dEntitiesFloodingIn(const Scene3dEntityState *state,
                               float (*flood)[4], int max);
+/* The same squares laid out for the shaders (scene3dFloodMapFill in
+ * scene3d_flood.h) over a window whose north west corner it puts in *x and
+ * *y, and the entity builder's clock the times are on in *clock. The texels
+ * (SCENE3D_FLOOD_MAP_SIDE squared of them, texel may be NULL) are written
+ * only when *revision, *x or *y is not what it was, and *revision is then
+ * brought up to date: the caller keeps them between calls. Returns how many
+ * squares are playing; nothing is written for none, nor below ultra
+ * quality. */
+int scene3dEntitiesFloodMapIn(const Scene3dEntityState *state,
+                              float (*texel)[4], int *x, int *y,
+                              float *clock, uint32_t *revision);
 const struct Scene3dMesh *scene3dEntitiesMarksIn(
     const Scene3dEntityState *state, uint32_t *revision);
 const struct Scene3dMesh *scene3dEntitiesWakesIn(

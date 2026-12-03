@@ -9071,15 +9071,22 @@ set(_unit_test_names
     scene3d_swell_mark_sea
     scene3d_swell_sea_of
     scene3d_swell_sea_marks
-    scene3d_flood_stage
+    scene3d_flood_local
     scene3d_flood_sides
-    scene3d_flood_reach
+    scene3d_flood_times
+    scene3d_flood_resume
     scene3d_entities_crater_floods
     scene3d_ground_flood_chunks
     scene3d_ground_flood_threads
     scene3d_ground_flood_owns
     scene3d_ground_flood_lifts
     scene3d_ground_crater_joins
+    scene3d_ground_flood_fresh
+    scene3d_flood_wide
+    scene3d_entities_flood_many
+    scene3d_entities_road_source
+    scene3d_entities_road_patterns
+    scene3d_ground_wall_foot
     scene3d_ground_lit_by_drawer
     scene3d_ground_images_place
     scene3d_ground_images_none

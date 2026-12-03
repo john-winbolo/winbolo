@@ -82,6 +82,7 @@
 
 #include "scene3d_camera.h"
 #include "scene3d_chimney.h"
+#include "scene3d_flood.h"
 #include "scene3d_gltf.h"
 #include "scene3d_look.h"
 #include "scene3d_mesh.h"
@@ -332,6 +333,15 @@ typedef struct GroundBuild {
      (Scene3dGroundSeen.flood). */
   const uint8_t                (*flood)[2];
   int                            floodCount;
+  /* The squares the view saw fill with water that still have a crater
+     beside them (Scene3dGroundSeen.fresh). */
+  const uint8_t                (*fresh)[2];
+  int                            freshCount;
+  /* What each square of flood had on it before it changed, its tile, or
+     NULL for a crater (Scene3dGroundSeen.floodWas); and the group each is
+     in (floodGroupOf), worked out once for the build. */
+  const uint8_t                 *floodWas;
+  uint8_t                        floodGroup[SCENE3D_GROUND_FLOODS];
 } GroundBuild;
 
 /* Whether the chunk being built dims its remembered squares itself. False
@@ -356,6 +366,13 @@ static int gProcessItemCount = 0;
  * round: scene3dGroundSetFloods. */
 static uint8_t gProcessFlood[SCENE3D_GROUND_FLOODS][2];
 static int gProcessFloodCount = 0;
+/* The same for the squares seen filling: scene3dGroundSetFresh. */
+static uint8_t gProcessFresh[SCENE3D_GROUND_FRESH][2];
+static int gProcessFreshCount = 0;
+/* And what each square of gProcessFlood had on it before:
+   scene3dGroundSetFloodsWere. */
+static uint8_t gProcessFloodWas[SCENE3D_GROUND_FLOODS];
+static bool gProcessFloodWasSet = false;
 
 bool scene3dGroundSetItemColours(const Scene3dGroundItemColour *items,
                                  int count) {
@@ -897,6 +914,10 @@ static GROUND_THREAD const OverviewMap *gShoreMap = NULL;
  * the drawer can move the one to the other. NULL at any other time. */
 static GROUND_THREAD const OverviewMap *gFloodNow = NULL;
 static GROUND_THREAD const uint8_t *gFloodNowHeights = NULL;
+/* The triangles of the surface of the square built last on this thread by
+ * the painted ground's builder (buildSquareSoftOwn), as indices into its
+ * mesh: the ground itself, without anything standing on it. */
+static GROUND_THREAD uint32_t gSurfaceFrom = 0, gSurfaceTo = 0;
 
 void scene3dGroundSetMiniature(bool on) { gProcessMiniature = on; }
 
@@ -2370,6 +2391,9 @@ typedef struct SoftNode {
                     water, which it then carries on */
   bool  deck;    /* a bridge: water with a deck over it */
   bool  crater;  /* a crater: a dry basin, its bed as deep as a river's */
+  bool  fresh;   /* water on a square the view saw fill from a crater, which
+                    a crater beside it opens onto with no sill
+                    (GroundBuild.fresh) */
 } SoftNode;
 
 /* A basin: water, or a crater, which is shaped as water is and holds none.
@@ -2389,6 +2413,9 @@ typedef struct SoftNode {
  * of the point into the crater and SILL_OUT for each of the water's into
  * the water, and nowhere under the bed. */
 #define SILL_TOP 0.06f
+/* How far under the bed the surface of water the view saw fill comes down
+ * to at the edge of a dry crater beside it (softEval). */
+#define MENISCUS_UNDER 0.06f
 #define SILL_IN  0.60f
 #define SILL_OUT 1.30f
 /* How a crater's side is weighed against the land round it, as the fifth
@@ -2407,6 +2434,18 @@ typedef struct SoftSample {
   float below;  /* how far the point stands over lower ground close by */
   float wall;   /* how much of the point's surroundings is a wall, 0..1 */
 } SoftSample;
+
+/* Whether square (mx, my) is one the view saw fill with water that the
+ * chunk being built opens a crater beside onto with no sill
+ * (GroundBuild.fresh). */
+static bool softFresh(int mx, int my) {
+  int f;
+  if (gBuild == NULL) return false;
+  for (f = 0; f < gBuild->freshCount; f++) {
+    if (gBuild->fresh[f][0] == mx && gBuild->fresh[f][1] == my) return true;
+  }
+  return false;
+}
 
 static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
   Scene3dGroundKind kind = SCENE3D_GROUND_GRASS;
@@ -2441,6 +2480,7 @@ static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
   n->wall = kind == SCENE3D_GROUND_BUILDING ||
             kind == SCENE3D_GROUND_HALF_BUILDING;
   n->crater = kind == SCENE3D_GROUND_CRATER;
+  n->fresh = n->water && softFresh(mx, my);
   n->level = n->h + levelOfKind(kind, true);
   n->bed = n->water    ? n->level - depthOfKind(kind)
            : n->crater ? n->h + CRATER_BED
@@ -2652,7 +2692,7 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
   static const int kPair[4][2] = { { 0, 1 }, { 1, 3 }, { 3, 2 }, { 2, 0 } };
   SoftNode n[4];
   float b[4], weigh[4], raw[4], share[4], bed[4], wetOf[4], craterOf[4];
-  float levelOf[4];
+  float levelOf[4], freshOf[4];
   float gx = x - 0.5f, gz = z - 0.5f;
   int i = (int)floorf(gx), j = (int)floorf(gz);
   float u = gx - (float)i, v = gz - (float)j;
@@ -2705,6 +2745,7 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
   memset(s, 0, sizeof(*s));
   for (k = 0; k < 4; k++) {
     weigh[k] = share[k] = bed[k] = wetOf[k] = craterOf[k] = levelOf[k] = 0.0f;
+    freshOf[k] = 0.0f;
     s->wall += n[k].wall ? b[k] : 0.0f;
     if (n[k].water) {
       s->wet += b[k];
@@ -2726,7 +2767,10 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
     weigh[group[k]] += b[k] * n[k].weight;
     share[group[k]] += b[k];
     bed[group[k]] += b[k] * n[k].bed;
-    if (n[k].water) {
+    if (n[k].fresh) {
+      /* Water the view saw fill: no sill holds it from a crater beside. */
+      freshOf[group[k]] += b[k];
+    } else if (n[k].water) {
       wetOf[group[k]] += b[k];
       levelOf[group[k]] += b[k] * n[k].level;
     }
@@ -2736,9 +2780,22 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
     if (share[c] <= 0.0f) continue;
     bed[c] /= share[c];
     if (wetOf[c] > 0.0f && craterOf[c] > 0.0f) {
-      /* A crater opening onto water: the sill between them. */
-      float sill = softSill(wetOf[c] / share[c], levelOf[c] / wetOf[c]);
+      /* A crater opening onto water: the sill between them, by the share
+         of the water that holds one. */
+      float f = freshOf[c] > 0.0f ? wetOf[c] / (wetOf[c] + craterOf[c])
+                                  : wetOf[c] / share[c];
+      float sill = softSill(f, levelOf[c] / wetOf[c]);
       if (sill > bed[c]) bed[c] = sill;
+    }
+    if (freshOf[c] > 0.0f && craterOf[c] > 0.0f && s->wet > 0.0f) {
+      /* Water the view saw fill, with a dry crater beside it on one bed:
+         its surface comes down to the bed short of the edge between them,
+         a shallow edge that wanders along it, so that the crater holds no
+         water and nothing stands across the bed. */
+      float from = 0.14f * ultraNoise(x * 2.3f + 0.7f, z * 2.3f + 5.3f);
+      float t = (craterOf[c] - from) / (0.5f - from);
+      t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+      s->water -= (SCENE3D_RIVER_DEPTH + MENISCUS_UNDER) * t;
     }
   }
   if (one) {
@@ -13431,6 +13488,11 @@ static bool ultraShoreRocks(Scene3dMesh *out, GroundScratch *scratch,
   return ok;
 }
 
+static int floodOwnerOf(const GroundBuild *build, const OverviewMap *om,
+                        int x, int y, bool *surfaceOnly);
+static void floodWasMap(const GroundBuild *build, const OverviewMap *om,
+                        int f, OverviewMap *was, int *made);
+
 /* One square of painted ground. */
 static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
                                const OverviewMap *om, const uint8_t *heights,
@@ -13505,16 +13567,37 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
 
   if (mine.kind == SCENE3D_GROUND_BUILDING ||
       mine.kind == SCENE3D_GROUND_HALF_BUILDING) {
-    /* A wall goes down to the lowest ground along its foot. */
+    /* A wall goes down to the lowest ground along its foot: beside a square
+       filling with water, the lowest of the ground as it is now and as it
+       was, which the drawer moves between, so that neither ever leaves a
+       gap under it. */
     float low = corner[0];
+    OverviewMap *was = NULL;
+    SoftCtx wasCtx;
+    if (gFloodNow != NULL && gBuild != NULL && gBuild->floodCount > 0) {
+      int f = floodOwnerOf(gBuild, gFloodNow, mx, my, NULL), made = -1;
+      if (f >= 0) was = (OverviewMap *)malloc(sizeof(*was));
+      if (was != NULL) {
+        floodWasMap(gBuild, gFloodNow, f, was, &made);
+        wasCtx = ctx;
+        wasCtx.om = was;
+        wasCtx.kept = NULL;
+        wasCtx.keptPlain = NULL;
+      }
+    }
     for (i = 0; i <= SOFT_CELLS; i++) {
       for (j = 0; j <= SOFT_CELLS; j++) {
         float y;
         if (i > 0 && i < SOFT_CELLS && j > 0 && j < SOFT_CELLS) continue;
         y = softHeightIn(&ctx, mx, my, kSoftAt[i], kSoftAt[j]);
         if (y < low) low = y;
+        if (was != NULL) {
+          y = softHeightIn(&wasCtx, mx, my, kSoftAt[i], kSoftAt[j]);
+          if (y < low) low = y;
+        }
       }
     }
+    free(was);
     for (i = 0; i < 4; i++) mine.corner[i] = low;
     if (gMiniature) {
       if (mine.kind == SCENE3D_GROUND_BUILDING) {
@@ -13690,6 +13773,8 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
                : addSoftFull(out, &ctx, &paint, mx, my);
     surface.to = out->indexCount;
   }
+  gSurfaceFrom = surface.from;
+  gSurfaceTo = surface.to;
 
   /* Nothing small is scattered on a square where a pillbox stands over the
      ground under it (pillOver), and no shore rocks either. The miniature
@@ -14186,6 +14271,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
                        Scene3dGroundStyle style, const GroundLook *look,
                        const GroundBuild *build);
 
+static void floodGroupsFill(GroundBuild *build);
+
 /* What a chunk built with this record, or with none, is built in and by. The
  * build's lists point into the record. */
 static void lookOf(const Scene3dGroundSeen *seen, GroundLook *look) {
@@ -14215,14 +14302,23 @@ static void buildOf(const Scene3dGroundSeen *seen, GroundBuild *build) {
     build->floodCount = seen->floodCount <= SCENE3D_GROUND_FLOODS
                             ? seen->floodCount
                             : 0;
+    build->fresh = (const uint8_t (*)[2])seen->fresh;
+    build->freshCount = seen->freshCount <= SCENE3D_GROUND_FRESH
+                            ? seen->freshCount
+                            : 0;
+    build->floodWas = seen->floodWas;
   } else {
     build->flood = (const uint8_t (*)[2])gProcessFlood;
     build->floodCount = gProcessFloodCount;
+    build->fresh = (const uint8_t (*)[2])gProcessFresh;
+    build->freshCount = gProcessFreshCount;
+    build->floodWas = gProcessFloodWasSet ? gProcessFloodWas : NULL;
     build->itemColour = gProcessItems;
     build->itemColourCount = gProcessItemCount;
     build->fn = gModelFn;
     build->ctx = gModelCtx;
   }
+  floodGroupsFill(build);
 }
 
 /* The style a chunk is really built in: tiles need a sheet. */
@@ -14306,83 +14402,83 @@ static bool floodBuiltAgain(const GroundBuild *build, int x, int y,
          kind == SCENE3D_GROUND_DEEP_SEA;
 }
 
-/* The group of the crater filling with water build->flood[f]: the lowest
- * index of the craters it is joined to, two craters being joined when they
- * are no more than two squares apart, so that some square is one of the
- * nine round each. A group's ground as it was is built with every crater of
- * it put back, so that every square of it as it was fits every other, and
- * the shaders draw one or the other at each point for them all together. */
-static int floodGroupOf(const GroundBuild *build, int f) {
-  int group[SCENE3D_GROUND_FLOODS];
+/* Works out the group of each square of flood (floodGroupOf) into
+ * build->floodGroup: the lowest index of the squares it is joined to, two
+ * being joined when they are no more than two squares apart, so that some
+ * square is one of the nine round each. A group's ground as it was is
+ * built with every square of it put back, so that every square of it as it
+ * was fits every other, and the shaders draw one or the other at each
+ * point for them all together. */
+static void floodGroupsFill(GroundBuild *build) {
   int n = build->floodCount < SCENE3D_GROUND_FLOODS ? build->floodCount
                                                      : SCENE3D_GROUND_FLOODS;
   int a, b;
   bool changed = true;
-  if (f < 0 || f >= n) return f;
-  for (a = 0; a < n; a++) group[a] = a;
+  for (a = 0; a < n; a++) build->floodGroup[a] = (uint8_t)a;
   while (changed) {
     changed = false;
     for (a = 0; a < n; a++) {
       for (b = 0; b < n; b++) {
-        if (group[b] < group[a] &&
+        if (build->floodGroup[b] < build->floodGroup[a] &&
             abs((int)build->flood[a][0] - (int)build->flood[b][0]) <= 2 &&
             abs((int)build->flood[a][1] - (int)build->flood[b][1]) <= 2) {
-          group[a] = group[b];
+          build->floodGroup[a] = build->floodGroup[b];
           changed = true;
         }
       }
     }
   }
-  return group[f];
 }
 
-/* The crater filling with water square (x, y) is built again round, as an
- * index into build->flood, or -1 for none: the square's own crater, else
- * the last in the list (the one that started filling last) among those
- * whose nine squares hold it, where it is built again (floodBuiltAgain).
- * Each square is built again once, so that nothing of the ground as it was
- * is built twice; any of the craters it could go with is of the same group
- * (floodGroupOf). */
+static int floodGroupOf(const GroundBuild *build, int f) {
+  if (f < 0 || f >= build->floodCount || f >= SCENE3D_GROUND_FLOODS) return f;
+  return build->floodGroup[f];
+}
+
+/* The square of flood (x, y) is built again round, as an index into
+ * build->flood, or -1 for none: the square's own, else the last in the
+ * list (the one that started filling last) among those whose nine squares
+ * hold it. Each square is built again once, so that nothing of the ground
+ * as it was is built twice; any of the squares it could go with is of the
+ * same group (floodGroupOf). *surfaceOnly, when not NULL, says whether only
+ * its surface is (a square that is not open ground or water: a building, a
+ * forest, a boat, a pillbox's or a base's square), whose ground's edge the
+ * river's ground changes and whose walls, trees and the rest stand as they
+ * are and are drawn always. */
 static int floodOwnerOf(const GroundBuild *build, const OverviewMap *om,
-                        int x, int y) {
+                        int x, int y, bool *surfaceOnly) {
   int f, owner = -1;
+  if (surfaceOnly != NULL) *surfaceOnly = false;
   if (x < 0 || y < 0 || x >= MAP_ARRAY_SIZE || y >= MAP_ARRAY_SIZE) return -1;
   for (f = 0; f < build->floodCount; f++) {
     int mx = build->flood[f][0], my = build->flood[f][1];
     if (abs(x - mx) > 1 || abs(y - my) > 1) continue;
     if (x == mx && y == my) return f;
-    if (floodBuiltAgain(build, x, y,
-                        scene3dGroundKindOfTile(om->tile[x][y]))) {
-      owner = f;
-    }
+    owner = f;
+  }
+  if (owner >= 0 && surfaceOnly != NULL) {
+    *surfaceOnly = !floodBuiltAgain(build, x, y,
+                                    scene3dGroundKindOfTile(om->tile[x][y]));
   }
   return owner;
 }
 
-/* The crater filling with water square (x, y) is one of the nine round, as
- * an index into build->flood, or -1 for none: the last in the list, as
- * floodOwnerOf takes, whatever the square is. */
-static int floodNearOf(const GroundBuild *build, int x, int y) {
-  int f, found = -1;
-  for (f = 0; f < build->floodCount; f++) {
-    if (abs(x - build->flood[f][0]) <= 1 && abs(y - build->flood[f][1]) <= 1) {
-      found = f;
-    }
-  }
-  return found;
-}
-
-/* The map as it was round crater build->flood[f]: om with every crater of
- * its group (floodGroupOf) put back. */
+/* The map as it was round square of flood build->flood[f]: om with every
+ * square of its group (floodGroupOf) put back as it was, a crater or what
+ * build->floodWas says. *made says the group the map in was was last made
+ * for, -1 for none, and saves making it again. */
 static void floodWasMap(const GroundBuild *build, const OverviewMap *om,
-                        int f, OverviewMap *was) {
-  int g;
+                        int f, OverviewMap *was, int *made) {
+  int g, group = floodGroupOf(build, f);
+  if (*made == group) return;
   memcpy(was, om, sizeof(*was));
   for (g = 0; g < build->floodCount; g++) {
-    if (floodGroupOf(build, g) == floodGroupOf(build, f)) {
-      was->tile[build->flood[g][0]][build->flood[g][1]] = CRATER;
+    if (floodGroupOf(build, g) == group) {
+      was->tile[build->flood[g][0]][build->flood[g][1]] =
+          build->floodWas != NULL ? build->floodWas[g] : CRATER;
     }
   }
+  *made = group;
 }
 
 /* A painted ground's surface over map om, as softEval reads it, built
@@ -14401,7 +14497,8 @@ static void floodCtx(SoftCtx *ctx, const OverviewMap *om,
  * lies on the ground of map `at` (SCENE3D_GROUND_FLOOD_LIFT): every vertex
  * of the surface itself, and nothing on it. */
 static void floodLifts(Scene3dMesh *mesh, uint32_t from, const OverviewMap *at,
-                       const OverviewMap *to, const uint8_t *heights) {
+                       const OverviewMap *to, const uint8_t *heights,
+                       const uint8_t *only) {
   SoftCtx was, now;
   uint32_t v;
   floodCtx(&was, at, heights);
@@ -14410,6 +14507,7 @@ static void floodLifts(Scene3dMesh *mesh, uint32_t from, const OverviewMap *at,
     Scene3dVertex *p = &mesh->verts[v];
     float m = p->tag[0], lift;
     int q;
+    if (only != NULL && !only[v - from]) continue;
     if (!(m == SCENE3D_MATERIAL_GROUND || m == SCENE3D_MATERIAL_SWAMP ||
           m == SCENE3D_MATERIAL_ROCK || m == SCENE3D_MATERIAL_PLAIN ||
           m == SCENE3D_MATERIAL_MASONRY || m == SCENE3D_MATERIAL_PAVING) ||
@@ -14457,9 +14555,10 @@ static void floodMark(Scene3dMesh *mesh, uint32_t at, float mark) {
 /* How much a chunk's build had made before a square's build: what the
  * square's build adds after it is that square's own. */
 typedef struct FloodBefore {
-  uint32_t vert, index, foam;
-  int      images;
+  uint32_t vert, index, foam, foamIndex;
+  int      images, smoke;
   uint32_t imageVert[SCENE3D_GROUND_IMAGES_MAX];
+  uint32_t imageIndex[SCENE3D_GROUND_IMAGES_MAX];
 } FloodBefore;
 
 static void floodBefore(const Scene3dMesh *out, const GroundScratch *scratch,
@@ -14468,10 +14567,30 @@ static void floodBefore(const Scene3dMesh *out, const GroundScratch *scratch,
   b->vert = out->vertCount;
   b->index = out->indexCount;
   b->foam = scratch->shoreFoam.vertCount;
+  b->foamIndex = scratch->shoreFoam.indexCount;
   b->images = scratch->images != NULL ? scratch->images->count : 0;
+  b->smoke = scratch->images != NULL ? scratch->images->smokeCount : 0;
   for (i = 0; i < b->images; i++) {
     b->imageVert[i] = scratch->images->mesh[i].vertCount;
+    b->imageIndex[i] = scratch->images->mesh[i].indexCount;
   }
+}
+
+/* Takes back what a square's build added beside the chunk's own mesh since
+ * b: for a square of which only the surface is built again as it was, whose
+ * models, rocks' white water and smoke stand as they are. */
+static void floodUndoBeside(GroundScratch *scratch, const FloodBefore *b) {
+  int i;
+  scratch->shoreFoam.vertCount = b->foam;
+  scratch->shoreFoam.indexCount = b->foamIndex;
+  if (scratch->images == NULL) return;
+  for (i = 0; i < scratch->images->count; i++) {
+    Scene3dMesh *m = &scratch->images->mesh[i];
+    m->vertCount = i < b->images ? b->imageVert[i] : 0;
+    m->indexCount = i < b->images ? b->imageIndex[i] : 0;
+  }
+  scratch->images->count = b->images;
+  scratch->images->smokeCount = b->smoke;
 }
 
 /* Marks (floodMark) what a square's build added beside the chunk's own
@@ -14502,52 +14621,38 @@ static bool floodOwnWater(const Scene3dMesh *mesh, uint32_t t) {
 }
 
 /* Marks what the chunk's own build of square (x, y) made since b as the
- * ground as it is now round the crater filling that floodOwnerOf gives it
+ * ground as it is now round the square of flood that floodOwnerOf gives it
  * (Craters filling with water in scene3d_ground.h): that square's build and
  * nothing else, the same build the ground as it was is made by
- * (addFloodGround). A square among the nine round a crater that is not
- * built again as it was is marked to be drawn always, but for a building,
- * which is left alone. Either way its
- * surface carries how far it lies from the ground as it was (floodLifts).
- * Water on the crater's own square, and on any square of land round it, is
- * marked as the crater's own instead, and a vertex of it any other triangle
- * shares is copied for that triangle. Nothing is marked for a square no
- * crater is beside. was is room for a map. */
+ * (addFloodGround). Where only the surface of the square is built again
+ * (floodOwnerOf), only that surface is marked, and everything standing on
+ * it is left as it is, drawn always. The surface carries how far it lies
+ * from the ground as it was (floodLifts). Water on the square of flood's own
+ * square, and on any square of land round it, is marked as its own
+ * instead; water on a square that was water before is drawn always. A
+ * vertex any triangle marked otherwise shares is copied for that triangle.
+ * Nothing is marked for a square no square of flood is beside. was is room
+ * for a map, and *made what it holds (floodWasMap). */
 static bool floodMarkNow(Scene3dMesh *out, GroundScratch *scratch,
                          const OverviewMap *om, const uint8_t *heights,
                          const GroundBuild *build, int x, int y,
-                         const FloodBefore *b, OverviewMap *was) {
-  int f = floodOwnerOf(build, om, x, y), mx, my;
-  bool again = f >= 0;
+                         const FloodBefore *b, OverviewMap *was, int *made,
+                         uint32_t surfaceFrom, uint32_t surfaceTo) {
+  bool surfaceOnly;
+  int f = floodOwnerOf(build, om, x, y, &surfaceOnly), mx, my;
   uint32_t end = out->vertCount, span = end - b->vert, t, v;
   float mark, own;
-  uint8_t *water;
+  /* For each vertex of the square's build: 0 left alone, 1 marked as the
+     ground, 2 marked as water. */
+  uint8_t *kind;
   uint32_t *copy = NULL;
   bool ok = true;
-  if (!again) {
-    Scene3dGroundKind kind = scene3dGroundKindOfTile(om->tile[x][y]);
-    /* A building has no ground to move, and is never marked. */
-    if (kind == SCENE3D_GROUND_BUILDING ||
-        kind == SCENE3D_GROUND_HALF_BUILDING) {
-      return true;
-    }
-    f = floodNearOf(build, x, y);
-  }
   if (f < 0) return true;
   mx = build->flood[f][0];
   my = build->flood[f][1];
-  if (was != NULL) {
-    floodWasMap(build, om, f, was);
-    floodLifts(out, b->vert, om, was, heights);
-  }
   mark = SCENE3D_GROUND_FLOOD_MARK *
-         (float)(1 + (again ? SCENE3D_GROUND_FLOOD_NOW
-                            : SCENE3D_GROUND_FLOOD_ALWAYS) +
+         (float)(1 + SCENE3D_GROUND_FLOOD_NOW +
                  SCENE3D_GROUND_FLOOD_CODE(mx, my, x - mx, y - my));
-  floodMarkBeside(scratch, b, mark);
-  /* The water: the crater's own on its square and on land round it, which
-     the drawer lets down into the crater; on water that was there before,
-     drawn always and never moved. The ground as it was has none. */
   own = SCENE3D_GROUND_FLOOD_MARK *
         (float)(1 +
                 ((x != mx || y != my) &&
@@ -14555,22 +14660,42 @@ static bool floodMarkNow(Scene3dMesh *out, GroundScratch *scratch,
                      ? SCENE3D_GROUND_FLOOD_ALWAYS
                      : SCENE3D_GROUND_FLOOD_OWN) +
                 SCENE3D_GROUND_FLOOD_CODE(mx, my, x - mx, y - my));
-  water = (uint8_t *)calloc(span > 0 ? span : 1, 1);
-  if (water == NULL) return false;
+  kind = (uint8_t *)calloc(span > 0 ? span : 1, 1);
+  if (kind == NULL) return false;
+  /* Which triangles are marked, and as what: every one, water as water;
+     or, of a square whose surface alone is built again, its surface's. */
   for (t = b->index; t + 2 < out->indexCount; t += 3) {
     int k;
-    if (!floodOwnWater(out, t)) continue;
+    uint8_t as;
+    if (surfaceOnly) {
+      if (t < surfaceFrom || t >= surfaceTo || floodOwnWater(out, t)) continue;
+      as = 1;
+    } else {
+      as = floodOwnWater(out, t) ? 2 : 1;
+    }
     for (k = 0; k < 3; k++) {
       uint32_t at = out->indices[t + (uint32_t)k];
-      if (at >= b->vert && at < end) water[at - b->vert] = 1;
+      if (at >= b->vert && at < end && kind[at - b->vert] < as) {
+        kind[at - b->vert] = as;
+      }
     }
   }
+  /* A vertex of water that ground shares, or of the surface that anything
+     standing on it shares, is copied for the triangle that is not marked
+     as it is. */
   for (t = b->index; ok && t + 2 < out->indexCount; t += 3) {
     int k;
-    if (floodOwnWater(out, t)) continue;
+    uint8_t as;
+    if (surfaceOnly) {
+      if (t >= surfaceFrom && t < surfaceTo && !floodOwnWater(out, t)) continue;
+      as = 0;
+    } else {
+      if (floodOwnWater(out, t)) continue;
+      as = 1;
+    }
     for (k = 0; ok && k < 3; k++) {
       uint32_t at = out->indices[t + (uint32_t)k];
-      if (at < b->vert || at >= end || !water[at - b->vert]) continue;
+      if (at < b->vert || at >= end || kind[at - b->vert] == as) continue;
       if (copy == NULL) {
         copy = (uint32_t *)malloc(sizeof(uint32_t) * span);
         if (copy == NULL) {
@@ -14585,17 +14710,49 @@ static bool floodMarkNow(Scene3dMesh *out, GroundScratch *scratch,
         if (!ok) break;
         copy[at - b->vert] = out->vertCount;
         out->verts[out->vertCount++] = twin;
-        floodMark(out, out->vertCount - 1, mark);
+        if (as == 1) floodMark(out, out->vertCount - 1, mark);
       }
       out->indices[t + (uint32_t)k] = copy[at - b->vert];
     }
   }
-  for (v = b->vert; v < end; v++) {
-    floodMark(out, v, water[v - b->vert] ? own : mark);
+  if (ok && was != NULL) {
+    uint8_t *ground = (uint8_t *)malloc(span > 0 ? span : 1);
+    if (ground == NULL) {
+      ok = false;
+    } else {
+      for (v = 0; v < span; v++) ground[v] = kind[v] == 1;
+      floodWasMap(build, om, f, was, made);
+      floodLifts(out, b->vert, om, was, heights, ground);
+      free(ground);
+    }
+  }
+  if (!surfaceOnly) floodMarkBeside(scratch, b, mark);
+  for (v = b->vert; ok && v < end; v++) {
+    if (kind[v - b->vert] == 1) floodMark(out, v, mark);
+    if (kind[v - b->vert] == 2) floodMark(out, v, own);
   }
   free(copy);
-  free(water);
+  free(kind);
   return ok;
+}
+
+/* Drops the vertices of mesh no triangle uses. False without the memory. */
+static bool floodKeepUsed(Scene3dMesh *mesh) {
+  uint32_t *to, v, t, kept = 0;
+  if (mesh->vertCount == 0) return true;
+  to = (uint32_t *)malloc(sizeof(uint32_t) * mesh->vertCount);
+  if (to == NULL) return false;
+  memset(to, 0xff, sizeof(uint32_t) * mesh->vertCount);
+  for (t = 0; t < mesh->indexCount; t++) to[mesh->indices[t]] = 0;
+  for (v = 0; v < mesh->vertCount; v++) {
+    if (to[v] == UINT32_MAX) continue;
+    to[v] = kept;
+    mesh->verts[kept++] = mesh->verts[v];
+  }
+  for (t = 0; t < mesh->indexCount; t++) mesh->indices[t] = to[mesh->indices[t]];
+  mesh->vertCount = kept;
+  free(to);
+  return true;
 }
 
 /* As many squares as a chunk can build round craters filling with water:
@@ -14616,14 +14773,15 @@ static bool addFloodGround(Scene3dMesh *out, GroundScratch *scratch,
   OverviewMap *was;
   Scene3dMesh square;
   bool ok = true;
-  int s;
+  int s, made = -1;
 
   was = (OverviewMap *)malloc(sizeof(*was));
   if (was == NULL) return true;
   scene3dMeshInit(&square);
   for (s = 0; ok && s < count; s++) {
     int x = squares[s][0], y = squares[s][1];
-    int f = floodOwnerOf(build, om, x, y), mx, my;
+    bool surfaceOnly;
+    int f = floodOwnerOf(build, om, x, y, &surfaceOnly), mx, my;
     FloodBefore b;
     float mark;
     uint32_t v;
@@ -14632,7 +14790,8 @@ static bool addFloodGround(Scene3dMesh *out, GroundScratch *scratch,
     my = build->flood[f][1];
     mark = SCENE3D_GROUND_FLOOD_MARK *
            (float)(1 + SCENE3D_GROUND_FLOOD_CODE(mx, my, x - mx, y - my));
-    floodWasMap(build, om, f, was);
+    floodWasMap(build, om, f, was, &made);
+    gSurfaceFrom = gSurfaceTo = 0;
     /* The water's shallows go by the shore as it is now, so that the water
        round the crater is the same in both and only the crater's own
        changes. */
@@ -14651,16 +14810,20 @@ static bool addFloodGround(Scene3dMesh *out, GroundScratch *scratch,
       uint32_t t, kept = 0;
       for (t = 0; t + 2 < square.indexCount; t += 3) {
         if (floodOwnWater(&square, t)) continue;
+        /* Of a square whose surface alone is built again, that alone. */
+        if (surfaceOnly && (t < gSurfaceFrom || t >= gSurfaceTo)) continue;
         square.indices[kept] = square.indices[t];
         square.indices[kept + 1] = square.indices[t + 1];
         square.indices[kept + 2] = square.indices[t + 2];
         kept += 3;
       }
       square.indexCount = kept;
-      floodLifts(&square, 0, was, om, heights);
+      if (surfaceOnly) ok = floodKeepUsed(&square);
+      floodLifts(&square, 0, was, om, heights, NULL);
     }
     for (v = 0; ok && v < square.vertCount; v++) floodMark(&square, v, mark);
-    if (ok) floodMarkBeside(scratch, &b, mark);
+    if (ok && surfaceOnly) floodUndoBeside(scratch, &b);
+    if (ok && !surfaceOnly) floodMarkBeside(scratch, &b, mark);
     ok = ok && scene3dMeshAppend(out, &square, NULL, NULL);
   }
   scene3dMeshFree(&square);
@@ -14694,6 +14857,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   uint8_t floodSquares[FLOOD_SQUARES][2];
   int floodSquareCount = 0;
   OverviewMap *floodWas = NULL; /* room for the map as it was round one */
+  int floodMade = -1;           /* the group it was last made for */
   int keptX = chunkX * SCENE3D_CHUNK_SQUARES - SOFT_KEPT_MARGIN;
   int keptY = chunkY * SCENE3D_CHUNK_SQUARES - SOFT_KEPT_MARGIN;
   bool ok = true;
@@ -14782,6 +14946,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
         if (atlas == NULL) byFlood = floodNear(build, x, y);
         if (byFlood) {
           floodBefore(out, &scratch, &before);
+          gSurfaceFrom = gSurfaceTo = 0;
           gFloodNow = om;
           gFloodNowHeights = heights;
           if (floodWas == NULL) {
@@ -14801,7 +14966,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
         gFloodNow = NULL;
         if (ok && byFlood) {
           ok = floodMarkNow(out, &scratch, om, heights, build, x, y, &before,
-                            floodWas);
+                            floodWas, &floodMade, gSurfaceFrom, gSurfaceTo);
           if (floodSquareCount < FLOOD_SQUARES) {
             floodSquares[floodSquareCount][0] = (uint8_t)x;
             floodSquares[floodSquareCount][1] = (uint8_t)y;
@@ -14964,6 +15129,7 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   seen->detail = 0;
   /* The craters filling go with the map; whether to note them stays. */
   seen->floodCount = 0;
+  seen->freshCount = 0;
   if (seen->floodsOn != 1) seen->floodsOn = 0;
   /* Kept, as the style is: it is the view's for as long as the view lasts.
      Anything but a yes is a no. */
@@ -15016,6 +15182,58 @@ static bool floodWaterInSight(const OverviewMap *om, int x, int y) {
          kind == SCENE3D_GROUND_BOAT || kind == SCENE3D_GROUND_BRIDGE;
 }
 
+/* Notes square (x, y) as one the view saw fill (Scene3dGroundSeen.fresh).
+ * With the list full the one noted first gives way. */
+static void floodFreshAdd(Scene3dGroundSeen *seen, int x, int y) {
+  int i;
+  if (seen->freshCount > SCENE3D_GROUND_FRESH) seen->freshCount = 0;
+  for (i = 0; i < seen->freshCount; i++) {
+    if (seen->fresh[i][0] == x && seen->fresh[i][1] == y) return;
+  }
+  if (seen->freshCount == SCENE3D_GROUND_FRESH) {
+    memmove(seen->fresh[0], seen->fresh[1],
+            sizeof(seen->fresh[0]) * (SCENE3D_GROUND_FRESH - 1));
+    seen->freshCount--;
+  }
+  seen->fresh[seen->freshCount][0] = (uint8_t)x;
+  seen->fresh[seen->freshCount][1] = (uint8_t)y;
+  seen->freshCount++;
+}
+
+/* Forgets the squares seen filling that no longer change how anything is
+ * built: no longer river, or with neither a crater nor a crater still
+ * filling among their eight neighbours. */
+static void floodFreshPrune(Scene3dGroundSeen *seen) {
+  int i, kept = 0;
+  if (seen->freshCount > SCENE3D_GROUND_FRESH) seen->freshCount = 0;
+  for (i = 0; i < seen->freshCount; i++) {
+    int x = seen->fresh[i][0], y = seen->fresh[i][1], dx, dy, f;
+    bool keep = false;
+    if (scene3dGroundKindOfTile(seen->tile[x][y]) == SCENE3D_GROUND_RIVER) {
+      for (dx = -1; dx <= 1 && !keep; dx++) {
+        for (dy = -1; dy <= 1 && !keep; dy++) {
+          int nx = x + dx, ny = y + dy;
+          if ((dx == 0 && dy == 0) || nx < 0 || ny < 0 ||
+              nx >= MAP_ARRAY_SIZE || ny >= MAP_ARRAY_SIZE) {
+            continue;
+          }
+          keep = scene3dGroundKindOfTile(seen->tile[nx][ny]) ==
+                 SCENE3D_GROUND_CRATER;
+          for (f = 0; f < seen->floodCount && !keep; f++) {
+            keep = seen->flood[f][0] == nx && seen->flood[f][1] == ny;
+          }
+        }
+      }
+    }
+    if (keep) {
+      seen->fresh[kept][0] = (uint8_t)x;
+      seen->fresh[kept][1] = (uint8_t)y;
+      kept++;
+    }
+  }
+  seen->freshCount = (uint8_t)kept;
+}
+
 /* Notes square (x, y), whose tile the record last saw is changing to om's,
  * where a crater in sight has become river beside water in sight, the
  * entity builder's own test (scene3d_entities.c) less how long the square
@@ -15039,18 +15257,23 @@ static void floodNote(Scene3dGroundSeen *seen, const OverviewMap *om, int x,
     }
   }
   if (!beside) return;
+  floodFreshAdd(seen, x, y);
   for (i = 0; i < seen->floodCount; i++) {
     if (seen->flood[i][0] == x && seen->flood[i][1] == y) return;
   }
   if (seen->floodCount >= SCENE3D_GROUND_FLOODS) return;
   seen->flood[seen->floodCount][0] = (uint8_t)x;
   seen->flood[seen->floodCount][1] = (uint8_t)y;
+  seen->floodWas[seen->floodCount] = seen->tile[x][y];
   seen->floodCount++;
 }
 
 void scene3dGroundSeenSetFloods(Scene3dGroundSeen *seen, bool on) {
   seen->floodsOn = on ? 1 : 0;
-  if (!on) seen->floodCount = 0;
+  if (!on) {
+    seen->floodCount = 0;
+    seen->freshCount = 0;
+  }
 }
 
 int scene3dGroundSeenKeepFloods(Scene3dGroundSeen *seen,
@@ -15061,12 +15284,13 @@ int scene3dGroundSeenKeepFloods(Scene3dGroundSeen *seen,
   for (i = 0; i < seen->floodCount; i++) {
     bool playing = false;
     for (k = 0; k < count && !playing; k++) {
-      playing = (int)rows[k * 3][0] == seen->flood[i][0] &&
-                (int)rows[k * 3][1] == seen->flood[i][1];
+      playing = (int)rows[k * SCENE3D_FLOOD_ROWS][0] == seen->flood[i][0] &&
+                (int)rows[k * SCENE3D_FLOOD_ROWS][1] == seen->flood[i][1];
     }
     if (playing) {
       seen->flood[kept][0] = seen->flood[i][0];
       seen->flood[kept][1] = seen->flood[i][1];
+      seen->floodWas[kept] = seen->floodWas[i];
       kept++;
     } else {
       scene3dGroundMarkRect(dirty, seen->flood[i][0] - 1,
@@ -15077,6 +15301,31 @@ int scene3dGroundSeenKeepFloods(Scene3dGroundSeen *seen,
   }
   seen->floodCount = (uint8_t)kept;
   return gone;
+}
+
+void scene3dGroundSetFloodsWere(const uint8_t *tiles) {
+  if (tiles == NULL) {
+    gProcessFloodWasSet = false;
+    return;
+  }
+  memcpy(gProcessFloodWas, tiles, sizeof(gProcessFloodWas));
+  gProcessFloodWasSet = true;
+}
+
+bool scene3dGroundSetFresh(const uint8_t (*squares)[2], int count) {
+  if (count < 0 || squares == NULL) count = 0;
+  if (count > SCENE3D_GROUND_FRESH) count = SCENE3D_GROUND_FRESH;
+  if (count == gProcessFreshCount &&
+      (count == 0 ||
+       memcmp(squares, gProcessFresh, sizeof(gProcessFresh[0]) *
+                                          (size_t)count) == 0)) {
+    return false;
+  }
+  if (count > 0) {
+    memcpy(gProcessFresh, squares, sizeof(gProcessFresh[0]) * (size_t)count);
+  }
+  gProcessFreshCount = count;
+  return true;
 }
 
 bool scene3dGroundSetFloods(const uint8_t (*squares)[2], int count) {
@@ -15095,10 +15344,52 @@ bool scene3dGroundSetFloods(const uint8_t (*squares)[2], int count) {
   return true;
 }
 
+/* The most roads changing look one sync notes as following a flood. */
+#define FLOOD_FOLLOWERS 1024
+
+/* Notes each road square in sight whose look changed at this sync (a road
+ * become a bridge over a river that has come beside it, or a bridge whose
+ * form changes) and that has a square of flood among its eight neighbours,
+ * as a square of flood itself, with the tile it had before: its ground is
+ * built as it was and as it is now and its water comes with the front, as a
+ * crater's does. */
+static void floodNoteFollowers(Scene3dGroundSeen *seen, const OverviewMap *om,
+                               const uint8_t (*changed)[3], int count) {
+  int c, i;
+  for (c = 0; c < count; c++) {
+    int x = changed[c][0], y = changed[c][1];
+    Scene3dGroundKind before = scene3dGroundKindOfTile(changed[c][2]);
+    Scene3dGroundKind now = scene3dGroundKindOfTile(om->tile[x][y]);
+    bool beside = false, listed = false;
+    if ((before != SCENE3D_GROUND_ROAD && before != SCENE3D_GROUND_BRIDGE) ||
+        (now != SCENE3D_GROUND_ROAD && now != SCENE3D_GROUND_BRIDGE) ||
+        !(om->flags[x][y] & OVERVIEW_F_LIVE) ||
+        !(om->flags[x][y] & OVERVIEW_F_SIGHT)) {
+      continue;
+    }
+    for (i = 0; i < seen->floodCount; i++) {
+      int ox = abs(seen->flood[i][0] - x), oy = abs(seen->flood[i][1] - y);
+      if (ox == 0 && oy == 0) listed = true;
+      else if (ox <= 1 && oy <= 1) beside = true;
+    }
+    if (listed || !beside || seen->floodCount >= SCENE3D_GROUND_FLOODS) {
+      continue;
+    }
+    seen->flood[seen->floodCount][0] = (uint8_t)x;
+    seen->flood[seen->floodCount][1] = (uint8_t)y;
+    seen->floodWas[seen->floodCount] = changed[c][2];
+    seen->floodCount++;
+  }
+}
+
 int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
                       uint8_t dirty[SCENE3D_CHUNK_COUNT]) {
   int changed = 0;
   int x, y;
+  /* Squares whose tile changed at this sync while floods are noted, and
+     what they had before. */
+  uint8_t followers[FLOOD_FOLLOWERS][3];
+  int followerCount = 0;
 
   for (x = 0; x < MAP_ARRAY_SIZE; x++) {
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
@@ -15126,6 +15417,12 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
       if (seen->floodsOn == 1 && seen->synced &&
           seen->tile[x][y] != tile) {
         floodNote(seen, om, x, y);
+        if (followerCount < FLOOD_FOLLOWERS) {
+          followers[followerCount][0] = (uint8_t)x;
+          followers[followerCount][1] = (uint8_t)y;
+          followers[followerCount][2] = seen->tile[x][y];
+          followerCount++;
+        }
       }
       seen->tile[x][y] = tile;
       seen->look[x][y] = look;
@@ -15134,6 +15431,11 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
       changed++;
     }
   }
+  if (followerCount > 0) {
+    floodNoteFollowers(seen, om, (const uint8_t (*)[3])followers,
+                       followerCount);
+  }
+  if (changed > 0 && seen->freshCount > 0) floodFreshPrune(seen);
   seen->synced = 1;
   /* What a call with no record reads is this record from now on: all of it,
      so that two views of different maps never leave a mixture of the two. */
@@ -15283,6 +15585,8 @@ struct GroundJob {
   Scene3dPieceSet     pieces;
   Scene3dGroundItemColour items[SCENE3D_GROUND_ITEM_COLOURS];
   uint8_t             flood[SCENE3D_GROUND_FLOODS][2];
+  uint8_t             floodWas[SCENE3D_GROUND_FLOODS];
+  uint8_t             fresh[SCENE3D_GROUND_FRESH][2];
   GroundBuild         build;
   /* The models it wanted, and whether there were more than it could note. */
   GroundWant          want[GROUND_WANTS_MAX];
@@ -15802,6 +16106,17 @@ bool scene3dGroundBuilderStart(Scene3dGroundBuilder *b,
            sizeof(j->flood[0]) * (size_t)build.floodCount);
   }
   j->build.flood = (const uint8_t (*)[2])j->flood;
+  if (build.freshCount > 0) {
+    memcpy(j->fresh, build.fresh,
+           sizeof(j->fresh[0]) * (size_t)build.freshCount);
+  }
+  j->build.fresh = (const uint8_t (*)[2])j->fresh;
+  if (build.floodWas != NULL && build.floodCount > 0) {
+    memcpy(j->floodWas, build.floodWas, (size_t)build.floodCount);
+    j->build.floodWas = j->floodWas;
+  } else {
+    j->build.floodWas = NULL;
+  }
   j->build.models = build.fn != NULL ? &b->models : NULL;
   j->build.fill = b->threads == 0;
   j->build.job = j;
