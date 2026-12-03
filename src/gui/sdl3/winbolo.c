@@ -883,8 +883,12 @@ int main(int argc, char *argv[]) {
 
         /* The game tick, when the timer has asked for one, and the voice
            work. The frame wait at the end of the pass runs the same call
-           between its slices. */
-        windowTickAndVoice(cs);
+           between its slices. Neither runs once the loop has been told to
+           finish, which the events above can do (a quit, or a network game
+           found lost when the app comes back to the foreground). */
+        if (finishedLoop == FALSE) {
+          windowTickAndVoice(cs);
+        }
 
         /* Detect game-over returning to lobby */
         if (clientFrontInLobbyPhase(cs)) {
@@ -1226,11 +1230,18 @@ static void windowTickAndVoice(ClientSim *cs) {
  * frameLimitHiddenWait between the slices of their wait (a
  * FrameLimitSliceFn); ctx is the ClientSim. Runs the tick
  * and the voice work, and ends the wait when the loop is
- * finishing or the game has gone back to the lobby.
+ * finishing or the game has gone back to the lobby. When
+ * the loop is already finishing it ends the wait without
+ * running either: the tick that found the server gone has
+ * shown its message, the connection still reads as lost,
+ * and another tick would show the message again.
  * ------------------------------------------------------- */
 static bool windowFrameWaitSlice(void *ctx) {
   ClientSim *cs = (ClientSim *)ctx;
 
+  if (finishedLoop) {
+    return true;
+  }
   windowTickAndVoice(cs);
   return finishedLoop || clientFrontInLobbyPhase(cs);
 }
