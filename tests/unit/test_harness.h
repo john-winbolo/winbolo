@@ -3631,6 +3631,9 @@ int run_tutorial_maps_popup_pauses(void);
 /* Which scripts have game.popup, with script popups off and on
  * (test_bg_map_pick.c). */
 int run_tutorial_maps_script_has_popup(void);
+/* When a scenario popup may open: one that pauses the game waits for the
+ * player's first look at the map (test_popup_first_look.c). */
+int run_tutorial_popup_first_look(void);
 /* game.popup is nil in a map script outside the tutorials and in a mod, and
  * there in a tutorial's map script; -validate reads the same rule
  * (test_scenario_host.c). */
@@ -5862,6 +5865,9 @@ int run_scene3d_compass(void);
 /* The 3D view's change to the full screen map and back, and the camera's
  * turn to straight down that lines the two up (test_scene3d_handover.c). */
 int run_scene3d_handover(void);
+/* The game's 3D view is black, not an empty sky, until the player has seen
+ * some of the map (test_scene3d_nothing_seen.c). */
+int run_scene3d_view_nothing_seen(void);
 /* What the mouse and the keys do to the 3D view's free camera, by each
  * host's rules (test_scene3d_freecam.c). */
 int run_scene3d_freecam(void);

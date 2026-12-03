@@ -5295,6 +5295,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_map_chooser_scenario_filter.c
     # The background game's map name test (tutorials never picked), header-only.
     tests/unit/test_bg_map_pick.c
+    # When a scenario popup may open (the first look at the map), header-only.
+    tests/unit/test_popup_first_look.c
     # Skin asset reads: a directory, a flat zip and a zip wrapped in one
     # top-level folder must resolve the same relative names to the same
     # bytes.
@@ -5752,6 +5754,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_ground_builder.c
     tests/unit/test_scene3d_camera.c
     tests/unit/test_scene3d_handover.c
+    tests/unit/test_scene3d_nothing_seen.c
     tests/unit/test_scene3d_freecam.c
     # A map preview's 3D camera and its 2D/3D choice, with the files they
     # test.
@@ -7625,6 +7628,7 @@ set(_unit_test_names
     tutorial_maps_shipped_path
     tutorial_maps_popup_pauses
     tutorial_maps_script_has_popup
+    tutorial_popup_first_look
     scenario_host_popup_nil_outside_tutorials
     scenario_host_popup_in_tutorial
     scenario_validate_popup_tutorial_only
@@ -9068,6 +9072,7 @@ set(_unit_test_names
     scene3d_label_reach
     scene3d_compass
     scene3d_handover
+    scene3d_view_nothing_seen
     scene3d_freecam
     map_preview_cam_fit
     map_preview_cam_reset

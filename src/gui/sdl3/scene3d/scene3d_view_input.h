@@ -69,6 +69,15 @@ typedef struct Scene3dViewInput {
   BYTE                     gunsightX, gunsightY, gunsightPx, gunsightPy;
 } Scene3dViewInput;
 
+/* Whether the player has seen nothing of the map yet: a game's first
+ * picture, drawn before the client's first tick has filled its memory of
+ * the map. The game's view is then drawn black, as it is while the player
+ * waits to come back, and not as an empty sky. No map at all (om NULL) is
+ * not this. */
+static inline bool scene3dViewInputNothingSeen(const OverviewMap *om) {
+  return om != NULL && om->seenCount == 0;
+}
+
 struct SDL_Texture *scene3dViewRenderInput(Scene3dView *v,
                                            const Scene3dViewInput *in,
                                            int width, int height, float dt);

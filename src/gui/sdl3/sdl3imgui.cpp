@@ -115,6 +115,8 @@ extern "C" {
 }
 #include "client_frontend_pause.h"  /* clientFrontPauseIsOn: the player's own pause */
 #include "client_frontend_pause_control.h"  /* clientFrontPauseControl */
+#include "client_frontend_common.h"  /* clientFrontPopupPausesGame */
+#include "tutorial_maps.h"           /* tutorialMapsPopupMayOpen */
 
 /* Include input.h for keyItems — SDL3 already included, safe here */
 extern "C" {
@@ -255,6 +257,10 @@ extern "C" void windowSettingsPause(struct ClientSim *cs, bool active);
    the render path's edge-detect, and the round-end close, which lifts the
    pause itself. */
 static bool s_lastTutorialPause = false;
+/* When the render path first found the player's memory of the map empty, 0
+   while it has something in it: how long a popup that pauses the game has
+   waited for the first look at the map (tutorialMapsPopupMayOpen). */
+static Uint64 s_popupMapUnseenSince = 0;
 
 extern "C" bool showGunsight;
 extern "C" bool autoScrollingEnabled;
@@ -13630,15 +13636,29 @@ static void renderTutorialOverlay(ClientSim *cs) {
        TUTORIAL_MAPS_SCRIPT_POPUPS is 0, only a shipped tutorial's script
        has game.popup (tutorialMapsScriptHasPopup). None is taken once the
        round is over: the close at the top of sdl3ImguiPumpAndRender would
-       only shut it again. */
+       only shut it again. A popup that pauses the game waits for the
+       player's first look at the map (tutorialMapsPopupMayOpen), so the map
+       is behind it and not an empty picture. */
     if (cs != NULL && !tutorialOverlayIsOpen() &&
         !clientSimIsRoundOver(cs)) {
         static char s_popupText[SCN_POPUP_TEXT_MAX + 1];
         /* Under the client mutex: in a single-player game the server's
            thread puts popups on this queue as it publishes them. */
         clientMutexWaitFor();
-        const bool took =
-            clientSimTakeScnPopup(cs, s_popupText, sizeof(s_popupText));
+        const OverviewMap *seen = clientSimGetOverviewMap(cs);
+        const bool filled = seen != NULL && seen->generation != 0;
+        bool mayOpen = true;
+        if (filled) {
+            s_popupMapUnseenSince = 0;
+        } else {
+            const Uint64 now = SDL_GetTicks();
+            if (s_popupMapUnseenSince == 0) s_popupMapUnseenSince = now;
+            mayOpen = tutorialMapsPopupMayOpen(
+                clientFrontPopupPausesGame(cs), false,
+                (unsigned long)(now - s_popupMapUnseenSince));
+        }
+        const bool took = mayOpen && clientSimTakeScnPopup(
+                                         cs, s_popupText, sizeof(s_popupText));
         clientMutexRelease();
         if (took) tutorialOverlayShowText(s_popupText);
     }
@@ -15023,6 +15043,9 @@ void sdl3ImguiNewGame(ClientSim *cs) {
     /* The build target is the square a click or Build Now sends the man to,
        and cursor mode may have been left on. */
     buildCursorReset();
+    /* A popup's wait for the first look at the map starts again with the
+       game. */
+    s_popupMapUnseenSince = 0;
     /* The overview panel's copy of the map memory belongs to the last game:
        see sdl3DrawNewGame. */
     overviewSnapshotDestroy(s_overviewSnapshot);
