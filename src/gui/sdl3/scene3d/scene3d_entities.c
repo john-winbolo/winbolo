@@ -797,6 +797,8 @@ typedef struct FxTank {
   float   owed;      /* distance moved that has not made a puff yet */
   float   speed[2];  /* how fast each track runs, squares a second, eased */
   float   links[2];  /* how many links each track has run */
+  float   linksStep[2]; /* how far each ran in the last build that moved
+                           time on, which blurs it */
   double  run[2];    /* the same, never wrapped */
   float   recoil;    /* 1 as the gun fires, running down to 0 */
   float   smoke;     /* seconds until the next puff of exhaust */
@@ -3168,6 +3170,7 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     dx = dz = 0.0f;
     t->owed = 0.0f;
     t->speed[0] = t->speed[1] = 0.0f;
+    t->linksStep[0] = t->linksStep[1] = 0.0f;
     t->wake = 0.0f;
     t->marking = false;
     t->pace = t->gain = 0.0f;
@@ -3232,7 +3235,10 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     t->run[side] -= (double)(t->speed[side] * dt * FX_LINKS);
     t->links[side] -= floorf(t->links[side] / 64.0f) * 64.0f;
     p->trackLinks[side] = t->run[side];
-    perFrame = fabsf(t->speed[side]) * dt * FX_LINKS;
+    /* A build that moves no time on (the game paused) blurs the track as
+       the last one did, so the picture stands as it was. */
+    if (dt > 0.0f) t->linksStep[side] = fabsf(t->speed[side]) * dt * FX_LINKS;
+    perFrame = t->linksStep[side];
     p->anim[side == 0 ? SCENE3D_ANIM_TRACK_LEFT : SCENE3D_ANIM_TRACK_RIGHT] =
         scene3dAnimTrack(t->links[side], fxClamp01((perFrame - 0.22f) / 0.30f));
   }
@@ -5809,7 +5815,10 @@ static void fxDrawBurns(Scene3dEntityState *es, float dt, Scene3dPlacement *out,
     } else {
       b->nearness += (nearNow - b->nearness) * (1.0f - expf(-FX_NEAR_EASE * dt));
     }
-    if (b->age >= FX_NEAR_PUNCH) {
+    /* Judged on the age it had before this build moves it on, so a build
+       that moves no time on (the game paused) judges nothing: it would make
+       the next step's change while the world stands still. */
+    if (dt > 0.0f && b->age >= FX_NEAR_PUNCH) {
       float most = (fxBurnFire(b) - FX_NEAR_PUNCH) /
                    (FX_NEAR_GONE - FX_NEAR_PUNCH);
       if (most > 1.0f) quick = 1.0f + b->nearness * (most - 1.0f);

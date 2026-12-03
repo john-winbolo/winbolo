@@ -905,6 +905,17 @@ int main(int argc, char *argv[]) {
           DWORD tick = SDL_GetTicks();
           clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
           clientMutexWaitFor();
+          /* The 3D view's world stands still while the game is paused: any
+             of the player's own pauses (the pause key, the pad's menu,
+             Settings in a single player game, a tutorial message, a lost
+             controller, the save dialog, the Steam overlay, the window in
+             the background), or the server's pause of a network game,
+             which a player's pause of one is too. The server pausing only
+             its AI players leaves the world moving. */
+          sdl3DrawSetScene3dPaused(
+              clientFrontAnyPause() ||
+              (cs != NULL && clientSimIsRunning(cs) &&
+               (clientSimGetServerPauseFlags(cs) & SIM_PAUSE_FLAG_GAME) != 0));
           if (finishedLoop == FALSE) {
 #if defined(WINBOLO_SCENE3D)
             if (sdl3ImguiView3dAboutToOpen(cs)) {

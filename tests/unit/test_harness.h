@@ -5858,6 +5858,12 @@ int run_scene3d_chimney_steady(void);
 int run_scene3d_chimney_cap(void);
 int run_scene3d_chimney_look(void);
 int run_skin_scene3d_chimney_smoke(void);
+/* The 3D view's world standing still while the game is paused, and a
+ * replay's pace (test_scene3d_pause.c). */
+int run_scene3d_world_clock_pause(void);
+int run_scene3d_world_clock_replay(void);
+int run_scene3d_pause_effects(void);
+int run_scene3d_pause_no_gap(void);
 int run_scene3d_ground_chimney_smoke(void);
 /* A piece's part names: its colour classes, rims, parapet and choices, read
  * from its file and taken by the ground (test_scene3d_pieces.c). */

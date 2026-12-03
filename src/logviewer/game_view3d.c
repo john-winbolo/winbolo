@@ -57,6 +57,7 @@
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/scene3d/scene3d_view_parts.h"
+#include "../gui/sdl3/scene3d/scene3d_world_clock.h"
 #include "../gui/sdl3/scene3d_skin_host.h"
 
 #include "game_view3d.h"
@@ -73,6 +74,11 @@ extern void lv_clientMutexRelease(void);
 extern const uint8_t *lv_blocksGetHeights(void);
 /* screen.c: a count that moves on with every jump in the recording. */
 extern uint32_t lv_screenSeekSerial(void);
+/* screen.c: the moment of the recording shown, in ms of the log. */
+extern uint32_t lv_screenGetTimeRunning(void);
+/* lv_embed.c (lv_host.h): how many times the game's pace playback runs at, 0
+ * while it is paused. */
+extern float lv_windowReplayRate(void);
 /* screen.c: the tank the camera follows, or -1. */
 extern int lv_screenScene3dFollowSlot(void);
 /* draw.c: the 2D map as the change to it lines the 3D view up with it
@@ -122,6 +128,9 @@ static float          s_readyLongestMs = 0.0f;
 static bool         s_haveTiles = false;
 static unsigned int s_tilesGen = 0;   /* lv_drawTilesGeneration when built */
 static Uint64       s_lastNs = 0;
+/* How the replay has moved from frame to frame, which the world in the
+ * picture follows (scene3d_world_clock.h). */
+static Scene3dReplayPace s_pace;
 /* Where the view's models come from: the active skin's model files, which
  * the standalone viewer, having no skin of its own, takes only from
  * WINBOLO_DEBUG_SKIN3D's folder. */
@@ -340,6 +349,7 @@ static bool makeView(SDL_Renderer *renderer) {
   scene3dViewSetFocusFirst(s_view, true);
   scene3dViewSetLabelSelf(s_view, true);
   scene3dViewSetShake(s_view, false);
+  scene3dReplayPaceReset(&s_pace);
   waitForGround();
   return true;
 }
@@ -362,6 +372,7 @@ void lv_view3dReset(void) {
   s_feedWhole = true;
   s_haveFocus = false;
   s_lastNs = 0;
+  scene3dReplayPaceReset(&s_pace);
   handoverForget();
 }
 
@@ -936,8 +947,11 @@ static void moveFocus(int followSlot) {
 
 /* Draws the scene of the present moment at width x height pixels and returns
  * the view's picture, or NULL. dt is the time since the last picture; 0
- * draws everything exactly where the replayed world has it. */
-static SDL_Texture *renderScene(int width, int height, float dt) {
+ * draws everything exactly where the replayed world has it. world is the
+ * seconds the world in the picture moves on by, below 0 for the replay's own
+ * pace: still while it is paused, the time stepped on a step, and dt times
+ * the playback rate while it plays. */
+static SDL_Texture *renderScene(int width, int height, float dt, float world) {
   SDL_Renderer *renderer = lv_drawGetSDLRenderer();
   screenLgm lgms = NULL;
   screenBullets bullets = NULL;
@@ -950,16 +964,6 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
   }
   if (!makeView(renderer)) {
     return NULL;
-  }
-  {
-    /* A jump to another moment of the recording: the marks and wrecks the
-       view remembers are of the moments before the jump. */
-    static uint32_t lastSeek = 0;
-    uint32_t seek = lv_screenSeekSerial();
-    if (seek != lastSeek) {
-      lastSeek = seek;
-      scene3dViewForgetEffects(s_view);
-    }
   }
   if (s_feed == NULL) {
     s_feed = calloc(1, sizeof *s_feed);
@@ -989,7 +993,21 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
     fed = lv_screenSceneFeed(s_feed, true);
   }
   followSlot = lv_screenScene3dFollowSlot();
+  uint32_t seek = lv_screenSeekSerial();
+  uint32_t momentMs = lv_screenGetTimeRunning();
+  float rate = lv_windowReplayRate();
   lv_clientMutexRelease();
+  {
+    /* A jump to another moment of the recording, other than a short step
+       forward: the marks and wrecks the view remembers are of the moments
+       before the jump. */
+    Scene3dReplayFrame pace =
+        scene3dReplayPaceFrame(&s_pace, momentMs, seek, rate, dt);
+    if (pace.forget) {
+      scene3dViewForgetEffects(s_view);
+    }
+    scene3dViewSetWorldStep(s_view, world >= 0.0f ? world : pace.world);
+  }
   if (fed) {
     s_boxHave = s_feed->haveLand;
     s_box[0] = s_feed->landX0;
@@ -1063,7 +1081,7 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
   if (dt > 0.25f) dt = 0.25f;
   s_lastNs = now;
 
-  SDL_Texture *tex = renderScene((int)w, (int)h, dt);
+  SDL_Texture *tex = renderScene((int)w, (int)h, dt, -1.0f);
   if (tex == NULL || !s_ready) {
     /* The host draws the 2D map in its place meanwhile. */
     return false;
@@ -1173,7 +1191,7 @@ SDL_Texture *lv_view3dReelFrame(int width, int height) {
   if (dt > 0.25f) dt = 0.25f;
   s_lastNs = now;
 
-  SDL_Texture *tex = renderScene(width, height, dt);
+  SDL_Texture *tex = renderScene(width, height, dt, -1.0f);
   if (tex == NULL || !s_ready) {
     /* The host shows its 2D reel meanwhile. */
     return NULL;
@@ -1207,7 +1225,7 @@ bool lv_view3dSavePng(const char *path, int scale, int *outW, int *outH) {
 
   /* The scene drawn again at the picture's size, with nothing eased, then
      copied through a texture the renderer can read back. */
-  SDL_Texture *scene = renderScene(width, height, 0.0f);
+  SDL_Texture *scene = renderScene(width, height, 0.0f, 0.0f);
   SDL_Texture *copy = scene == NULL ? NULL
       : SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
                           SDL_TEXTUREACCESS_TARGET, width, height);
@@ -1265,7 +1283,8 @@ SDL_Texture *lv_view3dCaptureFrame(float dt) {
   if (renderer == NULL || !lv_view3dCaptureSize(&width, &height)) {
     return NULL;
   }
-  SDL_Texture *scene = renderScene(width, height, dt);
+  /* The clip steps the replay itself, dt of it a frame. */
+  SDL_Texture *scene = renderScene(width, height, dt, dt);
   if (scene == NULL) {
     return NULL;
   }

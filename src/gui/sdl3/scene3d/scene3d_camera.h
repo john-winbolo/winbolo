@@ -198,6 +198,12 @@ typedef struct Scene3dCamera {
   float shake;      /* 0 still .. 1 the hardest */
   float shakeClock; /* seconds, for the wobble */
   bool  shakeOff;   /* set to keep this camera still */
+  /* Set by the caller, before an update, to run the shake by the world's
+   * time (scene3d_world_clock.h) and not the update's: shakeStep seconds,
+   * 0 holding it as it is while the world stands still. False, which
+   * scene3dCameraInit leaves, runs it by the update's dt. */
+  bool  shakeStepGiven;
+  float shakeStep;
   /* The entity state the shake and the player's own wreck are asked of: the
    * one the view that owns this camera builds its placements with. NULL,
    * which scene3dCameraInit leaves, is the one the process keeps. */

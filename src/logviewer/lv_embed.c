@@ -144,6 +144,20 @@ void lv_windowSetTickHold(bool on) {
     lv_screenSpecSetHold(on);
 }
 
+/* A tick is 20 ms of the game, and the timer plays one every timerSleep ms
+ * (three with doubleSpeed). A live feed plays at the game's own pace. */
+float lv_windowReplayRate(void) {
+    if (g_lv == NULL || g_lv->playIsPlaying != TRUE || s_tickHold) {
+        return 0.0f;
+    }
+    if (lv_screenSpecIsLiveMode()) {
+        return 1.0f;
+    }
+    int sleepMs = g_lv->timerSleep > 0 ? g_lv->timerSleep : 20;
+    float rate = 20.0f / (float)sleepMs;
+    return g_lv->doubleSpeed == TRUE ? rate * 3.0f : rate;
+}
+
 Uint32 SDLCALL lv_windowTimer(void *userdata, SDL_TimerID timerID, Uint32 interval) {
     (void)userdata; (void)timerID; (void)interval;
     lv_clientMutexWaitFor();

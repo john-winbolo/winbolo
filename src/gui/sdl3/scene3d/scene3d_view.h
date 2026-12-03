@@ -282,6 +282,21 @@ void scene3dViewSetCloudsOverhead(Scene3dView *v, bool on);
  * a view starts, is the drawer's own clock. Kept until it is given again. */
 void scene3dViewSetClock(Scene3dView *v, float seconds);
 
+/* Whether the game the view shows is paused. While it is, nothing in the
+ * picture of the world moves (scene3d_world_clock.h): the water, the trees,
+ * the clouds, the explosions part way through, the smoke, the birds, the
+ * flags and the rest stand as they are, and carry on from there when it is
+ * set false. The camera, its turns and zoom, and the labels stay live. Off
+ * unless set; a host that draws no paused game never sets it. A host with
+ * its own clock (scene3dViewSetClock) holds that still itself. */
+void scene3dViewSetPaused(Scene3dView *v, bool paused);
+
+/* The seconds the next render moves the world on by, in place of its dt:
+ * the pace of a replay, which may be paused, stepped or played at another
+ * rate. 0 or less stands the world still for that render. Given for one
+ * render only; a render with none given moves it on by its dt. */
+void scene3dViewSetWorldStep(Scene3dView *v, float seconds);
+
 /* Whether birds fly up out of a forest when a shell bursts in it, a tree is
  * felled or a tank drives in, all in sight, at high quality. On unless set;
  * a view a map is edited in turns them off. */
@@ -529,7 +544,10 @@ void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds);
 
 /* Drops the tracks, scorch marks, wrecks and other effects remembered from
  * earlier frames and keeps the ground: for a jump in time, where what is
- * remembered did not lead up to the moment now shown. */
+ * remembered did not lead up to the moment now shown. The ground in sight
+ * and the bases' flags are shown as they are at the moment jumped to, not
+ * faded or lowered into it, so a jump made with the world standing still
+ * (scene3dViewSetWorldStep) shows that moment as it is. */
 void scene3dViewForgetEffects(Scene3dView *v);
 
 /* The square a marker is drawn on, usually the one under the mouse.

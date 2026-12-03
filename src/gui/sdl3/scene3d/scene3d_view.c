@@ -54,6 +54,7 @@
 #include "scene3d_skin.h"
 #include "scene3d_skin_share.h"
 #include "scene3d_types.h"
+#include "scene3d_world_clock.h"
 
 #define VIEW_MSAA            4
 #define VIEW_MAX_PLACEMENTS  512
@@ -433,6 +434,16 @@ struct Scene3dView {
   /* The time a host draws its frames at (scene3dViewSetClock); 0 for the
    * drawer's own clock. */
   float clock;
+  /* The world's time (scene3d_world_clock.h): whether the host has the game
+   * paused (scene3dViewSetPaused), and the seconds the next render moves the
+   * world on by in place of its dt (scene3dViewSetWorldStep), where given. */
+  Scene3dWorldClock world;
+  bool  paused;
+  bool  worldStepGiven;
+  float worldStep;
+  /* A jump in time (scene3dViewForgetEffects) wants the ground in sight
+   * shown as it is at the next render. */
+  bool  revealSettleOwed;
   /* Colours a host gave for the players' tanks, in place of the self, ally
    * and enemy ones. */
   uint8_t playerRgba[MAX_TANKS][4];
@@ -2101,15 +2112,18 @@ static ViewTrack *viewFindTrack(Scene3dView *v, const Scene3dPlacement *p) {
 /* The sim moves things once a tick, and a recording in sixteenths of a
  * square and of a turn; the picture is drawn more often than either. Each
  * moving thing is drawn part of the way from where it was drawn last frame
- * to where the lists now have it, so it moves every frame. */
-static void viewSmoothPlacements(Scene3dView *v, int total, float dt) {
+ * to where the lists now have it, so it moves every frame. While the world
+ * stands still each is held where it was drawn, part way there or not, and
+ * goes on from there when it moves again. */
+static void viewSmoothPlacements(Scene3dView *v, int total, float dt,
+                                 bool still) {
   const float pi = 3.14159265f;
   ViewTrack next[VIEW_MAX_PLACEMENTS];
   int nextCount = 0;
-  bool blend = v->smoothMotion && dt > 0.0f;
-  float move = 1.0f - expf(-VIEW_TRACK_RATE * dt);
-  float shell = 1.0f - expf(-VIEW_TRACK_SHELL_RATE * dt);
-  float turn = 1.0f - expf(-VIEW_TRACK_TURN_RATE * dt);
+  bool blend = scene3dWorldClockGlides(v->smoothMotion, dt, still);
+  float move = scene3dWorldClockGlide(VIEW_TRACK_RATE, dt, still);
+  float shell = scene3dWorldClockGlide(VIEW_TRACK_SHELL_RATE, dt, still);
+  float turn = scene3dWorldClockGlide(VIEW_TRACK_TURN_RATE, dt, still);
 
   for (int i = 0; i < v->trackCount; i++) {
     v->tracks[i].taken = false;
@@ -2914,11 +2928,29 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   v->statModels = 0;
 
   int total = 0;
+  /* What the world moves on by in this frame: nothing while the game is
+   * paused, the host's step where it gave one (a replay's pace), and else
+   * the frame's dt. Everything in the world that moves by itself goes by it,
+   * and the smoothing of things towards where the lists have them stands
+   * still with it; the camera and the labels go by dt and answer the player
+   * while the world stands still. */
+  bool still = v->paused || (v->worldStepGiven && !(v->worldStep > 0.0f));
+  float worldDt = still               ? 0.0f
+                  : v->worldStepGiven ? v->worldStep
+                                      : dt;
+  v->worldStepGiven = false;
   /* The time the frame is drawn at, which the water's waves move by, read
-   * once so that a boat riding them is placed by the same. */
+   * once so that a boat riding them is placed by the same. A host's own
+   * clock (scene3dViewSetClock) is its to hold still. */
   float frameTime = scene3dGpuClock(v->clock);
+  if (v->clock == 0.0f) {
+    frameTime = scene3dWorldClockFrame(&v->world, frameTime, dt, worldDt, still);
+  }
+  /* The camera's shake runs down by the world's time too. */
+  v->camera.shakeStepGiven = true;
+  v->camera.shakeStep = worldDt;
   if (om != NULL && !blackout) {
-    scene3dEntitiesAdvanceIn(v->entities, dt);
+    scene3dEntitiesAdvanceIn(v->entities, worldDt);
     scene3dEntitiesSetSwellTimeIn(v->entities, frameTime);
     if (in->haveSelfAlive) {
       scene3dEntitiesNoteSelfAliveIn(v->entities, in->selfAlive);
@@ -2980,9 +3012,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     }
   }
   if (om != NULL && !blackout) {
-    total += viewChimneySmoke(v, total, dt);
+    total += viewChimneySmoke(v, total, worldDt);
   }
-  viewSmoothPlacements(v, total, dt);
+  viewSmoothPlacements(v, total, dt, still);
   const Scene3dPlacement *self = NULL;
   for (int i = 0; i < total; i++) {
     if (v->placements[i].flags & SCENE3D_ENT_SELF) {
@@ -3039,10 +3071,16 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     }
 
     viewSyncGround(v, om, heights);
-    viewFlagsStep(v, om, dt);
+    if (v->revealSettleOwed) {
+      scene3dRevealSettle(v->reveal);
+      v->revealSettleOwed = false;
+    }
+    viewFlagsStep(v, om, worldDt);
     /* Squares coming into sight brighten and those going out of it dim, in
-     * the drawer, so no chunk is built again for it. */
-    scene3dRevealStep(v->reveal, dt);
+     * the drawer, so no chunk is built again for it. Nothing comes into
+     * sight or goes out of it while the game is paused, so a change made
+     * before it stands half done until the world goes on. */
+    scene3dRevealStep(v->reveal, worldDt);
     bool revealed = scene3dRevealTexels(v->reveal, v->litTexels);
     if (revealed) {
       v->litSent = false;
@@ -3743,6 +3781,19 @@ void scene3dViewSetClock(Scene3dView *v, float seconds) {
   }
 }
 
+void scene3dViewSetPaused(Scene3dView *v, bool paused) {
+  if (v != NULL) {
+    v->paused = paused;
+  }
+}
+
+void scene3dViewSetWorldStep(Scene3dView *v, float seconds) {
+  if (v != NULL) {
+    v->worldStepGiven = true;
+    v->worldStep = seconds > 0.0f ? seconds : 0.0f;
+  }
+}
+
 void scene3dViewSetBirds(Scene3dView *v, bool on) {
   if (v != NULL) {
     scene3dEntitiesSetBirdsIn(v->entities, on);
@@ -4122,6 +4173,12 @@ void scene3dViewForgetEffects(Scene3dView *v) {
   if (v != NULL) {
     scene3dEntitiesResetIn(v->entities);
     v->trackCount = 0;
+    /* The squares in sight at the moment jumped to are lit at once, once the
+       next render has aimed the reveal at them, and the flags start again
+       from the bases as they are then: the first look after a reset moves
+       no flag. */
+    v->revealSettleOwed = true;
+    scene3dFlagsReset(&v->flags);
   }
 }
 

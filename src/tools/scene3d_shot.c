@@ -2310,6 +2310,10 @@ typedef struct Options {
   int         enemyAngle;
   int         playEvery;  /* write every this many frames; the rest are
                              played and not written */
+  int         pauseAt;    /* the play's world stands still from this frame, as
+                             the game's view stands it still while the game is
+                             paused; -1 for never */
+  int         pauseFrames; /* for this many frames, after which it goes on */
   uint32_t    frameFlags; /* SCENE3D_FRAME_* bits added to the frame's */
   bool        noClouds;   /* no clouds on their sheet, as the view's clouds
                              setting off */
@@ -2486,7 +2490,12 @@ static int usage(void) {
           "       it, where the game's view builds them all ahead\n"
           "       --play N draws N frames of a short play on the sample\n"
           "       map, --step seconds apart, to out-000.png and on;\n"
-          "       --every K writes one frame in K; --die blows up the\n"
+          "       --every K writes one frame in K; --pause-at K\n"
+          "       --pause-frames N draws N more frames from frame K on\n"
+          "       with the play's world standing still, as the game's view\n"
+          "       holds it while the game is paused (camera held too), and\n"
+          "       then goes on: frame K+N is the play's frame K;\n"
+          "       --die blows up the\n"
           "       player's own tank; --sink blows up the ally on its\n"
           "       boat and puts the camera there; --build wall|half|\n"
           "       pill|repair|road|trees plays a builder making that\n"
@@ -2673,6 +2682,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->enemyX = o->enemyZ = 0.0f;
   o->enemyAngle = 0;
   o->playEvery = 1;
+  o->pauseAt = -1;
+  o->pauseFrames = 0;
   o->build = NULL;
   for (int i = 0; i < MAX_TANKS; i++) o->damage[i] = SCENE3D_DAMAGE_UNKNOWN;
   o->damageGiven = false;
@@ -3043,6 +3054,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->damageGiven = true;
     } else if (strcmp(arg, "--every") == 0) {
       o->playEvery = atoi(value) > 0 ? atoi(value) : 1;
+    } else if (strcmp(arg, "--pause-at") == 0) {
+      o->pauseAt = atoi(value) > 0 ? atoi(value) : 1;
+    } else if (strcmp(arg, "--pause-frames") == 0) {
+      o->pauseFrames = atoi(value) > 0 ? atoi(value) : 0;
     } else if (strcmp(arg, "--frames") == 0) {
       o->frames = atoi(value);
     } else if (strcmp(arg, "--ground-threads") == 0) {
@@ -5276,7 +5291,15 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   scene3dEntitiesReset();
   /* The play steps its own time, and writing a picture may take seconds. */
   scene3dEntitiesSetWallClock(false);
-  PlayTime *times = o->worst > 0 ? calloc((size_t)o->play, sizeof *times)
+  /* The frames drawn: the play's, and those with its world standing still
+     (--pause-at, --pause-frames). */
+  int frames = o->play + (o->pauseAt >= 0 ? o->pauseFrames : 0);
+  /* What the lists were at the last frame played, which a frame with the
+     world standing still draws again. */
+  float heldSelf[3] = {0.0f, 0.0f, 0.0f};
+  screenBullets heldBullets = NULL;
+  screenLgm heldLgms = NULL;
+  PlayTime *times = o->worst > 0 ? calloc((size_t)frames, sizeof *times)
                                  : NULL;
   if (!o->noAhead) {
     /* The effects' models, built as the game's view builds them ahead of a
@@ -5318,8 +5341,17 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
              playMs(gPlayCost.imageNs));
     }
   }
-  for (int k = 0; ok && k < o->play; k++) {
-    float t = (float)k * o->playStep;
+  for (int k = 0; ok && k < frames; k++) {
+    /* A frame in which the world stands still draws the play's frame before
+       it again with no time passing; the play's frames after go on from
+       there. */
+    bool still = o->pauseAt >= 0 && k >= o->pauseAt &&
+                 k < o->pauseAt + o->pauseFrames;
+    int playK = still ? o->pauseAt - 1
+                : (o->pauseAt >= 0 && k >= o->pauseAt + o->pauseFrames)
+                    ? k - o->pauseFrames
+                    : k;
+    float t = (float)playK * o->playStep;
     float self[3];
     screenLgm lgms = &lgm[0];
     screenBullets bullets = NULL;
@@ -5337,7 +5369,11 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     time.frame = k;
 
     bool changed = false;
-    if (o->playDrive) {
+    if (still) {
+      memcpy(self, heldSelf, sizeof self);
+      bullets = heldBullets;
+      lgms = heldLgms;
+    } else if (o->playDrive) {
       driveLists(t, &tanks, shot, &bullets, self);
       lgms = NULL;
     } else if (o->playWade) {
@@ -5412,6 +5448,11 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                           &tanks, lgm, shot, &bullets, self);
     }
     if (o->build != NULL && lgm[0].mx == 0) lgms = NULL;
+    if (!still) {
+      memcpy(heldSelf, self, sizeof heldSelf);
+      heldBullets = bullets;
+      heldLgms = lgms;
+    }
     if (changed) {
       unsigned generation = om->generation + 1u;
       shotFillOverview(om, map, o->allLive, o->liveHalf, o->pillGround);
@@ -5421,7 +5462,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if ((o->playCapture && o->quality == SCENE3D_QUALITY_ULTRA) ||
         (o->playBaseDies && (o->quality == SCENE3D_QUALITY_ULTRA ||
                              o->quality == SCENE3D_QUALITY_HIGH))) {
-      captureFlags(&flags, om, k == 0 ? 0.0f : o->playStep, flagDrop,
+      captureFlags(&flags, om, k == 0 || still ? 0.0f : o->playStep, flagDrop,
                    o->playBaseDies && captureDead(t),
                    o->quality == SCENE3D_QUALITY_ULTRA);
     }
@@ -5436,7 +5477,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     at = SDL_GetTicksNS();
     time.lists = at - began;
     began = at;
-    scene3dEntitiesAdvance(k == 0 ? 0.0f : o->playStep);
+    scene3dEntitiesAdvance(k == 0 || still ? 0.0f : o->playStep);
     /* --pill-fire's armour goes down unless --damage holds it. */
     scene3dEntitiesSetDamage(o->damageGiven    ? o->damage
                              : o->playPillFire ? pillDamage
@@ -5449,7 +5490,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     int count =scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, &lgms,
                                      &bullets, om, gHeights);
     if (o->floodCount > 0) playFloodsKeep(ground, k);
-    if (o->playFight && k + 1 == o->play) {
+    if (o->playFight && k + 1 == frames) {
       int shells = 0, bursts = 0;
       for (int i = 0; i < count && i < PLAY_PLACED_MAX; i++) {
         shells += placed[i].kind == SCENE3D_MODEL_SHELL ? 1 : 0;
@@ -5471,10 +5512,14 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     at = SDL_GetTicksNS();
     time.models = at - began;
     time.cost = gPlayCost;
-    scene3dCameraUpdate(cam, self[0],
-                        scene3dGroundHeightAt(gHeights, self[0], self[1]),
-                        self[1], self[2], k == 0 ? 0.0f : o->playStep);
-    scene3dCameraZoom(cam, o->zoom);
+    if (!still) {
+      /* Held with the world, so that two frames of it can be compared; the
+         game's view keeps its camera live. */
+      scene3dCameraUpdate(cam, self[0],
+                          scene3dGroundHeightAt(gHeights, self[0], self[1]),
+                          self[1], self[2], k == 0 ? 0.0f : o->playStep);
+      scene3dCameraZoom(cam, o->zoom);
+    }
     memset(&frame, 0, sizeof frame);
     memcpy(frame.viewProj, cam->viewProj, sizeof frame.viewProj);
     memcpy(frame.cameraPos, cam->eye, sizeof frame.cameraPos);
@@ -5535,7 +5580,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   ok = ok && playGroundStep(ground, gpu, scene, o, om, atlas, cam, o->play,
                             false, true);
   if (times != NULL && ok) {
-    playTimesPrint(times, o->play, o->worst);
+    playTimesPrint(times, frames, o->worst);
     printf("timing: the models' table holds %d (the game's view keeps "
            "256)\n",
            gPlayModelCount);

@@ -609,10 +609,13 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
   if (cam->offTank && !cam->item) wantYaw = wrapPi(heading);
   taken = scene3dEntitiesTakeShakeIn(cam->entities);
   if (taken > cam->shake) cam->shake = taken;
-  if (dt > 0.0f) {
-    cam->shake *= expf(-SCENE3D_CAM_SHAKE_RATE * dt);
-    cam->shakeClock += dt;
-    if (cam->shakeClock > 600.0f) cam->shakeClock -= 600.0f;
+  {
+    float shakeDt = cam->shakeStepGiven ? cam->shakeStep : dt;
+    if (shakeDt > 0.0f) {
+      cam->shake *= expf(-SCENE3D_CAM_SHAKE_RATE * shakeDt);
+      cam->shakeClock += shakeDt;
+      if (cam->shakeClock > 600.0f) cam->shakeClock -= 600.0f;
+    }
   }
   if (cam->placed && scene3dEntitiesSelfWreckIn(cam->entities, wreck, NULL)) {
     float wx = wreck[0] - cam->focus[0], wz = wreck[2] - cam->focus[2];

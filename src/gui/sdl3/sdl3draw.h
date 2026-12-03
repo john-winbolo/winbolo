@@ -145,6 +145,10 @@ void sdl3DrawScene3dRequestPicture(const char *path);
 int  sdl3DrawScene3dTakePictureResult(void);
 /* The square the 3D view marks as under the mouse; negative for none. */
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY);
+/* Whether the game is paused, for the 3D view, whose picture of the world
+   stands still while it is (scene3dViewSetPaused). The client sets it each
+   frame, before the frame is drawn. */
+void sdl3DrawSetScene3dPaused(bool paused);
 /* The 3D view's change to the full screen map and back (scene3d_handover.h),
    as the next frames draw it, copied: the camera turned to look straight
    down over the middle of the map's picture, from the height at which its

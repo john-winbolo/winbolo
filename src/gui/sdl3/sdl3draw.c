@@ -239,6 +239,9 @@ static char          gScene3dPicturePath[FILENAME_MAX] = "";
 static int           gScene3dPictureResult = 0;
 static unsigned int  gScene3dTilesGen   = 0;
 static Uint64        gScene3dLastNs     = 0;
+/* Whether the game is paused, as the client last said
+   (sdl3DrawSetScene3dPaused): the 3D view's world stands still. */
+static bool          gScene3dPaused     = FALSE;
 static int           gScene3dHoverX     = -1;
 /* The change to the full screen map (sdl3DrawSetScene3dHandover). */
 static Scene3dHandover gScene3dHandover = { 0.0f, 0 };
@@ -2311,6 +2314,14 @@ void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY) {
 #endif
 }
 
+void sdl3DrawSetScene3dPaused(bool paused) {
+#if defined(WINBOLO_SCENE3D)
+  gScene3dPaused = paused;
+#else
+  (void)paused;
+#endif
+}
+
 #if defined(WINBOLO_SCENE3D)
 /* Hands the 3D view the tile sheet the 2D views draw from, built again at
    the sheet's own scale, whenever the view is new or the skin has changed. */
@@ -2520,6 +2531,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dFeedDeadBases();
   scene3dFeedTankPictures();
   scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
+  scene3dViewSetPaused(gScene3dView, gScene3dPaused);
   return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
 }
 
