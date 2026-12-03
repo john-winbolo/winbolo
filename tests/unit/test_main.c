@@ -3455,6 +3455,7 @@ static const UnitTestEntry s_tests[] = {
     { "bench3d_plan",                          run_bench3d_plan                            },
     { "bench3d_path",                          run_bench3d_path                            },
     { "bench3d_text",                          run_bench3d_text                            },
+    { "bench3d_grouped",                       run_bench3d_grouped                         },
     { "bench3d_popup",                         run_bench3d_popup                           },
     { "display_mode_fold",                     run_display_mode_fold                       },
     { "display_mode_label",                    run_display_mode_label                      },

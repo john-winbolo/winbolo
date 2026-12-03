@@ -5882,6 +5882,7 @@ int run_bench3d_stats(void);
 int run_bench3d_plan(void);
 int run_bench3d_path(void);
 int run_bench3d_text(void);
+int run_bench3d_grouped(void);
 int run_bench3d_popup(void);
 /* The game window's full screen kind: the display mode list folded and
  * ordered, its labels, the fall back at start, the prefs keys with an old

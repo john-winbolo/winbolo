@@ -256,9 +256,9 @@ static void fillColumns(const char *cols[BENCH3D_COLS]) {
     cols[BENCH3D_COL_SKIN]      = langGetText(STR_BENCH3D_SKIN);
     cols[BENCH3D_COL_QUALITY]   = langGetText(STR_BENCH3D_QUALITY);
     cols[BENCH3D_COL_AVG]       = langGetText(STR_BENCH3D_COL_AVG);
-    cols[BENCH3D_COL_LOW]       = langGetText(STR_BENCH3D_COL_LOW);
     cols[BENCH3D_COL_MIN]       = langGetText(STR_BENCH3D_COL_MIN);
     cols[BENCH3D_COL_MAX]       = langGetText(STR_BENCH3D_COL_MAX);
+    cols[BENCH3D_COL_LOW]       = langGetText(STR_BENCH3D_COL_LOW);
     cols[BENCH3D_COL_MEDIAN]    = langGetText(STR_BENCH3D_COL_MEDIAN);
     cols[BENCH3D_COL_CPU]       = langGetText(STR_BENCH3D_COL_CPU);
     cols[BENCH3D_COL_WAIT]      = langGetText(STR_BENCH3D_COL_WAIT);
@@ -426,6 +426,18 @@ static void sectionResults(void) {
         args.number = done;
         args.number2 = bench3dRunAsked();
         ImGui::TextDisabled("%s", langGetTextFmt(STR_BENCH3D_STOPPED_NOTE, &args));
+    }
+    /* The last run with figures, in one line over the rest. */
+    int last = bench3dLastFinished(rows, count);
+    if (last >= 0) {
+        MessageArgs args;
+        SDL_zero(args);
+        args.number = rows[last].width;
+        args.number2 = rows[last].height;
+        bench3dCell(&rows[last], BENCH3D_COL_AVG, args.string1, sizeof(args.string1));
+        bench3dCell(&rows[last], BENCH3D_COL_MIN, args.string2, sizeof(args.string2));
+        bench3dCell(&rows[last], BENCH3D_COL_MAX, args.string3, sizeof(args.string3));
+        ImGui::TextUnformatted(langGetTextFmt(STR_BENCH3D_LAST_RUN, &args));
     }
     Bench3dHeader h;
     fillHeader(&h);

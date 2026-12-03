@@ -81,8 +81,8 @@ typedef struct Bench3dStats {
   float avgFps;    /* frames over seconds */
   float lowFps;    /* 1000 over the mean of the slowest 1% of frames (at
                       least one frame) */
-  float minFps;    /* from the slowest frame */
-  float maxFps;    /* from the fastest frame */
+  float minFps;    /* 1000 over the single slowest frame */
+  float maxFps;    /* 1000 over the single fastest frame */
   float medianMs;
 } Bench3dStats;
 
@@ -148,9 +148,9 @@ typedef struct Bench3dResult {
 #define BENCH3D_COL_SKIN      1
 #define BENCH3D_COL_QUALITY   2
 #define BENCH3D_COL_AVG       3
-#define BENCH3D_COL_LOW       4
-#define BENCH3D_COL_MIN       5
-#define BENCH3D_COL_MAX       6
+#define BENCH3D_COL_MIN       4
+#define BENCH3D_COL_MAX       5
+#define BENCH3D_COL_LOW       6
 #define BENCH3D_COL_MEDIAN    7
 #define BENCH3D_COL_CPU       8
 #define BENCH3D_COL_WAIT      9
@@ -160,8 +160,19 @@ typedef struct Bench3dResult {
 #define BENCH3D_COLS          13
 
 /* A row's cell as the table shows it: "1920x1080", a name, or a figure
- * ("123.4"); "-" for a figure of a row with none. */
+ * ("123.4"); "-" for a figure of a row with none. Triangles and draws are
+ * whole numbers with their thousands grouped ("1,234,567"). */
 void bench3dCell(const Bench3dResult *r, int col, char *out, size_t cap);
+
+/* A number rounded to a whole one as "%.0f" rounds it, its digits grouped
+ * in threes with a comma: 1234567 is "1,234,567", -1000 is "-1,000". The
+ * comma is the same in every language. Writes at most cap bytes, always
+ * ended. */
+void bench3dFormatGrouped(double value, char *out, size_t cap);
+
+/* The last row with figures, or -1 for none: the run the summary line over
+ * the table is of. */
+int bench3dLastFinished(const Bench3dResult *rows, int count);
 
 /* The lines above the table, each a label and its value. */
 #define BENCH3D_HEADER_MAX 8
@@ -183,8 +194,9 @@ size_t bench3dFormatMarkdown(const Bench3dHeader *h,
                              char *out, size_t cap);
 
 /* The same as CSV: a row of label and value for each header line, an empty
- * row, then the table with a last column for the error. Fields with a comma,
- * a quote or a line break are quoted. Same return as above. */
+ * row, then the table with a last column for the error. Numbers are not
+ * grouped, so a spreadsheet reads them as numbers. Fields with a comma, a
+ * quote or a line break are quoted. Same return as above. */
 size_t bench3dFormatCsv(const Bench3dHeader *h,
                         const char *const cols[BENCH3D_COLS],
                         const char *errorCol,

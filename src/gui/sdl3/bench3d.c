@@ -184,7 +184,53 @@ void bench3dPathAt(const Bench3dPath *path, float t, float length,
   }
 }
 
+void bench3dFormatGrouped(double value, char *out, size_t cap) {
+  if (out == NULL || cap == 0) return;
+  char raw[64];
+  int len = snprintf(raw, sizeof raw, "%.0f", value);
+  if (len < 0 || (size_t)len >= sizeof raw) {
+    snprintf(out, cap, "%s", len < 0 ? "" : raw);
+    return;
+  }
+  /* "-0" is 0. */
+  if (strcmp(raw, "-0") == 0) {
+    raw[0] = '0';
+    raw[1] = '\0';
+    len = 1;
+  }
+  int first = raw[0] == '-' ? 1 : 0;
+  int digits = len - first;
+  size_t o = 0;
+  for (int i = 0; i < len && o + 1 < cap; i++) {
+    int place = i - first;
+    if (place > 0 && (digits - place) % 3 == 0) {
+      if (o + 2 >= cap) break;
+      out[o++] = ',';
+    }
+    out[o++] = raw[i];
+  }
+  out[o] = '\0';
+}
+
+int bench3dLastFinished(const Bench3dResult *rows, int count) {
+  if (rows == NULL) return -1;
+  for (int i = count - 1; i >= 0; i--) {
+    if (rows[i].ok) return i;
+  }
+  return -1;
+}
+
+/* A row's cell; grouped is whether whole numbers have their thousands
+   grouped, as the table and Markdown have them and CSV does not. */
+static void rowCell(const Bench3dResult *r, int col, bool grouped, char *out,
+                    size_t cap);
+
 void bench3dCell(const Bench3dResult *r, int col, char *out, size_t cap) {
+  rowCell(r, col, true, out, cap);
+}
+
+static void rowCell(const Bench3dResult *r, int col, bool grouped, char *out,
+                    size_t cap) {
   if (out == NULL || cap == 0) return;
   out[0] = '\0';
   if (r == NULL) return;
@@ -207,14 +253,23 @@ void bench3dCell(const Bench3dResult *r, int col, char *out, size_t cap) {
   }
   switch (col) {
     case BENCH3D_COL_AVG:       snprintf(out, cap, "%.1f", (double)r->stats.avgFps); break;
-    case BENCH3D_COL_LOW:       snprintf(out, cap, "%.1f", (double)r->stats.lowFps); break;
     case BENCH3D_COL_MIN:       snprintf(out, cap, "%.1f", (double)r->stats.minFps); break;
     case BENCH3D_COL_MAX:       snprintf(out, cap, "%.1f", (double)r->stats.maxFps); break;
+    case BENCH3D_COL_LOW:       snprintf(out, cap, "%.1f", (double)r->stats.lowFps); break;
     case BENCH3D_COL_MEDIAN:    snprintf(out, cap, "%.2f", (double)r->stats.medianMs); break;
     case BENCH3D_COL_CPU:       snprintf(out, cap, "%.2f", (double)r->cpuMs); break;
     case BENCH3D_COL_WAIT:      snprintf(out, cap, "%.2f", (double)r->waitMs); break;
-    case BENCH3D_COL_TRIANGLES: snprintf(out, cap, "%.0f", (double)r->triangles); break;
-    case BENCH3D_COL_DRAWS:     snprintf(out, cap, "%.0f", (double)r->draws); break;
+    case BENCH3D_COL_TRIANGLES:
+    case BENCH3D_COL_DRAWS: {
+      double n = col == BENCH3D_COL_TRIANGLES ? (double)r->triangles
+                                              : (double)r->draws;
+      if (grouped) {
+        bench3dFormatGrouped(n, out, cap);
+      } else {
+        snprintf(out, cap, "%.0f", n);
+      }
+      break;
+    }
     case BENCH3D_COL_READY:     snprintf(out, cap, "%.1f", (double)r->readyS); break;
     default:                    break;
   }
@@ -410,7 +465,7 @@ size_t bench3dFormatCsv(const Bench3dHeader *h,
       if (!rows[r].ok && isFigure(c)) {
         cell[0] = '\0';
       } else {
-        bench3dCell(&rows[r], c, cell, sizeof cell);
+        rowCell(&rows[r], c, false, cell, sizeof cell);
       }
       csvField(&t, cell);
       textPut(&t, ",");

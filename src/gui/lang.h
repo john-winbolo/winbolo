@@ -3944,6 +3944,10 @@
  * benchmark's window, and the line beside it saying what it does. */
 #define STR_BENCH3D_OPEN                         4138
 #define STR_BENCH3D_OPEN_NOTE                    4139
+/* The Benchmark window's line over its results: the last run with figures,
+ * {number}x{number2} its size, {string1}, {string2} and {string3} its
+ * average, min and max frame rates as the table shows them. */
+#define STR_BENCH3D_LAST_RUN                     4140
 
 /* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
  * the AI players or of the whole game began or ended). {player} is the player

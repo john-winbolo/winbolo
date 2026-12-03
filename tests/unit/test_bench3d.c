@@ -33,6 +33,9 @@
  *                    camera to straight down
  *   - bench3d_text:  the Markdown and CSV of a fixed set of
  *                    results, byte for byte
+ *   - bench3d_grouped: whole numbers with their thousands
+ *                    grouped by a comma, the table's grouped
+ *                    cells, and the run the summary line is of
  *   - bench3d_popup: the Benchmark window opens from the
  *                    button, closes on its buttons, its X or
  *                    another box in its place with nothing
@@ -288,9 +291,9 @@ int run_bench3d_text(void) {
     snprintf(rows[2].error, sizeof rows[2].error, "stopped");
 
     static const char *const cols[BENCH3D_COLS] = {
-        "Resolution", "Skin", "Quality", "Average fps", "1% low fps",
-        "Min fps", "Max fps", "Median ms", "CPU ms", "Wait ms", "Triangles",
-        "Draws", "Ready s",
+        "Resolution", "Skin", "Quality", "Average fps", "Min fps",
+        "Max fps", "1% low fps", "Median ms", "CPU ms", "Wait ms",
+        "Triangles", "Draws", "Ready s",
     };
     Bench3dHeader h;
     memset(&h, 0, sizeof h);
@@ -307,11 +310,11 @@ int run_bench3d_text(void) {
         "- GPU: llvmpipe (vulkan)\n"
         "- Scene: Everard Island, static scene\n"
         "\n"
-        "| Resolution | Skin              | Quality | Average fps | 1% low fps | Min fps | Max fps | Median ms | CPU ms | Wait ms | Triangles | Draws | Ready s |\n"
-        "|------------|-------------------|---------|------------:|-----------:|--------:|--------:|----------:|-------:|--------:|----------:|------:|--------:|\n"
-        "| 1280x800   | Default           | Low     |       143.2 |       98.0 |    61.5 |   210.0 |      6.88 |   1.23 |    3.50 |    123456 |    88 |     2.2 |\n"
-        "| 3840x2160  | Mini \\| Paint, v2 | Ultra   |        30.0 |       22.5 |    20.0 |    40.0 |     33.33 |   2.00 |   25.00 |   1000000 |   300 |    10.0 |\n"
-        "| 1920x1080  | Alien             | High    |     stopped |          - |       - |       - |         - |      - |       - |         - |     - |       - |\n";
+        "| Resolution | Skin              | Quality | Average fps | Min fps | Max fps | 1% low fps | Median ms | CPU ms | Wait ms | Triangles | Draws | Ready s |\n"
+        "|------------|-------------------|---------|------------:|--------:|--------:|-----------:|----------:|-------:|--------:|----------:|------:|--------:|\n"
+        "| 1280x800   | Default           | Low     |       143.2 |    61.5 |   210.0 |       98.0 |      6.88 |   1.23 |    3.50 |   123,456 |    88 |     2.2 |\n"
+        "| 3840x2160  | Mini \\| Paint, v2 | Ultra   |        30.0 |    20.0 |    40.0 |       22.5 |     33.33 |   2.00 |   25.00 | 1,000,000 |   300 |    10.0 |\n"
+        "| 1920x1080  | Alien             | High    |     stopped |       - |       - |          - |         - |      - |       - |         - |     - |       - |\n";
     char md[4096];
     size_t need = bench3dFormatMarkdown(&h, cols, rows, 3, md, sizeof md);
     UT_ASSERT_MSG(strcmp(md, wantMd) == 0, "markdown was:\n%s", md);
@@ -329,9 +332,10 @@ int run_bench3d_text(void) {
         "GPU,llvmpipe (vulkan)\n"
         "Scene,\"Everard Island, static scene\"\n"
         "\n"
-        "Resolution,Skin,Quality,Average fps,1% low fps,Min fps,Max fps,Median ms,CPU ms,Wait ms,Triangles,Draws,Ready s,Error\n"
-        "1280x800,Default,Low,143.2,98.0,61.5,210.0,6.88,1.23,3.50,123456,88,2.2,\n"
-        "3840x2160,\"Mini | Paint, v2\",Ultra,30.0,22.5,20.0,40.0,33.33,2.00,25.00,1000000,300,10.0,\n"
+        /* Numbers not grouped, so a spreadsheet reads them as numbers. */
+        "Resolution,Skin,Quality,Average fps,Min fps,Max fps,1% low fps,Median ms,CPU ms,Wait ms,Triangles,Draws,Ready s,Error\n"
+        "1280x800,Default,Low,143.2,61.5,210.0,98.0,6.88,1.23,3.50,123456,88,2.2,\n"
+        "3840x2160,\"Mini | Paint, v2\",Ultra,30.0,20.0,40.0,22.5,33.33,2.00,25.00,1000000,300,10.0,\n"
         "1920x1080,Alien,High,,,,,,,,,,,stopped\n";
     char csv[4096];
     size_t csvNeed = bench3dFormatCsv(&h, cols, "Error", rows, 3, csv, sizeof csv);
@@ -345,6 +349,88 @@ int run_bench3d_text(void) {
     bench3dFormatCsv(NULL, cols, "Error", rows, 1, csv, sizeof csv);
     UT_ASSERT_MSG(strstr(csv, "640x480,\"The \"\"Best\"\"\",Low,") != NULL,
                   "csv was:\n%s", csv);
+    return 0;
+}
+
+int run_bench3d_grouped(void) {
+    static const struct {
+        double      value;
+        const char *want;
+    } cases[] = {
+        { 0.0, "0" },
+        { 7.0, "7" },
+        { 999.0, "999" },
+        { 999.4, "999" },
+        { 999.6, "1,000" },
+        { 1000.0, "1,000" },
+        { 12345.0, "12,345" },
+        { 123456.4, "123,456" },
+        { 1234567.0, "1,234,567" },
+        { 1000000000.0, "1,000,000,000" },
+        { -1.0, "-1" },
+        { -999.0, "-999" },
+        { -1000.0, "-1,000" },
+        { -1234567.0, "-1,234,567" },
+        { -0.2, "0" },
+    };
+    char out[32];
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        bench3dFormatGrouped(cases[i].value, out, sizeof out);
+        UT_ASSERT_MSG(strcmp(out, cases[i].want) == 0, "%f gave \"%s\", not \"%s\"",
+                      cases[i].value, out, cases[i].want);
+    }
+    /* Too little room: cut short and ended, never a comma left at the end. */
+    char cut[6];
+    bench3dFormatGrouped(1234567.0, cut, sizeof cut);
+    UT_ASSERT_MSG(strcmp(cut, "1,234") == 0, "cut \"%s\"", cut);
+    char four[5];
+    bench3dFormatGrouped(1234567.0, four, sizeof four);
+    UT_ASSERT_MSG(strcmp(four, "1,23") == 0, "four \"%s\"", four);
+    char two[2];
+    bench3dFormatGrouped(1234.0, two, sizeof two);
+    UT_ASSERT(strcmp(two, "1") == 0);
+    bench3dFormatGrouped(5.0, NULL, 0);  /* nothing written, no crash */
+
+    /* The table's cells: triangles and draws grouped, the frame rates as
+       they were, Average, Min and Max side by side. */
+    Bench3dResult r;
+    row(&r, 1920, 1080, "Default", "High");
+    r.ok = true;
+    r.stats.avgFps = 142.04f;
+    r.stats.minFps = 97.3f;
+    r.stats.maxFps = 188.4f;
+    r.stats.lowFps = 101.0f;
+    r.triangles = 2345678.0f;
+    r.draws = 1500.0f;
+    char cell[32];
+    bench3dCell(&r, BENCH3D_COL_TRIANGLES, cell, sizeof cell);
+    UT_ASSERT_MSG(strcmp(cell, "2,345,678") == 0, "triangles \"%s\"", cell);
+    bench3dCell(&r, BENCH3D_COL_DRAWS, cell, sizeof cell);
+    UT_ASSERT_MSG(strcmp(cell, "1,500") == 0, "draws \"%s\"", cell);
+    UT_ASSERT(BENCH3D_COL_MIN == BENCH3D_COL_AVG + 1 &&
+              BENCH3D_COL_MAX == BENCH3D_COL_AVG + 2);
+    bench3dCell(&r, BENCH3D_COL_AVG, cell, sizeof cell);
+    UT_ASSERT(strcmp(cell, "142.0") == 0);
+    bench3dCell(&r, BENCH3D_COL_MIN, cell, sizeof cell);
+    UT_ASSERT(strcmp(cell, "97.3") == 0);
+    bench3dCell(&r, BENCH3D_COL_MAX, cell, sizeof cell);
+    UT_ASSERT(strcmp(cell, "188.4") == 0);
+
+    /* The run the summary line is of: the last with figures. */
+    Bench3dResult rows[3];
+    row(&rows[0], 1280, 800, "Default", "Low");
+    row(&rows[1], 1920, 1080, "Default", "Low");
+    row(&rows[2], 1920, 1080, "Alien", "Low");
+    UT_ASSERT(bench3dLastFinished(rows, 3) == -1);
+    UT_ASSERT(bench3dLastFinished(NULL, 3) == -1);
+    UT_ASSERT(bench3dLastFinished(rows, 0) == -1);
+    rows[0].ok = true;
+    UT_ASSERT(bench3dLastFinished(rows, 3) == 0);
+    rows[1].ok = true;
+    /* A stopped run after it is passed over. */
+    UT_ASSERT(bench3dLastFinished(rows, 3) == 1);
+    rows[2].ok = true;
+    UT_ASSERT(bench3dLastFinished(rows, 3) == 2);
     return 0;
 }
 

@@ -9080,6 +9080,7 @@ set(_unit_test_names
     bench3d_plan
     bench3d_path
     bench3d_text
+    bench3d_grouped
     bench3d_popup
     display_mode_fold
     display_mode_label
