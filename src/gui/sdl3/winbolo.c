@@ -120,8 +120,6 @@ static void windowEnsureOnScreen(SDL_Window *win);
 /* The choice of the Frame rate setting. Holds a FrameLimit (frame_pacing.h):
    Match display, 60, 30 or Unlimited. */
 int frameRate = FRAME_LIMIT_DISPLAY;
-/* Time between frame updates based on frame rate */
-static int frameRateTime = (int)(MILLISECONDS / FRAME_RATE_30) - 1;
 
 /* Whether the Gunsight is shown or not */
 bool showGunsight = FALSE;
@@ -179,9 +177,8 @@ bool labelSelf = TRUE;
 labelLen labelMsg = lblShort;
 labelLen labelTank = lblShort;
 
-/* SDL timers */
+/* SDL timer */
 static SDL_TimerID timerGameID = 0;
-static SDL_TimerID timerFrameID = 0;
 
 /* Key Settings */
 keyItems keys;
@@ -233,13 +230,11 @@ static time_t ticks = 0;
 /* Show alliance request flag */
 static bool showAllianceReq = TRUE;
 
-/* Flags set by timer threads to request work on the main thread */
-static SDL_AtomicInt needsRedraw = { 0 };
+/* Flag set by the timer thread to request work on the main thread */
 static SDL_AtomicInt needsGameTick = { 0 };
 
 /* Forward declarations */
 static Uint32 SDLCALL windowGameTimer(void *userdata, SDL_TimerID timerID, Uint32 interval);
-static Uint32 SDLCALL windowFrameRateTimer(void *userdata, SDL_TimerID timerID, Uint32 interval);
 static void windowRunGameTick(ClientSim *cs);
 static void windowTickAndVoice(ClientSim *cs);
 static bool windowFrameWaitSlice(void *ctx);
@@ -696,7 +691,6 @@ int main(int argc, char *argv[]) {
     oldTick = SDL_GetTicks();
     oldFrameTick = oldTick;
     timerGameID = SDL_AddTimer(GAME_TICK_LENGTH, windowGameTimer, NULL);
-    timerFrameID = SDL_AddTimer((Uint32)frameRateTime, windowFrameRateTimer, NULL);
     winboloQuit = TRUE;
     finishedLoop = FALSE;
 
@@ -940,10 +934,10 @@ int main(int argc, char *argv[]) {
 
         /* The frame is redrawn on every pass round the loop. How long a
            pass takes is decided by frame_limit.c from the Frame rate
-           setting: vsync, a wait after the present, or neither.
-           Previously only redrawn on timer signal, but with double-
-           buffering that left stale content in the alternate backbuffer,
-           causing a visible "jump-back" flicker. */
+           setting: vsync, a wait after the present, or neither. With
+           double buffering, a pass that skipped the redraw would show
+           stale content from the alternate backbuffer, a visible
+           "jump-back" flicker. */
         {
           DWORD tick = SDL_GetTicks();
           clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
@@ -962,8 +956,6 @@ int main(int argc, char *argv[]) {
           sdl3DrawFlushOverviewInWindow();
           clientFrontCpuEnd();
         }
-        /* Consume the timer signal so it doesn't accumulate */
-        SDL_SetAtomicInt(&needsRedraw, 0);
 
         /* Render the ImGui overlay and present the frame */
         sdl3ImguiPumpAndRender(cs);
@@ -1031,11 +1023,9 @@ int main(int argc, char *argv[]) {
      * fed someone else's voice. */
     voiceReset();
 
-    /* Kill Timers */
+    /* Kill Timer */
     SDL_RemoveTimer(timerGameID);
-    SDL_RemoveTimer(timerFrameID);
     timerGameID = 0;
-    timerFrameID = 0;
 
     /* If returning to lobby after game-over, skip full teardown
      * and loop back to show the lobby dialog again.  Not if the player quit:
@@ -1244,24 +1234,6 @@ static bool windowFrameWaitSlice(void *ctx) {
   }
   windowTickAndVoice(cs);
   return finishedLoop || clientFrontInLobbyPhase(cs);
-}
-
-/* -------------------------------------------------------
- * windowFrameRateTimer — SDL3 timer callback (runs on timer thread)
- * ------------------------------------------------------- */
-static Uint32 SDLCALL windowFrameRateTimer(void *userdata, SDL_TimerID timerID, Uint32 interval) {
-  (void)userdata;
-  (void)timerID;
-
-  /* Don't run frame logic until a game has actually started */
-  if (!clientSimHasTransport(humanSim)) {
-    return (Uint32)frameRateTime;
-  }
-
-  /* Signal the main thread to redraw — all SDL rendering must
-     happen on the main thread (SDL_Renderer is not thread-safe). */
-  SDL_SetAtomicInt(&needsRedraw, 1);
-  return (Uint32)frameRateTime;
 }
 
 /* -------------------------------------------------------
@@ -2331,9 +2303,7 @@ bool windowGameOverEndsGame(ClientSim *cs) {
 }
 
 void windowGameOverStopTicks(void) {
-  SDL_RemoveTimer(timerFrameID);
   SDL_RemoveTimer(timerGameID);
-  timerFrameID = 0;
   timerGameID = 0;
 }
 

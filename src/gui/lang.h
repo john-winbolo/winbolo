@@ -355,7 +355,6 @@
 #define STR_MENU_OVERVIEW_IN_WINDOW         1990
 #define STR_MENU_EXIT                       542
 #define STR_MENU_EDIT                       543
-#define STR_MENU_FRAME_RATE                 544
 #define STR_MENU_WINDOW_SIZE                545
 #define STR_MENU_NORMAL                     546
 #define STR_MENU_DOUBLE                     547
@@ -375,7 +374,6 @@
 #define STR_MENU_NO_OWN_LABEL               560
 #define STR_MENU_PILLBOX_LABELS             561
 #define STR_MENU_BASE_LABELS                562
-#define STR_MENU_HIDE_MAIN                  563
 #define STR_MENU_DEVICE                     564
 #define STR_MENU_DESKTOP                    565
 #define STR_MENU_WINBOLO                    566
