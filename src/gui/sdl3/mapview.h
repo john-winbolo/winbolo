@@ -42,6 +42,16 @@
 extern "C" {
 #endif
 
+typedef struct MapViewTankLook {
+    SDL_Texture *tex;     /* sprite view: draw this, at tileW x tileH */
+    SDL_FRect    src;
+    SDL_FColor   marker;  /* simple view: the triangle's colour */
+} MapViewTankLook;
+/* itemNum is the tank's number in the list, from 1. Return false for the
+   game's own look. */
+typedef bool (*MapViewTankLookFn)(void *user, BYTE itemNum,
+                                  MapViewTankLook *out);
+
 typedef struct {
     SDL_Renderer *renderer;
     SDL_Texture  *tilesTex;
@@ -63,6 +73,13 @@ typedef struct {
        positional initialiser leaves it NULL, but a member-wise fill must
        set it. */
     const struct MapViewPreciseCam *precise;
+    /* Read by mapViewDrawTanks and mapViewDrawTankMarkers. NULL draws every
+       tank in the game's own look; set, it is asked once a tank, with
+       tankLookUser, and a tank it answers for is drawn from its picture or
+       in its marker colour. A positional initialiser leaves both NULL, but a
+       member-wise fill must set them. */
+    MapViewTankLookFn tankLook;
+    void             *tankLookUser;
 } MapViewCtx;
 
 /* A camera for mapViewRenderCentered placed to the whole SCREEN pixel
@@ -152,6 +169,14 @@ void mapViewDrawShells(MapViewCtx *ctx, screenBullets *sBullets,
 void mapViewDrawTanks(MapViewCtx *ctx, screenTanks *tks,
                       float originX, float originY, float tileW, float tileH,
                       float edgeX, float edgeY);
+
+/* Each tank as a triangle pointing the way it faces, for the zooms where its
+   sprite is too small to read, in the shared marker palette (map_colours.h)
+   by allegiance, or in the colour ctx->tankLook gives. The lists' square 0,0
+   lands at baseX, baseY; a triangle is centred where the tank's sprite would
+   be centred, sized from tileW. */
+void mapViewDrawTankMarkers(MapViewCtx *ctx, screenTanks *tks,
+                            float baseX, float baseY, float tileW, float tileH);
 
 void mapViewDrawLGMs(MapViewCtx *ctx, screenLgm *lgms,
                      float originX, float originY, float tileW, float tileH,

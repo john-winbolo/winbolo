@@ -278,6 +278,7 @@ set(GUI_SOURCES
     # this target already has.
     ${SRC_ROOT}/gui/sdl3/map_colours.c
     ${SRC_ROOT}/gui/sdl3/map_markers.c
+    ${SRC_ROOT}/gui/sdl3/map_terrain.c
     ${SRC_ROOT}/gui/sdl3/sprite_positions.c
     ${SRC_ROOT}/gui/sdl3/tileloader.c
     ${SRC_ROOT}/gui/sdl3/skin_source.c
@@ -347,10 +348,6 @@ set(LOGVIEWER_SOURCES
     ${SRC_ROOT}/logviewer/snapshot.c
     # Decode + screen assembly
     ${SRC_ROOT}/logviewer/screen.c
-    ${SRC_ROOT}/logviewer/screencalc.c
-    ${SRC_ROOT}/logviewer/screentank.c
-    ${SRC_ROOT}/logviewer/screenlgm.c
-    ${SRC_ROOT}/logviewer/screenbullet.c
     ${SRC_ROOT}/logviewer/spec_seed_load.c
     # The spectator seed and record routing lv_embed.c's embedded spectator
     # calls; nothing in the web client spectates, but lv_embed.c links it.
@@ -372,6 +369,9 @@ set(LOGVIEWER_SOURCES
     # that draw.c calls when LogViewerState::gameView is set — never in an
     # embed, which leaves it FALSE.
     ${SRC_ROOT}/logviewer/draw.c
+    # draw.c's way to the game's sprite drawers in mapview.c, which this
+    # target already compiles for the game.
+    ${SRC_ROOT}/logviewer/lv_mapdraw.c
     ${SRC_ROOT}/logviewer/game_view_stubs.c
     # Platform drivers, wasm variants
     ${SRC_ROOT}/logviewer/wasm/clientmutex_wasm.c

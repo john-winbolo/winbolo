@@ -1131,6 +1131,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/mapview_overlay.c
     src/gui/sdl3/map_colours.c
     src/gui/sdl3/map_markers.c
+    src/gui/sdl3/map_terrain.c
     src/gui/sdl3/sprite_positions.c
     src/gui/sdl3/tileloader.c
     src/gui/sdl3/skin_source.c
@@ -1608,10 +1609,6 @@ set(IOS_LOGVIEWER_SOURCES
     src/logviewer/lv_attribution.c
     src/logviewer/snapshot.c
     src/logviewer/screen.c
-    src/logviewer/screencalc.c
-    src/logviewer/screentank.c
-    src/logviewer/screenlgm.c
-    src/logviewer/screenbullet.c
     src/logviewer/spec_seed_load.c
     src/logviewer/lv_spec_feed.c
     src/logviewer/players.c
@@ -1627,6 +1624,9 @@ set(IOS_LOGVIEWER_SOURCES
     src/logviewer/global.c
     src/logviewer/util.c
     src/logviewer/draw.c
+    # draw.c's way to the game's sprite drawers in mapview.c, which this
+    # target already compiles for the game.
+    src/logviewer/lv_mapdraw.c
     src/logviewer/game_view_stubs.c
     src/logviewer/clientmutex.c
     src/logviewer/dns.c
@@ -2172,7 +2172,7 @@ set(CLIENT_SOURCES
     src/gui/sdl3/ping_marker.c
     src/gui/sdl3/ring_band.c
     src/gui/sdl3/minimap_render.c
-    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
+    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
     # Real bodies for the spectator_input.h seam: the embedded LogViewer's
     # spectatorRun reads the controller through it for overview pan/zoom. Reads
     # the singleton gamepad input_gamepad.c owns. The standalone LogViewer links
@@ -2257,10 +2257,6 @@ set(LOGVIEWER_LIB_SOURCES
     src/logviewer/bases.c
     src/logviewer/bolo_map.c
     src/logviewer/starts.c
-    src/logviewer/screencalc.c
-    src/logviewer/screentank.c
-    src/logviewer/screenlgm.c
-    src/logviewer/screenbullet.c
     src/logviewer/sounddist.c
     src/logviewer/clientmutex.c
     src/logviewer/dns.c
@@ -2297,10 +2293,14 @@ set(LOGVIEWER_LIB_SOURCES
     src/logviewer/imgui/imgui_clip_gif.cpp
     src/logviewer/platform/platform_config.c
     src/logviewer/platform/platform_dialogs.c
-    # The client links the real game-view renderer (game_view.c) plus an
-    # lv-accessor-bound copy of mapview.c through the winbolo_render_island
-    # object library (defined after the WinBolo target), so the empty
-    # game_view_stubs.c is no longer linked here.
+    # The game view (the grave key in Watch a Log). It draws through the
+    # client's own mapview.c and reaches the viewer's state through extern
+    # declarations, so it includes no viewer header that clashes with the
+    # game's. The iOS, Android and web clients link game_view_stubs.c instead.
+    src/logviewer/game_view.c
+    # draw.c's way to the client's sprite drawers in mapview.c, which draw.c
+    # cannot include; on the game's side of the header line, as game_view.c is.
+    src/logviewer/lv_mapdraw.c
 )
 list(APPEND CLIENT_SOURCES ${LOGVIEWER_LIB_SOURCES})
 
@@ -2506,75 +2506,6 @@ else()
     target_sources(WinBolo PRIVATE src/steam/steam_wrapper_stub.c)
     message(STATUS "Steamworks SDK not found — Steam integration disabled (stubs)")
 endif()
-
-# ---------------------------------------------------------------------------
-# Render island — link the real log-viewer game-view renderer into the client.
-#
-# game_view.c draws the log viewer's reconstructed world, whose
-# screen/screenMines/screenTanks buffers use a pointer layout that differs
-# from the client's inline-array bolo layout. mapViewDraw* read those buffers
-# ONLY through the screen* accessors, so a second copy of mapview.c whose
-# accessors are rebound (at build time) to the lv_* bodies renders lv-layout
-# data correctly. The remap is target-scoped, so the client's own bolo-bound
-# mapview.o and the standalone LogViewer build are untouched.
-#
-#   * mapViewDraw{Tiles,Shells,Tanks,LGMs} and the file-scope
-#     mapViewCalcSquare/mapViewRenderCentered are renamed lvg_* so the island
-#     copies don't clash with the client's live-game mapview.o; game_view.c's
-#     calls are renamed to match.
-#   * The eleven screen* accessors mapView* references rebind to the existing
-#     lv_* bodies (already linked via LOGVIEWER_LIB_SOURCES — no new symbols).
-#     screenTanksGetItem has a different parameter list on the two sides, so it
-#     maps to lvg_screenTanksGetItem (render_island_screentank_adapter.c)
-#     rather than a plain macro. The three GetSubPixel accessors take the same
-#     parameters on both sides, so they map straight to their lv_ bodies.
-#     Every accessor the Draw* path calls must appear below: an unmapped one
-#     still links, against bolo's body, and reads an lv-layout struct through
-#     the wrong offsets.
-#
-# game-view stays gated off by ownsWindow (draw.c), so this renderer is
-# linked-but-dormant.
-# ---------------------------------------------------------------------------
-add_library(winbolo_render_island OBJECT
-    src/gui/sdl3/mapview.c
-    src/logviewer/game_view.c
-    src/logviewer/render_island_screentank_adapter.c
-)
-# PIC so the objects link into the client regardless of its PIE setting
-# (no effect on MSVC).
-set_target_properties(winbolo_render_island PROPERTIES POSITION_INDEPENDENT_CODE ON)
-# Compile these sources against the same headers and definitions the client
-# uses for them (mirrors WinBolo's include dirs + compile defs at generate
-# time, including the bolo public-header access granted by gui rules).
-target_include_directories(winbolo_render_island PRIVATE
-    $<TARGET_PROPERTY:WinBolo,INCLUDE_DIRECTORIES>)
-target_compile_definitions(winbolo_render_island PRIVATE
-    $<TARGET_PROPERTY:WinBolo,COMPILE_DEFINITIONS>)
-bolo_apply_include_rules(winbolo_render_island gui)
-# SDL3 / SDL3_ttf headers reached by game_view.c.
-target_link_libraries(winbolo_render_island PRIVATE
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf)
-# Build-time symbol remap that makes this the lv-bound island (see comment).
-target_compile_definitions(winbolo_render_island PRIVATE
-    mapViewDrawTiles=lvg_mapViewDrawTiles
-    mapViewDrawShells=lvg_mapViewDrawShells
-    mapViewDrawTanks=lvg_mapViewDrawTanks
-    mapViewDrawLGMs=lvg_mapViewDrawLGMs
-    mapViewCalcSquare=lvg_mapViewCalcSquare
-    mapViewRenderCentered=lvg_mapViewRenderCentered
-    screenGetPos=lv_screenGetPos
-    screenIsMine=lv_screenIsMine
-    screenBulletsGetNumEntries=lv_screenBulletsGetNumEntries
-    screenBulletsGetItem=lv_screenBulletsGetItem
-    screenBulletsGetSubPixel=lv_screenBulletsGetSubPixel
-    screenTanksGetNumEntries=lv_screenTanksGetNumEntries
-    screenLgmGetNumEntries=lv_screenLgmGetNumEntries
-    screenLgmGetItem=lv_screenLgmGetItem
-    screenLgmGetSubPixel=lv_screenLgmGetSubPixel
-    screenTanksGetItem=lvg_screenTanksGetItem
-    screenTanksGetSubPixel=lv_screenTanksGetSubPixel
-)
-target_link_libraries(WinBolo PRIVATE winbolo_render_island)
 
 # Copy data assets and brain scripts to the correct location.
 # On macOS bundles, SDL_GetBasePath() returns Contents/Resources/, so assets go there.
@@ -2934,14 +2865,13 @@ endif()
 # with logviewer/backend.h if pulled into a TU that also sees logviewer types.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/bolo_shim\\.c$")
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/game_view\\.c$")
+# lv_mapdraw.c is on the game's side of the header line, as game_view.c is,
+# and is added by name beside it.
+list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_mapdraw\\.c$")
 # game_view_stubs.c is the embedded-only stub set; standalone uses the
 # real game_view.c via LOGVIEWER_IMGUI_SOURCES — drop the stubs from the
 # glob so the standalone link doesn't see duplicate symbols.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/game_view_stubs\\.c$")
-# render_island_screentank_adapter.c is a client-only shim: it bridges the
-# game-view render island's screenTanksGetItem to lv_screenTanksGetItem.
-# The standalone uses bolo_shim.c for that, so drop the adapter from the glob.
-list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/render_island_screentank_adapter\\.c$")
 # lv_fullscreen_game.c is client-only: it calls the game's full screen
 # command. The standalone has no game; its body of the function is in main.c.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_fullscreen_game\\.c$")
@@ -2983,10 +2913,12 @@ set(LOGVIEWER_IMGUI_SOURCES
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
     src/gui/sdl3/dialogs/dialog_quit.cpp
     src/gui/sdl3/mapview.c
+    src/gui/sdl3/map_terrain.c
     src/gui/sdl3/sdl3draw_status.c
     src/gui/sdl3/tank_label.c
     src/logviewer/bolo_shim.c
     src/logviewer/game_view.c
+    src/logviewer/lv_mapdraw.c
 )
 
 # Reuse the SDL3 main-game WBN browser dialog. LogViewer provides stubs for
@@ -3045,6 +2977,16 @@ add_executable(LogViewer
     # round_stats.h / attribution_track.h), so it compiles in directly like
     # spectator_replay.c — the standalone links no bolo sim.
     src/bolo/round_stats_derive.c
+    # The game's tile joining and its shell, tank and builder lists, which
+    # the viewer and the copy of mapview.c here both call, and global.c for
+    # the allocator the shell and builder lists' New / Dispose use. The
+    # standalone links no bolo_static, so they compile in directly. Public
+    # headers and libc only.
+    src/bolo/screencalc.c
+    src/bolo/screenbullet.c
+    src/bolo/screentank.c
+    src/bolo/screenlgm.c
+    src/bolo/global.c
     # No-op stubs for the spectator_drain.h seam: logviewer.c carries
     # spectatorRun, but the standalone links no bolo sim (the real wrappers
     # live in client_sim.c / bolo_static for the WinBolo client) and never
@@ -3448,6 +3390,11 @@ set(BRAINTEST_SOURCES
     src/gui/sdl3/clientmutex.c src/gui/sdl3/luabrainshandler.c
     src/gui/sdl3/lang.c
     src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
+    # map_terrain.c draws the ground of a map view; map_colours.c and
+    # map_markers.c are the flat colours and marker shapes it draws when a
+    # square is too small for its sprite, and ring_band.c is what a pillbox
+    # disc is built from.
+    src/gui/sdl3/map_terrain.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/ring_band.c
     src/server/server_stubs.c
     src/braintest/braintest_lifecycle_stub.c
     src/braintest/braintest_main.c src/braintest/braintest_frontend.c
@@ -3596,7 +3543,7 @@ set(MAPEDITOR_SOURCES
     src/gui/sdl3/lang.c
     src/gui/sdl3/sim_rules_phrase.c
     src/gui/sdl3/gamefront_stubs.c
-    src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/mapview.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
     src/server/server_stubs.c
     src/mapeditor/mapeditor.c src/mapeditor/mapeditor_imgui.cpp src/mapeditor/mapgen_imgui.cpp src/mapeditor/mapeditor_undo.c src/mapeditor/mapeditor_validate.c src/mapeditor/mapeditor_symmetry.c src/mapeditor/mapeditor_text.c src/mapeditor/mapeditor_fonts.c src/mapeditor/mapeditor_stats.c src/mapeditor/mapeditor_image.c src/mapeditor/mapeditor_stamp.c src/mapeditor/mapeditor_export.c
     # The scenario panel: the script buffer and the file handling in C, the
@@ -4758,6 +4705,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_mapview_overlay.c
     tests/unit/test_map_colours.c
     tests/unit/test_map_markers.c
+    tests/unit/test_map_terrain.c
+    tests/unit/test_mapview_tiles.c
+    tests/unit/test_mapview_draw.c
     tests/unit/test_stall_lockout_rebase.c
     # The catch-up loop behind a hitch, driven without a sim through
     # serverTickCatchUp (server_lifecycle.c, in with server_static).
@@ -5070,9 +5020,14 @@ set(WINBOLO_UNITTESTS_SOURCES
     # difficulty <-> word round trip -difficulty and the preference share.
     tests/unit/test_bot_init_arg.c
     # River tile lookup: ROAD must read as "the river continues" in all four
-    # RIVER_END arms (a bridge on a river cross drew corner pieces), plus the
-    # game vs log-viewer copies of screenCalcRiver never disagreeing.
+    # RIVER_END arms (a bridge on a river cross drew corner pieces).
     tests/unit/test_screencalc_river.c
+    # The tank and builder lists: the log viewer's extra fields, set on the
+    # entry added last, and the name cut to fit an entry.
+    tests/unit/test_screen_lists.c
+    # The standalone and web Log Viewers' copy of utilGetDir against the
+    # game's. Issue #736 removes the copy and this test.
+    tests/unit/test_lv_shim_dir.c
     tests/unit/test_client_type.c
     # A downloaded map's bases/pillboxes/starts are memcpy'd from the wire, so
     # the file-load setters' per-field clamps never run on that path.
@@ -5198,8 +5153,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # test_overview_hud_layout.cpp / test_mapview_sprite_scale.c exercising
     # them directly. Like the other src/gui/sdl3 files in this target they
     # are leaves a test can call with no display attached: no ImGui, and no
-    # window, renderer or device of their own. The drawing halves
-    # (overview_view.cpp, mapview.c) stay out. They keep the gui profile's
+    # window, renderer or device of their own. The overview's drawing half
+    # (overview_view.cpp) stays out. They keep the gui profile's
     # public-only access rather than borrowing this target's T2;
     # ARCHITECTURE.md's "Linked GUI sources" carries the rule a file has to
     # meet to be added here, and when the exception lapses.
@@ -5226,6 +5181,17 @@ set(WINBOLO_UNITTESTS_SOURCES
     # which this target already has. test_map_markers.c asks it how far the
     # tank triangle reaches; nothing here draws one.
     src/gui/sdl3/map_markers.c
+    # mapview.c and map_terrain.c qualify on the same footing as map_markers.c:
+    # neither has a window, renderer or device of its own, and each draws
+    # with the SDL_Renderer it is handed. map_terrain.c is the map views'
+    # ground, drawn from the tile sheet or in the flat colours above, and
+    # test_map_terrain.c draws it into a software renderer on a surface.
+    # mapview.c's other calls are the screen lists and screencalc.c in
+    # bolo_static, the ServerSim readers in the server library, and
+    # gfx_settings.c, tileloader.c and sprite_positions.c, which this target
+    # already builds.
+    src/gui/sdl3/mapview.c
+    src/gui/sdl3/map_terrain.c
     # news_image_budget.cpp qualifies too: it is the news image cache's
     # eviction rule over URLs, byte counts and frame numbers, with no SDL,
     # no ImGui and no textures. test_news_image_budget.cpp drives it.
@@ -5511,10 +5477,6 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/logviewer/starts.c
     src/logviewer/shells.c
     src/logviewer/bolo_map.c
-    src/logviewer/screencalc.c
-    src/logviewer/screentank.c
-    src/logviewer/screenlgm.c
-    src/logviewer/screenbullet.c
     src/logviewer/sounddist.c
     src/logviewer/allience.c
     src/logviewer/labels.c
@@ -6789,6 +6751,19 @@ set(_unit_test_names
     map_colours_palette_key
     map_colours_team
     map_markers_tank_reach
+    map_terrain_sprite
+    map_terrain_simple
+    map_terrain_item
+    mapview_tiles_zoom1
+    mapview_tiles_zoom2_sheet1
+    mapview_tiles_zoom2_sheet2
+    mapview_tiles_zoom3_sheet1
+    mapview_tiles_zoom3_sheet3
+    mapview_tiles_zoom4_sheet1
+    mapview_tiles_zoom4_sheet4
+    mapview_draw_tanks_look
+    mapview_draw_tanks_unchanged
+    mapview_draw_tank_markers_look
     stall_advances_processed_tick
     turn_release_no_overshoot
     turn_gap_preserves_ramp
@@ -7235,7 +7210,10 @@ set(_unit_test_names
     dialog_quit
     screencalc_river_road_counts_as_water
     screencalc_river_arms_of_road_centred_cross
-    screencalc_river_copies_agree
+    screen_lists_tank_look
+    screen_lists_tank_name_cut
+    screen_lists_lgm_slot
+    lv_shim_dir_matches_game
     mdns_discovery
     mdns_discovery_aaaa_only
     mdns_discovery_both_prefers_v4
@@ -8430,6 +8408,8 @@ set(_unit_test_names
     status_grid_slots
     lv_dock_layout_sides
     lv_dock_layout_tree
+    lv_target_scale
+    lv_terrain_cache
     lv_hud_sums
     lv_team_sprite_sums
     lv_team_colour_lookup
@@ -9013,10 +8993,6 @@ if(WB_FUZZ)
         src/logviewer/starts.c
         src/logviewer/shells.c
         src/logviewer/bolo_map.c
-        src/logviewer/screencalc.c
-        src/logviewer/screentank.c
-        src/logviewer/screenlgm.c
-        src/logviewer/screenbullet.c
         src/logviewer/sounddist.c
         src/logviewer/allience.c
         src/logviewer/labels.c

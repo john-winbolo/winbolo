@@ -177,12 +177,10 @@ void lv_windowSeekToEvent(uint32_t ms, int hasCell, int mapX, int mapY, int team
     if (wasPlaying) {
         lv_windowPause();
     }
-    lv_drawDirtyScreen();
     lv_screenSeekToTimeMs(ms);
     if (hasCell) {
         lv_screenCentreOnCell(mapX, mapY);
     }
-    lv_drawDirtyScreen();
     lv_windowNeedRedraw();
     if (wasPlaying) {
         lv_windowPlay();
@@ -214,16 +212,12 @@ void logViewerRequestAppQuit(void) {
 }
 
 void lv_windowFastForward(void) {
-    lv_drawDirtyScreen();
     lv_screenFastForward();
-    lv_drawDirtyScreen();
     g_lv->wantScreenUpdate = TRUE;
 }
 
 void lv_windowRewind(void) {
-    lv_drawDirtyScreen();
     lv_screenRewind();
-    lv_drawDirtyScreen();
     g_lv->wantScreenUpdate = TRUE;
 }
 
@@ -235,9 +229,7 @@ void lv_windowSeekToMs(uint32_t ms) {
     if (g_lv->isLoaded == FALSE) {
         return;
     }
-    lv_drawDirtyScreen();
     lv_screenSeekToTimeMs(ms);
-    lv_drawDirtyScreen();
     lv_windowNeedRedraw();
 }
 
@@ -442,7 +434,6 @@ static void fitTilesToWindow(int w, int h) {
     lv_screenSetSizeY((BYTE)tilesY);
     lv_screenSetSubOffset(0, 0);
     lv_drawResizeRenderTarget();
-    lv_drawDirtyScreen();
     g_lv->wantScreenUpdate = TRUE;
 }
 
@@ -521,11 +512,10 @@ static void main_loop_iteration(void) {
 
         if (sdlEvent.type == SDL_EVENT_RENDER_TARGETS_RESET ||
             sdlEvent.type == SDL_EVENT_RENDER_DEVICE_RESET) {
-            lv_drawDirtyScreen();
+            lv_drawForgetTerrain();
         }
         if (sdlEvent.type == SDL_EVENT_WINDOW_EXPOSED ||
             sdlEvent.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
-            lv_drawDirtyScreen();
             g_lv->wantScreenUpdate = TRUE;
         }
         if (sdlEvent.type == SDL_EVENT_WINDOW_RESIZED) {
@@ -566,13 +556,10 @@ static void main_loop_iteration(void) {
          * game goes back to all teams. */
         if (lv_playersHasPerspective() == TRUE) {
             lv_clientMutexWaitFor();
-            if (lv_screenCheckPerspective() == TRUE) {
-                lv_drawDirtyScreen();
-            }
+            lv_screenCheckPerspective();
             lv_clientMutexRelease();
         }
         if (g_lv->wantScreenUpdate == TRUE) {
-            lv_drawDirtyScreen();
             lv_screenUpdate(redraw);
             g_lv->wantScreenUpdate = FALSE;
         } else {

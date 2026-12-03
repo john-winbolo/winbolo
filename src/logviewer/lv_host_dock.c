@@ -231,7 +231,6 @@ static void lvHostDockSyncLocked(void) {
     }
     /* A sidebar that only moved the map (the left one growing as the right
      * one shrinks) still needs the whole window drawn again. */
-    lv_drawDirtyScreen();
     g_lv->wantScreenUpdate = TRUE;
 }
 
@@ -303,7 +302,6 @@ void lvHostFirstView(void) {
         }
     }
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenCentrePxIn(lvLandBoxMidPx(x0, x1, TILE_SIZE_X), lvLandBoxMidPx(y0, y1, TILE_SIZE_Y),
                         startX, startY, lenX, lenY, lv_drawGetZoomLevel());
     lv_clientMutexRelease();

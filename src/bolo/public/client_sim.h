@@ -57,6 +57,10 @@
 typedef struct GameSim GameSim;
 #endif
 
+/* Declared here, before the function pointer types below name it in their
+ * parameter lists; the typedef follows them. */
+struct ClientSim;
+
 /* Forward declarations for state types whose full layout lives in
  * src/bolo/internal/. External callers reach them only through the
  * pointer-returning accessors below. */

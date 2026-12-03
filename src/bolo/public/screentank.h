@@ -31,10 +31,10 @@
 #ifndef SCREENTANKS_H
 #define SCREENTANKS_H
 
-#include "global.h"
-#include "types.h"  /* tank typedef */
-
-struct ClientSim;
+/* BYTE and bool, MAX_TANKS and PLAYER_NAME_LEN only, so the log viewer,
+   which has its own global.h, can include this too. */
+#include "platform_types.h"
+#include "game_limits.h"
 
 /* Empty / Non Empty / Head / Tail Macros */
 #define IsEmpty(list) ((list) ==NULL)
@@ -58,6 +58,9 @@ typedef struct {
   BYTE angle; /* The full 0-255 facing angle. frame is the 16 step version */
   BYTE frame; /* The direction it is facing */
   BYTE playerNum; /* The player Number */
+  BYTE team;  /* Set after the add by screenTanksSetLastLook; 0 otherwise */
+  BYTE dir;   /* Set after the add by screenTanksSetLastLook; 0 otherwise */
+  bool onBoat; /* Set after the add by screenTanksSetLastLook; false otherwise */
   char playerName[PLAYER_NAME_LEN];
 } screenPosTank;
 
@@ -97,25 +100,6 @@ typedef enum {
 void screenTanksCreate(screenTanks *value);
 
 /*********************************************************
-*NAME:          screenTanksPrepare
-*AUTHOR:        John Morrison
-*CREATION DATE: 15/2/99
-*LAST MODIFIED: 15/2/99
-*PURPOSE:
-*  Prepares the screenTanks data structure prior to
-*  displaying
-*
-*ARGUMENTS:
-*  value    - Pointer to the screenTanks data structure
-*  tnk      - Pointer to your tank data structure
-*  leftPos  - Left bounds of the screen
-*  rightPos - Right bounds of the screen
-*  top      - Top bounds of the screen
-*  bottom   - Bottom bounds of the screen
-*********************************************************/
-void screenTanksPrepare(struct ClientSim *cs, screenTanks *value, tank *tnk, BYTE leftPos, BYTE rightPos, BYTE top, BYTE bottom);
-
-/*********************************************************
 *NAME:          screenTanksGetNumEntries
 *AUTHOR:        John Morrison
 *CREATION DATE: 15/2/99
@@ -147,7 +131,10 @@ void screenTanksDestroy(screenTanks *value);
 *CREATION DATE: 18/2/98
 *LAST MODIFIED: 26/1/02
 *PURPOSE:
-*  Adds a data set for a specific tank
+*  Adds a data set for a specific tank. The name is cut
+*  to PLAYER_NAME_LEN - 1 characters. team, dir and
+*  onBoat are set to zero; screenTanksSetLastLook sets
+*  them.
 *
 *ARGUMENTS:
 *  value      - Pointer to the screenBullets data structure
@@ -225,6 +212,38 @@ void screenTanksGetSubPixel(const screenTanks *value, BYTE itemNum, BYTE *wx, BY
 *  my         - Map Y of the square the centre is on
 *********************************************************/
 void screenTanksGetCentreSquare(const screenTanks *value, BYTE itemNum, BYTE *mx, BYTE *my);
+
+/*********************************************************
+*NAME:          screenTanksSetLastLook
+*PURPOSE:
+*  Sets the team, the 16 step facing and the on-a-boat
+*  flag of the item added last. The log viewer draws its
+*  tanks from these; the game does not set them, and they
+*  read as zero. Does nothing on an empty list.
+*
+*ARGUMENTS:
+*  value  - Pointer to the screenTanks data structure
+*  team   - The team the tank is on
+*  dir    - The direction it is facing, 0-15
+*  onBoat - Whether it is on a boat
+*********************************************************/
+void screenTanksSetLastLook(screenTanks *value, BYTE team, BYTE dir, bool onBoat);
+
+/*********************************************************
+*NAME:          screenTanksGetLook
+*PURPOSE:
+*  Gets what screenTanksSetLastLook set for an item,
+*  numbered from 1 as screenTanksGetItem numbers them.
+*  Nothing is written for an item number off the list.
+*
+*ARGUMENTS:
+*  value   - Pointer to the screenTanks data structure
+*  itemNum - The item number to get
+*  team    - The team the tank is on
+*  dir     - The direction it is facing, 0-15
+*  onBoat  - Whether it is on a boat
+*********************************************************/
+void screenTanksGetLook(const screenTanks *value, BYTE itemNum, BYTE *team, BYTE *dir, bool *onBoat);
 
 #endif /* SCREENTANKS_H */
 

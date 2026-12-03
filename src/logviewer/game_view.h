@@ -30,9 +30,11 @@
  *   logviewer/backend.h. The frame entry point therefore
  *   takes the per-frame screen/tank/bullet/lgm pointers as
  *   void* — draw.c (which sees logviewer types) passes them
- *   through to be cast inside game_view.c. The pointers are
- *   ABI-safe because mapview.c only calls accessors that the
- *   bolo_shim.c routes to the logviewer-side implementations.
+ *   through to be cast inside game_view.c. The tank, shell
+ *   and builder lists are the game's own types on both
+ *   sides; the tile and mine buffers are the viewer's, and
+ *   game_view.c reads them only through lv_screenGetPos and
+ *   lv_screenIsMine.
  *********************************************************/
 
 #ifndef LV_GAME_VIEW_H

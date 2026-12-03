@@ -478,6 +478,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/wb_theme.cpp
     ${PROJ_ROOT}/src/gui/sdl3/map_colours.c
     ${PROJ_ROOT}/src/gui/sdl3/map_markers.c
+    ${PROJ_ROOT}/src/gui/sdl3/map_terrain.c
     ${PROJ_ROOT}/src/gui/sdl3/minimap_render.c
     ${PROJ_ROOT}/src/gui/sdl3/luabrainshandler.c
     ${PROJ_ROOT}/src/gui/sdl3/cursor.c
@@ -597,10 +598,6 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/logviewer/lv_attribution.c
     ${PROJ_ROOT}/src/logviewer/snapshot.c
     ${PROJ_ROOT}/src/logviewer/screen.c
-    ${PROJ_ROOT}/src/logviewer/screencalc.c
-    ${PROJ_ROOT}/src/logviewer/screentank.c
-    ${PROJ_ROOT}/src/logviewer/screenlgm.c
-    ${PROJ_ROOT}/src/logviewer/screenbullet.c
     ${PROJ_ROOT}/src/logviewer/spec_seed_load.c
     ${PROJ_ROOT}/src/logviewer/lv_spec_feed.c
     ${PROJ_ROOT}/src/logviewer/players.c
@@ -616,6 +613,9 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/logviewer/global.c
     ${PROJ_ROOT}/src/logviewer/util.c
     ${PROJ_ROOT}/src/logviewer/draw.c
+    # draw.c's way to the game's sprite drawers in mapview.c, which this
+    # target already compiles for the game.
+    ${PROJ_ROOT}/src/logviewer/lv_mapdraw.c
     ${PROJ_ROOT}/src/logviewer/game_view_stubs.c
     ${PROJ_ROOT}/src/logviewer/clientmutex.c
     ${PROJ_ROOT}/src/logviewer/dns.c

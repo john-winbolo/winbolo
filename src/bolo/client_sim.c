@@ -68,6 +68,7 @@
 #include "mines.h"
 #include "labels.h"
 #include "players.h"
+#include "screen_prepare.h"  /* screenTanksPrepare, screenLgmPrepare */
 #include "tankexp.h"
 #include "log.h"
 #include "screenbrainmap.h"

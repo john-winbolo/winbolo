@@ -12,9 +12,9 @@ document is the stable reference for the rules themselves.
 | Tier | Purpose | Representative headers |
 |---|---|---|
 | **T1 — Sim runtime (public API)** | The official front door to the simulation. Opaque handles; no direct struct access. | `server_sim.h`, `client_sim.h`, `client_net.h`, `client_enums.h`, `bolo_map_validate.h` |
-| **T2 — Sim internals** | Implementation details of the sim: state structs, wire protocol, sub-systems. | `tank.h`, `players.h`, `game_sim.h`, `allience.h`, `client_sim_internal.h`, `server_sim_internal.h`, `client_sim_control.h`, `bot_manager.h`, `shells.h`, `mines.h`, `lgm.h`, `viewport.h`, `bolo_packets.h`, `netpacks.h`, `transport_udp.h`, `bolo_map.h`, `starts.h`, `pillbox.h`, `bases.h` |
+| **T2 — Sim internals** | Implementation details of the sim: state structs, wire protocol, sub-systems. | `tank.h`, `players.h`, `game_sim.h`, `allience.h`, `client_sim_internal.h`, `server_sim_internal.h`, `client_sim_control.h`, `bot_manager.h`, `shells.h`, `mines.h`, `lgm.h`, `viewport.h`, `bolo_packets.h`, `netpacks.h`, `transport_udp.h`, `bolo_map.h`, `starts.h`, `pillbox.h`, `bases.h`, `screen_prepare.h` |
 | **T3 — Presentation data** | Read-only per-frame views the sim publishes for the renderer. | `viewport_types.h`, `client_render.h`, `client_ui_events.h`, `screentank.h`, `screenbullet.h`, `screenlgm.h`, `screencalc.h`, `frontend.h` |
-| **T4 — Shared leaves** | Plain types and constants, and the handful of resolvers over an opaque `GameSim` that sit beside them. | `types.h`, `global.h`, `tilenum.h`, `gametype.h`, `platform_types.h`, `bolo_addr.h` |
+| **T4 — Shared leaves** | Plain types and constants, and the handful of resolvers over an opaque `GameSim` that sit beside them. | `types.h`, `global.h`, `game_limits.h`, `tilenum.h`, `gametype.h`, `platform_types.h`, `bolo_addr.h` |
 
 ## Who may include what
 
@@ -35,11 +35,11 @@ document is the stable reference for the rules themselves.
 | `src/android/` | T1 + T3 + T4 | Mobile renderer; uses T3 like `src/gui/`. The Android client's driver, which shares the `src/gui/sdl3/` ImGui UI and the shared sim-driving cores and keeps only what is Android's own: `main_android.c` is a blocking loop with a wall-clock accumulator in place of the SDL timer thread, which at startup extracts the APK's data and brain trees into the app's files directory and makes it the working directory, so the shared code's relative `data/...` opens work as they do on the desktop; an SDL event watch on the lifecycle events keeps a hosted game's client ticking, without drawing, while the activity is in the background; and the JNI bridges to the Java side of the Android project: the WinBolo.net HTTP transport (`WinBoloHttp`, called from `src/winbolonet/http_jni.c`), the network kind for the mobile-data warning (`WinBoloNet`, `android_netpath.c`), the share sheet a recording or a clip GIF leaves the phone through (`android_share.c`), the phone-or-tablet class and the keyboard's height (`android_device.c`), the link or recording another app hands over (`android_drops.c`), and the microphone permission (`android_voice.c`). `android_frontend.c` keeps the `window*` set and the `frontEnd*` callbacks that draw. See "Platform variants" below. |
 | `src/gui/ios/` | T1 + T3 + T4 | Mobile renderer; uses T3 like `src/gui/`. |
 | `src/client_frontend/` | T1 + T3 + T4 | The shared sim-driving cores every client platform calls instead of keeping its own copy: `client_frontend_tick.c` (the alternating keys/game tick step), `client_frontend_connect.c` (the post-connect join/landing wait, as the blocking `clientFrontAwaitJoin` and the per-call `clientFrontAwaitJoinStep` it loops over), `client_frontend_common.c` (the sim-state-guarded `frontEnd*` bodies, the active-sim test `clientFrontIsActiveUiSim` that each driver's guarded callbacks make first, `clientFrontSaveMapAutoNamed` for a player with no file dialog, both declared in `client_frontend_common.h`), `client_frontend_sp.c` (the single-player lobby seeding), `client_frontend_pause.c` (the table of reasons a single player game is paused, with no display, sound or server dependency, so the unit tests link it and the web's page loop reads it), `client_frontend_pause_control.c` (`clientFrontPauseControl`, the one function that decides whether the player's pause control is hidden, greyed or enabled, and whether it pauses or resumes; the pause key, its shortcut, the Pause Game item in both menu bars and the pause note's Resume button all read it, so they cannot disagree), `client_frontend_cpu.c` (the CPU Usage rows of the System Info panel: each driver's main loop marks its drawing, simulation and brain work as slices and calls `clientFrontCpuSample` once per pass, and the panel reads the last second's percentages with `clientFrontCpuGet`). The voice runtime (`voice_*.c`) lives here too and is compiled by the targets that build voice. Not a library — the sources compile directly inside each frontend target (WinBolo, WinBoloIOS, android `main` and wasm `winbolo` take all seven cores) under that target's `gui` profile, so they see only `public/`. See "Platform variants: share the logic, fork only the driver". |
-| `src/logviewer/` | T1 + T3 + T4 | Replays recorded games; uses T3 for the playback render path. The standalone `LogViewer` and the wasm log viewer compile `src/bolo/sim_rules.c` from source under a per-file T2 grant, since neither links `bolo_static`; that is the sim's own file rather than anything in this directory (see "Per-file T2 grants"). The lobby's replay reel is the embedded host `lv_embed.c`, which the web client, WinBoloIOS and Android `main` compile with the decoder and renderer but without the modal viewer `logviewer.c`; `lv_embed_stubs.c` stubs what the left-out viewer would provide, for all three. The mobile clients drive the viewer's dialogs through a driver of their own in place of the desktop one that shells out, `src/logviewer/ios/platform_dialogs_ios.c` and `src/logviewer/android/platform_dialogs_android.c`, play a game the WinBolo.net log browser downloads, or a recording on the phone, in the reel through the shared mobile screens `src/gui/mobile/mobile_log_player.cpp` and `mobile_recordings.cpp`, and watch a server's live delayed feed in the reel through `src/gui/mobile/mobile_spectator.cpp`. The recordings screen's platform half, behind `mobile_recordings_platform.h`, is `src/gui/ios/ios_recordings.cpp` on iOS (Documents and its Inbox, Copy to Files) and `src/android/android_recordings.c` on Android (the preferences directory and its incoming subdirectory, the share sheet). What a spectator host does with that feed's seed and records — load the seed, re-seed on a new segment, refresh the roster and phase on a keyframe, move the live head — is `lv_spec_feed.c`, the one body the modal viewer's `spectatorRun` (`logviewer.c`) and the embedded spectator in `lv_embed.c` both call. Those mobile screens reach the reel through `src/gui/sdl3/dialogs/lobby/lobby_reel.h`, the reel's public header, and not through the lobby's own `lobby_internal.h`, which includes it. |
+| `src/logviewer/` | T1 + T3 + T4 | Replays recorded games; uses T3 for the playback render path. The standalone `LogViewer` and the wasm log viewer compile `src/bolo/sim_rules.c` from source under a per-file T2 grant, since neither links `bolo_static`; that is the sim's own file rather than anything in this directory (see "Per-file T2 grants"). Both also compile `src/bolo/screencalc.c`, `screenbullet.c`, `screentank.c`, `screenlgm.c` and `global.c` from source, the game's tile joining, its shell, tank and builder lists and the allocator those lists use; these include public headers only and take no grant. The lobby's replay reel is the embedded host `lv_embed.c`, which the web client, WinBoloIOS and Android `main` compile with the decoder and renderer but without the modal viewer `logviewer.c`; `lv_embed_stubs.c` stubs what the left-out viewer would provide, for all three. The mobile clients drive the viewer's dialogs through a driver of their own in place of the desktop one that shells out, `src/logviewer/ios/platform_dialogs_ios.c` and `src/logviewer/android/platform_dialogs_android.c`, play a game the WinBolo.net log browser downloads, or a recording on the phone, in the reel through the shared mobile screens `src/gui/mobile/mobile_log_player.cpp` and `mobile_recordings.cpp`, and watch a server's live delayed feed in the reel through `src/gui/mobile/mobile_spectator.cpp`. The recordings screen's platform half, behind `mobile_recordings_platform.h`, is `src/gui/ios/ios_recordings.cpp` on iOS (Documents and its Inbox, Copy to Files) and `src/android/android_recordings.c` on Android (the preferences directory and its incoming subdirectory, the share sheet). What a spectator host does with that feed's seed and records — load the seed, re-seed on a new segment, refresh the roster and phase on a keyframe, move the live head — is `lv_spec_feed.c`, the one body the modal viewer's `spectatorRun` (`logviewer.c`) and the embedded spectator in `lv_embed.c` both call. Those mobile screens reach the reel through `src/gui/sdl3/dialogs/lobby/lobby_reel.h`, the reel's public header, and not through the lobby's own `lobby_internal.h`, which includes it. |
 | `src/winbolonet/winbolonet_core/` | T1 + T4 | Shared HTTP, async event queue, WBN key storage. Includes `server_sim.h` (T1) only. Linked by every WBN-aware binary. |
 | `src/winbolonet/winbolonet_server/` | T1 + T4 | Server tracker calls (`server/register`, `server/update`, lobby/map/teams/balance). Linked by binaries that run a server: WinBoloDS, WinBoloHeadless, SDL3 client (SP host), WinBoloIOS (SP, LAN and Internet host), Android `main` (SP host, and host of games other players join). |
 | `src/winbolonet/winbolonet_client/` | T4 | User auth, comments. Linked by binaries with a UI: SDL3 client, LogViewer, WinBoloIOS, Android `main`. |
-| `tests/unit/` | T1 + T2 + T3 + T4 | Privileged exception (see below) — in-process tests of bolo internals. Not shipped to players. Also links twenty-three leaf `src/gui/sdl3` files and the one ImGui file `dialogs/imgui_nav_outline.cpp`, which keep public-only access rather than borrowing this row's — see "Linked GUI sources" for the list and the rule a file has to meet. |
+| `tests/unit/` | T1 + T2 + T3 + T4 | Privileged exception (see below) — in-process tests of bolo internals. Not shipped to players. Also links twenty-five leaf `src/gui/sdl3` files and the one ImGui file `dialogs/imgui_nav_outline.cpp`, which keep public-only access rather than borrowing this row's — see "Linked GUI sources" for the list and the rule a file has to meet. |
 | `tests/`, `tools/` | T1 + T3 + T4 (by default) | Not currently wired through a profile. Tests that legitimately need T2 belong inside `src/bolo/tests/` and link against bolo's own target. |
 
 **The enforced rule of thumb is two-tier**: outside `src/bolo/`, you get
@@ -2831,13 +2831,14 @@ releases with nothing coming off means the review has stopped, and
 the grant needs re-arguing rather than extending.
 
 **Linked GUI sources.** A second, narrower exception rides on the
-same target, and it is not a T2 grant. Twenty-three `src/gui/sdl3` files
+same target, and it is not a T2 grant. Twenty-five `src/gui/sdl3` files
 are compiled *into* `WinBoloUnitTests`, the only files from a
 renderer directory that are, with the one ImGui file named below:
 `skin_source.c`, `tileloader.c`, `sdl_bmp.c`, `sound_variants.c`,
 `sound_mix.c`, `overview_camera.cpp`, `overview_fog.cpp`,
 `overview_hud_layout.cpp`, `sprite_positions.c`, `ring_band.c`,
-`map_colours.c`, `map_markers.c`, `dialogs/dialog_quit.cpp`,
+`map_colours.c`, `map_markers.c`, `map_terrain.c`, `mapview.c`,
+`dialogs/dialog_quit.cpp`,
 `workshop_sync.c`, `input_source.c`, `news_image_budget.cpp`,
 `dialogs/clip_gif_core.c`, `dialogs/wbn_browser_sort.c`,
 `newswire_slide.c`, `sim_rules_phrase.c`, `tutorial_tokens.c`,
@@ -2861,6 +2862,16 @@ is the marker shapes themselves (the tank triangle, the pill disc and
 the base square), drawn with an `SDL_Renderer *` they are handed, as
 `sdl_bmp.c`'s upload calls are; `tests/unit/test_map_colours.c` and
 `test_map_markers.c` drive them.
+`map_terrain.c` is the ground of a map view, square by square: the
+tile from the sheet with a mine over it, or one flat colour a square
+with the pillbox and base markers over the ground. What is on each
+square comes from a callback the view passes, and it draws with the
+`SDL_Renderer *` it is handed; `tests/unit/test_map_terrain.c` draws
+it into a software renderer on a surface. `mapview.c` is the classic
+view's drawers for the ground, shells, tanks and builders, and the
+menu background's view of a `ServerSim`. It has no window, renderer
+or device of its own either: it is handed its renderer, as
+`map_markers.c` is.
 `sim_rules_phrase.c` is the words a player reads beside a sim rule's
 value, built from lang table strings; `tests/unit/test_sim_rules_desc.c`
 and `test_sim_rules_describe.c` drive it.
@@ -2912,7 +2923,9 @@ playback, the capture loop, the progress window and where the GIF goes
 on each platform. Each host gives it its replay as a table of calls
 (`ClipGifReplay`), so the shared file needs nothing of the lobby or of
 the viewer. A frame is not read straight off the viewer's render
-target, which is 1x pixel art: `dialogs/clip_gif_frame.h` draws the
+target, which is pixel art at a whole number of target pixels an art
+pixel (`lv_windowGetZoomFactor`; the host gives it as `texelScale`, and
+the crop is in pixels of the map at 1x): `dialogs/clip_gif_frame.h` draws the
 crop into a texture of its own at the scale the screen shows it
 (`clipGifFrameScale`, the zoom times the pixel density, held between 1
 and 2), asks the host to draw the tank names over it as its screen
@@ -2930,7 +2943,7 @@ saves and reads where the loaded skin's files are, which is how the
 viewer opens a Steam Workshop skin with no Steam connection; it calls
 the preferences reader, `gfx_settings.c` and `skin_source.c` and no
 SDL, and `tests/unit/test_gfx_prefs.c` drives it.
-All twenty-three are each called directly by a test beside them;
+All twenty-five are each called directly by a test beside them;
 `gfx_settings.c` is also here because `tileloader.c` calls it, and
 `test_fog_roads.c` drives it on its own.
 
@@ -2938,7 +2951,7 @@ They do not borrow the target's T2 access. They keep the `gui`
 profile's public-only rule. That is the rule which qualifies a file
 for this list: **a leaf a test can call with no display attached — no
 ImGui, and no window, renderer or audio device of its own.** Nothing
-here creates or holds one. One file outside the twenty-three is the single
+here creates or holds one. One file outside the twenty-five is the single
 named exception to the "no ImGui" part; see the paragraph after this
 one. `sdl_bmp.c` marks where the boundary runs: its upload calls take
 an `SDL_Renderer *` they are handed, and the surface-level half the
@@ -2966,7 +2979,7 @@ The alternative, for the geometry files, was moving the maths into
 onto the sim purely to buy testability. Keeping them in the renderer
 and linking the leaf files is the smaller distortion of the two.
 
-**Rests on** each of the twenty-three still meeting that rule, so it is
+**Rests on** each of the twenty-five still meeting that rule, so it is
 checked per file rather than for the group. One that gains an ImGui
 include, or that opens a renderer or a device of its own, has left the
 category, and the answer is to split the leaf back out — the link

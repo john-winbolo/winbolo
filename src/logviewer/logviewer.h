@@ -315,8 +315,12 @@ void logViewerRunFromMemory(struct SDL_Window *window, struct SDL_Renderer *rend
  * still holds the decoder singleton. viewW/viewH are the host's image rect in
  * pixels; the tile grid is sized to it and re-fitted by lvEmbedSetViewportSize.
  * lvEmbedFrameTexture updates the render target when the decode timers asked
- * for it and reports the texture plus the visible slice within it (src rect in
- * texture pixels), clearing and presenting nothing. Wheel coordinates are
+ * for it and reports the texture plus the visible slice within it, clearing and
+ * presenting nothing. The texture's size and the slice are in pixels of the map
+ * at 1x, 16 a square; the texture itself holds lvEmbedTexelScale of its pixels
+ * to each of them (more than one when the reel is zoomed in, so the map is
+ * sharp), so UVs made from the reported numbers are right, and a host reading
+ * the texture's pixels multiplies the slice by it. Wheel coordinates are
  * image-local; pan deltas are host screen pixels measured from lvEmbedPanBegin,
  * and a non-zero delta turns off following the tank lvEmbedFocusPlayerByName
  * picked. lvEmbedGetZoomLevel reports the scale the slice is drawn at, so a host can
@@ -347,6 +351,7 @@ void lvEmbedSetViewportSize(int viewW, int viewH);
 bool lvEmbedFrameTexture(void **outTexture, int *outTexW, int *outTexH,
                          int *outSrcX, int *outSrcY, int *outSrcW, int *outSrcH);
 float lvEmbedGetZoomLevel(void);
+int  lvEmbedTexelScale(void);
 int  lvEmbedTankLabelCount(float pxPerSourcePx);
 bool lvEmbedTankLabel(int index, void **outTexture, int *outX, int *outY,
                       int *outW, int *outH);

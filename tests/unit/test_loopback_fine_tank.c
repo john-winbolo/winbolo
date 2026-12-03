@@ -50,6 +50,7 @@
 #include "input_packet.h"
 #include "players.h"
 #include "screentank.h"
+#include "screen_prepare.h"        /* screenTanksPrepare */
 #include "tank.h"
 #include "tank_diagonal_snap.h"
 #include "util.h"

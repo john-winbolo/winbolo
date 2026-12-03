@@ -212,6 +212,12 @@ add_executable(logviewer
     ${SRC_ROOT}/gui/sdl3/map_colours.c
     ${SRC_ROOT}/gui/sdl3/map_markers.c
     ${SRC_ROOT}/gui/sdl3/ring_band.c
+    # The game's sprite drawers and its ground function, which lv_mapdraw.c
+    # (in the glob above) calls for draw.c. Their sim reads and the tile
+    # buffer readers no viewer calls are abort() stubs in bolo_shim.c (also
+    # in the glob); everything else they call is in this list.
+    ${SRC_ROOT}/gui/sdl3/mapview.c
+    ${SRC_ROOT}/gui/sdl3/map_terrain.c
     # The tablet / Steam Deck mode the ImGui panels lay out by, the game-front
     # calls it and the panels make, and the keyboard-nav outline
     # imgui_context.cpp draws. The standalone viewer builds the same three.
@@ -231,6 +237,16 @@ add_executable(logviewer
     # stats, awards and highlights from the attribution track with these.
     # Only the public round_stats headers and libc, as in the standalone.
     ${SRC_ROOT}/bolo/round_stats_derive.c
+    # The game's tile joining and its shell, tank and builder lists, which
+    # the viewer calls, and global.c for the allocator the shell and builder
+    # lists' New / Dispose use. This target links no bolo_static, so they
+    # compile in directly. Public headers and libc only, as in the
+    # standalone.
+    ${SRC_ROOT}/bolo/screencalc.c
+    ${SRC_ROOT}/bolo/screenbullet.c
+    ${SRC_ROOT}/bolo/screentank.c
+    ${SRC_ROOT}/bolo/screenlgm.c
+    ${SRC_ROOT}/bolo/global.c
     # The panel square's drawer, the game's own. It needs ImGui, the public
     # scenario_panel.h and sprite_positions.c above, and nothing else.
     ${SRC_ROOT}/gui/sdl3/scenario_panel_draw.cpp

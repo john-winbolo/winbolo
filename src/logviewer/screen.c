@@ -43,10 +43,10 @@
 #include "tiles.h"
 #include "lv_pillbox.h"
 #include "lv_bases.h"
-#include "lv_screencalc.h"
-#include "lv_screentank.h"
-#include "lv_screenlgm.h"
-#include "lv_screenbullet.h"
+#include "screencalc.h"
+#include "screentank.h"
+#include "screenlgm.h"
+#include "screenbullet.h"
 #include "lv_starts.h"
 #include "lv_util.h"
 #include "lv_shells.h"
@@ -2235,22 +2235,22 @@ int a = (scrY*(lv_screenGetSizeX()+1))+scrX ;
 
     switch (currentPos) {
     case ROAD:
-      returnValue = lv_screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case BUILDING:
-      returnValue = lv_screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case FOREST:
-      returnValue = lv_screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case RIVER:
-      returnValue = lv_screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case DEEP_SEA:
-      returnValue = lv_screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case BOAT:
-      returnValue = lv_screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     default:
       returnValue = currentPos;
@@ -2481,9 +2481,9 @@ void lv_screenUpdate(updateType value) {
   shells lagShells = NULL;
 
 
-  lv_screenLgmCreate(&sl);
-  sb = lv_screenBulletsCreate();
-  lv_screenTanksCreate(&st);
+  screenLgmCreate(&sl);
+  sb = screenBulletsCreate();
+  screenTanksCreate(&st);
 
   if (g_lv->logLoaded == FALSE) {
     return;
@@ -2659,9 +2659,9 @@ void lv_screenUpdate(updateType value) {
   if (lagFrame != NULL) {
     lv_shellsDestroy(&lagShells);
   }
-  lv_screenTanksDestroy(&st);
-  lv_screenBulletsDestroy(&sb);
-  lv_screenLgmDestroy(&sl);
+  screenTanksDestroy(&st);
+  screenBulletsDestroy(&sb);
+  screenLgmDestroy(&sl);
 }
 
 /*********************************************************
@@ -5347,7 +5347,7 @@ void lv_screenFollowCentredTank(void) {
    * host's blit origin comes from a snapshot taken at render time, so a camera
    * move that triggers no re-render would never reach the screen. Matters most
    * for the paused reel, where a focus jump is the only thing moving; during
-   * playback the sprites dirty the screen every tick anyway, so this costs
+   * playback the screen is drawn again every tick anyway, so this costs
    * nothing extra. Skipping the flag when nothing moved keeps a paused,
    * unfocused reel fully idle. */
   if ((BYTE)newOffX != g_lv->xOffset || (BYTE)newOffY != g_lv->yOffset ||
@@ -8256,7 +8256,7 @@ void lv_screenSelectItem(BYTE itemType, BYTE itemNum) {
    perspective is the viewer's "self" player (lv_players.h) with a mark that
    says it was picked on purpose. A second pick of the same player turns it
    off. A slot with no player in it changes nothing. The caller holds the
-   client mutex and marks the map for a redraw (lv_drawDirtyScreen). */
+   client mutex. */
 void lv_screenTogglePerspective(BYTE playerNum) {
   if (g_lv == NULL || g_lv->logLoaded == FALSE ||
       lv_playersIsInUse(playerNum) == FALSE) {
