@@ -3837,6 +3837,12 @@ int run_client_frontend_cpu_percent(void);
 int run_client_frontend_cpu_figures(void);
 int run_client_frontend_cpu_exclusive(void);
 int run_client_frontend_cpu_window(void);
+/* The rules of the Frame rate setting (test_frame_pacing.c). */
+int run_frame_pacing_pref_parse(void);
+int run_frame_pacing_plan(void);
+int run_frame_pacing_deadline(void);
+int run_frame_pacing_vsync_broken(void);
+int run_frame_pacing_bg_every_n(void);
 int run_cmd_stdin_player_pause_ops(void);
 int run_loopback_player_pause_two_clients(void);
 int run_loopback_player_pause_survives_time_limit(void);

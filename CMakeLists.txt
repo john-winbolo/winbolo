@@ -1234,6 +1234,7 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
@@ -2133,6 +2134,7 @@ set(CLIENT_SOURCES
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
@@ -4576,6 +4578,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # client_frontend_common.c stays out (it drags the sdl3 draw layer).
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_connect.c
@@ -4583,6 +4586,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The CPU Usage rows of the System Info panel: the percentages of a
     # sample and the time a slice keeps once the slices inside it are out.
     tests/unit/test_client_frontend_cpu.c
+    # The Frame rate setting's rules: the pref strings, vsync or the pacer.
+    tests/unit/test_frame_pacing.c
     tests/unit/test_client_frontend_pause.c
     tests/unit/test_client_pause_control.c
     tests/unit/test_await_join.c
@@ -7512,6 +7517,11 @@ set(_unit_test_names
     client_frontend_cpu_figures
     client_frontend_cpu_exclusive
     client_frontend_cpu_window
+    frame_pacing_pref_parse
+    frame_pacing_plan
+    frame_pacing_deadline
+    frame_pacing_vsync_broken
+    frame_pacing_bg_every_n
     cmd_stdin_player_pause_ops
     loopback_player_pause_two_clients
     loopback_player_pause_survives_time_limit
