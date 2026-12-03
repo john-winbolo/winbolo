@@ -190,15 +190,16 @@ keyItems keys;
 static bool drawBusy = FALSE;
 
 /* Status panel draws asked for by the game tick are held until the frame is
-   drawn. Each game loop frame repaints the whole window from the sim, status
-   panels included (sdl3DrawMainScreen, or the download or returning-to-lobby
-   screen), so a panel drawn earlier in the same pass round the loop is
-   painted over before anyone sees it: each player arriving as a game starts
-   asked for a full redraw of every panel that way. A pass round the loop
-   that draws no frame (no tank yet, the round over) draws the panels once
-   after it instead. The map overview draws its own way, so while it owns
-   the window the draws go out as asked. The rules are in
-   status_draw_hold.h. */
+   drawn, whether the tick ran at the top of the pass or inside the previous
+   pass's frame wait. Each game loop frame repaints the whole window from
+   the sim, status panels included (sdl3DrawMainScreen, or the download or
+   returning-to-lobby screen), so a panel drawn earlier in the same pass
+   round the loop is painted over before anyone sees it: each player
+   arriving as a game starts asked for a full redraw of every panel that
+   way. A pass round the loop that draws no frame (no tank yet, the round
+   over) draws the panels once after it instead. The map overview draws its
+   own way, so while it owns the window the draws go out as asked. The rules
+   are in status_draw_hold.h. */
 static StatusDrawHold statusHold;
 
 /* Whether a status panel draw asked for now waits for the frame, noting that
@@ -240,6 +241,8 @@ static SDL_AtomicInt needsGameTick = { 0 };
 static Uint32 SDLCALL windowGameTimer(void *userdata, SDL_TimerID timerID, Uint32 interval);
 static Uint32 SDLCALL windowFrameRateTimer(void *userdata, SDL_TimerID timerID, Uint32 interval);
 static void windowRunGameTick(ClientSim *cs);
+static void windowTickAndVoice(ClientSim *cs);
+static bool windowFrameWaitSlice(void *ctx);
 static void windowSteamOverlayActivated(ClientSim *cs, bool active);
 static void windowSaveDialogPause(ClientSim *cs, bool active);
 void windowTutorialPause(ClientSim *cs, bool active);
@@ -853,18 +856,14 @@ int main(int argc, char *argv[]) {
         }
 
         /* Status panel draws wait for the frame from here on (see
-           statusHold). */
+           statusHold). On every pass but the first the hold is already
+           open, from before the previous pass's frame wait. */
         statusDrawHoldBegin(&statusHold);
 
-        /* Run game tick on main thread when timer signals */
-        if (SDL_GetAtomicInt(&needsGameTick)) {
-          SDL_SetAtomicInt(&needsGameTick, 0);
-          windowRunGameTick(cs);
-        }
-
-        /* Voice encode/decode runs here, on the main thread, beside the
-         * game tick — the codec state has no lock of its own. */
-        voiceTick(cs);
+        /* The game tick, when the timer has asked for one, and the voice
+           work. The frame wait at the end of the pass runs the same call
+           between its slices. */
+        windowTickAndVoice(cs);
 
         /* Detect game-over returning to lobby */
         if (clientFrontInLobbyPhase(cs)) {
@@ -926,11 +925,26 @@ int main(int argc, char *argv[]) {
            pumps the client transport — keeps running while it is open. */
         windowSaveMapPoll(cs);
 
+        /* Status panel draws made by a tick inside the wait below wait for
+           the next frame, like the ones made by a tick at the top of the
+           loop. The hold stays open until that frame is drawn; opening it
+           again at the top of the next pass changes nothing. */
+        statusDrawHoldBegin(&statusHold);
+
         /* The one wait of the frame. When the Frame rate setting paces with
            its own wait (60 or 30 on a faster display) the wait is made
            here; otherwise vsync did the waiting inside the present above,
-           or the choice is Unlimited and nothing waits. */
-        (void)frameLimitFrameEnd(NULL, NULL);
+           or the choice is Unlimited and nothing waits.
+           A wait longer than 5 ms is made in slices, and the game tick and
+           the voice work run between the slices. At 30 a frame lasts 33 ms,
+           which is three 10 ms steps of the client; run once per pass, the
+           three would run and be sent together, and the tank would move in
+           jumps.
+           The wait ends early when a tick finishes the loop or finds the
+           game back in the lobby. The return value is not needed: the next
+           statement tests finishedLoop, and the lobby test at the top of
+           the loop runs before anything is drawn. */
+        (void)frameLimitFrameEnd(windowFrameWaitSlice, cs);
 
         if (finishedLoop) {
           done = TRUE;
@@ -939,7 +953,9 @@ int main(int argc, char *argv[]) {
       /* The menus and the lobby run with vsync on, whatever the Frame rate
          setting. Every way out of the loop comes through here. */
       frameLimitLeave();
-      /* Left mid-pass for the lobby: nothing is held outside the loop. */
+      /* The loop is always left with the hold open (it is opened before the
+         frame wait and at the top of a pass): nothing is held outside the
+         loop. */
       statusDrawHoldReset(&statusHold);
       /* The rows stop reading this ClientSim, which may go from here. */
       clientFrontCpuReset(NULL, serverLifecycleGetBusyNs());
@@ -1138,6 +1154,37 @@ static void windowRunGameTick(ClientSim *cs) {
     winboloCC();
   }
 
+}
+
+/* -------------------------------------------------------
+ * windowTickAndVoice — the sim work of one pass round the game
+ * loop. Main thread only. Called at the top of each pass and
+ * between the slices of the frame wait.
+ * ------------------------------------------------------- */
+static void windowTickAndVoice(ClientSim *cs) {
+  /* Run game tick on main thread when timer signals */
+  if (SDL_GetAtomicInt(&needsGameTick)) {
+    SDL_SetAtomicInt(&needsGameTick, 0);
+    windowRunGameTick(cs);
+  }
+
+  /* Voice encode/decode runs here, on the main thread, beside the
+   * game tick — the codec state has no lock of its own. */
+  voiceTick(cs);
+}
+
+/* -------------------------------------------------------
+ * windowFrameWaitSlice — called by frameLimitFrameEnd between
+ * the slices of the frame wait (a FrameLimitSliceFn); ctx is
+ * the ClientSim. Runs the tick and the voice work, and ends
+ * the wait when the loop is finishing or the game has gone
+ * back to the lobby.
+ * ------------------------------------------------------- */
+static bool windowFrameWaitSlice(void *ctx) {
+  ClientSim *cs = (ClientSim *)ctx;
+
+  windowTickAndVoice(cs);
+  return finishedLoop || clientFrontInLobbyPhase(cs);
 }
 
 /* -------------------------------------------------------
