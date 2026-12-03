@@ -8553,17 +8553,6 @@ static void renderMenuBar(ClientSim *cs) {
 
     /* ---- Edit ---------------------------------------- */
     if (ImGui::BeginMenu(langGetText(STR_MENU_EDIT))) {
-        if (ImGui::BeginMenu(langGetText(STR_MENU_FRAME_RATE))) {
-            if (ImGui::MenuItem("60", nullptr, frameRate == FRAME_RATE_60)) windowSetFrameRate(FRAME_RATE_60, true);
-            if (ImGui::MenuItem("50", nullptr, frameRate == FRAME_RATE_50)) windowSetFrameRate(FRAME_RATE_50, true);
-            if (ImGui::MenuItem("30", nullptr, frameRate == FRAME_RATE_30)) windowSetFrameRate(FRAME_RATE_30, true);
-            if (ImGui::MenuItem("20", nullptr, frameRate == FRAME_RATE_20)) windowSetFrameRate(FRAME_RATE_20, true);
-            if (ImGui::MenuItem("15", nullptr, frameRate == FRAME_RATE_15)) windowSetFrameRate(FRAME_RATE_15, true);
-            if (ImGui::MenuItem("12", nullptr, frameRate == FRAME_RATE_12)) windowSetFrameRate(FRAME_RATE_12, true);
-            if (ImGui::MenuItem("10", nullptr, frameRate == FRAME_RATE_10)) windowSetFrameRate(FRAME_RATE_10, true);
-            ImGui::EndMenu();
-        }
-
 #ifndef __EMSCRIPTEN__
         /* The web canvas follows the page, so it has no window size to pick. */
         if (ImGui::BeginMenu(langGetText(STR_MENU_WINDOW_SIZE))) {
@@ -10701,7 +10690,6 @@ static void update_steam_input_action_set(ClientSim *cs) {
  * at line ~2038 above; the device-label format mirrors the in-window
  * snprintf at line ~2099. */
 static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
-    s->frameRate       = frameRate;
     s->zoomFactor      = (int)zoomFactor;
     s->smoothScrolling = smoothScrollingEnabled;
     s->autoScrolling   = autoScrollingEnabled;
@@ -12095,9 +12083,6 @@ extern "C" void sdl3ImguiShowAbout(void) {
 }
 extern "C" void sdl3ImguiShowChangeName(void) {
     s_showChangeName = true;
-}
-extern "C" void sdl3ImguiSetFrameRate(int rate) {
-    windowSetFrameRate(rate, true);
 }
 extern "C" void sdl3ImguiSetZoom(int zoom) {
     s_pendingZoom = (BYTE)zoom;

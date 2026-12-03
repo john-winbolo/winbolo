@@ -244,7 +244,6 @@ void sdl3ImguiShowChangeName(void);
 
 /* Thin int-parameter wrappers used by the native macOS menu bar so the
  * .mm file doesn't need to pull in bolo enum / dialog-utils headers. */
-void sdl3ImguiSetFrameRate(int rate);
 void sdl3ImguiSetZoom(int zoom);
 void sdl3ImguiSetMessageLabelLen(struct ClientSim *cs, int len);
 void sdl3ImguiSetTankLabelLen(struct ClientSim *cs, int len);
