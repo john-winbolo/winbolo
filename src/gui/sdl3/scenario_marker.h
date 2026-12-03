@@ -101,6 +101,31 @@ void scnMarkerDraw(SDL_Renderer *renderer, uint8_t colour,
                    float cx, float cy, float tileW, float tileH,
                    unsigned int nowMs);
 
+struct ScnMarkerGround;
+
+/*********************************************************
+ *NAME:          scnMarkerDrawGround
+ *PURPOSE:
+ *  The same marker over a view that sees the map in
+ *  perspective: the outline follows the square's four
+ *  corners on the ground, and the pointer stands upright
+ *  above it, both at the colour, breath and proportions
+ *  scnMarkerDraw uses, sized from the placement's one
+ *  square (scenario_marker_ground.h works the placement
+ *  out). The outline lies inside the corners, as the flat
+ *  one lies inside the square's edges.
+ *
+ *ARGUMENTS:
+ *  renderer     - the renderer to draw on
+ *  colour       - a ScnPanelColour index
+ *  ground       - the placement, in the renderer's current
+ *                 coordinates
+ *  nowMs        - the wall clock
+ *********************************************************/
+void scnMarkerDrawGround(SDL_Renderer *renderer, uint8_t colour,
+                         const struct ScnMarkerGround *ground,
+                         unsigned int nowMs);
+
 #ifdef __cplusplus
 }
 #endif

@@ -18,6 +18,7 @@
 #include <math.h>
 
 #include "scenario_panel_draw.h" /* scnPanelColourRGBA — the one palette */
+#include "scenario_marker_ground.h" /* ScnMarkerGround — the 3D view's placement */
 
 /* How much of the marker's colour shows at the top and the bottom of its
    breath. It is a mark on the ground, like a ping: the terrain reads through
@@ -131,4 +132,60 @@ void scnMarkerDraw(SDL_Renderer *renderer, uint8_t colour,
     scnMarkerFillPointer(renderer, cx, cy - halfH - tileH * SCN_MARKER_POINT_GAP,
                          tileH * SCN_MARKER_POINT_H,
                          tileW * SCN_MARKER_POINT_W * 0.5f, r, g, b, ca);
+}
+
+void scnMarkerDrawGround(SDL_Renderer *renderer, uint8_t colour,
+                         const ScnMarkerGround *ground, unsigned int nowMs) {
+    uint8_t      r = 0, g = 0, b = 0, a = 0;
+    float        breath, alpha, inset, midX, midY;
+    SDL_FColor   fc;
+    SDL_Vertex   verts[8];
+    int          index[24];
+    int          i, n = 0;
+
+    if (renderer == NULL || ground == NULL || ground->side <= 0.0f) return;
+    if (!scnPanelColourRGBA(colour, &r, &g, &b, &a)) return;
+
+    breath = scnMarkerBreath(nowMs);
+    alpha  = SCN_MARKER_ALPHA_LOW +
+             (SCN_MARKER_ALPHA_HIGH - SCN_MARKER_ALPHA_LOW) * breath;
+    fc.r = (float)r / 255.0f;
+    fc.g = (float)g / 255.0f;
+    fc.b = (float)b / 255.0f;
+    fc.a = ((float)a / 255.0f) * alpha;
+
+    /* The outline's inner edge: each corner moved towards the square's
+       middle by the stroke's share of the half square, so on a square seen
+       straight down it is the flat marker's outline, and on one seen at a
+       slant it narrows with the square. */
+    midX = (ground->corner[0][0] + ground->corner[1][0] +
+            ground->corner[2][0] + ground->corner[3][0]) * 0.25f;
+    midY = (ground->corner[0][1] + ground->corner[1][1] +
+            ground->corner[2][1] + ground->corner[3][1]) * 0.25f;
+    inset = SCN_MARKER_STROKE * 2.0f;
+    for (i = 0; i < 4; i++) {
+        float ox = ground->corner[i][0], oy = ground->corner[i][1];
+        verts[i].position.x     = ox;
+        verts[i].position.y     = oy;
+        verts[i + 4].position.x = ox + (midX - ox) * inset;
+        verts[i + 4].position.y = oy + (midY - oy) * inset;
+        verts[i].color = verts[i + 4].color = fc;
+        verts[i].tex_coord.x = verts[i].tex_coord.y = 0.0f;
+        verts[i + 4].tex_coord.x = verts[i + 4].tex_coord.y = 0.0f;
+    }
+    /* One band per side, between the outer corners and the inner ones: two
+       triangles each. */
+    for (i = 0; i < 4; i++) {
+        int j = (i + 1) % 4;
+        index[n++] = i;     index[n++] = j;     index[n++] = j + 4;
+        index[n++] = i;     index[n++] = j + 4; index[n++] = i + 4;
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(renderer, NULL, verts, 8, index, n);
+
+    scnMarkerFillPointer(renderer, ground->pointerX,
+                         ground->topY - ground->side * SCN_MARKER_POINT_GAP,
+                         ground->side * SCN_MARKER_POINT_H,
+                         ground->side * SCN_MARKER_POINT_W * 0.5f, r, g, b,
+                         (Uint8)((float)a * alpha));
 }

@@ -1716,6 +1716,46 @@ static void meRenderScenarioRegions(MapEditorState *ed, int screenW,
     }
 }
 
+#ifdef MAPEDITOR_VIEW3D
+/* The same regions over the 3D preview, while the same view is open: each
+   edge on the ground a square at a time through the preview's camera, so it
+   follows the hills and stops where it passes behind the camera, and the name
+   at the region's top left corner, in the 2D view's colours. share is how
+   much of the window the preview has through the fade to the canvas. */
+static void meRenderScenarioRegions3d(MapEditorState *ed, float share) {
+    static float edge[2 * (256 + 256) + 1][2];
+    if (!ed->showScenario || ed->scnView != ME_SCENARIO_VIEW_TAGS) return;
+    if (ed->scnForm.manifest.numRegions == 0 || share <= 0.0f) return;
+    if (share > 1.0f) share = 1.0f;
+
+    SDL_SetRenderDrawBlendMode(ed->renderer, SDL_BLENDMODE_BLEND);
+    for (int i = 0; i < (int)ed->scnForm.manifest.numRegions; i++) {
+        const ScnManifestRegion *r = &ed->scnForm.manifest.regions[i];
+        int n = meView3dRegionEdge(edge, (int)(sizeof edge / sizeof edge[0]),
+                                   (int)r->x, (int)r->y, (int)r->w, (int)r->h);
+        SDL_SetRenderDrawColor(ed->renderer, 255, 170, 60,
+                               (Uint8)(220.0f * share));
+        for (int k = 0; k + 1 < n; k++) {
+            float ax, ay, bx, by;
+            if (!meView3dProject(edge[k][0], edge[k][1], &ax, &ay) ||
+                !meView3dProject(edge[k + 1][0], edge[k + 1][1], &bx, &by)) {
+                continue;
+            }
+            /* Two pixels, as the 2D outline reads at zoom 2. */
+            SDL_RenderLine(ed->renderer, ax, ay, bx, by);
+            SDL_RenderLine(ed->renderer, ax, ay + 1.0f, bx, by + 1.0f);
+        }
+        float nx, ny;
+        if (r->name[0] != '\0' && n > 0 &&
+            meView3dProject((float)r->x, (float)r->y, &nx, &ny)) {
+            SDL_SetRenderDrawColor(ed->renderer, 255, 220, 160,
+                                   (Uint8)(255.0f * share));
+            SDL_RenderDebugText(ed->renderer, nx + 2.0f, ny + 2.0f, r->name);
+        }
+    }
+}
+#endif
+
 /* -------------------------------------------------------
  * Render paste preview
  * ------------------------------------------------------- */
@@ -6177,6 +6217,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             meView3dSetStarts(startList, startCount);
             meView3dDraw(renderer, &ed->mp, &ed->pb, &ed->bs, 0, 0, screenW, screenH,
                          meView3dShare());
+            meRenderScenarioRegions3d(ed, meView3dShare());
         }
         mapEditorImguiSetView3d(ed->showView3d,
                                 meView3dAvailable(renderer) ? NULL : meView3dUnavailableReason(),

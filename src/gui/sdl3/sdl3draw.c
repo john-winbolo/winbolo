@@ -84,6 +84,7 @@
 #include "ping_overlay.h"
 #include "ping_marker.h"    /* pingMarkerDraw — the on-map ping pass */
 #include "scenario_marker.h" /* scnMarkerDraw — a scenario's marks, beside it */
+#include "scenario_marker_ground.h" /* the same marks over the 3D view */
 #include "../ping_kinds.h"  /* pingDisplayAlpha */
 #include "global.h"
 #include "client_sim.h"
@@ -2605,6 +2606,65 @@ static void scene3dDrawPings(const SDL_FRect *dest) {
   }
 }
 
+/* The 3D view's projection, in the form scnMarkerGroundPlace takes: the ground
+   under a point of the map, on the picture. */
+static bool scene3dProjectGround(const void *ctx, float mapX, float mapY,
+                                 float *sx, float *sy) {
+  return scene3dViewProject((const Scene3dView *)ctx, mapX, mapY, 0.0f, sx, sy);
+}
+
+/* A scenario's map markers over the 3D picture, which has been blitted to
+   dest, beside the pings and on their terms: drawn over the finished
+   picture, so over the tanks and the hills too, under the HUD panels and the
+   ImGui overlay, and not while the player waits to come back. The markers
+   are the ones the full screen map draws, out of the same snapshot, and a
+   follow marker rides the tank of its slot in the snapshot's tank list,
+   which is the list this view draws its tanks from: a slot with no tank in
+   it draws nothing. The square is outlined where it lies on the ground, with
+   the pointer upright above it (scnMarkerDrawGround); a square with a corner
+   at or behind the camera is left out, as a ping there is. */
+static void scene3dDrawScnMarkers(const SDL_FRect *dest) {
+  const ClientScnMarker *ml = overviewSnapshotScnMarkers(gOverviewSnapshot);
+  const screenTanks *tks =
+      (const screenTanks *)overviewSnapshotTanks(gOverviewSnapshot);
+  Uint32 nowMs = (Uint32)SDL_GetTicks();
+  float classicPx = (float)(TILE_SIZE_X * (gZoomFactor > 0 ? gZoomFactor : 1));
+  SDL_Rect clip, oldClip;
+  bool hadClip;
+  if (ml == NULL || gScene3dView == NULL) return;
+  if (overviewSnapshotBlackout(gOverviewSnapshot)) return;
+  hadClip = SDL_RenderClipEnabled(gRenderer);
+  SDL_GetRenderClipRect(gRenderer, &oldClip);
+  clip.x = (int)dest->x;
+  clip.y = (int)dest->y;
+  clip.w = (int)dest->w;
+  clip.h = (int)dest->h;
+  SDL_SetRenderClipRect(gRenderer, &clip);
+  for (int i = 0; i < SCN_MARKERS_MAX; i++) {
+    uint8_t sqX = 0, sqY = 0;
+    ScnMarkerGround g;
+    if (!ml[i].active) continue;
+    if (ml[i].kind == SCN_MARKER_KIND_FOLLOW) {
+      if (!scnMarkerTankSquare(tks, ml[i].slot, &sqX, &sqY)) continue;
+    } else {
+      sqX = ml[i].x;
+      sqY = ml[i].y;
+    }
+    if (!scnMarkerGroundPlace(scene3dProjectGround, gScene3dView, sqX, sqY,
+                              dest->w, dest->h, classicPx, &g)) {
+      continue;
+    }
+    for (int c = 0; c < 4; c++) {
+      g.corner[c][0] += dest->x;
+      g.corner[c][1] += dest->y;
+    }
+    g.pointerX += dest->x;
+    g.topY     += dest->y;
+    scnMarkerDrawGround(gRenderer, ml[i].colour, &g, (unsigned int)nowMs);
+  }
+  SDL_SetRenderClipRect(gRenderer, hadClip ? &oldClip : NULL);
+}
+
 /* The 3D scene is not drawn in the last part of a death, which leaves its
    picture the bare colour of the sky. The full screen map goes to black
    there, and so does this: over the same 700 ms, held until the tank is
@@ -4021,6 +4081,7 @@ void sdl3DrawFlushOverviewInWindow(void) {
 #if defined(WINBOLO_SCENE3D)
     if (sceneTex != NULL && scene3dMarks) {
       scene3dDrawPings(&dest);
+      scene3dDrawScnMarkers(&dest);
       scene3dDrawDeathBlackout(&dest);
     }
     if (mapOverTex != NULL) {

@@ -5171,6 +5171,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # top), and the off-screen edge marker on all four borders and at a
     # corner. No SDL window, no game.
     tests/unit/test_ping.c
+    tests/unit/test_scenario_marker_ground.c
     # The CMD_PING arm in server_command_dispatch.c: its state and range
     # gates, the per-player rate limit, the GameEvent it builds, and the
     # team-only delivery predicate both snapshot filters share.
@@ -7268,6 +7269,7 @@ set(_unit_test_names
     mapedit_brush_3d_tools
     mapedit_view3d_selection
     mapedit_view3d_pending
+    mapedit_view3d_region_edge
     lgm_parachute_speed_same_on_every_heading
     lgm_parachute_speed_takes_a_fraction
     lgm_parachute_wide_step_lands
@@ -7520,6 +7522,7 @@ set(_unit_test_names
     ping_edge_size_from_distance
     ping_edge_name_anchor
     ping_rect_inset
+    scenario_marker_ground_place
     ping_event_wire
     ping_sound_fallback
     ping_name_truncate

@@ -3242,6 +3242,10 @@ int run_ping_edge_size_from_distance(void);
 int run_ping_edge_name_anchor(void);
 int run_ping_rect_inset(void);
 int run_ping_event_wire(void);
+/* A scenario marker over the 3D view: the square's corners through the
+ * view's projection, its size, and whether any of it is on the picture
+ * (test_scenario_marker_ground.c). */
+int run_scenario_marker_ground_place(void);
 int run_ping_sound_fallback(void);
 int run_ping_name_truncate(void);
 
@@ -3523,6 +3527,7 @@ int run_mapedit_brush_footprint(void);
 int run_mapedit_brush_3d_tools(void);
 int run_mapedit_view3d_selection(void);
 int run_mapedit_view3d_pending(void);
+int run_mapedit_view3d_region_edge(void);
 /* lgm_helicopter_speed: a parachuting builder flies the rule's own speed on
  * every heading, the rule takes a fraction, a step wider than the arrival
  * tolerance still lands, a man moved in flight flies on from where he was

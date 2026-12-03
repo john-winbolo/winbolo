@@ -138,6 +138,11 @@ bool meView3dGroundSeen(float corners[4][2]);
  * the first picture. */
 bool meView3dPickSquare(float px, float py, int *tileX, int *tileY);
 
+/* The other way: where the ground at (mapX, mapY), in squares, is in the last
+ * picture drawn, measured from the pane's top left corner. False for a point
+ * at or behind the camera, or before the first picture. */
+bool meView3dProject(float mapX, float mapY, float *px, float *py);
+
 /* The change to the 2D canvas that a zoom out past the furthest makes
  * (scene3d_handover.h), on the camera's side. LookedAt is the point of the
  * map the camera looks at, in squares; SetLook puts the camera over a point

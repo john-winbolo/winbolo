@@ -222,3 +222,46 @@ int run_mapedit_view3d_pending(void) {
     }
     return 0;
 }
+
+/* A scenario region's edge for the 3D preview: the corners of every square
+ * round it, a square apart, clockwise from the top left corner and back to
+ * it, so the line through them is the outline the 2D canvas draws round the
+ * same squares. */
+int run_mapedit_view3d_region_edge(void) {
+    float edge[64][2];
+    int n;
+
+    /* A region of 3 by 2 squares from (40, 50) covers squares 40..42 and
+     * 50..51; its outline runs on the corners from (40, 50) to (43, 52). */
+    n = meView3dRegionEdge(edge, 64, 40, 50, 3, 2);
+    UT_ASSERT_MSG(n == 2 * (3 + 2) + 1, "points %d", n);
+    UT_ASSERT(edge[0][0] == 40.0f && edge[0][1] == 50.0f);
+    UT_ASSERT(edge[n - 1][0] == 40.0f && edge[n - 1][1] == 50.0f);
+    UT_ASSERT(edge[3][0] == 43.0f && edge[3][1] == 50.0f);   /* top right */
+    UT_ASSERT(edge[5][0] == 43.0f && edge[5][1] == 52.0f);   /* bottom right */
+    UT_ASSERT(edge[8][0] == 40.0f && edge[8][1] == 52.0f);   /* bottom left */
+    /* Each step is one square along one side, never across. */
+    for (int i = 0; i + 1 < n; i++) {
+        float dx = edge[i + 1][0] - edge[i][0];
+        float dy = edge[i + 1][1] - edge[i][1];
+        UT_ASSERT((dx == 0.0f) != (dy == 0.0f));
+        UT_ASSERT(dx * dx + dy * dy == 1.0f);
+    }
+    /* Every point is on the outline, none inside it. */
+    for (int i = 0; i < n; i++) {
+        bool onX = edge[i][0] == 40.0f || edge[i][0] == 43.0f;
+        bool onY = edge[i][1] == 50.0f || edge[i][1] == 52.0f;
+        UT_ASSERT(onX || onY);
+    }
+
+    /* One square: its four corners and back. */
+    n = meView3dRegionEdge(edge, 64, 10, 10, 1, 1);
+    UT_ASSERT(n == 5);
+
+    /* No size, no room or no list: nothing. */
+    UT_ASSERT(meView3dRegionEdge(edge, 64, 10, 10, 0, 4) == 0);
+    UT_ASSERT(meView3dRegionEdge(edge, 64, 10, 10, 4, 0) == 0);
+    UT_ASSERT(meView3dRegionEdge(edge, 10, 10, 10, 4, 4) == 0);
+    UT_ASSERT(meView3dRegionEdge(NULL, 64, 10, 10, 2, 2) == 0);
+    return 0;
+}

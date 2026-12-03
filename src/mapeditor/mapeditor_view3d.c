@@ -386,6 +386,13 @@ bool meView3dPickSquare(float px, float py, int *tileX, int *tileY) {
   return true;
 }
 
+bool meView3dProject(float mapX, float mapY, float *px, float *py) {
+  if (s_view == NULL || !s_havePicture) {
+    return false;
+  }
+  return scene3dViewProject(s_view, mapX, mapY, 0.0f, px, py);
+}
+
 /* A neighbour's terrain for the shape of a square: a base is road and a mine
  * is the ground under it. With s_lookPending set, a square waiting to be
  * placed counts as placed. */

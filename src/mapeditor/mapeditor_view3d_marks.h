@@ -14,7 +14,8 @@
  *  out here from the editor's own selection, clipboard and
  *  preview lists, with the rules the commits follow, so the
  *  preview shows what a click would do. The player starts
- *  too, as the tanks on boats the 2D view draws for them.
+ *  too, as the tanks on boats the 2D view draws for them,
+ *  and the edges of the scenario's regions.
  *  Plain C with no state.
  *********************************************************/
 
@@ -171,6 +172,40 @@ static inline int meView3dStartTanks(screenTanks *out, const MeView3dStart *star
         t->playerNum = (uint8_t)i;
     }
     return out->numTanksScreen;
+}
+
+/* The points round a scenario region's edge, a square apart, for the 3D view
+ * to draw it on the ground: the region (x, y) with w by h squares covers the
+ * squares from (x, y) to (x + w - 1, y + h - 1), so its edge runs along the
+ * square corners from (x, y) to (x + w, y + h). Clockwise from the top left
+ * corner, ending on it again so a line through every point closes the shape.
+ * Each point is a map x and y in squares. A step of one square lets a line
+ * between two points follow the ground over a hill and stop where it goes
+ * behind the camera. Returns how many points are written, 0 for a region
+ * with no size or no room for its points. */
+static inline int meView3dRegionEdge(float (*out)[2], int max, int x, int y,
+                                     int w, int h) {
+    int need = 2 * (w + h) + 1;
+    int n = 0;
+    if (out == NULL || w <= 0 || h <= 0 || need > max) {
+        return 0;
+    }
+    for (int i = 0; i < w; i++) {         /* top, west to east */
+        out[n][0] = (float)(x + i); out[n][1] = (float)y; n++;
+    }
+    for (int i = 0; i < h; i++) {         /* east side, north to south */
+        out[n][0] = (float)(x + w); out[n][1] = (float)(y + i); n++;
+    }
+    for (int i = 0; i < w; i++) {         /* bottom, east to west */
+        out[n][0] = (float)(x + w - i); out[n][1] = (float)(y + h); n++;
+    }
+    for (int i = 0; i < h; i++) {         /* west side, south to north */
+        out[n][0] = (float)x; out[n][1] = (float)(y + h - i); n++;
+    }
+    out[n][0] = (float)x;
+    out[n][1] = (float)y;
+    n++;
+    return n;
 }
 
 #endif /* MAPEDITOR_VIEW3D_MARKS_H */
