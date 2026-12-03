@@ -364,6 +364,10 @@ struct Scene3dView {
   /* The skin's images for painted ground are to be read again and handed to
    * the drawer before the next chunk is built: the skin has changed. */
   bool         groundImagesStale;
+  /* When the view was made, and whether its first frame has been drawn:
+   * for the log lines that say how long the switch to it took. */
+  Uint64       madeNs;
+  bool         firstFrameDrawn;
 
   Scene3dGpuMesh *hoverMesh;
   Scene3dGpuMesh *gunsightMesh;
@@ -637,6 +641,7 @@ static void viewSyncGroundImages(Scene3dView *v) {
     return;
   }
   v->groundImagesStale = false;
+  Uint64 began = SDL_GetTicksNS();
   if (scene3dSkinGround(v->skin, &ground) &&
       scene3dGpuSetGroundImages(v->gpu, ground.rgba, ground.count,
                                 ground.side, ground.layer,
@@ -668,6 +673,10 @@ static void viewSyncGroundImages(Scene3dView *v) {
     scene3dGpuSetSkyImage(v->gpu, mark, sky.rgba, sky.side);
     scene3dSkinSkyFree(&sky);
   }
+  SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+               "scene3d: the skin's ground, piece and sky "
+               "images read in %.1f ms",
+               (double)(SDL_GetTicksNS() - began) / 1.0e6);
 }
 
 static void viewDropChunks(Scene3dView *v) {
@@ -721,6 +730,7 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   for (int i = 0; i < MAX_TANKS; i++) {
     v->playerDamage[i] = SCENE3D_DAMAGE_UNKNOWN;
   }
+  v->madeNs = SDL_GetTicksNS();
   v->seen = malloc(sizeof *v->seen);
   v->reveal = malloc(sizeof *v->reveal);
   {
@@ -771,6 +781,8 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   if (scene3dGpuForcedQuality(v->gpu) != SCENE3D_QUALITY_DEFAULT) {
     scene3dViewSetQuality(v, SCENE3D_VIEW_QUALITY_MEDIUM);
   }
+  SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "scene3d: a view made in %.1f ms",
+               (double)(SDL_GetTicksNS() - v->madeNs) / 1.0e6);
   return v;
 }
 
@@ -3299,6 +3311,17 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     return NULL;
   }
   v->statMs = (float)(SDL_GetTicksNS() - startNs) / 1.0e6f;
+  if (!v->firstFrameDrawn) {
+    /* With the view's making, the time from the switch to the first
+     * picture: what the frame built of the ground is in it. */
+    v->firstFrameDrawn = true;
+    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: a view's first frame drawn in %.1f ms, %.1f ms "
+                 "after the view was made; %u ground chunks built, %d left "
+                 "to the builder's threads",
+                 (double)v->statMs, (double)(startNs - v->madeNs) / 1.0e6,
+                 v->chunkBuilds, v->statWaiting);
+  }
   return v->targetTex;
 }
 

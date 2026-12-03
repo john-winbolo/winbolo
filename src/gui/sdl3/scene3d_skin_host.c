@@ -228,11 +228,21 @@ static void hostSetLook(Scene3dSkinHost *h, struct Scene3dView *view) {
   }
 }
 
+/* How long telling a view of its skin took: its models, its trees among
+ * them, and its look, read on this thread. */
+static void hostTookLog(const Scene3dSkinHost *h, Uint64 began) {
+  SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+               "3D view (%s): the skin's models and look taken in %.1f ms",
+               h->who != NULL ? h->who : "?",
+               (double)(SDL_GetTicksNS() - began) / 1.0e6);
+}
+
 void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
                          const char *who) {
   Scene3dSkinProvider provider;
   HostFiles *files;
   uint64_t serial;
+  Uint64 began;
 
   if (h == NULL || view == NULL) {
     return;
@@ -254,6 +264,7 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
   h->told = true;
   h->view = view;
   h->serial = serial;
+  began = SDL_GetTicksNS();
   files = NULL;
   if (h->debug != NULL || serial != 0) {
     files = (HostFiles *)calloc(1, sizeof(*files));
@@ -273,6 +284,7 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
     /* No skin, or no memory for one: the built-in models. */
     scene3dViewSetSkinModels(view, NULL, 0);
     hostSetLook(h, view);
+    hostTookLog(h, began);
     return;
   }
   memset(&provider, 0, sizeof provider);
@@ -286,6 +298,7 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
   scene3dViewSetSkinModels(view, &provider,
                            h->debug != NULL ? DEBUG_SHARE : serial);
   hostSetLook(h, view);
+  hostTookLog(h, began);
 }
 
 void scene3dSkinHostForget(Scene3dSkinHost *h) {

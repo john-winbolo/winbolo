@@ -2033,6 +2033,11 @@ static bool s_view3dToldNever = false;
  * the saved setting decides which renderer the next start makes, and only
  * the Settings dialog changes that. */
 static void view3dToggle(void) {
+    /* The time of the press, for the log lines of the view's making after
+       it: the first press of a run makes the view and its pipelines. */
+    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                 "3D view: the switch pressed, turning it %s",
+                 gameFrontView3d ? "off" : "on");
     if (sdl3DrawScene3dAvailable()) {
         gameFrontView3d = !gameFrontView3d;
         gameFrontSaveCurrentPrefs();
