@@ -5189,6 +5189,11 @@ int run_lv_dock_layout_tree(void);
  * up, 1 below 1x, held to the tile sheet's scale and to the largest
  * texture. */
 int run_lv_target_scale(void);
+/* The keys the log viewer's kept ground is redrawn by (test_lv_dock_fit.c,
+ * lv_terrain_cache.h): a square's key the same for the same inputs and
+ * different when any one differs; every square redrawn when the picture's
+ * key differs or the kept ground was lost. */
+int run_lv_terrain_cache(void);
 /* Where slot n of a status panel sits (test_status_grid.c, status_grid.h):
  * each of the sixteen slots of the bases, pillboxes and tanks panels where
  * the explicit macros of positions.h put it. */

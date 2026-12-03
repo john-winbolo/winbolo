@@ -39,6 +39,12 @@
  *       (lv_target_scale.h): 1 below 1x and at 1x on a display of density
  *       1; the zoom on the display rounded up; never past the tile sheet's
  *       scale; brought down until the target fits the largest texture.
+ *
+ *   lv_terrain_cache — the keys the map's kept ground is redrawn by
+ *       (lv_terrain_cache.h): a square's key is the same for the same tile,
+ *       mine and pillbox or base answer and different when any one differs;
+ *       every square is redrawn when any part of the picture's key differs
+ *       or the kept ground was lost, and none when nothing changed.
  */
 
 #include <stdbool.h>
@@ -48,6 +54,7 @@
 #include "lv_dock_fit.h"
 #include "lv_dock_layout.h"
 #include "lv_target_scale.h"
+#include "lv_terrain_cache.h"
 #include "lv_zoom_text.h"
 #include "test_harness.h"
 
@@ -591,5 +598,90 @@ int run_lv_target_scale(void) {
     /* Nothing that divides or goes below 1. */
     UT_ASSERT_MSG(lvTargetScale(2.0f, 0.0f, 4, 10, 10, 16384) == 2, "density 0 is 1");
     UT_ASSERT_MSG(lvTargetScale(2.0f, 1.0f, 4, 0, -3, 16384) == 2, "no squares");
+    return 0;
+}
+
+int run_lv_terrain_cache(void) {
+    const uint32_t cell = lvTerrainCellValue(64, 1088);
+    const uint32_t red  = lvTerrainColourValue(255, 0, 0, 255);
+    const uint64_t base = lvTerrainSquareKey(42, false, LV_TERRAIN_ITEM_SHEET, cell);
+
+    /* The same inputs, the same key. */
+    UT_ASSERT(lvTerrainSquareKey(42, false, LV_TERRAIN_ITEM_SHEET, cell) == base);
+    UT_ASSERT(lvTerrainSquareKey(0, false, LV_TERRAIN_ITEM_GAME, 0) ==
+              lvTerrainSquareKey(0, false, LV_TERRAIN_ITEM_GAME, 0));
+
+    /* Any one input different, a different key. */
+    UT_ASSERT_MSG(lvTerrainSquareKey(43, false, LV_TERRAIN_ITEM_SHEET, cell) != base, "tile");
+    UT_ASSERT_MSG(lvTerrainSquareKey(42, true, LV_TERRAIN_ITEM_SHEET, cell) != base, "mine");
+    UT_ASSERT_MSG(lvTerrainSquareKey(42, false, LV_TERRAIN_ITEM_GAME, cell) != base, "game");
+    UT_ASSERT_MSG(lvTerrainSquareKey(42, false, LV_TERRAIN_ITEM_TEAM_SHEET, cell) != base,
+                  "team sheet");
+    UT_ASSERT_MSG(lvTerrainSquareKey(42, false, LV_TERRAIN_ITEM_MARKER, cell) != base, "marker");
+    UT_ASSERT_MSG(lvTerrainSquareKey(42, false, LV_TERRAIN_ITEM_SHEET,
+                                     lvTerrainCellValue(80, 1088)) != base, "cell across");
+    UT_ASSERT_MSG(lvTerrainSquareKey(42, false, LV_TERRAIN_ITEM_SHEET,
+                                     lvTerrainCellValue(64, 1104)) != base, "cell down");
+    /* The last tile number and the largest cell keep apart from the others. */
+    UT_ASSERT(lvTerrainSquareKey(255, false, LV_TERRAIN_ITEM_GAME, 0) !=
+              lvTerrainSquareKey(254, false, LV_TERRAIN_ITEM_GAME, 0));
+    UT_ASSERT(lvTerrainSquareKey(0, false, LV_TERRAIN_ITEM_SHEET,
+                                 lvTerrainCellValue(65535, 65535)) !=
+              lvTerrainSquareKey(0, false, LV_TERRAIN_ITEM_SHEET,
+                                 lvTerrainCellValue(65535, 65534)));
+
+    /* A marker colour: each channel counts. */
+    {
+        const uint64_t m = lvTerrainSquareKey(7, false, LV_TERRAIN_ITEM_MARKER, red);
+        UT_ASSERT(lvTerrainSquareKey(7, false, LV_TERRAIN_ITEM_MARKER,
+                                     lvTerrainColourValue(255, 0, 0, 255)) == m);
+        UT_ASSERT_MSG(lvTerrainSquareKey(7, false, LV_TERRAIN_ITEM_MARKER,
+                                         lvTerrainColourValue(254, 0, 0, 255)) != m, "red");
+        UT_ASSERT_MSG(lvTerrainSquareKey(7, false, LV_TERRAIN_ITEM_MARKER,
+                                         lvTerrainColourValue(255, 1, 0, 255)) != m, "green");
+        UT_ASSERT_MSG(lvTerrainSquareKey(7, false, LV_TERRAIN_ITEM_MARKER,
+                                         lvTerrainColourValue(255, 0, 1, 255)) != m, "blue");
+        UT_ASSERT_MSG(lvTerrainSquareKey(7, false, LV_TERRAIN_ITEM_MARKER,
+                                         lvTerrainColourValue(255, 0, 0, 254)) != m, "alpha");
+    }
+
+    /* A channel from 0 to 1 is the byte the marker drawers round it to. */
+    UT_ASSERT(lvTerrainColourByte(0.0f) == 0);
+    UT_ASSERT(lvTerrainColourByte(1.0f) == 255);
+    UT_ASSERT(lvTerrainColourByte(128.0f / 255.0f) == 128);
+    UT_ASSERT(lvTerrainColourByte(-0.5f) == 0);
+    UT_ASSERT(lvTerrainColourByte(2.0f) == 255);
+
+    /* The whole picture. */
+    {
+        LvTerrainPicture drawn, now;
+        memset(&drawn, 0, sizeof(drawn));
+        drawn.targetScale = 2;
+        drawn.sheetScale  = 4;
+        drawn.sheetSerial = 3;
+        drawn.simple      = false;
+        drawn.squaresX    = 65;
+        drawn.squaresY    = 49;
+        drawn.palette     = 0;
+
+        now = drawn;
+        UT_ASSERT_MSG(!lvTerrainNeedsFull(false, &drawn, &now), "nothing changed");
+        UT_ASSERT_MSG(lvTerrainNeedsFull(true, &drawn, &now), "lost");
+
+        now = drawn; now.targetScale = 3;
+        UT_ASSERT_MSG(lvTerrainNeedsFull(false, &drawn, &now), "target scale");
+        now = drawn; now.sheetScale = 2;
+        UT_ASSERT_MSG(lvTerrainNeedsFull(false, &drawn, &now), "sheet scale");
+        now = drawn; now.sheetSerial = 4;
+        UT_ASSERT_MSG(lvTerrainNeedsFull(false, &drawn, &now), "new sheet");
+        now = drawn; now.simple = true;
+        UT_ASSERT_MSG(lvTerrainNeedsFull(false, &drawn, &now), "simplified view");
+        now = drawn; now.squaresX = 66;
+        UT_ASSERT_MSG(lvTerrainNeedsFull(false, &drawn, &now), "squares across");
+        now = drawn; now.squaresY = 48;
+        UT_ASSERT_MSG(lvTerrainNeedsFull(false, &drawn, &now), "squares down");
+        now = drawn; now.palette = 0x1234u;
+        UT_ASSERT_MSG(lvTerrainNeedsFull(false, &drawn, &now), "palette");
+    }
     return 0;
 }

@@ -510,6 +510,10 @@ static void main_loop_iteration(void) {
     while (SDL_PollEvent(&sdlEvent)) {
         lv_imgui_context_handle_event(&sdlEvent);
 
+        if (sdlEvent.type == SDL_EVENT_RENDER_TARGETS_RESET ||
+            sdlEvent.type == SDL_EVENT_RENDER_DEVICE_RESET) {
+            lv_drawForgetTerrain();
+        }
         if (sdlEvent.type == SDL_EVENT_WINDOW_EXPOSED ||
             sdlEvent.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
             g_lv->wantScreenUpdate = TRUE;

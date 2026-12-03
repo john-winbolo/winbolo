@@ -455,6 +455,16 @@ void lv_drawBlitGameTexture(void);
 void lv_drawResizeRenderTarget(void);
 
 /*********************************************************
+*NAME:          lv_drawForgetTerrain
+*PURPOSE:
+*  Marks the map's kept ground (the terrain texture) as
+*  lost, so the next redraw draws every square of it again.
+*  Called when the renderer reports that it reset its render
+*  targets or its device, which loses a target's contents.
+*********************************************************/
+void lv_drawForgetTerrain(void);
+
+/*********************************************************
 *NAME:          lv_drawSetupWithHandles
 *PURPOSE:
 *  Sets up drawing using externally-provided window/renderer

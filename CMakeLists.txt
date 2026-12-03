@@ -8399,6 +8399,7 @@ set(_unit_test_names
     lv_dock_layout_sides
     lv_dock_layout_tree
     lv_target_scale
+    lv_terrain_cache
     lv_hud_sums
     lv_team_sprite_sums
     lv_team_colour_lookup

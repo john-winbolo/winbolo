@@ -3077,6 +3077,7 @@ static const UnitTestEntry s_tests[] = {
     { "lv_dock_layout_sides",                            run_lv_dock_layout_sides                            },
     { "lv_dock_layout_tree",                             run_lv_dock_layout_tree                             },
     { "lv_target_scale",                                 run_lv_target_scale                                 },
+    { "lv_terrain_cache",                                run_lv_terrain_cache                                },
     { "status_grid_slots",                               run_status_grid_slots                               },
     { "lv_hud_sums",                                     run_lv_hud_sums                                     },
     { "lv_team_sprite_sums",                             run_lv_team_sprite_sums                             },

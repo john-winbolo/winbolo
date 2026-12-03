@@ -45,6 +45,7 @@
 #include "imgui/imgui_dock.h"
 #include "lv_dock_fit.h"
 #include "lv_target_scale.h"
+#include "lv_terrain_cache.h"
 #include "lv_hud.h"
 #include "lv_team_sprite.h"
 #include "lv_team_colour.h"
@@ -112,6 +113,25 @@ static SDL_Texture *textureTarget = NULL;
 static int targetWidth = 0;
 static int targetHeight = 0;
 static int s_targetScale = 1;
+
+/* The terrain texture: the map's ground alone (what mapTerrainDraw draws),
+ * the same size, format and access as textureTarget and made and destroyed
+ * with it. Each redraw copies it whole into the target and draws the
+ * markers, regions, shells, tanks and builders over the copy. A spectator's
+ * view redraws every frame, and drawing every square of a zoomed-out map
+ * each time stalled it, so a square is drawn into this texture only when
+ * its key (lv_terrain_cache.h) differs from s_terrainKeys, the key it was
+ * last drawn with, and every square when s_terrainPicture differs or
+ * s_terrainLost is set. s_terrainKeys and s_terrainRedraw are indexed
+ * mx * LV_TERRAIN_SQUARES_MAX + my, the order mapTerrainDraw walks. */
+static SDL_Texture *textureTerrain = NULL;
+static bool s_terrainLost = TRUE;
+static LvTerrainPicture s_terrainPicture;
+static uint64_t s_terrainKeys[LV_TERRAIN_SQUARES_MAX * LV_TERRAIN_SQUARES_MAX];
+static uint8_t s_terrainRedraw[LV_TERRAIN_SQUARES_MAX * LV_TERRAIN_SQUARES_MAX];
+/* Counts the tile sheets built (buildTileAtlas), so the terrain texture can
+ * tell a new sheet from the one it was drawn with. */
+static uint32_t s_tilesSerial = 0;
 /* The renderer's largest texture side, 0 when it does not say. Read when the
  * renderer is handed over (lvDrawReadMaxTexture). */
 static int s_maxTexturePx = 0;
@@ -1048,6 +1068,7 @@ static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer, int *scaleOut) {
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
     *scaleOut = scale;
+    s_tilesSerial++;
     return tex;
 }
 
@@ -1100,12 +1121,38 @@ static bool lvDrawMakeTarget(void) {
         SDL_DestroyTexture(textureTarget);
         textureTarget = NULL;
     }
+    if (textureTerrain) {
+        SDL_DestroyTexture(textureTerrain);
+        textureTerrain = NULL;
+    }
     targetWidth = newWidth;
     targetHeight = newHeight;
     s_targetScale = scale;
     textureTarget = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_ARGB8888,
                                       SDL_TEXTUREACCESS_TARGET, targetWidth, targetHeight);
+    /* Copied into the target whole and pixel for pixel: no blending, so the
+       target ends up holding exactly the terrain. When it cannot be made the
+       ground is drawn straight into the target (lv_drawMainScreen). */
+    textureTerrain = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_ARGB8888,
+                                       SDL_TEXTUREACCESS_TARGET, targetWidth, targetHeight);
+    if (textureTerrain != NULL) {
+        SDL_SetTextureBlendMode(textureTerrain, SDL_BLENDMODE_NONE);
+        SDL_SetTextureScaleMode(textureTerrain, SDL_SCALEMODE_NEAREST);
+    }
+    s_terrainLost = TRUE;
     return textureTarget != NULL;
+}
+
+/*********************************************************
+*NAME:          lv_drawForgetTerrain
+*PURPOSE:
+*  Marks the terrain texture's contents as lost, so the next
+*  redraw draws every square of the ground into it again.
+*  For when the renderer has reset its render targets or its
+*  device, which loses what a target texture held.
+*********************************************************/
+void lv_drawForgetTerrain(void) {
+    s_terrainLost = TRUE;
 }
 
 /*********************************************************
@@ -1280,6 +1327,8 @@ void lv_drawCleanup(void) {
     if (textureBoats) { SDL_DestroyTexture(textureBoats); textureBoats = NULL; }
     if (textureItems) { SDL_DestroyTexture(textureItems); textureItems = NULL; }
     if (textureTarget) { SDL_DestroyTexture(textureTarget); textureTarget = NULL; }
+    if (textureTerrain) { SDL_DestroyTexture(textureTerrain); textureTerrain = NULL; }
+    s_terrainLost = TRUE;
     if (labelFont) { TTF_CloseFont(labelFont); labelFont = NULL; }
     lvRegionNameScale = 1;
     if (ownsWindow == TRUE) {
@@ -1444,6 +1493,13 @@ typedef struct {
     screenMines *mineView;
     bool         teamColours;
     int          neutralPill;   /* lv_screenNeutralPillEntry */
+    /* The squares to draw (s_terrainRedraw), NULL for every square. */
+    const uint8_t *redraw;
+    /* Fill each square drawn with opaque black first, as the clear before
+       a full redraw leaves it, so what was there cannot show through a
+       part of the picture that is not opaque. */
+    bool         fillFirst;
+    float        tilePx;        /* a square's side in target pixels */
 } LvDrawGround;
 
 /* What the tank callback reads (lvDrawTankLook). */
@@ -1459,6 +1515,8 @@ static bool lvDrawGroundItem(void *user, int mx, int my, unsigned char tile,
                              MapTerrainItemLook *out);
 static bool lvDrawTankLook(void *user, int itemNum, SDL_Texture **tex,
                            SDL_FRect *src, SDL_FColor *marker);
+static void lvDrawUpdateTerrain(MapTerrain *terrain, LvDrawGround *g,
+                                bool simple);
 static bool lvDrawNoteShells(screenBullets *sBullets, BYTE zf, int sheetScale,
                              screenBullets *drawn);
 static void lvDrawNoteTanks(screenTanks *tks, const LvMapDraw *d);
@@ -1520,17 +1578,23 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
      * embedded host calls this from inside its own frame, which may already
      * be rendering to a target of its own. */
     SDL_Texture *prevTarget = SDL_GetRenderTarget(sdlRenderer);
-    SDL_SetRenderTarget(sdlRenderer, textureTarget);
 
     /* The ground, the mines and the pillboxes and bases, every square of the
        view and the one-square margin to its right and below, which the blit's
        source rectangle shows as the view pans part way between two squares.
        With team colours on a pillbox or base is drawn in its team's colour
-       (lvDrawGroundItem); otherwise it is the game's own tile or marker. */
+       (lvDrawGroundItem); otherwise it is the game's own tile or marker.
+       They are kept in the terrain texture, where only the squares that
+       changed are drawn again (lvDrawUpdateTerrain), and the texture is
+       copied whole into the target, unblended, so the target holds exactly
+       the terrain before anything is drawn over it. Without the terrain
+       texture the ground is drawn straight into the target. */
+    SDL_zero(ground);
     ground.value       = value;
     ground.mineView    = mineView;
     ground.teamColours = lvDrawTeamColours(lv);
     ground.neutralPill = lv_screenNeutralPillEntry();
+    ground.tilePx      = (float)(zoomFactor * TILE_SIZE_X);
     SDL_zero(terrain);
     terrain.renderer   = sdlRenderer;
     terrain.tiles      = textureTiles;
@@ -1539,8 +1603,15 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
     terrain.item       = lvDrawGroundItem;
     terrain.user       = &ground;
     terrain.simple     = simple;
-    mapTerrainDraw(&terrain, 0, 0, (int)lv_screenGetSizeX(), (int)lv_screenGetSizeY(),
-                   0.0f, 0.0f, (float)(zoomFactor * TILE_SIZE_X));
+    if (textureTerrain != NULL) {
+        lvDrawUpdateTerrain(&terrain, &ground, simple);
+        SDL_SetRenderTarget(sdlRenderer, textureTarget);
+        SDL_RenderTexture(sdlRenderer, textureTerrain, NULL, NULL);
+    } else {
+        SDL_SetRenderTarget(sdlRenderer, textureTarget);
+        mapTerrainDraw(&terrain, 0, 0, (int)lv_screenGetSizeX(), (int)lv_screenGetSizeY(),
+                       0.0f, 0.0f, ground.tilePx);
+    }
 
     /* A scenario's markers: on the ground, under everything that moves, as
        the game view draws them. The target's square (0, 0) is the
@@ -1728,14 +1799,138 @@ static void lvDrawRecordTankLabel(const char *str, int mx, int my, BYTE px, BYTE
 
 /* --- What lv_drawMainScreen hands the game's drawers -------------------- */
 
+/* The tile and the mine on square (mx, my) of the view. */
+static void lvDrawGroundRead(const LvDrawGround *g, int mx, int my,
+                             unsigned char *tile, bool *mine) {
+    *tile = lv_screenGetPos(g->value, (BYTE)mx, (BYTE)my);
+    *mine = lv_screenIsMine(g->mineView, (BYTE)mx, (BYTE)my) ? true : false;
+}
+
 /* mapTerrainDraw's square callback: the tile and the mine on square (mx, my)
-   of the view. Every square is drawn. */
+   of the view. false for a square that is not to be drawn (g->redraw). */
 static bool lvDrawGroundSquare(void *user, int mx, int my, unsigned char *tile,
                                bool *mine) {
     const LvDrawGround *g = (const LvDrawGround *)user;
-    *tile = lv_screenGetPos(g->value, (BYTE)mx, (BYTE)my);
-    *mine = lv_screenIsMine(g->mineView, (BYTE)mx, (BYTE)my) ? true : false;
+    if (g->redraw != NULL &&
+        !g->redraw[mx * LV_TERRAIN_SQUARES_MAX + my]) {
+        return false;
+    }
+    if (g->fillFirst) {
+        SDL_FRect dest = { (float)mx * g->tilePx, (float)my * g->tilePx,
+                           g->tilePx, g->tilePx };
+        Uint8 r = 0, gr = 0, b = 0, a = 0;
+        SDL_BlendMode blend = SDL_BLENDMODE_NONE;
+        SDL_GetRenderDrawColor(sdlRenderer, &r, &gr, &b, &a);
+        SDL_GetRenderDrawBlendMode(sdlRenderer, &blend);
+        SDL_SetRenderDrawColor(sdlRenderer, 0, 0, 0, 255);
+        SDL_SetRenderDrawBlendMode(sdlRenderer, SDL_BLENDMODE_NONE);
+        SDL_RenderFillRect(sdlRenderer, &dest);
+        SDL_SetRenderDrawBlendMode(sdlRenderer, blend);
+        SDL_SetRenderDrawColor(sdlRenderer, r, gr, b, a);
+    }
+    lvDrawGroundRead(g, mx, my, tile, mine);
     return true;
+}
+
+/* The key of square (mx, my) of the view (lv_terrain_cache.h), from the same
+   reads the ground pass makes: lvDrawGroundRead for the tile and the mine,
+   and for a pillbox or base square lvDrawGroundItem's answer, taken the way
+   mapTerrainDraw takes it - the marker colour where the simplified view
+   draws the square as a flat colour and a marker, otherwise the sheet and
+   cell (no sheet: the game's own tile). */
+static uint64_t lvDrawTerrainKey(LvDrawGround *g, int mx, int my, bool simple) {
+    unsigned char tile = 0;
+    bool mine = false;
+    unsigned kind = LV_TERRAIN_ITEM_GAME;
+    uint32_t value = 0;
+
+    lvDrawGroundRead(g, mx, my, &tile, &mine);
+    if (mapColourItemKind(tile) != MAP_COLOUR_ITEM_NONE) {
+        MapTerrainItemLook look;
+        SDL_zero(look);
+        if (lvDrawGroundItem(g, mx, my, tile, &look)) {
+            SDL_Color flat;
+            if (simple && mapColourTerrain(tile, &flat)) {
+                kind  = LV_TERRAIN_ITEM_MARKER;
+                value = lvTerrainColourValue(lvTerrainColourByte(look.marker.r),
+                                             lvTerrainColourByte(look.marker.g),
+                                             lvTerrainColourByte(look.marker.b),
+                                             lvTerrainColourByte(look.marker.a));
+            } else if (look.tex != NULL) {
+                kind  = (look.tex == textureTiles) ? LV_TERRAIN_ITEM_SHEET
+                                                   : LV_TERRAIN_ITEM_TEAM_SHEET;
+                value = lvTerrainCellValue((unsigned)look.src.x,
+                                           (unsigned)look.src.y);
+            }
+        }
+    }
+    return lvTerrainSquareKey(tile, mine, kind, value);
+}
+
+/* Bring the terrain texture up to date with the squares of the view: draw
+   into it, with one mapTerrainDraw, every square whose key differs from the
+   one it was drawn with, or every square when the picture's key differs or
+   the texture's contents were lost (cleared to opaque black first). Leaves
+   the render target set to the terrain texture when it drew anything. With
+   nothing changed it makes no SDL call. */
+static void lvDrawUpdateTerrain(MapTerrain *terrain, LvDrawGround *g,
+                                bool simple) {
+    int right = (int)lv_screenGetSizeX();
+    int bottom = (int)lv_screenGetSizeY();
+    LvTerrainPicture now;
+    bool full;
+    int changed = 0;
+    int mx, my;
+
+    SDL_zero(now);
+    now.targetScale = s_targetScale;
+    now.sheetScale  = terrain->sheetScale;
+    now.sheetSerial = s_tilesSerial;
+    now.simple      = simple;
+    now.squaresX    = right + 1;
+    now.squaresY    = bottom + 1;
+    /* The ground colours and the game's marker colours. The sprite view
+       draws none of them, and a marker colour of the item callback's is in
+       the square's own key. */
+    now.palette     = simple ? mapColourPaletteKey() : 0;
+    full = lvTerrainNeedsFull(s_terrainLost, &s_terrainPicture, &now);
+
+    /* In the simplified view a pillbox or base marker is drawn after the
+       ground, but it stays inside its own square: the target is 16 pixels a
+       square there (lvTargetScale is 1 below 1x), and the largest marker,
+       a base's outline, reaches 0.42 * 16 + 0.75 = 7.47 pixels from the
+       middle (map_terrain.c, map_colours.h), short of the 8 to the edge.
+       So a square drawn alone comes out as it does in a full redraw. */
+    for (mx = 0; mx <= right; mx++) {
+        for (my = 0; my <= bottom; my++) {
+            int idx = mx * LV_TERRAIN_SQUARES_MAX + my;
+            uint64_t key = lvDrawTerrainKey(g, mx, my, simple);
+            if (full || key != s_terrainKeys[idx]) {
+                s_terrainKeys[idx] = key;
+                s_terrainRedraw[idx] = 1;
+                changed++;
+            } else {
+                s_terrainRedraw[idx] = 0;
+            }
+        }
+    }
+    if (changed == 0) return;
+
+    SDL_SetRenderTarget(sdlRenderer, textureTerrain);
+    if (full) {
+        Uint8 r = 0, gr = 0, b = 0, a = 0;
+        SDL_GetRenderDrawColor(sdlRenderer, &r, &gr, &b, &a);
+        SDL_SetRenderDrawColor(sdlRenderer, 0, 0, 0, 255);
+        SDL_RenderClear(sdlRenderer);
+        SDL_SetRenderDrawColor(sdlRenderer, r, gr, b, a);
+    }
+    g->redraw    = s_terrainRedraw;
+    g->fillFirst = !full;
+    mapTerrainDraw(terrain, 0, 0, right, bottom, 0.0f, 0.0f, g->tilePx);
+    g->redraw    = NULL;
+    g->fillFirst = false;
+    s_terrainPicture = now;
+    s_terrainLost = FALSE;
 }
 
 /* mapTerrainDraw's item callback, asked for each pillbox and base square.
