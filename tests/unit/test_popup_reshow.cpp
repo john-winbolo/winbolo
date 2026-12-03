@@ -213,6 +213,36 @@ done:
     return rc;
 }
 
+/* The game ending under the box drops it: the next game draws in a new ImGui
+   context, and the box does not come up there. */
+extern "C" int run_controller_disconnect_close_drops_for_next_game(void) {
+    PopRig r;
+    int rc = 0;
+    rigCreate(r, BOX_DISCONNECT);
+
+    controllerDisconnectOpen();
+    rigFrames(r, 2);
+    UT_CHECK(r.boxUp);
+
+    /* The game ends: the box is closed and the game's context goes. */
+    controllerDisconnectClose();
+    ImGui::DestroyContext(r.ctx);
+    rigCreate(r, BOX_DISCONNECT);
+
+    rigFrames(r, 4);
+    UT_CHECK_MSG(!r.boxUp, "the box came up in the next game");
+    UT_CHECK_MSG(!controllerDisconnectIsOpen(),
+                 "the box still counts as open in the next game");
+
+    /* A controller lost in the next game opens it as usual. */
+    controllerDisconnectOpen();
+    rigFrame(r);
+    UT_CHECK(r.boxUp);
+done:
+    rigClose(r);
+    return rc;
+}
+
 /* A message replaced by another popup keeps its text, counts as up (so the
    tutorial stays paused and no next message is taken), and is shown again
    once that popup closes. */

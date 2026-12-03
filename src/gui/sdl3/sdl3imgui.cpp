@@ -12981,6 +12981,12 @@ void sdl3ImguiCleanup(void) {
         windowTutorialPause(nullptr, false);
         s_lastTutorialPause = false;
     }
+    /* The Controller Disconnected box goes with the game as well, up or
+       waiting to come back. Each host clears the lost-controller pause as
+       the game ends, and the pause is only turned on when a controller
+       disconnects, so a box left open would come up in the next game with a
+       single player game running behind it. */
+    controllerDisconnectClose();
     inputGamepadShutdown();
     /* All of these were made on the Map Overview pop-out's renderer. The
        renderer is kept for the next game (see popOutCreate), and each is made

@@ -1729,6 +1729,7 @@ int run_nav_outline_destroyed_context_forgets_focus(void);
 int run_controller_disconnect_reshows_after_popup(void);
 int run_controller_disconnect_reconnect_while_replaced(void);
 int run_controller_disconnect_reconnect_as_replaced(void);
+int run_controller_disconnect_close_drops_for_next_game(void);
 int run_tutorial_overlay_reshows_after_popup(void);
 int run_tutorial_overlay_close_drops_waiting(void);
 

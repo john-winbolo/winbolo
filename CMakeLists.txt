@@ -6353,6 +6353,7 @@ set(_unit_test_names
     controller_disconnect_reshows_after_popup
     controller_disconnect_reconnect_while_replaced
     controller_disconnect_reconnect_as_replaced
+    controller_disconnect_close_drops_for_next_game
     tutorial_overlay_reshows_after_popup
     tutorial_overlay_close_drops_waiting
     browser_version_parse
