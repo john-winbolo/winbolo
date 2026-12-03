@@ -3238,6 +3238,11 @@ int run_screen_lists_tank_look(void);
 int run_screen_lists_tank_name_cut(void);
 int run_screen_lists_lgm_slot(void);
 
+/* The standalone and web Log Viewers' copy of utilGetDir (lv_shim_dir.h)
+ * gives the game's answer for every angle (test_lv_shim_dir.c). Issue #736
+ * removes the copy and this case. */
+int run_lv_shim_dir_matches_game(void);
+
 /* Smart-ping pure headers and wire shape (test_ping.c): the chord packing
  * and its exact-modifier match rule, the pie's slice selection including the
  * wrap at the top and the dead zone, the off-screen edge marker on all four

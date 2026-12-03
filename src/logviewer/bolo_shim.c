@@ -63,6 +63,8 @@
 #include "lv_bolo_map.h"
 #include "lv_players.h"
 
+#include "lv_shim_dir.h"  /* lvShimUtilGetDir */
+
 #include <stdlib.h>  /* abort */
 
 
@@ -247,7 +249,10 @@ bool sdl3DrawOnRenderThread(void) {
  * (the default) for every tank it draws, to snap a tank facing a
  * diagonal to the diagonal pixel lattice, and the viewer's map draws its
  * tanks with mapViewDrawTanks. src/bolo/util.c cannot be compiled into
- * these targets, so the body is a copy of its utilGetDir.
+ * these targets, so the body is a copy of its utilGetDir. The copy is
+ * lvShimUtilGetDir in lv_shim_dir.h, where the unit test
+ * lv_shim_dir_matches_game compares it with the game's. Issue #736 is to
+ * remove the copy and that test.
  * ==================================================================== */
 
 /*********************************************************
@@ -262,43 +267,5 @@ bool sdl3DrawOnRenderThread(void) {
 *  value - The angle in brandians
 *********************************************************/
 BYTE utilGetDir(TURNTYPE value) {
-  BYTE returnValue; /* Value to return */
-
-  if (value <= 8) {
-    returnValue = 0;
-  } else if (value <= 24) {
-    returnValue = 1;
-  } else if (value <= 40) {
-    returnValue = 2;
-  } else if (value <= 56) {
-    returnValue = 3;
-  } else if (value <= 72) {
-    returnValue = 4;
-  } else if (value <= 88) {
-    returnValue = 5;
-  } else if (value <= 104) {
-    returnValue = 6;
-  } else if (value <= 120) {
-    returnValue = 7;
-  } else if (value <= 136) {
-    returnValue = 8;
-  } else if (value <= 152) {
-    returnValue = 9;
-  } else if (value <= 168) {
-    returnValue = 10;
-  } else if (value <= 184) {
-    returnValue = 11;
-  } else if (value <= 200) {
-    returnValue = 12;
-  } else if (value <= 216) {
-    returnValue = 13;
-  } else if (value <= 232) {
-    returnValue = 14;
-  } else if (value <= 248) {
-    returnValue = 15;
-  } else {
-    returnValue = 0;
-  }
-
-  return returnValue;
+  return lvShimUtilGetDir(value);
 }

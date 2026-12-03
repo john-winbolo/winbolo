@@ -5019,6 +5019,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The tank and builder lists: the log viewer's extra fields, set on the
     # entry added last, and the name cut to fit an entry.
     tests/unit/test_screen_lists.c
+    # The standalone and web Log Viewers' copy of utilGetDir against the
+    # game's. Issue #736 removes the copy and this test.
+    tests/unit/test_lv_shim_dir.c
     tests/unit/test_client_type.c
     # A downloaded map's bases/pillboxes/starts are memcpy'd from the wire, so
     # the file-load setters' per-field clamps never run on that path.
@@ -7204,6 +7207,7 @@ set(_unit_test_names
     screen_lists_tank_look
     screen_lists_tank_name_cut
     screen_lists_lgm_slot
+    lv_shim_dir_matches_game
     mdns_discovery
     mdns_discovery_aaaa_only
     mdns_discovery_both_prefers_v4
