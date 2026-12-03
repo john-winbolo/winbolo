@@ -77,6 +77,16 @@ typedef struct SettingsRenderCtx {
  * pick via ctx->wantSkinReload. */
 void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx);
 
+#if defined(WINBOLO_SCENE3D)
+/* Render the shared 3D (Experimental) tab: the 3D view's quality and a plain
+ * list of the skins by name at the top, then the rest of the 3D view's
+ * settings under headings.  Each setting applies and is saved as it is
+ * changed; a skin pick is returned via ctx->wantSkinReload, as the Display
+ * tab's is.  Shown where the Display tab showed the 3D view's settings: not
+ * on the touch layout. */
+void imguiSettingsRender3dTab(SettingsRenderCtx *ctx);
+#endif
+
 /* Render the shared Sound tab (sound toggles, volume, and the voice section).
  * Every control applies through its own setter as it is changed, so the shell
  * has nothing to act on afterwards. */

@@ -538,6 +538,104 @@ static bool s_skinLoadFailed = false;
 static std::vector<SkinEntry> s_skinRows;
 static bool s_skinPopupWasOpen = false;
 
+/* The same for the plain skin list on the 3D tab.  The two pickers share the
+   rows: they are on different tabs, so only one of them is ever open. */
+#if defined(WINBOLO_SCENE3D)
+static bool s_skin3dPopupWasOpen = false;
+#endif
+
+/* The skin the player chose, copied into out.  The player's choice, not what
+   loaded, so a skin whose files are not there right now still shows as
+   picked.  Copied, not aliased: skinSetActive() rewrites the registry's own
+   copy of the requested id. */
+static void skinCopyRequested(char *out, size_t len) {
+    const char *a = skinGetRequested();
+    SDL_strlcpy(out, a != nullptr ? a : "", len);
+}
+
+/* The name a shut skin picker shows for activeId.  It needs only the active
+   skin, so it takes the name from that skin's own ini, falling back to the
+   id's text after the ':', which is what the scan would name it.  No id is
+   the built-in assets, shown as Default. */
+static void skinChosenName(const char *activeId, char *out, size_t len) {
+    if (activeId[0] == '\0') {
+        SDL_strlcpy(out, langGetText(STR_DLGSKIN_DEFAULT), len);
+        return;
+    }
+    SkinInfo info;
+    skinSourceReadIni(skinGetActiveSource(), &info);
+    const char *name = info.name;
+    if (name[0] == '\0') {
+        const char *colon = strchr(activeId, ':');
+        name = (colon != nullptr) ? colon + 1 : activeId;
+    }
+    SDL_strlcpy(out, name, len);
+}
+
+/* Whether a Workshop download has finished since a skin picker last looked.
+   A download finishing while a picker is open leaves its rows stale.  The
+   sync consumes Steam's installed edge and moves its generation on; a
+   generation not seen yet is that edge.  Both pickers ask here, so whichever
+   is drawn takes the edge.
+
+   The item that just finished downloading may be the one the player picked
+   before it existed locally, so on the edge that skin is loaded.  activeId
+   is the caller's own copy, so this does not hand skinSetActive its own
+   buffer. */
+static bool skinWorkshopEdge(const char *activeId, SettingsRenderCtx *ctx) {
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+    static uint32_t s_workshopGenSeen = 0;
+    const uint32_t  workshopGen       = workshopSyncGeneration();
+    const bool      workshopChanged   = workshopGen != s_workshopGenSeen;
+    s_workshopGenSeen = workshopGen;
+#else
+    /* No Workshop on these builds: the stub's edge never fired here. */
+    const bool workshopChanged = false;
+#endif
+    if (workshopChanged && activeId[0] != '\0' &&
+        skinGetActiveSource() == nullptr && skinSetActive(activeId)) {
+        s_skinLoadFailed = false;
+        ctx->wantSkinReload = true;
+    }
+    return workshopChanged;
+}
+
+/* Lists the skins there are into s_skinRows, for a picker that has just
+   opened. */
+static void skinScanRows(void) {
+    s_skinRows.clear();
+    int found = skinScanCount();
+    if (found > 0) {
+        s_skinRows.resize((size_t)found);
+        found = skinScan(s_skinRows.data(), found);
+        s_skinRows.resize((size_t)(found > 0 ? found : 0));
+    }
+}
+
+/* The Default row picked: back to the built-in assets. */
+static void skinPickDefault(SettingsRenderCtx *ctx) {
+    skinSetActive("");
+    s_skinLoadFailed = false;
+    gameFrontSaveCurrentPrefs();
+    ctx->wantSkinReload = true;
+}
+
+/* A skin row picked.  activeId is the skin chosen before, the caller's own
+   copy. */
+static void skinPick(const char *id, const char *activeId,
+                     SettingsRenderCtx *ctx) {
+    if (skinSetActive(id)) {
+        s_skinLoadFailed = false;
+        gameFrontSaveCurrentPrefs();
+        ctx->wantSkinReload = true;
+    } else {
+        /* A failed load clears to the built-in assets, so put the previous
+           skin back instead of letting a bad pick reset it. */
+        skinSetActive(activeId);
+        s_skinLoadFailed = true;
+    }
+}
+
 /* The whole publish path is desktop-only.  skin_preview.c is a client source;
    the Android, iOS and browser builds compile this file against their own
    source lists, which carry the PNG reader but not the writer, so a call to
@@ -807,6 +905,16 @@ extern "C" void imguiSettingsVoiceMicTest(float barWidth) {
 }
 #endif
 
+/* The label to the left of a value field, as the Display tab draws its
+ * rows: text first, then the widget on the same line under a hidden "##"
+ * label. ImGui's own label goes to the right of a widget, which is where a
+ * checkbox keeps it and where a number, a path or a choice should not. */
+static void settingsLabelBefore(const char *text) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(text);
+    ImGui::SameLine();
+}
+
 /* -------------------------------------------------------
  * Display tab — the display controls shared by the pre-game dialog
  * and the in-game overlay: frame rate, window size, UI scale, full
@@ -840,6 +948,34 @@ static void view3dHelpTooltip(const char *text) {
         ImGui::EndTooltip();
     }
 }
+
+/* Where the sliders of one group start, as the Sound tab's volume rows are
+   laid out: past the widest of their labels, so the group does not look
+   ragged. */
+static float view3dSliderX(const char *const *labels, int count) {
+    float widest = 0.0f;
+    for (int i = 0; i < count; i++) {
+        float w = ImGui::CalcTextSize(labels[i]).x;
+        if (w > widest) widest = w;
+    }
+    return widest + ImGui::GetStyle().ItemSpacing.x;
+}
+
+/* A slider row's label and the slider's place and width, as the Sound tab's
+   volume rows: the label, then the slider at the group's x. The slider is
+   drawn by the caller under a "##" id with an empty format, and its value
+   is written beside it after (view3dSliderValue). */
+static void view3dSliderLabel(const char *label, float sliderX) {
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(sliderX);
+    ImGui::SetNextItemWidth(dialogFontW(200.0f));
+}
+
+/* The value beside a slider drawn by view3dSliderLabel's row. */
+static void view3dSliderValue(const char *text) {
+    ImGui::SameLine();
+    ImGui::TextUnformatted(text);
+}
 #endif
 
 #if defined(WINBOLO_SCENE3D)
@@ -852,9 +988,15 @@ static void view3dSightAndFocus() {
     bool ultra = gameFrontView3dQuality >= 3;
     ImGui::SeparatorText("Ground out of sight and focus");
 
+    const char *sliderLabels[] = { "Dim ground out of sight",
+                                   "Blur ground out of sight",
+                                   "Focus blur strength" };
+    const float sliderX = view3dSliderX(sliderLabels, 3);
+    char value[32];
+
     int dim = gameFrontView3dSightDim;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-    if (ImGui::SliderInt("Dim ground out of sight", &dim, 0, 100, "%d%%",
+    view3dSliderLabel(sliderLabels[0], sliderX);
+    if (ImGui::SliderInt("##view3dSightDim", &dim, 0, 100, "",
                          ImGuiSliderFlags_AlwaysClamp)) {
         gameFrontView3dSightDim = dim;
     }
@@ -862,12 +1004,14 @@ static void view3dSightAndFocus() {
     view3dHelpTooltip("How much ground your side cannot see now is darkened, "
                      "greyed and cooled. 100% is the look as it has always "
                      "been; 0% draws it in full colour, as if in sight.");
+    SDL_snprintf(value, sizeof(value), "%d%%", dim);
+    view3dSliderValue(value);
 
     ImGui::BeginDisabled(!finished);
     int blur = gameFrontView3dSightBlur;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-    if (ImGui::SliderInt("Blur ground out of sight", &blur, 0,
-                         VIEW3D_SIGHT_BLUR_MAX, "%d%%",
+    view3dSliderLabel(sliderLabels[1], sliderX);
+    if (ImGui::SliderInt("##view3dSightBlur", &blur, 0,
+                         VIEW3D_SIGHT_BLUR_MAX, "",
                          ImGuiSliderFlags_AlwaysClamp)) {
         gameFrontView3dSightBlur = blur;
     }
@@ -877,6 +1021,8 @@ static void view3dSightAndFocus() {
                             "blurred, as if a little out of focus; what is in "
                             "sight stays sharp. 0% is no blur."
                           : "Needs Medium, High or Ultra quality.");
+    SDL_snprintf(value, sizeof(value), "%d%%", blur);
+    view3dSliderValue(value);
     bool line = (bool)gameFrontView3dSightLine;
     if (ImGui::Checkbox("Line round what is in sight", &line)) {
         gameFrontView3dSightLine = line;
@@ -894,8 +1040,9 @@ static void view3dSightAndFocus() {
                             "Band across the ground",
                             "By distance, close in only" };
     int kind = gameFrontView3dFocusBlur;
+    settingsLabelBefore("Focus blur");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-    if (ImGui::Combo("Focus blur", &kind, kinds, VIEW3D_FOCUS_KINDS)) {
+    if (ImGui::Combo("##view3dFocusBlur", &kind, kinds, VIEW3D_FOCUS_KINDS)) {
         gameFrontView3dFocusBlur = kind;
         gameFrontSaveCurrentPrefs();
     }
@@ -910,9 +1057,9 @@ static void view3dSightAndFocus() {
                           : "Needs Ultra quality.");
     ImGui::BeginDisabled(kind == VIEW3D_FOCUS_OFF);
     int strength = gameFrontView3dFocusStrength;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-    if (ImGui::SliderInt("Focus blur strength", &strength, 0,
-                         VIEW3D_FOCUS_STRENGTH_MAX, "%d%%",
+    view3dSliderLabel(sliderLabels[2], sliderX);
+    if (ImGui::SliderInt("##view3dFocusStrength", &strength, 0,
+                         VIEW3D_FOCUS_STRENGTH_MAX, "",
                          ImGuiSliderFlags_AlwaysClamp)) {
         gameFrontView3dFocusStrength = strength;
     }
@@ -920,6 +1067,8 @@ static void view3dSightAndFocus() {
     view3dHelpTooltip(ultra ? "How strong the focus blur is. 100% is its own "
                               "strength; 0% is none."
                             : "Needs Ultra quality.");
+    SDL_snprintf(value, sizeof(value), "%d%%", strength);
+    view3dSliderValue(value);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
 
@@ -1197,218 +1346,6 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
     }
 #endif
 
-#if defined(WINBOLO_SCENE3D)
-    /* ---- 3D view ---- The game reads the setting each frame, so a tick in a
-       game changes the view at once where the GPU renderer is running; where
-       it is not, the renderer is chosen at the next start. */
-    if (!uiModeIsTablet()) {
-        ImGui::SeparatorText("3D View");
-        bool view3d = (bool)gameFrontView3d;
-        /* Tried at this start and it cannot be drawn here: the control is
-           shown but cannot be changed, with the reason under it. */
-        bool never = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
-        ImGui::BeginDisabled(never);
-        if (ImGui::Checkbox("3D view (prototype)", &view3d)) {
-            gameFrontView3d = view3d;
-            gameFrontSaveCurrentPrefs();
-        }
-        ImGui::EndDisabled();
-        view3dHelpTooltip("Shows the game in 3D with a camera that follows your "
-                         "tank. F3 switches it, on the menu and in the lobby as "
-                         "in a game; Page Up and Page Down "
-                         "move the camera between behind the tank and straight "
-                         "above it, and the map's zoom keys, or Ctrl with the "
-                         "mouse wheel, bring it nearer or further, going on up "
-                         "to the view from above when it is as far as it goes. The arrow "
-                         "keys move the camera off the tank and C or Home bring "
-                         "it back; drag with the right mouse button to look "
-                         "round.");
-        if (never) {
-            ImGui::TextDisabled("The 3D view is not available on this computer.");
-        } else if (gameFrontView3d && !sdl3DrawScene3dAvailable()) {
-            ImGui::TextDisabled("Restart WinBolo to use the 3D view.");
-        }
-        {
-            const char *opens[] = { "Where I left it", "Behind the tank", "Straight above" };
-            int open = gameFrontView3dOpen;
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-            if (ImGui::Combo("Camera when a game opens", &open, opens, 3)) {
-                gameFrontView3dOpen = open;
-                gameFrontSaveCurrentPrefs();
-            }
-            bool northUp = (bool)gameFrontView3dNorthUp;
-            if (ImGui::Checkbox("Keep north up", &northUp)) {
-                gameFrontView3dNorthUp = northUp;
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip("The camera never turns with your tank: north "
-                             "stays at the top however close in it is, and "
-                             "close in it looks at the tank from higher up. "
-                             "Dragging with the right mouse button still "
-                             "looks round, and the scroll keys still move "
-                             "the camera.");
-            float turnTime = gameFrontView3dTurnTime;
-            ImGui::BeginDisabled(northUp);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-            if (ImGui::SliderFloat("Smooth the camera's turns", &turnTime,
-                                   0.0f, VIEW3D_TURN_TIME_MAX, "%.2f s",
-                                   ImGuiSliderFlags_AlwaysClamp)) {
-                gameFrontView3dTurnTime = turnTime;
-            }
-            if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
-            ImGui::EndDisabled();
-            view3dHelpTooltip("How long the camera behind your tank takes to "
-                             "come round when the tank turns. At 0 it turns "
-                             "with the tank at once. Higher, it starts and "
-                             "stops gently and you see the tank turn before "
-                             "the view follows.");
-            float topAngle = gameFrontView3dTopAngle;
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-            if (ImGui::SliderFloat("Angle from high up", &topAngle,
-                                   VIEW3D_TOP_ANGLE_MIN, VIEW3D_TOP_ANGLE_MAX,
-                                   "%.0f deg", ImGuiSliderFlags_AlwaysClamp)) {
-                gameFrontView3dTopAngle = topAngle;
-            }
-            if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
-            view3dHelpTooltip("How steeply the camera looks down when it is "
-                             "as far out as it goes. 90 is straight down; "
-                             "lower tilts the view, with north still at the "
-                             "top.");
-            const char *levels[] = { "Low", "Medium", "High", "Ultra" };
-            int quality = gameFrontView3dQuality;
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-            if (ImGui::Combo("3D quality", &quality, levels, 4)) {
-                gameFrontView3dQuality = quality;
-                gameFrontSaveCurrentPrefs();
-            }
-            bool tiles = (bool)gameFrontView3dTiles;
-            if (ImGui::Checkbox("Classic tiles on the 3D ground", &tiles)) {
-                gameFrontView3dTiles = tiles;
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip("Off, the 3D ground is painted. On, each square "
-                             "wears the tile the classic view draws.");
-            bool armour = (bool)gameFrontView3dHudArmour;
-            if (ImGui::Checkbox("Armour bar over my tank", &armour)) {
-                gameFrontView3dHudArmour = armour;
-                gameFrontSaveCurrentPrefs();
-            }
-            bool arrows = (bool)gameFrontView3dHudArrows;
-            if (ImGui::Checkbox("Arrows to allies and to my pillboxes and bases", &arrows)) {
-                gameFrontView3dHudArrows = arrows;
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip("At the edge of the 3D scene, pointing to allied "
-                             "tanks you are being shown and to your own "
-                             "pillboxes and bases that are out of the picture.");
-            bool builder = (bool)gameFrontView3dHudBuilder;
-            if (ImGui::Checkbox("Marker over my builder", &builder)) {
-                gameFrontView3dHudBuilder = builder;
-                gameFrontSaveCurrentPrefs();
-            }
-            bool baseStock = (bool)gameFrontView3dHudBaseStock;
-            if (ImGui::Checkbox("Stock bars over the nearest base", &baseStock)) {
-                gameFrontView3dHudBaseStock = baseStock;
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip("Shells, mines and armour, each with its icon, "
-                             "over the base whose stock the status panel "
-                             "shows: the nearest neutral or allied base in "
-                             "reach.");
-            bool pillArmour = (bool)gameFrontView3dHudPillArmour;
-            if (ImGui::Checkbox("Armour bars over pillboxes", &pillArmour)) {
-                gameFrontView3dHudPillArmour = pillArmour;
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip("A bar over each pillbox in sight for the "
-                             "armour it has left, which the classic view "
-                             "shows in how the pillbox is drawn.");
-            bool baseBeams = (bool)gameFrontView3dHudBaseBeams;
-            if (ImGui::Checkbox("Light beams over bases", &baseBeams)) {
-                gameFrontView3dHudBaseBeams = baseBeams;
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip("A thin column of light over each base near "
-                             "your tank, in the base's colour: yellow for "
-                             "nobody's, green for yours or an ally's, red for "
-                             "an enemy's. It shows over walls and fades as "
-                             "the camera goes up. The Log Viewer follows "
-                             "this too.");
-            bool grid = (bool)gameFrontView3dGrid;
-            if (ImGui::Checkbox("Faint grid on the ground", &grid)) {
-                gameFrontView3dGrid = grid;
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip("A faint line along the edges of the map's "
-                             "squares, to judge distance by.");
-            bool shake = (bool)gameFrontView3dShake;
-            if (ImGui::Checkbox("Camera shakes at explosions", &shake)) {
-                gameFrontView3dShake = shake;
-                gameFrontSaveCurrentPrefs();
-            }
-            bool clouds = (bool)gameFrontView3dClouds;
-            if (ImGui::Checkbox("Clouds", &clouds)) {
-                gameFrontView3dClouds = clouds;
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip("Little clouds drifting over the map, seen "
-                             "from above with their shadows on the ground "
-                             "when the camera is high. Not at low quality. "
-                             "The Log Viewer follows this too.");
-            /* Indented and disabled under its parent: with clouds off there
-               are none to see overhead. */
-            ImGui::Indent();
-            ImGui::BeginDisabled(!clouds);
-            bool overhead = (bool)gameFrontView3dCloudsOverhead;
-            if (ImGui::Checkbox("Clouds overhead when the camera is below them",
-                                &overhead)) {
-                gameFrontView3dCloudsOverhead = overhead;
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip("The same clouds seen from below, in the sky "
-                             "over the map, when the camera is lower than "
-                             "they are. They cast no shadows. The Log "
-                             "Viewer follows this too.");
-            ImGui::EndDisabled();
-            ImGui::Unindent();
-            bool tankSmoke = (bool)gameFrontView3dTankSmoke;
-            if (ImGui::Checkbox("Smoke from my tank when damaged",
-                                &tankSmoke)) {
-                gameFrontView3dTankSmoke = tankSmoke;
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip("Smoke trails from your tank once it has lost "
-                             "a quarter of its armour, thicker and darker "
-                             "the less it has left. Only your own tank: "
-                             "other tanks never smoke in a game. Not at low "
-                             "quality.");
-            bool tankFlags = (bool)gameFrontView3dTankFlags;
-            if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_3D_TANK_FLAGS),
-                                &tankFlags)) {
-                gameFrontView3dTankFlags = tankFlags;
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip(langGetText(STR_DLGSETTINGS_3D_TANK_FLAGS_TIP));
-            /* The same size the grip on the corner map's top right corner
-               sets, shown as whichever of the three it is nearest. */
-            const char *sizes[] = { "Small", "Medium", "Large" };
-            int size = scene3dInsetNearestChoice(gameFrontView3dInsetSize);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-            if (ImGui::Combo("Corner map size", &size, sizes, SCENE3D_INSET_SIZES)) {
-                gameFrontView3dInsetSize = scene3dInsetChoiceSize(size);
-                gameFrontSaveCurrentPrefs();
-            }
-            view3dHelpTooltip("The small classic map on the left of the 3D "
-                             "view. It can also be resized by dragging the "
-                             "grip on its top right corner, zoomed with the "
-                             "mouse wheel and moved by dragging; a double "
-                             "click puts it back on your tank. It is never "
-                             "more than a third of the window's smaller side.");
-            view3dSightAndFocus();
-        }
-    }
-#endif
-
     /* ---- Skin ---- */
     ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_SKIN));
     {
@@ -1417,66 +1354,26 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
            skinSetActive() below rewrites the registry's own copy of the
            requested id. */
         char activeId[SKIN_ID_MAX];
-        {
-            const char *a = skinGetRequested();
-            SDL_strlcpy(activeId, a != nullptr ? a : "", sizeof(activeId));
-        }
+        skinCopyRequested(activeId, sizeof(activeId));
 
-        /* The shut combo needs only the active skin, so it takes the name
-           from that skin's own ini — falling back to the id's text after the
-           ':', which is what the scan would name it — and the source tag
+        /* The shut combo shows the active skin's name and the source tag
            from the id's prefix.  No id is the built-in assets, which have no
            source tag. */
         char preview[SKIN_NAME_MAX + 32];
-        if (activeId[0] == '\0') {
-            SDL_strlcpy(preview, langGetText(STR_DLGSKIN_DEFAULT),
-                        sizeof(preview));
-        } else {
-            SkinInfo info;
-            skinSourceReadIni(skinGetActiveSource(), &info);
-            const char *name = info.name;
-            if (name[0] == '\0') {
-                const char *colon = strchr(activeId, ':');
-                name = (colon != nullptr) ? colon + 1 : activeId;
-            }
-            SDL_snprintf(preview, sizeof(preview), "%s (%s)", name,
+        skinChosenName(activeId, preview, sizeof(preview));
+        if (activeId[0] != '\0') {
+            const size_t at = strlen(preview);
+            SDL_snprintf(preview + at, sizeof(preview) - at, " (%s)",
                          skinKindLabel(skinKindFromId(activeId)));
         }
 
-        /* A Workshop download finishing while the picker is open leaves the
-           rows stale.  The sync consumes Steam's installed edge and moves its
-           generation on; a generation this block has not seen yet is that
-           edge. */
-#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
-        static uint32_t s_workshopGenSeen = 0;
-        const uint32_t  workshopGen       = workshopSyncGeneration();
-        const bool      workshopChanged   = workshopGen != s_workshopGenSeen;
-        s_workshopGenSeen = workshopGen;
-#else
-        /* No Workshop on these builds: the stub's edge never fired here. */
-        const bool workshopChanged = false;
-#endif
-
-        /* The item that just finished downloading may be the one the player
-           picked before it existed locally.  activeId is a local copy, so this
-           does not hand skinSetActive its own buffer. */
-        if (workshopChanged && activeId[0] != '\0' &&
-            skinGetActiveSource() == nullptr && skinSetActive(activeId)) {
-            s_skinLoadFailed = false;
-            ctx->wantSkinReload = true;
-        }
+        const bool workshopChanged = skinWorkshopEdge(activeId, ctx);
 
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
         if (ImGui::BeginCombo("##skin", preview)) {
             if (!s_skinPopupWasOpen || workshopChanged) {
                 s_skinPopupWasOpen = true;
-                s_skinRows.clear();
-                int found = skinScanCount();
-                if (found > 0) {
-                    s_skinRows.resize((size_t)found);
-                    found = skinScan(s_skinRows.data(), found);
-                    s_skinRows.resize((size_t)(found > 0 ? found : 0));
-                }
+                skinScanRows();
             }
 
             /* -1 is the Default row, which has no id and no source tag.  An
@@ -1494,10 +1391,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
             if (ImGui::Selectable(langGetText(STR_DLGSKIN_DEFAULT),
                                   activeId[0] == '\0') &&
                 activeId[0] != '\0') {
-                skinSetActive("");
-                s_skinLoadFailed = false;
-                gameFrontSaveCurrentPrefs();
-                ctx->wantSkinReload = true;
+                skinPickDefault(ctx);
             }
             for (int i = 0; i < (int)s_skinRows.size(); i++) {
                 const SkinEntry &e = s_skinRows[(size_t)i];
@@ -1522,17 +1416,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                                       ImGuiSelectableFlags_None,
                                       ImVec2(rowW, 0.0f)) &&
                     strcmp(e.id, activeId) != 0) {
-                    if (skinSetActive(e.id)) {
-                        s_skinLoadFailed = false;
-                        gameFrontSaveCurrentPrefs();
-                        ctx->wantSkinReload = true;
-                    } else {
-                        /* A failed load clears to the built-in assets, so put
-                           the previous skin back instead of letting a bad pick
-                           reset it. */
-                        skinSetActive(activeId);
-                        s_skinLoadFailed = true;
-                    }
+                    skinPick(e.id, activeId, ctx);
                 }
                 ImGui::SameLine();
                 ImGui::TextDisabled("%s", tag);
@@ -1934,6 +1818,324 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
     }
 }
 
+#if defined(WINBOLO_SCENE3D)
+/* -------------------------------------------------------
+ * 3D tab — every setting of the 3D view, shared by the pre-game
+ * dialog and the in-game overlay: the quality and the skin at the
+ * top, then the rest under headings, each section a function of
+ * its own.  The game reads these settings each frame, so a change
+ * shows at once where the GPU renderer is running; each is written
+ * to the preferences as it is made.
+ * ------------------------------------------------------- */
+
+/* The 3D view's quality, which decides how much of the skin's look is drawn
+   and which of the settings further down can be changed. */
+static void view3dQuality() {
+    const char *levels[] = { "Low", "Medium", "High", "Ultra" };
+    int quality = gameFrontView3dQuality;
+    settingsLabelBefore("3D quality");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    if (ImGui::Combo("##view3dQuality", &quality, levels, 4)) {
+        gameFrontView3dQuality = quality;
+        gameFrontSaveCurrentPrefs();
+    }
+}
+
+/* The skins by name alone.  It picks the same skin as the Display tab's Skin
+   picker, which is the one to use for a skin's source, its author and notes,
+   the skins folder and publishing; a pick here is applied and saved the same
+   way, and reloads the tile sheet after the frame through
+   ctx->wantSkinReload. */
+static void view3dSkinPicker(SettingsRenderCtx *ctx) {
+    char activeId[SKIN_ID_MAX];
+    skinCopyRequested(activeId, sizeof(activeId));
+    char shown[SKIN_NAME_MAX];
+    skinChosenName(activeId, shown, sizeof(shown));
+    const bool workshopChanged = skinWorkshopEdge(activeId, ctx);
+
+    settingsLabelBefore(langGetText(STR_DLGSETTINGS_SKIN));
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    if (ImGui::BeginCombo("##skin3d", shown)) {
+        if (!s_skin3dPopupWasOpen || workshopChanged) {
+            s_skin3dPopupWasOpen = true;
+            skinScanRows();
+        }
+        /* Default first: clears back to the built-in assets. */
+        if (ImGui::Selectable(langGetText(STR_DLGSKIN_DEFAULT),
+                              activeId[0] == '\0') &&
+            activeId[0] != '\0') {
+            skinPickDefault(ctx);
+        }
+        for (int i = 0; i < (int)s_skinRows.size(); i++) {
+            const SkinEntry &e = s_skinRows[(size_t)i];
+            const bool sel = strcmp(e.id, activeId) == 0;
+            /* Scoped by index: two skins can carry the same name.  A skin
+               still downloading is listed but cannot be picked yet. */
+            ImGui::PushID(i);
+            ImGui::BeginDisabled(e.pending);
+            if (ImGui::Selectable(e.displayName, sel) && !sel) {
+                skinPick(e.id, activeId, ctx);
+            }
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    } else {
+        s_skin3dPopupWasOpen = false;
+    }
+    if (s_skinLoadFailed) {
+        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
+                           "%s", langGetText(STR_DLGSKIN_LOADERR));
+    }
+}
+
+/* Turning the 3D view on, and how the ground and the corner map look in it.
+   The game reads the view's setting each frame, so a tick in a game changes
+   the view at once where the GPU renderer is running; where it is not, the
+   renderer is chosen at the next start. */
+static void view3dViewSection() {
+    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_3D_VIEW));
+    bool view3d = (bool)gameFrontView3d;
+    /* Tried at this start and it cannot be drawn here: the control is
+       shown but cannot be changed, with the reason under it. */
+    bool never = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
+    ImGui::BeginDisabled(never);
+    if (ImGui::Checkbox("3D view (prototype)", &view3d)) {
+        gameFrontView3d = view3d;
+        gameFrontSaveCurrentPrefs();
+    }
+    ImGui::EndDisabled();
+    view3dHelpTooltip("Shows the game in 3D with a camera that follows your "
+                     "tank. F3 switches it, on the menu and in the lobby as "
+                     "in a game; Page Up and Page Down "
+                     "move the camera between behind the tank and straight "
+                     "above it, and the map's zoom keys, or Ctrl with the "
+                     "mouse wheel, bring it nearer or further, going on up "
+                     "to the view from above when it is as far as it goes. The arrow "
+                     "keys move the camera off the tank and C or Home bring "
+                     "it back; drag with the right mouse button to look "
+                     "round.");
+    /* Wrapped and dimmed the way the other notes in this dialog are. */
+    const char *note = nullptr;
+    if (never) {
+        note = "The 3D view is not available on this computer.";
+    } else if (gameFrontView3d && !sdl3DrawScene3dAvailable()) {
+        note = "Restart WinBolo to use the 3D view.";
+    }
+    if (note != nullptr) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() +
+                               ImGui::GetFontSize() * 20.0f);
+        ImGui::TextDisabled("%s", note);
+        ImGui::PopTextWrapPos();
+    }
+    bool tiles = (bool)gameFrontView3dTiles;
+    if (ImGui::Checkbox("Classic tiles on the 3D ground", &tiles)) {
+        gameFrontView3dTiles = tiles;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip("Off, the 3D ground is painted. On, each square "
+                     "wears the tile the classic view draws.");
+    bool grid = (bool)gameFrontView3dGrid;
+    if (ImGui::Checkbox("Faint grid on the ground", &grid)) {
+        gameFrontView3dGrid = grid;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip("A faint line along the edges of the map's "
+                     "squares, to judge distance by.");
+    /* The same size the grip on the corner map's top right corner sets,
+       shown as whichever of the three it is nearest. */
+    const char *sizes[] = { "Small", "Medium", "Large" };
+    int size = scene3dInsetNearestChoice(gameFrontView3dInsetSize);
+    settingsLabelBefore("Corner map size");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    if (ImGui::Combo("##view3dInsetSize", &size, sizes, SCENE3D_INSET_SIZES)) {
+        gameFrontView3dInsetSize = scene3dInsetChoiceSize(size);
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip("The small classic map on the left of the 3D "
+                     "view. It can also be resized by dragging the "
+                     "grip on its top right corner, zoomed with the "
+                     "mouse wheel and moved by dragging; a double "
+                     "click puts it back on your tank. It is never "
+                     "more than a third of the window's smaller side.");
+}
+
+/* Where the camera starts, how it turns and how it looks down. */
+static void view3dCameraSection() {
+    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_3D_CAMERA));
+    const char *opens[] = { "Where I left it", "Behind the tank", "Straight above" };
+    int open = gameFrontView3dOpen;
+    settingsLabelBefore("Camera when a game opens");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    if (ImGui::Combo("##view3dOpens", &open, opens, 3)) {
+        gameFrontView3dOpen = open;
+        gameFrontSaveCurrentPrefs();
+    }
+    bool northUp = (bool)gameFrontView3dNorthUp;
+    if (ImGui::Checkbox("Keep north up", &northUp)) {
+        gameFrontView3dNorthUp = northUp;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip("The camera never turns with your tank: north "
+                     "stays at the top however close in it is, and "
+                     "close in it looks at the tank from higher up. "
+                     "Dragging with the right mouse button still "
+                     "looks round, and the scroll keys still move "
+                     "the camera.");
+    const char *sliderLabels[] = { "Smooth the camera's turns",
+                                   "Angle from high up" };
+    const float sliderX = view3dSliderX(sliderLabels, 2);
+    char value[32];
+    float turnTime = gameFrontView3dTurnTime;
+    /* The disable takes in the label and the value as well as the slider,
+       so the row greys out as one. */
+    ImGui::BeginDisabled(northUp);
+    view3dSliderLabel(sliderLabels[0], sliderX);
+    if (ImGui::SliderFloat("##view3dTurnTime", &turnTime,
+                           0.0f, VIEW3D_TURN_TIME_MAX, "",
+                           ImGuiSliderFlags_AlwaysClamp)) {
+        gameFrontView3dTurnTime = turnTime;
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
+    view3dHelpTooltip("How long the camera behind your tank takes to "
+                     "come round when the tank turns. At 0 it turns "
+                     "with the tank at once. Higher, it starts and "
+                     "stops gently and you see the tank turn before "
+                     "the view follows.");
+    SDL_snprintf(value, sizeof(value), "%.2f s", (double)turnTime);
+    view3dSliderValue(value);
+    ImGui::EndDisabled();
+    float topAngle = gameFrontView3dTopAngle;
+    view3dSliderLabel(sliderLabels[1], sliderX);
+    if (ImGui::SliderFloat("##view3dTopAngle", &topAngle,
+                           VIEW3D_TOP_ANGLE_MIN, VIEW3D_TOP_ANGLE_MAX,
+                           "", ImGuiSliderFlags_AlwaysClamp)) {
+        gameFrontView3dTopAngle = topAngle;
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
+    view3dHelpTooltip("How steeply the camera looks down when it is "
+                     "as far out as it goes. 90 is straight down; "
+                     "lower tilts the view, with north still at the "
+                     "top.");
+    SDL_snprintf(value, sizeof(value), "%.0f deg", (double)topAngle);
+    view3dSliderValue(value);
+    bool shake = (bool)gameFrontView3dShake;
+    if (ImGui::Checkbox("Camera shakes at explosions", &shake)) {
+        gameFrontView3dShake = shake;
+        gameFrontSaveCurrentPrefs();
+    }
+}
+
+/* What the 3D view draws over the scene to tell the player what the classic
+   view shows in other ways. */
+static void view3dMarkersSection() {
+    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_3D_MARKERS));
+    bool armour = (bool)gameFrontView3dHudArmour;
+    if (ImGui::Checkbox("Armour bar over my tank", &armour)) {
+        gameFrontView3dHudArmour = armour;
+        gameFrontSaveCurrentPrefs();
+    }
+    bool arrows = (bool)gameFrontView3dHudArrows;
+    if (ImGui::Checkbox("Arrows to allies and to my pillboxes and bases", &arrows)) {
+        gameFrontView3dHudArrows = arrows;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip("At the edge of the 3D scene, pointing to allied "
+                     "tanks you are being shown and to your own "
+                     "pillboxes and bases that are out of the picture.");
+    bool builder = (bool)gameFrontView3dHudBuilder;
+    if (ImGui::Checkbox("Marker over my builder", &builder)) {
+        gameFrontView3dHudBuilder = builder;
+        gameFrontSaveCurrentPrefs();
+    }
+    bool baseStock = (bool)gameFrontView3dHudBaseStock;
+    if (ImGui::Checkbox("Stock bars over the nearest base", &baseStock)) {
+        gameFrontView3dHudBaseStock = baseStock;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip("Shells, mines and armour, each with its icon, "
+                     "over the base whose stock the status panel "
+                     "shows: the nearest neutral or allied base in "
+                     "reach.");
+    bool pillArmour = (bool)gameFrontView3dHudPillArmour;
+    if (ImGui::Checkbox("Armour bars over pillboxes", &pillArmour)) {
+        gameFrontView3dHudPillArmour = pillArmour;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip("A bar over each pillbox in sight for the "
+                     "armour it has left, which the classic view "
+                     "shows in how the pillbox is drawn.");
+    bool baseBeams = (bool)gameFrontView3dHudBaseBeams;
+    if (ImGui::Checkbox("Light beams over bases", &baseBeams)) {
+        gameFrontView3dHudBaseBeams = baseBeams;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip("A thin column of light over each base near "
+                     "your tank, in the base's colour: yellow for "
+                     "nobody's, green for yours or an ally's, red for "
+                     "an enemy's. It shows over walls and fades as "
+                     "the camera goes up. The Log Viewer follows "
+                     "this too.");
+}
+
+/* The clouds, the smoke from the player's tank and the flags on tanks. */
+static void view3dSkySection() {
+    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_3D_SKY));
+    bool clouds = (bool)gameFrontView3dClouds;
+    if (ImGui::Checkbox("Clouds", &clouds)) {
+        gameFrontView3dClouds = clouds;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip("Little clouds drifting over the map, seen "
+                     "from above with their shadows on the ground "
+                     "when the camera is high. Not at low quality. "
+                     "The Log Viewer follows this too.");
+    /* Indented and disabled under its parent: with clouds off there are none
+       to see overhead. */
+    ImGui::Indent();
+    ImGui::BeginDisabled(!clouds);
+    bool overhead = (bool)gameFrontView3dCloudsOverhead;
+    if (ImGui::Checkbox("Clouds overhead when the camera is below them",
+                        &overhead)) {
+        gameFrontView3dCloudsOverhead = overhead;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip("The same clouds seen from below, in the sky "
+                     "over the map, when the camera is lower than "
+                     "they are. They cast no shadows. The Log "
+                     "Viewer follows this too.");
+    ImGui::EndDisabled();
+    ImGui::Unindent();
+    bool tankSmoke = (bool)gameFrontView3dTankSmoke;
+    if (ImGui::Checkbox("Smoke from my tank when damaged", &tankSmoke)) {
+        gameFrontView3dTankSmoke = tankSmoke;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip("Smoke trails from your tank once it has lost "
+                     "a quarter of its armour, thicker and darker "
+                     "the less it has left. Only your own tank: "
+                     "other tanks never smoke in a game. Not at low "
+                     "quality.");
+    bool tankFlags = (bool)gameFrontView3dTankFlags;
+    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_3D_TANK_FLAGS),
+                        &tankFlags)) {
+        gameFrontView3dTankFlags = tankFlags;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip(langGetText(STR_DLGSETTINGS_3D_TANK_FLAGS_TIP));
+}
+
+extern "C" void imguiSettingsRender3dTab(SettingsRenderCtx *ctx) {
+    view3dQuality();
+    view3dSkinPicker(ctx);
+    view3dViewSection();
+    view3dCameraSection();
+    view3dMarkersSection();
+    view3dSkySection();
+    view3dSightAndFocus();
+}
+#endif
+
 /* -------------------------------------------------------
  * Sound tab — the audio controls shared by the pre-game dialog and
  * the in-game overlay: the sound effect, background sound and
@@ -2295,14 +2497,9 @@ static void hostingViewRow(const char *id, langid label, int *policy,
     ImGui::PopID();
 }
 
-/* The label to the left of a value field, as the Display tab draws its
- * rows: text first, then the widget on the same line under a hidden "##"
- * label. ImGui's own label goes to the right of a widget, which is where a
- * checkbox keeps it and where a number, a path or a choice should not. */
+/* The label to the left of a value field (settingsLabelBefore). */
 static void hostingLabel(langid label) {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(langGetText(label));
-    ImGui::SameLine();
+    settingsLabelBefore(langGetText(label));
 }
 
 /* -------------------------------------------------------
@@ -3056,12 +3253,19 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
         /* Controller tab cycling: shoulder buttons (or the Steam menu-tab
            actions where the pad is hidden from SDL) step through the visible
            tabs, skipping any that aren't present and wrapping at the ends. */
-        enum { STAB_GENERAL, STAB_DISPLAY, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
+        enum { STAB_GENERAL, STAB_DISPLAY, STAB_3D, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
         static int s_pgActiveTab = STAB_GENERAL;
         static int s_pgForceTab  = -1;
         bool present[STAB_COUNT];
         present[STAB_GENERAL] = true;
         present[STAB_DISPLAY] = true;
+        /* The 3D view's settings, wherever the 3D view is built; the touch
+           layout has no 3D view to set. */
+#if defined(WINBOLO_SCENE3D)
+        present[STAB_3D]      = !uiModeIsTablet();
+#else
+        present[STAB_3D]      = false;
+#endif
         present[STAB_SOUND]   = true;
         present[STAB_GAMEHUD] = true;
         /* Mobile can host too; a browser tab can't listen for connections. */
@@ -3099,7 +3303,11 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
             }
         }
 
-        if (ImGui::BeginTabBar("##settingsTabs")) {
+        /* With nine tabs the bar is wider than a 1280-wide window: it scrolls,
+           so every name is shown whole, and the chosen tab is brought into
+           view. */
+        if (ImGui::BeginTabBar("##settingsTabs",
+                               ImGuiTabBarFlags_FittingPolicyScroll)) {
             if (ImGui::BeginTabItem(langGetText(STR_DLGLOBBY_CHAT_GENERAL), nullptr,
                     s_pgForceTab == STAB_GENERAL ? ImGuiTabItemFlags_SetSelected : 0)) {
                 s_pgActiveTab = STAB_GENERAL;
@@ -3146,6 +3354,17 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
+#if defined(WINBOLO_SCENE3D)
+            if (present[STAB_3D] &&
+                ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_3D), nullptr,
+                    s_pgForceTab == STAB_3D ? ImGuiTabItemFlags_SetSelected : 0)) {
+                s_pgActiveTab = STAB_3D;
+                ImGui::BeginChild("##view3dPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                imguiSettingsRender3dTab(&ctx);
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+#endif
             if (ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_SOUND), nullptr,
                     s_pgForceTab == STAB_SOUND ? ImGuiTabItemFlags_SetSelected : 0)) {
                 s_pgActiveTab = STAB_SOUND;

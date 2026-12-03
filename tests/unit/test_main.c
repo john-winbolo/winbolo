@@ -67,6 +67,7 @@ static const UnitTestEntry s_tests[] = {
     { "sp_frame_queue_keeps_departed_player_gone", run_sp_frame_queue_keeps_departed_player_gone },
     { "prefs_document_roundtrip",        run_prefs_document_roundtrip        },
     { "prefs_keys_roundtrip",            run_prefs_keys_roundtrip            },
+    { "prefs_view3d_roundtrip",          run_prefs_view3d_roundtrip          },
     { "prefs_doc_roundtrip",             run_prefs_doc_roundtrip             },
     { "prefs_doc_defaults",              run_prefs_doc_defaults              },
     { "prefs_doc_special_chars",         run_prefs_doc_special_chars         },

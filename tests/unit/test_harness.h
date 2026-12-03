@@ -138,6 +138,7 @@ int run_sp_frame_queue_resets_on_map_change(void);
 int run_sp_frame_queue_keeps_departed_player_gone(void);
 int run_prefs_document_roundtrip(void);
 int run_prefs_keys_roundtrip(void);
+int run_prefs_view3d_roundtrip(void);
 int run_prefs_doc_roundtrip(void);
 int run_prefs_doc_defaults(void);
 int run_prefs_doc_special_chars(void);

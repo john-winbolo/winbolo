@@ -5957,6 +5957,7 @@ set(_unit_test_names
     sp_frame_queue_keeps_departed_player_gone
     prefs_document_roundtrip
     prefs_keys_roundtrip
+    prefs_view3d_roundtrip
     prefs_doc_roundtrip
     prefs_doc_defaults
     prefs_doc_special_chars

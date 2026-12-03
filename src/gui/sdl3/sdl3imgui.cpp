@@ -2031,7 +2031,8 @@ static void view3dToggle(void) {
     }
     s_view3dNoticeText = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER
         ? kView3dNever
-        : "Turn the 3D view on in Settings, then restart WinBolo to use it.";
+        : "Turn the 3D view on in Settings, 3D (Experimental), then restart "
+          "WinBolo to use it.";
     s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
 }
 
@@ -10842,14 +10843,22 @@ static void renderSettingsPanel(ClientSim *cs) {
     /* Controller tab cycling: shoulder buttons (or the Steam menu-tab actions
        where the pad is hidden from SDL) step through the tabs, wrapping at the
        ends.  Every in-game tab is present except Hosting in the web build,
-       where a browser tab can't listen for connections, and Steam Workshop
-       anywhere Steam's Workshop is not running. */
-    enum { STAB_GENERAL, STAB_DISPLAY, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
+       where a browser tab can't listen for connections, Steam Workshop
+       anywhere Steam's Workshop is not running, and 3D where there is no 3D
+       view. */
+    enum { STAB_GENERAL, STAB_DISPLAY, STAB_3D, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
     static int s_igActiveTab = STAB_GENERAL;
     static int s_igForceTab  = -1;
     bool present[STAB_COUNT];
     present[STAB_GENERAL]  = true;
     present[STAB_DISPLAY]  = true;
+    /* The 3D view's settings, wherever the 3D view is built; the touch layout
+       has no 3D view to set. */
+#if defined(WINBOLO_SCENE3D)
+    present[STAB_3D]       = !uiModeIsTablet();
+#else
+    present[STAB_3D]       = false;
+#endif
     present[STAB_SOUND]    = true;
     present[STAB_CONTROLS] = true;
     present[STAB_GAMEHUD]  = true;
@@ -10876,7 +10885,11 @@ static void renderSettingsPanel(ClientSim *cs) {
         }
     }
 
-    if (ImGui::BeginTabBar("##settingsTabs")) {
+    /* With nine tabs the bar is wider than a 1280-wide window: it scrolls,
+       so every name is shown whole, and the chosen tab is brought into
+       view. */
+    if (ImGui::BeginTabBar("##settingsTabs",
+                           ImGuiTabBarFlags_FittingPolicyScroll)) {
         if (ImGui::BeginTabItem(langGetText(STR_DLGLOBBY_CHAT_GENERAL), nullptr,
                 s_igForceTab == STAB_GENERAL ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_GENERAL;
@@ -10904,6 +10917,17 @@ static void renderSettingsPanel(ClientSim *cs) {
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
+#if defined(WINBOLO_SCENE3D)
+        if (present[STAB_3D] &&
+            ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_3D), nullptr,
+                s_igForceTab == STAB_3D ? ImGuiTabItemFlags_SetSelected : 0)) {
+            s_igActiveTab = STAB_3D;
+            ImGui::BeginChild("##view3dPanelIG", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            imguiSettingsRender3dTab(&ctx);
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+#endif
         if (ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_SOUND), nullptr,
                 s_igForceTab == STAB_SOUND ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_SOUND;

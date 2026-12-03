@@ -3846,6 +3846,13 @@
 #define STR_MAPPREVIEW_3D_NEVER                  4050
 #define STR_DLGSETTINGS_3D_TANK_FLAGS            4051
 #define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4052
+/* The Settings dialog's tab for the 3D view, and the headings its settings are
+ * grouped under below the quality and the skin. */
+#define STR_DLGSETTINGS_TAB_3D                   4053
+#define STR_DLGSETTINGS_3D_VIEW                  4054
+#define STR_DLGSETTINGS_3D_CAMERA                4055
+#define STR_DLGSETTINGS_3D_MARKERS               4056
+#define STR_DLGSETTINGS_3D_SKY                   4057
 
 /* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
  * the AI players or of the whole game began or ended). {player} is the player
