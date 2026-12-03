@@ -2098,7 +2098,7 @@ STR_DLGWELCOME_PRACTICE=練習
 STR_DLGSETTINGS_FULLSCREEN=フルスクリーン
 STR_DLGSETTINGS_FULLSCREEN_TIP=ポップアップウィンドウではなく、画面全体に表示します。\n次回の起動でも記憶されます。
 # Settings > Display > Frame rate: the two choices that are words, and the help line
-STR_FRAMELIMIT_MATCH_DISPLAY=ディスプレイに合わせる
+STR_FRAMELIMIT_MATCH_DISPLAY=ディスプレイのリフレッシュレートに合わせる
 STR_FRAMELIMIT_UNLIMITED=無制限
 STR_FRAMELIMIT_HELP=30 は消費電力が少なく、自分がホストするゲームでコンピュータープレイヤーに使える時間が増えます。無制限は CPU コアを 1 つ丸ごと使います。
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Newswire 透明度

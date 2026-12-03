@@ -2098,7 +2098,7 @@ STR_DLGWELCOME_PRACTICE=Práctica
 STR_DLGSETTINGS_FULLSCREEN=Pantalla completa
 STR_DLGSETTINGS_FULLSCREEN_TIP=Llena toda la pantalla en vez de ejecutarse en una\nventana. Se recuerda para la próxima vez.
 # Settings > Display > Frame rate: the two choices that are words, and the help line
-STR_FRAMELIMIT_MATCH_DISPLAY=Igual que la pantalla
+STR_FRAMELIMIT_MATCH_DISPLAY=Frecuencia de la pantalla
 STR_FRAMELIMIT_UNLIMITED=Ilimitado
 STR_FRAMELIMIT_HELP=30 consume menos energía y deja más tiempo a los jugadores del ordenador en una partida que alojas. Ilimitado usa un núcleo entero de la CPU.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Transparencia del newswire

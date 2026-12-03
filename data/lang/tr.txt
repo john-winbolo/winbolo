@@ -2097,9 +2097,9 @@ STR_DLGWELCOME_PRACTICE=Pratik
 STR_DLGSETTINGS_FULLSCREEN=Tam Ekran
 STR_DLGSETTINGS_FULLSCREEN_TIP=Pencerede çalışmak yerine tüm ekranı kaplar.\nBir sonraki sefer için hatırlanır.
 # Settings > Display > Frame rate: the two choices that are words, and the help line
-STR_FRAMELIMIT_MATCH_DISPLAY=Ekranla aynı
+STR_FRAMELIMIT_MATCH_DISPLAY=Ekranın yenileme hızı
 STR_FRAMELIMIT_UNLIMITED=Sınırsız
-STR_FRAMELIMIT_HELP=30 daha az güç kullanır ve barındırdığınız oyunda bilgisayar oyuncularına daha fazla zaman bırakır. Sınırsız, bir CPU çekirdeğinin tamamını kullanır.
+STR_FRAMELIMIT_HELP=30 seçeneği daha az güç kullanır ve barındırdığınız oyunda bilgisayar oyuncularına daha fazla zaman bırakır. Sınırsız seçeneği bir işlemci çekirdeğinin tamamını kullanır.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Newswire Saydamlığı
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Tam ekran görünümünün altındaki newswire'ın\nardından haritanın ne kadarı göründüğü. 0%\ntam opak demektir, kaydırıcı ise 90% noktasında\ndurur; böylece tamamen görünmez yapılamaz.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Newswire'ı Otomatik Gizle

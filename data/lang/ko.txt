@@ -2096,7 +2096,7 @@ STR_DLGWELCOME_PRACTICE=연습
 STR_DLGSETTINGS_FULLSCREEN=전체 화면
 STR_DLGSETTINGS_FULLSCREEN_TIP=창 안이 아니라 화면 전체를 채웁니다.\n다음에도 이 설정이 기억됩니다.
 # Settings > Display > Frame rate: the two choices that are words, and the help line
-STR_FRAMELIMIT_MATCH_DISPLAY=디스플레이에 맞춤
+STR_FRAMELIMIT_MATCH_DISPLAY=디스플레이 주사율에 맞춤
 STR_FRAMELIMIT_UNLIMITED=무제한
 STR_FRAMELIMIT_HELP=30은 전력을 덜 쓰고, 직접 호스트하는 게임에서 컴퓨터 플레이어가 쓸 시간이 늘어납니다. 무제한은 CPU 코어 하나를 전부 사용합니다.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Newswire 투명도

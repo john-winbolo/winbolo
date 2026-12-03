@@ -2092,9 +2092,9 @@ STR_DLGWELCOME_PRACTICE=Trening
 STR_DLGSETTINGS_FULLSCREEN=Pełny ekran
 STR_DLGSETTINGS_FULLSCREEN_TIP=Wypełnia cały ekran zamiast działać w oknie.\nZapamiętywane na następny raz.
 # Settings > Display > Frame rate: the two choices that are words, and the help line
-STR_FRAMELIMIT_MATCH_DISPLAY=Zgodnie z ekranem
+STR_FRAMELIMIT_MATCH_DISPLAY=Odświeżanie ekranu
 STR_FRAMELIMIT_UNLIMITED=Bez limitu
-STR_FRAMELIMIT_HELP=30 zużywa mniej energii i zostawia więcej czasu graczom komputerowym w grze, którą hostujesz. Bez limitu zajmuje cały rdzeń procesora.
+STR_FRAMELIMIT_HELP=30 zużywa mniej energii i zostawia więcej czasu graczom komputerowym w grze, którą hostujesz. „Bez limitu” obciąża cały rdzeń procesora.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Przezroczystość newswire
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Ile mapy prześwituje przez newswire wzdłuż dołu\nwidoku pełnoekranowego. 0% oznacza pełne krycie,\na suwak zatrzymuje się na 90%, więc nie można go\nzrobić niewidocznym.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Auto-ukrywanie newswire

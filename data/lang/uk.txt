@@ -2099,7 +2099,7 @@ STR_DLGSETTINGS_FULLSCREEN_TIP=Заповнює весь екран заміст
 # Settings > Display > Frame rate: the two choices that are words, and the help line
 STR_FRAMELIMIT_MATCH_DISPLAY=За частотою екрана
 STR_FRAMELIMIT_UNLIMITED=Необмежено
-STR_FRAMELIMIT_HELP=30 витрачає менше енергії й залишає більше часу комп'ютерним гравцям у грі, яку запускаєте ви. «Необмежено» займає ціле ядро процесора.
+STR_FRAMELIMIT_HELP=30 витрачає менше енергії й залишає більше часу комп'ютерним гравцям у грі, яку запускаєте ви. «Необмежено» завантажує ціле ядро процесора.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Прозорість newswire
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Наскільки карта просвічує крізь newswire вздовж\nнизу вигляду на весь екран. 0% означає повну\nнепрозорість, а повзунок зупиняється на 90%, тож\nзробити її невидимою не можна.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Автоприховування newswire

@@ -2095,7 +2095,7 @@ STR_DLGWELCOME_PRACTICE=練習
 STR_DLGSETTINGS_FULLSCREEN=全螢幕
 STR_DLGSETTINGS_FULLSCREEN_TIP=鋪滿整個螢幕，而不是顯示在視窗中。\n下次會記住這個設定。
 # Settings > Display > Frame rate: the two choices that are words, and the help line
-STR_FRAMELIMIT_MATCH_DISPLAY=與顯示器一致
+STR_FRAMELIMIT_MATCH_DISPLAY=配合顯示器更新率
 STR_FRAMELIMIT_UNLIMITED=無限制
 STR_FRAMELIMIT_HELP=30 更省電，並在自己託管的遊戲中為電腦玩家留出更多時間。無限制會佔用一整個 CPU 核心。
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Newswire 透明度

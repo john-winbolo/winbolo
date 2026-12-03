@@ -2097,7 +2097,7 @@ STR_DLGWELCOME_PRACTICE=Training
 STR_DLGSETTINGS_FULLSCREEN=Volledig scherm
 STR_DLGSETTINGS_FULLSCREEN_TIP=Vult het hele scherm in plaats van in een venster te draaien.\nWordt onthouden voor de volgende keer.
 # Settings > Display > Frame rate: the two choices that are words, and the help line
-STR_FRAMELIMIT_MATCH_DISPLAY=Gelijk aan scherm
+STR_FRAMELIMIT_MATCH_DISPLAY=Schermfrequentie
 STR_FRAMELIMIT_UNLIMITED=Onbeperkt
 STR_FRAMELIMIT_HELP=30 gebruikt minder stroom en laat meer tijd over voor computerspelers in een spel dat je host. Onbeperkt gebruikt een hele CPU-kern.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Newswire-transparantie
