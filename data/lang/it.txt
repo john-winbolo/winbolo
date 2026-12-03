@@ -2098,6 +2098,10 @@ STR_DLGWELCOME_PRACTICE=Allenamento
 # Impostazioni Schermo e audio: schermo intero e i pannelli HUD della mappa
 STR_DLGSETTINGS_FULLSCREEN=Schermo intero
 STR_DLGSETTINGS_FULLSCREEN_TIP=Riempie tutto lo schermo invece di funzionare in una\nfinestra. Viene ricordato per la prossima volta.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=Come lo schermo
+STR_FRAMELIMIT_UNLIMITED=Illimitato
+STR_FRAMELIMIT_HELP=30 consuma meno energia e lascia più tempo ai giocatori controllati dal computer in una partita che ospiti. Illimitato usa un intero core della CPU.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Trasparenza del newswire
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Quanto della mappa si vede attraverso il newswire in\nbasso nella vista a schermo intero. 0% è opaco, e il\ncursore si ferma al 90% così non può diventare invisibile.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Nascondi Newswire automaticamente

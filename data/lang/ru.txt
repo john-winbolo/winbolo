@@ -2095,6 +2095,10 @@ STR_DLGWELCOME_PRACTICE=Тренировка
 # Настройки «Экран и звук»: полноэкранный режим и HUD-панели карты
 STR_DLGSETTINGS_FULLSCREEN=Полноэкранный режим
 STR_DLGSETTINGS_FULLSCREEN_TIP=Заполняет весь экран вместо работы в окне.\nЗапоминается для следующего раза.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=По частоте экрана
+STR_FRAMELIMIT_UNLIMITED=Без ограничений
+STR_FRAMELIMIT_HELP=30 расходует меньше энергии и оставляет больше времени компьютерным игрокам в игре, которую запускаете вы. «Без ограничений» занимает целое ядро процессора.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Прозрачность newswire
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Насколько карта просвечивает сквозь newswire\nвдоль низа полноэкранного вида. 0% означает\nполную непрозрачность, а ползунок останавливается\nна 90%, чтобы её нельзя было сделать невидимой.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Автоскрытие newswire

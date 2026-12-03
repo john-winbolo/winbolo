@@ -2097,6 +2097,10 @@ STR_DLGWELCOME_PRACTICE=Práctica
 # Ajustes de Pantalla y sonido: pantalla completa y los paneles HUD del mapa
 STR_DLGSETTINGS_FULLSCREEN=Pantalla completa
 STR_DLGSETTINGS_FULLSCREEN_TIP=Llena toda la pantalla en vez de ejecutarse en una\nventana. Se recuerda para la próxima vez.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=Igual que la pantalla
+STR_FRAMELIMIT_UNLIMITED=Ilimitado
+STR_FRAMELIMIT_HELP=30 consume menos energía y deja más tiempo a los jugadores del ordenador en una partida que alojas. Ilimitado usa un núcleo entero de la CPU.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Transparencia del newswire
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Cuánto se ve el mapa a través del newswire en la parte\ninferior de la vista a pantalla completa. 0% es opaco,\ny el deslizador se detiene en 90% para que no pueda\nhacerse invisible.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Ocultar el newswire automáticamente

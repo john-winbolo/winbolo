@@ -2096,6 +2096,10 @@ STR_DLGWELCOME_PRACTICE=Träning
 # Display & Sound settings: full screen and the map's HUD panels
 STR_DLGSETTINGS_FULLSCREEN=Helskärm
 STR_DLGSETTINGS_FULLSCREEN_TIP=Fyller hela skärmen istället för att köra i ett fönster.\nSparas till nästa gång.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=Samma som skärmen
+STR_FRAMELIMIT_UNLIMITED=Obegränsat
+STR_FRAMELIMIT_HELP=30 drar mindre ström och ger mer tid åt datorspelare i ett spel du är värd för. Obegränsat använder en hel CPU-kärna.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Newswire-genomskinlighet
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Hur mycket av kartan som syns genom newswiren längs\nnederkanten av helskärmsvyn. 0% är heltäckande, och\nreglaget stannar vid 90% så den inte kan göras osynlig.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Dölj newswiren automatiskt

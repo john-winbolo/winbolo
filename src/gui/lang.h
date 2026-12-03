@@ -1892,6 +1892,11 @@
 #define STR_DLGSETTINGS_STATUS_TRANSPARENCY 2020
 #define STR_DLGSETTINGS_STATUS_TRANSPARENCY_TIP 2021
 #define STR_DLGSETTINGS_FULLSCREEN_TIP      2022
+/* Settings > Display > Frame rate: the two choices that are words, and the
+   help line. The choices 60 and 30 are numbers and are not strings. */
+#define STR_FRAMELIMIT_MATCH_DISPLAY        4047
+#define STR_FRAMELIMIT_UNLIMITED            4048
+#define STR_FRAMELIMIT_HELP                 4049
 /* Item view caption — the corner label and the full screen map's caption */
 #define STR_ITEMVIEW_PILL                   2023
 #define STR_ITEMVIEW_BASE                   2024

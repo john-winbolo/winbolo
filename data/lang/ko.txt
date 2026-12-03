@@ -2095,6 +2095,10 @@ STR_DLGWELCOME_PRACTICE=연습
 # Display & Sound settings: full screen and the map's HUD panels
 STR_DLGSETTINGS_FULLSCREEN=전체 화면
 STR_DLGSETTINGS_FULLSCREEN_TIP=창 안이 아니라 화면 전체를 채웁니다.\n다음에도 이 설정이 기억됩니다.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=디스플레이에 맞춤
+STR_FRAMELIMIT_UNLIMITED=무제한
+STR_FRAMELIMIT_HELP=30은 전력을 덜 쓰고, 직접 호스트하는 게임에서 컴퓨터 플레이어가 쓸 시간이 늘어납니다. 무제한은 CPU 코어 하나를 전부 사용합니다.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Newswire 투명도
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=전체 화면 하단의 Newswire 사이로 맵이 얼마나 비쳐\n보이는지를 정합니다. 0%면 불투명하며, 슬라이더는\n90%까지만 움직여 완전히 투명해지지는 않습니다.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Newswire 자동 숨기기

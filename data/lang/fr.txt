@@ -2096,6 +2096,10 @@ STR_DLGWELCOME_PRACTICE=Entraînement
 # Paramètres Affichage et son : plein écran et les panneaux HUD de la carte
 STR_DLGSETTINGS_FULLSCREEN=Plein écran
 STR_DLGSETTINGS_FULLSCREEN_TIP=Remplit tout l'écran au lieu de s'exécuter dans une\nfenêtre. Mémorisé pour la prochaine fois.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=Selon l'écran
+STR_FRAMELIMIT_UNLIMITED=Illimité
+STR_FRAMELIMIT_HELP=30 consomme moins d'énergie et laisse plus de temps aux joueurs ordinateur dans une partie que vous hébergez. Illimité utilise un cœur de processeur entier.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Transparence du newswire
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Quelle part de la carte apparaît à travers le newswire\nen bas de la vue plein écran. 0% est opaque, et le\ncurseur s'arrête à 90% pour qu'il ne soit jamais invisible.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Masquer auto. le newswire
