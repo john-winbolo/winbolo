@@ -123,7 +123,7 @@ STR_DLGTRACKER_TRACKERPORT=Tracker Port:
 STR_DLGSYSINFO_TITLE=System Info
 STR_DLGSYSINFO_CPUUSAGE=CPU Usage:
 STR_DLGSYSINFO_SIMMODELING=Sim Modeling:
-STR_DLGSYSINFO_COMPROCESSING=Com Processing:
+STR_DLGSYSINFO_NETWORK=Network:
 STR_DLGSYSINFO_TOTAL=Total:
 
 # TCP/IP setup dialog
@@ -231,6 +231,8 @@ NETERR_MAPSERIALIZE=The server was unable to prepare the map data. Please try ag
 STR_DLGSYSINFO_FRAMERATE=Frame Rate:
 STR_DLGSYSINFO_GRAPHICS=Graphics:
 STR_DLGSYSINFO_AITANKS=AI Tanks:
+STR_DLGSYSINFO_HOSTSERVER=Hosted Server:
+STR_DLGSYSINFO_HOSTSERVER_TIP=The time the server this game hosts spends on its ticks: its network work, the simulation and the computer players' brains. It is not part of the Total above.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Server:

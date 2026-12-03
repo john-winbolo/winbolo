@@ -74,10 +74,6 @@ extern bool drawBusy;
 extern bool winboloQuit;
 extern bool finishedLoop;
 
-extern DWORD dwSysFrameTotal;
-extern DWORD dwSysGameTotal;
-extern DWORD dwSysBrainTotal;
-
 extern time_t ticks;
 
 /* -------------------------------------------------------
@@ -116,11 +112,6 @@ void windowApplyMenuChecks(ClientSim *cs) {
   clientSimShowMessages(cs, MSG_NETWORK, showNetworkDebugMessages);
   clientSimSetAllowNewPlayers(cs, allowNewPlayers);
 }
-
-int windowGetDrawTime(void) { return (int)dwSysFrameTotal; }
-int windowGetNetTime(void)  { return netGetNetTime(); }
-int windowGetAiTime(void)   { return (int)dwSysBrainTotal; }
-int windowGetSimTime(void)  { return (int)dwSysGameTotal; }
 
 void windowGetKeys(keyItems *value) { *value = keys; }
 void windowSetKeys(keyItems *value) { keys = *value; }

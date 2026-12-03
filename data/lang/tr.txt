@@ -118,7 +118,7 @@ STR_DLGTRACKER_TRACKERPORT=İzleyici Portu:
 STR_DLGSYSINFO_TITLE=Sistem Bilgisi
 STR_DLGSYSINFO_CPUUSAGE=İşlemci Kullanımı:
 STR_DLGSYSINFO_SIMMODELING=Simülasyon Modelleme:
-STR_DLGSYSINFO_COMPROCESSING=İletişim İşleme:
+STR_DLGSYSINFO_NETWORK=Ağ:
 STR_DLGSYSINFO_TOTAL=Toplam:
 
 # TCP/IP setup dialog
@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Sunucu harita verisini hazırlayamadı. Lütfen tekrar deney
 STR_DLGSYSINFO_FRAMERATE=Kare Hızı:
 STR_DLGSYSINFO_GRAPHICS=Grafik:
 STR_DLGSYSINFO_AITANKS=YZ Tankları:
+STR_DLGSYSINFO_HOSTSERVER=Barındırılan sunucu:
+STR_DLGSYSINFO_HOSTSERVER_TIP=Bu oyunun barındırdığı sunucunun tiklerine harcadığı süre: ağ işleri, simülasyon ve bilgisayar oyuncularının beyinleri. Yukarıdaki Toplam'a dahil değildir.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Sunucu:

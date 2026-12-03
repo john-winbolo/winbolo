@@ -118,7 +118,7 @@ STR_DLGTRACKER_TRACKERPORT=Port du tracker :
 STR_DLGSYSINFO_TITLE=Infos système
 STR_DLGSYSINFO_CPUUSAGE=Utilisation CPU :
 STR_DLGSYSINFO_SIMMODELING=Modélisation sim :
-STR_DLGSYSINFO_COMPROCESSING=Traitement com :
+STR_DLGSYSINFO_NETWORK=Réseau :
 STR_DLGSYSINFO_TOTAL=Total :
 
 # TCP/IP setup dialog
@@ -238,6 +238,8 @@ NETERR_MAPSERIALIZE=Le serveur n'a pas pu préparer les données de carte. Veuil
 STR_DLGSYSINFO_FRAMERATE=Fréquence d'images :
 STR_DLGSYSINFO_GRAPHICS=Graphismes :
 STR_DLGSYSINFO_AITANKS=Tanks IA :
+STR_DLGSYSINFO_HOSTSERVER=Serveur hébergé :
+STR_DLGSYSINFO_HOSTSERVER_TIP=Le temps que le serveur hébergé par cette partie passe sur ses ticks : le travail réseau, la simulation et les cerveaux des joueurs ordinateur. Il ne fait pas partie du Total ci-dessus.
 
 # Network Info panel additions
 STR_DLGNETINFO_SERVER=Serveur :

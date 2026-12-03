@@ -57,6 +57,7 @@
 #include "client_frontend_tick.h"
 #include "client_frontend_render.h"
 #include "client_frontend_common.h"
+#include "client_frontend_cpu.h"
 #include "client_sim.h"
 #include "frontend.h"
 #include "../../steam/steam_wrapper.h"
@@ -64,6 +65,7 @@
 #include "client_net.h"
 #include "server_sim.h"
 #include "../../server/threads.h"
+#include "../../server/server_lifecycle.h"  /* serverLifecycleGetBusyNs */
 #include "gui_message.h"
 #include "../brainsHandler.h"
 #include "../clientmutex.h"
@@ -178,14 +180,6 @@ labelLen labelTank = lblShort;
 /* SDL timers */
 static SDL_TimerID timerGameID = 0;
 static SDL_TimerID timerFrameID = 0;
-
-/* Stuff for the system info dialog box */
-static DWORD dwSysFrameTotal = 0;
-static DWORD dwSysFrame = 0;
-static DWORD dwSysGameTotal = 0;
-static DWORD dwSysGame = 0;
-static DWORD dwSysBrainTotal = 0;
-static DWORD dwSysBrain = 0;
 
 /* Key Settings */
 keyItems keys;
@@ -819,8 +813,14 @@ int main(int argc, char *argv[]) {
          to the lobby, which keeps the ClientSim and so never reaches
          frontEndSetActiveClientSim. */
       sdl3ImguiNewGame(cs);
+      /* The System Info panel's CPU rows start from this game view. */
+      clientFrontCpuReset(cs, serverLifecycleGetBusyNs());
 
       while (done == FALSE) {
+        /* Once a second, turn the time gathered into the CPU rows. Runs
+           whether or not the game is paused, so the rows keep showing what
+           this loop spends. */
+        clientFrontCpuSample(serverLifecycleGetBusyNs());
         sdl3ImguiProcessEvents(cs);
         steam_run_callbacks();
         workshopSyncPoll();
@@ -888,6 +888,7 @@ int main(int argc, char *argv[]) {
            causing a visible "jump-back" flicker. */
         {
           DWORD tick = SDL_GetTicks();
+          clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
           clientMutexWaitFor();
           if (finishedLoop == FALSE) {
             clientFrontRenderPrepare(cs, tick);
@@ -901,7 +902,7 @@ int main(int argc, char *argv[]) {
           /* The in-window map overview draws from the snapshot the frame
              above filled, now that the lock is off. */
           sdl3DrawFlushOverviewInWindow();
-          dwSysFrame += (SDL_GetTicks() - tick);
+          clientFrontCpuEnd();
         }
         /* Consume the timer signal so it doesn't accumulate */
         SDL_SetAtomicInt(&needsRedraw, 0);
@@ -937,6 +938,8 @@ int main(int argc, char *argv[]) {
       }
       /* Left mid-pass for the lobby: nothing is held outside the loop. */
       statusDrawHoldReset(&statusHold);
+      /* The rows stop reading this ClientSim, which may go from here. */
+      clientFrontCpuReset(NULL, serverLifecycleGetBusyNs());
 
       if (sdlWin) {
         SDL_SetWindowResizable(sdlWin, true);
@@ -1091,6 +1094,7 @@ static void windowRunGameTick(ClientSim *cs) {
   }
 
   ttick = SDL_GetTicks();
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_SIM);
   /* Update the game objects if required */
   if ((ttick - oldTick) > GAME_TICK_LENGTH) {
     while ((ttick - oldTick) > GAME_TICK_LENGTH) {
@@ -1109,16 +1113,16 @@ static void windowRunGameTick(ClientSim *cs) {
       }
     }
   }
-  dwSysGame += (SDL_GetTicks() - ttick);
+  clientFrontCpuEnd();
 
   /* AI */
   if (used == TRUE && inBrain == FALSE && brainRunning == TRUE && clientSimGetNetStatus(cs) != netFailed) {
     clientMutexWaitFor();
     inBrain = TRUE;
     clientMutexRelease();
-    ttick = SDL_GetTicks();
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_AI);
     brainHandlerRun();
-    dwSysBrain += SDL_GetTicks() - ttick;
+    clientFrontCpuEnd();
     clientMutexWaitFor();
     inBrain = FALSE;
     clientMutexRelease();
@@ -1126,12 +1130,6 @@ static void windowRunGameTick(ClientSim *cs) {
 
   if (t2 >= 19) {
     netSecond();
-    dwSysFrameTotal = dwSysFrame;
-    dwSysGameTotal = dwSysGame;
-    dwSysBrainTotal = dwSysBrain;
-    dwSysBrain = 0;
-    dwSysFrame = 0;
-    dwSysGame = 0;
     t2 = 0;
     winboloCC();
   }
@@ -1344,25 +1342,6 @@ void windowApplyMenuChecks(ClientSim *cs) {
   clientSimShowMessages(cs, MSG_AI, showAIMessages);
   clientSimShowMessages(cs, MSG_NETSTATUS, showNetworkStatusMessages);
   clientSimShowMessages(cs, MSG_NETWORK, showNetworkDebugMessages);
-}
-
-/* -------------------------------------------------------
- * Timing info for System Info panel
- * ------------------------------------------------------- */
-int windowGetDrawTime(void) {
-  return (int)dwSysFrameTotal;
-}
-
-int windowGetNetTime(void) {
-  return netGetNetTime();
-}
-
-int windowGetAiTime(void) {
-  return (int)dwSysBrainTotal;
-}
-
-int windowGetSimTime(void) {
-  return (int)dwSysGameTotal;
 }
 
 /* -------------------------------------------------------
@@ -2098,13 +2077,13 @@ void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView,
 }
 
 void frontEndUpdateTankStatusBars(ClientSim *cs, BYTE shells, BYTE mines, BYTE armour, BYTE trees) {
-  DWORD tick = SDL_GetTicks();
   if (!clientFrontIsActiveUiSim(cs)) return;
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
   BYTE fullShells, fullMines, fullArmour, fullTrees;
   clientSimGetTankFullStats(cs, &fullShells, &fullMines, &fullArmour, &fullTrees);
   sdl3DrawStatusTankBars(0, 0, shells, mines, armour, trees,
                          fullShells, fullMines, fullArmour, fullTrees);
-  dwSysFrame += (SDL_GetTicks() - tick);
+  clientFrontCpuEnd();
 }
 
 void frontEndPlaySound(ClientSim *cs, sndEffects value) {
@@ -2156,18 +2135,18 @@ void frontEndStatusTank(ClientSim *cs, BYTE tankNum, tankAlliance ts) {
 void frontEndMessages(ClientSim *cs, char *top, char *bottom) {
   if (!clientFrontIsActiveUiSim(cs)) return;
   if (drawBusy == FALSE) {
-    DWORD tick = SDL_GetTicks();
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
     sdl3DrawMessages(0, 0, top, bottom);
-    dwSysFrame += (SDL_GetTicks() - tick);
+    clientFrontCpuEnd();
   }
 }
 
 void frontEndKillsDeaths(ClientSim *cs, int kills, int deaths) {
   if (!clientFrontIsActiveUiSim(cs)) return;
   if (drawBusy == FALSE) {
-    DWORD tick = SDL_GetTicks();
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
     sdl3DrawKillsDeaths(0, 0, kills, deaths);
-    dwSysFrame += (SDL_GetTicks() - tick);
+    clientFrontCpuEnd();
   }
 }
 
@@ -2185,49 +2164,49 @@ void frontEndStatusBase(ClientSim *cs, BYTE baseNum, baseAlliance bs) {
 }
 
 void frontEndUpdateBaseStatusBars(ClientSim *cs, BYTE shells, BYTE mines, BYTE armour) {
-  DWORD tick = SDL_GetTicks();
   if (!clientFrontIsActiveUiSim(cs)) return;
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
   BYTE fullShells, fullMines, fullArmour;
   clientSimGetBaseFullStats(cs, &fullShells, &fullMines, &fullArmour);
   sdl3DrawStatusBaseBars(0, 0, shells, mines, armour,
                          fullShells, fullMines, fullArmour, FALSE);
-  dwSysFrame += (SDL_GetTicks() - tick);
+  clientFrontCpuEnd();
 }
 
 void frontEndManStatus(ClientSim *cs, bool isDead, TURNTYPE angle) {
-  DWORD tick = SDL_GetTicks();
   if (!clientFrontIsActiveUiSim(cs)) return;
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
   clientMutexWaitFor();
   sdl3DrawSetManStatus(0, 0, isDead, angle);
   clientMutexRelease();
-  dwSysFrame += (SDL_GetTicks() - tick);
+  clientFrontCpuEnd();
 }
 
 void frontEndManClear(ClientSim *cs) {
-  DWORD tick = SDL_GetTicks();
   if (!clientFrontIsActiveUiSim(cs)) return;
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
   clientMutexWaitFor();
   sdl3DrawSetManClear();
   sdl3DrawCopyManStatus(0, 0);
   clientMutexRelease();
-  dwSysFrame += (SDL_GetTicks() - tick);
+  clientFrontCpuEnd();
 }
 
 void frontEndDrawDownload(ClientSim *cs, bool justBlack) {
   if (drawBusy == FALSE) {
-    DWORD tick = SDL_GetTicks();
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
     sdl3DrawDownloadScreen(cs, NULL, justBlack);
     statusDrawHoldRepainted(&statusHold);
-    dwSysFrame += (SDL_GetTicks() - tick);
+    clientFrontCpuEnd();
   }
 }
 
 void frontEndDrawReturningToLobby(ClientSim *cs) {
   if (drawBusy == FALSE) {
-    DWORD tick = SDL_GetTicks();
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
     sdl3DrawReturningToLobby(cs);
     statusDrawHoldRepainted(&statusHold);
-    dwSysFrame += (SDL_GetTicks() - tick);
+    clientFrontCpuEnd();
   }
 }
 
