@@ -213,7 +213,8 @@
 #define SCENE3D_PALI_FX_DUCK_HEAD         171
 #define SCENE3D_PALI_FX_BUBBLE            172
 #define SCENE3D_PALI_FX_CRATER_SMOKE      173
-#define SCENE3D_PAL_COLOURS 174
+#define SCENE3D_PALI_FX_ROAD_FRESH        174
+#define SCENE3D_PAL_COLOURS 175
 /* The colours the shaders read, the first of them; the rest are the
  * builders' alone. */
 #define SCENE3D_PAL_SHADER_COLOURS 61
@@ -393,7 +394,8 @@
   X(FX_DUCK, "FxDuck", SCENE3D_PAL_FX_DUCK) \
   X(FX_DUCK_HEAD, "FxDuckHead", SCENE3D_PAL_FX_DUCK_HEAD) \
   X(FX_BUBBLE, "FxBubble", SCENE3D_PAL_FX_BUBBLE) \
-  X(FX_CRATER_SMOKE, "FxCraterSmoke", SCENE3D_PAL_FX_CRATER_SMOKE)
+  X(FX_CRATER_SMOKE, "FxCraterSmoke", SCENE3D_PAL_FX_CRATER_SMOKE) \
+  X(FX_ROAD_FRESH, "FxRoadFresh", SCENE3D_PAL_FX_ROAD_FRESH)
 
 /* ---- the numbers: each its place among the palette's numbers, a
  * three-number entry (LightKey, LightFill) taking three places ---- */

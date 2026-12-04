@@ -2349,7 +2349,9 @@ int run_scene3d_entities_building(void) {
     count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
     b = builderOf(out, count);
     UT_ASSERT(b != NULL && b->param == SCENE3D_BUILDER_WORK_A);
-    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_PUFF) == 3);
+    /* Three puffs of grit where he works, and six more rolling off the new
+     * surface's edges as it settles (test_scene3d_alive_road.c). */
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_PUFF) == 9);
 
     /* On a slope the boards run from the square's lowest corner, below the
      * ground the wall stands on, to just over the wall's top, which is its

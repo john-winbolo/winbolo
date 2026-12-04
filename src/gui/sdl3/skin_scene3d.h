@@ -285,6 +285,9 @@ typedef struct SkinScene3d {
        splash (BoatSplash On or Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE for
        splashing. */
     int32_t boatSplash;
+    /* Whether a road just laid shows dark and settles (RoadSettle On or
+       Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE for settling. */
+    int32_t roadSettle;
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */

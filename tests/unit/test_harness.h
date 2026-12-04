@@ -6136,6 +6136,8 @@ int run_scene3d_alive_crater_smoke(void);
 /* Splashes of boats taken and left and of a tank going down
  * (test_scene3d_alive_splashes.c). */
 int run_scene3d_alive_splashes(void);
+/* A road just laid settling (test_scene3d_alive_road.c). */
+int run_scene3d_alive_road_settle(void);
 int run_scene3d_ground_flood_chunks(void);
 int run_scene3d_ground_flood_threads(void);
 int run_scene3d_ground_flood_owns(void);

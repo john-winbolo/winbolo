@@ -680,6 +680,16 @@ static float tankOnGround(const Scene3dEntityState *es,
  * sight, that is listed no more has gone down: its hull sinks as a tank's
  * lost on the water does, with no blast, and the water closes over it with
  * a last set of rings FX_SINK_CLOSE of the way through. */
+/* A road just laid (fxRoadSettleOn). The square a builder on foot is seen
+ * to turn into road under him is dark at first, as new surface is, and
+ * settles into the road's own colour over FX_FRESH_LIFE seconds, while grit
+ * rolls out low from its edges. Nothing shows before the square changes.
+ * No more than FX_FRESH_MOST squares are settling at once: the oldest
+ * gives way. */
+#define FX_FRESH_LIFE       3.5f
+#define FX_FRESH_MOST       6
+#define FX_FRESH_HALF       0.50f /* how far out from its middle the dark
+                                     reaches, in squares */
 #define FX_BOAT_WAIT        0.5f
 #define FX_BOAT_REACH       1.6f
 #define FX_BOAT_SQUARES     6     /* squares seen to change remembered */
@@ -729,6 +739,7 @@ static float tankOnGround(const Scene3dEntityState *es,
   X(kWet, TREAD_WET, 172) \
   X(kScorch, SCORCH, 84) \
   X(kScorchRich, SCORCH_RICH, 100) \
+  X(kRoadFresh, FX_ROAD_FRESH, 150) \
   X(kFoam, FX_WAKE_FOAM, 255) \
   X(kPillGunSmoke, FX_PILL_GUN_SMOKE, 255) \
   X(kCraterSmoke, FX_CRATER_SMOKE, 255)
@@ -1007,7 +1018,9 @@ typedef struct FxTank {
  * ground's height under each of its eight corners (a scorch's last is its
  * middle), read once when the mark is made. */
 typedef struct FxMark {
-  uint8_t kind; /* 0 none, 1 track, 2 scorch */
+  uint8_t kind; /* 0 none, 1 track, 2 scorch, 3 a road just laid: drawn as
+                   a scorch made at ultra quality is, and gone in
+                   FX_FRESH_LIFE */
   bool    rich; /* a scorch made at ultra quality: darker in the middle and
                    fading through a ring to its edge; a track mark made at
                    ultra quality: a print of the tracks' links, which
@@ -2375,6 +2388,13 @@ static bool fxMotion(const Scene3dEntityState *es) {
 
 static bool fxSplashesOn(const Scene3dEntityState *es);
 
+/* Whether a road just laid shows dark and settles, with grit rolling off
+ * it: with more than the fewest effects (medium quality and up), unless the
+ * skin turns it off (RoadSettle=Off). The one place that decides. */
+static bool fxRoadSettleOn(const Scene3dEntityState *es) {
+  return !fxFewEffects(es) && (es->aliveOff & SCENE3D_ALIVE_ROAD_SETTLE) == 0;
+}
+
 static FxPuff *fxAddPuff(Scene3dEntityState *es,
                          float x, float y, float z, float rise, float spread,
                          float life, const uint8_t rgba[4]) {
@@ -2765,6 +2785,8 @@ static void fxDropMarksOn(Scene3dEntityState *es, int mx, int my) {
     FxMark *m = &es->mark[i];
     float x = m->kind == 1 ? (m->ax + m->bx) * 0.5f : m->ax;
     float z = m->kind == 1 ? (m->az + m->bz) * 0.5f : m->az;
+    /* A road just laid is the new ground's own mark. */
+    if (m->kind == 3) continue;
     if (m->kind == 0 || (int)floorf(x) != mx || (int)floorf(z) != my) continue;
     m->kind = 0;
     es->marksChanged = true;
@@ -2794,6 +2816,55 @@ static void fxScorchMark(Scene3dEntityState *es, const uint8_t *heights,
     m->y[i] = fxHeightAt(es, heights, xz[i][0], xz[i][1]) + FX_MARK_LIFT;
   }
   m->y[8] = fxHeightAt(es, heights, x, z) + FX_MARK_LIFT * 1.5f;
+}
+
+/* Square (mx, my) has just been made into road: the dark of its new
+ * surface, which fades as it settles. */
+static void fxFreshRoadMark(Scene3dEntityState *es, const uint8_t *heights,
+                            int mx, int my) {
+  float cx = (float)mx + 0.5f, cz = (float)my + 0.5f;
+  float xz[8][2];
+  FxMark *m = NULL, *oldest = NULL;
+  int i, fresh = 0;
+  for (i = 0; i < FX_MARKS; i++) {
+    FxMark *o = &es->mark[i];
+    if (o->kind != 3) continue;
+    fresh++;
+    if (oldest == NULL || o->born < oldest->born) oldest = o;
+    /* The same square laid again starts over. */
+    if ((int)floorf(o->ax) == mx && (int)floorf(o->az) == my) m = o;
+  }
+  if (m == NULL && fresh >= FX_FRESH_MOST) m = oldest;
+  if (m != NULL) {
+    memset(m, 0, sizeof(*m));
+    m->kind = 3;
+    m->born = es->clock;
+    es->marksChanged = true;
+  } else {
+    m = fxNewMark(es, 3);
+  }
+  m->rich = true;
+  m->ax = cx;
+  m->az = cz;
+  m->bx = FX_FRESH_HALF;
+  memcpy(m->rgba, kRoadFresh, 4);
+  fxScorchRim(m, xz);
+  for (i = 0; i < 8; i++) {
+    m->y[i] = fxHeightAt(es, heights, xz[i][0], xz[i][1]) + FX_MARK_LIFT * 2.0f;
+  }
+  m->y[8] = fxHeightAt(es, heights, cx, cz) + FX_MARK_LIFT * 2.5f;
+}
+
+int scene3dEntitiesFreshRoadsIn(const Scene3dEntityState *state) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  int i, n = 0;
+  for (i = 0; i < FX_MARKS; i++) {
+    if (es->mark[i].kind == 3 &&
+        es->clock - es->mark[i].born < FX_FRESH_LIFE) {
+      n++;
+    }
+  }
+  return n;
 }
 
 static void fxMarkVert(Scene3dMesh *mesh, float x, float y, float z,
@@ -2984,6 +3055,14 @@ static bool fxTreadPiece(Scene3dMesh *mesh, const FxMark *m, int alpha,
 static void fxBuildMarks(Scene3dEntityState *es) {
   Scene3dMesh *mesh = &es->marksMesh;
   int i, k;
+  /* A road just laid fades in a few seconds, not a minute: while there is
+     one the mesh is made again as often as at ultra quality. */
+  for (i = 0; i < FX_MARKS && !es->marksChanged; i++) {
+    if (es->mark[i].kind == 3 &&
+        es->clock - es->marksBuiltAt >= FX_MARKS_AGAIN) {
+      es->marksChanged = true;
+    }
+  }
   if (!es->marksChanged && es->clock - es->marksBuiltAt < 1.0f) return;
   /* At ultra quality prints come many to a second: the mesh is made again
      at most every FX_MARKS_AGAIN. */
@@ -3002,13 +3081,17 @@ static void fxBuildMarks(Scene3dEntityState *es) {
     int alpha;
     if (m->kind == 0) continue;
     age = es->clock - m->born;
-    life = m->kind == 2 ? FX_SCORCH_LIFE : m->rich ? FX_TREAD_LIFE : FX_MARK_LIFE;
+    life = m->kind == 3 ? FX_FRESH_LIFE
+           : m->kind == 2 ? FX_SCORCH_LIFE
+           : m->rich ? FX_TREAD_LIFE : FX_MARK_LIFE;
     if (age >= life) {
       m->kind = 0;
       continue;
     }
     /* Whole for the first half of its life, then fading away. */
     fade = fxClamp01((life - age) / (life * 0.5f));
+    /* A road just laid settles all the way through, fastest at first. */
+    if (m->kind == 3) fade = (1.0f - age / life) * (1.0f - age / life);
     alpha = (int)((float)m->rgba[3] * fade);
     if (m->kind == 1 && m->rich) {
       if (!fxTreadPiece(mesh, m, alpha, age)) return;
@@ -6748,6 +6831,19 @@ static void fxStartSite(Scene3dEntityState *es, const uint8_t *heights,
       fxAddPuff(es, cx + (fxRandom(es) - 0.5f) * 0.6f, y + 0.06f,
                 cz + (fxRandom(es) - 0.5f) * 0.6f, 0.18f, 0.35f, 0.8f,
                 make == FX_MAKE_ROAD ? kGrit : kDust);
+    }
+    if (make == FX_MAKE_ROAD && fxRoadSettleOn(es)) {
+      /* The new surface dark, and grit rolling out low from its edges. */
+      fxFreshRoadMark(es, heights, mx, my);
+      for (i = 0; i < 6; i++) {
+        float turn = (float)i * (TWO_PI_F / 6.0f) + fxRandom(es) * 0.4f;
+        FxPuff *f = fxAddPuff(es, cx + sinf(turn) * 0.42f, y + 0.05f,
+                              cz - cosf(turn) * 0.42f, 0.06f, 0.10f, 1.1f,
+                              kGrit);
+        f->scale = 1.5f;
+        f->drift[0] += sinf(turn) * 0.32f;
+        f->drift[2] -= cosf(turn) * 0.32f;
+      }
     }
   }
 }

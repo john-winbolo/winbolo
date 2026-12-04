@@ -1754,9 +1754,11 @@ with `On` or `Off`, and recolour it in `[Scene3dPalette]`:
 [Scene3d]
 CraterSmoke=Off
 BoatSplash=Off
+RoadSettle=Off
 
 [Scene3dPalette]
 FxCraterSmoke=#bab2a6
+FxRoadFresh=#1c1c20
 ```
 
 - `CraterSmoke`, with `FxCraterSmoke`: when a square in sight becomes a
@@ -1771,6 +1773,12 @@ FxCraterSmoke=#bab2a6
   seen to change. A tank with no boat that vanishes while standing in deep
   sea goes down where it was, with spray and rings, and no blast. The spray
   is `FxWake`. Medium quality and up; the sets of rings at high and ultra.
+- `RoadSettle`, with `FxRoadFresh`: a square the builder is seen to turn
+  into road is dark at first, as new surface is, and settles into the
+  road's own colour in three and a half seconds while grit (`FxGrit`) rolls
+  off its edges. Nothing shows before the square changes. Medium quality
+  and up, six squares at once at most. A wall and a pillbox have their
+  boarding, which this leaves as it was.
 
 ### The palette
 
