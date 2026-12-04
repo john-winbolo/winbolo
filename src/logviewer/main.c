@@ -55,13 +55,15 @@ bool lvGameFullScreenChoose(bool on) {
 #ifdef _WIN32
 /* SDL_MAIN_HANDLED above: this declares SDL_RunApp and adds no entry point. */
 #include <SDL3/SDL_main.h>
+/* WinMain's own declaration, which the definition below must match. */
+#include <windows.h>
 
 /* SDL_RunApp with no argv reads the command line as UTF-16 and gives main
  * UTF-8, the form every path in the viewer is opened as (lv_utf8_path.h).
  * __argv is in the system's code page instead, so a log path with a letter
  * outside it — the game's "Spawn in log viewer" passes one under the user's
  * own folder — did not open. */
-int __stdcall WinMain(void *hInst, void *hPrev, char *lpCmd, int nShow) {
+int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     (void)hInst; (void)hPrev; (void)lpCmd; (void)nShow;
     return SDL_RunApp(0, NULL, main, NULL);
 }
