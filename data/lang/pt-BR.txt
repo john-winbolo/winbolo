@@ -321,7 +321,6 @@ STR_MENU_NEW=Novo
 STR_MENU_SAVE_MAP=Salvar mapa
 STR_MENU_EXIT=Sair
 STR_MENU_EDIT=Editar
-STR_MENU_FRAME_RATE=Taxa de quadros
 STR_MENU_WINDOW_SIZE=Tamanho da janela
 STR_MENU_NORMAL=Normal
 STR_MENU_DOUBLE=Duplo
@@ -341,7 +340,6 @@ STR_LONG=Longo
 STR_MENU_NO_OWN_LABEL=Não rotular o próprio tanque
 STR_MENU_PILLBOX_LABELS=Etiquetas de bunker
 STR_MENU_BASE_LABELS=Etiquetas de base de reabastecimento
-STR_MENU_HIDE_MAIN=Ocultar visão principal
 STR_MENU_DEVICE=Dispositivo:
 STR_MENU_DESKTOP=Área de trabalho
 STR_MENU_WINBOLO=WinBolo
@@ -2095,6 +2093,10 @@ STR_DLGWELCOME_PRACTICE=Treino
 # Configurações de Tela e som: tela cheia e os painéis de HUD do mapa
 STR_DLGSETTINGS_FULLSCREEN=Tela cheia
 STR_DLGSETTINGS_FULLSCREEN_TIP=Preenche a tela toda em vez de rodar em uma janela.\nLembrado para a próxima vez.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=Frequência da tela
+STR_FRAMELIMIT_UNLIMITED=Ilimitado
+STR_FRAMELIMIT_HELP=30 usa menos energia e deixa mais tempo para os jogadores do computador em uma partida que você hospeda. Ilimitado usa um núcleo inteiro da CPU.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Transparência do newswire
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Quanto do mapa aparece através do newswire na parte de\nbaixo da visão em tela cheia. 0% é sólido, e o controle\ndeslizante para em 90% para que não possa ficar invisível.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Ocultar o newswire automaticamente

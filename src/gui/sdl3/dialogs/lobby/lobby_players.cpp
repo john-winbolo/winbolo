@@ -3274,9 +3274,10 @@ static void renderBotAiConfig(ClientSim *cs,
  * voice state that dialog does, through the same helpers. */
 static void renderOwnVoiceConfig(ClientSim *cs, float s, float contentW) {
     /* First, and on every frame the sub-row is open: this is what holds the
-       recording device open for the frame, so the level meter has a live
-       level to show and the microphone test has a device to run on. The
-       voice tick takes the hold back on any frame this is not called. */
+       recording device open, so the level meter has a live level to show
+       and the microphone test has a device to run on. The hold lasts a
+       quarter of a second from the last frame that called this, and the
+       next voice tick then releases the device. */
     voiceSettingsSectionDrawn();
 
     const ClientLobbySlot *mySlot =

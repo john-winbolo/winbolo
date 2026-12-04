@@ -171,19 +171,10 @@ extern "C" void inputTouchSetAbsoluteSteering(bool enabled);
 extern "C" bool inputTouchGetAbsoluteSteering(void);
 
 /* -------------------------------------------------------
- * Frame-rate / zoom constants (mirrors winbolo.h values).
+ * Zoom constants (mirrors winbolo.h values).
  * Re-defined here to avoid pulling in the full Win32
  * winbolo.h header.
  * ------------------------------------------------------- */
-#ifndef FRAME_RATE_10
-#define FRAME_RATE_10  19
-#define FRAME_RATE_12  23
-#define FRAME_RATE_15  28
-#define FRAME_RATE_20  37
-#define FRAME_RATE_30  55
-#define FRAME_RATE_50  82
-#define FRAME_RATE_60  111
-#endif
 #ifndef ZOOM_FACTOR_NORMAL
 #define ZOOM_FACTOR_NORMAL 1
 #define ZOOM_FACTOR_DOUBLE 2
@@ -1272,6 +1263,28 @@ static void popOutHideQuiet(PopOutWindow *pw) {
 static bool popOutGeometryIsOsManaged(const PopOutWindow *pw) {
     if (!pw->window) return false;
     return (SDL_GetWindowFlags(pw->window) & POPOUT_OS_MANAGED_FLAGS) != 0;
+}
+
+/* True when at least one pop-out window is open, shown and not minimised.
+ * Every pop-out is in s_popOuts: the five panels, the map overview, each
+ * script's scenario panel and the Scenario Text window. `open` says the
+ * player or the game has the pop-out up; the window's own flags say whether
+ * the OS is showing it, since a pop-out can be minimised on its own and a
+ * scenario pop-out is created hidden and shown a moment later.
+ *
+ * The desktop game loop asks this while the game window is minimised. The
+ * pop-outs are drawn and presented from inside sdl3ImguiPumpAndRender, so
+ * the loop has to keep drawing frames while one can be seen. Always false
+ * where there are no pop-outs (the web, iOS, Android): none is ever opened. */
+bool sdl3ImguiAnyPopoutVisible(void) {
+    for (PopOutWindow *pw : s_popOuts) {
+        if (!pw->open || !pw->window) continue;
+        if ((SDL_GetWindowFlags(pw->window) &
+             (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Whether a remembered overview rect can still be handed back. A rect saved
@@ -3102,8 +3115,9 @@ static void renderOverviewInWindow(ClientSim *cs) {
         sdl3DrawSetHudPanelHover(hovered && overStatus, hovered && overBuild,
                                  hovered && overNews);
 
-        /* The build items are the only interactive part of the HUD; a click
-           anywhere else on it is simply swallowed. Only the sim is told, as
+        /* The build items and the microphone are the only interactive parts
+           of the HUD; a click anywhere else on it is simply swallowed. For
+           the build items only the sim is told, as
            the classic hit-test in sdl3DrawHandleEvent does; sdl3DrawMainScreen
            reads the selection back from it on the next frame, so the indent
            drawn into the HUD slice follows the new selection. */
@@ -3121,6 +3135,24 @@ static void renderOverviewInWindow(ClientSim *cs) {
                 break;
             }
         }
+
+#if defined(WINBOLO_VOICE)
+        /* A click on the microphone indicator mutes or unmutes the player's
+           own microphone, the same toggle the mute key makes. The element has
+           no width on a frame that drew no indicator (voice off, or a
+           connection that carries none), so nothing answers there. Qualified
+           by `hovered` so a click on a dialog lying over the indicator stays
+           with the dialog. */
+        if (hovered && overStatus &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            const OverviewHudElement *micEl = &hud.el[OVERVIEW_HUD_VOICE];
+            if (micEl->dstW > 0.0f &&
+                overviewHudRectHit(mouse, rx, ry, micEl->dstX, micEl->dstY,
+                                   micEl->dstW, micEl->dstH)) {
+                voiceSetSelfMuted(!voiceIsSelfMuted());
+            }
+        }
+#endif
 
         /* The live bindings, fetched each frame — Key Setup can change them
            while the mode is up, and a key bound to an in-game action has to
@@ -8554,17 +8586,6 @@ static void renderMenuBar(ClientSim *cs) {
 
     /* ---- Edit ---------------------------------------- */
     if (ImGui::BeginMenu(langGetText(STR_MENU_EDIT))) {
-        if (ImGui::BeginMenu(langGetText(STR_MENU_FRAME_RATE))) {
-            if (ImGui::MenuItem("60", nullptr, frameRate == FRAME_RATE_60)) windowSetFrameRate(FRAME_RATE_60, true);
-            if (ImGui::MenuItem("50", nullptr, frameRate == FRAME_RATE_50)) windowSetFrameRate(FRAME_RATE_50, true);
-            if (ImGui::MenuItem("30", nullptr, frameRate == FRAME_RATE_30)) windowSetFrameRate(FRAME_RATE_30, true);
-            if (ImGui::MenuItem("20", nullptr, frameRate == FRAME_RATE_20)) windowSetFrameRate(FRAME_RATE_20, true);
-            if (ImGui::MenuItem("15", nullptr, frameRate == FRAME_RATE_15)) windowSetFrameRate(FRAME_RATE_15, true);
-            if (ImGui::MenuItem("12", nullptr, frameRate == FRAME_RATE_12)) windowSetFrameRate(FRAME_RATE_12, true);
-            if (ImGui::MenuItem("10", nullptr, frameRate == FRAME_RATE_10)) windowSetFrameRate(FRAME_RATE_10, true);
-            ImGui::EndMenu();
-        }
-
 #ifndef __EMSCRIPTEN__
         /* The web canvas follows the page, so it has no window size to pick. */
         if (ImGui::BeginMenu(langGetText(STR_MENU_WINDOW_SIZE))) {
@@ -9722,6 +9743,16 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
             }
         }
 
+        /* The game window moved to another display, or a display changed its
+           mode: the refresh rate may have changed, so the Frame rate choice
+           is applied again. On the web, iOS and Android this only stores the
+           value it already holds. Not consumed. */
+        if ((ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && s_window &&
+             ev.window.windowID == SDL_GetWindowID(s_window)) ||
+            ev.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
+            windowSetFrameRate(frameRate, false);
+        }
+
         /* Route events to pop-out windows — if the event belongs to a
            pop-out, forward it there and skip the rest of the main loop
            so it doesn't reach the game input. */
@@ -10702,7 +10733,6 @@ static void update_steam_input_action_set(ClientSim *cs) {
  * at line ~2038 above; the device-label format mirrors the in-window
  * snprintf at line ~2099. */
 static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
-    s->frameRate       = frameRate;
     s->zoomFactor      = (int)zoomFactor;
     s->smoothScrolling = smoothScrollingEnabled;
     s->autoScrolling   = autoScrollingEnabled;
@@ -11015,14 +11045,19 @@ static void dropStrayTextInput(void) {
 #endif
 }
 
-void sdl3ImguiPumpAndRender(ClientSim *cs) {
+/* The work of sdl3ImguiPumpAndRender that is not drawing. It is a function of
+ * its own because the desktop game loop calls it alone on a pass that draws
+ * no frame (the game window is minimised). Nothing here may start an ImGui
+ * frame, queue ImGui input or touch a renderer: on such a pass no frame
+ * follows to use any of it. */
+void sdl3ImguiPumpNoDraw(ClientSim *cs) {
     /* The preferences' trailing write and the window-settings dirty flag,
-     * once a frame in a game. Here and not in sdl3ImguiProcessEvents because
+     * once a pass in a game. Here and not in sdl3ImguiProcessEvents because
      * every driver's game loop calls this, and the touch layouts (iOS,
      * Android) handle their own events: from there a setting changed in a
      * game reached the disk only when the game ended. The throttle in
      * gameFrontSaveWindowSettings drops moves/resizes that arrive inside its
-     * 500ms window, so pumping each frame also flushes the trailing event in
+     * 500ms window, so pumping each pass also flushes the trailing event in
      * a drag burst once idle. */
     gameFrontPumpDirty();
 
@@ -11069,10 +11104,6 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        and the input wiring downstream). */
     update_steam_input_action_set(cs);
 
-    /* Feed ImGui gamepad nav from Steam Input on Path A — must run
-       before NewFrame so the events are visible to ImGui this frame. */
-    imguiSteamNavFeedCurrentContext();
-
 #ifdef __APPLE__
     if (!uiModeIsTablet()) {
         MacMenuState mms = {};
@@ -11080,6 +11111,20 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         mac_menubar_refresh(&mms);
     }
 #endif
+}
+
+void sdl3ImguiPumpAndRender(ClientSim *cs) {
+    /* The part that is not drawing: the preferences' write, the per-frame
+       mirrors, the Steam Input action set and the macOS menu bar. */
+    sdl3ImguiPumpNoDraw(cs);
+
+    if (!s_window || !s_renderer) return;
+
+    /* Feed ImGui gamepad nav from Steam Input on Path A — must run
+       before NewFrame so the events are visible to ImGui this frame. It
+       queues ImGui input, so it belongs to the part that draws: on a pass
+       with no frame the events would queue with no frame to take them. */
+    imguiSteamNavFeedCurrentContext();
 
     /* Apply a pending UI-scale change here — after the previous frame's
        SDL_RenderPresent and before this frame's NewFrame — so rebuilding the
@@ -11807,6 +11852,13 @@ void sdl3ImguiSetExtraRenderCallback(sdl3ImguiExtraRenderFn fn) {
     s_extraRenderFn = fn;
 }
 
+void sdl3ImguiSetDialogFrameWait(void (*fn)(void)) {
+    /* Read by dialogFrameCapEnd on the desktop. This file is also built for
+       Android, iOS and the web, where nothing calls this and the pointer
+       stays null. */
+    g_dialogFrameEndWait = fn;
+}
+
 void sdl3ImguiShowSysInfo(bool open) {
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
     if (!uiModeIsTablet()) {
@@ -12096,9 +12148,6 @@ extern "C" void sdl3ImguiShowAbout(void) {
 }
 extern "C" void sdl3ImguiShowChangeName(void) {
     s_showChangeName = true;
-}
-extern "C" void sdl3ImguiSetFrameRate(int rate) {
-    windowSetFrameRate(rate, true);
 }
 extern "C" void sdl3ImguiSetZoom(int zoom) {
     s_pendingZoom = (BYTE)zoom;

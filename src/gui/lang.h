@@ -355,7 +355,6 @@
 #define STR_MENU_OVERVIEW_IN_WINDOW         1990
 #define STR_MENU_EXIT                       542
 #define STR_MENU_EDIT                       543
-#define STR_MENU_FRAME_RATE                 544
 #define STR_MENU_WINDOW_SIZE                545
 #define STR_MENU_NORMAL                     546
 #define STR_MENU_DOUBLE                     547
@@ -375,7 +374,6 @@
 #define STR_MENU_NO_OWN_LABEL               560
 #define STR_MENU_PILLBOX_LABELS             561
 #define STR_MENU_BASE_LABELS                562
-#define STR_MENU_HIDE_MAIN                  563
 #define STR_MENU_DEVICE                     564
 #define STR_MENU_DESKTOP                    565
 #define STR_MENU_WINBOLO                    566
@@ -1892,6 +1890,11 @@
 #define STR_DLGSETTINGS_STATUS_TRANSPARENCY 2020
 #define STR_DLGSETTINGS_STATUS_TRANSPARENCY_TIP 2021
 #define STR_DLGSETTINGS_FULLSCREEN_TIP      2022
+/* Settings > Display > Frame rate: the two choices that are words, and the
+   help line. The choices 60 and 30 are numbers and are not strings. */
+#define STR_FRAMELIMIT_MATCH_DISPLAY        4047
+#define STR_FRAMELIMIT_UNLIMITED            4048
+#define STR_FRAMELIMIT_HELP                 4049
 /* Item view caption — the corner label and the full screen map's caption */
 #define STR_ITEMVIEW_PILL                   2023
 #define STR_ITEMVIEW_BASE                   2024

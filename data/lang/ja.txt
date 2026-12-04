@@ -321,7 +321,6 @@ STR_MENU_NEW=新規
 STR_MENU_SAVE_MAP=マップを保存
 STR_MENU_EXIT=終了
 STR_MENU_EDIT=編集
-STR_MENU_FRAME_RATE=フレームレート
 STR_MENU_WINDOW_SIZE=ウィンドウサイズ
 STR_MENU_NORMAL=標準
 STR_MENU_DOUBLE=2倍
@@ -341,7 +340,6 @@ STR_LONG=長い
 STR_MENU_NO_OWN_LABEL=自分のタンクにラベルを付けない
 STR_MENU_PILLBOX_LABELS=トーチカラベル
 STR_MENU_BASE_LABELS=補給基地ラベル
-STR_MENU_HIDE_MAIN=メインビューを隠す
 STR_MENU_DEVICE=デバイス:
 STR_MENU_DESKTOP=デスクトップ
 STR_MENU_WINBOLO=WinBolo
@@ -2097,6 +2095,10 @@ STR_DLGWELCOME_PRACTICE=練習
 # Display & Sound settings: full screen and the map's HUD panels
 STR_DLGSETTINGS_FULLSCREEN=フルスクリーン
 STR_DLGSETTINGS_FULLSCREEN_TIP=ポップアップウィンドウではなく、画面全体に表示します。\n次回の起動でも記憶されます。
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=ディスプレイのリフレッシュレートに合わせる
+STR_FRAMELIMIT_UNLIMITED=無制限
+STR_FRAMELIMIT_HELP=30 は消費電力が少なく、自分がホストするゲームでコンピュータープレイヤーに使える時間が増えます。無制限は CPU コアを 1 つ丸ごと使います。
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Newswire 透明度
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=フルスクリーン表示下部のNewswireから、マップが\nどれだけ透けて見えるかです。0%で不透明になり、\nスライダーは90%までしか動かないため透明にはなりません。
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Newswireを自動的に隠す

@@ -1235,6 +1235,7 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
@@ -2131,9 +2132,13 @@ set(CLIENT_SOURCES
     src/gui/sdl3/scenario_marker.c
     src/gui/sdl3/cursor.c src/gui/sdl3/flags.c src/gui/sdl3/dns_lookups.c
     src/gui/sdl3/winbolo.c src/gui/sdl3/gamefront.c
+    # The Frame rate setting applied to the game's renderer: vsync on or off
+    # and the wait between frames. Desktop game only.
+    src/gui/sdl3/frame_limit.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
@@ -2979,8 +2984,9 @@ add_executable(LogViewer
     # spectator_replay.c — the standalone links no bolo sim.
     src/bolo/round_stats_derive.c
     # The game's tile joining and its shell, tank and builder lists, which
-    # the viewer and the copy of mapview.c here both call, and global.c for
-    # the allocator the shell and builder lists' New / Dispose use. The
+    # the viewer and the copy of mapview.c here both call, global.c for
+    # the allocator the shell and builder lists' New / Dispose use, and
+    # util_dir.c for the utilGetDir mapview.c and lv_mapdraw.c call. The
     # standalone links no bolo_static, so they compile in directly. Public
     # headers and libc only.
     src/bolo/screencalc.c
@@ -2988,6 +2994,7 @@ add_executable(LogViewer
     src/bolo/screentank.c
     src/bolo/screenlgm.c
     src/bolo/global.c
+    src/bolo/util_dir.c
     # No-op stubs for the spectator_drain.h seam: logviewer.c carries
     # spectatorRun, but the standalone links no bolo sim (the real wrappers
     # live in client_sim.c / bolo_static for the WinBolo client) and never
@@ -4577,6 +4584,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # client_frontend_common.c stays out (it drags the sdl3 draw layer).
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_connect.c
@@ -4584,6 +4592,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The CPU Usage rows of the System Info panel: the percentages of a
     # sample and the time a slice keeps once the slices inside it are out.
     tests/unit/test_client_frontend_cpu.c
+    # The Frame rate setting's rules: the pref strings, vsync or the pacer.
+    tests/unit/test_frame_pacing.c
     tests/unit/test_client_frontend_pause.c
     tests/unit/test_client_pause_control.c
     tests/unit/test_await_join.c
@@ -5029,9 +5039,6 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The tank and builder lists: the log viewer's extra fields, set on the
     # entry added last, and the name cut to fit an entry.
     tests/unit/test_screen_lists.c
-    # The standalone and web Log Viewers' copy of utilGetDir against the
-    # game's. Issue #736 removes the copy and this test.
-    tests/unit/test_lv_shim_dir.c
     tests/unit/test_client_type.c
     # A downloaded map's bases/pillboxes/starts are memcpy'd from the wire, so
     # the file-load setters' per-field clamps never run on that path.
@@ -7246,7 +7253,6 @@ set(_unit_test_names
     screen_lists_tank_look
     screen_lists_tank_name_cut
     screen_lists_lgm_slot
-    lv_shim_dir_matches_game
     mdns_discovery
     mdns_discovery_aaaa_only
     mdns_discovery_both_prefers_v4
@@ -7529,6 +7535,11 @@ set(_unit_test_names
     client_frontend_cpu_figures
     client_frontend_cpu_exclusive
     client_frontend_cpu_window
+    frame_pacing_pref_parse
+    frame_pacing_plan
+    frame_pacing_deadline
+    frame_pacing_vsync_broken
+    frame_pacing_bg_every_n
     cmd_stdin_player_pause_ops
     loopback_player_pause_two_clients
     loopback_player_pause_survives_time_limit

@@ -321,7 +321,6 @@ STR_MENU_NEW=Nowa
 STR_MENU_SAVE_MAP=Zapisz mapę
 STR_MENU_EXIT=Zakończ
 STR_MENU_EDIT=Edycja
-STR_MENU_FRAME_RATE=Liczba klatek
 STR_MENU_WINDOW_SIZE=Rozmiar okna
 STR_MENU_NORMAL=Normalny
 STR_MENU_DOUBLE=Podwójny
@@ -341,7 +340,6 @@ STR_LONG=Długie
 STR_MENU_NO_OWN_LABEL=Nie etykietuj własnego czołgu
 STR_MENU_PILLBOX_LABELS=Etykiety bunkrów
 STR_MENU_BASE_LABELS=Etykiety baz zaopatrzenia
-STR_MENU_HIDE_MAIN=Ukryj widok główny
 STR_MENU_DEVICE=Urządzenie:
 STR_MENU_DESKTOP=Pulpit
 STR_MENU_WINBOLO=WinBolo
@@ -2091,6 +2089,10 @@ STR_DLGWELCOME_PRACTICE=Trening
 # Ustawienia Wyświetlanie i dźwięk: pełny ekran i panele HUD mapy
 STR_DLGSETTINGS_FULLSCREEN=Pełny ekran
 STR_DLGSETTINGS_FULLSCREEN_TIP=Wypełnia cały ekran zamiast działać w oknie.\nZapamiętywane na następny raz.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=Odświeżanie ekranu
+STR_FRAMELIMIT_UNLIMITED=Bez limitu
+STR_FRAMELIMIT_HELP=30 zużywa mniej energii i zostawia więcej czasu graczom komputerowym w grze, którą hostujesz. „Bez limitu” obciąża cały rdzeń procesora.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Przezroczystość newswire
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Ile mapy prześwituje przez newswire wzdłuż dołu\nwidoku pełnoekranowego. 0% oznacza pełne krycie,\na suwak zatrzymuje się na 90%, więc nie można go\nzrobić niewidocznym.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Auto-ukrywanie newswire

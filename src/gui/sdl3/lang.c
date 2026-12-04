@@ -271,7 +271,6 @@ static const LangEntry langTable[] = {
     {1990, "Full Screen"},
     {542,  "Exit"},
     {543,  "Edit"},
-    {544,  "Frame Rate"},
     {545,  "Window Size"},
     {546,  "Normal"},
     {547,  "Double"},
@@ -290,7 +289,6 @@ static const LangEntry langTable[] = {
     {560,  "Don't label own tank"},
     {561,  "Pillbox Labels"},
     {562,  "Refuelling Base Labels"},
-    {563,  "Hide Main View"},
     {564,  "Device:"},
     {565,  "Desktop"},
     {566,  "WinBolo"},
@@ -1737,6 +1735,12 @@ static const LangEntry langTable[] = {
     {2020, "Status panel transparency"},
     {2021, "How much of the map shows through the status panel\ndown the right of the full screen view - the LGM,\nkills and deaths, the base, pillbox and tank rows,\nand the stock bars. 0% is solid, and the slider stops\nat 90% so it cannot be made invisible."},
     {2022, "Fill the whole screen instead of running in a window.\nRemembered for next time."},
+
+    /* Settings > Display > Frame rate: the two choices that are words, and
+       the help line */
+    {4047, "Match display"},
+    {4048, "Unlimited"},
+    {4049, "30 uses less power and leaves more time for computer players in a game you host. Unlimited uses a whole CPU core."},
 
     /* Item view caption — the corner label and the full screen map's
      * caption both come through sdl3DrawGetItemViewLabel. */

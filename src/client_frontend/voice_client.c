@@ -113,18 +113,25 @@
  * over while still dropping within a quarter second of someone stopping. */
 #define VOICE_TALKING_HANGOVER_MS 250
 
-/* voiceTick calls between attempts to open the recording device while the
- * connection carries voice and the microphone is wanted but has not come up.
- * The first attempt is made on the tick the connection starts carrying voice,
- * and on a desktop that is the very moment the operating system puts its
- * microphone permission prompt up, so the open fails while the player is
- * still reading it.  Nothing tells this code when they click Allow, so it
- * asks again this many calls later.  Calls track the rate the loop calling
- * them renders at rather than the wire cadence, so what that works out to in
- * real time varies - roughly 0.4 s at 120 fps and 1.7 s at 30 - which is
- * prompt enough for the player either way, and never often enough to trouble
- * the audio subsystem when there is no microphone at all. */
-#define VOICE_CAPTURE_RETRY_TICKS 50
+/* How long after the settings voice section last drew it still holds the
+ * microphone open.  The section draws once per frame, and voiceTick may run
+ * several times in one frame or less than once per frame, so the hold cannot
+ * be counted in calls of either.  250 ms covers a slow frame, and releases
+ * the microphone within a quarter second of the section going off screen. */
+#define VOICE_SETTINGS_HOLD_MS 250
+
+/* Milliseconds between attempts to open the recording device while the
+ * microphone is wanted but has not come up.  The first attempt is made on the
+ * tick the reason for the microphone appears, and on a desktop that is the
+ * very moment the operating system puts its microphone permission prompt up,
+ * so the open fails while the player is still reading it.  Nothing tells this
+ * code when they click Allow, so it asks again this long after the last
+ * attempt.  One second is prompt enough for the player, and never often
+ * enough to trouble the audio subsystem when there is no microphone at all.
+ * It is counted on the clock and not in voiceTick calls: a game loop calls
+ * voiceTick between the slices of its frame wait, and once per pass with the
+ * Frame rate setting at Unlimited, so the calls per second have no bound. */
+#define VOICE_CAPTURE_RETRY_MS 1000
 
 /* How long the microphone test records for.  Frames are 20 ms, so 150 of them
  * is three seconds - long enough to say a whole sentence and hear it come
@@ -219,9 +226,10 @@ static bool wasSending = false;
 #define VOICE_RELEASE_FADE_FRAMES 2
 static int releaseFramesLeft = 0;
 
-/* Ticks left before the recording device is asked for again after an open
- * that failed.  Only counts while the microphone is wanted but not running. */
-static int captureRetryTicks = 0;
+/* When the recording device was last asked for, on the backend's monotonic
+ * clock.  Read only while the microphone is wanted but not running, and only
+ * after an attempt has stamped it. */
+static uint32_t captureTriedAtMs = 0;
 
 /* Whether the recording device was started and has not been stopped since.
  * The backend cannot be asked instead: voiceBackendCaptureIsOpen reports the
@@ -229,14 +237,37 @@ static int captureRetryTicks = 0;
  * that starting again does not put the microphone permission prompt back up. */
 static bool captureStarted = false;
 
-/* Whether the settings voice section has drawn since the last tick.  Its
- * level meter reads the captured level, which only moves while the recording
- * device runs, so the section being on screen is a reason to hold the
- * microphone open in its own right - it is where a player checks their
- * microphone before joining a game.  The section sets this on every frame it
- * draws and voiceTick takes it back, so a section that has stopped being
- * drawn stops asking without any dialog having to say so. */
-static bool settingsWantsMic = false;
+/* When the settings voice section last drew, on the backend's monotonic
+ * clock, and whether it has drawn at all since the hold was last given up.
+ * Its level meter reads the captured level, which only moves while the
+ * recording device runs, so the section being on screen is a reason to hold
+ * the microphone open in its own right - it is where a player checks their
+ * microphone before joining a game.  The section stamps this on every frame
+ * it draws and the hold lasts VOICE_SETTINGS_HOLD_MS from the stamp, so a
+ * section that has stopped being drawn stops asking without any dialog
+ * having to say so.  The separate flag is there because every uint32_t is a
+ * reachable clock value, so no stamp could stand for "never drawn". */
+static uint32_t settingsDrawnAtMs = 0;
+static bool settingsDrawnStamped = false;
+
+/*********************************************************
+*NAME:          settingsWantsMic
+*AUTHOR:        John Morrison
+*CREATION DATE: 2026
+*LAST MODIFIED: 2026
+*PURPOSE:
+*  Returns whether the settings voice section drew within the
+*  last VOICE_SETTINGS_HOLD_MS, which is how long its hold on
+*  the microphone lasts.
+*
+*ARGUMENTS:
+*  (none)
+*********************************************************/
+static bool settingsWantsMic(void) {
+    return settingsDrawnStamped &&
+           (uint32_t)(voiceBackendNowMs() - settingsDrawnAtMs) <
+               VOICE_SETTINGS_HOLD_MS;
+}
 
 /* One remote talker per tank slot, keyed by player number.  Both the decoder
  * and the backend's playback are brought up the first time a frame arrives
@@ -331,7 +362,7 @@ static bool captureIsWanted(void) {
 #endif
     return micTestState == VOICE_MICTEST_RECORDING ||
            (voiceMode != VOICE_MODE_OFF &&
-            (connectionCarriesVoice || settingsWantsMic));
+            (connectionCarriesVoice || settingsWantsMic()));
 }
 
 /*********************************************************
@@ -563,7 +594,7 @@ void voiceCleanup(void) {
     /* The streams went with the shutdown above, so nothing may still be
      * holding the microphone open across an init that comes after this. */
     captureStarted = false;
-    settingsWantsMic = false;
+    settingsDrawnStamped = false;
     isInitialised = false;
 }
 
@@ -660,7 +691,7 @@ void voiceReset(void) {
     wasCaptureWanted = false;
     wasSending = false;
     releaseFramesLeft = 0;
-    captureRetryTicks = 0;
+    captureTriedAtMs = 0;
 
     /* The connection was one of the reasons the microphone was open, and it
      * has just gone.  Nothing else would notice: no loop calls voiceTick at
@@ -1185,22 +1216,26 @@ float voiceGetInputMeter(void) {
 *CREATION DATE: 2026
 *LAST MODIFIED: 2026
 *PURPOSE:
-*  Holds the recording device open for the frame the settings
-*  voice section is drawing.  Its level meter reads what was
+*  Holds the recording device open while the settings voice
+*  section is drawing.  Its level meter reads what was
 *  captured, so with the device shut it reads zero and the one
 *  check a player can make on their microphone before joining
 *  a game tells them nothing.
 *
 *  Said again on every frame rather than taken back at the
-*  end: the next tick reads it and clears it, so a section
-*  that has stopped being drawn releases the microphone on its
-*  own and no dialog has to remember to say it closed.
+*  end: the hold lasts VOICE_SETTINGS_HOLD_MS from the last
+*  frame that said it, so a section that has stopped being
+*  drawn releases the microphone on its own and no dialog has
+*  to remember to say it closed.  It lasts by time and not
+*  until the next tick because a loop may tick voice several
+*  times between two draws of the section.
 *
 *ARGUMENTS:
 *  (none)
 *********************************************************/
 void voiceSettingsSectionDrawn(void) {
-    settingsWantsMic = true;
+    settingsDrawnAtMs = voiceBackendNowMs();
+    settingsDrawnStamped = true;
 }
 
 /*********************************************************
@@ -1212,9 +1247,11 @@ void voiceSettingsSectionDrawn(void) {
 *  Gives up the settings voice section's hold on the recording
 *  device and releases the device if nothing else wants it.
 *
-*  The hold otherwise lapses on the next tick, which covers a
-*  section that stops being drawn inside a loop that carries on
-*  ticking - the in-game overlay.  It does not cover the
+*  The hold otherwise lapses VOICE_SETTINGS_HOLD_MS after the
+*  section last drew, and the first tick after that releases
+*  the device, which covers a section that stops being drawn
+*  inside a loop that carries on ticking - the in-game
+*  overlay.  It does not cover the
 *  settings dialog that owns the loop itself: closing it hands
 *  control back to the main menu, where nothing calls voiceTick
 *  at all, so a microphone left running there stays running,
@@ -1226,7 +1263,7 @@ void voiceSettingsSectionDrawn(void) {
 *  (none)
 *********************************************************/
 void voiceSettingsSectionClosed(void) {
-    settingsWantsMic = false;
+    settingsDrawnStamped = false;
     stopCaptureIfIdle();
 }
 
@@ -2371,14 +2408,14 @@ void voiceTick(struct ClientSim *cs) {
         !serverVoiceIsOff;
 
     /* Settled once for the tick, above everything that acts on it: the
-     * settings section's asking is taken back at the end of this call, so
-     * a second reading part way down would be a different answer. */
+     * settings section's asking lapses by the clock, so a second reading
+     * part way down could be a different answer. */
     wanted = captureIsWanted();
 
     /* A reason for the microphone appearing is what opens it.  The first
      * attempt goes out on the tick the reason appears; while that has not
      * produced a running device it is asked for again every
-     * VOICE_CAPTURE_RETRY_TICKS, since the open fails for as long as the
+     * VOICE_CAPTURE_RETRY_MS, since the open fails for as long as the
      * operating system's permission prompt is still up.  The start is
      * idempotent, so an open that succeeded is never repeated. */
 #if defined(WB_VOICEDEBUG)
@@ -2389,11 +2426,11 @@ void voiceTick(struct ClientSim *cs) {
 #else
     if (wanted && !captureIsRunning()) {
 #endif
-        if (!wasCaptureWanted || captureRetryTicks == 0) {
+        uint32_t nowMs = voiceBackendNowMs();
+        if (!wasCaptureWanted ||
+            (uint32_t)(nowMs - captureTriedAtMs) >= VOICE_CAPTURE_RETRY_MS) {
             startCaptureIfWanted();
-            captureRetryTicks = VOICE_CAPTURE_RETRY_TICKS;
-        } else {
-            captureRetryTicks--;
+            captureTriedAtMs = nowMs;
         }
     }
     wasCaptureWanted = wanted;
@@ -2420,7 +2457,6 @@ void voiceTick(struct ClientSim *cs) {
     /* Nothing accumulates while the microphone is unwanted - the recording
      * device is paused, so there is no backlog to drain here. */
     if (!wanted) {
-        settingsWantsMic = false;
         /* The microphone has stopped, so an utterance still open - or a
          * release still fading out - has no more frames coming.  The marker
          * goes now rather than being left owed: left set, wasSending would
@@ -2669,9 +2705,4 @@ void voiceTick(struct ClientSim *cs) {
             }
         }
     }
-
-    /* The settings voice section asks again on every frame it draws, so
-     * taking the asking back here is what makes it lapse: a section that has
-     * stopped being drawn is not read as still asking on the next tick. */
-    settingsWantsMic = false;
 }

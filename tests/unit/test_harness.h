@@ -3258,11 +3258,6 @@ int run_screen_lists_tank_look(void);
 int run_screen_lists_tank_name_cut(void);
 int run_screen_lists_lgm_slot(void);
 
-/* The standalone and web Log Viewers' copy of utilGetDir (lv_shim_dir.h)
- * gives the game's answer for every angle (test_lv_shim_dir.c). Issue #736
- * removes the copy and this case. */
-int run_lv_shim_dir_matches_game(void);
-
 /* Smart-ping pure headers and wire shape (test_ping.c): the chord packing
  * and its exact-modifier match rule, the pie's slice selection including the
  * wrap at the top and the dead zone, the off-screen edge marker on all four
@@ -3847,6 +3842,12 @@ int run_client_frontend_cpu_percent(void);
 int run_client_frontend_cpu_figures(void);
 int run_client_frontend_cpu_exclusive(void);
 int run_client_frontend_cpu_window(void);
+/* The rules of the Frame rate setting (test_frame_pacing.c). */
+int run_frame_pacing_pref_parse(void);
+int run_frame_pacing_plan(void);
+int run_frame_pacing_deadline(void);
+int run_frame_pacing_vsync_broken(void);
+int run_frame_pacing_bg_every_n(void);
 int run_cmd_stdin_player_pause_ops(void);
 int run_loopback_player_pause_two_clients(void);
 int run_loopback_player_pause_survives_time_limit(void);

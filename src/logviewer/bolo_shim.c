@@ -28,7 +28,7 @@
 *  bolo_static supplies them. The web viewer's source glob
 *  takes this file in as well.
 *
-*  Four parts:
+*  Three parts:
 *
 *  Part 1 - playersScreenAllience, answered from the
 *  viewer's own players (lv_playersScreenAllience).
@@ -43,13 +43,10 @@
 *  Part 3 - the pictures the tank label asks for and the
 *  render-thread test sdl3draw_status.c makes.
 *
-*  Part 4 - utilGetDir, which mapViewDrawTanks calls, with
-*  the body of the game's.
-*
-*  The tank, builder and shell lists and the tile joining
-*  are the game's own: these targets compile
-*  src/bolo/screentank.c, screenlgm.c, screenbullet.c and
-*  screencalc.c.
+*  The tank, builder and shell lists, the tile joining and
+*  utilGetDir are the game's own: these targets compile
+*  src/bolo/screentank.c, screenlgm.c, screenbullet.c,
+*  screencalc.c and util_dir.c.
 *
 *  This file MUST NOT enter the WinBolo target, which has
 *  bolo_static: it would collide with src/bolo's
@@ -62,8 +59,6 @@
 #include "lv_bases.h"
 #include "lv_bolo_map.h"
 #include "lv_players.h"
-
-#include "lv_shim_dir.h"  /* lvShimUtilGetDir */
 
 #include <stdlib.h>  /* abort */
 
@@ -223,32 +218,4 @@ struct SDL_Surface *sdl3ImguiGetBotIconSurface(bool isAlly) {
  * its drawing on the main thread, so the guard is always satisfied here. */
 bool sdl3DrawOnRenderThread(void) {
   return true;
-}
-
-/* ====================================================================
- * Part 4 - utilGetDir, with the game's body.
- *
- * Not a stub: mapViewDrawTanks calls it in the Classic animation mode
- * (the default) for every tank it draws, to snap a tank facing a
- * diagonal to the diagonal pixel lattice, and the viewer's map draws its
- * tanks with mapViewDrawTanks. src/bolo/util.c cannot be compiled into
- * these targets, so the body is a copy of its utilGetDir. The copy is
- * lvShimUtilGetDir in lv_shim_dir.h, where the unit test
- * lv_shim_dir_matches_game compares it with the game's. Issue #736 is to
- * remove the copy and that test.
- * ==================================================================== */
-
-/*********************************************************
-*NAME:          utilGetDir
-*AUTHOR:        John Morrison
-*CREATION DATE: 26/11/98
-*LAST MODIFIED: 26/11/98
-*PURPOSE:
-*  Converts BRadians to 16 direction (0-16)
-*
-*ARGUMENTS:
-*  value - The angle in brandians
-*********************************************************/
-BYTE utilGetDir(TURNTYPE value) {
-  return lvShimUtilGetDir(value);
 }
