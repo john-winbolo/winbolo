@@ -24,6 +24,8 @@
 
 #include "scene3d_look.h"
 
+#include "scene3d_detail.h"
+
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
@@ -491,6 +493,41 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
   if (skin->bankWake == SKIN_SWITCH_OFF) {
     look->aliveOff |= SCENE3D_ALIVE_BANK_WAKE;
   }
+  look->shoreBand = skin->shoreBand == SKIN_SWITCH_ON    ? SCENE3D_SHORE_BAND_ON
+                    : skin->shoreBand == SKIN_SWITCH_OFF ? SCENE3D_SHORE_BAND_OFF
+                                                         : SCENE3D_SHORE_BAND_OWN;
+  if (SKIN_NUMBER_SET(skin->shoreBandStrength)) {
+    float s = skin->shoreBandStrength;
+    if (s < SKIN_SCENE3D_SHORE_BAND_MIN) s = SKIN_SCENE3D_SHORE_BAND_MIN;
+    if (s > SKIN_SCENE3D_SHORE_BAND_MAX) s = SKIN_SCENE3D_SHORE_BAND_MAX;
+    /* 0 is how the look keeps "not said": a skin that says 0 says Off. */
+    look->shoreBandStrength = s;
+    if (s <= 0.0f) look->shoreBand = SCENE3D_SHORE_BAND_OFF;
+  }
+}
+
+float scene3dLookShoreBand(const Scene3dLook *look, uint32_t quality) {
+  Scene3dDetail detail;
+  scene3dDetailOfQuality(quality, &detail);
+  return scene3dLookShoreBandOfDetail(look, &detail);
+}
+
+float scene3dLookShoreBandOfDetail(const Scene3dLook *look,
+                                   const Scene3dDetail *detail) {
+  uint8_t choice = look != NULL ? look->shoreBand : SCENE3D_SHORE_BAND_OWN;
+  bool miniature = look != NULL && look->style == SCENE3D_STYLE_MINIATURE;
+  float strength = look != NULL && look->shoreBandStrength > 0.0f
+                       ? look->shoreBandStrength
+                       : 1.0f;
+  /* The swelling water, or the effects of high quality and up (high quality
+     keeps its water flat). */
+  if (detail == NULL || (detail->water != SCENE3D_WATER_SWELL &&
+                         detail->effects < SCENE3D_EFFECTS_HIGH)) {
+    return 0.0f;
+  }
+  if (choice == SCENE3D_SHORE_BAND_OFF) return 0.0f;
+  if (choice == SCENE3D_SHORE_BAND_OWN && miniature) return 0.0f;
+  return strength;
 }
 
 float scene3dLookRepeat(const Scene3dLook *look, int surface) {

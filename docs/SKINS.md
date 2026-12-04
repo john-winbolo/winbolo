@@ -1710,6 +1710,40 @@ BaseFlagDeadLowered=Off
 Your `base.glb` gets this the way it gets the flag coming down for a base
 taken: by naming its flag as cloth (`flag` in [Part names](#part-names)).
 
+### The shore
+
+At High and Ultra quality the ground just above the water is drawn wet: a
+narrow, darker band along every bank and beach, the sea's a little wider, a
+flooded crater's and the sill of a crater beside water too. Its top wanders
+along the shore and climbs and falls slowly, a wave every six seconds or
+so, each stretch of shore at its own point in the wave. At High the line of
+foam along the shore comes out and draws back with it; at Ultra the water's
+own waves already do. Only ground and swamp's edge are darkened: never a
+road, a bridge, a base, a pillbox, a building or anything standing on the
+ground. Below High there is none of it.
+
+The band is the ground's own colour, darkened, so it follows whatever
+`Grass`, `CraterRim` and the other [ground colours](#the-scene3d-section)
+your skin names, and the foam is `Foam`. Two entries in `[Scene3d]`
+change the rest:
+
+```ini
+[Scene3d]
+ShoreBand=On
+ShoreBandStrength=1.0
+```
+
+- `ShoreBand`, `On` or `Off`: whether the band is drawn and the foam comes
+  and goes. With no `ShoreBand` the plain look has it and the miniature look
+  does not: the miniature look draws beaches, banks and wet sand of its own,
+  and `On` there adds this band on top of them.
+- `ShoreBandStrength`, from `0` to `2`: how strong both are. `1` is the
+  built-in; less is fainter; more makes the wet ground darker still and the
+  foam reach further; `0` is the same as `Off`.
+
+Ground that your skin draws with its own images (`3d/ground/grass.png` and
+the rest) gets no band, and neither does ground drawn from the tile sheet.
+
 ### Chimney smoke
 
 At ultra quality some of the chimneys on the miniature look's pitched roofs

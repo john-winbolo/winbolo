@@ -225,7 +225,8 @@ typedef struct Scene3dFragmentUniforms {
   float maps[4];
   /* Ultra quality's light: 1 to light surfaces as ultra does, 1 to draw
    * the miniature look's surfaces, palette and finish, how much less ground
-   * out of sight is dimmed, not used; and the sky at the horizon, which
+   * out of sight is dimmed, how strong the wet band and the breathing foam
+   * along a shore are (0 for neither); and the sky at the horizon, which
    * metal and paint reflect. */
   float rich[4];
   float horizon[4];
@@ -4038,6 +4039,11 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->rich[2] = frame->sightUndim < 0.0f ? 0.0f
                 : frame->sightUndim > 1.0f ? 1.0f
                                            : frame->sightUndim;
+  /* The wet band and the breathing foam along a shore, as strong as the
+   * frame says. */
+  fu->rich[3] = frame->shoreBand < 0.0f ? 0.0f
+                : frame->shoreBand > 2.0f ? 2.0f
+                                          : frame->shoreBand;
   /* Light from blasts, as much of it as the quality's values get. */
   int blastLights =
       scene3dBlastLightsMost(scene3dBlastLightOfDetail(detail));

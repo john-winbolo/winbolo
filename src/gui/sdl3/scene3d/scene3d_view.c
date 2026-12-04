@@ -1938,6 +1938,12 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   if (scene3dGroundSeenSetMarsh(v->seen, v->detail.ambient != 0)) {
     viewDropChunks(v);
   }
+  /* And where the look draws a wet band along a shore, the ground beside
+     water says how far it stands over it. */
+  if (scene3dGroundSeenSetShoreBand(
+          v->seen, scene3dLookShoreBandOfDetail(&v->look, &v->detail) > 0.0f)) {
+    viewDropChunks(v);
+  }
   scene3dGroundSync(v->seen, om, v->dirty);
   if (v->detail.effects >= SCENE3D_EFFECTS_HIGH) {
     viewFlagsFindBases(v, om);
@@ -2934,6 +2940,8 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   /* A skin's colours, with its haze laid about the eye's own distance as the
    * view's is. */
   scene3dLookFrame(&v->look, frame, cam->distance);
+  /* The wet band along a shore, where the look and the quality draw one. */
+  frame->shoreBand = scene3dLookShoreBandOfDetail(&v->look, &v->detail);
   /* With the eye above their sheet, clouds drift between it and the
      ground; below it, they are overhead. */
   if (v->clouds) {

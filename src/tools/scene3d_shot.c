@@ -3541,6 +3541,7 @@ static void gameSceneLook(Scene3dGpuFrame *frame, const Options *o,
     frame->fogEnd = o->fogEnd;
   }
   scene3dLookFrame(&gLook, frame, cam->distance);
+  frame->shoreBand = scene3dLookShoreBandOfDetail(&gLook, &o->detail);
 }
 
 /* Fills in the light, sky and haze the map scenes are drawn with. */
@@ -3599,6 +3600,7 @@ static void mapSceneLookDay(Scene3dGpuFrame *frame, const Options *o,
   /* --skin's colours, its haze laid about the eye's distance as the view's
    * is. */
   scene3dLookFrame(&gLook, frame, cam->distance);
+  frame->shoreBand = scene3dLookShoreBandOfDetail(&gLook, &o->detail);
 }
 
 /* ---- a short play on the sample map ---- */
@@ -7033,6 +7035,10 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   /* With ambient life on swamps are built as marsh, as the game's view
      builds them. */
   scene3dGroundSetMarsh(o->detail.ambient != 0);
+  /* And where the look draws a wet band along a shore, the ground is built
+     for it. */
+  scene3dGroundSetShoreBand(scene3dLookShoreBandOfDetail(&gLook, &o->detail) >
+                            0.0f);
 
   if (ok && o->scene == SCENE_MODELS) {
     ok = mapSceneBuildModelSheet(gpu, &scene);

@@ -907,6 +907,9 @@ static bool gProcessMiniature = false;
  * look where no skin gives the ground an image. gShoreMap is the map that
  * distance is read from. */
 static GROUND_THREAD bool gShore = false;
+/* The plain look's ground beside water says how far it stands over it too,
+ * for the drawer's wet band: scene3dGroundSeenSetShoreBand. */
+static GROUND_THREAD bool gShoreBand = false;
 static GROUND_THREAD const OverviewMap *gShoreMap = NULL;
 
 /* While a square round a crater filling with water is built, as it is now
@@ -929,6 +932,19 @@ void scene3dGroundSetMiniature(bool on) { gProcessMiniature = on; }
 static bool gProcessMarsh = false;
 
 void scene3dGroundSetMarsh(bool on) { gProcessMarsh = on; }
+
+/* Whether chunks built with no record say how far ground beside water
+ * stands over it: see scene3dGroundSeenSetShoreBand. */
+static bool gProcessShoreBand = false;
+
+void scene3dGroundSetShoreBand(bool on) { gProcessShoreBand = on; }
+
+bool scene3dGroundSeenSetShoreBand(Scene3dGroundSeen *seen, bool on) {
+  uint8_t flag = (uint8_t)(on ? 1 : 0);
+  if (seen == NULL || seen->shoreBand == flag) return false;
+  seen->shoreBand = flag;
+  return true;
+}
 
 bool scene3dGroundSeenSetMiniature(Scene3dGroundSeen *seen, bool on) {
   uint8_t flag = (uint8_t)(on ? 1 : 0);
@@ -3277,7 +3293,7 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
                     const SoftVert *t[3], bool flat) {
   float d1[3], d2[3], face[3], len, top = t[0]->pos[1];
   float material = flat ? paint->flatMaterial : paint->material;
-  bool rock = false, wet = false, shore;
+  bool rock = false, wet = false, shore, told, bySea = false;
   int i, k;
 
   for (k = 0; k < 3; k++) {
@@ -3307,9 +3323,16 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
      says how far each stands over it, for the drawer's beaches and banks. Any
      other says nothing, so level ground stays out of the shadow map. */
   shore = false;
-  for (i = 0; i < 3 && gShore && paint->miniature; i++) {
+  /* And in any look where the drawer draws a wet band along a shore
+     (gShoreBand), ground and swamp alone. */
+  told = (gShore && paint->miniature) ||
+         (gShoreBand && !rock &&
+          (material == SCENE3D_MATERIAL_GROUND ||
+           material == SCENE3D_MATERIAL_SWAMP));
+  for (i = 0; i < 3 && told; i++) {
     shore = shore || (t[i]->s.wet > 0.0f &&
                       t[i]->pos[1] > t[i]->s.water - SHORE_TOLD_DEPTH);
+    bySea = bySea || (t[i]->s.wet > 0.0f && t[i]->s.sea >= 0.5f);
   }
   for (i = 0; i < 3; i++) {
     float rgb[3], n[3];
@@ -3377,8 +3400,16 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
     if (shore) {
       /* For the miniature look's beaches and banks: how far the place stands
          over the water beside it (shoreAbove). */
-      out->verts[out->vertCount - 1].tag[1] =
-          shoreAbove(&t[i]->s, t[i]->pos[1]);
+      float said = shoreAbove(&t[i]->s, t[i]->pos[1]);
+      /* For the plain look's wet band every corner of a triangle by the
+         sea is told as the sea's, a dry one too: between a corner told as
+         the sea's and one that is not, what the drawer reads would pass
+         through the heights of the band and draw a dark line across level
+         ground. */
+      if (bySea && !(gShore && paint->miniature) && said < SHORE_ABOVE_SEA) {
+        said += SHORE_ABOVE_SEA;
+      }
+      out->verts[out->vertCount - 1].tag[1] = said;
     }
   }
   return true;
@@ -14370,6 +14401,7 @@ typedef struct GroundLook {
   bool                        miniature;
   bool                        detail;
   bool                        marsh;
+  bool                        shoreBand;
   bool                        dims;
 } GroundLook;
 
@@ -14398,6 +14430,7 @@ static void lookOf(const Scene3dGroundSeen *seen, GroundLook *look) {
                                                    : gDetail;
   look->dims = seen == NULL || !seen->litByDrawer;
   look->marsh = seen != NULL ? seen->marsh == 1 : gProcessMarsh;
+  look->shoreBand = seen != NULL ? seen->shoreBand == 1 : gProcessShoreBand;
 }
 
 static void buildOf(const Scene3dGroundSeen *seen, GroundBuild *build) {
@@ -15003,6 +15036,9 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
                             (look->trees == SCENE3D_TREES_OWN && gMiniature));
   gTreeSlots = treeSlotsOf(look->treeSlots);
   gShore = gMiniature && gSurfaces == 0;
+  /* Painted ground's alone, and not where a skin's images draw it: what a
+     vertex of theirs carries says something else. */
+  gShoreBand = atlas == NULL && look->shoreBand && gSurfaces == 0;
   gShoreMap = om;
   /* A skin's images are painted ground's alone. */
   if (atlas != NULL) gSurfaces = 0;
@@ -15133,6 +15169,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   gFirs = false;
   gTreeSlots = SCENE3D_TREE_VARIANTS;
   gShore = false;
+  gShoreBand = false;
   gShoreMap = NULL;
   /* The calling thread is left with the process's colours, as it was
      before there were builder threads; a builder's thread with the
@@ -15254,6 +15291,7 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   /* So is whether they are built for the miniature look. */
   if (seen->miniature != 1) seen->miniature = 0;
   if (seen->marsh != 1) seen->marsh = 0;
+  if (seen->shoreBand != 1) seen->shoreBand = 0;
   /* And the buildings' rules and pieces, and the ground cover's ways. */
   if (seen->haveBuildings != 1) seen->haveBuildings = 0;
   if (seen->haveCover != 1) seen->haveCover = 0;

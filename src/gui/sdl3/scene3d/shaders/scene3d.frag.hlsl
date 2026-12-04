@@ -179,7 +179,9 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             z: how much less ground out of sight
                             is dimmed, greyed and cooled (rememberedAt), at
                             every quality: 0 as ever, 1 drawn as in sight;
-                            w not used */
+                            w: how strong the wet band on the ground just
+                            above a shore and the foam that comes and goes
+                            along it are, 0 for neither, 1 the built-in */
   float4   uHorizon;     /* rgb: the sky at the horizon, as the sky behind
                             the scene is drawn */
   float4   uFarSea;      /* rgb: the sea beyond the map as the sky behind the
@@ -1647,6 +1649,35 @@ float ultraWashed(float2 p) {
   float waveStart = valueNoise(p * 0.35) * 1.7 + valueNoise(p * 0.9 + 4.1) * 0.3;
   float cycle = frac(uShadow.z * 0.16 + waveStart);
   return 0.028 * smoothstep(0.25, 0.55, cycle) * (1.0 - smoothstep(0.55, 1.0, cycle));
+}
+
+/* Where a shore at p is in its slow wave, 0..1: nothing for a while, a
+ * rise as the wave runs in and a slower fall as it drains, each place along
+ * the shore at its own point in it, in step with the wash ultra quality's
+ * water draws there (the same start and the same clock). */
+float shoreBreath(float2 p) {
+  float waveStart = valueNoise(p * 0.35) * 1.7 + valueNoise(p * 0.9 + 4.1) * 0.3;
+  float cycle = frac(uShadow.z * 0.16 + waveStart);
+  return smoothstep(0.25, 0.55, cycle) * (1.0 - smoothstep(0.55, 1.0, cycle));
+}
+
+/* The wet band on the ground just above a shore, 0..1, where the builder
+ * says how far the point stands over the water beside it (said: tag.y, as
+ * shoreAbove in scene3d_ground.c makes it): a narrow strip from the
+ * waterline up, a little wider by the sea, whose top wanders along the
+ * shore and climbs and falls with shoreBreath. It stays under level ground,
+ * a tenth over the water, so the flat beside a river is never wet. */
+float shoreBandWet(float2 p, float said) {
+  float seaSide = saturate((said - 3.0) * 0.5);
+  float above = said - 1.5 - 4.0 * seaSide;
+  float top = lerp(0.038, 0.046, seaSide);
+  if (above > top + 0.045 || above < -0.06) {
+    return 0.0;
+  }
+  float topLine = top + (valueNoise(p * 3.3) - 0.5) * 0.018 +
+                  lerp(0.012, 0.018, seaSide) * shoreBreath(p);
+  return (1.0 - smoothstep(topLine - 0.014, topLine + 0.005, above)) *
+         smoothstep(-0.05, -0.01, above);
 }
 
 /* A sea's beach seen close to: low ripple marks in the sand, shells and
@@ -3456,6 +3487,25 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
     contour *= saturate(slope * 60.0) * saturate(1.0 - spread * 0.6);
     colour.rgb *= 1.0 - 0.20 * contour;
 
+    /* The wet band along a shore, where the frame draws one and the builder
+     * says how far the point stands over the water: never on swamp, which
+     * is wet all over, and on nothing but ground. */
+    float shoreBand = 0.0;
+    if (uRich.w > 0.0 && input.tag.x > -0.5 && input.tag.y > 0.5 &&
+        input.tag.y < 8.0) {
+      shoreBand = shoreBandWet(input.worldPos.xz, input.tag.y) * (1.0 - wet);
+    }
+    if (shoreBand > 0.0 && uRich.y < 0.5) {
+      /* Darker and a little richer, as wet earth is; a strength over 1
+       * darkens it further. */
+      float bright = lumaOf(colour.rgb);
+      float3 richer = bright + (colour.rgb - bright) * 1.25;
+      shoreWet = shoreBand * saturate(uRich.w);
+      colour.rgb = lerp(colour.rgb,
+                        max(richer, 0.0) * lerp(0.62, 0.46, saturate(uRich.w - 1.0)),
+                        shoreWet);
+    }
+
     if (uRich.y > 0.5) {
       /* The miniature look: the bank just above the water (its surface lies at
        * SCENE3D_RIVER_LEVEL, a tenth under level ground) and the bed under
@@ -3475,6 +3525,8 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
         shoreWet = (1.0 - smoothstep(wetLine - 0.012, wetLine + 0.004, above)) *
                    smoothstep(-0.50, -0.30, above) * (1.0 - wet);
       }
+      /* And the band a skin of this look asks for (ShoreBand On). */
+      shoreWet = max(shoreWet, shoreBand * saturate(uRich.w));
       float bright = lumaOf(colour.rgb);
       float3 richer = bright + (colour.rgb - bright) * 1.25;
       colour.rgb = lerp(colour.rgb, max(richer, 0.0) * 0.62, shoreWet);
@@ -3922,6 +3974,11 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
       colour.rgb = lerp(colour.rgb, mirrored, 0.38 * low * low * low);
       float wash = valueNoise(p * 3.1 + float2(time * 0.25, -time * 0.19));
       float reach = 0.035 + 0.045 * wash + 0.012 * sin(time * 1.3 + p.x + p.y);
+      if (uRich.w > 0.0) {
+        /* The foam along the shore comes out and draws back with the slow
+         * wave the wet band on the bank climbs and falls with. */
+        reach += 0.030 * min(uRich.w, 2.0) * shoreBreath(p);
+      }
       float foam = (1.0 - smoothstep(reach * 0.5, reach, depth)) *
                    (0.55 + 0.45 * valueNoise(p * 13.0 + time * 0.4));
       float brightness = dot(input.colour.rgb, float3(0.3, 0.5, 0.2));

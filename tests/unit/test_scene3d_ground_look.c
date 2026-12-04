@@ -25,7 +25,9 @@
  *  blast and stands still with the world. And track marks
  *  that last: how long on each kind of ground, how many are
  *  kept, the oldest fading first, and that they stand still
- *  with the world.
+ *  with the world. And the wet band along a shore: which
+ *  looks and qualities draw one, what a skin's keys do to
+ *  it, and which of the ground is built for it.
  *********************************************************/
 
 #include <math.h>
@@ -38,6 +40,9 @@
 #include "scene3d/scene3d_entities.h"
 #include "scene3d/scene3d_gpu.h"
 #include "scene3d/scene3d_ground.h"
+#include "scene3d/scene3d_look.h"
+#include "scene3d/scene3d_mesh.h"
+#include "skin_scene3d.h"
 #include "scene3d/scene3d_mesh.h"
 #include "scene3d/scene3d_models.h"
 #include "scene3d/scene3d_types.h"
@@ -645,5 +650,278 @@ int run_scene3d_track_marks_cap(void) {
     scene3dEntitiesSetQuality(SCENE3D_QUALITY_DEFAULT);
     scene3dEntitiesSetWallClock(true);
     free(om);
+    return 0;
+}
+
+/* ---- the wet band along a shore ---- */
+
+/* Which looks and qualities draw the band, and the skin's two keys. */
+int run_scene3d_shore_band_looks(void) {
+    static const char kOff[] = "[Scene3d]\nShoreBand=Off\n";
+    static const char kOn[] = "[Scene3d]\nLook=Miniature\nShoreBand=on\n";
+    static const char kMiniature[] = "[Scene3d]\nLook=Miniature\n";
+    static const char kStrong[] = "[Scene3d]\nShoreBandStrength=1.5\n";
+    static const char kOver[] = "[Scene3d]\nShoreBandStrength=9\n";
+    static const char kNone[] = "[Scene3d]\nShoreBandStrength=0\n";
+    static const char kOnNone[] =
+        "[Scene3d]\nShoreBand=On\nShoreBandStrength=0\n";
+    static const uint32_t kWithout[] = { SCENE3D_QUALITY_DEFAULT,
+                                         SCENE3D_QUALITY_LOW,
+                                         SCENE3D_QUALITY_MEDIUM };
+    SkinScene3d skin;
+    Scene3dLook look;
+    size_t q;
+
+    /* The built-in look, and no look at all: on at high and ultra quality
+       and nowhere else. */
+    scene3dLookBuiltIn(&look);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_HIGH) == 1.0f);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_ULTRA) == 1.0f);
+    UT_ASSERT(scene3dLookShoreBand(NULL, SCENE3D_QUALITY_HIGH) == 1.0f);
+    for (q = 0; q < sizeof kWithout / sizeof kWithout[0]; q++) {
+        UT_ASSERT(scene3dLookShoreBand(&look, kWithout[q]) == 0.0f);
+        UT_ASSERT(scene3dLookShoreBand(NULL, kWithout[q]) == 0.0f);
+    }
+
+    /* A skin switches it off. */
+    skinScene3dParseIni(kOff, sizeof(kOff) - 1, &skin);
+    UT_ASSERT(skin.shoreBand == SKIN_SWITCH_OFF);
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_HIGH) == 0.0f);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_ULTRA) == 0.0f);
+
+    /* The miniature look draws banks of its own: none unless its skin asks,
+       and then never below high quality. */
+    skinScene3dParseIni(kMiniature, sizeof(kMiniature) - 1, &skin);
+    UT_ASSERT(skin.shoreBand == SKIN_CHOICE_NONE);
+    UT_ASSERT(!SKIN_NUMBER_SET(skin.shoreBandStrength));
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_HIGH) == 0.0f);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_ULTRA) == 0.0f);
+    skinScene3dParseIni(kOn, sizeof(kOn) - 1, &skin);
+    UT_ASSERT(skin.shoreBand == SKIN_SWITCH_ON);
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_HIGH) == 1.0f);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_ULTRA) == 1.0f);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_MEDIUM) == 0.0f);
+
+    /* Its strength: as said, held to its range, and none at all is off,
+       whatever the switch says. */
+    skinScene3dParseIni(kStrong, sizeof(kStrong) - 1, &skin);
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_HIGH) == 1.5f);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_LOW) == 0.0f);
+    skinScene3dParseIni(kOver, sizeof(kOver) - 1, &skin);
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_HIGH) ==
+              SKIN_SCENE3D_SHORE_BAND_MAX);
+    skinScene3dParseIni(kNone, sizeof(kNone) - 1, &skin);
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_HIGH) == 0.0f);
+    skinScene3dParseIni(kOnNone, sizeof(kOnNone) - 1, &skin);
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(scene3dLookShoreBand(&look, SCENE3D_QUALITY_ULTRA) == 0.0f);
+
+    /* A word that is neither leaves the switch as it was. */
+    skinScene3dClear(&skin);
+    UT_ASSERT(skinScene3dApplyKey(&skin, "ShoreBand", "Half") &&
+              skin.shoreBand == SKIN_CHOICE_NONE);
+    return 0;
+}
+
+#define SHORE_CX 2
+#define SHORE_CY 3
+#define SHORE_X0 (SHORE_CX * SCENE3D_CHUNK_SQUARES)
+#define SHORE_Y0 (SHORE_CY * SCENE3D_CHUNK_SQUARES)
+
+/* What the vertices of `m` whose place lies in the squares x0..x1 of the
+ * chunk's rows carry in tag[1]: how many are ground or swamp that say how
+ * far they stand over water (1..7), how many are ground or swamp that say
+ * nothing, and how many that are a road's or a wall's masonry or rock say
+ * anything in that range at all. */
+static void shoreCount(const Scene3dMesh *m, float x0, float x1, int *said,
+                       int *silent, int *others) {
+    uint32_t i;
+    *said = *silent = *others = 0;
+    for (i = 0; i < m->vertCount; i++) {
+        const Scene3dVertex *v = &m->verts[i];
+        bool ground;
+        if (v->pos[0] < x0 || v->pos[0] > x1 || !SCENE3D_VERTEX_NAMED(v)) {
+            continue;
+        }
+        ground = v->tag[0] == SCENE3D_MATERIAL_GROUND ||
+                 v->tag[0] == SCENE3D_MATERIAL_SWAMP;
+        if (ground && v->tag[1] >= 0.99f && v->tag[1] <= 7.01f) {
+            (*said)++;
+        } else if (ground && v->tag[1] == 0.0f) {
+            (*silent)++;
+        } else if ((v->tag[0] == SCENE3D_MATERIAL_MASONRY ||
+                    v->tag[0] == SCENE3D_MATERIAL_ROCK) &&
+                   v->tag[1] >= 0.99f && v->tag[1] <= 7.01f) {
+            (*others)++;
+        }
+    }
+}
+
+static bool shoreSame(const Scene3dMesh *a, const Scene3dMesh *b) {
+    return a->vertCount == b->vertCount && a->indexCount == b->indexCount &&
+           memcmp(a->verts, b->verts, sizeof(*a->verts) * a->vertCount) == 0 &&
+           memcmp(a->indices, b->indices,
+                  sizeof(*a->indices) * a->indexCount) == 0;
+}
+
+/* The ground built for the band: with it off, and on ground with no water,
+ * exactly as before; with it on, the ground beside a river says how far it
+ * stands over the water, the bank's foot lowest, and the ground two squares
+ * and more from the water says nothing; a road along the water, and a
+ * wall, say nothing either; and ground a tile sheet draws is the same
+ * either way. */
+int run_scene3d_shore_band_ground(void) {
+    OverviewMap *grass = lookGrass(), *river = lookGrass();
+    OverviewMap *road = lookGrass();
+    Scene3dGroundSeen *seen = calloc(1, sizeof(*seen));
+    Scene3dMesh off, on, again;
+    int said, silent, others, x, y;
+    uint32_t i;
+    float least = 9.0f, most = 0.0f;
+
+    UT_ASSERT(grass != NULL && river != NULL && road != NULL && seen != NULL);
+    scene3dMeshInit(&off);
+    scene3dMeshInit(&on);
+    scene3dMeshInit(&again);
+    /* A river down the chunk's columns 7 and 8; and the same with a road
+       along its west bank and a wall along its east. */
+    for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+        for (x = SHORE_X0 + 7; x <= SHORE_X0 + 8; x++) {
+            river->tile[x][y] = RIVER;
+            road->tile[x][y] = RIVER;
+        }
+        road->tile[SHORE_X0 + 6][y] = ROAD;
+        road->tile[SHORE_X0 + 9][y] = BUILDING;
+    }
+    scene3dGroundSeenReset(seen);
+
+    /* Off, as a new record is. */
+    UT_ASSERT(!scene3dGroundSeenSetShoreBand(seen, false));
+    UT_ASSERT(scene3dGroundBuildChunkIn(seen, &off, river, NULL, NULL,
+                                        SHORE_CX, SHORE_CY,
+                                        SCENE3D_GROUND_STYLE_PAINTED));
+    shoreCount(&off, 0.0f, 256.0f, &said, &silent, &others);
+    UT_ASSERT_MSG(said == 0 && others == 0 && silent > 0,
+                  "off: %d say, %d others", said, others);
+
+    /* On: the river's banks say, the ground away from it does not. */
+    UT_ASSERT(scene3dGroundSeenSetShoreBand(seen, true));
+    UT_ASSERT(!scene3dGroundSeenSetShoreBand(seen, true));
+    UT_ASSERT(scene3dGroundBuildChunkIn(seen, &on, river, NULL, NULL,
+                                        SHORE_CX, SHORE_CY,
+                                        SCENE3D_GROUND_STYLE_PAINTED));
+    UT_ASSERT(on.vertCount == off.vertCount);
+    UT_ASSERT(!shoreSame(&on, &off));
+    /* Nothing but tag[1] differs, and only on ground. */
+    for (i = 0; i < on.vertCount; i++) {
+        Scene3dVertex a = on.verts[i], b = off.verts[i];
+        if (a.tag[1] != b.tag[1]) {
+            UT_ASSERT(a.tag[0] == SCENE3D_MATERIAL_GROUND ||
+                      a.tag[0] == SCENE3D_MATERIAL_SWAMP);
+            UT_ASSERT(b.tag[1] == 0.0f);
+            if (a.tag[1] < least) least = a.tag[1];
+            if (a.tag[1] > most) most = a.tag[1];
+        }
+        a.tag[1] = b.tag[1];
+        UT_ASSERT(memcmp(&a, &b, sizeof a) == 0);
+    }
+    /* From under the water's surface (1.5 is level with it) up to the level
+       ground a tenth over it and what stands clear. */
+    UT_ASSERT_MSG(least < 1.5f && least >= 1.0f && most >= 1.59f &&
+                      most <= 3.01f,
+                  "from %f to %f", (double)least, (double)most);
+    shoreCount(&on, (float)SHORE_X0 + 6.0f, (float)SHORE_X0 + 10.0f, &said,
+               &silent, &others);
+    UT_ASSERT_MSG(said > 0 && others == 0, "by the river: %d say, %d others",
+                  said, others);
+    shoreCount(&on, (float)SHORE_X0 + 0.0f, (float)SHORE_X0 + 4.0f, &said,
+               &silent, &others);
+    UT_ASSERT_MSG(said == 0 && silent > 0, "away from it: %d say, %d silent",
+                  said, silent);
+    shoreCount(&on, (float)SHORE_X0 + 11.5f, (float)SHORE_X0 + 16.0f, &said,
+               &silent, &others);
+    UT_ASSERT_MSG(said == 0 && silent > 0, "away east: %d say", said);
+
+    /* The same twice. */
+    UT_ASSERT(scene3dGroundBuildChunkIn(seen, &again, river, NULL, NULL,
+                                        SHORE_CX, SHORE_CY,
+                                        SCENE3D_GROUND_STYLE_PAINTED));
+    UT_ASSERT(shoreSame(&on, &again));
+
+    /* Ground with no water: exactly as with it off. */
+    UT_ASSERT(scene3dGroundBuildChunkIn(seen, &on, grass, NULL, NULL,
+                                        SHORE_CX, SHORE_CY,
+                                        SCENE3D_GROUND_STYLE_PAINTED));
+    scene3dGroundSeenSetShoreBand(seen, false);
+    UT_ASSERT(scene3dGroundBuildChunkIn(seen, &off, grass, NULL, NULL,
+                                        SHORE_CX, SHORE_CY,
+                                        SCENE3D_GROUND_STYLE_PAINTED));
+    UT_ASSERT(shoreSame(&on, &off));
+
+    /* A road and a wall along the water say nothing: nothing but ground and
+       swamp carries it. */
+    scene3dGroundSeenSetShoreBand(seen, true);
+    UT_ASSERT(scene3dGroundBuildChunkIn(seen, &on, road, NULL, NULL,
+                                        SHORE_CX, SHORE_CY,
+                                        SCENE3D_GROUND_STYLE_PAINTED));
+    shoreCount(&on, 0.0f, 256.0f, &said, &silent, &others);
+    UT_ASSERT_MSG(others == 0, "%d that are not ground say", others);
+    for (i = 0; i < on.vertCount; i++) {
+        const Scene3dVertex *v = &on.verts[i];
+        if (SCENE3D_VERTEX_NAMED(v) &&
+            (v->tag[0] == SCENE3D_MATERIAL_MASONRY ||
+             v->tag[0] == SCENE3D_MATERIAL_ROCK)) {
+            UT_ASSERT_MSG(v->tag[1] == 0.0f, "material %f carries %f",
+                          (double)v->tag[0], (double)v->tag[1]);
+        }
+    }
+
+    /* By the sea every corner of a triangle is told as the sea's (5 to 7)
+       or none is (1 to 3): one of each in a triangle would draw a line
+       across level ground. */
+    for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+        for (x = SHORE_X0 + 7; x <= SHORE_X0 + 8; x++) {
+            river->tile[x][y] = DEEP_SEA_SOLID;
+        }
+    }
+    UT_ASSERT(scene3dGroundBuildChunkIn(seen, &on, river, NULL, NULL,
+                                        SHORE_CX, SHORE_CY,
+                                        SCENE3D_GROUND_STYLE_PAINTED));
+    said = 0;
+    for (i = 0; i + 2 < on.indexCount; i += 3) {
+        const Scene3dVertex *a = &on.verts[on.indices[i]];
+        const Scene3dVertex *b = &on.verts[on.indices[i + 1]];
+        const Scene3dVertex *c = &on.verts[on.indices[i + 2]];
+        int sea, land;
+        if (!SCENE3D_VERTEX_NAMED(a) ||
+            (a->tag[0] != SCENE3D_MATERIAL_GROUND &&
+             a->tag[0] != SCENE3D_MATERIAL_SWAMP) ||
+            a->tag[1] < 0.99f || a->tag[1] > 7.01f) {
+            continue;
+        }
+        sea = (a->tag[1] >= 4.99f) + (b->tag[1] >= 4.99f) +
+              (c->tag[1] >= 4.99f);
+        land = (a->tag[1] <= 3.01f) + (b->tag[1] <= 3.01f) +
+               (c->tag[1] <= 3.01f);
+        UT_ASSERT_MSG((sea == 3 && land == 0) || (sea == 0 && land == 3),
+                      "a triangle told %f, %f, %f", (double)a->tag[1],
+                      (double)b->tag[1], (double)c->tag[1]);
+        said += sea == 3;
+    }
+    UT_ASSERT_MSG(said > 0, "no ground by the sea is told");
+
+    scene3dMeshFree(&off);
+    scene3dMeshFree(&on);
+    scene3dMeshFree(&again);
+    free(seen);
+    free(grass);
+    free(river);
+    free(road);
     return 0;
 }

@@ -187,6 +187,11 @@ typedef struct Scene3dGpuFrame {
   float sightUndim;     /* how much less ground out of sight is dimmed, greyed
                            and cooled, 0..1: 1 draws it as in sight. Every
                            quality */
+  float shoreBand;      /* how strongly the ground just above a shore is
+                           drawn wet and the foam along it comes and goes,
+                           0 for neither, 1 the built-in, up to 2
+                           (scene3dLookShoreBand says). The ground is to be
+                           built for it: scene3dGroundSeenSetShoreBand */
   float sightBlur;      /* how much ground out of sight is blurred, 0 for
                            none, 1 a little out of focus, up to 2. Medium
                            quality and up, in a finished frame */

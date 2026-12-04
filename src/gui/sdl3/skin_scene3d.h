@@ -144,6 +144,8 @@ extern "C" {
 #define SKIN_SCENE3D_FOCUS_STRENGTH_MAX 2.0f
 #define SKIN_SCENE3D_SIGHT_BLUR_MIN     0.0f
 #define SKIN_SCENE3D_SIGHT_BLUR_MAX     2.0f
+#define SKIN_SCENE3D_SHORE_BAND_MIN     0.0f
+#define SKIN_SCENE3D_SHORE_BAND_MAX     2.0f
 
 /* [Scene3d] section of skin.ini. Each colour is 0xRRGGBB or SKIN_COLOUR_NONE,
    each number a value inside its range or SKIN_NUMBER_NONE. Every field is
@@ -292,6 +294,13 @@ typedef struct SkinScene3d {
        damp behind (BankWake On or Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE
        for lapping. */
     int32_t bankWake;
+    /* Whether the ground just above a shore is drawn wet and the foam along
+       it comes and goes (ShoreBand On or Off, SKIN_SWITCH_*), or
+       SKIN_CHOICE_NONE for the look's own: on in the plain look, off in the
+       miniature one, which draws beaches and banks of its own; and how
+       strong both are (ShoreBandStrength, 1 the built-in), or absent. */
+    int32_t shoreBand;
+    float   shoreBandStrength;
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */

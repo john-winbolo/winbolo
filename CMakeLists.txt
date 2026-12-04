@@ -9116,6 +9116,8 @@ set(_unit_test_names
     scene3d_track_marks_life
     scene3d_track_marks_last
     scene3d_track_marks_cap
+    scene3d_shore_band_looks
+    scene3d_shore_band_ground
     scene3d_world_clock_pause
     scene3d_world_clock_replay
     scene3d_photo_kind

@@ -512,6 +512,12 @@ typedef struct Scene3dGroundSeen {
      on); 0, as a zeroed record has, for every swamp square alike:
      scene3dGroundSeenSetMarsh. */
   uint8_t              marsh;
+  /* 1 when its chunks' ground beside water says how far it stands over that
+     water, in the plain look too, for the drawer's wet band along a shore
+     (high and ultra quality, where the look draws one); 0, as a zeroed
+     record has, for ground that says nothing:
+     scene3dGroundSeenSetShoreBand. */
+  uint8_t              shoreBand;
   /* The miniature look's palette its chunks are built with, when
      havePalette is 1; the built-in one otherwise:
      scene3dGroundSeenSetPalette. */
@@ -597,6 +603,18 @@ bool scene3dGroundSeenSetMiniature(Scene3dGroundSeen *seen, bool on);
 bool scene3dGroundSeenSetMarsh(Scene3dGroundSeen *seen, bool on);
 /* The same for chunks built with no record. */
 void scene3dGroundSetMarsh(bool on);
+/* Whether its chunks' painted ground and swamp beside water carry how far
+ * they stand over it (see shoreBand above), as the miniature look's does
+ * already: from 1 to 3 in tag[1], plus 4 by the sea, on every corner of a
+ * triangle with water close by one of them (in the plain look, by the sea
+ * on every corner of a triangle with the sea by one). Nothing else carries
+ * it: no road, pad, rock or building, no ground a skin's image or a tile
+ * sheet draws, and none with no water beside it, all of which are built
+ * exactly as with it off. True when that changed, and its chunks are to be
+ * built again. */
+bool scene3dGroundSeenSetShoreBand(Scene3dGroundSeen *seen, bool on);
+/* The same for chunks built with no record. */
+void scene3dGroundSetShoreBand(bool on);
 void scene3dGroundSetMiniature(bool on);
 
 /* The miniature look's palette the chunks built with this record are built

@@ -197,7 +197,34 @@ typedef struct Scene3dLook {
    * which the view hands its entity builder (scene3dEntitiesSetAliveOffIn).
    * 0, the built-in, turns none off. */
   uint32_t             aliveOff;
+  /* The wet band and the foam along a shore (ShoreBand): SCENE3D_SHORE_BAND_*,
+   * the look's own for SCENE3D_SHORE_BAND_OWN; and how strong they are
+   * (ShoreBandStrength), 0 for the built-in 1. scene3dLookShoreBand reads
+   * both. */
+  uint8_t              shoreBand;
+  float                shoreBandStrength;
 } Scene3dLook;
+
+#define SCENE3D_SHORE_BAND_OWN 0
+#define SCENE3D_SHORE_BAND_OFF 1
+#define SCENE3D_SHORE_BAND_ON  2
+
+/* The wet band and the foam that comes and goes along a shore: how strong a
+ * frame of this look draws them at a quality (SCENE3D_QUALITY_*), 0 for not
+ * at all, up to 2. The one place that says where they are drawn: at high and
+ * ultra quality (with a Custom quality's values, scene3dLookShoreBandOfDetail),
+ * in the plain look unless the skin's ShoreBand says Off and
+ * in the miniature look only where it says On, as strong as its
+ * ShoreBandStrength says (1 where it says nothing). A NULL look is the
+ * built-in one. The ground is built for them where this is not 0
+ * (scene3dGroundSeenSetShoreBand) and the frame is told how strong
+ * (shoreBand in Scene3dGpuFrame). */
+float scene3dLookShoreBand(const Scene3dLook *look, uint32_t quality);
+/* The same for a quality's values (scene3d_detail.h): a band with the
+ * swelling water or with high effects and up. */
+struct Scene3dDetail;
+float scene3dLookShoreBandOfDetail(const Scene3dLook *look,
+                                   const struct Scene3dDetail *detail);
 
 /* The bearing the light comes from, in degrees clockwise from north: north
  * west by north, near the sun's mark due north, with enough of it from the
