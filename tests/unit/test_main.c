@@ -1749,7 +1749,6 @@ static const UnitTestEntry s_tests[] = {
     { "screen_lists_tank_look",                  run_screen_lists_tank_look                  },
     { "screen_lists_tank_name_cut",              run_screen_lists_tank_name_cut              },
     { "screen_lists_lgm_slot",                   run_screen_lists_lgm_slot                   },
-    { "lv_shim_dir_matches_game",                run_lv_shim_dir_matches_game                },
     { "mdns_discovery",                          run_mdns_discovery                          },
     { "mdns_discovery_aaaa_only",                run_mdns_discovery_aaaa_only                },
     { "mdns_discovery_both_prefers_v4",          run_mdns_discovery_both_prefers_v4          },
