@@ -15,9 +15,14 @@ against the other side. Row 00 (control) has no changed side: it shows
 team 1 against team 2.
 
 A second table splits each map and row by round (round 1 = games 1-10,
-round 2 = games 11-20, round 3 = games 101 and up). It shows W-L-T, the
-median end tick with game minutes (6,000 ticks = 1 min) and how many games
-hit the tick cap (end tick >= ticklimit in meta.txt). With -quitonwin a game
+round 2 = games 11-20, round 3 = Oil Rig games 101 and up, round 4 =
+Chew Toy 96 (map key c96) games 101 and up, change place_r=2). It shows
+W-L-T, the median end tick with game minutes (6,000 ticks = 1 min), how
+many games hit the tick cap (end tick >= ticklimit in meta.txt), and the
+wins-losses-ties of team 1 against team 2 (t1-t2). With -teamsides on
+Chew Toy 96, team 1 starts on the top 8 starts and team 2 on the bottom 8.
+On the control row (00), t1-t2 shows if one start side wins more with no
+change. With -quitonwin a game
 ends when one team holds all bases, so the end tick is the real game length;
 the "reason" field of final.json can still say tick_limit.
 
@@ -31,7 +36,7 @@ import json
 import os
 import sys
 
-MAP_ORDER = ["oil", "bob", "chew"]
+MAP_ORDER = ["oil", "bob", "chew", "c96"]
 ROW_NAMES = {
     "00": "control", "01": "dij_short=400:dij_long=25", "02": "scan_step=45",
     "03": "pp_spread=50", "04": "ttl_mult=4", "05": "eval_iv=5",
@@ -73,7 +78,9 @@ def scores(final):
     return s
 
 
-def round_of(game):
+def round_of(mkey, game):
+    if mkey == "c96":
+        return 4    # round 4: Chew Toy 96, place_r=2
     if game <= 10:
         return 1
     if game <= 20:
@@ -138,11 +145,14 @@ def main(argv):
         res = 0 if diff > 0 else 1 if diff < 0 else 2
         c[res] += 1
         try:
-            rnd = round_of(int(meta.get("game", "0")))
+            rnd = round_of(mkey, int(meta.get("game", "0")))
         except ValueError:
             rnd = 0
-        rc = rcells.setdefault((mkey, row, rnd), {"wlt": [0, 0, 0], "ticks": [], "cap": 0})
+        rc = rcells.setdefault((mkey, row, rnd), {"wlt": [0, 0, 0], "ticks": [], "cap": 0,
+                                                     "t12": [0, 0, 0]})
         rc["wlt"][res] += 1
+        d12 = s[1] - s[2]
+        rc["t12"][0 if d12 > 0 else 1 if d12 < 0 else 2] += 1
         try:
             tick = int(final.get("tick"))
         except (TypeError, ValueError):
@@ -187,18 +197,23 @@ def main(argv):
         else:
             cls = "EVEN"
         print("%-3s %-*s " % (row, w, ROW_NAMES.get(row, "?")) + " ".join(parts) + " " + cls)
-    print("\nBy round: W-L-T, median end tick (game minutes), games at the tick cap.\n")
-    print("%-5s %-3s %-5s %5s %-10s %-20s %s" % (
-        "map", "row", "round", "games", "W-L-T", "median end tick", "at cap"))
+    print("\nBy round: W-L-T of the changed side (control: team 1 vs team 2),"
+          " median end tick\n(game minutes), games at the tick cap, and t1-t2 ="
+          " team 1 vs team 2 wins-losses-ties\n(c96: team 1 = top starts,"
+          " team 2 = bottom starts).\n")
+    print("%-5s %-3s %-14s %-5s %5s %-10s %-20s %-8s %s" % (
+        "map", "row", "change", "round", "games", "W-L-T", "median end tick",
+        "at cap", "t1-t2"))
     morder = {m: i for i, m in enumerate(maps)}
     for (m, row, rnd) in sorted(rcells, key=lambda k: (morder.get(k[0], 99), k[1], k[2])):
         rc = rcells[(m, row, rnd)]
         games = sum(rc["wlt"])
         med = median(rc["ticks"])
         medtxt = "-" if med is None else "%d (%d min)" % (med, round(med / 6000.0))
-        print("%-5s %-3s %-5s %5d %-10s %-20s %d/%d" % (
-            m, row, rnd or "?", games, "%d-%d-%d" % tuple(rc["wlt"]), medtxt,
-            rc["cap"], len(rc["ticks"])))
+        print("%-5s %-3s %-14s %-5s %5d %-10s %-20s %-8s %s" % (
+            m, row, ROW_NAMES.get(row, "?")[:14], rnd or "?", games,
+            "%d-%d-%d" % tuple(rc["wlt"]), medtxt,
+            "%d/%d" % (rc["cap"], len(rc["ticks"])), "%d-%d-%d" % tuple(rc["t12"])))
     if problems:
         print("\nProblems:")
         for p in problems:

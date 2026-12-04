@@ -5,12 +5,16 @@ One game = one WinBoloDS process, 16 GoalHunter bots, all on tier 10.
 On a row with an override, one team (8 bots) gets one tier field changed
 with cfg=BENCH_ROW_OVERRIDE. Odd games change team 2, even games team 1.
 
-Round 3 (Dec 3): 450 jobs in jobs.txt, all on DH-Oil Rig: row 08
-(tank_step=45) games 101-500 and control row 00 games 101-150. Four
-machines split them: machine M of 4 runs the jobs whose (index // 2) mod 4
-is M-1. Each pair of jobs is one odd and one even game of the same row, so
-every machine gets the change on both teams equally. Each slot is one game
-at a time.
+jobs.txt has two rounds, in this order:
+- Round 3 (Dec 3), idx 1000-1449, all on DH-Oil Rig: row 08
+  (tank_step=45) games 101-500 and control row 00 games 101-150.
+- Round 4 (Dec 3), idx 2000-2449, all on Chew Toy 96: row 07
+  (place_r=2) games 101-500 and control row 00 games 101-150.
+A machine plays its round 3 jobs first, then its round 4 jobs (claim
+order = idx order = file order). Four machines split them: machine M of 4
+runs the jobs whose (index // 2) mod 4 is M-1. Each pair of jobs is one odd
+and one even game of the same row, so every machine gets the change on both
+teams equally. Each slot is one game at a time.
 A slot claims a job by making the folder claims/<job> (an atomic mkdir),
 so two slots never run the same job, and a restart skips claimed jobs.
 
@@ -39,6 +43,7 @@ MAPS = [
     ("oil", "DH-Oil Rig.map"),
     ("bob", "Bob's Country Bunker rev. 1.1.map"),
     ("chew", "Chew Toy 3.map"),
+    ("c96", "Chew Toy 96.map"),
 ]
 ROWS = [
     ("00", ""),  # control: no override
@@ -77,10 +82,16 @@ JOBS_HEADER = "# idx\tjob\tmap\trow\tgame\tchanged_team\tchange"
 # row 08 on Oil Rig, plus 50 control games (row 00), to see if it is real.
 # Rounds 1-2 are done: their jobs are not listed, their results stay.
 # Game numbers start at 101, so no job name is the same as an old one.
-ROUND3_MAP = "oil"
-ROUND3_TEST = ("08", 101, 500)      # row, first game, last game
-ROUND3_CONTROL = ("00", 101, 150)
-ROUND3_IDX0 = 1000                  # job index of the first round 3 job
+# Round 4 (Dec 3): row 07 (place_r=2: pill placement search radius 2, not
+# 12) won 59% on Oil Rig 2v2 (p 0.001). Round 4 checks if that win carries
+# over to 8v8, on Chew Toy 96 (16 starts, 4 in each corner). With
+# -teamsides, team 1 starts on the top 8 starts, team 2 on the bottom 8.
+# Its jobs come after all round 3 jobs, so a machine ends round 3 first.
+# Each round: (map, test (row, first game, last game), control, first idx).
+ROUNDS = [
+    ("oil", ("08", 101, 500), ("00", 101, 150), 1000),   # round 3
+    ("c96", ("07", 101, 500), ("00", 101, 150), 2000),   # round 4
+]
 TEST_PAIRS_PER_CONTROL_PAIR = 8
 
 
@@ -90,13 +101,22 @@ def _pairs(row, g0, g1):
 
 
 def make_jobs():
-    """Round 3 jobs. Each pair of jobs is one odd and one even game of the
-    same row (odd = change on team 2, even = change on team 1). After every
-    8 pairs of row 08 comes 1 pair of control games, so a partial run still
-    has controls. The machine split uses index // 2, so a pair always goes
-    to one machine and each machine gets both teams equally."""
-    t_row, t0, t1 = ROUND3_TEST
-    c_row, c0, c1 = ROUND3_CONTROL
+    """Round 3 jobs, then round 4 jobs (see ROUNDS)."""
+    jobs = []
+    for mkey, test, control, idx0 in ROUNDS:
+        jobs += make_round(mkey, test, control, idx0)
+    return jobs
+
+
+def make_round(mkey, test_spec, control_spec, idx0):
+    """The jobs of one round. Each pair of jobs is one odd and one even game
+    of the same row (odd = change on team 2, even = change on team 1). After
+    every 8 test pairs comes 1 pair of control games, so a partial run still
+    has controls. The machine split uses index // 2 (idx0 is even), so a
+    pair always goes to one machine and each machine gets both teams
+    equally."""
+    t_row, t0, t1 = test_spec
+    c_row, c0, c1 = control_spec
     test = [(t_row, p) for p in _pairs(t_row, t0, t1)]
     ctrl = [(c_row, p) for p in _pairs(c_row, c0, c1)]
     order = []
@@ -107,14 +127,14 @@ def make_jobs():
             order.append(ctrl.pop(0))
     vals = dict(ROWS)
     jobs = []
-    idx = ROUND3_IDX0
+    idx = idx0
     for row, pair in order:
         val = vals[row]
         for g in pair:
             team = (2 if g % 2 == 1 else 1) if val else 0
             jobs.append({
-                "idx": idx, "job": "%s_r%s_g%02d" % (ROUND3_MAP, row, g),
-                "map": ROUND3_MAP, "row": row, "game": g,
+                "idx": idx, "job": "%s_r%s_g%02d" % (mkey, row, g),
+                "map": mkey, "row": row, "game": g,
                 "changed_team": team, "override": val,
             })
             idx += 1
@@ -492,10 +512,10 @@ def main():
             return 2
         return 0 if run_game(js[0], a, 1, a.port_base + 1, log) else 1
 
+    # Claim order = jobs.txt order (no sort): all round 3 jobs come before
+    # round 4 jobs, and control pairs are spread through each round, so a
+    # run stopped early still has controls and both teams.
     mine = [j for j in jobs if machine_of(j, a.of) == a.machine]
-    # Claim order = jobs.txt order: control pairs are spread through the
-    # list, so a run stopped early still has controls and both teams.
-    mine.sort(key=lambda j: j["idx"])
     done = sum(1 for j in mine
                if os.path.isdir(os.path.join(a.out, "claims", j["job"])))
     log("machine %d of %d: %d jobs (%d already claimed, %d left), %d slots, "
