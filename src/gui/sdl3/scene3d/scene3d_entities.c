@@ -644,6 +644,32 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_HIT_JOLT         4.0f
 #define FX_HIT_HIGH         0.22f
 #define FX_HIT_TOP          0.38f
+/* A fresh crater (fxCraterSmokeOn): a square in sight seen to become a
+ * crater kicks up earth and dust and then smokes thinly for
+ * FX_SMOULDER_LIFE seconds, fading all the while. Craters that join side to
+ * side are one patch and have one source between them: a new crater joined
+ * to a patch that is still smoking, followed FX_PATCH_MOST squares out from
+ * it at most, moves that patch's source towards the middle of its fresh
+ * squares and starts its time again. There are never more than
+ * FX_SMOULDERS; with all in use the one with least left gives way. A source
+ * lets go a wisp every FX_SMOULDER_CYCLE seconds for each of its two or
+ * three, each climbing FX_SMOULDER_RISE and leaning with the wind, and for
+ * its first FX_SMOULDER_DUST seconds two low rolls of dust. With a tank or a
+ * builder within FX_SMOULDER_CROWD squares the wisps are thinner and
+ * smaller and the dust is left out, so neither is hidden. */
+#define FX_SMOULDERS        6
+#define FX_SMOULDER_LIFE    5.0f
+#define FX_SMOULDER_CYCLE   1.5f
+#define FX_SMOULDER_RISE    1.10f
+#define FX_SMOULDER_DUST    1.4f
+#define FX_SMOULDER_CROWD   0.75f
+#define FX_SMOULDER_KICK    0.3f  /* seconds between a source's kicks of
+                                     earth, however many squares join it */
+#define FX_SMOULDER_EASE    2.5f  /* how quickly a source moves to its
+                                     patch's middle, a share a second */
+#define FX_PATCH_MOST       64
+#define FX_CRATER_EVENTS    64    /* squares become craters noticed at one
+                                     look */
 
 
 /* The effects' colours, the palette's (scene3d_palette.h): those of the
@@ -688,7 +714,8 @@ static float tankOnGround(const Scene3dEntityState *es,
   X(kScorch, SCORCH, 84) \
   X(kScorchRich, SCORCH_RICH, 100) \
   X(kFoam, FX_WAKE_FOAM, 255) \
-  X(kPillGunSmoke, FX_PILL_GUN_SMOKE, 255)
+  X(kPillGunSmoke, FX_PILL_GUN_SMOKE, 255) \
+  X(kCraterSmoke, FX_CRATER_SMOKE, 255)
 
 #define FX_COLOUR_DEFINE(name, key, alpha) \
   static uint8_t name[4] = { SCENE3D_PAL_##key, alpha };
@@ -841,6 +868,20 @@ typedef struct FxBurn {
   float    nearness;
   bool     thin;
 } FxBurn;
+
+/* A fresh crater's smoke: see FX_SMOULDERS. */
+typedef struct FxSmoulder {
+  bool     used;
+  uint8_t  mx, my;   /* the square it began on */
+  float    born;     /* the clock when it began, which its wisps keep time
+                        by */
+  float    fresh;    /* and when a crater last joined it */
+  float    kicked;   /* and when it last kicked up earth */
+  float    pos[3];   /* where it is: the ground under it */
+  float    sum[2];   /* the middles of its fresh squares, added up */
+  int      squares;  /* and how many */
+  uint32_t seed;
+} FxSmoulder;
 
 /* What a builder is making on a square, from what the square was and is. */
 typedef enum FxMake {
@@ -999,6 +1040,8 @@ struct Scene3dEntityState {
   bool     gullsHidden, ducksHidden; /* the skin has none of its own
                                         (scene3dEntitiesSetWaterBirdsIn) */
   bool     hurtSmokeOff; /* damaged tanks give off no smoke or fire */
+  uint32_t aliveOff; /* SCENE3D_ALIVE_* the skin turns off
+                        (scene3dEntitiesSetAliveOffIn) */
   bool     haveDt;
   bool     built;
   bool     gap;     /* too long has passed since the last build to compare
@@ -1158,6 +1201,7 @@ struct Scene3dEntityState {
     uint8_t rgba[4];
   } pickup[FX_PICKUPS];
   FxSpot   ripple[FX_RIPPLES];
+  FxSmoulder smoulder[FX_SMOULDERS];
   FxTrail  trail[MAX_TANKS];
   Scene3dMesh wakeMesh; /* the trails as white water, made at every build */
   /* Flocks in the air: where they burst from and which way they fly. The
@@ -1408,6 +1452,14 @@ void scene3dEntitiesSetHurtSmokeIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->hurtSmokeOff = !on;
 }
 
+void scene3dEntitiesSetAliveOffIn(Scene3dEntityState *state, uint32_t off) {
+  fxOf(state)->aliveOff = off;
+}
+
+void scene3dEntitiesSetAliveOff(uint32_t off) {
+  scene3dEntitiesSetAliveOffIn(NULL, off);
+}
+
 void scene3dEntitiesSetWallClockIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->wallOff = !on;
 }
@@ -1537,7 +1589,7 @@ int scene3dEntitiesEffectModelsForIn(const Scene3dEntityState *state,
   static const uint8_t *const kPuffColours[] = {
       kHurtPale, kHurtGrey, kHurtBlack, kExhaust, kWake, kMud, kGrit,
       kDust, kBlastSmoke, kHangSmoke, kPillSmoke, kPillSmokeDead,
-      kBlastSoot, kGunSmoke};
+      kBlastSoot, kGunSmoke, kCraterSmoke};
   static const uint8_t *const kDebrisColours[] = {kBrick, kTimber, kGrit,
                                                   kChips, kEarth};
   const Scene3dEntityState *es = state != NULL ? state : &gDefault;
@@ -1861,6 +1913,11 @@ static void fxWrapClock(Scene3dEntityState *es) {
   es->floodRevision++;
   for (i = 0; i < FX_BUILDERS; i++) fxWrapTime(&es->builder[i].landedAt);
   for (i = 0; i < FX_RIPPLES; i++) es->ripple[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < FX_SMOULDERS; i++) {
+    es->smoulder[i].born -= FX_CLOCK_WRAP;
+    es->smoulder[i].fresh -= FX_CLOCK_WRAP;
+    es->smoulder[i].kicked -= FX_CLOCK_WRAP;
+  }
   for (i = 0; i < FX_BLASTS; i++) es->blast[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < MAX_TANKS; i++) {
     int k;
@@ -2032,6 +2089,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   bool birdsOff = es->birdsOff, havePoints = es->havePoints;
   bool gullsHidden = es->gullsHidden, ducksHidden = es->ducksHidden;
   bool hurtSmokeOff = es->hurtSmokeOff;
+  uint32_t aliveOff = es->aliveOff;
   Scene3dFixedPoints points = es->points;
   uint32_t revision = es->marksRevision;
   bool detailSet = es->detailSet, skinBursts = es->skinBursts;
@@ -2065,6 +2123,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->gullsHidden = gullsHidden;
   es->ducksHidden = ducksHidden;
   es->hurtSmokeOff = hurtSmokeOff;
+  es->aliveOff = aliveOff;
   es->wallOff = wallOff;
   es->detailSet = detailSet;
   es->detail = detail;
@@ -5723,6 +5782,213 @@ static void fxPickUpPill(Scene3dEntityState *es, const OverviewMap *om,
  * often changed a moment later, as the server sends what happened there
  * while nobody was looking: that is the memory being put right, not anything
  * happening. So is a great many squares changing at once. */
+/* ---- fresh craters ---- */
+
+static int puffStage(float part);
+
+/* Whether a fresh crater smokes: with more than the fewest effects (medium
+ * quality and up), where a damaged tank and a pillbox smoke too, unless the
+ * skin turns it off (CraterSmoke=Off). The one place that decides. */
+static bool fxCraterSmokeOn(const Scene3dEntityState *es) {
+  return !fxFewEffects(es) &&
+         (es->aliveOff & SCENE3D_ALIVE_CRATER_SMOKE) == 0;
+}
+
+/* The source already smoking on the patch of craters that square (mx, my)
+ * is part of, or NULL: the patch is every crater reached from the square
+ * side to side, as craters are drawn joined, followed FX_PATCH_MOST squares
+ * out at most. */
+static FxSmoulder *fxSmoulderOfPatch(Scene3dEntityState *es,
+                                     const OverviewMap *om, int mx, int my) {
+  uint8_t qx[FX_PATCH_MOST], qy[FX_PATCH_MOST];
+  int head = 0, tail = 0, i, k;
+  qx[tail] = (uint8_t)mx;
+  qy[tail] = (uint8_t)my;
+  tail++;
+  while (head < tail) {
+    static const int kSide[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    int x = qx[head], y = qy[head];
+    head++;
+    for (i = 0; i < FX_SMOULDERS; i++) {
+      if (es->smoulder[i].used && es->smoulder[i].mx == x &&
+          es->smoulder[i].my == y) {
+        return &es->smoulder[i];
+      }
+    }
+    for (k = 0; k < 4 && tail < FX_PATCH_MOST; k++) {
+      int nx = x + kSide[k][0], ny = y + kSide[k][1];
+      bool known = false;
+      if (nx < 0 || ny < 0 || nx >= MAP_ARRAY_SIZE || ny >= MAP_ARRAY_SIZE ||
+          scene3dGroundKindOfTile(om->tile[nx][ny]) != SCENE3D_GROUND_CRATER) {
+        continue;
+      }
+      for (i = 0; i < tail && !known; i++) {
+        known = qx[i] == nx && qy[i] == ny;
+      }
+      if (known) continue;
+      qx[tail] = (uint8_t)nx;
+      qy[tail] = (uint8_t)ny;
+      tail++;
+    }
+  }
+  return NULL;
+}
+
+/* Square (mx, my), in sight, has been seen to become a crater: it joins the
+ * source smoking on its patch, or with none starts one, and kicks up earth
+ * and a little dust. */
+static void fxFreshCrater(Scene3dEntityState *es, const OverviewMap *om,
+                          const uint8_t *heights, int mx, int my) {
+  float cx = (float)mx + 0.5f, cz = (float)my + 0.5f;
+  float y = fxHeightAt(es, heights, cx, cz);
+  FxSmoulder *s = fxSmoulderOfPatch(es, om, mx, my);
+  int i;
+  if (s == NULL) {
+    s = &es->smoulder[0];
+    for (i = 0; i < FX_SMOULDERS; i++) {
+      if (!es->smoulder[i].used) {
+        s = &es->smoulder[i];
+        break;
+      }
+      /* None free: the one with least left gives way. */
+      if (es->smoulder[i].fresh < s->fresh) s = &es->smoulder[i];
+    }
+    memset(s, 0, sizeof(*s));
+    s->used = true;
+    s->mx = (uint8_t)mx;
+    s->my = (uint8_t)my;
+    s->born = es->clock;
+    s->kicked = es->clock - FX_SMOULDER_KICK;
+    s->pos[0] = cx;
+    s->pos[1] = y;
+    s->pos[2] = cz;
+    s->seed = fxHash((uint32_t)mx, (uint32_t)my,
+                     (uint32_t)(es->clock * 16.0f));
+  }
+  s->fresh = es->clock;
+  s->sum[0] += cx;
+  s->sum[1] += cz;
+  s->squares++;
+  if (es->clock - s->kicked >= FX_SMOULDER_KICK) {
+    FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, cx, y + 0.02f, cz);
+    memcpy(d->rgba, kEarth, 4);
+    d->heading = fxRandom(es) * TWO_PI_F;
+    d->scale = 0.5f;
+    for (i = 0; i < 2; i++) {
+      FxPuff *f = fxAddPuff(es, cx + (fxRandom(es) - 0.5f) * 0.4f, y + 0.08f,
+                            cz + (fxRandom(es) - 0.5f) * 0.4f, 0.30f, 0.45f,
+                            0.7f, kDust);
+      f->scale = 0.6f;
+      f->thin = 0.2f;
+    }
+    s->kicked = es->clock;
+  }
+}
+
+int scene3dEntitiesCraterSmokesIn(const Scene3dEntityState *state,
+                                  float (*at)[2], int max) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  int i, n = 0;
+  for (i = 0; i < FX_SMOULDERS; i++) {
+    if (!es->smoulder[i].used) continue;
+    if (at != NULL && n < max) {
+      at[n][0] = es->smoulder[i].pos[0];
+      at[n][1] = es->smoulder[i].pos[2];
+    }
+    n++;
+  }
+  return n;
+}
+
+/* The fresh craters' smoke: every wisp and roll of dust is worked out from
+ * its source's age and a hash, so nothing is kept of them and a build that
+ * moves no time on places them exactly as the one before. */
+static void fxDrawSmoulders(Scene3dEntityState *es, const OverviewMap *om,
+                            const uint8_t *heights, float dt,
+                            Scene3dPlacement *out, int maxOut, int *count,
+                            Scene3dPlacement *spare) {
+  int wisps = fxDetail(es)->effects >= SCENE3D_EFFECTS_HIGH ? 3 : 2;
+  int i, k;
+  for (i = 0; i < FX_SMOULDERS; i++) {
+    FxSmoulder *s = &es->smoulder[i];
+    float since, run;
+    bool crowd = false;
+    if (!s->used) continue;
+    since = es->clock - s->fresh;
+    if (!fxCraterSmokeOn(es) || since >= FX_SMOULDER_LIFE || since < 0.0f ||
+        (om != NULL && scene3dGroundKindOfTile(om->tile[s->mx][s->my]) !=
+                           SCENE3D_GROUND_CRATER)) {
+      /* Done, or the square is a crater no more (filled, or built on). */
+      s->used = false;
+      continue;
+    }
+    if (dt > 0.0f && s->squares > 0) {
+      /* Towards the middle of its fresh squares. */
+      float ease = 1.0f - expf(-dt * FX_SMOULDER_EASE);
+      s->pos[0] += (s->sum[0] / (float)s->squares - s->pos[0]) * ease;
+      s->pos[2] += (s->sum[1] / (float)s->squares - s->pos[2]) * ease;
+      s->pos[1] = fxHeightAt(es, heights, s->pos[0], s->pos[2]);
+    }
+    for (k = 0; k < es->clearCount && !crowd; k++) {
+      float dx = es->clear[k][0] - s->pos[0], dz = es->clear[k][2] - s->pos[2];
+      crowd = dx * dx + dz * dz < FX_SMOULDER_CROWD * FX_SMOULDER_CROWD;
+    }
+    run = es->clock - s->born;
+    for (k = 0; k < wisps; k++) {
+      float cycles = run / FX_SMOULDER_CYCLE + (float)k / (float)wisps;
+      float turn = floorf(cycles), part = cycles - turn;
+      /* When this wisp left: how long after the source began, and how long
+         after a crater last joined it, which sets how strong it is. */
+      float began = run - part * FX_SMOULDER_CYCLE;
+      float after = since - part * FX_SMOULDER_CYCLE;
+      float strength, thin;
+      uint32_t h;
+      Scene3dPlacement *p;
+      if (began < 0.1f) continue;
+      strength = 1.0f - (after > 0.0f ? after : 0.0f) / FX_SMOULDER_LIFE;
+      if (strength <= 0.0f) continue;
+      h = fxHash(s->seed, (uint32_t)k, (uint32_t)turn);
+      /* Thick enough to be seen as it leaves, thinner as the crater cools,
+         and never down to the last stage's trace until the very end. */
+      thin = 0.40f * (1.0f - strength) + (crowd ? 0.25f : 0.0f);
+      if (thin > 0.55f) thin = 0.55f;
+      p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_PUFF,
+                  puffStage(thin + (0.60f - thin) * part * part) +
+                      (fxFull(es) ? SCENE3D_PUFF_SOFT : 0),
+                  kCraterSmoke);
+      p->pos[0] = s->pos[0] + (fxHashUnit(h, 0) - 0.5f) * 0.24f +
+                  FX_WIND_X * 0.30f * part * part +
+                  0.04f * sinf(part * 5.0f + (float)k);
+      p->pos[1] = s->pos[1] + 0.06f +
+                  FX_SMOULDER_RISE * (0.8f + 0.4f * fxHashUnit(h, 16)) * part;
+      p->pos[2] = s->pos[2] + (fxHashUnit(h, 8) - 0.5f) * 0.24f +
+                  FX_WIND_Z * 0.30f * part * part;
+      p->heading = fxHashUnit(h, 24) * TWO_PI_F;
+      /* A puff's own size is small at its thick stages: this is what makes
+         it a wisp half a square across by the time it is gone. */
+      p->scale = (1.8f + 2.4f * part) * (0.7f + 0.3f * strength) *
+                 (crowd ? 0.5f : 1.0f);
+    }
+    for (k = 0; k < 2 && !crowd && since < FX_SMOULDER_DUST; k++) {
+      /* Dust rolling out low from where the newest crater is. */
+      float part = since / FX_SMOULDER_DUST;
+      uint32_t h = fxHash(s->seed, 97u + (uint32_t)k, (uint32_t)s->squares);
+      float turn = fxHashUnit(h, 0) * TWO_PI_F + (float)k * 3.14159265f;
+      float reach = 0.12f + 0.38f * part;
+      Scene3dPlacement *p =
+          fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_PUFF,
+                  puffStage(0.20f + 0.80f * part) +
+                      (fxFull(es) ? SCENE3D_PUFF_SOFT : 0),
+                  kDust);
+      p->pos[0] = s->pos[0] + sinf(turn) * reach;
+      p->pos[1] = s->pos[1] + 0.07f + 0.05f * part;
+      p->pos[2] = s->pos[2] - cosf(turn) * reach;
+      p->heading = fxHashUnit(h, 8) * TWO_PI_F;
+      p->scale = 1.6f + 1.4f * part;
+    }
+  }
+}
+
 static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
                           const uint8_t *heights, const screenTanks *tanks) {
   struct {
@@ -5741,7 +6007,11 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
     uint8_t x, y;
     bool    follows;
   } flood[FX_FLOOD_EVENTS];
-  int x, y, events = 0, i, floods = 0;
+  /* Squares become craters at this look (fxFreshCrater). */
+  struct {
+    uint8_t x, y;
+  } crater[FX_CRATER_EVENTS];
+  int x, y, events = 0, i, floods = 0, craters = 0;
   bool first = !es->haveKinds || om != es->kindMap || es->gap;
   bool counted = first || es->clock - es->kindLookAt >= FX_LOOK_EVERY;
 
@@ -5816,6 +6086,16 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
         fxDropMarksOn(es, x, y);
       }
       if (kind == was || !live || !watched) continue;
+      if (kind == SCENE3D_GROUND_CRATER &&
+          !isWaterKind((Scene3dGroundKind)was) && fxCraterSmokeOn(es)) {
+        /* Counted past the list's end, which marks a change too big to be
+           a fight's. */
+        if (craters < FX_CRATER_EVENTS) {
+          crater[craters].x = (uint8_t)x;
+          crater[craters].y = (uint8_t)y;
+        }
+        craters++;
+      }
       if (was == SCENE3D_GROUND_PILL) {
         /* A dead pillbox gone from under a tank: the tank has picked it
            up. */
@@ -5902,6 +6182,9 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
                       (const uint8_t (*)[MAP_ARRAY_SIZE / 8])filling);
       }
     }
+  }
+  for (i = 0; i < craters && craters <= FX_CRATER_EVENTS; i++) {
+    fxFreshCrater(es, om, heights, crater[i].x, crater[i].y);
   }
   if (events > 12) return;
   for (i = 0; i < events; i++) {
@@ -8621,6 +8904,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     }
   }
 
+  fxDrawSmoulders(es, om, heights, dt, out, maxOut, &count, &spare);
   fxDrawFlocks(es, out, maxOut, &count, &spare);
   if (effects) fxDrawAmbient(es, om, heights, out, maxOut, &count, &spare);
 

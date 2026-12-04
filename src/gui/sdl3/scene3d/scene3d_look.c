@@ -478,6 +478,10 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
                       ? SCENE3D_LANDING_HOVER
                       : SCENE3D_LANDING_CANOPY;
   look->deadFlagsUp = skin->baseFlagDeadLowered == SKIN_SWITCH_OFF;
+  look->aliveOff = 0;
+  if (skin->craterSmoke == SKIN_SWITCH_OFF) {
+    look->aliveOff |= SCENE3D_ALIVE_CRATER_SMOKE;
+  }
 }
 
 float scene3dLookRepeat(const Scene3dLook *look, int surface) {

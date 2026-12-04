@@ -6131,6 +6131,8 @@ int run_scene3d_flood_resume(void);
 int run_scene3d_entities_crater_floods(void);
 /* Rings on the water round an explosion (test_scene3d_water_rings.c). */
 int run_scene3d_entities_water_rings(void);
+/* A fresh crater's smoke (test_scene3d_alive_craters.c). */
+int run_scene3d_alive_crater_smoke(void);
 int run_scene3d_ground_flood_chunks(void);
 int run_scene3d_ground_flood_threads(void);
 int run_scene3d_ground_flood_owns(void);

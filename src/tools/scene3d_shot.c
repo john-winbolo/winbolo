@@ -1000,6 +1000,9 @@ static bool shotSkinHolds3d(const char *folder) {
 
 /* The colours of --skin's world, from its skin.ini, or the built-in ones. */
 static Scene3dLook gLook;
+/* SCENE3D_ALIVE_* bits turned off whatever the skin says (--alive-off), to
+ * draw a play without one of the world's small happenings. */
+static uint32_t gAliveOff;
 
 /* Reads the [Scene3d] and [Scene3dPalette] sections of the skin folder's
  * skin.ini into gLook, and gives the ground builder its ground colours and
@@ -1031,6 +1034,7 @@ static void shotReadLook(const char *folder) {
   scene3dModelSetPalette(scene3dLookPalette(&gLook));
   scene3dEntitiesSetPalette(scene3dLookPalette(&gLook));
   scene3dEntitiesSetLanding(gLook.landing);
+  scene3dEntitiesSetAliveOff(gLook.aliveOff | gAliveOff);
   scene3dGroundSetBuildings(scene3dLookBuildings(&gLook));
   scene3dGroundSetCover(scene3dLookCover(&gLook));
   scene3dGroundSetTrees(gLook.trees, SCENE3D_TREE_VARIANTS);
@@ -2371,6 +2375,10 @@ typedef struct Options {
   bool        waterFire;  /* an explosion on the water drawn as on land too */
   bool        playBirds;  /* in place of the play: a tank firing twice into a
                              forest */
+  const char *alive;      /* in place of the play: --alive's case, or NULL */
+  int         playFrom;   /* a play's frames before this one are played and
+                             not drawn, so that a long play's pictures can be
+                             made in several short runs */
   bool        playSail;   /* in place of the play: a boat sailing a straight
                              leg and a turn, and a shell bursting in open
                              water */
@@ -2602,6 +2610,7 @@ static bool parseVec3(const char *text, Vec3 *out) {
   return sscanf(text, "%f,%f,%f", &out->x, &out->y, &out->z) == 3;
 }
 
+static int aliveCase(const char *name);
 static int splashCase(const char *name);
 
 static int usage(void) {
@@ -2688,6 +2697,11 @@ static int usage(void) {
           "       shot at instead; with --eye the camera stays put;\n"
           "       --wade plays a tank wading into a river and firing, and\n"
           "       a boat firing; --birds a tank firing twice into a forest;\n"
+          "       --alive crater|craters plays a mine going off ahead\n"
+          "       of the player's tank and leaving a crater, or four one\n"
+          "       after another whose craters join, and --alive-off N\n"
+          "       turns off the SCENE3D_ALIVE_ bits N; --play-from K plays\n"
+          "       a play's first K frames without drawing them;\n"
           "       --sail a boat sailing east and turning north in the\n"
           "       lake, and a shell bursting in the water beside it;\n"
           "       --forest a tank driving west into and through the big\n"
@@ -2866,6 +2880,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->waterFire = false;
   o->playBirds = false;
   o->playSail = false;
+  o->alive = NULL;
+  o->playFrom = 0;
   o->playForest = false;
   o->playFight = false;
   o->playThicket = false;
@@ -3252,6 +3268,13 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     } else if (strcmp(arg, "--splash") == 0) {
       if (splashCase(value) < 0) return false;
       o->splash = value;
+    } else if (strcmp(arg, "--alive") == 0) {
+      if (aliveCase(value) < 0) return false;
+      o->alive = value;
+    } else if (strcmp(arg, "--alive-off") == 0) {
+      gAliveOff = (uint32_t)strtoul(value, NULL, 0);
+    } else if (strcmp(arg, "--play-from") == 0) {
+      o->playFrom = atoi(value) > 0 ? atoi(value) : 0;
     } else if (strcmp(arg, "--build") == 0) {
       if (strcmp(value, "wall") != 0 && strcmp(value, "half") != 0 &&
           strcmp(value, "pill") != 0 && strcmp(value, "repair") != 0 &&
@@ -3884,6 +3907,77 @@ static void splashLists(float t, int which, screenTanks *tanks,
     shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
   }
   if (b > 0) *bullets = &shot[0];
+}
+
+/* The --alive plays, on the sample map: small things happening in the world
+ * for the 3D view to work out from the lists and the map. Each has the
+ * player's tank, which the camera follows. Returns true when the map
+ * changed at this step.
+ *   crater   a mine goes off three squares ahead of the tank, which stands
+ *            facing north, and leaves a crater with no other beside it
+ *   craters  four go off one after another, each beside the last, and
+ *            their craters join each other and the two the map has there
+ *            into one patch */
+enum { ALIVE_CRATER, ALIVE_CRATERS, ALIVE_CASES };
+static int aliveCase(const char *name) {
+  static const char *const kNames[ALIVE_CASES] = { "crater", "craters" };
+  for (int i = 0; name != NULL && i < ALIVE_CASES; i++) {
+    if (strcmp(name, kNames[i]) == 0) return i;
+  }
+  return -1;
+}
+
+static bool aliveLists(float t, float step, int which, ShotMap *map,
+                       screenTanks *tanks, struct screenBulletsObj shot[6],
+                       screenBullets *bullets, float self[3]) {
+  /* Where each mine goes off and when: none in the first second, while the
+     view has not yet looked at the ground twice and so takes no change to
+     it for something that happened. */
+  static const float kMine[4][3] = {
+    {41.0f, 38.0f, 1.2f}, {41.0f, 39.0f, 1.7f}, {42.0f, 38.0f, 2.2f},
+    {42.0f, 37.0f, 2.7f}
+  };
+  float x = 41.5f, z = 41.2f, heading = 0.0f;
+  bool changed = false;
+  int b = 0, angle;
+
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  if (which == ALIVE_CRATER || which == ALIVE_CRATERS) {
+    int mines = which == ALIVE_CRATER ? 1 : 4;
+    for (int i = 0; i < mines; i++) {
+      /* Listed at its square's corner, as a mine's explosion is, and the
+         square a crater a moment after it goes off. */
+      BYTE frame = playBangFrame(t - kMine[i][2]);
+      float turns = kMine[i][2] + 0.05f;
+      if (frame != 0) {
+        playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+                  kMine[i][0], kMine[i][1]);
+        shot[b].frame = frame;
+        b++;
+      }
+      if (t >= turns && t - step < turns) {
+        map->terrain[(int)kMine[i][0]][(int)kMine[i][1]] = CRATER;
+        changed = true;
+      }
+    }
+  }
+  self[0] = x;
+  self[1] = z;
+  self[2] = heading;
+  angle = (int)(heading * 256.0f / 6.2831853f + 0.5f) & 255;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, x - 0.5f, z - 0.5f);
+  tanks->pos[0].angle = (BYTE)angle;
+  tanks->pos[0].frame = (BYTE)(TANK_SELF_0 + (((angle + 8) / 16) & 15));
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+  return changed;
 }
 
 /* The --wade play: the player's tank, with no boat, drives east off the
@@ -6012,6 +6106,10 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     } else if (o->splash != NULL) {
       splashLists(t, splashCase(o->splash), &tanks, shot, &bullets, self);
       lgms = NULL;
+    } else if (o->alive != NULL) {
+      changed = aliveLists(t, o->playStep, aliveCase(o->alive), map, &tanks,
+                           shot, &bullets, self);
+      lgms = NULL;
     } else if (o->playBirds) {
       birdsLists(t, &tanks, shot, &bullets, self);
       lgms = NULL;
@@ -6150,7 +6248,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     time.entities = at - began;
     began = at;
     time.placements = count;
-    for (int i = 0; ok && i < count && i < PLAY_PLACED_MAX &&
+    /* A frame before --play-from's is played and not drawn. */
+    bool drawn = k >= o->playFrom;
+    for (int i = 0; drawn && ok && i < count && i < PLAY_PLACED_MAX &&
                     scene->modelCount + 1 + SCENE3D_AERIAL_PIECES <= MAP_MODELS_MAX;
          i++) {
       ok = mapSceneAddPlacementKept(gpu, scene, &placed[i]);
@@ -6180,6 +6280,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     frame.detail = o->detailGiven ? &o->detail : NULL;
     frame.flags |= o->frameFlags;
     began = SDL_GetTicksNS();
+    if (!drawn) continue;
     ok = ok && mapSceneDraw(gpu, target, scene, &frame);
     at = SDL_GetTicksNS();
     time.end = gFrameEndNs;
@@ -7192,6 +7293,7 @@ int main(int argc, char **argv) {
   if (o.skin != NULL) {
     shotReadLook(o.skin);
   }
+  scene3dEntitiesSetAliveOff(gLook.aliveOff | gAliveOff);
   gFullModels = gLook.style == SCENE3D_STYLE_MINIATURE;
   if (o.skin != NULL) {
     Scene3dSkinProvider provider;

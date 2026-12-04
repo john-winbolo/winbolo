@@ -192,6 +192,11 @@ typedef struct Scene3dLook {
   /* A dead base's flag stays up (BaseFlagDeadLowered Off); false, the
    * built-in, lowers it while the base is dead (scene3d_flags.h). */
   bool                 deadFlagsUp;
+  /* The small things that happen in the world which the skin turns off
+   * (CraterSmoke Off): SCENE3D_ALIVE_* bits, which the view hands its
+   * entity builder (scene3dEntitiesSetAliveOffIn). 0, the built-in, turns
+   * none off. */
+  uint32_t             aliveOff;
 } Scene3dLook;
 
 /* The bearing the light comes from, in degrees clockwise from north: north

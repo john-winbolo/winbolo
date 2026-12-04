@@ -344,6 +344,10 @@
 #define SCENE3D_PAL_FX_DUCK              88, 78, 64
 #define SCENE3D_PAL_FX_DUCK_HEAD         72, 70, 58
 #define SCENE3D_PAL_FX_BUBBLE            124, 128, 112
+/* The thin smoke off a fresh crater at medium quality and up
+ * (scene3d_entities.c): a warm grey paler than a blast's smoke, so it reads
+ * as what is left of one and hides nothing. */
+#define SCENE3D_PAL_FX_CRATER_SMOKE      186, 178, 166
 
 /* The small things on the plain look's ground, and the plain look's
  * buildings' and ground's bits (scene3d_ground.c). Each goes with the

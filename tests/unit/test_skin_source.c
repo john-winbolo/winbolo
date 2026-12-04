@@ -977,10 +977,11 @@ static float scene3dPointAt(const SkinScene3d *s, int i) {
 
 /* Every key the section has: the colours, Shadow and HazeDistance, the
  * repeats, the points, the sky's numbers, Look, the three blurs, the seven
- * materials, PaletteSky, Trees, BuilderLanding and BaseFlagDeadLowered. */
+ * materials, PaletteSky, Trees, BuilderLanding, BaseFlagDeadLowered and
+ * CraterSmoke. */
 #define SCENE3D_ALL_KEYS \
     (SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS + SCENE3D_POINT_KEYS + \
-     SCENE3D_SKY_KEYS + 1 + 3 + 7 + 4)
+     SCENE3D_SKY_KEYS + 1 + 3 + 7 + 5)
 
 /* The repeat the test gives key i, within the range, a different one for
  * each. */
@@ -1045,6 +1046,7 @@ static int writeScene3dSkin(const char *dir, char *text, size_t textMax) {
                                  "PaletteSky=On\nTrees=firs\n"
                                  "BuilderLanding=hover\n"
                                  "BaseFlagDeadLowered=off\n"
+                                 "CraterSmoke=off\n"
                                  "\n[After]\nGrass=#ffffff\nShadow=0.9\n"
                                  "Look=Plain\n");
     }
@@ -1109,6 +1111,8 @@ static int checkScene3dEvery(const SkinScene3d *s, const char *label) {
     UT_ASSERT_MSG(s->baseFlagDeadLowered == SKIN_SWITCH_OFF,
                   "%s: BaseFlagDeadLowered %d", label,
                   (int)s->baseFlagDeadLowered);
+    UT_ASSERT_MSG(s->craterSmoke == SKIN_SWITCH_OFF, "%s: CraterSmoke %d",
+                  label, (int)s->craterSmoke);
     UT_ASSERT_MSG(skinScene3dCount(s) == SCENE3D_ALL_KEYS,
                   "%s: %d entries set, want %d", label, skinScene3dCount(s),
                   SCENE3D_ALL_KEYS);

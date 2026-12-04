@@ -1685,6 +1685,8 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   v->lookOwn = !scene3dLookIsBuiltIn(&v->look);
   /* How a builder lands. */
   scene3dEntitiesSetLandingIn(v->entities, v->look.landing);
+  /* And what of the world's small happenings the skin turns off. */
+  scene3dEntitiesSetAliveOffIn(v->entities, v->look.aliveOff);
   v->modelsGen++;
   /* The look of the world: the miniature one builds its own buildings,
    * ground and trees into the chunks, and the fuller models. */

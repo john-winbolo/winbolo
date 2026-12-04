@@ -171,6 +171,10 @@ typedef enum Scene3dModelKind {
  * craft that hovers down, sets him on the ground and rises away. */
 #define SCENE3D_LANDING_CANOPY     0
 #define SCENE3D_LANDING_HOVER      1
+/* The small things that happen in the world which a skin may turn off in
+ * its [Scene3d], a bit each (scene3dEntitiesSetAliveOffIn): a fresh
+ * crater's smoke (CraterSmoke). */
+#define SCENE3D_ALIVE_CRATER_SMOKE 0x01u
 /* SCENE3D_MODEL_BUILDER_CHUTE's params: 0 is the builder in the air, under
  * his parachute or on the craft he rides; SCENE3D_LANDER + fade is the
  * craft with nobody on it, rising away once it has set him down, `fade`

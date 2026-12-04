@@ -1743,6 +1743,28 @@ middle of its own highest points, which is the top of the flue for a plain
 stack. A piece that stands where a chimney would but is not one, such as a
 spire or an aerial, should set `ChimneySmoke=0`.
 
+### Small things that happen in the world
+
+The 3D view adds a few small things of its own when it sees the map change
+or a tank move. None of them changes the game, and each is made only from
+what the player is already shown. A skin may turn each off in `[Scene3d]`
+with `On` or `Off`, and recolour it in `[Scene3dPalette]`:
+
+```ini
+[Scene3d]
+CraterSmoke=Off
+
+[Scene3dPalette]
+FxCraterSmoke=#bab2a6
+```
+
+- `CraterSmoke`, with `FxCraterSmoke`: when a square in sight becomes a
+  crater it kicks up a little earth and dust (`FxBitsEarth`, `FxDust`) and
+  then smokes thinly for about five seconds, fading. Craters that join side
+  to side smoke as one, from the middle of the fresh ones, and no more than
+  six places smoke at once. Medium quality and up; with a tank or the
+  builder beside it the smoke is thinner still.
+
 ### The palette
 
 `[Scene3dPalette]` names colours and numbers of the 3D view's palette, one
@@ -1759,7 +1781,8 @@ water; these are drawn in both looks, at every quality:
   `FxFire...`); smoke (`FxSmokeHang`, `FxSmokePill`, `FxSmokePillDead`,
   `FxSmokeHurtPale`, `FxSmokeHurtGrey`, `FxSmokeHurtBlack`, `FxBlastSmoke`,
   `FxBlastSoot`, `FxGunSmoke`, `FxBurnSmoke`, `FxExhaust`, `FxBillowPale`,
-  `FxStreamer`, the chimneys' `FxSmokeChimney`, and at ultra quality the
+  `FxStreamer`, the chimneys' `FxSmokeChimney`, a fresh crater's
+  `FxCraterSmoke`, and at ultra quality the
   puff out of a pillbox's slit as it fires, `FxPillGunSmoke`); dust and what is thrown (`FxDust`, `FxMud`, `FxGrit`,
   `FxDustRoad`, `FxDustEarth`, `FxDustFloor`, `FxBits...`, `FxLeafGreen`,
   `FxLeafAutumn`, `FxChar`); a builder's parachute falling in round him as

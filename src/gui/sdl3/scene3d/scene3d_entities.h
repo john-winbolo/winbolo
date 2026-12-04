@@ -763,6 +763,21 @@ bool scene3dEntitiesSwampBubblesIn(Scene3dEntityState *state,
  * reset. */
 void scene3dEntitiesSetLandingIn(Scene3dEntityState *state, int landing);
 void scene3dEntitiesSetLanding(int landing);
+/* The small things that happen in the world which a skin may turn off, a
+ * SCENE3D_ALIVE_* bit each (scene3d_models.h; a look's aliveOff, from its
+ * [Scene3d] switches): what is set here is not made at any quality, and is
+ * kept across a reset.
+ *   SCENE3D_ALIVE_CRATER_SMOKE  a fresh crater's kick of earth and its thin
+ *                               smoke (CraterSmoke): made at medium quality
+ *                               and up for a square in sight seen to become
+ *                               a crater, one source to a patch of joined
+ *                               craters and never more than six at once. */
+void scene3dEntitiesSetAliveOffIn(Scene3dEntityState *state, uint32_t off);
+void scene3dEntitiesSetAliveOff(uint32_t off);
+/* How many fresh craters' sources are smoking, and where the first `max` of
+ * them are, x and z, into `at` (which may be NULL). */
+int scene3dEntitiesCraterSmokesIn(const Scene3dEntityState *state,
+                                  float (*at)[2], int max);
 /* The forest's trees: how many kinds of tree it picks between (`slots`,
  * scene3dSkinTreeSlots), a bit for each the skin gives in `given`, and
  * whether the rest are the miniature look's firs. A tree from the skin's
