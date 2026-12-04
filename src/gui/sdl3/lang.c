@@ -3151,6 +3151,8 @@ static const LangEntry langTable[] = {
     {4033, "How many times each player may pause the game for everyone in one game. None means players cannot pause it."},
     {4141, "Show the map in 3D"},
     {4142, "Show the flat map"},
+    {4297, "Drag to turn it. Click to stop it turning, or to start it again."},
+    {4298, "This skin has no 3D models or colours of its own: the 3D view keeps its own look."},
     {4294, "Reset"},
     {4295, "Back to the whole map. Right-drag to turn and tilt, drag to move, wheel to zoom."},
     {4296, "The 3D map needs the GPU renderer, which WinBolo was started without."},

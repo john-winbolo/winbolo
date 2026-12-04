@@ -5900,6 +5900,12 @@ int run_scene3d_ground_tree_fill(void);
  * (test_scene3d_skin_share.c). */
 int run_scene3d_skin_share_keys(void);
 int run_scene3d_skin_share_kept(void);
+int run_scene3d_skin_share_brief(void);
+/* The Settings window's 3D turntable of a skin (test_skin_turntable.c). */
+int run_skin_turntable_targets(void);
+int run_skin_turntable_pieces(void);
+int run_skin_turntable_fast_scroll(void);
+int run_skin_turntable_unseen(void);
 int run_scene3d_skin_provider_drop(void);
 /* A skin's buildings: its [Scene3dBuildings] rules and its building pieces,
  * read by the skin and taken by the ground (test_scene3d_pieces.c). */

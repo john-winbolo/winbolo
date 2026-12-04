@@ -925,9 +925,31 @@ void scene3dViewCarryOn(Scene3dView *v, const Scene3dViewKept *kept) {
   }
 }
 
+/* The view whose look's palette the process's palette is now
+ * (scene3dGroundSetPalette and scene3dModelSetPalette, which the models built
+ * outside a chunk and the effects' models are coloured from), NULL for none.
+ * Each view takes it back before it draws, so a view of another skin, such
+ * as the skin previewed in the Settings window, never leaves its palette for
+ * the game's view to build in. Read and written on the thread that draws. */
+static const Scene3dView *gPaletteView = NULL;
+
+/* Makes the process's palette this view's look's, where another view's is
+ * there. */
+static void viewTakePalette(Scene3dView *v) {
+  if (gPaletteView == v) {
+    return;
+  }
+  scene3dGroundSetPalette(scene3dLookPalette(&v->look));
+  scene3dModelSetPalette(scene3dLookPalette(&v->look));
+  gPaletteView = v;
+}
+
 void scene3dViewDestroy(Scene3dView *v) {
   if (v == NULL) {
     return;
+  }
+  if (gPaletteView == v) {
+    gPaletteView = NULL;
   }
   if (v->gpu != NULL) {
     /* The 2D renderer may still hold drawing that reads the target. */
@@ -1663,6 +1685,12 @@ void scene3dViewSetSkinModels(Scene3dView *v,
   v->groundImagesStale = true;
 }
 
+void scene3dViewReadSkinImages(Scene3dView *v) {
+  if (v != NULL) {
+    viewSyncGroundImages(v);
+  }
+}
+
 void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   Scene3dLook now;
   if (v == NULL) {
@@ -1697,7 +1725,8 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   }
   /* The palette is in the chunks' vertices too, and in the felled trees the
    * models are built with outside the chunks. */
-  scene3dGroundSetPalette(scene3dLookPalette(&v->look));
+  gPaletteView = NULL;
+  viewTakePalette(v);
   if (scene3dGroundSeenSetPalette(v->seen, scene3dLookPalette(&v->look))) {
     viewDropChunks(v);
   }
@@ -1705,7 +1734,6 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
    * marks from it as it builds, and the effects' models are built in it,
    * so those built so far are built again. */
   scene3dEntitiesSetPaletteIn(v->entities, scene3dLookPalette(&v->look));
-  scene3dModelSetPalette(scene3dLookPalette(&v->look));
   viewDropModels(v);
   /* And in the skin's trees' colour classes, which are read again. */
   scene3dSkinSetPalette(v->skin, scene3dLookPalette(&v->look));
@@ -3140,6 +3168,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   if (!viewEnsureTarget(v, width, height)) {
     return NULL;
   }
+  viewTakePalette(v);
 
   const OverviewMap *om = in->om;
   const uint8_t *heights = in->heights;
@@ -4012,6 +4041,7 @@ SDL_Texture *scene3dViewSquarePicture(Scene3dView *v, int slot, uint8_t tile,
     return NULL;
   }
   ViewSquarePicture *p = &v->squarePics[slot];
+  viewTakePalette(v);
   bool tiles = v->groundTiles && v->haveAtlas;
   if (p->drawn && p->size == size && p->tile == tile && p->flags == flags &&
       p->beside == beside && scene3dDetailSame(&p->detail, &v->detail) &&

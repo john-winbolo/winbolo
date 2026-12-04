@@ -47,7 +47,8 @@
  * share a skin for it. */
 typedef struct HostFiles {
   uint64_t    serial;
-  SkinSource *debug;
+  SkinSource *debug;  /* a skin of its own to read: WINBOLO_DEBUG_SKIN3D's,
+                         or a skin a preview shows (scene3dSkinHostProvider) */
 } HostFiles;
 
 /* The share of WINBOLO_DEBUG_SKIN3D's skin, which stands in for every skin;
@@ -80,6 +81,9 @@ static bool hostFetch(void *ctx, const char *name, uint8_t **data,
   size_t len = 0;
   bool ok = false;
 
+  if (files == NULL) {
+    return false;
+  }
   skinSourceLock();
   src = files->debug != NULL ? files->debug : skinGetActiveSource();
   if (src != NULL &&
@@ -166,6 +170,17 @@ static void hostRemark(void *ctx, const char *name, const char *what) {
               name, what);
 }
 
+/* The provider's parts every host's skin is read through. */
+static void hostProviderParts(Scene3dSkinProvider *provider) {
+  memset(provider, 0, sizeof *provider);
+  provider->fetch = hostFetch;
+  provider->note = hostNote;
+  provider->unused = hostUnused;
+  provider->remark = hostRemark;
+  provider->image = hostImage;
+  provider->drop = hostFilesDrop;
+}
+
 /* Opens WINBOLO_DEBUG_SKIN3D's skin the first time it is asked for. */
 static void openDebug(Scene3dSkinHost *h) {
   const char *path;
@@ -192,6 +207,25 @@ static void openDebug(Scene3dSkinHost *h) {
   }
 }
 
+/* The look of a skin read from its skin.ini, NULL info for none. */
+static void hostLookFromInfo(const SkinInfo *info, Scene3dLook *look) {
+  scene3dLookFromSkin(look, info != NULL ? &info->scene3d : NULL);
+  scene3dLookSetPalette(look, info != NULL ? &info->scene3dPalette : NULL);
+  scene3dLookSetBuildings(look, info != NULL ? &info->scene3dBuildings : NULL);
+  scene3dLookSetCover(look, info != NULL ? &info->scene3dCover : NULL);
+}
+
+void scene3dSkinHostLookOf(SkinSource *src, Scene3dLook *look) {
+  SkinInfo info;
+  if (look == NULL) {
+    return;
+  }
+  if (src != NULL) {
+    skinSourceReadIni(src, &info);
+  }
+  hostLookFromInfo(src != NULL ? &info : NULL, look);
+}
+
 /* Hands the view the look of the skin's [Scene3d] section, its colours and
  * the points on its models: the WINBOLO_DEBUG_SKIN3D skin's when one is
  * named, or the active skin's, and the built-in look for none. */
@@ -211,10 +245,7 @@ static void hostSetLook(Scene3dSkinHost *h, struct Scene3dView *view) {
     have = true;
   }
   skinSourceUnlock();
-  scene3dLookFromSkin(&look, have ? &info.scene3d : NULL);
-  scene3dLookSetPalette(&look, have ? &info.scene3dPalette : NULL);
-  scene3dLookSetBuildings(&look, have ? &info.scene3dBuildings : NULL);
-  scene3dLookSetCover(&look, have ? &info.scene3dCover : NULL);
+  hostLookFromInfo(have ? &info : NULL, &look);
   scene3dViewSetLook(view, &look);
   count = have ? skinScene3dCount(&info.scene3d) : 0;
   if (count > 0) {
@@ -288,13 +319,7 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
     hostTookLog(h, began);
     return;
   }
-  memset(&provider, 0, sizeof provider);
-  provider.fetch = hostFetch;
-  provider.note = hostNote;
-  provider.unused = hostUnused;
-  provider.remark = hostRemark;
-  provider.image = hostImage;
-  provider.drop = hostFilesDrop;
+  hostProviderParts(&provider);
   provider.ctx = files;
   /* A skin with anything in 3d/ draws only the gulls and ducks its files
    * give; one of 2D art alone keeps the built-in ones. */
@@ -318,6 +343,32 @@ bool scene3dSkinHostModelsHeld(void) {
   serial = skinSourceSerial(skinGetActiveSource());
   skinSourceUnlock();
   return serial == 0 || scene3dSkinShareWarmed(serial);
+}
+
+bool scene3dSkinHostStandIn(void) {
+  const char *path = SDL_getenv(DEBUG_ENV);
+  return path != NULL && path[0] != '\0';
+}
+
+bool scene3dSkinHostProvider(const char *path,
+                             Scene3dSkinProvider *provider) {
+  HostFiles *files;
+  if (path == NULL || path[0] == '\0' || provider == NULL) {
+    return false;
+  }
+  files = (HostFiles *)calloc(1, sizeof(*files));
+  if (files == NULL) {
+    return false;
+  }
+  files->debug = skinSourceOpen(path);
+  if (files->debug == NULL) {
+    free(files);
+    return false;
+  }
+  hostProviderParts(provider);
+  provider->ctx = files;
+  provider->holds3d = skinSourceHasFolder(files->debug, "3d");
+  return true;
 }
 
 void scene3dSkinHostForget(Scene3dSkinHost *h) {

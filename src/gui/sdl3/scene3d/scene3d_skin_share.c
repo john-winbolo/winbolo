@@ -32,6 +32,8 @@ struct Scene3dSkinShare {
   uint64_t                 key;
   bool                     builtIn; /* the built-in models' share */
   bool                     listed;  /* in the list, found by key */
+  bool                     brief;   /* goes with its last holder, never kept
+                                       (scene3dSkinShareHoldBrief) */
   int                      holders;
   Scene3dSkin             *skin;
   struct Scene3dSkinShare *next;
@@ -92,8 +94,11 @@ static void dropCtx(const Scene3dSkinProvider *provider) {
   }
 }
 
-Scene3dSkinShare *scene3dSkinShareHold(uint64_t key,
-                                       const Scene3dSkinProvider *provider) {
+/* scene3dSkinShareHold and scene3dSkinShareHoldBrief: brief makes a new
+ * share one that lets no kept share go and is not kept itself. */
+static Scene3dSkinShare *shareHold(uint64_t key,
+                                   const Scene3dSkinProvider *provider,
+                                   bool brief) {
   bool builtIn = provider == NULL || provider->fetch == NULL;
   bool listed = builtIn || key != 0;
   Scene3dSkinShare *share = NULL;
@@ -126,8 +131,9 @@ Scene3dSkinShare *scene3dSkinShareHold(uint64_t key,
   }
   /* A new skin: one kept for another is let go of. The built-in models'
    * share is made beside a skin's, for a view not yet told of the skin, and
-   * leaves it. */
-  if (!builtIn && gKept != NULL && !gKept->builtIn) {
+   * leaves it, as a brief one does: it is looked at for a moment beside the
+   * skin the game draws. */
+  if (!builtIn && !brief && gKept != NULL && !gKept->builtIn) {
     gone = shareTakeKept();
   }
   share = (Scene3dSkinShare *)calloc(1, sizeof(*share));
@@ -147,6 +153,7 @@ Scene3dSkinShare *scene3dSkinShareHold(uint64_t key,
   scene3dSkinSetProvider(share->skin, provider);
   share->key = key;
   share->builtIn = builtIn;
+  share->brief = brief && !builtIn;
   share->holders = 1;
   if (listed) {
     share->listed = true;
@@ -156,6 +163,16 @@ Scene3dSkinShare *scene3dSkinShareHold(uint64_t key,
   SDL_UnlockMutex(lock);
   shareFree(gone);
   return share;
+}
+
+Scene3dSkinShare *scene3dSkinShareHold(uint64_t key,
+                                       const Scene3dSkinProvider *provider) {
+  return shareHold(key, provider, false);
+}
+
+Scene3dSkinShare *scene3dSkinShareHoldBrief(
+    uint64_t key, const Scene3dSkinProvider *provider) {
+  return shareHold(key, provider, true);
 }
 
 void scene3dSkinShareLetGo(Scene3dSkinShare *share) {
@@ -169,8 +186,9 @@ void scene3dSkinShareLetGo(Scene3dSkinShare *share) {
   if (--share->holders <= 0) {
     if (!share->listed) {
       gone = share;
-    } else if (share->builtIn) {
-      /* The built-in models hold no files: nothing is kept for them. */
+    } else if (share->builtIn || share->brief) {
+      /* The built-in models hold no files: nothing is kept for them. Nor is
+         a brief share, which would take the kept one's place. */
       shareUnlink(share);
       gone = share;
     } else {

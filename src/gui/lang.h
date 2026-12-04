@@ -3906,6 +3906,9 @@
  * cannot be used. */
 #define STR_MAPPREVIEW_TO_3D_TIP                 4141
 #define STR_MAPPREVIEW_TO_2D_TIP                 4142
+/* The Settings window's 3D preview of a skin (settings_skin_turntable.cpp). */
+#define STR_DLGSKIN_TURNTABLE_TIP                4297
+#define STR_DLGSKIN_TURNTABLE_2D_NOTE            4298
 #define STR_MAPPREVIEW_RESET                     4294
 #define STR_MAPPREVIEW_RESET_TIP                 4295
 #define STR_MAPPREVIEW_3D_NEXT_START             4296

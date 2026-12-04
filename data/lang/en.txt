@@ -3197,6 +3197,10 @@ STR_LV_SLOW_TICK_PART_SEP=,
 STR_LV_SLOW_TICK_PARTS_END=)
 STR_MAPPREVIEW_TO_3D_TIP=Show the map in 3D
 STR_MAPPREVIEW_TO_2D_TIP=Show the flat map
+
+# The Settings window's 3D preview of a skin (settings_skin_turntable.cpp).
+STR_DLGSKIN_TURNTABLE_TIP=Drag to turn it. Click to stop it turning, or to start it again.
+STR_DLGSKIN_TURNTABLE_2D_NOTE=This skin has no 3D models or colours of its own: the 3D view keeps its own look.
 STR_MAPPREVIEW_RESET=Reset
 STR_MAPPREVIEW_RESET_TIP=Back to the whole map. Right-drag to turn and tilt, drag to move, wheel to zoom.
 STR_MAPPREVIEW_3D_NEXT_START=The 3D map needs the GPU renderer, which WinBolo was started without.

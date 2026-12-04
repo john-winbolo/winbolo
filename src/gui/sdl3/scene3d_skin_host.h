@@ -54,6 +54,8 @@ extern "C" {
 
 struct Scene3dView;
 struct SkinSource;
+struct Scene3dLook;
+struct Scene3dSkinProvider;
 
 /* One host's state: zero it to begin with. */
 typedef struct Scene3dSkinHost {
@@ -85,6 +87,25 @@ void scene3dSkinHostRelease(Scene3dSkinHost *h);
  * files, or where views share that skin with all its files read ahead
  * (scene3dSkinShareWarmed). */
 bool scene3dSkinHostModelsHeld(void);
+/* For a host that shows a skin other than the active one, as the Settings
+ * window's preview of a skin does. */
+
+/* The look a view is given for the skin src, as a sync gives the active
+ * skin's: its [Scene3d], [Scene3dPalette], [Scene3dBuildings] and
+ * [Scene3dCover] sections, and the built-in look for NULL. Any thread. */
+void scene3dSkinHostLookOf(struct SkinSource *src, struct Scene3dLook *look);
+
+/* A provider that reads the skin at path as a sync's reads the active
+ * skin's (scene3d_skin.h), through a copy of the skin opened for it alone,
+ * which the skin made with it closes when it is done with it
+ * (Scene3dSkinProvider.drop). False, with nothing opened, where path does
+ * not open as a skin. Any thread. */
+bool scene3dSkinHostProvider(const char *path,
+                             struct Scene3dSkinProvider *provider);
+
+/* Whether WINBOLO_DEBUG_SKIN3D names a skin, which stands in for every skin
+ * in every host. */
+bool scene3dSkinHostStandIn(void);
 
 #ifdef __cplusplus
 }

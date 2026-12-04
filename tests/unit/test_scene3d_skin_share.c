@@ -214,6 +214,82 @@ done:
     return rc;
 }
 
+/* A brief share (a skin previewed in Settings): making it leaves both a
+ * held share and a kept one as they are; a view given its key holds the same
+ * skin; it goes with its last holder, handing its ctx back, and is never
+ * kept; and the game's skin, kept or held, is there afterwards as it was,
+ * taken again without its provider being asked for anything new. */
+int run_scene3d_skin_share_brief(void) {
+    ShareCtx game, gameAgain, preview, view;
+    Scene3dSkinProvider p;
+    Scene3dSkinShare *held = NULL, *brief = NULL, *byKey = NULL;
+    Scene3dSkinShare *kept = NULL;
+    Scene3dSkin *gameSkin;
+    int count;
+    int rc = 0;
+
+    scene3dSkinShareForgetKept();
+    count = scene3dSkinShareCount();
+    memset(&game, 0, sizeof(game));
+    memset(&gameAgain, 0, sizeof(gameAgain));
+    memset(&preview, 0, sizeof(preview));
+    memset(&view, 0, sizeof(view));
+
+    /* The game holds its skin while a preview of another comes and goes. */
+    p = providerOf(&game);
+    held = scene3dSkinShareHold(61, &p);
+    UT_CHECK(held != NULL);
+    gameSkin = scene3dSkinShareSkin(held);
+    p = providerOf(&preview);
+    brief = scene3dSkinShareHoldBrief(62, &p);
+    UT_CHECK(brief != NULL && brief != held);
+    UT_CHECK(scene3dSkinShareCount() == count + 2);
+    /* The view the preview draws with is given the key and holds it too;
+       its own ctx is not wanted. */
+    p = providerOf(&view);
+    byKey = scene3dSkinShareHold(62, &p);
+    UT_CHECK(byKey == brief);
+    UT_CHECK(scene3dSkinShareHolders(brief) == 2);
+    UT_CHECK(view.dropped == 1 && preview.dropped == 0);
+    scene3dSkinShareLetGo(brief);
+    brief = NULL;
+    UT_CHECK(preview.dropped == 0);
+    /* Its last holder goes: so does it, never kept. */
+    scene3dSkinShareLetGo(byKey);
+    byKey = NULL;
+    UT_CHECK(preview.dropped == 1);
+    UT_CHECK(scene3dSkinShareCount() == count + 1);
+    UT_CHECK(scene3dSkinShareHolders(held) == 1);
+    UT_CHECK(game.dropped == 0);
+
+    /* The game's skin kept with no holder, as when the 3D view is off: a
+       brief share made and let go of leaves it kept. */
+    scene3dSkinShareLetGo(held);
+    held = NULL;
+    memset(&preview, 0, sizeof(preview));
+    p = providerOf(&preview);
+    brief = scene3dSkinShareHoldBrief(63, &p);
+    UT_CHECK(brief != NULL);
+    UT_CHECK(game.dropped == 0);
+    scene3dSkinShareLetGo(brief);
+    brief = NULL;
+    UT_CHECK(preview.dropped == 1);
+    UT_CHECK(game.dropped == 0);
+    UT_CHECK(scene3dSkinShareCount() == count + 1);
+    p = providerOf(&gameAgain);
+    kept = scene3dSkinShareHold(61, &p);
+    UT_CHECK(kept != NULL && scene3dSkinShareSkin(kept) == gameSkin);
+    UT_CHECK(gameAgain.dropped == 1 && game.dropped == 0);
+
+done:
+    scene3dSkinShareLetGo(held);
+    scene3dSkinShareLetGo(brief);
+    scene3dSkinShareLetGo(byKey);
+    scene3dSkinShareLetGo(kept);
+    scene3dSkinShareForgetKept();
+    return rc;
+}
+
 /* A skin hands its provider's ctx back when another provider is set and
  * when it is destroyed, and a provider with nothing to read from has its
  * ctx handed back at once. */

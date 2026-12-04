@@ -90,6 +90,7 @@ extern "C" {
 #include "scene3d_prep.h"     /* SCENE3D_PREP_*: the loading screen's steps */
 #include "scene3d_vram.h"   /* the Video memory (3D view) row */
 #include "scene3d_photo.h"
+#include "skin_turntable_3d.h"  /* the Settings panel's skin turntable */
 #include "../../logviewer/game_view3d.h"  /* lv_view3dHandoverBack */
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
@@ -15575,6 +15576,11 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 
     renderBrainSettingsWindow();
     renderSettingsPanel(cs);
+#if defined(WINBOLO_SCENE3D)
+    /* The Display tab's skin turntable, let go of once the panel or its tab
+       has been shut for a moment. */
+    skinTurntable3dReleaseIfUnseen();
+#endif
 #if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
     /* The "Keep this display mode?" box after a resolution is applied in
        Settings. Drawn here, not in the panel, so it stays up and counts down

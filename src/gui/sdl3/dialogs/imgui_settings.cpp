@@ -63,6 +63,10 @@ extern "C" {
 #include "../view3d_switch.h"
 #include "../skin_source.h"
 #include "../skin_preview.h"
+#if defined(WINBOLO_SCENE3D)
+#include "settings_skin_turntable.h"  /* the Skin row's 3D turntable */
+#include "../skin_turntable_3d.h"     /* letting it go */
+#endif
 #include "../gfx_settings.h"
 #include "../tileloader.h"
 #include "../../lang.h"
@@ -1384,6 +1388,18 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
 
         const bool workshopChanged = skinWorkshopEdge(activeId, ctx);
 
+#if defined(WINBOLO_SCENE3D)
+        /* The 3D turntable of the skin highlighted in the picker
+           (settings_skin_turntable.h), where the 3D view can be drawn: in
+           the control column under the tile strip, where the picker's open
+           list never covers it. The skin highlighted is the picker's row
+           under the pointer, or the one its keyboard or controller focus is
+           on, while the list is open, and otherwise the skin the game
+           draws. */
+        const bool turntable = settingsSkinTurntableAvailable();
+        const char *hoveredId = nullptr, *hoveredPath = nullptr;
+        const char *focusedId = nullptr, *focusedPath = nullptr;
+#endif
         settingsRowLabel(langGetText(STR_DLGSETTINGS_SKIN));
         if (ImGui::BeginCombo("##skin", preview)) {
             if (!s_skinPopupWasOpen || workshopChanged) {
@@ -1408,6 +1424,10 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                 activeId[0] != '\0') {
                 skinPickDefault(ctx);
             }
+#if defined(WINBOLO_SCENE3D)
+            if (ImGui::IsItemHovered()) { hoveredId = ""; hoveredPath = ""; }
+            if (ImGui::IsItemFocused()) { focusedId = ""; focusedPath = ""; }
+#endif
             for (int i = 0; i < (int)s_skinRows.size(); i++) {
                 const SkinEntry &e = s_skinRows[(size_t)i];
                 bool sel = (cur == i);
@@ -1433,6 +1453,10 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                     strcmp(e.id, activeId) != 0) {
                     skinPick(e.id, activeId, ctx);
                 }
+#if defined(WINBOLO_SCENE3D)
+                if (ImGui::IsItemHovered()) { hoveredId = e.id; hoveredPath = e.path; }
+                if (ImGui::IsItemFocused()) { focusedId = e.id; focusedPath = e.path; }
+#endif
                 ImGui::SameLine();
                 ImGui::TextDisabled("%s", tag);
                 ImGui::EndDisabled();
@@ -1490,7 +1514,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
 
         /* Sample of the sheet that is live right now.  The tiles reload
            after the frame, so the strip trails a selection by a frame. */
-        {
+        auto drawTileStrip = []() {
             static const struct { int x, y; } previewTiles[] = {
                 { TANK_SELF_0_X,  TANK_SELF_0_Y  },
                 { TANK_SELF_1_X,  TANK_SELF_1_Y  },
@@ -1529,7 +1553,36 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                 }
                 imguiDrawTileIcon(previewTiles[i].x, previewTiles[i].y);
             }
+        };
+
+        drawTileStrip();
+#if defined(WINBOLO_SCENE3D)
+        if (turntable) {
+            /* The list opens with its focus on its first row, which the
+               player has not chosen: the focus counts once it has moved. */
+            static char s_firstFocus[SKIN_ID_MAX];
+            static bool s_haveFirstFocus = false, s_focusMoved = false;
+            if (!s_skinPopupWasOpen) {
+                s_haveFirstFocus = false;
+                s_focusMoved = false;
+            } else if (focusedId != nullptr && !s_focusMoved) {
+                if (!s_haveFirstFocus) {
+                    SDL_strlcpy(s_firstFocus, focusedId, sizeof(s_firstFocus));
+                    s_haveFirstFocus = true;
+                } else if (strcmp(s_firstFocus, focusedId) != 0) {
+                    s_focusMoved = true;
+                }
+            }
+            if (!s_focusMoved) {
+                focusedId = nullptr;
+                focusedPath = nullptr;
+            }
+            const char *rowId = hoveredId != nullptr ? hoveredId : focusedId;
+            const char *rowPath = hoveredId != nullptr ? hoveredPath : focusedPath;
+            settingsRowValueOnly();
+            settingsSkinTurntable(rowId, rowPath);
         }
+#endif
 
 #if !BOLO_MOBILE
         /* A phone has no file manager to open the folder in: skins reach it
@@ -3789,6 +3842,11 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
         }
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+#if defined(WINBOLO_SCENE3D)
+        /* The Skin row's turntable is let go of once it has gone unseen for
+           a moment: on another tab, or scrolled out of sight. */
+        skinTurntable3dReleaseIfUnseen();
+#endif
         sdl3DrawDebugFrameDump(); /* the WINBOLO_DEBUG_UI script; nothing without it */
         SDL_RenderPresent(renderer);
         gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
@@ -3939,6 +3997,9 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
      * skin and VSync before the settings are written below; their results go
      * with the dialog. */
     imguiBench3dDialogClosed();
+    /* The Skin row's turntable goes with the window: its views and all it
+     * holds on the GPU. */
+    skinTurntable3dRelease();
 #endif
 
     /* Flush the in-memory settings (player name, address/ports, language,

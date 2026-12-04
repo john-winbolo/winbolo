@@ -213,6 +213,15 @@ void scene3dViewSetSkinModels(Scene3dView *v,
                               const struct Scene3dSkinProvider *provider,
                               uint64_t share);
 
+/* Reads the skin's images for painted ground, its building pieces and the
+ * marks in the sky now, where the skin has changed since they were last
+ * read, and hands them to the drawer, as the next render would: for a host
+ * that makes a view on a thread of its own and has it ready to draw before
+ * the window shows it, so the window does not wait on the images. Called on
+ * that thread only while no other thread uses the view, and only where the
+ * view's skin is one no other view holds (scene3dSkinShareHoldBrief). */
+void scene3dViewReadSkinImages(Scene3dView *v);
+
 /* While keep is set, what the views made on device share that takes long to
  * make (the drawer's shaders and pipelines, scene3dGpuKeepShared) stays made
  * after the last view on it is destroyed, so that the next view made there

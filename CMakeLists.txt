@@ -3498,6 +3498,11 @@ if(TARGET WinBolo)
                    src/gui/sdl3/map_preview_starts.c)
     # Each host's view takes its models from the active skin's model files.
     target_sources(WinBolo PRIVATE src/gui/sdl3/scene3d_skin_host.c)
+    # The Settings window's 3D turntable of the skin highlighted in its Skin
+    # row: the views, made on a thread of their own, and the row's widget.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/skin_turntable_plan.c
+                   src/gui/sdl3/skin_turntable_3d.c
+                   src/gui/sdl3/dialogs/settings_skin_turntable.cpp)
     # The benchmark opened from the foot of the Settings dialog's 3D tab: its
     # runs, which play the recorded game in data/benchmark through the
     # embedded Log Viewer or draw a fixed scene through a map preview's 3D
@@ -5835,6 +5840,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # shows the 3D picture being made.
     tests/unit/test_map_preview_starts.c
     src/gui/sdl3/map_preview_starts.c
+    # The Settings window's skin turntable: which skin it shows and how, its
+    # scene, and when it makes, draws and lets go of its views.
+    tests/unit/test_skin_turntable.c
+    src/gui/sdl3/skin_turntable_plan.c
     tests/unit/test_scene3d_pill_fire.c
     tests/unit/test_scene3d_entities.c
     tests/unit/test_scene3d_swamp.c
@@ -9155,6 +9164,11 @@ set(_unit_test_names
     scene3d_ground_tree_fill
     scene3d_skin_share_keys
     scene3d_skin_share_kept
+    scene3d_skin_share_brief
+    skin_turntable_targets
+    skin_turntable_pieces
+    skin_turntable_fast_scroll
+    skin_turntable_unseen
     scene3d_skin_provider_drop
     skin_scene3d_buildings
     scene3d_pieces_skin

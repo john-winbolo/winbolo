@@ -375,7 +375,15 @@ static SkinSource *sourceAlloc(bool isZip, const char *path) {
     if (!src) return NULL;
     src->isZip = isZip;
     SDL_strlcpy(src->path, path, sizeof(src->path));
-    src->serial = s_nextSerial++;
+    /* Sources are opened on more than one thread (the Settings window's
+       skin preview opens its own on a thread of its own), and two must never
+       share a serial: views share a skin by it. */
+    {
+        static SDL_SpinLock serialLock = 0;
+        SDL_LockSpinlock(&serialLock);
+        src->serial = s_nextSerial++;
+        SDL_UnlockSpinlock(&serialLock);
+    }
     return src;
 }
 

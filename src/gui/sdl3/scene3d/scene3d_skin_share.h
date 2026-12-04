@@ -71,8 +71,18 @@ typedef struct Scene3dSkinShare Scene3dSkinShare;
 Scene3dSkinShare *scene3dSkinShareHold(uint64_t key,
                                        const Scene3dSkinProvider *provider);
 
-/* One holder fewer. The last let go of is kept with none (see above); NULL
- * does nothing. */
+/* As scene3dSkinShareHold, but a share it makes is brief: a skin looked at
+ * for a moment beside the one the game draws (a skin previewed in the
+ * Settings window). Its making lets no kept share go, and it goes with its
+ * last holder rather than being kept, so the skin the game was drawing is
+ * there as it was afterwards. Found by its key as any other share, so a view
+ * given that key holds it too, and stays brief whoever holds it. Where the
+ * share is there already it is held as it is. */
+Scene3dSkinShare *scene3dSkinShareHoldBrief(
+    uint64_t key, const Scene3dSkinProvider *provider);
+
+/* One holder fewer. The last let go of is kept with none (see above), but
+ * for a brief one; NULL does nothing. */
 void scene3dSkinShareLetGo(Scene3dSkinShare *share);
 
 /* The share's skin, the same for as long as the share is held. */
