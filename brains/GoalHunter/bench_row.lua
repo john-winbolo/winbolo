@@ -116,7 +116,10 @@ end
 -- the overridden copy of levels[tier], made once per tier and row table.
 function M.make(spec, levels)
   local cache, cache_base = {}, {}
-  local o = { desc = spec.desc, spec = spec }
+  local o = { desc = spec.desc, spec = spec, sets = {} }
+  -- sets[field] = true for each field the spec replaces (goals.lua: a set
+  -- place_r wins over PLACE_R_OLD_ROWS when PLACE_R_FLAT is off).
+  for _, kv in ipairs(spec.list) do o.sets[kv[1]] = true end
   function o.row(tier)
     local base = levels[tier]
     if cache_base[tier] ~= base or cache[tier] == nil then

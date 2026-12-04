@@ -3524,8 +3524,17 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
       state._place_urgency = nil
     end
   end
-  if state._capacity and state._capacity.place_r and state._capacity.place_r < R then
-    R = state._capacity.place_r
+  local place_r = state._capacity and state._capacity.place_r
+  if place_r and not C.PLACE_R_FLAT then
+    -- PLACE_R_FLAT off (MAST): the old per-tier radius, unless this bot's
+    -- BENCH_ROW_OVERRIDE sets place_r itself.
+    local br = state._bench_row
+    if not (br and br.sets and br.sets.place_r) then
+      place_r = C.PLACE_R_OLD_ROWS[state._capacity_tier or 10] or place_r
+    end
+  end
+  if place_r and place_r < R then
+    R = place_r
   end
 
   -- Util-reserve guard: a pill in our tank counts as "utility" (PP.counts
