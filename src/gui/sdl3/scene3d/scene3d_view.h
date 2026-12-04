@@ -219,6 +219,19 @@ void scene3dViewSetBuildBudget(Scene3dView *v, float ms);
  * budget, or still being built on the builder's threads: 0 once the ground
  * in the picture is all built. */
 int scene3dViewChunksWaiting(const Scene3dView *v);
+/* What the view has done towards its ground and models since it was made,
+ * counted for timing log lines and changing nothing: the chunks it built on
+ * the drawing thread and the time that took, upload included; the chunks it
+ * took from the ground builder's threads and the time their uploads took;
+ * and how many models the table it shares holds. */
+typedef struct Scene3dViewBuildCounts {
+  unsigned builtHere;
+  uint64_t builtHereNs;
+  unsigned takenFromThreads;
+  uint64_t takenNs;
+  int      models;
+} Scene3dViewBuildCounts;
+void scene3dViewBuildCounts(const Scene3dView *v, Scene3dViewBuildCounts *out);
 
 /* How far the eye stands from what it looks at, as a multiple of the rig's
  * own distance at the present slide: below 1 is nearer, above 1 further and

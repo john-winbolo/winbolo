@@ -157,6 +157,9 @@ struct MapPreviewView {
      * caller can Load* outside a render frame cheaply. */
     MapPreview *preview;
     bool        dataLoaded;
+    /* When the map now loaded was asked for (the last Load*), for the debug
+     * log lines that time its picture from then. */
+    Uint64      askedNs;
 
     /* Tile atlas — shared per-widget; rebuilt at the requested tile
      * size on first render, and again whenever a skin change bumps the
@@ -306,6 +309,11 @@ struct MapPreviewView {
     SDL_Texture  *tex3d;
     int           tex3dW;
     int           tex3dH;
+    /* For the debug log lines: the land's size in squares as fed, and
+     * whether the first 3D picture of the map fed has been logged. */
+    int           squaresW3d;
+    int           squaresH3d;
+    bool          shownLogged3d;
     /* The presses on the picture in 3D: leftMove3d a left drag moving over
      * the ground, turn3d a right drag turning, move3d a middle or Shift and
      * right drag moving over the ground. travel3d is how far the pointer
@@ -1038,6 +1046,28 @@ static void viewRenderTilesToOffscreen(MapPreviewView *v,
 
 /* ── Map data lifecycle ──────────────────────────────────────────── */
 
+/* For the debug log lines: the map's file name, or what it came as, and the
+ * milliseconds since it was asked for. */
+static const char *viewLogName(const MapPreviewView *v) {
+    if (!v->filePath) return "map data";
+    const char *name = v->filePath;
+    for (const char *c = v->filePath; *c; c++) {
+        if (*c == '/' || *c == '\\') name = c + 1;
+    }
+    return name;
+}
+
+static double viewSinceAsked(const MapPreviewView *v) {
+    return (double)(SDL_GetTicksNS() - v->askedNs) / 1.0e6;
+}
+
+/* A new map asked for: the time every log line after is measured from. */
+static void viewNoteAsked(MapPreviewView *v) {
+    v->askedNs = SDL_GetTicksNS();
+    SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                 "map preview: %s asked for", viewLogName(v));
+}
+
 static void viewFreeMapData(MapPreviewView *v) {
     for (int i = 0; i < 2; i++) {
         if (v->offscreen[i]) {
@@ -1071,6 +1101,7 @@ static void viewFreeMapData(MapPreviewView *v) {
     v->fed3d = false;
     v->showing3d = false;
     v->tex3d = NULL;
+    v->shownLogged3d = false;
 #endif
 }
 
@@ -1259,6 +1290,7 @@ static void viewEnsureParsed(MapPreviewView *v, SDL_Renderer *renderer) {
 
     if (v->dataLoaded) return;
 
+    Uint64 readFrom = SDL_GetTicksNS();
     if (v->compressedData) {
         v->preview = clientMapPreviewLoadFromBuffer(v->compressedData,
                                                     v->compressedLen);
@@ -1287,6 +1319,15 @@ static void viewEnsureParsed(MapPreviewView *v, SDL_Renderer *renderer) {
         }
     }
     v->dataLoaded = (v->preview != NULL);
+    /* A map that cannot be read is tried again every frame: not logged. */
+    if (v->dataLoaded) {
+        SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                     "map preview: %s read in %.1f ms, %.1f ms after it was "
+                     "asked for",
+                     viewLogName(v),
+                     (double)(SDL_GetTicksNS() - readFrom) / 1.0e6,
+                     viewSinceAsked(v));
+    }
 }
 
 /* ── 3D ────────────────────────────────────────────────────────── */
@@ -1368,10 +1409,13 @@ static void viewFeed3d(MapPreviewView *v) {
     if (v->fed3d || !v->dataLoaded || !v->preview) return;
     if (!v->view3d) v->view3d = mapPreview3dCreate();
     if (!v->view3d) return;
+    Uint64 fillFrom = SDL_GetTicksNS();
     OverviewMap *om = (OverviewMap *)SDL_calloc(1, sizeof(*om));
     if (!om) return;
     int box[4];
     viewFill3d(v->preview, om, box);
+    v->squaresW3d = box[2] - box[0] + 1;
+    v->squaresH3d = box[3] - box[1] + 1;
     MapPreviewStart starts[MAX_TANKS];
     int startCount = 0;
     BYTE n = clientMapPreviewGetStartCount(v->preview);
@@ -1386,7 +1430,14 @@ static void viewFeed3d(MapPreviewView *v) {
     mapPreview3dSetStarts(v->view3d, starts, startCount);
     const struct mapObj *mo = clientMapPreviewMap(v->preview);
     MapPreviewCam kept = *mapPreview3dCamera(v->view3d);
+    mapPreview3dNoteAsked(v->view3d, v->askedNs);
     mapPreview3dSetMap(v->view3d, om, mo ? &mo->height[0][0] : NULL, box);
+    SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                 "map preview 3D: %s handed to the 3D picture, its squares "
+                 "worked out in %.1f ms, %.1f ms after it was asked for",
+                 viewLogName(v),
+                 (double)(SDL_GetTicksNS() - fillFrom) / 1.0e6,
+                 viewSinceAsked(v));
     if (v->keep3dCamera && kept.framed) {
         /* A reload of the map being looked at keeps the player's camera. */
         MapPreviewCam *cam = mapPreview3dCamera(v->view3d);
@@ -1414,6 +1465,20 @@ static void viewRender3d(MapPreviewView *v, SDL_Renderer *renderer,
     mapPreview3dShowStartTanks(v->view3d, !v->startRings);
     SDL_Texture *tex = mapPreview3dRender(v->view3d, renderer, viewW, viewH);
     if (!tex) return;
+    if (!v->shownLogged3d) {
+        /* The frame this picture is first shown in: the flat one until now. */
+        float firstMs = 0.0f, longestMs = 0.0f;
+        mapPreview3dFirstPictureMs(v->view3d, &firstMs, &longestMs);
+        v->shownLogged3d = true;
+        SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                     "map preview 3D: %s (%d x %d squares) first shown %.1f ms "
+                     "after it was asked for, %d x %d pixels; %.1f ms of that "
+                     "from the 3D picture being given the map to its first "
+                     "picture, its longest frame %.1f ms",
+                     viewLogName(v), v->squaresW3d, v->squaresH3d,
+                     viewSinceAsked(v), viewW, viewH, (double)firstMs,
+                     (double)longestMs);
+    }
     v->showing3d = true;
     v->tex3d = tex;
     v->tex3dW = viewW;
@@ -1493,6 +1558,7 @@ extern "C" bool mapPreviewViewLoadCompressed(MapPreviewView *v,
     SDL_memcpy(v->compressedData, data, len);
     v->compressedLen = len;
     viewFreeMapData(v);
+    viewNoteAsked(v);
     return true;
 }
 
@@ -1528,6 +1594,7 @@ extern "C" bool mapPreviewViewLoadFile(MapPreviewView *v, const char *path) {
     v->filePath = SDL_strdup(path);
     if (!v->filePath) return false;
     viewFreeMapData(v);
+    viewNoteAsked(v);
     return true;
 }
 

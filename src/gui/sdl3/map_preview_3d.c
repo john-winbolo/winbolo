@@ -114,6 +114,17 @@ struct MapPreview3d {
   bool            ready;
   Uint64          mapGivenNs;
   float           firstMs, longestMs;
+  /* For the debug log lines that time a map's first picture: when it was
+   * asked for (askedNext until it is given), when its ground began to be
+   * built and when all of it was, the time this thread spent drawing in the
+   * frames of each, what the view had counted and made before the first,
+   * and how often the counts the settling goes by changed. */
+  Uint64          askedNext, askedNs;
+  Uint64          buildBeganNs, settleBeganNs;
+  double          buildWorkMs, settleWorkMs;
+  Scene3dViewBuildCounts countsBefore;
+  uint32_t        texturesBefore, buffersBefore;
+  int             chunkChanges, modelChanges;
 
   bool            havePicture;
   /* The last picture and what it was drawn from, to tell a still one. */
@@ -192,6 +203,10 @@ void mapPreview3dRelease(MapPreview3d *p) {
   p->settleFrames = 0;
   p->buildFrames = 0;
   p->sameFrames = 0;
+  /* The next view counts from nothing. */
+  p->buildBeganNs = p->settleBeganNs = 0;
+  p->buildWorkMs = p->settleWorkMs = 0.0;
+  p->chunkChanges = p->modelChanges = 0;
 }
 
 void mapPreview3dDestroy(MapPreview3d *p) {
@@ -242,10 +257,26 @@ void mapPreview3dSetMap(MapPreview3d *p, const OverviewMap *map,
   p->sameFrames = 0;
   p->firstMs = p->longestMs = 0.0f;
   p->mapGivenNs = SDL_GetTicksNS();
+  p->askedNs = p->askedNext != 0 ? p->askedNext : p->mapGivenNs;
+  p->askedNext = 0;
+  p->buildBeganNs = p->settleBeganNs = 0;
+  p->buildWorkMs = p->settleWorkMs = 0.0;
+  p->chunkChanges = p->modelChanges = 0;
   /* A new map is seen whole, from the south, whatever was done to the last
      one's camera. */
   p->cam.moved = false;
   p->framedW = p->framedH = 0;
+}
+
+void mapPreview3dNoteAsked(MapPreview3d *p, Uint64 askedNs) {
+  if (p != NULL) {
+    p->askedNext = askedNs;
+  }
+}
+
+/* Milliseconds since the map being drawn was asked for, for the log lines. */
+static double sinceAsked(const MapPreview3d *p) {
+  return (double)(SDL_GetTicksNS() - p->askedNs) / 1.0e6;
 }
 
 void mapPreview3dSetStarts(MapPreview3d *p, const MapPreviewStart *starts,
@@ -290,6 +321,7 @@ static void syncTiles(MapPreview3d *p) {
   }
   p->haveTiles = true;
   p->tilesGen = gen;
+  Uint64 sheetFrom = SDL_GetTicksNS();
   SDL_Surface *sheet = tileLoaderBuildSheet(16 * PREVIEW3D_SHEET_SCALE);
   if (sheet == NULL) {
     return;
@@ -312,6 +344,12 @@ static void syncTiles(MapPreview3d *p) {
     SDL_free(pixels);
   }
   SDL_DestroySurface(rgba);
+  /* A texture made for the view, and its ground let go of to be built
+     again on the new sheet. */
+  SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+               "map preview 3D: the tile sheet made and handed to the view in "
+               "%.1f ms, %.1f ms after the map was asked for",
+               (double)(SDL_GetTicksNS() - sheetFrom) / 1.0e6, sinceAsked(p));
 }
 
 static int SDLCALL makerMain(void *data) {
@@ -330,6 +368,10 @@ static void startMaker(MapPreview3d *p, SDL_Renderer *renderer) {
   p->makerNs = SDL_GetTicksNS();
   SDL_SetAtomicInt(&p->madeDone, 0);
   p->making = true;
+  SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+               "map preview 3D: a view being made on its own thread, %.1f ms "
+               "after the map was asked for",
+               sinceAsked(p));
   p->maker = SDL_CreateThread(makerMain, "map preview 3D", p);
   if (p->maker == NULL) {
     makerMain(p);
@@ -480,10 +522,18 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   }
   if (p->mapNew) {
     /* Nothing built for another map is kept. */
+    Uint64 resetFrom = SDL_GetTicksNS();
     scene3dViewReset(p->view);
     scene3dViewSetOffTank(p->view, true);
     p->mapNew = false;
     p->lastNs = 0;
+    /* The reset waits for any chunk of the last map still being built on
+       the ground builder's threads. */
+    SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                 "map preview 3D: the last map's ground let go of in %.1f ms, "
+                 "%.1f ms after the map was asked for",
+                 (double)(SDL_GetTicksNS() - resetFrom) / 1.0e6,
+                 sinceAsked(p));
   }
   if (!p->fixedOn && (w != p->framedW || h != p->framedH)) {
     mapPreviewCamFrame(&p->cam, p->box[0], p->box[1], p->box[2], p->box[3],
@@ -533,6 +583,16 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   parts.heights = p->haveHeights ? p->heights : NULL;
   parts.tanks = !p->fixedOn && p->startTanks && p->startCount > 0
                     ? &p->tanks : NULL;
+  if (!p->ready && p->buildBeganNs == 0) {
+    /* The first frame of a new map's ground: what the view had counted and
+       made before it, for the line that says what the build took. */
+    Scene3dGpuStats made;
+    scene3dViewBuildCounts(p->view, &p->countsBefore);
+    scene3dViewGpuStats(p->view, &made);
+    p->texturesBefore = made.texturesMade;
+    p->buffersBefore = made.buffersMade;
+    p->buildBeganNs = SDL_GetTicksNS();
+  }
   Uint64 began = SDL_GetTicksNS();
   SDL_Texture *tex = scene3dViewRenderParts(p->view, &parts, w, h, dt);
   float frameMs = (float)(SDL_GetTicksNS() - began) / 1.0e6f;
@@ -547,14 +607,58 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
     int chunks = 0, models = 0;
     scene3dViewStats(p->view, NULL, &chunks, &models);
     if (frameMs > p->longestMs) p->longestMs = frameMs;
-    if (scene3dViewChunksWaiting(p->view) > 0) {
+    int waiting = scene3dViewChunksWaiting(p->view);
+    if (p->buildFrames == 0 && p->settleFrames == 0) {
+      SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                   "map preview 3D: ground build begun, %d chunks in the "
+                   "picture left waiting by the first frame (%.1f ms), "
+                   "%.1f ms after the map was asked for",
+                   waiting, (double)frameMs, sinceAsked(p));
+    }
+    if (waiting > 0) {
       p->buildFrames++;
+      p->buildWorkMs += frameMs;
       p->sameFrames = 0;
       p->lastChunks = chunks;
       p->lastModels = models;
       return NULL;
     }
+    if (p->settleFrames == 0) {
+      /* All of the ground in the picture is built: the wall time against
+         the time this thread spent drawing, and where the chunks were
+         built, from the view's counts since the build began. */
+      Scene3dViewBuildCounts counts;
+      Scene3dGpuStats made;
+      scene3dViewBuildCounts(p->view, &counts);
+      scene3dViewGpuStats(p->view, &made);
+      Uint64 nowNs = SDL_GetTicksNS();
+      double wallMs = (double)(nowNs - p->buildBeganNs) / 1.0e6;
+      p->settleBeganNs = nowNs;
+      SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                   "map preview 3D: ground built over %d frames in %.1f ms "
+                   "(%.1f frames a second), %.1f ms of it drawing on this "
+                   "thread; %u chunks built here in %.1f ms, %u taken from "
+                   "the builder's threads with %.1f ms of uploads; %d models, "
+                   "%u textures and %u buffers made; %.1f ms after the map "
+                   "was asked for",
+                   p->buildFrames + 1, wallMs,
+                   wallMs > 0.0 ? (double)(p->buildFrames + 1) * 1000.0 / wallMs
+                                : 0.0,
+                   p->buildWorkMs + (double)frameMs,
+                   counts.builtHere - p->countsBefore.builtHere,
+                   (double)(counts.builtHereNs - p->countsBefore.builtHereNs) /
+                       1.0e6,
+                   counts.takenFromThreads - p->countsBefore.takenFromThreads,
+                   (double)(counts.takenNs - p->countsBefore.takenNs) / 1.0e6,
+                   counts.models - p->countsBefore.models,
+                   made.texturesMade - p->texturesBefore,
+                   made.buffersMade - p->buffersBefore, sinceAsked(p));
+    } else {
+      p->settleWorkMs += frameMs;
+    }
     p->settleFrames++;
+    if (p->settleFrames > 1 && chunks != p->lastChunks) p->chunkChanges++;
+    if (p->settleFrames > 1 && models != p->lastModels) p->modelChanges++;
     if (p->settleFrames > 1 && chunks == p->lastChunks &&
         models == p->lastModels) {
       p->sameFrames++;
@@ -568,6 +672,20 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
       p->ready = true;
       p->movedNs = now;
       p->firstMs = (float)(SDL_GetTicksNS() - p->mapGivenNs) / 1.0e6f;
+      SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                   "map preview 3D: settled over %d frames after the ground "
+                   "was built, in %.1f ms (%.1f ms of it drawing), ended by "
+                   "%s; the chunks drawn changed %d times and the models "
+                   "drawn %d times, %d chunks and %d models in the last; "
+                   "%.1f ms after the map was asked for",
+                   p->settleFrames - 1,
+                   (double)(SDL_GetTicksNS() - p->settleBeganNs) / 1.0e6,
+                   p->settleWorkMs + (double)frameMs,
+                   p->sameFrames >= PREVIEW3D_SETTLED
+                       ? "the counts staying the same"
+                       : "the most frames it waits",
+                   p->chunkChanges, p->modelChanges, chunks, models,
+                   sinceAsked(p));
       SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
                    "map preview 3D: first picture %d x %d after %.1f ms over "
                    "%d frames, longest frame %.1f ms, %d chunks, %d models",

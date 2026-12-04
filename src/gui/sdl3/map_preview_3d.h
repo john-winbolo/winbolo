@@ -76,6 +76,10 @@ void mapPreview3dDestroy(MapPreview3d *p);
  * moved is put back. */
 void mapPreview3dSetMap(MapPreview3d *p, const struct OverviewMap *map,
                         const uint8_t *heights, const int box[4]);
+/* When the next map given was asked for (SDL_GetTicksNS), for the debug log
+ * lines that time its picture from then; without it they go from when it is
+ * given. */
+void mapPreview3dNoteAsked(MapPreview3d *p, Uint64 askedNs);
 
 /* The map's starts, for the tanks drawn on them (mapPreview3dShowStartTanks).
  * Copied; a new map keeps the last map's until it is given its own. */

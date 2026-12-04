@@ -436,6 +436,11 @@ struct Scene3dView {
   Uint64 buildFrameNs;
   int    buildsThisFrame;
   int    statWaiting;
+  /* Counted for timing log lines (scene3dViewBuildCounts): chunks built on
+   * this thread and the time that took, and chunks taken from the builder's
+   * threads and the time their uploads took. */
+  unsigned countBuiltHere, countTaken;
+  Uint64   countBuiltHereNs, countTakenNs;
   /* Whether clouds drift under the eye when it is above their sheet, and
    * whether they are also drawn overhead when it is below. */
   bool  clouds;
@@ -1779,6 +1784,7 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
     return false;
   }
   if (first) {
+    Uint64 builtFrom = SDL_GetTicksNS();
     v->buildsThisFrame++;
     scene3dMeshClear(&v->scratch);
     if (scene3dGroundBuilderBuildNow(v->builder, v->seen, &v->scratch,
@@ -1801,6 +1807,8 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
           v->scratchImages.smokeCount);
       scene3dOverlayGroundChanged(&v->overlay, index);
     }
+    v->countBuiltHere++;
+    v->countBuiltHereNs += SDL_GetTicksNS() - builtFrom;
   } else if (v->dirty[index] && mayRebuild && !v->building[index] &&
              scene3dGroundBuilderStart(v->builder, v->seen, om,
                                        v->haveAtlas ? &v->atlas : NULL,
@@ -1862,12 +1870,14 @@ static void viewTakeChunks(Scene3dView *v) {
       scene3dOverlayGroundChanged(&v->overlay, index);
     }
     scene3dGroundBuilderGive(v->builder, built);
+    v->countTaken++;
     Uint64 now = SDL_GetTicksNS();
     if (v->buildBudgetNs > 0 ? now - v->buildFrameNs > v->buildBudgetNs
                              : now - began > VIEW_TAKE_NS) {
       break;
     }
   }
+  v->countTakenNs += SDL_GetTicksNS() - began;
 }
 
 /* Builds the chunks over substitute squares whose builds are out of date,
@@ -3864,6 +3874,21 @@ void scene3dViewSetBuildBudget(Scene3dView *v, float ms) {
 
 int scene3dViewChunksWaiting(const Scene3dView *v) {
   return v != NULL ? v->statWaiting : 0;
+}
+
+void scene3dViewBuildCounts(const Scene3dView *v, Scene3dViewBuildCounts *out) {
+  if (out == NULL) {
+    return;
+  }
+  memset(out, 0, sizeof *out);
+  if (v == NULL) {
+    return;
+  }
+  out->builtHere = v->countBuiltHere;
+  out->builtHereNs = v->countBuiltHereNs;
+  out->takenFromThreads = v->countTaken;
+  out->takenNs = v->countTakenNs;
+  out->models = viewModelCount(v);
 }
 
 void scene3dViewSetZoom(Scene3dView *v, float zoom) {
