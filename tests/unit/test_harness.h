@@ -1750,6 +1750,15 @@ int run_settings_rows_name_click_toggles(void);
 int run_settings_rows_narrow_stacks(void);
 int run_settings_rows_nav_order(void);
 int run_settings_rows_group(void);
+/* Boxes another popup can take the place of (test_popup_reshow.cpp): the
+ * Controller Disconnected box and the tutorial message come back once that
+ * popup closes, and a reconnect or the round's end drops them instead. */
+int run_controller_disconnect_reshows_after_popup(void);
+int run_controller_disconnect_reconnect_while_replaced(void);
+int run_controller_disconnect_reconnect_as_replaced(void);
+int run_controller_disconnect_close_drops_for_next_game(void);
+int run_tutorial_overlay_reshows_after_popup(void);
+int run_tutorial_overlay_close_drops_waiting(void);
 
 /* Game browser server version test (test_browser_version.c): the old "M.mr"
  * and the "M.m.r" forms, with and without a letter suffix, against 1.1.9,
@@ -2596,6 +2605,16 @@ int run_mapview_draw_tanks_look(void);
 int run_mapview_draw_tanks_unchanged(void);
 int run_mapview_draw_tank_markers_look(void);
 
+/* The tank label drawer and its facts (test_tank_label.c), in a software
+ * renderer on a surface: the same facts draw the same bytes; the bot, ally,
+ * long-labels and voice facts change what is drawn and rebuild the cached
+ * slot; the drawer asks the game nothing; and tankLabelFactsLive returns
+ * what the game's accessors answer. */
+int run_tank_label_facts_repeatable(void);
+int run_tank_label_facts_icons(void);
+int run_tank_label_facts_voice(void);
+int run_tank_label_facts_live(void);
+
 int run_stall_advances_processed_tick(void);
 int run_turn_release_no_overshoot(void);
 int run_turn_gap_preserves_ramp(void);
@@ -3266,11 +3285,6 @@ int run_screencalc_river_arms_of_road_centred_cross(void);
 int run_screen_lists_tank_look(void);
 int run_screen_lists_tank_name_cut(void);
 int run_screen_lists_lgm_slot(void);
-
-/* The standalone and web Log Viewers' copy of utilGetDir (lv_shim_dir.h)
- * gives the game's answer for every angle (test_lv_shim_dir.c). Issue #736
- * removes the copy and this case. */
-int run_lv_shim_dir_matches_game(void);
 
 /* Crater tile lookup (test_screencalc_crater.c): the sixteen patterns of
  * open sides each pick their own piece, a side opens onto a crater, mined
@@ -3982,6 +3996,12 @@ int run_gpu_usage_rows(void);
 int run_gpu_usage_engine_match(void);
 int run_gpu_usage_source_none(void);
 int run_gpu_usage_linux_samples(void);
+/* The rules of the Frame rate setting (test_frame_pacing.c). */
+int run_frame_pacing_pref_parse(void);
+int run_frame_pacing_plan(void);
+int run_frame_pacing_deadline(void);
+int run_frame_pacing_vsync_broken(void);
+int run_frame_pacing_bg_every_n(void);
 int run_cmd_stdin_player_pause_ops(void);
 int run_loopback_player_pause_two_clients(void);
 int run_loopback_player_pause_survives_time_limit(void);

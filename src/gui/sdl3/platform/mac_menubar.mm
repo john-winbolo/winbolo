@@ -47,7 +47,6 @@ extern "C" void windowLabelOwnTank_toggle(struct ClientSim *cs);
 extern "C" void windowShowPillLabels_toggle(struct ClientSim *cs);
 extern "C" void windowShowBaseLabels_toggle(struct ClientSim *cs);
 
-extern "C" void sdl3ImguiSetFrameRate(int rate);
 extern "C" void sdl3ImguiSetZoom(int zoom);
 extern "C" void sdl3ImguiSetMessageLabelLen(struct ClientSim *cs, int len);
 extern "C" void sdl3ImguiSetTankLabelLen(struct ClientSim *cs, int len);
@@ -104,7 +103,6 @@ static void *g_clientSim = NULL;
  * walked by mac_menubar_refresh() to mirror in-window state. Submenus
  * cache the NSMenu so the refresh can iterate items by tag rather than
  * caching one pointer per item. */
-static NSMenu     *s_frameRateMenu           = nil;
 static NSMenu     *s_windowSizeMenu          = nil;
 static NSMenu     *s_messageLabelsMenu       = nil;
 static NSMenu     *s_tankLabelsMenu          = nil;
@@ -265,7 +263,6 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onLabelOwnTank:(id)sender;
 - (void)onPillboxLabels:(id)sender;
 - (void)onBaseLabels:(id)sender;
-- (void)onSetFrameRate:(id)sender;
 - (void)onSetZoom:(id)sender;
 - (void)onSetMessageLabel:(id)sender;
 - (void)onSetTankLabel:(id)sender;
@@ -386,10 +383,6 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onBaseLabels:(id)sender {
     (void)sender;
     if (g_clientSim) windowShowBaseLabels_toggle((struct ClientSim *)g_clientSim);
-}
-- (void)onSetFrameRate:(id)sender {
-    NSMenuItem *item = (NSMenuItem *)sender;
-    sdl3ImguiSetFrameRate((int)[item tag]);
 }
 - (void)onSetZoom:(id)sender {
     NSMenuItem *item = (NSMenuItem *)sender;
@@ -995,42 +988,6 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
     NSMenu *editMenu = [[NSMenu alloc] initWithTitle:LANG_STR(STR_MENU_EDIT)];
     [editItem setSubmenu:editMenu];
 
-    /* Frame Rate submenu — tag values are the FRAME_RATE_* macro values
-     * from src/gui/winbolo.h (timer-tick periods, not literal Hz). */
-    NSMenuItem *frameRateRoot = [editMenu addItemWithTitle:LANG_STR(STR_MENU_FRAME_RATE) action:nil keyEquivalent:@""];
-    NSMenu *frameRateMenu = [[NSMenu alloc] initWithTitle:LANG_STR(STR_MENU_FRAME_RATE)];
-    [frameRateRoot setSubmenu:frameRateMenu];
-
-    NSMenuItem *fr60 = [[NSMenuItem alloc] initWithTitle:@"60" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr60 setTarget:g_bridge]; [fr60 setTag:111]; /* FRAME_RATE_60 */
-    [frameRateMenu addItem:fr60];
-
-    NSMenuItem *fr50 = [[NSMenuItem alloc] initWithTitle:@"50" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr50 setTarget:g_bridge]; [fr50 setTag:82]; /* FRAME_RATE_50 */
-    [frameRateMenu addItem:fr50];
-
-    NSMenuItem *fr30 = [[NSMenuItem alloc] initWithTitle:@"30" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr30 setTarget:g_bridge]; [fr30 setTag:55]; /* FRAME_RATE_30 */
-    [frameRateMenu addItem:fr30];
-
-    NSMenuItem *fr20 = [[NSMenuItem alloc] initWithTitle:@"20" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr20 setTarget:g_bridge]; [fr20 setTag:37]; /* FRAME_RATE_20 */
-    [frameRateMenu addItem:fr20];
-
-    NSMenuItem *fr15 = [[NSMenuItem alloc] initWithTitle:@"15" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr15 setTarget:g_bridge]; [fr15 setTag:28]; /* FRAME_RATE_15 */
-    [frameRateMenu addItem:fr15];
-
-    NSMenuItem *fr12 = [[NSMenuItem alloc] initWithTitle:@"12" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr12 setTarget:g_bridge]; [fr12 setTag:23]; /* FRAME_RATE_12 */
-    [frameRateMenu addItem:fr12];
-
-    NSMenuItem *fr10 = [[NSMenuItem alloc] initWithTitle:@"10" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr10 setTarget:g_bridge]; [fr10 setTag:19]; /* FRAME_RATE_10 */
-    [frameRateMenu addItem:fr10];
-
-    s_frameRateMenu = frameRateMenu;
-
     /* Window Size submenu — tag values are ZOOM_FACTOR_* macros. */
     NSMenuItem *windowSizeRoot = [editMenu addItemWithTitle:LANG_STR(STR_MENU_WINDOW_SIZE) action:nil keyEquivalent:@""];
     NSMenu *windowSizeMenu = [[NSMenu alloc] initWithTitle:LANG_STR(STR_MENU_WINDOW_SIZE)];
@@ -1555,12 +1512,6 @@ void mac_menubar_refresh(const struct MacMenuState *s) {
 
     if (s_smoothScrollingItem) {
         [s_smoothScrollingItem setState:(s->smoothScrolling ? NSControlStateValueOn : NSControlStateValueOff)];
-    }
-
-    if (s_frameRateMenu) {
-        for (NSMenuItem *item in [s_frameRateMenu itemArray]) {
-            [item setState:(([item tag] == s->frameRate) ? NSControlStateValueOn : NSControlStateValueOff)];
-        }
     }
 
     if (s_windowSizeMenu) {

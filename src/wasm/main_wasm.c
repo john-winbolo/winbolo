@@ -28,6 +28,7 @@
 #include "client_render.h"
 #include "client_frontend_tick.h"
 #include "client_frontend_cpu.h"
+#include "frame_pacing.h"  /* FRAME_LIMIT_DISPLAY */
 #include "client_frontend_render.h"
 #include "client_frontend_common.h"
 #include "client_sim.h"
@@ -71,8 +72,10 @@ extern ClientSim *humanSim;
  * Globals declared by winbolo.h
  * ------------------------------------------------------- */
 
-int frameRate = FRAME_RATE_30;
-static int frameRateTime = (int)(MILLISECONDS / FRAME_RATE_30) - 1;
+/* The choice of the Frame rate setting, a FrameLimit (frame_pacing.h). The
+   browser paces the web game, so nothing here reads it; it is defined
+   because the shared settings code refers to it. */
+int frameRate = FRAME_LIMIT_DISPLAY;
 
 bool showGunsight = TRUE;  /* WASM default: gunsight on unless synced prefs override */
 bool soundEffects = TRUE;
@@ -1436,17 +1439,12 @@ void windowZoomChange(BYTE amount, bool fromDragResize) {
   (void)fromDragResize;
 }
 
+/* The browser paces the web game, so the Frame rate setting is hidden here
+ * and this only stores the value, a FrameLimit (frame_pacing.h). Kept as the
+ * symbol the shared code in sdl3imgui.cpp and imgui_settings.cpp links
+ * against. setTimer is not used. */
 void windowSetFrameRate(int newFrameRate, bool setTimer) {
   (void)setTimer;
-  switch (newFrameRate) {
-  case FRAME_RATE_10: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_10); break;
-  case FRAME_RATE_12: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_12); break;
-  case FRAME_RATE_15: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_15); break;
-  case FRAME_RATE_20: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_20) - 1; break;
-  case FRAME_RATE_30: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_30) - 1; break;
-  case FRAME_RATE_50: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_50) - 4; break;
-  case FRAME_RATE_60: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_60) - 4; break;
-  }
   frameRate = newFrameRate;
 }
 

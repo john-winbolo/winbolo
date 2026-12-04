@@ -360,6 +360,13 @@ static void renderConsentDialog(void) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
+    } else if (s_consentOpenCalled) {
+        /* Closed without an answer: another popup opened in its place. Only
+         * the two buttons write [NEWS] AutoShow, so it is still "unset" and
+         * the question is asked again at the next launch, as it is for a
+         * player who quits without answering. Drop it for this run. */
+        s_consentOpen       = false;
+        s_consentOpenCalled = false;
     }
 }
 

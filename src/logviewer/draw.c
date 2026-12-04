@@ -305,9 +305,10 @@ static bool lvSimpleView(void) {
  * looks is a change here too. */
 
 /* The scenario palette, from scenario_panel_draw.cpp. Declared here rather
-   than through scenario_panel_draw.h: that header's timer needs the game's
-   global.h, and lv_global.h shares its include guard, so in this file the
-   game's one is never read. */
+   than through scenario_panel_draw.h. That header's timer needs the game's
+   global.h, which this file could not read while lv_global.h had the same
+   include guard. It reads it now, and including the header in place of
+   this declaration has not been tried. */
 bool scnPanelColourRGBA(uint8_t index, uint8_t *r, uint8_t *g, uint8_t *b,
                         uint8_t *a);
 
@@ -1222,16 +1223,16 @@ static void lvKeepSkinItemCells(SDL_Surface *sheet, const TileLoaderOrigin *orig
  * draws any of them. */
 static void lvKeepSkinTeamCells(SDL_Surface *sheet, int scale,
                                 const TileLoaderOrigin *origin) {
-    SDL_Surface *small = (scale == 1) ? sheet : NULL;
+    SDL_Surface *cells16 = (scale == 1) ? sheet : NULL;
 
-    if (small == NULL &&
+    if (cells16 == NULL &&
         (lvSkinDrewTanks(origin) ||
          lvSkinDrewItems(origin, 0, LV_ITEM_SKIN_COL_BASE))) {
-        small = tileLoaderBuildSheet(TILE_SIZE_X);
+        cells16 = tileLoaderBuildSheet(TILE_SIZE_X);
     }
-    lvKeepSkinTankCells(small, origin);
-    lvKeepSkinItemCells(small, origin);
-    if (small != NULL && small != sheet) SDL_DestroySurface(small);
+    lvKeepSkinTankCells(cells16, origin);
+    lvKeepSkinItemCells(cells16, origin);
+    if (cells16 != NULL && cells16 != sheet) SDL_DestroySurface(cells16);
 }
 
 /* A tank or boat sheet made from s_skinTankCells: the team rows, then the

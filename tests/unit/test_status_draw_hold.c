@@ -64,6 +64,22 @@ int run_status_draw_hold(void) {
     statusDrawHoldRepainted(&h);
     UT_ASSERT(!statusDrawHoldEnd(&h));
 
+    /* Opening a hold that is already open keeps a draw already asked for:
+       with no frame after it, the redraw is owed. */
+    statusDrawHoldBegin(&h);
+    UT_ASSERT(statusDrawHoldAsk(&h, false));
+    statusDrawHoldBegin(&h);
+    UT_ASSERT(statusDrawHoldEnd(&h));
+    UT_ASSERT(!statusDrawHoldEnd(&h));
+
+    /* The same, with a frame that repaints the panels after the second
+       opening: the draw is dropped. */
+    statusDrawHoldBegin(&h);
+    UT_ASSERT(statusDrawHoldAsk(&h, false));
+    statusDrawHoldBegin(&h);
+    statusDrawHoldRepainted(&h);
+    UT_ASSERT(!statusDrawHoldEnd(&h));
+
     /* While the map overview owns the window a draw is not held, and none
        is owed for it. */
     statusDrawHoldBegin(&h);

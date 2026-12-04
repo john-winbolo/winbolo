@@ -35,8 +35,10 @@
 extern "C" {
 #endif
 /* The two functions of kernel32, as <windows.h> has them. They are written
- * out here because <windows.h> and the viewer's own lv_global.h do not go
- * in one source file without care (TRUE, FALSE, bool). */
+ * out here so that this header needs no <windows.h>. A file that includes
+ * lv_global.h has <windows.h> as well, through the game's global.h, and
+ * then sees these declarations beside the real ones; that has not been
+ * compiled on Windows. */
 __declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int CodePage,
                                                         unsigned long dwFlags,
                                                         const char *lpMultiByteStr,

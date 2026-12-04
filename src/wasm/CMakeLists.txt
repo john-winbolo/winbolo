@@ -288,6 +288,7 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/sdl3/newswire_slide.c
     ${SRC_ROOT}/gui/sdl3/sdl3draw_status.c
     ${SRC_ROOT}/gui/sdl3/tank_label.c
+    ${SRC_ROOT}/gui/sdl3/tank_label_live.c
     ${SRC_ROOT}/gui/sdl3/sdl_bmp.c
     ${SRC_ROOT}/gui/sdl3/input.c
     ${SRC_ROOT}/gui/sdl3/input_touch.c
@@ -419,6 +420,7 @@ set(WASM_SOURCES
     ${SRC_ROOT}/client_frontend/client_frontend_cpu.c
     # The System Info window's graphics card rows: none on the web.
     ${SRC_ROOT}/gui/sdl3/gpu_usage.c
+    ${SRC_ROOT}/client_frontend/frame_pacing.c
     ${SRC_ROOT}/client_frontend/client_frontend_pause.c
     ${SRC_ROOT}/client_frontend/client_frontend_pause_control.c
     ${SRC_ROOT}/client_frontend/client_frontend_common.c

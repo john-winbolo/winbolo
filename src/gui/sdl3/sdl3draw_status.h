@@ -185,11 +185,17 @@ SDL_Texture *sdl3DrawStatusTextTexture(TTF_Font *font, const char *text,
    the size the face renders it, through the cache above. */
 void sdl3DrawStatusRenderText(TTF_Font *font, const char *text, SDL_Color fg,
                               float x, float y);
+/* One tank label in the classic view's place for a tank at buffer square
+   (mx, my) and pixel (px, py), through the classic view's label cache. The
+   caller says what is known about the player in facts (tank_label.h): the
+   Log Viewer's game view, its only caller, fills them from the recording. */
+struct TankLabelFacts;
 void sdl3DrawTankLabel(char *str, BYTE playerNum,
+                       const struct TankLabelFacts *facts,
                        BYTE mx, BYTE my, BYTE px, BYTE py);
 
 #if defined(WINBOLO_VOICE)
-/* Whether sdl3DrawTankLabel draws a microphone icon beside the label
+/* Whether the game's tank labels draw a microphone icon beside the label
  * of a player whose voice is being heard. Owned here, by the module
  * that reads it, the way the voice module owns the other voice
  * settings; winbolo.c wraps it for the settings dialog and prefs. */

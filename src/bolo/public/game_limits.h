@@ -20,10 +20,10 @@
 *Filename:      game_limits.h
 *Purpose:
 *  The number of tanks a game holds and the length of a
-*  player name. The game's global.h and the log viewer's
-*  lv_global.h both include this in place of their own
-*  copies, so a header that sizes an array by them (the
-*  tank and builder lists) means the same on both sides.
+*  player name. The game's global.h includes this, and the
+*  log viewer's lv_global.h gets it through global.h, so a
+*  header that sizes an array by them (the tank and builder
+*  lists) means the same on both sides.
 *  Defines and nothing else.
 *********************************************************/
 
