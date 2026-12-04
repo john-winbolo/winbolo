@@ -78,7 +78,10 @@ void frameLimitSetChoice(FrameLimit limit);
 /* Called by the game loop once after each SDL_RenderPresent. With vsync in
  * force it does not wait; it measures the frame times and, when they show
  * that vsync is not holding frames back, turns vsync off and paces at the
- * refresh rate until the choice is next applied. With the pacer in force it
+ * refresh rate until the choice is next applied. If the window was covered,
+ * minimised or hidden at some time after that, the choice is applied again
+ * on the first frame the window is no longer so, which turns vsync back on.
+ * With the pacer in force it
  * waits to the next deadline. A wait longer than 5 ms is made in slices of
  * at most 5 ms with slice(ctx) called between them; slice may be NULL.
  * Returns true only when slice ended the wait early. */

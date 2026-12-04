@@ -84,6 +84,19 @@ uint64_t framePacingNextDeadline(uint64_t prevNs, uint64_t nowNs,
  * refreshNs of 0 gives false. */
 bool framePacingVsyncBroken(uint64_t avgFrameNs, uint64_t refreshNs);
 
+/* Returns true when vsync is to be tried again, after frames were found not
+ * to be held back by it and the pacer took over at the refresh rate. A
+ * window that is covered, minimised or hidden is the usual reason frames are
+ * not held back, so the rule is: try again on the first frame the window is
+ * no longer covered, having been covered at some time since the pacer took
+ * over. coveredNow is whether the window is covered, minimised or hidden on
+ * this frame. *wasCovered is the caller's record of having seen it so; the
+ * caller sets it false when the pacer takes over, and this function sets it
+ * true while the window is covered and false again when it returns true. A
+ * window never seen covered gives false every time: vsync is then not
+ * working for another reason, and trying again would not help. */
+bool framePacingVsyncRetry(bool coveredNow, bool *wasCovered);
+
 /* Returns how many display refreshes the menu's background game lets pass
  * for each frame it draws. FRAME_LIMIT_30 gives the refresh rate over 30,
  * rounded; FRAME_LIMIT_60 gives the refresh rate over 60, rounded; both

@@ -89,6 +89,18 @@ bool framePacingVsyncBroken(uint64_t avgFrameNs, uint64_t refreshNs) {
   return (double)avgFrameNs < FRAME_PACING_BROKEN_SHARE * (double)refreshNs;
 }
 
+bool framePacingVsyncRetry(bool coveredNow, bool *wasCovered) {
+  if (coveredNow) {
+    *wasCovered = true;
+    return false;
+  }
+  if (*wasCovered) {
+    *wasCovered = false;
+    return true;
+  }
+  return false;
+}
+
 int framePacingBgEveryN(FrameLimit limit, double refreshHz) {
   double hz = framePacingRefreshHz(refreshHz);
   int chosenHz = framePacingChosenHz(limit);

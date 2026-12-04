@@ -61,6 +61,13 @@ static Uint64 sSampleLastNs = 0;
 static Uint64 sSampleSumNs = 0;
 static int sSampleCount = 0;
 
+/* True while the pacer runs at the refresh rate because frames measured
+ * with vsync on were not held back (frameLimitVsyncFrameEnd), and whether
+ * the window has been seen covered, minimised or hidden since then. Both are
+ * cleared whenever the choice is applied. */
+static bool sVsyncFallback = false;
+static bool sFallbackSawCovered = false;
+
 static void frameLimitClearSamples(void) {
   sSampleLastNs = 0;
   sSampleSumNs = 0;
@@ -80,6 +87,15 @@ static double frameLimitReadRefreshHz(void) {
     hz = (double)mode->refresh_rate;
   }
   return framePacingRefreshHz(hz);
+}
+
+/* Returns true when the game's window is covered by other windows, minimised
+ * or hidden, as far as the operating system reports it. */
+static bool frameLimitWindowCovered(void) {
+  SDL_Window *window = sdl3DrawGetWindow();
+  return window != NULL &&
+         (SDL_GetWindowFlags(window) &
+          (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) != 0;
 }
 
 /* Puts the choice into force: reads the refresh rate, sets vsync on or off
@@ -111,7 +127,23 @@ static void frameLimitApply(void) {
   }
 
   sPrevDeadlineNs = 0;
+  sVsyncFallback = false;
+  sFallbackSawCovered = false;
   frameLimitClearSamples();
+}
+
+/* Called at each frame end while entered. When the pacer took over because
+ * vsync was not holding frames back, and the window was covered then or
+ * since and no longer is, the choice is applied again, which turns vsync
+ * back on where the choice uses it. Without this a game covered by another
+ * window for half a second would be paced by the wait, not by vsync, for
+ * the rest of the game. If vsync still does not hold frames back, the
+ * frame times show it again and the pacer takes over again. */
+static void frameLimitRetryVsync(void) {
+  if (sVsyncFallback &&
+      framePacingVsyncRetry(frameLimitWindowCovered(), &sFallbackSawCovered)) {
+    frameLimitApply();
+  }
 }
 
 /* Waits until deadlineNs. With a slice function and more than one slice of
@@ -155,7 +187,9 @@ static bool frameLimitWaitUntil(Uint64 deadlineNs, FrameLimitSliceFn slice,
 /* The frame end of the vsync way. Measures the time since the previous
  * frame, and after FRAME_LIMIT_VSYNC_SAMPLES of them asks whether vsync is
  * holding frames back. If it is not, vsync is turned off and the pacer runs
- * at the refresh rate until the choice is next applied. */
+ * at the refresh rate until the choice is next applied, which
+ * frameLimitRetryVsync does once the window has been covered and is shown
+ * again. */
 static void frameLimitVsyncFrameEnd(void) {
   Uint64 now = SDL_GetTicksNS();
 
@@ -181,6 +215,8 @@ static void frameLimitVsyncFrameEnd(void) {
         sMode = FRAME_PACE_PACER;
         sPacerHz = sRefreshHz;
         sPrevDeadlineNs = 0;
+        sVsyncFallback = true;
+        sFallbackSawCovered = frameLimitWindowCovered();
         frameLimitClearSamples();
       }
     }
@@ -204,6 +240,7 @@ static void frameLimitNestedFrameEnd(bool unlimitedWaits) {
   if (!sEntered) {
     return;
   }
+  frameLimitRetryVsync();
   switch (sMode) {
     case FRAME_PACE_PACER:
       (void)frameLimitPacerWait(sPacerHz, NULL, NULL);
@@ -252,6 +289,8 @@ void frameLimitLeave(void) {
   sMode = FRAME_PACE_VSYNC;
   sPacerHz = 0.0;
   sPrevDeadlineNs = 0;
+  sVsyncFallback = false;
+  sFallbackSawCovered = false;
   frameLimitClearSamples();
 }
 
@@ -270,6 +309,7 @@ bool frameLimitFrameEnd(FrameLimitSliceFn slice, void *ctx) {
   if (!sEntered) {
     return false;
   }
+  frameLimitRetryVsync();
   switch (sMode) {
     case FRAME_PACE_VSYNC:
       frameLimitVsyncFrameEnd();
@@ -287,6 +327,10 @@ bool frameLimitHiddenWait(FrameLimitSliceFn slice, void *ctx) {
       SDL_GetTicksNS() + FRAME_LIMIT_HIDDEN_WAIT_NS, slice, ctx);
   sPrevDeadlineNs = 0;
   frameLimitClearSamples();
+  /* This is called with the window minimised, and no frame end sees that. */
+  if (sVsyncFallback) {
+    sFallbackSawCovered = true;
+  }
   return ended;
 }
 

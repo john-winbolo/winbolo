@@ -196,6 +196,28 @@ int run_frame_pacing_vsync_broken(void) {
     /* No refresh period known: nothing to compare with. */
     UT_ASSERT(!framePacingVsyncBroken(FP_MS(4), 0));
     UT_ASSERT(!framePacingVsyncBroken(0, 0));
+
+    /* Trying vsync again after the pacer took over. A window never seen
+     * covered never asks for it. */
+    {
+        bool wasCovered = false;
+        int i;
+        for (i = 0; i < 5; i++) {
+            UT_ASSERT(!framePacingVsyncRetry(false, &wasCovered));
+        }
+        UT_ASSERT(!wasCovered);
+        /* Covered: nothing is tried while it stays covered. */
+        UT_ASSERT(!framePacingVsyncRetry(true, &wasCovered));
+        UT_ASSERT(wasCovered);
+        UT_ASSERT(!framePacingVsyncRetry(true, &wasCovered));
+        /* Shown again: tried once, on that frame only. */
+        UT_ASSERT(framePacingVsyncRetry(false, &wasCovered));
+        UT_ASSERT(!wasCovered);
+        UT_ASSERT(!framePacingVsyncRetry(false, &wasCovered));
+        /* Covered and shown a second time: tried again. */
+        UT_ASSERT(!framePacingVsyncRetry(true, &wasCovered));
+        UT_ASSERT(framePacingVsyncRetry(false, &wasCovered));
+    }
     return 0;
 }
 
