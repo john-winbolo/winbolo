@@ -288,6 +288,10 @@ typedef struct SkinScene3d {
     /* Whether a road just laid shows dark and settles (RoadSettle On or
        Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE for settling. */
     int32_t roadSettle;
+    /* Whether a boat or a wading tank laps at the bank it passes and leaves
+       damp behind (BankWake On or Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE
+       for lapping. */
+    int32_t bankWake;
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */

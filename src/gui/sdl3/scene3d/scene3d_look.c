@@ -488,6 +488,9 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
   if (skin->roadSettle == SKIN_SWITCH_OFF) {
     look->aliveOff |= SCENE3D_ALIVE_ROAD_SETTLE;
   }
+  if (skin->bankWake == SKIN_SWITCH_OFF) {
+    look->aliveOff |= SCENE3D_ALIVE_BANK_WAKE;
+  }
 }
 
 float scene3dLookRepeat(const Scene3dLook *look, int surface) {

@@ -780,7 +780,13 @@ void scene3dEntitiesSetLanding(int landing);
  *                               dark and settling into the road's colour,
  *                               with grit rolling off its edges
  *                               (RoadSettle): medium quality and up, and
- *                               six squares at once at most. */
+ *                               six squares at once at most.
+ *   SCENE3D_ALIVE_BANK_WAKE     small rings lapping at the bank a boat or
+ *                               a wading tank passes (high and ultra), the
+ *                               land there left damp, and damp under the
+ *                               tracks of a tank just out of the water
+ *                               (medium and up) (BankWake): none when it
+ *                               is still, and 24 damp stains at most. */
 void scene3dEntitiesSetAliveOffIn(Scene3dEntityState *state, uint32_t off);
 void scene3dEntitiesSetAliveOff(uint32_t off);
 /* How many fresh craters' sources are smoking, and where the first `max` of
@@ -793,6 +799,11 @@ void scene3dEntitiesBoatSplashesIn(const Scene3dEntityState *state,
                                    uint32_t *taken, uint32_t *left);
 /* How many squares of road just laid are still settling. */
 int scene3dEntitiesFreshRoadsIn(const Scene3dEntityState *state);
+/* How many times a boat or a wading tank has lapped at a bank since the
+ * state was last reset, and in *damp, which may be NULL, how many damp
+ * stains have yet to dry. */
+uint32_t scene3dEntitiesBankWakeIn(const Scene3dEntityState *state,
+                                   int *damp);
 /* The forest's trees: how many kinds of tree it picks between (`slots`,
  * scene3dSkinTreeSlots), a bit for each the skin gives in `given`, and
  * whether the rest are the miniature look's firs. A tree from the skin's
