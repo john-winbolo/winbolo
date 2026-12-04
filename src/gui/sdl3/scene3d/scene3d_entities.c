@@ -191,11 +191,55 @@ static void fxSeaOf(const OverviewMap *om, int mx, int my, float *sea,
 static float fxHeightAt(const Scene3dEntityState *es, const uint8_t *heights,
                         float x, float z);
 
+/* Whether a tank at (x, z) leans on the shape of ground with no heights:
+ * a crater's bowl, or the trench joined craters make. Not on a road, a
+ * bridge or a base, which a tank crosses level, and not where any of the
+ * squares whose middles lie round a corner of its hull is water, a boat or
+ * a bridge: the ground there runs down in a bank to the water's bed, and a
+ * tank by the water stands level as it always has. */
+static bool fxShapeLeans(const OverviewMap *om, float x, float z,
+                         float heading) {
+  const float halfLong = SCENE3D_TANK_LENGTH * 0.5f;
+  const float halfWide = SCENE3D_TANK_WIDTH * 0.5f;
+  float fx = sinf(heading), fz = -cosf(heading);
+  float rx = cosf(heading), rz = sinf(heading);
+  Scene3dGroundKind own;
+  int i, a, b;
+
+  if (om == NULL) return false;
+  own = kindAt(om, x, z);
+  if (own == SCENE3D_GROUND_ROAD || own == SCENE3D_GROUND_BRIDGE ||
+      own == SCENE3D_GROUND_BASE || own == SCENE3D_GROUND_BOAT ||
+      isWaterKind(own)) {
+    return false;
+  }
+  for (i = 0; i < 4; i++) {
+    float along = (i < 2) ? halfLong : -halfLong;
+    float across = (i & 1) ? halfWide : -halfWide;
+    float cx = x + fx * along + rx * across;
+    float cz = z + fz * along + rz * across;
+    int mx = (int)floorf(cx - 0.5f), my = (int)floorf(cz - 0.5f);
+    for (a = 0; a < 2; a++) {
+      for (b = 0; b < 2; b++) {
+        Scene3dGroundKind k =
+            kindAt(om, (float)(mx + a) + 0.5f, (float)(my + b) + 0.5f);
+        if (isWaterKind(k) || k == SCENE3D_GROUND_BOAT ||
+            k == SCENE3D_GROUND_BRIDGE) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 /* The height a tank stands at and how it leans, from the ground under the
- * four corners of its hull. */
+ * four corners of its hull: on heights, or with `shaped` on the shape of
+ * the ground drawn with none (fxShapeLeans). */
 static float tankOnGround(const Scene3dEntityState *es,
                           const uint8_t *heights, float x, float z,
-                          float heading, float *pitch, float *roll) {
+                          float heading, bool shaped, float *pitch,
+                          float *roll) {
   const float halfLong = SCENE3D_TANK_LENGTH * 0.5f;
   const float halfWide = SCENE3D_TANK_WIDTH * 0.5f;
   float fx = sinf(heading), fz = -cosf(heading); /* forward */
@@ -205,7 +249,7 @@ static float tankOnGround(const Scene3dEntityState *es,
   int i;
 
   *pitch = *roll = 0.0f;
-  if (heights == NULL) return centre;
+  if (heights == NULL && !shaped) return centre;
   for (i = 0; i < 4; i++) {
     float along = (i < 2) ? halfLong : -halfLong;   /* front pair first */
     float across = (i & 1) ? halfWide : -halfWide;  /* left, then right */
@@ -978,11 +1022,21 @@ struct Scene3dEntityState {
     float x, z;
     float at; /* the clock; 0 for an empty slot */
   } fire[FX_FIRES];
-  /* The shells in flight in the last build, to tell a new one. */
+  /* The shells in flight in the last build, to tell a new one, and the
+     player whose tank fired each, as far as it is known from seeing it
+     new at a muzzle (SCENE3D_NO_PLAYER for not known). */
   struct {
     float   x, z;
     uint8_t frame;
+    uint8_t owner;
   } shell[FX_SHELLS];
+  /* How far each player's tank's barrel is raised (Raising the barrel in
+     scene3d_entities.h), and whether it has been since the tank was last
+     away from the lists. */
+  struct {
+    bool  known;
+    float lift;
+  } gunLift[MAX_TANKS];
   int      shellCount;
   /* Where the last build's explosions were listed, 256 to a square. */
   struct {
@@ -1246,7 +1300,8 @@ static const Scene3dFixedPoints kBuiltInPoints = {
   SCENE3D_EXHAUST_X, SCENE3D_EXHAUST_Z, SCENE3D_EXHAUST_HEIGHT,
   SCENE3D_HURT_SMOKE_Z, SCENE3D_HURT_SMOKE_HEIGHT,
   SCENE3D_BOAT_DECK_HEIGHT, SCENE3D_BEAM_FOOT, 1.0f,
-  true, true
+  true, true,
+  true, SCENE3D_TANK_MUZZLE_HEIGHT, SCENE3D_GUN_PIVOT_AHEAD
 };
 
 /* The points this state puts things at on the models. */
@@ -1829,6 +1884,8 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
   es->shellCount = 0;
   es->listedCount = 0;
   es->started = false;
+  /* A barrel takes the ground as it finds it after the pause. */
+  for (i = 0; i < MAX_TANKS; i++) es->gunLift[i].known = false;
 }
 
 /* Where the list places an explosion.
@@ -7360,6 +7417,144 @@ int scene3dEntitiesLightsIn(const Scene3dEntityState *state,
   return count;
 }
 
+/* ---- raising the barrel ---- */
+
+/* How quickly a barrel follows the ground ahead: the seconds it takes to go
+   about two thirds of the way. */
+#define FX_GUN_EASE  0.12f
+/* A raise smaller than this, or this close to where it is going, is taken
+   to be there: a barrel on level ground is not raised at all. */
+#define FX_GUN_CLOSE 1e-4f
+
+/* Where the ground ahead of a muzzle is read: squares past it, along the
+   ground the way the tank faces. */
+static const float kGunAimAt[] = { 0.35f, 0.55f, 0.75f, 1.0f,
+                                   1.3f,  1.6f,  2.0f };
+
+/* The tip of a barrel raised by lift, in the model's own space: the muzzle
+   turned up about the point the gun parts turn about. */
+static void fxGunTipLocal(const Scene3dFixedPoints *pts, float lift,
+                          float out[3]) {
+  float dy, dz, c, s;
+  out[0] = 0.0f;
+  if (lift == 0.0f || !pts->gunTurns) {
+    out[1] = pts->muzzleHeight;
+    out[2] = -pts->muzzleAhead;
+    return;
+  }
+  dy = pts->muzzleHeight - pts->gunPivotHeight;
+  dz = pts->gunPivotAhead - pts->muzzleAhead;
+  c = cosf(lift);
+  s = sinf(lift);
+  /* As scene3d.vert.hlsl turns the gun parts: up at the front. */
+  out[1] = pts->gunPivotHeight + dy * c - dz * s;
+  out[2] = -pts->gunPivotAhead + dy * s + dz * c;
+}
+
+/* A point (w 1) or a way (w 0) of a tank's model, in its own space, as it
+   is drawn in the world: turned to heading and leaned by pitch and roll
+   about its middle on the ground at pos, as scene3dEntityModelMatrix
+   places it with the lean in the matrix. */
+static void fxTankPoint(const float pos[3], float heading, float pitch,
+                        float roll, const float local[3], float w,
+                        float out[3]) {
+  float m[16], lean[16], v[4];
+  scene3dMatModel(m, pos[0], pos[1], pos[2], heading, 1.0f);
+  if (pitch != 0.0f || roll != 0.0f) {
+    scene3dModelLeanMatrix(lean, pitch, roll);
+    scene3dMatMul(m, m, lean);
+  }
+  scene3dMatTransform(v, m, local[0], local[1], local[2], w);
+  out[0] = v[0];
+  out[1] = v[1];
+  out[2] = v[2];
+}
+
+/* Where the tip of a tank's barrel is in the world, raised by lift, and how
+   steeply the barrel climbs there: height for each square along the ground.
+   With nothing raised or leaned, the muzzle as it has always been put. */
+static float fxGunTip(const Scene3dEntityState *es, const float pos[3],
+                      float heading, float pitch, float roll, float lift,
+                      float tip[3]) {
+  const Scene3dFixedPoints *pts = fxPoints(es);
+  float local[3], way[3], dir[3], flat;
+  if (pitch == 0.0f && roll == 0.0f && lift == 0.0f) {
+    tip[0] = pos[0] + sinf(heading) * pts->muzzleAhead;
+    tip[1] = pos[1] + pts->muzzleHeight;
+    tip[2] = pos[2] - cosf(heading) * pts->muzzleAhead;
+    return 0.0f;
+  }
+  fxGunTipLocal(pts, lift, local);
+  fxTankPoint(pos, heading, pitch, roll, local, 1.0f, tip);
+  way[0] = 0.0f;
+  way[1] = sinf(lift);
+  way[2] = -cosf(lift);
+  fxTankPoint(pos, heading, pitch, roll, way, 0.0f, dir);
+  flat = sqrtf(dir[0] * dir[0] + dir[2] * dir[2]);
+  return flat > 1e-3f ? dir[1] / flat : 0.0f;
+}
+
+/* How far a tank's barrel would be raised to point where its shells are
+   drawn: at the steepest climb from its tip, unraised, to the muzzle's
+   height over the ground at each of kGunAimAt, less the way the hull
+   already points, held between level with the hull and
+   SCENE3D_GUN_LIFT_MAX. 0 for a model with no gun part. */
+static float fxGunAim(const Scene3dEntityState *es, const uint8_t *heights,
+                      const Scene3dPlacement *p) {
+  const Scene3dFixedPoints *pts = fxPoints(es);
+  float fx = sinf(p->heading), fz = -cosf(p->heading);
+  float tip[3], best = 0.0f, lift;
+  size_t k;
+  if (!pts->gunTurns) return 0.0f;
+  lift = atanf(fxGunTip(es, p->pos, p->heading, p->pitch, p->roll, 0.0f,
+                        tip));
+  for (k = 0; k < sizeof(kGunAimAt) / sizeof(kGunAimAt[0]); k++) {
+    float d = kGunAimAt[k];
+    float want = fxHeightAt(es, heights, tip[0] + fx * d, tip[2] + fz * d) +
+                 pts->muzzleHeight;
+    float a = atan2f(want - tip[1], d);
+    if (k == 0 || a > best) best = a;
+  }
+  lift = best - lift;
+  if (lift < FX_GUN_CLOSE) return 0.0f;
+  return lift > SCENE3D_GUN_LIFT_MAX ? SCENE3D_GUN_LIFT_MAX : lift;
+}
+
+/* A tank on land's barrel this build: fxGunAim, eased from where it was over
+   dt seconds, held where it is while no time passes, and taken as it is
+   for a tank not worked out in the last build. */
+static float fxGunLifted(Scene3dEntityState *es, const uint8_t *heights,
+                         const Scene3dPlacement *p, float dt) {
+  float want = fxGunAim(es, heights, p);
+  float *lift = &es->gunLift[p->playerNum].lift;
+  if (!es->gunLift[p->playerNum].known) {
+    es->gunLift[p->playerNum].known = true;
+    *lift = want;
+  } else if (dt > 0.0f) {
+    *lift += (want - *lift) * (1.0f - expf(-dt / FX_GUN_EASE));
+    if (fabsf(want - *lift) < FX_GUN_CLOSE) *lift = want;
+  }
+  return *lift;
+}
+
+/* The height a shell at (x, z) that a barrel fired is drawn at: on the
+   barrel's line, from its tip (tip, climbing slope, the tank facing
+   heading), easing onto `path`, the height it is drawn at anyway, by
+   SCENE3D_GUN_SHELL_JOIN past the tip along the ground, and on path from
+   there. Short of the tip it is in the barrel. Where the barrel's line is
+   level at the path's height, the path as it is. */
+static float fxShellFromGun(const float tip[3], float slope, float heading,
+                            float x, float z, float path) {
+  float a = (x - tip[0]) * sinf(heading) - (z - tip[2]) * cosf(heading);
+  float line, t;
+  if (a >= SCENE3D_GUN_SHELL_JOIN) return path;
+  line = tip[1] + slope * a;
+  if (slope == 0.0f && fabsf(line - path) < FX_GUN_CLOSE) return path;
+  t = a <= 0.0f ? 0.0f : a / SCENE3D_GUN_SHELL_JOIN;
+  t = t * t * (3.0f - 2.0f * t);
+  return line + (path - line) * t;
+}
+
 int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                            int maxOut, const screenTanks *tanks,
                            const screenLgm *lgms, const screenBullets *bullets,
@@ -7373,12 +7568,19 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     int   slot;  /* its placement in `out`, or -1 */
     bool  fired; /* a new shell is at its muzzle */
     uint8_t player;
+    /* A tank on land, wading or not: its roll and how far its barrel is
+       raised, where the tip of its barrel is and how steeply the barrel
+       climbs, height for each square along the ground (fxGunTip). */
+    bool  land;
+    float roll, lift, tip[3], slope;
   } gun[MAX_TANKS];
   bool present[MAX_TANKS];
+  bool listed[MAX_TANKS]; /* each player's tank is in this build on land */
   /* The shells in flight in this build, for the next to compare with. */
   struct {
     float   x, z;
     uint8_t frame;
+    uint8_t owner;
   } shell[FX_SHELLS];
   int shells = 0;
   Scene3dPlacement spare;
@@ -7428,6 +7630,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   es->built = true;
   if (effects) es->clock += dt;
   memset(present, 0, sizeof(present));
+  memset(listed, 0, sizeof(listed));
   /* A wake starts at its tank's stern only while the tank is in the build
      and on the water. */
   for (i = 0; i < MAX_TANKS; i++) es->trail[i].live = false;
@@ -7479,12 +7682,19 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         p->kind = SCENE3D_MODEL_TANK_BOAT;
         p->pos[1] = fxHeightAt(es, heights, x, z) + SCENE3D_RIVER_LEVEL;
       } else {
+        bool wading = isWaterKind(kindAt(om, x, z));
         p->kind = SCENE3D_MODEL_TANK;
-        p->pos[1] = tankOnGround(es, heights, x, z, p->heading, &p->pitch,
-                                 &p->roll);
-        if (isWaterKind(kindAt(om, x, z))) {
+        p->pos[1] = tankOnGround(
+            es, heights, x, z, p->heading,
+            heights == NULL && fxShapeLeans(om, x, z, p->heading), &p->pitch,
+            &p->roll);
+        if (wading) {
           /* Wading: its tracks are under the water, on the bed's slope. */
           p->pos[1] += SCENE3D_RIVER_LEVEL - SCENE3D_WADE_DEPTH;
+        } else if (p->playerNum < MAX_TANKS) {
+          /* Its barrel raised to the ground ahead. */
+          p->gun = fxGunLifted(es, heights, p, dt);
+          listed[p->playerNum] = true;
         }
         if (!es->leanInMatrix) {
           p->param = (uint8_t)scene3dModelTankLeanParam(p->pitch, p->roll);
@@ -7519,8 +7729,20 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       gun[guns].flash = -1;
       gun[guns].fired = false;
       gun[guns].player = p->playerNum;
+      gun[guns].land = !(flags & SCENE3D_ENT_ON_BOAT);
+      gun[guns].roll = p->roll;
+      gun[guns].lift = p->gun;
+      if (gun[guns].land) {
+        gun[guns].slope = fxGunTip(es, p->pos, p->heading, p->pitch, p->roll,
+                                   p->gun, gun[guns].tip);
+      }
       guns++;
     }
+  }
+  /* A barrel not worked out in this build starts again from the ground as
+     it finds it. */
+  for (i = 0; i < MAX_TANKS; i++) {
+    if (!listed[i]) es->gunLift[i].known = false;
   }
   /* A tank that was in the last build and is not in this one has gone. Most
      that go have driven out of sight, into trees or out of the ground the
@@ -7748,6 +7970,10 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       int pillX = 0, pillY = 0;
       float pillBehind = -1.0f;
       bool tankTook = false;
+      /* The player whose tank fired it, as far as is known, and how far
+         ahead of that tank it was when new. */
+      uint8_t owner = SCENE3D_NO_PLAYER;
+      float nearest;
 
       if (offMap(q->mx, q->my)) continue;
 
@@ -7765,19 +7991,15 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         {
           float sx = sinf(p->heading), sz = -cosf(p->heading);
           isNew = !es->gap;
+          owner = SCENE3D_NO_PLAYER;
           for (i = 0; i < es->shellCount && isNew; i++) {
             float bx = x - es->shell[i].x, bz = z - es->shell[i].z;
             float along = bx * sx + bz * sz;
             if (es->shell[i].frame == q->frame && along > -0.1f &&
                 along < 1.5f && fabsf(bx * sz - bz * sx) < 0.2f) {
               isNew = false;
+              owner = es->shell[i].owner;
             }
-          }
-          if (shells < FX_SHELLS) {
-            shell[shells].x = x;
-            shell[shells].z = z;
-            shell[shells].frame = q->frame;
-            shells++;
           }
         }
         if (effects && isNew) {
@@ -7786,7 +8008,10 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         /* A shell just ahead of a tank and going the way it faces is that
            tank's while it is new, and for a moment after. A shell that
            passes a tank from behind was never new there. A new one that a
-           pillbox is nearer behind is the pillbox's. */
+           pillbox is nearer behind is the pillbox's. A new one is drawn as
+           fired by the nearest such tank, and stays that tank's shell while
+           it flies. */
+        nearest = -1.0f;
         for (i = 0; i < guns; i++) {
           float fx = sinf(gun[i].heading), fz = -cosf(gun[i].heading);
           float dx = x - gun[i].pos[0], dz = z - gun[i].pos[2];
@@ -7806,9 +8031,31 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
           }
           if (gun[i].flash < 0 || stage < gun[i].flash) gun[i].flash = stage;
           if (isNew) gun[i].fired = tankTook = true;
+          if (isNew && (nearest < 0.0f || ahead < nearest)) {
+            nearest = ahead;
+            owner = gun[i].player;
+          }
         }
         if (pillBehind > 0.0f && !tankTook) {
           fxPillFired(es, heights, pillX, pillY, p->heading);
+        }
+        /* Fired by a tank on land in this build: out of its barrel and onto
+           the usual path. */
+        for (i = 0; owner != SCENE3D_NO_PLAYER && i < guns; i++) {
+          if (gun[i].player == owner) {
+            if (gun[i].land) {
+              p->pos[1] = fxShellFromGun(gun[i].tip, gun[i].slope,
+                                         gun[i].heading, x, z, p->pos[1]);
+            }
+            break;
+          }
+        }
+        if (shells < FX_SHELLS) {
+          shell[shells].x = x;
+          shell[shells].z = z;
+          shell[shells].frame = q->frame;
+          shell[shells].owner = owner;
+          shells++;
         }
       } else if (q->frame >= SHELL_EXPLOSION8 && q->frame <= SHELL_EXPLOSION1) {
         int stage = SHELL_EXPLOSION1 - q->frame;
@@ -7953,12 +8200,18 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                 gun[i].flash + (es->ultra ? SCENE3D_FLASH_FULL : 0),
                 kScene3dColourPlain);
     p->heading = gun[i].heading;
-    p->pos[0] = gun[i].pos[0] + sinf(gun[i].heading) * reach;
-    p->pos[1] = gun[i].pos[1] + fxPoints(es)->muzzleHeight +
-                sinf(gun[i].pitch) * reach;
-    p->pos[2] = gun[i].pos[2] - cosf(gun[i].heading) * reach;
+    if (gun[i].land) {
+      /* At the tip of the barrel, leaned and raised as it is drawn. */
+      fxGunTip(es, gun[i].pos, gun[i].heading, gun[i].pitch, gun[i].roll,
+               gun[i].lift, p->pos);
+    } else {
+      p->pos[0] = gun[i].pos[0] + sinf(gun[i].heading) * reach;
+      p->pos[1] = gun[i].pos[1] + fxPoints(es)->muzzleHeight +
+                  sinf(gun[i].pitch) * reach;
+      p->pos[2] = gun[i].pos[2] - cosf(gun[i].heading) * reach;
+    }
     if (es->ultra) {
-      fxUltraGun(es, p, gun[i].pitch, gun[i].flash, fired,
+      fxUltraGun(es, p, gun[i].pitch + gun[i].lift, gun[i].flash, fired,
                  gun[i].slot >= 0 &&
                      (out[gun[i].slot].flags & SCENE3D_ENT_SELF) != 0,
                  om, heights, out, maxOut, &count, &spare);

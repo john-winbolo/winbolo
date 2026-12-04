@@ -153,6 +153,11 @@ typedef struct ViewModel {
   Scene3dGpuTexture *texture;
   float              advance[2][2];
   const struct ViewTexture *maps; /* the texture's, with its maps */
+  /* Where its gun parts turn about as a tank's barrel is raised
+     (scene3dMeshGunPivot): up and ahead of its middle; gun is false for a
+     model with no gun part. */
+  bool               gun;
+  float              gunPivot[2];
 } ViewModel;
 
 /* A skin file's image on the GPU, shared by every model from that file in
@@ -1336,7 +1341,26 @@ static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
   if (tex != NULL) {
     scene3dGltfTrackAdvance(&v->scratch, m->advance);
   }
+  m->gun = scene3dMeshGunPivot(&v->scratch, &m->gunPivot[0], &m->gunPivot[1]);
   return m;
+}
+
+/* Tells the entity builder where things go on the models, the look's
+ * points, with where the barrel of the tank it draws turns about, from that
+ * model's gun parts: a model with none is never raised. Built here if no
+ * tank has been drawn yet. */
+static void viewTellPoints(Scene3dView *v) {
+  Scene3dFixedPoints points = v->look.points;
+  const ViewModel *tank =
+      viewModel(v, SCENE3D_MODEL_TANK, 0, kScene3dColourSelf);
+  if (tank != NULL) {
+    points.gunTurns = tank->gun;
+    if (tank->gun) {
+      points.gunPivotHeight = tank->gunPivot[0];
+      points.gunPivotAhead = tank->gunPivot[1];
+    }
+  }
+  scene3dEntitiesSetPointsIn(v->entities, &points);
 }
 
 /* How many models the table the view shares holds: one more after a model
@@ -3024,6 +3048,10 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     /* The camera is placed after the build, from what it places, so the
      * builder goes by where the eye was in the last frame. */
     scene3dEntitiesSetEyeIn(v->entities, v->haveLast ? v->camera.eye : NULL);
+    /* The tanks' barrels turn about their model's gun parts. */
+    if (in->tanks != NULL && in->tanks->numTanksScreen > 0) {
+      viewTellPoints(v);
+    }
     total = scene3dEntitiesBuildIn(v->entities, v->placements,
                                    VIEW_MAX_PLACEMENTS,
                                  in->tanks, in->lgms, in->bullets, om, heights);
@@ -3275,6 +3303,12 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       scene3dEntityPlaceMatrixIn(v->entities, p, draw.model);
       memcpy(draw.anim, p->anim, sizeof draw.anim);
       memcpy(draw.swell, p->swell, sizeof p->swell);
+      if (p->gun != 0.0f && model->gun) {
+        /* The barrel raised about its gun parts' back end. */
+        draw.gun[0] = p->gun;
+        draw.gun[1] = model->gunPivot[0];
+        draw.gun[2] = -model->gunPivot[1];
+      }
       draw.flags |= SCENE3D_DRAW_ANIM;
       if (p->kind == SCENE3D_MODEL_EXPLOSION ||
           (p->flags & SCENE3D_ENT_EFFECT)) {

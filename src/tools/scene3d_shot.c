@@ -1220,6 +1220,7 @@ typedef struct MapScene {
   const ShotTexture *modelMaps[MAP_MODELS_MAX];  /* and its maps, or NULL */
   float              modelTrack[MAP_MODELS_MAX][2][4]; /* Scene3dGpuDraw's */
   float              modelSwell[MAP_MODELS_MAX][4];    /* Scene3dGpuDraw's */
+  float              modelGun[MAP_MODELS_MAX][4];      /* Scene3dGpuDraw's */
   int                modelCount;
   bool               modelsKept; /* the models are the play's table's
                                     (playModel), not the scene's own */
@@ -1503,6 +1504,12 @@ static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
         scene->modelMaps[i] != NULL ? scene->modelMaps[i]->texture : NULL;
     memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
     memset(scene->modelSwell[i], 0, sizeof scene->modelSwell[i]);
+    memset(scene->modelGun[i], 0, sizeof scene->modelGun[i]);
+    /* Where its gun parts turn about, for a tank whose barrel is raised. */
+    if (scene3dMeshGunPivot(&mesh, &scene->modelGun[i][1],
+                            &scene->modelGun[i][2])) {
+      scene->modelGun[i][2] = -scene->modelGun[i][2];
+    }
     if (scene->modelTex[i] != NULL) {
       float advance[2][2];
       scene3dGltfTrackAdvance(&mesh, advance);
@@ -1552,6 +1559,7 @@ static bool mapSceneAddPlacement(Scene3dGpu *gpu, MapScene *scene,
     return false;
   }
   memcpy(scene->modelSwell[scene->modelCount - 1], p->swell, sizeof p->swell);
+  scene->modelGun[scene->modelCount - 1][0] = p->gun;
   for (int k = 0; k < pieces; k++) {
     if (!mapSceneAddModelAt(gpu, scene, SCENE3D_MODEL_AERIAL, aerial[k].param,
                             aerial[k].rgba, aerial[k].model, NULL)) {
@@ -1575,6 +1583,7 @@ typedef struct PlayModel {
   Scene3dGpuMesh    *mesh;
   const ShotTexture *maps;
   float              advance[2][2];
+  float              gunPivot[2]; /* Scene3dGpuDraw.gun's height and z */
 } PlayModel;
 static PlayModel gPlayModels[PLAY_MODELS_MAX];
 static int gPlayModelCount = 0;
@@ -1650,6 +1659,9 @@ static const PlayModel *playModel(Scene3dGpu *gpu, uint8_t kind, uint8_t param,
   if (maps != NULL && maps->texture != NULL) {
     scene3dGltfTrackAdvance(&mesh, m->advance);
   }
+  if (scene3dMeshGunPivot(&mesh, &m->gunPivot[0], &m->gunPivot[1])) {
+    m->gunPivot[1] = -m->gunPivot[1];
+  }
   scene3dMeshFree(&mesh);
   return m;
 }
@@ -1675,6 +1687,9 @@ static bool mapSceneAddKept(MapScene *scene, const PlayModel *pm,
   scene->modelTex[i] = pm->maps != NULL ? pm->maps->texture : NULL;
   memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
   memset(scene->modelSwell[i], 0, sizeof scene->modelSwell[i]);
+  memset(scene->modelGun[i], 0, sizeof scene->modelGun[i]);
+  scene->modelGun[i][1] = pm->gunPivot[0];
+  scene->modelGun[i][2] = pm->gunPivot[1];
   if (scene->modelTex[i] != NULL) {
     for (int side = 0; side < 2; side++) {
       scene3dTrackShift(pm->advance[side],
@@ -1708,6 +1723,7 @@ static bool mapSceneAddPlacementKept(Scene3dGpu *gpu, MapScene *scene,
     }
     memcpy(scene->modelSwell[scene->modelCount - 1], p->swell,
            sizeof p->swell);
+    scene->modelGun[scene->modelCount - 1][0] = p->gun;
   }
   for (int k = 0; k < pieces; k++) {
     pm = playModel(gpu, SCENE3D_MODEL_AERIAL, (uint8_t)aerial[k].param,
@@ -1910,6 +1926,7 @@ static bool mapSceneAddBeams(Scene3dGpu *gpu, MapScene *scene,
         scene->modelMaps[i] = NULL;
         memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
         memset(scene->modelSwell[i], 0, sizeof scene->modelSwell[i]);
+        memset(scene->modelGun[i], 0, sizeof scene->modelGun[i]);
         ok = scene->model[i] != NULL;
         if (ok) {
           scene->modelCount++;
@@ -2238,6 +2255,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     shotDrawMaps(&draw, scene->modelMaps[i]);
     memcpy(draw.track, scene->modelTrack[i], sizeof draw.track);
     memcpy(draw.swell, scene->modelSwell[i], sizeof draw.swell);
+    memcpy(draw.gun, scene->modelGun[i], sizeof draw.gun);
     scene3dGpuFrameDraw(gpu, &draw);
   }
   Uint64 began = SDL_GetTicksNS();
@@ -2295,6 +2313,10 @@ typedef struct Options {
   const char *wreck;      /* squares turned to half buildings: x,y,x,y... */
   const char *rubble;     /* squares turned to rubble, the same way */
   const char *boats;      /* squares turned to moored boats, the same way */
+  const char *craters;    /* squares turned to craters, the same way */
+  const char *lean;       /* in place of the play: the player's tank in and
+                             round the craters at LEAN_CRATER_X/Z and the
+                             trench at LEAN_TRENCH_Z, by the case named */
   const char *mines;      /* squares a mine is laid on, the same way */
   bool        eyeGiven;   /* --eye replaces the rig's camera */
   bool        allLive;    /* no remembered ground */
@@ -2539,7 +2561,8 @@ static int usage(void) {
           "       terrain, a hex digit to a square; --wreck x,y[,x,y...]\n"
           "       and --rubble x,y[,x,y...] make those squares half\n"
           "       buildings or rubble; --boats x,y[,x,y...] moors a boat\n"
-          "       on each; --mines x,y[,x,y...] lays a\n"
+          "       on each; --craters x,y[,x,y...] makes each a crater;\n"
+          "       --mines x,y[,x,y...] lays a\n"
           "       mine on each, on land or in water\n"
           "       --hills puts made-up hills under the sample map\n"
           "       --pill-ground draws the ground under each pillbox as\n"
@@ -2665,6 +2688,14 @@ static int usage(void) {
           "       ground the gun points along falls in the picture (with\n"
           "       --damage 0=D, the play for the player's own smoke);\n"
           "       --hold-fire plays it with no shots\n"
+          "       --lean out|in|bowl|side|trench|fire|drive|cross|flat the\n"
+          "       player's tank by a crater put at (25, 32) and a trench\n"
+          "       of five along y 37 from x 23, facing east: climbing out\n"
+          "       of the crater, going in, in its bowl, across its north\n"
+          "       rim, going down into the trench facing south, firing\n"
+          "       east from going in, driving east through the crater,\n"
+          "       driving south across the trench, or\n"
+          "       on level grass north of it with nothing put down\n"
           "       --enemy x,z,angle stands one more enemy tank there,\n"
           "       and with --enemy-boat on its boat\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
@@ -2774,6 +2805,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->aimBoat = false;
   o->playSmokeRun = false;
   o->holdFire = false;
+  o->craters = NULL;
+  o->lean = NULL;
   o->enemyGiven = false;
   o->enemyBoat = false;
   o->enemyX = o->enemyZ = 0.0f;
@@ -3209,6 +3242,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->rubble = value;
     } else if (strcmp(arg, "--boats") == 0) {
       o->boats = value;
+    } else if (strcmp(arg, "--craters") == 0) {
+      o->craters = value;
+    } else if (strcmp(arg, "--lean") == 0) {
+      o->lean = value;
     } else if (strcmp(arg, "--mines") == 0) {
       o->mines = value;
     } else if (strcmp(arg, "--eye") == 0) {
@@ -4161,6 +4198,117 @@ static void smokeRunLists(float t, bool holdFire, screenTanks *tanks,
 
 static void projectToPixel(const float viewProj[16], Vec3 p, int width,
                            int height, int *px, int *py);
+
+/* The --lean play's ground: one crater by itself and a trench of five
+ * joined ones, on open grass west of the fort. */
+#define LEAN_CRATER_X 25
+#define LEAN_CRATER_Z 32
+#define LEAN_TRENCH_X 23
+#define LEAN_TRENCH_Z 37
+static void leanMap(ShotMap *m) {
+  m->terrain[LEAN_CRATER_X][LEAN_CRATER_Z] = CRATER;
+  shotFill(m, LEAN_TRENCH_X, LEAN_TRENCH_Z, LEAN_TRENCH_X + 4, LEAN_TRENCH_Z,
+           CRATER);
+}
+
+/* The --lean play's record of the ground, as the game's view keeps one and
+ * hands it to its tanks: they stand on the ground as it is drawn, craters
+ * and all, rather than on level ground. */
+static bool leanGround(const OverviewMap *om, bool tiles) {
+  static Scene3dGroundSeen *seen;
+  static uint8_t dirty[SCENE3D_CHUNK_COUNT];
+  if (seen == NULL) seen = malloc(sizeof *seen);
+  if (seen == NULL) return false;
+  memset(seen, 0, sizeof *seen);
+  scene3dGroundSeenReset(seen);
+  scene3dGroundSeenSetStyle(seen, tiles ? SCENE3D_GROUND_STYLE_TILES
+                                        : SCENE3D_GROUND_STYLE_PAINTED);
+  scene3dGroundSeenSetMiniature(seen,
+                                gLook.style == SCENE3D_STYLE_MINIATURE);
+  scene3dGroundSync(seen, om, dirty);
+  scene3dEntityStateSetGround(NULL, seen);
+  return true;
+}
+
+/* Where the --lean play's tank is `t` seconds in for the case named, and
+ * which way it faces; whether it fires, at `fireAt` seconds. */
+#define LEAN_SPEED 1.4f
+static void leanPose(float t, const char *which, float pose[3],
+                     bool *fires) {
+  const float cx = (float)LEAN_CRATER_X + 0.5f;
+  const float cz = (float)LEAN_CRATER_Z + 0.5f;
+  const float east = 1.5707963f;
+  float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
+  *fires = false;
+  pose[0] = cx;
+  pose[1] = cz;
+  pose[2] = east;
+  if (strcmp(which, "out") == 0) {
+    pose[0] = cx + 0.4f;
+  } else if (strcmp(which, "in") == 0 || strcmp(which, "fire") == 0) {
+    pose[0] = cx - 0.4f;
+    *fires = which[0] == 'f';
+  } else if (strcmp(which, "side") == 0) {
+    pose[1] = cz - 0.42f;
+  } else if (strcmp(which, "trench") == 0) {
+    pose[0] = (float)LEAN_TRENCH_X + 2.5f;
+    pose[1] = (float)LEAN_TRENCH_Z + 0.5f - 0.4f;
+    pose[2] = 3.1415927f;
+  } else if (strcmp(which, "drive") == 0) {
+    pose[0] = cx - 1.4f + LEAN_SPEED * k;
+  } else if (strcmp(which, "cross") == 0) {
+    pose[0] = (float)LEAN_TRENCH_X + 2.5f;
+    pose[1] = (float)LEAN_TRENCH_Z + 0.5f - 1.4f + LEAN_SPEED * k;
+    pose[2] = 3.1415927f;
+  } else if (strcmp(which, "flat") == 0) {
+    pose[1] = cz - 3.0f;
+  }
+}
+
+/* The --lean play: the player's tank as leanPose says, and for "fire" a
+ * shell fired east at 0.1 seconds that flies half a second at the game's
+ * shell speed and then bursts. */
+static void leanLists(float t, const char *which, screenTanks *tanks,
+                      struct screenBulletsObj shot[6], screenBullets *bullets,
+                      float self[3]) {
+  const float fireAt = 0.1f;
+  bool fires;
+  int angle, b = 0;
+
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  leanPose(t, which, self, &fires);
+  angle = smokeRunAngle(self[2]);
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = (BYTE)angle;
+  tanks->pos[0].frame = (BYTE)(TANK_SELF_0 + (((angle + 8) / 16) & 15));
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  if (fires && t >= fireAt) {
+    float since = t - fireAt;
+    float fx = sinf(self[2]), fz = -cosf(self[2]);
+    if (since < 0.5f) {
+      float run = 0.55f + 7.0f * since;
+      playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+                self[0] + fx * run, self[1] + fz * run);
+      shot[b].frame = (BYTE)(SHELL_DIR0 + (((angle + 7) / 16) & 15));
+      shot[b].angle = (BYTE)angle;
+      b++;
+    } else {
+      BYTE frame = playBangFrame(since - 0.5f);
+      if (frame != 0) {
+        playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+                  floorf((self[0] + fx * 4.05f - 0.5f) * 16.0f) / 16.0f,
+                  floorf((self[1] + fz * 4.05f - 0.5f) * 16.0f) / 16.0f);
+        shot[b].frame = frame;
+        b++;
+      }
+    }
+  }
+  if (b > 0) *bullets = &shot[0];
+}
 
 /* Prints where, in frame k of the --smoke-run play, the band of ground the
  * gun of the tank at self points along falls in the picture: the corners of
@@ -5812,6 +5960,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     } else if (o->playSmokeRun) {
       smokeRunLists(t, o->holdFire, &tanks, shot, &bullets, self);
       lgms = NULL;
+    } else if (o->lean != NULL) {
+      leanLists(t, o->lean, &tanks, shot, &bullets, self);
+      lgms = NULL;
     } else if (o->playPillFire) {
       pillFireLists(t, &tanks, shot, &bullets, self, pillDamage);
       lgms = NULL;
@@ -5884,6 +6035,17 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     int count =scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, &lgms,
                                      &bullets, om, gHeights);
     if (o->floodCount > 0) playFloodsKeep(ground, k);
+    if (o->lean != NULL && count > 0 &&
+        placed[0].kind == SCENE3D_MODEL_TANK) {
+      printf("lean: frame %d tank at %.3f %.3f %.3f pitch %.3f roll %.3f "
+             "gun %.3f; ground at the crater's middle %.3f\n",
+             k, (double)placed[0].pos[0], (double)placed[0].pos[1],
+             (double)placed[0].pos[2], (double)placed[0].pitch,
+             (double)placed[0].roll, (double)placed[0].gun,
+             (double)scene3dGroundHeightAt(gHeights,
+                                           (float)LEAN_CRATER_X + 0.5f,
+                                           (float)LEAN_CRATER_Z + 0.5f));
+    }
     if (o->playFight && k + 1 == frames) {
       int shells = 0, bursts = 0;
       for (int i = 0; i < count && i < PLAY_PLACED_MAX; i++) {
@@ -6444,6 +6606,25 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (o->topAngle > 0.0f) scene3dCameraSetTopPitch(&cam, o->topAngle);
   /* Tanks lean smoothly here, through scene3dEntityModelMatrix. */
   scene3dEntitiesLeanInMatrix(true);
+  /* Where things go on the models: the look's points, with where the
+     barrel of the tank drawn turns about from that model's gun parts, as
+     the game's view gives them. */
+  {
+    Scene3dFixedPoints points = gLook.points;
+    Scene3dMesh tankMesh;
+    Scene3dSkinImage tankImage;
+    scene3dMeshInit(&tankMesh);
+    if (scene3dSkinBuildImage(
+            gSkin, &tankMesh, SCENE3D_MODEL_TANK,
+            scene3dModelFullParam(SCENE3D_MODEL_TANK, 0, gFullModels),
+            shotOwnColour(SCENE3D_MODEL_TANK, kScene3dColourSelf),
+            &tankImage) != SCENE3D_SKIN_FAILED) {
+      points.gunTurns = scene3dMeshGunPivot(&tankMesh, &points.gunPivotHeight,
+                                            &points.gunPivotAhead);
+    }
+    scene3dMeshFree(&tankMesh);
+    scene3dEntitiesSetPoints(&points);
+  }
   /* A skin's explosion is placed as it is. The drawer tells the entity
      builder the quality as each frame starts, which is after the first
      build: ultra is told before it, so the first picture has the fuller
@@ -6547,6 +6728,10 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       shotSetSquares(&map, o->wreck, HALFBUILDING);
       shotSetSquares(&map, o->rubble, RUBBLE);
       shotSetSquares(&map, o->boats, BOAT);
+      shotSetSquares(&map, o->craters, CRATER);
+      if (o->lean != NULL && strcmp(o->lean, "flat") != 0) {
+        leanMap(&map);
+      }
       shotSetMines(&map, o->mines);
     }
     if (ok && o->playPickup) {
@@ -6618,6 +6803,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                                  gpu, sheetPixels, sheetW, sheetH, TILE_SIZE_X);
       ok = ok && scene.atlasTex != NULL &&
            mapSceneBuildGround(gpu, &scene, om, o->tiles ? &atlas : NULL);
+      if (ok && o->lean != NULL) ok = leanGround(om, o->tiles);
     }
     if (ok && o->map == NULL && o->scene == SCENE_SAMPLE) {
       float enemy[2] = {o->enemyX, o->enemyZ};

@@ -4834,6 +4834,33 @@ void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out) {
   out->flagScale = 1.0f;
   out->aerial = true;
   out->exhaust = true;
+  out->gunTurns = true;
+  out->gunPivotHeight = SCENE3D_TANK_MUZZLE_HEIGHT;
+  out->gunPivotAhead = SCENE3D_GUN_PIVOT_AHEAD;
+}
+
+bool scene3dMeshGunPivot(const Scene3dMesh *mesh, float *height,
+                         float *ahead) {
+  float back = 0.0f, lo = 0.0f, hi = 0.0f;
+  bool any = false;
+  uint32_t i;
+  if (mesh == NULL) return false;
+  for (i = 0; i < mesh->vertCount; i++) {
+    const Scene3dVertex *v = &mesh->verts[i];
+    if (!SCENE3D_VERTEX_NAMED(v) ||
+        fabsf(SCENE3D_VERTEX_MATERIAL(v->tag[0]) - SCENE3D_MATERIAL_GUN) >
+            0.5f) {
+      continue;
+    }
+    if (!any || v->pos[2] > back) back = v->pos[2];
+    if (!any || v->pos[1] < lo) lo = v->pos[1];
+    if (!any || v->pos[1] > hi) hi = v->pos[1];
+    any = true;
+  }
+  if (!any) return false;
+  if (height != NULL) *height = (lo + hi) * 0.5f;
+  if (ahead != NULL) *ahead = -back;
+  return true;
 }
 
 /* The aerial of the miniature look (scene3dModelAerial with SCENE3D_MODEL_FULL

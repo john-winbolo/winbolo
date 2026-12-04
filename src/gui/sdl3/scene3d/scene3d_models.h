@@ -650,6 +650,12 @@ typedef struct Scene3dFixedPoints {
                          (SCENE3D_AERIAL_FLAG): 1 built in; 0 or less is 1 */
   bool  aerial;       /* the tank has an aerial */
   bool  exhaust;      /* the tank puffs exhaust */
+  /* The point the tank's barrel turns about as it is raised: the back end
+     of its gun parts, on their middle line (scene3dMeshGunPivot). gunTurns
+     is false for a tank with no gun part, whose barrel is never raised. */
+  bool  gunTurns;
+  float gunPivotHeight;
+  float gunPivotAhead;
 } Scene3dFixedPoints;
 
 /* The built-in models' points: SCENE3D_TANK_MUZZLE_HEIGHT, the aerial's
@@ -662,7 +668,17 @@ typedef struct Scene3dFixedPoints {
 #define SCENE3D_EXHAUST_HEIGHT  0.34f
 #define SCENE3D_HURT_SMOKE_Z    0.32f /* the engine deck behind the turret */
 #define SCENE3D_HURT_SMOKE_HEIGHT 0.34f
+#define SCENE3D_GUN_PIVOT_AHEAD 0.215f /* the built-in barrel's back end, at
+                                          the mantlet's face */
 void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out);
+
+/* Where a model's gun parts (SCENE3D_MATERIAL_GUN) turn about as the barrel
+ * is raised: the back end of those parts, which is the furthest of them
+ * towards +z (behind the model's middle), at the middle of their height. In
+ * the model's own space: up, and ahead of the middle (-z), as
+ * Scene3dFixedPoints has them. False, the two left alone, for a mesh with no
+ * gun part. */
+bool scene3dMeshGunPivot(const Scene3dMesh *mesh, float *height, float *ahead);
 
 /* A small dark bird flying north: a body and two wings, about a quarter of a
  * square from wing tip to wing tip. param is the wing beat (0 ..

@@ -430,6 +430,13 @@ typedef struct Scene3dGpuDraw {
    * stays on the flat water. Zero for anything else, and a draw with any of
    * it never goes into the frame's batch. */
   float                    swell[4];
+  /* A tank's barrel raised (Scene3dPlacement.gun): how far, radians, up at
+   * the front, and the point in the model's own space its gun parts
+   * (SCENE3D_MATERIAL_GUN) turn about, its height and its z (behind the
+   * middle; ahead is less than 0). The gun slides back along the raised
+   * barrel as it fires. A first number of 0 turns nothing, and a draw with
+   * one that is not 0 never goes into the frame's batch. */
+  float                    gun[4];
 } Scene3dGpuDraw;
 
 /* The time a frame whose Scene3dGpuFrame.time is frameTime is drawn at,

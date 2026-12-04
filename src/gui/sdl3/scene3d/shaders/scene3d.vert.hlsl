@@ -74,6 +74,10 @@ cbuffer VertexUniforms : register(b0, space1) {
      in points. */
   float4   uFloodInfo;
   float4   uFloodWindow;
+  /* A tank's barrel raised: x how far, radians, up at the front; y and z
+     the height and z in the model's own space its gun parts turn about. x
+     0 turns nothing. */
+  float4   uGun;
 };
 
 /* The flood map (scene3dFloodMapFill in scene3d_flood.h): for each point
@@ -308,8 +312,15 @@ VertexOutput main(VertexInput input) {
       output.smear = way.zw * 0.5;
     }
   } else if (material > 10.5 && material < 11.5) {
-    /* Gun: the barrel slides back into its mount. */
+    /* Gun: the barrel slides back into its mount, along the barrel raised
+     * about the back of its gun parts. */
     pos.z += uAnim.z * 0.09 * carried;
+    if (uGun.x != 0.0) {
+      float c = cos(uGun.x), s = sin(uGun.x);
+      float dy = pos.y - uGun.y, dz = pos.z - uGun.z;
+      pos.y = uGun.y + dy * c - dz * s;
+      pos.z = uGun.z + dy * s + dz * c;
+    }
   } else if (material > 11.5 && material < 12.5) {
     /* Bow wave: nothing of it shows on a boat that is not moving. */
     colour.a *= saturate(uAnim.w);
@@ -320,6 +331,12 @@ VertexOutput main(VertexInput input) {
   pos.y -= pos.z * uAnim.z * 0.05;
   pos.z += uAnim.z * 0.025;
   float3 modelNormal = inNormal;
+  if (material > 10.5 && material < 11.5 && uGun.x != 0.0) {
+    /* The raised barrel's faces turn with it. */
+    float c = cos(uGun.x), s = sin(uGun.x);
+    modelNormal = float3(modelNormal.x, modelNormal.y * c - modelNormal.z * s,
+                         modelNormal.y * s + modelNormal.z * c);
+  }
   /* A boat riding the swell is lifted and leaned about its origin, at the
    * waterline, by what the draw says; the white water round it, its bow
    * wave and foam, stays on the flat water, and a facing shape or a soft

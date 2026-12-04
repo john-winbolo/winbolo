@@ -164,6 +164,9 @@ typedef struct Scene3dVertexUniforms {
    * corner, z its side in points. */
   float floodInfo[4];
   float floodWindow[4];
+  /* The draw's barrel raised (Scene3dGpuDraw.gun): how far, and the height
+   * and z it turns about; 0 turns nothing. */
+  float gun[4];
 } Scene3dVertexUniforms;
 
 /* Rows of four that hold a number for each of painted ground's surfaces. */
@@ -4088,6 +4091,8 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
              sizeof gpu->vertexUniforms.track);
   SDL_memcpy(gpu->vertexUniforms.swell, draw->swell,
              sizeof gpu->vertexUniforms.swell);
+  SDL_memcpy(gpu->vertexUniforms.gun, draw->gun,
+             sizeof gpu->vertexUniforms.gun);
   gpu->vertexUniforms.more[1] =
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
   gpu->vertexUniforms.more[3] =
@@ -4288,7 +4293,8 @@ static bool scene3dBatches(const Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   scene3dDrawMotion(draw, model, anim);
   return anim[0] == 0.0f && anim[1] == 0.0f && anim[2] == 0.0f &&
          anim[3] == 0.0f && draw->swell[0] == 0.0f &&
-         draw->swell[1] == 0.0f && draw->swell[2] == 0.0f;
+         draw->swell[1] == 0.0f && draw->swell[2] == 0.0f &&
+         draw->gun[0] == 0.0f;
 }
 
 /* Puts a kept draw's see-through triangles into the batch where the draw
@@ -4626,6 +4632,8 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
              sizeof gpu->shadowVertexUniforms.track);
   SDL_memcpy(gpu->shadowVertexUniforms.swell, draw->swell,
              sizeof gpu->shadowVertexUniforms.swell);
+  SDL_memcpy(gpu->shadowVertexUniforms.gun, draw->gun,
+             sizeof gpu->shadowVertexUniforms.gun);
   gpu->shadowVertexUniforms.more[1] =
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
   gpu->shadowVertexUniforms.more[3] =

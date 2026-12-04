@@ -53,12 +53,38 @@
  *
  *  Leaning. A tank on a slope is given a pitch and a roll
  *  from the ground under its four corners. Nothing in the
- *  sim leans; it is for the picture alone. A drawer that
+ *  sim leans; it is for the picture alone. Without heights
+ *  the ground is level but for the shape the view draws it
+ *  in: a crater's bowl and the trench joined craters make,
+ *  and the banks down to water. A tank leans in a crater,
+ *  nose down going in, nose up climbing out and one track
+ *  low across its rim. It does not lean on the banks: on
+ *  such a map a tank with water, a boat or a bridge round
+ *  its hull, or standing on a road, a bridge or a base,
+ *  stands level as it always has. It rests on its corners
+ *  across a dip and on its middle over a crest. A drawer that
  *  places models with scene3dEntityModelMatrix gets the lean
  *  exactly. One that only knows position and heading still
  *  gets it in steps, since until scene3dEntitiesLeanInMatrix
  *  is switched on a tank's param names a model built already
  *  leaning.
+ *
+ *  Raising the barrel. A shell in flight is drawn at the
+ *  muzzle's height over the ground under it, so the ground
+ *  ahead of a tank says where its shells will be drawn. A
+ *  tank on land whose model has a gun part raises its
+ *  barrel (Scene3dPlacement.gun) to point at that path
+ *  where it climbs highest within two squares of the
+ *  muzzle, above the way the hull points: a tank down in a
+ *  crater points over the rim. Never below the hull's own
+ *  line and never more than SCENE3D_GUN_LIFT_MAX; eased
+ *  over time, held while no time passes, and the same for
+ *  every tank, from the ground alone. Its muzzle flash and
+ *  gun smoke start at the tip of the raised, leaned barrel,
+ *  and a shell it has just fired is drawn coming out of the
+ *  barrel along its line and easing onto its usual path
+ *  within SCENE3D_GUN_SHELL_JOIN of the muzzle. Where a
+ *  shell is and when are the game's, as listed.
  *
  *  Motion. Nothing in the lists says that anything happened;
  *  what moves is worked out from the lists changing between
@@ -354,12 +380,23 @@ typedef struct Scene3dPlacement {
                         to draw it (Scene3dGpuDraw.swell). The aerial is
                         placed with it. Zero for anything else, and below
                         ultra quality */
+  float   gun;       /* a tank on land: how far its barrel is raised above
+                        the hull, radians, about the point its gun parts
+                        turn about (Scene3dFixedPoints.gunPivotHeight and
+                        gunPivotAhead), as the drawer is to draw it
+                        (Scene3dGpuDraw.gun). See Raising the barrel above.
+                        Zero for anything else */
 } Scene3dPlacement;
 
 #define SCENE3D_ENT_EFFECT 0x20 /* not in the snapshot: a flash, dust, smoke */
 
 /* The steepest a tank is drawn leaning, each way. */
 #define SCENE3D_TANK_LEAN_MAX 0.62f
+/* The most a tank's barrel is raised above its hull, radians, and how far
+ * past the muzzle, in squares along the ground, a shell it fired takes to
+ * come from the barrel's line onto its usual path. */
+#define SCENE3D_GUN_LIFT_MAX   0.30f
+#define SCENE3D_GUN_SHELL_JOIN 1.0f
 
 /* The colours placements are given, so a drawer can build its models in the
  * same ones. */

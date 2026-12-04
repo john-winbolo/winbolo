@@ -705,7 +705,7 @@ the file are ignored.
 
 | File | Replaces | Rules |
 | --- | --- | --- |
-| `tank.glb` | A tank on land. The game leans it on slopes itself. | |
+| `tank.glb` | A tank on land. The game leans it on slopes and in craters itself, and raises its gun. | Name the barrel's parts `gun` for it to be raised (see [The gun](#the-gun)). |
 | `tank_boat.glb` | A tank on a boat, with the boat. | Without it, the game puts `tank.glb` on `boat.glb` where the skin has both, `BoatDeckHeight` up (see [Where things go on your models](#where-things-go-on-your-models)), with the built-in white water at the bow; that tank is drawn with `tank.glb`'s image and the boat in its vertex colours. With neither, it is built in. |
 | `boat.glb` | An empty boat. | |
 | `builder_stand.glb`, `builder_walk_a.glb`, `builder_walk_b.glb`, `builder_work_a.glb`, `builder_work_b.glb` | The builder standing, walking (left foot, then right foot forward) and at work (hammer up, then down). | Each pose is its own file: one you leave out is the built-in pose. Give all five, or none. |
@@ -737,7 +737,7 @@ shade of the team colour. A name the game does not know is `plain`.
 | `unlit` | Drawn in its own colour whatever the light, with no shading. |
 | `glow` | Drawn brighter than its colour whatever the light, with a glow round it, as fire is. |
 | `track_left`, `track_right` | A tank's left (-x) or right (+x) track. Its links run round as the tank drives. A part named just `track` is split into the two by which side of x = 0 each point is on. |
-| `gun` | Slides back when the gun fires. |
+| `gun` | Slides back when the gun fires, and is raised to point over the ground ahead: see [The gun](#the-gun). |
 | `flag` | Waves as cloth, more the further a point is from the pole it hangs on, which the game finds from the rest of the model: the base's flag. |
 | `bow_wave` | White water that shows only while a boat is under way. |
 | `foam` | White water lying on the surface, broken into drifting patches. |
@@ -750,6 +750,23 @@ shade of the team colour. A name the game does not know is `plain`.
 
 The exported files have one more kind of name, `<kind>_no_normal`, on a few
 parts the game lights without a direction. Keep it where you find it.
+
+### The gun
+
+A tank's `gun` parts are raised together to point over the ground ahead of
+the muzzle: a tank down in a crater or at the foot of a slope points its gun
+over the rim. They turn about the back end of the gun parts, at the middle
+of their height: put the back of the barrel where it meets the turret or
+the mantlet, which may be inside it. They are never lowered below the line
+of the hull, and raised at most 0.3 radians (about 17 degrees) from it,
+easing there over about a tenth of a second. The flash
+as it fires and the shell's first moments are drawn at the tip of the
+raised barrel, from `TankMuzzleHeight` and `TankMuzzleAhead` (see
+[Where things go on your models](#where-things-go-on-your-models)), and
+the shell eases onto its usual height a square past it.
+
+A tank with no `gun` part is not raised: its flash and shell start at the
+muzzle point, leaned with the tank. A tank on a boat never raises its gun.
 
 ### Team colour
 
@@ -1503,7 +1520,7 @@ middle of the ground under it:
 
 | Key | Built in | Range | What it places |
 | --- | --- | --- | --- |
-| `TankMuzzleHeight` | 0.34 | 0 to 0.6 | The middle of the gun's muzzle: the flash as it fires. A shell in flight is drawn at this height too. |
+| `TankMuzzleHeight` | 0.34 | 0 to 0.6 | The middle of the gun's muzzle: the flash as it fires. A shell in flight is drawn at this height too. Both move with the gun as it is raised (see [The gun](#the-gun)). |
 | `TankMuzzleAhead` | 0.5 | -0.8 to 0.8 | How far ahead of the middle the muzzle is. |
 | `TankAerial` | 1 | 0 or 1 | `0` for a tank with no aerial: none is drawn. |
 | `TankAerialRight` | -0.13 | -0.5 to 0.5 | The foot of the aerial. The aerial keeps its own length, so its tip moves with its foot. |

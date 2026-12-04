@@ -5868,6 +5868,18 @@ int run_scene3d_world_clock_replay(void);
 int run_scene3d_pause_effects(void);
 int run_scene3d_pause_no_gap(void);
 int run_scene3d_pause_ambient(void);
+/* A tank leaning in a crater on ground with no heights, its barrel raised
+ * to the ground ahead, and its flash and shells from the barrel's tip
+ * (test_scene3d_lean.c). */
+int run_scene3d_lean_flat(void);
+int run_scene3d_lean_crater_rim(void);
+int run_scene3d_lean_crater_roll(void);
+int run_scene3d_lean_trench(void);
+int run_scene3d_lean_not_here(void);
+int run_scene3d_lean_gun(void);
+int run_scene3d_lean_muzzle(void);
+int run_scene3d_lean_pause(void);
+int run_scene3d_lean_pivot(void);
 int run_scene3d_ground_chimney_smoke(void);
 /* A piece's part names: its colour classes, rims, parapet and choices, read
  * from its file and taken by the ground (test_scene3d_pieces.c). */

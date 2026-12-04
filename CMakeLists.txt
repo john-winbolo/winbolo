@@ -5775,6 +5775,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_sky.c
     tests/unit/test_scene3d_chimney.c
     tests/unit/test_scene3d_pause.c
+    tests/unit/test_scene3d_lean.c
 )
 
 if(WB_NETDEBUG)
@@ -9024,6 +9025,15 @@ set(_unit_test_names
     scene3d_pause_effects
     scene3d_pause_no_gap
     scene3d_pause_ambient
+    scene3d_lean_flat
+    scene3d_lean_crater_rim
+    scene3d_lean_crater_roll
+    scene3d_lean_trench
+    scene3d_lean_not_here
+    scene3d_lean_gun
+    scene3d_lean_muzzle
+    scene3d_lean_pause
+    scene3d_lean_pivot
     scene3d_ground_chimney_smoke
     scene3d_piece_parts
     scene3d_ground_capture
