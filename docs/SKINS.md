@@ -1954,6 +1954,60 @@ tree built in, and a refused explosion stage every stage; a refused
   see [Ground cover](#ground-cover).
 - How anything moves or plays. A skin is how things look.
 
+## Checking a skin
+
+`SkinCheck` reads a skin the way the game does and says what the game will make
+of every file and setting, without starting the game. Build it with
+`cmake --build <build> --target SkinCheck`, then give it one or more skin
+folders or `.wsf` files:
+
+```
+SkinCheck [--json] [--strict] [--quiet] mytheme [other.wsf ...]
+```
+
+Each line is grouped by area (skin.ini, 2D art, craters, sounds, the 3D look,
+each 3D model, trees, gulls and ducks, building pieces, ground cover, ground
+and sky images, team colour, files never read) and starts with one word:
+
+- **SUPPLIED**: the game uses the skin's file or setting.
+- **MISSING**: the skin has none, so the game falls back to the built-in, and
+  the line says which.
+- **WARNING**: the game uses it, but changed: a value held to its range, a
+  sprite scaled to fit, a model with no gun part, no gulls or ducks at all.
+- **PROBLEM**: the game refuses or ignores it: an unknown key or section, a
+  value it cannot read, a model it cannot load, a file it never opens.
+- **NOTE**: a fact worth knowing, such as which gulls and ducks are drawn.
+
+`--quiet` prints only warnings and problems, `--json` prints the same facts as
+JSON, and `--strict` fails on warnings as well. The exit code is 0 when the
+game takes the skin as it is, 1 when it refuses or ignores part of it, and 2
+when the skin cannot be read at all. The checker only reads; it writes nothing
+and needs no network or graphics card.
+
+A skin with a misspelt key, a sheet sprite at the wrong size, a lone duck and
+a misspelt file name:
+
+```
+$ SkinCheck --quiet mytheme
+Skin: mytheme
+  "My Theme" by Your Name
+
+skin.ini
+  PROBLEM   [Scene3d] Lok: line 6: not a key the game knows (did you mean Look?); the line is ignored
+
+2D art
+  WARNING   grass.png: 32x32, but the sprite is 16x16: the game point-samples it to fit
+
+gulls and ducks
+  PROBLEM   3d/duck.glb: refused: no ducks are drawn: they need 3d/duck_sitting.glb as well, which the skin does not have
+  WARNING   rule: no gulls or ducks fly over this skin's water: give 3d/gull.glb, or 3d/duck.glb with 3d/duck_sitting.glb
+
+files never read
+  PROBLEM   forrest.png: never read: not a name the game looks for (did you mean forest.png?)
+
+Summary: full 3D (2D art and 3D files); 5 supplied, 370 fall back to the built-in, 2 warnings, 3 problems
+```
+
 ## Packaging a .wsf
 
 A `.wsf` is a zip with a different extension. From the folder containing your

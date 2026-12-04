@@ -96,6 +96,17 @@ SDL_Surface *tileLoaderBuildSheetWithOrigin(int tileSize,
                                             TileLoaderOrigin *origin);
 
 /*********************************************************
+ * NAME:          tileLoaderBuildSheetForWithOrigin
+ * PURPOSE:
+ *   tileLoaderBuildSheetFor, also filling origin (when not
+ *   NULL) as tileLoaderBuildSheetWithOrigin does, for a
+ *   skin that need not be the active one.
+ *********************************************************/
+SDL_Surface *tileLoaderBuildSheetForWithOrigin(struct SkinSource *skin,
+                                               int tileSize, int mode,
+                                               TileLoaderOrigin *origin);
+
+/*********************************************************
  * NAME:          tileLoaderOriginFromSkin
  * PURPOSE:
  *   True when the sprite called name (a gTileMap name,

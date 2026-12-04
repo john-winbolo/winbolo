@@ -1412,6 +1412,13 @@ SDL_Surface *tileLoaderBuildSheetWithOrigin(int tileSize, TileLoaderOrigin *orig
                       origin);
 }
 
+SDL_Surface *tileLoaderBuildSheetForWithOrigin(struct SkinSource *skin,
+                                               int tileSize, int mode,
+                                               TileLoaderOrigin *origin) {
+    if (origin) SDL_memset(origin, 0, sizeof(*origin));
+    return buildSheet(skin, tileSize, mode, origin);
+}
+
 bool tileLoaderOriginFromSkin(const TileLoaderOrigin *origin, const char *name) {
     int i;
     if (origin == NULL) return false;

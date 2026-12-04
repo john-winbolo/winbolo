@@ -5344,6 +5344,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Name arithmetic only: no audio device, and it opens no file.
     tests/unit/test_sound_variants.c
     src/gui/sdl3/sound_variants.c
+    # The skin checker (tools/skin_check_core.c, which SkinCheck is built
+    # from): its names held to the game's, and its verdicts on skins with
+    # known faults.
+    tests/unit/test_skin_check.c
+    tools/skin_check_core.c
     # One slot's samples scaled by its left and right gains into the mix
     # accumulator, including a slot that resumes partway through a frame.
     # Integer arithmetic only: no audio device.
@@ -5950,6 +5955,8 @@ winbolo_stage_onnxruntime(WinBoloUnitTests)
 target_include_directories(WinBoloUnitTests PRIVATE
     src/gui/sdl3
     src/gui/sdl3/dialogs
+    # skin_check.h, for test_skin_check.c.
+    tools
     # gamefront.h / brainsHandler.h / clientmutex.h for the shared
     # client-frontend cores compiled into this target.
     src/gui
@@ -7838,6 +7845,10 @@ set(_unit_test_names
     skin_scene3d_values
     skin_scene3d_zip
     skin_scene3d_points
+    skin_check_material_words
+    skin_check_key_names
+    skin_check_broken
+    skin_check_birds_rule
     skin_scene3d_palette
     scene3d_palette_built_in
     skin_scene3d_materials
@@ -9374,6 +9385,55 @@ target_include_directories(Scene3dExport PRIVATE src/bolo/public src/gui/sdl3
 target_link_libraries(Scene3dExport PRIVATE cjson stb_image SDL3::SDL3)
 if(UNIX)
     target_link_libraries(Scene3dExport PRIVATE m)
+endif()
+# Reports what a skin supplies, what falls back to the built-in and what the
+# game refuses or never reads, through the game's own skin code (the skin
+# index and skin.ini parser, the 2D sheet builder and the 3D view's skin),
+# with no GPU and no window:
+#   SkinCheck <skin folder or .wsf/.zip>... [--json] [--strict] [--quiet]
+# Built on request only: cmake --build <dir> --target SkinCheck.
+set(WINBOLO_SKIN_CHECK_SOURCES
+    tools/skin_check_core.c
+    src/gui/sdl3/skin_source.c
+    src/gui/sdl3/skin_scene3d.c
+    src/gui/sdl3/tileloader.c
+    src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/sound_variants.c
+    src/steam/steam_wrapper_stub.c)
+add_executable(SkinCheck EXCLUDE_FROM_ALL
+    tools/skin_check.c ${WINBOLO_SKIN_CHECK_SOURCES}
+    ${WINBOLO_SCENE3D_SOURCES}
+    src/third_party/stb/stb_image_write_impl.c)
+target_include_directories(SkinCheck PRIVATE src/bolo/public src/gui/sdl3
+                           tools ${cjson_SOURCE_DIR})
+target_link_libraries(SkinCheck PRIVATE cjson stb_image nanosvg minizip
+                      SDL3::SDL3)
+if(UNIX)
+    target_link_libraries(SkinCheck PRIVATE m)
+endif()
+set_flat_output(SkinCheck "${CMAKE_BINARY_DIR}")
+add_custom_command(TARGET SkinCheck POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:SDL3::SDL3>"
+            "$<TARGET_FILE_DIR:SkinCheck>"
+    COMMENT "Copying SDL3 shared library to SkinCheck output directory")
+# The checker keeps its own copy of the sound names, which sound.c keeps in a
+# static table: the two must name the same files in the same order.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/sdl3/sound.c"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tools/skin_check_core.c")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/sdl3/sound.c"
+     _sound_c_names REGEX "^[ \t]*\"[a-z_]+\\.wav\",")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tools/skin_check_core.c"
+     _skin_check_sound_names REGEX "^[ \t]*\"[a-z_]+\\.wav\",")
+string(REGEX REPLACE "[ \t]*\"([a-z_]+\\.wav)\",[^;]*" "\\1" _sound_c_names
+       "${_sound_c_names}")
+string(REGEX REPLACE "[ \t]*\"([a-z_]+\\.wav)\",[^;]*" "\\1"
+       _skin_check_sound_names "${_skin_check_sound_names}")
+if(NOT _sound_c_names STREQUAL _skin_check_sound_names)
+    message(FATAL_ERROR
+        "tools/skin_check_core.c's sound names are not sound.c's soundFiles[]:\n"
+        "  sound.c:      ${_sound_c_names}\n"
+        "  skin_check:   ${_skin_check_sound_names}")
 endif()
 # Scene3dShot also draws a piece of map through the builders above, with
 # tiles picked by the game's own neighbour rules, and reads a skin folder's

@@ -3824,6 +3824,12 @@ int run_skin_scene3d_keys(void);
 int run_skin_scene3d_values(void);
 int run_skin_scene3d_zip(void);
 int run_skin_scene3d_points(void);
+/* The skin checker, SkinCheck (test_skin_check.c): its names held to the
+ * game's, and skins with known faults reported as the game treats them. */
+int run_skin_check_material_words(void);
+int run_skin_check_key_names(void);
+int run_skin_check_broken(void);
+int run_skin_check_birds_rule(void);
 /* A skin's look of the 3D view's world: [Scene3dPalette], the built-in
  * palette, the named materials and the view's blurs
  * (test_skin_scene3d_look.c). */

@@ -712,3 +712,38 @@ int skinScene3dCoverCount(const SkinScene3dCover *in) {
     }
     return n;
 }
+
+/* ---- The key names, for a tool that checks a skin ---- */
+
+const char *skinScene3dKeyName(int index) {
+    if (index < 0 || (size_t)index >= SCENE3D_KEY_COUNT) return NULL;
+    return kScene3dKeys[index].key;
+}
+
+const char *const *skinScene3dKeyWords(int index) {
+    if (index < 0 || (size_t)index >= SCENE3D_KEY_COUNT) return NULL;
+    return kScene3dKeys[index].words;
+}
+
+const char *skinScene3dPaletteKeyName(int index) {
+    if (index < 0) return NULL;
+    if (index < SCENE3D_PAL_COLOURS) return kPaletteColourNames[index];
+    index -= SCENE3D_PAL_COLOURS;
+    if ((size_t)index >= PALETTE_NUMBER_KEYS) return NULL;
+    return kPaletteNumbers[index].name;
+}
+
+const char *skinScene3dBuildingsKeyName(int index) {
+    if (index < 0 || index >= SKIN_SCENE3D_BUILDINGS) return NULL;
+    return kBuildingKeys[index].key;
+}
+
+const char *skinScene3dCoverWord(int index) {
+    if (index < 0 || index >= SCENE3D_COVERS) return NULL;
+    return kCoverWords[index];
+}
+
+const char *skinScene3dCoverGroundWord(int index) {
+    if (index < 0 || index >= SCENE3D_COVER_GROUNDS) return NULL;
+    return kCoverGroundWords[index];
+}

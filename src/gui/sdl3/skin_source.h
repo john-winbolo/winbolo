@@ -224,6 +224,41 @@ bool        skinSourceReadHead(SkinSource *src, const char *relName,
 void        skinSourceReadIni(SkinSource *src, SkinInfo *out);
 
 /*********************************************************
+ * NAME:          skinSourceParseIniText
+ * PURPOSE:
+ *   Clears out and fills it from skin.ini's text exactly
+ *   as skinSourceReadIni does for a skin's own file. text
+ *   is NUL-terminated and is written to as it is read.
+ *   For a tool that asks what the game makes of one line.
+ *********************************************************/
+void        skinSourceParseIniText(char *text, SkinInfo *out);
+
+/*********************************************************
+ * NAME:          skinMapPaletteKeyName
+ * PURPOSE:
+ *   The index'th [MapPalette] key as skin.ini spells it,
+ *   NULL past the last.
+ *********************************************************/
+const char *skinMapPaletteKeyName(int index);
+
+/*********************************************************
+ * NAME:          skinSourceEntryCount / skinSourceEntryName
+ * PURPOSE:
+ *   The names in the skin's index, as every lookup sees
+ *   them: lower case, forward slashes, and an archive's
+ *   single wrapping folder taken off. A folder skin's
+ *   index also names the folders at its top level and in
+ *   sounds/ and 3d/, which *isFolder (may be NULL) tells
+ *   apart. NULL past the last. For a tool that lists what
+ *   a skin holds; the game only looks names up.
+ *********************************************************/
+int         skinSourceEntryCount(SkinSource *src);
+/* True where the source reads from an archive: a packed skin, or a folder
+   holding one archive and nothing else skin-like. */
+bool        skinSourceIsArchive(SkinSource *src);
+const char *skinSourceEntryName(SkinSource *src, int index, bool *isFolder);
+
+/*********************************************************
  * NAME:          skinSourceZipDirectory
  * PURPOSE:
  *   Writes the files at the top level of dir plus those in

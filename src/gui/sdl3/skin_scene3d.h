@@ -531,6 +531,27 @@ int skinScene3dCoverCount(const SkinScene3dCover *in);
  *********************************************************/
 int32_t skinParseColour(const char *v);
 
+/*********************************************************
+ * NAME:          skinScene3dKeyName and the rest
+ * PURPOSE:
+ *   The key names each section's ApplyKey knows, as the
+ *   tables spell them, index by index, NULL past the last:
+ *   [Scene3d] (with a word key's values from
+ *   skinScene3dKeyWords, NULL for a colour or a number),
+ *   [Scene3dPalette] (the colours, then the numbers) and
+ *   [Scene3dBuildings]. [Scene3dCover]'s keys are a kind's
+ *   word (skinScene3dCoverWord) followed by Density, Size,
+ *   Spread or Grounds, and Grounds takes the words of
+ *   skinScene3dCoverGroundWord. For a tool that names the
+ *   key a misspelt one was meant to be.
+ *********************************************************/
+const char *skinScene3dKeyName(int index);
+const char *const *skinScene3dKeyWords(int index);
+const char *skinScene3dPaletteKeyName(int index);
+const char *skinScene3dBuildingsKeyName(int index);
+const char *skinScene3dCoverWord(int index);
+const char *skinScene3dCoverGroundWord(int index);
+
 #ifdef __cplusplus
 }
 #endif

@@ -627,6 +627,30 @@ bool skinSourceHasFolder(SkinSource *src, const char *folder) {
     return false;
 }
 
+int skinSourceEntryCount(SkinSource *src) {
+    return src ? src->count : 0;
+}
+
+bool skinSourceIsArchive(SkinSource *src) {
+    return src != NULL && src->isZip;
+}
+
+const char *skinSourceEntryName(SkinSource *src, int index, bool *isFolder) {
+    const SkinIndexEntry *e;
+    if (isFolder) *isFolder = false;
+    if (!src || index < 0 || index >= src->count) return NULL;
+    e = &src->entries[index];
+    /* A zip's index holds files only; a folder's names its folders too. */
+    if (isFolder && !src->isZip && e->rel != NULL) {
+        char full[SKIN_PATH_MAX * 2];
+        SDL_PathInfo info;
+        SDL_snprintf(full, sizeof(full), "%s/%s", src->path, e->rel);
+        *isFolder = SDL_GetPathInfo(full, &info) &&
+                    info.type == SDL_PATHTYPE_DIRECTORY;
+    }
+    return e->key;
+}
+
 bool skinSourceRead(SkinSource *src, const char *relName,
                     void **buf, size_t *len) {
     const SkinIndexEntry *e;
@@ -929,6 +953,20 @@ static void parseSkinIni(char *text, SkinInfo *out) {
             out->recommendedFilter = parseFilterName(v);
         }
     }
+}
+
+void skinSourceParseIniText(char *text, SkinInfo *out) {
+    if (!out) return;
+    skinInfoClear(out);
+    if (text) parseSkinIni(text, out);
+}
+
+const char *skinMapPaletteKeyName(int index) {
+    if (index < 0 ||
+        (size_t)index >= sizeof(kPaletteKeys) / sizeof(kPaletteKeys[0])) {
+        return NULL;
+    }
+    return kPaletteKeys[index].key;
 }
 
 void skinSourceReadIni(SkinSource *src, SkinInfo *out) {
