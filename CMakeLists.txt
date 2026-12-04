@@ -3498,6 +3498,11 @@ if(TARGET WinBolo)
     # choose the quality for the machine, its rules and its buttons and boxes.
     target_sources(WinBolo PRIVATE src/gui/sdl3/auto_quality.c
                    src/gui/sdl3/dialogs/imgui_autoq.cpp)
+    # The frame-time graph over the game and in the benchmark: the ring of
+    # frame times and its figures, and its drawing.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/frame_graph.c
+                   src/gui/sdl3/dialogs/imgui_frame_graph.cpp)
+    target_compile_definitions(WinBolo PRIVATE WINBOLO_FRAME_GRAPH=1)
     # "Watch a Log" is the viewer's own host (logviewer.c) run in the game's
     # window, so it draws a recording through the view as the standalone
     # viewer does.
@@ -5778,6 +5783,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # preferences, with the file they test.
     tests/unit/test_auto_quality.c
     src/gui/sdl3/auto_quality.c
+    tests/unit/test_frame_graph.c
+    src/gui/sdl3/frame_graph.c
     # The game window's full screen kind, the parts with no window: the
     # display mode list, its labels, the fall back at start, the prefs keys
     # and the Keep box's countdown, with the file they test.
@@ -9192,6 +9199,11 @@ set(_unit_test_names
     auto_quality_never_saved
     auto_quality_offer
     auto_quality_last
+    frame_graph_ring
+    frame_graph_stats
+    frame_graph_scale
+    frame_graph_spark
+    frame_graph_key
     display_mode_fold
     display_mode_label
     display_mode_start_kind

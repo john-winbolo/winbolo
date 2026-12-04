@@ -76,6 +76,7 @@ enum KeySetupField {
     ksQuickTree, ksQuickRoad, ksQuickWall, ksQuickPillbox, ksQuickMine,
     ksPushToTalk, ksMuteMic,
     ksView3d, ksView3dSlideUp, ksView3dSlideDown,
+    ksFrameGraph,
     ksPause,
 };
 
@@ -122,6 +123,7 @@ static int *fieldPtr(KeySetupField f, keyItems *ki) {
         case ksView3d:          return &ki->kiView3d;
         case ksView3dSlideUp:   return &ki->kiView3dSlideUp;
         case ksView3dSlideDown: return &ki->kiView3dSlideDown;
+        case ksFrameGraph:  return &ki->kiFrameGraph;
         case ksPause:       return &ki->kiPause;
         default:            return nullptr;
     }
@@ -643,6 +645,9 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
                network game. */
             section(langGetText(STR_DLGSETTINGS_GAME));
             keyRow(langGetText(STR_DLGKEYSETUP_PAUSE), ksPause);
+#if defined(WINBOLO_FRAME_GRAPH)
+            keyRow(langGetText(STR_FRAMEGRAPH_KEY), ksFrameGraph);
+#endif
             endSection();
 
 #if defined(WINBOLO_VOICE)

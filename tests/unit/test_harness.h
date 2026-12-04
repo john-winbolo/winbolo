@@ -6040,6 +6040,15 @@ int run_auto_quality_never_custom(void);
 int run_auto_quality_never_saved(void);
 int run_auto_quality_offer(void);
 int run_auto_quality_last(void);
+
+/* The frame-time graph: its ring of frame times, its figures, its scale,
+ * a run's frames as a few bars, and its key in the preferences
+ * (test_frame_graph.c). */
+int run_frame_graph_ring(void);
+int run_frame_graph_stats(void);
+int run_frame_graph_scale(void);
+int run_frame_graph_spark(void);
+int run_frame_graph_key(void);
 /* The game window's full screen kind: the display mode list folded and
  * ordered, its labels, the fall back at start, the prefs keys with an old
  * file, and the Keep box's countdown (test_display_mode.c). */

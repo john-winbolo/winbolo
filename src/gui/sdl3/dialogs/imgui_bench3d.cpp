@@ -22,6 +22,9 @@
 
 #include "imgui_bench3d.h"
 #include "imgui_autoq.h"
+#if defined(WINBOLO_FRAME_GRAPH)
+#include "imgui_frame_graph.h"
+#endif
 
 #include <cstring>
 #include <memory>
@@ -518,20 +521,52 @@ static void sectionResults(void) {
     fillColumns(cols);
     float rowsH = ImGui::GetTextLineHeightWithSpacing() * (float)(count + 1) +
                   ImGui::GetStyle().ScrollbarSize + 8.0f;
-    if (ImGui::BeginTable("##bench3dResults", BENCH3D_COLS,
+    /* Before the figures, where the graph is built in, each run's frames as
+       a small graph, so it is in sight without scrolling across: a column
+       of the window alone, not of the copied or saved text. */
+#if defined(WINBOLO_FRAME_GRAPH)
+    const int sparkCols = 1;
+#else
+    const int sparkCols = 0;
+#endif
+    if (ImGui::BeginTable("##bench3dResults", BENCH3D_COLS + sparkCols,
                           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                           ImGuiTableFlags_SizingFixedFit |
                           ImGuiTableFlags_ScrollX,
                           ImVec2(0.0f, rowsH))) {
         ImGui::TableSetupScrollFreeze(1, 1);
         for (int c = 0; c < BENCH3D_COLS; c++) {
+#if defined(WINBOLO_FRAME_GRAPH)
+            if (c == BENCH3D_COL_AVG) {
+                ImGui::TableSetupColumn(langGetText(STR_FRAMEGRAPH_COLUMN));
+            }
+#endif
             ImGui::TableSetupColumn(cols[c]);
         }
         ImGui::TableHeadersRow();
         for (int r = 0; r < count; r++) {
             ImGui::TableNextRow();
+#if defined(WINBOLO_FRAME_GRAPH)
+            {
+                const float *bars = nullptr;
+                float worstMs = 0.0f;
+                ImGui::TableSetColumnIndex(BENCH3D_COL_AVG);
+                if (bench3dRunSpark(r, &bars, &worstMs)) {
+                    MessageArgs tip;
+                    SDL_zero(tip);
+                    SDL_snprintf(tip.string1, sizeof(tip.string1), "%.1f", worstMs);
+                    imguiFrameGraphSpark(
+                        bars, BENCH3D_SPARK_BARS, worstMs,
+                        langGetTextFmt(STR_FRAMEGRAPH_COLUMN_TIP, &tip));
+                } else {
+                    ImGui::Dummy(ImVec2(
+                        imguiFrameGraphSparkWidth(BENCH3D_SPARK_BARS), 1.0f));
+                }
+            }
+#endif
             for (int c = 0; c < BENCH3D_COLS; c++) {
-                ImGui::TableSetColumnIndex(c);
+                ImGui::TableSetColumnIndex(
+                    c >= BENCH3D_COL_AVG ? c + sparkCols : c);
                 if (!rows[r].ok && c == BENCH3D_COL_AVG) {
                     ImGui::TextUnformatted(rows[r].error);
                     continue;
@@ -568,6 +603,24 @@ static const char *whyNoRuns(const SettingsRenderCtx *ctx) {
     return nullptr;
 }
 
+/* WINBOLO_DEBUG_BENCH3D, for machines with nobody at them: presses the
+   Benchmark button (which 0) and then Run (which 1), each once, two seconds
+   after the button is first on the screen. */
+static bool debugPress(int which) {
+    static const char *on = nullptr;
+    static bool read = false, done[2] = { false, false };
+    static Uint64 since[2] = { 0, 0 };
+    if (!read) {
+        read = true;
+        on = SDL_getenv("WINBOLO_DEBUG_BENCH3D");
+    }
+    if (on == nullptr || done[which]) return false;
+    if (since[which] == 0) since[which] = SDL_GetTicks();
+    if (SDL_GetTicks() - since[which] < 2000) return false;
+    done[which] = true;
+    return true;
+}
+
 extern "C" void imguiBench3dSection(SettingsRenderCtx *ctx) {
     settingsRowHeading(langGetText(STR_BENCH3D_HEADING));
     const char *why = whyNoRuns(ctx);
@@ -575,7 +628,8 @@ extern "C" void imguiBench3dSection(SettingsRenderCtx *ctx) {
        tooltip; why it cannot be pressed stays on the page, under it. */
     settingsRowValueOnly();
     ImGui::BeginDisabled(why != nullptr);
-    if (ImGui::Button(langGetText(STR_BENCH3D_OPEN))) {
+    if (ImGui::Button(langGetText(STR_BENCH3D_OPEN)) ||
+        (why == nullptr && debugPress(0))) {
         bench3dPopupAsk(&s_popup);
     }
     ImGui::EndDisabled();
@@ -639,7 +693,8 @@ static bool popupChoices(const SettingsRenderCtx *ctx) {
     }
     bool started = false;
     ImGui::BeginDisabled(why != nullptr);
-    if (ImGui::Button(langGetText(STR_BENCH3D_RUN), ImVec2(dialogFontW(120.0f), 0))) {
+    if (ImGui::Button(langGetText(STR_BENCH3D_RUN), ImVec2(dialogFontW(120.0f), 0)) ||
+        (why == nullptr && debugPress(1))) {
         startRuns(plan);
         started = true;
     }
@@ -675,6 +730,13 @@ static float resultsTableWidth(void) {
         }
         total += w + style.CellPadding.x * 2.0f + 1.0f;
     }
+#if defined(WINBOLO_FRAME_GRAPH)
+    {
+        float w = ImGui::CalcTextSize(langGetText(STR_FRAMEGRAPH_COLUMN)).x;
+        float sw = imguiFrameGraphSparkWidth(BENCH3D_SPARK_BARS);
+        total += (sw > w ? sw : w) + style.CellPadding.x * 2.0f + 1.0f;
+    }
+#endif
     return total + 1.0f;
 }
 
@@ -803,7 +865,8 @@ extern "C" bool imguiBench3dRunning(void) {
 
 /* The line over the runs: which run, what it is and how long it has left,
    and how to stop. */
-static void runOverlay(void) {
+static void runOverlay(SDL_Window *window) {
+    (void)window;
     Bench3dRunStatus status;
     if (!bench3dRunStatus(&status)) return;
     MessageArgs args;
@@ -842,6 +905,14 @@ static void runOverlay(void) {
         ImGui::TextUnformatted(langGetTextFmt(STR_BENCH3D_RUN_LINE, &args));
     }
     ImGui::TextDisabled("%s", langGetText(STR_BENCH3D_STOP_HINT));
+#if defined(WINBOLO_FRAME_GRAPH)
+    /* The run's frames as they come, warm-up included. A benchmark's run
+       always has the graph; the quality check's has it when the player has
+       the graph on in the game. */
+    if (!imguiAutoQualityActive() || frameGraphShown()) {
+        imguiFrameGraphItem(bench3dRunGraph(), window);
+    }
+#endif
     ImGui::End();
 }
 
@@ -878,7 +949,7 @@ extern "C" void imguiBench3dShellFrame(SDL_Window *window,
         sdl3DrawDebugUiKeyHeld(SDL_SCANCODE_ESCAPE)) {
         bench3dRunStop();
     }
-    runOverlay();
+    runOverlay(window);
     ImGui::Render();
 
     int winW = 0, winH = 0;

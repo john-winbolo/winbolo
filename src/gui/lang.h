@@ -4105,6 +4105,24 @@
 #define STR_AUTOQ_SYSINFO_NONE                   4251
 #define STR_AUTOQ_WHY_NO_3D                      4252
 
+/* The frame-time graph: a strip over the game with a bar for each of the
+ * last few seconds' frames. SHOW is its tick box in the System Info window
+ * and SHOW_TIP the box's tooltip ({string1} the key that turns it on and
+ * off); KEY its row in Key Setup; FIGURES the line under the strip ({string1}
+ * the last frame's milliseconds, {string2} the slowest frame's, {string3}
+ * the 1% low in frames a second); DRAWING and WAITING name the two parts of
+ * a bar; COLUMN heads the small graph in a row of the benchmark's results
+ * and COLUMN_TIP is its tooltip ({string1} the run's slowest frame in
+ * milliseconds). */
+#define STR_FRAMEGRAPH_SHOW                      4253
+#define STR_FRAMEGRAPH_SHOW_TIP                  4254
+#define STR_FRAMEGRAPH_KEY                       4255
+#define STR_FRAMEGRAPH_FIGURES                   4256
+#define STR_FRAMEGRAPH_DRAWING                   4257
+#define STR_FRAMEGRAPH_WAITING                   4258
+#define STR_FRAMEGRAPH_COLUMN                    4259
+#define STR_FRAMEGRAPH_COLUMN_TIP                4260
+
 /* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
  * the AI players or of the whole game began or ended). {player} is the player
  * who paused or resumed; {string1} is how long the pause lasted, as m:ss or

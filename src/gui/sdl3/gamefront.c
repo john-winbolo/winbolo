@@ -93,6 +93,7 @@
 #include "gfx_prefs.h"
 #include "view3d_detail.h"
 #include "auto_quality.h"
+#include "frame_graph.h"
 
 #include "everard_map.h"
 #include "lobby_bot_pools.h"
@@ -4990,6 +4991,11 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   intToStr(DEFAULT_VIEW3D_SLIDE_DOWN, def, sizeof(def));
   prefsGetString("KEYS", "3D View Slide Down", def, buff, FILENAME_MAX);
   keys->kiView3dSlideDown = atoi(buff);
+#if defined(WINBOLO_FRAME_GRAPH)
+  keys->kiFrameGraph = frameGraphKeyRead();
+#else
+  keys->kiFrameGraph = 0;
+#endif
   intToStr(DEFAULT_OVERVIEW_ZOOMIN, def, sizeof(def));
   prefsGetString("KEYS", "Overview Zoom In", def, buff, FILENAME_MAX);
   keys->kiOverviewZoomIn = atoi(buff);
@@ -6028,6 +6034,9 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("KEYS", "3D View Slide Up", buff);
   intToStr(keys->kiView3dSlideDown, buff, sizeof(buff));
   prefsSetString("KEYS", "3D View Slide Down", buff);
+#if defined(WINBOLO_FRAME_GRAPH)
+  frameGraphKeyWrite(keys->kiFrameGraph);
+#endif
   intToStr(keys->kiOverviewZoomIn, buff, sizeof(buff));
   prefsSetString("KEYS", "Overview Zoom In", buff);
   intToStr(keys->kiOverviewZoomOut, buff, sizeof(buff));

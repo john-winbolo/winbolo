@@ -155,6 +155,9 @@ extern "C" {
 #if defined(WINBOLO_SCENE3D)
 #include "dialogs/imgui_autoq.h"   /* the automatic 3D quality check */
 #endif
+#if defined(WINBOLO_FRAME_GRAPH)
+#include "dialogs/imgui_frame_graph.h"  /* the frame-time graph over the game */
+#endif
 #if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
 #include "dialogs/imgui_display_mode.h"  /* the Keep box, and the kind applied after the frame */
 #endif
@@ -824,6 +827,7 @@ static void destroyIconSlot(int slot) {
 static bool s_showSettings       = false;
 /* The Settings panel is to come up on its 3D tab. */
 static bool s_settingsWant3dTab  = false;
+extern "C" void sdl3ImguiOpenSettings3dTab(void);
 /* Set by sdl3ImguiOpenSettings when the panel was already open: the next
    frame raises it to the front and expands it if it was collapsed. */
 static bool s_settingsRaise      = false;
@@ -5006,6 +5010,29 @@ static void renderSysInfoContent(void) {
         }
         ImGui::Separator();
         ImGui::Text("%s: %s", langGetText(STR_AUTOQ_SYSINFO), last);
+    }
+#endif
+#if defined(WINBOLO_FRAME_GRAPH)
+    /* The frame-time graph over the game: its tick box is here with the
+       other figures of how the game is running, and works in the classic
+       view as in the 3D one. */
+    {
+        bool shown = frameGraphShown();
+        if (ImGui::Checkbox(langGetText(STR_FRAMEGRAPH_SHOW), &shown)) {
+            frameGraphSetShown(shown);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            keyItems keys;
+            windowGetKeys(&keys);
+            const char *name = keys.kiFrameGraph > 0
+                ? SDL_GetScancodeName((SDL_Scancode)keys.kiFrameGraph) : "";
+            MessageArgs args;
+            SDL_zero(args);
+            SDL_strlcpy(args.string1,
+                        (name != nullptr && name[0] != '\0') ? name : "-",
+                        sizeof(args.string1));
+            ImGui::SetTooltip("%s", langGetTextFmt(STR_FRAMEGRAPH_SHOW_TIP, &args));
+        }
     }
 #endif
 
@@ -13825,6 +13852,14 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 !pauseGameShortcut) {
                 pauseControlAct(cs, pauseControlNow(cs));
             }
+#if defined(WINBOLO_FRAME_GRAPH)
+            /* The frame-time graph's key, read here for the pause key's
+               reason: it works while the game is paused. */
+            if (ki.kiFrameGraph != 0 &&
+                (int)ev.key.scancode == ki.kiFrameGraph) {
+                frameGraphSetShown(!frameGraphShown());
+            }
+#endif
         }
 
         /* Pass RAW event to game handler - it does its own coordinate transform
@@ -14829,7 +14864,36 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
                           controllerDisconnectIsOpen() || userGamePaused();
         imguiAutoQualityGameFrame(cs, s_view3dApplied && clientSimIsRunning(cs),
                                   userPauseAllowed(cs), otherBoxUp);
+        /* WINBOLO_DEBUG_SETTINGS3D, for machines with nobody at them: the
+           Settings panel opened on its 3D tab, once, five seconds into the
+           game. */
+        static Uint64 debugSince = 0;
+        static int debugOpen = -1;  /* -1 not looked, 0 no or done, 1 waiting */
+        if (debugOpen < 0) {
+            debugOpen = SDL_getenv("WINBOLO_DEBUG_SETTINGS3D") != nullptr ? 1 : 0;
+        }
+        if (debugOpen == 1 && clientSimIsRunning(cs)) {
+            if (debugSince == 0) debugSince = SDL_GetTicks();
+            if (SDL_GetTicks() - debugSince >= 5000) {
+                debugOpen = 0;
+                sdl3ImguiOpenSettings3dTab();
+            }
+        }
     }
+#endif
+#if defined(WINBOLO_FRAME_GRAPH)
+    {
+        /* The key as the WINBOLO_DEBUG_UI script presses it, which sends no
+           key event: nothing without a script. */
+        static bool was = false;
+        keyItems keys;
+        windowGetKeys(&keys);
+        bool down = keys.kiFrameGraph > 0 &&
+                    sdl3DrawDebugUiKeyHeld((SDL_Scancode)keys.kiFrameGraph);
+        if (down && !was) frameGraphSetShown(!frameGraphShown());
+        was = down;
+    }
+    imguiFrameGraphOverlay(s_window);
 #endif
     /* The in-game Settings panel pauses the game while it is open, where the
        player could pause it themselves, and the pause ends on the first frame

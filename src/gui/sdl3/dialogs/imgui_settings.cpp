@@ -3528,6 +3528,16 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                 do { i = (i + shift + STAB_COUNT) % STAB_COUNT; } while (!present[i] && i != s_pgActiveTab);
                 s_pgForceTab = i;
             }
+            /* WINBOLO_DEBUG_SETTINGS3D, for machines with nobody at them:
+               the dialog opens on its 3D tab. */
+            static bool debugTab = false;
+            if (!debugTab) {
+                debugTab = true;
+                if (SDL_getenv("WINBOLO_DEBUG_SETTINGS3D") != nullptr &&
+                    present[STAB_3D]) {
+                    s_pgForceTab = STAB_3D;
+                }
+            }
         }
 
         /* With nine tabs the bar is wider than a 1280-wide window: it scrolls,

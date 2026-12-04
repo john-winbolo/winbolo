@@ -94,6 +94,9 @@ typedef struct {
   int kiView3d;
   int kiView3dSlideUp;
   int kiView3dSlideDown;
+  /* Shows and hides the frame-time graph over the game (frame_graph.h).
+     A scancode; 0 for no key. */
+  int kiFrameGraph;
 } keyItems;
 
 

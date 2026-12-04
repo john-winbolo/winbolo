@@ -248,6 +248,15 @@ void windowSettingsPause(ClientSim *cs, bool active);
 /* The automatic 3D quality check (dialogs/imgui_autoq.h). */
 bool imguiAutoQualityActive(void);
 bool imguiAutoQualityGameShell(SDL_Window *window, SDL_Renderer *renderer);
+#if defined(WINBOLO_FRAME_GRAPH)
+#include "frame_graph.h"
+/* The frame-time graph's clock in the game's loop: when the frame before
+   ended, and how long this one has spent waiting so far (in present, and in
+   the frame cap's sleep). Five clock reads and two stores a frame, whether
+   the graph is shown or not, so it has its history when it is turned on. */
+static Uint64 s_graphFrameNs = 0;
+static Uint64 s_graphWaitNs = 0;
+#endif
 #endif
 static void windowSaveMapPoll(ClientSim *cs);
 int winboloCC(void);
@@ -616,6 +625,11 @@ int main(int argc, char *argv[]) {
   if (spMapStart) {
     gameFrontRequestTransition(openSetup);
   }
+  /* WINBOLO_DEBUG_SETTINGS3D, for machines with nobody at them: the same way
+     to the Settings dialog, which then opens on its 3D tab. */
+  if (SDL_getenv("WINBOLO_DEBUG_SETTINGS3D") != NULL) {
+    gameFrontRequestTransition(openSettings);
+  }
 
   if (gameFrontStart(cmdLine, &keys, FALSE, &cs) == FALSE) {
     clientMutexDestroy();
@@ -835,6 +849,12 @@ int main(int argc, char *argv[]) {
       sdl3ImguiNewGame(cs);
       /* The System Info panel's CPU rows start from this game view. */
       clientFrontCpuReset(cs, serverLifecycleGetBusyNs());
+#if defined(WINBOLO_FRAME_GRAPH)
+      /* And the frame-time graph: the lobby's frames are not the game's. */
+      frameGraphClear(frameGraphGame());
+      s_graphFrameNs = 0;
+      s_graphWaitNs = 0;
+#endif
 
       while (done == FALSE) {
         /* Once a second, turn the time gathered into the CPU rows. Runs
@@ -854,6 +874,11 @@ int main(int argc, char *argv[]) {
           }
           if (imguiAutoQualityGameShell(sdl3DrawGetWindow(),
                                         sdl3DrawGetRenderer())) {
+#if defined(WINBOLO_FRAME_GRAPH)
+            /* The check's frames are not the game's. */
+            s_graphFrameNs = 0;
+            s_graphWaitNs = 0;
+#endif
             continue;
           }
         }
@@ -978,7 +1003,13 @@ int main(int argc, char *argv[]) {
           SDL_Renderer *ren = sdl3DrawGetRenderer();
           sdl3DrawDebugFrameDump();
           sdl3ImguiDebugShots(cs);
+#if defined(WINBOLO_FRAME_GRAPH)
+          Uint64 presentNs = SDL_GetTicksNS();
           clientFrontCpuPresent(ren);
+          s_graphWaitNs += SDL_GetTicksNS() - presentNs;
+#else
+          clientFrontCpuPresent(ren);
+#endif
         }
         clientFrontPollScenarioPlayer();  /* tutorial finished; language, input */
         /* Pick up a native save-map dialog the player has answered. The
@@ -993,11 +1024,31 @@ int main(int argc, char *argv[]) {
           if (frameStart > 0) {
             Uint64 elapsed = now - frameStart;
             if (elapsed < (Uint64)frameRateTime) {
+#if defined(WINBOLO_FRAME_GRAPH)
+              Uint64 sleepNs = SDL_GetTicksNS();
               SDL_Delay((Uint32)((Uint64)frameRateTime - elapsed));
+              s_graphWaitNs += SDL_GetTicksNS() - sleepNs;
+#else
+              SDL_Delay((Uint32)((Uint64)frameRateTime - elapsed));
+#endif
             }
           }
           frameStart = SDL_GetTicks();
         }
+#if defined(WINBOLO_FRAME_GRAPH)
+        /* The frame ends here for the graph: from the last frame's end to
+           this one's, and the part of it spent waiting. */
+        {
+          Uint64 endNs = SDL_GetTicksNS();
+          if (s_graphFrameNs != 0) {
+            frameGraphAdd(frameGraphGame(),
+                          (float)(endNs - s_graphFrameNs) / 1.0e6f,
+                          (float)s_graphWaitNs / 1.0e6f);
+          }
+          s_graphFrameNs = endNs;
+          s_graphWaitNs = 0;
+        }
+#endif
 
         /* While the 3D view is prepared, each frame's length and the game
            ticks it ran, as a debug line: the 2D game stays playable through

@@ -31,6 +31,7 @@
 #include "overview_types.h"
 
 #include "bg_game3d.h"
+#include "frame_graph.h"
 #include "map_preview_3d.h"
 #include "map_preview_cam.h"
 #include "map_preview_view.h"
@@ -108,6 +109,27 @@ typedef struct Bench3dRunner {
 
 static Bench3dRunner s_run;
 
+/* The frame-time graph of the run now, warm-up included, and each row's
+ * frames gathered into the bars of its small graph. Kept beside the rows,
+ * not in them: a row is figures alone. */
+static FrameGraph s_graph;
+static struct {
+  bool  have;
+  float worstMs;
+  float bars[BENCH3D_SPARK_BARS];
+} s_spark[RUN_MAX];
+
+const FrameGraph *bench3dRunGraph(void) {
+  return &s_graph;
+}
+
+bool bench3dRunSpark(int row, const float **bars, float *worstMs) {
+  if (row < 0 || row >= s_run.resultCount || !s_spark[row].have) return false;
+  if (bars != NULL) *bars = s_spark[row].bars;
+  if (worstMs != NULL) *worstMs = s_spark[row].worstMs;
+  return true;
+}
+
 bool bench3dRunActive(void) {
   return s_run.state != RUN_IDLE;
 }
@@ -161,6 +183,7 @@ static void rowQuality(const Bench3dRunSpec *spec, char *out, size_t cap) {
 static void addErrorRow(const char *why) {
   if (s_run.resultCount >= RUN_MAX || s_run.index >= s_run.count) return;
   const Bench3dRunSpec *spec = &s_run.specs[s_run.index];
+  s_spark[s_run.resultCount].have = false;
   Bench3dResult *r = &s_run.results[s_run.resultCount++];
   memset(r, 0, sizeof *r);
   r->width = spec->width;
@@ -180,6 +203,10 @@ static void addRow(void) {
   }
   if (s_run.resultCount >= RUN_MAX) return;
   const Bench3dRunSpec *spec = &s_run.specs[s_run.index];
+  s_spark[s_run.resultCount].have = true;
+  s_spark[s_run.resultCount].worstMs =
+      frameGraphSpark(s_run.frameMs, s_run.frames,
+                      s_spark[s_run.resultCount].bars, BENCH3D_SPARK_BARS);
   Bench3dResult *r = &s_run.results[s_run.resultCount++];
   memset(r, 0, sizeof *r);
   r->width = spec->width;
@@ -261,6 +288,7 @@ static void beginRun(void) {
   for (; s_run.index < s_run.count; s_run.index++) {
     const Bench3dRunSpec *spec = &s_run.specs[s_run.index];
     s_run.prepareNs = SDL_GetTicksNS();
+    frameGraphClear(&s_graph);
     s_run.frames = 0;
     s_run.statFrames = 0;
     s_run.waitNs = s_run.cpuMs = s_run.triangles = s_run.draws = 0.0;
@@ -572,6 +600,10 @@ void bench3dRunPresent(SDL_Renderer *renderer) {
   Uint64 before = SDL_GetTicksNS();
   SDL_RenderPresent(renderer);
   Uint64 after = SDL_GetTicksNS();
+  if (s_run.lastPresentNs != 0) {
+    frameGraphAdd(&s_graph, (float)(after - s_run.lastPresentNs) / 1.0e6f,
+                  (float)(after - before) / 1.0e6f);
+  }
   if (s_run.state == RUN_MEASURE && s_run.lastPresentNs != 0) {
     addFrame((float)(after - s_run.lastPresentNs) / 1.0e6f);
     s_run.waitNs += (double)(after - before);

@@ -353,6 +353,7 @@ static void gameFrontSetDefaultKeys(keyItems *keys) {
   keys->kiPushToTalk   = DEFAULT_PUSHTOTALK;
   keys->kiMuteMic      = DEFAULT_MUTEMIC;
   keys->kiPause        = DEFAULT_PAUSE;
+  keys->kiFrameGraph   = 0;  /* no frame-time graph in the web client */
   /* Smart-ping chord slots. The web client runs the same pie menu as the
      desktop (ping_overlay.cpp is in the wasm build and shared sdl3imgui.cpp
      drives it), so it starts on the same chords: Ctrl and Alt with the right

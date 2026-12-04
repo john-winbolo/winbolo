@@ -150,6 +150,16 @@ int  bench3dRunLength(void);
 bool bench3dRunWasStopped(void);
 void bench3dRunClearResults(void);
 
+/* The frame times of the run under way, its warm-up included, for the
+ * graph drawn over it (frame_graph.h); empty while a run gets ready. */
+const struct FrameGraph *bench3dRunGraph(void);
+
+/* A finished row's frames as BENCH3D_SPARK_BARS bars for the small graph in
+ * its row of the results, each the slowest frame of its share of the run,
+ * and the slowest frame of all. False for a row with no figures. */
+#define BENCH3D_SPARK_BARS 48
+bool bench3dRunSpark(int row, const float **bars, float *worstMs);
+
 /* The automatic quality check's way in (auto_quality.h): one short run
  * (BENCH3D_CHECK) of one level, at the given size, with the skin the player
  * has and the scene the benchmark draws, whatever that scene is made from.

@@ -14,7 +14,7 @@
  * new field takes the next sentinel, so the two orders drift apart as fields
  * are added — only distinctness matters. */
 #define KC_FIRST_SENTINEL 101
-#define KC_FIELD_COUNT    26
+#define KC_FIELD_COUNT    27
 
 /* An unbound scancode — outside the sentinel block above. */
 #define KC_UNBOUND_SCANCODE 200
@@ -51,6 +51,7 @@ int run_key_claims(void) {
         k.kiQuickPillbox = KC_FIRST_SENTINEL + 20;
         k.kiQuickMine    = KC_FIRST_SENTINEL + 21;
         k.kiPause        = KC_FIRST_SENTINEL + 25;
+        k.kiFrameGraph   = KC_FIRST_SENTINEL + 26;
 
         for (i = 0; i < KC_FIELD_COUNT; i++) {
             UT_ASSERT_MSG(keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + i),
@@ -106,6 +107,7 @@ int run_key_claims(void) {
         k.kiQuickPillbox = 33;   /* SDL_SCANCODE_4      */
         k.kiQuickMine    = 34;   /* SDL_SCANCODE_5      */
         k.kiPause        = 72;   /* SDL_SCANCODE_PAUSE  */
+        k.kiFrameGraph   = 59;   /* SDL_SCANCODE_F2     */
 
         /* The Pause key pauses a single player game, so the overview must
          * leave it alone. */
