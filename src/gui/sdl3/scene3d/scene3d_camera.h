@@ -227,6 +227,9 @@ typedef struct Scene3dCamera {
   float topPitch;   /* degrees below the horizon at slide 1; 0 is
                        SCENE3D_CAM_TOP_PITCH */
   float turnTime;   /* seconds the turn behind the tank is smoothed over */
+  /* The field of view's share, for a lens narrowing the picture: 0, which
+   * scene3dCameraInit leaves, or 1 is the rig's own. */
+  float lens;
   /* The record of the ground a pick is made against: the one the view that
    * owns this camera syncs (scene3d_ground.h). NULL, which scene3dCameraInit
    * leaves, is the map of whichever record was synced last in the process. */

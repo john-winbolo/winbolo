@@ -97,6 +97,9 @@ typedef struct {
   /* Shows and hides the frame-time graph over the game (frame_graph.h).
      A scancode; 0 for no key. */
   int kiFrameGraph;
+  /* The 3D view's photo mode: the key that goes into it and out of it. A
+     scancode. */
+  int kiPhotoMode;
 } keyItems;
 
 

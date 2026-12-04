@@ -3451,6 +3451,7 @@ set(WINBOLO_SCENE3D_SOURCES
     # The count of the video memory the 3D view asks for; its make and
     # release calls go to SDL, the rest is plain arithmetic.
     src/gui/sdl3/scene3d/scene3d_vram.c
+    src/gui/sdl3/scene3d/scene3d_photo.c
 )
 # scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
 # the model table and the camera, and turns an overview snapshot into a
@@ -5770,6 +5771,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_prep.c
     tests/unit/test_scene3d_shared_table.c
     tests/unit/test_scene3d_freecam.c
+    tests/unit/test_scene3d_photo.c
     # A map preview's 3D camera and its 2D/3D choice, with the files they
     # test.
     tests/unit/test_map_preview_cam.c
@@ -9094,6 +9096,14 @@ set(_unit_test_names
     skin_scene3d_chimney_smoke
     scene3d_world_clock_pause
     scene3d_world_clock_replay
+    scene3d_photo_kind
+    scene3d_photo_pause
+    scene3d_photo_limits
+    scene3d_photo_step
+    scene3d_photo_put_back
+    scene3d_photo_file_name
+    scene3d_photo_no_orders
+    scene3d_photo_still
     scene3d_pause_effects
     scene3d_pause_no_gap
     scene3d_pause_ambient

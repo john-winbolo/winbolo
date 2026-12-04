@@ -185,6 +185,25 @@ extern float g_gamepadTankSensitivity;
    finer building: the build cursor moves more slowly per stick deflection. */
 extern float g_gamepadBuildCursorSensitivity;
 
+/* The pad as the 3D view's photo mode reads it, live, with nothing consumed
+   and no binding of the game's in the way: both sticks past their deadzones
+   (-1..1, +y down), the two triggers (0..1), and the buttons it uses. Under
+   Steam Input the sticks are the tank-move and map-scroll actions, the
+   triggers read 0, `save` is the Fire action and `leave` the Pause one, and
+   the others read false. False, and all zero, with no pad. */
+typedef struct GamepadPhoto {
+  float lx, ly, rx, ry;
+  float lt, rt;
+  bool  save;    /* A */
+  bool  home;    /* Y */
+  bool  leave;   /* B or Start */
+  bool  raise;   /* right shoulder */
+  bool  lower;   /* left shoulder */
+  bool  fast;    /* left stick pressed */
+  bool  help;    /* Back */
+} GamepadPhoto;
+bool inputGamepadReadPhoto(GamepadPhoto *out);
+
 SDL_Gamepad     *inputGamepadGetActiveHandle(void);  /* may be NULL */
 SDL_GamepadType  inputGamepadGetActiveType(void);
 void             inputGamepadRumble(float strength, Uint32 durationMs);

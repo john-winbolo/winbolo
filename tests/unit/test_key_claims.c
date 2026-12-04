@@ -14,7 +14,7 @@
  * new field takes the next sentinel, so the two orders drift apart as fields
  * are added — only distinctness matters. */
 #define KC_FIRST_SENTINEL 101
-#define KC_FIELD_COUNT    27
+#define KC_FIELD_COUNT    28
 
 /* An unbound scancode — outside the sentinel block above. */
 #define KC_UNBOUND_SCANCODE 200
@@ -52,6 +52,7 @@ int run_key_claims(void) {
         k.kiQuickMine    = KC_FIRST_SENTINEL + 21;
         k.kiPause        = KC_FIRST_SENTINEL + 25;
         k.kiFrameGraph   = KC_FIRST_SENTINEL + 26;
+        k.kiPhotoMode    = KC_FIRST_SENTINEL + 27;
 
         for (i = 0; i < KC_FIELD_COUNT; i++) {
             UT_ASSERT_MSG(keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + i),
@@ -108,11 +109,17 @@ int run_key_claims(void) {
         k.kiQuickMine    = 34;   /* SDL_SCANCODE_5      */
         k.kiPause        = 72;   /* SDL_SCANCODE_PAUSE  */
         k.kiFrameGraph   = 59;   /* SDL_SCANCODE_F2     */
+        k.kiPhotoMode    = 65;   /* SDL_SCANCODE_F8     */
 
         /* The Pause key pauses a single player game, so the overview must
          * leave it alone. */
         UT_ASSERT_MSG(keyIsClaimedByGame(&k, 72),  /* SDL_SCANCODE_PAUSE */
                       "the Pause key pauses the game by default");
+
+        /* F8 goes into the 3D view's photo mode, so the overview leaves it
+         * alone too. */
+        UT_ASSERT_MSG(keyIsClaimedByGame(&k, 65),  /* SDL_SCANCODE_F8 */
+                      "F8 goes into photo mode by default");
 
         /* The arrows the overview pans with are the game's scroll bindings, so
          * the overview does without them; keypad plus is the game's, and no

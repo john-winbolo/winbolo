@@ -4122,6 +4122,27 @@
 #define STR_FRAMEGRAPH_WAITING                   4258
 #define STR_FRAMEGRAPH_COLUMN                    4259
 #define STR_FRAMEGRAPH_COLUMN_TIP                4260
+/* The 3D view's photo mode: its name in the View menu and the pause menu,
+ * its Key Setup row, the help line along the bottom of the picture (with
+ * the keyboard, {string1} and {string2} the tilt keys and {string3} the key
+ * that leaves; with a controller; and the two for the form that leaves the
+ * camera with the tank), the line after a picture is saved or could not be
+ * ({string1} the file), the line while one is still being saved, why it
+ * cannot be had now, and the Log Viewer's help line. */
+#define STR_PHOTO_MODE                           4261
+#define STR_PHOTO_KEYSETUP                       4262
+#define STR_PHOTO_HELP_KEYS                      4263
+#define STR_PHOTO_HELP_PAD                       4264
+#define STR_PHOTO_HELP_STILL                     4265
+#define STR_PHOTO_HELP_STILL_PAD                 4266
+#define STR_PHOTO_SAVED                          4267
+#define STR_PHOTO_SAVE_FAILED                    4268
+#define STR_PHOTO_SAVE_BUSY                      4269
+#define STR_PHOTO_WHY_NO_GAME                    4270
+#define STR_PHOTO_WHY_NO_3D                      4271
+#define STR_PHOTO_WHY_NO_TANK                    4272
+#define STR_PHOTO_WHY_NETWORK                    4273
+#define STR_PHOTO_LV_HELP                        4274
 
 /* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
  * the AI players or of the whole game began or ended). {player} is the player

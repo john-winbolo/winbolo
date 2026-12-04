@@ -307,6 +307,21 @@ void sdl3ImguiToggleScnPanelShown(int owner);
 bool sdl3ImguiWantsKeyboard(void);
 
 /*********************************************************
+*NAME:          sdl3ImguiPhotoModeOn / sdl3ImguiPhotoModeOffered
+*               / sdl3ImguiPhotoModeEnter
+*PURPOSE:
+*  The 3D view's photo mode (scene3d_photo.h). On: it is
+*  up, and has every key, button and stick. Offered: it can
+*  be had in the game as it stands now. Enter: puts it up
+*  from a menu (the pause menu's button), or says in a line
+*  why it cannot be had. A build without the 3D view has
+*  none of it.
+*********************************************************/
+bool sdl3ImguiPhotoModeOn(void);
+bool sdl3ImguiPhotoModeOffered(void);
+void sdl3ImguiPhotoModeEnter(void);
+
+/*********************************************************
 *NAME:          sdl3ImguiSetPlayer / ClearPlayer / SetPlayerCheckState
 *PURPOSE:
 *  Update the Players menu state.  Called from the frontend

@@ -47,7 +47,8 @@ static inline bool keyIsClaimedByGame(const keyItems *k, int scancode) {
            scancode == k->kiQuickMine    || scancode == k->kiPause        ||
            scancode == k->kiView3d       ||
            scancode == k->kiView3dSlideUp || scancode == k->kiView3dSlideDown ||
-           scancode == k->kiFrameGraph;
+           scancode == k->kiFrameGraph   ||
+           scancode == k->kiPhotoMode;
 }
 
 #endif /* WINBOLO_KEY_CLAIMS_H */

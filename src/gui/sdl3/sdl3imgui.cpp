@@ -89,6 +89,7 @@ extern "C" {
 #include "scene3d_freecam.h"
 #include "scene3d_prep.h"     /* SCENE3D_PREP_*: the loading screen's steps */
 #include "scene3d_vram.h"   /* the Video memory (3D view) row */
+#include "scene3d_photo.h"
 #include "../../logviewer/game_view3d.h"  /* lv_view3dHandoverBack */
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
@@ -1931,6 +1932,15 @@ static struct {
 static void view3dMapForget(void);
 static void view3dMapFrame(bool shown);
 
+/* The 3D view's photo mode (scene3d_photo.h), below view3dInput. */
+static void photoFrame(ClientSim *cs);
+static bool photoSceneInput(ClientSim *cs, Scene3dView *view, float rx,
+                            float ry, float rw, float rh);
+static void photoForget(void);
+static const char *photoKeyName(void);
+static bool userPauseAllowed(ClientSim *cs);
+static bool userGamePaused(void);
+
 static void view3dCameraForget(void) {
     SDL_zero(s_view3dCam);
     /* The scene goes back to following the tank too, so its first picture
@@ -1994,6 +2004,7 @@ static void view3dApply(bool on) {
  * setting stays as the player left it. */
 static void view3dGameOver(void) {
     imguiAutoQualityGameClosed();
+    photoForget();
     view3dCameraForget();
     view3dMapForget();
     sdl3DrawSetScene3d(false);
@@ -2523,10 +2534,19 @@ extern "C" const char *view3dSettingKeyName(void) {
  * where comes up when it is written (view3dFrame). */
 static char s_view3dPicturePath[1024];
 static char s_view3dPictureNote[1100];
-static int  s_view3dPictureCount = 0;
 static Uint64 s_view3dPictureNoteUntil = 0;
 
-static void view3dSavePicture(void) {
+/* Whether a file is there already, for a picture's name. */
+static bool view3dPathTaken(const char *path, void *ctx) {
+    (void)ctx;
+    return SDL_GetPathInfo(path, nullptr);
+}
+
+/* A new picture's path in <pref folder>/clips, where the GIFs go: named for
+   the moment, with -2, -3 and so on after it for a second picture in the
+   same second, and never a file that is there already. The file's name
+   alone starts at out + *nameAt. false when there is none to be had. */
+static bool view3dPicturePath(char *out, size_t cap, size_t *nameAt) {
     char dir[900];
     char *prefDir = SDL_GetPrefPath("WinBolo", "WinBolo");
     SDL_DateTime dt;
@@ -2536,11 +2556,16 @@ static void view3dSavePicture(void) {
     SDL_CreateDirectory(dir);
     SDL_zero(dt);
     if (SDL_GetCurrentTime(&now)) SDL_TimeToDateTime(now, &dt, true);
-    SDL_snprintf(s_view3dPicturePath, sizeof(s_view3dPicturePath),
-                 "%s/winbolo-%04d%02d%02d-%02d%02d%02d-%d.png", dir, dt.year,
-                 dt.month, dt.day, dt.hour, dt.minute, dt.second,
-                 ++s_view3dPictureCount);
-    sdl3DrawScene3dRequestPicture(s_view3dPicturePath);
+    return scene3dPhotoFileName(out, cap, dir, dt.year, dt.month, dt.day,
+                                dt.hour, dt.minute, dt.second,
+                                view3dPathTaken, nullptr, nameAt);
+}
+
+static void view3dSavePicture(void) {
+    if (view3dPicturePath(s_view3dPicturePath, sizeof(s_view3dPicturePath),
+                          nullptr)) {
+        sdl3DrawScene3dRequestPicture(s_view3dPicturePath);
+    }
 }
 
 static const Scene3dFreeCamRules *view3dRules(void);
@@ -2764,6 +2789,7 @@ static void view3dFrame(ClientSim *cs) {
     }
     if (want) view3dPlaceWindow(cs);
     view3dMapFrame(want);
+    photoFrame(cs);
 
     {
         int saved = sdl3DrawScene3dTakePictureResult();
@@ -4391,6 +4417,18 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     Scene3dView *view = sdl3DrawScene3dView();
     Uint64 now = SDL_GetTicks();
 
+    /* Photo mode has the scene and every hand on it: no corner map, no
+       label, no panel, no square picked and nothing sent to the game. */
+    if (photoSceneInput(cs, view, rx, ry, rw, rh)) {
+        s_view3dInsetPx = 0;
+        pingOverlaySetScene3dSurface(rx, ry, rw, rh, false, view, clear);
+        view3dLatchForget();
+        sdl3DrawSetScene3dHoverSquare(-1, -1);
+        (void)onMap; (void)insetLeft; (void)insetTop; (void)insetSize;
+        (void)noteX; (void)noteY; (void)now;
+        return;
+    }
+
     /* The corner map takes the pointer over it, ahead of everything below:
        its wheel zooms the map and not the camera, and its clicks and drags
        neither build nor look round. The next frame's picture is drawn at
@@ -4651,9 +4689,659 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     }
     dl->PopClipRect();
 }
+
+/* ---- photo mode ----
+
+   The 3D view's photo mode (scene3d_photo.h). The photo key (F8 unless Key
+   Setup changes it), the View menu's Photo Mode and the pause menu's button
+   put it up; the same key, Esc, or the controller's B or Start take it down.
+   While it is up it has every key, button and stick, the game's interface is
+   left out of the frame (the scene takes the whole window and only its own
+   help line and notes are drawn over it), and F9 or the controller's A save
+   the picture.
+
+   In a game the player alone is in it pauses the game with the player's own
+   pause, as the pause key does, and takes the camera off the tank to be
+   flown round the still world; leaving puts the camera and the pause back
+   as they were. In a game other players share it neither pauses the game
+   nor moves the camera (SCENE3D_PHOTO_IN_NETWORK_GAME). */
+
+/* How long a note (a picture saved, or why photo mode cannot be had) stays
+   up. */
+#define PHOTO_NOTE_MS 4000
+
+enum {
+    PHOTO_PAD_SAVE, PHOTO_PAD_HOME, PHOTO_PAD_LEAVE, PHOTO_PAD_HELP,
+    PHOTO_PAD_BUTTONS
+};
+
+static struct {
+    bool on;
+    Scene3dPhotoKind kind;
+    /* The player's pause was turned on by photo mode, to be turned off when
+       it goes. */
+    bool pausedIt;
+    /* The camera as it was when photo mode came up, put back when it goes. */
+    bool haveCamera;
+    Scene3dCamera camera;
+    Scene3dPhotoState cam;
+    Scene3dPhotoLimits limits;
+    bool helpHidden;
+    bool markersHidden;
+    /* Asked for from a menu, for the next frame. */
+    bool enterAsked;
+    /* The keys photo mode reads on their edge, as they stood last frame:
+       the photo key (also read while photo mode is down), Esc, F9, Home, M
+       and H; and the controller's buttons. */
+    bool photoKeyWas, escWas, saveWas, homeWas, markersWas, helpWas;
+    bool padWas[PHOTO_PAD_BUTTONS];
+    /* The pointer, from the window's events, which photo mode keeps from
+       ImGui and the game: the buttons held, where it last was, and what it
+       did since the last frame. */
+    bool leftDown, rightDown, havePointer;
+    float pointerX, pointerY;
+    float panX, panY, dragX, dragY, wheel;
+    /* A picture on its way, and its file name for the note. */
+    bool shotOnItsWay;
+    /* Photo mode went this frame, after the scene had been drawn with its
+       camera: the interface stays out of the frame that picture is in. */
+    bool leftThisFrame;
+    char shotPath[FILENAME_MAX];
+    size_t shotNameAt;
+    char note[FILENAME_MAX + 128];
+    Uint64 noteUntil;
+} s_photo;
+
+static const char *photoKeyName(void) {
+    keyItems keys;
+    windowGetKeys(&keys);
+    const char *name = keys.kiPhotoMode > 0
+                           ? SDL_GetScancodeName((SDL_Scancode)keys.kiPhotoMode)
+                           : "";
+    return (name != nullptr && name[0] != '\0') ? name : nullptr;
+}
+
+static void photoNote(const char *text) {
+    SDL_strlcpy(s_photo.note, text != nullptr ? text : "", sizeof(s_photo.note));
+    s_photo.noteUntil = SDL_GetTicks() + PHOTO_NOTE_MS;
+}
+
+/* Where the game stands for photo mode. Takes the client lock. */
+static Scene3dPhotoKind photoKindNow(ClientSim *cs, Scene3dPhotoWhy *why) {
+    Scene3dPhotoPlace place = {};
+    if (cs != nullptr) {
+        place.gameRunning = clientSimIsRunning(cs) && !clientSimIsInLobby(cs);
+        clientMutexWaitFor();
+        place.haveTank = clientSimIsMyTankAlive(cs) && !clientSimIsSpectator(cs);
+        clientMutexRelease();
+        place.network = !clientSimIsSinglePlayer(cs);
+        place.soloPauseAllowed = userPauseAllowed(cs);
+    }
+    place.view3dShown = view3dOffered() && s_view3dApplied &&
+                        sdl3DrawIsScene3d() &&
+                        sdl3DrawScene3dView() != nullptr &&
+                        !scene3dHandoverActive(&s_view3dMap.h);
+    return scene3dPhotoKindFor(&place, why);
+}
+
+static ClientSim *s_photoClient = nullptr;
+
+extern "C" bool sdl3ImguiPhotoModeOn(void) {
+    return s_photo.on;
+}
+
+extern "C" bool sdl3ImguiPhotoModeOffered(void) {
+    return !s_photo.on &&
+           photoKindNow(s_photoClient, nullptr) != SCENE3D_PHOTO_NONE;
+}
+
+extern "C" void sdl3ImguiPhotoModeEnter(void) {
+    s_photo.enterAsked = true;
+}
+
+/* The controller's buttons photo mode uses, as they are now. */
+static void photoPadButtons(const GamepadPhoto *pad, bool now[PHOTO_PAD_BUTTONS]) {
+    now[PHOTO_PAD_SAVE]  = pad->save;
+    now[PHOTO_PAD_HOME]  = pad->home;
+    now[PHOTO_PAD_LEAVE] = pad->leave;
+    now[PHOTO_PAD_HELP]  = pad->help;
+}
+
+/* The edges of the controller's own actions are the game's, and none of
+   them is wanted while photo mode has the controller, nor the press that
+   left it: each is read here and dropped. */
+static void photoDrainPad(void) {
+    (void)inputGamepadGetBuildSelectChange();
+    (void)inputGamepadIsViewToggleEdge();
+    (void)inputGamepadIsBuilderConfirmEdge();
+    (void)inputGamepadIsPauseEdge();
+    (void)inputGamepadIsQuickChatEdge();
+    (void)inputGamepadIsBuildCursorToggleEdge();
+    (void)inputGamepadIsBuildCancelEdge();
+    (void)inputGamepadIsTankViewEdge();
+    (void)inputGamepadIsViewPlayersEdge();
+    (void)inputGamepadIsView3dToggleEdge();
+    int kind = 0;
+    while (inputGamepadConsumePingDirect(&kind)) {
+    }
+}
+
+/* Every key and button as it stands now counts as already down, so the press
+   that brought photo mode up or took it down is not read again as anything
+   else. */
+static void photoKeysAsTheyAre(void) {
+    keyItems keys;
+    windowGetKeys(&keys);
+    s_photo.photoKeyWas = view3dKeyDown(keys.kiPhotoMode);
+    s_photo.escWas      = view3dKeyDown(SDL_SCANCODE_ESCAPE);
+    s_photo.saveWas     = view3dKeyDown(SDL_SCANCODE_F9);
+    s_photo.homeWas     = view3dKeyDown(SDL_SCANCODE_HOME);
+    s_photo.markersWas  = view3dKeyDown(SDL_SCANCODE_M);
+    s_photo.helpWas     = view3dKeyDown(SDL_SCANCODE_H);
+    GamepadPhoto pad;
+    inputGamepadReadPhoto(&pad);
+    photoPadButtons(&pad, s_photo.padWas);
+}
+
+static void photoPointerForget(void) {
+    s_photo.leftDown = s_photo.rightDown = false;
+    s_photo.havePointer = false;
+    s_photo.panX = s_photo.panY = 0.0f;
+    s_photo.dragX = s_photo.dragY = 0.0f;
+    s_photo.wheel = 0.0f;
+}
+
+/* The window's event, which photo mode has kept from ImGui and the game
+   (scene3dPhotoEventRoute). */
+static void photoTakeEvent(const SDL_Event *ev) {
+    switch (ev->type) {
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP: {
+            bool down = ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            if (ev->button.button == SDL_BUTTON_LEFT)  s_photo.leftDown = down;
+            if (ev->button.button == SDL_BUTTON_RIGHT) s_photo.rightDown = down;
+            s_photo.pointerX = ev->button.x;
+            s_photo.pointerY = ev->button.y;
+            s_photo.havePointer = true;
+            break;
+        }
+        case SDL_EVENT_MOUSE_MOTION: {
+            /* From where the pointer was, which an event pushed by a script
+               with no movement of its own counts too. */
+            float dx = s_photo.havePointer ? ev->motion.x - s_photo.pointerX
+                                           : 0.0f;
+            float dy = s_photo.havePointer ? ev->motion.y - s_photo.pointerY
+                                           : 0.0f;
+            s_photo.pointerX = ev->motion.x;
+            s_photo.pointerY = ev->motion.y;
+            s_photo.havePointer = true;
+            if (s_photo.rightDown) {
+                s_photo.dragX += dx;
+                s_photo.dragY += dy;
+            } else if (s_photo.leftDown) {
+                s_photo.panX += dx;
+                s_photo.panY += dy;
+            }
+            break;
+        }
+        case SDL_EVENT_MOUSE_WHEEL:
+            s_photo.wheel += ev->wheel.y;
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            /* The controller's module keeps its own record of what is held;
+               the edges it makes from these are dropped (photoDrainPad). */
+            inputGamepadProcessEvent(ev);
+            break;
+        default:
+            break;
+    }
+}
+
+/* Photo mode comes up, where the game allows it now, or says why not. */
+static void photoEnter(ClientSim *cs) {
+    Scene3dPhotoWhy why = SCENE3D_PHOTO_WHY_NONE;
+    Scene3dPhotoKind kind = photoKindNow(cs, &why);
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (kind == SCENE3D_PHOTO_NONE || view == nullptr) {
+        langid id = STR_PHOTO_WHY_NO_GAME;
+        if (why == SCENE3D_PHOTO_WHY_NO_3D)   id = STR_PHOTO_WHY_NO_3D;
+        if (why == SCENE3D_PHOTO_WHY_NO_TANK) id = STR_PHOTO_WHY_NO_TANK;
+        if (why == SCENE3D_PHOTO_WHY_NETWORK) id = STR_PHOTO_WHY_NETWORK;
+        photoNote(langGetText(id));
+        return;
+    }
+    s_photo.on = true;
+    s_photo.kind = kind;
+    s_photo.pausedIt = false;
+    s_photo.helpHidden = false;
+    s_photo.markersHidden = false;
+    s_photo.noteUntil = 0;
+    photoPointerForget();
+    photoKeysAsTheyAre();
+    s_photo.camera = *scene3dViewCamera(view);
+    s_photo.haveCamera = true;
+
+    if (kind == SCENE3D_PHOTO_FULL) {
+        /* The pause key's own pause, left as it is when it is on already. */
+        if (scene3dPhotoPausesOnEnter(kind, userGamePaused())) {
+            windowUserPause(cs, true);
+            s_photo.pausedIt = true;
+        }
+        /* The flown camera starts where the camera is: looking at the same
+           point, the same way, at the same slide and distance. */
+        const Scene3dCamera *was = &s_photo.camera;
+        float at[3];
+        scene3dCameraLookedAt(was, at);
+        Scene3dPhotoCam start = {};
+        start.x = at[0];
+        start.y = at[2];
+        start.heading = was->yaw;
+        start.tilt = was->slide;
+        start.zoom = scene3dCameraZoomAllowed(gameFrontView3dZoom,
+                                              gameFrontView3dSlide);
+        start.lens = 1.0f;
+        scene3dPhotoBegin(&s_photo.cam, &start);
+        Scene3dPhotoLimits *lim = &s_photo.limits;
+        SDL_zerop(lim);
+        lim->homeX = start.x;
+        lim->homeY = start.y;
+        lim->travel = SCENE3D_PHOTO_TRAVEL;
+        lim->mapSize = (float)MAP_ARRAY_SIZE;
+        float tankX = start.x, tankY = start.y;
+        clientMutexWaitFor();
+        bool follows = clientSimOverviewWindowFollowsView(cs);
+        if (!clientSimGetMyTankMapPosF(cs, &tankX, &tankY)) {
+            tankX = start.x;
+            tankY = start.y;
+        }
+        clientMutexRelease();
+        if (follows) {
+            lim->windowSquares = (float)MAIN_SCREEN_SIZE_X;
+            lim->tankX = tankX;
+            lim->tankY = tankY;
+        }
+    }
+    /* Nothing the player was holding goes on being held by the tank. */
+    inputResetHeldKeys();
+    photoDrainPad();
+    view3dLatchForget();
+    sdl3DrawSetScene3dHoverSquare(-1, -1);
+    s_closeMenuPopups = true;
+    Sdl3DrawScene3dPhoto on = {};
+    on.on = true;
+    on.camera = false;
+    on.zoom = 1.0f;
+    on.markers = true;
+    sdl3DrawSetScene3dPhoto(&on);
+    SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "photo mode: on (%s)",
+                 kind == SCENE3D_PHOTO_FULL ? "paused, free camera"
+                                            : "camera unchanged");
+}
+
+/* Photo mode goes, and the camera, the interface and the pause are as they
+   were when it came up. */
+static void photoLeave(ClientSim *cs) {
+    if (!s_photo.on) return;
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (s_photo.kind == SCENE3D_PHOTO_FULL && s_photo.haveCamera &&
+        view != nullptr) {
+        scene3dViewCameraPutBack(view, &s_photo.camera);
+    }
+    sdl3DrawSetScene3dPhoto(nullptr);
+    if (cs != nullptr &&
+        scene3dPhotoUnpausesOnLeave(s_photo.pausedIt, userGamePaused())) {
+        windowUserPause(cs, false);
+    }
+    s_photo.on = false;
+    s_photo.leftThisFrame = true;
+    s_photo.pausedIt = false;
+    s_photo.haveCamera = false;
+    photoPointerForget();
+    inputResetHeldKeys();
+    photoDrainPad();
+    photoKeysAsTheyAre();
+    SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "photo mode: off");
+}
+
+/* The end of a game: photo mode goes with it. The player's pause it turned
+   on goes as pauses do once the game no longer allows them. */
+static void photoForget(void) {
+    if (s_photo.on) {
+        Scene3dView *view = sdl3DrawScene3dView();
+        if (s_photo.kind == SCENE3D_PHOTO_FULL && s_photo.haveCamera &&
+            view != nullptr) {
+            scene3dViewCameraPutBack(view, &s_photo.camera);
+        }
+        sdl3DrawSetScene3dPhoto(nullptr);
+    }
+    s_photo.on = false;
+    s_photo.pausedIt = false;
+    s_photo.haveCamera = false;
+    s_photo.enterAsked = false;
+    photoPointerForget();
+}
+
+/* F9 or the controller's A: the picture as the next frame draws it. */
+static void photoShoot(void) {
+    if (s_photo.shotOnItsWay) {
+        photoNote(langGetText(STR_PHOTO_SAVE_BUSY));
+        return;
+    }
+    size_t nameAt = 0;
+    if (!view3dPicturePath(s_photo.shotPath, sizeof(s_photo.shotPath),
+                           &nameAt)) {
+        MessageArgs args = {};
+        SDL_strlcpy(args.string1, "clips", sizeof(args.string1));
+        photoNote(langGetTextFmt(STR_PHOTO_SAVE_FAILED, &args));
+        return;
+    }
+    if (!sdl3DrawScene3dPhotoShot(s_photo.shotPath)) {
+        photoNote(langGetText(STR_PHOTO_SAVE_BUSY));
+        return;
+    }
+    s_photo.shotNameAt = nameAt;
+    s_photo.shotOnItsWay = true;
+}
+
+/* Once a frame in a game, after the 3D view has been brought in line with
+   its setting: the photo key, the menus' asking, whether photo mode can
+   stay up, the picture's answer, and the help line and notes. */
+static void photoFrame(ClientSim *cs) {
+    s_photoClient = cs;
+    ImGuiIO &io = ImGui::GetIO();
+    ImGuiContext *g = ImGui::GetCurrentContext();
+    keyItems keys;
+    windowGetKeys(&keys);
+
+    bool photoKey = view3dKeyDown(keys.kiPhotoMode);
+    bool photoPress = photoKey && !s_photo.photoKeyWas;
+    s_photo.photoKeyWas = photoKey;
+
+    if (!s_photo.on) {
+        /* The key, where nothing else has the keyboard. */
+        bool keysFree = !io.WantTextInput &&
+                        !imguiKeySetupIsCapturingInGameKey() &&
+                        !(g != nullptr && g->OpenPopupStack.Size > 0) &&
+                        !s_showSettings;
+        bool ask = s_photo.enterAsked || (photoPress && keysFree);
+        s_photo.enterAsked = false;
+        if (ask && cs != nullptr) photoEnter(cs);
+    } else {
+        /* It goes when the game no longer has it to give, or when something
+           comes up that wants the player: a dialog, a menu, an alliance
+           request. */
+        bool interrupted = (g != nullptr && g->OpenPopupStack.Size > 0) ||
+                           s_allianceVisible || s_showSettings ||
+                           io.WantTextInput;
+        Scene3dPhotoKind kind = photoKindNow(cs, nullptr);
+        bool escKey = view3dKeyDown(SDL_SCANCODE_ESCAPE);
+        bool escPress = escKey && !s_photo.escWas;
+        s_photo.escWas = escKey;
+        GamepadPhoto pad;
+        inputGamepadReadPhoto(&pad);
+        bool padNow[PHOTO_PAD_BUTTONS];
+        photoPadButtons(&pad, padNow);
+        bool padLeave = padNow[PHOTO_PAD_LEAVE] && !s_photo.padWas[PHOTO_PAD_LEAVE];
+        if (kind == SCENE3D_PHOTO_NONE || interrupted || photoPress ||
+            escPress || padLeave) {
+            photoLeave(cs);
+        }
+        s_photo.enterAsked = false;
+    }
+
+    /* The picture's answer, once the thread writing it has one. */
+    int saved = sdl3DrawScene3dTakePhotoShotResult();
+    if (saved != 0 && s_photo.shotOnItsWay) {
+        s_photo.shotOnItsWay = false;
+        MessageArgs args = {};
+        size_t at = s_photo.shotNameAt < SDL_strlen(s_photo.shotPath)
+                        ? s_photo.shotNameAt : 0;
+        SDL_strlcpy(args.string1, s_photo.shotPath + at, sizeof(args.string1));
+        photoNote(langGetTextFmt(saved > 0 ? STR_PHOTO_SAVED
+                                           : STR_PHOTO_SAVE_FAILED, &args));
+        /* The whole path in the log, for a machine with nobody at it. */
+        SDL_Log("photo mode: %s %s", saved > 0 ? "saved" : "could not save",
+                s_photo.shotPath);
+    }
+
+    if (!s_photo.on) {
+        /* Why photo mode could not be had, over the game. */
+        if (SDL_GetTicks() < s_photo.noteUntil) {
+            ImDrawList *dl   = ImGui::GetForegroundDrawList();
+            ImVec2      size = ImGui::CalcTextSize(s_photo.note);
+            ImVec2      pos((io.DisplaySize.x - size.x) * 0.5f,
+                            (float)MENU_BAR_HEIGHT + 12.0f);
+            dl->AddRectFilled(ImVec2(pos.x - 8.0f, pos.y - 5.0f),
+                              ImVec2(pos.x + size.x + 8.0f, pos.y + size.y + 5.0f),
+                              ImGui::GetColorU32(ImGuiCol_PopupBg, 0.85f), 4.0f);
+            dl->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), s_photo.note);
+        }
+        return;
+    }
+
+    /* The pointer goes while the picture is up. */
+    ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+
+    /* The help line and the notes: the only things drawn over the picture,
+       in a window of their own that the frame keeps when it leaves the rest
+       out (photoKeepOwnDrawing). */
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
+                             ImGuiWindowFlags_NoInputs |
+                             ImGuiWindowFlags_NoBackground |
+                             ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoFocusOnAppearing |
+                             ImGuiWindowFlags_NoBringToFrontOnFocus |
+                             ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("###photomode", nullptr, flags)) {
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        const float pad = ImGui::GetFontSize() * 0.5f;
+        const float wrap = io.DisplaySize.x - pad * 6.0f;
+        float bottom = io.DisplaySize.y - pad * 2.0f;
+        if (!s_photo.helpHidden) {
+            /* For the controller where one is in use. */
+            bool usePad = inputGamepadIsConnected() &&
+                          inputGamepadGetActiveHandle() != nullptr;
+            const char *text;
+            MessageArgs args = {};
+            const char *leaveKey = photoKeyName();
+            if (s_photo.kind == SCENE3D_PHOTO_FULL) {
+                if (usePad) {
+                    text = langGetText(STR_PHOTO_HELP_PAD);
+                } else {
+                    const char *up = keys.kiView3dSlideUp > 0
+                        ? SDL_GetScancodeName((SDL_Scancode)keys.kiView3dSlideUp) : "";
+                    const char *down = keys.kiView3dSlideDown > 0
+                        ? SDL_GetScancodeName((SDL_Scancode)keys.kiView3dSlideDown) : "";
+                    SDL_strlcpy(args.string1, up, sizeof(args.string1));
+                    SDL_strlcpy(args.string2, down, sizeof(args.string2));
+                    SDL_strlcpy(args.string3, leaveKey ? leaveKey : "",
+                                sizeof(args.string3));
+                    text = langGetTextFmt(STR_PHOTO_HELP_KEYS, &args);
+                }
+            } else if (usePad) {
+                text = langGetText(STR_PHOTO_HELP_STILL_PAD);
+            } else {
+                SDL_strlcpy(args.string1, leaveKey ? leaveKey : "",
+                            sizeof(args.string1));
+                text = langGetTextFmt(STR_PHOTO_HELP_STILL, &args);
+            }
+            ImVec2 size = ImGui::CalcTextSize(text, nullptr, false, wrap);
+            ImVec2 pos(SDL_floorf((io.DisplaySize.x - size.x) * 0.5f),
+                       SDL_floorf(bottom - size.y));
+            dl->AddRectFilled(ImVec2(pos.x - pad, pos.y - pad * 0.6f),
+                              ImVec2(pos.x + size.x + pad, pos.y + size.y + pad * 0.6f),
+                              ImGui::GetColorU32(ImGuiCol_PopupBg, 0.75f), 4.0f);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), pos,
+                        ImGui::GetColorU32(ImGuiCol_Text), text, nullptr, wrap);
+            bottom = pos.y - pad * 2.0f;
+        }
+        if (SDL_GetTicks() < s_photo.noteUntil) {
+            ImVec2 size = ImGui::CalcTextSize(s_photo.note, nullptr, false, wrap);
+            ImVec2 pos(SDL_floorf((io.DisplaySize.x - size.x) * 0.5f),
+                       SDL_floorf(bottom - size.y));
+            dl->AddRectFilled(ImVec2(pos.x - pad, pos.y - pad * 0.6f),
+                              ImVec2(pos.x + size.x + pad, pos.y + size.y + pad * 0.6f),
+                              ImGui::GetColorU32(ImGuiCol_PopupBg, 0.85f), 4.0f);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), pos,
+                        ImGui::GetColorU32(ImGuiCol_Text), s_photo.note,
+                        nullptr, wrap);
+        }
+    }
+    ImGui::End();
+}
+
+/* The frame's drawing is photo mode's own window alone while it is up, and
+   in the frame it goes in, whose scene was drawn with its camera: the
+   menu bar, the panels, the overlays and every note of the game's are left
+   out, and only the help line and photo mode's notes go over the picture.
+   The textures ImGui asked for this frame are kept, so its font and images
+   stay as the renderer has them. */
+static void photoKeepOwnDrawing(ImDrawData *data) {
+    bool leaving = s_photo.leftThisFrame;
+    s_photo.leftThisFrame = false;
+    if ((!s_photo.on && !leaving) || data == nullptr) return;
+    ImGuiWindow *own = ImGui::FindWindowByName("###photomode");
+    ImDrawList *keep = (own != nullptr && own->WasActive) ? own->DrawList
+                                                          : nullptr;
+    bool found = false;
+    for (int i = 0; keep != nullptr && i < data->CmdLists.Size; i++) {
+        if (data->CmdLists[i] == keep) found = true;
+    }
+    data->CmdLists.resize(0);
+    data->TotalVtxCount = 0;
+    data->TotalIdxCount = 0;
+    data->CmdListsCount = 0;
+    if (found) {
+        data->CmdLists.push_back(keep);
+        data->CmdListsCount = 1;
+        data->TotalVtxCount = keep->VtxBuffer.Size;
+        data->TotalIdxCount = keep->IdxBuffer.Size;
+    }
+}
+
+/* The camera's hands this frame, from the keys, the pointer and the
+   controller, and what the scene is told. True while photo mode is up,
+   for the view to leave the rest of its input and drawing alone. */
+static bool photoSceneInput(ClientSim *cs, Scene3dView *view, float rx,
+                            float ry, float rw, float rh) {
+    (void)rx; (void)ry; (void)rw;
+    if (!s_photo.on) return false;
+    if (view == nullptr) return true;
+    ImGuiIO &io = ImGui::GetIO();
+    keyItems keys;
+    windowGetKeys(&keys);
+
+    /* The edges first, read every frame. */
+    bool saveKey    = view3dKeyDown(SDL_SCANCODE_F9);
+    bool homeKey    = view3dKeyDown(SDL_SCANCODE_HOME);
+    bool markersKey = view3dKeyDown(SDL_SCANCODE_M);
+    bool helpKey    = view3dKeyDown(SDL_SCANCODE_H);
+    GamepadPhoto pad;
+    bool havePad = inputGamepadReadPhoto(&pad);
+    bool padNow[PHOTO_PAD_BUTTONS];
+    photoPadButtons(&pad, padNow);
+    bool padEdge[PHOTO_PAD_BUTTONS];
+    for (int i = 0; i < PHOTO_PAD_BUTTONS; i++) {
+        padEdge[i] = padNow[i] && !s_photo.padWas[i];
+        s_photo.padWas[i] = padNow[i];
+    }
+    bool save    = (saveKey && !s_photo.saveWas) || padEdge[PHOTO_PAD_SAVE];
+    bool home    = (homeKey && !s_photo.homeWas) || padEdge[PHOTO_PAD_HOME];
+    bool markers = markersKey && !s_photo.markersWas;
+    bool help    = (helpKey && !s_photo.helpWas) || padEdge[PHOTO_PAD_HELP];
+    s_photo.saveWas = saveKey;
+    s_photo.homeWas = homeKey;
+    s_photo.markersWas = markersKey;
+    s_photo.helpWas = helpKey;
+    photoDrainPad();
+
+    if (markers) s_photo.markersHidden = !s_photo.markersHidden;
+    if (help) s_photo.helpHidden = !s_photo.helpHidden;
+    if (save) photoShoot();
+
+    Sdl3DrawScene3dPhoto say = {};
+    say.on = true;
+    say.markers = !s_photo.markersHidden;
+    say.zoom = 1.0f;
+
+    if (s_photo.kind != SCENE3D_PHOTO_FULL) {
+        /* The camera stays the game's, following the tank with no key of
+           the player's moving it. */
+        view3dMoveCamera(cs, view, &keys, false);
+        photoPointerForget();
+        sdl3DrawSetScene3dPhoto(&say);
+        return true;
+    }
+
+    Scene3dPhotoInput in = {};
+    in.dt = io.DeltaTime;
+    auto held = [](int sc) { return sc > 0 && view3dKeyDown(sc); };
+    if (held(SDL_SCANCODE_A) || held(SDL_SCANCODE_LEFT)  || held(keys.kiScrollLeft))  in.across -= 1.0f;
+    if (held(SDL_SCANCODE_D) || held(SDL_SCANCODE_RIGHT) || held(keys.kiScrollRight)) in.across += 1.0f;
+    if (held(SDL_SCANCODE_W) || held(SDL_SCANCODE_UP)    || held(keys.kiScrollUp))    in.ahead  += 1.0f;
+    if (held(SDL_SCANCODE_S) || held(SDL_SCANCODE_DOWN)  || held(keys.kiScrollDown))  in.ahead  -= 1.0f;
+    if (held(SDL_SCANCODE_Q)) in.turn -= 1.0f;
+    if (held(SDL_SCANCODE_E)) in.turn += 1.0f;
+    if (held(SDL_SCANCODE_R) || held(keys.kiOverviewZoomOut)) in.zoom += 1.0f;
+    if (held(SDL_SCANCODE_F) || held(keys.kiOverviewZoomIn))  in.zoom -= 1.0f;
+    if (held(keys.kiView3dSlideUp))   in.tilt += 1.0f;
+    if (held(keys.kiView3dSlideDown)) in.tilt -= 1.0f;
+    if (held(SDL_SCANCODE_Z)) in.lens -= 1.0f;
+    if (held(SDL_SCANCODE_X)) in.lens += 1.0f;
+    in.fast = held(SDL_SCANCODE_LSHIFT) || held(SDL_SCANCODE_RSHIFT);
+    in.home = home;
+    if (havePad) {
+        in.across += pad.lx;
+        in.ahead  -= pad.ly;
+        in.turn   += pad.rx;
+        in.tilt   += pad.ry;
+        if (pad.raise) in.zoom += 1.0f;
+        if (pad.lower) in.zoom -= 1.0f;
+        in.lens += pad.rt - pad.lt;
+        in.fast = in.fast || pad.fast;
+    }
+    in.dragX = s_photo.dragX;
+    in.dragY = s_photo.dragY;
+    in.panX = s_photo.panX;
+    in.panY = s_photo.panY;
+    {
+        /* A drag moves the ground under the pointer: the squares the
+           picture's height spans at the point looked at. */
+        float span = scene3dCameraGroundSpan(scene3dViewCamera(view));
+        in.pxPerSquare = span > 0.0f ? rh / span : 0.0f;
+    }
+    in.wheel = (int)SDL_roundf(s_photo.wheel);
+    s_photo.wheel -= (float)in.wheel;
+    s_photo.dragX = s_photo.dragY = 0.0f;
+    s_photo.panX = s_photo.panY = 0.0f;
+    scene3dPhotoStep(&s_photo.cam, &s_photo.limits, &in);
+
+    const Scene3dPhotoCam *shown = &s_photo.cam.shown;
+    float slide = 0.0f, lookPitch = 0.0f;
+    scene3dPhotoTiltPose(shown->tilt, &slide, &lookPitch);
+    say.camera = true;
+    say.slide = slide;
+    say.zoom = shown->zoom;
+    sdl3DrawSetScene3dPhoto(&say);
+    scene3dViewSetOffTank(view, true);
+    scene3dViewSetFocus(view, shown->x, shown->y, shown->heading);
+    scene3dViewSetFocusFirst(view, true);
+    scene3dViewLookKeep(view, true);
+    scene3dViewSetLookAngles(view, 0.0f, lookPitch);
+    scene3dViewSetLens(view, shown->lens);
+    return true;
+}
 #else
 /* No 3D view in this build, so nothing to switch (view3d_switch.h). */
 extern "C" void sdl3ImguiView3dSwitch(void) {}
+/* Nor any photo mode. */
+extern "C" bool sdl3ImguiPhotoModeOn(void) { return false; }
+extern "C" bool sdl3ImguiPhotoModeOffered(void) { return false; }
+extern "C" void sdl3ImguiPhotoModeEnter(void) {}
 extern "C" bool sdl3ImguiView3dSwitchEvent(const SDL_Event *ev) {
     (void)ev;
     return false;
@@ -11804,6 +12492,10 @@ static void renderMenuBar(ClientSim *cs) {
                                 sdl3DrawIsScene3d())) {
                 view3dSavePicture();
             }
+            if (ImGui::MenuItem(langGetText(STR_PHOTO_MODE), photoKeyName(),
+                                false, sdl3ImguiPhotoModeOffered())) {
+                sdl3ImguiPhotoModeEnter();
+            }
 #endif
             if (noOverviewMenu && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("%s", langGetText(STR_MENU_CLASSIC_MODE_TIP));
@@ -12938,6 +13630,24 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
            pixels outside the logical surface. Which window it came from is
            asked of the raw copy only because the conversion leaves the
            windowID alone either way. */
+#if defined(WINBOLO_SCENE3D)
+        /* Photo mode has the keys, the pointer, the wheel and the
+           controller: neither ImGui nor the game sees any of them, but for
+           a key or button let go, which ImGui is told of so nothing it saw
+           go down stays held. The window's own events, quitting and the
+           pop-outs' events go on as ever. */
+        if (s_photo.on && eventBelongsToMainWindow(&rawEv)) {
+            Scene3dPhotoEvent route = scene3dPhotoEventRoute(ev.type);
+            if (route != SCENE3D_PHOTO_EVENT_PASS) {
+                photoTakeEvent(&ev);
+                if (route == SCENE3D_PHOTO_EVENT_RELEASE) {
+                    ImGui_ImplSDL3_ProcessEvent(&ev);
+                }
+                continue;
+            }
+        }
+#endif
+
         if (!imguiKeySetupIsCapturingInGameKey() &&
             eventBelongsToMainWindow(&rawEv) &&
             pingOverlayHandleEvent(cs, &ev)) {
@@ -15004,6 +15714,9 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     ImGui::EndFrame();
     dialogDrawNavOutline();
     ImGui::Render();
+#if defined(WINBOLO_SCENE3D)
+    photoKeepOwnDrawing(ImGui::GetDrawData());
+#endif
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), s_renderer);
 
     /* Render pop-out windows */
@@ -15697,6 +16410,7 @@ bool sdl3ImguiWantsKeyboard(void) {
     st.allianceNotificationVisible = s_allianceVisible;  /* never suspends */
     st.voteVisible                 = false;              /* votes never suspend */
     st.appHasFocus                 = true;               /* input.c owns the OS-focus gate */
+    st.photoMode                   = sdl3ImguiPhotoModeOn();
     return gameInputSuspended(&st);
 }
 

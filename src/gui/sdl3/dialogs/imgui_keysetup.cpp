@@ -76,7 +76,7 @@ enum KeySetupField {
     ksQuickTree, ksQuickRoad, ksQuickWall, ksQuickPillbox, ksQuickMine,
     ksPushToTalk, ksMuteMic,
     ksView3d, ksView3dSlideUp, ksView3dSlideDown,
-    ksFrameGraph,
+    ksFrameGraph, ksPhotoMode,
     ksPause,
 };
 
@@ -124,6 +124,7 @@ static int *fieldPtr(KeySetupField f, keyItems *ki) {
         case ksView3dSlideUp:   return &ki->kiView3dSlideUp;
         case ksView3dSlideDown: return &ki->kiView3dSlideDown;
         case ksFrameGraph:  return &ki->kiFrameGraph;
+        case ksPhotoMode:       return &ki->kiPhotoMode;
         case ksPause:       return &ki->kiPause;
         default:            return nullptr;
     }
@@ -623,6 +624,7 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
             keyRow("3D view on / off",           ksView3d);
             keyRow("3D camera towards top-down", ksView3dSlideUp);
             keyRow("3D camera towards chase",    ksView3dSlideDown);
+            keyRow(langGetText(STR_PHOTO_KEYSETUP), ksPhotoMode);
 #endif
             endSection();
 

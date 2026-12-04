@@ -390,6 +390,7 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   cam->fovY = lerp(SCENE3D_CAM_CHASE_FOV, SCENE3D_CAM_TOP_FOV,
                    powf(s, SCENE3D_CAM_FOV_EASE)) *
               DEG_TO_RAD;
+  if (cam->lens > 0.0f && cam->lens < 1.0f) cam->fovY *= cam->lens;
   cam->distance = scene3dCameraRigDistance(s, item, cam->viewW, cam->viewH);
   cam->nearZ = lerp(SCENE3D_CAM_NEAR_CHASE, SCENE3D_CAM_NEAR_TOP, pullOut);
   cam->farZ = SCENE3D_CAM_FAR;

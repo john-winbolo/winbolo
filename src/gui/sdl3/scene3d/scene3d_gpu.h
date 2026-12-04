@@ -654,6 +654,23 @@ struct SDL_GPUTexture *scene3dGpuTargetColourTexture(
 bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
                                 const Scene3dGpuTarget *target,
                                 uint8_t *rgbaOut);
+/* The same copy without the wait, for a picture taken while frames go on
+ * being drawn: ReadStart hands the GPU a copy of the colour image as the
+ * frames handed to it so far leave it, into a buffer of the read's own, and
+ * returns at once. ReadPoll asks whether the copy is done: 1 with the
+ * width * height * 4 bytes (ReadWidth, ReadHeight) written to rgbaOut
+ * (or none, for a NULL rgbaOut, which only asks), 0 while it is still on
+ * its way, -1 when it failed. ReadDrop lets go of the
+ * read and its buffer, done or not. NULL when the copy could not be asked
+ * for. */
+typedef struct Scene3dGpuRead Scene3dGpuRead;
+Scene3dGpuRead *scene3dGpuTargetReadStart(Scene3dGpu *gpu,
+                                          const Scene3dGpuTarget *target);
+int scene3dGpuReadWidth(const Scene3dGpuRead *read);
+int scene3dGpuReadHeight(const Scene3dGpuRead *read);
+int scene3dGpuReadPoll(Scene3dGpu *gpu, Scene3dGpuRead *read,
+                       uint8_t *rgbaOut);
+void scene3dGpuReadDrop(Scene3dGpu *gpu, Scene3dGpuRead *read);
 /* Waits until the GPU has run every frame handed to it. A tool that draws
  * frame after frame to a target shows nothing on screen to pace it, and each
  * frame still waiting keeps its own copies of the targets: call this after a

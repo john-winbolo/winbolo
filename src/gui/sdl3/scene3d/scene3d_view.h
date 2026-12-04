@@ -624,6 +624,31 @@ void scene3dViewForgetEffects(Scene3dView *v);
  * Negative mapX for none. */
 void scene3dViewSetHoverSquare(Scene3dView *v, int mapX, int mapY);
 
+/* Photo mode's hands on the camera (scene3d_photo.h). SetLookAngles puts a look
+ * round where it is given, yaw radians to the right and pitch radians
+ * further above (below 0 lower), in place of adding to it as LookBy does.
+ * SetLens narrows the field of view to `share` of the rig's (0 or 1 for the
+ * rig's own, which a view starts with). SetGunsightShown leaves the
+ * gunsight's marker out of the picture while false; shown unless set.
+ * CameraPutBack makes the camera again what it was when copied from
+ * scene3dViewCamera, its easing and look round included. */
+void scene3dViewSetLookAngles(Scene3dView *v, float yaw, float pitch);
+void scene3dViewSetLens(Scene3dView *v, float share);
+void scene3dViewSetGunsightShown(Scene3dView *v, bool shown);
+void scene3dViewCameraPutBack(Scene3dView *v, const Scene3dCamera *saved);
+
+/* A copy of the last picture for saving, made on the GPU while the frames
+ * go on (scene3dGpuTargetReadStart): ShotStart asks for it, NULL when it
+ * cannot; ShotPoll is 1 once it is done, with *rgba a malloc'd width *
+ * height * 4 bytes of R, G, B, A, top row first, for the caller to free, 0
+ * while it is on its way and -1 when it failed; ShotDrop lets go of it,
+ * done or not, and must come before the view is destroyed. */
+struct Scene3dViewShot;
+struct Scene3dViewShot *scene3dViewShotStart(Scene3dView *v);
+int scene3dViewShotPoll(Scene3dView *v, struct Scene3dViewShot *shot,
+                        uint8_t **rgba, int *width, int *height);
+void scene3dViewShotDrop(Scene3dView *v, struct Scene3dViewShot *shot);
+
 /* Draws the scene for this snapshot at width x height pixels and returns the
  * finished picture as a texture of the renderer given at creation. dt is the
  * time since the last call in seconds and moves the camera. The texture

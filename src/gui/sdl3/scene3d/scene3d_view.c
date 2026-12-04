@@ -47,6 +47,7 @@
 #include "scene3d_ground.h"
 #include "scene3d_label_reach.h"
 #include "scene3d_overlay.h"
+#include "scene3d_photo.h"
 #include "scene3d_reveal.h"
 #include "scene3d_mesh.h"
 #include "scene3d_models.h"
@@ -507,6 +508,8 @@ struct Scene3dView {
   int             beamColours;
 
   int hoverX, hoverY;
+  /* Whether the gunsight's marker is left out (scene3dViewSetGunsightShown). */
+  bool  sightHidden;
   /* Where the gunsight's marker was drawn in the last picture: its middle
    * in map squares and its height over the ground there. */
   bool  sightDrawn;
@@ -1085,6 +1088,74 @@ void scene3dViewSetHoverSquare(Scene3dView *v, int mapX, int mapY) {
   } else {
     v->hoverX = mapX;
     v->hoverY = mapY;
+  }
+}
+
+void scene3dViewSetLookAngles(Scene3dView *v, float yaw, float pitch) {
+  if (v != NULL && isfinite(yaw) && isfinite(pitch)) {
+    v->camera.lookYaw = yaw;
+    v->camera.lookPitch = pitch;
+  }
+}
+
+void scene3dViewSetLens(Scene3dView *v, float share) {
+  if (v != NULL) {
+    v->camera.lens = (share > 0.0f && share < 1.0f) ? share : 0.0f;
+  }
+}
+
+void scene3dViewSetGunsightShown(Scene3dView *v, bool shown) {
+  if (v != NULL) {
+    v->sightHidden = !shown;
+  }
+}
+
+void scene3dViewCameraPutBack(Scene3dView *v, const Scene3dCamera *saved) {
+  if (v != NULL && saved != NULL) {
+    scene3dPhotoCameraPutBack(&v->camera, saved);
+  }
+}
+
+struct Scene3dViewShot *scene3dViewShotStart(Scene3dView *v) {
+  if (v == NULL || v->target == NULL || !v->haveLast) {
+    return NULL;
+  }
+  return (struct Scene3dViewShot *)scene3dGpuTargetReadStart(v->gpu,
+                                                             v->target);
+}
+
+int scene3dViewShotPoll(Scene3dView *v, struct Scene3dViewShot *shot,
+                        uint8_t **rgba, int *width, int *height) {
+  Scene3dGpuRead *read = (Scene3dGpuRead *)shot;
+  if (v == NULL || read == NULL || rgba == NULL) {
+    return -1;
+  }
+  int w = scene3dGpuReadWidth(read), h = scene3dGpuReadHeight(read);
+  if (w < 1 || h < 1) {
+    return -1;
+  }
+  int ready = scene3dGpuReadPoll(v->gpu, read, NULL);
+  if (ready != 1) {
+    return ready;
+  }
+  uint8_t *pixels = malloc((size_t)w * (size_t)h * 4);
+  if (pixels == NULL) {
+    return -1;
+  }
+  int done = scene3dGpuReadPoll(v->gpu, read, pixels);
+  if (done != 1) {
+    free(pixels);
+    return done;
+  }
+  *rgba = pixels;
+  if (width != NULL) *width = w;
+  if (height != NULL) *height = h;
+  return 1;
+}
+
+void scene3dViewShotDrop(Scene3dView *v, struct Scene3dViewShot *shot) {
+  if (shot != NULL) {
+    scene3dGpuReadDrop(v != NULL ? v->gpu : NULL, (Scene3dGpuRead *)shot);
   }
 }
 
@@ -3503,7 +3574,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
                      marked->pos[2]);
     }
 
-    if (self != NULL && in->haveGunsight) {
+    if (self != NULL && in->haveGunsight && !v->sightHidden) {
       float x = (float)in->gunsightX + (float)in->gunsightPx / 16.0f +
                 VIEW_GUNSIGHT_HALF;
       float z = (float)in->gunsightY + (float)in->gunsightPy / 16.0f +

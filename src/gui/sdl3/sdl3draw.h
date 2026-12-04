@@ -189,6 +189,29 @@ struct Scene3dView *sdl3DrawScene3dView(void);
    nothing to tell. */
 void sdl3DrawScene3dRequestPicture(const char *path);
 int  sdl3DrawScene3dTakePictureResult(void);
+/* Photo mode's say over the 3D frame (scene3d_photo.h), copied, or NULL, as
+   it starts, for none. While `on` the scene takes the whole window, outside
+   the touch layout, with no panel, ping or marker drawn over it. While
+   `camera` too the camera is photo mode's: at `slide` and `zoom`, turning
+   at once, never kept north up, and straight down at the top of the slide.
+   `markers` false leaves the gunsight's marker, the base beams and the grid
+   out of the scene. */
+typedef struct Sdl3DrawScene3dPhoto {
+  bool  on;
+  bool  camera;
+  float slide;
+  float zoom;
+  bool  markers;
+} Sdl3DrawScene3dPhoto;
+void sdl3DrawSetScene3dPhoto(const Sdl3DrawScene3dPhoto *photo);
+/* Photo mode's pictures: the 3D scene as the next frame draws it, read back
+   from the GPU over the frames after it and written as a PNG at path on a
+   thread of its own, so no frame waits for it. false, and nothing asked
+   for, while the 3D view is off or a picture is still on its way.
+   TakePhotoShotResult says how the last one went, once: 1 saved, -1 failed,
+   0 nothing to tell yet. */
+bool sdl3DrawScene3dPhotoShot(const char *path);
+int  sdl3DrawScene3dTakePhotoShotResult(void);
 /* The square the 3D view marks as under the mouse; negative for none. */
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY);
 /* Whether the game is paused, for the 3D view, whose picture of the world

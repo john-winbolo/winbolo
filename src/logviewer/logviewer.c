@@ -86,6 +86,9 @@
 #include "game_view.h"
 #include "game_view3d.h"
 #include "../gui/sdl3/view3d_setting.h"  /* the game's 3D View setting and its key */
+#if defined(LV_SCENE3D)
+#include "../gui/sdl3/scene3d/scene3d_photo.h"  /* scene3dPhotoFileName */
+#endif
 
 /* Platform abstraction */
 #include "platform/platform_config.h"
@@ -1332,6 +1335,10 @@ void lv_windowSaveLog(void) {
 /* Photo mode, and what it puts back when it goes off. */
 static bool   s_photoMode = FALSE;
 static bool   s_photoWas3d = FALSE;
+/* The replay was playing when photo mode came up and photo mode paused it,
+ * to play again when it goes; and the help line hidden by H. */
+static bool   s_photoPaused = FALSE;
+static bool   s_photoHelpHidden = FALSE;
 /* The view the game's 3D View setting says is put up at the first frame of
  * a log, when there is a renderer to ask whether it can be. */
 static bool s_view3dFromSetting = FALSE;
@@ -1993,7 +2000,6 @@ void lvHostSwitchView3d(void) {
 static int    s_photoWasCamera = LV_VIEW3D_CAMERA_FOLLOW;
 /* A picture asked for and not yet written: 0 for none, else its scale. */
 static int    s_pictureWanted = 0;
-static int    s_pictureCount = 0;
 /* A line of words over the top of the map for a few seconds. */
 static char   s_noteText[FILENAME_MAX + 64];
 static Uint64 s_noteUntil = 0;
@@ -2024,16 +2030,46 @@ void lvHostSetPhotoMode(bool on) {
         }
         lv_view3dSetCameraMode(LV_VIEW3D_CAMERA_FREE);
         s_photoMode = TRUE;
-        lvHostNote("Photo mode. F9 saves a picture, Shift+F9 one twice the "
-                   "size. F8 or Esc leaves.", 5000);
+        s_photoHelpHidden = FALSE;
+        /* The replay stands still while the picture is framed, as the
+         * Pause button stops it, and plays on after if it was playing. */
+        s_photoPaused = g_lv->playIsPlaying;
+        if (s_photoPaused) {
+            lv_windowPause();
+        }
+        s_noteUntil = 0;
     } else {
         s_photoMode = FALSE;
         lv_view3dSetCameraMode(s_photoWasCamera);
         if (!s_photoWas3d) {
             lvHostSetView3d(FALSE);
         }
+        if (s_photoPaused && g_lv != NULL && g_lv->isLoaded &&
+            !g_lv->playIsPlaying) {
+            lv_windowPlay();
+        }
+        s_photoPaused = FALSE;
         s_noteUntil = 0;
     }
+}
+
+/* The line along the top of the picture while photo mode is up: the help
+ * line, hidden by H, with a note over it for a few seconds after a
+ * picture. */
+static const char *lvHostPhotoLine(void) {
+    if (SDL_GetTicks() < s_noteUntil) {
+        return s_noteText;
+    }
+    if (s_photoMode && !s_photoHelpHidden) {
+        return langGetText(STR_PHOTO_LV_HELP);
+    }
+    return NULL;
+}
+
+/* Whether a file is there already, for a picture's name. */
+static bool lvHostPathTaken(const char *path, void *ctx) {
+    (void)ctx;
+    return SDL_GetPathInfo(path, NULL);
 }
 
 void lvHostSavePicture(int scale) {
@@ -2063,11 +2099,13 @@ static void lvHostWritePicture(void) {
     if (SDL_GetCurrentTime(&now)) {
         SDL_TimeToDateTime(now, &dt, true);
     }
-    SDL_snprintf(path, sizeof(path),
-                 "%s/winbolo-%04d%02d%02d-%02d%02d%02d-%d.png", dir, dt.year,
-                 dt.month, dt.day, dt.hour, dt.minute, dt.second,
-                 ++s_pictureCount);
-    if (lv_view3dSavePng(path, scale, &w, &h)) {
+    /* Named for the moment, never over a picture that is there. */
+    if (!scene3dPhotoFileName(path, sizeof(path), dir, dt.year, dt.month,
+                              dt.day, dt.hour, dt.minute, dt.second,
+                              lvHostPathTaken, NULL, NULL)) {
+        SDL_snprintf(note, sizeof(note), "The picture could not be saved to %s",
+                     dir);
+    } else if (lv_view3dSavePng(path, scale, &w, &h)) {
         SDL_snprintf(note, sizeof(note), "Saved a %d x %d picture to %s", w, h, path);
     } else {
         SDL_snprintf(note, sizeof(note), "The picture could not be saved to %s", path);
@@ -2461,6 +2499,12 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
         }
         if (sdlEvent.key.key == SDLK_F9 && lv_view3dIsOn()) {
             lvHostSavePicture((sdlEvent.key.mod & SDL_KMOD_SHIFT) ? 2 : 1);
+            return TRUE;
+        }
+        /* H hides photo mode's help line and brings it back. */
+        if (sdlEvent.key.key == SDLK_H && lvHostPhotoMode() &&
+            !lv_imgui_want_text_input()) {
+            s_photoHelpHidden = !s_photoHelpHidden;
             return TRUE;
         }
     }
@@ -3042,7 +3086,8 @@ static void lvHostRenderFrame(const char *overlay) {
             }
         }
 #if defined(LV_SCENE3D)
-        if (SDL_GetTicks() < s_noteUntil) {
+        const char *photoLine = lvHostPhotoLine();
+        if (photoLine != NULL) {
             float mapX, mapY, mapW, mapH;
             lvHostMapArea(&mapX, &mapY, &mapW, &mapH);
             if (lvHostPhotoMode()) {
@@ -3051,7 +3096,7 @@ static void lvHostRenderFrame(const char *overlay) {
                 mapX = mapY = 0.0f;
                 mapW = (float)winW;
             }
-            lv_imgui_center_message_at(s_noteText, mapX, mapY, mapW, 60.0f);
+            lv_imgui_center_message_at(photoLine, mapX, mapY, mapW, 60.0f);
         }
 #endif
         lvHostDrawLoadProgress();

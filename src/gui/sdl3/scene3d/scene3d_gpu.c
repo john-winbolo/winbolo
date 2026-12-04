@@ -2954,6 +2954,107 @@ bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
   return ok;
 }
 
+struct Scene3dGpuRead {
+  SDL_GPUTransferBuffer *transfer; /* its own, made for this read alone */
+  SDL_GPUFence          *fence;
+  int                    width, height;
+};
+
+Scene3dGpuRead *scene3dGpuTargetReadStart(Scene3dGpu *gpu,
+                                          const Scene3dGpuTarget *target) {
+  if (gpu == NULL || target == NULL || target->colour == NULL) {
+    return NULL;
+  }
+  Scene3dGpuRead *read = SDL_calloc(1, sizeof *read);
+  if (read == NULL) return NULL;
+  read->width = target->width;
+  read->height = target->height;
+  /* A buffer of its own for this one picture, released as soon as the bytes
+   * are out: never a shared one cycled, which keeps a full-size copy alive
+   * for each time it is cycled on some drivers. */
+  SDL_GPUTransferBufferCreateInfo tbInfo;
+  SDL_zero(tbInfo);
+  tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+  tbInfo.size = (Uint32)target->width * (Uint32)target->height * 4;
+  read->transfer = scene3dVramCreateTransfer(gpu->device, &tbInfo);
+  SDL_GPUCommandBuffer *cmd =
+      read->transfer != NULL ? SDL_AcquireGPUCommandBuffer(gpu->device) : NULL;
+  if (cmd != NULL) {
+    /* The colour image is the single-sample one the frame resolved into,
+     * and this command buffer goes after the frame's, so the copy reads the
+     * finished picture. */
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion src;
+    SDL_GPUTextureTransferInfo dst;
+    SDL_zero(src);
+    SDL_zero(dst);
+    src.texture = target->colour;
+    src.w = (Uint32)target->width;
+    src.h = (Uint32)target->height;
+    src.d = 1;
+    dst.transfer_buffer = read->transfer;
+    SDL_DownloadFromGPUTexture(copy, &src, &dst);
+    SDL_EndGPUCopyPass(copy);
+    read->fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+  }
+  if (read->fence == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: start a read: %s",
+                 SDL_GetError());
+    scene3dGpuReadDrop(gpu, read);
+    return NULL;
+  }
+  return read;
+}
+
+int scene3dGpuReadWidth(const Scene3dGpuRead *read) {
+  return read != NULL ? read->width : 0;
+}
+
+int scene3dGpuReadHeight(const Scene3dGpuRead *read) {
+  return read != NULL ? read->height : 0;
+}
+
+int scene3dGpuReadPoll(Scene3dGpu *gpu, Scene3dGpuRead *read,
+                       uint8_t *rgbaOut) {
+  if (gpu == NULL || read == NULL || read->fence == NULL) {
+    return -1;
+  }
+  /* Asked, not waited for: the frames go on being drawn meanwhile. */
+  if (!SDL_QueryGPUFence(gpu->device, read->fence)) {
+    return 0;
+  }
+  if (rgbaOut == NULL) {
+    return 1;
+  }
+  void *mapped = SDL_MapGPUTransferBuffer(gpu->device, read->transfer, false);
+  if (mapped == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: read a picture: %s",
+                 SDL_GetError());
+    return -1;
+  }
+  SDL_memcpy(rgbaOut, mapped,
+             (size_t)read->width * (size_t)read->height * 4);
+  SDL_UnmapGPUTransferBuffer(gpu->device, read->transfer);
+  return 1;
+}
+
+void scene3dGpuReadDrop(Scene3dGpu *gpu, Scene3dGpuRead *read) {
+  if (read == NULL) return;
+  if (gpu != NULL) {
+    if (read->fence != NULL) {
+      /* A copy not yet done is waited for before its buffer goes. After a
+       * poll that found it done this costs nothing; otherwise it comes only
+       * with a picture no longer wanted, its view going away. */
+      SDL_WaitForGPUFences(gpu->device, true, &read->fence, 1);
+      SDL_ReleaseGPUFence(gpu->device, read->fence);
+    }
+    if (read->transfer != NULL) {
+      scene3dVramReleaseTransfer(gpu->device, read->transfer);
+    }
+  }
+  SDL_free(read);
+}
+
 bool scene3dGpuWaitIdle(Scene3dGpu *gpu) {
   if (gpu == NULL) return false;
   if (!SDL_WaitForGPUIdle(gpu->device)) {

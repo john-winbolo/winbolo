@@ -590,6 +590,54 @@ SDL_Gamepad *inputGamepadGetActiveHandle(void) {
   return s_activeGamepad;
 }
 
+/* A stick past its deadzone, scaled so the deadzone's edge is 0 and full
+   reach 1; nothing inside it. */
+static void photoStick(float x, float y, float *outX, float *outY) {
+  float dist = sqrtf(x * x + y * y);
+  *outX = 0.0f;
+  *outY = 0.0f;
+  if (dist < SCROLL_DEADZONE) return;
+  float reach = (dist - SCROLL_DEADZONE) / (SCROLL_MAX_REACH - SCROLL_DEADZONE);
+  if (reach > 1.0f) reach = 1.0f;
+  *outX = x / dist * reach;
+  *outY = y / dist * reach;
+}
+
+bool inputGamepadReadPhoto(GamepadPhoto *out) {
+  if (out == NULL) return false;
+  memset(out, 0, sizeof *out);
+  float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
+  if (path_a_active()) {
+    steam_input_get_analog_action(SI_ANALOG_TANK_MOVE, &lx, &ly);
+    steam_input_get_analog_action(SI_ANALOG_MAP_SCROLL, &rx, &ry);
+    out->save  = steam_input_is_action_pressed(SI_ACTION_FIRE);
+    out->leave = steam_input_is_action_pressed(SI_ACTION_PAUSE);
+  } else if (s_activeGamepad != NULL) {
+    SDL_Gamepad *g = s_activeGamepad;
+    lx = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX) * AXIS_NORM;
+    ly = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY) * AXIS_NORM;
+    rx = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX) * AXIS_NORM;
+    ry = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) * AXIS_NORM;
+    float lt = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) * AXIS_NORM;
+    float rt = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) * AXIS_NORM;
+    out->lt = lt > 0.1f ? (lt > 1.0f ? 1.0f : lt) : 0.0f;
+    out->rt = rt > 0.1f ? (rt > 1.0f ? 1.0f : rt) : 0.0f;
+    out->save  = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_SOUTH);
+    out->home  = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_NORTH);
+    out->leave = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_EAST) ||
+                 SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_START);
+    out->raise = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    out->lower = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    out->fast  = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    out->help  = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_BACK);
+  } else {
+    return false;
+  }
+  photoStick(lx, ly, &out->lx, &out->ly);
+  photoStick(rx, ry, &out->rx, &out->ry);
+  return true;
+}
+
 /* Path B only for V1.  Phase 7B will translate Path A's
    ESteamInputType to a glyph atlas selector via a separate lookup;
    no need to forge an SDL_GamepadType here. */

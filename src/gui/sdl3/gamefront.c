@@ -4996,6 +4996,9 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
 #else
   keys->kiFrameGraph = 0;
 #endif
+  intToStr(DEFAULT_PHOTO_MODE, def, sizeof(def));
+  prefsGetString("KEYS", "Photo Mode", def, buff, FILENAME_MAX);
+  keys->kiPhotoMode = atoi(buff);
   intToStr(DEFAULT_OVERVIEW_ZOOMIN, def, sizeof(def));
   prefsGetString("KEYS", "Overview Zoom In", def, buff, FILENAME_MAX);
   keys->kiOverviewZoomIn = atoi(buff);
@@ -6037,6 +6040,8 @@ void gameFrontPutPrefs(keyItems *keys) {
 #if defined(WINBOLO_FRAME_GRAPH)
   frameGraphKeyWrite(keys->kiFrameGraph);
 #endif
+  intToStr(keys->kiPhotoMode, buff, sizeof(buff));
+  prefsSetString("KEYS", "Photo Mode", buff);
   intToStr(keys->kiOverviewZoomIn, buff, sizeof(buff));
   prefsSetString("KEYS", "Overview Zoom In", buff);
   intToStr(keys->kiOverviewZoomOut, buff, sizeof(buff));

@@ -308,6 +308,16 @@ static bool              gPrepLogoTried = FALSE;
    went: 1 saved, -1 failed, 0 nothing to tell. */
 static char          gScene3dPicturePath[FILENAME_MAX] = "";
 static int           gScene3dPictureResult = 0;
+/* Photo mode's say over the frame (sdl3DrawSetScene3dPhoto). */
+static Sdl3DrawScene3dPhoto gScene3dPhoto = { FALSE, FALSE, 0.0f, 1.0f, TRUE };
+/* Photo mode's picture: the path asked for, the read back from the GPU on
+   its way, and the writing thread's answer (0 none yet, 1 saved, -1 failed)
+   with whether a write is still going. */
+static char          gScene3dShotPath[FILENAME_MAX] = "";
+static bool          gScene3dShotWanted = FALSE;
+static struct Scene3dViewShot *gScene3dShot = NULL;
+static SDL_AtomicInt gScene3dShotResult;
+static SDL_AtomicInt gScene3dShotWriting;
 static unsigned int  gScene3dTilesGen   = 0;
 static Uint64        gScene3dLastNs     = 0;
 /* Whether the game is paused, as the client last said
@@ -2429,6 +2439,47 @@ void sdl3DrawSetScene3dPaused(bool paused) {
 #endif
 }
 
+void sdl3DrawSetScene3dPhoto(const Sdl3DrawScene3dPhoto *photo) {
+#if defined(WINBOLO_SCENE3D)
+  if (photo != NULL) {
+    gScene3dPhoto = *photo;
+  } else {
+    SDL_zero(gScene3dPhoto);
+    gScene3dPhoto.zoom = 1.0f;
+    gScene3dPhoto.markers = TRUE;
+  }
+#else
+  (void)photo;
+#endif
+}
+
+bool sdl3DrawScene3dPhotoShot(const char *path) {
+#if defined(WINBOLO_SCENE3D)
+  if (path == NULL || path[0] == '\0' || !gScene3dOn || gScene3dView == NULL ||
+      gScene3dShotWanted || gScene3dShot != NULL ||
+      SDL_GetAtomicInt(&gScene3dShotWriting) != 0) {
+    return FALSE;
+  }
+  SDL_strlcpy(gScene3dShotPath, path, sizeof(gScene3dShotPath));
+  SDL_SetAtomicInt(&gScene3dShotResult, 0);
+  gScene3dShotWanted = TRUE;
+  return TRUE;
+#else
+  (void)path;
+  return FALSE;
+#endif
+}
+
+int sdl3DrawScene3dTakePhotoShotResult(void) {
+#if defined(WINBOLO_SCENE3D)
+  int result = SDL_GetAtomicInt(&gScene3dShotResult);
+  if (result != 0) SDL_SetAtomicInt(&gScene3dShotResult, 0);
+  return result;
+#else
+  return 0;
+#endif
+}
+
 #if defined(WINBOLO_SCENE3D)
 /* Hands the 3D view the tile sheet the 2D views draw from, built again at
    the sheet's own scale, whenever the view is new or the skin has changed. */
@@ -3128,9 +3179,18 @@ static SDL_Texture *scene3dFrame(int w, int h) {
                                    : (float)(now - gScene3dLastNs) / 1.0e9f;
   if (dt > 0.25f) dt = 0.25f;
   gScene3dLastNs = now;
-  scene3dViewSetSlide(gScene3dView, gameFrontView3dSlide);
-  scene3dViewSetZoom(gScene3dView, scene3dCameraZoomAllowed(
-                                       gameFrontView3dZoom, gameFrontView3dSlide));
+  /* Photo mode's camera has its own slide and zoom, and leaves the player's
+     settings as they were. */
+  const bool photoCam = gScene3dPhoto.on && gScene3dPhoto.camera;
+  if (photoCam) {
+    scene3dViewSetSlide(gScene3dView, gScene3dPhoto.slide);
+    scene3dViewSetZoom(gScene3dView, gScene3dPhoto.zoom);
+  } else {
+    scene3dViewSetSlide(gScene3dView, gameFrontView3dSlide);
+    scene3dViewSetZoom(gScene3dView,
+                       scene3dCameraZoomAllowed(gameFrontView3dZoom,
+                                                gameFrontView3dSlide));
+  }
   /* No ring on the ground under the player's own tank: the camera is on it
      already. */
   scene3dViewSetMarkedPlayer(gScene3dView, SCENE3D_VIEW_MARK_NONE);
@@ -3151,12 +3211,22 @@ static SDL_Texture *scene3dFrame(int w, int h) {
                             ? gameFrontView3dQuality
                             : SCENE3D_VIEW_QUALITY_HIGH);
   scene3dViewSetDetail(gScene3dView, &detail);
-  scene3dViewSetBaseBeams(gScene3dView, gameFrontView3dHudBaseBeams);
-  scene3dViewSetGrid(gScene3dView, gameFrontView3dGrid);
+  const bool markers = !gScene3dPhoto.on || gScene3dPhoto.markers;
+  scene3dViewSetBaseBeams(gScene3dView,
+                          gameFrontView3dHudBaseBeams && markers);
+  scene3dViewSetGrid(gScene3dView, gameFrontView3dGrid && markers);
+  scene3dViewSetGunsightShown(gScene3dView, markers);
   scene3dViewSetShake(gScene3dView, gameFrontView3dShake);
-  scene3dViewSetCameraNorthUp(gScene3dView, gameFrontView3dNorthUp);
-  scene3dViewSetCameraTopPitch(gScene3dView, gameFrontView3dTopAngle);
-  scene3dViewSetCameraTurnTime(gScene3dView, gameFrontView3dTurnTime);
+  if (photoCam) {
+    /* Turned by the player alone, at once, and straight down at the top. */
+    scene3dViewSetCameraNorthUp(gScene3dView, FALSE);
+    scene3dViewSetCameraTopPitch(gScene3dView, SCENE3D_CAM_TOP_PITCH);
+    scene3dViewSetCameraTurnTime(gScene3dView, 0.0f);
+  } else {
+    scene3dViewSetCameraNorthUp(gScene3dView, gameFrontView3dNorthUp);
+    scene3dViewSetCameraTopPitch(gScene3dView, gameFrontView3dTopAngle);
+    scene3dViewSetCameraTurnTime(gScene3dView, gameFrontView3dTurnTime);
+  }
   scene3dViewSetClouds(gScene3dView, gameFrontView3dClouds);
   scene3dViewSetCloudsOverhead(gScene3dView, gameFrontView3dCloudsOverhead);
   {
@@ -3184,7 +3254,11 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dFeedDamage();
   scene3dFeedDeadBases();
   scene3dFeedTankPictures();
-  scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
+  if (gScene3dPhoto.on) {
+    scene3dViewSetHoverSquare(gScene3dView, -1, -1);
+  } else {
+    scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
+  }
   scene3dViewSetPaused(gScene3dView, gScene3dPaused);
   SDL_Texture *scene =
       scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
@@ -3235,6 +3309,92 @@ static void scene3dSavePicture(SDL_Texture *scene, int w, int h) {
   }
   gScene3dPicturePath[0] = '\0';
   gScene3dPictureResult = saved ? 1 : -1;
+}
+
+/* A photo mode picture on its way to its file, owned by the thread that
+   writes it. */
+typedef struct Scene3dShotWrite {
+  uint8_t *rgba;
+  int      w, h;
+  char     path[FILENAME_MAX];
+} Scene3dShotWrite;
+
+static int SDLCALL scene3dShotWriteThread(void *data) {
+  Scene3dShotWrite *job = data;
+  bool saved = FALSE;
+  SDL_Surface *rgba = SDL_CreateSurfaceFrom(job->w, job->h,
+                                            SDL_PIXELFORMAT_RGBA32, job->rgba,
+                                            job->w * 4);
+  /* Without the scene's alpha, as the menu's pictures are written. */
+  SDL_Surface *opaque = rgba != NULL
+                            ? SDL_ConvertSurface(rgba, SDL_PIXELFORMAT_RGB24)
+                            : NULL;
+  if (opaque != NULL) {
+    saved = SDL_SavePNG(opaque, job->path);
+    if (!saved) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                  "photo mode: could not write %s: %s", job->path,
+                  SDL_GetError());
+    }
+    SDL_DestroySurface(opaque);
+  }
+  SDL_DestroySurface(rgba);
+  SDL_free(job->rgba);
+  SDL_free(job);
+  SDL_SetAtomicInt(&gScene3dShotResult, saved ? 1 : -1);
+  SDL_SetAtomicInt(&gScene3dShotWriting, 0);
+  return 0;
+}
+
+/* Starts the picture asked for from the scene just drawn, and moves one
+   already on its way along: once the GPU has copied it out, it is handed to
+   a thread to be written. Called once a frame. */
+static void scene3dPhotoShotStep(bool drawn) {
+  if (gScene3dView == NULL) return;
+  if (gScene3dShotWanted && drawn && gScene3dShot == NULL) {
+    gScene3dShotWanted = FALSE;
+    gScene3dShot = scene3dViewShotStart(gScene3dView);
+    if (gScene3dShot == NULL) {
+      SDL_SetAtomicInt(&gScene3dShotResult, -1);
+    }
+    return;
+  }
+  if (gScene3dShot == NULL) return;
+  uint8_t *rgba = NULL;
+  int w = 0, h = 0;
+  int done = scene3dViewShotPoll(gScene3dView, gScene3dShot, &rgba, &w, &h);
+  if (done == 0) return;
+  scene3dViewShotDrop(gScene3dView, gScene3dShot);
+  gScene3dShot = NULL;
+  Scene3dShotWrite *job = done > 0 ? SDL_calloc(1, sizeof *job) : NULL;
+  if (job == NULL) {
+    SDL_free(rgba);
+    SDL_SetAtomicInt(&gScene3dShotResult, -1);
+    return;
+  }
+  job->rgba = rgba;
+  job->w = w;
+  job->h = h;
+  SDL_strlcpy(job->path, gScene3dShotPath, sizeof(job->path));
+  SDL_SetAtomicInt(&gScene3dShotWriting, 1);
+  SDL_Thread *thread =
+      SDL_CreateThread(scene3dShotWriteThread, "photo-write", job);
+  if (thread == NULL) {
+    /* No thread to be had: written here, once. */
+    scene3dShotWriteThread(job);
+  } else {
+    SDL_DetachThread(thread);
+  }
+}
+
+/* A picture still on its way from the GPU goes with its view. */
+static void scene3dPhotoShotForget(void) {
+  if (gScene3dShot != NULL) {
+    scene3dViewShotDrop(gScene3dView, gScene3dShot);
+    gScene3dShot = NULL;
+    SDL_SetAtomicInt(&gScene3dShotResult, -1);
+  }
+  gScene3dShotWanted = FALSE;
 }
 
 /* Smart pings over the 3D picture, which has been blitted to dest: each one
@@ -3380,6 +3540,7 @@ static void scene3dDrawDeathBlackout(const SDL_FRect *dest) {
 }
 
 static void scene3dDestroyView(void) {
+  scene3dPhotoShotForget();
   scene3dViewDestroy(gScene3dView);
   gScene3dView = NULL;
   /* Its tanks' pictures went with it. */
@@ -4552,6 +4713,19 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
     w             = gTabletVpW;
     h             = gTabletVpH;
   }
+#if defined(WINBOLO_SCENE3D)
+  /* Photo mode's picture takes the whole window, under the menu bar's place
+     too, outside the touch layout (where photo mode is not offered). */
+  const bool photoWhole = gScene3dPhoto.on && gScene3dOn && !inTablet;
+  if (photoWhole) {
+    mapX          = 0.0f;
+    menuBarHeight = 0.0f;
+    w             = ww;
+    h             = wh;
+  }
+#else
+  const bool photoWhole = FALSE;
+#endif
   if (w < 1 || h < 1) return;
 
   /* The classic draw loads the atlas lazily on its way past; this branch
@@ -4592,12 +4766,13 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   OverviewHudLayout hud;
   /* The tablet layout has its own controls, status grids and newswire round
      the game view, so the map there carries no HUD of its own. */
-  bool haveHud = !inTablet && overviewHudLayout(w, h, voiceWanted, &hud);
+  bool haveHud = !inTablet && !photoWhole &&
+                 overviewHudLayout(w, h, voiceWanted, &hud);
 #if defined(WINBOLO_SCENE3D)
   /* The full screen map goes without its panels in a window too small for
      them at a scale that reads well, since the classic view is a key away.
      The 3D view is played in, so it takes them smaller over not at all. */
-  if (!haveHud && !inTablet && gScene3dOn) {
+  if (!haveHud && !inTablet && !photoWhole && gScene3dOn) {
     haveHud = overviewHudLayoutMinScale(w, h, voiceWanted,
                                         SCENE3D_HUD_MIN_SCALE, &hud);
   }
@@ -4716,6 +4891,7 @@ void sdl3DrawFlushOverviewInWindow(void) {
   if (sceneTex != NULL && gScene3dPicturePath[0] != '\0') {
     scene3dSavePicture(sceneTex, w, h);
   }
+  scene3dPhotoShotStep(sceneTex != NULL);
   /* From the start of the fade the map has the pointer, and the panels, the
      pings and the blackout are its own. */
   scene3dMarks = !(handover && show.mapHasInput);
@@ -4775,8 +4951,11 @@ void sdl3DrawFlushOverviewInWindow(void) {
     SDL_RenderTexture(gRenderer, tex, NULL, &dest);
 #if defined(WINBOLO_SCENE3D)
     if (sceneTex != NULL && scene3dMarks) {
-      scene3dDrawPings(&dest);
-      scene3dDrawScnMarkers(&dest);
+      /* Photo mode's picture has nothing over it but the black of a death. */
+      if (!gScene3dPhoto.on) {
+        scene3dDrawPings(&dest);
+        scene3dDrawScnMarkers(&dest);
+      }
       scene3dDrawDeathBlackout(&dest);
     }
     if (mapOverTex != NULL) {

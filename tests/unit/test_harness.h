@@ -5893,6 +5893,17 @@ int run_skin_scene3d_chimney_smoke(void);
  * replay's pace (test_scene3d_pause.c). */
 int run_scene3d_world_clock_pause(void);
 int run_scene3d_world_clock_replay(void);
+/* The 3D view's photo mode: where it may be had, its pause, its camera and
+ * limits, the camera put back, the pictures' names, the events it keeps
+ * from the game and the still world (test_scene3d_photo.c). */
+int run_scene3d_photo_kind(void);
+int run_scene3d_photo_pause(void);
+int run_scene3d_photo_limits(void);
+int run_scene3d_photo_step(void);
+int run_scene3d_photo_put_back(void);
+int run_scene3d_photo_file_name(void);
+int run_scene3d_photo_no_orders(void);
+int run_scene3d_photo_still(void);
 int run_scene3d_pause_effects(void);
 int run_scene3d_pause_no_gap(void);
 int run_scene3d_pause_ambient(void);
