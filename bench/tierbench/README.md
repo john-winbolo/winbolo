@@ -1,5 +1,19 @@
 # Tier bench (8v8 and 4v4)
 
+## Start here (agent: read this first)
+
+The current job is rounds 5 and 6: `place_r=2` on DH-Oil Rig, 400 games
+at 4v4 and 400 games at 8v8. Do one of these, then stop reading:
+
+- This machine has run the bench before (`bench/tierbench/results/` has
+  games, or a runner is running): do the prompt in "Round 5-6 (Dec 4)"
+  below.
+- This machine has never run the bench: do the prompt in "Quick start"
+  below. It builds the server and runs the round 5-6 jobs.
+
+The machine number `<N>` is in the user's message. If it is not, ask for it.
+The other sections are for reference only. Do not run old rounds.
+
 ## Quick start: one prompt for Claude Code
 
 You do not need to read the rest of this file. On each machine, open Claude
