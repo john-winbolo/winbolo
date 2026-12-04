@@ -1238,6 +1238,8 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     src/gui/sdl3/cursor.c
     src/gui/ios/imgui_ios.cpp
     src/gui/sdl3/gamefront.c
+    # The System Info window's graphics card rows: none on iOS.
+    src/gui/sdl3/gpu_usage.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
@@ -2141,6 +2143,10 @@ set(CLIENT_SOURCES
     src/gui/sdl3/scenario_marker.c
     src/gui/sdl3/cursor.c src/gui/sdl3/flags.c src/gui/sdl3/dns_lookups.c
     src/gui/sdl3/winbolo.c src/gui/sdl3/gamefront.c
+    # The System Info window's graphics card figures from the operating
+    # system: the reading thread, and each system's own way of asking
+    # (each file builds to nothing elsewhere).
+    src/gui/sdl3/gpu_usage.c src/gui/sdl3/gpu_usage_win.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
@@ -2410,7 +2416,10 @@ if(WIN32)
         src/res/winbolo.rc
     )
     set_target_properties(WinBolo PROPERTIES WIN32_EXECUTABLE TRUE)
-    target_link_libraries(WinBolo PRIVATE ws2_32 winmm user32 comctl32 dbghelp)
+    # pdh: the GPU Engine performance counters, and dxgi: the video memory
+    # query, both for the System Info window's graphics card rows.
+    target_link_libraries(WinBolo PRIVATE ws2_32 winmm user32 comctl32 dbghelp
+                          pdh dxgi)
     target_compile_options(WinBolo PRIVATE -fcommon)
     if(MSVC)
         target_link_options(WinBolo PRIVATE "/SUBSYSTEM:WINDOWS,10.0" "/MANIFEST:NO")
@@ -4745,6 +4754,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The CPU Usage rows of the System Info panel: the percentages of a
     # sample and the time a slice keeps once the slices inside it are out.
     tests/unit/test_client_frontend_cpu.c
+    # The System Info panel's graphics card figures from the system: which
+    # rows show, and that nothing is made up where there is none.
+    src/gui/sdl3/gpu_usage.c src/gui/sdl3/gpu_usage_win.c
+    tests/unit/test_gpu_usage.c
     tests/unit/test_client_frontend_pause.c
     tests/unit/test_client_pause_control.c
     tests/unit/test_await_join.c
@@ -5939,7 +5952,7 @@ target_link_libraries(WinBoloUnitTests PRIVATE
     imgui_backends)
 
 if(WIN32)
-    target_link_libraries(WinBoloUnitTests PRIVATE ws2_32 winmm user32)
+    target_link_libraries(WinBoloUnitTests PRIVATE ws2_32 winmm user32 pdh dxgi)
     target_compile_options(WinBoloUnitTests PRIVATE -fcommon)
     # 8 MB stack, matching the Linux default.
     #
@@ -7887,6 +7900,9 @@ set(_unit_test_names
     client_frontend_cpu_window
     client_frontend_cpu_wait
     client_frontend_cpu_wait_slice
+    gpu_usage_rows
+    gpu_usage_engine_match
+    gpu_usage_source_none
     cmd_stdin_player_pause_ops
     loopback_player_pause_two_clients
     loopback_player_pause_survives_time_limit

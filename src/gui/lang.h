@@ -3624,6 +3624,22 @@
 #define STR_DLGSYSINFO_DRAWING_TIP               4214
 #define STR_DLGSYSINFO_GPU_WAIT                  4215
 #define STR_DLGSYSINFO_GPU_WAIT_TIP              4216
+/* The Graphics card block's figures from the operating system
+ * (gpu_usage.h), each with its tooltip, and the card they are for. */
+#define STR_DLGSYSINFO_GPU_USE                   4217
+#define STR_DLGSYSINFO_GPU_USE_TIP               4218
+#define STR_DLGSYSINFO_GPU_BUSY                  4219
+#define STR_DLGSYSINFO_GPU_BUSY_TIP              4220
+#define STR_DLGSYSINFO_GPU_LOCAL                 4221
+#define STR_DLGSYSINFO_GPU_LOCAL_TIP             4222
+#define STR_DLGSYSINFO_GPU_SHARED                4223
+#define STR_DLGSYSINFO_GPU_SHARED_TIP            4224
+#define STR_DLGSYSINFO_GPU_BUDGET                4225
+#define STR_DLGSYSINFO_GPU_CARDMEM               4226
+#define STR_DLGSYSINFO_GPU_CARDMEM_TIP           4227
+#define STR_DLGSYSINFO_GPU_CARD                  4228
+#define STR_DLGSYSINFO_GPU_CARD_TIP              4229
+#define STR_DLGSYSINFO_GPU_CARD_GUESS            4230
 
 /* The Scenario Text window: the status line and the announcement a
  * scenario or mod shows, in a window the player moves and resizes. 2905 to

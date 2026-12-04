@@ -119,7 +119,8 @@ extern "C" {
 #include "client_frontend_pause_control.h"  /* clientFrontPauseControl */
 #include "client_frontend_common.h"  /* clientFrontPopupPausesGame */
 #include "tutorial_maps.h"           /* tutorialMapsPopupMayOpen */
-#include "client_frontend_cpu.h"  /* clientFrontCpuGet: the CPU Usage rows */
+#include "client_frontend_cpu.h"
+#include "gpu_usage.h"            /* the Graphics card block's system figures */  /* clientFrontCpuGet: the CPU Usage rows */
 
 /* Include input.h for keyItems — SDL3 already included, safe here */
 extern "C" {
@@ -4708,27 +4709,6 @@ static void sysInfoGraphReset(void) {
     s_sysMemLastTick = 0;
 }
 
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-/* Re-read the figures when the last read is older than the period, or when
- * the game changed between hosted and joined since it. The accessor takes
- * the server mutex itself, so the hosted server's tick on the timer thread
- * is not running while it reads. */
-static void sysInfoMemorySample(ServerSim *spSim) {
-    uint32_t now = (uint32_t)SDL_GetTicks();
-    bool hosting = (spSim != NULL);
-    if (s_sysMemValid && hosting == s_sysMemHosting &&
-        now - s_sysMemLastTick < SYS_MEM_PERIOD_MS) return;
-    s_sysMemLastTick = now;
-    s_sysMemHosting  = hosting;
-    if (hosting) {
-        serverSimGetMemoryInfo(spSim, &s_sysMem);
-    } else {
-        memset(&s_sysMem, 0, sizeof(s_sysMem));
-        (void)serverSimReadProcessMemory(&s_sysMem.process);
-    }
-    s_sysMemValid = true;
-}
-
 /* One memory figure in the largest unit that keeps it at 1 or more, to
  * three significant figures: "812 KB", "12.3 MB", "3.18 TB". Virtual sizes
  * run to millions of MB, which are hard to read as one long number. The
@@ -4748,6 +4728,27 @@ static const char *sysInfoMemSize(char *buf, size_t bufSize, bool have,
     else if (v >= 10.0)       snprintf(buf, bufSize, "%.1f %s", v, units[u]);
     else                      snprintf(buf, bufSize, "%.2f %s", v, units[u]);
     return buf;
+}
+
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+/* Re-read the figures when the last read is older than the period, or when
+ * the game changed between hosted and joined since it. The accessor takes
+ * the server mutex itself, so the hosted server's tick on the timer thread
+ * is not running while it reads. */
+static void sysInfoMemorySample(ServerSim *spSim) {
+    uint32_t now = (uint32_t)SDL_GetTicks();
+    bool hosting = (spSim != NULL);
+    if (s_sysMemValid && hosting == s_sysMemHosting &&
+        now - s_sysMemLastTick < SYS_MEM_PERIOD_MS) return;
+    s_sysMemLastTick = now;
+    s_sysMemHosting  = hosting;
+    if (hosting) {
+        serverSimGetMemoryInfo(spSim, &s_sysMem);
+    } else {
+        memset(&s_sysMem, 0, sizeof(s_sysMem));
+        (void)serverSimReadProcessMemory(&s_sysMem.process);
+    }
+    s_sysMemValid = true;
 }
 
 static void sysInfoMemLists(const ServerSimListCounts *c) {
@@ -4850,6 +4851,19 @@ static void sysInfoVram3d(const Scene3dVramFigures *f) {
  * wait is from the CPU rows' sample (client_frontend_cpu.h). */
 static void renderSysInfoGraphics(const ClientFrontCpuFigures *cpu) {
     const bool haveWait = cpu->valid && cpu->haveWait;
+    GpuUsageFigures sys;
+    bool rows[GPU_USAGE_ROWS];
+    {
+        SDL_GPUDevice *device = sdl3DrawGetGpuDevice();
+        const char *name = NULL;
+        if (device != NULL) {
+            name = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(device),
+                                         SDL_PROP_GPU_DEVICE_NAME_STRING, NULL);
+        }
+        gpuUsageWanted(name);
+    }
+    gpuUsageGet(&sys);
+    const int sysRows = gpuUsageRows(&sys, rows);
 #if defined(WINBOLO_SCENE3D)
     Scene3dVramFigures vram;
     scene3dVramGet(&vram);
@@ -4857,13 +4871,57 @@ static void renderSysInfoGraphics(const ClientFrontCpuFigures *cpu) {
 #else
     const bool haveVram3d = false;
 #endif
-    if (!haveWait && !haveVram3d) return;
+    if (!haveWait && !haveVram3d && sysRows == 0) return;
     ImGui::Separator();
     ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_GPU));
+    if (sysRows > 0 && sys.card[0] != '\0') {
+        ImGui::Text("  %s %s%s", langGetText(STR_DLGSYSINFO_GPU_CARD), sys.card,
+                    sys.cardIsGames ? "" : langGetText(STR_DLGSYSINFO_GPU_CARD_GUESS));
+        sysInfoTip(STR_DLGSYSINFO_GPU_CARD_TIP);
+    }
+    char a[32], b[32];
+    if (rows[GPU_USAGE_ROW_USAGE]) {
+        ImGui::Text("  %s %.1f %%", langGetText(STR_DLGSYSINFO_GPU_USE), sys.usagePct);
+        sysInfoTip(STR_DLGSYSINFO_GPU_USE_TIP);
+    }
+    if (rows[GPU_USAGE_ROW_USAGE_CARD]) {
+        ImGui::Text("  %s %.1f %%", langGetText(STR_DLGSYSINFO_GPU_BUSY), sys.usagePct);
+        sysInfoTip(STR_DLGSYSINFO_GPU_BUSY_TIP);
+    }
     if (haveWait) {
         ImGui::Text("  %s %.2f ms (%.1f %%)", langGetText(STR_DLGSYSINFO_GPU_WAIT),
                     cpu->waitMsPerFrame, cpu->waitPct);
         sysInfoTip(STR_DLGSYSINFO_GPU_WAIT_TIP);
+    }
+    if (rows[GPU_USAGE_ROW_LOCAL]) {
+        if (sys.haveLocalBudget) {
+            ImGui::Text("  %s %s (%s %s)", langGetText(STR_DLGSYSINFO_GPU_LOCAL),
+                        sysInfoMemSize(a, sizeof(a), true, sys.localBytes),
+                        langGetText(STR_DLGSYSINFO_GPU_BUDGET),
+                        sysInfoMemSize(b, sizeof(b), true, sys.localBudget));
+        } else {
+            ImGui::Text("  %s %s", langGetText(STR_DLGSYSINFO_GPU_LOCAL),
+                        sysInfoMemSize(a, sizeof(a), true, sys.localBytes));
+        }
+        sysInfoTip(STR_DLGSYSINFO_GPU_LOCAL_TIP);
+    }
+    if (rows[GPU_USAGE_ROW_SHARED]) {
+        if (sys.haveSharedBudget) {
+            ImGui::Text("  %s %s (%s %s)", langGetText(STR_DLGSYSINFO_GPU_SHARED),
+                        sysInfoMemSize(a, sizeof(a), true, sys.sharedBytes),
+                        langGetText(STR_DLGSYSINFO_GPU_BUDGET),
+                        sysInfoMemSize(b, sizeof(b), true, sys.sharedBudget));
+        } else {
+            ImGui::Text("  %s %s", langGetText(STR_DLGSYSINFO_GPU_SHARED),
+                        sysInfoMemSize(a, sizeof(a), true, sys.sharedBytes));
+        }
+        sysInfoTip(STR_DLGSYSINFO_GPU_SHARED_TIP);
+    }
+    if (rows[GPU_USAGE_ROW_CARD_MEM]) {
+        ImGui::Text("  %s %s / %s", langGetText(STR_DLGSYSINFO_GPU_CARDMEM),
+                    sysInfoMemSize(a, sizeof(a), true, sys.cardUsed),
+                    sysInfoMemSize(b, sizeof(b), true, sys.cardTotal));
+        sysInfoTip(STR_DLGSYSINFO_GPU_CARDMEM_TIP);
     }
 #if defined(WINBOLO_SCENE3D)
     if (haveVram3d) sysInfoVram3d(&vram);
@@ -16556,6 +16614,9 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
 
 void sdl3ImguiCleanup(void) {
     s_debugShotsGameGone = true;
+    /* The System Info window's reading thread: started again when the
+       window next asks. */
+    gpuUsageShutdown();
     if (!s_window) return;
     /* Runs on return-to-lobby, end-of-game and process exit, so it is the last
        chance to drop the in-window map view: neither the lobby nor the next
