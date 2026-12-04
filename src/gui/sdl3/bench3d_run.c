@@ -33,6 +33,7 @@
 #include "bench3d_rec.h"
 #include "bg_game3d.h"
 #include "frame_graph.h"
+#include "frame_limit.h"
 #include "map_preview_3d.h"
 #include "map_preview_cam.h"
 #include "map_preview_view.h"
@@ -474,6 +475,7 @@ bool bench3dRunStart(SDL_Renderer *renderer, const Bench3dRunSpec *runs,
   {
     int now = 0;
     bool off = SDL_SetRenderVSync(renderer, SDL_RENDERER_VSYNC_DISABLED);
+    if (off) frameLimitPresentUncapped(renderer);
     s_run.vsyncStayedOn =
         !off || (SDL_GetRenderVSync(renderer, &now) &&
                  now != SDL_RENDERER_VSYNC_DISABLED);
@@ -617,6 +619,7 @@ void bench3dRunStop(void) {
   }
   if (s_run.haveVsync && s_run.renderer != NULL) {
     SDL_SetRenderVSync(s_run.renderer, s_run.savedVsync);
+    frameLimitPresentRestore(s_run.renderer);
   }
   free(s_run.map);
   s_run.map = NULL;

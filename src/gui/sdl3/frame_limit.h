@@ -18,8 +18,11 @@
  *
  * Two rules to keep when changing this module or its callers:
  *
- *  - This is the only place that changes vsync on the game's renderer after
- *    sdl3DrawSetup creates it.
+ *  - This is the only place that changes vsync, or the swapchain's present
+ *    mode, on the game's renderer after sdl3DrawSetup creates it, except
+ *    the 3D benchmark: it turns vsync off for its runs and puts it back
+ *    after them, and calls frameLimitPresentUncapped and
+ *    frameLimitPresentRestore when it does.
  *  - Vsync and the pacer are never both in force. With vsync on, no function
  *    here waits; a wait runs only after the renderer has accepted vsync off.
  *    Both at once makes frames miss refreshes.
@@ -35,6 +38,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+struct SDL_Renderer;
 
 /* Work done between the slices of a wait. Returns true when the wait must
  * end now. */
@@ -66,6 +71,23 @@ void frameLimitLeave(void);
 
 /* Returns true between frameLimitEnter and frameLimitLeave. */
 bool frameLimitIsEntered(void);
+
+/* Called by code outside this module straight after it has turned vsync off
+ * on renderer to draw frames as fast as they come (the 3D benchmark). When
+ * renderer is SDL's GPU renderer on the direct3d12 driver, sets the
+ * swapchain to the immediate present mode, as the choice Unlimited does:
+ * the mailbox mode that renderer uses for vsync off waits for the display's
+ * refresh in full screen on Direct3D 12. Does nothing for any other renderer
+ * or driver. */
+void frameLimitPresentUncapped(struct SDL_Renderer *renderer);
+
+/* Called by that code straight after it has put vsync back as it was. When
+ * entered with vsync off for the choice, sets the present mode the choice
+ * uses on Direct3D 12 again (immediate for Unlimited, mailbox for a wait),
+ * since the renderer skips a vsync off that matches what it set last. With
+ * vsync on, or when not entered, does nothing: the renderer applies vsync
+ * on itself. */
+void frameLimitPresentRestore(struct SDL_Renderer *renderer);
 
 /* Called when the player picks another choice, and again with the same
  * choice when the window moves to another display or the display's mode
