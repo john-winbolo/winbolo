@@ -34,6 +34,7 @@
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
 #include "imgui_nav_outline.h"
+#include "imgui_settings_rows.h"
 #include "imgui_controller_prompt.h"
 #include "dialog_footer.h"
 #include "workshop_publish_modal.h"  /* declarations only; the calls are
@@ -256,10 +257,12 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
         /* Refresh the buffer from gameFront in case WBN login just set it */
         gameFrontGetPlayerName(s_playerNameBuf);
     }
-    ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_PLAYERNAME));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(dialogFontW(200.0f));
+    char applyBuf[64];
+    snprintf(applyBuf, sizeof(applyBuf), "%s##name", langGetText(STR_DLGSETTINGS_APPLY));
     if (wbnActive) ImGui::BeginDisabled();
+    /* The name and its Apply button share the control column. */
+    settingsRowLabel(langGetText(STR_DLGSETTINGS_PLAYERNAME));
+    settingsRowSplitForButton(applyBuf);
     if (ImGui::InputText("##playerName", s_playerNameBuf, PLAYER_NAME_LEN,
                          ImGuiInputTextFlags_EnterReturnsTrue)) {
         s_playerNameBuf[PLAYER_NAME_LAST] = '\0';
@@ -295,8 +298,6 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
     }
     ImGui::SameLine();
     {
-        char applyBuf[64];
-        snprintf(applyBuf, sizeof(applyBuf), "%s##name", langGetText(STR_DLGSETTINGS_APPLY));
         if (ImGui::Button(applyBuf)) {
             s_playerNameBuf[PLAYER_NAME_LAST] = '\0';
             char validated[PLAYER_NAME_LEN];
@@ -333,14 +334,14 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
     }
     if (wbnActive) ImGui::EndDisabled();
     if (wbnActive) {
-        ImGui::TextUnformatted(langGetText(STR_DLGSETNAME_WBN_LOCKED));
+        settingsRowNote(langGetText(STR_DLGSETNAME_WBN_LOCKED));
     }
     if (lastNameError != 0) {
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
-                           "%s", langGetText(lastNameError));
+        const ImVec4 errColour(1.0f, 0.4f, 0.4f, 1.0f);
+        settingsRowNote(langGetText(lastNameError), &errColour);
     }
 
-    ImGui::Spacing();
+    /* Draws itself as rows while the tab's rows are open. */
     imguiWinbolonetDrawSection(ctx->inGame);
 }
 
@@ -372,10 +373,11 @@ extern "C" void imguiSettingsRenderLanguagePicker(LangFileEntry *entries,
         }
     }
 
-    ImGui::Spacing();
-    ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_LANGUAGE_LBL));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(dialogFontW(220.0f));
+    /* The picker and its info button share the control column. */
+    settingsRowLabel(langGetText(STR_DLGSETTINGS_LANGUAGE_LBL));
+    settingsRowSplit(ImGui::GetFrameHeight() +
+                     ImGui::GetStyle().FramePadding.x * 2.0f +
+                     ImGui::GetStyle().ItemSpacing.x);
     const char *curLangLabel =
         (curLangIdx >= 0 && curLangIdx < count &&
          entries[curLangIdx].meta.name[0] != '\0')
@@ -508,6 +510,7 @@ extern "C" void imguiSettingsRenderLanguagePicker(LangFileEntry *entries,
 extern "C" void imguiSettingsRenderControlsTab(SettingsRenderCtx *ctx) {
     /* On mobile only the tablets' desktop layout, by the test below. */
     if (!uiModeIsTablet()) {
+        settingsRowLabel(langGetText(STR_DLGKEYSETUP_TITLE));
         if (ImGui::Button(langGetText(STR_DLGSETTINGS_SETKEYS), ImVec2(dialogFontW(120.0f), 0))) {
             ctx->wantKeySetup = true;
         }
@@ -790,9 +793,13 @@ extern "C" void imguiSettingsVoiceModeCombo(float comboWidth) {
     };
     int curModeIdx = (int)voiceGetMode();
     if (curModeIdx < 0 || curModeIdx > 2) curModeIdx = 0;
-    ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_VOICE_MODE));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(comboWidth);
+    if (settingsRowsActive()) {
+        settingsRowLabel(langGetText(STR_DLGSETTINGS_VOICE_MODE));
+    } else {
+        ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_VOICE_MODE));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(comboWidth);
+    }
     if (ImGui::BeginCombo("##voicemode", voiceModeLabels[curModeIdx])) {
         for (int i = 0; i < 3; i++) {
             if (ImGui::Selectable(voiceModeLabels[i], curModeIdx == i)) {
@@ -828,11 +835,16 @@ extern "C" bool imguiSettingsVoiceDeviceCombo(bool recording, float comboWidth) 
     /* The closed combo names the chosen device even when it is not
        plugged in, so an absent headset still reads as the choice rather
        than silently as the default it is running on. */
-    ImGui::TextUnformatted(langGetText(recording
-                                           ? STR_DLGSETTINGS_VOICE_MICDEVICE
-                                           : STR_DLGSETTINGS_VOICE_OUTDEVICE));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(comboWidth);
+    const char *deviceLabel = langGetText(recording
+                                              ? STR_DLGSETTINGS_VOICE_MICDEVICE
+                                              : STR_DLGSETTINGS_VOICE_OUTDEVICE);
+    if (settingsRowsActive()) {
+        settingsRowLabel(deviceLabel);
+    } else {
+        ImGui::TextUnformatted(deviceLabel);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(comboWidth);
+    }
     if (ImGui::BeginCombo(recording ? "##voicemicdev" : "##voiceoutdev",
                           wanted[0] != '\0'
                               ? wanted
@@ -864,16 +876,34 @@ extern "C" bool imguiSettingsVoiceDeviceCombo(bool recording, float comboWidth) 
 
 extern "C" void imguiSettingsVoiceMicGainSlider(float sliderWidth) {
     float gain = voiceGetMicGain();
-    ImGui::SetNextItemWidth(sliderWidth);
-    if (ImGui::SliderFloat(langGetText(STR_DLGSETTINGS_VOICE_MICGAIN), &gain,
-                           0.0f, 4.0f, "%.2fx")) {
+    bool changed;
+    if (settingsRowsActive()) {
+        settingsRowLabel(langGetText(STR_DLGSETTINGS_VOICE_MICGAIN));
+        changed = ImGui::SliderFloat("##micgain", &gain, 0.0f, 4.0f, "%.2fx");
+    } else {
+        ImGui::SetNextItemWidth(sliderWidth);
+        changed = ImGui::SliderFloat(langGetText(STR_DLGSETTINGS_VOICE_MICGAIN),
+                                     &gain, 0.0f, 4.0f, "%.2fx");
+    }
+    if (changed) {
         windowSetVoiceMicGain(gain);
     }
 }
 
 extern "C" void imguiSettingsVoiceLevelMeter(float barWidth) {
-    ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_VOICE_LEVEL));
-    ImGui::SameLine();
+    if (settingsRowsActive()) {
+        /* The bar and the word after it share the control column, the
+           bar leaving room for the longer of the two words. */
+        const float wordW = SDL_max(
+            ImGui::CalcTextSize(langGetText(STR_DLGSETTINGS_VOICE_TRANSMITTING)).x,
+            ImGui::CalcTextSize(langGetText(STR_DLGSETTINGS_VOICE_NOTTRANSMITTING)).x);
+        settingsRowLabel(langGetText(STR_DLGSETTINGS_VOICE_LEVEL));
+        barWidth = settingsRowValueWidth() - wordW - ImGui::GetStyle().ItemSpacing.x;
+        if (barWidth < ImGui::GetFontSize() * 4.0f) barWidth = ImGui::GetFontSize() * 4.0f;
+    } else {
+        ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_VOICE_LEVEL));
+        ImGui::SameLine();
+    }
     ImGui::ProgressBar(voiceGetInputMeter(), ImVec2(barWidth, 0.0f));
     ImGui::SameLine();
     /* Spelt out both ways rather than a colour that only means something
@@ -894,6 +924,23 @@ extern "C" void imguiSettingsVoiceMicTest(float barWidth) {
        in-game overlay puts in this same window. */
     ImGui::PushID("voiceMicTest");
     VoiceMicTestState micTest = voiceMicTestGetState();
+    /* In the Settings rows the button, and while it runs the Cancel, the
+       word and the bar, sit in the control column, the bar taking what the
+       other two leave of it. */
+    const bool rows = settingsRowsActive();
+    if (rows) {
+        settingsRowValueOnly();
+        if (micTest != VOICE_MICTEST_IDLE) {
+            const ImGuiStyle &st = ImGui::GetStyle();
+            const float wordW = SDL_max(
+                ImGui::CalcTextSize(langGetText(STR_DLGSETTINGS_VOICE_MICTEST_RECORDING)).x,
+                ImGui::CalcTextSize(langGetText(STR_DLGSETTINGS_VOICE_MICTEST_PLAYING)).x);
+            barWidth = settingsRowValueWidth() -
+                       settingsRowButtonWidth(langGetText(STR_CANCEL)) -
+                       wordW - st.ItemSpacing.x * 2.0f;
+            if (barWidth < ImGui::GetFontSize() * 3.0f) barWidth = ImGui::GetFontSize() * 3.0f;
+        }
+    }
     if (micTest == VOICE_MICTEST_IDLE) {
         if (ImGui::Button(langGetText(STR_DLGSETTINGS_VOICE_LOOPBACK))) {
             voiceMicTestStart();
@@ -913,16 +960,6 @@ extern "C" void imguiSettingsVoiceMicTest(float barWidth) {
     ImGui::PopID();
 }
 #endif
-
-/* The label to the left of a value field, as the Display tab draws its
- * rows: text first, then the widget on the same line under a hidden "##"
- * label. ImGui's own label goes to the right of a widget, which is where a
- * checkbox keeps it and where a number, a path or a choice should not. */
-static void settingsLabelBefore(const char *text) {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(text);
-    ImGui::SameLine();
-}
 
 /* -------------------------------------------------------
  * Display tab — the display controls shared by the pre-game dialog
@@ -946,48 +983,6 @@ static void settingsLabelBefore(const char *text) {
  * them. */
 #if !defined(__EMSCRIPTEN__)
 #if defined(WINBOLO_SCENE3D)
-/* A tooltip for the 3D view's settings, wrapped: their sentences are longer
-   than the window is wide. */
-static void view3dHelpTooltip(const char *text) {
-    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
-    if (ImGui::BeginTooltip()) {
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
-        ImGui::TextUnformatted(text);
-        ImGui::PopTextWrapPos();
-        ImGui::EndTooltip();
-    }
-}
-
-/* Where the sliders of one group start, as the Sound tab's volume rows are
-   laid out: past the widest of their labels, so the group does not look
-   ragged. */
-static float view3dSliderX(const char *const *labels, int count) {
-    float widest = 0.0f;
-    for (int i = 0; i < count; i++) {
-        float w = ImGui::CalcTextSize(labels[i]).x;
-        if (w > widest) widest = w;
-    }
-    return widest + ImGui::GetStyle().ItemSpacing.x;
-}
-
-/* A slider row's label and the slider's place and width, as the Sound tab's
-   volume rows: the label, then the slider at the group's x. The slider is
-   drawn by the caller under a "##" id with an empty format, and its value
-   is written beside it after (view3dSliderValue). */
-static void view3dSliderLabel(const char *label, float sliderX) {
-    ImGui::TextUnformatted(label);
-    ImGui::SameLine(sliderX);
-    ImGui::SetNextItemWidth(dialogFontW(200.0f));
-}
-
-/* The value beside a slider drawn by view3dSliderLabel's row. */
-static void view3dSliderValue(const char *text) {
-    ImGui::SameLine();
-    ImGui::TextUnformatted(text);
-}
-#endif
-
-#if defined(WINBOLO_SCENE3D)
 /* How ground out of sight and the focus blur are drawn in the 3D view, under
    a heading of their own in its section. A control that does nothing at the
    chosen quality is shown but cannot be changed, and says which it needs. */
@@ -1001,52 +996,46 @@ static void view3dSightAndFocus() {
     bool finished = detail.finish != 0;
     bool ultra = finished && detail.focusKinds != 0;
     bool builtInShown = finished && !ultra;
-    ImGui::SeparatorText("Ground out of sight and focus");
-
-    const char *sliderLabels[] = { "Dim ground out of sight",
-                                   "Blur ground out of sight",
-                                   "Focus blur strength" };
-    const float sliderX = view3dSliderX(sliderLabels, 3);
-    char value[32];
+    settingsRowHeading("Ground out of sight and focus");
 
     int dim = gameFrontView3dSightDim;
-    view3dSliderLabel(sliderLabels[0], sliderX);
-    if (ImGui::SliderInt("##view3dSightDim", &dim, 0, 100, "",
+    settingsRowLabel("Dim ground out of sight",
+                     "How much ground your side cannot see now is darkened, "
+                     "greyed and cooled. 100% is the look as it has always "
+                     "been; 0% draws it in full colour, as if in sight.");
+    if (ImGui::SliderInt("##view3dSightDim", &dim, 0, 100, "%d%%",
                          ImGuiSliderFlags_AlwaysClamp)) {
         gameFrontView3dSightDim = dim;
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
-    view3dHelpTooltip("How much ground your side cannot see now is darkened, "
-                     "greyed and cooled. 100% is the look as it has always "
-                     "been; 0% draws it in full colour, as if in sight.");
-    SDL_snprintf(value, sizeof(value), "%d%%", dim);
-    view3dSliderValue(value);
+    settingsRowTip("How much ground your side cannot see now is darkened, "
+                   "greyed and cooled. 100% is the look as it has always "
+                   "been; 0% draws it in full colour, as if in sight.");
 
     ImGui::BeginDisabled(!finished);
+    const char *blurTip = finished
+                              ? "How much ground your side cannot see now is "
+                                "blurred, as if a little out of focus; what is "
+                                "in sight stays sharp. 0% is no blur."
+                              : langGetText(STR_DLG3D_NEEDS_POST);
     int blur = gameFrontView3dSightBlur;
-    view3dSliderLabel(sliderLabels[1], sliderX);
+    settingsRowLabel("Blur ground out of sight", blurTip);
     if (ImGui::SliderInt("##view3dSightBlur", &blur, 0,
-                         VIEW3D_SIGHT_BLUR_MAX, "",
+                         VIEW3D_SIGHT_BLUR_MAX, "%d%%",
                          ImGuiSliderFlags_AlwaysClamp)) {
         gameFrontView3dSightBlur = blur;
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
-    view3dHelpTooltip(finished
-                          ? "How much ground your side cannot see now is "
-                            "blurred, as if a little out of focus; what is in "
-                            "sight stays sharp. 0% is no blur."
-                          : langGetText(STR_DLG3D_NEEDS_POST));
-    SDL_snprintf(value, sizeof(value), "%d%%", blur);
-    view3dSliderValue(value);
+    settingsRowTip(blurTip);
     bool line = (bool)gameFrontView3dSightLine;
-    if (ImGui::Checkbox("Line round what is in sight", &line)) {
+    if (settingsRowCheckbox("Line round what is in sight", &line,
+                            finished
+                                ? "A thin light line on the ground along the "
+                                  "edge of what your side can see now."
+                                : langGetText(STR_DLG3D_NEEDS_POST))) {
         gameFrontView3dSightLine = line;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip(finished
-                          ? "A thin light line on the ground along the edge "
-                            "of what your side can see now."
-                          : langGetText(STR_DLG3D_NEEDS_POST));
     ImGui::EndDisabled();
 
     ImGui::BeginDisabled(!ultra);
@@ -1054,38 +1043,38 @@ static void view3dSightAndFocus() {
                             "By distance from the tank",
                             "Band across the ground",
                             "By distance, close in only" };
+    const char *focusTip =
+        ultra ? "Blur that makes the map look like a model "
+                "photographed close up: at the top and bottom of "
+                "the picture when the camera is high; by how much "
+                "nearer or further than your tank a place is; in "
+                "a band across the ground through your tank; or "
+                "by distance only with the camera low behind the "
+                "tank."
+              : !finished ? langGetText(STR_DLG3D_NEEDS_POST)
+                          : langGetText(STR_DLG3D_FOCUS_NEEDS);
     int kind = builtInShown ? VIEW3D_FOCUS_BUILT_IN : gameFrontView3dFocusBlur;
-    settingsLabelBefore("Focus blur");
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    settingsRowLabel("Focus blur", focusTip);
     if (ImGui::Combo("##view3dFocusBlur", &kind, kinds, VIEW3D_FOCUS_KINDS)) {
         gameFrontView3dFocusBlur = kind;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip(ultra
-                          ? "Blur that makes the map look like a model "
-                            "photographed close up: at the top and bottom of "
-                            "the picture when the camera is high; by how much "
-                            "nearer or further than your tank a place is; in "
-                            "a band across the ground through your tank; or "
-                            "by distance only with the camera low behind the "
-                            "tank."
-                          : !finished ? langGetText(STR_DLG3D_NEEDS_POST)
-                                      : langGetText(STR_DLG3D_FOCUS_NEEDS));
+    settingsRowTip(focusTip);
     ImGui::BeginDisabled(kind == VIEW3D_FOCUS_OFF);
+    const char *strengthTip = ultra ? "How strong the focus blur is. 100% is "
+                                      "its own strength; 0% is none."
+                                    : !finished
+                                          ? langGetText(STR_DLG3D_NEEDS_POST)
+                                          : langGetText(STR_DLG3D_FOCUS_NEEDS);
     int strength = gameFrontView3dFocusStrength;
-    view3dSliderLabel(sliderLabels[2], sliderX);
+    settingsRowLabel("Focus blur strength", strengthTip, 1);
     if (ImGui::SliderInt("##view3dFocusStrength", &strength, 0,
-                         VIEW3D_FOCUS_STRENGTH_MAX, "",
+                         VIEW3D_FOCUS_STRENGTH_MAX, "%d%%",
                          ImGuiSliderFlags_AlwaysClamp)) {
         gameFrontView3dFocusStrength = strength;
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
-    view3dHelpTooltip(ultra ? "How strong the focus blur is. 100% is its own "
-                              "strength; 0% is none."
-                            : !finished ? langGetText(STR_DLG3D_NEEDS_POST)
-                                        : langGetText(STR_DLG3D_FOCUS_NEEDS));
-    SDL_snprintf(value, sizeof(value), "%d%%", strength);
-    view3dSliderValue(value);
+    settingsRowTip(strengthTip);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
 
@@ -1111,8 +1100,13 @@ static void view3dSightAndFocus() {
             SDL_snprintf(said + at, sizeof(said) - at, "%sstrength %d%%",
                          at ? ", " : "", skin.focusStrength);
         }
-        ImGui::TextWrapped("The skin recommends: %s.", said);
-        if (ImGui::SmallButton("Use the skin's blurs")) {
+        char tip[384];
+        SDL_snprintf(tip, sizeof(tip),
+                     "The skin recommends: %s. Set your blurs to the ones the "
+                     "skin recommends. A skin never changes your blurs "
+                     "itself.", said);
+        settingsRowLabel("Skin's blurs", tip);
+        if (ImGui::Button("Use the skin's blurs")) {
             if (skin.named & VIEW3D_SKIN_SIGHT_BLUR) {
                 gameFrontView3dSightBlur = skin.sightBlur;
             }
@@ -1124,53 +1118,55 @@ static void view3dSightAndFocus() {
             }
             gameFrontSaveCurrentPrefs();
         }
-        view3dHelpTooltip("Set your blurs to the ones the skin recommends. "
-                          "A skin never changes your blurs itself.");
+        settingsRowTip(tip);
     }
 }
 #endif
 
 static void renderFullScreenPanelSettings(bool touchLayout) {
     int trans = sdl3DrawGetNewswireTransparency();
-    ImGui::SetNextItemWidth(dialogFontW(200.0f));
-    if (ImGui::SliderInt(langGetText(STR_DLGSETTINGS_NEWS_TRANSPARENCY),
+    settingsRowLabel(langGetText(STR_DLGSETTINGS_NEWS_TRANSPARENCY),
+                     langGetText(STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP));
+    if (ImGui::SliderInt("##newstransparency",
                          &trans, 0, OVERVIEW_HUD_TRANSPARENCY_MAX,
                          "%d%%")) {
         sdl3DrawSetNewswireTransparency(trans);
     }
-    imguiHelpTooltip(langGetText(STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP));
+    settingsRowTip(langGetText(STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP));
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
 
     bool autoHide = sdl3DrawGetNewswireAutoHide();
-    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_NEWS_AUTOHIDE),
-                        &autoHide)) {
+    if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_NEWS_AUTOHIDE),
+                            &autoHide,
+                            langGetText(STR_DLGSETTINGS_NEWS_AUTOHIDE_TIP))) {
         sdl3DrawSetNewswireAutoHide(autoHide);
         gameFrontSaveCurrentPrefs();
     }
-    imguiHelpTooltip(langGetText(STR_DLGSETTINGS_NEWS_AUTOHIDE_TIP));
 
     int buildTrans = sdl3DrawGetBuildPanelTransparency();
-    ImGui::SetNextItemWidth(dialogFontW(200.0f));
-    if (ImGui::SliderInt(langGetText(STR_DLGSETTINGS_BUILD_TRANSPARENCY),
+    const char *buildTip = langGetText(touchLayout
+                                           ? STR_DLGSETTINGS_BUILD_TRANSPARENCY_TOUCH_TIP
+                                           : STR_DLGSETTINGS_BUILD_TRANSPARENCY_TIP);
+    settingsRowLabel(langGetText(STR_DLGSETTINGS_BUILD_TRANSPARENCY), buildTip);
+    if (ImGui::SliderInt("##buildtransparency",
                          &buildTrans, 0, OVERVIEW_HUD_TRANSPARENCY_MAX,
                          "%d%%")) {
         sdl3DrawSetBuildPanelTransparency(buildTrans);
     }
-    imguiHelpTooltip(langGetText(touchLayout
-                                     ? STR_DLGSETTINGS_BUILD_TRANSPARENCY_TOUCH_TIP
-                                     : STR_DLGSETTINGS_BUILD_TRANSPARENCY_TIP));
+    settingsRowTip(buildTip);
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
 
     int statusTrans = sdl3DrawGetStatusPanelTransparency();
-    ImGui::SetNextItemWidth(dialogFontW(200.0f));
-    if (ImGui::SliderInt(langGetText(STR_DLGSETTINGS_STATUS_TRANSPARENCY),
+    const char *statusTip = langGetText(touchLayout
+                                            ? STR_DLGSETTINGS_STATUS_TRANSPARENCY_TOUCH_TIP
+                                            : STR_DLGSETTINGS_STATUS_TRANSPARENCY_TIP);
+    settingsRowLabel(langGetText(STR_DLGSETTINGS_STATUS_TRANSPARENCY), statusTip);
+    if (ImGui::SliderInt("##statustransparency",
                          &statusTrans, 0, OVERVIEW_HUD_TRANSPARENCY_MAX,
                          "%d%%")) {
         sdl3DrawSetStatusPanelTransparency(statusTrans);
     }
-    imguiHelpTooltip(langGetText(touchLayout
-                                     ? STR_DLGSETTINGS_STATUS_TRANSPARENCY_TOUCH_TIP
-                                     : STR_DLGSETTINGS_STATUS_TRANSPARENCY_TIP));
+    settingsRowTip(statusTip);
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
 }
 #endif
@@ -1193,9 +1189,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
         for (int i = 0; i < 7; i++) {
             if (frameRate == frValues[i]) { curFrIdx = i; break; }
         }
-        ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_FRAMERATE));
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(dialogFontW(80.0f));
+        settingsRowLabel(langGetText(STR_DLGSYSINFO_FRAMERATE));
         if (ImGui::BeginCombo("##framerate", frLabels[curFrIdx])) {
             for (int i = 0; i < 7; i++) {
                 bool selected = (curFrIdx == i);
@@ -1231,9 +1225,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
         for (int i = 0; i < zoomCount; i++) {
             if (zoomFactor == zoomValues[i]) { curZoomIdx = i; break; }
         }
-        ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_WINDOWSIZE));
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(dialogFontW(100.0f));
+        settingsRowLabel(langGetText(STR_DLGSETTINGS_WINDOWSIZE));
         if (ImGui::BeginCombo("##windowsize", zoomLabels[curZoomIdx])) {
             for (int i = 0; i < zoomCount; i++) {
                 bool selected = (curZoomIdx == i);
@@ -1248,7 +1240,6 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
 
     /* ---- UI scale — desktop, in-game only, not Steam Deck ---- */
     if (ctx->inGame && !uiModeIsTablet() && !uiModeIsSteamDeck()) {
-        ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_UISCALE));
         const char *scaleLabels[] = {
             langGetText(STR_DLGSETTINGS_UISCALE_AUTO),
             langGetText(STR_DLGSETTINGS_UISCALE_SMALL),
@@ -1257,7 +1248,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
         };
         int usIdx = (int)uiUiScaleGet();
         if (usIdx < 0 || usIdx > 3) usIdx = 0;
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+        settingsRowLabel(langGetText(STR_DLGSETTINGS_UISCALE));
         if (ImGui::BeginCombo("##uiscale", scaleLabels[usIdx])) {
             for (int i = 0; i < 4; i++) {
                 bool sel = (usIdx == i);
@@ -1274,7 +1265,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
     /* On mobile only the tablets' desktop layout has the classic screen
        these settings shape; the touch layout leaves them out, as before. */
     if (!BOLO_MOBILE || !uiModeIsTablet()) {
-    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_FULLSCREEN));
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_FULLSCREEN));
 #if BOLO_MOBILE
     /* ---- Full screen, the tablets' ---- A mobile window always fills the
        screen, so the choice is the full screen map or the classic screen, as
@@ -1283,10 +1274,10 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
        takes it down, outside one it is the choice the next game opens with. */
     {
         bool fs = (bool)gameFrontFullScreen;
-        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_FULLSCREEN), &fs)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_FULLSCREEN), &fs,
+                                langGetText(STR_DLGSETTINGS_FULLSCREEN_IPAD_TIP))) {
             ctx->pendingFullScreen = fs ? 1 : 0;
         }
-        imguiHelpTooltip(langGetText(STR_DLGSETTINGS_FULLSCREEN_IPAD_TIP));
     }
 #endif
     /* The desktop's full screen choice is the Window group at the top of
@@ -1295,12 +1286,12 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
     /* ---- Letterbox bars ---- */
     {
         bool lb = (bool)letterboxBarsGray;
-        if (ImGui::Checkbox(langGetText(STR_MENU_LETTERBOX_GRAY), &lb)) {
+        if (settingsRowCheckbox(langGetText(STR_MENU_LETTERBOX_GRAY), &lb,
+                                "Fill the fullscreen border bars with gray "
+                                "instead of black (when your monitor's aspect "
+                                "ratio differs from the game).")) {
             windowLetterboxBarsGray_toggle();
         }
-        imguiHelpTooltip("Fill the fullscreen border bars with gray "
-                         "instead of black (when your monitor's aspect "
-                         "ratio differs from the game).");
     }
 
 #if !defined(__EMSCRIPTEN__)
@@ -1315,29 +1306,31 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
        tablet test.  Each tick is applied and written as it is clicked: the
        views read the setting every frame, so the change shows at once. */
     if (!uiModeIsTablet()) {
-        ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_MAPVIEW));
+        settingsRowHeading(langGetText(STR_DLGSETTINGS_MAPVIEW));
 
+        /* The short name for the column; the full sentence opens the tip. */
         bool simple = gfxGetSimplifiedZoomOut();
-        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_SIMPLEZOOM), &simple)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_SIMPLEZOOM_SHORT),
+                                &simple,
+                                langGetText(STR_DLGSETTINGS_SIMPLEZOOM), 0,
+                                langGetText(STR_DLGSETTINGS_SIMPLEZOOM_TIP))) {
             gfxSetSimplifiedZoomOut(simple);
             gameFrontSaveCurrentPrefs();
         }
-        imguiHelpTooltip(langGetText(STR_DLGSETTINGS_SIMPLEZOOM_TIP));
 
-        /* Indented and disabled under its parent: with the simplified view
+        /* Set in and disabled under its parent: with the simplified view
            off there is nothing for it to hold back, and the tick would read
            as a second, independent switch. */
-        ImGui::Indent();
         ImGui::BeginDisabled(!simple);
         bool overviewOnly = gfxGetSimplifiedOverviewOnly();
-        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW),
-                            &overviewOnly)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW),
+                                &overviewOnly,
+                                langGetText(STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP),
+                                1)) {
             gfxSetSimplifiedOverviewOnly(overviewOnly);
             gameFrontSaveCurrentPrefs();
         }
-        imguiHelpTooltip(langGetText(STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP));
         ImGui::EndDisabled();
-        ImGui::Unindent();
     }
     }
 
@@ -1348,18 +1341,18 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
        and is applied after the frame like the desktop's, where it becomes the
        flag and, in a game, brings the map up. */
     if (uiModeIsTablet()) {
-        ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_FULLSCREEN));
+        settingsRowHeading(langGetText(STR_DLGSETTINGS_FULLSCREEN));
         bool fs = (bool)gameFrontFullScreen;
-        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_FULLSCREEN), &fs)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_FULLSCREEN), &fs,
+                                langGetText(STR_DLGSETTINGS_FULLSCREEN_TOUCH_TIP))) {
             ctx->pendingFullScreen = fs ? 1 : 0;
         }
-        imguiHelpTooltip(langGetText(STR_DLGSETTINGS_FULLSCREEN_TOUCH_TIP));
         renderFullScreenPanelSettings(true);
     }
 #endif
 
     /* ---- Skin ---- */
-    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_SKIN));
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_SKIN));
     {
         /* The player's choice, not what loaded, so a skin whose files are
            not there right now still shows as picked.  Copied, not aliased:
@@ -1381,7 +1374,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
 
         const bool workshopChanged = skinWorkshopEdge(activeId, ctx);
 
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+        settingsRowLabel(langGetText(STR_DLGSETTINGS_SKIN));
         if (ImGui::BeginCombo("##skin", preview)) {
             if (!s_skinPopupWasOpen || workshopChanged) {
                 s_skinPopupWasOpen = true;
@@ -1440,8 +1433,8 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
             s_skinPopupWasOpen = false;
         }
         if (s_skinLoadFailed) {
-            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
-                               "%s", langGetText(STR_DLGSKIN_LOADERR));
+            const ImVec4 errColour(1.0f, 0.4f, 0.4f, 1.0f);
+            settingsRowNote(langGetText(STR_DLGSKIN_LOADERR), &errColour);
         }
 
         /* Name / author / notes off the active skin's skin.ini.  Default has
@@ -1451,12 +1444,15 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
             SkinInfo info;
             const char *na = langGetText(STR_DLGSKIN_NA);
             skinSourceReadIni(src, &info);
-            ImGui::Text("%s %s", langGetText(STR_DLGSKIN_NAME_LBL),
-                        info.name[0]   != '\0' ? info.name   : na);
-            ImGui::Text("%s %s", langGetText(STR_DLGSKIN_AUTHOR_LBL),
-                        info.author[0] != '\0' ? info.author : na);
-            ImGui::TextWrapped("%s %s", langGetText(STR_DLGSKIN_NOTES_LBL),
-                               info.notes[0] != '\0' ? info.notes : na);
+            settingsRowLabel(langGetText(STR_DLGSKIN_NAME_LBL));
+            ImGui::TextUnformatted(info.name[0] != '\0' ? info.name : na);
+            settingsRowLabel(langGetText(STR_DLGSKIN_AUTHOR_LBL));
+            ImGui::TextUnformatted(info.author[0] != '\0' ? info.author : na);
+            /* Notes can run long: wrapped inside the control column. */
+            settingsRowLabel(langGetText(STR_DLGSKIN_NOTES_LBL));
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + settingsRowValueWidth());
+            ImGui::TextUnformatted(info.notes[0] != '\0' ? info.notes : na);
+            ImGui::PopTextWrapPos();
 
             /* Unlike the three above, no row at all when the author did not
                name a filter — an "N/A" recommendation says nothing.  The
@@ -1477,8 +1473,8 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                     break;
             }
             if (recName != nullptr) {
-                ImGui::Text("%s %s", langGetText(STR_DLGSKIN_RECFILTER_LBL),
-                            recName);
+                settingsRowLabel(langGetText(STR_DLGSKIN_RECFILTER_LBL));
+                ImGui::TextUnformatted(recName);
             }
         }
 
@@ -1509,8 +1505,18 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                 { SWAMP_X,        SWAMP_Y        },
             };
             const int n = (int)(sizeof(previewTiles) / sizeof(previewTiles[0]));
+            /* Kept inside the control column at their full size: the strip
+               breaks onto a second line rather than shrink the tiles below
+               their own pixels. */
+            const float tileW = ImGui::GetTextLineHeight() + 1.0f;
+            int perLine = (int)((settingsRowValueWidth() + 1.0f) / tileW);
+            if (perLine < 1) perLine = 1;
             for (int i = 0; i < n; i++) {
-                if (i > 0) ImGui::SameLine(0.0f, 1.0f);
+                if (i % perLine == 0) {
+                    settingsRowValueOnly();
+                } else {
+                    ImGui::SameLine(0.0f, 1.0f);
+                }
                 imguiDrawTileIcon(previewTiles[i].x, previewTiles[i].y);
             }
         }
@@ -1519,6 +1525,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
         /* A phone has no file manager to open the folder in: skins reach it
            by other means, so the button is left off, as the folder pickers
            are. */
+        settingsRowValueOnly();
         if (ImGui::Button(langGetText(STR_DLGSKIN_OPENFOLDER))) {
             /* SDL_GetPrefPath already ends in a separator. */
             const char *prefDir = SDL_GetPrefPath("WinBolo", "WinBolo");
@@ -1565,7 +1572,9 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                                            ? s_skinPublishPath
                                            : "");
 
-            ImGui::SameLine();
+            /* Its own line in the control column: beside Open skins folder
+               the pair would run past the column's edge. */
+            settingsRowValueOnly();
             ImGui::BeginDisabled(!canPublish || publishBusy);
             if (ImGui::Button(langGetText(STR_DLGSKIN_PUBLISH))) {
                 /* The picker's rows only live while its combo is open, so the
@@ -1653,8 +1662,10 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
             bool zoomIsClassic = di->highestAll <= 1;
 
             ImGui::BeginDisabled(allOneSize);
-            ImGui::TextUnformatted(langGetText(STR_DLGSKIN_TILEDETAIL));
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+            settingsRowLabel(langGetText(STR_DLGSKIN_TILEDETAIL),
+                             allOneSize
+                                 ? langGetText(STR_DLGSKIN_TILEDETAIL_ONESIZE_TIP)
+                                 : nullptr);
             if (ImGui::BeginCombo("##tiledetail", detailLabels[tdIdx])) {
                 for (int i = 0; i < 3; i++) {
                     bool sel = (tdIdx == i);
@@ -1702,8 +1713,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
             int asIdx = (int)gfxGetAnimSmoothness();
             if (asIdx < 0 || asIdx > 2) asIdx = 0;
 
-            ImGui::TextUnformatted(langGetText(STR_DLGSKIN_ANIMSMOOTH));
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+            settingsRowLabel(langGetText(STR_DLGSKIN_ANIMSMOOTH));
             if (ImGui::BeginCombo("##animsmooth", smoothLabels[asIdx])) {
                 for (int i = 0; i < 3; i++) {
                     bool sel = (asIdx == i);
@@ -1719,7 +1729,8 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                appears in the other two modes. */
             if (gfxGetAnimSmoothness() != GFX_ANIM_SMOOTH) {
                 bool ss = gfxGetSmoothShells();
-                if (ImGui::Checkbox(langGetText(STR_DLGSKIN_SMOOTHSHELLS), &ss)) {
+                if (settingsRowCheckbox(langGetText(STR_DLGSKIN_SMOOTHSHELLS), &ss,
+                                        nullptr, 1)) {
                     gfxSetSmoothShells(ss);
                     gameFrontSaveCurrentPrefs();
                 }
@@ -1746,8 +1757,8 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
             skinSourceReadIni(skinGetActiveSource(), &recInfo);
             const int recFilter = recInfo.recommendedFilter;
 
-            ImGui::TextUnformatted(langGetText(STR_DLGSKIN_TEXFILTER));
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+            settingsRowLabel(langGetText(STR_DLGSKIN_TEXFILTER),
+                             langGetText(STR_DLGSKIN_TEXFILTER_TIP));
             /* The closed combo shows the plain name: the tag belongs in the
                list, beside the entry it is about. */
             if (ImGui::BeginCombo("##texfilter", filterLabels[tfIdx])) {
@@ -1794,8 +1805,8 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
             int fsIdx = (int)gfxGetFogStyle();
             if (fsIdx < 0 || fsIdx >= FOG_STYLE_COUNT) fsIdx = 0;
 
-            ImGui::TextUnformatted(langGetText(STR_DLGSKIN_FOGSTYLE));
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+            settingsRowLabel(langGetText(STR_DLGSKIN_FOGSTYLE),
+                             langGetText(STR_DLGSKIN_FOGSTYLE_TIP));
             if (ImGui::BeginCombo("##fogstyle", fogLabels[fsIdx])) {
                 for (int i = 0; i < FOG_STYLE_COUNT; i++) {
                     bool sel = (fsIdx == i);
@@ -1820,11 +1831,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                the combo and is a frame behind a pick made in it.  Wrapped and
                dimmed the way the other notes in this dialog are. */
             if (gfxGetFogStyle() == FOG_STYLE_NONE) {
-                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() +
-                                       ImGui::GetFontSize() * 20.0f);
-                ImGui::TextDisabled(
-                    "%s", langGetText(STR_DLGSKIN_FOGSTYLE_NONE_NOTE));
-                ImGui::PopTextWrapPos();
+                settingsRowNote(langGetText(STR_DLGSKIN_FOGSTYLE_NONE_NOTE));
             }
         }
     }
@@ -1850,8 +1857,7 @@ static void view3dQuality() {
         langGetText(STR_BENCH3D_Q_HIGH), langGetText(STR_BENCH3D_Q_ULTRA),
         langGetText(STR_DLG3D_Q_CUSTOM) };
     int quality = gameFrontView3dQuality;
-    settingsLabelBefore("3D quality");
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    settingsRowLabel("3D quality", langGetText(STR_DLG3D_QUALITY_TIP));
     if (ImGui::Combo("##view3dQuality", &quality, levels,
                      VIEW3D_QUALITY_CHOICES)) {
         View3dQuality q;
@@ -1869,7 +1875,7 @@ static void view3dQuality() {
         }
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip(langGetText(STR_DLG3D_QUALITY_TIP));
+    settingsRowTip(langGetText(STR_DLG3D_QUALITY_TIP), nullptr, true);
 }
 
 extern "C" int imguiSettings3dDetailLevelNames(int which, const char **out) {
@@ -1940,17 +1946,14 @@ static bool view3dSamplesSupported(int samples) {
    that does nothing without post-processing cannot be changed while that
    is off, and says so. */
 static void view3dQualityDetails() {
-    if (!ImGui::CollapsingHeader(langGetText(STR_DLG3D_DETAILS))) return;
+    if (!settingsRowGroup(langGetText(STR_DLG3D_DETAILS))) return;
     View3dQuality q;
     gameFrontView3dQualityGet(&q);
     const bool custom = q.choice == VIEW3D_QUALITY_CUSTOM;
     Scene3dDetail shown;
     view3dQualityShown(&q, &shown);
     if (!custom) {
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() +
-                               ImGui::GetFontSize() * 24.0f);
-        ImGui::TextDisabled("%s", langGetText(STR_DLG3D_DETAILS_NOTE));
-        ImGui::PopTextWrapPos();
+        settingsRowNote(langGetText(STR_DLG3D_DETAILS_NOTE));
     }
     static const struct { int which; langid label, tip; } rows[] = {
         { SCENE3D_DETAIL_SAMPLES,    STR_DLG3D_D_AA,         STR_DLG3D_D_AA_TIP },
@@ -1966,13 +1969,6 @@ static void view3dQualityDetails() {
         { SCENE3D_DETAIL_AMBIENT,    STR_DLG3D_D_AMBIENT,    STR_DLG3D_D_AMBIENT_TIP },
     };
     const int count = (int)(sizeof(rows) / sizeof(rows[0]));
-    float labelW = 0.0f;
-    for (int i = 0; i < count; i++) {
-        float w = ImGui::CalcTextSize(langGetText(rows[i].label)).x;
-        if (w > labelW) labelW = w;
-    }
-    const float x = ImGui::GetCursorPosX() + labelW +
-                    ImGui::GetStyle().ItemSpacing.x;
     for (int i = 0; i < count; i++) {
         const int which = rows[i].which;
         const bool needsPost = which == SCENE3D_DETAIL_BLOOM ||
@@ -1992,12 +1988,22 @@ static void view3dQualityDetails() {
         }
         const bool samplesFell = which == SCENE3D_DETAIL_SAMPLES &&
                                  (1 << level) != askedSamples;
+        char tip[512];
+        if (samplesFell) {
+            MessageArgs args;
+            SDL_zero(args);
+            args.number = askedSamples;
+            args.number2 = 1 << level;
+            SDL_strlcpy(tip, langGetTextFmt(STR_DLG3D_AA_FALLS, &args),
+                        sizeof(tip));
+        } else {
+            SDL_strlcpy(tip, postOff ? langGetText(STR_DLG3D_NEEDS_POST)
+                                     : langGetText(rows[i].tip),
+                        sizeof(tip));
+        }
         ImGui::PushID(which);
         ImGui::BeginDisabled(!custom || postOff);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(langGetText(rows[i].label));
-        ImGui::SameLine(x);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+        settingsRowLabel(langGetText(rows[i].label), tip);
         if (which == SCENE3D_DETAIL_SAMPLES) {
             /* A count the graphics card cannot draw is listed but cannot be
                picked, with the reason. */
@@ -2013,7 +2019,8 @@ static void view3dQualityDetails() {
                     }
                     ImGui::EndDisabled();
                     if (!can) {
-                        view3dHelpTooltip(langGetText(STR_DLG3D_AA_UNSUPPORTED));
+                        settingsRowTip(langGetText(STR_DLG3D_AA_UNSUPPORTED),
+                                       nullptr, true);
                     }
                 }
                 ImGui::EndCombo();
@@ -2024,23 +2031,11 @@ static void view3dQualityDetails() {
             gameFrontSaveCurrentPrefs();
         }
         ImGui::EndDisabled();
-        if (samplesFell) {
-            MessageArgs args;
-            SDL_zero(args);
-            args.number = askedSamples;
-            args.number2 = 1 << level;
-            view3dHelpTooltip(langGetTextFmt(STR_DLG3D_AA_FALLS, &args));
-        } else {
-            view3dHelpTooltip(postOff ? langGetText(STR_DLG3D_NEEDS_POST)
-                                      : langGetText(rows[i].tip));
-        }
+        settingsRowTip(tip, nullptr, true);
         if (which == SCENE3D_DETAIL_SAMPLES && custom) {
-            /* Under the row, wrapped: beside it, it runs off a narrow
-               window. */
-            ImGui::SetCursorPosX(x);
-            ImGui::PushTextWrapPos(x + ImGui::GetFontSize() * 18.0f);
-            ImGui::TextDisabled("%s", langGetText(STR_DLG3D_AA_REMAKE_NOTE));
-            ImGui::PopTextWrapPos();
+            /* Under the row's control, wrapped: beside it, it runs off a
+               narrow window. */
+            settingsRowNoteUnder(langGetText(STR_DLG3D_AA_REMAKE_NOTE));
         }
         ImGui::PopID();
     }
@@ -2058,8 +2053,7 @@ static void view3dSkinPicker(SettingsRenderCtx *ctx) {
     skinChosenName(activeId, shown, sizeof(shown));
     const bool workshopChanged = skinWorkshopEdge(activeId, ctx);
 
-    settingsLabelBefore(langGetText(STR_DLGSETTINGS_SKIN));
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    settingsRowLabel(langGetText(STR_DLGSETTINGS_SKIN));
     if (ImGui::BeginCombo("##skin3d", shown)) {
         if (!s_skin3dPopupWasOpen || workshopChanged) {
             s_skin3dPopupWasOpen = true;
@@ -2089,6 +2083,7 @@ static void view3dSkinPicker(SettingsRenderCtx *ctx) {
         s_skin3dPopupWasOpen = false;
     }
     if (s_skinLoadFailed) {
+        settingsRowValueOnly();
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
                            "%s", langGetText(STR_DLGSKIN_LOADERR));
     }
@@ -2099,13 +2094,23 @@ static void view3dSkinPicker(SettingsRenderCtx *ctx) {
    the view at once where the GPU renderer is running; where it is not, the
    renderer is chosen at the next start. */
 static void view3dViewSection() {
-    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_3D_VIEW));
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_VIEW));
     bool view3d = (bool)gameFrontView3d;
     /* Tried at this start and it cannot be drawn here: the control is
        shown but cannot be changed, with the reason under it. */
     bool never = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
     ImGui::BeginDisabled(never);
-    if (ImGui::Checkbox("3D view (prototype)", &view3d)) {
+    if (settingsRowCheckbox("3D view (prototype)", &view3d,
+                            "Shows the game in 3D with a camera that follows "
+                            "your tank. F3 switches it, on the menu and in the "
+                            "lobby as in a game; Page Up and Page Down "
+                            "move the camera between behind the tank and "
+                            "straight above it, and the map's zoom keys, or "
+                            "Ctrl with the mouse wheel, bring it nearer or "
+                            "further, going on up to the view from above when "
+                            "it is as far as it goes. The arrow keys move the "
+                            "camera off the tank and C or Home bring it back; "
+                            "drag with the right mouse button to look round.")) {
         gameFrontView3d = view3d;
         gameFrontSaveCurrentPrefs();
         /* Turned on here is a press of the switch: the view's first making
@@ -2118,17 +2123,8 @@ static void view3dViewSection() {
         sdl3DrawScene3dPrepareWant(view3d);
     }
     ImGui::EndDisabled();
-    view3dHelpTooltip("Shows the game in 3D with a camera that follows your "
-                     "tank. F3 switches it, on the menu and in the lobby as "
-                     "in a game; Page Up and Page Down "
-                     "move the camera between behind the tank and straight "
-                     "above it, and the map's zoom keys, or Ctrl with the "
-                     "mouse wheel, bring it nearer or further, going on up "
-                     "to the view from above when it is as far as it goes. The arrow "
-                     "keys move the camera off the tank and C or Home bring "
-                     "it back; drag with the right mouse button to look "
-                     "round.");
-    /* Wrapped and dimmed the way the other notes in this dialog are. */
+    /* The one note kept on the page: why the box cannot be ticked, or that
+       the tick needs a restart. */
     const char *note = nullptr;
     if (never) {
         note = "The 3D view is not available on this computer.";
@@ -2136,172 +2132,160 @@ static void view3dViewSection() {
                !sdl3DrawScene3dPreparing()) {
         note = "Restart WinBolo to use the 3D view.";
     }
-    if (note != nullptr) {
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() +
-                               ImGui::GetFontSize() * 20.0f);
-        ImGui::TextDisabled("%s", note);
-        ImGui::PopTextWrapPos();
-    }
+    if (note != nullptr) settingsRowNote(note);
     bool tiles = (bool)gameFrontView3dTiles;
-    if (ImGui::Checkbox("Classic tiles on the 3D ground", &tiles)) {
+    if (settingsRowCheckbox("Classic tiles on the 3D ground", &tiles,
+                            "Off, the 3D ground is painted. On, each square wears the "
+                            "tile the classic view draws.")) {
         gameFrontView3dTiles = tiles;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip("Off, the 3D ground is painted. On, each square "
-                     "wears the tile the classic view draws.");
     bool grid = (bool)gameFrontView3dGrid;
-    if (ImGui::Checkbox("Faint grid on the ground", &grid)) {
+    if (settingsRowCheckbox("Faint grid on the ground", &grid,
+                            "A faint line along the edges of the map's "
+                            "squares, to judge distance by.")) {
         gameFrontView3dGrid = grid;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip("A faint line along the edges of the map's "
-                     "squares, to judge distance by.");
     /* The same size the grip on the corner map's top right corner sets,
        shown as whichever of the three it is nearest. */
     const char *sizes[] = { "Small", "Medium", "Large" };
+    const char *insetTip = "The small classic map on the left of the 3D "
+                           "view. It can also be resized by dragging the "
+                           "grip on its top right corner, zoomed with the "
+                           "mouse wheel and moved by dragging; a double "
+                           "click puts it back on your tank. It is never "
+                           "more than a third of the window's smaller side.";
     int size = scene3dInsetNearestChoice(gameFrontView3dInsetSize);
-    settingsLabelBefore("Corner map size");
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    settingsRowLabel("Corner map size", insetTip);
     if (ImGui::Combo("##view3dInsetSize", &size, sizes, SCENE3D_INSET_SIZES)) {
         gameFrontView3dInsetSize = scene3dInsetChoiceSize(size);
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip("The small classic map on the left of the 3D "
-                     "view. It can also be resized by dragging the "
-                     "grip on its top right corner, zoomed with the "
-                     "mouse wheel and moved by dragging; a double "
-                     "click puts it back on your tank. It is never "
-                     "more than a third of the window's smaller side.");
+    settingsRowTip(insetTip);
 }
 
 /* Where the camera starts, how it turns and how it looks down. */
 static void view3dCameraSection() {
-    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_3D_CAMERA));
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_CAMERA));
     const char *opens[] = { "Where I left it", "Behind the tank", "Straight above" };
     int open = gameFrontView3dOpen;
-    settingsLabelBefore("Camera when a game opens");
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    settingsRowLabel("Camera when a game opens");
     if (ImGui::Combo("##view3dOpens", &open, opens, 3)) {
         gameFrontView3dOpen = open;
         gameFrontSaveCurrentPrefs();
     }
     bool northUp = (bool)gameFrontView3dNorthUp;
-    if (ImGui::Checkbox("Keep north up", &northUp)) {
+    if (settingsRowCheckbox("Keep north up", &northUp,
+                            "The camera never turns with your tank: north "
+                            "stays at the top however close in it is, and "
+                            "close in it looks at the tank from higher up. "
+                            "Dragging with the right mouse button still "
+                            "looks round, and the scroll keys still move "
+                            "the camera.")) {
         gameFrontView3dNorthUp = northUp;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip("The camera never turns with your tank: north "
-                     "stays at the top however close in it is, and "
-                     "close in it looks at the tank from higher up. "
-                     "Dragging with the right mouse button still "
-                     "looks round, and the scroll keys still move "
-                     "the camera.");
-    const char *sliderLabels[] = { "Smooth the camera's turns",
-                                   "Angle from high up" };
-    const float sliderX = view3dSliderX(sliderLabels, 2);
-    char value[32];
+    const char *turnTip = "How long the camera behind your tank takes to "
+                          "come round when the tank turns. At 0 it turns "
+                          "with the tank at once. Higher, it starts and "
+                          "stops gently and you see the tank turn before "
+                          "the view follows.";
     float turnTime = gameFrontView3dTurnTime;
-    /* The disable takes in the label and the value as well as the slider,
-       so the row greys out as one. */
+    /* Greys out, name and all, under Keep north up, which it depends on. */
     ImGui::BeginDisabled(northUp);
-    view3dSliderLabel(sliderLabels[0], sliderX);
+    settingsRowLabel("Smooth the camera's turns", turnTip, 1);
     if (ImGui::SliderFloat("##view3dTurnTime", &turnTime,
-                           0.0f, VIEW3D_TURN_TIME_MAX, "",
+                           0.0f, VIEW3D_TURN_TIME_MAX, "%.2f s",
                            ImGuiSliderFlags_AlwaysClamp)) {
         gameFrontView3dTurnTime = turnTime;
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
-    view3dHelpTooltip("How long the camera behind your tank takes to "
-                     "come round when the tank turns. At 0 it turns "
-                     "with the tank at once. Higher, it starts and "
-                     "stops gently and you see the tank turn before "
-                     "the view follows.");
-    SDL_snprintf(value, sizeof(value), "%.2f s", (double)turnTime);
-    view3dSliderValue(value);
+    settingsRowTip(turnTip);
     ImGui::EndDisabled();
+    const char *angleTip = "How steeply the camera looks down when it is "
+                           "as far out as it goes. 90 is straight down; "
+                           "lower tilts the view, with north still at the "
+                           "top.";
     float topAngle = gameFrontView3dTopAngle;
-    view3dSliderLabel(sliderLabels[1], sliderX);
+    settingsRowLabel("Angle from high up", angleTip);
     if (ImGui::SliderFloat("##view3dTopAngle", &topAngle,
                            VIEW3D_TOP_ANGLE_MIN, VIEW3D_TOP_ANGLE_MAX,
-                           "", ImGuiSliderFlags_AlwaysClamp)) {
+                           "%.0f deg", ImGuiSliderFlags_AlwaysClamp)) {
         gameFrontView3dTopAngle = topAngle;
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
-    view3dHelpTooltip("How steeply the camera looks down when it is "
-                     "as far out as it goes. 90 is straight down; "
-                     "lower tilts the view, with north still at the "
-                     "top.");
-    SDL_snprintf(value, sizeof(value), "%.0f deg", (double)topAngle);
-    view3dSliderValue(value);
+    settingsRowTip(angleTip);
     bool shake = (bool)gameFrontView3dShake;
-    if (ImGui::Checkbox("Camera shakes at explosions", &shake)) {
+    if (settingsRowCheckbox("Camera shakes at explosions", &shake,
+                            langGetText(STR_DLG3D_SHAKE_TIP))) {
         gameFrontView3dShake = shake;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip(langGetText(STR_DLG3D_SHAKE_TIP));
     bool motion = (bool)gameFrontView3dTankMotion;
-    if (ImGui::Checkbox(langGetText(STR_DLG3D_TANK_MOTION), &motion)) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_TANK_MOTION), &motion,
+                            langGetText(STR_DLG3D_TANK_MOTION_TIP))) {
         gameFrontView3dTankMotion = motion;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip(langGetText(STR_DLG3D_TANK_MOTION_TIP));
 }
 
 /* What the 3D view draws over the scene to tell the player what the classic
    view shows in other ways. */
 static void view3dMarkersSection() {
-    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_3D_MARKERS));
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_MARKERS));
     bool armour = (bool)gameFrontView3dHudArmour;
-    if (ImGui::Checkbox("Armour bar over my tank", &armour)) {
+    if (settingsRowCheckbox("Armour bar over my tank", &armour)) {
         gameFrontView3dHudArmour = armour;
         gameFrontSaveCurrentPrefs();
     }
     bool arrows = (bool)gameFrontView3dHudArrows;
-    if (ImGui::Checkbox("Arrows to allies and to my pillboxes and bases", &arrows)) {
+    if (settingsRowCheckbox("Arrows to allies, pills, bases", &arrows,
+                            "Arrows to allies and to my pillboxes and bases. "
+                            "At the edge of the 3D scene, pointing to allied "
+                            "tanks you are being shown and to your own "
+                            "pillboxes and bases that are out of the "
+                            "picture.")) {
         gameFrontView3dHudArrows = arrows;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip("At the edge of the 3D scene, pointing to allied "
-                     "tanks you are being shown and to your own "
-                     "pillboxes and bases that are out of the picture.");
     bool builder = (bool)gameFrontView3dHudBuilder;
-    if (ImGui::Checkbox("Marker over my builder", &builder)) {
+    if (settingsRowCheckbox("Marker over my builder", &builder)) {
         gameFrontView3dHudBuilder = builder;
         gameFrontSaveCurrentPrefs();
     }
     bool baseStock = (bool)gameFrontView3dHudBaseStock;
-    if (ImGui::Checkbox("Stock bars over the nearest base", &baseStock)) {
+    if (settingsRowCheckbox("Stock bars over the nearest base", &baseStock,
+                            "Shells, mines and armour, each with its icon, over the base "
+                            "whose stock the status panel shows: the nearest "
+                            "neutral or allied base in reach.")) {
         gameFrontView3dHudBaseStock = baseStock;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip("Shells, mines and armour, each with its icon, "
-                     "over the base whose stock the status panel "
-                     "shows: the nearest neutral or allied base in "
-                     "reach.");
     bool pillArmour = (bool)gameFrontView3dHudPillArmour;
-    if (ImGui::Checkbox("Armour bars over pillboxes", &pillArmour)) {
+    if (settingsRowCheckbox("Armour bars over pillboxes", &pillArmour,
+                            "A bar over each pillbox in sight for the "
+                            "armour it has left, which the classic view "
+                            "shows in how the pillbox is drawn.")) {
         gameFrontView3dHudPillArmour = pillArmour;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip("A bar over each pillbox in sight for the "
-                     "armour it has left, which the classic view "
-                     "shows in how the pillbox is drawn.");
     bool baseBeams = (bool)gameFrontView3dHudBaseBeams;
-    if (ImGui::Checkbox("Light beams over bases", &baseBeams)) {
+    if (settingsRowCheckbox("Light beams over bases", &baseBeams,
+                            "A thin column of light over each base near "
+                            "your tank, in the base's colour: yellow for "
+                            "nobody's, green for yours or an ally's, red for "
+                            "an enemy's. It shows over walls and fades as "
+                            "the camera goes up. The Log Viewer follows "
+                            "this too.")) {
         gameFrontView3dHudBaseBeams = baseBeams;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip("A thin column of light over each base near "
-                     "your tank, in the base's colour: yellow for "
-                     "nobody's, green for yours or an ally's, red for "
-                     "an enemy's. It shows over walls and fades as "
-                     "the camera goes up. The Log Viewer follows "
-                     "this too.");
 }
 
 /* The clouds, the smoke from the player's tank and the flags on tanks. */
 static void view3dSkySection() {
-    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_3D_SKY));
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_SKY));
     /* The clouds are drawn with post-processing alone, and the smoke from
        the tank with more than the fewest effects. A quality never locks
        these, so they can be changed for later; the tooltip says what they
@@ -2310,50 +2294,49 @@ static void view3dSkySection() {
     gameFrontView3dDetailInEffect(&detail);
     const bool finished = detail.finish != 0;
     bool clouds = (bool)gameFrontView3dClouds;
-    if (ImGui::Checkbox("Clouds", &clouds)) {
+    if (settingsRowCheckbox("Clouds", &clouds,
+                            finished
+                                ? "Little clouds drifting over the map, seen "
+                                  "from above with their shadows on the "
+                                  "ground when the camera is high. "
+                                  "The Log Viewer follows this too."
+                                : langGetText(STR_DLG3D_NEEDS_POST))) {
         gameFrontView3dClouds = clouds;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip(finished
-                          ? "Little clouds drifting over the map, seen "
-                            "from above with their shadows on the ground "
-                            "when the camera is high. "
-                            "The Log Viewer follows this too."
-                          : langGetText(STR_DLG3D_NEEDS_POST));
-    /* Indented and disabled under its parent: with clouds off there are none
+    /* Set in and greyed under its parent: with clouds off there are none
        to see overhead. */
-    ImGui::Indent();
     ImGui::BeginDisabled(!clouds);
     bool overhead = (bool)gameFrontView3dCloudsOverhead;
-    if (ImGui::Checkbox("Clouds overhead when the camera is below them",
-                        &overhead)) {
+    if (settingsRowCheckbox("Clouds overhead", &overhead,
+                            "Clouds overhead when the camera is below them. "
+                            "The same clouds seen from below, in the sky "
+                            "over the map, when the camera is lower than "
+                            "they are. They cast no shadows. The Log "
+                            "Viewer follows this too.", 1)) {
         gameFrontView3dCloudsOverhead = overhead;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip("The same clouds seen from below, in the sky "
-                     "over the map, when the camera is lower than "
-                     "they are. They cast no shadows. The Log "
-                     "Viewer follows this too.");
     ImGui::EndDisabled();
-    ImGui::Unindent();
     const bool smokes = detail.effects > SCENE3D_EFFECTS_LOW;
     bool tankSmoke = (bool)gameFrontView3dTankSmoke;
-    if (ImGui::Checkbox("Smoke from my tank when damaged", &tankSmoke)) {
+    if (settingsRowCheckbox("Smoke from my tank when damaged", &tankSmoke,
+                            smokes ? "Smoke trails from your tank once it has "
+                                     "lost a quarter of its armour, thicker "
+                                     "and darker the less it has left. Only "
+                                     "your own tank: other tanks never smoke "
+                                     "in a game."
+                                   : langGetText(STR_DLG3D_NEEDS_EFFECTS))) {
         gameFrontView3dTankSmoke = tankSmoke;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip(smokes ? "Smoke trails from your tank once it has lost "
-                               "a quarter of its armour, thicker and darker "
-                               "the less it has left. Only your own tank: "
-                               "other tanks never smoke in a game."
-                             : langGetText(STR_DLG3D_NEEDS_EFFECTS));
     bool tankFlags = (bool)gameFrontView3dTankFlags;
-    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_3D_TANK_FLAGS),
-                        &tankFlags)) {
+    if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_3D_TANK_FLAGS),
+                            &tankFlags,
+                            langGetText(STR_DLGSETTINGS_3D_TANK_FLAGS_TIP))) {
         gameFrontView3dTankFlags = tankFlags;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip(langGetText(STR_DLGSETTINGS_3D_TANK_FLAGS_TIP));
 }
 
 extern "C" void imguiSettingsRender3dTab(SettingsRenderCtx *ctx) {
@@ -2380,63 +2363,39 @@ extern "C" void imguiSettingsRender3dTab(SettingsRenderCtx *ctx) {
  * ------------------------------------------------------- */
 extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
     /* ---- Sound ---- */
-    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_SOUND));
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_SOUND));
     {
         bool se = (bool)soundEffects;
-        if (ImGui::Checkbox(langGetText(STR_MENU_SOUND_EFFECTS), &se)) windowSoundEffects_toggle();
+        if (settingsRowCheckbox(langGetText(STR_MENU_SOUND_EFFECTS), &se)) windowSoundEffects_toggle();
     }
     /* The web client does not define positionalSound; the desktop, iOS and
        Android do. */
 #if !defined(__EMSCRIPTEN__)
     {
         bool ps = (bool)positionalSound;
-        if (ImGui::Checkbox(langGetText(STR_DLGLOBBY_POSITIONAL_SOUND_CB), &ps)) windowPositionalSound_toggle();
+        if (settingsRowCheckbox(langGetText(STR_DLGLOBBY_POSITIONAL_SOUND_CB), &ps)) windowPositionalSound_toggle();
     }
 #endif
     if (!uiModeIsTablet()) {
         bool bgs = (bool)backgroundSound;
-        if (ImGui::Checkbox(langGetText(STR_MENU_BACKGROUND_SOUND), &bgs)) windowBackgroundSoundChange_toggle();
+        if (settingsRowCheckbox(langGetText(STR_MENU_BACKGROUND_SOUND), &bgs)) windowBackgroundSoundChange_toggle();
     }
 #if !BOLO_MOBILE
     if (!uiModeIsTablet()) {
         bool sk = (bool)useSoundKeepalive;
-        if (ImGui::Checkbox(langGetText(STR_MENU_SOUND_KEEPALIVE), &sk)) windowSoundKeepalive();
+        if (settingsRowCheckbox(langGetText(STR_MENU_SOUND_KEEPALIVE), &sk)) windowSoundKeepalive();
     }
 #endif
-    /* The three volume rows read label, slider, value, so the sliders have to
-       start at a common x or the group looks ragged.  Widest of the labels
-       this build draws, measured once. */
-    float volLabelW = ImGui::CalcTextSize(langGetText(STR_DLGSETTINGS_MASTER_VOLUME)).x;
-    {
-        float w = ImGui::CalcTextSize(langGetText(STR_DLGSETTINGS_EFFECTS_VOLUME)).x;
-        if (w > volLabelW) volLabelW = w;
-    }
-#if defined(WINBOLO_VOICE)
-    {
-        float w = ImGui::CalcTextSize(langGetText(STR_DLGSETTINGS_VOICE_VOLUME)).x;
-        if (w > volLabelW) volLabelW = w;
-    }
-#endif
-    const float volSliderX = volLabelW + ImGui::GetStyle().ItemSpacing.x;
+    /* The volumes show their value inside the slider. */
     {
         int vol = windowMasterVolume;
-        ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_MASTER_VOLUME));
-        ImGui::SameLine(volSliderX);
-        ImGui::SetNextItemWidth(dialogFontW(200.0f));
-        /* Empty format, and a ## id, so the slider draws neither the value
-           inside itself nor a label after it; both go beside it instead. */
-        if (ImGui::SliderInt("##mastervolume", &vol, 0, 100, "")) windowSetMasterVolume(vol);
-        ImGui::SameLine();
-        ImGui::Text("%d%%", vol);
+        settingsRowLabel(langGetText(STR_DLGSETTINGS_MASTER_VOLUME));
+        if (ImGui::SliderInt("##mastervolume", &vol, 0, 100, "%d%%")) windowSetMasterVolume(vol);
     }
     {
         int vol = soundVolume;
-        ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_EFFECTS_VOLUME));
-        ImGui::SameLine(volSliderX);
-        ImGui::SetNextItemWidth(dialogFontW(200.0f));
-        if (ImGui::SliderInt("##effectsvolume", &vol, 0, 100, "")) windowSetSoundVolume(vol);
-        ImGui::SameLine();
-        ImGui::Text("%d%%", vol);
+        settingsRowLabel(langGetText(STR_DLGSETTINGS_EFFECTS_VOLUME));
+        if (ImGui::SliderInt("##effectsvolume", &vol, 0, 100, "%d%%")) windowSetSoundVolume(vol);
     }
 #if defined(WINBOLO_VOICE)
     /* The third of the three, drawn here rather than down in the voice
@@ -2445,22 +2404,18 @@ extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
     {
         bool voiceOnForVolume = voiceIsEnabled();
         float vol = voiceGetOutputVolume();
-        /* The disable takes in the label and the value as well as the slider,
-           so the row greys out as one. */
+        /* The disable takes in the name as well as the slider, so the row
+           greys out as one. */
         if (!voiceOnForVolume) ImGui::BeginDisabled();
-        ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_VOICE_VOLUME));
-        ImGui::SameLine(volSliderX);
-        ImGui::SetNextItemWidth(dialogFontW(200.0f));
-        if (ImGui::SliderFloat("##voicevolume", &vol, 0.0f, 2.0f, "")) {
+        settingsRowLabel(langGetText(STR_DLGSETTINGS_VOICE_VOLUME));
+        if (ImGui::SliderFloat("##voicevolume", &vol, 0.0f, 2.0f, "%.2fx")) {
             windowSetVoiceVolume(vol);
         }
-        ImGui::SameLine();
-        ImGui::Text("%.2fx", vol);
         if (!voiceOnForVolume) ImGui::EndDisabled();
     }
 
     /* ---- Voice ---- */
-    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_VOICE));
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_VOICE));
     /* Ahead of every control below, so the microphone is held open for the
        whole of this frame: the input meter further down needs a live level to
        show, and the controls in between can reach into the voice module,
@@ -2472,15 +2427,18 @@ extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
     /* Read the master switch once: the checkbox below writes it, and
        BeginDisabled / EndDisabled have to be told the same answer. */
     bool voiceOn = voiceIsEnabled();
-    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_VOICE_ENABLE), &voiceOn)) {
+    if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_VOICE_ENABLE), &voiceOn)) {
         windowSetVoiceEnabled(voiceOn);
     }
     /* Said once, above the controls, on a server that drops what it is sent:
        the devices, the level meter and the microphone test below are all
        local and still worth having, but nothing said here reaches anyone. */
     if (voiceServerHasVoiceOff()) {
-        ImGui::TextDisabled("%s", langGetText(STR_DLGSETTINGS_VOICE_SERVER_OFF));
+        settingsRowNote(langGetText(STR_DLGSETTINGS_VOICE_SERVER_OFF));
     }
+    /* Every control below depends on the switch above: set in, and greyed
+       with it. */
+    settingsRowsIndent(1);
     if (!voiceOn) ImGui::BeginDisabled();
     imguiSettingsVoiceModeCombo(dialogFontW(140.0f));
     /* The binding itself is set in Key Setup; showing it here is so the
@@ -2488,7 +2446,7 @@ extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
 #if defined(__IPHONEOS__) || defined(__ANDROID__)
     /* On a touch screen the talk button on the game screen is the key. */
     if (voiceGetMode() == VOICE_MODE_PTT && uiModeIsTablet()) {
-        ImGui::TextWrapped("%s", langGetText(STR_DLGSETTINGS_VOICE_PTT_TOUCH));
+        settingsRowNote(langGetText(STR_DLGSETTINGS_VOICE_PTT_TOUCH));
     } else
 #endif
     if (voiceGetMode() == VOICE_MODE_PTT) {
@@ -2499,8 +2457,7 @@ extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
         if (!pttName || pttName[0] == '\0') {
             pttName = langGetText(STR_DLGKEYSETUP_NONE_VAL);
         }
-        ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_VOICE_PTTKEY));
-        ImGui::SameLine();
+        settingsRowLabel(langGetText(STR_DLGSETTINGS_VOICE_PTTKEY));
         ImGui::TextUnformatted(pttName);
     }
     imguiSettingsVoiceDeviceCombo(true, dialogFontW(240.0f));
@@ -2514,31 +2471,35 @@ extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
            of them: the setting is saved either way, so the row reports who
            is cancelling rather than taking the player's choice away.  Greyed
            when the system is doing the work, because then there is nothing
-           here to switch, and greyed when no canceller came up at all. */
+           here to switch, and greyed when no canceller came up at all; the
+           reason is a grey line under it. */
         bool aecPlatform = windowGetVoiceEchoCancelPlatform();
         bool aecOurs = !aecPlatform && windowGetVoiceEchoCancelAvailable();
         bool echoCancel = windowGetVoiceEchoCancel();
         if (!aecOurs) ImGui::BeginDisabled();
-        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_VOICE_ECHOCANCEL),
-                            &echoCancel)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_VOICE_ECHOCANCEL),
+                                &echoCancel)) {
             windowSetVoiceEchoCancel(echoCancel);
         }
         if (!aecOurs) {
             ImGui::EndDisabled();
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", langGetText(
+            settingsRowNote(langGetText(
                 aecPlatform ? STR_DLGSETTINGS_VOICE_ECHOCANCEL_PLATFORM
                             : STR_DLGSETTINGS_VOICE_ECHOCANCEL_UNAVAILABLE));
         }
     }
 #endif
     {
+        /* The short name for the column; the full sentence is the tip. */
         bool micIcons = windowGetShowTankMicIcons();
-        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_VOICE_TANKICONS), &micIcons)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_VOICE_TANKICONS_SHORT),
+                                &micIcons,
+                                langGetText(STR_DLGSETTINGS_VOICE_TANKICONS))) {
             windowSetShowTankMicIcons(micIcons);
         }
     }
     if (!voiceOn) ImGui::EndDisabled();
+    settingsRowsIndent(0);
 #endif
 }
 
@@ -2553,7 +2514,7 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     /* ---- Auto scrolling ---- */
     {
         bool as = (bool)autoScrollingEnabled;
-        if (ImGui::Checkbox(langGetText(STR_MENU_AUTO_SCROLLING), &as)) {
+        if (settingsRowCheckbox(langGetText(STR_MENU_AUTO_SCROLLING), &as)) {
             windowAutomaticScrolling_toggle(ctx->cs);
         }
     }
@@ -2562,7 +2523,7 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
        the tablets' desktop layout has one. */
     if (!BOLO_MOBILE || !uiModeIsTablet()) {
         bool ss = (bool)smoothScrollingEnabled;
-        if (ImGui::Checkbox(langGetText(STR_MENU_SMOOTH_SCROLLING), &ss)) {
+        if (settingsRowCheckbox(langGetText(STR_MENU_SMOOTH_SCROLLING), &ss)) {
             windowSmoothScrolling_toggle();
         }
     }
@@ -2570,15 +2531,16 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     /* ---- Show gunsight ---- */
     {
         bool gs = (bool)showGunsight;
-        if (ImGui::Checkbox(langGetText(STR_MENU_SHOW_GUNSIGHT), &gs)) {
+        if (settingsRowCheckbox(langGetText(STR_MENU_SHOW_GUNSIGHT), &gs)) {
             windowShowGunsight_toggle(ctx->cs);
         }
     }
 
     /* ---- Labels ---- */
-    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_LABELS));
-    ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_MSGNAMES));
-    ImGui::SameLine();
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_LABELS));
+    /* Two and three short choices: the radio buttons stay, side by side in
+       the control column, so every choice shows without opening a picker. */
+    settingsRowLabel(langGetText(STR_DLGSETTINGS_MSGNAMES));
     {
         bool isShort = (labelMsg == lblShort);
         char shortBuf[64], longBuf[64];
@@ -2588,8 +2550,7 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
         ImGui::SameLine();
         if (ImGui::RadioButton(longBuf,  !isShort)) windowSetMessageLabelLen(cs, lblLong);
     }
-    ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_TANKLABELS));
-    ImGui::SameLine();
+    settingsRowLabel(langGetText(STR_DLGSETTINGS_TANKLABELS));
     {
         char noneBuf[64], shortBuf[64], longBuf[64];
         snprintf(noneBuf,  sizeof(noneBuf),  "%s##tank", langGetText(STR_NONE));
@@ -2603,24 +2564,24 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     }
     {
         bool noSelf = !(bool)labelSelf;
-        if (ImGui::Checkbox(langGetText(STR_MENU_NO_OWN_LABEL), &noSelf)) windowLabelOwnTank_toggle(cs);
+        if (settingsRowCheckbox(langGetText(STR_MENU_NO_OWN_LABEL), &noSelf)) windowLabelOwnTank_toggle(cs);
     }
     {
         bool pl = (bool)showPillLabels;
-        if (ImGui::Checkbox(langGetText(STR_MENU_PILLBOX_LABELS), &pl)) windowShowPillLabels_toggle(cs);
+        if (settingsRowCheckbox(langGetText(STR_MENU_PILLBOX_LABELS), &pl)) windowShowPillLabels_toggle(cs);
     }
     {
         bool bl = (bool)showBaseLabels;
-        if (ImGui::Checkbox(langGetText(STR_MENU_BASE_LABELS), &bl)) windowShowBaseLabels_toggle(cs);
+        if (settingsRowCheckbox(langGetText(STR_MENU_BASE_LABELS), &bl)) windowShowBaseLabels_toggle(cs);
     }
 
     /* ---- Messages ---- */
-    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_MESSAGES));
-    { bool nw = (bool)showNewswireMessages;      if (ImGui::Checkbox(langGetText(STR_MENU_NEWSWIRE_MSGS),  &nw)) windowMenuNewswire_toggle(cs); }
-    { bool am = (bool)showAssistantMessages;     if (ImGui::Checkbox(langGetText(STR_MENU_ASSISTANT_MSGS), &am)) windowMenuAssistant_toggle(cs); }
-    { bool ai = (bool)showAIMessages;            if (ImGui::Checkbox(langGetText(STR_MENU_AI_MSGS),        &ai)) windowMenuAI_toggle(cs); }
-    { bool ns = (bool)showNetworkStatusMessages; if (ImGui::Checkbox(langGetText(STR_MENU_NETSTATUS_MSGS), &ns)) windowMenuNetwork_toggle(cs); }
-    { bool nd = (bool)showNetworkDebugMessages;  if (ImGui::Checkbox(langGetText(STR_MENU_NETDEBUG_MSGS),  &nd)) windowMenuNetworkDebug_toggle(cs); }
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_MESSAGES));
+    { bool nw = (bool)showNewswireMessages;      if (settingsRowCheckbox(langGetText(STR_MENU_NEWSWIRE_MSGS),  &nw)) windowMenuNewswire_toggle(cs); }
+    { bool am = (bool)showAssistantMessages;     if (settingsRowCheckbox(langGetText(STR_MENU_ASSISTANT_MSGS), &am)) windowMenuAssistant_toggle(cs); }
+    { bool ai = (bool)showAIMessages;            if (settingsRowCheckbox(langGetText(STR_MENU_AI_MSGS),        &ai)) windowMenuAI_toggle(cs); }
+    { bool ns = (bool)showNetworkStatusMessages; if (settingsRowCheckbox(langGetText(STR_MENU_NETSTATUS_MSGS), &ns)) windowMenuNetwork_toggle(cs); }
+    { bool nd = (bool)showNetworkDebugMessages;  if (settingsRowCheckbox(langGetText(STR_MENU_NETDEBUG_MSGS),  &nd)) windowMenuNetworkDebug_toggle(cs); }
 }
 
 /* Folder-picker glue for the Hosting tab's Upload Directory field. The
@@ -2711,16 +2672,22 @@ static void hostingViewRow(const char *id, langid label, int *policy,
     *secsEdited   = false;
 
     ImGui::PushID(id);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(langGetText(label));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+    settingsRowLabel(langGetText(label));
+    /* While it reads Decay the seconds box and its word share the control
+       column with the picker. */
+    const float decayW = ImGui::GetFontSize() * 6.0f;
+    const bool  decay  = (*policy == (int)viewPolicyDecay);
+    if (decay) {
+        settingsRowSplit(decayW +
+                         ImGui::CalcTextSize(langGetText(STR_DLGLOBBY_VIEW_DECAY_SECS)).x +
+                         ImGui::GetStyle().ItemSpacing.x * 2.0f);
+    }
     if (ImGui::Combo("##policy", policy, modes, 4)) {
         *policyEdited = true;
     }
-    if (*policy == (int)viewPolicyDecay) {
+    if (decay) {
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        ImGui::SetNextItemWidth(decayW);
         if (ImGui::InputInt("##decay", secs, 1, 5)) {
             *secsEdited = true;
         }
@@ -2730,9 +2697,12 @@ static void hostingViewRow(const char *id, langid label, int *policy,
     ImGui::PopID();
 }
 
-/* The label to the left of a value field (settingsLabelBefore). */
-static void hostingLabel(langid label) {
-    settingsLabelBefore(langGetText(label));
+/* The name of a value row, in the name column; the widget follows in the
+ * control column under a hidden "##" label. indent sets a setting that
+ * depends on the one above it in. */
+static void hostingLabel(langid label, int indent = 0,
+                         const char *tip = nullptr) {
+    settingsRowLabel(langGetText(label), tip, indent);
 }
 
 /* -------------------------------------------------------
@@ -2774,7 +2744,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         if (!descEditing) {
             SDL_strlcpy(descBuf, gameFrontHostingServerDesc, sizeof(descBuf));
         }
-        hostingLabel(STR_DLGSETTINGS_HOSTING_SERVERNAME);
+        hostingLabel(STR_DLGSETTINGS_HOSTING_SERVERNAME, 0,
+                     langGetText(STR_DLGSETTINGS_HOSTING_SERVERNAME_TIP));
         bool nameCommit = ImGui::InputText("##hostingservername", nameBuf,
                                            sizeof(nameBuf),
                                            ImGuiInputTextFlags_EnterReturnsTrue);
@@ -2786,7 +2757,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         if (nameCommit || ImGui::IsItemDeactivatedAfterEdit()) {
             gameFrontSetHostingServerName(nameBuf);
         }
-        hostingLabel(STR_DLGSETTINGS_HOSTING_SERVERDESC);
+        hostingLabel(STR_DLGSETTINGS_HOSTING_SERVERDESC, 0,
+                     langGetText(STR_DLGSETTINGS_HOSTING_SERVERDESC_TIP));
         bool descCommit = ImGui::InputText("##hostingserverdesc", descBuf,
                                            sizeof(descBuf),
                                            ImGuiInputTextFlags_EnterReturnsTrue);
@@ -2803,14 +2775,14 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
     /* ---- Spectators ---- */
     {
         bool allow = gameFrontHostingAllowSpec;
-        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_HOSTING_ALLOWSPEC), &allow)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_HOSTING_ALLOWSPEC), &allow)) {
             gameFrontSetHostingAllowSpec(allow);
         }
         /* Max stays visible but greyed when spectators are off; its value is
          * preserved so toggling back on restores the previous number. */
         ImGui::BeginDisabled(!allow);
         int maxSpec = gameFrontHostingMaxSpec;
-        hostingLabel(STR_DLGSETTINGS_HOSTING_MAXSPEC);
+        hostingLabel(STR_DLGSETTINGS_HOSTING_MAXSPEC, 1);
         if (ImGui::InputInt("##hostingmaxspec", &maxSpec)) {
             if (maxSpec < 1)  maxSpec = 1;
             if (maxSpec > 32) maxSpec = 32;
@@ -2818,7 +2790,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         }
         /* Seconds behind the game that spectators watch; 0 is live. */
         int specDelay = gameFrontHostingSpecDelay;
-        hostingLabel(STR_DLGSETTINGS_HOSTING_SPECDELAY);
+        hostingLabel(STR_DLGSETTINGS_HOSTING_SPECDELAY, 1,
+                     langGetText(STR_DLGSETTINGS_HOSTING_SPECDELAY_TIP));
         if (ImGui::InputInt("##hostingspecdelay", &specDelay, 5, 30)) {
             if (specDelay < 0) specDelay = 0;
             if (specDelay > HOSTING_SPEC_DELAY_MAX_SECS) {
@@ -2836,8 +2809,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
     /* ---- Map scripts ---- */
     {
         bool runScripts = gameFrontHostingScripts;
-        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_HOSTING_SCRIPTS),
-                            &runScripts)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_HOSTING_SCRIPTS),
+                                &runScripts)) {
             gameFrontSetHostingScripts(runScripts);
         }
         /* The narrower choice under it: what this host does with scripts
@@ -2867,7 +2840,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
                     break;
                 }
             }
-            hostingLabel(STR_DLGSETTINGS_HOSTING_SCRIPTUPLOADS);
+            hostingLabel(STR_DLGSETTINGS_HOSTING_SCRIPTUPLOADS, 1);
             if (ImGui::Combo("##hostingscriptuploads", &scriptIdx,
                              scriptPolicyItems, 3)) {
                 gameFrontSetHostingScriptUploadPolicy(
@@ -2891,7 +2864,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
                     SDL_strlcpy(scriptDirBuf, gameFrontHostingScriptUploadDir,
                                 sizeof(scriptDirBuf));
                 }
-                hostingLabel(STR_DLGSETTINGS_HOSTING_SCRIPTUPLOADDIR);
+                hostingLabel(STR_DLGSETTINGS_HOSTING_SCRIPTUPLOADDIR, 2);
+                settingsRowSplitForButton(langGetText(STR_MAPEDIT_BROWSE));
                 bool scriptCommit = ImGui::InputText(
                     "##hostingscriptuploaddirfield",
                     scriptDirBuf, sizeof(scriptDirBuf),
@@ -2902,6 +2876,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
                 }
                 /* Distinct ID from the other Browse buttons, which share the
                  * same label and can be on screen at the same time. */
+                ImGui::SameLine();
                 ImGui::PushID("hostingscriptuploaddir");
                 if (ImGui::Button(langGetText(STR_MAPEDIT_BROWSE))) {
                     SDL_Window *win = sdl3DrawGetWindow();
@@ -2915,7 +2890,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
 #endif
 
                 int scriptMaxFiles = gameFrontHostingScriptUploadMaxFiles;
-                hostingLabel(STR_DLGSETTINGS_HOSTING_UPLOAD_MAXFILES);
+                hostingLabel(STR_DLGSETTINGS_HOSTING_UPLOAD_MAXFILES, 2);
                 if (ImGui::InputInt("##hostingscriptuploadmaxfiles",
                                     &scriptMaxFiles)) {
                     if (scriptMaxFiles < 1)   scriptMaxFiles = 1;
@@ -2923,7 +2898,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
                     gameFrontSetHostingScriptUploadMaxFiles(scriptMaxFiles);
                 }
                 int scriptMaxStorage = gameFrontHostingScriptUploadMaxStorage;
-                hostingLabel(STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE);
+                hostingLabel(STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE, 2);
                 if (ImGui::InputInt("##hostingscriptuploadmaxstorage",
                                     &scriptMaxStorage)) {
                     if (scriptMaxStorage < 1)    scriptMaxStorage = 1;
@@ -2935,15 +2910,15 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
             /* Whether players may save a copy of this host's mods and
              * scenarios. Greyed with the rest, since a host that runs no
              * scripts has none to share. */
+            /* The short name for the column; the full sentence opens the
+               tip. */
             bool shareScripts = gameFrontHostingShareScripts;
-            if (ImGui::Checkbox(
-                    langGetText(STR_DLGSETTINGS_HOSTING_SHARESCRIPTS),
-                    &shareScripts)) {
+            if (settingsRowCheckbox(
+                    langGetText(STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT),
+                    &shareScripts,
+                    langGetText(STR_DLGSETTINGS_HOSTING_SHARESCRIPTS), 1,
+                    langGetText(STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP))) {
                 gameFrontSetHostingShareScripts(shareScripts);
-            }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip(
-                    "%s", langGetText(STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP));
             }
         }
         ImGui::EndDisabled();
@@ -2967,6 +2942,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
                         sizeof(scnDirBuf));
         }
         hostingLabel(STR_DLGSETTINGS_HOSTING_SCENARIODIR);
+        settingsRowSplitForButton(langGetText(STR_MAPEDIT_BROWSE));
         bool scnCommit = ImGui::InputText(
             "##hostingscenariodirfield",
             scnDirBuf, sizeof(scnDirBuf), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -2977,6 +2953,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         /* Distinct ID from the Upload Directory and Log Directory Browse
          * buttons, which share the same label and can be on screen at the
          * same time. */
+        ImGui::SameLine();
         ImGui::PushID("hostingscenariodir");
         if (ImGui::Button(langGetText(STR_MAPEDIT_BROWSE))) {
             SDL_Window *win = sdl3DrawGetWindow();
@@ -3031,7 +3008,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
             if (!dirEditing) {
                 SDL_strlcpy(dirBuf, gameFrontHostingUploadDir, sizeof(dirBuf));
             }
-            hostingLabel(STR_DLGSETTINGS_HOSTING_UPLOADDIR);
+            hostingLabel(STR_DLGSETTINGS_HOSTING_UPLOADDIR, 1);
+            settingsRowSplitForButton(langGetText(STR_MAPEDIT_BROWSE));
             bool commit = ImGui::InputText(
                 "##hostinguploaddirfield",
                 dirBuf, sizeof(dirBuf), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -3039,6 +3017,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
             if (commit || ImGui::IsItemDeactivatedAfterEdit()) {
                 gameFrontSetHostingUploadDir(dirBuf);
             }
+            ImGui::SameLine();
             if (ImGui::Button(langGetText(STR_MAPEDIT_BROWSE))) {
                 SDL_Window *win = sdl3DrawGetWindow();
                 const char *loc = gameFrontHostingUploadDir[0]
@@ -3049,14 +3028,14 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
 #endif
 
             int maxFiles = gameFrontHostingUploadMaxFiles;
-            hostingLabel(STR_DLGSETTINGS_HOSTING_UPLOAD_MAXFILES);
+            hostingLabel(STR_DLGSETTINGS_HOSTING_UPLOAD_MAXFILES, 1);
             if (ImGui::InputInt("##hostinguploadmaxfiles", &maxFiles)) {
                 if (maxFiles < 1)   maxFiles = 1;
                 if (maxFiles > 255) maxFiles = 255;
                 gameFrontSetHostingUploadMaxFiles(maxFiles);
             }
             int maxStorage = gameFrontHostingUploadMaxStorage;
-            hostingLabel(STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE);
+            hostingLabel(STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE, 1);
             if (ImGui::InputInt("##hostinguploadmaxstorage", &maxStorage)) {
                 if (maxStorage < 1)    maxStorage = 1;
                 if (maxStorage > 4095) maxStorage = 4095;
@@ -3068,8 +3047,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
     /* ---- Round logging ---- */
     {
         bool logging = gameFrontHostingLogging;
-        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_HOSTING_ENABLELOG),
-                            &logging)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_HOSTING_ENABLELOG),
+                                &logging)) {
             gameFrontSetHostingLogging(logging);
         }
         if (gameFrontHostingLogging) {
@@ -3092,7 +3071,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
             if (!logDirEditing) {
                 SDL_strlcpy(logDirBuf, gameFrontHostingLogDir, sizeof(logDirBuf));
             }
-            hostingLabel(STR_DLGSETTINGS_HOSTING_LOGDIR);
+            hostingLabel(STR_DLGSETTINGS_HOSTING_LOGDIR, 1);
+            settingsRowSplitForButton(langGetText(STR_MAPEDIT_BROWSE));
             bool commit = ImGui::InputText(
                 "##hostinglogdirfield",
                 logDirBuf, sizeof(logDirBuf), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -3102,6 +3082,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
             }
             /* Distinct ID from the Upload Directory Browse button, which
              * shares the same label and can be on screen at the same time. */
+            ImGui::SameLine();
             ImGui::PushID("hostinglogdir");
             if (ImGui::Button(langGetText(STR_MAPEDIT_BROWSE))) {
                 SDL_Window *win = sdl3DrawGetWindow();
@@ -3117,8 +3098,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
              * their post-game recap plays. Nested under logging because
              * there is nothing to serve without a recording. */
             bool serveReplays = gameFrontHostingServeReplays;
-            if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_HOSTING_SERVEREPLAY),
-                                &serveReplays)) {
+            if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_HOSTING_SERVEREPLAY),
+                                    &serveReplays, nullptr, 1)) {
                 gameFrontSetHostingServeReplays(serveReplays);
             }
         }
@@ -3144,7 +3125,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         for (int i = 0; i < 3; ++i) {
             if (kVoiceByIndex[i] == gameFrontHostingVoiceMode) { idx = i; break; }
         }
-        hostingLabel(STR_DLGSETTINGS_HOSTING_VOICE);
+        hostingLabel(STR_DLGSETTINGS_HOSTING_VOICE, 0,
+                     langGetText(STR_DLGSETTINGS_HOSTING_VOICE_TIP));
         if (ImGui::Combo("##hostingvoice", &idx, voiceItems, 3)) {
             gameFrontSetHostingVoiceMode(kVoiceByIndex[idx]);
         }
@@ -3166,7 +3148,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         int policy, secs;
         bool policyEdited, secsEdited;
 
-        ImGui::SeparatorText(langGetText(STR_DLGLOBBY_VISIBILITY_LBL));
+        settingsRowHeading(langGetText(STR_DLGLOBBY_VISIBILITY_LBL));
 
         policy = gameFrontViewPillPolicy;
         secs   = gameFrontViewPillDecaySecs;
@@ -3190,30 +3172,24 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         if (secsEdited)   gameFrontSetViewAllyDecaySecs(secs);
 
         bool classic = gameFrontClassicMode;
-        if (ImGui::Checkbox(langGetText(STR_DLGLOBBY_CLASSIC_MODE_CB),
-                            &classic)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGLOBBY_CLASSIC_MODE_CB),
+                                &classic,
+                                langGetText(STR_DLGLOBBY_CLASSIC_MODE_TIP))) {
             gameFrontSetClassicMode(classic);
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_CLASSIC_MODE_TIP));
         }
 
         bool trees = gameFrontAlliesInTrees;
-        if (ImGui::Checkbox(langGetText(STR_DLGLOBBY_ALLIES_TREES_CB),
-                            &trees)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGLOBBY_ALLIES_TREES_CB),
+                                &trees,
+                                langGetText(STR_DLGLOBBY_ALLIES_TREES_TIP))) {
             gameFrontSetAlliesInTrees(trees);
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_ALLIES_TREES_TIP));
         }
 
         bool sound = gameFrontPositionalSound;
-        if (ImGui::Checkbox(langGetText(STR_DLGLOBBY_POSITIONAL_SOUND_CB),
-                            &sound)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGLOBBY_POSITIONAL_SOUND_CB),
+                                &sound,
+                                langGetText(STR_DLGLOBBY_POSITIONAL_SOUND_TIP))) {
             gameFrontSetPositionalSound(sound);
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_POSITIONAL_SOUND_TIP));
         }
 
         /* Which block of squares the map overview keeps live round the
@@ -3227,10 +3203,8 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         };
         int window = gameFrontOverviewWindow;
         ImGui::PushID("overviewwindow");
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(langGetText(STR_DLGLOBBY_OVERVIEW_WINDOW));
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+        settingsRowLabel(langGetText(STR_DLGLOBBY_OVERVIEW_WINDOW),
+                         langGetText(STR_DLGLOBBY_OVERVIEW_WINDOW_TIP));
         if (ImGui::Combo("##window", &window, windows,
                          (int)OVERVIEW_WINDOW_COUNT)) {
             gameFrontSetOverviewWindow(window);
@@ -3245,14 +3219,11 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
          * because there is one rule to turn on, though the setting
          * carries a selector so another rule can join it. */
         bool sight = (gameFrontLineOfSight != (int)lineOfSightOff);
-        if (ImGui::Checkbox(langGetText(STR_DLGLOBBY_LINE_OF_SIGHT_CB),
-                            &sight)) {
+        if (settingsRowCheckbox(langGetText(STR_DLGLOBBY_LINE_OF_SIGHT_CB),
+                                &sight,
+                                langGetText(STR_DLGLOBBY_LINE_OF_SIGHT_TIP))) {
             gameFrontSetLineOfSight(sight ? (int)lineOfSightBuildingsAndTrees
                                           : (int)lineOfSightOff);
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s",
-                              langGetText(STR_DLGLOBBY_LINE_OF_SIGHT_TIP));
         }
 
         /* The seven controls above are the lobby's Custom row in another
@@ -3269,7 +3240,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("%s", langGetText(STR_DLGSETTINGS_HOSTING_APPLYNOTE));
+    settingsRowNote(langGetText(STR_DLGSETTINGS_HOSTING_APPLYNOTE));
 }
 
 /* The blocking settings loop.  inTool is the call of the map editor or the
@@ -3560,21 +3531,22 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                     s_pgForceTab == STAB_GENERAL ? ImGuiTabItemFlags_SetSelected : 0)) {
                 s_pgActiveTab = STAB_GENERAL;
                 ImGui::BeginChild("##generalPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                settingsRowsBegin("##rows");
                 imguiSettingsRenderGeneralTab(&ctx);
                 imguiSettingsRenderLanguagePicker(langEntries, langCount, &ctx);
 
                 /* ---- Tutorial ---- */
                 if (!inTool) {
-                    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_TUTORIAL));
+                    settingsRowHeading(langGetText(STR_DLGSETTINGS_TUTORIAL));
+                    settingsRowValueOnly();
                     if (ImGui::Button(langGetText(STR_DLGSETTINGS_PLAY_TUTORIAL), ImVec2(dialogFontW(140.0f), 0))) {
                         gameFrontRequestPlayTutorial();
                         running = false;  /* Close settings; openSettings handler routes to openTutorial. */
                     }
                     imguiHandOnHover();
-                    ImGui::SameLine();
                     {
                         bool showOnMain = gameFrontGetShowTutorialButton();
-                        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_SHOW_ON_MAIN), &showOnMain)) {
+                        if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_SHOW_ON_MAIN), &showOnMain)) {
                             gameFrontSetShowTutorialButton(showOnMain);
                         }
                     }
@@ -3582,15 +3554,15 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
 
 #if defined(__IPHONEOS__)
                 /* ---- Crash Reporting ---- */
-                ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_CRASH_REPORTING));
+                settingsRowHeading(langGetText(STR_DLGSETTINGS_CRASH_REPORTING));
                 bool cr = iosCrashReportingGetEnabled();
-                if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_ENABLE_CRASH), &cr)) {
+                if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_ENABLE_CRASH), &cr,
+                                        langGetText(STR_DLGSETTINGS_CRASH_HELP))) {
                     iosCrashReportingSetEnabled(cr);
                 }
-                ImGui::TextWrapped("%s", langGetText(STR_DLGSETTINGS_CRASH_HELP));
-                ImGui::Spacing();
-                ImGui::TextDisabled("%s", langGetText(STR_DLGSETTINGS_CRASH_NEXTLAUNCH));
+                settingsRowNote(langGetText(STR_DLGSETTINGS_CRASH_NEXTLAUNCH));
 #endif
+                settingsRowsEnd();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
@@ -3598,7 +3570,9 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                     s_pgForceTab == STAB_DISPLAY ? ImGuiTabItemFlags_SetSelected : 0)) {
                 s_pgActiveTab = STAB_DISPLAY;
                 ImGui::BeginChild("##displayPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                settingsRowsBegin("##rows");
                 imguiSettingsRenderDisplayTab(&ctx);
+                settingsRowsEnd();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
@@ -3608,7 +3582,9 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                     s_pgForceTab == STAB_3D ? ImGuiTabItemFlags_SetSelected : 0)) {
                 s_pgActiveTab = STAB_3D;
                 ImGui::BeginChild("##view3dPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                settingsRowsBegin("##rows");
                 imguiSettingsRender3dTab(&ctx);
+                settingsRowsEnd();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
@@ -3617,7 +3593,9 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                     s_pgForceTab == STAB_SOUND ? ImGuiTabItemFlags_SetSelected : 0)) {
                 s_pgActiveTab = STAB_SOUND;
                 ImGui::BeginChild("##soundPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                settingsRowsBegin("##rows");
                 imguiSettingsRenderSoundTab(&ctx);
+                settingsRowsEnd();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
@@ -3627,7 +3605,9 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                         s_pgForceTab == STAB_CONTROLS ? ImGuiTabItemFlags_SetSelected : 0)) {
                     s_pgActiveTab = STAB_CONTROLS;
                     ImGui::BeginChild("##controlsPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                    settingsRowsBegin("##rows");
                     imguiSettingsRenderControlsTab(&ctx);
+                    settingsRowsEnd();
                     ImGui::EndChild();
                     ImGui::EndTabItem();
                 }
@@ -3637,7 +3617,9 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                     s_pgForceTab == STAB_GAMEHUD ? ImGuiTabItemFlags_SetSelected : 0)) {
                 s_pgActiveTab = STAB_GAMEHUD;
                 ImGui::BeginChild("##gamehudPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                settingsRowsBegin("##rows");
                 imguiSettingsRenderGameHudTab(&ctx);
+                settingsRowsEnd();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
@@ -3646,7 +3628,9 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                     s_pgForceTab == STAB_HOSTING ? ImGuiTabItemFlags_SetSelected : 0)) {
                 s_pgActiveTab = STAB_HOSTING;
                 ImGui::BeginChild("##hostingPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                settingsRowsBegin("##rows");
                 imguiSettingsRenderHostingTab(&ctx);
+                settingsRowsEnd();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
@@ -3667,19 +3651,23 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                     s_pgForceTab == STAB_LAST ? ImGuiTabItemFlags_SetSelected : 0)) {
                 s_pgActiveTab = STAB_LAST;
                 ImGui::BeginChild("##networkPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                settingsRowsBegin("##rows");
 #if !BOLO_MOBILE
-                /* Port mapping and NAT traversal are not built for iOS. */
-                ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_NET_HELP));
+                /* Port mapping and NAT traversal are not built for iOS. The
+                   short names for the column; each full sentence is the tip. */
+                settingsRowNote(langGetText(STR_DLGSETTINGS_NET_HELP));
                 ImGui::Spacing();
                 {
                     bool b = gameFrontUseUpnp;
-                    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_USE_UPNP), &b)) {
+                    if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_USE_UPNP_SHORT), &b,
+                                            langGetText(STR_DLGSETTINGS_USE_UPNP))) {
                         gameFrontUseUpnp = b;
                     }
                 }
                 {
                     bool b = gameFrontUseNatTraversal;
-                    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_USE_NATTRAV), &b)) {
+                    if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_USE_NATTRAV_SHORT), &b,
+                                            langGetText(STR_DLGSETTINGS_USE_NATTRAV))) {
                         gameFrontUseNatTraversal = b;
                     }
                 }
@@ -3690,10 +3678,12 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                      * checked; only an explicit "dontShow" unchecks it.
                      * Toggling never writes "unset". */
                     bool b = (strcmp(cur, "dontShow") != 0);
-                    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_NEWS_AUTOSHOW), &b)) {
+                    if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT), &b,
+                                            langGetText(STR_DLGSETTINGS_NEWS_AUTOSHOW))) {
                         newsPrefSetAutoShow(b ? "show" : "dontShow");
                     }
                 }
+                settingsRowsEnd();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }

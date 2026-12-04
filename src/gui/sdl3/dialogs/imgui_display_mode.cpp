@@ -32,6 +32,7 @@
 #include <SDL3/SDL.h>
 #include "imgui.h"
 #include "imgui_dialog_utils.h"
+#include "imgui_settings_rows.h"
 #include "../display_mode.h"
 #include "../display_mode_window.h"
 #include "../sdl3draw.h"
@@ -129,12 +130,6 @@ static const char *resLabel(int i, char *buf, size_t size) {
                             buf, size);
 }
 
-static void wrappedNote(const char *text) {
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 30.0f);
-    ImGui::TextDisabled("%s", text);
-    ImGui::PopTextWrapPos();
-}
-
 static langid blockReason(DisplayResBlock b) {
     switch (b) {
     case DISPLAY_RES_NO_MODES:  return STR_DISPLAYMODE_WHY_NO_MODES;
@@ -171,16 +166,32 @@ extern "C" void imguiDisplayModeGroup(SettingsRenderCtx *ctx) {
         s_dm.staged = DISPLAY_CHOICE_DESKTOP;
     }
 
-    ImGui::SeparatorText(langGetText(STR_DISPLAYMODE_HEADING));
+    settingsRowHeading(langGetText(STR_DISPLAYMODE_HEADING));
+
+    /* What the choice does here goes in the row's tooltip, after what the
+       setting is. */
+    langid effect = STR_DISPLAYMODE_NOTE_WINDOWED;
+    switch (s_dm.staged) {
+    case DISPLAY_CHOICE_WINDOWED:
+        effect = STR_DISPLAYMODE_NOTE_WINDOWED;
+        break;
+    case DISPLAY_CHOICE_DESKTOP:
+        effect = STR_DISPLAYMODE_NOTE_DESKTOP;
+        break;
+    case DISPLAY_CHOICE_RESOLUTION:
+        effect = displayModeWindowResEffect() == DISPLAY_RES_SCALED
+                     ? STR_DISPLAYMODE_NOTE_SCALED
+                     : STR_DISPLAYMODE_NOTE_MONITOR;
+        break;
+    }
+    char tip[1024];
+    SDL_snprintf(tip, sizeof(tip), "%s\n\n%s", langGetText(STR_DISPLAYMODE_MODE_TIP),
+                 langGetText(effect));
 
     /* ---- Windowed, full screen, or full screen at a resolution ---- */
     const langid names[3] = { STR_DISPLAYMODE_WINDOWED, STR_DISPLAYMODE_DESKTOP,
                               STR_DISPLAYMODE_RESOLUTION };
-    const float comboW = ImGui::GetFontSize() * 17.0f;
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(langGetText(STR_DISPLAYMODE_MODE));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(comboW);
+    settingsRowLabel(langGetText(STR_DISPLAYMODE_MODE), tip);
     if (ImGui::BeginCombo("##displayModeChoice", langGetText(names[s_dm.staged]))) {
         for (int i = 0; i < 3; i++) {
             const bool disabled = i == DISPLAY_CHOICE_RESOLUTION && !resOffered;
@@ -194,7 +205,7 @@ extern "C" void imguiDisplayModeGroup(SettingsRenderCtx *ctx) {
         }
         ImGui::EndCombo();
     }
-    imguiHelpTooltip(langGetText(STR_DISPLAYMODE_MODE_TIP));
+    settingsRowTip(tip);
 
     /* ---- The resolution, for the third ---- */
     if (s_dm.staged == DISPLAY_CHOICE_RESOLUTION && s_dm.stagedResSet) {
@@ -206,10 +217,7 @@ extern "C" void imguiDisplayModeGroup(SettingsRenderCtx *ctx) {
         } else {
             displayModeLabel(&s_dm.stagedRes, nullptr, cur, sizeof(cur));
         }
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(langGetText(STR_DISPLAYMODE_RES_LABEL));
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(comboW);
+        settingsRowLabel(langGetText(STR_DISPLAYMODE_RES_LABEL));
         if (ImGui::BeginCombo("##displayModeRes", cur, ImGuiComboFlags_HeightLarge)) {
             for (int i = 0; i < s_dm.count; i++) {
                 char label[96];
@@ -224,22 +232,9 @@ extern "C" void imguiDisplayModeGroup(SettingsRenderCtx *ctx) {
         }
     }
 
-    /* ---- What the choice does here ---- */
-    switch (s_dm.staged) {
-    case DISPLAY_CHOICE_WINDOWED:
-        wrappedNote(langGetText(STR_DISPLAYMODE_NOTE_WINDOWED));
-        break;
-    case DISPLAY_CHOICE_DESKTOP:
-        wrappedNote(langGetText(STR_DISPLAYMODE_NOTE_DESKTOP));
-        break;
-    case DISPLAY_CHOICE_RESOLUTION:
-        wrappedNote(langGetText(displayModeWindowResEffect() == DISPLAY_RES_SCALED
-                                    ? STR_DISPLAYMODE_NOTE_SCALED
-                                    : STR_DISPLAYMODE_NOTE_MONITOR));
-        break;
-    }
+    /* Why a resolution cannot be picked, the one note kept on the page. */
     if (!resOffered) {
-        wrappedNote(langGetText(blockReason(s_dm.block)));
+        settingsRowNote(langGetText(blockReason(s_dm.block)));
     }
 
     /* ---- Apply ---- */
@@ -252,6 +247,7 @@ extern "C" void imguiDisplayModeGroup(SettingsRenderCtx *ctx) {
     const bool busy = displayKeepBoxActive(&s_dm.box) || s_dm.pending;
     ImGui::BeginDisabled(!changed || busy ||
                          (s_dm.staged == DISPLAY_CHOICE_RESOLUTION && !s_dm.stagedResSet));
+    settingsRowValueOnly();
     if (ImGui::Button(langGetText(STR_DISPLAYMODE_APPLY), ImVec2(dialogFontW(100.0f), 0))) {
         const bool liveOn = displayModeWindowIsFullScreen(win);
         const bool wantOn = s_dm.staged != DISPLAY_CHOICE_WINDOWED;

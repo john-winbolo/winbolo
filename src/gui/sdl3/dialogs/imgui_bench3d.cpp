@@ -32,6 +32,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "imgui_settings_rows.h"
 #include "dialog_quit.h"
 #include "dialog_footer.h"
 #include "../imgui_steam_nav.h"
@@ -566,20 +567,22 @@ static const char *whyNoRuns(const SettingsRenderCtx *ctx) {
 }
 
 extern "C" void imguiBench3dSection(SettingsRenderCtx *ctx) {
-    ImGui::SeparatorText(langGetText(STR_BENCH3D_HEADING));
+    settingsRowHeading(langGetText(STR_BENCH3D_HEADING));
     const char *why = whyNoRuns(ctx);
+    /* The button sits in the control column with what it does as its
+       tooltip; why it cannot be pressed stays on the page, under it. */
+    settingsRowValueOnly();
     ImGui::BeginDisabled(why != nullptr);
     if (ImGui::Button(langGetText(STR_BENCH3D_OPEN))) {
         bench3dPopupAsk(&s_popup);
     }
     ImGui::EndDisabled();
     imguiHandOnHover();
-    /* Wrapped at the panel's edge, the lines after the first starting under
-       the first, so a narrow window cuts none of it off. */
-    ImGui::SameLine();
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextDisabled("%s", why != nullptr ? why : langGetText(STR_BENCH3D_OPEN_NOTE));
-    ImGui::PopTextWrapPos();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled |
+                             ImGuiHoveredFlags_ForTooltip)) {
+        ImGui::SetTooltip("%s", langGetText(STR_BENCH3D_OPEN_NOTE));
+    }
+    if (why != nullptr) settingsRowNote(why);
 }
 
 /* Everything above the results: what it does, the tick boxes, the length,

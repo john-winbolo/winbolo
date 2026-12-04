@@ -1741,6 +1741,16 @@ int run_nav_outline_first_home_end_shows(void);
 int run_nav_outline_first_page_keys_shows(void);
 int run_nav_outline_destroyed_context_forgets_focus(void);
 
+/* The Settings window's rows (test_settings_rows.cpp): the controls start at
+ * one x and share one width, a tick box row's name ticks the box, a narrow
+ * panel stacks each name over its control, up and down step through the
+ * controls in order, and a group heading opens and closes its rows. */
+int run_settings_rows_controls_line_up(void);
+int run_settings_rows_name_click_toggles(void);
+int run_settings_rows_narrow_stacks(void);
+int run_settings_rows_nav_order(void);
+int run_settings_rows_group(void);
+
 /* Game browser server version test (test_browser_version.c): the old "M.mr"
  * and the "M.m.r" forms, with and without a letter suffix, against 1.1.9,
  * and text that does not parse; and the protocol bytes WINBOLO_VERSION

@@ -1217,6 +1217,8 @@ STR_DLGSETTINGS_NETWORK=Nätverk
 STR_DLGSETTINGS_NET_HELP=Inställningarna träder i kraft vid nästa hostat spel.
 STR_DLGSETTINGS_USE_UPNP=Använd UPnP / NAT-PMP för automatisk portvidarebefordran
 STR_DLGSETTINGS_USE_NATTRAV=Använd NAT-traversal (hole-punching) via tracker
+STR_DLGSETTINGS_USE_UPNP_SHORT=Automatisk portvidarebefordran
+STR_DLGSETTINGS_USE_NATTRAV_SHORT=NAT-traversal
 
 # Player name validation errors
 STR_NAME_INVALID_EMPTY=Spelarnamnet är tomt.
@@ -1326,6 +1328,7 @@ STR_MENU_OPEN_LOG_VIEWER=Öppna loggvisare
 
 # Settings → Network: WinBolo.net news auto-show toggle.
 STR_DLGSETTINGS_NEWS_AUTOSHOW=Visa nyheter från winbolo.net vid start
+STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT=Nyheter vid start
 
 # News popup + welcome News button strings.
 STR_DLGWELCOME_NEWS=Nyheter
@@ -2166,6 +2169,7 @@ STR_DLGSETTINGS_VOICE_TRANSMITTING=Sänder
 STR_DLGSETTINGS_VOICE_NOTTRANSMITTING=Sänder inte
 STR_DLGSETTINGS_VOICE_VOLUME=Röstvolym
 STR_DLGSETTINGS_VOICE_TANKICONS=Visa mikrofonikoner över tanks
+STR_DLGSETTINGS_VOICE_TANKICONS_SHORT=Mikrofonikoner över tanks
 STR_DLGSETTINGS_VOICE_ECHOCANCEL=Ekoeliminering
 STR_DLGSETTINGS_VOICE_MICTEST_RECORDING=Spelar in...
 STR_DLGSETTINGS_VOICE_MICTEST_PLAYING=Spelar upp...
@@ -2311,6 +2315,7 @@ STR_DLGSETTINGS_HOSTING_SCENARIODIR=Moddmapp
 STR_DLGSETTINGS_MAPVIEW=Kartvy
 STR_DLGSETTINGS_SIMPLEZOOM=Använd förenklad vy vid utzoomning
 STR_DLGSETTINGS_SIMPLEZOOM_TIP=Vid utzoomning under 1x, rita varje ruta på kartan i en enda färg, med enkla markörer för tanks, bunkrar och baser, i stället för att krympa sprites till en otydlig fläck.
+STR_DLGSETTINGS_SIMPLEZOOM_SHORT=Förenklad vy vid utzoomning
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW=Endast Kartöversikt
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP=Begränsa den förenklade vyn till fönstret Kartöversikt. Kartan i Helskärm ritar sina sprites vid alla zoomnivåer.
 
@@ -2782,6 +2787,7 @@ STR_DLGLOBBY_SCRIPT_ERR_KIND=Det deklarerar en sort som den här servern inte k�
 STR_DLGLOBBY_SCRIPT_ERR_BOUND=Det är bundet till en karta. Skicka kartan i stället.
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS=Låt spelare kopiera den här serverns skript
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP=Spelare kan spara en kopia av den här serverns moddar och scenarier i sin egen Mods-mapp.
+STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT=Spelare får kopiera skript
 STR_DLGLOBBY_SCENARIO_SAVE=Spara en kopia i din Mods-mapp
 STR_DLGLOBBY_SCENARIO_SAVE_SPECTATOR=Åskådare kan inte kopiera skript.
 STR_DLGLOBBY_SCENARIO_SAVE_SHARING_OFF=Den här servern delar inte sina skript.

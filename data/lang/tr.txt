@@ -1217,6 +1217,8 @@ STR_DLGSETTINGS_NETWORK=Ağ
 STR_DLGSETTINGS_NET_HELP=Ayarlar bir sonraki sunulan oyunda etkili olur.
 STR_DLGSETTINGS_USE_UPNP=Otomatik port yönlendirmesi için UPnP / NAT-PMP kullan
 STR_DLGSETTINGS_USE_NATTRAV=Tracker üzerinden NAT traversal (hole-punching) kullan
+STR_DLGSETTINGS_USE_UPNP_SHORT=Otomatik port yönlendirme
+STR_DLGSETTINGS_USE_NATTRAV_SHORT=NAT traversal
 
 # Player name validation (Phase 5)
 STR_NAME_INVALID_EMPTY=Oyuncu adı boş.
@@ -1326,6 +1328,7 @@ STR_MENU_OPEN_LOG_VIEWER=Günlük Görüntüleyiciyi Aç
 
 # Settings → Network: WinBolo.net news auto-show toggle.
 STR_DLGSETTINGS_NEWS_AUTOSHOW=Başlangıçta winbolo.net haberlerini göster
+STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT=Başlangıçta haberler
 
 # News popup + welcome News button strings.
 STR_DLGWELCOME_NEWS=Haberler
@@ -2166,6 +2169,7 @@ STR_DLGSETTINGS_VOICE_TRANSMITTING=Yayında
 STR_DLGSETTINGS_VOICE_NOTTRANSMITTING=Yayında Değil
 STR_DLGSETTINGS_VOICE_VOLUME=Sesli sohbet düzeyi
 STR_DLGSETTINGS_VOICE_TANKICONS=Tankların Üzerinde Mikrofon Simgelerini Göster
+STR_DLGSETTINGS_VOICE_TANKICONS_SHORT=Tanklarda Mikrofon Simgeleri
 STR_DLGSETTINGS_VOICE_ECHOCANCEL=Yankı Giderme
 STR_DLGSETTINGS_VOICE_MICTEST_RECORDING=Kaydediliyor...
 STR_DLGSETTINGS_VOICE_MICTEST_PLAYING=Çalınıyor...
@@ -2311,6 +2315,7 @@ STR_DLGSETTINGS_HOSTING_SCENARIODIR=Mod Dizini
 STR_DLGSETTINGS_MAPVIEW=Harita Görünümü
 STR_DLGSETTINGS_SIMPLEZOOM=Uzaklaştırıldığında basitleştirilmiş görünümü kullan
 STR_DLGSETTINGS_SIMPLEZOOM_TIP=1x'in ötesine uzaklaştırıldığında, sprite'ları bulanık bir lekeye küçültmek yerine her kareyi tek bir renkle, tanklar, bunkerlar ve üsler için basit işaretlerle çizer.
+STR_DLGSETTINGS_SIMPLEZOOM_SHORT=Uzaklaşınca basit görünüm
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW=Yalnızca Harita Genel Görünümü
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP=Basitleştirilmiş görünümü Harita Genel Görünümü penceresiyle sınırlı tutar. Tam ekran harita, sprite'larını her yakınlaştırma seviyesinde çizer.
 
@@ -2780,6 +2785,7 @@ STR_DLGLOBBY_SCRIPT_ERR_KIND=Bu sunucunun bilmediği bir tür bildiriyor.
 STR_DLGLOBBY_SCRIPT_ERR_BOUND=Bir haritaya bağlı. Onun yerine haritayı gönderin.
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS=Oyuncuların bu sunucunun betiklerini kopyalamasına izin ver
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP=Oyuncular bu sunucunun modlarının ve senaryolarının bir kopyasını kendi Mods klasörlerine kaydedebilir.
+STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT=Oyuncular betik kopyalayabilir
 STR_DLGLOBBY_SCENARIO_SAVE=Mods klasörüne bir kopya kaydet
 STR_DLGLOBBY_SCENARIO_SAVE_SPECTATOR=İzleyiciler betik kopyalayamaz.
 STR_DLGLOBBY_SCENARIO_SAVE_SHARING_OFF=Bu sunucu betiklerini paylaşmıyor.

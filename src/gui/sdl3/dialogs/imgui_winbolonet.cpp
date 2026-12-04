@@ -29,6 +29,7 @@
 #include "imgui.h"
 #include "imgui_markdown.h"
 #include "imgui_dialog_utils.h"
+#include "imgui_settings_rows.h"
 #include "dialog_footer.h"
 
 extern "C" {
@@ -1117,6 +1118,10 @@ extern "C" void imguiWinbolonetStartValidation(void) {
  * disabled control. Wrapped, because the lobby recap draws it in a column
  * narrower than the settings dialog. */
 static void wbnDrawAccountLockedLine(void) {
+    if (settingsRowsActive()) {
+        settingsRowNote(langGetText(STR_DLGWBN_ACCOUNT_LOCKED));
+        return;
+    }
     ImGui::PushStyleColor(ImGuiCol_Text,
                           ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
     ImGui::TextWrapped("%s", langGetText(STR_DLGWBN_ACCOUNT_LOCKED));
@@ -1175,13 +1180,21 @@ static WbnWebAccount wbnWebAccountState(void) {
  * rank, stats and expiry lines are left out; the web has none of them. */
 static void wbnDrawWebSection(bool inGame) {
     WbnWebAccount acct = wbnWebAccountState();
+    /* In the Settings window the section is a row: the label in the name
+       column, the status and the button in the control column. */
+    const bool rows = settingsRowsActive();
     if (acct == WBN_WEB_CHECKING) {
+        if (rows) settingsRowLabel(langGetText(STR_DLGWBN_LABEL));
         wbnDrawSpinner(langGetText(STR_DLGWBN_CHECKING));
         return;
     }
 
-    ImGui::TextUnformatted(langGetText(STR_DLGWBN_LABEL));
-    ImGui::SameLine();
+    if (rows) {
+        settingsRowLabel(langGetText(STR_DLGWBN_LABEL));
+    } else {
+        ImGui::TextUnformatted(langGetText(STR_DLGWBN_LABEL));
+        ImGui::SameLine();
+    }
     if (acct == WBN_WEB_SIGNED_IN) {
         char name[PLAYER_NAME_LEN];
         wasmAccountName(name, sizeof(name));
@@ -1200,6 +1213,7 @@ static void wbnDrawWebSection(bool inGame) {
         wbnDrawAccountLockedLine();
         return;
     }
+    if (rows) settingsRowValueOnly();
     if (acct == WBN_WEB_SIGNED_IN) {
         if (ImGui::Button(langGetText(STR_DLGWBN_SIGN_OUT))) {
             wasmAccountSignOut();
@@ -1306,25 +1320,41 @@ extern "C" void imguiWinbolonetDrawSection(bool inGame) {
     gameFrontGetWinbolonetToken(token, expiry);
     bool loggedIn = (token[0] != '\0');
 
+    /* In the Settings window the section is a row: the label in the name
+       column, the status, rank and buttons in the control column. */
+    const bool rows = settingsRowsActive();
     if (wbnState == WBN_VALIDATING) {
+        if (rows) settingsRowLabel(langGetText(STR_DLGWBN_LABEL));
         wbnDrawSpinner(langGetText(STR_DLGWBN_CHECKING));
         return;
     }
 
-    if (loggedIn) {
+    if (rows) {
+        settingsRowLabel(langGetText(STR_DLGWBN_LABEL));
+    } else {
         ImGui::TextUnformatted(langGetText(STR_DLGWBN_LABEL));
         ImGui::SameLine();
+    }
+    if (loggedIn) {
         ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "%s", langGetText(STR_DLGWBN_SIGNED_IN));
         wbnDrawViaSteamSuffix();
         if (expiry[0] != '\0') {
-            ImGui::SameLine();
+            /* Its own line in the rows, where the column has no room left
+               after the status. */
+            if (rows) {
+                settingsRowValueOnly();
+            } else {
+                ImGui::SameLine();
+            }
             MessageArgs args = {};
             SDL_strlcpy(args.string1, expiry, sizeof(args.string1));
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
             ImGui::TextUnformatted(langGetTextFmt(STR_DLGWBN_EXPIRES, &args));
             ImGui::PopStyleColor();
         }
+        if (rows) settingsRowValueOnly();
         wbnDrawRankLine();
+        if (rows) settingsRowValueOnly();
         if (ImGui::Button(langGetText(STR_DLGWBN_STATS_BTN))) {
             wbnShowStats = true;
         }
@@ -1339,12 +1369,11 @@ extern "C" void imguiWinbolonetDrawSection(bool inGame) {
             imguiHandOnHover();
         }
     } else {
-        ImGui::TextUnformatted(langGetText(STR_DLGWBN_LABEL));
-        ImGui::SameLine();
         ImGui::TextDisabled("%s", langGetText(STR_DLGWBN_NOT_SIGNED_IN));
         if (inGame) {
             wbnDrawAccountLockedLine();
         } else {
+            if (rows) settingsRowValueOnly();
             if (ImGui::Button(langGetText(STR_DLGWBN_SIGN_IN_BTN))) {
                 wbnOpenLoginPopup();
             }

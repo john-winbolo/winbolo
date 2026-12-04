@@ -153,6 +153,7 @@ extern "C" {
 #if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
 #include "dialogs/imgui_display_mode.h"  /* the Keep box, and the kind applied after the frame */
 #endif
+#include "dialogs/imgui_settings_rows.h"
 #include "dialogs/imgui_settings_workshop.h"  /* declarations only; the call is
                                                  desktop-only, like the module */
 #include "dialogs/imgui_about.h"
@@ -11298,6 +11299,7 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_igForceTab == STAB_GENERAL ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_GENERAL;
             ImGui::BeginChild("##generalPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderGeneralTab(&ctx);
             /* Scan the installed languages once and cache for the process
                lifetime — they don't change at runtime, so the entries are
@@ -11310,6 +11312,7 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_langScanned = true;
             }
             imguiSettingsRenderLanguagePicker(s_langEntries, s_langCount, &ctx);
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -11317,7 +11320,9 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_igForceTab == STAB_DISPLAY ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_DISPLAY;
             ImGui::BeginChild("##displayPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderDisplayTab(&ctx);
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -11327,7 +11332,9 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_igForceTab == STAB_3D ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_3D;
             ImGui::BeginChild("##view3dPanelIG", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRender3dTab(&ctx);
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -11336,7 +11343,9 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_igForceTab == STAB_SOUND ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_SOUND;
             ImGui::BeginChild("##soundPanelIG", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderSoundTab(&ctx);
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -11344,26 +11353,28 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_igForceTab == STAB_CONTROLS ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_CONTROLS;
             ImGui::BeginChild("##controlsPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderControlsTab(&ctx);
             if (uiModeIsTablet() || inputGamepadIsConnected()) {
                 bool relSteering = !inputTouchGetAbsoluteSteering();
-                if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_RELSTEER), &relSteering)) {
+                if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_RELSTEER), &relSteering,
+                                        langGetText(STR_DLGSETTINGS_RELSTEER_TIP))) {
                     inputTouchSetAbsoluteSteering(!relSteering);
                 }
-                imguiHelpTooltip(langGetText(STR_DLGSETTINGS_RELSTEER_TIP));
             }
 
             if (inputGamepadIsConnected()) {
-                ImGui::Separator();
-                ImGui::Text("Gamepad: connected");
+                settingsRowNote("Gamepad: connected");
 
                 float s = g_gamepadScrollSensitivity;
-                if (ImGui::SliderFloat("Scroll sensitivity", &s, 0.25f, 4.0f, "%.2fx")) {
+                settingsRowLabel("Scroll sensitivity");
+                if (ImGui::SliderFloat("##scrollsensitivity", &s, 0.25f, 4.0f, "%.2fx")) {
                     if (s < 0.25f) s = 0.25f;
                     if (s > 4.0f)  s = 4.0f;
                     g_gamepadScrollSensitivity = s;
                 }
             }
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -11371,7 +11382,9 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_igForceTab == STAB_GAMEHUD ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_GAMEHUD;
             ImGui::BeginChild("##gamehudPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderGameHudTab(&ctx);
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -11380,7 +11393,9 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_igForceTab == STAB_HOSTING ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_HOSTING;
             ImGui::BeginChild("##hostingPanelIG", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderHostingTab(&ctx);
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -11422,13 +11437,16 @@ static void renderSettingsPanel(ClientSim *cs) {
                 ImGui::Spacing();
             }
 
-            /* ---- Game ---- */
+            /* ---- Game ---- The one setting on this tab is a row like the
+               other tabs' settings; the actions around it stay full width. */
             ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_GAME));
             {
+                settingsRowsBegin("##rows");
                 bool anp = (bool)allowNewPlayers;
-                if (ImGui::Checkbox(langGetText(STR_ALLOW_NEW_PLAYERS), &anp)) {
+                if (settingsRowCheckbox(langGetText(STR_ALLOW_NEW_PLAYERS), &anp)) {
                     windowMenuAllowNewPlayers_toggle(cs);
                 }
+                settingsRowsEnd();
             }
 
             /* ---- Info ---- */

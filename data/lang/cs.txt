@@ -1231,6 +1231,8 @@ STR_DLGSETTINGS_NETWORK=Síť
 STR_DLGSETTINGS_NET_HELP=Nastavení se projeví u další hostované hry.
 STR_DLGSETTINGS_USE_UPNP=Použít UPnP / NAT-PMP pro automatické přesměrování portu
 STR_DLGSETTINGS_USE_NATTRAV=Použít NAT traversal (hole-punching) přes tracker
+STR_DLGSETTINGS_USE_UPNP_SHORT=Automatické přesměrování portu
+STR_DLGSETTINGS_USE_NATTRAV_SHORT=NAT traversal
 
 # Player name validation errors (Phase 5)
 STR_NAME_INVALID_EMPTY=Jméno hráče je prázdné.
@@ -1340,6 +1342,7 @@ STR_MENU_OPEN_LOG_VIEWER=Otevřít prohlížeč záznamů
 
 # Settings → Network: WinBolo.net news auto-show toggle.
 STR_DLGSETTINGS_NEWS_AUTOSHOW=Zobrazovat novinky z winbolo.net při spuštění
+STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT=Novinky při spuštění
 
 # News popup + welcome News button strings.
 STR_DLGWELCOME_NEWS=Novinky
@@ -2164,6 +2167,7 @@ STR_DLGSETTINGS_VOICE_TRANSMITTING=Vysílá
 STR_DLGSETTINGS_VOICE_NOTTRANSMITTING=Nevysílá
 STR_DLGSETTINGS_VOICE_VOLUME=Hlasitost hlasu
 STR_DLGSETTINGS_VOICE_TANKICONS=Zobrazovat ikony mikrofonu nad tanky
+STR_DLGSETTINGS_VOICE_TANKICONS_SHORT=Ikony mikrofonu nad tanky
 STR_DLGSETTINGS_VOICE_ECHOCANCEL=Potlačení ozvěny
 STR_DLGSETTINGS_VOICE_MICTEST_RECORDING=Nahrávání...
 STR_DLGSETTINGS_VOICE_MICTEST_PLAYING=Přehrávání...
@@ -2309,6 +2313,7 @@ STR_DLGSETTINGS_HOSTING_SCENARIODIR=Adresář modů
 STR_DLGSETTINGS_MAPVIEW=Pohled na mapu
 STR_DLGSETTINGS_SIMPLEZOOM=Použít zjednodušené zobrazení při oddálení
 STR_DLGSETTINGS_SIMPLEZOOM_TIP=Při oddálení nad 1x se každá dlaždice vykreslí jednou barvou s jednoduchými značkami pro tanky, bunkry a základny, místo zmenšování spritů na nerozeznatelnou šmouhu.
+STR_DLGSETTINGS_SIMPLEZOOM_SHORT=Zjednodušené při oddálení
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW=Pouze přehled mapy
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP=Omezí zjednodušené zobrazení jen na přehled mapy. Mapa na celou obrazovku vykresluje své sprity při každém přiblížení.
 
@@ -2778,6 +2783,7 @@ STR_DLGLOBBY_SCRIPT_ERR_KIND=Deklaruje druh, který tento server nezná.
 STR_DLGLOBBY_SCRIPT_ERR_BOUND=Je vázán na mapu. Pošlete místo něj mapu.
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS=Povolit hráčům kopírovat skripty tohoto serveru
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP=Hráči si mohou uložit kopii modů a scénářů tohoto serveru do vlastní složky Mods.
+STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT=Hráči smí kopírovat skripty
 STR_DLGLOBBY_SCENARIO_SAVE=Uložit kopii do složky Mods
 STR_DLGLOBBY_SCENARIO_SAVE_SPECTATOR=Diváci nemohou kopírovat skripty.
 STR_DLGLOBBY_SCENARIO_SAVE_SHARING_OFF=Tento server své skripty nesdílí.

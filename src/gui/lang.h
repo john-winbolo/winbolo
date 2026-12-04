@@ -1544,6 +1544,10 @@
 #define STR_DLGSETTINGS_NET_HELP            1206
 #define STR_DLGSETTINGS_USE_UPNP            1207
 #define STR_DLGSETTINGS_USE_NATTRAV         1208
+/* Settings window — the short names of the two above for the name column;
+   the full sentences above are their tooltips */
+#define STR_DLGSETTINGS_USE_UPNP_SHORT      4195
+#define STR_DLGSETTINGS_USE_NATTRAV_SHORT   4196
 
 /* Player-name validation (Phase 2). */
 #define STR_NAME_INVALID_EMPTY              1209
@@ -1629,6 +1633,9 @@
 
 /* Settings → Network: WinBolo.net news auto-show toggle. */
 #define STR_DLGSETTINGS_NEWS_AUTOSHOW       1261
+/* Its short name for the Settings window's name column; the sentence above
+   is its tooltip */
+#define STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT 4197
 
 /* News popup + welcome News button strings. */
 #define STR_DLGWELCOME_NEWS                 1262
@@ -2030,6 +2037,9 @@
 #define STR_DLGSETTINGS_VOICE_NOTTRANSMITTING   2041
 #define STR_DLGSETTINGS_VOICE_VOLUME            2042
 #define STR_DLGSETTINGS_VOICE_TANKICONS         2052
+/* Its short name for the Settings window's name column; the sentence above
+   is its tooltip */
+#define STR_DLGSETTINGS_VOICE_TANKICONS_SHORT   4198
 #define STR_DLGSETTINGS_VOICE_ECHOCANCEL        2053
 #define STR_DLGSETTINGS_VOICE_MICTEST_RECORDING 2054
 #define STR_DLGSETTINGS_VOICE_MICTEST_PLAYING   2055
@@ -2830,6 +2840,9 @@
 #define STR_DLGSETTINGS_MAPVIEW             2227
 #define STR_DLGSETTINGS_SIMPLEZOOM          2228
 #define STR_DLGSETTINGS_SIMPLEZOOM_TIP      2229
+/* The short name of the first for the Settings window's name column; the
+   sentence is the start of its tooltip */
+#define STR_DLGSETTINGS_SIMPLEZOOM_SHORT    4199
 #define STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW 2230
 #define STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP 2231
 
@@ -3469,6 +3482,9 @@
  * and scenarios, and its tooltip. */
 #define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS     2652
 #define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP 2653
+/* Its short name for the Settings window's name column; the sentence is the
+ * start of its tooltip */
+#define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT 4200
 
 /* The Mods chooser's Save a copy arrow on a row only the server holds: its
  * tooltip, the three reasons it is greyed (a spectator, a server that does

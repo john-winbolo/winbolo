@@ -1218,6 +1218,8 @@ STR_DLGSETTINGS_NETWORK=Sieć
 STR_DLGSETTINGS_NET_HELP=Ustawienia zaczną obowiązywać przy następnej hostowanej grze.
 STR_DLGSETTINGS_USE_UPNP=Użyj UPnP / NAT-PMP do automatycznego przekierowania portu
 STR_DLGSETTINGS_USE_NATTRAV=Użyj NAT traversal (hole-punching) przez tracker
+STR_DLGSETTINGS_USE_UPNP_SHORT=Automatyczne przekierowanie
+STR_DLGSETTINGS_USE_NATTRAV_SHORT=NAT traversal
 
 # Player name validation and verified-player rename notices
 STR_NAME_INVALID_EMPTY=Nazwa gracza jest pusta.
@@ -1323,6 +1325,7 @@ STR_MENU_OPEN_LOG_VIEWER=Otwórz przeglądarkę logów
 
 # Settings → Network: WinBolo.net news auto-show toggle.
 STR_DLGSETTINGS_NEWS_AUTOSHOW=Pokazuj aktualności z winbolo.net przy uruchomieniu
+STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT=Aktualności przy uruchomieniu
 
 # News popup + welcome News button strings.
 STR_DLGWELCOME_NEWS=Aktualności
@@ -2161,6 +2164,7 @@ STR_DLGSETTINGS_VOICE_TRANSMITTING=Nadaje
 STR_DLGSETTINGS_VOICE_NOTTRANSMITTING=Nie nadaje
 STR_DLGSETTINGS_VOICE_VOLUME=Głośność głosu
 STR_DLGSETTINGS_VOICE_TANKICONS=Pokazuj ikony mikrofonu nad czołgami
+STR_DLGSETTINGS_VOICE_TANKICONS_SHORT=Ikony mikrofonu nad czołgami
 STR_DLGSETTINGS_VOICE_ECHOCANCEL=Usuwanie echa
 STR_DLGSETTINGS_VOICE_MICTEST_RECORDING=Nagrywanie...
 STR_DLGSETTINGS_VOICE_MICTEST_PLAYING=Odtwarzanie...
@@ -2306,6 +2310,7 @@ STR_DLGSETTINGS_HOSTING_SCENARIODIR=Katalog modów
 STR_DLGSETTINGS_MAPVIEW=Widok mapy
 STR_DLGSETTINGS_SIMPLEZOOM=Użyj uproszczonego widoku przy pomniejszeniu
 STR_DLGSETTINGS_SIMPLEZOOM_TIP=Przy pomniejszeniu poniżej 1x każde pole mapy jest rysowane jednym kolorem, z prostymi znacznikami dla czołgów, bunkrów i baz, zamiast pomniejszać sprite'y aż zamienią się w nieczytelną plamę.
+STR_DLGSETTINGS_SIMPLEZOOM_SHORT=Uproszczony przy pomniejszeniu
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW=Tylko podgląd mapy
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP=Ogranicza uproszczony widok do okna Podgląd mapy. Mapa w trybie Pełny ekran rysuje swoje sprite'y przy każdym powiększeniu.
 
@@ -2777,6 +2782,7 @@ STR_DLGLOBBY_SCRIPT_ERR_KIND=Deklaruje rodzaj, którego ten serwer nie zna.
 STR_DLGLOBBY_SCRIPT_ERR_BOUND=Jest związany z mapą. Zamiast niego wyślij mapę.
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS=Pozwól graczom kopiować skrypty tego serwera
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP=Gracze mogą zapisać kopię modów i scenariuszy tego serwera we własnym folderze Mods.
+STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT=Gracze mogą kopiować skrypty
 STR_DLGLOBBY_SCENARIO_SAVE=Zapisz kopię w folderze Mods
 STR_DLGLOBBY_SCENARIO_SAVE_SPECTATOR=Widzowie nie mogą kopiować skryptów.
 STR_DLGLOBBY_SCENARIO_SAVE_SHARING_OFF=Ten serwer nie udostępnia swoich skryptów.

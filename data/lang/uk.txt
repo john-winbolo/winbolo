@@ -1217,6 +1217,8 @@ STR_DLGSETTINGS_NETWORK=Мережа
 STR_DLGSETTINGS_NET_HELP=Налаштування набудуть чинності в наступній хостинговій грі.
 STR_DLGSETTINGS_USE_UPNP=Використовувати UPnP / NAT-PMP для автоматичного перенаправлення порту
 STR_DLGSETTINGS_USE_NATTRAV=Використовувати NAT traversal (hole-punching) через трекер
+STR_DLGSETTINGS_USE_UPNP_SHORT=Автоперенаправлення порту
+STR_DLGSETTINGS_USE_NATTRAV_SHORT=NAT traversal
 
 # Player name validation errors
 STR_NAME_INVALID_EMPTY=Ім'я гравця порожнє.
@@ -1326,6 +1328,7 @@ STR_MENU_OPEN_LOG_VIEWER=Відкрити перегляд журналів
 
 # Settings → Network: WinBolo.net news auto-show toggle.
 STR_DLGSETTINGS_NEWS_AUTOSHOW=Показувати новини з winbolo.net при запуску
+STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT=Новини при запуску
 
 # News popup + welcome News button strings.
 STR_DLGWELCOME_NEWS=Новини
@@ -2166,6 +2169,7 @@ STR_DLGSETTINGS_VOICE_TRANSMITTING=Передає
 STR_DLGSETTINGS_VOICE_NOTTRANSMITTING=Не передає
 STR_DLGSETTINGS_VOICE_VOLUME=Гучність голосу
 STR_DLGSETTINGS_VOICE_TANKICONS=Показувати значки мікрофона над танками
+STR_DLGSETTINGS_VOICE_TANKICONS_SHORT=Значки мікрофона над танками
 STR_DLGSETTINGS_VOICE_ECHOCANCEL=Придушення луни
 STR_DLGSETTINGS_VOICE_MICTEST_RECORDING=Запис...
 STR_DLGSETTINGS_VOICE_MICTEST_PLAYING=Відтворення...
@@ -2311,6 +2315,7 @@ STR_DLGSETTINGS_HOSTING_SCENARIODIR=Папка модів
 STR_DLGSETTINGS_MAPVIEW=Вид карти
 STR_DLGSETTINGS_SIMPLEZOOM=Використовувати спрощений вид при зменшенні
 STR_DLGSETTINGS_SIMPLEZOOM_TIP=При зменшенні понад 1x кожна клітинка малюється одним кольором із простими позначками для танків, бункерів і баз, замість того щоб зменшувати спрайти до розмитої плями.
+STR_DLGSETTINGS_SIMPLEZOOM_SHORT=Спрощений вид при зменшенні
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW=Лише огляд карти
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP=Спрощений вид застосовується лише до вікна «Огляд карти». Карта на весь екран малює свої спрайти за будь-якого масштабу.
 
@@ -2780,6 +2785,7 @@ STR_DLGLOBBY_SCRIPT_ERR_KIND=Він оголошує вид, якого цей �
 STR_DLGLOBBY_SCRIPT_ERR_BOUND=Він прив'язаний до карти. Надішліть замість нього карту.
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS=Дозволити гравцям копіювати скрипти цього сервера
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP=Гравці можуть зберегти копію модів і сценаріїв цього сервера у власну теку Mods.
+STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT=Копіювання скриптів
 STR_DLGLOBBY_SCENARIO_SAVE=Зберегти копію в теку Mods
 STR_DLGLOBBY_SCENARIO_SAVE_SPECTATOR=Глядачі не можуть копіювати скрипти.
 STR_DLGLOBBY_SCENARIO_SAVE_SHARING_OFF=Цей сервер не ділиться своїми скриптами.

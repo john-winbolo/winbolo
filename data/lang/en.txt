@@ -1439,6 +1439,8 @@ STR_DLGSETTINGS_NETWORK=Network
 STR_DLGSETTINGS_NET_HELP=Settings take effect on the next hosted game.
 STR_DLGSETTINGS_USE_UPNP=Use UPnP / NAT-PMP for automatic port forwarding
 STR_DLGSETTINGS_USE_NATTRAV=Use NAT traversal (hole-punching) via tracker
+STR_DLGSETTINGS_USE_UPNP_SHORT=Automatic port forwarding
+STR_DLGSETTINGS_USE_NATTRAV_SHORT=NAT traversal
 
 # Player-name validation (Phase 2).
 STR_NAME_INVALID_EMPTY=Player name is empty.
@@ -1503,6 +1505,7 @@ STR_MENU_QUIT_ME=Quit Map Editor
 
 # Settings → Network: WinBolo.net news auto-show toggle.
 STR_DLGSETTINGS_NEWS_AUTOSHOW=Show news from winbolo.net on startup
+STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT=News on startup
 
 # News popup + welcome News button strings.
 STR_DLGWELCOME_NEWS=News
@@ -1876,6 +1879,7 @@ STR_DLGSETTINGS_VOICE_TRANSMITTING=Transmitting
 STR_DLGSETTINGS_VOICE_NOTTRANSMITTING=Not transmitting
 STR_DLGSETTINGS_VOICE_VOLUME=Voice volume
 STR_DLGSETTINGS_VOICE_TANKICONS=Show microphone icons over tanks
+STR_DLGSETTINGS_VOICE_TANKICONS_SHORT=Microphone icons on tanks
 STR_DLGSETTINGS_VOICE_ECHOCANCEL=Echo cancellation
 STR_DLGSETTINGS_VOICE_MICTEST_RECORDING=Recording...
 STR_DLGSETTINGS_VOICE_MICTEST_PLAYING=Playing back...
@@ -2458,6 +2462,7 @@ STR_LV_RETURN_MAIN_MENU=Return to main menu
 STR_DLGSETTINGS_MAPVIEW=Map view
 STR_DLGSETTINGS_SIMPLEZOOM=Use simplified view when zoomed out
 STR_DLGSETTINGS_SIMPLEZOOM_TIP=Zoomed out past 1x, draw each square as one colour with simple markers for tanks, pillboxes and bases, instead of shrinking the sprites down to a smudge.
+STR_DLGSETTINGS_SIMPLEZOOM_SHORT=Simplified view zoomed out
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW=Only map overview
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP=Keep the simplified view to the Map Overview window. The full screen map draws its sprites at every zoom.
 STR_MAPEDIT_SCENARIO_TITLE=Scenario
@@ -2877,6 +2882,7 @@ STR_DLGLOBBY_SCRIPT_ERR_KIND=It declares a kind this server does not know.
 STR_DLGLOBBY_SCRIPT_ERR_BOUND=It is bound to a map. Send the map instead.
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS=Let players copy this server's scripts
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP=Players can save a copy of this server's mods and scenarios to their own Mods folder.
+STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT=Players may copy scripts
 STR_DLGLOBBY_SCENARIO_SAVE=Save a copy to your Mods folder
 STR_DLGLOBBY_SCENARIO_SAVE_SPECTATOR=Spectators can't copy scripts.
 STR_DLGLOBBY_SCENARIO_SAVE_SHARING_OFF=This server doesn't share its scripts.

@@ -1254,6 +1254,8 @@ static const LangEntry langTable[] = {
     {1206, "Settings take effect on the next hosted game."},
     {1207, "Use UPnP / NAT-PMP for automatic port forwarding"},
     {1208, "Use NAT traversal (hole-punching) via tracker"},
+    {4195, "Automatic port forwarding"},
+    {4196, "NAT traversal"},
     {1209, "Player name is empty."},
     {1210, "Player name contains disallowed characters."},
     {1211, "Player name mixes incompatible scripts."},
@@ -1529,6 +1531,7 @@ static const LangEntry langTable[] = {
 
     /* Settings → Network: WinBolo.net news auto-show toggle. */
     {1261, "Show news from winbolo.net on startup"},
+    {4197, "News on startup"},
 
     /* News popup + welcome News button strings. */
     {1262, "News"},
@@ -2355,6 +2358,7 @@ static const LangEntry langTable[] = {
 
     /* Voice settings — tank-label microphone icons */
     {2052, "Show microphone icons over tanks"},
+    {4198, "Microphone icons on tanks"},
 
     /* Voice settings — acoustic echo cancellation */
     {2053, "Echo cancellation"},
@@ -2491,6 +2495,7 @@ static const LangEntry langTable[] = {
     {2226, "Return to main menu"},
     {2227, "Map view"},
     {2228, "Use simplified view when zoomed out"},
+    {4199, "Simplified view zoomed out"},
     {2229, "Zoomed out past 1x, draw each square as one colour with simple markers for tanks, pillboxes and bases, instead of shrinking the sprites down to a smudge."},
     {2230, "Only map overview"},
     {2231, "Keep the simplified view to the Map Overview window. The full screen map draws its sprites at every zoom."},
@@ -2912,6 +2917,7 @@ static const LangEntry langTable[] = {
     {2650, "It declares a kind this server does not know."},
     {2651, "It is bound to a map. Send the map instead."},
     {2652, "Let players copy this server's scripts"},
+    {4200, "Players may copy scripts"},
     {2653, "Players can save a copy of this server's mods and scenarios to their own Mods folder."},
     {2654, "Save a copy to your Mods folder"},
     {2655, "Spectators can't copy scripts."},

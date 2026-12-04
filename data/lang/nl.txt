@@ -1217,6 +1217,8 @@ STR_DLGSETTINGS_NETWORK=Netwerk
 STR_DLGSETTINGS_NET_HELP=Instellingen worden bij het volgende gehoste spel actief.
 STR_DLGSETTINGS_USE_UPNP=Gebruik UPnP / NAT-PMP voor automatische port forwarding
 STR_DLGSETTINGS_USE_NATTRAV=Gebruik NAT-traversal (hole-punching) via tracker
+STR_DLGSETTINGS_USE_UPNP_SHORT=Automatische port forwarding
+STR_DLGSETTINGS_USE_NATTRAV_SHORT=NAT-traversal
 
 # Player name validation errors
 STR_NAME_INVALID_EMPTY=Spelernaam is leeg.
@@ -1326,6 +1328,7 @@ STR_MENU_OPEN_LOG_VIEWER=Logviewer openen
 
 # Settings → Network: WinBolo.net news auto-show toggle.
 STR_DLGSETTINGS_NEWS_AUTOSHOW=Nieuws van winbolo.net tonen bij opstarten
+STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT=Nieuws bij opstarten
 
 # News popup + welcome News button strings.
 STR_DLGWELCOME_NEWS=Nieuws
@@ -2166,6 +2169,7 @@ STR_DLGSETTINGS_VOICE_TRANSMITTING=Zendt
 STR_DLGSETTINGS_VOICE_NOTTRANSMITTING=Zendt niet
 STR_DLGSETTINGS_VOICE_VOLUME=Spraakvolume
 STR_DLGSETTINGS_VOICE_TANKICONS=Microfoonpictogrammen boven tanks tonen
+STR_DLGSETTINGS_VOICE_TANKICONS_SHORT=Microfoonpictogrammen bij tanks
 STR_DLGSETTINGS_VOICE_ECHOCANCEL=Echo-onderdrukking
 STR_DLGSETTINGS_VOICE_MICTEST_RECORDING=Bezig met opnemen...
 STR_DLGSETTINGS_VOICE_MICTEST_PLAYING=Bezig met afspelen...
@@ -2311,6 +2315,7 @@ STR_DLGSETTINGS_HOSTING_SCENARIODIR=Modmap
 STR_DLGSETTINGS_MAPVIEW=Kaartweergave
 STR_DLGSETTINGS_SIMPLEZOOM=Vereenvoudigde weergave gebruiken bij uitzoomen
 STR_DLGSETTINGS_SIMPLEZOOM_TIP=Verder uitgezoomd dan 1x wordt elk vakje in één kleur getekend, met eenvoudige markeringen voor tanks, bunkers en bases, in plaats van de sprites te verkleinen tot een wazige vlek.
+STR_DLGSETTINGS_SIMPLEZOOM_SHORT=Vereenvoudigd bij uitzoomen
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW=Alleen Kaartoverzicht
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP=Beperk de vereenvoudigde weergave tot het venster Kaartoverzicht. De kaart in Volledig scherm tekent zijn sprites bij elke zoomstand.
 
@@ -2780,6 +2785,7 @@ STR_DLGLOBBY_SCRIPT_ERR_KIND=Het declareert een soort die deze server niet kent.
 STR_DLGLOBBY_SCRIPT_ERR_BOUND=Het hoort bij een kaart. Stuur in plaats daarvan de kaart.
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS=Spelers de scripts van deze server laten kopiëren
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP=Spelers kunnen een kopie van de mods en scenario's van deze server in hun eigen Mods-map opslaan.
+STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT=Spelers mogen scripts kopiëren
 STR_DLGLOBBY_SCENARIO_SAVE=Een kopie in je Mods-map opslaan
 STR_DLGLOBBY_SCENARIO_SAVE_SPECTATOR=Toeschouwers kunnen geen scripts kopiëren.
 STR_DLGLOBBY_SCENARIO_SAVE_SHARING_OFF=Deze server deelt zijn scripts niet.

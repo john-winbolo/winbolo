@@ -1217,6 +1217,8 @@ STR_DLGSETTINGS_NETWORK=Netzwerk
 STR_DLGSETTINGS_NET_HELP=Die Einstellungen werden beim nächsten gehosteten Spiel wirksam.
 STR_DLGSETTINGS_USE_UPNP=UPnP / NAT-PMP für automatische Portweiterleitung verwenden
 STR_DLGSETTINGS_USE_NATTRAV=NAT-Traversal (Hole-Punching) über Tracker verwenden
+STR_DLGSETTINGS_USE_UPNP_SHORT=Automatische Portweiterleitung
+STR_DLGSETTINGS_USE_NATTRAV_SHORT=NAT-Traversal
 
 # Name validation errors (Phase 5)
 STR_NAME_INVALID_EMPTY=Der Spielername ist leer.
@@ -1326,6 +1328,7 @@ STR_MENU_OPEN_LOG_VIEWER=Log-Viewer öffnen
 
 # Settings → Network: WinBolo.net news auto-show toggle.
 STR_DLGSETTINGS_NEWS_AUTOSHOW=Neuigkeiten von winbolo.net beim Start anzeigen
+STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT=Neuigkeiten beim Start
 
 # News popup + welcome News button strings.
 STR_DLGWELCOME_NEWS=Neuigkeiten
@@ -2166,6 +2169,7 @@ STR_DLGSETTINGS_VOICE_TRANSMITTING=Sendet
 STR_DLGSETTINGS_VOICE_NOTTRANSMITTING=Sendet nicht
 STR_DLGSETTINGS_VOICE_VOLUME=Sprachlautstärke
 STR_DLGSETTINGS_VOICE_TANKICONS=Mikrofonsymbole über Panzern anzeigen
+STR_DLGSETTINGS_VOICE_TANKICONS_SHORT=Mikrofonsymbole über Panzern
 STR_DLGSETTINGS_VOICE_ECHOCANCEL=Echounterdrückung
 STR_DLGSETTINGS_VOICE_MICTEST_RECORDING=Aufnahme läuft...
 STR_DLGSETTINGS_VOICE_MICTEST_PLAYING=Wiedergabe läuft...
@@ -2311,6 +2315,7 @@ STR_DLGSETTINGS_HOSTING_SCENARIODIR=Mod-Verzeichnis
 STR_DLGSETTINGS_MAPVIEW=Kartenansicht
 STR_DLGSETTINGS_SIMPLEZOOM=Vereinfachte Ansicht beim Herauszoomen verwenden
 STR_DLGSETTINGS_SIMPLEZOOM_TIP=Beim Herauszoomen über 1x hinaus wird jede Kachel in einer Farbe gezeichnet, mit einfachen Markierungen für Panzer, Bunker und Basen, statt die Sprites auf einen unscharfen Fleck zu verkleinern.
+STR_DLGSETTINGS_SIMPLEZOOM_SHORT=Vereinfacht beim Herauszoomen
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW=Nur Kartenübersicht
 STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP=Beschränkt die vereinfachte Ansicht auf die Kartenübersicht. Die Vollbildkarte zeichnet ihre Sprites bei jedem Zoom.
 
@@ -2780,6 +2785,7 @@ STR_DLGLOBBY_SCRIPT_ERR_KIND=Es deklariert eine Art, die dieser Server nicht ken
 STR_DLGLOBBY_SCRIPT_ERR_BOUND=Es ist an eine Karte gebunden. Sende stattdessen die Karte.
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS=Spielern erlauben, die Skripte dieses Servers zu kopieren
 STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP=Spieler können eine Kopie der Mods und Szenarien dieses Servers in ihrem eigenen Mods-Ordner speichern.
+STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT=Spieler dürfen Skripte kopieren
 STR_DLGLOBBY_SCENARIO_SAVE=Eine Kopie in deinem Mods-Ordner speichern
 STR_DLGLOBBY_SCENARIO_SAVE_SPECTATOR=Zuschauer können keine Skripte kopieren.
 STR_DLGLOBBY_SCENARIO_SAVE_SHARING_OFF=Dieser Server teilt seine Skripte nicht.

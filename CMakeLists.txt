@@ -5477,6 +5477,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The focus outline's key rule: the first Enter, Space or arrow with the
     # outline hidden only shows it (test_nav_outline.cpp).
     tests/unit/test_nav_outline.cpp
+    # The Settings window's rows: one x and width for every control, the
+    # name ticking its box, the narrow stacked form and the up/down order
+    # (test_settings_rows.cpp, header-only imgui_settings_rows.h).
+    tests/unit/test_settings_rows.cpp
     # The game browser's server version test (browser_version.h) and the
     # protocol bytes from WINBOLO_VERSION (test_browser_version.c).
     tests/unit/test_browser_version.c
@@ -6606,6 +6610,11 @@ set(_unit_test_names
     nav_outline_first_home_end_shows
     nav_outline_first_page_keys_shows
     nav_outline_destroyed_context_forgets_focus
+    settings_rows_controls_line_up
+    settings_rows_name_click_toggles
+    settings_rows_narrow_stacks
+    settings_rows_nav_order
+    settings_rows_group
     browser_version_parse
     version_protocol_bytes
     clip_gif_len_sync
