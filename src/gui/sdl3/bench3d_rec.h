@@ -80,11 +80,19 @@ void bench3dRecBeginRun(const Bench3dSpan *span, int quality,
  * its ground; the picture then, and the run can start. */
 SDL_Texture *bench3dRecPrepareFrame(int width, int height);
 
-/* Frame `frame` of the run (0 the first, each one after the last): moves
- * the recording on to the frame's moment and draws it with the
- * description's camera, the world moved on by the span's step. NULL when
- * the view gave no picture; the same frame may then be asked for again. */
+/* Frame `frame` of a run of a fixed number of ticks a frame (0 the first,
+ * each one after the last): moves the recording on to the frame's moment
+ * and draws it with the description's camera, the world moved on by the
+ * span's step. NULL when the view gave no picture; the same frame may then
+ * be asked for again. */
 SDL_Texture *bench3dRecFrame(int frame, int width, int height);
+
+/* A frame of a run at the game's own speed (Bench3dPlayClock): the
+ * recording moved on, never back, to the last whole tick at or before ms,
+ * drawn with the description's camera at ms, the world moved on by worldS
+ * and the view's clock at ms of the run. NULL when the view gave no
+ * picture; it has taken the step all the same. */
+SDL_Texture *bench3dRecFrameAt(double ms, float worldS, int width, int height);
 
 /* The last frame's figures from the 3D view: its own time on the CPU in
  * ms, its triangles and its draw calls. */

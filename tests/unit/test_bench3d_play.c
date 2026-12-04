@@ -54,6 +54,7 @@ int run_bench3d_play_parse(void) {
       "\r\n"
       "quick 10 20.5 2\n"
       "full  1.5 41\n"
+      "check 30 32.25 real\n"
       "camera 30 look 114.5 143 90 top 2 0\n"
       "camera 0 follow 3 chase 1\n"
       "  camera 12.25 follow 0 0.3 1.5 2.5\n"
@@ -70,7 +71,18 @@ int run_bench3d_play_parse(void) {
   UT_ASSERT(p.spanTicks[BENCH3D_QUICK] == 2);
   UT_ASSERT(bpSame(p.spanFrom[BENCH3D_FULL], 1.5f));
   UT_ASSERT(bpSame(p.spanTo[BENCH3D_FULL], 41.0f));
-  UT_ASSERT(p.spanTicks[BENCH3D_FULL] == 1);
+  /* With no ticks a frame given a run plays at the game's own speed, as it
+     does with "real" or 0. */
+  UT_ASSERT(p.spanTicks[BENCH3D_FULL] == BENCH3D_STEP_REAL);
+  UT_ASSERT(p.haveSpan[BENCH3D_CHECK]);
+  UT_ASSERT(p.spanTicks[BENCH3D_CHECK] == BENCH3D_STEP_REAL);
+  {
+    static const char zero[] = "quick 1 9 0\nfull 1 9 5\n";
+    Bench3dPlay z;
+    UT_ASSERT(bench3dPlayParse(zero, sizeof zero - 1, &z, NULL) == 0);
+    UT_ASSERT(z.spanTicks[BENCH3D_QUICK] == BENCH3D_STEP_REAL);
+    UT_ASSERT(z.spanTicks[BENCH3D_FULL] == 5);
+  }
 
   /* The camera's lines in order of time, whatever order they were written
      in. */
@@ -101,11 +113,14 @@ int run_bench3d_play_parse(void) {
       "camera 7 orbit 0 chase 1\n" /* 6: no such kind */
       "sideways 1 2\n"             /* 7: no such line */
       "camera 8 follow 2 top 3\n"
-      "quick 1,5 9\n";             /* 9: a comma is not a point */
+      "quick 1,5 9\n"              /* 9: a comma is not a point */
+      "check 1 9 -1\n"             /* 10: fewer than no ticks a frame */
+      "check 1 9 realtime\n";      /* 11: "real" is the word */
   bad = bench3dPlayParse(faulty, sizeof faulty - 1, &p, &badLine);
-  UT_ASSERT_MSG(bad == 7 && badLine == 2, "bad %d, first line %d", bad, badLine);
+  UT_ASSERT_MSG(bad == 9 && badLine == 2, "bad %d, first line %d", bad, badLine);
   UT_ASSERT(strcmp(p.name, "Fine") == 0);
   UT_ASSERT(!p.haveSpan[BENCH3D_QUICK] && !p.haveSpan[BENCH3D_FULL]);
+  UT_ASSERT(!p.haveSpan[BENCH3D_CHECK]);
   UT_ASSERT(p.keyCount == 1 && p.keys[0].slot == 2);
   UT_ASSERT(bpSame(p.keys[0].slide, 1.0f) && bpSame(p.keys[0].zoom, 3.0f));
 
@@ -138,7 +153,9 @@ int run_bench3d_play_defaults(void) {
   bench3dPlayDefaults(&p);
   UT_ASSERT(p.name[0] == '\0');
   UT_ASSERT(!p.haveSpan[BENCH3D_QUICK] && !p.haveSpan[BENCH3D_FULL]);
-  UT_ASSERT(p.spanTicks[BENCH3D_QUICK] == 1 && p.spanTicks[BENCH3D_FULL] == 1);
+  UT_ASSERT(p.spanTicks[BENCH3D_QUICK] == BENCH3D_STEP_REAL &&
+            p.spanTicks[BENCH3D_FULL] == BENCH3D_STEP_REAL &&
+            p.spanTicks[BENCH3D_CHECK] == BENCH3D_STEP_REAL);
   /* No description: the camera follows player 0 as the Log Viewer opens. */
   UT_ASSERT(p.keyCount == 1 && p.keys[0].slot == 0);
   UT_ASSERT(bpSame(p.keys[0].slide, BENCH3D_PLAY_DEFAULT_SLIDE));
@@ -178,12 +195,13 @@ int run_bench3d_play_defaults(void) {
 int run_bench3d_play_span(void) {
   Bench3dPlay p;
   Bench3dSpan s;
-  static const char text[] = "quick 19.5 39.5 2\nfull 3 43\n";
+  static const char text[] = "quick 19.5 39.5 2\nfull 3 43 1\n";
   UT_ASSERT(bench3dPlayParse(text, sizeof text - 1, &p, NULL) == 0);
 
-  /* Quick: 20 s at two ticks a frame is 500 frames, after a warm-up of the
-     1.5 s before it. */
+  /* A fixed number of ticks a frame. Quick: 20 s at two ticks a frame is
+     500 frames, after a warm-up of the 1.5 s before it. */
   UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_QUICK, 61000u, &s));
+  UT_ASSERT(!bench3dSpanRealTime(&s));
   UT_ASSERT_MSG(s.stepTicks == 2 && s.measureFrames == 500 &&
                 s.warmupFrames == 37,
                 "ticks %d, %d + %d frames", s.stepTicks, s.warmupFrames,
@@ -193,6 +211,7 @@ int run_bench3d_play_span(void) {
                 "seek %u from %u to %u", s.seekMs, s.fromMs, s.toMs);
   UT_ASSERT(bench3dSpanFrames(&s) == 537);
   UT_ASSERT(bpSame(bench3dSpanStepSeconds(&s), 0.04f));
+  UT_ASSERT(bpSame(bench3dSpanSeconds(&s), 537.0f * 0.04f));
   /* Each frame is one step on from the last, the warm-up's last frame one
      step before the first measured one. */
   UT_ASSERT(bench3dSpanFrameMs(&s, 0) == s.seekMs);
@@ -222,13 +241,13 @@ int run_bench3d_play_span(void) {
   UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_FULL, 61000u, &again));
   UT_ASSERT(memcmp(&s, &again, sizeof s) == 0);
 
-  /* The automatic quality check: with no line of its own, the middle 5.6 s
-     of Quick's part at Quick's two ticks a frame, 140 frames after a
-     warm-up of the 0.75 s before them; with one, its own part. */
+  /* The automatic quality check: with no line of its own, the middle 2.25 s
+     of Quick's part at Quick's two ticks a frame, 56 frames after a warm-up
+     of the 0.75 s before them; with one, its own part. */
   UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_CHECK, 61000u, &s));
-  UT_ASSERT_MSG(s.stepTicks == 2 && s.measureFrames == 140 &&
-                s.warmupFrames == 18 && s.fromMs == 26680u &&
-                s.toMs == 26680u + 139u * 40u,
+  UT_ASSERT_MSG(s.stepTicks == 2 && s.measureFrames == 56 &&
+                s.warmupFrames == 18 && s.fromMs == 28340u &&
+                s.toMs == 28340u + 55u * 40u,
                 "ticks %d, %d + %d frames from %u to %u", s.stepTicks,
                 s.warmupFrames, s.measureFrames, s.fromMs, s.toMs);
   {
@@ -242,15 +261,47 @@ int run_bench3d_play_span(void) {
                   s.warmupFrames, s.measureFrames, s.fromMs);
   }
 
+  /* At the game's own speed a run is a stretch of the game, not frames: the
+     span's moments in whole ticks, the warm-up the 1.5 s before it. */
+  {
+    static const char real[] = "quick 19.5 27.51 real\nfull 3 23\n";
+    Bench3dPlay rp;
+    UT_ASSERT(bench3dPlayParse(real, sizeof real - 1, &rp, NULL) == 0);
+    UT_ASSERT(bench3dPlaySpan(&rp, BENCH3D_QUICK, 61000u, &s));
+    UT_ASSERT(bench3dSpanRealTime(&s) && s.stepTicks == BENCH3D_STEP_REAL);
+    UT_ASSERT_MSG(s.seekMs == 18000u && s.fromMs == 19500u &&
+                  s.toMs == 27500u && s.warmupFrames == 0 &&
+                  s.measureFrames == 0,
+                  "seek %u from %u to %u, %d + %d", s.seekMs, s.fromMs,
+                  s.toMs, s.warmupFrames, s.measureFrames);
+    UT_ASSERT(bpSame(bench3dSpanSeconds(&s), 9.5f));
+    UT_ASSERT(bench3dSpanFrames(&s) == 0);
+    UT_ASSERT(bench3dPlaySpan(&rp, BENCH3D_FULL, 61000u, &s));
+    UT_ASSERT(s.seekMs == 0 && s.fromMs == 3000u && s.toMs == 23000u);
+    /* The check's part inside Quick's keeps Quick's speed. */
+    UT_ASSERT(bench3dPlaySpan(&rp, BENCH3D_CHECK, 61000u, &s));
+    UT_ASSERT_MSG(bench3dSpanRealTime(&s) && s.fromMs == 22360u &&
+                  s.toMs == 24620u && s.seekMs == 21620u,
+                  "seek %u from %u to %u", s.seekMs, s.fromMs, s.toMs);
+    /* Cut at the recording's end. */
+    UT_ASSERT(bench3dPlaySpan(&rp, BENCH3D_FULL, 15010u, &s));
+    UT_ASSERT(s.fromMs == 3000u && s.toMs == 15000u);
+  }
+
   /* A span that runs past the recording's end is cut at it; the warm-up is
      what there is before the span when that is less than its length. */
-  static const char late[] = "quick 0.5 100\n";
+  static const char late[] = "quick 0.5 100 1\n";
   UT_ASSERT(bench3dPlayParse(late, sizeof late - 1, &p, NULL) == 0);
   UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_QUICK, 10010u, &s));
   UT_ASSERT_MSG(s.seekMs == 0 && s.fromMs == 500u && s.warmupFrames == 25 &&
                 s.measureFrames == 475 && s.toMs == 500u + 474u * 20u,
                 "seek %u from %u to %u, %d + %d", s.seekMs, s.fromMs, s.toMs,
                 s.warmupFrames, s.measureFrames);
+  static const char lateReal[] = "quick 0.5 100\n";
+  UT_ASSERT(bench3dPlayParse(lateReal, sizeof lateReal - 1, &p, NULL) == 0);
+  UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_QUICK, 10010u, &s));
+  UT_ASSERT_MSG(s.seekMs == 0 && s.fromMs == 500u && s.toMs == 10000u,
+                "seek %u from %u to %u", s.seekMs, s.fromMs, s.toMs);
 
   /* A span that is not in this recording at all (a description left beside
      a shorter recording) is not used: the run falls back to the part chosen
@@ -260,33 +311,34 @@ int run_bench3d_play_span(void) {
   UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_QUICK, 30000u, &s));
   UT_ASSERT(s.toMs <= 30000u && s.fromMs >= 1500u);
 
-  /* No description. Quick is the 10 s in the middle of what the warm-up
-     leaves; Full is 40 s from the warm-up's end, or what there is. */
+  /* No description: at the game's own speed, Quick the 8 s in the middle of
+     what the warm-up leaves and Full 20 s from the warm-up's end, as long as
+     the fixed scene's runs, or what there is. */
   bench3dPlayDefaults(&p);
   UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_QUICK, 61000u, &s));
-  UT_ASSERT_MSG(s.measureFrames == 500 && s.warmupFrames == 75 &&
-                s.fromMs == 1500u + (59500u - 10000u) / 2u / 20u * 20u,
-                "%d + %d frames from %u", s.warmupFrames, s.measureFrames,
-                s.fromMs);
+  UT_ASSERT_MSG(bench3dSpanRealTime(&s) && s.fromMs == 27240u &&
+                s.toMs == 35240u && s.seekMs == 25740u,
+                "seek %u from %u to %u", s.seekMs, s.fromMs, s.toMs);
   UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_FULL, 61000u, &s));
-  UT_ASSERT(s.measureFrames == 2000 && s.warmupFrames == 150 &&
-            s.fromMs == 3000u && s.seekMs == 0);
+  UT_ASSERT(s.fromMs == 3000u && s.toMs == 23000u && s.seekMs == 0);
   UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_FULL, 20000u, &s));
-  UT_ASSERT(s.measureFrames == 850 && s.fromMs == 3000u);
+  UT_ASSERT(s.fromMs == 3000u && s.toMs == 20000u);
   /* A short recording: the warm-up takes no more than half of it. */
   UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_FULL, 4000u, &s));
-  UT_ASSERT_MSG(s.fromMs == 2000u && s.measureFrames == 100,
-                "from %u, %d frames", s.fromMs, s.measureFrames);
+  UT_ASSERT_MSG(s.fromMs == 2000u && s.toMs == 4000u && s.seekMs == 0,
+                "seek %u from %u to %u", s.seekMs, s.fromMs, s.toMs);
 
   /* Too short to measure: no run, and the benchmark draws its fixed scene. */
   UT_ASSERT(!bench3dPlaySpan(&p, BENCH3D_QUICK, 1999u, &s));
-  UT_ASSERT(s.measureFrames == 0 && s.warmupFrames == 0);
+  UT_ASSERT(s.measureFrames == 0 && s.warmupFrames == 0 && s.toMs == 0);
   UT_ASSERT(!bench3dPlaySpan(&p, BENCH3D_QUICK, 0u, &s));
   UT_ASSERT(!bench3dPlaySpan(NULL, BENCH3D_QUICK, 61000u, &s));
   UT_ASSERT(!bench3dPlaySpan(&p, BENCH3D_QUICK, 61000u, NULL));
 
-  /* How long the runs are reckoned to take: their frames at the plan's
-     rate, and the time to get ready. */
+  /* How long the runs are reckoned to take, with the time to get ready: at
+     a fixed number of ticks a frame their frames at the plan's rate; at the
+     game's own speed the seconds of the game they play, which is what the
+     fixed scene's runs of the same length take. */
   UT_ASSERT(bench3dPlayParse(text, sizeof text - 1, &p, NULL) == 0);
   UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_QUICK, 61000u, &s));
   UT_ASSERT(bench3dSpanPlanSeconds(&s, 0) == 0);
@@ -296,6 +348,99 @@ int run_bench3d_play_span(void) {
                 "%d s", bench3dSpanPlanSeconds(&s, 1));
   UT_ASSERT(bench3dSpanPlanSeconds(&s, 4) >= 4 * 13 &&
             bench3dSpanPlanSeconds(&s, 4) <= 4 * 14);
+  bench3dPlayDefaults(&p);
+  for (int length = BENCH3D_QUICK; length <= BENCH3D_FULL; length++) {
+    UT_ASSERT(bench3dPlaySpan(&p, length, 61000u, &s));
+    for (int runs = 1; runs <= 5; runs++) {
+      UT_ASSERT_MSG(bench3dSpanPlanSeconds(&s, runs) ==
+                        bench3dPlanSeconds(runs, length),
+                    "length %d, %d runs: %d s, the fixed scene %d s", length,
+                    runs, bench3dSpanPlanSeconds(&s, runs),
+                    bench3dPlanSeconds(runs, length));
+    }
+  }
+  return 0;
+}
+
+int run_bench3d_play_clock(void) {
+  static const char text[] = "quick 10 12\n";
+  Bench3dPlay p;
+  Bench3dSpan s;
+  Bench3dPlayClock c;
+  float world = -1.0f;
+  UT_ASSERT(bench3dPlayParse(text, sizeof text - 1, &p, NULL) == 0);
+  UT_ASSERT(bench3dPlaySpan(&p, BENCH3D_QUICK, 61000u, &s));
+  UT_ASSERT(s.seekMs == 8500u && s.fromMs == 10000u && s.toMs == 12000u);
+
+  /* It starts at the warm-up's first moment, which is not measured. */
+  bench3dPlayClockStart(&s, &c);
+  UT_ASSERT(c.tickMs == 8500u && c.ms == 8500.0);
+  UT_ASSERT(!bench3dPlayClockMeasures(&s, &c) && !bench3dPlayClockDone(&s, &c));
+
+  /* The first frame: no time, no tick, the world still. */
+  UT_ASSERT(bench3dPlayClockStep(&s, &c, 0.0f, &world) == 0);
+  UT_ASSERT(world == 0.0f && c.tickMs == 8500u);
+
+  /* Frames faster than ticks: the world goes on by each frame's time and
+     the recording steps a tick once 20 ms of them have gone by. */
+  int ticks = 0;
+  for (int i = 0; i < 4; i++) {
+    ticks += bench3dPlayClockStep(&s, &c, 0.007f, &world);
+    UT_ASSERT(bpSame(world, 0.007f));
+  }
+  UT_ASSERT_MSG(ticks == 1 && c.tickMs == 8520u, "%d ticks, at %u", ticks,
+                c.tickMs);
+  UT_ASSERT(fabs(c.ms - 8528.0) < 0.01);
+
+  /* A slow frame steps several ticks; one longer than the most a frame may
+     catch up moves the game on by that much and no more. */
+  UT_ASSERT(bench3dPlayClockStep(&s, &c, 0.065f, &world) == 3);
+  UT_ASSERT(c.tickMs == 8580u && bpSame(world, 0.065f));
+  int most = BENCH3D_STEP_TICKS_MAX;
+  UT_ASSERT(bench3dPlayClockStep(&s, &c, 5.0f, &world) == most);
+  UT_ASSERT(bpSame(world, (float)(most * BENCH3D_TICK_MS) / 1000.0f));
+  UT_ASSERT(c.tickMs == 8580u + (uint32_t)most * BENCH3D_TICK_MS);
+  /* And no time, or time going back, moves nothing. */
+  double was = c.ms;
+  UT_ASSERT(bench3dPlayClockStep(&s, &c, -1.0f, &world) == 0);
+  UT_ASSERT(world == 0.0f && c.ms == was);
+
+  /* At 64 frames a second (a frame time a float holds exactly) the game
+     keeps its own pace: the measured part starts at fromMs and the last
+     frame shows toMs exactly. */
+  bench3dPlayClockStart(&s, &c);
+  int frames = 0, measured = 0, stepped = 0;
+  double worldSum = 0.0;
+  while (!bench3dPlayClockDone(&s, &c) && frames < 100000) {
+    stepped += bench3dPlayClockStep(&s, &c, 1.0f / 64.0f, &world);
+    worldSum += world;
+    frames++;
+    if (bench3dPlayClockMeasures(&s, &c)) measured++;
+    UT_ASSERT(c.tickMs <= c.ms && c.ms - c.tickMs < BENCH3D_TICK_MS);
+  }
+  UT_ASSERT(c.ms == 12000.0 && c.tickMs == 12000u);
+  UT_ASSERT(stepped == (12000 - 8500) / BENCH3D_TICK_MS);
+  UT_ASSERT(fabs(worldSum - 3.5) < 0.001);
+  /* 3.5 s at 64 a second; the measured part from the frame that shows
+     10 s exactly to the one that shows 12 s. */
+  UT_ASSERT_MSG(frames == 224 && measured == 129, "%d frames, %d measured",
+                frames, measured);
+
+  /* At 4 frames a second the game is held to 10 a second's worth of
+     catching up: the same stretch, in more of the computer's time. */
+  bench3dPlayClockStart(&s, &c);
+  frames = 0;
+  while (!bench3dPlayClockDone(&s, &c) && frames < 100000) {
+    UT_ASSERT(bench3dPlayClockStep(&s, &c, 0.25f, NULL) <=
+              BENCH3D_STEP_TICKS_MAX);
+    frames++;
+  }
+  UT_ASSERT_MSG(frames == 35, "%d frames", frames);
+  UT_ASSERT(c.ms == 12000.0);
+
+  /* Nothing to step. */
+  UT_ASSERT(bench3dPlayClockStep(NULL, &c, 0.1f, &world) == 0 && world == 0.0f);
+  UT_ASSERT(bench3dPlayClockDone(NULL, &c));
   return 0;
 }
 
@@ -499,22 +644,38 @@ int run_bench3d_play_shipped(void) {
   UT_ASSERT_MSG(bad == 0, "%d line(s) of %s not read, the first line %d", bad,
                 path, badLine);
   UT_ASSERT(p.name[0] != '\0');
-  UT_ASSERT(p.haveSpan[BENCH3D_QUICK] && p.haveSpan[BENCH3D_FULL]);
+  UT_ASSERT(p.haveSpan[BENCH3D_QUICK] && p.haveSpan[BENCH3D_FULL] &&
+            p.haveSpan[BENCH3D_CHECK]);
   UT_ASSERT(p.keyCount >= 1);
 
-  /* The recording opens in this build's reader, and both lengths of run
-     are inside it as the description gives them. */
+  /* The recording opens in this build's reader, and every length of run is
+     inside it as the description gives it: at the game's own speed, and as
+     long as the fixed scene's run of that length, so the box's "about 10 s"
+     and "about 25 s" and its reckoning of minutes hold for both. */
   LogViewerState *lv = bpOpenShipped();
   UT_ASSERT_MSG(lv != NULL, "the shipped recording did not open");
   uint32_t total = bpTotalMs();
   UT_ASSERT_MSG(total >= 30000u, "the recording is %u ms long", total);
-  for (int length = BENCH3D_QUICK; length <= BENCH3D_FULL; length++) {
+  for (int length = BENCH3D_QUICK; length <= BENCH3D_CHECK; length++) {
     Bench3dSpan s;
     UT_ASSERT(bench3dPlaySpan(&p, length, total, &s));
     UT_ASSERT_MSG(s.fromMs == (uint32_t)(p.spanFrom[length] * 1000.0f + 0.5f),
                   "length %d measures from %u ms", length, s.fromMs);
     UT_ASSERT(s.toMs <= total && s.toMs > s.fromMs);
     UT_ASSERT(s.stepTicks == p.spanTicks[length]);
+    UT_ASSERT(bench3dSpanRealTime(&s));
+    uint32_t measureMs =
+        (uint32_t)(bench3dMeasureSeconds(length) * 1000.0f + 0.5f);
+    uint32_t warmMs =
+        (uint32_t)(bench3dWarmupSeconds(length) * 1000.0f + 0.5f);
+    /* To the tick: the check's 2.25 s and 0.75 s are not whole ticks. */
+    UT_ASSERT_MSG(s.toMs - s.fromMs <= measureMs &&
+                      s.toMs - s.fromMs + BENCH3D_TICK_MS > measureMs &&
+                      s.fromMs - s.seekMs <= warmMs &&
+                      s.fromMs - s.seekMs + BENCH3D_TICK_MS > warmMs,
+                  "length %d plays %u ms after %u ms of warm-up, the fixed "
+                  "scene %u after %u", length, s.toMs - s.fromMs,
+                  s.fromMs - s.seekMs, measureMs, warmMs);
     /* The camera's lines are all inside the recording, and none is so near
        the one before that its glide is cut short. */
     for (int i = 0; i < p.keyCount; i++) {
@@ -756,6 +917,13 @@ int run_bench3d_play_same_events(void) {
   Bench3dPlay p;
   bench3dPlayParse((const char *)text, len, &p, NULL);
   free(text);
+
+  /* The runs play at the game's own speed, so how many ticks one frame
+     steps depends on the computer. Played a tick a frame, every tick the
+     run can stand at is seen, so whatever steps a run takes it finds the
+     same world at every moment. */
+  p.spanTicks[BENCH3D_QUICK] = 1;
+  p.spanTicks[BENCH3D_FULL] = 1;
 
   LogViewerState *lv = bpOpenShipped();
   UT_ASSERT_MSG(lv != NULL, "the shipped recording did not open");

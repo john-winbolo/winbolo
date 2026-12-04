@@ -48,9 +48,9 @@ bool bench3dSourcesComparable(int a, int b) {
 void bench3dPlayDefaults(Bench3dPlay *p) {
   if (p == NULL) return;
   memset(p, 0, sizeof *p);
-  p->spanTicks[BENCH3D_QUICK] = 1;
-  p->spanTicks[BENCH3D_FULL] = 1;
-  p->spanTicks[BENCH3D_CHECK] = 1;
+  p->spanTicks[BENCH3D_QUICK] = BENCH3D_STEP_REAL;
+  p->spanTicks[BENCH3D_FULL] = BENCH3D_STEP_REAL;
+  p->spanTicks[BENCH3D_CHECK] = BENCH3D_STEP_REAL;
   p->keyCount = 1;
   p->keys[0].t = 0.0f;
   p->keys[0].slot = 0;
@@ -109,16 +109,18 @@ static bool readZoom(const char *word, float *out) {
   return readNumber(word, out) && *out >= 0.2f && *out <= 16.0f;
 }
 
-/* "quick FROM TO [TICKS]" or "full ...". */
+/* "quick FROM TO [TICKS]", "full ..." or "check ...". TICKS is "real" or 0
+   for the game's own speed, which it is when left out. */
 static bool readSpan(Bench3dPlay *p, int length, char **words, int count) {
   float from = 0.0f, to = 0.0f;
-  int ticks = 1;
+  int ticks = BENCH3D_STEP_REAL;
   if (count < 3 || count > 4 || !readNumber(words[1], &from) ||
       !readNumber(words[2], &to) || from < 0.0f || to <= from) {
     return false;
   }
-  if (count == 4 && (!readWhole(words[3], &ticks) || ticks < 1 ||
-                     ticks > BENCH3D_STEP_TICKS_MAX)) {
+  if (count == 4 && strcmp(words[3], "real") != 0 &&
+      (!readWhole(words[3], &ticks) || ticks < 0 ||
+       ticks > BENCH3D_STEP_TICKS_MAX)) {
     return false;
   }
   p->haveSpan[length] = true;
@@ -273,7 +275,8 @@ bool bench3dPlaySpan(const Bench3dPlay *p, int length, uint32_t totalMs,
     Bench3dSpan quick;
     if (!bench3dPlaySpan(p, BENCH3D_QUICK, totalMs, &quick)) return false;
     Bench3dPlay inside = *p;
-    uint32_t most = (uint32_t)(BENCH3D_SPAN_DEFAULT_CHECK_S * 1000.0f);
+    uint32_t most =
+        (uint32_t)(bench3dMeasureSeconds(BENCH3D_CHECK) * 1000.0f + 0.5f);
     uint32_t span = quick.toMs - quick.fromMs;
     uint32_t from = quick.fromMs + (span > most ? (span - most) / 2 : 0);
     inside.haveSpan[BENCH3D_CHECK] = true;
@@ -284,9 +287,11 @@ bool bench3dPlaySpan(const Bench3dPlay *p, int length, uint32_t totalMs,
     return bench3dPlaySpan(&inside, BENCH3D_CHECK, totalMs, out);
   }
   int ticks = p->spanTicks[length];
-  if (ticks < 1) ticks = 1;
+  if (ticks < 0) ticks = BENCH3D_STEP_REAL;
   if (ticks > BENCH3D_STEP_TICKS_MAX) ticks = BENCH3D_STEP_TICKS_MAX;
-  const uint32_t stepMs = (uint32_t)ticks * BENCH3D_TICK_MS;
+  const bool real = ticks == BENCH3D_STEP_REAL;
+  /* At the game's own speed the grain is a tick. */
+  const uint32_t stepMs = (uint32_t)(real ? 1 : ticks) * BENCH3D_TICK_MS;
   const uint32_t warmMs = (uint32_t)(bench3dWarmupSeconds(length) * 1000.0f);
   /* The last whole tick of the recording. */
   const uint32_t endMs = totalMs / BENCH3D_TICK_MS * BENCH3D_TICK_MS;
@@ -302,12 +307,7 @@ bool bench3dPlaySpan(const Bench3dPlay *p, int length, uint32_t totalMs,
     if (fromMs + stepMs * PLAY_FRAMES_MIN > toMs) given = false;
   }
   if (!given) {
-    uint32_t most = (uint32_t)((length == BENCH3D_FULL
-                                    ? BENCH3D_SPAN_DEFAULT_FULL_S
-                                    : length == BENCH3D_CHECK
-                                          ? BENCH3D_SPAN_DEFAULT_CHECK_S
-                                          : BENCH3D_SPAN_DEFAULT_QUICK_S) *
-                               1000.0f);
+    uint32_t most = (uint32_t)(bench3dMeasureSeconds(length) * 1000.0f + 0.5f);
     uint32_t lead = warmMs < endMs / 2 ? warmMs : endMs / 2;
     uint32_t room = endMs - lead;
     uint32_t span = room < most ? room : most;
@@ -318,6 +318,17 @@ bool bench3dPlaySpan(const Bench3dPlay *p, int length, uint32_t totalMs,
   fromMs = fromMs / BENCH3D_TICK_MS * BENCH3D_TICK_MS;
   int frames = (int)((toMs - fromMs) / stepMs);
   if (frames < PLAY_FRAMES_MIN) return false;
+  if (real) {
+    /* As much of the game as the span gives, from the warm-up's first
+       moment to the measured part's last, in whole ticks. */
+    uint32_t warm = warmMs / BENCH3D_TICK_MS * BENCH3D_TICK_MS;
+    if (warm > fromMs) warm = fromMs;
+    out->stepTicks = BENCH3D_STEP_REAL;
+    out->seekMs = fromMs - warm;
+    out->fromMs = fromMs;
+    out->toMs = toMs / BENCH3D_TICK_MS * BENCH3D_TICK_MS;
+    return true;
+  }
   int warmup = (int)(warmMs / stepMs);
   if ((uint32_t)warmup * stepMs > fromMs) warmup = (int)(fromMs / stepMs);
 
@@ -328,6 +339,16 @@ bool bench3dPlaySpan(const Bench3dPlay *p, int length, uint32_t totalMs,
   out->fromMs = fromMs;
   out->toMs = fromMs + (uint32_t)(frames - 1) * stepMs;
   return true;
+}
+
+bool bench3dSpanRealTime(const Bench3dSpan *s) {
+  return s != NULL && s->stepTicks == BENCH3D_STEP_REAL;
+}
+
+float bench3dSpanSeconds(const Bench3dSpan *s) {
+  if (s == NULL || s->toMs < s->seekMs) return 0.0f;
+  if (bench3dSpanRealTime(s)) return (float)(s->toMs - s->seekMs) / 1000.0f;
+  return (float)bench3dSpanFrames(s) * bench3dSpanStepSeconds(s);
 }
 
 int bench3dSpanFrames(const Bench3dSpan *s) {
@@ -349,9 +370,48 @@ float bench3dSpanStepSeconds(const Bench3dSpan *s) {
 
 int bench3dSpanPlanSeconds(const Bench3dSpan *s, int runs) {
   if (s == NULL || runs <= 0) return 0;
-  float each = (float)bench3dSpanFrames(s) / (float)BENCH3D_SPAN_PLAN_FPS +
-               (float)BENCH3D_READY_ALLOW_S;
+  float play = bench3dSpanRealTime(s)
+                   ? bench3dSpanSeconds(s)
+                   : (float)bench3dSpanFrames(s) / (float)BENCH3D_SPAN_PLAN_FPS;
+  float each = play + (float)BENCH3D_READY_ALLOW_S;
   return (int)ceilf(each * (float)runs);
+}
+
+void bench3dPlayClockStart(const Bench3dSpan *s, Bench3dPlayClock *c) {
+  if (c == NULL) return;
+  c->tickMs = s != NULL ? s->seekMs : 0;
+  c->ms = (double)c->tickMs;
+}
+
+int bench3dPlayClockStep(const Bench3dSpan *s, Bench3dPlayClock *c,
+                         float elapsedS, float *worldS) {
+  if (worldS != NULL) *worldS = 0.0f;
+  if (s == NULL || c == NULL) return 0;
+  /* A frame's time, held to what one frame may catch up: a long frame (a
+     slow computer, or the window held up) moves the game on by no more. */
+  double ms = elapsedS > 0.0f ? (double)elapsedS * 1000.0 : 0.0;
+  const double most = (double)(BENCH3D_STEP_TICKS_MAX * BENCH3D_TICK_MS);
+  if (ms > most) ms = most;
+  double to = c->ms + ms;
+  if (to > (double)s->toMs) to = (double)s->toMs;
+  if (to < c->ms) to = c->ms;
+  if (worldS != NULL) *worldS = (float)((to - c->ms) / 1000.0);
+  c->ms = to;
+  uint32_t tick = (uint32_t)to / BENCH3D_TICK_MS * BENCH3D_TICK_MS;
+  int ticks = 0;
+  if (tick > c->tickMs) {
+    ticks = (int)((tick - c->tickMs) / BENCH3D_TICK_MS);
+    c->tickMs = tick;
+  }
+  return ticks;
+}
+
+bool bench3dPlayClockDone(const Bench3dSpan *s, const Bench3dPlayClock *c) {
+  return s == NULL || c == NULL || c->ms >= (double)s->toMs;
+}
+
+bool bench3dPlayClockMeasures(const Bench3dSpan *s, const Bench3dPlayClock *c) {
+  return s != NULL && c != NULL && c->ms >= (double)s->fromMs;
 }
 
 /* 0 at 0, 1 at 1, level at both ends. */

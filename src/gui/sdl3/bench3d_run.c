@@ -83,7 +83,10 @@ typedef struct Bench3dRunner {
   int              recFrame;    /* the next frame of this run */
   uint32_t         recCheck;    /* the moments of the recording its measured
                                    frames showed, folded into one number for
-                                   the log */
+                                   the log (fixed ticks a frame only) */
+  Bench3dPlayClock clock;       /* the game's time, at its own speed */
+  Uint64           clockNs;     /* when the last frame at its own speed
+                                   began; 0 before the first */
 
   /* The scene. */
   MapPreview3d    *preview;
@@ -328,7 +331,8 @@ static void addRow(void) {
               (double)stats.minFps, (double)stats.maxFps, (double)stats.lowFps,
               (double)stats.medianMs, (double)r->cpuMs, (double)r->waitMs,
               (double)r->triangles, (double)r->draws, (double)r->readyS);
-  if (s_run.source == BENCH3D_SOURCE_RECORDING) {
+  if (s_run.source == BENCH3D_SOURCE_RECORDING &&
+      !bench3dSpanRealTime(&s_run.span)) {
     /* Two runs of the same length showed the same moments of the game when
        the check agrees. The triangles can differ by a few in a million: ground
        that changes (a crater, water flooding one) is built again on other
@@ -399,6 +403,8 @@ static void beginRun(void) {
     scene3dVramMark();
     s_run.recFrame = 0;
     s_run.recCheck = 2166136261u;
+    bench3dPlayClockStart(&s_run.span, &s_run.clock);
+    s_run.clockNs = 0;
     if (s_run.source == BENCH3D_SOURCE_RECORDING) {
       if (!mapPreview3dCanDraw() || !bench3dRecIsOpen()) {
         addErrorRow(s_run.texts.noView);
@@ -525,6 +531,15 @@ bool bench3dRunStart(SDL_Renderer *renderer, const Bench3dRunSpec *runs,
                 s_run.haveMap ? BENCH3D_SCENE_NAME : "(not read)",
                 s_run.asked == BENCH3D_SOURCE_RECORDING
                     ? ", in place of the recording" : "");
+  } else if (bench3dSpanRealTime(&s_run.span)) {
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "3D benchmark: %d run(s), %s, recording from %u ms to %u ms "
+                "at the game's own speed, warm-up from %u ms", count,
+                s_run.length == BENCH3D_FULL
+                    ? "full"
+                    : s_run.length == BENCH3D_CHECK ? "check" : "quick",
+                (unsigned)s_run.span.fromMs, (unsigned)s_run.span.toMs,
+                (unsigned)s_run.span.seekMs);
   } else {
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "3D benchmark: %d run(s), %s, recording from %u ms to %u ms, "
@@ -654,21 +669,41 @@ static void drawPicture(SDL_Renderer *renderer, SDL_Texture *tex, int w,
   SDL_RenderTexture(renderer, tex, NULL, &dest);
 }
 
-/* This frame of a run of the recording, once it is ready: the next of its
- * frames, each the same step on from the last. */
+/* This frame of a run of the recording, once it is ready. At the game's own
+ * speed: the game moved on by the time since the last frame began, as the
+ * fixed scene's runs go by the clock, until the span's last moment has been
+ * shown. At a fixed number of ticks a frame: the next of its frames, each
+ * the same step on from the last. */
 static void recordingFrame(SDL_Renderer *renderer, const Bench3dRunSpec *spec,
                            Uint64 now, int outW, int outH) {
   if (s_run.startNs == 0) {
     s_run.startNs = now;
   }
-  if (s_run.recFrame >= bench3dSpanFrames(&s_run.span)) {
-    endRun();
-    return;
+  SDL_Texture *tex = NULL;
+  if (bench3dSpanRealTime(&s_run.span)) {
+    if (s_run.clockNs != 0 &&
+        bench3dPlayClockDone(&s_run.span, &s_run.clock)) {
+      endRun();
+      return;
+    }
+    float elapsed =
+        s_run.clockNs != 0 ? (float)(now - s_run.clockNs) / 1.0e9f : 0.0f;
+    s_run.clockNs = now;
+    float world = 0.0f;
+    bench3dPlayClockStep(&s_run.span, &s_run.clock, elapsed, &world);
+    s_run.state = bench3dPlayClockMeasures(&s_run.span, &s_run.clock)
+                      ? RUN_MEASURE
+                      : RUN_WARMUP;
+    tex = bench3dRecFrameAt(s_run.clock.ms, world, spec->width, spec->height);
+  } else {
+    if (s_run.recFrame >= bench3dSpanFrames(&s_run.span)) {
+      endRun();
+      return;
+    }
+    s_run.state = s_run.recFrame >= s_run.span.warmupFrames ? RUN_MEASURE
+                                                            : RUN_WARMUP;
+    tex = bench3dRecFrame(s_run.recFrame, spec->width, spec->height);
   }
-  s_run.state = s_run.recFrame >= s_run.span.warmupFrames ? RUN_MEASURE
-                                                          : RUN_WARMUP;
-  SDL_Texture *tex = bench3dRecFrame(s_run.recFrame, spec->width,
-                                     spec->height);
   if (tex == NULL) {
     if (noPictureTooLong(now)) {
       addErrorRow(s_run.texts.noPicture);
@@ -681,7 +716,7 @@ static void recordingFrame(SDL_Renderer *renderer, const Bench3dRunSpec *spec,
   s_run.frameDrew = true;
   bench3dRecFrameStats(&s_run.frameCpuMs, &s_run.frameTriangles,
                        &s_run.frameDraws);
-  if (s_run.state == RUN_MEASURE) {
+  if (s_run.state == RUN_MEASURE && !bench3dSpanRealTime(&s_run.span)) {
     s_run.recCheck = (s_run.recCheck ^ bench3dRecMomentMs()) * 16777619u;
   }
   s_run.recFrame++;
@@ -858,6 +893,21 @@ bool bench3dRunStatus(Bench3dRunStatus *out) {
   out->count = s_run.count;
   out->spec = &s_run.specs[s_run.index];
   out->ready = s_run.state != RUN_PREPARE;
+  if (s_run.source == BENCH3D_SOURCE_RECORDING &&
+      bench3dSpanRealTime(&s_run.span)) {
+    /* The game's time left, at the pace so far: slower than the game's own
+       on a computer that cannot keep up with it. */
+    double left = (double)s_run.span.toMs - s_run.clock.ms;
+    double played = s_run.clock.ms - (double)s_run.span.seekMs;
+    double pace = 1.0;
+    if (out->ready && s_run.startNs != 0 && played > 500.0) {
+      double wall = (double)(SDL_GetTicksNS() - s_run.startNs) / 1.0e6;
+      if (wall > played) pace = wall / played;
+    }
+    if (!out->ready) left = (double)s_run.span.toMs - (double)s_run.span.seekMs;
+    out->secondsLeft = left > 0.0 ? (float)(left * pace / 1000.0) : 0.0f;
+    return true;
+  }
   if (s_run.source == BENCH3D_SOURCE_RECORDING) {
     /* A number of frames: what is left of them at the pace so far, or at
        the pace the plan reckons by before there is one. */

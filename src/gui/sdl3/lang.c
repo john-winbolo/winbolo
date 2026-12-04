@@ -3344,7 +3344,7 @@ static const LangEntry langTable[] = {
     {4274, "Photo mode. F9 saves a picture, Shift+F9 one twice the size. H hides this line. F8 or Esc leaves."},
     {4280, "Recorded game"},
     {4281, "Scenery only"},
-    {4282, "A recorded game with tanks, shells, explosions, mines and flooding. Every run draws the same frames one after another, so a faster computer finishes sooner and the game looks speeded up."},
+    {4282, "A recorded game with tanks, shells, explosions, mines and flooding, played at its own speed. Every run plays the same part of the game for the same time, so a faster computer draws more frames of it."},
     {4283, "A flight over {string1} with nothing happening on it: no tanks, shells or explosions. Every run lasts the same time."},
     {4284, "Plays the same recorded game with each combination you tick, one after another, and measures how fast it is drawn. Nothing you have set is changed: your skin, quality and VSync are put back afterwards."},
     {4285, "{string1}, recorded game from {string2} s to {string3} s"},

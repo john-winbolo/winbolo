@@ -9241,6 +9241,7 @@ set(_unit_test_names
     bench3d_play_parse
     bench3d_play_defaults
     bench3d_play_span
+    bench3d_play_clock
     bench3d_play_camera
     bench3d_play_source
     bench3d_play_shipped

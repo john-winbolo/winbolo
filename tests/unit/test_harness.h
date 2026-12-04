@@ -6083,6 +6083,7 @@ int run_frame_graph_key(void);
 int run_bench3d_play_parse(void);
 int run_bench3d_play_defaults(void);
 int run_bench3d_play_span(void);
+int run_bench3d_play_clock(void);
 int run_bench3d_play_camera(void);
 int run_bench3d_play_source(void);
 int run_bench3d_play_shipped(void);

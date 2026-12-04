@@ -3573,6 +3573,7 @@ static const UnitTestEntry s_tests[] = {
     { "bench3d_play_parse",                    run_bench3d_play_parse                      },
     { "bench3d_play_defaults",                 run_bench3d_play_defaults                   },
     { "bench3d_play_span",                     run_bench3d_play_span                       },
+    { "bench3d_play_clock",                    run_bench3d_play_clock                      },
     { "bench3d_play_camera",                   run_bench3d_play_camera                     },
     { "bench3d_play_source",                   run_bench3d_play_source                     },
     { "bench3d_play_shipped",                  run_bench3d_play_shipped                    },

@@ -69,8 +69,9 @@ static struct {
   int         savedQuality;
 
   Bench3dSpan span;
-  int         atFrame;     /* the frame the recording stands at */
-  int         drawnFrame;  /* the frame the world in the picture stands at */
+  uint32_t    atMs;        /* the moment the recording stands at */
+  int         drawnFrame;  /* the frame the world in the picture stands at,
+                              for a run of a fixed number of ticks a frame */
   int         landFrames;  /* frames drawn with the whole land in sight */
   float       cpuMs;
   uint32_t    triangles;
@@ -194,7 +195,7 @@ void bench3dRecBeginRun(const Bench3dSpan *span, int quality,
     return;
   }
   s_rec.span = *span;
-  s_rec.atFrame = 0;
+  s_rec.atMs = span->seekMs;
   s_rec.drawnFrame = 0;
   s_rec.landFrames = 0;
   lvEmbedPause();
@@ -260,19 +261,17 @@ SDL_Texture *bench3dRecPrepareFrame(int width, int height) {
   return tex;
 }
 
-SDL_Texture *bench3dRecFrame(int frame, int width, int height) {
-  if (!s_rec.open || frame < 0) {
-    return NULL;
+/* The recording at the moment ms, ms of it, drawn with the description's
+ * camera there, the world moved on by world seconds. */
+static SDL_Texture *recDraw(double ms, float world, int width, int height) {
+  uint32_t tick = ms > 0.0 ? (uint32_t)ms / BENCH3D_TICK_MS * BENCH3D_TICK_MS
+                           : 0u;
+  if (tick > s_rec.atMs) {
+    lvEmbedStepTicks((int)((tick - s_rec.atMs) / BENCH3D_TICK_MS));
+    s_rec.atMs = tick;
   }
-  if (frame > s_rec.atFrame) {
-    lvEmbedStepTicks((frame - s_rec.atFrame) * s_rec.span.stepTicks);
-    s_rec.atFrame = frame;
-  }
-  const float step = bench3dSpanStepSeconds(&s_rec.span);
   Bench3dPlayCam at;
-  bench3dPlayCamAt(&s_rec.play,
-                   (float)bench3dSpanFrameMs(&s_rec.span, frame) / 1000.0f,
-                   &at);
+  bench3dPlayCamAt(&s_rec.play, (float)(ms / 1000.0), &at);
   LvView3dHostCam cam;
   cam.fromSlot = at.fromSlot;
   cam.fromX = at.fromX;
@@ -286,18 +285,40 @@ SDL_Texture *bench3dRecFrame(int frame, int width, int height) {
   cam.slide = at.slide;
   cam.zoom = at.zoom;
   lv_view3dSetHostCamera(&cam);
-  /* The world moves on once for a frame, however often it is asked for. */
-  float world = frame > s_rec.drawnFrame
-                    ? (float)(frame - s_rec.drawnFrame) * step : 0.0f;
-  SDL_Texture *tex = lv_view3dHostFrame(width, height, world,
-                                        REC_CLOCK_START + (float)frame * step);
-  /* The view has taken the step whether or not it gave a picture. */
-  s_rec.drawnFrame = frame;
+  /* The view's clock (smoke, water, clouds) keeps the game's time from the
+     run's first moment. */
+  double since = ms - (double)s_rec.span.seekMs;
+  SDL_Texture *tex = lv_view3dHostFrame(
+      width, height, world,
+      REC_CLOCK_START + (float)(since > 0.0 ? since / 1000.0 : 0.0));
   if (tex == NULL) {
     return NULL;
   }
   noteStats();
   return tex;
+}
+
+SDL_Texture *bench3dRecFrame(int frame, int width, int height) {
+  if (!s_rec.open || frame < 0) {
+    return NULL;
+  }
+  /* The world moves on once for a frame, however often it is asked for. */
+  const float step = bench3dSpanStepSeconds(&s_rec.span);
+  float world = frame > s_rec.drawnFrame
+                    ? (float)(frame - s_rec.drawnFrame) * step : 0.0f;
+  SDL_Texture *tex = recDraw((double)bench3dSpanFrameMs(&s_rec.span, frame),
+                             world, width, height);
+  /* The view has taken the step whether or not it gave a picture. */
+  s_rec.drawnFrame = frame;
+  return tex;
+}
+
+SDL_Texture *bench3dRecFrameAt(double ms, float worldS, int width,
+                               int height) {
+  if (!s_rec.open) {
+    return NULL;
+  }
+  return recDraw(ms, worldS > 0.0f ? worldS : 0.0f, width, height);
 }
 
 void bench3dRecFrameStats(float *cpuMs, uint32_t *triangles, int *draws) {

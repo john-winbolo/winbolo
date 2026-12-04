@@ -27,9 +27,12 @@
  *  The recorded game, which they play unless told otherwise:
  *  a recording shipped with the game (bench3d_play.h), with
  *  its tanks, shells, explosions, mines and flooding, played
- *  through the embedded Log Viewer (bench3d_rec.h) a fixed
- *  step a frame, so that every run draws the same frames. A
- *  run of it is a number of frames, not a number of seconds.
+ *  through the embedded Log Viewer (bench3d_rec.h) at the
+ *  game's own speed: a run is the same stretch of the game
+ *  on every computer, and measures the frames drawn in it.
+ *  Its description may give a fixed number of ticks a frame
+ *  instead, and then every run draws the same frames and a
+ *  run is a number of frames, not a number of seconds.
  *  Or the fixed scene: a map shipped with the game
  *  (BENCH3D_SCENE_PATH) drawn whole through a map preview's
  *  3D picture (map_preview_3d.h) held to a fixed scene: no
@@ -142,8 +145,7 @@ void bench3dRunPlayed(Bench3dRunPlayed *out);
 /* About how long that many runs of that length take when asked to play
  * source, in seconds and in whole minutes (rounded up, at least 1 for any
  * run at all): bench3dPlanSeconds for the fixed scene, and for the
- * recording its frames at BENCH3D_SPAN_PLAN_FPS, from the spans its
- * description gives. */
+ * recording bench3dSpanPlanSeconds of the spans its description gives. */
 int bench3dRunPlanSeconds(int runs, int length, int source);
 int bench3dRunPlanMinutes(int runs, int length, int source);
 
@@ -177,8 +179,10 @@ typedef struct Bench3dRunStatus {
   const Bench3dRunSpec *spec;
   bool                  ready;    /* false while getting ready */
   float                 secondsLeft;  /* of this run, warm-up included; for
-                                         the recording, its frames left at
-                                         the pace of those drawn so far */
+                                         the recording, its game time left
+                                         (or, at a fixed number of ticks a
+                                         frame, its frames left) at the pace
+                                         so far */
 } Bench3dRunStatus;
 bool bench3dRunStatus(Bench3dRunStatus *out);
 

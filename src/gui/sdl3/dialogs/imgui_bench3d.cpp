@@ -274,8 +274,16 @@ static void makeHeader(void) {
                 langGetText(s_b.length == BENCH3D_FULL ? STR_BENCH3D_FULL
                                                        : STR_BENCH3D_QUICK),
                 sizeof(args.string1));
-    if (played.source == BENCH3D_SOURCE_RECORDING) {
-        /* A run of the recording is a number of frames. */
+    if (played.source == BENCH3D_SOURCE_RECORDING &&
+        bench3dSpanRealTime(&played.span)) {
+        /* At the game's own speed a run is seconds of the game, as the fixed
+           scene's is seconds. */
+        SDL_snprintf(args.string2, sizeof(args.string2), "%g",
+                     (double)(played.span.fromMs - played.span.seekMs) / 1000.0);
+        args.number = (int)((played.span.toMs - played.span.fromMs + 500u) / 1000u);
+        s_b.lengthText = langGetTextFmt(STR_BENCH3D_LENGTH_TEXT, &args);
+    } else if (played.source == BENCH3D_SOURCE_RECORDING) {
+        /* At a fixed number of ticks a frame a run is a number of frames. */
         args.number = played.span.warmupFrames;
         args.number2 = played.span.measureFrames;
         args.number3 = played.span.stepTicks * BENCH3D_TICK_MS;
