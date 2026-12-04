@@ -2577,6 +2577,16 @@ int run_mapview_draw_tanks_look(void);
 int run_mapview_draw_tanks_unchanged(void);
 int run_mapview_draw_tank_markers_look(void);
 
+/* The tank label drawer and its facts (test_tank_label.c), in a software
+ * renderer on a surface: the same facts draw the same bytes; the bot, ally,
+ * long-labels and voice facts change what is drawn and rebuild the cached
+ * slot; the drawer asks the game nothing; and tankLabelFactsLive returns
+ * what the game's accessors answer. */
+int run_tank_label_facts_repeatable(void);
+int run_tank_label_facts_icons(void);
+int run_tank_label_facts_voice(void);
+int run_tank_label_facts_live(void);
+
 int run_stall_advances_processed_tick(void);
 int run_turn_release_no_overshoot(void);
 int run_turn_gap_preserves_ramp(void);

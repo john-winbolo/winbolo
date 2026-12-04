@@ -287,6 +287,7 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/sdl3/newswire_slide.c
     ${SRC_ROOT}/gui/sdl3/sdl3draw_status.c
     ${SRC_ROOT}/gui/sdl3/tank_label.c
+    ${SRC_ROOT}/gui/sdl3/tank_label_live.c
     ${SRC_ROOT}/gui/sdl3/sdl_bmp.c
     ${SRC_ROOT}/gui/sdl3/input.c
     ${SRC_ROOT}/gui/sdl3/input_touch.c

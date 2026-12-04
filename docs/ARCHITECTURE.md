@@ -39,7 +39,7 @@ document is the stable reference for the rules themselves.
 | `src/winbolonet/winbolonet_core/` | T1 + T4 | Shared HTTP, async event queue, WBN key storage. Includes `server_sim.h` (T1) only. Linked by every WBN-aware binary. |
 | `src/winbolonet/winbolonet_server/` | T1 + T4 | Server tracker calls (`server/register`, `server/update`, lobby/map/teams/balance). Linked by binaries that run a server: WinBoloDS, WinBoloHeadless, SDL3 client (SP host), WinBoloIOS (SP, LAN and Internet host), Android `main` (SP host, and host of games other players join). |
 | `src/winbolonet/winbolonet_client/` | T4 | User auth, comments. Linked by binaries with a UI: SDL3 client, LogViewer, WinBoloIOS, Android `main`. |
-| `tests/unit/` | T1 + T2 + T3 + T4 | Privileged exception (see below) — in-process tests of bolo internals. Not shipped to players. Also links twenty-five leaf `src/gui/sdl3` files and the one ImGui file `dialogs/imgui_nav_outline.cpp`, which keep public-only access rather than borrowing this row's — see "Linked GUI sources" for the list and the rule a file has to meet. |
+| `tests/unit/` | T1 + T2 + T3 + T4 | Privileged exception (see below) — in-process tests of bolo internals. Not shipped to players. Also links twenty-seven leaf `src/gui/sdl3` files and the one ImGui file `dialogs/imgui_nav_outline.cpp`, which keep public-only access rather than borrowing this row's — see "Linked GUI sources" for the list and the rule a file has to meet. |
 | `tests/`, `tools/` | T1 + T3 + T4 (by default) | Not currently wired through a profile. Tests that legitimately need T2 belong inside `src/bolo/tests/` and link against bolo's own target. |
 
 **The enforced rule of thumb is two-tier**: outside `src/bolo/`, you get
@@ -2831,7 +2831,7 @@ releases with nothing coming off means the review has stopped, and
 the grant needs re-arguing rather than extending.
 
 **Linked GUI sources.** A second, narrower exception rides on the
-same target, and it is not a T2 grant. Twenty-five `src/gui/sdl3` files
+same target, and it is not a T2 grant. Twenty-seven `src/gui/sdl3` files
 are compiled *into* `WinBoloUnitTests`, the only files from a
 renderer directory that are, with the one ImGui file named below:
 `skin_source.c`, `tileloader.c`, `sdl_bmp.c`, `sound_variants.c`,
@@ -2842,7 +2842,8 @@ renderer directory that are, with the one ImGui file named below:
 `workshop_sync.c`, `input_source.c`, `news_image_budget.cpp`,
 `dialogs/clip_gif_core.c`, `dialogs/wbn_browser_sort.c`,
 `newswire_slide.c`, `sim_rules_phrase.c`, `tutorial_tokens.c`,
-`gfx_settings.c` and `gfx_prefs.c`.
+`gfx_settings.c`, `gfx_prefs.c`, `tank_label.c` and
+`tank_label_live.c`.
 Between them they hold skin lookup, the tile sheet
 builder, the BMP sheet reader, the sound variant naming, the
 effects mixer's step that scales one slot's samples by its left and
@@ -2943,7 +2944,19 @@ saves and reads where the loaded skin's files are, which is how the
 viewer opens a Steam Workshop skin with no Steam connection; it calls
 the preferences reader, `gfx_settings.c` and `skin_source.c` and no
 SDL, and `tests/unit/test_gfx_prefs.c` drives it.
-All twenty-five are each called directly by a test beside them;
+`tank_label.c` is a tank's name on the map, with its flag or bot chip
+and its voice glyph, drawn with the `SDL_Renderer` and TTF face it is
+handed from the label text and a `TankLabelFacts` the caller fills; it
+asks nothing about the player itself. `tank_label_live.c` is
+`tankLabelFactsLive`, which fills those facts from the game's own
+players through `sdl3imgui.h` and `voice.h` accessors; the game clients
+compile it and the Log Viewer does not, since its game view fills the
+facts from the recording. `tests/unit/test_tank_label.c` compiles both
+into itself with `WINBOLO_VOICE` defined, as the game clients build
+them, answers their accessors and pictures with stubs, and draws labels
+into a software renderer on a surface; the test binary links SDL3_ttf
+for it.
+All twenty-seven are each called directly by a test beside them;
 `gfx_settings.c` is also here because `tileloader.c` calls it, and
 `test_fog_roads.c` drives it on its own.
 
@@ -2951,7 +2964,7 @@ They do not borrow the target's T2 access. They keep the `gui`
 profile's public-only rule. That is the rule which qualifies a file
 for this list: **a leaf a test can call with no display attached — no
 ImGui, and no window, renderer or audio device of its own.** Nothing
-here creates or holds one. One file outside the twenty-five is the single
+here creates or holds one. One file outside the twenty-seven is the single
 named exception to the "no ImGui" part; see the paragraph after this
 one. `sdl_bmp.c` marks where the boundary runs: its upload calls take
 an `SDL_Renderer *` they are handed, and the surface-level half the
@@ -2979,7 +2992,7 @@ The alternative, for the geometry files, was moving the maths into
 onto the sim purely to buy testability. Keeping them in the renderer
 and linking the leaf files is the smaller distortion of the two.
 
-**Rests on** each of the twenty-five still meeting that rule, so it is
+**Rests on** each of the twenty-seven still meeting that rule, so it is
 checked per file rather than for the group. One that gains an ImGui
 include, or that opens a renderer or a device of its own, has left the
 category, and the answer is to split the leaf back out — the link

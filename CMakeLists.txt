@@ -1127,6 +1127,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/newswire_slide.c
     src/gui/sdl3/sdl3draw_status.c
     src/gui/sdl3/tank_label.c
+    src/gui/sdl3/tank_label_live.c
     src/gui/sdl3/mapview.c
     src/gui/sdl3/mapview_overlay.c
     src/gui/sdl3/map_colours.c
@@ -2177,7 +2178,7 @@ set(CLIENT_SOURCES
     src/gui/sdl3/ping_marker.c
     src/gui/sdl3/ring_band.c
     src/gui/sdl3/minimap_render.c
-    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
+    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/tank_label_live.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
     # Real bodies for the spectator_input.h seam: the embedded LogViewer's
     # spectatorRun reads the controller through it for overview pan/zoom. Reads
     # the singleton gamepad input_gamepad.c owns. The standalone LogViewer links
@@ -4718,6 +4719,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_map_terrain.c
     tests/unit/test_mapview_tiles.c
     tests/unit/test_mapview_draw.c
+    # Compiles tank_label.c and tank_label_live.c into itself, with voice on
+    # as the game clients build them; see the file's header.
+    tests/unit/test_tank_label.c
     tests/unit/test_stall_lockout_rebase.c
     # The catch-up loop behind a hitch, driven without a sim through
     # serverTickCatchUp (server_lifecycle.c, in with server_static).
@@ -5616,6 +5620,13 @@ add_custom_command(TARGET WinBoloUnitTests POST_BUILD
 # like the game does. Stage the library here so a tests-only build runs,
 # rather than depending on WinBoloDS's copy of it into the same directory.
 winbolo_stage_onnxruntime(WinBoloUnitTests)
+# The same for SDL3_ttf, which test_tank_label.c links: WinBolo's copy of it
+# lands in this directory only when WinBolo has been built.
+add_custom_command(TARGET WinBoloUnitTests POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:SDL3_ttf::SDL3_ttf>" "$<TARGET_FILE_DIR:WinBoloUnitTests>"
+    COMMENT "Copying SDL3_ttf to WinBoloUnitTests output directory"
+)
 
 target_include_directories(WinBoloUnitTests PRIVATE
     src/gui/sdl3
@@ -5658,7 +5669,9 @@ target_link_libraries(WinBoloUnitTests PRIVATE
     # voice_core.c is compiled into this target for the codec round-trip test.
     Opus::opus
     # imgui_nav_outline.cpp and test_nav_outline.cpp drive a real ImGui context.
-    imgui_backends)
+    imgui_backends
+    # test_tank_label.c draws tank names with the game's face.
+    SDL3_ttf::SDL3_ttf)
 
 if(WIN32)
     target_link_libraries(WinBoloUnitTests PRIVATE ws2_32 winmm user32)
@@ -6787,6 +6800,10 @@ set(_unit_test_names
     mapview_draw_tanks_look
     mapview_draw_tanks_unchanged
     mapview_draw_tank_markers_look
+    tank_label_facts_repeatable
+    tank_label_facts_icons
+    tank_label_facts_voice
+    tank_label_facts_live
     stall_advances_processed_tick
     turn_release_no_overshoot
     turn_gap_preserves_ramp

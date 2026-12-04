@@ -382,14 +382,15 @@ static SDL_Surface *s_iconBotChipSurfGreen = nullptr;
 static SDL_Surface *s_iconBotChipSurfRed   = nullptr;
 
 /* Who this client is allied with, mirrored per frame so code with no
- * ClientSim can ask. tank_label.c is the reason: it draws a bot's chip on the
- * map and has to pick the green one or the red one, but it is handed a player
- * number and a font and nothing else. Refreshed in sdl3ImguiPumpAndRender,
- * which does get a sim, the way s_playerFlags mirrors the flags.
+ * ClientSim can ask. The tank labels are the reason: a bot's chip on the map
+ * is the green one or the red one, and tankLabelFactsLive (tank_label_live.c),
+ * which fills a label's facts, is handed a player number and nothing else.
+ * Refreshed in sdl3ImguiPumpAndRender, which does get a sim, the way
+ * s_playerFlags mirrors the flags.
  *
  * Written on the main thread, read on the render thread, unsynchronised —
- * the same shape s_playerFlags already has (tank_label.c reads that one the
- * same way). Safe in practice for the same reasons: plain bools, so no torn
+ * the same shape s_playerFlags already has (tankLabelFactsLive reads that one
+ * the same way). Safe in practice for the same reasons: plain bools, so no torn
  * value, and the worst a race costs is a label one frame behind on whose
  * side a bot is. Do not widen this to anything that has to be read as a
  * set. */
@@ -12485,11 +12486,9 @@ SDL_Surface *sdl3ImguiCreateMicIconSurface(MicIconGlyph glyph, int size) {
     return imguiLoadSvgIconWhiteSurface(path, size);
 }
 
-/* The next two stay inside the voice test, and not because they are about
- * voice: the log viewer compiles tank_label.c, their only caller, and answers
- * its sdl3imgui calls with its own stubs in src/logviewer/bolo_shim.c. It
- * defines no WINBOLO_VOICE, so a guarded accessor needs no stub there. Tidying
- * the guard away would leave the log viewer without one. */
+/* The next two are inside the voice test because their only caller,
+ * tankLabelFactsLive (tank_label_live.c), asks them only for a tank label's
+ * voice glyph. */
 uint8_t sdl3ImguiPlayerFlags(unsigned char playerNum) {
     if (playerNum >= MAX_PLAYERS) return 0;
     return s_playerFlags[playerNum];

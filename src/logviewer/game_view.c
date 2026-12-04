@@ -42,6 +42,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "global.h"
 #include "../gui/sdl3/mapview.h"
@@ -53,6 +54,7 @@
 #include "../gui/ping_kinds.h"
 #include "../gui/sdl3/ping_icons.h"   /* pingIconsInit -- the replay shares the game's icons */
 #include "../gui/sdl3/ping_marker.h"  /* pingMarkerDraw */
+#include "../gui/sdl3/tank_label.h"   /* TankLabelFacts -- the recording's, for each label */
 #include "lv_scripts.h"               /* LV_SCRIPTS_REGIONS_MAX -- no backend.h */
 #include "lv_ping_view.h"             /* LvPingShown */
 
@@ -1176,11 +1178,29 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
        * lv_playersMakeScreenName applies to the non-camera tank
        * labels — keeps both label paths visually consistent. */
       char name[PLAYER_NAME_LEN + 8];
-      if (lv_playersIsBot(slot)) {
+      const bool isBot = lv_playersIsBot(slot);
+      if (isBot) {
         snprintf(name, sizeof(name), "[AI] %s", rawName);
       } else {
         snprintf(name, sizeof(name), "%s", rawName);
       }
+
+      /* What the label says about the player, from the recording and never
+       * from the running game, whose slot of the same number holds somebody
+       * else. Self and ally are against the followed tank: self is set to the
+       * camera slot while this frame is drawn (logviewer.c, around
+       * lv_screenUpdate), so lv_playersScreenAllience answers from that
+       * player's alliances, as the Tanks panel above does. A recording holds
+       * no talking state, so there is no voice glyph. Long labels is what the
+       * viewer has always drawn with; the names here carry no location. */
+      TankLabelFacts facts;
+      memset(&facts, 0, sizeof(facts));
+      facts.isBot        = isBot;
+      facts.isAlly       = (lv_playersScreenAllience(slot) == tankAllie);
+      facts.isSelf       = (slot == camera);  /* false: skipped above */
+      facts.longLabels   = true;
+      facts.showMicIcons = false;
+      facts.voice        = TANK_LABEL_VOICE_NONE;
 
       BYTE rawMx = 0, rawMy = 0, rawPx = 0, rawPy = 0, frame = 0;
       bool onBoat = false;
@@ -1212,7 +1232,7 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
       if (sx < 0 || sx >= GV_SCREEN_TILES) continue;
       if (sy < 0 || sy >= GV_SCREEN_TILES) continue;
 
-      sdl3DrawTankLabel(name, slot, (BYTE)sx, (BYTE)sy, px, py);
+      sdl3DrawTankLabel(name, slot, &facts, (BYTE)sx, (BYTE)sy, px, py);
     }
   }
 
