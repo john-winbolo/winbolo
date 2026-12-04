@@ -226,7 +226,6 @@ static const Scene3dKey kScene3dKeys[] = {
     WORD_KEY("CraterSmoke",         craterSmoke, kSwitchWords),
     WORD_KEY("BoatSplash",          boatSplash, kSwitchWords),
     WORD_KEY("RoadSettle",          roadSettle, kSwitchWords),
-    WORD_KEY("BankWake",            bankWake, kSwitchWords),
     WORD_KEY("ShoreBand",           shoreBand, kSwitchWords),
     NUMBER_KEY("ShoreBandStrength", shoreBandStrength,
                SKIN_SCENE3D_SHORE_BAND_MIN, SKIN_SCENE3D_SHORE_BAND_MAX),

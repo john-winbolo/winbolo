@@ -2706,9 +2706,7 @@ static int usage(void) {
           "       --alive crater|craters plays a mine going off ahead\n"
           "       of the player's tank and leaving a crater, or four one\n"
           "       after another whose craters join, launch a boat taken and\n"
-          "       left, sink a tank going down in deep sea, bank a tank\n"
-          "       wading along a bank and out, bankboat a boat passing a\n"
-          "       bank (see the cases for each one's --focus), --alive-off N\n"
+          "       left, sink a tank going down in deep sea, and --alive-off N\n"
           "       turns off the SCENE3D_ALIVE_ bits N; --play-from K plays\n"
           "       a play's first K frames without drawing them;\n"
           "       --sail a boat sailing east and turning north in the\n"
@@ -3975,22 +3973,11 @@ static void splashLists(float t, int which, screenTanks *tanks,
  *            crosses and runs ashore on the far bank, leaving the boat
  *   sink     another player's tank wades east from the lake's edge into
  *            deep sea and is listed no more, while the player's tank
- *            watches from the bank
- *   bank     the tank wades south down the river close to its east bank,
- *            then turns and drives out east over the grass
- *   bankboat the tank sails north up the other river on a boat, close to
- *            its east bank
- * launch, sink, bank and bankboat happen away from the sample map's own
- * tank: give --focus 48,20, 54,23, 51,46 and 48,25 so the ground there is
- * in sight. */
-enum {
-  ALIVE_CRATER, ALIVE_CRATERS, ALIVE_LAUNCH, ALIVE_SINK, ALIVE_BANK,
-  ALIVE_BANKBOAT, ALIVE_CASES
-};
+ *            watches from the bank */
+enum { ALIVE_CRATER, ALIVE_CRATERS, ALIVE_LAUNCH, ALIVE_SINK, ALIVE_CASES };
 static int aliveCase(const char *name) {
   static const char *const kNames[ALIVE_CASES] = { "crater", "craters",
-                                                   "launch", "sink", "bank",
-                                                   "bankboat" };
+                                                   "launch", "sink" };
   for (int i = 0; name != NULL && i < ALIVE_CASES; i++) {
     if (strcmp(name, kNames[i]) == 0) return i;
   }
@@ -4067,24 +4054,6 @@ static bool aliveLists(float t, float step, int which, ShotMap *map,
     ez = 23.5f;
     ex = 53.5f + (t > 0.6f ? (t - 0.6f) * 0.9f : 0.0f);
     if (ex > 55.45f) ex = -1.0f;
-  } else if (which == ALIVE_BANK) {
-    /* South down the river for kWade seconds, then east out of it. */
-    const float kWade = 4.4f, kPace = 0.9f;
-    float go = t > 0.5f ? t - 0.5f : 0.0f;
-    heading = 3.1415927f;
-    x = 51.6f;
-    z = 43.5f + (go < kWade ? go : kWade) * kPace;
-    if (go > kWade) {
-      heading = 1.5707963f;
-      x += (go - kWade) * kPace;
-      if (x > 54.4f) x = 54.4f;
-    }
-  } else if (which == ALIVE_BANKBOAT) {
-    float go = t > 0.5f ? t - 0.5f : 0.0f;
-    boat = true;
-    x = 48.6f;
-    z = 28.5f - go * 1.4f;
-    if (z < 21.5f) z = 21.5f;
   }
   self[0] = x;
   self[1] = z;

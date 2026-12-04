@@ -193,7 +193,7 @@ typedef struct Scene3dLook {
    * built-in, lowers it while the base is dead (scene3d_flags.h). */
   bool                 deadFlagsUp;
   /* The small things that happen in the world which the skin turns off
-   * (CraterSmoke, BoatSplash, RoadSettle or BankWake Off): SCENE3D_ALIVE_* bits,
+   * (CraterSmoke, BoatSplash or RoadSettle Off): SCENE3D_ALIVE_* bits,
    * which the view hands its entity builder (scene3dEntitiesSetAliveOffIn).
    * 0, the built-in, turns none off. */
   uint32_t             aliveOff;

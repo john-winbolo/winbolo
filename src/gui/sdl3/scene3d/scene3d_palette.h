@@ -351,9 +351,6 @@
 /* A road just laid: the dark of its new surface, which fades as it
  * settles. */
 #define SCENE3D_PAL_FX_ROAD_FRESH        28, 28, 32
-/* Ground left damp by a wake lapping at a bank or by tracks just out of
- * the water: it dries in a few seconds. */
-#define SCENE3D_PAL_FX_DAMP              34, 40, 34
 
 /* The small things on the plain look's ground, and the plain look's
  * buildings' and ground's bits (scene3d_ground.c). Each goes with the

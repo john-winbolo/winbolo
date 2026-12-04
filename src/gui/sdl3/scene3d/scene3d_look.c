@@ -490,9 +490,6 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
   if (skin->roadSettle == SKIN_SWITCH_OFF) {
     look->aliveOff |= SCENE3D_ALIVE_ROAD_SETTLE;
   }
-  if (skin->bankWake == SKIN_SWITCH_OFF) {
-    look->aliveOff |= SCENE3D_ALIVE_BANK_WAKE;
-  }
   look->shoreBand = skin->shoreBand == SKIN_SWITCH_ON    ? SCENE3D_SHORE_BAND_ON
                     : skin->shoreBand == SKIN_SWITCH_OFF ? SCENE3D_SHORE_BAND_OFF
                                                          : SCENE3D_SHORE_BAND_OWN;

@@ -701,20 +701,6 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_FRESH_MOST       6
 #define FX_FRESH_HALF       0.50f /* how far out from its middle the dark
                                      reaches, in squares */
-/* The wake at a bank (fxBankWakeOn). A boat under way or a tank wading,
- * with land within FX_BANK_REACH squares to one side, sends a small ring in
- * to lap at the water's edge each FX_BANK_EVERY squares it goes, to one
- * side and then the other, bigger the faster it goes, and leaves the land
- * there damp: a stain that dries in FX_DAMP_LIFE seconds. A tank that has
- * waded leaves damp under its tracks for the first FX_WET_RUN squares it
- * drives on land, fainter as they dry off. None of it when it is still. No
- * more than FX_DAMP_MOST stains at once: the oldest gives way. */
-#define FX_BANK_EVERY       0.60f
-#define FX_BANK_REACH       1.0f
-#define FX_DAMP_LIFE        6.0f
-#define FX_DAMP_MOST        24
-#define FX_WET_RUN          1.8f
-#define FX_WET_EVERY        0.22f
 #define FX_BOAT_WAIT        0.5f
 #define FX_BOAT_REACH       1.6f
 #define FX_BOAT_SQUARES     6     /* squares seen to change remembered */
@@ -785,7 +771,6 @@ static float tankOnGround(const Scene3dEntityState *es,
   X(kScorch, SCORCH, 84) \
   X(kScorchRich, SCORCH_RICH, 100) \
   X(kRoadFresh, FX_ROAD_FRESH, 150) \
-  X(kDamp, FX_DAMP, 96) \
   X(kFoam, FX_WAKE_FOAM, 255) \
   X(kPillGunSmoke, FX_PILL_GUN_SMOKE, 255) \
   X(kCraterSmoke, FX_CRATER_SMOKE, 255)
@@ -1061,13 +1046,6 @@ typedef struct FxTank {
   float   boatAt;
   bool    boatOn;
   float   boatX, boatZ;
-  /* The wake at a bank (fxBankWake): how far it has gone on the water
-     since the last ring sent in to the bank, and which side that was; and
-     how much further its tracks stay wet on land, and how far it has gone
-     since the last damp it left. */
-  float   bankRun;
-  bool    bankSide;
-  float   wetLeft, wetRun;
 } FxTank;
 
 /* A mark on the ground. A track mark runs from (ax, az) to (bx, bz) as two
@@ -1075,9 +1053,9 @@ typedef struct FxTank {
  * ground's height under each of its eight corners (a scorch's last is its
  * middle), read once when the mark is made. */
 typedef struct FxMark {
-  uint8_t kind; /* 0 none, 1 track, 2 scorch, 3 a road just laid, 4 ground
-                   left damp: 3 and 4 are drawn as a scorch made at ultra
-                   quality is, and gone in FX_FRESH_LIFE and FX_DAMP_LIFE */
+  uint8_t kind; /* 0 none, 1 track, 2 scorch, 3 a road just laid: drawn as
+                   a scorch made at ultra quality is, and gone in
+                   FX_FRESH_LIFE */
   bool    rich; /* a scorch made at ultra quality: darker in the middle and
                    fading through a ring to its edge; a track mark made at
                    ultra quality: a print of the tracks' links, which
@@ -1306,8 +1284,6 @@ struct Scene3dEntityState {
   } boatSquare[FX_BOAT_SQUARES];
   /* How many boats have been seen taken and left since the last reset. */
   uint32_t boatsTaken, boatsLeft;
-  /* How many rings have been sent in to a bank since the last reset. */
-  uint32_t bankLaps;
   FxTrail  trail[MAX_TANKS];
   Scene3dMesh wakeMesh; /* the trails as white water, made at every build */
   /* Flocks in the air: where they burst from and which way they fly. The
@@ -2070,7 +2046,6 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
     es->tank[i].hitOwed = 0.0f;
     es->tank[i].hitAt = 0.0f;
     es->tank[i].boatAt = 0.0f;
-    es->tank[i].bankRun = es->tank[i].wetLeft = es->tank[i].wetRun = 0.0f;
     es->tank[i].marking = false;
   }
   memset(es->boatSquare, 0, sizeof(es->boatSquare));
@@ -2461,15 +2436,6 @@ static bool fxSplashesOn(const Scene3dEntityState *es);
  * skin turns it off (RoadSettle=Off). The one place that decides. */
 static bool fxRoadSettleOn(const Scene3dEntityState *es) {
   return !fxFewEffects(es) && (es->aliveOff & SCENE3D_ALIVE_ROAD_SETTLE) == 0;
-}
-
-/* Whether a boat or a wading tank laps at the bank it passes and leaves
- * damp behind: with more than the fewest effects (medium quality and up),
- * unless the skin turns it off (BankWake=Off). The rings on the water are
- * made where the water's other rings are (fxWaterRingsShown, high effects
- * and up); the damp at medium too. The one place that decides. */
-static bool fxBankWakeOn(const Scene3dEntityState *es) {
-  return !fxFewEffects(es) && (es->aliveOff & SCENE3D_ALIVE_BANK_WAKE) == 0;
 }
 
 static FxPuff *fxAddPuff(Scene3dEntityState *es,
@@ -2923,9 +2889,8 @@ static void fxDropMarksOn(Scene3dEntityState *es, int mx, int my) {
     FxMark *m = &es->mark[i];
     float x = m->kind == 1 ? (m->ax + m->bx) * 0.5f : m->ax;
     float z = m->kind == 1 ? (m->az + m->bz) * 0.5f : m->az;
-    /* A road just laid is the new ground's own mark, and damp is not on
-       the ground that changed for long. */
-    if (m->kind >= 3) continue;
+    /* A road just laid is the new ground's own mark. */
+    if (m->kind == 3) continue;
     if (m->kind == 0 || (int)floorf(x) != mx || (int)floorf(z) != my) continue;
     m->kind = 0;
     es->marksChanged = true;
@@ -2957,59 +2922,41 @@ static void fxScorchMark(Scene3dEntityState *es, const uint8_t *heights,
   m->y[8] = fxHeightAt(es, heights, x, z) + FX_MARK_LIFT * 1.5f;
 }
 
-/* A stain on the ground round (x, z), `reach` out, that fades all the way
- * through its life: `kind` 3 for a road just laid, 4 for ground left damp.
- * No more than `most` of its kind at once, the oldest giving way, and one
- * of its kind already on the same spot starts over. */
-static FxMark *fxStain(Scene3dEntityState *es, const uint8_t *heights,
-                       uint8_t kind, float x, float z, float reach,
-                       const uint8_t rgba[4], int most) {
-  float xz[8][2];
-  FxMark *m = NULL, *oldest = NULL;
-  int i, live = 0;
-  for (i = 0; i < FX_MARKS; i++) {
-    FxMark *o = &es->mark[i];
-    if (o->kind != kind) continue;
-    live++;
-    if (oldest == NULL || o->born < oldest->born) oldest = o;
-    if (fabsf(o->ax - x) < 0.02f && fabsf(o->az - z) < 0.02f) m = o;
-  }
-  if (m == NULL && live >= most) m = oldest;
-  if (m != NULL) {
-    memset(m, 0, sizeof(*m));
-    m->kind = kind;
-    m->born = es->clock;
-    es->marksChanged = true;
-  } else {
-    m = fxNewMark(es, kind);
-  }
-  m->rich = true;
-  m->ax = x;
-  m->az = z;
-  m->bx = reach;
-  memcpy(m->rgba, rgba, 4);
-  fxScorchRim(m, xz);
-  for (i = 0; i < 8; i++) {
-    m->y[i] = fxHeightAt(es, heights, xz[i][0], xz[i][1]) + FX_MARK_LIFT * 2.0f;
-  }
-  m->y[8] = fxHeightAt(es, heights, x, z) + FX_MARK_LIFT * 2.5f;
-  return m;
-}
-
 /* Square (mx, my) has just been made into road: the dark of its new
  * surface, which fades as it settles. */
 static void fxFreshRoadMark(Scene3dEntityState *es, const uint8_t *heights,
                             int mx, int my) {
-  fxStain(es, heights, 3, (float)mx + 0.5f, (float)my + 0.5f, FX_FRESH_HALF,
-          kRoadFresh, FX_FRESH_MOST);
-}
-
-/* The ground round (x, z) left damp, `strength` of the way to as dark as
- * damp is. */
-static void fxDampMark(Scene3dEntityState *es, const uint8_t *heights,
-                       float x, float z, float reach, float strength) {
-  FxMark *m = fxStain(es, heights, 4, x, z, reach, kDamp, FX_DAMP_MOST);
-  m->rgba[3] = (uint8_t)((float)kDamp[3] * fxClamp01(strength));
+  float cx = (float)mx + 0.5f, cz = (float)my + 0.5f;
+  float xz[8][2];
+  FxMark *m = NULL, *oldest = NULL;
+  int i, fresh = 0;
+  for (i = 0; i < FX_MARKS; i++) {
+    FxMark *o = &es->mark[i];
+    if (o->kind != 3) continue;
+    fresh++;
+    if (oldest == NULL || o->born < oldest->born) oldest = o;
+    /* The same square laid again starts over. */
+    if ((int)floorf(o->ax) == mx && (int)floorf(o->az) == my) m = o;
+  }
+  if (m == NULL && fresh >= FX_FRESH_MOST) m = oldest;
+  if (m != NULL) {
+    memset(m, 0, sizeof(*m));
+    m->kind = 3;
+    m->born = es->clock;
+    es->marksChanged = true;
+  } else {
+    m = fxNewMark(es, 3);
+  }
+  m->rich = true;
+  m->ax = cx;
+  m->az = cz;
+  m->bx = FX_FRESH_HALF;
+  memcpy(m->rgba, kRoadFresh, 4);
+  fxScorchRim(m, xz);
+  for (i = 0; i < 8; i++) {
+    m->y[i] = fxHeightAt(es, heights, xz[i][0], xz[i][1]) + FX_MARK_LIFT * 2.0f;
+  }
+  m->y[8] = fxHeightAt(es, heights, cx, cz) + FX_MARK_LIFT * 2.5f;
 }
 
 int scene3dEntitiesFreshRoadsIn(const Scene3dEntityState *state) {
@@ -3022,19 +2969,6 @@ int scene3dEntitiesFreshRoadsIn(const Scene3dEntityState *state) {
     }
   }
   return n;
-}
-
-uint32_t scene3dEntitiesBankWakeIn(const Scene3dEntityState *state,
-                                   int *damp) {
-  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
-  int i, n = 0;
-  for (i = 0; i < FX_MARKS; i++) {
-    if (es->mark[i].kind == 4 && es->clock - es->mark[i].born < FX_DAMP_LIFE) {
-      n++;
-    }
-  }
-  if (damp != NULL) *damp = n;
-  return es->bankLaps;
 }
 
 static void fxMarkVert(Scene3dMesh *mesh, float x, float y, float z,
@@ -3228,12 +3162,11 @@ static bool fxTreadPiece(Scene3dMesh *mesh, const FxMark *m, int alpha,
   return true;
 }
 
-/* How long a mark lasts, in seconds: a road just laid and ground left damp
- * by their kinds, a scorch by its, and a track mark as long as its ground
- * holds it (set when it was made). */
+/* How long a mark lasts, in seconds: a road just laid and a scorch by their
+ * kinds, and a track mark as long as its ground holds it (set when it was
+ * made). */
 static float fxMarkLife(const FxMark *m) {
   return m->kind == 3   ? FX_FRESH_LIFE
-         : m->kind == 4 ? FX_DAMP_LIFE
          : m->kind == 2 ? FX_SCORCH_LIFE
                         : m->life;
 }
@@ -3250,9 +3183,8 @@ static float fxMarkShows(const Scene3dEntityState *es, const FxMark *m,
   if (m->kind == 0 || age >= life) return 0.0f;
   fade = m->brief ? fxClamp01((life - age) / life)
                   : fxClamp01((life - age) / (life * 0.5f));
-  /* A road just laid settles, and damp dries, all the way through and
-     fastest at first. */
-  if (m->kind >= 3) fade = (1.0f - age / life) * (1.0f - age / life);
+  /* A road just laid settles all the way through, fastest at first. */
+  if (m->kind == 3) fade = (1.0f - age / life) * (1.0f - age / life);
   if (m->kind == 1 && fxMarksLast(es)) {
     int kept = fxMarksKept(es);
     int next = es->markNext < kept ? es->markNext : 0;
@@ -3300,11 +3232,11 @@ float scene3dEntitiesTrackMarkShowsIn(const Scene3dEntityState *state,
 static void fxBuildMarks(Scene3dEntityState *es) {
   Scene3dMesh *mesh = &es->marksMesh;
   int i, k;
-  /* A road just laid and ground left damp fade in a few seconds, not a
-     minute: while there is one the mesh is made again as often as with the
-     full effects. So it is while dust on a road fades. */
+  /* A road just laid fades in a few seconds, not a minute: while there is
+     one the mesh is made again as often as with the full effects. So it is
+     while dust on a road fades. */
   for (i = 0; i < FX_MARKS && !es->marksChanged; i++) {
-    if (es->mark[i].kind >= 3 &&
+    if (es->mark[i].kind == 3 &&
         es->clock - es->marksBuiltAt >= FX_MARKS_AGAIN) {
       es->marksChanged = true;
     }
@@ -3875,79 +3807,6 @@ static void fxTrackDust(Scene3dEntityState *es, FxTank *t,
 /* Dust or wake behind a tank that has moved since the last build, the run of
  * its tracks, its exhaust, the spray it throws up wading and the marks it
  * leaves. Fills the placement's motion. */
-/* Whether a square of this kind is a bank: land that water laps at. */
-static bool fxIsBank(Scene3dGroundKind kind) {
-  return kind != SCENE3D_GROUND_UNSEEN && kind != SCENE3D_GROUND_BOAT &&
-         kind != SCENE3D_GROUND_BRIDGE && !isWaterKind(kind);
-}
-
-/* The wake at a bank: tank t, placed as p on ground of `kind`, has gone
- * `moved` squares since the last build, facing (fx, fz). */
-static void fxBankWake(Scene3dEntityState *es, FxTank *t,
-                       const Scene3dPlacement *p, const OverviewMap *om,
-                       const uint8_t *heights, Scene3dGroundKind kind,
-                       bool boat, float moved, float fx, float fz) {
-  float side, reach;
-  if (!boat && !isWaterKind(kind)) {
-    /* On land: its tracks leave damp while they are still wet. */
-    if (t->wetLeft <= 0.0f || moved <= 0.0f) return;
-    t->wetLeft -= moved;
-    t->wetRun += moved;
-    if (t->wetRun >= FX_WET_EVERY) {
-      float wet = fxClamp01(t->wetLeft / FX_WET_RUN);
-      t->wetRun = 0.0f;
-      if (wet > 0.0f && fxKindTakesScorch(kind)) {
-        float bx = p->pos[0] - fx * 0.22f, bz = p->pos[2] - fz * 0.22f;
-        fxDampMark(es, heights, bx - fz * FX_TRACK_GAUGE,
-                   bz + fx * FX_TRACK_GAUGE, 0.13f, wet);
-        fxDampMark(es, heights, bx + fz * FX_TRACK_GAUGE,
-                   bz - fx * FX_TRACK_GAUGE, 0.13f, wet);
-      }
-    }
-    return;
-  }
-  /* Wading wets its tracks; on a boat they stay dry. */
-  t->wetLeft = boat ? 0.0f : FX_WET_RUN;
-  t->wetRun = FX_WET_EVERY;
-  if (t->wake * FX_TRAIL_TOP <= FX_RING_GOING) {
-    t->bankRun = 0.0f;
-    return;
-  }
-  t->bankRun += moved;
-  if (t->bankRun < FX_BANK_EVERY) return;
-  t->bankRun = 0.0f;
-  t->bankSide = !t->bankSide;
-  side = t->bankSide ? 1.0f : -1.0f;
-  for (reach = 0.40f; reach <= FX_BANK_REACH + 0.01f; reach += 0.20f) {
-    float x = p->pos[0] - fz * side * reach;
-    float z = p->pos[2] + fx * side * reach;
-    Scene3dGroundKind there = kindAt(om, x, z);
-    if (!fxIsBank(there)) {
-      if (there == SCENE3D_GROUND_UNSEEN) return;
-      continue;
-    }
-    if (fxWaterRingsShown(es)) {
-      /* On the water just short of the land. */
-      float back = reach - 0.16f;
-      float y = fxHeightAt(es, heights, p->pos[0], p->pos[2]) +
-                SCENE3D_RIVER_LEVEL;
-      FxSpot *r = fxRingSlot(es, p->pos[0] - fz * side * back, y,
-                             p->pos[2] + fx * side * back, true);
-      if (r != NULL) {
-        r->scale = 0.26f + 0.30f * t->wake;
-        r->param = SCENE3D_RIPPLE_GENTLE;
-      }
-    }
-    if (fxKindTakesScorch(there)) {
-      fxDampMark(es, heights, p->pos[0] - fz * side * (reach + 0.08f),
-                 p->pos[2] + fx * side * (reach + 0.08f), 0.20f,
-                 0.45f + 0.55f * t->wake);
-    }
-    es->bankLaps++;
-    return;
-  }
-}
-
 static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
                         const OverviewMap *om, const uint8_t *heights,
                         float dt) {
@@ -3982,7 +3841,6 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     fxAerialStill(t);
     /* Its wake, if it left one, does not join the place it is now. */
     es->trail[p->playerNum].count = 0;
-    t->bankRun = t->wetLeft = t->wetRun = 0.0f;
     fresh = true;
   }
   /* Its boat flag has changed since the build before: a boat taken or left,
@@ -4124,9 +3982,6 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     }
   }
 
-  if (fxBankWakeOn(es) && !es->gap) {
-    fxBankWake(es, t, p, om, heights, kind, boat, moved, fx, fz);
-  }
   /* Out of the water, the first ring as it wades in comes at once. */
   if (boat || !isWaterKind(kind)) {
     t->ringIn = 0.0f;

@@ -1789,12 +1789,10 @@ with `On` or `Off`, and recolour it in `[Scene3dPalette]`:
 CraterSmoke=Off
 BoatSplash=Off
 RoadSettle=Off
-BankWake=Off
 
 [Scene3dPalette]
 FxCraterSmoke=#bab2a6
 FxRoadFresh=#1c1c20
-FxDamp=#222822
 ```
 
 - `CraterSmoke`, with `FxCraterSmoke`: when a square in sight becomes a
@@ -1815,13 +1813,6 @@ FxDamp=#222822
   off its edges. Nothing shows before the square changes. Medium quality
   and up, six squares at once at most. A wall and a pillbox have their
   boarding, which this leaves as it was.
-- `BankWake`, with `FxDamp`: a boat under way or a tank wading close to
-  land sends small rings in to lap at the water's edge, to one side and
-  then the other, and leaves the land there damp; a tank that has waded
-  leaves damp under its tracks for its first couple of squares on land.
-  The damp dries in six seconds. Bigger and darker the faster it goes, and
-  none when it is still. The damp at medium quality and up, the rings at
-  high and ultra; 24 damp stains at once at most.
 
 ### The palette
 
