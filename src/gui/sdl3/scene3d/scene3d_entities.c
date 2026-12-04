@@ -689,7 +689,8 @@ static float tankOnGround(const Scene3dEntityState *es,
  * no boat last listed on deep sea, from where it could not have gone out of
  * sight, that is listed no more has gone down: its hull sinks as a tank's
  * lost on the water does, with no blast, and the water closes over it with
- * a last set of rings FX_SINK_CLOSE of the way through. */
+ * a last set of rings FX_SINK_CLOSE of the way through. Air comes up as any
+ * hull goes down on the water (FX_SINK_BUBBLES). */
 /* A road just laid (fxRoadSettleOn). The square a builder on foot is seen
  * to turn into road under him is dark at first, as new surface is, and
  * settles into the road's own colour over FX_FRESH_LIFE seconds, while grit
@@ -718,6 +719,25 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_BOAT_REACH       1.6f
 #define FX_BOAT_SQUARES     6     /* squares seen to change remembered */
 #define FX_SINK_CLOSE       0.70f
+/* Air coming up from a hull going down on the water (fxDrawSinkBubbles),
+ * with the splashes on (fxSplashesOn): FX_SINK_BUBBLES of the swamp's
+ * bubbles over the hull, within its length and width, each coming up at a
+ * time of its own. Many come up at first and fewer as it goes, the last few
+ * after the water has closed over it, up to FX_SINK_BUBBLE_LATE seconds
+ * after the hull has gone, and the later ones are smaller. Each swells over
+ * FX_SINK_BUBBLE_SWELL seconds to FX_SINK_BUBBLE_SIZE across at most,
+ * bursts, and leaves a gentle ring that spreads to FX_SINK_BUBBLE_RINGS
+ * over FX_SINK_BUBBLE_RING seconds. The wreck is kept until the last ring
+ * has spread (FX_SINK_BUBBLES_END), its hull drawn only for FX_SINK_LIFE. */
+#define FX_SINK_BUBBLES      24
+#define FX_SINK_BUBBLE_LATE  0.35f
+#define FX_SINK_BUBBLE_SWELL 0.40f
+#define FX_SINK_BUBBLE_RING  0.60f
+#define FX_SINK_BUBBLE_SIZE  0.13f
+#define FX_SINK_BUBBLE_RINGS 0.22f
+#define FX_SINK_BUBBLES_END                                          \
+  (FX_SINK_LIFE + FX_SINK_BUBBLE_LATE + FX_SINK_BUBBLE_SWELL +       \
+   FX_SINK_BUBBLE_RING)
 #define FX_CRATER_EVENTS    64    /* squares become craters noticed at one
                                      look */
 
@@ -5584,6 +5604,60 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
   }
 }
 
+/* The air coming up from hull `w` going down on the water, `age` seconds
+ * after it was lost, with the splashes on (see FX_SINK_BUBBLES). Where each
+ * bubble comes up, when, and how big it is come from the wreck's place and
+ * heading, so the same moment is always drawn the same way. They sit on the
+ * water's surface there, as a wading tank's rings do. */
+static void fxDrawSinkBubbles(Scene3dEntityState *es, const FxSpot *w,
+                              float age, const uint8_t *heights,
+                              Scene3dPlacement *out, int maxOut, int *count,
+                              Scene3dPlacement *spare) {
+  const float span = FX_SINK_LIFE + FX_SINK_BUBBLE_LATE;
+  float fx = sinf(w->heading), fz = -cosf(w->heading), y;
+  uint32_t seed;
+  int k;
+  if (!fxSplashesOn(es)) return;
+  y = fxHeightAt(es, heights, w->pos[0], w->pos[2]) + SCENE3D_RIVER_LEVEL;
+  seed = fxHash((uint32_t)(int32_t)(w->pos[0] * 256.0f),
+                (uint32_t)(int32_t)(w->pos[2] * 256.0f),
+                (uint32_t)(int32_t)(w->heading * 1024.0f) + 7919u);
+  for (k = 0; k < FX_SINK_BUBBLES; k++) {
+    uint32_t h = fxHash(seed, (uint32_t)k, 7927u);
+    /* Spread evenly over the bubbles, then squared: many come up at first
+       and fewer later on. */
+    float u = ((float)k + fxHashUnit(h, 0)) / (float)FX_SINK_BUBBLES;
+    float at = span * u * u, b = age - at;
+    float along = (fxHashUnit(h, 8) - 0.5f) * SCENE3D_TANK_LENGTH * 0.85f;
+    float aside = (fxHashUnit(h, 16) - 0.5f) * SCENE3D_TANK_WIDTH * 0.85f;
+    float size = (0.7f + 0.3f * fxHashUnit(h, 24)) * (1.0f - 0.35f * at / span);
+    Scene3dPlacement *p;
+    if (b < 0.0f || b >= FX_SINK_BUBBLE_SWELL + FX_SINK_BUBBLE_RING) continue;
+    if (b < FX_SINK_BUBBLE_SWELL) {
+      float part = b / FX_SINK_BUBBLE_SWELL;
+      int stage = (int)(part * (float)SCENE3D_BUBBLE_STAGES);
+      if (stage > SCENE3D_BUBBLE_STAGES - 1) stage = SCENE3D_BUBBLE_STAGES - 1;
+      p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_RIPPLE,
+                  SCENE3D_RIPPLE_BUBBLE + stage, kScene3dColourPlain);
+      p->pos[1] = y + 0.002f;
+      p->scale = FX_SINK_BUBBLE_SIZE * size * (0.55f + 0.45f * part);
+    } else {
+      float part = (b - FX_SINK_BUBBLE_SWELL) / FX_SINK_BUBBLE_RING;
+      float spread = 1.0f - (1.0f - part) * (1.0f - part);
+      int stage = (int)(part * (float)SCENE3D_RIPPLE_STAGES);
+      if (stage > SCENE3D_RIPPLE_STAGES - 1) stage = SCENE3D_RIPPLE_STAGES - 1;
+      p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_RIPPLE,
+                  SCENE3D_RIPPLE_GENTLE + stage, kScene3dColourPlain);
+      p->pos[1] = y + 0.006f;
+      p->heading = fxHashUnit(h, 4) * TWO_PI_F;
+      p->scale = FX_SINK_BUBBLE_RINGS * size * (0.3f + 0.7f * spread);
+    }
+    /* Forward along the hull and out to its right. */
+    p->pos[0] = w->pos[0] + fx * along - fz * aside;
+    p->pos[2] = w->pos[2] + fz * along + fx * aside;
+  }
+}
+
 /* An explosion on land at (x, z) with water within FX_SHORE_REACH of it, at
  * high and ultra quality: the blast shakes the water beside it, and a set
  * of rings, a little smaller than a splash's, goes out from the first point
@@ -9228,10 +9302,16 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     int k;
     if (!w->used) continue;
     age = es->clock - w->born;
-    if (age >= (w->param != 0 ? FX_SINK_LIFE
+    if (age >= (w->param != 0 ? (fxSplashesOn(es) ? FX_SINK_BUBBLES_END
+                                                  : FX_SINK_LIFE)
                 : fxFull(es) ? FX_WRECK_LIFE + FX_COLUMN_LIFE
                             : FX_WRECK_LIFE)) {
       w->used = false;
+      continue;
+    }
+    if (w->param != 0 && age >= FX_SINK_LIFE) {
+      /* The hull has gone under: the last of its air is still coming up. */
+      fxDrawSinkBubbles(es, w, age, heights, out, maxOut, &count, &spare);
       continue;
     }
     if (w->param == 0 && age >= FX_WRECK_LIFE) {
@@ -9269,6 +9349,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         s->scale = 0.55f;
         w->scale = 0.12f;
       }
+      fxDrawSinkBubbles(es, w, age, heights, out, maxOut, &count, &spare);
       continue;
     }
     /* It sinks into the ground over its last second. */
