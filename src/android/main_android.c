@@ -51,6 +51,7 @@
 #include "client_frontend_common.h"
 #include "client_frontend_tick.h"
 #include "client_frontend_cpu.h"
+#include "frame_pacing.h"  /* FRAME_LIMIT_DISPLAY */
 #include "../gui/sdl3/luabrainshandler.h"
 #include "../gui/sdl3/dialog_backend.h"
 #include "../gui/sdl3/dialogs/imgui_messagebox.h"
@@ -68,7 +69,10 @@ extern ClientSim *humanSim;
  * Globals declared by winbolo.h / used by android_frontend.c
  * ------------------------------------------------------- */
 
-int frameRate = FRAME_RATE_30;
+/* The choice of the Frame rate setting, a FrameLimit (frame_pacing.h). The
+   setting is hidden on Android and this game loop keeps its own pace; the
+   value is here for the shared preferences code, which loads and saves it. */
+int frameRate = FRAME_LIMIT_DISPLAY;
 
 bool showGunsight = FALSE;
 bool soundEffects = TRUE;

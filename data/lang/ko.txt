@@ -321,7 +321,6 @@ STR_MENU_NEW=새로 만들기
 STR_MENU_SAVE_MAP=맵 저장
 STR_MENU_EXIT=종료
 STR_MENU_EDIT=편집
-STR_MENU_FRAME_RATE=프레임 레이트
 STR_MENU_WINDOW_SIZE=윈도우 크기
 STR_MENU_NORMAL=보통
 STR_MENU_DOUBLE=2배
@@ -341,7 +340,6 @@ STR_LONG=길게
 STR_MENU_NO_OWN_LABEL=자신의 탱크에 라벨 없음
 STR_MENU_PILLBOX_LABELS=토치카 라벨
 STR_MENU_BASE_LABELS=보급기지 라벨
-STR_MENU_HIDE_MAIN=메인 보기 숨기기
 STR_MENU_DEVICE=장치:
 STR_MENU_DESKTOP=데스크탑
 STR_MENU_WINBOLO=WinBolo
@@ -2095,6 +2093,10 @@ STR_DLGWELCOME_PRACTICE=연습
 # Display & Sound settings: full screen and the map's HUD panels
 STR_DLGSETTINGS_FULLSCREEN=전체 화면
 STR_DLGSETTINGS_FULLSCREEN_TIP=창 안이 아니라 화면 전체를 채웁니다.\n다음에도 이 설정이 기억됩니다.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=디스플레이 주사율에 맞춤
+STR_FRAMELIMIT_UNLIMITED=무제한
+STR_FRAMELIMIT_HELP=30은 전력을 덜 쓰고, 직접 호스트하는 게임에서 컴퓨터 플레이어가 쓸 시간이 늘어납니다. 무제한은 CPU 코어 하나를 전부 사용합니다.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Newswire 투명도
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=전체 화면 하단의 Newswire 사이로 맵이 얼마나 비쳐\n보이는지를 정합니다. 0%면 불투명하며, 슬라이더는\n90%까지만 움직여 완전히 투명해지지는 않습니다.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Newswire 자동 숨기기

@@ -321,7 +321,6 @@ STR_MENU_NEW=Yeni
 STR_MENU_SAVE_MAP=Haritayı Kaydet
 STR_MENU_EXIT=Çıkış
 STR_MENU_EDIT=Düzenle
-STR_MENU_FRAME_RATE=Kare Hızı
 STR_MENU_WINDOW_SIZE=Pencere Boyutu
 STR_MENU_NORMAL=Normal
 STR_MENU_DOUBLE=Çift
@@ -341,7 +340,6 @@ STR_LONG=Uzun
 STR_MENU_NO_OWN_LABEL=Kendi tankını etiketleme
 STR_MENU_PILLBOX_LABELS=Bunker Etiketleri
 STR_MENU_BASE_LABELS=İkmal Üssü Etiketleri
-STR_MENU_HIDE_MAIN=Ana Görünümü Gizle
 STR_MENU_DEVICE=Aygıt:
 STR_MENU_DESKTOP=Masaüstü
 STR_MENU_WINBOLO=WinBolo
@@ -2096,6 +2094,10 @@ STR_DLGWELCOME_PRACTICE=Pratik
 # Ekran ve Ses ayarları: tam ekran ve haritanın HUD panelleri
 STR_DLGSETTINGS_FULLSCREEN=Tam Ekran
 STR_DLGSETTINGS_FULLSCREEN_TIP=Pencerede çalışmak yerine tüm ekranı kaplar.\nBir sonraki sefer için hatırlanır.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=Ekranın yenileme hızı
+STR_FRAMELIMIT_UNLIMITED=Sınırsız
+STR_FRAMELIMIT_HELP=30 seçeneği daha az güç kullanır ve barındırdığınız oyunda bilgisayar oyuncularına daha fazla zaman bırakır. Sınırsız seçeneği bir işlemci çekirdeğinin tamamını kullanır.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Newswire Saydamlığı
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Tam ekran görünümünün altındaki newswire'ın\nardından haritanın ne kadarı göründüğü. 0%\ntam opak demektir, kaydırıcı ise 90% noktasında\ndurur; böylece tamamen görünmez yapılamaz.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Newswire'ı Otomatik Gizle

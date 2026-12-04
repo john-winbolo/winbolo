@@ -321,7 +321,6 @@ STR_MENU_NEW=新建
 STR_MENU_SAVE_MAP=保存地图
 STR_MENU_EXIT=退出
 STR_MENU_EDIT=编辑
-STR_MENU_FRAME_RATE=帧率
 STR_MENU_WINDOW_SIZE=窗口大小
 STR_MENU_NORMAL=正常
 STR_MENU_DOUBLE=双倍
@@ -341,7 +340,6 @@ STR_LONG=长
 STR_MENU_NO_OWN_LABEL=不标记自己的坦克
 STR_MENU_PILLBOX_LABELS=碉堡标签
 STR_MENU_BASE_LABELS=补给基地标签
-STR_MENU_HIDE_MAIN=隐藏主视图
 STR_MENU_DEVICE=设备：
 STR_MENU_DESKTOP=桌面
 STR_MENU_WINBOLO=WinBolo
@@ -2094,6 +2092,10 @@ STR_DLGWELCOME_PRACTICE=练习
 # Display & Sound settings: full screen and the map's HUD panels
 STR_DLGSETTINGS_FULLSCREEN=全屏
 STR_DLGSETTINGS_FULLSCREEN_TIP=铺满整个屏幕，而不是显示在窗口中。\n下次会记住这个设置。
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=匹配显示器刷新率
+STR_FRAMELIMIT_UNLIMITED=无限制
+STR_FRAMELIMIT_HELP=30 更省电，并在自己托管的游戏中为电脑玩家留出更多时间。无限制会占用一整个 CPU 核心。
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Newswire 透明度
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=决定全屏视图底部的 Newswire 能透出多少地图\n内容。0% 为不透明，滑块最高只能到 90%，\n因此无法完全透明。
 STR_DLGSETTINGS_NEWS_AUTOHIDE=自动隐藏 Newswire

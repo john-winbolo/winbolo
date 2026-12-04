@@ -416,6 +416,7 @@ set(WASM_SOURCES
     ${SRC_ROOT}/client_frontend/client_frontend_connect.c
     ${SRC_ROOT}/client_frontend/client_frontend_tick.c
     ${SRC_ROOT}/client_frontend/client_frontend_cpu.c
+    ${SRC_ROOT}/client_frontend/frame_pacing.c
     ${SRC_ROOT}/client_frontend/client_frontend_pause.c
     ${SRC_ROOT}/client_frontend/client_frontend_pause_control.c
     ${SRC_ROOT}/client_frontend/client_frontend_common.c
