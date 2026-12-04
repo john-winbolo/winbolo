@@ -20,12 +20,13 @@
  * first_start_lobby ("Override first start to what was chosen in lobby").
  *
  *   run_mac_bolo_settings_defaults_play_old_rules
- *       nothing chosen: the round plays the fourteen rules the mod's
+ *       nothing chosen: the round plays the twelve rules the mod's
  *       written table always set, at the same numbers. The later parts
  *       play at their numbers too: pill_attack_min_ticks 5 (pill_anger),
  *       big_explosion_threshold 60 (superboom) and lgm_helicopter_speed 2
  *       (parachute). The pillbox shell range is no longer a part: the
- *       mod's 8.375 is the classic table's pill_fire_length now.
+ *       mod's 8.375 is the classic table's pill_fire_length now. Nor is
+ *       the base defence circle: the classic table plays its circle of 7.
  *   run_mac_bolo_settings_each_part_off
  *       each part turned off on its own: that part's rules are back on the
  *       classic table and every other part's rules are unchanged.
@@ -336,7 +337,6 @@ enum {
     MLS_PART_SHELL_CAP,
     MLS_PART_TANK_BOXES,
     MLS_PART_PILL_AIM,
-    MLS_PART_BASE_DEFENCE,
     MLS_PART_PILL_ANGER,
     MLS_PART_SUPERBOOM,
     MLS_PART_PARACHUTE,
@@ -345,8 +345,8 @@ enum {
 };
 
 static const char *const kMlsPartSetting[MLS_PART_COUNT] = {
-    "pushback", "shell_cap", "tank_boxes", "pill_aim", "base_defence",
-    "pill_anger", "superboom", "parachute", "builder_blast",
+    "pushback", "shell_cap", "tank_boxes", "pill_aim", "pill_anger",
+    "superboom", "parachute", "builder_blast",
 };
 
 /* Every rule the mod sets, the part that sets it, and the value its
@@ -375,8 +375,6 @@ static const MlsRule kMlsRules[] = {
     MLS_RULE(pill_max_shells_at_tank,      MLS_PART_SHELL_CAP,    12),
     MLS_RULE(tank_collision_mac,           MLS_PART_TANK_BOXES,   1),
     MLS_RULE(pill_aim_mac,                 MLS_PART_PILL_AIM,     1),
-    MLS_RULE(pill_base_defend_shape,       MLS_PART_BASE_DEFENCE, 1),
-    MLS_RULE(pill_base_defend_range,       MLS_PART_BASE_DEFENCE, 7),
     MLS_RULE(pill_attack_min_ticks,        MLS_PART_PILL_ANGER,   5),
     MLS_RULE(big_explosion_threshold,      MLS_PART_SUPERBOOM,    60),
     MLS_RULE_FLT(lgm_helicopter_speed,     MLS_PART_PARACHUTE,    2.0f),
@@ -440,6 +438,9 @@ int run_mac_bolo_settings_defaults_play_old_rules(void) {
     /* The pillbox shell range was a part of the mod until its number
      * became the classic table's. */
     UT_ASSERT(got.pill_fire_length == classic.pill_fire_length);
+    /* So was the base defence circle. */
+    UT_ASSERT(got.pill_base_defend_shape == classic.pill_base_defend_shape);
+    UT_ASSERT(got.pill_base_defend_range == classic.pill_base_defend_range);
     return 0;
 }
 
