@@ -973,6 +973,28 @@ int main(int argc, char *argv[]) {
           frameStart = SDL_GetTicks();
         }
 
+        /* While the 3D view is prepared, each frame's length and the game
+           ticks it ran, as a debug line: the 2D game stays playable through
+           it, and this is how that is checked. */
+        {
+          static Uint64 prepFrameNs = 0;
+          static time_t prepTicks = 0;
+          Uint64 nowNs = SDL_GetTicksNS();
+          if (sdl3DrawScene3dPreparing()) {
+            if (prepFrameNs != 0) {
+              SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                           "3D view: a frame while the view is prepared: "
+                           "%.1f ms, %d game ticks",
+                           (double)(nowNs - prepFrameNs) / 1.0e6,
+                           (int)(ticks - prepTicks));
+            }
+            prepFrameNs = nowNs;
+            prepTicks = ticks;
+          } else {
+            prepFrameNs = 0;
+          }
+        }
+
         if (finishedLoop) {
           done = TRUE;
         }

@@ -372,6 +372,16 @@ void scene3dSkinDrop(Scene3dSkin *s);
 size_t scene3dSkinBytesHeld(const Scene3dSkin *s);
 void scene3dSkinSetByteCap(Scene3dSkin *s, size_t cap);
 
+/* The files the skin may give, from 0, for reading them ahead: 0 with no
+ * provider. WarmFile reads file `index` and its image now, as its first use
+ * would, and keeps them for that use; a file the skin lacks is found
+ * missing, and one past three quarters of the cap is left to its first use.
+ * Warmed is true once the last file has been through WarmFile since the
+ * last drop, and always with no provider. */
+int scene3dSkinFileCount(const Scene3dSkin *s);
+void scene3dSkinWarmFile(Scene3dSkin *s, int index);
+bool scene3dSkinWarmed(const Scene3dSkin *s);
+
 /* How many models read from files are kept now, *bytes (when not NULL) what
  * they take, and *reads (when not NULL) how many times a file has been read
  * into a model since the skin was made: a model built from one that was

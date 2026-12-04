@@ -179,6 +179,9 @@ struct Scene3dSkin {
   SkinTree            tree[SCENE3D_TREE_SLOTS];
   bool                havePalette;
   Scene3dPalette      palette;
+  /* Every file has been read ahead of its first use (scene3dSkinWarmFile)
+   * since the last drop. */
+  bool                warmed;
 };
 
 /* ---- the models read ---- */
@@ -1850,6 +1853,30 @@ void scene3dSkinDrop(Scene3dSkin *s) {
   s->clock = 0;
   s->composed = FILE_UNASKED;
   s->composedNoted = false;
+  s->warmed = false;
+}
+
+int scene3dSkinFileCount(const Scene3dSkin *s) {
+  return s != NULL && s->haveProvider ? s->fileCount : 0;
+}
+
+void scene3dSkinWarmFile(Scene3dSkin *s, int index) {
+  if (s == NULL || !s->haveProvider || index < 0 || index >= s->fileCount) {
+    return;
+  }
+  /* Past three quarters of the cap, files read now would only push out
+     others: the rest are read when they are first used, as they always
+     were. */
+  if (s->held < s->cap / 4u * 3u) {
+    (void)fileReady(s, &s->file[index]);
+  }
+  if (index == s->fileCount - 1) {
+    s->warmed = true;
+  }
+}
+
+bool scene3dSkinWarmed(const Scene3dSkin *s) {
+  return s == NULL || !s->haveProvider || s->warmed;
 }
 
 size_t scene3dSkinBytesHeld(const Scene3dSkin *s) {

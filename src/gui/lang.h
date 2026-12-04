@@ -3953,6 +3953,13 @@
  * {number}x{number2} its size, {string1}, {string2} and {string3} its
  * average, min and max frame rates as the table shows them. */
 #define STR_BENCH3D_LAST_RUN                     4140
+/* The 3D view's loading screen, shown while the view is made for the first
+ * time in a run: its heading, and the step under way under it. */
+#define STR_VIEW3D_PREP_TITLE                    4275
+#define STR_VIEW3D_PREP_PIPELINES                4276
+#define STR_VIEW3D_PREP_MODELS                   4277
+#define STR_VIEW3D_PREP_IMAGES                   4278
+#define STR_VIEW3D_PREP_GROUND                   4279
 
 /* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
  * the AI players or of the whole game began or ended). {player} is the player

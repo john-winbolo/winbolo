@@ -830,6 +830,38 @@ void scene3dViewKeepDevice(SDL_GPUDevice *device, bool keep) {
   scene3dGpuKeepShared(device, keep);
 }
 
+bool scene3dViewDeviceReady(SDL_GPUDevice *device) {
+  return scene3dGpuSharedMade(device, VIEW_MSAA);
+}
+
+bool scene3dViewDeviceBuilding(SDL_GPUDevice *device) {
+  return scene3dGpuSharedBuilding(device, VIEW_MSAA);
+}
+
+Scene3dGpuMaking *scene3dViewMakingBegin(SDL_GPUDevice *device) {
+  return scene3dGpuMakingBegin(device, VIEW_MSAA);
+}
+
+int scene3dViewSkinFiles(const Scene3dView *v) {
+  return v != NULL ? scene3dSkinFileCount(v->skin) : 0;
+}
+
+void scene3dViewWarmSkinFile(Scene3dView *v, int index) {
+  if (v != NULL) {
+    scene3dSkinWarmFile(v->skin, index);
+  }
+}
+
+void scene3dViewPrepareImages(Scene3dView *v) {
+  if (v != NULL) {
+    viewSyncGroundImages(v);
+  }
+}
+
+unsigned scene3dViewChunkBuilds(const Scene3dView *v) {
+  return v != NULL ? v->chunkBuilds : 0u;
+}
+
 void scene3dViewDestroy(Scene3dView *v) {
   if (v == NULL) {
     return;

@@ -67,6 +67,7 @@
 #include "scene3d_flood.h"
 #include "scene3d_ground.h"
 #include "scene3d_look.h"
+#include "scene3d_shared_table.h"
 #include "scene3d_palette.h"
 #include "scene3d_reveal.h"
 #include "scene3d_shaders.inc"
@@ -464,10 +465,10 @@ static const Uint32 kShadowSize[SCENE3D_SHADOW_SIZES] = {1024, 2048, 4096};
 struct Scene3dGpu {
   SDL_GPUDevice           *device;
   /* The device's shaders' pipelines, samplers, white texture and formats
-   * below are this one's (Scene3dGpuShared): every drawer on the device for
-   * the same sample count reads the same ones, and none owns them. NULL in
-   * the one that does, which is that record's own. */
-  struct Scene3dGpuShared *shared;
+   * below are this one's (an entry of gShared): every drawer on the device
+   * for the same sample count reads the same ones, and none owns them. NULL
+   * in the one that does, which is that entry's own. */
+  struct Scene3dSharedEntry *shared;
   /* [0] draws straight into the picture, [1] into the bright image a
    * finished frame starts as, and [2] into that and the image of distances
    * as well, at ultra quality (NULL where that image cannot be drawn into
@@ -1170,9 +1171,64 @@ static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
   return pipeline;
 }
 
-/* Makes a drawer with shaders, pipelines and samplers of its own: what a
- * Scene3dGpuShared holds for every drawer on its device. */
-static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples) {
+/* The pieces a device's shared drawer is made in, in order. Each makes one
+ * pipeline, or a run of calls that are quick, so that a host can spread the
+ * making over frames (scene3dGpuMaking*); scene3dGpuBuild makes them all at
+ * once. A piece whose pipeline is not wanted (an earlier one failed, or the
+ * device lacks a format) does nothing. */
+enum {
+  MAKE_SHADERS = 0,
+  MAKE_MAIN, /* pipelines[0][i] */
+  MAKE_THIN = MAKE_MAIN + SCENE3D_PIPELINE_COUNT, /* thinPipelines[0][i] */
+  MAKE_SKY = MAKE_THIN + 2,
+  MAKE_BRIGHT, /* pipelines[1][i] */
+  MAKE_BRIGHT_THIN = MAKE_BRIGHT + SCENE3D_PIPELINE_COUNT,
+  MAKE_BRIGHT_SKY = MAKE_BRIGHT_THIN + 2,
+  MAKE_EXACT, /* pipelines[2][i], then thinPipelines[2][i] */
+  MAKE_EXACT_SKY = MAKE_EXACT + SCENE3D_PIPELINE_COUNT + 2,
+  MAKE_EXACT_SETTLE,
+  MAKE_BLOOM,
+  MAKE_FINAL,
+  MAKE_SOFT,
+  MAKE_CONTACT,
+  MAKE_BRIGHT_SETTLE,
+  MAKE_SHADOW,
+  MAKE_FINISH,
+  MAKE_PIECES
+};
+
+struct Scene3dGpuMaking {
+  SDL_GPUDevice *device;
+  int            msaaSamples;
+  /* The table's entry for the device: registered as building by this
+     making (MAKING_BUILD), or held while another drawer's making of it is
+     waited for (MAKING_WAIT). */
+  struct Scene3dSharedEntry *entry;
+  int            mode;
+  bool           there;   /* MAKING_WAIT: the other making made them */
+  Scene3dGpu    *gpu;     /* what is made so far; NULL once it failed */
+  int            next;    /* the next piece, MAKE_PIECES when finished */
+  bool           ok;      /* the main pipelines are all there */
+  bool           bright;  /* frames can be drawn bright and finished */
+  bool           all;     /* every bright pipeline is there */
+  bool           exactAll; /* every pipeline with distances is there */
+  SDL_GPUShader *vertex, *fragment, *screen, *sky, *bloom, *final, *contact,
+                *fragmentDistance;
+  Uint64         workNs;   /* time spent in the pieces */
+  int            calls;    /* scene3dGpuMakingStep calls that made some */
+};
+
+/* Whether the bright frames' pipelines are made: decided once the main ones
+ * are, and the same for every piece after. */
+static bool makingBright(const Scene3dGpuMaking *m) {
+  return m->ok && m->bright && m->screen != NULL && m->bloom != NULL &&
+         m->final != NULL;
+}
+
+/* The formats, sample count and shaders. False where the device takes none
+ * of the shader formats, or there is no memory. */
+static bool makingShaders(Scene3dGpuMaking *m) {
+  SDL_GPUDevice *device = m->device;
   SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(device);
   SDL_GPUShaderFormat format;
   if (formats & SDL_GPU_SHADERFORMAT_SPIRV) {
@@ -1186,13 +1242,14 @@ static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples) {
                  "scene3d: GPU driver %s takes none of SPIR-V, DXIL or MSL "
                  "shaders",
                  SDL_GetGPUDeviceDriver(device));
-    return NULL;
+    return false;
   }
 
   Scene3dGpu *gpu = SDL_calloc(1, sizeof *gpu);
   if (gpu == NULL) {
-    return NULL;
+    return false;
   }
+  m->gpu = gpu;
   gpu->device = device;
   /* WINBOLO_SCENE3D_QUALITY=low|medium|high|ultra draws every frame at that
    * quality whatever the frame asks for: for measuring, and for trying a
@@ -1215,11 +1272,11 @@ static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples) {
   }
 
   SDL_GPUSampleCount count = SDL_GPU_SAMPLECOUNT_1;
-  if (msaaSamples >= 8) {
+  if (m->msaaSamples >= 8) {
     count = SDL_GPU_SAMPLECOUNT_8;
-  } else if (msaaSamples >= 4) {
+  } else if (m->msaaSamples >= 4) {
     count = SDL_GPU_SAMPLECOUNT_4;
-  } else if (msaaSamples >= 2) {
+  } else if (m->msaaSamples >= 2) {
     count = SDL_GPU_SAMPLECOUNT_2;
   }
   while (count != SDL_GPU_SAMPLECOUNT_1 &&
@@ -1249,26 +1306,26 @@ static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples) {
       SCENE3D_SHADER_CODE(kScene3dFragDistance, SCENE3D_FRAG_SAMPLERS, 2);
 
   /* Whether frames can be drawn bright and finished afterwards. */
-  bool bright =
+  m->bright =
       SDL_GPUTextureSupportsFormat(device, SCENE3D_BRIGHT_FORMAT,
                                    SDL_GPU_TEXTURETYPE_2D,
                                    SDL_GPU_TEXTUREUSAGE_COLOR_TARGET |
                                        SDL_GPU_TEXTUREUSAGE_SAMPLER) &&
       SDL_GPUTextureSupportsSampleCount(device, SCENE3D_BRIGHT_FORMAT, count);
 
-  SDL_GPUShader *vertex = scene3dCreateShader(
-      device, format, SDL_GPU_SHADERSTAGE_VERTEX, &kVertCode);
-  SDL_GPUShader *fragment = scene3dCreateShader(
+  m->vertex = scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_VERTEX,
+                                  &kVertCode);
+  m->fragment = scene3dCreateShader(
       device, format, SDL_GPU_SHADERSTAGE_FRAGMENT, &kFragCode);
-  SDL_GPUShader *screen = scene3dCreateShader(
-      device, format, SDL_GPU_SHADERSTAGE_VERTEX, &kScreenCode);
-  SDL_GPUShader *sky = scene3dCreateShader(
-      device, format, SDL_GPU_SHADERSTAGE_FRAGMENT, &kSkyCode);
-  SDL_GPUShader *bloom = scene3dCreateShader(
-      device, format, SDL_GPU_SHADERSTAGE_FRAGMENT, &kBloomCode);
-  SDL_GPUShader *final = scene3dCreateShader(
-      device, format, SDL_GPU_SHADERSTAGE_FRAGMENT, &kFinalCode);
-  SDL_GPUShader *contact = scene3dCreateShader(
+  m->screen = scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_VERTEX,
+                                  &kScreenCode);
+  m->sky = scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_FRAGMENT,
+                               &kSkyCode);
+  m->bloom = scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_FRAGMENT,
+                                 &kBloomCode);
+  m->final = scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_FRAGMENT,
+                                 &kFinalCode);
+  m->contact = scene3dCreateShader(
       device, format, SDL_GPU_SHADERSTAGE_FRAGMENT, &kContactCode);
   /* Whether ultra quality's frames can draw their distances as full floats
    * as well; they are drawn without where not. */
@@ -1278,46 +1335,154 @@ static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples) {
                                    SDL_GPU_TEXTUREUSAGE_COLOR_TARGET |
                                        SDL_GPU_TEXTUREUSAGE_SAMPLER) &&
       SDL_GPUTextureSupportsSampleCount(device, SCENE3D_DISTANCE_FORMAT, count);
-  SDL_GPUShader *fragmentDistance =
+  m->fragmentDistance =
       exact ? scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_FRAGMENT,
                                   &kFragDistanceCode)
             : NULL;
-  bool ok = (vertex != NULL && fragment != NULL);
-  for (uint32_t i = 0; ok && i < SCENE3D_PIPELINE_COUNT; i++) {
-    gpu->pipelines[0][i] = scene3dCreatePipeline(
-        gpu, vertex, fragment, i, false, SCENE3D_COLOUR_FORMAT, false, false);
-    ok = (gpu->pipelines[0][i] != NULL);
+  m->ok = (m->vertex != NULL && m->fragment != NULL);
+  m->all = true;
+  /* The pipelines with distances are made all or none. */
+  m->exactAll = m->fragmentDistance != NULL && m->sky != NULL;
+  return true;
+}
+
+/* A pipeline keeps what it needs of its shaders. */
+static void makingDropShaders(Scene3dGpuMaking *m) {
+  SDL_ReleaseGPUShader(m->device, m->vertex);
+  SDL_ReleaseGPUShader(m->device, m->fragment);
+  SDL_ReleaseGPUShader(m->device, m->screen);
+  SDL_ReleaseGPUShader(m->device, m->sky);
+  SDL_ReleaseGPUShader(m->device, m->bloom);
+  SDL_ReleaseGPUShader(m->device, m->final);
+  SDL_ReleaseGPUShader(m->device, m->contact);
+  SDL_ReleaseGPUShader(m->device, m->fragmentDistance);
+  m->vertex = m->fragment = m->screen = m->sky = NULL;
+  m->bloom = m->final = m->contact = m->fragmentDistance = NULL;
+}
+
+/* The samplers and the white textures. */
+static bool makingFinish(Scene3dGpuMaking *m) {
+  Scene3dGpu *gpu = m->gpu;
+  SDL_GPUDevice *device = m->device;
+  SDL_GPUSamplerCreateInfo samplerInfo;
+  SDL_zero(samplerInfo);
+  samplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
+  samplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
+  samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+  samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+  samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+  samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+  gpu->samplerNearest = SDL_CreateGPUSampler(device, &samplerInfo);
+  samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+  samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+  gpu->samplerLinear = SDL_CreateGPUSampler(device, &samplerInfo);
+  /* A tile sheet: the nearest pixel of the two nearest sizes, mixed. */
+  samplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
+  samplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
+  samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+  samplerInfo.max_lod = 16.0f;
+  gpu->samplerAtlas = SDL_CreateGPUSampler(device, &samplerInfo);
+  samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+  samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+  samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+  samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+  samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+  gpu->samplerModel = SDL_CreateGPUSampler(device, &samplerInfo);
+
+  SDL_GPUTextureCreateInfo texInfo;
+  SDL_zero(texInfo);
+  texInfo.type = SDL_GPU_TEXTURETYPE_2D;
+  texInfo.format = SCENE3D_COLOUR_FORMAT;
+  texInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+  texInfo.width = 1;
+  texInfo.height = 1;
+  texInfo.layer_count_or_depth = 1;
+  texInfo.num_levels = 1;
+  gpu->white = SDL_CreateGPUTexture(device, &texInfo);
+  /* The same as a set of ground images with one layer. */
+  texInfo.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+  gpu->groundNone = SDL_CreateGPUTexture(device, &texInfo);
+
+  static const Uint8 whitePixel[4] = {255, 255, 255, 255};
+  bool ok = (gpu->samplerNearest != NULL && gpu->samplerLinear != NULL &&
+             gpu->samplerAtlas != NULL && gpu->samplerModel != NULL &&
+             gpu->white != NULL && gpu->groundNone != NULL &&
+             scene3dUpload(gpu, whitePixel, sizeof whitePixel, NULL, gpu->white,
+                           1, 1, 0, NULL) &&
+             scene3dUpload(gpu, whitePixel, sizeof whitePixel, NULL,
+                           gpu->groundNone, 1, 1, 0, NULL));
+  if (!ok) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: samplers: %s",
+                 SDL_GetError());
   }
-  for (uint32_t i = 0; ok && i < 2; i++) {
-    gpu->thinPipelines[0][i] = scene3dCreatePipeline(
-        gpu, vertex, fragment, i | SCENE3D_PIPELINE_DEPTH_ONLY, false,
-        SCENE3D_COLOUR_FORMAT, false, false);
-  }
-  /* The sky and the finishing passes are extras: without them a frame is
-   * drawn as it always was. */
-  if (ok && screen != NULL && sky != NULL) {
-    gpu->skyPipelines[0] = scene3dCreateScreenPipeline(
-        gpu, screen, sky, SCENE3D_COLOUR_FORMAT, true, false);
-  }
-  if (ok && bright && screen != NULL && bloom != NULL && final != NULL) {
-    bool all = true;
-    for (uint32_t i = 0; i < SCENE3D_PIPELINE_COUNT; i++) {
-      gpu->pipelines[1][i] = scene3dCreatePipeline(
-          gpu, vertex, fragment, i, false, SCENE3D_BRIGHT_FORMAT, true, false);
-      all = all && gpu->pipelines[1][i] != NULL;
+  return ok;
+}
+
+/* Makes piece m->next and moves on. Once a piece fails in a way that leaves
+ * no drawer, the rest are passed over and m->gpu is NULL. */
+static void makingPiece(Scene3dGpuMaking *m) {
+  int piece = m->next++;
+  Scene3dGpu *gpu = m->gpu;
+  SDL_GPUDevice *device = m->device;
+  if (piece == MAKE_SHADERS) {
+    if (!makingShaders(m)) {
+      makingDropShaders(m);
+      scene3dGpuDestroy(m->gpu);
+      m->gpu = NULL;
+      m->next = MAKE_PIECES;
     }
-    for (uint32_t i = 0; i < 2; i++) {
+    return;
+  }
+  if (gpu == NULL) {
+    return;
+  }
+  bool brightOn = makingBright(m);
+  if (piece >= MAKE_MAIN && piece < MAKE_THIN) {
+    uint32_t i = (uint32_t)(piece - MAKE_MAIN);
+    if (m->ok) {
+      gpu->pipelines[0][i] = scene3dCreatePipeline(
+          gpu, m->vertex, m->fragment, i, false, SCENE3D_COLOUR_FORMAT, false,
+          false);
+      m->ok = (gpu->pipelines[0][i] != NULL);
+    }
+  } else if (piece >= MAKE_THIN && piece < MAKE_SKY) {
+    uint32_t i = (uint32_t)(piece - MAKE_THIN);
+    if (m->ok) {
+      gpu->thinPipelines[0][i] = scene3dCreatePipeline(
+          gpu, m->vertex, m->fragment, i | SCENE3D_PIPELINE_DEPTH_ONLY, false,
+          SCENE3D_COLOUR_FORMAT, false, false);
+    }
+  } else if (piece == MAKE_SKY) {
+    /* The sky and the finishing passes are extras: without them a frame is
+     * drawn as it always was. */
+    if (m->ok && m->screen != NULL && m->sky != NULL) {
+      gpu->skyPipelines[0] = scene3dCreateScreenPipeline(
+          gpu, m->screen, m->sky, SCENE3D_COLOUR_FORMAT, true, false);
+    }
+  } else if (piece >= MAKE_BRIGHT && piece < MAKE_BRIGHT_THIN) {
+    uint32_t i = (uint32_t)(piece - MAKE_BRIGHT);
+    if (brightOn) {
+      gpu->pipelines[1][i] = scene3dCreatePipeline(
+          gpu, m->vertex, m->fragment, i, false, SCENE3D_BRIGHT_FORMAT, true,
+          false);
+      m->all = m->all && gpu->pipelines[1][i] != NULL;
+    }
+  } else if (piece >= MAKE_BRIGHT_THIN && piece < MAKE_BRIGHT_SKY) {
+    uint32_t i = (uint32_t)(piece - MAKE_BRIGHT_THIN);
+    if (brightOn) {
       gpu->thinPipelines[1][i] = scene3dCreatePipeline(
-          gpu, vertex, fragment, i | SCENE3D_PIPELINE_DEPTH_ONLY, false,
+          gpu, m->vertex, m->fragment, i | SCENE3D_PIPELINE_DEPTH_ONLY, false,
           SCENE3D_BRIGHT_FORMAT, true, false);
     }
-    if (sky != NULL) {
+  } else if (piece == MAKE_BRIGHT_SKY) {
+    if (brightOn && m->sky != NULL) {
       gpu->skyPipelines[1] = scene3dCreateScreenPipeline(
-          gpu, screen, sky, SCENE3D_BRIGHT_FORMAT, true, false);
+          gpu, m->screen, m->sky, SCENE3D_BRIGHT_FORMAT, true, false);
     }
+  } else if (piece >= MAKE_EXACT && piece < MAKE_EXACT_SKY) {
     /* The same again with the image of distances, all or none. */
-    bool exactAll = fragmentDistance != NULL && sky != NULL;
-    for (uint32_t i = 0; exactAll && i < SCENE3D_PIPELINE_COUNT + 2; i++) {
+    uint32_t i = (uint32_t)(piece - MAKE_EXACT);
+    if (brightOn && m->exactAll) {
       SDL_GPUGraphicsPipeline **made =
           i < SCENE3D_PIPELINE_COUNT
               ? &gpu->pipelines[2][i]
@@ -1326,16 +1491,18 @@ static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples) {
                            ? i
                            : (i - SCENE3D_PIPELINE_COUNT) |
                                  SCENE3D_PIPELINE_DEPTH_ONLY;
-      *made = scene3dCreatePipeline(gpu, vertex, fragmentDistance, flags, false,
-                                    SCENE3D_BRIGHT_FORMAT, true, true);
-      exactAll = *made != NULL;
+      *made = scene3dCreatePipeline(gpu, m->vertex, m->fragmentDistance, flags,
+                                    false, SCENE3D_BRIGHT_FORMAT, true, true);
+      m->exactAll = *made != NULL;
     }
-    if (exactAll) {
+  } else if (piece == MAKE_EXACT_SKY) {
+    if (brightOn && m->exactAll) {
       gpu->skyPipelines[2] = scene3dCreateScreenPipeline(
-          gpu, screen, sky, SCENE3D_BRIGHT_FORMAT, true, true);
-      exactAll = gpu->skyPipelines[2] != NULL;
+          gpu, m->screen, m->sky, SCENE3D_BRIGHT_FORMAT, true, true);
+      m->exactAll = gpu->skyPipelines[2] != NULL;
     }
-    if (!exactAll) {
+  } else if (piece == MAKE_EXACT_SETTLE) {
+    if (brightOn && !m->exactAll) {
       for (int i = 0; i < SCENE3D_PIPELINE_COUNT; i++) {
         SDL_ReleaseGPUGraphicsPipeline(device, gpu->pipelines[2][i]);
         gpu->pipelines[2][i] = NULL;
@@ -1347,110 +1514,98 @@ static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples) {
       SDL_ReleaseGPUGraphicsPipeline(device, gpu->skyPipelines[2]);
       gpu->skyPipelines[2] = NULL;
     }
-    gpu->bloomPipeline = scene3dCreateScreenPipeline(
-        gpu, screen, bloom, SCENE3D_BRIGHT_FORMAT, false, false);
-    gpu->finalPipeline = scene3dCreateScreenPipeline(
-        gpu, screen, final, SCENE3D_COLOUR_FORMAT, false, false);
-    gpu->softPipeline = scene3dCreateScreenPipeline(
-        gpu, screen, final, SCENE3D_BRIGHT_FORMAT, false, false);
-    if (contact != NULL) {
-      gpu->contactPipeline = scene3dCreateScreenPipeline(
-          gpu, screen, contact, SCENE3D_BRIGHT_FORMAT, false, false);
+  } else if (piece == MAKE_BLOOM) {
+    if (brightOn) {
+      gpu->bloomPipeline = scene3dCreateScreenPipeline(
+          gpu, m->screen, m->bloom, SCENE3D_BRIGHT_FORMAT, false, false);
     }
-    if (!all || gpu->bloomPipeline == NULL || gpu->finalPipeline == NULL) {
+  } else if (piece == MAKE_FINAL) {
+    if (brightOn) {
+      gpu->finalPipeline = scene3dCreateScreenPipeline(
+          gpu, m->screen, m->final, SCENE3D_COLOUR_FORMAT, false, false);
+    }
+  } else if (piece == MAKE_SOFT) {
+    if (brightOn) {
+      gpu->softPipeline = scene3dCreateScreenPipeline(
+          gpu, m->screen, m->final, SCENE3D_BRIGHT_FORMAT, false, false);
+    }
+  } else if (piece == MAKE_CONTACT) {
+    if (brightOn && m->contact != NULL) {
+      gpu->contactPipeline = scene3dCreateScreenPipeline(
+          gpu, m->screen, m->contact, SCENE3D_BRIGHT_FORMAT, false, false);
+    }
+  } else if (piece == MAKE_BRIGHT_SETTLE) {
+    if (brightOn && (!m->all || gpu->bloomPipeline == NULL ||
+                     gpu->finalPipeline == NULL)) {
       SDL_ReleaseGPUGraphicsPipeline(device, gpu->bloomPipeline);
       SDL_ReleaseGPUGraphicsPipeline(device, gpu->finalPipeline);
       gpu->bloomPipeline = NULL;
       gpu->finalPipeline = NULL;
     }
-  }
-
-  /* The shadow map: a depth image the light draws into and the frame reads.
-   * Without a format that does both there are no shadows. */
-  static const SDL_GPUTextureFormat shadowFormats[] = {
-      SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_D16_UNORM};
-  gpu->shadowFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
-  for (size_t i = 0; ok && i < SDL_arraysize(shadowFormats); i++) {
-    if (SDL_GPUTextureSupportsFormat(
-            device, shadowFormats[i], SDL_GPU_TEXTURETYPE_2D,
-            SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
-                SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
-      gpu->shadowFormat = shadowFormats[i];
-      break;
+  } else if (piece == MAKE_SHADOW) {
+    /* The shadow map: a depth image the light draws into and the frame
+     * reads. Without a format that does both there are no shadows. */
+    static const SDL_GPUTextureFormat shadowFormats[] = {
+        SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_D16_UNORM};
+    gpu->shadowFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
+    for (size_t i = 0; m->ok && i < SDL_arraysize(shadowFormats); i++) {
+      if (SDL_GPUTextureSupportsFormat(
+              device, shadowFormats[i], SDL_GPU_TEXTURETYPE_2D,
+              SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
+                  SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+        gpu->shadowFormat = shadowFormats[i];
+        break;
+      }
+    }
+    if (m->ok && gpu->shadowFormat != SDL_GPU_TEXTUREFORMAT_INVALID) {
+      gpu->shadowPipeline = scene3dCreatePipeline(
+          gpu, m->vertex, m->fragment, 0, true, SCENE3D_COLOUR_FORMAT, false,
+          false);
+    }
+  } else if (piece == MAKE_FINISH) {
+    makingDropShaders(m);
+    if (!m->ok || !makingFinish(m)) {
+      scene3dGpuDestroy(m->gpu);
+      m->gpu = NULL;
     }
   }
-  if (ok && gpu->shadowFormat != SDL_GPU_TEXTUREFORMAT_INVALID) {
-    gpu->shadowPipeline = scene3dCreatePipeline(
-        gpu, vertex, fragment, 0, true, SCENE3D_COLOUR_FORMAT, false, false);
+}
+
+static Scene3dGpuMaking *makingCreate(SDL_GPUDevice *device, int msaaSamples) {
+  Scene3dGpuMaking *m = SDL_calloc(1, sizeof *m);
+  if (m != NULL) {
+    m->device = device;
+    m->msaaSamples = msaaSamples;
   }
-  /* A pipeline keeps what it needs of its shaders. */
-  SDL_ReleaseGPUShader(device, vertex);
-  SDL_ReleaseGPUShader(device, fragment);
-  SDL_ReleaseGPUShader(device, screen);
-  SDL_ReleaseGPUShader(device, sky);
-  SDL_ReleaseGPUShader(device, bloom);
-  SDL_ReleaseGPUShader(device, final);
-  SDL_ReleaseGPUShader(device, contact);
-  SDL_ReleaseGPUShader(device, fragmentDistance);
+  return m;
+}
 
-  if (ok) {
-    SDL_GPUSamplerCreateInfo samplerInfo;
-    SDL_zero(samplerInfo);
-    samplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
-    samplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
-    samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-    samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    gpu->samplerNearest = SDL_CreateGPUSampler(device, &samplerInfo);
-    samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
-    samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
-    gpu->samplerLinear = SDL_CreateGPUSampler(device, &samplerInfo);
-    /* A tile sheet: the nearest pixel of the two nearest sizes, mixed. */
-    samplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
-    samplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
-    samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
-    samplerInfo.max_lod = 16.0f;
-    gpu->samplerAtlas = SDL_CreateGPUSampler(device, &samplerInfo);
-    samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
-    samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
-    samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-    samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-    samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-    gpu->samplerModel = SDL_CreateGPUSampler(device, &samplerInfo);
-
-    SDL_GPUTextureCreateInfo texInfo;
-    SDL_zero(texInfo);
-    texInfo.type = SDL_GPU_TEXTURETYPE_2D;
-    texInfo.format = SCENE3D_COLOUR_FORMAT;
-    texInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    texInfo.width = 1;
-    texInfo.height = 1;
-    texInfo.layer_count_or_depth = 1;
-    texInfo.num_levels = 1;
-    gpu->white = SDL_CreateGPUTexture(device, &texInfo);
-    /* The same as a set of ground images with one layer. */
-    texInfo.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
-    gpu->groundNone = SDL_CreateGPUTexture(device, &texInfo);
-
-    static const Uint8 whitePixel[4] = {255, 255, 255, 255};
-    ok = (gpu->samplerNearest != NULL && gpu->samplerLinear != NULL &&
-          gpu->samplerAtlas != NULL && gpu->samplerModel != NULL &&
-          gpu->white != NULL && gpu->groundNone != NULL &&
-          scene3dUpload(gpu, whitePixel, sizeof whitePixel, NULL, gpu->white,
-                        1, 1, 0, NULL) &&
-          scene3dUpload(gpu, whitePixel, sizeof whitePixel, NULL,
-                        gpu->groundNone, 1, 1, 0, NULL));
-    if (!ok) {
-      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: samplers: %s",
-                   SDL_GetError());
-    }
+/* Lets go of m and of whatever of a drawer it made. */
+static void makingFree(Scene3dGpuMaking *m) {
+  if (m == NULL) {
+    return;
   }
+  makingDropShaders(m);
+  scene3dGpuDestroy(m->gpu);
+  SDL_free(m);
+}
 
-  if (!ok) {
-    scene3dGpuDestroy(gpu);
+/* Makes a drawer with shaders, pipelines and samplers of its own, all at
+ * once: what an entry of gShared holds for every drawer on its device.
+ * made follows it, for the drawers waiting for it. */
+static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples,
+                                   SDL_AtomicInt *made) {
+  Scene3dGpuMaking *m = makingCreate(device, msaaSamples);
+  if (m == NULL) {
     return NULL;
   }
+  while (m->next < MAKE_PIECES) {
+    makingPiece(m);
+    SDL_SetAtomicInt(made, m->next * 1000 / MAKE_PIECES);
+  }
+  Scene3dGpu *gpu = m->gpu;
+  m->gpu = NULL;
+  makingFree(m);
   return gpu;
 }
 
@@ -1477,7 +1632,7 @@ static void scene3dGpuReleaseOwn(Scene3dGpu *gpu) {
   SDL_free(gpu->thinned);
 }
 
-/* What scene3dGpuBuild made, which a Scene3dGpuShared lends to the drawers
+/* What scene3dGpuBuild made, which an entry of gShared lends to the drawers
  * on its device. */
 static void scene3dGpuReleaseBuilt(Scene3dGpu *gpu) {
   for (int i = 0; i < SCENE3D_PIPELINE_COUNT; i++) {
@@ -1509,216 +1664,217 @@ static void scene3dGpuReleaseBuilt(Scene3dGpu *gpu) {
 /* ---- what the drawers on one device share ---- */
 
 /* The shaders' pipelines, samplers and white textures of one device for one
- * sample count, made by the first drawer on it and lent to every other: they
- * take seconds to make on some drivers and are the same for all. Each list
- * entry is held by its drawers and goes with the last of them, unless its
- * device is kept (scene3dGpuKeepShared), when it stays for the next. */
-typedef struct Scene3dGpuShared {
-  SDL_GPUDevice           *device;
-  int                      asked;    /* the msaaSamples it was made for */
-  int                      holders;
-  bool                     building; /* the first holder is making them,
-                                        with no lock held */
-  Scene3dGpu              *built;    /* scene3dGpuBuild's, which owns them;
-                                        NULL while building, or where they
-                                        could not be made */
-  struct Scene3dGpuShared *next;
-} Scene3dGpuShared;
+ * sample count, made once and lent to every drawer on it: they take seconds
+ * to make on some drivers and are the same for all. An entry's set is a
+ * Scene3dGpu from scene3dGpuBuild or a making, which owns them. Each entry
+ * is held by its drawers and goes with the last of them, unless its device
+ * is kept (scene3dGpuKeepShared), when it stays for the next. Whoever finds
+ * no entry registers one and makes the set; everyone else waits for that
+ * making, a drawer on its own thread and the game's preparation in short
+ * waits (scene3d_shared_table.h), so a set is never made twice. */
+static Scene3dSharedTable gShared;
 
-/* The most devices kept at once: a process has a window or two. */
-#define SCENE3D_GPU_KEPT_MAX 8
+/* The modes of a Scene3dGpuMaking. */
+#define MAKING_BUILD 0
+#define MAKING_WAIT  1
 
-static Scene3dGpuShared *gShared = NULL;
-static SDL_GPUDevice    *gSharedKept[SCENE3D_GPU_KEPT_MAX];
-/* Signalled when an entry has been built, or could not be. */
-static SDL_Condition    *gSharedBuilt = NULL;
-
-/* The lock over gShared and gSharedKept, made the first time it is wanted:
- * a drawer may be made on a thread other than the one that draws
- * (map_preview_3d.c makes its view on a thread of its own). */
-static SDL_Mutex *scene3dSharedLock(void) {
-  static SDL_Mutex   *lock = NULL;
-  static SDL_SpinLock making = 0;
-  SDL_LockSpinlock(&making);
-  if (lock == NULL) {
-    lock = SDL_CreateMutex();
-    gSharedBuilt = SDL_CreateCondition();
-  }
-  SDL_UnlockSpinlock(&making);
-  return lock;
-}
-
-/* Whether device is kept. The caller holds the lock. */
-static bool scene3dSharedKept(const SDL_GPUDevice *device) {
-  for (int i = 0; i < SCENE3D_GPU_KEPT_MAX; i++) {
-    if (gSharedKept[i] == device) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/* Takes s out of the list. The caller holds the lock. */
-static void scene3dSharedUnlink(Scene3dGpuShared *s) {
-  for (Scene3dGpuShared **at = &gShared; *at != NULL; at = &(*at)->next) {
-    if (*at == s) {
-      *at = s->next;
-      return;
-    }
-  }
-}
-
-/* Takes s out of the list where nothing holds it and its device is not
- * kept, and hands it back to be freed once the lock is let go of; NULL
- * otherwise. The caller holds the lock. */
-static Scene3dGpuShared *scene3dSharedUnlinkIdle(Scene3dGpuShared *s) {
-  if (s->holders > 0 || scene3dSharedKept(s->device)) {
-    return NULL;
-  }
-  scene3dSharedUnlink(s);
-  return s;
-}
-
-static void scene3dSharedFree(Scene3dGpuShared *s) {
+static void scene3dSharedFree(Scene3dSharedEntry *s) {
   if (s == NULL) {
     return;
   }
-  if (s->built != NULL) {
+  Scene3dGpu *built = s->built;
+  if (built != NULL) {
     SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
                  "scene3d: the device's shared pipelines let go of");
-    scene3dGpuReleaseOwn(s->built);
-    scene3dGpuReleaseBuilt(s->built);
-    SDL_free(s->built);
+    scene3dGpuReleaseOwn(built);
+    scene3dGpuReleaseBuilt(built);
+    SDL_free(built);
   }
   SDL_free(s);
 }
 
-/* The entry for device and msaaSamples, made now where there is none, with
- * one more holder. NULL where it cannot be made. The making is done with no
- * lock held, so that a drawer let go of on another thread meanwhile is not
- * kept waiting; a second drawer made for the same entry meanwhile waits for
- * it and does not make its own. */
-static Scene3dGpuShared *scene3dSharedHold(SDL_GPUDevice *device,
-                                           int msaaSamples) {
-  SDL_Mutex *lock = scene3dSharedLock();
-  Scene3dGpuShared *s, *gone = NULL;
-  SDL_LockMutex(lock);
-  for (s = gShared; s != NULL; s = s->next) {
-    if (s->device == device && s->asked == msaaSamples) {
-      break;
-    }
-  }
-  if (s != NULL) {
-    s->holders++;
-    while (s->building) {
-      SDL_WaitCondition(gSharedBuilt, lock);
-    }
-    if (s->built == NULL) {
-      /* The first could not make them; it took the entry out of the
-       * list, and the last to let go of it frees it. */
-      if (--s->holders <= 0) {
-        gone = s;
-      }
-      s = NULL;
-    }
-    SDL_UnlockMutex(lock);
-    scene3dSharedFree(gone);
+/* The entry for device and msaaSamples with one more holder, made here
+ * where nobody has made or is making it; a making under way on another
+ * thread is waited for. NULL where it cannot be made. */
+static Scene3dSharedEntry *scene3dSharedHold(SDL_GPUDevice *device,
+                                             int msaaSamples) {
+  bool build = false;
+  Scene3dSharedEntry *s =
+      scene3dSharedTableHold(&gShared, device, msaaSamples, &build);
+  if (s == NULL || !build) {
     return s;
   }
-  s = SDL_calloc(1, sizeof *s);
-  if (s == NULL) {
-    SDL_UnlockMutex(lock);
-    return NULL;
-  }
-  s->device = device;
-  s->asked = msaaSamples;
-  s->holders = 1;
-  s->building = true;
-  s->next = gShared;
-  gShared = s;
-  SDL_UnlockMutex(lock);
-
   Uint64 began = SDL_GetTicksNS();
-  Scene3dGpu *built = scene3dGpuBuild(device, msaaSamples);
+  Scene3dGpu *built = scene3dGpuBuild(device, msaaSamples, &s->made);
   if (built != NULL) {
     SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
                  "scene3d: the device's pipelines made in %.1f ms",
                  (double)(SDL_GetTicksNS() - began) / 1.0e6);
   }
-
-  SDL_LockMutex(lock);
-  s->built = built;
-  s->building = false;
+  scene3dSharedTablePublish(&gShared, s, built, true);
   if (built == NULL) {
-    scene3dSharedUnlink(s);
-    if (--s->holders <= 0) {
-      gone = s;
-    }
-  }
-  SDL_BroadcastCondition(gSharedBuilt);
-  SDL_UnlockMutex(lock);
-  if (built == NULL) {
-    scene3dSharedFree(gone);
+    (void)scene3dSharedTableLetGo(&gShared, s);
     return NULL;
   }
   return s;
 }
 
-static void scene3dSharedLetGo(Scene3dGpuShared *s) {
-  SDL_Mutex *lock = scene3dSharedLock();
-  Scene3dGpuShared *idle;
-  SDL_LockMutex(lock);
-  s->holders--;
-  idle = scene3dSharedUnlinkIdle(s);
-  SDL_UnlockMutex(lock);
-  scene3dSharedFree(idle);
+static void scene3dSharedLetGo(Scene3dSharedEntry *s) {
+  scene3dSharedFree(scene3dSharedTableLetGo(&gShared, s));
 }
 
 void scene3dGpuKeepShared(SDL_GPUDevice *device, bool keep) {
-  SDL_Mutex *lock;
-  Scene3dGpuShared *idle[SCENE3D_GPU_KEPT_MAX];
-  int idleCount = 0;
+  Scene3dSharedEntry *idle[SCENE3D_SHARED_KEPT_MAX];
   if (device == NULL) {
     return;
   }
-  lock = scene3dSharedLock();
-  SDL_LockMutex(lock);
-  for (int i = 0; i < SCENE3D_GPU_KEPT_MAX; i++) {
-    if (gSharedKept[i] == device) {
-      gSharedKept[i] = NULL;
-    }
-  }
-  if (keep) {
-    for (int i = 0; i < SCENE3D_GPU_KEPT_MAX; i++) {
-      if (gSharedKept[i] == NULL) {
-        gSharedKept[i] = device;
-        break;
-      }
-    }
-  } else {
-    Scene3dGpuShared *s = gShared;
-    while (s != NULL && idleCount < SCENE3D_GPU_KEPT_MAX) {
-      Scene3dGpuShared *next = s->next;
-      if (s->device == device) {
-        Scene3dGpuShared *gone = scene3dSharedUnlinkIdle(s);
-        if (gone != NULL) {
-          idle[idleCount++] = gone;
-        }
-      }
-      s = next;
-    }
-  }
-  SDL_UnlockMutex(lock);
-  for (int i = 0; i < idleCount; i++) {
+  int count = scene3dSharedTableKeep(&gShared, device, keep, idle,
+                                     SCENE3D_SHARED_KEPT_MAX);
+  for (int i = 0; i < count; i++) {
     scene3dSharedFree(idle[i]);
   }
+}
+
+bool scene3dGpuSharedMade(SDL_GPUDevice *device, int msaaSamples) {
+  return device != NULL &&
+         scene3dSharedTableMade(&gShared, device, msaaSamples);
+}
+
+bool scene3dGpuSharedBuilding(SDL_GPUDevice *device, int msaaSamples) {
+  return device != NULL &&
+         scene3dSharedTableBuilding(&gShared, device, msaaSamples);
+}
+
+/* Registers m's making in the table, or finds another under way to wait
+ * for: false where they are made already, or with no memory. */
+static bool makingClaim(Scene3dGpuMaking *m) {
+  Scene3dSharedEntry *e = NULL;
+  int answer = scene3dSharedTableClaim(&gShared, m->device, m->msaaSamples, &e);
+  m->entry = e;
+  m->there = false;
+  if (answer == SCENE3D_SHARED_BUILD) {
+    m->mode = MAKING_BUILD;
+    return true;
+  }
+  if (answer == SCENE3D_SHARED_WAIT) {
+    m->mode = MAKING_WAIT;
+    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: the device's pipelines are being made by another "
+                 "drawer; waiting for those");
+    return true;
+  }
+  return false;
+}
+
+Scene3dGpuMaking *scene3dGpuMakingBegin(SDL_GPUDevice *device,
+                                        int msaaSamples) {
+  if (device == NULL) {
+    return NULL;
+  }
+  Scene3dGpuMaking *m = makingCreate(device, msaaSamples);
+  if (m == NULL) {
+    return NULL;
+  }
+  if (!makingClaim(m)) {
+    makingFree(m);
+    return NULL;
+  }
+  return m;
+}
+
+/* The longest a waiting making waits in one Step, so that its thread can be
+ * stopped. */
+#define MAKING_WAIT_MS 20
+
+bool scene3dGpuMakingStep(Scene3dGpuMaking *m, uint64_t budgetNs) {
+  if (m == NULL) {
+    return true;
+  }
+  if (m->next >= MAKE_PIECES) {
+    return true;
+  }
+  Uint64 began = SDL_GetTicksNS();
+  if (m->mode == MAKING_WAIT) {
+    Sint32 ms = (Sint32)SDL_min(budgetNs / 1000000u, (uint64_t)MAKING_WAIT_MS);
+    int answer = scene3dSharedTableWait(&gShared, m->entry, ms > 0 ? ms
+                                                                : MAKING_WAIT_MS);
+    if (answer == SCENE3D_SHARED_WAITING) {
+      return false;
+    }
+    (void)scene3dSharedTableLetGo(&gShared, m->entry);
+    m->entry = NULL;
+    if (answer == SCENE3D_SHARED_DROPPED) {
+      /* Its maker gave up: made here instead, unless another drawer has
+         started on it meanwhile. */
+      if (makingClaim(m)) {
+        return false;
+      }
+      answer = scene3dSharedTableMade(&gShared, m->device, m->msaaSamples)
+                   ? SCENE3D_SHARED_THERE
+                   : SCENE3D_SHARED_FAILED;
+    }
+    m->there = answer == SCENE3D_SHARED_THERE;
+    m->next = MAKE_PIECES;
+    return true;
+  }
+  do {
+    makingPiece(m);
+  } while (m->next < MAKE_PIECES && SDL_GetTicksNS() - began < budgetNs);
+  SDL_SetAtomicInt(&m->entry->made, m->next * 1000 / MAKE_PIECES);
+  m->workNs += SDL_GetTicksNS() - began;
+  m->calls++;
+  return m->next >= MAKE_PIECES;
+}
+
+float scene3dGpuMakingDone(const Scene3dGpuMaking *m) {
+  if (m == NULL) {
+    return 1.0f;
+  }
+  if (m->mode == MAKING_WAIT && m->entry != NULL) {
+    /* How far the other drawer's making has got. */
+    return (float)SDL_GetAtomicInt(&m->entry->made) / 1000.0f;
+  }
+  return (float)m->next / (float)MAKE_PIECES;
+}
+
+bool scene3dGpuMakingEnd(Scene3dGpuMaking *m) {
+  bool there;
+  if (m == NULL) {
+    return false;
+  }
+  if (m->mode == MAKING_WAIT) {
+    /* Stopped while waiting, or after: the other making carries on. */
+    if (m->entry != NULL) {
+      (void)scene3dSharedTableLetGo(&gShared, m->entry);
+    }
+    there = m->there;
+    makingFree(m);
+    return there;
+  }
+  if (m->next < MAKE_PIECES || m->gpu == NULL) {
+    /* Let go of before it finished, which a drawer waiting for it makes
+       itself instead; or it could not be made. */
+    scene3dSharedTablePublish(&gShared, m->entry, NULL, m->next >= MAKE_PIECES);
+    makingFree(m);
+    return false;
+  }
+  /* Held by no drawer yet: the first drawer made takes it, and a kept
+     device keeps it until then. */
+  SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+               "scene3d: the device's pipelines made in %.1f ms over %d "
+               "frames",
+               (double)m->workNs / 1.0e6, m->calls);
+  scene3dSharedTablePublish(&gShared, m->entry, m->gpu, true);
+  m->gpu = NULL;
+  makingFree(m);
+  return true;
 }
 
 Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   if (device == NULL) {
     return NULL;
   }
-  Scene3dGpuShared *s = scene3dSharedHold(device, msaaSamples);
+  Scene3dSharedEntry *s = scene3dSharedHold(device, msaaSamples);
   if (s == NULL) {
     return NULL;
   }
@@ -1727,7 +1883,7 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
     scene3dSharedLetGo(s);
     return NULL;
   }
-  const Scene3dGpu *built = s->built;
+  const Scene3dGpu *built = (const Scene3dGpu *)s->built;
   gpu->device = device;
   gpu->shared = s;
   SDL_memcpy(gpu->pipelines, built->pipelines, sizeof gpu->pipelines);

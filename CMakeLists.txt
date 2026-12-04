@@ -3435,6 +3435,8 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_pieces.c
     src/gui/sdl3/scene3d/scene3d_chimney.c
     src/gui/sdl3/scene3d/scene3d_world_clock.c
+    src/gui/sdl3/scene3d/scene3d_prep.c
+    src/gui/sdl3/scene3d/scene3d_shared_table.c
 )
 # scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
 # the model table and the camera, and turns an overview snapshot into a
@@ -5726,6 +5728,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_camera.c
     tests/unit/test_scene3d_handover.c
     tests/unit/test_scene3d_nothing_seen.c
+    tests/unit/test_scene3d_prep.c
+    tests/unit/test_scene3d_shared_table.c
     tests/unit/test_scene3d_freecam.c
     # A map preview's 3D camera and its 2D/3D choice, with the files they
     # test.
@@ -8984,6 +8988,7 @@ set(_unit_test_names
     scene3d_skin_boat_deck
     scene3d_skin_drop
     scene3d_skin_byte_cap
+    scene3d_skin_warm
     scene3d_skin_image_shared
     scene3d_skin_ground_images
     scene3d_skin_mesh_cache
@@ -9093,6 +9098,20 @@ set(_unit_test_names
     scene3d_compass
     scene3d_handover
     scene3d_view_nothing_seen
+    scene3d_prep_weights
+    scene3d_prep_steps
+    scene3d_prep_not_shown
+    scene3d_prep_cancel
+    scene3d_prep_ground
+    scene3d_prep_presentation
+    scene3d_prep_bar
+    scene3d_prep_want
+    scene3d_prep_slow
+    scene3d_shared_table_one_build
+    scene3d_shared_table_claim_first
+    scene3d_shared_table_dropped
+    scene3d_shared_table_failed
+    scene3d_shared_table_kept
     scene3d_freecam
     map_preview_cam_fit
     map_preview_cam_reset

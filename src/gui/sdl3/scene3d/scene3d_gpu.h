@@ -466,6 +466,43 @@ void scene3dGpuDestroy(Scene3dGpu *gpu);
  * A caller that keeps a device clears it before it destroys the device. */
 void scene3dGpuKeepShared(struct SDL_GPUDevice *device, bool keep);
 
+/* Whether the device's shaders, pipelines and samplers for msaaSamples are
+ * made, so that the next drawer made on it does not make them. */
+bool scene3dGpuSharedMade(struct SDL_GPUDevice *device, int msaaSamples);
+
+/* Whether they are being made now, on whatever thread: a drawer made
+ * meanwhile waits for that making to end. */
+bool scene3dGpuSharedBuilding(struct SDL_GPUDevice *device, int msaaSamples);
+
+/* The same shaders, pipelines and samplers made a few at a time, for a host
+ * that shows how far it has got (the game's bar and loading screen). Begin
+ * registers the making in the device's table at once, so that a drawer made
+ * meanwhile, on any thread, waits for it rather than making its own; where
+ * another drawer is making them already, this making waits for that one
+ * instead and makes nothing. Begin is NULL where they are made already, or
+ * with no memory. Step makes the next pieces, at least one, until budgetNs
+ * has gone (one with 0), each piece one pipeline or a run of quick calls: a
+ * pipeline that takes a driver seconds to make still blocks for that long.
+ * Waiting, Step waits at most 20 ms (or budgetNs, if less) so its thread can
+ * be stopped. It is true once there is nothing more to make or wait for.
+ * Done is how far it has got, 0 to 1, the other making's while waiting. End
+ * hands what was made to every drawer made on the device after
+ * (scene3dGpuCreate then makes nothing) and wakes those waiting, and frees
+ * m; true where the device has them now. Called before Step is true it lets
+ * go of what was made, and a drawer waiting for it makes them itself. A
+ * making is used by one thread at a time, which need not be the one that
+ * draws: the game makes them on a thread of its own, as SDL's GPU device
+ * takes shaders and pipelines made on any thread, and the one upload here
+ * acquires and submits its command buffer on the thread it runs on. The
+ * device is kept (scene3dGpuKeepShared) so that what End hands over stays
+ * until the first drawer takes it. */
+typedef struct Scene3dGpuMaking Scene3dGpuMaking;
+Scene3dGpuMaking *scene3dGpuMakingBegin(struct SDL_GPUDevice *device,
+                                        int msaaSamples);
+bool scene3dGpuMakingStep(Scene3dGpuMaking *m, uint64_t budgetNs);
+float scene3dGpuMakingDone(const Scene3dGpuMaking *m);
+bool scene3dGpuMakingEnd(Scene3dGpuMaking *m);
+
 /* The sample count in use after the device's limits were applied. */
 int scene3dGpuSamples(const Scene3dGpu *gpu);
 

@@ -457,6 +457,8 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
   parts.bullets = &bullets;
   parts.heights = s_haveHeights ? s_heights : NULL;
   SDL_Texture *tex = scene3dViewRenderParts(s_view, &parts, width, height, dt);
+  /* The loading screen waits for the view's first ground. */
+  sdl3DrawScene3dPrepareGroundDrawn(s_view);
   if (tex == NULL) {
     return false;
   }

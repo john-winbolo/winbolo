@@ -33,6 +33,7 @@
 #include "scene3d/scene3d_gltf.h"
 #include "scene3d/scene3d_look.h"
 #include "scene3d/scene3d_skin.h"
+#include "scene3d/scene3d_skin_share.h"
 #include "scene3d/scene3d_view.h"
 #include "../../common/wb_log.h"
 
@@ -305,6 +306,18 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
                            h->debug != NULL ? DEBUG_SHARE : serial);
   hostSetLook(h, view);
   hostTookLog(h, began);
+}
+
+bool scene3dSkinHostModelsHeld(void) {
+  const char *path = SDL_getenv(DEBUG_ENV);
+  uint64_t serial;
+  if (path != NULL && path[0] != '\0') {
+    return scene3dSkinShareWarmed(DEBUG_SHARE);
+  }
+  skinSourceLock();
+  serial = skinSourceSerial(skinGetActiveSource());
+  skinSourceUnlock();
+  return serial == 0 || scene3dSkinShareWarmed(serial);
 }
 
 void scene3dSkinHostForget(Scene3dSkinHost *h) {

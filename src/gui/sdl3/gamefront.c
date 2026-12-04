@@ -1018,6 +1018,10 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
       if (sdl3DrawSetup(zf) == FALSE) {
         OKStart = FALSE;
       }
+      /* Every screen of the game draws the 3D view's loading screen
+         (sdl3ImguiView3dSwitchNotice and the game's frame), so the view is
+         made the first time over frames behind it. */
+      sdl3DrawScene3dSetPrepareInFrames(true);
     }
 
 /* Compiled on iOS and Android as well, as it always has been; neither shows

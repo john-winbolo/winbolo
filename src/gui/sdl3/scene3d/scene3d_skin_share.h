@@ -89,6 +89,10 @@ int scene3dSkinShareCount(void);
  * shutting down. */
 void scene3dSkinShareForgetKept(void);
 
+/* Whether the share of a skin's key is there, held or kept, with every one of
+ * its files read ahead (scene3dSkinWarmed). False for key 0. */
+bool scene3dSkinShareWarmed(uint64_t key);
+
 #ifdef __cplusplus
 }
 #endif

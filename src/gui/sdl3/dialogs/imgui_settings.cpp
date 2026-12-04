@@ -1905,6 +1905,14 @@ static void view3dViewSection() {
     if (ImGui::Checkbox("3D view (prototype)", &view3d)) {
         gameFrontView3d = view3d;
         gameFrontSaveCurrentPrefs();
+        /* Turned on here is a press of the switch: the view's first making
+           of the run is shown by the bar over the 2D picture, not the
+           loading screen. Turned off while that is under way, the bar goes
+           and it finishes quietly. */
+        if (view3d) {
+            (void)sdl3DrawScene3dAvailableOnPress();
+        }
+        sdl3DrawScene3dPrepareWant(view3d);
     }
     ImGui::EndDisabled();
     view3dHelpTooltip("Shows the game in 3D with a camera that follows your "
@@ -1921,7 +1929,8 @@ static void view3dViewSection() {
     const char *note = nullptr;
     if (never) {
         note = "The 3D view is not available on this computer.";
-    } else if (gameFrontView3d && !sdl3DrawScene3dAvailable()) {
+    } else if (gameFrontView3d && !sdl3DrawScene3dAvailable() &&
+               !sdl3DrawScene3dPreparing()) {
         note = "Restart WinBolo to use the 3D view.";
     }
     if (note != nullptr) {

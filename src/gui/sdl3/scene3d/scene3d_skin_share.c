@@ -222,3 +222,22 @@ void scene3dSkinShareForgetKept(void) {
   SDL_UnlockMutex(lock);
   shareFree(gone);
 }
+
+bool scene3dSkinShareWarmed(uint64_t key) {
+  bool warmed = false;
+  const Scene3dSkinShare *share;
+  SDL_Mutex *lock;
+  if (key == 0) {
+    return false;
+  }
+  lock = shareLock();
+  SDL_LockMutex(lock);
+  for (share = gShares; share != NULL; share = share->next) {
+    if (!share->builtIn && share->key == key) {
+      warmed = scene3dSkinWarmed(share->skin);
+      break;
+    }
+  }
+  SDL_UnlockMutex(lock);
+  return warmed;
+}

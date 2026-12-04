@@ -5814,6 +5814,9 @@ int run_scene3d_skin_tank_boat(void);
 int run_scene3d_skin_boat_deck(void);
 int run_scene3d_skin_drop(void);
 int run_scene3d_skin_byte_cap(void);
+/* A skin's files read ahead of their first use, for the 3D view's loading
+ * screen (test_scene3d_skin.c). */
+int run_scene3d_skin_warm(void);
 int run_scene3d_skin_image_shared(void);
 int run_scene3d_skin_ground_images(void);
 int run_scene3d_skin_mesh_cache(void);
@@ -5958,6 +5961,26 @@ int run_scene3d_handover(void);
 /* The game's 3D view is black, not an empty sky, until the player has seen
  * some of the map (test_scene3d_nothing_seen.c). */
 int run_scene3d_view_nothing_seen(void);
+/* The 3D view's first preparation as numbers: weights, steps, when it is
+ * not shown, letting go of it, the ground step, which presentation each way
+ * of asking gets, the bar, taking the switch back and asking again, and the
+ * debug slow-down (test_scene3d_prep.c). */
+int run_scene3d_prep_weights(void);
+int run_scene3d_prep_steps(void);
+int run_scene3d_prep_not_shown(void);
+int run_scene3d_prep_cancel(void);
+int run_scene3d_prep_ground(void);
+int run_scene3d_prep_presentation(void);
+int run_scene3d_prep_bar(void);
+int run_scene3d_prep_want(void);
+int run_scene3d_prep_slow(void);
+/* The 3D view's shared pipelines table: one making per device, waited for
+ * by everyone else, given up or failed (test_scene3d_shared_table.c). */
+int run_scene3d_shared_table_one_build(void);
+int run_scene3d_shared_table_claim_first(void);
+int run_scene3d_shared_table_dropped(void);
+int run_scene3d_shared_table_failed(void);
+int run_scene3d_shared_table_kept(void);
 /* What the mouse and the keys do to the 3D view's free camera, by each
  * host's rules (test_scene3d_freecam.c). */
 int run_scene3d_freecam(void);

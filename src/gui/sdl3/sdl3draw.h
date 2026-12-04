@@ -134,6 +134,52 @@ bool sdl3DrawScene3dMayBeAvailable(void);
 #define SDL3DRAW_SCENE3D_NEXT_START 1
 #define SDL3DRAW_SCENE3D_NEVER      2
 int  sdl3DrawScene3dWhyNot(void);
+/* The first making of the view in a run. With SetPrepareInFrames on (the
+   game, whose screens draw the bar and the loading screen), the first ask
+   of Available where the device's pipelines or the skin's models are still
+   to be made starts the making and says no, and the view is made over the
+   frames after until Available says yes; WhyNot says OK meanwhile and does
+   not start it. AvailableOnPress is Available for an ask that comes from a
+   press of the switch (the key, the menu, the controller, Settings): a
+   making it starts is shown by a slim bar over the 2D picture, which stays
+   up and playable, where Available's is shown by the full loading screen
+   (the setting already on when the menu or a game opened). The pipelines
+   are made on a thread of their own; the rest is done a small slice a
+   frame on this one.
+   Preparing is true while it is under way, and PrepareUnderBar while that
+   is under the bar. PrepareShow is what to draw for it now
+   (SCENE3D_PREP_SHOW_* of scene3d_prep.h). PrepareWant says whether the
+   switch still waits for it: under the bar, false takes the switch back,
+   the bar goes and the making finishes quietly; true brings the bar back.
+   The window's screens call PrepareSlice once a frame, which does the next
+   slice of work (behind the loading screen, none before the screen has
+   been drawn once), and PrepareShown once they have drawn the bar or the
+   screen; from then on until the making ends, and while a screen still
+   draws the loading screen, the keys, presses, text and wheel are dropped
+   from the event queue, and quit and the window's close pass. Under the
+   bar nothing is held back. PrepareStatus is the step under way
+   (SCENE3D_PREP_*, 0 for none) and how much of the whole is done.
+   PrepareTakeFailed is true once after it ended because the view cannot be
+   drawn here. A view that shows calls PrepareGroundDrawn after it draws, so
+   that the loading screen waits for its first ground, which the view
+   builds in its first frame as it always has: handing it to the builder's
+   threads behind the screen took longer, as the frames between drew the
+   view and the screen.
+   PrepareLogo is the main menu's logo on the window's renderer, or NULL.
+   WINBOLO_DEBUG_3D_PREP_SLOW=<milliseconds> makes each step last at least
+   that long, for watching it on a fast computer. */
+void sdl3DrawScene3dSetPrepareInFrames(bool on);
+bool sdl3DrawScene3dAvailableOnPress(void);
+bool sdl3DrawScene3dPreparing(void);
+bool sdl3DrawScene3dPrepareUnderBar(void);
+int  sdl3DrawScene3dPrepareShow(void);
+void sdl3DrawScene3dPrepareWant(bool wanted);
+void sdl3DrawScene3dPrepareSlice(void);
+void sdl3DrawScene3dPrepareShown(void);
+int  sdl3DrawScene3dPrepareStatus(float *progress);
+bool sdl3DrawScene3dPrepareTakeFailed(void);
+void sdl3DrawScene3dPrepareGroundDrawn(struct Scene3dView *view);
+SDL_Texture *sdl3DrawScene3dPrepareLogo(void);
 void sdl3DrawSetScene3d(bool on);
 bool sdl3DrawIsScene3d(void);
 struct Scene3dView *sdl3DrawScene3dView(void);

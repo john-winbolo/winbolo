@@ -87,6 +87,7 @@ extern "C" {
 #include "scene3d_inset.h"
 #include "scene3d_handover.h"
 #include "scene3d_freecam.h"
+#include "scene3d_prep.h"     /* SCENE3D_PREP_*: the loading screen's steps */
 #include "../../logviewer/game_view3d.h"  /* lv_view3dHandoverBack */
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
@@ -2029,15 +2030,56 @@ static bool s_view3dToldNever = false;
  * the setting and saves it. Where it is not, it says why and changes nothing:
  * the saved setting decides which renderer the next start makes, and only
  * the Settings dialog changes that. */
+/* Whether the switch turned the setting on to start the view's first making
+   under the bar, so that a view that turns out not to be drawable here puts
+   the setting back as the switch found it. */
+static bool s_view3dPrepTurnedOn = false;
+
 static void view3dToggle(void) {
+    if (sdl3DrawScene3dPreparing()) {
+        if (!sdl3DrawScene3dPrepareUnderBar()) {
+            /* While the loading screen is up the switch does nothing: its
+               key is held back with the other presses, and this is for the
+               ways in that read the key's state or the controller
+               directly. */
+            SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                         "3D view: the switch pressed while the view is made "
+                         "behind the loading screen; nothing done");
+            return;
+        }
+        /* Under the bar the switch takes the 3D view back, or asks for it
+           again: the bar follows the setting (view3dPrepareScreen), and the
+           preparing goes on either way, so that the next press after it is
+           done is instant. */
+        gameFrontView3d = !gameFrontView3d;
+        gameFrontSaveCurrentPrefs();
+        s_view3dPrepTurnedOn = gameFrontView3d;
+        sdl3DrawScene3dPrepareWant(gameFrontView3d);
+        return;
+    }
     /* The time of the press, for the log lines of the view's making after
        it: the first press of a run makes the view and its pipelines. */
     SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
                  "3D view: the switch pressed, turning it %s",
                  gameFrontView3d ? "off" : "on");
-    if (sdl3DrawScene3dAvailable()) {
+    /* Turning it off needs no view, so none is made to find out. */
+    if (gameFrontView3d && sdl3DrawScene3dMayBeAvailable()) {
+        gameFrontView3d = false;
+        gameFrontSaveCurrentPrefs();
+        return;
+    }
+    if (sdl3DrawScene3dAvailableOnPress()) {
         gameFrontView3d = !gameFrontView3d;
         gameFrontSaveCurrentPrefs();
+        return;
+    }
+    if (sdl3DrawScene3dPreparing()) {
+        /* Asking started the view's first making, under the bar: the
+           setting goes on now, and the view comes up once it is made, the
+           2D view staying up and playable meanwhile. */
+        gameFrontView3d = true;
+        gameFrontSaveCurrentPrefs();
+        s_view3dPrepTurnedOn = true;
         return;
     }
     s_view3dNoticeText = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER
@@ -2078,7 +2120,332 @@ extern "C" bool sdl3ImguiView3dSwitchEvent(const SDL_Event *ev) {
     return true;
 }
 
+/* The 3D view's loading screen, over whatever screen is up while the view
+ * is made for the first time in a run (sdl3DrawScene3dPreparing): the main
+ * menu's logo, "Preparing 3D view..." with the step under way under it, and
+ * a bar of how much is done, centred on a dimmed copy of the screen. It goes
+ * with a short fade once the view is made. */
+#define VIEW3D_PREP_FADE_MS 250
+static Uint64 s_view3dPrepFadeFrom = 0;
+static float  s_view3dPrepProgress = 0.0f;
+static int    s_view3dPrepStep     = 0;
+
+static const char *view3dPrepStepText(int step) {
+    switch (step) {
+    case SCENE3D_PREP_PIPELINES: return langGetText(STR_VIEW3D_PREP_PIPELINES);
+    case SCENE3D_PREP_MODELS:    return langGetText(STR_VIEW3D_PREP_MODELS);
+    case SCENE3D_PREP_IMAGES:    return langGetText(STR_VIEW3D_PREP_IMAGES);
+    case SCENE3D_PREP_GROUND:    return langGetText(STR_VIEW3D_PREP_GROUND);
+    default:                     return "";
+    }
+}
+
+/* A colour of the theme at alpha times its own. */
+static ImU32 view3dPrepColour(ImGuiCol which, float alpha) {
+    ImVec4 c = ImGui::GetStyle().Colors[which];
+    c.w *= alpha;
+    return ImGui::ColorConvertFloat4ToU32(c);
+}
+
+static void view3dPrepDraw(float alpha, int step, float progress) {
+    ImGuiIO &io = ImGui::GetIO();
+    const ImVec2 screen = io.DisplaySize;
+    if (screen.x < 1.0f || screen.y < 1.0f) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    /* The main menu's sizes: its scale for the window (dialogComputeScale),
+       its logo at three quarters of the picture's size times that scale, and
+       the screen's own font. */
+    const float s = dialogComputeScale((int)screen.x, (int)screen.y);
+    const float font = ImGui::GetFontSize();
+    const float titleSize = SDL_floorf(font * 1.5f);
+    const float stepSize = font;
+    ImFont *face = ImGui::GetFont();
+
+    /* The screen under it covered in the theme's window colour, opaque, so
+       the text reads over any map or window. */
+    ImVec4 back = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+    back.w = alpha;
+    dl->AddRectFilled(ImVec2(0.0f, 0.0f), screen,
+                      ImGui::ColorConvertFloat4ToU32(back));
+
+    SDL_Texture *logo = sdl3DrawScene3dPrepareLogo();
+    float logoW = 0.0f, logoH = 0.0f;
+    if (logo != nullptr) {
+        float nativeW = 0.0f, nativeH = 0.0f;
+        SDL_GetTextureSize(logo, &nativeW, &nativeH);
+        logoW = nativeW * 0.75f;
+        logoH = nativeH * 0.75f;
+        if (s > 1.05f) { logoW *= s; logoH *= s; }
+        /* Never wider than most of the window, nor taller than a third. */
+        float most = screen.x * 0.8f;
+        if (logoW > most) { logoH *= most / logoW; logoW = most; }
+        most = screen.y * 0.34f;
+        if (logoH > most) { logoW *= most / logoH; logoH = most; }
+        logoW = SDL_floorf(logoW);
+        logoH = SDL_floorf(logoH);
+    }
+
+    const char *title = langGetText(STR_VIEW3D_PREP_TITLE);
+    const char *what = view3dPrepStepText(step);
+    const ImVec2 titleExt = face->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, title);
+    const ImVec2 whatExt = face->CalcTextSizeA(stepSize, FLT_MAX, 0.0f, what);
+    const float barW = SDL_floorf(SDL_min(screen.x * 0.8f,
+                                          SDL_max(logoW, 360.0f * s)));
+    const float barH = SDL_max(6.0f, SDL_floorf(8.0f * s));
+    const float logoGap = logo != nullptr ? SDL_floorf(28.0f * s) : 0.0f;
+    const float lineGap = SDL_floorf(6.0f * s);
+    const float barGap = SDL_floorf(18.0f * s);
+    const float height = logoH + logoGap + titleExt.y + lineGap + whatExt.y +
+                         barGap + barH;
+    /* A little above the middle, where the eye goes first. */
+    float y = SDL_floorf((screen.y - height) * 0.45f);
+    if (y < 0.0f) y = 0.0f;
+    const float cx = screen.x * 0.5f;
+
+    if (logo != nullptr) {
+        ImVec2 at(SDL_floorf(cx - logoW * 0.5f), y);
+        dl->AddImage((ImTextureID)logo, at, ImVec2(at.x + logoW, at.y + logoH),
+                     ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                     IM_COL32(255, 255, 255, (int)(255.0f * alpha)));
+        y += logoH + logoGap;
+    }
+    dl->AddText(face, titleSize, ImVec2(SDL_floorf(cx - titleExt.x * 0.5f), y),
+                view3dPrepColour(ImGuiCol_Text, alpha), title);
+    y += titleExt.y + lineGap;
+    dl->AddText(face, stepSize, ImVec2(SDL_floorf(cx - whatExt.x * 0.5f), y),
+                view3dPrepColour(ImGuiCol_Text, 0.62f * alpha), what);
+    y += whatExt.y + barGap;
+
+    /* The bar: the theme's frame for the track, its check mark's blue for
+       what is done. */
+    const ImVec2 b0(SDL_floorf(cx - barW * 0.5f), y);
+    const ImVec2 b1(b0.x + barW, y + barH);
+    const float round = barH * 0.5f;
+    dl->AddRectFilled(b0, b1, view3dPrepColour(ImGuiCol_FrameBg, alpha), round);
+    if (progress < 0.0f) progress = 0.0f;
+    if (progress > 1.0f) progress = 1.0f;
+    const float fillW = SDL_floorf(barW * progress);
+    if (fillW >= 1.0f) {
+        dl->AddRectFilled(b0, ImVec2(b0.x + SDL_max(fillW, barH), b1.y),
+                          view3dPrepColour(ImGuiCol_CheckMark, alpha), round);
+    }
+    dl->AddRect(b0, b1, view3dPrepColour(ImGuiCol_Border, alpha), round);
+}
+
+/* Where the bar goes: across the top middle of the game's picture, clear of
+ * its panels. In the full screen layout that is between the build strip on
+ * the left and the status column on the right, along the top; the newswire
+ * is along the bottom. In the classic layout it is the top of the main view,
+ * beside the status panels. Elsewhere (the menu, the lobby) it is the top of
+ * the window, under the menu bar. Left, right and top, in ImGui's
+ * coordinates; true in a game. */
+static bool view3dPrepBarRegion(float *left, float *right, float *top) {
+    ImGuiIO &io = ImGui::GetIO();
+    *left = 0.0f;
+    *right = io.DisplaySize.x;
+    *top = (float)MENU_BAR_HEIGHT;
+    if (!s_view3dWasRunning) return false;
+    float rx = 0.0f, ry = 0.0f, rw = 0.0f, rh = 0.0f;
+    OverviewHudLayout hud;
+    if (sdl3DrawIsOverviewInWindow() &&
+        sdl3DrawGetOverviewInWindowRect(&rx, &ry, &rw, &rh) && rw > 1.0f) {
+        *left = rx;
+        *right = rx + rw;
+        *top = ry;
+        if (sdl3DrawGetOverviewHudLayout(&hud)) {
+            if (hud.buildW > 0.0f) *left = rx + hud.buildX + hud.buildW;
+            if (hud.columnW > 0.0f && rx + hud.columnX > *left) {
+                *right = rx + hud.columnX;
+            }
+        }
+        return true;
+    }
+    float gx = 0.0f, gy = 0.0f, gw = 0.0f, gh = 0.0f, tw = 0.0f, th = 0.0f;
+    float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+    if (sdl3DrawGetMainViewGameRect(&gx, &gy, &gw, &gh, &tw, &th) &&
+        sdl3DrawGameToRenderCoords(gx, gy, &x0, &y0) &&
+        sdl3DrawGameToRenderCoords(gx + gw, gy + gh, &x1, &y1) &&
+        x1 - x0 > 1.0f) {
+        *left = x0;
+        *right = x1;
+        *top = y0;
+    }
+    return true;
+}
+
+/* The slim bar over the 2D picture while the view is prepared under it: one
+ * line with "Preparing the 3D view" and the step under way, and a thin bar of
+ * how much is done, on a small panel in the theme's window colour across the
+ * top middle (view3dPrepBarRegion). In a game it is drawn under every ImGui
+ * window, so the message window, menus, popups and dialogs stay over it.
+ * Outside a game the screens (the menu, the lobby, the finder) are windows
+ * as large as the window, which would hide it, so it goes over them. It
+ * takes no input. */
+static void view3dPrepBarDraw(float alpha, int step, float progress) {
+    ImGuiIO &io = ImGui::GetIO();
+    if (io.DisplaySize.x < 1.0f || io.DisplaySize.y < 1.0f) return;
+    float left = 0.0f, right = 0.0f, top = 0.0f;
+    const bool inGame = view3dPrepBarRegion(&left, &right, &top);
+    const float s = dialogComputeScale((int)io.DisplaySize.x,
+                                       (int)io.DisplaySize.y);
+    ImFont *face = ImGui::GetFont();
+    const float font = ImGui::GetFontSize();
+    const char *title = langGetText(STR_VIEW3D_PREP_TITLE);
+    const char *what = view3dPrepStepText(step);
+    const ImVec2 titleExt = face->CalcTextSizeA(font, FLT_MAX, 0.0f, title);
+    const ImVec2 whatExt = face->CalcTextSizeA(font, FLT_MAX, 0.0f, what);
+    const float pad = SDL_floorf(8.0f * s);
+    const float gap = SDL_floorf(14.0f * s);
+    const float margin = SDL_floorf(8.0f * s);
+    const float barH = SDL_max(3.0f, SDL_floorf(4.0f * s));
+    const float lineGap = SDL_floorf(5.0f * s);
+    /* As wide as its line needs, at least 280 and at most 520 (at the
+       window's scale), and never wider than the clear part of the top. */
+    float width = titleExt.x + gap + whatExt.x + pad * 2.0f;
+    width = SDL_max(width, 280.0f * s);
+    width = SDL_min(width, 520.0f * s);
+    width = SDL_min(width, right - left - margin * 2.0f);
+    if (width < 40.0f) return;
+    width = SDL_ceilf(width);
+    /* Where the line does not fit (the Deck's larger text over its narrower
+       view), the step goes on a line of its own under the title. */
+    const bool twoLines = titleExt.x + gap + whatExt.x + pad * 2.0f > width;
+    const float textH = twoLines ? titleExt.y + whatExt.y
+                                 : SDL_max(titleExt.y, whatExt.y);
+    const float height = pad + textH + lineGap + barH + pad;
+    const ImVec2 p0(SDL_floorf((left + right - width) * 0.5f),
+                    SDL_floorf(top + margin));
+    const ImVec2 p1(p0.x + width, p0.y + height);
+    ImDrawList *dl = inGame ? ImGui::GetBackgroundDrawList()
+                            : ImGui::GetForegroundDrawList();
+    const float round = SDL_floorf(5.0f * s);
+    dl->AddRectFilled(p0, p1, view3dPrepColour(ImGuiCol_WindowBg, 0.9f * alpha),
+                      round);
+    dl->AddRect(p0, p1, view3dPrepColour(ImGuiCol_Border, alpha), round);
+    /* The line, clipped to the panel where the window is narrow. */
+    dl->PushClipRect(ImVec2(p0.x + pad, p0.y), ImVec2(p1.x - pad, p1.y), true);
+    const float y = p0.y + pad;
+    dl->AddText(face, font, ImVec2(p0.x + pad, y),
+                view3dPrepColour(ImGuiCol_Text, alpha), title);
+    const ImVec2 whatAt = twoLines
+                              ? ImVec2(p0.x + pad, y + titleExt.y)
+                              : ImVec2(p0.x + pad + titleExt.x + gap, y);
+    dl->AddText(face, font, whatAt,
+                view3dPrepColour(ImGuiCol_Text, 0.62f * alpha), what);
+    dl->PopClipRect();
+    /* The bar: the theme's frame for the track, its check mark's blue for
+       what is done. */
+    const ImVec2 b0(p0.x + pad, y + textH + lineGap);
+    const ImVec2 b1(p1.x - pad, b0.y + barH);
+    const float barRound = barH * 0.5f;
+    dl->AddRectFilled(b0, b1, view3dPrepColour(ImGuiCol_FrameBg, alpha),
+                      barRound);
+    if (progress < 0.0f) progress = 0.0f;
+    if (progress > 1.0f) progress = 1.0f;
+    const float fillW = SDL_floorf((b1.x - b0.x) * progress);
+    if (fillW >= 1.0f) {
+        dl->AddRectFilled(b0, ImVec2(b0.x + SDL_max(fillW, barH), b1.y),
+                          view3dPrepColour(ImGuiCol_CheckMark, alpha),
+                          barRound);
+    }
+}
+
+/* What was drawn for the preparation in the last frame
+   (SCENE3D_PREP_SHOW_*), for the fade after it ends. */
+static int s_view3dPrepShown = SCENE3D_PREP_SHOW_NONE;
+
+/* Once a frame, from every screen of the game, last in its ImGui frame: the
+ * next slice of the view's first making, then the bar or the loading screen
+ * over the frame. Also their fade once the view is made, and the setting put
+ * back where the view cannot be drawn after all. Under the bar it follows
+ * the setting: taken back however it was (the key, the menu, Settings), the
+ * bar goes and the preparing finishes quietly. */
+static void view3dPrepareScreen(void) {
+    /* Whether the preparation under way is under the bar, kept for its
+       failure. */
+    static bool underBar = false;
+    const bool was = sdl3DrawScene3dPreparing();
+    if (was) {
+        underBar = sdl3DrawScene3dPrepareUnderBar();
+        if (underBar) {
+            sdl3DrawScene3dPrepareWant(gameFrontView3d);
+        }
+        /* Behind the loading screen the slice is small, and the pipelines
+           are made on a thread of their own. */
+        sdl3DrawScene3dPrepareSlice();
+    }
+    const bool now = sdl3DrawScene3dPreparing();
+    if (sdl3DrawScene3dPrepareTakeFailed()) {
+        /* The existing "not available" handling takes over: the switch's
+           notice, and the setting as the switch found it. Under the bar a
+           press turned it on, whichever way it came (the key, the menu,
+           Settings, the Log Viewer or the map editor in the window), so it
+           goes off again rather than staying on where it cannot be
+           drawn. */
+        if ((s_view3dPrepTurnedOn || underBar) && gameFrontView3d) {
+            gameFrontView3d = false;
+            gameFrontSaveCurrentPrefs();
+            s_view3dNoticeText = kView3dNever;
+            s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
+            s_view3dToldNever = true;
+        }
+        s_view3dPrepTurnedOn = false;
+        underBar = false;
+        s_view3dPrepFadeFrom = 0;
+        s_view3dPrepShown = SCENE3D_PREP_SHOW_NONE;
+        return;
+    }
+    float alpha = 1.0f;
+    int show = sdl3DrawScene3dPrepareShow();
+    if (now) {
+        s_view3dPrepStep = sdl3DrawScene3dPrepareStatus(&s_view3dPrepProgress);
+        s_view3dPrepFadeFrom = 0;
+        s_view3dPrepShown = show;
+        if (show == SCENE3D_PREP_SHOW_NONE) return;
+    } else {
+        if (was) {
+            /* Made: the bar full, then the fade over the first frames of the
+               view. Made quietly, after the switch was taken back, nothing
+               shows. */
+            s_view3dPrepTurnedOn = false;
+            underBar = false;
+            s_view3dPrepProgress = 1.0f;
+            s_view3dPrepFadeFrom =
+                s_view3dPrepShown != SCENE3D_PREP_SHOW_NONE ? SDL_GetTicks() : 0;
+        }
+        if (s_view3dPrepFadeFrom == 0) return;
+        Uint64 gone = SDL_GetTicks() - s_view3dPrepFadeFrom;
+        if (gone >= VIEW3D_PREP_FADE_MS) {
+            s_view3dPrepFadeFrom = 0;
+            s_view3dPrepShown = SCENE3D_PREP_SHOW_NONE;
+            return;
+        }
+        alpha = 1.0f - (float)gone / (float)VIEW3D_PREP_FADE_MS;
+        show = s_view3dPrepShown;
+    }
+    if (show == SCENE3D_PREP_SHOW_BAR) {
+        view3dPrepBarDraw(alpha, s_view3dPrepStep, s_view3dPrepProgress);
+        if (now) sdl3DrawScene3dPrepareShown();
+        return;
+    }
+    if (now) {
+        /* The keys and the controller's buttons belong to the screen for the
+           next frame, so the navigation of what is under it does not move or
+           press anything: the presses are dropped from the event queue, but
+           the ImGui backend reads the controller's buttons directly. Taking
+           the focus instead would close a popup open under the screen. */
+        const ImGuiID owner = ImHashStr("##view3dPrepare");
+        for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_Gamepad_END;
+             key++) {
+            ImGui::SetKeyOwner((ImGuiKey)key, owner);
+        }
+    }
+    view3dPrepDraw(alpha, s_view3dPrepStep, s_view3dPrepProgress);
+    if (now) sdl3DrawScene3dPrepareShown();
+}
+
 extern "C" void sdl3ImguiView3dSwitchNotice(void) {
+    view3dPrepareScreen();
     if (s_view3dNoticeText == nullptr || SDL_GetTicks() >= s_view3dNoticeUntil) {
         return;
     }
@@ -2103,9 +2470,20 @@ extern "C" bool view3dSettingOn(void) {
 }
 
 extern "C" void view3dSettingSet(bool on) {
-    if (gameFrontView3d == on || !sdl3DrawScene3dAvailable()) return;
+    if (gameFrontView3d == on) return;
+    if (on) {
+        /* The first ask may start the view's making under the bar: the
+           setting goes on, and the view comes up once made. */
+        if (!sdl3DrawScene3dAvailableOnPress()) {
+            if (!sdl3DrawScene3dPreparing()) return;
+            s_view3dPrepTurnedOn = true;
+        }
+    } else if (!sdl3DrawScene3dMayBeAvailable()) {
+        return;
+    }
     gameFrontView3d = on;
     gameFrontSaveCurrentPrefs();
+    sdl3DrawScene3dPrepareWant(on);
 }
 
 extern "C" bool view3dSettingIsSwitchPress(const SDL_Event *ev) {
@@ -2314,7 +2692,7 @@ static void view3dFrame(ClientSim *cs) {
     bool asked = running && gameFrontView3d && view3dOffered();
     const char *why = nullptr;
     bool unavailable = false;
-    if (asked && !sdl3DrawScene3dAvailable()) {
+    if (asked && !sdl3DrawScene3dAvailable() && !sdl3DrawScene3dPreparing()) {
         unavailable = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
         why = unavailable
                   ? kView3dNever
@@ -2335,7 +2713,10 @@ static void view3dFrame(ClientSim *cs) {
         if (asked) s_view3dNoticeUntil = 0;
     }
 
-    bool want = asked && why == nullptr;
+    /* While the view is made behind the loading screen it comes up once it
+       can draw (the screen's last step waits for its ground). */
+    bool want = asked && why == nullptr &&
+                (!sdl3DrawScene3dPreparing() || sdl3DrawScene3dAvailable());
     if (want && !s_view3dOpened) {
         /* The first 3D frame of a game: the camera goes where the setting
            says a game opens, and stays the player's to move after that. */
@@ -14347,6 +14728,11 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     }
 
 
+    /* The 3D view's loading screen, over everything of the frame. */
+#if defined(WINBOLO_SCENE3D)
+    view3dPrepareScreen();
+#endif
+
     /* Controller text entry: bring up Steam's floating keyboard or ours (or
        neither) for this frame and draw / inject ours if it is up. */
     keyboardUpdate();
@@ -15032,7 +15418,9 @@ bool sdl3ImguiWantsKeyboard(void) {
     st.textInputActive             = io.WantTextInput;
     st.blockingModalOpen           = infoPanelsBlock || playersPanelBlocks ||
                                      s_sendMsgPanelFocused ||
-                                     s_showSettings || s_brainSettingsOpen;
+                                     s_showSettings || s_brainSettingsOpen ||
+                                     (sdl3DrawScene3dPreparing() &&
+                                      !sdl3DrawScene3dPrepareUnderBar());
     /* Every popup currently on the stack is blocking (menu-bar dropdowns and
        the password / change-name / key-setup / pause / quick-chat modals).
        The transient notifications — alliance request and vote widgets — are

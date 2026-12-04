@@ -68,6 +68,7 @@
 #include "scene3d/scene3d_compass.h"
 #include "scene3d_skin_host.h"
 #include "scene3d/scene3d_skin_share.h"
+#include "scene3d/scene3d_prep.h"
 #include "scene3d/scene3d_models.h"  /* scene3dTankPictureCompose */
 #include "scene3d/scene3d_palette.h" /* SCENE3D_PAL_TANK_FLAG_BACKING */
 #include "flags.h"                   /* flagsRasterize */
@@ -233,6 +234,75 @@ static Scene3dSkinHost gScene3dSkin;
    could be made. */
 static bool          gScene3dTried      = FALSE;
 static bool          gScene3dWorks      = FALSE;
+/* The first making of the view (scene3d_prep.h,
+   sdl3DrawScene3dPrepareSlice), under the bar or behind the loading screen:
+   its state, the pipelines being made on this thread where no thread of
+   their own could be had, the next of the skin's files to read and how many
+   there are, whether the view has been told of the skin, and when it
+   began. */
+static Scene3dPrep       gPrep;
+static Scene3dGpuMaking *gPrepMaking   = NULL;
+static int               gPrepFile     = 0;
+static int               gPrepFiles    = 0;
+static bool              gPrepSynced   = FALSE;
+static bool              gPrepImagesRead = FALSE;
+static Uint64            gPrepBeganNs  = 0;
+/* The pipelines made on a thread of their own, as the map preview and the
+   Log Viewer make their views: SDL's GPU device takes shaders and pipelines
+   made on any thread, and a command buffer used on the thread that acquired
+   it. The thread writes how much is made (in thousandths) and, last, its
+   result; this thread reads them and asks it to stop. Joined before the
+   device goes. */
+typedef struct PrepMaker {
+  SDL_Thread    *thread;
+  SDL_GPUDevice *device;
+  Uint32         slowMs;    /* WINBOLO_DEBUG_3D_PREP_SLOW, read here */
+  SDL_AtomicInt  stop;      /* 1: let go of what is made, at the next piece */
+  SDL_AtomicInt  made;      /* thousandths made */
+  SDL_AtomicInt  result;    /* PREP_MAKER_* */
+} PrepMaker;
+#define PREP_MAKER_UNDER_WAY 0
+#define PREP_MAKER_MADE      1
+#define PREP_MAKER_NOT_MADE  2
+static PrepMaker         gPrepMaker;
+/* The making's own thread could not be had: the pipelines are made here, a
+   piece a frame, as before there was one. */
+static bool              gPrepMakerHere = FALSE;
+/* The step under way when the last slice ran and when it began, for
+   WINBOLO_DEBUG_3D_PREP_SLOW, which is read once (gPrepSlowRead). */
+static int               gPrepStepSeen   = 0;
+static Uint64            gPrepStepSinceMs = 0;
+static Uint32            gPrepSlowMs    = 0;
+static bool              gPrepSlowRead  = FALSE;
+/* For the debug lines on what the preparation cost the window: the frames
+   drawn while it was under way and the longest of them, when the last
+   frame's slice ran, and the press, kept until the first 3D frame after
+   it. */
+static int               gPrepFrames    = 0;
+static Uint64            gPrepLongestNs = 0;
+static Uint64            gPrepFrameNs   = 0;
+static Uint64            gPrepPressNs   = 0;
+static Uint64            gPrepReadyNs   = 0;
+/* When the loading screen was last drawn: the presses are dropped only while
+   that is recent, so a screen of the game that does not draw it is not left
+   deaf. */
+static Uint64            gPrepSeenNs   = 0;
+#define SCENE3D_PREP_DEAF_NS (500u * 1000000u)
+/* It ended this run because the view cannot be drawn here, not yet taken
+   (sdl3DrawScene3dPrepareTakeFailed). */
+static bool              gPrepFailed   = FALSE;
+/* Whether the window's screens draw the loading screen and so may have the
+   view made over frames; false, the first ask makes it at once. */
+static bool              gPrepInFrames = FALSE;
+/* The event filter there was before the screen put its own on, called for
+   what the screen lets through. */
+static bool              gPrepFiltering = FALSE;
+static SDL_EventFilter   gPrepOldFilter = NULL;
+static void             *gPrepOldFilterData = NULL;
+/* The main menu's logo, for the screen: made on the window's renderer the
+   first time it is drawn, and let go of with that renderer. */
+static SDL_Texture      *gPrepLogo      = NULL;
+static bool              gPrepLogoTried = FALSE;
 /* A picture of the scene asked for and not yet saved, and how the last one
    went: 1 saved, -1 failed, 0 nothing to tell. */
 static char          gScene3dPicturePath[FILENAME_MAX] = "";
@@ -2200,15 +2270,44 @@ SDL_GPUDevice *sdl3DrawGetGpuDevice(void) {
 static void scene3dMakeView(void);
 #endif
 
-bool sdl3DrawScene3dAvailable(void) {
 #if defined(WINBOLO_SCENE3D)
+static bool scene3dPrepBegin(bool pressed);
+
+/* Available, for an ask that came from a press of the switch (pressed) or
+   from a screen that wants the view because the setting is on. */
+static bool scene3dAvailableFor(bool pressed) {
   if (gGpuDevice == NULL || gRenderer == NULL) return false;
+  /* Being made behind the loading screen: there from its ground on, when
+     the view that shows is drawn for the first time. Under the bar: there
+     once it is made. */
+  if (scene3dPrepRunning(&gPrep)) {
+    return gPrep.step >= SCENE3D_PREP_GROUND && gScene3dWorks;
+  }
   /* A device is not enough: the view has shaders for Vulkan, Direct3D 12
      and Metal devices only, and a device may lack something else it needs.
      Making the view is the test, made once; the view is kept for the first
-     3D frame. */
-  if (!gScene3dTried) scene3dMakeView();
+     3D frame. Where the window's screens show the preparation and there is
+     real work to do, it is made over the next frames instead, under the bar
+     or behind the loading screen, and is not there until then. */
+  if (!gScene3dTried) {
+    if (gPrepInFrames && scene3dPrepBegin(pressed)) return false;
+    scene3dMakeView();
+  }
   return gScene3dWorks;
+}
+#endif
+
+bool sdl3DrawScene3dAvailable(void) {
+#if defined(WINBOLO_SCENE3D)
+  return scene3dAvailableFor(false);
+#else
+  return false;
+#endif
+}
+
+bool sdl3DrawScene3dAvailableOnPress(void) {
+#if defined(WINBOLO_SCENE3D)
+  return scene3dAvailableFor(true);
 #else
   return false;
 #endif
@@ -2225,6 +2324,13 @@ bool sdl3DrawScene3dMayBeAvailable(void) {
 
 int sdl3DrawScene3dWhyNot(void) {
 #if defined(WINBOLO_SCENE3D)
+  /* Being made, or not tried yet where it would be made behind the loading
+     screen: nothing says it cannot be, and asking why not does not start
+     the making (Settings asks every frame, with the view off). */
+  if (gGpuDevice != NULL && gRenderer != NULL &&
+      (scene3dPrepRunning(&gPrep) || (!gScene3dTried && gPrepInFrames))) {
+    return SDL3DRAW_SCENE3D_OK;
+  }
   if (sdl3DrawScene3dAvailable()) return SDL3DRAW_SCENE3D_OK;
   /* The plain renderer, with no GPU one tried: a start with the setting on
      tries it. Anything else has been tried at this start and failed. */
@@ -2370,6 +2476,527 @@ static void scene3dMakeView(void) {
                 SDL_GetGPUDeviceDriver(gGpuDevice));
   }
 }
+/* ---- the first making of the view, under the bar or behind the loading
+   screen ---- */
+
+/* How long the main thread's share of the work may run in one frame: the
+   skin's files are read a batch at a time within it. Under the bar the 2D
+   game is drawn and played in the same frames, so its share is small;
+   behind the loading screen it may take more of each frame. A file that
+   takes longer still runs to its end. */
+#define SCENE3D_PREP_SLICE_BAR_NS    (4u * 1000000u)
+#define SCENE3D_PREP_SLICE_SCREEN_NS (16u * 1000000u)
+
+/* What the screen lets through: everything but the presses, keys, text and
+   wheel that would act on what is under it. Quit and the window's close
+   pass, and so do the releases, so that nothing is left held. */
+static bool SDLCALL scene3dPrepFilter(void *data, SDL_Event *ev) {
+  (void)data;
+  bool shown = SDL_GetTicksNS() - gPrepSeenNs < SCENE3D_PREP_DEAF_NS;
+  switch (shown ? ev->type : 0u) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_TEXT_EDITING:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_PEN_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+      return false;
+    default:
+      break;
+  }
+  return gPrepOldFilter != NULL ? gPrepOldFilter(gPrepOldFilterData, ev)
+                                : true;
+}
+
+static void scene3dPrepFilterOn(void) {
+  if (gPrepFiltering) return;
+  gPrepOldFilter = NULL;
+  gPrepOldFilterData = NULL;
+  SDL_GetEventFilter(&gPrepOldFilter, &gPrepOldFilterData);
+  SDL_SetEventFilter(scene3dPrepFilter, NULL);
+  gPrepFiltering = TRUE;
+}
+
+static void scene3dPrepFilterOff(void) {
+  if (!gPrepFiltering) return;
+  SDL_SetEventFilter(gPrepOldFilter, gPrepOldFilterData);
+  gPrepOldFilter = NULL;
+  gPrepOldFilterData = NULL;
+  gPrepFiltering = FALSE;
+}
+
+/* The making of the pipelines on their own thread: a piece at a time, how
+   much is made written after each, until they are all made or it is asked
+   to stop. With WINBOLO_DEBUG_3D_PREP_SLOW each piece is held back until
+   its share of that time has gone. Ends by handing what was made to the
+   device (scene3dGpuMakingEnd), or letting go of it when stopped. */
+static int SDLCALL scene3dPrepMakerMain(void *data) {
+  PrepMaker *pm = (PrepMaker *)data;
+  Uint64 began = SDL_GetTicks();
+  Scene3dGpuMaking *m = scene3dViewMakingBegin(pm->device);
+  bool done = m == NULL;
+  bool made = true;
+  while (!done && SDL_GetAtomicInt(&pm->stop) == 0) {
+    done = scene3dGpuMakingStep(m, 0);
+    float share = scene3dGpuMakingDone(m);
+    SDL_SetAtomicInt(&pm->made, (int)(share * 1000.0f));
+    while (pm->slowMs > 0 && SDL_GetAtomicInt(&pm->stop) == 0 &&
+           (float)(SDL_GetTicks() - began) < share * (float)pm->slowMs) {
+      SDL_Delay(5);
+    }
+  }
+  /* None to make: made meanwhile (the view's own making then finds them),
+     or no memory for the making, when the view makes them itself as it
+     always did. */
+  if (m != NULL) {
+    made = scene3dGpuMakingEnd(m);
+  }
+  if (made) {
+    SDL_SetAtomicInt(&pm->made, 1000);
+  }
+  SDL_SetAtomicInt(&pm->result, made ? PREP_MAKER_MADE : PREP_MAKER_NOT_MADE);
+  return 0;
+}
+
+/* Starts the pipelines' thread; false where no thread can be had, when they
+   are made on this one a piece a frame. */
+static bool scene3dPrepMakerStart(void) {
+  SDL_zero(gPrepMaker);
+  gPrepMaker.device = gGpuDevice;
+  gPrepMaker.slowMs = gPrepSlowMs;
+  gPrepMaker.thread =
+      SDL_CreateThread(scene3dPrepMakerMain, "3D view pipelines", &gPrepMaker);
+  if (gPrepMaker.thread == NULL) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_RENDER,
+                "3D view: no thread for the pipelines (%s); they are made "
+                "a piece a frame",
+                SDL_GetError());
+    return false;
+  }
+  return true;
+}
+
+/* Waits for the pipelines' thread, asked to stop first where stop is set:
+   at most the one piece it is making. */
+static void scene3dPrepMakerJoin(bool stop) {
+  if (gPrepMaker.thread == NULL) return;
+  if (stop) SDL_SetAtomicInt(&gPrepMaker.stop, 1);
+  SDL_WaitThread(gPrepMaker.thread, NULL);
+  gPrepMaker.thread = NULL;
+}
+
+/* Starts the making where the pipelines or the skin's models are still to
+   be made, shown by the bar where the ask came from a press and by the
+   loading screen where it did not; false, with nothing started, where both
+   are held and making the view at once takes no time to speak of. */
+static bool scene3dPrepBegin(bool pressed) {
+  bool pipelines = !scene3dViewDeviceReady(gGpuDevice);
+  bool models = !scene3dSkinHostModelsHeld();
+  int show = scene3dPrepPresentation(!pipelines, !models, pressed);
+  if (show == SCENE3D_PREP_SHOW_NONE) {
+    return false;
+  }
+  if (!gPrepSlowRead) {
+    /* A check for a computer too fast to see the preparation:
+       WINBOLO_DEBUG_3D_PREP_SLOW=<milliseconds> makes each of its steps
+       last at least that long (scene3dPrepSlowParse). No effect unset. */
+    gPrepSlowRead = TRUE;
+    gPrepSlowMs = scene3dPrepSlowParse(SDL_getenv("WINBOLO_DEBUG_3D_PREP_SLOW"));
+    if (gPrepSlowMs > 0) {
+      SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                   "3D view: each step of the preparation lasts at least "
+                   "%u ms (WINBOLO_DEBUG_3D_PREP_SLOW)",
+                   (unsigned)gPrepSlowMs);
+    }
+  }
+  scene3dPrepStart(&gPrep, show, pipelines, models);
+  gPrepMaking = NULL;
+  gPrepMakerHere = FALSE;
+  gPrepFile = 0;
+  gPrepFiles = 0;
+  gPrepSynced = FALSE;
+  gPrepImagesRead = FALSE;
+  gPrepFailed = FALSE;
+  gPrepBeganNs = SDL_GetTicksNS();
+  gPrepPressNs = gPrepBeganNs;
+  gPrepReadyNs = 0;
+  gPrepStepSeen = 0;
+  gPrepStepSinceMs = 0;
+  gPrepFrames = 0;
+  gPrepLongestNs = 0;
+  gPrepFrameNs = 0;
+  if (pipelines && !scene3dPrepMakerStart()) {
+    gPrepMakerHere = TRUE;
+  }
+  SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+               "3D view: prepared over the next frames %s (pipelines %s, "
+               "skin models %s)",
+               show == SCENE3D_PREP_SHOW_BAR
+                   ? "under the bar, the 2D view staying up"
+                   : "behind the loading screen",
+               pipelines ? (gPrepMakerHere ? "to make here" : "to make on "
+                                                              "their own thread")
+                         : "made",
+               models ? "to read" : "read");
+  return true;
+}
+
+/* The end of the making, done or not, with what it cost the window. */
+static void scene3dPrepEnded(const char *how) {
+  scene3dPrepFilterOff();
+  Uint64 now = SDL_GetTicksNS();
+  SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+               "3D view: the %s %s after %.1f ms; %d frames drawn meanwhile, "
+               "the longest %.1f ms",
+               gPrep.show == SCENE3D_PREP_SHOW_BAR ? "preparing under the bar"
+                                                   : "loading screen",
+               how, (double)(now - gPrepBeganNs) / 1.0e6, gPrepFrames,
+               (double)gPrepLongestNs / 1.0e6);
+  gPrepReadyNs = now;
+}
+
+/* The view cannot be drawn here: the making ends, and the screen goes. */
+static void scene3dPrepCannot(void) {
+  gScene3dTried = TRUE;
+  gScene3dWorks = FALSE;
+  WB_LOG_WARN(WB_LOG_CAT_GUI,
+              "the 3D view cannot be drawn on the %s GPU driver; the "
+              "classic view is used",
+              SDL_GetGPUDeviceDriver(gGpuDevice));
+  scene3dPrepFail(&gPrep);
+  gPrepFailed = TRUE;
+  gPrepPressNs = 0;
+  scene3dPrepEnded("went: the view cannot be drawn");
+}
+
+/* Lets go of the making with nothing finished: the window or its device is
+   going. The pipelines' thread is stopped and waited for, as what it makes
+   is on the device. The next ask starts it again. */
+static void scene3dPrepDrop(void) {
+  scene3dPrepMakerJoin(true);
+  if (gPrepMaking != NULL) {
+    scene3dGpuMakingEnd(gPrepMaking);
+    gPrepMaking = NULL;
+  }
+  if (scene3dPrepRunning(&gPrep)) {
+    scene3dPrepEnded("let go of");
+  }
+  scene3dPrepCancel(&gPrep);
+  scene3dPrepFilterOff();
+  gPrepPressNs = 0;
+}
+
+/* The view itself, on pipelines already made: a millisecond or two. False,
+   with the making ended, where it cannot be made. */
+static bool scene3dPrepMakeView(void) {
+  if (gScene3dView != NULL) return true;
+  gScene3dTried = TRUE;
+  gScene3dView = scene3dViewCreate(gGpuDevice, gRenderer);
+  gScene3dWorks = gScene3dView != NULL;
+  gScene3dHaveTiles = FALSE;
+  scene3dSkinHostForget(&gScene3dSkin);
+  gScene3dLastNs = 0;
+  if (!gScene3dWorks) {
+    scene3dPrepCannot();
+    return false;
+  }
+  return true;
+}
+
+/* The pipelines: made on their own thread, and this frame only reads how
+   far it has got, until it is done and the view is made on them. Where no
+   thread could be had, a piece a frame here. */
+static void scene3dPrepPipelines(Uint64 sinceMs) {
+  bool done = true, made = true;
+  if (!gPrepMakerHere) {
+    int result = SDL_GetAtomicInt(&gPrepMaker.result);
+    scene3dPrepSetWithin(&gPrep,
+                         (float)SDL_GetAtomicInt(&gPrepMaker.made) / 1000.0f);
+    if (gPrepMaker.thread != NULL && result == PREP_MAKER_UNDER_WAY) return;
+    scene3dPrepMakerJoin(false);
+    made = result != PREP_MAKER_NOT_MADE;
+  } else {
+    if (gPrepMaking == NULL && !scene3dViewDeviceReady(gGpuDevice)) {
+      gPrepMaking = scene3dViewMakingBegin(gGpuDevice);
+    }
+    if (gPrepMaking != NULL) {
+      /* 1 ms: one piece, or a short look at another drawer's making. */
+      done = scene3dGpuMakingStep(gPrepMaking, 1000000u);
+      scene3dPrepSetWithin(&gPrep,
+                           scene3dPrepSlowWithin(
+                               scene3dGpuMakingDone(gPrepMaking), sinceMs,
+                               gPrepSlowMs));
+      if (done) {
+        made = scene3dGpuMakingEnd(gPrepMaking);
+        gPrepMaking = NULL;
+      }
+    }
+    if (done && made && !scene3dPrepSlowDone(sinceMs, gPrepSlowMs)) return;
+  }
+  if (!done) return;
+  if (!made) {
+    scene3dPrepCannot();
+    return;
+  }
+  if (scene3dPrepMakeView()) scene3dPrepNext(&gPrep);
+}
+
+/* The skin's models: the view told of the skin (its trees and look), then
+   its files read a batch a frame, into the skin every view of it shares. */
+static void scene3dPrepModels(Uint64 began, Uint64 budgetNs, Uint64 sinceMs) {
+  if (!gPrepSynced) {
+    scene3dSkinHostSync(&gScene3dSkin, gScene3dView, "game");
+    gPrepSynced = TRUE;
+    gPrepFiles = scene3dViewSkinFiles(gScene3dView);
+    gPrepFile = 0;
+    /* The sync is a slice of its own. */
+    return;
+  }
+  while (gPrepFile < gPrepFiles && SDL_GetTicksNS() - began < budgetNs) {
+    scene3dViewWarmSkinFile(gScene3dView, gPrepFile++);
+  }
+  scene3dPrepSetWithin(&gPrep,
+                       scene3dPrepSlowWithin(
+                           gPrepFiles > 0 ? (float)gPrepFile / (float)gPrepFiles
+                                          : 1.0f,
+                           sinceMs, gPrepSlowMs));
+  if (gPrepFile >= gPrepFiles && scene3dPrepSlowDone(sinceMs, gPrepSlowMs)) {
+    scene3dPrepNext(&gPrep);
+  }
+}
+
+/* The skin's ground, sky and piece images, for the game's view. */
+static void scene3dPrepImages(Uint64 sinceMs) {
+  if (!gPrepSynced) {
+    scene3dSkinHostSync(&gScene3dSkin, gScene3dView, "game");
+    gPrepSynced = TRUE;
+    return;
+  }
+  if (!gPrepImagesRead) {
+    scene3dViewPrepareImages(gScene3dView);
+    gPrepImagesRead = TRUE;
+  }
+  scene3dPrepSetWithin(&gPrep, scene3dPrepSlowWithin(1.0f, sinceMs,
+                                                     gPrepSlowMs));
+  if (scene3dPrepSlowDone(sinceMs, gPrepSlowMs)) {
+    scene3dPrepNext(&gPrep);
+  }
+}
+#endif /* WINBOLO_SCENE3D */
+
+void sdl3DrawScene3dSetPrepareInFrames(bool on) {
+#if defined(WINBOLO_SCENE3D)
+  gPrepInFrames = on;
+#else
+  (void)on;
+#endif
+}
+
+bool sdl3DrawScene3dPreparing(void) {
+#if defined(WINBOLO_SCENE3D)
+  return scene3dPrepRunning(&gPrep);
+#else
+  return false;
+#endif
+}
+
+int sdl3DrawScene3dPrepareShow(void) {
+#if defined(WINBOLO_SCENE3D)
+  return scene3dPrepShowNow(&gPrep);
+#else
+  return 0;
+#endif
+}
+
+bool sdl3DrawScene3dPrepareUnderBar(void) {
+#if defined(WINBOLO_SCENE3D)
+  return scene3dPrepRunning(&gPrep) && gPrep.show == SCENE3D_PREP_SHOW_BAR;
+#else
+  return false;
+#endif
+}
+
+void sdl3DrawScene3dPrepareWant(bool wanted) {
+#if defined(WINBOLO_SCENE3D)
+  if (!scene3dPrepRunning(&gPrep) || gPrep.wanted == wanted) return;
+  scene3dPrepSetWanted(&gPrep, wanted);
+  if (gPrep.show == SCENE3D_PREP_SHOW_BAR) {
+    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                 wanted ? "3D view: the switch pressed again while it is "
+                          "prepared; the bar is back at %.0f%%"
+                        : "3D view: the switch taken back while it is "
+                          "prepared, at %.0f%%; the preparing goes on "
+                          "quietly",
+                 (double)(scene3dPrepProgress(&gPrep) * 100.0f));
+    /* The time to the first 3D frame is from the press that wants it. */
+    gPrepPressNs = wanted ? SDL_GetTicksNS() : 0;
+  }
+#else
+  (void)wanted;
+#endif
+}
+
+void sdl3DrawScene3dPrepareSlice(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (!scene3dPrepRunning(&gPrep)) return;
+  if (gGpuDevice == NULL || gRenderer == NULL) {
+    scene3dPrepDrop();
+    return;
+  }
+  Uint64 began = SDL_GetTicksNS();
+  /* The frame just drawn, from the last slice to this one. */
+  if (gPrepFrameNs != 0 && began > gPrepFrameNs) {
+    Uint64 frame = began - gPrepFrameNs;
+    gPrepFrames++;
+    if (frame > gPrepLongestNs) gPrepLongestNs = frame;
+  }
+  gPrepFrameNs = began;
+  /* Behind the loading screen nothing is done before the screen has been
+     drawn once, so that it is the first thing seen. */
+  if (!scene3dPrepMayWork(&gPrep)) return;
+  Uint64 nowMs = SDL_GetTicks();
+  if (gPrep.step != gPrepStepSeen) {
+    gPrepStepSeen = gPrep.step;
+    gPrepStepSinceMs = nowMs;
+  }
+  Uint64 sinceMs = nowMs - gPrepStepSinceMs;
+  Uint64 budget = gPrep.show == SCENE3D_PREP_SHOW_BAR
+                      ? SCENE3D_PREP_SLICE_BAR_NS
+                      : SCENE3D_PREP_SLICE_SCREEN_NS;
+  switch (gPrep.step) {
+    case SCENE3D_PREP_PIPELINES:
+      scene3dPrepPipelines(sinceMs);
+      break;
+    case SCENE3D_PREP_MODELS:
+      /* With the pipelines made before (a map preview's), the view is made
+         here. */
+      if (scene3dPrepMakeView()) scene3dPrepModels(began, budget, sinceMs);
+      break;
+    case SCENE3D_PREP_IMAGES:
+      if (scene3dPrepMakeView()) scene3dPrepImages(sinceMs);
+      break;
+    case SCENE3D_PREP_GROUND:
+      if (scene3dPrepSlowDone(sinceMs, gPrepSlowMs)) {
+        scene3dPrepGroundTick(&gPrep, nowMs);
+      } else {
+        scene3dPrepSetWithin(&gPrep, scene3dPrepSlowWithin(
+                                         1.0f, sinceMs, gPrepSlowMs));
+      }
+      break;
+    default:
+      break;
+  }
+  if (!scene3dPrepRunning(&gPrep) && !gPrepFailed) {
+    scene3dPrepEnded("went: the view is ready");
+  }
+#endif
+}
+
+void sdl3DrawScene3dPrepareShown(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (!scene3dPrepRunning(&gPrep)) return;
+  scene3dPrepShown(&gPrep);
+  /* Only the loading screen holds the presses back: under the bar the game
+     is played as ever. */
+  if (gPrep.show == SCENE3D_PREP_SHOW_SCREEN) {
+    gPrepSeenNs = SDL_GetTicksNS();
+    scene3dPrepFilterOn();
+  }
+#endif
+}
+
+int sdl3DrawScene3dPrepareStatus(float *progress) {
+#if defined(WINBOLO_SCENE3D)
+  if (progress != NULL) *progress = scene3dPrepProgress(&gPrep);
+  return scene3dPrepRunning(&gPrep) ? gPrep.step : 0;
+#else
+  if (progress != NULL) *progress = 0.0f;
+  return 0;
+#endif
+}
+
+bool sdl3DrawScene3dPrepareTakeFailed(void) {
+#if defined(WINBOLO_SCENE3D)
+  bool failed = gPrepFailed;
+  gPrepFailed = FALSE;
+  return failed;
+#else
+  return false;
+#endif
+}
+
+void sdl3DrawScene3dPrepareGroundDrawn(struct Scene3dView *view) {
+#if defined(WINBOLO_SCENE3D)
+  if (view == NULL || !scene3dPrepRunning(&gPrep) ||
+      gPrep.step != SCENE3D_PREP_GROUND) {
+    return;
+  }
+  /* Stretched by WINBOLO_DEBUG_3D_PREP_SLOW: the ground goes on being built
+     and the step waits. */
+  if (gPrepStepSeen == SCENE3D_PREP_GROUND &&
+      !scene3dPrepSlowDone(SDL_GetTicks() - gPrepStepSinceMs, gPrepSlowMs)) {
+    return;
+  }
+  scene3dPrepGroundFrame(&gPrep, (int)scene3dViewChunkBuilds(view),
+                         scene3dViewChunksWaiting(view));
+  if (!scene3dPrepRunning(&gPrep)) {
+    scene3dPrepEnded("went: the view is ready");
+  }
+#else
+  (void)view;
+#endif
+}
+
+SDL_Texture *sdl3DrawScene3dPrepareLogo(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (gPrepLogo != NULL || gPrepLogoTried || gRenderer == NULL) {
+    return gPrepLogo;
+  }
+  gPrepLogoTried = TRUE;
+  /* The main menu's logo, found the way the menu finds it, or beside the
+     program as the start's loading screen finds it. */
+  SDL_IOStream *io = SDL_IOFromFile("smalllogo-transparent.png", "rb");
+  if (io == NULL) io = SDL_IOFromFile("data/smalllogo-transparent.png", "rb");
+  if (io == NULL && SDL_GetBasePath() != NULL) {
+    char path[1024];
+    SDL_snprintf(path, sizeof path, "%ssmalllogo-transparent.png",
+                 SDL_GetBasePath());
+    io = SDL_IOFromFile(path, "rb");
+  }
+  if (io == NULL) return NULL;
+  Sint64 size = SDL_GetIOSize(io);
+  unsigned char *buf = size > 0 ? (unsigned char *)SDL_malloc((size_t)size)
+                                : NULL;
+  if (buf == NULL) {
+    SDL_CloseIO(io);
+    return NULL;
+  }
+  size_t got = SDL_ReadIO(io, buf, (size_t)size);
+  SDL_CloseIO(io);
+  int w = 0, h = 0, channels = 0;
+  unsigned char *pixels =
+      got == (size_t)size
+          ? stbi_load_from_memory(buf, (int)size, &w, &h, &channels, 4)
+          : NULL;
+  SDL_free(buf);
+  if (pixels == NULL) return NULL;
+  SDL_Surface *surf =
+      SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, pixels, w * 4);
+  if (surf != NULL) {
+    gPrepLogo = SDL_CreateTextureFromSurface(gRenderer, surf);
+    SDL_DestroySurface(surf);
+  }
+  stbi_image_free(pixels);
+  return gPrepLogo;
+#else
+  return NULL;
+#endif
+}
+
+#if defined(WINBOLO_SCENE3D)
 
 /* How damaged the tanks the 3D view draws are, for the smoke from them and
    the hits shown on them: the player's own tank alone, from its own armour,
@@ -2532,7 +3159,27 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dFeedTankPictures();
   scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   scene3dViewSetPaused(gScene3dView, gScene3dPaused);
-  return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
+  SDL_Texture *scene =
+      scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
+  /* The loading screen waits for the view's first ground. */
+  sdl3DrawScene3dPrepareGroundDrawn(gScene3dView);
+  if (gPrepPressNs != 0 && !scene3dPrepRunning(&gPrep)) {
+    /* The first 3D frame after the press that started the preparation (or
+       pressed again for it), and how long of that the window was not in
+       3D: under the bar the 2D game was up and playable all that time. */
+    Uint64 now = SDL_GetTicksNS();
+    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                 "3D view: the first 3D frame drawn %.1f ms after the press; "
+                 "%s for %.1f ms of it",
+                 (double)(now - gPrepPressNs) / 1.0e6,
+                 gPrep.show == SCENE3D_PREP_SHOW_BAR
+                     ? "the 2D view stayed up and playable under the bar"
+                     : "the loading screen was up",
+                 (double)((gPrepReadyNs > gPrepPressNs ? gPrepReadyNs : now) -
+                          gPrepPressNs) / 1.0e6);
+    gPrepPressNs = 0;
+  }
+  return scene;
 }
 
 /* Saves the scene just drawn, before any panel goes over it, to the path a
@@ -3283,6 +3930,15 @@ void sdl3DrawCleanup(void) {
   overviewViewDestroy(gOverviewView);
   gOverviewView = NULL;
 #if defined(WINBOLO_SCENE3D)
+  /* A making still under way, under the bar or behind the loading screen,
+     goes first: its thread is stopped and joined, and what it has made is
+     let go of while the device is still there. */
+  scene3dPrepDrop();
+  if (gPrepLogo != NULL) {
+    SDL_DestroyTexture(gPrepLogo);
+    gPrepLogo = NULL;
+  }
+  gPrepLogoTried = FALSE;
   scene3dDestroyView();
   gScene3dOn = FALSE;
   gScene3dTried = FALSE;

@@ -665,7 +665,11 @@ static void lobbyReelDrawTankLabels(ImVec2 imgMin, ImVec2 imgSize,
  * view can be made on this device is made once; the reel draws on the same
  * device and goes by it. */
 static bool lobbyReelCan3d(void) {
-    return lv_view3dAvailable() && sdl3DrawScene3dAvailable();
+    /* With the setting off nothing is made to find out: the view is made,
+       behind the loading screen, when the switch turns it on. */
+    return lv_view3dAvailable() &&
+           (gameFrontView3d ? sdl3DrawScene3dAvailable()
+                            : sdl3DrawScene3dMayBeAvailable());
 }
 
 /* The game's own 3D View setting decides, read every frame, so the view

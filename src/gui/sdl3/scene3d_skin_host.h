@@ -80,6 +80,12 @@ void scene3dSkinHostForget(Scene3dSkinHost *h);
  * it is still there, must be told again or destroyed. */
 void scene3dSkinHostRelease(Scene3dSkinHost *h);
 
+/* Whether the models of the skin a sync would tell a view of now are read
+ * already: true where that is the built-in models, which are not read from
+ * files, or where views share that skin with all its files read ahead
+ * (scene3dSkinShareWarmed). */
+bool scene3dSkinHostModelsHeld(void);
+
 #ifdef __cplusplus
 }
 #endif

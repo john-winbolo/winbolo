@@ -749,6 +749,56 @@ done:
     return rc;
 }
 
+/* Read ahead (the 3D view's loading screen): every file the skin may give
+ * is asked for once, the ones it has are kept, and their first use later
+ * asks for nothing. Warmed once the last has been read, and not after a
+ * drop; a skin with no provider has nothing to read. */
+int run_scene3d_skin_warm(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL, *none = NULL;
+    Scene3dMesh got;
+    FakeFile *tank;
+    int rc = 0, i, count;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TANK, 0), 1.0f));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    count = scene3dSkinFileCount(s);
+    UT_CHECK(count > 1);
+    UT_CHECK(!scene3dSkinWarmed(s));
+    tank = fakeFind(&fake, "3d/tank.glb", false);
+    UT_CHECK(tank != NULL && tank->asked == 0);
+    for (i = 0; i < count; i++) {
+        scene3dSkinWarmFile(s, i);
+        UT_CHECK(scene3dSkinWarmed(s) == (i == count - 1));
+    }
+    UT_CHECK(tank->asked == 1);
+    UT_CHECK(scene3dSkinBytesHeld(s) >= tank->size);
+    /* Read ahead, so its first use reads nothing. */
+    fakeAsk(&fake);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_TANK, 0, kOther) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(tank->asked == 0);
+    /* Out of range does nothing. */
+    scene3dSkinWarmFile(s, -1);
+    scene3dSkinWarmFile(s, count);
+    UT_CHECK(tank->asked == 0);
+    scene3dSkinDrop(s);
+    UT_CHECK(!scene3dSkinWarmed(s));
+
+    none = scene3dSkinCreate();
+    UT_CHECK(none != NULL);
+    UT_CHECK(scene3dSkinFileCount(none) == 0);
+    UT_CHECK(scene3dSkinWarmed(none));
+done:
+    scene3dSkinDestroy(s);
+    scene3dSkinDestroy(none);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    return rc;
+}
+
 /* Under a cap that holds a few files, never more than the cap is held and
  * every model is still the skin's; with a cap of nothing, nothing is held. */
 int run_scene3d_skin_byte_cap(void) {

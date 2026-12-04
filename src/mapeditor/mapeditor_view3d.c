@@ -651,6 +651,13 @@ static bool makeView(SDL_Renderer *renderer) {
   if (s_view != NULL && s_viewRenderer == renderer) {
     return true;
   }
+  /* The device's pipelines being made on another thread (the game's bar, a
+     map preview): the canvas shows until they are there, rather than the
+     window waiting for them. */
+  if (renderer != NULL &&
+      scene3dViewDeviceBuilding(SDL_GetGPURendererDevice(renderer))) {
+    return false;
+  }
   meView3dShutdown();
   if (!meView3dAvailable(renderer)) {
     return false;
