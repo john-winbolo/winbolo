@@ -4078,6 +4078,33 @@
 #define STR_BENCH3D_Q_SAMPLES                    4193
 #define STR_DLG3D_AA_FALLS                       4194
 
+/* The automatic 3D quality check (auto_quality.h): the button beside the
+ * quality on the 3D tab, the offer made the first time the 3D view comes up
+ * in a game, the line over its runs and the line saying what it chose.
+ * {string1} is a quality's name. */
+#define STR_AUTOQ_BUTTON                         4231
+#define STR_AUTOQ_BUTTON_TIP                     4232
+#define STR_AUTOQ_WHY_NETWORK                    4233
+#define STR_AUTOQ_CUSTOM_TITLE                   4234
+#define STR_AUTOQ_CUSTOM_WARN                    4235
+#define STR_AUTOQ_RUN                            4236
+#define STR_AUTOQ_NOT_NOW                        4237
+#define STR_AUTOQ_PROMPT_TITLE                   4238
+#define STR_AUTOQ_PROMPT                         4239
+#define STR_AUTOQ_PROMPT_LATER                   4240
+#define STR_AUTOQ_RUN_LINE                       4241
+#define STR_AUTOQ_SET                            4242
+#define STR_AUTOQ_SET_PACED                      4243
+#define STR_AUTOQ_SET_UNDER                      4244
+#define STR_AUTOQ_STOPPED                        4245
+#define STR_AUTOQ_FAILED                         4246
+#define STR_AUTOQ_LAST                           4247
+#define STR_AUTOQ_OPEN_SETTINGS                  4248
+#define STR_AUTOQ_SYSINFO                        4249
+#define STR_AUTOQ_SYSINFO_VALUE                  4250
+#define STR_AUTOQ_SYSINFO_NONE                   4251
+#define STR_AUTOQ_WHY_NO_3D                      4252
+
 /* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
  * the AI players or of the whole game began or ended). {player} is the player
  * who paused or resumed; {string1} is how long the pause lasted, as m:ss or

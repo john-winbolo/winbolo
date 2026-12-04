@@ -244,6 +244,11 @@ static void windowSaveDialogPause(ClientSim *cs, bool active);
 void windowTutorialPause(ClientSim *cs, bool active);
 void windowUserPause(ClientSim *cs, bool active);
 void windowSettingsPause(ClientSim *cs, bool active);
+#if defined(WINBOLO_SCENE3D)
+/* The automatic 3D quality check (dialogs/imgui_autoq.h). */
+bool imguiAutoQualityActive(void);
+bool imguiAutoQualityGameShell(SDL_Window *window, SDL_Renderer *renderer);
+#endif
 static void windowSaveMapPoll(ClientSim *cs);
 int winboloCC(void);
 
@@ -836,6 +841,23 @@ int main(int argc, char *argv[]) {
            whether or not the game is paused, so the rows keep showing what
            this loop spends. */
         clientFrontCpuSample(serverLifecycleGetBusyNs());
+#if defined(WINBOLO_SCENE3D)
+        /* The automatic 3D quality check started in this game has the
+           window to itself for its runs, about ten seconds in all, as the
+           benchmark has the Settings dialog's. It is only started in a game
+           the player can pause, which it holds paused; the game's tick still
+           runs here so the link to the game's own server is kept up. */
+        if (imguiAutoQualityActive()) {
+          if (SDL_GetAtomicInt(&needsGameTick)) {
+            SDL_SetAtomicInt(&needsGameTick, 0);
+            windowRunGameTick(cs);
+          }
+          if (imguiAutoQualityGameShell(sdl3DrawGetWindow(),
+                                        sdl3DrawGetRenderer())) {
+            continue;
+          }
+        }
+#endif
         sdl3ImguiProcessEvents(cs);
         steam_run_callbacks();
         workshopSyncPoll();

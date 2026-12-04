@@ -32,11 +32,17 @@
 #define BENCH3D_PI 3.14159265358979f
 
 float bench3dWarmupSeconds(int length) {
+  if (length == BENCH3D_CHECK) return 0.75f;
   return length == BENCH3D_FULL ? 3.0f : 1.5f;
 }
 
 float bench3dMeasureSeconds(int length) {
+  if (length == BENCH3D_CHECK) return 2.25f;
   return length == BENCH3D_FULL ? 20.0f : 8.0f;
+}
+
+bool bench3dFrameCounts(float t, int length) {
+  return t >= bench3dWarmupSeconds(length);
 }
 
 int bench3dPlanRuns(const bool *resTicked, int resCount,
@@ -105,6 +111,7 @@ bool bench3dStatsFrom(const float *frameMs, int count, Bench3dStats *out) {
   out->medianMs = (count % 2 == 1)
                       ? sorted[count / 2]
                       : 0.5f * (sorted[count / 2 - 1] + sorted[count / 2]);
+  out->slowMs = sorted[(count * 19 + 19) / 20 - 1];
   int slowest = (count + 99) / 100;
   double slowTotal = 0.0;
   for (int i = count - slowest; i < count; i++) {

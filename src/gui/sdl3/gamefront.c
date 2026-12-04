@@ -92,6 +92,7 @@
 #include "gfx_settings.h"
 #include "gfx_prefs.h"
 #include "view3d_detail.h"
+#include "auto_quality.h"
 
 #include "everard_map.h"
 #include "lobby_bot_pools.h"
@@ -452,6 +453,9 @@ int   gameFrontView3dQuality = 1;
 #if defined(WINBOLO_SCENE3D)
 /* The 3D view's Custom values, and whether they have been made. */
 static bool  gameFrontView3dCustomSet = FALSE;
+/* Whether a 3D quality has been chosen (View3dQuality.chosen): one never
+   chosen is not written to the preferences. */
+static bool  gameFrontView3dQualityChosen = FALSE;
 static Scene3dDetail gameFrontView3dCustom;
 #endif
 bool  gameFrontView3dTankMotion = TRUE;
@@ -768,9 +772,13 @@ void gameFrontUpdateSteamPresence(ClientSim *cs) {
 }
 
 #if defined(WINBOLO_SCENE3D)
+/* The last automatic quality check (auto_quality.h). */
+AutoQualityLast gameFrontView3dCheck;
+
 void gameFrontView3dQualityGet(View3dQuality *q) {
   if (q == NULL) return;
   q->choice = gameFrontView3dQuality;
+  q->chosen = gameFrontView3dQualityChosen;
   q->customSet = gameFrontView3dCustomSet;
   if (gameFrontView3dCustomSet) {
     q->custom = gameFrontView3dCustom;
@@ -782,6 +790,7 @@ void gameFrontView3dQualityGet(View3dQuality *q) {
 void gameFrontView3dQualityPut(const View3dQuality *q) {
   if (q == NULL) return;
   gameFrontView3dQuality = q->choice;
+  gameFrontView3dQualityChosen = q->chosen;
   gameFrontView3dCustomSet = q->customSet;
   gameFrontView3dCustom = q->custom;
 }
@@ -5655,6 +5664,7 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
     View3dQuality quality;
     view3dQualityRead(&quality);
     gameFrontView3dQualityPut(&quality);
+    autoQualityLastRead(&gameFrontView3dCheck);
   }
 #else
   prefsGetString("WINDOW", "3D View Quality", "1", buff, FILENAME_MAX);
@@ -6358,6 +6368,7 @@ void gameFrontFlushWindowSettings(void) {
     View3dQuality quality;
     gameFrontView3dQualityGet(&quality);
     view3dQualityWrite(&quality);
+    autoQualityLastWrite(&gameFrontView3dCheck);
   }
 #else
   intToStr(gameFrontView3dQuality, buff, sizeof(buff));

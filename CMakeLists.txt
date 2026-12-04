@@ -3494,6 +3494,10 @@ if(TARGET WinBolo)
     target_sources(WinBolo PRIVATE src/gui/sdl3/bench3d.c
                    src/gui/sdl3/bench3d_run.c
                    src/gui/sdl3/dialogs/imgui_bench3d.cpp)
+    # The automatic 3D quality check: short runs of the benchmark that
+    # choose the quality for the machine, its rules and its buttons and boxes.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/auto_quality.c
+                   src/gui/sdl3/dialogs/imgui_autoq.cpp)
     # "Watch a Log" is the viewer's own host (logviewer.c) run in the game's
     # window, so it draws a recording through the view as the standalone
     # viewer does.
@@ -5769,6 +5773,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # window's opening and closing, with the file they test.
     tests/unit/test_bench3d.c
     src/gui/sdl3/bench3d.c
+    # The automatic 3D quality check's rules: which level is measured next
+    # and chosen, when its first offer is made, and the last check in the
+    # preferences, with the file they test.
+    tests/unit/test_auto_quality.c
+    src/gui/sdl3/auto_quality.c
     # The game window's full screen kind, the parts with no window: the
     # display mode list, its labels, the fall back at start, the prefs keys
     # and the Keep box's countdown, with the file they test.
@@ -9176,6 +9185,13 @@ set(_unit_test_names
     bench3d_text
     bench3d_grouped
     bench3d_popup
+    bench3d_check_length
+    auto_quality_choice
+    auto_quality_paced
+    auto_quality_never_custom
+    auto_quality_never_saved
+    auto_quality_offer
+    auto_quality_last
     display_mode_fold
     display_mode_label
     display_mode_start_kind

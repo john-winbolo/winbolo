@@ -152,6 +152,9 @@ extern "C" {
 #include "dialogs/dialog_footer.h"
 #include "dialogs/imgui_keysetup.h"
 #include "dialogs/imgui_settings.h"
+#if defined(WINBOLO_SCENE3D)
+#include "dialogs/imgui_autoq.h"   /* the automatic 3D quality check */
+#endif
 #if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
 #include "dialogs/imgui_display_mode.h"  /* the Keep box, and the kind applied after the frame */
 #endif
@@ -819,6 +822,8 @@ static void destroyIconSlot(int slot) {
 
 /* Settings panel state */
 static bool s_showSettings       = false;
+/* The Settings panel is to come up on its 3D tab. */
+static bool s_settingsWant3dTab  = false;
 /* Set by sdl3ImguiOpenSettings when the panel was already open: the next
    frame raises it to the front and expands it if it was collapsed. */
 static bool s_settingsRaise      = false;
@@ -1984,6 +1989,7 @@ static void view3dApply(bool on) {
 /* The end of a game, and teardown: the view goes with the game and the
  * setting stays as the player left it. */
 static void view3dGameOver(void) {
+    imguiAutoQualityGameClosed();
     view3dCameraForget();
     view3dMapForget();
     sdl3DrawSetScene3d(false);
@@ -4991,6 +4997,17 @@ static void renderSysInfoContent(void) {
                     cpu.pct[CLIENT_FRONT_CPU_SERVER]);
         ImGui::SetItemTooltip("%s", langGetText(STR_DLGSYSINFO_HOSTSERVER_TIP));
     }
+#if defined(WINBOLO_SCENE3D)
+    /* What the automatic 3D quality check last came to on this machine. */
+    {
+        char last[256];
+        if (!imguiAutoQualityLastText(last, sizeof(last))) {
+            SDL_strlcpy(last, langGetText(STR_AUTOQ_SYSINFO_NONE), sizeof(last));
+        }
+        ImGui::Separator();
+        ImGui::Text("%s: %s", langGetText(STR_AUTOQ_SYSINFO), last);
+    }
+#endif
 
     renderSysInfoGraphics(&cpu);
 
@@ -11119,6 +11136,10 @@ static bool userPauseAllowed(ClientSim *cs) {
            clientSimGetGmeStartDelay(cs) == 0;
 }
 
+extern "C" bool sdl3ImguiUserPauseAllowed(struct ClientSim *cs) {
+    return userPauseAllowed(cs);
+}
+
 /* Whether the player's own pause is on. */
 static bool userGamePaused(void) {
     return clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_USER);
@@ -11389,6 +11410,13 @@ static void renderSettingsPanel(ClientSim *cs) {
     enum { STAB_GENERAL, STAB_DISPLAY, STAB_3D, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
     static int s_igActiveTab = STAB_GENERAL;
     static int s_igForceTab  = -1;
+#if defined(WINBOLO_SCENE3D)
+    /* Asked for on its 3D tab (sdl3ImguiOpenSettings3dTab). */
+    if (s_settingsWant3dTab) {
+        s_settingsWant3dTab = false;
+        s_igForceTab = STAB_3D;
+    }
+#endif
     bool present[STAB_COUNT];
     present[STAB_GENERAL]  = true;
     present[STAB_DISPLAY]  = true;
@@ -14791,6 +14819,18 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     if (userGamePaused() && !userPauseAllowed(cs)) {
         windowUserPause(cs, false);
     }
+#if defined(WINBOLO_SCENE3D)
+    /* The automatic 3D quality check: its first-time offer, where a game
+       drawn by the 3D view can be paused by the player and nothing else has
+       them, and the box saying what it chose. */
+    if (cs && !uiModeIsTablet()) {
+        bool otherBoxUp = sdl3ImguiIsDialogOpen() || tutorialOverlayIsOpen() ||
+                          deckPauseIsOpen() || quickChatIsOpen() ||
+                          controllerDisconnectIsOpen() || userGamePaused();
+        imguiAutoQualityGameFrame(cs, s_view3dApplied && clientSimIsRunning(cs),
+                                  userPauseAllowed(cs), otherBoxUp);
+    }
+#endif
     /* The in-game Settings panel pauses the game while it is open, where the
        player could pause it themselves, and the pause ends on the first frame
        in which the panel is closed or pausing is no longer allowed. Checked
@@ -14800,7 +14840,13 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        the driver turning it off when it leaves the game cannot leave the two
        out of step. */
     {
-        bool wantSettingsPause = s_showSettings && userPauseAllowed(cs);
+        bool holdsGame = s_showSettings;
+#if defined(WINBOLO_SCENE3D)
+        /* The automatic 3D quality check's offer, its runs and the box
+           saying what it chose hold the game the same way. */
+        holdsGame = holdsGame || imguiAutoQualityHoldsGame();
+#endif
+        bool wantSettingsPause = holdsGame && userPauseAllowed(cs);
         if (wantSettingsPause != clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_SETTINGS)) {
             windowSettingsPause(cs, wantSettingsPause);
         }
@@ -15385,6 +15431,11 @@ void sdl3ImguiOpenSettings(void) {
         return;
     }
     sdl3ImguiShowSettings();
+}
+/* The in-game Settings panel, opened or brought forward, on its 3D tab. */
+extern "C" void sdl3ImguiOpenSettings3dTab(void) {
+    s_settingsWant3dTab = true;
+    sdl3ImguiOpenSettings();
 }
 extern "C" void sdl3ImguiShowAbout(void) {
     aboutPopupOpen();

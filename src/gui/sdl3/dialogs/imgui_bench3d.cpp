@@ -21,6 +21,7 @@
  *********************************************************/
 
 #include "imgui_bench3d.h"
+#include "imgui_autoq.h"
 
 #include <cstring>
 #include <memory>
@@ -598,6 +599,8 @@ static bool popupChoices(const SettingsRenderCtx *ctx) {
         ImGui::TextDisabled("%s", langGetTextFmt(STR_BENCH3D_INTRO, &args));
         ImGui::PopTextWrapPos();
     }
+    /* The automatic quality check's last outcome, when there is one. */
+    imguiAutoQualityLastLine();
     sectionChoices();
 
     if (ImGui::RadioButton(langGetText(STR_BENCH3D_QUICK), s_b.length == BENCH3D_QUICK)) {
@@ -792,7 +795,10 @@ extern "C" void imguiBench3dPopup(SettingsRenderCtx *ctx) {
 }
 
 extern "C" bool imguiBench3dRunning(void) {
-    return bench3dRunActive();
+    if (bench3dRunActive()) return true;
+    /* The automatic quality check goes from one level's run to the next
+       here, so the window stays with its runs between them. */
+    return imguiAutoQualityActive() && imguiAutoQualityAdvance();
 }
 
 /* The line over the runs: which run, what it is and how long it has left,
@@ -828,7 +834,13 @@ static void runOverlay(void) {
                  ImGuiWindowFlags_NoSavedSettings |
                  ImGuiWindowFlags_NoFocusOnAppearing |
                  ImGuiWindowFlags_NoNav);
-    ImGui::TextUnformatted(langGetTextFmt(STR_BENCH3D_RUN_LINE, &args));
+    if (imguiAutoQualityActive()) {
+        /* A level's run of the automatic quality check. */
+        ImGui::TextUnformatted(
+            imguiAutoQualityRunLine(status.spec->qualityName, left));
+    } else {
+        ImGui::TextUnformatted(langGetTextFmt(STR_BENCH3D_RUN_LINE, &args));
+    }
     ImGui::TextDisabled("%s", langGetText(STR_BENCH3D_STOP_HINT));
     ImGui::End();
 }
@@ -881,6 +893,7 @@ extern "C" void imguiBench3dShellFrame(SDL_Window *window,
 
 extern "C" void imguiBench3dDialogClosed(void) {
     bench3dPopupForget(&s_popup);
+    imguiAutoQualityCancel();
     bench3dRunRelease();
     bench3dRunClearResults();
     s_b.started = false;

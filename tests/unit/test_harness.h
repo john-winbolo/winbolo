@@ -6029,6 +6029,17 @@ int run_bench3d_path(void);
 int run_bench3d_text(void);
 int run_bench3d_grouped(void);
 int run_bench3d_popup(void);
+int run_bench3d_check_length(void);
+/* The automatic 3D quality check: the level chosen from synthetic
+ * readings, readings paced by the display, Custom never chosen, a quality
+ * never saved told from a saved one, when the first offer is made, and the
+ * last check in the preferences (test_auto_quality.c). */
+int run_auto_quality_choice(void);
+int run_auto_quality_paced(void);
+int run_auto_quality_never_custom(void);
+int run_auto_quality_never_saved(void);
+int run_auto_quality_offer(void);
+int run_auto_quality_last(void);
 /* The game window's full screen kind: the display mode list folded and
  * ordered, its labels, the fall back at start, the prefs keys with an old
  * file, and the Keep box's countdown (test_display_mode.c). */

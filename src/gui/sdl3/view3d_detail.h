@@ -57,16 +57,22 @@ extern "C" {
 
 typedef struct View3dQuality {
   int           choice;      /* SCENE3D_PRESET_* or VIEW3D_QUALITY_CUSTOM */
+  bool          chosen;      /* a quality has been chosen: the preferences
+                                held one, or one was picked since. One
+                                never chosen is Medium and is not written,
+                                which is how the automatic check's first
+                                offer knows it is due (auto_quality.h) */
   bool          customSet;   /* Custom's values have been made */
   Scene3dDetail custom;      /* Custom's values; the first
                                 SCENE3D_DETAIL_CUSTOM of them are read */
 } View3dQuality;
 
-/* Medium, with no Custom values yet. */
+/* Medium, never chosen, with no Custom values yet. */
 void view3dQualityDefaults(View3dQuality *q);
 
-/* The player picks a choice. Custom picked for the first time takes the
- * values of the level that was showing; after that it keeps its own. */
+/* The player picks a choice, which is then a chosen one. Custom picked for
+ * the first time takes the values of the level that was showing; after
+ * that it keeps its own. */
 void view3dQualityPick(View3dQuality *q, int choice);
 
 /* The values Settings shows: the level's, or Custom's. */
@@ -82,8 +88,9 @@ void view3dQualitySetCustom(View3dQuality *q, int which, int level);
 void view3dQualityInEffect(const View3dQuality *q, bool tankMotion,
                            bool cameraShake, Scene3dDetail *out);
 
-/* Read from and written to the preferences' [WINDOW] keys. A choice out of
- * range reads as Medium; a Custom value out of range as the level showing
+/* Read from and written to the preferences' [WINDOW] keys. No "3D View
+ * Quality" key reads as Medium, never chosen, and a choice never chosen
+ * writes no such key. A choice out of range reads as Medium, chosen; a Custom value out of range as the level showing
  * when Custom was made, which is Medium where no key says. */
 void view3dQualityRead(View3dQuality *q);
 void view3dQualityWrite(const View3dQuality *q);

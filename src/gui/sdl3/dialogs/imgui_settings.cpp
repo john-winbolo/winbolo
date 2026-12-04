@@ -71,6 +71,7 @@ extern "C" {
 #include "../native_dialog.h"
 #if defined(WINBOLO_SCENE3D)
 #include "imgui_bench3d.h"
+#include "imgui_autoq.h"
 #endif
 #if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
 #include "imgui_display_mode.h"  /* the Display tab's Window group */
@@ -1851,13 +1852,16 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
    and which of the settings further down can be changed: one of the four
    levels, or Custom, whose values are set one by one under Quality
    details. */
-static void view3dQuality() {
+static void view3dQuality(SettingsRenderCtx *ctx) {
     const char *levels[VIEW3D_QUALITY_CHOICES] = {
         langGetText(STR_BENCH3D_Q_LOW), langGetText(STR_BENCH3D_Q_MEDIUM),
         langGetText(STR_BENCH3D_Q_HIGH), langGetText(STR_BENCH3D_Q_ULTRA),
         langGetText(STR_DLG3D_Q_CUSTOM) };
     int quality = gameFrontView3dQuality;
     settingsRowLabel("3D quality", langGetText(STR_DLG3D_QUALITY_TIP));
+    /* The picker leaves room in the control column for the automatic
+       check's button after it. */
+    settingsRowSplitForButton(langGetText(STR_AUTOQ_BUTTON));
     if (ImGui::Combo("##view3dQuality", &quality, levels,
                      VIEW3D_QUALITY_CHOICES)) {
         View3dQuality q;
@@ -1876,6 +1880,10 @@ static void view3dQuality() {
         gameFrontSaveCurrentPrefs();
     }
     settingsRowTip(langGetText(STR_DLG3D_QUALITY_TIP), nullptr, true);
+    /* The automatic check, on the same row, and what it last came to under
+       it in the control column. */
+    imguiAutoQualityButton(ctx);
+    imguiAutoQualityLine(ctx);
 }
 
 extern "C" int imguiSettings3dDetailLevelNames(int which, const char **out) {
@@ -2340,7 +2348,7 @@ static void view3dSkySection() {
 }
 
 extern "C" void imguiSettingsRender3dTab(SettingsRenderCtx *ctx) {
-    view3dQuality();
+    view3dQuality(ctx);
     view3dQualityDetails();
     view3dSkinPicker(ctx);
     view3dViewSection();

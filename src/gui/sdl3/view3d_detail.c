@@ -38,6 +38,7 @@ void view3dQualityDefaults(View3dQuality *q) {
     return;
   }
   q->choice = SCENE3D_PRESET_MEDIUM;
+  q->chosen = false;
   q->customSet = false;
   scene3dDetailPreset(SCENE3D_PRESET_MEDIUM, &q->custom);
 }
@@ -55,6 +56,7 @@ void view3dQualityPick(View3dQuality *q, int choice) {
     q->customSet = true;
   }
   q->choice = choice;
+  q->chosen = true;
 }
 
 void view3dQualityShown(const View3dQuality *q, Scene3dDetail *out) {
@@ -116,8 +118,11 @@ void view3dQualityRead(View3dQuality *q) {
     return;
   }
   view3dQualityDefaults(q);
-  prefsGetString(VIEW3D_SECTION, "3D View Quality", "1", buff, sizeof buff);
-  q->choice = atoi(buff);
+  /* No key at all is a player who has never chosen: Medium, and nothing
+     written until they do. */
+  prefsGetString(VIEW3D_SECTION, "3D View Quality", "", buff, sizeof buff);
+  q->chosen = buff[0] != '\0';
+  q->choice = q->chosen ? atoi(buff) : SCENE3D_PRESET_MEDIUM;
   if (q->choice < 0 || q->choice >= VIEW3D_QUALITY_CHOICES) {
     q->choice = SCENE3D_PRESET_MEDIUM;
   }
@@ -154,8 +159,10 @@ void view3dQualityWrite(const View3dQuality *q) {
   if (q == NULL) {
     return;
   }
-  snprintf(buff, sizeof buff, "%d", q->choice);
-  prefsSetString(VIEW3D_SECTION, "3D View Quality", buff);
+  if (q->chosen) {
+    snprintf(buff, sizeof buff, "%d", q->choice);
+    prefsSetString(VIEW3D_SECTION, "3D View Quality", buff);
+  }
   prefsSetString(VIEW3D_SECTION, "3D View Custom Set",
                  q->customSet ? "Yes" : "No");
   if (!q->customSet) {

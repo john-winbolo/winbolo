@@ -41,12 +41,17 @@
 extern "C" {
 #endif
 
-/* How long a run is: Quick or Full. Each run is a warm-up that is not
- * counted, then the measured part. */
+/* How long a run is: Quick or Full, or the short run the automatic quality
+ * check makes of one level (auto_quality.h). Each run is a warm-up that is
+ * not counted, then the measured part. */
 #define BENCH3D_QUICK 0
 #define BENCH3D_FULL  1
+#define BENCH3D_CHECK 2
 float bench3dWarmupSeconds(int length);
 float bench3dMeasureSeconds(int length);
+/* Whether a frame drawn t seconds into a run of that length is counted: not
+ * in the warm-up, when the view may still be making what it draws with. */
+bool bench3dFrameCounts(float t, int length);
 /* What a run is reckoned to take, over its warm-up and measured part, for
  * the 3D view to get ready for its size, skin and quality, in seconds. */
 #define BENCH3D_READY_ALLOW_S 5
@@ -84,6 +89,7 @@ typedef struct Bench3dStats {
   float minFps;    /* 1000 over the single slowest frame */
   float maxFps;    /* 1000 over the single fastest frame */
   float medianMs;
+  float slowMs;    /* the time 19 frames in 20 were faster than */
 } Bench3dStats;
 
 /* False, with out zeroed, for no frames. Leaves times as they were. A frame

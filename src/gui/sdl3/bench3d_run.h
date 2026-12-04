@@ -101,7 +101,7 @@ typedef struct Bench3dRunTexts {
 #define BENCH3D_READY_MAX_S   180
 #define BENCH3D_NO_PICTURE_S  3
 
-/* Starts count runs of the given length (BENCH3D_QUICK or _FULL), dropping
+/* Starts count runs of the given length (BENCH3D_QUICK, _FULL or _CHECK), dropping
  * the results of any before. texts must last until the runs end. False,
  * with nothing started, for no runs or with runs already going. */
 bool bench3dRunStart(SDL_Renderer *renderer, const Bench3dRunSpec *runs,
@@ -149,6 +149,31 @@ int  bench3dRunLength(void);
 /* Whether the last runs were stopped before the end. */
 bool bench3dRunWasStopped(void);
 void bench3dRunClearResults(void);
+
+/* The automatic quality check's way in (auto_quality.h): one short run
+ * (BENCH3D_CHECK) of one level, at the given size, with the skin the player
+ * has and the scene the benchmark draws, whatever that scene is made from.
+ * It is a run like any other (bench3dRunActive, bench3dRunFrame,
+ * bench3dRunPresent, bench3dRunStop) and drops the rows of the runs before
+ * it. False, with nothing started, as bench3dRunStart. */
+bool bench3dRunCheckStart(SDL_Renderer *renderer, int width, int height,
+                          int quality, const char *qualityName,
+                          const Bench3dRunTexts *texts);
+
+/* What that run measured, once it has ended. */
+typedef struct Bench3dCheckReading {
+  bool  ok;        /* false for a run with no figures: stopped, or its view
+                      could not be made or gave no picture */
+  int   frames;
+  float avgFps;
+  float medianMs;
+  float slowMs;    /* the time 19 frames in 20 were faster than */
+  float waitMs;    /* time a frame spent in present, average */
+  bool  vsyncOn;   /* VSync could not be turned off for the run */
+} Bench3dCheckReading;
+/* False, with out zeroed, when the last start was not a check's run or it
+ * is still going. */
+bool bench3dRunCheckReading(Bench3dCheckReading *out);
 
 #ifdef __cplusplus
 }

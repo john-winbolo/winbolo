@@ -82,6 +82,8 @@ typedef struct Bench3dRunner {
   SDL_Renderer    *renderer;
   int              savedVsync;
   bool             haveVsync;
+  bool             vsyncStayedOn;  /* it could not be turned off */
+  bool             isCheck;        /* started by bench3dRunCheckStart */
   char             savedSkin[BENCH3D_ID_MAX];
   char             activeSkin[BENCH3D_ID_MAX];
   bool             skinChanged;
@@ -299,7 +301,10 @@ bool bench3dRunStart(SDL_Renderer *renderer, const Bench3dRunSpec *runs,
   memcpy(s_run.specs, runs, (size_t)count * sizeof *runs);
   s_run.count = count;
   s_run.index = 0;
-  s_run.length = length == BENCH3D_FULL ? BENCH3D_FULL : BENCH3D_QUICK;
+  s_run.length = length == BENCH3D_FULL || length == BENCH3D_CHECK
+                     ? length
+                     : BENCH3D_QUICK;
+  s_run.isCheck = false;
   s_run.texts = *texts;
   s_run.stopped = false;
   s_run.resultCount = 0;
@@ -317,7 +322,13 @@ bool bench3dRunStart(SDL_Renderer *renderer, const Bench3dRunSpec *runs,
 
   /* What is put back at the end. */
   s_run.haveVsync = SDL_GetRenderVSync(renderer, &s_run.savedVsync);
-  SDL_SetRenderVSync(renderer, SDL_RENDERER_VSYNC_DISABLED);
+  {
+    int now = 0;
+    bool off = SDL_SetRenderVSync(renderer, SDL_RENDERER_VSYNC_DISABLED);
+    s_run.vsyncStayedOn =
+        !off || (SDL_GetRenderVSync(renderer, &now) &&
+                 now != SDL_RENDERER_VSYNC_DISABLED);
+  }
   const char *requested = skinGetRequested();
   SDL_strlcpy(s_run.savedSkin, requested != NULL ? requested : "",
               sizeof s_run.savedSkin);
@@ -343,10 +354,53 @@ bool bench3dRunStart(SDL_Renderer *renderer, const Bench3dRunSpec *runs,
 
   SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
               "3D benchmark: %d run(s), %s, scene %s", count,
-              s_run.length == BENCH3D_FULL ? "full" : "quick",
+              s_run.length == BENCH3D_FULL
+                  ? "full"
+                  : s_run.length == BENCH3D_CHECK ? "check" : "quick",
               s_run.haveMap ? BENCH3D_SCENE_NAME : "(not read)");
   s_run.state = RUN_PREPARE;
   beginRun();
+  return true;
+}
+
+bool bench3dRunCheckStart(SDL_Renderer *renderer, int width, int height,
+                          int quality, const char *qualityName,
+                          const Bench3dRunTexts *texts) {
+  if (s_run.state != RUN_IDLE || width < 1 || height < 1) {
+    return false;
+  }
+  Bench3dRunSpec spec;
+  memset(&spec, 0, sizeof spec);
+  spec.width = width;
+  spec.height = height;
+  /* The skin the player has: nothing is changed for the run. */
+  const char *skin = skinGetRequested();
+  SDL_strlcpy(spec.skinId, skin != NULL ? skin : "", sizeof spec.skinId);
+  spec.quality = quality;
+  SDL_strlcpy(spec.qualityName, qualityName != NULL ? qualityName : "",
+              sizeof spec.qualityName);
+  if (!bench3dRunStart(renderer, &spec, 1, BENCH3D_CHECK, texts)) {
+    return false;
+  }
+  s_run.isCheck = true;
+  return true;
+}
+
+bool bench3dRunCheckReading(Bench3dCheckReading *out) {
+  if (out == NULL) return false;
+  memset(out, 0, sizeof *out);
+  if (!s_run.isCheck || s_run.state != RUN_IDLE) return false;
+  out->vsyncOn = s_run.vsyncStayedOn;
+  if (s_run.resultCount < 1 || !s_run.results[0].ok || s_run.stopped) {
+    return true;
+  }
+  const Bench3dResult *r = &s_run.results[0];
+  out->ok = true;
+  out->frames = r->stats.frames;
+  out->avgFps = r->stats.avgFps;
+  out->medianMs = r->stats.medianMs;
+  out->slowMs = r->stats.slowMs;
+  out->waitMs = r->waitMs;
   return true;
 }
 
@@ -470,8 +524,8 @@ void bench3dRunFrame(SDL_Renderer *renderer, int outW, int outH) {
     endRun();
     return;
   }
-  s_run.state = t >= bench3dWarmupSeconds(s_run.length) ? RUN_MEASURE
-                                                       : RUN_WARMUP;
+  s_run.state = bench3dFrameCounts(t, s_run.length) ? RUN_MEASURE
+                                                    : RUN_WARMUP;
   Bench3dCam cam;
   bench3dPathAt(&s_run.path, t, length, &cam);
   fixed.cam.x = cam.x;
