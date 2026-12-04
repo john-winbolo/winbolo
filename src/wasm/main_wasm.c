@@ -454,12 +454,12 @@ static void main_loop_iteration(void) {
   sdl3DrawFlushOverviewInWindow();
   clientFrontCpuEnd();
 
-  /* ImGui overlay + present */
+  /* ImGui overlay + present. The interface is drawing too, and present is
+   * timed as the wait on the graphics card (clientFrontCpuPresent). */
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
   sdl3ImguiPumpAndRender(cs);
-  {
-    SDL_Renderer *ren = sdl3DrawGetRenderer();
-    if (ren) SDL_RenderPresent(ren);
-  }
+  clientFrontCpuEnd();
+  clientFrontCpuPresent(sdl3DrawGetRenderer());
 
   clientFrontPollScenarioPlayer();  /* tutorial finished; language, input */
 

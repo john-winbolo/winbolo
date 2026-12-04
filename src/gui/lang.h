@@ -3616,6 +3616,14 @@
 /* The 3D benchmark's column of the most video memory the 3D view asked for
  * during a run. */
 #define STR_BENCH3D_COL_VRAM                     4212
+/* The CPU Usage block's row of the time spent drawing a frame, and the
+ * Graphics card block's time spent waiting on the card, with their
+ * tooltips. STR_DLGSYSINFO_DRAWING takes the place of the older
+ * STR_DLGSYSINFO_GRAPHICS label. */
+#define STR_DLGSYSINFO_DRAWING                   4213
+#define STR_DLGSYSINFO_DRAWING_TIP               4214
+#define STR_DLGSYSINFO_GPU_WAIT                  4215
+#define STR_DLGSYSINFO_GPU_WAIT_TIP              4216
 
 /* The Scenario Text window: the status line and the announcement a
  * scenario or mod shows, in a window the player moves and resizes. 2905 to

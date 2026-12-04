@@ -2081,6 +2081,8 @@ static const UnitTestEntry s_tests[] = {
     { "client_frontend_cpu_figures",             run_client_frontend_cpu_figures             },
     { "client_frontend_cpu_exclusive",           run_client_frontend_cpu_exclusive           },
     { "client_frontend_cpu_window",              run_client_frontend_cpu_window              },
+    { "client_frontend_cpu_wait",                run_client_frontend_cpu_wait                },
+    { "client_frontend_cpu_wait_slice",          run_client_frontend_cpu_wait_slice          },
     { "cmd_stdin_player_pause_ops",              run_cmd_stdin_player_pause_ops              },
     { "loopback_player_pause_two_clients",       run_loopback_player_pause_two_clients       },
     { "loopback_player_pause_survives_time_limit", run_loopback_player_pause_survives_time_limit },

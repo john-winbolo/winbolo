@@ -671,12 +671,13 @@ ios_game_start:
         clientFrontCpuEnd();
 
         /* The touch layout's overlay is drawn by sdl3ImguiPumpAndRender; the
-           desktop layout has none. */
+           desktop layout has none. The interface is drawing too, and present
+           is timed as the wait on the graphics card
+           (clientFrontCpuPresent). */
+        clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
         sdl3ImguiPumpAndRender(cs);
-        {
-            SDL_Renderer *ren = sdl3DrawGetRenderer();
-            if (ren) SDL_RenderPresent(ren);
-        }
+        clientFrontCpuEnd();
+        clientFrontCpuPresent(sdl3DrawGetRenderer());
         clientFrontPollScenarioPlayer();  /* tutorial finished; language, input */
 
         /* Cap to 60 FPS */

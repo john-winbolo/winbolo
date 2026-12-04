@@ -946,13 +946,17 @@ int main(int argc, char *argv[]) {
         /* Consume the timer signal so it doesn't accumulate */
         SDL_SetAtomicInt(&needsRedraw, 0);
 
-        /* Render the ImGui overlay and present the frame */
+        /* Render the ImGui overlay and present the frame. The interface is
+           drawing too, and present is timed as the wait on the graphics
+           card (clientFrontCpuPresent). */
+        clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
         sdl3ImguiPumpAndRender(cs);
+        clientFrontCpuEnd();
         {
           SDL_Renderer *ren = sdl3DrawGetRenderer();
           sdl3DrawDebugFrameDump();
           sdl3ImguiDebugShots(cs);
-          if (ren) SDL_RenderPresent(ren);
+          clientFrontCpuPresent(ren);
         }
         clientFrontPollScenarioPlayer();  /* tutorial finished; language, input */
         /* Pick up a native save-map dialog the player has answered. The

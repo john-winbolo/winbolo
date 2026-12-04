@@ -3967,6 +3967,8 @@ int run_client_frontend_cpu_percent(void);
 int run_client_frontend_cpu_figures(void);
 int run_client_frontend_cpu_exclusive(void);
 int run_client_frontend_cpu_window(void);
+int run_client_frontend_cpu_wait(void);
+int run_client_frontend_cpu_wait_slice(void);
 int run_cmd_stdin_player_pause_ops(void);
 int run_loopback_player_pause_two_clients(void);
 int run_loopback_player_pause_survives_time_limit(void);

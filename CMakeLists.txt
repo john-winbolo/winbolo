@@ -7885,6 +7885,8 @@ set(_unit_test_names
     client_frontend_cpu_figures
     client_frontend_cpu_exclusive
     client_frontend_cpu_window
+    client_frontend_cpu_wait
+    client_frontend_cpu_wait_slice
     cmd_stdin_player_pause_ops
     loopback_player_pause_two_clients
     loopback_player_pause_survives_time_limit

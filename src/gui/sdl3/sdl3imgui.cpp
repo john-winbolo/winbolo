@@ -1480,7 +1480,11 @@ static void popOutEndFrame(PopOutWindow *pw) {
     SDL_RenderClear(pw->renderer);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), pw->renderer);
     if (s_debugPopOutShot == pw) popOutDebugShot(pw);
+    /* Timed as the wait on the graphics card, as the game window's present
+       is, not as drawing (client_frontend_cpu.h). */
+    clientFrontCpuWaitBegin();
     SDL_RenderPresent(pw->renderer);
+    clientFrontCpuWaitEnd(false);
     s_popOutRenderer = nullptr;
 }
 
@@ -4797,7 +4801,6 @@ static void renderSysInfoMemory(ServerSim *spSim) {
 }
 #endif
 
-#if defined(WINBOLO_SCENE3D)
 /* A row's explanation, wrapped to a readable width, on hover or focus. */
 static void sysInfoTip(int id) {
     if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
@@ -4809,6 +4812,7 @@ static void sysInfoTip(int id) {
     }
 }
 
+#if defined(WINBOLO_SCENE3D)
 /* The 3D view's own count of the video memory it asked for
  * (scene3d_vram.h), with the peak since it was last started again, and
  * opened, the kinds it is made of. The figures are kept as each resource is
@@ -4842,8 +4846,10 @@ static void sysInfoVram3d(const Scene3dVramFigures *f) {
 }
 #endif
 
-/* The Graphics card block: each row only where its figure can be had. */
-static void renderSysInfoGraphics(void) {
+/* The Graphics card block: each row only where its figure can be had. The
+ * wait is from the CPU rows' sample (client_frontend_cpu.h). */
+static void renderSysInfoGraphics(const ClientFrontCpuFigures *cpu) {
+    const bool haveWait = cpu->valid && cpu->haveWait;
 #if defined(WINBOLO_SCENE3D)
     Scene3dVramFigures vram;
     scene3dVramGet(&vram);
@@ -4851,9 +4857,14 @@ static void renderSysInfoGraphics(void) {
 #else
     const bool haveVram3d = false;
 #endif
-    if (!haveVram3d) return;
+    if (!haveWait && !haveVram3d) return;
     ImGui::Separator();
     ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_GPU));
+    if (haveWait) {
+        ImGui::Text("  %s %.2f ms (%.1f %%)", langGetText(STR_DLGSYSINFO_GPU_WAIT),
+                    cpu->waitMsPerFrame, cpu->waitPct);
+        sysInfoTip(STR_DLGSYSINFO_GPU_WAIT_TIP);
+    }
 #if defined(WINBOLO_SCENE3D)
     if (haveVram3d) sysInfoVram3d(&vram);
 #endif
@@ -4903,8 +4914,9 @@ static void renderSysInfoContent(void) {
     ImGui::Text("%s %d fps", langGetText(STR_DLGSYSINFO_FRAMERATE), drawGetFrameRate());
     ImGui::Separator();
     ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_CPUUSAGE));
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_GRAPHICS),
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_DRAWING),
                 cpu.pct[CLIENT_FRONT_CPU_GRAPHICS]);
+    sysInfoTip(STR_DLGSYSINFO_DRAWING_TIP);
     ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_SIMMODELING),
                 cpu.pct[CLIENT_FRONT_CPU_SIM]);
     ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_NETWORK),
@@ -4922,7 +4934,7 @@ static void renderSysInfoContent(void) {
         ImGui::SetItemTooltip("%s", langGetText(STR_DLGSYSINFO_HOSTSERVER_TIP));
     }
 
-    renderSysInfoGraphics();
+    renderSysInfoGraphics(&cpu);
 
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
     /* Memory sits above the server telemetry because it is the smaller
