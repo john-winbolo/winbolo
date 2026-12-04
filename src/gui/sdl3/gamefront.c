@@ -1533,6 +1533,12 @@ static bool gameFrontDialogs(void) {
           char watchPath[FILENAME_MAX];
           SDL_strlcpy(watchPath, watch, sizeof(watchPath));
           logViewerSetSettingsHandler(imguiSettingsShowInTool);
+          /* The welcome screen, which shows the window, has not run. A
+           * window still hidden is given no picture to present and so no
+           * wait for the display: the viewer's frames would then be drawn
+           * as fast as they can be made, and pile up on a graphics driver
+           * slower than that. */
+          SDL_ShowWindow(sdl3DrawGetWindow());
           logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), watchPath, true);
           done = TRUE;
           userQuit = TRUE;
@@ -1547,6 +1553,8 @@ static bool gameFrontDialogs(void) {
         const char *editor = SDL_getenv("WINBOLO_DEBUG_EDITOR");
         if (!done && editor != NULL && SDL_strcmp(editor, "1") == 0) {
           mapEditorSetSettingsHandler(imguiSettingsShowInTool);
+          /* Shown first, as for the viewer above. */
+          SDL_ShowWindow(sdl3DrawGetWindow());
           mapEditorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), NULL, true);
           done = TRUE;
           userQuit = TRUE;
