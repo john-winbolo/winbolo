@@ -7,18 +7,19 @@ One game = one WinBoloDS process, 2 teams of GoalHunter bots, all on tier
 team (8 or 4 bots) gets one tier field changed with cfg=BENCH_ROW_OVERRIDE.
 Odd games change team 2, even games team 1.
 
-jobs.txt has four rounds, in this order:
-- Rounds 5 and 6 (Dec 4), mixed: the jobs alternate, one pair of round 5
-  then one pair of round 6. Both are on DH-Oil Rig, row 07 (place_r=2)
-  games 101-500 and control row 00 games 101-150.
-  Round 5 = 4v4, idx 3000-3449, job names oil4_...
-  Round 6 = 8v8, idx 4000-4449, job names oil8_...
-- Round 3 (Dec 3), 8v8, idx 1000-1449, all on DH-Oil Rig: row 08
-  (tank_step=45) games 101-500 and control row 00 games 101-150.
-- Round 4 (Dec 3), 8v8, idx 2000-2449, all on Chew Toy 96: row 07
-  (place_r=2) games 101-500 and control row 00 games 101-150.
-A machine plays its jobs in file order (claim order = file order, not idx
-order). Four machines split them: machine M of 4 runs the jobs whose
+Goal of rounds 5-6 (Dec 4): place_r=2 (row 07) won 240-157-3 (60%) in
+2v2 on DH Oil Rig Corners. Rounds 5-6 check if that win carries over to
+4v4 and 8v8. If it does, other knobs that win in 2v2 can be trusted in
+bigger games too.
+
+jobs.txt has 800 jobs, all on DH-Oil Rig, all row 07 (place_r=2), no
+control games:
+- Round 5 = 4v4, games 101-500, idx 3000-3399, job names oil4_r07_g...
+- Round 6 = 8v8, games 101-500, idx 4000-4399, job names oil8_r07_g...
+The jobs alternate: one pair of round 5, then one pair of round 6, so a
+partial run has both sizes in equal numbers. Rounds 3 and 4 are no longer
+queued (see git history). A machine plays its jobs in file order (claim
+order = file order, not idx order). Four machines split them: machine M of 4 runs the jobs whose
 (index // 2) mod 4 is M-1. Each pair of jobs is one odd and one even game
 of the same row, so every machine gets the change on both teams equally.
 Each slot is one game at a time.
@@ -27,7 +28,7 @@ so two slots never run the same job, and a restart skips claimed jobs.
 
 Usage:
   python run_bench.py --slots 2 --machine 1 --of 4
-  python run_bench.py --one oil4_r00_g101        (one game, for a test)
+  python run_bench.py --one oil4_r07_g101        (one game, for a test)
   python run_bench.py --write-jobs               (make jobs.txt again)
 See README.md for all options.
 """
@@ -102,22 +103,21 @@ JOBS_HEADER = "# idx\tjob\tmap\trow\tgame\tchanged_team\tchange"
 # over to 8v8, on Chew Toy 96 (16 starts, 4 in each corner). With
 # -teamsides, team 1 starts on the top 8 starts, team 2 on the bottom 8.
 # Its jobs come after all round 3 jobs, so a machine ends round 3 first.
+# Rounds 3-4 are no longer queued (Dec 4); their results stay.
 # Rounds 5-6 (Dec 4): row 07 (place_r=2) won 240-157-3 (60%, p about
-# 0.00003) on DH Oil Rig Corners 2v2. Round 5 plays it in 4v4, round 6 in
-# 8v8, both on DH-Oil Rig with -teamsides, as round 3. Only the team size
-# differs. Their jobs alternate (one pair of each) and come before rounds 3
-# and 4, so a partial run has both sizes in equal numbers.
+# 0.00003) on DH Oil Rig Corners 2v2. The goal is to see if that win
+# carries over to bigger games: round 5 plays it in 4v4, round 6 in 8v8,
+# both on DH-Oil Rig with -teamsides, -quitonwin and the same 480000-tick
+# cap as round 3. Only the team size differs. No control games. Their jobs
+# alternate (one pair of each), so a partial run has both sizes in equal
+# numbers.
 # Each round: (round, job name prefix, map, team size,
-#              test (row, first game, last game), control, first idx).
-# Each round's idx range is idx0 .. idx0 + 999.
+#              test (row, first game, last game), control or None,
+#              first idx). Each round's idx range is idx0 .. idx0 + 999.
 ROUNDS = [
-    (5, "oil4", "oil", 4, ("07", 101, 500), ("00", 101, 150), 3000),
-    (6, "oil8", "oil", 8, ("07", 101, 500), ("00", 101, 150), 4000),
-    (3, "oil", "oil", 8, ("08", 101, 500), ("00", 101, 150), 1000),
-    (4, "c96", "c96", 8, ("07", 101, 500), ("00", 101, 150), 2000),
+    (5, "oil4", "oil", 4, ("07", 101, 500), None, 3000),
+    (6, "oil8", "oil", 8, ("07", 101, 500), None, 4000),
 ]
-# Rounds whose pairs alternate in jobs.txt; they go first.
-MIXED_ROUNDS = (5, 6)
 TEST_PAIRS_PER_CONTROL_PAIR = 8
 
 
@@ -135,31 +135,28 @@ def _pairs(row, g0, g1):
 
 
 def make_jobs():
-    """Rounds 5 and 6 mixed (one pair of each in turn), then round 3,
-    then round 4 (see ROUNDS)."""
-    mixed = [make_round(r[1], r[2], r[4], r[5], r[6])
-             for r in ROUNDS if r[0] in MIXED_ROUNDS]
+    """All rounds mixed: one pair of each round in turn (see ROUNDS)."""
+    mixed = [make_round(r[1], r[2], r[4], r[5], r[6]) for r in ROUNDS]
     jobs = []
     for k in range(max(len(m) for m in mixed) // 2):
         for m in mixed:
             jobs += m[2 * k:2 * k + 2]
-    for r in ROUNDS:
-        if r[0] not in MIXED_ROUNDS:
-            jobs += make_round(r[1], r[2], r[4], r[5], r[6])
     return jobs
 
 
 def make_round(prefix, mkey, test_spec, control_spec, idx0):
     """The jobs of one round. Each pair of jobs is one odd and one even game
     of the same row (odd = change on team 2, even = change on team 1). After
-    every 8 test pairs comes 1 pair of control games, so a partial run still
-    has controls. The machine split uses index // 2 (idx0 is even), so a
+    every 8 test pairs comes 1 pair of control games (if the round has a
+    control), so a partial run still has controls. The machine split uses index // 2 (idx0 is even), so a
     pair always goes to one machine and each machine gets both teams
     equally."""
     t_row, t0, t1 = test_spec
-    c_row, c0, c1 = control_spec
     test = [(t_row, p) for p in _pairs(t_row, t0, t1)]
-    ctrl = [(c_row, p) for p in _pairs(c_row, c0, c1)]
+    ctrl = []
+    if control_spec:
+        c_row, c0, c1 = control_spec
+        ctrl = [(c_row, p) for p in _pairs(c_row, c0, c1)]
     order = []
     while test or ctrl:
         order += test[:TEST_PAIRS_PER_CONTROL_PAIR]
@@ -557,10 +554,9 @@ def main():
             return 2
         return 0 if run_game(js[0], a, 1, a.port_base + 1, log) else 1
 
-    # Claim order = jobs.txt order (no sort): rounds 5 and 6 (mixed) come
-    # first, then round 3, then round 4. Control pairs are spread through
-    # each round, so a run stopped early still has controls, both teams
-    # and (rounds 5-6) both team sizes.
+    # Claim order = jobs.txt order (no sort): the round 5 and 6 pairs
+    # alternate, so a run stopped early still has both team sizes and the
+    # change on both teams.
     mine = [j for j in jobs if machine_of(j, a.of) == a.machine]
     done = sum(1 for j in mine
                if os.path.isdir(os.path.join(a.out, "claims", j["job"])))

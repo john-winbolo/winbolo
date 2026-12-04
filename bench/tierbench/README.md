@@ -18,9 +18,9 @@ package (then show me the command and wait for my yes).
    commands, whichever this machine is). Check that
    Brains/GoalHunter/init.lua is next to the WinBoloDS binary.
 3. From bench/tierbench, run one timing game in the background:
-   python run_bench.py --one oil_r00_g101 --out results_test
+   python run_bench.py --one oil8_r07_g101 --out results_test
    Wait for it to end. Note its minutes and the "total overruns" figure in
-   results_test/oil_r00_g101/stdout.txt.
+   results_test/oil8_r07_g101/stdout.txt.
 4. Pick the slot count: start from the README's "How many slots" table.
    Use fewer if the timing game's overruns were above 0.5%. Use one more
    only if overruns were near 0% and the CPU was less than 60% busy.
@@ -49,69 +49,71 @@ step 5 command again; it skips games that are done.
 
 ## Round 5-6 (Dec 4): one prompt per machine
 
-Rounds 5 and 6 test one change: `place_r=2` (row 07). This is the search
-radius for the place where a bot puts a pillbox. Tier 10 uses 12 tiles.
-In 2v2 games on DH Oil Rig Corners, `place_r=2` won 240-157-3 (60%,
-p about 0.00003). Rounds 5 and 6 check if this win is also true with more
-players. The map and the change are the same. Only the team size changes.
+Goal: in 2v2 games on DH Oil Rig Corners, `place_r=2` (row 07) won
+240-157-3 (60%, p about 0.00003). Rounds 5 and 6 check if this win carries
+over to 4v4 and 8v8 games. If it does, Andrew will trust that other knobs
+that win in 2v2 also win in bigger games.
 
-- Round 5: 4v4 (8 bots), on `DH-Oil Rig.map`. Job names start with
-  `oil4_` (for example `oil4_r07_g101`).
-- Round 6: 8v8 (16 bots), on `DH-Oil Rig.map`. Job names start with
-  `oil8_` (for example `oil8_r07_g101`).
+`place_r` is the search radius for the place where a bot puts a pillbox.
+Tier 10 uses 12 tiles. `place_r=2` uses 2 tiles.
 
-Each round plays 450 games: row 07 games 101-500 (400 games) and row 00
-(control, no change) games 101-150 (50 games). As before, 2 control games
-come after every 16 row 07 games. Odd games change team 2. Even games
-change team 1. Both rounds use `-teamsides`, as round 3 does.
+- Round 5: 4v4 (8 bots), on `DH-Oil Rig.map`, games 101-500 (400 games).
+  Job names start with `oil4_` (for example `oil4_r07_g101`).
+- Round 6: 8v8 (16 bots), on `DH-Oil Rig.map`, games 101-500 (400 games).
+  Job names start with `oil8_` (for example `oil8_r07_g101`).
 
-The round 5 and round 6 jobs alternate in the list: 2 games of 4v4, then
-2 games of 8v8. If you stop early, you have about the same number of
-games of each size.
+That is 800 games. All games use row 07. There are no control games. Odd
+games change team 2. Even games change team 1. The map, the change and the
+game settings are the same as round 3 (`-teamsides`, `-quitonwin`, cap
+480,000 ticks = 80 min of game time). Only the team size changes.
 
-Rounds 5 and 6 come BEFORE rounds 3 and 4 in the list. After the
-restart, each machine plays its round 5 and 6 games first. Then it plays
-the round 3 and round 4 games that are not started. Finished games stay.
+The 4v4 and 8v8 jobs alternate in the list: 2 games of 4v4, then 2 games
+of 8v8. If the bench stops early, it has about the same number of games of
+each size.
 
-A 4v4 game has 8 bots, so it uses less CPU than an 8v8 game. Do not
-change the slot count for this.
+Rounds 3 and 4 are no longer in the list. Their finished games stay in
+`results/`.
 
-Each machine now has 448 jobs in all (machine 1 has 456): 112 round 5,
-112 round 6, 112 round 3 and 112 round 4 jobs (machine 1: 114 of each).
+Each machine has 200 jobs: 100 of 4v4 and 100 of 8v8. A 4v4 game has 8
+bots, so it uses less CPU than an 8v8 game. Do not change the slot count.
 
 Paste this on each machine, with the same `<N>` it had before:
 
 ```
-Update the bot bench on this machine (machine <N> of 4) to rounds 5
-and 6 and leave it running. Do all steps without asking me.
-1. In bench/tierbench, stop the bench runner if it is running.
-   Linux: kill <pid of run_bench.py>, one time only.
-   Windows: push Ctrl-C one time in its window.
-   Wait until the runner and all its WinBoloDS games have ended.
-   The games that were running go back in the queue. Finished games stay.
-2. Run git pull on branch jm-8v8-tierbench. Do not rebuild if only files
-   in bench/tierbench changed. If git says files under src/ changed,
-   rebuild as bench/tierbench/README.md says under "Build".
-3. Start the bench again with the same slot count as before and the same
-   machine number <N>. It must keep running after this session ends.
+Run rounds 5 and 6 of the bot bench on this machine (machine <N> of 4).
+Do all steps without asking me.
+1. Do not stop the bench runner if it is running. Do not stop a game.
+   Run git pull on branch jm-8v8-tierbench. The running runner keeps its
+   old job list. It does not see the new one.
+2. Wait until the running runner ends by itself. Check
+   results/runner_machine<N>.log for the line "all slots done". If no
+   runner is running, go to step 3.
+3. Do not rebuild if only files in bench/tierbench changed. If git says
+   files under src/ changed, rebuild as bench/tierbench/README.md says
+   under "Build".
+4. In bench/tierbench, start the bench with the same slot count as before
+   and the same machine number <N>. It must keep running after this
+   session ends.
    Linux: nohup ./run_bench.sh <slots> <N> > runner.out 2>&1 &
    Windows: start "bench" run_bench.cmd <slots> <N>
-4. Wait 2 minutes. Read results/runner_machine<N>.log. Check that the
-   last start line says "machine <N> of 4" and 448 jobs (machine 1 has
-   456). Check that the new games are "start oil4_..." and
-   "start oil8_..." lines. No new "start oil_r08..." or "start c96_..."
-   line may come before the last oil4 or oil8 game starts.
-5. After the first oil4 game ends, check its "end" line. It must not
-   say "WARNING: override seen on". An oil4 game with the change needs
-   the change on 4 bots. An oil8 game needs it on 8 bots.
-6. Tell me: the oil4, oil8, oil and c96 games left for this machine,
-   and the estimated time left. For the time, use the minutes per game
-   of the last finished games in the log and divide by the slot count.
-   4v4 games can be shorter or longer than 8v8 games. Check the time
-   again after the first games of each size end.
+5. Wait 2 minutes. Read results/runner_machine<N>.log. Check that the
+   last start line says "machine <N> of 4" and 200 jobs. Check that the
+   new games are "start oil4_..." and "start oil8_..." lines.
+6. When the first oil4 game ends, check its "end" line. It must not say
+   "WARNING: override seen on". An oil4 game needs the change on 4 bots.
+   An oil8 game needs it on 8 bots.
+7. Let the bench run until all 200 jobs on this machine are done. The log
+   then says "all games done".
+8. Run: python summary.py results
+   (On Windows, use py -3 if python is not found.)
+9. Tell me, for 4v4 and for 8v8 (rows "oil 4v4 07" and "oil 8v8 07" of
+   the "By round and size" table):
+   - W-L-T of the changed team,
+   - win % of the changed team,
+   - the side split: W-L-T of the changed team when it is team 1
+     (chg=t1) and when it is team 2 (chg=t2).
+   Also send results_machine<N>.zip to Andrew.
 The round 1 to 4 results stay in results/. Do not delete them.
-results_machine<N>.zip also holds the round 5 and 6 games; send it any
-time.
 ```
 
 ## Round 4 (Dec 3): one prompt per machine
@@ -266,9 +268,8 @@ time.
 ---
 
 This bench tests the GoalHunter bot tier levers, one at a time. The text
-below describes rounds 1 and 2. For the current rounds (rounds 5 and 6,
-then round 3, then round 4), see "Round 5-6", "Round 4" and "Round 3"
-above.
+below describes rounds 1 and 2. For the current rounds (5 and 6), see
+"Round 5-6" above. Rounds 3 and 4 are no longer in the list.
 
 Each game has 16 bots in two teams of 8 (players 0-7 are team 1, players 8-15
 are team 2). All bots play at tier 10. In a game with a change, one team gets
@@ -298,17 +299,14 @@ side equally.
 | 11 | pt2_angle_step=2 |
 | 12 | capture_route=off |
 
-jobs.txt has 1800 jobs. First come rounds 5 and 6, 450 jobs each, in
-turn (2 jobs of round 5, then 2 jobs of round 6). Both are on DH-Oil Rig:
-row 07 games 101-500 and row 00 games 101-150. Round 5 is 4v4 (job names
-`oil4_...`, idx 3000-3449). Round 6 is 8v8 (`oil8_...`, idx 4000-4449).
-Then round 3 has 450 jobs (8v8, all on DH-Oil Rig: row 08 games 101-500
-and row 00 games 101-150). Round 4 has 450 jobs after them (8v8, all on
-Chew Toy 96: row 07 games 101-500 and row 00 games 101-150). A machine
-plays its jobs in the order of jobs.txt, so it ends rounds 5 and 6 first,
-then round 3. Four machines share them. Machine M plays the jobs whose
-(index // 2) mod 4 is M-1. Each pair of jobs is one odd and one even game of
-the same row, so each machine gets the change on team 1 and team 2 equally.
+jobs.txt has 800 jobs, all on DH-Oil Rig, all row 07 (`place_r=2`), no
+control games. Rounds 5 and 6 have 400 jobs each, in turn (2 jobs of
+round 5, then 2 jobs of round 6). Round 5 is 4v4 (job names `oil4_...`,
+idx 3000-3399). Round 6 is 8v8 (`oil8_...`, idx 4000-4399). A machine
+plays its jobs in the order of jobs.txt. Four machines share them.
+Machine M plays the jobs whose (index // 2) mod 4 is M-1. Each pair of
+jobs is one odd and one even game of the same row, so each machine gets
+the change on team 1 and team 2 equally.
 No game is played twice.
 
 ## What you need
@@ -375,7 +373,7 @@ and the game minutes, for example `tick=201999 (34 min)`.
 To test one game first:
 
 ```
-python run_bench.py --one oil_r00_g101
+python run_bench.py --one oil8_r07_g101
 ```
 
 ### Stop and continue

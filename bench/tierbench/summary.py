@@ -20,10 +20,11 @@ A second table splits each map and row by round and team size (round 1 =
 games 1-10, round 2 = games 11-20, round 3 = Oil Rig games 101 and up,
 round 4 = Chew Toy 96 (map key c96) games 101 and up, change place_r=2,
 round 5 = Oil Rig 4v4 place_r=2, round 6 = Oil Rig 8v8 place_r=2). The
-round comes from "round" in meta.txt when it is there. It shows
-W-L-T, the median end tick with game minutes (6,000 ticks = 1 min), how
-many games hit the tick cap (end tick >= ticklimit in meta.txt), and the
-wins-losses-ties of team 1 against team 2 (t1-t2). With -teamsides on
+round comes from "round" in meta.txt when it is there. It shows W-L-T,
+win % (W / games), the side split (W-L-T of the changed side when it is
+team 1, and when it is team 2), the median end tick with game minutes
+(6,000 ticks = 1 min), how many games hit the tick cap (end tick >=
+ticklimit in meta.txt), and the wins-losses-ties of team 1 against team 2 (t1-t2). With -teamsides on
 Chew Toy 96, team 1 starts on the top 8 starts and team 2 on the bottom 8.
 On the control row (00), t1-t2 shows if one start side wins more with no
 change. With -quitonwin a game
@@ -161,8 +162,11 @@ def main(argv):
         except ValueError:
             rnd = 0
         rc = rcells.setdefault((mkey, size, row, rnd), {"wlt": [0, 0, 0], "ticks": [], "cap": 0,
-                                                     "t12": [0, 0, 0]})
+                                                     "t12": [0, 0, 0],
+                                                     "side": {1: [0, 0, 0], 2: [0, 0, 0]}})
         rc["wlt"][res] += 1
+        if changed in (1, 2):
+            rc["side"][changed][res] += 1
         d12 = s[1] - s[2]
         rc["t12"][0 if d12 > 0 else 1 if d12 < 0 else 2] += 1
         try:
@@ -213,12 +217,14 @@ def main(argv):
             cls = "EVEN"
         print("%-3s %-*s " % (row, w, ROW_NAMES.get(row, "?")) + " ".join(parts) + " " + cls)
     print("\nBy round and size: W-L-T of the changed side (control: team 1 vs"
-          " team 2),\nmedian end tick (game minutes), games at the tick cap,"
-          " and t1-t2 = team 1 vs\nteam 2 wins-losses-ties (c96: team 1 ="
-          " top starts, team 2 = bottom starts).\n")
-    print("%-5s %-4s %-3s %-14s %-5s %5s %-10s %-20s %-8s %s" % (
-        "map", "size", "row", "change", "round", "games", "W-L-T",
-        "median end tick", "at cap", "t1-t2"))
+          " team 2),\nwin% = W / games, side split = W-L-T of the changed"
+          " side when it is team 1\n(chg=t1) and when it is team 2 (chg=t2),"
+          " median end tick (game minutes),\ngames at the tick cap, and t1-t2"
+          " = team 1 vs team 2 wins-losses-ties\n(c96: team 1 = top starts,"
+          " team 2 = bottom starts).\n")
+    print("%-5s %-4s %-3s %-14s %-5s %5s %-11s %-5s %-11s %-11s %-20s %-8s %s" % (
+        "map", "size", "row", "change", "round", "games", "W-L-T", "win%",
+        "chg=t1", "chg=t2", "median end tick", "at cap", "t1-t2"))
     morder = {m: i for i, m in enumerate(MAP_ORDER)}
     for (m, size, row, rnd) in sorted(
             rcells, key=lambda k: (morder.get(k[0], 99), k[0], k[3], k[1], k[2])):
@@ -226,10 +232,13 @@ def main(argv):
         games = sum(rc["wlt"])
         med = median(rc["ticks"])
         medtxt = "-" if med is None else "%d (%d min)" % (med, round(med / 6000.0))
-        print("%-5s %-4s %-3s %-14s %-5s %5d %-10s %-20s %-8s %s" % (
+        winp = "%.1f" % (100.0 * rc["wlt"][0] / games) if games else "-"
+        sides = ["%d-%d-%d" % tuple(rc["side"][t]) if sum(rc["side"][t]) else "-"
+                 for t in (1, 2)]
+        print("%-5s %-4s %-3s %-14s %-5s %5d %-11s %-5s %-11s %-11s %-20s %-8s %s" % (
             m, "%dv%d" % (size, size), row, ROW_NAMES.get(row, "?")[:14],
             rnd or "?", games,
-            "%d-%d-%d" % tuple(rc["wlt"]), medtxt,
+            "%d-%d-%d" % tuple(rc["wlt"]), winp, sides[0], sides[1], medtxt,
             "%d/%d" % (rc["cap"], len(rc["ticks"])), "%d-%d-%d" % tuple(rc["t12"])))
     if problems:
         print("\nProblems:")
