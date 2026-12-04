@@ -23,7 +23,9 @@
  * boat that goes from the lists while standing in deep
  * sea, which sinks. None at low quality or with a skin's
  * BoatSplash off, and nothing moves while time stands
- * still.
+ * still. And the player's own tank lost in deep sea with
+ * no boat, which the entity state reports as sunk at every
+ * quality (scene3dEntitiesSelfSankIn) until it is back.
  *********************************************************/
 
 #include <math.h>
@@ -203,6 +205,60 @@ static int splashGone(const OverviewMap *om, float x, float z, bool boat) {
     return sinking;
 }
 
+/* One build `dt` on, told whether the player's own tank is alive: alive, it
+ * is listed at (x, z), on a boat or not; dead, it is listed there with the
+ * frame that draws nothing, as the game lists it while it waits. */
+static void ownBuild(const OverviewMap *om, float x, float z, bool boat,
+                     bool alive, float dt) {
+    screenTanks tanks;
+    float sx = x - 0.5f, sz = z - 0.5f;
+    memset(&tanks, 0, sizeof(tanks));
+    tanks.pos[0].mx = (BYTE)floorf(sx);
+    tanks.pos[0].my = (BYTE)floorf(sz);
+    tanks.pos[0].wx = (BYTE)((sx - floorf(sx)) * 256.0f);
+    tanks.pos[0].wy = (BYTE)((sz - floorf(sz)) * 256.0f);
+    tanks.pos[0].frame = alive ? (BYTE)(TANK_SELF_4 + (boat ? TANK_BOAT_ADD : 0))
+                               : (BYTE)TANK_TRANSPARENT;
+    tanks.pos[0].playerNum = 0;
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesNoteSelfAlive(alive);
+    scene3dEntitiesAdvance(dt);
+    gSplashMade = scene3dEntitiesBuild(gSplashOut, SPLASH_OUT, &tanks, NULL,
+                                       NULL, om, NULL);
+}
+
+/* The player's own tank stands alive at (x, z) for a second, then dies there
+ * and waits for three seconds, as long as the 3D view holds its picture.
+ * Returns 1 when the entity state says it sank from the build of its death
+ * on, with its hull drawn going down where it was in the build after, 0 when
+ * it never says so, and -1 for anything else: said while the tank lived,
+ * said without the hull going down, or changing its mind while it waits. */
+static int ownLost(const OverviewMap *om, float x, float z, bool boat) {
+    float t;
+    bool sank, drawn = false;
+    int i;
+    for (t = 0.0f; t < 1.0f; t += 0.05f) {
+        ownBuild(om, x, z, boat, true, 0.05f);
+        if (scene3dEntitiesSelfSankIn(NULL)) return -1;
+    }
+    ownBuild(om, x, z, boat, false, 0.05f);
+    sank = scene3dEntitiesSelfSankIn(NULL);
+    ownBuild(om, x, z, boat, false, 0.05f);
+    for (i = 0; i < gSplashMade && i < SPLASH_OUT; i++) {
+        const Scene3dPlacement *p = &gSplashOut[i];
+        if (p->kind == SCENE3D_MODEL_WRECK && fabsf(p->pos[0] - x) < 1.0f &&
+            fabsf(p->pos[2] - z) < 1.0f && p->pitch > 0.0f) {
+            drawn = true;
+        }
+    }
+    if (sank && !drawn) return -1;
+    for (t = 0.0f; t < 3.0f; t += 0.05f) {
+        ownBuild(om, x, z, boat, false, 0.05f);
+        if (scene3dEntitiesSelfSankIn(NULL) != sank) return -1;
+    }
+    return sank ? 1 : 0;
+}
+
 int run_scene3d_alive_splashes(void) {
     static const uint32_t kShown[3] = { SCENE3D_QUALITY_MEDIUM,
                                         SCENE3D_QUALITY_HIGH,
@@ -304,6 +360,57 @@ int run_scene3d_alive_splashes(void) {
             }
         }
     }
+
+    /* The player's own tank lost in deep sea with no boat is said to have
+     * sunk, at every quality: its hull goes down at low quality too, with no
+     * bubbles. The same with the skin's splashes off. */
+    {
+        static const uint32_t kAll[4] = { SCENE3D_QUALITY_LOW,
+                                          SCENE3D_QUALITY_MEDIUM,
+                                          SCENE3D_QUALITY_HIGH,
+                                          SCENE3D_QUALITY_ULTRA };
+        for (i = 0; i < 4; i++) {
+            splashAgain(om, kAll[i]);
+            UT_ASSERT_MSG(ownLost(om, sea, sea, false) == 1,
+                          "quality %d: own tank lost in deep sea", i);
+        }
+    }
+    scene3dEntitiesSetAliveOff(SCENE3D_ALIVE_SPLASHES);
+    splashAgain(om, SCENE3D_QUALITY_HIGH);
+    UT_ASSERT(ownLost(om, sea, sea, false) == 1);
+    scene3dEntitiesSetAliveOff(0);
+    /* Not on a boat in deep sea, wading in a river, or on grass. */
+    splashAgain(om, SCENE3D_QUALITY_HIGH);
+    UT_ASSERT(ownLost(om, sea, sea, true) == 0);
+    splashAgain(om, SCENE3D_QUALITY_HIGH);
+    UT_ASSERT(ownLost(om, river + 1.0f, 20.5f, false) == 0);
+    splashAgain(om, SCENE3D_QUALITY_HIGH);
+    UT_ASSERT(ownLost(om, 80.5f, 80.5f, false) == 0);
+    /* Back again, seen or only told alive, it is not; and a reset or a
+     * stretch forgotten without the death in it clears it. */
+    splashAgain(om, SCENE3D_QUALITY_HIGH);
+    UT_ASSERT(ownLost(om, sea, sea, false) == 1);
+    ownBuild(om, 80.5f, 80.5f, false, true, 0.05f);
+    UT_ASSERT(!scene3dEntitiesSelfSankIn(NULL));
+    UT_ASSERT(ownLost(om, sea, sea, false) == 1);
+    scene3dEntitiesNoteSelfAlive(true);
+    splashBuild(om, -1.0f, 0.0f, false, 0.05f);
+    UT_ASSERT(!scene3dEntitiesSelfSankIn(NULL));
+    splashAgain(om, SCENE3D_QUALITY_HIGH);
+    UT_ASSERT(ownLost(om, sea, sea, false) == 1);
+    scene3dEntitiesReset();
+    UT_ASSERT(!scene3dEntitiesSelfSankIn(NULL));
+    splashAgain(om, SCENE3D_QUALITY_HIGH);
+    UT_ASSERT(ownLost(om, sea, sea, false) == 1);
+    scene3dEntitiesNoteGap();
+    ownBuild(om, sea, sea, false, false, 0.05f);
+    UT_ASSERT(!scene3dEntitiesSelfSankIn(NULL));
+    /* A gap on the build that tells of the death still sinks it. */
+    splashAgain(om, SCENE3D_QUALITY_HIGH);
+    for (i = 0; i < 20; i++) ownBuild(om, sea, sea, false, true, 0.05f);
+    scene3dEntitiesNoteGap();
+    ownBuild(om, sea, sea, false, false, 0.05f);
+    UT_ASSERT(scene3dEntitiesSelfSankIn(NULL));
 
     /* While time stands still nothing moves: a build that moves no time on
      * places everything where the one before did, and then it goes on. */

@@ -1388,6 +1388,11 @@ struct Scene3dEntityState {
   float    selfHeading; /* and which way it faced */
   float    selfWreckAt; /* the clock when the player's own tank blew up */
   float    selfWreckPos[3];
+  /* The player's own tank went down in deep sea with no boat under it, and
+     its hull is drawn sinking there: set with its wreck, and cleared once
+     the tank is seen or told alive again, or a stretch is forgotten without
+     its death in it (scene3dEntitiesSelfSankIn). */
+  bool     selfSank;
   /* Where the eye is (scene3dEntitiesSetEyeIn), and whether it is known:
      the own tank's smoke is thinned with the eye close to it. */
   float    eye[3];
@@ -2048,6 +2053,8 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
     es->tank[i].boatAt = 0.0f;
     es->tank[i].marking = false;
   }
+  /* A sinking from before the stretch may not be the death now under way. */
+  if (!keepSelf) es->selfSank = false;
   memset(es->boatSquare, 0, sizeof(es->boatSquare));
   memset(es->pillShot, 0, sizeof(es->pillShot));
   /* Birds in the air go with the pause, as if they had flown on while
@@ -5402,6 +5409,9 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
     es->selfWreckPos[0] = t->x;
     es->selfWreckPos[1] = t->y;
     es->selfWreckPos[2] = t->z;
+    /* Its wreck is made on the water (param below) at every quality, so
+       this does not ask whether the splashes are on. */
+    es->selfSank = fxInDeepWater(t, om);
   }
   w = fxSpot(es, es->wreck, FX_WRECKS, t->x, t->y, t->z);
   w->heading = t->heading;
@@ -5661,6 +5671,11 @@ bool scene3dEntitiesSelfWreckIn(const Scene3dEntityState *state, float pos[3],
   if (pos != NULL) memcpy(pos, es->selfWreckPos, sizeof(es->selfWreckPos));
   if (age != NULL) *age = since;
   return true;
+}
+
+bool scene3dEntitiesSelfSankIn(const Scene3dEntityState *state) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  return es->selfSank;
 }
 
 /* ---- the ground changing ---- */
@@ -8530,6 +8545,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   if (es->selfTold) {
     es->saidKnown = true;
     es->saidAlive = es->selfAlive;
+    if (es->selfAlive) es->selfSank = false;
   }
   if (es->gap) fxForget(es, died);
   /* The first build has nothing before it to compare with. */
@@ -8620,6 +8636,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       fxClearing(es, x, z, SCENE3D_CLEARING_TANK);
       if (flags & SCENE3D_ENT_SELF) {
         es->selfSeen = true;
+        es->selfSank = false;
         memcpy(es->selfPos, p->pos, sizeof(es->selfPos));
         es->selfHeading = p->heading;
       }

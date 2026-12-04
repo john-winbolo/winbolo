@@ -1071,6 +1071,14 @@ bool scene3dViewLookHeld(const Scene3dView *v) {
   return v != NULL && v->camera.lookHeld;
 }
 
+bool scene3dViewSelfSank(const Scene3dView *v) {
+  if (v == NULL || v->lastRenderNs == 0 ||
+      SDL_GetTicksNS() - v->lastRenderNs > VIEW_GAP_NS) {
+    return false;
+  }
+  return scene3dEntitiesSelfSankIn(v->entities);
+}
+
 void scene3dViewLookKeep(Scene3dView *v, bool keep) {
   if (v != NULL) {
     scene3dCameraLookKeep(&v->camera, keep);

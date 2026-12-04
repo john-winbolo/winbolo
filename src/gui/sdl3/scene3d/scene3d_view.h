@@ -32,7 +32,7 @@
  *
  *  One frame for a host:
  *    fill the snapshot (under the client mutex, in the game)
- *    tex = scene3dViewRender(view, snap, w, h, dt);
+ *    tex = scene3dViewRender(view, snap, false, w, h, dt);
  *    SDL_RenderTexture(renderer, tex, NULL, &dest);
  *    draw scene3dViewLabels() as text at their positions
  *
@@ -662,10 +662,20 @@ void scene3dViewShotDrop(Scene3dView *v, struct Scene3dViewShot *shot);
  * finished picture as a texture of the renderer given at creation. dt is the
  * time since the last call in seconds and moves the camera. The texture
  * belongs to the view and stays valid until the next call with a different
- * size, or scene3dViewDestroy. NULL when nothing could be drawn. */
+ * size, or scene3dViewDestroy. NULL when nothing could be drawn.
+ * deathShown has the world drawn although the snapshot says the player's
+ * death has gone to black, for a host that puts the black off. */
 struct SDL_Texture *scene3dViewRender(Scene3dView *v,
                                       const struct OverviewSnapshot *snap,
-                                      int width, int height, float dt);
+                                      bool deathShown, int width, int height,
+                                      float dt);
+
+/* Whether the player's own tank was last seen by this view to go down in
+ * deep sea with no boat under it and has not come back since
+ * (scene3dEntitiesSelfSankIn), for a host that times its death's black by
+ * it. False for NULL, and once the view has not drawn for longer than it
+ * takes to count as a stretch away, as what it knows may be out of date. */
+bool scene3dViewSelfSank(const Scene3dView *v);
 
 /* The camera as the last render left it, for a host that projects its own
  * overlays with scene3dCameraWorldToScreen. */

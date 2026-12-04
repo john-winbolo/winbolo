@@ -34,7 +34,8 @@
 
 struct SDL_Texture *scene3dViewRender(Scene3dView *v,
                                       const struct OverviewSnapshot *snap,
-                                      int width, int height, float dt) {
+                                      bool deathShown, int width, int height,
+                                      float dt) {
   Scene3dViewInput in;
   memset(&in, 0, sizeof in);
   in.om = overviewSnapshotMap(snap);
@@ -43,7 +44,7 @@ struct SDL_Texture *scene3dViewRender(Scene3dView *v,
   in.bullets = overviewSnapshotBullets(snap);
   in.heights = overviewSnapshotHeights(snap);
   /* Black, not an empty sky, until the player has seen some of the map. */
-  in.blackout = overviewSnapshotBlackout(snap) ||
+  in.blackout = (overviewSnapshotBlackout(snap) && !deathShown) ||
                 scene3dViewInputNothingSeen(in.om);
   in.haveSelfAlive = snap != NULL;
   in.selfAlive = overviewSnapshotTankAlive(snap);

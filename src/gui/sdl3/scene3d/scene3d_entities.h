@@ -918,6 +918,13 @@ void scene3dEntitiesAdvanceIn(Scene3dEntityState *state, float dt);
 float scene3dEntitiesTakeShakeIn(Scene3dEntityState *state);
 bool scene3dEntitiesSelfWreckIn(const Scene3dEntityState *state, float pos[3],
                                 float *age);
+/* Whether the player's own tank was last lost in deep sea with no boat
+ * under it, so that its hull is drawn going down there, and it has not been
+ * seen or told alive since. Made with its wreck at any quality while the
+ * effects are on; a tank lost in a river, on a boat or on land is not. A
+ * reset, or a stretch the builder forgets that its death is not in, clears
+ * it. */
+bool scene3dEntitiesSelfSankIn(const Scene3dEntityState *state);
 void scene3dEntitiesResetIn(Scene3dEntityState *state);
 /* scene3dEntitiesMarksIn, scene3dEntitiesClearingsIn,
  * scene3dEntitiesTakeBuiltIn and scene3dEntitiesSetQualityIn are declared in
