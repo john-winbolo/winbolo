@@ -281,6 +281,10 @@ typedef struct SkinScene3d {
     /* Whether a fresh crater smokes (CraterSmoke On or Off, SKIN_SWITCH_*),
        or SKIN_CHOICE_NONE for smoking. */
     int32_t craterSmoke;
+    /* Whether a boat taken or left and a tank going down in deep water
+       splash (BoatSplash On or Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE for
+       splashing. */
+    int32_t boatSplash;
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */

@@ -2699,7 +2699,8 @@ static int usage(void) {
           "       a boat firing; --birds a tank firing twice into a forest;\n"
           "       --alive crater|craters plays a mine going off ahead\n"
           "       of the player's tank and leaving a crater, or four one\n"
-          "       after another whose craters join, and --alive-off N\n"
+          "       after another whose craters join, launch a boat taken and\n"
+          "       left, sink a tank going down in deep sea, and --alive-off N\n"
           "       turns off the SCENE3D_ALIVE_ bits N; --play-from K plays\n"
           "       a play's first K frames without drawing them;\n"
           "       --sail a boat sailing east and turning north in the\n"
@@ -3917,10 +3918,16 @@ static void splashLists(float t, int which, screenTanks *tanks,
  *            facing north, and leaves a crater with no other beside it
  *   craters  four go off one after another, each beside the last, and
  *            their craters join each other and the two the map has there
- *            into one patch */
-enum { ALIVE_CRATER, ALIVE_CRATERS, ALIVE_CASES };
+ *            into one patch
+ *   launch   the tank drives east to a boat moored on the river, takes it,
+ *            crosses and runs ashore on the far bank, leaving the boat
+ *   sink     another player's tank wades east from the lake's edge into
+ *            deep sea and is listed no more, while the player's tank
+ *            watches from the bank */
+enum { ALIVE_CRATER, ALIVE_CRATERS, ALIVE_LAUNCH, ALIVE_SINK, ALIVE_CASES };
 static int aliveCase(const char *name) {
-  static const char *const kNames[ALIVE_CASES] = { "crater", "craters" };
+  static const char *const kNames[ALIVE_CASES] = { "crater", "craters",
+                                                   "launch", "sink" };
   for (int i = 0; name != NULL && i < ALIVE_CASES; i++) {
     if (strcmp(name, kNames[i]) == 0) return i;
   }
@@ -3938,7 +3945,9 @@ static bool aliveLists(float t, float step, int which, ShotMap *map,
     {42.0f, 37.0f, 2.7f}
   };
   float x = 41.5f, z = 41.2f, heading = 0.0f;
-  bool changed = false;
+  bool changed = false, boat = false;
+  /* Another player's tank, where there is one. */
+  float ex = -1.0f, ez = 0.0f;
   int b = 0, angle;
 
   memset(tanks, 0, sizeof *tanks);
@@ -3963,6 +3972,39 @@ static bool aliveLists(float t, float step, int which, ShotMap *map,
       }
     }
   }
+  if (which == ALIVE_LAUNCH) {
+    /* The boat lies on the river's west column at first; the tank is aboard
+       from the moment it is over that square until it is over the far bank,
+       and leaves the boat on the east column. */
+    const float kBoards = 47.05f, kLands = 49.05f;
+    float before;
+    heading = 1.5707963f;
+    z = 20.5f;
+    x = 45.0f + (t > 0.8f ? t - 0.8f : 0.0f);
+    before = 45.0f + (t - step > 0.8f ? t - step - 0.8f : 0.0f);
+    if (x > 50.6f) x = 50.6f;
+    if (t <= 0.0f) {
+      map->terrain[47][20] = BOAT;
+      changed = true;
+    }
+    if (x >= kBoards && before < kBoards) {
+      map->terrain[47][20] = RIVER;
+      changed = true;
+    }
+    if (x >= kLands && before < kLands) {
+      map->terrain[48][20] = BOAT;
+      changed = true;
+    }
+    boat = x >= kBoards && x < kLands;
+  } else if (which == ALIVE_SINK) {
+    /* The other tank is gone once it is a little way into the deep. */
+    heading = 1.5707963f;
+    x = 52.4f;
+    z = 23.5f;
+    ez = 23.5f;
+    ex = 53.5f + (t > 0.6f ? (t - 0.6f) * 0.9f : 0.0f);
+    if (ex > 55.45f) ex = -1.0f;
+  }
   self[0] = x;
   self[1] = z;
   self[2] = heading;
@@ -3970,9 +4012,18 @@ static bool aliveLists(float t, float step, int which, ShotMap *map,
   playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
             &tanks->pos[0].wy, x - 0.5f, z - 0.5f);
   tanks->pos[0].angle = (BYTE)angle;
-  tanks->pos[0].frame = (BYTE)(TANK_SELF_0 + (((angle + 8) / 16) & 15));
+  tanks->pos[0].frame = (BYTE)(TANK_SELF_0 + (((angle + 8) / 16) & 15) +
+                               (boat ? TANK_BOAT_ADD : 0));
   tanks->pos[0].playerNum = 0;
   tanks->numTanksScreen = 1;
+  if (ex >= 0.0f) {
+    playPlace(&tanks->pos[1].mx, &tanks->pos[1].my, &tanks->pos[1].wx,
+              &tanks->pos[1].wy, ex - 0.5f, ez - 0.5f);
+    tanks->pos[1].angle = 64;
+    tanks->pos[1].frame = (BYTE)(TANK_EVIL_0 + 4);
+    tanks->pos[1].playerNum = 1;
+    tanks->numTanksScreen = 2;
+  }
   for (int i = 0; i < b; i++) {
     shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
   }

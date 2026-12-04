@@ -5818,6 +5818,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_flood.c
     tests/unit/test_scene3d_water_rings.c
     tests/unit/test_scene3d_alive_craters.c
+    tests/unit/test_scene3d_alive_splashes.c
     tests/unit/test_scene3d_overlay.c
     tests/unit/test_scene3d_gltf.c
     tests/unit/test_scene3d_skin.c
@@ -9267,6 +9268,7 @@ set(_unit_test_names
     scene3d_entities_crater_floods
     scene3d_entities_water_rings
     scene3d_alive_crater_smoke
+    scene3d_alive_splashes
     scene3d_ground_flood_chunks
     scene3d_ground_flood_threads
     scene3d_ground_flood_owns

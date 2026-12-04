@@ -482,6 +482,9 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
   if (skin->craterSmoke == SKIN_SWITCH_OFF) {
     look->aliveOff |= SCENE3D_ALIVE_CRATER_SMOKE;
   }
+  if (skin->boatSplash == SKIN_SWITCH_OFF) {
+    look->aliveOff |= SCENE3D_ALIVE_SPLASHES;
+  }
 }
 
 float scene3dLookRepeat(const Scene3dLook *look, int surface) {

@@ -3611,6 +3611,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_entities_crater_floods",        run_scene3d_entities_crater_floods          },
     { "scene3d_entities_water_rings",          run_scene3d_entities_water_rings            },
     { "scene3d_alive_crater_smoke",            run_scene3d_alive_crater_smoke              },
+    { "scene3d_alive_splashes",                run_scene3d_alive_splashes                  },
     { "scene3d_ground_flood_chunks",           run_scene3d_ground_flood_chunks             },
     { "scene3d_ground_flood_threads",          run_scene3d_ground_flood_threads            },
     { "scene3d_ground_flood_owns",             run_scene3d_ground_flood_owns               },

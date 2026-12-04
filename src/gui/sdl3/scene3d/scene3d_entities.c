@@ -668,6 +668,22 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_SMOULDER_EASE    2.5f  /* how quickly a source moves to its
                                      patch's middle, a share a second */
 #define FX_PATCH_MOST       64
+/* Splashes (fxSplashesOn). A tank seen to take a boat or to leave one: its
+ * boat flag changes between two builds it is listed in, and within
+ * FX_BOAT_WAIT seconds either way a square in sight within FX_BOAT_REACH of
+ * it is seen to turn from a moored boat into river (taken) or from river
+ * into a moored boat (left). Taken, rings go out from the hull and spray
+ * is thrown up round it; left, gentler rings go out round the boat where it
+ * lies. With no such square nothing is made: a boat flag that changes for
+ * any other reason is not a boat pushed off or run ashore. And a tank with
+ * no boat last listed on deep sea, from where it could not have gone out of
+ * sight, that is listed no more has gone down: its hull sinks as a tank's
+ * lost on the water does, with no blast, and the water closes over it with
+ * a last set of rings FX_SINK_CLOSE of the way through. */
+#define FX_BOAT_WAIT        0.5f
+#define FX_BOAT_REACH       1.6f
+#define FX_BOAT_SQUARES     6     /* squares seen to change remembered */
+#define FX_SINK_CLOSE       0.70f
 #define FX_CRATER_EVENTS    64    /* squares become craters noticed at one
                                      look */
 
@@ -979,6 +995,11 @@ typedef struct FxTank {
   float   hitOwed, hitAt;
   float   hitAlong, hitAcross, hitHigh;
   float   hitOut[2];
+  /* Its boat flag changed (fxBoatSplashes): the clock when, 0 for nothing
+     waiting; whether it came on; and where the tank was, on the water. */
+  float   boatAt;
+  bool    boatOn;
+  float   boatX, boatZ;
 } FxTank;
 
 /* A mark on the ground. A track mark runs from (ax, az) to (bx, bz) as two
@@ -1202,6 +1223,16 @@ struct Scene3dEntityState {
   } pickup[FX_PICKUPS];
   FxSpot   ripple[FX_RIPPLES];
   FxSmoulder smoulder[FX_SMOULDERS];
+  /* Squares in sight seen to turn from a moored boat into river or back
+     (fxBoatSplashes): the square, which, and the clock; 0 for an empty
+     slot. */
+  struct {
+    uint8_t x, y;
+    bool    moored; /* it became a moored boat */
+    float   at;
+  } boatSquare[FX_BOAT_SQUARES];
+  /* How many boats have been seen taken and left since the last reset. */
+  uint32_t boatsTaken, boatsLeft;
   FxTrail  trail[MAX_TANKS];
   Scene3dMesh wakeMesh; /* the trails as white water, made at every build */
   /* Flocks in the air: where they burst from and which way they fly. The
@@ -1882,7 +1913,9 @@ static void fxWrapClock(Scene3dEntityState *es) {
     fxWrapTime(&es->tank[i].rockAt);
     fxWrapTime(&es->tank[i].hitOwed);
     fxWrapTime(&es->tank[i].hitAt);
+    fxWrapTime(&es->tank[i].boatAt);
   }
+  for (i = 0; i < FX_BOAT_SQUARES; i++) fxWrapTime(&es->boatSquare[i].at);
   for (i = 0; i < FX_PILL_SHOTS; i++) fxWrapTime(&es->pillShot[i].at);
   for (i = 0; i < FX_FLOCKS; i++) es->flock[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_QUIETS; i++) fxWrapTime(&es->quiet[i].at);
@@ -1956,8 +1989,10 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
     es->tank[i].rockAt = 0.0f;
     es->tank[i].hitOwed = 0.0f;
     es->tank[i].hitAt = 0.0f;
+    es->tank[i].boatAt = 0.0f;
     es->tank[i].marking = false;
   }
+  memset(es->boatSquare, 0, sizeof(es->boatSquare));
   memset(es->pillShot, 0, sizeof(es->pillShot));
   /* Birds in the air go with the pause, as if they had flown on while
      nobody was looking. */
@@ -2337,6 +2372,8 @@ static bool fxFull(const Scene3dEntityState *es) {
 static bool fxMotion(const Scene3dEntityState *es) {
   return fxDetail(es)->motion != 0;
 }
+
+static bool fxSplashesOn(const Scene3dEntityState *es);
 
 static FxPuff *fxAddPuff(Scene3dEntityState *es,
                          float x, float y, float z, float rise, float spread,
@@ -3530,6 +3567,17 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     /* Its wake, if it left one, does not join the place it is now. */
     es->trail[p->playerNum].count = 0;
     fresh = true;
+  }
+  /* Its boat flag has changed since the build before: a boat taken or left,
+     if a square is seen to change with it (fxBoatSplashes). Where it was on
+     the water: where it is now, on the boat, or where it was before it
+     left. */
+  if (!fresh && !es->gap && ((t->flags ^ p->flags) & SCENE3D_ENT_ON_BOAT) &&
+      fxSplashesOn(es)) {
+    t->boatAt = es->clock;
+    t->boatOn = boat;
+    t->boatX = boat ? p->pos[0] : t->x;
+    t->boatZ = boat ? p->pos[2] : t->z;
   }
   /* The aerial, from how far its foot moved: with the tank, and round with
      it as it turned. It stands straight with the tank's motion off, and on
@@ -4974,8 +5022,105 @@ static void fxDrawAmbient(Scene3dEntityState *es, const OverviewMap *om,
 }
 
 /* A tank has blown up: what is left of it burns where it stood. */
+/* ---- splashes ---- */
+
+/* Whether the splashes of a boat taken or left and of a tank going down in
+ * deep water are made: with more than the fewest effects (medium quality and
+ * up), where a wading tank's wake and rings are, unless the skin turns them
+ * off (BoatSplash=Off). The one place that decides. */
+static bool fxSplashesOn(const Scene3dEntityState *es) {
+  return !fxFewEffects(es) && (es->aliveOff & SCENE3D_ALIVE_SPLASHES) == 0;
+}
+
+/* Whether a tank last listed as `t` was, that is listed no more, was
+ * standing in deep sea with no boat under it. */
+static bool fxInDeepWater(const FxTank *t, const OverviewMap *om) {
+  return (t->flags & SCENE3D_ENT_ON_BOAT) == 0 &&
+         kindAt(om, t->x, t->z) == SCENE3D_GROUND_DEEP_SEA;
+}
+
+/* Square (mx, my), in sight, was seen to turn from river into a moored boat
+ * (moored) or from a moored boat into river. */
+static void fxNoteBoatSquare(Scene3dEntityState *es, int mx, int my,
+                             bool moored) {
+  int i, slot = 0;
+  for (i = 0; i < FX_BOAT_SQUARES; i++) {
+    if (es->boatSquare[i].at < es->boatSquare[slot].at) slot = i;
+  }
+  es->boatSquare[slot].x = (uint8_t)mx;
+  es->boatSquare[slot].y = (uint8_t)my;
+  es->boatSquare[slot].moored = moored;
+  es->boatSquare[slot].at = es->clock;
+}
+
+/* Spray thrown up low round (x, z) on the water at height y: `count` puffs
+ * `reach` out, going outwards. */
+static void fxSprayRound(Scene3dEntityState *es, float x, float y, float z,
+                         int count, float reach, float size) {
+  int k;
+  for (k = 0; k < count; k++) {
+    float turn = (float)k * (TWO_PI_F / (float)count) + fxRandom(es) * 0.5f;
+    FxPuff *f = fxAddPuff(es, x + sinf(turn) * reach, y + 0.05f,
+                          z - cosf(turn) * reach, 0.60f, 0.25f, 0.60f, kWake);
+    f->scale = size;
+    f->drift[0] += sinf(turn) * 0.40f;
+    f->drift[2] -= cosf(turn) * 0.40f;
+  }
+}
+
+/* Pairs each tank whose boat flag has just changed with the square seen to
+ * change with it, and makes the splash of a boat taken or left. Whichever
+ * of the two is seen first waits FX_BOAT_WAIT for the other. */
+static void fxBoatSplashes(Scene3dEntityState *es, const uint8_t *heights) {
+  int i, k;
+  for (i = 0; i < MAX_TANKS; i++) {
+    FxTank *t = &es->tank[i];
+    if (t->boatAt <= 0.0f) continue;
+    if (!fxSplashesOn(es) || es->clock - t->boatAt > FX_BOAT_WAIT) {
+      t->boatAt = 0.0f;
+      continue;
+    }
+    for (k = 0; k < FX_BOAT_SQUARES; k++) {
+      float cx = (float)es->boatSquare[k].x + 0.5f;
+      float cz = (float)es->boatSquare[k].y + 0.5f;
+      float dx = cx - t->boatX, dz = cz - t->boatZ, y;
+      if (es->boatSquare[k].at <= 0.0f ||
+          es->clock - es->boatSquare[k].at > FX_BOAT_WAIT ||
+          es->boatSquare[k].moored == t->boatOn ||
+          dx * dx + dz * dz > FX_BOAT_REACH * FX_BOAT_REACH) {
+        continue;
+      }
+      if (t->boatOn) {
+        /* Taken: the hull pushes off, where the tank is. */
+        y = fxHeightAt(es, heights, t->boatX, t->boatZ) + SCENE3D_RIVER_LEVEL;
+        fxWaterBurst(es, t->boatX, y, t->boatZ, 1.10f, 0.0f);
+        fxSprayRound(es, t->boatX, y, t->boatZ, 8, 0.36f, 0.80f);
+        es->boatsTaken++;
+      } else {
+        /* Left: the boat rocks where it lies. */
+        y = fxHeightAt(es, heights, cx, cz) + SCENE3D_RIVER_LEVEL;
+        fxWaterBurst(es, cx, y, cz, 0.90f, 0.10f);
+        fxSprayRound(es, cx, y, cz, 5, 0.36f, 0.60f);
+        es->boatsLeft++;
+      }
+      es->boatSquare[k].at = 0.0f;
+      t->boatAt = 0.0f;
+      break;
+    }
+  }
+}
+
+void scene3dEntitiesBoatSplashesIn(const Scene3dEntityState *state,
+                                   uint32_t *taken, uint32_t *left) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  if (taken != NULL) *taken = es->boatsTaken;
+  if (left != NULL) *left = es->boatsLeft;
+}
+
 static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
   FxSpot *w;
+  /* Gone down in deep water with no boat: it sinks, and nothing blows up. */
+  bool sunk = fxSplashesOn(es) && fxInDeepWater(t, om);
   t->goneAt = 0.0f;
   if (t->flags & SCENE3D_ENT_SELF) {
     es->selfWreckAt = es->clock;
@@ -4985,7 +5130,7 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
   }
   w = fxSpot(es, es->wreck, FX_WRECKS, t->x, t->y, t->z);
   w->heading = t->heading;
-  if (fxFull(es)) {
+  if (fxFull(es) && !sunk) {
     /* It goes up in a blast of its own, bigger than a shell's. */
     FxBlast *b = &es->blast[0];
     int k;
@@ -5035,6 +5180,10 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
       s->scale = 0.70f;
       s->drift[0] += sinf(turn) * 0.45f;
       s->drift[2] -= cosf(turn) * 0.45f;
+    }
+    /* And as the last of it goes under the water closes over it. */
+    if (sunk) {
+      fxWaterBurst(es, t->x, t->y, t->z, 0.90f, FX_SINK_LIFE * FX_SINK_CLOSE);
     }
   }
 }
@@ -6095,6 +6244,13 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
           crater[craters].y = (uint8_t)y;
         }
         craters++;
+      }
+      if ((kind == SCENE3D_GROUND_BOAT && was == SCENE3D_GROUND_RIVER) ||
+          (kind == SCENE3D_GROUND_RIVER && was == SCENE3D_GROUND_BOAT)) {
+        /* A boat left where there was river, or taken from where it lay. */
+        if (fxSplashesOn(es)) {
+          fxNoteBoatSquare(es, x, y, kind == SCENE3D_GROUND_BOAT);
+        }
       }
       if (was == SCENE3D_GROUND_PILL) {
         /* A dead pillbox gone from under a tank: the tank has picked it
@@ -8119,6 +8275,11 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       continue;
     }
     if (!own && (!t->inSight || !fxCannotHide(om, t->x, t->z))) continue;
+    /* In deep sea with no boat, it has gone down: no explosion comes. */
+    if (fxSplashesOn(es) && fxInDeepWater(t, om)) {
+      fxWreck(es, t, om);
+      continue;
+    }
     t->goneAt = es->clock;
     for (k = 0; k < FX_BANGS; k++) {
       float dx = es->bang[k].x - t->x, dz = es->bang[k].z - t->z;
@@ -8133,6 +8294,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     }
   }
 
+  if (effects) fxBoatSplashes(es, heights);
   for (i = 0; i < FX_BUILDERS; i++) es->builder[i].claimed = false;
   /* The tiles each builder stood on were read from another map: there is
      nothing to compare them with. */

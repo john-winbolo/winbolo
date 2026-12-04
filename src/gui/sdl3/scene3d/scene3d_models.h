@@ -173,8 +173,10 @@ typedef enum Scene3dModelKind {
 #define SCENE3D_LANDING_HOVER      1
 /* The small things that happen in the world which a skin may turn off in
  * its [Scene3d], a bit each (scene3dEntitiesSetAliveOffIn): a fresh
- * crater's smoke (CraterSmoke). */
+ * crater's smoke (CraterSmoke), and the splashes of a boat taken or left
+ * and of a tank going down in deep water (BoatSplash). */
 #define SCENE3D_ALIVE_CRATER_SMOKE 0x01u
+#define SCENE3D_ALIVE_SPLASHES     0x02u
 /* SCENE3D_MODEL_BUILDER_CHUTE's params: 0 is the builder in the air, under
  * his parachute or on the craft he rides; SCENE3D_LANDER + fade is the
  * craft with nobody on it, rising away once it has set him down, `fade`

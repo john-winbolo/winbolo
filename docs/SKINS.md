@@ -1753,6 +1753,7 @@ with `On` or `Off`, and recolour it in `[Scene3dPalette]`:
 ```ini
 [Scene3d]
 CraterSmoke=Off
+BoatSplash=Off
 
 [Scene3dPalette]
 FxCraterSmoke=#bab2a6
@@ -1764,6 +1765,12 @@ FxCraterSmoke=#bab2a6
   to side smoke as one, from the middle of the fresh ones, and no more than
   six places smoke at once. Medium quality and up; with a tank or the
   builder beside it the smoke is thinner still.
+- `BoatSplash`: a tank seen to take a moored boat pushes off with rings
+  and a little spray, and a boat it leaves on the water rocks with gentler
+  rings. Each is made only when the tank's boat and the square are both
+  seen to change. A tank with no boat that vanishes while standing in deep
+  sea goes down where it was, with spray and rings, and no blast. The spray
+  is `FxWake`. Medium quality and up; the sets of rings at high and ultra.
 
 ### The palette
 

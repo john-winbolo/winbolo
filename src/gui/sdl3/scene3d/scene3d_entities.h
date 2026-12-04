@@ -771,13 +771,21 @@ void scene3dEntitiesSetLanding(int landing);
  *                               smoke (CraterSmoke): made at medium quality
  *                               and up for a square in sight seen to become
  *                               a crater, one source to a patch of joined
- *                               craters and never more than six at once. */
+ *                               craters and never more than six at once.
+ *   SCENE3D_ALIVE_SPLASHES      the rings and spray of a boat taken or left
+ *                               and the quiet sinking of a tank that went
+ *                               down in deep water (BoatSplash): made at
+ *                               medium quality and up. */
 void scene3dEntitiesSetAliveOffIn(Scene3dEntityState *state, uint32_t off);
 void scene3dEntitiesSetAliveOff(uint32_t off);
 /* How many fresh craters' sources are smoking, and where the first `max` of
  * them are, x and z, into `at` (which may be NULL). */
 int scene3dEntitiesCraterSmokesIn(const Scene3dEntityState *state,
                                   float (*at)[2], int max);
+/* How many boats have been seen taken and how many left, each with its
+ * splash, since the state was last reset. Either may be NULL. */
+void scene3dEntitiesBoatSplashesIn(const Scene3dEntityState *state,
+                                   uint32_t *taken, uint32_t *left);
 /* The forest's trees: how many kinds of tree it picks between (`slots`,
  * scene3dSkinTreeSlots), a bit for each the skin gives in `given`, and
  * whether the rest are the miniature look's firs. A tree from the skin's
