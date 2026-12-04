@@ -120,18 +120,18 @@
  * the microphone within a quarter second of the section going off screen. */
 #define VOICE_SETTINGS_HOLD_MS 250
 
-/* voiceTick calls between attempts to open the recording device while the
- * connection carries voice and the microphone is wanted but has not come up.
- * The first attempt is made on the tick the connection starts carrying voice,
- * and on a desktop that is the very moment the operating system puts its
- * microphone permission prompt up, so the open fails while the player is
- * still reading it.  Nothing tells this code when they click Allow, so it
- * asks again this many calls later.  Calls track the rate the loop calling
- * them renders at rather than the wire cadence, so what that works out to in
- * real time varies - roughly 0.4 s at 120 fps and 1.7 s at 30 - which is
- * prompt enough for the player either way, and never often enough to trouble
- * the audio subsystem when there is no microphone at all. */
-#define VOICE_CAPTURE_RETRY_TICKS 50
+/* Milliseconds between attempts to open the recording device while the
+ * microphone is wanted but has not come up.  The first attempt is made on the
+ * tick the reason for the microphone appears, and on a desktop that is the
+ * very moment the operating system puts its microphone permission prompt up,
+ * so the open fails while the player is still reading it.  Nothing tells this
+ * code when they click Allow, so it asks again this long after the last
+ * attempt.  One second is prompt enough for the player, and never often
+ * enough to trouble the audio subsystem when there is no microphone at all.
+ * It is counted on the clock and not in voiceTick calls: a game loop calls
+ * voiceTick between the slices of its frame wait, and once per pass with the
+ * Frame rate setting at Unlimited, so the calls per second have no bound. */
+#define VOICE_CAPTURE_RETRY_MS 1000
 
 /* How long the microphone test records for.  Frames are 20 ms, so 150 of them
  * is three seconds - long enough to say a whole sentence and hear it come
@@ -226,9 +226,10 @@ static bool wasSending = false;
 #define VOICE_RELEASE_FADE_FRAMES 2
 static int releaseFramesLeft = 0;
 
-/* Ticks left before the recording device is asked for again after an open
- * that failed.  Only counts while the microphone is wanted but not running. */
-static int captureRetryTicks = 0;
+/* When the recording device was last asked for, on the backend's monotonic
+ * clock.  Read only while the microphone is wanted but not running, and only
+ * after an attempt has stamped it. */
+static uint32_t captureTriedAtMs = 0;
 
 /* Whether the recording device was started and has not been stopped since.
  * The backend cannot be asked instead: voiceBackendCaptureIsOpen reports the
@@ -690,7 +691,7 @@ void voiceReset(void) {
     wasCaptureWanted = false;
     wasSending = false;
     releaseFramesLeft = 0;
-    captureRetryTicks = 0;
+    captureTriedAtMs = 0;
 
     /* The connection was one of the reasons the microphone was open, and it
      * has just gone.  Nothing else would notice: no loop calls voiceTick at
@@ -2414,7 +2415,7 @@ void voiceTick(struct ClientSim *cs) {
     /* A reason for the microphone appearing is what opens it.  The first
      * attempt goes out on the tick the reason appears; while that has not
      * produced a running device it is asked for again every
-     * VOICE_CAPTURE_RETRY_TICKS, since the open fails for as long as the
+     * VOICE_CAPTURE_RETRY_MS, since the open fails for as long as the
      * operating system's permission prompt is still up.  The start is
      * idempotent, so an open that succeeded is never repeated. */
 #if defined(WB_VOICEDEBUG)
@@ -2425,11 +2426,11 @@ void voiceTick(struct ClientSim *cs) {
 #else
     if (wanted && !captureIsRunning()) {
 #endif
-        if (!wasCaptureWanted || captureRetryTicks == 0) {
+        uint32_t nowMs = voiceBackendNowMs();
+        if (!wasCaptureWanted ||
+            (uint32_t)(nowMs - captureTriedAtMs) >= VOICE_CAPTURE_RETRY_MS) {
             startCaptureIfWanted();
-            captureRetryTicks = VOICE_CAPTURE_RETRY_TICKS;
-        } else {
-            captureRetryTicks--;
+            captureTriedAtMs = nowMs;
         }
     }
     wasCaptureWanted = wanted;
