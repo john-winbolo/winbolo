@@ -174,10 +174,12 @@ typedef struct Scene3dVertexUniforms {
 /* Rows of four that hold a number for each of painted ground's surfaces. */
 #define SCENE3D_GPU_SURFACE_ROWS ((SCENE3D_SURFACE_COUNT + 3) / 4)
 
-/* The most lights from blasts a frame at ultra quality is lit with: the
- * brightest and nearest of what the entity builder gives
- * (scene3dEntitiesLightsIn). scene3d.frag.hlsl has as many. */
+/* The most lights from blasts a frame is lit with
+ * (SCENE3D_BLAST_LIGHTS_FULL): the brightest and nearest of what the entity
+ * builder gives (scene3dEntitiesLightsIn). scene3d.frag.hlsl has as many. */
 #define SCENE3D_GPU_BLASTS 8
+typedef char scene3dGpuBlastsAreTheFullNumber[
+    SCENE3D_GPU_BLASTS == SCENE3D_BLAST_LIGHTS_FULL ? 1 : -1];
 
 /* The fragment shader's cbuffer, byte for byte. */
 typedef struct Scene3dFragmentUniforms {
@@ -233,10 +235,10 @@ typedef struct Scene3dFragmentUniforms {
   /* The way to the sun as the sky draws it, which ultra quality's water
    * glints towards; 1 with a sky, 0 to glint towards the light instead. */
   float sunWay[4];
-  /* Ultra quality's light from blasts and its soft lobes: how many of
-   * blastAt are lit with, 1 while soft lobes fade where they meet the solid
-   * picture (its distances are then the seventh texture), and one over the
-   * picture's width and height. */
+  /* The light from blasts, at high and ultra quality, and ultra quality's
+   * soft lobes: how many of blastAt are lit with, 1 while soft lobes fade
+   * where they meet the solid picture (its distances are then the seventh
+   * texture), and one over the picture's width and height. */
   float blast[4];
   /* Each light from a blast: where it is and how far it reaches; its
    * colour times how bright it is, and not used. */
@@ -3520,55 +3522,33 @@ static void scene3dFinishBlurs(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
   ff->focusWay[2] = wlen > 1e-6f ? wz / wlen : -1.0f;
 }
 
-/* The lights from blasts a frame with the rich lighting is lit with: of those the
- * entity builder gives, the ones whose reach comes into the picture, picked
- * by how bright each is and how near the eye, up to SCENE3D_GPU_BLASTS. */
+/* The lights from blasts a frame is lit with: of those the entity builder
+ * gives, the ones whose reach comes into the picture, picked by how bright
+ * each is and how near the eye (scene3dBlastLightsPick), up to `most`. */
 static void scene3dBlastLights(const Scene3dGpu *gpu,
-                               Scene3dFragmentUniforms *fu) {
+                               Scene3dFragmentUniforms *fu, int most) {
   Scene3dBlastLight all[SCENE3D_BLAST_LIGHTS_MAX];
-  float score[SCENE3D_BLAST_LIGHTS_MAX];
+  int picked[SCENE3D_GPU_BLASTS];
   int count = scene3dEntitiesLightsIn(gpu->entities, all,
                                       SCENE3D_BLAST_LIGHTS_MAX);
-  int used = 0;
-  for (int i = 0; i < count; i++) {
-    const Scene3dBlastLight *l = &all[i];
-    float bright = l->rgb[0] > l->rgb[1] ? l->rgb[0] : l->rgb[1];
-    float away = 0.0f;
-    if (l->rgb[2] > bright) bright = l->rgb[2];
+  int used;
+  if (most > SCENE3D_GPU_BLASTS) most = SCENE3D_GPU_BLASTS;
+  used = scene3dBlastLightsPick(all, count, gpu->cameraPos, gpu->planes, most,
+                                picked);
+  for (int i = 0; i < used; i++) {
+    const Scene3dBlastLight *l = &all[picked[i]];
     for (int c = 0; c < 3; c++) {
-      float d = l->pos[c] - gpu->cameraPos[c];
-      away += d * d;
+      fu->blastAt[i][c] = l->pos[c];
+      fu->blastColour[i][c] = l->rgb[c];
     }
-    score[i] = bright / (1.0f + away / 100.0f);
-    for (int side = 0; side < 6; side++) {
-      const float *plane = gpu->planes[side];
-      if (plane[0] * l->pos[0] + plane[1] * l->pos[1] + plane[2] * l->pos[2] +
-              plane[3] < -l->reach) {
-        score[i] = 0.0f;
-      }
-    }
-  }
-  while (used < SCENE3D_GPU_BLASTS) {
-    int best = -1;
-    for (int i = 0; i < count; i++) {
-      if (score[i] > 0.0f && (best < 0 || score[i] > score[best])) best = i;
-    }
-    if (best < 0) break;
-    for (int c = 0; c < 3; c++) {
-      fu->blastAt[used][c] = all[best].pos[c];
-      fu->blastColour[used][c] = all[best].rgb[c];
-    }
-    fu->blastAt[used][3] = all[best].reach;
-    fu->blastColour[used][3] = (float)all[best].wallCount;
+    fu->blastAt[i][3] = l->reach;
+    fu->blastColour[i][3] = (float)l->wallCount;
     for (int w = 0; w < SCENE3D_BLAST_WALLS; w++) {
       for (int c = 0; c < 4; c++) {
-        fu->blastWall[used * SCENE3D_BLAST_WALLS + w][c] =
-            all[best].walls[w][c];
+        fu->blastWall[i * SCENE3D_BLAST_WALLS + w][c] = l->walls[w][c];
       }
-      fu->blastTop[used][w] = all[best].wallTop[w];
+      fu->blastTop[i][w] = l->wallTop[w];
     }
-    score[best] = 0.0f;
-    used++;
   }
   fu->blast[0] = (float)used;
 }
@@ -4058,8 +4038,11 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->rich[2] = frame->sightUndim < 0.0f ? 0.0f
                 : frame->sightUndim > 1.0f ? 1.0f
                                            : frame->sightUndim;
+  /* Light from blasts, as much of it as the quality's values get. */
+  int blastLights =
+      scene3dBlastLightsMost(scene3dBlastLightOfDetail(detail));
+  if (blastLights > 0) scene3dBlastLights(gpu, fu, blastLights);
   if (detail->lighting) {
-    scene3dBlastLights(gpu, fu);
     fu->blast[2] = 1.0f / (float)target->width;
     fu->blast[3] = 1.0f / (float)target->height;
   }

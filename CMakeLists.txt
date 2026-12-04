@@ -5837,6 +5837,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_skin_share.c
     tests/unit/test_scene3d_look.c
     tests/unit/test_scene3d_surfaces.c
+    tests/unit/test_scene3d_ground_look.c
     tests/unit/test_scene3d_sky.c
     tests/unit/test_scene3d_chimney.c
     tests/unit/test_scene3d_pause.c
@@ -9109,6 +9110,9 @@ set(_unit_test_names
     scene3d_chimney_cap
     scene3d_chimney_look
     skin_scene3d_chimney_smoke
+    scene3d_blast_light_levels
+    scene3d_blast_light_pick
+    scene3d_blast_light_fades
     scene3d_world_clock_pause
     scene3d_world_clock_replay
     scene3d_photo_kind

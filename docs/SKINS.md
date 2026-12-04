@@ -1817,6 +1817,10 @@ water; these are drawn in both looks, at every quality:
   `FxRippleTrough`); and the marks left on the ground (`TrackGrass`,
   `TrackSwamp`, `TrackRubble`, `Tread`, `TreadFloor`, `TreadGrit`,
   `TreadWet`, `Scorch`, `ScorchRich`).
+  At High and Ultra quality an explosion and a gun's flash light the ground,
+  the walls and whatever stands round them for as long as they show, and at
+  Ultra a fire and a hot shell do too. The light is the game's own warm
+  colour and nothing in a skin changes it.
 - **The plain look's small things and bits.** Tufts, reeds, stones and
   flowers (`PlainTuftLow`, `PlainTuftTip`, `PlainReedLow`, `PlainReedTip`,
   `PlainStone`, `PlainPetalWhite`, `PlainPetalYellow`, `PlainPetalMauve`),

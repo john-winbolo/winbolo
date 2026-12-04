@@ -2385,6 +2385,7 @@ typedef struct Options {
   bool        playForest; /* in place of the play: a tank driving west into
                              and through the big forest, past an enemy
                              standing in it */
+  bool        dusk;       /* the frame's light mostly taken away */
   bool        playFight;  /* in place of the play: a busy fight round the
                              player's tank, FIGHT_GUNS shells always in the
                              air or bursting */
@@ -2711,6 +2712,8 @@ static int usage(void) {
           "       forest, past an enemy standing in it; --fight a busy\n"
           "       fight round the player's tank, with dozens of shells\n"
           "       in the air and bursting at every stage at once;\n"
+          "       --dusk takes most of the frame's light away, in a\n"
+          "       still or a play, to show what gives light of its own;\n"
           "       --thicket the player's tank in the big forest firing\n"
           "       west into it, and a shell bursting by it; --curves\n"
           "       the player's tank driving a figure of eight on open\n"
@@ -2887,6 +2890,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playFrom = 0;
   o->playForest = false;
   o->playFight = false;
+  o->dusk = false;
   o->playThicket = false;
   o->playCurves = false;
   o->playSwamp = false;
@@ -3072,6 +3076,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--fight") == 0) {
       o->playFight = true;
+      continue;
+    }
+    if (strcmp(arg, "--dusk") == 0) {
+      o->dusk = true;
       continue;
     }
     if (strcmp(arg, "--thicket") == 0) {
@@ -3518,8 +3526,30 @@ static void gameSceneLook(Scene3dGpuFrame *frame, const Options *o,
 }
 
 /* Fills in the light, sky and haze the map scenes are drawn with. */
+static void mapSceneLookDay(Scene3dGpuFrame *frame, const Options *o,
+                            const Scene3dCamera *cam);
+
+/* The frame's look, and with --dusk the same with most of its light taken
+ * away, the sky's with it: a picture for seeing what gives light of its own,
+ * which no game's view draws. */
 static void mapSceneLook(Scene3dGpuFrame *frame, const Options *o,
                          const Scene3dCamera *cam) {
+  mapSceneLookDay(frame, o, cam);
+  if (o->dusk) {
+    for (int i = 0; i < 3; i++) {
+      frame->lightColour[i] *= 0.22f;
+      frame->ambient[i] *= 0.38f;
+      frame->clearColour[i] *= 0.30f;
+      frame->fogColour[i] *= 0.30f;
+      frame->skyTop[i] *= 0.30f;
+      frame->skyHorizon[i] *= 0.30f;
+      frame->cloudColour[i] *= 0.40f;
+    }
+  }
+}
+
+static void mapSceneLookDay(Scene3dGpuFrame *frame, const Options *o,
+                            const Scene3dCamera *cam) {
   static const float kSky[3] = {0.62f, 0.74f, 0.86f};
   if (o->asGame) {
     gameSceneLook(frame, o, cam);

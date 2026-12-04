@@ -187,8 +187,8 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             used */
   float4   uSunWay;      /* xyz: the way to the sun the sky draws, unit; w:
                             1 with a sky, 0 for none (the light's way) */
-  /* Ultra quality's light from blasts and its soft lobes (blastLight,
-     softLobe). */
+  /* The light from blasts, at high and ultra quality, and ultra quality's
+     soft lobes (blastLight, softLobe). */
   float4   uBlast;       /* x: how many of uBlastAt are lit with; y: 1 while
                             soft lobes fade against uSolid; zw: one over the
                             picture's width and height */
@@ -2894,7 +2894,7 @@ float blastPast(int i, float3 p, float3 light) {
   return pass;
 }
 
-/* Ultra quality's light from blasts: what the lights uBlastAt names add to
+/* The light from blasts: what the lights uBlastAt names add to
  * a surface at p turned to n, as a multiple of its colour. Each fades with
  * distance and to nothing at its reach, and stops at the walls between
  * (blastPast). wrap lets light round onto faces turned a little away, as it
@@ -2918,6 +2918,27 @@ float3 blastLight(float3 p, float3 n, float wrap) {
       continue;
     }
     facing *= blastPast(i, p + n * 0.03, uBlastAt[i].xyz);
+    sum += uBlastColour[i].rgb * (facing * window * window /
+                                  (1.0 + 4.0 * near2));
+  }
+  return sum;
+}
+
+/* High quality's light from blasts, the plain form: the first four of the
+ * same lights on a surface at p turned to n, fading with distance and to
+ * nothing at each one's reach as blastLight's do, with no walls looked for
+ * and nothing left out by a test, so that it costs the same few sums
+ * whatever is near. */
+float3 blastLightPlain(float3 p, float3 n) {
+  float3 sum = float3(0.0, 0.0, 0.0);
+  int count = int(uBlast.x + 0.5);
+  for (int i = 0; i < count && i < 4; i++) {
+    float3 to = uBlastAt[i].xyz - p;
+    float near2 = dot(to, to);
+    float reach = uBlastAt[i].w;
+    float part = saturate(near2 / max(reach * reach, 1e-4));
+    float window = 1.0 - part * part;
+    float facing = saturate(dot(n, to) * rsqrt(max(near2, 1e-8)));
     sum += uBlastColour[i].rgb * (facing * window * window /
                                   (1.0 + 4.0 * near2));
   }
@@ -4217,7 +4238,14 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
      * the two shaded sides of a box differ slightly. */
     float sky = 0.86 + 0.14 * lightNormal.y +
                 0.05 * dot(lightNormal, float3(0.6, 0.0, -0.8));
-    colour.rgb *= uAmbient.rgb * sky + uLightColour.rgb * facing;
+    float3 lightOn = uAmbient.rgb * sky + uLightColour.rgb * facing;
+    if (uBlast.x > 0.5) {
+      /* High quality's light from blasts and gunfire near by, on the ground
+       * and on whatever stands on it: the few lights the frame names, with
+       * no walls to stop them. */
+      lightOn += blastLightPlain(input.worldPos, lightNormal);
+    }
+    colour.rgb *= lightOn;
   }
 
   if (forgotten > 0.0 && !(material > 6.5 && material < 7.5)) {

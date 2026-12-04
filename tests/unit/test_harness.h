@@ -5889,6 +5889,11 @@ int run_scene3d_chimney_steady(void);
 int run_scene3d_chimney_cap(void);
 int run_scene3d_chimney_look(void);
 int run_skin_scene3d_chimney_smoke(void);
+/* The light a blast throws on the ground round it
+ * (test_scene3d_ground_look.c). */
+int run_scene3d_blast_light_levels(void);
+int run_scene3d_blast_light_pick(void);
+int run_scene3d_blast_light_fades(void);
 /* The 3D view's world standing still while the game is paused, and a
  * replay's pace (test_scene3d_pause.c). */
 int run_scene3d_world_clock_pause(void);

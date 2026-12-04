@@ -1387,8 +1387,8 @@ struct Scene3dEntityState {
      until it does. */
   bool               havePalette;
   Scene3dPalette     palette;
-  /* The light the last build's explosions, gunfire and fires give at ultra
-     quality (scene3dEntitiesLightsIn). */
+  /* The light the last build's explosions, gunfire and fires give at high
+     and ultra quality (scene3dEntitiesLightsIn). */
   Scene3dBlastLight  light[SCENE3D_BLAST_LIGHTS_MAX];
   int                lightCount;
   /* What pushes small things on the ground aside at ultra quality
@@ -7838,9 +7838,70 @@ static void fxUltraBang(Scene3dEntityState *es, Scene3dPlacement *p, float x,
   th->scale = (big ? 1.25f : 1.0f) + 0.2f * fxHashUnit(seed, 4);
 }
 
-/* Adds a light at ultra quality, or joins it to one already within a little
- * of it: the four tongues of a wreck's fire are one light. With every slot
- * taken it puts out the dimmest, if that is dimmer than this one. */
+int scene3dBlastLightOfDetail(const Scene3dDetail *detail) {
+  if (detail == NULL) return SCENE3D_BLAST_LIGHT_NONE;
+  return detail->lighting                          ? SCENE3D_BLAST_LIGHT_FULL
+         : detail->effects >= SCENE3D_EFFECTS_HIGH ? SCENE3D_BLAST_LIGHT_PLAIN
+                                                   : SCENE3D_BLAST_LIGHT_NONE;
+}
+
+int scene3dBlastLightLevel(uint32_t quality) {
+  Scene3dDetail detail;
+  scene3dDetailOfQuality(quality, &detail);
+  return scene3dBlastLightOfDetail(&detail);
+}
+
+int scene3dBlastLightsMost(int level) {
+  return level == SCENE3D_BLAST_LIGHT_FULL    ? SCENE3D_BLAST_LIGHTS_FULL
+         : level == SCENE3D_BLAST_LIGHT_PLAIN ? SCENE3D_BLAST_LIGHTS_PLAIN
+                                              : 0;
+}
+
+/* The level the state's blasts light at (scene3dBlastLightOfDetail). */
+static int fxBlastLight(const Scene3dEntityState *es) {
+  return scene3dBlastLightOfDetail(fxDetail(es));
+}
+
+int scene3dBlastLightsPick(const Scene3dBlastLight *all, int count,
+                           const float eye[3], const float (*planes)[4],
+                           int most, int *picked) {
+  float score[SCENE3D_BLAST_LIGHTS_MAX];
+  int used = 0, i, c, side;
+  if (all == NULL || picked == NULL || eye == NULL) return 0;
+  if (count > SCENE3D_BLAST_LIGHTS_MAX) count = SCENE3D_BLAST_LIGHTS_MAX;
+  for (i = 0; i < count; i++) {
+    const Scene3dBlastLight *l = &all[i];
+    float bright = l->rgb[0] > l->rgb[1] ? l->rgb[0] : l->rgb[1];
+    float away = 0.0f;
+    if (l->rgb[2] > bright) bright = l->rgb[2];
+    for (c = 0; c < 3; c++) {
+      float d = l->pos[c] - eye[c];
+      away += d * d;
+    }
+    score[i] = bright / (1.0f + away / 100.0f);
+    for (side = 0; planes != NULL && side < 6; side++) {
+      const float *plane = planes[side];
+      if (plane[0] * l->pos[0] + plane[1] * l->pos[1] + plane[2] * l->pos[2] +
+              plane[3] < -l->reach) {
+        score[i] = 0.0f;
+      }
+    }
+  }
+  while (used < most) {
+    int best = -1;
+    for (i = 0; i < count; i++) {
+      if (score[i] > 0.0f && (best < 0 || score[i] > score[best])) best = i;
+    }
+    if (best < 0) break;
+    picked[used++] = best;
+    score[best] = 0.0f;
+  }
+  return used;
+}
+
+/* Adds a light, or joins it to one already within a little of it: the four
+ * tongues of a wreck's fire are one light. With every slot taken it puts
+ * out the dimmest, if that is dimmer than this one. */
 static void fxAddLight(Scene3dEntityState *es, const float pos[3], float reach,
                        float r, float g, float b) {
   Scene3dBlastLight *l;
@@ -8031,11 +8092,12 @@ static void fxLightWalls(Scene3dBlastLight *l, const OverviewMap *om,
   }
 }
 
-/* The light the effects placed in this build give at ultra quality, from
- * each placement's kind and stage: an explosion in its bright stages, a
- * muzzle flash, a fire, a hot shell. Fires flicker gently, by a hash of the
- * clock's twelfths of a second and of where each is. Each is stopped by the
- * walls nearest it (fxLightWalls). */
+/* The light the effects placed in this build give, from each placement's
+ * kind and stage: an explosion in its bright stages and a muzzle flash, and
+ * in the full form a fire and a hot shell. Fires flicker gently, by a hash
+ * of the clock's twelfths of a second and of where each is. In the full
+ * form each is stopped by the walls nearest it (fxLightWalls); the plain
+ * form looks for none, and its light passes them. */
 static void fxNoteLights(Scene3dEntityState *es, const Scene3dPlacement *out,
                          int placed, const OverviewMap *om,
                          const uint8_t *heights) {
@@ -8046,9 +8108,11 @@ static void fxNoteLights(Scene3dEntityState *es, const Scene3dPlacement *out,
   static const float kFlash[SCENE3D_MUZZLE_FLASH_STAGES] = { 2.6f, 1.4f,
                                                              0.55f };
   uint32_t tick = (uint32_t)(es->clock * 12.0f);
+  int level = fxBlastLight(es);
+  bool full = level == SCENE3D_BLAST_LIGHT_FULL;
   int i;
   es->lightCount = 0;
-  if (fxDetail(es)->lighting == 0 || es->effectsOff) return;
+  if (level == SCENE3D_BLAST_LIGHT_NONE || es->effectsOff) return;
   for (i = 0; i < placed; i++) {
     const Scene3dPlacement *p = &out[i];
     float scale = p->scale > 0.0f ? p->scale : 1.0f;
@@ -8072,6 +8136,8 @@ static void fxNoteLights(Scene3dEntityState *es, const Scene3dPlacement *out,
       /* A smaller flash (a pillbox's, a hit's) is dimmer. */
       float b = kFlash[p->param % SCENE3D_MUZZLE_FLASH_STAGES] * scale;
       fxAddLight(es, at, 2.0f, b, b * 0.70f, b * 0.38f);
+    } else if (!full) {
+      /* The plain form: blasts and gunfire alone. */
     } else if (p->kind == SCENE3D_MODEL_FLAME) {
       uint32_t h = fxHash(tick, (uint32_t)(at[0] * 64.0f),
                           (uint32_t)(at[2] * 64.0f));
@@ -8083,7 +8149,7 @@ static void fxNoteLights(Scene3dEntityState *es, const Scene3dPlacement *out,
       fxAddLight(es, at, 0.9f, 0.40f, 0.28f, 0.14f);
     }
   }
-  for (i = 0; i < es->lightCount; i++) {
+  for (i = 0; full && i < es->lightCount; i++) {
     fxLightWalls(&es->light[i], om, heights);
   }
 }

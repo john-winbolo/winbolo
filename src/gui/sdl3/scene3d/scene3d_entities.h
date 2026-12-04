@@ -660,14 +660,36 @@ void scene3dEntityStateDestroy(Scene3dEntityState *state);
 void scene3dEntityStateSetGround(Scene3dEntityState *state,
                                  const struct Scene3dGroundSeen *seen);
 
-/* Light from blasts. At ultra quality the last build's explosions in their
- * bright stages, muzzle flashes, fires (on wrecks, damaged tanks and
- * pillboxes) and hot shells light what is round them: each is a point of
- * light where it was placed, as bright as its kind and stage make it and
- * fading to nothing at `reach`, fires flickering a little. Lights within a
- * little of each other are one. scene3dEntitiesLightsIn copies up to maxOut
- * of them and returns how many it copied; none at any other quality and
- * none with the effects off. The drawer picks the few it lights with. */
+/* Light from blasts. At high and ultra quality the last build's explosions
+ * in their bright stages and muzzle flashes light what is round them, and at
+ * ultra quality fires (on wrecks, damaged tanks and pillboxes) and hot
+ * shells do too: each is a point of light where it was placed, as bright as
+ * its kind and stage make it and fading to nothing at `reach`, fires
+ * flickering a little. Lights within a little of each other are one.
+ * scene3dEntitiesLightsIn copies up to maxOut of them and returns how many
+ * it copied; none at any other quality and none with the effects off. The
+ * drawer picks the few it lights with (scene3dBlastLightsPick). The world
+ * standing still, a build with no time passed gives the same lights again.
+ *
+ * scene3dBlastLightOfDetail is the one place that says what a quality's
+ * values get: none, the plain form (high effects without the rich lighting:
+ * explosions and gunfire, no walls stopping the light,
+ * SCENE3D_BLAST_LIGHTS_PLAIN of them drawn) or the full one (the rich
+ * lighting, as at ultra: fires and hot shells as well, stopped by the walls
+ * nearest each, SCENE3D_BLAST_LIGHTS_FULL drawn). scene3dBlastLightLevel is
+ * the same for a quality's own values. */
+#define SCENE3D_BLAST_LIGHT_NONE  0
+#define SCENE3D_BLAST_LIGHT_PLAIN 1
+#define SCENE3D_BLAST_LIGHT_FULL  2
+struct Scene3dDetail;
+int scene3dBlastLightOfDetail(const struct Scene3dDetail *detail);
+int scene3dBlastLightLevel(uint32_t quality);
+/* The most lights a frame is lit with in the plain form and in the full
+ * one. The drawer's shader has room for the full number. */
+#define SCENE3D_BLAST_LIGHTS_PLAIN 4
+#define SCENE3D_BLAST_LIGHTS_FULL  8
+/* The most lights at a level, 0 for SCENE3D_BLAST_LIGHT_NONE. */
+int scene3dBlastLightsMost(int level);
 #define SCENE3D_BLAST_LIGHTS_MAX 32
 /* The most walls a light is stopped by: the buildings nearest it within its
  * reach, each a box standing on the map's squares. */
@@ -684,6 +706,17 @@ typedef struct Scene3dBlastLight {
 } Scene3dBlastLight;
 int scene3dEntitiesLightsIn(const Scene3dEntityState *state,
                             Scene3dBlastLight *out, int maxOut);
+/* The lights a frame is lit with, of `count` given: those whose reach comes
+ * inside all six of `planes` (each a side of the picture, a point inside it
+ * at or above nothing; NULL for no picture to be outside of), the brightest
+ * and the nearest `eye` first, up to `most`. Writes which they are into
+ * `picked`, best first, and returns how many. A light's score is how bright
+ * it is over 1 and a hundredth of its distance from the eye squared, so of
+ * two alike the nearer is kept, and a bright one far off gives way to a
+ * dimmer one close by only when it is several times as far. */
+int scene3dBlastLightsPick(const Scene3dBlastLight *all, int count,
+                           const float eye[3], const float (*planes)[4],
+                           int most, int *picked);
 
 /* What pushes small things on the ground aside at ultra quality: the last
  * build's tanks on land, each flattening what is under it and the trail it
