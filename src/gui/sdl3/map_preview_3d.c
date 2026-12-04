@@ -41,6 +41,7 @@
 #include "tileloader.h"
 #include "scene3d/scene3d_gpu.h"
 #include "scene3d/scene3d_view.h"
+#include "view3d_detail.h"
 #include "scene3d/scene3d_view_parts.h"
 #include "scene3d/scene3d_palette.h"
 #include "scene3d_skin_host.h"
@@ -79,6 +80,7 @@ struct MapPreview3d {
   Scene3dView    *made;
   SDL_GPUDevice  *makerDevice;
   SDL_Renderer   *makerRenderer;
+  int             makerSamples;  /* the samples a pixel it is made for */
   bool            making;
   Uint64          makerNs;
   Scene3dSkinHost skin;
@@ -132,6 +134,7 @@ struct MapPreview3d {
   int             lastW, lastH;
   Scene3dFreeCam  lastCam;
   int             lastQuality;
+  Scene3dDetail   lastDetail;
   bool            lastTiles;
   unsigned int    lastTilesGen;
   uint64_t        lastSkinSerial;
@@ -354,14 +357,18 @@ static void syncTiles(MapPreview3d *p) {
 
 static int SDLCALL makerMain(void *data) {
   MapPreview3d *p = (MapPreview3d *)data;
-  p->made = scene3dViewCreate(p->makerDevice, p->makerRenderer);
+  p->made = scene3dViewCreateSamples(p->makerDevice, p->makerRenderer,
+                                     p->makerSamples);
   SDL_SetAtomicInt(&p->madeDone, 1);
   return 0;
 }
 
 /* Starts making a view for renderer on a thread of its own; made here and
  * now where no thread can be had. */
+static int wantedSamples(const MapPreview3d *p);
+
 static void startMaker(MapPreview3d *p, SDL_Renderer *renderer) {
+  p->makerSamples = wantedSamples(p);
   p->makerDevice = sdl3DrawGetGpuDevice();
   p->makerRenderer = renderer;
   p->made = NULL;
@@ -490,6 +497,39 @@ static int drawnQuality(const MapPreview3d *p) {
   return q;
 }
 
+/* The values the next picture is drawn with in place of its quality's, when
+   there are any: a held scene's own, or else the player's Custom ones held
+   to high's, as the quality is. */
+static bool drawnDetail(const MapPreview3d *p, Scene3dDetail *out) {
+  if (p->fixedOn) {
+    if (!p->fixed.detailOn) return false;
+    *out = p->fixed.detail;
+    return true;
+  }
+  if (gameFrontView3dQuality < VIEW3D_QUALITY_CUSTOM) return false;
+  Scene3dDetail high;
+  gameFrontView3dDetailInEffect(out);
+  scene3dDetailPreset(SCENE3D_PRESET_HIGH, &high);
+  scene3dDetailCap(out, &high);
+  return true;
+}
+
+/* The samples a pixel the view is made for: a held scene's own, its values'
+   or its level's, or the four every other preview is drawn with (high's,
+   which a preview is held to). */
+#define PREVIEW3D_SAMPLES 4
+static int wantedSamples(const MapPreview3d *p) {
+  if (!p->fixedOn) return PREVIEW3D_SAMPLES;
+  if (p->fixed.detailOn) return p->fixed.detail.samples;
+  Scene3dDetail level;
+  scene3dDetailPreset(p->fixed.quality - SCENE3D_VIEW_QUALITY_LOW, &level);
+  return level.samples;
+}
+
+int mapPreview3dSamples(const MapPreview3d *p) {
+  return p != NULL && p->view != NULL ? scene3dViewSamples(p->view) : 0;
+}
+
 void mapPreview3dSetFixed(MapPreview3d *p, const MapPreview3dFixed *fixed) {
   if (p == NULL) {
     return;
@@ -516,9 +556,19 @@ void mapPreview3dFrameStats(const MapPreview3d *p, float *cpuMs,
 
 SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
                                 int w, int h) {
+  if (p != NULL && p->view != NULL &&
+      scene3dViewSamplesAsked(p->view) != wantedSamples(p)) {
+    /* The anti-aliasing is fixed when a view is made: another is made. */
+    mapPreview3dRelease(p);
+  }
   if (p == NULL || renderer == NULL || !p->haveMap || w < 1 || h < 1 ||
       !makeView(p, renderer)) {
     return NULL;
+  }
+  Scene3dDetail detail;
+  bool haveDetail = drawnDetail(p, &detail);
+  if (!haveDetail) {
+    memset(&detail, 0, sizeof detail);
   }
   if (p->mapNew) {
     /* Nothing built for another map is kept. */
@@ -548,6 +598,7 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
     bool same = w == p->lastW && h == p->lastH &&
                 memcmp(&p->cam.cam, &p->lastCam, sizeof p->lastCam) == 0 &&
                 drawnQuality(p) == p->lastQuality &&
+                scene3dDetailSame(&detail, &p->lastDetail) &&
                 gameFrontView3dTiles == p->lastTiles &&
                 p->tilesGen == p->lastTilesGen &&
                 p->skin.serial == p->lastSkinSerial &&
@@ -573,6 +624,9 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
 
   scene3dViewSetGroundTiles(p->view, p->fixedOn ? false : gameFrontView3dTiles);
   scene3dViewSetQuality(p->view, drawnQuality(p));
+  if (haveDetail) {
+    scene3dViewSetDetail(p->view, &detail);
+  }
   scene3dViewSetSlide(p->view, cam->slide);
   scene3dViewSetZoom(p->view, cam->zoom);
   scene3dViewSetFocus(p->view, cam->x, cam->y, cam->heading);
@@ -701,6 +755,7 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   p->lastH = h;
   p->lastCam = p->cam.cam;
   p->lastQuality = drawnQuality(p);
+  p->lastDetail = detail;
   p->lastTiles = gameFrontView3dTiles;
   p->lastTilesGen = p->tilesGen;
   p->lastSkinSerial = p->skin.serial;

@@ -68,6 +68,7 @@ extern "C" {
 #include "../../../gamefront.h"  /* gameFrontHasLocalServer — only a round this process recorded plays from file */
 #include "../../../../logviewer/game_view3d.h"  /* lv_view3dReelFrame — the reel as a 3D scene */
 #include "../../scene3d/scene3d_view.h"         /* scene3dViewLabels — the names over that scene */
+#include "../../view3d_detail.h"                /* gameFrontView3dDetailInEffect — the game's quality for the reel */
 #include "../../../../logviewer/lv_controls_layout.h"  /* LvFineDrag / lvFineDragStep — Shift and a drag of the seek bar; lvPlayToggle */
 #include "../../../../common/wb_log.h"  /* WB_LOG_INFO / WB_LOG_CAT_GUI — the transfer trace */
 #include "../../../../server/server_dedicated_log.h"  /* serverDedicatedLogLastRoundFile — the last completed round's .wbv */
@@ -699,7 +700,15 @@ static SDL_Texture *lobbyReelScene3d(ImVec2 rect, bool wanted) {
             lv_view3dSetZoom(1.0f);
         }
     }
-    lv_view3dSetQuality(gameFrontView3dQuality);
+    {
+        /* The game's quality, Custom's values too. */
+        Scene3dDetail detail;
+        gameFrontView3dDetailInEffect(&detail);
+        lv_view3dSetQuality(gameFrontView3dQuality < VIEW3D_QUALITY_CUSTOM
+                                ? gameFrontView3dQuality
+                                : SCENE3D_VIEW_QUALITY_HIGH);
+        lv_view3dSetDetail(&detail);
+    }
     lv_view3dSetBaseBeams(gameFrontView3dHudBaseBeams);
     float fb = ImGui::GetIO().DisplayFramebufferScale.x;
     if (fb <= 0.0f) fb = 1.0f;

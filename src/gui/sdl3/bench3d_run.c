@@ -36,6 +36,7 @@
 #include "map_preview_view.h"
 #include "skin_source.h"
 #include "scene3d/scene3d_view.h"
+#include "../lang.h"
 
 /* Where a run is. */
 #define RUN_IDLE     0
@@ -138,6 +139,21 @@ static float runLengthS(void) {
          bench3dMeasureSeconds(s_run.length);
 }
 
+/* The run's quality as its row names it: with the samples a pixel it drew
+   with, after the graphics card's limits, once a picture has been drawn. */
+static void rowQuality(const Bench3dRunSpec *spec, char *out, size_t cap) {
+  int samples = mapPreview3dSamples(s_run.preview);
+  if (samples <= 0) {
+    SDL_strlcpy(out, spec->qualityName, cap);
+    return;
+  }
+  MessageArgs args;
+  SDL_zero(args);
+  SDL_strlcpy(args.string1, spec->qualityName, sizeof args.string1);
+  args.number = samples;
+  SDL_strlcpy(out, langGetTextFmt(STR_BENCH3D_Q_SAMPLES, &args), cap);
+}
+
 /* A row for the run now, with no figures, giving why. */
 static void addErrorRow(const char *why) {
   if (s_run.resultCount >= RUN_MAX || s_run.index >= s_run.count) return;
@@ -147,7 +163,7 @@ static void addErrorRow(const char *why) {
   r->width = spec->width;
   r->height = spec->height;
   SDL_strlcpy(r->skin, spec->skinName, sizeof r->skin);
-  SDL_strlcpy(r->quality, spec->qualityName, sizeof r->quality);
+  rowQuality(spec, r->quality, sizeof r->quality);
   r->ok = false;
   SDL_strlcpy(r->error, why != NULL ? why : "", sizeof r->error);
 }
@@ -166,7 +182,7 @@ static void addRow(void) {
   r->width = spec->width;
   r->height = spec->height;
   SDL_strlcpy(r->skin, spec->skinName, sizeof r->skin);
-  SDL_strlcpy(r->quality, spec->qualityName, sizeof r->quality);
+  rowQuality(spec, r->quality, sizeof r->quality);
   r->ok = true;
   r->stats = stats;
   double n = s_run.frames > 0 ? (double)s_run.frames : 1.0;
@@ -388,6 +404,8 @@ void bench3dRunFrame(SDL_Renderer *renderer, int outW, int outH) {
   MapPreview3dFixed fixed;
   memset(&fixed, 0, sizeof fixed);
   fixed.quality = spec->quality;
+  fixed.detailOn = spec->detailOn;
+  fixed.detail = spec->detail;
 
   if (s_run.state == RUN_PREPARE) {
     if (!mapPreview3dCanDraw()) {

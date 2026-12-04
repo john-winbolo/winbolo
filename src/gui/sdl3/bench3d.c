@@ -414,6 +414,21 @@ size_t bench3dFormatMarkdown(const Bench3dHeader *h,
     }
     textPut(&t, "\n");
   }
+  if (h != NULL && h->noteCount > 0) {
+    textPut(&t, "\n");
+    if (h->notesTitle != NULL) {
+      textPut(&t, "**");
+      textPut(&t, h->notesTitle);
+      textPut(&t, "**\n\n");
+    }
+    for (int i = 0; i < h->noteCount && i < BENCH3D_NOTES_MAX; i++) {
+      textPut(&t, "- ");
+      textPut(&t, h->noteLabel[i] != NULL ? h->noteLabel[i] : "");
+      textPut(&t, ": ");
+      textPut(&t, h->noteValue[i] != NULL ? h->noteValue[i] : "");
+      textPut(&t, "\n");
+    }
+  }
   return t.len;
 }
 
@@ -472,6 +487,19 @@ size_t bench3dFormatCsv(const Bench3dHeader *h,
     }
     csvField(&t, rows[r].ok ? "" : rows[r].error);
     textPut(&t, "\n");
+  }
+  if (h != NULL && h->noteCount > 0) {
+    textPut(&t, "\n");
+    if (h->notesTitle != NULL) {
+      csvField(&t, h->notesTitle);
+      textPut(&t, "\n");
+    }
+    for (int i = 0; i < h->noteCount && i < BENCH3D_NOTES_MAX; i++) {
+      csvField(&t, h->noteLabel[i]);
+      textPut(&t, ",");
+      csvField(&t, h->noteValue[i]);
+      textPut(&t, "\n");
+    }
   }
   return t.len;
 }

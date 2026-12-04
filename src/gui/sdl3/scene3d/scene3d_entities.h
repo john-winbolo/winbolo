@@ -237,7 +237,7 @@
  *             changes. Missed: a change that comes before
  *             the man is listed on the square, and one
  *             across a pause.
- *    Birds    At high and ultra quality. Some areas of forest
+ *    Birds    With ambient life on. Some areas of forest
  *             hold birds at a time, picked from where the
  *             area is and the clock. A flock of four to six
  *             bursts up from one, climbs away and fades in
@@ -253,7 +253,7 @@
  *             going off end them. Missed: nothing is made
  *             up; an event while three are flying makes
  *             none.
- *    Life about the water  At high and ultra quality, made up
+ *    Life about the water  With ambient life on, made up
  *             by the view round the player's tank (14 squares
  *             each way), on squares in sight only, each from
  *             where it is and the clock: a bubble now and then
@@ -796,8 +796,13 @@ typedef struct Scene3dModelKey {
 int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
                                   uint32_t quality, Scene3dModelKey *out,
                                   int max);
+/* The same for the values a frame is drawn with: the full effects' models
+ * with its full effects, and a pillbox's billows with its column of smoke. */
+int scene3dEntitiesEffectModelsForIn(const Scene3dEntityState *state,
+                                     const Scene3dDetail *detail,
+                                     Scene3dModelKey *out, int max);
 /* Whether birds fly up out of forests (see Birds above), and gulls and
- * ducks are about the water at high and ultra quality. On at the start, and
+ * ducks are about the water with ambient life on. On at the start, and
  * kept across a reset. */
 void scene3dEntitiesSetBirdsIn(Scene3dEntityState *state, bool on);
 /* Whether the gulls and the ducks about the water are drawn at all, as the
@@ -812,6 +817,8 @@ void scene3dEntitiesSetWaterBirds(bool gulls, bool ducks);
  * swamp bubbles, which come and go by it) are kept on, in seconds, from 1
  * up: for a test or a still picture to show a chosen moment. */
 void scene3dEntitiesSetClockIn(Scene3dEntityState *state, float seconds);
+/* That clock now: 0 before the first build, and from 1 up after. */
+float scene3dEntitiesClockIn(const Scene3dEntityState *state);
 /* Whether a damaged tank gives off smoke, and at ultra quality fire. On at
  * the start, and kept across a reset. Off, the damage still shows hits. */
 void scene3dEntitiesSetHurtSmokeIn(Scene3dEntityState *state, bool on);

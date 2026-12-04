@@ -49,6 +49,7 @@ extern "C" {
 #endif
 
 struct Scene3dView;
+struct Scene3dDetail;
 
 /* Plain C with nothing drawn, so every build of the viewer can name its
  * types. */
@@ -130,9 +131,14 @@ float lv_view3dSlide(void);
 void  lv_view3dSetSlide(float slide);
 float lv_view3dZoom(void);
 void  lv_view3dSetZoom(float zoom);
-/* What the view spends on its looks: 0 low, 1 medium, 2 high. */
+/* What the view spends on its looks: 0 low, 1 medium, 2 high, 3 ultra. */
 int   lv_view3dQuality(void);
 void  lv_view3dSetQuality(int level);
+/* Values to draw with in place of the quality's (scene3d_detail.h), copied:
+ * the game's lobby reel gives its Custom ones. NULL, or a level given to
+ * lv_view3dSetQuality after, goes back to the quality's. The viewer's own
+ * setting never gives any. */
+void  lv_view3dSetDetail(const struct Scene3dDetail *detail);
 /* Whether a beam of light is drawn over each base near the camera's focus
  * (scene3dViewSetBaseBeams). The game's own setting for it, which the viewer
  * reads and does not change. On unless set. */
@@ -264,6 +270,9 @@ static inline float lv_view3dZoom(void) { return 1.0f; }
 static inline void  lv_view3dSetZoom(float zoom) { (void)zoom; }
 static inline int   lv_view3dQuality(void) { return 1; }
 static inline void  lv_view3dSetQuality(int level) { (void)level; }
+static inline void  lv_view3dSetDetail(const struct Scene3dDetail *detail) {
+  (void)detail;
+}
 static inline void  lv_view3dSetBaseBeams(bool on) { (void)on; }
 static inline void  lv_view3dSetClouds(bool on, bool overhead) {
   (void)on; (void)overhead;

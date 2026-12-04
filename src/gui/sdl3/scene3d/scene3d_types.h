@@ -146,6 +146,7 @@
 #include <stdint.h>
 
 #include "scene3d_palette_names.h"
+#include "scene3d_detail.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -435,11 +436,14 @@ typedef struct Scene3dAtlas {
  * anything else see-through; NULL when there are none. *revision changes
  * whenever the mesh does. scene3dEntitiesTakeBuilt is true once after each
  * scene3dEntitiesBuild: a frame drawn with no build before it (a blacked-out
- * picture) shows no marks. scene3dEntitiesSetQuality takes a
- * SCENE3D_QUALITY_* of scene3d_gpu.h: at low there is no exhaust, no
- * smoke from a damaged tank or pillbox and no camera shake; at ultra explosions, gunfire, fire and smoke are fuller
- * (see "ultra quality" in scene3d_entities.c) and otherwise all is as at
- * high. scene3dEntitiesSetStyle takes a SCENE3D_STYLE_* of scene3d_gpu.h:
+ * picture) shows no marks. scene3dEntitiesSetDetail takes the values the
+ * frame is drawn with (scene3d_detail.h): its effects, pillbox smoke,
+ * ambient life, swell, lighting, tank motion and camera shake decide what
+ * the builder makes. scene3dEntitiesSetQuality takes a SCENE3D_QUALITY_* of
+ * scene3d_gpu.h and sets that level's values: at low there is no exhaust,
+ * no smoke from a damaged tank or pillbox and no camera shake; at ultra
+ * explosions, gunfire, fire and smoke are fuller (see "full effects" in
+ * scene3d_entities.c). scene3dEntitiesSetStyle takes a SCENE3D_STYLE_* of scene3d_gpu.h:
  * in the miniature look a forest's trees fall as the miniature look's own
  * trees. */
 #define SCENE3D_CLEARINGS_MAX 16
@@ -462,9 +466,10 @@ const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision);
 const struct Scene3dMesh *scene3dEntitiesWakes(void);
 bool scene3dEntitiesTakeBuilt(void);
 void scene3dEntitiesSetQuality(uint32_t quality);
+void scene3dEntitiesSetDetail(const Scene3dDetail *detail);
 void scene3dEntitiesSetStyle(uint32_t style);
 
-/* The same four for a state a view owns (scene3d_entities.h); NULL is the
+/* The same for a state a view owns (scene3d_entities.h); NULL is the
  * process's own, which the four above work on. */
 typedef struct Scene3dEntityState Scene3dEntityState;
 int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
@@ -506,6 +511,8 @@ const struct Scene3dMesh *scene3dEntitiesWakesIn(
     const Scene3dEntityState *state);
 bool scene3dEntitiesTakeBuiltIn(Scene3dEntityState *state);
 void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality);
+void scene3dEntitiesSetDetailIn(Scene3dEntityState *state,
+                                const Scene3dDetail *detail);
 void scene3dEntitiesSetStyleIn(Scene3dEntityState *state, uint32_t style);
 
 #ifdef __cplusplus

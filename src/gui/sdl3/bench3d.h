@@ -176,11 +176,18 @@ int bench3dLastFinished(const Bench3dResult *rows, int count);
 
 /* The lines above the table, each a label and its value. */
 #define BENCH3D_HEADER_MAX 8
+/* And lines listed under the table, under a title of their own: the Custom
+ * quality's values, when a run drew with them. None when noteCount is 0. */
+#define BENCH3D_NOTES_MAX 16
 typedef struct Bench3dHeader {
   const char *title;
   int         count;
   const char *label[BENCH3D_HEADER_MAX];
   const char *value[BENCH3D_HEADER_MAX];
+  const char *notesTitle;
+  int         noteCount;
+  const char *noteLabel[BENCH3D_NOTES_MAX];
+  const char *noteValue[BENCH3D_NOTES_MAX];
 } Bench3dHeader;
 
 /* The header and the table as Markdown: the title, a list of the header's

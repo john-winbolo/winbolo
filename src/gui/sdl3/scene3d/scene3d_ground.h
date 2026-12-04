@@ -508,8 +508,8 @@ typedef struct Scene3dGroundSeen {
      scene3dGroundSeenSetMiniature. */
   uint8_t              miniature;
   /* 1 when its chunks' swamps are built as marsh: reeds thick along the
-     water and thin inside, swaying in the plain look too (high and ultra
-     quality); 0, as a zeroed record has, for every swamp square alike:
+     water and thin inside, swaying in the plain look too (ambient life
+     on); 0, as a zeroed record has, for every swamp square alike:
      scene3dGroundSeenSetMarsh. */
   uint8_t              marsh;
   /* The miniature look's palette its chunks are built with, when

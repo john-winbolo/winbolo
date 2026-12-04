@@ -61,6 +61,7 @@
 #if defined(WINBOLO_SCENE3D)
 #include "sprite_positions.h"
 #include "scene3d/scene3d_view.h"
+#include "view3d_detail.h"
 #include "scene3d/scene3d_gpu.h" /* SCENE3D_FOCUS_* */
 #include "scene3d/scene3d_entities.h" /* SCENE3D_DAMAGE_UNKNOWN */
 #include "scene3d/scene3d_camera.h"
@@ -2463,8 +2464,11 @@ static void scene3dSyncTiles(void) {
 /* Makes the view, and records whether this device can draw it at all. One
    failure is the answer for the rest of the run: it is not tried again. */
 static void scene3dMakeView(void) {
+  Scene3dDetail detail;
+  gameFrontView3dDetailInEffect(&detail);
   gScene3dTried = TRUE;
-  gScene3dView = scene3dViewCreate(gGpuDevice, gRenderer);
+  gScene3dView = scene3dViewCreateSamples(gGpuDevice, gRenderer,
+                                          detail.samples);
   gScene3dWorks = gScene3dView != NULL;
   gScene3dHaveTiles = FALSE;
   scene3dSkinHostForget(&gScene3dSkin);
@@ -3091,9 +3095,26 @@ static void scene3dFeedTankPictures(void) {
 
 /* Draws the 3D scene for the prepared snapshot and returns the picture, or
    NULL when the view cannot be made. */
+static void scene3dDestroyView(void);
+
 static SDL_Texture *scene3dFrame(int w, int h) {
+  Scene3dDetail detail;
+  Scene3dViewKept kept;
+  bool remade = FALSE;
+  gameFrontView3dDetailInEffect(&detail);
+  if (gScene3dView != NULL &&
+      scene3dViewSamplesAsked(gScene3dView) != detail.samples) {
+    /* The anti-aliasing is fixed when the view is made: another setting
+       makes it again, as when the 3D view is first opened, with the camera
+       where it was and the world's time going on from where it stood. */
+    scene3dViewKeep(gScene3dView, &kept);
+    scene3dDestroyView();
+    gScene3dTried = FALSE;
+    remade = TRUE;
+  }
   if (gScene3dView == NULL && (!gScene3dTried || gScene3dWorks)) {
     scene3dMakeView();
+    if (remade) scene3dViewCarryOn(gScene3dView, &kept);
   }
   if (gScene3dView == NULL) {
     /* It cannot be made on this device: the view goes off, and the client
@@ -3123,7 +3144,13 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   extern bool showBaseLabels;
   scene3dViewSetNumberLabels(gScene3dView, showPillLabels, showBaseLabels);
   scene3dViewSetGroundTiles(gScene3dView, gameFrontView3dTiles);
-  scene3dViewSetQuality(gScene3dView, gameFrontView3dQuality);
+  /* The quality's values, or Custom's, with the player's own tank motion and
+     camera shake at every quality. */
+  scene3dViewSetQuality(gScene3dView,
+                        gameFrontView3dQuality < VIEW3D_QUALITY_CUSTOM
+                            ? gameFrontView3dQuality
+                            : SCENE3D_VIEW_QUALITY_HIGH);
+  scene3dViewSetDetail(gScene3dView, &detail);
   scene3dViewSetBaseBeams(gScene3dView, gameFrontView3dHudBaseBeams);
   scene3dViewSetGrid(gScene3dView, gameFrontView3dGrid);
   scene3dViewSetShake(gScene3dView, gameFrontView3dShake);

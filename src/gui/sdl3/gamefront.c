@@ -91,6 +91,7 @@
 #include "skin_source.h"
 #include "gfx_settings.h"
 #include "gfx_prefs.h"
+#include "view3d_detail.h"
 
 #include "everard_map.h"
 #include "lobby_bot_pools.h"
@@ -448,6 +449,12 @@ float gameFrontView3dZoom = 1.0f;
 int   gameFrontView3dOpen = VIEW3D_OPEN_TOP_DOWN;
 bool  gameFrontView3dTiles = FALSE;
 int   gameFrontView3dQuality = 1;
+#if defined(WINBOLO_SCENE3D)
+/* The 3D view's Custom values, and whether they have been made. */
+static bool  gameFrontView3dCustomSet = FALSE;
+static Scene3dDetail gameFrontView3dCustom;
+#endif
+bool  gameFrontView3dTankMotion = TRUE;
 bool  gameFrontView3dHudArmour = TRUE;
 bool  gameFrontView3dHudArrows = TRUE;
 bool  gameFrontView3dHudBuilder = TRUE;
@@ -759,6 +766,33 @@ void gameFrontUpdateSteamPresence(ClientSim *cs) {
                                                       : "#StatusInGamePlural");
   gameFrontSetConnectIfAvailable(cs);
 }
+
+#if defined(WINBOLO_SCENE3D)
+void gameFrontView3dQualityGet(View3dQuality *q) {
+  if (q == NULL) return;
+  q->choice = gameFrontView3dQuality;
+  q->customSet = gameFrontView3dCustomSet;
+  if (gameFrontView3dCustomSet) {
+    q->custom = gameFrontView3dCustom;
+  } else {
+    scene3dDetailPreset(SCENE3D_PRESET_MEDIUM, &q->custom);
+  }
+}
+
+void gameFrontView3dQualityPut(const View3dQuality *q) {
+  if (q == NULL) return;
+  gameFrontView3dQuality = q->choice;
+  gameFrontView3dCustomSet = q->customSet;
+  gameFrontView3dCustom = q->custom;
+}
+
+void gameFrontView3dDetailInEffect(Scene3dDetail *out) {
+  View3dQuality q;
+  gameFrontView3dQualityGet(&q);
+  view3dQualityInEffect(&q, gameFrontView3dTankMotion, gameFrontView3dShake,
+                        out);
+}
+#endif
 
 void gameFrontSetSteamPresenceMenu(void) {
   steam_clear_rich_presence();
@@ -5616,11 +5650,21 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   }
   prefsGetString("WINDOW", "3D View Classic Tiles", "No", buff, FILENAME_MAX);
   gameFrontView3dTiles = YESNO_TO_TRUEFALSE(buff[0]);
+#if defined(WINBOLO_SCENE3D)
+  {
+    View3dQuality quality;
+    view3dQualityRead(&quality);
+    gameFrontView3dQualityPut(&quality);
+  }
+#else
   prefsGetString("WINDOW", "3D View Quality", "1", buff, FILENAME_MAX);
   gameFrontView3dQuality = atoi(buff);
-  if (gameFrontView3dQuality < 0 || gameFrontView3dQuality > 3) {
+  if (gameFrontView3dQuality < 0 || gameFrontView3dQuality > 4) {
     gameFrontView3dQuality = 1;
   }
+#endif
+  prefsGetString("WINDOW", "3D View Tank Motion", "Yes", buff, FILENAME_MAX);
+  gameFrontView3dTankMotion = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Armour Bar", "Yes", buff, FILENAME_MAX);
   gameFrontView3dHudArmour = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Edge Arrows", "Yes", buff, FILENAME_MAX);
@@ -6309,8 +6353,18 @@ void gameFrontFlushWindowSettings(void) {
   prefsSetString("WINDOW", "3D View Opens", buff);
   prefsSetString("WINDOW", "3D View Classic Tiles",
                  TRUEFALSE_TO_STR(gameFrontView3dTiles));
+#if defined(WINBOLO_SCENE3D)
+  {
+    View3dQuality quality;
+    gameFrontView3dQualityGet(&quality);
+    view3dQualityWrite(&quality);
+  }
+#else
   intToStr(gameFrontView3dQuality, buff, sizeof(buff));
   prefsSetString("WINDOW", "3D View Quality", buff);
+#endif
+  prefsSetString("WINDOW", "3D View Tank Motion",
+                 TRUEFALSE_TO_STR(gameFrontView3dTankMotion));
   prefsSetString("WINDOW", "3D View Armour Bar",
                  TRUEFALSE_TO_STR(gameFrontView3dHudArmour));
   prefsSetString("WINDOW", "3D View Edge Arrows",

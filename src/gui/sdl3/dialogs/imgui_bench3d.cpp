@@ -41,11 +41,17 @@
 #include "../map_preview_3d.h"
 #include "../skin_source.h"
 #include "../scene3d/scene3d_view.h"  /* SCENE3D_VIEW_QUALITY_* */
+#include "../view3d_detail.h"         /* the Custom quality's values */
+#include "imgui_settings.h"           /* the names of their levels */
 #include "../../ui_mode.h"
 #include "../../lang.h"
 
 /* The player's 3D quality (gamefront.h), the box ticked to begin with. */
 extern "C" int gameFrontView3dQuality;
+/* And the player's tank motion and camera shake, which a Custom run draws
+   with as the game does. */
+extern "C" bool gameFrontView3dTankMotion;
+extern "C" bool gameFrontView3dShake;
 
 /* The build's version, commit and date, as the About box shows them; the
    last two are given to this file and that one alone (CMakeLists.txt). */
@@ -65,11 +71,13 @@ static const int kSizes[][2] = {
 };
 #define BENCH_SIZES ((int)(sizeof(kSizes) / sizeof(kSizes[0])))
 #define BENCH_RES   (1 + BENCH_SIZES)
-#define BENCH_QUALITIES 4
+/* The four levels, then Custom: the player's saved Custom values. */
+#define BENCH_QUALITIES 5
+#define BENCH_CUSTOM    VIEW3D_QUALITY_CUSTOM
 
 static const langid kQualityNames[BENCH_QUALITIES] = {
     STR_BENCH3D_Q_LOW, STR_BENCH3D_Q_MEDIUM, STR_BENCH3D_Q_HIGH,
-    STR_BENCH3D_Q_ULTRA,
+    STR_BENCH3D_Q_ULTRA, STR_DLG3D_Q_CUSTOM,
 };
 
 /* The window's state, kept while the dialog is open. */
@@ -82,6 +90,11 @@ static struct {
     int                    length;
     /* The results' header, made when the runs start. */
     std::string            gpu, os, build, scene, lengthText, date, stamp;
+    /* The Custom values the runs drew with, when one did, listed under the
+       results: each value's name and level. */
+    bool                   customRun;
+    std::string            customLabel[SCENE3D_DETAIL_CUSTOM];
+    std::string            customValue[SCENE3D_DETAIL_CUSTOM];
     bool                   copied;
     bool                   saveFailed;
     std::string            savedPath;
@@ -249,6 +262,32 @@ static void fillHeader(Bench3dHeader *h) {
     h->label[4] = langGetText(STR_BENCH3D_H_LENGTH); h->value[4] = s_b.lengthText.c_str();
     h->label[5] = langGetText(STR_BENCH3D_H_DATE);  h->value[5] = s_b.date.c_str();
     h->count = 6;
+    if (s_b.customRun) {
+        h->notesTitle = langGetText(STR_BENCH3D_CUSTOM_VALUES);
+        for (int i = 0; i < SCENE3D_DETAIL_CUSTOM && i < BENCH3D_NOTES_MAX; i++) {
+            h->noteLabel[i] = s_b.customLabel[i].c_str();
+            h->noteValue[i] = s_b.customValue[i].c_str();
+        }
+        h->noteCount = SCENE3D_DETAIL_CUSTOM;
+    }
+}
+
+/* The Custom values in words, for the results: each value's name, and its
+   level as the Settings dialog names it. */
+static void noteCustom(const Scene3dDetail *detail) {
+    static const langid labels[SCENE3D_DETAIL_CUSTOM] = {
+        STR_DLG3D_D_AA, STR_DLG3D_D_POST, STR_DLG3D_D_SHADOWS,
+        STR_DLG3D_D_BLOOM, STR_DLG3D_D_CORNERS, STR_DLG3D_D_TREES,
+        STR_DLG3D_D_WATER, STR_DLG3D_D_LIGHTING, STR_DLG3D_D_EFFECTS,
+        STR_DLG3D_D_PILL_SMOKE, STR_DLG3D_D_AMBIENT,
+    };
+    for (int i = 0; i < SCENE3D_DETAIL_CUSTOM; i++) {
+        s_b.customLabel[i] = langGetText(labels[i]);
+        const char *names[8];
+        int n = imguiSettings3dDetailLevelNames(i, names);
+        int level = scene3dDetailLevel(detail, i);
+        s_b.customValue[i] = level >= 0 && level < n ? names[level] : "?";
+    }
 }
 
 static void fillColumns(const char *cols[BENCH3D_COLS]) {
@@ -315,6 +354,16 @@ static void saveResults(void) {
 /* Starts the runs the ticks ask for. */
 static void startRuns(const std::vector<Bench3dRun> &plan) {
     std::vector<Bench3dRunSpec> specs(plan.size());
+    /* Custom's saved values, made from the showing level if there are none
+       yet, with the player's tank motion and camera shake. */
+    Scene3dDetail custom;
+    {
+        View3dQuality q;
+        gameFrontView3dQualityGet(&q);
+        view3dQualityPick(&q, VIEW3D_QUALITY_CUSTOM);
+        view3dQualityInEffect(&q, gameFrontView3dTankMotion,
+                              gameFrontView3dShake, &custom);
+    }
     for (size_t i = 0; i < plan.size(); i++) {
         Bench3dRunSpec &s = specs[i];
         SDL_zero(s);
@@ -324,10 +373,22 @@ static void startRuns(const std::vector<Bench3dRun> &plan) {
                         sizeof(s.skinId));
         }
         SDL_strlcpy(s.skinName, skinName(plan[i].skin), sizeof(s.skinName));
-        s.quality = SCENE3D_VIEW_QUALITY_LOW + plan[i].quality;
+        if (plan[i].quality == BENCH_CUSTOM) {
+            /* The saved Custom values, drawn in place of high's. */
+            s.quality = SCENE3D_VIEW_QUALITY_HIGH;
+            s.detailOn = true;
+            s.detail = custom;
+        } else {
+            s.quality = SCENE3D_VIEW_QUALITY_LOW + plan[i].quality;
+        }
         SDL_strlcpy(s.qualityName, langGetText(kQualityNames[plan[i].quality]),
                     sizeof(s.qualityName));
     }
+    s_b.customRun = false;
+    for (size_t i = 0; i < plan.size(); i++) {
+        if (plan[i].quality == BENCH_CUSTOM) s_b.customRun = true;
+    }
+    if (s_b.customRun) noteCustom(&custom);
     static Bench3dRunTexts texts;
     texts.stopped   = langGetText(STR_BENCH3D_ERR_STOPPED);
     texts.noSkin    = langGetText(STR_BENCH3D_ERR_SKIN);
@@ -407,6 +468,9 @@ static void sectionChoices(void) {
         SDL_snprintf(label, sizeof(label), "%s##bench3dQ%d",
                      langGetText(kQualityNames[i]), i);
         ImGui::Checkbox(label, &s_b.quality[i]);
+        if (i == BENCH_CUSTOM) {
+            sectionTooltip(langGetText(STR_BENCH3D_Q_CUSTOM_TIP));
+        }
     }
     ImGui::EndTable();
 }

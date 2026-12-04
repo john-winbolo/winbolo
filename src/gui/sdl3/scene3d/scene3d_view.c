@@ -258,7 +258,7 @@ typedef struct ViewSquarePicture {
   int               size;
   bool              drawn;
   uint8_t           tile, flags, beside;
-  uint32_t          quality;
+  Scene3dDetail     detail;
   bool              tiles;
   unsigned          atlasGen;
   unsigned          modelsGen;
@@ -349,11 +349,11 @@ struct Scene3dView {
    * one is wanted until the skin or the look changes. NULL until then. */
   struct ViewShared *shared;
   /* The effects' models to build ahead of their first use
-   * (scene3dEntitiesEffectModelsIn), for the quality and skin bursts they
+   * (scene3dEntitiesEffectModelsForIn), for the values and skin bursts they
    * were listed for, and how many of them have been built. */
   Scene3dModelKey ahead[SCENE3D_EFFECT_MODELS_MAX];
   int             aheadCount, aheadDone;
-  uint32_t        aheadQuality;
+  Scene3dDetail   aheadDetail;
   bool            aheadBursts;
   /* Where the models come from: a skin's files, or the built-in ones while
    * it has no provider (scene3dViewSetSkinModels). The skin is the share's,
@@ -481,8 +481,14 @@ struct Scene3dView {
   int     markPlayer;  /* SCENE3D_VIEW_MARK_* or a player number */
   /* The ground wears the classic tiles in place of the painted style. */
   bool    groundTiles;
-  /* What a frame spends on its looks: SCENE3D_QUALITY_*. */
-  uint32_t quality;
+  /* What a frame spends on its looks: the SCENE3D_QUALITY_* last set, and
+   * the values a frame is drawn with, that quality's or a host's own
+   * (scene3dViewSetDetail). The drawer and the entity builder read the
+   * values alone. */
+  uint32_t      quality;
+  Scene3dDetail detail;
+  /* The samples a pixel the drawer was asked for when it was made. */
+  int           samplesAsked;
   Scene3dGpuMesh *selfMesh;
   /* Whether a beam of light is drawn over each base near the focus, and the
    * beams built so far: one for each colour a base has been drawn in
@@ -745,6 +751,11 @@ static void viewDropChunks(Scene3dView *v) {
 }
 
 Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
+  return scene3dViewCreateSamples(device, renderer, VIEW_MSAA);
+}
+
+Scene3dView *scene3dViewCreateSamples(SDL_GPUDevice *device,
+                                      SDL_Renderer *renderer, int samples) {
   if (device == NULL || renderer == NULL) {
     return NULL;
   }
@@ -763,6 +774,8 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->labelCharW = 7.0f;
   v->labelLineH = 13.0f;
   v->quality = SCENE3D_QUALITY_MEDIUM;
+  scene3dDetailOfQuality(v->quality, &v->detail);
+  v->samplesAsked = samples;
   /* Nothing is known of any tank's damage until a host says. */
   for (int i = 0; i < MAX_TANKS; i++) {
     v->playerDamage[i] = SCENE3D_DAMAGE_UNKNOWN;
@@ -778,7 +791,7 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
                                    viewUnprepareMesh, NULL);
   }
   v->litTexels = malloc((size_t)SCENE3D_LIT_MAP_SIDE * SCENE3D_LIT_MAP_SIDE * 4);
-  v->gpu = scene3dGpuCreate(device, VIEW_MSAA);
+  v->gpu = scene3dGpuCreate(device, samples);
   if (v->seen == NULL || v->reveal == NULL || v->litTexels == NULL ||
       v->gpu == NULL || v->builder == NULL) {
     scene3dViewDestroy(v);
@@ -860,6 +873,53 @@ void scene3dViewPrepareImages(Scene3dView *v) {
 
 unsigned scene3dViewChunkBuilds(const Scene3dView *v) {
   return v != NULL ? v->chunkBuilds : 0u;
+}
+
+void scene3dViewKeep(const Scene3dView *v, Scene3dViewKept *out) {
+  if (out == NULL) return;
+  memset(out, 0, sizeof *out);
+  if (v == NULL) return;
+  out->have = true;
+  out->camera = v->camera;
+  out->haveLast = v->haveLast;
+  out->lastX = v->lastX;
+  out->lastZ = v->lastZ;
+  out->lastHeading = v->lastHeading;
+  out->zoom = v->zoom;
+  out->topDown = v->topDown;
+  out->topDownX = v->topDownX;
+  out->topDownZ = v->topDownZ;
+  out->topDownDistance = v->topDownDistance;
+  out->world = v->world;
+  out->paused = v->paused;
+  out->clock = v->clock;
+  out->entityClock = scene3dEntitiesClockIn(v->entities);
+}
+
+void scene3dViewCarryOn(Scene3dView *v, const Scene3dViewKept *kept) {
+  if (v == NULL || kept == NULL || !kept->have) return;
+  /* The camera's own state, still asking this view's ground and entity
+     builder and not the old one's. */
+  const struct Scene3dGroundSeen *ground = v->camera.ground;
+  struct Scene3dEntityState *entities = v->camera.entities;
+  v->camera = kept->camera;
+  v->camera.ground = ground;
+  v->camera.entities = entities;
+  v->haveLast = kept->haveLast;
+  v->lastX = kept->lastX;
+  v->lastZ = kept->lastZ;
+  v->lastHeading = kept->lastHeading;
+  v->zoom = kept->zoom;
+  v->topDown = kept->topDown;
+  v->topDownX = kept->topDownX;
+  v->topDownZ = kept->topDownZ;
+  v->topDownDistance = kept->topDownDistance;
+  v->world = kept->world;
+  v->paused = kept->paused;
+  v->clock = kept->clock;
+  if (kept->entityClock >= 1.0f) {
+    scene3dEntitiesSetClockIn(v->entities, kept->entityClock);
+  }
 }
 
 void scene3dViewDestroy(Scene3dView *v) {
@@ -1409,15 +1469,15 @@ static int viewModelCount(const Scene3dView *v) {
  * is. */
 static void viewBuildAhead(Scene3dView *v) {
   bool bursts = scene3dSkinBursts(v->skin);
-  if (v->aheadCount == 0 || v->aheadQuality != v->quality ||
+  if (v->aheadCount == 0 || !scene3dDetailSame(&v->aheadDetail, &v->detail) ||
       v->aheadBursts != bursts) {
     scene3dEntitiesSetSkinBurstsIn(v->entities, bursts);
-    v->aheadCount = scene3dEntitiesEffectModelsIn(
-        v->entities, v->quality, v->ahead, SCENE3D_EFFECT_MODELS_MAX);
+    v->aheadCount = scene3dEntitiesEffectModelsForIn(
+        v->entities, &v->detail, v->ahead, SCENE3D_EFFECT_MODELS_MAX);
     if (v->aheadCount > SCENE3D_EFFECT_MODELS_MAX) {
       v->aheadCount = SCENE3D_EFFECT_MODELS_MAX;
     }
-    v->aheadQuality = v->quality;
+    v->aheadDetail = v->detail;
     v->aheadBursts = bursts;
     v->aheadDone = 0;
   }
@@ -1724,15 +1784,16 @@ static int viewFlagBases(const Scene3dView *v, const OverviewMap *om,
 
 /* Moves the bases' flags on by dt, starts those of bases that changed hands
  * or died in sight, holds the bases whose flags are coming down in the
- * colour they had, and tells the frame how far each flag is lowered. At high
- * quality no flag moves: a base changes colour at once, and a dead base's
- * flag is simply down. Below high every flag is up. */
+ * colour they had, and tells the frame how far each flag is lowered, with
+ * the full effects. With high effects no flag moves: a base changes colour
+ * at once, and a dead base's flag is simply down. With fewer every flag is
+ * up. */
 static void viewFlagsStep(Scene3dView *v, const OverviewMap *om, float dt) {
   uint8_t squares[SCENE3D_FLAGS_DOWN][2];
   uint8_t rgba[SCENE3D_FLAGS_DOWN][4];
   Scene3dFlagBase now[SCENE3D_FLAGS_BASES];
   int held = 0;
-  if (v->quality == SCENE3D_QUALITY_ULTRA) {
+  if (v->detail.effects >= SCENE3D_EFFECTS_FULL) {
     int n = viewFlagBases(v, om, now);
     scene3dFlagsStep(&v->flags, dt);
     scene3dFlagsSee(&v->flags, now, n);
@@ -1740,7 +1801,7 @@ static void viewFlagsStep(Scene3dView *v, const OverviewMap *om, float dt) {
   } else if (v->flags.primed) {
     scene3dFlagsReset(&v->flags);
   }
-  if (v->quality == SCENE3D_QUALITY_HIGH && v->deadCount > 0 &&
+  if (v->detail.effects == SCENE3D_EFFECTS_HIGH && v->deadCount > 0 &&
       !v->look.deadFlagsUp) {
     float down[SCENE3D_FLAGS_DOWN][4];
     int n = viewFlagBases(v, om, now);
@@ -1786,16 +1847,18 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   v->heightsTold = false;
   v->heightsSum = sum;
   v->hadHeights = heights != NULL;
-  /* At ultra quality a crater filling with water is built with the ground
-     round it as it was, which the drawer plays the water coming in over. */
-  scene3dGroundSeenSetFloods(v->seen, v->quality == SCENE3D_QUALITY_ULTRA);
-  /* At high and ultra quality a swamp's reeds stand thick along the water
-     and sway in the plain look too, which every chunk is built again for. */
-  if (scene3dGroundSeenSetMarsh(v->seen, v->quality >= SCENE3D_QUALITY_HIGH)) {
+  /* With the full effects a crater filling with water is built with the
+     ground round it as it was, which the drawer plays the water coming in
+     over. */
+  scene3dGroundSeenSetFloods(v->seen,
+                             v->detail.effects >= SCENE3D_EFFECTS_FULL);
+  /* With ambient life on a swamp's reeds stand thick along the water and
+     sway in the plain look too, which every chunk is built again for. */
+  if (scene3dGroundSeenSetMarsh(v->seen, v->detail.ambient != 0)) {
     viewDropChunks(v);
   }
   scene3dGroundSync(v->seen, om, v->dirty);
-  if (v->quality >= SCENE3D_QUALITY_HIGH) {
+  if (v->detail.effects >= SCENE3D_EFFECTS_HIGH) {
     viewFlagsFindBases(v, om);
   }
   scene3dRevealAim(v->reveal, om);
@@ -2140,14 +2203,14 @@ static float viewReach(const Scene3dView *v) {
   return zoom > 1.0f ? zoom : 1.0f;
 }
 
-/* Moves the chimneys' smoke on by dt and, at ultra quality, places the
+/* Moves the chimneys' smoke on by dt and, with the full effects, places the
  * puffs of the chimneys nearest the eye in the drawn area after the `total`
  * placements there are, in FxSmokeChimney. The camera is placed after the
  * placements, so this goes by where it was in the last frame. Gives how
  * many it placed. */
 static int viewChimneySmoke(Scene3dView *v, int total, float dt) {
   scene3dChimneySmokeAdvance(&v->chimneys, dt);
-  if (v->quality != SCENE3D_QUALITY_ULTRA || !v->haveLast ||
+  if (v->detail.effects < SCENE3D_EFFECTS_FULL || !v->haveLast ||
       total >= VIEW_MAX_PLACEMENTS || !(v->camera.distance > 0.0f)) {
     return 0;
   }
@@ -2767,6 +2830,7 @@ const uint8_t *scene3dViewOwnColour(void) {
 static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   const Scene3dCamera *cam = &v->camera;
   viewFrameBaseReach(frame, cam, v->zoom, viewReach(v), v->quality);
+  frame->detail = &v->detail;
   /* A turn to straight down is on its way to a flat map, which has no blur
    * and no clouds: both go as it turns. */
   frame->tiltShiftCut = v->topDown;
@@ -3813,6 +3877,7 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   memcpy(frame.shadowCentre, centre, sizeof frame.shadowCentre);
   frame.shadowRadius = radius + 1.0f;
   frame.quality = v->quality;
+  frame.detail = &v->detail;
   frame.flags = SCENE3D_FRAME_NO_SKY | SCENE3D_FRAME_NO_FINISH |
                 SCENE3D_FRAME_NO_TILT_SHIFT | SCENE3D_FRAME_NO_CLOUDS;
   /* In the world's light, as the square is in the scene, but still clear
@@ -3849,7 +3914,8 @@ SDL_Texture *scene3dViewSquarePicture(Scene3dView *v, int slot, uint8_t tile,
   ViewSquarePicture *p = &v->squarePics[slot];
   bool tiles = v->groundTiles && v->haveAtlas;
   if (p->drawn && p->size == size && p->tile == tile && p->flags == flags &&
-      p->beside == beside && p->quality == v->quality && p->tiles == tiles &&
+      p->beside == beside && scene3dDetailSame(&p->detail, &v->detail) &&
+      p->tiles == tiles &&
       (!tiles || p->atlasGen == v->atlasGen) &&
       p->modelsGen == v->modelsGen) {
     return p->tex;
@@ -3876,7 +3942,7 @@ SDL_Texture *scene3dViewSquarePicture(Scene3dView *v, int slot, uint8_t tile,
   p->tile = tile;
   p->flags = flags;
   p->beside = beside;
-  p->quality = v->quality;
+  p->detail = v->detail;
   p->tiles = tiles;
   p->atlasGen = v->atlasGen;
   p->modelsGen = v->modelsGen;
@@ -4124,7 +4190,34 @@ void scene3dViewSetQuality(Scene3dView *v, int level) {
                : level >= SCENE3D_VIEW_QUALITY_ULTRA ? SCENE3D_QUALITY_ULTRA
                : level == SCENE3D_VIEW_QUALITY_HIGH  ? SCENE3D_QUALITY_HIGH
                                                       : SCENE3D_QUALITY_MEDIUM;
+    scene3dDetailOfQuality(v->quality, &v->detail);
   }
+}
+
+void scene3dViewSetDetail(Scene3dView *v, const Scene3dDetail *detail) {
+  if (v == NULL || detail == NULL) {
+    return;
+  }
+  /* A quality forced on the drawer wins here too. */
+  uint32_t forced = scene3dGpuForcedQuality(v->gpu);
+  if (forced != SCENE3D_QUALITY_DEFAULT) {
+    v->quality = forced;
+    scene3dDetailOfQuality(forced, &v->detail);
+    return;
+  }
+  v->detail = *detail;
+}
+
+const Scene3dDetail *scene3dViewDetail(const Scene3dView *v) {
+  return v != NULL ? &v->detail : NULL;
+}
+
+int scene3dViewSamplesAsked(const Scene3dView *v) {
+  return v != NULL ? v->samplesAsked : 0;
+}
+
+int scene3dViewSamples(const Scene3dView *v) {
+  return v != NULL ? scene3dGpuSamples(v->gpu) : 0;
 }
 
 void scene3dViewSetBaseBeams(Scene3dView *v, bool on) {

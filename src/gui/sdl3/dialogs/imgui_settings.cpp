@@ -46,6 +46,8 @@
 extern "C" {
 #include "../sdl3draw.h"
 #include "../scene3d/scene3d_inset.h"  /* the corner map's three sizes */
+#include "../scene3d/scene3d_gpu.h"    /* scene3dGpuSamplesFor — the anti-aliasing offered */
+#include "../view3d_detail.h"          /* the quality and its Custom values */
 #include "../../ui_mode.h"
 #include "../../gamefront.h"
 #include "global.h"
@@ -990,9 +992,15 @@ static void view3dSliderValue(const char *text) {
    a heading of their own in its section. A control that does nothing at the
    chosen quality is shown but cannot be changed, and says which it needs. */
 static void view3dSightAndFocus() {
-    /* gameFrontView3dQuality: 0 low, 1 medium, 2 high, 3 ultra. */
-    bool finished = gameFrontView3dQuality >= 1;
-    bool ultra = gameFrontView3dQuality >= 3;
+    /* What the quality draws: these need post-processing, and the kinds of
+       focus blur are drawn at Ultra and in Custom alone; Medium and High
+       draw the blur at the top and bottom of the picture whatever is
+       chosen, and show it so. */
+    Scene3dDetail detail;
+    gameFrontView3dDetailInEffect(&detail);
+    bool finished = detail.finish != 0;
+    bool ultra = finished && detail.focusKinds != 0;
+    bool builtInShown = finished && !ultra;
     ImGui::SeparatorText("Ground out of sight and focus");
 
     const char *sliderLabels[] = { "Dim ground out of sight",
@@ -1027,7 +1035,7 @@ static void view3dSightAndFocus() {
                           ? "How much ground your side cannot see now is "
                             "blurred, as if a little out of focus; what is in "
                             "sight stays sharp. 0% is no blur."
-                          : "Needs Medium, High or Ultra quality.");
+                          : langGetText(STR_DLG3D_NEEDS_POST));
     SDL_snprintf(value, sizeof(value), "%d%%", blur);
     view3dSliderValue(value);
     bool line = (bool)gameFrontView3dSightLine;
@@ -1038,7 +1046,7 @@ static void view3dSightAndFocus() {
     view3dHelpTooltip(finished
                           ? "A thin light line on the ground along the edge "
                             "of what your side can see now."
-                          : "Needs Medium, High or Ultra quality.");
+                          : langGetText(STR_DLG3D_NEEDS_POST));
     ImGui::EndDisabled();
 
     ImGui::BeginDisabled(!ultra);
@@ -1046,7 +1054,7 @@ static void view3dSightAndFocus() {
                             "By distance from the tank",
                             "Band across the ground",
                             "By distance, close in only" };
-    int kind = gameFrontView3dFocusBlur;
+    int kind = builtInShown ? VIEW3D_FOCUS_BUILT_IN : gameFrontView3dFocusBlur;
     settingsLabelBefore("Focus blur");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
     if (ImGui::Combo("##view3dFocusBlur", &kind, kinds, VIEW3D_FOCUS_KINDS)) {
@@ -1061,7 +1069,8 @@ static void view3dSightAndFocus() {
                             "a band across the ground through your tank; or "
                             "by distance only with the camera low behind the "
                             "tank."
-                          : "Needs Ultra quality.");
+                          : !finished ? langGetText(STR_DLG3D_NEEDS_POST)
+                                      : langGetText(STR_DLG3D_FOCUS_NEEDS));
     ImGui::BeginDisabled(kind == VIEW3D_FOCUS_OFF);
     int strength = gameFrontView3dFocusStrength;
     view3dSliderLabel(sliderLabels[2], sliderX);
@@ -1073,7 +1082,8 @@ static void view3dSightAndFocus() {
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
     view3dHelpTooltip(ultra ? "How strong the focus blur is. 100% is its own "
                               "strength; 0% is none."
-                            : "Needs Ultra quality.");
+                            : !finished ? langGetText(STR_DLG3D_NEEDS_POST)
+                                        : langGetText(STR_DLG3D_FOCUS_NEEDS));
     SDL_snprintf(value, sizeof(value), "%d%%", strength);
     view3dSliderValue(value);
     ImGui::EndDisabled();
@@ -1831,15 +1841,208 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
  * ------------------------------------------------------- */
 
 /* The 3D view's quality, which decides how much of the skin's look is drawn
-   and which of the settings further down can be changed. */
+   and which of the settings further down can be changed: one of the four
+   levels, or Custom, whose values are set one by one under Quality
+   details. */
 static void view3dQuality() {
-    const char *levels[] = { "Low", "Medium", "High", "Ultra" };
+    const char *levels[VIEW3D_QUALITY_CHOICES] = {
+        langGetText(STR_BENCH3D_Q_LOW), langGetText(STR_BENCH3D_Q_MEDIUM),
+        langGetText(STR_BENCH3D_Q_HIGH), langGetText(STR_BENCH3D_Q_ULTRA),
+        langGetText(STR_DLG3D_Q_CUSTOM) };
     int quality = gameFrontView3dQuality;
     settingsLabelBefore("3D quality");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-    if (ImGui::Combo("##view3dQuality", &quality, levels, 4)) {
-        gameFrontView3dQuality = quality;
+    if (ImGui::Combo("##view3dQuality", &quality, levels,
+                     VIEW3D_QUALITY_CHOICES)) {
+        View3dQuality q;
+        gameFrontView3dQualityGet(&q);
+        bool firstCustom = quality == VIEW3D_QUALITY_CUSTOM && !q.customSet;
+        int was = q.choice;
+        view3dQualityPick(&q, quality);
+        gameFrontView3dQualityPut(&q);
+        /* Medium and High draw the focus blur at the top and bottom of the
+           picture whatever the setting says; Custom draws the setting, so
+           when it starts from one of them it starts from what was shown. */
+        if (firstCustom && (was == SCENE3D_PRESET_MEDIUM ||
+                            was == SCENE3D_PRESET_HIGH)) {
+            gameFrontView3dFocusBlur = VIEW3D_FOCUS_BUILT_IN;
+        }
         gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip(langGetText(STR_DLG3D_QUALITY_TIP));
+}
+
+extern "C" int imguiSettings3dDetailLevelNames(int which, const char **out) {
+    static const langid offOn[] = { STR_DLG3D_LEVEL_OFF, STR_DLG3D_LEVEL_ON };
+    static const langid four[] = { STR_DLG3D_LEVEL_OFF, STR_DLG3D_LEVEL_LOW,
+                                   STR_DLG3D_LEVEL_MEDIUM,
+                                   STR_DLG3D_LEVEL_HIGH };
+    static const langid corners[] = { STR_DLG3D_LEVEL_OFF,
+                                      STR_DLG3D_LEVEL_BASIC,
+                                      STR_DLG3D_LEVEL_DETAILED };
+    static const langid trees[] = { STR_DLG3D_LEVEL_LOW,
+                                    STR_DLG3D_LEVEL_MEDIUM,
+                                    STR_DLG3D_LEVEL_HIGH };
+    static const langid water[] = { STR_DLG3D_LEVEL_FLAT,
+                                    STR_DLG3D_LEVEL_SWELL };
+    static const langid effects[] = { STR_DLG3D_LEVEL_LOW,
+                                      STR_DLG3D_LEVEL_MEDIUM,
+                                      STR_DLG3D_LEVEL_HIGH,
+                                      STR_DLG3D_LEVEL_FULL };
+    static const langid smoke[] = { STR_DLG3D_LEVEL_NONE,
+                                    STR_DLG3D_LEVEL_PUFFS,
+                                    STR_DLG3D_LEVEL_COLUMN };
+    const langid *ids = offOn;
+    switch (which) {
+    case SCENE3D_DETAIL_SAMPLES: {
+        /* Off, then the counts. */
+        static char counts[3][16];
+        out[0] = langGetText(STR_DLG3D_LEVEL_OFF);
+        for (int i = 0; i < 3; i++) {
+            MessageArgs args;
+            SDL_zero(args);
+            args.number = 2 << i;
+            SDL_strlcpy(counts[i], langGetTextFmt(STR_DLG3D_LEVEL_SAMPLES, &args),
+                        sizeof(counts[i]));
+            out[i + 1] = counts[i];
+        }
+        return 4;
+    }
+    case SCENE3D_DETAIL_SHADOWS:
+    case SCENE3D_DETAIL_BLOOM:      ids = four; break;
+    case SCENE3D_DETAIL_CONTACT:    ids = corners; break;
+    case SCENE3D_DETAIL_TREES:      ids = trees; break;
+    case SCENE3D_DETAIL_WATER:      ids = water; break;
+    case SCENE3D_DETAIL_EFFECTS:    ids = effects; break;
+    case SCENE3D_DETAIL_PILL_SMOKE: ids = smoke; break;
+    default: break;
+    }
+    int n = scene3dDetailLevels(which);
+    for (int i = 0; i < n; i++) out[i] = langGetText(ids[i]);
+    return n;
+}
+
+/* The samples a pixel the graphics card draws the 3D view with when asked
+   for this many: the most it can that is not more. Any count where there is
+   no device to ask. */
+static int view3dSamplesInUse(int samples) {
+    SDL_GPUDevice *device = sdl3DrawGetGpuDevice();
+    return device == nullptr ? samples : scene3dGpuSamplesFor(device, samples);
+}
+
+static bool view3dSamplesSupported(int samples) {
+    return view3dSamplesInUse(samples) == samples;
+}
+
+/* Quality details: each value Custom sets, in a group that may be folded
+   away. Under one of the four levels they show the level's values and
+   cannot be changed; under Custom each can, and is saved as it is. A value
+   that does nothing without post-processing cannot be changed while that
+   is off, and says so. */
+static void view3dQualityDetails() {
+    if (!ImGui::CollapsingHeader(langGetText(STR_DLG3D_DETAILS))) return;
+    View3dQuality q;
+    gameFrontView3dQualityGet(&q);
+    const bool custom = q.choice == VIEW3D_QUALITY_CUSTOM;
+    Scene3dDetail shown;
+    view3dQualityShown(&q, &shown);
+    if (!custom) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() +
+                               ImGui::GetFontSize() * 24.0f);
+        ImGui::TextDisabled("%s", langGetText(STR_DLG3D_DETAILS_NOTE));
+        ImGui::PopTextWrapPos();
+    }
+    static const struct { int which; langid label, tip; } rows[] = {
+        { SCENE3D_DETAIL_SAMPLES,    STR_DLG3D_D_AA,         STR_DLG3D_D_AA_TIP },
+        { SCENE3D_DETAIL_FINISH,     STR_DLG3D_D_POST,       STR_DLG3D_D_POST_TIP },
+        { SCENE3D_DETAIL_SHADOWS,    STR_DLG3D_D_SHADOWS,    STR_DLG3D_D_SHADOWS_TIP },
+        { SCENE3D_DETAIL_BLOOM,      STR_DLG3D_D_BLOOM,      STR_DLG3D_D_BLOOM_TIP },
+        { SCENE3D_DETAIL_CONTACT,    STR_DLG3D_D_CORNERS,    STR_DLG3D_D_CORNERS_TIP },
+        { SCENE3D_DETAIL_TREES,      STR_DLG3D_D_TREES,      STR_DLG3D_D_TREES_TIP },
+        { SCENE3D_DETAIL_WATER,      STR_DLG3D_D_WATER,      STR_DLG3D_D_WATER_TIP },
+        { SCENE3D_DETAIL_LIGHTING,   STR_DLG3D_D_LIGHTING,   STR_DLG3D_D_LIGHTING_TIP },
+        { SCENE3D_DETAIL_EFFECTS,    STR_DLG3D_D_EFFECTS,    STR_DLG3D_D_EFFECTS_TIP },
+        { SCENE3D_DETAIL_PILL_SMOKE, STR_DLG3D_D_PILL_SMOKE, STR_DLG3D_D_PILL_SMOKE_TIP },
+        { SCENE3D_DETAIL_AMBIENT,    STR_DLG3D_D_AMBIENT,    STR_DLG3D_D_AMBIENT_TIP },
+    };
+    const int count = (int)(sizeof(rows) / sizeof(rows[0]));
+    float labelW = 0.0f;
+    for (int i = 0; i < count; i++) {
+        float w = ImGui::CalcTextSize(langGetText(rows[i].label)).x;
+        if (w > labelW) labelW = w;
+    }
+    const float x = ImGui::GetCursorPosX() + labelW +
+                    ImGui::GetStyle().ItemSpacing.x;
+    for (int i = 0; i < count; i++) {
+        const int which = rows[i].which;
+        const bool needsPost = which == SCENE3D_DETAIL_BLOOM ||
+                               which == SCENE3D_DETAIL_CONTACT;
+        const bool postOff = needsPost && !shown.finish;
+        const char *names[8];
+        int n = imguiSettings3dDetailLevelNames(which, names);
+        int level = scene3dDetailLevel(&shown, which);
+        /* The anti-aliasing shows the count in use, which is less than the
+           level's or Custom's where the graphics card cannot draw that
+           many. */
+        int askedSamples = shown.samples;
+        if (which == SCENE3D_DETAIL_SAMPLES) {
+            Scene3dDetail inUse = shown;
+            inUse.samples = (uint8_t)view3dSamplesInUse(shown.samples);
+            level = scene3dDetailLevel(&inUse, which);
+        }
+        const bool samplesFell = which == SCENE3D_DETAIL_SAMPLES &&
+                                 (1 << level) != askedSamples;
+        ImGui::PushID(which);
+        ImGui::BeginDisabled(!custom || postOff);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(langGetText(rows[i].label));
+        ImGui::SameLine(x);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+        if (which == SCENE3D_DETAIL_SAMPLES) {
+            /* A count the graphics card cannot draw is listed but cannot be
+               picked, with the reason. */
+            if (ImGui::BeginCombo("##view3dDetail", names[level])) {
+                for (int l = 0; l < n; l++) {
+                    int samples = 1 << l;
+                    bool can = view3dSamplesSupported(samples);
+                    ImGui::BeginDisabled(!can);
+                    if (ImGui::Selectable(names[l], l == level) && l != level) {
+                        view3dQualitySetCustom(&q, which, l);
+                        gameFrontView3dQualityPut(&q);
+                        gameFrontSaveCurrentPrefs();
+                    }
+                    ImGui::EndDisabled();
+                    if (!can) {
+                        view3dHelpTooltip(langGetText(STR_DLG3D_AA_UNSUPPORTED));
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        } else if (ImGui::Combo("##view3dDetail", &level, names, n)) {
+            view3dQualitySetCustom(&q, which, level);
+            gameFrontView3dQualityPut(&q);
+            gameFrontSaveCurrentPrefs();
+        }
+        ImGui::EndDisabled();
+        if (samplesFell) {
+            MessageArgs args;
+            SDL_zero(args);
+            args.number = askedSamples;
+            args.number2 = 1 << level;
+            view3dHelpTooltip(langGetTextFmt(STR_DLG3D_AA_FALLS, &args));
+        } else {
+            view3dHelpTooltip(postOff ? langGetText(STR_DLG3D_NEEDS_POST)
+                                      : langGetText(rows[i].tip));
+        }
+        if (which == SCENE3D_DETAIL_SAMPLES && custom) {
+            /* Under the row, wrapped: beside it, it runs off a narrow
+               window. */
+            ImGui::SetCursorPosX(x);
+            ImGui::PushTextWrapPos(x + ImGui::GetFontSize() * 18.0f);
+            ImGui::TextDisabled("%s", langGetText(STR_DLG3D_AA_REMAKE_NOTE));
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::PopID();
     }
 }
 
@@ -2035,6 +2238,13 @@ static void view3dCameraSection() {
         gameFrontView3dShake = shake;
         gameFrontSaveCurrentPrefs();
     }
+    view3dHelpTooltip(langGetText(STR_DLG3D_SHAKE_TIP));
+    bool motion = (bool)gameFrontView3dTankMotion;
+    if (ImGui::Checkbox(langGetText(STR_DLG3D_TANK_MOTION), &motion)) {
+        gameFrontView3dTankMotion = motion;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip(langGetText(STR_DLG3D_TANK_MOTION_TIP));
 }
 
 /* What the 3D view draws over the scene to tell the player what the classic
@@ -2092,15 +2302,24 @@ static void view3dMarkersSection() {
 /* The clouds, the smoke from the player's tank and the flags on tanks. */
 static void view3dSkySection() {
     ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_3D_SKY));
+    /* The clouds are drawn with post-processing alone, and the smoke from
+       the tank with more than the fewest effects. A quality never locks
+       these, so they can be changed for later; the tooltip says what they
+       need. */
+    Scene3dDetail detail;
+    gameFrontView3dDetailInEffect(&detail);
+    const bool finished = detail.finish != 0;
     bool clouds = (bool)gameFrontView3dClouds;
     if (ImGui::Checkbox("Clouds", &clouds)) {
         gameFrontView3dClouds = clouds;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip("Little clouds drifting over the map, seen "
-                     "from above with their shadows on the ground "
-                     "when the camera is high. Not at low quality. "
-                     "The Log Viewer follows this too.");
+    view3dHelpTooltip(finished
+                          ? "Little clouds drifting over the map, seen "
+                            "from above with their shadows on the ground "
+                            "when the camera is high. "
+                            "The Log Viewer follows this too."
+                          : langGetText(STR_DLG3D_NEEDS_POST));
     /* Indented and disabled under its parent: with clouds off there are none
        to see overhead. */
     ImGui::Indent();
@@ -2117,16 +2336,17 @@ static void view3dSkySection() {
                      "Viewer follows this too.");
     ImGui::EndDisabled();
     ImGui::Unindent();
+    const bool smokes = detail.effects > SCENE3D_EFFECTS_LOW;
     bool tankSmoke = (bool)gameFrontView3dTankSmoke;
     if (ImGui::Checkbox("Smoke from my tank when damaged", &tankSmoke)) {
         gameFrontView3dTankSmoke = tankSmoke;
         gameFrontSaveCurrentPrefs();
     }
-    view3dHelpTooltip("Smoke trails from your tank once it has lost "
-                     "a quarter of its armour, thicker and darker "
-                     "the less it has left. Only your own tank: "
-                     "other tanks never smoke in a game. Not at low "
-                     "quality.");
+    view3dHelpTooltip(smokes ? "Smoke trails from your tank once it has lost "
+                               "a quarter of its armour, thicker and darker "
+                               "the less it has left. Only your own tank: "
+                               "other tanks never smoke in a game."
+                             : langGetText(STR_DLG3D_NEEDS_EFFECTS));
     bool tankFlags = (bool)gameFrontView3dTankFlags;
     if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_3D_TANK_FLAGS),
                         &tankFlags)) {
@@ -2138,6 +2358,7 @@ static void view3dSkySection() {
 
 extern "C" void imguiSettingsRender3dTab(SettingsRenderCtx *ctx) {
     view3dQuality();
+    view3dQualityDetails();
     view3dSkinPicker(ctx);
     view3dViewSection();
     view3dCameraSection();

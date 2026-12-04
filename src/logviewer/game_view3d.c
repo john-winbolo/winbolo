@@ -145,6 +145,9 @@ static struct screenBulletsObj s_bulletNodes[LV_SCENE_MAX_THINGS];
 
 static int   s_mode = LV_VIEW3D_CAMERA_FOLLOW;
 static int   s_quality = SCENE3D_VIEW_QUALITY_MEDIUM;
+/* A host's own values in place of the quality's (lv_view3dSetDetail). */
+static bool          s_detailSet = false;
+static Scene3dDetail s_detail;
 static bool  s_baseBeams = true;
 static bool  s_clouds = true;
 static bool  s_cloudsOverhead = true;
@@ -485,9 +488,18 @@ int lv_view3dQuality(void) {
 }
 
 void lv_view3dSetQuality(int level) {
+  /* A level given is drawn with its own values. */
+  s_detailSet = false;
   s_quality = level < SCENE3D_VIEW_QUALITY_LOW    ? SCENE3D_VIEW_QUALITY_LOW
             : level > SCENE3D_VIEW_QUALITY_ULTRA ? SCENE3D_VIEW_QUALITY_ULTRA
                                                   : level;
+}
+
+void lv_view3dSetDetail(const Scene3dDetail *detail) {
+  s_detailSet = detail != NULL;
+  if (detail != NULL) {
+    s_detail = *detail;
+  }
 }
 
 void lv_view3dSetBaseBeams(bool on) {
@@ -1032,6 +1044,9 @@ static SDL_Texture *renderScene(int width, int height, float dt, float world) {
   scene3dViewSetZoom(s_view, reel ? REEL_ZOOM * s_cam.zoom
                                    : scene3dFreeCamDrawnZoom(&s_cam));
   scene3dViewSetQuality(s_view, s_quality);
+  if (s_detailSet) {
+    scene3dViewSetDetail(s_view, &s_detail);
+  }
   scene3dViewSetBaseBeams(s_view, s_baseBeams);
   scene3dViewSetClouds(s_view, s_clouds);
   scene3dViewSetCloudsOverhead(s_view, s_cloudsOverhead);

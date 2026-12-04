@@ -170,8 +170,8 @@ typedef struct GroundScratch {
   Scene3dMesh shoreFoam;
   bool        detail; /* the small things on the ground are built */
   bool        marsh;  /* swamps' reeds stand thick along water and thin
-                         inside, and sway in the plain look too (high and
-                         ultra quality: scene3dGroundSeenSetMarsh) */
+                         inside, and sway in the plain look too (ambient
+                         life on: scene3dGroundSeenSetMarsh) */
   /* Where the models with an image of their own go, or NULL to put every
      model in the chunk's own mesh with no texture coordinates. */
   Scene3dGroundImages *images;
@@ -10439,8 +10439,8 @@ static int coverGroundOf(Scene3dGroundKind kind) {
  * swamps are built as marsh. */
 #define MARSH_EDGE_REEDS 2
 
-/* How a swamp square's reeds go when swamps are built as marsh (high and
- * ultra quality), so that joined swamp squares read as one marsh rather than
+/* How a swamp square's reeds go when swamps are built as marsh (ambient
+ * life on), so that joined swamp squares read as one marsh rather than
  * a stamp to a square: the share of its own reeds it keeps, a half inside
  * the marsh (all eight round it swamp) and all of them elsewhere, and which
  * of its four sides (kEdges' order) face water, a bit each, where it has

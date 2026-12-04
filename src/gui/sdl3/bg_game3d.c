@@ -42,6 +42,7 @@
 #include "sprite_positions.h"
 #include "tileloader.h"
 #include "scene3d/scene3d_view.h"
+#include "view3d_detail.h"
 #include "scene3d/scene3d_view_parts.h"
 #include "scene3d_skin_host.h"
 
@@ -443,7 +444,17 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
   }
 
   scene3dViewSetGroundTiles(s_view, gameFrontView3dTiles);
-  scene3dViewSetQuality(s_view, gameFrontView3dQuality);
+  {
+    /* The game's own quality, Custom's values too; its anti-aliasing is the
+       view's own, made once for the menus. */
+    Scene3dDetail detail;
+    gameFrontView3dDetailInEffect(&detail);
+    scene3dViewSetQuality(s_view,
+                          gameFrontView3dQuality < VIEW3D_QUALITY_CUSTOM
+                              ? gameFrontView3dQuality
+                              : SCENE3D_VIEW_QUALITY_HIGH);
+    scene3dViewSetDetail(s_view, &detail);
+  }
   scene3dViewSetBaseBeams(s_view, gameFrontView3dHudBaseBeams);
   scene3dViewSetSlide(s_view, BG3D_SLIDE);
   scene3dViewSetZoom(s_view, BG3D_ZOOM);

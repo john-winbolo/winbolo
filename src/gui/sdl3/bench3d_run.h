@@ -58,6 +58,7 @@
 #include <SDL3/SDL.h>
 
 #include "bench3d.h"
+#include "scene3d/scene3d_detail.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -79,6 +80,10 @@ typedef struct Bench3dRunSpec {
   char skinName[BENCH3D_TEXT];
   int  quality;                  /* SCENE3D_VIEW_QUALITY_* */
   char qualityName[32];
+  /* The player's Custom values, drawn in place of the quality's when
+     detailOn (MapPreview3dFixed). */
+  bool          detailOn;
+  Scene3dDetail detail;
 } Bench3dRunSpec;
 
 /* The words a row with no figures gives for why. */

@@ -58,6 +58,8 @@
 #include <stdint.h>
 
 #include "scene3d_camera.h"
+#include "scene3d_detail.h"
+#include "scene3d_world_clock.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -123,6 +125,18 @@ typedef struct Scene3dViewTank {
  * or the drawer cannot be made on this device. */
 Scene3dView *scene3dViewCreate(struct SDL_GPUDevice *device,
                                struct SDL_Renderer *renderer);
+/* The same with its drawer made for `samples` samples a pixel (1, 2, 4 or
+ * 8, lowered to what the device can do), where scene3dViewCreate asks for
+ * 4. The count is fixed for the view's life: a host that wants another
+ * makes the view again. */
+Scene3dView *scene3dViewCreateSamples(struct SDL_GPUDevice *device,
+                                      struct SDL_Renderer *renderer,
+                                      int samples);
+/* The samples the view's drawer was asked for when it was made, and the
+ * samples it draws with, which may be fewer where the graphics card cannot
+ * draw that many. */
+int scene3dViewSamplesAsked(const Scene3dView *v);
+int scene3dViewSamples(const Scene3dView *v);
 void scene3dViewDestroy(Scene3dView *v);
 
 /* For a host that gets a first view ready over several frames behind a
@@ -144,6 +158,29 @@ int scene3dViewSkinFiles(const Scene3dView *v);
 void scene3dViewWarmSkinFile(Scene3dView *v, int index);
 void scene3dViewPrepareImages(Scene3dView *v);
 unsigned scene3dViewChunkBuilds(const Scene3dView *v);
+/* What a view made again in place of another carries on from it, so that the
+ * picture goes on where it was: the camera (where it is, which way it faces,
+ * how far up and out it is, and a look round), the world's time and whether
+ * it stands still (scene3d_world_clock.h), and the clock the entity builder
+ * keeps the life about the water by. Read with scene3dViewKeep from the old
+ * view before it is destroyed and given to the new one with
+ * scene3dViewCarryOn before its first render. What the old view had built,
+ * and the effects under way in it, are not carried. */
+typedef struct Scene3dViewKept {
+  bool              have;   /* read from a view */
+  Scene3dCamera     camera;
+  bool              haveLast;
+  float             lastX, lastZ, lastHeading;
+  float             zoom;
+  float             topDown, topDownX, topDownZ, topDownDistance;
+  Scene3dWorldClock world;
+  bool              paused;
+  float             clock;
+  float             entityClock;
+} Scene3dViewKept;
+
+void scene3dViewKeep(const Scene3dView *v, Scene3dViewKept *out);
+void scene3dViewCarryOn(Scene3dView *v, const Scene3dViewKept *kept);
 
 /* The tile sheet the ground is textured from: width * height * 4 bytes of
  * R, G, B, A, top row first. posX / posY give each tilenum index's top left
@@ -331,8 +368,8 @@ void scene3dViewSetPaused(Scene3dView *v, bool paused);
 void scene3dViewSetWorldStep(Scene3dView *v, float seconds);
 
 /* Whether birds fly up out of a forest when a shell bursts in it, a tree is
- * felled or a tank drives in, all in sight, at high quality. On unless set;
- * a view a map is edited in turns them off. */
+ * felled or a tank drives in, all in sight, with ambient life on. On unless
+ * set; a view a map is edited in turns them off. */
 void scene3dViewSetBirds(Scene3dView *v, bool on);
 
 /* Whether a damaged tank gives off smoke and fire. On unless set; off, the
@@ -668,6 +705,13 @@ bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
 #define SCENE3D_VIEW_QUALITY_HIGH   2
 #define SCENE3D_VIEW_QUALITY_ULTRA  3
 void scene3dViewSetQuality(Scene3dView *v, int level);
+/* What a frame spends, value by value (scene3d_detail.h), in place of a
+ * quality's values: a host's own. The samples in it are not read here (see
+ * scene3dViewCreateSamples). A quality forced on the drawer from the
+ * environment wins over it, as over scene3dViewSetQuality. */
+void scene3dViewSetDetail(Scene3dView *v, const Scene3dDetail *detail);
+/* The values frames are drawn with now. */
+const Scene3dDetail *scene3dViewDetail(const Scene3dView *v);
 
 /* A picture of one square of map memory on its own, for a host that shows
  * what something looks like in this view: the square's tile and its

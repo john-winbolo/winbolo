@@ -1195,8 +1195,12 @@ extern int   gameFrontView3dOpen;
 /* Whether the 3D ground wears the classic tiles in place of the painted
    style. */
 extern bool  gameFrontView3dTiles;
-/* What the 3D view spends on its looks: 0 low, 1 medium, 2 high. */
+/* What the 3D view spends on its looks: 0 low, 1 medium, 2 high, 3 ultra,
+   4 Custom, whose values are kept with it (view3d_detail.h). */
 extern int   gameFrontView3dQuality;
+/* The tank's own motion in the 3D view (its rocking, the shudder of a hit,
+   the aerial's swing and the exhaust), at every quality. */
+extern bool  gameFrontView3dTankMotion;
 /* The marks drawn over the 3D scene: an armour bar over the player's own
    tank, arrows at the scene's edge towards allied tanks and the player's
    pillboxes and bases that are out of the picture, a marker over the

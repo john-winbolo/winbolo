@@ -3960,6 +3960,65 @@
 #define STR_VIEW3D_PREP_MODELS                   4277
 #define STR_VIEW3D_PREP_IMAGES                   4278
 #define STR_VIEW3D_PREP_GROUND                   4279
+/* The 3D (Experimental) tab's Quality: the Custom choice, the Quality
+ * details group with each value's name, tooltip and levels, the notes beside
+ * them, the tank motion setting, and the benchmark's Custom quality: its
+ * tick's tooltip and the title of its values under the results. Then a
+ * run's quality with the samples a pixel it drew with ({string1} the
+ * quality, {number} the samples), and why the anti-aliasing in use is less
+ * than asked ({number} asked, {number2} in use). */
+#define STR_DLG3D_Q_CUSTOM                       4143
+#define STR_DLG3D_QUALITY_TIP                    4144
+#define STR_DLG3D_DETAILS                        4145
+#define STR_DLG3D_DETAILS_NOTE                   4146
+#define STR_DLG3D_D_AA                           4147
+#define STR_DLG3D_D_POST                         4148
+#define STR_DLG3D_D_SHADOWS                      4149
+#define STR_DLG3D_D_BLOOM                        4150
+#define STR_DLG3D_D_CORNERS                      4151
+#define STR_DLG3D_D_TREES                        4152
+#define STR_DLG3D_D_WATER                        4153
+#define STR_DLG3D_D_LIGHTING                     4154
+#define STR_DLG3D_D_EFFECTS                      4155
+#define STR_DLG3D_D_PILL_SMOKE                   4156
+#define STR_DLG3D_D_AMBIENT                      4157
+#define STR_DLG3D_D_AA_TIP                       4158
+#define STR_DLG3D_D_POST_TIP                     4159
+#define STR_DLG3D_D_SHADOWS_TIP                  4160
+#define STR_DLG3D_D_BLOOM_TIP                    4161
+#define STR_DLG3D_D_CORNERS_TIP                  4162
+#define STR_DLG3D_D_TREES_TIP                    4163
+#define STR_DLG3D_D_WATER_TIP                    4164
+#define STR_DLG3D_D_LIGHTING_TIP                 4165
+#define STR_DLG3D_D_EFFECTS_TIP                  4166
+#define STR_DLG3D_D_PILL_SMOKE_TIP               4167
+#define STR_DLG3D_D_AMBIENT_TIP                  4168
+#define STR_DLG3D_LEVEL_OFF                      4169
+#define STR_DLG3D_LEVEL_ON                       4170
+#define STR_DLG3D_LEVEL_LOW                      4171
+#define STR_DLG3D_LEVEL_MEDIUM                   4172
+#define STR_DLG3D_LEVEL_HIGH                     4173
+#define STR_DLG3D_LEVEL_BASIC                    4174
+#define STR_DLG3D_LEVEL_DETAILED                 4175
+#define STR_DLG3D_LEVEL_FLAT                     4176
+#define STR_DLG3D_LEVEL_SWELL                    4177
+#define STR_DLG3D_LEVEL_FULL                     4178
+#define STR_DLG3D_LEVEL_NONE                     4179
+#define STR_DLG3D_LEVEL_PUFFS                    4180
+#define STR_DLG3D_LEVEL_COLUMN                   4181
+#define STR_DLG3D_LEVEL_SAMPLES                  4182
+#define STR_DLG3D_AA_UNSUPPORTED                 4183
+#define STR_DLG3D_AA_REMAKE_NOTE                 4184
+#define STR_DLG3D_NEEDS_POST                     4185
+#define STR_DLG3D_TANK_MOTION                    4186
+#define STR_DLG3D_TANK_MOTION_TIP                4187
+#define STR_DLG3D_SHAKE_TIP                      4188
+#define STR_DLG3D_NEEDS_EFFECTS                  4189
+#define STR_DLG3D_FOCUS_NEEDS                    4190
+#define STR_BENCH3D_Q_CUSTOM_TIP                 4191
+#define STR_BENCH3D_CUSTOM_VALUES                4192
+#define STR_BENCH3D_Q_SAMPLES                    4193
+#define STR_DLG3D_AA_FALLS                       4194
 
 /* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
  * the AI players or of the whole game began or ended). {player} is the player

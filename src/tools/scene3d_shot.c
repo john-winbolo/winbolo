@@ -2323,6 +2323,11 @@ typedef struct Options {
   float       time;       /* the frame's clock, seconds */
   bool        plain;      /* no shadows and no smaller copies of the tiles */
   uint32_t    quality;    /* SCENE3D_QUALITY_*; 0 leaves it to the drawer */
+  /* The values the picture is drawn with: the quality's, with --detail's
+     changes when it was given, when the frame carries them itself. */
+  Scene3dDetail detail;
+  bool        detailGiven;
+  const char *detailText; /* --detail's text, read once the quality is */
   int         play;       /* draw this many frames of the sample map's short
                              play, each to its own file */
   float       playStep;   /* seconds between them */
@@ -2530,6 +2535,41 @@ static bool floodSetParse(const char *value, Options *o) {
   return o->floodSetCount > 0;
 }
 
+/* --detail's list, "name=level" split by commas, over the quality's values;
+ * the anti-aliasing's level sets --msaa. */
+static bool detailParse(const char *value, Options *o) {
+  const char *at = value;
+  while (*at != '\0') {
+    char name[32];
+    int level = 0, used = 0;
+    if (sscanf(at, "%31[a-z]=%d%n", name, &level, &used) != 2) {
+      return false;
+    }
+    int which = scene3dDetailByName(name);
+    if (which < 0 || level < 0 || level >= scene3dDetailLevels(which)) {
+      return false;
+    }
+    scene3dDetailSetLevel(&o->detail, which, level);
+    if (which == SCENE3D_DETAIL_SAMPLES) {
+      o->msaa = o->detail.samples;
+    }
+    at += used;
+    if (*at == ',') at++;
+  }
+  o->detailGiven = true;
+  return true;
+}
+
+/* Tells the entity builder what the picture is drawn with: --detail's
+ * values when it was given, and otherwise the quality's. */
+static void shotEntitiesDetail(const Options *o) {
+  if (o->detailGiven) {
+    scene3dEntitiesSetDetail(&o->detail);
+  } else {
+    scene3dEntitiesSetQuality(o->quality);
+  }
+}
+
 static bool parseVec3(const char *text, Vec3 *out) {
   return sscanf(text, "%f,%f,%f", &out->x, &out->y, &out->z) == 3;
 }
@@ -2570,6 +2610,13 @@ static int usage(void) {
           "       as grass\n"
           "       --chunks prints each ground chunk's triangles\n"
           "       --quality low|medium|high|ultra; --frames N times N frames;\n"
+          "       --detail name=level[,name=level...] changes the\n"
+          "       quality's values one by one (scene3d_detail.h), each\n"
+          "       by its level from 0: antialiasing (0-3 for 1, 2, 4\n"
+          "       or 8 samples, which sets --msaa), postprocessing,\n"
+          "       shadows, bloom, corners, trees, water, lighting,\n"
+          "       effects, pillsmoke, ambient, focuskinds, motion and\n"
+          "       shake; the frame then carries the values itself\n"
           "       --flags N adds SCENE3D_FRAME_* bits to the frame\n"
           "       --as-game draws the frame the game's view draws: its\n"
           "       light, haze, shadows and faint grid (--no-grid for\n"
@@ -2730,7 +2777,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->up = v3(0.0f, 1.0f, 0.0f);
   o->upGiven = false;
   o->fov = 50.0f;
-  o->msaa = 4;
+  o->msaa = 0; /* the quality's own count unless given */
   o->fogStart = 0.0f;
   o->fogEnd = 0.0f;
   o->selftest = false;
@@ -2758,6 +2805,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->plain = false;
   o->tiles = false;
   o->quality = SCENE3D_QUALITY_DEFAULT;
+  o->detailGiven = false;
+  o->detailText = NULL;
   o->frameFlags = 0;
   o->noClouds = false;
   o->noOverhead = false;
@@ -3261,11 +3310,20 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       if (o->fov < 1.0f || o->fov > 170.0f) return false;
     } else if (strcmp(arg, "--msaa") == 0) {
       o->msaa = atoi(value);
+    } else if (strcmp(arg, "--detail") == 0) {
+      o->detailText = value;
     } else if (strcmp(arg, "--fog") == 0) {
       if (sscanf(value, "%f,%f", &o->fogStart, &o->fogEnd) != 2) return false;
     } else {
       return false;
     }
+  }
+  scene3dDetailOfQuality(o->quality, &o->detail);
+  if (o->detailText != NULL && !detailParse(o->detailText, o)) {
+    return false;
+  }
+  if (o->msaa == 0) {
+    o->msaa = o->detail.samples;
   }
   if (o->liveHalf < 0) {
     /* The game's ground is live in the classic view's window round the
@@ -3386,6 +3444,7 @@ static void gameSceneLook(Scene3dGpuFrame *frame, const Options *o,
   memcpy(viewProj, frame->viewProj, sizeof viewProj);
   memcpy(eye, frame->cameraPos, sizeof eye);
   scene3dViewFrameBase(frame, cam, o->zoom, o->quality);
+  frame->detail = o->detailGiven ? &o->detail : NULL;
   memcpy(frame->viewProj, viewProj, sizeof viewProj);
   memcpy(frame->cameraPos, eye, sizeof eye);
   if (!o->noGrid) {
@@ -4405,7 +4464,7 @@ static bool lifeFind(const Options *o, const ShotMap *map,
     int found = 0;
     scene3dEntitiesReset();
     scene3dEntitiesSetWallClock(false);
-    scene3dEntitiesSetQuality(o->quality);
+    shotEntitiesDetail(o);
     scene3dEntitiesSetClockIn(NULL, clock);
     scene3dEntitiesAdvance(0.0f);
     lifeTank(&tanks, self);
@@ -4491,7 +4550,7 @@ static void markBubbles(const Options *o, const ShotMap *map,
      keeps from one build to the next is timed as it is in play. */
   scene3dEntitiesReset();
   scene3dEntitiesSetWallClock(false);
-  scene3dEntitiesSetQuality(o->quality);
+  shotEntitiesDetail(o);
   scene3dEntitiesSetStyle(gLook.style);
   for (int j = 0; j < o->markBubbles; j++) {
     scene3dEntitiesSetClockIn(NULL, (o->lifeAt > 0.0f ? o->lifeAt : 1.0f) +
@@ -5545,7 +5604,7 @@ static void playFloodsAdd(int x, int y, uint8_t before) {
 
 static void playFloodsNote(const Options *o, const ShotMap *map,
                            const OverviewMap *was, const OverviewMap *om) {
-  if (o->quality != SCENE3D_QUALITY_ULTRA || o->tiles) return;
+  if (o->detail.effects < SCENE3D_EFFECTS_FULL || o->tiles) return;
   for (int i = 0; i < o->floodCount; i++) {
     int x = o->floodX[i], y = o->floodY[i];
     if (map->terrain[x][y] != RIVER ||
@@ -5832,10 +5891,10 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   screenBullets heldBullets = NULL;
   screenLgm heldLgms = NULL;
   if (o->life != LIFE_NONE) {
-    scene3dEntitiesSetQuality(o->quality);
+    shotEntitiesDetail(o);
     scene3dEntitiesSetClockIn(NULL, gLife.clock);
   } else if (o->lifeAt > 0.0f) {
-    scene3dEntitiesSetQuality(o->quality);
+    shotEntitiesDetail(o);
     scene3dEntitiesSetClockIn(NULL, o->lifeAt);
   }
   PlayTime *times = o->worst > 0 ? calloc((size_t)frames, sizeof *times)
@@ -5845,8 +5904,8 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
        fight (viewBuildAhead), all at once here. */
     static Scene3dModelKey ahead[SCENE3D_EFFECT_MODELS_MAX];
     Uint64 began = SDL_GetTicksNS();
-    int count = scene3dEntitiesEffectModelsIn(NULL, o->quality, ahead,
-                                              SCENE3D_EFFECT_MODELS_MAX);
+    int count = scene3dEntitiesEffectModelsForIn(NULL, &o->detail, ahead,
+                                                 SCENE3D_EFFECT_MODELS_MAX);
     memset(&gPlayCost, 0, sizeof gPlayCost);
     for (int i = 0; i < count && i < SCENE3D_EFFECT_MODELS_MAX; i++) {
       playModel(gpu, ahead[i].kind, ahead[i].param, ahead[i].rgba);
@@ -6004,12 +6063,11 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       om->generation = generation;
       if (o->floodCount > 0) playFloodsNote(o, map, ground->was, om);
     }
-    if ((o->playCapture && o->quality == SCENE3D_QUALITY_ULTRA) ||
-        (o->playBaseDies && (o->quality == SCENE3D_QUALITY_ULTRA ||
-                             o->quality == SCENE3D_QUALITY_HIGH))) {
+    if ((o->playCapture && o->detail.effects >= SCENE3D_EFFECTS_FULL) ||
+        (o->playBaseDies && o->detail.effects >= SCENE3D_EFFECTS_HIGH)) {
       captureFlags(&flags, om, k == 0 || still ? 0.0f : o->playStep, flagDrop,
                    o->playBaseDies && captureDead(t),
-                   o->quality == SCENE3D_QUALITY_ULTRA);
+                   o->detail.effects >= SCENE3D_EFFECTS_FULL);
     }
     ok = ok && playGroundStep(ground, gpu, scene, o, om, atlas, cam, k,
                               changed, k % o->playEvery == 0);
@@ -6087,6 +6145,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     frame.time = 10.0f + t;
     frameSetClouds(&frame, o, cam);
     frame.quality = o->quality;
+    frame.detail = o->detailGiven ? &o->detail : NULL;
     frame.flags |= o->frameFlags;
     began = SDL_GetTicksNS();
     ok = ok && mapSceneDraw(gpu, target, scene, &frame);
@@ -6646,15 +6705,16 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
             (gLook.trees == SCENE3D_TREES_OWN &&
              gLook.style == SCENE3D_STYLE_MINIATURE));
   }
-  if (o->quality == SCENE3D_QUALITY_ULTRA) {
+  if (o->detailGiven) {
+    scene3dEntitiesSetDetail(&o->detail);
+  } else if (o->quality == SCENE3D_QUALITY_ULTRA) {
     scene3dEntitiesSetQuality(SCENE3D_QUALITY_ULTRA);
   }
   scene3dEntitiesSetStyle(gLook.style);
   scene3dEntitiesSetWaterFireIn(NULL, o->waterFire);
-  /* At high and ultra quality swamps are built as marsh, as the game's view
+  /* With ambient life on swamps are built as marsh, as the game's view
      builds them. */
-  scene3dGroundSetMarsh(o->quality == SCENE3D_QUALITY_HIGH ||
-                        o->quality == SCENE3D_QUALITY_ULTRA);
+  scene3dGroundSetMarsh(o->detail.ambient != 0);
 
   if (ok && o->scene == SCENE_MODELS) {
     ok = mapSceneBuildModelSheet(gpu, &scene);
@@ -6664,7 +6724,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     scene3dCameraUpdate(&cam, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f);
   } else if (ok && o->scene == SCENE_EFFECTS) {
     ok = mapSceneBuildEffectSheet(gpu, &scene,
-                                  o->quality == SCENE3D_QUALITY_ULTRA);
+                                  o->detail.effects >= SCENE3D_EFFECTS_FULL);
     scene3dCameraUpdate(&cam, 4.8f, 0.0f, 0.0f, 0.0f, 0.0f);
   } else if (ok && o->scene == SCENE_HERO) {
     /* Built as the sample map is, from its own map and heights. */
@@ -6813,7 +6873,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                                      o->enemyAngle, o->enemyBoat);
     } else if (ok) {
       if (o->lifeAt > 0.0f && o->play == 0) {
-        scene3dEntitiesSetQuality(o->quality);
+        shotEntitiesDetail(o);
         scene3dEntitiesSetClockIn(NULL, o->lifeAt);
       }
       ok = mapSceneAddMapTank(gpu, &scene, om, &map, (uint8_t)o->heading);
@@ -6830,7 +6890,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       ok = mapSceneAddBeams(gpu, &scene, om, (float)map.focusX + 0.5f,
                             (float)map.focusY + 0.5f, o->slide);
     }
-    if (ok && o->quality == SCENE3D_QUALITY_ULTRA && o->play == 0) {
+    if (ok && o->detail.effects >= SCENE3D_EFFECTS_FULL && o->play == 0) {
       ok = mapSceneAddChimneySmoke(gpu, &scene, &cam, o);
     }
   }
@@ -6860,6 +6920,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       frame.flags |= SCENE3D_FRAME_NO_SHADOWS;
     }
     frame.quality = o->quality;
+    frame.detail = o->detailGiven ? &o->detail : NULL;
     frame.flags |= o->frameFlags;
     if (o->blackout) {
       /* Nothing of the world: no chunk and no model is drawn. */

@@ -187,7 +187,11 @@ int run_prefs_view3d_roundtrip(void) {
      * own (gfx_prefs_skin_and_tile_detail). */
     static const struct { const char *key; const char *value; } rows[] = {
         { "3D View",                     "Yes"  },  /* the view itself */
-        { "3D View Quality",             "3"    },
+        { "3D View Quality",             "4"    },  /* Custom */
+        { "3D View Custom Set",          "Yes"  },
+        { "3D View Custom Anti-aliasing", "8"   },
+        { "3D View Custom Shadows",      "0"    },
+        { "3D View Tank Motion",         "No"   },
         { "3D View Classic Tiles",       "Yes"  },
         { "3D View Grid",                "No"   },
         { "3D View Corner Map Size",     "240"  },

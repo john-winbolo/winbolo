@@ -530,9 +530,9 @@ struct Scene3dGpu {
   int                     boundPipeline;
   Scene3dGpuTarget       *target;
   uint32_t                forcedQuality; /* from the environment; 0 for none */
-  bool                    ultra;         /* this frame is drawn at ultra quality;
-                                            everything that asks about the level
-                                            is told high */
+  Scene3dDetail           detail;        /* what this frame is drawn with:
+                                            the frame's own values, or its
+                                            quality's (scene3d_detail.h) */
   bool                    miniature;     /* this frame is drawn in the
                                             miniature look
                                             (SCENE3D_STYLE_MINIATURE) */
@@ -541,7 +541,7 @@ struct Scene3dGpu {
   /* Which of the sets of pipelines above this frame draws with: 2 when it
    * also draws the distances into the target's `distance` image. */
   int                     drawSet;
-  /* At ultra quality in a frame that is finished: the solid picture is
+  /* With the full effects in a frame that is finished: the solid picture is
    * drawn in a pass of its own, its distances are kept in the target's
    * `solid` image, and what is see-through is drawn over it in a second
    * pass that reads them, so soft lobes fade where they meet it. softOn
@@ -557,7 +557,7 @@ struct Scene3dGpu {
   float                   sightSigma;
   float                   focusSigma;
   Scene3dContactUniforms  contactUniforms;
-  Scene3dBloomUniforms    brightUniforms; /* at ultra quality, the shafts of
+  Scene3dBloomUniforms    brightUniforms; /* with high bloom, the shafts of
                                              light that taking the bright
                                              part adds */
   Scene3dSkyUniforms      skyUniforms;
@@ -1171,6 +1171,46 @@ static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
   return pipeline;
 }
 
+/* The depth format a drawer on the device draws with. */
+static SDL_GPUTextureFormat scene3dDepthFormat(SDL_GPUDevice *device) {
+  if (SDL_GPUTextureSupportsFormat(device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+                                   SDL_GPU_TEXTURETYPE_2D,
+                                   SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
+    return SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+  }
+  return SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+}
+
+/* The sample count for `wanted` samples on the device: the most the picture
+ * and its depth can both be drawn with that is not more than wanted. */
+static SDL_GPUSampleCount scene3dSampleCount(SDL_GPUDevice *device,
+                                             SDL_GPUTextureFormat depth,
+                                             int wanted) {
+  unsigned supported = 1u;
+  for (int level = 1; level <= 3; level++) {
+    SDL_GPUSampleCount count = (SDL_GPUSampleCount)level;
+    if (SDL_GPUTextureSupportsSampleCount(device, SCENE3D_COLOUR_FORMAT,
+                                          count) &&
+        SDL_GPUTextureSupportsSampleCount(device, depth, count)) {
+      supported |= 1u << level;
+    }
+  }
+  int samples = scene3dDetailSamplesUsable(wanted, supported);
+  return samples >= 8   ? SDL_GPU_SAMPLECOUNT_8
+         : samples >= 4 ? SDL_GPU_SAMPLECOUNT_4
+         : samples >= 2 ? SDL_GPU_SAMPLECOUNT_2
+                        : SDL_GPU_SAMPLECOUNT_1;
+}
+
+int scene3dGpuSamplesFor(SDL_GPUDevice *device, int wanted) {
+  if (device == NULL) {
+    return 1;
+  }
+  SDL_GPUSampleCount count =
+      scene3dSampleCount(device, scene3dDepthFormat(device), wanted);
+  return 1 << (int)count;
+}
+
 /* The pieces a device's shared drawer is made in, in order. Each makes one
  * pipeline, or a run of calls that are quick, so that a host can spread the
  * making over frames (scene3dGpuMaking*); scene3dGpuBuild makes them all at
@@ -1264,28 +1304,9 @@ static bool makingShaders(Scene3dGpuMaking *m) {
                                                                  : 0;
   }
 
-  gpu->depthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-  if (!SDL_GPUTextureSupportsFormat(device, gpu->depthFormat,
-                                    SDL_GPU_TEXTURETYPE_2D,
-                                    SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
-    gpu->depthFormat = SDL_GPU_TEXTUREFORMAT_D24_UNORM;
-  }
-
-  SDL_GPUSampleCount count = SDL_GPU_SAMPLECOUNT_1;
-  if (m->msaaSamples >= 8) {
-    count = SDL_GPU_SAMPLECOUNT_8;
-  } else if (m->msaaSamples >= 4) {
-    count = SDL_GPU_SAMPLECOUNT_4;
-  } else if (m->msaaSamples >= 2) {
-    count = SDL_GPU_SAMPLECOUNT_2;
-  }
-  while (count != SDL_GPU_SAMPLECOUNT_1 &&
-         !(SDL_GPUTextureSupportsSampleCount(device, SCENE3D_COLOUR_FORMAT,
-                                             count) &&
-           SDL_GPUTextureSupportsSampleCount(device, gpu->depthFormat,
-                                             count))) {
-    count = (SDL_GPUSampleCount)(count - 1);
-  }
+  gpu->depthFormat = scene3dDepthFormat(device);
+  SDL_GPUSampleCount count = scene3dSampleCount(device, gpu->depthFormat,
+                                                m->msaaSamples);
   gpu->sampleCount = count;
 
   static const Scene3dShaderCode kVertCode =
@@ -3147,16 +3168,19 @@ static void scene3dSkyMarks(const Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
   }
 }
 
-/* Ultra quality's finish for a frame: the air's colours, the sun, the
- * wider glow, the darkened corners of the picture and the shafts of light
- * from the sun, over what high quality's finish has filled. Without a sky
- * there is no sun to glow towards. */
+static void scene3dSunShafts(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
+                             float aspect, const float *way, float shine,
+                             const float sunLight[3]);
+
+/* The rich lighting's finish for a frame (the air's colours, the sun, the
+ * wider glow and the darkened corners of the picture) and high bloom's
+ * shafts of light from the sun, over what the plain finish has filled.
+ * Without a sky there is no sun to glow towards. */
 static void scene3dFinishUltra(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
                                const Scene3dGpuTarget *target,
                                Scene3dFinalUniforms *ff, const float inverse[16],
                                const float look[3], const float zenith[3],
                                const float horizon[4]) {
-  SDL_memcpy(ff->invViewProj, inverse, sizeof ff->invViewProj);
   const float *way = gpu->skyUniforms.markWay[0];
   float shine = 0.0f;
   if (gpu->skyOn) {
@@ -3165,16 +3189,28 @@ static void scene3dFinishUltra(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
     shine = (way[1] + 0.05f) / 0.20f;
     shine = shine < 0.0f ? 0.0f : shine > 1.0f ? 1.0f : shine;
   }
-  float brightest = 0.0f;
+  float brightest = 0.0f, sunLight[3];
+  for (int i = 0; i < 3; i++) {
+    sunLight[i] = gpu->skyOn ? gpu->skyUniforms.markColour[0][i]
+                             : frame->lightColour[i];
+    if (sunLight[i] > brightest) brightest = sunLight[i];
+  }
+  for (int i = 0; i < 3; i++) {
+    sunLight[i] = brightest > 0.0f ? sunLight[i] / brightest : 1.0f;
+  }
+  if (gpu->detail.bloom >= SCENE3D_BLOOM_HIGH) {
+    scene3dSunShafts(gpu, frame, ff->picture[0], way, shine, sunLight);
+  }
+  if (!gpu->detail.lighting) {
+    return;
+  }
+  SDL_memcpy(ff->invViewProj, inverse, sizeof ff->invViewProj);
   for (int i = 0; i < 3; i++) {
     ff->cloudEye[i] = frame->cameraPos[i];
     ff->cloudLook[i] = look[i];
     ff->air[i] = horizon[i];
     ff->airHigh[i] = zenith[i];
     ff->sunWay[i] = gpu->skyOn ? way[i] : ff->cloudSun[i];
-    ff->sunLight[i] = gpu->skyOn ? gpu->skyUniforms.markColour[0][i]
-                                 : frame->lightColour[i];
-    if (ff->sunLight[i] > brightest) brightest = ff->sunLight[i];
   }
   /* The way to the sun for the clouds' light, where the clouds left it. */
   if (ff->cloudSun[0] == 0.0f && ff->cloudSun[1] == 0.0f &&
@@ -3184,7 +3220,7 @@ static void scene3dFinishUltra(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
     }
   }
   for (int i = 0; i < 3; i++) {
-    ff->sunLight[i] = brightest > 0.0f ? ff->sunLight[i] / brightest : 1.0f;
+    ff->sunLight[i] = sunLight[i];
   }
   ff->air[3] = 1.0f;
   bool fogged = frame->fogEnd > frame->fogStart;
@@ -3195,17 +3231,26 @@ static void scene3dFinishUltra(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
   ff->texel[1] = 1.0f / (float)target->openHeight;
   ff->texel[2] = 1.0f / (float)target->wideWidth;
   ff->texel[3] = 1.0f / (float)target->wideHeight;
-  ff->grade[0] = gpu->glowOn ? 0.50f : 0.0f;
+  /* The wider glow, which high bloom makes. */
+  ff->grade[0] = gpu->glowOn && gpu->detail.bloom >= SCENE3D_BLOOM_HIGH
+                     ? 0.50f
+                     : 0.0f;
   ff->grade[1] = 0.20f;
   ff->grade[2] = gpu->miniature ? 1.0f : 0.0f;
   ff->grade[3] = SCENE3D_BACKDROP_SEA_LEVEL;
+}
 
-  /* What takes the bright part: shafts of light from the sun where it is in
-   * front of the eye, by where it is in the picture. */
+/* What takes the bright part with high bloom: shafts of light from the sun
+ * where it is in front of the eye, by where it is in the picture. aspect is
+ * the picture's width over its height, way the way to the sun, shine how
+ * strong it is and sunLight its colour, 1 at its strongest. */
+static void scene3dSunShafts(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
+                             float aspect, const float *way, float shine,
+                             const float sunLight[3]) {
   Scene3dBloomUniforms *bu = &gpu->brightUniforms;
   SDL_zerop(bu);
   bu->ultra[0] = 1.0f;
-  bu->sun[3] = ff->picture[0];
+  bu->sun[3] = aspect;
   if (shine > 0.0f) {
     float clip[4];
     scene3dMatTransform(clip, frame->viewProj,
@@ -3217,7 +3262,7 @@ static void scene3dFinishUltra(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
       bu->ultra[2] = 0.5f - clip[1] / clip[3] * 0.5f;
       bu->ultra[3] = 0.45f * shine;
       for (int i = 0; i < 3; i++) {
-        bu->sun[i] = ff->sunLight[i];
+        bu->sun[i] = sunLight[i];
       }
     }
   }
@@ -3229,8 +3274,9 @@ static void scene3dFinishUltra(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
 #define SCENE3D_SIGHT_SPREAD 0.0018f
 #define SCENE3D_FOCUS_SPREAD 0.008f
 
-/* The blur of ground out of sight, the line round what is in sight, and at
- * ultra quality the focus blurs by distance, for a finished frame. Each is a
+/* The blur of ground out of sight, the line round what is in sight, and
+ * where the frame's kind is drawn (Scene3dDetail.focusKinds) the focus blurs
+ * by distance, for a finished frame. Each is a
  * smooth blur of one width (scene3dSoftBlur), of which each pixel takes a
  * part (sightAmount and focusAmount in scene3d_final.frag.hlsl). The focus
  * blurs keep the place followed and the ground within three squares of it
@@ -3257,7 +3303,7 @@ static void scene3dFinishBlurs(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
   float height = (float)target->height;
   bool sightOn = frame->sightBlur > 0.0f;
   bool lineOn = (frame->flags & SCENE3D_FRAME_SIGHT_LINE) != 0;
-  bool focusOn = gpu->ultra && frame->focusBlur > SCENE3D_FOCUS_OFF &&
+  bool focusOn = gpu->detail.focusKinds && frame->focusBlur > SCENE3D_FOCUS_OFF &&
                  frame->focusBlur < SCENE3D_FOCUS_KINDS;
   if (!sightOn && !lineOn && !focusOn) {
     return;
@@ -3338,7 +3384,7 @@ static void scene3dFinishBlurs(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
   ff->focusWay[2] = wlen > 1e-6f ? wz / wlen : -1.0f;
 }
 
-/* The lights from blasts a frame at ultra quality is lit with: of those the
+/* The lights from blasts a frame with the rich lighting is lit with: of those the
  * entity builder gives, the ones whose reach comes into the picture, picked
  * by how bright each is and how near the eye, up to SCENE3D_GPU_BLASTS. */
 static void scene3dBlastLights(const Scene3dGpu *gpu,
@@ -3391,17 +3437,17 @@ static void scene3dBlastLights(const Scene3dGpu *gpu,
   fu->blast[0] = (float)used;
 }
 
-/* What pushes small things on the ground aside in a frame at ultra quality:
- * of those the entity builder gives, the nearest the eye, up to
- * SCENE3D_GPU_PUSHES; tanks before explosions at the same distance. None at
- * any other quality. */
+/* What pushes small things on the ground aside in a frame with the full
+ * effects: of those the entity builder gives, the nearest the eye, up to
+ * SCENE3D_GPU_PUSHES; tanks before explosions at the same distance. None
+ * with fewer effects. */
 static void scene3dPushes(const Scene3dGpu *gpu, Scene3dVertexUniforms *vu) {
   Scene3dPush all[SCENE3D_PUSHES_MAX];
   float score[SCENE3D_PUSHES_MAX];
   int count = 0, used = 0;
   SDL_zeroa(vu->push);
   SDL_zeroa(vu->pushTail);
-  if (!gpu->ultra) return;
+  if (gpu->detail.effects < SCENE3D_EFFECTS_FULL) return;
   count = scene3dEntitiesPushesIn(gpu->entities, all, SCENE3D_PUSHES_MAX);
   for (int i = 0; i < count; i++) {
     float dx = all[i].pos[0] - gpu->cameraPos[0];
@@ -3507,20 +3553,22 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     return false;
   }
 
-  uint32_t quality = gpu->forcedQuality != 0 ? gpu->forcedQuality
-                                             : frame->quality;
-  /* Ultra is high with more on top: the level is high from here on and
-   * gpu->ultra says the extras are wanted. */
-  gpu->ultra = quality == SCENE3D_QUALITY_ULTRA;
+  /* What the frame is drawn with: its own values, or its quality's; a
+   * quality forced from the environment wins over both. */
+  if (frame->detail != NULL && gpu->forcedQuality == 0) {
+    gpu->detail = *frame->detail;
+  } else {
+    scene3dDetailOfQuality(gpu->forcedQuality != 0 ? gpu->forcedQuality
+                                                   : frame->quality,
+                           &gpu->detail);
+  }
+  const Scene3dDetail *detail = &gpu->detail;
   gpu->miniature = frame->style == SCENE3D_STYLE_MINIATURE;
   if (frame->palette != NULL) {
     gpu->palette = frame->palette;
   } else {
     scene3dPaletteBuiltIn(&gpu->paletteBuiltIn);
     gpu->palette = &gpu->paletteBuiltIn;
-  }
-  if (gpu->ultra) {
-    quality = SCENE3D_QUALITY_HIGH;
   }
   /* In the miniature look the frame is drawn with its sky and haze held to
    * the palette, and in any look a skin asks for it in. */
@@ -3531,33 +3579,30 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     scene3dUltraSky(&held, gpu->palette);
     frame = &held;
   }
-  if (quality == SCENE3D_QUALITY_DEFAULT || quality > SCENE3D_QUALITY_HIGH) {
-    quality = SCENE3D_QUALITY_MEDIUM;
-  }
-  /* The entity builder makes fewer effects at low quality and fuller ones at
-   * ultra, and its marks are drawn in a frame it was built for. */
-  scene3dEntitiesSetQualityIn(gpu->entities,
-                              gpu->ultra ? SCENE3D_QUALITY_ULTRA : quality);
+  /* The entity builder makes the effects these values ask for, and its
+   * marks are drawn in a frame it was built for. */
+  scene3dEntitiesSetDetailIn(gpu->entities, detail);
   scene3dEntitiesSetStyleIn(gpu->entities, frame->style);
-  gpu->detailDistance = quality == SCENE3D_QUALITY_LOW    ? 8.0f
-                        : quality == SCENE3D_QUALITY_HIGH ? 18.0f
-                                                          : 12.0f;
-  gpu->fewerTrees = quality == SCENE3D_QUALITY_LOW;
-  gpu->tuftDistance = quality == SCENE3D_QUALITY_LOW    ? 0.0f
-                      : quality == SCENE3D_QUALITY_HIGH ? 16.0f
-                                                        : 11.0f;
+  gpu->detailDistance = detail->trees == SCENE3D_TREES_LOW    ? 8.0f
+                        : detail->trees == SCENE3D_TREES_HIGH ? 18.0f
+                                                              : 12.0f;
+  gpu->fewerTrees = detail->trees == SCENE3D_TREES_LOW;
+  gpu->tuftDistance = detail->trees == SCENE3D_TREES_LOW    ? 0.0f
+                      : detail->trees == SCENE3D_TREES_HIGH ? 16.0f
+                                                            : 11.0f;
   bool built = scene3dEntitiesTakeBuiltIn(gpu->entities);
   gpu->marksThisFrame = built && !gpu->marksOff;
   gpu->target = target;
-  gpu->finish = target->bright != NULL && quality != SCENE3D_QUALITY_LOW &&
+  gpu->finish = target->bright != NULL && detail->finish &&
                 !(frame->flags & SCENE3D_FRAME_NO_FINISH);
   gpu->contactOn = false;
   SDL_GPUTexture *single = gpu->finish ? target->bright : target->colour;
   SDL_GPUTexture *multi = gpu->finish ? target->msaaBright : target->msaaColour;
-  /* At ultra quality the solid picture is a pass of its own (softPass), and
-   * the image its distances are kept in is made the first time. */
+  /* With the full effects, whose puffs are soft, the solid picture is a pass
+   * of its own (softPass), and the image its distances are kept in is made
+   * the first time. */
   gpu->softOn = false;
-  gpu->softPass = gpu->ultra && gpu->finish;
+  gpu->softPass = detail->effects >= SCENE3D_EFFECTS_FULL && gpu->finish;
   if (gpu->softPass && target->solid == NULL) {
     SDL_GPUTextureCreateInfo solidInfo;
     SDL_zero(solidInfo);
@@ -3574,9 +3619,11 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     gpu->texturesMade++;
   }
   gpu->softPass = gpu->softPass && target->solid != NULL;
-  /* At ultra quality the distances are drawn as full floats as well, into
-   * an image made the first time, multisampled as the picture is. */
-  bool exact = gpu->ultra && gpu->finish && gpu->pipelines[2][0] != NULL;
+  /* For the detailed corner shading the distances are drawn as full floats
+   * as well, into an image made the first time, multisampled as the picture
+   * is. */
+  bool exact = detail->contact >= SCENE3D_CONTACT_DETAILED && gpu->finish &&
+               gpu->pipelines[2][0] != NULL;
   if (exact && target->distance == NULL) {
     SDL_GPUTextureCreateInfo info;
     SDL_zero(info);
@@ -3771,7 +3818,8 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->vertexUniforms.eye[2] = frame->cameraPos[2];
   gpu->vertexUniforms.eye[3] = gpu->detailDistance;
   gpu->vertexUniforms.more[0] = gpu->tuftDistance;
-  gpu->vertexUniforms.more[2] = gpu->ultra ? 1.0f : 0.0f;
+  gpu->vertexUniforms.more[2] =
+      detail->water >= SCENE3D_WATER_SWELL ? 1.0f : 0.0f;
   scene3dPushes(gpu, &gpu->vertexUniforms);
   /* No flag is lowered until the frame is told of one. */
   gpu->flagsDown = 0;
@@ -3837,7 +3885,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     fu->sky[i] = zenith[i];
   }
   fu->sky[3] = gpu->finish ? SCENE3D_GLOW_TIMES : 1.0f;
-  fu->more[0] = quality == SCENE3D_QUALITY_HIGH ? 2.0f : 1.0f;
+  fu->more[0] = detail->shadows >= SCENE3D_SHADOWS_HIGH ? 2.0f : 1.0f;
   fu->more[1] = (frame->flags & SCENE3D_FRAME_NO_SKY) ? 0.0f : 1.0f;
   /* With a sky, it and the haze are brighter due north and darker due
    * south, the same at the horizon, so the far ground meets the sky behind
@@ -3855,9 +3903,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->lit[3] = (frame->flags & SCENE3D_FRAME_MARKS) ? 2.0f
                                                     : SCENE3D_REVEAL_FRONT_GLOW;
 
-  /* Ultra quality's light, and the sky's horizon it reflects; and the
+  /* The rich lighting, and the sky's horizon it reflects; and the
    * miniature look's surfaces, palette and finish. */
-  fu->rich[0] = gpu->ultra ? 1.0f : 0.0f;
+  fu->rich[0] = detail->lighting ? 1.0f : 0.0f;
   fu->rich[1] = gpu->miniature ? 1.0f : 0.0f;
   scene3dFillPalette(&gpu->paletteUniforms, gpu->palette);
   for (int i = 0; i < 8; i++) {
@@ -3870,7 +3918,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->rich[2] = frame->sightUndim < 0.0f ? 0.0f
                 : frame->sightUndim > 1.0f ? 1.0f
                                            : frame->sightUndim;
-  if (gpu->ultra) {
+  if (detail->lighting) {
     scene3dBlastLights(gpu, fu);
     fu->blast[2] = 1.0f / (float)target->width;
     fu->blast[3] = 1.0f / (float)target->height;
@@ -3910,9 +3958,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   bool haveLook = scene3dFrameLook(frame, inverse, look, &along, &spread);
 
   /* Clouds on their sheet, under the eye or overhead, when the frame asks
-   * for them and its quality has them. Overhead ones take the place of the
-   * sky's own by as much as they are drawn. */
-  bool cloudsOn = haveLook && gpu->finish && quality != SCENE3D_QUALITY_LOW &&
+   * for them and is finished. Overhead ones take the place of the sky's own
+   * by as much as they are drawn. */
+  bool cloudsOn = haveLook && gpu->finish &&
                   !(frame->flags & SCENE3D_FRAME_NO_CLOUDS);
   float cloudsUnder = 0.0f, cloudsOver = 0.0f;
   if (cloudsOn && frame->cloudLevel < frame->cameraPos[1] - 0.5f) {
@@ -3955,7 +4003,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     su->write[0] = gpu->finish ? SCENE3D_DISTANCE_NOTHING : 1.0f;
     /* The bank of cloud low in the east goes with the sky's clouds, but
      * the clouds overhead, which fade out low down, do not stand for it. */
-    su->write[1] = (quality != SCENE3D_QUALITY_LOW &&
+    /* The sky's own clouds go with the frame's finishing, as low quality
+     * has neither. */
+    su->write[1] = (detail->finish &&
                     !(frame->flags & SCENE3D_FRAME_NO_CLOUDS))
                        ? 1.0f
                        : 0.0f;
@@ -3963,13 +4013,13 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     su->cloud[3] = (frame->skyFlags & SCENE3D_SKY_CLOUDS_EAST)
                        ? frame->cloudsEast
                        : SCENE3D_SKY_BUILT_IN_CLOUDS_EAST;
-    su->horizon[3] = (quality != SCENE3D_QUALITY_LOW &&
+    su->horizon[3] = (detail->finish &&
                       !(frame->flags & SCENE3D_FRAME_NO_CLOUDS))
                          ? 1.0f - cloudsOver
                          : 0.0f;
     su->zenith[3] = fu->shadow[2];
     su->sea[3] = SCENE3D_BACKDROP_SEA_LEVEL;
-    su->ultra[0] = gpu->ultra ? 1.0f : 0.0f;
+    su->ultra[0] = detail->lighting ? 1.0f : 0.0f;
     su->ultra[1] = (float)gpu->palette->number[SCENE3D_PALN_WATER_SKY_COLOUR];
     su->ultra[2] = (float)gpu->palette->number[SCENE3D_PALN_WATER_SKY];
     su->ultra[3] = (float)gpu->palette->number[SCENE3D_PALN_WATER_GLINT];
@@ -3979,20 +4029,23 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (gpu->finish) {
     Scene3dFinalUniforms *ff = &gpu->finalUniforms;
     SDL_zerop(ff);
-    gpu->glowOn = !(frame->flags & SCENE3D_FRAME_NO_BLOOM);
+    gpu->glowOn = !(frame->flags & SCENE3D_FRAME_NO_BLOOM) &&
+                  detail->bloom != SCENE3D_BLOOM_OFF;
     gpu->sightSigma = 0.0f;
     gpu->focusSigma = 0.0f;
-    gpu->glowRounds = quality == SCENE3D_QUALITY_HIGH ? 2 : 1;
+    gpu->glowRounds = detail->bloom >= SCENE3D_BLOOM_MEDIUM ? 2 : 1;
     ff->picture[0] = (float)target->width / (float)target->height;
     ff->picture[1] = gpu->glowOn ? 0.60f : 0.0f;
     ff->picture[2] = 0.72f;
     ff->picture[3] = frame->exposure > 0.0f ? frame->exposure : 1.0f;
-    /* The miniature look's ground and colour grade with ultra quality's
+    /* The miniature look's ground and colour grade with the rich lighting's
      * shading of corners leave the middle of the picture about a seventh
-     * darker than high quality's; it is exposed that much more, and ultra
-     * quality's tone curve keeps the bright things from burning out. */
-    if (gpu->ultra && gpu->miniature) ff->picture[3] *= SCENE3D_ULTRA_EXPOSURE;
-    ff->tone[0] = gpu->ultra ? 1.0f : 0.0f;
+     * darker than without; it is exposed that much more, and the rich
+     * lighting's tone curve keeps the bright things from burning out. */
+    if (detail->lighting && gpu->miniature) {
+      ff->picture[3] *= SCENE3D_ULTRA_EXPOSURE;
+    }
+    ff->tone[0] = detail->lighting ? 1.0f : 0.0f;
     ff->tone[1] = (float)gpu->palette->number[SCENE3D_PALN_GRADE_COLOUR];
     /* The blur at the top and bottom comes in as the camera turns to look
      * down and pulls away, and is nothing in the chase view. */
@@ -4007,15 +4060,16 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       cut = cut < 0.0f ? 0.0f : cut > 1.0f ? 1.0f : cut;
       amount *= 1.0f - cut;
     }
-    /* At ultra quality the focus blur may be another, or none, or this one
-     * stronger or weaker. */
-    if (gpu->ultra && frame->focusBlur != SCENE3D_FOCUS_BUILT_IN) {
+    /* Where the frame's kind of focus blur is drawn it may be another, or
+     * none, or this one stronger or weaker. */
+    if (detail->focusKinds && frame->focusBlur != SCENE3D_FOCUS_BUILT_IN) {
       amount = 0.0f;
-    } else if (gpu->ultra && frame->focusStrength > 0.0f) {
+    } else if (detail->focusKinds && frame->focusStrength > 0.0f) {
       amount *= frame->focusStrength;
     }
     /* Creases are looked for half a square round each pixel. */
     gpu->contactOn = gpu->contactPipeline != NULL && haveLook &&
+                     detail->contact != SCENE3D_CONTACT_OFF &&
                      !(frame->flags & SCENE3D_FRAME_NO_CONTACT);
     if (gpu->contactOn) {
       Scene3dContactUniforms *cu = &gpu->contactUniforms;
@@ -4040,9 +4094,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       }
       SDL_memcpy(cu->fade, fu->fade, sizeof cu->fade);
       SDL_memcpy(cu->fadeAt, fu->fadeAt, sizeof cu->fadeAt);
-      /* At ultra quality the corners are shaded from eight places within
-       * three quarters of a square round each pixel. */
-      if (gpu->ultra) {
+      /* Detailed, the corners are shaded from eight places within three
+       * quarters of a square round each pixel. */
+      if (detail->contact >= SCENE3D_CONTACT_DETAILED) {
         cu->ultra[0] = 1.0f;
         cu->ultra[1] = 0.75f;
         cu->ultra[2] = 0.80f;
@@ -4103,7 +4157,8 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
         ff->blur[3] = 0.5f - clip[1] / clip[3] * 0.5f;
       }
     }
-    if (gpu->ultra && haveLook) {
+    if ((detail->lighting || detail->bloom >= SCENE3D_BLOOM_HIGH) &&
+        haveLook) {
       scene3dFinishUltra(gpu, frame, target, ff, inverse, look, zenith,
                          fu->horizon);
     }
@@ -4130,13 +4185,14 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     radius = SCENE3D_SHADOW_RADIUS;
   }
   gpu->shadowMap = NULL;
-  if (!(frame->flags & SCENE3D_FRAME_NO_SHADOWS) && strength > 0.0f &&
+  if (!(frame->flags & SCENE3D_FRAME_NO_SHADOWS) &&
+      detail->shadows != SCENE3D_SHADOWS_OFF && strength > 0.0f &&
       gpu->shadowPipeline != NULL && len > 0.0f) {
-    /* The map for this quality, made the first time it is asked for; if it
+    /* The map for these shadows, made the first time it is asked for; if it
      * cannot be made, any that was. */
-    int want = quality == SCENE3D_QUALITY_LOW    ? 0
-               : quality == SCENE3D_QUALITY_HIGH ? 2
-                                                 : 1;
+    int want = detail->shadows == SCENE3D_SHADOWS_LOW    ? 0
+               : detail->shadows == SCENE3D_SHADOWS_HIGH ? 2
+                                                         : 1;
     if (gpu->shadowMaps[want] == NULL) {
       SDL_GPUTextureCreateInfo mapInfo;
       SDL_zero(mapInfo);
@@ -4267,11 +4323,11 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   gpu->fragmentUniforms.more[3] = (pipeline & SCENE3D_DRAW_BLEND) ? 1.0f : 0.0f;
   gpu->fragmentUniforms.lit[0] = (draw->flags & SCENE3D_DRAW_LIT) ? 1.0f : 0.0f;
   gpu->fragmentUniforms.lit[1] = gpu->litSquares ? 1.0f : 0.0f;
-  /* A model's maps, read at ultra quality alone. */
+  /* A model's maps, read with the rich lighting alone. */
   gpu->fragmentUniforms.maps[0] =
-      gpu->ultra && draw->normalMap != NULL ? 1.0f : 0.0f;
+      gpu->detail.lighting && draw->normalMap != NULL ? 1.0f : 0.0f;
   gpu->fragmentUniforms.maps[1] =
-      gpu->ultra && draw->finishMap != NULL ? 1.0f : 0.0f;
+      gpu->detail.lighting && draw->finishMap != NULL ? 1.0f : 0.0f;
   gpu->fragmentUniforms.maps[2] = draw->normalScale;
   SDL_PushGPUVertexUniformData(gpu->cmd, 0, &gpu->vertexUniforms,
                                sizeof gpu->vertexUniforms);
@@ -4438,7 +4494,8 @@ static bool scene3dThinsTrees(const Scene3dGpu *gpu, const Scene3dGpuMesh *mesh,
  * texture, where it has one, is drawn with it. */
 static bool scene3dBatches(const Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   float model[16], anim[SCENE3D_ANIM_COUNT];
-  Uint32 most = gpu->ultra ? SCENE3D_BATCH_TRIANGLES_ULTRA
+  Uint32 most = gpu->detail.effects >= SCENE3D_EFFECTS_FULL
+                    ? SCENE3D_BATCH_TRIANGLES_ULTRA
                            : SCENE3D_BATCH_TRIANGLES;
   if (draw->mesh->soft == NULL || draw->mesh->softCount > most * 3u ||
       draw->alphaCutoff != 0.0f ||
@@ -4949,21 +5006,21 @@ static void scene3dFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
     bu.params[1] = 1.0f / (float)target->height;
     bu.params[2] = 0.0f;
     bu.params[3] = 1.0f;
-    /* Ultra quality adds shafts of light from the sun. */
-    if (gpu->ultra) {
+    /* High bloom adds shafts of light from the sun. */
+    if (gpu->detail.bloom >= SCENE3D_BLOOM_HIGH) {
       SDL_memcpy(bu.ultra, gpu->brightUniforms.ultra, sizeof bu.ultra);
       SDL_memcpy(bu.sun, gpu->brightUniforms.sun, sizeof bu.sun);
     }
     scene3dScreenPass(gpu, target->glow[0], gpu->bloomPipeline,
                       &target->bright, 1, &bu, sizeof bu);
-    /* At high quality smeared twice, the second time wider. */
+    /* From medium bloom smeared twice, the second time wider. */
     for (int round = 0; round < gpu->glowRounds; round++) {
       scene3dSmear(gpu, target->glow[0], target->glow[1], target->glowWidth,
                    target->glowHeight, round == 0 ? 1.4f : 2.6f);
     }
-    /* At ultra quality a wider glow too, from that shrunk to half its size
-     * and smeared twice more. */
-    if (gpu->ultra) {
+    /* High bloom has a wider glow too, from that shrunk to half its size
+     * and smeared twice more, which the rich lighting's finish adds. */
+    if (gpu->detail.bloom >= SCENE3D_BLOOM_HIGH && gpu->detail.lighting) {
       Scene3dBloomUniforms hu;
       SDL_zero(hu);
       hu.params[0] = 1.0f / (float)target->glowWidth;
@@ -4983,7 +5040,7 @@ static void scene3dFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
     scene3dScreenPass(gpu, target->open[0], gpu->contactPipeline,
                       gpu->drawSet == 2 ? &target->distance : &target->bright,
                       1, &gpu->contactUniforms, sizeof gpu->contactUniforms);
-    if (gpu->ultra) {
+    if (gpu->detail.contact >= SCENE3D_CONTACT_DETAILED) {
       /* Smoothed a pixel and then two at a step, keeping to one
        * distance, so the shading of one thing does not spread onto
        * another. */
@@ -5011,7 +5068,10 @@ static void scene3dFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
   images[0] = target->bright;
   images[1] = gpu->glowOn ? target->glow[0] : gpu->white;
   images[2] = gpu->contactOn ? target->open[0] : gpu->white;
-  images[3] = gpu->ultra && gpu->glowOn ? target->wide[0] : gpu->white;
+  images[3] = gpu->detail.bloom >= SCENE3D_BLOOM_HIGH &&
+                      gpu->detail.lighting && gpu->glowOn
+                  ? target->wide[0]
+                  : gpu->white;
   /* The blurs of ground out of sight and by distance, each bound in its
    * place only once drawn, the image drawn into being bound nowhere. */
   images[4] = gpu->white;

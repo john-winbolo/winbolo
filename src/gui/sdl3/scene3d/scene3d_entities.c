@@ -1043,9 +1043,10 @@ struct Scene3dEntityState {
     uint16_t x, z;
   } listed[FX_LISTED];
   int      listedCount;
-  uint32_t quality;
-  bool     ultra;      /* the quality is ultra: quality says high, and the
-                          fuller effects are made */
+  /* What the frames are drawn with (scene3dEntitiesSetDetailIn); until
+     it is given, the medium level's values. */
+  bool          detailSet;
+  Scene3dDetail detail;
   bool     swellTold;  /* swellTime has been given */
   float    swellTime;  /* the time the frames are drawn at, which a boat
                           rides the swell by */
@@ -1398,6 +1399,11 @@ void scene3dEntitiesSetClockIn(Scene3dEntityState *state, float seconds) {
   es->clock = seconds;
 }
 
+float scene3dEntitiesClockIn(const Scene3dEntityState *state) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  return es->clock;
+}
+
 void scene3dEntitiesSetHurtSmokeIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->hurtSmokeOff = !on;
 }
@@ -1410,10 +1416,25 @@ void scene3dEntitiesSetWallClock(bool on) {
   scene3dEntitiesSetWallClockIn(NULL, on);
 }
 
-void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality) {
+void scene3dEntitiesSetDetailIn(Scene3dEntityState *state,
+                                const Scene3dDetail *detail) {
   Scene3dEntityState *es = fxOf(state);
-  es->ultra = quality == SCENE3D_QUALITY_ULTRA;
-  es->quality = es->ultra ? SCENE3D_QUALITY_HIGH : quality;
+  if (detail != NULL) {
+    es->detail = *detail;
+    es->detailSet = true;
+  } else {
+    es->detailSet = false;
+  }
+}
+
+void scene3dEntitiesSetDetail(const Scene3dDetail *detail) {
+  scene3dEntitiesSetDetailIn(NULL, detail);
+}
+
+void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality) {
+  Scene3dDetail detail;
+  scene3dDetailOfQuality(quality, &detail);
+  scene3dEntitiesSetDetailIn(state, &detail);
 }
 
 void scene3dEntitiesSetSwellTimeIn(Scene3dEntityState *state, float time) {
@@ -1504,6 +1525,14 @@ static int fxKeys(Scene3dModelKey *out, int max, int at, uint8_t kind,
 int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
                                   uint32_t quality, Scene3dModelKey *out,
                                   int max) {
+  Scene3dDetail detail;
+  scene3dDetailOfQuality(quality, &detail);
+  return scene3dEntitiesEffectModelsForIn(state, &detail, out, max);
+}
+
+int scene3dEntitiesEffectModelsForIn(const Scene3dEntityState *state,
+                                     const Scene3dDetail *detail,
+                                     Scene3dModelKey *out, int max) {
   /* Every colour a puff is made in, and every colour bits are thrown in. */
   static const uint8_t *const kPuffColours[] = {
       kHurtPale, kHurtGrey, kHurtBlack, kExhaust, kWake, kMud, kGrit,
@@ -1513,14 +1542,17 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
                                                   kChips, kEarth};
   const Scene3dEntityState *es = state != NULL ? state : &gDefault;
   const uint8_t *plain = kScene3dColourPlain;
-  bool ultra = quality == SCENE3D_QUALITY_ULTRA;
+  /* The full effects' models, and the billows of a pillbox's column. */
+  bool full = detail != NULL && detail->effects >= SCENE3D_EFFECTS_FULL;
+  bool column = detail != NULL &&
+                detail->pillSmoke >= SCENE3D_PILL_SMOKE_COLUMN;
   int at = 0;
   size_t c;
   if (out == NULL) max = 0;
   /* What a tank leaves first: with a skin its file and its image are the
      slowest to have. */
   at = fxKeys(out, max, at, SCENE3D_MODEL_WRECK, 0, 1, kChar);
-  if (ultra && !es->skinBursts) {
+  if (full && !es->skinBursts) {
     at = fxKeys(out, max, at, SCENE3D_MODEL_EXPLOSION,
                 SCENE3D_EXPLOSION_STAGES,
                 SCENE3D_BLAST_PARAMS - SCENE3D_EXPLOSION_STAGES, plain);
@@ -1528,7 +1560,7 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
     at = fxKeys(out, max, at, SCENE3D_MODEL_EXPLOSION, 0,
                 SCENE3D_EXPLOSION_STAGES, plain);
   }
-  if (ultra) {
+  if (full) {
     at = fxKeys(out, max, at, SCENE3D_MODEL_SPLASH, SCENE3D_SPLASH_FULL,
                 2 * SCENE3D_EXPLOSION_STAGES, plain);
     at = fxKeys(out, max, at, SCENE3D_MODEL_MUZZLE_FLASH, SCENE3D_FLASH_FULL,
@@ -1548,7 +1580,7 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
                 plain);
     at = fxKeys(out, max, at, SCENE3D_MODEL_SHELL, 0, 1, plain);
   }
-  if (ultra && !es->skinBursts) {
+  if (full && !es->skinBursts) {
     /* What a blast throws, by what it went off on (fxThrownLook) and a
        tank's (fxDrawBlasts). */
     at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS,
@@ -1569,7 +1601,7 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
   }
   for (c = 0; c < sizeof kPuffColours / sizeof kPuffColours[0]; c++) {
     at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF,
-                ultra ? SCENE3D_PUFF_SOFT : 0, SCENE3D_PUFF_STAGES,
+                full ? SCENE3D_PUFF_SOFT : 0, SCENE3D_PUFF_STAGES,
                 kPuffColours[c]);
   }
   for (c = 0; c < sizeof kDebrisColours / sizeof kDebrisColours[0]; c++) {
@@ -1591,7 +1623,7 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
               kConcrete);
   at = fxKeys(out, max, at, SCENE3D_MODEL_RIPPLE, 0, SCENE3D_RIPPLE_PARAMS,
               plain);
-  if (ultra) {
+  if (full) {
     /* Billows of smoke: columns off wrecks, pillboxes and badly damaged
        tanks, and a gun's smoke; and with the built-in explosion, blasts
        burning on (FxBurn): their fire, their smoke, their hearts and a big
@@ -1634,6 +1666,13 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
                 SCENE3D_LEAF_PHASES, kLeafGreen);
     at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_LEAVES,
                 SCENE3D_LEAF_PHASES, kLeafAutumn);
+  } else if (column) {
+    /* A pillbox's column without the full effects: its billows alone. */
+    static const uint8_t *const kColumnColours[] = {kBlastSoot, kPillSmoke};
+    for (c = 0; c < sizeof kColumnColours / sizeof kColumnColours[0]; c++) {
+      at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_BILLOW,
+                  SCENE3D_BILLOW_STAGES, kColumnColours[c]);
+    }
   }
   return at;
 }
@@ -1994,8 +2033,9 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   bool gullsHidden = es->gullsHidden, ducksHidden = es->ducksHidden;
   bool hurtSmokeOff = es->hurtSmokeOff;
   Scene3dFixedPoints points = es->points;
-  uint32_t quality = es->quality, revision = es->marksRevision;
-  bool ultra = es->ultra, skinBursts = es->skinBursts;
+  uint32_t revision = es->marksRevision;
+  bool detailSet = es->detailSet, skinBursts = es->skinBursts;
+  Scene3dDetail detail = es->detail;
   bool waterFire = es->waterFire;
   uint8_t landing = es->landing;
   bool miniature = es->miniature, treeFirs = es->treeFirs;
@@ -2026,8 +2066,8 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->ducksHidden = ducksHidden;
   es->hurtSmokeOff = hurtSmokeOff;
   es->wallOff = wallOff;
-  es->quality = quality;
-  es->ultra = ultra;
+  es->detailSet = detailSet;
+  es->detail = detail;
   es->miniature = miniature;
   es->skinBursts = skinBursts;
   es->waterFire = waterFire;
@@ -2215,8 +2255,28 @@ static float fxRandom(Scene3dEntityState *es) {
 
 static float fxClamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 
-static bool fxLowQuality(const Scene3dEntityState *es) {
-  return es->quality == SCENE3D_QUALITY_LOW;
+/* The values the frames are drawn with. */
+static const Scene3dDetail *fxDetail(const Scene3dEntityState *es) {
+  return es->detailSet ? &es->detail
+                       : &kScene3dDetailPresets[SCENE3D_PRESET_MEDIUM];
+}
+
+/* The fewest effects: no smoke from damaged tanks, no wading spray, fewer
+   puffs of dust. */
+static bool fxFewEffects(const Scene3dEntityState *es) {
+  return fxDetail(es)->effects <= SCENE3D_EFFECTS_LOW;
+}
+
+/* The full effects: fuller explosions, fire and smoke, gun smoke, track
+   dust and prints, craters filling with water, grass pushed aside. */
+static bool fxFull(const Scene3dEntityState *es) {
+  return fxDetail(es)->effects >= SCENE3D_EFFECTS_FULL;
+}
+
+/* A tank's aerial swaying and thrown, its hull rocking as it fires and
+   shuddering when hit, and its exhaust. */
+static bool fxMotion(const Scene3dEntityState *es) {
+  return fxDetail(es)->motion != 0;
 }
 
 static FxPuff *fxAddPuff(Scene3dEntityState *es,
@@ -2284,7 +2344,7 @@ static void fxHurtSmoke(Scene3dEntityState *es, FxTank *t,
   const uint8_t *shade;
   FxPuff *s;
 
-  if (share < 0.0f || fxLowQuality(es) || es->hurtSmokeOff) {
+  if (share < 0.0f || fxFewEffects(es) || es->hurtSmokeOff) {
     t->hurtIn = 0.0f;
     return;
   }
@@ -2311,7 +2371,7 @@ static void fxHurtSmoke(Scene3dEntityState *es, FxTank *t,
   s->thin = fxMix(FX_HURT_THIN_0, FX_HURT_THIN_1, share);
   t->hurtIn = fxMix(FX_HURT_EVERY_0, FX_HURT_EVERY_1, share) *
               (0.8f + 0.4f * fxRandom(es));
-  if (es->ultra) {
+  if (fxFull(es)) {
     /* Thicker, and leaning the way the wind blows. */
     s->scale *= 1.2f;
     s->drift[0] += FX_WIND_X * 0.25f;
@@ -2356,9 +2416,9 @@ static FxSpot *fxSpot(Scene3dEntityState *es, FxSpot *list, int count, float x,
   return s;
 }
 
-/* Whether the water's fuller rings are made: high and ultra quality. */
+/* Whether the water's fuller rings are made: high effects and up. */
 static bool fxWaterRingsShown(const Scene3dEntityState *es) {
-  return es->quality == SCENE3D_QUALITY_HIGH;
+  return fxDetail(es)->effects >= SCENE3D_EFFECTS_HIGH;
 }
 
 /* How much a ring on the water still has to show, 0..1: what is left of its
@@ -2433,11 +2493,11 @@ static bool fxKindTakesTracks(Scene3dGroundKind kind) {
          kind == SCENE3D_GROUND_RUBBLE;
 }
 
-/* At ultra quality a forest's floor and a crater take prints too. */
+/* With the full effects a forest's floor and a crater take prints too. */
 static bool fxTakesTracks(const Scene3dEntityState *es,
                           Scene3dGroundKind kind) {
   return fxKindTakesTracks(kind) ||
-         (es->ultra &&
+         (fxFull(es) &&
           (kind == SCENE3D_GROUND_FOREST || kind == SCENE3D_GROUND_CRATER));
 }
 
@@ -2627,7 +2687,7 @@ static void fxScorchMark(Scene3dEntityState *es, const uint8_t *heights,
   m->az = z;
   m->bx = 0.20f + 0.07f * fxRandom(es);
   memcpy(m->rgba, kScorch, 4);
-  if (es->ultra) {
+  if (fxFull(es)) {
     /* Wider, and darker in its middle: built with a ring between. */
     m->bx *= 1.5f;
     m->rich = true;
@@ -2831,7 +2891,7 @@ static void fxBuildMarks(Scene3dEntityState *es) {
   if (!es->marksChanged && es->clock - es->marksBuiltAt < 1.0f) return;
   /* At ultra quality prints come many to a second: the mesh is made again
      at most every FX_MARKS_AGAIN. */
-  if (es->ultra && es->clock - es->marksBuiltAt < FX_MARKS_AGAIN &&
+  if (fxFull(es) && es->clock - es->marksBuiltAt < FX_MARKS_AGAIN &&
       es->clock >= es->marksBuiltAt) {
     return;
   }
@@ -2858,7 +2918,7 @@ static void fxBuildMarks(Scene3dEntityState *es) {
       if (!fxTreadPiece(mesh, m, alpha, age)) return;
       continue;
     }
-    if (es->ultra && mesh->vertCount + 17u > FX_MARKS_MOST) continue;
+    if (fxFull(es) && mesh->vertCount + 17u > FX_MARKS_MOST) continue;
     if (!scene3dMeshReserve(mesh, 17, 72)) return;
     base = mesh->vertCount;
     if (m->kind == 1) {
@@ -2914,7 +2974,7 @@ static void fxBuildMarks(Scene3dEntityState *es) {
       }
     }
   }
-  if (es->ultra) fxPadMarks(mesh);
+  if (fxFull(es)) fxPadMarks(mesh);
 }
 
 const struct Scene3dMesh *scene3dEntitiesMarksIn(
@@ -3413,9 +3473,9 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     fresh = true;
   }
   /* The aerial, from how far its foot moved: with the tank, and round with
-     it as it turned. It stands straight at low quality, and on the build
-     that has nothing before it to go by. */
-  if (fxLowQuality(es)) {
+     it as it turned. It stands straight with the tank's motion off, and on
+     the build that has nothing before it to go by. */
+  if (!fxMotion(es)) {
     fxAerialStill(t);
   } else if (!fresh) {
     float wasX, wasZ, nowX, nowZ;
@@ -3481,7 +3541,7 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
   /* Exhaust: a small dark puff from one of the two pipes at the back of the
      engine deck (the models' exhaust points), slowly at rest and quicker
      under way. */
-  if (!boat && !fxLowQuality(es) && fxPoints(es)->exhaust) {
+  if (!boat && fxMotion(es) && fxPoints(es)->exhaust) {
     t->smoke -= dt;
     if (t->smoke <= 0.0f) {
       const Scene3dFixedPoints *pts = fxPoints(es);
@@ -3515,7 +3575,7 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     t->markX = p->pos[0];
     t->markZ = p->pos[2];
     fxTreadFrom(t, p->heading);
-  } else if (es->ultra) {
+  } else if (fxFull(es)) {
     /* A print a short piece at a time, and a piece for a turn on the spot,
        each from where the last ended. */
     float mx = p->pos[0] - t->markX, mz = p->pos[2] - t->markZ;
@@ -3558,7 +3618,7 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     /* Wading: a ring spreads on the water as it wades in; moving, it leaves
        a small wake, and standing, gentle rings spread round it. Spray is
        thrown up at both sides as it pushes through. */
-    if (!fxLowQuality(es)) {
+    if (!fxFewEffects(es)) {
       bool going = t->wake * FX_TRAIL_TOP > FX_RING_GOING;
       float sx = p->pos[0] - fx * FX_WADE_STERN;
       float sz = p->pos[2] - fz * FX_WADE_STERN;
@@ -3605,7 +3665,7 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     }
     if (t->owed > FX_DUST_EVERY) t->owed = FX_DUST_EVERY;
     return;
-  } else if (es->ultra) {
+  } else if (fxFull(es)) {
     fxTrackDust(es, t, p, kind, fx, fz, dt);
     t->owed = 0.0f;
     return;
@@ -3653,7 +3713,10 @@ static void fxSwell(const Scene3dEntityState *es, const OverviewMap *om,
   float ax = fx - (float)mx, az = fz - (float)my;
   float sea = 0.0f, open = 0.0f;
   int i, j;
-  if (!es->ultra || !es->swellTold || om == NULL) return;
+  if (fxDetail(es)->water < SCENE3D_WATER_SWELL || !es->swellTold ||
+      om == NULL) {
+    return;
+  }
   for (j = 0; j < 2; j++) {
     for (i = 0; i < 2; i++) {
       float w = (i ? ax : 1.0f - ax) * (j ? az : 1.0f - az);
@@ -3668,10 +3731,11 @@ static void fxSwell(const Scene3dEntityState *es, const OverviewMap *om,
 }
 
 /* How far a tank's hull is rocked back, nose up, by its gun having fired:
- * a swing that dies away. Less on a boat, and none at low quality. */
+ * a swing that dies away. Less on a boat, and none with the tank's motion
+ * off. */
 static float fxRock(const Scene3dEntityState *es, FxTank *t, bool boat) {
   float age = es->clock - t->rockAt;
-  if (t->rockAt <= 0.0f || fxLowQuality(es)) return 0.0f;
+  if (t->rockAt <= 0.0f || !fxMotion(es)) return 0.0f;
   if (age >= FX_ROCK_TIME || age < 0.0f) {
     t->rockAt = 0.0f;
     return 0.0f;
@@ -3777,7 +3841,7 @@ static void fxPillFired(Scene3dEntityState *es, const uint8_t *heights,
   es->pillShot[slot].my = (uint8_t)my;
   es->pillShot[slot].heading = heading;
   es->pillShot[slot].at = es->clock;
-  if (!es->ultra) return;
+  if (!fxFull(es)) return;
   slit[0] = cx + fx * FX_PILL_GUN_OUT;
   slit[1] = fxHeightAt(es, heights, cx, cz) + FX_PILL_GUN_HIGH;
   slit[2] = cz + fz * FX_PILL_GUN_OUT;
@@ -3824,7 +3888,7 @@ static void fxDrawPillShots(Scene3dEntityState *es, const uint8_t *heights,
       stage = SCENE3D_MUZZLE_FLASH_STAGES - 1;
     }
     p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_MUZZLE_FLASH,
-                stage + (es->ultra ? SCENE3D_FLASH_FULL : 0),
+                stage + (fxFull(es) ? SCENE3D_FLASH_FULL : 0),
                 kScene3dColourPlain);
     p->heading = h;
     p->pos[0] = cx + sinf(h) * FX_PILL_GUN_OUT;
@@ -3851,7 +3915,7 @@ static void fxHitNote(Scene3dEntityState *es, FxTank *t, const float pos[3],
   bool found = false;
   int i;
   t->hitOwed = 0.0f;
-  if (owed <= 0.0f || es->gap || fxLowQuality(es) ||
+  if (owed <= 0.0f || es->gap || !fxMotion(es) ||
       es->clock - owed > FX_HIT_WAIT) {
     return;
   }
@@ -3916,7 +3980,7 @@ static void fxDrawHit(Scene3dEntityState *es, FxTank *t,
   float fx = sinf(heading), fz = -cosf(heading);
   float ox, oz, at[3];
   Scene3dPlacement *p;
-  if (t->hitAt <= 0.0f || age < 0.0f || fxLowQuality(es)) return;
+  if (t->hitAt <= 0.0f || age < 0.0f || !fxMotion(es)) return;
   if (age >= FX_HIT_TIME) {
     t->hitAt = 0.0f;
     return;
@@ -3951,7 +4015,7 @@ static void fxDrawHit(Scene3dEntityState *es, FxTank *t,
     int stage = (int)(age / FX_HIT_FLASH_TIME *
                       (float)SCENE3D_MUZZLE_FLASH_STAGES);
     p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_MUZZLE_FLASH,
-                stage + (es->ultra ? SCENE3D_FLASH_FULL : 0),
+                stage + (fxFull(es) ? SCENE3D_FLASH_FULL : 0),
                 kScene3dColourPlain);
     memcpy(p->pos, at, sizeof(p->pos));
     if (ox == 0.0f && oz == 0.0f) {
@@ -4062,7 +4126,7 @@ static void fxStartBurn(Scene3dEntityState *es, float x, float ground, float z,
 }
 
 static bool fxBirdsOn(const Scene3dEntityState *es) {
-  return es->quality == SCENE3D_QUALITY_HIGH && !es->birdsOff;
+  return fxDetail(es)->ambient != 0 && !es->birdsOff;
 }
 
 /* Whether birds are in the area of forest square (mx, my) is in. Which
@@ -4087,8 +4151,8 @@ static bool fxRoosting(const Scene3dEntityState *es, int mx, int my) {
 
 /* Something the player can see has happened on or by forest square
  * (mx, my), from (fromX, fromZ): if birds are there, a flock bursts up and
- * flies off away from it. At high quality only, in sight only, and with no
- * more than FX_FLOCKS in the air. */
+ * flies off away from it. With ambient life on only, in sight only, and
+ * with no more than FX_FLOCKS in the air. */
 static void fxScatter(Scene3dEntityState *es, const OverviewMap *om,
                       const uint8_t *heights, int mx, int my, float fromX,
                       float fromZ) {
@@ -4203,7 +4267,7 @@ static void fxDrawFlocks(Scene3dEntityState *es, Scene3dPlacement *out,
 
 /* ---- life about the water ----
  *
- * At high and ultra quality the view makes up a little life of its own round
+ * With ambient life on the view makes up a little life of its own round
  * the player's tank: now and then a bubble coming up in a swamp, a pair of
  * gulls wheeling over the sea off a coast, and a few ducks sitting on a
  * river, which fly off when something goes off near them or a tank comes
@@ -4215,7 +4279,7 @@ static void fxDrawFlocks(Scene3dEntityState *es, Scene3dPlacement *out,
  * lists. */
 
 static bool fxAmbientOn(const Scene3dEntityState *es) {
-  return es->quality == SCENE3D_QUALITY_HIGH;
+  return fxDetail(es)->ambient != 0;
 }
 
 /* The kind of ground on square (mx, my), unseen off the map. */
@@ -4832,7 +4896,7 @@ static void fxDrawDucks(Scene3dEntityState *es, const OverviewMap *om,
   }
 }
 
-/* All of the life about the water, at high and ultra quality. */
+/* All of the life about the water, with ambient life on. */
 static void fxDrawAmbient(Scene3dEntityState *es, const OverviewMap *om,
                           const uint8_t *heights, Scene3dPlacement *out,
                           int maxOut, int *count, Scene3dPlacement *spare) {
@@ -4862,7 +4926,7 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
   }
   w = fxSpot(es, es->wreck, FX_WRECKS, t->x, t->y, t->z);
   w->heading = t->heading;
-  if (es->ultra) {
+  if (fxFull(es)) {
     /* It goes up in a blast of its own, bigger than a shell's. */
     FxBlast *b = &es->blast[0];
     int k;
@@ -4946,7 +5010,7 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
                    const uint8_t *heights, float *seenAt) {
   /* At ultra the blast burns on as the entity builder's own (FxBurn); a
      skin's explosion keeps the smoke it has at high. */
-  bool fullSmoke = es->ultra && !es->skinBursts;
+  bool fullSmoke = fxFull(es) && !es->skinBursts;
   int i, slot = 0, found = -1;
   for (i = 0; i < FX_BANGS; i++) {
     float dx = es->bang[i].x - x, dz = es->bang[i].z - z;
@@ -4999,7 +5063,7 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
   fxDucksStartle(es, om, x, z);
   /* The aerial of a tank in this build that it went off on, or beside, is
      thrown away from it; one right on top of the tank throws it back. */
-  for (i = 0; i < MAX_TANKS && !fxLowQuality(es); i++) {
+  for (i = 0; i < MAX_TANKS && fxMotion(es); i++) {
     FxTank *t = &es->tank[i];
     float ax, az, dx, dz, d;
     fxAerialFoot(fxPoints(es), t->heading, &ax, &az);
@@ -5033,7 +5097,7 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
     }
   }
   /* The camera shakes with how close it was to the player's tank. */
-  if (es->selfSeen && !fxLowQuality(es)) {
+  if (es->selfSeen && fxDetail(es)->shake != 0) {
     float dx = es->selfPos[0] - x, dz = es->selfPos[2] - z;
     float d = sqrtf(dx * dx + dz * dz);
     float amount = d < 0.9f ? 1.0f : 0.6f * fxClamp01(1.0f - d / FX_SHAKE_REACH);
@@ -5248,7 +5312,7 @@ static void fxKnockPill(Scene3dEntityState *es, int mx, int my,
       /* Chips off it and dust where it broke. */
       FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, cx + ox * r,
                          base + now + 0.04f, cz + oz * r);
-      int k, puffs = fxLowQuality(es) ? 1 : es->ultra ? 3 : 2;
+      int k, puffs = fxFewEffects(es) ? 1 : fxFull(es) ? 3 : 2;
       memcpy(d->rgba, kConcrete, 4);
       d->heading = fxRandom(es) * TWO_PI_F;
       d->scale = 0.6f;
@@ -5513,7 +5577,7 @@ int scene3dEntitiesFloodingIn(const Scene3dEntityState *state,
                               float (*flood)[4], int max) {
   const Scene3dEntityState *es = state != NULL ? state : &gDefault;
   int i, p, count = 0;
-  if (!es->ultra || max <= 0) return 0;
+  if (!fxFull(es) || max <= 0) return 0;
   for (i = 0; i < SCENE3D_FLOODING_MAX && count < max; i++) {
     float *at = flood[count * SCENE3D_FLOOD_ROWS];
     float *when = flood[count * SCENE3D_FLOOD_ROWS + 1];
@@ -5546,7 +5610,7 @@ int scene3dEntitiesFloodMapIn(const Scene3dEntityState *state,
   bool play[SCENE3D_FLOODING_MAX];
   int n, k, p, count = 0, lowX = MAP_ARRAY_SIZE, lowY = MAP_ARRAY_SIZE;
   *clock = es->clock;
-  if (!es->ultra) return 0;
+  if (!fxFull(es)) return 0;
   n = fxFloodSquares(es, sq, slot);
   for (k = 0; k < n; k++) {
     play[k] = es->flood[slot[k]].end > es->clock;
@@ -5706,11 +5770,11 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
       es->kind[x][y] = (uint8_t)(kind | (live ? FX_KIND_LIVE : 0) |
                                  (looks * FX_KIND_LOOK));
       es->lookTile[x][y] = om->tile[x][y];
-      if (es->ultra && live && watched && !fxKindHoldsWater(was) &&
+      if (fxFull(es) && live && watched && !fxKindHoldsWater(was) &&
           fxKindHoldsWater(kind)) {
         fxNoteWet(es, x, y);
       }
-      if (es->ultra && live && watched && tileWas != om->tile[x][y] &&
+      if (fxFull(es) && live && watched && tileWas != om->tile[x][y] &&
           floods < FX_FLOOD_EVENTS) {
         /* A crater become river, or a road whose look changes (one that
            may be a bridge now over water that has come beside it): the
@@ -5747,7 +5811,7 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
         }
         continue;
       }
-      if (es->ultra && !first && kind != was &&
+      if (fxFull(es) && !first && kind != was &&
           kind != SCENE3D_GROUND_UNSEEN && was != SCENE3D_GROUND_UNSEEN) {
         fxDropMarksOn(es, x, y);
       }
@@ -6008,7 +6072,7 @@ static void fxGroundPuffs(Scene3dEntityState *es, float x, float y, float z,
       colour = kDust;
       break;
   }
-  if (fxLowQuality(es) && count > 1) count--;
+  if (fxFewEffects(es) && count > 1) count--;
   for (i = 0; i < count; i++) {
     float turn = ((float)i + 0.3f * fxRandom(es)) * TWO_PI_F / (float)count;
     FxPuff *d = fxAddPuff(es, x + sinf(turn) * reach, y + 0.05f,
@@ -6016,7 +6080,7 @@ static void fxGroundPuffs(Scene3dEntityState *es, float x, float y, float z,
                           kind == SCENE3D_GROUND_SWAMP ? kMud : kDust);
     d->scale = 0.6f;
   }
-  for (i = 0; es->ultra && i < count; i++) {
+  for (i = 0; fxFull(es) && i < count; i++) {
     float turn = ((float)i + 0.5f) * TWO_PI_F / (float)count;
     FxPuff *d = fxAddDust(es, x + sinf(turn) * reach * 1.4f, y + 0.01f,
                           z - cosf(turn) * reach * 1.4f, 0.05f, 0.16f, 1.0f,
@@ -6258,7 +6322,7 @@ static void fxFinishSite(Scene3dEntityState *es, const uint8_t *heights,
     float low, top;
     int i;
     fxBoardedSpan(es, heights, s, &low, &top);
-    for (i = 0; i < (fxLowQuality(es) ? 2 : 4); i++) {
+    for (i = 0; i < (fxFewEffects(es) ? 2 : 4); i++) {
       float turn = (float)i * (TWO_PI_F / 4.0f) + 0.6f;
       fxAddPuff(es, cx + sinf(turn) * 0.38f, top + 0.05f,
                 cz - cosf(turn) * 0.38f, 0.30f, 0.30f, 0.8f, kDust);
@@ -6393,7 +6457,7 @@ static void fxDrawSite(Scene3dEntityState *es, FxSite *s,
   p->pos[1] = top;
   p->pos[2] = cz;
   /* Dust off the boards as they come away, now and then. */
-  if (done > 0.0f && done < 1.0f && !fxLowQuality(es) &&
+  if (done > 0.0f && done < 1.0f && !fxFewEffects(es) &&
       es->clock - s->puffAt >= 0.11f) {
     float along = (fxRandom(es) - 0.5f) * 0.9f;
     float side = lesser ? SCENE3D_SCAFFOLD_SMALL_HALF : SCENE3D_SCAFFOLD_HALF;
@@ -7303,7 +7367,7 @@ static void fxNoteLights(Scene3dEntityState *es, const Scene3dPlacement *out,
   uint32_t tick = (uint32_t)(es->clock * 12.0f);
   int i;
   es->lightCount = 0;
-  if (!es->ultra || es->effectsOff) return;
+  if (fxDetail(es)->lighting == 0 || es->effectsOff) return;
   for (i = 0; i < placed; i++) {
     const Scene3dPlacement *p = &out[i];
     float scale = p->scale > 0.0f ? p->scale : 1.0f;
@@ -7357,7 +7421,7 @@ static void fxNoteLights(Scene3dEntityState *es, const Scene3dPlacement *out,
 static void fxNotePushes(Scene3dEntityState *es) {
   int i;
   es->pushCount = 0;
-  if (!es->ultra || es->effectsOff) return;
+  if (!fxFull(es) || es->effectsOff) return;
   for (i = 0; i < MAX_TANKS && es->pushCount < SCENE3D_PUSHES_MAX; i++) {
     const FxTank *t = &es->tank[i];
     Scene3dPush *p;
@@ -7908,7 +7972,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         int mx = (int)x, my = (int)z;
         uint8_t tile = om->tile[mx][my];
         FxSite *site;
-        if (es->ultra) fxBuilderDust(es, &es->builder[slot].walked,
+        if (fxFull(es)) fxBuilderDust(es, &es->builder[slot].walked,
                                      &es->builder[slot].dustAt, p,
                                      kindAt(om, x, z));
         bool mine = (om->flags[mx][my] & OVERVIEW_F_MINE) != 0;
@@ -7981,7 +8045,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         p = nextSlot(out, maxOut, count, &spare);
         count++;
         p->kind = SCENE3D_MODEL_SHELL;
-        p->param = (uint8_t)(es->ultra ? SCENE3D_SHELL_HOT : 0);
+        p->param = (uint8_t)(fxFull(es) ? SCENE3D_SHELL_HOT : 0);
         p->heading = fxShellHeading(q);
         /* Drawn at the muzzle's height. Where it is on the map is the
            game's, as listed. */
@@ -8090,7 +8154,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                         SCENE3D_EXPLOSION_HEIGHT;
             f->pos[2] = z;
             setColour(f, kScene3dColourPlain);
-            if (es->ultra) {
+            if (fxFull(es)) {
               fxUltraBang(es, f, x, z, stage, false, fireball, 0.0f, om, throws,
                           &none);
             }
@@ -8102,11 +8166,11 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         }
         if (effects &&
             fxBang(es, x, p->pos[1], z, stage, onWater, om, heights, &seenAt) &&
-            es->ultra && !es->skinBursts && !onWater) {
+            fxFull(es) && !es->skinBursts && !onWater) {
           fxBurnFromBang(es, x, p->pos[1] - SCENE3D_EXPLOSION_HEIGHT, z,
                          stage, fireball, om);
         }
-        if (es->ultra) {
+        if (fxFull(es)) {
           fxUltraBang(es, p, x, z, stage, onWater && effects, fireball, seenAt,
                       om, throws, &throwCount);
         }
@@ -8163,7 +8227,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
           fired = true;
           t->recoil = 1.0f;
           /* The tank rocks back, and its aerial's tip goes on forward. */
-          if (!fxLowQuality(es)) {
+          if (fxMotion(es)) {
             fxAerialKick(t, FX_AERIAL_KICK, 0.0f);
             t->rockAt = es->clock;
           }
@@ -8192,12 +8256,12 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       if (t->recoil < 0.0f) t->recoil = 0.0f;
     }
     if (t == NULL) gun[i].flash = -1;
-    if (es->ultra && t != NULL) fxUltraHurtFire(es, &gun[i].pos[0],
+    if (fxFull(es) && t != NULL) fxUltraHurtFire(es, &gun[i].pos[0],
                                                 gun[i].heading, gun[i].player,
                                                 i, out, maxOut, &count, &spare);
     if (gun[i].flash < 0) continue;
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_MUZZLE_FLASH,
-                gun[i].flash + (es->ultra ? SCENE3D_FLASH_FULL : 0),
+                gun[i].flash + (fxFull(es) ? SCENE3D_FLASH_FULL : 0),
                 kScene3dColourPlain);
     p->heading = gun[i].heading;
     if (gun[i].land) {
@@ -8210,7 +8274,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                   sinf(gun[i].pitch) * reach;
       p->pos[2] = gun[i].pos[2] - cosf(gun[i].heading) * reach;
     }
-    if (es->ultra) {
+    if (fxFull(es)) {
       fxUltraGun(es, p, gun[i].pitch + gun[i].lift, gun[i].flash, fired,
                  gun[i].slot >= 0 &&
                      (out[gun[i].slot].flags & SCENE3D_ENT_SELF) != 0,
@@ -8228,7 +8292,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     p->scale = throws[i].scale;
   }
   fxDrawBlasts(es, out, maxOut, &count, &spare);
-  if (es->ultra) {
+  if (fxFull(es)) {
     fxDrawBurns(es, dt, out, maxOut, &count, &spare);
   } else {
     memset(es->burn, 0, sizeof(es->burn));
@@ -8245,7 +8309,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     if (!w->used) continue;
     age = es->clock - w->born;
     if (age >= (w->param != 0 ? FX_SINK_LIFE
-                : es->ultra ? FX_WRECK_LIFE + FX_COLUMN_LIFE
+                : fxFull(es) ? FX_WRECK_LIFE + FX_COLUMN_LIFE
                             : FX_WRECK_LIFE)) {
       w->used = false;
       continue;
@@ -8291,7 +8355,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     if (age > FX_WRECK_LIFE - 1.0f) {
       p->pos[1] -= 0.30f * (age - (FX_WRECK_LIFE - 1.0f));
     }
-    if (es->ultra) {
+    if (fxFull(es)) {
       fxUltraWreckFire(es, w, i, age, dt, out, maxOut, &count, &spare);
       continue;
     }
@@ -8566,11 +8630,11 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     float part, scale, clearing;
     if (!f->used) continue;
     f->age += dt;
-    /* A damaged tank's smoke is not had at low quality, even what was in
-       the air when the quality went down; nor is a billow anywhere but at
-       ultra. */
-    if (f->age >= f->life || (f->hurt && fxLowQuality(es)) ||
-        (f->billow && !es->ultra)) {
+    /* A damaged tank's smoke is not had with the fewest effects, even what
+       was in the air when the effects went down; nor is a billow anywhere
+       but with the full effects. */
+    if (f->age >= f->life || (f->hurt && fxFewEffects(es)) ||
+        (f->billow && !fxFull(es))) {
       f->used = false;
       continue;
     }
@@ -8629,9 +8693,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     if (clearing >= FX_CLEARED) continue;
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
                 puffStage(part) +
-                    (f->dust    ? SCENE3D_PUFF_DUST
-                     : es->ultra ? SCENE3D_PUFF_SOFT
-                                 : 0),
+                    (f->dust      ? SCENE3D_PUFF_DUST
+                     : fxFull(es) ? SCENE3D_PUFF_SOFT
+                                  : 0),
                 f->rgba);
     memcpy(p->pos, f->pos, sizeof(p->pos));
     p->heading = f->heading;
@@ -8652,11 +8716,13 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       float ground = fxHeightAt(es, heights, cx, cz);
       float base = ground + 0.30f;
       bool dead = es->pill[i].armour == 0;
-      /* No smoke at low quality, as a damaged tank has none there. */
-      int puffs = fxLowQuality(es) ? 0 : dead ? 7 : 4;
+      /* No smoke with the pillbox smoke off; a few puffs climbing from it
+         over and over; or a column. */
+      int smoke = fxDetail(es)->pillSmoke;
+      int puffs = smoke == SCENE3D_PILL_SMOKE_NONE ? 0 : dead ? 7 : 4;
       int unlike = es->pill[i].mx * 7 + es->pill[i].my * 13;
       int k;
-      if (es->ultra) {
+      if (smoke >= SCENE3D_PILL_SMOKE_COLUMN) {
         /* A column of smoke: tall and black off one that burns, lower and
            thinner off one burnt out, and paler off one that only smokes. */
         bool burning = !dead && es->pill[i].armour <= FX_FIRE_ARMOUR;
@@ -8682,13 +8748,13 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         Scene3dPlacement *p;
         part -= floorf(part);
         p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
-                    puffStage(part) + (es->ultra ? SCENE3D_PUFF_SOFT : 0),
+                    puffStage(part) + (fxFull(es) ? SCENE3D_PUFF_SOFT : 0),
                     dead ? kPillSmokeDead : kPillSmoke);
         p->pos[0] = cx + 0.10f * sinf(part * 5.0f + (float)k) + 0.25f * part;
         p->pos[1] = base + 1.25f * part;
         p->pos[2] = cz + 0.08f * cosf(part * 4.0f + (float)k * 2.0f);
         p->heading = (float)k * 1.7f;
-        if (es->ultra) {
+        if (fxFull(es)) {
           /* Leaning the way the wind blows, and spreading as it climbs. */
           p->pos[0] += FX_WIND_X * 0.45f * part * part - 0.25f * part;
           p->pos[2] += FX_WIND_Z * 0.45f * part * part;
@@ -8703,7 +8769,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
           Scene3dPlacement *p = fxPlace(
               out, maxOut, &count, &spare, SCENE3D_MODEL_FLAME,
               ((int)(es->clock * 10.0f) + unlike + k * 3) % SCENE3D_FLAME_STAGES +
-                  (es->ultra ? SCENE3D_FLAME_FULL : 0),
+                  (fxFull(es) ? SCENE3D_FLAME_FULL : 0),
               kScene3dColourPlain);
           p->pos[0] = cx + (k == 0 ? -0.12f : 0.14f);
           p->pos[1] = ground + 0.22f;

@@ -85,6 +85,10 @@ void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx);
  * tab's is.  Shown where the Display tab showed the 3D view's settings: not
  * on the touch layout. */
 void imguiSettingsRender3dTab(SettingsRenderCtx *ctx);
+/* The names of a Custom quality value's levels (scene3d_detail.h), in
+   order, as the 3D tab's Quality details show them: written to out, which
+   has room for 8; returns how many. */
+int imguiSettings3dDetailLevelNames(int which, const char **out);
 #endif
 
 /* Render the shared Sound tab (sound toggles, volume, and the voice section).

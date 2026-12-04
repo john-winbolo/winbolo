@@ -4072,6 +4072,33 @@ int run_scene3d_entities_ambient(void) {
         UT_ASSERT_MSG(none == 0, "%d at quality step %d", none, i);
     }
     scene3dEntitiesSetBirdsIn(es, true);
+
+    /* The ambient life value alone decides it: none with High's values but
+     * ambient life off, and gulls, ducks and bubbles with Low's values but
+     * ambient life on. */
+    for (i = 0; i < 2; i++) {
+        Scene3dDetail detail;
+        int life[5] = {0, 0, 0, 0, 0};
+        scene3dDetailPreset(i == 0 ? SCENE3D_PRESET_HIGH : SCENE3D_PRESET_LOW,
+                            &detail);
+        detail.ambient = i == 0 ? 0 : 1;
+        scene3dEntitiesSetDetailIn(es, &detail);
+        for (j = 0; j < 400; j++) {
+            int k;
+            ambientBuild(es, om, 2.0f + (float)j * 7.3f, 0.0f, tx, tz, NULL,
+                         NULL, out, 256, kinds);
+            for (k = 1; k < 5; k++) life[k] += kinds[k];
+        }
+        if (i == 0) {
+            UT_ASSERT_MSG(life[1] + life[2] + life[3] + life[4] == 0,
+                          "%d with ambient life off",
+                          life[1] + life[2] + life[3] + life[4]);
+        } else {
+            UT_ASSERT_MSG(life[1] > 0 && life[3] > 0 && life[4] > 0,
+                          "gulls %d, ducks %d, bubbles %d at Low with ambient "
+                          "life on", life[1], life[3], life[4]);
+        }
+    }
     scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_HIGH);
 
     /* A shell bursting a square and a half from the ducks sends them off:

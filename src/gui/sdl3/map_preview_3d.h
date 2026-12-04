@@ -51,6 +51,7 @@
 
 #include "map_preview_cam.h"
 #include "map_preview_starts.h"
+#include "scene3d/scene3d_detail.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -136,10 +137,19 @@ bool mapPreview3dPick(const MapPreview3d *p, float px, float py, int *mapX,
 typedef struct MapPreview3dFixed {
   Scene3dFreeCam cam;
   int            quality;  /* SCENE3D_VIEW_QUALITY_* */
+  /* Values to draw with in place of the quality's (scene3d_detail.h), when
+     detailOn: the player's Custom ones. Their anti-aliasing is honoured by
+     making the view again, which takes a moment. */
+  bool           detailOn;
+  Scene3dDetail  detail;
   float          clock;
   float          dt;
 } MapPreview3dFixed;
 void mapPreview3dSetFixed(MapPreview3d *p, const MapPreview3dFixed *fixed);
+/* The samples a pixel the last picture was drawn with, after the graphics
+ * card's limits; 0 with no view. A held scene's anti-aliasing is its level's
+ * or its values'; every other preview's is 4. */
+int mapPreview3dSamples(const MapPreview3d *p);
 
 /* What the last picture cost: the view's own milliseconds on the CPU
  * (scene3dViewStats) and the frame's triangles and draw calls

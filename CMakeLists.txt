@@ -3437,6 +3437,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_world_clock.c
     src/gui/sdl3/scene3d/scene3d_prep.c
     src/gui/sdl3/scene3d/scene3d_shared_table.c
+    src/gui/sdl3/scene3d/scene3d_detail.c
 )
 # scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
 # the model table and the camera, and turns an overview snapshot into a
@@ -3464,6 +3465,9 @@ if(TARGET WinBolo)
     target_compile_definitions(WinBolo PRIVATE WINBOLO_SCENE3D=1)
     # The menu's background game drawn through the same view.
     target_sources(WinBolo PRIVATE src/gui/sdl3/bg_game3d.c)
+    # The 3D quality: the four levels or Custom, and Custom's values in the
+    # preferences.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/view3d_detail.c)
     # A map preview's 3D picture (map_preview_view.cpp), its camera and the
     # one 2D/3D choice every preview shares.
     target_sources(WinBolo PRIVATE src/gui/sdl3/map_preview_3d.c
@@ -4244,6 +4248,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The 3D View setting and its key as the LogViewer and MapEditor read them.
     tests/unit/test_view3d_setting.c
     src/gui/sdl3/view3d_setting_prefs.c
+    # The 3D quality's values for each level and Custom, and Custom in the
+    # preferences, with the file they test.
+    tests/unit/test_view3d_detail.c
+    src/gui/sdl3/view3d_detail.c
     tests/unit/test_join_running_phase.c
     tests/unit/test_lobby_control_variants.c
     tests/unit/test_command_codec_roundtrip.c
@@ -5994,6 +6002,12 @@ set(_unit_test_names
     prefs_merge_adopt_keeps_local
     view3d_setting_prefs_value
     view3d_setting_prefs_key
+    view3d_detail_presets
+    view3d_detail_of_quality
+    view3d_detail_prefs
+    view3d_detail_custom_pick
+    view3d_detail_bench_custom
+    view3d_detail_samples
     join_running_phase_not_lobby
     lobby_settings_codec_and_apply
     lobby_settings_scenario_apply

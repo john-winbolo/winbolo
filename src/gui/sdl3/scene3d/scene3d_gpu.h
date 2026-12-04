@@ -109,6 +109,10 @@ typedef struct Scene3dGpuFrame {
   float    gridStrength; /* with SCENE3D_FRAME_GRID, how strong the lines
                             are; 0 and 1 are both the game's faint line */
   uint32_t quality;     /* SCENE3D_QUALITY_*; 0 is medium */
+  const Scene3dDetail *detail; /* what the frame spends, value by value, in
+                                  place of the quality's (scene3d_detail.h);
+                                  NULL for the quality's. Read while the
+                                  frame is begun */
   uint32_t style;       /* SCENE3D_STYLE_*, the skin's look; 0 is plain */
   const Scene3dPalette *palette; /* the miniature look's palette, NULL for
                                     the built-in; read while the frame is
@@ -505,6 +509,11 @@ bool scene3dGpuMakingEnd(Scene3dGpuMaking *m);
 
 /* The sample count in use after the device's limits were applied. */
 int scene3dGpuSamples(const Scene3dGpu *gpu);
+
+/* The sample count a drawer made on the device for `wanted` would use:
+ * the most of 1, 2, 4 and 8 the device can draw the picture and its depth
+ * with that is not more than wanted. */
+int scene3dGpuSamplesFor(struct SDL_GPUDevice *device, int wanted);
 
 /* The SCENE3D_QUALITY_* every frame is drawn at whatever it asks for, from
  * WINBOLO_SCENE3D_QUALITY=low|medium|high|ultra when the drawer was created;
