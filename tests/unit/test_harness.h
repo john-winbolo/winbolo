@@ -6090,14 +6090,19 @@ int run_bench3d_popup(void);
 int run_bench3d_check_length(void);
 /* The automatic 3D quality check: the level chosen from synthetic
  * readings, readings paced by the display, Custom never chosen, a quality
- * never saved told from a saved one, when the first offer is made, and the
- * last check in the preferences (test_auto_quality.c). */
+ * never saved told from a saved one, when the first offer is made, the
+ * last check in the preferences, the question asked before a check and the
+ * run count, Put it back, and the rate aimed at by Frame rate choice
+ * (test_auto_quality.c). */
 int run_auto_quality_choice(void);
 int run_auto_quality_paced(void);
 int run_auto_quality_never_custom(void);
 int run_auto_quality_never_saved(void);
 int run_auto_quality_offer(void);
 int run_auto_quality_last(void);
+int run_auto_quality_ask(void);
+int run_auto_quality_put_back(void);
+int run_auto_quality_wanted_by_frame_rate(void);
 
 /* The frame-time graph: its ring of frame times, its figures, its scale,
  * a run's frames as a few bars, and its key in the preferences

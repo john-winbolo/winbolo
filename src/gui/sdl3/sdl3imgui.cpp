@@ -15623,12 +15623,16 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 #if defined(WINBOLO_SCENE3D)
     /* The automatic 3D quality check: its first-time offer, where a game
        drawn by the 3D view can be paused by the player and nothing else has
-       them, and the box saying what it chose. */
-    if (cs && !uiModeIsTablet()) {
+       them (never in the tablet layout), and the question and the box
+       saying what it came to for a check asked for in this game, from the
+       offer or from the Settings panel, which is drawn above. */
+    if (cs) {
         bool otherBoxUp = sdl3ImguiIsDialogOpen() || tutorialOverlayIsOpen() ||
                           deckPauseIsOpen() || quickChatIsOpen() ||
                           controllerDisconnectIsOpen() || userGamePaused();
-        imguiAutoQualityGameFrame(cs, s_view3dApplied && clientSimIsRunning(cs),
+        imguiAutoQualityGameFrame(cs,
+                                  !uiModeIsTablet() && s_view3dApplied &&
+                                      clientSimIsRunning(cs),
                                   userPauseAllowed(cs), otherBoxUp);
         /* WINBOLO_DEBUG_SETTINGS3D, for machines with nobody at them: the
            Settings panel opened on its 3D tab, once, five seconds into the
@@ -15672,8 +15676,10 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     {
         bool holdsGame = s_showSettings;
 #if defined(WINBOLO_SCENE3D)
-        /* The automatic 3D quality check's offer, its runs and the box
-           saying what it chose hold the game the same way. */
+        /* The automatic 3D quality check's question, its runs and the box
+           saying what it came to hold the game the same way. While the runs
+           have the window this is not looked at again, so the pause stays
+           on until the first game frame after the box is closed. */
         holdsGame = holdsGame || imguiAutoQualityHoldsGame();
 #endif
         bool wantSettingsPause = holdsGame && userPauseAllowed(cs);

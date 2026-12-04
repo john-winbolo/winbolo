@@ -20,10 +20,14 @@
  * Purpose:       The automatic 3D quality check's buttons,
  *                boxes and lines (auto_quality.h has its
  *                rules): "Choose for me" beside the quality
- *                on the Settings dialog's 3D tab, the offer
- *                made the first time the 3D view comes up
- *                in a single player game, the line over its
- *                runs, and the line saying what it chose.
+ *                on the Settings dialog's 3D tab, the
+ *                question asked before every check (the
+ *                first-time offer made when the 3D view
+ *                first comes up in a single player game is
+ *                the same question), the lines over its
+ *                runs, the box saying what it came to with
+ *                Put it back, and the line for the last
+ *                check.
  *
  *                The check's runs are the benchmark's
  *                (bench3d_run.h) and have the window to
@@ -51,8 +55,10 @@ struct ClientSim;
 
 /* The button, drawn by the 3D tab on the quality's own row, and under the
  * row the line for the last check. In a network game the button cannot be
- * pressed and its tooltip says why. With Custom chosen it first asks, in a
- * small box, whether to put a level in Custom's place. */
+ * pressed and its tooltip says why. Pressed, it asks first, in a small box
+ * that says what the check does (and, over Custom, that a level will take
+ * its place); on the menu the button draws that box and the one saying what
+ * the check came to, in a game imguiAutoQualityGameFrame does. */
 void imguiAutoQualityButton(SettingsRenderCtx *ctx);
 void imguiAutoQualityLine(SettingsRenderCtx *ctx);
 
@@ -72,19 +78,22 @@ bool imguiAutoQualityActive(void);
  * sets the quality. True when a run is going afterwards. */
 bool imguiAutoQualityAdvance(void);
 
-/* The line over a check's run, in place of the benchmark's: the level being
- * tried and how long it has left (text). */
-const char *imguiAutoQualityRunLine(const char *levelName, const char *left);
+/* The two lines over a check's run, in place of the benchmark's: that the
+ * quality is being checked, and which run of the most there can be, with
+ * how to stop. Drawn into the current ImGui window. */
+void imguiAutoQualityRunLines(void);
 
 /* A game's frame: makes the first-time offer when it is due (the 3D view
  * showing, in a game the player can pause, with no quality ever chosen and
- * nothing else up), and draws the offer and the outcome's box. Call once a
- * frame inside the game's ImGui frame. */
+ * nothing else up), and draws the question and the outcome's box of a check
+ * asked for in the game, from the offer or from Settings. Call once a frame
+ * inside the game's ImGui frame, after the Settings panel. */
 void imguiAutoQualityGameFrame(struct ClientSim *cs, bool view3dShowing,
                                bool canPause, bool otherBoxUp);
 
-/* Whether the offer or the outcome's box is up, or a check is under way in
- * a game: the game is held paused meanwhile, as it is under Settings. */
+/* Whether the question or the outcome's box is up in a game, or a check is
+ * under way in one: the game is held paused meanwhile with the Settings
+ * panel's pause, from the question until the outcome's box is closed. */
 bool imguiAutoQualityHoldsGame(void);
 
 /* The game's loop, at the top of a frame: when a check started in the game
@@ -92,12 +101,13 @@ bool imguiAutoQualityHoldsGame(void);
  * of the game's own and returns true. */
 bool imguiAutoQualityGameShell(SDL_Window *window, SDL_Renderer *renderer);
 
-/* Ends a check under way where it is, as stopped: the dialog that started
- * it is closing. Nothing with no check under way. */
+/* Ends a check under way where it is, as stopped, with no box to say so:
+ * the dialog that started it is closing. The menu's question and outcome
+ * box go too. */
 void imguiAutoQualityCancel(void);
 
-/* The game view closed: a check it started is ended the same way, and an
- * offer or outcome still up is put away. */
+/* The game view closed: a check it started is ended the same way, and a
+ * question or outcome still up in it is put away. */
 void imguiAutoQualityGameClosed(void);
 
 #ifdef __cplusplus

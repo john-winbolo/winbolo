@@ -985,12 +985,11 @@ static void runOverlay(SDL_Window *window) {
                  ImGuiWindowFlags_NoNav);
     if (imguiAutoQualityActive()) {
         /* A level's run of the automatic quality check. */
-        ImGui::TextUnformatted(
-            imguiAutoQualityRunLine(status.spec->qualityName, left));
+        imguiAutoQualityRunLines();
     } else {
         ImGui::TextUnformatted(langGetTextFmt(STR_BENCH3D_RUN_LINE, &args));
+        ImGui::TextDisabled("%s", langGetText(STR_BENCH3D_STOP_HINT));
     }
-    ImGui::TextDisabled("%s", langGetText(STR_BENCH3D_STOP_HINT));
 #if defined(WINBOLO_FRAME_GRAPH)
     /* The run's frames as they come, warm-up included. A benchmark's run
        always has the graph; the quality check's has it when the player has

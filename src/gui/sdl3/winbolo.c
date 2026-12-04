@@ -891,9 +891,11 @@ int main(int argc, char *argv[]) {
 #if defined(WINBOLO_SCENE3D)
         /* The automatic 3D quality check started in this game has the
            window to itself for its runs, about ten seconds in all, as the
-           benchmark has the Settings dialog's. It is only started in a game
-           the player can pause, which it holds paused; the game's tick still
-           runs here so the link to the game's own server is kept up. */
+           benchmark has the Settings dialog's. It is only started in a single
+           player game, which the Settings panel's pause holds from the
+           question asked before the check until the box saying what it came
+           to is closed (imguiAutoQualityHoldsGame): the client and the hosted
+           server stop, and the tick called here returns at once. */
         if (imguiAutoQualityActive()) {
           if (SDL_GetAtomicInt(&needsGameTick)) {
             SDL_SetAtomicInt(&needsGameTick, 0);

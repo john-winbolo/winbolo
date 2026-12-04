@@ -4085,13 +4085,20 @@
 #define STR_DLG3D_AA_FALLS                       4194
 
 /* The automatic 3D quality check (auto_quality.h): the button beside the
- * quality on the 3D tab, the offer made the first time the 3D view comes up
- * in a game, the line over its runs and the line saying what it chose.
- * {string1} is a quality's name. */
+ * quality on the 3D tab and its tooltips; the question asked before every
+ * check (title, body, the line for a single player game, the line naming
+ * the Settings tab ({string1} the tab's name), the line for Custom, the
+ * Yes and No buttons ({string1} the quality kept) and the first-time
+ * offer's line under them); the two lines over its runs ({number} the run
+ * and {number2} the most there can be); the box saying what it came to
+ * (the title with {string1} the level set, the body with {string1} the
+ * level and {number} the frames a second, the title when nothing changed,
+ * the bodies for stopped and failed with {string1} the quality kept, and
+ * the Put it back button); and the last check's lines. {string1} is a
+ * quality's name unless said otherwise. */
 #define STR_AUTOQ_BUTTON                         4231
 #define STR_AUTOQ_BUTTON_TIP                     4232
 #define STR_AUTOQ_WHY_NETWORK                    4233
-#define STR_AUTOQ_CUSTOM_TITLE                   4234
 #define STR_AUTOQ_CUSTOM_WARN                    4235
 #define STR_AUTOQ_RUN                            4236
 #define STR_AUTOQ_NOT_NOW                        4237
@@ -4100,16 +4107,19 @@
 #define STR_AUTOQ_PROMPT_LATER                   4240
 #define STR_AUTOQ_RUN_LINE                       4241
 #define STR_AUTOQ_SET                            4242
-#define STR_AUTOQ_SET_PACED                      4243
-#define STR_AUTOQ_SET_UNDER                      4244
 #define STR_AUTOQ_STOPPED                        4245
 #define STR_AUTOQ_FAILED                         4246
 #define STR_AUTOQ_LAST                           4247
-#define STR_AUTOQ_OPEN_SETTINGS                  4248
 #define STR_AUTOQ_SYSINFO                        4249
 #define STR_AUTOQ_SYSINFO_VALUE                  4250
 #define STR_AUTOQ_SYSINFO_NONE                   4251
 #define STR_AUTOQ_WHY_NO_3D                      4252
+#define STR_AUTOQ_PAUSE_LINE                     4299
+#define STR_AUTOQ_CHANGE_LINE                    4300
+#define STR_AUTOQ_RUN_COUNT                      4301
+#define STR_AUTOQ_SET_TITLE                      4302
+#define STR_AUTOQ_UNCHANGED_TITLE                4303
+#define STR_AUTOQ_PUT_BACK                       4304
 
 /* The frame-time graph: a strip over the game with a bar for each of the
  * last few seconds' frames. SHOW is its tick box in the System Info window

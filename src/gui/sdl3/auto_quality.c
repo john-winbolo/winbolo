@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "../../common/prefs.h"
+#include "../../client_frontend/frame_pacing.h"  /* FRAME_LIMIT_* */
 
 #define AUTO_QUALITY_SECTION "WINDOW"
 #define AUTO_QUALITY_KEY     "3D View Check"
@@ -38,6 +39,18 @@ int autoQualityWantedFps(int refreshHz) {
     return AUTO_QUALITY_RATE_MAX;
   }
   return refreshHz;
+}
+
+int autoQualityWantedFpsFor(int refreshHz, int frameLimit) {
+  int chosen;
+  if (frameLimit == FRAME_LIMIT_60) {
+    chosen = 60;
+  } else if (frameLimit == FRAME_LIMIT_30) {
+    chosen = 30;
+  } else {
+    return autoQualityWantedFps(refreshHz);
+  }
+  return refreshHz > 0 && refreshHz < chosen ? refreshHz : chosen;
 }
 
 bool autoQualityPaced(const AutoQualityReading *r, int refreshHz) {
@@ -99,6 +112,28 @@ int autoQualityNext(const AutoQualityCheck *c) {
     return -1;
   }
   return c->measured[AUTO_QUALITY_LOW] ? -1 : AUTO_QUALITY_LOW;
+}
+
+int autoQualityRunsMost(const AutoQualityCheck *c) {
+  AutoQualityCheck rest;
+  int most;
+  if (c == NULL) {
+    return 0;
+  }
+  /* The runs still to come if each fails, which is the longest way on: a
+     level that holds sends the check up one level or ends it. */
+  rest = *c;
+  most = c->runs;
+  for (int guard = 0; guard < AUTO_QUALITY_LEVELS; guard++) {
+    int level = autoQualityNext(&rest);
+    if (level < 0) {
+      break;
+    }
+    rest.measured[level] = true;
+    rest.holds[level] = false;
+    most++;
+  }
+  return most;
 }
 
 void autoQualityGive(AutoQualityCheck *c, int level,
@@ -169,11 +204,17 @@ void autoQualityOutcomeOf(const AutoQualityCheck *c, AutoQualityOutcome *out) {
   out->level = level;
   out->paced = c->paced[level];
   if (c->measured[level] && c->reading[level].ok) {
-    out->fps = out->paced && c->refreshHz > 0 && out->holds
-                   ? c->refreshHz
-                   : autoQualityRoundFps(c->reading[level].avgFps);
+    if (out->paced && c->refreshHz > 0 && out->holds) {
+      out->fps = c->refreshHz;
+      out->wholeFps = c->refreshHz;
+    } else {
+      float avg = c->reading[level].avgFps;
+      out->fps = autoQualityRoundFps(avg);
+      out->wholeFps = avg >= 1.0f && avg <= 100000.0f ? (int)(avg + 0.5f) : 1;
+    }
   } else {
     out->fps = 0;
+    out->wholeFps = 0;
   }
 }
 
@@ -186,6 +227,28 @@ AutoQualityOffer autoQualityOfferNow(const AutoQualityOfferWhen *w) {
     return AUTO_QUALITY_OFFER_LATER;
   }
   return AUTO_QUALITY_OFFER_NOW;
+}
+
+void autoQualityAskOf(bool inGame, bool firstTime, int choice,
+                      AutoQualityAsk *out) {
+  if (out == NULL) {
+    return;
+  }
+  memset(out, 0, sizeof *out);
+  out->keepChoice = choice >= 0 && choice < VIEW3D_QUALITY_CHOICES
+                        ? choice
+                        : AUTO_QUALITY_MEDIUM;
+  out->pauseLine = inGame;
+  out->customLine = out->keepChoice == VIEW3D_QUALITY_CUSTOM;
+  out->onceLine = firstTime;
+}
+
+AutoQualityEnd autoQualityEndOf(bool stopped, const AutoQualityOutcome *out) {
+  if (stopped) {
+    return AUTO_QUALITY_END_STOPPED;
+  }
+  return out != NULL && out->ok ? AUTO_QUALITY_END_SET
+                                : AUTO_QUALITY_END_FAILED;
 }
 
 void autoQualityLastFormat(const AutoQualityLast *last, char *out,
@@ -243,9 +306,48 @@ void autoQualityLastRead(AutoQualityLast *out) {
 
 void autoQualityLastWrite(const AutoQualityLast *last) {
   char buff[AUTO_QUALITY_LAST_TEXT];
-  if (last == NULL || !last->have) {
+  if (last == NULL) {
+    return;
+  }
+  if (!last->have) {
+    /* No check: a key that holds one is emptied, and no key is made. */
+    prefsGetString(AUTO_QUALITY_SECTION, AUTO_QUALITY_KEY, "", buff,
+                   sizeof buff);
+    if (buff[0] != '\0') {
+      prefsSetString(AUTO_QUALITY_SECTION, AUTO_QUALITY_KEY, "");
+    }
     return;
   }
   autoQualityLastFormat(last, buff, sizeof buff);
   prefsSetString(AUTO_QUALITY_SECTION, AUTO_QUALITY_KEY, buff);
+}
+
+void autoQualityUndoKeep(AutoQualityUndo *u, const View3dQuality *q,
+                         const AutoQualityLast *last) {
+  if (u == NULL) {
+    return;
+  }
+  memset(u, 0, sizeof *u);
+  if (q != NULL) {
+    u->quality = *q;
+  } else {
+    view3dQualityDefaults(&u->quality);
+  }
+  if (last != NULL) {
+    u->last = *last;
+  }
+}
+
+void autoQualityUndoApply(const AutoQualityUndo *u, View3dQuality *q,
+                          AutoQualityLast *last) {
+  if (u == NULL) {
+    return;
+  }
+  if (q != NULL) {
+    *q = u->quality;
+    q->chosen = true;
+  }
+  if (last != NULL) {
+    *last = u->last;
+  }
 }

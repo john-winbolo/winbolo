@@ -39,6 +39,14 @@
  *     and put off in a game that cannot be paused.
  *   - auto_quality_last:         the last check's text and
  *     its keeping in the preferences.
+ *   - auto_quality_ask:          the question asked before a
+ *     check (its lines and the quality No keeps), how a
+ *     check ended, and the "Run 2 of 3" count.
+ *   - auto_quality_put_back:     Put it back restores the
+ *     quality, Custom's values and the last check as they
+ *     were, through the preferences too.
+ *   - auto_quality_wanted_by_frame_rate: the rate aimed at
+ *     follows the Frame rate setting.
  *********************************************************/
 
 #include <math.h>
@@ -49,6 +57,7 @@
 #include "gui/sdl3/auto_quality.h"
 #include "gui/sdl3/bench3d.h"
 #include "gui/sdl3/view3d_detail.h"
+#include "client_frontend/frame_pacing.h"
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -466,10 +475,162 @@ int run_auto_quality_offer(void) {
   return 0;
 }
 
+int run_auto_quality_ask(void) {
+  AutoQualityAsk ask;
+
+  /* From Settings on the menu, at Medium: only the lines every question
+     has, and No keeps Medium. */
+  autoQualityAskOf(false, false, SCENE3D_PRESET_MEDIUM, &ask);
+  UT_ASSERT(!ask.pauseLine && !ask.customLine && !ask.onceLine);
+  UT_ASSERT(ask.keepChoice == SCENE3D_PRESET_MEDIUM);
+  /* From Settings inside a single player game, at High: the game waits. */
+  autoQualityAskOf(true, false, SCENE3D_PRESET_HIGH, &ask);
+  UT_ASSERT(ask.pauseLine && !ask.customLine && !ask.onceLine);
+  UT_ASSERT(ask.keepChoice == SCENE3D_PRESET_HIGH);
+  /* Over Custom: the line that says a level will take its place, and No
+     keeps Custom. */
+  autoQualityAskOf(false, false, VIEW3D_QUALITY_CUSTOM, &ask);
+  UT_ASSERT(ask.customLine && ask.keepChoice == VIEW3D_QUALITY_CUSTOM);
+  autoQualityAskOf(true, false, VIEW3D_QUALITY_CUSTOM, &ask);
+  UT_ASSERT(ask.pauseLine && ask.customLine);
+  /* The first-time offer: in a game, with the line that it is not asked
+     again. */
+  autoQualityAskOf(true, true, SCENE3D_PRESET_MEDIUM, &ask);
+  UT_ASSERT(ask.pauseLine && ask.onceLine && !ask.customLine);
+  /* A choice out of range is taken as Medium. */
+  autoQualityAskOf(false, false, 9, &ask);
+  UT_ASSERT(ask.keepChoice == SCENE3D_PRESET_MEDIUM && !ask.customLine);
+  autoQualityAskOf(false, false, -1, &ask);
+  UT_ASSERT(ask.keepChoice == SCENE3D_PRESET_MEDIUM);
+
+  /* How a check ended. */
+  AutoQualityOutcome out;
+  memset(&out, 0, sizeof out);
+  UT_ASSERT(autoQualityEndOf(false, &out) == AUTO_QUALITY_END_FAILED);
+  UT_ASSERT(autoQualityEndOf(false, NULL) == AUTO_QUALITY_END_FAILED);
+  out.ok = true;
+  UT_ASSERT(autoQualityEndOf(false, &out) == AUTO_QUALITY_END_SET);
+  /* Stopped is stopped, whatever the readings so far came to. */
+  UT_ASSERT(autoQualityEndOf(true, &out) == AUTO_QUALITY_END_STOPPED);
+  UT_ASSERT(autoQualityEndOf(true, NULL) == AUTO_QUALITY_END_STOPPED);
+
+  /* The box's rate is the whole figure, not the "about" one; the
+     display's when paced. */
+  {
+    const float between[4] = { 3.0f, 5.0f, 8.47f, 15.0f };
+    out = checkOf(between, 60, NULL, NULL);
+    UT_ASSERT(out.level == AUTO_QUALITY_HIGH);
+    UT_ASSERT(out.wholeFps == 118 && out.fps == 120);
+  }
+
+  /* "Run 2 of 3": the most runs there can be, from where the check
+     stands. */
+  AutoQualityCheck c;
+  AutoQualityReading held = steady(5.0f, 200, 0.1f);
+  AutoQualityReading failed = steady(40.0f, 50, 0.1f);
+  UT_ASSERT(autoQualityRunsMost(NULL) == 0);
+  autoQualityBegin(&c, 60);
+  UT_ASSERT(c.runs + 1 == 1 && autoQualityRunsMost(&c) == 3);
+  /* High holds: Ultra is the last, so run 2 of 2. */
+  autoQualityGive(&c, AUTO_QUALITY_HIGH, &held);
+  UT_ASSERT(c.runs + 1 == 2 && autoQualityRunsMost(&c) == 2);
+  autoQualityGive(&c, AUTO_QUALITY_ULTRA, &failed);
+  UT_ASSERT(autoQualityNext(&c) == -1 && autoQualityRunsMost(&c) == 2);
+  /* High fails: run 2 of 3, Medium; Medium holds and it ends at 2. */
+  autoQualityBegin(&c, 60);
+  autoQualityGive(&c, AUTO_QUALITY_HIGH, &failed);
+  UT_ASSERT(c.runs + 1 == 2 && autoQualityRunsMost(&c) == 3);
+  autoQualityGive(&c, AUTO_QUALITY_MEDIUM, &held);
+  UT_ASSERT(autoQualityNext(&c) == -1 && autoQualityRunsMost(&c) == 2);
+  /* High and Medium fail: run 3 of 3, Low. */
+  autoQualityBegin(&c, 60);
+  autoQualityGive(&c, AUTO_QUALITY_HIGH, &failed);
+  autoQualityGive(&c, AUTO_QUALITY_MEDIUM, &failed);
+  UT_ASSERT(c.runs + 1 == 3 && autoQualityRunsMost(&c) == 3);
+  /* Never more than three, in every pattern. */
+  for (int pattern = 0; pattern < 81; pattern++) {
+    float ms[AUTO_QUALITY_LEVELS];
+    int p = pattern;
+    for (int i = 0; i < AUTO_QUALITY_LEVELS; i++) {
+      int kind = p % 3;
+      p /= 3;
+      ms[i] = kind == 0 ? 5.0f : kind == 1 ? 40.0f : -1.0f;
+    }
+    autoQualityBegin(&c, 60);
+    for (int guard = 0; guard < 8; guard++) {
+      int level = autoQualityNext(&c);
+      if (level < 0) break;
+      UT_ASSERT(c.runs + 1 <= autoQualityRunsMost(&c));
+      UT_ASSERT(autoQualityRunsMost(&c) <= 3);
+      AutoQualityReading r;
+      memset(&r, 0, sizeof r);
+      if (ms[level] > 0.0f) r = steady(ms[level], 200, 0.1f);
+      autoQualityGive(&c, level, &r);
+    }
+    UT_ASSERT(autoQualityRunsMost(&c) == c.runs);
+  }
+  return 0;
+}
+
+int run_auto_quality_wanted_by_frame_rate(void) {
+  /* Match display and Unlimited: the display's rate, 60 at most, 60 when
+     not known, as autoQualityWantedFps. */
+  static const int kRefresh[] = { 0, 24, 30, 50, 60, 75, 120, 144, 240 };
+  for (size_t i = 0; i < sizeof kRefresh / sizeof kRefresh[0]; i++) {
+    int hz = kRefresh[i];
+    UT_ASSERT(autoQualityWantedFpsFor(hz, FRAME_LIMIT_DISPLAY) ==
+              autoQualityWantedFps(hz));
+    UT_ASSERT(autoQualityWantedFpsFor(hz, FRAME_LIMIT_UNLIMITED) ==
+              autoQualityWantedFps(hz));
+    /* A value that is not a choice is taken as Match display. */
+    UT_ASSERT(autoQualityWantedFpsFor(hz, 17) == autoQualityWantedFps(hz));
+    UT_ASSERT(autoQualityWantedFpsFor(hz, -1) == autoQualityWantedFps(hz));
+  }
+  UT_ASSERT(autoQualityWantedFpsFor(120, FRAME_LIMIT_DISPLAY) == 60);
+
+  /* 30: 30 on any display that reaches it, and never above the display's
+     own rate. */
+  UT_ASSERT(autoQualityWantedFpsFor(120, FRAME_LIMIT_30) == 30);
+  UT_ASSERT(autoQualityWantedFpsFor(60, FRAME_LIMIT_30) == 30);
+  UT_ASSERT(autoQualityWantedFpsFor(30, FRAME_LIMIT_30) == 30);
+  UT_ASSERT(autoQualityWantedFpsFor(24, FRAME_LIMIT_30) == 24);
+  UT_ASSERT(autoQualityWantedFpsFor(0, FRAME_LIMIT_30) == 30);
+  /* 60: 60, never above the display's own rate. */
+  UT_ASSERT(autoQualityWantedFpsFor(144, FRAME_LIMIT_60) == 60);
+  UT_ASSERT(autoQualityWantedFpsFor(60, FRAME_LIMIT_60) == 60);
+  UT_ASSERT(autoQualityWantedFpsFor(50, FRAME_LIMIT_60) == 50);
+  UT_ASSERT(autoQualityWantedFpsFor(0, FRAME_LIMIT_60) == 60);
+
+  /* In a whole check on a 120 Hz display: a machine that draws High and
+     Medium at 40 frames a second (25 ms) and Low at 50 (20 ms) is given Low,
+     not held, aiming at 60; aiming at 30 (36 with the spare, 27.8 ms) it is
+     given High. */
+  const float machine[4] = { 20.0f, 25.0f, 25.0f, 50.0f };
+  AutoQualityOutcome out = checkOf(machine, 120, NULL, NULL);
+  UT_ASSERT(out.ok && out.wantedFps == 60 && out.level == AUTO_QUALITY_LOW &&
+            !out.holds);
+  {
+    AutoQualityCheck c;
+    autoQualityBegin(&c, 120);
+    c.wantedFps = autoQualityWantedFpsFor(120, FRAME_LIMIT_30);
+    for (int guard = 0; guard < 8; guard++) {
+      int level = autoQualityNext(&c);
+      if (level < 0) break;
+      AutoQualityReading r = steady(machine[level], 200, 0.1f);
+      autoQualityGive(&c, level, &r);
+    }
+    autoQualityOutcomeOf(&c, &out);
+    UT_ASSERT(out.ok && out.holds && out.wantedFps == 30 &&
+              out.level == AUTO_QUALITY_HIGH);
+  }
+  return 0;
+}
+
 #ifdef _WIN32
 
 int run_auto_quality_never_saved(void) { return 0; }
 int run_auto_quality_last(void) { return 0; }
+int run_auto_quality_put_back(void) { return 0; }
 
 #else
 
@@ -621,6 +782,116 @@ int run_auto_quality_last(void) {
             back.width == 1280 && back.height == 800 && !back.holds);
   prefsShutdown();
   cleanup(path);
+  return 0;
+}
+
+int run_auto_quality_put_back(void) {
+  char path[1024];
+  char buff[AUTO_QUALITY_LAST_TEXT];
+  View3dQuality q, back;
+  AutoQualityLast last, lastBack;
+  AutoQualityUndo undo;
+  UT_ASSERT(utScratchPath(path, sizeof path, "prefs.json"));
+  cleanup(path);
+
+  /* A player on Custom with values of their own and an earlier check. */
+  prefsInit(path);
+  view3dQualityDefaults(&q);
+  view3dQualityPick(&q, SCENE3D_PRESET_ULTRA);
+  view3dQualityPick(&q, VIEW3D_QUALITY_CUSTOM);
+  /* A value of their own, one away from Ultra's. */
+  const int which = SCENE3D_DETAIL_SAMPLES + 1;
+  int ultraLevel = scene3dDetailLevel(&q.custom, which);
+  int lastValue = ultraLevel == 0 ? scene3dDetailLevels(which) - 1 : 0;
+  UT_ASSERT(lastValue != ultraLevel);
+  view3dQualitySetCustom(&q, which, lastValue);
+  memset(&last, 0, sizeof last);
+  last.have = true;
+  last.level = AUTO_QUALITY_MEDIUM;
+  last.fps = 75;
+  last.width = 1280;
+  last.height = 800;
+  last.refreshHz = 60;
+  last.holds = true;
+  view3dQualityWrite(&q);
+  autoQualityLastWrite(&last);
+  const View3dQuality before = q;
+
+  /* The check starts, keeps what is there, and sets High with a new last
+     check, written. */
+  autoQualityUndoKeep(&undo, &q, &last);
+  view3dQualityPick(&q, AUTO_QUALITY_HIGH);
+  last.level = AUTO_QUALITY_HIGH;
+  last.fps = 90;
+  view3dQualityWrite(&q);
+  autoQualityLastWrite(&last);
+  prefsGetString("WINDOW", "3D View Quality", "", buff, sizeof buff);
+  UT_ASSERT(strcmp(buff, "2") == 0);
+
+  /* Put it back: Custom with its values, and the earlier check. */
+  autoQualityUndoApply(&undo, &q, &last);
+  UT_ASSERT(q.choice == VIEW3D_QUALITY_CUSTOM && q.chosen && q.customSet);
+  UT_ASSERT(memcmp(&q.custom, &before.custom, sizeof q.custom) == 0);
+  UT_ASSERT(scene3dDetailLevel(&q.custom, which) == lastValue);
+  UT_ASSERT(last.have && last.level == AUTO_QUALITY_MEDIUM && last.fps == 75);
+  view3dQualityWrite(&q);
+  autoQualityLastWrite(&last);
+  prefsShutdown();
+  /* And so in the file. */
+  prefsInit(path);
+  view3dQualityRead(&back);
+  autoQualityLastRead(&lastBack);
+  UT_ASSERT(back.chosen && back.choice == VIEW3D_QUALITY_CUSTOM);
+  UT_ASSERT(scene3dDetailLevel(&back.custom, which) == lastValue);
+  UT_ASSERT(lastBack.have && lastBack.level == AUTO_QUALITY_MEDIUM &&
+            lastBack.fps == 75 && lastBack.width == 1280);
+  prefsShutdown();
+  cleanup(path);
+
+  /* A new player's first check, from the offer: never chosen, no check
+     kept. Put it back gives Medium, now chosen so the offer is not made
+     again, and empties the last check's key. */
+  prefsInit(path);
+  view3dQualityRead(&q);
+  autoQualityLastRead(&last);
+  UT_ASSERT(!q.chosen && !last.have);
+  autoQualityUndoKeep(&undo, &q, &last);
+  view3dQualityPick(&q, AUTO_QUALITY_ULTRA);
+  memset(&last, 0, sizeof last);
+  last.have = true;
+  last.level = AUTO_QUALITY_ULTRA;
+  last.fps = 140;
+  last.width = 1920;
+  last.height = 1080;
+  view3dQualityWrite(&q);
+  autoQualityLastWrite(&last);
+  prefsGetString("WINDOW", "3D View Check", "", buff, sizeof buff);
+  UT_ASSERT(buff[0] != '\0');
+  autoQualityUndoApply(&undo, &q, &last);
+  UT_ASSERT(q.chosen && q.choice == SCENE3D_PRESET_MEDIUM && !last.have);
+  view3dQualityWrite(&q);
+  autoQualityLastWrite(&last);
+  prefsGetString("WINDOW", "3D View Check", "", buff, sizeof buff);
+  UT_ASSERT(buff[0] == '\0');
+  prefsShutdown();
+  prefsInit(path);
+  view3dQualityRead(&back);
+  autoQualityLastRead(&lastBack);
+  UT_ASSERT(back.chosen && back.choice == SCENE3D_PRESET_MEDIUM);
+  UT_ASSERT(!lastBack.have);
+  AutoQualityOfferWhen w;
+  memset(&w, 0, sizeof w);
+  w.qualityChosen = back.chosen;
+  w.view3dShowing = w.canPause = w.canMeasure = true;
+  UT_ASSERT(autoQualityOfferNow(&w) == AUTO_QUALITY_OFFER_NEVER);
+  prefsShutdown();
+  cleanup(path);
+
+  /* Nothing to keep from or put into: no change. */
+  autoQualityUndoKeep(NULL, &q, &last);
+  autoQualityUndoApply(NULL, &q, &last);
+  autoQualityUndoKeep(&undo, NULL, NULL);
+  UT_ASSERT(undo.quality.choice == SCENE3D_PRESET_MEDIUM && !undo.last.have);
   return 0;
 }
 

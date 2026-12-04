@@ -9301,6 +9301,9 @@ set(_unit_test_names
     auto_quality_never_saved
     auto_quality_offer
     auto_quality_last
+    auto_quality_ask
+    auto_quality_put_back
+    auto_quality_wanted_by_frame_rate
     frame_graph_ring
     frame_graph_stats
     frame_graph_scale

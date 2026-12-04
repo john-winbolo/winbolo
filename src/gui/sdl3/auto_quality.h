@@ -24,8 +24,9 @@
  *  dialog's 3D tab, and the offer made the first time the
  *  3D view comes up in a game) that need no window: which
  *  level to measure next and which to choose from the
- *  readings, when the first-time offer is made, and the last
- *  check as the preferences keep it.
+ *  readings, when the first-time offer is made, what the
+ *  question asked before every check says, what "Put it back"
+ *  restores, and the last check as the preferences keep it.
  *
  *  The check measures at most three levels with short runs
  *  of the benchmark (BENCH3D_CHECK): High first, then Ultra
@@ -35,9 +36,12 @@
  *  is never chosen.
  *
  *  A level holds when 19 frames in 20 of its measured part
- *  were drawn inside the budget: the display's refresh rate,
- *  60 at most and 60 when it is not known, with a fifth to
- *  spare (72 frames a second for 60). The slowest twentieth
+ *  were drawn inside the budget: the wanted rate with a fifth
+ *  to spare (72 frames a second for 60). The wanted rate
+ *  follows the Frame rate setting: the display's refresh
+ *  rate, 60 at most and 60 when it is not known, for Match
+ *  display and Unlimited; 60 or 30 for those two choices,
+ *  never above the display's refresh rate. The slowest twentieth
  *  is left out so a frame or two held up by something else
  *  on the machine does not decide it; the average is not
  *  used, since a level that averages well can still stutter.
@@ -59,6 +63,8 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+
+#include "view3d_detail.h"  /* View3dQuality */
 
 #ifdef __cplusplus
 extern "C" {
@@ -112,6 +118,12 @@ typedef struct AutoQualityCheck {
  * most, and 60 for a rate of 0 or less (not known). */
 int autoQualityWantedFps(int refreshHz);
 
+/* The rate a level must hold for the Frame rate setting frameLimit (a
+ * FrameLimit, frame_pacing.h) on a display of refreshHz (0 not known):
+ * autoQualityWantedFps for Match display, Unlimited and any other value; 60
+ * or 30 for those choices, but never above a known refresh rate. */
+int autoQualityWantedFpsFor(int refreshHz, int frameLimit);
+
 /* Whether the display paced the reading's frames, and whether the reading
  * holds wantedFps on a display of refreshHz (0 not known). */
 bool autoQualityPaced(const AutoQualityReading *r, int refreshHz);
@@ -123,6 +135,12 @@ void autoQualityBegin(AutoQualityCheck *c, int refreshHz);
 
 /* The level to measure next, or -1 when the readings are enough. */
 int autoQualityNext(const AutoQualityCheck *c);
+
+/* The most runs the check can come to from where it stands: the runs made
+ * so far and those still to come if every one of them fails. 3 at the
+ * start, 2 once High has held, and the runs made once it has ended. The
+ * line over the runs says "Run 2 of 3" from this and c->runs + 1. */
+int autoQualityRunsMost(const AutoQualityCheck *c);
 
 /* A level's reading. Nothing for a level out of range. */
 void autoQualityGive(AutoQualityCheck *c, int level,
@@ -137,6 +155,9 @@ typedef struct AutoQualityOutcome {
   bool  paced;     /* the display paced the chosen level's run */
   int   fps;       /* the chosen level's rate, rounded for showing ("about
                       90"); the display's rate when paced */
+  int   wholeFps;  /* the same to the nearest whole frame, for the box that
+                      says what was set ("ran High at 118 frames a
+                      second"); the display's rate when paced */
   int   wantedFps;
 } AutoQualityOutcome;
 void autoQualityOutcomeOf(const AutoQualityCheck *c, AutoQualityOutcome *out);
@@ -164,6 +185,28 @@ typedef struct AutoQualityOfferWhen {
 } AutoQualityOfferWhen;
 AutoQualityOffer autoQualityOfferNow(const AutoQualityOfferWhen *w);
 
+/* The question asked before every check, from the first-time offer or
+ * "Choose for me": which of its lines it has, and the quality its No button
+ * keeps. */
+typedef struct AutoQualityAsk {
+  bool pauseLine;   /* asked inside a single player game, which waits */
+  bool customLine;  /* Custom is the quality: the check puts a level in its
+                       place */
+  bool onceLine;    /* the first-time offer: it is not made again */
+  int  keepChoice;  /* SCENE3D_PRESET_* or VIEW3D_QUALITY_CUSTOM */
+} AutoQualityAsk;
+void autoQualityAskOf(bool inGame, bool firstTime, int choice,
+                      AutoQualityAsk *out);
+
+/* How a check ended, for the box that says so: a level was set, the player
+   stopped it, or no level could be drawn and nothing was set. */
+typedef enum AutoQualityEnd {
+  AUTO_QUALITY_END_SET = 0,
+  AUTO_QUALITY_END_STOPPED,
+  AUTO_QUALITY_END_FAILED
+} AutoQualityEnd;
+AutoQualityEnd autoQualityEndOf(bool stopped, const AutoQualityOutcome *out);
+
 /* The last check, as the preferences keep it under [WINDOW] "3D View
  * Check": "level,fps,width,height,refresh,holds,paced". */
 typedef struct AutoQualityLast {
@@ -183,9 +226,26 @@ void autoQualityLastFormat(const AutoQualityLast *last, char *out, size_t cap);
 bool autoQualityLastParse(const char *text, AutoQualityLast *out);
 
 /* Read from and written to the preferences. Nothing is written for a last
- * check that was never made. */
+ * check that was never made, except that a key already holding one is
+ * emptied, which reads back as no check ("Put it back" after the first
+ * check on a machine). */
 void autoQualityLastRead(AutoQualityLast *out);
 void autoQualityLastWrite(const AutoQualityLast *last);
+
+/* What "Put it back", in the box that says what a check set, puts back:
+ * the quality and the last check as they were when the check started.
+ * Kept when the check starts; applying it gives the quality as it was,
+ * Custom and its values included, marked as chosen (the question has been
+ * answered, so the first-time offer is not made again), and the last check
+ * as it was, none included. */
+typedef struct AutoQualityUndo {
+  View3dQuality   quality;
+  AutoQualityLast last;
+} AutoQualityUndo;
+void autoQualityUndoKeep(AutoQualityUndo *u, const View3dQuality *q,
+                         const AutoQualityLast *last);
+void autoQualityUndoApply(const AutoQualityUndo *u, View3dQuality *q,
+                          AutoQualityLast *last);
 
 /* The game's own last check, kept by the front end (gamefront.c). */
 extern AutoQualityLast gameFrontView3dCheck;
