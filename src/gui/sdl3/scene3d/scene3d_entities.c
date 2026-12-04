@@ -770,6 +770,7 @@ static float tankOnGround(const Scene3dEntityState *es,
   X(kChar, FX_CHAR, 255) \
   X(kExhaust, FX_EXHAUST, 255) \
   X(kRoadDust, FX_DUST_ROAD, 255) \
+  X(kRoadPuff, FX_DUST_ROAD, 170) \
   X(kEarthDust, FX_DUST_EARTH, 255) \
   X(kFloorDust, FX_DUST_FLOOR, 255) \
   X(kLeafGreen, FX_LEAF_GREEN, 255) \
@@ -1813,8 +1814,8 @@ int scene3dEntitiesEffectModelsForIn(const Scene3dEntityState *state,
     at = fxKeys(out, max, at, SCENE3D_MODEL_MUZZLE_FLASH, SCENE3D_FLASH_GROUND,
                 SCENE3D_FLASH_GROUND_STAGES, plain);
     /* Tracks' dust and clods, felled trees and the leaves they leave. */
-    static const uint8_t *const kUltraDust[] = {kRoadDust, kEarthDust,
-                                                kFloorDust, kMud};
+    static const uint8_t *const kUltraDust[] = {kRoadDust, kRoadPuff,
+                                                kEarthDust, kFloorDust, kMud};
     for (c = 0; c < sizeof kUltraDust / sizeof kUltraDust[0]; c++) {
       at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_DUST,
                   SCENE3D_PUFF_STAGES, kUltraDust[c]);
@@ -3779,7 +3780,8 @@ static void fxTrackDust(Scene3dEntityState *es, FxTank *t,
   int side;
   switch (kind) {
     case SCENE3D_GROUND_ROAD:
-      colour = kRoadDust;
+      /* The road's dust colour, drawn a third fainter than the others. */
+      colour = kRoadPuff;
       much = 0.45f;
       break;
     case SCENE3D_GROUND_SWAMP:
@@ -3842,6 +3844,8 @@ static void fxTrackDust(Scene3dEntityState *es, FxTank *t,
       d->drift[0] -= fx * (0.10f + 0.20f * run);
       d->drift[2] -= fz * (0.10f + 0.20f * run);
       d->scale = 0.90f + 0.70f * (churn < 1.0f ? churn : 1.0f);
+      /* A road gives up little: its puffs are three quarters the size. */
+      if (kind == SCENE3D_GROUND_ROAD) d->scale *= 0.75f;
       d->thin = 0.16f - 0.16f * (churn < 1.0f ? churn : 1.0f);
       t->dustIn[side] += 1.0f;
       made++;

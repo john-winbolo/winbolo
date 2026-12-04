@@ -4341,7 +4341,8 @@ static bool puffSoft(Scene3dMesh *out, const uint8_t colour[4], int stage) {
 
 /* Tracks' dust at ultra quality (SCENE3D_PUFF_DUST + stage): a wide low
  * cloud of three soft lobes side by side, the middle one a little up, thick
- * at first and thinning slowly as it spreads. */
+ * at first and thinning slowly as it spreads, and as much thinner again as
+ * the colour's alpha is below 255. */
 static bool puffDust(Scene3dMesh *out, const uint8_t colour[4], int stage) {
   uint8_t low[4], high[4];
   float t, r, alpha;
@@ -4352,7 +4353,8 @@ static bool puffDust(Scene3dMesh *out, const uint8_t colour[4], int stage) {
   r = 0.10f + 0.16f * t;
   darken(low, colour, 0.08f);
   lighten(high, colour, 0.10f);
-  alpha = 150.0f * (1.0f - t) * (1.0f - t * 0.45f) + 14.0f;
+  alpha = (150.0f * (1.0f - t) * (1.0f - t * 0.45f) + 14.0f) *
+          ((float)colour[3] / 255.0f);
   return addLobe(out, -r * 0.55f, 0.0f, 0.0f, r * 0.85f, 6, 0.7f + (float)stage,
                  low, alpha * 0.85f, false) &&
          addLobe(out, r * 0.55f, -r * 0.05f, 0.01f, r * 0.80f, 6,
