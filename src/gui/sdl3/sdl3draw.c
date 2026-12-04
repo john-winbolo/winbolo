@@ -259,6 +259,14 @@ static int          gMicMutedIconTexPx = 0;
    the band answers and a 16 pixel icon is not a 16 pixel target. */
 #define MIC_CLASSIC_CLICK_PAD 1
 
+/* Whether the classic view shows the indicator: voice on, a connection that
+   carries voice, and not the touch layout, which draws no indicator there.
+   The draw and the click both ask here, so a click is only taken where an
+   indicator was drawn. */
+static bool micClassicShown(void) {
+  return !uiModeIsTablet() && voiceIsEnabled() && voiceConnectionCarriesVoice();
+}
+
 /* Texture one of them at px pixels square, reusing the cached one while the
    size holds. The icon is rasterized to order rather than scaled from a fixed
    size: the muted glyph's slash cuts gaps about a pixel wide at these sizes,
@@ -1689,12 +1697,10 @@ void sdl3DrawHandleEvent(ClientSim *cs, SDL_Event *ev) {
           }
 #if defined(WINBOLO_VOICE)
           /* A click on the microphone indicator mutes or unmutes the player's
-             own microphone, the same toggle the mute key makes. Under the
-             conditions the indicator is drawn on, so a click on the empty
-             band of a game without voice does nothing; the touch layout draws
-             no indicator there at all. */
-          if (newSelect == NO_SELECT && !uiModeIsTablet() &&
-              voiceIsEnabled() && voiceConnectionCarriesVoice()) {
+             own microphone, the same toggle the mute key makes. Only when the
+             indicator is drawn, so a click on the empty band of a game
+             without voice does nothing. */
+          if (newSelect == NO_SELECT && micClassicShown()) {
             int micLeft   = zf * (MIC_CLASSIC_SRC_X - MIC_CLASSIC_CLICK_PAD);
             int micTop    = zf * (MIC_CLASSIC_SRC_Y - MIC_CLASSIC_CLICK_PAD);
             int micExtent = zf * (MIC_CLASSIC_SRC_SIZE + 2 * MIC_CLASSIC_CLICK_PAD);
@@ -3856,7 +3862,7 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
        so the position and the size are already whole numbers and nothing needs
        snapping. The place is MIC_CLASSIC_SRC_X/Y/SIZE, shared with the click
        that mutes and unmutes (sdl3DrawHandleEvent). */
-    if (voiceIsEnabled() && voiceConnectionCarriesVoice()) {
+    if (micClassicShown()) {
       MicIndicatorState mic;
       mic.muted        = voiceIsSelfMuted();
       mic.transmitting = voiceIsTransmitting();
