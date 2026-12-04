@@ -30,10 +30,10 @@
 
 #include <SDL3/SDL.h>
 
-/* Whether this platform has a source of figures (gpu_usage_win.c);
- * elsewhere the stub at the end gives none, and no reading thread is
- * started. */
-#if defined(_WIN32)
+/* Whether this platform has a source of figures (gpu_usage_win.c,
+ * gpu_usage_linux.c); elsewhere the stub at the end gives none, and no
+ * reading thread is started. */
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 #define GPU_USAGE_HAVE_SOURCE 1
 #else
 #define GPU_USAGE_HAVE_SOURCE 0

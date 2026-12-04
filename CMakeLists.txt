@@ -2147,6 +2147,7 @@ set(CLIENT_SOURCES
     # system: the reading thread, and each system's own way of asking
     # (each file builds to nothing elsewhere).
     src/gui/sdl3/gpu_usage.c src/gui/sdl3/gpu_usage_win.c
+    src/gui/sdl3/gpu_usage_linux.c src/gui/sdl3/gpu_fdinfo.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
@@ -4754,9 +4755,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The CPU Usage rows of the System Info panel: the percentages of a
     # sample and the time a slice keeps once the slices inside it are out.
     tests/unit/test_client_frontend_cpu.c
-    # The System Info panel's graphics card figures from the system: which
-    # rows show, and that nothing is made up where there is none.
+    # The System Info panel's graphics card figures from the system: the
+    # Linux fdinfo reader on sample text, its use figure, and which rows show.
     src/gui/sdl3/gpu_usage.c src/gui/sdl3/gpu_usage_win.c
+    src/gui/sdl3/gpu_usage_linux.c src/gui/sdl3/gpu_fdinfo.c
     tests/unit/test_gpu_usage.c
     tests/unit/test_client_frontend_pause.c
     tests/unit/test_client_pause_control.c
@@ -7900,9 +7902,13 @@ set(_unit_test_names
     client_frontend_cpu_window
     client_frontend_cpu_wait
     client_frontend_cpu_wait_slice
+    gpu_fdinfo_parse
+    gpu_fdinfo_usage
+    gpu_fdinfo_sum
     gpu_usage_rows
     gpu_usage_engine_match
     gpu_usage_source_none
+    gpu_usage_linux_samples
     cmd_stdin_player_pause_ops
     loopback_player_pause_two_clients
     loopback_player_pause_survives_time_limit

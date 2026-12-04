@@ -31,8 +31,12 @@
  *             engines) and DXGI's QueryVideoMemoryInfo on
  *             the adapter SDL draws with
  *             (gpu_usage_win.c).
+ *    Linux    the DRM driver's per-file statistics in
+ *             /proc/self/fdinfo, and on AMD cards the whole
+ *             card's figures in sysfs where those are
+ *             missing (gpu_usage_linux.c).
  *
- *  Elsewhere there are none,
+ *  Elsewhere (macOS, iOS, Android, the web) there are none,
  *  and a driver that publishes none gives none: every
  *  figure has a flag, and its row is shown only when set.
  *
@@ -127,6 +131,13 @@ GpuUsageSource *gpuUsageSourceOpen(const char *deviceName);
 /* Reads the figures now into out (cleared first). */
 void gpuUsageSourceRead(GpuUsageSource *src, GpuUsageFigures *out);
 void gpuUsageSourceClose(GpuUsageSource *src);
+
+#if defined(__linux__) && !defined(__ANDROID__)
+/* The Linux source reading from other folders than /proc/self and
+ * /sys/class/drm: for the tests, with sample folders laid out the same. */
+GpuUsageSource *gpuUsageSourceOpenAt(const char *procSelf,
+                                     const char *drmRoot);
+#endif
 
 #ifdef __cplusplus
 }
