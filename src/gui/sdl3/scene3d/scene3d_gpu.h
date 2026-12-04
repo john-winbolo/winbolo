@@ -62,6 +62,7 @@
 #include <stdint.h>
 
 #include "scene3d_types.h"
+#include "scene3d_vram.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -506,6 +507,12 @@ Scene3dGpuMaking *scene3dGpuMakingBegin(struct SDL_GPUDevice *device,
 bool scene3dGpuMakingStep(Scene3dGpuMaking *m, uint64_t budgetNs);
 float scene3dGpuMakingDone(const Scene3dGpuMaking *m);
 bool scene3dGpuMakingEnd(Scene3dGpuMaking *m);
+/* The kind of video memory (scene3d_vram.h) the meshes and textures the
+ * drawer makes from now on are counted as, until it is set again. Returns
+ * the kind it was, for the caller to put back. A mesh keeps its kind when
+ * it is updated. The drawer's own targets, shadow maps, ground images and
+ * effects are counted as their own kinds whatever this is. */
+Scene3dVramKind scene3dGpuVramUse(Scene3dGpu *gpu, Scene3dVramKind kind);
 
 /* The sample count in use after the device's limits were applied. */
 int scene3dGpuSamples(const Scene3dGpu *gpu);

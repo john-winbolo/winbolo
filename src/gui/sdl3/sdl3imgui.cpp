@@ -88,6 +88,7 @@ extern "C" {
 #include "scene3d_handover.h"
 #include "scene3d_freecam.h"
 #include "scene3d_prep.h"     /* SCENE3D_PREP_*: the loading screen's steps */
+#include "scene3d_vram.h"   /* the Video memory (3D view) row */
 #include "../../logviewer/game_view3d.h"  /* lv_view3dHandoverBack */
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
@@ -4796,6 +4797,68 @@ static void renderSysInfoMemory(ServerSim *spSim) {
 }
 #endif
 
+#if defined(WINBOLO_SCENE3D)
+/* A row's explanation, wrapped to a readable width, on hover or focus. */
+static void sysInfoTip(int id) {
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
+    if (ImGui::BeginTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+        ImGui::TextUnformatted(langGetText(id));
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
+/* The 3D view's own count of the video memory it asked for
+ * (scene3d_vram.h), with the peak since it was last started again, and
+ * opened, the kinds it is made of. The figures are kept as each resource is
+ * made and released, so reading them costs a copy under a spin lock. */
+static void sysInfoVram3d(const Scene3dVramFigures *f) {
+    static const struct { Scene3dVramKind kind; int name; } kinds[] = {
+        { SCENE3D_VRAM_GROUND,  STR_DLGSYSINFO_VRAM_GROUND },
+        { SCENE3D_VRAM_MODELS,  STR_DLGSYSINFO_VRAM_MODELS },
+        { SCENE3D_VRAM_SKIN,    STR_DLGSYSINFO_VRAM_SKIN },
+        { SCENE3D_VRAM_SHADOW,  STR_DLGSYSINFO_VRAM_SHADOW },
+        { SCENE3D_VRAM_TARGETS, STR_DLGSYSINFO_VRAM_TARGETS },
+        { SCENE3D_VRAM_EFFECTS, STR_DLGSYSINFO_VRAM_EFFECTS },
+        { SCENE3D_VRAM_UPLOADS, STR_DLGSYSINFO_VRAM_UPLOADS },
+        { SCENE3D_VRAM_OTHER,   STR_DLGSYSINFO_VRAM_OTHER },
+    };
+    char a[32], b[32], label[192];
+    snprintf(label, sizeof(label), "%s: %s (%s: %s)###sysVram3d",
+             langGetText(STR_DLGSYSINFO_VRAM3D),
+             sysInfoMemSize(a, sizeof(a), true, f->total),
+             langGetText(STR_DLGSYSINFO_MEM_PEAK),
+             sysInfoMemSize(b, sizeof(b), true, f->peak));
+    bool open = ImGui::TreeNode(label);
+    sysInfoTip(STR_DLGSYSINFO_VRAM3D_TIP);
+    if (!open) return;
+    for (const auto &k : kinds) {
+        ImGui::Text("%s: %s (%u)", langGetText(k.name),
+                    sysInfoMemSize(a, sizeof(a), true, f->bytes[k.kind]),
+                    (unsigned)f->count[k.kind]);
+    }
+    ImGui::TreePop();
+}
+#endif
+
+/* The Graphics card block: each row only where its figure can be had. */
+static void renderSysInfoGraphics(void) {
+#if defined(WINBOLO_SCENE3D)
+    Scene3dVramFigures vram;
+    scene3dVramGet(&vram);
+    const bool haveVram3d = scene3dVramShown(&vram);
+#else
+    const bool haveVram3d = false;
+#endif
+    if (!haveVram3d) return;
+    ImGui::Separator();
+    ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_GPU));
+#if defined(WINBOLO_SCENE3D)
+    if (haveVram3d) sysInfoVram3d(&vram);
+#endif
+}
+
 /* Sample once per second, for the graphs and the text together. The
  * figures are the values from server_lifecycle / bot_manager — already
  * updated each tick by the server timer thread. */
@@ -4858,6 +4921,8 @@ static void renderSysInfoContent(void) {
                     cpu.pct[CLIENT_FRONT_CPU_SERVER]);
         ImGui::SetItemTooltip("%s", langGetText(STR_DLGSYSINFO_HOSTSERVER_TIP));
     }
+
+    renderSysInfoGraphics();
 
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
     /* Memory sits above the server telemetry because it is the smaller

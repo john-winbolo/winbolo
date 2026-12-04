@@ -95,6 +95,9 @@
  *  target as an ordinary texture, with 2D drawing over it,
  *  and the PNG is that renderer's picture.
  *
+ *  --vram, with --map, prints after the picture the video
+ *  memory the drawer has asked for, by kind (scene3d_vram.h).
+ *
  *  --selftest draws the board from straight above with north
  *  up and exits non-zero when the picture is blank, or when
  *  the red block is not right of centre or the blue block is
@@ -917,6 +920,26 @@ typedef struct ShotTexture {
 static ShotTexture gShotTextures[SHOT_TEXTURES_MAX];
 static int gShotTextureCount = 0;
 
+/* A mesh made on the drawer, counted as kind of video memory
+ * (scene3d_vram.h), as the game's view counts it. */
+static Scene3dGpuMesh *shotMeshAs(Scene3dGpu *gpu, const Scene3dMesh *mesh,
+                                  Scene3dVramKind kind) {
+  Scene3dVramKind was = scene3dGpuVramUse(gpu, kind);
+  Scene3dGpuMesh *made = scene3dGpuMeshCreate(gpu, mesh);
+  scene3dGpuVramUse(gpu, was);
+  return made;
+}
+
+static Scene3dGpuMesh *shotMeshOrderedAs(Scene3dGpu *gpu,
+                                         const Scene3dMesh *mesh,
+                                         Scene3dGpuMeshOrder *order,
+                                         Scene3dVramKind kind) {
+  Scene3dVramKind was = scene3dGpuVramUse(gpu, kind);
+  Scene3dGpuMesh *made = scene3dGpuMeshCreateOrdered(gpu, mesh, order);
+  scene3dGpuVramUse(gpu, was);
+  return made;
+}
+
 static const ShotTexture *shotTexture(Scene3dGpu *gpu,
                                       const Scene3dSkinImage *image) {
   for (int i = 0; i < gShotTextureCount; i++) {
@@ -930,6 +953,7 @@ static const ShotTexture *shotTexture(Scene3dGpu *gpu,
   ShotTexture *t = &gShotTextures[gShotTextureCount++];
   memset(t, 0, sizeof *t);
   t->id = image->id;
+  Scene3dVramKind vramWas = scene3dGpuVramUse(gpu, SCENE3D_VRAM_SKIN);
   t->texture = scene3dGpuTextureCreateModel(gpu, image->rgba, image->width,
                                             image->height);
   if (image->normal != NULL) {
@@ -940,6 +964,7 @@ static const ShotTexture *shotTexture(Scene3dGpu *gpu,
     t->finish = scene3dGpuTextureCreateModel(gpu, image->finish, image->width,
                                              image->height);
   }
+  scene3dGpuVramUse(gpu, vramWas);
   t->normalScale = image->normalScale;
   printf("skin: image %u, %dx%d, on the GPU%s%s\n", image->id, image->width,
          image->height, t->normal != NULL ? ", with a normal map" : "",
@@ -1257,7 +1282,7 @@ static bool mapSceneSetChunkImages(Scene3dGpu *gpu, MapScene *scene,
   scene->chunkImages[index] = images;
   for (int i = 0; i < built->count; i++) {
     Scene3dSkinImage image;
-    Scene3dGpuMesh *mesh = scene3dGpuMeshCreate(gpu, &built->mesh[i]);
+    Scene3dGpuMesh *mesh = shotMeshAs(gpu, &built->mesh[i], SCENE3D_VRAM_GROUND);
     if (mesh == NULL) {
       return false;
     }
@@ -1312,7 +1337,7 @@ static bool mapSceneUpdateChunkImages(Scene3dGpu *gpu, MapScene *scene,
         images->image[kept] == built->image[i]) {
       scene3dGpuMeshOrderFree(order);
     } else if (mesh == NULL) {
-      mesh = scene3dGpuMeshCreateOrdered(gpu, &built->mesh[i], order);
+      mesh = shotMeshOrderedAs(gpu, &built->mesh[i], order, SCENE3D_VRAM_GROUND);
     } else if (!scene3dGpuMeshUpdateOrdered(gpu, mesh, &built->mesh[i],
                                             order)) {
       images->hashKnown[kept] = false;
@@ -1465,8 +1490,10 @@ static Scene3dGpuTexture *shotTankPicture(Scene3dGpu *gpu, int playerNum) {
            "the pennant\n", playerNum, code);
     return NULL;
   }
+  Scene3dVramKind vramWas = scene3dGpuVramUse(gpu, SCENE3D_VRAM_SKIN);
   gTankPicture[playerNum] = scene3dGpuTextureCreateModel(
       gpu, picture, SCENE3D_TANK_PICTURE_W, SCENE3D_TANK_PICTURE_H);
+  scene3dGpuVramUse(gpu, vramWas);
   return gTankPicture[playerNum];
 }
 
@@ -1496,7 +1523,7 @@ static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
             SCENE3D_SKIN_FAILED;
   if (ok) {
     int i = scene->modelCount;
-    scene->model[i] = scene3dGpuMeshCreate(gpu, &mesh);
+    scene->model[i] = shotMeshAs(gpu, &mesh, SCENE3D_VRAM_MODELS);
     memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
     scene->modelFlags[i] = 0;
     scene->modelMaps[i] = image.id != 0 ? shotTexture(gpu, &image) : NULL;
@@ -1639,7 +1666,7 @@ static const PlayModel *playModel(Scene3dGpu *gpu, uint8_t kind, uint8_t param,
   }
   const ShotTexture *maps = image.id != 0 ? shotTexture(gpu, &image) : NULL;
   Uint64 imaged = SDL_GetTicksNS();
-  Scene3dGpuMesh *gpuMesh = scene3dGpuMeshCreate(gpu, &mesh);
+  Scene3dGpuMesh *gpuMesh = shotMeshAs(gpu, &mesh, SCENE3D_VRAM_MODELS);
   Uint64 sent = SDL_GetTicksNS();
   gPlayCost.built++;
   gPlayCost.buildNs += built - began;
@@ -1919,7 +1946,7 @@ static bool mapSceneAddBeams(Scene3dGpu *gpu, MapScene *scene,
                                  (float)step / (float)SCENE3D_BEAM_STEPS);
       if (ok) {
         int i = scene->modelCount;
-        scene->model[i] = scene3dGpuMeshCreate(gpu, &mesh);
+        scene->model[i] = shotMeshAs(gpu, &mesh, SCENE3D_VRAM_MODELS);
         memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
         scene->modelFlags[i] = SCENE3D_DRAW_TWO_SIDED | SCENE3D_DRAW_NO_SHADOW;
         scene->modelTex[i] = NULL;
@@ -2000,7 +2027,7 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
       if (ok && mesh.indexCount > 0) {
         int i = SCENE3D_CHUNK_INDEX(cx, cy);
         Uint64 sent = SDL_GetTicksNS();
-        scene->chunk[i] = scene3dGpuMeshCreate(gpu, &mesh);
+        scene->chunk[i] = shotMeshAs(gpu, &mesh, SCENE3D_VRAM_GROUND);
         scene->chunkHash[i] = scene3dGroundMeshHash(&mesh);
         scene->chunkHashKnown[i] = scene->chunk[i] != NULL;
         ok = scene->chunk[i] != NULL &&
@@ -2102,7 +2129,7 @@ static bool mapSceneBuildModelSheet(Scene3dGpu *gpu, MapScene *scene) {
   scene3dMeshInit(&floor);
   bool ok = scene3dMeshAddBox(&floor, lo, hi, kFloor, SCENE3D_FACE_UP);
   if (ok) {
-    scene->chunk[0] = scene3dGpuMeshCreate(gpu, &floor);
+    scene->chunk[0] = shotMeshAs(gpu, &floor, SCENE3D_VRAM_GROUND);
     ok = scene->chunk[0] != NULL;
   }
   scene3dMeshFree(&floor);
@@ -2141,7 +2168,7 @@ static bool mapSceneBuildBirdSheet(Scene3dGpu *gpu, MapScene *scene) {
   scene3dMeshInit(&floor);
   ok = scene3dMeshAddBox(&floor, lo, hi, kFloor, SCENE3D_FACE_UP);
   if (ok) {
-    scene->chunk[0] = scene3dGpuMeshCreate(gpu, &floor);
+    scene->chunk[0] = shotMeshAs(gpu, &floor, SCENE3D_VRAM_GROUND);
     ok = scene->chunk[0] != NULL;
   }
   scene3dMeshFree(&floor);
@@ -2175,7 +2202,7 @@ static bool mapSceneBuildEffectSheet(Scene3dGpu *gpu, MapScene *scene,
   scene3dMeshInit(&floor);
   bool ok = scene3dMeshAddBox(&floor, lo, hi, kFloor, SCENE3D_FACE_UP);
   if (ok) {
-    scene->chunk[0] = scene3dGpuMeshCreate(gpu, &floor);
+    scene->chunk[0] = shotMeshAs(gpu, &floor, SCENE3D_VRAM_GROUND);
     ok = scene->chunk[0] != NULL;
   }
   scene3dMeshFree(&floor);
@@ -2295,6 +2322,7 @@ typedef struct Options {
   int         msaa;
   float       fogStart, fogEnd;
   bool        selftest;
+  bool        vram;       /* print the 3D view's video memory count */
   bool        compose;
   int         scene;      /* SCENE_* */
   const char *map;        /* a map file, or NULL */
@@ -2888,6 +2916,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--compose") == 0) {
       o->compose = true;
+      continue;
+    }
+    if (strcmp(arg, "--vram") == 0) {
+      o->vram = true;
       continue;
     }
     if (strcmp(arg, "--tiles") == 0) {
@@ -5718,7 +5750,7 @@ static bool playGroundBuildHere(PlayGround *g, Scene3dGpu *gpu,
                     : SCENE3D_GROUND_STYLE_PAINTED);
   if (!ok) return false;
   if (scene->chunk[index] == NULL) {
-    scene->chunk[index] = scene3dGpuMeshCreate(gpu, &g->mesh);
+    scene->chunk[index] = shotMeshAs(gpu, &g->mesh, SCENE3D_VRAM_GROUND);
     ok = scene->chunk[index] != NULL;
   } else {
     ok = scene3dGpuMeshUpdate(gpu, scene->chunk[index], &g->mesh);
@@ -6752,11 +6784,13 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       }
       shotBuildAtlas(&atlas, sheetW, sheetH);
       scene3dGroundSetMiniature(gLook.style == SCENE3D_STYLE_MINIATURE);
+      Scene3dVramKind vramWas = scene3dGpuVramUse(gpu, SCENE3D_VRAM_GROUND);
       scene.atlasTex = o->plain
                            ? scene3dGpuTextureCreate(gpu, sheetPixels, sheetW,
                                                      sheetH, false)
                            : scene3dGpuTextureCreateAtlas(
                                  gpu, sheetPixels, sheetW, sheetH, TILE_SIZE_X);
+      scene3dGpuVramUse(gpu, vramWas);
       ok = scene.atlasTex != NULL &&
            mapSceneBuildGround(gpu, &scene, om, o->tiles ? &atlas : NULL);
     }
@@ -6856,11 +6890,13 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       shotBuildAtlas(&atlas, sheetW, sheetH);
       /* The miniature look builds its own buildings, wrecks and rubble. */
       scene3dGroundSetMiniature(gLook.style == SCENE3D_STYLE_MINIATURE);
+      Scene3dVramKind vramWas = scene3dGpuVramUse(gpu, SCENE3D_VRAM_GROUND);
       scene.atlasTex = o->plain
                            ? scene3dGpuTextureCreate(gpu, sheetPixels, sheetW,
                                                      sheetH, false)
                            : scene3dGpuTextureCreateAtlas(
                                  gpu, sheetPixels, sheetW, sheetH, TILE_SIZE_X);
+      scene3dGpuVramUse(gpu, vramWas);
       ok = ok && scene.atlasTex != NULL &&
            mapSceneBuildGround(gpu, &scene, om, o->tiles ? &atlas : NULL);
       if (ok && o->lean != NULL) ok = leanGround(om, o->tiles);
@@ -6964,6 +7000,19 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
            (unsigned)stats.triangles, stats.draws, stats.blendedDraws,
            stats.thinnedDraws,
            (unsigned)stats.shadowTriangles, stats.shadowDraws, stats.leftOut);
+    if (o->vram) {
+      /* What the drawer has asked the GPU for now, by kind, and the most at
+       * any time since the program started (scene3d_vram.h). */
+      Scene3dVramFigures vram;
+      scene3dVramGet(&vram);
+      printf("vram: %.1f MB now, %.1f MB at most;",
+             (double)vram.total / 1048576.0, (double)vram.peak / 1048576.0);
+      for (int k = 0; k < SCENE3D_VRAM_KINDS; k++) {
+        printf(" %s %.2f MB (%u)%s", scene3dVramKindName((Scene3dVramKind)k),
+               (double)vram.bytes[k] / 1048576.0, (unsigned)vram.count[k],
+               k + 1 < SCENE3D_VRAM_KINDS ? "," : "\n");
+      }
+    }
   }
   mapSceneFree(gpu, &scene);
   playModelsFree(gpu);

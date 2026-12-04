@@ -3599,6 +3599,24 @@
 #define STR_DLGSYSINFO_MEM_SWAMP                 2796
 #define STR_DLGSYSINFO_MEM_GRASS                 2797
 
+/* System Info panel — the Graphics card block. Bare nouns as the Memory
+ * block's are. The 3D view's own count of the video memory it asked for,
+ * its tooltip, and the kinds it is made of. */
+#define STR_DLGSYSINFO_GPU                       4201
+#define STR_DLGSYSINFO_VRAM3D                    4202
+#define STR_DLGSYSINFO_VRAM3D_TIP                4203
+#define STR_DLGSYSINFO_VRAM_GROUND               4204
+#define STR_DLGSYSINFO_VRAM_MODELS               4205
+#define STR_DLGSYSINFO_VRAM_SKIN                 4206
+#define STR_DLGSYSINFO_VRAM_SHADOW               4207
+#define STR_DLGSYSINFO_VRAM_TARGETS              4208
+#define STR_DLGSYSINFO_VRAM_EFFECTS              4209
+#define STR_DLGSYSINFO_VRAM_UPLOADS              4210
+#define STR_DLGSYSINFO_VRAM_OTHER                4211
+/* The 3D benchmark's column of the most video memory the 3D view asked for
+ * during a run. */
+#define STR_BENCH3D_COL_VRAM                     4212
+
 /* The Scenario Text window: the status line and the announcement a
  * scenario or mod shows, in a window the player moves and resizes. 2905 to
  * 2908 were the free ids between the ranges other changes had taken. */

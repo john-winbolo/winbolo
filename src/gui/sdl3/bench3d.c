@@ -271,6 +271,7 @@ static void rowCell(const Bench3dResult *r, int col, bool grouped, char *out,
       break;
     }
     case BENCH3D_COL_READY:     snprintf(out, cap, "%.1f", (double)r->readyS); break;
+    case BENCH3D_COL_VRAM:      snprintf(out, cap, "%.0f", (double)r->vramMb); break;
     default:                    break;
   }
 }

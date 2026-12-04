@@ -5900,6 +5900,13 @@ int run_scene3d_lean_muzzle(void);
 int run_scene3d_lean_pause(void);
 int run_scene3d_lean_pivot(void);
 int run_scene3d_ground_chimney_smoke(void);
+/* The 3D view's count of the video memory it asks for: a texture's bytes,
+ * the count kept balanced by kind, and the render targets of one size by
+ * hand (test_scene3d_vram.c). */
+int run_scene3d_vram_texture_bytes(void);
+int run_scene3d_vram_formats(void);
+int run_scene3d_vram_balance(void);
+int run_scene3d_vram_targets(void);
 /* A piece's part names: its colour classes, rims, parapet and choices, read
  * from its file and taken by the ground (test_scene3d_pieces.c). */
 int run_scene3d_piece_parts(void);

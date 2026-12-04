@@ -141,6 +141,9 @@ typedef struct Bench3dResult {
   float triangles;  /* triangles a frame, average */
   float draws;      /* draw calls a frame, average */
   float readyS;     /* from the run's start to its first picture */
+  float vramMb;     /* the most video memory the 3D view asked for during
+                       the run, in MB (scene3d_vram.h), from getting ready
+                       to the end */
 } Bench3dResult;
 
 /* The columns, in order. */
@@ -157,7 +160,8 @@ typedef struct Bench3dResult {
 #define BENCH3D_COL_TRIANGLES 10
 #define BENCH3D_COL_DRAWS     11
 #define BENCH3D_COL_READY     12
-#define BENCH3D_COLS          13
+#define BENCH3D_COL_VRAM      13
+#define BENCH3D_COLS          14
 
 /* A row's cell as the table shows it: "1920x1080", a name, or a figure
  * ("123.4"); "-" for a figure of a row with none. Triangles and draws are

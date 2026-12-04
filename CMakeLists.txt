@@ -3438,6 +3438,9 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_prep.c
     src/gui/sdl3/scene3d/scene3d_shared_table.c
     src/gui/sdl3/scene3d/scene3d_detail.c
+    # The count of the video memory the 3D view asks for; its make and
+    # release calls go to SDL, the rest is plain arithmetic.
+    src/gui/sdl3/scene3d/scene3d_vram.c
 )
 # scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
 # the model table and the camera, and turns an overview snapshot into a
@@ -5792,6 +5795,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_chimney.c
     tests/unit/test_scene3d_pause.c
     tests/unit/test_scene3d_lean.c
+    tests/unit/test_scene3d_vram.c
 )
 
 if(WB_NETDEBUG)
@@ -9063,6 +9067,10 @@ set(_unit_test_names
     scene3d_lean_pause
     scene3d_lean_pivot
     scene3d_ground_chimney_smoke
+    scene3d_vram_texture_bytes
+    scene3d_vram_formats
+    scene3d_vram_balance
+    scene3d_vram_targets
     scene3d_piece_parts
     scene3d_ground_capture
     skin_scene3d_cover

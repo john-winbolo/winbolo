@@ -274,6 +274,7 @@ int run_bench3d_text(void) {
     rows[0].triangles = 123456.4f;
     rows[0].draws = 87.6f;
     rows[0].readyS = 2.25f;
+    rows[0].vramMb = 211.6f;
     row(&rows[1], 3840, 2160, "Mini | Paint, v2", "Ultra");
     rows[1].ok = true;
     rows[1].stats.avgFps = 30.0f;
@@ -286,6 +287,7 @@ int run_bench3d_text(void) {
     rows[1].triangles = 1000000.0f;
     rows[1].draws = 300.0f;
     rows[1].readyS = 10.0f;
+    rows[1].vramMb = 1536.0f;
     row(&rows[2], 1920, 1080, "Alien", "High");
     rows[2].ok = false;
     snprintf(rows[2].error, sizeof rows[2].error, "stopped");
@@ -293,7 +295,7 @@ int run_bench3d_text(void) {
     static const char *const cols[BENCH3D_COLS] = {
         "Resolution", "Skin", "Quality", "Average fps", "Min fps",
         "Max fps", "1% low fps", "Median ms", "CPU ms", "Wait ms",
-        "Triangles", "Draws", "Ready s",
+        "Triangles", "Draws", "Ready s", "VRAM MB",
     };
     Bench3dHeader h;
     memset(&h, 0, sizeof h);
@@ -310,11 +312,11 @@ int run_bench3d_text(void) {
         "- GPU: llvmpipe (vulkan)\n"
         "- Scene: Everard Island, static scene\n"
         "\n"
-        "| Resolution | Skin              | Quality | Average fps | Min fps | Max fps | 1% low fps | Median ms | CPU ms | Wait ms | Triangles | Draws | Ready s |\n"
-        "|------------|-------------------|---------|------------:|--------:|--------:|-----------:|----------:|-------:|--------:|----------:|------:|--------:|\n"
-        "| 1280x800   | Default           | Low     |       143.2 |    61.5 |   210.0 |       98.0 |      6.88 |   1.23 |    3.50 |   123,456 |    88 |     2.2 |\n"
-        "| 3840x2160  | Mini \\| Paint, v2 | Ultra   |        30.0 |    20.0 |    40.0 |       22.5 |     33.33 |   2.00 |   25.00 | 1,000,000 |   300 |    10.0 |\n"
-        "| 1920x1080  | Alien             | High    |     stopped |       - |       - |          - |         - |      - |       - |         - |     - |       - |\n";
+        "| Resolution | Skin              | Quality | Average fps | Min fps | Max fps | 1% low fps | Median ms | CPU ms | Wait ms | Triangles | Draws | Ready s | VRAM MB |\n"
+        "|------------|-------------------|---------|------------:|--------:|--------:|-----------:|----------:|-------:|--------:|----------:|------:|--------:|--------:|\n"
+        "| 1280x800   | Default           | Low     |       143.2 |    61.5 |   210.0 |       98.0 |      6.88 |   1.23 |    3.50 |   123,456 |    88 |     2.2 |     212 |\n"
+        "| 3840x2160  | Mini \\| Paint, v2 | Ultra   |        30.0 |    20.0 |    40.0 |       22.5 |     33.33 |   2.00 |   25.00 | 1,000,000 |   300 |    10.0 |    1536 |\n"
+        "| 1920x1080  | Alien             | High    |     stopped |       - |       - |          - |         - |      - |       - |         - |     - |       - |       - |\n";
     char md[4096];
     size_t need = bench3dFormatMarkdown(&h, cols, rows, 3, md, sizeof md);
     UT_ASSERT_MSG(strcmp(md, wantMd) == 0, "markdown was:\n%s", md);
@@ -333,10 +335,10 @@ int run_bench3d_text(void) {
         "Scene,\"Everard Island, static scene\"\n"
         "\n"
         /* Numbers not grouped, so a spreadsheet reads them as numbers. */
-        "Resolution,Skin,Quality,Average fps,Min fps,Max fps,1% low fps,Median ms,CPU ms,Wait ms,Triangles,Draws,Ready s,Error\n"
-        "1280x800,Default,Low,143.2,61.5,210.0,98.0,6.88,1.23,3.50,123456,88,2.2,\n"
-        "3840x2160,\"Mini | Paint, v2\",Ultra,30.0,20.0,40.0,22.5,33.33,2.00,25.00,1000000,300,10.0,\n"
-        "1920x1080,Alien,High,,,,,,,,,,,stopped\n";
+        "Resolution,Skin,Quality,Average fps,Min fps,Max fps,1% low fps,Median ms,CPU ms,Wait ms,Triangles,Draws,Ready s,VRAM MB,Error\n"
+        "1280x800,Default,Low,143.2,61.5,210.0,98.0,6.88,1.23,3.50,123456,88,2.2,212,\n"
+        "3840x2160,\"Mini | Paint, v2\",Ultra,30.0,20.0,40.0,22.5,33.33,2.00,25.00,1000000,300,10.0,1536,\n"
+        "1920x1080,Alien,High,,,,,,,,,,,,stopped\n";
     char csv[4096];
     size_t csvNeed = bench3dFormatCsv(&h, cols, "Error", rows, 3, csv, sizeof csv);
     UT_ASSERT_MSG(strcmp(csv, wantCsv) == 0, "csv was:\n%s", csv);

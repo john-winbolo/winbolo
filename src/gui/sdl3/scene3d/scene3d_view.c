@@ -970,8 +970,10 @@ bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
   if (v == NULL || rgba == NULL || width <= 0 || height <= 0 || scale < 1) {
     return false;
   }
+  Scene3dVramKind vramWas = scene3dGpuVramUse(v->gpu, SCENE3D_VRAM_GROUND);
   Scene3dGpuTexture *tex = scene3dGpuTextureCreateAtlas(
       v->gpu, rgba, width, height, 16 * scale);
+  scene3dGpuVramUse(v->gpu, vramWas);
   if (tex == NULL) {
     return false;
   }
@@ -1271,6 +1273,7 @@ static const ViewTexture *viewTexture(Scene3dView *v,
    * it. */
   memset(t, 0, sizeof *t);
   t->id = image->id;
+  Scene3dVramKind vramWas = scene3dGpuVramUse(v->gpu, SCENE3D_VRAM_SKIN);
   t->texture = scene3dGpuTextureCreateModel(v->gpu, image->rgba, image->width,
                                             image->height);
   if (t->texture != NULL && image->normal != NULL) {
@@ -1281,6 +1284,7 @@ static const ViewTexture *viewTexture(Scene3dView *v,
     t->finish = scene3dGpuTextureCreateModel(v->gpu, image->finish,
                                              image->width, image->height);
   }
+  scene3dGpuVramUse(v->gpu, vramWas);
   t->normalScale = image->normalScale;
   return t;
 }
@@ -1327,7 +1331,9 @@ static void viewSetChunkImages(Scene3dView *v, ViewChunkImages **slot,
       /* What it holds already. */
       scene3dGpuMeshOrderFree(order);
     } else if (mesh == NULL) {
+      Scene3dVramKind vramWas = scene3dGpuVramUse(v->gpu, SCENE3D_VRAM_GROUND);
       mesh = scene3dGpuMeshCreateOrdered(v->gpu, &built->mesh[i], order);
+      scene3dGpuVramUse(v->gpu, vramWas);
     } else if (!scene3dGpuMeshUpdateOrdered(v->gpu, mesh, &built->mesh[i],
                                             order)) {
       images->hashKnown[kept] = false;
@@ -1417,7 +1423,9 @@ static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
   }
   const ViewTexture *maps = image.id != 0 ? viewTexture(v, &image) : NULL;
   Scene3dGpuTexture *tex = maps != NULL ? maps->texture : NULL;
+  Scene3dVramKind vramWas = scene3dGpuVramUse(v->gpu, SCENE3D_VRAM_MODELS);
   Scene3dGpuMesh *mesh = scene3dGpuMeshCreate(v->gpu, &v->scratch);
+  scene3dGpuVramUse(v->gpu, vramWas);
   if (mesh == NULL) {
     return NULL;
   }
@@ -1914,7 +1922,9 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
       for (int i = 0; i < v->scratchImages.count; i++) {
         hash[i] = scene3dGroundMeshHash(&v->scratchImages.mesh[i]);
       }
+      Scene3dVramKind vramWas = scene3dGpuVramUse(v->gpu, SCENE3D_VRAM_GROUND);
       v->chunk[index] = scene3dGpuMeshCreate(v->gpu, &v->scratch);
+      scene3dGpuVramUse(v->gpu, vramWas);
       v->chunkHash[index] = scene3dGroundMeshHash(&v->scratch);
       v->chunkHashKnown[index] = v->chunk[index] != NULL;
       viewSetChunkImages(v, &v->chunkImages[index], &v->scratchImages, hash,
@@ -1952,8 +1962,10 @@ static void viewTakeChunks(Scene3dView *v) {
     int index = SCENE3D_CHUNK_INDEX(built->chunkX, built->chunkY);
     v->building[index] = 0;
     if (built->ok && v->chunk[index] == NULL) {
+      Scene3dVramKind vramWas = scene3dGpuVramUse(v->gpu, SCENE3D_VRAM_GROUND);
       v->chunk[index] = scene3dGpuMeshCreateOrdered(
           v->gpu, &built->mesh, (Scene3dGpuMeshOrder *)built->meshPrepared);
+      scene3dGpuVramUse(v->gpu, vramWas);
       built->meshPrepared = NULL;
       v->chunkHash[index] = built->meshHash;
       v->chunkHashKnown[index] = v->chunk[index] != NULL;
@@ -2084,7 +2096,9 @@ static void viewBuildSubstitutes(Scene3dView *v, const OverviewMap *om,
       continue;
     }
     if (v->subChunk[index] == NULL) {
+      Scene3dVramKind vramWas = scene3dGpuVramUse(v->gpu, SCENE3D_VRAM_GROUND);
       v->subChunk[index] = scene3dGpuMeshCreate(v->gpu, &v->scratch);
+      scene3dGpuVramUse(v->gpu, vramWas);
     } else {
       scene3dGpuMeshUpdate(v->gpu, v->subChunk[index], &v->scratch);
     }
@@ -2943,7 +2957,10 @@ static void viewDrawBeams(Scene3dView *v, const OverviewMap *om,
                               (float)step / (float)SCENE3D_BEAM_STEPS)) {
           continue;
         }
+        Scene3dVramKind vramWas =
+            scene3dGpuVramUse(v->gpu, SCENE3D_VRAM_MODELS);
         *mesh = scene3dGpuMeshCreate(v->gpu, &v->scratch);
+        scene3dGpuVramUse(v->gpu, vramWas);
         if (*mesh == NULL) {
           continue;
         }
@@ -3859,7 +3876,9 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   proj[14] = nearZ / (nearZ - farZ);
   proj[15] = 1.0f;
 
+  Scene3dVramKind vramWas = scene3dGpuVramUse(v->gpu, SCENE3D_VRAM_GROUND);
   Scene3dGpuMesh *mesh = scene3dGpuMeshCreate(v->gpu, &v->scratch);
+  scene3dGpuVramUse(v->gpu, vramWas);
   if (mesh == NULL) {
     return false;
   }
@@ -4118,8 +4137,10 @@ bool scene3dViewSetTankPicture(Scene3dView *v, int playerNum,
   if (rgba == NULL || v->gpu == NULL) {
     return rgba == NULL;
   }
+  Scene3dVramKind vramWas = scene3dGpuVramUse(v->gpu, SCENE3D_VRAM_SKIN);
   v->tankPicture[playerNum] = scene3dGpuTextureCreateModel(
       v->gpu, rgba, SCENE3D_TANK_PICTURE_W, SCENE3D_TANK_PICTURE_H);
+  scene3dGpuVramUse(v->gpu, vramWas);
   return v->tankPicture[playerNum] != NULL;
 }
 

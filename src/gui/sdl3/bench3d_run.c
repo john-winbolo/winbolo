@@ -37,6 +37,7 @@
 #include "skin_source.h"
 #include "scene3d/scene3d_view.h"
 #include "../lang.h"
+#include "scene3d/scene3d_vram.h"
 
 /* Where a run is. */
 #define RUN_IDLE     0
@@ -192,6 +193,27 @@ static void addRow(void) {
   r->triangles = (float)(s_run.triangles / drawn);
   r->draws = (float)(s_run.draws / drawn);
   r->readyS = s_run.readyS;
+  Scene3dVramFigures vram;
+  scene3dVramGet(&vram);
+  r->vramMb = (float)((double)vram.markPeak / (1024.0 * 1024.0));
+  /* What the figure is made of at the run's end, for the log. */
+  char parts[512];
+  size_t used = 0;
+  parts[0] = '\0';
+  for (int k = 0; k < SCENE3D_VRAM_KINDS && used < sizeof parts; k++) {
+    int n = SDL_snprintf(parts + used, sizeof parts - used, "%s%s %.1f",
+                         k > 0 ? ", " : "",
+                         scene3dVramKindName((Scene3dVramKind)k),
+                         (double)vram.bytes[k] / (1024.0 * 1024.0));
+    if (n < 0) break;
+    used += (size_t)n;
+  }
+  SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+              "3D benchmark: %dx%d %s %s video memory (3D view) peak %.1f MB, "
+              "at the end %.1f MB: %s (MB)",
+              spec->width, spec->height, spec->skinName, spec->qualityName,
+              (double)vram.markPeak / (1024.0 * 1024.0),
+              (double)vram.total / (1024.0 * 1024.0), parts);
 }
 
 /* Makes skin id the active one for the run, if it is not already. False
@@ -244,6 +266,9 @@ static void beginRun(void) {
     s_run.lastPresentNs = 0;
     s_run.lastT = 0.0f;
     s_run.readyS = 0.0f;
+    /* The run's peak video memory counts from here, the scene's making
+       included. */
+    scene3dVramMark();
     if (!s_run.haveMap) {
       addErrorRow(s_run.texts.noMap);
       continue;

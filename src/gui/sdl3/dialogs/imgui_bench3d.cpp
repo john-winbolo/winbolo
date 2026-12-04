@@ -305,6 +305,7 @@ static void fillColumns(const char *cols[BENCH3D_COLS]) {
     cols[BENCH3D_COL_TRIANGLES] = langGetText(STR_BENCH3D_COL_TRIANGLES);
     cols[BENCH3D_COL_DRAWS]     = langGetText(STR_BENCH3D_COL_DRAWS);
     cols[BENCH3D_COL_READY]     = langGetText(STR_BENCH3D_COL_READY);
+    cols[BENCH3D_COL_VRAM]      = langGetText(STR_BENCH3D_COL_VRAM);
 }
 
 /* The results as Markdown (csv false) or CSV. */

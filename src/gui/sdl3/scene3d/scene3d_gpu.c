@@ -71,6 +71,7 @@
 #include "scene3d_palette.h"
 #include "scene3d_reveal.h"
 #include "scene3d_shaders.inc"
+#include "scene3d_vram.h"
 
 /* Pipelines are picked by the draw's flags: bit 0 two-sided, bit 1 blend. */
 #define SCENE3D_PIPELINE_COUNT 4
@@ -658,6 +659,9 @@ struct Scene3dGpu {
   bool                    palettePushed;  /* into the frame's command
                                              buffer */
   bool                    palettePushedShadow; /* into the shadow map's */
+  /* The kind of video memory the meshes and textures made now are counted
+   * as (scene3d_vram.h); a mesh keeps the kind it was made with. */
+  Scene3dVramKind         vramKind;
 };
 
 /* One blended draw waiting for the frame's end. */
@@ -732,6 +736,7 @@ struct Scene3dGpuMesh {
   Scene3dVertex *soft;
   Uint32         softCount;
   bool           softUv;      /* some of them have texture coordinates */
+  Scene3dVramKind vramKind;   /* what its buffers are counted as */
 };
 
 /* The most see-through triangles a mesh may have and still be batched; at
@@ -826,7 +831,7 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
     SDL_zero(tbInfo);
     tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     tbInfo.size = size;
-    transfer = SDL_CreateGPUTransferBuffer(gpu->device, &tbInfo);
+    transfer = scene3dVramCreateTransfer(gpu->device, &tbInfo);
     if (transfer == NULL) {
       SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: transfer buffer: %s",
                    SDL_GetError());
@@ -841,7 +846,7 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
     if (tbInfo.size < 65536u) tbInfo.size = 65536u;
     if (tbInfo.size > SCENE3D_TRANSFER_KEEP) tbInfo.size = SCENE3D_TRANSFER_KEEP;
     SDL_GPUTransferBuffer *grown =
-        SDL_CreateGPUTransferBuffer(gpu->device, &tbInfo);
+        scene3dVramCreateTransfer(gpu->device, &tbInfo);
     if (grown == NULL) {
       SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: transfer buffer: %s",
                    SDL_GetError());
@@ -849,7 +854,7 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
     }
     gpu->transfersMade++;
     /* A copy already recorded keeps the old one alive until it is done. */
-    SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
+    scene3dVramReleaseTransfer(gpu->device, gpu->transfer);
     gpu->transfer = grown;
     gpu->transferBytes = tbInfo.size;
   }
@@ -858,7 +863,7 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
   if (mapped == NULL) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: map transfer buffer: %s",
                  SDL_GetError());
-    if (ownTransfer) SDL_ReleaseGPUTransferBuffer(gpu->device, transfer);
+    if (ownTransfer) scene3dVramReleaseTransfer(gpu->device, transfer);
     return false;
   }
   SDL_memcpy(mapped, bytes, size);
@@ -902,7 +907,7 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
                  SDL_GetError());
   }
   /* The copy recorded keeps it alive until the GPU has run it. */
-  if (ownTransfer) SDL_ReleaseGPUTransferBuffer(gpu->device, transfer);
+  if (ownTransfer) scene3dVramReleaseTransfer(gpu->device, transfer);
   return ok;
 }
 
@@ -930,14 +935,14 @@ static bool scene3dUploadBatch(Scene3dGpu *gpu, Uint32 size,
     tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     tbInfo.size = size * 2u;
     SDL_GPUTransferBuffer *grown =
-        SDL_CreateGPUTransferBuffer(gpu->device, &tbInfo);
+        scene3dVramCreateTransfer(gpu->device, &tbInfo);
     if (grown == NULL) {
       SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: transfer buffer: %s",
                    SDL_GetError());
       return false;
     }
     gpu->transfersMade++;
-    SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->batchTransfer);
+    scene3dVramReleaseTransfer(gpu->device, gpu->batchTransfer);
     gpu->batchTransfer = grown;
     gpu->batchTransferBytes = tbInfo.size;
   }
@@ -1419,10 +1424,11 @@ static bool makingFinish(Scene3dGpuMaking *m) {
   texInfo.height = 1;
   texInfo.layer_count_or_depth = 1;
   texInfo.num_levels = 1;
-  gpu->white = SDL_CreateGPUTexture(device, &texInfo);
+  gpu->white = scene3dVramCreateTexture(device, &texInfo, SCENE3D_VRAM_OTHER);
   /* The same as a set of ground images with one layer. */
   texInfo.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
-  gpu->groundNone = SDL_CreateGPUTexture(device, &texInfo);
+  gpu->groundNone = scene3dVramCreateTexture(
+      device, &texInfo, SCENE3D_VRAM_OTHER);
 
   static const Uint8 whitePixel[4] = {255, 255, 255, 255};
   bool ok = (gpu->samplerNearest != NULL && gpu->samplerLinear != NULL &&
@@ -1632,8 +1638,8 @@ static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples,
 
 /* What a drawer made for itself: its frames' images, buffers and lists. */
 static void scene3dGpuReleaseOwn(Scene3dGpu *gpu) {
-  SDL_ReleaseGPUTexture(gpu->device, gpu->groundImages);
-  SDL_ReleaseGPUTexture(gpu->device, gpu->floodMap);
+  scene3dVramReleaseTexture(gpu->device, gpu->groundImages);
+  scene3dVramReleaseTexture(gpu->device, gpu->floodMap);
   gpu->floodMap = NULL;
   SDL_free(gpu->floodTexels);
   gpu->floodTexels = NULL;
@@ -1641,12 +1647,12 @@ static void scene3dGpuReleaseOwn(Scene3dGpu *gpu) {
   scene3dGpuTextureDestroy(gpu, gpu->skyImages[0]);
   scene3dGpuTextureDestroy(gpu, gpu->skyImages[1]);
   for (int i = 0; i < SCENE3D_SHADOW_SIZES; i++) {
-    SDL_ReleaseGPUTexture(gpu->device, gpu->shadowMaps[i]);
+    scene3dVramReleaseTexture(gpu->device, gpu->shadowMaps[i]);
   }
   scene3dGpuMeshDestroy(gpu, gpu->marksMesh);
-  SDL_ReleaseGPUBuffer(gpu->device, gpu->batchBuffer);
-  SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
-  SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->batchTransfer);
+  scene3dVramReleaseBuffer(gpu->device, gpu->batchBuffer);
+  scene3dVramReleaseTransfer(gpu->device, gpu->transfer);
+  scene3dVramReleaseTransfer(gpu->device, gpu->batchTransfer);
   SDL_free(gpu->batchVerts);
   SDL_free(gpu->kept);
   SDL_free(gpu->groups);
@@ -1678,8 +1684,8 @@ static void scene3dGpuReleaseBuilt(Scene3dGpu *gpu) {
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerLinear);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerAtlas);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerModel);
-  SDL_ReleaseGPUTexture(gpu->device, gpu->white);
-  SDL_ReleaseGPUTexture(gpu->device, gpu->groundNone);
+  scene3dVramReleaseTexture(gpu->device, gpu->white);
+  scene3dVramReleaseTexture(gpu->device, gpu->groundNone);
 }
 
 /* ---- what the drawers on one device share ---- */
@@ -1945,6 +1951,15 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   SDL_free(gpu);
 }
 
+Scene3dVramKind scene3dGpuVramUse(Scene3dGpu *gpu, Scene3dVramKind kind) {
+  if (gpu == NULL) {
+    return SCENE3D_VRAM_OTHER;
+  }
+  Scene3dVramKind was = gpu->vramKind;
+  gpu->vramKind = kind;
+  return was;
+}
+
 int scene3dGpuSamples(const Scene3dGpu *gpu) {
   return gpu != NULL ? scene3dSampleCountNumber(gpu->sampleCount) : 1;
 }
@@ -1957,7 +1972,8 @@ uint32_t scene3dGpuForcedQuality(const Scene3dGpu *gpu) {
  * grow so a mesh that gains a few triangles does not reallocate each time. */
 static bool scene3dMeshReserve(Scene3dGpu *gpu, SDL_GPUBuffer **buffer,
                                Uint32 *capacity, Uint32 needed,
-                               SDL_GPUBufferUsageFlags usage) {
+                               SDL_GPUBufferUsageFlags usage,
+                               Scene3dVramKind kind) {
   if (needed <= *capacity) {
     return true;
   }
@@ -1965,7 +1981,7 @@ static bool scene3dMeshReserve(Scene3dGpu *gpu, SDL_GPUBuffer **buffer,
   SDL_zero(info);
   info.usage = usage;
   info.size = needed + needed / 4;
-  SDL_GPUBuffer *grown = SDL_CreateGPUBuffer(gpu->device, &info);
+  SDL_GPUBuffer *grown = scene3dVramCreateBuffer(gpu->device, &info, kind);
   if (grown == NULL) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: mesh buffer: %s",
                  SDL_GetError());
@@ -1973,7 +1989,7 @@ static bool scene3dMeshReserve(Scene3dGpu *gpu, SDL_GPUBuffer **buffer,
   }
   gpu->buffersMade++;
   /* A frame already submitted keeps the old buffer alive until it is done. */
-  SDL_ReleaseGPUBuffer(gpu->device, *buffer);
+  scene3dVramReleaseBuffer(gpu->device, *buffer);
   *buffer = grown;
   *capacity = info.size;
   return true;
@@ -2243,9 +2259,11 @@ static bool scene3dMeshSend(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
   Uint32 vertexBytes = mesh->vertCount * (Uint32)sizeof(Scene3dVertex);
   Uint32 indexBytes = mesh->indexCount * (Uint32)sizeof(uint32_t);
   if (!scene3dMeshReserve(gpu, &gpuMesh->vertexBuffer, &gpuMesh->vertexBytes,
-                          vertexBytes, SDL_GPU_BUFFERUSAGE_VERTEX) ||
+                          vertexBytes, SDL_GPU_BUFFERUSAGE_VERTEX,
+                          gpuMesh->vramKind) ||
       !scene3dMeshReserve(gpu, &gpuMesh->indexBuffer, &gpuMesh->indexBytes,
-                          indexBytes, SDL_GPU_BUFFERUSAGE_INDEX)) {
+                          indexBytes, SDL_GPU_BUFFERUSAGE_INDEX,
+                          gpuMesh->vramKind)) {
     return false;
   }
   if (o == NULL || o->empty) {
@@ -2311,9 +2329,10 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
     gpuMesh->indexCount = 0;
     ok = scene3dMeshReserve(gpu, &gpuMesh->vertexBuffer,
                             &gpuMesh->vertexBytes, vertexBytes,
-                            SDL_GPU_BUFFERUSAGE_VERTEX) &&
+                            SDL_GPU_BUFFERUSAGE_VERTEX, gpuMesh->vramKind) &&
          scene3dMeshReserve(gpu, &gpuMesh->indexBuffer, &gpuMesh->indexBytes,
-                            indexBytes, SDL_GPU_BUFFERUSAGE_INDEX);
+                            indexBytes, SDL_GPU_BUFFERUSAGE_INDEX,
+                            gpuMesh->vramKind);
     if (ok) {
       order = scene3dGpuMeshOrderMake(mesh);
       ok = order != NULL && scene3dMeshSend(gpu, gpuMesh, mesh, order, into);
@@ -2348,6 +2367,7 @@ Scene3dGpuMesh *scene3dGpuMeshCreateOrdered(Scene3dGpu *gpu,
     scene3dGpuMeshOrderFree(order);
     return NULL;
   }
+  gpuMesh->vramKind = gpu->vramKind;
   if (!scene3dGpuMeshUpdateOrdered(gpu, gpuMesh, mesh, order)) {
     scene3dGpuMeshDestroy(gpu, gpuMesh);
     return NULL;
@@ -2363,6 +2383,7 @@ Scene3dGpuMesh *scene3dGpuMeshCreate(Scene3dGpu *gpu, const Scene3dMesh *mesh) {
   if (gpuMesh == NULL) {
     return NULL;
   }
+  gpuMesh->vramKind = gpu->vramKind;
   if (!scene3dGpuMeshUpdate(gpu, gpuMesh, mesh)) {
     scene3dGpuMeshDestroy(gpu, gpuMesh);
     return NULL;
@@ -2374,8 +2395,8 @@ void scene3dGpuMeshDestroy(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh) {
   if (gpu == NULL || gpuMesh == NULL) {
     return;
   }
-  SDL_ReleaseGPUBuffer(gpu->device, gpuMesh->vertexBuffer);
-  SDL_ReleaseGPUBuffer(gpu->device, gpuMesh->indexBuffer);
+  scene3dVramReleaseBuffer(gpu->device, gpuMesh->vertexBuffer);
+  scene3dVramReleaseBuffer(gpu->device, gpuMesh->indexBuffer);
   SDL_free(gpuMesh->soft);
   SDL_free(gpuMesh);
 }
@@ -2428,7 +2449,8 @@ static Scene3dGpuTexture *scene3dTextureCreateLevels(Scene3dGpu *gpu,
   info.height = (Uint32)height;
   info.layer_count_or_depth = 1;
   info.num_levels = (Uint32)levels;
-  texture->texture = SDL_CreateGPUTexture(gpu->device, &info);
+  texture->texture = scene3dVramCreateTexture(
+      gpu->device, &info, gpu->vramKind);
   texture->sampler = sampler;
   gpu->texturesMade++;
   bool ok = texture->texture != NULL &&
@@ -2515,7 +2537,7 @@ void scene3dGpuTextureDestroy(Scene3dGpu *gpu, Scene3dGpuTexture *texture) {
   if (gpu == NULL || texture == NULL) {
     return;
   }
-  SDL_ReleaseGPUTexture(gpu->device, texture->texture);
+  scene3dVramReleaseTexture(gpu->device, texture->texture);
   SDL_free(texture);
 }
 
@@ -2526,8 +2548,10 @@ bool scene3dGpuSetLitMap(Scene3dGpu *gpu, const uint8_t *rgba, bool squares) {
   }
   gpu->litSquares = squares;
   if (gpu->litMap == NULL) {
+    Scene3dVramKind was = scene3dGpuVramUse(gpu, SCENE3D_VRAM_GROUND);
     gpu->litMap = scene3dGpuTextureCreate(gpu, rgba, (int)side, (int)side,
                                           true);
+    scene3dGpuVramUse(gpu, was);
     return gpu->litMap != NULL;
   }
   /* The whole map at once, on a command buffer of its own handed to the GPU
@@ -2571,7 +2595,7 @@ bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
     return false;
   }
   /* A frame already handed over keeps the old images until it is done. */
-  SDL_ReleaseGPUTexture(gpu->device, gpu->groundImages);
+  scene3dVramReleaseTexture(gpu->device, gpu->groundImages);
   gpu->groundImages = NULL;
   for (int i = 0; i < SCENE3D_GPU_SURFACE_ROWS * 4; i++) {
     gpu->groundLayer[i / 4][i % 4] = -1.0f;
@@ -2594,7 +2618,8 @@ bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
   info.height = (Uint32)side;
   info.layer_count_or_depth = (Uint32)count;
   info.num_levels = (Uint32)levels;
-  SDL_GPUTexture *texture = SDL_CreateGPUTexture(gpu->device, &info);
+  SDL_GPUTexture *texture = scene3dVramCreateTexture(gpu->device, &info,
+                                                    SCENE3D_VRAM_GROUND);
   const size_t each = (size_t)side * (size_t)side * 4u;
   /* Every size of every layer, one after another, through one transfer
    * buffer of their own released as soon as the copy is recorded: the
@@ -2616,7 +2641,7 @@ bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
     SDL_zero(tbInfo);
     tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     tbInfo.size = (Uint32)total;
-    transfer = SDL_CreateGPUTransferBuffer(gpu->device, &tbInfo);
+    transfer = scene3dVramCreateTransfer(gpu->device, &tbInfo);
     mapped = transfer != NULL
                  ? SDL_MapGPUTransferBuffer(gpu->device, transfer, false)
                  : NULL;
@@ -2671,14 +2696,14 @@ bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
     ok = SDL_SubmitGPUCommandBuffer(cmd);
   }
   /* The copy recorded keeps it alive until the GPU has run it. */
-  SDL_ReleaseGPUTransferBuffer(gpu->device, transfer);
+  scene3dVramReleaseTransfer(gpu->device, transfer);
   SDL_free(a);
   SDL_free(b);
   if (!ok) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER,
                  "scene3d: ground images, %d of %dx%d: %s", count, side,
                  side, SDL_GetError());
-    SDL_ReleaseGPUTexture(gpu->device, texture);
+    scene3dVramReleaseTexture(gpu->device, texture);
     return false;
   }
   gpu->groundImages = texture;
@@ -2713,7 +2738,9 @@ bool scene3dGpuSetSkyImage(Scene3dGpu *gpu, int mark, const uint8_t *rgba,
   }
   /* Smooth, and from smaller copies of itself as it is drawn a few dozen
    * pixels across. */
+  Scene3dVramKind was = scene3dGpuVramUse(gpu, SCENE3D_VRAM_SKIN);
   gpu->skyImages[mark] = scene3dGpuTextureCreateModel(gpu, rgba, side, side);
+  scene3dGpuVramUse(gpu, was);
   return gpu->skyImages[mark] != NULL;
 }
 
@@ -2739,20 +2766,23 @@ Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
   info.layer_count_or_depth = 1;
   info.num_levels = 1;
   info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-  target->colour = SDL_CreateGPUTexture(gpu->device, &info);
+  target->colour = scene3dVramCreateTexture(
+      gpu->device, &info, SCENE3D_VRAM_TARGETS);
 
   bool ok = (target->colour != NULL);
   if (ok && gpu->sampleCount != SDL_GPU_SAMPLECOUNT_1) {
     info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
     info.sample_count = gpu->sampleCount;
-    target->msaaColour = SDL_CreateGPUTexture(gpu->device, &info);
+    target->msaaColour = scene3dVramCreateTexture(
+        gpu->device, &info, SCENE3D_VRAM_TARGETS);
     ok = (target->msaaColour != NULL);
   }
   if (ok) {
     info.format = gpu->depthFormat;
     info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     info.sample_count = gpu->sampleCount;
-    target->depth = SDL_CreateGPUTexture(gpu->device, &info);
+    target->depth = scene3dVramCreateTexture(
+        gpu->device, &info, SCENE3D_VRAM_TARGETS);
     ok = (target->depth != NULL);
   }
   if (!ok) {
@@ -2767,12 +2797,14 @@ Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
     info.format = SCENE3D_BRIGHT_FORMAT;
     info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    target->bright = SDL_CreateGPUTexture(gpu->device, &info);
+    target->bright = scene3dVramCreateTexture(
+        gpu->device, &info, SCENE3D_VRAM_TARGETS);
     bool all = target->bright != NULL;
     if (all && gpu->sampleCount != SDL_GPU_SAMPLECOUNT_1) {
       info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
       info.sample_count = gpu->sampleCount;
-      target->msaaBright = SDL_CreateGPUTexture(gpu->device, &info);
+      target->msaaBright = scene3dVramCreateTexture(
+          gpu->device, &info, SCENE3D_VRAM_TARGETS);
       all = target->msaaBright != NULL;
     }
     target->glowWidth = width / 4 > 0 ? width / 4 : 1;
@@ -2782,7 +2814,8 @@ Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
     info.width = (Uint32)target->glowWidth;
     info.height = (Uint32)target->glowHeight;
     for (int i = 0; all && i < 2; i++) {
-      target->glow[i] = SDL_CreateGPUTexture(gpu->device, &info);
+      target->glow[i] = scene3dVramCreateTexture(
+          gpu->device, &info, SCENE3D_VRAM_EFFECTS);
       all = target->glow[i] != NULL;
     }
     {
@@ -2791,7 +2824,8 @@ Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
       info.width = (Uint32)target->openWidth;
       info.height = (Uint32)target->openHeight;
       for (int i = 0; all && i < 2; i++) {
-        target->open[i] = SDL_CreateGPUTexture(gpu->device, &info);
+        target->open[i] = scene3dVramCreateTexture(
+            gpu->device, &info, SCENE3D_VRAM_EFFECTS);
         all = target->open[i] != NULL;
       }
     }
@@ -2801,19 +2835,20 @@ Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
       info.width = (Uint32)target->wideWidth;
       info.height = (Uint32)target->wideHeight;
       for (int i = 0; all && i < 2; i++) {
-        target->wide[i] = SDL_CreateGPUTexture(gpu->device, &info);
+        target->wide[i] = scene3dVramCreateTexture(
+            gpu->device, &info, SCENE3D_VRAM_EFFECTS);
         all = target->wide[i] != NULL;
       }
     }
     if (!all) {
-      SDL_ReleaseGPUTexture(gpu->device, target->bright);
-      SDL_ReleaseGPUTexture(gpu->device, target->msaaBright);
-      SDL_ReleaseGPUTexture(gpu->device, target->glow[0]);
-      SDL_ReleaseGPUTexture(gpu->device, target->glow[1]);
-      SDL_ReleaseGPUTexture(gpu->device, target->open[0]);
-      SDL_ReleaseGPUTexture(gpu->device, target->open[1]);
-      SDL_ReleaseGPUTexture(gpu->device, target->wide[0]);
-      SDL_ReleaseGPUTexture(gpu->device, target->wide[1]);
+      scene3dVramReleaseTexture(gpu->device, target->bright);
+      scene3dVramReleaseTexture(gpu->device, target->msaaBright);
+      scene3dVramReleaseTexture(gpu->device, target->glow[0]);
+      scene3dVramReleaseTexture(gpu->device, target->glow[1]);
+      scene3dVramReleaseTexture(gpu->device, target->open[0]);
+      scene3dVramReleaseTexture(gpu->device, target->open[1]);
+      scene3dVramReleaseTexture(gpu->device, target->wide[0]);
+      scene3dVramReleaseTexture(gpu->device, target->wide[1]);
       target->bright = target->msaaBright = NULL;
       target->glow[0] = target->glow[1] = NULL;
       target->open[0] = target->open[1] = NULL;
@@ -2827,23 +2862,23 @@ void scene3dGpuTargetDestroy(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
   if (gpu == NULL || target == NULL) {
     return;
   }
-  SDL_ReleaseGPUTexture(gpu->device, target->colour);
-  SDL_ReleaseGPUTexture(gpu->device, target->msaaColour);
-  SDL_ReleaseGPUTexture(gpu->device, target->depth);
-  SDL_ReleaseGPUTexture(gpu->device, target->bright);
-  SDL_ReleaseGPUTexture(gpu->device, target->msaaBright);
-  SDL_ReleaseGPUTexture(gpu->device, target->glow[0]);
-  SDL_ReleaseGPUTexture(gpu->device, target->glow[1]);
-  SDL_ReleaseGPUTexture(gpu->device, target->open[0]);
-  SDL_ReleaseGPUTexture(gpu->device, target->open[1]);
-  SDL_ReleaseGPUTexture(gpu->device, target->wide[0]);
-  SDL_ReleaseGPUTexture(gpu->device, target->wide[1]);
-  SDL_ReleaseGPUTexture(gpu->device, target->solid);
-  SDL_ReleaseGPUTexture(gpu->device, target->distance);
-  SDL_ReleaseGPUTexture(gpu->device, target->msaaDistance);
+  scene3dVramReleaseTexture(gpu->device, target->colour);
+  scene3dVramReleaseTexture(gpu->device, target->msaaColour);
+  scene3dVramReleaseTexture(gpu->device, target->depth);
+  scene3dVramReleaseTexture(gpu->device, target->bright);
+  scene3dVramReleaseTexture(gpu->device, target->msaaBright);
+  scene3dVramReleaseTexture(gpu->device, target->glow[0]);
+  scene3dVramReleaseTexture(gpu->device, target->glow[1]);
+  scene3dVramReleaseTexture(gpu->device, target->open[0]);
+  scene3dVramReleaseTexture(gpu->device, target->open[1]);
+  scene3dVramReleaseTexture(gpu->device, target->wide[0]);
+  scene3dVramReleaseTexture(gpu->device, target->wide[1]);
+  scene3dVramReleaseTexture(gpu->device, target->solid);
+  scene3dVramReleaseTexture(gpu->device, target->distance);
+  scene3dVramReleaseTexture(gpu->device, target->msaaDistance);
   for (int i = 0; i < 2; i++) {
-    SDL_ReleaseGPUTexture(gpu->device, target->sightSoft[i]);
-    SDL_ReleaseGPUTexture(gpu->device, target->focusSoft[i]);
+    scene3dVramReleaseTexture(gpu->device, target->sightSoft[i]);
+    scene3dVramReleaseTexture(gpu->device, target->focusSoft[i]);
   }
   SDL_free(target);
 }
@@ -2872,7 +2907,7 @@ bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
   tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
   tbInfo.size = size;
   SDL_GPUTransferBuffer *transfer =
-      SDL_CreateGPUTransferBuffer(gpu->device, &tbInfo);
+      scene3dVramCreateTransfer(gpu->device, &tbInfo);
   if (transfer == NULL) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: read pixels: %s",
                  SDL_GetError());
@@ -2915,7 +2950,7 @@ bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: read pixels: %s",
                  SDL_GetError());
   }
-  SDL_ReleaseGPUTransferBuffer(gpu->device, transfer);
+  scene3dVramReleaseTransfer(gpu->device, transfer);
   return ok;
 }
 
@@ -3515,7 +3550,8 @@ static void scene3dFloodMapSend(Scene3dGpu *gpu) {
     info.height = side;
     info.layer_count_or_depth = 1;
     info.num_levels = 1;
-    gpu->floodMap = SDL_CreateGPUTexture(gpu->device, &info);
+    gpu->floodMap = scene3dVramCreateTexture(gpu->device, &info,
+                                             SCENE3D_VRAM_GROUND);
     if (gpu->floodMap == NULL) {
       SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: flood map: %s",
                    SDL_GetError());
@@ -3615,7 +3651,8 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     solidInfo.layer_count_or_depth = 1;
     solidInfo.num_levels = 1;
     solidInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    target->solid = SDL_CreateGPUTexture(gpu->device, &solidInfo);
+    target->solid = scene3dVramCreateTexture(gpu->device, &solidInfo,
+                                             SCENE3D_VRAM_TARGETS);
     gpu->texturesMade++;
   }
   gpu->softPass = gpu->softPass && target->solid != NULL;
@@ -3635,15 +3672,17 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     info.layer_count_or_depth = 1;
     info.num_levels = 1;
     info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    target->distance = SDL_CreateGPUTexture(gpu->device, &info);
+    target->distance = scene3dVramCreateTexture(gpu->device, &info,
+                                                SCENE3D_VRAM_TARGETS);
     gpu->texturesMade++;
     if (target->distance != NULL && gpu->sampleCount != SDL_GPU_SAMPLECOUNT_1) {
       info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
       info.sample_count = gpu->sampleCount;
-      target->msaaDistance = SDL_CreateGPUTexture(gpu->device, &info);
+      target->msaaDistance = scene3dVramCreateTexture(gpu->device, &info,
+                                                      SCENE3D_VRAM_TARGETS);
       gpu->texturesMade++;
       if (target->msaaDistance == NULL) {
-        SDL_ReleaseGPUTexture(gpu->device, target->distance);
+        scene3dVramReleaseTexture(gpu->device, target->distance);
         target->distance = NULL;
       }
     }
@@ -4204,7 +4243,8 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       mapInfo.height = kShadowSize[want];
       mapInfo.layer_count_or_depth = 1;
       mapInfo.num_levels = 1;
-      gpu->shadowMaps[want] = SDL_CreateGPUTexture(gpu->device, &mapInfo);
+      gpu->shadowMaps[want] = scene3dVramCreateTexture(
+          gpu->device, &mapInfo, SCENE3D_VRAM_SHADOW);
       gpu->texturesMade++;
     }
     for (int i = 0; i < SCENE3D_SHADOW_SIZES && gpu->shadowMaps[want] == NULL;
@@ -4959,12 +4999,14 @@ static bool scene3dSoftBlur(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     info.layer_count_or_depth = 1;
     info.num_levels = 1;
     info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    pair[0] = SDL_CreateGPUTexture(gpu->device, &info);
-    pair[1] = SDL_CreateGPUTexture(gpu->device, &info);
+    pair[0] = scene3dVramCreateTexture(
+        gpu->device, &info, SCENE3D_VRAM_EFFECTS);
+    pair[1] = scene3dVramCreateTexture(
+        gpu->device, &info, SCENE3D_VRAM_EFFECTS);
     gpu->texturesMade += 2;
     if (pair[0] == NULL || pair[1] == NULL) {
-      SDL_ReleaseGPUTexture(gpu->device, pair[0]);
-      SDL_ReleaseGPUTexture(gpu->device, pair[1]);
+      scene3dVramReleaseTexture(gpu->device, pair[0]);
+      scene3dVramReleaseTexture(gpu->device, pair[1]);
       pair[0] = pair[1] = NULL;
       return false;
     }
@@ -5332,6 +5374,9 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
                           revision != gpu->marksRevision)) {
       if (gpu->marksMesh == NULL) {
         gpu->marksMesh = SDL_calloc(1, sizeof *gpu->marksMesh);
+        if (gpu->marksMesh != NULL) {
+          gpu->marksMesh->vramKind = SCENE3D_VRAM_GROUND;
+        }
       }
       if (gpu->marksMesh != NULL) {
         scene3dMeshUpload(gpu, gpu->marksMesh, marks, NULL,
@@ -5388,7 +5433,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
                       ? bytes * 2u
                       : SCENE3D_BATCH_BYTES_LEAST;
     if (!scene3dMeshReserve(gpu, &gpu->batchBuffer, &gpu->batchBytes, room,
-                            SDL_GPU_BUFFERUSAGE_VERTEX) ||
+                            SDL_GPU_BUFFERUSAGE_VERTEX, SCENE3D_VRAM_MODELS) ||
         !scene3dUploadBatch(gpu, bytes, scene3dLateCmd(gpu))) {
       gpu->batchCount = 0;
     }
