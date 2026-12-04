@@ -3166,7 +3166,12 @@ void sdl3DrawFlushOverviewInWindow(void) {
           continue;
         }
         if (i == OVERVIEW_HUD_MANSTATUS && !haveMan) continue;
-        if (i == OVERVIEW_HUD_VOICE && !voiceWanted) continue;
+        /* The microphone is never a piece. A piece is artwork that covers its
+           whole rect, so the backing is left out from under it. The
+           microphone is a glyph with nothing between its strokes, and left
+           out of the backing its square showed the map undarkened, as a
+           lighter box in the column. */
+        if (i == OVERVIEW_HUD_VOICE) continue;
         pieces[n].x = originX + hud.el[i].dstX;
         pieces[n].y = originY + hud.el[i].dstY;
         pieces[n].w = hud.el[i].dstW;
