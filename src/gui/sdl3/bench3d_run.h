@@ -21,12 +21,24 @@
  *Purpose:
  *  Draws the 3D view's benchmark runs one after another in
  *  the window that shows the Settings dialog, and times
- *  them. The scene is a map shipped with the game
+ *  them.
+ *
+ *  The runs play one of two things (bench3dRunSetSource).
+ *  The recorded game, which they play unless told otherwise:
+ *  a recording shipped with the game (bench3d_play.h), with
+ *  its tanks, shells, explosions, mines and flooding, played
+ *  through the embedded Log Viewer (bench3d_rec.h) a fixed
+ *  step a frame, so that every run draws the same frames. A
+ *  run of it is a number of frames, not a number of seconds.
+ *  Or the fixed scene: a map shipped with the game
  *  (BENCH3D_SCENE_PATH) drawn whole through a map preview's
- *  3D picture (map_preview_3d.h) held to a fixed scene:
- *  no game, no players, no network. The camera follows
- *  bench3dPathAt by the run's own time, and the view's clock
- *  starts at the same time on every run.
+ *  3D picture (map_preview_3d.h) held to a fixed scene: no
+ *  game, no players. The camera follows bench3dPathAt by the
+ *  run's own time, and the view's clock starts at the same
+ *  time on every run. When the recording cannot be played
+ *  (it is missing, this build cannot read it, or the lobby's
+ *  replay is open) the runs play the fixed scene instead and
+ *  bench3dRunPlayed says so. Neither uses the network.
  *
  *  Each run asks for its skin (the active skin, changed for
  *  the run alone and never saved), its quality (given to
@@ -59,6 +71,7 @@
 
 #include "bench3d.h"
 #include "scene3d/scene3d_detail.h"
+#include "bench3d_play.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -101,11 +114,38 @@ typedef struct Bench3dRunTexts {
 #define BENCH3D_READY_MAX_S   180
 #define BENCH3D_NO_PICTURE_S  3
 
+/* What the runs started next are asked to play: BENCH3D_SOURCE_RECORDING,
+ * as it is to begin with, or BENCH3D_SOURCE_SCENE. */
+void bench3dRunSetSource(int source);
+int  bench3dRunAskedSource(void);
+
 /* Starts count runs of the given length (BENCH3D_QUICK, _FULL or _CHECK), dropping
  * the results of any before. texts must last until the runs end. False,
- * with nothing started, for no runs or with runs already going. */
+ * with nothing started, for no runs or with runs already going. One run of
+ * one spec is one measured pass at a level: its figures are the one row of
+ * bench3dRunResults once bench3dRunActive is false again. */
 bool bench3dRunStart(SDL_Renderer *renderer, const Bench3dRunSpec *runs,
                      int count, int length, const Bench3dRunTexts *texts);
+
+/* What the last runs started played. */
+typedef struct Bench3dRunPlayed {
+  int  asked;    /* BENCH3D_SOURCE_* asked for */
+  int  source;   /* BENCH3D_SOURCE_* played: every row of the results */
+  int  why;      /* BENCH3D_REC_*: why not the recording, when it was asked
+                    for and source is the fixed scene */
+  char name[BENCH3D_PLAY_NAME];  /* the recording's name from its
+                                    description, "" for none */
+  Bench3dSpan span;              /* the frames of each run of the recording */
+} Bench3dRunPlayed;
+void bench3dRunPlayed(Bench3dRunPlayed *out);
+
+/* About how long that many runs of that length take when asked to play
+ * source, in seconds and in whole minutes (rounded up, at least 1 for any
+ * run at all): bench3dPlanSeconds for the fixed scene, and for the
+ * recording its frames at BENCH3D_SPAN_PLAN_FPS, from the spans its
+ * description gives. */
+int bench3dRunPlanSeconds(int runs, int length, int source);
+int bench3dRunPlanMinutes(int runs, int length, int source);
 
 /* Whether runs are going: the window shows them in place of the dialog. */
 bool bench3dRunActive(void);
@@ -136,7 +176,9 @@ typedef struct Bench3dRunStatus {
   int                   count;
   const Bench3dRunSpec *spec;
   bool                  ready;    /* false while getting ready */
-  float                 secondsLeft;  /* of this run, warm-up included */
+  float                 secondsLeft;  /* of this run, warm-up included; for
+                                         the recording, its frames left at
+                                         the pace of those drawn so far */
 } Bench3dRunStatus;
 bool bench3dRunStatus(Bench3dRunStatus *out);
 

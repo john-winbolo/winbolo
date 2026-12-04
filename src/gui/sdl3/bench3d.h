@@ -150,6 +150,7 @@ typedef struct Bench3dResult {
   float vramMb;     /* the most video memory the 3D view asked for during
                        the run, in MB (scene3d_vram.h), from getting ready
                        to the end */
+  int   source;     /* what the run played: BENCH3D_SOURCE_* (bench3d_play.h) */
 } Bench3dResult;
 
 /* The columns, in order. */
@@ -183,6 +184,10 @@ void bench3dFormatGrouped(double value, char *out, size_t cap);
 /* The last row with figures, or -1 for none: the run the summary line over
  * the table is of. */
 int bench3dLastFinished(const Bench3dResult *rows, int count);
+/* The same among the rows that played source (BENCH3D_SOURCE_*) alone: a run
+ * of the recorded game and a run of the fixed scene draw different things,
+ * and the figures of one are not set beside the last run of the other. */
+int bench3dLastFinishedOf(const Bench3dResult *rows, int count, int source);
 
 /* The lines above the table, each a label and its value. */
 #define BENCH3D_HEADER_MAX 8

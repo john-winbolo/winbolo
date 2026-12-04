@@ -166,6 +166,15 @@ static bool                s_haveRules = false;
 static bool s_boxHave = false;
 static int  s_box[4];
 
+/* A host's own camera (lv_view3dSetHostCamera) and the time its frames are
+ * drawn at (lv_view3dHostFrame), and where each tank it has followed was
+ * last seen. */
+static bool            s_hostOn = false;
+static LvView3dHostCam s_hostCam;
+static float           s_hostClock = 0.0f;
+static bool            s_hostSeen[LV_SCENE_MAX_TANKS];
+static float           s_hostLast[LV_SCENE_MAX_TANKS][3];
+
 /* The reel camera: how far down the slide it sits and how far back, how fast
  * it turns (radians a second), how long it stays with one tank, how long it
  * waits on one that has gone, how long it stays on a place it was sent to,
@@ -377,12 +386,16 @@ void lv_view3dReset(void) {
   s_lastNs = 0;
   scene3dReplayPaceReset(&s_pace);
   handoverForget();
+  /* A host's camera finds every tank afresh. */
+  memset(s_hostSeen, 0, sizeof s_hostSeen);
 }
 
 static void dropCapture(void);
 
 void lv_view3dShutdown(void) {
   handoverForget();
+  s_hostOn = false;
+  s_hostClock = 0.0f;
   dropCapture();
   dropMaker();
   scene3dViewDestroy(s_view);
@@ -957,6 +970,60 @@ static void moveFocus(int followSlot) {
   }
 }
 
+/* One end of a host's camera: the tank's place and the way it faces while it
+ * is on the map, where it was last seen while it is not, the middle of the
+ * land for one never seen; or the place given. */
+static void hostSubject(int slot, float x, float y, float heading,
+                        float out[3]) {
+  if (slot < 0 || slot >= LV_SCENE_MAX_TANKS) {
+    out[0] = x;
+    out[1] = y;
+    out[2] = heading;
+    return;
+  }
+  for (int i = 0; i < s_feed->tankCount; i++) {
+    const LvSceneTank *t = &s_feed->tanks[i];
+    if ((int)t->slot == slot) {
+      tankCentre(t, &s_hostLast[slot][0], &s_hostLast[slot][1]);
+      s_hostLast[slot][2] = scene3dEntityHeadingFromAngle(t->angle);
+      s_hostSeen[slot] = true;
+    }
+  }
+  if (!s_hostSeen[slot]) {
+    if (s_feed->haveLand) {
+      s_hostLast[slot][0] = (float)(s_feed->landX0 + s_feed->landX1 + 1) * 0.5f;
+      s_hostLast[slot][1] = (float)(s_feed->landY0 + s_feed->landY1 + 1) * 0.5f;
+    } else {
+      s_hostLast[slot][0] = s_hostLast[slot][1] = (float)MAP_ARRAY_SIZE * 0.5f;
+    }
+    s_hostLast[slot][2] = 0.0f;
+  }
+  out[0] = s_hostLast[slot][0];
+  out[1] = s_hostLast[slot][1];
+  out[2] = s_hostLast[slot][2];
+}
+
+/* Where a host's camera looks this frame. */
+static void moveHostFocus(void) {
+  const float turn = 6.2831853f;
+  float from[3], to[3];
+  float share = s_hostCam.share;
+  if (!(share > 0.0f)) share = 0.0f;
+  if (share > 1.0f) share = 1.0f;
+  hostSubject(s_hostCam.toSlot, s_hostCam.toX, s_hostCam.toY, s_hostCam.toHeading, to);
+  hostSubject(s_hostCam.fromSlot, s_hostCam.fromX, s_hostCam.fromY, s_hostCam.fromHeading,
+              from);
+  /* The facing goes round the short way. */
+  float swing = fmodf(to[2] - from[2], turn);
+  if (swing > turn * 0.5f) swing -= turn;
+  if (swing < -turn * 0.5f) swing += turn;
+  s_cam.x = from[0] + (to[0] - from[0]) * share;
+  s_cam.y = from[1] + (to[1] - from[1]) * share;
+  s_cam.heading = fmodf(from[2] + swing * share, turn);
+  if (s_cam.heading < 0.0f) s_cam.heading += turn;
+  s_haveFocus = true;
+}
+
 /* Draws the scene of the present moment at width x height pixels and returns
  * the view's picture, or NULL. dt is the time since the last picture; 0
  * draws everything exactly where the replayed world has it. world is the
@@ -1020,6 +1087,9 @@ static SDL_Texture *renderScene(int width, int height, float dt, float world) {
     }
     scene3dViewSetWorldStep(s_view, world >= 0.0f ? world : pace.world);
   }
+  if (s_hostOn) {
+    scene3dViewSetClock(s_view, s_hostClock);
+  }
   if (fed) {
     s_boxHave = s_feed->haveLand;
     s_box[0] = s_feed->landX0;
@@ -1034,22 +1104,31 @@ static SDL_Texture *renderScene(int width, int height, float dt, float world) {
   feedToMap();
   feedToLists(&lgms, &bullets);
   s_reelDt = dt;
-  moveFocus(followSlot);
+  if (s_hostOn) {
+    moveHostFocus();
+  } else {
+    moveFocus(followSlot);
+  }
 
-  bool reel = s_mode == LV_VIEW3D_CAMERA_REEL;
-  if (reel) {
+  bool reel = !s_hostOn && s_mode == LV_VIEW3D_CAMERA_REEL;
+  if (reel || s_hostOn) {
     followSlot = -1;
   }
-  scene3dViewSetSlide(s_view, reel ? REEL_SLIDE : s_cam.slide);
-  scene3dViewSetZoom(s_view, reel ? REEL_ZOOM * s_cam.zoom
-                                   : scene3dFreeCamDrawnZoom(&s_cam));
+  if (s_hostOn) {
+    scene3dViewSetSlide(s_view, s_hostCam.slide);
+    scene3dViewSetZoom(s_view, s_hostCam.zoom);
+  } else {
+    scene3dViewSetSlide(s_view, reel ? REEL_SLIDE : s_cam.slide);
+    scene3dViewSetZoom(s_view, reel ? REEL_ZOOM * s_cam.zoom
+                                     : scene3dFreeCamDrawnZoom(&s_cam));
+  }
   scene3dViewSetQuality(s_view, s_quality);
   if (s_detailSet) {
     scene3dViewSetDetail(s_view, &s_detail);
   }
-  scene3dViewSetBaseBeams(s_view, s_baseBeams);
-  scene3dViewSetClouds(s_view, s_clouds);
-  scene3dViewSetCloudsOverhead(s_view, s_cloudsOverhead);
+  scene3dViewSetBaseBeams(s_view, s_hostOn || s_baseBeams);
+  scene3dViewSetClouds(s_view, s_hostOn || s_clouds);
+  scene3dViewSetCloudsOverhead(s_view, s_hostOn || s_cloudsOverhead);
   scene3dViewSetFocus(s_view, s_cam.x, s_cam.y, s_cam.heading);
   /* Turned down over the 2D map's middle, at its square size, through the
      change to it (lv_view3dHandoverFrame). */
@@ -1217,6 +1296,54 @@ SDL_Texture *lv_view3dReelFrame(int width, int height) {
   s_rect.h = (float)height;
   s_haveRect = true;
   return tex;
+}
+
+void lv_view3dSetHostCamera(const LvView3dHostCam *cam) {
+  if (cam == NULL) {
+    if (s_hostOn) {
+      /* Back to the view's own clock and the viewer's camera, looking where
+         the host's last looked. */
+      s_hostOn = false;
+      s_hostClock = 0.0f;
+      scene3dViewSetClock(s_view, 0.0f);
+      s_lastNs = 0;
+    }
+    return;
+  }
+  if (!s_hostOn) {
+    memset(s_hostSeen, 0, sizeof s_hostSeen);
+  }
+  s_hostCam = *cam;
+  s_hostOn = true;
+}
+
+SDL_Texture *lv_view3dHostFrame(int width, int height, float step,
+                                float clock) {
+  if (!s_on || !s_hostOn || width < 1 || height < 1) {
+    return NULL;
+  }
+  if (!(step > 0.0f)) step = 0.0f;
+  s_hostClock = clock > 0.0f ? clock : 0.0f;
+  SDL_Texture *tex = renderScene(width, height, step, step);
+  /* The viewer's own frames, if any follow, start their time afresh. */
+  s_lastNs = 0;
+  if (tex == NULL || !s_ready) {
+    return NULL;
+  }
+  SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+  s_rect.x = s_rect.y = 0.0f;
+  s_rect.w = (float)width;
+  s_rect.h = (float)height;
+  s_haveRect = true;
+  return tex;
+}
+
+bool lv_view3dLandBox(int box[4]) {
+  if (!s_boxHave || box == NULL) {
+    return false;
+  }
+  memcpy(box, s_box, sizeof s_box);
+  return true;
 }
 
 bool lv_view3dSavePng(const char *path, int scale, int *outW, int *outH) {

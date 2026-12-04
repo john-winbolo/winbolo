@@ -1,0 +1,26 @@
+# The recorded game the 3D benchmark plays (benchmark.wbv, beside this file)
+# and where its camera looks. To change the recording, put another .wbv in
+# its place under the same name and edit or delete this file: without it the
+# camera follows player 0 and the runs play a part chosen by the recording's
+# length. src/gui/sdl3/bench3d_play.h describes every line.
+#
+# Times are seconds of the recording as the Log Viewer shows them.
+
+name Everard Island, six computer players
+
+# What each length of run measures: from, to, and how many of the game's
+# 20 ms ticks a frame moves on.
+quick 19.5 39.5 2
+full  3 43 2
+
+# camera TIME follow SLOT TILT ZOOM [GLIDE]
+# camera TIME look X Y FACING TILT ZOOM [GLIDE]
+# Player 0 (Turing) fights at the south shore, dies at 8 s, shoots a base
+# from 20 s and takes it at 28.7 s, then sets off the line of thirteen mines
+# at x 114, y 135 to 147, from 35.2 s; the pond south of the line floods the
+# craters up to 38.3 s. Player 4 takes the pillbox at 173,137 at 42.5 s.
+camera 0    follow 0 0.3 1.0 0
+camera 8.6  look 131 151 0 0.75 1.5 1.5
+camera 13.3 follow 0 0.3 1.0 1.5
+camera 33.4 look 114.5 143 0 0.7 1.6 1.8
+camera 39.6 look 173.5 139 0 0.5 1.2 0

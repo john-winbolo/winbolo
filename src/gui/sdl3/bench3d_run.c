@@ -30,12 +30,14 @@
 #include "global.h"
 #include "overview_types.h"
 
+#include "bench3d_rec.h"
 #include "bg_game3d.h"
 #include "frame_graph.h"
 #include "map_preview_3d.h"
 #include "map_preview_cam.h"
 #include "map_preview_view.h"
 #include "skin_source.h"
+#include "sdl3draw.h"
 #include "scene3d/scene3d_view.h"
 #include "../lang.h"
 #include "scene3d/scene3d_vram.h"
@@ -70,6 +72,18 @@ typedef struct Bench3dRunner {
 
   Bench3dResult    results[RUN_MAX];
   int              resultCount;
+
+  /* What these runs play (BENCH3D_SOURCE_*), what was asked for and why
+     they differ (BENCH3D_REC_*), and the frames of a run of the recording. */
+  int              asked;
+  int              source;
+  int              why;
+  char             recName[BENCH3D_PLAY_NAME];
+  Bench3dSpan      span;
+  int              recFrame;    /* the next frame of this run */
+  uint32_t         recCheck;    /* the moments of the recording its measured
+                                   frames showed, folded into one number for
+                                   the log */
 
   /* The scene. */
   MapPreview3d    *preview;
@@ -108,6 +122,63 @@ typedef struct Bench3dRunner {
 } Bench3dRunner;
 
 static Bench3dRunner s_run;
+/* What the next start is asked to play. */
+static int s_askedSource = BENCH3D_SOURCE_RECORDING;
+
+void bench3dRunSetSource(int source) {
+  s_askedSource = source == BENCH3D_SOURCE_SCENE ? BENCH3D_SOURCE_SCENE
+                                                 : BENCH3D_SOURCE_RECORDING;
+}
+
+int bench3dRunAskedSource(void) {
+  return s_askedSource;
+}
+
+void bench3dRunPlayed(Bench3dRunPlayed *out) {
+  if (out == NULL) return;
+  memset(out, 0, sizeof *out);
+  out->asked = s_run.asked;
+  out->source = s_run.source;
+  out->why = s_run.why;
+  SDL_strlcpy(out->name, s_run.recName, sizeof out->name);
+  out->span = s_run.span;
+}
+
+int bench3dRunPlanSeconds(int runs, int length, int source) {
+  if (source != BENCH3D_SOURCE_RECORDING) {
+    return bench3dPlanSeconds(runs, length);
+  }
+  /* The description is read once: its spans say how many frames a run is.
+     Without it, or before the recording has been opened, the longest a run
+     with no span given can be is reckoned. */
+  static bool        read = false;
+  static Bench3dPlay play;
+  if (!read) {
+    size_t len = 0;
+    char *text = NULL;
+    const char *base = SDL_GetBasePath();
+    if (base != NULL) {
+      char full[1024];
+      SDL_snprintf(full, sizeof full, "%s%s", base, BENCH3D_REC_PLAY_PATH);
+      text = SDL_LoadFile(full, &len);
+    }
+    if (text == NULL) text = SDL_LoadFile(BENCH3D_REC_PLAY_PATH, &len);
+    bench3dPlayParse(text, text != NULL ? len : 0, &play, NULL);
+    SDL_free(text);
+    read = true;
+  }
+  Bench3dSpan span;
+  if (!bench3dPlaySpan(&play, length, 3600u * 1000u, &span)) {
+    return bench3dPlanSeconds(runs, length);
+  }
+  return bench3dSpanPlanSeconds(&span, runs);
+}
+
+int bench3dRunPlanMinutes(int runs, int length, int source) {
+  int seconds = bench3dRunPlanSeconds(runs, length, source);
+  if (seconds <= 0) return 0;
+  return (seconds + 59) / 60;
+}
 
 /* The frame-time graph of the run now, warm-up included, and each row's
  * frames gathered into the bars of its small graph. Kept beside the rows,
@@ -191,6 +262,7 @@ static void addErrorRow(const char *why) {
   SDL_strlcpy(r->skin, spec->skinName, sizeof r->skin);
   rowQuality(spec, r->quality, sizeof r->quality);
   r->ok = false;
+  r->source = s_run.source;
   SDL_strlcpy(r->error, why != NULL ? why : "", sizeof r->error);
 }
 
@@ -243,6 +315,32 @@ static void addRow(void) {
               spec->width, spec->height, spec->skinName, spec->qualityName,
               (double)vram.markPeak / (1024.0 * 1024.0),
               (double)vram.total / (1024.0 * 1024.0), parts);
+  r->source = s_run.source;
+  SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+              "3D benchmark: run %d, %dx%d, %s, %s, %s: %d frames in %.2f s, "
+              "avg %.1f, min %.1f, max %.1f, 1%% low %.1f fps, median %.2f ms, "
+              "cpu %.2f ms, wait %.2f ms, %.0f triangles, %.0f draws, ready "
+              "%.1f s",
+              s_run.index + 1, r->width, r->height, r->skin, r->quality,
+              s_run.source == BENCH3D_SOURCE_RECORDING ? "recorded game"
+                                                       : "scenery only",
+              stats.frames, (double)stats.seconds, (double)stats.avgFps,
+              (double)stats.minFps, (double)stats.maxFps, (double)stats.lowFps,
+              (double)stats.medianMs, (double)r->cpuMs, (double)r->waitMs,
+              (double)r->triangles, (double)r->draws, (double)r->readyS);
+  if (s_run.source == BENCH3D_SOURCE_RECORDING) {
+    /* Two runs of the same length showed the same moments of the game when
+       the check agrees. The triangles can differ by a few in a million: ground
+       that changes (a crater, water flooding one) is built again on other
+       threads, as it is in a game, and the frame it is first drawn in is not
+       fixed. */
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "3D benchmark: run %d of the recording, %d frames from %u ms "
+                "to %u ms: triangles %.0f, draws %.0f, moments check %08x",
+                s_run.index + 1, s_run.frames, (unsigned)s_run.span.fromMs,
+                (unsigned)s_run.span.toMs, s_run.triangles, s_run.draws,
+                (unsigned)s_run.recCheck);
+  }
 }
 
 /* Makes skin id the active one for the run, if it is not already. False
@@ -299,6 +397,23 @@ static void beginRun(void) {
     /* The run's peak video memory counts from here, the scene's making
        included. */
     scene3dVramMark();
+    s_run.recFrame = 0;
+    s_run.recCheck = 2166136261u;
+    if (s_run.source == BENCH3D_SOURCE_RECORDING) {
+      if (!mapPreview3dCanDraw() || !bench3dRecIsOpen()) {
+        addErrorRow(s_run.texts.noView);
+        continue;
+      }
+      if (!useSkin(spec->skinId)) {
+        addErrorRow(s_run.texts.noSkin);
+        continue;
+      }
+      /* The recording again from the same moment with nothing built. */
+      bench3dRecBeginRun(&s_run.span, spec->quality,
+                         spec->detailOn ? &spec->detail : NULL);
+      s_run.state = RUN_PREPARE;
+      return;
+    }
     if (!s_run.haveMap) {
       addErrorRow(s_run.texts.noMap);
       continue;
@@ -368,24 +483,59 @@ bool bench3dRunStart(SDL_Renderer *renderer, const Bench3dRunSpec *runs,
      again when the menu next draws. */
   bgGame3dRelease();
 
-  if (s_run.map == NULL) s_run.map = malloc(sizeof *s_run.map);
-  if (s_run.heights == NULL) {
-    s_run.heights = malloc(MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+  /* The recording when it is asked for and can be played, and the fixed
+     scene in its place when it cannot. */
+  s_run.asked = s_askedSource;
+  s_run.why = BENCH3D_REC_OK;
+  s_run.recName[0] = '\0';
+  memset(&s_run.span, 0, sizeof s_run.span);
+  if (s_run.asked == BENCH3D_SOURCE_RECORDING) {
+    s_run.why = bench3dRecOpen(renderer);
+    if (s_run.why == BENCH3D_REC_OK &&
+        !bench3dPlaySpan(bench3dRecPlay(), s_run.length, bench3dRecTotalMs(),
+                         &s_run.span)) {
+      s_run.why = BENCH3D_REC_UNREADABLE;
+      bench3dRecClose();
+    }
+    if (s_run.why == BENCH3D_REC_OK) {
+      SDL_strlcpy(s_run.recName, bench3dRecPlay()->name,
+                  sizeof s_run.recName);
+    }
   }
-  s_run.haveMap = s_run.map != NULL && s_run.heights != NULL &&
-                  mapPreviewViewRead3d(BENCH3D_SCENE_PATH, s_run.map,
-                                       s_run.heights, s_run.box);
-  if (s_run.haveMap) {
-    bench3dPathFromBox(s_run.box, &s_run.path);
-  }
-  if (s_run.preview == NULL) s_run.preview = mapPreview3dCreate();
+  s_run.source = bench3dSourcePlayed(s_run.asked, s_run.why);
 
-  SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-              "3D benchmark: %d run(s), %s, scene %s", count,
-              s_run.length == BENCH3D_FULL
-                  ? "full"
-                  : s_run.length == BENCH3D_CHECK ? "check" : "quick",
-              s_run.haveMap ? BENCH3D_SCENE_NAME : "(not read)");
+  s_run.haveMap = false;
+  if (s_run.source == BENCH3D_SOURCE_SCENE) {
+    if (s_run.map == NULL) s_run.map = malloc(sizeof *s_run.map);
+    if (s_run.heights == NULL) {
+      s_run.heights = malloc(MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+    }
+    s_run.haveMap = s_run.map != NULL && s_run.heights != NULL &&
+                    mapPreviewViewRead3d(BENCH3D_SCENE_PATH, s_run.map,
+                                         s_run.heights, s_run.box);
+    if (s_run.haveMap) {
+      bench3dPathFromBox(s_run.box, &s_run.path);
+    }
+    if (s_run.preview == NULL) s_run.preview = mapPreview3dCreate();
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "3D benchmark: %d run(s), %s, scene %s%s", count,
+                s_run.length == BENCH3D_FULL
+                    ? "full"
+                    : s_run.length == BENCH3D_CHECK ? "check" : "quick",
+                s_run.haveMap ? BENCH3D_SCENE_NAME : "(not read)",
+                s_run.asked == BENCH3D_SOURCE_RECORDING
+                    ? ", in place of the recording" : "");
+  } else {
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "3D benchmark: %d run(s), %s, recording from %u ms to %u ms, "
+                "%d + %d frames of %d tick(s)", count,
+                s_run.length == BENCH3D_FULL
+                    ? "full"
+                    : s_run.length == BENCH3D_CHECK ? "check" : "quick",
+                (unsigned)s_run.span.fromMs, (unsigned)s_run.span.toMs,
+                s_run.span.warmupFrames, s_run.span.measureFrames,
+                s_run.span.stepTicks);
+  }
   s_run.state = RUN_PREPARE;
   beginRun();
   return true;
@@ -461,6 +611,9 @@ void bench3dRunStop(void) {
   s_run.frameMs = NULL;
   s_run.frameCap = 0;
   s_run.frames = 0;
+  /* The replay is closed with the runs: the viewer plays one recording at a
+     time, and the lobby's replay may want it next. */
+  bench3dRecClose();
   SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
               "3D benchmark: ended with %d row(s)%s", s_run.resultCount,
               s_run.stopped ? ", stopped" : "");
@@ -501,6 +654,40 @@ static void drawPicture(SDL_Renderer *renderer, SDL_Texture *tex, int w,
   SDL_RenderTexture(renderer, tex, NULL, &dest);
 }
 
+/* This frame of a run of the recording, once it is ready: the next of its
+ * frames, each the same step on from the last. */
+static void recordingFrame(SDL_Renderer *renderer, const Bench3dRunSpec *spec,
+                           Uint64 now, int outW, int outH) {
+  if (s_run.startNs == 0) {
+    s_run.startNs = now;
+  }
+  if (s_run.recFrame >= bench3dSpanFrames(&s_run.span)) {
+    endRun();
+    return;
+  }
+  s_run.state = s_run.recFrame >= s_run.span.warmupFrames ? RUN_MEASURE
+                                                          : RUN_WARMUP;
+  SDL_Texture *tex = bench3dRecFrame(s_run.recFrame, spec->width,
+                                     spec->height);
+  if (tex == NULL) {
+    if (noPictureTooLong(now)) {
+      addErrorRow(s_run.texts.noPicture);
+      s_run.index++;
+      beginRun();
+    }
+    return;
+  }
+  s_run.noPictureNs = 0;
+  s_run.frameDrew = true;
+  bench3dRecFrameStats(&s_run.frameCpuMs, &s_run.frameTriangles,
+                       &s_run.frameDraws);
+  if (s_run.state == RUN_MEASURE) {
+    s_run.recCheck = (s_run.recCheck ^ bench3dRecMomentMs()) * 16777619u;
+  }
+  s_run.recFrame++;
+  drawPicture(renderer, tex, spec->width, spec->height, outW, outH);
+}
+
 void bench3dRunFrame(SDL_Renderer *renderer, int outW, int outH) {
   s_run.frameDrew = false;
   if (s_run.state == RUN_IDLE || renderer == NULL) {
@@ -527,12 +714,17 @@ void bench3dRunFrame(SDL_Renderer *renderer, int outW, int outH) {
       beginRun();
       return;
     }
-    prepareCamera(spec->width, spec->height, &fixed.cam);
-    fixed.clock = RUN_CLOCK_START;
-    fixed.dt = 0.0f;
-    mapPreview3dSetFixed(s_run.preview, &fixed);
-    SDL_Texture *tex = mapPreview3dRender(s_run.preview, renderer,
-                                          spec->width, spec->height);
+    SDL_Texture *tex = NULL;
+    if (s_run.source == BENCH3D_SOURCE_RECORDING) {
+      tex = bench3dRecPrepareFrame(spec->width, spec->height);
+    } else {
+      prepareCamera(spec->width, spec->height, &fixed.cam);
+      fixed.clock = RUN_CLOCK_START;
+      fixed.dt = 0.0f;
+      mapPreview3dSetFixed(s_run.preview, &fixed);
+      tex = mapPreview3dRender(s_run.preview, renderer, spec->width,
+                               spec->height);
+    }
     if (tex == NULL) {
       return;
     }
@@ -543,6 +735,10 @@ void bench3dRunFrame(SDL_Renderer *renderer, int outW, int outH) {
     return;
   }
 
+  if (s_run.source == BENCH3D_SOURCE_RECORDING) {
+    recordingFrame(renderer, spec, now, outW, outH);
+    return;
+  }
   if (s_run.startNs == 0) {
     s_run.startNs = now;
   }
@@ -596,7 +792,41 @@ static void addFrame(float ms) {
   s_run.frameMs[s_run.frames++] = ms;
 }
 
+/* A check for machines with nobody at them: with
+ * WINBOLO_DEBUG_BENCH_SHOTS=PREFIX[,EVERY] every EVERYth frame of a run of
+ * the recording (every second one unless given) is written as
+ * PREFIX-rRR-fFFFF.bmp, RR the run and FFFF the frame counted from the
+ * warm-up's first, so a run can be looked at afterwards frame by frame. The
+ * writing is inside the time measured, so such a run's figures mean
+ * nothing. */
+static void debugFrameShot(void) {
+  static const char *prefix = NULL;
+  static int every = 2;
+  static bool read = false;
+  if (!read) {
+    read = true;
+    prefix = SDL_getenv("WINBOLO_DEBUG_BENCH_SHOTS");
+    if (prefix != NULL && prefix[0] == '\0') prefix = NULL;
+    const char *comma = prefix != NULL ? SDL_strrchr(prefix, ',') : NULL;
+    if (comma != NULL && SDL_atoi(comma + 1) > 0) every = SDL_atoi(comma + 1);
+  }
+  if (prefix == NULL || s_run.source != BENCH3D_SOURCE_RECORDING ||
+      !s_run.frameDrew ||
+      (s_run.state != RUN_WARMUP && s_run.state != RUN_MEASURE)) {
+    return;
+  }
+  int frame = s_run.recFrame - 1;
+  if (frame < 0 || frame % every != 0) return;
+  char path[FILENAME_MAX];
+  const char *comma = SDL_strrchr(prefix, ',');
+  int len = comma != NULL ? (int)(comma - prefix) : (int)SDL_strlen(prefix);
+  SDL_snprintf(path, sizeof path, "%.*s-r%02d-f%04d.bmp", len, prefix,
+               s_run.index + 1, frame);
+  sdl3DrawDebugDumpTo(path);
+}
+
 void bench3dRunPresent(SDL_Renderer *renderer) {
+  debugFrameShot();
   Uint64 before = SDL_GetTicksNS();
   SDL_RenderPresent(renderer);
   Uint64 after = SDL_GetTicksNS();
@@ -628,6 +858,18 @@ bool bench3dRunStatus(Bench3dRunStatus *out) {
   out->count = s_run.count;
   out->spec = &s_run.specs[s_run.index];
   out->ready = s_run.state != RUN_PREPARE;
+  if (s_run.source == BENCH3D_SOURCE_RECORDING) {
+    /* A number of frames: what is left of them at the pace so far, or at
+       the pace the plan reckons by before there is one. */
+    int left = bench3dSpanFrames(&s_run.span) - s_run.recFrame;
+    float each = 1.0f / (float)BENCH3D_SPAN_PLAN_FPS;
+    if (out->ready && s_run.startNs != 0 && s_run.recFrame >= 8) {
+      each = (float)(SDL_GetTicksNS() - s_run.startNs) / 1.0e9f /
+             (float)s_run.recFrame;
+    }
+    out->secondsLeft = (float)(left > 0 ? left : 0) * each;
+    return true;
+  }
   if (out->ready && s_run.startNs != 0) {
     float t = (float)(SDL_GetTicksNS() - s_run.startNs) / 1.0e9f;
     out->secondsLeft = runLengthS() - t;

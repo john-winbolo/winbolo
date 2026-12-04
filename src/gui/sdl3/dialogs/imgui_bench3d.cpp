@@ -93,6 +93,7 @@ static struct {
     std::vector<char>      skinTicked;  /* [0] Default, then skins */
     bool                   quality[BENCH_QUALITIES];
     int                    length;
+    int                    source;    /* BENCH3D_SOURCE_* the runs are asked for */
     /* The results' header, made when the runs start. */
     std::string            gpu, os, build, scene, lengthText, date, stamp;
     /* The Custom values the runs drew with, when one did, listed under the
@@ -170,6 +171,7 @@ static void sectionStart(void) {
     if (q >= BENCH_QUALITIES) q = BENCH_QUALITIES - 1;
     for (int i = 0; i < BENCH_QUALITIES; i++) s_b.quality[i] = i == q;
     s_b.length = BENCH3D_QUICK;
+    s_b.source = BENCH3D_SOURCE_RECORDING;
 }
 
 /* The runs the ticks ask for, in the order they go. */
@@ -191,6 +193,21 @@ static int planRuns(std::vector<Bench3dRun> &runs) {
                         BENCH_QUALITIES, runs.data(), n);
     }
     return n;
+}
+
+/* One of the two things the runs can play, as the window names it. */
+static const char *sourceName(int source) {
+    return langGetText(source == BENCH3D_SOURCE_RECORDING
+                           ? STR_BENCH3D_SRC_RECORDING : STR_BENCH3D_SRC_SCENE);
+}
+
+/* Why the recorded game was not played. */
+static const char *recWhy(int why) {
+    switch (why) {
+        case BENCH3D_REC_MISSING: return langGetText(STR_BENCH3D_REC_WHY_MISSING);
+        case BENCH3D_REC_BUSY:    return langGetText(STR_BENCH3D_REC_WHY_BUSY);
+        default:                  return langGetText(STR_BENCH3D_REC_WHY_UNREADABLE);
+    }
 }
 
 static const char *skinName(int i) {
@@ -229,20 +246,47 @@ static void makeHeader(void) {
     if (uiModeIsSteamDeck()) s_b.os += " (Steam Deck)";
     s_b.build = "WinBolo v" WINBOLO_DISPLAY_VERSION " \xC2\xB7 "
                 WINBOLO_GIT_HASH " \xC2\xB7 " WINBOLO_BUILD_DATE;
+    /* What the runs play, which they know once they have started. */
+    Bench3dRunPlayed played;
+    bench3dRunPlayed(&played);
     MessageArgs args;
     SDL_zero(args);
-    SDL_strlcpy(args.string1, BENCH3D_SCENE_NAME, sizeof(args.string1));
-    s_b.scene = langGetTextFmt(STR_BENCH3D_STATIC_SCENE, &args);
+    if (played.source == BENCH3D_SOURCE_RECORDING) {
+        SDL_strlcpy(args.string1,
+                    played.name[0] != '\0' ? played.name
+                                           : langGetText(STR_BENCH3D_REC_UNNAMED),
+                    sizeof(args.string1));
+        SDL_snprintf(args.string2, sizeof(args.string2), "%g",
+                     (double)played.span.fromMs / 1000.0);
+        SDL_snprintf(args.string3, sizeof(args.string3), "%g",
+                     (double)played.span.toMs / 1000.0);
+        s_b.scene = langGetTextFmt(STR_BENCH3D_REC_SCENE, &args);
+    } else if (played.asked == BENCH3D_SOURCE_RECORDING) {
+        SDL_strlcpy(args.string1, BENCH3D_SCENE_NAME, sizeof(args.string1));
+        SDL_strlcpy(args.string2, recWhy(played.why), sizeof(args.string2));
+        s_b.scene = langGetTextFmt(STR_BENCH3D_FALLBACK_SCENE, &args);
+    } else {
+        SDL_strlcpy(args.string1, BENCH3D_SCENE_NAME, sizeof(args.string1));
+        s_b.scene = langGetTextFmt(STR_BENCH3D_STATIC_SCENE, &args);
+    }
     SDL_zero(args);
     SDL_strlcpy(args.string1,
                 langGetText(s_b.length == BENCH3D_FULL ? STR_BENCH3D_FULL
                                                        : STR_BENCH3D_QUICK),
                 sizeof(args.string1));
-    /* Quick's warm-up is a second and a half, so it is given as text. */
-    SDL_snprintf(args.string2, sizeof(args.string2), "%g",
-                 (double)bench3dWarmupSeconds(s_b.length));
-    args.number = (int)bench3dMeasureSeconds(s_b.length);
-    s_b.lengthText = langGetTextFmt(STR_BENCH3D_LENGTH_TEXT, &args);
+    if (played.source == BENCH3D_SOURCE_RECORDING) {
+        /* A run of the recording is a number of frames. */
+        args.number = played.span.warmupFrames;
+        args.number2 = played.span.measureFrames;
+        args.number3 = played.span.stepTicks * BENCH3D_TICK_MS;
+        s_b.lengthText = langGetTextFmt(STR_BENCH3D_REC_LENGTH_TEXT, &args);
+    } else {
+        /* Quick's warm-up is a second and a half, so it is given as text. */
+        SDL_snprintf(args.string2, sizeof(args.string2), "%g",
+                     (double)bench3dWarmupSeconds(s_b.length));
+        args.number = (int)bench3dMeasureSeconds(s_b.length);
+        s_b.lengthText = langGetTextFmt(STR_BENCH3D_LENGTH_TEXT, &args);
+    }
 
     SDL_Time now = 0;
     SDL_DateTime dt;
@@ -402,12 +446,14 @@ static void startRuns(const std::vector<Bench3dRun> &plan) {
     texts.noView    = langGetText(STR_BENCH3D_ERR_VIEW);
     texts.notReady  = langGetText(STR_BENCH3D_ERR_NOT_READY);
     texts.noPicture = langGetText(STR_BENCH3D_ERR_NO_PICTURE);
-    makeHeader();
     s_b.copied = false;
     s_b.saveFailed = false;
     s_b.savedPath.clear();
+    bench3dRunSetSource(s_b.source);
     bench3dRunStart(sdl3DrawGetRenderer(), specs.data(), (int)specs.size(),
                     s_b.length, &texts);
+    /* After the start: the header says what the runs do play. */
+    makeHeader();
 }
 
 /* A tooltip wrapped to a readable width. */
@@ -497,8 +543,21 @@ static void sectionResults(void) {
         args.number2 = bench3dRunAsked();
         ImGui::TextDisabled("%s", langGetTextFmt(STR_BENCH3D_STOPPED_NOTE, &args));
     }
-    /* The last run with figures, in one line over the rest. */
-    int last = bench3dLastFinished(rows, count);
+    /* Runs asked for the recorded game that drew the fixed scene. */
+    Bench3dRunPlayed played;
+    bench3dRunPlayed(&played);
+    if (played.asked == BENCH3D_SOURCE_RECORDING &&
+        played.source != BENCH3D_SOURCE_RECORDING) {
+        MessageArgs args;
+        SDL_zero(args);
+        SDL_strlcpy(args.string1, recWhy(played.why), sizeof(args.string1));
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(langGetTextFmt(STR_BENCH3D_FALLBACK_NOTE, &args));
+        ImGui::PopTextWrapPos();
+    }
+    /* The last run with figures, in one line over the rest, and what it
+       played: only a run of what these runs played is given here. */
+    int last = bench3dLastFinishedOf(rows, count, played.source);
     if (last >= 0) {
         MessageArgs args;
         SDL_zero(args);
@@ -508,6 +567,11 @@ static void sectionResults(void) {
         bench3dCell(&rows[last], BENCH3D_COL_MIN, args.string2, sizeof(args.string2));
         bench3dCell(&rows[last], BENCH3D_COL_MAX, args.string3, sizeof(args.string3));
         ImGui::TextUnformatted(langGetTextFmt(STR_BENCH3D_LAST_RUN, &args));
+        SDL_zero(args);
+        SDL_strlcpy(args.string1, sourceName(rows[last].source),
+                    sizeof(args.string1));
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", langGetTextFmt(STR_BENCH3D_LAST_RUN_PLAYED, &args));
     }
     Bench3dHeader h;
     fillHeader(&h);
@@ -650,8 +714,22 @@ static bool popupChoices(const SettingsRenderCtx *ctx) {
         SDL_zero(args);
         SDL_strlcpy(args.string1, BENCH3D_SCENE_NAME, sizeof(args.string1));
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("%s", langGetTextFmt(STR_BENCH3D_INTRO, &args));
+        ImGui::TextDisabled("%s", s_b.source == BENCH3D_SOURCE_RECORDING
+                                      ? langGetText(STR_BENCH3D_INTRO_REC)
+                                      : langGetTextFmt(STR_BENCH3D_INTRO, &args));
         ImGui::PopTextWrapPos();
+        /* What the runs play: the recorded game, or the scenery alone. */
+        if (ImGui::RadioButton(langGetText(STR_BENCH3D_SRC_RECORDING),
+                               s_b.source == BENCH3D_SOURCE_RECORDING)) {
+            s_b.source = BENCH3D_SOURCE_RECORDING;
+        }
+        sectionTooltip(langGetText(STR_BENCH3D_SRC_RECORDING_TIP));
+        ImGui::SameLine();
+        if (ImGui::RadioButton(langGetText(STR_BENCH3D_SRC_SCENE),
+                               s_b.source == BENCH3D_SOURCE_SCENE)) {
+            s_b.source = BENCH3D_SOURCE_SCENE;
+        }
+        sectionTooltip(langGetTextFmt(STR_BENCH3D_SRC_SCENE_TIP, &args));
     }
     /* The automatic quality check's last outcome, when there is one. */
     imguiAutoQualityLastLine();
@@ -670,7 +748,7 @@ static bool popupChoices(const SettingsRenderCtx *ctx) {
     if (runs > 0) {
         MessageArgs args;
         SDL_zero(args);
-        int minutes = bench3dPlanMinutes(runs, s_b.length);
+        int minutes = bench3dRunPlanMinutes(runs, s_b.length, s_b.source);
         args.number = minutes;
         SDL_strlcpy(args.string1,
                     minutes == 1 ? langGetText(STR_BENCH3D_MINUTE_ONE)

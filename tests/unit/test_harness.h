@@ -6060,6 +6060,19 @@ int run_frame_graph_stats(void);
 int run_frame_graph_scale(void);
 int run_frame_graph_spark(void);
 int run_frame_graph_key(void);
+/* The recorded game the 3D benchmark plays (test_bench3d_play.c): its
+ * description read and its defaults, the frames of a run, the camera at a
+ * time, what is played and compared when it cannot be read, the shipped
+ * recording and description, bytes that are no recording this build reads,
+ * and two passes over a run's frames through the viewer's reader. */
+int run_bench3d_play_parse(void);
+int run_bench3d_play_defaults(void);
+int run_bench3d_play_span(void);
+int run_bench3d_play_camera(void);
+int run_bench3d_play_source(void);
+int run_bench3d_play_shipped(void);
+int run_bench3d_play_unreadable(void);
+int run_bench3d_play_same_events(void);
 /* The game window's full screen kind: the display mode list folded and
  * ordered, its labels, the fall back at start, the prefs keys with an old
  * file, and the Keep box's countdown (test_display_mode.c). */

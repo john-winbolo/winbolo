@@ -3491,8 +3491,12 @@ if(TARGET WinBolo)
     # Each host's view takes its models from the active skin's model files.
     target_sources(WinBolo PRIVATE src/gui/sdl3/scene3d_skin_host.c)
     # The benchmark opened from the foot of the Settings dialog's 3D tab: its
-    # runs, drawn through a map preview's 3D picture, its row and its window.
+    # runs, which play the recorded game in data/benchmark through the
+    # embedded Log Viewer or draw a fixed scene through a map preview's 3D
+    # picture, its row and its window.
     target_sources(WinBolo PRIVATE src/gui/sdl3/bench3d.c
+                   src/gui/sdl3/bench3d_play.c
+                   src/gui/sdl3/bench3d_rec.c
                    src/gui/sdl3/bench3d_run.c
                    src/gui/sdl3/dialogs/imgui_bench3d.cpp)
     # The automatic 3D quality check: short runs of the benchmark that
@@ -5787,6 +5791,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/gui/sdl3/auto_quality.c
     tests/unit/test_frame_graph.c
     src/gui/sdl3/frame_graph.c
+    # The recorded game the benchmark plays: its description, the frames of
+    # a run, the camera, what is played when it cannot be read, and two
+    # passes over it through the viewer's reader, with the file they test.
+    tests/unit/test_bench3d_play.c
+    src/gui/sdl3/bench3d_play.c
     # The game window's full screen kind, the parts with no window: the
     # display mode list, its labels, the fall back at start, the prefs keys
     # and the Keep box's countdown, with the file they test.
@@ -5909,6 +5918,8 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     # The shipped maps and their scripts: the Survival lobby-round case
     # starts a round on data/maps/Survival.map with the script beside it.
     WB_DATA_MAPS_DIR="${CMAKE_SOURCE_DIR}/data/maps"
+    # The 3D benchmark's recorded game and its description, as shipped.
+    WB_BENCH_DATA_DIR="${CMAKE_SOURCE_DIR}/data/benchmark"
     # The scenario runtime's own sources. The trigger router is a .lua file
     # embedded in the binary by tools/embed_lua.py, which is run by hand, so
     # scenario_hooks_router_matches_source reads the .lua from here and holds
@@ -9218,6 +9229,14 @@ set(_unit_test_names
     frame_graph_scale
     frame_graph_spark
     frame_graph_key
+    bench3d_play_parse
+    bench3d_play_defaults
+    bench3d_play_span
+    bench3d_play_camera
+    bench3d_play_source
+    bench3d_play_shipped
+    bench3d_play_unreadable
+    bench3d_play_same_events
     display_mode_fold
     display_mode_label
     display_mode_start_kind

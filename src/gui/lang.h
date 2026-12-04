@@ -4143,6 +4143,32 @@
 #define STR_PHOTO_WHY_NO_TANK                    4272
 #define STR_PHOTO_WHY_NETWORK                    4273
 #define STR_PHOTO_LV_HELP                        4274
+/* What the Benchmark window's runs play: the two choices and their
+ * tooltips ({string1} in the second is the scene's map), the line that says
+ * what the recorded game's runs do, and in the results the line for what was
+ * played ({string1} the recording's name, {string2} and {string3} the seconds
+ * of it a run measures from and to), the line for how long a run of it is
+ * ({string1} Quick or Full, {number} and {number2} the frames of the warm-up
+ * and of the measured part, {number3} the ms of the game a frame moves on),
+ * the two lines for runs that drew the fixed scene because the recorded game
+ * could not be played ({string1} the scene's map and {string2} why in the
+ * first, {string1} why in the second) with the three whys, what was played
+ * after the last run's figures ({string1} one of the two choices), and the
+ * name of a recording whose description gives none. */
+#define STR_BENCH3D_SRC_RECORDING                4280
+#define STR_BENCH3D_SRC_SCENE                    4281
+#define STR_BENCH3D_SRC_RECORDING_TIP            4282
+#define STR_BENCH3D_SRC_SCENE_TIP                4283
+#define STR_BENCH3D_INTRO_REC                    4284
+#define STR_BENCH3D_REC_SCENE                    4285
+#define STR_BENCH3D_REC_LENGTH_TEXT              4286
+#define STR_BENCH3D_FALLBACK_SCENE               4287
+#define STR_BENCH3D_FALLBACK_NOTE                4288
+#define STR_BENCH3D_REC_WHY_MISSING              4289
+#define STR_BENCH3D_REC_WHY_UNREADABLE           4290
+#define STR_BENCH3D_REC_WHY_BUSY                 4291
+#define STR_BENCH3D_LAST_RUN_PLAYED              4292
+#define STR_BENCH3D_REC_UNNAMED                  4293
 
 /* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
  * the AI players or of the whole game began or ended). {player} is the player

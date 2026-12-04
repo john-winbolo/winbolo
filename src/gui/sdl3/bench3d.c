@@ -227,6 +227,14 @@ int bench3dLastFinished(const Bench3dResult *rows, int count) {
   return -1;
 }
 
+int bench3dLastFinishedOf(const Bench3dResult *rows, int count, int source) {
+  if (rows == NULL) return -1;
+  for (int i = count - 1; i >= 0; i--) {
+    if (rows[i].ok && rows[i].source == source) return i;
+  }
+  return -1;
+}
+
 /* A row's cell; grouped is whether whole numbers have their thousands
    grouped, as the table and Markdown have them and CSV does not. */
 static void rowCell(const Bench3dResult *r, int col, bool grouped, char *out,

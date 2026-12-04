@@ -118,6 +118,39 @@ void lv_view3dReelTake(void);
 void lv_view3dReelGiveBack(void);
 bool lv_view3dReelTaken(void);
 
+/* A camera a host scripts, in place of the viewer's own, and the frames of a
+ * host that steps the recording itself: the game's 3D benchmark, which plays
+ * a recording a fixed step a frame. The camera is on its way from one
+ * subject to another, share of the way there (1 once arrived); a subject is
+ * a player's tank (slot 0 or more: the camera sits behind it, and stays
+ * where the tank was last seen while it is off the map) or a place in map
+ * squares and a facing in radians clockwise from north. The slide and the
+ * zoom are drawn as given, not held to the zoom rungs. While a host's camera
+ * is set no tank is ringed, and the clouds and the base beams are on
+ * whatever the viewer's settings say, which are left as they are. NULL gives
+ * the camera back to the viewer. */
+typedef struct LvView3dHostCam {
+  int   fromSlot, toSlot;
+  float fromX, fromY, fromHeading;
+  float toX, toY, toHeading;
+  float share;
+  float slide, zoom;
+} LvView3dHostCam;
+void lv_view3dSetHostCamera(const LvView3dHostCam *cam);
+/* Draws the scene of the present moment at width x height pixels with the
+ * host's camera, the world in the picture moved on by step seconds from the
+ * last frame (0 leaves it as it stands) and drawn at the time clock, in
+ * seconds above 0 (scene3dViewSetClock), so that a host which gives the same
+ * steps and times draws the same frames. Returns the picture, good until
+ * the next frame, or NULL when nothing was drawn or the ground in the
+ * picture is not all built yet. Nothing unless a host's camera is set. */
+struct SDL_Texture *lv_view3dHostFrame(int width, int height, float step,
+                                       float clock);
+/* The box of squares of the last frame's map that are not all deep sea
+ * (min x, min y, max x, max y). False before the first frame of a log and
+ * for a map with no land. */
+bool lv_view3dLandBox(int box[4]);
+
 /* The rectangle the last frame was drawn over, in pixels. false before the
  * first. */
 bool lv_view3dRect(float *x, float *y, float *w, float *h);
@@ -257,6 +290,25 @@ static inline void lv_view3dReelLookAt(float mapX, float mapY) {
 static inline void lv_view3dReelTake(void) {}
 static inline void lv_view3dReelGiveBack(void) {}
 static inline bool lv_view3dReelTaken(void) { return false; }
+typedef struct LvView3dHostCam {
+  int   fromSlot, toSlot;
+  float fromX, fromY, fromHeading;
+  float toX, toY, toHeading;
+  float share;
+  float slide, zoom;
+} LvView3dHostCam;
+static inline void lv_view3dSetHostCamera(const LvView3dHostCam *cam) {
+  (void)cam;
+}
+static inline struct SDL_Texture *lv_view3dHostFrame(int width, int height,
+                                                     float step, float clock) {
+  (void)width; (void)height; (void)step; (void)clock;
+  return 0;
+}
+static inline bool lv_view3dLandBox(int box[4]) {
+  (void)box;
+  return false;
+}
 static inline bool lv_view3dRect(float *x, float *y, float *w, float *h) {
   (void)x; (void)y; (void)w; (void)h;
   return false;
