@@ -82,6 +82,7 @@
 #endif
 #include "../winbolo.h"
 #include "sdl3draw.h"
+#include "frame_limit.h"      /* the Frame rate setting; brings in frame_pacing.h */
 #include "status_draw_hold.h" /* which status panel draws wait for the frame */
 #include "sdl3imgui.h"
 #include "dialogs/dialog_quit.h"
@@ -116,10 +117,9 @@ static void windowEnsureOnScreen(SDL_Window *win);
  * Globals declared by winbolo.h (extern in sdl3imgui.cpp)
  * ------------------------------------------------------- */
 
-/* The frame rate */
-int frameRate = FRAME_RATE_30;
-/* Time between frame updates based on frame rate */
-static int frameRateTime = (int)(MILLISECONDS / FRAME_RATE_30) - 1;
+/* The choice of the Frame rate setting. Holds a FrameLimit (frame_pacing.h):
+   Match display, 60, 30 or Unlimited. */
+int frameRate = FRAME_LIMIT_DISPLAY;
 
 /* Whether the Gunsight is shown or not */
 bool showGunsight = FALSE;
@@ -177,9 +177,8 @@ bool labelSelf = TRUE;
 labelLen labelMsg = lblShort;
 labelLen labelTank = lblShort;
 
-/* SDL timers */
+/* SDL timer */
 static SDL_TimerID timerGameID = 0;
-static SDL_TimerID timerFrameID = 0;
 
 /* Key Settings */
 keyItems keys;
@@ -188,15 +187,16 @@ keyItems keys;
 static bool drawBusy = FALSE;
 
 /* Status panel draws asked for by the game tick are held until the frame is
-   drawn. Each game loop frame repaints the whole window from the sim, status
-   panels included (sdl3DrawMainScreen, or the download or returning-to-lobby
-   screen), so a panel drawn earlier in the same pass round the loop is
-   painted over before anyone sees it: each player arriving as a game starts
-   asked for a full redraw of every panel that way. A pass round the loop
-   that draws no frame (no tank yet, the round over) draws the panels once
-   after it instead. The map overview draws its own way, so while it owns
-   the window the draws go out as asked. The rules are in
-   status_draw_hold.h. */
+   drawn, whether the tick ran at the top of the pass or inside the previous
+   pass's frame wait. Each game loop frame repaints the whole window from
+   the sim, status panels included (sdl3DrawMainScreen, or the download or
+   returning-to-lobby screen), so a panel drawn earlier in the same pass
+   round the loop is painted over before anyone sees it: each player
+   arriving as a game starts asked for a full redraw of every panel that
+   way. A pass round the loop that draws no frame (no tank yet, the round
+   over) draws the panels once after it instead. The map overview draws its
+   own way, so while it owns the window the draws go out as asked. The rules
+   are in status_draw_hold.h. */
 static StatusDrawHold statusHold;
 
 /* Whether a status panel draw asked for now waits for the frame, noting that
@@ -230,14 +230,14 @@ static time_t ticks = 0;
 /* Show alliance request flag */
 static bool showAllianceReq = TRUE;
 
-/* Flags set by timer threads to request work on the main thread */
-static SDL_AtomicInt needsRedraw = { 0 };
+/* Flag set by the timer thread to request work on the main thread */
 static SDL_AtomicInt needsGameTick = { 0 };
 
 /* Forward declarations */
 static Uint32 SDLCALL windowGameTimer(void *userdata, SDL_TimerID timerID, Uint32 interval);
-static Uint32 SDLCALL windowFrameRateTimer(void *userdata, SDL_TimerID timerID, Uint32 interval);
 static void windowRunGameTick(ClientSim *cs);
+static void windowTickAndVoice(ClientSim *cs);
+static bool windowFrameWaitSlice(void *ctx);
 static void windowSteamOverlayActivated(ClientSim *cs, bool active);
 static void windowSaveDialogPause(ClientSim *cs, bool active);
 void windowTutorialPause(ClientSim *cs, bool active);
@@ -611,6 +611,27 @@ int main(int argc, char *argv[]) {
    * server they just left. */
   cmdLine = "";
 
+  /* A message box opened during a game runs a loop of its own inside the game
+   * loop, on the game's renderer. When the Frame rate setting has turned vsync
+   * off, that loop has nothing to wait on and would use a whole CPU core, so
+   * every dialog loop calls this wait after its present. Set once for the
+   * life of the process: the wait does nothing outside a game and nothing
+   * while vsync is in force. */
+  sdl3ImguiSetDialogFrameWait(frameLimitDialogFrameEnd);
+
+  /* The Log Viewer and the live spectator, when the game runs them, draw on
+   * the game's renderer in loops of their own and call this wait after each
+   * present, so they follow the Frame rate setting. Set once for the life of
+   * the process: the wait does nothing unless gamefront.c has entered the
+   * setting around a viewer session, and nothing while vsync is in force.
+   * Declared here by hand, as logviewer.h has it: that header cannot be
+   * included in this file, because the viewer's headers and src/bolo's
+   * define the same names. */
+  {
+    extern void (*logViewerFrameEndHook)(void);
+    logViewerFrameEndHook = frameLimitViewerFrameEnd;
+  }
+
   /* The server threads mutex outlives every per-session start/end cycle:
    * SDL's timer thread may still be running hostedServerTimerCb (which waits
    * on this mutex) while a session shuts down, and SDL_Quit only joins the
@@ -670,7 +691,6 @@ int main(int argc, char *argv[]) {
     oldTick = SDL_GetTicks();
     oldFrameTick = oldTick;
     timerGameID = SDL_AddTimer(GAME_TICK_LENGTH, windowGameTimer, NULL);
-    timerFrameID = SDL_AddTimer((Uint32)frameRateTime, windowFrameRateTimer, NULL);
     winboloQuit = TRUE;
     finishedLoop = FALSE;
 
@@ -816,6 +836,8 @@ int main(int argc, char *argv[]) {
       sdl3ImguiNewGame(cs);
       /* The System Info panel's CPU rows start from this game view. */
       clientFrontCpuReset(cs, serverLifecycleGetBusyNs());
+      /* The Frame rate setting applies from here until the loop ends. */
+      frameLimitEnter((FrameLimit)frameRate);
 
       while (done == FALSE) {
         /* Once a second, turn the time gathered into the CPU rows. Runs
@@ -849,18 +871,18 @@ int main(int argc, char *argv[]) {
         }
 
         /* Status panel draws wait for the frame from here on (see
-           statusHold). */
+           statusHold). On every pass but the first the hold is already
+           open, from before the previous pass's frame wait. */
         statusDrawHoldBegin(&statusHold);
 
-        /* Run game tick on main thread when timer signals */
-        if (SDL_GetAtomicInt(&needsGameTick)) {
-          SDL_SetAtomicInt(&needsGameTick, 0);
-          windowRunGameTick(cs);
+        /* The game tick, when the timer has asked for one, and the voice
+           work. The frame wait at the end of the pass runs the same call
+           between its slices. Neither runs once the loop has been told to
+           finish, which the events above can do (a quit, or a network game
+           found lost when the app comes back to the foreground). */
+        if (finishedLoop == FALSE) {
+          windowTickAndVoice(cs);
         }
-
-        /* Voice encode/decode runs here, on the main thread, beside the
-         * game tick — the codec state has no lock of its own. */
-        voiceTick(cs);
 
         /* Detect game-over returning to lobby */
         if (clientFrontInLobbyPhase(cs)) {
@@ -883,10 +905,39 @@ int main(int argc, char *argv[]) {
           continue;
         }
 
-        /* Redraw every frame — vsync throttles the present rate.
-           Previously only redrawn on timer signal, but with double-
-           buffering that left stale content in the alternate backbuffer,
-           causing a visible "jump-back" flicker. */
+        /* The game window is minimised and no pop-out window can be seen:
+           nothing is drawn on this pass. Skipped are the frame draw, the
+           status panel redraw, the ImGui frame (the pop-outs are drawn
+           inside it, which is why a visible pop-out keeps the loop drawing)
+           and the present. Still run are everything above this point
+           (events, so the event that restores the window is seen, the Steam
+           callbacks, the tick and the voice work), the preferences' write,
+           the Steam Input action set, the Mac menu bar, the two polls, and
+           the tick and the voice work again inside the wait.
+           The wait is 10 ms in every Frame rate choice, so the loop uses
+           almost no CPU while hidden; without it a present on a minimised
+           window can return at once and the loop would use a whole core.
+           The status draw hold opened above stays open: panel draws asked
+           for while hidden stay pending until the first frame drawn after
+           the window is shown again, which repaints the panels or has them
+           redrawn once. No graphics time is counted for this pass. */
+        if (frameLimitMainWindowMinimised() && !sdl3ImguiAnyPopoutVisible()) {
+          sdl3ImguiPumpNoDraw(cs);
+          clientFrontPollScenarioPlayer();
+          windowSaveMapPoll(cs);
+          (void)frameLimitHiddenWait(windowFrameWaitSlice, cs);
+          if (finishedLoop) {
+            done = TRUE;
+          }
+          continue;
+        }
+
+        /* The frame is redrawn on every pass round the loop. How long a
+           pass takes is decided by frame_limit.c from the Frame rate
+           setting: vsync, a wait after the present, or neither. With
+           double buffering, a pass that skipped the redraw would show
+           stale content from the alternate backbuffer, a visible
+           "jump-back" flicker. */
         {
           DWORD tick = SDL_GetTicks();
           clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
@@ -905,8 +956,6 @@ int main(int argc, char *argv[]) {
           sdl3DrawFlushOverviewInWindow();
           clientFrontCpuEnd();
         }
-        /* Consume the timer signal so it doesn't accumulate */
-        SDL_SetAtomicInt(&needsRedraw, 0);
 
         /* Render the ImGui overlay and present the frame */
         sdl3ImguiPumpAndRender(cs);
@@ -920,24 +969,37 @@ int main(int argc, char *argv[]) {
            pumps the client transport — keeps running while it is open. */
         windowSaveMapPoll(cs);
 
-        /* Cap to configured frame rate */
-        {
-          static Uint64 frameStart = 0;
-          Uint64 now = SDL_GetTicks();
-          if (frameStart > 0) {
-            Uint64 elapsed = now - frameStart;
-            if (elapsed < (Uint64)frameRateTime) {
-              SDL_Delay((Uint32)((Uint64)frameRateTime - elapsed));
-            }
-          }
-          frameStart = SDL_GetTicks();
-        }
+        /* Status panel draws made by a tick inside the wait below wait for
+           the next frame, like the ones made by a tick at the top of the
+           loop. The hold stays open until that frame is drawn; opening it
+           again at the top of the next pass changes nothing. */
+        statusDrawHoldBegin(&statusHold);
+
+        /* The one wait of the frame. When the Frame rate setting paces with
+           its own wait (60 or 30 on a faster display) the wait is made
+           here; otherwise vsync did the waiting inside the present above,
+           or the choice is Unlimited and nothing waits.
+           A wait longer than 5 ms is made in slices, and the game tick and
+           the voice work run between the slices. At 30 a frame lasts 33 ms,
+           which is three 10 ms steps of the client; run once per pass, the
+           three would run and be sent together, and the tank would move in
+           jumps.
+           The wait ends early when a tick finishes the loop or finds the
+           game back in the lobby. The return value is not needed: the next
+           statement tests finishedLoop, and the lobby test at the top of
+           the loop runs before anything is drawn. */
+        (void)frameLimitFrameEnd(windowFrameWaitSlice, cs);
 
         if (finishedLoop) {
           done = TRUE;
         }
       }
-      /* Left mid-pass for the lobby: nothing is held outside the loop. */
+      /* The menus and the lobby run with vsync on, whatever the Frame rate
+         setting. Every way out of the loop comes through here. */
+      frameLimitLeave();
+      /* The loop is always left with the hold open (it is opened before the
+         frame wait and at the top of a pass): nothing is held outside the
+         loop. */
       statusDrawHoldReset(&statusHold);
       /* The rows stop reading this ClientSim, which may go from here. */
       clientFrontCpuReset(NULL, serverLifecycleGetBusyNs());
@@ -961,11 +1023,9 @@ int main(int argc, char *argv[]) {
      * fed someone else's voice. */
     voiceReset();
 
-    /* Kill Timers */
+    /* Kill Timer */
     SDL_RemoveTimer(timerGameID);
-    SDL_RemoveTimer(timerFrameID);
     timerGameID = 0;
-    timerFrameID = 0;
 
     /* If returning to lobby after game-over, skip full teardown
      * and loop back to show the lobby dialog again.  Not if the player quit:
@@ -1139,21 +1199,41 @@ static void windowRunGameTick(ClientSim *cs) {
 }
 
 /* -------------------------------------------------------
- * windowFrameRateTimer — SDL3 timer callback (runs on timer thread)
+ * windowTickAndVoice — the sim work of one pass round the game
+ * loop. Main thread only. Called at the top of each pass and
+ * between the slices of the frame wait.
  * ------------------------------------------------------- */
-static Uint32 SDLCALL windowFrameRateTimer(void *userdata, SDL_TimerID timerID, Uint32 interval) {
-  (void)userdata;
-  (void)timerID;
-
-  /* Don't run frame logic until a game has actually started */
-  if (!clientSimHasTransport(humanSim)) {
-    return (Uint32)frameRateTime;
+static void windowTickAndVoice(ClientSim *cs) {
+  /* Run game tick on main thread when timer signals */
+  if (SDL_GetAtomicInt(&needsGameTick)) {
+    SDL_SetAtomicInt(&needsGameTick, 0);
+    windowRunGameTick(cs);
   }
 
-  /* Signal the main thread to redraw — all SDL rendering must
-     happen on the main thread (SDL_Renderer is not thread-safe). */
-  SDL_SetAtomicInt(&needsRedraw, 1);
-  return (Uint32)frameRateTime;
+  /* Voice encode/decode runs here, on the main thread, beside the
+   * game tick — the codec state has no lock of its own. */
+  voiceTick(cs);
+}
+
+/* -------------------------------------------------------
+ * windowFrameWaitSlice — called by frameLimitFrameEnd and
+ * frameLimitHiddenWait between the slices of their wait (a
+ * FrameLimitSliceFn); ctx is the ClientSim. Runs the tick
+ * and the voice work, and ends the wait when the loop is
+ * finishing or the game has gone back to the lobby. When
+ * the loop is already finishing it ends the wait without
+ * running either: the tick that found the server gone has
+ * shown its message, the connection still reads as lost,
+ * and another tick would show the message again.
+ * ------------------------------------------------------- */
+static bool windowFrameWaitSlice(void *ctx) {
+  ClientSim *cs = (ClientSim *)ctx;
+
+  if (finishedLoop) {
+    return true;
+  }
+  windowTickAndVoice(cs);
+  return finishedLoop || clientFrontInLobbyPhase(cs);
 }
 
 /* -------------------------------------------------------
@@ -1694,22 +1774,21 @@ void windowZoomChange(BYTE amount, bool fromDragResize) {
 
 /* -------------------------------------------------------
  * Frame rate
+ *
+ * Sets the choice of the Frame rate setting. newFrameRate is a FrameLimit
+ * (frame_pacing.h); a value outside the four choices is taken as Match
+ * display. During a game the choice applies at once; outside one it is kept
+ * for the next game. Calling this again with the current choice applies it
+ * again, which is what a change of display or of display mode needs, since
+ * applying reads the display's refresh rate. setTimer is not used.
  * ------------------------------------------------------- */
 void windowSetFrameRate(int newFrameRate, bool setTimer) {
-  switch (newFrameRate) {
-  case FRAME_RATE_10: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_10); break;
-  case FRAME_RATE_12: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_12); break;
-  case FRAME_RATE_15: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_15); break;
-  case FRAME_RATE_20: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_20) - 1; break;
-  case FRAME_RATE_30: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_30) - 1; break;
-  case FRAME_RATE_50: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_50) - 4; break;
-  case FRAME_RATE_60: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_60) - 4; break;
+  (void)setTimer;
+  if (newFrameRate < FRAME_LIMIT_DISPLAY || newFrameRate > FRAME_LIMIT_UNLIMITED) {
+    newFrameRate = FRAME_LIMIT_DISPLAY;
   }
   frameRate = newFrameRate;
-  if (setTimer == TRUE && timerFrameID != 0) {
-    SDL_RemoveTimer(timerFrameID);
-    timerFrameID = SDL_AddTimer((Uint32)frameRateTime, windowFrameRateTimer, NULL);
-  }
+  frameLimitSetChoice((FrameLimit)frameRate);
 }
 
 /* -------------------------------------------------------
@@ -2224,9 +2303,7 @@ bool windowGameOverEndsGame(ClientSim *cs) {
 }
 
 void windowGameOverStopTicks(void) {
-  SDL_RemoveTimer(timerFrameID);
   SDL_RemoveTimer(timerGameID);
-  timerFrameID = 0;
   timerGameID = 0;
 }
 

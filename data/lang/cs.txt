@@ -321,7 +321,6 @@ STR_MENU_NEW=Nová
 STR_MENU_SAVE_MAP=Uložit mapu
 STR_MENU_EXIT=Konec
 STR_MENU_EDIT=Upravit
-STR_MENU_FRAME_RATE=Snímkový kmitočet
 STR_MENU_WINDOW_SIZE=Velikost okna
 STR_MENU_NORMAL=Normální
 STR_MENU_DOUBLE=Dvojitý
@@ -341,7 +340,6 @@ STR_LONG=Dlouhé
 STR_MENU_NO_OWN_LABEL=Neoznačovat vlastní tank
 STR_MENU_PILLBOX_LABELS=Popisky bunkrů
 STR_MENU_BASE_LABELS=Popisky zásobovacích základen
-STR_MENU_HIDE_MAIN=Skrýt hlavní pohled
 STR_MENU_DEVICE=Zařízení:
 STR_MENU_DESKTOP=Plocha
 STR_MENU_WINBOLO=WinBolo
@@ -2094,6 +2092,10 @@ STR_DLGWELCOME_PRACTICE=Cvičení
 # Display & Sound settings: full screen and the map's HUD panels
 STR_DLGSETTINGS_FULLSCREEN=Celá obrazovka
 STR_DLGSETTINGS_FULLSCREEN_TIP=Vyplní celou obrazovku místo běhu v okně.\nZapamatuje se pro příště.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=Podle frekvence obrazovky
+STR_FRAMELIMIT_UNLIMITED=Neomezené
+STR_FRAMELIMIT_HELP=30 spotřebuje méně energie a nechá více času počítačovým hráčům ve hře, kterou hostujete. „Neomezené“ využije celé jedno jádro procesoru.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Průhlednost newswiru
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Kolik z mapy prosvítá skrz newswire podél spodního\nokraje zobrazení na celou obrazovku. 0% je neprůhledné\na posuvník se zastaví na 90%, aby nemohl zmizet úplně.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Automaticky skrýt newswire

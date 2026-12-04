@@ -321,7 +321,6 @@ STR_MENU_NEW=Нова
 STR_MENU_SAVE_MAP=Зберегти карту
 STR_MENU_EXIT=Вийти
 STR_MENU_EDIT=Редагувати
-STR_MENU_FRAME_RATE=Частота кадрів
 STR_MENU_WINDOW_SIZE=Розмір вікна
 STR_MENU_NORMAL=Звичайний
 STR_MENU_DOUBLE=Подвійний
@@ -341,7 +340,6 @@ STR_LONG=Довгі
 STR_MENU_NO_OWN_LABEL=Не мітити власний танк
 STR_MENU_PILLBOX_LABELS=Мітки бункерів
 STR_MENU_BASE_LABELS=Мітки баз поповнення
-STR_MENU_HIDE_MAIN=Приховати головний вид
 STR_MENU_DEVICE=Пристрій:
 STR_MENU_DESKTOP=Робочий стіл
 STR_MENU_WINBOLO=WinBolo
@@ -2096,6 +2094,10 @@ STR_DLGWELCOME_PRACTICE=Тренування
 # Налаштування «Екран і звук»: весь екран і HUD-панелі карти
 STR_DLGSETTINGS_FULLSCREEN=Весь екран
 STR_DLGSETTINGS_FULLSCREEN_TIP=Заповнює весь екран замість роботи у вікні.\nЗапам'ятовується для наступного разу.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=За частотою екрана
+STR_FRAMELIMIT_UNLIMITED=Необмежено
+STR_FRAMELIMIT_HELP=30 витрачає менше енергії й залишає більше часу комп'ютерним гравцям у грі, яку запускаєте ви. «Необмежено» завантажує ціле ядро процесора.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Прозорість newswire
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Наскільки карта просвічує крізь newswire вздовж\nнизу вигляду на весь екран. 0% означає повну\nнепрозорість, а повзунок зупиняється на 90%, тож\nзробити її невидимою не можна.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Автоприховування newswire

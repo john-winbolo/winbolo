@@ -28,6 +28,7 @@
 #include "input_packet.h"
 #include "client_frontend_tick.h"
 #include "client_frontend_cpu.h"
+#include "frame_pacing.h"  /* FRAME_LIMIT_DISPLAY */
 #include "client_frontend_render.h"
 #include "client_frontend_common.h"
 #include "gui_message.h"
@@ -88,7 +89,10 @@ bool iosDeviceIsPad(void) {
  * Globals (matching winbolo.h externs)
  * ------------------------------------------------------- */
 
-int frameRate = FRAME_RATE_30;
+/* The choice of the Frame rate setting, a FrameLimit (frame_pacing.h). The
+   setting is hidden on iOS and this game loop keeps its own pace; the value
+   is here for the shared preferences code, which loads and saves it. */
+int frameRate = FRAME_LIMIT_DISPLAY;
 
 bool showGunsight = FALSE;
 bool soundEffects = TRUE;
@@ -1019,6 +1023,8 @@ void windowZoomChange(BYTE amount, bool fromDragResize) {
     windowSetZoomFactor(amount);
 }
 
+/* The Frame rate setting is hidden on iOS, so this only stores the value, a
+   FrameLimit (frame_pacing.h). setTimer is not used. */
 void windowSetFrameRate(int newFrameRate, bool setTimer) {
     (void)setTimer;
     frameRate = newFrameRate;

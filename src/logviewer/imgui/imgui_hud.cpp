@@ -48,9 +48,11 @@ extern "C" {
     #include "../../gui/positions.h"
     #include "../../gui/sdl3/map_colours.h"  /* mapColourTeam */
 
-    /* External functions from backend - using C types directly. The viewer's
-     * own headers cannot be included here beside lang.h: its lv_global.h and
-     * the game's global.h, which lang.h brings in, share an include guard. */
+    /* External functions from backend - using C types directly. They are
+     * declared here because backend.h could not be included beside lang.h
+     * while lv_global.h and the game's global.h, which lang.h brings in, had
+     * the same include guard. They no longer do, and including backend.h
+     * here has not been tried. */
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
     void lv_screenHudSnapshot(LvHudSnapshot *out);

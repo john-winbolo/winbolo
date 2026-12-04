@@ -263,6 +263,16 @@ typedef struct LogViewerState {
 void logViewerRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
                   const char *logPath, bool fromMainMenu);
 
+/* Called by the loops of logViewerRun, logViewerRunFromMemory and
+ * spectatorRun once after each frame they present. Null by default, and null
+ * means no call: the standalone Log Viewer leaves it so, and the web Log
+ * Viewer has a loop of its own that does not read it. WinBolo on the desktop
+ * sets it once at startup to the Frame rate setting's wait, because these
+ * loops draw on the game's renderer there. The game cannot include this
+ * header (its types and the viewer's have the same names), so winbolo.c
+ * declares the pointer by hand; keep the two the same. */
+extern void (*logViewerFrameEndHook)(void);
+
 /* The standalone viewer's -size: the text after it, "WxH", opens the window
  * with a drawing area of exactly that many pixels and keeps it that size,
  * for recording the screen (lv_window_size.h). Call before logViewerRun. A

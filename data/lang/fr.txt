@@ -321,7 +321,6 @@ STR_MENU_NEW=Nouveau
 STR_MENU_SAVE_MAP=Enregistrer la carte
 STR_MENU_EXIT=Quitter
 STR_MENU_EDIT=Édition
-STR_MENU_FRAME_RATE=Fréquence d'images
 STR_MENU_WINDOW_SIZE=Taille de la fenêtre
 STR_MENU_NORMAL=Normal
 STR_MENU_DOUBLE=Double
@@ -341,7 +340,6 @@ STR_LONG=Long
 STR_MENU_NO_OWN_LABEL=Ne pas étiqueter mon tank
 STR_MENU_PILLBOX_LABELS=Étiquettes des pillboxes
 STR_MENU_BASE_LABELS=Étiquettes des bases de ravitaillement
-STR_MENU_HIDE_MAIN=Masquer la vue principale
 STR_MENU_DEVICE=Appareil :
 STR_MENU_DESKTOP=Bureau
 STR_MENU_WINBOLO=WinBolo
@@ -2096,6 +2094,10 @@ STR_DLGWELCOME_PRACTICE=Entraînement
 # Paramètres Affichage et son : plein écran et les panneaux HUD de la carte
 STR_DLGSETTINGS_FULLSCREEN=Plein écran
 STR_DLGSETTINGS_FULLSCREEN_TIP=Remplit tout l'écran au lieu de s'exécuter dans une\nfenêtre. Mémorisé pour la prochaine fois.
+# Settings > Display > Frame rate: the two choices that are words, and the help line
+STR_FRAMELIMIT_MATCH_DISPLAY=Fréquence de l'écran
+STR_FRAMELIMIT_UNLIMITED=Illimité
+STR_FRAMELIMIT_HELP=30 consomme moins d'énergie et laisse plus de temps aux joueurs ordinateur dans une partie que vous hébergez. Illimité utilise un cœur de processeur entier.
 STR_DLGSETTINGS_NEWS_TRANSPARENCY=Transparence du newswire
 STR_DLGSETTINGS_NEWS_TRANSPARENCY_TIP=Quelle part de la carte apparaît à travers le newswire\nen bas de la vue plein écran. 0% est opaque, et le\ncurseur s'arrête à 90% pour qu'il ne soit jamais invisible.
 STR_DLGSETTINGS_NEWS_AUTOHIDE=Masquer auto. le newswire

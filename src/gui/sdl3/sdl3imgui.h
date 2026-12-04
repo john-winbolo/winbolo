@@ -66,6 +66,23 @@ void sdl3ImguiProcessEvents(struct ClientSim *cs);
 void sdl3ImguiResetFrameState(void);
 
 void sdl3ImguiPumpAndRender(struct ClientSim *cs);
+
+/* The work sdl3ImguiPumpAndRender does that is not drawing, for a pass of
+   the game loop that draws no frame: the preferences' trailing write, the
+   per-frame mirrors of the sim, the Steam Input action set and the macOS
+   menu bar refresh. sdl3ImguiPumpAndRender calls it first, so a loop calls
+   one or the other on a pass, never both. Starts no ImGui frame, queues no
+   ImGui input and touches no renderer. */
+void sdl3ImguiPumpNoDraw(struct ClientSim *cs);
+
+/* True when at least one pop-out window of the game (a panel, the map
+   overview, a scenario panel or the Scenario Text window) is open, shown
+   and not minimised. Pop-outs are drawn and presented by
+   sdl3ImguiPumpAndRender, so while this is true the game loop must keep
+   drawing frames even when the game window is minimised. Always false
+   where there are no pop-outs (the web, iOS, Android). */
+bool sdl3ImguiAnyPopoutVisible(void);
+
 void sdl3ImguiClearNavFocus(void);
 
 /*********************************************************
@@ -98,6 +115,21 @@ bool sdl3ImguiIsDialogOpen(void);
 *********************************************************/
 typedef void (*sdl3ImguiExtraRenderFn)(struct ClientSim *cs);
 void sdl3ImguiSetExtraRenderCallback(sdl3ImguiExtraRenderFn fn);
+
+/*********************************************************
+*NAME:          sdl3ImguiSetDialogFrameWait
+*PURPOSE:
+*  Sets the wait that every dialog's own loop makes after
+*  its present on the desktop (dialogFrameCapEnd in
+*  dialogs/imgui_dialog_utils.h). The desktop game calls it
+*  once at startup with the Frame rate setting's wait, so a
+*  dialog opened during a game is paced when the setting has
+*  turned vsync off. Nothing else calls it; without a call,
+*  or with NULL, a dialog's loop makes no wait. Has no effect
+*  on Android, iOS and the web, whose dialog loops have a
+*  wait of their own.
+*********************************************************/
+void sdl3ImguiSetDialogFrameWait(void (*fn)(void));
 
 /*********************************************************
 *NAME:          sdl3ImguiCleanup
@@ -244,7 +276,6 @@ void sdl3ImguiShowChangeName(void);
 
 /* Thin int-parameter wrappers used by the native macOS menu bar so the
  * .mm file doesn't need to pull in bolo enum / dialog-utils headers. */
-void sdl3ImguiSetFrameRate(int rate);
 void sdl3ImguiSetZoom(int zoom);
 void sdl3ImguiSetMessageLabelLen(struct ClientSim *cs, int len);
 void sdl3ImguiSetTankLabelLen(struct ClientSim *cs, int len);
