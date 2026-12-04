@@ -3114,8 +3114,9 @@ static void renderOverviewInWindow(ClientSim *cs) {
         sdl3DrawSetHudPanelHover(hovered && overStatus, hovered && overBuild,
                                  hovered && overNews);
 
-        /* The build items are the only interactive part of the HUD; a click
-           anywhere else on it is simply swallowed. Only the sim is told, as
+        /* The build items and the microphone are the only interactive parts
+           of the HUD; a click anywhere else on it is simply swallowed. For
+           the build items only the sim is told, as
            the classic hit-test in sdl3DrawHandleEvent does; sdl3DrawMainScreen
            reads the selection back from it on the next frame, so the indent
            drawn into the HUD slice follows the new selection. */
@@ -3133,6 +3134,24 @@ static void renderOverviewInWindow(ClientSim *cs) {
                 break;
             }
         }
+
+#if defined(WINBOLO_VOICE)
+        /* A click on the microphone indicator mutes or unmutes the player's
+           own microphone, the same toggle the mute key makes. The element has
+           no width on a frame that drew no indicator (voice off, or a
+           connection that carries none), so nothing answers there. Qualified
+           by `hovered` so a click on a dialog lying over the indicator stays
+           with the dialog. */
+        if (hovered && overStatus &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            const OverviewHudElement *micEl = &hud.el[OVERVIEW_HUD_VOICE];
+            if (micEl->dstW > 0.0f &&
+                overviewHudRectHit(mouse, rx, ry, micEl->dstX, micEl->dstY,
+                                   micEl->dstW, micEl->dstH)) {
+                voiceSetSelfMuted(!voiceIsSelfMuted());
+            }
+        }
+#endif
 
         /* The live bindings, fetched each frame — Key Setup can change them
            while the mode is up, and a key bound to an in-game action has to
