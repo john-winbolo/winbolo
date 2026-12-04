@@ -5894,6 +5894,11 @@ int run_skin_scene3d_chimney_smoke(void);
 int run_scene3d_blast_light_levels(void);
 int run_scene3d_blast_light_pick(void);
 int run_scene3d_blast_light_fades(void);
+/* Track marks that last by their ground, and how many are kept
+ * (test_scene3d_ground_look.c). */
+int run_scene3d_track_marks_life(void);
+int run_scene3d_track_marks_last(void);
+int run_scene3d_track_marks_cap(void);
 /* The 3D view's world standing still while the game is paused, and a
  * replay's pace (test_scene3d_pause.c). */
 int run_scene3d_world_clock_pause(void);

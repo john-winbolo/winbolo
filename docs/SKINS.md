@@ -1816,7 +1816,16 @@ water; these are drawn in both looks, at every quality:
   `FxSplashFoam`, `FxSplashSpray`, `FxSplashMist`, `FxRipple`,
   `FxRippleTrough`); and the marks left on the ground (`TrackGrass`,
   `TrackSwamp`, `TrackRubble`, `Tread`, `TreadFloor`, `TreadGrit`,
-  `TreadWet`, `Scorch`, `ScorchRich`).
+  `TreadWet`, `Scorch`, `ScorchRich`). At High and Ultra quality a tank's
+  track marks last by the ground they are on, minutes on grass, swamp,
+  rubble and a crater's earth, and a tank on a road leaves a streak of dust
+  that is gone in a few seconds. Below Ultra the marks on grass are
+  `TrackGrass`, in swamp `TrackSwamp`, and on rubble and in a crater
+  `TrackRubble`; at Ultra the prints are `Tread`, `TreadFloor` under trees,
+  `TreadWet` in swamp and `TreadGrit` on rubble and in a crater. The dust on
+  a road is `TreadGrit` at both. A skin changes how the marks look by
+  naming those colours; how long they last and how many are kept is the
+  game's own.
   At High and Ultra quality an explosion and a gun's flash light the ground,
   the walls and whatever stands round them for as long as they show, and at
   Ultra a fire and a hot shell do too. The light is the game's own warm

@@ -284,7 +284,9 @@ static float tankOnGround(const Scene3dEntityState *es,
                                   for what happens when they are all in
                                   use */
 #define FX_BUILDERS      8
-#define FX_MARKS         360
+#define FX_MARKS         720   /* marks there is room for: those kept at
+                                  high and ultra quality */
+#define FX_MARKS_BRIEF   360   /* and those kept at any other */
 #define FX_DEFAULT_DT    (1.0f / 60.0f)
 #define FX_DUST_EVERY    0.16f /* squares a tank moves for each puff of dust */
 #define FX_DUST_LIFE     0.85f /* seconds */
@@ -426,7 +428,15 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define AMB_DUCKS_GONE   8     /* areas remembered as scared off */
 #define AMB_DUCK_FLAP    10.0f /* wing beats a second */
 #define FX_MARK_EVERY    0.30f /* squares of track mark to a piece */
-#define FX_MARK_LIFE     60.0f /* seconds a track mark lasts */
+#define FX_MARK_LIFE     60.0f /* seconds a track mark lasts, where marks do
+                                  not last by their ground
+                                  (scene3dTrackMarkLife) */
+#define FX_MARK_LIFE_GRASS  150.0f /* and where they do: pressed turf */
+#define FX_MARK_LIFE_SWAMP  100.0f /* mud, which closes over */
+#define FX_MARK_LIFE_RUBBLE 200.0f /* loose grit */
+#define FX_MARK_LIFE_CRATER 200.0f /* bare earth */
+#define FX_MARK_LIFE_FLOOR  120.0f /* a forest's litter */
+#define FX_MARK_LIFE_ROAD   3.0f   /* dust off the tracks on asphalt */
 #define FX_SCORCH_LIFE   12.0f /* and a scorch mark: soot that blows away,
                                   since a dark patch that stayed would be
                                   taken for a crater, which is ground */
@@ -861,7 +871,9 @@ FX_COLOUR_LIST(FX_COLOUR_DEFINE)
  * the way the wind blows and thins out in a second or two, and starts part
  * thinned, so a tank is never hidden in its own. Its tracks leave prints of
  * their links on soft ground, pressed dark and filled with water in swamp,
- * which fade out over half a minute (FX_TREAD_LIFE). A builder walking on
+ * whose bars fade out in a quarter of a minute (FX_TREAD_LIFE) and whose
+ * strips last as long as the ground holds them (scene3dTrackMarkLife); on a
+ * road they leave a streak of dust for a few seconds. A builder walking on
  * dry ground kicks up a little dust. Trees that fall are the ground
  * builder's own trees as they stood (scene3dGroundFelledAt), and leaves are
  * left in the air where they went. */
@@ -874,7 +886,9 @@ FX_COLOUR_LIST(FX_COLOUR_DEFINE)
 #define FX_CLOD_EVERY   0.28f  /* seconds between clods on a hard turn */
 #define FX_TREAD_EVERY  0.12f  /* squares of print to a piece */
 #define FX_TREAD_TURN   0.20f  /* radians turned that make a piece too */
-#define FX_TREAD_LIFE   32.0f  /* seconds a print lasts */
+#define FX_TREAD_LIFE   32.0f  /* seconds a print's bars are counted over:
+                                  they are gone at 0.55 of it, however long
+                                  the print's strips last after them */
 #define FX_TREAD_HALF   0.060f /* half a print's width */
 #define FX_TREAD_BAR    0.42f  /* of a link's length, a link's bar */
 #define FX_LEAVES       24     /* drifts of leaves in the air at once */
@@ -1050,6 +1064,9 @@ typedef struct FxMark {
                    bar across it where each link was laid (runA, runB, each
                    track's run at the two ends) */
   bool    wet;  /* that print is in swamp: filled dark with water */
+  bool    brief; /* a track mark that begins to fade at once: dust on a
+                    road */
+  float   life; /* seconds a track mark lasts */
   float   ha, hb;
   float   runA[2], runB[2];
   uint8_t rgba[4];
@@ -1357,6 +1374,10 @@ struct Scene3dEntityState {
   int      markNext;
   bool     marksChanged;
   float    marksBuiltAt;
+  float   marksBriefUntil; /* the clock when the last track mark that
+                              begins to fade at once is gone: until then
+                              the mesh is made again often, so that it
+                              fades evenly */
   Scene3dMesh marksMesh;
   uint32_t marksRevision;
   /* Where tanks and builders stood in the last build: the trees round
@@ -2003,6 +2024,7 @@ static void fxWrapClock(Scene3dEntityState *es) {
   }
   es->kindLookAt -= FX_CLOCK_WRAP;
   es->marksBuiltAt -= FX_CLOCK_WRAP;
+  es->marksBriefUntil -= FX_CLOCK_WRAP;
   fxWrapTime(&es->selfWreckAt);
 }
 
@@ -2638,17 +2660,65 @@ static int fxWaterBurst(Scene3dEntityState *es, float x, float y, float z,
 
 /* ---- marks on the ground ---- */
 
-static bool fxKindTakesTracks(Scene3dGroundKind kind) {
-  return kind == SCENE3D_GROUND_GRASS || kind == SCENE3D_GROUND_SWAMP ||
-         kind == SCENE3D_GROUND_RUBBLE;
+bool scene3dTrackMarksLast(uint32_t quality) {
+  Scene3dDetail detail;
+  scene3dDetailOfQuality(quality, &detail);
+  return detail.effects >= SCENE3D_EFFECTS_HIGH;
 }
 
-/* With the full effects a forest's floor and a crater take prints too. */
+int scene3dTrackMarksKept(uint32_t quality) {
+  return scene3dTrackMarksLast(quality) ? FX_MARKS : FX_MARKS_BRIEF;
+}
+
+/* scene3dTrackMarkLife for a quality's values: marks last with high effects
+ * and up, and a forest's floor takes them with the full effects. */
+static float fxMarkLifeOf(int groundKind, const Scene3dDetail *detail) {
+  bool full = detail->effects >= SCENE3D_EFFECTS_FULL;
+  if (detail->effects < SCENE3D_EFFECTS_HIGH) {
+    return groundKind == SCENE3D_GROUND_GRASS ||
+                   groundKind == SCENE3D_GROUND_SWAMP ||
+                   groundKind == SCENE3D_GROUND_RUBBLE
+               ? FX_MARK_LIFE
+               : 0.0f;
+  }
+  switch (groundKind) {
+    case SCENE3D_GROUND_GRASS:
+      return FX_MARK_LIFE_GRASS;
+    case SCENE3D_GROUND_SWAMP:
+      return FX_MARK_LIFE_SWAMP;
+    case SCENE3D_GROUND_RUBBLE:
+      return FX_MARK_LIFE_RUBBLE;
+    case SCENE3D_GROUND_CRATER:
+      return FX_MARK_LIFE_CRATER;
+    case SCENE3D_GROUND_ROAD:
+      return FX_MARK_LIFE_ROAD;
+    case SCENE3D_GROUND_FOREST:
+      /* Under the crowns the fewer effects draw, a mark would not be seen. */
+      return full ? FX_MARK_LIFE_FLOOR : 0.0f;
+    default:
+      return 0.0f;
+  }
+}
+
+float scene3dTrackMarkLife(int groundKind, uint32_t quality) {
+  Scene3dDetail detail;
+  scene3dDetailOfQuality(quality, &detail);
+  return fxMarkLifeOf(groundKind, &detail);
+}
+
+static bool fxMarksLast(const Scene3dEntityState *es) {
+  return fxDetail(es)->effects >= SCENE3D_EFFECTS_HIGH;
+}
+
+/* How many of the marks' places are used. */
+static int fxMarksKept(const Scene3dEntityState *es) {
+  return fxMarksLast(es) ? FX_MARKS : FX_MARKS_BRIEF;
+}
+
+/* Whether a tank leaves a track mark on a kind of ground. */
 static bool fxTakesTracks(const Scene3dEntityState *es,
                           Scene3dGroundKind kind) {
-  return fxKindTakesTracks(kind) ||
-         (fxFull(es) &&
-          (kind == SCENE3D_GROUND_FOREST || kind == SCENE3D_GROUND_CRATER));
+  return fxMarkLifeOf((int)kind, fxDetail(es)) > 0.0f;
 }
 
 static bool fxKindTakesScorch(Scene3dGroundKind kind) {
@@ -2669,13 +2739,16 @@ static bool fxKindTakesScorch(Scene3dGroundKind kind) {
  * marks while there are few enough of them for tracks not to crowd out. */
 static FxMark *fxNewMark(Scene3dEntityState *es, uint8_t kind) {
   FxMark *m;
+  int kept = fxMarksKept(es);
   int tries, scorches = 0, i;
   for (i = 0; i < FX_MARKS; i++) {
     if (es->mark[i].kind == 2) scorches++;
   }
-  for (tries = 0; tries < FX_MARKS; tries++) {
+  /* Fewer kept than when the last was made: round the shorter list. */
+  if (es->markNext >= kept) es->markNext = 0;
+  for (tries = 0; tries < kept; tries++) {
     m = &es->mark[es->markNext];
-    es->markNext = (es->markNext + 1) % FX_MARKS;
+    es->markNext = (es->markNext + 1) % kept;
     if (kind == 2 && scorches >= FX_SCORCH_MAX && m->kind != 2 && m->kind != 0) {
       continue; /* a scorch replaces a scorch once there are enough */
     }
@@ -2684,10 +2757,11 @@ static FxMark *fxNewMark(Scene3dEntityState *es, uint8_t kind) {
     }
     break;
   }
-  m = &es->mark[(es->markNext + FX_MARKS - 1) % FX_MARKS];
+  m = &es->mark[(es->markNext + kept - 1) % kept];
   memset(m, 0, sizeof(*m));
   m->kind = kind;
   m->born = es->clock;
+  m->life = FX_MARK_LIFE;
   es->marksChanged = true;
   return m;
 }
@@ -2740,12 +2814,17 @@ static void fxTrackMark(Scene3dEntityState *es, const uint8_t *heights,
     return;
   }
   m = fxNewMark(es, 1);
+  m->life = fxMarkLifeOf((int)kind, fxDetail(es));
+  m->brief = kind == SCENE3D_GROUND_ROAD;
+  if (m->brief) es->marksBriefUntil = es->clock + m->life;
   m->ax = ax;
   m->az = az;
   m->bx = bx;
   m->bz = bz;
   memcpy(m->rgba, kind == SCENE3D_GROUND_SWAMP ? kOnSwamp
-                  : kind == SCENE3D_GROUND_RUBBLE ? kOnRubble : kOnGrass, 4);
+                  : kind == SCENE3D_GROUND_ROAD ? kPressedGrit
+                  : (kind == SCENE3D_GROUND_RUBBLE ||
+                     kind == SCENE3D_GROUND_CRATER) ? kOnRubble : kOnGrass, 4);
   fxTrackCorners(m, xz);
   for (i = 0; i < 8; i++) {
     m->y[i] = fxHeightAt(es, heights, xz[i][0], xz[i][1]) + FX_MARK_LIFT;
@@ -2788,6 +2867,9 @@ static void fxTreadMark(Scene3dEntityState *es, const uint8_t *heights,
     return;
   }
   m = fxNewMark(es, 1);
+  m->life = fxMarkLifeOf((int)kind, fxDetail(es));
+  m->brief = kind == SCENE3D_GROUND_ROAD;
+  if (m->brief) es->marksBriefUntil = es->clock + m->life;
   m->rich = true;
   m->wet = kind == SCENE3D_GROUND_SWAMP;
   m->ax = ax;
@@ -2803,8 +2885,9 @@ static void fxTreadMark(Scene3dEntityState *es, const uint8_t *heights,
   memcpy(m->rgba, m->wet ? kWet
                   : kind == SCENE3D_GROUND_FOREST ? kPressedFloor
                   : (kind == SCENE3D_GROUND_RUBBLE ||
-                     kind == SCENE3D_GROUND_CRATER) ? kPressedGrit
-                                                    : kPressed, 4);
+                     kind == SCENE3D_GROUND_CRATER ||
+                     kind == SCENE3D_GROUND_ROAD) ? kPressedGrit
+                                                  : kPressed, 4);
   fxTreadCorners(m, xz);
   for (i = 0; i < 8; i++) {
     m->y[i] = fxHeightAt(es, heights, xz[i][0], xz[i][1]) + FX_MARK_LIFT;
@@ -3057,24 +3140,29 @@ static void fxTreadSoftQuad(Scene3dMesh *mesh, const FxMark *m,
 #define FX_TREAD_SETTLE 0.6f
 
 /* One piece of print at ultra quality, aged `age` seconds: each strip of
- * pressed earth soft at its sides, and over it, faintly, where each of its
- * track's links was laid, a softer bar no wider than the strip's middle,
- * some links leaving almost none, so the pattern breaks up. The bars fade
- * before the strip does. A new piece darkens in over FX_TREAD_SETTLE, so the
- * print fades in at its newest end. In swamp the strips are filled with
- * dark water and the bars hardly show. */
+ * pressed earth soft at its sides (`bars` false), or over it, faintly, where
+ * each of its track's links was laid, a softer bar no wider than the strip's
+ * middle, some links leaving almost none, so the pattern breaks up (`bars`
+ * true). The bars fade before the strip does. A new piece darkens in over
+ * FX_TREAD_SETTLE, so the print fades in at its newest end. In swamp the
+ * strips are filled with dark water and the bars hardly show. The strips of
+ * every print are made before any bars, and the bars newest print first, so
+ * that when the mesh is full it is the oldest prints' bars that are left
+ * out. */
 static bool fxTreadPiece(Scene3dMesh *mesh, const FxMark *m, int alpha,
-                         float age) {
+                         float age, bool bars) {
   float xz[8][2];
   float settle = fxClamp01(age / FX_TREAD_SETTLE);
   float crisp = fxClamp01(1.0f - age / (FX_TREAD_LIFE * 0.55f));
+  uint32_t verts = bars ? FX_TREAD_PIECE_VERTS - 12u : 12u;
+  uint32_t indices = bars ? FX_TREAD_PIECE_INDICES - 24u : 24u;
   int strip;
+  if (bars && crisp <= 0.0f) return true;
   /* Past what the drawer's buffers are kept for, it is left out. */
-  if (mesh->vertCount + FX_TREAD_PIECE_VERTS > FX_MARKS_MOST) {
+  if (mesh->vertCount + verts > FX_MARKS_MOST) {
     return true;
   }
-  if (!scene3dMeshReserve(mesh, FX_TREAD_PIECE_VERTS,
-                          FX_TREAD_PIECE_INDICES)) {
+  if (!scene3dMeshReserve(mesh, verts, indices)) {
     return false;
   }
   alpha = (int)((float)alpha * settle * (2.0f - settle));
@@ -3082,9 +3170,12 @@ static bool fxTreadPiece(Scene3dMesh *mesh, const FxMark *m, int alpha,
   for (strip = 0; strip < 2; strip++) {
     float r0 = m->runA[strip], r1 = m->runB[strip], d = r1 - r0, lo, hi;
     float bar;
-    int k, bars = 0;
-    fxTreadSoftQuad(mesh, m, xz, strip, 0.0f, 1.0f, 0.0f, 0.0f, m->rgba,
-                    m->wet ? alpha : (alpha * 9) / 10);
+    int k, made = 0;
+    if (!bars) {
+      fxTreadSoftQuad(mesh, m, xz, strip, 0.0f, 1.0f, 0.0f, 0.0f, m->rgba,
+                      m->wet ? alpha : (alpha * 9) / 10);
+      continue;
+    }
     /* The runs are kept within 64 links: the shorter way between them. */
     if (d > 32.0f) d -= 64.0f;
     if (d < -32.0f) d += 64.0f;
@@ -3092,8 +3183,8 @@ static bool fxTreadPiece(Scene3dMesh *mesh, const FxMark *m, int alpha,
     lo = d > 0.0f ? r0 : r0 + d;
     hi = d > 0.0f ? r0 + d : r0;
     bar = FX_TREAD_BAR / fabsf(d);
-    for (k = (int)ceilf(lo); (float)k <= hi && bars < FX_TREAD_BARS;
-         k++, bars++) {
+    for (k = (int)ceilf(lo); (float)k <= hi && made < FX_TREAD_BARS;
+         k++, made++) {
       /* Each link its own by a hash of which it is, so a bar cut in two
          by the end of a piece is the same in both. */
       uint32_t h = fxHash((uint32_t)(k & 63), (uint32_t)strip, 7919u);
@@ -3116,21 +3207,92 @@ static bool fxTreadPiece(Scene3dMesh *mesh, const FxMark *m, int alpha,
   return true;
 }
 
+/* How long a mark lasts, in seconds: a road just laid and ground left damp
+ * by their kinds, a scorch by its, and a track mark as long as its ground
+ * holds it (set when it was made). */
+static float fxMarkLife(const FxMark *m) {
+  return m->kind == 3   ? FX_FRESH_LIFE
+         : m->kind == 4 ? FX_DAMP_LIFE
+         : m->kind == 2 ? FX_SCORCH_LIFE
+                        : m->life;
+}
+
+/* How much of itself a mark aged `age` shows, 0..1: whole for the first
+ * half of its life and then fading away, or fading from the first where it
+ * is brief; and, with lasting marks, a track mark among the
+ * SCENE3D_TRACK_MARKS_GOING whose places the next new marks take fades
+ * towards the one that goes next. `slot` is where it is in the list. */
+static float fxMarkShows(const Scene3dEntityState *es, const FxMark *m,
+                         int slot, float age) {
+  float life = fxMarkLife(m);
+  float fade;
+  if (m->kind == 0 || age >= life) return 0.0f;
+  fade = m->brief ? fxClamp01((life - age) / life)
+                  : fxClamp01((life - age) / (life * 0.5f));
+  /* A road just laid settles, and damp dries, all the way through and
+     fastest at first. */
+  if (m->kind >= 3) fade = (1.0f - age / life) * (1.0f - age / life);
+  if (m->kind == 1 && fxMarksLast(es)) {
+    int kept = fxMarksKept(es);
+    int next = es->markNext < kept ? es->markNext : 0;
+    int ahead = slot - next;
+    if (ahead < 0) ahead += kept;
+    if (slot < kept && ahead < SCENE3D_TRACK_MARKS_GOING) {
+      fade *= (float)(ahead + 1) / (float)(SCENE3D_TRACK_MARKS_GOING + 1);
+    }
+  }
+  return fade;
+}
+
+int scene3dEntitiesTrackMarksIn(const Scene3dEntityState *state) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  int i, n = 0;
+  for (i = 0; i < FX_MARKS; i++) {
+    if (es->mark[i].kind == 1 &&
+        es->clock - es->mark[i].born < es->mark[i].life) {
+      n++;
+    }
+  }
+  return n;
+}
+
+float scene3dEntitiesTrackMarkShowsIn(const Scene3dEntityState *state,
+                                      int back) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  int kept = fxMarksKept(es);
+  int next = es->markNext < kept ? es->markNext : 0;
+  int slot, seen = 0, k;
+  /* Back round the list from the newest, counting track marks. */
+  for (k = 1; k <= kept; k++) {
+    slot = (next - k + kept) % kept;
+    if (es->mark[slot].kind != 1) continue;
+    if (seen++ == back) {
+      return fxMarkShows(es, &es->mark[slot], slot,
+                         es->clock - es->mark[slot].born);
+    }
+  }
+  return 0.0f;
+}
+
 /* Makes the marks' mesh again: when one has been added, and every so often
  * so that old ones fade. */
 static void fxBuildMarks(Scene3dEntityState *es) {
   Scene3dMesh *mesh = &es->marksMesh;
   int i, k;
   /* A road just laid and ground left damp fade in a few seconds, not a
-     minute: while there is one the mesh is made again as often as at ultra
-     quality. */
+     minute: while there is one the mesh is made again as often as with the
+     full effects. So it is while dust on a road fades. */
   for (i = 0; i < FX_MARKS && !es->marksChanged; i++) {
     if (es->mark[i].kind >= 3 &&
         es->clock - es->marksBuiltAt >= FX_MARKS_AGAIN) {
       es->marksChanged = true;
     }
   }
-  if (!es->marksChanged && es->clock - es->marksBuiltAt < 1.0f) return;
+  if (!es->marksChanged &&
+      es->clock - es->marksBuiltAt <
+          (es->clock < es->marksBriefUntil ? FX_MARKS_AGAIN : 1.0f)) {
+    return;
+  }
   /* At ultra quality prints come many to a second: the mesh is made again
      at most every FX_MARKS_AGAIN. */
   if (fxFull(es) && es->clock - es->marksBuiltAt < FX_MARKS_AGAIN &&
@@ -3148,22 +3310,15 @@ static void fxBuildMarks(Scene3dEntityState *es) {
     int alpha;
     if (m->kind == 0) continue;
     age = es->clock - m->born;
-    life = m->kind == 3 ? FX_FRESH_LIFE
-           : m->kind == 4 ? FX_DAMP_LIFE
-           : m->kind == 2 ? FX_SCORCH_LIFE
-           : m->rich ? FX_TREAD_LIFE : FX_MARK_LIFE;
+    life = fxMarkLife(m);
     if (age >= life) {
       m->kind = 0;
       continue;
     }
-    /* Whole for the first half of its life, then fading away. */
-    fade = fxClamp01((life - age) / (life * 0.5f));
-    /* A road just laid settles, and damp dries, all the way through and
-       fastest at first. */
-    if (m->kind >= 3) fade = (1.0f - age / life) * (1.0f - age / life);
+    fade = fxMarkShows(es, m, i, age);
     alpha = (int)((float)m->rgba[3] * fade);
     if (m->kind == 1 && m->rich) {
-      if (!fxTreadPiece(mesh, m, alpha, age)) return;
+      if (!fxTreadPiece(mesh, m, alpha, age, false)) return;
       continue;
     }
     if (fxFull(es) && mesh->vertCount + 17u > FX_MARKS_MOST) continue;
@@ -3220,6 +3375,18 @@ static void fxBuildMarks(Scene3dEntityState *es) {
         mesh->indices[mesh->indexCount++] = base + (uint32_t)((k + 1) % 8);
         mesh->indices[mesh->indexCount++] = base + (uint32_t)k;
       }
+    }
+  }
+  /* The prints' bars over their strips, the newest print's first. */
+  for (k = 1; k <= FX_MARKS; k++) {
+    int slot = (es->markNext - k + 2 * FX_MARKS) % FX_MARKS;
+    const FxMark *m = &es->mark[slot];
+    float age = es->clock - m->born;
+    if (m->kind != 1 || !m->rich) continue;
+    if (!fxTreadPiece(mesh, m,
+                      (int)((float)m->rgba[3] * fxMarkShows(es, m, slot, age)),
+                      age, true)) {
+      return;
     }
   }
   if (fxFull(es)) fxPadMarks(mesh);

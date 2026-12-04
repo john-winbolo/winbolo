@@ -2396,6 +2396,11 @@ typedef struct Options {
                              a figure of eight on open grass */
   bool        playSwamp;  /* in place of the play: the player's tank driving
                              west across the swamp into the big forest */
+  bool        playTracks; /* in place of the play: the player's tank driving
+                             east off rubble over grass, a road and a
+                             crater */
+  float       playLead;   /* seconds of the --tracks play that pass before
+                             its first frame is drawn */
   bool        playFell;   /* in place of the play: the player's tank firing
                              twice into the big forest's edge, each shell
                              felling the trees of the square it bursts on */
@@ -2712,6 +2717,11 @@ static int usage(void) {
           "       forest, past an enemy standing in it; --fight a busy\n"
           "       fight round the player's tank, with dozens of shells\n"
           "       in the air and bursting at every stage at once;\n"
+          "       --tracks a tank driving east off rubble over grass,\n"
+          "       a road and a crater; --lead S lets S seconds of that\n"
+          "       play pass, --step at a time, before its first frame is\n"
+          "       drawn, so a frame shows marks S seconds old or a run\n"
+          "       goes on from where the one before ended;\n"
           "       --dusk takes most of the frame's light away, in a\n"
           "       still or a play, to show what gives light of its own;\n"
           "       --thicket the player's tank in the big forest firing\n"
@@ -2893,6 +2903,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->dusk = false;
   o->playThicket = false;
   o->playCurves = false;
+  o->playTracks = false;
+  o->playLead = 0.0f;
   o->playSwamp = false;
   o->playFell = false;
   o->playHits = false;
@@ -3092,6 +3104,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--swamp") == 0) {
       o->playSwamp = true;
+      continue;
+    }
+    if (strcmp(arg, "--tracks") == 0) {
+      o->playTracks = true;
       continue;
     }
     if (strcmp(arg, "--fell") == 0) {
@@ -3321,6 +3337,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
         else if (*at != '\0') return false;
       }
       o->damageGiven = true;
+    } else if (strcmp(arg, "--lead") == 0) {
+      o->playLead = (float)atof(value) > 0.0f ? (float)atof(value) : 0.0f;
     } else if (strcmp(arg, "--every") == 0) {
       o->playEvery = atoi(value) > 0 ? atoi(value) : 1;
     } else if (strcmp(arg, "--pause-at") == 0) {
@@ -4382,6 +4400,37 @@ static void curvesLists(float t, screenTanks *tanks, float self[3]) {
     heading += turn * slice;
     x += sinf(heading) * speed * slice;
     z -= cosf(heading) * speed * slice;
+  }
+  self[0] = x;
+  self[1] = z;
+  self[2] = heading;
+  angle = (int)(heading * 256.0f / 6.2831853f + 0.5f) & 255;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, x - 0.5f, z - 0.5f);
+  tanks->pos[0].angle = (BYTE)angle;
+  tanks->pos[0].frame = (BYTE)(TANK_SELF_0 + (((angle + 8) / 16) & 15));
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+}
+
+/* The --tracks play: the player's tank sets off on the rubble west of the
+ * road, drives east over grass and across the road, turns north east into
+ * the crater beyond it and east again over the grass, and stops: every
+ * kind of open ground a track mark is told apart on but swamp, which
+ * --swamp crosses. Its place moves once a game tick, as the lists do. self
+ * is the tank. */
+static void tracksLists(float t, screenTanks *tanks, float self[3]) {
+  const float rest = 0.3f, top = 1.4f, slice = 0.002f;
+  float x = 34.3f, z = 40.5f, heading = 1.5707963f;
+  float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
+  int angle;
+
+  memset(tanks, 0, sizeof *tanks);
+  for (float u = rest; u < k; u += slice) {
+    if (x >= 45.5f) break;
+    heading = x < 41.0f || z <= 39.5f ? 1.5707963f : 0.7853982f;
+    x += sinf(heading) * top * slice;
+    z -= cosf(heading) * top * slice;
   }
   self[0] = x;
   self[1] = z;
@@ -6123,6 +6172,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   /* The frames drawn: the play's, and those with its world standing still
      (--pause-at, --pause-frames). */
   int frames = o->play + (o->pauseAt >= 0 ? o->pauseFrames : 0);
+  int lead = 0; /* steps of the play that passed with nothing drawn */
   /* What the lists were at the last frame played, which a frame with the
      world standing still draws again. */
   float heldSelf[3] = {0.0f, 0.0f, 0.0f};
@@ -6177,6 +6227,25 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
              playMs(gPlayCost.imageNs));
     }
   }
+  /* --lead: the --tracks play's first seconds pass with nothing drawn, at
+     the quality the frames will be drawn at, which the drawer would have
+     told the entity builder at the first of them. */
+  if (o->playTracks && o->playLead > 0.0f) {
+    scene3dEntitiesSetQuality(o->quality);
+  }
+  for (int k = 0; o->playTracks && (float)k * o->playStep < o->playLead;
+       k++) {
+    screenTanks leadTanks;
+    screenLgm noLgms = NULL;
+    screenBullets noBullets = NULL;
+    float leadSelf[3];
+    tracksLists((float)k * o->playStep, &leadTanks, leadSelf);
+    scene3dEntitiesAdvance(k == 0 ? 0.0f : o->playStep);
+    scene3dEntitiesSetSwellTime(10.0f + (float)k * o->playStep);
+    scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &leadTanks, &noLgms,
+                         &noBullets, om, gHeights);
+    lead = k + 1;
+  }
   for (int k = 0; ok && k < frames; k++) {
     /* A frame in which the world stands still draws the play's frame before
        it again with no time passing; the play's frames after go on from
@@ -6187,7 +6256,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                 : (o->pauseAt >= 0 && k >= o->pauseAt + o->pauseFrames)
                     ? k - o->pauseFrames
                     : k;
-    float t = (float)playK * o->playStep;
+    float t = (float)(playK + lead) * o->playStep;
     float self[3];
     screenLgm lgms = &lgm[0];
     screenBullets bullets = NULL;
@@ -6239,6 +6308,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       lgms = NULL;
     } else if (o->playCurves) {
       curvesLists(t, &tanks, self);
+      lgms = NULL;
+    } else if (o->playTracks) {
+      tracksLists(t, &tanks, self);
       lgms = NULL;
     } else if (o->playSwamp) {
       swampLists(t, &tanks, self);
@@ -6322,7 +6394,8 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     at = SDL_GetTicksNS();
     time.lists = at - began;
     began = at;
-    scene3dEntitiesAdvance(k == 0 || still ? 0.0f : o->playStep);
+    scene3dEntitiesAdvance((k == 0 && lead == 0) || still ? 0.0f
+                                                          : o->playStep);
     /* --pill-fire's armour goes down unless --damage holds it. */
     scene3dEntitiesSetDamage(o->damageGiven    ? o->damage
                              : o->playPillFire ? pillDamage

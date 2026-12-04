@@ -275,7 +275,12 @@
  *  explosions a faint stain of soot, both kept as one mesh
  *  (scene3dEntitiesMarks). Track marks fade out over a
  *  minute and soot in a few seconds: a dark patch that
- *  stayed would be taken for a crater.
+ *  stayed would be taken for a crater. At high and ultra
+ *  quality track marks last by the ground they are on
+ *  (scene3dTrackMarkLife): minutes on grass, swamp, rubble
+ *  and a crater's earth, and a few seconds as a streak of
+ *  dust on a road; twice as many are kept, and when there
+ *  is no room for more the oldest fade out first.
  *
  *  At ultra quality a tank's tracks do more. On dry ground
  *  each throws low dust off its back, more the faster it
@@ -632,6 +637,30 @@ void scene3dEntitiesSetPaletteIn(Scene3dEntityState *state,
 /* scene3dEntitiesMarks, scene3dEntitiesTakeBuilt and
  * scene3dEntitiesSetQuality are declared in scene3d_types.h, where the drawer
  * finds them. */
+
+/* Track marks that last. They come with high effects and up (high and
+ * ultra quality, or a Custom quality's Effects at High or Full);
+ * scene3dTrackMarksLast says which qualities have them. scene3dTrackMarkLife is how
+ * many seconds a tank's track mark lasts on a kind of ground
+ * (SCENE3D_GROUND_* in scene3d_ground.h) at a quality, 0 where that ground
+ * takes none: water, a boat, a bridge, a building, and at the qualities
+ * without lasting marks a road and a crater as well. A mark on a road is a
+ * streak of dust that begins to fade at once; any other is whole for the
+ * first half of its life. scene3dTrackMarksKept is how many marks, soot
+ * included, are kept at a quality: past that a new one takes the oldest
+ * one's place, and with lasting marks the oldest
+ * SCENE3D_TRACK_MARKS_GOING fade towards the one that goes next, so that
+ * none is seen to vanish. */
+#define SCENE3D_TRACK_MARKS_GOING 48
+bool scene3dTrackMarksLast(uint32_t quality);
+float scene3dTrackMarkLife(int groundKind, uint32_t quality);
+int scene3dTrackMarksKept(uint32_t quality);
+/* How many track marks the state holds now, and how much of itself the one
+ * laid `back` marks ago shows, 0..1 (0 for one that is gone): what a test
+ * reads. */
+int scene3dEntitiesTrackMarksIn(const Scene3dEntityState *state);
+float scene3dEntitiesTrackMarkShowsIn(const Scene3dEntityState *state,
+                                      int back);
 
 /* Forgets the dust and smoke in the air, the marks on the ground and where
  * everything was: for a new game. */
