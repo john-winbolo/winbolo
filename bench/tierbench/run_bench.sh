@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 8v8 tier bench queue for Linux, macOS or Git Bash.
+# Tier bench queue (8v8 and 4v4) for Linux, macOS or Git Bash.
 #   ./run_bench.sh <slots> <machine 1..4> [more run_bench.py options]
 #   e.g. ./run_bench.sh 2 1
 # Ctrl-C once: the runner sends "quit" to its games and waits for them.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summary of the 8v8 tier bench (Python 3, stdlib only).
+"""Summary of the tier bench, 8v8 and 4v4 (Python 3, stdlib only).
 
   python summary.py [results_dir ...]
 
@@ -7,16 +7,20 @@ Reads every <game>/final.json and <game>/meta.txt under the given folders
 (default: ./results). A folder may hold the games of several machines.
 
 Score of a side = pillboxes it owns + bases it owns (owner = player number;
-players 0-7 are team 1, 8-15 are team 2). A pillbox in a tank counts for
-the tank's owner.
+8v8: players 0-7 are team 1, 8-15 are team 2; 4v4: players 0-3 are team 1,
+4-7 are team 2). A pillbox in a tank counts for the tank's owner. The team
+size comes from "size" in meta.txt (games before Dec 4 have none: 8v8).
 
 Per map and row: W-L-T of the CHANGED side (the team with the override)
 against the other side. Row 00 (control) has no changed side: it shows
-team 1 against team 2.
+team 1 against team 2. A 4v4 map gets its own column (for example
+"oil 4v4"); 8v8 games stay in the plain map column.
 
-A second table splits each map and row by round (round 1 = games 1-10,
-round 2 = games 11-20, round 3 = Oil Rig games 101 and up, round 4 =
-Chew Toy 96 (map key c96) games 101 and up, change place_r=2). It shows
+A second table splits each map and row by round and team size (round 1 =
+games 1-10, round 2 = games 11-20, round 3 = Oil Rig games 101 and up,
+round 4 = Chew Toy 96 (map key c96) games 101 and up, change place_r=2,
+round 5 = Oil Rig 4v4 place_r=2, round 6 = Oil Rig 8v8 place_r=2). The
+round comes from "round" in meta.txt when it is there. It shows
 W-L-T, the median end tick with game minutes (6,000 ticks = 1 min), how
 many games hit the tick cap (end tick >= ticklimit in meta.txt), and the
 wins-losses-ties of team 1 against team 2 (t1-t2). With -teamsides on
@@ -56,23 +60,24 @@ def read_meta(path):
     return meta
 
 
-def team_of(owner):
+def team_of(owner, size):
+    """Team 1 = players 0..size-1, team 2 = size..2*size-1, else 0."""
     try:
         o = int(owner)
     except (TypeError, ValueError):
         return 0
-    if 0 <= o <= 7:
+    if 0 <= o < size:
         return 1
-    if 8 <= o <= 15:
+    if size <= o < 2 * size:
         return 2
     return 0  # neutral
 
 
-def scores(final):
+def scores(final, size):
     s = {1: 0, 2: 0}
     for key in ("pillboxes", "bases"):
         for item in final.get(key) or []:
-            t = team_of(item.get("owner"))
+            t = team_of(item.get("owner"), size)
             if t:
                 s[t] += 1
     return s
@@ -120,35 +125,42 @@ def main(argv):
             problems.append("%s: same job also in %s; this copy not counted" % (gdir, seen[job]))
             continue
         try:
-            with open(os.path.join(gdir, "final.json")) as f:
+            with open(os.path.join(gdir, "final.json"), encoding="utf-8") as f:
                 final = json.load(f)
         except (OSError, ValueError) as e:
             problems.append("%s: final.json unreadable (%s)" % (gdir, e))
             continue
         seen[job] = gdir
         mkey, row = meta.get("map", "?"), meta.get("row", "?")
+        try:
+            size = int(meta.get("size", "8"))
+        except ValueError:
+            size = 8
+        mcol = mkey if size == 8 else "%s %dv%d" % (mkey, size, size)
         changed = int(meta.get("changed_team", "0") or 0)
         if row != "00" and changed not in (1, 2):
             problems.append("%s: row %s but changed_team=%s; not counted" % (gdir, row, changed))
             continue
         try:
-            seen_n = int(meta.get("override_lines", "8"))
+            seen_n = int(meta.get("override_lines", str(size)))
         except ValueError:
-            seen_n = 8
-        if row != "00" and seen_n < 8:
-            problems.append("%s: override seen on %d bots, want 8; not counted" % (gdir, seen_n))
+            seen_n = size
+        if row != "00" and seen_n < size:
+            problems.append("%s: override seen on %d bots, want %d; not counted"
+                            % (gdir, seen_n, size))
             continue
-        s = scores(final)
+        s = scores(final, size)
         me = changed if changed in (1, 2) else 1   # control: team 1
         diff = s[me] - s[3 - me]
-        c = cells.setdefault((mkey, row), [0, 0, 0])
+        c = cells.setdefault((mcol, row), [0, 0, 0])
         res = 0 if diff > 0 else 1 if diff < 0 else 2
         c[res] += 1
         try:
-            rnd = round_of(mkey, int(meta.get("game", "0")))
+            rnd = int(meta["round"]) if meta.get("round") else \
+                round_of(mkey, int(meta.get("game", "0")))
         except ValueError:
             rnd = 0
-        rc = rcells.setdefault((mkey, row, rnd), {"wlt": [0, 0, 0], "ticks": [], "cap": 0,
+        rc = rcells.setdefault((mkey, size, row, rnd), {"wlt": [0, 0, 0], "ticks": [], "cap": 0,
                                                      "t12": [0, 0, 0]})
         rc["wlt"][res] += 1
         d12 = s[1] - s[2]
@@ -167,8 +179,11 @@ def main(argv):
                 rc["cap"] += 1
         n += 1
 
-    maps = [m for m in MAP_ORDER if any(k[0] == m for k in cells)]
-    maps += sorted({k[0] for k in cells} - set(MAP_ORDER))
+    mcols = {k[0] for k in cells}
+    maps = []
+    for m in MAP_ORDER:
+        maps += sorted(c for c in mcols if c.split(" ")[0] == m)
+    maps += sorted(mcols - set(maps))
     rows = sorted({k[1] for k in cells})
     print("Games read: %d" % n)
     print("W-L-T of the changed side (control: team 1 vs team 2). Score = pills + bases.\n")
@@ -197,21 +212,23 @@ def main(argv):
         else:
             cls = "EVEN"
         print("%-3s %-*s " % (row, w, ROW_NAMES.get(row, "?")) + " ".join(parts) + " " + cls)
-    print("\nBy round: W-L-T of the changed side (control: team 1 vs team 2),"
-          " median end tick\n(game minutes), games at the tick cap, and t1-t2 ="
-          " team 1 vs team 2 wins-losses-ties\n(c96: team 1 = top starts,"
-          " team 2 = bottom starts).\n")
-    print("%-5s %-3s %-14s %-5s %5s %-10s %-20s %-8s %s" % (
-        "map", "row", "change", "round", "games", "W-L-T", "median end tick",
-        "at cap", "t1-t2"))
-    morder = {m: i for i, m in enumerate(maps)}
-    for (m, row, rnd) in sorted(rcells, key=lambda k: (morder.get(k[0], 99), k[1], k[2])):
-        rc = rcells[(m, row, rnd)]
+    print("\nBy round and size: W-L-T of the changed side (control: team 1 vs"
+          " team 2),\nmedian end tick (game minutes), games at the tick cap,"
+          " and t1-t2 = team 1 vs\nteam 2 wins-losses-ties (c96: team 1 ="
+          " top starts, team 2 = bottom starts).\n")
+    print("%-5s %-4s %-3s %-14s %-5s %5s %-10s %-20s %-8s %s" % (
+        "map", "size", "row", "change", "round", "games", "W-L-T",
+        "median end tick", "at cap", "t1-t2"))
+    morder = {m: i for i, m in enumerate(MAP_ORDER)}
+    for (m, size, row, rnd) in sorted(
+            rcells, key=lambda k: (morder.get(k[0], 99), k[0], k[3], k[1], k[2])):
+        rc = rcells[(m, size, row, rnd)]
         games = sum(rc["wlt"])
         med = median(rc["ticks"])
         medtxt = "-" if med is None else "%d (%d min)" % (med, round(med / 6000.0))
-        print("%-5s %-3s %-14s %-5s %5d %-10s %-20s %-8s %s" % (
-            m, row, ROW_NAMES.get(row, "?")[:14], rnd or "?", games,
+        print("%-5s %-4s %-3s %-14s %-5s %5d %-10s %-20s %-8s %s" % (
+            m, "%dv%d" % (size, size), row, ROW_NAMES.get(row, "?")[:14],
+            rnd or "?", games,
             "%d-%d-%d" % tuple(rc["wlt"]), medtxt,
             "%d/%d" % (rc["cap"], len(rc["ticks"])), "%d-%d-%d" % tuple(rc["t12"])))
     if problems:

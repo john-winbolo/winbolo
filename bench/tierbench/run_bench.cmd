@@ -1,5 +1,5 @@
 @echo off
-rem 8v8 tier bench queue for Windows.
+rem Tier bench queue (8v8 and 4v4) for Windows.
 rem   run_bench.cmd <slots> <machine 1..4> [more run_bench.py options]
 rem   e.g. run_bench.cmd 2 1
 rem Ctrl-C once: the runner sends "quit" to its games and waits for them.

@@ -1,4 +1,4 @@
-# 8v8 tier bench
+# Tier bench (8v8 and 4v4)
 
 ## Quick start: one prompt for Claude Code
 
@@ -46,6 +46,73 @@ results/runner_machine<N>.log and tell me games done, games left and time left."
 
 To stop the bench, stop the runner as in step 6. To continue later, run the
 step 5 command again; it skips games that are done.
+
+## Round 5-6 (Dec 4): one prompt per machine
+
+Rounds 5 and 6 test one change: `place_r=2` (row 07). This is the search
+radius for the place where a bot puts a pillbox. Tier 10 uses 12 tiles.
+In 2v2 games on DH Oil Rig Corners, `place_r=2` won 240-157-3 (60%,
+p about 0.00003). Rounds 5 and 6 check if this win is also true with more
+players. The map and the change are the same. Only the team size changes.
+
+- Round 5: 4v4 (8 bots), on `DH-Oil Rig.map`. Job names start with
+  `oil4_` (for example `oil4_r07_g101`).
+- Round 6: 8v8 (16 bots), on `DH-Oil Rig.map`. Job names start with
+  `oil8_` (for example `oil8_r07_g101`).
+
+Each round plays 450 games: row 07 games 101-500 (400 games) and row 00
+(control, no change) games 101-150 (50 games). As before, 2 control games
+come after every 16 row 07 games. Odd games change team 2. Even games
+change team 1. Both rounds use `-teamsides`, as round 3 does.
+
+The round 5 and round 6 jobs alternate in the list: 2 games of 4v4, then
+2 games of 8v8. If you stop early, you have about the same number of
+games of each size.
+
+Rounds 5 and 6 come BEFORE rounds 3 and 4 in the list. After the
+restart, each machine plays its round 5 and 6 games first. Then it plays
+the round 3 and round 4 games that are not started. Finished games stay.
+
+A 4v4 game has 8 bots, so it uses less CPU than an 8v8 game. Do not
+change the slot count for this.
+
+Each machine now has 448 jobs in all (machine 1 has 456): 112 round 5,
+112 round 6, 112 round 3 and 112 round 4 jobs (machine 1: 114 of each).
+
+Paste this on each machine, with the same `<N>` it had before:
+
+```
+Update the bot bench on this machine (machine <N> of 4) to rounds 5
+and 6 and leave it running. Do all steps without asking me.
+1. In bench/tierbench, stop the bench runner if it is running.
+   Linux: kill <pid of run_bench.py>, one time only.
+   Windows: push Ctrl-C one time in its window.
+   Wait until the runner and all its WinBoloDS games have ended.
+   The games that were running go back in the queue. Finished games stay.
+2. Run git pull on branch jm-8v8-tierbench. Do not rebuild if only files
+   in bench/tierbench changed. If git says files under src/ changed,
+   rebuild as bench/tierbench/README.md says under "Build".
+3. Start the bench again with the same slot count as before and the same
+   machine number <N>. It must keep running after this session ends.
+   Linux: nohup ./run_bench.sh <slots> <N> > runner.out 2>&1 &
+   Windows: start "bench" run_bench.cmd <slots> <N>
+4. Wait 2 minutes. Read results/runner_machine<N>.log. Check that the
+   last start line says "machine <N> of 4" and 448 jobs (machine 1 has
+   456). Check that the new games are "start oil4_..." and
+   "start oil8_..." lines. No new "start oil_r08..." or "start c96_..."
+   line may come before the last oil4 or oil8 game starts.
+5. After the first oil4 game ends, check its "end" line. It must not
+   say "WARNING: override seen on". An oil4 game with the change needs
+   the change on 4 bots. An oil8 game needs it on 8 bots.
+6. Tell me: the oil4, oil8, oil and c96 games left for this machine,
+   and the estimated time left. For the time, use the minutes per game
+   of the last finished games in the log and divide by the slot count.
+   4v4 games can be shorter or longer than 8v8 games. Check the time
+   again after the first games of each size end.
+The round 1 to 4 results stay in results/. Do not delete them.
+results_machine<N>.zip also holds the round 5 and 6 games; send it any
+time.
+```
 
 ## Round 4 (Dec 3): one prompt per machine
 
@@ -199,8 +266,9 @@ time.
 ---
 
 This bench tests the GoalHunter bot tier levers, one at a time. The text
-below describes rounds 1 and 2. For the current rounds (round 3, then
-round 4), see "Round 4" and "Round 3" above.
+below describes rounds 1 and 2. For the current rounds (rounds 5 and 6,
+then round 3, then round 4), see "Round 5-6", "Round 4" and "Round 3"
+above.
 
 Each game has 16 bots in two teams of 8 (players 0-7 are team 1, players 8-15
 are team 2). All bots play at tier 10. In a game with a change, one team gets
@@ -230,11 +298,15 @@ side equally.
 | 11 | pt2_angle_step=2 |
 | 12 | capture_route=off |
 
-jobs.txt has 900 jobs. Round 3 has 450 jobs (all on DH-Oil Rig: row 08
-games 101-500 and row 00 games 101-150). Round 4 has 450 jobs after them
-(all on Chew Toy 96: row 07 games 101-500 and row 00 games 101-150). A
-machine plays its jobs in the order of jobs.txt, so it ends round 3
-first. Four machines share them. Machine M plays the jobs whose
+jobs.txt has 1800 jobs. First come rounds 5 and 6, 450 jobs each, in
+turn (2 jobs of round 5, then 2 jobs of round 6). Both are on DH-Oil Rig:
+row 07 games 101-500 and row 00 games 101-150. Round 5 is 4v4 (job names
+`oil4_...`, idx 3000-3449). Round 6 is 8v8 (`oil8_...`, idx 4000-4449).
+Then round 3 has 450 jobs (8v8, all on DH-Oil Rig: row 08 games 101-500
+and row 00 games 101-150). Round 4 has 450 jobs after them (8v8, all on
+Chew Toy 96: row 07 games 101-500 and row 00 games 101-150). A machine
+plays its jobs in the order of jobs.txt, so it ends rounds 5 and 6 first,
+then round 3. Four machines share them. Machine M plays the jobs whose
 (index // 2) mod 4 is M-1. Each pair of jobs is one odd and one even game of
 the same row, so each machine gets the change on team 1 and team 2 equally.
 No game is played twice.
@@ -378,8 +450,12 @@ four machines). For each map and row it shows W-L-T (wins, losses, ties)
 of the changed team. The score of a team is the pillboxes plus the bases it
 owns at the end. Row 00 shows team 1 against team 2.
 
-A second table shows each map and row by round (round 3 = Oil Rig games
-101 and up, round 4 = Chew Toy 96 games, map name `c96`): W-L-T, the
+4v4 games get their own map column (for example `oil 4v4`). 8v8 games
+stay in the plain map column.
+
+A second table shows each map and row by round and team size (round 3 =
+Oil Rig games 101 and up, round 4 = Chew Toy 96 games, map name `c96`,
+round 5 = Oil Rig 4v4, round 6 = Oil Rig 8v8): W-L-T, the
 median end tick with game minutes (6,000 ticks = 1 min), the number of
 games that hit the tick cap, and `t1-t2`. `t1-t2` is the wins, losses and
 ties of team 1 against team 2. On Chew Toy 96, team 1 is the top side and

@@ -1,26 +1,33 @@
 #!/usr/bin/env python3
-"""8v8 tier bench queue and per-game runner (Python 3.8+, stdlib only).
+"""Tier bench queue and per-game runner (Python 3.8+, stdlib only).
 
-One game = one WinBoloDS process, 16 GoalHunter bots, all on tier 10.
-On a row with an override, one team (8 bots) gets one tier field changed
-with cfg=BENCH_ROW_OVERRIDE. Odd games change team 2, even games team 1.
+One game = one WinBoloDS process, 2 teams of GoalHunter bots, all on tier
+10. Each round has a team size: 8v8 (-bots 16 -teams 8,8) or 4v4 (-bots 8
+-teams 4,4). Every game uses -teamsides. On a row with an override, one
+team (8 or 4 bots) gets one tier field changed with cfg=BENCH_ROW_OVERRIDE.
+Odd games change team 2, even games team 1.
 
-jobs.txt has two rounds, in this order:
-- Round 3 (Dec 3), idx 1000-1449, all on DH-Oil Rig: row 08
+jobs.txt has four rounds, in this order:
+- Rounds 5 and 6 (Dec 4), mixed: the jobs alternate, one pair of round 5
+  then one pair of round 6. Both are on DH-Oil Rig, row 07 (place_r=2)
+  games 101-500 and control row 00 games 101-150.
+  Round 5 = 4v4, idx 3000-3449, job names oil4_...
+  Round 6 = 8v8, idx 4000-4449, job names oil8_...
+- Round 3 (Dec 3), 8v8, idx 1000-1449, all on DH-Oil Rig: row 08
   (tank_step=45) games 101-500 and control row 00 games 101-150.
-- Round 4 (Dec 3), idx 2000-2449, all on Chew Toy 96: row 07
+- Round 4 (Dec 3), 8v8, idx 2000-2449, all on Chew Toy 96: row 07
   (place_r=2) games 101-500 and control row 00 games 101-150.
-A machine plays its round 3 jobs first, then its round 4 jobs (claim
-order = idx order = file order). Four machines split them: machine M of 4
-runs the jobs whose (index // 2) mod 4 is M-1. Each pair of jobs is one odd
-and one even game of the same row, so every machine gets the change on both
-teams equally. Each slot is one game at a time.
+A machine plays its jobs in file order (claim order = file order, not idx
+order). Four machines split them: machine M of 4 runs the jobs whose
+(index // 2) mod 4 is M-1. Each pair of jobs is one odd and one even game
+of the same row, so every machine gets the change on both teams equally.
+Each slot is one game at a time.
 A slot claims a job by making the folder claims/<job> (an atomic mkdir),
 so two slots never run the same job, and a restart skips claimed jobs.
 
 Usage:
   python run_bench.py --slots 2 --machine 1 --of 4
-  python run_bench.py --one oil_r00_g101         (one game, for a test)
+  python run_bench.py --one oil4_r00_g101        (one game, for a test)
   python run_bench.py --write-jobs               (make jobs.txt again)
 See README.md for all options.
 """
@@ -65,11 +72,19 @@ GAMES = 10
 # The DS keeps each -bot-init [..] pair in a 64-byte value (63 characters).
 # "BENCH_ROW_OVERRIDE=" uses 19, so the override value may be 44 at most;
 # a longer value is dropped and the game would run as a control. Team 2's
-# player list is long, so team 2 gets two pairs of 4 bots each. Bots that
-# no pair names use the -brain path with no change.
+# player list is long, so in 8v8 team 2 gets two pairs of 4 bots each.
+# Bots that no pair names use the -brain path with no change.
+# Key: team size, then changed team. -teams puts players in blocks: in 8v8
+# players 0-7 are team 1 and 8-15 team 2; in 4v4 0-3 and 4-7.
 TEAM_PAIRS = {
-    1: [("0-15", "p0+1+2+3+4+5+6+7")],
-    2: [("8-11", "p8+9+10+11"), ("12-15", "p12+13+14+15")],
+    8: {
+        1: [("0-15", "p0+1+2+3+4+5+6+7")],
+        2: [("8-11", "p8+9+10+11"), ("12-15", "p12+13+14+15")],
+    },
+    4: {
+        1: [("0-7", "p0+1+2+3")],
+        2: [("4-7", "p4+5+6+7")],
+    },
 }
 MAX_OVERRIDE = 44
 
@@ -87,12 +102,31 @@ JOBS_HEADER = "# idx\tjob\tmap\trow\tgame\tchanged_team\tchange"
 # over to 8v8, on Chew Toy 96 (16 starts, 4 in each corner). With
 # -teamsides, team 1 starts on the top 8 starts, team 2 on the bottom 8.
 # Its jobs come after all round 3 jobs, so a machine ends round 3 first.
-# Each round: (map, test (row, first game, last game), control, first idx).
+# Rounds 5-6 (Dec 4): row 07 (place_r=2) won 240-157-3 (60%, p about
+# 0.00003) on DH Oil Rig Corners 2v2. Round 5 plays it in 4v4, round 6 in
+# 8v8, both on DH-Oil Rig with -teamsides, as round 3. Only the team size
+# differs. Their jobs alternate (one pair of each) and come before rounds 3
+# and 4, so a partial run has both sizes in equal numbers.
+# Each round: (round, job name prefix, map, team size,
+#              test (row, first game, last game), control, first idx).
+# Each round's idx range is idx0 .. idx0 + 999.
 ROUNDS = [
-    ("oil", ("08", 101, 500), ("00", 101, 150), 1000),   # round 3
-    ("c96", ("07", 101, 500), ("00", 101, 150), 2000),   # round 4
+    (5, "oil4", "oil", 4, ("07", 101, 500), ("00", 101, 150), 3000),
+    (6, "oil8", "oil", 8, ("07", 101, 500), ("00", 101, 150), 4000),
+    (3, "oil", "oil", 8, ("08", 101, 500), ("00", 101, 150), 1000),
+    (4, "c96", "c96", 8, ("07", 101, 500), ("00", 101, 150), 2000),
 ]
+# Rounds whose pairs alternate in jobs.txt; they go first.
+MIXED_ROUNDS = (5, 6)
 TEST_PAIRS_PER_CONTROL_PAIR = 8
+
+
+def round_info(idx):
+    """(round, team size) of the job with this idx; (0, 8) if none."""
+    for rnd, _pre, _m, size, _t, _c, idx0 in ROUNDS:
+        if idx0 <= idx < idx0 + 1000:
+            return rnd, size
+    return 0, 8
 
 
 def _pairs(row, g0, g1):
@@ -101,14 +135,21 @@ def _pairs(row, g0, g1):
 
 
 def make_jobs():
-    """Round 3 jobs, then round 4 jobs (see ROUNDS)."""
+    """Rounds 5 and 6 mixed (one pair of each in turn), then round 3,
+    then round 4 (see ROUNDS)."""
+    mixed = [make_round(r[1], r[2], r[4], r[5], r[6])
+             for r in ROUNDS if r[0] in MIXED_ROUNDS]
     jobs = []
-    for mkey, test, control, idx0 in ROUNDS:
-        jobs += make_round(mkey, test, control, idx0)
+    for k in range(max(len(m) for m in mixed) // 2):
+        for m in mixed:
+            jobs += m[2 * k:2 * k + 2]
+    for r in ROUNDS:
+        if r[0] not in MIXED_ROUNDS:
+            jobs += make_round(r[1], r[2], r[4], r[5], r[6])
     return jobs
 
 
-def make_round(mkey, test_spec, control_spec, idx0):
+def make_round(prefix, mkey, test_spec, control_spec, idx0):
     """The jobs of one round. Each pair of jobs is one odd and one even game
     of the same row (odd = change on team 2, even = change on team 1). After
     every 8 test pairs comes 1 pair of control games, so a partial run still
@@ -133,7 +174,7 @@ def make_round(mkey, test_spec, control_spec, idx0):
         for g in pair:
             team = (2 if g % 2 == 1 else 1) if val else 0
             jobs.append({
-                "idx": idx, "job": "%s_r%s_g%02d" % (mkey, row, g),
+                "idx": idx, "job": "%s_r%s_g%02d" % (prefix, row, g),
                 "map": mkey, "row": row, "game": g,
                 "changed_team": team, "override": val,
             })
@@ -164,9 +205,11 @@ def read_jobs():
             if not line or line.startswith("#"):
                 continue
             idx, job, mkey, row, game, team, ov = line.split("\t")
+            rnd, size = round_info(int(idx))
             jobs.append({"idx": int(idx), "job": job, "map": mkey, "row": row,
                          "game": int(game), "changed_team": int(team),
-                         "override": "" if ov == "-" else ov})
+                         "override": "" if ov == "-" else ov,
+                         "round": rnd, "size": size})
     return jobs
 
 
@@ -210,7 +253,7 @@ def override_pairs(job):
     if not job["override"]:
         return []
     out = []
-    for ids, plist in TEAM_PAIRS[job["changed_team"]]:
+    for ids, plist in TEAM_PAIRS[job["size"]][job["changed_team"]]:
         val = plist + ":" + job["override"]
         if len(val) > MAX_OVERRIDE:
             raise ValueError("%s: override '%s' is %d characters, the DS keeps %d"
@@ -221,16 +264,17 @@ def override_pairs(job):
 
 def build_cmd(job, a, port):
     brain = a.brain
+    size = job["size"]
     cmd = [a.ds, "-map", os.path.join(a.maps, dict(MAPS)[job["map"]]),
            "-gametype", "tournament", "-ai", "yesfull", "-nolobby", "-quitonwin", "-teamsides",
            "-notracker", "-nowinbolonet", "-dontsendlog",
-           "-bots", "16", "-teams", "8,8", "-threads", str(a.threads),
+           "-bots", str(2 * size), "-teams", "%d,%d" % (size, size), "-threads", str(a.threads),
            "-brain", brain,
            "-log", ".", "-snapjson", "snap.jsonl", "-snapinterval", "50",
            "-finaljson", "final.json",
            "-port", str(port), "-asap", "-memreport", "1",
            "-ticklimit", str(a.ticks)]
-    for p in range(16):
+    for p in range(2 * size):
         cmd += ["-brain-tier-player", "%d:10" % p]
     pairs = override_pairs(job)
     if pairs:
@@ -258,7 +302,7 @@ def end_tick(gdir):
     With -quitonwin the "reason" field can still say tick_limit."""
     try:
         import json
-        with open(os.path.join(gdir, "final.json")) as f:
+        with open(os.path.join(gdir, "final.json"), encoding="utf-8") as f:
             return int(json.load(f).get("tick"))
     except (OSError, ValueError, TypeError):
         return None
@@ -301,7 +345,8 @@ def run_game(job, a, slot, port, log):
     with open(os.path.join(gdir, "commit.txt"), "w") as f:
         f.write("%s\n%s\nds=%s\nds_sha256=%s\n" % (head, status, a.ds, sha256_of(a.ds)))
     meta = [
-        ("job", job["job"]), ("idx", job["idx"]), ("map", job["map"]),
+        ("job", job["job"]), ("idx", job["idx"]), ("round", job["round"]),
+        ("size", job["size"]), ("map", job["map"]),
         ("map_file", dict(MAPS)[job["map"]]), ("row", job["row"]),
         ("game", job["game"]), ("changed_team", job["changed_team"]),
         ("override", job["override"] or "-"),
@@ -370,8 +415,8 @@ def run_game(job, a, slot, port, log):
     with open(os.path.join(gdir, "ds.exited"), "w") as f:
         f.write("exit=%s seconds=%d\n" % (rc, secs))
     warn = ""
-    if job["override"] and seen < 8:
-        warn = "  WARNING: override seen on %d bots, want 8" % seen
+    if job["override"] and seen < job["size"]:
+        warn = "  WARNING: override seen on %d bots, want %d" % (seen, job["size"])
     log("slot %d: end %s exit=%s %dm%02ds final.json=%s %s overruns=%s%s" % (
         slot, job["job"], rc, secs // 60, secs % 60, "yes" if ok else "NO",
         tick_text(etick), last_overrun(gdir) or "-", warn))
@@ -443,7 +488,7 @@ def main():
     signal.signal(signal.SIGINT, _stop_signal)
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _stop_signal)
-    ap = argparse.ArgumentParser(description="8v8 tier bench runner")
+    ap = argparse.ArgumentParser(description="tier bench runner (8v8 and 4v4)")
     ap.add_argument("--slots", type=int, default=1, help="games at the same time")
     ap.add_argument("--machine", type=int, default=1, help="this machine: 1..4")
     ap.add_argument("--of", type=int, default=4, help="number of machines")
@@ -512,9 +557,10 @@ def main():
             return 2
         return 0 if run_game(js[0], a, 1, a.port_base + 1, log) else 1
 
-    # Claim order = jobs.txt order (no sort): all round 3 jobs come before
-    # round 4 jobs, and control pairs are spread through each round, so a
-    # run stopped early still has controls and both teams.
+    # Claim order = jobs.txt order (no sort): rounds 5 and 6 (mixed) come
+    # first, then round 3, then round 4. Control pairs are spread through
+    # each round, so a run stopped early still has controls, both teams
+    # and (rounds 5-6) both team sizes.
     mine = [j for j in jobs if machine_of(j, a.of) == a.machine]
     done = sum(1 for j in mine
                if os.path.isdir(os.path.join(a.out, "claims", j["job"])))
