@@ -1401,7 +1401,8 @@ M.PANIC_BUILD_SPARE_PILL = true
 --     The row pays no type switch / commitment and no wsim (safe by
 --     construction).
 --   Step 2: the panic build (builder.guard_build_spot, cost 1) when the band
---     is at MAX_TILES with no tile, or armour <= ARMOUR_LOW with >= 2 pills.
+--     is at MAX_TILES with no tile, or armour <= ARMOUR_LOW with >= 2 pills
+--     for LOW_ARMOUR_TICKS without a break.
 -- Holds: focused spike reserve / owed plan tiles / pair second pill,
 -- PLACE_HOLD_UTIL, blitz no-build, active attack_pill (the scan never runs).
 -- Ticks are brain ticks (500 = 10 s). Log: PLACE_FALLBACK. Debug session
@@ -1413,6 +1414,10 @@ M.PLACE_FRONT_FALLBACK_STEP_TILES = 2     -- band start, and growth per step
 M.PLACE_FRONT_FALLBACK_STEP_TICKS = 250   -- brain ticks (5 s) per band step
 M.PLACE_FRONT_FALLBACK_MAX_TILES = 8      -- widest band; then the panic build
 M.PLACE_FRONT_FALLBACK_ENEMY_TILES = 5    -- min Euclidean tiles to every seen enemy tank
+-- Step 2 low-armour panic: fires only after armour <= ARMOUR_LOW with >= 2
+-- pills for this many brain ticks without a break (clock in place_fallback.
+-- clock, every eval; armour > ARMOUR_LOW or carry < 2 resets it).
+M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS = 1500  -- brain ticks (30 s). Andrew approved 30 s on 2026-12-05: give refuel a chance first
 -- STANDOFF_NO_WATER (Andrew, 2026-12-05: never pick a standoff on boat/river/deep sea
 -- (boat shells stop on the shore), unless the pill is nearly dead). A tank that
 -- drives onto a BOAT tile picks up the boat, and a shell fired from a boat
