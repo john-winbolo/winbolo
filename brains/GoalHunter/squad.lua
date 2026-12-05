@@ -1962,6 +1962,15 @@ update_body = function(state, info, now, world)
       -- FURTHER-traveling tank keeps a contested spot, the closer one is told to
       -- repick (broadcast via brj). Builds the answer roster for the viz.
       M.blitz_arbitrate(state, info, now, self_pn)
+    elseif g and g._for_take and g.kind == "capture_pill" then
+      -- GET_PILL_BLOCKERS (C.GET_PILL_BLOCKERS): fetching our own pill for
+      -- the take on pill _for_take. The take stays the ask, so the blitz
+      -- stays open; attack.gpb_tick sees squad_blitz_target and ends the
+      -- fetch for the blitz plan.
+      state.squad_help_target  = g._for_take
+      state.squad_blitz_target = g._for_take
+      state.squad_status       = "blitz"
+      M.blitz_arbitrate(state, info, now, self_pn)
     else
       state.squad_blitz_roster = nil
       state.squad_blitz_reject = nil

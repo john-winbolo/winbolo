@@ -38,7 +38,6 @@ local PRE_ENGAGE_SUBS = {
   aim=true, in_range_position=true, in_range_aim_pre=true,
   in_range_aim=true, in_range_aim_finetune=true, detree=true,
   blitz_wait=true,
-  get_pill_blockers=true,   -- C.GET_PILL_BLOCKERS (Andrew, 2026-12-04)
 }
 
 -- Substates where a blitz COMMANDER is still converging on its standoff but is
@@ -551,12 +550,18 @@ end
 
 -- =========================================================================
 -- GET_PILL_BLOCKERS (Andrew, 2026-12-04, experiment; C.GET_PILL_BLOCKERS).
--- An attack_pill step between plan_position and approach. When the plan is
--- known, is not a blitz, and we carry fewer than PPT_PILL_BLOCKERS_MAX
--- pills, fetch our own worst placed pill(s) near the tank: shoot it to 0,
--- drive over it to carry it, then go back to plan_position, so the planner
--- plans again with the carried pill(s) as blockers. Once per take; never a
--- fetch/plan loop. Every function here runs only with the knob on.
+-- A step of an attack_pill take, run once from plan_position when the plan
+-- is known, is not a blitz, and we carry fewer than PPT_PILL_BLOCKERS_MAX
+-- pills. It fetches our own worst placed pill near the tank as a blocker,
+-- then resumes the take on the SAME target and plans again with it.
+-- The fetch is the EXISTING capture_pill goal with goal._for_take = the take's
+-- target id. It is a local capture, not a reposition: no team vote and no
+-- placement afterwards. The shoot-down of our own (live) pill reuses the
+-- reposition shoot phase (steering.lua reposition_steer, gate widened to
+-- _for_take, vote skipped); the pickup is the normal capture pickup.
+-- While it runs, our own repair of the pill is blocked (init.lua
+-- _reposition_block) and its tile goes out on pblk (current_blocker_tiles).
+-- state._gpb holds the fetch; M.gpb_tick ends it (one result line per exit).
 --   Eligible: our deployed pills within GET_PILL_BLOCKERS_RANGE tiles of the
 --   tank (euclidean), BACK role, or FRONT role with another friendly pill
 --   within GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES; never aggro / utility,
@@ -564,13 +569,14 @@ end
 --   pill, or a pill with an enemy tank or a hostile / neutral pill within
 --   PILL_FIRE_RANGE of it. Worst placed = the LOWEST reposition position
 --   score (goals.reposition_pos_terms, "lower = more worth moving").
--- The tank picks a dead pill up by driving over it (as capture_pill does);
--- the man stays in the tank.
+-- Off when a human ally plays (the reposition gate, goals.lua
+-- eval_reposition_pill): a fetch moves our pill like a reposition does.
+-- Every function here runs only with the knob on.
 -- =========================================================================
 
 -- Shells the take still needs after the fetch: the target's HP + reserve.
-function M.gpb_shells_need(world, goal)
-  local tp = goal.target_id and world.pills and world.pills[goal.target_id]
+function M.gpb_shells_need(world, tid)
+  local tp = tid and world.pills and world.pills[tid]
   return ((tp and tp.health) or 0) + (C.SHELL_RESERVE or 0)
 end
 
@@ -608,8 +614,11 @@ function M.gpb_covered(state, world, p, r)
 end
 
 -- The eligible pill with the lowest reposition position score, or nil and
--- the skip reason ("none_in_range" / "no_shells").
-function M.gpb_pick(state, world, info, goal, now)
+-- the skip reason ("none_in_range" / "no_shells"). tid = the take's target.
+-- Shells (the ONLY shells check, at pick time): after we shoot this pill
+-- down from its current health (our own view), the shells left must still
+-- cover the target: shells - pill_health >= target_health + SHELL_RESERVE.
+function M.gpb_pick(state, world, info, tid, now)
   local PP = require("pill_portfolio")
   local G  = require("goals")
   local tmx = bit.rshift(info.tankx, 8)
@@ -617,7 +626,7 @@ function M.gpb_pick(state, world, info, goal, now)
   local range  = C.GET_PILL_BLOCKERS_RANGE or 10
   local nb_r   = C.GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES or 3
   local fire_r = C.PILL_FIRE_RANGE or 8
-  local need   = M.gpb_shells_need(world, goal)
+  local need   = M.gpb_shells_need(world, tid)
   -- The same inputs eval_reposition_pill's scan feeds reposition_pos_terms.
   -- peek: read roles without writing the role cache.
   local counts  = PP.counts(world, now, true)
@@ -629,7 +638,7 @@ function M.gpb_pick(state, world, info, goal, now)
   local best, short = nil, false
   for pid, p in pairs(world.pills) do
     if p.owner == "friendly" and (p.health or 0) > 0 and not p.in_tank
-       and pid ~= goal.target_id and not p._in_use and not p._take_pend
+       and pid ~= tid and not p._in_use and not p._take_pend
        and not (ally_dem and ally_dem[p.my * C.MAP_W + p.mx]) then
       local dx, dy = p.mx - tmx, p.my - tmy
       local d = math.sqrt(dx * dx + dy * dy)
@@ -658,22 +667,41 @@ function M.gpb_pick(state, world, info, goal, now)
   return nil, short and "no_shells" or "none_in_range"
 end
 
-function M.gpb_log(now, goal, g, result, info)
+-- One line per decision. g = the fetch (state._gpb) or nil for a skip.
+function M.gpb_log(now, tid, g, result, info)
   if not BRAIN_DEBUG_MODE then return end
   if g then
   else
   end
 end
 
+-- plan_position's blitz adopt test, shared with the fetch's blitz check
+-- (M.gpb_tick): this take's target is the squad's blitz target.
+function M.blitz_adopt_ready(state, target_id, blitz_solo)
+  return state.squad_blitz_target and target_id == state.squad_blitz_target
+         and not blitz_solo
+end
+
+-- Make g (state.goal, mutated in place) the fetch of pill f for take f.tid.
+local function gpb_aim(g, f)
+  g.kind      = "capture_pill"
+  g._for_take = f.tid
+  g.mx, g.my  = f.mx, f.my
+  g.wx, g.wy  = U.m2w(f.mx), U.m2w(f.my)
+  g.target_id = f.pid
+  g.substate  = nil
+end
+
 -- Called once per take from plan_position, when the plan is ready. Answers
--- true when it moved the goal to get_pill_blockers (the caller returns).
+-- true when it turned the goal into the fetch (the caller returns).
 function M.gpb_start(state, world, info, goal, now)
   goal._gpb_done = true
+  local tid = goal.target_id
   -- Once per take, also when the goal table is made again for the same pill
   -- (a replan re-adopts the take): one decision per target per minute.
   local memo = state._gpb_memo
-  if memo and memo.tid == goal.target_id and now - memo.tick < 6000 then return false end
-  state._gpb_memo = { tid = goal.target_id, tick = now }
+  if memo and memo.tid == tid and now - memo.tick < 6000 then return false end
+  state._gpb_memo = { tid = tid, tick = now }
   local carried = info.carried_pills or 0
   local max = C.PPT_PILL_BLOCKERS_MAX or 2
   local skip
@@ -681,133 +709,165 @@ function M.gpb_start(state, world, info, goal, now)
   if goal._pt2 and goal._pt2.ids then
     for _ in pairs(goal._pt2.ids) do chain_n = chain_n + 1 end
   end
-  if goal._blitz or goal._blitz_committed then skip = "blitz"
+  -- A human ally plays: off, as reposition is (goals.lua eval_reposition_pill).
+  if squad.reposition_human_blocked(state) and U.human_ally_count(info) > 0 then
+    skip = "human_ally"
+  elseif goal._blitz or goal._blitz_committed then skip = "blitz"
   elseif chain_n >= 2 then skip = "double_take"
   elseif goal._charge_now then skip = "charge_now"
   -- A take with no wall shield plan uses no blockers (build_walls needs both).
   elseif not (goal._is_ppt and goal._shield_scan) then skip = "no_ppt"
   elseif info.inboat then skip = "inboat"
   elseif carried >= max then skip = "carrying"
-  elseif (info.shells or 0) <= M.gpb_shells_need(world, goal) then skip = "no_shells"
   end
-  local g
+  local f
   if not skip then
     local why
-    g, why = M.gpb_pick(state, world, info, goal, now)
-    if not g then skip = why end
+    f, why = M.gpb_pick(state, world, info, tid, now)
+    if not f then skip = why end
   end
   if skip then
-    M.gpb_log(now, goal, nil, skip, info)
+    M.gpb_log(now, tid, nil, skip, info)
     return false
   end
-  g.left, g.got = max - carried, 0
-  g.start, g.carried0 = now, carried
-  goal._gpb = g
-  goal.substate = "get_pill_blockers"
-  M.gpb_log(now, goal, g, "start", info)
+  f.tmx, f.tmy = goal.mx, goal.my
+  f.left, f.got = max - carried, 0
+  f.start, f.carried0 = now, carried
+  f.blitz_tick = now
+  f.blitz_solo = goal._blitz_solo
+  -- The take becomes a capture_pill of our own pill, IN PLACE: the
+  -- decision-snapshot rollback in init.lua treats goal table identity as the
+  -- decision (as handoff_to_capture_pill does).
+  for k in pairs(goal) do
+    if not CORE_GOAL_FIELDS[k] then goal[k] = nil end
+  end
+  f.tid = tid
+  gpb_aim(goal, f)
+  f.fg = goal
+  state._gpb = f
+  state.goal_set_tick = now
+  M.gpb_log(now, tid, f, "start", info)
   return true
 end
 
-function M.gpb_finish(goal, now, info, g, result)
-  M.gpb_log(now, goal, g, result, info)
-  goal._gpb = nil
-  goal._gpb_done = true
-  -- plan_position again: its fresh-entry clear runs (the flag reset on the
-  -- ticks spent here), so the planner plans with what we carry now.
-  goal.substate = "plan_position"
+-- Ends the fetch: logs the one result line, clears our fetch marks (own
+-- repair block + demolish tile) so the pill can be repaired again, and,
+-- unless another goal preempted it or we died, turns the goal back into
+-- the take on the same target (pinned: _gpb_resume) in plan_position. The
+-- goal is mutated in place: the fetch goal, or a "none" goal left by the
+-- capture pickup.
+function M.gpb_end(state, world, info, now, result)
+  local f = state._gpb
+  if not f then return end
+  state._gpb = nil
+  M.gpb_log(now, f.tid, f, result, info)
+  local key = f.my * C.MAP_W + f.mx
+  local rb = state._reposition_block
+  if rb and rb.tiles and rb.tiles[key] then state._reposition_block = nil end
+  if state._demolish_mx == f.mx and state._demolish_my == f.my then
+    state._demolish_mx, state._demolish_my, state._demolish_tick = nil, nil, nil
+  end
+  local g = state.goal
+  if result == "died" or result == "preempted" or not g then return end
+  if g ~= f.fg and g.kind ~= "none" then return end
+  for k in pairs(g) do
+    if not CORE_GOAL_FIELDS[k] then g[k] = nil end
+  end
+  local tp = world and world.pills and world.pills[f.tid]
+  local tmx = (tp and tp.mx) or f.tmx
+  local tmy = (tp and tp.my) or f.tmy
+  g.kind      = "attack_pill"
+  g.mx, g.my  = tmx, tmy
+  g.wx, g.wy  = U.m2w(tmx), U.m2w(tmy)
+  g.target_id = f.tid
+  g.substate  = "plan_position"
+  g._gpb_done   = true
+  g._gpb_resume = true
+  state.goal_set_tick = now
 end
 
--- The get_pill_blockers substate, each think. Steering (M.gpb_steer) drives
--- and fires; this decides when the step ends.
-function M.gpb_update(state, world, info, goal, now)
-  local g = goal._gpb
-  if not g then
-    M.gpb_finish(goal, now, info, nil, "lost_state")
-    return
-  end
+-- Each think while a fetch runs (init.lua, before goal validation): the
+-- fetch ends on pickup (next pill or done), preemption, timeout, a lost
+-- pill, or a blitz on the take's target (checked every
+-- GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS with plan_position's own test).
+function M.gpb_tick(state, world, info, now)
+  local f = state._gpb
+  local g = state.goal
   local carried = info.carried_pills or 0
-  if carried > g.carried0 then
-    g.got = g.got + 1
-    g.left = g.left - 1
-    M.gpb_log(now, goal, g, "picked", info)
-    if g.left > 0 and carried < (C.PPT_PILL_BLOCKERS_MAX or 2) then
-      local ng, why = M.gpb_pick(state, world, info, goal, now)
-      if ng then
-        ng.left, ng.got = g.left, g.got
-        ng.start, ng.carried0 = now, carried
-        goal._gpb = ng
-        M.gpb_log(now, goal, ng, "next", info)
+  if carried > f.carried0 then
+    f.got = f.got + 1
+    f.left = f.left - 1
+    M.gpb_log(now, f.tid, f, "picked", info)
+    -- The capture pickup may have left the goal "none" (in place or new).
+    if g and (g == f.fg or g.kind == "none")
+       and f.left > 0 and carried < (C.PPT_PILL_BLOCKERS_MAX or 2) then
+      local nf, why = M.gpb_pick(state, world, info, f.tid, now)
+      if nf then
+        for k, v in pairs(nf) do f[k] = v end
+        f.start, f.carried0 = now, carried
+        if g ~= f.fg then
+          for k in pairs(g) do
+            if not CORE_GOAL_FIELDS[k] then g[k] = nil end
+          end
+          f.fg = g
+        end
+        gpb_aim(g, f)
+        M.gpb_log(now, f.tid, f, "next", info)
         return
       end
-      M.gpb_log(now, goal, nil, why, info)
+      M.gpb_log(now, f.tid, nil, why, info)
     end
-    M.gpb_finish(goal, now, info, g, "done")
+    M.gpb_end(state, world, info, now, "done")
     return
   end
-  if now - g.start > (C.GET_PILL_BLOCKERS_TIMEOUT_TICKS or 750) then
-    M.gpb_finish(goal, now, info, g, "timeout")
+  if g ~= f.fg or g.kind ~= "capture_pill" or g._for_take ~= f.tid then
+    M.gpb_end(state, world, info, now, "preempted")
     return
   end
-  local p = world.pills and world.pills[g.pid]
+  if now - f.start > (C.GET_PILL_BLOCKERS_TIMEOUT_TICKS or 750) then
+    M.gpb_end(state, world, info, now, "timeout")
+    return
+  end
+  local p = world.pills and world.pills[f.pid]
   -- Gone, carried by another tank, or no longer ours.
   if not p or p.in_tank or (p.owner ~= "friendly" and (p.health or 0) > 0) then
-    M.gpb_finish(goal, now, info, g, "lost")
+    M.gpb_end(state, world, info, now, "lost")
     return
   end
-  if (p.health or 0) > 0
-     and (info.shells or 0) - p.health < M.gpb_shells_need(world, goal) then
-    M.gpb_finish(goal, now, info, g, "no_shells")
-    return
+  -- init.lua's capture_pill validation drops a shoot-down of a live pill with
+  -- no shells or a dead LGM (the reposition rule); end here first so the
+  -- take resumes.
+  if (p.health or 0) > 0 then
+    if (info.shells or 0) <= 0 then
+      M.gpb_end(state, world, info, now, "out_of_shells")
+      return
+    end
+    if info.man_status == C.LGM_DEAD then
+      M.gpb_end(state, world, info, now, "lgm_dead")
+      return
+    end
   end
-  -- Allies and we must not repair it: the reposition repair blocks
-  -- (eval_repair_pill reads both; init.lua only rewrites _reposition_block
-  -- while a capture_pill reposition is the goal). The pill's tile also goes
-  -- out on pblk (current_blocker_tiles), so allies leave it alone.
-  local key = g.my * C.MAP_W + g.mx
-  local rb = state._reposition_block or {}
-  if rb._gpb ~= key or not (rb.tiles and rb.tiles[key]) then
-    rb.tiles = { [key] = true }
-    rb._gpb = key
+  if now - f.blitz_tick >= (C.GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS or 25) then
+    f.blitz_tick = now
+    if M.blitz_adopt_ready(state, f.tid, f.blitz_solo) then
+      -- plan_position adopts the blitz on its first tick (goal._blitz).
+      M.gpb_end(state, world, info, now, "blitz")
+    end
   end
-  rb.tick = now
-  state._reposition_block = rb
-  state._demolish_mx, state._demolish_my, state._demolish_tick = g.mx, g.my, now
 end
 
--- Steering for get_pill_blockers (steering.lua attack_pill_steer). nil =
--- let the general nav drive to the pill square (steering.lua nav target):
--- while out of range or the line is blocked, and once the pill is dead (we
--- drive over it to carry it). In range with a clear line: stop, aim, fire.
--- los_fn = steering's shot_path_clear.
-function M.gpb_steer(state, world, info, goal, los_fn)
-  local g = goal._gpb
-  if not g then return nil end
-  g.shooting = nil
-  local p = world.pills and world.pills[g.pid]
-  if not p or p.owner ~= "friendly" or (p.health or 0) <= 0 or p.in_tank
-     or (info.shells or 0) <= 0 then
-    return nil
+-- init.lua replan hold: true keeps the fetch goal against new_goal. Only
+-- survival, an LGM rescue, or a tank / LGM in shooting distance breaks it.
+function M.gpb_hold(state, new_goal, cur_mx, cur_my)
+  if not state._gpb then return false end
+  local k = new_goal.kind
+  if k == "flee_to_base" or k == "rescue_lgm" then return false end
+  if (k == "attack_tank" or k == "kill_lgm")
+     and U.mdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
+         <= (C.ATTACK_BASE_PREEMPT_SHOOT_TILES or 8) then
+    return false
   end
-  local pwx, pwy = U.m2w(p.mx), U.m2w(p.my)
-  local dist = U.wdist(info.tankx, info.tanky, pwx, pwy)
-  if dist > KL.shell_travel(info.gunrange or 14, KL.all_on()) then return nil end
-  if not los_fn(info, world, pwx, pwy, p.mx, p.my) then return nil end
-  g.shooting = true
-  local keys, taps = 0, 0
-  if info.gunrange < C.GUNSIGHT_MAX then keys = bit.bor(keys, KEY_MORERANGE) end
-  if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
-  local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
-                             p.mx + 0.5, p.my + 0.5)
-  local corr = U.adiff(info.direction, aim_dir)
-  local h, t = U.aim_turn_bits(corr, 6, 1)
-  keys = bit.bor(keys, h); taps = bit.bor(taps, t)
-  if math.abs(corr) <= 1 and not U.fire_hold_block(state, C.FIRE_HOLD_TICKS) then
-    keys = bit.bor(keys, KEY_SHOOT)
-    -- Our own shell: not an enemy siege (world.lua / perception.lua skip
-    -- the under-attack stamp and the defend alarm, as for a heat shot).
-    p._heat_shot_tick = state.tick or 0
-  end
-  return keys, taps
+  return true
 end
 
 M.enter_swerve      = enter_swerve
@@ -832,15 +892,16 @@ local _EMPTY = {}
 -- Returns a list of packed tile indices (the shared empty table when not in a take).
 function M.current_blocker_tiles(state, world)
   local g = state and state.goal
+  -- GET_PILL_BLOCKERS: the own pill a take is fetching (capture_pill with
+  -- _for_take, M.gpb_start) is a blocker of that take.
+  if g and g._for_take and g.kind == "capture_pill" and g.mx and g.my then
+    return { g.my * 256 + g.mx }
+  end
   if not g or g.kind ~= "attack_pill" then return _EMPTY end
   local w = g._shield_scan and g._shield_scan.best
   local aim = w and w.best_aim_idx and w.aims and w.aims[w.best_aim_idx] or nil
-  -- GET_PILL_BLOCKERS: the own pill this take is fetching as a blocker.
-  local gpb = g.substate == "get_pill_blockers" and g._gpb or nil
-  if not aim and not gpb then return _EMPTY end
+  if not aim then return _EMPTY end
   local out
-  if gpb then out = { gpb.my * 256 + gpb.mx } end
-  if not aim then return out end
   local function add(b)
     if b.mx and b.my then
       out = out or {}
@@ -5870,8 +5931,7 @@ local function update_attack_substate_body(goal, state, world, info)
   -- _blitz_solo latches when a blitz falls back to a solo protected take (nobody
   -- joined by the time we were in position) so the blitz transition can't grab
   -- us again — we finish the take solo with the normal blocker/wall-shield plan.
-  if state.squad_blitz_target and goal.target_id == state.squad_blitz_target
-     and not goal._blitz_solo then
+  if M.blitz_adopt_ready(state, goal.target_id, goal._blitz_solo) then
     goal._blitz = true
     -- Latch commander-ness for this take. Reaching here with NO squad_cmdr can
     -- only mean we're the COMMANDER: a soldier's squad_blitz_target is always
@@ -7014,7 +7074,8 @@ local function update_attack_substate_body(goal, state, world, info)
       elseif (now - goal._plan_show_tick) >= 3 then
         -- GET_PILL_BLOCKERS (Andrew, 2026-12-04, experiment): the plan is
         -- known; once per take, fetch our worst placed pill(s) as blockers
-        -- first (M.gpb_start). It comes back here to plan again.
+        -- first (M.gpb_start: a capture_pill with _for_take). M.gpb_end
+        -- resumes the take on the same target, back here to plan again.
         if C.GET_PILL_BLOCKERS and not goal._gpb_done
            and M.gpb_start(state, world, info, goal, now) then
           return
@@ -7129,13 +7190,6 @@ local function update_attack_substate_body(goal, state, world, info)
   -- LGM_DEPLOY_DIST cap, and danger-safe path. We just gate the
   -- transition to approach.
   -- ══════════════════════════════════════════════════════════════════
-  -- GET_PILL_BLOCKERS: fetching our own pill(s) as take blockers
-  -- (M.gpb_update; steering: M.gpb_steer). Ends back in plan_position.
-  if goal.substate == "get_pill_blockers" then
-    M.gpb_update(state, world, info, goal, now)
-    return
-  end
-
   if goal.substate == "gather_trees" then
     local trees_have = info.trees or 0
     local trees_need = goal._trees_for_walls or 0

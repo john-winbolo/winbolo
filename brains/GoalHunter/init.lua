@@ -2800,6 +2800,8 @@ function Brain.think(info)
     -- instead. It also drops the goto lock, so the command goal cannot
     -- survive the death either.
     if C.BOT_COMMANDS_ENABLED then ORD.on_death(state, info) end
+    -- GET_PILL_BLOCKERS: a fetch in progress ends here (result=died).
+    if state._gpb then attack.gpb_end(state, nil, info, now, "died") end
     -- Wipe EVERY blitz/squad coordination field (negotiation, offers, rejects,
     -- roster, watchdog, broadcast latches, and the call registry) so we respawn
     -- with a clean slate instead of resuming a dead life's blitz. The registry
@@ -5298,16 +5300,13 @@ function Brain.think(info)
   -- Without these, stuck detection fires flee_pill mid-attack.
   local intentionally_stationary =
        (state.goal.kind == "attack_pill" and ATTACK_STATIONARY_SUBS[state.goal.substate or ""])
-    -- GET_PILL_BLOCKERS: stopped in range, shooting our own pill down on
-    -- purpose (attack.gpb_steer sets _gpb.shooting).
-    or (state.goal.kind == "attack_pill" and state.goal.substate == "get_pill_blockers"
-        and state.goal._gpb and state.goal._gpb.shooting)
     or (state.goal.kind == "pill_place" and PP_STATIONARY_SUBS[state.goal.substate or ""])
     or (state.goal.kind == "attack_tank" and TANK_COMBAT_STATIONARY_SUBS[state.goal.substate or ""])
     -- refuel_at_base only counts as stationary when actually parked on the base
     or (state.goal.kind == "refuel_at_base" and W.tank_on_friendly_base(world, info))
     -- Reposition: parked next to our own pill, deliberately shooting it down.
-    or (state.goal.kind == "capture_pill" and state.goal.reposition
+    -- GET_PILL_BLOCKERS (_for_take) uses the same shoot phase.
+    or (state.goal.kind == "capture_pill" and (state.goal.reposition or state.goal._for_take)
         and state.goal.substate == "reposition_shoot")
     -- Sea-pill harvest: parked on the firing spot while the LGM lays the mine
     -- / builds the boat, and while we shoot the mine.
@@ -5904,6 +5903,10 @@ function Brain.think(info)
     -- the current goal.  If not, force an immediate replan rather than
     -- waiting for the periodic 25-tick cycle.  In aiFull mode the world
     -- data is fresh every tick so this reacts instantly.
+    -- GET_PILL_BLOCKERS: the fetch of our own pill for a take (a capture_pill
+    -- with _for_take). Ends it on pickup / timeout / lost pill / blitz /
+    -- preemption, prints one result line and resumes the take.
+    if state._gpb then attack.gpb_tick(state, world, info, now) end
     local t_gv0 = BRAIN_PROFILE and clock_us() or 0
     local goal_valid = true
     local gk = state.goal.kind
@@ -5987,7 +5990,8 @@ function Brain.think(info)
        -- gets invalidated the tick after selection and we ping-pong
        -- into attack_pill on a different target.
       if not p then
-        if state.goal.reposition then
+        -- GET_PILL_BLOCKERS: a _for_take fetch is the same shoot-down.
+        if state.goal.reposition or state.goal._for_take then
           -- Reposition: the target is our OWN live pill. We drive up to it
           -- (capture nav) and shoot it down (reposition_shoot substate);
           -- only once it's dead does the spatial-index lookup above find it
@@ -6594,7 +6598,9 @@ function Brain.think(info)
     -- instant the pill dies (substate→nil) and leaves a window when the goal
     -- frees to 'none' and a damaged-pill repair suddenly wins (the bug at
     -- bot2 t=15138). Stamp the goal tile AND the target pill's actual tile.
-    if state.goal and state.goal.kind == "capture_pill" and state.goal.reposition then
+    -- GET_PILL_BLOCKERS: a _for_take fetch blocks the repair the same way.
+    if state.goal and state.goal.kind == "capture_pill"
+       and (state.goal.reposition or state.goal._for_take) then
       local rb = state._reposition_block or {}
       rb.tick  = now
       rb.tiles = {}
@@ -7632,6 +7638,10 @@ function Brain.think(info)
                           <= (C.ATTACK_BASE_PREEMPT_SHOOT_TILES or 8)) then
         -- Finish the base: only survival or a tank/LGM in shooting distance
         -- breaks the commit; a far tank/LGM doesn't pull us off the base.
+        new_goal = state.goal
+      elseif state.goal._for_take and attack.gpb_hold(state, new_goal, cur_mx, cur_my) then
+        -- GET_PILL_BLOCKERS: finish fetching our own pill for the take; only
+        -- survival or a tank/LGM in shooting distance breaks it.
         new_goal = state.goal
       end
       -- Compare on (kind, mx, my, target_id). Without target_id in
