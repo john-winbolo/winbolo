@@ -1748,7 +1748,7 @@ function Brain.think(info)
   -- Classic rules (or C.LIVE_PHYSICS false) change nothing.
   U.live_physics.apply(info)
   -- Shell rules for the base-on-the-line checks (U.base_stops_tank_shell).
-  U.note_shell_rules(world, info)
+  U.note_info(world, info)   -- + info.gun_angle (U.gun_angle, C.AIM_FLOAT_ANGLE)
   local now  = state.tick
   -- Ticks since THIS brain instance opened. `now` is seeded from the engine
   -- clock (see Brain.open), so it is NOT the age of the bot: a Survival wave
@@ -3183,8 +3183,8 @@ function Brain.think(info)
       -- rules (classic gunrange/2 + 1/8 tile).
       local twx, twy = info.tankx / 256.0, info.tanky / 256.0
       local gun_range = kill_lgm.shell_travel(info.gunrange or 14, kill_lgm.all_on()) / 256.0
-      local aim_wx = twx + U.bsin_f(info.direction) * gun_range
-      local aim_wy = twy - U.bcos_f(info.direction) * gun_range
+      local aim_wx = twx + U.bsin_f(info.gun_angle) * gun_range
+      local aim_wy = twy - U.bcos_f(info.gun_angle) * gun_range
       viz.line("tank_aim_marker", aim_wx - 0.3, aim_wy, aim_wx + 0.3, aim_wy, 255, 255, 0, 150)
       viz.line("tank_aim_marker", aim_wx, aim_wy - 0.3, aim_wx, aim_wy + 0.3, 255, 255, 0, 150)
     end -- BRAIN_DEBUG_MODE (manual mode)
@@ -8271,7 +8271,7 @@ function Brain.think(info)
   -- shot range), so shell travel in tiles = info.gunrange / 2.
   -- C.SHELL_MODEL_RULES_ALL: the burst from the rules (classic + 1/8 tile).
   if BRAIN_DEBUG_MODE and viz.is_on("tank_aim_marker") then
-    local ax, ay = U.crosshair_at(info.tankx, info.tanky, info.direction,
+    local ax, ay = U.crosshair_at(info.tankx, info.tanky, info.gun_angle,
                                    kill_lgm.shell_travel(info.gunrange or 14, kill_lgm.all_on()) / 256.0)
     local shooting = (bit.band(keys, KEY_SHOOT)) ~= 0
     local cg = shooting and 0 or 255
@@ -8303,7 +8303,7 @@ function Brain.think(info)
           -- Aim line to near-edge point (green=aimed, red=correcting)
           local aim_dir = U.aim_at(info.tankx, info.tanky,
                                    math.floor(aim_mx * 256), math.floor(aim_my * 256))
-          local corr = math.abs(U.adiff(info.direction, aim_dir))
+          local corr = math.abs(U.adiff(info.gun_angle, aim_dir))
           local ar = corr < 3 and 100 or 255
           local ag = corr < 3 and 255 or 100
           viz.line("pill_range_circle", twx, twy, aim_mx, aim_my, ar, ag, 100, 120)
@@ -8545,7 +8545,7 @@ function Brain.think(info)
           local et_wx = U.m2w(et.mx)
           local et_wy = U.m2w(et.my)
           local aim_dir = U.aim_at(info.tankx, info.tanky, et_wx, et_wy)
-          local aim_corr = U.adiff(info.direction, aim_dir)
+          local aim_corr = U.adiff(info.gun_angle, aim_dir)
           -- C.DRIVEBY_REQUIRE_REACH: the shell at the present sight must
           -- reach the tank (see steering.lua's drive-by shot).
           if math.abs(aim_corr) <= C.TANK_COMBAT_OPPORTUNISTIC_AIM
@@ -8649,7 +8649,7 @@ function Brain.think(info)
                                           elm.v_ema_x, elm.v_ema_y)
         local target_sl = elm.target_sightLen
         local aim_dir = U.aim_at(info.tankx, info.tanky, aim_wx, aim_wy)
-        local aim_corr = U.adiff(info.direction, aim_dir)
+        local aim_corr = U.adiff(info.gun_angle, aim_dir)
         _ev.aim_corr = aim_corr
         _ev.ttl = elm.flight_ticks
         _ev.aim_mx = bit.rshift(math.floor(aim_wx + 0.5), 8)
@@ -8721,7 +8721,7 @@ function Brain.think(info)
           local cur_sl = info.gunrange or 14
           -- C.LGM_SHELL_MODEL_RULES: the engine's burst (else 128 * sight).
           local shell_travel_wu = kill_lgm.shell_travel(cur_sl)
-          local rad = (info.direction or 0) * C.TWO_PI / 256
+          local rad = (info.gun_angle or 0) * C.TWO_PI / 256
           local explode_wx = info.tankx + math.sin(rad) * shell_travel_wu
           local explode_wy = info.tanky - math.cos(rad) * shell_travel_wu
           -- C.LGM_AIM_LAUNCH_POSE: score the burst of the shell as it will
@@ -8863,7 +8863,7 @@ function Brain.think(info)
     local SPEED_DELTA = C.KILL_LGM_SPEED_DELTA   -- 2 classic: speed units/tick when throttle held
     local GUN_DELTA   = 2   -- sightLen units/tick when range held
                             -- (2 input packets/tick @ 1 step each)
-    local cur_dir    = info.direction or 0
+    local cur_dir    = info.gun_angle or 0
     local cur_speed  = info.speed or 0
     local cur_gun    = info.gunrange or 14
     local tank_wx    = info.tankx
@@ -9035,7 +9035,7 @@ function Brain.think(info)
     -- held key moves in steps of 2 and strands us a unit short on odd offsets.
     local function capture_sight_step(px_w, py_w)
       local G = info.gunrange or 14
-      local rad = (info.direction or 0) * C.TWO_PI / 256
+      local rad = (info.gun_angle or 0) * C.TWO_PI / 256
       local hx, hy = math.sin(rad), -math.cos(rad)
       local along = (px_w - info.tankx) * hx + (py_w - info.tanky) * hy
       -- C.LGM_SHELL_MODEL_RULES: the sight whose engine burst is nearest
@@ -9133,7 +9133,7 @@ function Brain.think(info)
         -- out but walking in to repair is predicted ONTO it.  Otherwise the old
         -- rank: MIN perp, then along.
         local KT = kill_lgm.tuning()
-        local rad  = (info.direction or 0) * C.TWO_PI / 256
+        local rad  = (info.gun_angle or 0) * C.TWO_PI / 256
         local hx, hy = math.sin(rad), -math.cos(rad)
         -- The longest shell (C.LGM_SHELL_MODEL_RULES: from the rules; knob
         -- off: sightLen 14 -> impact 7 tiles ahead).
@@ -9262,7 +9262,7 @@ function Brain.think(info)
         -- And only within C.LGM_KILL_AIM_TILES of the man (see below).
         -- KT.aim_wu is nil with the package off, so none of this runs.
         if KT.aim_wu and cand and tgt_wx then
-          local cur_dir = info.direction or 0
+          local cur_dir = info.gun_angle or 0
           local cur_gun = info.gunrange or 14
           -- info.speed is the engine speed x4 (brain_data.c: tankGetSpeed*4),
           -- and a think is two engine ticks, so one think of travel is
@@ -9625,7 +9625,7 @@ function Brain.think(info)
           -- (kill_lgm.tuning().armour_fire_wu).
           local _kt = kill_lgm.tuning()
           local cur_sl = info.gunrange or 14
-          local rad    = (info.direction or 0) * C.TWO_PI / 256
+          local rad    = (info.gun_angle or 0) * C.TWO_PI / 256
           local cur_tr = kill_lgm.shell_travel(cur_sl)   -- C.LGM_SHELL_MODEL_RULES
           local ex_wx  = info.tankx + math.sin(rad) * cur_tr
           local ex_wy  = info.tanky - math.cos(rad) * cur_tr

@@ -183,7 +183,11 @@ local function pose(s, info, now, cur, mode, o)
   local lo, hi = sight_limits(info)
   local x, y = info.tankx + 0.0, info.tanky + 0.0
   local ang = (info.tank_angle or info.direction or 0) + 0.0
-  if o.int_dir then ang = (info.direction or 0) + 0.0 end
+  -- C.AIM_FLOAT_ANGLE: the old search's floored start, unless the knob says
+  -- every heading check uses the float (U.gun_angle, util.lua).
+  if o.int_dir then
+    ang = ((C.AIM_FLOAT_ANGLE and info.tank_angle) or info.direction or 0) + 0.0
+  end
   local gun = info.gunrange or 14
   local spd0 = (info.speed or 0) * o.move
   local D = o.D

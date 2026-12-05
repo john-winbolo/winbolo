@@ -87,7 +87,7 @@ end
 
 -- Build a new shot record for a fire that happened this tick.
 local function make_shot(info, tick)
-  local dir = info.direction or 0
+  local dir = U.gun_angle(info) or 0
   -- Replicate the engine's utilCalcDistance(angle, SHELL_SPEED) exactly:
   --   a   = (angle - 64) mod 256                  -- BRADIANS_EAST = 64
   --   rad = a * 2π / 256

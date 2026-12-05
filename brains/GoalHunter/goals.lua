@@ -2758,7 +2758,7 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
         -- Aim bonus: if we're already pointed roughly at this tank, cheaper to engage.
         -- Capped at 10 if out of shooting range, 25 if in range.
         local aim_dir = U.aim_at(info.tankx, info.tanky, U.m2w(et.mx), U.m2w(et.my))
-        aim_diff = math.abs(U.adiff(info.direction, aim_dir))
+        aim_diff = math.abs(U.adiff(U.gun_angle(info), aim_dir))
         if aim_diff < C.TANK_COMBAT_AIM_THRESHOLD then
           local aim_cap = et.dist <= C.TANK_COMBAT_ENGAGE_RANGE and 25 or 10
           aim_bonus = math.min(C.TANK_COMBAT_AIM_BONUS, aim_cap)
@@ -18000,7 +18000,7 @@ function M.refresh_kill_lgm(state, info, world)
 
       -- Aim bonus: already pointed near the LGM = cheaper to engage.
       local aim_dir = U.aim_at(info.tankx, info.tanky, U.m2w(lgm.mx), U.m2w(lgm.my))
-      local aim_diff = math.abs(U.adiff(info.direction, aim_dir))
+      local aim_diff = math.abs(U.adiff(U.gun_angle(info), aim_dir))
       local aim_bonus = 0
       if aim_diff < C.TANK_COMBAT_AIM_THRESHOLD then
         local aim_cap = (lgm.dist or 99) <= R and 25 or 10
