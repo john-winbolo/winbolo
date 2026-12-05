@@ -1251,6 +1251,16 @@ M.PT2_FINISH_NO_COVER_MAX_ANGER = 0.95
 -- PT2_LEEWAY_MIN of the 8 points 32 wu around it; else the old way.
 -- false = the old way (KEEL / MAST).
 M.PT2_FAST_SETUP = true
+-- PT2_FAST_SETUP_UNDO_FRESH: when the fast setup plan fails at the in-range
+-- step after the approach went to S, the undo gives the old path an
+-- approach point made from the standoff now (the standoff pushed
+-- ATTACK_APPROACH_OFFSET further from the pill, attack.lua's own rule). The
+-- old undo put back the point saved when the approach began: often pill take
+-- v2's hold point for the wall build, which is over by then.
+-- 20261205_131558_1_shakedown_bcb bot1 t=13612: the tank at the standoff
+-- drove 7 squares south to (140.03,133.07). A bug fix (fast_setup.lua).
+-- false = the saved point (KEEL / MAST).
+M.PT2_FAST_SETUP_UNDO_FRESH = true
 -- APPROACH_SKIP_RUNUP_ON_LANE (Nov 20, Andrew: "yes fix it"): the attack_pill
 -- approach step drives to a run-up point ATTACK_APPROACH_OFFSET tiles behind
 -- the standoff. When the tank is already on the firing lane at the standoff
@@ -9473,6 +9483,8 @@ M.PRESETS = {
     PT2_FINISH_NO_COVER_MAX_ANGER = -1,
     --   2026-11-18: no fast setup run (old rule).
     PT2_FAST_SETUP = false,
+    --   2026-12-05: the fast setup undo puts back the saved approach point (old rule).
+    PT2_FAST_SETUP_UNDO_FRESH = false,
     --   2026-11-18: a neutral pill's shell can keep our shell in flight (old rule).
     SHOT_TRACK_OWN_SHELLS_ONLY = false,
     PF_DANGER_INITIAL_LOAD = false,
@@ -9932,6 +9944,7 @@ M.PRESETS.mast = {
   PT2_TRAVEL_BAND_TICKS             = 0,
   PT2_FINISH_NO_COVER_MAX_ANGER     = -1,
   PT2_FAST_SETUP                    = false,
+  PT2_FAST_SETUP_UNDO_FRESH         = false,  -- 2.2.1 had no fast setup
   SHOT_TRACK_OWN_SHELLS_ONLY        = false,
   PF_DANGER_INITIAL_LOAD            = false,  -- 2.2.1 copied danger only on rebuild
   PT2_HAUL_KEEP_TAKE                = false,  -- 2.2.1 had no pill take v2
