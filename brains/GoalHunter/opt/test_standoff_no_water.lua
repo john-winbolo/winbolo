@@ -241,6 +241,77 @@ check_log("other source: a new line", #LOG == 3, #LOG)
 set_tt(60, 60, C.T_GRASS)
 ST.skip(st, "plan_position", 60, 60, { health = 9 }, 4)
 check_log("land square: no line", #LOG == 3, #LOG)
+TILES = {}
+
+-- ── 6. steering charge pull ──────────────────────────────────────────────
+-- Pill at (100,100), planned spot 7.4 tiles due east (107.9,100.5). The pull
+-- to 7.0 tiles lands at (107.5,100.5) = square (107,100); the planned spot
+-- sits on square (107,100) too, so put the water there and check the pull
+-- is refused (spot unchanged) or taken.
+print("6. steering charge pull")
+local S = require("steering")
+local cpill = { mx = 100, my = 100, health = 8 }
+local cworld = { pills = { [5] = cpill } }
+local function pull()
+  local g = { mx = 100, my = 100, target_id = 5, standoff_fx = 107.9, standoff_fy = 100.5 }
+  S._charge_pull({ tick = 1 }, cworld, g)
+  return g
+end
+local R2 = C.ATTACK_PILL_STANDOFF_CHARGE or 7.0
+local function pulled(g) return math.abs(g.standoff_fx - (100.5 + R2)) < 1e-9 end
+knob(true)
+local g = pull()
+check("knob on, grass: pull taken", pulled(g) and g._charge_pulled == true, g.standoff_fx)
+set_tt(107, 100, C.T_BOAT)
+g = pull()
+check("knob on, boat: pull refused, planned spot kept", g.standoff_fx == 107.9 and g._charge_pulled == true, g.standoff_fx)
+set_tt(107, 100, C.T_DEEPSEA)
+g = pull()
+check("knob on, deep sea: pull refused", g.standoff_fx == 107.9, g.standoff_fx)
+set_tt(107, 100, C.T_RIVER)
+g = pull()
+check("knob on, river, pill hp 8: pull refused", g.standoff_fx == 107.9, g.standoff_fx)
+cpill.health = 3
+g = pull()
+check("knob on, river, pill hp 3: pull taken", pulled(g), g.standoff_fx)
+cpill.health = 8
+set_tt(107, 100, C.T_BOAT)
+knob(false)
+g = pull()
+check("knob off, boat: pull taken (old pull)", pulled(g), g.standoff_fx)
+TILES = {}
+
+-- ── 7. steering kill_hardline neighbour pick ─────────────────────────────
+-- Pill at (100,100), tank east at (104.5,100.5): the nearest neighbour is
+-- (101,100), the next nearest (101,99) / (101,101).
+print("7. steering kill_hardline neighbour pick")
+local hpill = { mx = 100, my = 100, health = 8 }
+local hinfo = { tankx = 104 * 256 + 128, tanky = 100 * 256 + 128 }
+local function hpick()
+  local c = S._hardline_pick_neighbour({ tick = 1 }, { target_id = 6, _hardline_bad = {} }, hpill, hinfo)
+  return c and (c.mx .. "," .. c.my) or "nil"
+end
+knob(true)
+check("knob on, grass: nearest (101,100)", hpick() == "101,100", hpick())
+set_tt(101, 100, C.T_BOAT)
+local p = hpick()
+check("knob on, boat at (101,100): next land tile", p == "101,99" or p == "101,101", p)
+set_tt(101, 100, C.T_DEEPSEA)
+p = hpick()
+check("knob on, deep sea at (101,100): next land tile", p == "101,99" or p == "101,101", p)
+set_tt(101, 100, C.T_RIVER)
+p = hpick()
+check("knob on, river, pill hp 8: next land tile", p == "101,99" or p == "101,101", p)
+hpill.health = 3
+check("knob on, river, pill hp 3: river tile allowed", hpick() == "101,100", hpick())
+hpill.health = 8
+for ddx = -1, 1 do for ddy = -1, 1 do
+  if not (ddx == 0 and ddy == 0) then set_tt(100 + ddx, 100 + ddy, C.T_BOAT) end
+end end
+check("knob on, boat all round: no tile (kill_hardline aborts)", hpick() == "nil", hpick())
+knob(false)
+check("knob off, boat all round: nearest (101,100) (old pick)", hpick() == "101,100", hpick())
+TILES = {}
 
 C.STANDOFF_NO_WATER = KNOB0
 print(string.format("\n%d passed, %d failed", pass, fail))
