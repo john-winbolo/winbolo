@@ -1182,11 +1182,32 @@ end
 -- goal_selection is NOT scaled: a tank already on the base waiting for its
 -- builder keeps the old cap. Returns the multiplier: 1.0 when either
 -- resource is low or the knob is 1.0.
+function M.refuel_not_low(arm, sh)
+  return (arm or 99) > C.ARMOUR_LOW and (sh or 99) > C.SHELLS_LOW
+end
 function M.refuel_notlow_mult(arm, sh)
   local k = C.REFUEL_NOT_LOW_MULT or 1.0
   if k == 1.0 then return 1.0 end
-  if (arm or 99) > C.ARMOUR_LOW and (sh or 99) > C.SHELLS_LOW then return k end
+  if M.refuel_not_low(arm, sh) then return k end
   return 1.0
+end
+
+-- COMMIT_RELEASE_ON_DONE (Andrew, 2026-12-05): the hysteresis commitment the
+-- CURRENT goal charges every challenger, after the goal's "done" release.
+-- Today only refuel_at_base releases: when the tank is not low by
+-- refuel_need's rule (M.refuel_not_low, the same test as the refuel row's
+-- "notlow" term) the commitment is 0. Returns (commitment, why); why is nil
+-- when nothing was released. The knob off returns the input unchanged.
+function M.commit_release(goal, info, commitment)
+  if not C.COMMIT_RELEASE_ON_DONE or not goal or not info then
+    return commitment, nil
+  end
+  if goal.kind == "refuel_at_base"
+     and M.refuel_not_low(info.armour, info.shells) then
+    return 0, string.format("refuel_notlow(arm=%d>%d,sh=%d>%d)",
+      info.armour or 99, C.ARMOUR_LOW, info.shells or 99, C.SHELLS_LOW)
+  end
+  return commitment, nil
 end
 -- The desc term for that multiplier: "" at x1, so a 1.0 knob leaves the desc
 -- exactly as it was.
@@ -20493,6 +20514,33 @@ local function goal_selection(state, world, info, quiet)
         commitment = commitment + (C.SEA_PILL_COMMITMENT or 400)
       elseif SEA_ENGAGED[cur_sub] then
         commitment = commitment + (C.SEA_PILL_LEG_COMMITMENT or 150)
+      end
+    end
+    -- COMMIT_RELEASE_ON_DONE: a current goal that is done by its own rule
+    -- (refuel_at_base while not low) charges no commitment. The bonuses
+    -- below only apply to attack_* / capture_base current goals, so for a
+    -- released refuel effective_commit stays 0. Switch fees and history stay.
+    -- Logged once per change of the release state for this goal.
+    do
+      local _old_commit = commitment
+      local _rel_why
+      commitment, _rel_why = M.commit_release(state.goal, info, commitment)
+      local _rel_key = _rel_why and (tostring(state.goal_set_tick) .. ":" .. state.goal.kind) or nil
+      if _rel_key ~= state._commit_release_key then
+        state._commit_release_key = _rel_key
+        if BRAIN_DEBUG_MODE then
+          if _rel_why then
+            print2(string.format(
+              "COMMIT_RELEASE t=%d goal=%s@%d,%d why=%s old_commit=%.1f -> 0 (switch fee + history kept)",
+              state.tick or 0, state.goal.kind, state.goal.mx or -1, state.goal.my or -1,
+              _rel_why, _old_commit))
+          elseif state.goal.kind == "refuel_at_base" then
+            print2(string.format(
+              "COMMIT_RELEASE t=%d goal=%s@%d,%d off (low again): commitment back to %.1f",
+              state.tick or 0, tostring(state.goal.kind), state.goal.mx or -1,
+              state.goal.my or -1, commitment))
+          end
+        end
       end
     end
     -- Track per-goal commitment bonuses. Bonuses stack on TOP of the capped

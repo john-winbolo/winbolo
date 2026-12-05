@@ -2516,6 +2516,17 @@ M.STEAL_YIELD_RELEASE_GRACE = 60  -- ticks after a yield before a stealer's adve
 M.REFUEL_CLAIM_FAR_TILES       = 10
 M.GOAL_COMMITMENT_PER_TICK = 0.5   -- extra switch penalty per tick spent on current goal
 M.GOAL_COMMITMENT_CAP      = 75    -- max commitment penalty (reached after 150 ticks / 3s)
+-- COMMIT_RELEASE_ON_DONE (Andrew, 2026-12-05; 20261205_155332 shakedown chew
+-- bot1 t=14797): the bot sat ~300 ticks on refuel_at_base #2 with armour 40,
+-- shells 22-24 and a pill in hand. Its own refuel row said notlow, yet every
+-- challenger paid the full commitment (75) to leave, so place_pill_strategic
+-- (base 0.8) priced at 119.7 and lost. With this knob, while the CURRENT goal
+-- is refuel_at_base and the tank is not low by refuel_need's own rule
+-- (armour > ARMOUR_LOW and shells > SHELLS_LOW, goals.refuel_not_low), the
+-- commitment is 0 for every candidate. GOAL_SWITCH_PENALTY,
+-- GOAL_TARGET_SWITCH_PENALTY, the ratio bar and the history penalty stay.
+-- Log line: COMMIT_RELEASE. false = the old commitment (KEEL, MAST).
+M.COMMIT_RELEASE_ON_DONE   = true  -- Andrew, 2026-12-05
 M.REFUEL_FULL_COST_MULT    = 8.0   -- pool-1 cost multiplier ceiling when tank is between low and full thresholds; applied at goal-selection time so stale cache costs scale with current state. Ramp is QUADRATIC in fill (see refuel_shape): gentle when genuinely low (fill 0.3 ??? ~??1.6), punishing when nearly full (fill 0.9 ??? ~??6.7) so a near-full tank prices refuel out of contention against real goals (20260703_221238 t=24898: old linear ??3 gave a full-armour/60%-shells tank refuel at ~??2.2 ??? cheap enough to read as top priority). At max fullness the entry is skipped entirely.
 -- Refuel dynamic cost shaping (applied live every tick at competition time so
 -- the bot can peel off to a closer opportunity as armour/shells climb):
@@ -9188,6 +9199,8 @@ M.PRESETS = {
     PLACE_SUPPORT_TERMS           = false,
     --   2026-12-05: alarmed pill pulls placement to within 6 of it. KEEL: none.
     PLACE_ALARM_SUPPORT           = false,
+    --   2026-12-05: refuel commitment released when not low. KEEL: none.
+    COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
     SQUAD_MAX_SIZE                = 1,
     -- 2026-09-10: undamaged committed blitzers hold proactive swerves once 3+
@@ -10333,6 +10346,7 @@ M.PRESETS.mast = {
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   PLACE_SUPPORT_TERMS               = false,  -- 2.2.1 had no dead-cover/forest-pocket placement terms
   PLACE_ALARM_SUPPORT               = false,  -- 2.2.1 placement ignored a defend alarm
+  COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
   QUICK_REPAIR_ON_TAKE             = false,
