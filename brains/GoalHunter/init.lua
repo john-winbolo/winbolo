@@ -1680,6 +1680,10 @@ function Brain.on_init(t)
   -- kill_lgm.tuning() caches the LGM-kill package values; a runtime preset=
   -- or cfg= may just have changed them, so build that table again next use.
   kill_lgm.reset_tuning()
+  -- The default pill portfolio shares are the C.PP_DEFAULT_* knobs, which
+  -- the preset=/cfg= above may just have changed (pill_portfolio read them
+  -- at load). Before the state tokens, so a portfolio= token still wins.
+  PP.refresh_defaults()
   local n = Brain.apply_init_tokens(state, flat)
 
   -- ORDER-style line, so a session log says what a bot was told and when.
