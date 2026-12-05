@@ -4230,6 +4230,12 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
     if not only then state._lng_gate = lng_gate end
     fnt.lng = lng_gate and M.lb.ctx(state, world) or nil
   end
+  -- C.PLACE_SUPPORT_TERMS (Andrew, 2026-12-05): dead cover / forest pocket
+  -- (longbuild.lua) on every non-turtle scan; score_cell skips focused spike
+  -- tiles (deep) and spike pair seconds. fnt.pst = the per-scan terrain
+  -- context (row prefix sums). No R / urgency gate, so a harvest re-score
+  -- needs no pinned gate. Knob off: nil, and score_cell is the old one.
+  if C.PLACE_SUPPORT_TERMS and not turtle then fnt.pst = M.lb.place_ctx() end
 
   -- Per-tile scoring. One closure over the scan context above (pf_counts /
   -- pf_targets / pf_need_cat / unguarded_bases / search center / spike / war
@@ -4527,6 +4533,14 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           score = score + l_sum
         end
 
+        -- 17. C.PLACE_SUPPORT_TERMS: dead (deep sea in the r <= 8 disc) and
+        --     fpocket (forest in the r <= 3 disc), both <= 0; same tiles as 16.
+        local p_dead, p_fpk
+        if fnt.pst and not deep and not pair2 then
+          p_dead, p_fpk = M.lb.place_terms(fnt.pst, cx, cy)
+          score = score + p_dead + p_fpk
+        end
+
         local row = {
           mx = cx, my = cy, score = score,
           inf = cell_inf,
@@ -4538,6 +4552,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           sc_rch=sc_rch, rch_np=rch_np, rch_nb=rch_nb,
           nt_lost = nt_lost, nt_e = nt_e, nt_d = nt_d,
           lng_enm = l_enm, lng_fcov = l_fcov, lng_sea = l_sea,
+          p_dead = p_dead, p_fpk = p_fpk,
         }
         all_cands[#all_cands + 1] = row
         if nt_lost and (not fnt.best or score > fnt.best.score) then fnt.best = row end
@@ -4913,16 +4928,46 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
       state._place_spots_back  = sb
       state._place_spots_aggro = sa
     end
+    -- PLACE_CAND_TOP: the top 5 scan rows with every term, on a real scan
+    -- (actionable) that picked. Printed when the rows differ from the last
+    -- print (the pool re-runs the scan many times a second).
+    if actionable then
+      local L = {}
+      for i = 1, math.min(5, #all_cands) do
+        local c = all_cands[i]
+        L[i] = string.format(
+          "#%d (%d,%d) score=%.1f cat=%s sc1=%.0f sc2=%.0f sc3=%.0f sc4=%.0f sc5=%.0f sc6=%.0f sc7=%.1f sc8=%.0f sc9=%.0f sc10=%.0f sc11=%.0f sc12=%.0f sc13=%.0f sc_center=%.0f ebase=%.0f depth=%.0f l_enm=%s l_fcov=%s l_sea=%s rch=%.0f dead=%s fpocket=%s",
+          i, c.mx, c.my, c.score, c.cat, c.sc1, c.sc2, c.sc3, c.sc4, c.sc5, c.sc6, c.sc7,
+          c.sc8, c.sc9, c.sc10, c.sc11 or 0, c.sc12 or 0, c.sc13 or 0, c.sc_center or 0,
+          c.sc_ebase or 0, c.sc_depth or 0,
+          c.lng_enm and string.format("%.0f", c.lng_enm) or "-",
+          c.lng_fcov and string.format("%.0f", c.lng_fcov) or "-",
+          c.lng_sea and string.format("%.0f", c.lng_sea) or "-",
+          c.sc_rch or 0,
+          c.p_dead and string.format("%.1f", c.p_dead) or "-",
+          c.p_fpk and string.format("%.1f", c.p_fpk) or "-")
+      end
+      local k = string.format("%d,%d|", best_mx, best_my) .. table.concat(L, "|")
+      if state._place_cand_top_log ~= k then
+        state._place_cand_top_log = k
+        for i = 1, #L do
+          print2(string.format("PLACE_CAND_TOP t=%d pick=(%d,%d) n=%d %s",
+            state.tick or 0, best_mx, best_my, #all_cands, L[i]))
+        end
+      end
+    end
     for _, c in ipairs(all_cands) do
       local is_win = (c.mx == best_mx and c.my == best_my)
       local cand_cost = is_win and cost or math.max(0.01, cost + (best_score - c.score))
       local fmt = string.format(
-        "score{%.0f} = prx{%.0f} + bdef{%.0f} + inf{%.0f} + spc{%.0f} + los{%.0f} + thr{%.0f} + dst{%.1f} + spk{%.0f} + ep{%.0f} + wz{%.0f} + port{%.0f} + cov{%.0f} + grd{%.0f} + ctr{%.0f}%s + ebase{%.0f} + depth{%.0f} + rch{%.0f}%s%s%s%s%s%s",
+        "score{%.0f} = prx{%.0f} + bdef{%.0f} + inf{%.0f} + spc{%.0f} + los{%.0f} + thr{%.0f} + dst{%.1f} + spk{%.0f} + ep{%.0f} + wz{%.0f} + port{%.0f} + cov{%.0f} + grd{%.0f} + ctr{%.0f}%s%s + ebase{%.0f} + depth{%.0f} + rch{%.0f}%s%s%s%s%s%s",
         c.score, c.sc1, c.sc2, c.sc3, c.sc4, c.sc5, c.sc6, c.sc7, c.sc8, c.sc9, c.sc10,
         c.sc11 or 0, c.sc12 or 0, c.sc13 or 0, c.sc_center or 0,
         -- C.LONG_BUILD_TERMS: the long-build sum, when the terms applied
         -- (its parts are in the lng{} detail below).
         c.lng_enm and string.format(" + lng{%.0f}", c.lng_enm + c.lng_fcov + c.lng_sea) or "",
+        -- C.PLACE_SUPPORT_TERMS: dead cover + forest pocket, when they applied.
+        c.p_dead and string.format(" + dead{%.1f} + fpocket{%.1f}", c.p_dead, c.p_fpk) or "",
         c.sc_ebase or 0, c.sc_depth or 0, c.sc_rch or 0,
         -- PLACE_ENEMY_REACH: how rch was built (weight x targets in range).
         C.PLACE_ENEMY_REACH ~= 0 and string.format("  rch{%g x (%d hostile pills + %d hostile bases) within %.1f euclid%s}",
@@ -5440,6 +5485,8 @@ function M.get_strategic_place_heatmap(state, world, info)
   -- C.LONG_BUILD_TERMS: the gate the last real scan used (state._lng_gate,
   -- set by eval_place_pill_strategic) and the same per-scan context.
   local hm_lng = C.LONG_BUILD_TERMS and state._lng_gate and M.lb.ctx(state, world) or nil
+  -- C.PLACE_SUPPORT_TERMS: dead / fpocket, the eval scan's gate (not turtle).
+  local hm_pst = C.PLACE_SUPPORT_TERMS and not turtle and M.lb.place_ctx() or nil
 
   local function hm_cell(cx, cy)
       if U.is_placeable(cx, cy, world) then
@@ -5601,6 +5648,11 @@ function M.get_strategic_place_heatmap(state, world, info)
         if hm_lng and not deep and not pair2 then
           local _, _, _, l_sum = M.lb.cell(hm_lng, cx, cy)
           score = score + l_sum
+        end
+        -- 17. C.PLACE_SUPPORT_TERMS: dead / fpocket (matches the eval scan).
+        if hm_pst and not deep and not pair2 then
+          local p_dead, p_fpk = M.lb.place_terms(hm_pst, cx, cy)
+          score = score + p_dead + p_fpk
         end
 
         lines[#lines + 1] = string.format("%d\t%d\t%.1f", cx, cy, score)

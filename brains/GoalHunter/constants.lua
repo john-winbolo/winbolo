@@ -3989,6 +3989,19 @@ M.LONG_BUILD_SEA_FREE = 0.25                   -- share of outer sea that costs 
 M.LONG_BUILD_SEA_MIN_COMPONENT = 400           -- tiles; Andrew, 2026-12-04
 M.LONG_BUILD_SEA_RESCAN_TICKS = 500            -- brain ticks between deep-sea recounts; Andrew, 2026-12-04
 M.LONG_BUILD_PENALTY_CAP = 120                 -- enm + sea; Andrew, 2026-12-04
+-- PLACE_SUPPORT_TERMS (Andrew, 2026-12-05; 20261205_155332 shakedown chew
+-- bot1 t=17597 picked (106,134): forest all round, deep sea a fifth of its
+-- fire disc): two terrain terms for the strategic placement scan
+-- (longbuild.lua), on every scan except turtle, never on a focused spike
+-- tile (deep) or a spike pair second. Urgent builds and short scans get them
+-- too (a spot's terrain does not depend on the hurry).
+--   dead     -DEAD_COVER_W x share of deep sea in the Euclidean r <= 8 disc
+--            (197 tiles; an off-map tile counts as deep sea, unknown not);
+--   fpocket  -FOREST_POCKET_W x share of forest in the r <= 3 disc (29 tiles).
+-- Each weight 0 = that term off. false = the old scan (KEEL, MAST).
+M.PLACE_SUPPORT_TERMS = true                   -- Andrew, 2026-12-05
+M.PLACE_DEAD_COVER_W = 60                      -- Andrew, 2026-12-05
+M.PLACE_FOREST_POCKET_W = 40                   -- Andrew, 2026-12-05
 
 -- Pill war reinforcement
 M.STRATEGIC_PLACE_WAR_ZONE_BONUS          = 60   -- bonus for tiles near an active pill war
@@ -9251,6 +9264,8 @@ M.PRESETS = {
     REPOSITION_DOUBLE             = false,
     --   2026-12-04: long regular builds score enm/fcov/sea. KEEL: no such terms.
     LONG_BUILD_TERMS              = false,
+    --   2026-12-05: placement dead-cover / forest-pocket terms. KEEL: none.
+    PLACE_SUPPORT_TERMS           = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
     SQUAD_MAX_SIZE                = 1,
     -- 2026-09-10: undamaged committed blitzers hold proactive swerves once 3+
@@ -10394,6 +10409,7 @@ M.PRESETS.mast = {
   REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
   REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
+  PLACE_SUPPORT_TERMS               = false,  -- 2.2.1 had no dead-cover/forest-pocket placement terms
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
   QUICK_REPAIR_ON_TAKE             = false,
