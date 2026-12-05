@@ -1421,9 +1421,11 @@ M.APPROACH_SKIP_RUNUP_SHIELD_CHECK = true
 -- was dropped. true: each approach tick, a point on a blocked square (a live
 -- pill of any owner, building, half building, deep sea off a boat, a
 -- hostile base a tank cannot drive over) moves at once, and a point the
--- tank cannot centre on moves after 50 ticks with no approach progress, to
--- the nearest point further back on the same travel line or on the same
--- ring round the pill (approach_nudge.lua, log APPROACH_NUDGE).
+-- tank cannot centre on moves after 50 ticks with no approach progress
+-- while the tank is within 1.5 tiles of it, to the nearest point further
+-- back on the same travel line or on the same ring round the pill
+-- (approach_nudge.lua, log APPROACH_NUDGE). Up to 3 moves per approach; a
+-- pick that finds no point is not counted and waits 50 ticks to retry.
 -- false = the old way (KEEL / MAST).
 M.APPROACH_AVOID_BLOCKED_TILE = true
 -- SHOT_TRACK_OWN_SHELLS_ONLY: shot_tracker.lua keeps one of our shells "in

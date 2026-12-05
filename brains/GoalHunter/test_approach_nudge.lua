@@ -8,8 +8,11 @@
 --     the setup (125.88,113.26) on friendly pill #8 (125,113) moves to a
 --     square a tank can centre on, with a clear drive line to the standoff
 --   * knob off: nothing moves
---   * soft trigger: a point beside a pill moves only after STALL_TICKS
---   * MAX_NUDGES per approach entry
+--   * soft trigger: a point beside a pill moves only after STALL_TICKS and
+--     only with the tank within NEAR_TILES of the point (a far tank that
+--     stalls near a wall does not nudge; peer review PR #664)
+--   * MAX_NUDGES per approach entry counts moves only; a failed pick does
+--     not burn the count and is retried no sooner than RETRY_TICKS later
 -- No engine: terrain is a table, threat is stubbed.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -118,26 +121,83 @@ do
 end
 
 -- Soft trigger: the point is on grass, 0.2 tile from the pill square.
+local function tank_at(fx, fy)
+  return { player_number = 1, allies = 0x3, inboat = false,
+           tankx = math.floor(fx * 256), tanky = math.floor(fy * 256) }
+end
+local function soft_goal()
+  return { approach_fx = 125.5, approach_fy = 112.8, approach_mx = 125, approach_my = 112,
+           standoff_fx = 124.2566, standoff_fy = 114.8313, _approach_last_progress = 1000 }
+end
 do
-  local g = { approach_fx = 125.5, approach_fy = 112.8, approach_mx = 125, approach_my = 112,
-              standoff_fx = 124.2566, standoff_fy = 114.8313, _approach_last_progress = 1000 }
+  check("NEAR_TILES 1.5", AN.NEAR_TILES == 1.5, AN.NEAR_TILES)
+  check("RETRY_TICKS 50", AN.RETRY_TICKS == 50, AN.RETRY_TICKS)
+  local g = soft_goal()
+  local near = tank_at(125.5, 112.0)   -- 0.8 tile from the point
   -- Drive line from (125.5,112.8) to the standoff crosses the pill, but the
   -- soft trigger is the only way in: the point's own square is open.
-  check("soft: not before STALL_TICKS", AN.check(g, INFO, W, 1000 + AN.STALL_TICKS - 1, 119, 120) == false
+  check("soft: not before STALL_TICKS", AN.check(g, near, W, 1000 + AN.STALL_TICKS - 1, 119, 120) == false
         and g.approach_fy == 112.8, g.approach_fy)
-  check("soft: after STALL_TICKS", AN.check(g, INFO, W, 1000 + AN.STALL_TICKS, 119, 120) == true, g.approach_fy)
+  check("soft: after STALL_TICKS", AN.check(g, near, W, 1000 + AN.STALL_TICKS, 119, 120) == true, g.approach_fy)
   check("soft: tank can centre there", AN.foot_blocked(W, INFO, g.approach_fx, g.approach_fy) == nil, "x")
+  check("soft: one move counted", g._approach_nudges == 1, g._approach_nudges)
 end
 
--- MAX_NUDGES: nothing passes anywhere (all deep sea round a land point).
+-- Far tank stalled near a wall: no nudge (it never tried to stand there).
+do
+  LOG = {}
+  local g = soft_goal()
+  TERRAIN[106 * 256 + 125] = C.T_BUILDING   -- the wall the far tank sits by
+  local far = tank_at(125.5, 107.0)          -- 5.8 tiles from the point
+  check("far: no nudge after STALL_TICKS", AN.check(g, far, W, 1000 + AN.STALL_TICKS + 10, 119, 120) == false
+        and g.approach_fx == 125.5 and g.approach_fy == 112.8, g.approach_fy)
+  check("far: nothing counted", g._approach_nudges == nil, g._approach_nudges)
+  check("far: nothing logged", #LOG == 0, LOG[1])
+  local edge = tank_at(125.5, 112.8 - 1.6)   -- just past NEAR_TILES
+  check("far: 1.6 tiles still no nudge", AN.check(g, edge, W, 1000 + AN.STALL_TICKS + 11, 119, 120) == false, "x")
+  local inside = tank_at(125.5, 112.8 - 1.4)
+  check("near: 1.4 tiles nudges", AN.check(g, inside, W, 1000 + AN.STALL_TICKS + 12, 119, 120) == true, "x")
+  TERRAIN = {}
+  -- No tank position: the soft trigger cannot judge, so it does not fire.
+  local g2 = soft_goal()
+  check("soft: no tank position, no nudge", AN.check(g2, INFO, W, 1000 + AN.STALL_TICKS, 119, 120) == false, "x")
+end
+
+-- Failed pick: nothing passes anywhere (all deep sea round a land point).
 do
   for y = 100, 130 do for x = 110, 140 do TERRAIN[y * 256 + x] = C.T_DEEPSEA end end
   TERRAIN[113 * 256 + 125] = C.T_GRASS
+  LOG = {}
   local g = recorded_goal()
-  for t = 1, AN.MAX_NUDGES + 2 do AN.check(g, INFO, W, 11375 + t, 119, 120) end
-  check("max nudges: counter capped", g._approach_nudges == AN.MAX_NUDGES, g._approach_nudges)
-  check("max nudges: point kept", g.approach_fx == 125.88, g.approach_fx)
+  check("fail: no move", AN.check(g, INFO, W, 20000, 119, 120) == false and g.approach_fx == 125.88, g.approach_fx)
+  check("fail: count not burned", g._approach_nudges == nil, g._approach_nudges)
+  check("fail: one pick logged (new=none)", #LOG == 1 and LOG[1]:find("new=none", 1, true) ~= nil, LOG[1])
+  for t = 1, AN.RETRY_TICKS - 1 do AN.check(g, INFO, W, 20000 + t, 119, 120) end
+  check("fail: no retry inside RETRY_TICKS", #LOG == 1, #LOG)
+  AN.check(g, INFO, W, 20000 + AN.RETRY_TICKS, 119, 120)
+  check("fail: retry at RETRY_TICKS", #LOG == 2, #LOG)
+  check("fail: still not counted", g._approach_nudges == nil, g._approach_nudges)
+  check("fail: point kept", g.approach_fx == 125.88, g.approach_fx)
   TERRAIN = {}
+  -- Once the map opens up, the next retry moves the point and counts it.
+  AN.check(g, INFO, W, 20000 + 2 * AN.RETRY_TICKS, 119, 120)
+  check("fail then open: moved and counted 1", g._approach_nudges == 1 and g.approach_fx ~= 125.88,
+        g._approach_nudges)
+  check("fail then open: fail stamp cleared", g._approach_nudge_fail_tick == nil, g._approach_nudge_fail_tick)
+end
+
+-- MAX_NUDGES: each successful move counts; the point is put back on the
+-- pill square each tick, and after MAX_NUDGES moves it stays.
+do
+  local g = recorded_goal()
+  local moves = 0
+  for t = 1, AN.MAX_NUDGES + 2 do
+    g.approach_fx, g.approach_fy, g.approach_mx, g.approach_my = 125.88, 113.26, 125, 113
+    if AN.check(g, INFO, W, 30000 + t, 119, 120) then moves = moves + 1 end
+  end
+  check("max nudges: moves capped", moves == AN.MAX_NUDGES, moves)
+  check("max nudges: counter capped", g._approach_nudges == AN.MAX_NUDGES, g._approach_nudges)
+  check("max nudges: point kept after the cap", g.approach_fx == 125.88, g.approach_fx)
 end
 
 print(string.format("test_approach_nudge: %d passed, %d failed", pass, fail))

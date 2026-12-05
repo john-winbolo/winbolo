@@ -15,10 +15,14 @@
 --   * hard: the approach point's own square is blocked (a live pill of any
 --     owner, a building, a half building, deep sea for a tank not in a boat,
 --     a hostile base a tank cannot drive over, off the map): move it now.
---   * soft: the tank cannot centre on the point (a blocked square inside
---     FOOT_R of it) and the approach made no progress for
---     STALL_TICKS: move it. This runs before the steering stuck detector
---     (100 ticks to STUCK_RECOVERY, 3 of them to STUCK_ESCAPE).
+--   * soft: the tank is within NEAR_TILES of the point, cannot centre on
+--     it (a blocked square inside FOOT_R of it) and the approach made no
+--     progress for STALL_TICKS: move it. This runs before the steering
+--     stuck detector (100 ticks to STUCK_RECOVERY, 3 of them to
+--     STUCK_ESCAPE). A far tank that turns or detours is not stalled at
+--     the point, so it does not trigger (peer review PR #664).
+-- Only a move counts toward MAX_NUDGES. A pick that finds no point is
+-- retried no sooner than RETRY_TICKS later.
 -- The new point keeps the role of the setup point. In order of distance
 -- from the old point (0.25-tile steps, up to MAX_STEPS):
 --   1. further back on the same travel line (standoff -> old point), so the
@@ -48,7 +52,10 @@ M.FOOT_R      = 0.45   -- tiles: how near a blocked square a tank centre can get
 M.STEP        = 0.25   -- tiles between candidates
 M.MAX_STEPS   = 12     -- 3 tiles each way
 M.STALL_TICKS = 50     -- soft trigger: approach ticks with no progress
-M.MAX_NUDGES  = 3      -- per approach entry
+M.MAX_NUDGES  = 3      -- per approach entry; only moves count
+M.NEAR_TILES  = 1.5    -- soft trigger: tank centre within this of the point
+                       -- (Euclidean, tiles): it is trying to stand there
+M.RETRY_TICKS = 50     -- after a pick finds no point, wait this long
 
 -- Injectable for unit tests.
 M.deps = {
@@ -204,12 +211,20 @@ function M.check(goal, info, world, now, pmx, pmy)
   local afx = goal.approach_fx or (goal.approach_mx + 0.5)
   local afy = goal.approach_fy or (goal.approach_my + 0.5)
   local amx, amy = floor(afx), floor(afy)
+  -- A failed pick is retried no sooner than RETRY_TICKS later.
+  local ft = goal._approach_nudge_fail_tick
+  if ft and now - ft < M.RETRY_TICKS then return false end
   local why = M.blocked_reason(world, info, amx, amy)
   local trig = "tile"
   local bmx, bmy = amx, amy
   if not why then
     local last = goal._approach_last_progress
     if not last or now - last < M.STALL_TICKS then return false end
+    -- Only a tank at the point is stalled AT it.
+    if not (info and info.tankx and info.tanky) then return false end
+    local tdx = info.tankx / 256 - afx
+    local tdy = info.tanky / 256 - afy
+    if tdx * tdx + tdy * tdy > M.NEAR_TILES * M.NEAR_TILES then return false end
     why, bmx, bmy = M.foot_blocked(world, info, afx, afy)
     if not why then return false end
     trig = "stall"
@@ -217,13 +232,18 @@ function M.check(goal, info, world, now, pmx, pmy)
   local sfx = goal.standoff_fx or (goal.standoff_mx and goal.standoff_mx + 0.5)
   local sfy = goal.standoff_fy or (goal.standoff_my and goal.standoff_my + 0.5)
   if not (sfx and sfy) then return false end
-  goal._approach_nudges = (goal._approach_nudges or 0) + 1
   local nfx, nfy, kind = M.pick(world, info, afx, afy, sfx, sfy, pmx + 0.5, pmy + 0.5)
+  if nfx then
+    goal._approach_nudges = (goal._approach_nudges or 0) + 1
+    goal._approach_nudge_fail_tick = nil
+  else
+    goal._approach_nudge_fail_tick = now
+  end
   if BRAIN_DEBUG_MODE then
     print2(string.format("APPROACH_NUDGE t=%d pill=(%d,%d) trig=%s why=%s at=(%d,%d) old=(%.2f,%.2f) new=%s kind=%s standoff=(%.2f,%.2f) n=%d",
       now, pmx, pmy, trig, tostring(why), bmx or -1, bmy or -1, afx, afy,
       nfx and string.format("(%.2f,%.2f)", nfx, nfy) or "none", tostring(kind),
-      sfx, sfy, goal._approach_nudges))
+      sfx, sfy, goal._approach_nudges or 0))
   end
   if not nfx then return false end
   -- fast_setup.lua compares the approach with its saved S point; keep that
