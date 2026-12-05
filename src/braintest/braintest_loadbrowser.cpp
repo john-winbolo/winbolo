@@ -186,6 +186,67 @@ static bool filterMatches(const LoadSessionEntry *e, const char *filter) {
     return false;
 }
 
+/* ---- Sort --------------------------------------------------------------
+ * Clicking a column header sorts the table by that column; clicking it again
+ * reverses. Like the filter this is purely a view: `list` keeps the caller's
+ * natural name order and every index handed back (Load, the segment walk, the
+ * rename editor's row) is still an index into `list`, so a re-sort never
+ * moves the rename editor or a Load onto another session. The choice lasts
+ * for the life of the process. Columns are the table's column indices. */
+enum { SORT_SESSION = 0, SORT_MAP, SORT_PLAYERS, SORT_LENGTH, SORT_CLOCK, SORT_SIZE };
+static int  s_sortColumn     = SORT_SESSION;
+static bool s_sortDescending = false;
+static int  s_order[LOADBROWSER_MAX_SESSIONS];   /* list indices, in shown order */
+
+static int sortNumCmp(double a, double b) { return (a < b) ? -1 : (a > b) ? 1 : 0; }
+
+/* Session column: natural name order (reversed when descending). Other
+ * columns: Map case-insensitive, the rest by number. A value not known yet
+ * (length still being read, no map) sorts last in both directions, and ties
+ * fall back to natural name order. */
+static int sortRowCmp(void *userdata, const void *pa, const void *pb) {
+    const LoadSessionEntry *list = (const LoadSessionEntry *)userdata;
+    const LoadSessionEntry *a = &list[*(const int *)pa];
+    const LoadSessionEntry *b = &list[*(const int *)pb];
+    bool aKnown = a->loadable, bKnown = b->loadable;
+    int c = 0;
+    switch (s_sortColumn) {
+    case SORT_SESSION:
+        aKnown = bKnown = true;
+        c = loadBrowserNaturalCmp(a->name, b->name);
+        break;
+    case SORT_MAP:
+        aKnown = aKnown && a->map[0] != '\0';
+        bKnown = bKnown && b->map[0] != '\0';
+        if (aKnown && bKnown) c = SDL_strcasecmp(a->map, b->map);
+        break;
+    case SORT_PLAYERS:
+        if (aKnown && bKnown) c = sortNumCmp(a->bots, b->bots);
+        break;
+    case SORT_LENGTH:
+        aKnown = aKnown && a->durationSec >= 0;
+        bKnown = bKnown && b->durationSec >= 0;
+        if (aKnown && bKnown) c = sortNumCmp(a->durationSec, b->durationSec);
+        break;
+    case SORT_CLOCK:
+        aKnown = aKnown && a->startSec >= 0;
+        bKnown = bKnown && b->startSec >= 0;
+        if (aKnown && bKnown) {
+            c = sortNumCmp(a->startSec, b->startSec);
+            if (c == 0) c = sortNumCmp(a->endSec, b->endSec);
+        }
+        break;
+    case SORT_SIZE:
+        if (aKnown && bKnown) c = sortNumCmp(a->sizeMB, b->sizeMB);
+        break;
+    default:
+        break;
+    }
+    if (aKnown != bKnown) return aKnown ? -1 : 1;
+    if (c != 0) return s_sortDescending ? -c : c;
+    return loadBrowserNaturalCmp(a->name, b->name);
+}
+
 int loadBrowserRender(bool *open, const LoadSessionEntry *list, int count,
                       const char *loadedDir, bool *needsRescan) {
     if (!open || !*open) return -1;
@@ -251,7 +312,7 @@ int loadBrowserRender(bool *open, const LoadSessionEntry *list, int count,
         } else if (ImGui::BeginTable("sessions", 7,
                        ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
                        ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
-                       ImGuiTableFlags_Resizable |
+                       ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable |
                        ImGuiTableFlags_SizingFixedFit)) {
             /* Every column can be dragged wider or narrower. The Session
              * column starts wide enough for a long split-part name such as
@@ -259,17 +320,37 @@ int loadBrowserRender(bool *open, const LoadSessionEntry *list, int count,
              * columns add up to more than the window, ScrollX scrolls the
              * table sideways instead of squeezing the names. */
             ImGui::TableSetupScrollFreeze(1, 1);
-            ImGui::TableSetupColumn("Session",  ImGuiTableColumnFlags_WidthFixed,  380.0f);
+            ImGui::TableSetupColumn("Session",  ImGuiTableColumnFlags_WidthFixed |
+                                                ImGuiTableColumnFlags_DefaultSort, 380.0f);
             ImGui::TableSetupColumn("Map",      ImGuiTableColumnFlags_WidthFixed,  160.0f);
             ImGui::TableSetupColumn("Players",  ImGuiTableColumnFlags_WidthFixed,   60.0f);
             ImGui::TableSetupColumn("Length",   ImGuiTableColumnFlags_WidthFixed,   52.0f);
             ImGui::TableSetupColumn("Game clock", ImGuiTableColumnFlags_WidthFixed, 90.0f);
             ImGui::TableSetupColumn("Size",     ImGuiTableColumnFlags_WidthFixed,   72.0f);
-            ImGui::TableSetupColumn("",         ImGuiTableColumnFlags_WidthFixed,  140.0f);
+            ImGui::TableSetupColumn("",         ImGuiTableColumnFlags_WidthFixed |
+                                                ImGuiTableColumnFlags_NoSort,      140.0f);
             ImGui::TableHeadersRow();
 
+            if (ImGuiTableSortSpecs *specs = ImGui::TableGetSortSpecs()) {
+                if (specs->SpecsDirty) {
+                    if (specs->SpecsCount > 0) {
+                        s_sortColumn     = specs->Specs[0].ColumnIndex;
+                        s_sortDescending = specs->Specs[0].SortDirection ==
+                                           ImGuiSortDirection_Descending;
+                    }
+                    specs->SpecsDirty = false;
+                }
+            }
+            /* Re-sorted every frame, not only when the header changes: a
+             * length read in the background fills rows in place, and a few
+             * hundred rows sort in well under a millisecond. */
+            const int rows = count < LOADBROWSER_MAX_SESSIONS ? count : LOADBROWSER_MAX_SESSIONS;
+            for (int r = 0; r < rows; r++) s_order[r] = r;
+            SDL_qsort_r(s_order, (size_t)rows, sizeof s_order[0], sortRowCmp, (void *)list);
+
             const bool appearing = ImGui::IsWindowAppearing();
-            for (int i = 0; i < count; i++) {
+            for (int r = 0; r < rows; r++) {
+                const int i = s_order[r];
                 const LoadSessionEntry *e = &list[i];
                 if (!filterMatches(e, s_filter)) continue;   /* hidden by the filter */
                 /* Highlight the CURRENTLY LOADED session's row (and scroll it
