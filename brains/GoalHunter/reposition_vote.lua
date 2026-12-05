@@ -360,7 +360,16 @@ function M.check_bid_timeout(state, world, now)
                  and not M.is_reposition_active(state, world)
   if not is_bid then
     state._repo_bid_tick, state._repo_bid_pid = nil, nil
+    state._repo_bid_opened, state._repo_bid_selfblock = nil, nil
     return false
+  end
+  -- C.REPO_APPROVAL_SWITCH: the opened / self-blocked marks (M.update, OPEN
+  -- gate) belong to one bid pill; a mark for another pill is stale.
+  if state._repo_bid_opened ~= nil and state._repo_bid_opened ~= g.target_id then
+    state._repo_bid_opened = nil
+  end
+  if state._repo_bid_selfblock ~= nil and state._repo_bid_selfblock ~= g.target_id then
+    state._repo_bid_selfblock = nil
   end
   if state._repo_bid_tick == nil or state._repo_bid_pid ~= g.target_id then
     state._repo_bid_tick, state._repo_bid_pid = now, g.target_id
@@ -373,13 +382,29 @@ function M.check_bid_timeout(state, world, now)
   local mv = state._repo_my_vote
   if mv and mv.pid == g.target_id and (now - mv.open_tick) < limit then return false end
   if (now - state._repo_bid_tick) < limit then return false end
-  print2(string.format(
-    "REPO_VOTE t=%d BID TIMEOUT pill#%d — no approval in %dt, dropping the goal (fail cooldown %dt)",
-    now, g.target_id, now - state._repo_bid_tick,
-    C.REPOSITION_VOTE_FAIL_COOLDOWN or 1500))
-  print2(string.format("REPO_VOTE_TBL t=%d ev=bid_timeout pid=%d age=%d",
-         now, g.target_id, now - state._repo_bid_tick))
-  state._repo_fail_tick = now
+  -- C.REPO_APPROVAL_SWITCH (bug fix, Andrew, 2026-12-05): a bid whose vote we
+  -- never opened, because our own state blocked the OPEN gate (an approval
+  -- held, our vote pending, a vote active), did not fail a vote: no fail
+  -- cooldown. A timeout after a vote we opened keeps the cooldown.
+  local selfblock = C.REPO_APPROVAL_SWITCH == true
+                    and state._repo_bid_opened ~= g.target_id
+                    and state._repo_bid_selfblock == g.target_id
+  if selfblock then
+    print2(string.format(
+      "REPO_VOTE t=%d BID TIMEOUT pill#%d — no approval in %dt, dropping the goal (no vote opened: own block, no fail cooldown)",
+      now, g.target_id, now - state._repo_bid_tick))
+    print2(string.format("REPO_VOTE_TBL t=%d ev=bid_timeout pid=%d age=%d cooldown=0",
+           now, g.target_id, now - state._repo_bid_tick))
+  else
+    print2(string.format(
+      "REPO_VOTE t=%d BID TIMEOUT pill#%d — no approval in %dt, dropping the goal (fail cooldown %dt)",
+      now, g.target_id, now - state._repo_bid_tick,
+      C.REPOSITION_VOTE_FAIL_COOLDOWN or 1500))
+    print2(string.format("REPO_VOTE_TBL t=%d ev=bid_timeout pid=%d age=%d",
+           now, g.target_id, now - state._repo_bid_tick))
+    state._repo_fail_tick = now
+  end
+  state._repo_bid_opened, state._repo_bid_selfblock = nil, nil
   state._repo_bid_tick, state._repo_bid_pid = nil, nil
   state._repo_my_vote = nil
   return true
@@ -730,6 +755,37 @@ function M.update(state, world, info, now)
   --   * any FAILED vote (ours or observed) holds ALL proposals for
   --     FAIL_COOLDOWN (~30s) — no bypass; the NO reasons haven't changed.
   --   * never propose a pill that's guard-marked (someone's move in flight).
+  --
+  -- C.REPO_APPROVAL_SWITCH (bug fix, Andrew, 2026-12-05; debug session
+  -- 20261205_145101_4_shakedown_bcb bot0 t=87402-91903): the reposition bid
+  -- WON the pool for a pill other than the one our held approval names. The
+  -- old approval is dropped (it never executed: no recent-memory, no rvx), so
+  -- the vote for the new pill can open below in this same pass. Without it the
+  -- held approval blocked the OPEN gate and the bid timed out.
+  local sw_g = state.goal
+  if C.REPO_APPROVAL_SWITCH == true and state._repo_approved_pid
+     and sw_g and sw_g.kind == "capture_pill" and sw_g.reposition and sw_g.target_id
+     and sw_g.target_id ~= state._repo_approved_pid then
+    local old = state._repo_approved_pid
+    print2(string.format("REPO_VOTE t=%d approval pill#%d dropped for pill#%d (bid won the pool)",
+           now, old, sw_g.target_id))
+    print2(string.format("REPO_VOTE_TBL t=%d ev=dropped pid=%d by=p%s for=%d",
+           now, old, tostring(self_pn), sw_g.target_id))
+    local op = world.pills and world.pills[old]
+    if op and state._repos_guard and op.mx and op.my then
+      state._repos_guard[op.my * 256 + op.mx] = nil
+    end
+    state._repo_approved_pid  = nil
+    state._repo_approved_used = nil
+  end
+  -- C.REPO_APPROVAL_SWITCH: mark the bid pill when our own state holds the
+  -- OPEN gate shut while the bid holds the pool (check_bid_timeout reads it).
+  if C.REPO_APPROVAL_SWITCH == true and sw_g and sw_g.kind == "capture_pill"
+     and sw_g.reposition and sw_g.target_id
+     and state._repo_approved_pid ~= sw_g.target_id
+     and (state._repo_my_vote or state._repo_active or state._repo_approved_pid) then
+    state._repo_bid_selfblock = sw_g.target_id
+  end
   if not state._repo_my_vote and not state._repo_active and not state._repo_approved_pid then
     local cand    = state._repo_candidate
     local fail_ok = not state._repo_fail_tick
@@ -754,6 +810,7 @@ function M.update(state, world, info, now)
       tx(string.format("/info rvo %d %d %d %d", cand.pid, cand.mx, cand.my, math.floor(cand.score or 0)))
       state._repo_my_vote = { pid = cand.pid, mx = cand.mx, my = cand.my, score = cand.score,
                               open_tick = now, no = 0 }
+      state._repo_bid_opened = cand.pid   -- C.REPO_APPROVAL_SWITCH (check_bid_timeout)
       print2(string.format("REPO_VOTE t=%d OPEN pill#%d @(%d,%d) score=%d",
              now, cand.pid, cand.mx, cand.my, math.floor(cand.score or 0)))
       print2(string.format("REPO_VOTE_TBL t=%d ev=open pid=%d from=p%s mx=%d my=%d score=%d urgent=%s",

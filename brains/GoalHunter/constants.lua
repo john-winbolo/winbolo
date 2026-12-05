@@ -1050,6 +1050,16 @@ M.GPB_REFUEL_TIMEOUT_TICKS = 3000
 -- PRESETS.mast and PRESETS.keel = false.
 M.PILL_WAR_REAL = true                         -- Andrew, 2026-12-05
 M.PILL_WAR_SHOT_TICKS = 9000                   -- Andrew, 2026-12-05: 1:30
+-- REPO_APPROVAL_SWITCH (bug fix, Andrew, 2026-12-05; debug session
+-- 20261205_145101_4_shakedown_bcb bot0 t=87402-91903): (a) when the
+-- reposition bid wins the pool for a pill other than the one our held
+-- approval names, the old approval is dropped (log "approval pill#X dropped
+-- for pill#Y", REPO_VOTE_TBL ev=dropped; no recent-memory) and the vote for
+-- the new pill may open in the same pass. (b) a BID TIMEOUT for a pill we
+-- never opened a vote for, because our own state held the OPEN gate shut
+-- (approval held / our vote pending / a vote active), sets no fail cooldown.
+-- false = the old rules. PRESETS.mast and PRESETS.keel = false.
+M.REPO_APPROVAL_SWITCH = true                  -- Andrew, 2026-12-05
 -- ── Pill take v2 (2026-11-16; pilltake_v2_old.lua) ──
 -- Master knob. On: the v2 evaluator picks the take's standoff, its blockers
 -- (built by build_walls) and, with PT2_CHAINS, a chain of pills that shoot
@@ -9083,6 +9093,8 @@ M.PRESETS = {
     REPOS_NO_INTERRUPT_REFUEL     = false,
     --   2026-12-05: a neutral pill makes a pill war only when seen shot.
     PILL_WAR_REAL                 = false,
+    --   2026-12-05: a won reposition bid replaces a held approval.
+    REPO_APPROVAL_SWITCH          = false,
     --   2026-12-04: long regular builds score enm/fcov/sea. KEEL: no such terms.
     LONG_BUILD_TERMS              = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -10220,6 +10232,7 @@ M.PRESETS.mast = {
   GPB_TWO_WITH_REFUEL               = false,  -- 2.2.1 fetched no pill for a take
   REPOS_NO_INTERRUPT_REFUEL         = false,  -- 2.2.1: a reposition bid could end a refuel at any shell count
   PILL_WAR_REAL                     = false,  -- 2.2.1: any neutral pill near our pill made a pill war
+  REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
