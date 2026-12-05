@@ -777,6 +777,12 @@ function M.gpb_team(state, world, info, now)
   if fetching then in_use = in_use + 1 end
   if fetching or gf ~= nil or (g and g.kind == "attack_pill") then
     hold(self_pn, info.carried_pills or 0)
+  elseif C.REPOSITION_DOUBLE == true and state._repo_dbl
+         and state._repo_dbl.phase ~= "p1" then
+    -- C.REPOSITION_DOUBLE: the pair's pills in our tank are in use while
+    -- carried (counted, not marked _blk_held: they stay utility for the
+    -- placement that follows). Our own view only.
+    in_use = in_use + math.min(info.carried_pills or 0, max)
   end
   -- Allies (their broadcasts).
   local dead = state.tank_dead_at
@@ -1034,6 +1040,11 @@ function M.gpb_refuel_shells(state)
   if f and f.phase == "refuel" and g == f.fg and g.kind == "refuel_at_base" then
     return f.sh_goal
   end
+  -- C.REPOSITION_DOUBLE: the pair's refuel step between pill 1 and pill 2
+  -- (reposition_vote.lua) uses the same init.lua hooks.
+  if not f and g and g._repo_dbl and g.kind == "refuel_at_base" then
+    return g._repo_dbl_sh
+  end
   return nil
 end
 
@@ -1189,7 +1200,22 @@ end
 -- GET_PILL_BLOCKERS decide once more on the resumed take.
 function M.gpb_end(state, world, info, now, result)
   local f = state._gpb
-  if not f then return end
+  if not f then
+    -- C.REPOSITION_DOUBLE: init.lua ends the pair's refuel step here (full,
+    -- or the base gives no more). The goal becomes "none" in place; the
+    -- pair (reposition_vote.lua) goes on to pill 2 when shells cover it.
+    local g = state.goal
+    if g and g._repo_dbl and g.kind == "refuel_at_base" then
+      for k in pairs(g) do
+        if not CORE_GOAL_FIELDS[k] then g[k] = nil end
+      end
+      g.kind, g.mx, g.my, g.wx, g.wy, g.target_id = "none", 0, 0, 0, 0, nil
+      state.goal_set_tick = now
+      print2(string.format("REPO_DOUBLE t=%d refuel step end result=%s shells=%d",
+             now, tostring(result), info and info.shells or 0))
+    end
+    return
+  end
   state._gpb = nil
   if f.phase == "refuel" then
     M.gpb_refuel_log(now, f, "end result=" .. tostring(result), info)
@@ -1378,7 +1404,8 @@ end
 -- init.lua replan hold: true keeps the fetch goal against new_goal. Only
 -- survival, an LGM rescue, or a tank / LGM in shooting distance breaks it.
 function M.gpb_hold(state, new_goal, cur_mx, cur_my)
-  if not state._gpb then return false end
+  -- C.REPOSITION_DOUBLE: the pair's refuel step is held the same way.
+  if not state._gpb and not (state.goal and state.goal._repo_dbl) then return false end
   local k = new_goal.kind
   if k == "flee_to_base" or k == "rescue_lgm" then return false end
   if (k == "attack_tank" or k == "kill_lgm")

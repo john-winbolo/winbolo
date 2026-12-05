@@ -1060,6 +1060,23 @@ M.PILL_WAR_SHOT_TICKS = 9000                   -- Andrew, 2026-12-05: 1:30
 -- (approval held / our vote pending / a vote active), sets no fail cooldown.
 -- false = the old rules. PRESETS.mast and PRESETS.keel = false.
 M.REPO_APPROVAL_SWITCH = true                  -- Andrew, 2026-12-05
+-- REPOSITION_DOUBLE (Andrew, 2026-12-05: "if there are two pills that both
+-- need repositioning close by a vote can propose, move both at once").
+-- When our reposition bid wins the pool and the OPEN gate passes, look for a
+-- 2nd back pill (same eligibility as the 1st, own view) within
+-- REPOSITION_DOUBLE_RANGE tiles (euclidean) of the 1st. The pair needs:
+-- back surplus >= 2; front missing >= 2, or the front not short at all (the
+-- single has no front rule; its need is the back surplus, here 2); 0 carried
+-- pills (2 in hand at most, the single's "carrying" limit); shells for both
+-- pills, or a usable base (attack.gpb_base) on a trip pill 1 -> base -> pill 2
+-- of at most GPB_TWO_REFUEL_TRIP_TILES. ONE vote (rvo with the 2nd pill; a NO
+-- on either pill fails the pair; a NO only on pill 2 opens a single vote on
+-- pill 1 in the same pass, no fail cooldown). Then: pill 1 down + pick up,
+-- refuel if shells < pill 2 health, pill 2 down + pick up, place both.
+-- Log lines REPO_DOUBLE. false = single repositions only.
+-- PRESETS.mast and PRESETS.keel = false.
+M.REPOSITION_DOUBLE = true                     -- Andrew, 2026-12-05
+M.REPOSITION_DOUBLE_RANGE = 10                 -- Andrew, 2026-12-05: tiles, same value as GET_PILL_BLOCKERS_RANGE
 -- ── Pill take v2 (2026-11-16; pilltake_v2_old.lua) ──
 -- Master knob. On: the v2 evaluator picks the take's standoff, its blockers
 -- (built by build_walls) and, with PT2_CHAINS, a chain of pills that shoot
@@ -9095,6 +9112,8 @@ M.PRESETS = {
     PILL_WAR_REAL                 = false,
     --   2026-12-05: a won reposition bid replaces a held approval.
     REPO_APPROVAL_SWITCH          = false,
+    --   2026-12-05: one vote moves two close back pills. KEEL: none.
+    REPOSITION_DOUBLE             = false,
     --   2026-12-04: long regular builds score enm/fcov/sea. KEEL: no such terms.
     LONG_BUILD_TERMS              = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -10233,6 +10252,7 @@ M.PRESETS.mast = {
   REPOS_NO_INTERRUPT_REFUEL         = false,  -- 2.2.1: a reposition bid could end a refuel at any shell count
   PILL_WAR_REAL                     = false,  -- 2.2.1: any neutral pill near our pill made a pill war
   REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
+  REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
