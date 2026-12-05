@@ -1459,6 +1459,20 @@ M.APPROACH_SKIP_RUNUP_STOP_SPEED   = 4    -- the approach step's own SPEED_TOL
 -- blockers. When the test fails, the tank drives back (the old way).
 -- No numbers of its own. false = the shot test only (KEEL / MAST).
 M.APPROACH_SKIP_RUNUP_SHIELD_CHECK = true
+-- APPROACH_AVOID_BLOCKED_TILE (Dec 5 2026, bug fix): the attack_pill approach
+-- (setup) point must be on a square a tank can enter. The setup checks
+-- test terrain only, and a pill is an object, not terrain.
+-- 20261205_155332_1_shakedown_chew bot1 t=11375: the blitz soldier's setup
+-- (125.88,113.26) sat on friendly pill #8 at (125,113); the tank pushed into
+-- it for ~290 ticks, STUCK_ESCAPE blocked the target pill and the blitz
+-- was dropped. true: each approach tick, a point on a blocked square (a live
+-- pill of any owner, building, half building, deep sea off a boat, a
+-- hostile base a tank cannot drive over) moves at once, and a point the
+-- tank cannot centre on moves after 50 ticks with no approach progress, to
+-- the nearest point further back on the same travel line or on the same
+-- ring round the pill (approach_nudge.lua, log APPROACH_NUDGE).
+-- false = the old way (KEEL / MAST).
+M.APPROACH_AVOID_BLOCKED_TILE = true
 -- SHOT_TRACK_OWN_SHELLS_ONLY: shot_tracker.lua keeps one of our shells "in
 -- flight" only while a shell that is not a pill's or an enemy's is near
 -- where it should be. The old match skipped only enemy shells, so a neutral
@@ -9869,6 +9883,8 @@ M.PRESETS = {
     REPAIR_BOOST = false,
     DEFEND_BOOST = false,
     APPROACH_SKIP_RUNUP_ON_LANE = false,
+    -- 2026-12-05: the approach point could sit on a pill / wall square (old rule).
+    APPROACH_AVOID_BLOCKED_TILE = false,
     APPROACH_SKIP_RUNUP_SHIELD_CHECK = false,
     LGM_STRANDED_BLESS_DISPATCH = false,
     LGM_STRANDED_RECHECK = false,
@@ -10312,6 +10328,7 @@ M.PRESETS.mast = {
   REPAIR_BOOST                      = false,  -- 2.2.1 had no repair boost
   DEFEND_BOOST                      = false,  -- 2.2.1 had no defend boost
   APPROACH_SKIP_RUNUP_ON_LANE       = false,  -- 2.2.1 drove back to the run-up point
+  APPROACH_AVOID_BLOCKED_TILE       = false,  -- 2.2.1: the approach point could sit on a pill / wall square
   APPROACH_SKIP_RUNUP_SHIELD_CHECK  = false,  -- 2.2.1 had no run-up skip
   LGM_STRANDED_BLESS_DISPATCH       = false,  -- 2.2.1 had no bless in the stranded walk
   LGM_STRANDED_RECHECK              = false,  -- 2.2.1 kept the stranded flag until home
