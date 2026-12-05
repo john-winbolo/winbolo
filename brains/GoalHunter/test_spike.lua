@@ -27,6 +27,11 @@ local C      = require("constants")
 -- REPAIR_BOOST and REPAIR_SMALL_TOPUP (Nov 19) change the numbers this
 -- file checks; test_repair_boost.lua covers them, so they are off here.
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
+-- The normal shares this file's hand numbers are worked from ("front target
+-- 4 of 8", u2a 20/45/35/0) are the MAST / KEEL 20/45/20/15. The HELM default
+-- (PP_DEFAULT_*, 20/50/30/0) is checked in test_pp_default_shares.lua.
+C.PP_DEFAULT_BACK, C.PP_DEFAULT_FRONT = 0.20, 0.45
+C.PP_DEFAULT_AGGRO, C.PP_DEFAULT_UTIL = 0.20, 0.15
 local U      = require("util")
 local cpf    = require("cpathfinder")
 local threat = require("threat")

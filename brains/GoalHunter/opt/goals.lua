@@ -3370,8 +3370,9 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- Portfolio state: classify existing friendly pills and compute targets for
   -- the projected total (current + the one we're about to place). Candidate
   -- tiles in an under-target category get a strong bonus so placement fills
-  -- the deficit role (default 20% back / 45% front / 20% aggressive / 15% util;
-  -- read live from PP.TARGET_*, which a per-bot "portfolio=" init arg may replace).
+  -- the deficit role (default C.PP_DEFAULT_*: 20% back / 50% front / 30%
+  -- aggressive / 0% util, MAST 20/45/20/15; read live from PP.TARGET_*, which a
+  -- per-bot "portfolio=" init arg may replace).
   local pf_counts  = PP.counts(world, state.tick)
   local pf_total   = pf_counts.back + pf_counts.front + pf_counts.aggro
   -- Project the back/front/aggro targets over the pills we actually have to

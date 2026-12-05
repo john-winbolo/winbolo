@@ -1,8 +1,9 @@
 local function __idiv(a,b) return math.floor(a/b) end
 -- GoalHunter/pill_portfolio.lua
 -- Shared friendly-pill positioning model: classify a pill/tile into
--- back / front / aggressive (+ in-use), and the 20/45/20/15 target portfolio
--- (back/front/aggro/util; per-bot overridable via the "portfolio=" init arg).
+-- back / front / aggressive (+ in-use), and the target portfolio (back/front/
+-- aggro/util; default C.PP_DEFAULT_* = 20/50/30/0, MAST and KEEL 20/45/20/15;
+-- per-bot overridable via the "portfolio=" init arg).
 -- Single source of truth for both the pill-table visualizer (pill_table.lua)
 -- and strategic placement (goals.lua eval_place_pill_strategic).
 --
@@ -26,16 +27,19 @@ local M = {}
 local FRONT_NEAR_RADIUS = C.FRONT_NEAR_RADIUS or 2
 
 -- Portfolio targets (share of friendly pills). util = blockers + carried pills
--- (R1): an enforced 15% reserve that flexes to defense. back rolls forward into
--- front as the line advances; front and aggro are never repositioned.
--- These are the DEFAULTS; a per-bot "portfolio=B/F/A[/U]" BRAIN_INIT_ARG token
--- overwrites them through M.set_targets (each bot has its own lua_State, so a
--- module-level value is per bot). Every reader/display must read the live
--- M.TARGET_* fields, never these literals.
-M.TARGET_BACK  = 0.20
-M.TARGET_FRONT = 0.45
-M.TARGET_AGGRO = 0.20
-M.TARGET_UTIL  = 0.15
+-- (R1): a reserve held in tanks (0 by default since HELM; 15% in MAST and
+-- KEEL). back rolls forward into front as the line advances; front and aggro
+-- are never repositioned.
+-- The DEFAULTS are the C.PP_DEFAULT_* knobs (M.refresh_defaults below, which
+-- init.lua calls again after a runtime preset=/cfg=). A per-bot
+-- "portfolio=B/F/A[/U]" BRAIN_INIT_ARG token overwrites them through
+-- M.set_targets (each bot has its own lua_State, so a module-level value is
+-- per bot). Every reader/display must read the live M.TARGET_* fields.
+local function default_shares()
+  return C.PP_DEFAULT_BACK or 0.20, C.PP_DEFAULT_FRONT or 0.50,
+         C.PP_DEFAULT_AGGRO or 0.30, C.PP_DEFAULT_UTIL or 0
+end
+M.TARGET_BACK, M.TARGET_FRONT, M.TARGET_AGGRO, M.TARGET_UTIL = default_shares()
 
 -- Where the live targets came from: "default" or "init_arg". Shown alongside
 -- every displayed target so a panel/log line says which numbers are in force.
@@ -93,6 +97,24 @@ local function apply_live()
   end
   M.TARGET_BACK, M.TARGET_FRONT, M.TARGET_AGGRO, M.TARGET_UTIL = b, f, a, u
   M.targets_source = src
+end
+
+-- Read the C.PP_DEFAULT_* knobs again. The chunk-load preset=/cfg= tokens are
+-- written before this module loads, but a runtime preset=/cfg= (game.bot_init
+-- -> Brain.on_init) comes later, so init.lua calls this after it. Only the
+-- default shares change: shares from a "portfolio=" token (source not
+-- "default") stay. The win and utility-to-aggro switches stay as they are.
+-- Answers true when the normal shares changed.
+function M.refresh_defaults()
+  local n = M.normal
+  if n.source ~= "default" then return false end
+  local b, f, a, u = default_shares()
+  if n.back == b and n.front == f and n.aggro == a and n.util == u then
+    return false
+  end
+  M.normal = { back = b, front = f, aggro = a, util = u, source = "default" }
+  apply_live()
+  return true
 end
 
 -- Win shares (spike.lua, C.FOCUS_SPIKE_WIN_SHARES): while the focused spike base
@@ -352,7 +374,7 @@ end
 M.FILL_PRIORITY = { "utility", "front", "aggro", "back" }
 
 -- Target counts for a given total. Each category gets the FLOOR of its share
--- (defaults util 15 / front 45 / aggro 20 / back 20 — read LIVE from
+-- (default util 0 / front 50 / aggro 30 / back 20 — read LIVE from
 -- M.TARGET_*, which "portfolio=" may have replaced), then the leftover rounding
 -- slots are handed out in M.FILL_PRIORITY order — so for small totals util/
 -- front/aggro fill before any back pill. (No forced >=1 back anymore: back is

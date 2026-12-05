@@ -3112,6 +3112,22 @@ M.SPIKE_FAIL_COOLDOWN        = 1500     -- ticks with no focused spike near a fa
 M.SPIKE_FAIL_COOLDOWN_RADIUS = 16       -- tiles (Manhattan) around the first spike
 M.SPIKE_SYNC_TICKS           = 50       -- reserved for "team" (not built)
 M.SPIKE_JOIN_TIMEOUT         = 750      -- reserved for "team" (not built)
+-- PP_DEFAULT_* (Andrew, 2026-12-04, HELM: "the goal is to have almost 0
+-- pills in tanks"; values 20/50/30): the normal pill portfolio shares
+-- (pill_portfolio.lua) when no "portfolio=B/F/A[/U]" token is given, as
+-- back / front / aggro / utility fractions that sum to 1. Utility 0 means
+-- no pill is held in a tank as a utility reserve: PP targets_for gives a
+-- 0-share role no leftover slot, so the utility target is 0 and goals.lua
+-- PLACE_HOLD_UTIL never holds a carried pill (and the last-pill 1.5x cost
+-- never applies). Bob's Country Bunker bot0 held 1 pill for ~1,950 brain
+-- ticks with util=2 <= reserve=2 under the old 15% share. A "portfolio="
+-- token still overrides these. The win shares (FOCUS_SPIKE_WIN_*) and
+-- utility to aggro are unchanged (utility to aggro adds 0 here).
+-- KEEL / MAST: 0.20 / 0.45 / 0.20 / 0.15 (the old shares; BACK needs no row).
+M.PP_DEFAULT_BACK  = 0.20
+M.PP_DEFAULT_FRONT = 0.50
+M.PP_DEFAULT_AGGRO = 0.30
+M.PP_DEFAULT_UTIL  = 0
 -- Win shares (FOCUS_SPIKE_WIN_SHARES, 2026-11-01 night, Andrew: "up the
 -- proportion of aggressive pills in those 'we could win if we spiked'
 -- situations"). While the base lead rule and the pill rule both pass (a rule
@@ -3131,9 +3147,10 @@ M.FOCUS_SPIKE_WIN_UTIL        = 0.15
 -- can deep spike!' kicks in, yes, utility should be 0. Let's use those pills
 -- to attack."). At the same moment as the win shares (the base lead and pill
 -- rules pass), the live utility share becomes 0 and its share goes to aggro:
--- with win shares on 10/40/50/0, with win shares off (normal 20/45/20/15)
--- 20/45/35/0. A role with share 0 gets no leftover slot (PP targets_for), so
--- the utility reserve is 0: no PLACE_HOLD_UTIL hold and no last-pill 1.5x
+-- with win shares on 10/40/50/0, with win shares off (normal 20/45/20/15,
+-- MAST) 20/45/35/0; the HELM normal 20/50/30/0 has no utility to move.
+-- A role with share 0 gets no leftover slot (PP targets_for), so the
+-- utility reserve is 0: no PLACE_HOLD_UTIL hold and no last-pill 1.5x
 -- cost. When the rules fail again, the utility share comes back. The pill
 -- rule reads the NORMAL targets, so the switch cannot turn itself off.
 -- Log line: FOCUS_SPIKE_UTIL_TO_AGGRO. PRESETS.keel = false.
@@ -9187,6 +9204,10 @@ M.PRESETS = {
     HAUL_KEEP_LGM_KILL = false,
     -- 2026-12-04: 1 pill aboard hauled on any pill stamp (old rule).
     HAUL_ONE_PILL_BRAVE = false,
+    -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
+    PP_DEFAULT_FRONT = 0.45,
+    PP_DEFAULT_AGGRO = 0.20,
+    PP_DEFAULT_UTIL = 0.15,
     PT2_DOUBLE_TAKE_DISCOUNT = false,
     PT2_DBL_SPLIT = false,
     PT2_DBL_PART_LEAVE_REST = false,
@@ -9717,6 +9738,9 @@ M.PRESETS.mast = {
   PP_FRONT_C                        = false,  -- 2.2.1 ran the front tests in Lua
   RESCUE_WAIT_NEAR_CAPTURE_TILES    = 0,      -- 2.2.1: a near capture never held off the builder rescue
   HAUL_ONE_PILL_BRAVE               = false,  -- 2.2.1: 1 pill aboard hauled on any pill stamp
+  PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
+  PP_DEFAULT_AGGRO                  = 0.20,
+  PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────
