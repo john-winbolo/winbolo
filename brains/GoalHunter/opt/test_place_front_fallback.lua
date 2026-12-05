@@ -96,7 +96,7 @@ local TMX, TMY = 156, 128
 local function info(o)
   o = o or {}
   return { tankx = TMX * 256 + 128, tanky = TMY * 256 + 128,
-           carried_pills = o.carry or 3, man_status = C.LGM_INTANK, inboat = false,
+           carried_pills = o.carry or 3, man_status = o.man or C.LGM_INTANK, inboat = false,
            armour = o.armour or 40, shells = 40, trees = 40, mines = 0, player_number = 0 }
 end
 local function new_state(t)
@@ -371,6 +371,87 @@ do
   check("active attack_pill: no row (the scan never runs)", not any)
 end
 
+-- ── 7b. held time does not count on the front fail clock ────────────────
+-- Peer review 2026-12-05: the clock kept running while the scan returned
+-- before decide() (here: an attack_pill take), so the next scan after a
+-- 30 s take was already deep in step 1.
+print("7b. held time pauses the clock")
+do
+  LOG = {}
+  floor(HIGH_FLOOR)
+  check("gap constant 100", PF.GAP_TICKS == 100, PF.GAP_TICKS)
+  local st = new_state(30000)
+  local r = ev(st)
+  check("t=0: scan fails, clock started", r == nil and st._pff and st._pff.since == 30000,
+        st._pff and st._pff.since)
+  st.goal = { kind = "attack_pill", mx = 140, my = 128 }
+  while st.tick < 33000 do st.tick = st.tick + 50; ev(st) end
+  st.goal = nil
+  st.tick = 33050
+  r = ev(st)
+  check("after a 30 s take: step 0, no row", r == nil, r and r.goal._place_fallback)
+  check("  since moved forward by the gap (30000 + 3050)", st._pff.since == 33050, st._pff.since)
+  r = run_to(st, world(), 33500)
+  check("  450 ticks after the take: still no row", r == nil, r)
+  r = run_to(st, world(), 33550)
+  check("  500 ticks after the take: band 2", r ~= nil and r.goal._place_fallback == 2,
+        r and r.goal._place_fallback)
+  -- A gap of exactly 100 is not a pause.
+  st = new_state(40000)
+  ev(st)
+  st.tick = 40100; ev(st)
+  check("gap 100: since unchanged", st._pff.since == 40000, st._pff.since)
+  st.tick = 40201; ev(st)
+  check("gap 101: since moved by 101", st._pff.since == 40101, st._pff.since)
+end
+
+-- ── 7c. harvest follow-through on a fallback tile keeps the clock ───────
+-- Peer review 2026-12-05: the follow-through goal had no _place_fallback, so
+-- clock() read it as the normal front try and cleared `since`; a failed
+-- forest fallback tile then restarted the 500 ticks.
+print("7c. follow-through keeps _place_fallback")
+do
+  LOG = {}
+  floor(HIGH_FLOOR)
+  local st = new_state(30000)
+  ev(st)
+  local r = run_to(st, world(), 30600)
+  check("t=600: fallback row band 2", r and r.goal._place_fallback == 2, r and r.goal._place_fallback)
+  st.goal = r.goal
+  -- init.lua's dispatch record for a forest tile (harvest trip).
+  st._place_trip = { mx = r.goal.mx, my = r.goal.my, tick = 30600, harvest = true,
+                     origin = "strategic", left = false }
+  st.tick = 30650
+  local ft = ev(st, world(), { man = C.LGM_MOVING })
+  check("trip stamped with the band", st._place_trip.place_fallback == 2, st._place_trip.place_fallback)
+  check("follow-through row carries _place_fallback 2",
+        ft and ft.goal.follow_through and ft.goal._place_fallback == 2, ft and ft.goal._place_fallback)
+  check("  clock still running (since 30000)", st._pff.since == 30000, st._pff.since)
+  st.goal = ft.goal
+  for _ = 1, 4 do st.tick = st.tick + 50; ev(st, world(), { man = C.LGM_MOVING }) end
+  check("follow-through goal running 200 ticks: since kept", st._pff.since == 30000, st._pff.since)
+  check("  not front", st._pff.front == false, st._pff.front)
+  -- The builder comes back with the tile failed: the next scan is past the
+  -- try time, not a fresh 500 ticks.
+  st._place_trip = nil
+  st.goal = nil
+  st.tick = st.tick + 50
+  r = ev(st)
+  check("failed fallback tile: next scan still step 1", r and r.goal._place_fallback ~= nil,
+        r and r.goal._place_fallback)
+  -- A trip for a normal (front) goal is not stamped.
+  st = new_state(30000)
+  floor(LOW_FLOOR)
+  r = ev(st)
+  st.goal = r.goal
+  st._place_trip = { mx = r.goal.mx, my = r.goal.my, tick = 30000, harvest = true, origin = "strategic" }
+  st.tick = 30050
+  ft = ev(st, world(), { man = C.LGM_MOVING })
+  check("front trip: not stamped, follow-through without _place_fallback",
+        st._place_trip.place_fallback == nil and ft and ft.goal._place_fallback == nil)
+  floor(HIGH_FLOOR)
+end
+
 -- ── 8. goal-selection wiring (source) ────────────────────────────────────
 print("8. goal selection")
 do
@@ -378,6 +459,10 @@ do
   local src = fh:read("*a"); fh:close()
   check("hysteresis exemption has goal._place_fallback",
         src:find("c%.goal%._place_forced or c%.goal%._place_fallback") ~= nil)
+  check("hysteresis exemption not widened to the follow-through hold",
+        src:find("c%.goal%._place_fallback%s+and not c%.goal%.follow_through") ~= nil)
+  check("persisted wsim kill not widened to the follow-through hold",
+        src:find("%(not c%.goal%._place_fallback or c%.goal%.follow_through%)") ~= nil)
   check("wsim skips goal._place_fallback",
         src:find("not c%.goal%.follow_through%s+and not c%.goal%._place_fallback then") ~= nil)
 end

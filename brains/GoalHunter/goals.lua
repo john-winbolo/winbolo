@@ -2948,6 +2948,10 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
                  -- already out) and viz's harvest_trip overlay.
                  follow_through = true,
                  trip_mx = ft.mx, trip_my = ft.my,
+                 -- C.PLACE_FRONT_FALLBACK: a trip to a fallback tile keeps
+                 -- the band (place_fallback.clock stamps the trip), so the
+                 -- front fail clock does not read this hold as a front try.
+                 _place_fallback = ft.place_fallback,
                  _spot_score = ft.score_at_dispatch,
                  _spot_sc7   = ft.sc7_at_dispatch },
         desc = BRAIN_POOL_VIZ and string.format(
@@ -7917,7 +7921,21 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
     h.level = math.min(1.0, 0.5 + 0.5 * (h.carry - 2) / math.max(1, full - 2))
   elseif C.HAUL_SHELL_SPLIT and h.carry == 1 and man == C.LGM_INTANK then
     -- HAUL_SHELL_SPLIT: 1 pill aboard with the builder in the tank.
+    -- Level 0.25 with ONLY the no-blocker shell trigger, and only before the
+    -- point of no return: no tank range, no armour, no pill stamp, no
+    -- critical-armour flee (knob off this case is level 0, no haul).
     h.level = 0.25
+    h.split_only = true
+    local sg = state.goal
+    local protected = sg and sg.kind == "attack_pill"
+                      and not M.haul_split_earlier(sg) or false
+    local src = nil
+    if not protected then src = pt2_haul_shell_src(state, world, info, {}) end
+    h.shell_src = src
+    h.split_shell = src and "no_blocker" or nil
+    h.triggered = (src ~= nil)
+    M.haul_shell_log(state, h, state.goal, info, tmx, tmy)
+    return h
   end
   -- HAUL_SHELL_SPLIT pretend carry: no pill aboard, attack_pill take in an
   -- earlier step. Level 0.25 with ONLY the no-blocker shell trigger: no tank
@@ -18662,7 +18680,9 @@ local function goal_selection(state, world, info, quiet)
   if _flee_mode == "no_builder_and_carrying_only" then
     -- HAUL_SHELL_SPLIT pretend carry (no pill aboard) drives take_cover only.
     if _haul.level > 0 and not _haul.pretend then
-      _do_flee = (_haul.triggered or critical) and not _km_exec
+      -- HAUL_SHELL_SPLIT carry 1 builder aboard (split_only): the shell
+      -- trigger only; critical armour does not flee here (knob off: level 0).
+      _do_flee = (_haul.triggered or (critical and not _haul.split_only)) and not _km_exec
     end
   elseif _flee_mode then
     _do_flee = critical and not _km_exec
@@ -19811,7 +19831,10 @@ local function goal_selection(state, world, info, quiet)
       -- C.PLACE_FRONT_FALLBACK step 1 (goal._place_fallback): the front try
       -- already failed for PLACE_FRONT_FALLBACK_TRY_TICKS, so the fallback
       -- tile enters like the forced drop: no type switch, no commitment.
+      -- (A follow-through hold that carries _place_fallback keeps its own
+      -- rules: no exemption here.)
       if HYST_EXEMPT[c.goal.kind] or c.goal._place_forced or c.goal._place_fallback
+         and not c.goal.follow_through
          or c._engage_break_lock
          or (state.ammo_deprived and c.goal.kind == "attack_pill")
          or _defend_tier == "free" then
@@ -20384,7 +20407,8 @@ local function goal_selection(state, world, info, quiet)
       for k, until_t in pairs(_wk) do if _now >= until_t then _wk[k] = nil end end  -- prune expired
       for _, c in ipairs(pool) do
         local k = c.goal.kind .. ":" .. (c.goal.mx or 0) .. "," .. (c.goal.my or 0)
-        if _wk[k] and not c.wsim_killed and not c.goal._place_fallback then
+        if _wk[k] and not c.wsim_killed
+           and (not c.goal._place_fallback or c.goal.follow_through) then
           c.cost = c.cost + 99999
           c.wsim_killed = true
           _persist_applied = true
