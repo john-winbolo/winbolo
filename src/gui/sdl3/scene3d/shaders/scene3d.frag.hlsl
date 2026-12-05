@@ -3089,6 +3089,28 @@ float4 softLobe(float4 colour, float3 corner, float carried, float3 p,
   return float4(rgb, alpha);
 }
 
+/* For the line along the edges of the map's squares on a paved field: the
+ * paving's joints as the built-in look lays them above, two rows of slabs to a
+ * square and every other row half a slab along. x is how much of the point is
+ * in a joint that runs along a square's edge, y how much in one that runs
+ * across a square's middle, and z how much of the joints shows at all, as the
+ * pattern fades to its average far off. across is how much of a square a
+ * pixel covers. The joints lie every half square one way and every quarter
+ * the other, so the one nearest a square's edge is the one on it. */
+float3 pavingJointsAt(float2 p, float2 across) {
+  float2 slab = p * 2.0;
+  float2 width = max(across * 2.0, 1e-4);
+  slab.x += 0.5 * fmod(floor(slab.y) + 64.0, 2.0);
+  float2 within = frac(slab);
+  float2 toEdge = min(within, 1.0 - within);
+  float2 inJoint = 1.0 - smoothstep(0.03 - width, 0.03 + width, toEdge);
+  float2 off = abs(frac(p + 0.5) - 0.5);
+  float2 onEdge = float2(off.x < 0.125 ? 1.0 : 0.0, off.y < 0.25 ? 1.0 : 0.0);
+  return float3(max(inJoint.x * onEdge.x, inJoint.y * onEdge.y),
+                max(inJoint.x * (1.0 - onEdge.x), inJoint.y * (1.0 - onEdge.y)),
+                saturate(1.0 - max(width.x, width.y) * 2.2));
+}
+
 /* Built a second time with SCENE3D_DISTANCE_TARGET defined (kScene3dFragDistance
  * in scene3d_shaders.inc), for ultra quality: that one also writes the alpha,
  * the distance, as a full float into a second image (Scene3dGpuTarget.distance),
@@ -4099,8 +4121,11 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
 
   if (uShadow.w > 0.0 && uRich.y > 0.5) {
     /* The miniature look's line along the edges of the map's squares: thinner
-     * and fainter than the line below, on level ground and roads only, not
-     * on water, a water square's bed or the tops of walls. It is strongest
+     * and fainter than the line below, on the ground, roads and a paved field,
+     * and on the level tops of a bridge's deck and rails, a kerb and the dark
+     * face over squares nobody has seen, but not on water, a water square's
+     * bed or the tops of walls. On a slope it fades out as the slope
+     * steepens, so that it does not run down a steep face. It is strongest
      * round the point the camera looks at and gone ten squares from it, and
      * only a trace on remembered ground. Where the ground is dark the line
      * is a little lighter than it, elsewhere a little darker, so it shows on
@@ -4114,13 +4139,24 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
                              ddy(way) * fromMiddle.y);
     float2 aim = uCameraPos.xz +
                  ahead.xz * (max(uCameraPos.y, 0.0) / max(-ahead.y, 0.05));
+    bool paving = material > 16.5 && material < 17.5;
     bool onGround = (material > 2.5 && material < 3.5) ||
-                    (material > 4.5 && material < 5.5) ||
+                    (material > 4.5 && material < 5.5) || paving ||
                     (((material > 3.5 && material < 4.5) ||
                       (material > 5.5 && material < 6.5)) &&
                      input.worldPos.y < 0.25);
-    if (onGround && normal.y > 0.7 &&
-        !(ultraLook && ultraOwn == U_KIND_WATER)) {
+    /* A bridge's deck and a kerb are named in the ground's code; a bridge's
+     * rails and the dark face are plain, solid parts built into the ground
+     * with no image on them and not part of a building. */
+    bool deck = ultraLook && ultraOwn >= U_OWN_DECK_X && ultraOwn <= U_OWN_KERB;
+    bool plainTop = material > 0.5 && material < 1.5 && buildingPart == 0u &&
+                    input.uv.x < -0.5 && rawColour.a > 0.99 &&
+                    !any(abs(input.local - input.worldPos) > 0.001);
+    float level = (deck || plainTop) && normal.y > 0.7 ? 1.0
+                  : onGround && !(ultraLook && ultraOwn == U_KIND_WATER)
+                      ? smoothstep(0.5, 0.65, normal.y)
+                      : 0.0;
+    if (level > 0.0) {
       float strength = uShadow.w;
       float reach = clamp(strength, 1.0, 2.5);
       float fromAim = length(input.worldPos.xz - aim);
@@ -4135,28 +4171,57 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
         float2 soft = max(across, float2(1e-4, 1e-4)) * 0.5;
         float2 width = max(float2(0.005, 0.005), soft);
         float2 edge = 1.0 - smoothstep(width - soft, width + soft, off);
-        float lines = max(edge.x, edge.y) * show;
+        float lines = max(edge.x, edge.y) * show * level;
         float grey = dot(colour.rgb, float3(0.30, 0.59, 0.11));
         float shift = lerp(0.12, -0.09, smoothstep(0.10, 0.22, grey));
         colour.rgb *= 1.0 + clamp(shift * strength, -0.6, 0.5) * lines;
       }
     }
-  } else if (uShadow.w > 0.0 && material > 1.5 && material < 6.5 &&
-             normal.y > 0.7) {
+  } else if (uShadow.w > 0.0) {
     /* A faint line along the edges of the map's squares, on the ground, the
-     * water and the tops of walls, to judge distance by. It is a hundredth
-     * of a square each side of the edge, softened over a pixel, and fades
-     * out far off where the lines would run together. uShadow.w is how
-     * strong it is: 1 is the game's faint line, and more is darker and
-     * holds further off, for the map editor. */
-    float strength = uShadow.w;
-    float reach = clamp(strength, 1.0, 2.5);
-    float2 off = abs(frac(input.worldPos.xz + 0.5) - 0.5);
-    float2 edge = 1.0 - smoothstep(float2(0.010, 0.010),
-                                   float2(0.010, 0.010) + across * 1.5, off);
-    float lines = max(edge.x, edge.y) *
-                  (1.0 - smoothstep(0.02 * reach, 0.09 * reach, pixel));
-    colour.rgb *= 1.0 - min(0.09 * strength, 0.6) * lines;
+     * water, a paved field and the tops of walls, to judge distance by. It
+     * is a hundredth of a square each side of the edge, softened over a
+     * pixel, and fades out far off where the lines would run together.
+     * uShadow.w is how strong it is: 1 is the game's faint line, and more is
+     * darker and holds further off, for the map editor.
+     * The ground takes it where it lies level or slopes as a crater's bowl or
+     * a river's bank does, fading out as the slope steepens so that it does
+     * not run down a steep face. Of the plain parts built into the ground
+     * with no image on them, only their solid level tops take it: a bridge's
+     * deck, a paved field's kerb, a roof's parapet and the dark face over
+     * squares nobody has seen, which run to the edges of their squares. A
+     * pillbox, a base or a boat is of the same material, but stands inside
+     * its square, where the line hardly reaches. A puff of smoke, or the dark
+     * face where it fades out, is see-through and takes none. */
+    bool paving = material > 16.5 && material < 17.5;
+    bool ground = (material > 1.5 && material < 6.5) || paving;
+    bool plainTop = material > 0.5 && material < 1.5 && normal.y > 0.7 &&
+                    input.uv.x < -0.5 && rawColour.a > 0.99 &&
+                    !any(abs(input.local - input.worldPos) > 0.001);
+    float level = plainTop ? 1.0 : ground ? smoothstep(0.5, 0.65, normal.y)
+                                          : 0.0;
+    if (level > 0.0) {
+      float strength = uShadow.w;
+      float reach = clamp(strength, 1.0, 2.5);
+      float2 off = abs(frac(input.worldPos.xz + 0.5) - 0.5);
+      float2 edge = 1.0 - smoothstep(float2(0.010, 0.010),
+                                     float2(0.010, 0.010) + across * 1.5, off);
+      float near = 1.0 - smoothstep(0.02 * reach, 0.09 * reach, pixel);
+      float lines = max(edge.x, edge.y) * level * near;
+      float darker = min(0.09 * strength, 0.6);
+      if (paving) {
+        /* A paved field's slabs already have a dark joint along each
+         * square's edge, as well as across its middle. The line is left off
+         * the edge joints, which would only grow heavier under it, and drawn
+         * only where an edge runs across a slab; the joints across the
+         * squares' middles are made fainter instead, so the edges are the
+         * joints that stand out. */
+        float3 joints = pavingJointsAt(input.worldPos.xz, across);
+        lines = lerp(lines, lines * (1.0 - joints.x), joints.z);
+        colour.rgb *= 1.0 + 0.15 * joints.y * joints.z * near;
+      }
+      colour.rgb *= 1.0 - darker * lines;
+    }
   }
 
   bool leaves = (material > 8.5 && material < 9.5) ||
