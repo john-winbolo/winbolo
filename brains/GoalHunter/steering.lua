@@ -2041,6 +2041,64 @@ local function planned_aim_tile(goal)
   return goal.aim_mx or (goal.mx + 0.5), goal.aim_my or (goal.my + 0.5)
 end
 
+-- C.STANDOFF_NO_WATER (2026-12-05): true when square (mx, my) is no place to
+-- stand and shoot the pill (boat / deep sea always; river unless the pill is
+-- nearly dead). standoff_terrain is required only with the knob on, so the
+-- knob off loads no new module and reads no terrain.
+local function standoff_water_skip(state, src, mx, my, pill, pid)
+  if not C.STANDOFF_NO_WATER then return false end
+  return require("standoff_terrain").skip(state, src, mx, my, pill, pid)
+end
+
+-- First non-PPT charge tick: pull the engage spot in from the planned 7.4-tile
+-- ring to ATTACK_PILL_STANDOFF_CHARGE (7.0) along the same bearing, so a spot
+-- that rounded just outside shell reach engages without an extra creep. PPT
+-- keeps its precisely-placed shielded standoff. Done at charge time (not plan)
+-- because a PPT can demote to non-PPT before/at charge entry — only pull once
+-- the charge is actually running non-PPT. Gated to fire once per attack.
+-- C.STANDOFF_NO_WATER: a pull that lands on a boat / water square keeps the
+-- planned (screened) spot.
+local function charge_pull(state, world, goal)
+  local pcx, pcy = goal.mx + 0.5, goal.my + 0.5
+  local dx, dy = (goal.standoff_fx or pcx) - pcx, (goal.standoff_fy or pcy) - pcy
+  local d = math.sqrt(dx * dx + dy * dy)
+  if d > 0.001 then
+    local R2 = C.ATTACK_PILL_STANDOFF_CHARGE or 7.0
+    local nfx, nfy = pcx + dx / d * R2, pcy + dy / d * R2
+    if not standoff_water_skip(state, "charge_pull",
+         U.mclamp(math.floor(nfx)), U.mclamp(math.floor(nfy)),
+         world and world.pills and world.pills[goal.target_id], goal.target_id) then
+      goal.standoff_fx = nfx
+      goal.standoff_fy = nfy
+    end
+  end
+  goal._charge_pulled = true
+end
+M._charge_pull = charge_pull   -- unit tests (test_standoff_no_water.lua)
+
+-- kill_hardline: a navigable tile beside the pill, nearest the bot first,
+-- skipping tiles prior ticks proved unreachable. C.STANDOFF_NO_WATER: no boat
+-- / deep sea tile, and a river tile only when the pill is nearly dead.
+local function hardline_pick_neighbour(state, goal, pill, info)
+  local pmx, pmy = pill.mx, pill.my
+  local best, bd
+  for ddx = -1, 1 do
+    for ddy = -1, 1 do
+      if not (ddx == 0 and ddy == 0) then
+        local cx, cy = pmx + ddx, pmy + ddy
+        local k = cy * 256 + cx
+        if U.in_map(cx, cy) and not goal._hardline_bad[k]
+           and not standoff_water_skip(state, "kill_hardline", cx, cy, pill, goal.target_id) then
+          local d = U.wdist(info.tankx, info.tanky, U.m2w(cx), U.m2w(cy))
+          if not bd or d < bd then bd = d; best = { mx = cx, my = cy } end
+        end
+      end
+    end
+  end
+  return best
+end
+M._hardline_pick_neighbour = hardline_pick_neighbour   -- unit tests (test_standoff_no_water.lua)
+
 local function attack_pill_steer(state, world, info, goal)
   if goal.kind ~= "attack_pill" then return nil end
   local keys = 0
@@ -2085,22 +2143,10 @@ local function attack_pill_steer(state, world, info, goal)
     -- PPT_CHARGE_MAX_SPEED for PPT takes — that produced the spd=4 crawl.)
     local _charge_ppt = false
 
-    -- First non-PPT charge tick: pull the engage spot in from the planned 7.4-tile
-    -- ring to ATTACK_PILL_STANDOFF_CHARGE (7.0) along the same bearing, so a spot
-    -- that rounded just outside shell reach engages without an extra creep. PPT
-    -- keeps its precisely-placed shielded standoff. Done at charge time (not plan)
-    -- because a PPT can demote to non-PPT before/at charge entry — only pull once
-    -- the charge is actually running non-PPT. Gated to fire once per attack.
+    -- First non-PPT charge tick: pull the spot in to ATTACK_PILL_STANDOFF_CHARGE
+    -- (charge_pull above; it keeps the planned spot when the pull lands on water).
     if not _charge_ppt and not goal._charge_pulled then
-      local pcx, pcy = goal.mx + 0.5, goal.my + 0.5
-      local dx, dy = (goal.standoff_fx or pcx) - pcx, (goal.standoff_fy or pcy) - pcy
-      local d = math.sqrt(dx * dx + dy * dy)
-      if d > 0.001 then
-        local R2 = C.ATTACK_PILL_STANDOFF_CHARGE or 7.0
-        goal.standoff_fx = pcx + dx / d * R2
-        goal.standoff_fy = pcy + dy / d * R2
-      end
-      goal._charge_pulled = true
+      charge_pull(state, world, goal)
     end
 
     local sfx = goal.standoff_fx or (goal.mx + 0.5)
@@ -2994,26 +3040,11 @@ local function attack_pill_steer(state, world, info, goal)
     -- any that prior ticks proved unreachable. Stick with the committed tile
     -- until it's blacklisted, so the incremental A* below isn't restarted
     -- every tick.
+    -- (hardline_pick_neighbour above; C.STANDOFF_NO_WATER skips water tiles.)
     goal._hardline_bad = goal._hardline_bad or {}
-    local function pick_neighbour()
-      local best, bd
-      for ddx = -1, 1 do
-        for ddy = -1, 1 do
-          if not (ddx == 0 and ddy == 0) then
-            local cx, cy = pmx + ddx, pmy + ddy
-            local k = cy * 256 + cx
-            if U.in_map(cx, cy) and not goal._hardline_bad[k] then
-              local d = U.wdist(info.tankx, info.tanky, U.m2w(cx), U.m2w(cy))
-              if not bd or d < bd then bd = d; best = { mx = cx, my = cy } end
-            end
-          end
-        end
-      end
-      return best
-    end
     if not goal._hardline_mx
        or goal._hardline_bad[goal._hardline_my * 256 + goal._hardline_mx] then
-      local c = pick_neighbour()
+      local c = hardline_pick_neighbour(state, goal, pill, info)
       if not c then
         goal._hardline_abort = "no navigable tile beside pill"
         if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
