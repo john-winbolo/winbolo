@@ -461,10 +461,9 @@ typedef struct Scene3dFinalUniforms {
                          ground out of sight, 2 for the focus blur; not used */
 } Scene3dFinalUniforms;
 
-/* The shadow map is square. Its size goes with the frame's quality: low,
- * medium, high. */
+/* The shadow map is square, one for each of the frame's shadow levels: low,
+ * medium, high. Its side is scene3dDetailShadowSide's. */
 #define SCENE3D_SHADOW_SIZES 3
-static const Uint32 kShadowSize[SCENE3D_SHADOW_SIZES] = {1024, 2048, 4096};
 
 struct Scene3dGpu {
   SDL_GPUDevice           *device;
@@ -520,6 +519,8 @@ struct Scene3dGpu {
   SDL_GPUGraphicsPipeline *shadowPipeline;
   SDL_GPUTexture          *shadowMaps[SCENE3D_SHADOW_SIZES]; /* made when a
                                                 frame first asks for one */
+  Uint32                   shadowSides[SCENE3D_SHADOW_SIZES]; /* each one's */
+  Uint32                   shadowSideMost; /* scene3dGpuSetShadowSideMost */
   SDL_GPUTexture          *shadowMap; /* the one this frame uses */
   Uint32                   shadowSize;
   SDL_GPUTextureFormat     shadowFormat;
@@ -1970,6 +1971,12 @@ Scene3dVramKind scene3dGpuVramUse(Scene3dGpu *gpu, Scene3dVramKind kind) {
 
 int scene3dGpuSamples(const Scene3dGpu *gpu) {
   return gpu != NULL ? scene3dSampleCountNumber(gpu->sampleCount) : 1;
+}
+
+void scene3dGpuSetShadowSideMost(Scene3dGpu *gpu, uint32_t most) {
+  if (gpu != NULL) {
+    gpu->shadowSideMost = most;
+  }
 }
 
 uint32_t scene3dGpuForcedQuality(const Scene3dGpu *gpu) {
@@ -4355,11 +4362,17 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (!(frame->flags & SCENE3D_FRAME_NO_SHADOWS) &&
       detail->shadows != SCENE3D_SHADOWS_OFF && strength > 0.0f &&
       gpu->shadowPipeline != NULL && len > 0.0f) {
-    /* The map for these shadows, made the first time it is asked for; if it
-     * cannot be made, any that was. */
+    /* The map for these shadows, made the first time it is asked for, and
+     * made again when the most its side may be has changed it; if it cannot
+     * be made, any that was. */
     int want = detail->shadows == SCENE3D_SHADOWS_LOW    ? 0
                : detail->shadows == SCENE3D_SHADOWS_HIGH ? 2
                                                          : 1;
+    Uint32 side = scene3dDetailShadowSide(detail->shadows, gpu->shadowSideMost);
+    if (gpu->shadowMaps[want] != NULL && gpu->shadowSides[want] != side) {
+      scene3dVramReleaseTexture(gpu->device, gpu->shadowMaps[want]);
+      gpu->shadowMaps[want] = NULL;
+    }
     if (gpu->shadowMaps[want] == NULL) {
       SDL_GPUTextureCreateInfo mapInfo;
       SDL_zero(mapInfo);
@@ -4367,12 +4380,13 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       mapInfo.format = gpu->shadowFormat;
       mapInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
                       SDL_GPU_TEXTUREUSAGE_SAMPLER;
-      mapInfo.width = kShadowSize[want];
-      mapInfo.height = kShadowSize[want];
+      mapInfo.width = side;
+      mapInfo.height = side;
       mapInfo.layer_count_or_depth = 1;
       mapInfo.num_levels = 1;
       gpu->shadowMaps[want] = scene3dVramCreateTexture(
           gpu->device, &mapInfo, SCENE3D_VRAM_SHADOW);
+      gpu->shadowSides[want] = side;
       gpu->texturesMade++;
     }
     for (int i = 0; i < SCENE3D_SHADOW_SIZES && gpu->shadowMaps[want] == NULL;
@@ -4380,7 +4394,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       if (gpu->shadowMaps[i] != NULL) want = i;
     }
     gpu->shadowMap = gpu->shadowMaps[want];
-    gpu->shadowSize = kShadowSize[want];
+    gpu->shadowSize = gpu->shadowSides[want];
     if (gpu->shadowMap != NULL) {
       scene3dShadowBegin(gpu, strength, centre, radius);
     }

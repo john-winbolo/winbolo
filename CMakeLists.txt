@@ -9200,6 +9200,7 @@ set(_unit_test_names
     skin_turntable_pieces
     skin_turntable_fast_scroll
     skin_turntable_unseen
+    skin_turntable_shadow_side
     scene3d_skin_provider_drop
     skin_scene3d_buildings
     scene3d_pieces_skin

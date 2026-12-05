@@ -527,6 +527,12 @@ int scene3dGpuSamples(const Scene3dGpu *gpu);
  * with that is not more than wanted. */
 int scene3dGpuSamplesFor(struct SDL_GPUDevice *device, int wanted);
 
+/* The most a side of the drawer's shadow maps may be, in pixels, for a
+ * picture too small to need the full size; 0, as a drawer starts, for the
+ * side the frame's shadow level gives (scene3dDetailShadowSide). A map made
+ * at another side is made again when a frame next draws shadows with it. */
+void scene3dGpuSetShadowSideMost(Scene3dGpu *gpu, uint32_t most);
+
 /* The SCENE3D_QUALITY_* every frame is drawn at whatever it asks for, from
  * WINBOLO_SCENE3D_QUALITY=low|medium|high|ultra when the drawer was created;
  * SCENE3D_QUALITY_DEFAULT when that is not set. */

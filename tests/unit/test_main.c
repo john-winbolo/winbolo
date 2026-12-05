@@ -3468,6 +3468,7 @@ static const UnitTestEntry s_tests[] = {
     { "skin_turntable_pieces",                 run_skin_turntable_pieces                   },
     { "skin_turntable_fast_scroll",            run_skin_turntable_fast_scroll              },
     { "skin_turntable_unseen",                 run_skin_turntable_unseen                   },
+    { "skin_turntable_shadow_side",            run_skin_turntable_shadow_side              },
     { "scene3d_skin_provider_drop",            run_scene3d_skin_provider_drop              },
     { "skin_scene3d_buildings",                run_skin_scene3d_buildings                  },
     { "scene3d_pieces_skin",                   run_scene3d_pieces_skin                     },

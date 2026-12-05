@@ -216,3 +216,15 @@ bool skinTurntablePlanLoading(const SkinTurntablePlan *plan) {
          (!plan->haveShown ||
           !skinTurntableTargetSame(&plan->shown, &plan->wanted));
 }
+
+int skinTurntableShadowSide(int side) {
+  if (side < 1) {
+    side = 1;
+  }
+  long want = (long)side * SKIN_TURNTABLE_SHADOW_TEXELS;
+  int most = SKIN_TURNTABLE_SHADOW_LEAST;
+  while (most < want && most < SKIN_TURNTABLE_SHADOW_LARGEST) {
+    most *= 2;
+  }
+  return most < want ? 0 : most;
+}

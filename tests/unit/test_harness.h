@@ -5927,6 +5927,7 @@ int run_skin_turntable_targets(void);
 int run_skin_turntable_pieces(void);
 int run_skin_turntable_fast_scroll(void);
 int run_skin_turntable_unseen(void);
+int run_skin_turntable_shadow_side(void);
 int run_scene3d_skin_provider_drop(void);
 /* A skin's buildings: its [Scene3dBuildings] rules and its building pieces,
  * read by the skin and taken by the ground (test_scene3d_pieces.c). */

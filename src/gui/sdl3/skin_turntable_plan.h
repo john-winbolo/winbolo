@@ -146,6 +146,19 @@ bool skinTurntableDue(uint32_t lastMs, uint32_t nowMs);
  * unseen long enough for its views to be let go of. */
 bool skinTurntableUnseen(uint32_t lastDrawnMs, uint32_t nowMs);
 
+/* The most a side of the turntable's shadow map need be for a picture side
+ * pixels square (scene3dViewSetShadowSideMost): the least power of two that
+ * is at least SKIN_TURNTABLE_SHADOW_TEXELS times the side and at least
+ * SKIN_TURNTABLE_SHADOW_LEAST, which draws its shadows as the full map does
+ * at that size; 0, no limit, for a side so big that it comes to more than
+ * the largest map. Under SKIN_TURNTABLE_SHADOW_LEAST the shadows of the
+ * trees and the pillbox change shape, whatever the picture's size; at it
+ * they are drawn as the full map draws them up to 936 pixels a side. */
+#define SKIN_TURNTABLE_SHADOW_TEXELS  1
+#define SKIN_TURNTABLE_SHADOW_LEAST   1024
+#define SKIN_TURNTABLE_SHADOW_LARGEST 4096
+int skinTurntableShadowSide(int side);
+
 /* What to do about the views, from frame to frame. */
 typedef enum SkinTurntableStep {
   SKIN_TURNTABLE_WAIT = 0, /* nothing now */

@@ -114,6 +114,23 @@ void scene3dDetailOfQuality(uint32_t quality, Scene3dDetail *out) {
                       out);
 }
 
+uint32_t scene3dDetailShadowSide(int shadows, uint32_t most) {
+  if (shadows == SCENE3D_SHADOWS_OFF) {
+    return 0;
+  }
+  uint32_t side = shadows == SCENE3D_SHADOWS_LOW    ? 1024u
+                : shadows == SCENE3D_SHADOWS_HIGH   ? 4096u
+                                                     : 2048u;
+  if (most == 0) {
+    return side;
+  }
+  uint32_t held = SCENE3D_SHADOW_SIDE_LEAST;
+  while (held * 2u <= most && held * 2u <= side) {
+    held *= 2u;
+  }
+  return held < side ? held : side;
+}
+
 int scene3dDetailLevels(int which) {
   switch (which) {
     case SCENE3D_DETAIL_SAMPLES:    return 4;

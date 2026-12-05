@@ -32,6 +32,7 @@
 
 #include "test_harness.h"
 #include "skin_turntable_plan.h"
+#include "gui/sdl3/scene3d/scene3d_detail.h"
 #include "tilenum.h"
 
 /* A row's target, by its id and path, with "user:mine" the skin the game
@@ -270,6 +271,70 @@ int run_skin_turntable_unseen(void) {
         float round = skinTurntableHeading(SKIN_TURNTABLE_TURN_SECONDS * 1.25f);
         UT_CHECK(half > 3.14f && half < 3.15f);
         UT_CHECK(round > 1.57f && round < 1.58f);
+    }
+
+done:
+    return rc;
+}
+
+/* The turntable's shadow map: the side it asks for at a picture's size, and
+ * what the view's drawer makes of it at each shadow level. */
+int run_skin_turntable_shadow_side(void) {
+    int rc = 0;
+
+    /* With no limit the map is the full size of each level. */
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_OFF, 0) == 0);
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_LOW, 0) == 1024);
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_MEDIUM, 0) == 2048);
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_HIGH, 0) == 4096);
+    UT_CHECK(scene3dDetailShadowSide(99, 0) == 2048);
+    /* A limit lowers a bigger map to the power of two under it, never under
+       the least, and never raises a smaller one. */
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_OFF, 1024) == 0);
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_HIGH, 1024) == 1024);
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_HIGH, 1500) == 1024);
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_HIGH, 4096) == 4096);
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_HIGH, 9000) == 4096);
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_MEDIUM, 1024) == 1024);
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_LOW, 2048) == 1024);
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_LOW, 512) == 512);
+    UT_CHECK(scene3dDetailShadowSide(SCENE3D_SHADOWS_HIGH, 1) ==
+             SCENE3D_SHADOW_SIDE_LEAST);
+
+    /* The turntable's: a power of two at least SKIN_TURNTABLE_SHADOW_TEXELS
+       times the picture's side and at least SKIN_TURNTABLE_SHADOW_LEAST, the
+       least there is. */
+    for (int side = 1; side <= 5000; side++) {
+        int most = skinTurntableShadowSide(side);
+        if (most == 0) {
+            UT_CHECK((long)side * SKIN_TURNTABLE_SHADOW_TEXELS >
+                     SKIN_TURNTABLE_SHADOW_LARGEST);
+            continue;
+        }
+        UT_CHECK((most & (most - 1)) == 0);
+        UT_CHECK(most >= side * SKIN_TURNTABLE_SHADOW_TEXELS);
+        UT_CHECK(most >= SKIN_TURNTABLE_SHADOW_LEAST);
+        UT_CHECK(most == SKIN_TURNTABLE_SHADOW_LEAST ||
+                 most / 2 < side * SKIN_TURNTABLE_SHADOW_TEXELS);
+        UT_CHECK(most <= SKIN_TURNTABLE_SHADOW_LARGEST);
+    }
+    /* The picture at 13 font sizes of 18 pixels, at one and a half times
+       (the Steam Deck) and at twice, and twice that again on a display of
+       twice the density. */
+    UT_CHECK(skinTurntableShadowSide(234) == 1024);
+    UT_CHECK(skinTurntableShadowSide(351) == 1024);
+    UT_CHECK(skinTurntableShadowSide(468) == 1024);
+    UT_CHECK(skinTurntableShadowSide(936) == 1024);
+    UT_CHECK(skinTurntableShadowSide(1025) == 2048);
+    UT_CHECK(skinTurntableShadowSide(4096) == 4096);
+    UT_CHECK(skinTurntableShadowSide(4097) == 0);
+    UT_CHECK(skinTurntableShadowSide(0) == skinTurntableShadowSide(1));
+    UT_CHECK(skinTurntableShadowSide(-5) == skinTurntableShadowSide(1));
+    /* A bigger picture never asks for a smaller map. */
+    for (int side = 2; side <= 5000; side++) {
+        int was = skinTurntableShadowSide(side - 1);
+        int now = skinTurntableShadowSide(side);
+        UT_CHECK(now == 0 || (was != 0 && now >= was));
     }
 
 done:

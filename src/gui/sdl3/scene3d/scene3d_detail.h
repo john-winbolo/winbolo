@@ -56,6 +56,15 @@ extern "C" {
 #define SCENE3D_SHADOWS_MEDIUM 2
 #define SCENE3D_SHADOWS_HIGH   3
 
+/* The least side a shadow map is held to by scene3dDetailShadowSide. */
+#define SCENE3D_SHADOW_SIDE_LEAST 256
+
+/* The side in pixels of the shadow map for Scene3dDetail.shadows: 0 for
+ * SCENE3D_SHADOWS_OFF, 1024 for low, 4096 for high and 2048 for anything
+ * else. Where `most` is not 0 the side is no more than the largest power of
+ * two not over it, and never under SCENE3D_SHADOW_SIDE_LEAST. */
+uint32_t scene3dDetailShadowSide(int shadows, uint32_t most);
+
 /* Scene3dDetail.bloom: no glow round what is brighter than white; the glow
  * smeared once; twice, the second time wider; and twice with shafts of
  * light from the sun and a wider glow again (the wider glow is drawn by the

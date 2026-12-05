@@ -765,6 +765,11 @@ void scene3dViewSetQuality(Scene3dView *v, int level);
  * scene3dViewCreateSamples). A quality forced on the drawer from the
  * environment wins over it, as over scene3dViewSetQuality. */
 void scene3dViewSetDetail(Scene3dView *v, const Scene3dDetail *detail);
+/* The most a side of the view's shadow map may be, in pixels, for a small
+ * picture whose shadows look the same from a smaller map
+ * (scene3dGpuSetShadowSideMost); 0, as a view starts, for the full size its
+ * quality gives. May be changed at any time. */
+void scene3dViewSetShadowSideMost(Scene3dView *v, int most);
 /* The values frames are drawn with now. */
 const Scene3dDetail *scene3dViewDetail(const Scene3dView *v);
 

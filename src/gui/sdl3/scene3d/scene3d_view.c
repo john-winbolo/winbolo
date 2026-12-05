@@ -4388,6 +4388,12 @@ void scene3dViewSetDetail(Scene3dView *v, const Scene3dDetail *detail) {
   v->detail = *detail;
 }
 
+void scene3dViewSetShadowSideMost(Scene3dView *v, int most) {
+  if (v != NULL) {
+    scene3dGpuSetShadowSideMost(v->gpu, most > 0 ? (uint32_t)most : 0u);
+  }
+}
+
 const Scene3dDetail *scene3dViewDetail(const Scene3dView *v) {
   return v != NULL ? &v->detail : NULL;
 }

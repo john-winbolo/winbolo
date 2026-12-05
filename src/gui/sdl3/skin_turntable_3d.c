@@ -343,6 +343,8 @@ static bool viewDraw(TurntableView *tv, int side, float heading) {
   tv->lastNs = now;
   scene3dViewSetQuality(tv->view, turntableQuality());
   scene3dViewSetWind(tv->view, gameFrontView3dWind);
+  /* A shadow map no bigger than the picture needs. */
+  scene3dViewSetShadowSideMost(tv->view, skinTurntableShadowSide(side));
   scene3dViewSetSlide(tv->view, TURNTABLE_SLIDE);
   scene3dViewSetZoom(tv->view, TURNTABLE_ZOOM);
   scene3dViewSetFocus(tv->view, s.cx, s.cy, heading);
