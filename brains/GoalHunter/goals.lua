@@ -698,6 +698,21 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
           _pad_removed = threat.pill_at(b.mx, b.my) or 0
           danger = math.max(0, danger - _pad_removed)
         end
+        -- C.REFUEL_PADHIT_REJECT: a live pill reaches the pad, so the tank
+        -- loses armour while it docks. Not a refuel base at all (this helper
+        -- only picks refuel / flee bases; base capture is scored elsewhere).
+        if C.REFUEL_PADHIT_REJECT and _pad_reach then
+          local _chip = refuel_pad_chip(false, _pad_id, _pad_dist)
+          candidates[#candidates + 1] = {
+            id = id, mx = b.mx, my = b.my, own = b.owner,
+            travel = travel, danger = danger, dw = danger_weight,
+            score = -1,
+            pad_safe = false, pad_pill = _pad_id, pad_dist = _pad_dist,
+            reject = _chip:sub(2),
+          }
+          print2(string.format("REFUEL_CAND base#%d @(%d,%d) REJECT%s", id, b.mx, b.my, _chip))
+          goto skip
+        end
         -- When fleeing at critical armour, hard-reject bases that are too
         -- dangerous to sit at.  No point driving to a base where you'll die
         -- before the refuel completes.
@@ -13353,6 +13368,28 @@ function M.step_eval_queue(state, world, info)
       if _pad_safe then
         _pad_removed = threat.pill_at(obj.mx, obj.my) or 0
         danger_val = math.max(0, danger_val - _pad_removed)
+      end
+      -- C.REFUEL_PADHIT_REJECT: a live pill reaches the pad, so this base is
+      -- not a refuel pick. Same shape as the queue-time rejects (INF row with
+      -- a _reject tag, no candidate); init.lua's goal check ends a committed
+      -- refuel_at_base on this tag. Pool 1 only: capture_base (pool 3) and
+      -- attack_base (pool 7) rows are scored in their own branches.
+      if C.REFUEL_PADHIT_REJECT and _pad_reach then
+        local _rj = refuel_pad_chip(false, _pad_id, _pad_dist):sub(2)
+        state.cost_cache[cache_key] = {
+          cost = 1e30, raw = 1e30, tick = now, _p = 1,
+          _mx = obj.mx, _my = obj.my,
+          _dv = 0, _dang = 0, _age = 0,
+          _stale = 0, _contest = 0, _hyst = 0,
+          _ratio = 0, _dep = 0,
+          _pad_safe = false, _pad_pill = _pad_id, _pad_dist = _pad_dist,
+          _reject = _rj, _reject_remaining = 0,
+        }
+        if BRAIN_DEBUG_MODE then
+          print2(string.format("REFUEL_P1 t=%d base#%s @(%d,%d) REJECT %s",
+            now, tostring(id), obj.mx, obj.my, _rj))
+        end
+        goto continue
       end
       -- Cautious-mode danger multiplier (see init.lua state.cautious_mode
       -- and constants.lua CAUTIOUS_MODE_MULT).  When the bot is

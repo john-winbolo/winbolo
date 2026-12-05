@@ -1131,6 +1131,37 @@ local function lgm_can_reach(info, dmx, dmy)
 end
 M._lgm_can_reach = lgm_can_reach   -- unit tests (test_bp_lgm_trip_start.lua)
 
+-- C.TREPAIR_REACH_CHECK: can the builder still walk to the terrain-repair
+-- job tile? Asked by the trepair dispatch in _decide_inner only when every
+-- other gate has passed, just before the ROAD order goes out. The verdict is
+-- kept on state._trepair_reach for C.TREPAIR_REACH_CACHE_TICKS brain ticks,
+-- and asked again when the tank square or the job tile changes. Unreachable:
+-- the job ends here (the same 500-tick tile cooldown demine.lua's not-paved
+-- retire gives) with one TREPAIR_DONE line. Returns true to dispatch.
+-- (20261205_025622 bot0 t=4226: a base_shield wall cut the tank off from the
+-- tile, and the man walked into it 11 times until the 400-tick timeout.)
+function M.trepair_reach_ok(state, info, tj, now)
+  local tmx = bit.rshift(info.tankx, 8)
+  local tmy = bit.rshift(info.tanky, 8)
+  local rc = state._trepair_reach
+  local ok
+  if rc and rc.mx == tj.mx and rc.my == tj.my and rc.tmx == tmx and rc.tmy == tmy
+     and now >= rc.t and now - rc.t < (C.TREPAIR_REACH_CACHE_TICKS or 25) then
+    ok = rc.ok
+  else
+    ok = lgm_can_reach(info, tj.mx, tj.my)
+    state._trepair_reach = { mx = tj.mx, my = tj.my, tmx = tmx, tmy = tmy, t = now, ok = ok }
+  end
+  if ok then return true end
+  state._trepair_cooldown = state._trepair_cooldown or {}
+  state._trepair_cooldown[tj.my * 256 + tj.mx] = now + 500
+  state._trepair_job = nil
+  state._trepair_reach = nil
+  print2(string.format("TREPAIR_DONE t=%d tile@(%d,%d) unreachable age=%d",
+    now, tj.mx, tj.my, now - (tj.start or now)))
+  return false
+end
+
 -- Hard validity of a placement tile, the same four facts decide()'s gate
 -- checks (terrain/occupancy, mine, map-edge band, builder reach), as one call
 -- for the harvest resume. Returns true, or false plus the reason the resume
@@ -2065,7 +2096,11 @@ M._decide_inner = function(state, world, info, now)
             or danger.lgm_path_safe_enhanced(info, tj.mx, tj.my, C.LGM_DANGER_LOW,
                                              now, world))
        and not refuse("trepair", tj.mx, tj.my) then
-      return { x = tj.mx, y = tj.my, action = BUILDMODE_ROAD }
+      -- C.TREPAIR_REACH_CHECK: an unreachable tile ends the job (see
+      -- M.trepair_reach_ok) and falls through to farming etc.
+      if not C.TREPAIR_REACH_CHECK or M.trepair_reach_ok(state, info, tj, now) then
+        return { x = tj.mx, y = tj.my, action = BUILDMODE_ROAD }
+      end
     end
     -- Job blocked this tick (trees/safety): fall through to farming etc.;
     -- demine.lua times the job out if it never becomes dispatchable.

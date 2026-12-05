@@ -579,6 +579,16 @@ M.REFUEL_DANGER_WEIGHT  = 20
 -- it.  The stamp keeps its 1-tile pad (it steers the DRIVE); the refuel pad
 -- read now drops the pill layer when no pill reaches the pad.
 M.REFUEL_PAD_TANK_OFFSET = 0.7071
+-- REFUEL_PADHIT_REJECT (bug fix 2026-12-05, 20261205_025622 bot0 t=1800-2040):
+-- refuel picked base #7 (125,137) while live pill #14 at (125,138) reached the
+-- pad; danger added only ~125 to its cost, so the tank sat at armour 0-5 for
+-- 240 ticks (base +5, pill -5). With the knob on, a base that a live hostile
+-- or neutral pill reaches (refuel_pad_pill_reach, the padhit verdict) is
+-- rejected as a REFUEL base, in both refuel scoring paths. When every known
+-- base is hit, there is no refuel pick. Capturing a base (capture_base,
+-- attack_base, base_steal) is not changed. false = the old cost-only rule;
+-- false in PRESETS.mast and PRESETS.keel.
+M.REFUEL_PADHIT_REJECT = true
 -- Danger/threat-term multiplier applied across goal cost formulas
 -- when state.cautious_mode is true (see init.lua).  Cautious mode
 -- triggers on conditions like "LGM dead AND carrying pills" ??? we
@@ -4825,6 +4835,18 @@ M.TREPAIR_RADIUS       = 3   -- tiles from the tank a repairable tile may be (wa
 M.TREPAIR_MAX_TICKS    = 400 -- give up (drop job + tile cooldown) after ~8s
 M.TREPAIR_ENEMY_RANGE  = 10  -- no repairs (and abort) with a hostile tank this close
 M.TREPAIR_ABANDON_DIST = 6   -- drop the job if the tank is this many tiles past it and the LGM never left
+-- TREPAIR_REACH_CHECK (bug fix 2026-12-05, 20261205_025622 bot0 t=4225):
+-- demine.lua starts a repair when the walk check passes, and a wall built
+-- the next tick can cut the builder off from the tile. The builder.lua
+-- dispatch re-checked trees / danger / refuse() but never reach, so the man
+-- walked into the wall 11 times until the 400-tick timeout. With the knob on,
+-- the dispatch asks lgm_can_reach before it sends the ROAD order. The verdict
+-- is kept for TREPAIR_REACH_CACHE_TICKS brain ticks (a new tank square or job
+-- tile asks again). Unreachable: the job ends, the tile gets the 500-tick
+-- cooldown, and one TREPAIR_DONE ... unreachable line is printed.
+-- false = the old dispatch; false in PRESETS.mast and PRESETS.keel.
+M.TREPAIR_REACH_CHECK = true
+M.TREPAIR_REACH_CACHE_TICKS = 25  -- brain ticks (0.5 s)
 
 -- Friendly pill as barrier bonus (aIndy: use friendly pills as shields)
 M.FPILL_BARRIER_BONUS           = 80    -- cost reduction when friendly pill is between us and target
@@ -9334,6 +9356,10 @@ M.PRESETS = {
     STANDOFF_NO_WATER = false,
     -- 2026-12-05: lgm_trip walks only from the centre of the tank's square (old rule).
     LGM_TRIP_REAL_START = false,
+    -- 2026-12-05: the terrain-repair dispatch never re-checked builder reach (old rule).
+    TREPAIR_REACH_CHECK = false,
+    -- 2026-12-05: a refuel base a live pill reaches only cost more (old rule).
+    REFUEL_PADHIT_REJECT = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
     PP_DEFAULT_FRONT = 0.45,
     PP_DEFAULT_AGGRO = 0.20,
@@ -9874,6 +9900,8 @@ M.PRESETS.mast = {
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot
   STANDOFF_NO_WATER                 = false,  -- 2.2.1: standoffs could sit on boat / river / deep sea
   LGM_TRIP_REAL_START               = false,  -- 2.2.1: lgm_trip walked only from the centre of the tank's square
+  TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach
+  REFUEL_PADHIT_REJECT              = false,  -- 2.2.1: a refuel base a live pill reaches only cost more
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks
