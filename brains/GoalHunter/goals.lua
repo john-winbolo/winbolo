@@ -4323,8 +4323,27 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
         do
           local s0 = score
           local ep_mx, ep_my, ep_dist = nearest_hostile_pill_pos(world, cx, cy)
+          -- C.PLACE_SC9_EUCLID_FIRE (bug fix 2026-12-05, 20261205_131558
+          -- bcb bot1 t=19847): "in danger" = in fire of any live hostile /
+          -- neutral pill (Euclidean <= PILL_FIRE_RANGE, tile centres, the
+          -- engine's test), not Manhattan <= 7: a tile (+5,+5) from a pill
+          -- is in fire but got the sweet-spot bonus. Live pills on the map
+          -- only: a pill in a tank does not fire. Off: the Manhattan test.
+          local in_fire = false
+          if ep_mx and C.PLACE_SC9_EUCLID_FIRE then
+            local fr2 = C.PILL_FIRE_RANGE * C.PILL_FIRE_RANGE
+            for _, p in pairs(world.pills) do
+              if (p.owner == "hostile" or p.owner == "neutral") and p.health > 0
+                 and not p.in_tank and p.mx and p.my then
+                local fx, fy = p.mx - cx, p.my - cy
+                if fx * fx + fy * fy <= fr2 then in_fire = true; break end
+              end
+            end
+          elseif ep_mx then
+            in_fire = ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_RANGE
+          end
           if ep_mx then
-            if ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_RANGE then
+            if in_fire then
               score = score - C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_PEN
             elseif ep_dist >= C.STRATEGIC_PLACE_ENEMY_PILL_SWEET_MIN
                and ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_SWEET_MAX then
@@ -4558,6 +4577,34 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
         end
       end
       PL.report(state, pls, all_cands, n0, best_row)
+      -- C.PLACE_LINE_CENTRE_OUT_OF_FIRE (place_line.prep_extra): one more
+      -- square of the same R around the nearest band tile out of live
+      -- hostile / neutral pill fire. Tiles already scored (tank square, line
+      -- square) are skipped; same filters. Off: pls.extra stays nil.
+      local ex = C.PLACE_LINE_CENTRE_OUT_OF_FIRE
+                 and PL.prep_extra(state, world, pls,
+                       { x0 = tx0, x1 = tx1, y0 = ty0, y1 = ty1 }, fnt.tgts)
+      if ex then
+        local n1 = #all_cands
+        for cy = ex.y0, ex.y1 do
+          for cx = ex.x0, ex.x1 do
+            if not (cx >= tx0 and cx <= tx1 and cy >= ty0 and cy <= ty1)
+               and not (cx >= pls.x0 and cx <= pls.x1
+                        and cy >= pls.y0 and cy <= pls.y1) then
+              if blitz_lines and U.is_placeable(cx, cy, world)
+                 and squad.tile_on_blitz_line(world, blitz_lines, cx, cy, blk_now) then
+                n_line_skip = n_line_skip + 1
+              elseif tchk_on and U.is_placeable(cx, cy, world)
+                     and builder.place_tile_check(state, world, info, cx, cy, blk_now, true) then
+                n_tchk_skip = n_tchk_skip + 1
+              else
+                score_cell(cx, cy)
+              end
+            end
+          end
+        end
+        PL.report_extra(state, ex, all_cands, n1, best_row)
+      end
     end
   elseif C.PLACE_SCAN_PILL_LINE then
     state._pls_box = nil   -- the heatmap shows no line square
@@ -4583,7 +4630,11 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           if U.in_map(cx, cy)
              and not (cx >= x0 and cx <= x1 and cy >= y0 and cy <= y1)
              and not (pls and cx >= pls.x0 and cx <= pls.x1
-                      and cy >= pls.y0 and cy <= pls.y1) then
+                      and cy >= pls.y0 and cy <= pls.y1)
+             -- C.PLACE_LINE_CENTRE_OUT_OF_FIRE: nor the extra square
+             and not (pls and pls.extra and C.PLACE_LINE_CENTRE_OUT_OF_FIRE
+                      and cx >= pls.extra.x0 and cx <= pls.extra.x1
+                      and cy >= pls.extra.y0 and cy <= pls.extra.y1) then
             local k = cy * 256 + cx
             if not seen[k] then
               seen[k] = true
@@ -5393,8 +5444,27 @@ function M.get_strategic_place_heatmap(state, world, info)
         -- 9. Enemy pill proximity
         do
           local ep_mx, ep_my, ep_dist = nearest_hostile_pill_pos(world, cx, cy)
+          -- C.PLACE_SC9_EUCLID_FIRE (bug fix 2026-12-05, 20261205_131558
+          -- bcb bot1 t=19847): "in danger" = in fire of any live hostile /
+          -- neutral pill (Euclidean <= PILL_FIRE_RANGE, tile centres, the
+          -- engine's test), not Manhattan <= 7: a tile (+5,+5) from a pill
+          -- is in fire but got the sweet-spot bonus. Live pills on the map
+          -- only: a pill in a tank does not fire. Off: the Manhattan test.
+          local in_fire = false
+          if ep_mx and C.PLACE_SC9_EUCLID_FIRE then
+            local fr2 = C.PILL_FIRE_RANGE * C.PILL_FIRE_RANGE
+            for _, p in pairs(world.pills) do
+              if (p.owner == "hostile" or p.owner == "neutral") and p.health > 0
+                 and not p.in_tank and p.mx and p.my then
+                local fx, fy = p.mx - cx, p.my - cy
+                if fx * fx + fy * fy <= fr2 then in_fire = true; break end
+              end
+            end
+          elseif ep_mx then
+            in_fire = ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_RANGE
+          end
           if ep_mx then
-            if ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_RANGE then
+            if in_fire then
               score = score - C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_PEN
             elseif ep_dist >= C.STRATEGIC_PLACE_ENEMY_PILL_SWEET_MIN
                and ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_SWEET_MAX then
@@ -5485,6 +5555,20 @@ function M.get_strategic_place_heatmap(state, world, info)
         end
       end
     end
+    -- C.PLACE_LINE_CENTRE_OUT_OF_FIRE: the extra out-of-fire square
+    -- (pls.extra), outside the tank and line squares (matches the eval scan).
+    local ex = C.PLACE_LINE_CENTRE_OUT_OF_FIRE and pls.extra or nil
+    if ex then
+      for cy = ex.y0, ex.y1 do
+        for cx = ex.x0, ex.x1 do
+          if not (cx >= tx0 and cx <= tx1 and cy >= ty0 and cy <= ty1)
+             and not (cx >= pls.x0 and cx <= pls.x1
+                      and cy >= pls.y0 and cy <= pls.y1) then
+            hm_cell(cx, cy)
+          end
+        end
+      end
+    end
   end
   -- Focused spike: the aggro tiles around each hostile base, outside the tank
   -- square (matches the eval scan's extra tiles).
@@ -5501,7 +5585,11 @@ function M.get_strategic_place_heatmap(state, world, info)
           if U.in_map(cx, cy) and not seen[k]
              and not (cx >= x0 and cx <= x1 and cy >= y0 and cy <= y1)
              and not (pls and cx >= pls.x0 and cx <= pls.x1
-                      and cy >= pls.y0 and cy <= pls.y1) then
+                      and cy >= pls.y0 and cy <= pls.y1)
+             -- C.PLACE_LINE_CENTRE_OUT_OF_FIRE: nor the extra square
+             and not (pls and pls.extra and C.PLACE_LINE_CENTRE_OUT_OF_FIRE
+                      and cx >= pls.extra.x0 and cx <= pls.extra.x1
+                      and cy >= pls.extra.y0 and cy <= pls.extra.y1) then
             seen[k] = true
             if PP.place_classify(cx, cy, hm_tgts) == "aggro" then hm_cell(cx, cy) end
           end

@@ -6461,6 +6461,32 @@ M.PLACE_GIVEUP_BLOCK_TICKS  = 600  -- 12s the abandoned tile stays blocked.
 -- PRESETS.keel.
 M.PLACE_UNREACH_DRIVE_UP = true
 
+-- PLACE_LINE_CENTRE_OUT_OF_FIRE (bug fix 2026-12-05, 20261205_131558 bcb
+-- bot1 t=19847): tank on its base at (137,121), 2 pills. The pill line
+-- square centred on (130,127), next to neutral pill #3 (131,130), so every
+-- line spot was in its fire and the pick (129,126) won only because nothing
+-- better was scanned; the front forest between us and hostile bases #6 /
+-- #14 (x 127..132, y 113..122) was never scored. true => with
+-- PLACE_SCAN_PILL_LINE on and a line square scanned, one more square of the
+-- same R around the band tile nearest the same point that is out of fire of
+-- every live hostile / neutral pill (Euclidean <= PILL_FIRE_RANGE, tile
+-- centres). The old line square stays; the scores pick the winner. No extra
+-- square when that tile is the old centre or more than half of its square
+-- is already scanned. Log: PLACE_LINE_EXTRA / PLACE_LINE_EXTRA_SKIP /
+-- PLACE_LINE_EXTRA_BEST. false = the line square only (old rule). False in
+-- PRESETS.mast and PRESETS.keel.
+M.PLACE_LINE_CENTRE_OUT_OF_FIRE = true
+
+-- PLACE_SC9_EUCLID_FIRE (bug fix 2026-12-05, 20261205_131558 bcb bot1
+-- t=19847): sc9, the enemy pill term of the placement score, called a tile
+-- "in danger" at Manhattan <= STRATEGIC_PLACE_ENEMY_PILL_DANGER_RANGE (7) to
+-- the nearest live hostile / neutral pill. Pill fire is Euclidean <=
+-- PILL_FIRE_RANGE (8): a tile (+5,+5) from a pill is in fire but got the
+-- +40 sweet-spot bonus. true => in danger = Euclidean <= PILL_FIRE_RANGE
+-- (tile centres) to any such pill; the term values do not change. false =
+-- the Manhattan test (old rule). False in PRESETS.mast and PRESETS.keel.
+M.PLACE_SC9_EUCLID_FIRE = true
+
 -- Map-edge band. minesExistPos returns TRUE unconditionally inside it
 -- (global.h MAP_MINE_EDGE_*), so the engine refuses ANY build there, mine or
 -- not. Mirrored brain-side or an edge placement refuses forever with nothing in
@@ -9656,6 +9682,10 @@ M.PRESETS = {
     LGM_TRIP_REAL_START = false,
     -- 2026-12-05: an unreachable covered drop spot is given up at once (old rule).
     PLACE_UNREACH_DRIVE_UP = false,
+    -- 2026-12-05: no extra out-of-fire pill line square (old rule).
+    PLACE_LINE_CENTRE_OUT_OF_FIRE = false,
+    -- 2026-12-05: sc9 "in danger" = Manhattan <= 7 to the nearest pill (old rule).
+    PLACE_SC9_EUCLID_FIRE = false,
     -- 2026-12-05: no strategic build on attack_pill / in a blitz window (old rule).
     STRATEGIC_PLACE_DURING_ATTACK_PILL = false,
     -- 2026-12-05: the terrain-repair dispatch never re-checked builder reach (old rule).
@@ -10220,6 +10250,8 @@ M.PRESETS.mast = {
   STANDOFF_NO_WATER                 = false,  -- 2.2.1: standoffs could sit on boat / river / deep sea
   LGM_TRIP_REAL_START               = false,  -- 2.2.1: lgm_trip walked only from the centre of the tank's square
   PLACE_UNREACH_DRIVE_UP            = false,  -- 2.2.1 gave up an unreachable covered drop spot at once
+  PLACE_LINE_CENTRE_OUT_OF_FIRE     = false,  -- 2.2.1 scanned no extra out-of-fire pill line square
+  PLACE_SC9_EUCLID_FIRE             = false,  -- 2.2.1: sc9 "in danger" = Manhattan <= 7 to the nearest pill
   STRATEGIC_PLACE_DURING_ATTACK_PILL = false, -- 2.2.1: no strategic build on attack_pill / in a blitz window
   TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach
   REFUEL_PADHIT_REJECT              = false,  -- 2.2.1: a refuel base a live pill reaches only cost more
