@@ -1194,18 +1194,44 @@ end
 
 -- COMMIT_RELEASE_ON_DONE (Andrew, 2026-12-05): the hysteresis commitment the
 -- CURRENT goal charges every challenger, after the goal's "done" release.
--- Today only refuel_at_base releases: when the tank is not low by
--- refuel_need's rule (M.refuel_not_low, the same test as the refuel row's
--- "notlow" term) the commitment is 0. Returns (commitment, why); why is nil
--- when nothing was released. The knob off returns the input unchanged.
-function M.commit_release(goal, info, commitment)
+-- Today only refuel_at_base releases, and only when BOTH:
+--   * shells > SHELLS_LOW, and
+--   * armour >= the armour target init.lua's refuel block finishes at
+--     (state.armour_target, capped at ARMOUR_COMBAT while the
+--     yield-to-starved-ally stamp state._refuel_yield_tick is fresh, the
+--     same 25-tick window goals.lua's anti-base-hop sites use), OR the tank
+--     stands on the goal base and that base has no usable armour left
+--     (info.base, the same read as init.lua's depleted-base branch).
+-- Peer review (PR #664): "not low" (armour > 15) released a tank that had
+-- arrived at 15 as soon as it reached 20, and one pill hit made it bounce.
+-- Returns (commitment, why); why is nil when nothing was released. The knob
+-- off returns the input unchanged. state/now may be nil (target defaults to
+-- TANK_FULL_ARMOUR, no yield cap).
+function M.commit_release(goal, info, commitment, state, now)
   if not C.COMMIT_RELEASE_ON_DONE or not goal or not info then
     return commitment, nil
   end
-  if goal.kind == "refuel_at_base"
-     and M.refuel_not_low(info.armour, info.shells) then
-    return 0, string.format("refuel_notlow(arm=%d>%d,sh=%d>%d)",
-      info.armour or 99, C.ARMOUR_LOW, info.shells or 99, C.SHELLS_LOW)
+  if goal.kind ~= "refuel_at_base" then return commitment, nil end
+  local sh = info.shells or 99
+  if sh <= C.SHELLS_LOW then return commitment, nil end
+  local arm = info.armour or 99
+  local tgt = (state and state.armour_target) or C.TANK_FULL_ARMOUR
+  local ytick = state and state._refuel_yield_tick
+  -- 25 = the freshness window of the anti-base-hop sites (no new
+  -- module local: the main chunk is at its 200-local cap).
+  if ytick and now and (now - ytick) <= 25 then
+    tgt = math.min(tgt, C.ARMOUR_COMBAT or 30)
+  end
+  if arm >= tgt then
+    return 0, string.format("refuel_done(arm=%d>=%d,sh=%d>%d)",
+      arm, tgt, sh, C.SHELLS_LOW)
+  end
+  if info.base and goal.mx and goal.my and info.tankx and info.tanky
+     and bit.rshift(info.tankx, 8) == goal.mx
+     and bit.rshift(info.tanky, 8) == goal.my
+     and U.base_info_usable_armour_steps(info.base.armour) <= 0 then
+    return 0, string.format("refuel_base_dry(arm=%d<%d,sh=%d>%d)",
+      arm, tgt, sh, C.SHELLS_LOW)
   end
   return commitment, nil
 end
@@ -3465,6 +3491,9 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- C.PLACE_FRONT_FALLBACK: the front fail clock (place_fallback.lua), on
   -- every real eval before any early return. Off: never required.
   if C.PLACE_FRONT_FALLBACK and not only then require("place_fallback").clock(state, info) end
+  -- C.PLACE_ALARM_SUPPORT: no disc until this scan sets one, so an early
+  -- return below leaves no stale box for the heatmap mirror.
+  if C.PLACE_ALARM_SUPPORT and not only then state._als_box = nil end
 
   -- ── Follow-through: a HARVEST trip is live ──────────────────────────────
   -- The builder is out chopping the very tile we chose for the pill, so the
@@ -4268,10 +4297,15 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
      and not (ad and (ad.role == "first" or ad.role == "second")) then
     local sup = state._alarm_sup
     if sup and sup.tick == (state.tick or 0) and #sup.list > 0 then
+      -- The latched pill (the current place goal's _als_id) first; else the
+      -- alarmed pill nearest the tank.
+      local cg = state.goal
+      local lid = cg and cg.kind == "place_pill_strategic" and cg._als_id or nil
       local pk, pd2 = nil, math.huge
       for _, e in ipairs(sup.list) do
         local dx, dy = e.mx - tmx, e.my - tmy
-        if dx * dx + dy * dy < pd2 then pk, pd2 = e, dx * dx + dy * dy end
+        local d2 = (lid ~= nil and e.id == lid) and -1 or (dx * dx + dy * dy)
+        if d2 < pd2 then pk, pd2 = e, d2 end
       end
       local ar = C.PLACE_ALARM_SUPPORT_RADIUS or 6
       fnt.als = { p = pk, r = ar, r2 = ar * ar, n = 0,
@@ -4876,10 +4910,12 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   end
 
   -- C.PLACE_ALARM_SUPPORT: the disc scan picked (or not). No valid tile, or
-  -- the best under the min-score floor (kept: a poor tile near the pill is
-  -- still a poor tile): no placement row, so this replan's placement cannot
-  -- beat defend_pill for the alarmed pill. state._als_box = the disc for the
-  -- heatmap mirror (nil on a scan without it).
+  -- the best under the min-score floor: no placement row, so this replan's
+  -- placement cannot beat defend_pill for the alarmed pill. The floor is
+  -- tested on the full score, which includes the attacker bonus (term 18),
+  -- so a tile that reaches the attacker can pass a floor it would fail on
+  -- its own terms. state._als_box = the disc for the heatmap mirror (nil on
+  -- a scan without it).
   if C.PLACE_ALARM_SUPPORT and not only then
     local als = fnt.als
     state._als_box = als and { tick = state.tick or 0, mx = als.p.mx, my = als.p.my,
@@ -4889,8 +4925,8 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
       local low = best_mx ~= nil and best_score < eff_min
       if BRAIN_DEBUG_MODE then
         local pk = als.p
-        local hd = string.format("pill#%s@(%d,%d) attacker=%s r=%d n=%d", tostring(pk.id),
-          pk.mx, pk.my,
+        local hd = string.format("pill#%s@(%d,%d)%s attacker=%s r=%d n=%d", tostring(pk.id),
+          pk.mx, pk.my, pk.latched and " latched(too_close)" or "",
           pk.e and string.format("#%s@%.1ft(%d,%d)", tostring(pk.e.id or "?"), pk.ed or 0,
                                  pk.e.mx or -1, pk.e.my or -1) or "none(lgm_only)",
           als.r, als.n)
@@ -5173,6 +5209,10 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
              -- C.PLACE_FRONT_FALLBACK step 1: the band (tiles behind the
              -- front). goal_selection: no type switch / commitment, no wsim.
              _place_fallback = pffr and pffr.band or nil,
+             -- C.PLACE_ALARM_SUPPORT: the alarmed pill this spot was picked
+             -- around; eval_defend_pill_alarm keeps it in the stash while
+             -- the goal holds, even inside DEFEND_ALARM_MIN_DIST (too_close).
+             _als_id     = fnt.als and fnt.als.p.id or nil,
              _spot_sc7   = -U.mdist(tmx, tmy, best_mx, best_my)
                            * (deep_win and C.FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT or 0.5),
              -- C.LONG_BUILD_TERMS on: the scan's long-build gate (1 / 0), pinned
@@ -7310,6 +7350,18 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
           reject_key = "alarm_off:" .. key
           reject_txt = "alarm_off:" .. why
         end
+      end
+      -- C.PLACE_ALARM_SUPPORT latch: the current goal is a placement picked
+      -- around THIS pill and the alarm is off only because we drove inside
+      -- DEFEND_ALARM_MIN_DIST (too_close; conditions 1-2 held, not well
+      -- defended). Keep it in the placement stash so the disc does not drop
+      -- out at the 9-tile ring (peer review PR #664). No defend row.
+      if als_on and reject_key == "alarm_off:" .. ALARM_R_TOO_CLOSE
+         and not a.wd_held and state.goal
+         and state.goal.kind == "place_pill_strategic"
+         and state.goal._als_id == id then
+        als_on[#als_on + 1] = { id = id, mx = p.mx, my = p.my, cost = nil,
+                                e = a.enemy, ed = a.enemy_d, latched = true }
       end
       local cost, bd = nil, nil
       if not reject_key then
@@ -20992,16 +21044,19 @@ local function goal_selection(state, world, info, quiet)
       end
     end
     -- COMMIT_RELEASE_ON_DONE: a current goal that is done by its own rule
-    -- (refuel_at_base while not low) charges no commitment. The bonuses
-    -- below only apply to attack_* / capture_base current goals, so for a
-    -- released refuel effective_commit stays 0. Switch fees and history stay.
-    -- Logged once per change of the release state for this goal.
+    -- (refuel_at_base at its armour target, or on a dry base, with shells
+    -- above SHELLS_LOW) charges no commitment. The bonuses below only apply
+    -- to attack_* / capture_base current goals, so for a released refuel
+    -- effective_commit stays 0. Switch fees and history stay.
+    -- Logged once per change of the release state for this goal. Quiet
+    -- (scoring-only) calls neither log nor touch state._commit_release_key.
     do
       local _old_commit = commitment
       local _rel_why
-      commitment, _rel_why = M.commit_release(state.goal, info, commitment)
+      commitment, _rel_why = M.commit_release(state.goal, info, commitment,
+                                              state, state.tick)
       local _rel_key = _rel_why and (tostring(state.goal_set_tick) .. ":" .. state.goal.kind) or nil
-      if _rel_key ~= state._commit_release_key then
+      if not quiet and _rel_key ~= state._commit_release_key then
         state._commit_release_key = _rel_key
         if BRAIN_DEBUG_MODE then
           if _rel_why then
@@ -21011,7 +21066,7 @@ local function goal_selection(state, world, info, quiet)
               _rel_why, _old_commit))
           elseif state.goal.kind == "refuel_at_base" then
             print2(string.format(
-              "COMMIT_RELEASE t=%d goal=%s@%d,%d off (low again): commitment back to %.1f",
+              "COMMIT_RELEASE t=%d goal=%s@%d,%d off (not done again): commitment back to %.1f",
               state.tick or 0, tostring(state.goal.kind), state.goal.mx or -1,
               state.goal.my or -1, commitment))
           end

@@ -1468,9 +1468,11 @@ M.APPROACH_SKIP_RUNUP_SHIELD_CHECK = true
 -- was dropped. true: each approach tick, a point on a blocked square (a live
 -- pill of any owner, building, half building, deep sea off a boat, a
 -- hostile base a tank cannot drive over) moves at once, and a point the
--- tank cannot centre on moves after 50 ticks with no approach progress, to
--- the nearest point further back on the same travel line or on the same
--- ring round the pill (approach_nudge.lua, log APPROACH_NUDGE).
+-- tank cannot centre on moves after 50 ticks with no approach progress
+-- while the tank is within 1.5 tiles of it, to the nearest point further
+-- back on the same travel line or on the same ring round the pill
+-- (approach_nudge.lua, log APPROACH_NUDGE). Up to 3 moves per approach; a
+-- pick that finds no point is not counted and waits 50 ticks to retry.
 -- false = the old way (KEEL / MAST).
 M.APPROACH_AVOID_BLOCKED_TILE = true
 -- SHOT_TRACK_OWN_SHELLS_ONLY: shot_tracker.lua keeps one of our shells "in
@@ -2568,9 +2570,12 @@ M.GOAL_COMMITMENT_CAP      = 75    -- max commitment penalty (reached after 150 
 -- shells 22-24 and a pill in hand. Its own refuel row said notlow, yet every
 -- challenger paid the full commitment (75) to leave, so place_pill_strategic
 -- (base 0.8) priced at 119.7 and lost. With this knob, while the CURRENT goal
--- is refuel_at_base and the tank is not low by refuel_need's own rule
--- (armour > ARMOUR_LOW and shells > SHELLS_LOW, goals.refuel_not_low), the
--- commitment is 0 for every candidate. GOAL_SWITCH_PENALTY,
+-- is refuel_at_base, shells > SHELLS_LOW and armour has reached the armour
+-- target the refuel block finishes at (state.armour_target, or ARMOUR_COMBAT
+-- under the yield-to-ally cap), or the tank stands on a goal base with no
+-- usable armour (goals.commit_release), the commitment is 0 for every
+-- candidate. Peer review PR #664: "not low" (armour > ARMOUR_LOW) left
+-- half filled and bounced after one hit. GOAL_SWITCH_PENALTY,
 -- GOAL_TARGET_SWITCH_PENALTY, the ratio bar and the history penalty stay.
 -- Log line: COMMIT_RELEASE. false = the old commitment (KEEL, MAST).
 M.COMMIT_RELEASE_ON_DONE   = true  -- Andrew, 2026-12-05
@@ -4026,8 +4031,12 @@ M.PLACE_FOREST_POCKET_W = 40                   -- Andrew, 2026-12-05
 -- PLACE_ALARM_SUPPORT_RADIUS (Euclidean, tile centres) are candidates. All
 -- other terms and rejections apply. A tile with the alarm's attacking tank
 -- within PILL_FIRE_RANGE (Euclidean) gets + ATTACKER_BONUS. No such tile (or
--- the best is under the min-score floor): no placement row this replan, so
--- defend_pill is not beaten by a placement. false = the old scan (KEEL, MAST).
+-- the best is under the min-score floor, tested with the bonus included): no
+-- placement row this replan, so defend_pill is not beaten by a placement.
+-- Latch (peer review PR #664): the place goal carries the pill as _als_id;
+-- while it is the current goal, that pill stays in the stash when its alarm
+-- is off only for too_close (inside DEFEND_ALARM_MIN_DIST), so the disc does
+-- not drop out at the 9-tile ring. false = the old scan (KEEL, MAST).
 M.PLACE_ALARM_SUPPORT = true                   -- Andrew, 2026-12-05
 M.PLACE_ALARM_SUPPORT_RADIUS = 6              -- tiles, Euclidean; Andrew, 2026-12-05
 M.PLACE_ALARM_SUPPORT_ATTACKER_BONUS = 60     -- Andrew, 2026-12-05
