@@ -4200,6 +4200,111 @@ local function uturn_sweep_hits_sea(info, side)
   return false
 end
 
+-- C.FOREST_SHOT_FIRST_HIT: the first square a tank shell fired from land
+-- stops on, from the bot's own view. `path` is cpf.simulate_shot_angle's
+-- list; path[1] is the tank's own square and is skipped. The forest shot is
+-- fired only from a forest square, so if the engine does test that square
+-- (a tank near its back edge) the shell stops on forest there too: the
+-- answer is the same. The engine order (shells.c shellsCalcCollision): a
+-- live pill stops the shell; then a base square: a base that can be hit
+-- stops it, any other base lets it pass whatever the terrain; then the
+-- terrain (bolo_map.c mapIsPassable, onBoat FALSE): building, half
+-- building, forest and boat stop it, and any terrain number it does not
+-- list stops it too. Returns mx, my, kind ("forest", "boat", "building",
+-- "halfbuild", "pill", "base" or "t<n>"), or nil when the shell stops on
+-- nothing. ttype_fn: terrain read (default U.ttype; tests pass a stub).
+M.FOREST_SHOT_PASS = {
+  [C.T_RIVER] = true, [C.T_SWAMP] = true, [C.T_CRATER] = true,
+  [C.T_ROAD] = true, [C.T_RUBBLE] = true, [C.T_GRASS] = true,
+  [C.T_DEEPSEA] = true,
+}
+M.FOREST_SHOT_STOP_NAME = {
+  [C.T_FOREST] = "forest", [C.T_BOAT] = "boat",
+  [C.T_BUILDING] = "building", [C.T_HALFBUILD] = "halfbuild",
+}
+function M.forest_shot_first_hit(world, path, ttype_fn)
+  ttype_fn = ttype_fn or U.ttype
+  for i = 2, #(path or {}) do
+    local t = path[i]
+    local mx, my = t.mx, t.my
+    local k = my * 256 + mx
+    local plist = world and world.pill_at and world.pill_at[k]
+    if plist then
+      for _, e in ipairs(plist) do
+        if U.pill_entry_stops_shell(world, e, mx, my) then return mx, my, "pill" end
+      end
+    end
+    local be = world and world.base_at and world.base_at[k]
+    if be and be.base then
+      if U.base_stops_tank_shell(world, be.base, false) then return mx, my, "base" end
+    else
+      local tt = ttype_fn(mx, my)
+      if not M.FOREST_SHOT_PASS[tt] then
+        return mx, my, M.FOREST_SHOT_STOP_NAME[tt] or ("t" .. tostring(tt))
+      end
+    end
+  end
+  return nil
+end
+
+-- C.FOREST_SHOT_FIRST_HIT with lag: the shoot key lands some engine ticks
+-- after this think, and the tank moves and turns meanwhile. The lag is
+-- fast_setup.LAG_TICKS (4 engine ticks: the brain thinks every other engine
+-- tick and its keys land one think late), with fast_setup's movement model
+-- (info.speed / 4 wu per engine tick along the 16-direction of the heading).
+-- The turn is this think's turn key at the full turn rate (turn_rate_brads
+-- per think = 2 engine ticks); right turns raise the angle. Poses: k = 0..lag
+-- along the turn, plus the lag pose without the turn when a turn key is
+-- down. Every pose must stop on forest first.
+-- Returns ok, poses ({k, x, y, a, path, hx, hy, kind}), lag, bad (the first
+-- pose that fails, or nil). sim_fn(x, y, a) and ttype_fn: tests pass stubs.
+function M.forest_shot_lag_check(info, world, keys, sim_fn, ttype_fn)
+  local FS = require("fast_setup")
+  local lag = FS.LAG_TICKS or 4
+  sim_fn = sim_fn or function(x, y, a)
+    return cpf.simulate_shot_angle(x, y, a, cpf.SHOT_TANK, info.gunrange or 14)
+  end
+  local ttf = ttype_fn or U.ttype
+  local a0 = info.tank_angle or info.direction or 0
+  local espeed = (info.speed or 0) / 4
+  local tsign = 0
+  keys = keys or 0
+  if bit.band(keys, _G.KEY_TURNRIGHT or 0) ~= 0 then tsign = tsign + 1 end
+  if bit.band(keys, _G.KEY_TURNLEFT or 0) ~= 0 then tsign = tsign - 1 end
+  local rate = 0
+  if tsign ~= 0 then
+    rate = M.turn_rate_brads(info, ttf(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8))) / 2
+  end
+  local function pose(k, turn)
+    -- Walk tick by tick: each engine tick turns, then moves along dir16.
+    local x, y, a = info.tankx, info.tanky, a0
+    for _ = 1, k do
+      a = (a + turn * rate) % 256
+      if espeed > 0 then
+        local d = a % 256
+        local d16 = (d <= 8 or d > 248) and 0 or math.ceil((d - 8) / 16) * 16
+        local ux, uy = FS.unit(d16)
+        x, y = x + ux * espeed, y + uy * espeed
+      end
+    end
+    return math.floor(x + 0.5), math.floor(y + 0.5), a
+  end
+  local plist = {}
+  for k = 0, lag do plist[#plist + 1] = { k = k, turn = tsign } end
+  if tsign ~= 0 then plist[#plist + 1] = { k = lag, turn = 0 } end
+  local poses, bad = {}, nil
+  for _, pp in ipairs(plist) do
+    local x, y, a = pose(pp.k, pp.turn)
+    local path = sim_fn(x, y, a)
+    local hx, hy, kind = M.forest_shot_first_hit(world, path, ttf)
+    local p = { k = pp.k, turn = pp.turn, x = x, y = y, a = a, path = path,
+                hx = hx, hy = hy, kind = kind or "none" }
+    poses[#poses + 1] = p
+    if not bad and p.kind ~= "forest" then bad = p end
+  end
+  return bad == nil, poses, lag, bad
+end
+
 -- C.STEER_TURN_CAP_NEXT_SQUARE: the tank's full turn rate in brads per think.
 -- The engine turns the tank twice per think (the keys tick and the game
 -- tick), each time by the terrain's turn rule x our turn modifier, so at
@@ -6946,11 +7051,36 @@ local function steer_core(state, world, info, goal)
             end
           end
         end
-        if lgm_clear then
+        -- C.FOREST_SHOT_FIRST_HIT: fire only when the shell stops on forest
+        -- first, from this pose and from each pose the tank can reach before
+        -- the shoot key lands (steering.forest_shot_lag_check). A boat, wall,
+        -- pill or base ahead holds the shot (a shell turns a boat to river).
+        local fh_ok = true
+        if lgm_clear and C.FOREST_SHOT_FIRST_HIT then
+          local ok, poses, lag, bad = M.forest_shot_lag_check(info, world, keys)
+          if not ok then
+            fh_ok = false
+            if goal._forest_fh_hold_key ~= fkey then
+              goal._forest_fh_hold_key = fkey
+              local p0, pl = poses[1], nil
+              for _, p in ipairs(poses) do if p.k == lag and p.turn ~= 0 then pl = p end end
+              pl = pl or poses[#poses]
+              local function hs(p)
+                if not p or not p.hx then return string.format("none %s", p and p.kind or "none") end
+                return string.format("(%d,%d) %s", p.hx, p.hy, p.kind)
+              end
+              print2(string.format("CAPTURE_FOREST_SHOT_HELD t=%d tile=(%d,%d) first_hit=%s reason=%s lag=%d now_hit=%s lag_hit=%s bad_pose=k%d%s",
+                state.tick or 0, fmx, fmy, hs(bad),
+                (bad.kind == "none") and "no_stop_in_range" or ("first_hit_" .. bad.kind),
+                lag, hs(p0), hs(pl), bad.k, (bad.turn ~= 0 and bad.k > 0) and "+turn" or ""))
+            end
+          end
+        end
+        if lgm_clear and fh_ok then
           goal._forest_shot_key = fkey
           keys = bit.bor(keys, KEY_SHOOT)
           print2(string.format("CAPTURE_FOREST_SHOT t=%d tile=(%d,%d) — clear lane ahead", state.tick or 0, fmx, fmy))
-        elseif goal._forest_hold_key ~= fkey then
+        elseif not lgm_clear and goal._forest_hold_key ~= fkey then
           goal._forest_hold_key = fkey
           print2(string.format("CAPTURE_FOREST_SHOT t=%d tile=(%d,%d) HELD — friendly LGM on the shot line", state.tick or 0, fmx, fmy))
         end
