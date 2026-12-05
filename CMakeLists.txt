@@ -3446,6 +3446,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_swell.c
     src/gui/sdl3/scene3d/scene3d_flood.c
     src/gui/sdl3/scene3d/scene3d_swamp.c
+    src/gui/sdl3/scene3d/scene3d_settle.c
     src/gui/sdl3/scene3d/scene3d_overlay.c
     src/gui/sdl3/scene3d/scene3d_gltf.c
     src/gui/sdl3/scene3d/scene3d_skin.c
@@ -5885,6 +5886,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_chimney.c
     tests/unit/test_scene3d_pause.c
     tests/unit/test_scene3d_lean.c
+    tests/unit/test_scene3d_settle.c
     tests/unit/test_scene3d_vram.c
 )
 
@@ -9227,6 +9229,15 @@ set(_unit_test_names
     scene3d_lean_muzzle
     scene3d_lean_pause
     scene3d_lean_pivot
+    scene3d_settle_fit
+    scene3d_settle_ease
+    scene3d_settle_tops
+    scene3d_settle_rubble_tops
+    scene3d_settle_clear
+    scene3d_settle_swamp
+    scene3d_settle_rings
+    scene3d_settle_swamp_rings
+    scene3d_settle_rubble
     scene3d_ground_chimney_smoke
     scene3d_vram_texture_bytes
     scene3d_vram_formats

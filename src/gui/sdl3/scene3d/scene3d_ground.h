@@ -79,6 +79,7 @@
 
 #include "overview_types.h"
 #include "scene3d_pieces.h"
+#include "scene3d_settle.h"
 #include "scene3d_types.h"
 
 #ifdef __cplusplus
@@ -1120,6 +1121,28 @@ bool scene3dGroundCaptureCover(Scene3dMesh *out, int kind, int variant,
 /* The low, tip and inner colours a kind of ground cover is built in with
  * the built-in palette and colours, at full shade and untinted. */
 void scene3dGroundCoverColours(int kind, uint8_t out[3][3]);
+
+/* What lies on a rubble square, for a tank riding over it
+ * (scene3d_settle.h): square (mx, my) built by itself as a chunk built with
+ * this record (NULL: with none) builds it now, with no small things on the
+ * ground, and what it built there laid into a table of tops over the ground
+ * as this record reads it (scene3dSettleTops). Built on the calling thread
+ * with the record's model builder, so on the caller's thread. False, with
+ * every top 0, for a square that is not rubble, ground drawn from a tile
+ * sheet, or where memory ran out. */
+bool scene3dGroundRubbleTopsIn(const Scene3dGroundSeen *seen,
+                               const OverviewMap *om, const uint8_t *heights,
+                               int mx, int my,
+                               uint8_t tops[SCENE3D_SETTLE_GRID]
+                                           [SCENE3D_SETTLE_GRID]);
+
+/* A number that changes whenever that table may: the record's look,
+ * buildings' rules, pieces and model builder, and the tiles, mines and
+ * heights of the square, the eight round it and those along its row and
+ * column as far as a wall's line is looked along. */
+uint32_t scene3dGroundRubbleKeyIn(const Scene3dGroundSeen *seen,
+                                  const OverviewMap *om,
+                                  const uint8_t *heights, int mx, int my);
 
 #ifdef __cplusplus
 }

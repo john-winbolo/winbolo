@@ -2356,6 +2356,10 @@ typedef struct Options {
   const char *lean;       /* in place of the play: the player's tank in and
                              round the craters at LEAN_CRATER_X/Z and the
                              trench at LEAN_TRENCH_Z, by the case named */
+  const char *settle;     /* in place of the play: the player's tank driving
+                             east across the swamp at SETTLE_SWAMP_X/Z or
+                             along the rubble at SETTLE_RUBBLE_Z, or standing
+                             at x,z facing east, by the case named */
   const char *mines;      /* squares a mine is laid on, the same way */
   bool        eyeGiven;   /* --eye replaces the rig's camera */
   bool        allLive;    /* no remembered ground */
@@ -2822,6 +2826,12 @@ static int usage(void) {
           "       east from going in, driving east through the crater,\n"
           "       driving south across the trench, or\n"
           "       on level grass north of it with nothing put down\n"
+          "       --settle swamp|rubble|x,z the player's tank driving\n"
+          "       east across a swamp put at x 20..29, y 29..33, along\n"
+          "       its middle row, or along a row of rubble put at x\n"
+          "       22..26, y 37, or standing at x,z facing east; swamp,z\n"
+          "       and rubble,z drive along z instead; each frame prints\n"
+          "       how the tank sits\n"
           "       --enemy x,z,angle stands one more enemy tank there,\n"
           "       and with --enemy-boat on its boat\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
@@ -2945,6 +2955,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->holdFire = false;
   o->craters = NULL;
   o->lean = NULL;
+  o->settle = NULL;
   o->enemyGiven = false;
   o->enemyBoat = false;
   o->enemyX = o->enemyZ = 0.0f;
@@ -3439,6 +3450,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->craters = value;
     } else if (strcmp(arg, "--lean") == 0) {
       o->lean = value;
+    } else if (strcmp(arg, "--settle") == 0) {
+      o->settle = value;
     } else if (strcmp(arg, "--mines") == 0) {
       o->mines = value;
     } else if (strcmp(arg, "--eye") == 0) {
@@ -4856,6 +4869,69 @@ static void leanLists(float t, const char *which, screenTanks *tanks,
     }
   }
   if (b > 0) *bullets = &shot[0];
+}
+
+/* The --settle play's ground: a swamp five squares deep and a row of
+ * rubble, on open grass west of the fort. */
+#define SETTLE_SWAMP_X  20
+#define SETTLE_SWAMP_Z  29
+#define SETTLE_RUBBLE_X 22
+#define SETTLE_RUBBLE_Z 37
+static void settleMap(ShotMap *m) {
+  shotFill(m, SETTLE_SWAMP_X, SETTLE_SWAMP_Z, SETTLE_SWAMP_X + 9,
+           SETTLE_SWAMP_Z + 4, SWAMP);
+  shotFill(m, SETTLE_RUBBLE_X, SETTLE_RUBBLE_Z, SETTLE_RUBBLE_X + 4,
+           SETTLE_RUBBLE_Z, RUBBLE);
+}
+
+/* The --settle play's ground as the tanks read it: a record synced with the
+ * map, which the process's own reads go by, so that a tank stands on the
+ * swamp and rubble as they are drawn; the rubble's pieces are those of the
+ * process's look and skin, as its chunks are built. */
+static bool settleGround(const OverviewMap *om, bool tiles) {
+  static Scene3dGroundSeen *seen;
+  static uint8_t dirty[SCENE3D_CHUNK_COUNT];
+  if (seen == NULL) seen = malloc(sizeof *seen);
+  if (seen == NULL) return false;
+  memset(seen, 0, sizeof *seen);
+  scene3dGroundSeenReset(seen);
+  scene3dGroundSeenSetStyle(seen, tiles ? SCENE3D_GROUND_STYLE_TILES
+                                        : SCENE3D_GROUND_STYLE_PAINTED);
+  scene3dGroundSeenSetMiniature(seen,
+                                gLook.style == SCENE3D_STYLE_MINIATURE);
+  scene3dGroundSync(seen, om, dirty);
+  return true;
+}
+
+/* The --settle play: the player's tank driving east at LEAN_SPEED across
+ * the swamp's middle row or along the rubble (or, for swamp,z or rubble,z,
+ * along that z), from a square and a half before it, or standing still at
+ * the x,z given. */
+static void settleLists(float t, const char *which, screenTanks *tanks,
+                        float self[3]) {
+  float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
+  int angle;
+  self[2] = 1.5707963f;
+  if (strncmp(which, "swamp", 5) == 0) {
+    self[0] = (float)SETTLE_SWAMP_X - 1.5f + LEAN_SPEED * k;
+    self[1] = (float)SETTLE_SWAMP_Z + 2.5f;
+    (void)sscanf(which, "swamp,%f", &self[1]);
+  } else if (strncmp(which, "rubble", 6) == 0) {
+    self[0] = (float)SETTLE_RUBBLE_X - 1.5f + LEAN_SPEED * k;
+    self[1] = (float)SETTLE_RUBBLE_Z + 0.5f;
+    (void)sscanf(which, "rubble,%f", &self[1]);
+  } else if (sscanf(which, "%f,%f", &self[0], &self[1]) != 2) {
+    self[0] = (float)SETTLE_SWAMP_X + 4.5f;
+    self[1] = (float)SETTLE_SWAMP_Z + 2.5f;
+  }
+  memset(tanks, 0, sizeof *tanks);
+  angle = smokeRunAngle(self[2]);
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = (BYTE)angle;
+  tanks->pos[0].frame = (BYTE)(TANK_SELF_0 + (((angle + 8) / 16) & 15));
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
 }
 
 /* Prints where, in frame k of the --smoke-run play, the band of ground the
@@ -6545,6 +6621,10 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     } else if (o->lean != NULL) {
       leanLists(t, o->lean, &tanks, shot, &bullets, self);
       lgms = NULL;
+    } else if (o->settle != NULL) {
+      settleLists(t, o->settle, &tanks, self);
+      bullets = NULL;
+      lgms = NULL;
     } else if (o->playPillFire) {
       pillFireLists(t, &tanks, shot, &bullets, self, pillDamage);
       lgms = NULL;
@@ -6639,6 +6719,13 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
              (double)scene3dGroundHeightAt(gHeights,
                                            (float)LEAN_CRATER_X + 0.5f,
                                            (float)LEAN_CRATER_Z + 0.5f));
+    }
+    if (o->settle != NULL && count > 0 &&
+        placed[0].kind == SCENE3D_MODEL_TANK) {
+      printf("settle: frame %d tank at %.3f %.3f %.4f pitch %.4f roll %.4f\n",
+             k, (double)placed[0].pos[0], (double)placed[0].pos[2],
+             (double)placed[0].pos[1], (double)placed[0].pitch,
+             (double)placed[0].roll);
     }
     if (o->playFight && k + 1 == frames) {
       int shells = 0, bursts = 0;
@@ -7345,6 +7432,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       if (o->lean != NULL && strcmp(o->lean, "flat") != 0) {
         leanMap(&map);
       }
+      if (o->settle != NULL) settleMap(&map);
       shotSetMines(&map, o->mines);
     }
     if (ok && o->playPickup) {
@@ -7419,6 +7507,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       ok = ok && scene.atlasTex != NULL &&
            mapSceneBuildGround(gpu, &scene, om, o->tiles ? &atlas : NULL);
       if (ok && o->lean != NULL) ok = leanGround(om, o->tiles);
+      if (ok && o->settle != NULL) ok = settleGround(om, o->tiles);
     }
     if (ok && o->map == NULL && o->scene == SCENE_SAMPLE) {
       float enemy[2] = {o->enemyX, o->enemyZ};

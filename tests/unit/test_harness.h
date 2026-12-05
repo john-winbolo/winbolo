@@ -5975,6 +5975,17 @@ int run_scene3d_lean_gun(void);
 int run_scene3d_lean_muzzle(void);
 int run_scene3d_lean_pause(void);
 int run_scene3d_lean_pivot(void);
+/* A tank sitting down in swamp water and up on rubble
+ * (test_scene3d_settle.c). */
+int run_scene3d_settle_fit(void);
+int run_scene3d_settle_ease(void);
+int run_scene3d_settle_tops(void);
+int run_scene3d_settle_rubble_tops(void);
+int run_scene3d_settle_clear(void);
+int run_scene3d_settle_swamp(void);
+int run_scene3d_settle_rings(void);
+int run_scene3d_settle_swamp_rings(void);
+int run_scene3d_settle_rubble(void);
 int run_scene3d_ground_chimney_smoke(void);
 /* The 3D view's count of the video memory it asks for: a texture's bytes,
  * the count kept balanced by kind, and the render targets of one size by

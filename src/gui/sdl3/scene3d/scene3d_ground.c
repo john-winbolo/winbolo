@@ -14439,6 +14439,15 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
 
 static void floodGroupsFill(GroundBuild *build);
 
+/* The one square a build of a rubble square's tops asks for
+   (scene3dGroundRubbleTopsIn), and the indices of what was built there;
+   NULL otherwise, for a whole chunk. */
+typedef struct GroundOnly {
+  int      mx, my;
+  uint32_t from, to;
+} GroundOnly;
+static GROUND_THREAD GroundOnly *gOnly = NULL;
+
 /* What a chunk built with this record, or with none, is built in and by. The
  * build's lists point into the record. */
 static void lookOf(const Scene3dGroundSeen *seen, GroundLook *look) {
@@ -14552,6 +14561,106 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
   buildOf(NULL, &build);
   return buildChunk(out, NULL, om, atlas, heights, chunkX, chunkY, style,
                     &look, &build);
+}
+
+/* Folds n bytes into a running key. */
+static uint32_t rubbleKeyMix(uint32_t h, const void *bytes, size_t n) {
+  const uint8_t *b = (const uint8_t *)bytes;
+  size_t i;
+  for (i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
+  return h;
+}
+
+uint32_t scene3dGroundRubbleKeyIn(const Scene3dGroundSeen *seen,
+                                  const OverviewMap *om,
+                                  const uint8_t *heights, int mx, int my) {
+  const Scene3dBuildings *layout = layoutOf(seen);
+  const Scene3dPieceSet *pieces = piecesOf(seen);
+  Scene3dGroundModelFn fn = seen != NULL ? seen->modelFn : gModelFn;
+  const void *ctx = seen != NULL ? seen->modelCtx : gModelCtx;
+  uint8_t look[2];
+  uint32_t h = 2166136261u, surfaces = surfacesOf(seen);
+  int dx, dy;
+  look[0] = (uint8_t)(seen != NULL ? seen->miniature == 1 : gProcessMiniature);
+  look[1] = seen != NULL ? seen->style : (uint8_t)gLastTiles;
+  h = rubbleKeyMix(h, look, sizeof(look));
+  h = rubbleKeyMix(h, &surfaces, sizeof(surfaces));
+  h = rubbleKeyMix(h, &layout->rubbleSpill, sizeof(layout->rubbleSpill));
+  h = rubbleKeyMix(h, &layout->rubbleAmount, sizeof(layout->rubbleAmount));
+  h = rubbleKeyMix(h, &layout->wallRun, sizeof(layout->wallRun));
+  if (pieces != NULL) {
+    h = rubbleKeyMix(h, pieces->variants, sizeof(pieces->variants));
+  }
+  h = rubbleKeyMix(h, &fn, sizeof(fn));
+  h = rubbleKeyMix(h, &ctx, sizeof(ctx));
+  /* The square and the eight round it, and the squares along its row and
+     its column as far as a wall's line is looked along. */
+  for (dx = -SCENE3D_BUILD_WALL_RUN_MAX; dx <= SCENE3D_BUILD_WALL_RUN_MAX &&
+                                         om != NULL;
+       dx++) {
+    for (dy = -SCENE3D_BUILD_WALL_RUN_MAX; dy <= SCENE3D_BUILD_WALL_RUN_MAX;
+         dy++) {
+      uint8_t at[3] = { 0, 0, 0 };
+      if ((abs(dx) > 1 && dy != 0) || (abs(dy) > 1 && dx != 0)) continue;
+      if (inMap(mx + dx, my + dy)) {
+        at[0] = om->tile[mx + dx][my + dy];
+        at[1] = (uint8_t)(om->flags[mx + dx][my + dy] & OVERVIEW_F_MINE);
+        at[2] = heights != NULL ? SCENE3D_HEIGHT_AT(heights, mx + dx, my + dy)
+                                : 0;
+      }
+      h = rubbleKeyMix(h, at, sizeof(at));
+    }
+  }
+  return h;
+}
+
+bool scene3dGroundRubbleTopsIn(const Scene3dGroundSeen *seen,
+                               const OverviewMap *om, const uint8_t *heights,
+                               int mx, int my,
+                               uint8_t tops[SCENE3D_SETTLE_GRID]
+                                           [SCENE3D_SETTLE_GRID]) {
+  float ground[SCENE3D_SETTLE_GRID][SCENE3D_SETTLE_GRID];
+  GroundLook look;
+  GroundBuild build;
+  GroundOnly only;
+  Scene3dMesh mesh;
+  bool tiles = seen != NULL && seen->style != 0
+                   ? seen->style == SEEN_STYLE_OF(SCENE3D_GROUND_STYLE_TILES)
+                   : gLastTiles;
+  bool ok;
+  int i, j;
+
+  memset(tops, 0, sizeof(uint8_t) * SCENE3D_SETTLE_GRID * SCENE3D_SETTLE_GRID);
+  if (om == NULL || !inMap(mx, my) || tiles ||
+      scene3dGroundKindOfTile(om->tile[mx][my]) != SCENE3D_GROUND_RUBBLE) {
+    return false;
+  }
+  lookOf(seen, &look);
+  look.detail = false;
+  buildOf(seen, &build);
+  scene3dMeshInit(&mesh);
+  only.mx = mx;
+  only.my = my;
+  only.from = only.to = 0;
+  gOnly = &only;
+  ok = buildChunk(&mesh, NULL, om, NULL, heights, mx / SCENE3D_CHUNK_SQUARES,
+                  my / SCENE3D_CHUNK_SQUARES, SCENE3D_GROUND_STYLE_PAINTED,
+                  &look, &build);
+  gOnly = NULL;
+  if (ok) {
+    for (i = 0; i < SCENE3D_SETTLE_GRID; i++) {
+      for (j = 0; j < SCENE3D_SETTLE_GRID; j++) {
+        ground[i][j] = scene3dGroundHeightAtIn(
+            seen, heights,
+            (float)mx + ((float)i + 0.5f) / (float)SCENE3D_SETTLE_GRID,
+            (float)my + ((float)j + 0.5f) / (float)SCENE3D_SETTLE_GRID);
+      }
+    }
+    scene3dSettleTops(&mesh, only.from, only.to, mx, my,
+                      (const float (*)[SCENE3D_SETTLE_GRID])ground, tops);
+  }
+  scene3dMeshFree(&mesh);
+  return ok;
 }
 
 /* Whether square (x, y), one of the nine round a crater filling with water,
@@ -15110,6 +15219,15 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
         ok = buildSquareSoft(out, &scratch, om, heights, kept, keptPlain,
                              keptX, keptY, x, y, NULL);
         gCaptureEnd = out->vertCount;
+        continue;
+      }
+      if (gOnly != NULL) {
+        /* The one square asked for, and the triangles it built. */
+        if (x != gOnly->mx || y != gOnly->my) continue;
+        gOnly->from = out->indexCount;
+        ok = buildSquareSoft(out, &scratch, om, heights, kept, keptPlain,
+                             keptX, keptY, x, y, NULL);
+        gOnly->to = out->indexCount;
         continue;
       }
       {

@@ -1083,7 +1083,16 @@ typedef struct FxTank {
   float   boatAt;
   bool    boatOn;
   float   boatX, boatZ;
+  /* How much its hull is let down by the swamp's water under it or lifted
+     by the rubble, and pitched and rolled more for it (fxSettle), eased. */
+  float   settle[3];
+  /* Where its tracks were in the swamp's water, for the rings they make
+     going in and coming out, and where it was then. */
+  Scene3dSettleRings rings;
+  float   ringX, ringZ;
 } FxTank;
+
+#define FX_RUBBLE_KEPT 12 /* rubble squares whose tops are kept */
 
 /* A mark on the ground. A track mark runs from (ax, az) to (bx, bz) as two
  * strips; a scorch mark is a disc round (ax, az) of radius bx. y holds the
@@ -1116,6 +1125,7 @@ typedef struct FxSpot {
   float   pos[3];
   float   heading, scale;
   float   born;
+  float   life; /* a ring's seconds, where not FX_RIPPLE_LIFE (0) */
   uint8_t param;
   uint8_t rgba[4];
 } FxSpot;
@@ -1472,6 +1482,16 @@ struct Scene3dEntityState {
      (scene3dEntitiesPushesIn). */
   Scene3dPush        push[SCENE3D_PUSHES_MAX];
   int                pushCount;
+  /* The rubble squares tanks have ridden over lately: what lies on each as
+     its ground is built (scene3dGroundRubbleTopsIn), under what it was
+     built from (scene3dGroundRubbleKeyIn). A ring, the oldest giving way. */
+  struct {
+    bool     used;
+    int16_t  mx, my;
+    uint32_t key;
+    uint8_t  tops[SCENE3D_SETTLE_GRID][SCENE3D_SETTLE_GRID];
+  } rubble[FX_RUBBLE_KEPT];
+  int                rubbleNext;
 };
 
 /* The state every call without a state of its own works on. */
@@ -2651,7 +2671,8 @@ static bool fxWaterRingsShown(const Scene3dEntityState *es) {
  * life, less for a gentle one. One not yet up counts its whole life. */
 static float fxRingShows(const Scene3dEntityState *es, const FxSpot *r) {
   float age = es->clock - r->born;
-  float left = 1.0f - fmaxf(age, 0.0f) / FX_RIPPLE_LIFE;
+  float left = 1.0f - fmaxf(age, 0.0f) /
+                          (r->life > 0.0f ? r->life : FX_RIPPLE_LIFE);
   return left * ((r->param & SCENE3D_RIPPLE_GENTLE) ? 0.75f : 1.0f);
 }
 
@@ -4809,6 +4830,204 @@ static void fxSwampLook(const Scene3dEntityState *es, Scene3dSwampLook *look) {
   look->water = es->swampSide > 0 ? es->swampWater : NULL;
   look->side = es->swampSide;
   look->repeat = es->swampRepeat;
+}
+
+/* ---- settling: a tank down in swamp water and up on rubble ---- */
+
+/* The tops of what lies on rubble square (mx, my) as its ground is built
+ * now: kept from the last time, or built once more where anything it is
+ * built from has changed since (scene3dGroundRubbleKeyIn). */
+static const uint8_t (*fxRubbleTops(Scene3dEntityState *es,
+                                    const OverviewMap *om,
+                                    const uint8_t *heights, int mx,
+                                    int my))[SCENE3D_SETTLE_GRID] {
+  uint32_t key = scene3dGroundRubbleKeyIn(es->ground, om, heights, mx, my) ^
+                 es->swampGen * 2654435761u;
+  int i;
+  for (i = 0; i < FX_RUBBLE_KEPT; i++) {
+    if (es->rubble[i].used && es->rubble[i].mx == mx &&
+        es->rubble[i].my == my) {
+      break;
+    }
+  }
+  if (i == FX_RUBBLE_KEPT) {
+    i = es->rubbleNext;
+    es->rubbleNext = (i + 1) % FX_RUBBLE_KEPT;
+  } else if (es->rubble[i].key == key) {
+    return (const uint8_t (*)[SCENE3D_SETTLE_GRID])es->rubble[i].tops;
+  }
+  es->rubble[i].used = true;
+  es->rubble[i].mx = (int16_t)mx;
+  es->rubble[i].my = (int16_t)my;
+  es->rubble[i].key = key;
+  scene3dGroundRubbleTopsIn(es->ground, om, heights, mx, my,
+                            es->rubble[i].tops);
+  return (const uint8_t (*)[SCENE3D_SETTLE_GRID])es->rubble[i].tops;
+}
+
+/* The rubble squares a tank's points have read this build, and a copy of
+ * their tops (the kept ones may be built over for another square before
+ * the tank is done): a tank lies over four squares at most. */
+#define FX_SETTLE_SQUARES 4
+typedef struct FxSettleRead {
+  int count;
+  int mx[FX_SETTLE_SQUARES], my[FX_SETTLE_SQUARES];
+  uint8_t tops[FX_SETTLE_SQUARES][SCENE3D_SETTLE_GRID][SCENE3D_SETTLE_GRID];
+} FxSettleRead;
+
+/* How high what lies on the rubble at (x, z) lifts a tank's track there
+ * (scene3dSettleLift), 0 off rubble. */
+static float fxRubbleAt(Scene3dEntityState *es, const OverviewMap *om,
+                        const uint8_t *heights, float x, float z,
+                        FxSettleRead *read) {
+  int mx = (int)floorf(x), my = (int)floorf(z), k;
+  if (fxKindOn(om, mx, my) != SCENE3D_GROUND_RUBBLE) return 0.0f;
+  for (k = 0; k < read->count; k++) {
+    if (read->mx[k] == mx && read->my[k] == my) break;
+  }
+  if (k == read->count) {
+    if (k == FX_SETTLE_SQUARES) k = FX_SETTLE_SQUARES - 1;
+    else read->count++;
+    read->mx[k] = mx;
+    read->my[k] = my;
+    memcpy(read->tops[k], fxRubbleTops(es, om, heights, mx, my),
+           sizeof(read->tops[k]));
+  }
+  return scene3dSettleLift(scene3dSettleTopAt(
+      (const uint8_t (*)[SCENE3D_SETTLE_GRID])read->tops[k], x - (float)mx,
+      z - (float)my));
+}
+
+/* How far a tank's track at (x, z) is moved by what is under it: down by
+ * the swamp's water, up on the pieces lying on rubble, 0 on any other
+ * ground. */
+static float fxSettleAt(Scene3dEntityState *es, const OverviewMap *om,
+                        const uint8_t *heights, float x, float z,
+                        FxSettleRead *read) {
+  int mx = (int)floorf(x), my = (int)floorf(z);
+  Scene3dGroundKind kind = fxKindOn(om, mx, my);
+  if (kind == SCENE3D_GROUND_SWAMP) {
+    Scene3dGroundKind kinds[3][3];
+    Scene3dSwampLook look;
+    int dx, dz;
+    for (dz = -1; dz <= 1; dz++) {
+      for (dx = -1; dx <= 1; dx++) {
+        kinds[dz + 1][dx + 1] = fxKindOn(om, mx + dx, my + dz);
+      }
+    }
+    fxSwampLook(es, &look);
+    return -SCENE3D_SETTLE_DIP *
+           scene3dSwampWaterAt(&look, (const Scene3dGroundKind (*)[3])kinds,
+                               mx, my, x, z, 0.0f);
+  }
+  return fxRubbleAt(es, om, heights, x, z, read);
+}
+
+/* Sends a small ring out on the swamp's water where a track of the tank at
+ * p goes into it or comes out of it as it drives (scene3dSettleRings), with
+ * the rings the water's other rings are had with; on the tank's first
+ * build, after a gap or with the fewest effects it only notes where its
+ * tracks are. */
+static void fxSettleRings(Scene3dEntityState *es, const uint8_t *heights,
+                          const Scene3dPlacement *p,
+                          const float moved[SCENE3D_SETTLE_POINTS], float dt,
+                          bool effects) {
+  float fx = sinf(p->heading), fz = -cosf(p->heading);
+  float rx = cosf(p->heading), rz = sinf(p->heading);
+  FxTank *t;
+  unsigned rings;
+  int i;
+  if (p->playerNum >= MAX_TANKS) return;
+  t = &es->tank[p->playerNum];
+  if (!effects || es->gap || !t->seen || fxFewEffects(es)) {
+    t->rings.known = false;
+  } else {
+    float dx = p->pos[0] - t->ringX, dz = p->pos[2] - t->ringZ;
+    rings = scene3dSettleRings(&t->rings, moved, sqrtf(dx * dx + dz * dz),
+                               dt);
+    for (i = 0; i < SCENE3D_SETTLE_POINTS && rings != 0u; i++) {
+      float along, across, x, z;
+      FxSpot *r;
+      if ((rings & (1u << i)) == 0u) continue;
+      scene3dSettlePoint(i, &along, &across);
+      x = p->pos[0] + fx * along + rx * across;
+      z = p->pos[2] + fz * along + rz * across;
+      r = fxRingSlot(es, x, fxHeightAt(es, heights, x, z), z, true);
+      if (r == NULL) break;
+      r->scale = SCENE3D_SETTLE_RING_SIZE;
+      r->life = SCENE3D_SETTLE_RING_LIFE;
+    }
+  }
+  t->ringX = p->pos[0];
+  t->ringZ = p->pos[2];
+}
+
+/* Lets a tank on land down into the swamp's water under its tracks and up
+ * onto the rubble, pitching and rolling it the more where one end or one
+ * side is (scene3d_settle.h): eased from build to build, so that time
+ * standing still moves nothing, and taken whole where the tank is new to
+ * the lists or the builds were too far apart to compare, and held clear of
+ * what lies under its tracks and belly. Its barrel, muzzle,
+ * shadow and the rest are worked out from the placement after this. */
+static void fxSettle(Scene3dEntityState *es, const OverviewMap *om,
+                     const uint8_t *heights, Scene3dPlacement *p, float dt,
+                     bool effects) {
+  float fx = sinf(p->heading), fz = -cosf(p->heading);
+  float rx = cosf(p->heading), rz = sinf(p->heading);
+  float moved[SCENE3D_SETTLE_POINTS], want[3] = { 0.0f, 0.0f, 0.0f };
+  float need[SCENE3D_SETTLE_CLEAR_POINTS];
+  float held[3], *now = held;
+  FxSettleRead read;
+  bool any = false, rubble = false;
+  int i;
+  if (om == NULL) return;
+  read.count = 0;
+  for (i = 0; i < SCENE3D_SETTLE_POINTS; i++) {
+    float along, across;
+    scene3dSettlePoint(i, &along, &across);
+    moved[i] = fxSettleAt(es, om, heights,
+                          p->pos[0] + fx * along + rx * across,
+                          p->pos[2] + fz * along + rz * across, &read);
+    any = any || moved[i] != 0.0f;
+  }
+  /* What lies under the tracks and the belly: where any of it is on
+     rubble, the hull rests on that (the ground round it holding the
+     tracks up); elsewhere it sits into the swamp. */
+  for (i = 0; i < SCENE3D_SETTLE_CLEAR_POINTS; i++) {
+    float along, across, bottom;
+    scene3dSettleClearPoint(i, &along, &across, &bottom);
+    need[i] = fxRubbleAt(es, om, heights,
+                         p->pos[0] + fx * along + rx * across,
+                         p->pos[2] + fz * along + rz * across, &read);
+    rubble = rubble || need[i] > 0.0f;
+    need[i] -= bottom;
+  }
+  if (rubble) {
+    scene3dSettleRest(need, want);
+  } else if (any) {
+    scene3dSettleFit(moved, want);
+  }
+  fxSettleRings(es, heights, p, moved, dt, effects);
+  if (p->playerNum < MAX_TANKS) now = es->tank[p->playerNum].settle;
+  if (now == held || !effects || es->gap || !es->tank[p->playerNum].seen) {
+    memcpy(now, want, sizeof(want));
+  } else {
+    scene3dSettleEase(now, want, dt);
+  }
+  /* However the easing lags, nothing on the rubble shows through the
+     tracks or the belly; the hull eases down from there. A pause holds
+     it. */
+  if (rubble && (dt > 0.0f || now == held || !effects || es->gap ||
+                 !es->tank[p->playerNum].seen)) {
+    scene3dSettleClear(need, now);
+  }
+  p->pos[1] += now[0];
+  p->pitch += now[1];
+  p->roll += now[2];
+  if (p->pitch > SCENE3D_TANK_LEAN_MAX) p->pitch = SCENE3D_TANK_LEAN_MAX;
+  if (p->pitch < -SCENE3D_TANK_LEAN_MAX) p->pitch = -SCENE3D_TANK_LEAN_MAX;
+  if (p->roll > SCENE3D_TANK_LEAN_MAX) p->roll = SCENE3D_TANK_LEAN_MAX;
+  if (p->roll < -SCENE3D_TANK_LEAN_MAX) p->roll = -SCENE3D_TANK_LEAN_MAX;
 }
 
 bool scene3dEntitiesSwampBubblesIn(Scene3dEntityState *state,
@@ -9093,6 +9312,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
             es, heights, x, z, p->heading,
             heights == NULL && fxShapeLeans(om, x, z, p->heading), &p->pitch,
             &p->roll);
+        if (!wading) fxSettle(es, om, heights, p, dt, effects);
         if (wading) {
           /* Wading: its tracks are under the water, on the bed's slope. */
           p->pos[1] += SCENE3D_RIVER_LEVEL - SCENE3D_WADE_DEPTH;
@@ -10001,10 +10221,10 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   for (i = 0; i < FX_RIPPLES; i++) {
     FxSpot *r = &es->ripple[i];
     Scene3dPlacement *p;
-    float age;
+    float age, life = r->life > 0.0f ? r->life : FX_RIPPLE_LIFE;
     if (!r->used) continue;
     age = es->clock - r->born;
-    if (age >= FX_RIPPLE_LIFE) {
+    if (age >= life) {
       r->used = false;
       continue;
     }
@@ -10012,7 +10232,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     {
       /* The ring spreads smoothly, quickly at first, by its scale, and fades
          by its model's stage. */
-      float part = age / FX_RIPPLE_LIFE;
+      float part = age / life;
       float spread = 1.0f - (1.0f - part) * (1.0f - part);
       p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_RIPPLE,
                   (int)(part * (float)SCENE3D_RIPPLE_STAGES) +
