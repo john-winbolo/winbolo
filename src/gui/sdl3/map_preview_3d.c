@@ -676,6 +676,7 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   scene3dViewSetClock(p->view, p->fixedOn ? p->fixed.clock : 0.0f);
 
   scene3dViewSetGroundTiles(p->view, p->fixedOn ? false : gameFrontView3dTiles);
+  scene3dViewSetWind(p->view, p->fixedOn || gameFrontView3dWind);
   scene3dViewSetQuality(p->view, drawnQuality(p));
   if (haveDetail) {
     scene3dViewSetDetail(p->view, &detail);

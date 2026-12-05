@@ -1219,6 +1219,9 @@ extern bool  gameFrontView3dHudBaseBeams;
    camera shaking at an explosion near the tank. */
 extern bool  gameFrontView3dGrid;
 extern bool  gameFrontView3dShake;
+/* The wind in the 3D view's trees and ground cover, in every 3D view the
+   program draws; flags fly either way (view3dWindRead in view3d_detail.h). */
+extern bool  gameFrontView3dWind;
 /* The 3D camera's own choices. North kept up: the camera never turns with
    the tank, and close in it looks north at the tank from higher up. The
    angle it looks down at from as far out as it goes, in degrees below the

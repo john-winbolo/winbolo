@@ -710,6 +710,7 @@ static SDL_Texture *lobbyReelScene3d(ImVec2 rect, bool wanted) {
         lv_view3dSetDetail(&detail);
     }
     lv_view3dSetBaseBeams(gameFrontView3dHudBaseBeams);
+    lv_view3dSetWind(gameFrontView3dWind);
     float fb = ImGui::GetIO().DisplayFramebufferScale.x;
     if (fb <= 0.0f) fb = 1.0f;
     /* Zoomed out past the furthest, the 2D reel takes over (scene3d's

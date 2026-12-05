@@ -175,3 +175,13 @@ void view3dQualityWrite(const View3dQuality *q) {
     prefsSetString(VIEW3D_SECTION, kKeys[i], buff);
   }
 }
+
+bool view3dWindRead(void) {
+  char buff[16];
+  prefsGetString(VIEW3D_SECTION, VIEW3D_WIND_KEY, "Yes", buff, sizeof buff);
+  return buff[0] != 'N' && buff[0] != 'n';
+}
+
+void view3dWindWrite(bool on) {
+  prefsSetString(VIEW3D_SECTION, VIEW3D_WIND_KEY, on ? "Yes" : "No");
+}

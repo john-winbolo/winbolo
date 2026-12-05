@@ -374,7 +374,7 @@ int run_scene3d_ground_counts(void) {
      * square with a mine have none, and the budget holds. */
     {
         OverviewMap *wood = makeMap();
-        uint32_t tufts = 0, roof = 0, leaves = 0, unshadowed = 0;
+        uint32_t tufts = 0, roof = 0, leaves = 0, unshadowed = 0, far = 0;
         int x, y;
         UT_ASSERT(wood != NULL);
         for (x = X0 + 2; x < X0 + 9; x++) {
@@ -448,9 +448,21 @@ int run_scene3d_ground_counts(void) {
                     v->tag[1] >= SCENE3D_CARRY_NO_SHADOW - 0.5f;
                 roof++;
                 /* A forest's middle carries nothing for the drawer to move
-                 * it by but the wind: no trunk beside its material and a
-                 * normal of one length. */
-                UT_ASSERT(v->tag[0] == SCENE3D_MATERIAL_CANOPY);
+                 * it by but the wind: a crown says where its trunk is, for
+                 * the wind's time, within its own width and never held at
+                 * the most an offset can say; the shade under the crowns
+                 * says nothing; and its normal is of one length. */
+                float packed = (v->tag[0] - SCENE3D_MATERIAL_CANOPY) /
+                               SCENE3D_LEAF_ANCHOR_STEP;
+                UT_ASSERT(packed == floorf(packed));
+                if (packed > 0.0f) {
+                    float east = floorf(packed / 128.0f);
+                    float south = packed - east * 128.0f;
+                    UT_ASSERT(east > 1.0f && east < 127.0f &&
+                              south > 1.0f && south < 127.0f);
+                } else {
+                    UT_ASSERT(v->tag[0] == SCENE3D_MATERIAL_CANOPY);
+                }
                 UT_ASSERT(fabsf(sqrtf(v->normal[0] * v->normal[0] +
                                       v->normal[1] * v->normal[1] +
                                       v->normal[2] * v->normal[2]) - 1.0f) <
@@ -494,6 +506,23 @@ int run_scene3d_ground_counts(void) {
                     UT_ASSERT(tx - floorf(tx) > 0.15f && tx - floorf(tx) < 0.86f);
                     UT_ASSERT(tz - floorf(tz) > 0.15f && tz - floorf(tz) < 0.86f);
                 }
+            } else if (SCENE3D_VERTEX_MATERIAL(v->tag[0]) ==
+                       SCENE3D_MATERIAL_LEAVES_FAR) {
+                /* A far crown says where its trunk is as the whole tree
+                 * does, so the wind moves the two alike. */
+                float packed = (v->tag[0] - SCENE3D_MATERIAL_LEAVES_FAR) /
+                               SCENE3D_LEAF_ANCHOR_STEP;
+                float east = floorf(packed / 128.0f);
+                float south = packed - east * 128.0f;
+                far++;
+                UT_ASSERT(east > 1.0f && east < 127.0f && south > 1.0f &&
+                          south < 127.0f);
+                {
+                    float tx = v->pos[0] - (east - 64.0f) / 128.0f;
+                    float tz = v->pos[2] - (south - 64.0f) / 128.0f;
+                    UT_ASSERT(tx - floorf(tx) > 0.15f && tx - floorf(tx) < 0.86f);
+                    UT_ASSERT(tz - floorf(tz) > 0.15f && tz - floorf(tz) < 0.86f);
+                }
             }
         }
         /* Nine squares of it, each the shade and three crowns of five
@@ -501,6 +530,7 @@ int run_scene3d_ground_counts(void) {
         UT_ASSERT(roof >= 9 * (4 + 3 * 15));
         UT_ASSERT(unshadowed >= 9 * 4 + 3 * 15 && unshadowed < roof);
         UT_ASSERT(leaves > 0);
+        UT_ASSERT(far > 0);
         UT_ASSERT(tufts > 0 && tufts <= 256 * 21 * 3 / 4);
         free(wood);
     }

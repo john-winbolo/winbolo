@@ -736,6 +736,10 @@ typedef struct Scene3dGpuStats {
  * gets fewer effects and no camera shake. */
 void scene3dGpuSetMarks(Scene3dGpu *gpu, bool on);
 
+/* Whether the wind moves trees and ground cover: the player's setting. On
+ * unless set; off, they stand still. Flags fly either way. */
+void scene3dGpuSetWind(Scene3dGpu *gpu, bool on);
+
 /* Which entity state the drawer asks and tells those things. NULL, which is
  * how a drawer starts, is the one the process keeps; a view that builds its
  * placements with a state of its own (scene3d_entities.h) names it here once,

@@ -30,9 +30,9 @@ cbuffer VertexUniforms : register(b0, space1) {
                       scene3d_gpu.h), z the gun's recoil 0..1, w how hard a
                       boat is pushing through the water 0..1 */
   float4   uClock; /* x: the time in seconds; y: a scale on how far the wind
-                      sways trees, ground cover and flags, always 1 (nothing
-                      sets the wind's strength; smoke drifts on the CPU and
-                      does not read it);
+                      moves trees and ground cover, 1 with the player's wind
+                      setting on and 0 with it off (flags fly either way;
+                      smoke drifts on the CPU and does not read it);
                       z: the water's own time, as the fragment shader's
                       uShadow.z; w: 1 leaves out the spare trees */
   float4   uEye;   /* xyz: the eye, in world space; w: how far from it a
@@ -253,6 +253,53 @@ float floodFill(float age) {
   return 1.0 + (fill - 1.0) * rest;
 }
 
+/* How far the top of a tree's crown is moved by the wind, in squares, and
+ * where a gust starts and is at its full: the same as scene3dTreeWind and
+ * scene3dWindGust in scene3d_tree_wind.c work them out. The two must stay
+ * the same. */
+#define TREE_SWAY 0.20      /* SCENE3D_TREE_SWAY */
+#define WIND_GUST_LOW 0.28  /* SCENE3D_WIND_GUST_LOW */
+#define WIND_GUST_HIGH 0.80 /* SCENE3D_WIND_GUST_HIGH */
+
+/* How hard a gust blows at `foot` at time `t`: 0 in the calm between gusts,
+ * which is most of the time, rising to 1 as a gust passes and falling back.
+ * Gusts are bands that run downwind, west and a little north, at about one
+ * square a second, so neighbouring trees and grass move together and then
+ * rest together. Two swells of different times add up to it, so no gust is
+ * quite like the one before. */
+float windGust(float t, float2 foot) {
+  float along = foot.x * 0.95 + foot.y * 0.32;
+  float across = foot.x * 0.32 - foot.y * 0.95;
+  float swell = 0.65 * sin(t * 0.47 + along * 0.3) +
+                0.35 * sin(t * 0.29 + along * 0.17 + across * 0.13 + 2.1);
+  return smoothstep(WIND_GUST_LOW, WIND_GUST_HIGH, swell);
+}
+
+/* The wind on a tree whose trunk meets the ground at `foot`, at time `t`:
+ * how far its crown's top (a vertex carrying 1) is moved east and south. In
+ * the calm it stands still, leaning downwind a little. As a gust passes
+ * (windGust) it leans further downwind and sways to and fro and from side to
+ * side in a time of its own, then settles. A tree's own time is worked out
+ * from where its foot is (`anchored`) with no more than a gentle slope,
+ * never a hash: the foot a vertex reads back is a 256th of a square out
+ * either way, and a hash of it could split one tree into parts that move
+ * apart. Leaves that do not say where their foot is all keep the one
+ * time. */
+float2 treeWind(float t, float2 foot, bool anchored) {
+  float2 wind = float2(-0.95, -0.32);
+  float2 across = float2(0.32, -0.95);
+  float gust = windGust(t, foot);
+  float own = anchored ? foot.x * 5.3 + foot.y * 7.9 +
+                             2.0 * sin(foot.x * 2.3 - foot.y * 3.1) +
+                             1.7 * sin(foot.y * 4.1 + foot.x * 1.3)
+                       : 0.0;
+  float to = 0.75 * sin(t * 1.9 + own) + 0.25 * sin(t * 3.1 + own * 1.7);
+  float side = sin(t * 1.47 + own * 1.3 + 1.3);
+  return (wind * (0.10 + gust * (0.38 + 0.22 * to)) +
+          across * (0.18 * side * gust)) *
+         TREE_SWAY;
+}
+
 VertexOutput main(VertexInput input) {
   VertexOutput output;
   /* Ground built round a crater filling with water carries a mark in the
@@ -426,6 +473,18 @@ VertexOutput main(VertexInput input) {
   bool canopy = material > 14.5 && material < 15.5;
   bool leaves = material > 8.5 && material < 9.5;
   if (leaves || (material > 12.5 && material < 13.5) || canopy) {
+    /* Where the tree's trunk meets the ground, for the wind below, taken
+     * before anything moves the vertex: a whole tree, its far crown and a
+     * crown in a forest's middle all say it beside their material
+     * (SCENE3D_LEAF_ANCHOR), so all three move alike. Leaves that do not
+     * say it take where they are. */
+    float treeEast = floor(anchor / 128.0);
+    float treeSouth = anchor - treeEast * 128.0;
+    bool treeAnchored = treeEast > 0.5;
+    float2 treeFoot = treeAnchored
+        ? world.xz - float2((treeEast - 64.0) / 128.0,
+                            (treeSouth - 64.0) / 128.0)
+        : world.xz;
     /* SCENE3D_CARRY_NO_SHADOW is for whoever sorts the triangles. */
     if (canopy && carried > 3.5) {
       carried -= 4.0;
@@ -485,15 +544,13 @@ VertexOutput main(VertexInput input) {
         }
       }
     }
-    /* Leaves, whole, as they are drawn far off, or in a forest's middle: the
-     * wind leans a crown one way and back, more the higher up it is, in
-     * gusts that cross the map. Squares are small numbers, so the sines here
-     * are of small numbers too. */
-    float t = uClock.x;
-    float gust = 0.6 + 0.4 * sin(t * 0.31 + world.x * 0.11 + world.z * 0.07);
-    float2 lean = float2(sin(t * 1.7 + world.x * 0.9 + world.z * 0.5),
-                         cos(t * 1.3 + world.x * 0.4 - world.z * 0.8));
-    world.xz += lean * (carried * 0.045 * gust * uClock.y);
+    /* Leaves, whole, as they are drawn far off, or in a forest's middle,
+     * moved by the wind (treeWind, above) by as much as the vertex carries:
+     * the crown's top most and the foot not at all. Every vertex of a tree,
+     * whole or far, has the same foot and so moves with the others, and
+     * nothing jumps where the one form gives way to the other. */
+    world.xz += treeWind(uClock.x, treeFoot, treeAnchored) *
+                (carried * uClock.y);
   } else if (material > 15.5 && material < 16.5) {
     /* Small things on the ground shrink into it over the last part of the
      * way to uMore.x, each to a point just under its foot: where that is
@@ -502,11 +559,11 @@ VertexOutput main(VertexInput input) {
     float east = floor(anchor / 128.0);
     float south = anchor - east * 128.0;
     /* Grass, reeds, flowers, ferns and bushes at ultra quality carry 8 more
-     * (U_TUFT_SWAY in scene3d_ground.c): the wind sways them, in gusts that
-     * run across the field the way the clouds drift, each stem in its own
-     * time as a hash of where its foot is says, and the more the higher the
-     * vertex stands over its foot. The time alone moves it, so a frame
-     * drawn at the same time is drawn the same. */
+     * (U_TUFT_SWAY in scene3d_ground.c): the wind sways them in the gusts
+     * that move the trees, each stem in its own time as a hash of where its
+     * foot is says, and the more the higher the vertex stands over its
+     * foot. The time alone moves it, so a frame drawn at the same time is
+     * drawn the same. */
     bool sways = carried > 7.5;
     float3 swayBy = float3(0.0, 0.0, 0.0);
     if (sways) {
@@ -521,18 +578,17 @@ VertexOutput main(VertexInput input) {
       h ^= h >> 13;
       float own = (float)(h & 1023u) / 1023.0;
       float t = uClock.x;
-      /* Gusts: a slow swell that runs downwind, west and a little north,
-       * over a few squares, and a quicker flutter of each stem's own. */
-      float along = foot2.x * 0.95 + foot2.y * 0.32;
-      float gust = 0.5 + 0.5 * sin(t * 0.83 + along * 0.9);
-      gust = gust * gust;
-      float flutter = sin(t * 2.9 + own * 6.2832) * (0.35 + 0.65 * gust);
+      /* The trees' gusts (windGust): in the calm a stem stands still,
+       * leaning downwind a little; as a gust passes it bends further and
+       * flutters in a time of its own, then settles. */
+      float gust = windGust(t, foot2);
+      float flutter = sin(t * 2.9 + own * 6.2832);
       float side = sin(t * 2.3 + own * 4.1 + 1.3);
       float bend = carried * uClock.y;
       float2 wind = float2(-0.95, -0.32);
       float2 across = float2(0.32, -0.95);
-      float2 push = wind * (0.10 + 0.32 * gust + 0.10 * flutter) +
-                    across * (0.07 * side * (0.4 + 0.6 * gust));
+      float2 push = wind * (0.10 + gust * (0.30 + 0.08 * flutter)) +
+                    across * (0.06 * side * gust);
       /* Bent over, a stem stands a little lower. */
       swayBy = float3(push.x * bend, -dot(push, push) * bend * 0.6,
                       push.y * bend);
@@ -604,11 +660,12 @@ VertexOutput main(VertexInput input) {
         }
       }
     }
-    /* Cloth: a wave runs along a flag from its pole, which stays still. */
+    /* Cloth: a wave runs along a flag from its pole, which stays still. A
+     * flag flies whatever the wind setting (uClock.y) says. */
     float t = uClock.x;
     float wave = sin(t * 7.0 - carried * 24.0 + world.x * 1.3);
-    world.z += wave * carried * 0.32 * uClock.y;
-    world.y += cos(t * 5.0 - carried * 17.0) * carried * 0.10 * uClock.y;
+    world.z += wave * carried * 0.32;
+    world.y += cos(t * 5.0 - carried * 17.0) * carried * 0.10;
   }
   /* A boat or a mine moored in the ground rides the swell at ultra quality:
    * its vertices are marked by a fraction added to their tag

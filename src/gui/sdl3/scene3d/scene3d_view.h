@@ -388,6 +388,10 @@ void scene3dViewSetWorldStep(Scene3dView *v, float seconds);
  * set; a view a map is edited in turns them off. */
 void scene3dViewSetBirds(Scene3dView *v, bool on);
 
+/* Whether the wind moves trees and ground cover: the player's wind setting.
+ * On unless set; off, they stand still. Flags fly either way. */
+void scene3dViewSetWind(Scene3dView *v, bool on);
+
 /* Whether a damaged tank gives off smoke and fire. On unless set; off, the
  * damage it is given still shows the tank being hit. */
 void scene3dViewSetHurtSmoke(Scene3dView *v, bool on);

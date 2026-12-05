@@ -170,6 +170,8 @@ int run_view3d_detail_prefs(void);
 int run_view3d_detail_custom_pick(void);
 int run_view3d_detail_bench_custom(void);
 int run_view3d_detail_samples(void);
+int run_view3d_detail_wind_prefs(void);
+int run_view3d_detail_wind_not_custom(void);
 int run_join_running_phase_not_lobby(void);
 int run_lobby_settings_codec_and_apply(void);
 /* The scenario the settings event names, onto the ClientSim and back out
@@ -6224,6 +6226,12 @@ int run_scene3d_ground_mine_cross(void);
 int run_scene3d_swell_mark_sea(void);
 int run_scene3d_swell_sea_of(void);
 int run_scene3d_swell_sea_marks(void);
+/* The wind on a tree's crown (test_scene3d_tree_wind.c). */
+int run_scene3d_tree_wind_moves(void);
+int run_scene3d_tree_wind_rests(void);
+int run_scene3d_tree_wind_limits(void);
+int run_scene3d_tree_wind_neighbours(void);
+int run_scene3d_tree_wind_wrap(void);
 /* A crater filling with water at ultra quality (test_scene3d_flood.c). */
 int run_scene3d_flood_local(void);
 int run_scene3d_flood_sides(void);

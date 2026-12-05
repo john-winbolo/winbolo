@@ -95,6 +95,15 @@ void view3dQualityInEffect(const View3dQuality *q, bool tankMotion,
 void view3dQualityRead(View3dQuality *q);
 void view3dQualityWrite(const View3dQuality *q);
 
+/* The player's wind setting: whether the wind moves the trees and the
+ * ground cover in every 3D view (flags fly either way). Kept under [WINDOW]
+ * as "3D View Wind", Yes or No; no key, or anything but No, reads as on. It
+ * is a matter of taste and not one of the quality's values: no quality
+ * changes it, and it never makes the quality read as Custom. */
+#define VIEW3D_WIND_KEY "3D View Wind"
+bool view3dWindRead(void);
+void view3dWindWrite(bool on);
+
 /* The key a Custom value is kept under, or NULL for a value that is not one
  * of Custom's. */
 const char *view3dDetailKey(int which);

@@ -60,7 +60,9 @@
  *  view goes, where clouds lie under the eye. --no-clouds
  *  leaves the clouds on their sheet out, under the eye and
  *  overhead, and --no-overhead only those overhead, as the
- *  view's two cloud settings do. --heading
+ *  view's two cloud settings do. --no-wind stands the trees
+ *  and ground cover still, as the view's wind setting off
+ *  does; flags fly either way. --heading
  *  turns the tank the camera follows (0..255, 0 is north).
  *  --scene pills stands pillboxes on each ground a pillbox
  *  can be put down on, drawn as that ground, round a tank
@@ -2488,12 +2490,16 @@ typedef struct Options {
   uint32_t    frameFlags; /* SCENE3D_FRAME_* bits added to the frame's */
   bool        noClouds;   /* no clouds on their sheet, as the view's clouds
                              setting off */
+  bool        noWind;     /* trees and ground cover stand still, as the
+                             view's wind setting off */
   float       lightBearing; /* where the map scenes' light comes from, in
                                degrees clockwise from north */
   bool        noOverhead; /* none overhead, as the view's overhead clouds
                              setting off */
   int         frames;     /* draw the scene this many times and print how
                              long one took */
+  int         windFrames; /* draw the still this many times more, --step
+                             apart, to out-000.png and on */
   bool        noAhead;    /* a play builds no model before it is drawn */
   int         worst;      /* print the play's or the frames' this many
                              longest frames and what each spent its time
@@ -2653,6 +2659,7 @@ static int usage(void) {
           "                   [--heading 0..255] [--time seconds]\n"
           "                   [--all-live] [--tiles] [--plain]\n"
           "                   [--no-beams] [--no-clouds] [--no-overhead]\n"
+          "                   [--no-wind]\n"
           "                   [--light-bearing degrees]\n"
           "                   [--out file.png]\n"
           "                   [--size WxH]\n"
@@ -2672,6 +2679,9 @@ static int usage(void) {
           "       as grass\n"
           "       --chunks prints each ground chunk's triangles\n"
           "       --quality low|medium|high|ultra; --frames N times N frames;\n"
+          "       --wind-frames N draws the still N times more, the clock\n"
+          "       moving on by --step each time and nothing else, to\n"
+          "       out-000.png and on, to watch the wind and the water\n"
           "       --detail name=level[,name=level...] changes the\n"
           "       quality's values one by one (scene3d_detail.h), each\n"
           "       by its level from 0: antialiasing (0-3 for 1, 2, 4\n"
@@ -2898,9 +2908,11 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->detailText = NULL;
   o->frameFlags = 0;
   o->noClouds = false;
+  o->noWind = false;
   o->noOverhead = false;
   o->lightBearing = SCENE3D_LIGHT_BEARING;
   o->frames = 0;
+  o->windFrames = 0;
   o->worst = 0;
   o->noAhead = false;
   o->play = 0;
@@ -3016,6 +3028,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--no-clouds") == 0) {
       o->noClouds = true;
+      continue;
+    }
+    if (strcmp(arg, "--no-wind") == 0) {
+      o->noWind = true;
       continue;
     }
     if (strcmp(arg, "--no-overhead") == 0) {
@@ -3418,6 +3434,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->pauseFrames = atoi(value) > 0 ? atoi(value) : 0;
     } else if (strcmp(arg, "--frames") == 0) {
       o->frames = atoi(value);
+    } else if (strcmp(arg, "--wind-frames") == 0) {
+      o->windFrames = atoi(value) > 0 ? atoi(value) : 0;
     } else if (strcmp(arg, "--ground-threads") == 0) {
       o->groundThreads = atoi(value);
     } else if (strcmp(arg, "--drawers") == 0) {
@@ -7599,6 +7617,25 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
              (double)(SDL_GetTicksNS() - began) / 1.0e6 / (double)o->frames,
              o->frames);
     }
+    if (ok && o->windFrames > 0 && o->play == 0) {
+      /* The same picture at later times: the clock alone moves on, so what
+       * changes is what moves by it (the wind in the trees and grass, flags,
+       * the water). */
+      char path[1024];
+      size_t stem = strlen(o->out);
+      float from = frame.time;
+      if (stem > 4 && strcmp(o->out + stem - 4, ".png") == 0) stem -= 4;
+      ok = stem <= sizeof path - 16;
+      for (int i = 0; ok && i < o->windFrames; i++) {
+        frame.time = from + (float)i * o->playStep;
+        memcpy(path, o->out, stem);
+        snprintf(path + stem, sizeof path - stem, "-%03d.png", i);
+        ok = mapSceneDraw(gpu, target, &scene, &frame) &&
+             scene3dGpuTargetReadPixels(gpu, target, rgbaOut) &&
+             stbi_write_png(path, o->width, o->height, 4, rgbaOut,
+                            o->width * 4) != 0;
+      }
+    }
     Scene3dGpuStats stats;
     scene3dGpuFrameStats(gpu, &stats);
     printf("scene: %u triangles built, %d models; drawn %u triangles in %d "
@@ -7910,6 +7947,7 @@ int main(int argc, char **argv) {
   }
   Scene3dGpuTarget *target =
       gpu != NULL ? scene3dGpuTargetCreate(gpu, o.width, o.height) : NULL;
+  scene3dGpuSetWind(gpu, !o.noWind);
 
   Scene3dMesh solid = {0}, sheet = {0}, sprite = {0}, shadow = {0};
   Scene3dGpuMesh *solidGpu = NULL, *sheetGpu = NULL, *spriteGpu = NULL,

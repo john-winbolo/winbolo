@@ -2388,6 +2388,13 @@ static void view3dSkySection() {
         gameFrontSaveCurrentPrefs();
     }
     ImGui::EndDisabled();
+    /* A matter of taste, not of cost: no quality sets it. */
+    bool wind = (bool)gameFrontView3dWind;
+    if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_3D_WIND), &wind,
+                            langGetText(STR_DLGSETTINGS_3D_WIND_TIP))) {
+        gameFrontView3dWind = wind;
+        gameFrontSaveCurrentPrefs();
+    }
     const bool smokes = detail.effects > SCENE3D_EFFECTS_LOW;
     bool tankSmoke = (bool)gameFrontView3dTankSmoke;
     if (settingsRowCheckbox("Smoke from my tank when damaged", &tankSmoke,

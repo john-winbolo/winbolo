@@ -109,9 +109,9 @@
 #define SCENE3D_BACKDROP_SEA_LEVEL (-0.10f)
 
 /* 200 pi seconds, about ten and a half minutes. The vertex shader's rates
- * (0.31, 1.3, 1.7, 5 and 7 radians a second) are all whole hundredths, so
- * each makes a whole number of turns in it. A rate added to
- * scene3d.vert.hlsl must be a whole hundredth too. */
+ * (0.29, 0.47, 0.83, 1.47, 1.9, 2.3, 2.9, 3.1, 5 and 7 radians a second)
+ * are all whole hundredths, so each makes a whole number of turns in it. A
+ * rate added to scene3d.vert.hlsl must be a whole hundredth too. */
 #define SCENE3D_SWAY_PERIOD 628.3185307179586
 
 /* The most things that push small things on the ground aside a frame at
@@ -124,10 +124,10 @@ typedef struct Scene3dVertexUniforms {
   float viewProj[16];
   float model[16];
   float anim[4];  /* the draw's own motion: SCENE3D_ANIM_* */
-  float clock[4]; /* the time, how far the wind sways trees, ground cover
-                     and flags (always 1: see where it is set), the water's
-                     own time (the fragment shader's shadow[2], unwrapped), 1
-                     to leave out the spare trees */
+  float clock[4]; /* the time, how far the wind moves trees and ground
+                     cover (1, or 0 with the wind turned off: see where it is
+                     set), the water's own time (the fragment shader's
+                     shadow[2], unwrapped), 1 to leave out the spare trees */
   float eye[4];   /* the eye, and the distance at which a whole tree has
                      shrunk away into what stands in for it; 0 for none */
   float more[4];  /* x: the distance at which the small things on the ground
@@ -619,6 +619,8 @@ struct Scene3dGpu {
                                              part of the way */
   bool                    fewerTrees;     /* leave out the spare part of what
                                              stands in for detail */
+  bool                    windOff;        /* trees and ground cover stand
+                                             still (scene3dGpuSetWind) */
   float                   tuftDistance;   /* the small things on the ground
                                              are drawn nearer than this; 0
                                              for not at all */
@@ -3924,12 +3926,12 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
    * wrap. */
   gpu->vertexUniforms.clock[0] =
       (float)SDL_fmod((double)fu->shadow[2], SCENE3D_SWAY_PERIOD);
-  /* The sway's scale. Nothing sets how hard the wind blows (no skin key,
-   * setting or weather), so it is always the shader's own amount. Smoke,
-   * dust and leaves drift by FX_WIND_X and FX_WIND_Z of scene3d_entities.c
-   * and chimney smoke by SCENE3D_CHIMNEY_WIND_* of scene3d_chimney.h, on the
+  /* The wind on trees and ground cover: the shader's own amount, or none
+   * with the player's wind setting off. Flags fly either way. Smoke, dust
+   * and leaves drift by FX_WIND_X and FX_WIND_Z of scene3d_entities.c and
+   * chimney smoke by SCENE3D_CHIMNEY_WIND_* of scene3d_chimney.h, on the
    * CPU, and none of them reads this. */
-  gpu->vertexUniforms.clock[1] = 1.0f;
+  gpu->vertexUniforms.clock[1] = gpu->windOff ? 0.0f : 1.0f;
   gpu->vertexUniforms.clock[2] = fu->shadow[2];
   gpu->vertexUniforms.clock[3] = gpu->fewerTrees ? 1.0f : 0.0f;
   /* A whole tree has shrunk into its far crown by the distance at which it
@@ -5622,6 +5624,12 @@ void scene3dGpuSetEntities(Scene3dGpu *gpu, Scene3dEntityState *state) {
     gpu->entities = state;
     /* Another state's marks: its revisions are not this one's. */
     gpu->marksRevision = 0xFFFFFFFFu;
+  }
+}
+
+void scene3dGpuSetWind(Scene3dGpu *gpu, bool on) {
+  if (gpu != NULL) {
+    gpu->windOff = !on;
   }
 }
 

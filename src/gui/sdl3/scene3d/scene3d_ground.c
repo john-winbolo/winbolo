@@ -8465,6 +8465,13 @@ static uint32_t utVert(UTree *t, const float p[3], const float n[3],
       v->tag[1] = canopyCarry(above - ROOF_SCRUB_HEIGHT) + t->carry;
       break;
   }
+  /* A far crown and a crown in a roof say where the trunk is too, so the
+     wind moves them in the time of the whole tree they stand for
+     (scene3d.vert.hlsl). */
+  if (t->form != UT_WHOLE && !t->lying) {
+    v->tag[0] += SCENE3D_LEAF_ANCHOR(v->pos[0] - t->foot[0],
+                                     v->pos[2] - t->foot[2]);
+  }
   lit = v->normal[0] * t->sun[0] + v->normal[2] * t->sun[1];
   for (c = 0; c < 3; c++) {
     float x = rgb[c] * (1.0f + sunny * lit);
@@ -10085,8 +10092,13 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
                              tree[t].heading, scale, tint)) {
       return false;
     }
+    /* Each crown says where its trunk is, so the wind moves it in its
+       tree's own time (scene3d.vert.hlsl). */
     for (v = from; v < dest->vertCount; v++) {
-      dest->verts[v].tag[0] = SCENE3D_MATERIAL_CANOPY;
+      dest->verts[v].tag[0] =
+          SCENE3D_MATERIAL_CANOPY +
+          SCENE3D_LEAF_ANCHOR(dest->verts[v].pos[0] - ((float)mx + fx),
+                              dest->verts[v].pos[2] - ((float)my + fz));
       dest->verts[v].tag[1] =
           canopyCarry(dest->verts[v].pos[1] - y - ROOF_SCRUB_HEIGHT) +
           (rim ? 0.0f : SCENE3D_CARRY_NO_SHADOW);
@@ -10155,6 +10167,16 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
       float dx = vert->pos[0] - ((float)mx + fx);
       float dz = vert->pos[2] - ((float)my + fz);
       vert->tag[0] += SCENE3D_LEAF_ANCHOR(dx, dz);
+    }
+    /* So does each vertex of its far crown, so the wind moves the two in
+       the same time and nothing jumps where one gives way to the other. */
+    for (v = whole; v < dest->vertCount; v++) {
+      Scene3dVertex *vert = &dest->verts[v];
+      if (SCENE3D_VERTEX_NAMED(vert) &&
+          vert->tag[0] == SCENE3D_MATERIAL_LEAVES_FAR) {
+        vert->tag[0] += SCENE3D_LEAF_ANCHOR(vert->pos[0] - ((float)mx + fx),
+                                            vert->pos[2] - ((float)my + fz));
+      }
     }
     /* A square's third tree is spare: a frame at low quality leaves it
        out. */

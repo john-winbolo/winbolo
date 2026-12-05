@@ -1397,6 +1397,9 @@ static void loadPreferences(void) {
     }
     lv_platform_config_get_string("LOGVIEWER", "3D View Tank Smoke", "Yes", line, sizeof(line));
     lv_view3dSetTankSmoke(tolower((unsigned char)line[0]) == 'y');
+    /* And the wind in the trees and ground cover. */
+    lv_platform_config_get_string("WINDOW", "3D View Wind", "Yes", line, sizeof(line));
+    lv_view3dSetWind(tolower((unsigned char)line[0]) != 'n');
 #endif
 
     /* Tank Centred */

@@ -3159,6 +3159,8 @@ static const LangEntry langTable[] = {
     {4050, "The 3D view cannot be drawn with this graphics driver."},
     {4051, "Flags on tanks"},
     {4052, "Each tank flies its player's country flag on its aerial, or the bot chip for a bot. Off, or for a player whose country is not known, the tank flies a pennant in its team colour."},
+    {4305, "Wind in the trees and grass"},
+    {4306, "Trees, and the grass, reeds and flowers on the ground, lean and sway in a gentle wind that gusts across the map. Off, they stand still. Flags fly either way. No quality setting changes it. The Log Viewer follows this too."},
     {4053, "3D (Experimental)"},
     {4054, "View"},
     {4055, "Camera"},

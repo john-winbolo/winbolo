@@ -4142,6 +4142,12 @@ void scene3dViewSetBirds(Scene3dView *v, bool on) {
   }
 }
 
+void scene3dViewSetWind(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    scene3dGpuSetWind(v->gpu, on);
+  }
+}
+
 void scene3dViewSetHurtSmoke(Scene3dView *v, bool on) {
   if (v != NULL) {
     scene3dEntitiesSetHurtSmokeIn(v->entities, on);

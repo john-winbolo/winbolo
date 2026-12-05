@@ -3915,6 +3915,8 @@
 #define STR_MAPPREVIEW_3D_NEVER                  4050
 #define STR_DLGSETTINGS_3D_TANK_FLAGS            4051
 #define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4052
+#define STR_DLGSETTINGS_3D_WIND                  4305
+#define STR_DLGSETTINGS_3D_WIND_TIP              4306
 /* The Settings dialog's tab for the 3D view, and the headings its settings are
  * grouped under below the quality and the skin. */
 #define STR_DLGSETTINGS_TAB_3D                   4053

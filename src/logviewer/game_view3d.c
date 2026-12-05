@@ -151,6 +151,7 @@ static Scene3dDetail s_detail;
 static bool  s_baseBeams = true;
 static bool  s_clouds = true;
 static bool  s_cloudsOverhead = true;
+static bool  s_wind = true;
 static bool  s_tankSmoke = true;
 /* The camera: where it looks, the followed tank while there is one and the
  * place the viewer left it otherwise, the way it faces, its slide and its
@@ -522,6 +523,10 @@ void lv_view3dSetBaseBeams(bool on) {
 void lv_view3dSetClouds(bool on, bool overhead) {
   s_clouds = on;
   s_cloudsOverhead = overhead;
+}
+
+void lv_view3dSetWind(bool on) {
+  s_wind = on;
 }
 
 bool lv_view3dTankSmoke(void) {
@@ -1129,6 +1134,7 @@ static SDL_Texture *renderScene(int width, int height, float dt, float world) {
   scene3dViewSetBaseBeams(s_view, s_hostOn || s_baseBeams);
   scene3dViewSetClouds(s_view, s_hostOn || s_clouds);
   scene3dViewSetCloudsOverhead(s_view, s_hostOn || s_cloudsOverhead);
+  scene3dViewSetWind(s_view, s_hostOn || s_wind);
   scene3dViewSetFocus(s_view, s_cam.x, s_cam.y, s_cam.heading);
   /* Turned down over the 2D map's middle, at its square size, through the
      change to it (lv_view3dHandoverFrame). */

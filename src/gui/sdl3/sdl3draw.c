@@ -3301,6 +3301,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
                             ? gameFrontView3dQuality
                             : SCENE3D_VIEW_QUALITY_HIGH);
   scene3dViewSetDetail(gScene3dView, &detail);
+  scene3dViewSetWind(gScene3dView, gameFrontView3dWind);
   const bool markers = !gScene3dPhoto.on || gScene3dPhoto.markers;
   scene3dViewSetBaseBeams(gScene3dView,
                           gameFrontView3dHudBaseBeams && markers);

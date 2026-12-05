@@ -3444,6 +3444,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_reveal.c
     src/gui/sdl3/scene3d/scene3d_flags.c
     src/gui/sdl3/scene3d/scene3d_swell.c
+    src/gui/sdl3/scene3d/scene3d_tree_wind.c
     src/gui/sdl3/scene3d/scene3d_flood.c
     src/gui/sdl3/scene3d/scene3d_swamp.c
     src/gui/sdl3/scene3d/scene3d_settle.c
@@ -5866,6 +5867,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_flags.c
     tests/unit/test_scene3d_tank_flag.c
     tests/unit/test_scene3d_swell.c
+    tests/unit/test_scene3d_tree_wind.c
     tests/unit/test_scene3d_road_mines.c
     tests/unit/test_scene3d_mine_cross.c
     tests/unit/test_scene3d_flood.c
@@ -6124,6 +6126,8 @@ set(_unit_test_names
     view3d_detail_custom_pick
     view3d_detail_bench_custom
     view3d_detail_samples
+    view3d_detail_wind_prefs
+    view3d_detail_wind_not_custom
     join_running_phase_not_lobby
     lobby_settings_codec_and_apply
     lobby_settings_scenario_apply
@@ -9402,6 +9406,11 @@ set(_unit_test_names
     scene3d_swell_mark_sea
     scene3d_swell_sea_of
     scene3d_swell_sea_marks
+    scene3d_tree_wind_moves
+    scene3d_tree_wind_rests
+    scene3d_tree_wind_limits
+    scene3d_tree_wind_neighbours
+    scene3d_tree_wind_wrap
     scene3d_flood_local
     scene3d_flood_sides
     scene3d_flood_times

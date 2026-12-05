@@ -342,6 +342,7 @@ static bool viewDraw(TurntableView *tv, int side, float heading) {
   if (dt > 0.25f) dt = 0.25f;
   tv->lastNs = now;
   scene3dViewSetQuality(tv->view, turntableQuality());
+  scene3dViewSetWind(tv->view, gameFrontView3dWind);
   scene3dViewSetSlide(tv->view, TURNTABLE_SLIDE);
   scene3dViewSetZoom(tv->view, TURNTABLE_ZOOM);
   scene3dViewSetFocus(tv->view, s.cx, s.cy, heading);

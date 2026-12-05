@@ -473,6 +473,7 @@ bool  gameFrontView3dHudPillArmour = TRUE;
 bool  gameFrontView3dHudBaseBeams = TRUE;
 bool  gameFrontView3dGrid = TRUE;
 bool  gameFrontView3dShake = TRUE;
+bool  gameFrontView3dWind = TRUE;
 bool  gameFrontView3dNorthUp = FALSE;
 float gameFrontView3dTopAngle = VIEW3D_TOP_ANGLE_MAX;
 float gameFrontView3dTurnTime = VIEW3D_TURN_TIME_DEFAULT;
@@ -5762,6 +5763,7 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
     view3dQualityRead(&quality);
     gameFrontView3dQualityPut(&quality);
     autoQualityLastRead(&gameFrontView3dCheck);
+    gameFrontView3dWind = view3dWindRead();
   }
 #else
   prefsGetString("WINDOW", "3D View Quality", "1", buff, FILENAME_MAX);
@@ -6470,6 +6472,7 @@ void gameFrontFlushWindowSettings(void) {
     gameFrontView3dQualityGet(&quality);
     view3dQualityWrite(&quality);
     autoQualityLastWrite(&gameFrontView3dCheck);
+    view3dWindWrite(gameFrontView3dWind);
   }
 #else
   intToStr(gameFrontView3dQuality, buff, sizeof(buff));

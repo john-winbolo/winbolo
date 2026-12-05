@@ -36,6 +36,11 @@
  *                                 and its values listed under the results.
  *   - view3d_detail_samples:      anti-aliasing the graphics card cannot do
  *                                 falls to the most it can.
+ *   - view3d_detail_wind_prefs:   the wind setting written and read back,
+ *                                 on with no key.
+ *   - view3d_detail_wind_not_custom: the wind setting off leaves every
+ *                                 level reading as itself, never as Custom,
+ *                                 with the same values.
  */
 
 #include <stdio.h>
@@ -303,7 +308,80 @@ int run_view3d_detail_prefs(void) {
   return 0;
 }
 
+int run_view3d_detail_wind_prefs(void) {
+  char path[1024];
+  UT_ASSERT(utScratchPath(path, sizeof path, "prefs.json"));
+  cleanup(path);
+
+  /* No key: on. */
+  prefsInit(path);
+  UT_ASSERT(view3dWindRead());
+  /* Off written and read back from the file, then on again. */
+  view3dWindWrite(false);
+  prefsShutdown();
+  prefsInit(path);
+  UT_ASSERT(!view3dWindRead());
+  char buff[16];
+  prefsGetString("WINDOW", VIEW3D_WIND_KEY, "", buff, sizeof buff);
+  UT_ASSERT_MSG(strcmp(buff, "No") == 0, "kept as %s", buff);
+  view3dWindWrite(true);
+  prefsShutdown();
+  prefsInit(path);
+  UT_ASSERT(view3dWindRead());
+  /* No in any case is off; anything else is on. */
+  UT_ASSERT(prefsSetString("WINDOW", VIEW3D_WIND_KEY, "no"));
+  UT_ASSERT(!view3dWindRead());
+  UT_ASSERT(prefsSetString("WINDOW", VIEW3D_WIND_KEY, "x"));
+  UT_ASSERT(view3dWindRead());
+  prefsShutdown();
+  cleanup(path);
+  return 0;
+}
+
+int run_view3d_detail_wind_not_custom(void) {
+  char path[1024];
+  UT_ASSERT(utScratchPath(path, sizeof path, "prefs.json"));
+  /* It is not one of Custom's values. */
+  for (int i = 0; i < SCENE3D_DETAIL_COUNT; i++) {
+    const char *key = view3dDetailKey(i);
+    UT_ASSERT(key == NULL || strcmp(key, VIEW3D_WIND_KEY) != 0);
+  }
+  for (int level = SCENE3D_PRESET_LOW; level <= SCENE3D_PRESET_ULTRA;
+       level++) {
+    cleanup(path);
+    prefsInit(path);
+    View3dQuality q;
+    view3dQualityDefaults(&q);
+    view3dQualityPick(&q, level);
+    view3dQualityWrite(&q);
+    Scene3dDetail before;
+    view3dQualityInEffect(&q, true, true, &before);
+    view3dWindWrite(false);
+    prefsShutdown();
+    prefsInit(path);
+    View3dQuality back;
+    view3dQualityRead(&back);
+    UT_ASSERT(!view3dWindRead());
+    UT_ASSERT_MSG(back.choice == level && back.chosen && !back.customSet,
+                  "level %d read as %d", level, back.choice);
+    Scene3dDetail shown, preset, after;
+    view3dQualityShown(&back, &shown);
+    scene3dDetailPreset(level, &preset);
+    UT_ASSERT_MSG(scene3dDetailSame(&shown, &preset), "level %d", level);
+    view3dQualityInEffect(&back, true, true, &after);
+    UT_ASSERT_MSG(scene3dDetailSame(&before, &after), "level %d", level);
+    prefsShutdown();
+  }
+  cleanup(path);
+  return 0;
+}
+
 #endif /* !_WIN32 */
+
+#ifdef _WIN32
+int run_view3d_detail_wind_prefs(void) { return 0; }
+int run_view3d_detail_wind_not_custom(void) { return 0; }
+#endif
 
 int run_view3d_detail_custom_pick(void) {
   View3dQuality q;
