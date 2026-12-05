@@ -54,7 +54,8 @@ function M.clock(state, info)
   if carry < 1 then state._pff = nil; return end
   local s = state._pff
   if not s then s = { carry = carry }; state._pff = s end
-  if carry < s.carry then s.since = nil end   -- a placement
+  local dropped = carry < s.carry
+  if dropped then s.since = nil end   -- a placement
   s.carry = carry
   local g = state.goal
   -- A placement trip dispatched for a fallback tile: the trip record (made in
@@ -76,14 +77,26 @@ function M.clock(state, info)
   -- (front goal running, attack_pill hold, spike reserve). Wall time from the
   -- first low eval is then "continuously low": no gap pause is needed, as any
   -- eval that sees armour > ARMOUR_LOW or carry < 2 resets it.
+  -- s.low_wait: the wait in force. The first pill waits LOW_ARMOUR_TICKS
+  -- (30 s). A pill placed while the panic was due (the low-armour drop)
+  -- restarts the clock with LOW_ARMOUR_NEXT_TICKS (10 s) for the next pill.
   if carry >= 2 and (info.armour or 40) <= C.ARMOUR_LOW then
+    local now = state.tick or 0
+    local which
     if not s.low_since then
-      s.low_since = state.tick or 0
-      print2(string.format("PLACE_FALLBACK_LOW_ARMOUR_WAIT t=%d armour=%d carry=%d wait_ticks=%d",
-        s.low_since, info.armour or 0, carry, C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS))
+      s.low_wait = C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS
+      which = "first"
+    elseif dropped and now - s.low_since >= s.low_wait then
+      s.low_wait = C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_NEXT_TICKS
+      which = "next"
+    end
+    if which then
+      s.low_since = now
+      print2(string.format("PLACE_FALLBACK_LOW_ARMOUR_WAIT t=%d armour=%d carry=%d wait_ticks=%d wait=%s",
+        now, info.armour or 0, carry, s.low_wait, which))
     end
   else
-    s.low_since = nil
+    s.low_since, s.low_wait = nil, nil
   end
 end
 
@@ -370,23 +383,27 @@ function M.decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, usable,
   local s = state._pff
   if not s or s.front then return nil end
   local now = state.tick or 0
+  -- A bot that still owes focused spike plan tiles keeps its pills for them.
+  -- Checked before s.last is set: the plan hold is held time like the holds
+  -- that return before decide(), so the gap pause below covers it.
+  if vote and vote.my_tiles(state, info) then return nil end
   if s.since and s.last and now - s.last > PLACE_FRONT_FALLBACK_GAP_TICKS then
     s.since = s.since + (now - s.last)
   end
   s.last = now
   if not s.since then s.since = now end
-  -- A bot that still owes focused spike plan tiles keeps its pills for them.
-  if vote and vote.my_tiles(state, info) then return nil end
   local carry = info.carried_pills or 0
   local step, band, ft = M.step_of(state)
-  -- Low armour with >= 2 pills panics only after LOW_ARMOUR_TICKS of it
-  -- (clock() keeps s.low_since): refuel gets the first chance.
+  -- Low armour with >= 2 pills panics only after s.low_wait of it (clock()
+  -- keeps s.low_since / s.low_wait: LOW_ARMOUR_TICKS for the first pill,
+  -- LOW_ARMOUR_NEXT_TICKS after each low-armour drop): refuel gets the first
+  -- chance.
   local low = s.low_since ~= nil
-              and now - s.low_since >= C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS
+              and now - s.low_since >= s.low_wait
   if step == 0 and not low then return nil end
   if low then
     local why = string.format("armour %d<=%d carry %d>=2 low since t=%d (wait %dt)",
-      info.armour or 0, C.ARMOUR_LOW, carry, s.low_since, C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS)
+      info.armour or 0, C.ARMOUR_LOW, carry, s.low_since, s.low_wait)
     local row = panic_row(state, world, info, tmx, tmy, "armour_low", band, ft)
     if row then
       log_line(state, 2, band, carry, ft, row.goal.mx, row.goal.my, why)

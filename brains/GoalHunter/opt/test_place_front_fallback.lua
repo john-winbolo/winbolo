@@ -349,7 +349,7 @@ do
   check("armour 15, carry 2: no panic at t=0", r == nil, r)
   check("  low clock started at 30000", st._pff and st._pff.low_since == 30000,
         st._pff and st._pff.low_since)
-  check("  wait log once", count("^PLACE_FALLBACK_LOW_ARMOUR_WAIT t=30000 armour=15 carry=2 wait_ticks=1500$") == 1,
+  check("  wait log once", count("^PLACE_FALLBACK_LOW_ARMOUR_WAIT t=30000 armour=15 carry=2 wait_ticks=1500 wait=first$") == 1,
         LOG[#LOG])
   local pr, pt = first_panic(st, 31500, LA)
   check("  first panic at t=31500 (1,500 ticks)", pr and pt == 31500, pt)
@@ -395,6 +395,50 @@ do
   check("  panic 1,500 ticks after the new low", pt4 == relow + 1500, pt4)
   check("  two wait logs (one per low spell)", count("PLACE_FALLBACK_LOW_ARMOUR_WAIT") >= 2,
         count("PLACE_FALLBACK_LOW_ARMOUR_WAIT"))
+
+  -- Several pills at low armour (Andrew 2026-12-05): the first goes after
+  -- 1,500 ticks (30 s), each further one 500 ticks (10 s) after the previous
+  -- low-armour drop.
+  check("LOW_ARMOUR_NEXT_TICKS 500", C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_NEXT_TICKS == 500,
+        C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_NEXT_TICKS)
+  LOG = {}
+  local L3 = { armour = 15, carry = 3 }
+  local L2 = { armour = 15, carry = 2 }
+  st = new_state(30000)
+  ev(st, world(), L3)
+  local _, p1 = first_panic(st, 31600, L3)
+  check("3 pills: 1st drop at 1,500 ticks (t=31500)", p1 == 31500, p1)
+  st.tick = 31550
+  ev(st, world(), L2)                       -- the 1st pill is placed
+  check("  drop restarts the low clock at 31550", st._pff.low_since == 31550, st._pff.low_since)
+  check("  next wait 500", st._pff.low_wait == 500, st._pff.low_wait)
+  check("  wait log wait=next", count("^PLACE_FALLBACK_LOW_ARMOUR_WAIT t=31550 armour=15 carry=2 wait_ticks=500 wait=next$") == 1,
+        LOG[#LOG])
+  local p2r = first_panic(st, 32000, L2)
+  check("  2nd not before +500 (none to t=32000)", p2r == nil, p2r)
+  st.tick = 32050
+  p2r = ev(st, world(), L2)
+  check("  2nd at +500 (t=32050)", p2r and p2r.goal._place_fallback_panic == true, p2r)
+  check("  2nd fire log shows the 500 wait",
+        logged("^PLACE_FALLBACK t=32050 step=2 .*low since t=31550 %(wait 500t%)$") ~= nil, LOG[#LOG])
+  -- Armour up resets: the next low spell waits the full 1,500 again.
+  st.tick = 32100
+  ev(st, world(), { armour = 16, carry = 2 })
+  check("armour 16 after a low drop: reset", st._pff.low_since == nil and st._pff.low_wait == nil,
+        st._pff.low_wait)
+  st.tick = 32150
+  ev(st, world(), L2)
+  check("  low again: wait 1500 (first)", st._pff.low_since == 32150 and st._pff.low_wait == 1500,
+        st._pff.low_wait)
+  local _, p3 = first_panic(st, 34000, L2)
+  check("  panic 1,500 ticks after the new low (t=33650)", p3 == 33650, p3)
+  -- A drop during the 30 s wait (not a low-armour drop) does not restart it.
+  st = new_state(30000)
+  ev(st, world(), L3)
+  st.tick = 30500
+  ev(st, world(), L2)
+  check("drop before the panic is due: clock kept (since 30000, wait 1500)",
+        st._pff.low_since == 30000 and st._pff.low_wait == 1500, st._pff.low_since)
 
   st = new_state(30000)
   r = ev(st, world(), { armour = 15, carry = 1 })
@@ -467,6 +511,40 @@ do
   check("gap 100: since unchanged", st._pff.since == 40000, st._pff.since)
   st.tick = 40201; ev(st)
   check("gap 101: since moved by 101", st._pff.since == 40101, st._pff.since)
+end
+
+-- ── 7d. an owed spike plan tile hold pauses the clock ───────────────────
+-- Peer re-review N1 (2026-12-05): decide() returned for vote.my_tiles after
+-- it had set s.last, so the clock ran through the whole plan hold and the
+-- bot could jump to band 8 / panic when the plan ended.
+print("7d. spike plan hold pauses the clock")
+do
+  LOG = {}
+  floor(HIGH_FLOOR)
+  local real = G.spike.vote.my_tiles
+  local owe = false
+  local owed_calls = 0
+  G.spike.vote.my_tiles = function(...) if owe then owed_calls = owed_calls + 1; return true end return real(...) end
+  local st = new_state(30000)
+  ev(st)
+  check("t=0: clock started", st._pff and st._pff.since == 30000, st._pff and st._pff.since)
+  owe = true
+  local any = false
+  while st.tick < 33000 do st.tick = st.tick + 50; if ev(st) then any = true end end
+  check("30 s plan hold: no row", not any)
+  check("  the hold reached decide() (my_tiles asked every eval)", owed_calls >= 59, owed_calls)
+  check("  s.last not moved during the hold", st._pff.last == 30000, st._pff.last)
+  owe = false
+  st.tick = 33050
+  local r = ev(st)
+  check("plan ends: step 0, no row", r == nil, r and r.goal._place_fallback)
+  check("  since moved forward by the gap (33050)", st._pff.since == 33050, st._pff.since)
+  local step, band = PF.step_of(st)
+  check("  band not advanced (step 0)", step == 0 and band == 0, band)
+  r = run_to(st, world(), 33550)
+  check("  500 ticks after the hold: band 2, not 8", r and r.goal._place_fallback == 2,
+        r and r.goal._place_fallback)
+  G.spike.vote.my_tiles = real
 end
 
 -- ── 7c. harvest follow-through on a fallback tile keeps the clock ───────
