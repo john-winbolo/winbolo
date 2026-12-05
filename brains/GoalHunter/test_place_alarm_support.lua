@@ -69,7 +69,14 @@ do
   local seen = false
   for _, n in ipairs(PR.C_NAMES) do if n == "PLACE_ALARM_SUPPORT" then seen = true end end
   check("pool_render C_NAMES has PLACE_ALARM_SUPPORT", seen)
+  seen = false
+  for _, n in ipairs(PR.C_NAMES) do if n == "DEFEND_WD_COUNT_BY_TARGET" then seen = true end end
+  check("pool_render C_NAMES has DEFEND_WD_COUNT_BY_TARGET", seen)
 end
+check("DEFEND_WD_COUNT_BY_TARGET default true", C.DEFEND_WD_COUNT_BY_TARGET == true,
+      C.DEFEND_WD_COUNT_BY_TARGET)
+check("PRESETS.keel DEFEND_WD_COUNT_BY_TARGET = false", C.PRESETS.keel.DEFEND_WD_COUNT_BY_TARGET == false)
+check("PRESETS.mast DEFEND_WD_COUNT_BY_TARGET = false", C.PRESETS.mast.DEFEND_WD_COUNT_BY_TARGET == false)
 
 -- ── Engine stand-ins ─────────────────────────────────────────────────────
 local placeable = function() return true end
@@ -449,6 +456,130 @@ do
   ally(2, "4")
   local on8, _, _, a8 = status(st8(false), world(true), info2(0))
   check("p0 not answering, p2 als=4: counted", on8 == false and a8.wd_als == 1, tostring(on8))
+  AS.init()
+end
+
+-- ── 9. an ally on defend_pill/repair_pill counts by its broadcast target ──
+-- C.DEFEND_WD_COUNT_BY_TARGET (Andrew, 2026-12-05): defend_pill and
+-- repair_pill carry target_id, so init.lua broadcasts `target` and no mx/my.
+-- An ally answering pill #4 that way still counts toward condition 4.
+-- Same 2v2 (R = 1) set-up as section 8, PLACE_ALARM_SUPPORT on (no als).
+print("9. ally defend/repair target counts as a responder")
+do
+  local AS = require("ally_state")
+  local function upv(fn, name)
+    local i = 1
+    while true do
+      local n, v = debug.getupvalue(fn, i)
+      if not n then return nil end
+      if n == name then return v end
+      i = i + 1
+    end
+  end
+  local evidence = upv(upv(G._eval_defend_pill, "eval_defend_pill_alarm") or function() end,
+                       "defend_alarm_evidence")
+  local function info2(pn)
+    local t = info(); t.player_number = pn or 0; t.allies = 0x7; t.num_players = 6
+    return t
+  end
+  local function st9()
+    local st = new_state(true)
+    st.perc.enemy_tanks[1].mx = 129
+    return st
+  end
+  local function ally(pn, goal, target)
+    AS.init()
+    AS.set_info(pn, NOW, { goal = goal, target = target })
+  end
+  local function status(st, inf)
+    local w = world(true)
+    return G.defend_alarm_status(st, w, inf, w.pills[4], NOW, TMX, TMY)
+  end
+
+  -- (a) p1 defend_pill target=4, one attacker: held, counted by target.
+  ally(1, "defend_pill", "4")
+  local on, why, key, a = status(st9(), info2(0))
+  check("defend target=4: alarm off, well_defended", on == false and key == "well_defended",
+        tostring(on) .. "/" .. tostring(key))
+  check("defend target=4: 1 responder via target", a and a.wd_tgt == 1 and a.wd_allies == 1
+        and a.wd_als == 0, a and (tostring(a.wd_tgt) .. "/" .. tostring(a.wd_allies)))
+  check("defend target=4: reject text shows tgt", why == "well_defended(foes 1 <= allies 1 x 1 tgt 1)", why)
+  local chip = evidence and evidence(a) or ""
+  check("defend target=4: al_wd chip shows tgt1", chip:find("al_wd{1/1x1 tgt1 HELD}", 1, true) ~= nil, chip)
+
+  -- (b) knob off: not counted (mx/my only, and there is none).
+  C.DEFEND_WD_COUNT_BY_TARGET = false
+  local on2, _, _, a2 = status(st9(), info2(0))
+  check("knob off: target not counted, alarm ON", on2 == true and a2.wd_tgt == 0 and a2.wd_allies == 0,
+        tostring(on2) .. " tgt=" .. tostring(a2 and a2.wd_tgt))
+  check("knob off: chip unchanged", evidence and evidence(a2):find("al_wd{1/0x1}", 1, true) ~= nil,
+        evidence and evidence(a2))
+  C.DEFEND_WD_COUNT_BY_TARGET = true
+
+  -- (c) target another pill (#1): not counted.
+  ally(1, "defend_pill", "1")
+  local on3, _, _, a3 = status(st9(), info2(0))
+  check("defend target=1: not counted, alarm ON", on3 == true and a3.wd_tgt == 0, tostring(on3))
+
+  -- (d) repair_pill target=4: counted.
+  ally(1, "repair_pill", "4")
+  local on4, _, key4, a4 = status(st9(), info2(0))
+  check("repair target=4: counted, well_defended", on4 == false and key4 == "well_defended"
+        and a4.wd_tgt == 1, tostring(on4))
+
+  -- (e) another goal with target=4 (attack_pill): not counted.
+  ally(1, "attack_pill", "4")
+  local on5, _, _, a5 = status(st9(), info2(0))
+  check("attack_pill target=4: not counted", on5 == true and a5.wd_tgt == 0, tostring(on5))
+
+  -- (f) own slot not counted.
+  ally(0, "defend_pill", "4")
+  local on6, _, _, a6 = status(st9(), info2(0))
+  check("own slot not counted", on6 == true and a6.wd_tgt == 0, tostring(on6))
+
+  -- (g) both on defend_pill #4: the target count stays out (0) for either
+  -- bot, so the pool-2 ally_claimed reject alone decides who keeps it.
+  local mine = { kind = "defend_pill", mx = PMX, my = PMY, target_id = 4, alarm = true,
+                 pill_mx = PMX, pill_my = PMY }
+  ally(1, "defend_pill", "4")
+  local s7 = st9(); s7.goal = mine
+  local on7, _, _, a7 = status(s7, info2(0))
+  check("p0 on defend #4, p1 target=4 (higher): not counted, p0 keeps it",
+        on7 == true and a7.wd_tgt == 0, tostring(on7))
+  ally(0, "defend_pill", "4")
+  local s8 = st9(); s8.goal = mine
+  local on8, _, key8, a8 = status(s8, info2(1))
+  check("p1 on defend #4, p0 target=4 (lower): not counted either, claim decides",
+        on8 == true and a8.wd_tgt == 0, tostring(on8))
+  -- Same while our goal is repair_pill #4.
+  ally(2, "defend_pill", "4")
+  local s9 = st9(); s9.goal = { kind = "repair_pill", mx = PMX, my = PMY, target_id = 4 }
+  local on9, _, _, a9 = status(s9, info2(0))
+  check("p0 on repair #4, p2 target=4 (higher): not counted", on9 == true and a9.wd_tgt == 0,
+        tostring(on9))
+  -- Our goal on ANOTHER pill: a higher player number's claim counts.
+  local s10 = st9(); s10.goal = { kind = "defend_pill", mx = TMX, my = TMY, target_id = 1 }
+  local on10, _, _, a10 = status(s10, info2(0))
+  check("p0 on defend #1, p2 target=4: counted", on10 == false and a10.wd_tgt == 1, tostring(on10))
+
+  -- (h) KEEL clamp: defend_pill_score shares the count, so an en-route ally
+  -- raises this bot's cost for #4 to DEFEND_WELL_DEFENDED_COST (+ tb).
+  local dps = upv(G._eval_defend_pill, "defend_pill_score")
+  check("defend_pill_score reachable", dps ~= nil)
+  if dps then
+    ally(1, "defend_pill", "4")
+    local w = world(true)
+    local okk, ck, bdk = pcall(dps, st9(), w, info2(0), w.pills[4], 10, NOW, TMX, TMY)
+    check("KEEL: ally target=4 -> welldef clamp to 500",
+          okk and bdk and bdk.welldef ~= nil and bdk.welldef.tgt == 1
+          and ck >= (C.DEFEND_WELL_DEFENDED_COST or 500),
+          okk and (tostring(ck) .. " tgt=" .. tostring(bdk and bdk.welldef and bdk.welldef.tgt)) or tostring(ck))
+    C.DEFEND_WD_COUNT_BY_TARGET = false
+    local okn, cn, bdn = pcall(dps, st9(), w, info2(0), w.pills[4], 10, NOW, TMX, TMY)
+    check("KEEL knob off: no welldef clamp", okn and bdn and bdn.welldef == nil,
+          okn and tostring(cn) or tostring(cn))
+    C.DEFEND_WD_COUNT_BY_TARGET = true
+  end
   AS.init()
 end
 
