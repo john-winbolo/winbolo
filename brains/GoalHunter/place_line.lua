@@ -54,9 +54,14 @@ local function targets(world, tgts)
   return t
 end
 
--- The band tile nearest (px, py), or nil.
-function M.centre(world, tgts, px, py)
+-- The band tile nearest (px, py), or nil. fire: nil, or a list of { x, y }
+-- pill tiles; a tile within PILL_FIRE_RANGE (Euclidean, tile centres,
+-- inclusive) of one of them is not a candidate (C.PLACE_LINE_CENTRE_OUT_OF_FIRE).
+function M.centre(world, tgts, px, py, fire)
   tgts = targets(world, tgts)
+  local fr = C.PILL_FIRE_RANGE or 8
+  local fr2 = fr * fr
+  local nf = fire and #fire or 0
   local n = #tgts
   if n == 0 then return nil end
   local r  = C.PLACE_FRONT_TARGET_RANGE or C.PILL_FIRE_RANGE or 8
@@ -96,7 +101,14 @@ function M.centre(world, tgts, px, py)
           local k = y * 256 + x
           if (d2 < best_d2 or (d2 == best_d2 and k < bk)) and not seen[k] then
             seen[k] = true
-            if (cpf.influence_at(x, y) or 0) > 0 and PP.on_front_line(x, y) then
+            local hot = false
+            for j = 1, nf do
+              local f = fire[j]
+              local fx, fy = x - f[1], y - f[2]
+              if fx * fx + fy * fy <= fr2 then hot = true; break end
+            end
+            if not hot and (cpf.influence_at(x, y) or 0) > 0
+               and PP.on_front_line(x, y) then
               best_d2, bx, by, bk = d2, x, y, k
             end
           end
@@ -159,9 +171,78 @@ function M.prep(state, world, info, tmx, tmy, R, wz_mx, wz_my, tgts)
   end
   local box = { x0 = U.mclamp(cx - R), x1 = U.mclamp(cx + R),
                 y0 = U.mclamp(cy - R), y1 = U.mclamp(cy + R),
-                cx = cx, cy = cy, d = d, r = R, tick = state.tick or 0 }
+                cx = cx, cy = cy, d = d, r = R, tick = state.tick or 0,
+                px = px, py = py }
   state._pls_box = box
   return box
+end
+
+-- Live hostile / neutral pills on the map (not in a tank): the pills whose
+-- fire C.PLACE_LINE_CENTRE_OUT_OF_FIRE keeps the extra centre out of.
+local function fire_pills(world)
+  local t = {}
+  for _, p in pairs(world.pills or {}) do
+    if (p.owner == "hostile" or p.owner == "neutral") and not p.in_tank
+       and (p.health or 0) > 0 and p.mx and p.my then
+      t[#t + 1] = { p.mx, p.my }
+    end
+  end
+  return t
+end
+
+-- Tiles of square a that are also in square b.
+local function overlap(a, b)
+  local w = math.min(a.x1, b.x1) - math.max(a.x0, b.x0) + 1
+  local h = math.min(a.y1, b.y1) - math.max(a.y0, b.y0) + 1
+  if w <= 0 or h <= 0 then return 0 end
+  return w * h
+end
+
+-- C.PLACE_LINE_CENTRE_OUT_OF_FIRE (bug fix 2026-12-05, 20261205_131558 bcb
+-- bot1 t=19847): the line centre (130,127) sat next to neutral pill #3
+-- (131,130), so every line square spot was in its fire. One more square of
+-- the same R around the band tile nearest the same point (war zone midpoint,
+-- else the tank) that is out of fire of every live hostile / neutral pill.
+-- The old line square stays; both feed the same candidate list. nil when no
+-- band tile is out of fire, the tile is the old centre, or more than half of
+-- the new square is in the old line square or the tank square (tsq).
+-- box.extra = the square (the heatmap shows it); log PLACE_LINE_EXTRA.
+function M.prep_extra(state, world, box, tsq, tgts)
+  box.extra = nil
+  local fire = fire_pills(world)
+  if #fire == 0 then return nil end
+  local cx, cy = M.centre(world, tgts, box.px, box.py, fire)
+  local why = nil
+  local ex = nil
+  if not cx then
+    why = "none_out_of_fire"
+  elseif cx == box.cx and cy == box.cy then
+    why = "same_centre"
+  else
+    local R = box.r
+    ex = { x0 = U.mclamp(cx - R), x1 = U.mclamp(cx + R),
+           y0 = U.mclamp(cy - R), y1 = U.mclamp(cy + R), cx = cx, cy = cy }
+    local area = (ex.x1 - ex.x0 + 1) * (ex.y1 - ex.y0 + 1)
+    local ol = math.max(overlap(ex, box), overlap(ex, tsq))
+    if ol * 2 > area then
+      why = string.format("overlap centre=(%d,%d) tiles=%d/%d", cx, cy, ol, area)
+      ex = nil
+    end
+  end
+  local key = why and ("x" .. why)
+              or string.format("x%d:%d|%d:%d", box.cx, box.cy, cx, cy)
+  if state._plx_log ~= key then
+    state._plx_log = key
+    if why then
+      print2(string.format("PLACE_LINE_EXTRA_SKIP t=%d line=(%d,%d) why=%s",
+        state.tick or 0, box.cx, box.cy, why))
+    else
+      print2(string.format("PLACE_LINE_EXTRA t=%d line=(%d,%d) centre=(%d,%d) R=%d",
+        state.tick or 0, box.cx, box.cy, cx, cy, box.r))
+    end
+  end
+  box.extra = ex
+  return ex
 end
 
 -- The second scan's own best row: the best of all_cands[n0 + 1 ..].
@@ -177,6 +258,27 @@ function M.report(state, box, all_cands, n0, best_row)
     state._pls_log = key
     print2(string.format("PLACE_LINE_SCAN t=%d centre=(%d,%d) tank_dist=%d R=%d best=%s score=%s beats_tank_square=%s",
       state.tick or 0, box.cx, box.cy, box.d, box.r,
+      lb and string.format("(%d,%d)", lb.mx, lb.my) or "none",
+      lb and string.format("%.0f", lb.score) or "n/a",
+      (lb and lb == best_row) and "yes" or "no"))
+  end
+  return lb
+end
+
+-- C.PLACE_LINE_CENTRE_OUT_OF_FIRE: the extra square's own best row (the best
+-- of all_cands[n0 + 1 ..]), logged on change as PLACE_LINE_EXTRA_BEST.
+function M.report_extra(state, ex, all_cands, n0, best_row)
+  local lb = nil
+  for i = n0 + 1, #all_cands do
+    local c = all_cands[i]
+    if not lb or c.score > lb.score then lb = c end
+  end
+  local key = string.format("%d:%d|%s", ex.cx, ex.cy,
+    lb and string.format("%d:%d", lb.mx, lb.my) or "none")
+  if state._plxb_log ~= key then
+    state._plxb_log = key
+    print2(string.format("PLACE_LINE_EXTRA_BEST t=%d centre=(%d,%d) best=%s score=%s wins=%s",
+      state.tick or 0, ex.cx, ex.cy,
       lb and string.format("(%d,%d)", lb.mx, lb.my) or "none",
       lb and string.format("%.0f", lb.score) or "n/a",
       (lb and lb == best_row) and "yes" or "no"))
