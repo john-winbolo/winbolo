@@ -569,6 +569,29 @@ local function goal_mode(kind, goal)
   return GOAL_TO_MODE[kind] or "opportunistic"
 end
 
+-- C.BASE_SHIELD_REFUEL_KIND_FIX: with a wall on (wx,wy), does the tank on the
+-- base (bmx,bmy) still have a square to drive off onto? One of the other three
+-- edge squares must be land or river (not wall, deep sea or a pill).
+local BASE_EXIT_TERRAIN = {
+  [C.T_ROAD] = true, [C.T_GRASS] = true, [C.T_FOREST] = true,
+  [C.T_SWAMP] = true, [C.T_CRATER] = true, [C.T_RUBBLE] = true,
+  [C.T_RIVER] = true, [C.T_BOAT] = true, [C.T_REFBASE] = true,
+}
+function M.base_shield_exit_ok(world, bmx, bmy, wx, wy)
+  if not bmx or not bmy then return false end
+  local PC = require("pill_cover")
+  local DX, DY = { 1, -1, 0, 0 }, { 0, 0, 1, -1 }
+  for d = 1, 4 do
+    local nx, ny = bmx + DX[d], bmy + DY[d]
+    if not (nx == wx and ny == wy) and U.in_map(nx, ny)
+       and BASE_EXIT_TERRAIN[U.ttype(nx, ny)]
+       and not PC.pill_on_square(world, nx, ny) then
+      return true
+    end
+  end
+  return false
+end
+
 -- -------------------------------------------------------------------------
 -- set_mode: call each tick after goal selection to populate state.builder
 -- -------------------------------------------------------------------------
@@ -681,10 +704,31 @@ function M.set_mode(state, world, info, goal)
     end
   end
 
-  -- Base shield: build a wall to block a calm hostile pill while refueling
-  if kind == "none" and goal.base_shield and goal.shield_wall_mx then
-    b.mode = "base_shield"
-    b.wall_target = { mx = goal.shield_wall_mx, my = goal.shield_wall_my }
+  -- Base shield: build a wall to block a calm hostile pill while refueling.
+  -- goals.lua sets goal.base_shield on the refuel_at_base goal, so the old
+  -- kind == "none" test never passed. C.BASE_SHIELD_REFUEL_KIND_FIX also
+  -- takes refuel_at_base, with the trees on hand and a way off the base.
+  if goal.base_shield and goal.shield_wall_mx then
+    if kind == "none" then
+      b.mode = "base_shield"
+      b.wall_target = { mx = goal.shield_wall_mx, my = goal.shield_wall_my }
+    elseif kind == "refuel_at_base" and C.BASE_SHIELD_REFUEL_KIND_FIX
+           and (info.trees or 0) >= C.BASE_SHIELD_BUILD_COST then
+      local wx, wy = goal.shield_wall_mx, goal.shield_wall_my
+      if M.base_shield_exit_ok(world, goal.mx, goal.my, wx, wy) then
+        b.mode = "base_shield"
+        b.wall_target = { mx = wx, my = wy }
+      else
+        local seen = state._base_shield_no_exit_seen
+        if not seen then seen = {}; state._base_shield_no_exit_seen = seen end
+        local k = wy * C.MAP_W + wx
+        if not seen[k] then
+          seen[k] = true
+          print2(string.format("BASE_SHIELD_NO_EXIT t=%d base=(%d,%d) wall=(%d,%d)",
+            state.tick or 0, goal.mx or -1, goal.my or -1, wx, wy))
+        end
+      end
+    end
   end
 
   -- Strategic pill placement: dispatch LGM to place the pill. Normal placement

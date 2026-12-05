@@ -1428,6 +1428,20 @@ M.PT2_AIM_COOL_BY_BLOCKERS = true
 -- was our base, 250 ticks of BUILD dispatches, then replan. false = the old
 -- rules. KEEL / MAST: false.
 M.SHIELD_SLOT_FIXES = true
+-- BASE_SHIELD_REFUEL_KIND_FIX (2026-12-05, HELM): the proactive base
+-- shield (goals.lua: refuel_at_base won and the tank is on the base, a calm
+-- pill in range) set goal.base_shield and the wall square, but builder.lua
+-- set_mode only took base_shield mode for goal kind "none". The goal kind is
+-- "refuel_at_base", so the wall was never built. Debug session
+-- 20261205_131558_1_shakedown_bcb player0: pick=base_shield every tick from
+-- brain tick 2400 (wall (116,140) vs pill (117,135), anger 0, dist 7); the
+-- tank sat on the base with the builder home and 6 trees for about 150 brain
+-- ticks, then a shell landed (armour 40 -> 35). true: set_mode also takes
+-- refuel_at_base, when we have BASE_SHIELD_BUILD_COST trees and the tank
+-- keeps a square to drive off the base with the wall up (log
+-- BASE_SHIELD_NO_EXIT once per wall square). false = the old gate (the
+-- proactive wall never goes up). KEEL / MAST: false.
+M.BASE_SHIELD_REFUEL_KIND_FIX = true
 M.AIM_COOL_WALL_POINTS = 5
 M.AIM_COOL_PILL_POINTS = 15
 M.AIM_COOL_FULL_POINTS = 15
@@ -9474,6 +9488,8 @@ M.PRESETS = {
     PT2_AIM_COOL_BY_BLOCKERS = false,
     -- 2026-12-05: a base square can be a shield slot; own blitz line stops a pill blocker (old rules).
     SHIELD_SLOT_FIXES = false,
+    -- 2026-12-05: the proactive base shield wall is never built (old set_mode gate).
+    BASE_SHIELD_REFUEL_KIND_FIX = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
@@ -10037,6 +10053,7 @@ M.PRESETS.mast = {
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
   SHIELD_SLOT_FIXES                 = false,  -- 2.2.1: a base square could be a shield slot
+  BASE_SHIELD_REFUEL_KIND_FIX       = false,  -- 2.2.1 never built the proactive base shield wall
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot
