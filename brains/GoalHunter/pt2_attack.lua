@@ -376,9 +376,12 @@ end
 -- PT2_EXIST_LANE (log only, with PT2_CMP): for each standing friendly pill
 -- near the target, the best lane whose cover on A's ray comes from that
 -- pill with no blocker built or dropped (judge with no extra squares).
--- The sweep is the planner's rings and angle step, every aim, over the
--- bearings near the pill's bearing from A, only the points whose line to
--- A passes near the pill. n_pass counts points (first passing aim).
+-- The sweep is the planner's rings at twice the planner's angle step
+-- (every other planner bearing: half the judge calls, peer review PR #664),
+-- every aim the evaluator uses (inp.aim_points, 5 or 9 on v2; 5 on the old
+-- evaluator), over the bearings near the pill's bearing from A, only the
+-- points whose line to A passes near the pill. n_pass counts points (first
+-- passing aim).
 -- score is the score_fn price of the point (>= 10000: the nearest v1 spot
 -- is not green). With no passing lane, each point's first reject reason
 -- and their counts.
@@ -396,8 +399,10 @@ local function exist_lane_lines(now, inp, res)
   if #rings == 0 then return end
   local rmax = 0
   for _, r in ipairs(rings) do if r > rmax then rmax = r end end
-  local step = inp.angle_step or 1
-  local naims = V2.FIRE_AIMS and #V2.FIRE_AIMS or 5
+  local step = 2 * (inp.angle_step or 1)
+  -- The evaluator's own aim count: #V2.FIRE_AIMS is 9 on v2 even with
+  -- PT2_AIM_POINTS 5, and judge(aim 6) then indexes a nil aim.
+  local naims = inp.aim_points or 5
   local pcx, pcy = A.mx + 0.5, A.my + 0.5
   local b = res and res.best
   -- the score_fn counts belong to the planner's run (PT2_DRIVE prints them)
