@@ -19,6 +19,8 @@
 --      than the same square as grass (so the land spot wins); pill hp 4 on
 --      river and any boat square score math.huge.
 --   5. STANDOFF_WATER log: one line per new reason, quiet on a repeat.
+--   8. shield scan: score_candidate square check and _pick_best (the C
+--      scan_c pick), knob on and off.
 -- No engine: a hand-made map, stubbed pathfinder and threat.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -311,6 +313,68 @@ end end
 check("knob on, boat all round: no tile (kill_hardline aborts)", hpick() == "nil", hpick())
 knob(false)
 check("knob off, boat all round: nearest (101,100) (old pick)", hpick() == "101,100", hpick())
+TILES = {}
+
+-- ── 8. shield scan: candidate square and best pick ───────────────────────
+-- attack_shield score_candidate (is the square a valid tile) and _pick_best
+-- (the C scan_c pick, naShieldStandoffWaterPick). Knob off: river and deep
+-- sea are out in score_candidate, a boat square is in, and the pick is the
+-- plain highest score. Knob on: boat / deep sea out, river out while the pill
+-- health is above 3; a river square kept ranks by score - 150, raw score kept.
+print("8. shield scan: candidate square and best pick")
+local SH = require("attack_shield")
+local function valid(tt, hp)
+  set_tt(70, 70, tt)
+  local cand = { mx = 70, my = 70, cx = 70.5, cy = 70.5, deg = 90, aims = {},
+                 valid_tile = false, score = 0 }
+  -- Only valid_tile matters here; it is set before the aim scoring, so an
+  -- error from the stubbed world later on does not change it.
+  pcall(SH._score_candidate, cand, { mx = 77, my = 70, health = hp },
+        { pill_at = {}, pills = {}, bases = {} }, 77 * 256 + 128, 70 * 256 + 128,
+        false, 0, 3.0)
+  return cand.valid_tile
+end
+knob(false)
+check("knob off: river hp 3 square out (old rule)", valid(C.T_RIVER, 3) == false)
+check("knob off: deep sea square out (old rule)", valid(C.T_DEEPSEA, 3) == false)
+check("knob off: boat square in (old rule)", valid(C.T_BOAT, 15) == true)
+check("knob off: grass square in", valid(C.T_GRASS, 15) == true)
+knob(true)
+check("knob on: river hp 3 square in", valid(C.T_RIVER, 3) == true)
+check("knob on: river hp 8 square out", valid(C.T_RIVER, 8) == false)
+check("knob on: deep sea square out", valid(C.T_DEEPSEA, 1) == false)
+check("knob on: boat square out", valid(C.T_BOAT, 1) == false)
+check("knob on: grass square in", valid(C.T_GRASS, 15) == true)
+-- pick: land (40,40) score 100, water (41,40) score s2
+local function pk(tt, hp, s2, water_first)
+  set_tt(40, 40, C.T_GRASS); set_tt(41, 40, tt)
+  local land  = { mx = 40, my = 40, score = 100 }
+  local water = { mx = 41, my = 40, score = s2 }
+  local list = water_first and { water, land } or { land, water }
+  local b = SH._pick_best(list, { health = hp })
+  return b == land and "land" or b == water and "water" or "nil", b
+end
+knob(true)
+check("knob on: river hp 3, 200 (rank 50) < land 100 -> land", pk(C.T_RIVER, 3, 200) == "land")
+local w, wb = pk(C.T_RIVER, 3, 300)
+check("knob on: river hp 3, 300 (rank 150) > land 100 -> river", w == "water", w)
+check("knob on: river winner keeps its raw score 300", wb and wb.score == 300, wb and wb.score)
+check("knob on: river hp 3, 250 (rank 100) ties land 100, land first -> land",
+  pk(C.T_RIVER, 3, 250) == "land")
+check("knob on: same tie, river first -> river", pk(C.T_RIVER, 3, 250, true) == "water")
+check("knob on: river hp 8, 300 -> land", pk(C.T_RIVER, 8, 300) == "land")
+check("knob on: deep sea 300 -> land", pk(C.T_DEEPSEA, 1, 300) == "land")
+check("knob on: boat 300 -> land", pk(C.T_BOAT, 1, 300) == "land")
+set_tt(41, 40, C.T_RIVER)
+local only = { mx = 41, my = 40, score = 50 }
+check("knob on: only a river candidate, rank -100 -> still picked",
+  SH._pick_best({ only }, { health = 3 }) == only)
+check("knob on: banned river angle never picked",
+  SH._pick_best({ { mx = 41, my = 40, score = 900, banned_angle = true } }, { health = 3 }) == nil)
+knob(false)
+check("knob off: boat 300 > land 100 -> boat (old pick)", pk(C.T_BOAT, 1, 300) == "water")
+check("knob off: river 200 > land 100 -> river (old pick, no penalty)", pk(C.T_RIVER, 3, 200) == "water")
+check("knob off: tie 100 / 100, land first -> land", pk(C.T_DEEPSEA, 1, 100) == "land")
 TILES = {}
 
 C.STANDOFF_NO_WATER = KNOB0

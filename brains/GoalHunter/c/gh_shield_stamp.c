@@ -927,6 +927,29 @@ int naShieldStandoffWaterClass(int tt, int pill_hp, int hp_max,
     return NA_SHIELD_WATER_LAND;
 }
 
+int naShieldStandoffWaterPick(int n, const int *best_aim,
+                              const double *best_total, const int *tt,
+                              int pill_hp, int hp_max, double pen,
+                              int t_river, int t_boat, int t_deepsea,
+                              double *out_rank) {
+    int    best_ci = -1;
+    double best    = -1.0;
+    for (int ci = 0; ci < n; ci++) {
+        if (best_aim[ci] <= 0 || best_total[ci] <= -1.0) continue;
+        int wc = naShieldStandoffWaterClass(tt[ci], pill_hp, hp_max,
+                                            t_river, t_boat, t_deepsea);
+        if (wc == NA_SHIELD_WATER_REJECT) continue;
+        double rank = best_total[ci];
+        if (wc == NA_SHIELD_WATER_RIVER) rank -= pen;
+        if (best_ci < 0 || rank > best) {
+            best    = rank;
+            best_ci = ci;
+        }
+    }
+    if (out_rank) *out_rank = best;
+    return best_ci;
+}
+
 int naShieldPillSlotClass(const uint8_t *pill_map, const uint8_t *pill_walls,
                           int dx, int dy) {
     int ci = lgm_cache_idx(dx, dy);
@@ -1409,22 +1432,21 @@ static int l_scan_c(lua_State *L) {
          * terrain rule; a kept river candidate ranks by total - penalty.
          * With no river candidate this is the pick above, minus the
          * rejected squares. */
+        int    nw_aim[SCAN_MAX_CANDS];
+        double nw_total[SCAN_MAX_CANDS];
+        int    nw_tt[SCAN_MAX_CANDS];
         for (int ci = 0; ci < n_cands; ci++) {
-            if (nb_results[ci].best_aim <= 0 ||
-                nb_results[ci].best_total <= -1.0) continue;
+            nw_aim[ci]   = nb_results[ci].best_aim;
+            nw_total[ci] = nb_results[ci].best_total;
+            nw_tt[ci]    = 0;
+            if (nw_aim[ci] <= 0 || nw_total[ci] <= -1.0) continue;
             const ScanCand *c = &ctx->scan_buf[ci].cand;
-            int wc = naShieldStandoffWaterClass(naThreatRawTT(L, c->mx, c->my),
-                                                nw_pill_hp, nw_hp_max,
-                                                ctx->t_river, ctx->t_boat,
-                                                ctx->t_deepsea);
-            if (wc == NA_SHIELD_WATER_REJECT) continue;
-            double rank = nb_results[ci].best_total;
-            if (wc == NA_SHIELD_WATER_RIVER) rank -= nw_pen;
-            if (best_ci < 0 || rank > best_total) {
-                best_total = rank;
-                best_ci    = ci;
-            }
+            nw_tt[ci] = naThreatRawTT(L, c->mx, c->my);
         }
+        best_ci = naShieldStandoffWaterPick(n_cands, nw_aim, nw_total, nw_tt,
+                                            nw_pill_hp, nw_hp_max, nw_pen,
+                                            ctx->t_river, ctx->t_boat,
+                                            ctx->t_deepsea, &best_total);
     }
 
     lua_createtable(L, 34, 0);

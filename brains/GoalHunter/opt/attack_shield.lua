@@ -495,10 +495,15 @@ local function score_candidate(cand, pill, world, pill_wx, pill_wy, no_builder, 
 
   if not U.in_map(mx, my) then return cand end
   local tt = U.ttype(mx, my)
-  local passable = (C.TERRAIN_COST_LAND[tt] or 9999) < 9999 and not U.is_water(tt)
+  -- C.STANDOFF_NO_WATER on: the water rule is standoff_terrain's (as the C
+  -- scan_c has it), so a river square stays in here and ST.skip below drops
+  -- boat, deep sea, and river while the pill health is above
+  -- STANDOFF_NO_WATER_PILL_HP. A river square kept is scored as land and
+  -- pays STANDOFF_RIVER_LOWHP_PENALTY only in M._pick_best. Knob off: river
+  -- and deep sea are out here (the old rule).
+  local passable = (C.TERRAIN_COST_LAND[tt] or 9999) < 9999
+    and (C.STANDOFF_NO_WATER or not U.is_water(tt))
   if not passable then return cand end
-  -- C.STANDOFF_NO_WATER: no shield standoff on a boat square (river / deep
-  -- sea are already out above).
   if ST.skip(nil, "shield_scan", mx, my, pill, nil) then return cand end
   cand.valid_tile = true
 
@@ -675,6 +680,45 @@ local function any_ban_live(banned, now)
     if exp and now < exp then return true end
   end
   return false
+end
+
+M._score_candidate = score_candidate   -- tests (test_standoff_no_water.lua)
+
+-- The best scored candidate (nil when none). Knob off: the highest score
+-- above 0, first one on a tie (the old pick). C.STANDOFF_NO_WATER on: the
+-- C scan_c pick (naShieldStandoffWaterPick): the same gate, then a boat /
+-- deep sea square, or a river square while the pill health is above
+-- STANDOFF_NO_WATER_PILL_HP, is out; a river square kept ranks by its score
+-- minus STANDOFF_RIVER_LOWHP_PENALTY. The first kept candidate takes the
+-- lead, a later one must rank strictly higher. c.score stays raw.
+function M._pick_best(candidates, pill)
+  local best
+  if not C.STANDOFF_NO_WATER then
+    for _, c in ipairs(candidates) do
+      -- Never crown a banned angle (only candidates[1] can be one -- the ring is
+      -- filtered above -- but the take must not be handed back the line it just
+      -- banned under any circumstances).
+      if not c.banned_angle and c.score > 0 and (not best or c.score > best.score) then
+        best = c
+      end
+    end
+    return best
+  end
+  local best_rank
+  local pen = C.STANDOFF_RIVER_LOWHP_PENALTY or 150
+  for _, c in ipairs(candidates) do
+    if not c.banned_angle and c.score > 0 then
+      local rej, tt = ST.water_spot_rejected(c.mx, c.my, pill)
+      if not rej then
+        local rank = c.score
+        if tt == C.T_RIVER then rank = rank - pen end
+        if not best or rank > best_rank then
+          best, best_rank = c, rank
+        end
+      end
+    end
+  end
+  return best
 end
 
 -- Build an empty candidate skeleton at the given (cx, cy, deg).
@@ -1591,15 +1635,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
     end
   end
 
-  local best
-  for _, c in ipairs(candidates) do
-    -- Never crown a banned angle (only candidates[1] can be one -- the ring is
-    -- filtered above -- but the take must not be handed back the line it just
-    -- banned under any circumstances).
-    if not c.banned_angle and c.score > 0 and (not best or c.score > best.score) then
-      best = c
-    end
-  end
+  local best = M._pick_best(candidates, pill)
 
   -- Diagnostic: what the winner committed to, plus the UNION of every tile ANY
   -- candidate/aim found usable as a blocker. A tile that "should" work shows up

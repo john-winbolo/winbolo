@@ -377,7 +377,9 @@ function M.lgm_trip(state, info, mx, my)
     -- down he arrived in about 204 ticks. So before calling the job
     -- unreachable, walk it again from the real start. A walk that already
     -- succeeded keeps its number.
-    if (out == nil or out < 0) and type(cpf_lgm_travel_ticks) == "function" then
+    -- C.LGM_TRIP_REAL_START false (MAST / KEEL): no second walk (old rule).
+    if C.LGM_TRIP_REAL_START and (out == nil or out < 0)
+       and type(cpf_lgm_travel_ticks) == "function" then
       local sx, sy = danger.lgm_start_pos(info, mx, my)
       out = cpf_lgm_travel_ticks(sx, sy, mx * 256 + 128, my * 256 + 128,
                                  mx, my,

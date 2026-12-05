@@ -6751,6 +6751,12 @@ M.BUILDER_POOL_GRASS_TICKS_PER_TILE = 16   -- = REPAIR_DEAD_GRASS_TICKS_PER_TILE
                                            -- declines to answer
 M.BUILDER_POOL_LGM_MAX_TICKS   = 2000      -- walk-sim budget (matches every other caller)
 M.BUILDER_POOL_LGM_STUCK_TICKS = 150
+-- LGM_TRIP_REAL_START (bug fix 2026-12-05, 20261204_221649 bot1 t=8322):
+-- when builder_pool.lgm_trip's walk sim from the centre of the tank's square
+-- fails, walk again from where the engine puts the man
+-- (danger.lgm_start_pos). false = the old centre-only walk; false in
+-- PRESETS.mast and PRESETS.keel so MAST stays identical.
+M.LGM_TRIP_REAL_START = true
 
 -- ── The RETURN leg: where the tank will BE, not where it is (2026-09-06) ──
 -- M.lgm_trip used to charge `2 x outbound`: the man walks out, and the walk
@@ -9412,6 +9418,8 @@ M.PRESETS = {
     PLACE_FRONT_FALLBACK = false,
     -- 2026-12-05: standoffs may sit on boat / river / deep sea (old picks).
     STANDOFF_NO_WATER = false,
+    -- 2026-12-05: lgm_trip walks only from the centre of the tank's square (old rule).
+    LGM_TRIP_REAL_START = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
     PP_DEFAULT_FRONT = 0.45,
     PP_DEFAULT_AGGRO = 0.20,
@@ -9951,6 +9959,7 @@ M.PRESETS.mast = {
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot
   STANDOFF_NO_WATER                 = false,  -- 2.2.1: standoffs could sit on boat / river / deep sea
+  LGM_TRIP_REAL_START               = false,  -- 2.2.1: lgm_trip walked only from the centre of the tank's square
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks
