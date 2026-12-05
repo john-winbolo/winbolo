@@ -1710,6 +1710,609 @@ end
 -- THINK
 -- =========================================================================
 
+-- Three debug-only overlays drawn from Brain.think, kept out of its body so
+-- think stays well under LuaJIT's function-size limit ("function too long
+-- for return fixup"). They are fields on Brain, not new locals, so think
+-- gains no upvalue (it is at the 60 cap). think checks each gate first.
+
+-- The clickable per-LGM detail panel (D inspector): prediction internals.
+function Brain._viz_lgm_detail(info)
+  for _, elm in ipairs(state.perc.enemy_lgms) do
+    local idtxt = tostring(elm.idnum or "?")
+    local did = "kill_lgm_track_" .. idtxt
+    local tier = elm.predict_tier or "linear"
+    local hdr  = string.format("LGM %s  tier=%s  ft=%d  off=%.0fwu",
+                               idtxt, tier, elm.flight_ticks or 0,
+                               elm.predicted_dist_wu or 0)
+    viz.detail_circle(did, elm.mx + 0.5, elm.my + 0.5, 0.5, hdr)
+    viz.detail_text(did, string.format(
+      "lock: %s", elm.lock_status or "?"))
+    viz.detail_text(did, string.format(
+      "vel: vx=%.2f vy=%.2f wu/tick  (10-tick finite-difference window)",
+      elm.v_ema_x or 0, elm.v_ema_y or 0))
+    viz.detail_text(did, string.format(
+      "lgm pos: wu=(%.0f,%.0f) tile=(%d,%d)",
+      elm.wx or 0, elm.wy or 0, elm.mx or 0, elm.my or 0))
+    viz.detail_text(did, string.format(
+      "predicted: wu=(%.0f,%.0f) tile=(%d,%d)",
+      elm.predicted_wx or 0, elm.predicted_wy or 0,
+      elm.predicted_mx or 0, elm.predicted_my or 0))
+    -- Full sample history (up to V_HISTORY_TICKS=32 ticks) so the
+    -- user can sanity-check the velocity calc by hand.
+    local h = state._enemy_lgm_history and state._enemy_lgm_history[elm.idnum]
+    if h and h.samples then
+      viz.detail_text(did, "")
+      viz.detail_text(did, string.format(
+        "samples (%d retained, ages in ticks; latest first):", #h.samples))
+      local now = state.tick or 0
+      for i = #h.samples, 1, -1 do
+        local s = h.samples[i]
+        local prev = h.samples[i - 1]
+        local delta_str = ""
+        if prev then
+          local dt  = s.tick - prev.tick
+          local dwx = s.wx - prev.wx
+          local dwy = s.wy - prev.wy
+          delta_str = string.format("  Δ=(%+d,%+d) over %d", dwx, dwy, dt)
+        end
+        viz.detail_text(did, string.format(
+          "  age=%-3d wu=(%5d,%5d) tile=(%3d,%3d)%s",
+          now - s.tick, s.wx, s.wy, bit.rshift(s.wx, 8), bit.rshift(s.wy, 8), delta_str))
+      end
+    end
+    viz.detail_text(did, "")
+    if tier == "linear" then
+      local D  = elm.predicted_dist_wu or 0
+      local T  = elm.flight_ticks or 0
+      local vx = elm.v_ema_x or 0
+      local vy = elm.v_ema_y or 0
+      local LS = kill_lgm.lead_scale()
+      local sx = vx * T * LS
+      local sy = vy * T * LS
+      local lwx = elm.wx or 0
+      local lwy = elm.wy or 0
+      -- D_now: distance from tank to LGM right now (input to sightLen)
+      local twx, twy = info.tankx, info.tanky
+      local d_now = math.sqrt((twx - lwx)^2 + (twy - lwy)^2)
+      local sl_now = kill_lgm.sight_for(d_now)
+      viz.detail_text(did, "linear lead — how each value was derived:")
+      viz.detail_text(did, "")
+      viz.detail_text(did, "1) velocity (10-tick finite difference over samples):")
+      viz.detail_text(did, "     v = (cur_pos - oldest_in_window_pos) / Δticks")
+      viz.detail_text(did, string.format(
+        "     vx = %.4f wu/tick      vy = %.4f wu/tick", vx, vy))
+      viz.detail_text(did, string.format(
+        "     |v|= %.4f wu/tick      bearing = atan2(vx,-vy) ≈ %.0f°",
+        math.sqrt(vx*vx + vy*vy),
+        math.deg(math.atan(vx, -vy))))
+      viz.detail_text(did, "")
+      viz.detail_text(did, "2) shell flight time from current tank→LGM distance:")
+      viz.detail_text(did, string.format(
+        "     D_now = |tank - lgm| = sqrt((%.0f-%.0f)² + (%.0f-%.0f)²) = %.0fwu",
+        twx, lwx, twy, lwy, d_now))
+      if C.LGM_SHELL_MODEL_RULES then
+        local SR = kill_lgm.SHELL_RULES
+        viz.detail_text(did, string.format(
+          "     sightLen = sight whose burst %d*(%d + L) is nearest D_now [2..%d] = %d",
+          SR.speed, SR.start_add, SR.sight_max, sl_now))
+        viz.detail_text(did, string.format(
+          "     L = 1 + floor(%d*sl/2) - %d; T = flight_ticks(sl) = L - 1 = %d sim-ticks",
+          SR.life, SR.start_add, T))
+      else
+        viz.detail_text(did, string.format(
+          "     sightLen = round(D_now / 128) clamped[2..14] = %d", sl_now))
+        viz.detail_text(did, string.format(
+          "     T = flight_ticks(sl) = 4*sl - 5 (shells.c:133, post-PR-77) = %d sim-ticks", T))
+      end
+      viz.detail_text(did, "")
+      viz.detail_text(did, "3) lead offset (KILL_LGM_LEAD_SCALE; 1.00 = textbook lead):")
+      viz.detail_text(did, string.format(
+        "     Δ = v * T * KILL_LGM_LEAD_SCALE(%.2f)", LS))
+      viz.detail_text(did, string.format(
+        "       = (%.4f, %.4f) * %d * %.2f", vx, vy, T, LS))
+      viz.detail_text(did, string.format(
+        "       = (%.1f, %.1f) wu", sx, sy))
+      viz.detail_text(did, "")
+      viz.detail_text(did, "4) projected position (pass 1):")
+      viz.detail_text(did, string.format(
+        "     pos1 = lgm + Δ = (%.0f,%.0f) + (%.1f,%.1f) = (%.0f,%.0f)",
+        lwx, lwy, sx, sy, lwx + sx, lwy + sy))
+      viz.detail_text(did, "")
+      viz.detail_text(did, "5) two-pass refit:")
+      viz.detail_text(did, "     T2 = flight_ticks(sight_for(|tank - pos1|))")
+      viz.detail_text(did, string.format(
+        "     if T2 > T1: aim = pos1 + v * (T2-T1) * %.2f", LS))
+      viz.detail_text(did, "     else:       aim = pos1")
+      viz.detail_text(did, string.format(
+        "     final aim shown on PRED ring: predicted=(%.0f,%.0f)",
+        elm.predicted_wx or 0, elm.predicted_wy or 0))
+    elseif tier == "stop_return" and elm.stop_return then
+      -- C.LGM_LEAD_STOP_RETURN: every term of the stop-and-return lead.
+      local sr = elm.stop_return
+      local LS = C.KILL_LGM_LEAD_SCALE
+      local t_lead = (sr.T or 0) * LS
+      viz.detail_text(did, "stop-and-return lead (he stopped after a walk: at work):")
+      viz.detail_text(did, string.format(
+        "  stopped at (%.0f,%.0f) for %d ticks; walk-out heading u=(%.2f,%.2f)",
+        sr.wx, sr.wy, sr.stood, sr.ux or 0, sr.uy or 0))
+      viz.detail_text(did, string.format(
+        "  left = stop tick - 1 + lgm_build_ticks %d - now = %d",
+        kill_lgm.SHELL_RULES.build, sr.left_raw or 0))
+      viz.detail_text(did, string.format(
+        "  T = flight_ticks(sight_for(|tank - aim|)) = %d (refit to the aim); t = T * %.2f = %.1f",
+        sr.T or 0, LS, t_lead))
+      if sr.overdue then
+        viz.detail_text(did, "  left < 0: overdue (he should have walked back) -> aim = where he stands")
+      elseif t_lead <= sr.left then
+        viz.detail_text(did, "  t <= left: he still stands there -> aim = where he stands")
+      else
+        viz.detail_text(did, string.format(
+          "  t > left: walked back round(t - left) = %d steps along -u (sim_forward_to_dest)",
+          math.floor(t_lead - sr.left + 0.5)))
+      end
+      viz.detail_text(did, string.format("  aim = (%.0f,%.0f)", sr.aim_wx or 0, sr.aim_wy or 0))
+    elseif tier == "dest_lock" then
+      local D  = elm.predicted_dist_wu or 0
+      local T  = elm.flight_ticks or 0
+      local DS = kill_lgm.lead_scale()
+      local sT = math.floor(T * DS + 0.5)
+      viz.detail_text(did, "destination-locked engine sim:")
+      viz.detail_text(did, string.format(
+        "  dest: wu=(%.0f,%.0f) (3-match ray to map edge)",
+        elm.dest_wx or 0, elm.dest_wy or 0))
+      viz.detail_text(did, string.format(
+        "  T = flight_ticks(sight_for(D=%.0fwu)) = %d sim-ticks", D, T))
+      viz.detail_text(did, string.format(
+        "  sim_T = round(T * KILL_LGM_LEAD_SCALE(%.2f)) = %d", DS, sT))
+      viz.detail_text(did, "  sim_forward_to_dest steps from lgm toward dest,")
+      viz.detail_text(did, "  each step: angle-to-dest * MAN_SPEED[tile], wall-slide on block")
+    elseif (tier == "dest_pill" or tier == "dest_pill_lead" or tier == "dest_pill_hold")
+           and elm.dest_pill and elm.dest_ray then
+      local dp, ray = elm.dest_pill, elm.dest_ray
+      local D  = elm.predicted_dist_wu or 0
+      local T  = elm.flight_ticks or 0
+      local DS = kill_lgm.lead_scale()
+      viz.detail_text(did, string.format("LGM_DEST_AIM: %s hostile pill on his heading (health %d):",
+                                         dp.live and "live damaged" or "dead", dp.health or 0))
+      viz.detail_text(did, string.format(
+        "  heading: chord (%.0f,%.0f)->(%.0f,%.0f) u=(%.2f,%.2f) speed=%.1f wu/tick",
+        ray.ax, ray.ay, ray.ox, ray.oy, ray.ux, ray.uy, ray.speed))
+      viz.detail_text(did, string.format(
+        "  pill #%s tile=(%d,%d) centre=(%.0f,%.0f) along=%.0fwu (max %.0f)",
+        tostring(dp.id), dp.mx, dp.my, dp.cx, dp.cy, dp.along, ray.len))
+      viz.detail_text(did, string.format(
+        "  perp=%.0fwu <= tol=max(PERP_WU %.0f, along %.0f * tan %.4f = %.0f) = %.0f",
+        dp.perp, ray.perp_wu, dp.along, ray.perp_tan, dp.along * ray.perp_tan, dp.tol))
+      local dt = elm.dest_timing
+      if dt then
+        -- LGM_DEST_HOLD_FIRE: every term of the fire / hold verdict.
+        viz.detail_text(did, string.format(
+          "  aim = pill centre; D=%.0fwu sl=sight_for(D)=%d T_full=flight_ticks(sl)=%d",
+          dt.D, dt.sl, dt.T_full))
+        viz.detail_text(did, string.format(
+          "  T_entry = first t>=1 with tank+shell_dist_at(t)wu inside the tile = %d",
+          dt.T_entry))
+        viz.detail_text(did, string.format(
+          "  steps = round(T * %.2f): s_full=%d s_entry=%d", DS, dt.s_full, dt.s_entry))
+        viz.detail_text(did, string.format(
+          "  man sim (one step per tick): on tile at s_enter=%s, arrives s_arrive=%s",
+          tostring(dt.s_enter), tostring(dt.s_arrive)))
+        viz.detail_text(did, string.format(
+          "  shell goes off at s_x=%d (T=%d): %s", dt.s_x, dt.T_x, dt.how))
+        if dt.s_arrive then
+          viz.detail_text(did, string.format(
+            "  walk-off: still on the tile %d steps after the build (%s)%s",
+            dt.s_exit, dt.exit_src == "mirror" and "mirror: s_arrive - s_enter, no tank position"
+                       or dt.exit_src == "tank" and "sim from centre toward his tank"
+                       or "sim from centre toward his tank's last seen position",
+            dt.exit_stalled and " STALLED on the tile" or ""))
+          viz.detail_text(did, string.format(
+            "  fire iff s_enter=%s <= s_x=%d <= s_arrive %d + %d (LGM_BUILD_TIME) + s_exit %d = %d  -> %s",
+            tostring(dt.s_enter), dt.s_x, dt.s_arrive, dt.dwell, dt.s_exit,
+            dt.s_arrive + dt.dwell + dt.s_exit,
+            dt.verdict == "fire" and "FIRE" or ("HOLDING FIRE (" .. dt.verdict .. ")")))
+        else
+          viz.detail_text(did, string.format(
+            "  fire iff s_enter=%s <= s_x=%d (no arrival in look-ahead: no late end)  -> %s",
+            tostring(dt.s_enter), dt.s_x,
+            dt.verdict == "fire" and "FIRE" or ("HOLDING FIRE (" .. dt.verdict .. ")")))
+        end
+      else
+        viz.detail_text(did, string.format(
+          "  T = flight_ticks(sight_for(D=%.0fwu)) = %d; sim_T = round(T * %.2f) = %d",
+          D, T, DS, math.floor(T * DS + 0.5)))
+        viz.detail_text(did, "  sim walks him to the pill centre (pill tile passable at")
+        viz.detail_text(did, "  MAN_SPEED_BLESSED) and holds him there once within 16 wu")
+      end
+      local di = elm.dest_intercept
+      if dt then
+        -- the hold verdict is the last line above
+      elseif di then
+        -- LGM_DEST_INTERCEPT: every term of the walk-in shot.
+        viz.detail_text(did, string.format(
+          "  INTERCEPT on his walk in: lead point (%.0f,%.0f) is off the pill tile (%d,%d)",
+          di.aim_wx, di.aim_wy, dp.mx, dp.my))
+        viz.detail_text(did, string.format(
+          "  reach: D=%.0fwu <= max_travel() = %d; sl=%d T=flight_ticks(sl)=%d",
+          di.D, kill_lgm.max_travel(), di.sl, di.T))
+        viz.detail_text(did, string.format(
+          "  shell meets him at step round(T * %.2f) = %d; on the pill tile at step %s",
+          DS, di.s_hit, tostring(di.s_enter)))
+        viz.detail_text(did, dp.live and "  live pill not on the shell line before the lead point"
+                                     or "  dead pill: does not stop the shell")
+      elseif tier == "dest_pill" then
+        viz.detail_text(did, "  impact on the pill tile -> aim = pill tile centre")
+      else
+        viz.detail_text(did, "  impact before he reaches the pill tile -> aim = lead point")
+      end
+    end
+  end
+end
+
+-- The kill_lgm_status overlay: per-LGM labels, lead prediction, dest pill,
+-- sim path and the HUD lines.
+function Brain._viz_kill_lgm_status()
+  local _STATUS_COLOR = {
+    shooting      = { 255,  80,  80, 240 },   -- red: firing this tick
+    ready_busy    = { 255, 200,  80, 220 },   -- amber: would fire but shoot key already used
+    off_aim       = { 200, 200, 200, 220 },   -- light gray
+    los_blocked   = { 160, 100, 220, 220 },   -- purple: wall in the way
+    dest_hold     = { 150, 150, 255, 220 },   -- LGM_DEST_HOLD_FIRE: aimed at his pill, trigger held
+    out_of_range  = { 130, 130, 130, 200 },
+    no_shells     = { 100, 100, 100, 200 },
+    in_boat       = { 100, 100, 100, 200 },
+  }
+  local _shooting_target
+  for _, ev in ipairs(state._kill_lgm_eval) do
+    local cx, cy = ev.mx + 0.5, ev.my + 0.5
+    local col = _STATUS_COLOR[ev.status] or _STATUS_COLOR.out_of_range
+    local label
+    if ev.aim_corr ~= nil then
+      -- off=N/M : N is the shell-explosion → predicted-LGM Euclidean
+      -- distance in wu, M is the kill-circle radius (fires when N≤M).
+      -- "—" when we never got far enough to compute (e.g. off_aim
+      -- quick-reject).
+      local off_str = ev.land_off_wu
+                      and string.format(" off=%.0f/%d", ev.land_off_wu,
+                                        kill_lgm.tuning().fire_wu)
+                      or ""
+      label = string.format("%s d=%.1f aim=%+d%s%s",
+                            ev.status, ev.dist or -1,
+                            math.floor(ev.aim_corr + 0.5),
+                            off_str,
+                            ev.los_blocked and " LOS✗" or "")
+    else
+      label = string.format("%s d=%.1f", ev.status, ev.dist or -1)
+    end
+    viz.text("kill_lgm_status", cx, cy + 0.5, label, "center",
+             col[1], col[2], col[3], col[4])
+    if ev.status == "shooting" then _shooting_target = ev end
+  end
+
+  -- Lead-prediction overlay: ring + line at the predicted impact tile
+  -- per LGM.  Tier color: yellow=linear (no dest), cyan=dest-lock
+  -- (3-match map-edge sim).
+  if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_predict") then
+    local TIER_COL = {
+      linear         = { 255, 220,  60 },
+      dest_lock      = {  80, 220, 255 },
+      dest_pill      = { 255,  80, 255 },  -- LGM_DEST_AIM: impact on the pill tile, aimed at its centre
+      dest_pill_lead = { 200, 140, 255 },  -- LGM_DEST_AIM: still walking to the pill at impact
+      dest_pill_hold = { 150, 150, 150 },  -- LGM_DEST_HOLD_FIRE: aimed at the pill, trigger held
+    }
+    for _, elm in ipairs(state.perc.enemy_lgms or {}) do
+      if elm.predicted_wx and elm.predicted_wy then
+        local lx = (elm.wx or 0) / 256
+        local ly = (elm.wy or 0) / 256
+        local px = elm.predicted_wx / 256
+        local py = elm.predicted_wy / 256
+        local col = TIER_COL[elm.predict_tier or "linear"] or TIER_COL.linear
+        local cr, cg, cb = col[1], col[2], col[3]
+        viz.line("kill_lgm_predict", lx, ly, px, py, cr, cg, cb, 200)
+        -- The predicted point IS the centre of the fire check, so draw the
+        -- check here: outer ring = the fire check in force (the impact
+        -- offset we will take a shot at), next = C.LGM_ENGINE_KILL_WU (what
+        -- the engine actually kills inside, lgm.c MAP_SQUARE_MIDDLE = 128
+        -- wu), innermost = the aim target while the package is on.
+        local _kt = kill_lgm.tuning()
+        viz.circle("kill_lgm_predict", px, py, _kt.fire_wu / 256.0,
+                   cr, cg, cb, 220)
+        viz.circle("kill_lgm_predict", px, py, _kt.engine_kill_wu / 256.0,
+                   cr, cg, cb, 150)
+        if _kt.aim_wu then
+          viz.circle("kill_lgm_predict", px, py, _kt.aim_wu / 256.0,
+                     cr, cg, cb, 110)
+        end
+        viz.circle("kill_lgm_predict", px, py, 0.10, cr, cg, cb, 255)
+        viz.text("kill_lgm_predict", px, py - 0.55,
+                 string.format("PRED ft=%d %s", elm.flight_ticks or 0,
+                               elm.predict_tier or "linear"),
+                 "center", cr, cg, cb, 230)
+      end
+    end
+  end
+
+  -- LGM_DEST_AIM overlay: the exact shape kill_lgm.find_dest_pill tested.
+  -- White = the oldest->newest chord of the fit window (the samples the
+  -- heading came from).  Thin line = the ray, LGM_DEST_RAY_TILES long.  The
+  -- two side lines = the pill-centre tolerance max(LGM_DEST_PERP_WU,
+  -- along * tan(LGM_DEST_PERP_DEG)): piecewise linear with ONE bend at
+  -- along = perp_wu / perp_tan, so three points per side draw it exactly.
+  -- Magenta tile + dot = the locked pill (its centre is what was tested and
+  -- what the aim snaps to).  No lock = the fallback reason under the man.
+  if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_dest_pill") then
+    for _, elm in ipairs(state.perc.enemy_lgms or {}) do
+      local ray = elm.dest_ray
+      if ray then
+        local ox, oy = ray.ox, ray.oy
+        viz.line("kill_lgm_dest_pill", ray.ax / 256, ray.ay / 256, ox / 256, oy / 256,
+                 255, 255, 255, 220)
+        local rr, rg, rb = 200, 140, 255
+        if elm.dest_pill then rr, rg, rb = 255, 80, 255 end
+        viz.line("kill_lgm_dest_pill", ox / 256, oy / 256,
+                 (ox + ray.ux * ray.len) / 256, (oy + ray.uy * ray.len) / 256,
+                 rr, rg, rb, 140)
+        local ts = { 0 }
+        local bend = (ray.perp_tan > 0) and (ray.perp_wu / ray.perp_tan) or math.huge
+        if bend < ray.len then ts[#ts + 1] = bend end
+        ts[#ts + 1] = ray.len
+        local nx, ny = -ray.uy, ray.ux
+        for side = -1, 1, 2 do
+          local px, py
+          for _, t in ipairs(ts) do
+            local w = math.max(ray.perp_wu, t * ray.perp_tan) * side
+            local qx = (ox + ray.ux * t + nx * w) / 256
+            local qy = (oy + ray.uy * t + ny * w) / 256
+            if px then
+              viz.line("kill_lgm_dest_pill", px, py, qx, qy, rr, rg, rb, 90)
+            end
+            px, py = qx, qy
+          end
+        end
+      end
+      -- LGM_DEST_PASS_THROUGH: pills he walked through (not his job), gray.
+      if elm.dest_passed then
+        for pid, pp in pairs(elm.dest_passed) do
+          viz.rect("kill_lgm_dest_pill", pp.mx, pp.my, pp.mx + 1, pp.my + 1,
+                   160, 160, 160, 200, false)
+          viz.text("kill_lgm_dest_pill", pp.mx + 0.5, pp.my + 0.5,
+                   string.format("PASSED pill#%s", tostring(pid)), "center", 160, 160, 160, 220)
+        end
+      end
+      local dp = elm.dest_pill
+      if dp then
+        viz.rect("kill_lgm_dest_pill", dp.mx, dp.my, dp.mx + 1, dp.my + 1,
+                 255, 80, 255, 230, false)
+        viz.circle("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256, 0.12, 255, 80, 255, 255)
+        viz.text("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256 - 0.75,
+                 string.format("DEST pill#%s perp=%.0f/%.0f", tostring(dp.id), dp.perp, dp.tol),
+                 "center", 255, 80, 255, 230)
+        -- LGM_DEST_HOLD_FIRE verdict: the shell-off step against his
+        -- on-tile window [s_enter, s_arrive + LGM_BUILD_TIME + s_exit]
+        -- (s_exit = walk-off steps still on the tile; exit source tank /
+        -- tank_last / mirror).
+        local dt = elm.dest_timing
+        if dt then
+          local hold = dt.verdict ~= "fire"
+          viz.text("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256 + 0.85,
+                   string.format("%s  off=%d on=[%s,%s+%d+%s] exit=%s%s",
+                                 hold and ("holding fire (" .. dt.verdict .. ")") or "FIRE window",
+                                 dt.s_x, tostring(dt.s_enter), tostring(dt.s_arrive), dt.dwell,
+                                 tostring(dt.s_exit), tostring(dt.exit_src),
+                                 dt.exit_stalled and " stalled" or ""),
+                   "center", hold and 150 or 255, hold and 150 or 80, 255, 230)
+        elseif elm.dest_intercept then
+          -- LGM_DEST_INTERCEPT: the walk-in shot, before the pill tile.
+          local di = elm.dest_intercept
+          viz.text("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256 + 0.85,
+                   string.format("INTERCEPT walk-in  hit step=%d  on-tile step=%s  D=%.0f",
+                                 di.s_hit, tostring(di.s_enter), di.D),
+                   "center", 255, 80, 255, 230)
+        end
+      elseif elm.dest_why then
+        viz.text("kill_lgm_dest_pill", (elm.wx or 0) / 256, (elm.wy or 0) / 256 + 0.8,
+                 "DEST " .. elm.dest_why, "center", 200, 140, 255, 200)
+      end
+    end
+  end
+
+  -- Forward-sim path overlay: dotted trail of the LGM's predicted
+  -- positions over the next flight_ticks, using the engine sim
+  -- (kill_lgm.sim_forward_to_dest).  Only drawn when predict_aim
+  -- picked the dest_lock tier — linear tier is a straight line, no
+  -- point dotting.
+  if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_sim_path") then
+    for _, elm in ipairs(state.perc.enemy_lgms or {}) do
+      local dest_wx, dest_wy
+      if elm.predict_tier == "dest_lock" and elm.dest_wx and elm.dest_wy then
+        dest_wx, dest_wy = elm.dest_wx, elm.dest_wy
+      end
+      if dest_wx then
+        local col_r, col_g, col_b = 80, 220, 255
+        -- Draw a faint line to the destination point itself.
+        viz.line("kill_lgm_sim_path",
+                 elm.wx / 256, elm.wy / 256,
+                 dest_wx / 256, dest_wy / 256,
+                 col_r, col_g, col_b, 70)
+        -- Then dot the simulated trajectory at 1-tick intervals
+        -- (kill_lgm.sim_forward_to_dest one step at a time).
+        local steps = math.min(elm.flight_ticks or 8, 24)
+        local cwx, cwy = elm.wx, elm.wy
+        for _ = 1, steps do
+          cwx, cwy = kill_lgm.sim_forward_to_dest(cwx, cwy, dest_wx, dest_wy, 1)
+          viz.circle("kill_lgm_sim_path", cwx / 256, cwy / 256,
+                     0.06, col_r, col_g, col_b, 200)
+        end
+      end
+    end
+  end
+
+  -- Detail panel was relocated out of this status block (it had been
+  -- accidentally gated on the kill_lgm_status viz toggle); now lives
+  -- standalone in its own BRAIN_DEBUG_MODE-gated block below.
+  if viz.hud_text then
+    local hud_msg, r, g, b
+    -- Mode tag: ENGAGE = halted+aiming this tick, ENGAGE* = sticky
+    -- but LGM out of range, APPROACH = driving to engage spot,
+    -- empty = goal isn't kill_lgm.
+    local mode_tag = ""
+    if state.goal and state.goal.kind == "kill_lgm" then
+      local in_engage = state._kill_lgm_halt == true
+      local sticky    = state._kill_lgm_engaged_id ~= nil
+                        and state._kill_lgm_engaged_id == state.goal.target_id
+      if in_engage then mode_tag = "[ENGAGE] "
+      elseif sticky then mode_tag = "[ENGAGE*] "
+      else mode_tag = "[APPROACH] " end
+    end
+    if _shooting_target then
+      hud_msg = string.format("KILL_LGM: %sSHOOTING lgm@(%d,%d) d=%.1f",
+                              mode_tag,
+                              _shooting_target.mx, _shooting_target.my,
+                              _shooting_target.dist or -1)
+      r, g, b = 255, 100, 100
+    else
+      -- pick worst-state to surface
+      local best = state._kill_lgm_eval[1]
+      for _, ev in ipairs(state._kill_lgm_eval) do
+        if best.status ~= "ready_busy" and ev.status == "ready_busy" then best = ev end
+      end
+      hud_msg = string.format("KILL_LGM: %s%s lgm@(%d,%d) d=%.1f",
+                              mode_tag,
+                              best.status, best.mx, best.my, best.dist or -1)
+      r, g, b = 220, 220, 100
+    end
+    viz.hud_text("kill_lgm_status", 8, 96, hud_msg, "topleft", r, g, b, 230)
+    -- 27-candidate search readout: shows which action combination
+    -- this tick's greedy descent picked + the resulting crosshair-
+    -- to-LGM error.  Replaces the old crosshair_drive line.
+    local s = state._kill_lgm_search
+    if s then
+      -- Decode the chosen key set into short labels.
+      local parts = {}
+      if (bit.band(s.keys, KEY_TURNLEFT))  ~= 0 then parts[#parts + 1] = "L"     end
+      if (bit.band(s.keys, KEY_TURNRIGHT)) ~= 0 then parts[#parts + 1] = "R"     end
+      if (bit.band(s.keys, KEY_FASTER))    ~= 0 then parts[#parts + 1] = "FWD"   end
+      if (bit.band(s.keys, KEY_SLOWER))    ~= 0 then parts[#parts + 1] = "BACK"  end
+      if (bit.band(s.keys, KEY_MORERANGE)) ~= 0 then parts[#parts + 1] = "GUN+"  end
+      if (bit.band(s.keys, KEY_LESSRANGE)) ~= 0 then parts[#parts + 1] = "GUN-"  end
+      local action = #parts > 0 and table.concat(parts, "+") or "(no action — aligned)"
+      viz.hud_text("kill_lgm_status", 8, 112,
+        string.format("  search: err=%.0fwu (%.1ft)  pick=[%s]",
+                      s.score, s.score / 256.0, action),
+        "topleft", 220, 220, 100, 230)
+      viz.hud_text("kill_lgm_status", 8, 124,
+        string.format("  state: dir=%d  speed=%d  gunrange=%d (→ %.1ft)",
+                      s.cur_dir, s.cur_speed, s.cur_gun,
+                      s.cur_gun / 2.0),
+        "topleft", 180, 180, 180, 220)
+    end
+  end
+end
+
+-- The kill_lgm_dest_target overlay (think checks its gate first).
+function Brain._viz_kill_lgm_dest_target(info)
+  local VID = "kill_lgm_dest_target"
+  local OR, OG, OB = 255, 120, 0     -- orange: not used by the other LGM overlays
+  local gate_by_id = {}
+  for _, ev in ipairs(state._kill_lgm_eval or {}) do
+    if ev.idnum ~= nil then gate_by_id[ev.idnum] = ev.status end
+  end
+  local tx, ty = info.tankx / 256, info.tanky / 256
+  for _, elm in ipairs(state.perc.enemy_lgms or {}) do
+    local dp = elm.dest_pill
+    if dp then
+      local mx, my = dp.mx, dp.my
+      local pcx, pcy = dp.cx / 256, dp.cy / 256
+      -- Tile: faint fill, then orange band framed by black on both sides.
+      viz.rect(VID, mx, my, mx + 1, my + 1, OR, OG, OB, 55, true)
+      local RINGS = { { -0.24, 0, 0, 0 }, { -0.18, OR, OG, OB }, { -0.12, OR, OG, OB },
+                      { -0.06, OR, OG, OB }, { 0.0, 0, 0, 0 } }
+      for _, rg in ipairs(RINGS) do
+        local d = rg[1]
+        viz.rect(VID, mx + d, my + d, mx + 1 - d, my + 1 - d, rg[2], rg[3], rg[4], 255, false)
+      end
+      -- Crosshair on the pill centre (the point the aim snaps to).
+      viz.line(VID, pcx - 0.35, pcy, pcx + 0.35, pcy, OR, OG, OB, 255)
+      viz.line(VID, pcx, pcy - 0.35, pcx, pcy + 0.35, OR, OG, OB, 255)
+      -- Enemy LGM -> pill: three parallel lines (bold) + arrowhead.
+      local lx, ly = (elm.wx or 0) / 256, (elm.wy or 0) / 256
+      local ddx, ddy = pcx - lx, pcy - ly
+      local dl = math.sqrt(ddx * ddx + ddy * ddy)
+      if dl > 0.01 then
+        local ux, uy = ddx / dl, ddy / dl
+        local nx, ny = -uy, ux
+        for k = -1, 1 do
+          local o = k * 0.04
+          viz.line(VID, lx + nx * o, ly + ny * o, pcx + nx * o, pcy + ny * o, OR, OG, OB, 255)
+        end
+        local hx, hy = pcx - ux * 0.5, pcy - uy * 0.5   -- arrow tip on the tile edge side
+        for side = -1, 1, 2 do
+          viz.line(VID, hx, hy, hx - ux * 0.4 + nx * 0.25 * side,
+                   hy - uy * 0.4 + ny * 0.25 * side, OR, OG, OB, 255)
+        end
+      end
+      viz.circle(VID, lx, ly, 0.3, OR, OG, OB, 255)
+      -- The fire gate's actual aim point this tick.
+      if elm.predicted_wx and elm.predicted_wy then
+        local ax, ay = elm.predicted_wx / 256, elm.predicted_wy / 256
+        viz.line(VID, ax - 0.2, ay - 0.2, ax + 0.2, ay + 0.2, 255, 255, 255, 255)
+        viz.line(VID, ax - 0.2, ay + 0.2, ax + 0.2, ay - 0.2, 255, 255, 255, 255)
+      end
+      -- This bot -> pill: dashed pale-orange line + ring on our tank.
+      local bdx, bdy = pcx - tx, pcy - ty
+      local bl = math.sqrt(bdx * bdx + bdy * bdy)
+      if bl > 0.01 then
+        local ux, uy = bdx / bl, bdy / bl
+        local t = 0
+        while t < bl do
+          local t2 = math.min(t + 0.3, bl)
+          viz.line(VID, tx + ux * t, ty + uy * t, tx + ux * t2, ty + uy * t2, 255, 190, 120, 180)
+          t = t + 0.6
+        end
+      end
+      viz.circle(VID, tx, ty, 0.8, 255, 190, 120, 220)
+      viz.text(VID, tx, ty - 1.0, string.format("LGM DEST -> pill #%s", tostring(dp.id)),
+               "center", 255, 190, 120, 230, 0.8)
+      -- Labels (kept clear of kill_lgm_dest_pill's lines at -0.75 / +0.85).
+      local tier = elm.predict_tier
+      local dt = elm.dest_timing
+      local what
+      if tier == "dest_pill_hold" then
+        what = "HOLD FIRE (" .. tostring(dt and dt.verdict or "?") .. ")"
+      elseif tier == "dest_pill" then
+        what = dt and "FIRE WINDOW" or "AIM CENTRE"
+      elseif tier == "dest_pill_lead" and elm.dest_intercept then
+        -- LGM_DEST_INTERCEPT: shell meets him before the pill tile.
+        what = string.format("INTERCEPT walk-in hit=%d on-tile=%s", elm.dest_intercept.s_hit,
+                             tostring(elm.dest_intercept.s_enter))
+      elseif tier == "dest_pill_lead" then
+        what = "LEAD (walking in)"
+      else
+        what = "old aim (" .. tostring(tier) .. ")"
+      end
+      -- The hold verdict's numbers: shell-off step and his on-tile window
+      -- [s_enter, s_arrive + LGM_BUILD_TIME + s_exit].
+      if dt and (tier == "dest_pill_hold" or tier == "dest_pill") then
+        what = what .. string.format(" off=%d on=[%s,%s]", dt.s_x, tostring(dt.s_enter),
+                                     dt.s_arrive and string.format("%d+%d+%d%s", dt.s_arrive, dt.dwell,
+                                       dt.s_exit, dt.exit_src == "mirror" and "m" or "") or "?")
+      end
+      local hp = (dp.health or 0) > 0 and ("hp " .. tostring(dp.health)) or "dead"
+      local gate = gate_by_id[elm.idnum]
+      viz.text(VID, pcx, pcy - 1.2,
+               string.format("LGM DEST  pill #%s  (%s)", tostring(dp.id),
+                             tostring(state.player_name or "?")),
+               "center", OR, OG, OB, 255)
+      viz.text(VID, pcx, pcy + 1.3,
+               string.format("%s | %s%s", hp, what, gate and (" | gate " .. gate) or ""),
+               "center", OR, OG, OB, 255)
+    elseif elm.dest_why then
+      viz.text(VID, (elm.wx or 0) / 256, (elm.wy or 0) / 256 + 1.25,
+               "no dest: " .. elm.dest_why, "center", 200, 160, 120, 180, 0.7)
+    end
+  end
+end
+
 function Brain.think(info)
   -- PT2_DG_SHADOW, PT2_RING_SHADOW: the last think less its shadow time
   if _G._dg_clock_on then
@@ -10228,236 +10831,7 @@ function Brain.think(info)
   -- tile with the D inspector open to see the panel.  Standalone in
   -- BRAIN_DEBUG_MODE — not gated on any specific viz toggle.
   if BRAIN_DEBUG_MODE and viz.detail_live and state.perc and state.perc.enemy_lgms then
-    for _, elm in ipairs(state.perc.enemy_lgms) do
-      local idtxt = tostring(elm.idnum or "?")
-      local did = "kill_lgm_track_" .. idtxt
-      local tier = elm.predict_tier or "linear"
-      local hdr  = string.format("LGM %s  tier=%s  ft=%d  off=%.0fwu",
-                                 idtxt, tier, elm.flight_ticks or 0,
-                                 elm.predicted_dist_wu or 0)
-      viz.detail_circle(did, elm.mx + 0.5, elm.my + 0.5, 0.5, hdr)
-      viz.detail_text(did, string.format(
-        "lock: %s", elm.lock_status or "?"))
-      viz.detail_text(did, string.format(
-        "vel: vx=%.2f vy=%.2f wu/tick  (10-tick finite-difference window)",
-        elm.v_ema_x or 0, elm.v_ema_y or 0))
-      viz.detail_text(did, string.format(
-        "lgm pos: wu=(%.0f,%.0f) tile=(%d,%d)",
-        elm.wx or 0, elm.wy or 0, elm.mx or 0, elm.my or 0))
-      viz.detail_text(did, string.format(
-        "predicted: wu=(%.0f,%.0f) tile=(%d,%d)",
-        elm.predicted_wx or 0, elm.predicted_wy or 0,
-        elm.predicted_mx or 0, elm.predicted_my or 0))
-      -- Full sample history (up to V_HISTORY_TICKS=32 ticks) so the
-      -- user can sanity-check the velocity calc by hand.
-      local h = state._enemy_lgm_history and state._enemy_lgm_history[elm.idnum]
-      if h and h.samples then
-        viz.detail_text(did, "")
-        viz.detail_text(did, string.format(
-          "samples (%d retained, ages in ticks; latest first):", #h.samples))
-        local now = state.tick or 0
-        for i = #h.samples, 1, -1 do
-          local s = h.samples[i]
-          local prev = h.samples[i - 1]
-          local delta_str = ""
-          if prev then
-            local dt  = s.tick - prev.tick
-            local dwx = s.wx - prev.wx
-            local dwy = s.wy - prev.wy
-            delta_str = string.format("  Δ=(%+d,%+d) over %d", dwx, dwy, dt)
-          end
-          viz.detail_text(did, string.format(
-            "  age=%-3d wu=(%5d,%5d) tile=(%3d,%3d)%s",
-            now - s.tick, s.wx, s.wy, bit.rshift(s.wx, 8), bit.rshift(s.wy, 8), delta_str))
-        end
-      end
-      viz.detail_text(did, "")
-      if tier == "linear" then
-        local D  = elm.predicted_dist_wu or 0
-        local T  = elm.flight_ticks or 0
-        local vx = elm.v_ema_x or 0
-        local vy = elm.v_ema_y or 0
-        local LS = kill_lgm.lead_scale()
-        local sx = vx * T * LS
-        local sy = vy * T * LS
-        local lwx = elm.wx or 0
-        local lwy = elm.wy or 0
-        -- D_now: distance from tank to LGM right now (input to sightLen)
-        local twx, twy = info.tankx, info.tanky
-        local d_now = math.sqrt((twx - lwx)^2 + (twy - lwy)^2)
-        local sl_now = kill_lgm.sight_for(d_now)
-        viz.detail_text(did, "linear lead — how each value was derived:")
-        viz.detail_text(did, "")
-        viz.detail_text(did, "1) velocity (10-tick finite difference over samples):")
-        viz.detail_text(did, "     v = (cur_pos - oldest_in_window_pos) / Δticks")
-        viz.detail_text(did, string.format(
-          "     vx = %.4f wu/tick      vy = %.4f wu/tick", vx, vy))
-        viz.detail_text(did, string.format(
-          "     |v|= %.4f wu/tick      bearing = atan2(vx,-vy) ≈ %.0f°",
-          math.sqrt(vx*vx + vy*vy),
-          math.deg(math.atan(vx, -vy))))
-        viz.detail_text(did, "")
-        viz.detail_text(did, "2) shell flight time from current tank→LGM distance:")
-        viz.detail_text(did, string.format(
-          "     D_now = |tank - lgm| = sqrt((%.0f-%.0f)² + (%.0f-%.0f)²) = %.0fwu",
-          twx, lwx, twy, lwy, d_now))
-        if C.LGM_SHELL_MODEL_RULES then
-          local SR = kill_lgm.SHELL_RULES
-          viz.detail_text(did, string.format(
-            "     sightLen = sight whose burst %d*(%d + L) is nearest D_now [2..%d] = %d",
-            SR.speed, SR.start_add, SR.sight_max, sl_now))
-          viz.detail_text(did, string.format(
-            "     L = 1 + floor(%d*sl/2) - %d; T = flight_ticks(sl) = L - 1 = %d sim-ticks",
-            SR.life, SR.start_add, T))
-        else
-          viz.detail_text(did, string.format(
-            "     sightLen = round(D_now / 128) clamped[2..14] = %d", sl_now))
-          viz.detail_text(did, string.format(
-            "     T = flight_ticks(sl) = 4*sl - 5 (shells.c:133, post-PR-77) = %d sim-ticks", T))
-        end
-        viz.detail_text(did, "")
-        viz.detail_text(did, "3) lead offset (KILL_LGM_LEAD_SCALE; 1.00 = textbook lead):")
-        viz.detail_text(did, string.format(
-          "     Δ = v * T * KILL_LGM_LEAD_SCALE(%.2f)", LS))
-        viz.detail_text(did, string.format(
-          "       = (%.4f, %.4f) * %d * %.2f", vx, vy, T, LS))
-        viz.detail_text(did, string.format(
-          "       = (%.1f, %.1f) wu", sx, sy))
-        viz.detail_text(did, "")
-        viz.detail_text(did, "4) projected position (pass 1):")
-        viz.detail_text(did, string.format(
-          "     pos1 = lgm + Δ = (%.0f,%.0f) + (%.1f,%.1f) = (%.0f,%.0f)",
-          lwx, lwy, sx, sy, lwx + sx, lwy + sy))
-        viz.detail_text(did, "")
-        viz.detail_text(did, "5) two-pass refit:")
-        viz.detail_text(did, "     T2 = flight_ticks(sight_for(|tank - pos1|))")
-        viz.detail_text(did, string.format(
-          "     if T2 > T1: aim = pos1 + v * (T2-T1) * %.2f", LS))
-        viz.detail_text(did, "     else:       aim = pos1")
-        viz.detail_text(did, string.format(
-          "     final aim shown on PRED ring: predicted=(%.0f,%.0f)",
-          elm.predicted_wx or 0, elm.predicted_wy or 0))
-      elseif tier == "stop_return" and elm.stop_return then
-        -- C.LGM_LEAD_STOP_RETURN: every term of the stop-and-return lead.
-        local sr = elm.stop_return
-        local LS = C.KILL_LGM_LEAD_SCALE
-        local t_lead = (sr.T or 0) * LS
-        viz.detail_text(did, "stop-and-return lead (he stopped after a walk: at work):")
-        viz.detail_text(did, string.format(
-          "  stopped at (%.0f,%.0f) for %d ticks; walk-out heading u=(%.2f,%.2f)",
-          sr.wx, sr.wy, sr.stood, sr.ux or 0, sr.uy or 0))
-        viz.detail_text(did, string.format(
-          "  left = stop tick - 1 + lgm_build_ticks %d - now = %d",
-          kill_lgm.SHELL_RULES.build, sr.left_raw or 0))
-        viz.detail_text(did, string.format(
-          "  T = flight_ticks(sight_for(|tank - aim|)) = %d (refit to the aim); t = T * %.2f = %.1f",
-          sr.T or 0, LS, t_lead))
-        if sr.overdue then
-          viz.detail_text(did, "  left < 0: overdue (he should have walked back) -> aim = where he stands")
-        elseif t_lead <= sr.left then
-          viz.detail_text(did, "  t <= left: he still stands there -> aim = where he stands")
-        else
-          viz.detail_text(did, string.format(
-            "  t > left: walked back round(t - left) = %d steps along -u (sim_forward_to_dest)",
-            math.floor(t_lead - sr.left + 0.5)))
-        end
-        viz.detail_text(did, string.format("  aim = (%.0f,%.0f)", sr.aim_wx or 0, sr.aim_wy or 0))
-      elseif tier == "dest_lock" then
-        local D  = elm.predicted_dist_wu or 0
-        local T  = elm.flight_ticks or 0
-        local DS = kill_lgm.lead_scale()
-        local sT = math.floor(T * DS + 0.5)
-        viz.detail_text(did, "destination-locked engine sim:")
-        viz.detail_text(did, string.format(
-          "  dest: wu=(%.0f,%.0f) (3-match ray to map edge)",
-          elm.dest_wx or 0, elm.dest_wy or 0))
-        viz.detail_text(did, string.format(
-          "  T = flight_ticks(sight_for(D=%.0fwu)) = %d sim-ticks", D, T))
-        viz.detail_text(did, string.format(
-          "  sim_T = round(T * KILL_LGM_LEAD_SCALE(%.2f)) = %d", DS, sT))
-        viz.detail_text(did, "  sim_forward_to_dest steps from lgm toward dest,")
-        viz.detail_text(did, "  each step: angle-to-dest * MAN_SPEED[tile], wall-slide on block")
-      elseif (tier == "dest_pill" or tier == "dest_pill_lead" or tier == "dest_pill_hold")
-             and elm.dest_pill and elm.dest_ray then
-        local dp, ray = elm.dest_pill, elm.dest_ray
-        local D  = elm.predicted_dist_wu or 0
-        local T  = elm.flight_ticks or 0
-        local DS = kill_lgm.lead_scale()
-        viz.detail_text(did, string.format("LGM_DEST_AIM: %s hostile pill on his heading (health %d):",
-                                           dp.live and "live damaged" or "dead", dp.health or 0))
-        viz.detail_text(did, string.format(
-          "  heading: chord (%.0f,%.0f)->(%.0f,%.0f) u=(%.2f,%.2f) speed=%.1f wu/tick",
-          ray.ax, ray.ay, ray.ox, ray.oy, ray.ux, ray.uy, ray.speed))
-        viz.detail_text(did, string.format(
-          "  pill #%s tile=(%d,%d) centre=(%.0f,%.0f) along=%.0fwu (max %.0f)",
-          tostring(dp.id), dp.mx, dp.my, dp.cx, dp.cy, dp.along, ray.len))
-        viz.detail_text(did, string.format(
-          "  perp=%.0fwu <= tol=max(PERP_WU %.0f, along %.0f * tan %.4f = %.0f) = %.0f",
-          dp.perp, ray.perp_wu, dp.along, ray.perp_tan, dp.along * ray.perp_tan, dp.tol))
-        local dt = elm.dest_timing
-        if dt then
-          -- LGM_DEST_HOLD_FIRE: every term of the fire / hold verdict.
-          viz.detail_text(did, string.format(
-            "  aim = pill centre; D=%.0fwu sl=sight_for(D)=%d T_full=flight_ticks(sl)=%d",
-            dt.D, dt.sl, dt.T_full))
-          viz.detail_text(did, string.format(
-            "  T_entry = first t>=1 with tank+shell_dist_at(t)wu inside the tile = %d",
-            dt.T_entry))
-          viz.detail_text(did, string.format(
-            "  steps = round(T * %.2f): s_full=%d s_entry=%d", DS, dt.s_full, dt.s_entry))
-          viz.detail_text(did, string.format(
-            "  man sim (one step per tick): on tile at s_enter=%s, arrives s_arrive=%s",
-            tostring(dt.s_enter), tostring(dt.s_arrive)))
-          viz.detail_text(did, string.format(
-            "  shell goes off at s_x=%d (T=%d): %s", dt.s_x, dt.T_x, dt.how))
-          if dt.s_arrive then
-            viz.detail_text(did, string.format(
-              "  walk-off: still on the tile %d steps after the build (%s)%s",
-              dt.s_exit, dt.exit_src == "mirror" and "mirror: s_arrive - s_enter, no tank position"
-                         or dt.exit_src == "tank" and "sim from centre toward his tank"
-                         or "sim from centre toward his tank's last seen position",
-              dt.exit_stalled and " STALLED on the tile" or ""))
-            viz.detail_text(did, string.format(
-              "  fire iff s_enter=%s <= s_x=%d <= s_arrive %d + %d (LGM_BUILD_TIME) + s_exit %d = %d  -> %s",
-              tostring(dt.s_enter), dt.s_x, dt.s_arrive, dt.dwell, dt.s_exit,
-              dt.s_arrive + dt.dwell + dt.s_exit,
-              dt.verdict == "fire" and "FIRE" or ("HOLDING FIRE (" .. dt.verdict .. ")")))
-          else
-            viz.detail_text(did, string.format(
-              "  fire iff s_enter=%s <= s_x=%d (no arrival in look-ahead: no late end)  -> %s",
-              tostring(dt.s_enter), dt.s_x,
-              dt.verdict == "fire" and "FIRE" or ("HOLDING FIRE (" .. dt.verdict .. ")")))
-          end
-        else
-          viz.detail_text(did, string.format(
-            "  T = flight_ticks(sight_for(D=%.0fwu)) = %d; sim_T = round(T * %.2f) = %d",
-            D, T, DS, math.floor(T * DS + 0.5)))
-          viz.detail_text(did, "  sim walks him to the pill centre (pill tile passable at")
-          viz.detail_text(did, "  MAN_SPEED_BLESSED) and holds him there once within 16 wu")
-        end
-        local di = elm.dest_intercept
-        if dt then
-          -- the hold verdict is the last line above
-        elseif di then
-          -- LGM_DEST_INTERCEPT: every term of the walk-in shot.
-          viz.detail_text(did, string.format(
-            "  INTERCEPT on his walk in: lead point (%.0f,%.0f) is off the pill tile (%d,%d)",
-            di.aim_wx, di.aim_wy, dp.mx, dp.my))
-          viz.detail_text(did, string.format(
-            "  reach: D=%.0fwu <= max_travel() = %d; sl=%d T=flight_ticks(sl)=%d",
-            di.D, kill_lgm.max_travel(), di.sl, di.T))
-          viz.detail_text(did, string.format(
-            "  shell meets him at step round(T * %.2f) = %d; on the pill tile at step %s",
-            DS, di.s_hit, tostring(di.s_enter)))
-          viz.detail_text(did, dp.live and "  live pill not on the shell line before the lead point"
-                                       or "  dead pill: does not stop the shell")
-        elseif tier == "dest_pill" then
-          viz.detail_text(did, "  impact on the pill tile -> aim = pill tile centre")
-        else
-          viz.detail_text(did, "  impact before he reaches the pill tile -> aim = lead point")
-        end
-      end
-    end
+    Brain._viz_lgm_detail(info)
   end
 
   -- Kill-LGM status: per-LGM label under the marker showing the
@@ -10564,364 +10938,11 @@ function Brain.think(info)
   -- hold/fire state and the kill-LGM gate status.  Own block (not inside
   -- the kill_lgm_status one) so it draws whatever that toggle says.
   if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_dest_target") then
-    local VID = "kill_lgm_dest_target"
-    local OR, OG, OB = 255, 120, 0     -- orange: not used by the other LGM overlays
-    local gate_by_id = {}
-    for _, ev in ipairs(state._kill_lgm_eval or {}) do
-      if ev.idnum ~= nil then gate_by_id[ev.idnum] = ev.status end
-    end
-    local tx, ty = info.tankx / 256, info.tanky / 256
-    for _, elm in ipairs(state.perc.enemy_lgms or {}) do
-      local dp = elm.dest_pill
-      if dp then
-        local mx, my = dp.mx, dp.my
-        local pcx, pcy = dp.cx / 256, dp.cy / 256
-        -- Tile: faint fill, then orange band framed by black on both sides.
-        viz.rect(VID, mx, my, mx + 1, my + 1, OR, OG, OB, 55, true)
-        local RINGS = { { -0.24, 0, 0, 0 }, { -0.18, OR, OG, OB }, { -0.12, OR, OG, OB },
-                        { -0.06, OR, OG, OB }, { 0.0, 0, 0, 0 } }
-        for _, rg in ipairs(RINGS) do
-          local d = rg[1]
-          viz.rect(VID, mx + d, my + d, mx + 1 - d, my + 1 - d, rg[2], rg[3], rg[4], 255, false)
-        end
-        -- Crosshair on the pill centre (the point the aim snaps to).
-        viz.line(VID, pcx - 0.35, pcy, pcx + 0.35, pcy, OR, OG, OB, 255)
-        viz.line(VID, pcx, pcy - 0.35, pcx, pcy + 0.35, OR, OG, OB, 255)
-        -- Enemy LGM -> pill: three parallel lines (bold) + arrowhead.
-        local lx, ly = (elm.wx or 0) / 256, (elm.wy or 0) / 256
-        local ddx, ddy = pcx - lx, pcy - ly
-        local dl = math.sqrt(ddx * ddx + ddy * ddy)
-        if dl > 0.01 then
-          local ux, uy = ddx / dl, ddy / dl
-          local nx, ny = -uy, ux
-          for k = -1, 1 do
-            local o = k * 0.04
-            viz.line(VID, lx + nx * o, ly + ny * o, pcx + nx * o, pcy + ny * o, OR, OG, OB, 255)
-          end
-          local hx, hy = pcx - ux * 0.5, pcy - uy * 0.5   -- arrow tip on the tile edge side
-          for side = -1, 1, 2 do
-            viz.line(VID, hx, hy, hx - ux * 0.4 + nx * 0.25 * side,
-                     hy - uy * 0.4 + ny * 0.25 * side, OR, OG, OB, 255)
-          end
-        end
-        viz.circle(VID, lx, ly, 0.3, OR, OG, OB, 255)
-        -- The fire gate's actual aim point this tick.
-        if elm.predicted_wx and elm.predicted_wy then
-          local ax, ay = elm.predicted_wx / 256, elm.predicted_wy / 256
-          viz.line(VID, ax - 0.2, ay - 0.2, ax + 0.2, ay + 0.2, 255, 255, 255, 255)
-          viz.line(VID, ax - 0.2, ay + 0.2, ax + 0.2, ay - 0.2, 255, 255, 255, 255)
-        end
-        -- This bot -> pill: dashed pale-orange line + ring on our tank.
-        local bdx, bdy = pcx - tx, pcy - ty
-        local bl = math.sqrt(bdx * bdx + bdy * bdy)
-        if bl > 0.01 then
-          local ux, uy = bdx / bl, bdy / bl
-          local t = 0
-          while t < bl do
-            local t2 = math.min(t + 0.3, bl)
-            viz.line(VID, tx + ux * t, ty + uy * t, tx + ux * t2, ty + uy * t2, 255, 190, 120, 180)
-            t = t + 0.6
-          end
-        end
-        viz.circle(VID, tx, ty, 0.8, 255, 190, 120, 220)
-        viz.text(VID, tx, ty - 1.0, string.format("LGM DEST -> pill #%s", tostring(dp.id)),
-                 "center", 255, 190, 120, 230, 0.8)
-        -- Labels (kept clear of kill_lgm_dest_pill's lines at -0.75 / +0.85).
-        local tier = elm.predict_tier
-        local dt = elm.dest_timing
-        local what
-        if tier == "dest_pill_hold" then
-          what = "HOLD FIRE (" .. tostring(dt and dt.verdict or "?") .. ")"
-        elseif tier == "dest_pill" then
-          what = dt and "FIRE WINDOW" or "AIM CENTRE"
-        elseif tier == "dest_pill_lead" and elm.dest_intercept then
-          -- LGM_DEST_INTERCEPT: shell meets him before the pill tile.
-          what = string.format("INTERCEPT walk-in hit=%d on-tile=%s", elm.dest_intercept.s_hit,
-                               tostring(elm.dest_intercept.s_enter))
-        elseif tier == "dest_pill_lead" then
-          what = "LEAD (walking in)"
-        else
-          what = "old aim (" .. tostring(tier) .. ")"
-        end
-        -- The hold verdict's numbers: shell-off step and his on-tile window
-        -- [s_enter, s_arrive + LGM_BUILD_TIME + s_exit].
-        if dt and (tier == "dest_pill_hold" or tier == "dest_pill") then
-          what = what .. string.format(" off=%d on=[%s,%s]", dt.s_x, tostring(dt.s_enter),
-                                       dt.s_arrive and string.format("%d+%d+%d%s", dt.s_arrive, dt.dwell,
-                                         dt.s_exit, dt.exit_src == "mirror" and "m" or "") or "?")
-        end
-        local hp = (dp.health or 0) > 0 and ("hp " .. tostring(dp.health)) or "dead"
-        local gate = gate_by_id[elm.idnum]
-        viz.text(VID, pcx, pcy - 1.2,
-                 string.format("LGM DEST  pill #%s  (%s)", tostring(dp.id),
-                               tostring(state.player_name or "?")),
-                 "center", OR, OG, OB, 255)
-        viz.text(VID, pcx, pcy + 1.3,
-                 string.format("%s | %s%s", hp, what, gate and (" | gate " .. gate) or ""),
-                 "center", OR, OG, OB, 255)
-      elseif elm.dest_why then
-        viz.text(VID, (elm.wx or 0) / 256, (elm.wy or 0) / 256 + 1.25,
-                 "no dest: " .. elm.dest_why, "center", 200, 160, 120, 180, 0.7)
-      end
-    end
+    Brain._viz_kill_lgm_dest_target(info)
   end
 
   if state._kill_lgm_eval and #state._kill_lgm_eval > 0 and viz.is_on("kill_lgm_status") then
-    local _STATUS_COLOR = {
-      shooting      = { 255,  80,  80, 240 },   -- red: firing this tick
-      ready_busy    = { 255, 200,  80, 220 },   -- amber: would fire but shoot key already used
-      off_aim       = { 200, 200, 200, 220 },   -- light gray
-      los_blocked   = { 160, 100, 220, 220 },   -- purple: wall in the way
-      dest_hold     = { 150, 150, 255, 220 },   -- LGM_DEST_HOLD_FIRE: aimed at his pill, trigger held
-      out_of_range  = { 130, 130, 130, 200 },
-      no_shells     = { 100, 100, 100, 200 },
-      in_boat       = { 100, 100, 100, 200 },
-    }
-    local _shooting_target
-    for _, ev in ipairs(state._kill_lgm_eval) do
-      local cx, cy = ev.mx + 0.5, ev.my + 0.5
-      local col = _STATUS_COLOR[ev.status] or _STATUS_COLOR.out_of_range
-      local label
-      if ev.aim_corr ~= nil then
-        -- off=N/M : N is the shell-explosion → predicted-LGM Euclidean
-        -- distance in wu, M is the kill-circle radius (fires when N≤M).
-        -- "—" when we never got far enough to compute (e.g. off_aim
-        -- quick-reject).
-        local off_str = ev.land_off_wu
-                        and string.format(" off=%.0f/%d", ev.land_off_wu,
-                                          kill_lgm.tuning().fire_wu)
-                        or ""
-        label = string.format("%s d=%.1f aim=%+d%s%s",
-                              ev.status, ev.dist or -1,
-                              math.floor(ev.aim_corr + 0.5),
-                              off_str,
-                              ev.los_blocked and " LOS✗" or "")
-      else
-        label = string.format("%s d=%.1f", ev.status, ev.dist or -1)
-      end
-      viz.text("kill_lgm_status", cx, cy + 0.5, label, "center",
-               col[1], col[2], col[3], col[4])
-      if ev.status == "shooting" then _shooting_target = ev end
-    end
-
-    -- Lead-prediction overlay: ring + line at the predicted impact tile
-    -- per LGM.  Tier color: yellow=linear (no dest), cyan=dest-lock
-    -- (3-match map-edge sim).
-    if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_predict") then
-      local TIER_COL = {
-        linear         = { 255, 220,  60 },
-        dest_lock      = {  80, 220, 255 },
-        dest_pill      = { 255,  80, 255 },  -- LGM_DEST_AIM: impact on the pill tile, aimed at its centre
-        dest_pill_lead = { 200, 140, 255 },  -- LGM_DEST_AIM: still walking to the pill at impact
-        dest_pill_hold = { 150, 150, 150 },  -- LGM_DEST_HOLD_FIRE: aimed at the pill, trigger held
-      }
-      for _, elm in ipairs(state.perc.enemy_lgms or {}) do
-        if elm.predicted_wx and elm.predicted_wy then
-          local lx = (elm.wx or 0) / 256
-          local ly = (elm.wy or 0) / 256
-          local px = elm.predicted_wx / 256
-          local py = elm.predicted_wy / 256
-          local col = TIER_COL[elm.predict_tier or "linear"] or TIER_COL.linear
-          local cr, cg, cb = col[1], col[2], col[3]
-          viz.line("kill_lgm_predict", lx, ly, px, py, cr, cg, cb, 200)
-          -- The predicted point IS the centre of the fire check, so draw the
-          -- check here: outer ring = the fire check in force (the impact
-          -- offset we will take a shot at), next = C.LGM_ENGINE_KILL_WU (what
-          -- the engine actually kills inside, lgm.c MAP_SQUARE_MIDDLE = 128
-          -- wu), innermost = the aim target while the package is on.
-          local _kt = kill_lgm.tuning()
-          viz.circle("kill_lgm_predict", px, py, _kt.fire_wu / 256.0,
-                     cr, cg, cb, 220)
-          viz.circle("kill_lgm_predict", px, py, _kt.engine_kill_wu / 256.0,
-                     cr, cg, cb, 150)
-          if _kt.aim_wu then
-            viz.circle("kill_lgm_predict", px, py, _kt.aim_wu / 256.0,
-                       cr, cg, cb, 110)
-          end
-          viz.circle("kill_lgm_predict", px, py, 0.10, cr, cg, cb, 255)
-          viz.text("kill_lgm_predict", px, py - 0.55,
-                   string.format("PRED ft=%d %s", elm.flight_ticks or 0,
-                                 elm.predict_tier or "linear"),
-                   "center", cr, cg, cb, 230)
-        end
-      end
-    end
-
-    -- LGM_DEST_AIM overlay: the exact shape kill_lgm.find_dest_pill tested.
-    -- White = the oldest->newest chord of the fit window (the samples the
-    -- heading came from).  Thin line = the ray, LGM_DEST_RAY_TILES long.  The
-    -- two side lines = the pill-centre tolerance max(LGM_DEST_PERP_WU,
-    -- along * tan(LGM_DEST_PERP_DEG)): piecewise linear with ONE bend at
-    -- along = perp_wu / perp_tan, so three points per side draw it exactly.
-    -- Magenta tile + dot = the locked pill (its centre is what was tested and
-    -- what the aim snaps to).  No lock = the fallback reason under the man.
-    if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_dest_pill") then
-      for _, elm in ipairs(state.perc.enemy_lgms or {}) do
-        local ray = elm.dest_ray
-        if ray then
-          local ox, oy = ray.ox, ray.oy
-          viz.line("kill_lgm_dest_pill", ray.ax / 256, ray.ay / 256, ox / 256, oy / 256,
-                   255, 255, 255, 220)
-          local rr, rg, rb = 200, 140, 255
-          if elm.dest_pill then rr, rg, rb = 255, 80, 255 end
-          viz.line("kill_lgm_dest_pill", ox / 256, oy / 256,
-                   (ox + ray.ux * ray.len) / 256, (oy + ray.uy * ray.len) / 256,
-                   rr, rg, rb, 140)
-          local ts = { 0 }
-          local bend = (ray.perp_tan > 0) and (ray.perp_wu / ray.perp_tan) or math.huge
-          if bend < ray.len then ts[#ts + 1] = bend end
-          ts[#ts + 1] = ray.len
-          local nx, ny = -ray.uy, ray.ux
-          for side = -1, 1, 2 do
-            local px, py
-            for _, t in ipairs(ts) do
-              local w = math.max(ray.perp_wu, t * ray.perp_tan) * side
-              local qx = (ox + ray.ux * t + nx * w) / 256
-              local qy = (oy + ray.uy * t + ny * w) / 256
-              if px then
-                viz.line("kill_lgm_dest_pill", px, py, qx, qy, rr, rg, rb, 90)
-              end
-              px, py = qx, qy
-            end
-          end
-        end
-        -- LGM_DEST_PASS_THROUGH: pills he walked through (not his job), gray.
-        if elm.dest_passed then
-          for pid, pp in pairs(elm.dest_passed) do
-            viz.rect("kill_lgm_dest_pill", pp.mx, pp.my, pp.mx + 1, pp.my + 1,
-                     160, 160, 160, 200, false)
-            viz.text("kill_lgm_dest_pill", pp.mx + 0.5, pp.my + 0.5,
-                     string.format("PASSED pill#%s", tostring(pid)), "center", 160, 160, 160, 220)
-          end
-        end
-        local dp = elm.dest_pill
-        if dp then
-          viz.rect("kill_lgm_dest_pill", dp.mx, dp.my, dp.mx + 1, dp.my + 1,
-                   255, 80, 255, 230, false)
-          viz.circle("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256, 0.12, 255, 80, 255, 255)
-          viz.text("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256 - 0.75,
-                   string.format("DEST pill#%s perp=%.0f/%.0f", tostring(dp.id), dp.perp, dp.tol),
-                   "center", 255, 80, 255, 230)
-          -- LGM_DEST_HOLD_FIRE verdict: the shell-off step against his
-          -- on-tile window [s_enter, s_arrive + LGM_BUILD_TIME + s_exit]
-          -- (s_exit = walk-off steps still on the tile; exit source tank /
-          -- tank_last / mirror).
-          local dt = elm.dest_timing
-          if dt then
-            local hold = dt.verdict ~= "fire"
-            viz.text("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256 + 0.85,
-                     string.format("%s  off=%d on=[%s,%s+%d+%s] exit=%s%s",
-                                   hold and ("holding fire (" .. dt.verdict .. ")") or "FIRE window",
-                                   dt.s_x, tostring(dt.s_enter), tostring(dt.s_arrive), dt.dwell,
-                                   tostring(dt.s_exit), tostring(dt.exit_src),
-                                   dt.exit_stalled and " stalled" or ""),
-                     "center", hold and 150 or 255, hold and 150 or 80, 255, 230)
-          elseif elm.dest_intercept then
-            -- LGM_DEST_INTERCEPT: the walk-in shot, before the pill tile.
-            local di = elm.dest_intercept
-            viz.text("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256 + 0.85,
-                     string.format("INTERCEPT walk-in  hit step=%d  on-tile step=%s  D=%.0f",
-                                   di.s_hit, tostring(di.s_enter), di.D),
-                     "center", 255, 80, 255, 230)
-          end
-        elseif elm.dest_why then
-          viz.text("kill_lgm_dest_pill", (elm.wx or 0) / 256, (elm.wy or 0) / 256 + 0.8,
-                   "DEST " .. elm.dest_why, "center", 200, 140, 255, 200)
-        end
-      end
-    end
-
-    -- Forward-sim path overlay: dotted trail of the LGM's predicted
-    -- positions over the next flight_ticks, using the engine sim
-    -- (kill_lgm.sim_forward_to_dest).  Only drawn when predict_aim
-    -- picked the dest_lock tier — linear tier is a straight line, no
-    -- point dotting.
-    if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_sim_path") then
-      for _, elm in ipairs(state.perc.enemy_lgms or {}) do
-        local dest_wx, dest_wy
-        if elm.predict_tier == "dest_lock" and elm.dest_wx and elm.dest_wy then
-          dest_wx, dest_wy = elm.dest_wx, elm.dest_wy
-        end
-        if dest_wx then
-          local col_r, col_g, col_b = 80, 220, 255
-          -- Draw a faint line to the destination point itself.
-          viz.line("kill_lgm_sim_path",
-                   elm.wx / 256, elm.wy / 256,
-                   dest_wx / 256, dest_wy / 256,
-                   col_r, col_g, col_b, 70)
-          -- Then dot the simulated trajectory at 1-tick intervals
-          -- (kill_lgm.sim_forward_to_dest one step at a time).
-          local steps = math.min(elm.flight_ticks or 8, 24)
-          local cwx, cwy = elm.wx, elm.wy
-          for _ = 1, steps do
-            cwx, cwy = kill_lgm.sim_forward_to_dest(cwx, cwy, dest_wx, dest_wy, 1)
-            viz.circle("kill_lgm_sim_path", cwx / 256, cwy / 256,
-                       0.06, col_r, col_g, col_b, 200)
-          end
-        end
-      end
-    end
-
-    -- Detail panel was relocated out of this status block (it had been
-    -- accidentally gated on the kill_lgm_status viz toggle); now lives
-    -- standalone in its own BRAIN_DEBUG_MODE-gated block below.
-    if viz.hud_text then
-      local hud_msg, r, g, b
-      -- Mode tag: ENGAGE = halted+aiming this tick, ENGAGE* = sticky
-      -- but LGM out of range, APPROACH = driving to engage spot,
-      -- empty = goal isn't kill_lgm.
-      local mode_tag = ""
-      if state.goal and state.goal.kind == "kill_lgm" then
-        local in_engage = state._kill_lgm_halt == true
-        local sticky    = state._kill_lgm_engaged_id ~= nil
-                          and state._kill_lgm_engaged_id == state.goal.target_id
-        if in_engage then mode_tag = "[ENGAGE] "
-        elseif sticky then mode_tag = "[ENGAGE*] "
-        else mode_tag = "[APPROACH] " end
-      end
-      if _shooting_target then
-        hud_msg = string.format("KILL_LGM: %sSHOOTING lgm@(%d,%d) d=%.1f",
-                                mode_tag,
-                                _shooting_target.mx, _shooting_target.my,
-                                _shooting_target.dist or -1)
-        r, g, b = 255, 100, 100
-      else
-        -- pick worst-state to surface
-        local best = state._kill_lgm_eval[1]
-        for _, ev in ipairs(state._kill_lgm_eval) do
-          if best.status ~= "ready_busy" and ev.status == "ready_busy" then best = ev end
-        end
-        hud_msg = string.format("KILL_LGM: %s%s lgm@(%d,%d) d=%.1f",
-                                mode_tag,
-                                best.status, best.mx, best.my, best.dist or -1)
-        r, g, b = 220, 220, 100
-      end
-      viz.hud_text("kill_lgm_status", 8, 96, hud_msg, "topleft", r, g, b, 230)
-      -- 27-candidate search readout: shows which action combination
-      -- this tick's greedy descent picked + the resulting crosshair-
-      -- to-LGM error.  Replaces the old crosshair_drive line.
-      local s = state._kill_lgm_search
-      if s then
-        -- Decode the chosen key set into short labels.
-        local parts = {}
-        if (bit.band(s.keys, KEY_TURNLEFT))  ~= 0 then parts[#parts + 1] = "L"     end
-        if (bit.band(s.keys, KEY_TURNRIGHT)) ~= 0 then parts[#parts + 1] = "R"     end
-        if (bit.band(s.keys, KEY_FASTER))    ~= 0 then parts[#parts + 1] = "FWD"   end
-        if (bit.band(s.keys, KEY_SLOWER))    ~= 0 then parts[#parts + 1] = "BACK"  end
-        if (bit.band(s.keys, KEY_MORERANGE)) ~= 0 then parts[#parts + 1] = "GUN+"  end
-        if (bit.band(s.keys, KEY_LESSRANGE)) ~= 0 then parts[#parts + 1] = "GUN-"  end
-        local action = #parts > 0 and table.concat(parts, "+") or "(no action — aligned)"
-        viz.hud_text("kill_lgm_status", 8, 112,
-          string.format("  search: err=%.0fwu (%.1ft)  pick=[%s]",
-                        s.score, s.score / 256.0, action),
-          "topleft", 220, 220, 100, 230)
-        viz.hud_text("kill_lgm_status", 8, 124,
-          string.format("  state: dir=%d  speed=%d  gunrange=%d (→ %.1ft)",
-                        s.cur_dir, s.cur_speed, s.cur_gun,
-                        s.cur_gun / 2.0),
-          "topleft", 180, 180, 180, 220)
-      end
-    end
+    Brain._viz_kill_lgm_status()
   end
 
 
