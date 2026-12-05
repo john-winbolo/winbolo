@@ -537,8 +537,8 @@ do
   local on6, _, _, a6 = status(st9(), info2(0))
   check("own slot not counted", on6 == true and a6.wd_tgt == 0, tostring(on6))
 
-  -- (g) tie rule: both on defend_pill #4, only the lower player number's
-  -- claim counts, so exactly one of the two drops it.
+  -- (g) both on defend_pill #4: the target count stays out (0) for either
+  -- bot, so the pool-2 ally_claimed reject alone decides who keeps it.
   local mine = { kind = "defend_pill", mx = PMX, my = PMY, target_id = 4, alarm = true,
                  pill_mx = PMX, pill_my = PMY }
   ally(1, "defend_pill", "4")
@@ -549,9 +549,9 @@ do
   ally(0, "defend_pill", "4")
   local s8 = st9(); s8.goal = mine
   local on8, _, key8, a8 = status(s8, info2(1))
-  check("p1 on defend #4, p0 target=4 (lower): counted, p1 drops it",
-        on8 == false and key8 == "well_defended" and a8.wd_tgt == 1, tostring(on8))
-  -- Tie rule also on repair_pill #4 (our goal), higher ally not counted.
+  check("p1 on defend #4, p0 target=4 (lower): not counted either, claim decides",
+        on8 == true and a8.wd_tgt == 0, tostring(on8))
+  -- Same while our goal is repair_pill #4.
   ally(2, "defend_pill", "4")
   local s9 = st9(); s9.goal = { kind = "repair_pill", mx = PMX, my = PMY, target_id = 4 }
   local on9, _, _, a9 = status(s9, info2(0))

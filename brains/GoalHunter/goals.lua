@@ -5805,9 +5805,11 @@ end
 --       repair_pill ally whose broadcast `target` (world.pills key) is THIS
 --       pill. Both goals carry target_id, and init.lua sends mx/my only
 --       without one, so (b) alone never matched them in a real game. An
---       ally already counted by mx/my is not counted again. Tie rule as in
---       (c): while OUR goal is defend_pill/repair_pill on this pill, only a
---       lower player number's claim counts. (d) adds to (b) before the max().
+--       ally already counted by mx/my is not counted again. While OUR goal is
+--       defend_pill/repair_pill on this pill, (d) counts nothing: the pool-2
+--       ally_claimed reject (cost, then player number) decides between two
+--       responders. A player-number tie rule here could disagree with it and
+--       both bots would drop the pill. (d) adds to (b) before the max().
 --
 -- Determinism: both loops only COUNT, and ally_state.iter_active walks player
 -- numbers in ascending order, so no result here depends on hash order.
@@ -5859,8 +5861,7 @@ local function defend_well_defended(state, info, p, now, world)
           end
         end
         local tid = tgt_w and not by_pos and tonumber(h.target)
-        if tid and tgt_w[tid] == p
-           and not (tgt_mine and ally_pn > info.player_number) then
+        if tid and tgt_w[tid] == p and not tgt_mine then
           responders = responders + 1
           tgt_n = tgt_n + 1
         end
