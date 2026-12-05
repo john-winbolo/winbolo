@@ -15681,10 +15681,11 @@ int scene3dGroundSeenSetItemColours(Scene3dGroundSeen *seen,
 
 /* ---- building chunks on threads of their own ----
  *
- * A builder keeps GROUND_JOBS jobs. Each holds a copy of everything its
- * chunk is built from (the map, the heights, the tile sheet's places and
- * what the record says), so a thread builds it while the map goes on
- * changing; and what it gives, which the caller uploads on its own thread.
+ * A builder keeps GROUND_JOBS jobs, and more while it builds on more threads
+ * than it was made with. Each holds a copy of everything its chunk is built
+ * from (the map, the heights, the tile sheet's places and what the record
+ * says), so a thread builds it while the map goes on changing; and what it
+ * gives, which the caller uploads on its own thread.
  * A job is free, waiting, being built, done or taken by the caller, and
  * moves between those under the builder's lock, which is all the job's
  * builder and its caller share besides the models.
@@ -15745,7 +15746,15 @@ typedef struct GroundWant {
 } GroundWant;
 
 #define GROUND_WANTS_MAX 32
-#define GROUND_JOBS      8
+/* The builds a builder has in hand at the threads it was made with, and the
+ * more it has for each thread it builds on over those
+ * (scene3dGroundBuilderSetThreads). A caller starts builds and takes them
+ * once a frame, so a thread that has built every build in hand waits for the
+ * next frame: each thread needs several in hand to be kept busy. */
+#define GROUND_JOBS            8
+#define GROUND_JOBS_PER_THREAD 8
+#define GROUND_JOBS_MAX \
+  (GROUND_JOBS + GROUND_JOBS_PER_THREAD * SCENE3D_GROUND_THREADS_MAX)
 
 enum { JOB_FREE = 0, JOB_WAITING, JOB_BUILDING, JOB_DONE, JOB_TAKEN };
 
@@ -15779,15 +15788,29 @@ struct GroundJob {
   Scene3dGroundBuilt  out;
 };
 
+/* A builder's thread and its place among them: only the first of them, as
+ * many as the builder builds on, take jobs. */
+typedef struct GroundRunner {
+  struct Scene3dGroundBuilder *builder;
+  int                          index;
+} GroundRunner;
+
 struct Scene3dGroundBuilder {
   SDL_Mutex     *lock;
-  SDL_Condition *work; /* a job is waiting, or the threads are to stop */
+  SDL_Condition *work; /* a job is waiting, more threads may take one, or the
+                          threads are to stop */
   SDL_Condition *done; /* a job is no longer being built */
   SDL_Thread    *thread[SCENE3D_GROUND_THREADS_MAX];
-  int            threads;
+  GroundRunner   runner[SCENE3D_GROUND_THREADS_MAX];
+  int            threads;  /* made */
+  int            madeWith; /* the threads made when it was created */
+  int            active;   /* how many of them take jobs */
   bool           quit;
   unsigned       order;
-  GroundJob     *job[GROUND_JOBS];
+  /* The jobs: the first jobs are those a build may be started in, and any
+     after them are in hand from when there were more, let go once free. */
+  GroundJob     *job[GROUND_JOBS_MAX];
+  int            jobs;
   GroundModels   models;
   Scene3dGroundPrepareFn   prepare;
   Scene3dGroundUnprepareFn unprepare;
@@ -16084,7 +16107,7 @@ static void jobRun(Scene3dGroundBuilder *b, GroundJob *j) {
 static GroundJob *nextWaiting(Scene3dGroundBuilder *b) {
   GroundJob *first = NULL;
   int i;
-  for (i = 0; i < GROUND_JOBS; i++) {
+  for (i = 0; i < GROUND_JOBS_MAX; i++) {
     GroundJob *j = b->job[i];
     if (j != NULL && j->state == JOB_WAITING &&
         (first == NULL || (int)(j->order - first->order) < 0)) {
@@ -16095,13 +16118,16 @@ static GroundJob *nextWaiting(Scene3dGroundBuilder *b) {
 }
 
 static int SDLCALL builderThread(void *data) {
-  Scene3dGroundBuilder *b = (Scene3dGroundBuilder *)data;
+  const GroundRunner *r = (const GroundRunner *)data;
+  Scene3dGroundBuilder *b = r->builder;
   /* The thread that draws comes first. */
   SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
   SDL_LockMutex(b->lock);
   for (;;) {
     GroundJob *j = NULL;
-    while (!b->quit && (j = nextWaiting(b)) == NULL) {
+    /* A thread past those the builder builds on now waits. */
+    while (!b->quit &&
+           (r->index >= b->active || (j = nextWaiting(b)) == NULL)) {
       SDL_WaitCondition(b->work, b->lock);
     }
     if (b->quit || j == NULL) break;
@@ -16116,21 +16142,51 @@ static int SDLCALL builderThread(void *data) {
   return 0;
 }
 
+/* A free job for slot, or NULL where memory ran out. */
+static GroundJob *jobNew(int slot) {
+  GroundJob *j = (GroundJob *)calloc(1, sizeof(GroundJob));
+  if (j == NULL) return NULL;
+  j->out.slot = slot;
+  scene3dMeshInit(&j->out.mesh);
+  scene3dGroundImagesInit(&j->out.images);
+  return j;
+}
+
+/* Lets go of a job no thread has, and of what it built. */
+static void jobDestroy(Scene3dGroundBuilder *b, GroundJob *j) {
+  if (j == NULL) return;
+  builtUnprepare(b, &j->out);
+  scene3dMeshFree(&j->out.mesh);
+  scene3dGroundImagesFree(&j->out.images);
+  free(j);
+}
+
+/* Starts the builder's threads up to threads, as far as they can be made. */
+static void threadsMake(Scene3dGroundBuilder *b, int threads) {
+  while (b->threads < threads) {
+    GroundRunner *r = &b->runner[b->threads];
+    r->builder = b;
+    r->index = b->threads;
+    b->thread[b->threads] =
+        SDL_CreateThread(builderThread, "scene3d ground", r);
+    if (b->thread[b->threads] == NULL) break;
+    b->threads++;
+  }
+}
+
 Scene3dGroundBuilder *scene3dGroundBuilderCreate(int threads) {
   Scene3dGroundBuilder *b =
       (Scene3dGroundBuilder *)calloc(1, sizeof(Scene3dGroundBuilder));
   int i;
   if (b == NULL) return NULL;
   for (i = 0; i < GROUND_JOBS; i++) {
-    b->job[i] = (GroundJob *)calloc(1, sizeof(GroundJob));
+    b->job[i] = jobNew(i);
     if (b->job[i] == NULL) {
       scene3dGroundBuilderDestroy(b);
       return NULL;
     }
-    b->job[i]->out.slot = i;
-    scene3dMeshInit(&b->job[i]->out.mesh);
-    scene3dGroundImagesInit(&b->job[i]->out.images);
   }
+  b->jobs = GROUND_JOBS;
   b->lock = SDL_CreateMutex();
   b->models.lock = SDL_CreateMutex();
   b->models.most = GROUND_MODELS_BYTES_MAX;
@@ -16145,12 +16201,12 @@ Scene3dGroundBuilder *scene3dGroundBuilderCreate(int threads) {
       b->done == NULL) {
     threads = 0;
   }
-  for (i = 0; i < threads; i++) {
-    b->thread[b->threads] =
-        SDL_CreateThread(builderThread, "scene3d ground", b);
-    if (b->thread[b->threads] == NULL) break;
-    b->threads++;
-  }
+  /* Every thread made takes jobs from the start. */
+  b->active = threads;
+  threadsMake(b, threads);
+  SDL_LockMutex(b->lock);
+  b->madeWith = b->active = b->threads;
+  SDL_UnlockMutex(b->lock);
   return b;
 }
 
@@ -16163,12 +16219,8 @@ void scene3dGroundBuilderDestroy(Scene3dGroundBuilder *b) {
   SDL_UnlockMutex(b->lock);
   for (i = 0; i < b->threads; i++) SDL_WaitThread(b->thread[i], NULL);
   b->threads = 0;
-  for (i = 0; i < GROUND_JOBS; i++) {
-    if (b->job[i] == NULL) continue;
-    builtUnprepare(b, &b->job[i]->out);
-    scene3dMeshFree(&b->job[i]->out.mesh);
-    scene3dGroundImagesFree(&b->job[i]->out.images);
-    free(b->job[i]);
+  for (i = 0; i < GROUND_JOBS_MAX; i++) {
+    jobDestroy(b, b->job[i]);
   }
   modelsClear(&b->models);
   free(b->models.list);
@@ -16180,7 +16232,57 @@ void scene3dGroundBuilderDestroy(Scene3dGroundBuilder *b) {
 }
 
 int scene3dGroundBuilderThreads(const Scene3dGroundBuilder *b) {
-  return b != NULL ? b->threads : 0;
+  return b != NULL ? b->active : 0;
+}
+
+/* The jobs a build may be started in with threads threads taking them. */
+static int jobsFor(const Scene3dGroundBuilder *b, int threads) {
+  if (threads <= b->madeWith) return GROUND_JOBS;
+  return GROUND_JOBS + GROUND_JOBS_PER_THREAD * (threads - b->madeWith);
+}
+
+void scene3dGroundBuilderSetThreads(Scene3dGroundBuilder *b, int threads) {
+  GroundJob *gone[GROUND_JOBS_MAX];
+  GroundJob *made[GROUND_JOBS_MAX];
+  int i, jobs, goneCount = 0;
+  if (b == NULL || b->madeWith == 0) return;
+  if (threads < b->madeWith) threads = b->madeWith;
+  if (threads > SCENE3D_GROUND_THREADS_MAX) {
+    threads = SCENE3D_GROUND_THREADS_MAX;
+  }
+  if (threads == b->active) return;
+  threadsMake(b, threads);
+  if (threads > b->threads) threads = b->threads;
+  /* The jobs this many threads keep busy, made before the lock is taken; the
+     list changes only on this thread, which may read it without the lock. A
+     job still in hand from when there were more is kept as it is. */
+  jobs = jobsFor(b, threads);
+  for (i = b->jobs; i < jobs; i++) {
+    made[i] = NULL;
+    if (b->job[i] != NULL) continue;
+    made[i] = jobNew(i);
+    if (made[i] == NULL) {
+      jobs = i;
+      break;
+    }
+  }
+  SDL_LockMutex(b->lock);
+  for (i = b->jobs; i < jobs; i++) {
+    if (made[i] != NULL) b->job[i] = made[i];
+  }
+  /* Those past the new number are let go now where they are free, and
+     otherwise when they come back. */
+  for (i = jobs; i < GROUND_JOBS_MAX; i++) {
+    if (b->job[i] != NULL && b->job[i]->state == JOB_FREE) {
+      gone[goneCount++] = b->job[i];
+      b->job[i] = NULL;
+    }
+  }
+  b->jobs = jobs;
+  b->active = threads;
+  SDL_BroadcastCondition(b->work);
+  SDL_UnlockMutex(b->lock);
+  for (i = 0; i < goneCount; i++) jobDestroy(b, gone[i]);
 }
 
 void scene3dGroundBuilderSetPrepare(Scene3dGroundBuilder *b,
@@ -16197,8 +16299,8 @@ void scene3dGroundBuilderSetPrepare(Scene3dGroundBuilder *b,
  * holds the lock. */
 static bool anyJob(const Scene3dGroundBuilder *b) {
   int i;
-  for (i = 0; i < GROUND_JOBS; i++) {
-    if (b->job[i]->state != JOB_FREE) return true;
+  for (i = 0; i < GROUND_JOBS_MAX; i++) {
+    if (b->job[i] != NULL && b->job[i]->state != JOB_FREE) return true;
   }
   return false;
 }
@@ -16220,8 +16322,9 @@ int scene3dGroundBuilderBusy(const Scene3dGroundBuilder *b) {
   int i, n = 0;
   if (b == NULL) return 0;
   SDL_LockMutex(b->lock);
-  for (i = 0; i < GROUND_JOBS; i++) {
-    if (b->job[i]->state == JOB_WAITING || b->job[i]->state == JOB_BUILDING) {
+  for (i = 0; i < GROUND_JOBS_MAX; i++) {
+    if (b->job[i] != NULL && (b->job[i]->state == JOB_WAITING ||
+                              b->job[i]->state == JOB_BUILDING)) {
       n++;
     }
   }
@@ -16245,7 +16348,7 @@ bool scene3dGroundBuilderStart(Scene3dGroundBuilder *b,
   buildOf(seen, &build);
   SDL_LockMutex(b->lock);
   if (build.fn == NULL || modelsFor(b, build.fn, build.ctx)) {
-    for (i = 0; i < GROUND_JOBS && j == NULL; i++) {
+    for (i = 0; i < b->jobs && j == NULL; i++) {
       if (b->job[i]->state == JOB_FREE) j = b->job[i];
     }
   }
@@ -16323,7 +16426,13 @@ bool scene3dGroundBuilderStart(Scene3dGroundBuilder *b,
   SDL_LockMutex(b->lock);
   j->order = ++b->order;
   j->state = JOB_WAITING;
-  SDL_SignalCondition(b->work);
+  /* With threads that take no jobs now, one of those could be the one woken
+     and go back to waiting: then all are woken. */
+  if (b->threads > b->active) {
+    SDL_BroadcastCondition(b->work);
+  } else {
+    SDL_SignalCondition(b->work);
+  }
   SDL_UnlockMutex(b->lock);
   return true;
 }
@@ -16333,9 +16442,9 @@ Scene3dGroundBuilt *scene3dGroundBuilderTake(Scene3dGroundBuilder *b) {
   int i;
   if (b == NULL) return NULL;
   SDL_LockMutex(b->lock);
-  for (i = 0; i < GROUND_JOBS; i++) {
+  for (i = 0; i < GROUND_JOBS_MAX; i++) {
     GroundJob *k = b->job[i];
-    if (k->state == JOB_DONE &&
+    if (k != NULL && k->state == JOB_DONE &&
         (j == NULL || (int)(k->order - j->order) < 0)) {
       j = k;
     }
@@ -16365,14 +16474,21 @@ void scene3dGroundBuilderGive(Scene3dGroundBuilder *b,
                               Scene3dGroundBuilt *built) {
   GroundJob *j;
   if (b == NULL || built == NULL || built->slot < 0 ||
-      built->slot >= GROUND_JOBS) {
+      built->slot >= GROUND_JOBS_MAX || b->job[built->slot] == NULL) {
     return;
   }
   j = b->job[built->slot];
   builtUnprepare(b, &j->out);
   SDL_LockMutex(b->lock);
   j->state = JOB_FREE;
+  /* One past the jobs in use now, kept from when there were more, goes. */
+  if (built->slot >= b->jobs) {
+    b->job[built->slot] = NULL;
+  } else {
+    j = NULL;
+  }
   SDL_UnlockMutex(b->lock);
+  jobDestroy(b, j);
 }
 
 int scene3dGroundBuilderModels(Scene3dGroundBuilder *b, size_t *bytes) {
@@ -16399,25 +16515,31 @@ void scene3dGroundBuilderForget(Scene3dGroundBuilder *b) {
   SDL_LockMutex(b->lock);
   do {
     building = false;
-    for (i = 0; i < GROUND_JOBS; i++) {
+    for (i = 0; i < GROUND_JOBS_MAX; i++) {
+      if (b->job[i] == NULL) continue;
       if (b->job[i]->state == JOB_WAITING) b->job[i]->state = JOB_FREE;
       if (b->job[i]->state == JOB_BUILDING) building = true;
     }
     if (building) SDL_WaitCondition(b->done, b->lock);
   } while (building);
-  for (i = 0; i < GROUND_JOBS; i++) {
-    if (b->job[i]->state == JOB_DONE) {
+  for (i = 0; i < GROUND_JOBS_MAX; i++) {
+    if (b->job[i] != NULL && b->job[i]->state == JOB_DONE) {
       builtUnprepare(b, &b->job[i]->out);
       b->job[i]->state = JOB_FREE;
     }
   }
   /* What each free job's meshes grew to for the chunks it built is let go,
-     to grow again only as far as the chunks built from now on need. A job
-     taken and not given back is the caller's. */
-  for (i = 0; i < GROUND_JOBS; i++) {
-    if (b->job[i]->state == JOB_FREE) {
+     to grow again only as far as the chunks built from now on need, and a
+     free job past those in use now goes. A job taken and not given back is
+     the caller's. */
+  for (i = 0; i < GROUND_JOBS_MAX; i++) {
+    if (b->job[i] != NULL && b->job[i]->state == JOB_FREE) {
       scene3dMeshFree(&b->job[i]->out.mesh);
       scene3dGroundImagesFree(&b->job[i]->out.images);
+      if (i >= b->jobs) {
+        free(b->job[i]);
+        b->job[i] = NULL;
+      }
     }
   }
   /* A job taken and not given back holds models of its own. */
@@ -16434,11 +16556,13 @@ size_t scene3dGroundBuilderBuildBytes(Scene3dGroundBuilder *b) {
   int i, k;
   if (b == NULL) return 0;
   SDL_LockMutex(b->lock);
-  for (i = 0; i < GROUND_JOBS; i++) {
-    const Scene3dGroundBuilt *out = &b->job[i]->out;
-    if (b->job[i]->state == JOB_WAITING || b->job[i]->state == JOB_BUILDING) {
+  for (i = 0; i < GROUND_JOBS_MAX; i++) {
+    const Scene3dGroundBuilt *out;
+    if (b->job[i] == NULL || b->job[i]->state == JOB_WAITING ||
+        b->job[i]->state == JOB_BUILDING) {
       continue;
     }
+    out = &b->job[i]->out;
     sum += sizeof(Scene3dVertex) * (size_t)out->mesh.vertCap +
            sizeof(uint32_t) * (size_t)out->mesh.indexCap;
     for (k = 0; k < SCENE3D_GROUND_IMAGES_MAX; k++) {

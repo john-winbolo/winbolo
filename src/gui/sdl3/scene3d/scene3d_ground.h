@@ -954,7 +954,7 @@ uint64_t scene3dGroundMeshHash(const Scene3dMesh *mesh);
  * to a cap on their bytes (scene3dGroundBuilderSetModelBytes) by letting go
  * of those used longest ago, which are made again when a build wants one. */
 typedef struct Scene3dGroundBuilder Scene3dGroundBuilder;
-#define SCENE3D_GROUND_THREADS_MAX 4
+#define SCENE3D_GROUND_THREADS_MAX 8
 
 /* Works out, on a builder's thread, what the caller will want of a mesh it
  * built before it is uploaded (scene3d_gpu.h's scene3dGpuMeshOrderMake):
@@ -986,7 +986,19 @@ typedef struct Scene3dGroundBuilt {
  * out. Destroying it waits for the builds in hand. */
 Scene3dGroundBuilder *scene3dGroundBuilderCreate(int threads);
 void scene3dGroundBuilderDestroy(Scene3dGroundBuilder *builder);
+/* How many threads build now: those it was made with, or what
+ * scene3dGroundBuilderSetThreads last asked for. */
 int scene3dGroundBuilderThreads(const Scene3dGroundBuilder *builder);
+
+/* Builds on this many threads from now on, up to SCENE3D_GROUND_THREADS_MAX
+ * and never fewer than it was made with (0 or less is that many), with eight
+ * builds in hand for each thread over that number where it was made with
+ * eight in all: for a host that wants a lot of ground at once and has cores
+ * to spare. Threads made for a higher number are kept, waiting, until the
+ * builder is destroyed; builds in hand over the number for a lower one are
+ * let go as they are given back or forgotten. A builder made with no threads
+ * keeps none. Called on the caller's thread. */
+void scene3dGroundBuilderSetThreads(Scene3dGroundBuilder *builder, int threads);
 void scene3dGroundBuilderSetPrepare(Scene3dGroundBuilder *builder,
                                     Scene3dGroundPrepareFn prepare,
                                     Scene3dGroundUnprepareFn unprepare,

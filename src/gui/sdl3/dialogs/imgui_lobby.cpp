@@ -57,6 +57,9 @@ extern "C" {
 #include "../../../bolo/public/wire_limits.h"
 
 #include "../map_preview_popup.h"
+#if defined(WINBOLO_SCENE3D)
+#include "../map_preview_3d.h"  /* mapPreview3dSetLobbyShown */
+#endif
 #include "../../lang.h"
 #include "imgui_lobby.h"
 #include "imgui_keyboard.h"
@@ -2860,6 +2863,12 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
     SDL_Renderer *renderer = sdl3DrawGetRenderer();
     if (!window || !renderer) return 0;
 
+#if defined(WINBOLO_SCENE3D)
+    /* The map previews in the lobby build a new map at the pace they keep
+     * beside a game, not at the menu's. */
+    mapPreview3dSetLobbyShown(true);
+#endif
+
     /* Save logical presentation */
     int savedLogW = 0, savedLogH = 0;
     SDL_RendererLogicalPresentation savedLogMode = SDL_LOGICAL_PRESENTATION_DISABLED;
@@ -3301,5 +3310,8 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
 
     SDL_FlushEvent(SDL_EVENT_QUIT);
 
+#if defined(WINBOLO_SCENE3D)
+    mapPreview3dSetLobbyShown(false);
+#endif
     return result;
 }

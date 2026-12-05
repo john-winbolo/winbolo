@@ -27,6 +27,12 @@
  * the builds' meshes grew to, but not of a build the caller
  * holds, and the kept models are held to a cap by letting go
  * of those used longest ago.
+ *
+ *   - scene3d_ground_builder_threads: a builder told to build
+ *     on more threads has eight more builds in hand for each,
+ *     builds them as on its own threads, and told to go back
+ *     has its own number in hand again once the builds past
+ *     it are given back; a builder made with none keeps none.
  *********************************************************/
 
 #include <stdlib.h>
@@ -607,5 +613,156 @@ int run_scene3d_ground_builder(void) {
         rc = runModelCap(threads[i]);
         if (rc != 0) return rc;
     }
+    return 0;
+}
+
+/* Starts builds of the block's chunks in turn until the builder has no room,
+ * or most have been started; how many were. */
+static int startUntilFull(Scene3dGroundBuilder *builder, Scene3dGroundSeen *seen,
+                          const OverviewMap *om, const uint8_t *heights,
+                          int most) {
+    int n = 0;
+    while (n < most) {
+        int c = n % (BLOCK * BLOCK);
+        if (!scene3dGroundBuilderStart(builder, seen, om, NULL, heights,
+                                       BX + c % BLOCK, BY + c / BLOCK,
+                                       SCENE3D_GROUND_STYLE_PAINTED, true)) {
+            break;
+        }
+        n++;
+    }
+    return n;
+}
+
+/* Waits for every build to finish, then takes count of them, the first
+ * started first, checks each against the chunk built from scratch, and gives
+ * back all but the first keepCount, which go in keep. */
+static int takeBuilt(Scene3dGroundBuilder *builder, Scene3dGroundSeen *seen,
+                     const OverviewMap *om, const uint8_t *heights, int count,
+                     Scene3dGroundBuilt **keep, int keepCount,
+                     Scene3dMesh *scratch, Scene3dGroundImages *images) {
+    int i;
+    while (scene3dGroundBuilderBusy(builder) > 0) SDL_Delay(1);
+    for (i = 0; i < count; i++) {
+        Scene3dGroundBuilt *b = scene3dGroundBuilderTake(builder);
+        UT_ASSERT(b != NULL);
+        if (b->ok) {
+            UT_ASSERT(builtSame(seen, b, om, heights, scratch, images));
+        } else {
+            UT_ASSERT(b->wanted);
+        }
+        if (i < keepCount) {
+            keep[i] = b;
+        } else {
+            scene3dGroundBuilderGive(builder, b);
+        }
+    }
+    return 0;
+}
+
+int run_scene3d_ground_builder_threads(void) {
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    uint8_t *heights = (uint8_t *)calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+    Scene3dGroundSeen *seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));
+    Scene3dGroundBuilder *builder = scene3dGroundBuilderCreate(2);
+    Scene3dGroundBuilder *none = scene3dGroundBuilderCreate(0);
+    Scene3dGroundBuilt *kept[16];
+    uint8_t dirty[SCENE3D_CHUNK_COUNT];
+    Scene3dMesh scratch;
+    Scene3dGroundImages images;
+    FakeModels fake;
+    int i, most;
+
+    UT_ASSERT(om != NULL && heights != NULL && seen != NULL &&
+              builder != NULL && none != NULL);
+    UT_ASSERT(scene3dGroundBuilderThreads(builder) == 2);
+    scene3dMeshInit(&scratch);
+    scene3dGroundImagesInit(&images);
+    SDL_SetAtomicInt(&gPrepared, 0);
+    scene3dGroundBuilderSetPrepare(builder, countPrepare, countUnprepare,
+                                   NULL);
+    fake.thread = SDL_GetCurrentThreadID();
+    fake.calls = 0;
+    fake.elsewhere = 0;
+    scene3dGroundSeenReset(seen);
+    scene3dGroundSeenSetLitByDrawer(seen, true);
+    scene3dGroundSeenSetModels(seen, fakeModel, &fake);
+    scene3dGroundSeenSetMiniature(seen, true);
+    fillBlock(om, heights);
+    memset(dirty, 0, sizeof(dirty));
+    scene3dGroundSync(seen, om, dirty);
+
+    /* A builder made with no threads keeps none, whatever it is told. */
+    scene3dGroundBuilderSetThreads(none, 4);
+    UT_ASSERT(scene3dGroundBuilderThreads(none) == 0);
+    scene3dGroundBuilderDestroy(none);
+
+    /* Its own number: eight builds in hand. */
+    UT_ASSERT(startUntilFull(builder, seen, om, heights, 100) == 8);
+    UT_ASSERT(takeBuilt(builder, seen, om, heights, 8, NULL, 0, &scratch,
+                        &images) == 0);
+
+    /* Five threads: eight more in hand for each of the three more. */
+    scene3dGroundBuilderSetThreads(builder, 5);
+    UT_ASSERT(scene3dGroundBuilderThreads(builder) == 5);
+    UT_ASSERT(startUntilFull(builder, seen, om, heights, 100) == 32);
+    UT_ASSERT(takeBuilt(builder, seen, om, heights, 32, NULL, 0, &scratch,
+                        &images) == 0);
+    UT_ASSERT(scene3dGroundBuilderBusy(builder) == 0);
+
+    /* Back to its own number with twelve builds held and twenty finished:
+     * the eight it starts in are all held, so none can be started until they
+     * come back; the rest go as they come back. */
+    UT_ASSERT(startUntilFull(builder, seen, om, heights, 100) == 32);
+    UT_ASSERT(takeBuilt(builder, seen, om, heights, 12, kept, 12, &scratch,
+                        &images) == 0);
+    scene3dGroundBuilderSetThreads(builder, 0);
+    UT_ASSERT(scene3dGroundBuilderThreads(builder) == 2);
+    UT_ASSERT(startUntilFull(builder, seen, om, heights, 100) == 0);
+    for (i = 0; i < 20; i++) {
+        Scene3dGroundBuilt *b = scene3dGroundBuilderTake(builder);
+        UT_ASSERT(b != NULL);
+        UT_ASSERT(!b->ok || builtSame(seen, b, om, heights, &scratch, &images));
+        scene3dGroundBuilderGive(builder, b);
+    }
+    UT_ASSERT(scene3dGroundBuilderTake(builder) == NULL);
+    UT_ASSERT(startUntilFull(builder, seen, om, heights, 100) == 0);
+    for (i = 0; i < 12; i++) scene3dGroundBuilderGive(builder, kept[i]);
+    UT_ASSERT(startUntilFull(builder, seen, om, heights, 100) == 8);
+    UT_ASSERT(takeBuilt(builder, seen, om, heights, 8, NULL, 0, &scratch,
+                        &images) == 0);
+
+    /* As many as it may have, forgotten while they build: nothing is left
+     * in hand, and going back lets go of the memory of the builds past its
+     * own number. */
+    scene3dGroundBuilderSetThreads(builder, 100);
+    UT_ASSERT(scene3dGroundBuilderThreads(builder) ==
+              SCENE3D_GROUND_THREADS_MAX);
+    most = 8 + 8 * (SCENE3D_GROUND_THREADS_MAX - 2);
+    UT_ASSERT(startUntilFull(builder, seen, om, heights, 1000) == most);
+    scene3dGroundBuilderForget(builder);
+    UT_ASSERT(scene3dGroundBuilderBusy(builder) == 0);
+    UT_ASSERT(scene3dGroundBuilderTake(builder) == NULL);
+    UT_ASSERT(scene3dGroundBuilderBuildBytes(builder) == 0);
+    scene3dGroundBuilderSetThreads(builder, 1);
+    UT_ASSERT(scene3dGroundBuilderThreads(builder) == 2);
+    UT_ASSERT(startUntilFull(builder, seen, om, heights, 100) == 8);
+    UT_ASSERT(takeBuilt(builder, seen, om, heights, 8, NULL, 0, &scratch,
+                        &images) == 0);
+
+    /* Raised once more and destroyed with builds under way. */
+    scene3dGroundBuilderSetThreads(builder, 6);
+    UT_ASSERT(startUntilFull(builder, seen, om, heights, 100) == 40);
+    scene3dGroundBuilderDestroy(builder);
+
+    /* The model builder ran on this thread alone, and everything prepared
+     * was given back. */
+    UT_ASSERT(fake.elsewhere == 0);
+    UT_ASSERT(SDL_GetAtomicInt(&gPrepared) == 0);
+    scene3dMeshFree(&scratch);
+    scene3dGroundImagesFree(&images);
+    free(seen);
+    free(heights);
+    free(om);
     return 0;
 }

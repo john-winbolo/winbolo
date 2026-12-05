@@ -4166,6 +4166,16 @@ void scene3dViewSetBuildBudget(Scene3dView *v, float ms) {
   }
 }
 
+void scene3dViewSetBuildThreads(Scene3dView *v, int threads) {
+  if (v != NULL) {
+    scene3dGroundBuilderSetThreads(v->builder, threads);
+  }
+}
+
+int scene3dViewBuildThreads(const Scene3dView *v) {
+  return v != NULL ? scene3dGroundBuilderThreads(v->builder) : 0;
+}
+
 int scene3dViewChunksWaiting(const Scene3dView *v) {
   return v != NULL ? v->statWaiting : 0;
 }

@@ -67,6 +67,12 @@ typedef struct MapPreview3d MapPreview3d;
  * failed to be made on it. */
 bool mapPreview3dCanDraw(void);
 
+/* Told by the lobby when it is shown and when it goes. While it is shown, a
+ * new map's ground is built for no longer a frame than when a game is
+ * running, as the lobby draws a good deal besides; with only the menu round
+ * a preview it is built for most of a frame. */
+void mapPreview3dSetLobbyShown(bool shown);
+
 MapPreview3d *mapPreview3dCreate(void);
 void mapPreview3dDestroy(MapPreview3d *p);
 

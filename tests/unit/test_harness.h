@@ -6009,6 +6009,7 @@ int run_scene3d_ground_remembered(void);
 int run_scene3d_ground_dirty(void);
 int run_scene3d_ground_dirty_rect(void);
 int run_scene3d_ground_builder(void);
+int run_scene3d_ground_builder_threads(void);
 int run_scene3d_ground_heights(void);
 int run_scene3d_ground_overlap(void);
 int run_scene3d_camera_matrices(void);
@@ -6097,6 +6098,10 @@ int run_scene3d_freecam(void);
  * (test_map_preview_cam.c). */
 int run_map_preview_cam_fit(void);
 int run_map_preview_cam_reset(void);
+/* How fast a preview builds a new map's ground with only the menu round it
+ * (test_map_preview_build.c). */
+int run_map_preview_build_budget(void);
+int run_map_preview_build_threads(void);
 /* The 3D view's benchmark: the figures from frame times, the runs from
  * the ticked boxes, the camera's path, the results' text and the opening
  * and closing of its window (test_bench3d.c). */

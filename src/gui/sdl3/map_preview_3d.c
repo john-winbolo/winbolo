@@ -36,6 +36,8 @@
 #include "overview_types.h"
 
 #include "../gamefront.h"
+#include "frame_limit.h"
+#include "map_preview_build.h"
 #include "mapview.h"
 #include "sdl3draw.h"
 #include "tileloader.h"
@@ -59,7 +61,9 @@
  * a whole map is every chunk at once: far too much for one frame. So the
  * preview's view builds new ground on its builder's threads, and on this
  * one for no more than this long a frame (scene3dViewSetBuildBudget), and
- * the rest in the frames after, while the host shows its flat picture. */
+ * the rest in the frames after, while the host shows its flat picture.
+ * With nothing else wanting the time it builds for longer and on more
+ * threads (syncBuildSpeed). */
 #define PREVIEW3D_BUILD_MS    6.0f
 /* A still picture is drawn again only this often: the camera has not moved
  * for PREVIEW3D_STILL_MS (the view eases it for a moment after each move)
@@ -127,6 +131,10 @@ struct MapPreview3d {
   Scene3dViewBuildCounts countsBefore;
   uint32_t        texturesBefore, buffersBefore;
   int             chunkChanges, modelChanges;
+  /* What the view was last told to build for a frame and on how many
+     threads (0, the number it was made with). */
+  float           buildMs;
+  int             buildThreads;
 
   bool            havePicture;
   /* The last picture and what it was drawn from, to tell a still one. */
@@ -150,6 +158,13 @@ struct MapPreview3d {
 /* A device the preview's view could not be made on, so it is not tried on
  * every frame. */
 static SDL_GPUDevice *s_failedDevice = NULL;
+
+/* Whether a lobby is shown (mapPreview3dSetLobbyShown). */
+static bool s_lobbyShown = false;
+
+void mapPreview3dSetLobbyShown(bool shown) {
+  s_lobbyShown = shown;
+}
 
 bool mapPreview3dCanDraw(void) {
   if (!sdl3DrawScene3dMayBeAvailable()) {
@@ -448,6 +463,8 @@ static bool makeView(MapPreview3d *p, SDL_Renderer *renderer) {
   scene3dViewSetMarkedPlayer(p->view, SCENE3D_VIEW_MARK_NONE);
   scene3dViewSetHoverSquare(p->view, -1, -1);
   scene3dViewSetBuildBudget(p->view, PREVIEW3D_BUILD_MS);
+  p->buildMs = PREVIEW3D_BUILD_MS;
+  p->buildThreads = 0;
   /* The ring of sea the game mines round the map's edge, as the flat
      preview darkens it: marked on the squares, which the drawer shows in
      the picture at no cost but a copy of the marks, where a mine on each of
@@ -554,6 +571,41 @@ void mapPreview3dFrameStats(const MapPreview3d *p, float *cpuMs,
   if (draws != NULL) *draws = stats.draws;
 }
 
+/* The refresh rate of the display renderer's window is on, in Hz; 60 where
+ * it is not known (framePacingRefreshHz). */
+static double refreshHzOf(SDL_Renderer *renderer) {
+  SDL_Window *window = SDL_GetRenderWindow(renderer);
+  SDL_DisplayID display = window != NULL ? SDL_GetDisplayForWindow(window) : 0;
+  const SDL_DisplayMode *mode =
+      display != 0 ? SDL_GetCurrentDisplayMode(display) : NULL;
+  return framePacingRefreshHz(mode != NULL ? (double)mode->refresh_rate : 0.0);
+}
+
+/* While a new map's ground is built and no game or Log Viewer session runs
+ * (frameLimitIsEntered), the builder's threads have the machine's cores to
+ * themselves but one (mapPreviewBuildThreads); and where no lobby is shown
+ * either, only the menu, which has little else to draw, this thread builds
+ * for most of a frame at the display's refresh rate
+ * (mapPreviewBuildBudgetMs). Otherwise, once the ground is built, and for a
+ * held scene, the view builds as it was made to. */
+static void syncBuildSpeed(MapPreview3d *p, SDL_Renderer *renderer) {
+  bool building = !p->ready && !p->fixedOn && !frameLimitIsEntered();
+  int threads =
+      building ? mapPreviewBuildThreads(SDL_GetNumLogicalCPUCores()) : 0;
+  float ms = building && !s_lobbyShown
+                 ? mapPreviewBuildBudgetMs(refreshHzOf(renderer),
+                                           PREVIEW3D_BUILD_MS)
+                 : PREVIEW3D_BUILD_MS;
+  if (threads != p->buildThreads) {
+    scene3dViewSetBuildThreads(p->view, threads);
+    p->buildThreads = threads;
+  }
+  if (ms != p->buildMs) {
+    scene3dViewSetBuildBudget(p->view, ms);
+    p->buildMs = ms;
+  }
+}
+
 SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
                                 int w, int h) {
   if (p != NULL && p->view != NULL &&
@@ -592,6 +644,7 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
     p->framedH = h;
   }
   syncTiles(p);
+  syncBuildSpeed(p, renderer);
 
   Uint64 now = SDL_GetTicksNS();
   if (!p->fixedOn && p->ready && p->lastTex != NULL) {
@@ -666,8 +719,10 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
       SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
                    "map preview 3D: ground build begun, %d chunks in the "
                    "picture left waiting by the first frame (%.1f ms), "
-                   "%.1f ms after the map was asked for",
-                   waiting, (double)frameMs, sinceAsked(p));
+                   "built for %.1f ms a frame here and on %d builder's "
+                   "threads; %.1f ms after the map was asked for",
+                   waiting, (double)frameMs, (double)p->buildMs,
+                   scene3dViewBuildThreads(p->view), sinceAsked(p));
     }
     if (waiting > 0) {
       p->buildFrames++;

@@ -281,6 +281,13 @@ void scene3dViewSetFocusFirst(Scene3dView *v, bool first);
  * limit allows. 0, the default, is no limit. For a host that does not show
  * a picture until its ground is all there (a map preview). */
 void scene3dViewSetBuildBudget(Scene3dView *v, float ms);
+/* How many threads the ground builder builds on from now on: more than the
+ * view was made with, for a host that wants a lot of ground at once and has
+ * cores to spare (scene3dGroundBuilderSetThreads), or 0 for the number it
+ * was made with. */
+void scene3dViewSetBuildThreads(Scene3dView *v, int threads);
+/* How many threads the ground builder builds on now. */
+int scene3dViewBuildThreads(const Scene3dView *v);
 /* How many chunks in reach the last frame left to a later one by that
  * budget, or still being built on the builder's threads: 0 once the ground
  * in the picture is all built. */

@@ -3494,6 +3494,7 @@ if(TARGET WinBolo)
     # A map preview's 3D picture (map_preview_view.cpp), its camera and the
     # one 2D/3D choice every preview shares.
     target_sources(WinBolo PRIVATE src/gui/sdl3/map_preview_3d.c
+                   src/gui/sdl3/map_preview_build.c
                    src/gui/sdl3/map_preview_cam.c
                    src/gui/sdl3/map_preview_mode.c
                    src/gui/sdl3/map_preview_starts.c)
@@ -5813,6 +5814,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # test.
     tests/unit/test_map_preview_cam.c
     src/gui/sdl3/map_preview_cam.c
+    # How fast a preview builds a new map's ground with only the menu round
+    # it, with the file it tests.
+    tests/unit/test_map_preview_build.c
+    src/gui/sdl3/map_preview_build.c
     # The 3D benchmark's runs, figures, camera path, results text and
     # window's opening and closing, with the file they test.
     tests/unit/test_bench3d.c
@@ -9244,6 +9249,7 @@ set(_unit_test_names
     scene3d_ground_dirty
     scene3d_ground_dirty_rect
     scene3d_ground_builder
+    scene3d_ground_builder_threads
     scene3d_ground_heights
     scene3d_ground_overlap
     scene3d_camera_matrices
@@ -9308,6 +9314,8 @@ set(_unit_test_names
     scene3d_freecam
     map_preview_cam_fit
     map_preview_cam_reset
+    map_preview_build_budget
+    map_preview_build_threads
     bench3d_stats
     bench3d_plan
     bench3d_path
