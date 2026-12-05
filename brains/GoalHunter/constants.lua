@@ -3955,6 +3955,24 @@ M.LONG_BUILD_PENALTY_CAP = 120                 -- enm + sea; Andrew, 2026-12-04
 M.PLACE_SUPPORT_TERMS = true                   -- Andrew, 2026-12-05
 M.PLACE_DEAD_COVER_W = 60                      -- Andrew, 2026-12-05
 M.PLACE_FOREST_POCKET_W = 40                   -- Andrew, 2026-12-05
+-- PLACE_ALARM_SUPPORT (Andrew, 2026-12-05; 20261205_155332 shakedown chew
+-- bot1 t=17697/18047/18079): friendly pill #0 (119,126) had its defend alarm
+-- ON (hostile #3 6 tiles off) while the bot carried 2 pills, and a cost-1
+-- strategic placement at (106,134), 13+ tiles away in a forest pocket, beat
+-- defend_pill every time; #0 died ~18184. With this knob, while a friendly
+-- pill's alarm is ON this replan (eval_defend_pill_alarm's DEFEND_ALARM_ON,
+-- held pills already rejected), the bot carries a pill and the placement is
+-- not urgent (place_urgent / panic / offensive build / spike pair paths are
+-- unchanged), the strategic scan is the 13x13 square around that pill (the
+-- one nearest the tank when several alarm) and only tiles within
+-- PLACE_ALARM_SUPPORT_RADIUS (Euclidean, tile centres) are candidates. All
+-- other terms and rejections apply. A tile with the alarm's attacking tank
+-- within PILL_FIRE_RANGE (Euclidean) gets + ATTACKER_BONUS. No such tile (or
+-- the best is under the min-score floor): no placement row this replan, so
+-- defend_pill is not beaten by a placement. false = the old scan (KEEL, MAST).
+M.PLACE_ALARM_SUPPORT = true                   -- Andrew, 2026-12-05
+M.PLACE_ALARM_SUPPORT_RADIUS = 6              -- tiles, Euclidean; Andrew, 2026-12-05
+M.PLACE_ALARM_SUPPORT_ATTACKER_BONUS = 60     -- Andrew, 2026-12-05
 
 -- Pill war reinforcement
 M.STRATEGIC_PLACE_WAR_ZONE_BONUS          = 60   -- bonus for tiles near an active pill war
@@ -9168,6 +9186,8 @@ M.PRESETS = {
     LONG_BUILD_TERMS              = false,
     --   2026-12-05: placement dead-cover / forest-pocket terms. KEEL: none.
     PLACE_SUPPORT_TERMS           = false,
+    --   2026-12-05: alarmed pill pulls placement to within 6 of it. KEEL: none.
+    PLACE_ALARM_SUPPORT           = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
     SQUAD_MAX_SIZE                = 1,
     -- 2026-09-10: undamaged committed blitzers hold proactive swerves once 3+
@@ -10312,6 +10332,7 @@ M.PRESETS.mast = {
   REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   PLACE_SUPPORT_TERMS               = false,  -- 2.2.1 had no dead-cover/forest-pocket placement terms
+  PLACE_ALARM_SUPPORT               = false,  -- 2.2.1 placement ignored a defend alarm
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
   QUICK_REPAIR_ON_TAKE             = false,

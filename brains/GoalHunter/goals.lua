@@ -3784,6 +3784,29 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- context (row prefix sums). No R / urgency gate, so a harvest re-score
   -- needs no pinned gate. Knob off: nil, and score_cell is the old one.
   if C.PLACE_SUPPORT_TERMS and not turtle then fnt.pst = M.lb.place_ctx() end
+  -- C.PLACE_ALARM_SUPPORT (Andrew, 2026-12-05): a friendly pill with its
+  -- defend alarm ON this replan (state._alarm_sup, eval_defend_pill_alarm,
+  -- same tick), we carry a pill (actionable) and the build is not urgent:
+  -- fnt.als = that pill (nearest the tank when several), and the scan below
+  -- is the square around it with only tiles within PLACE_ALARM_SUPPORT_RADIUS
+  -- scored (score_cell term 18 adds the attacker bonus). On fnt: score_cell
+  -- is at its upvalue cap. Knob off / no alarm: nil, the old scan.
+  if C.PLACE_ALARM_SUPPORT and not only and actionable and not place_urgent
+     and not (ad and (ad.role == "first" or ad.role == "second")) then
+    local sup = state._alarm_sup
+    if sup and sup.tick == (state.tick or 0) and #sup.list > 0 then
+      local pk, pd2 = nil, math.huge
+      for _, e in ipairs(sup.list) do
+        local dx, dy = e.mx - tmx, e.my - tmy
+        if dx * dx + dy * dy < pd2 then pk, pd2 = e, dx * dx + dy * dy end
+      end
+      local ar = C.PLACE_ALARM_SUPPORT_RADIUS or 6
+      fnt.als = { p = pk, r = ar, r2 = ar * ar, n = 0,
+                  ex = pk.e and pk.e.mx, ey = pk.e and pk.e.my,
+                  fr2 = C.PILL_FIRE_RANGE * C.PILL_FIRE_RANGE,
+                  bonus = C.PLACE_ALARM_SUPPORT_ATTACKER_BONUS or 0 }
+    end
+  end
 
   -- Per-tile scoring. One closure over the scan context above (pf_counts /
   -- pf_targets / pf_need_cat / unguarded_bases / search center / spike / war
@@ -3791,6 +3814,12 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- single-tile re-score run the SAME thirteen terms. Appends to all_cands and
   -- updates best_*; a bare `return` is the old `return`.
   local function score_cell(cx, cy)
+      -- C.PLACE_ALARM_SUPPORT: only the disc around the alarmed pill.
+      local als = fnt.als
+      if als then
+        local dx, dy = cx - als.p.mx, cy - als.p.my
+        if dx * dx + dy * dy > als.r2 then return end
+      end
       if U.is_placeable(cx, cy, world) then
         if near_repos_origin(cx, cy) then return end
         if blocked_tiles then
@@ -4089,6 +4118,18 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           score = score + p_dead + p_fpk
         end
 
+        -- 18. C.PLACE_ALARM_SUPPORT: + ATTACKER_BONUS when the alarm's
+        --     attacking tank is within PILL_FIRE_RANGE (Euclidean) of the tile.
+        local sc_als = nil
+        if als then
+          sc_als = 0
+          if als.ex then
+            local ax, ay = als.ex - cx, als.ey - cy
+            if ax * ax + ay * ay <= als.fr2 then sc_als = als.bonus end
+          end
+          score = score + sc_als
+        end
+
         local row = {
           mx = cx, my = cy, score = score,
           inf = cell_inf,
@@ -4103,6 +4144,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           p_dead = p_dead, p_fpk = p_fpk,
         }
         all_cands[#all_cands + 1] = row
+        if als then row.sc_als = sc_als; als.n = als.n + 1 end
         if nt_lost and (not fnt.best or score > fnt.best.score) then fnt.best = row end
         if score > best_score then
           best_score = score; best_mx = cx; best_my = cy
@@ -4173,6 +4215,12 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   if ad and ad.role == "second" then
     sq_mx, sq_my, sq_r = ad.fmx, ad.fmy, math.ceil(C.SPIKE_PAIR_COVER_DIST)
   end
+  -- C.PLACE_ALARM_SUPPORT: the square around the alarmed pill instead
+  -- (13x13 at radius 6), even past the tank square / place_r clamp; no
+  -- pill line, focused spike extra or front fallback squares below.
+  if fnt.als then
+    sq_mx, sq_my, sq_r = fnt.als.p.mx, fnt.als.p.my, math.ceil(fnt.als.r)
+  end
   for dy = -sq_r, sq_r do
     for dx = -sq_r, sq_r do
       -- TANK-centric: scan around our position (the turtle home instead,
@@ -4198,7 +4246,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- nothing below changes.
   local pls = nil
   if C.PLACE_SCAN_PILL_LINE and actionable and not (ad and ad.role == "second")
-     and scan_mx == tmx and scan_my == tmy then
+     and scan_mx == tmx and scan_my == tmy and not fnt.als then
     local PL = require("place_line")
     pls = PL.prep(state, world, info, tmx, tmy, R, wz_mx, wz_my, fnt.tgts)
     if pls then
@@ -4260,7 +4308,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- STRICT_NEED not filling a different category): else score_cell skips
   -- every aggro tile anyway. Non-aggro tiles here are never scored, so the
   -- back/front choice is the old one.
-  if ad and #ad.hb > 0 and ad.role ~= "second"
+  if ad and #ad.hb > 0 and ad.role ~= "second" and not fnt.als
      and (pf_counts.aggro or 0) < (pf_targets.aggro or 0)
      and (C.STRATEGIC_PLACE_STRICT_NEED == false or not pf_need_cat
           or pf_need_cat == "aggro") then
@@ -4342,7 +4390,8 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- second pill; the spike reserve, PLACE_HOLD_UTIL and blitz no-build
   -- returned above. Off: pffr stays nil and nothing below changes.
   local pffr = nil
-  if C.PLACE_FRONT_FALLBACK and actionable and not (ad and ad.role == "second") then
+  if C.PLACE_FRONT_FALLBACK and actionable and not (ad and ad.role == "second")
+     and not fnt.als then
     pffr = require("place_fallback").decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r,
              best_mx ~= nil and (place_urgent or best_score >= eff_min),
              near_repos_origin, blitz_lines, tchk_on, M.spike.vote)
@@ -4350,6 +4399,47 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
     if pffr then
       best_mx, best_my, best_row = pffr.mx, pffr.my, nil
       if not (best_score > -math.huge) then best_score = 0 end
+    end
+  end
+
+  -- C.PLACE_ALARM_SUPPORT: the disc scan picked (or not). No valid tile, or
+  -- the best under the min-score floor (kept: a poor tile near the pill is
+  -- still a poor tile): no placement row, so this replan's placement cannot
+  -- beat defend_pill for the alarmed pill. state._als_box = the disc for the
+  -- heatmap mirror (nil on a scan without it).
+  if C.PLACE_ALARM_SUPPORT and not only then
+    local als = fnt.als
+    state._als_box = als and { tick = state.tick or 0, mx = als.p.mx, my = als.p.my,
+                               r = als.r, r2 = als.r2, ex = als.ex, ey = als.ey,
+                               fr2 = als.fr2, bonus = als.bonus } or nil
+    if als then
+      local low = best_mx ~= nil and best_score < eff_min
+      if BRAIN_DEBUG_MODE then
+        local pk = als.p
+        local hd = string.format("pill#%s@(%d,%d) attacker=%s r=%d n=%d", tostring(pk.id),
+          pk.mx, pk.my,
+          pk.e and string.format("#%s@%.1ft(%d,%d)", tostring(pk.e.id or "?"), pk.ed or 0,
+                                 pk.e.mx or -1, pk.e.my or -1) or "none(lgm_only)",
+          als.r, als.n)
+        local tail
+        if not best_mx then
+          tail = string.format("no_spot -> no place row, defend wins (defend cost %.0f)", pk.cost or 0)
+        elseif low then
+          tail = string.format("best=(%d,%d) score=%.1f < eff_min=%.0f lowscore -> no place row, defend wins (defend cost %.0f)",
+            best_mx, best_my, best_score, eff_min, pk.cost or 0)
+        else
+          tail = string.format("pick=(%d,%d) score=%.1f reaches_attacker=%s (+%d) d_pill=%.1f",
+            best_mx, best_my, best_score,
+            (best_row and (best_row.sc_als or 0) > 0) and "yes" or "no",
+            best_row and best_row.sc_als or 0, U.edist(best_mx, best_my, pk.mx, pk.my))
+        end
+        local k = hd .. tail
+        if state._als_log ~= k then
+          state._als_log = k
+          print2(string.format("PLACE_ALARM_SUPPORT t=%d %s %s", state.tick or 0, hd, tail))
+        end
+      end
+      if not best_mx or low then return nil end
     end
   end
 
@@ -4549,6 +4639,11 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           pf_counts.back, pf_targets.back, pf_counts.front, pf_targets.front,
           pf_counts.aggro, pf_targets.aggro, pf_counts.utility or 0, util_reserve,
           PP.targets_label()) or "")
+      -- C.PLACE_ALARM_SUPPORT: the attacker bonus (term 18), in score{}.
+      if c.sc_als then
+        fmt = fmt .. string.format("  alarm_sup{+%.0f: attacker within %d of the tile; disc r=%d around the alarmed pill}",
+          c.sc_als, C.PILL_FIRE_RANGE, C.PLACE_ALARM_SUPPORT_RADIUS or 6)
+      end
       cands[#cands + 1] = {
         id = c.my * 256 + c.mx,
         mx = c.mx, my = c.my,
@@ -4599,7 +4694,9 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
              -- _spot_score. A focused spike spot's sc7 uses its own weight.
              -- (nil for a front fallback tile: it has no scan score, so a
              -- harvest resume does not re-score it.)
-             _spot_score = (not pffr) and best_score or nil,
+             -- C.PLACE_ALARM_SUPPORT: less the attacker bonus (that re-score
+             -- has no alarm context, so it never adds it).
+             _spot_score = (not pffr) and (best_score - (best_row and best_row.sc_als or 0)) or nil,
              -- C.PLACE_FRONT_FALLBACK step 1: the band (tiles behind the
              -- front). goal_selection: no type switch / commitment, no wsim.
              _place_fallback = pffr and pffr.band or nil,
@@ -5035,8 +5132,13 @@ function M.get_strategic_place_heatmap(state, world, info)
   local hm_lng = C.LONG_BUILD_TERMS and state._lng_gate and M.lb.ctx(state, world) or nil
   -- C.PLACE_SUPPORT_TERMS: dead / fpocket, the eval scan's gate (not turtle).
   local hm_pst = C.PLACE_SUPPORT_TERMS and not turtle and M.lb.place_ctx() or nil
+  -- C.PLACE_ALARM_SUPPORT: the disc the last real scan used (state._als_box,
+  -- nil when it had none); a box older than 50 ticks is not shown.
+  local hm_als = C.PLACE_ALARM_SUPPORT and state._als_box or nil
+  if hm_als and (state.tick or 0) - hm_als.tick > 50 then hm_als = nil end
 
   local function hm_cell(cx, cy)
+      if hm_als and (cx - hm_als.mx) ^ 2 + (cy - hm_als.my) ^ 2 > hm_als.r2 then return end
       if U.is_placeable(cx, cy, world) then
         -- Skip a category already at/over its projected target (no room).
         -- Turtle: no skip (matches the eval scan).
@@ -5202,6 +5304,11 @@ function M.get_strategic_place_heatmap(state, world, info)
           local p_dead, p_fpk = M.lb.place_terms(hm_pst, cx, cy)
           score = score + p_dead + p_fpk
         end
+        -- 18. C.PLACE_ALARM_SUPPORT: attacker bonus (matches the eval scan).
+        if hm_als and hm_als.ex
+           and (hm_als.ex - cx) ^ 2 + (hm_als.ey - cy) ^ 2 <= hm_als.fr2 then
+          score = score + hm_als.bonus
+        end
 
         lines[#lines + 1] = string.format("%d\t%d\t%.1f", cx, cy, score)
       end
@@ -5212,6 +5319,10 @@ function M.get_strategic_place_heatmap(state, world, info)
   local sq_mx, sq_my, sq_r = scan_mx, scan_my, R
   if ad and ad.role == "second" then
     sq_mx, sq_my, sq_r = ad.fmx, ad.fmy, math.ceil(C.SPIKE_PAIR_COVER_DIST)
+  end
+  -- C.PLACE_ALARM_SUPPORT: the alarmed pill's square, no other squares.
+  if hm_als then
+    sq_mx, sq_my, sq_r = hm_als.mx, hm_als.my, math.ceil(hm_als.r)
   end
   for dy = -sq_r, sq_r do
     for dx = -sq_r, sq_r do
@@ -5224,7 +5335,7 @@ function M.get_strategic_place_heatmap(state, world, info)
   -- the tank square (matches the eval scan). Debug overlay only; a box
   -- older than 50 ticks is not shown.
   local pls = C.PLACE_SCAN_PILL_LINE and not (ad and ad.role == "second")
-              and state._pls_box or nil
+              and not hm_als and state._pls_box or nil
   if pls and (state.tick or 0) - pls.tick > 50 then pls = nil end
   if pls then
     local tx0, tx1 = U.mclamp(sq_mx - sq_r), U.mclamp(sq_mx + sq_r)
@@ -5253,7 +5364,7 @@ function M.get_strategic_place_heatmap(state, world, info)
   end
   -- Focused spike: the aggro tiles around each hostile base, outside the tank
   -- square (matches the eval scan's extra tiles).
-  if ad and #ad.hb > 0 and ad.role ~= "second"
+  if ad and #ad.hb > 0 and ad.role ~= "second" and not hm_als
      and (pf_counts.aggro or 0) < (pf_targets.aggro or 0) then
     local x0, x1 = U.mclamp(scan_mx - R), U.mclamp(scan_mx + R)
     local y0, y1 = U.mclamp(scan_my - R), U.mclamp(scan_my + R)
@@ -6704,6 +6815,10 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
   local ids = {}
   for id in pairs(world.pills) do ids[#ids + 1] = id end
   table.sort(ids)
+  -- C.PLACE_ALARM_SUPPORT: every pill with its alarm ON this replan (the
+  -- DEFEND_ALARM_ON rows), stashed on state._alarm_sup for the placement
+  -- pool, which runs after this one (FINALIZE_POOLS 2 before 8). nil = off.
+  local als_on = C.PLACE_ALARM_SUPPORT and {} or nil
   for _, id in ipairs(ids) do
     local p = world.pills[id]
     if p and (p.owner == "friendly" or p.owner == "allied")
@@ -6784,6 +6899,11 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
           if cost * ci_m < best_key then
             best, best_id, best_cost, best_bd, best_a = p, id, cost, bd, a
             best_key = cost * ci_m
+          end
+          -- e = the attacking hostile tank (nil on an LGM-only alarm).
+          if als_on then
+            als_on[#als_on + 1] = { id = id, mx = p.mx, my = p.my, cost = cost,
+                                    e = a.enemy, ed = a.enemy_d }
           end
           print2(string.format(
             "DEFEND_ALARM_ON t=%d pill#%s@(%d,%d) cost=%.0f = net{%.0f = %d - %dx%d%s} + dij{%.0f %s}"
@@ -6874,6 +6994,7 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
   end
 
   state.defend_breakdown = rows and { tick = now, rows = rows } or nil
+  if als_on then state._alarm_sup = { tick = now, list = als_on } end
   if not best then return nil end
 
   local best_desc = ""
