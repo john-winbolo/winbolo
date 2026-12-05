@@ -583,8 +583,10 @@ M.REFUEL_PAD_TANK_OFFSET = 0.7071
 -- refuel picked base #7 (125,137) while live pill #14 at (125,138) reached the
 -- pad; danger added only ~125 to its cost, so the tank sat at armour 0-5 for
 -- 240 ticks (base +5, pill -5). With the knob on, a base with a live, deployed
--- hostile or neutral pill DIRECTLY BESIDE it (Chebyshev distance <= 1, the 8
--- neighbours; goals.lua M.refuel_pad_pill_adjacent) is rejected as a REFUEL
+-- hostile or neutral pill DIRECTLY BESIDE it (one of the 4 cardinal
+-- neighbours N/S/E/W, |dx| + |dy| == 1; cardinal only; diagonal pills never
+-- reject, a blocker pill can still be built there; goals.lua
+-- M.refuel_pad_pill_adjacent) is rejected as a REFUEL
 -- base, in both refuel scoring paths. Andrew 2026-12-05 correction: the first
 -- version rejected any base a pill could reach (fire range + 0.71). On Bob's
 -- Country Bunker every own base has a neutral pill in that range, so HELM

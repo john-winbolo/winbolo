@@ -526,8 +526,11 @@ local function refuel_pad_chip(pad_safe, pad_id, pad_dist)
 end
 
 -- C.REFUEL_PADHIT_REJECT test (Andrew 2026-12-05 correction): is a live,
--- deployed hostile or neutral pill DIRECTLY BESIDE the base tile (Chebyshev
--- distance <= 1, the 8 neighbours)? Same pill filters as
+-- deployed hostile or neutral pill DIRECTLY BESIDE the base tile, on one of
+-- its 4 cardinal neighbours (N/S/E/W, |dx| + |dy| == 1)? Cardinal only;
+-- diagonal pills never reject (Andrew 2026-12-05: a blocker pill can still
+-- be built there). A pill on the base tile itself (distance 0) is not a
+-- pill-beside case and does not reject. Same pill filters as
 -- refuel_pad_pill_reach; only the distance differs (beside, not fire range).
 -- Returns adjacent, id, chip; ties go to the lowest id so every replay
 -- agrees. chip is the reject tag/log text "padadj{#id beside base}" (nil
@@ -541,8 +544,7 @@ function M.refuel_pad_pill_adjacent(world, mx, my)
       if (p.owner == "hostile" or p.owner == "neutral")
          and (p.health or 0) > 0
          and not p.in_tank and not p.carrier and not p._synth_carry
-         and math.abs((p.mx or -1e9) - mx) <= 1
-         and math.abs((p.my or -1e9) - my) <= 1 then
+         and math.abs((p.mx or -1e9) - mx) + math.abs((p.my or -1e9) - my) == 1 then
         if best_id == nil or id < best_id then best_id = id end
       end
     end

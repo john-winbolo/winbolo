@@ -257,7 +257,7 @@ local function get_formula_inner(e)
         -- C.REFUEL_PADHIT_REJECT (goals.lua pool-1 branch): the tag is the
         -- padadj chip itself.
         or (e._reject:sub(1, 7) == "padadj{"
-            and "a live hostile/neutral pill is directly beside the base (REFUEL_PADHIT_REJECT)")
+            and "a live hostile/neutral pill is directly beside the base, N/S/E/W (REFUEL_PADHIT_REJECT)")
         or e._reject
       e.formula = string.format(
         "REJECT %s%s @(%d,%d)||reject:%s%s — %s",
