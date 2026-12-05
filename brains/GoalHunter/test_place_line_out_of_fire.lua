@@ -239,6 +239,15 @@ do
           off and on and math.abs((on - off) - c[3]) < 1e-6,
           off and on and (on - off) or tostring(off) .. "/" .. tostring(on))
   end
+  -- A hostile pill carried in a tank (stale mx/my, health > 0) does not
+  -- fire: (155,130) is Euclid 7.07 from (150,135) but must not make it "in
+  -- danger". Manhattan 10 keeps the sweet class both ways: delta 0.
+  w = case_world()
+  w.pills[3] = { owner = "hostile", mx = 155, my = 130, health = 15, in_tank = true }
+  local off, on = score(150, 135, false), score(150, 135, true)
+  check("carried hostile pill (in_tank) at Euclid 7.07: not in fire, delta 0",
+        off and on and math.abs(on - off) < 1e-6,
+        off and on and (on - off) or tostring(off) .. "/" .. tostring(on))
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

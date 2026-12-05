@@ -3875,13 +3875,14 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           -- bcb bot1 t=19847): "in danger" = in fire of any live hostile /
           -- neutral pill (Euclidean <= PILL_FIRE_RANGE, tile centres, the
           -- engine's test), not Manhattan <= 7: a tile (+5,+5) from a pill
-          -- is in fire but got the sweet-spot bonus. Same pill set as
-          -- nearest_hostile_pill_pos. Off: the Manhattan test.
+          -- is in fire but got the sweet-spot bonus. Live pills on the map
+          -- only: a pill in a tank does not fire. Off: the Manhattan test.
           local in_fire = false
           if ep_mx and C.PLACE_SC9_EUCLID_FIRE then
             local fr2 = C.PILL_FIRE_RANGE * C.PILL_FIRE_RANGE
             for _, p in pairs(world.pills) do
-              if (p.owner == "hostile" or p.owner == "neutral") and p.health > 0 then
+              if (p.owner == "hostile" or p.owner == "neutral") and p.health > 0
+                 and not p.in_tank and p.mx and p.my then
                 local fx, fy = p.mx - cx, p.my - cy
                 if fx * fx + fy * fy <= fr2 then in_fire = true; break end
               end
@@ -4995,13 +4996,14 @@ function M.get_strategic_place_heatmap(state, world, info)
           -- bcb bot1 t=19847): "in danger" = in fire of any live hostile /
           -- neutral pill (Euclidean <= PILL_FIRE_RANGE, tile centres, the
           -- engine's test), not Manhattan <= 7: a tile (+5,+5) from a pill
-          -- is in fire but got the sweet-spot bonus. Same pill set as
-          -- nearest_hostile_pill_pos. Off: the Manhattan test.
+          -- is in fire but got the sweet-spot bonus. Live pills on the map
+          -- only: a pill in a tank does not fire. Off: the Manhattan test.
           local in_fire = false
           if ep_mx and C.PLACE_SC9_EUCLID_FIRE then
             local fr2 = C.PILL_FIRE_RANGE * C.PILL_FIRE_RANGE
             for _, p in pairs(world.pills) do
-              if (p.owner == "hostile" or p.owner == "neutral") and p.health > 0 then
+              if (p.owner == "hostile" or p.owner == "neutral") and p.health > 0
+                 and not p.in_tank and p.mx and p.my then
                 local fx, fy = p.mx - cx, p.my - cy
                 if fx * fx + fy * fy <= fr2 then in_fire = true; break end
               end
