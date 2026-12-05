@@ -2518,9 +2518,6 @@ local LOCK_SUBS = {
   ws_prebuild=true, ws_prewait=true, ws_advance=true,
   ws_engage=true, ws_retreat=true, ws_rebuild=true,
   swerve=true, post_engage=true, loiter=true,
-  -- GET_PILL_BLOCKERS (Andrew, 2026-12-04, experiment): fetching our own
-  -- pill as a take blocker is part of this take.
-  get_pill_blockers=true,
 }
 
 -- Engage-spot crossfire: count live hostile/neutral pills whose fire-range
@@ -6054,8 +6051,6 @@ M.ATTACK_PILL_SETUP_SUBS = {
   in_range_position = true, in_range_aim_pre = true,
   in_range_aim = true, in_range_aim_finetune = true,
   detree = true,   -- fires at trees on the lane, not at the pill (Andrew, Nov 18)
-  -- GET_PILL_BLOCKERS: shoots our OWN pill to carry it, not the target.
-  get_pill_blockers = true,
 }
 
 -- Is goal g an attack_pill in a set-up step, with no shell at the pill yet?
@@ -7569,8 +7564,6 @@ local WS_SUBS = {
   -- win mid-build without paying the WALL_SHIELD_COMMITMENT surcharge.
   in_range_position=true, in_range_aim_pre=true, in_range_aim=true,
   in_range_aim_finetune=true, shoot_pill=true,
-  -- GET_PILL_BLOCKERS: our own pill is half shot down; leaving now wastes it.
-  get_pill_blockers=true,
 }
 
 -- defend_pill-vs-attack_pill hysteresis tiers (see the hysteresis block in
@@ -7590,7 +7583,6 @@ local ATK_SHOOTING_SUBS = {
 local ATK_BUILD_SUBS = {
   build_walls=true, gather_trees=true,
   ws_prebuild=true, ws_prewait=true, ws_advance=true, ws_retreat=true, ws_rebuild=true,
-  get_pill_blockers=true,   -- GET_PILL_BLOCKERS: no shell at the target yet
 }
 
 -- HP multiplier lookup for attack_pill cost shaping.  Indexed by remaining
@@ -16451,9 +16443,11 @@ function M.finalize_pools(state, world, info)
     -- one. Plan_position itself is not locked (we may legitimately
     -- want to switch before any real investment).
     -- LOCK_SUBS hoisted to module scope (see top of file).
+    -- GET_PILL_BLOCKERS: a take resumed after its fetch (attack.gpb_end,
+    -- _gpb_resume) is pinned the same way while it plans again.
     if state.goal and state.goal.kind == "attack_pill"
        and state.goal.mx and state.goal.my
-       and LOCK_SUBS[state.goal.substate or ""] then
+       and (LOCK_SUBS[state.goal.substate or ""] or state.goal._gpb_resume) then
       local key = state.goal.my * 256 + state.goal.mx
       local cur_entries = world.pill_at and world.pill_at[key]
       local cur_pill, cur_pid

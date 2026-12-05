@@ -971,21 +971,27 @@ M.PILL_COVER_BY_HEALTH = true
 M.PPT_COVER_TARGET_SHOTS = 15  -- build phase ends once shield cover reaches this many shots-to-break (friendly pill = PILLS_MAX_HEALTH 15, wall = SHIELD_WALL_COVER_SHOTS 5). 15 = one pill OR three walls. Independent of the blitz gate.
 M.PPT_PILL_WALL_EQUIV = 3.0    -- a dropped/standing friendly pillbox blocker is worth this many WALLS of shield cover (PILLS_MAX_HEALTH 15 / SHIELD_WALL_COVER_SHOTS 5 = 3). The C combo scorer (gh_shield_stamp) weights a pill-filled slot accordingly, so one carried pill stands in for a 3-wall shield.
 M.PPT_PILL_BLOCKERS_MAX = 2    -- cap on how many carried pillboxes the shield planner assumes it can drop onto buildable slots (matches builder.lua's PILLBOX_BLOCKERS_MAX). num_pill_blockers passed to the scorer = min(carried_pills, this).
--- GET_PILL_BLOCKERS (Andrew, 2026-12-04, experiment): an attack_pill step
--- after plan_position picks a non-blitz wall-shield (PPT) plan while we carry
--- fewer than PPT_PILL_BLOCKERS_MAX pills. It fetches our own worst placed
--- pill(s) near the tank (shoot to 0, drive over to carry), then plans again
--- with them as blockers. Eligible: BACK pills, or FRONT pills with another
--- friendly pill within GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES; never aggro /
--- util / the target / a take blocker / a pill an enemy tank or hostile pill
--- covers. Worst = lowest reposition position score (goals.reposition_pos_terms).
--- Once per take; ends on the pickup(s), on GET_PILL_BLOCKERS_TIMEOUT_TICKS
--- per pill, or when the shells left would not cover the take.
+-- GET_PILL_BLOCKERS (Andrew, 2026-12-04, experiment): a step of an
+-- attack_pill take after plan_position picks a non-blitz wall-shield (PPT)
+-- plan while we carry fewer than PPT_PILL_BLOCKERS_MAX pills. It fetches our
+-- own worst placed pill(s) near the tank with the normal capture_pill goal
+-- (goal._for_take; shot down by the reposition shoot phase, no team vote, no
+-- placement afterwards), then resumes the take on the same target and plans
+-- again with them as blockers. Eligible: BACK pills, or FRONT pills with
+-- another friendly pill within GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES; never
+-- aggro / util / the target / a take blocker / a pill an enemy tank or
+-- hostile pill covers, and only when shells - pill health >= target health +
+-- SHELL_RESERVE. Worst = lowest reposition position score
+-- (goals.reposition_pos_terms). Off while a human ally plays (as reposition).
+-- Once per take; ends on the pickup(s), on GET_PILL_BLOCKERS_TIMEOUT_TICKS per
+-- pill, on a lost pill, on preemption, or when the take's target becomes the
+-- blitz target (checked every GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS).
 -- attack.lua M.gpb_*. Off = no change. Per bot: cfg=GET_PILL_BLOCKERS=true
 M.GET_PILL_BLOCKERS = false                    -- Andrew, 2026-12-04, experiment
 M.GET_PILL_BLOCKERS_RANGE = 10                 -- tiles (euclidean) from the tank; Andrew, 2026-12-04, experiment
 M.GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES = 3  -- tiles (euclidean); Andrew, 2026-12-04, experiment
 M.GET_PILL_BLOCKERS_TIMEOUT_TICKS = 750        -- brain ticks per pill (15 s at 50/s); Andrew, 2026-12-04, experiment
+M.GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS = 25     -- brain ticks between blitz checks (0.5 s); Andrew, 2026-12-04, experiment
 -- ── Pill take v2 (2026-11-16; pilltake_v2_old.lua) ──
 -- Master knob. On: the v2 evaluator picks the take's standoff, its blockers
 -- (built by build_walls) and, with PT2_CHAINS, a chain of pills that shoot
