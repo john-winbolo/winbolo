@@ -68,6 +68,25 @@ do
     end
   end
 end
+-- DEFEND_ALARM_LGM (Andrew, 2026-12-04): the wider disc the build watch
+-- sweeps while that knob is on, radius max(BUILD_RADIUS, LGM_TILES) = 5.
+-- Same flat layout.  Condition 2b still counts only builds inside
+-- BUILD_RADIUS; the outer ring feeds only the LGM path's _alarm_lgm_build.
+local ALARM_STAMP_LGM = {}
+local ALARM_STAMP_LGM_N = 0
+do
+  local R = math.max(C.DEFEND_ALARM_BUILD_RADIUS or 4, C.DEFEND_ALARM_LGM_TILES or 5)
+  local Ri = math.ceil(R)
+  for dy = -Ri, Ri do
+    for dx = -Ri, Ri do
+      if dx * dx + dy * dy <= R * R then
+        ALARM_STAMP_LGM[ALARM_STAMP_LGM_N + 1] = dx
+        ALARM_STAMP_LGM[ALARM_STAMP_LGM_N + 2] = dy
+        ALARM_STAMP_LGM_N = ALARM_STAMP_LGM_N + 2
+      end
+    end
+  end
+end
 -- Snapshot sentinel for "a deployed HOSTILE pill stands on this tile".  Kept
 -- out of the 0..13 terrain range so one number per tile carries both facts.
 local ALARM_HOSTILE_PILL = 100
@@ -817,6 +836,15 @@ function M.update(state, world, info)
     local er2  = er * er
     local br   = C.DEFEND_ALARM_BUILD_RADIUS or 4
     local br2  = br * br
+    -- DEFEND_ALARM_LGM (Andrew, 2026-12-04): a hostile LGM within lr of the
+    -- pill THIS tick also puts it on the watch list, and the sweep then uses
+    -- the wider ALARM_STAMP_LGM disc.  Knob off: lgm_on false, every line
+    -- below runs exactly as before.
+    local lgm_on = C.DEFEND_ALARM_LGM and true or false
+    local lr   = C.DEFEND_ALARM_LGM_TILES or 5
+    local lr2  = lr * lr
+    local stamp, stamp_n = ALARM_STAMP, ALARM_STAMP_N
+    if lgm_on then stamp, stamp_n = ALARM_STAMP_LGM, ALARM_STAMP_LGM_N end
     -- Tile -> deployed HOSTILE pill, built once for the whole sweep.
     local hostile_tiles = nil
     for _, p in pairs(world.pills) do
@@ -832,12 +860,33 @@ function M.update(state, world, info)
           local ddx, ddy = e.mx - p.mx, e.my - p.my
           if ddx * ddx + ddy * ddy <= er2 then watched = true; break end
         end
-        if not watched then
+        -- DEFEND_ALARM_LGM: the nearest hostile LGM seen THIS tick within lr.
+        -- Ties go to the lower list index (the info.objects order).
+        local lgm_watch = false
+        if lgm_on then
+          local best_d2 = nil
+          for i = 1, n_lgm do
+            local e = enemy_lgms[i]
+            local ddx, ddy = e.mx - p.mx, e.my - p.my
+            local d2 = ddx * ddx + ddy * ddy
+            if d2 <= lr2 and (best_d2 == nil or d2 < best_d2) then
+              best_d2 = d2
+              p._alarm_lgm5_mx, p._alarm_lgm5_my = e.mx, e.my
+            end
+          end
+          if best_d2 then
+            lgm_watch = true
+            p._alarm_lgm5_tick = now
+          end
+        end
+        if not (watched or lgm_watch) then
           -- Off the watch list: keep the snapshot (cheap, bounded by the pill
           -- count) but mark it stale so the next sweep re-primes.
           p._alarm_watch_gap = true
         else
-          p._alarm_watch_tick = now
+          -- _alarm_watch_tick stays "a hostile TANK was in the ring" (the
+          -- viz draws the stamp from it); an LGM-only watch does not set it.
+          if watched then p._alarm_watch_tick = now end
           -- Hostile LGM inside the stamp — trigger 2b's attribution, and the
           -- gate on the terrain sweep below.  This scan runs EVERY watched
           -- tick and is NOT gated by anything: it walks the enemy-LGM list the
@@ -876,8 +925,15 @@ function M.update(state, world, info)
         -- tick and only diffs from the next — the same rule as the
         -- watching-gap case, so a change that happened while we were not
         -- looking is never reported as new.
-        local lgm_fresh = watched and p._alarm_lgm_tick
-                          and (now - p._alarm_lgm_tick) <= win
+        -- DEFEND_ALARM_LGM: an LGM-only watch counts as watching, and a
+        -- hostile LGM seen within lr inside the window also opens the gate.
+        -- Knob off: lgm_watch is false and _alarm_lgm5_tick is never set, so
+        -- this is the old predicate.
+        watched = watched or lgm_watch
+        local lgm_fresh = watched and ((p._alarm_lgm_tick
+                          and (now - p._alarm_lgm_tick) <= win)
+                          or (lgm_on and p._alarm_lgm5_tick
+                          and (now - p._alarm_lgm5_tick) <= win))
         if watched and not lgm_fresh then
           p._alarm_watch_gap = true
         elseif lgm_fresh then
@@ -894,9 +950,10 @@ function M.update(state, world, info)
           local prime = (snap == nil) or p._alarm_watch_gap
           if snap == nil then snap = {}; p._alarm_terr = snap end
           p._alarm_watch_gap = nil
-          for i = 1, ALARM_STAMP_N, 2 do
-            local sx = p.mx + ALARM_STAMP[i]
-            local sy = p.my + ALARM_STAMP[i + 1]
+          for i = 1, stamp_n, 2 do
+            local odx, ody = stamp[i], stamp[i + 1]
+            local sx = p.mx + odx
+            local sy = p.my + ody
             if U.in_map(sx, sy) then
               local key = sy * 256 + sx
               local cur = hostile_tiles[key] and ALARM_HOSTILE_PILL
@@ -907,7 +964,16 @@ function M.update(state, world, info)
                   local what = (cur == ALARM_HOSTILE_PILL) and "epill"
                                or ALARM_BUILT_TT[cur]
                   if what then
-                    p._alarm_build = { t = now, mx = sx, my = sy, what = what }
+                    local od2 = odx * odx + ody * ody
+                    -- Condition 2b: inside BUILD_RADIUS only, as before.
+                    if od2 <= br2 then
+                      p._alarm_build = { t = now, mx = sx, my = sy, what = what }
+                    end
+                    -- DEFEND_ALARM_LGM: the LGM path's "new wall/pill within
+                    -- LGM_TILES" evidence.
+                    if lgm_on and od2 <= lr2 then
+                      p._alarm_lgm_build = { t = now, mx = sx, my = sy, what = what }
+                    end
                   end
                 end
               end

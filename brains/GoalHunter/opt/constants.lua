@@ -971,6 +971,21 @@ M.PILL_COVER_BY_HEALTH = true
 M.PPT_COVER_TARGET_SHOTS = 15  -- build phase ends once shield cover reaches this many shots-to-break (friendly pill = PILLS_MAX_HEALTH 15, wall = SHIELD_WALL_COVER_SHOTS 5). 15 = one pill OR three walls. Independent of the blitz gate.
 M.PPT_PILL_WALL_EQUIV = 3.0    -- a dropped/standing friendly pillbox blocker is worth this many WALLS of shield cover (PILLS_MAX_HEALTH 15 / SHIELD_WALL_COVER_SHOTS 5 = 3). The C combo scorer (gh_shield_stamp) weights a pill-filled slot accordingly, so one carried pill stands in for a 3-wall shield.
 M.PPT_PILL_BLOCKERS_MAX = 2    -- cap on how many carried pillboxes the shield planner assumes it can drop onto buildable slots (matches builder.lua's PILLBOX_BLOCKERS_MAX). num_pill_blockers passed to the scorer = min(carried_pills, this).
+-- GET_PILL_BLOCKERS (Andrew, 2026-12-04, experiment): an attack_pill step
+-- after plan_position picks a non-blitz wall-shield (PPT) plan while we carry
+-- fewer than PPT_PILL_BLOCKERS_MAX pills. It fetches our own worst placed
+-- pill(s) near the tank (shoot to 0, drive over to carry), then plans again
+-- with them as blockers. Eligible: BACK pills, or FRONT pills with another
+-- friendly pill within GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES; never aggro /
+-- util / the target / a take blocker / a pill an enemy tank or hostile pill
+-- covers. Worst = lowest reposition position score (goals.reposition_pos_terms).
+-- Once per take; ends on the pickup(s), on GET_PILL_BLOCKERS_TIMEOUT_TICKS
+-- per pill, or when the shells left would not cover the take.
+-- attack.lua M.gpb_*. Off = no change. Per bot: cfg=GET_PILL_BLOCKERS=true
+M.GET_PILL_BLOCKERS = false                    -- Andrew, 2026-12-04, experiment
+M.GET_PILL_BLOCKERS_RANGE = 10                 -- tiles (euclidean) from the tank; Andrew, 2026-12-04, experiment
+M.GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES = 3  -- tiles (euclidean); Andrew, 2026-12-04, experiment
+M.GET_PILL_BLOCKERS_TIMEOUT_TICKS = 750        -- brain ticks per pill (15 s at 50/s); Andrew, 2026-12-04, experiment
 -- ── Pill take v2 (2026-11-16; pilltake_v2_old.lua) ──
 -- Master knob. On: the v2 evaluator picks the take's standoff, its blockers
 -- (built by build_walls) and, with PT2_CHAINS, a chain of pills that shoot
@@ -5100,6 +5115,28 @@ M.DEFEND_ALARM_CLOSE_TOTAL_MULT = 0.5  -- Andrew, 2026-11-18
 -- count as alarm hits (perception.lua, HEAT_SELF_STAMP_TICKS).
 -- KEEL / MAST: false.  The two numeric knobs need no keel / mast entry: the
 -- master is off there, so they are never read.
+-- ALARM LGM (Andrew, 2026-12-04).  A hostile LGM seen THIS TICK within
+-- DEFEND_ALARM_LGM_TILES of the pill satisfies condition 1 when no hostile
+-- tank is visible inside DEFEND_ALARM_ENEMY_TILES.  Real game: the enemy tank
+-- sat 8.5 tiles out but outside every view we had; only its LGM was visible,
+-- 2.2 tiles from our pill, building an enemy pill there.
+--   * A hostile tank inside the 11 ring: this rule does nothing (the old
+--     conditions and the old 100 / -10 per hit / 50 cost).
+--   * LGM only: the LGM itself is condition 2.  Base cost is
+--     DEFEND_ALARM_LGM_BUILD_COST when a NEW enemy wall or pill appeared
+--     within DEFEND_ALARM_LGM_TILES of the pill inside DEFEND_ALARM_WINDOW_TICKS,
+--     else DEFEND_ALARM_LGM_COST.  Enemy hits still take
+--     DEFEND_ALARM_HIT_DISCOUNT each off that base, floor DEFEND_ALARM_MIN_COST.
+--   * Conditions 3 and 4 apply unchanged.
+-- The hostile LGM also opens the build watch (perception.lua), so a wall or
+-- pill that LGM puts down counts as new.  The watch then sweeps a disc of
+-- max(DEFEND_ALARM_BUILD_RADIUS, DEFEND_ALARM_LGM_TILES); condition 2b still
+-- counts only builds inside DEFEND_ALARM_BUILD_RADIUS.
+-- KEEL / MAST: false.
+M.DEFEND_ALARM_LGM            = true  -- Andrew, 2026-12-04
+M.DEFEND_ALARM_LGM_TILES      = 5     -- euclidean tiles, hostile LGM -> pill (Andrew, 2026-12-04)
+M.DEFEND_ALARM_LGM_COST       = 160   -- LGM-only alarm, nothing new built (Andrew, 2026-12-04)
+M.DEFEND_ALARM_LGM_BUILD_COST = 120   -- LGM-only alarm, new enemy wall/pill within LGM_TILES (Andrew, 2026-12-04)
 M.DEFEND_ALARM_HEAT                = true
 M.DEFEND_HEAT_NEAR_ENEMY_TILES     = 9   -- euclidean tiles, enemy tank -> heated pill (Andrew, 2026-11-18)
 M.DEFEND_HEAT_NEAR_ENEMY_MAX_SHOTS = 2   -- volley cap while an enemy is that close (Andrew, 2026-11-18)
@@ -8628,6 +8665,10 @@ M.PRESETS = {
     --   2026-11-18: alarm defend heats D or a neighbour pill. KEEL: no heat.
     --   (DEFEND_HEAT_NEAR_ENEMY_* need no entry: unread with this off.)
     DEFEND_ALARM_HEAT             = false,
+    --   2026-12-04: a hostile LGM near the pill raises the alarm. KEEL: tank only.
+    DEFEND_ALARM_LGM              = false,
+    --   2026-12-04: experiment, fetch own pills as take blockers. KEEL: none.
+    GET_PILL_BLOCKERS             = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
     SQUAD_MAX_SIZE                = 1,
     -- 2026-09-10: undamaged committed blitzers hold proactive swerves once 3+
@@ -9694,6 +9735,8 @@ M.PRESETS.mast = {
   DEFEND_ALARM_CLOSE_INTERRUPT      = false,
   DEFEND_ALARM_CLOSE_TOTAL_MULT     = 1.0,
   DEFEND_ALARM_HEAT                 = false,
+  DEFEND_ALARM_LGM                  = false,  -- 2.2.1: only a hostile tank raises the alarm
+  GET_PILL_BLOCKERS                 = false,  -- 2.2.1 fetched no pill for a take (experiment)
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   QUICK_REPAIR_ON_TAKE             = false,
   QUICK_REPAIR_PREDICT_SHOTS        = false,

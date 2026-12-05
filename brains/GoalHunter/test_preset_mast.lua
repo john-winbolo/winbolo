@@ -1400,6 +1400,11 @@ local function sorted_keys(t)
 end
 
 -- ── 1. each entry is a real knob, same type, not today's default ─────────
+-- PINNED: experiment knobs that default OFF but sit in PRESETS.mast on
+-- purpose (Andrew), so MAST stays off when the default flips later.
+local PINNED = {
+  GET_PILL_BLOCKERS = true,   -- Andrew, 2026-12-04, experiment
+}
 print("1. entries")
 do
   local n, bad_name, bad_type, same = 0, {}, {}, {}
@@ -1409,7 +1414,7 @@ do
     if cur == nil then bad_name[#bad_name + 1] = k
     elseif type(cur) ~= type(v) or type(v) == "table" or type(v) == "function" then
       bad_type[#bad_type + 1] = k
-    elseif cur == v then same[#same + 1] = k end
+    elseif cur == v and not PINNED[k] then same[#same + 1] = k end
   end
   check("PRESETS.mast has entries", n > 0, n)
   check("every entry names a constant of today", #bad_name == 0, table.concat(bad_name, " "))
