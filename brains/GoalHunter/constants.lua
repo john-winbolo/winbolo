@@ -1011,6 +1011,35 @@ M.GPB_SOLO_BLITZ = true                        -- Andrew, 2026-12-05
 -- PRESETS.keel = false.
 M.GPB_TEAM_CAP = true                          -- Andrew, 2026-12-05
 M.GPB_TEAM_CAP_FRAC = 0.25                     -- Andrew, 2026-12-05: cap = floor(team_pills * 0.25), round down
+-- GPB_REFUEL_FIRST (Andrew, 2026-12-05): when GET_PILL_BLOCKERS finds an
+-- eligible pill but skips only for shells ("no_shells"), the take goes to a
+-- usable friendly base first (attack.gpb_base: usable shell stock, no live
+-- hostile / neutral pill within PILL_FIRE_RANGE, no pool-1 reject, reachable),
+-- tops shells up to TANK_FULL_SHELLS (the refuel_at_base goal, in place), then
+-- resumes the take on the same target and GET_PILL_BLOCKERS decides once more.
+-- No usable base: the old skip. Log lines GPB_PLAN, GPB_REFUEL.
+-- false = the old skip. PRESETS.mast and PRESETS.keel = false.
+M.GPB_REFUEL_FIRST = true                      -- Andrew, 2026-12-05
+-- REPOS_NO_INTERRUPT_REFUEL (bug fix, Andrew, 2026-12-05; debug session
+-- 20261205_145101_2_shakedown_bcb bot1 t=44197): a pill reposition bid does
+-- not win while our goal is a refuel (refuel_at_base / flee_to_base) and our
+-- shells are below the reposition pill's health + SHELL_RESERVE (the reserve
+-- GET_PILL_BLOCKERS uses). Reject tag "low_shells_refuel".
+-- false = the old rule. PRESETS.mast and PRESETS.keel = false.
+M.REPOS_NO_INTERRUPT_REFUEL = true             -- Andrew, 2026-12-05
+-- GPB_TWO_WITH_REFUEL (Andrew, 2026-12-05): fetch 2 blockers when, at the
+-- fetch start, the team cap has room for 2, a 2nd eligible pill is within
+-- GET_PILL_BLOCKERS_RANGE of the 1st, a usable base makes the trip
+-- 2nd pill -> base -> standoff (or target) <= GPB_TWO_REFUEL_TRIP_TILES
+-- (euclidean tiles), and our placed front pills stay >= front target - 1.
+-- Then: fetch 1, fetch 2, top shells up at the base, take with 2 blockers.
+-- Short of shells for the 2nd pill: 1 blocker, refuel per GPB_REFUEL_FIRST.
+-- false = 1 blocker rules only. PRESETS.mast and PRESETS.keel = false.
+M.GPB_TWO_WITH_REFUEL = true                   -- Andrew, 2026-12-05
+M.GPB_TWO_REFUEL_TRIP_TILES = 40               -- Andrew, 2026-12-05: tiles, 2nd pill -> base -> standoff
+-- Brain ticks a GET_PILL_BLOCKERS refuel step may take before the take
+-- resumes with the shells it has (not set by Andrew; agent choice 2026-12-05).
+M.GPB_REFUEL_TIMEOUT_TICKS = 3000
 -- ── Pill take v2 (2026-11-16; pilltake_v2_old.lua) ──
 -- Master knob. On: the v2 evaluator picks the take's standoff, its blockers
 -- (built by build_walls) and, with PT2_CHAINS, a chain of pills that shoot
@@ -9037,6 +9066,11 @@ M.PRESETS = {
     GPB_RANGE_TANK_OR_TARGET      = false,
     GPB_SOLO_BLITZ                = false,
     GPB_TEAM_CAP                  = false,
+    --   2026-12-05: GPB refuel first, two blockers with a refuel, no
+    --   reposition over a low-shell refuel. KEEL: none.
+    GPB_REFUEL_FIRST              = false,
+    GPB_TWO_WITH_REFUEL           = false,
+    REPOS_NO_INTERRUPT_REFUEL     = false,
     --   2026-12-04: long regular builds score enm/fcov/sea. KEEL: no such terms.
     LONG_BUILD_TERMS              = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -10170,6 +10204,9 @@ M.PRESETS.mast = {
   GPB_RANGE_TANK_OR_TARGET          = false,  -- 2.2.1 fetched no pill for a take
   GPB_SOLO_BLITZ                    = false,  -- 2.2.1 fetched no pill for a take
   GPB_TEAM_CAP                      = false,  -- 2.2.1 had no blocker cap; held pills counted as utility
+  GPB_REFUEL_FIRST                  = false,  -- 2.2.1 fetched no pill for a take
+  GPB_TWO_WITH_REFUEL               = false,  -- 2.2.1 fetched no pill for a take
+  REPOS_NO_INTERRUPT_REFUEL         = false,  -- 2.2.1: a reposition bid could end a refuel at any shell count
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
