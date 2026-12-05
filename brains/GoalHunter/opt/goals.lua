@@ -7928,11 +7928,17 @@ local function tc_safety(state, world, info, mx, my, tmx, tmy)
   -- odds: visible tanks, ours and theirs, weighted by the same distance
   -- ladder imdanger uses.
   local en, al, n_en, n_al = 0, 0, 0, 0
+  -- enemy_far / n_enemy_far: the far-ring (not near) share of `enemy`, so the
+  -- TAKE_COVER_CALM_LEVELS calm gate can re-weight the far ring. Not in safety.
+  local efar, n_efar = 0, 0
   local closer = false
   for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
     local d = U.edist(mx, my, et.mx, et.my)
-    local w = danger.odds_weight(d)
-    if w > 0 then en = en + w; n_en = n_en + 1 end
+    local w, near = danger.odds_weight(d)
+    if w > 0 then
+      en = en + w; n_en = n_en + 1
+      if not near then efar = efar + w; n_efar = n_efar + 1 end
+    end
     -- "AWAY from the enemy" is a HARD rule, not a weight: a tile that walks
     -- us into a tank we are trying to escape is never cover, however much
     -- pillbox shade it has.
@@ -7946,6 +7952,7 @@ local function tc_safety(state, world, info, mx, my, tmx, tmy)
     end
   end
   t.enemy = en; t.n_enemy = n_en
+  t.enemy_far = efar; t.n_enemy_far = n_efar
   t.ally  = al; t.n_ally  = n_al
   t.closer = closer
 
@@ -8061,12 +8068,16 @@ function TCX.safety(ctx, mx, my)
   t.expo = threat.pill_at(mx, my) or 0
 
   local en, al, n_en, n_al = 0, 0, 0, 0
+  local efar, n_efar = 0, 0
   local closer = false
   local emx, emy, edt = ctx.emx, ctx.emy, ctx.edt
   for i = 1, ctx.en do
     local d = edist(mx, my, emx[i], emy[i])
-    local w = odds_weight(d)
-    if w > 0 then en = en + w; n_en = n_en + 1 end
+    local w, near = odds_weight(d)
+    if w > 0 then
+      en = en + w; n_en = n_en + 1
+      if not near then efar = efar + w; n_efar = n_efar + 1 end
+    end
     if d < edt[i] then closer = true end
   end
   local amx, amy = ctx.amx, ctx.amy
@@ -8075,6 +8086,7 @@ function TCX.safety(ctx, mx, my)
     if w > 0 then al = al + w; n_al = n_al + 1 end
   end
   t.enemy = en; t.n_enemy = n_en
+  t.enemy_far = efar; t.n_enemy_far = n_efar
   t.ally  = al; t.n_ally  = n_al
   t.closer = closer
 
@@ -8243,6 +8255,96 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
 end
 end -- do (TCX)
 
+-- ── TAKE_COVER_CALM_LEVELS ─────────────────────────────────────────────
+-- The calm take_cover bid scales with what the tank has to lose. Risk level:
+--   0: carry 0-1 and the builder alive (in the tank or out on a job)
+--   1: carry 2, or the builder dead (waiting for a new one)
+--   2: carry 3+, or carry 2 and the builder dead
+-- Only the CALM trigger reads it; haul / panic / bad_ground are unchanged.
+-- Near-ring enemies always count at full weight. (20261205_115959 bcb bot1
+-- t=5347: carry 0, builder alive, 0 shells, two far-ring enemies at 12-14
+-- tiles gave danger 10 >= 8 and a calm take_cover beat refuel at 27 tiles.)
+-- Helpers live on M: goals.lua is at the 200 top-level local cap.
+--
+-- M.take_cover_calm_level(info) -> level, carry, man_status
+--   carry = info.carried_pills; builder dead = info.man_status == C.LGM_DEAD
+--   (LGM_MOVING is "out on a job" and counts as alive).
+function M.take_cover_calm_level(info)
+  local carry = info.carried_pills or 0
+  local dead = (info.man_status == C.LGM_DEAD)
+  local lvl
+  if carry >= 3 or (carry == 2 and dead) then
+    lvl = 2
+  elseif carry == 2 or dead then
+    lvl = 1
+  else
+    lvl = 0
+  end
+  return lvl, carry, info.man_status
+end
+
+-- Far-ring enemy weight the calm gate uses at each level (level 2 = the
+-- ordinary odds weight, IMD_ODDS_W_FAR).
+function M.take_cover_calm_far_w(level)
+  if level <= 0 then return C.TAKE_COVER_CALM_FAR_W_L0 or 0 end
+  if level == 1 then return C.TAKE_COVER_CALM_FAR_W_L1 or 0.125 end
+  return C.IMD_ODDS_W_FAR
+end
+
+-- M.take_cover_calm_gate(state, info, here, best, danger_margin) -> g
+--   g.margin  the danger margin the calm gate compares (far ring re-weighted)
+--   g.need    the margin it must reach
+--   g.block   true = no calm bid at all (level 0, 0 shells, refuel in pool)
+--   g.why     log text; nil when the knob is off
+-- Knob off: g.margin = danger_margin, g.need = MIN_DANGER_MARGIN, as before.
+-- Effect A re-weights the far ring in BOTH here and best, so the margin is
+-- the same shape as danger_margin. Effect B (0 shells and a refuel_at_base
+-- row in pool 1): level 0 drops the calm bid (a reject, not a cost markup:
+-- the refuel row's cost moves with urgency and hysteresis, so "just above
+-- refuel" would be a second number to keep in step); level 1 raises need to
+-- TAKE_COVER_CALM_L1_NO_SHELL_MARGIN; level 2 keeps today's need.
+function M.take_cover_calm_gate(state, info, here, best, danger_margin)
+  local base_need = C.TAKE_COVER_MIN_DANGER_MARGIN or C.TAKE_COVER_MIN_MARGIN or 8
+  local g = { margin = danger_margin, need = base_need }
+  if not C.TAKE_COVER_CALM_LEVELS then return g end
+  local lvl, carry, man = M.take_cover_calm_level(info)
+  g.on, g.level, g.carry = true, lvl, carry
+  local fw = M.take_cover_calm_far_w(lvl)
+  g.far_w = fw
+  local far_txt
+  if lvl >= 2 then
+    far_txt = string.format("far ring full (w %.3g)", fw)
+  else
+    -- Swap each far-ring tank's IMD_ODDS_W_FAR for fw; near-ring stays.
+    local function calm_en(t)
+      return (t.enemy or 0) - (t.enemy_far or 0) + (t.n_enemy_far or 0) * fw
+    end
+    g.margin = (C.TAKE_COVER_W_EXPO  or 0.15) * ((here.expo or 0) - (best.expo or 0))
+             + (C.TAKE_COVER_W_ENEMY or 20)   * (calm_en(here) - calm_en(best))
+    far_txt = (fw == 0) and "far ring ignored"
+              or string.format("far ring w %.3g", fw)
+  end
+  local pc1 = state.pool_cache and state.pool_cache[1]
+  local refuel = pc1 ~= nil and pc1.goal ~= nil
+                 and pc1.goal.kind == "refuel_at_base"
+                 and type(pc1.cost) == "number" and pc1.cost < 1e8
+  local b_txt = ""
+  if (info.shells or 0) <= 0 and refuel then
+    if lvl == 0 then
+      g.block = true
+      b_txt = "; 0 shells + refuel in pool: no calm bid"
+    elseif lvl == 1 then
+      g.need = math.max(base_need, C.TAKE_COVER_CALM_L1_NO_SHELL_MARGIN or 12)
+      b_txt = string.format("; 0 shells + refuel in pool: need %.0f", g.need)
+    end
+  end
+  g.why = string.format("calm_level=%d (carry %d, builder %s): %s, calm margin %.1f vs need %.0f%s",
+    lvl, carry,
+    (man == C.LGM_DEAD) and "dead" or ((man == C.LGM_MOVING) and "out" or "in tank"),
+    far_txt, g.margin, g.need, b_txt)
+  return g
+end
+
 -- eval_take_cover — pool 14.  ALWAYS returns an entry (never nil).
 local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   local now = state.tick or 0
@@ -8347,6 +8449,9 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
     + (C.TAKE_COVER_W_ENEMY or 20)   * ((here.enemy or 0) - (best.enemy or 0))
   local comfort_margin = margin - danger_margin
   local holding = (tmx == best.mx and tmy == best.my)
+  -- TAKE_COVER_CALM_LEVELS: the calm branch's own margin and need (see
+  -- M.take_cover_calm_gate). Knob off = danger_margin vs MIN_DANGER_MARGIN.
+  local calm = M.take_cover_calm_gate(state, info, here, best, danger_margin)
 
   -- ── Triggers: they set the COST, never whether the row exists ──────
   local haul = haul_flee_eval(state, info, tmx, tmy, world)
@@ -8409,8 +8514,7 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
       or string.format("imdanger{%.1f} <= panic_thresh{%.1f}",
                        state.imdanger or -1,
                        danger.panic_threshold(state.vuln or 50)))
-  elseif danger_margin >= (C.TAKE_COVER_MIN_DANGER_MARGIN
-                           or C.TAKE_COVER_MIN_MARGIN or 8) then
+  elseif (not calm.block) and calm.margin >= calm.need then
     -- CALM: nothing is happening, but the pick genuinely gets us out from under
     -- measurable harm (pill fire and/or enemy-tank odds). Floored at
     -- TAKE_COVER_CALM_MIN so an untriggered move can only ever beat filler
@@ -8430,6 +8534,7 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
       (C.TAKE_COVER_W_ENEMY or 20) * ((here.enemy or 0) - (best.enemy or 0)),
       C.TAKE_COVER_MIN_DANGER_MARGIN or C.TAKE_COVER_MIN_MARGIN or 8,
       comfort_margin)
+    if calm.why then cost_str = cost_str .. " [" .. calm.why .. "]" end
   else
     trig = "none"
     cost = nil
@@ -8441,6 +8546,7 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
       danger_margin, C.TAKE_COVER_MIN_DANGER_MARGIN or C.TAKE_COVER_MIN_MARGIN or 8,
       margin, danger_margin, comfort_margin,
       haul.level, tostring(panic_ok), here.expo or 0)
+    if calm.why then cost_str = cost_str .. " [" .. calm.why .. "]" end
   end
 
   -- ── Hold release ───────────────────────────────────────────────────

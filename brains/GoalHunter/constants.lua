@@ -6409,6 +6409,22 @@ M.TAKE_COVER_MIN_MARGIN = 8    -- with NO trigger, only bid when the best tile i
 M.TAKE_COVER_MIN_DANGER_MARGIN = 8  -- calm branch: how much AVOIDED HARM (pill
                                -- fire + enemy tanks) the pick must buy before
                                -- take_cover bids at all.
+-- 2026-12-05 TAKE_COVER_CALM_LEVELS: the CALM take_cover bid scales with what
+-- the tank has to lose (goals.lua M.take_cover_calm_level). Risk level 0 =
+-- carry 0-1 and the builder alive (in the tank or out on a job); 1 = carry 2,
+-- or the builder dead; 2 = carry 3+, or carry 2 and the builder dead.
+-- Only the calm trigger changes; near-ring enemies always count in full.
+--   A: far-ring enemy weight in the calm danger margin (here AND pick):
+--      level 0 = FAR_W_L0, level 1 = FAR_W_L1, level 2 = IMD_ODDS_W_FAR.
+--   B: 0 shells and a refuel_at_base row in the pool: level 0 = no calm bid,
+--      level 1 = need L1_NO_SHELL_MARGIN, level 2 = need MIN_DANGER_MARGIN.
+-- (20261205_115959 bcb bot1 t=5347: carry 0, 0 shells, two far-ring enemies
+-- at 12 and 14 tiles = danger 10 >= 8, and calm cover 224 beat refuel 300.)
+-- false = the old gate (PRESETS.mast and PRESETS.keel).
+M.TAKE_COVER_CALM_LEVELS = true
+M.TAKE_COVER_CALM_FAR_W_L0 = 0      -- level 0: far-ring enemies ignored
+M.TAKE_COVER_CALM_FAR_W_L1 = 0.125  -- level 1: half of IMD_ODDS_W_FAR (0.25)
+M.TAKE_COVER_CALM_L1_NO_SHELL_MARGIN = 12  -- level 1, 0 shells, refuel in pool
 M.TAKE_COVER_BASE_COST = 60    -- untriggered/bad-ground bid before the margin
                                -- discount: loses to a real attack (20-30) and to
                                -- capture work, beats seek_trees filler at 34+.
@@ -9116,6 +9132,9 @@ M.PRESETS = {
     ESCAPE_NO_BUILDER_SKIP_HYST   = false,
     --   2026-11-18: a haul take_cover paid full hysteresis vs a set-up take.
     TAKE_COVER_HAUL_SETUP_NO_HYST = false,
+    --   2026-12-05: the calm take_cover gate did not look at carry, builder
+    --   or shells: far-ring enemies always at full weight, need 8.
+    TAKE_COVER_CALM_LEVELS        = false,
     --   capture_pill's danger term carried the cautious-mode x5 (the state
     --   implies a carried pill, so cautious_mode was always on inside it),
     --   the free-pill bonus ran its full ramp, the cluster discount applied
@@ -9964,6 +9983,7 @@ M.PRESETS.mast = {
   GET_PILL_BLOCKERS                 = false,  -- 2.2.1 fetched no pill for a take (experiment)
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
+  TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
   QUICK_REPAIR_ON_TAKE             = false,
   QUICK_REPAIR_PREDICT_SHOTS        = false,
   REFUEL_NOT_LOW_MULT               = 1.0,
