@@ -3218,6 +3218,9 @@ end
 -- owner "hostile" (not ours, not allied); neutral, dead (health 0) and
 -- carried pills do not count. Returns np, nb and the range in tiles. On M,
 -- not a module local: this chunk is at Lua's 200-local cap.
+-- C.LONG_BUILD_TERMS: the enm / fcov / sea terms of a regular long build
+-- (longbuild.lua). On M for the same reason.
+M.lb = require("longbuild")
 function M.enemy_reach(world, cx, cy, with_bases)
   local r = (C.PILLBOX_RANGE_WU or 2048) / 256
   local r2 = r * r
@@ -4070,6 +4073,23 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- them; fx/fy/fc/fe/fd = the first of them (spot, new class, nearest
   -- target, its distance). For the PLACE_FRONT_NOTARGET line.
   local fnt = { tgts = PP.front_targets(world), n = 0 }
+  -- C.LONG_BUILD_TERMS gate (longbuild.lua): the regular scan of a long
+  -- build, i.e. clamped scan radius R >= LONG_BUILD_MIN_RADIUS, not
+  -- place_urgent, not turtle. score_cell adds the terms on every cell of
+  -- that scan except focused spike tiles (deep) and spike pair seconds.
+  -- fnt.lng = the per-scan context (on fnt: score_cell is at its upvalue
+  -- cap). A harvest re-score uses the gate pinned at dispatch (only.lng).
+  -- The heatmap mirror reads state._lng_gate. Knob off: nothing here runs.
+  if C.LONG_BUILD_TERMS then
+    local lng_gate
+    if only and only.lng ~= nil then
+      lng_gate = only.lng == 1
+    else
+      lng_gate = R >= (C.LONG_BUILD_MIN_RADIUS or 5) and not place_urgent and not turtle
+    end
+    if not only then state._lng_gate = lng_gate end
+    fnt.lng = lng_gate and M.lb.ctx(state, world) or nil
+  end
 
   -- Per-tile scoring. One closure over the scan context above (pf_counts /
   -- pf_targets / pf_need_cat / unguarded_bases / search center / spike / war
@@ -4339,6 +4359,15 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           score = score + sc_rch
         end
 
+        -- 16. C.LONG_BUILD_TERMS: enm / fcov / sea (longbuild.lua) on a gated
+        --     regular scan; never on a focused spike tile or a pair second.
+        local l_enm, l_fcov, l_sea
+        if fnt.lng and not deep and not pair2 then
+          local l_sum
+          l_enm, l_fcov, l_sea, l_sum = M.lb.cell(fnt.lng, cx, cy)
+          score = score + l_sum
+        end
+
         local row = {
           mx = cx, my = cy, score = score,
           inf = cell_inf,
@@ -4349,6 +4378,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           sc_ebase=sc_ebase, sc_depth=sc_depth, deep=deep,
           sc_rch=sc_rch, rch_np=rch_np, rch_nb=rch_nb,
           nt_lost = nt_lost, nt_e = nt_e, nt_d = nt_d,
+          lng_enm = l_enm, lng_fcov = l_fcov, lng_sea = l_sea,
         }
         all_cands[#all_cands + 1] = row
         if nt_lost and (not fnt.best or score > fnt.best.score) then fnt.best = row end
@@ -4625,9 +4655,12 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
       local is_win = (c.mx == best_mx and c.my == best_my)
       local cand_cost = is_win and cost or math.max(0.01, cost + (best_score - c.score))
       local fmt = string.format(
-        "score{%.0f} = prx{%.0f} + bdef{%.0f} + inf{%.0f} + spc{%.0f} + los{%.0f} + thr{%.0f} + dst{%.1f} + spk{%.0f} + ep{%.0f} + wz{%.0f} + port{%.0f} + cov{%.0f} + grd{%.0f} + ctr{%.0f} + ebase{%.0f} + depth{%.0f} + rch{%.0f}%s%s%s%s%s",
+        "score{%.0f} = prx{%.0f} + bdef{%.0f} + inf{%.0f} + spc{%.0f} + los{%.0f} + thr{%.0f} + dst{%.1f} + spk{%.0f} + ep{%.0f} + wz{%.0f} + port{%.0f} + cov{%.0f} + grd{%.0f} + ctr{%.0f}%s + ebase{%.0f} + depth{%.0f} + rch{%.0f}%s%s%s%s%s%s",
         c.score, c.sc1, c.sc2, c.sc3, c.sc4, c.sc5, c.sc6, c.sc7, c.sc8, c.sc9, c.sc10,
         c.sc11 or 0, c.sc12 or 0, c.sc13 or 0, c.sc_center or 0,
+        -- C.LONG_BUILD_TERMS: the long-build sum, when the terms applied
+        -- (its parts are in the lng{} detail below).
+        c.lng_enm and string.format(" + lng{%.0f}", c.lng_enm + c.lng_fcov + c.lng_sea) or "",
         c.sc_ebase or 0, c.sc_depth or 0, c.sc_rch or 0,
         -- PLACE_ENEMY_REACH: how rch was built (weight x targets in range).
         C.PLACE_ENEMY_REACH ~= 0 and string.format("  rch{%g x (%d hostile pills + %d hostile bases) within %.1f euclid%s}",
@@ -4649,6 +4682,9 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           C.PILL_PLACE_TURTLE_UNDERDEFENDED_BONUS, C.PILL_PLACE_TURTLE_BEYOND_FRONT_PENALTY,
           C.PILL_PLACE_TURTLE_SPACING, C.PILL_PLACE_TURTLE_THREAT_WEIGHT,
           C.PILL_PLACE_TURTLE_SPIKE_BONUS) or "",
+        -- C.LONG_BUILD_TERMS: lng = enm + fcov + sea.
+        c.lng_enm and string.format("  lng{enm=%.0f fcov=+%.0f sea=%.0f}",
+          c.lng_enm, c.lng_fcov, c.lng_sea) or "",
         (is_win and spike_cost) and string.format("  ||  cost{%.0f} = spike_pair_second{%.0f} (SPIKE_PAIR_SECOND_COST; the normal chain gave %.1f)",
           cost, C.SPIKE_PAIR_SECOND_COST, spike_cost) or "",
         is_win and not spike_cost and string.format("  ||  cost{%.0f} = (path{%.0f} + base{%.0f} + carry_pen{%.0f} - carry{%.0f}) x mult{%.2f} x lastpill{%.2f} x bal{%.2f} x surplus{%.2f} x multi{%.2f} + tankpen{%.0f}; port{%.0f}/bal{%.2f}/surplus{%.2f} come from balance back %d/%d front %d/%d aggro %d/%d util %d/%d @ %s",
@@ -4700,6 +4736,9 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
              _spot_score = best_score,
              _spot_sc7   = -U.mdist(tmx, tmy, best_mx, best_my)
                            * (deep_win and C.FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT or 0.5),
+             -- C.LONG_BUILD_TERMS on: the scan's long-build gate (1 / 0), pinned
+             -- on the trip so the harvest re-score uses the same gate. nil = off.
+             _spot_lng   = C.LONG_BUILD_TERMS and (fnt.lng and 1 or 0) or nil,
              -- PLACE_ENEMY_REACH on: the spot's rch and its target counts,
              -- for PLACE_TRIP_SET (init.lua). nil when the weight is 0.
              _spot_rch   = (C.PLACE_ENEMY_REACH ~= 0 and best_row)
@@ -4719,7 +4758,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
     -- so the printed formula did not reproduce the printed number. Order matches
     -- the code above: (path + base + carry_pen - carry) x mult x lastpill, then
     -- x bal x surplus x multi, then + tankpen.
-    desc = BRAIN_POOL_VIZ and string.format("(A*{%.0f}+base{%.0f}+carry_pen{%.0f}-carry{%.0f})*mult{%.2f}*lastpill{%.2f}*bal{%.2f}*surplus{%.2f}*multi{%.2f}*armour{%.2f}+tankpen{%.0f} = cost{%.1f} center=%s score=%.0f | balance back %d/%d front %d/%d aggro %d/%d util %d/%d unguarded=%d | %s%s%s",
+    desc = BRAIN_POOL_VIZ and string.format("(A*{%.0f}+base{%.0f}+carry_pen{%.0f}-carry{%.0f})*mult{%.2f}*lastpill{%.2f}*bal{%.2f}*surplus{%.2f}*multi{%.2f}*armour{%.2f}+tankpen{%.0f} = cost{%.1f} center=%s score=%.0f | balance back %d/%d front %d/%d aggro %d/%d util %d/%d unguarded=%d | %s%s%s%s",
            path_cost, C.STRATEGIC_PLACE_BASE_COST, carry_value_penalty, carry_discount,
            C.STRATEGIC_PLACE_COST_MULT, last_pill_mult, imbalance_mult, surplus_mult,
            multi_carry_mult, armour_mult, tank_pen, cost, search_reason, best_score,
@@ -4728,6 +4767,8 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
            #unguarded_bases, PP.targets_label(),
            (C.PLACE_ENEMY_REACH ~= 0 and best_row) and string.format(" | rch{%.0f} = %g x (%d hostile pills + %d hostile bases)",
              best_row.sc_rch, C.PLACE_ENEMY_REACH, best_row.rch_np, best_row.rch_nb) or "",
+           (best_row and best_row.lng_enm) and string.format(" | lng{enm=%.0f fcov=+%.0f sea=%.0f}",
+             best_row.lng_enm, best_row.lng_fcov, best_row.lng_sea) or "",
            deep_win and string.format(" | focus_spike ebase{%.0f} depth{%.0f} group=%s extra_tiles=%d spike_role=%s%s",
              ad.best_ebase or 0, ad.best_depth or 0,
              ad.gmx and string.format("(%d,%d)", ad.gmx, ad.gmy) or "none", ad.n_extra,
@@ -4751,12 +4792,15 @@ end
 -- into a 182 one and threw the harvest away. The resume pins these to the
 -- position the tank was standing in when it dispatched the builder, so the
 -- comparison is "is the TILE still good", not "did I wander off".
-function M.score_place_tile(state, world, info, mx, my, sc7_pinned, tank_mx, tank_my)
+--
+-- lng_pinned (optional): the C.LONG_BUILD_TERMS gate the dispatch scan used
+-- (1 / 0, the goal's _spot_lng); nil = work it out afresh.
+function M.score_place_tile(state, world, info, mx, my, sc7_pinned, tank_mx, tank_my, lng_pinned)
   local tmx = tank_mx or bit.rshift(info.tankx, 8)
   local tmy = tank_my or bit.rshift(info.tanky, 8)
   return eval_place_pill_strategic(state, world, info, tmx, tmy,
                                    info.inboat, info.shells,
-                                   { mx = mx, my = my, sc7 = sc7_pinned or 0 })
+                                   { mx = mx, my = my, sc7 = sc7_pinned or 0, lng = lng_pinned })
 end
 
 -- Map overlay: the best evaluated placement spots by category — orange for a
@@ -5115,6 +5159,9 @@ function M.get_strategic_place_heatmap(state, world, info)
 
   -- Front needs a target, as in the eval scan (nil = knob off).
   local hm_tgts = PP.front_targets(world)
+  -- C.LONG_BUILD_TERMS: the gate the last real scan used (state._lng_gate,
+  -- set by eval_place_pill_strategic) and the same per-scan context.
+  local hm_lng = C.LONG_BUILD_TERMS and state._lng_gate and M.lb.ctx(state, world) or nil
 
   local function hm_cell(cx, cy)
       if U.is_placeable(cx, cy, world) then
@@ -5252,6 +5299,11 @@ function M.get_strategic_place_heatmap(state, world, info)
         if C.PLACE_ENEMY_REACH ~= 0 then
           local np, nb = M.enemy_reach(world, cx, cy, not deep)
           score = score + C.PLACE_ENEMY_REACH * (np + nb)
+        end
+        -- 16. C.LONG_BUILD_TERMS: enm / fcov / sea (matches the eval scan).
+        if hm_lng and not deep and not pair2 then
+          local _, _, _, l_sum = M.lb.cell(hm_lng, cx, cy)
+          score = score + l_sum
         end
 
         lines[#lines + 1] = string.format("%d\t%d\t%.1f", cx, cy, score)

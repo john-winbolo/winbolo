@@ -15,6 +15,7 @@ local danger   = require("danger")
 local threat   = require("threat")
 local kill_lgm = require("kill_lgm")
 local print2   = require("print2")
+local LB       = require("longbuild")   -- C.LONG_BUILD_TERMS memory + sea mask
 
 local M = {}
 
@@ -476,6 +477,9 @@ function M.update(state, world, info)
   perc.enemy_tank_count = enemy_tank_count
   perc.enemy_tanks = enemy_tanks
   perc.ghost_tanks = ghost_tanks
+  -- C.LONG_BUILD_TERMS: remember the enemy tanks seen this tick and run one
+  -- slice of the outer-sea mask job (longbuild.lua). Off = never called.
+  if C.LONG_BUILD_TERMS then LB.tick(state, enemy_tanks) end
   if BRAIN_DEBUG_MODE and #ghost_tanks > 0 then local _ids = {} for _, g in ipairs(ghost_tanks) do _ids[#_ids + 1] = string.format("%s@(%d,%d)a%d", tostring(g.id), g.mx, g.my, g.ghost_age or -1) end print2(string.format("GHOSTS t=%d count=%d [%s]", now, #ghost_tanks, table.concat(_ids, ","))) end
 
   -- ----- Enemy LGM tracking: detect parachutes (dead enemy LGM) -----
