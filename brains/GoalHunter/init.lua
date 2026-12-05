@@ -1017,6 +1017,7 @@ function Brain.open(info)
   danger.reset()
   threat.reset()
   shot_tracker.reset()
+  goals.lb.reset()   -- C.LONG_BUILD_TERMS: enemy memory + outer-sea mask
   for i = #changes.terrain, 1, -1 do changes.terrain[i] = nil end
   local t_open_resets = BRAIN_PROFILE and clock_us() or 0
   if BRAIN_PROFILE then
@@ -3833,14 +3834,15 @@ function Brain.think(info)
             -- STRICT_NEED, surplus role, blocked).
             resume_score = goals.score_place_tile(state, world, info,
                                                   trip.mx, trip.my, trip.sc7_at_dispatch,
-                                                  trip.tank_mx, trip.tank_my)
+                                                  trip.tank_mx, trip.tank_my, trip.lng_at_dispatch)
             -- The live-tank number, for the log only: it is what this code used
             -- to compare, so both are printed and the change is auditable.
             local ltmx, ltmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
             local full_score
             if trip.tank_mx and (trip.tank_mx ~= ltmx or trip.tank_my ~= ltmy) then
               full_score = goals.score_place_tile(state, world, info,
-                                                  trip.mx, trip.my, trip.sc7_at_dispatch)
+                                                  trip.mx, trip.my, trip.sc7_at_dispatch,
+                                                  nil, nil, trip.lng_at_dispatch)
             else
               full_score = resume_score   -- tank never moved: same question
             end
@@ -9963,6 +9965,9 @@ function Brain.think(info)
         sc7_at_dispatch   = on_goal and g._spot_sc7 or nil,
         -- PLACE_ENEMY_REACH: the spot's rch text for the line below (nil off).
         rch_at_dispatch   = on_goal and g._spot_rch or nil,
+        -- C.LONG_BUILD_TERMS: the scan's long-build gate, 1 / 0 (nil off),
+        -- so the harvest re-score applies the same terms.
+        lng_at_dispatch   = on_goal and g._spot_lng or nil,
         -- C.FOCUS_SPIKE_ENABLED: the follow-through hold stands fast
         -- instead of driving near a deep trip tile (nil when off).
         focus_spike = on_goal and g._focus_spike or nil,

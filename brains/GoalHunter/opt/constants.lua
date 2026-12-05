@@ -3491,6 +3491,31 @@ M.STRATEGIC_PLACE_ENEMY_PILL_FAR_BONUS     = 10   -- small bonus for general pro
 -- spike tile ebase already pays for hostile bases, so rch counts pills only
 -- there. 0 = no rch term (the old scoring). KEEL 0.
 M.PLACE_ENEMY_REACH = 0
+-- LONG_BUILD_TERMS (Andrew, 2026-12-04): three extra terms for the regular
+-- strategic placement scan (longbuild.lua), only when the clamped scan radius
+-- is >= LONG_BUILD_MIN_RADIUS and the build is not urgent (place_urgent), not
+-- turtle, not a focused spike tile (deep) and not a spike pair second.
+--   enm  -W x (1 - d/(R+1)) x (1 - age/T) per enemy tank seen within the last
+--        T brain ticks within R tiles (Euclidean), sum capped at ENEMY_CAP;
+--   fcov +COVER_W per friendly live pill within PILL_FIRE_RANGE, max COVER_MAX;
+--   sea  -SEA_W x max(0, share - FREE) / (1 - FREE), share = outer deep sea
+--        tiles in the radius-8 disc (border-seeded flood fill, plus any deep
+--        sea component >= SEA_MIN_COMPONENT tiles); waived near a friendly base.
+--   enm + sea capped at PENALTY_CAP. Each weight 0 = that term off.
+-- false = the old scan (KEEL, MAST).
+M.LONG_BUILD_TERMS = true                      -- Andrew, 2026-12-04
+M.LONG_BUILD_MIN_RADIUS = 5                    -- tiles (clamped scan radius); Andrew, 2026-12-04
+M.LONG_BUILD_ENEMY_MEMORY_TICKS = 1500         -- brain ticks (30 s at 50/s); Andrew, 2026-12-04
+M.LONG_BUILD_ENEMY_RADIUS = 8                  -- tiles (Euclidean); Andrew, 2026-12-04
+M.LONG_BUILD_ENEMY_W = 60                      -- Andrew, 2026-12-04
+M.LONG_BUILD_ENEMY_CAP = 100                   -- Andrew, 2026-12-04
+M.LONG_BUILD_COVER_W = 50                      -- per friendly pill in range; Andrew, 2026-12-04
+M.LONG_BUILD_COVER_MAX = 2                     -- pills; Andrew, 2026-12-04
+M.LONG_BUILD_SEA_W = 60                        -- Andrew, 2026-12-04
+M.LONG_BUILD_SEA_FREE = 0.25                   -- share of outer sea that costs nothing; Andrew, 2026-12-04
+M.LONG_BUILD_SEA_MIN_COMPONENT = 400           -- tiles; Andrew, 2026-12-04
+M.LONG_BUILD_SEA_RESCAN_TICKS = 500            -- brain ticks between deep-sea recounts; Andrew, 2026-12-04
+M.LONG_BUILD_PENALTY_CAP = 120                 -- enm + sea; Andrew, 2026-12-04
 
 -- Pill war reinforcement
 M.STRATEGIC_PLACE_WAR_ZONE_BONUS          = 60   -- bonus for tiles near an active pill war
@@ -8571,6 +8596,8 @@ M.PRESETS = {
     DEFEND_ALARM_LGM              = false,
     --   2026-12-04: experiment, fetch own pills as take blockers. KEEL: none.
     GET_PILL_BLOCKERS             = false,
+    --   2026-12-04: long regular builds score enm/fcov/sea. KEEL: no such terms.
+    LONG_BUILD_TERMS              = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
     SQUAD_MAX_SIZE                = 1,
     -- 2026-09-10: undamaged committed blitzers hold proactive swerves once 3+
@@ -9639,6 +9666,7 @@ M.PRESETS.mast = {
   DEFEND_ALARM_HEAT                 = false,
   DEFEND_ALARM_LGM                  = false,  -- 2.2.1: only a hostile tank raises the alarm
   GET_PILL_BLOCKERS                 = false,  -- 2.2.1 fetched no pill for a take (experiment)
+  LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   QUICK_REPAIR_ON_TAKE             = false,
   QUICK_REPAIR_PREDICT_SHOTS        = false,
