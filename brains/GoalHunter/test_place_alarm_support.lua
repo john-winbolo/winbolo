@@ -344,5 +344,113 @@ do
   check("no pill carried: _als_box cleared", st._als_box == nil, st._als_box)
 end
 
+-- ── 8. an ally answering via als counts as a responder ───────────────────
+-- Andrew, 2026-12-05: "more than one bot answering". An ally on a placement
+-- picked around pill #4 broadcasts als=4; condition 4 (defend_well_defended)
+-- counts it, so this bot's alarm for #4 is well_defended and it adds no
+-- defend row and no support disc. 2v2 (R = 1), attacker #9 moved to
+-- (129,128), 9 tiles from the pill (inside the 10-tile well-defended radius).
+print("8. ally als counts as a responder")
+do
+  local AS = require("ally_state")
+  local function upv(fn, name)
+    local i = 1
+    while true do
+      local n, v = debug.getupvalue(fn, i)
+      if not n then return nil end
+      if n == name then return v end
+      i = i + 1
+    end
+  end
+  local evidence = upv(upv(G._eval_defend_pill, "eval_defend_pill_alarm") or function() end,
+                       "defend_alarm_evidence")
+  check("defend_alarm_evidence reachable", evidence ~= nil)
+  local function info2(pn)
+    local t = info(); t.player_number = pn or 0; t.allies = 0x7; t.num_players = 6
+    return t
+  end
+  -- allies 0x7 = 3 of 6 -> R = ceil(3/3) = 1.
+  local function st8(extra_foe)
+    local st = new_state(true)
+    st.perc.enemy_tanks[1].mx = 129
+    if extra_foe then
+      st.perc.enemy_tanks[2] = { id = 10, mx = PMX, my = PMY + 7, dist = 21 }
+    end
+    return st
+  end
+  local function ally(pn, als)
+    AS.init()
+    if pn then
+      AS.set_info(pn, NOW, { goal = "place_pill_strategic", als = als, mx = "125", my = "128" })
+    end
+  end
+  local function status(st, w, inf)
+    return G.defend_alarm_status(st, w, inf, w.pills[4], NOW, TMX, TMY)
+  end
+
+  -- (a) ally p1 als=4, one attacker: held, als counted.
+  ally(1, "4")
+  local w = world(true)
+  local on, why, key, a = status(st8(false), w, info2(0))
+  check("als=4: alarm off, well_defended", on == false and key == "well_defended", tostring(on) .. "/" .. tostring(key))
+  check("als=4: 1 responder via als", a and a.wd_als == 1 and a.wd_allies == 1 and a.wd_foes == 1,
+        a and (tostring(a.wd_als) .. "/" .. tostring(a.wd_allies) .. "/" .. tostring(a.wd_foes)))
+  check("als=4: reject text shows als", why == "well_defended(foes 1 <= allies 1 x 1 als 1)", why)
+  local chip = evidence and evidence(a) or ""
+  check("als=4: al_wd chip shows als1", chip:find("al_wd{1/1x1 als1 HELD}", 1, true) ~= nil, chip)
+  -- Through the pools: no defend row, no support disc.
+  LOG = {}
+  local st = st8(false)
+  local okd, d = pcall(G._eval_defend_pill, st, w, info2(0), TMX, TMY, false, 40)
+  check("als=4: no defend row", okd and d == nil, okd and d and d.goal.target_id or tostring(d))
+  check("als=4: no support stash", st._alarm_sup and #st._alarm_sup.list == 0)
+  local okp, r = pcall(eval_pps, st, w, info2(0), TMX, TMY, false, 40)
+  check("als=4: placement not pulled to the disc", okp and r and not in_disc(r.goal) and r.goal._als_id == nil,
+        okp and r and at(r.goal) or tostring(r))
+
+  -- (b) two attackers, one responder: alarm stays ON (by design).
+  local on2, _, _, a2 = status(st8(true), world(true), info2(0))
+  check("2 attackers, 1 als responder: alarm ON", on2 == true and a2.wd_als == 1 and a2.wd_foes == 2,
+        tostring(on2) .. " foes=" .. tostring(a2 and a2.wd_foes))
+
+  -- (c) knob off: als not counted.
+  C.PLACE_ALARM_SUPPORT = false
+  local on3, _, _, a3 = status(st8(false), world(true), info2(0))
+  check("knob off: als not counted, alarm ON", on3 == true and a3.wd_als == 0 and a3.wd_allies == 0,
+        tostring(on3) .. " als=" .. tostring(a3 and a3.wd_als))
+  check("knob off: chip unchanged", evidence and evidence(a3):find("al_wd{1/0x1}", 1, true) ~= nil,
+        evidence and evidence(a3))
+  C.PLACE_ALARM_SUPPORT = true
+
+  -- (d) als for another pill: not counted.
+  ally(1, "7")
+  local on4, _, _, a4 = status(st8(false), world(true), info2(0))
+  check("als=7: not counted, alarm ON", on4 == true and a4.wd_als == 0, tostring(on4))
+
+  -- (e) self excluded: our own player number broadcasting als=4 is skipped.
+  ally(0, "4")
+  local on5, _, _, a5 = status(st8(false), world(true), info2(0))
+  check("own slot not counted", on5 == true and a5.wd_als == 0, tostring(on5))
+
+  -- (f) both answer #4 via als: only the lower player number's als counts,
+  -- so exactly one of the two drops it.
+  local mine = { kind = "place_pill_strategic", mx = 125, my = 128, _als_id = 4 }
+  ally(1, "4")
+  local s6 = st8(false); s6.goal = mine
+  local on6, _, _, a6 = status(s6, world(true), info2(0))
+  check("p0 answering #4, p1 als=4 (higher): not counted, p0 keeps it",
+        on6 == true and a6.wd_als == 0, tostring(on6))
+  ally(0, "4")
+  local s7 = st8(false); s7.goal = mine
+  local on7, _, key7, a7 = status(s7, world(true), info2(1))
+  check("p1 answering #4, p0 als=4 (lower): counted, p1 drops it",
+        on7 == false and key7 == "well_defended" and a7.wd_als == 1, tostring(on7))
+  -- Not answering #4 ourselves: a higher player number's als counts.
+  ally(2, "4")
+  local on8, _, _, a8 = status(st8(false), world(true), info2(0))
+  check("p0 not answering, p2 als=4: counted", on8 == false and a8.wd_als == 1, tostring(on8))
+  AS.init()
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
