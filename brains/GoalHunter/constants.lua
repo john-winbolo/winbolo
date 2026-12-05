@@ -617,6 +617,29 @@ M.REFUEL_PAD_TANK_OFFSET = 0.7071
 -- (capture_base, attack_base, base_steal) is not changed. false = the old cost-only rule;
 -- false in PRESETS.mast and PRESETS.keel.
 M.REFUEL_PADHIT_REJECT = true
+-- REFUEL_PAD_PARK (Andrew 2026-12-05, Chew Toy 3 bot0 t=5400): bases #11
+-- (114,110) and #12 (112,115) were full and next to the tank at 20 armour,
+-- but each was 8.5-8.6 tiles from a neutral pill, so the pad-reach test
+-- called it hit (padhit x danger 1.33, danger ~420) and the tank drove 28
+-- tiles to base #10.  The pill reached only one corner of each tile.  With
+-- the knob on, each live hostile/neutral pill is classed per base by its
+-- tile-centre distance d (util.lua U.refuel_pad_park): d > 8 + 0.7071 cannot
+-- reach, d <= 8 - 0.7071 covers the whole tile, else partial.  A base whose
+-- reaching pills are all partial and which has a park point on the tile more
+-- than PILL_FIRE_RANGE + REFUEL_PARK_MARGIN from every one of them is priced
+-- as a pad no pill reaches (pill layer off, no x danger penalty, no
+-- REFUEL_PADHIT_REJECT, no angry-pill-at-base cost), and the tank parks on
+-- that point (steering.lua refuel branch).  false = the old whole-tile rule;
+-- false in PRESETS.mast and PRESETS.keel.
+M.REFUEL_PAD_PARK = true
+-- Driving leeway (tiles) past PILL_FIRE_RANGE that a park point must keep
+-- from every partial pill, so a tank that stops a little off the point is
+-- still out of range.  Used only with REFUEL_PAD_PARK.
+M.REFUEL_PARK_MARGIN = 0.15
+-- How far (tiles) the park grid stays in from the base tile's edges, so a
+-- tank that coasts a little past the point is still on the base tile.  Used
+-- only with REFUEL_PAD_PARK.
+M.REFUEL_PARK_EDGE_MARGIN = 0.15
 -- Danger/threat-term multiplier applied across goal cost formulas
 -- when state.cautious_mode is true (see init.lua).  Cautious mode
 -- triggers on conditions like "LGM dead AND carrying pills" ??? we
@@ -9716,6 +9739,8 @@ M.PRESETS = {
     TREPAIR_REACH_CHECK = false,
     -- 2026-12-05: a refuel base a live pill reaches only cost more (old rule).
     REFUEL_PADHIT_REJECT = false,
+    -- 2026-12-05: a pill that reaches part of a refuel base counts against the whole base (old rule).
+    REFUEL_PAD_PARK = false,
     -- 2026-12-05: a base's raw stock counted, even armour it cannot give (old rule).
     REFUEL_BASE_USABLE_STOCK = false,
     -- 2026-12-05: the fallback pill pick had no friendly pill spacing (old rule).
@@ -10290,6 +10315,7 @@ M.PRESETS.mast = {
   STRATEGIC_PLACE_DURING_ATTACK_PILL = false, -- 2.2.1: no strategic build on attack_pill / in a blitz window
   TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach
   REFUEL_PADHIT_REJECT              = false,  -- 2.2.1: a refuel base a live pill reaches only cost more
+  REFUEL_PAD_PARK                   = false,  -- 2.2.1: a pill reaching part of a refuel base counted against the whole base
   REFUEL_BASE_USABLE_STOCK          = false,  -- 2.2.1: a base's raw stock counted, even armour it cannot give
   PLACE_FALLBACK_SPACING            = false,  -- 2.2.1 had no fallback pick (PLACE_FRONT_FALLBACK); old pick had no pill spacing
   HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick

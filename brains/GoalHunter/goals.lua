@@ -525,6 +525,58 @@ local function refuel_pad_chip(pad_safe, pad_id, pad_dist)
                        tostring(pad_id), pad_dist or 0, thresh)
 end
 
+-- C.REFUEL_PAD_PARK pass for one refuel base, shared by both refuel paths.
+-- Runs every base with the knob on (one pass over world.pills, the grid
+-- only for a partial base).  Returns park, safe:
+--   park  nil with the knob off, else a small table copied out of
+--         U.refuel_pad_park's reused result: cls, safe, tx, ty, wx, wy,
+--         margin and desc (desc only under BRAIN_DEBUG_MODE)
+--   safe  true when every pill that reaches the tile reaches only part of
+--         it and the tile has a safe park point (U.refuel_pad_park).  Such a
+--         base is priced as a pad no pill reaches.
+-- Logs one REFUEL_PARK line per base under BRAIN_DEBUG_MODE.  The table is
+-- made only for a partial base or a debug run; none/full bases reuse NOPARK.
+-- On M, not a module local: this chunk is at Lua's 200-local cap.
+M._REFUEL_NOPARK = { cls = "none", safe = false }
+M._REFUEL_FULLPARK = { cls = "full", safe = false }
+function M.refuel_pad_park_pass(world, id, mx, my, now, tag)
+  if not C.REFUEL_PAD_PARK then return nil, false end
+  local R = U.refuel_pad_park(world, mx, my)
+  local park
+  if R.cls == "partial" or BRAIN_DEBUG_MODE then
+    park = { cls = R.cls, safe = R.safe, tx = R.tx, ty = R.ty,
+             wx = R.wx, wy = R.wy, margin = R.margin }
+  else
+    park = (R.cls == "full") and M._REFUEL_FULLPARK or M._REFUEL_NOPARK
+  end
+  if BRAIN_DEBUG_MODE then
+    park.desc = U.refuel_park_desc(R)
+    print2(string.format("REFUEL_PARK t=%d %s base#%s @(%d,%d) %s",
+      now or 0, tag or "", tostring(id), mx, my, park.desc))
+  end
+  return park, (R.cls == "partial" and R.safe) or false
+end
+
+-- refuel_pad_chip, plus the C.REFUEL_PAD_PARK note.  park nil (knob off)
+-- gives exactly refuel_pad_chip.  A base saved by its park point prints
+-- parksafe{...} instead of padhit; a partial base with no safe point keeps
+-- padhit and adds nopark{...}.
+function M.refuel_pad_chip2(pad_safe, pad_id, pad_dist, park)
+  if park == nil then return refuel_pad_chip(pad_safe, pad_id, pad_dist) end
+  if park.cls == "partial" and park.safe then
+    return string.format(" parksafe{pills reach part of the pad only; park (%.2f,%.2f) margin %.2f}",
+                         park.tx, park.ty, park.margin)
+  end
+  local chip = refuel_pad_chip(pad_safe, pad_id, pad_dist)
+  if park.cls == "partial" then
+    chip = chip .. string.format(" nopark{best margin %.2f <= %.2f}",
+                                 park.margin or 0, C.REFUEL_PARK_MARGIN or 0.15)
+  elseif park.cls == "full" then
+    chip = chip .. " nopark{a pill covers the whole pad}"
+  end
+  return chip
+end
+
 -- C.REFUEL_PADHIT_REJECT test (Andrew 2026-12-05 correction): is a live,
 -- deployed hostile or neutral pill DIRECTLY BESIDE the base tile, on one of
 -- its 4 cardinal neighbours (N/S/E/W, |dx| + |dy| == 1)? Cardinal only;
@@ -721,6 +773,10 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         -- which corner of the tile it stops on.
         local _pad_reach, _pad_id, _pad_dist = refuel_pad_pill_reach(world, b.mx, b.my)
         local _pad_safe = not _pad_reach
+        -- C.REFUEL_PAD_PARK: a pad that the reaching pills only partly cover,
+        -- with a safe park point, is priced as a pad no pill reaches.
+        local _park, _park_safe = M.refuel_pad_park_pass(world, id, b.mx, b.my, now, "resupply")
+        if _park_safe then _pad_safe = true end
         local _pad_removed = 0
         if _pad_safe then
           _pad_removed = threat.pill_at(b.mx, b.my) or 0
@@ -732,7 +788,7 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         -- picks refuel / flee bases; base capture is scored elsewhere). A pill
         -- farther off that still reaches the pad only adds danger cost above.
         local _adj, _adj_id, _chip = false, nil, nil
-        if C.REFUEL_PADHIT_REJECT then
+        if C.REFUEL_PADHIT_REJECT and not _park_safe then
           _adj, _adj_id, _chip = M.refuel_pad_pill_adjacent(world, b.mx, b.my)
         end
         if _adj then
@@ -756,10 +812,10 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
             score = -1,
             pad_safe = _pad_safe, pad_pill = _pad_id, pad_dist = _pad_dist,
             reject = string.format("danger %.1f > reject %.1f%s", danger, danger_reject,
-                                   refuel_pad_chip(_pad_safe, _pad_id, _pad_dist)),
+                                   M.refuel_pad_chip2(_pad_safe, _pad_id, _pad_dist, _park)),
           }
           print2(string.format("REFUEL_CAND base#%d @(%d,%d) REJECT danger %.1f > reject %.1f%s", id, b.mx, b.my, danger, danger_reject,
-            refuel_pad_chip(_pad_safe, _pad_id, _pad_dist)))
+            M.refuel_pad_chip2(_pad_safe, _pad_id, _pad_dist, _park)))
           goto skip
         end
         local score  = travel + danger * danger_weight
@@ -837,6 +893,7 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
           low_mult = low_mult, low_d = low_d,
           pad_safe = _pad_safe, pad_pill = _pad_id, pad_dist = _pad_dist,
           pad_removed = (_pad_removed > 0) and _pad_removed or nil,
+          park = _park_safe and _park or nil,
           contest_pen = contest_pen, contest_n = contest_n, contest_h = contest_h,
           stale = b.last_seen and (now - b.last_seen) or 0,
         }
@@ -849,7 +906,7 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
                                  contest_n, contest_h, contest_pen)
         end
         print2(string.format("REFUEL_CAND base#%d @(%d,%d) OK score=%.1f travel=%.1f danger=%.1f×%.1f%s%s%s%s%s obs_sh=%d obs_arm=%d", id, b.mx, b.my, score, travel, danger, danger_weight,
-          refuel_pad_chip(_pad_safe, _pad_id, _pad_dist),
+          M.refuel_pad_chip2(_pad_safe, _pad_id, _pad_dist, _park),
           (_pad_removed > 0) and string.format(" padcut{-%.1f pill danger}", _pad_removed) or "",
           hysteresis and " HYST" or "", _c_tok, refuel_low_stock_chip(low_d), b.obs_shells or -1, b.obs_armour or -1))
         if score < best_score then
@@ -13762,6 +13819,12 @@ function M.step_eval_queue(state, world, info)
       -- REFUEL_DANGER_PENALTY multiply below, all of which read danger_val.
       local _pad_reach, _pad_id, _pad_dist = refuel_pad_pill_reach(world, obj.mx, obj.my)
       local _pad_safe = not _pad_reach
+      -- C.REFUEL_PAD_PARK: a pad that the reaching pills only partly cover,
+      -- with a safe park point, is priced as a pad no pill reaches (pill
+      -- layer off, so no x danger penalty from pills; no padadj reject; no
+      -- angry-pill-at-base cost).  Tank-layer danger stays.
+      local _park, _park_safe = M.refuel_pad_park_pass(world, id, obj.mx, obj.my, now, "P1")
+      if _park_safe then _pad_safe = true end
       local _pad_removed = 0
       if _pad_safe then
         _pad_removed = threat.pill_at(obj.mx, obj.my) or 0
@@ -13775,7 +13838,7 @@ function M.step_eval_queue(state, world, info)
       -- refuel_at_base on this tag. Pool 1 only: capture_base (pool 3) and
       -- attack_base (pool 7) rows are scored in their own branches.
       local _adj, _adj_id, _rj = false, nil, nil
-      if C.REFUEL_PADHIT_REJECT then
+      if C.REFUEL_PADHIT_REJECT and not _park_safe then
         _adj, _adj_id, _rj = M.refuel_pad_pill_adjacent(world, obj.mx, obj.my)
       end
       if _adj then
@@ -13836,7 +13899,9 @@ function M.step_eval_queue(state, world, info)
         contested_penalty(state, obj.mx, obj.my, info, now)
       -- Angry-pill-near-base: don't refuel here if a hostile pill is mad and
       -- in range to shoot us while we sit (replaces the old Override 2 skip).
-      local pill_threats_p1 = state.perc and state.perc.pill_threats or {}
+      -- C.REFUEL_PAD_PARK: a parksafe base is out of every pill's fire at
+      -- its park point, so no angry pill can shoot us while we sit.
+      local pill_threats_p1 = (not _park_safe) and state.perc and state.perc.pill_threats or {}
       for _, pt in ipairs(pill_threats_p1) do
         if pt.anger and pt.anger > C.ANGRY_REFUEL_THRESHOLD
            and pt.pill and U.mdist(pt.pill.mx, pt.pill.my, obj.mx, obj.my) <= C.PILL_FIRE_RANGE then
@@ -13972,6 +14037,11 @@ function M.step_eval_queue(state, world, info)
         -- danger term is what it is (and, when zeroed, what came off).
         _pad_safe = _pad_safe, _pad_pill = _pad_id, _pad_dist = _pad_dist,
         _pad_removed = (_pad_removed > 0) and _pad_removed or nil,
+        -- C.REFUEL_PAD_PARK verdict for the panel (nil with the knob off).
+        _park_cls = _park and _park.cls or nil,
+        _park_safe = _park_safe or nil,
+        _park_tx = _park and _park.tx or nil, _park_ty = _park and _park.ty or nil,
+        _park_margin = _park and _park.margin or nil,
         _path = _p1_path_str,
         _ally_n = (ally_claimed_n > 0) and ally_claimed_n or nil,
         ally_claimed_pen = (ally_claimed_cost > 0) and ally_claimed_cost or nil,
@@ -13994,7 +14064,7 @@ function M.step_eval_queue(state, world, info)
           "REFUEL_P1 t=%d base#%s @(%d,%d) OK score=%.1f = max(raw %.0f + base %.0f + danger %.0f + stale %.0f + contest %.0f + dep %.0f, %.0f)%s%s%s%s + ally %.0f + hop %.0f | need arm=%d/%d sh=%d/%d obs_sh=%s obs_arm=%s obs_age=%s",
           now, tostring(id), obj.mx, obj.my, score, raw_cost, C.REFUEL_BASE_COST,
           danger_cost, stale_cost, contested_cost, depletion_cost, C.REFUEL_BASE_COST,
-          refuel_pad_chip(_pad_safe, _pad_id, _pad_dist),
+          M.refuel_pad_chip2(_pad_safe, _pad_id, _pad_dist, _park),
           (_pad_removed > 0) and string.format(" padcut{-%.1f pill danger, danger_val %.1f}", _pad_removed, danger_val) or "",
           _safe_refuel and "" or string.format(" ×danger{%.2f}", C.REFUEL_DANGER_PENALTY or (1 / 0.75)),
           refuel_low_stock_chip(_low_d), ally_claimed_cost, _hop_cost,
