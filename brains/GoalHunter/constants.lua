@@ -6137,6 +6137,22 @@ M.PLACE_PILL_BEHIND_ONLY = false -- true => inside a live blitz window a NEW
                            -- pill - tank) <= 0. Same three sites as above.
                            -- No effect outside a blitz window. false = any
                            -- side. KEEL false.
+-- STRATEGIC_PLACE_DURING_ATTACK_PILL (bug fix 2026-12-05, 20261205_131558
+-- bcb bot1 t=20945): bot1 was on attack_pill #3 (131,130), a neutral pill,
+-- carrying 2 pills, from t=20608 to t=20960 and placed neither. Two gates
+-- dropped the regular strategic build: eval_place_pill_strategic returned
+-- nil on an attack_pill goal ("don't interrupt active combat goals"), and
+-- the blitz window (BLITZ_NO_BUILD_ACTIVE) refused every new pill though the
+-- tank was 16+ tiles from the pill. Andrew's ruling: while attacking a pill
+-- with pills aboard, build them with the regular strategic build.
+-- true => (a) on an attack_pill goal with >= 1 pill carried, the regular
+-- strategic placement is scored and competes; (b) the blitz window does not
+-- refuse a new pill (strategic scan and the set_mode net) while the tank is
+-- outside PILL_FIRE_RANGE of the blitz pill (builder.blitz_build_exempt).
+-- The send-time man-safety checks (certain death, the man-path test when on)
+-- still apply. false = the old gates (2.2.1). False in PRESETS.mast and
+-- PRESETS.keel.
+M.STRATEGIC_PLACE_DURING_ATTACK_PILL = true
 M.SQUAD_KILL_RECOVER = true -- true => squad.update snapshots its per-tick
                            -- outputs (squad_cmdr, squad_blitz_target, ...) and,
                            -- when a budget kill cut it short, the next tick
@@ -6340,6 +6356,20 @@ M.PLACE_GIVEUP_BLOCK_TICKS  = 600  -- 12s the abandoned tile stays blocked.
                                    -- CURRENT position, so unreachable is not a
                                    -- property of the tile -- from six tiles east
                                    -- the answer may flip. Hence a timed block.
+-- PLACE_UNREACH_DRIVE_UP (bug fix 2026-12-05, 20261205_131558 bcb bot1
+-- t=19847): the tank sat on its base at (137,121) with 2 pills, east of a
+-- river. Each covered drop spot west of it, 13-16 tiles out, fired the
+-- "coverage" long send; the man's walk sim cannot cross the river, so the
+-- gate read reach=false and gave up "unreachable" on the first tick, though
+-- the tank's A* to the spot succeeded. Five spots were blocked in 20 ticks
+-- and no pill was placed. true => when the only trigger is "coverage" and
+-- the tank is not on the spot, decide() does not give up: the tank drives
+-- closer and the man goes when he can reach (builder.place_drive_up). The
+-- PLACE_REFUSE_GIVEUP_TICKS count restarts each time the tank gets closer,
+-- so a tank that cannot get closer still gives up ("refused").
+-- false = give up "unreachable" at once (2.2.1). False in PRESETS.mast and
+-- PRESETS.keel.
+M.PLACE_UNREACH_DRIVE_UP = true
 
 -- Map-edge band. minesExistPos returns TRUE unconditionally inside it
 -- (global.h MAP_MINE_EDGE_*), so the engine refuses ANY build there, mine or
@@ -9526,6 +9556,10 @@ M.PRESETS = {
     STANDOFF_NO_WATER = false,
     -- 2026-12-05: lgm_trip walks only from the centre of the tank's square (old rule).
     LGM_TRIP_REAL_START = false,
+    -- 2026-12-05: an unreachable covered drop spot is given up at once (old rule).
+    PLACE_UNREACH_DRIVE_UP = false,
+    -- 2026-12-05: no strategic build on attack_pill / in a blitz window (old rule).
+    STRATEGIC_PLACE_DURING_ATTACK_PILL = false,
     -- 2026-12-05: the terrain-repair dispatch never re-checked builder reach (old rule).
     TREPAIR_REACH_CHECK = false,
     -- 2026-12-05: a refuel base a live pill reaches only cost more (old rule).
@@ -10087,6 +10121,8 @@ M.PRESETS.mast = {
   PLACE_SCAN_PILL_LINE              = false,  -- 2.2.1 scanned the tank square only
   STANDOFF_NO_WATER                 = false,  -- 2.2.1: standoffs could sit on boat / river / deep sea
   LGM_TRIP_REAL_START               = false,  -- 2.2.1: lgm_trip walked only from the centre of the tank's square
+  PLACE_UNREACH_DRIVE_UP            = false,  -- 2.2.1 gave up an unreachable covered drop spot at once
+  STRATEGIC_PLACE_DURING_ATTACK_PILL = false, -- 2.2.1: no strategic build on attack_pill / in a blitz window
   TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach
   REFUEL_PADHIT_REJECT              = false,  -- 2.2.1: a refuel base a live pill reaches only cost more
   REFUEL_BASE_USABLE_STOCK          = false,  -- 2.2.1: a base's raw stock counted, even armour it cannot give

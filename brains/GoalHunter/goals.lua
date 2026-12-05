@@ -3416,7 +3416,12 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
 
   -- Don't interrupt active combat goals (normal strategic only — defensive
   -- build above is allowed to preempt since it's directly threat-reactive).
-  if gk == "attack_pill" or gk == "pill_place" then return nil end
+  -- C.STRATEGIC_PLACE_DURING_ATTACK_PILL (2026-12-05, 20261205_131558 bcb
+  -- bot1 t=20945): an attack_pill goal with a pill aboard lets the regular
+  -- strategic placement score and compete (Andrew: build them there).
+  if (gk == "attack_pill" and not (C.STRATEGIC_PLACE_DURING_ATTACK_PILL
+                                   and (info.carried_pills or 0) >= 1))
+     or gk == "pill_place" then return nil end
   end  -- if not only
 
   -- ── Strategic-bias center (priority chain) ──────────────────────────────
@@ -4001,6 +4006,15 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- seek-trees redirect above. Logs on change only.
   if C.BLITZ_NO_BUILD_ACTIVE then
     local bwin = squad.blitz_window(state, world, blk_now, info.player_number or -1)
+    -- C.STRATEGIC_PLACE_DURING_ATTACK_PILL: not while the tank is out of the
+    -- blitz pill's fire range with a pill aboard (builder.blitz_build_exempt).
+    if bwin and builder.blitz_build_exempt(state, world, info, bwin) then
+      if state._strat_nobuild_pill ~= nil then
+        print2(string.format("PLACE_UNBLOCKED t=%d site=strategic_scan pill=#%s -> tank outside its fire range, scan runs",
+          blk_now, tostring(bwin.pill)))
+      end
+      bwin = nil
+    end
     if bwin then
       if state._strat_nobuild_pill ~= bwin.pill then
         state._strat_nobuild_pill = bwin.pill
