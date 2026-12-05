@@ -1194,18 +1194,44 @@ end
 
 -- COMMIT_RELEASE_ON_DONE (Andrew, 2026-12-05): the hysteresis commitment the
 -- CURRENT goal charges every challenger, after the goal's "done" release.
--- Today only refuel_at_base releases: when the tank is not low by
--- refuel_need's rule (M.refuel_not_low, the same test as the refuel row's
--- "notlow" term) the commitment is 0. Returns (commitment, why); why is nil
--- when nothing was released. The knob off returns the input unchanged.
-function M.commit_release(goal, info, commitment)
+-- Today only refuel_at_base releases, and only when BOTH:
+--   * shells > SHELLS_LOW, and
+--   * armour >= the armour target init.lua's refuel block finishes at
+--     (state.armour_target, capped at ARMOUR_COMBAT while the
+--     yield-to-starved-ally stamp state._refuel_yield_tick is fresh, the
+--     same 25-tick window goals.lua's anti-base-hop sites use), OR the tank
+--     stands on the goal base and that base has no usable armour left
+--     (info.base, the same read as init.lua's depleted-base branch).
+-- Peer review (PR #664): "not low" (armour > 15) released a tank that had
+-- arrived at 15 as soon as it reached 20, and one pill hit made it bounce.
+-- Returns (commitment, why); why is nil when nothing was released. The knob
+-- off returns the input unchanged. state/now may be nil (target defaults to
+-- TANK_FULL_ARMOUR, no yield cap).
+function M.commit_release(goal, info, commitment, state, now)
   if not C.COMMIT_RELEASE_ON_DONE or not goal or not info then
     return commitment, nil
   end
-  if goal.kind == "refuel_at_base"
-     and M.refuel_not_low(info.armour, info.shells) then
-    return 0, string.format("refuel_notlow(arm=%d>%d,sh=%d>%d)",
-      info.armour or 99, C.ARMOUR_LOW, info.shells or 99, C.SHELLS_LOW)
+  if goal.kind ~= "refuel_at_base" then return commitment, nil end
+  local sh = info.shells or 99
+  if sh <= C.SHELLS_LOW then return commitment, nil end
+  local arm = info.armour or 99
+  local tgt = (state and state.armour_target) or C.TANK_FULL_ARMOUR
+  local ytick = state and state._refuel_yield_tick
+  -- 25 = the freshness window of the anti-base-hop sites (no new
+  -- module local: the main chunk is at its 200-local cap).
+  if ytick and now and (now - ytick) <= 25 then
+    tgt = math.min(tgt, C.ARMOUR_COMBAT or 30)
+  end
+  if arm >= tgt then
+    return 0, string.format("refuel_done(arm=%d>=%d,sh=%d>%d)",
+      arm, tgt, sh, C.SHELLS_LOW)
+  end
+  if info.base and goal.mx and goal.my and info.tankx and info.tanky
+     and bit.rshift(info.tankx, 8) == goal.mx
+     and bit.rshift(info.tanky, 8) == goal.my
+     and U.base_info_usable_armour_steps(info.base.armour) <= 0 then
+    return 0, string.format("refuel_base_dry(arm=%d<%d,sh=%d>%d)",
+      arm, tgt, sh, C.SHELLS_LOW)
   end
   return commitment, nil
 end
@@ -20517,16 +20543,19 @@ local function goal_selection(state, world, info, quiet)
       end
     end
     -- COMMIT_RELEASE_ON_DONE: a current goal that is done by its own rule
-    -- (refuel_at_base while not low) charges no commitment. The bonuses
-    -- below only apply to attack_* / capture_base current goals, so for a
-    -- released refuel effective_commit stays 0. Switch fees and history stay.
-    -- Logged once per change of the release state for this goal.
+    -- (refuel_at_base at its armour target, or on a dry base, with shells
+    -- above SHELLS_LOW) charges no commitment. The bonuses below only apply
+    -- to attack_* / capture_base current goals, so for a released refuel
+    -- effective_commit stays 0. Switch fees and history stay.
+    -- Logged once per change of the release state for this goal. Quiet
+    -- (scoring-only) calls neither log nor touch state._commit_release_key.
     do
       local _old_commit = commitment
       local _rel_why
-      commitment, _rel_why = M.commit_release(state.goal, info, commitment)
+      commitment, _rel_why = M.commit_release(state.goal, info, commitment,
+                                              state, state.tick)
       local _rel_key = _rel_why and (tostring(state.goal_set_tick) .. ":" .. state.goal.kind) or nil
-      if _rel_key ~= state._commit_release_key then
+      if not quiet and _rel_key ~= state._commit_release_key then
         state._commit_release_key = _rel_key
         if BRAIN_DEBUG_MODE then
           if _rel_why then
@@ -20536,7 +20565,7 @@ local function goal_selection(state, world, info, quiet)
               _rel_why, _old_commit))
           elseif state.goal.kind == "refuel_at_base" then
             print2(string.format(
-              "COMMIT_RELEASE t=%d goal=%s@%d,%d off (low again): commitment back to %.1f",
+              "COMMIT_RELEASE t=%d goal=%s@%d,%d off (not done again): commitment back to %.1f",
               state.tick or 0, tostring(state.goal.kind), state.goal.mx or -1,
               state.goal.my or -1, commitment))
           end

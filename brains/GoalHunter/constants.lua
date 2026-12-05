@@ -2521,9 +2521,12 @@ M.GOAL_COMMITMENT_CAP      = 75    -- max commitment penalty (reached after 150 
 -- shells 22-24 and a pill in hand. Its own refuel row said notlow, yet every
 -- challenger paid the full commitment (75) to leave, so place_pill_strategic
 -- (base 0.8) priced at 119.7 and lost. With this knob, while the CURRENT goal
--- is refuel_at_base and the tank is not low by refuel_need's own rule
--- (armour > ARMOUR_LOW and shells > SHELLS_LOW, goals.refuel_not_low), the
--- commitment is 0 for every candidate. GOAL_SWITCH_PENALTY,
+-- is refuel_at_base, shells > SHELLS_LOW and armour has reached the armour
+-- target the refuel block finishes at (state.armour_target, or ARMOUR_COMBAT
+-- under the yield-to-ally cap), or the tank stands on a goal base with no
+-- usable armour (goals.commit_release), the commitment is 0 for every
+-- candidate. Peer review PR #664: "not low" (armour > ARMOUR_LOW) left
+-- half filled and bounced after one hit. GOAL_SWITCH_PENALTY,
 -- GOAL_TARGET_SWITCH_PENALTY, the ratio bar and the history penalty stay.
 -- Log line: COMMIT_RELEASE. false = the old commitment (KEEL, MAST).
 M.COMMIT_RELEASE_ON_DONE   = true  -- Andrew, 2026-12-05
