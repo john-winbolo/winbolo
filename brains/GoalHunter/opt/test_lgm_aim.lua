@@ -178,8 +178,11 @@ do
     local S = { { 0, 0 }, { KEY_FASTER, SD }, { KEY_SLOWER, -SD } }
     local G = { { 0, 0 }, { KEY_MORERANGE, 2 }, { KEY_LESSRANGE, -2 } }
     local best, bk = math.huge, 0
+    -- C.AIM_FLOAT_ANGLE: init.lua's old loop starts from info.gun_angle
+    -- (U.gun_angle: the float tank_angle with the knob on, else direction).
+    local d0 = (C.AIM_FLOAT_ANGLE and info.tank_angle) or info.direction
     for _, t in ipairs(T) do
-      local nd = (info.direction + t[2]) % 256
+      local nd = (d0 + t[2]) % 256
       local r = nd * TWO_PI_256
       for _, s in ipairs(S) do
         local ns = math.max(0, math.min(128, info.speed + s[2]))
@@ -194,6 +197,9 @@ do
     end
     return bk, best
   end
+  local saved_float = C.AIM_FLOAT_ANGLE
+  for _, float_on in ipairs({ true, false }) do
+  C.AIM_FLOAT_ANGLE = float_on
   local seed, same, n = 12345, 0, 0
   local function rnd(m) seed = (seed * 1103515245 + 12345) % 2147483648; return seed % m end
   for _ = 1, 300 do
@@ -207,7 +213,10 @@ do
     n = n + 1
     if k1 == k2 and t2 == 0 and math.abs(s1 - s2) < 1e-6 then same = same + 1 end
   end
-  check("300 random poses: same keys and score as the old loop", same == n, same .. "/" .. n)
+  check("300 random poses: same keys and score as the old loop (AIM_FLOAT_ANGLE "
+        .. tostring(float_on) .. ")", same == n, same .. "/" .. n)
+  end
+  C.AIM_FLOAT_ANGLE = saved_float
 end
 cfg()
 

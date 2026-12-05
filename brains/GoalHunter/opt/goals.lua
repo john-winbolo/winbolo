@@ -2725,7 +2725,7 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
         -- Aim bonus: if we're already pointed roughly at this tank, cheaper to engage.
         -- Capped at 10 if out of shooting range, 25 if in range.
         local aim_dir = U.aim_at(info.tankx, info.tanky, U.m2w(et.mx), U.m2w(et.my))
-        aim_diff = math.abs(U.adiff(info.direction, aim_dir))
+        aim_diff = math.abs(U.adiff(U.gun_angle(info), aim_dir))
         if aim_diff < C.TANK_COMBAT_AIM_THRESHOLD then
           local aim_cap = et.dist <= C.TANK_COMBAT_ENGAGE_RANGE and 25 or 10
           aim_bonus = math.min(C.TANK_COMBAT_AIM_BONUS, aim_cap)
@@ -7937,6 +7937,41 @@ local function haul_lgm_kill_target(state, info, carry)
   return lgm, d
 end
 
+-- HAUL_SHELL_SPLIT (Andrew, 2026-12-05): the attack_pill steps that come
+-- BEFORE the point of no return. In these the tank is not protected: the
+-- haul's NO BLOCKER shell trigger applies and the take's own target pill
+-- counts as a source. Every other attack_pill step (charge, aim, engage,
+-- in_range_*, shoot_pill, kill_hardline, close, finish, heat_pill, ...)
+-- is past the point of no return: the WITH BLOCKER rule applies.
+M.HAUL_SPLIT_EARLIER_SUBS = {
+  select_pill = true, approach = true, plan_position = true, build_walls = true,
+  ws_prewait = true, ws_advance = true, ws_retreat = true, ws_rebuild = true,
+  gather_trees = true, seek_trees = true,
+}
+-- Is attack_pill goal g in an "earlier" step? blitz_wait is earlier only
+-- before the blitz GO and with no shield of its own: commit_fire latches
+-- goal._blitz_committed (and goal._blitz_go on a charge / 2+ tank GO), and
+-- goal._blitz_shielded marks a commander holding behind the blocker it built.
+-- Returns the substate name or nil.
+function M.haul_split_earlier(g)
+  if not g or g.kind ~= "attack_pill" then return nil end
+  local sub = g.substate
+  if not sub then return nil end
+  if sub == "blitz_wait" then
+    if g._blitz_committed or g._blitz_go or g._blitz_shielded then return nil end
+    return sub
+  end
+  return M.HAUL_SPLIT_EARLIER_SUBS[sub] and sub or nil
+end
+-- Edge-triggered HAUL_SHELL print2 line: prints when the split trigger
+-- (kind + source) changes to a new firing value.
+function M.haul_shell_log(state, h, g, info, tmx, tmy)
+  local key = h.split_shell and (h.split_shell .. "|" .. tostring(h.shell_src)) or nil
+  if key == state._haul_shell_key then return end
+  state._haul_shell_key = key
+  if not key then return end
+end
+
 local function haul_flee_eval(state, info, tmx, tmy, world)
   local h = {
     level = 0,
@@ -7951,8 +7986,31 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
   elseif h.carry >= 2 and man == C.LGM_INTANK then
     local full = (C.FLEE_HAUL_FULL_PILLS or 4)
     h.level = math.min(1.0, 0.5 + 0.5 * (h.carry - 2) / math.max(1, full - 2))
+  elseif C.HAUL_SHELL_SPLIT and h.carry == 1 and man == C.LGM_INTANK then
+    -- HAUL_SHELL_SPLIT: 1 pill aboard with the builder in the tank.
+    h.level = 0.25
+  end
+  -- HAUL_SHELL_SPLIT pretend carry: no pill aboard, attack_pill take in an
+  -- earlier step. Level 0.25 with ONLY the no-blocker shell trigger: no tank
+  -- range, no armour, no pill stamp. The take's own target pill counts.
+  if C.HAUL_SHELL_SPLIT and h.level == 0 and h.carry == 0
+     and M.haul_split_earlier(state.goal) then
+    h.level = 0.25
+    h.pretend = true
+    local src = pt2_haul_shell_src(state, world, info, {})
+    h.shell_src = src
+    h.split_shell = src and "no_blocker" or nil
+    h.triggered = (src ~= nil)
+    M.haul_shell_log(state, h, state.goal, info, tmx, tmy)
+    return h
   end
   if h.level > 0 then
+    -- HAUL_SHELL_SPLIT: earlier = the take is not protected yet (or there is
+    -- no take); protected = an attack_pill take past the point of no return.
+    local split = C.HAUL_SHELL_SPLIT
+    local sg = state.goal
+    local protected = split and sg and sg.kind == "attack_pill"
+                      and not M.haul_split_earlier(sg) or false
     -- Triggers scale with level: a stronger level reaches further for a
     -- threatening tank and bails at higher armour; only full strength also
     -- bails on mere hostile-pill coverage.
@@ -7984,8 +8042,11 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
         .. (h.tank_engaging and "tank_range" or "")
       h.pill_shooting = false
       h.tank_engaging = false
-      local src = pt2_haul_shell_src(state, world, info, g)
+      -- HAUL_SHELL_SPLIT: in an earlier step the target / chain pills count
+      -- too (no blocker); past the point of no return they stay skipped.
+      local src = pt2_haul_shell_src(state, world, info, (split and not protected) and {} or g)
       h.shell_src = src
+      if split and src then h.split_shell = protected and "with_blocker" or "no_blocker" end
       if src then
         if state._pt2_haul_fire_tick ~= now then
           state._pt2_haul_fire_tick = now
@@ -8033,7 +8094,9 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
           local need = C.HAUL_ONE_PILL_BRAVE_PILL_AT or 20
           h.pill_need = need
           h.pill_shooting = h.pill_at >= need
-          local src = pt2_haul_shell_src(state, world, info, {})
+          -- HAUL_SHELL_SPLIT: past the point of no return (WITH BLOCKER) the
+          -- take's chain pills are skipped.
+          local src = pt2_haul_shell_src(state, world, info, protected and sg or {})
           h.shell_src = src
           h.brave_shell = (src ~= nil
             and (info.armour or 0) <= (C.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR or 30)) or false
@@ -8048,9 +8111,24 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
         elseif state._haul_brave1_why then
           state._haul_brave1_why = nil
         end
+        if split then
+          if not protected then
+            -- NO BLOCKER: any real incoming shell, any level > 0, any armour.
+            local src = h.shell_src
+            if not h.pill_need then src = pt2_haul_shell_src(state, world, info, {}) end
+            h.shell_src = src
+            if src then
+              h.split_shell = "no_blocker"
+              h.triggered = true
+            end
+          elseif h.brave_shell then
+            h.split_shell = "with_blocker"
+          end
+        end
       end
     end
   end
+  if C.HAUL_SHELL_SPLIT then M.haul_shell_log(state, h, state.goal, info, tmx, tmy) end
   return h
 end
 M.haul_flee_eval = haul_flee_eval   -- test_haul_keep_lgm_kill.lua
@@ -8575,6 +8653,9 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
       cost, haul.carry, tostring(haul.man), haul.level,
       haul.tank_engaging and string.format("tank_engaging d=%.1f<=%.1f",
                                            haul.tank_dist or -1, haul.range or 0)
+      or haul.split_shell and string.format("shell %s %s armour %d%s (HAUL_SHELL_SPLIT)",
+           haul.split_shell, tostring(haul.shell_src), info.armour or -1,
+           haul.pretend and " pretend carry" or "")
       or haul.pill_shooting and (haul.pill_need
            and string.format("pill_shooting pill_at=%.0f>=%g (HAUL_ONE_PILL_BRAVE)", haul.pill_at, haul.pill_need)
            or string.format("pill_shooting pill_at=%.0f>0", haul.pill_at))
@@ -17207,7 +17288,7 @@ function M.refresh_kill_lgm(state, info, world)
 
       -- Aim bonus: already pointed near the LGM = cheaper to engage.
       local aim_dir = U.aim_at(info.tankx, info.tanky, U.m2w(lgm.mx), U.m2w(lgm.my))
-      local aim_diff = math.abs(U.adiff(info.direction, aim_dir))
+      local aim_diff = math.abs(U.adiff(U.gun_angle(info), aim_dir))
       local aim_bonus = 0
       if aim_diff < C.TANK_COMBAT_AIM_THRESHOLD then
         local aim_cap = (lgm.dist or 99) <= R and 25 or 10
@@ -18176,7 +18257,8 @@ local function goal_selection(state, world, info, quiet)
   -- state.km.executing on the same tick, so real danger still flees.)
   local _km_exec = (state.km and state.km.executing) or false
   if _flee_mode == "no_builder_and_carrying_only" then
-    if _haul.level > 0 then
+    -- HAUL_SHELL_SPLIT pretend carry (no pill aboard) drives take_cover only.
+    if _haul.level > 0 and not _haul.pretend then
       _do_flee = (_haul.triggered or critical) and not _km_exec
     end
   elseif _flee_mode then
@@ -19148,8 +19230,12 @@ local function goal_selection(state, world, info, quiet)
     -- separate step further down and still applies.  Same asymmetry as the
     -- escape rule: once take_cover is the goal, other rows pay to displace it.
     -- Holds the set-up substate name, or nil.
+    -- HAUL_SHELL_SPLIT: every "earlier" take step (M.haul_split_earlier)
+    -- counts as set-up here too, so a split shell haul leaves it for free.
     local HAUL_SETUP_SUB = C.TAKE_COVER_HAUL_SETUP_NO_HYST
-                           and M.attack_pill_in_setup(state.goal) or nil
+                           and (M.attack_pill_in_setup(state.goal)
+                                or (C.HAUL_SHELL_SPLIT and M.haul_split_earlier(state.goal)))
+                           or nil
     local cur_group = goal_group(state.goal.kind)
     local ticks_on_goal = (state.tick or 0) - (state.goal_set_tick or 0)
     local commitment = math.min(ticks_on_goal * C.GOAL_COMMITMENT_PER_TICK, C.GOAL_COMMITMENT_CAP)

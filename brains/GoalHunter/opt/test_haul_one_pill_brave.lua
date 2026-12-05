@@ -92,6 +92,10 @@ do
   check("HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR 30 (Andrew)", D.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR == 30,
         D.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR)
 end
+-- HAUL_SHELL_SPLIT (2026-12-05) changes the shell rule off a take and gives
+-- 1 pill + builder aboard level 0.25; test_haul_shell_split.lua covers it.
+-- This file pins the HAUL_ONE_PILL_BRAVE rule on its own.
+C.HAUL_SHELL_SPLIT = false
 C.HAUL_ONE_PILL_BRAVE = true
 C.HAUL_ONE_PILL_BRAVE_PILL_AT = C.HAUL_ONE_PILL_BRAVE_PILL_AT or 20
 C.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR = C.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR or 30

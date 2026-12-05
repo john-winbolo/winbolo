@@ -126,7 +126,7 @@ local function find_target(state, world, info)
             rej = "our LGM near"
           else
             local bearing = U.aim_at(info.tankx, info.tanky, wx, wy)
-            local adiff   = math.abs(U.adiff(info.direction, bearing))
+            local adiff   = math.abs(U.adiff(U.gun_angle(info), bearing))
             cost = dist * (1.0 + (C.DEMINE_BEHIND_MULT or 2.0) * (adiff / 128.0))
             if not best_cost or cost < best_cost then
               best_cost, best_mx, best_my = cost, mx2, my2

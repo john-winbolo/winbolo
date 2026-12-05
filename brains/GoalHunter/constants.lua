@@ -1393,6 +1393,24 @@ M.HAUL_KEEP_LGM_KILL_TILES_MANY = 4   -- squares, 2+ pills aboard (Andrew)
 M.HAUL_ONE_PILL_BRAVE = true
 M.HAUL_ONE_PILL_BRAVE_PILL_AT = 20        -- pill stamp needed to flee with exactly 1 carried pill
 M.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR = 30   -- a real incoming shell fires the flee only at armour <= this
+-- HAUL_SHELL_SPLIT (Andrew, 2026-12-05, HELM): the haul's "shell coming at
+-- me" test is split in two (goals.lua haul_flee_eval, M.haul_split_earlier).
+--   NO BLOCKER: the tank is not protected (not an attack_pill take, or the take
+--     is still in an earlier step: select_pill, approach, plan_position,
+--     build_walls, ws_prewait/advance/retreat/rebuild, gather_trees, seek_trees,
+--     blitz_wait before the blitz GO with no shield). Any real incoming shell
+--     fires the haul at any level > 0 and any armour, the take's own target
+--     pill included.
+--   WITH BLOCKER: past the point of no return (any other step, blitz_wait after
+--     GO or behind a built shield). Today's rules: chain pills skipped, and
+--     with 1 pill aboard level 1.0 + armour <= HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR.
+-- Also: 1 pill aboard with the builder in the tank is level 0.25 (was 0), and
+-- a tank with no pill in an earlier take step acts as level 0.25 with ONLY the
+-- no-blocker shell trigger (pretend carry). Debug session
+-- 20261204_233909_2_helm_vs_mast_bcb bot0 t=26918..27243: blitz_wait before
+-- GO, pill #1 shot it from 40 to 25 armour and no haul fired. Log: HAUL_SHELL.
+-- false = the old rule. KEEL / MAST: false.
+M.HAUL_SHELL_SPLIT = true
 -- AIM_FLOAT_ANGLE (Andrew, 2026-12-05): bug fix, use the engine's float gun
 -- angle (info.tank_angle) in every heading check; info.direction is floored.
 -- U.gun_angle(info) gives the angle every aim check uses: the float with the
@@ -1412,6 +1430,28 @@ M.AIM_FLOAT_ANGLE = true
 -- (BLITZ_NO_BUILD_ACTIVE) does not block this drop. Log: SPARE_PILL_PANIC.
 -- 20261204_233909_2_helm_vs_mast_bcb bot0 t=26919-27244. KEEL / MAST: false.
 M.PANIC_BUILD_SPARE_PILL = true
+-- STANDOFF_NO_WATER (Andrew, 2026-12-05: never pick a standoff on boat/river/deep sea
+-- (boat shells stop on the shore), unless the pill is nearly dead). A tank that
+-- drives onto a BOAT tile picks up the boat, and a shell fired from a boat
+-- explodes on the first land square (engine shells.c onBoat). Bob's Country
+-- Bunker bot1: the blitz engage spot (122,119) was a boat square and the shot
+-- toward pill #9 could never land. With the knob on, every pill-attack standoff /
+-- engage / shoot-from spot skips a BOAT or DEEPSEA square always (deep sea kills
+-- the tank), and a RIVER square unless the pill health is <=
+-- STANDOFF_NO_WATER_PILL_HP. Helper: standoff_terrain.water_spot_rejected. Log:
+-- STANDOFF_WATER. false = the old picks. KEEL / MAST: false.
+M.STANDOFF_NO_WATER = true
+M.STANDOFF_NO_WATER_PILL_HP = 3   -- RIVER allowed when pill health <= this (BOAT / DEEPSEA never)
+-- STANDOFF_RIVER_LOWHP_PENALTY: a river standoff left in by the rule above
+-- (pill health <= STANDOFF_NO_WATER_PILL_HP) is allowed but penalised. Only
+-- pick_standoff's score_standoff can score a river spot (it also needs an
+-- all-water shell line to the pill); there it is the water_pen for RIVER,
+-- in score_standoff units (lower is better). The pill sweep (Lua and C),
+-- the Lua shield scorer and pill take v2 reject river at any health already.
+-- The C shield scan (gh_shield scan_c) has no terrain score at all, so its
+-- river winner for a nearly dead pill stays, with no penalty (a C change).
+-- Andrew approved 150 on 2026-12-05 (the value score_standoff always used).
+M.STANDOFF_RIVER_LOWHP_PENALTY = 150
 -- PT2_DOUBLE_TAKE_DISCOUNT: pool 6 (attack_pill) prices a pill lower when
 -- pill take v2 finds a safe double take on it (pt2_dbl.lua). A shadow v2
 -- run per pill (only when another live hostile or neutral pill is in chain
@@ -9321,10 +9361,14 @@ M.PRESETS = {
     HAUL_KEEP_LGM_KILL = false,
     -- 2026-12-04: 1 pill aboard hauled on any pill stamp (old rule).
     HAUL_ONE_PILL_BRAVE = false,
+    -- 2026-12-05: one haul shell rule; 1 pill aboard with builder in tank is level 0 (old rule).
+    HAUL_SHELL_SPLIT = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
     PANIC_BUILD_SPARE_PILL = false,
+    -- 2026-12-05: standoffs may sit on boat / river / deep sea (old picks).
+    STANDOFF_NO_WATER = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
     PP_DEFAULT_FRONT = 0.45,
     PP_DEFAULT_AGGRO = 0.20,
@@ -9859,8 +9903,10 @@ M.PRESETS.mast = {
   PP_FRONT_C                        = false,  -- 2.2.1 ran the front tests in Lua
   RESCUE_WAIT_NEAR_CAPTURE_TILES    = 0,      -- 2.2.1: a near capture never held off the builder rescue
   HAUL_ONE_PILL_BRAVE               = false,  -- 2.2.1: 1 pill aboard hauled on any pill stamp
+  HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
+  STANDOFF_NO_WATER                 = false,  -- 2.2.1: standoffs could sit on boat / river / deep sea
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks

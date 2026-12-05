@@ -23,6 +23,9 @@ if math.atan2 then
 end
 
 local C  = require("constants")
+-- C.STANDOFF_NO_WATER reads the terrain under the new standoff: grass map.
+_G.get_terrain = _G.get_terrain or function() return C.T_GRASS end
+_G.TERRAIN_MASK = _G.TERRAIN_MASK or 0x0F
 local FS = require("fast_setup")
 local AS = require("approach_skip")
 
