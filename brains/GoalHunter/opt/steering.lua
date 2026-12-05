@@ -1552,7 +1552,7 @@ local function reposition_steer(state, world, info, goal)
   if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
   local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                              goal.mx + 0.5, goal.my + 0.5)
-  local corr    = U.adiff(info.direction, aim_dir)
+  local corr    = U.adiff(U.gun_angle(info), aim_dir)
   local h, t = U.aim_turn_bits(corr, 6, 1)
   keys = bit.bor(keys, h); taps = bit.bor(taps, t)
   -- los_clear was verified above (blocked → we kept approaching instead of
@@ -1631,7 +1631,7 @@ local function defend_pill_steer(state, world, info, goal)
   if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
   local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                              pill.mx + 0.5, pill.my + 0.5)
-  local corr = U.adiff(info.direction, aim_dir)
+  local corr = U.adiff(U.gun_angle(info), aim_dir)
   local h, t = U.aim_turn_bits(corr, 6, 1)
   keys = bit.bor(keys, h); taps = bit.bor(taps, t)
   if math.abs(corr) <= 1 then
@@ -1674,7 +1674,7 @@ local function mine_shot(info, wx, wy)
   local target_sl = KL.sight_for(dist, on)
   local cur_sl = info.gunrange or 14
   local travel = KL.shell_travel(cur_sl, on)
-  local rad    = (info.direction or 0) * C.TWO_PI / 256
+  local rad    = (U.gun_angle(info) or 0) * C.TWO_PI / 256
   local ex_wx  = info.tankx + math.sin(rad) * travel
   local ex_wy  = info.tanky - math.cos(rad) * travel
   local off_dx, off_dy = ex_wx - wx, ex_wy - wy
@@ -1898,7 +1898,7 @@ local function demine_steer(state, world, info, goal)
   -- Heading: rotate in place toward the mine center.
   local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                              goal.mx + 0.5, goal.my + 0.5)
-  local corr = U.adiff(info.direction, aim_dir)
+  local corr = U.adiff(U.gun_angle(info), aim_dir)
   local h, t = U.aim_turn_bits(corr, 6, 1)
   keys = bit.bor(keys, h); taps = bit.bor(taps, t)
   -- Gunsight length: pull the shell's end-of-life onto the mine's distance.
@@ -1960,7 +1960,7 @@ local function attack_pill_steer(state, world, info, goal)
     local aim_tx = goal.aim_mx or (goal.mx + 0.5)
     local aim_ty = goal.aim_my or (goal.my + 0.5)
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
 
     do
       local h, t = U.aim_turn_bits(corr, 6, 1)
@@ -2059,7 +2059,7 @@ local function attack_pill_steer(state, world, info, goal)
       end
     end
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
 
     local charge_phase = "?"
     -- Braking from full speed covers ~0.25 tile. speed * 4 ≈ 64 wu at speed 16.
@@ -2230,7 +2230,7 @@ local function attack_pill_steer(state, world, info, goal)
     -- centre — otherwise the charge that follows starts from the wrong heading.
     local aim_tx, aim_ty = planned_aim_tile(goal)
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
 
     if     corr >  6 then keys = bit.bor(keys, KEY_TURNRIGHT)
     elseif corr < -6 then keys = bit.bor(keys, KEY_TURNLEFT)
@@ -2256,7 +2256,7 @@ local function attack_pill_steer(state, world, info, goal)
     -- to the near-edge point init.lua keeps in aim_mx/aim_my.
     local aim_tx, aim_ty = planned_aim_tile(goal)
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
 
     do
       local h, t = U.aim_turn_bits(corr, 6, 1)
@@ -2325,7 +2325,7 @@ local function attack_pill_steer(state, world, info, goal)
     if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                goal.mx + 0.5, goal.my + 0.5)
-    local h, t = U.aim_turn_bits(U.adiff(info.direction, aim_dir), 6, 1)
+    local h, t = U.aim_turn_bits(U.adiff(U.gun_angle(info), aim_dir), 6, 1)
     keys = bit.bor(keys, h); taps = bit.bor(taps, t)
     return keys, taps
   end
@@ -2352,7 +2352,7 @@ local function attack_pill_steer(state, world, info, goal)
     local aim_ty = goal.aim_my or (goal.my + 0.5)
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
     if     corr >  6 then keys = bit.bor(keys, KEY_TURNRIGHT)
     elseif corr < -6 then keys = bit.bor(keys, KEY_TURNLEFT)
     elseif corr >  1 then taps = bit.bor(taps, KEY_TURNRIGHT)
@@ -2542,7 +2542,7 @@ local function attack_pill_steer(state, world, info, goal)
     end
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
     if     corr >  6 then keys = bit.bor(keys, KEY_TURNRIGHT)
     elseif corr < -6 then keys = bit.bor(keys, KEY_TURNLEFT)
     elseif corr >  1 then taps = bit.bor(taps, KEY_TURNRIGHT)
@@ -2606,7 +2606,7 @@ local function attack_pill_steer(state, world, info, goal)
       local pcy = (goal.my or 0) + 0.5
       local pdir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                               pcx, pcy)
-      local pcorr = U.adiff(info.direction, pdir)
+      local pcorr = U.adiff(U.gun_angle(info), pdir)
       -- C.CLEAR_TURN_TAP_PROGRESS: while the shot reaches the pill but is not
       -- clear, attack.lua names the nearest clear gun angle. Turn toward it
       -- (float gun angle, since the lane can be narrower than one brad), so a
@@ -2692,7 +2692,7 @@ local function attack_pill_steer(state, world, info, goal)
     local aim_ty = goal.aim_my or (goal.my + 0.5)
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
     if     corr >  6 then keys = bit.bor(keys, KEY_TURNRIGHT)
     elseif corr < -6 then keys = bit.bor(keys, KEY_TURNLEFT)
     elseif corr >  1 then taps = bit.bor(taps, KEY_TURNRIGHT)
@@ -2786,7 +2786,7 @@ local function attack_pill_steer(state, world, info, goal)
           if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
           local pdir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                   goal.mx + 0.5, goal.my + 0.5)
-          local pcorr = U.adiff(info.direction, pdir)
+          local pcorr = U.adiff(U.gun_angle(info), pdir)
           -- Speed over precision: HOLD the fast-turn key (no taps) so the tank
           -- pivots to the pill as fast as the engine ramp allows. attack.lua
           -- completes the moment it sweeps within FACE_TOL (~10°), so the hard
@@ -2896,7 +2896,7 @@ local function attack_pill_steer(state, world, info, goal)
     -- pillbox (except the target) + ANY base + allied tanks, and lets enemy
     -- tanks through — so gating fire on alignment makes the shot we FIRE match
     -- the line we validated; we never kill a stray pill/base in passing.
-    local fire_corr = U.adiff(info.direction, U.aim_at(info.tankx, info.tanky, pill_wx, pill_wy))
+    local fire_corr = U.adiff(U.gun_angle(info), U.aim_at(info.tankx, info.tanky, pill_wx, pill_wy))
     local fire_tol  = C.HARDLINE_FIRE_AIM_TOL or 8
     local shot_clear = nil   -- shot_path_clear result, computed at most once
 
@@ -3024,7 +3024,7 @@ local function attack_pill_steer(state, world, info, goal)
           if btt == C.T_BUILDING or btt == C.T_HALFBUILD then wx_, wy_ = bx, by end
         end
         if wx_ then
-          local wcorr = U.adiff(info.direction,
+          local wcorr = U.adiff(U.gun_angle(info),
             U.aim_at(info.tankx, info.tanky, U.m2w(wx_), U.m2w(wy_)))
           k = bit.band(k, bit.bnot(bit.bor(KEY_FASTER, KEY_TURNLEFT, KEY_TURNRIGHT)))
           if info.speed > 0 then k = bit.bor(k, KEY_SLOWER) end
@@ -3399,7 +3399,7 @@ local function tank_combat_steer(state, world, info, goal)
         local wall_dist = U.wdist(info.tankx, info.tanky, wall_wx, wall_wy)
         if wall_dist < 768 then  -- within 3 tiles
           local aim_dir = U.aim_at(info.tankx, info.tanky, wall_wx, wall_wy)
-          local corr    = U.adiff(info.direction, aim_dir)
+          local corr    = U.adiff(U.gun_angle(info), aim_dir)
           if     corr >  10 then keys = bit.bor(keys, KEY_TURNRIGHT)
           elseif corr < -10 then keys = bit.bor(keys, KEY_TURNLEFT)
           elseif corr >   2 then taps = bit.bor(taps, KEY_TURNRIGHT)
@@ -3530,7 +3530,7 @@ local function tank_combat_steer(state, world, info, goal)
   --   cyan line       = shell flight path (our tank -> intercept)
 
   local aim_dir = U.aim_at(info.tankx, info.tanky, pred_wx, pred_wy)
-  local aim_corr = U.adiff(info.direction, aim_dir)
+  local aim_corr = U.adiff(U.gun_angle(info), aim_dir)
 
   -- Jink: periodic lateral offset to make us harder to hit
   -- Alternate direction every JINK_PERIOD ticks
@@ -4505,7 +4505,7 @@ local function steer_core(state, world, info, goal)
       local dist = U.wdist(info.tankx, info.tanky, swx, swy)
       local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                  S[1] + 0.5, S[2] + 0.5)
-      local corr = U.adiff(info.direction, aim_dir)
+      local corr = U.adiff(U.gun_angle(info), aim_dir)
       local h, t = U.aim_turn_bits(corr, 6, 1)
       keys = bit.bor(keys, h); taps = bit.bor(taps, t)
       local target_sl, cur_sl, land_off = mine_shot(info, swx, swy)
@@ -4925,7 +4925,7 @@ local function steer_core(state, world, info, goal)
     if pdist < 768 then
       state.wall_clearing = true
       local aim_dir = U.aim_at(info.tankx, info.tanky, pwx, pwy)
-      local corr    = U.adiff(info.direction, aim_dir)
+      local corr    = U.adiff(U.gun_angle(info), aim_dir)
       if     corr >  10 then keys = bit.bor(keys, KEY_TURNRIGHT)
       elseif corr < -10 then keys = bit.bor(keys, KEY_TURNLEFT)
       elseif corr >   2 then taps = bit.bor(taps, KEY_TURNRIGHT)
@@ -5023,7 +5023,7 @@ local function steer_core(state, world, info, goal)
               wall_clearing = true
               state.wall_clearing = true
               local aim_dir = U.aim_at(info.tankx, info.tanky, base_wx, base_wy)
-              local corr    = U.adiff(info.direction, aim_dir)
+              local corr    = U.adiff(U.gun_angle(info), aim_dir)
               if     corr >  10 then keys = bit.bor(keys, KEY_TURNRIGHT)
               elseif corr < -10 then keys = bit.bor(keys, KEY_TURNLEFT)
               elseif corr >   2 then taps = bit.bor(taps, KEY_TURNRIGHT)
@@ -5055,7 +5055,7 @@ local function steer_core(state, world, info, goal)
             wall_clearing = true
             state.wall_clearing = true
             local aim_dir = U.aim_at(info.tankx, info.tanky, wall_wx, wall_wy)
-            local corr    = U.adiff(info.direction, aim_dir)
+            local corr    = U.adiff(U.gun_angle(info), aim_dir)
 
             -- Turn to face the wall
             if     corr >  10 then keys = bit.bor(keys, KEY_TURNRIGHT)
@@ -5862,7 +5862,7 @@ local function steer_core(state, world, info, goal)
             -- 2026-11-22: at sight 2-4 the shell burst at 288-544 wu, short
             -- of a tank 500-640 wu away). false = the longest sight, no reach.
             local _dbr = C.DRIVEBY_REQUIRE_REACH
-            if math.abs(U.adiff(info.direction, aim)) < 8
+            if math.abs(U.adiff(U.gun_angle(info), aim)) < 8
                and shot_path_clear(info, world, U.m2w(et.mx), U.m2w(et.my), et.mx, et.my,
                                    nil, nil, nil, _dbr or nil, nil,
                                    _dbr and info.gunrange or nil, _dbr or nil) then
@@ -5887,7 +5887,7 @@ local function steer_core(state, world, info, goal)
             local pd = U.mdist(tmx, tmy, p.mx, p.my)
             if pd <= 6 then
               local aim = U.aim_at(info.tankx, info.tanky, U.m2w(p.mx), U.m2w(p.my))
-              if math.abs(U.adiff(info.direction, aim)) < 6 then
+              if math.abs(U.adiff(U.gun_angle(info), aim)) < 6 then
                 taps = bit.bor(taps, KEY_SHOOT)
                 shot_fired = true
                 break
@@ -5955,7 +5955,7 @@ local function steer_core(state, world, info, goal)
     local aim_wx = goal.aim_mx and math.floor(goal.aim_mx * 256) or goal.wx
     local aim_wy = goal.aim_my and math.floor(goal.aim_my * 256) or goal.wy
     local aim_dir = U.aim_at(info.tankx, info.tanky, aim_wx, aim_wy)
-    local corr    = U.adiff(info.direction, aim_dir)
+    local corr    = U.adiff(U.gun_angle(info), aim_dir)
 
     -- Gunsight at max range: shells travel further, hitting the pill from
     -- the greatest possible distance.
@@ -6021,7 +6021,7 @@ local function steer_core(state, world, info, goal)
                                     C.ATTACK_BASE_MAX_WALLS or 1)
     if wdist_base <= C.ATTACK_PILL_RANGE * 256 and shot_ok and not info.inboat then
       local aim_dir = U.aim_at(info.tankx, info.tanky, goal.wx, goal.wy)
-      local corr    = U.adiff(info.direction, aim_dir)
+      local corr    = U.adiff(U.gun_angle(info), aim_dir)
 
       if info.gunrange < C.GUNSIGHT_MAX then
         keys = bit.bor(keys, KEY_MORERANGE)
@@ -6118,7 +6118,7 @@ local function steer_core(state, world, info, goal)
       local firing = false
       local ally_in_lane = false
       do
-        local p = cpf.simulate_shot_angle(info.tankx, info.tanky, info.direction,
+        local p = cpf.simulate_shot_angle(info.tankx, info.tanky, U.gun_angle(info),
                                           cpf.SHOT_TANK, info.gunrange or 14)
         if p then
           local ally_tiles
@@ -6217,7 +6217,7 @@ local function steer_core(state, world, info, goal)
         end
         local lgm_clear = true
         if occ then
-          local p = cpf.simulate_shot_angle(info.tankx, info.tanky, info.direction,
+          local p = cpf.simulate_shot_angle(info.tankx, info.tanky, U.gun_angle(info),
                                             cpf.SHOT_TANK, info.gunrange or 14)
           if p then
             for _, t in ipairs(p) do
