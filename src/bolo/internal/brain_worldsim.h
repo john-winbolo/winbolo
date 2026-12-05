@@ -199,6 +199,24 @@ struct BrainWorldSim {
    * when dwell_ticks > 0 or exit_start is not inside the path. */
   int           exit_start;
 
+  /* Real speed (brainWorldSimSetRealSpeed, C.LGM_SHELL_HULL_TRACK only).
+   * 0 (the default, and what a clear restores) is the old model: our tank
+   * moves terrain_speed WU every tick from tick 1. On: our tank starts at
+   * the speed brainWorldSimAddTank gave it (BrainInfo speed, WU/tick * 4)
+   * and each tick changes speed as tank.c tankAccel does with the
+   * accelerate key held: down by real_decel_rate while above the
+   * terrain_speed of the square the tank stands on this tick (so entering
+   * forest, swamp, crater, rubble or river slows it 0.25 a tick toward that
+   * square's top speed), else up by real_accel_rate to it. Then, as
+   * tankMoveUnified does, floor(speed) adds to a residual and the tank
+   * moves the residual once it reaches real_min_move. A step onto a square
+   * with terrain_speed 0 (building, half building) is not taken: the
+   * engine's building nudge pushes the tank back and keeps its speed. */
+  int           real_speed;
+  float         real_accel_rate;       /* WU/tick per tick (0.25) */
+  float         real_decel_rate;       /* WU/tick per tick (0.25) */
+  int           real_min_move;         /* WU (6) */
+
   /* Cooperative abort flag (SDL_AtomicInt *). Polled at the per-tick
    * checkpoint in brainWorldSimRun. NULL disables polling. void * so
    * this header doesn't pull in SDL3 — the .c file casts on read. */
@@ -267,6 +285,11 @@ void brainWorldSimSetLGM(BrainWorldSim *sim, int dispatch_tick,
  * keeps the old stop-on-arrival behaviour. */
 void brainWorldSimSetDwell(BrainWorldSim *sim, int dwell_ticks);
 void brainWorldSimSetExitStart(BrainWorldSim *sim, int exit_start);
+/* Turn the real-speed model on or off for the next run (see the
+ * BrainWorldSim real_speed fields). A rate or min move <= 0 takes the
+ * classic rule. A clear turns it off. */
+void brainWorldSimSetRealSpeed(BrainWorldSim *sim, int on, float accel_rate,
+                               float decel_rate, int min_move);
 
 /*********************************************************
  * Run simulation

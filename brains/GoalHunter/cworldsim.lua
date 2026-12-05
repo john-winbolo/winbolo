@@ -233,6 +233,29 @@ function M.our_track(max_ticks, out)
   return f(max_ticks or 64, out)
 end
 
+--- Real speed for our tank in the next run (C.LGM_SHELL_HULL_TRACK): it
+--- starts at info.speed and speeds up or slows down at the engine's rates
+--- (tank.c tankAccel + the tankMoveUnified residual move) instead of
+--- moving at terrain speed from tick 1. Call after M.snapshot: its
+--- wsim_clear turns it off, so the next caller gets the old model. Rates
+--- from info.rules and info.mods.accel; nil or 0 takes the classic rule.
+--- An older exe without wsim_set_real_speed keeps the old model.
+--- @param on boolean
+--- @param info table|nil  BrainInfo (rules, mods)
+--- @return boolean true when the exe has it
+function M.set_real_speed(on, info)
+  local set = rawget(_G, "wsim_set_real_speed")
+  if type(set) ~= "function" then return false end
+  if not on then set(false); return true end
+  local r = info and info.rules
+  local m = info and info.mods
+  local pct = (m and type(m.accel) == "number" and m.accel > 0) and m.accel or 100
+  local acc = (r and r.tank_accel_rate or 0) * pct / 100
+  local dec = (r and r.tank_decel_rate or 0) * pct / 100
+  set(true, acc, dec, r and r.tank_min_move or 0)
+  return true
+end
+
 -- Thin pass-through wrappers
 
 function M.clear()

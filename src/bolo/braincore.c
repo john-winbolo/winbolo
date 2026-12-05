@@ -3476,6 +3476,20 @@ static int l_wsim_set_exit_start(lua_State *L) {
   return 0;
 }
 
+/* wsim_set_real_speed(on [, accel_rate, decel_rate, min_move]) -- our tank
+ * starts at its BrainInfo speed and speeds up or slows down at the engine's
+ * rates (see BrainWorldSim::real_speed). Off (the default, restored by
+ * wsim_clear) = the old model. A missing or non-positive rate takes the
+ * classic rule. Call it after the snapshot (its wsim_clear turns it off). */
+static int l_wsim_set_real_speed(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimSetRealSpeed(ws, lua_toboolean(L, 1),
+                            (float)luaL_optnumber(L, 2, 0.0),
+                            (float)luaL_optnumber(L, 3, 0.0),
+                            (int)luaL_optinteger(L, 4, 0));
+  return 0;
+}
+
 static int l_wsim_run(lua_State *L) {
   WSimResult r;
   int i;
@@ -3611,6 +3625,7 @@ void brainCoreRegisterWorldSim(lua_State *L, BrainWorldSim **wsPtr) {
     { "wsim_set_lgm",           l_wsim_set_lgm },
     { "wsim_set_dwell",         l_wsim_set_dwell },
     { "wsim_set_exit_start",    l_wsim_set_exit_start },
+    { "wsim_set_real_speed",    l_wsim_set_real_speed },
     { "wsim_run",               l_wsim_run },
     { "wsim_our_track",         l_wsim_our_track },
     { NULL, NULL }

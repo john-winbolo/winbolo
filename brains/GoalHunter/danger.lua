@@ -1032,7 +1032,12 @@ function M.our_track(world, info)
     path[#path + 1] = chain[2 * i]
   end
   wsim.snapshot(world, info, path, nil)
+  -- Real speed: a still or slow tank covers far less ground than terrain
+  -- speed from tick 1. The snapshot's clear turned it off; turn it off
+  -- again after the run so no later wsim caller sees it.
+  wsim.set_real_speed(true, info)
   wsim.run(TRACK_TICKS)
+  wsim.set_real_speed(false)
   local n = wsim.our_track(TRACK_TICKS, TRACK)
   m.n = n or 0
   return m.n, TRACK

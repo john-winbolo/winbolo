@@ -342,6 +342,7 @@ void brainWorldSimClear(BrainWorldSim *sim) {
   sim->pill_cooldown_ticks = saved_pill_cooldown_ticks;
   sim->dwell_ticks = 0;
   sim->exit_start = 0;
+  sim->real_speed = 0;
 
   memset(&sim->lgm, 0, sizeof(sim->lgm));
   sim->lgm.dispatch_tick = -1;
@@ -494,6 +495,19 @@ void brainWorldSimSetExitStart(BrainWorldSim *sim, int exit_start) {
 /* Exit leg stop rule: our tank is out of pill_range of every live pill
  * that fired at it in this run. A pill fires at dsq <= range^2, so out of
  * range is dsq > range^2. */
+void brainWorldSimSetRealSpeed(BrainWorldSim *sim, int on, float accel_rate,
+                               float decel_rate, int min_move) {
+  SimRules classic;
+  if (!sim) return;
+  simRulesClassic(&classic);
+  sim->real_speed = on ? 1 : 0;
+  sim->real_accel_rate = (accel_rate > 0.0f) ? accel_rate
+                                             : (float) classic.tank_accel_rate;
+  sim->real_decel_rate = (decel_rate > 0.0f) ? decel_rate
+                                             : (float) classic.tank_decel_rate;
+  sim->real_min_move = (min_move > 0) ? min_move : (int) classic.tank_min_move;
+}
+
 static int wsim_exit_clear(const BrainWorldSim *sim, const WSimTank *our) {
   int i;
   int r2 = sim->pill_range * sim->pill_range;
@@ -551,6 +565,10 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
   int in_exit = 0;        /* arrived, and driving the exit leg */
   int exit_tick0 = 0;     /* tick the exit leg began (the arrival tick) */
   int exit_armour0 = 0;   /* our armour at the arrival */
+  /* Real speed: our speed in WU/tick and the move residual (tank.c). The
+   * residual is not in BrainInfo, so it starts at 0. */
+  float real_spd = 0.0f;
+  int real_resid = 0;
 
   memset(&result, 0, sizeof(result));
   result.arrival_tick = -1;
@@ -564,6 +582,7 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
 
   our = &sim->tanks[sim->our_tank_idx];
   initial_armour = our->armour;
+  real_spd = (float)our->speed / 4.0f;   /* BrainInfo speed is WU/tick * 4 */
 
   for (tick = 1; tick <= max_ticks; tick++) {
     int i;
@@ -603,6 +622,35 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
       if (spd > 0 && dist_sq > 0) {
         float dist = sqrtf((float)dist_sq);
         float move = spd;
+        if (sim->real_speed) {
+          /* tank.c tankAccel with the accelerate key held, then the
+           * tankMoveUnified residual move. */
+          if (real_spd > spd) {
+            real_spd -= sim->real_decel_rate;
+            if (real_spd < 0.0f) real_spd = 0.0f;
+          } else if (real_spd < spd) {
+            real_spd += sim->real_accel_rate;
+            if (real_spd > spd) real_spd = spd;
+          }
+          real_resid += (int)real_spd;
+          if (real_resid >= sim->real_min_move) {
+            move = (float)real_resid;
+            real_resid = 0;
+          } else {
+            move = 0.0f;
+          }
+        }
+        if (sim->real_speed && move > 0.0f) {
+          /* A step onto a square the tank cannot drive on (a building or a
+           * half building: terrain_speed 0) does not happen: the engine's
+           * building nudge (tank.c tankMoveUnified Step 4, circle mode)
+           * pushes the tank back out and keeps its speed. Hold it here. */
+          int nx = (move >= dist) ? dest_wx : our->wx + (int)(dx * move / dist);
+          int ny = (move >= dist) ? dest_wy : our->wy + (int)(dy * move / dist);
+          if (sim->terrain_speed[wsim_terrain_at(sim->map, nx, ny)] <= 0.0f) {
+            move = 0.0f;
+          }
+        }
         if (move >= dist) {
           /* Arrived at waypoint */
           our->wx = dest_wx;

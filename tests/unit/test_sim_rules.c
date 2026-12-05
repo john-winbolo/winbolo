@@ -2691,6 +2691,161 @@ int run_wsim_our_track(void) {
     return 0;
 }
 
+/* brainWorldSimSetRealSpeed (C.LGM_SHELL_HULL_TRACK): one run of our tank
+   driving east from (100,100) on a map of one terrain, at `speed` (BrainInfo
+   units, WU/tick * 4), real speed on or off. Fills wx with the x track. */
+static int wsimRealSpeedRun(BrainWorldSim *sim, BYTE terrain, int speed,
+                            int real, int32_t *wx, int32_t *wy) {
+    WSimPathPoint pts[6];
+    int i;
+    brainWorldSimClear(sim);
+    memset(wsimFixMap, terrain, sizeof(wsimFixMap));
+    brainWorldSimSetMap(sim, wsimFixMap);
+    brainWorldSimAddTank(sim, 100 * 256 + 128, 100 * 256 + 128, 64, speed, 1, 1, 40);
+    for (i = 0; i < 6; i++) {
+        pts[i].mx = (uint8_t)(101 + i);
+        pts[i].my = 100;
+    }
+    brainWorldSimSetPath(sim, pts, 6);
+    if (real) brainWorldSimSetRealSpeed(sim, 1, 0.0f, 0.0f, 0);
+    brainWorldSimRun(sim, WSIM_TRACK_MAX);
+    return brainWorldSimOurTrack(sim, WSIM_TRACK_MAX, wx, wy);
+}
+
+/* As wsimRealSpeedRun, at full road speed (64) with real speed on, on a road
+   map with `terrain` from square (from_mx, 100) east, or only on that square
+   when `one` is set. */
+static int wsimRealSpeedTerrainRun(BrainWorldSim *sim, BYTE terrain, int from_mx,
+                                   int one, int real, int32_t *wx, int32_t *wy) {
+    WSimPathPoint pts[6];
+    int i, mx;
+    brainWorldSimClear(sim);
+    memset(wsimFixMap, 4, sizeof(wsimFixMap));   /* road */
+    for (mx = from_mx; mx < (one ? from_mx + 1 : 256); mx++) {
+        wsimFixMap[(100 << 8) | mx] = terrain;
+    }
+    brainWorldSimSetMap(sim, wsimFixMap);
+    brainWorldSimAddTank(sim, 100 * 256 + 128, 100 * 256 + 128, 64, 64, 1, 1, 40);
+    for (i = 0; i < 6; i++) {
+        pts[i].mx = (uint8_t)(101 + i);
+        pts[i].my = 100;
+    }
+    brainWorldSimSetPath(sim, pts, 6);
+    if (real) brainWorldSimSetRealSpeed(sim, 1, 0.0f, 0.0f, 0);
+    brainWorldSimRun(sim, WSIM_TRACK_MAX);
+    return brainWorldSimOurTrack(sim, WSIM_TRACK_MAX, wx, wy);
+}
+
+/* Real speed matches the engine's tank model with the accelerate key held
+   (tank.c tankAccel: speed += tank_accel_rate (0.25) up to the terrain cap,
+   speed -= tank_decel_rate (0.25) while above it; tankMoveUnified:
+   residual += (BYTE)speed, and the tank moves `residual` WU once it is >=
+   tank_min_move (6)). From speed 0 on road (cap 16) the speeds are 0.25,
+   0.5, ... so floor(speed) is 0 for ticks 1-3, 1 for 4-7, 2 for 8-11, 3
+   for 12-15 and 4 from 16; the residual reaches 6 on ticks 8, 11, 13, 15
+   and 8 on tick 17. At full road speed it is the old model, tick for tick.
+   At full road speed on grass (cap 12) speed falls 0.25 a tick: 15.75,
+   15.5, 15.25, 15, 14.75 -> moves 15, 15, 15, 15, 14. A clear turns it
+   off. */
+int run_wsim_real_speed(void) {
+    static const int still[17] = { 0, 0, 0, 0, 0, 0, 0, 6, 6, 6, 12, 12,
+                                   18, 18, 24, 24, 32 };
+    static const int slow[5] = { 15, 30, 45, 60, 74 };
+    BrainWorldSim *sim = brainWorldSimCreate();
+    int32_t wx[WSIM_TRACK_MAX], wy[WSIM_TRACK_MAX];
+    int32_t ox[WSIM_TRACK_MAX], oy[WSIM_TRACK_MAX];
+    int x0 = 100 * 256 + 128, y0 = 100 * 256 + 128;
+    int i, n, n_old;
+
+    UT_ASSERT_MSG(sim->real_speed == 0, "a new sim has real speed on");
+
+    /* Speed 0 on road: accel-limited. */
+    n = wsimRealSpeedRun(sim, 4, 0, 1, wx, wy);
+    printf("    still: n=%d x+ =", n);
+    for (i = 0; i < 17 && i < n; i++) printf(" %d", wx[i] - x0);
+    printf("\n");
+    UT_ASSERT_MSG(n >= 17, "track %d ticks", n);
+    for (i = 0; i < 17; i++) {
+        UT_ASSERT_MSG(wx[i] == x0 + still[i] && wy[i] == y0,
+                      "still tick %d at x+%d y%+d, not x+%d", i + 1,
+                      wx[i] - x0, wy[i] - y0, still[i]);
+    }
+    /* The old model moved 16 WU on tick 1. */
+    n = wsimRealSpeedRun(sim, 4, 0, 0, ox, oy);
+    UT_ASSERT_MSG(n >= 1 && ox[0] == x0 + 16, "old model tick 1 at x+%d", ox[0] - x0);
+
+    /* Full road speed (16 WU/tick = 64): the same track as the old model. */
+    n = wsimRealSpeedRun(sim, 4, 64, 1, wx, wy);
+    n_old = wsimRealSpeedRun(sim, 4, 64, 0, ox, oy);
+    UT_ASSERT_MSG(n == n_old && n > 0, "full speed: %d ticks, old %d", n, n_old);
+    for (i = 0; i < n; i++) {
+        UT_ASSERT_MSG(wx[i] == ox[i] && wy[i] == oy[i],
+                      "full speed tick %d at (%d,%d), old (%d,%d)", i + 1,
+                      wx[i], wy[i], ox[i], oy[i]);
+    }
+
+    /* Road speed on grass: slows 0.25 a tick toward 12. */
+    n = wsimRealSpeedRun(sim, 7, 64, 1, wx, wy);
+    UT_ASSERT_MSG(n >= 5, "grass track %d ticks", n);
+    for (i = 0; i < 5; i++) {
+        UT_ASSERT_MSG(wx[i] == x0 + slow[i], "grass tick %d at x+%d, not x+%d",
+                      i + 1, wx[i] - x0, slow[i]);
+    }
+
+    /* Road into forest (forest from square 101, the engine's classic top
+       speeds 16 and 6). The terrain is the square under the tank at the
+       start of each tick, as tankAccel reads it. Ticks 1-8 on road: 16 a
+       tick, and tick 8 ends on x+128, the forest edge. From tick 9 the
+       speed falls 0.25 a tick: 15.75, 15.5, 15.25, 15, 14.75, 14.5, 14.25,
+       14 -> moves 15, 15, 15, 15, 14, 14, 14, 14. It reaches 6 after 40
+       forest ticks (tick 48) and then moves 6 a tick. The old model moved
+       6 on tick 9. */
+    {
+        static const int forest[16] = { 16, 32, 48, 64, 80, 96, 112, 128,
+                                        143, 158, 173, 188, 202, 216, 230, 244 };
+        n = wsimRealSpeedTerrainRun(sim, 5, 101, 0, 1, wx, wy);
+        printf("    forest: n=%d x+ =", n);
+        for (i = 0; i < 16 && i < n; i++) printf(" %d", wx[i] - x0);
+        printf("\n");
+        UT_ASSERT_MSG(n == WSIM_TRACK_MAX, "forest track %d ticks", n);
+        for (i = 0; i < 16; i++) {
+            UT_ASSERT_MSG(wx[i] == x0 + forest[i], "forest tick %d at x+%d, not x+%d",
+                          i + 1, wx[i] - x0, forest[i]);
+        }
+        for (i = 48; i < n; i++) {
+            UT_ASSERT_MSG(wx[i] - wx[i - 1] <= 6 && wx[i] > wx[i - 1],
+                          "forest tick %d step %d, not at most the forest 6",
+                          i + 1, wx[i] - wx[i - 1]);
+        }
+        UT_ASSERT_MSG(wx[63] - wx[62] == 6, "forest tick 64 step %d", wx[63] - wx[62]);
+        n_old = wsimRealSpeedTerrainRun(sim, 5, 101, 0, 0, ox, oy);
+        UT_ASSERT_MSG(n_old >= 9 && ox[8] == x0 + 134, "old forest tick 9 at x+%d",
+                      ox[8] - x0);
+    }
+
+    /* A building on square 102: the tank drives up to it at 16 a tick and
+       stops at x+368 (tick 23), the last step that stays off the building;
+       it never enters it (x+384). */
+    n = wsimRealSpeedTerrainRun(sim, 0, 102, 1, 1, wx, wy);
+    UT_ASSERT_MSG(n == WSIM_TRACK_MAX, "building track %d ticks", n);
+    for (i = 0; i < n; i++) {
+        UT_ASSERT_MSG(wx[i] < x0 + 384, "building tick %d at x+%d", i + 1, wx[i] - x0);
+    }
+    UT_ASSERT_MSG(wx[22] == x0 + 368 && wx[n - 1] == x0 + 368,
+                  "building: tick 23 x+%d, last x+%d", wx[22] - x0, wx[n - 1] - x0);
+
+    /* A clear turns it off; the classic rates fill in for 0. */
+    brainWorldSimSetRealSpeed(sim, 1, 0.0f, 0.0f, 0);
+    UT_ASSERT_MSG(sim->real_speed == 1 && sim->real_accel_rate == 0.25f &&
+                      sim->real_decel_rate == 0.25f && sim->real_min_move == 6,
+                  "rates %g %g %d", sim->real_accel_rate, sim->real_decel_rate,
+                  sim->real_min_move);
+    brainWorldSimClear(sim);
+    UT_ASSERT_MSG(sim->real_speed == 0, "a clear left real speed on");
+    brainWorldSimDestroy(sim);
+    return 0;
+}
+
 /* The old moving-tank discount, copied from before the fix. */
 static int wsimFixOldDamage(int shell_damage, int pill_range, int dsq) {
     float dist_frac = sqrtf((float)dsq) / (float)pill_range;
