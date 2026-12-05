@@ -2552,11 +2552,22 @@ local function nearest_hostile_pill_pos(world, mx, my)
 end
 
 -- Detect pill war zone: area where both sides have pills within range of each other
+-- C.PILL_WAR_REAL (Andrew, 2026-12-05): a neutral pill counts only while it is
+-- "under attack": our own view saw its armour drop on the map
+-- (p.last_hit_tick, world.lua) within the last PILL_WAR_SHOT_TICKS. Hostile
+-- pills count as before. Knob off: every neutral pill counts (the old rule).
 local function detect_pill_war_zone(world)
+  local real = C.PILL_WAR_REAL == true
+  local now = world.tick or 0
+  local win = C.PILL_WAR_SHOT_TICKS or 9000
   for _, fp in pairs(world.pills) do
     if fp.owner == "friendly" and fp.health > 0 then
       for _, hp in pairs(world.pills) do
-        if (hp.owner == "hostile" or hp.owner == "neutral") and hp.health > 0 then
+        if (hp.owner == "hostile" or (hp.owner == "neutral"
+              and (not real or ((hp.last_hit_tick or 0) > 0
+                                and not hp.in_tank
+                                and now - hp.last_hit_tick <= win))))
+           and hp.health > 0 then
           if U.mdist(fp.mx, fp.my, hp.mx, hp.my) <= C.PILL_FIRE_RANGE * 2 then
             -- Midpoint of the two pills
             local mx = math.floor((fp.mx + hp.mx) / 2 + 0.5)
@@ -2569,6 +2580,7 @@ local function detect_pill_war_zone(world)
   end
   return nil, nil, nil, nil
 end
+M._detect_pill_war_zone = detect_pill_war_zone   -- unit tests (test_pill_war_real.lua)
 
 -- Find nearest hostile base to a map position
 local function nearest_hostile_base(world, mx, my)
