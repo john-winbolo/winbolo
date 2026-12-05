@@ -482,7 +482,26 @@ function M.spare_pill_panic(state, world, info, goal, b)
       if goal.mx then thx, thy = goal.mx, goal.my else thx, thy = tmx, tmy - 4 end
     end
     local tier, cands
-    cx, cy, tier, cands = M.guard_build_spot(world, info, tmx, tmy, thx, thy, state)
+    -- C.LGM_TRIP_REAL_START: each unreachable candidate costs two walk sims,
+    -- and this check runs every tick while it holds. Reuse the verdict for
+    -- LGM_TRIP_REAL_START_SPOT_CACHE_TICKS; a new tank square, carry, threat
+    -- square or take pill (goal.mx / my) searches again. Knob off: no cache.
+    local sc = C.LGM_TRIP_REAL_START and b._spare_spot or nil
+    if sc and now >= sc.t and now - sc.t < C.LGM_TRIP_REAL_START_SPOT_CACHE_TICKS
+       and sc.tmx == tmx and sc.tmy == tmy and sc.carry == carry
+       and sc.thx == thx and sc.thy == thy
+       and sc.gmx == goal.mx and sc.gmy == goal.my then
+      cx, cy, tier, cands = sc.cx, sc.cy, sc.tier, sc.cands
+    else
+      cx, cy, tier, cands = M.guard_build_spot(world, info, tmx, tmy, thx, thy, state)
+      if C.LGM_TRIP_REAL_START then
+        sc = b._spare_spot or {}
+        b._spare_spot = sc
+        sc.t, sc.tmx, sc.tmy, sc.carry = now, tmx, tmy, carry
+        sc.thx, sc.thy, sc.gmx, sc.gmy = thx, thy, goal.mx, goal.my
+        sc.cx, sc.cy, sc.tier, sc.cands = cx, cy, tier, cands
+      end
+    end
     if not cx then hold = "no_spot"
     elseif not FV.may_place(state, world, cx, cy) then
       hold = "spike_reserve"

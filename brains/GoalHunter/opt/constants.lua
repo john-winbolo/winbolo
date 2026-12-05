@@ -1402,7 +1402,8 @@ M.PANIC_BUILD_SPARE_PILL = true
 --     construction).
 --   Step 2: the panic build (builder.guard_build_spot, cost 1) when the band
 --     is at MAX_TILES with no tile, or armour <= ARMOUR_LOW with >= 2 pills
---     for LOW_ARMOUR_TICKS without a break.
+--     for LOW_ARMOUR_TICKS without a break (first pill), then for
+--     LOW_ARMOUR_NEXT_TICKS after each low-armour drop (each further pill).
 -- Holds: focused spike reserve / owed plan tiles / pair second pill,
 -- PLACE_HOLD_UTIL, blitz no-build, active attack_pill (the scan never runs).
 -- Ticks are brain ticks (500 = 10 s). Log: PLACE_FALLBACK. Debug session
@@ -1418,10 +1419,15 @@ M.PLACE_FRONT_FALLBACK_ENEMY_TILES = 5    -- min Euclidean tiles to every seen e
 -- most once per this many brain ticks while the fallback goal is current.
 -- Andrew approved caching the pick, 2026-12-05.
 M.PLACE_FRONT_FALLBACK_PICK_CACHE_TICKS = 25  -- brain ticks (0.5 s)
--- Step 2 low-armour panic: fires only after armour <= ARMOUR_LOW with >= 2
--- pills for this many brain ticks without a break (clock in place_fallback.
--- clock, every eval; armour > ARMOUR_LOW or carry < 2 resets it).
+-- Step 2 low-armour panic (clock in place_fallback.clock, every eval):
+-- armour <= ARMOUR_LOW with >= 2 pills. The first pill goes after
+-- LOW_ARMOUR_TICKS of it without a break. A pill placed while the panic is
+-- due (a low-armour drop) restarts the clock: each further pill goes
+-- LOW_ARMOUR_NEXT_TICKS after the previous low-armour drop. Armour >
+-- ARMOUR_LOW or carry < 2 resets it (the next low spell waits
+-- LOW_ARMOUR_TICKS again).
 M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS = 1500  -- brain ticks (30 s). Andrew approved 30 s on 2026-12-05: give refuel a chance first
+M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_NEXT_TICKS = 500  -- brain ticks (10 s) from the previous low-armour drop. Andrew approved 10 s on 2026-12-05
 -- STANDOFF_NO_WATER (Andrew, 2026-12-05: never pick a standoff on boat/river/deep sea
 -- (boat shells stop on the shore), unless the pill is nearly dead). A tank that
 -- drives onto a BOAT tile picks up the boat, and a shell fired from a boat
@@ -6667,6 +6673,12 @@ M.BUILDER_POOL_LGM_STUCK_TICKS = 150
 -- (danger.lgm_start_pos). false = the old centre-only walk; false in
 -- PRESETS.mast and PRESETS.keel so MAST stays identical.
 M.LGM_TRIP_REAL_START = true
+-- With LGM_TRIP_REAL_START on, builder.spare_pill_panic reuses its
+-- guard_build_spot verdict for this many brain ticks (the check runs every
+-- tick while it holds, and each unreachable candidate costs two walk sims).
+-- A new tank square, carry, threat square or take pill searches again.
+-- Knob off: no cache.
+M.LGM_TRIP_REAL_START_SPOT_CACHE_TICKS = 25  -- brain ticks (0.5 s)
 
 -- ── The RETURN leg: where the tank will BE, not where it is (2026-09-06) ──
 -- M.lgm_trip used to charge `2 x outbound`: the man walks out, and the walk

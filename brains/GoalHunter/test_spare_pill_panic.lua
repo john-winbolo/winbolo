@@ -65,7 +65,7 @@ local function world()
 end
 local function info(o)
   o = o or {}
-  return { player_number = ME, tankx = 139 * 256 + 128, tanky = 127 * 256 + 128,
+  return { player_number = ME, tankx = (o.tmx or 139) * 256 + 128, tanky = 127 * 256 + 128,
            carried_pills = o.carry or 1, man_status = o.man or C.LGM_INTANK,
            inboat = false, trees = o.trees or 11, armour = 40, shells = 20 }
 end
@@ -252,6 +252,63 @@ do
   st.tick = 1002
   run(soldier_goal(), { state = st, man = C.LGM_MOVING })
   check("verdict change logs again", logged("hold %(builder_out%)") ~= nil, LOG[1])
+end
+
+-- ── 11. LGM_TRIP_REAL_START spot cache ───────────────────────────────────
+-- Peer re-review N3 (2026-12-05): with the knob on, each unreachable guard
+-- spot candidate costs two walk sims, and the check runs every tick while it
+-- holds. The verdict is reused for LGM_TRIP_REAL_START_SPOT_CACHE_TICKS.
+print("11. LGM_TRIP_REAL_START spot cache")
+do
+  check("SPOT_CACHE_TICKS 25", C.LGM_TRIP_REAL_START_SPOT_CACHE_TICKS == 25,
+        C.LGM_TRIP_REAL_START_SPOT_CACHE_TICKS)
+  local real_map, real_tt = _G.cpf_lgm_travel_ticks_map, _G.cpf_lgm_travel_ticks
+  local K = C.LGM_TRIP_REAL_START
+  local sims = 0
+  _G.cpf_lgm_travel_ticks_map = function() sims = sims + 1; return -1 end
+  _G.cpf_lgm_travel_ticks     = function() sims = sims + 1; return -1 end
+  local function tick(st, t, o, g)
+    st.tick = t
+    local n = sims
+    local ro = { state = st }
+    for k, v in pairs(o or {}) do ro[k] = v end
+    local b = run(g or soldier_goal(), ro)
+    return sims - n, b
+  end
+  C.LGM_TRIP_REAL_START = true
+  local st = { tick = 2000, squad_role = "s" }
+  local n, b = tick(st, 2000)
+  check("knob on, all unreachable: hold no_spot", logged("hold %(no_spot%)") ~= nil and b.mode == "suppressed", b.mode)
+  check("  first call walks (centre + real start)", n > 0, n)
+  local first = n
+  n = tick(st, 2001)
+  check("  +1 tick: no walk sim (cached)", n == 0, n)
+  n = tick(st, 2024)
+  check("  +24 ticks: no walk sim (cached)", n == 0, n)
+  n = tick(st, 2025)
+  check("  +25 ticks: searched again", n == first, n)
+  n = tick(st, 2026, { tmx = 140 })
+  check("  tank square change: searched again", n > 0, n)
+  n = tick(st, 2027, { tmx = 140, carry = 2 })
+  check("  carry change: searched again", n > 0, n)
+  local g = soldier_goal(); g.mx, g.my = 145, 119
+  n = tick(st, 2028, { tmx = 140, carry = 2 }, g)
+  check("  take pill change: searched again", n > 0, n)
+  n = tick(st, 2029, { tmx = 140, carry = 2 }, g)
+  check("  same again: cached", n == 0, n)
+  st.perc = { enemy_tanks = { { mx = 150, my = 127, dist = 11 } } }
+  n = tick(st, 2030, { tmx = 140, carry = 2 }, g)
+  check("  threat square change (enemy tank seen): searched again", n > 0, n)
+  st.perc = { enemy_tanks = {} }
+  -- Knob off: no cache, the old every-call search.
+  C.LGM_TRIP_REAL_START = false
+  st = { tick = 3000, squad_role = "s" }
+  n = tick(st, 3000)
+  local n2 = tick(st, 3001)
+  check("knob off: searches every call", n > 0 and n2 == n, n2)
+  check("knob off: no cache record", st.builder._spare_spot == nil, st.builder._spare_spot)
+  C.LGM_TRIP_REAL_START = K
+  _G.cpf_lgm_travel_ticks_map, _G.cpf_lgm_travel_ticks = real_map, real_tt
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
