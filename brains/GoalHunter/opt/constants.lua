@@ -1461,6 +1461,10 @@ M.PLACE_FRONT_FALLBACK_STEP_TILES = 2     -- band start, and growth per step
 M.PLACE_FRONT_FALLBACK_STEP_TICKS = 250   -- brain ticks (5 s) per band step
 M.PLACE_FRONT_FALLBACK_MAX_TILES = 8      -- widest band; then the panic build
 M.PLACE_FRONT_FALLBACK_ENEMY_TILES = 5    -- min Euclidean tiles to every seen enemy tank
+-- Step 1 pick cache (place_fallback.pick_cached): the full band scan runs at
+-- most once per this many brain ticks while the fallback goal is current.
+-- Andrew approved caching the pick, 2026-12-05.
+M.PLACE_FRONT_FALLBACK_PICK_CACHE_TICKS = 25  -- brain ticks (0.5 s)
 -- Step 2 low-armour panic: fires only after armour <= ARMOUR_LOW with >= 2
 -- pills for this many brain ticks without a break (clock in place_fallback.
 -- clock, every eval; armour > ARMOUR_LOW or carry < 2 resets it).
