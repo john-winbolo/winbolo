@@ -1401,6 +1401,17 @@ M.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR = 30   -- a real incoming shell fires the fle
 -- fire check flew the real shell and saw a miss, so the tank sat still ~2 s.
 -- Code that already read info.tank_angle keeps it. KEEL / MAST: false.
 M.AIM_FLOAT_ANGLE = true
+-- PANIC_BUILD_SPARE_PILL: Andrew, 2026-12-05: a carried pill with no job
+-- (utility share 0, not a blocker for the current pill take, e.g. blitz
+-- soldier) is placed now with a panic build. builder.spare_pill_panic: on an
+-- attack_pill take that is a blitz soldier, in blitz_wait or in charge, with
+-- the portfolio utility target 0 (PP.targets, as PLACE_HOLD_UTIL), the builder
+-- runs the in-combat guard drop (guard_build_spot) while the tank keeps its
+-- goal. Holds for a focused spike reserve / plan tile / pair second pill, a
+-- builder out or busy, too few trees, or no spot. The blitz no-build net
+-- (BLITZ_NO_BUILD_ACTIVE) does not block this drop. Log: SPARE_PILL_PANIC.
+-- 20261204_233909_2_helm_vs_mast_bcb bot0 t=26919-27244. KEEL / MAST: false.
+M.PANIC_BUILD_SPARE_PILL = true
 -- PT2_DOUBLE_TAKE_DISCOUNT: pool 6 (attack_pill) prices a pill lower when
 -- pill take v2 finds a safe double take on it (pt2_dbl.lua). A shadow v2
 -- run per pill (only when another live hostile or neutral pill is in chain
@@ -9312,6 +9323,8 @@ M.PRESETS = {
     HAUL_ONE_PILL_BRAVE = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
+    -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
+    PANIC_BUILD_SPARE_PILL = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
     PP_DEFAULT_FRONT = 0.45,
     PP_DEFAULT_AGGRO = 0.20,
@@ -9847,6 +9860,7 @@ M.PRESETS.mast = {
   RESCUE_WAIT_NEAR_CAPTURE_TILES    = 0,      -- 2.2.1: a near capture never held off the builder rescue
   HAUL_ONE_PILL_BRAVE               = false,  -- 2.2.1: 1 pill aboard hauled on any pill stamp
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
+  PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks

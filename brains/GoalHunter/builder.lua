@@ -396,6 +396,96 @@ local BAD_TERRAIN_FOR_WALL = {
 }
 
 -- -------------------------------------------------------------------------
+-- spare_pill_panic (C.PANIC_BUILD_SPARE_PILL, Andrew 2026-12-05): a carried
+-- pill with no job is placed now with the panic build. Called by set_mode
+-- after the in-combat guard drop, and uses that same background drop
+-- (guard_build_spot -> b.mode "place_pill"): the tank keeps its goal.
+-- "No job" = all of:
+--   * the goal is an attack_pill take that will not drop pillbox blockers:
+--     a blitz soldier (goal._blitz, not _blitz_cmdr), or substate
+--     blitz_wait (shield built, or the unshielded charge) or charge;
+--   * the portfolio utility target is 0 (PP.targets over all our pills,
+--     the number PLACE_HOLD_UTIL holds against).
+-- Holds (logged): a focused spike reserve (focus_vote.reserved), our tiles
+-- of a passed spike plan (focus_vote.my_tiles), a spike pair second pill
+-- (spike.second_pending), builder out / in boat / busy (mode not the take's
+-- "suppressed"), trees < PILL_PLACE_TREE_COST, no guard spot, or the spot
+-- not allowed by focus_vote.may_place. Threat direction: nearest enemy
+-- tank, else the take's pill. b.spare_panic tells set_mode's new-pill net
+-- to skip only its "blitz_active" refusal. Print2: SPARE_PILL_PANIC, on
+-- change only. Knob off: returns at once, nothing changes.
+-- -------------------------------------------------------------------------
+function M.spare_pill_panic(state, world, info, goal, b)
+  if not C.PANIC_BUILD_SPARE_PILL then return end
+  local carry = info.carried_pills or 0
+  local why
+  if carry >= 1 and goal and goal.kind == "attack_pill" then
+    if goal._blitz and not goal._blitz_cmdr then why = "blitz_soldier"
+    elseif goal.substate == "blitz_wait" then why = "blitz_wait"
+    elseif goal.substate == "charge" then why = "charge" end
+  end
+  local ut
+  if why then
+    local total = 0
+    for _, p in pairs(world.pills or {}) do
+      if p.in_tank then
+        if p.owner == "friendly" or p.owner == "allied" then total = total + 1 end
+      elseif p.owner == "friendly" and (p.health or 0) > 0 then
+        total = total + 1
+      end
+    end
+    -- Our own carried pills, also when world.pills does not list them yet.
+    if total < carry then total = carry end
+    ut = require("pill_portfolio").targets(total).utility
+    if ut ~= 0 then why = nil end
+  end
+  if not why then b._spare_key = nil; return end
+  local now = state.tick or 0
+  local FV = require("focus_vote")
+  local hold
+  if FV.reserved(state) then hold = "spike_reserve"
+  elseif FV.my_tiles(state, info) then hold = "spike_plan"
+  elseif require("spike").second_pending(state) then hold = "spike_pair"
+  elseif info.man_status ~= C.LGM_INTANK then hold = "builder_out"
+  elseif info.inboat then hold = "inboat"
+  elseif b.mode ~= "suppressed" then hold = "builder_busy " .. tostring(b.mode)
+  elseif (info.trees or 0) < (C.PILL_PLACE_TREE_COST or 4) then
+    hold = string.format("trees %d<%d", info.trees or 0, C.PILL_PLACE_TREE_COST or 4)
+  end
+  local cx, cy
+  if not hold then
+    local tmx = bit.rshift(info.tankx, 8)
+    local tmy = bit.rshift(info.tanky, 8)
+    local thx, thy
+    local best = math.huge
+    for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+      if et.dist < best then best = et.dist; thx, thy = et.mx, et.my end
+    end
+    if not thx then
+      if goal.mx then thx, thy = goal.mx, goal.my else thx, thy = tmx, tmy - 4 end
+    end
+    local tier, cands
+    cx, cy, tier, cands = M.guard_build_spot(world, info, tmx, tmy, thx, thy, state)
+    if BRAIN_DEBUG_MODE then state._guard_build_viz = { tick = now, spots = cands, best_cx = cx, best_cy = cy, threat_mx = thx, threat_my = thy, tank_mx = tmx, tank_my = tmy } end
+    if not cx then hold = "no_spot"
+    elseif not FV.may_place(state, world, cx, cy) then
+      hold = "spike_reserve"
+      FV.note_reserve(state, info, cx, cy, now, "spare_pill_panic")
+    end
+  end
+  local key = why .. "|" .. (hold and hold:match("^%S+") or "build")
+  if b._spare_key ~= key then
+    b._spare_key = key
+    print2(string.format("SPARE_PILL_PANIC t=%d carry=%d util_target=%s why=%s -> %s",
+      now, carry, tostring(ut), why, hold and ("hold (" .. hold .. ")") or "panic build"))
+  end
+  if hold then return end
+  b.mode        = "place_pill"
+  b.pill_target = { mx = cx, my = cy }
+  b.spare_panic = true
+end
+
+-- -------------------------------------------------------------------------
 -- Mode mapping: tank goal kind → builder mode
 -- -------------------------------------------------------------------------
 local GOAL_TO_MODE = {
@@ -444,6 +534,7 @@ function M.set_mode(state, world, info, goal)
 
   b.mode           = goal_mode(kind, goal)
   b.bg_wall        = nil
+  b.spare_panic    = nil
   b.target         = nil
   b.need_trees     = 0
   b.defensive_debug = nil
@@ -755,6 +846,10 @@ function M.set_mode(state, world, info, goal)
     end
   end
 
+  -- C.PANIC_BUILD_SPARE_PILL: a carried pill with no job goes out now on the
+  -- same background drop (M.spare_pill_panic above).
+  M.spare_pill_panic(state, world, info, goal, b)
+
   if kind == "repair_pill" then
     -- Find the pill at this destination to calculate how many trees we need.
     -- Engine: 1 tree restores PILL_REPAIR_AMOUNT(4) armour; the LGM takes
@@ -800,6 +895,7 @@ function M.set_mode(state, world, info, goal)
     b.mode         = "place_pill"
     b.pill_target  = { mx = rs.mx, my = rs.my }
     b.place_resume = true
+    b.spare_panic  = nil   -- a resume keeps the blitz net (no-op with the knob off)
   end
 
   -- New-pill net (2026-09-25 evening; C.BLITZ_NO_BUILD_ACTIVE,
@@ -809,8 +905,10 @@ function M.set_mode(state, world, info, goal)
   -- resume). A blocked tile drops back to the goal's own mode. Repairs are
   -- a different mode and are not touched. Logs on change only.
   if b.mode == "place_pill" and b.pill_target then
+    -- b.spare_panic (C.PANIC_BUILD_SPARE_PILL): no "blitz_active" refusal.
     local why, det = M.place_tile_check(state, world, info,
-                       b.pill_target.mx, b.pill_target.my, state.tick or 0)
+                       b.pill_target.mx, b.pill_target.my, state.tick or 0,
+                       b.spare_panic)
     if why then
       local key = string.format("%s:%d:%d", why, b.pill_target.mx, b.pill_target.my)
       if b._place_block_key ~= key then
