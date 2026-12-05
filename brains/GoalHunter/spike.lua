@@ -117,17 +117,29 @@ end
 -- Returns total, deployed, own carried, ally carried.
 function M.team_pills(world, info, pf_counts)
   local own_listed, ally_c = 0, 0
+  -- C.GPB_TEAM_CAP: PP.counts leaves out pills in use as take blockers
+  -- (_in_use / _blk_held). out_tank = such in-tank pills (not in pf_counts,
+  -- so not taken out again); out_dep = such live placed friendly pills (added
+  -- back to deployed).
+  local skip_blk = C.GPB_TEAM_CAP
+  local out_tank, out_dep = 0, 0
   for _, p in pairs(world.pills or {}) do
+    local blk = skip_blk and (p._in_use or p._blk_held)
     if p.in_tank then
       if p.owner == "friendly" then own_listed = own_listed + 1
       elseif p.owner == "allied" then ally_c = ally_c + 1 end
+      if blk and (p.owner == "friendly" or p.owner == "allied") then
+        out_tank = out_tank + 1
+      end
+    elseif blk and p.owner == "friendly" and (p.health or 0) > 0 then
+      out_dep = out_dep + 1
     end
   end
   -- pf_counts.utility holds the in-tank pills too (PP.counts); take those
   -- out so they are not counted twice.
   local deployed = 0
   for _, v in pairs(pf_counts) do deployed = deployed + v end
-  deployed = math.max(0, deployed - own_listed - ally_c)
+  deployed = math.max(0, deployed - (own_listed + ally_c - out_tank) + out_dep)
   local own = math.max(info.carried_pills or 0, own_listed)
   return deployed + own + ally_c, deployed, own, ally_c
 end

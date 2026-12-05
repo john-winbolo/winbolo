@@ -7275,10 +7275,19 @@ function Brain.think(info)
           end
         end
       end
-      for _, p in pairs(world.pills) do
+      -- C.GPB_TEAM_CAP (Andrew, 2026-12-05): carried pills our team holds
+      -- for a take (attack.gpb_team) are _blk_held; PP.counts leaves them
+      -- and the _in_use pills out of the role balance (not utility).
+      local _held = nil
+      if C.GPB_TEAM_CAP then
+        local _, _, _, h = attack.gpb_team(state, world, info, now)
+        _held = h
+      end
+      for id, p in pairs(world.pills) do
         local ti = p.my * 256 + p.mx
         p._in_use = util[ti] and true or nil
         p._take_pend = soft and soft[ti] or nil
+        p._blk_held = _held and _held[id] or nil
       end
     end
 

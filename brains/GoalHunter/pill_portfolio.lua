@@ -351,11 +351,18 @@ end
 -- Current friendly-pill counts per category, using the cached 60s role.
 -- In-tank pills (own = "friendly", ally = "allied") always count as utility;
 -- deployed friendly pills count by their cached role. peek: see role_of.
+-- C.GPB_TEAM_CAP (Andrew, 2026-12-05): a pill in use as a take blocker (a
+-- placed _in_use pill, or a carried pill held for a take: _blk_held, set by
+-- init.lua from attack.gpb_team) is not counted in any role: it is not
+-- utility (the utility target stays 0) and not part of the balance.
 function M.counts(world, tick, peek)
   local c = { back = 0, front = 0, aggro = 0, utility = 0 }
+  local skip_blk = C.GPB_TEAM_CAP
   if world and world.pills then
     for _, p in pairs(world.pills) do
-      if p.in_tank then
+      if skip_blk and (p._in_use or p._blk_held) then
+        -- in use as a take blocker: left out (GPB_TEAM_CAP)
+      elseif p.in_tank then
         if p.owner == "friendly" or p.owner == "allied" then
           c.utility = c.utility + 1
         end
