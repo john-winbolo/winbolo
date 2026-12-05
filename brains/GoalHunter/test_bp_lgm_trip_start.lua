@@ -197,5 +197,23 @@ end
 --    man also walks into the pocket: still unreachable.
 check("t=8305 truly stuck stays unreachable", trip(29020, 28758) == nil)
 
+-- 6. C.LGM_TRIP_REAL_START = false (PRESETS.mast / keel): the old rule, the
+--    centre walk only. t=8322 reads unreachable again, with no second walk.
+do
+  local saved = C.LGM_TRIP_REAL_START
+  C.LGM_TRIP_REAL_START = false
+  local out = trip(29024, 28865)
+  check("knob off: t=8322 unreachable (old result)", out == nil,
+        "out=" .. tostring(out))
+  check("knob off: no second walk", CALLS.world == 0,
+        "world calls=" .. CALLS.world)
+  check("knob off: t=8350 centre number kept", trip(28923, 28906) == 223)
+  C.LGM_TRIP_REAL_START = saved
+end
+check("mast preset sets LGM_TRIP_REAL_START false",
+      C.PRESETS.mast.LGM_TRIP_REAL_START == false)
+check("keel preset sets LGM_TRIP_REAL_START false",
+      C.PRESETS.keel.LGM_TRIP_REAL_START == false)
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end
