@@ -410,7 +410,7 @@ struct ServerSim {
     bool     autoLockOnGameStart;  /* if true, set allowNewPlayers=false on game start */
     bool     savedAllowNewPlayers; /* what allowNewPlayers was before autoLockOnGameStart fired */
     bool     allowGuests;          /* host lets logged-out web players join. Set at
-                                    * startup only (-allowguests / the host dialog);
+                                    * startup only (-noguests / the host setting);
                                     * reported to WinBolo.net, which enforces it when
                                     * it issues join codes. Not a lobby setting. */
     bool     ranked;              /* LST_RANKED — server enforces bots-off and

@@ -1184,7 +1184,7 @@ extern bool gameFrontUseNatTraversal;
  * gameFrontHostingScriptUploadPolicy a ScriptUploadPolicy value. */
 extern unsigned short gameFrontHostingPort;            /* default 27500 */
 extern bool           gameFrontHostingAllowSpec;       /* default Yes   */
-extern bool           gameFrontHostingAllowGuests;     /* default No    */
+extern bool           gameFrontHostingAllowGuests;     /* default Yes   */
                               /* Let players who are not signed in to
                                * WinBolo.net join from the web client.
                                * Reaches the server as

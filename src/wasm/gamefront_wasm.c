@@ -371,7 +371,7 @@ bool gameFrontUseNatTraversal = FALSE;
  * the desktop build would. */
 unsigned short gameFrontHostingPort             = 27500;
 bool           gameFrontHostingAllowSpec        = TRUE;
-bool           gameFrontHostingAllowGuests      = FALSE;
+bool           gameFrontHostingAllowGuests      = TRUE;
 bool           gameFrontHostingScripts          = TRUE;
 int            gameFrontHostingMaxSpec          = 16;
 int            gameFrontHostingSpecDelay        = HOSTING_SPEC_DELAY_DEFAULT_SECS;
