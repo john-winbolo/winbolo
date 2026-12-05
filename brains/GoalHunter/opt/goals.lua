@@ -2828,6 +2828,9 @@ end
 
 local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, ammo, only)
   if not C.STRATEGIC_PLACE_ENABLED then return nil end
+  -- C.PLACE_FRONT_FALLBACK: the front fail clock (place_fallback.lua), on
+  -- every real eval before any early return. Off: never required.
+  if C.PLACE_FRONT_FALLBACK and not only then require("place_fallback").clock(state, info) end
 
   -- ── Follow-through: a HARVEST trip is live ──────────────────────────────
   -- The builder is out chopping the very tile we chose for the pill, so the
@@ -3963,10 +3966,36 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
     end
   end
 
+  -- Spot-quality floor (see below; computed here so the front fallback can
+  -- tell a usable scan spot from one the floor will hold).
+  local eff_min = math.max(C.STRATEGIC_PLACE_MIN_SCORE_FLOOR or 0,
+                           (C.STRATEGIC_PLACE_MIN_SCORE or 0)
+                           - math.max(0, util_surplus) * (C.STRATEGIC_PLACE_MIN_SCORE_SURPLUS_DROP or 0))
+
+  -- C.PLACE_FRONT_FALLBACK (place_fallback.lua): after PLACE_FRONT_FALLBACK_
+  -- TRY_TICKS of front try with no normal place goal running, the safe tile
+  -- closest to the front in a growing band behind it takes the scan's place
+  -- (step 1), or the panic build row returns (step 2). A separate pick, not
+  -- a score_cell term (the heatmap mirror is unchanged). Not for a spike pair
+  -- second pill; the spike reserve, PLACE_HOLD_UTIL and blitz no-build
+  -- returned above. Off: pffr stays nil and nothing below changes.
+  local pffr = nil
+  if C.PLACE_FRONT_FALLBACK and actionable and not (ad and ad.role == "second") then
+    pffr = require("place_fallback").decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r,
+             best_mx ~= nil and (place_urgent or best_score >= eff_min),
+             near_repos_origin, blitz_lines, tchk_on, M.spike.vote)
+    if pffr and pffr.row then return pffr.row end
+    if pffr then
+      best_mx, best_my, best_row = pffr.mx, pffr.my, nil
+      if not (best_score > -math.huge) then best_score = 0 end
+    end
+  end
+
   if not best_mx then
     -- No placeable, non-surplus spot anywhere in range. The right move is to
     -- KEEP CARRYING (return nil) until we're somewhere a needed pill belongs —
     -- there is intentionally no fallback that would dump a surplus pill nearby.
+    -- (C.PLACE_FRONT_FALLBACK above is the opt-in exception.)
     -- A spike pair with no second tile ends here (spike.fail: the first pill
     -- gets spike care, the area gets the cooldown).
     if ad and ad.role == "second" and actionable then
@@ -3985,13 +4014,11 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- Effective floor relaxes as the team hoards util pills over the reserve — a
   -- big pile in tanks is itself a problem, so accept a less-perfect spot rather
   -- than carry forever. Never drops below FLOOR_MIN (exposed/purposeless spots
-  -- stay held regardless of hoard size).
-  local eff_min = math.max(C.STRATEGIC_PLACE_MIN_SCORE_FLOOR or 0,
-                           (C.STRATEGIC_PLACE_MIN_SCORE or 0)
-                           - math.max(0, util_surplus) * (C.STRATEGIC_PLACE_MIN_SCORE_SURPLUS_DROP or 0))
-  -- The spike pair's second pill is exempt (its tile rules are second_ok).
+  -- stay held regardless of hoard size). (eff_min is computed above.)
+  -- The spike pair's second pill is exempt (its tile rules are second_ok),
+  -- and so is the front fallback tile (pffr: its rules are its own).
   if not place_urgent and best_score < eff_min and not viz_only
-     and not (ad and ad.role == "second") then
+     and not (ad and ad.role == "second") and not pffr then
     return nil
   end
 
@@ -4069,7 +4096,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   if not actionable then return nil end
 
   -- Focused spike winner: say so once per spot (the pool re-evaluates often).
-  local deep_win = ad ~= nil and ad.best_deep
+  local deep_win = ad ~= nil and ad.best_deep and not pffr
   if ad then
     local dkey = deep_win and string.format("%d:%d", best_mx, best_my) or nil
     if deep_win and state._focus_spike_log ~= dkey then
@@ -4085,7 +4112,12 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
              -- dispatch can stamp them on state._place_trip: the harvest resume
              -- compares a fresh re-score (sc7 pinned to _spot_sc7) against
              -- _spot_score. A focused spike spot's sc7 uses its own weight.
-             _spot_score = best_score,
+             -- (nil for a front fallback tile: it has no scan score, so a
+             -- harvest resume does not re-score it.)
+             _spot_score = (not pffr) and best_score or nil,
+             -- C.PLACE_FRONT_FALLBACK step 1: the band (tiles behind the
+             -- front). goal_selection: no type switch / commitment, no wsim.
+             _place_fallback = pffr and pffr.band or nil,
              _spot_sc7   = -U.mdist(tmx, tmy, best_mx, best_my)
                            * (deep_win and C.FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT or 0.5),
              -- C.LONG_BUILD_TERMS on: the scan's long-build gate (1 / 0), pinned
@@ -4099,7 +4131,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
              -- C.FOCUS_SPIKE_ENABLED only (nil when off): the spot's category,
              -- and the flag builder.set_mode reads for the long send and
              -- init.lua reads to drop the goal once the builder is out.
-             _place_cat  = ad and ad.best_cat or nil,
+             _place_cat  = (not pffr) and ad and ad.best_cat or nil,
              _focus_spike = deep_win or nil,
              -- spike.lua: "single" / "first" / "second" on a focused spike, read
              -- by init.lua's PLACE_TRIP_SET (spike.on_dispatch). nil otherwise.
@@ -4110,7 +4142,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
     -- so the printed formula did not reproduce the printed number. Order matches
     -- the code above: (path + base + carry_pen - carry) x mult x lastpill, then
     -- x bal x surplus x multi, then + tankpen.
-    desc = BRAIN_POOL_VIZ and string.format("(A*{%.0f}+base{%.0f}+carry_pen{%.0f}-carry{%.0f})*mult{%.2f}*lastpill{%.2f}*bal{%.2f}*surplus{%.2f}*multi{%.2f}*armour{%.2f}+tankpen{%.0f} = cost{%.1f} center=%s score=%.0f | balance back %d/%d front %d/%d aggro %d/%d util %d/%d unguarded=%d | %s%s%s%s",
+    desc = BRAIN_POOL_VIZ and string.format("(A*{%.0f}+base{%.0f}+carry_pen{%.0f}-carry{%.0f})*mult{%.2f}*lastpill{%.2f}*bal{%.2f}*surplus{%.2f}*multi{%.2f}*armour{%.2f}+tankpen{%.0f} = cost{%.1f} center=%s score=%.0f | balance back %d/%d front %d/%d aggro %d/%d util %d/%d unguarded=%d | %s%s%s%s%s",
            path_cost, C.STRATEGIC_PLACE_BASE_COST, carry_value_penalty, carry_discount,
            C.STRATEGIC_PLACE_COST_MULT, last_pill_mult, imbalance_mult, surplus_mult,
            multi_carry_mult, armour_mult, tank_pen, cost, search_reason, best_score,
@@ -4125,7 +4157,9 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
              ad.best_ebase or 0, ad.best_depth or 0,
              ad.gmx and string.format("(%d,%d)", ad.gmx, ad.gmy) or "none", ad.n_extra,
              ad.role, spike_cost and string.format(" | cost{%.0f} = spike_pair_second{%.0f} (SPIKE_PAIR_SECOND_COST) in place of the chain above (%.1f)",
-               cost, C.SPIKE_PAIR_SECOND_COST, spike_cost) or "") or "") or "",
+               cost, C.SPIKE_PAIR_SECOND_COST, spike_cost) or "") or "",
+           pffr and string.format(" | front_fallback{step 1 band=%d depth=%d tank_d=%.1f front_fail=%dt; score n/a; no type switch / commitment, no wsim}",
+             pffr.band, pffr.depth, pffr.td, pffr.ft) or "") or "",
     cands = cands,
   }
 end
@@ -18855,7 +18889,11 @@ local function goal_selection(state, world, info, quiet)
       -- from both additive SW+CM penalty AND the multiplicative ratio
       -- gate (the gate only fires for entries with c.hysteresis set,
       -- which we leave nil here).
-      if HYST_EXEMPT[c.goal.kind] or c.goal._place_forced or c._engage_break_lock
+      -- C.PLACE_FRONT_FALLBACK step 1 (goal._place_fallback): the front try
+      -- already failed for PLACE_FRONT_FALLBACK_TRY_TICKS, so the fallback
+      -- tile enters like the forced drop: no type switch, no commitment.
+      if HYST_EXEMPT[c.goal.kind] or c.goal._place_forced or c.goal._place_fallback
+         or c._engage_break_lock
          or (state.ammo_deprived and c.goal.kind == "attack_pill")
          or _defend_tier == "free" then
         -- Ammo-deprived decoy: charging the pill to draw fire is a "drop
@@ -19323,7 +19361,7 @@ local function goal_selection(state, world, info, quiet)
       for k, until_t in pairs(_wk) do if _now >= until_t then _wk[k] = nil end end  -- prune expired
       for _, c in ipairs(pool) do
         local k = c.goal.kind .. ":" .. (c.goal.mx or 0) .. "," .. (c.goal.my or 0)
-        if _wk[k] and not c.wsim_killed then
+        if _wk[k] and not c.wsim_killed and not c.goal._place_fallback then
           c.cost = c.cost + 99999
           c.wsim_killed = true
           _persist_applied = true
@@ -19345,7 +19383,10 @@ local function goal_selection(state, world, info, quiet)
         -- the tile we are already on) and no LGM dwell to add (the man is
         -- already out walking). A wsim add would also un-pin the flat cost the
         -- constant is documented against.
-        if WSIM_SIM_KINDS[c.goal.kind] and not skip and not c.goal.follow_through then
+        -- C.PLACE_FRONT_FALLBACK step 1 tile: safe by construction (enemy
+        -- tank and hostile pill distance rules), so no wsim add.
+        if WSIM_SIM_KINDS[c.goal.kind] and not skip and not c.goal.follow_through
+           and not c.goal._place_fallback then
           local attack_id = nil
           local spot_x, spot_y = nil, nil
           if c.goal.kind == "attack_pill" and c._pill_id then
