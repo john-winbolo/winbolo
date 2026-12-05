@@ -407,6 +407,10 @@ local function random_case(ci)
     end
   end
   local inp = V2.knob_inp(C, {})
+  -- C.SHIELD_SLOT_FIXES (2026-12-05): gh_pt2_old.c has no base square test,
+  -- so with the knob on its buildable stays Lua (c_std.buildable nil). On
+  -- in half the cases; the C buildable is checked on the other half.
+  C.SHIELD_SLOT_FIXES = rnd(2) == 0
   inp = V2.world_inp(world, C, U, PC, cpf, inp, rnd(10) == 0)
   if rnd(5) == 0 then inp.env.base_at = nil end
   inp.A = pills[1]
@@ -608,6 +612,7 @@ local cvs = string.format("%d random + %d recorded + %d live shell + %d tank sho
   N_RANDOM, n_rec, n_live, n_block, ts_why.tank or 0, ts_why.boat or 0,
   (function() local s = 0; for _, v in pairs(ts_why) do s = s + v end; return s end)(),
   tab_checked, tab_bad, table.concat(cv, " "))
+C.SHIELD_SLOT_FIXES = true
 -- PT2_C_STANDABLE: the C must do each square test itself somewhere.
 local sq = {}
 for _, k in ipairs({ "in_map_c", "stay_in_c", "standable_c", "buildable_c" }) do

@@ -215,7 +215,7 @@ local cov = { cases = 0, best = 0, safe = 0, chain = 0, plan = 0, nudge = 0, hol
               ally_cover = 0, unsearched = 0, std_on = 0, start = 0, xcover = 0, no_chain = 0,
               memo = 0, memo_hits = 0, split = 0, split_yields = 0, time_split = 0, time_yields = 0, group = 0, aim9 = 0,
               aimnb = 0, aimnb_moved = 0, far = 0, far_near = 0,
-              fbp = 0, bpt1 = 0, bpt2 = 0, wfar = 0 }
+              fbp = 0, bpt1 = 0, bpt2 = 0, wfar = 0, bld_base = 0 }
 
 local function coverage(res)
   local b = res.best
@@ -514,7 +514,25 @@ local function random_case(ci)
     end
   end
   local inp = V2.knob_inp(C, {})
+  -- C.SHIELD_SLOT_FIXES (2026-12-05): on in 3 cases of 4. On, the C does
+  -- the base square test itself (c_std.bld_base + c_std.base_keys).
+  C.SHIELD_SLOT_FIXES = rnd(4) ~= 0
   inp = V2.world_inp(world, C, U, PC, cpf, inp, rnd(10) == 0)
+  if C.SHIELD_SLOT_FIXES and inp.c_std and inp.c_std.bld_base then
+    -- coverage: a case where a base square is refused on terrain that
+    -- would pass (the C copy must refuse it the same way)
+    local bld = inp.buildable
+    local seen = false
+    inp.buildable = function(mx, my)
+      local r = bld(mx, my)
+      if not seen and not r and world.base_at[sqk(mx, my)] then
+        seen = true
+        cov.bld_base = cov.bld_base + 1
+      end
+      return r
+    end
+    inp.c_std.bld_base = inp.buildable
+  end
   if rnd(5) == 0 then inp.env.base_at = nil end
   inp.A = pills[1]
   inp.radius = 5 + rnd(4) + rnd(4) * 0.25
@@ -666,12 +684,13 @@ for _, k in ipairs({ "cases", "best", "safe", "chain", "plan", "nudge", "hold", 
                      "start", "xcover", "no_chain", "memo", "memo_hits", "split", "split_yields",
                      "time_split", "time_yields",
                      "group", "aim9", "aimnb", "aimnb_moved", "far", "far_near",
-                     "fbp", "bpt1", "bpt2", "wfar" }) do
+                     "fbp", "bpt1", "bpt2", "wfar", "bld_base" }) do
   cv[#cv + 1] = k .. "=" .. cov[k]
 end
 local cvs = string.format("%d random + %d live shell + %d tank shot blockers + %d recorded; %s",
   N_RANDOM, N_LIVE, N_BLOCK, n_rec, table.concat(cv, " "))
-for _, k in ipairs({ "split", "time_split", "group", "std_on", "memo" }) do
+C.SHIELD_SLOT_FIXES = true
+for _, k in ipairs({ "split", "time_split", "group", "std_on", "memo", "bld_base" }) do
   if cov[k] == 0 then
     bad = bad + 1
     first = first or ("no " .. k .. " case ran")
