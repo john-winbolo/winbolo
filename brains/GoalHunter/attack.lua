@@ -645,12 +645,12 @@ function M.gpb_covered(state, world, p, r)
   return nil
 end
 
--- The eligible pill with the lowest reposition position score, or nil and
--- the skip reason ("none_in_range" / "no_shells"). tid = the take's target.
--- Shells (the ONLY shells check, at pick time): after we shoot this pill
--- down from its current health (our own view), the shells left must still
--- cover the target: shells - pill_health >= target_health + SHELL_RESERVE.
-function M.gpb_pick(state, world, info, tid, now)
+-- Every eligible pill (every rule but shells), best placed first: the
+-- LOWEST reposition position score, ties the nearer pill (tank distance),
+-- then the lower id. Each entry: pid, mx, my, cat, score, d, src, hp and
+-- sh_ok (the 1-blocker shells rule below). Also returns the portfolio counts
+-- and targets the scan used. tid = the take's target.
+function M.gpb_cands(state, world, info, tid, now)
   local PP = require("pill_portfolio")
   local G  = require("goals")
   local tmx = bit.rshift(info.tankx, 8)
@@ -670,7 +670,7 @@ function M.gpb_pick(state, world, info, tid, now)
   local tank_radius = C.PILL_FIRE_RANGE + (C.PILL_REPOSITION_ENEMY_TANK_PAD or 5)
   local enemy_act   = state._repo_enemy_activity or {}
   local ally_dem    = state._ally_demolish_tiles
-  local best, short = nil, false
+  local list = {}
   for pid, p in pairs(world.pills) do
     if p.owner == "friendly" and (p.health or 0) > 0 and not p.in_tank
        and pid ~= tid and not p._in_use and not p._take_pend
@@ -689,25 +689,37 @@ function M.gpb_pick(state, world, info, tid, now)
         local ok = (cat == "back")
                    or (cat == "front" and M.gpb_has_neighbour(world, pid, p, nb_r))
         if ok and M.gpb_covered(state, world, p, fire_r) then ok = false end
-        if ok and (info.shells or 0) - (p.health or 0) < need then
-          ok = false; short = true
-        end
         if ok then
           local pos = G.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
                                              enemy_tanks, tank_radius, enemy_act)
-          -- Ties: the nearer pill, then the lower id (no walk-order effect).
-          if not best or pos < best.score
-             or (pos == best.score and (d < best.d
-                 or (d == best.d and tostring(pid) < tostring(best.pid)))) then
-            best = { pid = pid, mx = p.mx, my = p.my, cat = cat, score = pos, d = d,
-                     src = src }
-          end
+          list[#list + 1] = { pid = pid, mx = p.mx, my = p.my, cat = cat, score = pos,
+                              d = d, src = src, hp = p.health or 0,
+                              sh_ok = (info.shells or 0) - (p.health or 0) >= need }
         end
       end
     end
   end
-  if best then return best end
-  return nil, short and "no_shells" or "none_in_range"
+  -- Ties: the nearer pill, then the lower id (no walk-order effect).
+  table.sort(list, function(a, b)
+    if a.score ~= b.score then return a.score < b.score end
+    if a.d ~= b.d then return a.d < b.d end
+    return tostring(a.pid) < tostring(b.pid)
+  end)
+  return list, counts, targets
+end
+
+-- The eligible pill with the lowest reposition position score, or nil and
+-- the skip reason ("none_in_range" / "no_shells"). tid = the take's target.
+-- Shells (the ONLY shells check, at pick time): after we shoot this pill
+-- down from its current health (our own view), the shells left must still
+-- cover the target: shells - pill_health >= target_health + SHELL_RESERVE.
+function M.gpb_pick(state, world, info, tid, now)
+  local list = M.gpb_cands(state, world, info, tid, now)
+  for _, c in ipairs(list) do
+    if c.sh_ok then return c end
+  end
+  if #list > 0 then return nil, "no_shells" end
+  return nil, "none_in_range"
 end
 
 -- C.GPB_TEAM_CAP: pills our team holds as take blockers, and our team's pills.
@@ -756,10 +768,14 @@ function M.gpb_team(state, world, info, now)
   end
   -- Us.
   local g = state.goal
-  local fetching = state._gpb ~= nil
+  -- A refuel step (C.GPB_REFUEL_FIRST / C.GPB_TWO_WITH_REFUEL) fetches no
+  -- pill: it counts as a fetch only when a fetch may follow it (rerun); its
+  -- carried pills stay held.
+  local gf = state._gpb
+  local fetching = (gf ~= nil and (gf.phase ~= "refuel" or gf.rerun ~= nil))
                    or (g and g.kind == "capture_pill" and g._for_take ~= nil)
   if fetching then in_use = in_use + 1 end
-  if fetching or (g and g.kind == "attack_pill") then
+  if fetching or gf ~= nil or (g and g.kind == "attack_pill") then
     hold(self_pn, info.carried_pills or 0)
   end
   -- Allies (their broadcasts).
@@ -839,6 +855,201 @@ local function gpb_aim(g, f)
   g.substate  = nil
 end
 
+-- ── GET_PILL_BLOCKERS refuel step and 2 blockers (Andrew, 2026-12-05) ────
+-- C.GPB_REFUEL_FIRST: a "no_shells" skip goes to a usable base first, tops
+-- shells up, and resumes the take; GET_PILL_BLOCKERS decides once more then.
+-- C.GPB_TWO_WITH_REFUEL: fetch 2 pills, top shells up at a near base, then
+-- take with 2 blockers (M.gpb_two_check). The refuel step is the existing
+-- refuel_at_base goal, made IN PLACE (as the fetch is) with _for_take = the
+-- take's target, so the replan hold (M.gpb_hold) keeps it and it is not an
+-- abandoned take. state._gpb.phase = "refuel" while it runs; it ends on full
+-- shells (M.gpb_tick, or init.lua's refuel release), a dry base (init.lua),
+-- GPB_REFUEL_TIMEOUT_TICKS, or preemption.
+
+-- A usable friendly base to top shells up at, our own view only:
+--   friendly; not blocked; no fresh pool-1 reject (cost_cache "1:id":
+--   depleted / pad beside a pill / ally claim / ...); the refuel stock rules
+--   (U.refuel_base_verdict, usable stock per C.REFUEL_BASE_USABLE_STOCK); a
+--   fresh stock reading gives >= need_sh shells; no live hostile / neutral
+--   pill within PILL_FIRE_RANGE (euclidean) of the base; reachable on our
+--   Dijkstra field. trip = euclidean tiles (fx,fy) -> base -> (tx,ty).
+-- Returns id, base, trip of the shortest trip (ties: lower id), or nil and
+-- the reason the last base failed ("no_base" when there is none at all).
+function M.gpb_base(state, world, info, now, fx, fy, tx, ty, need_sh)
+  local fire_r2 = (C.PILL_FIRE_RANGE or 8) ^ 2
+  local stale = C.REFUEL_OBS_STALE or 500
+  local best_id, best_b, best_trip
+  local why = "no_base"
+  for id, b in pairs(world.bases or {}) do
+    if b.owner == "friendly" and b.mx and b.my then
+      local r
+      local bk = U.mkey(b.mx, b.my)
+      if state.blocked and state.blocked[bk] and now < state.blocked[bk] then r = "base_blocked" end
+      local ce = state.cost_cache and state.cost_cache["1:" .. tostring(id)]
+      if not r and ce and ce._reject and now - (ce.tick or 0) < stale then r = "base_reject" end
+      if not r and U.refuel_base_verdict(b, false, true, now) then r = "base_stock" end
+      if not r and b.obs_tick and now - b.obs_tick < stale
+         and U.base_usable_shells(b.obs_shells) < need_sh then
+        r = "base_stock"
+      end
+      if not r then
+        for _, hp in pairs(world.pills) do
+          if (hp.owner == "hostile" or hp.owner == "neutral")
+             and (hp.health or 0) > 0 and not hp.in_tank and hp.mx then
+            local dx, dy = hp.mx - b.mx, hp.my - b.my
+            if dx * dx + dy * dy <= fire_r2 then r = "base_pill"; break end
+          end
+        end
+      end
+      if not r then
+        local c = cpf.smart_cost_dij_only(cpf.KIND_NORMAL, b.mx, b.my, info.inboat and true or false)
+        if not c or c >= 1e29 then r = "base_path" end
+      end
+      if r then
+        why = r
+      else
+        local trip = U.edist(fx, fy, b.mx, b.my) + U.edist(b.mx, b.my, tx, ty)
+        if not best_trip or trip < best_trip
+           or (trip == best_trip and tostring(id) < tostring(best_id)) then
+          best_id, best_b, best_trip = id, b, trip
+        end
+      end
+    end
+  end
+  if best_id then return best_id, best_b, best_trip end
+  return nil, why
+end
+
+-- C.GPB_TWO_WITH_REFUEL: the 2-blocker checks, once at the fetch start, in
+-- Andrew's order: cap (room for 2: PPT_PILL_BLOCKERS_MAX - carried and the
+-- team cap), pill2 (the best placed other eligible pill within
+-- GET_PILL_BLOCKERS_RANGE of the 1st), fuel (M.gpb_base from the 2nd pill to
+-- the standoff point, or the target with no standoff, need = shells to full
+-- after both shoot-downs; trip <= GPB_TWO_REFUEL_TRIP_TILES), front (placed
+-- front pills after both are taken >= front target - 1); then shells for the
+-- 1st shoot-down (else the first step cannot run). list / counts / targets
+-- from M.gpb_cands. Returns r (always: the log fields) and "ok" or the first
+-- failed check.
+function M.gpb_two_check(state, world, info, tid, goal, now, tm, carried, list, counts, targets)
+  local max = C.PPT_PILL_BLOCKERS_MAX or 2
+  local room = max - carried
+  if tm then room = math.min(room, tm.cap - tm.in_use) end
+  local r = {}
+  if room < 2 then return r, "cap" end
+  local p1 = list[1]
+  if not p1 then return r, "none_in_range" end
+  local range = C.GET_PILL_BLOCKERS_RANGE or 10
+  local p2
+  for i = 2, #list do
+    local c = list[i]
+    if U.edist(c.mx, c.my, p1.mx, p1.my) <= range then p2 = c; break end
+  end
+  if not p2 then return r, "pill2" end
+  r.p1, r.p2 = p1, p2
+  r.pill2_d = U.edist(p2.mx, p2.my, p1.mx, p1.my)
+  local nf = ((p1.cat == "front") and 1 or 0) + ((p2.cat == "front") and 1 or 0)
+  r.front, r.front_t = (counts.front or 0) - nf, targets.front or 0
+  local tp = world.pills[tid]
+  local tx = goal.standoff_mx or (tp and tp.mx) or goal.mx
+  local ty = goal.standoff_my or (tp and tp.my) or goal.my
+  r.tx, r.ty = tx, ty
+  local shells = info.shells or 0
+  local full = C.TANK_FULL_SHELLS or 40
+  local need_sh = full - math.max(0, shells - p1.hp - p2.hp)
+  local bid, b, trip = M.gpb_base(state, world, info, now, p2.mx, p2.my, tx, ty, need_sh)
+  if not bid then return r, b end
+  r.base_id, r.base, r.trip = bid, b, trip
+  if trip > (C.GPB_TWO_REFUEL_TRIP_TILES or 40) then return r, "trip" end
+  if r.front < r.front_t - 1 then return r, "front" end
+  if shells < p1.hp then return r, "shells_p1" end
+  return r, "ok"
+end
+
+-- GPB_PLAN: one line per fetch decision (with C.GPB_REFUEL_FIRST or
+-- C.GPB_TWO_WITH_REFUEL on). n = blockers planned (0, 1, 2); why = "ok" or
+-- the first failed check (n=0: the skip reason); step = what starts now.
+function M.gpb_plan_log(now, tid, n, why, r, info, step)
+  if not BRAIN_DEBUG_MODE then return end
+  r = r or {}
+  print2(string.format(
+    "GPB_PLAN t=%d target=#%s n=%d why=%s base=#%s trip=%s pill2_d=%s front=%s/%s shells=%d step=%s",
+    now, tostring(tid), n, tostring(why), tostring(r.base_id or "-"),
+    r.trip and string.format("%.1f", r.trip) or "-",
+    r.pill2_d and string.format("%.1f", r.pill2_d) or "-",
+    tostring(r.front or "-"), tostring(r.front_t or "-"), info.shells or 0, tostring(step)))
+end
+
+-- GPB_REFUEL: one line when the refuel step starts and one when it ends.
+function M.gpb_refuel_log(now, f, what, info)
+  if not BRAIN_DEBUG_MODE then return end
+  print2(string.format(
+    "GPB_REFUEL t=%d target=#%s base=#%s %s why=%s shells=%d goal_sh=%d armour=%d carried=%d rerun=%s",
+    now, tostring(f.tid), tostring(f.base_id), what, tostring(f.rwhy), info.shells or 0,
+    f.sh_goal or 0, info.armour or 0, info.carried_pills or 0, tostring(f.rerun and true or false)))
+end
+
+-- Clears our fetch marks on the pill f last fetched (own repair block +
+-- demolish tile) so it can be repaired again.
+function M.gpb_clear_marks(state, f)
+  if not f.mx then return end
+  local key = f.my * C.MAP_W + f.mx
+  local rb = state._reposition_block
+  if rb and rb.tiles and rb.tiles[key] then state._reposition_block = nil end
+  if state._demolish_mx == f.mx and state._demolish_my == f.my then
+    state._demolish_mx, state._demolish_my, state._demolish_tick = nil, nil, nil
+  end
+end
+
+-- Turns g (state.goal, mutated in place) into the refuel step of fetch f at
+-- base bid / b. rerun = GET_PILL_BLOCKERS decides once more when the take
+-- resumes (refuel first, or the 2-pill plan cut to 1 for shells); why = the
+-- step's cause (refuel_first / two / fallback).
+function M.gpb_refuel_go(state, info, f, g, bid, b, now, rerun, why)
+  for k in pairs(g) do
+    if not CORE_GOAL_FIELDS[k] then g[k] = nil end
+  end
+  g.kind      = "refuel_at_base"
+  g.mx, g.my  = b.mx, b.my
+  g.wx, g.wy  = U.m2w(b.mx), U.m2w(b.my)
+  g.target_id = bid
+  g._for_take = f.tid
+  g.substate  = nil
+  f.phase   = "refuel"
+  f.base_id = bid
+  f.sh_goal = C.TANK_FULL_SHELLS or 40
+  f.rerun   = rerun and true or nil
+  f.rwhy    = why
+  f.start   = now
+  f.fg      = g
+  state.goal_set_tick = now
+  M.gpb_refuel_log(now, f, "start", info)
+end
+
+-- The refuel step's shell goal while it runs (state.goal is the step), else
+-- nil. init.lua's refuel block reads it: the step fills to this, not to the
+-- dynamic shell target, and ends through M.gpb_end, not the refuel release.
+function M.gpb_refuel_shells(state)
+  local f = state._gpb
+  local g = state.goal
+  if f and f.phase == "refuel" and g == f.fg and g.kind == "refuel_at_base" then
+    return f.sh_goal
+  end
+  return nil
+end
+
+-- After a refuel step's need is known: the refuel step from the tank to the
+-- take (rerun), or nil when no usable base passes. need = shells to full.
+local function gpb_refuel_from_tank(state, world, info, f, g, now, why)
+  local tmx = bit.rshift(info.tankx, 8)
+  local tmy = bit.rshift(info.tanky, 8)
+  local full = C.TANK_FULL_SHELLS or 40
+  local bid, b = M.gpb_base(state, world, info, now, tmx, tmy, f.tox or f.tmx, f.toy or f.tmy,
+                            full - (info.shells or 0))
+  if not bid then return nil, b end
+  M.gpb_refuel_go(state, info, f, g, bid, b, now, why ~= "two", why)
+  return true
+end
+
 -- Called once per take from plan_position, when the plan is ready. Answers
 -- true when it turned the goal into the fetch (the caller returns).
 function M.gpb_start(state, world, info, goal, now)
@@ -846,13 +1057,17 @@ function M.gpb_start(state, world, info, goal, now)
   local tid = goal.target_id
   -- Once per take, also when the goal table is made again for the same pill
   -- (a replan re-adopts the take): one decision per target per minute.
+  -- A take resumed after a refuel step with rerun (memo.after_refuel)
+  -- decides once more, and may not refuel first again.
   local memo = state._gpb_memo
-  if memo and memo.tid == tid and now - memo.tick < 6000 then return false end
+  local rerun = memo and memo.tid == tid and memo.after_refuel or false
+  if memo and memo.tid == tid and now - memo.tick < 6000 and not rerun then return false end
   state._gpb_memo = { tid = tid, tick = now }
   local carried = info.carried_pills or 0
   local max = C.PPT_PILL_BLOCKERS_MAX or 2
   local skip
   local chain_n = 0
+  local plan_on = C.GPB_REFUEL_FIRST or C.GPB_TWO_WITH_REFUEL
   -- C.GPB_SOLO_BLITZ: a blitz with only us on it is no blitz here.
   local blitz = goal._blitz or goal._blitz_committed
   local blitz_n = blitz and M.gpb_blitz_n(state, info, tid, now) or nil
@@ -878,16 +1093,66 @@ function M.gpb_start(state, world, info, goal, now)
   elseif carried >= max then skip = "carrying"
   elseif tm and tm.in_use >= tm.cap then skip = "team_cap"
   end
-  local f
+  local f, r2, why2, refuel_b, refuel_id, refuel_trip, refuel_why
+  local n = 0
   if not skip then
-    local why
-    f, why = M.gpb_pick(state, world, info, tid, now)
-    if not f then skip = why end
+    local list, counts, targets = M.gpb_cands(state, world, info, tid, now)
+    -- C.GPB_TWO_WITH_REFUEL: 2 blockers when every check passes.
+    if C.GPB_TWO_WITH_REFUEL then
+      r2, why2 = M.gpb_two_check(state, world, info, tid, goal, now, tm, carried,
+                                 list, counts, targets)
+      if why2 == "ok" then f = r2.p1; n = 2 end
+    end
+    if not f then
+      for _, c in ipairs(list) do
+        if c.sh_ok then f = c; n = 1; break end
+      end
+    end
+    if not f then
+      skip = (#list > 0) and "no_shells" or "none_in_range"
+      -- C.GPB_REFUEL_FIRST: short of shells only -> refuel first.
+      if skip == "no_shells" and C.GPB_REFUEL_FIRST and not rerun then
+        local tmx = bit.rshift(info.tankx, 8)
+        local tmy = bit.rshift(info.tanky, 8)
+        local tpp = world.pills[tid]
+        local tx = goal.standoff_mx or (tpp and tpp.mx) or goal.mx
+        local ty = goal.standoff_my or (tpp and tpp.my) or goal.my
+        refuel_id, refuel_b, refuel_trip = M.gpb_base(state, world, info, now, tmx, tmy, tx, ty,
+                                                     (C.TANK_FULL_SHELLS or 40) - (info.shells or 0))
+        if refuel_id then n = 1 else refuel_why = refuel_b; refuel_b = nil end
+      end
+    end
   end
   if skip then
     M.gpb_log(now, tid, nil, skip, info, tm, blitz_n)
-    return false
+    if not refuel_b then
+      if plan_on then
+        -- no_shells/<the base check that failed> when refuel first found no base
+        local why = refuel_why and (skip .. "/" .. refuel_why) or skip
+        M.gpb_plan_log(now, tid, 0, why, r2, info, "skip")
+      end
+      return false
+    end
   end
+  if plan_on then
+    local rl = r2
+    if refuel_b then
+      rl = { base_id = refuel_id, trip = refuel_trip,
+             front = r2 and r2.front, front_t = r2 and r2.front_t, pill2_d = r2 and r2.pill2_d }
+    end
+    M.gpb_plan_log(now, tid, n, why2 or "two_off", rl, info,
+                   refuel_b and "refuel_first" or "fetch")
+  end
+  local tpp = world.pills[tid]
+  local fx = {
+    tid = tid, plan_n = n,
+    tox = goal.standoff_mx or (tpp and tpp.mx) or goal.mx,
+    toy = goal.standoff_my or (tpp and tpp.my) or goal.my,
+  }
+  if f then
+    for k, v in pairs(f) do fx[k] = v end
+  end
+  f = fx
   f.tmx, f.tmy = goal.mx, goal.my
   f.left, f.got = max - carried, 0
   if tm then f.left = math.min(f.left, tm.cap - tm.in_use) end
@@ -895,37 +1160,42 @@ function M.gpb_start(state, world, info, goal, now)
   f.start, f.carried0 = now, carried
   f.blitz_tick = now
   f.blitz_solo = goal._blitz_solo
-  -- The take becomes a capture_pill of our own pill, IN PLACE: the
-  -- decision-snapshot rollback in init.lua treats goal table identity as the
-  -- decision (as handoff_to_capture_pill does).
+  if n == 2 then f.p2 = r2.p2 end
+  -- The take becomes a capture_pill of our own pill (or the refuel step),
+  -- IN PLACE: the decision-snapshot rollback in init.lua treats goal table
+  -- identity as the decision (as handoff_to_capture_pill does).
   for k in pairs(goal) do
     if not CORE_GOAL_FIELDS[k] then goal[k] = nil end
   end
-  f.tid = tid
+  state._gpb = f
+  if refuel_b then
+    f.pid, f.mx, f.my = nil, nil, nil
+    M.gpb_refuel_go(state, info, f, goal, refuel_id, refuel_b, now, true, "refuel_first")
+    return true
+  end
   gpb_aim(goal, f)
   f.fg = goal
-  state._gpb = f
   state.goal_set_tick = now
   M.gpb_log(now, tid, f, "start", info)
   return true
 end
 
--- Ends the fetch: logs the one result line, clears our fetch marks (own
--- repair block + demolish tile) so the pill can be repaired again, and,
--- unless another goal preempted it or we died, turns the goal back into
--- the take on the same target (pinned: _gpb_resume) in plan_position. The
--- goal is mutated in place: the fetch goal, or a "none" goal left by the
--- capture pickup.
+-- Ends the fetch (or its refuel step): logs the one result line, clears our
+-- fetch marks (own repair block + demolish tile) so the pill can be
+-- repaired again, and, unless another goal preempted it or we died, turns
+-- the goal back into the take on the same target (pinned: _gpb_resume) in
+-- plan_position. The goal is mutated in place: the fetch goal, or a "none"
+-- goal left by the capture pickup. A refuel step with rerun lets
+-- GET_PILL_BLOCKERS decide once more on the resumed take.
 function M.gpb_end(state, world, info, now, result)
   local f = state._gpb
   if not f then return end
   state._gpb = nil
-  M.gpb_log(now, f.tid, f, result, info)
-  local key = f.my * C.MAP_W + f.mx
-  local rb = state._reposition_block
-  if rb and rb.tiles and rb.tiles[key] then state._reposition_block = nil end
-  if state._demolish_mx == f.mx and state._demolish_my == f.my then
-    state._demolish_mx, state._demolish_my, state._demolish_tick = nil, nil, nil
+  if f.phase == "refuel" then
+    M.gpb_refuel_log(now, f, "end result=" .. tostring(result), info)
+  else
+    M.gpb_log(now, f.tid, f, result, info)
+    M.gpb_clear_marks(state, f)
   end
   local g = state.goal
   if result == "died" or result == "preempted" or not g then return end
@@ -943,21 +1213,104 @@ function M.gpb_end(state, world, info, now, result)
   g.substate  = "plan_position"
   g._gpb_done   = true
   g._gpb_resume = true
+  if f.phase == "refuel" and f.rerun then
+    g._gpb_done = nil
+    state._gpb_memo = { tid = f.tid, tick = now, after_refuel = true }
+  end
   state.goal_set_tick = now
+end
+
+-- C.GPB_TWO_WITH_REFUEL: after a pickup of a 2-pill plan. Pill 1: fetch the
+-- planned 2nd pill if it is still eligible and our shells cover its health;
+-- else 1 blocker: take now if shells cover the target, else refuel per
+-- C.GPB_REFUEL_FIRST (rerun). Pill 2: the refuel step (no rerun) unless
+-- shells are full. No usable base: the take resumes now ("done").
+local function gpb_two_next(state, world, info, now, f, g, carried)
+  if g ~= f.fg then
+    for k in pairs(g) do
+      if not CORE_GOAL_FIELDS[k] then g[k] = nil end
+    end
+    f.fg = g
+  end
+  local shells = info.shells or 0
+  if f.got == 1 and f.p2 then
+    local nf
+    if f.left > 0 and carried < (C.PPT_PILL_BLOCKERS_MAX or 2) then
+      for _, c in ipairs(M.gpb_cands(state, world, info, f.tid, now)) do
+        if c.pid == f.p2.pid then nf = c; break end
+      end
+    end
+    if nf and shells >= nf.hp then
+      for k, v in pairs(nf) do f[k] = v end
+      f.start, f.carried0 = now, carried
+      gpb_aim(g, f)
+      M.gpb_log(now, f.tid, f, "next", info)
+      return
+    end
+    -- 1 blocker from here on.
+    M.gpb_log(now, f.tid, f, nf and "p2_no_shells" or "p2_gone", info)
+    if shells < M.gpb_shells_need(world, f.tid) and C.GPB_REFUEL_FIRST then
+      M.gpb_clear_marks(state, f)
+      if gpb_refuel_from_tank(state, world, info, f, g, now, "fallback") then return end
+    end
+    M.gpb_end(state, world, info, now, "done")
+    return
+  end
+  -- Both pills in: top shells up, then the take with 2 blockers.
+  if shells < (C.TANK_FULL_SHELLS or 40) then
+    M.gpb_log(now, f.tid, f, "refuel", info)
+    M.gpb_clear_marks(state, f)
+    if gpb_refuel_from_tank(state, world, info, f, g, now, "two") then return end
+    -- no usable base now: the take resumes with what we have
+  end
+  M.gpb_end(state, world, info, now, "done")
+end
+
+-- The refuel step, each think: ends on full shells, timeout, or when the
+-- goal is no longer the step (preempted; a step cleared in place resumes).
+local function gpb_refuel_tick(state, world, info, now)
+  local f = state._gpb
+  local g = state.goal
+  if g ~= f.fg or not g or g.kind ~= "refuel_at_base" or g._for_take ~= f.tid then
+    if g and g == f.fg and g.kind == "none" then
+      M.gpb_end(state, world, info, now, "refuel_cleared")
+    else
+      M.gpb_end(state, world, info, now, "preempted")
+    end
+    return
+  end
+  if (info.shells or 0) >= (f.sh_goal or 40) then
+    M.gpb_end(state, world, info, now, "refueled")
+    return
+  end
+  if now - f.start > (C.GPB_REFUEL_TIMEOUT_TICKS or 3000) then
+    M.gpb_end(state, world, info, now, "refuel_timeout")
+  end
 end
 
 -- Each think while a fetch runs (init.lua, before goal validation): the
 -- fetch ends on pickup (next pill or done), preemption, timeout, a lost
 -- pill, or a blitz on the take's target (checked every
 -- GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS with plan_position's own test).
+-- A refuel step runs gpb_refuel_tick instead (no blitz check: the take
+-- resumes on full shells and plan_position adopts a blitz then).
 function M.gpb_tick(state, world, info, now)
   local f = state._gpb
+  if f.phase == "refuel" then
+    gpb_refuel_tick(state, world, info, now)
+    return
+  end
   local g = state.goal
   local carried = info.carried_pills or 0
   if carried > f.carried0 then
     f.got = f.got + 1
     f.left = f.left - 1
     M.gpb_log(now, f.tid, f, "picked", info)
+    -- C.GPB_TWO_WITH_REFUEL: the 2-pill plan's next step.
+    if f.plan_n == 2 and g and (g == f.fg or g.kind == "none") then
+      gpb_two_next(state, world, info, now, f, g, carried)
+      return
+    end
     -- The capture pickup may have left the goal "none" (in place or new).
     if g and (g == f.fg or g.kind == "none")
        and f.left > 0 and carried < (C.PPT_PILL_BLOCKERS_MAX or 2) then

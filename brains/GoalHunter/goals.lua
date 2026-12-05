@@ -7982,6 +7982,15 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     -- through unless ammo is truly 0 — bailing on low_ammo mid-reposition leaves
     -- our pill half-dead and the swap unfinished.
     reject = "low_ammo"
+  elseif C.REPOS_NO_INTERRUPT_REFUEL and not repos_locked and state.goal
+         and (state.goal.kind == "refuel_at_base" or state.goal.kind == "flee_to_base")
+         and (info.shells or 0) < (best_pill.health or 0) + (C.SHELL_RESERVE or 0) then
+    -- C.REPOS_NO_INTERRUPT_REFUEL (bug fix, Andrew, 2026-12-05; debug session
+    -- 20261205_145101_2_shakedown_bcb bot1 t=44197: a reposition bid of 1 beat
+    -- the refuel and the tank left the base short of shells). While we refuel,
+    -- a reposition bid does not win unless our shells cover the pill's health
+    -- + SHELL_RESERVE (the reserve GET_PILL_BLOCKERS uses).
+    reject = "low_shells_refuel"
   elseif (info.carried_pills or 0) >= 2 then
     -- One carried pill (the PLACE_HOLD_UTIL utility reserve) doesn't block a
     -- reposition — see can_carry_now in reposition_vote.lua. Two+ = hands full.

@@ -7793,6 +7793,12 @@ function Brain.think(info)
       end
       local need_armour = info.armour < armour_target
       local need_shells = info.shells < shell_target
+      -- GET_PILL_BLOCKERS refuel step (attack.gpb_refuel_shells, Andrew
+      -- 2026-12-05): shells fill to the step's goal (full), not the dynamic
+      -- target. No new local: think() is at its upvalue cap.
+      if attack.gpb_refuel_shells(state) then
+        need_shells = info.shells < attack.gpb_refuel_shells(state)
+      end
       -- Mines never hold the bot at base (REFUEL_MIN_MINES defaults 0). The
       -- mine-hoard surcharge in goals.lua handles "don't linger for mines".
       local need_mines  = info.mines < (C.REFUEL_MIN_MINES or 0)
@@ -7948,7 +7954,11 @@ function Brain.think(info)
         if (info.armour or 99) <= C.ARMOUR_LOW and base_arm_steps > 0 then
           getting_something = true
         end
-        if not getting_something then
+        if not getting_something and attack.gpb_refuel_shells(state) then
+          -- GET_PILL_BLOCKERS refuel step: the base gives no more; the take
+          -- resumes with the shells we have (attack.gpb_end).
+          attack.gpb_end(state, world, info, now, "base_dry")
+        elseif not getting_something then
           local bk = U.mkey(state.goal.mx, state.goal.my)
           U.set_blocked(state, bk, now + 200, "refuel_base_depleted")
           attack.clear_attack_goal(state, "refuel: base depleted")
@@ -7998,6 +8008,12 @@ function Brain.think(info)
       -- the lgm_wait_here test in goals.lua's pool-1 block; it also keeps
       -- build_eval_queue's "queue refuel while refuel_at_base is active"
       -- clause alive so pool 1 still has candidates to clamp.
+      -- GET_PILL_BLOCKERS refuel step: full -> the take resumes (attack.gpb_end),
+      -- not the refuel release.
+      if refuel_complete and attack.gpb_refuel_shells(state) then
+        attack.gpb_end(state, world, info, now, "refueled")
+        refuel_complete = false
+      end
       if refuel_complete then
         local on_goal_base = state.goal.mx and state.goal.my
           and (bit.rshift(info.tankx, 8)) == state.goal.mx
