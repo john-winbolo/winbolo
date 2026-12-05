@@ -653,6 +653,140 @@ int run_scene3d_track_marks_cap(void) {
     return 0;
 }
 
+/* The most a mark puts in the marks' mesh, for the test below: vertices
+ * and indices of a road just laid or an ultra scorch, a scorch below ultra,
+ * a track mark below ultra, a print's strip and one of its bars. */
+static const uint32_t kMarkPiece[5][2] = {
+    { 17u, 72u }, { 9u, 24u }, { 8u, 12u }, { 12u, 24u }, { 6u, 12u },
+};
+
+/* The most the marks' mesh can have at each level of effects: low and
+ * medium alike, more at high, most at ultra and within the drawer's kept
+ * transfer buffer there; no mix of marks within the vertices has more
+ * indices; and a mesh made by tanks driving never has more than the most
+ * its state gives, which is ultra's while ultra's marks are still there
+ * after the quality is lowered, and low's once they are gone. */
+int run_scene3d_marks_mesh_most(void) {
+    static const uint32_t kQuality[] = { SCENE3D_QUALITY_LOW,
+                                         SCENE3D_QUALITY_MEDIUM,
+                                         SCENE3D_QUALITY_HIGH,
+                                         SCENE3D_QUALITY_ULTRA };
+    uint32_t v[4], n[4], verts, indices;
+    uint32_t *most;
+    OverviewMap *om;
+    static Scene3dPlacement out[128];
+    screenTanks tanks;
+    float z = 250.5f;
+    int e;
+    size_t q;
+
+    for (e = SCENE3D_EFFECTS_LOW; e <= SCENE3D_EFFECTS_FULL; e++) {
+        scene3dMarksMeshMost(e, &v[e], &n[e]);
+        /* Under a megabyte, vertices of 44 bytes and indices of 4. */
+        UT_ASSERT_MSG(v[e] * 44u + n[e] * 4u < 1024u * 1024u,
+                      "effects %d: %u vertices, %u indices", e,
+                      (unsigned)v[e], (unsigned)n[e]);
+    }
+    UT_ASSERT(v[SCENE3D_EFFECTS_LOW] == v[SCENE3D_EFFECTS_MEDIUM]);
+    UT_ASSERT(n[SCENE3D_EFFECTS_LOW] == n[SCENE3D_EFFECTS_MEDIUM]);
+    UT_ASSERT(v[SCENE3D_EFFECTS_MEDIUM] < v[SCENE3D_EFFECTS_HIGH]);
+    UT_ASSERT(n[SCENE3D_EFFECTS_MEDIUM] < n[SCENE3D_EFFECTS_HIGH]);
+    UT_ASSERT(v[SCENE3D_EFFECTS_HIGH] < v[SCENE3D_EFFECTS_FULL]);
+    UT_ASSERT(n[SCENE3D_EFFECTS_HIGH] < n[SCENE3D_EFFECTS_FULL]);
+    UT_ASSERT(v[SCENE3D_EFFECTS_FULL] == 11904u);
+    UT_ASSERT(v[SCENE3D_EFFECTS_FULL] * 44u <= 512u * 1024u);
+    /* Below ultra every place kept could hold the largest mark there. */
+    UT_ASSERT(v[SCENE3D_EFFECTS_HIGH] >=
+              (uint32_t)scene3dTrackMarksKept(SCENE3D_QUALITY_HIGH) * 9u);
+    UT_ASSERT(n[SCENE3D_EFFECTS_HIGH] >=
+              (uint32_t)scene3dTrackMarksKept(SCENE3D_QUALITY_HIGH) * 24u);
+    UT_ASSERT(v[SCENE3D_EFFECTS_LOW] >=
+              (uint32_t)scene3dTrackMarksKept(SCENE3D_QUALITY_LOW) * 9u);
+    UT_ASSERT(n[SCENE3D_EFFECTS_LOW] >=
+              (uint32_t)scene3dTrackMarksKept(SCENE3D_QUALITY_LOW) * 24u);
+    /* At ultra: the most indices any mix of pieces has within the most
+       vertices, worked out a vertex at a time. */
+    most = calloc(v[SCENE3D_EFFECTS_FULL] + 1u, sizeof(*most));
+    UT_ASSERT(most != NULL);
+    for (verts = 1; verts <= v[SCENE3D_EFFECTS_FULL]; verts++) {
+        size_t p;
+        most[verts] = most[verts - 1];
+        for (p = 0; p < sizeof kMarkPiece / sizeof kMarkPiece[0]; p++) {
+            if (kMarkPiece[p][0] <= verts &&
+                most[verts - kMarkPiece[p][0]] + kMarkPiece[p][1] >
+                    most[verts]) {
+                most[verts] = most[verts - kMarkPiece[p][0]] + kMarkPiece[p][1];
+            }
+        }
+    }
+    UT_ASSERT_MSG(most[v[SCENE3D_EFFECTS_FULL]] <= n[SCENE3D_EFFECTS_FULL],
+                  "%u indices fit, %u allowed",
+                  (unsigned)most[v[SCENE3D_EFFECTS_FULL]],
+                  (unsigned)n[SCENE3D_EFFECTS_FULL]);
+    free(most);
+
+    /* Tanks driving far enough to fill every place at each quality. */
+    om = lookGrass();
+    UT_ASSERT(om != NULL);
+    scene3dEntitiesSetEffects(true);
+    scene3dEntitiesSetWallClock(false);
+    for (q = 0; q < sizeof kQuality / sizeof kQuality[0]; q++) {
+        uint32_t quality = kQuality[q];
+        Scene3dDetail detail;
+        const Scene3dMesh *marks;
+        int k;
+
+        scene3dDetailOfQuality(quality, &detail);
+        z = 250.5f;
+        scene3dEntitiesReset();
+        scene3dEntitiesSetQuality(quality);
+        scene3dEntitiesMarksMostIn(NULL, &verts, &indices);
+        UT_ASSERT(verts == 0 && indices == 0);
+        lookTank(&tanks, z);
+        scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        for (k = 0; k < 4; k++) {
+            lookDriveBy(&tanks, out, om, &z, 200.0f, 0.25f);
+            z = 250.5f;
+            lookTank(&tanks, z);
+            tanks.pos[0].mx = (BYTE)(101 + k);
+            scene3dEntitiesAdvance(0.05f);
+            scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+            marks = scene3dEntitiesMarks(NULL);
+            scene3dEntitiesMarksMostIn(NULL, &verts, &indices);
+            UT_ASSERT(marks != NULL);
+            UT_ASSERT_MSG(verts == v[detail.effects] &&
+                          indices == n[detail.effects],
+                          "quality %u: %u, %u", (unsigned)quality,
+                          (unsigned)verts, (unsigned)indices);
+            UT_ASSERT_MSG(marks->vertCount <= verts &&
+                          marks->indexCount <= indices,
+                          "quality %u: %u vertices, %u indices",
+                          (unsigned)quality, (unsigned)marks->vertCount,
+                          (unsigned)marks->indexCount);
+        }
+    }
+    /* Down from ultra to low: ultra's most while its prints are there. */
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_LOW);
+    lookWait(&tanks, out, om, 2.0f);
+    scene3dEntitiesMarksMostIn(NULL, &verts, &indices);
+    UT_ASSERT(verts == v[SCENE3D_EFFECTS_FULL] &&
+              indices == n[SCENE3D_EFFECTS_FULL]);
+    /* Longer than any mark lasts. */
+    lookWait(&tanks, out, om, 210.0f);
+    UT_ASSERT(scene3dEntitiesMarks(NULL) == NULL);
+    lookDrive(&tanks, out, om, &z, 3.0f);
+    UT_ASSERT(scene3dEntitiesMarks(NULL) != NULL);
+    scene3dEntitiesMarksMostIn(NULL, &verts, &indices);
+    UT_ASSERT(verts == v[SCENE3D_EFFECTS_LOW] &&
+              indices == n[SCENE3D_EFFECTS_LOW]);
+
+    scene3dEntitiesReset();
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_DEFAULT);
+    scene3dEntitiesSetWallClock(true);
+    free(om);
+    return 0;
+}
+
 /* ---- the wet band along a shore ---- */
 
 /* Which looks and qualities draw the band, and the skin's two keys. */

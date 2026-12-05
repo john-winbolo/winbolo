@@ -507,6 +507,13 @@ int scene3dEntitiesFloodMapIn(const Scene3dEntityState *state,
                               float *clock, uint32_t *revision);
 const struct Scene3dMesh *scene3dEntitiesMarksIn(
     const Scene3dEntityState *state, uint32_t *revision);
+/* The most vertices and indices the marks' mesh can have, worked out each
+ * time it is made (scene3dMarksMeshMost in scene3d_entities.h): by the
+ * effects the state builds with, or a higher level's while marks made at it
+ * are still there. The drawer makes the mesh's buffers that size, again only
+ * when it changes. 0 for both before the mesh is first made. */
+void scene3dEntitiesMarksMostIn(const Scene3dEntityState *state,
+                                uint32_t *verts, uint32_t *indices);
 const struct Scene3dMesh *scene3dEntitiesWakesIn(
     const Scene3dEntityState *state);
 bool scene3dEntitiesTakeBuiltIn(Scene3dEntityState *state);

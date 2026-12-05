@@ -629,6 +629,9 @@ struct Scene3dGpu {
   bool                    marksThisFrame;
   struct Scene3dGpuMesh  *marksMesh;
   uint32_t                marksRevision;
+  /* The vertices and indices its buffers were last made for
+   * (scene3dEntitiesMarksMostIn). */
+  uint32_t                marksMostVerts, marksMostIndices;
   /* Small see-through things, smoke and fire and flying bits, are not
    * drawn one by one: when the frame ends their triangles are put where
    * each draw places them, from the furthest to the nearest for each
@@ -1973,19 +1976,16 @@ uint32_t scene3dGpuForcedQuality(const Scene3dGpu *gpu) {
   return gpu != NULL ? gpu->forcedQuality : SCENE3D_QUALITY_DEFAULT;
 }
 
-/* Makes one of a mesh's two buffers at least `needed` bytes, with room to
- * grow so a mesh that gains a few triangles does not reallocate each time. */
-static bool scene3dMeshReserve(Scene3dGpu *gpu, SDL_GPUBuffer **buffer,
-                               Uint32 *capacity, Uint32 needed,
-                               SDL_GPUBufferUsageFlags usage,
-                               Scene3dVramKind kind) {
-  if (needed <= *capacity) {
-    return true;
-  }
+/* Makes one of a mesh's two buffers again, `size` bytes, in place of the
+ * one it had. */
+static bool scene3dMeshBufferMake(Scene3dGpu *gpu, SDL_GPUBuffer **buffer,
+                                  Uint32 *capacity, Uint32 size,
+                                  SDL_GPUBufferUsageFlags usage,
+                                  Scene3dVramKind kind) {
   SDL_GPUBufferCreateInfo info;
   SDL_zero(info);
   info.usage = usage;
-  info.size = needed + needed / 4;
+  info.size = size;
   SDL_GPUBuffer *grown = scene3dVramCreateBuffer(gpu->device, &info, kind);
   if (grown == NULL) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: mesh buffer: %s",
@@ -1998,6 +1998,42 @@ static bool scene3dMeshReserve(Scene3dGpu *gpu, SDL_GPUBuffer **buffer,
   *buffer = grown;
   *capacity = info.size;
   return true;
+}
+
+/* Makes one of a mesh's two buffers at least `needed` bytes, with room to
+ * grow so a mesh that gains a few triangles does not reallocate each time. */
+static bool scene3dMeshReserve(Scene3dGpu *gpu, SDL_GPUBuffer **buffer,
+                               Uint32 *capacity, Uint32 needed,
+                               SDL_GPUBufferUsageFlags usage,
+                               Scene3dVramKind kind) {
+  if (needed <= *capacity) {
+    return true;
+  }
+  return scene3dMeshBufferMake(gpu, buffer, capacity, needed + needed / 4,
+                               usage, kind);
+}
+
+/* Makes the marks' buffers the size of the most the entity builder says its
+ * mesh can have, when that is not what they were last made for: once for a
+ * quality, not again as marks are added. A mesh that is somehow larger
+ * still grows them as any other mesh's are grown. */
+static void scene3dMarksBuffersSize(Scene3dGpu *gpu, Scene3dGpuMesh *mesh) {
+  uint32_t verts = 0, indices = 0;
+  scene3dEntitiesMarksMostIn(gpu->entities, &verts, &indices);
+  if (verts == 0 || indices == 0 ||
+      (verts == gpu->marksMostVerts && indices == gpu->marksMostIndices)) {
+    return;
+  }
+  mesh->indexCount = 0;
+  if (scene3dMeshBufferMake(gpu, &mesh->vertexBuffer, &mesh->vertexBytes,
+                            verts * (Uint32)sizeof(Scene3dVertex),
+                            SDL_GPU_BUFFERUSAGE_VERTEX, mesh->vramKind) &&
+      scene3dMeshBufferMake(gpu, &mesh->indexBuffer, &mesh->indexBytes,
+                            indices * (Uint32)sizeof(uint32_t),
+                            SDL_GPU_BUFFERUSAGE_INDEX, mesh->vramKind)) {
+    gpu->marksMostVerts = verts;
+    gpu->marksMostIndices = indices;
+  }
 }
 
 /* Six kinds of triangle, each kept together in the order the mesh has them:
@@ -5471,6 +5507,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
         }
       }
       if (gpu->marksMesh != NULL) {
+        scene3dMarksBuffersSize(gpu, gpu->marksMesh);
         scene3dMeshUpload(gpu, gpu->marksMesh, marks, NULL,
                           scene3dLateCmd(gpu));
       }

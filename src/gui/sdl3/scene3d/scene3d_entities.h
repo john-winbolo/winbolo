@@ -747,6 +747,12 @@ void scene3dEntitiesSetPaletteIn(Scene3dEntityState *state,
 bool scene3dTrackMarksLast(uint32_t quality);
 float scene3dTrackMarkLife(int groundKind, uint32_t quality);
 int scene3dTrackMarksKept(uint32_t quality);
+/* The most vertices and indices the marks' mesh (scene3dEntitiesMarks) can
+ * have with effects at `effects` (SCENE3D_EFFECTS_* in scene3d_detail.h):
+ * every place kept holding the mark that takes the most. Low and medium
+ * effects are the same. The marks are the same in every look and skin, so
+ * nothing else changes it. */
+void scene3dMarksMeshMost(int effects, uint32_t *verts, uint32_t *indices);
 /* How many track marks the state holds now, and how much of itself the one
  * laid `back` marks ago shows, 0..1 (0 for one that is gone): what a test
  * reads. */

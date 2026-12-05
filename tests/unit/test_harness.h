@@ -5952,6 +5952,7 @@ int run_scene3d_blast_light_fades(void);
 int run_scene3d_track_marks_life(void);
 int run_scene3d_track_marks_last(void);
 int run_scene3d_track_marks_cap(void);
+int run_scene3d_marks_mesh_most(void);
 /* The wet band along a shore: which looks and qualities draw one, the
  * skin's ShoreBand keys, and which of the ground is built for it
  * (test_scene3d_ground_look.c). */

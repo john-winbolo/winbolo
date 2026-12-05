@@ -1441,6 +1441,9 @@ struct Scene3dEntityState {
                               fades evenly */
   Scene3dMesh marksMesh;
   uint32_t marksRevision;
+  /* The most vertices and indices the marks' mesh can have for the marks it
+     held when it was last made (scene3dEntitiesMarksMostIn). */
+  uint32_t marksMostVerts, marksMostIndices;
   /* Where tanks and builders stood in the last build: the trees round
      them are drawn thinned. */
   float    clear[SCENE3D_CLEARINGS_MAX][4];
@@ -3081,16 +3084,54 @@ static void fxMarkVert(Scene3dMesh *mesh, float x, float y, float z,
 /* At ultra quality the marks' mesh is made again at most this often, in
  * seconds, and is padded out to FX_MARKS_VERTS vertices and
  * FX_MARKS_INDICES indices, or once it holds more to FX_MARKS_MOST and
- * FX_MARKS_INDICES_MOST, with triangles that cover nothing: the drawer then
- * makes the buffers it is drawn from once or twice in a game, not again and
- * again as the prints add up. FX_MARKS_MOST vertices fit the drawer's kept
- * transfer buffer (SCENE3D_TRANSFER_KEEP, 512 KB, in scene3d_gpu.c), and no
- * more is ever made: past it the oldest prints' bars are left out. */
+ * FX_MARKS_INDICES_MOST, with triangles that cover nothing, as it always
+ * has been. The drawer makes the buffers it is drawn from once for the most
+ * the mesh can have (scene3dEntitiesMarksMostIn), not again as the prints add
+ * up. FX_MARKS_MOST vertices fit the drawer's kept transfer buffer
+ * (SCENE3D_TRANSFER_KEEP, 512 KB, in scene3d_gpu.c), and no more is ever
+ * made at ultra: past it the oldest prints' bars are left out. */
 #define FX_MARKS_AGAIN        0.1f
 #define FX_MARKS_VERTS        8192u
 #define FX_MARKS_INDICES      12288u
 #define FX_MARKS_MOST         11904u
 #define FX_MARKS_INDICES_MOST 18432u
+
+/* The most one mark puts in the mesh: a road just laid, at any quality, and
+ * a scorch made at ultra quality (FX_MARK_RICH_*, the most indices for each
+ * vertex of anything in the mesh); and a scorch made below ultra
+ * (FX_MARK_PLAIN_*), more than a track mark below ultra takes. Prints are
+ * made only at ultra, where FX_MARKS_MOST holds the mesh. */
+#define FX_MARK_RICH_VERTS     17u
+#define FX_MARK_RICH_INDICES   72u
+#define FX_MARK_PLAIN_VERTS    9u
+#define FX_MARK_PLAIN_INDICES  24u
+
+void scene3dMarksMeshMost(int effects, uint32_t *verts, uint32_t *indices) {
+  uint32_t v, n;
+  if (effects >= SCENE3D_EFFECTS_FULL) {
+    /* No mark has more indices for each vertex than a rich one. */
+    v = FX_MARKS_MOST;
+    n = (FX_MARKS_MOST * FX_MARK_RICH_INDICES + FX_MARK_RICH_VERTS - 1u) /
+        FX_MARK_RICH_VERTS;
+    if (n < FX_MARKS_INDICES_MOST) n = FX_MARKS_INDICES_MOST;
+  } else {
+    /* Every place kept a scorch, but for the few roads just laid. */
+    uint32_t kept = effects >= SCENE3D_EFFECTS_HIGH ? FX_MARKS : FX_MARKS_BRIEF;
+    v = FX_FRESH_MOST * FX_MARK_RICH_VERTS +
+        (kept - FX_FRESH_MOST) * FX_MARK_PLAIN_VERTS;
+    n = FX_FRESH_MOST * FX_MARK_RICH_INDICES +
+        (kept - FX_FRESH_MOST) * FX_MARK_PLAIN_INDICES;
+  }
+  if (verts != NULL) *verts = v;
+  if (indices != NULL) *indices = n;
+}
+
+void scene3dEntitiesMarksMostIn(const Scene3dEntityState *state,
+                                uint32_t *verts, uint32_t *indices) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  if (verts != NULL) *verts = es->marksMostVerts;
+  if (indices != NULL) *indices = es->marksMostIndices;
+}
 
 static void fxPadMarks(Scene3dMesh *mesh) {
   uint32_t verts, indices;
@@ -3344,6 +3385,22 @@ static void fxBuildMarks(Scene3dEntityState *es) {
   es->marksBuiltAt = es->clock;
   es->marksRevision++;
   scene3dMeshClear(mesh);
+  /* The most the mesh can have: by the quality's effects, and while marks
+     made at a higher one are still there (after the quality is lowered),
+     by that one's. */
+  {
+    int effects = fxDetail(es)->effects;
+    for (i = 0; i < FX_MARKS && effects < SCENE3D_EFFECTS_FULL; i++) {
+      const FxMark *m = &es->mark[i];
+      if (m->kind == 0 || es->clock - m->born >= fxMarkLife(m)) continue;
+      if (m->rich && m->kind != 3) {
+        effects = SCENE3D_EFFECTS_FULL;
+      } else if (i >= FX_MARKS_BRIEF && effects < SCENE3D_EFFECTS_HIGH) {
+        effects = SCENE3D_EFFECTS_HIGH;
+      }
+    }
+    scene3dMarksMeshMost(effects, &es->marksMostVerts, &es->marksMostIndices);
+  }
   for (i = 0; i < FX_MARKS; i++) {
     FxMark *m = &es->mark[i];
     float age, fade, life, xz[8][2];

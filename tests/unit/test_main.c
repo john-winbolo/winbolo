@@ -3484,6 +3484,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_track_marks_life",              run_scene3d_track_marks_life                },
     { "scene3d_track_marks_last",              run_scene3d_track_marks_last                },
     { "scene3d_track_marks_cap",               run_scene3d_track_marks_cap                 },
+    { "scene3d_marks_mesh_most",               run_scene3d_marks_mesh_most                 },
     { "scene3d_shore_band_looks",              run_scene3d_shore_band_looks                },
     { "scene3d_shore_band_ground",             run_scene3d_shore_band_ground               },
     { "scene3d_world_clock_pause",             run_scene3d_world_clock_pause               },
