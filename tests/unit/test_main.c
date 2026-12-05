@@ -3569,6 +3569,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_label_reach",                   run_scene3d_label_reach                     },
     { "scene3d_compass",                       run_scene3d_compass                         },
     { "scene3d_handover",                      run_scene3d_handover                        },
+    { "scene3d_death_hold",                    run_scene3d_death_hold                      },
     { "scene3d_view_nothing_seen",             run_scene3d_view_nothing_seen               },
     { "scene3d_prep_weights",                  run_scene3d_prep_weights                    },
     { "scene3d_prep_steps",                    run_scene3d_prep_steps                      },

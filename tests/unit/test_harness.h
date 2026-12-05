@@ -6064,6 +6064,9 @@ int run_scene3d_compass(void);
 /* The 3D view's change to the full screen map and back, and the camera's
  * turn to straight down that lines the two up (test_scene3d_handover.c). */
 int run_scene3d_handover(void);
+/* The 3D view's picture kept after the player's own tank dies, before its
+ * black fades in (test_scene3d_death_hold.c). */
+int run_scene3d_death_hold(void);
 /* The game's 3D view is black, not an empty sky, until the player has seen
  * some of the map (test_scene3d_nothing_seen.c). */
 int run_scene3d_view_nothing_seen(void);

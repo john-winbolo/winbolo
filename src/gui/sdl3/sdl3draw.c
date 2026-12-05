@@ -66,6 +66,7 @@
 #include "scene3d/scene3d_entities.h" /* SCENE3D_DAMAGE_UNKNOWN */
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_handover.h"
+#include "scene3d/scene3d_death_hold.h"
 #include "scene3d/scene3d_compass.h"
 #include "scene3d_skin_host.h"
 #include "scene3d/scene3d_skin_share.h"
@@ -3179,84 +3180,58 @@ static void scene3dFeedTankPictures(void) {
   }
 }
 
-/* How long the 3D view's black takes to fade in over its picture. */
-#define SCENE3D_DEATH_FADE_MS 700
+/* The 3D view puts off the game's blackout after the player's own tank dies
+   by deep sea, a shell or a mine (scene3d_death_hold.h): the drowning hull is
+   seen going under, and a tank that blows up breaking in two, its fireball
+   going off and its top half coming down. The black fades in from
+   SCENE3D_DEATH_HOLD_TICKS of the wait left, 3 seconds after the death with
+   the stock wait, over a scene still drawn. Counted on the wait left, so the
+   respawn comes when it always did. */
+SDL_COMPILE_TIME_ASSERT(deathHoldAfterDrown,
+                        SCENE3D_DEATH_HOLD_TICKS <= STATIC_ON_TICKS_DEEPSEA);
+SDL_COMPILE_TIME_ASSERT(deathHoldAfterShell,
+                        SCENE3D_DEATH_HOLD_TICKS <= STATIC_ON_TICKS);
+SDL_COMPILE_TIME_ASSERT(deathBlackBeforeEnd,
+                        SCENE3D_DEATH_HOLD_TICKS -
+                                SCENE3D_DEATH_FADE_MS * GAME_NUMGAMETICKS_SEC /
+                                    1000 >
+                            0);
 
-/* A tank lost on the water takes longer to go under in the 3D view than the
-   game's blackout for a drowning leaves (STATIC_ON_TICKS_DEEPSEA ticks of the
-   death wait left), so after the player's own tank drowns the 3D view puts
-   off its black until this many ticks are left: with the stock 255-tick wait
-   that is 3 seconds after the death, when the hull is under and most of the
-   bubbles are up. The scene goes on being drawn under the black for as long
-   as it takes to fade in, and stops at SCENE3D_DROWN_BLACK_TICKS. A wait that
-   starts at or under SCENE3D_DROWN_FADE_TICKS is black from the death, as
-   the game's blackout has it. Counted on the wait left, so the respawn comes
-   when it always did. */
-#define SCENE3D_DROWN_FADE_TICKS 105
-#define SCENE3D_DROWN_BLACK_TICKS \
-  (SCENE3D_DROWN_FADE_TICKS - SCENE3D_DEATH_FADE_MS * GAME_NUMGAMETICKS_SEC / 1000)
-SDL_COMPILE_TIME_ASSERT(drownFadeAfterGame,
-                        SCENE3D_DROWN_FADE_TICKS <= STATIC_ON_TICKS_DEEPSEA);
-SDL_COMPILE_TIME_ASSERT(drownBlackBeforeEnd, SCENE3D_DROWN_BLACK_TICKS > 0);
-
-/* What the 3D view does in the game's blackout after the player's own tank
-   has drowned, read from the sim alongside the snapshot (scene3dTakeDeath):
-   its picture is still shown with no black over it; the black is fading in
-   over a scene still drawn; this death was shown before its black began,
-   which is what lets the scene be drawn under the fade. All false outside a
-   drowning, where the classic timing holds. */
-static bool gScene3dDrownShown  = FALSE;
-static bool gScene3dDrownFading = FALSE;
-static bool gScene3dDrownSeen   = FALSE;
-/* Whether the game's blackout was on at the last scene3dTakeDeath, and
-   whether the death it is for was taken as a drowning when it came on. */
-static bool gScene3dDeathWasBlack = FALSE;
-static bool gScene3dDrowned       = FALSE;
+/* The 3D view's hold of the player's own death, stepped by
+   scene3dTakeDeath. */
+static Scene3dDeathHold gScene3dDeathHold;
 
 /* Reads the player's own death for the 3D view, while the lock the snapshot
    was filled under is held. The game's blackout says the tank is in its slot,
    so the wait and the cause can be read.
-   The death is a drowning when the game says the tank was lost to deep sea,
-   which this client learns only when its own explosion slides into the sea,
-   or when the 3D view drew the tank going down in deep sea with no boat
-   under it (scene3dViewSelfSank), which is how a tank driven into the sea
-   shows: the game's server drowns it and this client is told only that it
-   died. Which it is is settled once, when the game's blackout comes on, and
-   kept until it goes off, so the picture never goes black and comes back:
-   learnt any later, the death keeps the classic timing. */
+   The game says the tank was lost to deep sea only when its own explosion
+   slides into the sea; a tank driven into the sea is drowned by the game's
+   server and this client is told only that it died, so the 3D view drawing
+   it going down in deep sea with no boat under it (scene3dViewSelfSank)
+   counts as well. */
 static void scene3dTakeDeath(ClientSim *cs) {
   bool black = overviewSnapshotBlackout(gOverviewSnapshot);
-  int wait;
-  if (!black) {
-    gScene3dDeathWasBlack = FALSE;
-    gScene3dDrowned = FALSE;
-  } else if (!gScene3dDeathWasBlack) {
-    gScene3dDeathWasBlack = TRUE;
-    gScene3dDrowned =
-        clientSimGetMyTankLastDeath(cs) == LAST_DEATH_BY_DEEPSEA ||
-        (gScene3dOn && scene3dViewSelfSank(gScene3dView));
-  }
-  wait = gScene3dDrowned ? clientSimGetMyTankDeathWait(cs) : 0;
-  gScene3dDrownShown = gScene3dDrowned && wait > SCENE3D_DROWN_FADE_TICKS;
-  if (!gScene3dDrowned) {
-    gScene3dDrownSeen = FALSE;
-  } else if (gScene3dDrownShown) {
-    gScene3dDrownSeen = TRUE;
-  }
-  gScene3dDrownFading = gScene3dDrownSeen && !gScene3dDrownShown &&
-                        wait > SCENE3D_DROWN_BLACK_TICKS;
+  bool sank = black && !gScene3dDeathHold.wasBlack && gScene3dOn &&
+              scene3dViewSelfSank(gScene3dView);
+  scene3dDeathHoldStep(&gScene3dDeathHold, black,
+                       black ? clientSimGetMyTankLastDeath(cs) : 0, sank,
+                       black ? clientSimGetMyTankDeathWait(cs) : 0,
+                       GAME_NUMGAMETICKS_SEC);
 }
 
 /* Whether the 3D view's black is over its picture: the game's blackout, put
-   off after a drowning. */
+   off while a held death is shown. */
 static bool scene3dDeathBlack(void) {
-  return overviewSnapshotBlackout(gOverviewSnapshot) && !gScene3dDrownShown;
+  return scene3dDeathHoldBlack(&gScene3dDeathHold,
+                               overviewSnapshotBlackout(gOverviewSnapshot));
 }
 
 /* Whether the 3D scene is left undrawn for a death: once its black is over
-   the picture, except while that black is still fading in after a drowning. */
+   the picture, except while that black is still fading in after a held
+   death. */
 static bool scene3dDeathSceneOff(void) {
-  return scene3dDeathBlack() && !gScene3dDrownFading;
+  return scene3dDeathHoldSceneOff(&gScene3dDeathHold,
+                                  overviewSnapshotBlackout(gOverviewSnapshot));
 }
 
 /* Draws the 3D scene for the prepared snapshot and returns the picture, or
@@ -3377,7 +3352,8 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dViewSetPaused(gScene3dView, gScene3dPaused);
   SDL_Texture *scene =
       scene3dViewRender(gScene3dView, gOverviewSnapshot,
-                        gScene3dDrownShown || gScene3dDrownFading, w, h, dt);
+                        gScene3dDeathHold.shown || gScene3dDeathHold.fading,
+                        w, h, dt);
   /* The loading screen waits for the view's first ground. */
   sdl3DrawScene3dPrepareGroundDrawn(gScene3dView);
   if (gPrepPressNs != 0 && !scene3dPrepRunning(&gPrep)) {
