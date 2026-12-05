@@ -373,6 +373,112 @@ local function cmp_line(now, pill, inp, res, v1, cost_us, drive, do_print)
   return line
 end
 
+-- PT2_EXIST_LANE (log only, with PT2_CMP): for each standing friendly pill
+-- near the target, the best lane whose cover on A's ray comes from that
+-- pill with no blocker built or dropped (judge with no extra squares).
+-- The sweep is the planner's rings and angle step, every aim, over the
+-- bearings near the pill's bearing from A, only the points whose line to
+-- A passes near the pill. n_pass counts points (first passing aim).
+-- score is the score_fn price of the point (>= 10000: the nearest v1 spot
+-- is not green). With no passing lane, each point's first reject reason
+-- and their counts.
+local EXIST_LANE_SPAN_DEG = 30
+local function exist_lane_lines(now, inp, res)
+  local A = inp and inp.A
+  local env = inp and inp.env
+  if not (A and env and env.is_ally and inp.score_fn and V2.judge) then return end
+  local rings = {}
+  if inp.farthest_ring and inp.ring_radii and #inp.ring_radii > 0 then
+    for i, r in ipairs(inp.ring_radii) do rings[i] = r end
+  elseif inp.radius then
+    for i, roff in ipairs(inp.radii_offsets or { 0 }) do rings[i] = inp.radius + roff end
+  end
+  if #rings == 0 then return end
+  local rmax = 0
+  for _, r in ipairs(rings) do if r > rmax then rmax = r end end
+  local step = inp.angle_step or 1
+  local naims = V2.FIRE_AIMS and #V2.FIRE_AIMS or 5
+  local pcx, pcy = A.mx + 0.5, A.my + 0.5
+  local b = res and res.best
+  -- the score_fn counts belong to the planner's run (PT2_DRIVE prints them)
+  local pen_n, pen_skip_n, noA_n = inp.pen_n, inp.pen_skip_n, inp.noA_n
+  for _, p in ipairs(inp.pills or {}) do
+    if p ~= A and not p.in_tank and (p.health or 0) > 0 and env.is_ally(p) then
+      local dx, dy = p.mx - A.mx, p.my - A.my
+      local dist = sqrt(dx * dx + dy * dy)
+      if dist <= rmax + 1 then
+        local brg = math.deg(math.atan2(dx, -dy)) % 360
+        local sq = p.mx + p.my * 256
+        local best, n_pass, rej = nil, 0, {}
+        local s0 = floor((brg - EXIST_LANE_SPAN_DEG) / step + 0.5)
+        local s1 = floor((brg + EXIST_LANE_SPAN_DEG) / step + 0.5)
+        for _, R in ipairs(rings) do
+          for s = s0, s1 do
+            local deg = (s * step) % 360
+            local cx = pcx + math.sin(math.rad(deg)) * R
+            local cy = pcy - math.cos(math.rad(deg)) * R
+            local mx, my = floor(cx), floor(cy)
+            -- only points whose line to A passes near the pill: the
+            -- pill's centre within 1 square of the segment, between them
+            local ux, uy = pcx - cx, pcy - cy
+            local qx, qy = p.mx + 0.5 - cx, p.my + 0.5 - cy
+            local t = (qx * ux + qy * uy) / (ux * ux + uy * uy)
+            local ex, ey = qx - t * ux, qy - t * uy
+            local near = t > 0 and t < 1 and ex * ex + ey * ey <= 1
+            if near and inp.in_map(mx, my) and inp.stay_in(mx, my) and inp.standable(mx, my) then
+              local px, py = floor(cx * 256), floor(cy * 256)
+              local first_why = nil
+              -- the score does not depend on the aim: the first aim that
+              -- passes is the point's lane
+              for ai = 1, naims do
+                local why, rec = V2.judge(inp, px, py, nil, ai)
+                local uses = false
+                if why == "-" and rec and rec.rays and rec.ri then
+                  local r = rec.rays[rec.ri[A]]
+                  for k = 1, (r and r.n_block or 0) do
+                    local e = r.block[k]
+                    if e.kind == "ally_pill" and e.sq == sq then uses = true end
+                  end
+                end
+                if uses then
+                  n_pass = n_pass + 1
+                  first_why = nil
+                  local sc = inp.score_fn(deg, mx, my, cx, cy) or 0
+                  if not best or sc < best.score or (sc == best.score and R > best.R) then
+                    best = { deg = deg, R = R, aim = ai, cx = cx, cy = cy, score = sc,
+                             have = rec.have, need = rec.need }
+                  end
+                  break
+                end
+                first_why = first_why or ((why == "-") and "OTHER_COVER" or tostring(why):match("^[^ ]+"))
+              end
+              if first_why then rej[first_why] = (rej[first_why] or 0) + 1 end
+            end
+          end
+        end
+        local id = inp.ids and inp.ids[p]
+        local head = string.format("PT2_EXIST_LANE t=%d A=(%d,%d) pill=#%s (%d,%d) hp=%d brg=%.1f dist=%.2f",
+          now, A.mx, A.my, tostring(id or "?"), p.mx, p.my, p.health or 0, brg, dist)
+        local v2 = b and string.format(" | v2 deg=%.1f R=%.2f score=%.1f", b.deg, b.radius or 0, b.score or 0) or " | v2 -"
+        if best then
+          print2(string.format("%s | best deg=%.1f R=%.2f aim=%d so=(%.2f,%.2f) blockers=0 have=%s need=%s score=%.1f green=%s n_pass=%d%s",
+            head, best.deg, best.R, best.aim, best.cx, best.cy, tostring(best.have), tostring(best.need),
+            best.score, best.score < 10000 and "1" or "0", n_pass, v2))
+        else
+          local r = {}
+          for k, n in pairs(rej) do r[#r + 1] = { k, n } end
+          table.sort(r, function(x, y) if x[2] ~= y[2] then return x[2] > y[2] end return x[1] < y[1] end)
+          local t = {}
+          for i = 1, math.min(#r, 4) do t[i] = r[i][1] .. ":" .. r[i][2] end
+          print2(string.format("%s | none rej=%s%s", head, #t > 0 and table.concat(t, ",") or "no_points", v2))
+        end
+      end
+    end
+  end
+  inp.pen_n, inp.pen_skip_n, inp.noA_n = pen_n, pen_skip_n, noA_n
+end
+M._exist_lane_lines = exist_lane_lines
+
 -- Called with v1's sscan; returns the sscan to use. See the file header.
 -- a = { state, goal, info, world, pill, sscan, no_builder, npb, radius, now }
 -- Does v2 run for this take? false: after_scan hands v1's sscan back as is.
@@ -417,6 +523,7 @@ local function finish(a, inp, res, cost)
   local drive = master and goal._is_ppt and res.best and res.best.safe
   local v1 = (log or viz_on) and v1_view(a.world, a.sscan, a.npb) or nil
   local line = (log or viz_on) and cmp_line(a.now, pill, inp, res, v1, cost, drive, log) or nil
+  if log then exist_lane_lines(a.now, inp, res) end
   -- BrainTest layers: goal._pt2_viz is read only by pt2_viz.draw.
   -- PT2_SPLIT_FULL_VIZ: with time slices, no shadow cells (a ray per
   -- cell) unless asked: the finish must fit in one tick
