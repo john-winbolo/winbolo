@@ -6,15 +6,21 @@
 -- t=1800-2040. Refuel picked base #7 (125,137) with live pill #14 at
 -- (125,138) reaching the pad (padhit{#14 reaches: 1.0 <= 8.71}). Danger only
 -- added to the cost, so the tank sat on the base at armour 0-5 for 240 ticks.
--- With the knob on, a base a live hostile/neutral pill reaches is not a
--- refuel pick, in both refuel paths:
+-- Andrew 2026-12-05 correction: only a live hostile/neutral pill DIRECTLY
+-- BESIDE the base (Chebyshev <= 1) rejects it; a pill farther off that still
+-- reaches the pad only costs danger (the first version rejected every base
+-- in fire range, so on Bob's Country Bunker HELM never refuelled).
+-- With the knob on, a base with such a pill beside it is not a refuel pick,
+-- in both refuel paths:
 --   * pool 1 (build/step_eval_queue + finalize_pools), the cost_cache row
---     gets _reject = "padhit{...}";
+--     gets _reject = "padadj{...}";
 --   * nearest_resupply_base (eval_refuel through fill_pool_cache), the
---     candidate gets score -1 and reject "padhit{...}".
--- Checks: the padhit base is rejected and the other base is picked; every
--- base hit -> no pick; a dead pill or a pill in a tank does not reject; knob
--- off gives the old pick; a neutral base beside a pill is still a
+--     candidate gets score -1 and reject "padadj{...}".
+-- Checks: hostile or neutral pill beside (side or diagonal) -> rejected and
+-- the other base is picked; pill at distance 2, or farther but in fire range
+-- -> not rejected; every base rejected -> no pick; a dead pill, a pill in a
+-- tank or a friendly pill does not reject; two pills beside -> lowest id;
+-- knob off gives the old pick; a neutral base beside a pill is still a
 -- capture_base pick (pool 3) with the knob on.
 -- No engine: path cost is 10 per Manhattan tile from the tank, the threat
 -- grids read 0.
@@ -68,8 +74,8 @@ local function log_has(pat)
 end
 
 -- Base #1 at (140,121), 6 tiles from the tank: the cheap one. Pill #14 one
--- tile south of it reaches its pad. Base #2 at (156,121), 10 tiles: no pill
--- within 8.71 of it (#14 is 16.03 away).
+-- tile south of it by default (opts.pmx/pmy move it). Base #2 at
+-- (156,121), 10 tiles: no pill beside it.
 local function mkworld(opts)
   opts = opts or {}
   local w = { tanks = {}, pills = {}, bases = {
@@ -78,10 +84,14 @@ local function mkworld(opts)
     [2] = { mx = 156, my = 121, owner = "friendly", health = 90,
             armour = 90, shells = 40, last_seen = 50150 },
   } }
-  w.pills[14] = { mx = 140, my = 122, owner = opts.pill_owner or "hostile",
+  w.pills[14] = { mx = opts.pmx or 140, my = opts.pmy or 122,
+                  owner = opts.pill_owner or "hostile",
                   health = opts.pill_hp or 8, in_tank = opts.in_tank }
   if opts.hit2 then
-    w.pills[15] = { mx = 156, my = 123, owner = "neutral", health = 5 }
+    w.pills[15] = { mx = 157, my = 122, owner = "neutral", health = 5 }
+  end
+  if opts.second then
+    w.pills[20] = { mx = 139, my = 120, owner = "hostile", health = 8 }
   end
   return w
 end
@@ -143,30 +153,56 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
   local st, err = run(mkworld())
   check(pname .. " knob off: runs", st ~= nil, err)
   check(pname .. " knob off: near padhit base #1 picked (old pick)", pick(st) == 1, pick(st))
-  check(pname .. " knob off: no padhit REJECT line", not log_has("REJECT padhit"),
-        log_has("REJECT padhit"))
+  check(pname .. " knob off: no padadj REJECT line", not log_has("REJECT padadj"),
+        log_has("REJECT padadj"))
   C.REFUEL_PADHIT_REJECT = KNOB
 
-  -- 2. Knob on: #1 rejected, #2 picked.
+  -- 2. Knob on: hostile pill beside #1 -> #1 rejected, #2 picked.
   st, err = run(mkworld())
   check(pname .. " knob on: runs", st ~= nil, err)
-  check(pname .. " knob on: base #2 picked", pick(st) == 2, pick(st))
+  check(pname .. " hostile beside: base #2 picked", pick(st) == 2, pick(st))
   if pname == "pool1" then
     local ce = st and st.cost_cache["1:1"]
-    check(pname .. " #1 row _reject padhit{#14 ...}",
-          ce and type(ce._reject) == "string" and ce._reject:find("^padhit{#14 reaches: 1%.0 <= 8%.71}$") ~= nil,
-          ce and ce._reject)
+    check(pname .. " #1 row _reject padadj{#14 beside base}",
+          ce and ce._reject == "padadj{#14 beside base}", ce and ce._reject)
     check(pname .. " #1 row cost INF", ce and ce.cost >= 1e29, ce and ce.cost)
   else
     check(pname .. " REFUEL_CAND REJECT line for #1",
-          log_has("^REFUEL_CAND base#1 @%(140,121%) REJECT padhit{#14 reaches: 1%.0 <= 8%.71}") ~= nil,
+          log_has("^REFUEL_CAND base#1 @%(140,121%) REJECT padadj{#14 beside base}$") ~= nil,
           LOG[1])
+  end
+
+  -- 2b. Neutral pill beside -> rejected too.
+  st = run(mkworld({ pill_owner = "neutral" }))
+  check(pname .. " neutral beside: base #2 picked", pick(st) == 2, pick(st))
+  -- 2c. Diagonal neighbour -> rejected.
+  st = run(mkworld({ pmx = 141, pmy = 122 }))
+  check(pname .. " hostile diagonal: base #2 picked", pick(st) == 2, pick(st))
+  -- 2d. Distance 2 (hostile) and 2 diagonal (neutral) -> not rejected.
+  st = run(mkworld({ pmy = 123 }))
+  check(pname .. " hostile at distance 2: #1 picked", pick(st) == 1, pick(st))
+  st = run(mkworld({ pmx = 142, pmy = 123, pill_owner = "neutral" }))
+  check(pname .. " neutral at Chebyshev 2: #1 picked", pick(st) == 1, pick(st))
+  -- 2e. In fire range but not beside (5 tiles, padhit) -> not rejected.
+  st = run(mkworld({ pmy = 126 }))
+  check(pname .. " hostile in fire range (5 tiles): #1 picked", pick(st) == 1, pick(st))
+  st = run(mkworld({ pmy = 126, pill_owner = "neutral" }))
+  check(pname .. " neutral in fire range (5 tiles): #1 picked", pick(st) == 1, pick(st))
+  -- 2f. Two pills beside -> the tag names the lowest id.
+  st = run(mkworld({ second = true }))
+  if pname == "pool1" then
+    local ce = st and st.cost_cache["1:1"]
+    check(pname .. " two beside: tag names #14", ce and ce._reject == "padadj{#14 beside base}",
+          ce and ce._reject)
+  else
+    check(pname .. " two beside: line names #14",
+          log_has("REJECT padadj{#14 beside base}") ~= nil, LOG[1])
   end
 
   -- 3. Every base hit: no refuel pick.
   st, err = run(mkworld({ hit2 = true }))
-  check(pname .. " all padhit: runs", st ~= nil, err)
-  check(pname .. " all padhit: no refuel pick", st and pick(st) == nil, pick(st))
+  check(pname .. " all rejected: runs", st ~= nil, err)
+  check(pname .. " all rejected: no refuel pick", st and pick(st) == nil, pick(st))
 
   -- 4. A dead pill, or a pill in a tank, does not reject.
   st = run(mkworld({ pill_hp = 0 }))
@@ -185,14 +221,14 @@ do
   local st, err = run_finalize(mkworld({ owner1 = "neutral" }), 1)
   check("capture: runs", st ~= nil, err)
   local pc3 = st and st.pool_cache and st.pool_cache[3]
-  check("capture: neutral padhit base #1 is the capture_base pick",
+  check("capture: neutral padadj base #1 is the capture_base pick",
         pc3 and pc3.goal and pc3.goal.kind == "capture_base" and pc3.goal.target_id == 1,
         pc3 and pc3.goal and (tostring(pc3.goal.kind) .. "#" .. tostring(pc3.goal.target_id)))
   local ce3 = st and st.cost_cache["3:1"]
   check("capture: pool-3 row has no reject", ce3 and not ce3._reject and ce3.cost < 1e29,
         ce3 and tostring(ce3._reject) .. "/" .. tostring(ce3.cost))
   check("capture: same base rejected as a refuel pick",
-        st and st.cost_cache["1:1"] and tostring(st.cost_cache["1:1"]._reject):find("^padhit") ~= nil)
+        st and st.cost_cache["1:1"] and tostring(st.cost_cache["1:1"]._reject):find("^padadj") ~= nil)
   check("capture: refuel picks base #2", pick(st) == 2, pick(st))
 end
 

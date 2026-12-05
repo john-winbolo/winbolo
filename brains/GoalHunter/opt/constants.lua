@@ -582,11 +582,17 @@ M.REFUEL_PAD_TANK_OFFSET = 0.7071
 -- REFUEL_PADHIT_REJECT (bug fix 2026-12-05, 20261205_025622 bot0 t=1800-2040):
 -- refuel picked base #7 (125,137) while live pill #14 at (125,138) reached the
 -- pad; danger added only ~125 to its cost, so the tank sat at armour 0-5 for
--- 240 ticks (base +5, pill -5). With the knob on, a base that a live hostile
--- or neutral pill reaches (refuel_pad_pill_reach, the padhit verdict) is
--- rejected as a REFUEL base, in both refuel scoring paths. When every known
--- base is hit, there is no refuel pick. Capturing a base (capture_base,
--- attack_base, base_steal) is not changed. false = the old cost-only rule;
+-- 240 ticks (base +5, pill -5). With the knob on, a base with a live, deployed
+-- hostile or neutral pill DIRECTLY BESIDE it (Chebyshev distance <= 1, the 8
+-- neighbours; goals.lua M.refuel_pad_pill_adjacent) is rejected as a REFUEL
+-- base, in both refuel scoring paths. Andrew 2026-12-05 correction: the first
+-- version rejected any base a pill could reach (fire range + 0.71). On Bob's
+-- Country Bunker every own base has a neutral pill in that range, so HELM
+-- never refuelled and sat at 0 shells from tick ~4000 (debug session
+-- 20261205_113852_1_shakedown_bcb). Now only an adjacent pill rejects; a pill
+-- farther off that still reaches the pad only adds danger cost. When every
+-- known base is rejected, there is no refuel pick. Capturing a base
+-- (capture_base, attack_base, base_steal) is not changed. false = the old cost-only rule;
 -- false in PRESETS.mast and PRESETS.keel.
 M.REFUEL_PADHIT_REJECT = true
 -- Danger/threat-term multiplier applied across goal cost formulas
