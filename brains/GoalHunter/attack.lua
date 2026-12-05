@@ -2812,6 +2812,7 @@ if gh_attack then
     t_swamp        = C.T_SWAMP,
     t_river        = C.T_RIVER,
     t_pillbox      = C.T_PILLBOX,
+    t_boat         = C.T_BOAT,      -- STANDOFF_NO_WATER (sweep arg 10)
     passable       = _passable,
     aim_offsets    = shield.AIM_OFFSETS_TILE_FIRE,
   })
@@ -4300,7 +4301,10 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
     local c_score, c_mx, c_my, c_deg = gh_attack.evaluate_pill_difficulty(
       pmx, pmy, step_deg, phase_not_opening,
       tmx or -1, tmy or -1, self_contrib, C.BLOCKER_MIN_LANE_BRAD or 0,
-      dbl and dbl.cov_excl or nil)
+      dbl and dbl.cov_excl or nil,
+      -- arg 10: C.STANDOFF_NO_WATER, the C sweep skips boat squares too
+      -- (river / deep sea are never passable there), as the Lua sweep below.
+      C.STANDOFF_NO_WATER and true or false)
     if BRAIN_DEBUG_MODE then
       -- Parity self-check (diagnostic only; never changes what is returned).
       -- Whole block is stripped from opt/, so production pays nothing even
@@ -4308,9 +4312,10 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
       M._parity_check(pill, world, scan_step, phase, state, tmx, tmy,
                       c_score, c_mx, c_my, c_deg, dbl)
     end
-    -- C.STANDOFF_NO_WATER: the C sweep has no boat rule, so a C winner on a
-    -- boat (or water) square falls through to the Lua sweep below, which
-    -- skips those squares and takes the next best spot.
+    -- C.STANDOFF_NO_WATER, belt and braces: the C sweep skips boat squares
+    -- itself (arg 10), so this only fires on an older exe that ignores the
+    -- arg. Then a C winner on a boat (or water) square falls through to the
+    -- Lua sweep below, which skips those squares and takes the next best spot.
     local c_water = c_mx >= 0 and ST.skip(state, "pill_eval_c", c_mx, c_my, pill, nil)
     if c_mx >= 0 and not c_water then
       return c_score, nil, { mx = c_mx, my = c_my, deg = c_deg, score = c_score }

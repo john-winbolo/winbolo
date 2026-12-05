@@ -1487,8 +1487,10 @@ M.STANDOFF_NO_WATER_PILL_HP = 3   -- RIVER allowed when pill health <= this (BOA
 -- all-water shell line to the pill); there it is the water_pen for RIVER,
 -- in score_standoff units (lower is better). The pill sweep (Lua and C),
 -- the Lua shield scorer and pill take v2 reject river at any health already.
--- The C shield scan (gh_shield scan_c) has no terrain score at all, so its
--- river winner for a nearly dead pill stays, with no penalty (a C change).
+-- The C shield scan (gh_shield scan_c args 27..30) applies the same rule:
+-- it skips boat / deep sea, and river while the pill health is above
+-- STANDOFF_NO_WATER_PILL_HP; a river candidate it keeps ranks by its shield
+-- total minus this penalty (shield score units, higher is better).
 -- Andrew approved 150 on 2026-12-05 (the value score_standoff always used).
 M.STANDOFF_RIVER_LOWHP_PENALTY = 150
 -- PT2_DOUBLE_TAKE_DISCOUNT: pool 6 (attack_pill) prices a pill lower when

@@ -191,6 +191,10 @@ typedef struct NaShieldStampCtx {
     /* Tunables — set by configure_scan(). */
     int     t_building;
     int     t_halfbuild;
+    /* Water terrain codes for knob STANDOFF_NO_WATER (scan_c args 27..30). */
+    int     t_river;
+    int     t_boat;
+    int     t_deepsea;
     uint8_t non_build[16];      /* non_build[tt] = 1 if non-buildable terrain */
     float   approach_offset;
     float   blocker_min_dist;
@@ -779,6 +783,9 @@ static void reset_ctx_state(lua_State *L, NaShieldStampCtx *ctx) {
      * initializers so a reconfigure starts from a known baseline. */
     ctx->t_building       = 1;
     ctx->t_halfbuild      = 2;
+    ctx->t_river          = 1;   /* constants.lua T_RIVER   */
+    ctx->t_boat           = 9;   /* constants.lua T_BOAT    */
+    ctx->t_deepsea        = 10;  /* constants.lua T_DEEPSEA */
     memset(ctx->non_build, 0, sizeof(ctx->non_build));
     ctx->approach_offset  = 1.5f;
     ctx->blocker_min_dist = 1.0f;
@@ -822,6 +829,9 @@ static int l_configure_scan(lua_State *L) {
 
     READ_INT("T_BUILDING",  ctx->t_building);
     READ_INT("T_HALFBUILD", ctx->t_halfbuild);
+    READ_INT("T_RIVER",     ctx->t_river);
+    READ_INT("T_BOAT",      ctx->t_boat);
+    READ_INT("T_DEEPSEA",   ctx->t_deepsea);
     READ_FLT("APPROACH_OFFSET",   ctx->approach_offset);
     READ_FLT("BLOCKER_MIN_DIST",  ctx->blocker_min_dist);
     READ_DBL("SCORE_PER_SLOT",    ctx->score_per_slot);
@@ -907,6 +917,14 @@ int naShieldOutgoingPillBlocks(const uint8_t *pill_map,
 int naShieldPillCoverWalls(int health) {
     if (health <= 0) return 0;
     return health / 5;
+}
+
+int naShieldStandoffWaterClass(int tt, int pill_hp, int hp_max,
+                               int t_river, int t_boat, int t_deepsea) {
+    if (tt == t_boat || tt == t_deepsea) return NA_SHIELD_WATER_REJECT;
+    if (tt == t_river)
+        return (pill_hp > hp_max) ? NA_SHIELD_WATER_REJECT : NA_SHIELD_WATER_RIVER;
+    return NA_SHIELD_WATER_LAND;
 }
 
 int naShieldPillSlotClass(const uint8_t *pill_map, const uint8_t *pill_walls,
@@ -1062,6 +1080,9 @@ static void score_one_aim(lua_State *L,
  *                    -- owner_int: 0=hostile/neutral, 1=friendly
  *   approach_mx, approach_my,
  *   no_builder
+ *   [, 13..26: see the arg reads below]
+ *   [, no_water, pill_hp, no_water_pill_hp, river_penalty]  -- 27..30,
+ *                    -- knob STANDOFF_NO_WATER (absent/false = off)
  * ) -> flat result table or nil
  *
  * Result layout (all values 1-based in table):
@@ -1188,6 +1209,19 @@ static int l_scan_c(lua_State *L) {
         memset(pill_walls, 0, sizeof(pill_walls));
     }
     const uint8_t *walls_arg = walls_mode ? pill_walls : NULL;
+
+    /* Knob STANDOFF_NO_WATER (args 27..30, optional): 27 = knob on, 28 = the
+     * target pill's health (standoff_terrain.pill_hp), 29 =
+     * STANDOFF_NO_WATER_PILL_HP, 30 = STANDOFF_RIVER_LOWHP_PENALTY. With it
+     * on, the best-pick below skips a candidate on a boat or deep sea square,
+     * or on a river square while the pill health is above arg 29, and ranks a
+     * river candidate it keeps by its total minus arg 30. Every candidate is
+     * still scored, so the neighbour chains are as before. Off (or absent):
+     * no terrain is read and the pick is exactly as before. */
+    int    nw_on      = lua_toboolean(L, 27);
+    int    nw_pill_hp = nw_on ? (int)luaL_optinteger(L, 28, 15) : 0;
+    int    nw_hp_max  = nw_on ? (int)luaL_optinteger(L, 29, 3)  : 0;
+    double nw_pen     = nw_on ? luaL_optnumber(L, 30, 150.0)    : 0.0;
 
     /* Publish to ctx so run_nb_for_cand can weight friendly-pill blockers. */
     memcpy(ctx->pill_map, pill_map, sizeof(pill_map));
@@ -1362,11 +1396,34 @@ static int l_scan_c(lua_State *L) {
     /* ── Find best candidate ──────────────────────────────────────── */
     int    best_ci    = -1;
     double best_total = -1.0;
-    for (int ci = 0; ci < n_cands; ci++) {
-        if (nb_results[ci].best_aim > 0 &&
-            nb_results[ci].best_total > best_total) {
-            best_total = nb_results[ci].best_total;
-            best_ci    = ci;
+    if (!nw_on) {
+        for (int ci = 0; ci < n_cands; ci++) {
+            if (nb_results[ci].best_aim > 0 &&
+                nb_results[ci].best_total > best_total) {
+                best_total = nb_results[ci].best_total;
+                best_ci    = ci;
+            }
+        }
+    } else {
+        /* STANDOFF_NO_WATER: the same gate (an aim, total > -1), then the
+         * terrain rule; a kept river candidate ranks by total - penalty.
+         * With no river candidate this is the pick above, minus the
+         * rejected squares. */
+        for (int ci = 0; ci < n_cands; ci++) {
+            if (nb_results[ci].best_aim <= 0 ||
+                nb_results[ci].best_total <= -1.0) continue;
+            const ScanCand *c = &ctx->scan_buf[ci].cand;
+            int wc = naShieldStandoffWaterClass(naThreatRawTT(L, c->mx, c->my),
+                                                nw_pill_hp, nw_hp_max,
+                                                ctx->t_river, ctx->t_boat,
+                                                ctx->t_deepsea);
+            if (wc == NA_SHIELD_WATER_REJECT) continue;
+            double rank = nb_results[ci].best_total;
+            if (wc == NA_SHIELD_WATER_RIVER) rank -= nw_pen;
+            if (best_ci < 0 || rank > best_total) {
+                best_total = rank;
+                best_ci    = ci;
+            }
         }
     }
 

@@ -366,6 +366,24 @@ function M.lgm_trip(state, info, mx, my)
     out = cpf_lgm_travel_ticks_map(tmx, tmy, mx, my, mx, my,
                                    C.BUILDER_POOL_LGM_MAX_TICKS or 2000,
                                    C.BUILDER_POOL_LGM_STUCK_TICKS or 150)
+    -- The walk above starts the man on the CENTRE of the tank's square. The
+    -- engine puts him down at the tank's own world position, moved 16 WU
+    -- toward the job (lgm.c lgmApplyStartOffset, danger.lgm_start_pos). The
+    -- walk is a greedy straight line with a per-axis slide, so near a pocket
+    -- in the buildings the start point inside the square decides whether he
+    -- gets through. 20261204_221649 bot1 t=8322-8349: tank on (113,112), job
+    -- (117,121). From the centre he walked into the crater (115,115) with
+    -- buildings south and east and stuck; from where the engine puts him
+    -- down he arrived in about 204 ticks. So before calling the job
+    -- unreachable, walk it again from the real start. A walk that already
+    -- succeeded keeps its number.
+    if (out == nil or out < 0) and type(cpf_lgm_travel_ticks) == "function" then
+      local sx, sy = danger.lgm_start_pos(info, mx, my)
+      out = cpf_lgm_travel_ticks(sx, sy, mx * 256 + 128, my * 256 + 128,
+                                 mx, my,
+                                 C.BUILDER_POOL_LGM_MAX_TICKS or 2000,
+                                 C.BUILDER_POOL_LGM_STUCK_TICKS or 150)
+    end
     if out == nil or out < 0 then return nil end
     if out == 0 then out = near end
   end

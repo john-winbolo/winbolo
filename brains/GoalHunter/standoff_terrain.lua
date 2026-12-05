@@ -31,6 +31,7 @@ local REJECT = {
 local function pill_hp(pill)
   return (pill and pill.health) or C.PILLS_MAX_HEALTH or 15
 end
+M.pill_hp = pill_hp   -- attack_shield.lua passes it to the C shield scan
 
 -- Returns rejected (bool), tt (terrain read, nil when the knob is off).
 function M.water_spot_rejected(mx, my, pill)
