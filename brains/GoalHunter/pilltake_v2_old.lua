@@ -1041,11 +1041,33 @@ function M.world_inp(world, C, U, PC, cpf, inp, no_builder)
     if inp.env.pill_on(mx, my) then return false end
     return true
   end
+  -- C.SHIELD_SLOT_FIXES (2026-12-05): no slot on a base square (the map
+  -- holds a base as T_ROAD; the engine refuses a build there). The base
+  -- squares are read once here: base_keys (a set) for the Lua test, and
+  -- the same keys as a list for the C copy (c_std.base_keys).
+  local base_keys, base_list = nil, nil
+  if C.SHIELD_SLOT_FIXES then
+    base_keys, base_list = {}, { n = 0 }
+    local keys = {}
+    for k in pairs(world.base_at or {}) do
+      if type(k) == "number" then keys[#keys + 1] = k end
+    end
+    table.sort(keys)
+    for _, k in ipairs(keys) do
+      base_keys[k] = true
+      base_list.n = base_list.n + 1
+      base_list[base_list.n] = k
+    end
+  end
   inp.buildable = function(mx, my)
     if no_builder then return false end
     local tt = U.ttype(mx, my)
-    return tt ~= C.T_DEEPSEA and tt ~= C.T_RIVER and tt ~= C.T_SWAMP and
-           tt ~= C.T_PILLBOX and tt ~= C.T_REFBASE and tt ~= C.T_BOAT
+    if tt == C.T_DEEPSEA or tt == C.T_RIVER or tt == C.T_SWAMP or
+       tt == C.T_PILLBOX or tt == C.T_REFBASE or tt == C.T_BOAT then
+      return false
+    end
+    if base_keys and base_keys[my * C.MAP_W + mx] then return false end
+    return true
   end
   -- PT2_C_STANDABLE: the tables for the C copy of the four square tests
   -- above (gh_pt2_old.c). The C does a test itself only while inp's function is
@@ -1059,7 +1081,12 @@ function M.world_inp(world, C, U, PC, cpf, inp, no_builder)
       in_map    = rawequal(U.in_map, N.in_map) and inp.in_map or nil,
       stay_in   = rawequal(U.stay_in, N.stay_in) and U.stay_rects and inp.stay_in or nil,
       standable = same_tt and rawequal(U.is_water, N.is_water) and inp.standable or nil,
-      buildable = same_tt and inp.buildable or nil,
+      -- SHIELD_SLOT_FIXES: gh_pt2_old.c has no base test, so there
+      -- buildable stays Lua (nil). gh_pt2_v2.c reads bld_base (the same
+      -- function) with base_keys and does the base test itself.
+      buildable = same_tt and not base_list and inp.buildable or nil,
+      bld_base  = same_tt and base_list and inp.buildable or nil,
+      base_keys = base_list,
       cost      = cost_land,
       water     = no_boat and { n = 3, C.T_RIVER, C.T_DEEPSEA, C.T_BOAT }
                           or { n = 2, C.T_RIVER, C.T_DEEPSEA },

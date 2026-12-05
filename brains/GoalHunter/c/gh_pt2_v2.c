@@ -118,6 +118,7 @@ int brainPathfinderLgmTravelTicksMap(BrainPathfinder *pf,
 #define PT2_TT_N          64    /* inp.c_std.cost keys 0 .. 63 */
 #define PT2_STD_LIST      8     /* inp.c_std.water / nobuild: at most 8 */
 #define PT2_STAY_MAX      32    /* inp.c_std.rects: at most 32 */
+#define PT2_BASE_MAX      64    /* inp.c_std.base_keys: at most 64 */
 #define PT2_MAXRADII      16
 #define WS_MAXK           8     /* the wall search: at most 8 blockers */
 
@@ -1166,6 +1167,9 @@ struct St {
     unsigned char std_ok[PT2_TT_N];
     double nb[PT2_STD_LIST]; int nb_n;
     int    no_builder;
+    /* SHIELD_SLOT_FIXES (c_std.bld_base + c_std.base_keys): no slot on
+     * these base squares (key my * 256 + mx) */
+    double bk[PT2_BASE_MAX]; int bk_n;
     double st_r[4 * PT2_STAY_MAX]; int st_n;
     /* shells */
     double ts_s1, ts_slast, ts_step, ts_hit;
@@ -1458,6 +1462,11 @@ static int buildable(Ev *e, double mx, double my) {
     if (e->no_builder) return 0;
     double tt = ttype(e, mx, my);
     for (int i = 0; i < e->nb_n; i++) if (tt == e->nb[i]) return 0;
+    /* SHIELD_SLOT_FIXES: a base square (bk_n = 0 with the knob off) */
+    if (e->bk_n > 0) {
+        double key = my * 256 + mx;
+        for (int i = 0; i < e->bk_n; i++) if (key == e->bk[i]) return 0;
+    }
     return 1;
 }
 
@@ -5846,6 +5855,7 @@ static void std_setup__p(Ev *e) {
     lua_State *L = e->L;
     int t0 = lua_gettop(L);
     e->n_map = e->n_stay = e->n_std = e->n_bld = 0;
+    e->bk_n = 0;
     lua_getfield(L, S_INP, "c_std");
     if (!lua_istable(L, -1)) { lua_settop(L, t0); return; }
     int t = lua_gettop(L);
@@ -5878,6 +5888,15 @@ static void std_setup__p(Ev *e) {
         }
     }
     int ok_bld = std_list(L, t, "nobuild", e->nb, PT2_STD_LIST, &e->nb_n);
+    /* SHIELD_SLOT_FIXES: c_std.bld_base names inp.buildable when it also
+     * tests the base squares in c_std.base_keys (pilltake_v2_old.world_inp
+     * then leaves c_std.buildable nil for gh_pt2_old.c). */
+    e->bk_n = 0;
+    lua_getfield(L, t, "bld_base");
+    int bld_base = !lua_isnil(L, -1) && lua_rawequal(L, -1, S_BUILDABLE);
+    lua_pop(L, 1);
+    if (bld_base && ok_bld) ok_bld = std_list(L, t, "base_keys", e->bk, PT2_BASE_MAX, &e->bk_n);
+    if (!ok_bld) e->bk_n = 0;
     lua_getfield(L, t, "no_builder");
     e->no_builder = lua_toboolean(L, -1);
     lua_pop(L, 1);
@@ -5914,7 +5933,7 @@ static void std_setup__p(Ev *e) {
     e->n_map = on[0];
     e->n_stay = on[1] && ok_stay;
     e->n_std = on[2] && ok_std;
-    e->n_bld = on[3] && ok_bld;
+    e->n_bld = (on[3] || bld_base) && ok_bld;
     lua_settop(L, t0);
 }
 static void std_setup(Ev *e) { PB(P_std_setup); std_setup__p(e); PE(); }
@@ -6618,6 +6637,8 @@ static uint64_t pc_csig(Ev *e, int world) {
     for (size_t i = world ? 2 : 0; i < sizeof(v) / sizeof(v[0]); i++) cs_add(&h, v[i]);
     for (int i = 0; i < PT2_TT_N; i++) cs_add(&h, e->std_ok[i]);
     for (int i = 0; i < e->nb_n; i++) cs_add(&h, e->nb[i]);
+    cs_add(&h, e->bk_n);
+    for (int i = 0; i < e->bk_n; i++) cs_add(&h, e->bk[i]);
     for (int i = 0; i < 4 * e->st_n; i++) cs_add(&h, e->st_r[i]);
     if (world) return h;
     /* PT2_DG_KCAP / PT2_DG_TRIES: a capped pass keeps its own plans */

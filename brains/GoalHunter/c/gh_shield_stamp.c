@@ -227,6 +227,12 @@ typedef struct NaShieldStampCtx {
     uint8_t    pill_walls_mode;
     uint8_t    pill_walls[17 * 17];
 
+    /* Knob SHIELD_SLOT_FIXES (scan_c arg 31): base_sq[ci] = 1 on a base
+     * square (lgm_cache_idx box round the pill). No potential slot goes
+     * there: the brain map holds a base as road and the engine refuses a
+     * build on it. Set by l_scan_c (all 0 without arg 31). */
+    uint8_t    base_sq[17 * 17];
+
     /* Per-scan candidate scoring buffer. memset at the top of every
      * l_scan_c so prior content is overwritten before any read. */
     ScanResult scan_buf[SCAN_MAX_CANDS];
@@ -982,6 +988,12 @@ static int in_outgoing(const OutgoingSet *os, int8_t dx, int8_t dy) {
     return 0;
 }
 
+/* SHIELD_SLOT_FIXES: 1 when (dx, dy) from the pill is a base square. */
+static int naShieldBaseSq(const NaShieldStampCtx *ctx, int dx, int dy) {
+    int ci = lgm_cache_idx(dx, dy);
+    return ci >= 0 && ctx->base_sq[ci];
+}
+
 /* Score one aim for one candidate using stamp tiles.
  * Returns 1 if this aim is usable (not blocked), 0 if blocked.
  * approach_mx/my = LGM dispatch origin for reachability check.
@@ -1078,7 +1090,8 @@ static void score_one_aim(lua_State *L,
                 res->actual.dy[res->actual.n] = dy;
                 res->actual.n++;
             }
-        } else if (!no_builder && !ctx->non_build[tt & 0x0F]) {
+        } else if (!no_builder && !ctx->non_build[tt & 0x0F]
+                   && !naShieldBaseSq(ctx, dx, dy)) {
             /* Potentially buildable — check LGM reachability */
             if (lgm_reachable(L, ctx, lgm_reach, approach_mx, approach_my,
                               tx, ty, pmx, pmy)) {
@@ -1106,6 +1119,8 @@ static void score_one_aim(lua_State *L,
  *   [, 13..26: see the arg reads below]
  *   [, no_water, pill_hp, no_water_pill_hp, river_penalty]  -- 27..30,
  *                    -- knob STANDOFF_NO_WATER (absent/false = off)
+ *   [, base_sq]      -- 31: flat {mx1,my1, ...} base squares, knob
+ *                    -- SHIELD_SLOT_FIXES (absent/nil = off)
  * ) -> flat result table or nil
  *
  * Result layout (all values 1-based in table):
@@ -1245,6 +1260,20 @@ static int l_scan_c(lua_State *L) {
     int    nw_pill_hp = nw_on ? (int)luaL_optinteger(L, 28, 15) : 0;
     int    nw_hp_max  = nw_on ? (int)luaL_optinteger(L, 29, 3)  : 0;
     double nw_pen     = nw_on ? luaL_optnumber(L, 30, 150.0)    : 0.0;
+
+    /* Knob SHIELD_SLOT_FIXES (arg 31, optional): a flat {mx1,my1, ...}
+     * array of base squares. score_one_aim makes none of them a potential
+     * slot. Absent or nil: no square is marked, the scan is as before. */
+    memset(ctx->base_sq, 0, sizeof(ctx->base_sq));
+    if (lua_gettop(L) >= 31 && lua_istable(L, 31)) {
+        int blen = (int)lua_rawlen(L, 31);
+        for (int i = 1; i <= blen - 1; i += 2) {
+            lua_rawgeti(L, 31, i);   int tx = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+            lua_rawgeti(L, 31, i+1); int ty = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+            int ci = lgm_cache_idx(tx - pmx, ty - pmy);
+            if (ci >= 0) ctx->base_sq[ci] = 1;
+        }
+    }
 
     /* Publish to ctx so run_nb_for_cand can weight friendly-pill blockers. */
     memcpy(ctx->pill_map, pill_map, sizeof(pill_map));

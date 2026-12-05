@@ -414,9 +414,16 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
               tt ~= C.T_DEEPSEA and tt ~= C.T_RIVER and
               tt ~= C.T_SWAMP   and tt ~= C.T_PILLBOX and
               tt ~= C.T_REFBASE and tt ~= C.T_BOAT
+            -- C.SHIELD_SLOT_FIXES: a base square is no slot (the map holds a
+            -- base as T_ROAD; the engine refuses a build on it).
+            local on_base = C.SHIELD_SLOT_FIXES and world and world.base_at
+                            and world.base_at[tmy * C.MAP_W + tmx] and true or false
+            if on_base then buildable = false end
             if no_builder then buildable = false end
             if not buildable then
-              dbgadd(tmx, tmy, "skip", no_builder and "no builder (LGM dead/unavailable)" or string.format("not buildable (terrain tt=%d)", tt))
+              dbgadd(tmx, tmy, "skip", no_builder and "no builder (LGM dead/unavailable)"
+                or (on_base and "not buildable (base)")
+                or string.format("not buildable (terrain tt=%d)", tt))
             else
               local reachable = true
               if math.abs(tmx - origin_mx) + math.abs(tmy - origin_my) > 1 then
@@ -856,6 +863,23 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
       end
     end
 
+    -- C.SHIELD_SLOT_FIXES (scan_c arg 31): the base squares in the scan's
+    -- 17x17 box round the pill, flat {mx1,my1, ...}; no slot goes there.
+    -- nil = off (an older exe ignores the arg).
+    local base_sq = nil
+    if C.SHIELD_SLOT_FIXES and world.base_at then
+      base_sq = {}
+      for k in pairs(world.base_at) do
+        if type(k) == "number" then
+          local bx, by = k % C.MAP_W, math.floor(k / C.MAP_W)
+          if math.abs(bx - pmx) <= 8 and math.abs(by - pmy) <= 8 then
+            base_sq[#base_sq + 1] = bx
+            base_sq[#base_sq + 1] = by
+          end
+        end
+      end
+    end
+
     local r = gh_shield.scan_c(
       pmx, pmy, pill_wx, pill_wy,
       standoff_deg, sx, sy, R,
@@ -873,7 +897,8 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
       -- STANDOFF_NO_WATER_PILL_HP; a river candidate it keeps ranks by its
       -- total minus STANDOFF_RIVER_LOWHP_PENALTY.
       C.STANDOFF_NO_WATER and true or false, ST.pill_hp(pill),
-      C.STANDOFF_NO_WATER_PILL_HP or 3, C.STANDOFF_RIVER_LOWHP_PENALTY or 150)
+      C.STANDOFF_NO_WATER_PILL_HP or 3, C.STANDOFF_RIVER_LOWHP_PENALTY or 150,
+      base_sq)                              -- arg 31: SHIELD_SLOT_FIXES (nil = off)
 
     -- C.STANDOFF_NO_WATER, belt and braces: scan_c applies the rule itself
     -- (args 27..30), so this only fires on an older exe whose scan_c ignores

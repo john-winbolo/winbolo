@@ -1445,6 +1445,20 @@ M.HAUL_SPLIT_AIM_HOLD_EARLIER = true
 -- built blocker pill on a 3-hp pill, killed by a tank. Log: AIM_COOL.
 -- false = the old 0.65 gate. KEEL / MAST: false.
 M.PT2_AIM_COOL_BY_BLOCKERS = true
+-- SHIELD_SLOT_FIXES (Andrew, 2026-12-05, HELM): three fixes for a take's
+-- shield / blocker slots. (1) A base square is not a slot: the brain map
+-- holds a base as T_ROAD, so the terrain tests passed it, and the engine
+-- refuses a build there (attack_shield.lua score_aim, gh_shield scan_c arg
+-- 31, pilltake_v2_old.world_inp inp.buildable and gh_pt2_v2.c buildable,
+-- attack.lua build_walls queue). (2) builder.lua: the wall dispatch never
+-- sends the builder to a base square (log BUILDER_WALL_SKIP why=base, once
+-- per square). (3) builder.lua: a carried pill for the take's own
+-- wall_shield slot is not stopped by our own blitz line (the line from our
+-- spot to the target pill); ally lines still count. Debug session
+-- 20261205_025622_1_helm_vs_mast_bcb bot1 t=12164..12415: slot (102,131)
+-- was our base, 250 ticks of BUILD dispatches, then replan. false = the old
+-- rules. KEEL / MAST: false.
+M.SHIELD_SLOT_FIXES = true
 M.AIM_COOL_WALL_POINTS = 5
 M.AIM_COOL_PILL_POINTS = 15
 M.AIM_COOL_FULL_POINTS = 15
@@ -9475,6 +9489,8 @@ M.PRESETS = {
     HAUL_SPLIT_AIM_HOLD_EARLIER = false,
     -- 2026-12-05: blockers do not cut the anger cool-down wait (old 0.65 gate).
     PT2_AIM_COOL_BY_BLOCKERS = false,
+    -- 2026-12-05: a base square can be a shield slot; own blitz line stops a pill blocker (old rules).
+    SHIELD_SLOT_FIXES = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
@@ -10026,6 +10042,7 @@ M.PRESETS.mast = {
   HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
+  SHIELD_SLOT_FIXES                 = false,  -- 2.2.1: a base square could be a shield slot
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot

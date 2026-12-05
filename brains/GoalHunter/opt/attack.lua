@@ -8517,6 +8517,13 @@ local function update_attack_substate_body(goal, state, world, info)
         idx = idx + 1
         goal._wall_build_last_progress = now
         goal._wall_idx_started = nil
+      elseif C.SHIELD_SLOT_FIXES and world.base_at
+             and world.base_at[target.my * C.MAP_W + target.mx] then
+        -- C.SHIELD_SLOT_FIXES: a base square is no slot (the engine refuses
+        -- a build there); pass it over, as a slot already done.
+        idx = idx + 1
+        goal._wall_build_last_progress = now
+        goal._wall_idx_started = nil
       elseif PC.slot_done(world, target.mx, target.my, tt) then
         if tt ~= C.T_BUILDING and tt ~= C.T_HALFBUILD and tt ~= C.T_PILLBOX then
           local sp = PC.pill_on_square(world, target.mx, target.my)

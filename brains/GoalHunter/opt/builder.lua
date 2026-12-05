@@ -1767,7 +1767,23 @@ M._decide_inner = function(state, world, info, now)
     local on_pill = require("pill_cover").pill_on_square(world, wx, wy)
     if on_pill and BRAIN_DEBUG_MODE then
     end
-    if wtt ~= C.T_BUILDING and wtt ~= C.T_HALFBUILD and not on_pill then
+    -- C.SHIELD_SLOT_FIXES: never on a base square either. The brain map
+    -- holds a base as T_ROAD, and the engine refuses a build there, so the
+    -- builder would be sent every tick and never leave (debug session
+    -- 20261205_025622_1_helm_vs_mast_bcb bot1 t=12164..12415). The slot is
+    -- passed over as with a pill on it; attack.lua's build_walls queue moves
+    -- to the next one. Logged once per square.
+    local on_base = C.SHIELD_SLOT_FIXES and world.base_at
+                    and world.base_at[wy * C.MAP_W + wx] and true or false
+    if on_base then
+      local seen = state._wall_base_skip_seen
+      if not seen then seen = {}; state._wall_base_skip_seen = seen end
+      local k = wy * C.MAP_W + wx
+      if not seen[k] then
+        seen[k] = true
+      end
+    end
+    if wtt ~= C.T_BUILDING and wtt ~= C.T_HALFBUILD and not on_pill and not on_base then
       local cost = b.mode == "base_shield" and C.BASE_SHIELD_BUILD_COST
                                              or C.WALL_SHIELD_BUILD_COST
       -- Check for angry pills close to the wall tile — if a pill has woken up
@@ -1851,6 +1867,17 @@ M._decide_inner = function(state, world, info, now)
       if can_pbox then
         local sq = require("squad")
         local bl = sq.blitz_shot_lines(state, world, now, info.player_number)
+        -- C.SHIELD_SLOT_FIXES: our own line (who = "self": our spot -> the
+        -- target pill) does not count for the take's own shield slot. A
+        -- slot next to the pill is almost always on it, and the planned shot
+        -- from the aim point passes beside the blocker. Ally lines still count.
+        if bl and C.SHIELD_SLOT_FIXES then
+          local kept = {}
+          for _, ln in ipairs(bl) do
+            if ln.who ~= "self" then kept[#kept + 1] = ln end
+          end
+          bl = (#kept > 0) and kept or nil
+        end
         local hit = bl and sq.tile_on_blitz_line(world, bl, wx, wy, now)
         if hit then
           can_pbox = false
