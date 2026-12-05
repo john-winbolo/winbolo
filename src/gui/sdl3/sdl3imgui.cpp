@@ -102,6 +102,7 @@ extern "C" {
 #include "glyphs.h"
 #include "ping_overlay.h"
 #include "scenario_panel_draw.h" /* the shared drawer behind the scenario panel */
+#include "scenario_panel_arrow.h" /* SCN_PANEL_WORLD_PER_SQUARE, the needle_to targets */
 #include "../scn_panel_prefs.h"  /* pop-out rows and the lost-window rule */
 #include "dialogs/imgui_keycap.h"
 /* The lobby's visibility value renderer and the preset table, so the
@@ -8503,6 +8504,39 @@ static const char *scnPanelPlayerName(void *ctx, uint8_t slot) {
     return name;
 }
 
+/* The way the view on screen faces, radians clockwise from north, for the
+   panel's rose and needles: 0 for the classic view, which is north-up. */
+static float scnPanelViewYaw(void) {
+#if defined(WINBOLO_SCENE3D)
+    const Scene3dView *scene = sdl3DrawScene3dView();
+    if (scene != nullptr) {
+        const Scene3dCamera *cam = scene3dViewCamera(scene);
+        if (cam != nullptr) return cam->yaw;
+    }
+#endif
+    return 0.0f;
+}
+
+/* Fill in what every panel drawn now shares: the names, the clock, the
+   view's yaw and where the player's tank is for a needle_to to point from.
+   The caller sets scale, alpha and tiles, which depend on where it draws. */
+static void scnPanelEnvFill(ClientSim *cs, ScnPanelDrawEnv *env) {
+    float mx = 0.0f, my = 0.0f;
+
+    memset(env, 0, sizeof(*env));
+    env->playerName = scnPanelPlayerName;
+    env->ctx        = nullptr;
+    /* The tick a ClientSim last heard from the server — the clock the
+       scenario counted its timer's tick on. */
+    env->tick       = clientSimGetLastServerTick(cs);
+    env->yaw        = scnPanelViewYaw();
+    /* The map squares come back with the place inside the square as the
+       fraction, so a world unit is a 256th of one. */
+    env->haveSelf   = clientSimGetMyTankMapPosF(cs, &mx, &my);
+    env->selfX      = mx * (float)SCN_PANEL_WORLD_PER_SQUARE;
+    env->selfY      = my * (float)SCN_PANEL_WORLD_PER_SQUARE;
+}
+
 /* The list the scenario panel shows, or NULL when there is nothing to show:
    no ClientSim, no list, or a list the scenario cleared. */
 static const ScnPanelList *scnPanelShownList(ClientSim *cs) {
@@ -8530,11 +8564,7 @@ void sdl3ImguiScnPanelDraw(struct ClientSim *cs, float originX, float originY,
     }
 
     ScnPanelDrawEnv env;
-    env.playerName = scnPanelPlayerName;
-    env.ctx        = nullptr;
-    /* The tick a ClientSim last heard from the server — the clock the
-       scenario counted its timer's tick on. */
-    env.tick       = clientSimGetLastServerTick(cs);
+    scnPanelEnvFill(cs, &env);
     /* The scale the square is really being drawn at, which is the side it
        is on screen over the 128 units a list is written in. The game's zoom
        on its own would leave a resized window's drawing at the size it was. */
@@ -8543,6 +8573,19 @@ void sdl3ImguiScnPanelDraw(struct ClientSim *cs, float originX, float originY,
     env.tiles      = (void *)sdl3DrawGetTilesTexture();
     scnPanelDraw(list, originX, originY, &env);
 }
+
+#if defined(WINBOLO_SCENE3D)
+int sdl3ImguiScnNeedleTargets(struct ClientSim *cs,
+                              struct ScnPanelNeedleTarget *out, int max) {
+    int n = 0;
+    if (cs == nullptr || out == nullptr) return 0;
+    for (int owner = 0; owner < SCN_PANEL_OWNERS && n < max; owner++) {
+        n += scnPanelNeedleTargets(
+            clientSimGetScnPanelOf(cs, 0, (uint8_t)owner), out + n, max - n);
+    }
+    return n;
+}
+#endif
 
 /* -------------------------------------------------------
  * One scenario panel per script
@@ -10047,9 +10090,7 @@ static void renderScenarioPanelView(ClientSim *cs, int owner, int stack) {
         const ScnPanelList *list = scnPanelListOf(cs, owner);
         if (list != nullptr && list->count > 0) {
             ScnPanelDrawEnv env;
-            env.playerName = scnPanelPlayerName;
-            env.ctx        = nullptr;
-            env.tick       = clientSimGetLastServerTick(cs);
+            scnPanelEnvFill(cs, &env);
             env.scale      = side / (float)SCN_PANEL_UNITS;
             env.alpha      = (float)v.textPct / 100.0f;
             env.tiles      = (void *)sdl3DrawGetTilesTexture();
@@ -10199,9 +10240,7 @@ static void renderScenarioPanelPopOut(ClientSim *cs, int owner) {
     const ScnPanelList *list = scnPanelListOf(cs, owner);
     if (list != nullptr && list->count > 0 && side > 0.0f) {
         ScnPanelDrawEnv env;
-        env.playerName = scnPanelPlayerName;
-        env.ctx        = nullptr;
-        env.tick       = clientSimGetLastServerTick(cs);
+        scnPanelEnvFill(cs, &env);
         env.scale      = side / (float)SCN_PANEL_UNITS;
         env.alpha      = 1.0f;
         env.tiles      = (void *)tiles;

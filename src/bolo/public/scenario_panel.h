@@ -113,8 +113,24 @@ typedef enum {
     SCN_PANEL_OP_NAME   = 4,
     SCN_PANEL_OP_SPRITE = 5,
     SCN_PANEL_OP_BAR    = 6,
-    SCN_PANEL_OP_TIMER  = 7
+    SCN_PANEL_OP_TIMER  = 7,
+    SCN_PANEL_OP_ROSE   = 8,
+    SCN_PANEL_OP_NEEDLE = 9,
+    SCN_PANEL_OP_NEEDLE_TO = 10
 } ScnPanelOpcode;
+
+/* The highest opcode a list may hold. */
+#define SCN_PANEL_OP_LAST SCN_PANEL_OP_NEEDLE_TO
+
+/* A needle's bearing: 256ths of a turn clockwise from map north, the top of
+ * the map where y is smallest. 0 is north, 64 east, 128 south and 192 west.
+ * The client draws it turned by the view's own heading, so with the map
+ * north-up it points the way the bearing names. */
+#define SCN_PANEL_BEARING_STEPS 256
+
+/* A world unit is 1/256 of a map square, so a needle_to target is the
+ * square times this plus where in the square it is. */
+#define SCN_PANEL_WORLD_PER_SQUARE 256
 
 /* The palette. A script picks an index, so a skin or a dark mode maps
  * the sixteen entries rather than a script choosing RGB. Index 0 draws
@@ -218,6 +234,16 @@ typedef enum {
  *   sprite     5       x, y, tile                                      4
  *   bar        6       x, y, w, h, colour, value (u16), max (u16)      10
  *   timer      7       x, y, colour, size, align, mode, tick (u32)     11
+ *   rose       8       x, y, r, colour, north                          6
+ *   needle     9       x, y, r, colour, bearing                        6
+ *   needle_to  10      x, y, r, colour, wx (u16), wy (u16)             9
+ *
+ * rose, needle and needle_to are drawn by the client turned to the view:
+ * x, y is the middle and r the radius in panel units. A rose is a ring with
+ * a north mark in its north colour. A needle points along its bearing (see
+ * SCN_PANEL_BEARING_STEPS). A needle_to points from the player's own tank
+ * to the world point wx, wy, worked out by the client each frame, so one
+ * list serves every player who is sent it.
  *
  * tile is a tilenum.h id and fits a byte: the largest naming a slot on the
  * sheet is CRATER_MIDDLE at 188, and TANK_TRANSPARENT, the sentinel above
@@ -251,6 +277,9 @@ typedef struct {
         struct { uint8_t x, y, tile; } sprite;
         struct { uint8_t x, y, w, h, colour; uint16_t value, max; } bar;
         struct { uint8_t x, y, colour, size, align, mode; uint32_t tick; } timer;
+        struct { uint8_t x, y, r, colour, north; } rose;
+        struct { uint8_t x, y, r, colour, bearing; } needle;
+        struct { uint8_t x, y, r, colour; uint16_t wx, wy; } needleTo;
     } u;
 } ScnPanelItem;
 
@@ -303,6 +332,12 @@ uint16_t scnPanelWireCount(const ScnPanelList *list);
  * refused as an item of its own, since on the wire it would read as the
  * mark; a list reader checks this to refuse it with a clear reason. */
 int scnPanelIsSizeMark(const ScnPanelItem *item);
+
+/* The needle bearing for a way across the map, dx squares (or world units)
+ * east and dy south, rounded to the nearest of SCN_PANEL_BEARING_STEPS.
+ * Answers 0 and leaves *out alone when dx and dy are both 0, which is no
+ * way at all; 1 otherwise. */
+int scnPanelBearingOf(double dx, double dy, uint8_t *out);
 
 /* Every operand the layout spends one byte on has to fit one. */
 BOLO_STATIC_ASSERT(SCN_PANEL_UNITS <= 256, scn_panel_units_fit_a_byte);

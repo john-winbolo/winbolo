@@ -4407,6 +4407,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # list, the refusal each malformed list gets, the caps at their edges,
     # and a decoded list written back out and parsed again.
     tests/unit/test_scenario_panel.c
+    # The panel's rose, needle and needle_to: their bytes, refusals, and the
+    # bearing and view-turning arithmetic the client draws them with.
+    tests/unit/test_scenario_panel_arrow.c
     # The tablet UI's scenario panel square: its side and corner on a phone,
     # a tablet, and views too small for the full side.
     tests/unit/test_scenario_panel_slot.c
@@ -8575,6 +8578,8 @@ set(_unit_test_names
     scenario_lua_panel_words_and_numbers
     scenario_lua_panel_refusals
     scenario_lua_panel_large_size
+    scenario_lua_panel_arrows
+    scenario_lua_panel_arrow_refusals
     scenario_lua_presentation_targets
     scenario_lua_score_and_announce
     scenario_lua_announce_position
@@ -8869,6 +8874,8 @@ set(_unit_test_names
     scenario_panel_roundtrip
     scenario_panel_large_size
     scenario_panel_timer_text
+    scenario_panel_arrow_codec
+    scenario_panel_arrow_maths
     scenario_announce_remaining
     scenario_announce_position
     scenario_text_fit

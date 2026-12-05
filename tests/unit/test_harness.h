@@ -4804,6 +4804,11 @@ int run_scenario_lua_panel_builds_bytes(void);
 int run_scenario_lua_panel_words_and_numbers(void);
 int run_scenario_lua_panel_refusals(void);
 int run_scenario_lua_panel_large_size(void);
+/* The rose, needle and needle_to primitives from a script: the bytes they
+ * become, the bearing worked out from a vector, and what each is refused or
+ * raises for. */
+int run_scenario_lua_panel_arrows(void);
+int run_scenario_lua_panel_arrow_refusals(void);
 int run_scenario_lua_presentation_targets(void);
 int run_scenario_lua_score_and_announce(void);
 int run_scenario_lua_announce_position(void);
@@ -5248,6 +5253,11 @@ int run_scenario_panel_large_size(void);
 /* And the timer primitive's text: the tick difference the drawer turns into
  * minutes and seconds, held to exact strings with no renderer behind it. */
 int run_scenario_panel_timer_text(void);
+/* The turned primitives (test_scenario_panel_arrow.c): rose, needle and
+ * needle_to against hand-written bytes, their refusals and how many fit one
+ * list, and the bearing and view-turning arithmetic behind them. */
+int run_scenario_panel_arrow_codec(void);
+int run_scenario_panel_arrow_maths(void);
 /* And whether a scenario's announcement is still on screen, and for how
  * long — the other piece of the presentation's arithmetic with no renderer
  * in it. */

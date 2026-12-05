@@ -4,7 +4,7 @@
  */
 
 /*
- * The seven panel primitives, drawn with ImGui's 2D calls.
+ * The panel primitives, drawn with ImGui's 2D calls.
  *
  * One function per primitive, all of them working in panel units and
  * converting to pixels in one place — unitX/unitY below — so the mapping
@@ -24,6 +24,7 @@
 #include "imgui.h"
 
 #include "scenario_panel_draw.h"
+#include "scenario_panel_arrow.h" /* the rose and needles' angles */
 
 #include "../tiles.h"       /* TILE_FILE_X/Y — the classic sheet's own size,
                              * and TILE_SIZE_X/Y, one tile in it */
@@ -361,6 +362,107 @@ static void drawTimer(ImDrawList *dl, const ScnPanelDrawEnv *env,
                it->u.timer.colour, it->u.timer.size, it->u.timer.align, text);
 }
 
+/* ── The turned primitives ─────────────────────────────────────────────
+ * rose, needle and needle_to are drawn turned by the view's yaw, so north on
+ * the rose and the way a needle points agree with the picture the player is
+ * looking at. Their middle is (x, y) plus half a unit, the place a one-unit
+ * line from (x, y) starts, so a rose drawn here sits where the same rose
+ * built out of lines did. */
+
+/* The middle of a turned primitive, in pixels. */
+static ImVec2 turnedMiddle(const ScnPanelDrawEnv *env, float originX,
+                           float originY, uint8_t x, uint8_t y) {
+    return ImVec2(unitX(env, originX, (float)x + 0.5f),
+                  unitY(env, originY, (float)y + 0.5f));
+}
+
+/* A needle of length r pixels from the middle towards a screen angle, with
+ * its head a third of its length back and half that out to each side. */
+static void drawNeedleAt(ImDrawList *dl, const ScnPanelDrawEnv *env,
+                         ImVec2 mid, float r, ImU32 col, float screenAngle) {
+    float tipX, tipY, backX, backY, lx, ly, rx, ry;
+    float head = r / 3.0f;
+    float t    = strokeWidth(env);
+
+    scnArrowPoint(mid.x, mid.y, r, screenAngle, &tipX, &tipY);
+    scnArrowPoint(mid.x, mid.y, r - head, screenAngle, &backX, &backY);
+    /* Half the head's length out each side, square to the shaft. */
+    scnArrowPoint(backX, backY, head * 0.5f, screenAngle + SCN_ARROW_PI * 0.5f,
+                  &rx, &ry);
+    scnArrowPoint(backX, backY, head * 0.5f, screenAngle - SCN_ARROW_PI * 0.5f,
+                  &lx, &ly);
+    dl->AddLine(mid, ImVec2(tipX, tipY), col, t);
+    dl->AddLine(ImVec2(tipX, tipY), ImVec2(rx, ry), col, t);
+    dl->AddLine(ImVec2(tipX, tipY), ImVec2(lx, ly), col, t);
+}
+
+static void drawRose(ImDrawList *dl, const ScnPanelDrawEnv *env,
+                     float originX, float originY, const ScnPanelItem *it) {
+    ImU32  ring  = panelColour(env, it->u.rose.colour);
+    ImU32  north = panelColour(env, it->u.rose.north);
+    ImVec2 mid   = turnedMiddle(env, originX, originY, it->u.rose.x,
+                                it->u.rose.y);
+    float  r     = (float)it->u.rose.r * env->scale;
+
+    if (r <= 0.0f) return;
+    if (panelColourDraws(ring)) {
+        dl->AddCircle(mid, r, ring, 0, strokeWidth(env));
+    }
+    /* The N stands just inside the ring on its north side, its middle half
+       a small letter and two units in from the rim, so the rose draws
+       nothing past its radius however the view is turned and a script can
+       lay other items out round it. */
+    if (panelColourDraws(north)) {
+        ImFont *font = ImGui::GetFont();
+        if (font != NULL) {
+            float  height = textHeight(env, (uint8_t)SCN_PANEL_SIZE_SMALL);
+            float  reach  = r - (SCN_PANEL_TEXT_SMALL_UNITS * 0.5f + 2.0f) *
+                                    env->scale;
+            float  nx, ny;
+            ImVec2 size = font->CalcTextSizeA(height, FLT_MAX, 0.0f, "N");
+            scnArrowPoint(mid.x, mid.y, reach,
+                          scnArrowScreenAngle(0.0f, env->yaw), &nx, &ny);
+            dl->AddText(font, height,
+                        ImVec2(nx - size.x * 0.5f, ny - size.y * 0.5f), north,
+                        "N");
+        }
+    }
+}
+
+static void drawNeedle(ImDrawList *dl, const ScnPanelDrawEnv *env,
+                       float originX, float originY, const ScnPanelItem *it) {
+    ImU32 col = panelColour(env, it->u.needle.colour);
+    float r   = (float)it->u.needle.r * env->scale;
+
+    if (!panelColourDraws(col) || r <= 0.0f) return;
+    drawNeedleAt(dl, env,
+                 turnedMiddle(env, originX, originY, it->u.needle.x,
+                              it->u.needle.y),
+                 r, col,
+                 scnArrowScreenAngle(
+                     scnArrowBearingRadians(it->u.needle.bearing), env->yaw));
+}
+
+static void drawNeedleTo(ImDrawList *dl, const ScnPanelDrawEnv *env,
+                         float originX, float originY, const ScnPanelItem *it) {
+    ImU32 col = panelColour(env, it->u.needleTo.colour);
+    float r   = (float)it->u.needleTo.r * env->scale;
+    float bearing;
+
+    if (!panelColourDraws(col) || r <= 0.0f || !env->haveSelf) return;
+    /* Worked out from where the tank is on this frame, so the needle turns
+       as the player drives rather than when the next list arrives. On the
+       target itself there is no way to show. */
+    if (!scnArrowBearingTo(env->selfX, env->selfY, (float)it->u.needleTo.wx,
+                           (float)it->u.needleTo.wy, &bearing)) {
+        return;
+    }
+    drawNeedleAt(dl, env,
+                 turnedMiddle(env, originX, originY, it->u.needleTo.x,
+                              it->u.needleTo.y),
+                 r, col, scnArrowScreenAngle(bearing, env->yaw));
+}
+
 /* ── The list ───────────────────────────────────────────────────────── */
 
 void scnPanelDraw(const ScnPanelList *list, float originX, float originY,
@@ -394,6 +496,11 @@ void scnPanelDraw(const ScnPanelList *list, float originX, float originY,
             case SCN_PANEL_OP_SPRITE: drawSprite(dl, env, originX, originY, it); break;
             case SCN_PANEL_OP_BAR:    drawBar   (dl, env, originX, originY, it); break;
             case SCN_PANEL_OP_TIMER:  drawTimer (dl, env, originX, originY, it); break;
+            case SCN_PANEL_OP_ROSE:   drawRose  (dl, env, originX, originY, it); break;
+            case SCN_PANEL_OP_NEEDLE: drawNeedle(dl, env, originX, originY, it); break;
+            case SCN_PANEL_OP_NEEDLE_TO:
+                drawNeedleTo(dl, env, originX, originY, it);
+                break;
             default: break;   /* the parser refuses these; nothing to draw */
         }
     }

@@ -1268,6 +1268,15 @@ bool scnPanelColourRGBA(uint8_t index, uint8_t *r, uint8_t *g, uint8_t *b,
  * draws no sprite. The sheet's own pixel size is not needed: the atlas
  * lookup is in the classic 1x layout and the sheet is that layout scaled
  * whole, so the scale cancels out of the texture coordinates.
+ *
+ * yaw is the way the view the player is looking at faces along the ground,
+ * radians clockwise from north (scenario_panel_arrow.h). The rose, needle
+ * and needle_to primitives are turned by it, so they agree with the
+ * picture. 0 is a north-up view, which the classic view always is.
+ *
+ * haveSelf says selfX and selfY hold where the player's own tank is, in
+ * world units; a needle_to points from there. False draws no needle_to:
+ * with no tank there is nothing to point from.
  */
 typedef struct {
     const char *(*playerName)(void *ctx, uint8_t slot); /* may be NULL */
@@ -1276,6 +1285,9 @@ typedef struct {
     float       scale;
     float       alpha;
     void       *tiles;
+    float       yaw;
+    bool        haveSelf;
+    float       selfX, selfY;
 } ScnPanelDrawEnv;
 
 /*********************************************************

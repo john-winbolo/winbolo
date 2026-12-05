@@ -567,6 +567,21 @@ bool sdl3ImguiScnPanelShown(struct ClientSim *cs);
 void sdl3ImguiScnPanelDraw(struct ClientSim *cs, float originX, float originY,
                            float side, float alpha, bool backing);
 
+#if defined(WINBOLO_SCENE3D)
+/*********************************************************
+*NAME:          sdl3ImguiScnNeedleTargets
+*PURPOSE:
+*  The places the scenario panels' needle_to primitives
+*  point at right now, for the 3D view to show as well:
+*  each script's panel in turn, in list order, up to max of
+*  them. Answers how many were written; 0 with no ClientSim
+*  or no needle_to on any panel.
+*********************************************************/
+struct ScnPanelNeedleTarget;
+int sdl3ImguiScnNeedleTargets(struct ClientSim *cs,
+                              struct ScnPanelNeedleTarget *out, int max);
+#endif
+
 /*********************************************************
 *NAME:          sdl3ImguiGetPlatformIcon
 *PURPOSE:

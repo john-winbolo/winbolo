@@ -165,7 +165,6 @@ local SMALL_EM    = 8         -- small text height in units, which is its em
 -- The compass, which takes the roster's place on an infected player's panel.
 -- The title and the clock stay where they are, and the rose sits under them.
 local CX, CY, RADIUS = 64, 66, 24
-local NORTH_Y     = 31        -- the "N" above the rose
 local STATUS_Y    = 96        -- who the needle points at, and how far off
 local COUNT_Y     = 108       -- how many survivors are left
 
@@ -300,23 +299,10 @@ local function whole(n)
   return math.floor(n + 0.5)
 end
 
--- The compass rose, built once. It never moves and it is the same for
--- everybody, so it is sixteen lines worked out at load and copied into each
--- infected player's panel.
-local RING = {}
-do
-  local SEGMENTS = 16
-  local px, py
-  for i = 0, SEGMENTS do
-    local a = (i / SEGMENTS) * 2 * math.pi
-    local x = CX + RADIUS * math.sin(a)
-    local y = CY - RADIUS * math.cos(a)
-    if i > 0 then
-      RING[#RING + 1] = { "line", whole(px), whole(py), whole(x), whole(y),
-                          "grey_dark" }
-    end
-    px, py = x, y
-  end
+-- A place in squares as the world units a needle_to points at, held to the
+-- map.
+local function world(squares)
+  return math.max(0, math.min(65535, whole(squares * 256)))
 end
 
 -- Takes a survivor's deep sea count off: the clock starts again the next time
@@ -511,29 +497,25 @@ local function nearest_survivor(me)
   return best, bx, by
 end
 
--- One infected player's compass. The needle is the vector from their tank to
--- the survivor's, cut to the rose's radius, so no angle is worked out. The
--- panel is only sent when the needle's tip or the lines under it differ from
--- what this seat was last sent.
+-- One infected player's compass. The needle is a needle_to on the nearest
+-- survivor's tank: the player's game points it from their own tank each frame
+-- and turns it with their view, and draws none when the two are on top of
+-- each other. The panel is only sent when the survivor's square or the lines
+-- under it differ from what this seat was last sent.
 local function draw_compass(p, me, left)
   local q, tx, ty = nearest_survivor(me)
   local status, colour = "NOBODY TO FIND", "grey"
-  local ux, uy, tipx, tipy = nil, nil, nil, nil
   if q ~= nil then
     local dx, dy = tx - me.wx / 256, ty - me.wy / 256
     local len = math.sqrt(dx * dx + dy * dy)
     colour = "cyan"
     status = string.format("%s %d", (left == 1) and "LAST ONE" or "NEAREST",
                            whole(len))
-    if len >= 0.5 then
-      ux, uy = dx / len, dy / len
-      tipx, tipy = CX + RADIUS * ux, CY + RADIUS * uy
-    end
   end
   local count = string.format("%d uninfected left", left)
 
-  local key = string.format("c %s %s %s %s", tipx and whole(tipx) or "-",
-                            tipy and whole(tipy) or "-", status, count)
+  local key = string.format("c %s %s %s %s", q and math.floor(tx) or "-",
+                            q and math.floor(ty) or "-", status, count)
   if drawn[p] == key then
     return
   end
@@ -541,24 +523,11 @@ local function draw_compass(p, me, left)
 
   local list = panel_head()
   local n = #list
-  for i = 1, #RING do
-    n = n + 1
-    list[n] = RING[i]
-  end
   n = n + 1
-  list[n] = { "text", CX, NORTH_Y, "grey", "small", "centre", "N" }
-  if tipx ~= nil then
-    local backx, backy = tipx - 8 * ux, tipy - 8 * uy
-    -- The head, off a perpendicular of the same unit vector.
-    local px, py = -uy * 4, ux * 4
+  list[n] = { "rose", CX, CY, RADIUS, "grey_dark", "grey" }
+  if q ~= nil then
     n = n + 1
-    list[n] = { "line", CX, CY, whole(tipx), whole(tipy), colour }
-    n = n + 1
-    list[n] = { "line", whole(tipx), whole(tipy), whole(backx + px),
-                whole(backy + py), colour }
-    n = n + 1
-    list[n] = { "line", whole(tipx), whole(tipy), whole(backx - px),
-                whole(backy - py), colour }
+    list[n] = { "needle_to", CX, CY, RADIUS, colour, world(tx), world(ty) }
   end
   n = n + 1
   list[n] = { "text", CX, STATUS_Y, colour, "small", "centre", status }
@@ -1524,7 +1493,7 @@ scenario = {
                 "tougher.",
   api         = 1,
   author      = "WinBolo",
-  updated     = "2026-10-25T20:44Z",
+  updated     = "2026-12-05T10:07Z",
   kind        = "scenario",
   game        = "open",
 
