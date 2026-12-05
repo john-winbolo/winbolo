@@ -2658,6 +2658,14 @@ M.LGM_NEARBY_NOPACE_TICKS  = 30  -- ticks: if LGM arrives within this, don't slo
 -- BUILDER_POOL_UNDER_FIRE_TICKS window. _shot_by_tank is unchanged either way.
 M.RESCUE_LGM_SUPPRESS_BY_FIRE_AGE = true   -- false = old static perc.under_fire rule
 
+-- RESCUE_WAIT_NEAR_CAPTURE_TILES (Andrew's yes Dec 4 2026): when the stranded
+-- builder rescue would fire (not fire-suppressed, builder not walled) and the
+-- current goal is capture_pill with its dead pill this many tiles (Chebyshev)
+-- or fewer from the tank, the rescue waits: the capture finishes first, and the
+-- rescue wins the first replan after the capture goal ends. Walled rescues
+-- still win at once. 0 / false = off, the old behaviour (PRESETS.keel, .mast).
+M.RESCUE_WAIT_NEAR_CAPTURE_TILES = 4
+
 -- wait_for_lgm: when the LGM is out (farming, opportunistic build) but
 -- not stranded, inject a low-cost wait_for_lgm candidate so the bot
 -- prefers to sit and pick him up before chasing a new objective.
@@ -8864,6 +8872,8 @@ M.PRESETS = {
     -- not -- and which therefore never lets a stranded man be fetched from
     -- inside that pill's disk.
     RESCUE_LGM_SUPPRESS_BY_FIRE_AGE = false,
+    -- 2026-12-04: the stranded-builder rescue waited for no capture; 0 is off.
+    RESCUE_WAIT_NEAR_CAPTURE_TILES = 0,
     -- 2026-09-07: attack_pill no longer holds in plan_position waiting for an
     -- LGM the brain has already flagged state.lgm_stranded. KEEL holds for
     -- him regardless, which is the other half of the Everard deadlock.
@@ -9787,6 +9797,7 @@ M.PRESETS.mast = {
   INF_SKIP                          = false,  -- 2.2.1 built the influence grid every think
   LGM_BLAST_SHAPE                   = 0,      -- 2.2.1 had no blast shape rule (#691)
   PP_FRONT_C                        = false,  -- 2.2.1 ran the front tests in Lua
+  RESCUE_WAIT_NEAR_CAPTURE_TILES    = 0,      -- 2.2.1: a near capture never held off the builder rescue
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────
