@@ -18,6 +18,7 @@ local viz    = require("viz")
 local squad      = require("squad")
 local ally_state = require("ally_state")
 local SM         = require("spot_margin")  -- blitz spot LOS margin (2026-09-24)
+local ST         = require("standoff_terrain")  -- C.STANDOFF_NO_WATER (2026-12-05)
 
 local smart_cost = cpf.smart_cost
 local KIND_PILL   = cpf.KIND_PILL
@@ -1850,6 +1851,11 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
   local tt        = U.ttype(cx, cy)
   local land_cost = C.TERRAIN_COST_LAND[tt] or 9999
 
+  -- C.STANDOFF_NO_WATER: never a boat or deep sea square, and a river square
+  -- only when the pill is nearly dead (pick_standoff skips these squares
+  -- before it scores them; this keeps any other caller honest too).
+  if ST.water_spot_rejected(cx, cy, pill) then return math.huge end
+
   -- Walls/impassable non-water: completely unusable
   if land_cost >= 9999 and not U.is_water(tt) then
     return math.huge
@@ -1869,7 +1875,12 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
   -- penalise heavily because the boat can be destroyed by return fire and
   -- the tank ends up stranded in open water.
   local water_pen = 0
-  if tt == C.T_RIVER   then water_pen = 150 end
+  if tt == C.T_RIVER   then
+    -- C.STANDOFF_NO_WATER: a river standoff is left only for a nearly dead
+    -- pill, and it pays C.STANDOFF_RIVER_LOWHP_PENALTY (default 150 = the old
+    -- value). Knob off: 150 as before.
+    water_pen = C.STANDOFF_NO_WATER and (C.STANDOFF_RIVER_LOWHP_PENALTY or 150) or 150
+  end
   if tt == C.T_DEEPSEA then water_pen = 300 end
 
   -- Pushback: terrain in the direction the tank gets shoved when hit.
@@ -2075,6 +2086,8 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
        + fpill_behind_pen - fpill_barrier_bonus
 end
 
+M._score_standoff = score_standoff   -- unit tests (test_standoff_no_water)
+
 -- Enumerate candidate standoff positions around `pill` and pick the best scored one.
 -- Samples multiple radii (max range down to max-2) so that if the ring at exactly
 -- shell range lands on walls, nearby passable tiles are still considered.
@@ -2122,7 +2135,10 @@ function M.pick_standoff(world, info, pill, state, standoff_override, orbit_radi
       local ck = U.mkey(cx, cy)
       -- STAY_AREA (C.STAY_AREA): no standoff outside the area (off = always in).
       if not seen[ck] and not (state and state._blitz_reject and state._blitz_reject[ck])
-         and U.stay_in(cx, cy) then
+         and U.stay_in(cx, cy)
+         -- C.STANDOFF_NO_WATER: a boat / deep sea / (pill not nearly dead)
+         -- river square is no candidate, not even the closest fallback.
+         and not ST.skip(state, "pick_standoff", cx, cy, pill, nil) then
         seen[ck] = true
         -- Always track closest as fallback
         local d = U.mdist(tmx, tmy, cx, cy)
@@ -4081,14 +4097,18 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
       pmx, pmy, step_deg, phase_not_opening,
       tmx or -1, tmy or -1, self_contrib, C.BLOCKER_MIN_LANE_BRAD or 0,
       dbl and dbl.cov_excl or nil)
-    if c_mx >= 0 then
+    -- C.STANDOFF_NO_WATER: the C sweep has no boat rule, so a C winner on a
+    -- boat (or water) square falls through to the Lua sweep below, which
+    -- skips those squares and takes the next best spot.
+    local c_water = c_mx >= 0 and ST.skip(state, "pill_eval_c", c_mx, c_my, pill, nil)
+    if c_mx >= 0 and not c_water then
       return c_score, nil, { mx = c_mx, my = c_my, deg = c_deg, score = c_score }
-    elseif not C.ATTACK_PILL_WALL_FALLBACK then
+    elseif not c_water and not C.ATTACK_PILL_WALL_FALLBACK then
       return math.huge, nil, nil
     end
     -- No spot from C and the wall pass is on: the C sweep has no wall pass,
     -- so run the Lua sweep below with built walls counted as shells.
-    acc.walls = true
+    if not c_water then acc.walls = true end
   end
   -- Wall pass (C.ATTACK_PILL_WALL_FALLBACK): built walls do not block a spot's
   -- line, they add the shells needed to shoot through them (see
@@ -4168,6 +4188,9 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
     local tt = U.ttype(mx, my)
     local passable = (C.TERRAIN_COST_LAND[tt] or 9999) < 9999 and not U.is_water(tt)
     if not passable then goto next_spot end
+    -- C.STANDOFF_NO_WATER: no spot on a boat square (a shell fired from a boat
+    -- stops on the first land square). River / deep sea are already out above.
+    if ST.skip(state, "pill_eval", mx, my, pill, nil) then goto next_spot end
 
     -- LOS test: use precomputed stamp (intermediate tiles the ray crosses
     -- from the spot to each of 5 aim points on the pill). Any clear aim
@@ -5272,8 +5295,13 @@ local function blitz_pick_from_scan(spots, state, tmx, tmy, wallset, pmx, pmy, w
   local n_mrej = 0
   -- Eligible spots (LOS, not rejected, and — when walling — a wall-clear aim).
   local elig = {}
+  -- C.STANDOFF_NO_WATER: the target pill (for the river exception).
+  local wpill = C.STANDOFF_NO_WATER and world and world.pill_at
+                and M.find_pill_at(world, pmx, pmy) or nil
   for _, s in ipairs(spots) do
-    if s.has_los and s.mx and not (rej and rej[U.mkey(s.mx, s.my)]) then
+    if s.has_los and s.mx and not (rej and rej[U.mkey(s.mx, s.my)])
+       -- C.STANDOFF_NO_WATER: no engage spot (bes) on a boat / water square.
+       and not ST.skip(state, "blitz_pick", s.mx, s.my, wpill, state.goal and state.goal.target_id) then
       local sfx, sfy = s.mx + 0.5, s.my + 0.5
       if exact and s.cx and s.cy then sfx, sfy = s.cx, s.cy end
       local afx, afy
@@ -6416,6 +6444,17 @@ local function update_attack_substate_body(goal, state, world, info)
           for s in pairs(az_skip) do bz_skip[s] = true end
         end
       end
+      -- C.STANDOFF_NO_WATER: a cached spot on a boat / deep sea square, or on a
+      -- river square while the pill is not nearly dead, is skipped, so the
+      -- next best spot is taken (none left = the no-candidates path below).
+      if C.STANDOFF_NO_WATER then
+        for _, s in ipairs(spots) do
+          if s.has_los and s.mx and ST.skip(state, "plan_position", s.mx, s.my, pill, pid) then
+            bz_skip = bz_skip or {}
+            bz_skip[s] = true
+          end
+        end
+      end
       -- 2026-10-14 (Andrew, PR #510 review item 3): the ally rule and the
       -- decoy re-pick's hard rule (M.standoff_spot_level).  The LOS spots
       -- above the lowest level there is are skipped; with every spot at
@@ -6652,10 +6691,16 @@ local function update_attack_substate_body(goal, state, world, info)
           local clen = math.sqrt(cdx * cdx + cdy * cdy)
           if clen > 0.01 then
             local scale = scan_radius / clen
-            goal.standoff_fx = (pmx + 0.5) + cdx * scale
-            goal.standoff_fy = (pmy + 0.5) + cdy * scale
-            goal.standoff_mx = U.mclamp(math.floor(goal.standoff_fx))
-            goal.standoff_my = U.mclamp(math.floor(goal.standoff_fy))
+            local nfx = (pmx + 0.5) + cdx * scale
+            local nfy = (pmy + 0.5) + cdy * scale
+            -- C.STANDOFF_NO_WATER: a pull that lands on a boat / water square
+            -- keeps the sweep's own (land) spot.
+            if not ST.skip(state, "ppt_pull", U.mclamp(math.floor(nfx)), U.mclamp(math.floor(nfy)), pill, goal.target_id) then
+              goal.standoff_fx = nfx
+              goal.standoff_fy = nfy
+              goal.standoff_mx = U.mclamp(math.floor(goal.standoff_fx))
+              goal.standoff_my = U.mclamp(math.floor(goal.standoff_fy))
+            end
           end
         end
 
@@ -7002,6 +7047,12 @@ local function update_attack_substate_body(goal, state, world, info)
           if _exp and (state.tick or 0) < _exp then
             w = nil
           end
+        end
+        -- C.STANDOFF_NO_WATER, belt and braces on top of the scans' own
+        -- filters (shield.scan, its C path, pill take v2's standable): never
+        -- adopt a winner on a boat / water square; keep the sweep standoff.
+        if w and w.mx and ST.skip(state, "shield_adopt", w.mx, w.my, pill, goal.target_id) then
+          w = nil
         end
         if w then
         goal.standoff_mx = w.mx

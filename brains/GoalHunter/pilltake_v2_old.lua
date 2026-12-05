@@ -1030,9 +1030,14 @@ function M.world_inp(world, C, U, PC, cpf, inp, no_builder)
   inp.pills, inp.ids = pills, ids
   inp.in_map, inp.stay_in = U.in_map, U.stay_in
   local cost_land = C.TERRAIN_COST_LAND or {}
+  -- C.STANDOFF_NO_WATER (2026-12-05): no spot on a boat square either (a
+  -- shell fired from a boat stops on the first land square). River and deep
+  -- sea are never standable here, whatever the pill health.
+  local no_boat = C.STANDOFF_NO_WATER and true or false
   inp.standable = function(mx, my)
     local tt = U.ttype(mx, my)
     if (cost_land[tt] or 9999) >= 9999 or U.is_water(tt) then return false end
+    if no_boat and tt == C.T_BOAT then return false end
     if inp.env.pill_on(mx, my) then return false end
     return true
   end
@@ -1056,7 +1061,8 @@ function M.world_inp(world, C, U, PC, cpf, inp, no_builder)
       standable = same_tt and rawequal(U.is_water, N.is_water) and inp.standable or nil,
       buildable = same_tt and inp.buildable or nil,
       cost      = cost_land,
-      water     = { n = 2, C.T_RIVER, C.T_DEEPSEA },
+      water     = no_boat and { n = 3, C.T_RIVER, C.T_DEEPSEA, C.T_BOAT }
+                          or { n = 2, C.T_RIVER, C.T_DEEPSEA },
       nobuild   = { n = 6, C.T_DEEPSEA, C.T_RIVER, C.T_SWAMP, C.T_PILLBOX, C.T_REFBASE, C.T_BOAT },
       no_builder = no_builder and true or false,
       rects     = U.stay_rects and U.stay_rects() or false,

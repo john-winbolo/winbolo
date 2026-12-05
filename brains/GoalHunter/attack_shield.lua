@@ -27,6 +27,7 @@ local viz = require("viz")
 local print2   = require("print2")
 local opt      = require("optimize")
 local PC       = require("pill_cover")
+local ST       = require("standoff_terrain")  -- C.STANDOFF_NO_WATER (2026-12-05)
 local clock_us = clock_us or function() return 0 end
 
 local M = {}
@@ -498,6 +499,9 @@ local function score_candidate(cand, pill, world, pill_wx, pill_wy, no_builder, 
   local tt = U.ttype(mx, my)
   local passable = (C.TERRAIN_COST_LAND[tt] or 9999) < 9999 and not U.is_water(tt)
   if not passable then return cand end
+  -- C.STANDOFF_NO_WATER: no shield standoff on a boat square (river / deep
+  -- sea are already out above).
+  if ST.skip(nil, "shield_scan", mx, my, pill, nil) then return cand end
   cand.valid_tile = true
 
   -- Use the candidate's actual sub-tile float position as the shooter
@@ -820,6 +824,12 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
       C.SHIELD_ADJ_FRIENDLY_PENALTY or 3,   -- arg 24: C mirror of the adjacency penalty
       pill_hp_table, dead_pill_sq)          -- args 25/26: PILL_COVER_BY_HEALTH (nil = off)
 
+    -- C.STANDOFF_NO_WATER: scan_c has no terrain test, so a C winner on a
+    -- boat / deep sea square (or river, pill not nearly dead) falls through to
+    -- the Lua path below, which skips those squares and crowns the next best.
+    if r and r[1] ~= 0 and ST.skip(nil, "shield_scan_c", r[4], r[5], pill, nil) then
+      r = nil
+    end
     if r then
       local standoff_cand = { cx = sx, cy = sy,
                                mx = standoff_mx or math.floor(sx),

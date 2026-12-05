@@ -8484,6 +8484,10 @@ do
     -- THE HARD RULE IN THE BLITZ PICK.  Spot near (best score) and far.
     local sv_margin = C.BLITZ_SPOT_LOS_MARGIN
     C.BLITZ_SPOT_LOS_MARGIN = 0
+    -- C.STANDOFF_NO_WATER reads the terrain under each spot: grass map.
+    local sv_gt0, sv_tm0 = _G.get_terrain, _G.TERRAIN_MASK
+    _G.get_terrain = function() return C.T_GRASS end
+    _G.TERRAIN_MASK = 0x0F
     local function bspots()
       return {
         { mx = 12, my = 12, cx = 12.5, cy = 12.5, has_los = true, total_score = 0, aim_wx = 5248, aim_wy = 5248 },
@@ -8534,6 +8538,7 @@ do
     check("ally rule: keel (both off): a human on A: A", mx == 12 and ATTACK.standoff_allies(b.inf) == nil, tostring(mx))
     C.STANDOFF_AVOID_HUMAN_TILES, C.STANDOFF_AVOID_ALLY_BOT = 1, true
     C.BLITZ_SPOT_LOS_MARGIN = sv_margin
+    _G.get_terrain, _G.TERRAIN_MASK = sv_gt0, sv_tm0
 
     -- THE ALLY RULE IN THE TANK STANDOFF.  Grass everywhere; cost = the
     -- Manhattan distance from our tank at (10,10).  Enemy at (30,10), R 7:

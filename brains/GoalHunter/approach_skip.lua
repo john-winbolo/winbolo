@@ -173,6 +173,16 @@ function M.check(goal, info, world, now, obs_fn, state)
         return false
       end
     end
+    -- C.STANDOFF_NO_WATER: the tank's square becomes the standoff, so it may
+    -- not be a boat / deep sea square, nor a river square while the pill is
+    -- not nearly dead (the shell would stop on the shore).
+    if C.STANDOFF_NO_WATER then
+      local wpill = (goal.target_id and world.pills and world.pills[goal.target_id]) or nil
+      if require("standoff_terrain").skip(state, "approach_skip", floor(tx / 256), floor(ty / 256), wpill, goal.target_id) then
+        restore()
+        return false
+      end
+    end
     goal.standoff_fx, goal.standoff_fy = tx / 256, ty / 256
     goal.standoff_mx = U.mclamp(floor(goal.standoff_fx))
     goal.standoff_my = U.mclamp(floor(goal.standoff_fy))
