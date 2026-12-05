@@ -7921,7 +7921,13 @@ function Brain.think(info)
          and (bit.rshift(info.tankx, 8)) == state.goal.mx and (bit.rshift(info.tanky, 8)) == state.goal.my then
         local LOW = 4
         local getting_something = false
-        if need_armour and (info.base.armour or 0) >= LOW then getting_something = true end
+        -- C.REFUEL_BASE_USABLE_STOCK: info.base.armour (steps of five) as
+        -- the armour the base can give.  10-14 raw (steps 2) gives none, so
+        -- the survival override below no longer holds us on it.
+        -- 20261205_115959_4_shakedown_bcb p1 t=77439: sat on base #15 at
+        -- 12 armour from t=77140, armour 25 -> 0.  Knob off: raw steps.
+        local base_arm_steps = U.base_info_usable_armour_steps(info.base.armour)
+        if need_armour and base_arm_steps >= LOW then getting_something = true end
         if need_shells and (info.base.shells or 0) >= LOW then getting_something = true end
         if need_mines  and (info.base.mines or 0) >= LOW then getting_something = true end
         -- Survival override: at/below ARMOUR_LOW, ANY armour left in the base
@@ -7930,7 +7936,7 @@ function Brain.think(info)
         -- makes the bot walk away from the 3 armour that would let it survive.
         -- A base that is genuinely EMPTY of armour still releases us: waiting
         -- forever at a dry base is worse than replanning.
-        if (info.armour or 99) <= C.ARMOUR_LOW and (info.base.armour or 0) > 0 then
+        if (info.armour or 99) <= C.ARMOUR_LOW and base_arm_steps > 0 then
           getting_something = true
         end
         if not getting_something then

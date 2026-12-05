@@ -325,6 +325,55 @@ do
   check("no S: no undo", g3.substate == "in_range_position" and not g3._fs_off)
 end
 
+-- ── undo: the old approach made again from the standoff now ───────────────
+-- C.PT2_FAST_SETUP_UNDO_FRESH. 20261205_131558_1_shakedown_bcb bot1
+-- t=13612: pill #5 (138,118), standoff F=(35654,32220), S=(35654,32503),
+-- saved old point = the v2 hold point (140.03,133.07), 7 squares south.
+print("undo fresh")
+do
+  check("fresh knob on by default", C.PT2_FAST_SETUP_UNDO_FRESH == true, C.PT2_FAST_SETUP_UNDO_FRESH)
+  check("fresh knob keel off", C.PRESETS.keel.PT2_FAST_SETUP_UNDO_FRESH == false)
+  check("fresh knob mast off", C.PRESETS.mast.PT2_FAST_SETUP_UNDO_FRESH == false)
+  local info = { tankx = 35736, tanky = 32486 }
+  local function mk()
+    return { mx = 138, my = 118, substate = "in_range_position", _approach_start = 5,
+             standoff_fx = 35654 / 256, standoff_fy = 32220 / 256, standoff_mx = 139, standoff_my = 125,
+             approach_fx = 35654 / 256, approach_fy = 32503 / 256, approach_mx = 139, approach_my = 126,
+             _fs_appr = { fx = 140.03, fy = 133.07, mx = 140, my = 133,
+                          sfx = 35654 / 256, sfy = 32503 / 256 } }
+  end
+  local was = C.PT2_FAST_SETUP_UNDO_FRESH
+  -- on: standoff + ATTACK_APPROACH_OFFSET away from the pill centre
+  C.PT2_FAST_SETUP_UNDO_FRESH = true
+  local g = mk()
+  FS.plan_for_goal({}, g, info, {}, 13612, nil)
+  local sfx, sfy = 35654 / 256, 32220 / 256
+  local dx, dy = sfx - 138.5, sfy - 118.5
+  local d = math.sqrt(dx * dx + dy * dy)
+  local ex, ey = sfx + dx / d * C.ATTACK_APPROACH_OFFSET, sfy + dy / d * C.ATTACK_APPROACH_OFFSET
+  check("on: undo ran", g.substate == "approach" and g._fs_off == true, g.substate)
+  check("on: not the stale saved point", not (g.approach_fx == 140.03 and g.approach_fy == 133.07),
+        string.format("(%.2f,%.2f)", g.approach_fx, g.approach_fy))
+  check("on: standoff + offset", near(g.approach_fx, ex, 1e-9) and near(g.approach_fy, ey, 1e-9),
+        string.format("(%.2f,%.2f)", g.approach_fx, g.approach_fy))
+  check("on: square matches", g.approach_mx == math.floor(ex) and g.approach_my == math.floor(ey),
+        tostring(g.approach_mx) .. "," .. tostring(g.approach_my))
+  local td = math.sqrt((g.approach_fx - 35736 / 256) ^ 2 + (g.approach_fy - 32486 / 256) ^ 2)
+  check("on: within 2 squares of the tank (was 6+)", td < 2, td)
+  -- on, no standoff: the saved point (nothing to make it from)
+  local g2 = mk(); g2.standoff_fx, g2.standoff_fy, g2.standoff_mx, g2.standoff_my = nil, nil, nil, nil
+  FS.plan_for_goal({}, g2, info, {}, 13612, nil)
+  check("on, no standoff: saved point", g2.approach_fx == 140.03 and g2.approach_fy == 133.07, g2.approach_fx)
+  -- off: the saved point, as before
+  C.PT2_FAST_SETUP_UNDO_FRESH = false
+  local g3 = mk()
+  FS.plan_for_goal({}, g3, info, {}, 13612, nil)
+  check("off: stale saved point (old rule)", g3.approach_fx == 140.03 and g3.approach_fy == 133.07
+        and g3.approach_mx == 140 and g3.approach_my == 133, g3.approach_fx)
+  check("off: undo ran", g3.substate == "approach" and g3._fs_off == true)
+  C.PT2_FAST_SETUP_UNDO_FRESH = was
+end
+
 -- ── sight length: the arena double takes (Nov 24) ─────────────────────────
 -- dt_demo_nov24 run_c21_*: every plan of a double take on open grass was
 -- refused (no_lane, or leeway with lee=3), because C.GUNSIGHT_MAX (13.875)

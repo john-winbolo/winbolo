@@ -227,8 +227,19 @@ do
   check("window open: spare drop still goes (place_pill)", b.mode == "place_pill", b.mode)
   check("  no PLACE_BLOCKED", logged("PLACE_BLOCKED") == nil, logged("PLACE_BLOCKED"))
   local st = { tick = 26919 }
+  -- C.STRATEGIC_PLACE_DURING_ATTACK_PILL off: refused at any range (2.2.1).
+  local sdap = C.STRATEGIC_PLACE_DURING_ATTACK_PILL
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = false
   check("window open: an ordinary new pill is still blitz_active",
         B.place_tile_check(st, world(), info(), 140, 126, 26919) == "blitz_active")
+  -- Knob on (2026-12-05): refused only while the tank is in the pill's fire
+  -- range. (139,127) is 9.4 tiles from #4 (144,119); (144,127) is 8.0.
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = true
+  check("window open, knob on, tank 9.4 tiles out: no refusal",
+        B.place_tile_check(st, world(), info(), 140, 126, 26919) == nil)
+  check("window open, knob on, tank 8.0 tiles out: blitz_active",
+        B.place_tile_check(st, world(), info({ tmx = 144 }), 140, 126, 26919) == "blitz_active")
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = sdap
   -- Knob off in a window: the old path (no drop, suppressed).
   C.PANIC_BUILD_SPARE_PILL = false
   b = run(soldier_goal())

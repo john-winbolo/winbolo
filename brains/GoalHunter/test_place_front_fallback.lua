@@ -468,7 +468,10 @@ do
   check("  no PLACE_FALLBACK pick / hold log", logged("^PLACE_FALLBACK t=") == nil
         and logged("^PLACE_FALLBACK_HOLD") == nil, logged("PLACE_FALLBACK"))
   C.FOCUS_SPIKE_ALL_AGGRO, C.FOCUS_SPIKE_ADAPTIVE_SPOT, C.FOCUS_SPIKE_RULE, C.FOCUS_SPIKE_ENABLED = k1, k2, k3, k4
-  -- An active attack_pill goal: the eval returns before the scan.
+  -- An active attack_pill goal: the eval returns before the scan
+  -- (C.STRATEGIC_PLACE_DURING_ATTACK_PILL off, the 2.2.1 rule).
+  local sdap = C.STRATEGIC_PLACE_DURING_ATTACK_PILL
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = false
   st = new_state(30000)
   st.goal = { kind = "attack_pill", mx = 140, my = 128 }
   any = false
@@ -477,6 +480,15 @@ do
     if ev(st) then any = true end
   end
   check("active attack_pill: no row (the scan never runs)", not any)
+  -- Knob on (2026-12-05): with pills aboard the scan runs on attack_pill.
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = true
+  floor(LOW_FLOOR)
+  st = new_state(30000)
+  st.goal = { kind = "attack_pill", mx = 140, my = 128 }
+  local r = ev(st)
+  check("STRATEGIC_PLACE_DURING_ATTACK_PILL on: attack_pill offers a row",
+        r ~= nil and r.goal.kind == "place_pill_strategic", r)
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = sdap
 end
 
 -- ── 7b. held time does not count on the front fail clock ────────────────
@@ -486,6 +498,9 @@ end
 print("7b. held time pauses the clock")
 do
   LOG = {}
+  -- The hold below is the attack_pill early return (knob off).
+  local sdap = C.STRATEGIC_PLACE_DURING_ATTACK_PILL
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = false
   floor(HIGH_FLOOR)
   check("gap constant 100", PF.GAP_TICKS == 100, PF.GAP_TICKS)
   local st = new_state(30000)
@@ -511,6 +526,7 @@ do
   check("gap 100: since unchanged", st._pff.since == 40000, st._pff.since)
   st.tick = 40201; ev(st)
   check("gap 101: since moved by 101", st._pff.since == 40101, st._pff.since)
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = sdap
 end
 
 -- ── 7d. an owed spike plan tile hold pauses the clock ───────────────────

@@ -388,24 +388,54 @@ function M.approach_for_goal(state, goal, info, world, now, obs_fn)
   goal._fs_appr = saved
 end
 
+-- The old path's approach point from the standoff the goal has now: the
+-- standoff pushed ATTACK_APPROACH_OFFSET tiles further from the pill
+-- centre, the same rule as attack.lua's approach step (APPROACH_RECOVER)
+-- and the shield adopt. Returns fx, fy, mx, my, or nil with no standoff.
+function M.old_approach_point(goal)
+  if not (goal.standoff_fx or goal.standoff_mx) or not goal.mx then return nil end
+  local sfx = goal.standoff_fx or (goal.standoff_mx + 0.5)
+  local sfy = goal.standoff_fy or (goal.standoff_my + 0.5)
+  local dx, dy = sfx - (goal.mx + 0.5), sfy - (goal.my + 0.5)
+  local d = sqrt(dx * dx + dy * dy)
+  if d <= 0.01 then
+    return sfx, sfy, goal.standoff_mx or U.mclamp(floor(sfx)), goal.standoff_my or U.mclamp(floor(sfy))
+  end
+  local off = C.ATTACK_APPROACH_OFFSET or 2.25
+  local fx, fy = sfx + dx / d * off, sfy + dy / d * off
+  return fx, fy, U.mclamp(floor(fx)), U.mclamp(floor(fy))
+end
+
 -- The plan failed after the approach went to S: put the old approach point
 -- back and run the approach again, so from here the take is the old path,
 -- as if fast setup had never moved the approach. Fast setup stays off for
 -- the rest of this goal. Returns true when it did that.
+-- C.PT2_FAST_SETUP_UNDO_FRESH: the old point is made again from the
+-- standoff now (M.old_approach_point), not the point saved when the
+-- approach began. The saved point is often pill take v2's hold point, where
+-- the tank waits for walls that now stand; the undo runs after build_walls.
+-- (20261205_131558_1_shakedown_bcb bot1 t=13612: the tank at the standoff
+-- drove 7 squares south to the saved hold point (140.03,133.07).)
 local function undo_approach(goal, info, now)
   local saved = goal._fs_appr
   goal._fs_appr = nil
   if not (saved and goal.approach_fx == saved.sfx and goal.approach_fy == saved.sfy) then
     return false
   end
-  goal.approach_fx, goal.approach_fy = saved.fx, saved.fy
-  goal.approach_mx, goal.approach_my = saved.mx, saved.my
+  local fx, fy, mx, my = saved.fx, saved.fy, saved.mx, saved.my
+  local src = "saved"
+  if C.PT2_FAST_SETUP_UNDO_FRESH then
+    local nfx, nfy, nmx, nmy = M.old_approach_point(goal)
+    if nfx then fx, fy, mx, my, src = nfx, nfy, nmx, nmy, "fresh" end
+  end
+  goal.approach_fx, goal.approach_fy = fx, fy
+  goal.approach_mx, goal.approach_my = mx, my
   goal._fs_off = true
   goal._approach_start = nil
   goal.substate = "approach"
-  print2(string.format("PT2_FAST_SETUP_UNDO t=%d pill=(%d,%d) tank=(%d,%d) -> approach old=(%s,%s)",
-    now, goal.mx, goal.my, info.tankx, info.tanky,
-    saved.fx and string.format("%.2f", saved.fx) or "-", saved.fy and string.format("%.2f", saved.fy) or "-"))
+  local function f2(v) return v and string.format("%.2f", v) or "-" end
+  print2(string.format("PT2_FAST_SETUP_UNDO t=%d pill=(%d,%d) tank=(%d,%d) -> approach old=(%s,%s) src=%s saved=(%s,%s)",
+    now, goal.mx, goal.my, info.tankx, info.tanky, f2(fx), f2(fy), src, f2(saved.fx), f2(saved.fy)))
   return true
 end
 

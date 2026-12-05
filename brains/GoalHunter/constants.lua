@@ -533,6 +533,18 @@ M.REFUEL_ENEMY_TANK_RANGE        = 40   -- tiles: hostile tank counts toward com
 M.REFUEL_MAX_ENEMY_TANKS_COUNTED = 2    -- cap on tanks counted in combat target
 M.REFUEL_DEPLETION_PENALTY = 80   -- max penalty for a base that can't get us above LOW thresholds
 M.REFUEL_OBS_STALE = 500  -- ignore observed stock older than this many ticks (base regenerates)
+-- REFUEL_BASE_USABLE_STOCK (bug fix 2026-12-05, debug session
+-- 20261205_115959_4_shakedown_bcb player 1 brain tick 77439): count a base's
+-- stock as what the engine will hand out, not what it holds.  bases.c
+-- basesRefueling gives armour only while base armour - base_armour_give (5)
+-- >= base_min_armour (10), so 10-14 armour gives none and 20 gives 10.
+-- HELM sat on its own base #15 holding 12-13 armour, gained nothing, and
+-- died at 0 armour (28 deaths over two Bob's Country Bunker games).  Used
+-- by the refuel score (supply_ratio), the refuel base rules (util.lua),
+-- a new reject when armour is the need and the base gives none, and the
+-- on-base leave checks.  false = raw stock (old rule); false in
+-- PRESETS.mast and PRESETS.keel.
+M.REFUEL_BASE_USABLE_STOCK = true
 -- Low-stock markup (author, 2026-09-03): a base that gets PAST the low_stock
 -- reject (it can supply at least one thing we need) but whose observed stock
 -- of a resource we DO need is below REFUEL_MIN_STOCK is 10% dearer for each
@@ -1298,6 +1310,16 @@ M.PT2_FINISH_NO_COVER_MAX_ANGER = 0.95
 -- PT2_LEEWAY_MIN of the 8 points 32 wu around it; else the old way.
 -- false = the old way (KEEL / MAST).
 M.PT2_FAST_SETUP = true
+-- PT2_FAST_SETUP_UNDO_FRESH: when the fast setup plan fails at the in-range
+-- step after the approach went to S, the undo gives the old path an
+-- approach point made from the standoff now (the standoff pushed
+-- ATTACK_APPROACH_OFFSET further from the pill, attack.lua's own rule). The
+-- old undo put back the point saved when the approach began: often pill take
+-- v2's hold point for the wall build, which is over by then.
+-- 20261205_131558_1_shakedown_bcb bot1 t=13612: the tank at the standoff
+-- drove 7 squares south to (140.03,133.07). A bug fix (fast_setup.lua).
+-- false = the saved point (KEEL / MAST).
+M.PT2_FAST_SETUP_UNDO_FRESH = true
 -- APPROACH_SKIP_RUNUP_ON_LANE (Nov 20, Andrew: "yes fix it"): the attack_pill
 -- approach step drives to a run-up point ATTACK_APPROACH_OFFSET tiles behind
 -- the standoff. When the tank is already on the firing lane at the standoff
@@ -1475,6 +1497,20 @@ M.PT2_AIM_COOL_BY_BLOCKERS = true
 -- was our base, 250 ticks of BUILD dispatches, then replan. false = the old
 -- rules. KEEL / MAST: false.
 M.SHIELD_SLOT_FIXES = true
+-- BASE_SHIELD_REFUEL_KIND_FIX (2026-12-05, HELM): the proactive base
+-- shield (goals.lua: refuel_at_base won and the tank is on the base, a calm
+-- pill in range) set goal.base_shield and the wall square, but builder.lua
+-- set_mode only took base_shield mode for goal kind "none". The goal kind is
+-- "refuel_at_base", so the wall was never built. Debug session
+-- 20261205_131558_1_shakedown_bcb player0: pick=base_shield every tick from
+-- brain tick 2400 (wall (116,140) vs pill (117,135), anger 0, dist 7); the
+-- tank sat on the base with the builder home and 6 trees for about 150 brain
+-- ticks, then a shell landed (armour 40 -> 35). true: set_mode also takes
+-- refuel_at_base, when we have BASE_SHIELD_BUILD_COST trees and the tank
+-- keeps a square to drive off the base with the wall up (log
+-- BASE_SHIELD_NO_EXIT once per wall square). false = the old gate (the
+-- proactive wall never goes up). KEEL / MAST: false.
+M.BASE_SHIELD_REFUEL_KIND_FIX = true
 M.AIM_COOL_WALL_POINTS = 5
 M.AIM_COOL_PILL_POINTS = 15
 M.AIM_COOL_FULL_POINTS = 15
@@ -6191,6 +6227,22 @@ M.PLACE_PILL_BEHIND_ONLY = false -- true => inside a live blitz window a NEW
                            -- pill - tank) <= 0. Same three sites as above.
                            -- No effect outside a blitz window. false = any
                            -- side. KEEL false.
+-- STRATEGIC_PLACE_DURING_ATTACK_PILL (bug fix 2026-12-05, 20261205_131558
+-- bcb bot1 t=20945): bot1 was on attack_pill #3 (131,130), a neutral pill,
+-- carrying 2 pills, from t=20608 to t=20960 and placed neither. Two gates
+-- dropped the regular strategic build: eval_place_pill_strategic returned
+-- nil on an attack_pill goal ("don't interrupt active combat goals"), and
+-- the blitz window (BLITZ_NO_BUILD_ACTIVE) refused every new pill though the
+-- tank was 16+ tiles from the pill. Andrew's ruling: while attacking a pill
+-- with pills aboard, build them with the regular strategic build.
+-- true => (a) on an attack_pill goal with >= 1 pill carried, the regular
+-- strategic placement is scored and competes; (b) the blitz window does not
+-- refuse a new pill (strategic scan and the set_mode net) while the tank is
+-- outside PILL_FIRE_RANGE of the blitz pill (builder.blitz_build_exempt).
+-- The send-time man-safety checks (certain death, the man-path test when on)
+-- still apply. false = the old gates (2.2.1). False in PRESETS.mast and
+-- PRESETS.keel.
+M.STRATEGIC_PLACE_DURING_ATTACK_PILL = true
 M.SQUAD_KILL_RECOVER = true -- true => squad.update snapshots its per-tick
                            -- outputs (squad_cmdr, squad_blitz_target, ...) and,
                            -- when a budget kill cut it short, the next tick
@@ -6394,6 +6446,20 @@ M.PLACE_GIVEUP_BLOCK_TICKS  = 600  -- 12s the abandoned tile stays blocked.
                                    -- CURRENT position, so unreachable is not a
                                    -- property of the tile -- from six tiles east
                                    -- the answer may flip. Hence a timed block.
+-- PLACE_UNREACH_DRIVE_UP (bug fix 2026-12-05, 20261205_131558 bcb bot1
+-- t=19847): the tank sat on its base at (137,121) with 2 pills, east of a
+-- river. Each covered drop spot west of it, 13-16 tiles out, fired the
+-- "coverage" long send; the man's walk sim cannot cross the river, so the
+-- gate read reach=false and gave up "unreachable" on the first tick, though
+-- the tank's A* to the spot succeeded. Five spots were blocked in 20 ticks
+-- and no pill was placed. true => when the only trigger is "coverage" and
+-- the tank is not on the spot, decide() does not give up: the tank drives
+-- closer and the man goes when he can reach (builder.place_drive_up). The
+-- PLACE_REFUSE_GIVEUP_TICKS count restarts each time the tank gets closer,
+-- so a tank that cannot get closer still gives up ("refused").
+-- false = give up "unreachable" at once (2.2.1). False in PRESETS.mast and
+-- PRESETS.keel.
+M.PLACE_UNREACH_DRIVE_UP = true
 
 -- Map-edge band. minesExistPos returns TRUE unconditionally inside it
 -- (global.h MAP_MINE_EDGE_*), so the engine refuses ANY build there, mine or
@@ -9557,6 +9623,8 @@ M.PRESETS = {
     PT2_FINISH_NO_COVER_MAX_ANGER = -1,
     --   2026-11-18: no fast setup run (old rule).
     PT2_FAST_SETUP = false,
+    --   2026-12-05: the fast setup undo puts back the saved approach point (old rule).
+    PT2_FAST_SETUP_UNDO_FRESH = false,
     --   2026-11-18: a neutral pill's shell can keep our shell in flight (old rule).
     SHOT_TRACK_OWN_SHELLS_ONLY = false,
     PF_DANGER_INITIAL_LOAD = false,
@@ -9572,6 +9640,8 @@ M.PRESETS = {
     PT2_AIM_COOL_BY_BLOCKERS = false,
     -- 2026-12-05: a base square can be a shield slot; own blitz line stops a pill blocker (old rules).
     SHIELD_SLOT_FIXES = false,
+    -- 2026-12-05: the proactive base shield wall is never built (old set_mode gate).
+    BASE_SHIELD_REFUEL_KIND_FIX = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
@@ -9584,10 +9654,16 @@ M.PRESETS = {
     STANDOFF_NO_WATER = false,
     -- 2026-12-05: lgm_trip walks only from the centre of the tank's square (old rule).
     LGM_TRIP_REAL_START = false,
+    -- 2026-12-05: an unreachable covered drop spot is given up at once (old rule).
+    PLACE_UNREACH_DRIVE_UP = false,
+    -- 2026-12-05: no strategic build on attack_pill / in a blitz window (old rule).
+    STRATEGIC_PLACE_DURING_ATTACK_PILL = false,
     -- 2026-12-05: the terrain-repair dispatch never re-checked builder reach (old rule).
     TREPAIR_REACH_CHECK = false,
     -- 2026-12-05: a refuel base a live pill reaches only cost more (old rule).
     REFUEL_PADHIT_REJECT = false,
+    -- 2026-12-05: a base's raw stock counted, even armour it cannot give (old rule).
+    REFUEL_BASE_USABLE_STOCK = false,
     -- 2026-12-05: the wsim re-sort could undo a hysteresis stick (old rule).
     HYST_STICK_HOLDS = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
@@ -10014,6 +10090,7 @@ M.PRESETS.mast = {
   PT2_TRAVEL_BAND_TICKS             = 0,
   PT2_FINISH_NO_COVER_MAX_ANGER     = -1,
   PT2_FAST_SETUP                    = false,
+  PT2_FAST_SETUP_UNDO_FRESH         = false,  -- 2.2.1 had no fast setup
   SHOT_TRACK_OWN_SHELLS_ONLY        = false,
   PF_DANGER_INITIAL_LOAD            = false,  -- 2.2.1 copied danger only on rebuild
   PT2_HAUL_KEEP_TAKE                = false,  -- 2.2.1 had no pill take v2
@@ -10135,14 +10212,18 @@ M.PRESETS.mast = {
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
   SHIELD_SLOT_FIXES                 = false,  -- 2.2.1: a base square could be a shield slot
+  BASE_SHIELD_REFUEL_KIND_FIX       = false,  -- 2.2.1 never built the proactive base shield wall
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot
   PLACE_SCAN_PILL_LINE              = false,  -- 2.2.1 scanned the tank square only
   STANDOFF_NO_WATER                 = false,  -- 2.2.1: standoffs could sit on boat / river / deep sea
   LGM_TRIP_REAL_START               = false,  -- 2.2.1: lgm_trip walked only from the centre of the tank's square
+  PLACE_UNREACH_DRIVE_UP            = false,  -- 2.2.1 gave up an unreachable covered drop spot at once
+  STRATEGIC_PLACE_DURING_ATTACK_PILL = false, -- 2.2.1: no strategic build on attack_pill / in a blitz window
   TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach
   REFUEL_PADHIT_REJECT              = false,  -- 2.2.1: a refuel base a live pill reaches only cost more
+  REFUEL_BASE_USABLE_STOCK          = false,  -- 2.2.1: a base's raw stock counted, even armour it cannot give
   HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15

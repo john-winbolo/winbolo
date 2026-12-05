@@ -76,6 +76,23 @@ M._lgm_walk_from_tank = lgm_walk_from_tank   -- unit tests (test_bp_lgm_trip_sta
 -- judgement with better information. state._place_urgency is a DIFFERENT thing
 -- (a 0..1 search-radius scalar in goals.lua) and survives.
 
+-- C.STRATEGIC_PLACE_DURING_ATTACK_PILL (bug fix 2026-12-05, 20261205_131558
+-- bcb bot1 t=20945): true when the blitz window `win` must NOT refuse a new
+-- pill -- a pill is aboard and the tank is outside PILL_FIRE_RANGE of the
+-- blitz pill. bot1 carried 2 pills through 350 ticks of plan_position /
+-- approach on #3 from 16+ tiles out and placed neither. Knob off, no window,
+-- or the pill's square unknown: false (the window refuses, as before).
+function M.blitz_build_exempt(state, world, info, win)
+  if not C.STRATEGIC_PLACE_DURING_ATTACK_PILL or not win then return false end
+  if (info.carried_pills or 0) < 1 then return false end
+  local p = world and world.pills and world.pills[win.pill]
+  if not (p and p.mx) then return false end
+  local r = C.PILL_FIRE_RANGE or 8
+  local dx = info.tankx / 256 - (p.mx + 0.5)
+  local dy = info.tanky / 256 - (p.my + 0.5)
+  return dx * dx + dy * dy > r * r
+end
+
 -- New-pill tile check during and just after a blitz (2026-09-25 evening).
 -- M.place_tile_check(state, world, info, tx, ty, now, no_block_all) -> reason, detail | nil
 --   "blitz_active"  C.BLITZ_NO_BUILD_ACTIVE: squad.blitz_window is open (we
@@ -111,7 +128,8 @@ function M.place_tile_check(state, world, info, tx, ty, now, no_block_all)
   local self_pn = info.player_number or -1
   local win = (C.BLITZ_NO_BUILD_ACTIVE or C.PLACE_PILL_BEHIND_ONLY)
               and sq.blitz_window(state, world, now, self_pn) or nil
-  if win and C.BLITZ_NO_BUILD_ACTIVE and not no_block_all then
+  if win and C.BLITZ_NO_BUILD_ACTIVE and not no_block_all
+     and not M.blitz_build_exempt(state, world, info, win) then
     return "blitz_active", string.format("pill=#%s cmdr=p%s %s", tostring(win.pill),
       tostring(win.cmdr), win.live and "live" or "left")
   end
@@ -376,6 +394,38 @@ function M.dispatch_trigger(state, world, px, py)
   return nil
 end
 
+-- C.PLACE_UNREACH_DRIVE_UP (bug fix 2026-12-05, 20261205_131558 bcb bot1
+-- t=19847): the builder cannot walk to a covered drop spot from the tank's
+-- square, but the tank is not on the spot yet. The long send fired on the
+-- "coverage" trigger from 13-16 tiles out, the man's walk sim hit the river
+-- between (man speed 0 on river), and decide() gave up "unreachable" on the
+-- first tick -- five good spots blocked in 20 ticks while the tank's own A*
+-- to each one succeeded. True here means: do not give up, let the tank keep
+-- driving to the spot (the goal's nav already does) and send the man when he
+-- can reach. Only the "coverage" trigger: a "vuln" / "imdanger" trigger means
+-- the tank itself should not go closer, and keeps the old give-up.
+-- Knob off: always false.
+function M.place_drive_up(state, world, info, px, py, can_reach)
+  if not C.PLACE_UNREACH_DRIVE_UP or can_reach then return false end
+  local tmx = bit.rshift(info.tankx, 8)
+  local tmy = bit.rshift(info.tanky, 8)
+  if U.mdist(tmx, tmy, px, py) <= 1 then return false end
+  return M.dispatch_trigger(state, world, px, py) == "coverage"
+end
+
+-- C.PLACE_UNREACH_DRIVE_UP: true when the tank is closer (Manhattan) to the
+-- drop spot than it has been since this spot was first refused. decide()
+-- then restarts the PLACE_REFUSE_GIVEUP_TICKS count, so the "refused"
+-- give-up fires only after that many ticks with no progress: a tank that
+-- cannot path there, or is parked, still gives up.
+function M.place_drive_progress(b, gkey, pdist)
+  if b.place_drive_key ~= gkey or pdist < (b.place_drive_best or math.huge) then
+    b.place_drive_key, b.place_drive_best = gkey, pdist
+    return true
+  end
+  return false
+end
+
 -- Support-pill veto (shared by builder's in-combat guard drop AND goals.lua's
 -- offensive build, same pairing as guard_build_spot): a live friendly/allied
 -- pill within SUPPORT_PILL_RADIUS already does the guard-pill job — placing
@@ -569,6 +619,29 @@ local function goal_mode(kind, goal)
   return GOAL_TO_MODE[kind] or "opportunistic"
 end
 
+-- C.BASE_SHIELD_REFUEL_KIND_FIX: with a wall on (wx,wy), does the tank on the
+-- base (bmx,bmy) still have a square to drive off onto? One of the other three
+-- edge squares must be land or river (not wall, deep sea or a pill).
+local BASE_EXIT_TERRAIN = {
+  [C.T_ROAD] = true, [C.T_GRASS] = true, [C.T_FOREST] = true,
+  [C.T_SWAMP] = true, [C.T_CRATER] = true, [C.T_RUBBLE] = true,
+  [C.T_RIVER] = true, [C.T_BOAT] = true, [C.T_REFBASE] = true,
+}
+function M.base_shield_exit_ok(world, bmx, bmy, wx, wy)
+  if not bmx or not bmy then return false end
+  local PC = require("pill_cover")
+  local DX, DY = { 1, -1, 0, 0 }, { 0, 0, 1, -1 }
+  for d = 1, 4 do
+    local nx, ny = bmx + DX[d], bmy + DY[d]
+    if not (nx == wx and ny == wy) and U.in_map(nx, ny)
+       and BASE_EXIT_TERRAIN[U.ttype(nx, ny)]
+       and not PC.pill_on_square(world, nx, ny) then
+      return true
+    end
+  end
+  return false
+end
+
 -- -------------------------------------------------------------------------
 -- set_mode: call each tick after goal selection to populate state.builder
 -- -------------------------------------------------------------------------
@@ -681,10 +754,31 @@ function M.set_mode(state, world, info, goal)
     end
   end
 
-  -- Base shield: build a wall to block a calm hostile pill while refueling
-  if kind == "none" and goal.base_shield and goal.shield_wall_mx then
-    b.mode = "base_shield"
-    b.wall_target = { mx = goal.shield_wall_mx, my = goal.shield_wall_my }
+  -- Base shield: build a wall to block a calm hostile pill while refueling.
+  -- goals.lua sets goal.base_shield on the refuel_at_base goal, so the old
+  -- kind == "none" test never passed. C.BASE_SHIELD_REFUEL_KIND_FIX also
+  -- takes refuel_at_base, with the trees on hand and a way off the base.
+  if goal.base_shield and goal.shield_wall_mx then
+    if kind == "none" then
+      b.mode = "base_shield"
+      b.wall_target = { mx = goal.shield_wall_mx, my = goal.shield_wall_my }
+    elseif kind == "refuel_at_base" and C.BASE_SHIELD_REFUEL_KIND_FIX
+           and (info.trees or 0) >= C.BASE_SHIELD_BUILD_COST then
+      local wx, wy = goal.shield_wall_mx, goal.shield_wall_my
+      if M.base_shield_exit_ok(world, goal.mx, goal.my, wx, wy) then
+        b.mode = "base_shield"
+        b.wall_target = { mx = wx, my = wy }
+      else
+        local seen = state._base_shield_no_exit_seen
+        if not seen then seen = {}; state._base_shield_no_exit_seen = seen end
+        local k = wy * C.MAP_W + wx
+        if not seen[k] then
+          seen[k] = true
+          print2(string.format("BASE_SHIELD_NO_EXIT t=%d base=(%d,%d) wall=(%d,%d)",
+            state.tick or 0, goal.mx or -1, goal.my or -1, wx, wy))
+        end
+      end
+    end
   end
 
   -- Strategic pill placement: dispatch LGM to place the pill. Normal placement
@@ -970,6 +1064,7 @@ function M.set_mode(state, world, info, goal)
 
   if b.mode ~= "place_pill" then
     b.place_gate_fails, b.place_gate_key, b.place_gate_tick = nil, nil, nil
+    b.place_drive_key, b.place_drive_best = nil, nil
     b._dispatch_key = nil
   end
 
@@ -1739,6 +1834,21 @@ M._decide_inner = function(state, world, info, now)
     else
       b.place_gate_key, b.place_gate_fails = gkey, 1
     end
+    -- C.PLACE_UNREACH_DRIVE_UP: the man cannot reach this covered spot from
+    -- here, but the tank can still drive closer. Getting closer is progress.
+    local drive_up = C.PLACE_UNREACH_DRIVE_UP and gate_stall
+                     and not has_mine and not edge_band
+                     and M.place_drive_up(state, world, info, px, py, can_reach)
+    if drive_up then
+      local dmx = bit.rshift(info.tankx, 8)
+      local dmy = bit.rshift(info.tanky, 8)
+      local dpd = U.mdist(dmx, dmy, px, py)
+      if M.place_drive_progress(b, gkey, dpd) then
+        b.place_gate_fails = 0
+        print2(string.format("PLACE_DRIVE_UP t=%d target=(%d,%d) tank=(%d,%d) pdist=%d -> builder cannot reach from here, tank drives closer",
+          now, px, py, dmx, dmy, dpd))
+      end
+    end
 
     print2(string.format("PLACE_PILL_GATE t=%d target=(%d,%d) carried=%d trees=%d/%d harvest=%s reach=%s mine=%s edge=%s forced=%s resume=%s refused=%d/%d",
       now, px, py, info.carried_pills or 0, info.trees or 0, C.PILL_PLACE_TREE_COST or 4,
@@ -1791,7 +1901,7 @@ M._decide_inner = function(state, world, info, now)
       giveup_reason = "mine"
     elseif edge_band then
       giveup_reason = "map_edge"
-    elseif not can_reach and M.dispatch_trigger(state, world, px, py) then
+    elseif not can_reach and not drive_up and M.dispatch_trigger(state, world, px, py) then
       giveup_reason = "unreachable"
     elseif (b.place_gate_fails or 0) >= (C.PLACE_REFUSE_GIVEUP_TICKS or 100) then
       giveup_reason = "refused"
