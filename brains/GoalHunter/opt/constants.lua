@@ -1430,6 +1430,36 @@ M.AIM_FLOAT_ANGLE = true
 -- (BLITZ_NO_BUILD_ACTIVE) does not block this drop. Log: SPARE_PILL_PANIC.
 -- 20261204_233909_2_helm_vs_mast_bcb bot0 t=26919-27244. KEEL / MAST: false.
 M.PANIC_BUILD_SPARE_PILL = true
+-- PLACE_FRONT_FALLBACK (Andrew, 2026-12-05, HELM): try the front first, then
+-- build as close to the front as we safely can (place_fallback.lua).
+--   Step 0: the normal strategic scan (eval_place_pill_strategic). The "front
+--     fail" clock starts at the first scan that does not end with the normal
+--     place goal running (PLACE_NO_SPOT, PLACE_HOLD_LOWSCORE, or a spot whose
+--     row loses the pool, e.g. to wsim). A placement (carry drops), carry 0,
+--     or the normal place goal being the current goal resets it.
+--   Step 1: after PLACE_FRONT_FALLBACK_TRY_TICKS on the clock, pick the safe
+--     tile CLOSEST TO THE FRONT inside a band from the front line back to N
+--     tiles behind it. N = STEP_TILES, + STEP_TILES every STEP_TICKS, up to
+--     MAX_TILES. "Behind the front" = Euclidean tiles to the nearest front
+--     line tile (PP.near_front / on_front_line, influence of opposite sign
+--     next door). Safe = >= ENEMY_TILES from every seen enemy tank, out of
+--     the fire range of every live hostile / neutral pill, a legal tile the
+--     builder can reach. No portfolio surplus skip. Ties: closer to our tank.
+--     The row pays no type switch / commitment and no wsim (safe by
+--     construction).
+--   Step 2: the panic build (builder.guard_build_spot, cost 1) when the band
+--     is at MAX_TILES with no tile, or armour <= ARMOUR_LOW with >= 2 pills.
+-- Holds: focused spike reserve / owed plan tiles / pair second pill,
+-- PLACE_HOLD_UTIL, blitz no-build, active attack_pill (the scan never runs).
+-- Ticks are brain ticks (500 = 10 s). Log: PLACE_FALLBACK. Debug session
+-- 20261204_233909_2_helm_vs_mast_bcb bot0 t=30014-32283: 3 pills carried for
+-- 2,100 ticks, PLACE_NO_SPOT, died with 2 aboard. KEEL / MAST: false.
+M.PLACE_FRONT_FALLBACK = true
+M.PLACE_FRONT_FALLBACK_TRY_TICKS = 500    -- brain ticks (10 s) of front try first
+M.PLACE_FRONT_FALLBACK_STEP_TILES = 2     -- band start, and growth per step
+M.PLACE_FRONT_FALLBACK_STEP_TICKS = 250   -- brain ticks (5 s) per band step
+M.PLACE_FRONT_FALLBACK_MAX_TILES = 8      -- widest band; then the panic build
+M.PLACE_FRONT_FALLBACK_ENEMY_TILES = 5    -- min Euclidean tiles to every seen enemy tank
 -- STANDOFF_NO_WATER (Andrew, 2026-12-05: never pick a standoff on boat/river/deep sea
 -- (boat shells stop on the shore), unless the pill is nearly dead). A tank that
 -- drives onto a BOAT tile picks up the boat, and a shell fired from a boat
@@ -9367,6 +9397,8 @@ M.PRESETS = {
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
     PANIC_BUILD_SPARE_PILL = false,
+    -- 2026-12-05: no front fallback; a pill with no front spot stays aboard (old rule).
+    PLACE_FRONT_FALLBACK = false,
     -- 2026-12-05: standoffs may sit on boat / river / deep sea (old picks).
     STANDOFF_NO_WATER = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
@@ -9906,6 +9938,7 @@ M.PRESETS.mast = {
   HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
+  PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot
   STANDOFF_NO_WATER                 = false,  -- 2.2.1: standoffs could sit on boat / river / deep sea
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
