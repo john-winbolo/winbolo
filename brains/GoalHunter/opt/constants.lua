@@ -1479,6 +1479,25 @@ M.PLACE_FRONT_FALLBACK_PICK_CACHE_TICKS = 25  -- brain ticks (0.5 s)
 -- LOW_ARMOUR_TICKS again).
 M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS = 1500  -- brain ticks (30 s). Andrew approved 30 s on 2026-12-05: give refuel a chance first
 M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_NEXT_TICKS = 500  -- brain ticks (10 s) from the previous low-armour drop. Andrew approved 10 s on 2026-12-05
+-- PLACE_SCAN_PILL_LINE (Andrew, 2026-12-05, HELM): the strategic placement
+-- scan (eval_place_pill_strategic) also scores a second square of the same R
+-- around the pill line (place_line.lua). Pill line tile: our influence > 0
+-- on the front line (next to enemy influence < 0) with a front target
+-- (hostile / neutral pill not in a tank, hostile base) within
+-- PLACE_FRONT_TARGET_RANGE. Line centre: the line tile nearest the pill war
+-- zone midpoint, else nearest the tank. The second square runs only when the
+-- centre is more than R tiles (Chebyshev) from the tank; tank square tiles
+-- are not scored twice; same blitz-line / place_tile_check filters; each
+-- square gets the capacity clamp R; the best of both wins, path cost as
+-- before. Team utility rule: team_util = pills in our and allied tanks (at
+-- least our carry), target = PP.targets(team total, the spare_pill_panic
+-- count).utility; team_util <= target with carry 1 = no second square (the
+-- last needed blocker stays close). Debug session
+-- 20261205_025622_1_helm_vs_mast_bcb bot1 t=16647: tank (105,117), front
+-- need, the band all east of x=117, PLACE_NO_SPOT, then the spare pill panic
+-- dropped pills next to the tank. Log: PLACE_LINE_SCAN /
+-- PLACE_LINE_SCAN_SKIP. false = tank square only. KEEL / MAST: false.
+M.PLACE_SCAN_PILL_LINE = true
 -- STANDOFF_NO_WATER (Andrew, 2026-12-05: never pick a standoff on boat/river/deep sea
 -- (boat shells stop on the shore), unless the pill is nearly dead). A tank that
 -- drives onto a BOAT tile picks up the boat, and a shell fired from a boat
@@ -9399,6 +9418,8 @@ M.PRESETS = {
     PANIC_BUILD_SPARE_PILL = false,
     -- 2026-12-05: no front fallback; a pill with no front spot stays aboard (old rule).
     PLACE_FRONT_FALLBACK = false,
+    -- 2026-12-05: the placement scan is the tank square only (old rule).
+    PLACE_SCAN_PILL_LINE = false,
     -- 2026-12-05: standoffs may sit on boat / river / deep sea (old picks).
     STANDOFF_NO_WATER = false,
     -- 2026-12-05: lgm_trip walks only from the centre of the tank's square (old rule).
@@ -9948,6 +9969,7 @@ M.PRESETS.mast = {
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot
+  PLACE_SCAN_PILL_LINE              = false,  -- 2.2.1 scanned the tank square only
   STANDOFF_NO_WATER                 = false,  -- 2.2.1: standoffs could sit on boat / river / deep sea
   LGM_TRIP_REAL_START               = false,  -- 2.2.1: lgm_trip walked only from the centre of the tank's square
   TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach

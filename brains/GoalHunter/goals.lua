@@ -4026,6 +4026,42 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
       end
     end
   end
+  -- C.PLACE_SCAN_PILL_LINE (place_line.lua): a second square of the same R
+  -- around the pill line centre (the band tile nearest the war zone, else
+  -- the tank), only when that centre is more than R tiles (Chebyshev) from
+  -- the tank. Tiles of the tank square are not scored again; same blitz-line
+  -- and place_tile_check filters. The best of both scans wins. Not for a
+  -- spike pair second pill or a turtle home square. Off: pls stays nil and
+  -- nothing below changes.
+  local pls = nil
+  if C.PLACE_SCAN_PILL_LINE and actionable and not (ad and ad.role == "second")
+     and scan_mx == tmx and scan_my == tmy then
+    local PL = require("place_line")
+    pls = PL.prep(state, world, info, tmx, tmy, R, wz_mx, wz_my, fnt.tgts)
+    if pls then
+      local n0 = #all_cands
+      local tx0, tx1 = U.mclamp(scan_mx - R), U.mclamp(scan_mx + R)
+      local ty0, ty1 = U.mclamp(scan_my - R), U.mclamp(scan_my + R)
+      for cy = pls.y0, pls.y1 do
+        for cx = pls.x0, pls.x1 do
+          if not (cx >= tx0 and cx <= tx1 and cy >= ty0 and cy <= ty1) then
+            if blitz_lines and U.is_placeable(cx, cy, world)
+               and squad.tile_on_blitz_line(world, blitz_lines, cx, cy, blk_now) then
+              n_line_skip = n_line_skip + 1
+            elseif tchk_on and U.is_placeable(cx, cy, world)
+                   and builder.place_tile_check(state, world, info, cx, cy, blk_now, true) then
+              n_tchk_skip = n_tchk_skip + 1
+            else
+              score_cell(cx, cy)
+            end
+          end
+        end
+      end
+      PL.report(state, pls, all_cands, n0, best_row)
+    end
+  elseif C.PLACE_SCAN_PILL_LINE then
+    state._pls_box = nil   -- the heatmap shows no line square
+  end
   -- Focused spike (C.FOCUS_SPIKE_ENABLED): also score the AGGRO tiles within
   -- PILL_FIRE_RANGE (a 17x17 square) of each hostile base this bot has seen,
   -- once each, skipping the tank square just scanned. Only when an aggro pill
@@ -4045,7 +4081,9 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
       for cy = hb.my - FR, hb.my + FR do
         for cx = hb.mx - FR, hb.mx + FR do
           if U.in_map(cx, cy)
-             and not (cx >= x0 and cx <= x1 and cy >= y0 and cy <= y1) then
+             and not (cx >= x0 and cx <= x1 and cy >= y0 and cy <= y1)
+             and not (pls and cx >= pls.x0 and cx <= pls.x1
+                      and cy >= pls.y0 and cy <= pls.y1) then
             local k = cy * 256 + cx
             if not seen[k] then
               seen[k] = true
@@ -4930,6 +4968,24 @@ function M.get_strategic_place_heatmap(state, world, info)
       hm_cell(U.mclamp(sq_mx + dx), U.mclamp(sq_my + dy))
     end
   end
+  -- C.PLACE_SCAN_PILL_LINE: the pill line square the last real scan used
+  -- (state._pls_box, set by place_line.prep; nil when it skipped), outside
+  -- the tank square (matches the eval scan). Debug overlay only; a box
+  -- older than 50 ticks is not shown.
+  local pls = C.PLACE_SCAN_PILL_LINE and not (ad and ad.role == "second")
+              and state._pls_box or nil
+  if pls and (state.tick or 0) - pls.tick > 50 then pls = nil end
+  if pls then
+    local tx0, tx1 = U.mclamp(sq_mx - sq_r), U.mclamp(sq_mx + sq_r)
+    local ty0, ty1 = U.mclamp(sq_my - sq_r), U.mclamp(sq_my + sq_r)
+    for cy = pls.y0, pls.y1 do
+      for cx = pls.x0, pls.x1 do
+        if not (cx >= tx0 and cx <= tx1 and cy >= ty0 and cy <= ty1) then
+          hm_cell(cx, cy)
+        end
+      end
+    end
+  end
   -- Focused spike: the aggro tiles around each hostile base, outside the tank
   -- square (matches the eval scan's extra tiles).
   if ad and #ad.hb > 0 and ad.role ~= "second"
@@ -4943,7 +4999,9 @@ function M.get_strategic_place_heatmap(state, world, info)
         for cx = hb.mx - FR, hb.mx + FR do
           local k = cy * 256 + cx
           if U.in_map(cx, cy) and not seen[k]
-             and not (cx >= x0 and cx <= x1 and cy >= y0 and cy <= y1) then
+             and not (cx >= x0 and cx <= x1 and cy >= y0 and cy <= y1)
+             and not (pls and cx >= pls.x0 and cx <= pls.x1
+                      and cy >= pls.y0 and cy <= pls.y1) then
             seen[k] = true
             if PP.place_classify(cx, cy, hm_tgts) == "aggro" then hm_cell(cx, cy) end
           end
