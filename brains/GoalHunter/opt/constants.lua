@@ -2440,6 +2440,15 @@ M.LGM_WAIT_SAFE_THRESHOLD  = 30    -- threat value at/below which the safe floor
 --   0.7 = the winner must cost ??? 70% of the current goal's cost to switch
 --         (i.e. the winner has to be at least 30% cheaper).
 M.GOAL_SWITCH_RATIO        = 0.7
+-- HYST_STICK_HOLDS (bug fix 2026-12-05, debug session
+-- 20261205_115959_1_shakedown_bcb bot1 t=5347): the GOAL_SWITCH_RATIO test
+-- said "sticking with current" (take_cover 224 > refuel 301 * 0.7 = 210) and
+-- moved refuel to pool[1], but the cost re-sort after wsim put take_cover
+-- back first, so the bot switched anyway. With the knob on, the stick is
+-- re-applied after that re-sort (same ratio test on the post-wsim costs;
+-- a wsim-killed or unaffordable current goal does not stick). false = the
+-- old rule (the re-sort wins); false in PRESETS.mast and PRESETS.keel.
+M.HYST_STICK_HOLDS = true
 -- Goal history / oscillation detection. The brain remembers the last
 -- GOAL_HISTORY_SIZE picked goals; on each new selection, candidates
 -- whose (kind, mx, my) or kind appears repeatedly get a gently
@@ -9436,6 +9445,8 @@ M.PRESETS = {
     TREPAIR_REACH_CHECK = false,
     -- 2026-12-05: a refuel base a live pill reaches only cost more (old rule).
     REFUEL_PADHIT_REJECT = false,
+    -- 2026-12-05: the wsim re-sort could undo a hysteresis stick (old rule).
+    HYST_STICK_HOLDS = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
     PP_DEFAULT_FRONT = 0.45,
     PP_DEFAULT_AGGRO = 0.20,
@@ -9982,6 +9993,7 @@ M.PRESETS.mast = {
   LGM_TRIP_REAL_START               = false,  -- 2.2.1: lgm_trip walked only from the centre of the tank's square
   TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach
   REFUEL_PADHIT_REJECT              = false,  -- 2.2.1: a refuel base a live pill reaches only cost more
+  HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks

@@ -18451,6 +18451,45 @@ function M.lgm_walled_kind(state, info, tmx, tmy, world)
   return "prison"
 end
 
+-- C.HYST_STICK_HOLDS helper for goal_selection. The hysteresis(mult) step
+-- marks a stick on the pool (pool._hyst_stick = the current goal's entry,
+-- pool._hyst_stick_ratio = the ratio it used, pool._hyst_stick_ci = the
+-- defend close-interrupt plain compare). The wsim re-sort is a pure cost
+-- sort and undoes that promotion. This re-applies the same stick test on the
+-- post-wsim costs: the current entry goes back to pool[1] unless wsim killed
+-- it, it is unaffordable (>= 1e29), or the new leader now beats it by the
+-- ratio. Returns "hold", "switch" or nil (no stick to check). On M, not a
+-- module local: this chunk is at Lua's 200-local cap.
+function M.hyst_stick_reapply(pool)
+  local hs = pool._hyst_stick
+  if not hs or pool[1] == hs or hs.wsim_killed
+     or (hs.cost or math.huge) >= 1e29 then
+    return nil
+  end
+  local lead = pool[1]
+  local ratio = pool._hyst_stick_ratio or C.GOAL_SWITCH_RATIO
+  local hold
+  if pool._hyst_stick_ci then
+    hold = lead.cost >= hs.cost
+  else
+    hold = lead.cost > hs.cost * ratio
+  end
+  if hold then
+    for i, c in ipairs(pool) do
+      if c == hs then table.remove(pool, i); break end
+    end
+    table.insert(pool, 1, hs)
+  end
+  if BRAIN_DEBUG_MODE then
+    print2(string.format(
+      "  hysteresis(hold): after the wsim re-sort %s cost=%.0f vs current %s cost=%.0f (ratio %.2f) -> %s",
+      tostring(lead.goal and lead.goal.kind), lead.cost or 0,
+      tostring(hs.goal and hs.goal.kind), hs.cost or 0, ratio,
+      hold and "current back to pool[1]" or "switch"))
+  end
+  return hold and "hold" or "switch"
+end
+
 local function goal_selection(state, world, info, quiet)
   local _tgs0 = clock_us()  -- used by gs_diag slow-tick check (BRAIN_PROFILE)
   local _tgs_t = 0
@@ -20521,6 +20560,12 @@ local function goal_selection(state, world, info, quiet)
             end
           end
           table.insert(pool, 1, cur_entry)
+          -- C.HYST_STICK_HOLDS: remember the stick so the wsim re-sort
+          -- below cannot undo it. Hash fields on pool, not new locals
+          -- (this function is near Lua's local cap).
+          pool._hyst_stick = cur_entry
+          pool._hyst_stick_ratio = _ratio
+          pool._hyst_stick_ci = _ci_skip
         end
       end
     end
@@ -20689,6 +20734,10 @@ local function goal_selection(state, world, info, quiet)
       -- so the lethal goal can't win just because the live pass was skipped.
       table.sort(pool, state._pool_cost_lt)
     end
+    -- C.HYST_STICK_HOLDS (bug fix 2026-12-05): the re-sort above is a pure
+    -- cost sort, so it undid the hysteresis(mult) promotion and the bot
+    -- switched although the log said "sticking with current".
+    if C.HYST_STICK_HOLDS then M.hyst_stick_reapply(pool) end
 
     -- ── Ammoless: reject attack_pill #N unless #N is an ongoing blitz ──
     -- A tank with ZERO shells can't fire a single shot, so it must not pursue
