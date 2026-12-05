@@ -817,9 +817,10 @@ uint8_t scene3dGroundTopOfTile(uint8_t tile);
  * NULL until the record has been synced and again after its reset. */
 const uint8_t *scene3dGroundTopsIn(const Scene3dGroundSeen *seen);
 
-/* The same with no record: the map of whichever record was synced last in
- * the process, whole. Right while one view draws. NULL until a sync has run
- * and again after scene3dGroundSeenReset of that same record. */
+/* The same with no record: the map of whichever record was synced last on
+ * the calling thread, whole. Right while one view draws on it. NULL until a
+ * sync has run on the thread and again after scene3dGroundSeenReset of that
+ * same record. */
 const uint8_t *scene3dGroundTops(void);
 
 /* The trees a forest square is drawn with: where each stands in the square
@@ -921,11 +922,12 @@ void scene3dGroundCornerHeights(const uint8_t *heights, int mx, int my,
  * the height the water's level is measured from, not the bed. Zero for a
  * point off the map.
  *
- * A record that has not been told its style goes by the chunk built last in
- * the process. A NULL record is the process's own: the map of whichever
- * record was synced last (all grass before any sync, and zero for NULL
- * heights then), in the style of the chunk built last. That is right while
- * one view draws and is what scene3dGroundHeightAt reads. */
+ * A record that has not been told its style goes by the chunk built last on
+ * the calling thread. A NULL record is the thread's own: the map of whichever
+ * record was synced last on it (all grass before any sync, and zero for NULL
+ * heights then), in the style of the chunk built last on it. That is right
+ * while one view draws on the thread and is what scene3dGroundHeightAt
+ * reads. */
 float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
                               const uint8_t *heights, float x, float z);
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z);

@@ -6218,6 +6218,11 @@ int run_scene3d_ground_flood_owns(void);
 int run_scene3d_ground_flood_lifts(void);
 int run_scene3d_ground_crater_joins(void);
 int run_scene3d_ground_flood_fresh(void);
+/* Two threads' ground records read with no record named, and a chunk
+ * built on a builder thread while its record's palette changes
+ * (test_scene3d_ground_last.c). */
+int run_scene3d_ground_last_threads(void);
+int run_scene3d_ground_palette_threads(void);
 int run_scene3d_flood_wide(void);
 int run_scene3d_entities_flood_many(void);
 int run_scene3d_entities_road_source(void);

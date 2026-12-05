@@ -5860,6 +5860,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_road_mines.c
     tests/unit/test_scene3d_mine_cross.c
     tests/unit/test_scene3d_flood.c
+    tests/unit/test_scene3d_ground_last.c
     tests/unit/test_scene3d_water_rings.c
     tests/unit/test_scene3d_alive_craters.c
     tests/unit/test_scene3d_alive_splashes.c
@@ -9387,6 +9388,8 @@ set(_unit_test_names
     scene3d_ground_flood_lifts
     scene3d_ground_crater_joins
     scene3d_ground_flood_fresh
+    scene3d_ground_last_threads
+    scene3d_ground_palette_threads
     scene3d_flood_wide
     scene3d_entities_flood_many
     scene3d_entities_road_source

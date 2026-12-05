@@ -56,10 +56,10 @@
  *  (scene3dGroundSetDetail; a view's own choice is in its
  *  record, scene3dGroundSeenSetDetail), who builds the
  *  models on the squares where no record says
- *  (scene3dGroundSetModels), and, for a caller that names no record, a copy of the
- *  record synced last and the style built last.
+ *  (scene3dGroundSetModels).
  *
- *  Kept for each thread: what the chunk being built goes by (its colours,
+ *  Kept for each thread: for a caller that names no record, a copy of
+ *  the record synced last on it and the style built last on it; and what the chunk being built goes by (its colours,
  *  surfaces, quality, shores, dimming and models; GroundBuild, and the
  *  height of the building being built), so that chunks can
  *  be built on several threads at once. A builder (Scene3dGroundBuilder,
@@ -2879,15 +2879,38 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
 }
 
 /* What a call that names no record reads: a copy of the record
- * scene3dGroundSync last compared, whole, and the style of the chunk built
- * last. Every record holds its own tiles, wall tops and style, so nothing a
- * view reads through its own record comes from here. */
-static Scene3dGroundSeen gLast;
-static bool gHaveLast = false;
-/* Whose copy gLast is. Only ever compared, never read through, so it may
- * outlive the record. */
-static const Scene3dGroundSeen *gLastOf = NULL;
-static bool gLastTiles = false;
+ * scene3dGroundSync last compared on the calling thread, whole, and the
+ * style of the chunk built last on it. Every record holds its own tiles,
+ * wall tops and style, so nothing a view reads through its own record comes
+ * from here. Each thread has a copy of its own, made the first time it syncs
+ * a record and let go when the thread ends: views are made on threads of
+ * their own (the map preview's, the skin preview's) while another view
+ * draws, and no thread reads or writes another's. */
+typedef struct GroundLast {
+  Scene3dGroundSeen copy;
+  bool              have;
+  /* Whose copy it is. Only ever compared, never read through, so it may
+     outlive the record. */
+  const Scene3dGroundSeen *of;
+} GroundLast;
+static SDL_TLSID gLastId;
+static GROUND_THREAD bool gLastTiles = false;
+
+static void SDLCALL lastFree(void *last) { free(last); }
+
+/* The calling thread's copy, made where make is set and it has none; NULL
+ * where there is none. */
+static GroundLast *lastOfThread(bool make) {
+  GroundLast *last = (GroundLast *)SDL_GetTLS(&gLastId);
+  if (last == NULL && make) {
+    last = (GroundLast *)calloc(1, sizeof(*last));
+    if (last != NULL && !SDL_SetTLS(&gLastId, last, lastFree)) {
+      free(last);
+      last = NULL;
+    }
+  }
+  return last;
+}
 
 /* A record's style as it is kept in it: 0 for not said. */
 #define SEEN_STYLE_OF(style) ((uint8_t)((int)(style) + 1))
@@ -2919,7 +2942,10 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
                    ? seen->style == SEEN_STYLE_OF(SCENE3D_GROUND_STYLE_TILES)
                    : gLastTiles;
 
-  if (seen == NULL && gHaveLast) seen = &gLast;
+  if (seen == NULL) {
+    const GroundLast *last = lastOfThread(false);
+    if (last != NULL && last->have) seen = &last->copy;
+  }
   ctx.om = NULL;
   ctx.tintX = ctx.tintY = -1;
   ctx.tintState = 0;
@@ -15239,7 +15265,8 @@ void scene3dGroundMarkRect(uint8_t dirty[SCENE3D_CHUNK_COUNT], int x0,
 }
 
 const uint8_t *scene3dGroundTops(void) {
-  return gHaveLast ? gLast.tops : NULL;
+  const GroundLast *last = lastOfThread(false);
+  return last != NULL && last->have ? last->copy.tops : NULL;
 }
 
 const uint8_t *scene3dGroundTopsIn(const Scene3dGroundSeen *seen) {
@@ -15266,7 +15293,7 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   seen->synced = 0;
   /* The style its chunks were built in last stays: its view goes on reading
      heights in it until it builds a chunk, where with none it would read
-     them in whatever style the process built last, another view's perhaps.
+     them in whatever style the thread built last, another view's perhaps.
      A record that was never zeroed may hold anything here; what is no style
      is cleared. */
   if (seen->style != SEEN_STYLE_OF(SCENE3D_GROUND_STYLE_TILES) &&
@@ -15305,11 +15332,14 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
       }
     }
   }
-  /* The process's copy goes with the record it is a copy of. A reset of any
+  /* The thread's copy goes with the record it is a copy of. A reset of any
      other record leaves it alone. */
-  if (gLastOf == seen || gLastOf == NULL) {
-    gHaveLast = false;
-    gLastOf = NULL;
+  {
+    GroundLast *last = lastOfThread(false);
+    if (last != NULL && (last->of == seen || last->of == NULL)) {
+      last->have = false;
+      last->of = NULL;
+    }
   }
 }
 
@@ -15586,12 +15616,16 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
   }
   if (changed > 0 && seen->freshCount > 0) floodFreshPrune(seen);
   seen->synced = 1;
-  /* What a call with no record reads is this record from now on: all of it,
-     so that two views of different maps never leave a mixture of the two. */
-  if (changed > 0 || gLastOf != seen || !gHaveLast) {
-    memcpy(&gLast, seen, sizeof(gLast));
-    gLastOf = seen;
-    gHaveLast = true;
+  /* What a call with no record reads on this thread is this record from now
+     on: all of it, so that two views of different maps never leave a
+     mixture of the two. */
+  {
+    GroundLast *last = lastOfThread(true);
+    if (last != NULL && (changed > 0 || last->of != seen || !last->have)) {
+      memcpy(&last->copy, seen, sizeof(last->copy));
+      last->of = seen;
+      last->have = true;
+    }
   }
   return changed;
 }
@@ -15729,6 +15763,7 @@ struct GroundJob {
   bool                withImages;
   Scene3dGroundColours colours;
   GroundLook          look;
+  Scene3dPalette      palette;
   Scene3dBuildings    layout;
   Scene3dCover        cover;
   Scene3dPieceSet     pieces;
@@ -16219,7 +16254,7 @@ bool scene3dGroundBuilderStart(Scene3dGroundBuilder *b,
   SDL_UnlockMutex(b->lock);
   if (j == NULL) return false;
 
-  /* What the record is told, and the process, as a build on this thread
+  /* What the record is told, and this thread, as a build on this thread
      tells them. */
   scene3dGroundSeenSetStyle(seen, styleBuilt(atlas, style));
   gLastTiles = styleBuilt(atlas, style) == SCENE3D_GROUND_STYLE_TILES;
@@ -16236,6 +16271,8 @@ bool scene3dGroundBuilderStart(Scene3dGroundBuilder *b,
   lookOf(seen, &j->look);
   j->colours = *j->look.colours;
   j->look.colours = &j->colours;
+  j->palette = *j->look.palette;
+  j->look.palette = &j->palette;
   j->layout = *j->look.layout;
   j->look.layout = &j->layout;
   j->cover = *j->look.cover;

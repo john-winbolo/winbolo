@@ -3668,6 +3668,8 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_ground_flood_lifts",            run_scene3d_ground_flood_lifts              },
     { "scene3d_ground_crater_joins",           run_scene3d_ground_crater_joins             },
     { "scene3d_ground_flood_fresh",            run_scene3d_ground_flood_fresh              },
+    { "scene3d_ground_last_threads",           run_scene3d_ground_last_threads             },
+    { "scene3d_ground_palette_threads",        run_scene3d_ground_palette_threads          },
     { "scene3d_flood_wide",                    run_scene3d_flood_wide                      },
     { "scene3d_entities_flood_many",           run_scene3d_entities_flood_many             },
     { "scene3d_entities_road_source",          run_scene3d_entities_road_source            },
