@@ -18416,6 +18416,35 @@ local function goal_selection(state, world, info, quiet)
                   or "under fire (hostile tank/pill shooting at us)",
             mx = lgm_mx, my = lgm_my,
           })
+        elseif not state.lgm_walled
+               and (C.RESCUE_WAIT_NEAR_CAPTURE_TILES or 0) > 0
+               and state.goal and state.goal.kind == "capture_pill"
+               and state.goal.mx and state.goal.my
+               and math.max(math.abs(state.goal.mx - tmx),
+                            math.abs(state.goal.my - tmy))
+                   <= C.RESCUE_WAIT_NEAR_CAPTURE_TILES then
+          -- RESCUE_WAIT_NEAR_CAPTURE_TILES (Dec 4 2026): the current goal
+          -- is a capture whose dead pill is a few tiles away. Let the
+          -- normal pick stand so the tank drives over the pill first; the
+          -- stranded flag stays set, so the rescue wins the first replan
+          -- after the capture goal ends (pill picked up, carried off or
+          -- gone). A walled builder never waits (branch above this test).
+          local d = math.max(math.abs(state.goal.mx - tmx),
+                             math.abs(state.goal.my - tmy))
+          if BRAIN_DEBUG_MODE then
+            local _sig = string.format("%d,%d|%d", state.goal.mx, state.goal.my, d)
+            if state._rescue_defer_last ~= _sig then
+              state._rescue_defer_last = _sig
+              print2(string.format("RESCUE_DEFER t=%d capture=(%d,%d) d=%d",
+                now, state.goal.mx, state.goal.my, d))
+            end
+          end
+          log.reason("goal", {
+            pick = "rescue_lgm-deferred",
+            why = string.format("finishing capture %d tiles away", d),
+            mx = lgm_mx, my = lgm_my,
+            capture_mx = state.goal.mx, capture_my = state.goal.my, d = d,
+          })
         else
           -- Use the LGM's actual world position (sub-tile precision)
           -- as the steering target instead of snapping to the tile
