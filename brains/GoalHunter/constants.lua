@@ -1346,6 +1346,14 @@ M.HAUL_KEEP_LGM_KILL_TILES_MANY = 4   -- squares, 2+ pills aboard (Andrew)
 M.HAUL_ONE_PILL_BRAVE = true
 M.HAUL_ONE_PILL_BRAVE_PILL_AT = 20        -- pill stamp needed to flee with exactly 1 carried pill
 M.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR = 30   -- a real incoming shell fires the flee only at armour <= this
+-- AIM_FLOAT_ANGLE (Andrew, 2026-12-05): bug fix, use the engine's float gun
+-- angle (info.tank_angle) in every heading check; info.direction is floored.
+-- U.gun_angle(info) gives the angle every aim check uses: the float with the
+-- knob on, the floored byte with it off. Seen: tank_angle 255.5, direction
+-- 255; the charge turn saw the gun inside 1 brad (no turn tap) while the
+-- fire check flew the real shell and saw a miss, so the tank sat still ~2 s.
+-- Code that already read info.tank_angle keeps it. KEEL / MAST: false.
+M.AIM_FLOAT_ANGLE = true
 -- PT2_DOUBLE_TAKE_DISCOUNT: pool 6 (attack_pill) prices a pill lower when
 -- pill take v2 finds a safe double take on it (pt2_dbl.lua). A shadow v2
 -- run per pill (only when another live hostile or neutral pill is in chain
@@ -9204,6 +9212,8 @@ M.PRESETS = {
     HAUL_KEEP_LGM_KILL = false,
     -- 2026-12-04: 1 pill aboard hauled on any pill stamp (old rule).
     HAUL_ONE_PILL_BRAVE = false,
+    -- 2026-12-05: heading checks on the floored info.direction (old rule).
+    AIM_FLOAT_ANGLE = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
     PP_DEFAULT_FRONT = 0.45,
     PP_DEFAULT_AGGRO = 0.20,
@@ -9738,6 +9748,7 @@ M.PRESETS.mast = {
   PP_FRONT_C                        = false,  -- 2.2.1 ran the front tests in Lua
   RESCUE_WAIT_NEAR_CAPTURE_TILES    = 0,      -- 2.2.1: a near capture never held off the builder rescue
   HAUL_ONE_PILL_BRAVE               = false,  -- 2.2.1: 1 pill aboard hauled on any pill stamp
+  AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks

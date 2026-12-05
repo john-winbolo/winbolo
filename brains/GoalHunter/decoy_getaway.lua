@@ -1344,7 +1344,7 @@ function M.keys(state, info, h, keys, taps)
   local t = ga.path[ga.idx]
   local aim = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                          t.mx + 0.5, t.my + 0.5)
-  local hb, tb = U.aim_turn_bits(U.adiff(info.direction, aim), 6, 1)
+  local hb, tb = U.aim_turn_bits(U.adiff(U.gun_angle(info), aim), 6, 1)
   local mask = bit.bnot(bit.bor(KL, KR))
   keys = bit.bor(bit.band(keys or 0, mask), hb)
   taps = bit.bor(bit.band(taps or 0, mask), tb)

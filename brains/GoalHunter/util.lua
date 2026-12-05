@@ -430,6 +430,26 @@ function M.adiff(a, b)
   return d >= 128 and d - 256 or d
 end
 
+-- The gun heading every aim check compares against (C.AIM_FLOAT_ANGLE).
+-- Knob on: info.tank_angle, the exact float the engine fires shells at
+-- (falls back to info.direction when absent). Knob off: info.direction,
+-- the engine angle floored to a byte (the old behaviour). The result can
+-- be a float: do not pass it to bit ops (bit.band rounds 255.5 to 0).
+function M.gun_angle(info)
+  if C.AIM_FLOAT_ANGLE then return info.tank_angle or info.direction end
+  return info.direction
+end
+
+-- Per-think stamps on the engine's info table, then note_shell_rules.
+-- Brain.think calls this once at its top (in place of note_shell_rules) so
+-- think's own aim checks can read info.gun_angle (= U.gun_angle(info)) as a
+-- plain field: think() sits a few bytecodes under LuaJIT's jump limit
+-- ("function too long for return fixup"), and a call per site does not fit.
+function M.note_info(world, info)
+  info.gun_angle = M.gun_angle(info)
+  return M.note_shell_rules(world, info)
+end
+
 function M.is_water(tt)
   return tt == C.T_RIVER or tt == C.T_DEEPSEA
 end

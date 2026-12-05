@@ -8013,7 +8013,7 @@ local function update_attack_substate_body(goal, state, world, info)
       local _atx = goal.aim_wx and (goal.aim_wx / 256.0) or (pmx + 0.5)
       local _aty = goal.aim_wy and (goal.aim_wy / 256.0) or (pmy + 0.5)
       local _ad = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, _atx, _aty)
-      state.squad_blitz_aimed = math.abs(U.adiff(info.direction, _ad)) <= (C.SQUAD_BLITZ_AIM_TOL or 8)
+      state.squad_blitz_aimed = math.abs(U.adiff(U.gun_angle(info), _ad)) <= (C.SQUAD_BLITZ_AIM_TOL or 8)
     end
 
     -- Target pill gone (someone else killed it / it died) → nothing to GO for.
@@ -8669,7 +8669,7 @@ local function update_attack_substate_body(goal, state, world, info)
       local FACE_TOL  = 7   -- brad (256 = full circle), ~9.8 deg
       local pill_dir  = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                    pmx + 0.5, pmy + 0.5)
-      local face_corr = U.adiff(info.direction, pill_dir)
+      local face_corr = U.adiff(U.gun_angle(info), pill_dir)
       local facing_ok = math.abs(face_corr) <= FACE_TOL
 
       -- HUD overlay near the tank: current distance + threshold so we
@@ -11198,7 +11198,7 @@ local function update_attack_substate_body(goal, state, world, info)
       -- below 1 are unactable but useful as ground truth.
       local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                  ax, ay)
-      local corr    = U.adiff(info.direction, aim_dir)
+      local corr    = U.adiff(U.gun_angle(info), aim_dir)
       local on_pill = goal._finetune_on_pill
       local on_str
       if on_pill == nil then
@@ -12063,7 +12063,7 @@ function M.heat_pill_fire(state, world, info, goal, pill, pid, hits, shots, now)
 
   local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                              pill.mx + 0.5, pill.my + 0.5)
-  local corr = U.adiff(info.direction, aim_dir)
+  local corr = U.adiff(U.gun_angle(info), aim_dir)
   local h, t = U.aim_turn_bits(corr, 6, 1)
   keys = bit.bor(keys, h); taps = bit.bor(taps, t)
 
@@ -12475,7 +12475,7 @@ return M
   -- ══════════════════════════════════════════════════════════════════
   if goal.substate == "aim" then
     local aim_dir = U.aim_at(info.tankx, info.tanky, goal.wx, goal.wy)
-    local corr = math.abs(U.adiff(info.direction, aim_dir))
+    local corr = math.abs(U.adiff(U.gun_angle(info), aim_dir))
     local clear = PF.wall_hp_between(tmx, tmy, pmx, pmy) == 0
     if corr < 4 and clear then
       goal.substate = "engage"
