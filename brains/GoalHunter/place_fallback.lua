@@ -162,12 +162,52 @@ function M.unsafe(cx, cy, ets, pills)
   return nil
 end
 
+-- Live friendly / allied pills on the map (not in a tank, not dead): the
+-- C.PLACE_FALLBACK_SPACING test. Fills buf like danger_pills.
+local function own_pills(world, buf)
+  local n, old = 0, #buf
+  for _, p in pairs(world.pills or {}) do
+    if (p.owner == "friendly" or p.owner == "allied") and not p.in_tank
+       and (p.health or 0) > 0 and p.mx then
+      n = n + 1
+      buf[n] = p
+    end
+  end
+  for i = n + 1, old do buf[i] = nil end
+  return buf
+end
+
+-- Nearest own pill distance, Manhattan (U.mdist: the strategic scorer's
+-- spacing term, goals.lua nearest_friendly_pill_dist). math.huge = none.
+local function own_pill_dist(cx, cy, own)
+  local best = math.huge
+  for i = 1, #own do
+    local p = own[i]
+    local d = math.abs(cx - p.mx) + math.abs(cy - p.my)
+    if d < best then best = d end
+  end
+  return best
+end
+
+-- The spacing value, the scorer's choice: PILL_PLACE_TURTLE_SPACING in
+-- turtle mode, else STRATEGIC_PLACE_PILL_SPACING.
+function M.spacing()
+  if C.PILL_PLACE_TURTLE == true then return C.PILL_PLACE_TURTLE_SPACING end
+  return C.STRATEGIC_PLACE_PILL_SPACING
+end
+
 -- The pick keeps only its best PICK_N candidates (the validity pass below
--- looks at no more), in a running sorted list. Order: depth, then tank
--- distance, then row, then column (the same order the old full sort used).
+-- looks at no more), in a running sorted list. Order: spacing class, then
+-- spacing key, then depth, then tank distance, then row, then column.
+-- Class / key (C.PLACE_FALLBACK_SPACING): class 0 = nearest own pill >= the
+-- spacing value (key 0), class 1 = closer (key = -distance: farthest
+-- first). Knob off: class and key are 0 for every tile, so the order is the
+-- old one (depth, tank distance, row, column).
 local PICK_N = 8
 local NO_TANKS = {}
-local function before(d1, t1, y1, x1, d2, t2, y2, x2)
+local function before(c1, p1, d1, t1, y1, x1, c2, p2, d2, t2, y2, x2)
+  if c1 ~= c2 then return c1 < c2 end
+  if p1 ~= p2 then return p1 < p2 end
   if d1 ~= d2 then return d1 < d2 end
   if t1 ~= t2 then return t1 < t2 end
   if y1 ~= y2 then return y1 < y2 end
@@ -178,7 +218,7 @@ end
 local function bufs(state)
   local b = state._pfb
   if not b then
-    b = { x = {}, y = {}, d = {}, t = {}, pills = {} }
+    b = { x = {}, y = {}, d = {}, t = {}, c = {}, p = {}, pills = {}, own = {} }
     state._pfb = b
   end
   return b
@@ -188,7 +228,13 @@ end
 -- closer to our tank. Scans the strategic scan's square (sq_mx, sq_my, sq_r).
 -- excl(cx, cy) = the scan's reposition-origin exclusion; blitz_lines and
 -- tchk_on are the scan's own per-tile skips. Returns mx, my, depth, tank
--- distance, candidates in the band, and how many were unsafe.
+-- distance, candidates in the band, how many were unsafe, and (knob
+-- C.PLACE_FALLBACK_SPACING on, a tile picked) the nearest own pill distance
+-- and the spacing class (0 spaced, 1 not).
+-- C.PLACE_FALLBACK_SPACING (Andrew, 2026-12-05): a tile >= M.spacing()
+-- (Manhattan) from every live friendly / allied pill beats every closer
+-- tile; with no such tile, the largest nearest-pill distance wins. Then
+-- depth, tank distance, row, column as before.
 -- Cost: the band test is one PP.near_front call per tile; the exact depth
 -- (more near_front calls) is found only for safe tiles, and only up to the
 -- depth of the current 8th best (PP.near_front grows with the radius, so a
@@ -202,8 +248,13 @@ function M.pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl, bl
   local ets     = (state.perc and state.perc.enemy_tanks) or NO_TANKS
   local b       = bufs(state)
   local pills   = danger_pills(world, b.pills)
-  local kx, ky, kd, kt = b.x, b.y, b.d, b.t
+  local kx, ky, kd, kt, kc, kp = b.x, b.y, b.d, b.t, b.c, b.p
   local nc, n_band, n_unsafe = 0, 0, 0
+  local own, gap
+  if C.PLACE_FALLBACK_SPACING then
+    own = own_pills(world, b.own)
+    gap = M.spacing()
+  end
   for dy = -sq_r, sq_r do
     for dx = -sq_r, sq_r do
       local cx, cy = U.mclamp(sq_mx + dx), U.mclamp(sq_my + dy)
@@ -225,9 +276,26 @@ function M.pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl, bl
               n_unsafe = n_unsafe + 1
             elseif not (blitz_lines and squad.tile_on_blitz_line(world, blitz_lines, cx, cy, now))
                    and not (tchk_on and builder.place_tile_check(state, world, info, cx, cy, now, true)) then
-              if not d then
-                local lim = band
-                if nc == PICK_N and kd[nc] < band then lim = kd[nc] end
+              -- Spacing class / key (0, 0 with the knob off).
+              local c, p = 0, 0
+              if own then
+                local pd = own_pill_dist(cx, cy, own)
+                if pd < gap then c, p = 1, -pd end
+              end
+              -- The depth search limit: a tile whose class / key ties the
+              -- current 8th best needs a depth <= its depth to enter; a
+              -- better class / key enters at any depth; a worse one never.
+              local lim = band
+              local skip = false
+              if nc == PICK_N then
+                local c8, p8 = kc[nc], kp[nc]
+                if c > c8 or (c == c8 and p > p8) then
+                  skip = true
+                elseif c == c8 and p == p8 and kd[nc] < band then
+                  lim = kd[nc]
+                end
+              end
+              if not d and not skip then
                 for r = 0, lim - 1 do
                   if PP.near_front(cx, cy, r) then d = r; break end
                 end
@@ -236,18 +304,21 @@ function M.pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl, bl
                   elseif PP.near_front(cx, cy, lim) then d = lim end
                 end
               end
-              if d then
+              if d and not skip then
                 local ex, ey = cx - tmx, cy - tmy
                 local t = ex * ex + ey * ey
                 if nc < PICK_N
-                   or before(d, t, cy, cx, kd[nc], kt[nc], ky[nc], kx[nc]) then
+                   or before(c, p, d, t, cy, cx, kc[nc], kp[nc], kd[nc], kt[nc], ky[nc], kx[nc]) then
                   local i = (nc < PICK_N) and nc + 1 or nc
                   if nc < PICK_N then nc = nc + 1 end
-                  while i > 1 and before(d, t, cy, cx, kd[i - 1], kt[i - 1], ky[i - 1], kx[i - 1]) do
+                  while i > 1 and before(c, p, d, t, cy, cx, kc[i - 1], kp[i - 1], kd[i - 1],
+                                         kt[i - 1], ky[i - 1], kx[i - 1]) do
                     kx[i], ky[i], kd[i], kt[i] = kx[i - 1], ky[i - 1], kd[i - 1], kt[i - 1]
+                    kc[i], kp[i] = kc[i - 1], kp[i - 1]
                     i = i - 1
                   end
                   kx[i], ky[i], kd[i], kt[i] = cx, cy, d, t
+                  kc[i], kp[i] = c, p
                 end
               end
             end
@@ -259,6 +330,10 @@ function M.pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl, bl
   -- Legal + builder reachable (mine, map edge, walk): the first few only.
   for i = 1, nc do
     if builder.place_tile_valid(info, world, kx[i], ky[i]) then
+      if own then
+        return kx[i], ky[i], kd[i], math.sqrt(kt[i]), n_band, n_unsafe,
+               own_pill_dist(kx[i], ky[i], own), kc[i]
+      end
       return kx[i], ky[i], kd[i], math.sqrt(kt[i]), n_band, n_unsafe
     end
   end
@@ -278,6 +353,10 @@ M.PICK_CACHE_MOVE_TILES = PICK_CACHE_MOVE_TILES   -- test_place_front_fallback.l
 -- The cached tile still passes every per-tile test the pick made: not
 -- blocked or excluded, still in the band at the same depth, safe (enemy
 -- tanks, pill range), off blitz lines, place_tile_check, place_tile_valid.
+-- C.PLACE_FALLBACK_SPACING on: a cached spaced tile (class 0) that a new own
+-- pill made unspaced, or a class 1 tile whose nearest own pill came closer,
+-- fails too (the full pick runs again). Returns ok, nearest own pill
+-- distance, class (the last two only with the knob on).
 local function still_ok(state, world, info, k, band, excl, blitz_lines, tchk_on, now)
   local mx, my = k.mx, k.my
   local blocked = state.blocked
@@ -293,7 +372,14 @@ local function still_ok(state, world, info, k, band, excl, blitz_lines, tchk_on,
   if tchk_on and builder.place_tile_check(state, world, info, mx, my, now, true) then
     return false
   end
-  return builder.place_tile_valid(info, world, mx, my) and true or false
+  if not builder.place_tile_valid(info, world, mx, my) then return false end
+  if C.PLACE_FALLBACK_SPACING and k.pc then
+    local pd = own_pill_dist(mx, my, own_pills(world, bufs(state).own))
+    local c = (pd < M.spacing()) and 1 or 0
+    if c > k.pc or (c == 1 and pd < k.pd) then return false end
+    return true, pd, c
+  end
+  return true
 end
 
 function M.pick_cached(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl, blitz_lines, tchk_on)
@@ -309,22 +395,24 @@ function M.pick_cached(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, e
       if not k.mx then
         return nil, nil, nil, nil, k.nb, k.nu
       end
-      if still_ok(state, world, info, k, band, excl, blitz_lines, tchk_on, now) then
+      local ok, pd, pc = still_ok(state, world, info, k, band, excl, blitz_lines, tchk_on, now)
+      if ok then
         local fx, fy = k.mx - tmx, k.my - tmy
-        return k.mx, k.my, k.d, math.sqrt(fx * fx + fy * fy), k.nb, k.nu
+        return k.mx, k.my, k.d, math.sqrt(fx * fx + fy * fy), k.nb, k.nu, pd, pc
       end
     end
   end
-  local mx, my, d, td, nb, nu = M.pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r,
-                                       band, excl, blitz_lines, tchk_on)
+  local mx, my, d, td, nb, nu, pd, pc = M.pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r,
+                                               band, excl, blitz_lines, tchk_on)
   if s then
     if not k then k = {}; s.pick = k end
     k.tick, k.band, k.carry = now, band, carry
     k.sq_mx, k.sq_my, k.sq_r = sq_mx, sq_my, sq_r
     k.tmx, k.tmy = tmx, tmy
     k.mx, k.my, k.d, k.nb, k.nu = mx, my, d, nb, nu
+    k.pd, k.pc = pd, pc
   end
-  return mx, my, d, td, nb, nu
+  return mx, my, d, td, nb, nu, pd, pc
 end
 
 -- Step 2: the panic build row, the same spot search and goal as the panic
@@ -412,12 +500,19 @@ function M.decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, usable,
     log_line(state, 2, band, carry, ft, nil, nil, why .. ", panic spot none")
     if step == 0 then return nil end
   end
-  local mx, my, d, td, nb, nu = M.pick_cached(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r,
+  local mx, my, d, td, nb, nu, pd, pc = M.pick_cached(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r,
                                        band, excl, blitz_lines, tchk_on)
   if mx then
+    -- C.PLACE_FALLBACK_SPACING on: nearest own pill distance (Manhattan,
+    -- "none" = no own pill) and the spacing class, appended at the end.
+    local sp = ""
+    if pc then
+      sp = string.format(" own_pill_d=%s spacing=%d class=%d",
+        pd == math.huge and "none" or tostring(pd), M.spacing(), pc)
+    end
     log_line(state, 1, band, carry, ft, mx, my,
-      string.format("closest_to_front depth=%d tank_d=%.1f band_tiles=%d unsafe=%d%s",
-        d, td, nb, nu, usable and " (front spot never won)" or ""))
+      string.format("closest_to_front depth=%d tank_d=%.1f band_tiles=%d unsafe=%d%s%s",
+        d, td, nb, nu, usable and " (front spot never won)" or "", sp))
     return { mx = mx, my = my, depth = d, band = band, ft = ft, td = td }
   end
   if band >= C.PLACE_FRONT_FALLBACK_MAX_TILES then

@@ -1578,6 +1578,19 @@ M.PLACE_FRONT_FALLBACK_PICK_CACHE_TICKS = 25  -- brain ticks (0.5 s)
 -- LOW_ARMOUR_TICKS again).
 M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS = 1500  -- brain ticks (30 s). Andrew approved 30 s on 2026-12-05: give refuel a chance first
 M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_NEXT_TICKS = 500  -- brain ticks (10 s) from the previous low-armour drop. Andrew approved 10 s on 2026-12-05
+-- PLACE_FALLBACK_SPACING (bug fix 2026-12-05, Andrew): the step 1 fallback
+-- pick (place_fallback.pick) chose by depth behind the front and tank
+-- distance only, with no friendly pill spacing: it placed pills at
+-- (131,131) and (136,129) right beside our own pills, a pack of 6 around
+-- (137,129). true => a band tile whose nearest live friendly / allied pill
+-- (not in a tank, not dead; Manhattan, like the strategic scorer's spacing
+-- term) is >= STRATEGIC_PLACE_PILL_SPACING (PILL_PLACE_TURTLE_SPACING in
+-- turtle mode, the scorer's choice) beats every closer tile; then depth,
+-- tank distance, row, column as before. No spaced tile: the largest
+-- nearest-pill distance wins. Step 2 panic builds are not changed. Log:
+-- PLACE_FALLBACK ... own_pill_d=N spacing=N class=0|1 at the end. false =
+-- the old pick. False in PRESETS.mast and PRESETS.keel.
+M.PLACE_FALLBACK_SPACING = true
 -- PLACE_SCAN_PILL_LINE (Andrew, 2026-12-05, HELM): the strategic placement
 -- scan (eval_place_pill_strategic) also scores a second square of the same R
 -- around the pill line (place_line.lua). Pill line tile: our influence > 0
@@ -9694,6 +9707,8 @@ M.PRESETS = {
     REFUEL_PADHIT_REJECT = false,
     -- 2026-12-05: a base's raw stock counted, even armour it cannot give (old rule).
     REFUEL_BASE_USABLE_STOCK = false,
+    -- 2026-12-05: the fallback pill pick had no friendly pill spacing (old rule).
+    PLACE_FALLBACK_SPACING = false,
     -- 2026-12-05: the wsim re-sort could undo a hysteresis stick (old rule).
     HYST_STICK_HOLDS = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
@@ -10256,6 +10271,7 @@ M.PRESETS.mast = {
   TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach
   REFUEL_PADHIT_REJECT              = false,  -- 2.2.1: a refuel base a live pill reaches only cost more
   REFUEL_BASE_USABLE_STOCK          = false,  -- 2.2.1: a base's raw stock counted, even armour it cannot give
+  PLACE_FALLBACK_SPACING            = false,  -- 2.2.1 had no fallback pick (PLACE_FRONT_FALLBACK); old pick had no pill spacing
   HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
