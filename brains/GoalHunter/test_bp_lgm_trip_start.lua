@@ -215,5 +215,46 @@ check("mast preset sets LGM_TRIP_REAL_START false",
 check("keel preset sets LGM_TRIP_REAL_START false",
       C.PRESETS.keel.LGM_TRIP_REAL_START == false)
 
+-- 7. builder.lua: lgm_can_reach (place_tile_valid and the send gates) and
+--    guard_build_spot's walk both go through lgm_walk_from_tank, the same
+--    rule as lgm_trip. The man-to-tank return walk (lgm_eta) starts at the
+--    man, not the tank, and is not changed.
+local B = require("builder")
+local function reach(tankx, tanky)
+  CALLS.map, CALLS.world = 0, 0
+  return B._lgm_can_reach({ tankx = tankx, tanky = tanky }, 117, 121)
+end
+local function walk_ft(tankx, tanky, smx, smy)
+  CALLS.map, CALLS.world = 0, 0
+  return B._lgm_walk_from_tank({ tankx = tankx, tanky = tanky }, smx, smy, 117, 121)
+end
+check("builder t=8322 lgm_can_reach true", reach(29024, 28865) == true)
+check("builder t=8322 second walk is from the real start", CALLS.world == 1,
+      "world calls=" .. CALLS.world)
+do
+  local t = walk_ft(29024, 28865, 113, 112)
+  local out = trip(29024, 28865)
+  check("builder walk number = lgm_trip number", t == out,
+        "builder=" .. tostring(t) .. " lgm_trip=" .. tostring(out))
+end
+check("builder t=8350 centre number kept", walk_ft(28923, 28906, 112, 112) == 223)
+check("builder t=8350 no second walk", CALLS.world == 0, "world calls=" .. CALLS.world)
+check("builder t=8305 truly stuck stays unreachable", reach(29020, 28758) == false)
+do
+  local t = walk_ft(28923, 28906, 113, 112)
+  check("builder start square not the tank's: no second walk",
+        t == -1 and CALLS.world == 0, "t=" .. tostring(t) .. " world=" .. CALLS.world)
+end
+do
+  local saved = C.LGM_TRIP_REAL_START
+  C.LGM_TRIP_REAL_START = false
+  check("builder knob off: t=8322 lgm_can_reach false (old result)",
+        reach(29024, 28865) == false)
+  check("builder knob off: no second walk", CALLS.world == 0,
+        "world calls=" .. CALLS.world)
+  check("builder knob off: one centre walk", CALLS.map == 1, "map calls=" .. CALLS.map)
+  C.LGM_TRIP_REAL_START = saved
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end
