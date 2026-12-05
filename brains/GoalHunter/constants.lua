@@ -3982,8 +3982,12 @@ M.PLACE_FOREST_POCKET_W = 40                   -- Andrew, 2026-12-05
 -- PLACE_ALARM_SUPPORT_RADIUS (Euclidean, tile centres) are candidates. All
 -- other terms and rejections apply. A tile with the alarm's attacking tank
 -- within PILL_FIRE_RANGE (Euclidean) gets + ATTACKER_BONUS. No such tile (or
--- the best is under the min-score floor): no placement row this replan, so
--- defend_pill is not beaten by a placement. false = the old scan (KEEL, MAST).
+-- the best is under the min-score floor, tested with the bonus included): no
+-- placement row this replan, so defend_pill is not beaten by a placement.
+-- Latch (peer review PR #664): the place goal carries the pill as _als_id;
+-- while it is the current goal, that pill stays in the stash when its alarm
+-- is off only for too_close (inside DEFEND_ALARM_MIN_DIST), so the disc does
+-- not drop out at the 9-tile ring. false = the old scan (KEEL, MAST).
 M.PLACE_ALARM_SUPPORT = true                   -- Andrew, 2026-12-05
 M.PLACE_ALARM_SUPPORT_RADIUS = 6              -- tiles, Euclidean; Andrew, 2026-12-05
 M.PLACE_ALARM_SUPPORT_ATTACKER_BONUS = 60     -- Andrew, 2026-12-05

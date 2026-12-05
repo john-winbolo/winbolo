@@ -3039,6 +3039,9 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- C.PLACE_FRONT_FALLBACK: the front fail clock (place_fallback.lua), on
   -- every real eval before any early return. Off: never required.
   if C.PLACE_FRONT_FALLBACK and not only then require("place_fallback").clock(state, info) end
+  -- C.PLACE_ALARM_SUPPORT: no disc until this scan sets one, so an early
+  -- return below leaves no stale box for the heatmap mirror.
+  if C.PLACE_ALARM_SUPPORT and not only then state._als_box = nil end
 
   -- ── Follow-through: a HARVEST trip is live ──────────────────────────────
   -- The builder is out chopping the very tile we chose for the pill, so the
@@ -3842,10 +3845,15 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
      and not (ad and (ad.role == "first" or ad.role == "second")) then
     local sup = state._alarm_sup
     if sup and sup.tick == (state.tick or 0) and #sup.list > 0 then
+      -- The latched pill (the current place goal's _als_id) first; else the
+      -- alarmed pill nearest the tank.
+      local cg = state.goal
+      local lid = cg and cg.kind == "place_pill_strategic" and cg._als_id or nil
       local pk, pd2 = nil, math.huge
       for _, e in ipairs(sup.list) do
         local dx, dy = e.mx - tmx, e.my - tmy
-        if dx * dx + dy * dy < pd2 then pk, pd2 = e, dx * dx + dy * dy end
+        local d2 = (lid ~= nil and e.id == lid) and -1 or (dx * dx + dy * dy)
+        if d2 < pd2 then pk, pd2 = e, d2 end
       end
       local ar = C.PLACE_ALARM_SUPPORT_RADIUS or 6
       fnt.als = { p = pk, r = ar, r2 = ar * ar, n = 0,
@@ -4450,10 +4458,12 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   end
 
   -- C.PLACE_ALARM_SUPPORT: the disc scan picked (or not). No valid tile, or
-  -- the best under the min-score floor (kept: a poor tile near the pill is
-  -- still a poor tile): no placement row, so this replan's placement cannot
-  -- beat defend_pill for the alarmed pill. state._als_box = the disc for the
-  -- heatmap mirror (nil on a scan without it).
+  -- the best under the min-score floor: no placement row, so this replan's
+  -- placement cannot beat defend_pill for the alarmed pill. The floor is
+  -- tested on the full score, which includes the attacker bonus (term 18),
+  -- so a tile that reaches the attacker can pass a floor it would fail on
+  -- its own terms. state._als_box = the disc for the heatmap mirror (nil on
+  -- a scan without it).
   if C.PLACE_ALARM_SUPPORT and not only then
     local als = fnt.als
     state._als_box = als and { tick = state.tick or 0, mx = als.p.mx, my = als.p.my,
@@ -4463,8 +4473,8 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
       local low = best_mx ~= nil and best_score < eff_min
       if BRAIN_DEBUG_MODE then
         local pk = als.p
-        local hd = string.format("pill#%s@(%d,%d) attacker=%s r=%d n=%d", tostring(pk.id),
-          pk.mx, pk.my,
+        local hd = string.format("pill#%s@(%d,%d)%s attacker=%s r=%d n=%d", tostring(pk.id),
+          pk.mx, pk.my, pk.latched and " latched(too_close)" or "",
           pk.e and string.format("#%s@%.1ft(%d,%d)", tostring(pk.e.id or "?"), pk.ed or 0,
                                  pk.e.mx or -1, pk.e.my or -1) or "none(lgm_only)",
           als.r, als.n)
@@ -4747,6 +4757,10 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
              -- C.PLACE_FRONT_FALLBACK step 1: the band (tiles behind the
              -- front). goal_selection: no type switch / commitment, no wsim.
              _place_fallback = pffr and pffr.band or nil,
+             -- C.PLACE_ALARM_SUPPORT: the alarmed pill this spot was picked
+             -- around; eval_defend_pill_alarm keeps it in the stash while
+             -- the goal holds, even inside DEFEND_ALARM_MIN_DIST (too_close).
+             _als_id     = fnt.als and fnt.als.p.id or nil,
              _spot_sc7   = -U.mdist(tmx, tmy, best_mx, best_my)
                            * (deep_win and C.FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT or 0.5),
              -- C.LONG_BUILD_TERMS on: the scan's long-build gate (1 / 0), pinned
@@ -6884,6 +6898,18 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
           reject_key = "alarm_off:" .. key
           reject_txt = "alarm_off:" .. why
         end
+      end
+      -- C.PLACE_ALARM_SUPPORT latch: the current goal is a placement picked
+      -- around THIS pill and the alarm is off only because we drove inside
+      -- DEFEND_ALARM_MIN_DIST (too_close; conditions 1-2 held, not well
+      -- defended). Keep it in the placement stash so the disc does not drop
+      -- out at the 9-tile ring (peer review PR #664). No defend row.
+      if als_on and reject_key == "alarm_off:" .. ALARM_R_TOO_CLOSE
+         and not a.wd_held and state.goal
+         and state.goal.kind == "place_pill_strategic"
+         and state.goal._als_id == id then
+        als_on[#als_on + 1] = { id = id, mx = p.mx, my = p.my, cost = nil,
+                                e = a.enemy, ed = a.enemy_d, latched = true }
       end
       local cost, bd = nil, nil
       if not reject_key then

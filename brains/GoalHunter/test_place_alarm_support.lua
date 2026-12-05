@@ -270,5 +270,79 @@ do
   check("pick not moved to the disc", ok and r and not in_disc(r.goal), ok and r and at(r.goal) or tostring(r))
 end
 
+-- ── 6. the 9-tile ring: the disc stays while the place goal holds ────────
+-- Peer review PR #664: inside DEFEND_ALARM_MIN_DIST (9) the alarm is off
+-- (too_close), so the disc dropped out as the bot drove in and the far
+-- tank-square pick could win again. Latch: the place goal carries _als_id;
+-- while it is the current goal, a too_close-only pill stays in the stash.
+print("6. 9-tile ring latch")
+do
+  _G.BRAIN_DEBUG_MODE = true
+  local _, r0 = replan(true)
+  check("placement goal carries _als_id = 4", r0 and r0.goal._als_id == 4, r0 and r0.goal._als_id)
+  -- Tank (112,128): 8 tiles from pill #4, inside the ring.
+  local NX = 112
+  local function inf8()
+    local t = info(); t.tankx = NX * 256 + 128; return t
+  end
+  local function run8(goal)
+    LOG = {}
+    local st, w = new_state(true), world(true)
+    st.goal = goal
+    local ok1, d = pcall(G._eval_defend_pill, st, w, inf8(), NX, TMY, false, 40)
+    if not ok1 then print("    defend error: " .. tostring(d)); d = nil end
+    local ok2, r = pcall(eval_pps, st, w, inf8(), NX, TMY, false, 40)
+    if not ok2 then print("    place error: " .. tostring(r)); r = nil end
+    return d, r, st
+  end
+  -- No latch (no current place goal): too_close drops the pill, old scan.
+  local d1, r1, st1 = run8(nil)
+  check("no goal: no defend row (too_close)", d1 == nil, d1 and d1.goal.target_id)
+  check("no goal: empty stash", st1._alarm_sup and #st1._alarm_sup.list == 0)
+  check("no goal: pick not limited to the disc (tank square x 108..116)",
+        r1 and r1.goal.mx >= 108 and r1.goal.mx <= 116 and r1.goal._als_id == nil, at(r1 and r1.goal))
+  -- Latched: current goal is the placement picked around pill #4.
+  local d2, r2, st2 = run8(r0 and r0.goal)
+  check("latched: still no defend row", d2 == nil, d2 and d2.goal.target_id)
+  check("latched: stash keeps pill #4 with attacker #9",
+        st2._alarm_sup and #st2._alarm_sup.list == 1 and st2._alarm_sup.list[1].id == 4
+        and st2._alarm_sup.list[1].latched and st2._alarm_sup.list[1].e
+        and st2._alarm_sup.list[1].e.id == 9)
+  check("latched: pick within 6 of pill #4", in_disc(r2 and r2.goal), at(r2 and r2.goal))
+  check("latched: pick reaches the attacker",
+        r2 and (r2.goal.mx - 131) ^ 2 + (r2.goal.my - 128) ^ 2 <= 64, at(r2 and r2.goal))
+  check("latched: goal keeps _als_id = 4", r2 and r2.goal._als_id == 4)
+  check("latched: log says latched(too_close)",
+        logged("^PLACE_ALARM_SUPPORT t=18047 pill#4@%(120,128%) latched%(too_close%) attacker=#9") ~= nil,
+        logged("PLACE_ALARM_SUPPORT"))
+  -- Another goal kind with the same id does not latch.
+  local _, _, st3 = run8({ kind = "attack_pill", mx = 1, my = 1, _als_id = 4 })
+  check("other goal kind: no latch", st3._alarm_sup and #st3._alarm_sup.list == 0)
+  -- Alarm truly off (no hit): no latch either.
+  LOG = {}
+  local st4, w4 = new_state(false), world(false)
+  st4.goal = r0 and r0.goal
+  pcall(G._eval_defend_pill, st4, w4, inf8(), NX, TMY, false, 40)
+  check("no trigger: no latch", st4._alarm_sup and #st4._alarm_sup.list == 0)
+  -- Knob off: no stash at all.
+  C.PLACE_ALARM_SUPPORT = false
+  local _, _, st5 = run8(r0 and r0.goal)
+  check("knob off: no stash", st5._alarm_sup == nil)
+  C.PLACE_ALARM_SUPPORT = true
+  _G.BRAIN_DEBUG_MODE = nil
+end
+
+-- ── 7. an early return clears state._als_box ─────────────────────────────
+print("7. early return clears the disc box")
+do
+  local st, w = new_state(true), world(true)
+  st._als_box = { tick = NOW, mx = PMX, my = PMY, r = 6, r2 = 36 }
+  local inf = info(); inf.carried_pills = 0
+  w.pills[1] = nil
+  local ok = pcall(eval_pps, st, w, inf, TMX, TMY, false, 40)
+  check("no pill carried: eval ran", ok)
+  check("no pill carried: _als_box cleared", st._als_box == nil, st._als_box)
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
