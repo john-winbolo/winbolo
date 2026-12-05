@@ -4066,6 +4066,18 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
     R = place_r
   end
 
+  -- C.REPOSITION_DOUBLE (Andrew, 2026-12-05): pill 1 of a passed pair stays
+  -- in the tank until pill 2 is picked up too (phases pickup / refuel / p2,
+  -- reposition_vote.lua); then both are placed here. The pair ending early
+  -- (released) clears state._repo_dbl, and pill 1 is placed as usual.
+  local _dbl = not only and C.REPOSITION_DOUBLE == true and state._repo_dbl
+  if _dbl and _dbl.phase ~= "p1" and (info.carried_pills or 0) >= 1 then
+    state._place_need_cat = "repo_double"   -- viz hint
+    print2(string.format("PLACE_HOLD_DOUBLE t=%d pill#%s+#%s phase=%s carried=%d — hold until pill 2 is in the tank",
+      state.tick or 0, tostring(_dbl.p1), tostring(_dbl.p2), tostring(_dbl.phase), info.carried_pills or 0))
+    return nil
+  end
+
   -- Util-reserve guard: a pill in our tank counts as "utility" (PP.counts
   -- treats in_tank + in_use pills as util). The utility reserve is for pill
   -- takes / blocking, NOT strategic deployment, and util is the highest-
@@ -7954,6 +7966,24 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     state._reposition_lock_tick = nil
   end
 
+  -- C.REPOSITION_DOUBLE (Andrew, 2026-12-05; reposition_vote.lua): a passed
+  -- pair. Phase "p2" (approval moved to pill 2, pill 1 in our tank): pill 2
+  -- is the reposition pill, as the lock forces a committed one, and the
+  -- per-bot cooldown and the 15-shell start floor do not hold it (shells
+  -- for pill 2's health do). Phases "pickup" / "refuel": no reposition bid
+  -- wins ("double_wait"); pill 1's pickup and the refuel step run.
+  local dbl = C.REPOSITION_DOUBLE == true and state._repo_dbl or nil
+  local dbl_p2 = dbl ~= nil and dbl.phase == "p2" and state._repo_approved_pid == dbl.p2
+  local dbl_wait = dbl ~= nil and (dbl.phase == "pickup" or dbl.phase == "refuel")
+  if dbl_p2 and not repos_locked then
+    local lp = world.pills[dbl.p2]
+    if lp and lp.owner == "friendly" and (lp.health or 0) > 0 and not lp.in_tank then
+      best_pill, best_pid = lp, dbl.p2
+    else
+      dbl_p2 = false   -- pill 2 lost: reposition_vote's dbl_tick ends the pair
+    end
+  end
+
   local approved  = (state._repo_approved_pid ~= nil) and (best_pid ~= nil)
                     and (state._repo_approved_pid == best_pid)
   local my_voting = state._repo_my_vote and best_pid and state._repo_my_vote.pid == best_pid
@@ -7968,17 +7998,22 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
      and state.goal.target_id then
     local tp = world.pills[state.goal.target_id]
     finishing_swap = (tp and tp.owner == "friendly" and (tp.health or 0) <= 0) or false
+    -- C.REPOSITION_DOUBLE: pill 1's capture goal may still stand in phase
+    -- "p2" (pill 1 already in our tank); that swap is finished.
+    if dbl_p2 and state.goal.target_id == dbl.p1 then finishing_swap = false end
   end
 
   -- Reject reasons (the explicit one is "no friendly pills at all").
   local reject = nil
   if finishing_swap then
     reject = "finishing_swap"   -- killed our pill; let the pickup/place complete
+  elseif dbl_wait then
+    reject = "double_wait"      -- C.REPOSITION_DOUBLE: pill 1 pickup / refuel step
   elseif not best_pill then
     -- Distinguish "back line is at/under target" (the common, healthy case)
     -- from genuinely having no friendly pills, so the pool viz reads clearly.
     reject = (back_surplus <= 0) and "no_back_surplus" or "no_team_pills"
-  elseif not repos_locked and state._reposition_cooldown_tick
+  elseif not repos_locked and not dbl_p2 and state._reposition_cooldown_tick
          and ((state.tick or 0) - state._reposition_cooldown_tick)
              < (C.PILL_REPOSITION_COOLDOWN_TICKS or 0) then
     -- Per-bot rate limit: we just finished (or bailed on) a reposition. Hold off
@@ -7987,7 +8022,8 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     -- is exempt above — repos_locked — so an in-progress swap still completes.)
     reject = "cooldown"
   elseif (info.shells or 0) < (C.PILL_REPOSITION_MIN_SHELLS or 15)
-         and not (repos_locked and (info.shells or 0) > 0) then
+         and not (repos_locked and (info.shells or 0) > 0)
+         and not (dbl_p2 and (info.shells or 0) >= (best_pill.health or 0)) then
     -- Repositioning means shooting our own pill down to 0 to pick it up, then
     -- replacing it — pointless to START if we can't afford to kill it. But once
     -- we've COMMITTED (it's the current reposition goal, repos_locked), see it

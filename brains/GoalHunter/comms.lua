@@ -248,17 +248,29 @@ function M.process_message(sender, text, tick, state)
   --      One-shot, batcher-reliable — every ally stamps the SAME recent-memory tick
   --      instead of hoping to catch the mover's repos=1 heartbeat, so self-gating
   --      before OPEN matches what voters decide (kills doomed proposals).
+  -- C.REPOSITION_DOUBLE (Andrew, 2026-12-05): rvo may carry a 2nd pill,
+  --      "/info rvo <pid> <mx> <my> <score> <pid2> <mx2> <my2>" (one vote
+  --      for the pair). Parsed whatever the knob: with the knob off,
+  --      reposition_vote ballots on <pid> only (the old vote).
+  -- rvn may carry a 2nd field, "/info rvn <pid> <pid2>": a NO on the pair
+  --      about pill 2 only (pill 1 passed every NO rule).
   do
-    local pid, mx, my, score = text:match("^/info rvo (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+)$")
+    local pid, mx, my, score, pid2, mx2, my2 = text:match(
+      "^/info rvo (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+)$")
+    if not pid then
+      pid, mx, my, score = text:match("^/info rvo (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+)$")
+    end
     if pid then
       if state then
         -- Queue proposals (don't last-write-wins): two allies can open a vote
         -- in the same tick; reposition_vote drains the whole queue.
         state._repo_rx_open = state._repo_rx_open or {}
         state._repo_rx_open[#state._repo_rx_open + 1] = { pid = tonumber(pid), mx = tonumber(mx), my = tonumber(my),
-                                score = tonumber(score), from = sender, tick = tick }
+                                score = tonumber(score), from = sender, tick = tick,
+                                pid2 = tonumber(pid2), mx2 = tonumber(mx2), my2 = tonumber(my2) }
       end
-      print2(string.format("REPO_RX rvo from p%s pill=%s @(%s,%s) score=%s t=%d", tostring(sender), pid, mx, my, score, tick))
+      print2(string.format("REPO_RX rvo from p%s pill=%s @(%s,%s) score=%s%s t=%d", tostring(sender), pid, mx, my, score,
+             pid2 and string.format(" pill2=%s @(%s,%s)", pid2, mx2, my2) or "", tick))
       return
     end
   end
@@ -271,13 +283,16 @@ function M.process_message(sender, text, tick, state)
     print2(string.format("REPO_RX rvy from p%s pill=%s t=%d", tostring(sender), rvy_pid, tick))
     return
   end
-  local rvn_pid = text:match("^/info rvn (%-?%d+)$")
+  local rvn_pid, rvn_pid2 = text:match("^/info rvn (%-?%d+) (%-?%d+)$")
+  if not rvn_pid then rvn_pid = text:match("^/info rvn (%-?%d+)$") end
   if rvn_pid then
     if state then
       state._repo_rx_votes = state._repo_rx_votes or {}
-      state._repo_rx_votes[sender] = { pid = tonumber(rvn_pid), no = true, tick = tick }
+      state._repo_rx_votes[sender] = { pid = tonumber(rvn_pid), no = true, tick = tick,
+                                       no2 = tonumber(rvn_pid2) }
     end
-    print2(string.format("REPO_RX rvn from p%s pill=%s t=%d", tostring(sender), rvn_pid, tick))
+    print2(string.format("REPO_RX rvn from p%s pill=%s%s t=%d", tostring(sender), rvn_pid,
+           rvn_pid2 and (" only_pill2=" .. rvn_pid2) or "", tick))
     return
   end
   do

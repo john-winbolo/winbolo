@@ -8307,9 +8307,11 @@ function Brain.think(info)
         -- Finish the base: only survival or a tank/LGM in shooting distance
         -- breaks the commit; a far tank/LGM doesn't pull us off the base.
         new_goal = state.goal
-      elseif state.goal._for_take and attack.gpb_hold(state, new_goal, cur_mx, cur_my) then
+      elseif (state.goal._for_take or state.goal._repo_dbl)
+             and attack.gpb_hold(state, new_goal, cur_mx, cur_my) then
         -- GET_PILL_BLOCKERS: finish fetching our own pill for the take; only
         -- survival or a tank/LGM in shooting distance breaks it.
+        -- C.REPOSITION_DOUBLE: the pair's refuel step (goal._repo_dbl) too.
         new_goal = state.goal
       end
       -- Compare on (kind, mx, my, target_id). Without target_id in
