@@ -41,6 +41,14 @@ local M = {}
 --   carry   carried pills at the last clock call
 --   since   brain tick the front try started failing (nil = not failing)
 --   front   true while the normal place goal is the current goal
+--   last    brain tick of the last decide() call (the clock pause below)
+-- PLACE_FRONT_FALLBACK_GAP_TICKS: pause the clock across held time, not a
+-- tuning value. When the scan returns before decide() (attack_pill goal hold,
+-- spike reserve, PLACE_HOLD_UTIL, blitz) for more than this many brain ticks,
+-- decide() moves `since` forward by the gap, so held time is not counted as
+-- front try failing.
+local PLACE_FRONT_FALLBACK_GAP_TICKS = 100
+M.GAP_TICKS = PLACE_FRONT_FALLBACK_GAP_TICKS   -- test_place_front_fallback.lua
 function M.clock(state, info)
   local carry = info.carried_pills or 0
   if carry < 1 then state._pff = nil; return end
@@ -49,6 +57,16 @@ function M.clock(state, info)
   if carry < s.carry then s.since = nil end   -- a placement
   s.carry = carry
   local g = state.goal
+  -- A placement trip dispatched for a fallback tile: the trip record (made in
+  -- init.lua's dispatch, the first eval after it, while state.goal is still
+  -- the dispatching goal) carries the band, so the harvest follow-through
+  -- goal can carry _place_fallback too and does not read as a front try.
+  local tr = state._place_trip
+  if tr and tr.place_fallback == nil and g and g.kind == "place_pill_strategic"
+     and g._place_fallback and not g.follow_through
+     and g.mx == tr.mx and g.my == tr.my then
+    tr.place_fallback = g._place_fallback
+  end
   s.front = g ~= nil and g.kind == "place_pill_strategic"
             and not g._place_fallback and not g._place_fallback_panic
   if s.front then s.since = nil end
@@ -216,6 +234,10 @@ function M.decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, usable,
   local s = state._pff
   if not s or s.front then return nil end
   local now = state.tick or 0
+  if s.since and s.last and now - s.last > PLACE_FRONT_FALLBACK_GAP_TICKS then
+    s.since = s.since + (now - s.last)
+  end
+  s.last = now
   if not s.since then s.since = now end
   -- A bot that still owes focused spike plan tiles keeps its pills for them.
   if vote and vote.my_tiles(state, info) then return nil end

@@ -246,6 +246,33 @@ do
   check("in_range_aim (not listed = no return), level 0.25: no haul", t == false, t)
 end
 
+-- ── 6b. carry 1 builder aboard: shell trigger only ───────────────────────
+-- Peer review 2026-12-05: level 0.25 must not turn on the old tank range /
+-- arm_low / pill triggers (or the critical flee), least of all past the
+-- point of no return.
+print("6b. carry 1 builder aboard: shell only")
+do
+  local t, h = haul({ carry = 1, tank = 2.5, goal = goal("charge") })
+  check("charge, enemy tank 2.5 tiles, level 0.25: no haul", t == false, t)
+  check("  tank_engaging not set", not h.tank_engaging, h.tank_engaging)
+  check("  split_only (critical flee stays off)", h.split_only == true, h.split_only)
+  t, h = haul({ carry = 1, armour = 3, goal = goal("charge", { _pt2 = { ids = { 4 } } }) })
+  check("pt2 charge, armour 3, level 0.25: no haul", t == false, t)
+  check("  arm_low not set", not h.arm_low, h.arm_low)
+  t = haul({ carry = 1, tank = 2.5, armour = 3, goal = goal("approach") })
+  check("approach, tank 2.5 + armour 3, no shell: no haul", t == false, t)
+  PILL_AT = 50
+  t = haul({ carry = 1, goal = goal("approach") })
+  PILL_AT = 0
+  check("approach, pill_at 50, no shell: no haul", t == false, t)
+  t = haul({ carry = 1, tank = 2.5, objects = { shell_tank() }, goal = goal("charge") })
+  check("charge, tank shell, level 0.25: no haul", t == false, t)
+  C.HAUL_SHELL_SPLIT = false
+  t, h = haul({ carry = 1, tank = 2.5, goal = goal("charge") })
+  check("  knob off: level 0, no haul", h.level == 0 and t ~= true, h.level)
+  C.HAUL_SHELL_SPLIT = true
+end
+
 -- ── 7. pretend carry ─────────────────────────────────────────────────────
 print("7. pretend carry")
 do
