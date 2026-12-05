@@ -483,6 +483,280 @@ bool scene3dMeshBounds(const Scene3dMesh *m, float lo[3], float hi[3]) {
   return true;
 }
 
+uint32_t scene3dMeshKeepPart(Scene3dMesh *m, uint32_t firstVert,
+                             uint32_t firstIndex, float cut, bool above) {
+  uint32_t *to;
+  uint32_t i, kept = 0, verts = 0, at;
+
+  if (firstVert > m->vertCount || firstIndex > m->indexCount) return 0;
+  to = (uint32_t *)malloc(((size_t)(m->vertCount - firstVert) + 1u) *
+                          sizeof(*to));
+  if (to == NULL) return 0;
+  for (i = firstVert; i < m->vertCount; i++) to[i - firstVert] = UINT32_MAX;
+  /* The triangles kept are moved down over those dropped, and the vertices
+     they use are marked. */
+  at = firstIndex;
+  for (i = firstIndex; i + 2 < m->indexCount; i += 3) {
+    const uint32_t *t = &m->indices[i];
+    float middle = (m->verts[t[0]].pos[1] + m->verts[t[1]].pos[1] +
+                    m->verts[t[2]].pos[1]) / 3.0f;
+    int c;
+    if ((middle > cut) != above) continue;
+    for (c = 0; c < 3; c++) {
+      m->indices[at + (uint32_t)c] = t[c];
+      if (t[c] >= firstVert) to[t[c] - firstVert] = 0;
+    }
+    at += 3;
+    kept++;
+  }
+  m->indexCount = at;
+  /* The vertices marked keep their order, closed up. */
+  for (i = firstVert; i < m->vertCount; i++) {
+    if (to[i - firstVert] == UINT32_MAX) continue;
+    to[i - firstVert] = firstVert + verts;
+    m->verts[firstVert + verts] = m->verts[i];
+    verts++;
+  }
+  for (i = firstIndex; i < m->indexCount; i++) {
+    if (m->indices[i] >= firstVert) {
+      m->indices[i] = to[m->indices[i] - firstVert];
+    }
+  }
+  m->vertCount = firstVert + verts;
+  free(to);
+  return kept;
+}
+
+bool scene3dMeshCentreFrom(Scene3dMesh *m, uint32_t firstVert,
+                           float moved[3]) {
+  float lo[3], hi[3], by[3];
+  uint32_t i;
+  int c;
+
+  if (firstVert >= m->vertCount) return false;
+  for (c = 0; c < 3; c++) lo[c] = hi[c] = m->verts[firstVert].pos[c];
+  for (i = firstVert + 1; i < m->vertCount; i++) {
+    for (c = 0; c < 3; c++) {
+      float value = m->verts[i].pos[c];
+      if (value < lo[c]) lo[c] = value;
+      if (value > hi[c]) hi[c] = value;
+    }
+  }
+  for (c = 0; c < 3; c++) by[c] = -(lo[c] + hi[c]) * 0.5f;
+  for (i = firstVert; i < m->vertCount; i++) {
+    for (c = 0; c < 3; c++) m->verts[i].pos[c] += by[c];
+  }
+  if (moved != NULL) memcpy(moved, by, sizeof(by));
+  return true;
+}
+
+/* ---- open edges and the holes round them ---- */
+
+/* A corner's place to SCENE3D_MESH_WELD. */
+typedef struct MeshPoint {
+  int32_t at[3];
+} MeshPoint;
+
+/* An edge one way round a triangle, its ends in order, and the same edge
+ * either way round (lo, hi) for finding its other side. */
+typedef struct MeshEdge {
+  MeshPoint from, to, lo, hi;
+} MeshEdge;
+
+static MeshPoint meshPointOf(const float pos[3]) {
+  MeshPoint p;
+  int c;
+  for (c = 0; c < 3; c++) {
+    p.at[c] = (int32_t)lroundf(pos[c] / SCENE3D_MESH_WELD);
+  }
+  return p;
+}
+
+static int meshPointCompare(const MeshPoint *a, const MeshPoint *b) {
+  int c;
+  for (c = 0; c < 3; c++) {
+    if (a->at[c] != b->at[c]) return a->at[c] < b->at[c] ? -1 : 1;
+  }
+  return 0;
+}
+
+static int meshEdgeCompare(const void *x, const void *y) {
+  const MeshEdge *a = (const MeshEdge *)x, *b = (const MeshEdge *)y;
+  int by = meshPointCompare(&a->lo, &b->lo);
+  return by != 0 ? by : meshPointCompare(&a->hi, &b->hi);
+}
+
+static int meshPointSort(const void *x, const void *y) {
+  return meshPointCompare((const MeshPoint *)x, (const MeshPoint *)y);
+}
+
+/* The edges round the triangles from firstIndex on that only one triangle
+ * has, each the way round its triangle goes, sorted. NULL with *count 0 for
+ * none, and NULL with *count 1 where memory ran out. */
+static MeshEdge *meshOpenEdges(const Scene3dMesh *m, uint32_t firstIndex,
+                               uint32_t *count) {
+  MeshEdge *all, *open;
+  uint32_t n = 0, i, j, kept = 0;
+  *count = 0;
+  if (m == NULL || firstIndex >= m->indexCount) return NULL;
+  all = (MeshEdge *)malloc((size_t)(m->indexCount - firstIndex) *
+                           sizeof(*all));
+  if (all == NULL) {
+    *count = 1;
+    return NULL;
+  }
+  for (i = firstIndex; i + 2 < m->indexCount; i += 3) {
+    int c;
+    for (c = 0; c < 3; c++) {
+      MeshEdge *e = &all[n];
+      e->from = meshPointOf(m->verts[m->indices[i + (uint32_t)c]].pos);
+      e->to = meshPointOf(m->verts[m->indices[i + (uint32_t)(c + 1) % 3]].pos);
+      if (meshPointCompare(&e->from, &e->to) == 0) continue;
+      if (meshPointCompare(&e->from, &e->to) < 0) {
+        e->lo = e->from;
+        e->hi = e->to;
+      } else {
+        e->lo = e->to;
+        e->hi = e->from;
+      }
+      n++;
+    }
+  }
+  qsort(all, n, sizeof(*all), meshEdgeCompare);
+  open = all;
+  for (i = 0; i < n; i = j) {
+    for (j = i + 1; j < n && meshEdgeCompare(&all[i], &all[j]) == 0; j++) {
+    }
+    if (j == i + 1) open[kept++] = all[i];
+  }
+  if (kept == 0) {
+    free(all);
+    return NULL;
+  }
+  *count = kept;
+  return open;
+}
+
+uint32_t scene3dMeshOpenEdges(const Scene3dMesh *m, uint32_t firstIndex) {
+  uint32_t count;
+  MeshEdge *open = meshOpenEdges(m, firstIndex, &count);
+  if (open == NULL) return 0;
+  free(open);
+  return count;
+}
+
+/* Which run of open edges each end is in: joined where they meet. */
+static uint32_t meshRoot(uint32_t *parent, uint32_t i) {
+  while (parent[i] != i) {
+    parent[i] = parent[parent[i]];
+    i = parent[i];
+  }
+  return i;
+}
+
+static uint32_t meshPointIndex(const MeshPoint *points, uint32_t n,
+                               const MeshPoint *p) {
+  const MeshPoint *found =
+      (const MeshPoint *)bsearch(p, points, n, sizeof(*points), meshPointSort);
+  return (uint32_t)(found - points);
+}
+
+bool scene3dMeshCloseHoles(Scene3dMesh *m, uint32_t firstIndex,
+                           const Scene3dMesh *keep, uint32_t keepFirst,
+                           const uint8_t rgba[4], uint32_t *added) {
+  MeshEdge *open, *old = NULL;
+  MeshPoint *points = NULL;
+  uint32_t *parent = NULL;
+  float (*middle)[4] = NULL;
+  uint32_t count, oldCount = 0, n = 0, i, made = 0, points0;
+  bool ok = false;
+
+  if (added != NULL) *added = 0;
+  open = meshOpenEdges(m, firstIndex, &count);
+  if (open == NULL) return count == 0;
+  if (keep != NULL) {
+    old = meshOpenEdges(keep, keepFirst, &oldCount);
+    if (old == NULL && oldCount != 0) goto done;
+    /* Left open: what was open before. Both lists are sorted. */
+    for (i = 0; i < count; i++) {
+      MeshEdge *was = old == NULL ? NULL
+                                  : (MeshEdge *)bsearch(&open[i], old, oldCount,
+                                                        sizeof(*old),
+                                                        meshEdgeCompare);
+      if (was == NULL) open[n++] = open[i];
+    }
+    count = n;
+    if (count == 0) {
+      ok = true;
+      goto done;
+    }
+  }
+  /* The ends, each once, and the runs they make. */
+  points = (MeshPoint *)malloc((size_t)count * 2u * sizeof(*points));
+  parent = (uint32_t *)malloc((size_t)count * 2u * sizeof(*parent));
+  middle = (float (*)[4])calloc((size_t)count * 2u, sizeof(*middle));
+  if (points == NULL || parent == NULL || middle == NULL) goto done;
+  for (i = 0; i < count; i++) {
+    points[2 * i] = open[i].from;
+    points[2 * i + 1] = open[i].to;
+  }
+  qsort(points, (size_t)count * 2u, sizeof(*points), meshPointSort);
+  points0 = 0;
+  for (i = 0; i < count * 2u; i++) {
+    if (points0 == 0 ||
+        meshPointCompare(&points[points0 - 1], &points[i]) != 0) {
+      points[points0++] = points[i];
+    }
+  }
+  for (i = 0; i < points0; i++) parent[i] = i;
+  for (i = 0; i < count; i++) {
+    uint32_t a = meshRoot(parent, meshPointIndex(points, points0, &open[i].from));
+    uint32_t b = meshRoot(parent, meshPointIndex(points, points0, &open[i].to));
+    if (a != b) parent[a] = b;
+  }
+  /* The middle of each run: the mean of its ends. */
+  for (i = 0; i < points0; i++) {
+    uint32_t r = meshRoot(parent, i);
+    int c;
+    for (c = 0; c < 3; c++) {
+      middle[r][c] += (float)points[i].at[c] * SCENE3D_MESH_WELD;
+    }
+    middle[r][3] += 1.0f;
+  }
+  if (!scene3dMeshReserve(m, count * 3u, count * 3u)) goto done;
+  for (i = 0; i < count; i++) {
+    uint32_t r = meshRoot(parent, meshPointIndex(points, points0, &open[i].from));
+    float mid[3], from[3], to[3], e1[3], e2[3], cross[3];
+    int c;
+    for (c = 0; c < 3; c++) {
+      mid[c] = middle[r][c] / middle[r][3];
+      from[c] = (float)open[i].from.at[c] * SCENE3D_MESH_WELD;
+      to[c] = (float)open[i].to.at[c] * SCENE3D_MESH_WELD;
+      e1[c] = to[c] - mid[c];
+      e2[c] = from[c] - mid[c];
+    }
+    cross[0] = e1[1] * e2[2] - e1[2] * e2[1];
+    cross[1] = e1[2] * e2[0] - e1[0] * e2[2];
+    cross[2] = e1[0] * e2[1] - e1[1] * e2[0];
+    if (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2] <
+        1e-14f) {
+      continue; /* the middle is on this edge's line: nothing to fill */
+    }
+    /* The other way round from the face it closes against. */
+    if (!scene3dMeshAddTri(m, mid, to, from, NULL, rgba)) goto done;
+    made++;
+  }
+  if (added != NULL) *added = made;
+  ok = true;
+done:
+  free(open);
+  free(old);
+  free(points);
+  free(parent);
+  free(middle);
+  return ok;
+}
+
 float scene3dMeshSignedVolume(const Scene3dMesh *m) {
   double total = 0.0;
   uint32_t i;

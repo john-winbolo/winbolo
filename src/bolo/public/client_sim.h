@@ -1947,6 +1947,12 @@ bool    overviewSnapshotTankAlive(const OverviewSnapshot *s);
 bool    overviewSnapshotTankPos(const OverviewSnapshot *s, float *mapX,
                                 float *mapY);
 bool    overviewSnapshotBlackout(const OverviewSnapshot *s);
+/* The player's own fireball while it flies after their tank has died: its
+   middle in squares, as exact as the sim has it. False, with nothing
+   written, while there is none. Its entry is in overviewSnapshotBullets
+   even where the square it is on is not live. */
+bool    overviewSnapshotOwnFireball(const OverviewSnapshot *s, float *mapX,
+                                    float *mapY);
 /* The gunsight as clientSimGetGunsightPos reported it: false, with nothing
    written, when it declined. */
 bool    overviewSnapshotGunsight(const OverviewSnapshot *s, BYTE *mapX,

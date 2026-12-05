@@ -1825,6 +1825,23 @@ float scene3dSkinBoatDeck(const Scene3dSkin *s) {
   return s != NULL ? s->boatDeck : SCENE3D_BOAT_DECK_HEIGHT;
 }
 
+float scene3dSkinTopRest(Scene3dSkin *s, bool full) {
+  static const uint8_t kAny[4] = { 255, 255, 255, 255 };
+  Scene3dMesh m;
+  Scene3dSkinImage image;
+  float lo[3], hi[3], rest = 0.0f;
+  scene3dMeshInit(&m);
+  if (scene3dSkinBuildImage(s, &m, SCENE3D_MODEL_WRECK,
+                            scene3dModelFullParam(SCENE3D_MODEL_WRECK,
+                                                  SCENE3D_WRECK_TOP, full),
+                            kAny, &image) != SCENE3D_SKIN_FAILED &&
+      scene3dMeshBounds(&m, lo, hi)) {
+    rest = 0.5f * (hi[1] - lo[1]);
+  }
+  scene3dMeshFree(&m);
+  return rest;
+}
+
 void scene3dSkinDrop(Scene3dSkin *s) {
   int i;
   if (s == NULL) return;
@@ -2015,10 +2032,17 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
       }
       break;
     }
+    case SCENE3D_MODEL_WRECK: {
+      /* One file, whole or broken in two: cut across here as it is built,
+       * once for each half. A half with nothing in it is the built-in's. */
+      int part = scene3dModelPlainParam(kind, param);
+      ok = fromFile(s, findFile(s, kind, 0), out, colour, &from) &&
+           scene3dModelWreckSplit(out, verts, indices, part);
+      break;
+    }
     case SCENE3D_MODEL_BOAT:
     case SCENE3D_MODEL_BASE:
     case SCENE3D_MODEL_MINE:
-    case SCENE3D_MODEL_WRECK:
     case SCENE3D_MODEL_SHELL:
       /* Models that take no param. */
       ok = fromFile(s, findFile(s, kind, 0), out, colour, &from);

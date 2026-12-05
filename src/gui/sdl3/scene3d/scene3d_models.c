@@ -1927,21 +1927,28 @@ static bool ftHull(Scene3dMesh *out, float y0, const TankPaint *paint) {
 /* The turret: a cast housing of two tiers, set back on the hull on its
  * ring, with the cupola, a hatch, a roof gun, smoke dischargers on its
  * cheeks, a rail round its back with stowage in it, and the mantlet. */
-static bool ftTurret(Scene3dMesh *out, float y0, const TankPaint *paint) {
+/* The turret housing's outline seen from above, where it stands on the
+ * hull. */
+static void ftTurretPlan(float plan[10][2]) {
   static const float kPlan[10][2] = {
     { -0.110f, -0.155f }, { 0.110f, -0.155f }, { 0.180f, -0.112f },
     { 0.204f, -0.040f },  { 0.206f, 0.105f },  { 0.165f, 0.200f },
     { -0.165f, 0.200f },  { -0.206f, 0.105f }, { -0.204f, -0.040f },
     { -0.180f, -0.112f }
   };
+  int i;
+  for (i = 0; i < 10; i++) {
+    plan[i][0] = kPlan[i][0];
+    plan[i][1] = kPlan[i][1] + FT_TURRET_Z;
+  }
+}
+
+static bool ftTurret(Scene3dMesh *out, float y0, const TankPaint *paint) {
   float plan[10][2], rings[5][2];
   const float tz = FT_TURRET_Z;
   bool ok;
   int i, s;
-  for (i = 0; i < 10; i++) {
-    plan[i][0] = kPlan[i][0];
-    plan[i][1] = kPlan[i][1] + tz;
-  }
+  ftTurretPlan(plan);
   /* The ring it turns on, bare steel. */
   {
     float ring[3][2] = { { 0.0f, 0.192f }, { 0.020f, 0.188f },
@@ -2249,12 +2256,35 @@ bool scene3dModelTankOnBoatFull(Scene3dMesh *out, const uint8_t team[4]) {
 }
 
 bool scene3dModelWreckFull(Scene3dMesh *out) {
+  return scene3dModelWreckFullPart(out, 0);
+}
+
+bool scene3dModelWreckFullPart(Scene3dMesh *out, int part) {
   const float sink = -0.022f;
   TankPaint paint;
   Scene3dMesh top;
   float m[16], lean[16], back[16];
   bool ok;
   ftPaintBurnt(&paint);
+  if (part == SCENE3D_WRECK_TOP) {
+    /* The turret and its gun torn off whole, round its own middle. On a
+       tank its underside is never seen, so it has none: torn off and
+       turning over, it is closed under the ring it turned on and under
+       the housing's foot round that. */
+    uint32_t first = out->vertCount;
+    float plan[10][2], foot[2][2] = { { 0.012f, 0.2800f },
+                                      { 0.012f, 0.2804f } };
+    float under[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.192f } };
+    ok = ftTurret(out, 0.0f, &paint) && ftGun(out, 0.0f, &paint, false);
+    ftTurretPlan(plan);
+    ok = ok &&
+         ftPrism(out, SCENE3D_AXIS_Y, (const float (*)[2])plan, 10,
+                 (const float (*)[2])foot, 2, &paint.hull,
+                 SCENE3D_CAP_START) &&
+         ftLatheAt(out, 0.0f, 0.264f, FT_TURRET_Z, SCENE3D_AXIS_Y, 1.0f,
+                   (const float (*)[2])under, 2, 24, paint.recess);
+    return ok && scene3dMeshCentreFrom(out, first, NULL);
+  }
   /* The hull sunk on what is left of its running gear: the left track
      thrown off and lying on the ground, two wheels gone, and a dark hole
      where the turret stood. */
@@ -2271,6 +2301,8 @@ bool scene3dModelWreckFull(Scene3dMesh *out) {
          ftLatheAt(out, 0.0f, sink + 0.276f, FT_TURRET_Z, SCENE3D_AXIS_Y,
                    1.0f, (const float (*)[2])hole, 2, 20, paint.recess);
   }
+  /* Broken in two, the turret has gone with the fireball. */
+  if (part == SCENE3D_WRECK_HULL) return ok;
   /* The turret blown off its ring, lying askew on the back of the hull and
      tipped to its right, its gun across the front deck to the left. */
   scene3dMeshInit(&top);
@@ -3392,6 +3424,10 @@ bool scene3dModelRipple(Scene3dMesh *out, int param) {
 }
 
 bool scene3dModelWreck(Scene3dMesh *out) {
+  return scene3dModelWreckPart(out, 0);
+}
+
+bool scene3dModelWreckPart(Scene3dMesh *out, int part) {
   static const uint8_t kChar[4] = { 34, 31, 30, 255 };
   static const uint8_t kAsh[4] = { 62, 58, 54, 255 };
   static const float hull[7][2] = {
@@ -3400,25 +3436,67 @@ bool scene3dModelWreck(Scene3dMesh *out) {
   };
   Scene3dMesh top;
   float m[16], lean[16];
-  bool ok;
+  bool ok = true;
 
   /* A burnt hull sunk on what is left of its tracks, the turret thrown off
      its ring and lying askew with the barrel down. Nothing of the owner's
-     colour is left, so it cannot be taken for a tank. */
-  ok = addProfileX(out, hull, 7, -0.19f, 0.19f, kChar) &&
-       addBox(out, -0.31f, 0.0f, -0.36f, -0.18f, 0.10f, 0.30f, kAsh) &&
-       addBox(out, 0.18f, 0.0f, -0.30f, 0.31f, 0.08f, 0.38f, kAsh) &&
-       scene3dMeshAddFrustum(out, 0.0f, 0.04f, 0.20f, 0.225f, 0.13f, 0.12f, 6,
-                             0.0f, kAsh, SCENE3D_CAP_END);
+     colour is left, so it cannot be taken for a tank. Broken in two, the
+     hull is left without its turret, and the turret is drawn on its own
+     round its middle. */
+  if (part != SCENE3D_WRECK_TOP) {
+    ok = addProfileX(out, hull, 7, -0.19f, 0.19f, kChar) &&
+         addBox(out, -0.31f, 0.0f, -0.36f, -0.18f, 0.10f, 0.30f, kAsh) &&
+         addBox(out, 0.18f, 0.0f, -0.30f, 0.31f, 0.08f, 0.38f, kAsh) &&
+         scene3dMeshAddFrustum(out, 0.0f, 0.04f, 0.20f, 0.225f, 0.13f, 0.12f,
+                               6, 0.0f, kAsh, SCENE3D_CAP_END);
+    if (part == SCENE3D_WRECK_HULL) return ok;
+  }
   scene3dMeshInit(&top);
   ok = ok && addBox(&top, -0.14f, 0.0f, -0.17f, 0.14f, 0.10f, 0.17f, kChar) &&
        addBox(&top, -0.02f, 0.03f, -0.46f, 0.02f, 0.07f, -0.17f, kAsh);
+  if (part == SCENE3D_WRECK_TOP) {
+    uint32_t first = out->vertCount;
+    ok = ok && scene3dMeshAppend(out, &top, NULL, NULL) &&
+         scene3dMeshCentreFrom(out, first, NULL);
+    scene3dMeshFree(&top);
+    return ok;
+  }
   scene3dMatModel(m, 0.17f, 0.17f, -0.05f, 0.9f, 1.0f);
   scene3dModelLeanMatrix(lean, -0.30f, 0.35f);
   scene3dMatMul(m, m, lean);
   ok = ok && scene3dMeshAppend(out, &top, m, NULL);
   scene3dMeshFree(&top);
   return ok;
+}
+
+bool scene3dModelWreckSplit(Scene3dMesh *out, uint32_t firstVert,
+                            uint32_t firstIndex, int part) {
+  float lo, hi, cut;
+  uint32_t i;
+  if (part != SCENE3D_WRECK_HULL && part != SCENE3D_WRECK_TOP) {
+    return part == 0;
+  }
+  if (firstVert >= out->vertCount) return false;
+  lo = hi = out->verts[firstVert].pos[1];
+  for (i = firstVert + 1; i < out->vertCount; i++) {
+    float y = out->verts[i].pos[1];
+    if (y < lo) lo = y;
+    if (y > hi) hi = y;
+  }
+  static const uint8_t kInside[4] = SCENE3D_WRECK_CUT_RGBA;
+  Scene3dMesh whole;
+  bool ok;
+  cut = lo + (hi - lo) * SCENE3D_WRECK_CUT_SHARE;
+  /* As it was, to tell the holes the cut makes from any it had. */
+  scene3dMeshInit(&whole);
+  if (!scene3dMeshAppend(&whole, out, NULL, NULL)) return false;
+  ok = scene3dMeshKeepPart(out, firstVert, firstIndex, cut,
+                           part == SCENE3D_WRECK_TOP) != 0 &&
+       scene3dMeshCloseHoles(out, firstIndex, &whole, firstIndex, kInside,
+                             NULL);
+  scene3dMeshFree(&whole);
+  return ok && (part != SCENE3D_WRECK_TOP ||
+                scene3dMeshCentreFrom(out, firstVert, NULL));
 }
 
 bool scene3dModelScaffold(Scene3dMesh *out, int param) {
@@ -4839,6 +4917,7 @@ void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out) {
   out->gunTurns = true;
   out->gunPivotHeight = SCENE3D_TANK_MUZZLE_HEIGHT;
   out->gunPivotAhead = SCENE3D_GUN_PIVOT_AHEAD;
+  out->topRest = SCENE3D_WRECK_TOP_REST;
 }
 
 bool scene3dMeshGunPivot(const Scene3dMesh *mesh, float *height,
@@ -7097,8 +7176,8 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
     case SCENE3D_MODEL_RIPPLE:
       return scene3dModelRipple(out, param);
     case SCENE3D_MODEL_WRECK:
-      if (full) return scene3dModelWreckFull(out);
-      return scene3dModelWreck(out);
+      if (full) return scene3dModelWreckFullPart(out, param);
+      return scene3dModelWreckPart(out, param);
     case SCENE3D_MODEL_SCAFFOLD:
       return scene3dModelScaffold(out, param);
     case SCENE3D_MODEL_SPARKS:

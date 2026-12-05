@@ -59,6 +59,10 @@ typedef struct Scene3dViewInput {
    * is; otherwise the player whose tank is watched. */
   bool                     itemViewPlace;
   int                      itemViewPlayer;
+  /* The player's own fireball while it flies after their tank has died, in
+   * squares: the camera follows it as the classic view does. */
+  bool                     haveOwnFire;
+  float                    ownFireX, ownFireY;
   /* The middle of the classic view's window, for when there is no tank. */
   bool                     haveWindowCentre;
   float                    windowCentreX, windowCentreY;

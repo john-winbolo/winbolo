@@ -296,6 +296,11 @@ struct Scene3dView {
   bool               chunkHashKnown[SCENE3D_CHUNK_COUNT];
   ViewChunkImages   *chunkImages[SCENE3D_CHUNK_COUNT];
   Scene3dMesh        scratch;
+  /* Half the height of the wreck's top half in the look it was measured
+     in (scene3dSkinTopRest): 0 until measured, and again once the models
+     are dropped; -1 where it could not be built. */
+  float              topRest;
+  int                topRestStyle;
   Scene3dGroundImages scratchImages; /* what a chunk build puts beside
                                         scratch */
   unsigned           syncedGeneration;
@@ -1039,6 +1044,7 @@ void scene3dViewReset(Scene3dView *v) {
   v->outlinedStale = true;
   scene3dEntitiesResetIn(v->entities);
   v->camera.placed = false;
+  v->camera.fireFollowed = false;
   v->haveLast = false;
   v->trackCount = 0;
   v->lastRenderNs = 0;
@@ -1561,6 +1567,15 @@ static void viewTellPoints(Scene3dView *v) {
       points.gunPivotAhead = tank->gunPivot[1];
     }
   }
+  /* And how high a wreck's top half lies once it has come down: measured
+     once for the skin and look. */
+  if (v->topRest == 0.0f || v->topRestStyle != (int)v->look.style) {
+    float rest = scene3dSkinTopRest(
+        v->skin, v->look.style == SCENE3D_STYLE_MINIATURE);
+    v->topRest = rest > 0.0f ? rest : -1.0f; /* -1: not to be had */
+    v->topRestStyle = (int)v->look.style;
+  }
+  if (v->topRest > 0.0f) points.topRest = v->topRest;
   scene3dEntitiesSetPointsIn(v->entities, &points);
 }
 
@@ -1652,6 +1667,7 @@ static void viewSupplyChunkModels(Scene3dView *v) {
  * then. */
 static void viewDropModels(Scene3dView *v) {
   viewLetGoShared(v);
+  v->topRest = 0.0f;
   /* What was built ahead may not be there for the next. */
   v->aheadDone = 0;
 }
@@ -2288,6 +2304,14 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
     x = self->pos[0];
     z = self->pos[2];
     heading = self->heading;
+    v->camera.fireFollowed = false;
+  } else if (in->haveOwnFire) {
+    /* The player's own tank has blown up: the camera goes with its fireball
+       where the classic view would centre, facing the way it did, and
+       stays where the fireball ends rather than going back to the wreck. */
+    x = in->ownFireX;
+    z = in->ownFireY;
+    v->camera.fireFollowed = true;
   } else if (v->haveFocus) {
     x = v->focusX;
     z = v->focusZ;

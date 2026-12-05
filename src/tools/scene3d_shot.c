@@ -2316,6 +2316,13 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 /* What the --life play turns the tank to. */
 enum { LIFE_NONE, LIFE_BUBBLES, LIFE_GULLS, LIFE_DUCKS };
 
+/* --fireball-close: the camera close under the player's own top half as
+ * it turns over in the air, level with it, or over the hull it left. */
+#define FIRE_CLOSE_NONE  0
+#define FIRE_CLOSE_BELOW 1
+#define FIRE_CLOSE_SIDE  2
+#define FIRE_CLOSE_HULL  3
+
 typedef struct Options {
   const char *out;
   const char *tile;
@@ -2364,6 +2371,14 @@ typedef struct Options {
                              play, each to its own file */
   float       playStep;   /* seconds between them */
   bool        playDie;    /* the player's own tank is the one blown up */
+  bool        playFireball; /* in place of the play: tanks killed by shells,
+                               their fireballs flying (fireballLists) */
+  bool        fireballTip;  /* and the camera kept on the player's wreck, as
+                               it was before it followed the fireball */
+  bool        fireballNoTop; /* and the thrown top halves left out, to
+                                compare with a picture that has them */
+  int         fireballClose; /* and the camera close: FIRE_CLOSE_* */
+  bool        fireballSea;   /* and the player's fireball into the sea */
   bool        playSink;   /* the ally on the boat is blown up, and the camera
                              is on it */
   bool        playDrive;  /* in place of the play: an enemy tank that sets
@@ -2692,7 +2707,15 @@ static int usage(void) {
           "       holds it while the game is paused (camera held too), and\n"
           "       then goes on: frame K+N is the play's frame K;\n"
           "       --die blows up the\n"
-          "       player's own tank; --sink blows up the ally on its\n"
+          "       player's own tank; --fireball plays an enemy and then\n"
+          "       the player's own tank killed by shells, each fireball\n"
+          "       flying off as the game's do, the camera following the\n"
+          "       player's (--fireball-wreck keeps it on the wreck,\n"
+          "       --fireball-no-top leaves the thrown top halves out,\n"
+          "       --fireball-close below|side|hull puts the camera close\n"
+          "       under or beside the player's top half, or over the hull,\n"
+          "       --fireball-sea sends the player's fireball into the sea);\n"
+          "       --sink blows up the ally on its\n"
           "       boat and puts the camera there; --build wall|half|\n"
           "       pill|repair|road|trees plays a builder making that\n"
           "       on a square ahead of the tank instead (mine: laying a\n"
@@ -2873,6 +2896,11 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->play = 0;
   o->playStep = 0.05f;
   o->playDie = false;
+  o->playFireball = false;
+  o->fireballTip = false;
+  o->fireballNoTop = false;
+  o->fireballClose = FIRE_CLOSE_NONE;
+  o->fireballSea = false;
   o->playSink = false;
   o->playDrive = false;
   o->playCapture = false;
@@ -3022,6 +3050,40 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--die") == 0) {
       o->playDie = true;
+      continue;
+    }
+    if (strcmp(arg, "--fireball") == 0) {
+      o->playFireball = true;
+      continue;
+    }
+    if (strcmp(arg, "--fireball-wreck") == 0) {
+      o->playFireball = true;
+      o->fireballTip = true;
+      continue;
+    }
+    if (strcmp(arg, "--fireball-close") == 0) {
+      o->playFireball = true;
+      if (value == NULL) return false;
+      i++;
+      if (strcmp(value, "below") == 0) {
+        o->fireballClose = FIRE_CLOSE_BELOW;
+      } else if (strcmp(value, "side") == 0) {
+        o->fireballClose = FIRE_CLOSE_SIDE;
+      } else if (strcmp(value, "hull") == 0) {
+        o->fireballClose = FIRE_CLOSE_HULL;
+      } else {
+        return false;
+      }
+      continue;
+    }
+    if (strcmp(arg, "--fireball-sea") == 0) {
+      o->playFireball = true;
+      o->fireballSea = true;
+      continue;
+    }
+    if (strcmp(arg, "--fireball-no-top") == 0) {
+      o->playFireball = true;
+      o->fireballNoTop = true;
       continue;
     }
     if (strcmp(arg, "--capture") == 0) {
@@ -3741,6 +3803,175 @@ static bool playLists(float t, float step, bool die, bool sink, ShotMap *map,
     changed = true;
   }
   return changed;
+}
+
+/* The --fireball play, on the sample map. A fireball steps every two game
+ * ticks, FIRE_STEP of a square along its way, and leaves an explosion where
+ * it was at each step, kept to the sixteenth of a square as the game keeps
+ * explosions; it is listed itself at its exact middle. Once its steps are
+ * done it goes off where it is: the big blast on its square and the four
+ * round it, or the small one on its square alone. */
+#define FIRE_TICK 0.04f
+#define FIRE_STEP (48.0f / 256.0f)
+#define FIRE_SHOTS 64
+
+typedef struct FireRun {
+  float x, z;   /* where it is thrown from */
+  float dx, dz; /* a step */
+  float at;     /* when */
+  int   steps;
+  bool  big;
+  bool  sea;    /* its next step is into the deep sea: gone with no
+                   explosion */
+} FireRun;
+
+/* How many steps fireball f has made `t` seconds into the play: -1 before
+ * it is thrown, past f->steps once it has gone off. */
+static int fireSteps(const FireRun *f, float t) {
+  if (t < f->at) return -1;
+  return (int)floorf((t - f->at) / FIRE_TICK + 1e-4f);
+}
+
+static void fireAt(const FireRun *f, int step, float *x, float *z) {
+  *x = f->x + f->dx * (float)step;
+  *z = f->z + f->dz * (float)step;
+}
+
+/* Fireball f's entries in the lists at `t`, from shot[*b] on. */
+static void fireList(const FireRun *f, float t,
+                     struct screenBulletsObj shot[FIRE_SHOTS], int *b) {
+  int made = fireSteps(f, t);
+  float x, z;
+  if (made < 0) return;
+  if (made <= f->steps && *b < FIRE_SHOTS) {
+    fireAt(f, made, &x, &z);
+    playPlace(&shot[*b].mx, &shot[*b].my, &shot[*b].wx, &shot[*b].wy, x, z);
+    shot[*b].frame = SHELL_EXPLOSION1;
+    (*b)++;
+  }
+  /* Its trail: one where it was at each step made, kept to the
+     sixteenth. */
+  for (int j = 1; j <= made && j <= f->steps; j++) {
+    BYTE frame = playBangFrame(t - f->at - (float)j * FIRE_TICK);
+    if (frame == 0 || *b >= FIRE_SHOTS) continue;
+    fireAt(f, j - 1, &x, &z);
+    playPlace(&shot[*b].mx, &shot[*b].my, &shot[*b].wx, &shot[*b].wy,
+              floorf(x * 16.0f) / 16.0f, floorf(z * 16.0f) / 16.0f);
+    shot[*b].frame = frame;
+    (*b)++;
+  }
+  /* Its last explosion, at the corners of the squares it covers. */
+  if (made > f->steps && !f->sea) {
+    static const int kRound[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    BYTE frame =
+        playBangFrame(t - f->at - (float)(f->steps + 1) * FIRE_TICK);
+    fireAt(f, f->steps, &x, &z);
+    for (int k = 0; frame != 0 && k < (f->big ? 5 : 1) && *b < FIRE_SHOTS;
+         k++) {
+      playPlace(&shot[*b].mx, &shot[*b].my, &shot[*b].wx, &shot[*b].wy,
+                floorf(x) + (float)kRound[k][0],
+                floorf(z) + (float)kRound[k][1]);
+      shot[*b].frame = frame;
+      (*b)++;
+    }
+  }
+}
+
+/* The lists `t` seconds into the --fireball play. An enemy creeping west
+ * ahead and to the right of the player is killed by a shell and throws a
+ * small fireball west, in front of the camera; then the player's own tank, driving north, is
+ * killed and throws a big one forty steps north over the grass. self is
+ * what the game's view follows: the player's tank, then their fireball
+ * where it is (fireFollowed set), and then where it went off; with wreck
+ * set, as the view did before, the place their tank died. */
+static void fireballLists(float t, bool wreck, bool sea, screenTanks *tanks,
+                          struct screenBulletsObj shot[FIRE_SHOTS],
+                          screenBullets *bullets, float self[3],
+                          bool *fireFollowed) {
+  const float dieAt = 1.0f, killAt = 0.5f;
+  /* With `sea`, the player is east of the road and the fireball goes north
+     over the river into the lake of deep sea. */
+  const float startX = sea ? 56.55f : 41.55f, startZ = sea ? 35.9f : 41.4f;
+  const FireRun own = {startX, startZ - 1.4f * dieAt, 0.0f, -FIRE_STEP, dieAt,
+                       40, true, sea};
+  const FireRun enemy = {44.4f - 0.5f * killAt, 39.6f, -FIRE_STEP, 0.0f,
+                         killAt, 12, false, false};
+  int n = 0, b = 0, made;
+
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, FIRE_SHOTS * sizeof shot[0]);
+  *fireFollowed = false;
+
+  /* The player, north at 1.4 squares a second until killed. */
+  self[0] = own.x;
+  self[1] = startZ - 1.4f * (t < dieAt ? t : dieAt);
+  self[2] = 0.0f;
+  playPlace(&tanks->pos[n].mx, &tanks->pos[n].my, &tanks->pos[n].wx,
+            &tanks->pos[n].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[n].angle = 0;
+  tanks->pos[n].frame = (BYTE)(t >= dieAt ? TANK_TRANSPARENT : TANK_SELF_0);
+  tanks->pos[n].playerNum = 0;
+  n++;
+  if (t < killAt) {
+    playPlace(&tanks->pos[n].mx, &tanks->pos[n].my, &tanks->pos[n].wx,
+              &tanks->pos[n].wy, 44.4f - 0.5f * t - 0.5f, enemy.z - 0.5f);
+    tanks->pos[n].angle = 192;
+    tanks->pos[n].frame = TANK_EVIL_9;
+    tanks->pos[n].playerNum = 1;
+    n++;
+  }
+  tanks->numTanksScreen = (BYTE)n;
+
+  fireList(&enemy, t, shot, &b);
+  fireList(&own, t, shot, &b);
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  *bullets = b > 0 ? &shot[0] : NULL;
+
+  made = fireSteps(&own, t);
+  if (made >= 0 && !wreck) {
+    fireAt(&own, made <= own.steps ? made : own.steps, &self[0], &self[1]);
+    *fireFollowed = true;
+  }
+}
+
+/* The camera for --fireball-close, after the frame's lists are built: under
+ * or beside the top half nearest the player's (x, z) in self, or over the
+ * player's wreck, looking at it. Left as it is while there is none. */
+static void fireCloseCamera(Scene3dGpuFrame *frame, const Options *o,
+                            const float self[3]) {
+  Scene3dEntityTopHalf tops[4];
+  float at[3], best = 1e9f, ground;
+  Vec3 eye, target;
+  int n, i;
+  bool found = false;
+  if (o->fireballClose == FIRE_CLOSE_HULL) {
+    if (!scene3dEntitiesSelfWreck(at, NULL)) return;
+    target = v3(at[0], at[1] + 0.12f, at[2]);
+    eye = v3(at[0] + 0.40f, at[1] + 0.80f, at[2] + 0.50f);
+  } else {
+    n = scene3dEntitiesTopHalvesIn(NULL, tops, 4);
+    for (i = 0; i < n && i < 4; i++) {
+      float dx = tops[i].pos[0] - self[0], dz = tops[i].pos[2] - self[1];
+      if (dx * dx + dz * dz < best) {
+        best = dx * dx + dz * dz;
+        memcpy(at, tops[i].pos, sizeof at);
+        found = true;
+      }
+    }
+    if (!found) return;
+    target = v3(at[0], at[1], at[2]);
+    if (o->fireballClose == FIRE_CLOSE_BELOW) {
+      eye = v3(at[0] + 0.30f, at[1] - 0.55f, at[2] + 0.30f);
+    } else {
+      eye = v3(at[0] + 0.70f, at[1] + 0.05f, at[2] + 0.30f);
+    }
+    ground = scene3dGroundHeightAt(gHeights, eye.x, eye.z) + 0.05f;
+    if (eye.y < ground) eye.y = ground;
+  }
+  frameSetCamera(frame, eye, target, v3(0.0f, 1.0f, 0.0f), o->fov, o->width,
+                 o->height);
 }
 
 /* The --drive play: an enemy tank on the grass south of the road, at rest,
@@ -6099,6 +6330,8 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                     Scene3dCamera *cam, uint8_t *rgbaOut) {
   static struct screenLgmObj lgm[2];
   static struct screenBulletsObj shot[6];
+  static struct screenBulletsObj fireShot[FIRE_SHOTS];
+  bool fireFollowed = false;
   static struct screenBulletsObj fight[FIGHT_GUNS];
   static struct screenBulletsObj hits[HITS_SHOWN];
   static screenTanks tanks;
@@ -6249,6 +6482,11 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       memcpy(self, heldSelf, sizeof self);
       bullets = heldBullets;
       lgms = heldLgms;
+    } else if (o->playFireball) {
+      fireballLists(t, o->fireballTip, o->fireballSea, &tanks, fireShot,
+                    &bullets, self,
+                    &fireFollowed);
+      lgms = NULL;
     } else if (o->playDrive) {
       driveLists(t, &tanks, shot, &bullets, self);
       lgms = NULL;
@@ -6378,6 +6616,18 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     scene3dEntitiesSetSwellTime(10.0f + t);
     int count =scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, &lgms,
                                      &bullets, om, gHeights);
+    if (o->fireballNoTop) {
+      int kept = 0, at;
+      for (at = 0; at < count; at++) {
+        if (placed[at].kind == SCENE3D_MODEL_WRECK &&
+            scene3dModelPlainParam(SCENE3D_MODEL_WRECK, placed[at].param) ==
+                SCENE3D_WRECK_TOP) {
+          continue;
+        }
+        placed[kept++] = placed[at];
+      }
+      count = kept;
+    }
     if (o->floodCount > 0) playFloodsKeep(ground, k);
     if (o->lean != NULL && count > 0 &&
         placed[0].kind == SCENE3D_MODEL_TANK) {
@@ -6417,6 +6667,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (!still) {
       /* Held with the world, so that two frames of it can be compared; the
          game's view keeps its camera live. */
+      /* As the game's view: once on the player's fireball, the wreck
+         does not hold the camera. */
+      cam->fireFollowed = fireFollowed;
       scene3dCameraUpdate(cam, self[0],
                           scene3dGroundHeightAt(gHeights, self[0], self[1]),
                           self[1], self[2], k == 0 ? 0.0f : o->playStep);
@@ -6429,6 +6682,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       frameSetCamera(&frame, o->eye, o->target, o->up, o->fov, o->width,
                      o->height);
     }
+    if (o->fireballClose != FIRE_CLOSE_NONE) fireCloseCamera(&frame, o, self);
     mapSceneLook(&frame, o, cam);
     frame.time = 10.0f + t;
     frameSetClouds(&frame, o, cam);
@@ -6971,6 +7225,10 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                                             &points.gunPivotAhead);
     }
     scene3dMeshFree(&tankMesh);
+    {
+      float rest = scene3dSkinTopRest(gSkin, gFullModels);
+      if (rest > 0.0f) points.topRest = rest;
+    }
     scene3dEntitiesSetPoints(&points);
   }
   /* A skin's explosion is placed as it is. The drawer tells the entity

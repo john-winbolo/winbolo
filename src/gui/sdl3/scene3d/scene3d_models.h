@@ -84,7 +84,11 @@ typedef enum Scene3dModelKind {
                                   .. SCENE3D_RIPPLE_STAGES - 1, as it
                                   fades, plus SCENE3D_RIPPLE_GENTLE for a
                                   fainter one */
-  SCENE3D_MODEL_WRECK,         /* what is left of a tank */
+  SCENE3D_MODEL_WRECK,         /* what is left of a tank. param: 0 whole,
+                                  or SCENE3D_WRECK_HULL and
+                                  SCENE3D_WRECK_TOP for the two halves a
+                                  tank that blew up with a fireball breaks
+                                  into */
   SCENE3D_MODEL_SCAFFOLD,      /* boarding round something being built.
                                   param: SCENE3D_SCAFFOLD_* bits */
   SCENE3D_MODEL_SPARKS,        /* sparks off a hammer, which glow. param:
@@ -549,6 +553,37 @@ float scene3dModelPillWallTop(int piece, float hurt);
 bool scene3dModelRipple(Scene3dMesh *out, int param);
 bool scene3dModelWreck(Scene3dMesh *out);
 
+/* A wreck broken in two: the hull left where the tank blew up, and the top
+ * half thrown off with the fireball, centred on the origin so that it turns
+ * about its own middle. The built-in wrecks are built from their parts, the
+ * hull and running gear one half and the turret and its gun the other,
+ * each closed where it was on the other; a skin's wreck file is cut across
+ * (scene3dModelWreckSplit). */
+#define SCENE3D_WRECK_HULL 1
+#define SCENE3D_WRECK_TOP  2
+/* How far up from the wreck's origin the middle of its top half stands
+ * before it is thrown, near enough for every wreck. */
+#define SCENE3D_WRECK_TOP_LIFT 0.27f
+/* Half the built-in top half's height: how high its middle lies over the
+ * ground it has come down on. */
+#define SCENE3D_WRECK_TOP_REST 0.05f
+/* The share of a wreck file's height, from its lowest point, that it is
+ * cut across at: what is above goes with the fireball. */
+#define SCENE3D_WRECK_CUT_SHARE 0.5f
+/* `part` of the wreck: 0 whole, or SCENE3D_WRECK_HULL or SCENE3D_WRECK_TOP. */
+bool scene3dModelWreckPart(Scene3dMesh *out, int part);
+/* Turns a whole wreck, the vertices from firstVert and triangles from
+ * firstIndex of out, into `part` of it: each triangle goes to the top half
+ * where its middle is above SCENE3D_WRECK_CUT_SHARE of the way up the
+ * wreck and to the hull otherwise, and the top half is centred on the
+ * origin. The holes the cut leaves, under the top half and over the hull,
+ * are closed in SCENE3D_WRECK_CUT_RGBA, the inside of a burnt-out tank;
+ * any the file had already are left as they were. Part 0 leaves it whole.
+ * False where the part has nothing in it. */
+#define SCENE3D_WRECK_CUT_RGBA { 30, 27, 26, 255 }
+bool scene3dModelWreckSplit(Scene3dMesh *out, uint32_t firstVert,
+                            uint32_t firstIndex, int part);
+
 /* Boarding round a wall or a pillbox while it is being built: a course of
  * boards, or the boarded top, as SCENE3D_MODEL_SCAFFOLD's param says. */
 bool scene3dModelScaffold(Scene3dMesh *out, int param);
@@ -664,6 +699,10 @@ typedef struct Scene3dFixedPoints {
   bool  gunTurns;
   float gunPivotHeight;
   float gunPivotAhead;
+  /* How high the middle of a wreck's top half lies over the ground once
+     it has come down there: half its height (scene3dSkinTopRest). 0 or
+     less is SCENE3D_WRECK_TOP_REST. */
+  float topRest;
 } Scene3dFixedPoints;
 
 /* The built-in models' points: SCENE3D_TANK_MUZZLE_HEIGHT, the aerial's
@@ -752,6 +791,8 @@ void scene3dModelFadeFrom(Scene3dMesh *out, uint32_t first, int alpha);
 bool scene3dModelTankFull(Scene3dMesh *out, const uint8_t team[4]);
 bool scene3dModelTankOnBoatFull(Scene3dMesh *out, const uint8_t team[4]);
 bool scene3dModelWreckFull(Scene3dMesh *out);
+/* The fuller wreck's `part`, as scene3dModelWreckPart. */
+bool scene3dModelWreckFullPart(Scene3dMesh *out, int part);
 
 /* The fuller pillbox, base, boat, mine, shell and builder of the miniature
  * look where no skin gives them, each in the box and with the fixed

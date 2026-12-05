@@ -278,6 +278,43 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_BANGS         24
 #define FX_PILLS         32
 #define FX_WRECKS        6
+/* A tank that blows up with a fireball breaks in two: its top half is
+   thrown off with the fireball on an arc of its own, turning over and over,
+   and comes down into the fireball's last explosion, while the hull is left
+   as the wreck (Scene3dEntityTopHalf in scene3d_entities.h). */
+#define FX_TOPS          6     /* top halves in the air at once */
+#define FX_TOP_FIRES     16    /* fireballs one build looks at for them */
+#define FX_TOP_START     0.4f  /* seconds after a tank blew up that a
+                                  fireball seen by its wreck is the one it
+                                  threw */
+#define FX_TOP_NEAR      0.7f  /* and how near the wreck it is, squares */
+#define FX_TOP_FOLLOW    0.6f  /* how far from where its top half last saw
+                                  it a fireball may be listed next */
+#define FX_TOP_SPEED     8.0f  /* the fastest a fireball is taken to go,
+                                  squares a second */
+#define FX_TOP_AHEAD     0.08f /* the longest the top half carries on the
+                                  way its fireball was going, seconds,
+                                  between the lists' steps */
+#define FX_TOP_RATE      16.0f /* how quickly it closes on that, a second */
+#define FX_TOP_STEP_TIME 0.04f /* seconds between a fireball's steps */
+#define FX_TOP_SETTLE    0.55f /* the share of the way down after which it
+                                  turns towards how it will lie */
+#define FX_TOP_THUMP     0.04f /* how high it bounces as it lands, squares */
+#define FX_TOP_THUMP_TIME 0.22f /* and for how long, seconds */
+#define FX_TOP_SINK      2.2f  /* how far it sinks into the ground over its
+                                  hull's last second, as the hull does, in
+                                  how high its middle lies: all the way */
+#define FX_TOP_UNDER     -0.30f /* how far under the deep sea's surface it
+                                  goes before it is gone */
+#define FX_TOP_LAND      0.40f /* the fewest seconds it takes coming down */
+#define FX_TOP_LAND_FALL 0.18f /* and seconds more for each square it is up */
+#define FX_TOP_LEAST     1.10f /* the fewest seconds it is in the air in all,
+                                  so one off a fireball that soon goes off
+                                  is still seen to go up and down */
+#define FX_TOP_BOW       0.80f /* how far out to the side such a one goes */
+#define FX_TOP_SAG       0.12f /* how much of its height over the hull it
+                                  has lost FX_TOP_SAG_TIME past the peak */
+#define FX_TOP_SAG_TIME  1.0f
 #define FX_FELLED        16
 #define FX_DEBRIS        12
 #define FX_RIPPLES       48    /* rings on the water at once; see fxRingSlot
@@ -1083,6 +1120,20 @@ typedef struct FxSpot {
   uint8_t rgba[4];
 } FxSpot;
 
+/* The top half of a wreck, thrown off with the tank's fireball
+   (Scene3dEntityTopHalf in scene3d_entities.h). */
+typedef struct FxTop {
+  bool  used;
+  float born;     /* the clock when it was thrown */
+  float fire[2];  /* where its fireball was last listed, x and z */
+  float fireAt;   /* the clock when it was first listed there */
+  float vel[2];   /* the way the fireball goes, squares a second */
+  int   wreck;    /* its hull: es->wreck[wreck], so long as that was made */
+  float wreckBorn; /* at this clock; a slot made again is another's */
+  bool  dusted;   /* it has thrown up dust as it landed */
+  Scene3dEntityTopHalf half;
+} FxTop;
+
 /* A place a boat's stern, or a wading tank's, went through: the water there
  * is white for a while. */
 typedef struct FxTrailPoint {
@@ -1228,6 +1279,9 @@ struct Scene3dEntityState {
     bool  fresh;  /* it was first seen as it went off */
   } bang[FX_BANGS];
   FxSpot   wreck[FX_WRECKS];
+  /* Which wrecks have broken in two: drawn as the hull alone. */
+  bool     wreckBroken[FX_WRECKS];
+  FxTop    top[FX_TOPS];
   FxSpot   felled[FX_FELLED];
   FxSpot   leaves[FX_LEAVES];
   FxSpot   debris[FX_DEBRIS];
@@ -1437,7 +1491,8 @@ static const Scene3dFixedPoints kBuiltInPoints = {
   SCENE3D_HURT_SMOKE_Z, SCENE3D_HURT_SMOKE_HEIGHT,
   SCENE3D_BOAT_DECK_HEIGHT, SCENE3D_BEAM_FOOT, 1.0f,
   true, true,
-  true, SCENE3D_TANK_MUZZLE_HEIGHT, SCENE3D_GUN_PIVOT_AHEAD
+  true, SCENE3D_TANK_MUZZLE_HEIGHT, SCENE3D_GUN_PIVOT_AHEAD,
+  SCENE3D_WRECK_TOP_REST
 };
 
 /* The points this state puts things at on the models. */
@@ -1694,7 +1749,8 @@ int scene3dEntitiesEffectModelsForIn(const Scene3dEntityState *state,
   if (out == NULL) max = 0;
   /* What a tank leaves first: with a skin its file and its image are the
      slowest to have. */
-  at = fxKeys(out, max, at, SCENE3D_MODEL_WRECK, 0, 1, kChar);
+  at = fxKeys(out, max, at, SCENE3D_MODEL_WRECK, 0, SCENE3D_WRECK_TOP + 1,
+              kChar);
   if (full && !es->skinBursts) {
     at = fxKeys(out, max, at, SCENE3D_MODEL_EXPLOSION,
                 SCENE3D_EXPLOSION_STAGES,
@@ -1984,6 +2040,10 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < FX_FIRES; i++) fxWrapTime(&es->fire[i].at);
   /* What is drawn by its age only needs to stay as old as it is. */
   for (i = 0; i < FX_WRECKS; i++) es->wreck[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < FX_TOPS; i++) {
+    es->top[i].born -= FX_CLOCK_WRAP;
+    es->top[i].fireAt -= FX_CLOCK_WRAP;
+  }
   for (i = 0; i < FX_FELLED; i++) es->felled[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_LEAVES; i++) es->leaves[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_DEBRIS; i++) es->debris[i].born -= FX_CLOCK_WRAP;
@@ -5415,6 +5475,7 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
   }
   w = fxSpot(es, es->wreck, FX_WRECKS, t->x, t->y, t->z);
   w->heading = t->heading;
+  es->wreckBroken[w - es->wreck] = false;
   if (fxFull(es) && !sunk) {
     /* It goes up in a blast of its own, bigger than a shell's. */
     FxBlast *b = &es->blast[0];
@@ -5676,6 +5737,420 @@ bool scene3dEntitiesSelfWreckIn(const Scene3dEntityState *state, float pos[3],
 bool scene3dEntitiesSelfSankIn(const Scene3dEntityState *state) {
   const Scene3dEntityState *es = state != NULL ? state : &gDefault;
   return es->selfSank;
+}
+
+/* ---- a wreck broken in two ---- */
+
+void scene3dEntityTopHalfStart(Scene3dEntityTopHalf *h, const float wreck[3],
+                               float heading, float rest, uint32_t seed) {
+  /* Thrown hard: a turn or more a second each way, the way of each from
+     the seed, so no two go the same. */
+  float a = fxHashUnit(seed, 0), b = fxHashUnit(seed, 8),
+        c = fxHashUnit(seed, 16), side = fxHashUnit(seed, 24) * TWO_PI_F;
+  memset(h, 0, sizeof(*h));
+  h->pos[0] = wreck[0];
+  h->pos[1] = wreck[1] + SCENE3D_WRECK_TOP_LIFT;
+  h->pos[2] = wreck[2];
+  h->heading = heading;
+  h->spin[0] = (a < 0.5f ? -1.0f : 1.0f) * (5.0f + 6.0f * a);
+  h->spin[1] = (b < 0.5f ? -1.0f : 1.0f) * (6.0f + 8.0f * b);
+  h->spin[2] = (c < 0.5f ? -1.0f : 1.0f) * (3.0f + 5.0f * c);
+  h->scale = SCENE3D_TOP_SCALE;
+  h->lead[0] = sinf(side);
+  h->lead[1] = -cosf(side);
+  h->rest = rest > 0.0f ? rest : SCENE3D_WRECK_TOP_REST;
+  /* Most come down on their foot; some on their roof. */
+  h->restRoll = fxHash(seed, 7u, 31u) % 3u == 0u ? 0.5f * TWO_PI_F : 0.0f;
+}
+
+static float fxTurnOn(float angle, float rate, float dt) {
+  return remainderf(angle + rate * dt, TWO_PI_F);
+}
+
+/* The top half's own arc while its fireball flies, `age` seconds after it
+ * was thrown: up fast to the peak and out ahead of the fireball in
+ * SCENE3D_TOP_UP, then sinking only a little while the fireball flies on,
+ * so it is still up over the fireball's smoke. It comes down once the
+ * fireball has gone (scene3dEntityTopHalfLand). Gives its height over the
+ * ground and how far ahead of the fireball it is. */
+static float fxTopHeight(float age, float *lead) {
+  float over = SCENE3D_TOP_PEAK - SCENE3D_WRECK_TOP_LIFT, u, h, late;
+  if (age < 0.0f) age = 0.0f;
+  u = age < SCENE3D_TOP_UP ? age / SCENE3D_TOP_UP : 1.0f;
+  u = 1.0f - (1.0f - u) * (1.0f - u);
+  h = over * u;
+  if (age > SCENE3D_TOP_UP) {
+    late = (age - SCENE3D_TOP_UP) / FX_TOP_SAG_TIME;
+    h -= over * FX_TOP_SAG * (late < 1.0f ? late * late : 2.0f * late - 1.0f);
+    if (h < 0.0f) h = 0.0f;
+  }
+  if (lead != NULL) *lead = SCENE3D_TOP_LEAD * u;
+  return SCENE3D_WRECK_TOP_LIFT + h;
+}
+
+/* And how fast it is going up then, squares a second. */
+static float fxTopRise(float age) {
+  const float step = 1.0f / 256.0f;
+  return (fxTopHeight(age + step, NULL) - fxTopHeight(age, NULL)) / step;
+}
+
+/* An angle turned `share` of the short way round to `to`. */
+static float fxTurnTowards(float angle, float to, float share) {
+  return remainderf(angle + remainderf(to - angle, TWO_PI_F) * share,
+                    TWO_PI_F);
+}
+
+bool scene3dEntityTopHalfStep(Scene3dEntityTopHalf *h, float x, float z,
+                              float vx, float vz, float ground,
+                              float leanPitch, float leanRoll, float age,
+                              float dt) {
+  float follow, lead, speed, settle = 0.0f;
+  if (h->scale <= 0.0f) return false;
+  if (!(dt > 0.0f)) return true;
+  if (age < 0.0f) age = 0.0f;
+  if (h->landing) {
+    /* Down from where it was, going up as fast as it was, to where its
+       fireball went off: the curve that meets both. */
+    float d = h->landTime, t = age - h->landAt, u, k, end, w;
+    end = h->sea ? FX_TOP_UNDER : h->rest;
+    if (t >= d) {
+      if (h->sea) {
+        /* Gone under the sea. */
+        h->scale = 0.0f;
+        return false;
+      }
+      /* Lying where it came down, on its foot or its roof and leaning as
+         the ground does, after a little bounce as it lands. */
+      t -= d;
+      h->down = true;
+      h->scale = 1.0f;
+      h->pos[0] = h->landTo[0];
+      h->pos[2] = h->landTo[1];
+      h->pos[1] = ground + h->rest;
+      if (t < FX_TOP_THUMP_TIME) {
+        h->pos[1] += FX_TOP_THUMP * sinf((0.5f * TWO_PI_F) * t /
+                                         FX_TOP_THUMP_TIME);
+      }
+      h->pitch = leanPitch;
+      h->roll = remainderf(h->restRoll + leanRoll, TWO_PI_F);
+      return true;
+    }
+    if (t < 0.0f) t = 0.0f;
+    u = t / d;
+    k = (end - h->landFrom[1] - h->landRise * d) / (d * d);
+    w = u * u * (3.0f - 2.0f * u);
+    h->pos[0] = h->landFrom[0] + (h->landTo[0] - h->landFrom[0]) * w +
+                h->lead[0] * h->landBow * sinf((0.5f * TWO_PI_F) * u);
+    h->pos[2] = h->landFrom[2] + (h->landTo[1] - h->landFrom[2]) * w +
+                h->lead[1] * h->landBow * sinf((0.5f * TWO_PI_F) * u);
+    h->pos[1] = ground + h->landFrom[1] + h->landRise * t + k * t * t;
+    if (!h->sea) {
+      /* Back to its own size as it comes down, and turning less and less
+         over the last of the way until it lies as it will land. */
+      h->scale = SCENE3D_TOP_SCALE + (1.0f - SCENE3D_TOP_SCALE) * w;
+      settle = fxClamp01((u - FX_TOP_SETTLE) / (1.0f - FX_TOP_SETTLE));
+    }
+  } else {
+    /* Ahead of the fireball the way it goes, or out to the side while it
+       hardly moves, and up over it. */
+    speed = sqrtf(vx * vx + vz * vz);
+    if (speed > 0.5f) {
+      h->lead[0] = vx / speed;
+      h->lead[1] = vz / speed;
+    }
+    h->pos[1] = ground + fxTopHeight(age, &lead);
+    /* Closing on a place that moves leaves it behind by the speed over the
+       rate: aimed that much further on, it keeps its lead. */
+    follow = 1.0f - expf(-FX_TOP_RATE * dt);
+    x += h->lead[0] * lead + vx / FX_TOP_RATE;
+    z += h->lead[1] * lead + vz / FX_TOP_RATE;
+    h->pos[0] += (x - h->pos[0]) * follow;
+    h->pos[2] += (z - h->pos[2]) * follow;
+  }
+  h->heading = fxTurnOn(h->heading, h->spin[0] * (1.0f - settle), dt);
+  h->pitch = fxTurnOn(h->pitch, h->spin[1] * (1.0f - settle), dt);
+  h->roll = fxTurnOn(h->roll, h->spin[2] * (1.0f - settle), dt);
+  if (settle > 0.0f) {
+    h->pitch = fxTurnTowards(h->pitch, leanPitch, settle);
+    h->roll = fxTurnTowards(h->roll, h->restRoll + leanRoll, settle);
+  }
+  return true;
+}
+
+float scene3dEntityTopHalfLand(Scene3dEntityTopHalf *h, float x, float z,
+                               float ground, float age, bool sea) {
+  float rise, height, d, end;
+  if (h->landing) return h->landTime - (age - h->landAt);
+  height = fxTopHeight(age, NULL);
+  rise = fxTopRise(age);
+  if (h->pos[1] - ground > height) height = h->pos[1] - ground;
+  if (height < 0.0f) height = 0.0f;
+  d = FX_TOP_LAND + FX_TOP_LAND_FALL * height;
+  if (d < FX_TOP_LEAST - age) d = FX_TOP_LEAST - age;
+  h->landing = true;
+  h->sea = sea;
+  h->landAt = age;
+  h->landTime = d;
+  h->landFrom[0] = h->pos[0];
+  h->landFrom[1] = height;
+  h->landFrom[2] = h->pos[2];
+  h->landTo[0] = x;
+  h->landTo[1] = z;
+  /* Already coming down: no faster than would take it straight to where
+     it ends, so it does not go under there and back up. */
+  end = sea ? FX_TOP_UNDER : h->rest;
+  {
+    float most = (end - height) / d;
+    h->landRise = rise < most ? most : rise;
+  }
+  /* One whose fireball went off soon after it was thrown has not gone far
+     out yet: it goes out to the side as it comes down. */
+  h->landBow = FX_TOP_BOW * (1.0f - fxClamp01(age / SCENE3D_TOP_UP));
+  return d;
+}
+
+int scene3dEntitiesTopHalvesIn(const Scene3dEntityState *state,
+                               Scene3dEntityTopHalf *out, int max) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  int i, n = 0;
+  for (i = 0; i < FX_TOPS; i++) {
+    if (!es->top[i].used || es->top[i].half.scale <= 0.0f) continue;
+    if (out != NULL && n < max) out[n] = es->top[i].half;
+    n++;
+  }
+  return n;
+}
+
+bool scene3dEntitiesTopHalfFrameIn(const Scene3dEntityState *state,
+                                   const float fire[3], float out[3]) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  const Scene3dEntityTopHalf *best = NULL;
+  float bestD = SCENE3D_TOP_FRAME_NEAR * SCENE3D_TOP_FRAME_NEAR;
+  int i, c;
+  for (i = 0; i < FX_TOPS; i++) {
+    const Scene3dEntityTopHalf *h = &es->top[i].half;
+    float dx = h->pos[0] - fire[0], dz = h->pos[2] - fire[2];
+    float d = dx * dx + dz * dz;
+    if (!es->top[i].used || h->scale <= 0.0f || d > bestD) continue;
+    bestD = d;
+    best = h;
+  }
+  for (c = 0; c < 3; c++) {
+    out[c] = fire[c];
+    if (best != NULL) out[c] += (best->pos[c] - fire[c]) * SCENE3D_TOP_FRAME;
+  }
+  return best != NULL;
+}
+
+/* The ground, or the water, under (x, z). */
+static float fxTopGround(const Scene3dEntityState *es, const OverviewMap *om,
+                         const uint8_t *heights, float x, float z) {
+  float y = fxHeightAt(es, heights, x, z);
+  return isWaterKind(kindAt(om, x, z)) ? y + SCENE3D_RIVER_LEVEL : y;
+}
+
+/* What a top half comes down on at (x, z), facing `heading`, and how that
+ * leans: the deep sea's surface, which it goes under; a river's bed under
+ * the water, a moored boat's square too (a boat is no place to lie on); the
+ * top of a building's wall; and anywhere else the ground, leaning as a
+ * tank there would, in a crater's bowl too. Nothing in its way stops it:
+ * a tank, a tree or the stumps of a broken wall do not, and a fireball does
+ * not end on a pillbox. */
+static float fxTopRestOn(const Scene3dEntityState *es, const OverviewMap *om,
+                         const uint8_t *heights, float x, float z,
+                         float heading, bool *sea, float *pitch,
+                         float *roll) {
+  Scene3dGroundKind kind = kindAt(om, x, z);
+  float y = fxHeightAt(es, heights, x, z);
+  *sea = kind == SCENE3D_GROUND_DEEP_SEA;
+  *pitch = *roll = 0.0f;
+  if (*sea) return y + SCENE3D_SEA_LEVEL;
+  if (kind == SCENE3D_GROUND_RIVER || kind == SCENE3D_GROUND_BOAT) {
+    return y + SCENE3D_RIVER_LEVEL - SCENE3D_RIVER_DEPTH;
+  }
+  if (kind == SCENE3D_GROUND_BUILDING) return y + SCENE3D_WALL_HEIGHT;
+  return tankOnGround(es, heights, x, z, heading,
+                      fxShapeLeans(om, x, z, heading), pitch, roll);
+}
+
+/* How long the hull of wreck slot w is drawn, seconds after it was made:
+ * on land, and lost on the water. */
+static float fxHullLife(const FxSpot *w) {
+  return w->param != 0 ? FX_SINK_LIFE : FX_WRECK_LIFE;
+}
+
+/* How far the top half of wreck slot w has sunk into the ground: as its
+ * hull sinks over its last second, so that it is under as the hull goes;
+ * or -1 once its hull is gone, or the slot made again for another tank. */
+static float fxTopSunk(const Scene3dEntityState *es, const FxTop *t) {
+  const FxSpot *w = &es->wreck[t->wreck];
+  float age, life;
+  if (!w->used || w->born != t->wreckBorn) return -1.0f;
+  age = es->clock - w->born;
+  life = fxHullLife(w);
+  if (age >= life) return -1.0f;
+  return age > life - 1.0f
+             ? FX_TOP_SINK * t->half.rest * (age - (life - 1.0f))
+             : 0.0f;
+}
+
+/* Each top half in the air finds its fireball among this build's, nearest
+ * where it last saw it; a fireball no top half took that is by a wreck made
+ * a moment ago starts that wreck's; and then every one is moved on. One
+ * whose fireball has gone goes too, into the last explosion or the water. */
+static void fxTopsFollow(Scene3dEntityState *es, const float (*fires)[2],
+                         int fireCount, const OverviewMap *om,
+                         const uint8_t *heights, float dt) {
+  bool taken[FX_TOP_FIRES];
+  int i, k;
+  memset(taken, 0, sizeof(taken));
+  for (i = 0; i < FX_TOPS; i++) {
+    FxTop *t = &es->top[i];
+    int best = -1;
+    float bestD = FX_TOP_FOLLOW * FX_TOP_FOLLOW;
+    if (!t->used || t->half.landing) continue;
+    for (k = 0; k < fireCount; k++) {
+      float dx = fires[k][0] - t->fire[0], dz = fires[k][1] - t->fire[1];
+      float d = dx * dx + dz * dz;
+      if (!taken[k] && d <= bestD) {
+        bestD = d;
+        best = k;
+      }
+    }
+    if (best < 0) {
+      /* Its fireball has gone off where it was last listed, and the top
+         half comes down there, into a splash where that is water. One that
+         went into the deep sea was gone as it got there, a step on from
+         where it was last listed: the top half goes into the sea there. */
+      bool sea;
+      float lp, lr, on, down;
+      float ahead[2] = { t->fire[0] + t->vel[0] * FX_TOP_STEP_TIME,
+                         t->fire[1] + t->vel[1] * FX_TOP_STEP_TIME };
+      Scene3dGroundKind kind;
+      if (kindAt(om, ahead[0], ahead[1]) == SCENE3D_GROUND_DEEP_SEA) {
+        t->fire[0] = ahead[0];
+        t->fire[1] = ahead[1];
+      }
+      kind = kindAt(om, t->fire[0], t->fire[1]);
+      on = fxTopRestOn(es, om, heights, t->fire[0], t->fire[1],
+                       t->half.heading, &sea, &lp, &lr);
+      down = scene3dEntityTopHalfLand(&t->half, t->fire[0], t->fire[1], on,
+                                      es->clock - t->born, sea);
+      t->vel[0] = t->vel[1] = 0.0f;
+      if (isWaterKind(kind) || kind == SCENE3D_GROUND_BOAT) {
+        fxWaterBurst(es, t->fire[0],
+                     fxTopGround(es, om, heights, t->fire[0], t->fire[1]),
+                     t->fire[1], 0.6f, 0.85f * down);
+      }
+      continue;
+    }
+    taken[best] = true;
+    if (bestD > 1e-8f) {
+      /* It has stepped on: the way it goes, from the last step. */
+      float since = es->clock - t->fireAt;
+      float vx = 0.0f, vz = 0.0f, speed;
+      if (since > 1e-3f) {
+        vx = (fires[best][0] - t->fire[0]) / since;
+        vz = (fires[best][1] - t->fire[1]) / since;
+      }
+      speed = sqrtf(vx * vx + vz * vz);
+      if (speed > FX_TOP_SPEED) {
+        vx *= FX_TOP_SPEED / speed;
+        vz *= FX_TOP_SPEED / speed;
+      }
+      t->vel[0] = vx;
+      t->vel[1] = vz;
+      t->fire[0] = fires[best][0];
+      t->fire[1] = fires[best][1];
+      t->fireAt = es->clock;
+    }
+  }
+  /* New ones, off wrecks made a moment ago. */
+  for (k = 0; k < fireCount; k++) {
+    int w = -1;
+    float bestD = FX_TOP_NEAR * FX_TOP_NEAR;
+    FxTop *t = NULL;
+    if (taken[k]) continue;
+    for (i = 0; i < FX_WRECKS; i++) {
+      const FxSpot *s = &es->wreck[i];
+      float dx = s->pos[0] - fires[k][0], dz = s->pos[2] - fires[k][1];
+      float d = dx * dx + dz * dz;
+      if (!s->used || es->wreckBroken[i] ||
+          es->clock - s->born > FX_TOP_START || d > bestD) {
+        continue;
+      }
+      bestD = d;
+      w = i;
+    }
+    if (w < 0) continue;
+    for (i = 0; i < FX_TOPS; i++) {
+      if (!es->top[i].used) {
+        t = &es->top[i];
+        break;
+      }
+      if (t == NULL || es->top[i].born < t->born) t = &es->top[i];
+    }
+    memset(t, 0, sizeof(*t));
+    t->used = true;
+    t->born = es->clock;
+    t->fire[0] = fires[k][0];
+    t->fire[1] = fires[k][1];
+    t->fireAt = es->clock;
+    t->wreck = w;
+    t->wreckBorn = es->wreck[w].born;
+    scene3dEntityTopHalfStart(
+        &t->half, es->wreck[w].pos, es->wreck[w].heading,
+        fxPoints(es)->topRest,
+        fxHash((uint32_t)(int32_t)(fires[k][0] * 256.0f),
+               (uint32_t)(int32_t)(fires[k][1] * 256.0f), 4099u));
+    es->wreckBroken[w] = true;
+    taken[k] = true;
+  }
+  for (i = 0; i < FX_TOPS; i++) {
+    FxTop *t = &es->top[i];
+    float ahead = es->clock - t->fireAt, x, z, ground, lp = 0.0f, lr = 0.0f;
+    bool sea;
+    if (!t->used) continue;
+    /* It lies there as long as its hull does, and goes with it. */
+    if (fxTopSunk(es, t) < 0.0f) {
+      t->used = false;
+      continue;
+    }
+    /* Carried on the way its fireball goes between the lists' steps, so it
+       moves every frame. */
+    if (ahead > FX_TOP_AHEAD) ahead = FX_TOP_AHEAD;
+    x = t->fire[0] + t->vel[0] * ahead;
+    z = t->fire[1] + t->vel[1] * ahead;
+    if (t->half.landing) {
+      /* What it comes down on, as it is now: a crater made there or water
+         flooding in is lain in. */
+      ground = fxTopRestOn(es, om, heights, t->half.landTo[0],
+                           t->half.landTo[1], t->half.heading, &sea, &lp,
+                           &lr);
+    } else {
+      ground = fxTopGround(es, om, heights, t->half.pos[0], t->half.pos[2]);
+    }
+    if (!scene3dEntityTopHalfStep(&t->half, x, z, t->vel[0], t->vel[1],
+                                  ground, lp, lr, es->clock - t->born, dt)) {
+      t->used = false;
+      continue;
+    }
+    /* It lands with a puff of dust where that is ground. */
+    if (t->half.down && !t->dusted) {
+      t->dusted = true;
+      if (dt > 0.0f && !fxFewEffects(es) &&
+          !isWaterKind(kindAt(om, t->half.pos[0], t->half.pos[2])) &&
+          kindAt(om, t->half.pos[0], t->half.pos[2]) !=
+              SCENE3D_GROUND_BOAT) {
+        int k2;
+        for (k2 = 0; k2 < 3; k2++) {
+          FxPuff *f = fxAddPuff(es, t->half.pos[0], ground + 0.03f,
+                                t->half.pos[2], 0.20f, 0.22f, 0.7f, kDust);
+          if (f != NULL) f->scale = 0.55f;
+        }
+      }
+    }
+  }
 }
 
 /* ---- the ground changing ---- */
@@ -8515,6 +8990,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   int throwCount = 0;
   bool effects = !es->effectsOff;
   float dt = es->haveDt ? es->dt : FX_DEFAULT_DT;
+  /* The fireballs in this build's lists, for the top halves. */
+  float fires[FX_TOP_FIRES][2];
+  int fireCount = 0;
   int guns = 0;
   int count = 0;
   /* The player's own tank has died: the caller says it is dead where the
@@ -8890,8 +9368,14 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       if (fxIsExplosionFrame(q->frame) && !offMap(q->mx, q->my) &&
           (fxIsFireballEntry(q->wx, q->wy) ||
            fxIsAlignedFireball(es, *bullets, q, true))) {
-        fxFireAt(es, (float)q->mx + (float)q->wx / WORLD_PER_SQUARE,
-                 (float)q->my + (float)q->wy / WORLD_PER_SQUARE);
+        float fx = (float)q->mx + (float)q->wx / WORLD_PER_SQUARE;
+        float fz = (float)q->my + (float)q->wy / WORLD_PER_SQUARE;
+        fxFireAt(es, fx, fz);
+        if (fireCount < FX_TOP_FIRES) {
+          fires[fireCount][0] = fx;
+          fires[fireCount][1] = fz;
+          fireCount++;
+        }
       }
     }
     for (q = *bullets; q != NULL; q = q->next) {
@@ -9053,6 +9537,10 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     }
   }
 
+  /* The top halves go with their fireballs, after every wreck of this build
+     has been made. */
+  if (effects) fxTopsFollow(es, fires, fireCount, om, heights, dt);
+
   es->selfTold = false;
   /* Tanks hit: read while the last build's shells are still remembered. */
   for (i = 0; effects && i < guns; i++) {
@@ -9168,6 +9656,45 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     memset(es->burn, 0, sizeof(es->burn));
   }
 
+  /* The top halves of wrecks, in the air with their fireballs. */
+  for (i = 0; i < FX_TOPS; i++) {
+    FxTop *t = &es->top[i];
+    Scene3dPlacement *p;
+    if (!t->used || t->half.scale <= 0.0f) continue;
+    p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_WRECK,
+                SCENE3D_WRECK_TOP, kChar);
+    memcpy(p->pos, t->half.pos, sizeof(p->pos));
+    p->heading = t->half.heading;
+    p->pitch = t->half.pitch;
+    p->roll = t->half.roll;
+    p->scale = t->half.scale;
+    {
+      float sunk = fxTopSunk(es, t);
+      if (sunk > 0.0f) p->pos[1] -= sunk;
+    }
+    /* Lying on the ground it no longer burns. */
+    if (t->half.down) continue;
+    /* It burns as it goes: a tongue of fire on it, upright whichever way
+       it turns, and at ultra quality embers off it. */
+    p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_FLAME,
+                (fxFull(es) ? SCENE3D_FLAME_FULL : 0) +
+                    ((int)(es->clock * 12.0f) + i) % SCENE3D_FLAME_STAGES,
+                kScene3dColourPlain);
+    memcpy(p->pos, t->half.pos, sizeof(p->pos));
+    p->pos[1] -= 0.05f;
+    p->heading = t->half.heading;
+    p->scale = 0.55f * t->half.scale / SCENE3D_TOP_SCALE;
+    if (fxFull(es)) {
+      p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_SPARKS,
+                  SCENE3D_EMBERS + ((int)(es->clock * 9.0f) + i) %
+                                       SCENE3D_EMBER_PHASES,
+                  kScene3dColourPlain);
+      memcpy(p->pos, t->half.pos, sizeof(p->pos));
+      p->heading = t->half.heading;
+      p->scale = 0.7f * t->half.scale / SCENE3D_TOP_SCALE;
+    }
+  }
+
   /* Wrecks: the hull, fire on it for most of its time and smoke off it. At
      ultra quality its column of smoke goes on rising once the hull has gone,
      until the last of it is up and away. */
@@ -9194,7 +9721,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       fxUltraWreckFire(es, w, i, age, dt, out, maxOut, &count, &spare);
       continue;
     }
-    p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_WRECK, 0, kChar);
+    p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_WRECK,
+                es->wreckBroken[i] ? SCENE3D_WRECK_HULL : 0, kChar);
     memcpy(p->pos, w->pos, sizeof(p->pos));
     p->heading = w->heading;
     if (w->param != 0) {

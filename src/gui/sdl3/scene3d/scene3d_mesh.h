@@ -145,6 +145,39 @@ void scene3dMeshBakeLight(Scene3dMesh *m, const float toLight[3],
  * mesh. */
 bool scene3dMeshBounds(const Scene3dMesh *m, float lo[3], float hi[3]);
 
+/* Keeps, of the triangles from firstIndex on, those whose middle (the mean
+ * of its three corners) is higher than `cut` when `above` is set, and the
+ * rest when it is not, with only the vertices from firstVert on that a kept
+ * triangle uses, in their order. What comes before either first is left as
+ * it is. Gives how many triangles were kept, 0 also where memory ran out,
+ * which leaves the mesh as it was. */
+uint32_t scene3dMeshKeepPart(Scene3dMesh *m, uint32_t firstVert,
+                             uint32_t firstIndex, float cut, bool above);
+
+/* Moves every vertex from firstVert on so that the box round them has its
+ * middle at the origin, and gives the move in `moved` (NULL for none).
+ * False, with nothing moved, where there are no such vertices. */
+bool scene3dMeshCentreFrom(Scene3dMesh *m, uint32_t firstVert,
+                           float moved[3]);
+
+/* How many edges of the triangles from firstIndex on only one triangle has:
+ * the edges round a hole, 0 for closed solids. Edges are told apart by
+ * where their ends are, to SCENE3D_MESH_WELD, so faces with corners of
+ * their own that meet still close. 0 also where memory ran out. */
+#define SCENE3D_MESH_WELD (1.0f / 4096.0f)
+uint32_t scene3dMeshOpenEdges(const Scene3dMesh *m, uint32_t firstIndex);
+
+/* Fills each hole in the triangles from firstIndex on: every run of open
+ * edges joined end to end (scene3dMeshOpenEdges) gets a fan of triangles
+ * from the middle of its ends, in rgba, wound to face out as the faces
+ * round it do. With `keep` set, the edges open in `keep` from keepFirst on
+ * (as the mesh was before a cut, say) are left open, and only the holes
+ * made since are filled. Gives how many triangles were added; false where
+ * memory ran out, with the mesh as it was. */
+bool scene3dMeshCloseHoles(Scene3dMesh *m, uint32_t firstIndex,
+                           const Scene3dMesh *keep, uint32_t keepFirst,
+                           const uint8_t rgba[4], uint32_t *added);
+
 /* The volume the triangles enclose, positive when they are wound outward.
  * Only meaningful for a mesh made of closed solids. */
 float scene3dMeshSignedVolume(const Scene3dMesh *m);

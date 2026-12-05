@@ -612,6 +612,98 @@ float scene3dEntitiesTakeShake(void);
  * there for that moment whatever it is told to follow. */
 bool scene3dEntitiesSelfWreck(float pos[3], float *age);
 
+/* A tank that blows up with a fireball, the player's own or anyone's in
+ * view, breaks in two. Its hull is the wreck (SCENE3D_WRECK_HULL), and its
+ * top half (SCENE3D_WRECK_TOP) is thrown off with the fireball, the one a
+ * build first lists by the wreck within a moment of the tank blowing up.
+ * It goes on an arc of its own, clear of the flames and the smoke the
+ * fireball leaves so it can be seen: up to SCENE3D_TOP_PEAK over the
+ * ground and SCENE3D_TOP_LEAD ahead of the fireball the way it goes (a
+ * fireball that hardly moves throws it out to one side), turning over and
+ * over, on fire. It stays up there, sinking a little, while the fireball
+ * flies: where the fireball ends is not known until it has gone, so the
+ * arc keeps to the fireball's line, and once the fireball is gone the top
+ * half comes down on a curve from where it is, going as it was, to the
+ * place it went off. It comes to rest there as it lands, lying on its foot
+ * or on its roof and leaning as the ground does, and lies there as long as
+ * its hull does. In the deep sea it goes under and is gone. A tank that
+ * dies with no fireball, as one that drowns, stays whole.
+ *
+ * The top half as drawn and its way through the air. */
+#define SCENE3D_TOP_PEAK   2.0f /* the top of its arc over the ground, squares */
+#define SCENE3D_TOP_LEAD   1.0f /* the most it is ahead of its fireball, squares */
+#define SCENE3D_TOP_UP     0.55f /* seconds it takes to get up there and
+                                   out ahead */
+typedef struct Scene3dEntityTopHalf {
+  float pos[3];
+  float heading, pitch, roll;
+  float spin[3];     /* how fast it turns, radians a second: heading, pitch,
+                        roll */
+  float scale;       /* how big it is: SCENE3D_TOP_SCALE in the air, 1 lying
+                        on the ground, 0 gone */
+  float lead[2];     /* the way it is thrown ahead of its fireball, a unit
+                        on the ground: the fireball's way once it moves */
+  float rest;        /* how high its middle lies over what it lies on */
+  float restRoll;    /* 0 lying on its foot, half a turn on its roof */
+  bool  landing;     /* its fireball has gone and it is coming down */
+  bool  sea;         /* and it comes down in the deep sea, and is gone */
+  bool  down;        /* it is lying where it came down */
+  float landAt;      /* its age when its fireball went, seconds */
+  float landTime;    /* seconds from then until it is down */
+  float landFrom[3]; /* where it was then, its height over where it ends */
+  float landTo[2];   /* where it comes down: where its fireball went off */
+  float landRise;    /* how fast it was going up then, squares a second */
+  float landBow;     /* how far out to the side it goes as it comes down */
+} Scene3dEntityTopHalf;
+
+#define SCENE3D_TOP_SCALE 1.3f /* how big it is in the air, a little over
+                                  its size on the tank so it reads at the
+                                  distance the game is seen from */
+
+/* A top half just thrown off the wreck at `wreck` (its origin) facing
+ * `heading`, lying `rest` over the ground once down (0 or less for
+ * SCENE3D_WRECK_TOP_REST): where it stood on the hull, turning, the way it
+ * is thrown until its fireball is seen to move, and whether it comes to
+ * rest on its roof, all by `seed`. */
+void scene3dEntityTopHalfStart(Scene3dEntityTopHalf *h, const float wreck[3],
+                               float heading, float rest, uint32_t seed);
+
+/* Moves a top half on by dt seconds, `age` seconds after it was thrown.
+ * While its fireball flies, it is at (x, z) going (vx, vz) squares a
+ * second, and `ground` is the height of the ground (or water) under the top
+ * half; once landing, (x, z) and (vx, vz) are not looked at and `ground` is
+ * the height of what it comes down on where it comes down, with that
+ * leaning `leanPitch` and `leanRoll` (radians, as a tank there facing the
+ * top half's heading would lean). Gives false once it has gone, which on
+ * land it does not do: its hull decides that. dt 0 moves and turns
+ * nothing: the world stands still. */
+bool scene3dEntityTopHalfStep(Scene3dEntityTopHalf *h, float x, float z,
+                              float vx, float vz, float ground,
+                              float leanPitch, float leanRoll, float age,
+                              float dt);
+
+/* Its fireball has gone, `age` seconds after the top half was thrown, at
+ * (x, z): it comes down there, onto what lies `ground` high, or with `sea`
+ * into the deep sea whose surface that is. Gives the seconds until it is
+ * down. */
+float scene3dEntityTopHalfLand(Scene3dEntityTopHalf *h, float x, float z,
+                               float ground, float age, bool sea);
+
+/* Where a camera going with a fireball at `fire` looks to have that
+ * fireball's top half in view as well: SCENE3D_TOP_FRAME of the way from
+ * the fireball to the nearest top half within SCENE3D_TOP_FRAME_NEAR
+ * squares of it on the ground, which is out ahead and up over it. Gives
+ * false, and `fire` itself, where there is none. */
+#define SCENE3D_TOP_FRAME      0.5f
+#define SCENE3D_TOP_FRAME_NEAR 2.5f
+bool scene3dEntitiesTopHalfFrameIn(const Scene3dEntityState *state,
+                                   const float fire[3], float out[3]);
+
+/* The top halves in the air, up to max of them, as the last build placed
+ * them. Gives how many there are. */
+int scene3dEntitiesTopHalvesIn(const Scene3dEntityState *state,
+                               Scene3dEntityTopHalf *out, int max);
+
 /* Where things are put on a tank and a boat (Scene3dFixedPoints in
  * scene3d_models.h): the muzzle flash and the height a shell in flight is
  * drawn at, the aerial (none at all where points->aerial is false), the

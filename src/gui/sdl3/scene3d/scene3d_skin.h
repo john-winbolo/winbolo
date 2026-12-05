@@ -362,6 +362,12 @@ bool scene3dSkinHasProvider(const Scene3dSkin *s);
 void scene3dSkinSetBoatDeck(Scene3dSkin *s, float deck);
 float scene3dSkinBoatDeck(const Scene3dSkin *s);
 
+/* Half the height of the top half of the skin's wreck, built-in or its
+ * file's, as it is drawn, the fuller one with `full`: how high its middle
+ * lies over the ground (Scene3dFixedPoints.topRest). 0 where it cannot be
+ * built. */
+float scene3dSkinTopRest(Scene3dSkin *s, bool full);
+
 /* Forgets every file's bytes and what was found of it, so each is asked for
  * again: the provider's files have changed. */
 void scene3dSkinDrop(Scene3dSkin *s);

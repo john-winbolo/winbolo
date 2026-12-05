@@ -4582,6 +4582,12 @@ struct OverviewSnapshot {
   float         tankY;
   bool          blackout;
 
+  /* The player's own fireball, while it flies after their tank has died: its
+   * middle in squares, to the 256th of a square the sim keeps it at. */
+  bool          ownFireValid;
+  float         ownFireX;
+  float         ownFireY;
+
   bool          gunsightValid;
   BYTE          gsMX;
   BYTE          gsMY;
@@ -4707,6 +4713,40 @@ static void overviewViewFilterEntities(const OverviewMap *om, BYTE me,
   }
 }
 
+/* The player's own fireball: where it is, and, where the square it is on is
+ * not live, its entry in the snapshot's list all the same. The view the
+ * player watches follows it, as the classic view centres on it, so it is
+ * never left out of the picture that follows it. The entry is made as
+ * tkExplosionCalcScreenBullets makes it. Only while the player's own tank is
+ * dead: no other fireball is theirs. Nothing here goes back to the sim. */
+static void overviewSnapshotTakeOwnFire(ClientSim *cs, OverviewSnapshot *s) {
+  tkExplosion q;
+  WORLD conv;
+  BYTE mx, my, px, py;
+
+  if (s->tankAlive) return;
+  for (q = clientSimGetGameSim(cs)->tankExplosions; q != NULL; q = q->next) {
+    if (q->creator == s->myPlayerNum) break;
+  }
+  if (q == NULL) return;
+  s->ownFireValid = true;
+  s->ownFireX = (float)q->x / (float)(1 << TANK_SHIFT_MAPSIZE);
+  s->ownFireY = (float)q->y / (float)(1 << TANK_SHIFT_MAPSIZE);
+  mx = (BYTE)(q->x >> TANK_SHIFT_MAPSIZE);
+  my = (BYTE)(q->y >> TANK_SHIFT_MAPSIZE);
+  if (overviewSquareIsLive(&s->map, mx, my)) return;
+  conv = q->x;
+  conv <<= TANK_SHIFT_MAPSIZE;
+  conv >>= TANK_SHIFT_PIXELSIZE;
+  px = (BYTE)conv;
+  conv = q->y;
+  conv <<= TANK_SHIFT_MAPSIZE;
+  conv >>= TANK_SHIFT_PIXELSIZE;
+  py = (BYTE)conv;
+  screenBulletsAddItem(&s->sb, mx, my, px, py, TANK_EXPLOSION_FRAME,
+                       (BYTE)q->x, (BYTE)q->y, 0);
+}
+
 OverviewSnapshot *overviewSnapshotCreate(void) {
   OverviewSnapshot *s = (OverviewSnapshot *)calloc(1, sizeof(*s));
   if (s == NULL) return NULL;
@@ -4745,6 +4785,9 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
   s->tankX         = 0.0f;
   s->tankY         = 0.0f;
   s->blackout      = false;
+  s->ownFireValid  = false;
+  s->ownFireX      = 0.0f;
+  s->ownFireY      = 0.0f;
   s->gunsightValid = false;
   s->gsMX = s->gsMY = s->gsPX = s->gsPY = 0;
   s->inItemView    = false;
@@ -4871,6 +4914,7 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
   overviewViewFilterEntities(&s->map, s->myPlayerNum, s->tankAlive, &allTks,
                              &allLgms, &allSb, &s->tks, &s->lgms, &s->sb,
                              &s->selfDrawn);
+  overviewSnapshotTakeOwnFire(cs, s);
   screenBulletsDestroy(&allSb);
   screenLgmDestroy(&allLgms);
   screenTanksDestroy(&allTks);
@@ -4924,6 +4968,14 @@ bool overviewSnapshotTankPos(const OverviewSnapshot *s, float *mapX,
 
 bool overviewSnapshotBlackout(const OverviewSnapshot *s) {
   return s ? s->blackout : false;
+}
+
+bool overviewSnapshotOwnFireball(const OverviewSnapshot *s, float *mapX,
+                                 float *mapY) {
+  if (s == NULL || !s->ownFireValid) return false;
+  if (mapX) *mapX = s->ownFireX;
+  if (mapY) *mapY = s->ownFireY;
+  return true;
 }
 
 bool overviewSnapshotGunsight(const OverviewSnapshot *s, BYTE *mapX,

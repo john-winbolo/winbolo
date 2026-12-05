@@ -213,6 +213,15 @@ typedef struct Scene3dCamera {
    * False, which scene3dCameraInit leaves, is a tank. */
   bool  item;
   float itemBlend;  /* 0 a tank's framing .. 1 an item's; eased by updates */
+  /* Set by the caller, before an update, once what the camera follows is
+   * the player's own fireball after their tank blew up, and cleared when it
+   * follows a tank again: the wreck does not hold it (see
+   * scene3dCameraUpdate). False, which scene3dCameraInit leaves, lets the
+   * wreck hold it. */
+  bool  fireFollowed;
+  float fireBlend;  /* 1 on the fireball .. 0 on a tank, eased by updates:
+                       the camera looks at the fireball itself, not ahead
+                       of it as it does of a tank */
   /* Set through scene3dCameraSetOffTank while the player has moved the
    * camera off the tank. False, which scene3dCameraInit leaves, follows. */
   bool  offTank;
@@ -331,7 +340,10 @@ float scene3dCameraFollowWeight(float slide);
  * explosion near the player's tank shakes the camera (SCENE3D_CAM_SHAKE_*),
  * unless shakeOff is set. And for a moment after the player's own tank blows
  * up, the camera stays on the wreck whatever it is told to follow
- * (scene3dEntitiesSelfWreck), so long as it was there already. */
+ * (scene3dEntitiesSelfWreck), so long as it was there already, and unless
+ * fireFollowed is set: then it goes with the fireball it is given, and
+ * looks part of the way to the fireball's top half where it has one
+ * (scene3dEntitiesTopHalfFrameIn), so both are in view. */
 #define SCENE3D_CAM_SHAKE_RATE 4.5f   /* how fast a shake dies, per second */
 #define SCENE3D_CAM_SHAKE_MOVE 0.011f /* the furthest the eye moves, for each
                                          square it stands from its target */

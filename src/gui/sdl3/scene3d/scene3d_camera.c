@@ -312,6 +312,7 @@ static float rigAhead(const Scene3dCamera *cam) {
   float ahead = lerp(SCENE3D_CAM_CHASE_LOOK_AHEAD, 0.0f, cam->slide) *
                 (1.0f - cam->itemBlend);
   if (cam->offBlend > 0.0f) ahead *= 1.0f - cam->offBlend;
+  if (cam->fireBlend > 0.0f) ahead *= 1.0f - cam->fireBlend;
   return ahead;
 }
 
@@ -618,7 +619,8 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
       if (cam->shakeClock > 600.0f) cam->shakeClock -= 600.0f;
     }
   }
-  if (cam->placed && scene3dEntitiesSelfWreckIn(cam->entities, wreck, NULL)) {
+  if (cam->placed && !cam->fireFollowed &&
+      scene3dEntitiesSelfWreckIn(cam->entities, wreck, NULL)) {
     float wx = wreck[0] - cam->focus[0], wz = wreck[2] - cam->focus[2];
     if (wx * wx + wz * wz < 4.0f) {
       /* The player's tank has just blown up here: stay and look. */
@@ -627,6 +629,15 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
       z = wreck[2];
       wantYaw = cam->followYaw;
     }
+  }
+  if (cam->fireFollowed) {
+    /* On the player's own fireball: framed to have its top half, thrown
+       up ahead of it, in view as well. */
+    float fire[3] = { x, y, z }, framed[3];
+    scene3dEntitiesTopHalfFrameIn(cam->entities, fire, framed);
+    x = framed[0];
+    y = framed[1];
+    z = framed[2];
   }
   dx = x - cam->focus[0];
   dy = y - cam->focus[1];
@@ -644,6 +655,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->wantYawLast = wantYaw;
     cam->itemBlend = still ? 1.0f : 0.0f;
     cam->offBlend = cam->offTank ? 1.0f : 0.0f;
+    cam->fireBlend = cam->fireFollowed ? 1.0f : 0.0f;
     cam->placed = true;
   } else {
     float move = 1.0f - expf(-SCENE3D_CAM_MOVE_RATE * dt);
@@ -676,6 +688,8 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
           wrapPi(cam->followYaw + wrapPi(wantYaw - cam->followYaw) * turn);
     }
     cam->itemBlend += ((still ? 1.0f : 0.0f) - cam->itemBlend) * turn;
+    cam->fireBlend += ((cam->fireFollowed ? 1.0f : 0.0f) - cam->fireBlend) *
+                      turn;
     if (cam->offTank) {
       cam->offBlend = 1.0f;
     } else if (cam->offBlend > 0.0f) {

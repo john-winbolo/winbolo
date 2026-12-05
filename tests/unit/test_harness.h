@@ -2524,6 +2524,7 @@ int run_overview_snapshot_mirror(void);
 int run_overview_snapshot_isolation(void);
 int run_overview_snapshot_filter(void);
 int run_overview_snapshot_generation(void);
+int run_overview_snapshot_own_fireball(void);
 /* A pillbox or base a removal has taken off the map has no label in the
  * snapshot's list. */
 int run_overview_snapshot_removed_item_has_no_label(void);
@@ -6018,6 +6019,13 @@ int run_scene3d_camera_off_tank(void);
 int run_scene3d_camera_choices(void);
 int run_scene3d_entities_heading(void);
 int run_scene3d_entities_lists(void);
+/* A tank that blows up with a fireball breaks in two
+ * (test_scene3d_tank_halves.c). */
+int run_scene3d_wreck_halves(void);
+int run_scene3d_wreck_split(void);
+int run_scene3d_tank_halves_follow(void);
+int run_scene3d_tank_halves_step(void);
+int run_scene3d_camera_fire_follow(void);
 int run_scene3d_entities_motion(void);
 int run_scene3d_entities_false(void);
 int run_scene3d_entities_building(void);

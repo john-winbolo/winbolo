@@ -5849,6 +5849,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/gui/sdl3/skin_turntable_plan.c
     tests/unit/test_scene3d_pill_fire.c
     tests/unit/test_scene3d_entities.c
+    tests/unit/test_scene3d_tank_halves.c
     tests/unit/test_scene3d_swamp.c
     tests/unit/test_scene3d_ground_events.c
     tests/unit/test_scene3d_inset.c
@@ -7153,6 +7154,7 @@ set(_unit_test_names
     overview_snapshot_isolation
     overview_snapshot_filter
     overview_snapshot_generation
+    overview_snapshot_own_fireball
     overview_snapshot_removed_item_has_no_label
     overview_snapshot_corner_keeps_self
     overview_snapshot_fogged_pill_keeps_number
@@ -9250,6 +9252,11 @@ set(_unit_test_names
     scene3d_camera_choices
     scene3d_entities_heading
     scene3d_entities_lists
+    scene3d_wreck_halves
+    scene3d_wreck_split
+    scene3d_tank_halves_follow
+    scene3d_tank_halves_step
+    scene3d_camera_fire_follow
     scene3d_entities_motion
     scene3d_entities_false
     scene3d_entities_building

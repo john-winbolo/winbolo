@@ -56,6 +56,8 @@ struct SDL_Texture *scene3dViewRender(Scene3dView *v,
     in.itemViewPlayer = in.itemViewPlace ? -1
                                          : (int)overviewSnapshotViewTarget(snap);
   }
+  in.haveOwnFire = overviewSnapshotOwnFireball(snap, &in.ownFireX,
+                                               &in.ownFireY);
   in.haveWindowCentre = overviewSnapshotWindowCentre(snap, &in.windowCentreX,
                                                      &in.windowCentreY);
   in.itemLabelCount = overviewSnapshotItemLabelCount(snap);
