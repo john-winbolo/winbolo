@@ -9,6 +9,7 @@
 --   * a placement resets the clock
 --   * step 2: band 8 with no tile, and armour <= 15 with 2 pills for 30 s
 --   * the focused spike reserve holds
+--   * the pick = the old full sort pick; the pick cache and its resets
 -- No engine: influence is a stub (x < 150 enemy -30, x >= 150 ours +20), so
 -- the front line is the x = 149 / 150 columns.
 --
@@ -528,6 +529,183 @@ do
         src:find("%(not c%.goal%._place_fallback or c%.goal%.follow_through%)") ~= nil)
   check("wsim skips goal._place_fallback",
         src:find("not c%.goal%.follow_through%s+and not c%.goal%._place_fallback then") ~= nil)
+end
+
+-- ── 9. the pick: running best 8, and the pick cache ─────────────────────
+-- Perf change 2026-12-05 (Andrew approved caching the pick): the pick keeps
+-- a running best 8 (no full sort) and finds the exact depth only for safe
+-- tiles; pick_cached reuses the result for PICK_CACHE_TICKS.
+print("9. pick: same tile as the full sort; the pick cache")
+do
+  -- The pick before the change (full candidate list, full sort, first 8).
+  local function ref_pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl)
+    local pills = {}
+    for _, p in pairs(world.pills or {}) do
+      if (p.owner == "hostile" or p.owner == "neutral") and not p.in_tank
+         and (p.health or 0) > 0 and p.mx then pills[#pills + 1] = p end
+    end
+    local ets = state.perc.enemy_tanks
+    local cands, nb, nu = {}, 0, 0
+    for dy = -sq_r, sq_r do
+      for dx = -sq_r, sq_r do
+        local cx, cy = U.mclamp(sq_mx + dx), U.mclamp(sq_my + dy)
+        if U.is_placeable(cx, cy, world) and not excl(cx, cy) then
+          local d = PF.depth(cx, cy, band)
+          if d then
+            nb = nb + 1
+            if PF.unsafe(cx, cy, ets, pills) then nu = nu + 1
+            else
+              local ex, ey = cx - tmx, cy - tmy
+              cands[#cands + 1] = { cx, cy, d, ex * ex + ey * ey }
+            end
+          end
+        end
+      end
+    end
+    table.sort(cands, function(a, b)
+      if a[3] ~= b[3] then return a[3] < b[3] end
+      if a[4] ~= b[4] then return a[4] < b[4] end
+      if a[2] ~= b[2] then return a[2] < b[2] end
+      return a[1] < b[1]
+    end)
+    for i = 1, math.min(#cands, 8) do
+      local c = cands[i]
+      if builder.place_tile_valid(info, world, c[1], c[2]) then
+        return c[1], c[2], c[3], math.sqrt(c[4]), nb, nu
+      end
+    end
+    return nil, nil, nil, nil, nb, nu
+  end
+  local NOEX = function() return false end
+  -- A ragged front (x = 146..152 by row) and random holes, tanks, pills and
+  -- invalid tiles: the pick must give the same answer as the full sort.
+  local old_inf, old_valid = cpf.influence_at, builder.place_tile_valid
+  math.randomseed(12345)
+  local same, runs, picked = 0, 600, 0
+  local first_diff
+  for run = 1, runs do
+    local fx = {}
+    for y = 100, 160 do fx[y] = 146 + math.random(0, 6) end
+    cpf.influence_at = function(x, y) return (x < (fx[y] or 150)) and -30 or 20 end
+    local hole, bad = {}, {}
+    for _ = 1, math.random(0, 120) do hole[math.random(138, 170) * 256 + math.random(110, 146)] = true end
+    -- Invalid tiles (place_tile_valid false): up to 90 % of the tiles, so
+    -- the valid pick often sits deep in, or past, the best 8.
+    local pbad = math.random() * 0.9
+    for x = 130, 175 do
+      for y = 100, 160 do
+        if math.random() < pbad then bad[x * 256 + y] = true end
+      end
+    end
+    PLACEABLE = function(x, y) return not hole[x * 256 + y] end
+    builder.place_tile_valid = function(_, _, x, y) return not bad[x * 256 + y] end
+    local st = new_state(30000)
+    for _ = 1, math.random(0, 3) do
+      st.perc.enemy_tanks[#st.perc.enemy_tanks + 1] = { mx = math.random(140, 168), my = math.random(112, 144) }
+    end
+    local pl = {}
+    for i = 1, math.random(0, 2) do
+      pl[i] = { mx = math.random(132, 146), my = math.random(112, 144), owner = "hostile", health = 10 }
+    end
+    local w = world(pl)
+    local band = 2 * math.random(1, 4)
+    local tx, ty = math.random(150, 162), math.random(118, 138)
+    local sr = math.random(12, 14)
+    local a = { PF.pick(st, w, info(), tx, ty, tx, ty, sr, band, NOEX, nil, false) }
+    local b = { ref_pick(st, w, info(), tx, ty, tx, ty, sr, band, NOEX) }
+    local ok = true
+    for i = 1, 6 do if a[i] ~= b[i] then ok = false end end
+    if ok then same = same + 1 elseif not first_diff then
+      first_diff = string.format("run %d new (%s,%s,%s,%s,%s,%s) old (%s,%s,%s,%s,%s,%s)", run,
+        tostring(a[1]), tostring(a[2]), tostring(a[3]), tostring(a[4]), tostring(a[5]), tostring(a[6]),
+        tostring(b[1]), tostring(b[2]), tostring(b[3]), tostring(b[4]), tostring(b[5]), tostring(b[6]))
+    end
+    if a[1] then picked = picked + 1 end
+    -- The cached pick's first call is the full pick.
+    st._pff = { carry = 3 }
+    local c = { PF.pick_cached(st, w, info(), tx, ty, tx, ty, sr, band, NOEX, nil, false) }
+    for i = 1, 6 do if c[i] ~= a[i] then ok = false end end
+    if not ok then same = same - 1 end
+  end
+  check(string.format("random inputs: pick and pick_cached = the full sort pick (%d runs)", runs),
+        same == runs, first_diff or (same .. "/" .. runs))
+  check("  most runs found a tile", picked > runs / 2, picked)
+  check("  some runs found no tile in the best 8", picked < runs, picked)
+  cpf.influence_at, builder.place_tile_valid = old_inf, old_valid
+  PLACEABLE = function() return true end
+
+  -- The cache. Count full picks by wrapping PF.pick.
+  check("PICK_CACHE_TICKS = 25, move 2 tiles",
+        C.PLACE_FRONT_FALLBACK_PICK_CACHE_TICKS == 25 and PF.PICK_CACHE_MOVE_TILES == 2)
+  local real_pick, n_pick = PF.pick, 0
+  PF.pick = function(...) n_pick = n_pick + 1; return real_pick(...) end
+  local st = new_state(30000)
+  st._pff = { carry = 3 }
+  local w = world()
+  local function pc(o)
+    o = o or {}
+    local x, y = o.tx or TMX, o.ty or TMY
+    return PF.pick_cached(st, w, info({ carry = o.carry }), x, y, o.sx or TMX, o.sy or TMY, 12,
+                          o.band or 2, NOEX, nil, false)
+  end
+  local mx, my = pc()
+  check("cache: first call picks (150,128)", n_pick == 1 and mx == 150 and my == 128, n_pick)
+  st.tick = 30024
+  mx, my = pc()
+  check("cache: reused 24 ticks later", n_pick == 1 and mx == 150 and my == 128, n_pick)
+  st.tick = 30025
+  pc()
+  check("cache: picks again at 25 ticks", n_pick == 2, n_pick)
+  pc({ band = 4 })
+  check("cache: band change picks again", n_pick == 3, n_pick)
+  pc({ band = 4 })
+  check("  same band: reused", n_pick == 3, n_pick)
+  pc({ band = 4, carry = 2 })
+  check("cache: carry change picks again", n_pick == 4, n_pick)
+  pc({ band = 4, carry = 2, tx = TMX, ty = TMY + 2 })
+  check("  tank moved 2 tiles: reused", n_pick == 4, n_pick)
+  local _, _, _, td = pc({ band = 4, carry = 2, tx = TMX, ty = TMY + 2 })
+  check("  reused tile: tank distance from the tank now", math.abs(td - math.sqrt(36 + 4)) < 1e-9, td)
+  mx, my = pc({ band = 4, carry = 2, tx = TMX, ty = TMY + 3 })
+  check("cache: tank moved 3 tiles picks again, new tile (150,131)",
+        n_pick == 5 and mx == 150 and my == 131, n_pick .. " " .. tostring(mx) .. "," .. tostring(my))
+  pc({ band = 4, carry = 2, tx = TMX, ty = TMY + 3, sx = TMX + 1 })
+  check("cache: scan square centre change picks again", n_pick == 6, n_pick)
+  -- The cached tile turns invalid.
+  builder.place_tile_valid = function(_, _, x, y) return not (x == 150 and y == 131) end
+  mx, my = pc({ band = 4, carry = 2, tx = TMX, ty = TMY + 3, sx = TMX + 1 })
+  check("cache: cached tile invalid picks again, not (150,131)",
+        n_pick == 7 and mx and not (mx == 150 and my == 131), n_pick .. " " .. tostring(mx) .. "," .. tostring(my))
+  builder.place_tile_valid = old_valid
+  -- An enemy tank comes within 5 tiles of the cached tile.
+  local kx, ky = mx, my
+  pc({ band = 4, carry = 2, tx = TMX, ty = TMY + 3, sx = TMX + 1 })
+  check("  valid again: reused", n_pick == 7, n_pick)
+  st.perc.enemy_tanks = { { mx = kx - 2, my = ky } }
+  mx, my = pc({ band = 4, carry = 2, tx = TMX, ty = TMY + 3, sx = TMX + 1 })
+  check("cache: enemy tank 2 tiles from the cached tile picks again, tile >= 5 from it",
+        n_pick == 8 and mx and U.edist(mx, my, kx - 2, ky) >= 5, n_pick)
+  st.perc.enemy_tanks = { { mx = 120, my = 128 } }
+  -- A hostile pill comes in range of the cached tile.
+  kx, ky = mx, my
+  w.pills[1] = { mx = kx - 6, my = ky, owner = "hostile", health = 10 }
+  mx, my = pc({ band = 4, carry = 2, tx = TMX, ty = TMY + 3, sx = TMX + 1 })
+  check("cache: hostile pill in range of the cached tile picks again",
+        n_pick == 9 and not (mx == kx and my == ky), n_pick)
+  w.pills[1] = nil
+  -- A "no tile" result is cached too.
+  st.tick = 31000
+  PLACEABLE = function() return false end
+  mx = pc()
+  check("cache: no tile", n_pick == 10 and mx == nil, n_pick)
+  PLACEABLE = function() return true end
+  st.tick = 31010
+  mx = pc()
+  check("  no tile result reused within 25 ticks", n_pick == 10 and mx == nil, n_pick)
+  st.tick = 31025
+  mx = pc()
+  check("  picks again at 25 ticks", n_pick == 11 and mx ~= nil, n_pick)
+  PF.pick = real_pick
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
