@@ -7,7 +7,8 @@
 -- (125,138) reaching the pad (padhit{#14 reaches: 1.0 <= 8.71}). Danger only
 -- added to the cost, so the tank sat on the base at armour 0-5 for 240 ticks.
 -- Andrew 2026-12-05 correction: only a live hostile/neutral pill DIRECTLY
--- BESIDE the base (Chebyshev <= 1) rejects it; a pill farther off that still
+-- BESIDE the base on a cardinal side (N/S/E/W) rejects it; a diagonal pill
+-- does not; a pill farther off that still
 -- reaches the pad only costs danger (the first version rejected every base
 -- in fire range, so on Bob's Country Bunker HELM never refuelled).
 -- With the knob on, a base with such a pill beside it is not a refuel pick,
@@ -16,8 +17,9 @@
 --     gets _reject = "padadj{...}";
 --   * nearest_resupply_base (eval_refuel through fill_pool_cache), the
 --     candidate gets score -1 and reject "padadj{...}".
--- Checks: hostile or neutral pill beside (side or diagonal) -> rejected and
--- the other base is picked; pill at distance 2, or farther but in fire range
+-- Checks: hostile or neutral pill on a cardinal side -> rejected and the
+-- other base is picked; diagonal pill (hostile or neutral) -> not rejected;
+-- pill at distance 2, or farther but in fire range
 -- -> not rejected; every base rejected -> no pick; a dead pill, a pill in a
 -- tank or a friendly pill does not reject; two pills beside -> lowest id;
 -- knob off gives the old pick; a neutral base beside a pill is still a
@@ -88,10 +90,10 @@ local function mkworld(opts)
                   owner = opts.pill_owner or "hostile",
                   health = opts.pill_hp or 8, in_tank = opts.in_tank }
   if opts.hit2 then
-    w.pills[15] = { mx = 157, my = 122, owner = "neutral", health = 5 }
+    w.pills[15] = { mx = 156, my = 122, owner = "neutral", health = 5 }
   end
   if opts.second then
-    w.pills[20] = { mx = 139, my = 120, owner = "hostile", health = 8 }
+    w.pills[20] = { mx = 139, my = 121, owner = "hostile", health = 8 }
   end
   return w
 end
@@ -175,9 +177,25 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
   -- 2b. Neutral pill beside -> rejected too.
   st = run(mkworld({ pill_owner = "neutral" }))
   check(pname .. " neutral beside: base #2 picked", pick(st) == 2, pick(st))
-  -- 2c. Diagonal neighbour -> rejected.
+  -- 2c. Cardinal sides N/E/W (S is the default above) -> rejected.
+  st = run(mkworld({ pmy = 120 }))
+  check(pname .. " hostile north: base #2 picked", pick(st) == 2, pick(st))
+  st = run(mkworld({ pmx = 141, pmy = 121, pill_owner = "neutral" }))
+  check(pname .. " neutral east: base #2 picked", pick(st) == 2, pick(st))
+  st = run(mkworld({ pmx = 139, pmy = 121 }))
+  check(pname .. " hostile west: base #2 picked", pick(st) == 2, pick(st))
+  -- 2c'. Diagonal neighbour -> NOT rejected (cardinal only; a blocker pill
+  -- can still be built there).
   st = run(mkworld({ pmx = 141, pmy = 122 }))
-  check(pname .. " hostile diagonal: base #2 picked", pick(st) == 2, pick(st))
+  check(pname .. " hostile diagonal: #1 picked", pick(st) == 1, pick(st))
+  st = run(mkworld({ pmx = 139, pmy = 120, pill_owner = "neutral" }))
+  check(pname .. " neutral diagonal: #1 picked", pick(st) == 1, pick(st))
+  if pname == "pool1" then
+    st = run(mkworld({ pmx = 141, pmy = 122 }))
+    local ce = st and st.cost_cache["1:1"]
+    check(pname .. " diagonal: #1 row has no padadj reject",
+          ce and not tostring(ce._reject):find("^padadj"), ce and ce._reject)
+  end
   -- 2d. Distance 2 (hostile) and 2 diagonal (neutral) -> not rejected.
   st = run(mkworld({ pmy = 123 }))
   check(pname .. " hostile at distance 2: #1 picked", pick(st) == 1, pick(st))
