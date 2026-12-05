@@ -3570,6 +3570,34 @@ static int l_wsim_run(lua_State *L) {
   return 1;
 }
 
+/* wsim_our_track(max_ticks [, out]) -> n, out -- our tank's track from the
+ * last wsim_run: out[2t-1], out[2t] = its world x, y at the end of sim tick
+ * t, for t = 1 .. n (n <= max_ticks, n <= WSIM_TRACK_MAX). `out` is reused
+ * when given (no table per call); a new one is made when it is not. Entries
+ * past 2n are left as they were. C.LGM_SHELL_HULL_TRACK. */
+static int l_wsim_our_track(lua_State *L) {
+  int32_t wx[WSIM_TRACK_MAX], wy[WSIM_TRACK_MAX];
+  int n, i, max_ticks;
+  WSIM_GET(L);
+  max_ticks = (int)luaL_optinteger(L, 1, WSIM_TRACK_MAX);
+  if (max_ticks > WSIM_TRACK_MAX) max_ticks = WSIM_TRACK_MAX;
+  n = brainWorldSimOurTrack(ws, max_ticks, wx, wy);
+  if (lua_istable(L, 2)) {
+    lua_pushvalue(L, 2);
+  } else {
+    lua_createtable(L, n * 2, 0);
+  }
+  for (i = 0; i < n; i++) {
+    lua_pushinteger(L, wx[i]);
+    lua_rawseti(L, -2, 2 * i + 1);
+    lua_pushinteger(L, wy[i]);
+    lua_rawseti(L, -2, 2 * i + 2);
+  }
+  lua_pushinteger(L, n);
+  lua_insert(L, -2);
+  return 2;
+}
+
 void brainCoreRegisterWorldSim(lua_State *L, BrainWorldSim **wsPtr) {
   static const struct { const char *name; lua_CFunction func; } funcs[] = {
     { "wsim_clear",             l_wsim_clear },
@@ -3584,6 +3612,7 @@ void brainCoreRegisterWorldSim(lua_State *L, BrainWorldSim **wsPtr) {
     { "wsim_set_dwell",         l_wsim_set_dwell },
     { "wsim_set_exit_start",    l_wsim_set_exit_start },
     { "wsim_run",               l_wsim_run },
+    { "wsim_our_track",         l_wsim_our_track },
     { NULL, NULL }
   };
   int i;

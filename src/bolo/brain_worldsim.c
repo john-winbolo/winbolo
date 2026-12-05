@@ -512,6 +512,29 @@ static int wsim_exit_clear(const BrainWorldSim *sim, const WSimTank *our) {
 /* Simulation loop                                                     */
 /* ------------------------------------------------------------------ */
 
+/* Our tank's track: its position at the end of tick `tick` (1-based).
+ * Each tick is written once; only the first WSIM_TRACK_MAX are kept. */
+static void wsim_track_record(BrainWorldSim *sim, const WSimTank *our,
+                              int tick) {
+  if (tick < 1 || tick > WSIM_TRACK_MAX || tick <= sim->track_n) return;
+  sim->track_wx[tick - 1] = our->wx;
+  sim->track_wy[tick - 1] = our->wy;
+  sim->track_n = tick;
+}
+
+int brainWorldSimOurTrack(const BrainWorldSim *sim, int max_ticks,
+                          int32_t *wx, int32_t *wy) {
+  int n = sim->track_n;
+  int i;
+  if (max_ticks < n) n = max_ticks;
+  if (n < 0) n = 0;
+  for (i = 0; i < n; i++) {
+    wx[i] = sim->track_wx[i];
+    wy[i] = sim->track_wy[i];
+  }
+  return n;
+}
+
 WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
   WSimResult result;
   int tick;
@@ -533,6 +556,7 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
   result.arrival_tick = -1;
   result.lgm_arrival_tick = -1;
   result.lgm_death_tick = -1;
+  sim->track_n = 0;
 
   if (sim->our_tank_idx < 0 || sim->our_tank_idx >= sim->num_tanks) {
     return result;
@@ -696,6 +720,7 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
 
     our_wx = our->wx;
     our_wy = our->wy;
+    wsim_track_record(sim, our, tick);
 
     /* Are we standing still at the end of the path this tick? Used below to
      * drop the moving-target damage discount and to attribute damage to the
@@ -1010,6 +1035,9 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
   }
 
 done:
+  /* A run that ended inside the tick (an arrival, an abort) records where
+   * the tank stands at that tick; a tick already recorded is kept. */
+  if (tick <= max_ticks) wsim_track_record(sim, our, tick);
   /* Fill result */
   if (result.ticks_simulated == 0) {
     result.ticks_simulated = (int16_t)((result.arrival_tick >= 0) ? result.arrival_tick : 0);

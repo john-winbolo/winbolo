@@ -220,6 +220,19 @@ function M.run(max_ticks)
   return wsim_run(max_ticks or 300)
 end
 
+--- Our tank's track from the last run (C.LGM_SHELL_HULL_TRACK): out[2t-1],
+--- out[2t] are its world x, y at the end of sim tick t, t = 1 .. n, at most
+--- max_ticks (the C sim keeps 64). `out` is filled in place when given.
+--- Returns n and the table. An older exe without wsim_our_track gives 0.
+--- @param max_ticks number|nil  most ticks wanted (default 64)
+--- @param out table|nil  reused output table
+--- @return number n, table out
+function M.our_track(max_ticks, out)
+  local f = rawget(_G, "wsim_our_track")
+  if type(f) ~= "function" then return 0, out or {} end
+  return f(max_ticks or 64, out)
+end
+
 -- Thin pass-through wrappers
 
 function M.clear()
