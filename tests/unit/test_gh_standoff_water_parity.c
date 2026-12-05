@@ -33,6 +33,14 @@
  *      except one grass arc, the C sweep with the knob on must pick the
  *      same spot as attack.lua's Lua sweep, and not a boat square; with the
  *      knob off the C pick must be a boat square (the rule really bites).
+ *   3. gh_shield scan_c best pick (naShieldStandoffWaterPick, knob on) next
+ *      to attack_shield.lua _pick_best: on the same candidate lists (a land
+ *      square and a river / deep sea / boat square, scores around the
+ *      river penalty, both orders, pill health none / 1 / 3 / 4 / 8 / 15)
+ *      both pick the same candidate. Named cases: river at hp 3 ranks by
+ *      score - 150, river at hp 8, deep sea and boat lose to land. With the
+ *      knob off the Lua pick is the old one (highest score, water or not);
+ *      the C knob-off loop in scan_c is not touched by the knob.
  *
  * A real Lua state, the real GoalHunter modules from the source tree and
  * again from opt/, and the real gh_attack module.
@@ -75,6 +83,103 @@ static int gsw_c_water_class(lua_State *L) {
         (int)luaL_checkinteger(L, 5), (int)luaL_checkinteger(L, 6)));
     return 1;
 }
+
+/* c_water_pick(aims, totals, tts, pill_hp, hp_max, pen, t_river, t_boat,
+ * t_deepsea) -> 0-based index (-1 = none), rank */
+static int gsw_c_water_pick(lua_State *L) {
+    int    aim[32], tt[32];
+    double tot[32];
+    int n = (int)lua_rawlen(L, 1);
+    if (n > 32) n = 32;
+    for (int i = 0; i < n; i++) {
+        lua_rawgeti(L, 1, i + 1); aim[i] = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+        lua_rawgeti(L, 2, i + 1); tot[i] = lua_tonumber(L, -1);       lua_pop(L, 1);
+        lua_rawgeti(L, 3, i + 1); tt[i]  = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+    }
+    double rank = 0.0;
+    int ci = naShieldStandoffWaterPick(n, aim, tot, tt,
+        (int)luaL_checkinteger(L, 4), (int)luaL_checkinteger(L, 5),
+        luaL_checknumber(L, 6), (int)luaL_checkinteger(L, 7),
+        (int)luaL_checkinteger(L, 8), (int)luaL_checkinteger(L, 9), &rank);
+    lua_pushinteger(L, ci);
+    lua_pushnumber(L, rank);
+    return 2;
+}
+
+/* ── 3. the shield scan best pick, C next to Lua ── */
+static const char *s_gswPickLua =
+"local C  = require('constants')\n"
+"local ST = require('standoff_terrain')\n"
+"local SH = require('attack_shield')\n"
+"local KNOB0 = C.STANDOFF_NO_WATER\n"
+"local n, bad, first = 0, 0, nil\n"
+/* Candidate i sits on square (30 + i, 30). list = { {tt, score}, ... }. */
+"local function picks(list, hp)\n"
+"  local cands, aims, tots, tts = {}, {}, {}, {}\n"
+"  for i, e in ipairs(list) do\n"
+"    set_tt(30 + i, 30, e[1])\n"
+"    cands[i] = { mx = 30 + i, my = 30, score = e[2] }\n"
+"    aims[i] = (e[2] > 0) and 1 or 0\n"
+"    tots[i] = e[2]\n"
+"    tts[i] = e[1]\n"
+"  end\n"
+"  local pill = { mx = 50, my = 50 }\n"
+"  if hp then pill.health = hp end\n"
+"  local b = SH._pick_best(cands, pill)\n"
+"  local li = -1\n"
+"  for i, c in ipairs(cands) do if c == b then li = i - 1 end end\n"
+"  local ci = c_water_pick(aims, tots, tts, ST.pill_hp(pill),\n"
+"    C.STANDOFF_NO_WATER_PILL_HP or 3, C.STANDOFF_RIVER_LOWHP_PENALTY or 150,\n"
+"    C.T_RIVER, C.T_BOAT, C.T_DEEPSEA)\n"
+"  return li, ci, b\n"
+"end\n"
+"C.STANDOFF_NO_WATER = true\n"
+"local WATER = { C.T_RIVER, C.T_DEEPSEA, C.T_BOAT, C.T_GRASS }\n"
+"local HPS = { false, 1, 3, 4, 8, 15 }\n"
+"local SCORES = { 0, 50, 100, 149, 200, 249, 250, 251, 300, 400 }\n"
+"for _, wt in ipairs(WATER) do\n"
+"  for _, hp in ipairs(HPS) do\n"
+"    for _, sc in ipairs(SCORES) do\n"
+"      for order = 1, 3 do\n"
+"        local list\n"
+"        if order == 1 then list = { { C.T_GRASS, 100 }, { wt, sc } }\n"
+"        elseif order == 2 then list = { { wt, sc }, { C.T_GRASS, 100 } }\n"
+"        else list = { { wt, sc } } end\n"
+"        local li, ci = picks(list, hp)\n"
+"        n = n + 1\n"
+"        if li ~= ci then\n"
+"          bad = bad + 1\n"
+"          first = first or string.format('tt=%d hp=%s score=%d order=%d LUA %d C %d',\n"
+"            wt, tostring(hp), sc, order, li, ci)\n"
+"        end\n"
+"      end\n"
+"    end\n"
+"  end\n"
+"end\n"
+/* Named cases: land 100 first, the water square second with score 300. */
+"local named = ''\n"
+"local function want(name, tt, hp, sc, expect)\n"
+"  local li, ci, b = picks({ { C.T_GRASS, 100 }, { tt, sc } }, hp)\n"
+"  if li ~= expect or ci ~= expect then\n"
+"    named = named .. string.format('%s: want %d LUA %d C %d; ', name, expect, li, ci)\n"
+"  elseif b and b.score ~= sc and expect == 1 then\n"
+"    named = named .. name .. ': score not raw; '\n"
+"  end\n"
+"end\n"
+"want('on river hp 3 score 300 (rank 150)', C.T_RIVER, 3, 300, 1)\n"
+"want('on river hp 3 score 200 (rank 50)', C.T_RIVER, 3, 200, 0)\n"
+"want('on river hp 3 score 250 (tie, land first)', C.T_RIVER, 3, 250, 0)\n"
+"want('on river hp 8', C.T_RIVER, 8, 300, 0)\n"
+"want('on deep sea', C.T_DEEPSEA, 1, 300, 0)\n"
+"want('on boat', C.T_BOAT, 1, 300, 0)\n"
+/* Knob off: the Lua pick is the old one, highest score, water or not. */
+"C.STANDOFF_NO_WATER = false\n"
+"for _, wt in ipairs({ C.T_RIVER, C.T_DEEPSEA, C.T_BOAT }) do\n"
+"  local li = picks({ { C.T_GRASS, 100 }, { wt, 300 } }, 15)\n"
+"  if li ~= 1 then named = named .. string.format('off tt=%d: want 1 LUA %d; ', wt, li) end\n"
+"end\n"
+"C.STANDOFF_NO_WATER = KNOB0\n"
+"return n, bad, first or '', named\n";
 
 static const char *s_gswLua =
 "local C  = require('constants')\n"
@@ -186,6 +291,7 @@ static int gsw_run(const char *brainDir) {
     brainCoreRegisterPathfinder(L, &pf);
     naAttackRegister(L);
     lua_register(L, "c_water_class", gsw_c_water_class);
+    lua_register(L, "c_water_pick", gsw_c_water_pick);
     lua_register(L, "set_tt", gsw_set_tt);
     lua_register(L, "get_tt", gsw_get_tt);
 
@@ -234,6 +340,29 @@ static int gsw_run(const char *brainDir) {
             }
         }
     }
+    lua_settop(L, 0);
+    if (luaL_loadbuffer(L, s_gswPickLua, strlen(s_gswPickLua), "=gh_standoff_water_pick") != 0) {
+        fprintf(stderr, "FAIL load pick: %s\n", lua_tostring(L, -1));
+        rc = 1;
+    } else if (lua_pcall(L, 0, 4, 0) != 0) {
+        fprintf(stderr, "FAIL run pick (%s): %s\n", brainDir, lua_tostring(L, -1));
+        rc = 1;
+    } else {
+        int n           = (int)lua_tointeger(L, -4);
+        int bad         = (int)lua_tointeger(L, -3);
+        const char *f   = lua_tostring(L, -2);
+        const char *nm  = lua_tostring(L, -1);
+        printf("gh_standoff_water_parity (%s): %d shield pick checks, %d mismatches; "
+               "named %s\n", brainDir, n, bad, (nm && nm[0]) ? nm : "all ok");
+        if (n == 0 || bad > 0) {
+            fprintf(stderr, "FAIL shield pick first mismatch: %s\n", f ? f : "");
+            rc = 1;
+        }
+        if (nm && nm[0]) {
+            fprintf(stderr, "FAIL shield pick named: %s\n", nm);
+            rc = 1;
+        }
+    }
     lua_close(L);
     brainPathfinderDestroy(pf);
     return rc;
@@ -249,6 +378,24 @@ int run_gh_standoff_water_parity(void) {
     UT_ASSERT(naShieldStandoffWaterClass(1, 3, 3, 1, 9, 10) == NA_SHIELD_WATER_RIVER);
     UT_ASSERT(naShieldStandoffWaterClass(1, 0, 3, 1, 9, 10) == NA_SHIELD_WATER_RIVER);
     UT_ASSERT(naShieldStandoffWaterClass(7, 15, 3, 1, 9, 10) == NA_SHIELD_WATER_LAND);
+
+    /* The knob-on best pick alone: land 100 then river 300 at hp 3 (rank
+     * 150) -> river; river 250 (rank 100, a tie) -> land (first); boat 300
+     * -> land; nothing kept -> -1. */
+    {
+        int    aim[2] = { 1, 1 };
+        double tot[2] = { 100.0, 300.0 };
+        int    tt[2]  = { 7, 1 };
+        double rank   = 0.0;
+        UT_ASSERT(naShieldStandoffWaterPick(2, aim, tot, tt, 3, 3, 150.0, 1, 9, 10, &rank) == 1);
+        UT_ASSERT(rank == 150.0);
+        tot[1] = 250.0;
+        UT_ASSERT(naShieldStandoffWaterPick(2, aim, tot, tt, 3, 3, 150.0, 1, 9, 10, NULL) == 0);
+        tt[1] = 9; tot[1] = 300.0;
+        UT_ASSERT(naShieldStandoffWaterPick(2, aim, tot, tt, 3, 3, 150.0, 1, 9, 10, NULL) == 0);
+        tt[0] = 10;
+        UT_ASSERT(naShieldStandoffWaterPick(2, aim, tot, tt, 3, 3, 150.0, 1, 9, 10, NULL) == -1);
+    }
 
     rc |= gsw_run(WB_REPO_ROOT_DIR "/brains/GoalHunter");
     rc |= gsw_run(WB_REPO_ROOT_DIR "/brains/GoalHunter/opt");

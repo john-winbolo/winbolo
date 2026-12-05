@@ -88,4 +88,18 @@ int naShieldActualPillWalls(const uint8_t *pill_map, const uint8_t *pill_walls,
 int naShieldStandoffWaterClass(int tt, int pill_hp, int hp_max,
                                int t_river, int t_boat, int t_deepsea);
 
+/* Knob STANDOFF_NO_WATER on: the scan_c best pick. Over candidates
+ * 0..n-1 it keeps those with best_aim > 0 and best_total > -1 (the knob-off
+ * gate), drops a NA_SHIELD_WATER_REJECT square, and ranks the rest by
+ * best_total, minus pen on a NA_SHIELD_WATER_RIVER square. The first
+ * candidate kept always takes the lead; a later one must rank strictly
+ * higher. tt[i] is candidate i's terrain (read only after the gate).
+ * Returns the index, or -1 when none is kept; *out_rank (may be NULL) gets
+ * the winner's rank. attack_shield.lua M._pick_best mirrors this. */
+int naShieldStandoffWaterPick(int n, const int *best_aim,
+                              const double *best_total, const int *tt,
+                              int pill_hp, int hp_max, double pen,
+                              int t_river, int t_boat, int t_deepsea,
+                              double *out_rank);
+
 #endif /* GH_SHIELD_STAMP_H */
