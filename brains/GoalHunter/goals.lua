@@ -525,6 +525,32 @@ local function refuel_pad_chip(pad_safe, pad_id, pad_dist)
                        tostring(pad_id), pad_dist or 0, thresh)
 end
 
+-- C.REFUEL_PADHIT_REJECT test (Andrew 2026-12-05 correction): is a live,
+-- deployed hostile or neutral pill DIRECTLY BESIDE the base tile (Chebyshev
+-- distance <= 1, the 8 neighbours)? Same pill filters as
+-- refuel_pad_pill_reach; only the distance differs (beside, not fire range).
+-- Returns adjacent, id, chip; ties go to the lowest id so every replay
+-- agrees. chip is the reject tag/log text "padadj{#id beside base}" (nil
+-- when no pill is beside the base). On M, not a module local: this chunk is
+-- at Lua's 200-local cap.
+function M.refuel_pad_pill_adjacent(world, mx, my)
+  local best_id = nil
+  local pills = world and world.pills
+  if pills then
+    for id, p in pairs(pills) do
+      if (p.owner == "hostile" or p.owner == "neutral")
+         and (p.health or 0) > 0
+         and not p.in_tank and not p.carrier and not p._synth_carry
+         and math.abs((p.mx or -1e9) - mx) <= 1
+         and math.abs((p.my or -1e9) - my) <= 1 then
+        if best_id == nil or id < best_id then best_id = id end
+      end
+    end
+  end
+  if best_id == nil then return false, nil, nil end
+  return true, best_id, string.format("padadj{#%s beside base}", tostring(best_id))
+end
+
 -- Helper: find the best friendly or neutral base for resupply.
 -- danger_weight: REFUEL_DANGER_WEIGHT for normal top-up, FLEE_DANGER_WEIGHT
 --               when health is critical (scales pill-danger penalty steeply).
@@ -698,19 +724,24 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
           _pad_removed = threat.pill_at(b.mx, b.my) or 0
           danger = math.max(0, danger - _pad_removed)
         end
-        -- C.REFUEL_PADHIT_REJECT: a live pill reaches the pad, so the tank
-        -- loses armour while it docks. Not a refuel base at all (this helper
-        -- only picks refuel / flee bases; base capture is scored elsewhere).
-        if C.REFUEL_PADHIT_REJECT and _pad_reach then
-          local _chip = refuel_pad_chip(false, _pad_id, _pad_dist)
+        -- C.REFUEL_PADHIT_REJECT: a live hostile/neutral pill sits directly
+        -- beside the base (M.refuel_pad_pill_adjacent), so the tank loses
+        -- armour while it docks. Not a refuel base at all (this helper only
+        -- picks refuel / flee bases; base capture is scored elsewhere). A pill
+        -- farther off that still reaches the pad only adds danger cost above.
+        local _adj, _adj_id, _chip = false, nil, nil
+        if C.REFUEL_PADHIT_REJECT then
+          _adj, _adj_id, _chip = M.refuel_pad_pill_adjacent(world, b.mx, b.my)
+        end
+        if _adj then
           candidates[#candidates + 1] = {
             id = id, mx = b.mx, my = b.my, own = b.owner,
             travel = travel, danger = danger, dw = danger_weight,
             score = -1,
-            pad_safe = false, pad_pill = _pad_id, pad_dist = _pad_dist,
-            reject = _chip:sub(2),
+            pad_safe = _pad_safe, pad_pill = _pad_id, pad_dist = _pad_dist,
+            reject = _chip,
           }
-          print2(string.format("REFUEL_CAND base#%d @(%d,%d) REJECT%s", id, b.mx, b.my, _chip))
+          print2(string.format("REFUEL_CAND base#%d @(%d,%d) REJECT %s", id, b.mx, b.my, _chip))
           goto skip
         end
         -- When fleeing at critical armour, hard-reject bases that are too
@@ -13909,20 +13940,25 @@ function M.step_eval_queue(state, world, info)
         _pad_removed = threat.pill_at(obj.mx, obj.my) or 0
         danger_val = math.max(0, danger_val - _pad_removed)
       end
-      -- C.REFUEL_PADHIT_REJECT: a live pill reaches the pad, so this base is
-      -- not a refuel pick. Same shape as the queue-time rejects (INF row with
+      -- C.REFUEL_PADHIT_REJECT: a live hostile/neutral pill sits directly
+      -- beside the base (M.refuel_pad_pill_adjacent), so this base is not a
+      -- refuel pick. A pill farther off that still reaches the pad only
+      -- costs danger above. Same shape as the queue-time rejects (INF row with
       -- a _reject tag, no candidate); init.lua's goal check ends a committed
       -- refuel_at_base on this tag. Pool 1 only: capture_base (pool 3) and
       -- attack_base (pool 7) rows are scored in their own branches.
-      if C.REFUEL_PADHIT_REJECT and _pad_reach then
-        local _rj = refuel_pad_chip(false, _pad_id, _pad_dist):sub(2)
+      local _adj, _adj_id, _rj = false, nil, nil
+      if C.REFUEL_PADHIT_REJECT then
+        _adj, _adj_id, _rj = M.refuel_pad_pill_adjacent(world, obj.mx, obj.my)
+      end
+      if _adj then
         state.cost_cache[cache_key] = {
           cost = 1e30, raw = 1e30, tick = now, _p = 1,
           _mx = obj.mx, _my = obj.my,
           _dv = 0, _dang = 0, _age = 0,
           _stale = 0, _contest = 0, _hyst = 0,
           _ratio = 0, _dep = 0,
-          _pad_safe = false, _pad_pill = _pad_id, _pad_dist = _pad_dist,
+          _pad_safe = _pad_safe, _pad_pill = _pad_id, _pad_dist = _pad_dist,
           _reject = _rj, _reject_remaining = 0,
         }
         if BRAIN_DEBUG_MODE then
