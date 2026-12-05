@@ -1346,6 +1346,24 @@ M.HAUL_KEEP_LGM_KILL_TILES_MANY = 4   -- squares, 2+ pills aboard (Andrew)
 M.HAUL_ONE_PILL_BRAVE = true
 M.HAUL_ONE_PILL_BRAVE_PILL_AT = 20        -- pill stamp needed to flee with exactly 1 carried pill
 M.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR = 30   -- a real incoming shell fires the flee only at armour <= this
+-- HAUL_SHELL_SPLIT (Andrew, 2026-12-05, HELM): the haul's "shell coming at
+-- me" test is split in two (goals.lua haul_flee_eval, M.haul_split_earlier).
+--   NO BLOCKER: the tank is not protected (not an attack_pill take, or the take
+--     is still in an earlier step: select_pill, approach, plan_position,
+--     build_walls, ws_prewait/advance/retreat/rebuild, gather_trees, seek_trees,
+--     blitz_wait before the blitz GO with no shield). Any real incoming shell
+--     fires the haul at any level > 0 and any armour, the take's own target
+--     pill included.
+--   WITH BLOCKER: past the point of no return (any other step, blitz_wait after
+--     GO or behind a built shield). Today's rules: chain pills skipped, and
+--     with 1 pill aboard level 1.0 + armour <= HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR.
+-- Also: 1 pill aboard with the builder in the tank is level 0.25 (was 0), and
+-- a tank with no pill in an earlier take step acts as level 0.25 with ONLY the
+-- no-blocker shell trigger (pretend carry). Debug session
+-- 20261204_233909_2_helm_vs_mast_bcb bot0 t=26918..27243: blitz_wait before
+-- GO, pill #1 shot it from 40 to 25 armour and no haul fired. Log: HAUL_SHELL.
+-- false = the old rule. KEEL / MAST: false.
+M.HAUL_SHELL_SPLIT = true
 -- AIM_FLOAT_ANGLE (Andrew, 2026-12-05): bug fix, use the engine's float gun
 -- angle (info.tank_angle) in every heading check; info.direction is floored.
 -- U.gun_angle(info) gives the angle every aim check uses: the float with the
@@ -9223,6 +9241,8 @@ M.PRESETS = {
     HAUL_KEEP_LGM_KILL = false,
     -- 2026-12-04: 1 pill aboard hauled on any pill stamp (old rule).
     HAUL_ONE_PILL_BRAVE = false,
+    -- 2026-12-05: one haul shell rule; 1 pill aboard with builder in tank is level 0 (old rule).
+    HAUL_SHELL_SPLIT = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
@@ -9761,6 +9781,7 @@ M.PRESETS.mast = {
   PP_FRONT_C                        = false,  -- 2.2.1 ran the front tests in Lua
   RESCUE_WAIT_NEAR_CAPTURE_TILES    = 0,      -- 2.2.1: a near capture never held off the builder rescue
   HAUL_ONE_PILL_BRAVE               = false,  -- 2.2.1: 1 pill aboard hauled on any pill stamp
+  HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
