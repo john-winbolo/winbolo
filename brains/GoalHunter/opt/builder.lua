@@ -45,6 +45,30 @@ local viz    = require("viz")
 
 local M = {}
 
+-- lgm_walk_from_tank(info, smx, smy, dmx, dmy) -> ticks (-1 = stuck /
+-- unreachable). The builder walk sim from the tank's square (smx, smy) to
+-- (dmx, dmy), destination blessed. cpf_lgm_travel_ticks_map starts the man on
+-- the CENTRE of the square; the engine puts him down at the tank's world
+-- position moved 16 WU toward the job (lgm.c lgmApplyStartOffset,
+-- danger.lgm_start_pos). Near a pocket in the buildings that start point
+-- decides whether the greedy walk gets through (builder_pool.lgm_trip,
+-- 20261204_221649 bot1 t=8322). Same rule as lgm_trip: a centre walk that
+-- succeeds keeps its number; one that fails is walked again from the real
+-- start. Only when (smx, smy) is the tank's own square.
+-- C.LGM_TRIP_REAL_START false (MAST / KEEL): the centre walk only (old rule).
+local function lgm_walk_from_tank(info, smx, smy, dmx, dmy)
+  local ticks = cpf_lgm_travel_ticks_map(smx, smy, dmx, dmy, dmx, dmy, 2000, 150)
+  if C.LGM_TRIP_REAL_START and (ticks == nil or ticks < 0)
+     and type(cpf_lgm_travel_ticks) == "function"
+     and smx == bit.rshift(info.tankx, 8) and smy == bit.rshift(info.tanky, 8) then
+    local sx, sy = danger.lgm_start_pos(info, dmx, dmy)
+    ticks = cpf_lgm_travel_ticks(sx, sy, dmx * 256 + 128, dmy * 256 + 128,
+                                 dmx, dmy, 2000, 150)
+  end
+  return ticks
+end
+M._lgm_walk_from_tank = lgm_walk_from_tank   -- unit tests (test_bp_lgm_trip_start.lua)
+
 -- place_urgency is gone. It existed only to raise the LGM build-danger gate,
 -- and that gate is now neutralised (LGM_DANGER_YOLO) -- it sampled a straight
 -- line the builder does not walk, against a danger field built for tanks, and
@@ -289,8 +313,9 @@ function M.guard_build_spot(world, info, tmx, tmy, threat_mx, threat_my, state)
             rej = "slot_taken"
           -- Real LGM reachability (walk sim, bless the dest so a tier-2 spot
           -- we'll pave isn't itself rejected). Catches water-locked spits a
-          -- straight-line corridor check missed.
-          elseif cpf_lgm_travel_ticks_map(tmx, tmy, cx, cy, cx, cy, 2000, 150) == -1 then
+          -- straight-line corridor check missed. C.LGM_TRIP_REAL_START: a
+          -- centre walk that fails is walked again from the real start.
+          elseif lgm_walk_from_tank(info, tmx, tmy, cx, cy) == -1 then
             rej = "unreachable"; tier = nil
           else
             slot[tier][cls] = { cx, cy }
@@ -1055,9 +1080,12 @@ local function lgm_can_reach(info, dmx, dmy)
   -- the PATH are still blocked (perception stamps them via set_lgm_blocked),
   -- which is the whole point — a friendly pill between us and the spot really
   -- does stop the LGM. An empty build spot is unaffected (already walkable).
-  local ticks = cpf_lgm_travel_ticks_map(tmx, tmy, dmx, dmy, dmx, dmy, 2000, 150)
+  -- C.LGM_TRIP_REAL_START: a centre walk that fails is walked again from
+  -- where the engine puts the man down (lgm_walk_from_tank).
+  local ticks = lgm_walk_from_tank(info, tmx, tmy, dmx, dmy)
   return ticks ~= -1
 end
+M._lgm_can_reach = lgm_can_reach   -- unit tests (test_bp_lgm_trip_start.lua)
 
 -- Hard validity of a placement tile, the same four facts decide()'s gate
 -- checks (terrain/occupancy, mine, map-edge band, builder reach), as one call

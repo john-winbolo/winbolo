@@ -19,6 +19,10 @@
 --      than the same square as grass (so the land spot wins); pill hp 4 on
 --      river and any boat square score math.huge.
 --   5. STANDOFF_WATER log: one line per new reason, quiet on a repeat.
+--   6. charge pull: water squares refused; a river pull (pill hp <= 3) keeps
+--      a planned spot that is on land.
+--   7. kill_hardline neighbour: water squares out; a river tile (pill hp <= 3)
+--      only when no land tile qualifies.
 --   8. shield scan: score_candidate square check and _pick_best (the C
 --      scan_c pick), knob on and off.
 -- No engine: a hand-made map, stubbed pathfinder and threat.
@@ -282,6 +286,37 @@ knob(false)
 g = pull()
 check("knob off, boat: pull taken (old pull)", pulled(g), g.standoff_fx)
 TILES = {}
+-- River pull vs land planned spot: planned (108.2,100.5) = square (108,100),
+-- the pull lands on (107,100). Pill hp 3, so a river pull square is allowed.
+local function pull2()
+  local g2 = { mx = 100, my = 100, target_id = 5, standoff_fx = 108.2, standoff_fy = 100.5 }
+  S._charge_pull({ tick = 1 }, cworld, g2)
+  return g2
+end
+cpill.health = 3
+knob(true)
+set_tt(107, 100, C.T_RIVER)
+g = pull2()
+check("knob on, river pull, hp 3, planned on land: planned spot kept",
+  g.standoff_fx == 108.2 and g._charge_pulled == true, g.standoff_fx)
+check_log("river pull kept planned: one STANDOFF_WATER line",
+  LOG[#LOG] and LOG[#LOG]:find("src=charge_pull spot=(107,100)", 1, true) ~= nil, LOG[#LOG])
+set_tt(108, 100, C.T_RIVER)
+g = pull2()
+check("knob on, river pull, hp 3, planned on river too: pull taken", pulled(g), g.standoff_fx)
+set_tt(108, 100, C.T_BOAT)
+g = pull2()
+check("knob on, river pull, hp 3, planned on boat: pull taken", pulled(g), g.standoff_fx)
+set_tt(108, 100, C.T_GRASS)
+set_tt(107, 100, C.T_GRASS)
+g = pull2()
+check("knob on, land pull, planned on land: pull taken", pulled(g), g.standoff_fx)
+set_tt(107, 100, C.T_RIVER)
+knob(false)
+g = pull2()
+check("knob off, river pull, planned on land: pull taken (old pull)", pulled(g), g.standoff_fx)
+cpill.health = 8
+TILES = {}
 
 -- ── 7. steering kill_hardline neighbour pick ─────────────────────────────
 -- Pill at (100,100), tank east at (104.5,100.5): the nearest neighbour is
@@ -305,8 +340,31 @@ set_tt(101, 100, C.T_RIVER)
 p = hpick()
 check("knob on, river, pill hp 8: next land tile", p == "101,99" or p == "101,101", p)
 hpill.health = 3
-check("knob on, river, pill hp 3: river tile allowed", hpick() == "101,100", hpick())
+p = hpick()
+check("knob on, river, pill hp 3: nearer river tile loses to the next land tile",
+  p == "101,99" or p == "101,101", p)
+knob(false)
+check("knob off, river, pill hp 3: nearest river tile (old pick)", hpick() == "101,100", hpick())
+knob(true)
+-- Only the far side is land: (99,100) grass, every other tile boat, the
+-- near tile (101,100) river. Land still wins over the nearer river tile.
+for ddx = -1, 1 do for ddy = -1, 1 do
+  if not (ddx == 0 and ddy == 0) then set_tt(100 + ddx, 100 + ddy, C.T_BOAT) end
+end end
+set_tt(101, 100, C.T_RIVER)
+set_tt(99, 100, C.T_GRASS)
+check("knob on, river hp 3 near, land only on the far side: far land tile", hpick() == "99,100", hpick())
+-- No land tile at all: river all round -> the nearest river tile.
+for ddx = -1, 1 do for ddy = -1, 1 do
+  if not (ddx == 0 and ddy == 0) then set_tt(100 + ddx, 100 + ddy, C.T_RIVER) end
+end end
+check("knob on, river all round, hp 3: nearest river tile", hpick() == "101,100", hpick())
+-- River and boat only: the river tile (river beats nothing).
+set_tt(101, 100, C.T_BOAT); set_tt(101, 99, C.T_BOAT); set_tt(101, 101, C.T_BOAT)
+p = hpick()
+check("knob on, no land, hp 3: nearest river tile", p == "100,99" or p == "100,101", p)
 hpill.health = 8
+TILES = {}
 for ddx = -1, 1 do for ddy = -1, 1 do
   if not (ddx == 0 and ddy == 0) then set_tt(100 + ddx, 100 + ddy, C.T_BOAT) end
 end end

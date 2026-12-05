@@ -1966,7 +1966,11 @@ end
 -- because a PPT can demote to non-PPT before/at charge entry — only pull once
 -- the charge is actually running non-PPT. Gated to fire once per attack.
 -- C.STANDOFF_NO_WATER: a pull that lands on a boat / water square keeps the
--- planned (screened) spot.
+-- planned (screened) spot. A river square is allowed for a nearly dead pill
+-- (STANDOFF_NO_WATER_PILL_HP) but is still worse than land (the other pickers
+-- charge it STANDOFF_RIVER_LOWHP_PENALTY): there is only one candidate here,
+-- so a pull onto river while the planned spot is on land keeps the planned
+-- spot. Planned spot also on river (or on no land): pull as before.
 local function charge_pull(state, world, goal)
   local pcx, pcy = goal.mx + 0.5, goal.my + 0.5
   local dx, dy = (goal.standoff_fx or pcx) - pcx, (goal.standoff_fy or pcy) - pcy
@@ -1974,11 +1978,21 @@ local function charge_pull(state, world, goal)
   if d > 0.001 then
     local R2 = C.ATTACK_PILL_STANDOFF_CHARGE or 7.0
     local nfx, nfy = pcx + dx / d * R2, pcy + dy / d * R2
-    if not standoff_water_skip(state, "charge_pull",
-         U.mclamp(math.floor(nfx)), U.mclamp(math.floor(nfy)),
+    local nmx, nmy = U.mclamp(math.floor(nfx)), U.mclamp(math.floor(nfy))
+    if not standoff_water_skip(state, "charge_pull", nmx, nmy,
          world and world.pills and world.pills[goal.target_id], goal.target_id) then
-      goal.standoff_fx = nfx
-      goal.standoff_fy = nfy
+      local keep = false
+      if C.STANDOFF_NO_WATER and U.ttype(nmx, nmy) == C.T_RIVER then
+        local ptt = U.ttype(U.mclamp(math.floor(goal.standoff_fx or pcx)),
+                            U.mclamp(math.floor(goal.standoff_fy or pcy)))
+        keep = ptt ~= C.T_RIVER and ptt ~= C.T_BOAT and ptt ~= C.T_DEEPSEA
+        if keep and _G._PRINT2_ENABLED then
+        end
+      end
+      if not keep then
+        goal.standoff_fx = nfx
+        goal.standoff_fy = nfy
+      end
     end
   end
   goal._charge_pulled = true
@@ -1988,9 +2002,19 @@ M._charge_pull = charge_pull   -- unit tests (test_standoff_no_water.lua)
 -- kill_hardline: a navigable tile beside the pill, nearest the bot first,
 -- skipping tiles prior ticks proved unreachable. C.STANDOFF_NO_WATER: no boat
 -- / deep sea tile, and a river tile only when the pill is nearly dead.
+-- A river tile left in is ranked after every land tile (two tiers: any land
+-- tile that qualifies beats every river tile; nearest first inside a tier).
+-- Why two tiers and not "distance + STANDOFF_RIVER_LOWHP_PENALTY": the 150
+-- is in score_standoff / shield-scan score units, which have no fixed size
+-- in world units. All eight tiles sit in the 3x3 ring round the pill, so
+-- their distances from the tank differ by at most the distance between two
+-- of them, 2*sqrt(2) tiles (about 724 WU). Any penalty of 724 WU or more
+-- therefore makes a land tile always win, and every such penalty gives the
+-- same pick as the two tiers: river only when no land tile qualifies. That
+-- is the effect the 150 has at the other sites in practice.
 local function hardline_pick_neighbour(state, goal, pill, info)
   local pmx, pmy = pill.mx, pill.my
-  local best, bd
+  local best, bd, btier
   for ddx = -1, 1 do
     for ddy = -1, 1 do
       if not (ddx == 0 and ddy == 0) then
@@ -1999,7 +2023,12 @@ local function hardline_pick_neighbour(state, goal, pill, info)
         if U.in_map(cx, cy) and not goal._hardline_bad[k]
            and not standoff_water_skip(state, "kill_hardline", cx, cy, pill, goal.target_id) then
           local d = U.wdist(info.tankx, info.tanky, U.m2w(cx), U.m2w(cy))
-          if not bd or d < bd then bd = d; best = { mx = cx, my = cy } end
+          -- Knob off: every tile is tier 0 (the old nearest-first pick, no
+          -- terrain read).
+          local tier = (C.STANDOFF_NO_WATER and U.ttype(cx, cy) == C.T_RIVER) and 1 or 0
+          if not bd or tier < btier or (tier == btier and d < bd) then
+            bd = d; btier = tier; best = { mx = cx, my = cy }
+          end
         end
       end
     end
