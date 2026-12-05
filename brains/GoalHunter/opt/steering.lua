@@ -410,6 +410,10 @@ local function intentionally_stationary(goal, info, state)
   end
   local s = goal.substate or ""
   if goal.kind == "attack_pill" and _ap_stationary[s] then return true end
+  -- GET_PILL_BLOCKERS: stopped in range, shooting our own pill down on
+  -- purpose (attack.gpb_steer sets _gpb.shooting).
+  if goal.kind == "attack_pill" and s == "get_pill_blockers"
+     and goal._gpb and goal._gpb.shooting then return true end
   if goal.kind == "pill_place"  and _pp_stationary[s] then return true end
   if goal.kind == "attack_tank" and _at_stationary[s] then return true end
   if goal.kind == "rescue_lgm" or goal.kind == "none" then return true end
@@ -1947,6 +1951,12 @@ local function attack_pill_steer(state, world, info, goal)
   if goal.kind ~= "attack_pill" then return nil end
   local keys = 0
   local taps = 0
+
+  -- GET_PILL_BLOCKERS (C.GET_PILL_BLOCKERS, Andrew 2026-12-04): fetching our
+  -- own pill as a take blocker. nil = the general nav drives to the pill.
+  if goal.substate == "get_pill_blockers" then
+    return attack_mod().gpb_steer(state, world, info, goal, shot_path_clear)
+  end
 
   -- ── detree: hold position, shoot trees in the way ──────────────────
   if goal.substate == "detree" then
@@ -4693,7 +4703,12 @@ local function steer_core(state, world, info, goal)
       end
     end
     if goal.kind == "attack_pill" or goal.kind == "pill_place" then
-      if goal.wall_shield and goal.substate == "approach" and goal.prebuild_mx then
+      if goal.substate == "get_pill_blockers" and goal._gpb then
+        -- GET_PILL_BLOCKERS: drive to our own pill (shot from range by
+        -- attack.gpb_steer), then over its square to carry it.
+        nav_mx, nav_my = goal._gpb.mx, goal._gpb.my
+        nav_wx, nav_wy = U.m2w(nav_mx), U.m2w(nav_my)
+      elseif goal.wall_shield and goal.substate == "approach" and goal.prebuild_mx then
         -- Wall-shield: navigate to prebuild position (outside pill range) first
         nav_mx = goal.prebuild_mx
         nav_my = goal.prebuild_my
@@ -5287,6 +5302,7 @@ local function steer_core(state, world, info, goal)
     -- that never converges.
     local PRECISE_SUBSTATES = {
       gather_trees       = true,
+      get_pill_blockers  = true,   -- land on the dead pill's square to carry it
       approach           = true,
       in_range_position  = true,
       in_range_aim_pre   = true,

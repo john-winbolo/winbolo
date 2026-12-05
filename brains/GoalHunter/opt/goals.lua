@@ -2066,6 +2066,9 @@ local LOCK_SUBS = {
   ws_prebuild=true, ws_prewait=true, ws_advance=true,
   ws_engage=true, ws_retreat=true, ws_rebuild=true,
   swerve=true, post_engage=true, loiter=true,
+  -- GET_PILL_BLOCKERS (Andrew, 2026-12-04, experiment): fetching our own
+  -- pill as a take blocker is part of this take.
+  get_pill_blockers=true,
 }
 
 -- Engage-spot crossfire: count live hostile/neutral pills whose fire-range
@@ -5553,6 +5556,8 @@ M.ATTACK_PILL_SETUP_SUBS = {
   in_range_position = true, in_range_aim_pre = true,
   in_range_aim = true, in_range_aim_finetune = true,
   detree = true,   -- fires at trees on the lane, not at the pill (Andrew, Nov 18)
+  -- GET_PILL_BLOCKERS: shoots our OWN pill to carry it, not the target.
+  get_pill_blockers = true,
 }
 
 -- Is goal g an attack_pill in a set-up step, with no shell at the pill yet?
@@ -6563,6 +6568,67 @@ end
 -- The competition also skips any candidate carrying a `_reject`.
 local REPOSITION_REJECT_COST = 1e8
 
+-- One live friendly pill's reposition POSITION score (no travel), lower =
+-- more worth moving, plus its terms. The scan in eval_reposition_pill below
+-- scores every pill with it; attack.lua's GET_PILL_BLOCKERS step uses it to
+-- pick the worst placed pill to carry as a take blocker. Pure: reads only.
+--   pos = PILL_REPOSITION_BASE_COST + base_pen + act_pen + tank_pen
+--         - surp_disc - card_disc
+-- cat = the pill's portfolio role; counts / targets = PP.counts / PP.targets;
+-- enemy_tanks = state.perc.enemy_tanks; tank_radius = PILL_FIRE_RANGE + pad;
+-- enemy_act = state._repo_enemy_activity (pid -> last seen tick).
+function M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
+                                enemy_tanks, tank_radius, enemy_act)
+  -- imbalance discount: how far THIS pill's category is over its allotment.
+  local surplus   = math.max(0, (counts[cat] or 0) - (targets[cat] or 0))
+  local surp_disc = surplus * (C.PILL_REPOSITION_SURPLUS_W or 100)
+
+  -- cardinal-adjacency discount: a FRIENDLY pill 1 tile N/S/E/W (redundant
+  -- clustering worth thinning). Cardinal only — diagonals don't count.
+  local card = 0
+  if world.pill_at then
+    local COFF = { -256, 256, -1, 1 }   -- N, S, W, E in my*256+mx keyspace
+    for _, off in ipairs(COFF) do
+      local entries = world.pill_at[p.my * 256 + p.mx + off]
+      if entries then
+        for _, e in ipairs(entries) do
+          local op = e.pill
+          if op and (op.owner == "friendly" or op.owner == "allied")
+             and (op.health or 0) > 0 then card = card + 1 end
+        end
+      end
+    end
+  end
+  local card_disc = card * (C.PILL_REPOSITION_CARDINAL_ADJ_W or 40)
+
+  -- base-protection penalty: friendly bases the pill covers (x W). A pill
+  -- guarding bases has a real job — more bases = more penalty to move it.
+  local bases_cov = count_friendly_bases_near(world, p.mx, p.my, C.PILL_FIRE_RANGE)
+  local base_pen  = bases_cov * (C.PILL_REPOSITION_BASE_PROTECT_W or 80)
+
+  -- enemy-activity penalty (decaying): stamped per-tick by reposition_vote
+  -- when a hostile pill/LGM was seen near this pill. Repositioning kills the
+  -- pill temporarily — dangerous while enemies are (or recently were) near.
+  local act_pen = 0
+  local seen = enemy_act[pid]
+  if seen then
+    local decay = C.PILL_REPOSITION_ENEMY_ACTIVITY_DECAY_TICKS or 1500
+    act_pen = (C.PILL_REPOSITION_ENEMY_ACTIVITY_W or 250)
+              * math.max(0, 1 - ((state.tick or 0) - seen) / decay)
+  end
+
+  -- enemy-tank penalty (safety): hostile tanks loitering within range.
+  local tanks_near = 0
+  for _, et in ipairs(enemy_tanks) do
+    if U.mdist(p.mx, p.my, et.mx, et.my) <= tank_radius then tanks_near = tanks_near + 1 end
+  end
+  local tank_pen = tanks_near * (C.PILL_REPOSITION_ENEMY_TANK_W or 150)
+
+  local pos = (C.PILL_REPOSITION_BASE_COST or 500)
+              + base_pen + act_pen + tank_pen - surp_disc - card_disc
+  return pos, surp_disc, card_disc, base_pen, act_pen, tank_pen
+end
+
 -- score_only=true (called via M.rescan_reposition from init.lua's quiet-tick
 -- scheduler) runs ONLY the heavy position scan, caches it, and returns nil. The
 -- normal replan call reads that cache (cheap) and adds the fresh per-tick terms.
@@ -6697,53 +6763,10 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
                        and not (ally_repos and (ally_repos[pid]
                                 or ally_repos["t:" .. p.mx .. "," .. p.my]))
 
-      -- imbalance discount: how far THIS pill's category is over its allotment.
-      local surplus   = math.max(0, (counts[cat] or 0) - (targets[cat] or 0))
-      local surp_disc = surplus * (C.PILL_REPOSITION_SURPLUS_W or 100)
-
-      -- cardinal-adjacency discount: a FRIENDLY pill 1 tile N/S/E/W (redundant
-      -- clustering worth thinning). Cardinal only — diagonals don't count.
-      local card = 0
-      if world.pill_at then
-        local COFF = { -256, 256, -1, 1 }   -- N, S, W, E in my*256+mx keyspace
-        for _, off in ipairs(COFF) do
-          local entries = world.pill_at[p.my * 256 + p.mx + off]
-          if entries then
-            for _, e in ipairs(entries) do
-              local op = e.pill
-              if op and (op.owner == "friendly" or op.owner == "allied")
-                 and (op.health or 0) > 0 then card = card + 1 end
-            end
-          end
-        end
-      end
-      local card_disc = card * (C.PILL_REPOSITION_CARDINAL_ADJ_W or 40)
-
-      -- base-protection penalty: friendly bases the pill covers (x W). A pill
-      -- guarding bases has a real job — more bases = more penalty to move it.
-      local bases_cov = count_friendly_bases_near(world, p.mx, p.my, C.PILL_FIRE_RANGE)
-      local base_pen  = bases_cov * (C.PILL_REPOSITION_BASE_PROTECT_W or 80)
-
-      -- enemy-activity penalty (decaying): stamped per-tick by reposition_vote
-      -- when a hostile pill/LGM was seen near this pill. Repositioning kills the
-      -- pill temporarily — dangerous while enemies are (or recently were) near.
-      local act_pen = 0
-      local seen = enemy_act[pid]
-      if seen then
-        local decay = C.PILL_REPOSITION_ENEMY_ACTIVITY_DECAY_TICKS or 1500
-        act_pen = (C.PILL_REPOSITION_ENEMY_ACTIVITY_W or 250)
-                  * math.max(0, 1 - ((state.tick or 0) - seen) / decay)
-      end
-
-      -- enemy-tank penalty (safety): hostile tanks loitering within range.
-      local tanks_near = 0
-      for _, et in ipairs(enemy_tanks) do
-        if U.mdist(p.mx, p.my, et.mx, et.my) <= tank_radius then tanks_near = tanks_near + 1 end
-      end
-      local tank_pen = tanks_near * (C.PILL_REPOSITION_ENEMY_TANK_W or 150)
-
-      local pos = (C.PILL_REPOSITION_BASE_COST or 500)
-                  + base_pen + act_pen + tank_pen - surp_disc - card_disc
+      -- Position score and its terms (M.reposition_pos_terms, above).
+      local pos, surp_disc, card_disc, base_pen, act_pen, tank_pen =
+        M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
+                               enemy_tanks, tank_radius, enemy_act)
 
       cands[#cands + 1] = { pid = pid, mx = p.mx, my = p.my, pos = pos,
                             cat = cat, eligible = eligible,
@@ -7048,6 +7071,8 @@ local WS_SUBS = {
   -- win mid-build without paying the WALL_SHIELD_COMMITMENT surcharge.
   in_range_position=true, in_range_aim_pre=true, in_range_aim=true,
   in_range_aim_finetune=true, shoot_pill=true,
+  -- GET_PILL_BLOCKERS: our own pill is half shot down; leaving now wastes it.
+  get_pill_blockers=true,
 }
 
 -- defend_pill-vs-attack_pill hysteresis tiers (see the hysteresis block in
@@ -7067,6 +7092,7 @@ local ATK_SHOOTING_SUBS = {
 local ATK_BUILD_SUBS = {
   build_walls=true, gather_trees=true,
   ws_prebuild=true, ws_prewait=true, ws_advance=true, ws_retreat=true, ws_rebuild=true,
+  get_pill_blockers=true,   -- GET_PILL_BLOCKERS: no shell at the target yet
 }
 
 -- HP multiplier lookup for attack_pill cost shaping.  Indexed by remaining

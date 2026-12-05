@@ -5296,6 +5296,10 @@ function Brain.think(info)
   -- Without these, stuck detection fires flee_pill mid-attack.
   local intentionally_stationary =
        (state.goal.kind == "attack_pill" and ATTACK_STATIONARY_SUBS[state.goal.substate or ""])
+    -- GET_PILL_BLOCKERS: stopped in range, shooting our own pill down on
+    -- purpose (attack.gpb_steer sets _gpb.shooting).
+    or (state.goal.kind == "attack_pill" and state.goal.substate == "get_pill_blockers"
+        and state.goal._gpb and state.goal._gpb.shooting)
     or (state.goal.kind == "pill_place" and PP_STATIONARY_SUBS[state.goal.substate or ""])
     or (state.goal.kind == "attack_tank" and TANK_COMBAT_STATIONARY_SUBS[state.goal.substate or ""])
     -- refuel_at_base only counts as stationary when actually parked on the base
