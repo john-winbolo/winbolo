@@ -599,7 +599,11 @@ end
 --   score (goals.reposition_pos_terms, "lower = more worth moving").
 -- Off when a human ally plays (the reposition gate, goals.lua
 -- eval_reposition_pill): a fetch moves our pill like a reposition does.
--- Every function here runs only with the knob on.
+-- Every function here runs only with the knob on (M.gpb_team also runs with
+-- C.GPB_TEAM_CAP alone: init.lua marks held pills for the portfolio counts).
+-- 2026-12-05 (Andrew): C.GPB_RANGE_TANK_OR_TARGET (in range of the tank OR
+-- the target), C.GPB_SOLO_BLITZ (a blitz is 2+ tanks), C.GPB_TEAM_CAP (team
+-- cap on pills held as take blockers, M.gpb_team).
 -- =========================================================================
 
 -- Shells the take still needs after the fetch: the target's HP + reserve.
@@ -652,6 +656,9 @@ function M.gpb_pick(state, world, info, tid, now)
   local tmx = bit.rshift(info.tankx, 8)
   local tmy = bit.rshift(info.tanky, 8)
   local range  = C.GET_PILL_BLOCKERS_RANGE or 10
+  -- C.GPB_RANGE_TANK_OR_TARGET: also in range of the take's target pill.
+  local tgp = C.GPB_RANGE_TANK_OR_TARGET and tid and world.pills[tid] or nil
+  local gmx, gmy = tgp and tgp.mx, tgp and tgp.my
   local nb_r   = C.GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES or 3
   local fire_r = C.PILL_FIRE_RANGE or 8
   local need   = M.gpb_shells_need(world, tid)
@@ -670,7 +677,14 @@ function M.gpb_pick(state, world, info, tid, now)
        and not (ally_dem and ally_dem[p.my * C.MAP_W + p.mx]) then
       local dx, dy = p.mx - tmx, p.my - tmy
       local d = math.sqrt(dx * dx + dy * dy)
-      if d <= range then
+      local src = (d <= range) and "tank" or nil
+      if gmx then
+        local ex, ey = p.mx - gmx, p.my - gmy
+        if ex * ex + ey * ey <= range * range then
+          src = src and "both" or "target"
+        end
+      end
+      if src then
         local cat = PP.role_of(p, now, false, true)
         local ok = (cat == "back")
                    or (cat == "front" and M.gpb_has_neighbour(world, pid, p, nb_r))
@@ -685,7 +699,8 @@ function M.gpb_pick(state, world, info, tid, now)
           if not best or pos < best.score
              or (pos == best.score and (d < best.d
                  or (d == best.d and tostring(pid) < tostring(best.pid)))) then
-            best = { pid = pid, mx = p.mx, my = p.my, cat = cat, score = pos, d = d }
+            best = { pid = pid, mx = p.mx, my = p.my, cat = cat, score = pos, d = d,
+                     src = src }
           end
         end
       end
@@ -695,19 +710,116 @@ function M.gpb_pick(state, world, info, tid, now)
   return nil, short and "no_shells" or "none_in_range"
 end
 
+-- C.GPB_TEAM_CAP: pills our team holds as take blockers, and our team's pills.
+-- Our own view plus the team broadcasts only (ally_state: goal, target,
+-- carry=, pblk). Per team bot:
+--   held  = its carried pills, up to PPT_PILL_BLOCKERS_MAX, while it is on an
+--           attack_pill take or a fetch (carried pills a take drops as
+--           blockers; pills a fetch already picked up);
+--   fetch = 1 while a fetch runs (ours: state._gpb or a capture_pill with
+--           _for_take; an ally's: a capture_pill of a team pill whose tile is
+--           on its pblk, as current_blocker_tiles sends it).
+-- in_use = the sum of held + fetch. team_pills = live placed friendly pills +
+-- carried friendly / allied pills (as PP.counts sees them).
+-- Returns in_use, team_pills, cap, held (set of carried pill ids held for a
+-- take, the lowest ids first; init.lua marks them _blk_held for PP.counts).
+function M.gpb_team(state, world, info, now)
+  local max = C.PPT_PILL_BLOCKERS_MAX or 2
+  local self_pn = info.player_number
+  local in_use, team_pills = 0, 0
+  local carried_by = {}   -- pn -> sorted list of carried pill ids
+  for id, p in pairs(world.pills) do
+    if p.in_tank then
+      if p.owner == "friendly" or p.owner == "allied" then
+        team_pills = team_pills + 1
+        local pn = p.owner_player
+        if pn then
+          local l = carried_by[pn]
+          if not l then l = {}; carried_by[pn] = l end
+          l[#l + 1] = id
+        end
+      end
+    elseif p.owner == "friendly" and (p.health or 0) > 0 then
+      team_pills = team_pills + 1
+    end
+  end
+  local held = nil
+  local function hold(pn, n_carried)
+    local n = math.min(n_carried, max)
+    in_use = in_use + n
+    local l = carried_by[pn]
+    if l and n > 0 then
+      table.sort(l, function(a, b) return tostring(a) < tostring(b) end)
+      held = held or {}
+      for i = 1, math.min(n, #l) do held[l[i]] = true end
+    end
+  end
+  -- Us.
+  local g = state.goal
+  local fetching = state._gpb ~= nil
+                   or (g and g.kind == "capture_pill" and g._for_take ~= nil)
+  if fetching then in_use = in_use + 1 end
+  if fetching or (g and g.kind == "attack_pill") then
+    hold(self_pn, info.carried_pills or 0)
+  end
+  -- Allies (their broadcasts).
+  local dead = state.tank_dead_at
+  for pn, slot in ally_state.iter_active(now, C.SQUAD_ALLY_MAX_AGE or 1750) do
+    local h = slot.info
+    if pn ~= self_pn and h
+       and not (dead and dead[pn] and dead[pn] > (slot.last_tick or 0)) then
+      local ncar = 0
+      if h.carry then
+        for _ in tostring(h.carry):gmatch("%d+") do ncar = ncar + 1 end
+      end
+      local afetch = false
+      if h.goal == "capture_pill" and h.pblk then
+        local tp = world.pills[tonumber(h.target or "")]
+        if tp and tp.owner == "friendly" and not tp.in_tank and tp.mx then
+          local key = tostring(tp.my * 256 + tp.mx)
+          for s in string.gmatch(h.pblk, "%d+") do
+            if s == key then afetch = true; break end
+          end
+        end
+      end
+      if afetch then in_use = in_use + 1 end
+      if afetch or h.goal == "attack_pill" then hold(pn, ncar) end
+    end
+  end
+  local cap = math.floor(team_pills * (C.GPB_TEAM_CAP_FRAC or 0.25))
+  return in_use, team_pills, cap, held
+end
+
 -- One line per decision. g = the fetch (state._gpb) or nil for a skip.
-function M.gpb_log(now, tid, g, result, info)
+-- tm = the team cap numbers ({ in_use, team_pills, cap }) or nil;
+-- bn = the blitz party count when C.GPB_SOLO_BLITZ let a solo blitz fetch.
+function M.gpb_log(now, tid, g, result, info, tm, bn)
   if not BRAIN_DEBUG_MODE then return end
+  tm = tm or (g and g.tm)
+  bn = bn or (g and g.blitz_n)
+  local ex = ""
+  if tm then
+    ex = string.format(" in_use=%d team_pills=%d cap=%d", tm.in_use, tm.team_pills, tm.cap)
+  end
+  if bn then ex = ex .. string.format(" blitz_n=%d", bn) end
   if g then
     print2(string.format(
-      "GET_PILL_BLOCKERS t=%d pill#%s cat=%s score=%.0f d=%.1f result=%s target=#%s carried=%d shells=%d left=%d",
-      now, tostring(g.pid), tostring(g.cat), g.score or 0, g.d or 0, result,
-      tostring(tid), info.carried_pills or 0, info.shells or 0, g.left or 0))
+      "GET_PILL_BLOCKERS t=%d pill#%s cat=%s score=%.0f d=%.1f src=%s result=%s target=#%s carried=%d shells=%d left=%d%s",
+      now, tostring(g.pid), tostring(g.cat), g.score or 0, g.d or 0, tostring(g.src),
+      result, tostring(tid), info.carried_pills or 0, info.shells or 0, g.left or 0, ex))
   else
     print2(string.format(
-      "GET_PILL_BLOCKERS t=%d target=#%s skip=%s carried=%d shells=%d",
-      now, tostring(tid), result, info.carried_pills or 0, info.shells or 0))
+      "GET_PILL_BLOCKERS t=%d target=#%s skip=%s carried=%d shells=%d%s",
+      now, tostring(tid), result, info.carried_pills or 0, info.shells or 0, ex))
   end
+end
+
+-- C.GPB_SOLO_BLITZ: tanks on the blitz of pill tid (us + allies on it past
+-- negotiation, blitz_party_count), or nil when the knob is off or we are a
+-- committed soldier (never solo). A count of 1 = no blitz for the fetch.
+function M.gpb_blitz_n(state, info, tid, now)
+  if not C.GPB_SOLO_BLITZ or state.squad_blitz_accepted then return nil end
+  return blitz_party_count(state, now, info.player_number or -1, tid)
 end
 
 -- plan_position's blitz adopt test, shared with the fetch's blitz check
@@ -741,19 +853,30 @@ function M.gpb_start(state, world, info, goal, now)
   local max = C.PPT_PILL_BLOCKERS_MAX or 2
   local skip
   local chain_n = 0
+  -- C.GPB_SOLO_BLITZ: a blitz with only us on it is no blitz here.
+  local blitz = goal._blitz or goal._blitz_committed
+  local blitz_n = blitz and M.gpb_blitz_n(state, info, tid, now) or nil
+  if blitz_n and blitz_n <= 1 then blitz = false else blitz_n = nil end
+  -- C.GPB_TEAM_CAP: the team's held blockers against the cap.
+  local tm
+  if C.GPB_TEAM_CAP then
+    local iu, tp, cap = M.gpb_team(state, world, info, now)
+    tm = { in_use = iu, team_pills = tp, cap = cap }
+  end
   if goal._pt2 and goal._pt2.ids then
     for _ in pairs(goal._pt2.ids) do chain_n = chain_n + 1 end
   end
   -- A human ally plays: off, as reposition is (goals.lua eval_reposition_pill).
   if squad.reposition_human_blocked(state) and U.human_ally_count(info) > 0 then
     skip = "human_ally"
-  elseif goal._blitz or goal._blitz_committed then skip = "blitz"
+  elseif blitz then skip = "blitz"
   elseif chain_n >= 2 then skip = "double_take"
   elseif goal._charge_now then skip = "charge_now"
   -- A take with no wall shield plan uses no blockers (build_walls needs both).
   elseif not (goal._is_ppt and goal._shield_scan) then skip = "no_ppt"
   elseif info.inboat then skip = "inboat"
   elseif carried >= max then skip = "carrying"
+  elseif tm and tm.in_use >= tm.cap then skip = "team_cap"
   end
   local f
   if not skip then
@@ -762,11 +885,13 @@ function M.gpb_start(state, world, info, goal, now)
     if not f then skip = why end
   end
   if skip then
-    M.gpb_log(now, tid, nil, skip, info)
+    M.gpb_log(now, tid, nil, skip, info, tm, blitz_n)
     return false
   end
   f.tmx, f.tmy = goal.mx, goal.my
   f.left, f.got = max - carried, 0
+  if tm then f.left = math.min(f.left, tm.cap - tm.in_use) end
+  f.tm, f.blitz_n = tm, blitz_n
   f.start, f.carried0 = now, carried
   f.blitz_tick = now
   f.blitz_solo = goal._blitz_solo
@@ -885,8 +1010,14 @@ function M.gpb_tick(state, world, info, now)
   if now - f.blitz_tick >= (C.GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS or 25) then
     f.blitz_tick = now
     if M.blitz_adopt_ready(state, f.tid, f.blitz_solo) then
-      -- plan_position adopts the blitz on its first tick (goal._blitz).
-      M.gpb_end(state, world, info, now, "blitz")
+      -- C.GPB_SOLO_BLITZ: only a blitz of 2+ tanks ends the fetch (a member
+      -- joined); us alone on it is no blitz.
+      local bn = M.gpb_blitz_n(state, info, f.tid, now)
+      if not bn or bn > 1 then
+        if bn then f.blitz_n = bn end
+        -- plan_position adopts the blitz on its first tick (goal._blitz).
+        M.gpb_end(state, world, info, now, "blitz")
+      end
     end
   end
 end

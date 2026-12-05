@@ -1024,12 +1024,40 @@ M.PPT_PILL_BLOCKERS_MAX = 2    -- cap on how many carried pillboxes the shield p
 -- Once per take; ends on the pickup(s), on GET_PILL_BLOCKERS_TIMEOUT_TICKS per
 -- pill, on a lost pill, on preemption, or when the take's target becomes the
 -- blitz target (checked every GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS).
--- attack.lua M.gpb_*. Off = no change. Per bot: cfg=GET_PILL_BLOCKERS=true
-M.GET_PILL_BLOCKERS = false                    -- Andrew, 2026-12-04, experiment
-M.GET_PILL_BLOCKERS_RANGE = 10                 -- tiles (euclidean) from the tank; Andrew, 2026-12-04, experiment
+-- attack.lua M.gpb_*. Off = no change. HELM on since 2026-12-05 (Andrew);
+-- PRESETS.mast and PRESETS.keel = false.
+M.GET_PILL_BLOCKERS = true                     -- Andrew, 2026-12-05: on in HELM (was false, 2026-12-04 experiment)
+M.GET_PILL_BLOCKERS_RANGE = 10                 -- tiles (euclidean) from the tank (or the target, GPB_RANGE_TANK_OR_TARGET); Andrew, 2026-12-04, experiment
 M.GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES = 3  -- tiles (euclidean); Andrew, 2026-12-04, experiment
 M.GET_PILL_BLOCKERS_TIMEOUT_TICKS = 750        -- brain ticks per pill (15 s at 50/s); Andrew, 2026-12-04, experiment
 M.GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS = 25     -- brain ticks between blitz checks (0.5 s); Andrew, 2026-12-04, experiment
+-- GPB_RANGE_TANK_OR_TARGET (Andrew, 2026-12-05): a pill is in range when it
+-- is within GET_PILL_BLOCKERS_RANGE of the tank OR of the take's target pill.
+-- The worst placed pill of the union wins (distance is not a score term; the
+-- tie-break stays: nearer to the tank, then the lower id). false = the tank
+-- only (the old rule). PRESETS.mast and PRESETS.keel = false.
+M.GPB_RANGE_TANK_OR_TARGET = true              -- Andrew, 2026-12-05
+-- GPB_SOLO_BLITZ (Andrew, 2026-12-05): "a blitz means more than 1 tank". A
+-- blitz with only us on the take (blitz party count 1: no ally broadcasts
+-- attack_pill on the target past negotiation) is no blitz for the fetch gate,
+-- so the fetch may run. The periodic blitz check (GET_PILL_BLOCKERS_BLITZ_
+-- CHECK_TICKS) uses the same meaning: a member who joins mid-fetch ends the
+-- fetch ("blitz"). A committed soldier never counts as solo. false = any
+-- blitz skips (the old rule). PRESETS.mast and PRESETS.keel = false.
+M.GPB_SOLO_BLITZ = true                        -- Andrew, 2026-12-05
+-- GPB_TEAM_CAP (Andrew, 2026-12-05): a team-wide cap on pills in use as take
+-- blockers. in_use = for each team bot (us + allies from their broadcasts):
+-- its carried pills, up to PPT_PILL_BLOCKERS_MAX, while on an attack_pill
+-- take or a fetch, plus 1 for a fetch in progress. team_pills = our team's
+-- live placed pills + carried pills (our view + the carry= broadcasts).
+-- cap = floor(team_pills * GPB_TEAM_CAP_FRAC). A fetch starts only while
+-- in_use < cap and fetches at most min(PPT_PILL_BLOCKERS_MAX - carried,
+-- cap - in_use) pills. Also: those held pills and the _in_use blocker pills
+-- are left out of the pill portfolio counts (not utility; the utility
+-- target stays 0). false = no cap, the old counts. PRESETS.mast and
+-- PRESETS.keel = false.
+M.GPB_TEAM_CAP = true                          -- Andrew, 2026-12-05
+M.GPB_TEAM_CAP_FRAC = 0.25                     -- Andrew, 2026-12-05: cap = floor(team_pills * 0.25), round down
 -- ── Pill take v2 (2026-11-16; pilltake_v2_old.lua) ──
 -- Master knob. On: the v2 evaluator picks the take's standoff, its blockers
 -- (built by build_walls) and, with PT2_CHAINS, a chain of pills that shoot
@@ -9103,6 +9131,10 @@ M.PRESETS = {
     DEFEND_ALARM_LGM              = false,
     --   2026-12-04: experiment, fetch own pills as take blockers. KEEL: none.
     GET_PILL_BLOCKERS             = false,
+    --   2026-12-05: GPB range union, solo blitz, team cap. KEEL: none.
+    GPB_RANGE_TANK_OR_TARGET      = false,
+    GPB_SOLO_BLITZ                = false,
+    GPB_TEAM_CAP                  = false,
     --   2026-12-04: long regular builds score enm/fcov/sea. KEEL: no such terms.
     LONG_BUILD_TERMS              = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -10233,6 +10265,9 @@ M.PRESETS.mast = {
   DEFEND_ALARM_HEAT                 = false,
   DEFEND_ALARM_LGM                  = false,  -- 2.2.1: only a hostile tank raises the alarm
   GET_PILL_BLOCKERS                 = false,  -- 2.2.1 fetched no pill for a take (experiment)
+  GPB_RANGE_TANK_OR_TARGET          = false,  -- 2.2.1 fetched no pill for a take
+  GPB_SOLO_BLITZ                    = false,  -- 2.2.1 fetched no pill for a take
+  GPB_TEAM_CAP                      = false,  -- 2.2.1 had no blocker cap; held pills counted as utility
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
