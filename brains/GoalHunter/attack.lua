@@ -6598,6 +6598,11 @@ local function update_attack_substate_body(goal, state, world, info)
 
   -- Look up pill
   local pill = M.find_pill_at(world, pmx, pmy)
+  -- HAUL_SPLIT_AIM_HOLD_EARLIER: the take left aim with an aim-hold mark on
+  -- it; drop the mark (and print AIM_HOLD why=none).
+  if goal._aim_hold and goal.substate ~= "aim" then
+    require("goals").aim_hold_mark(goal, nil, now, pill, info)
+  end
 
   -- PPT eligibility is decided ONCE at goal start (plan_position's
   -- scan-once block sets _is_ppt from the initial pill HP). We used
@@ -9838,6 +9843,8 @@ local function update_attack_substate_body(goal, state, world, info)
       -- is bumped so the aim timeout does not fire meanwhile.
       if require("quick_repair").first_hold(state, world, info, now, goal) then
         goal.aim_tick = now
+        -- HAUL_SPLIT_AIM_HOLD_EARLIER: holding = an earlier take step.
+        if C.HAUL_SPLIT_AIM_HOLD_EARLIER then require("goals").aim_hold_mark(goal, "repair", now, pill, info) end
         return
       end
 
@@ -9865,7 +9872,11 @@ local function update_attack_substate_body(goal, state, world, info)
       -- pill at up to that anger: no wait either.
       if anger > 0.65 and not goal._charge_now and not (goal._pt2 and goal._pt2.finish) then
         goal.aim_tick = now
+        -- HAUL_SPLIT_AIM_HOLD_EARLIER: holding = an earlier take step.
+        if C.HAUL_SPLIT_AIM_HOLD_EARLIER then require("goals").aim_hold_mark(goal, "anger", now, pill, info) end
       else
+      -- HAUL_SPLIT_AIM_HOLD_EARLIER: the hold is over, aim goes on.
+      if goal._aim_hold then require("goals").aim_hold_mark(goal, nil, now, pill, info) end
 
       -- Check for trees between tank and crosshairs (pill direction).
       -- Skip detree entirely for shielded pill takes — the shield scan

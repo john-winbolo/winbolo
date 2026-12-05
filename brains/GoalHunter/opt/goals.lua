@@ -7552,8 +7552,11 @@ M.HAUL_SPLIT_EARLIER_SUBS = {
 -- before the blitz GO and with no shield of its own: commit_fire latches
 -- goal._blitz_committed (and goal._blitz_go on a charge / 2+ tank GO), and
 -- goal._blitz_shielded marks a commander holding behind the blocker it built.
+-- HAUL_SPLIT_AIM_HOLD_EARLIER: aim is earlier while attack.lua's aim block
+-- holds (goal._aim_hold = "anger" | "repair", marked at goal._aim_hold_tick);
+-- a mark older than 2 ticks, or no `now`, does not count.
 -- Returns the substate name or nil.
-function M.haul_split_earlier(g)
+function M.haul_split_earlier(g, now)
   if not g or g.kind ~= "attack_pill" then return nil end
   local sub = g.substate
   if not sub then return nil end
@@ -7561,7 +7564,26 @@ function M.haul_split_earlier(g)
     if g._blitz_committed or g._blitz_go or g._blitz_shielded then return nil end
     return sub
   end
+  if sub == "aim" then
+    if C.HAUL_SPLIT_AIM_HOLD_EARLIER and g._aim_hold and now and g._aim_hold_tick
+       and now - g._aim_hold_tick <= 2 then
+      return sub
+    end
+    return nil
+  end
   return M.HAUL_SPLIT_EARLIER_SUBS[sub] and sub or nil
+end
+-- HAUL_SPLIT_AIM_HOLD_EARLIER: attack.lua's aim block calls this each tick
+-- with why = "anger" | "repair" while it holds, and why = nil when it goes on.
+-- Marks goal._aim_hold / goal._aim_hold_tick and prints AIM_HOLD when why
+-- changes (why=none when the hold ends). eta = ticks until anger <= 0.65.
+function M.aim_hold_mark(goal, why, now, pill, info)
+  local prev = goal._aim_hold
+  goal._aim_hold = why
+  goal._aim_hold_tick = why and now or nil
+  if why == prev then return end
+  local anger = (pill and pill.anger) or 0
+  local eta = math.max(0, math.floor((anger - 0.65) * (C.PILL_ANGER_DECAY or 3000) + 0.5))
 end
 -- Edge-triggered HAUL_SHELL print2 line: prints when the split trigger
 -- (kind + source) changes to a new firing value.
@@ -7595,7 +7617,7 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
     h.split_only = true
     local sg = state.goal
     local protected = sg and sg.kind == "attack_pill"
-                      and not M.haul_split_earlier(sg) or false
+                      and not M.haul_split_earlier(sg, state.tick) or false
     local src = nil
     if not protected then src = pt2_haul_shell_src(state, world, info, {}) end
     h.shell_src = src
@@ -7608,7 +7630,7 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
   -- earlier step. Level 0.25 with ONLY the no-blocker shell trigger: no tank
   -- range, no armour, no pill stamp. The take's own target pill counts.
   if C.HAUL_SHELL_SPLIT and h.level == 0 and h.carry == 0
-     and M.haul_split_earlier(state.goal) then
+     and M.haul_split_earlier(state.goal, state.tick) then
     h.level = 0.25
     h.pretend = true
     local src = pt2_haul_shell_src(state, world, info, {})
@@ -7624,7 +7646,7 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
     local split = C.HAUL_SHELL_SPLIT
     local sg = state.goal
     local protected = split and sg and sg.kind == "attack_pill"
-                      and not M.haul_split_earlier(sg) or false
+                      and not M.haul_split_earlier(sg, state.tick) or false
     -- Triggers scale with level: a stronger level reaches further for a
     -- threatening tank and bails at higher armour; only full strength also
     -- bails on mere hostile-pill coverage.
@@ -18845,7 +18867,7 @@ local function goal_selection(state, world, info, quiet)
     -- counts as set-up here too, so a split shell haul leaves it for free.
     local HAUL_SETUP_SUB = C.TAKE_COVER_HAUL_SETUP_NO_HYST
                            and (M.attack_pill_in_setup(state.goal)
-                                or (C.HAUL_SHELL_SPLIT and M.haul_split_earlier(state.goal)))
+                                or (C.HAUL_SHELL_SPLIT and M.haul_split_earlier(state.goal, state.tick)))
                            or nil
     local cur_group = goal_group(state.goal.kind)
     local ticks_on_goal = (state.tick or 0) - (state.goal_set_tick or 0)
