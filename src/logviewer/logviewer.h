@@ -266,7 +266,8 @@ void logViewerRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
 
 /* Called by the loops of logViewerRun, logViewerRunFromMemory and
  * spectatorRun once after each frame they present. Null by default, and null
- * means no call: the standalone Log Viewer leaves it so, and the web Log
+ * means the fallback wait (frame_fallback.h) is made in its place: the
+ * standalone Log Viewer leaves it so, and the web Log
  * Viewer has a loop of its own that does not read it. WinBolo on the desktop
  * sets it once at startup to the Frame rate setting's wait, because these
  * loops draw on the game's renderer there. The game cannot include this

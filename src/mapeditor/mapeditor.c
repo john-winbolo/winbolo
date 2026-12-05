@@ -13,6 +13,7 @@
 
 #include "mapeditor.h"
 #include "../common/wb_log.h"
+#include "../common/frame_fallback.h"
 #include "../common/prefs.h"
 #include "mapeditor_imgui.h"
 #include "mapgen.h"
@@ -7063,6 +7064,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         }
 
         SDL_RenderPresent(renderer);
+        /* Vsync paces this loop; this waits only when the present did not
+           (frame_fallback.h). */
+        frameFallbackWait(false);
 
         if (runSettings) {
             ed->wantSettings = false;

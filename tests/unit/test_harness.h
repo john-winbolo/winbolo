@@ -4002,6 +4002,14 @@ int run_frame_pacing_plan(void);
 int run_frame_pacing_deadline(void);
 int run_frame_pacing_vsync_broken(void);
 int run_frame_pacing_bg_every_n(void);
+/* The fallback wait of the desktop menu, dialog and tool loops
+ * (test_frame_fallback.c). */
+int run_frame_fallback_vsync_untouched(void);
+int run_frame_fallback_short_run(void);
+int run_frame_fallback_retest(void);
+int run_frame_fallback_hidden(void);
+int run_frame_fallback_free_when_shown(void);
+int run_frame_fallback_rates(void);
 int run_cmd_stdin_player_pause_ops(void);
 int run_loopback_player_pause_two_clients(void);
 int run_loopback_player_pause_survives_time_limit(void);

@@ -81,6 +81,7 @@
 #include "lv_fullscreen_game.h"
 #include "lv_window_size.h" /* -size: a window of a fixed size in pixels */
 #include "../common/wb_log.h"
+#include "../common/frame_fallback.h"
 #include "imgui/imgui_game_view.h"
 #include "imgui/imgui_logviewer_menu.h"
 #include "game_view.h"
@@ -3131,11 +3132,13 @@ static void lvHostRenderFrame(const char *overlay) {
     }
 
     SDL_RenderPresent(g_lv->renderer);
-    /* The host's wait between frames, if it has one. Only after a present:
-     * the frame drawn again for the Settings window's backdrop returned
-     * above, and that window's own loop makes its own wait. No mutex is held
-     * here, so the timer that plays the log runs on through the wait. */
+    /* The host's wait between frames, or the fallback wait when there is no
+     * host (frame_fallback.h). Only after a present: the frame drawn again
+     * for the Settings window's backdrop returned above, and that window's
+     * own loop makes its own wait. No mutex is held here, so the timer that
+     * plays the log runs on through the wait. */
     if (logViewerFrameEndHook != NULL) logViewerFrameEndHook();
+    else frameFallbackWait(false);
 }
 
 /* --------------------------------------------------------------------------
@@ -3727,9 +3730,10 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         }
         lv_imgui_context_render();
         SDL_RenderPresent(g_lv->renderer);
-        /* The host's wait between frames, as after lvHostRenderFrame's
-         * present. */
+        /* The host's wait between frames, or the fallback wait, as after
+         * lvHostRenderFrame's present. */
         if (logViewerFrameEndHook != NULL) logViewerFrameEndHook();
+        else frameFallbackWait(false);
     }
 
     /* Seed the decoder and open in the block-grid overview. The seed load is

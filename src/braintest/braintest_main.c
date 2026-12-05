@@ -72,6 +72,7 @@
 #include "global.h"
 #include "../common/prefs.h"
 #include "../common/crash_handler.h"
+#include "../common/frame_fallback.h"
 #include "everard_map.h"
 #include "tank.h"
 #include "players.h"
@@ -7368,8 +7369,9 @@ int main(int argc, char *argv[]) {
         /* Render */
         appRender(&app);
 
-        /* Cap at ~60fps (vsync should handle this but just in case) */
-        SDL_Delay(1);
+        /* Vsync paces this loop; this waits only when the presents did not
+         * (frame_fallback.h). */
+        frameFallbackWait(false);
     }
 
     /* Cleanup */

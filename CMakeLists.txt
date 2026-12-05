@@ -4790,6 +4790,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_gpu_usage.c
     # The Frame rate setting's rules: the pref strings, vsync or the pacer.
     tests/unit/test_frame_pacing.c
+    # The fallback wait of the desktop menu, dialog and tool loops.
+    src/common/frame_fallback.c
+    tests/unit/test_frame_fallback.c
     tests/unit/test_client_frontend_pause.c
     tests/unit/test_client_pause_control.c
     tests/unit/test_await_join.c
@@ -8006,6 +8009,12 @@ set(_unit_test_names
     frame_pacing_deadline
     frame_pacing_vsync_broken
     frame_pacing_bg_every_n
+    frame_fallback_vsync_untouched
+    frame_fallback_short_run
+    frame_fallback_retest
+    frame_fallback_hidden
+    frame_fallback_free_when_shown
+    frame_fallback_rates
     cmd_stdin_player_pause_ops
     loopback_player_pause_two_clients
     loopback_player_pause_survives_time_limit

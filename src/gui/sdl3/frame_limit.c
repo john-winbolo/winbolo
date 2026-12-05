@@ -13,6 +13,7 @@
 
 #include "sdl3draw.h"             /* sdl3DrawGetRenderer, sdl3DrawGetWindow */
 #include "../../common/wb_log.h"
+#include "../../common/frame_fallback.h"
 
 /* The longest single wait when a slice function is given. */
 #define FRAME_LIMIT_SLICE_NS 5000000ULL
@@ -322,9 +323,14 @@ static bool frameLimitPacerWait(double hz, FrameLimitSliceFn slice, void *ctx) {
 /* The frame end of a loop that does not tick the game: a dialog or the Log
  * Viewer. unlimitedWaits says whether the choice Unlimited waits at the
  * display's refresh rate (a dialog, and the Log Viewer watching a game as a
- * spectator) or does not wait (the Log Viewer playing a recording). */
+ * spectator) or does not wait (the Log Viewer playing a recording).
+ * Where nothing here waits (not entered, or vsync in force) the fallback
+ * wait is made, which waits only when the present did not; where the choice
+ * Unlimited leaves the viewer unheld, it waits only while no window is
+ * shown (frame_fallback.h). */
 static void frameLimitNestedFrameEnd(bool unlimitedWaits) {
   if (!sEntered) {
+    frameFallbackWait(false);
     return;
   }
   frameLimitRetryVsync();
@@ -335,10 +341,13 @@ static void frameLimitNestedFrameEnd(bool unlimitedWaits) {
     case FRAME_PACE_NONE:
       if (unlimitedWaits) {
         (void)frameLimitPacerWait(sRefreshHz, NULL, NULL);
+      } else {
+        frameFallbackWait(true);
       }
       break;
     case FRAME_PACE_VSYNC:
     default:
+      frameFallbackWait(false);
       break;
   }
 }

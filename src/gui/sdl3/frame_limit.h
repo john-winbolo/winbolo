@@ -14,7 +14,8 @@
  *
  * The setting applies only between frameLimitEnter and frameLimitLeave.
  * Outside that pair vsync is on and no function here waits, except
- * frameLimitHiddenWait.
+ * frameLimitHiddenWait and the fallback wait (frame_fallback.h) that
+ * frameLimitDialogFrameEnd and frameLimitViewerFrameEnd make.
  *
  * Two rules to keep when changing this module or its callers:
  *
@@ -120,9 +121,10 @@ bool frameLimitHiddenWait(FrameLimitSliceFn slice, void *ctx);
 /* Called by a dialog's loop after its present. The loop reaches it through
  * dialogFrameCapEnd (dialogs/imgui_dialog_utils.h), by a function pointer
  * that winbolo.c sets at startup with sdl3ImguiSetDialogFrameWait; the
- * programs that do not link this module leave the pointer null. Does nothing
- * when not entered (the dialog was opened outside a game and outside a Log
- * Viewer session the game runs) or when vsync is in force.
+ * programs that do not link this module leave the pointer null. When not
+ * entered (the dialog was opened outside a game and outside a Log Viewer
+ * session the game runs) or when vsync is in force, makes only the fallback
+ * wait (frame_fallback.h), which waits only when the present did not.
  * Otherwise waits to the next deadline in one wait with no slices: at the
  * pacer's rate, or at the display's refresh rate when the choice is
  * Unlimited, so that a dialog does not use a whole CPU core. */
@@ -136,7 +138,8 @@ void frameLimitDialogFrameEnd(void);
  * recording is played, frameLimitEnterSpectator before a game is watched,
  * and frameLimitLeave after either. The same as frameLimitDialogFrameEnd,
  * except that in a session entered with frameLimitEnter it does not wait
- * when the choice is Unlimited. In a session entered with
+ * when the choice is Unlimited, unless no window of the game is shown, when
+ * the fallback wait holds it. In a session entered with
  * frameLimitEnterSpectator the choice Unlimited waits at the display's
  * refresh rate, as a dialog does. A dialog opened from the viewer waits
  * through frameLimitDialogFrameEnd, so at Unlimited it is held to the

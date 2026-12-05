@@ -653,15 +653,16 @@ int main(int argc, char *argv[]) {
    * loop, on the game's renderer. When the Frame rate setting has turned vsync
    * off, that loop has nothing to wait on and would use a whole CPU core, so
    * every dialog loop calls this wait after its present. Set once for the
-   * life of the process: the wait does nothing outside a game and nothing
-   * while vsync is in force. */
+   * life of the process: outside a game and while vsync is in force it makes
+   * only the fallback wait (frame_fallback.h), which waits only when the
+   * present did not. */
   sdl3ImguiSetDialogFrameWait(frameLimitDialogFrameEnd);
 
   /* The Log Viewer and the live spectator, when the game runs them, draw on
    * the game's renderer in loops of their own and call this wait after each
    * present, so they follow the Frame rate setting. Set once for the life of
-   * the process: the wait does nothing unless gamefront.c has entered the
-   * setting around a viewer session, and nothing while vsync is in force.
+   * the process: unless gamefront.c has entered the setting around a viewer
+   * session, and while vsync is in force, it makes only the fallback wait.
    * Declared here by hand, as logviewer.h has it: that header cannot be
    * included in this file, because the viewer's headers and src/bolo's
    * define the same names. */
