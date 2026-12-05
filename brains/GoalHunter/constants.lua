@@ -1040,6 +1040,16 @@ M.GPB_TWO_REFUEL_TRIP_TILES = 40               -- Andrew, 2026-12-05: tiles, 2nd
 -- Brain ticks a GET_PILL_BLOCKERS refuel step may take before the take
 -- resumes with the shells it has (not set by Andrew; agent choice 2026-12-05).
 M.GPB_REFUEL_TIMEOUT_TICKS = 3000
+-- PILL_WAR_REAL (Andrew, 2026-12-05; debug session
+-- 20261205_145101_1_shakedown_bcb bot0 t=20200): the pill war zone
+-- (goals.lua detect_pill_war_zone) pairs a friendly pill with a hostile pill,
+-- or with a neutral pill only while it is "under attack": our own view saw
+-- its armour drop on the map (p.last_hit_tick; not in a tank, not a capture)
+-- within the last PILL_WAR_SHOT_TICKS. No such pair: no pill war (the
+-- callers' fallbacks). false = any neutral pill counts (the old rule).
+-- PRESETS.mast and PRESETS.keel = false.
+M.PILL_WAR_REAL = true                         -- Andrew, 2026-12-05
+M.PILL_WAR_SHOT_TICKS = 9000                   -- Andrew, 2026-12-05: 1:30
 -- ── Pill take v2 (2026-11-16; pilltake_v2_old.lua) ──
 -- Master knob. On: the v2 evaluator picks the take's standoff, its blockers
 -- (built by build_walls) and, with PT2_CHAINS, a chain of pills that shoot
@@ -9071,6 +9081,8 @@ M.PRESETS = {
     GPB_REFUEL_FIRST              = false,
     GPB_TWO_WITH_REFUEL           = false,
     REPOS_NO_INTERRUPT_REFUEL     = false,
+    --   2026-12-05: a neutral pill makes a pill war only when seen shot.
+    PILL_WAR_REAL                 = false,
     --   2026-12-04: long regular builds score enm/fcov/sea. KEEL: no such terms.
     LONG_BUILD_TERMS              = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -10207,6 +10219,7 @@ M.PRESETS.mast = {
   GPB_REFUEL_FIRST                  = false,  -- 2.2.1 fetched no pill for a take
   GPB_TWO_WITH_REFUEL               = false,  -- 2.2.1 fetched no pill for a take
   REPOS_NO_INTERRUPT_REFUEL         = false,  -- 2.2.1: a reposition bid could end a refuel at any shell count
+  PILL_WAR_REAL                     = false,  -- 2.2.1: any neutral pill near our pill made a pill war
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
