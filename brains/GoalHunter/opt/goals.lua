@@ -5384,6 +5384,13 @@ M._defend_pill_score = defend_pill_score
 --      a separate list and deliberately do not count).  Not a remembered
 --      sighting, not a windowed one.  The tick nothing hostile is visible in
 --      the ring, the alarm is off.
+--      DEFEND_ALARM_LGM (Andrew, 2026-12-04): with NO hostile tank in the
+--      ring, a hostile LGM seen this tick within DEFEND_ALARM_LGM_TILES (5)
+--      holds condition 1 AND condition 2.  Base cost DEFEND_ALARM_LGM_COST
+--      (160), or DEFEND_ALARM_LGM_BUILD_COST (120) when a NEW enemy wall/pill
+--      went up within LGM_TILES inside the window.  Hits still take
+--      DEFEND_ALARM_HIT_DISCOUNT each off that base, floor DEFEND_ALARM_MIN_COST.
+--      Conditions 3 and 4 unchanged.  Chips say `lgm{d=..}` / `lgm_build{..}`.
 --   2. AND one of
 --      (a) the pill took damage FROM AN ENEMY within DEFEND_ALARM_WINDOW_TICKS
 --          (250 = 5 s at 50 brain ticks/s).  Counted from perception's
@@ -5443,6 +5450,13 @@ local ALARM_R_NO_TRIG   = "no_trigger"
 local ALARM_R_TOO_CLOSE = "too_close"
 local ALARM_R_NO_PATH   = "no_path"
 local ALARM_R_WELL_DEF  = "well_defended"
+-- DEFEND_ALARM_LGM (Andrew, 2026-12-04): which path raised an LGM-only alarm.
+-- Kept on M (with its two helpers, .find and .text), not in new locals:
+-- the main chunk is at Lua's 200-local cap.
+--   lgm        a hostile LGM within DEFEND_ALARM_LGM_TILES, nothing new built
+--   lgm_build  same, plus a NEW enemy wall/pill within LGM_TILES in the window
+--   no_lgm     reject text suffix: no tank in the 11 ring AND no LGM in range
+M.ALARM_LGM_R = { lgm = "lgm", lgm_build = "lgm_build", none = "no_lgm" }
 
 -- Enemy-attributed hits on this pill inside the window, from perception's
 -- ring.  Returns (count, newest_tick, newest_src).
@@ -5478,6 +5492,25 @@ local function defend_alarm_enemy(state, p)
          or (d2 == best_d2 and (et.id or 0) < (best.id or 0)) then
         best, best_d2 = et, d2
       end
+    end
+  end
+  if not best then return nil, nil end
+  return best, math.sqrt(best_d2)
+end
+
+-- DEFEND_ALARM_LGM: the nearest hostile LGM VISIBLE THIS TICK within
+-- DEFEND_ALARM_LGM_TILES of the pill (state.perc.enemy_lgms, this tick's
+-- OBJECT_HOSTILE men from info.objects).  Euclidean; ties go to the lower
+-- list index.
+function M.ALARM_LGM_R.find(state, p)
+  local r  = C.DEFEND_ALARM_LGM_TILES or 5
+  local r2 = r * r
+  local best, best_d2 = nil, nil
+  for _, e in ipairs((state.perc and state.perc.enemy_lgms) or {}) do
+    local dx, dy = (e.mx or 0) - p.mx, (e.my or 0) - p.my
+    local d2 = dx * dx + dy * dy
+    if d2 <= r2 and (best_d2 == nil or d2 < best_d2) then
+      best, best_d2 = e, d2
     end
   end
   if not best then return nil, nil end
@@ -5591,13 +5624,42 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
   -- Condition 1 — live sighting, this tick.
   local et, ed = defend_alarm_enemy(state, p)
   a.enemy, a.enemy_d = et, ed
-  if not et then
-    return false, ALARM_R_NO_ENEMY, ALARM_R_NO_ENEMY, a
+  -- DEFEND_ALARM_LGM (Andrew, 2026-12-04): with no hostile tank in the ring,
+  -- a hostile LGM seen THIS tick within DEFEND_ALARM_LGM_TILES satisfies
+  -- condition 1 instead.  With a tank in the ring this is never asked, so
+  -- that path is exactly the old one.
+  if not et and C.DEFEND_ALARM_LGM then
+    local lg, ld = M.ALARM_LGM_R.find(state, p)
+    a.lgm_on = true
+    a.lgm, a.lgm_d = lg, ld
+  end
+  if not et and not a.lgm then
+    return false, a.lgm_on and (ALARM_R_NO_ENEMY .. "," .. M.ALARM_LGM_R.none)
+                           or ALARM_R_NO_ENEMY,
+           ALARM_R_NO_ENEMY, a
   end
   -- Condition 2 — a trigger inside the window.
   local nh, hit_t, hit_src = defend_alarm_hits(p, now)
   a.hits, a.hit_tick, a.hit_src = nh, hit_t, hit_src
   a.hit_age = hit_t and (now - hit_t) or nil
+  if a.lgm then
+    -- LGM-only alarm: the LGM in range IS condition 2.  A NEW enemy wall or
+    -- pill within LGM_TILES inside the window (perception.lua's wider sweep,
+    -- primed while a hostile tank or this LGM was watched) picks the
+    -- cheaper lgm_build base.  Enemy hits still take the per-hit discount
+    -- (eval_defend_pill_alarm).
+    local lb = p._alarm_lgm_build
+    if lb and (now - (lb.t or 0)) <= win then
+      a.lgm_build = lb
+      a.lgm_build_age = now - (lb.t or 0)
+    end
+    a.trig_damage = nh > 0
+    a.trig_lgm = a.lgm_build and M.ALARM_LGM_R.lgm_build or M.ALARM_LGM_R.lgm
+    a.base = a.lgm_build and (C.DEFEND_ALARM_LGM_BUILD_COST or 120)
+                         or  (C.DEFEND_ALARM_LGM_COST or 160)
+    a.base_knob = a.lgm_build and "DEFEND_ALARM_LGM_BUILD_COST"
+                              or  "DEFEND_ALARM_LGM_COST"
+  end
   local b = p._alarm_build
   if b and (now - (b.t or 0)) <= win then
     a.build = b
@@ -5606,9 +5668,11 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
   a.lgm_tick = p._alarm_lgm_tick
   a.lgm_age  = a.lgm_tick and (now - a.lgm_tick) or nil
   a.lgm_fresh = (a.lgm_age ~= nil) and (a.lgm_age <= win) or false
-  a.trig_damage = nh > 0
-  a.trig_build  = (a.build ~= nil) and a.lgm_fresh
-  if not (a.trig_damage or a.trig_build) then
+  if not a.lgm then
+    a.trig_damage = nh > 0
+    a.trig_build  = (a.build ~= nil) and a.lgm_fresh
+  end
+  if not (a.trig_damage or a.trig_build or a.trig_lgm) then
     return false, ALARM_R_NO_TRIG, ALARM_R_NO_TRIG, a
   end
   -- Condition 3 — we must be MORE than MIN_DIST tiles away.  Waived (and
@@ -5768,6 +5832,18 @@ local function defend_alarm_sel_preview(state, tmx, tmy, mx, my, cost, db)
     cost * db * pw * im, (db ~= 1.0) and string.format(" xdb%.2f", db) or "", pw, im)
 end
 
+-- DEFEND_ALARM_LGM: the path tag for an LGM-only alarm, e.g. `lgm{d=2.2}` or
+-- `lgm_build{d=2.2 epill(61,40) 12t}`.  Shared by the chips, the row formula,
+-- the winner desc and the DEFEND_ALARM_ON line.
+function M.ALARM_LGM_R.text(a)
+  if a.lgm_build then
+    return string.format("%s{d=%.1f %s(%d,%d) %dt}", M.ALARM_LGM_R.lgm_build,
+                         a.lgm_d or 0, a.lgm_build.what, a.lgm_build.mx,
+                         a.lgm_build.my, a.lgm_build_age or -1)
+  end
+  return string.format("%s{d=%.1f}", M.ALARM_LGM_R.lgm, a.lgm_d or 0)
+end
+
 -- The EVIDENCE chips, shared by the alarmed row, every rejected row and the
 -- winner desc so the three can never drift apart.
 local function defend_alarm_evidence(a)
@@ -5775,8 +5851,16 @@ local function defend_alarm_evidence(a)
     and string.format(" al_enemy{#%s @%.1ft}", tostring(a.enemy.id or "?"),
                       a.enemy_d or 0)
     or  string.format(" al_enemy{none in %dt}", C.DEFEND_ALARM_ENEMY_TILES or 11)
+  if a.lgm_on then
+    en = en .. (a.lgm and string.format(" al_lgm{@%.1ft}", a.lgm_d or 0)
+                     or string.format(" al_lgm{none in %st}",
+                                      tostring(C.DEFEND_ALARM_LGM_TILES or 5)))
+  end
   local tr
-  if a.trig_build then
+  if a.trig_lgm then
+    tr = " al_trig{" .. M.ALARM_LGM_R.text(a)
+         .. ((a.hits or 0) > 0 and string.format(" +dmg %dx", a.hits) or "") .. "}"
+  elseif a.trig_build then
     tr = string.format(" al_trig{bld (%d,%d) %s %dt}",
                        a.build.mx, a.build.my, a.build.what, a.lgm_age or -1)
   elseif a.trig_damage then
@@ -5808,11 +5892,19 @@ end
 -- panel alone.
 local function defend_alarm_detail(a, bd, p, hp)
   local segs = {
-    string.format("al_base:DEFEND_ALARM_BASE_COST — the flat price of an alarmed defend trip, before the damage discount"),
+    a.trig_lgm
+      and string.format("al_base:%s (%d) — LGM-ONLY alarm (DEFEND_ALARM_LGM): no hostile tank within %d tiles, a hostile LGM %.1f tiles from the pill this tick (<= DEFEND_ALARM_LGM_TILES %s). %s",
+                        a.base_knob or "?", a.base or 0, C.DEFEND_ALARM_ENEMY_TILES or 11,
+                        a.lgm_d or 0, tostring(C.DEFEND_ALARM_LGM_TILES or 5),
+                        a.lgm_build
+                          and string.format("A NEW %s went up at (%d,%d) %dt ago within LGM_TILES, so the build price applies.",
+                                            a.lgm_build.what, a.lgm_build.mx, a.lgm_build.my, a.lgm_build_age or -1)
+                          or "Nothing new was built within LGM_TILES in the window, so the plain LGM price applies.")
+      or string.format("al_base:DEFEND_ALARM_BASE_COST — the flat price of an alarmed defend trip, before the damage discount"),
     string.format("al_hits:%d enemy-attributed hit(s) on this pill inside the last %d ticks (%d s), from perception's per-pill ring: hits classified `tank` (hostile tank fire) or `epill` (hostile pillbox stray). A `npill` stray is a NEUTRAL pillbox and is not counted.",
                   a.hits or 0, a.win or 250, math.floor((a.win or 250) / 50)),
     string.format("al_disc:DEFEND_ALARM_HIT_DISCOUNT — subtracted once per counted hit: %d - %d x %d = %d",
-                  C.DEFEND_ALARM_BASE_COST or 100,
+                  (bd and bd.base) or a.base or C.DEFEND_ALARM_BASE_COST or 100,
                   a.hits or 0, C.DEFEND_ALARM_HIT_DISCOUNT or 10,
                   (bd and bd.net_raw) or 0),
     string.format("al_net:base - hits x discount, before the floor"),
@@ -5824,6 +5916,10 @@ local function defend_alarm_detail(a, bd, p, hp)
                   C.DEFEND_ALARM_ENEMY_TILES or 11,
                   a.enemy and string.format("Nearest is tank #%s at %.1f tiles.",
                                             tostring(a.enemy.id or "?"), a.enemy_d or 0)
+                          or (a.lgm and string.format("No hostile tank is visible in the ring, but a hostile LGM is %.1f tiles from the pill (DEFEND_ALARM_LGM, <= %s tiles), so condition 1 holds on the LGM.",
+                                                      a.lgm_d or 0, tostring(C.DEFEND_ALARM_LGM_TILES or 5)))
+                          or (a.lgm_on and string.format("Nothing hostile is visible in the ring, and no hostile LGM within DEFEND_ALARM_LGM_TILES (%s), so the alarm is OFF.",
+                                                         tostring(C.DEFEND_ALARM_LGM_TILES or 5)))
                           or "Nothing hostile is visible in the ring, so the alarm is OFF."),
     string.format("al_trig:condition 2 — (a) an enemy hit the pill inside the last %d ticks [%d hit(s)%s], OR (b) a wall/hostile pill went up inside %d tiles of it in that window WITH a hostile LGM seen in the same stamp [%s]. The OBJECT_HOSTILE bit on the LGM is the whole attribution; no ally build claim is consulted.",
                   a.win or 250, a.hits or 0,
@@ -5897,7 +5993,10 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
       local cost, bd = nil, nil
       if not reject_key then
         bd = {}
-        local base = C.DEFEND_ALARM_BASE_COST or 100
+        -- a.base: the LGM path's base (DEFEND_ALARM_LGM_COST / _BUILD_COST);
+        -- nil on the tank path, which keeps DEFEND_ALARM_BASE_COST.
+        local base = a.base or C.DEFEND_ALARM_BASE_COST or 100
+        bd.base = base
         local disc = C.DEFEND_ALARM_HIT_DISCOUNT or 10
         local flr  = C.DEFEND_ALARM_MIN_COST or 50
         bd.net_raw = base - (a.hits or 0) * disc
@@ -5972,8 +6071,9 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
                                     or "state:hp=0 — rebuild/capture territory, not defend")
         else
           formula = string.format(
-            "ALARM al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s + al_dij{%s} = %.0f%s%s%s||%s",
-            C.DEFEND_ALARM_BASE_COST or 100, a.hits or 0,
+            "ALARM%s al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s + al_dij{%s} = %.0f%s%s%s||%s",
+            a.trig_lgm and (" " .. M.ALARM_LGM_R.text(a)) or "",
+            bd.base, a.hits or 0,
             C.DEFEND_ALARM_HIT_DISCOUNT or 10, bd.net_raw,
             bd.floored and string.format(" al_floor{%d}", C.DEFEND_ALARM_MIN_COST or 50) or "",
             bd.dij_chip, cost,
@@ -6008,9 +6108,10 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
   local best_desc = ""
   if BRAIN_POOL_VIZ then
     best_desc = string.format(
-      "defend#%s@(%d,%d) ALARM al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s + al_dij{%s} = %.0f%s",
+      "defend#%s@(%d,%d) ALARM%s al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s + al_dij{%s} = %.0f%s",
       tostring(best_id), best.mx, best.my,
-      C.DEFEND_ALARM_BASE_COST or 100, best_a.hits or 0,
+      best_a.trig_lgm and (" " .. M.ALARM_LGM_R.text(best_a)) or "",
+      best_bd.base, best_a.hits or 0,
       C.DEFEND_ALARM_HIT_DISCOUNT or 10, best_bd.net_raw,
       best_bd.floored and string.format(" al_floor{%d}", C.DEFEND_ALARM_MIN_COST or 50) or "",
       best_bd.dij_chip, best_cost, defend_alarm_evidence(best_a))
