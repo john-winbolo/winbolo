@@ -9196,6 +9196,7 @@ local function update_attack_substate_body(goal, state, world, info)
         goal._approach_start = now
         goal._approach_last_progress = now
         goal._approach_last_dist = nil
+        if C.APPROACH_AVOID_BLOCKED_TILE then goal._approach_nudges = nil end
         -- PT2_FAST_SETUP: a v2 take that qualifies drives to the fast
         -- setup point S instead (fast_setup.lua approach_for_goal).
         if C.PT2_FAST_SETUP and goal._is_ppt and goal._pt2 then
@@ -9239,6 +9240,13 @@ local function update_attack_substate_body(goal, state, world, info)
           goal._plan_logged = nil
           return
         end
+      end
+      -- C.APPROACH_AVOID_BLOCKED_TILE (approach_nudge.lua): a setup point on
+      -- a square a tank cannot enter (a pill of any owner, a wall, deep sea,
+      -- a hostile base) moves to the nearest point on the same travel line
+      -- or the same ring. Log line APPROACH_NUDGE.
+      if C.APPROACH_AVOID_BLOCKED_TILE then
+        require("approach_nudge").check(goal, info, world, now, pmx, pmy)
       end
       local afx = goal.approach_fx or (goal.approach_mx + 0.5)
       local afy = goal.approach_fy or (goal.approach_my + 0.5)
