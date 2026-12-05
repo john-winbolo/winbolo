@@ -5501,6 +5501,14 @@ M.DEFEND_ALARM_MIN_DIST       = 9    -- cond 3: we must be MORE than this many t
 -- same status function in init.lua's goal-validity hook.  No PRESETS.keel
 -- entry: DEFEND_ALARM_MODE is false in keel, so none of this is read there.
 M.DEFEND_ALARM_WELL_DEFENDED  = true
+-- DEFEND_WD_COUNT_BY_TARGET (Andrew, 2026-12-05): the well-defended count
+-- (alarm condition 4 and the KEEL clamp) also counts an ally whose broadcast
+-- goal is defend_pill/repair_pill with broadcast `target` = this pill. Both
+-- goals carry target_id, so init.lua sends no mx/my for them and the mx/my
+-- match never fired in a real game: two bots both answered one attacker.
+-- While this bot is on defend_pill/repair_pill for the same pill, only a
+-- lower player number's claim counts. false = mx/my match only (2.2.1).
+M.DEFEND_WD_COUNT_BY_TARGET = true              -- Andrew, 2026-12-05
 M.DEFEND_ALARM_BASE_COST      = 100  -- flat cost of an alarmed defend trip before the discount
 M.DEFEND_ALARM_HIT_DISCOUNT   = 10   -- subtracted per enemy hit counted in the window
 M.DEFEND_ALARM_MIN_COST       = 50   -- floor the discount can never go below
@@ -9208,6 +9216,8 @@ M.PRESETS = {
     PLACE_SUPPORT_TERMS           = false,
     --   2026-12-05: alarmed pill pulls placement to within 6 of it. KEEL: none.
     PLACE_ALARM_SUPPORT           = false,
+    --   2026-12-05: well-defended counts defend/repair claims by target. KEEL: mx/my only.
+    DEFEND_WD_COUNT_BY_TARGET     = false,
     --   2026-12-05: refuel commitment released when not low. KEEL: none.
     COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -10355,6 +10365,7 @@ M.PRESETS.mast = {
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   PLACE_SUPPORT_TERMS               = false,  -- 2.2.1 had no dead-cover/forest-pocket placement terms
   PLACE_ALARM_SUPPORT               = false,  -- 2.2.1 placement ignored a defend alarm
+  DEFEND_WD_COUNT_BY_TARGET         = false,  -- 2.2.1 well-defended matched defend/repair claims by mx/my only
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels

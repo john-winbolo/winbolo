@@ -5801,10 +5801,19 @@ end
 --       only a LOWER player number's als counts (the brain's claim tie rule).
 --       (c) adds to (b) before the max().
 --
+--   (d) C.DEFEND_WD_COUNT_BY_TARGET on (world given): a defend_pill /
+--       repair_pill ally whose broadcast `target` (world.pills key) is THIS
+--       pill. Both goals carry target_id, and init.lua sends mx/my only
+--       without one, so (b) alone never matched them in a real game. An
+--       ally already counted by mx/my is not counted again. Tie rule as in
+--       (c): while OUR goal is defend_pill/repair_pill on this pill, only a
+--       lower player number's claim counts. (d) adds to (b) before the max().
+--
 -- Determinism: both loops only COUNT, and ally_state.iter_active walks player
 -- numbers in ascending order, so no result here depends on hash order.
 --
--- Returns (held, allies_near, foes_near, ratio, als_n); als_n = the (c) count.
+-- Returns (held, allies_near, foes_near, ratio, als_n, tgt_n); als_n = the
+-- (c) count, tgt_n = the (d) count.
 local function defend_well_defended(state, info, p, now, world)
   local wr  = C.DEFEND_WELL_DEFENDED_RADIUS or 10
   local wr2 = wr * wr
@@ -5816,6 +5825,14 @@ local function defend_well_defended(state, info, p, now, world)
     local g = state.goal
     als_mine = g ~= nil and g.kind == "place_pill_strategic"
                and g._als_id ~= nil and als_w[g._als_id] == p
+  end
+  -- (d) setup: nil when off, so the loop below is the old one.
+  local tgt_w = C.DEFEND_WD_COUNT_BY_TARGET and world and world.pills or nil
+  local tgt_n, tgt_mine = 0, false
+  if tgt_w then
+    local g = state.goal
+    tgt_mine = g ~= nil and (g.kind == "defend_pill" or g.kind == "repair_pill")
+               and g.target_id ~= nil and tgt_w[g.target_id] == p
   end
   for _, ob in ipairs(info.objects or {}) do
     if ob.type == OBJECT_TANK
@@ -5833,11 +5850,19 @@ local function defend_well_defended(state, info, p, now, world)
       local h = slot.info
       if h and (h.goal == "defend_pill" or h.goal == "repair_pill") then
         local gx, gy = tonumber(h.mx), tonumber(h.my)
+        local by_pos = false
         if gx and gy then
           local adx, ady = gx - p.mx, gy - p.my
           if adx * adx + ady * ady <= wr2 then
             responders = responders + 1
+            by_pos = true
           end
+        end
+        local tid = tgt_w and not by_pos and tonumber(h.target)
+        if tid and tgt_w[tid] == p
+           and not (tgt_mine and ally_pn > info.player_number) then
+          responders = responders + 1
+          tgt_n = tgt_n + 1
         end
       elseif als_w and h and h.als and als_w[tonumber(h.als)] == p
              and not (als_mine and ally_pn > info.player_number) then
@@ -5864,7 +5889,7 @@ local function defend_well_defended(state, info, p, now, world)
   if theirs_total < 1 then theirs_total = 1 end
   local ratio = math.ceil(theirs_total / ours_total)
   local held = (allies_near > 0) and (foes_near <= allies_near * ratio)
-  return held, allies_near, foes_near, ratio, als_n
+  return held, allies_near, foes_near, ratio, als_n, tgt_n
 end
 
 local function defend_pill_score(state, world, info, p, travel, now, tmx, tmy)
@@ -6265,10 +6290,11 @@ local function defend_pill_score(state, world, info, p, travel, now, tmx, tmy)
   -- when foes <= allies_near * R (no visible foes + any ally = held).
   local wd_cost = C.DEFEND_WELL_DEFENDED_COST or 500
   if cost < wd_cost then
-    local held, allies_near, foes_near, ratio =
+    local held, allies_near, foes_near, ratio, _, tgt_n =
           defend_well_defended(state, info, p, now, world)
     if held then
-      bd.welldef = { ours = allies_near, foes = foes_near, ratio = ratio }
+      bd.welldef = { ours = allies_near, foes = foes_near, ratio = ratio,
+                     tgt = tgt_n }
       cost = wd_cost
     end
   end
@@ -6544,7 +6570,7 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
   -- verdict is still applied in condition order, below.  With the knob off
   -- nothing is counted at all and the chip says so.
   if C.DEFEND_ALARM_WELL_DEFENDED ~= false then
-    a.wd_held, a.wd_allies, a.wd_foes, a.wd_ratio, a.wd_als =
+    a.wd_held, a.wd_allies, a.wd_foes, a.wd_ratio, a.wd_als, a.wd_tgt =
       defend_well_defended(state, info, p, now, world)
   end
   -- Condition 1 — live sighting, this tick.
@@ -6619,9 +6645,10 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
   -- the pill in team-ratio proportion means the alarm is somebody else's, and
   -- the per-pill loop simply moves on to the next alarmed pill.
   if a.wd_held then
-    return false, string.format("well_defended(foes %d <= allies %d x %d%s)",
+    return false, string.format("well_defended(foes %d <= allies %d x %d%s%s)",
                                 a.wd_foes or 0, a.wd_allies or 0, a.wd_ratio or 1,
-                                (a.wd_als or 0) > 0 and string.format(" als %d", a.wd_als) or ""),
+                                (a.wd_als or 0) > 0 and string.format(" als %d", a.wd_als) or "",
+                                (a.wd_tgt or 0) > 0 and string.format(" tgt %d", a.wd_tgt) or ""),
            ALARM_R_WELL_DEF, a
   end
   return true, nil, nil, a
@@ -6801,9 +6828,10 @@ local function defend_alarm_evidence(a)
   if a.wd_ratio == nil then
     wd = " al_wd{off}"
   else
-    wd = string.format(" al_wd{%d/%dx%d%s%s}", a.wd_foes or 0, a.wd_allies or 0,
+    wd = string.format(" al_wd{%d/%dx%d%s%s%s}", a.wd_foes or 0, a.wd_allies or 0,
                        a.wd_ratio,
                        (a.wd_als or 0) > 0 and string.format(" als%d", a.wd_als) or "",
+                       (a.wd_tgt or 0) > 0 and string.format(" tgt%d", a.wd_tgt) or "",
                        a.wd_held and " HELD" or "")
   end
   local di
@@ -6872,9 +6900,12 @@ local function defend_alarm_detail(a, bd, p, hp)
                   C.DEFEND_WELL_DEFENDED_RADIUS or 10,
                   (a.wd_ratio == nil)
                     and "DEFEND_ALARM_WELL_DEFENDED is off — nothing is counted and this condition never rejects."
-                    or string.format("%sHere: foes %d, allies %d, R %d -> %s.",
+                    or string.format("%s%sHere: foes %d, allies %d, R %d -> %s.",
                                      C.PLACE_ALARM_SUPPORT
                                        and string.format("PLACE_ALARM_SUPPORT: an ally whose broadcast als names this pill (it answers the alarm by placing a pill near it) also counts as a responder; while this bot answers the same pill that way, only a lower player number's als counts. Counted via als: %d. ", a.wd_als or 0)
+                                       or "",
+                                     C.DEFEND_WD_COUNT_BY_TARGET
+                                       and string.format("DEFEND_WD_COUNT_BY_TARGET: a defend_pill/repair_pill ally whose broadcast target is this pill also counts (that broadcast has no mx/my); while this bot is on defend_pill/repair_pill for the same pill, only a lower player number's claim counts. Counted via target: %d. ", a.wd_tgt or 0)
                                        or "",
                                      a.wd_foes or 0, a.wd_allies or 0, a.wd_ratio,
                                      a.wd_held
@@ -7357,8 +7388,10 @@ local function eval_defend_pill(state, world, info, tmx, tmy, boat, ammo)
             fl = fl .. (bd.spike_defend
               and string.format(" *spike_defend{x%.2f}", bd.spike_defend) or "")
             local wd = bd.welldef
-              and string.format(" WELLDEF{%d ally vs %d foe, R=%d -> %.0f}",
-                                bd.welldef.ours, bd.welldef.foes,
+              and string.format(" WELLDEF{%d ally%s vs %d foe, R=%d -> %.0f}",
+                                bd.welldef.ours,
+                                (bd.welldef.tgt or 0) > 0 and string.format(" tgt %d", bd.welldef.tgt) or "",
+                                bd.welldef.foes,
                                 bd.welldef.ratio, C.DEFEND_WELL_DEFENDED_COST or 500)
               or ""
             local tb = bd.tb and string.format(" tb{+%.2f}", bd.tb) or ""
@@ -7497,8 +7530,10 @@ local function eval_defend_pill(state, world, info, tmx, tmy, boat, ammo)
         -- silently jumping (the "=500 but the parts say 253" report).
         (b.floored and string.format(" floor{%.0f}", b.floored) or "")
           .. (b.spike_defend and string.format(" *spike_defend{x%.2f}", b.spike_defend) or ""),
-        b.welldef and string.format(" WELLDEF{%d ally vs %d foe R=%d -> %.0f}",
-            b.welldef.ours, b.welldef.foes, b.welldef.ratio,
+        b.welldef and string.format(" WELLDEF{%d ally%s vs %d foe R=%d -> %.0f}",
+            b.welldef.ours,
+            (b.welldef.tgt or 0) > 0 and string.format(" tgt %d", b.welldef.tgt) or "",
+            b.welldef.foes, b.welldef.ratio,
             C.DEFEND_WELL_DEFENDED_COST or 500) or "",
         b.tb and string.format(" tb{+%.2f}", b.tb) or "",
         best_cost,
