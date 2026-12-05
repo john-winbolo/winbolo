@@ -71,4 +71,21 @@ int naShieldActualPillWalls(const uint8_t *pill_map, const uint8_t *pill_walls,
                             const int8_t *dx, const int8_t *dy,
                             const int *is_act, int n, int *n_pill);
 
+/*
+ * Knob STANDOFF_NO_WATER: may a shield standoff sit on a square of terrain
+ * tt? Same rule as brains/GoalHunter/standoff_terrain.lua
+ * water_spot_rejected (with the knob on):
+ *   boat or deep sea                      -> NA_SHIELD_WATER_REJECT
+ *   river, pill_hp >  hp_max               -> NA_SHIELD_WATER_REJECT
+ *   river, pill_hp <= hp_max               -> NA_SHIELD_WATER_RIVER (allowed,
+ *                                            pays the river penalty)
+ *   any other terrain                     -> NA_SHIELD_WATER_LAND
+ * t_river, t_boat, t_deepsea are the terrain codes (constants.lua T_*).
+ */
+#define NA_SHIELD_WATER_LAND   0
+#define NA_SHIELD_WATER_REJECT 1
+#define NA_SHIELD_WATER_RIVER  2
+int naShieldStandoffWaterClass(int tt, int pill_hp, int hp_max,
+                               int t_river, int t_boat, int t_deepsea);
+
 #endif /* GH_SHIELD_STAMP_H */

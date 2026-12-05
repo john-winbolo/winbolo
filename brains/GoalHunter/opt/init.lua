@@ -1256,6 +1256,9 @@ function Brain.open(info)
     gh_shield.configure_scan({
       T_BUILDING       = C.T_BUILDING,
       T_HALFBUILD      = C.T_HALFBUILD,
+      T_RIVER          = C.T_RIVER,     -- STANDOFF_NO_WATER (scan_c args 27..30)
+      T_BOAT           = C.T_BOAT,
+      T_DEEPSEA        = C.T_DEEPSEA,
       NON_BUILDABLE    = { C.T_DEEPSEA, C.T_RIVER, C.T_SWAMP,
                            C.T_PILLBOX, C.T_REFBASE, C.T_BOAT },
       APPROACH_OFFSET  = C.ATTACK_APPROACH_OFFSET,

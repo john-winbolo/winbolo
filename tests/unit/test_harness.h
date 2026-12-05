@@ -738,6 +738,10 @@ int run_shield_pill_cover_walls(void);
  * with the minimum clear lane (knob BLOCKER_MIN_LANE_BRAD,
  * test_gh_attack_lane_parity.c). */
 int run_gh_attack_lane_parity(void);
+/* GoalHunter knob STANDOFF_NO_WATER: the C copies in gh_shield_stamp.c and
+ * gh_attack.c against standoff_terrain.lua and the Lua pill sweep
+ * (test_gh_standoff_water_parity.c). */
+int run_gh_standoff_water_parity(void);
 /* Pill take v2 evaluator: gh_pt2_old.c against pilltake_v2_old.lua
  * (test_gh_pt2_old_parity.c). */
 int run_gh_pt2_old_parity(void);

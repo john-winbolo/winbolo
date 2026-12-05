@@ -162,6 +162,7 @@ typedef struct NaAttackCtx {
     double   cfg_tree_penalty;
     int      t_building, t_halfbuild, t_forest, t_deepsea;
     int      t_swamp, t_river, t_pillbox;
+    int      t_boat;                 /* STANDOFF_NO_WATER (sweep arg 10)     */
     uint8_t  passable[16];           /* TERRAIN_COST_LAND < 9999 && !water   */
     double   aim_off[GH_ATK_AIMS][2];/* shield.AIM_OFFSETS_TILE_FIRE         */
 
@@ -296,6 +297,7 @@ static void ctx_set_cfg_defaults(NaAttackCtx *ctx) {
     ctx->t_swamp     = ENG_T_SWAMP;
     ctx->t_river     = ENG_T_RIVER;
     ctx->t_pillbox   = ENG_T_PILLBOX;
+    ctx->t_boat      = ENG_T_BOAT;
     /* TERRAIN_COST_LAND[tt] < 9999 and not is_water(tt): everything except
      * BUILDING(0), RIVER(1), HALFBUILDING(8), DEEPSEA(10) and the two ids
      * with no cost entry at all (14, 15). */
@@ -418,6 +420,7 @@ static int l_init_stamps(lua_State *L) {
         cfg_int(L, 3, "t_swamp",        &ctx->t_swamp);
         cfg_int(L, 3, "t_river",        &ctx->t_river);
         cfg_int(L, 3, "t_pillbox",      &ctx->t_pillbox);
+        cfg_int(L, 3, "t_boat",         &ctx->t_boat);
 
         lua_getfield(L, 3, "passable");
         if (lua_istable(L, -1)) {
@@ -855,7 +858,7 @@ static int clear_aim_from_world(NaAttackCtx *ctx, const BYTE *w,
  * Lua uses, so the 50-point bucket boundary falls the same way. */
 static int eval_parity(lua_State *L, NaAttackCtx *ctx, const BYTE *w,
                        int pmx, int pmy, int step, int phase_not_opening,
-                       int tmx, int tmy, double min_lane) {
+                       int tmx, int tmy, double min_lane, int no_boat) {
     const double R   = ctx->cfg_standoff;
     const double pcx = (double)pmx + 0.5;
     const double pcy = (double)pmy + 0.5;
@@ -879,6 +882,10 @@ static int eval_parity(lua_State *L, NaAttackCtx *ctx, const BYTE *w,
         int base_key = my * MAP_W + mx;
         int tt = w[base_key] & TT_MASK;
         if (!ctx->passable[tt]) continue;
+        /* Knob STANDOFF_NO_WATER: no spot on a boat square (a shell fired
+         * from a boat stops on the first land square). River and deep sea
+         * are out above, whatever the pill health, as in the Lua sweep. */
+        if (no_boat && tt == ctx->t_boat) continue;
 
         /* ── LOS stamp ── */
         int stamp_idx = deg / 5;   /* stamps are always 5-deg spaced */
@@ -1279,13 +1286,15 @@ static int l_evaluate_pill_difficulty(lua_State *L) {
     load_self_contrib(L, ctx);
     double min_lane = luaL_optnumber(L, 8, 0.0);
     load_cov_excl(L, ctx);
+    /* Arg 10 (optional): knob STANDOFF_NO_WATER, skip boat squares. */
+    int no_boat = lua_toboolean(L, 10);
 
     /* Avoid looking up stamp_idx 0 for step_deg != 5 when stamps are 5-deg only */
     int step = (step_deg > 0) ? step_deg : 5;
 
     if (ctx->world_synced)
         return eval_parity(L, ctx, world, pmx, pmy, step, phase_not_opening, tmx, tmy,
-                           min_lane);
+                           min_lane, no_boat);
     return eval_legacy(L, ctx, world, pmx, pmy, step, phase_not_opening, tmx, tmy);
 }
 

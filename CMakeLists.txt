@@ -4615,6 +4615,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_shield_pill_cover.c
     # GoalHunter clear-aim test with the minimum clear lane, C next to Lua.
     tests/unit/test_gh_attack_lane_parity.c
+    # GoalHunter STANDOFF_NO_WATER: the C shield scan rule and C sweep next to Lua.
+    tests/unit/test_gh_standoff_water_parity.c
     # GoalHunter pill take v2 evaluator, C copy next to the Lua copy.
     tests/unit/test_gh_pt2_old_parity.c
     tests/unit/test_gh_pt2_v2_parity.c
@@ -6148,6 +6150,7 @@ set(_unit_test_names
     shield_outgoing_pill_blocks
     shield_pill_cover_walls
     gh_attack_lane_parity
+    gh_standoff_water_parity
     gh_pt2_old_parity
     gh_pt2_v2_parity
     gh_pt2_walk_jump

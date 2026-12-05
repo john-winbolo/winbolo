@@ -558,6 +558,7 @@ static const UnitTestEntry s_tests[] = {
     { "shield_outgoing_pill_blocks",             run_shield_outgoing_pill_blocks             },
     { "shield_pill_cover_walls",                 run_shield_pill_cover_walls                 },
     { "gh_attack_lane_parity",                   run_gh_attack_lane_parity                   },
+    { "gh_standoff_water_parity",                run_gh_standoff_water_parity                },
     { "gh_pt2_old_parity",                           run_gh_pt2_old_parity                           },
     { "gh_pt2_v2_parity",                            run_gh_pt2_v2_parity                            },
     { "gh_pt2_walk_jump",                            run_gh_pt2_walk_jump                            },

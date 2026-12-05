@@ -822,11 +822,18 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
       NUM, SDG,
       num_pill_blockers, PILL_WE,
       C.SHIELD_ADJ_FRIENDLY_PENALTY or 3,   -- arg 24: C mirror of the adjacency penalty
-      pill_hp_table, dead_pill_sq)          -- args 25/26: PILL_COVER_BY_HEALTH (nil = off)
+      pill_hp_table, dead_pill_sq,          -- args 25/26: PILL_COVER_BY_HEALTH (nil = off)
+      -- args 27..30: C.STANDOFF_NO_WATER, the C copy of standoff_terrain's
+      -- rule (false = off, no terrain read). scan_c skips a boat / deep sea
+      -- winner, and a river one while the pill health is above
+      -- STANDOFF_NO_WATER_PILL_HP; a river candidate it keeps ranks by its
+      -- total minus STANDOFF_RIVER_LOWHP_PENALTY.
+      C.STANDOFF_NO_WATER and true or false, ST.pill_hp(pill),
+      C.STANDOFF_NO_WATER_PILL_HP or 3, C.STANDOFF_RIVER_LOWHP_PENALTY or 150)
 
-    -- C.STANDOFF_NO_WATER: scan_c has no terrain test, so a C winner on a
-    -- boat / deep sea square (or river, pill not nearly dead) falls through to
-    -- the Lua path below, which skips those squares and crowns the next best.
+    -- C.STANDOFF_NO_WATER, belt and braces: scan_c applies the rule itself
+    -- (args 27..30), so this only fires on an older exe whose scan_c ignores
+    -- those args. Then the C winner falls through to the Lua path below.
     if r and r[1] ~= 0 and ST.skip(nil, "shield_scan_c", r[4], r[5], pill, nil) then
       r = nil
     end
