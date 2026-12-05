@@ -524,6 +524,14 @@ M.TURN_COST_PER_45  = 2
 -- (live_physics.wall_shoot_cost, sent from steering.lua M.steer).
 M.WALL_SHOOT_COST   = 30
 M.SHELL_RESERVE     = 0    -- let tank use all shells to break walls
+-- 2026-12-05: forest lane-clear shot (steering.lua, CAPTURE_FOREST_SHOT).
+-- true: fire only when the shell stops on forest first, from the pose now
+-- and each pose before the shoot key lands (fast_setup.LAG_TICKS engine
+-- ticks, with the turn key). A boat, wall, half wall, live pill or base
+-- that can be hit holds the shot (CAPTURE_FOREST_SHOT_HELD). The bug:
+-- shakedown_bcb bot0 tick 1661 shot its own boat to river. false: fire
+-- straight ahead with only the friendly-man check (2.2.1).
+M.FOREST_SHOT_FIRST_HIT = true
 
 -- Road-building pathfinding
 -- Terrain types worth building roads on (maps terrain type ??? tree cost)
@@ -8691,6 +8699,9 @@ M.ORDER_HINT_ESCORT_TILES = 3
 -- not match the constant it replaces.
 M.PRESETS = {
   keel = {
+    -- 2026-12-05: forest shot fires straight ahead with no first-hit test,
+    -- as before (FOREST_SHOT_FIRST_HIT comment).
+    FOREST_SHOT_FIRST_HIT = false,
     -- 2026-11-06: Lua collection after the think, in free time (GC_MODE
     -- comment); "auto" = the stock collector inside the think, as before.
     GC_MODE = "auto",
@@ -9815,6 +9826,9 @@ end
 -- here, in the same commit that adds the knob. test_preset_mast.lua checks
 -- the 2.2.1 defaults.
 M.PRESETS.mast = {
+  -- Added after 2.2.1 (2026-12-05): 2.2.1 fired the forest shot with no
+  -- first-hit test (FOREST_SHOT_FIRST_HIT comment).
+  FOREST_SHOT_FIRST_HIT             = false,
   -- In 2.2.1: the 2.2.1 default.
   CAPACITY_KILLED_AVOID             = 200,
   CAPACITY_KILLED_CUT               = 3,
