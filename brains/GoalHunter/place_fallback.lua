@@ -70,6 +70,21 @@ function M.clock(state, info)
   s.front = g ~= nil and g.kind == "place_pill_strategic"
             and not g._place_fallback and not g._place_fallback_panic
   if s.front then s.since = nil end
+  -- The low-armour clock (s.low_since): ticked here, on every real eval, not
+  -- in decide(). The state it times (armour and carry) is the tank's own, so
+  -- it must see a refuel or a placement even while decide() is not reached
+  -- (front goal running, attack_pill hold, spike reserve). Wall time from the
+  -- first low eval is then "continuously low": no gap pause is needed, as any
+  -- eval that sees armour > ARMOUR_LOW or carry < 2 resets it.
+  if carry >= 2 and (info.armour or 40) <= C.ARMOUR_LOW then
+    if not s.low_since then
+      s.low_since = state.tick or 0
+      print2(string.format("PLACE_FALLBACK_LOW_ARMOUR_WAIT t=%d armour=%d carry=%d wait_ticks=%d",
+        s.low_since, info.armour or 0, carry, C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS))
+    end
+  else
+    s.low_since = nil
+  end
 end
 
 -- Step and band from the clock: step 0 (front try), or step 1 with band N.
@@ -247,10 +262,14 @@ function M.decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, usable,
   if vote and vote.my_tiles(state, info) then return nil end
   local carry = info.carried_pills or 0
   local step, band, ft = M.step_of(state)
-  local low = (info.armour or 40) <= C.ARMOUR_LOW and carry >= 2
+  -- Low armour with >= 2 pills panics only after LOW_ARMOUR_TICKS of it
+  -- (clock() keeps s.low_since): refuel gets the first chance.
+  local low = s.low_since ~= nil
+              and now - s.low_since >= C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS
   if step == 0 and not low then return nil end
   if low then
-    local why = string.format("armour %d<=%d carry %d>=2", info.armour or 0, C.ARMOUR_LOW, carry)
+    local why = string.format("armour %d<=%d carry %d>=2 low since t=%d (wait %dt)",
+      info.armour or 0, C.ARMOUR_LOW, carry, s.low_since, C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS)
     local row = panic_row(state, world, info, tmx, tmy, "armour_low", band, ft)
     if row then
       log_line(state, 2, band, carry, ft, row.goal.mx, row.goal.my, why)

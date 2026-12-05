@@ -7,7 +7,7 @@
 --   * 10 s of no usable spot: step 1, band 2; band 2/4/6/8 every 5 s
 --   * the pick: closest to the front, the 5-tile enemy rule, pill range rule
 --   * a placement resets the clock
---   * step 2: band 8 with no tile, and armour <= 15 with 2 pills
+--   * step 2: band 8 with no tile, and armour <= 15 with 2 pills for 30 s
 --   * the focused spike reserve holds
 -- No engine: influence is a stub (x < 150 enemy -30, x >= 150 ours +20), so
 -- the front line is the x = 149 / 150 columns.
@@ -326,13 +326,75 @@ do
         LOG[#LOG])
   PLACEABLE = function() return true end
 
-  -- Armour 15 with 2 pills: panic at once (no 10 s wait).
+  -- Armour 15 with 2 pills: panic only after 1,500 ticks (30 s) of it
+  -- (Andrew 2026-12-05: give refuel a chance first). All placeable, so step
+  -- 1 has a tile and the band-8 panic never fires: the only panic row here
+  -- is the low-armour one.
+  check("LOW_ARMOUR_TICKS 1500", C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS == 1500,
+        C.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS)
+  local LA = { armour = 15, carry = 2 }
+  -- Run evals every 50 ticks; return the first panic row and its tick.
+  local function first_panic(st2, t_end, o)
+    while st2.tick < t_end do
+      st2.tick = st2.tick + 50
+      local rr = ev(st2, world(), o)
+      if rr and rr.goal._place_fallback_panic then return rr, st2.tick end
+    end
+    return nil
+  end
   LOG = {}
   st = new_state(30000)
-  r = ev(st, world(), { armour = 15, carry = 2 })
-  check("armour 15, carry 2: panic row at t=0", r and r.goal._place_forced and r.goal._place_fallback_panic and r.cost == 1, r)
-  check("  log why=armour", logged("^PLACE_FALLBACK t=30000 step=2 band=0 carry=2 front_fail_ticks=0 pick=%(160,131%) why=armour 15<=15 carry 2>=2") ~= nil,
+  r = ev(st, world(), LA)
+  check("armour 15, carry 2: no panic at t=0", r == nil, r)
+  check("  low clock started at 30000", st._pff and st._pff.low_since == 30000,
+        st._pff and st._pff.low_since)
+  check("  wait log once", count("^PLACE_FALLBACK_LOW_ARMOUR_WAIT t=30000 armour=15 carry=2 wait_ticks=1500$") == 1,
         LOG[#LOG])
+  local pr, pt = first_panic(st, 31500, LA)
+  check("  first panic at t=31500 (1,500 ticks)", pr and pt == 31500, pt)
+  check("  panic row cost 1, forced", pr and pr.cost == 1 and pr.goal._place_forced, pr)
+  check("  wait log still once", count("PLACE_FALLBACK_LOW_ARMOUR_WAIT") == 1, count("PLACE_FALLBACK_LOW_ARMOUR_WAIT"))
+  check("  fire log", logged("^PLACE_FALLBACK t=31500 step=2 band=8 carry=2 front_fail_ticks=1500 pick=%(160,131%) why=armour 15<=15 carry 2>=2 low since t=30000 %(wait 1500t%)$") ~= nil,
+        LOG[#LOG])
+  st.tick = st.tick + 50; ev(st, world(), LA)
+  check("  fire log once (edge-triggered)", count("why=armour") == 1, count("why=armour"))
+
+  -- Armour back above 15 resets the clock.
+  st = new_state(30000)
+  ev(st, world(), LA)
+  first_panic(st, 31000, LA)
+  st.tick = 31050
+  r = ev(st, world(), { armour = 16, carry = 2 })
+  check("armour 16 at 1,050 ticks: low clock reset", st._pff.low_since == nil, st._pff.low_since)
+  local _, pt2 = first_panic(st, 33000, LA)
+  check("  armour 15 again at 31100: panic at 32600, not 31500", pt2 == 32600, pt2)
+
+  -- Carry 1 resets the clock.
+  st = new_state(30000)
+  ev(st, world(), { armour = 15, carry = 3 })
+  first_panic(st, 31000, { armour = 15, carry = 3 })
+  st.tick = 31050
+  ev(st, world(), { armour = 15, carry = 1 })
+  check("carry 1 at 1,050 ticks: low clock reset", st._pff.low_since == nil, st._pff.low_since)
+  local pr3 = first_panic(st, 32000, { armour = 15, carry = 1 })
+  check("  carry 1 for 1,000 more ticks: no low-armour panic", pr3 == nil, pr3)
+
+  -- Refuel in between: armour 15 -> refuel to 40 -> shot down to 12. The
+  -- 30 s starts again from the new low.
+  st = new_state(30000)
+  ev(st, world(), LA)
+  first_panic(st, 30800, LA)
+  for _ = 1, 6 do st.tick = st.tick + 50; ev(st, world(), { armour = 40, carry = 2 }) end
+  check("refuel (armour 40): no low clock", st._pff.low_since == nil, st._pff.low_since)
+  st.tick = st.tick + 50
+  local relow = st.tick
+  ev(st, world(), { armour = 12, carry = 2 })
+  check("  low again at " .. relow, st._pff.low_since == relow, st._pff.low_since)
+  local _, pt4 = first_panic(st, relow + 2000, { armour = 12, carry = 2 })
+  check("  panic 1,500 ticks after the new low", pt4 == relow + 1500, pt4)
+  check("  two wait logs (one per low spell)", count("PLACE_FALLBACK_LOW_ARMOUR_WAIT") >= 2,
+        count("PLACE_FALLBACK_LOW_ARMOUR_WAIT"))
+
   st = new_state(30000)
   r = ev(st, world(), { armour = 15, carry = 1 })
   check("armour 15, carry 1: no panic", r == nil, r)
@@ -353,12 +415,13 @@ do
   check("  (reserved)", G.spike.vote.reserved(st) == true)
   local any = false
   ev(st)
-  while st.tick < 31500 do
+  while st.tick < 32000 do
     st.tick = st.tick + 50
     if ev(st, world(), { armour = 10 }) then any = true end
   end
-  check("spike reserve: no row for 1,500 ticks (even armour 10)", not any)
-  check("  no PLACE_FALLBACK log", logged("PLACE_FALLBACK") == nil, logged("PLACE_FALLBACK"))
+  check("spike reserve: no row for 2,000 ticks (even armour 10 past the 1,500 wait)", not any)
+  check("  no PLACE_FALLBACK pick / hold log", logged("^PLACE_FALLBACK t=") == nil
+        and logged("^PLACE_FALLBACK_HOLD") == nil, logged("PLACE_FALLBACK"))
   C.FOCUS_SPIKE_ALL_AGGRO, C.FOCUS_SPIKE_ADAPTIVE_SPOT, C.FOCUS_SPIKE_RULE, C.FOCUS_SPIKE_ENABLED = k1, k2, k3, k4
   -- An active attack_pill goal: the eval returns before the scan.
   st = new_state(30000)
