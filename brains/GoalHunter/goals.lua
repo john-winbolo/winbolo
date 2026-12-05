@@ -1037,7 +1037,8 @@ local function refuel_shape(info, state, now)
                * ((C.REFUEL_MINE_HOARD_BASE or 1.3) ^ mines_over - 1.0)
   end
   local _b        = info.base
-  local b_arm     = _b and (_b.armour or 0) or 0
+  -- C.REFUEL_BASE_USABLE_STOCK: the armour the base can give (steps).
+  local b_arm     = _b and U.base_info_usable_armour_steps(_b.armour) or 0
   local b_sh      = _b and (_b.shells or 0) or 0
   local min_stock = C.REFUEL_MIN_STOCK or 5
   local need_arm  = arm < arm_target
@@ -1149,7 +1150,7 @@ local function eval_refuel(state, world, info, tmx, tmy, boat, ammo)
   -- Block depleted bases
   if info.base then
     local base_useless = true
-    if info.armour < C.TANK_FULL_ARMOUR and (info.base.armour or 0) > 0 then base_useless = false end
+    if info.armour < C.TANK_FULL_ARMOUR and U.base_info_usable_armour_steps(info.base.armour) > 0 then base_useless = false end
     if info.shells < C.TANK_FULL_SHELLS and (info.base.shells or 0) > 0 then base_useless = false end
     if base_useless then
       U.set_blocked(state, U.mkey(tmx, tmy), state.tick + 200, "refuel_base_useless")
@@ -9395,6 +9396,20 @@ local function filter_refuel(obj, state, info)
     return { reason = "depleted",
              remaining = C.REFUEL_OBS_STALE - (now - obj.obs_tick) }
   end
+  -- C.REFUEL_BASE_USABLE_STOCK (rule 2b, U.refuel_base_no_usable_armour):
+  -- we need armour (below the armour target) and the base can give none
+  -- (10-14 raw armour gives nothing under classic rules), and it cannot
+  -- give shells we also need.  Same "depleted" reject, so a committed goal
+  -- is dropped and the tile gets REFUEL_DEPLETED_COOLDOWN (init.lua).
+  -- 20261205_115959_4_shakedown_bcb p1 t=77439: parked on base #15 at 12
+  -- armour, died at 0.
+  if obj.obs_tick
+     and U.refuel_base_no_usable_armour(obj,
+           info.armour < ((state and state.armour_target) or C.ARMOUR_LOW),
+           info.shells < ((state and state.shell_target) or C.SHELLS_LOW), now) then
+    return { reason = "depleted",
+             remaining = C.REFUEL_OBS_STALE - (now - obj.obs_tick) }
+  end
   -- Danger is NOT a reject: it's already folded into the path cost via
   -- REFUEL_DANGER_WEIGHT (score = travel + danger * weight), so a risky
   -- base just scores higher rather than dropping out of the pool. Hard-
@@ -9605,6 +9620,7 @@ local POOL_FILTERS = {
   [6] = filter_attack_pill,
   [7] = filter_attack_base,
 }
+M._filter_refuel = filter_refuel   -- unit tests (test_refuel_usable_stock.lua)
 
 -- =========================================================================
 -- capture_pill DIRECT-ROUTE probe
@@ -12813,7 +12829,7 @@ function M.build_eval_queue(state, world, info)
   -- Block depleted bases (side effect from eval_refuel)
   if needs_resupply and info.base then
     local base_useless = true
-    if info.armour < C.TANK_FULL_ARMOUR and (info.base.armour or 0) > 0 then base_useless = false end
+    if info.armour < C.TANK_FULL_ARMOUR and U.base_info_usable_armour_steps(info.base.armour) > 0 then base_useless = false end
     if info.shells < C.TANK_FULL_SHELLS and (info.base.shells or 0) > 0 then base_useless = false end
     if base_useless then
       U.set_blocked(state, U.mkey(tmx, tmy), now + 200, "refuel_base_useless")
@@ -13630,8 +13646,11 @@ function M.step_eval_queue(state, world, info)
       -- need_* anchored at LOW (not TANK_FULL) so supply_ratio=1 once the base
       -- can cover the minimum needed to escape the danger zone.
       local depletion_cost = 0
-      local obs_arm = obj.obs_armour or 90
-      local obs_sh  = obj.obs_shells or 90
+      -- C.REFUEL_BASE_USABLE_STOCK: what the base will actually give
+      -- (U.base_usable_armour: 12 raw armour gives 0, 20 gives 10), not
+      -- the raw stock.  Knob off: the raw numbers.
+      local obs_arm = U.base_usable_armour(obj.obs_armour or 90)
+      local obs_sh  = U.base_usable_shells(obj.obs_shells or 90)
       -- How much we need to reach the LOW threshold (not to top off)
       local need_arm = math.max(0, C.ARMOUR_LOW - info.armour)
       local need_sh  = math.max(0, C.SHELLS_LOW  - info.shells)
@@ -19004,7 +19023,7 @@ local function goal_selection(state, world, info, quiet)
   if _do_flee then
     if critical and info.base then
       local base_useless = true
-      if info.armour < C.TANK_FULL_ARMOUR and (info.base.armour or 0) > 0 then base_useless = false end
+      if info.armour < C.TANK_FULL_ARMOUR and U.base_info_usable_armour_steps(info.base.armour) > 0 then base_useless = false end
       if info.shells < C.TANK_FULL_SHELLS and (info.base.shells or 0) > 0 then base_useless = false end
       if base_useless then
         U.set_blocked(state, U.mkey(tmx, tmy), state.tick + 200, "refuel_base_useless")

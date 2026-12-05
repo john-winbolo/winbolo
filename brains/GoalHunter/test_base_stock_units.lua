@@ -119,13 +119,33 @@ do
         tostring(w1.bases[7].obs_armour) .. " vs " .. tostring(w2.bases[7].obs_armour))
 end
 
--- Raw 25 armour is 5 steps, at REFUEL_MIN_STOCK: the base is used, no markup.
+-- C.REFUEL_BASE_USABLE_STOCK on (the default): the rules count the armour
+-- the base can give (raw - 10 in steps of 5, util.lua base_usable_armour).
+-- Raw 35 gives 25 = 5 steps, at REFUEL_MIN_STOCK: used, no markup. Raw 25
+-- gives 15 = 3 steps: low_stock for an armour need.
 do
+  local w = new_world()
+  stock_event(w, 100, 7, 35, 40, 0)
+  local why, mult = U.refuel_base_verdict(w.bases[7], true, false, 110)
+  check("raw 35 (usable 25) is not skipped for an armour need", why == nil, why)
+  check("raw 35 has no low-stock markup", mult == 1.0, mult)
+  stock_event(w, 101, 7, 25, 40, 0)
+  check("raw 25 (usable 15) is low_stock for an armour need",
+        U.refuel_base_verdict(w.bases[7], true, false, 110) == "low_stock",
+        U.refuel_base_verdict(w.bases[7], true, false, 110))
+end
+
+-- Knob off (old rule): raw 25 armour is 5 steps, at REFUEL_MIN_STOCK: the
+-- base is used, no markup.
+do
+  local KNOB = C.REFUEL_BASE_USABLE_STOCK
+  C.REFUEL_BASE_USABLE_STOCK = false
   local w = new_world()
   stock_event(w, 100, 7, 25, 40, 0)
   local why, mult = U.refuel_base_verdict(w.bases[7], true, false, 110)
-  check("raw 25 is not skipped for an armour need", why == nil, why)
-  check("raw 25 has no low-stock markup", mult == 1.0, mult)
+  check("knob off: raw 25 is not skipped for an armour need", why == nil, why)
+  check("knob off: raw 25 has no low-stock markup", mult == 1.0, mult)
+  C.REFUEL_BASE_USABLE_STOCK = KNOB
 end
 
 -- Raw 24 is 4 steps: not skipped when shells are needed too and the base

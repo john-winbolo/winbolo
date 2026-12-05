@@ -486,6 +486,18 @@ M.REFUEL_ENEMY_TANK_RANGE        = 40   -- tiles: hostile tank counts toward com
 M.REFUEL_MAX_ENEMY_TANKS_COUNTED = 2    -- cap on tanks counted in combat target
 M.REFUEL_DEPLETION_PENALTY = 80   -- max penalty for a base that can't get us above LOW thresholds
 M.REFUEL_OBS_STALE = 500  -- ignore observed stock older than this many ticks (base regenerates)
+-- REFUEL_BASE_USABLE_STOCK (bug fix 2026-12-05, debug session
+-- 20261205_115959_4_shakedown_bcb player 1 brain tick 77439): count a base's
+-- stock as what the engine will hand out, not what it holds.  bases.c
+-- basesRefueling gives armour only while base armour - base_armour_give (5)
+-- >= base_min_armour (10), so 10-14 armour gives none and 20 gives 10.
+-- HELM sat on its own base #15 holding 12-13 armour, gained nothing, and
+-- died at 0 armour (28 deaths over two Bob's Country Bunker games).  Used
+-- by the refuel score (supply_ratio), the refuel base rules (util.lua),
+-- a new reject when armour is the need and the base gives none, and the
+-- on-base leave checks.  false = raw stock (old rule); false in
+-- PRESETS.mast and PRESETS.keel.
+M.REFUEL_BASE_USABLE_STOCK = true
 -- Low-stock markup (author, 2026-09-03): a base that gets PAST the low_stock
 -- reject (it can supply at least one thing we need) but whose observed stock
 -- of a resource we DO need is below REFUEL_MIN_STOCK is 10% dearer for each
@@ -9518,6 +9530,8 @@ M.PRESETS = {
     TREPAIR_REACH_CHECK = false,
     -- 2026-12-05: a refuel base a live pill reaches only cost more (old rule).
     REFUEL_PADHIT_REJECT = false,
+    -- 2026-12-05: a base's raw stock counted, even armour it cannot give (old rule).
+    REFUEL_BASE_USABLE_STOCK = false,
     -- 2026-12-05: the wsim re-sort could undo a hysteresis stick (old rule).
     HYST_STICK_HOLDS = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
@@ -10075,6 +10089,7 @@ M.PRESETS.mast = {
   LGM_TRIP_REAL_START               = false,  -- 2.2.1: lgm_trip walked only from the centre of the tank's square
   TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach
   REFUEL_PADHIT_REJECT              = false,  -- 2.2.1: a refuel base a live pill reaches only cost more
+  REFUEL_BASE_USABLE_STOCK          = false,  -- 2.2.1: a base's raw stock counted, even armour it cannot give
   HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15

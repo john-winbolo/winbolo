@@ -447,6 +447,7 @@ end
 -- ("function too long for return fixup"), and a call per site does not fit.
 function M.note_info(world, info)
   info.gun_angle = M.gun_angle(info)
+  M.note_base_give_rules(info)   -- usable base stock (C.REFUEL_BASE_USABLE_STOCK)
   return M.note_shell_rules(world, info)
 end
 
@@ -1054,11 +1055,80 @@ function M.base_armour_raw_from_info(steps, prev_raw)
   return steps * BASE_ARMOUR_STEP
 end
 
+-- ---- USABLE BASE STOCK (C.REFUEL_BASE_USABLE_STOCK) ---------------------
+-- A base does not hand out all it holds.  bases.c basesRefueling gives one
+-- stock to a tank only while
+--     base_stock - base_<stock>_give >= base_min_<stock>
+-- and then moves at most base_<stock>_give of it.  Classic rules
+-- (internal/bases.h): armour min 10, give 5; shells min 0, give 1.  So a
+-- base holding 10-14 armour gives NO armour at all, and one holding 20
+-- gives 10 (20 -> 15 -> 10, then 10 - 5 < 10 stops it).  Usable stock is
+--     give * floor((raw - min) / give)   for raw >= min, else 0
+-- (a full give each refuel; a tank a little short of full takes less, which
+-- only leaves the base more).  Shells under classic rules: usable = raw.
+--
+-- Bug (2026-12-05, debug session 20261205_115959_4_shakedown_bcb, player 1,
+-- brain tick 77439): HELM parked on its own base #15 holding 12-13 armour,
+-- read it as 13 armour to give, gained nothing, and died at 0 armour to a
+-- pill.  28 deaths over two Bob's Country Bunker games.
+--
+-- info.rules has no base_min_* / base_*_give today (braincore.c rule list);
+-- when it does, note_base_give_rules reads them, else the classic numbers.
+-- false = the old rule: every unit the base holds counts (raw stock).
+local BASE_GIVE = { min_arm = 10, give_arm = 5, min_sh = 0, give_sh = 1 }
+M._BASE_GIVE = BASE_GIVE   -- unit tests
+
+function M.note_base_give_rules(info)
+  local r = info and info.rules
+  local function num(v, dflt, lo)
+    if type(v) == "number" and v >= lo then return v end
+    return dflt
+  end
+  BASE_GIVE.min_arm  = num(r and r.base_min_armour,  10, 0)
+  BASE_GIVE.give_arm = num(r and r.base_armour_give,  5, 1)
+  BASE_GIVE.min_sh   = num(r and r.base_min_shells,   0, 0)
+  BASE_GIVE.give_sh  = num(r and r.base_shells_give,  1, 1)
+end
+
+local function usable_stock(raw, min, give)
+  raw = raw or 0
+  if raw - give < min then return 0 end
+  return give * math.floor((raw - min) / give)
+end
+
+-- Raw base armour -> the raw armour the engine will hand out.  Knob off:
+-- the raw number, as before.
+function M.base_usable_armour(raw)
+  if not C.REFUEL_BASE_USABLE_STOCK then return raw or 0 end
+  return usable_stock(raw, BASE_GIVE.min_arm, BASE_GIVE.give_arm)
+end
+
+-- Raw base shells -> the shells the engine will hand out.
+function M.base_usable_shells(raw)
+  if not C.REFUEL_BASE_USABLE_STOCK then return raw or 0 end
+  return usable_stock(raw, BASE_GIVE.min_sh, BASE_GIVE.give_sh)
+end
+
+-- info.base.armour (steps of five) -> usable armour in the same steps.
+-- The steps are turned back to raw as steps * 5, the lowest raw for that
+-- reading; under classic rules (min and give both multiples of five) every
+-- raw with that reading has the same usable stock, so this is exact there.
+function M.base_info_usable_armour_steps(steps)
+  if not C.REFUEL_BASE_USABLE_STOCK then return steps or 0 end
+  return M.base_armour_steps(M.base_usable_armour(M.base_armour_raw_from_info(steps)))
+end
+
+-- Usable armour of a world.bases entry, in steps of five (the unit
+-- REFUEL_MIN_STOCK counts armour in).
+local function obs_usable_arm_steps(b)
+  return M.base_armour_steps(M.base_usable_armour(b.obs_armour))
+end
+
 -- Rule 1.  True when the base is seen holding 0 of everything we need.
 function M.refuel_base_empty(b, need_a, need_s)
   if not b.obs_tick then return false end
-  local has_a = M.base_armour_steps(b.obs_armour) > 0
-  local has_s = (b.obs_shells or 0) > 0
+  local has_a = obs_usable_arm_steps(b) > 0
+  local has_s = M.base_usable_shells(b.obs_shells) > 0
   return not ((need_a and has_a) or (need_s and has_s))
 end
 
@@ -1068,8 +1138,27 @@ function M.refuel_base_low_stock(b, need_a, need_s, now)
   if not (b.obs_tick and now > 0 and (now - b.obs_tick) < C.REFUEL_OBS_STALE) then
     return false
   end
-  if need_a and M.base_armour_steps(b.obs_armour) >= C.REFUEL_MIN_STOCK then return false end
-  if need_s and (b.obs_shells or 0) >= C.REFUEL_MIN_STOCK then return false end
+  if need_a and obs_usable_arm_steps(b) >= C.REFUEL_MIN_STOCK then return false end
+  if need_s and M.base_usable_shells(b.obs_shells) >= C.REFUEL_MIN_STOCK then return false end
+  return true
+end
+
+-- Rule 2b (C.REFUEL_BASE_USABLE_STOCK).  True when we need armour, a fresh
+-- observation shows the base can give none (usable armour 0, see
+-- base_usable_armour), and it cannot give us shells we also need.  Rule 2
+-- passes such a base whenever any one needed stock is high, so a base with
+-- 13 armour and 70 shells won the refuel for a tank short of armour only
+-- and the tank sat on it gaining nothing.  A base we need for shells too
+-- still passes (it is scored on what it can give); one we need only for
+-- shells is never rejected here.  need_a / need_s should be the refuel
+-- reasons (below the armour / shell targets), not "below full".
+function M.refuel_base_no_usable_armour(b, need_a, need_s, now)
+  if not C.REFUEL_BASE_USABLE_STOCK or not need_a then return false end
+  if not (b.obs_tick and now > 0 and (now - b.obs_tick) < C.REFUEL_OBS_STALE) then
+    return false
+  end
+  if M.base_usable_armour(b.obs_armour) > 0 then return false end
+  if need_s and M.base_usable_shells(b.obs_shells) > 0 then return false end
   return true
 end
 
@@ -1093,11 +1182,11 @@ function M.refuel_base_low_mult(b, need_a, need_s, now)
   d.need_arm = need_a and true or false
   d.need_sh  = need_s and true or false
   local mult = 1.0
-  if d.need_arm and M.base_armour_steps(b.obs_armour) < C.REFUEL_MIN_STOCK then
+  if d.need_arm and obs_usable_arm_steps(b) < C.REFUEL_MIN_STOCK then
     d.low_arm = true
     mult = mult * (C.REFUEL_LOW_ARMOUR_MULT or 1.0)
   end
-  if d.need_sh and (b.obs_shells or 0) < C.REFUEL_MIN_STOCK then
+  if d.need_sh and M.base_usable_shells(b.obs_shells) < C.REFUEL_MIN_STOCK then
     d.low_sh = true
     mult = mult * (C.REFUEL_LOW_SHELLS_MULT or 1.0)
   end
@@ -1109,6 +1198,7 @@ end
 function M.refuel_base_verdict(b, need_a, need_s, now)
   if M.refuel_base_empty(b, need_a, need_s) then return "empty" end
   if M.refuel_base_low_stock(b, need_a, need_s, now) then return "low_stock" end
+  if M.refuel_base_no_usable_armour(b, need_a, need_s, now) then return "low_stock" end
   local mult, d = M.refuel_base_low_mult(b, need_a, need_s, now)
   return nil, mult, d
 end
