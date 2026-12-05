@@ -1385,6 +1385,22 @@ M.HAUL_SHELL_SPLIT = true
 -- bot1 t=8909..9574: held in aim on anger ~1.0, enemy tank shot it 20->0, no
 -- haul. Log: AIM_HOLD. false = the old rule. KEEL / MAST: false.
 M.HAUL_SPLIT_AIM_HOLD_EARLIER = true
+-- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
+-- THIS take cut the aim block's anger cool-down wait (attack.lua
+-- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
+-- standing wall (building / half building) + AIM_COOL_PILL_POINTS per live
+-- friendly / allied pill on the take's blocker squares (the shield scan's
+-- chosen aim and the wall build queue), counted each tick. frac = min(1,
+-- points / AIM_COOL_FULL_POINTS); the hold opens when anger <= 0.65 +
+-- (start - 0.65) * frac, start = pill anger when the hold began. 15+ points =
+-- no anger wait. The quick_repair first_hold wait does not change. Debug
+-- session 20261205_025622_1_helm_vs_mast_bcb bot1: held 665 ticks behind a
+-- built blocker pill on a 3-hp pill, killed by a tank. Log: AIM_COOL.
+-- false = the old 0.65 gate. KEEL / MAST: false.
+M.PT2_AIM_COOL_BY_BLOCKERS = true
+M.AIM_COOL_WALL_POINTS = 5
+M.AIM_COOL_PILL_POINTS = 15
+M.AIM_COOL_FULL_POINTS = 15
 -- AIM_FLOAT_ANGLE (Andrew, 2026-12-05): bug fix, use the engine's float gun
 -- angle (info.tank_angle) in every heading check; info.direction is floored.
 -- U.gun_angle(info) gives the angle every aim check uses: the float with the
@@ -9359,6 +9375,8 @@ M.PRESETS = {
     HAUL_SHELL_SPLIT = false,
     -- 2026-12-05: aim holding on anger / first repair is past the point of no return (old rule).
     HAUL_SPLIT_AIM_HOLD_EARLIER = false,
+    -- 2026-12-05: blockers do not cut the anger cool-down wait (old 0.65 gate).
+    PT2_AIM_COOL_BY_BLOCKERS = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
@@ -9909,6 +9927,7 @@ M.PRESETS.mast = {
   HAUL_ONE_PILL_BRAVE               = false,  -- 2.2.1: 1 pill aboard hauled on any pill stamp
   HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
+  PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot

@@ -920,6 +920,78 @@ function M.current_blocker_tiles(state, world)
   return out or _EMPTY
 end
 
+-- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05): the blockers of THIS take
+-- that stand now. The take's blocker squares are the chosen aim of its shield
+-- scan (aim.blockers: walls and friendly pills already on the firing line;
+-- aim.potential_blockers: the squares it builds on; the two lists never share
+-- a square). With no chosen aim, the wall build queue (goal._wall_build_list,
+-- a copy of potential_blockers) is read instead. A live (health > 0) friendly
+-- or allied pill on a square is a pill, else a building / half building is a
+-- wall. Reads the existing lists only: no pathfinding, no LOS, no tables.
+-- Returns walls, pills, points (AIM_COOL_WALL_POINTS per wall +
+-- AIM_COOL_PILL_POINTS per pill).
+local function aim_cool_square(world, b)
+  if not b or not b.mx or not b.my then return 0, 0 end
+  local lst = world and world.pill_at and world.pill_at[b.my * 256 + b.mx]
+  for j = 1, lst and #lst or 0 do
+    local p = lst[j].pill
+    if p and (p.owner == "friendly" or p.owner == "allied")
+       and not p.in_tank and not p.carrier and (p.health or 0) > 0 then
+      return 0, 1
+    end
+  end
+  local tt = U.ttype(b.mx, b.my)
+  if tt == C.T_BUILDING or tt == C.T_HALFBUILD then return 1, 0 end
+  return 0, 0
+end
+local function aim_cool_list(world, list, walls, pills)
+  for i = 1, list and #list or 0 do
+    local w1, p1 = aim_cool_square(world, list[i])
+    walls, pills = walls + w1, pills + p1
+  end
+  return walls, pills
+end
+function M.aim_cool_points(goal, world)
+  local walls, pills = 0, 0
+  local w = goal and goal._shield_scan and goal._shield_scan.best
+  local aim = w and w.best_aim_idx and w.aims and w.aims[w.best_aim_idx] or nil
+  if aim then
+    walls, pills = aim_cool_list(world, aim.blockers, walls, pills)
+    walls, pills = aim_cool_list(world, aim.potential_blockers, walls, pills)
+  elseif goal then
+    walls, pills = aim_cool_list(world, goal._wall_build_list, walls, pills)
+  end
+  local points = walls * (C.AIM_COOL_WALL_POINTS or 5) + pills * (C.AIM_COOL_PILL_POINTS or 15)
+  return walls, pills, points
+end
+
+-- PT2_AIM_COOL_BY_BLOCKERS: the aim block's anger cool-down gate, called
+-- only while anger > 0.65 would hold. frac = min(1, points / full); the hold
+-- goes on while anger > 0.65 + (start - 0.65) * frac, where start = the pill
+-- anger when this hold began (goal._aim_cool.start; a hold not seen for over
+-- 2 ticks starts again; goal._aim_cool is one table per goal, made on the
+-- first hold and reused; the aim block ends a hold with ac.tick = nil). Recomputed every tick, so a lost blocker
+-- raises the wait again. AIM_COOL log line when the points change. Returns
+-- true to hold.
+function M.aim_cool_hold(goal, world, anger, now)
+  local ac = goal._aim_cool
+  if not ac then
+    ac = {}
+    goal._aim_cool = ac
+  end
+  if not ac.tick or now - ac.tick > 2 then
+    ac.start, ac.points = anger, nil
+  end
+  ac.tick = now
+  local walls, pills, points = M.aim_cool_points(goal, world)
+  local frac = math.min(1, points / math.max(1, C.AIM_COOL_FULL_POINTS or 15))
+  local need = 0.65 + (ac.start - 0.65) * frac
+  if ac.points ~= points then
+    ac.points = points
+  end
+  return anger > need
+end
+
 -- PT2_BLOCKER_MARK (Nov 24, owner's yes: "if a bot is using a built pill as
 -- a blocker it needs to communicate that"). The take blocker TILES this bot
 -- broadcasts (pblk) and marks _in_use (init.lua), so reposition (ours and
@@ -8988,7 +9060,14 @@ local function update_attack_substate_body(goal, state, world, info)
       -- CHARGE NOW: no wait for the pill to cool. Pill take v2's finish
       -- (PT2_FINISH_NO_COVER_MAX_ANGER) picked this spot for a 1-health
       -- pill at up to that anger: no wait either.
-      if anger > 0.65 and not goal._charge_now and not (goal._pt2 and goal._pt2.finish) then
+      -- PT2_AIM_COOL_BY_BLOCKERS: standing blockers of this take cut the
+      -- wait (M.aim_cool_hold); the hold's start ends when the hold ends.
+      local _cool_hold = anger > 0.65 and not goal._charge_now and not (goal._pt2 and goal._pt2.finish)
+      if _cool_hold and C.PT2_AIM_COOL_BY_BLOCKERS then
+        _cool_hold = M.aim_cool_hold(goal, world, anger, now)
+      end
+      if not _cool_hold and goal._aim_cool then goal._aim_cool.tick = nil end
+      if _cool_hold then
         goal.aim_tick = now
         -- HAUL_SPLIT_AIM_HOLD_EARLIER: holding = an earlier take step.
         if C.HAUL_SPLIT_AIM_HOLD_EARLIER then require("goals").aim_hold_mark(goal, "anger", now, pill, info) end
