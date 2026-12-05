@@ -300,7 +300,26 @@ local function get_formula_inner(e)
                               tostring(e._pad_pill), e._pad_dist or 0, _pad_thresh))
         or string.format(" padhit{#%s reaches: %.1f <= %.2f}",
                          tostring(e._pad_pill), e._pad_dist or 0, _pad_thresh))
-      if e._pad_safe then
+      if e._park_safe then
+        -- C.REFUEL_PAD_PARK (goals.lua refuel_pad_park_pass): the pills that
+        -- reach this tile reach only part of it, and the tank parks out of
+        -- their range, so the pad is priced as one no pill reaches.
+        _pad_token = string.format(" parksafe{park (%.2f,%.2f) margin %.2f}",
+                                   e._park_tx or 0, e._park_ty or 0, e._park_margin or 0)
+        _d_danger = _d_danger .. string.format(
+          " -- PARK SAFE: every pill that reaches this base tile reaches only "
+          .. "part of it (tile-centre distance between %.0f[PILL_FIRE_RANGE] -/+ "
+          .. "%.4f[REFUEL_PAD_TANK_OFFSET]), and the park point (%.2f,%.2f), "
+          .. "%.2f[REFUEL_PARK_EDGE_MARGIN] tiles or more inside the tile edges, "
+          .. "is %.2f tiles past fire range of the nearest of them (> "
+          .. "%.2f[REFUEL_PARK_MARGIN]). The tank parks there, so the whole PILL "
+          .. "layer (%.1f) was REMOVED from threat.at() and danger_val is the "
+          .. "TANK-layer remainder %.1f (REFUEL_PAD_PARK).",
+          C.PILL_FIRE_RANGE or 8, C.REFUEL_PAD_TANK_OFFSET or 0.7071,
+          e._park_tx or 0, e._park_ty or 0, C.REFUEL_PARK_EDGE_MARGIN or 0.15,
+          e._park_margin or 0, C.REFUEL_PARK_MARGIN or 0.15,
+          e._pad_removed or 0, e._dv or 0)
+      elseif e._pad_safe then
         _d_danger = _d_danger .. string.format(
           " -- PAD SAFE: %s, so the whole PILL layer (%.1f) was REMOVED from "
           .. "threat.at() and danger_val is the TANK-layer remainder %.1f. "
@@ -323,6 +342,15 @@ local function get_formula_inner(e)
           .. "(no fractional scaling -- we do not pick where on the tile we stop).",
           tostring(e._pad_pill), e._pad_dist or 0,
           C.PILL_FIRE_RANGE or 8, C.REFUEL_PAD_TANK_OFFSET or 0.7071, _pad_thresh)
+        -- C.REFUEL_PAD_PARK looked for a safe park point and found none.
+        if e._park_cls == "full" then
+          _d_danger = _d_danger .. " REFUEL_PAD_PARK: a pill covers the whole tile, no park point."
+        elseif e._park_cls == "partial" then
+          _d_danger = _d_danger .. string.format(
+            " REFUEL_PAD_PARK: no park point on the tile is more than "
+            .. "%.2f[REFUEL_PARK_MARGIN] past fire range (best %.2f).",
+            C.REFUEL_PARK_MARGIN or 0.15, e._park_margin or 0)
+        end
       end
     end
     local _d_stale   = fmt_stale_detail(e._age, e._stale)
@@ -3093,6 +3121,8 @@ M.C_NAMES = {
   "REFUEL_MIN_STOCK",
   "REFUEL_OBS_STALE",
   "REFUEL_PAD_TANK_OFFSET",
+  "REFUEL_PARK_EDGE_MARGIN",
+  "REFUEL_PARK_MARGIN",
   "REFUEL_SHARE_LOCAL_K",
   "REFUEL_SHARE_LOCAL_TILES",
   "REFUEL_SHARE_RATIO_K",

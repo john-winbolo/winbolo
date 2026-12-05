@@ -1203,6 +1203,136 @@ function M.refuel_base_verdict(b, need_a, need_s, now)
   return nil, mult, d
 end
 
+-- =========================================================================
+-- REFUEL PAD PARK (C.REFUEL_PAD_PARK, Andrew 2026-12-05).  Chew Toy 3 bot0
+-- t=5400: bases #11 and #12 sat 8.5 / 8.6 tiles from a neutral pill, so the
+-- pad-reach test called them hit (one corner of each tile was in range) and
+-- the tank drove 28 tiles to base #10.  The engine fires when the euclidean
+-- distance from the PILL tile centre to the TANK world position is <= 8.0
+-- tiles, and the engine refuels anywhere on the base tile, so a tank that
+-- parks in the far part of the tile is not shot at all.
+--
+-- Per live hostile/neutral pill (the refuel_pad_pill_reach filter), with
+-- d = tile-centre distance in tiles:
+--   d >  PILL_FIRE_RANGE + REFUEL_PAD_TANK_OFFSET  -- cannot reach the tile
+--   d <= PILL_FIRE_RANGE - REFUEL_PAD_TANK_OFFSET  -- covers the whole tile
+--   otherwise                                      -- partial
+-- Only a base whose reaching pills are ALL partial gets the detail pass: a
+-- 5x5 grid of park points, REFUEL_PARK_EDGE_MARGIN tiles in from the tile
+-- edges.  A point is safe when every partial pill is more than
+-- PILL_FIRE_RANGE + REFUEL_PARK_MARGIN tiles from it.  The pick is the point
+-- whose NEAREST partial pill is farthest away (first in scan order on a tie).
+--
+-- Returns ONE reused result table (no allocation per call); read it before
+-- the next call.  Fields:
+--   cls     "none" | "partial" | "full"
+--   safe    true when cls == "partial" and a safe point exists
+--   tx, ty  the park point in tiles (absolute, fractional); wx, wy in wu
+--   margin  best point's nearest-pill distance - PILL_FIRE_RANGE (tiles),
+--           for the best point whether or not it is safe (nil if not run)
+--   n, ids[], ds[], pmx[], pmy[]  the partial pills, sorted by id
+--   full_id, full_d  the nearest full-cover pill (cls "full"), else nil
+-- =========================================================================
+local PARK_R = { cls = "none", safe = false, n = 0,
+                 ids = {}, ds = {}, pmx = {}, pmy = {} }
+function M.refuel_pad_park(world, mx, my)
+  local R = PARK_R
+  R.cls, R.safe, R.n = "none", false, 0
+  R.tx, R.ty, R.wx, R.wy, R.margin = nil, nil, nil, nil, nil
+  R.full_id, R.full_d = nil, nil
+  local fire = C.PILL_FIRE_RANGE or 8
+  local off  = C.REFUEL_PAD_TANK_OFFSET or 0.7071
+  local hi, lo = fire + off, fire - off
+  local ids, ds, pmx, pmy = R.ids, R.ds, R.pmx, R.pmy
+  local n = 0
+  local pills = world and world.pills
+  if pills then
+    for id, p in pairs(pills) do
+      if (p.owner == "hostile" or p.owner == "neutral")
+         and (p.health or 0) > 0
+         and not p.in_tank and not p.carrier and not p._synth_carry then
+        local d = M.edist(p.mx, p.my, mx, my)
+        if d <= lo then
+          if R.full_id == nil or d < R.full_d
+             or (d == R.full_d and id < R.full_id) then
+            R.full_id, R.full_d = id, d
+          end
+        elseif d <= hi then
+          -- insertion by id, so logs and sums are the same in every replay
+          n = n + 1
+          local i = n
+          while i > 1 and ids[i - 1] > id do
+            ids[i], ds[i], pmx[i], pmy[i] = ids[i - 1], ds[i - 1], pmx[i - 1], pmy[i - 1]
+            i = i - 1
+          end
+          ids[i], ds[i], pmx[i], pmy[i] = id, d, p.mx, p.my
+        end
+      end
+    end
+  end
+  R.n = n
+  if R.full_id ~= nil then R.cls = "full"; return R end
+  if n == 0 then return R end
+  R.cls = "partial"
+  local e    = C.REFUEL_PARK_EDGE_MARGIN or 0.15
+  local need = fire + (C.REFUEL_PARK_MARGIN or 0.15)
+  local step = (1 - 2 * e) / 4
+  local best_m, bx, by = -math.huge, nil, nil
+  for j = 0, 4 do
+    local py = my + e + step * j
+    for i = 0, 4 do
+      local px = mx + e + step * i
+      local m = math.huge
+      for k = 1, n do
+        local dx, dy = px - (pmx[k] + 0.5), py - (pmy[k] + 0.5)
+        local dd = math.sqrt(dx * dx + dy * dy)
+        if dd < m then m = dd end
+      end
+      if m > best_m then best_m, bx, by = m, px, py end
+    end
+  end
+  R.tx, R.ty, R.margin = bx, by, best_m - fire
+  R.wx = math.floor(bx * 256 + 0.5)
+  R.wy = math.floor(by * 256 + 0.5)
+  R.safe = best_m > need
+  return R
+end
+
+-- Debug text for one refuel_pad_park result (debug logs only).
+function M.refuel_park_desc(R)
+  local parts = {}
+  if R.full_id ~= nil then
+    parts[#parts + 1] = string.format("#%s full %.2f", tostring(R.full_id), R.full_d)
+  end
+  for k = 1, R.n do
+    parts[#parts + 1] = string.format("#%s %.2f", tostring(R.ids[k]), R.ds[k])
+  end
+  local s = R.cls .. "{" .. table.concat(parts, ", ") .. "}"
+  if R.cls == "partial" then
+    if R.safe then
+      s = s .. string.format(" park (%.2f,%.2f) margin %.2f > %.2f",
+        R.tx, R.ty, R.margin, C.REFUEL_PARK_MARGIN or 0.15)
+    else
+      s = s .. string.format(" no safe point (best (%.2f,%.2f) margin %.2f <= %.2f)",
+        R.tx, R.ty, R.margin, C.REFUEL_PARK_MARGIN or 0.15)
+    end
+  end
+  return s
+end
+
+-- Is world point (wx, wy) out of fire range + REFUEL_PARK_MARGIN of every
+-- pill in the flat list pills = { mx1, my1, mx2, my2, ... }?  Steering's
+-- "parked in the safe part of the base" test.
+function M.refuel_park_clear(pills, wx, wy)
+  local need = ((C.PILL_FIRE_RANGE or 8) + (C.REFUEL_PARK_MARGIN or 0.15)) * 256
+  for k = 1, #pills, 2 do
+    local dx = wx - (pills[k] * 256 + 128)
+    local dy = wy - (pills[k + 1] * 256 + 128)
+    if dx * dx + dy * dy <= need * need then return false end
+  end
+  return true
+end
+
 -- Live game rules -> physics constants (see live_physics.lua). Reached
 -- through U so Brain.think needs no new upvalue.
 M.live_physics = require("live_physics")

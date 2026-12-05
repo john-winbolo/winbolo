@@ -4394,6 +4394,58 @@ end
 -- a thin wrapper around it so there is ONE place every key leaves the module,
 -- whichever of the many `return`s inside produced it. See the
 -- C.CLIFF_STOP_MASK_ALL_GOALS block down there.
+-- C.REFUEL_PAD_PARK: where on the refuel base tile to park.  Called only
+-- while the tank is ON the goal base tile.  The first call for a goal object
+-- (and base) runs U.refuel_pad_park and stores the result on the goal, so it
+-- is stable for the goal's life: goal.park_wx/park_wy (wu), park_tx/park_ty
+-- (tiles), park_margin, park_pills (flat mx,my list of the partial pills).
+-- A base with no partial-only safe point gets no park point: nil, and the
+-- branch brakes on the tile as before.  Returns the world point to drive to
+-- while the tank is NOT yet out of every partial pill's range + margin; nil
+-- once it is (brake there).  One REFUEL_PARKED line per arrival.
+function M.refuel_park_target(state, world, info, goal)
+  local key = goal.my * 256 + goal.mx
+  if goal._park_key ~= key then
+    goal._park_key = key
+    goal._park_arrived = nil
+    local R = U.refuel_pad_park(world, goal.mx, goal.my)
+    if R.cls == "partial" and R.safe then
+      goal.park_wx, goal.park_wy = R.wx, R.wy
+      goal.park_tx, goal.park_ty, goal.park_margin = R.tx, R.ty, R.margin
+      local pl = {}
+      for k = 1, R.n do
+        pl[#pl + 1] = R.pmx[k]; pl[#pl + 1] = R.pmy[k]
+      end
+      goal.park_pills = pl
+    else
+      goal.park_wx, goal.park_wy, goal.park_pills = nil, nil, nil
+      goal.park_tx, goal.park_ty, goal.park_margin = nil, nil, nil
+    end
+    if BRAIN_DEBUG_MODE then
+      print2(string.format("REFUEL_PARK_SET t=%d base (%d,%d) %s",
+        state.tick or 0, goal.mx, goal.my,
+        goal.park_wx and string.format("park (%.2f,%.2f) margin %.2f",
+                                       goal.park_tx, goal.park_ty, goal.park_margin)
+                     or ("no park point (" .. U.refuel_park_desc(R) .. "), centre rule")))
+    end
+  end
+  if not goal.park_wx then return nil end
+  if U.refuel_park_clear(goal.park_pills, info.tankx, info.tanky) then
+    if not goal._park_arrived then
+      goal._park_arrived = true
+      if BRAIN_DEBUG_MODE then
+        print2(string.format("REFUEL_PARKED t=%d base (%d,%d) tank (%.2f,%.2f) park (%.2f,%.2f) margin %.2f speed %d",
+          state.tick or 0, goal.mx, goal.my, info.tankx / 256, info.tanky / 256,
+          goal.park_tx, goal.park_ty, goal.park_margin, info.speed or 0))
+      end
+    end
+    return nil
+  end
+  -- Out of the safe part (not there yet, or coasted out): aim again.
+  goal._park_arrived = nil
+  return goal.park_wx, goal.park_wy
+end
+
 local function steer_core(state, world, info, goal)
   local _t_steer_start = BRAIN_PROFILE and clock_us() or 0
   local _t_phase = _t_steer_start
@@ -5183,6 +5235,22 @@ local function steer_core(state, world, info, goal)
           viz.line("pf_destination", nav_mx + 0.5, nav_my + 0.5, ngx, ngy, 100, 0, 140, 220)
           viz.circle("pf_destination", ngx, ngy, 0.25, 100, 0, 140, 220)
         end
+      end
+    elseif C.REFUEL_PAD_PARK and goal.substate ~= "wait_for_ally" then
+      -- On the base tile.  C.REFUEL_PAD_PARK: when only part of the tile is
+      -- in pill range, drive to the safe park point inside it (same shape as
+      -- the generic "on the destination tile, steer to the point" step);
+      -- once out of range + REFUEL_PARK_MARGIN of every partial pill,
+      -- move_dir stays nil and the tank brakes.  The engine refuels anywhere
+      -- on the tile, so the refuel timer keeps running while it moves.
+      local pwx, pwy = M.refuel_park_target(state, world, info, goal)
+      if pwx then
+        move_dir    = U.aim_at(info.tankx, info.tanky, pwx, pwy)
+        target_dist = U.wdist(info.tankx, info.tanky, pwx, pwy)
+        goal_dist   = target_dist
+        -- Read by the next-goal lookahead below: no swerve to the next goal
+        -- while we drive to the park point on this tile.
+        goal._park_steer_tick = state.tick
       end
     end
 
@@ -6055,7 +6123,8 @@ local function steer_core(state, world, info, goal)
     local nav_corr = correction
     local lookahead_active = false
     if state.next_goal and eff_dist < brake_dist and not info.inboat
-       and not precise_landing then
+       and not precise_landing
+       and not (goal._park_steer_tick ~= nil and goal._park_steer_tick == state.tick) then
       local ng = state.next_goal
       move_dir   = U.aim_at(info.tankx, info.tanky, ng.wx, ng.wy)
       eff_dist   = U.wdist(info.tankx, info.tanky, ng.wx, ng.wy)
