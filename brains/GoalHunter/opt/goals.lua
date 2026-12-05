@@ -8022,6 +8022,31 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
       else
         if state._haul_lgm_keep_why then state._haul_lgm_keep_why = nil end
         h.triggered = h.tank_engaging or h.pill_shooting or h.arm_low
+        -- HAUL_ONE_PILL_BRAVE (Andrew, 2026-12-04): exactly 1 pill aboard with
+        -- the builder out or dead (carry 1 gives level 1.0 only then). The
+        -- pill stamp fires only at HAUL_ONE_PILL_BRAVE_PILL_AT or more; a
+        -- shell really coming at us fires at HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR
+        -- or less. Tank range and low armour are unchanged.
+        if C.HAUL_ONE_PILL_BRAVE and h.carry == 1 and h.level >= 1.0 then
+          local old_trig = h.triggered
+          local need = C.HAUL_ONE_PILL_BRAVE_PILL_AT or 20
+          h.pill_need = need
+          h.pill_shooting = h.pill_at >= need
+          local src = pt2_haul_shell_src(state, world, info, {})
+          h.shell_src = src
+          h.brave_shell = (src ~= nil
+            and (info.armour or 0) <= (C.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR or 30)) or false
+          h.triggered = h.tank_engaging or h.pill_shooting or h.arm_low or h.brave_shell
+          -- why: "pill_at" = the old rule fires, the brave rule does not;
+          -- "shell" = the brave shell rule fires, the old rule does not.
+          local why = (old_trig and not h.triggered) and "pill_at"
+            or ((h.triggered and not old_trig) and "shell") or nil
+          if why ~= state._haul_brave1_why then
+            state._haul_brave1_why = why
+          end
+        elseif state._haul_brave1_why then
+          state._haul_brave1_why = nil
+        end
       end
     end
   end
@@ -8549,7 +8574,11 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
       cost, haul.carry, tostring(haul.man), haul.level,
       haul.tank_engaging and string.format("tank_engaging d=%.1f<=%.1f",
                                            haul.tank_dist or -1, haul.range or 0)
-      or haul.pill_shooting and string.format("pill_shooting pill_at=%.0f>0", haul.pill_at)
+      or haul.pill_shooting and (haul.pill_need
+           and string.format("pill_shooting pill_at=%.0f>=%g (HAUL_ONE_PILL_BRAVE)", haul.pill_at, haul.pill_need)
+           or string.format("pill_shooting pill_at=%.0f>0", haul.pill_at))
+      or haul.brave_shell and string.format("shell %s armour %d<=%g (HAUL_ONE_PILL_BRAVE)",
+           tostring(haul.shell_src), info.armour or -1, C.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR or 30)
       or string.format("arm_low %d<=%.1f", info.armour or -1, haul.arm_thresh or 0))
   elseif panic_no_build then
     trig = "panic_no_build"

@@ -1379,6 +1379,20 @@ M.PT2_REPAIR_COVER_FULL = true
 M.HAUL_KEEP_LGM_KILL = true
 M.HAUL_KEEP_LGM_KILL_TILES_ONE  = 6   -- squares, 1 pill aboard (Andrew)
 M.HAUL_KEEP_LGM_KILL_TILES_MANY = 4   -- squares, 2+ pills aboard (Andrew)
+-- HAUL_ONE_PILL_BRAVE (Andrew, 2026-12-04, HELM): with exactly 1 pill aboard
+-- and our builder out or dead (haul level 1.0), the ordinary haul triggers in
+-- goals.lua haul_flee_eval are braver. The pill stamp fires the haul only
+-- when threat.pill_at >= HAUL_ONE_PILL_BRAVE_PILL_AT (not > 0). A shell really
+-- coming at the tank (pt2_haul_shell_src) also fires it, but only at armour
+-- <= HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR. Tank range and low armour are as before.
+-- The PT2_HAUL_KEEP_TAKE and HAUL_KEEP_LGM_KILL branches keep their own rules;
+-- 2+ pills aboard is unchanged. Bob's Country Bunker bot1 t=8297: 1 pill
+-- aboard, builder farming, armour 40/40, no enemy tank, one calm pill at
+-- pill_at=5 behind walls: it dropped a capture and fled to take_cover.
+-- Log: HAUL_BRAVE1. false = the old rule (pill_at > 0). KEEL / MAST: false.
+M.HAUL_ONE_PILL_BRAVE = true
+M.HAUL_ONE_PILL_BRAVE_PILL_AT = 20        -- pill stamp needed to flee with exactly 1 carried pill
+M.HAUL_ONE_PILL_BRAVE_SHELL_ARMOUR = 30   -- a real incoming shell fires the flee only at armour <= this
 -- PT2_DOUBLE_TAKE_DISCOUNT: pool 6 (attack_pill) prices a pill lower when
 -- pill take v2 finds a safe double take on it (pt2_dbl.lua). A shadow v2
 -- run per pill (only when another live hostile or neutral pill is in chain
@@ -9269,6 +9283,8 @@ M.PRESETS = {
     PF_DANGER_INITIAL_LOAD = false,
     PT2_HAUL_KEEP_TAKE = false,
     HAUL_KEEP_LGM_KILL = false,
+    -- 2026-12-04: 1 pill aboard hauled on any pill stamp (old rule).
+    HAUL_ONE_PILL_BRAVE = false,
     PT2_DOUBLE_TAKE_DISCOUNT = false,
     PT2_DBL_SPLIT = false,
     PT2_DBL_PART_LEAVE_REST = false,
@@ -9798,6 +9814,7 @@ M.PRESETS.mast = {
   LGM_BLAST_SHAPE                   = 0,      -- 2.2.1 had no blast shape rule (#691)
   PP_FRONT_C                        = false,  -- 2.2.1 ran the front tests in Lua
   RESCUE_WAIT_NEAR_CAPTURE_TILES    = 0,      -- 2.2.1: a near capture never held off the builder rescue
+  HAUL_ONE_PILL_BRAVE               = false,  -- 2.2.1: 1 pill aboard hauled on any pill stamp
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────
