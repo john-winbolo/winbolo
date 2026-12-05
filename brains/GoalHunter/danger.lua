@@ -42,6 +42,9 @@ local ally_state = require("ally_state")
 -- kill_lgm requires only constants and util at load, so this is no cycle.
 -- Read for its SHELL_RULES (the host's shell rules).
 local kill_lgm = require("kill_lgm")
+-- cworldsim requires only constants, so this is no cycle. Used for our
+-- tank's track (C.LGM_SHELL_HULL_TRACK).
+local wsim = require("cworldsim")
 
 local M = {}
 
@@ -802,8 +805,16 @@ end
 --     is a stop on a boat too;
 --   * a base seen only through an ally's report is not used.
 --
--- What it still cannot see: the tank and the other tanks are taken to stand
--- still; a shell's angle is the 8-bit one the snapshot carries.
+-- Our tank (C.LGM_SHELL_HULL_TRACK, 2026-12-05): with the knob on, and a
+-- shell not ours whose path comes within LGM_SHELL_HULL_TRACK_NEAR_WU of the
+-- tank, our hull is tested at tick t where the c-sim drives the tank on its
+-- nav path (M.our_track), not where it stands now. The shell that chased a
+-- tank driving away hit the hull 4 ticks later than the frozen test said,
+-- beside the builder (shakedown BCB bot0, tick 801). Knob off, or no shell
+-- near, or no usable path: the tank stands still, as before.
+--
+-- What it still cannot see: the other tanks are taken to stand still; a
+-- shell's angle is the 8-bit one the snapshot carries.
 -- =========================================================================
 
 -- bases.c basesGetBrainBaseInRect: a base on our side shows its armour / 5.
@@ -955,6 +966,94 @@ end
 -- (x, y, player number). Our tank first.
 local TANKS = {}
 
+-- -------------------------------------------------------------------------
+-- Our tank's track (C.LGM_SHELL_HULL_TRACK).
+--
+-- TRACK[2t-1], TRACK[2t] = our tank's world x, y at the end of sim tick t,
+-- t = 1 .. n, from the c-sim (brain_worldsim.c) driving the tank along the
+-- path steering follows: state.pf.path_chain, the chain builder_pool's
+-- route_forecast reads. The chain is snapped to the tank as route_forecast
+-- does (nearest waypoint, within BUILDER_POOL_RETURN_PREDICT_ROUTE_SNAP
+-- tiles); the sim drives from the waypoint after the tank's own square (or
+-- from the nearest waypoint when the tank is off the chain). After tick n the
+-- tank stands at TRACK[n]. No usable chain, or an exe without
+-- wsim_our_track: n = 0, and the caller keeps the tank where it is.
+--
+-- One c-sim run per tick and chain (memo below); steering replaces the chain
+-- table only when a search completes, so a tick with a new chain after an
+-- early caller runs at most twice.
+-- -------------------------------------------------------------------------
+local TRACK = {}
+-- The c-sim keeps 64 ticks: LGM_SHELL_PREDICT_TICKS (63) moves plus the
+-- expiry tick after them.
+local TRACK_TICKS = 64
+-- Most waypoints the sim gets: 64 ticks at road speed (16 WU) is 4 squares.
+local TRACK_MAX_WP = 16
+local track_memo = { tick = nil, chain = false, n = 0 }
+-- The brain's state, for the tick and the nav chain. Set by M.update.
+local track_state = nil
+
+function M.set_track_state(state) track_state = state end
+
+-- Forget the memo (tests).
+function M.reset_track()
+  track_memo.tick, track_memo.chain, track_memo.n = nil, false, 0
+end
+
+-- M.our_track(world, info) -> n, TRACK
+function M.our_track(world, info)
+  local st = track_state
+  if not st then return 0, TRACK end
+  local now = st.tick or 0
+  local chain = st.pf and st.pf.path_chain
+  local m = track_memo
+  if m.tick == now and m.chain == chain then return m.n, TRACK end
+  m.tick, m.chain, m.n = now, chain, 0
+  local nwp = chain and math.floor(#chain / 2) or 0
+  if nwp < 1 then return 0, TRACK end
+  if type(rawget(_G, "wsim_our_track")) ~= "function" then return 0, TRACK end
+  if not (world and world.pills) then return 0, TRACK end
+  local tmx = bit.rshift(info.tankx, 8)
+  local tmy = bit.rshift(info.tanky, 8)
+  local best_i, best_d = nil, math.huge
+  for i = 1, nwp do
+    local dx = chain[2 * i - 1] - tmx
+    local dy = chain[2 * i] - tmy
+    local d = dx * dx + dy * dy
+    if d < best_d then best_d, best_i = d, i end
+  end
+  local snap = C.BUILDER_POOL_RETURN_PREDICT_ROUTE_SNAP or 2
+  if best_d > snap * snap then return 0, TRACK end
+  local first = (best_d == 0) and best_i + 1 or best_i
+  if first > nwp then return 0, TRACK end
+  local path = {}
+  for i = first, math.min(nwp, first + TRACK_MAX_WP - 1) do
+    path[#path + 1] = chain[2 * i - 1]
+    path[#path + 1] = chain[2 * i]
+  end
+  wsim.snapshot(world, info, path, nil)
+  wsim.run(TRACK_TICKS)
+  local n = wsim.our_track(TRACK_TICKS, TRACK)
+  m.n = n or 0
+  return m.n, TRACK
+end
+
+-- Does shell `ob`'s straight path over `moves` ticks come within `near` WU
+-- of (px, py)? The closest point of the segment, in world units.
+local function shell_path_near(ob, px, py, moves, near)
+  local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED * moves
+  local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED * moves
+  local dx, dy = px - ob.x, py - ob.y
+  local l2 = vx * vx + vy * vy
+  local u = 0
+  if l2 > 0 then
+    u = (dx * vx + dy * vy) / l2
+    if u < 0 then u = 0 elseif u > 1 then u = 1 end
+  end
+  local ex, ey = dx - vx * u, dy - vy * u
+  return ex * ex + ey * ey <= near * near
+end
+
 function M.lgm_certain_death(world, info, dest_mx, dest_my)
   local objs = info.objects
   if not objs then return nil end
@@ -986,6 +1085,23 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my)
   local dwell = C.LGM_BUILD_TIME or 20
   local rewind_max = math.max(1, math.floor(C.BUILDER_CERTAIN_DEATH_REWIND_MAX or 1))
 
+  -- C.LGM_SHELL_HULL_TRACK: our tank moves on its nav path, when a shell
+  -- not ours flies near it. trk_n = 0 keeps it where it is.
+  local trk_n = 0
+  if C.LGM_SHELL_HULL_TRACK then
+    local near = C.LGM_SHELL_HULL_TRACK_NEAR_WU or 768
+    for _, ob in ipairs(objs) do
+      if ob.type == OBJECT_SHOT and (ob.owner or 255) ~= info.player_number then
+        local life = ob.life
+        local mv = (type(life) == "number" and life >= 0 and life <= N) and life or N
+        if shell_path_near(ob, info.tankx, info.tanky, mv, near) then
+          trk_n = M.our_track(world, info)
+          break
+        end
+      end
+    end
+  end
+
   local nt = 1
   TANKS[1], TANKS[2], TANKS[3] = info.tankx, info.tanky, info.player_number
   for _, ob in ipairs(objs) do
@@ -1016,12 +1132,23 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my)
           if lx and blast_catches(world, lx, ly, ex, ey, KILL2,
                                   how == "pill" or how == "wall"
                                   or how == "terrain") then
-            return { t = t, sx = ex, sy = ey, lx = lx, ly = ly, src = src,
+            local h = { t = t, sx = ex, sy = ey, lx = lx, ly = ly, src = src,
                      how = how, solid = (how == "wall" or how == "pill"
                                          or how == "base" or how == "terrain"),
                      walk_n = nw,
                      rewind = (r_lo == r_hi) and tostring(r)
                               or string.format("%d of %d..%d", r, r_lo, r_hi) }
+            if trk_n > 0 then
+              -- Our predicted hull point at the end tick, for the log.
+              local k = (t <= trk_n) and t or trk_n
+              h.tracked, h.shell_id = true, ob.idnum
+              h.hull_x, h.hull_y = TRACK[2 * k - 1], TRACK[2 * k]
+              print2(string.format(
+                "LGM_HULL_TRACK t=%s dest=(%d,%d) shell=#%s end=+%dt %s at (%.0f,%.0f) hull=(%d,%d) builder=(%.0f,%.0f) track=%dt",
+                tostring(track_memo.tick), dest_mx, dest_my, tostring(ob.idnum),
+                t, tostring(how), ex, ey, h.hull_x, h.hull_y, lx, ly, trk_n))
+            end
+            return h
           end
         end
         return nil
@@ -1054,11 +1181,17 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my)
           ended = true
           break
         end
-        -- (2) any tank but the shooter's.
+        -- (2) any tank but the shooter's. Our tank (i == 0) stands at its
+        -- track point for tick t when there is a track.
         for i = 0, nt - 1 do
           if TANKS[i * 3 + 3] ~= ob.owner then
-            local hx = sx - TANKS[i * 3 + 1]
-            local hy = sy - TANKS[i * 3 + 2]
+            local tx, ty = TANKS[i * 3 + 1], TANKS[i * 3 + 2]
+            if i == 0 and trk_n > 0 then
+              local k = (t <= trk_n) and t or trk_n
+              tx, ty = TRACK[2 * k - 1], TRACK[2 * k]
+            end
+            local hx = sx - tx
+            local hy = sy - ty
             if hx * hx + hy * hy < TANK_HIT2 then
               hit = true
               how = (i == 0) and "tank" or ("tank_p" .. tostring(TANKS[i * 3 + 3]))
@@ -1121,7 +1254,8 @@ end
 -- -------------------------------------------------------------------------
 -- Public: call once per tick (after world.update, before build decisions)
 -- -------------------------------------------------------------------------
-function M.update(info, tick)
+function M.update(info, tick, state)
+  if state then track_state = state end
   predict_shells(info, tick)
   if tick % 10 == 0 then
     purge_shell_map(tick)

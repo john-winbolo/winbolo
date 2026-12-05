@@ -2636,6 +2636,61 @@ int run_wsim_fix_drive_while_sliding(void) {
     return 0;
 }
 
+/* C.LGM_SHELL_HULL_TRACK: the run records our tank's position at the end of
+   each tick (brainWorldSimOurTrack). A tank driving east along a straight
+   path moves east every tick at grass speed and stops on the last square;
+   a tank with no path is recorded where it stands. */
+int run_wsim_our_track(void) {
+    BrainWorldSim *sim = brainWorldSimCreate();
+    WSimPathPoint pts[3];
+    int32_t wx[WSIM_TRACK_MAX], wy[WSIM_TRACK_MAX];
+    WSimResult r;
+    int i, n;
+    int x0 = 100 * 256 + 128, y0 = 100 * 256 + 128;
+    int spd;
+    brainWorldSimClear(sim);
+    memset(wsimFixMap, 7, sizeof(wsimFixMap));   /* grass */
+    brainWorldSimSetMap(sim, wsimFixMap);
+    spd = (int)sim->terrain_speed[7];
+    brainWorldSimAddTank(sim, x0, y0, 64, 0, 1, 1, 40);
+    for (i = 0; i < 3; i++) {
+        pts[i].mx = (uint8_t)(101 + i);
+        pts[i].my = 100;
+    }
+    brainWorldSimSetPath(sim, pts, 3);
+    r = brainWorldSimRun(sim, WSIM_TRACK_MAX);
+    n = brainWorldSimOurTrack(sim, WSIM_TRACK_MAX, wx, wy);
+    printf("    drive: spd=%d n=%d arrival=%d first=(%d,%d) last=(%d,%d)\n",
+           spd, n, r.arrival_tick, n > 0 ? wx[0] : -1, n > 0 ? wy[0] : -1,
+           n > 0 ? wx[n - 1] : -1, n > 0 ? wy[n - 1] : -1);
+    UT_ASSERT_MSG(spd > 0, "grass speed %d", spd);
+    UT_ASSERT_MSG(r.arrival_tick > 0 && n == r.arrival_tick,
+                  "track %d ticks, arrival %d", n, r.arrival_tick);
+    UT_ASSERT_MSG(wx[0] == x0 + spd && wy[0] == y0,
+                  "tick 1 at (%d,%d), not (%d,%d)", wx[0], wy[0], x0 + spd, y0);
+    for (i = 1; i < n; i++) {
+        UT_ASSERT_MSG(wx[i] > wx[i - 1] && wy[i] == y0,
+                      "tick %d at (%d,%d) after (%d,%d)", i + 1, wx[i], wy[i],
+                      wx[i - 1], wy[i - 1]);
+    }
+    /* The run ends on arrival, which is within 128 WU of the last square. */
+    UT_ASSERT_MSG(wx[n - 1] >= 103 * 256 + 128 - 128 && wx[n - 1] <= 103 * 256 + 128,
+                  "ends at x %d", wx[n - 1]);
+    /* A shorter copy gives the first ticks only. */
+    UT_ASSERT_MSG(brainWorldSimOurTrack(sim, 5, wx, wy) == 5 && wx[4] == x0 + 5 * spd,
+                  "a 5-tick copy");
+
+    /* No path: one tick, where the tank stands. */
+    brainWorldSimClear(sim);
+    brainWorldSimAddTank(sim, x0, y0, 64, 0, 1, 1, 40);
+    r = brainWorldSimRun(sim, WSIM_TRACK_MAX);
+    n = brainWorldSimOurTrack(sim, WSIM_TRACK_MAX, wx, wy);
+    UT_ASSERT_MSG(n == 1 && wx[0] == x0 && wy[0] == y0,
+                  "no path: n=%d at (%d,%d)", n, n > 0 ? wx[0] : -1, n > 0 ? wy[0] : -1);
+    brainWorldSimDestroy(sim);
+    return 0;
+}
+
 /* The old moving-tank discount, copied from before the fix. */
 static int wsimFixOldDamage(int shell_damage, int pill_range, int dsq) {
     float dist_frac = sqrtf((float)dsq) / (float)pill_range;

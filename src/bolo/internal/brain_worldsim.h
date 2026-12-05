@@ -44,6 +44,9 @@ typedef struct BrainWorldSim BrainWorldSim;
 #define WSIM_MAX_PILLS   16
 #define WSIM_MAX_TANKS    8
 #define WSIM_MAX_PATH   256
+/* Ticks of our tank's track a run records (C.LGM_SHELL_HULL_TRACK): the
+ * longest shell flight, 63 moves and the expiry tick after them. */
+#define WSIM_TRACK_MAX   64
 
 typedef struct {
   uint8_t  mx, my;
@@ -200,6 +203,14 @@ struct BrainWorldSim {
    * checkpoint in brainWorldSimRun. NULL disables polling. void * so
    * this header doesn't pull in SDL3 — the .c file casts on read. */
   void *abort_flag;
+
+  /* Our tank's track (C.LGM_SHELL_HULL_TRACK): its world position at the
+   * end of each simulated tick, track_wx[t - 1] for tick t, for the first
+   * WSIM_TRACK_MAX ticks of the last run. track_n is how many ticks were
+   * recorded; a run resets it. Output only: nothing in the run reads it. */
+  int32_t       track_wx[WSIM_TRACK_MAX];
+  int32_t       track_wy[WSIM_TRACK_MAX];
+  int           track_n;
 };
 
 /*********************************************************
@@ -261,6 +272,11 @@ void brainWorldSimSetExitStart(BrainWorldSim *sim, int exit_start);
  * Run simulation
  *********************************************************/
 WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks);
+
+/* Our tank's track from the last run: copies up to max_ticks positions
+ * (tick 1 first) into wx / wy and returns how many. 0 = none recorded. */
+int brainWorldSimOurTrack(const BrainWorldSim *sim, int max_ticks,
+                          int32_t *wx, int32_t *wy);
 
 #ifdef __cplusplus
 }

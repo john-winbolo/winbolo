@@ -7333,6 +7333,21 @@ M.BUILDER_SEND_CERTAIN_DEATH_ONLY = true
 -- A pill's shell is always r = 0. Log effect: BUILDER_CERTAIN_DEATH and the
 -- quick repair's death text show the r that kills (rewind=3 of 1..13). KEEL 1.
 M.BUILDER_CERTAIN_DEATH_REWIND_MAX = 13
+-- 2026-12-05 (shakedown BCB bot0, tick 801): a pill shell chased our tank as
+-- it drove south. The certain-death check held the tank still, so it saw the
+-- shell hit the hull 4 ticks early, far from the builder; the real hit came
+-- beside him and killed him. true => when a shell not ours flies within
+-- LGM_SHELL_HULL_TRACK_NEAR_WU of our tank, danger.lgm_certain_death runs the
+-- c-sim once that tick to drive the tank along its nav path
+-- (state.pf.path_chain) and tests our hull at each shell tick where the tank
+-- will be then. The blast test on the builder is the same. Other tanks still
+-- stand still. false => our tank stands still (the old check).
+-- Log line: LGM_HULL_TRACK (shell id, end tick, end point, hull, builder).
+-- PRESETS.mast and PRESETS.keel = false.
+M.LGM_SHELL_HULL_TRACK = true
+-- How near (world units) a shell's straight path must come to our tank
+-- before LGM_SHELL_HULL_TRACK runs the c-sim. 768 = 3 squares.
+M.LGM_SHELL_HULL_TRACK_NEAR_WU = 768
 -- Andrew, same order: "That said, let's avoid just idle tree harvesting when
 -- under fire once we have a minimum level of trees in tank (no need to risk
 -- it). This should be behind another feature flag type thing"
@@ -9582,6 +9597,9 @@ M.PRESETS = {
     --   2026-11-04: a tank's shell is a kill when it kills the builder at
     --   any rewind 1..13. KEEL tested rewind 1 only.
     BUILDER_CERTAIN_DEATH_REWIND_MAX = 1,
+    --   2026-12-05: the certain-death check drives our tank along its nav
+    --   path for the hull test. KEEL held the tank still.
+    LGM_SHELL_HULL_TRACK          = false,
     --   2026-11-04: no idle tree harvest while under fire with enough trees.
     --   KEEL harvested whenever the other checks allowed.
     BUILDER_NO_IDLE_FARM_UNDER_FIRE = false,
@@ -10028,6 +10046,7 @@ M.PRESETS.mast = {
   TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach
   REFUEL_PADHIT_REJECT              = false,  -- 2.2.1: a refuel base a live pill reaches only cost more
   HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick
+  LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks

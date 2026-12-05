@@ -3177,7 +3177,7 @@ function Brain.think(info)
   end
 
   -- Update shell-trajectory danger map
-  danger.update(info, now)
+  danger.update(info, now, state)  -- state: the nav chain for C.LGM_SHELL_HULL_TRACK
 
   local t2 = clock_us()
   metrics.set("us_danger", t2 - t1)
