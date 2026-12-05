@@ -17739,13 +17739,15 @@ function M.lgm_walled_kind(state, info, tmx, tmy, world)
 end
 
 -- C.HYST_STICK_HOLDS helper for goal_selection. The hysteresis(mult) step
--- marks a stick on the pool (pool._hyst_stick = the current goal's entry,
--- pool._hyst_stick_ratio = the ratio it used, pool._hyst_stick_ci = the
--- defend close-interrupt plain compare). The wsim re-sort is a pure cost
--- sort and undoes that promotion. This re-applies the same stick test on the
--- post-wsim costs: the current entry goes back to pool[1] unless wsim killed
--- it, it is unaffordable (>= 1e29), or the new leader now beats it by the
--- ratio. Returns "hold", "switch" or nil (no stick to check). On M, not a
+-- marks a stick on the pool (pool._hyst_stick = the current goal's entry).
+-- The wsim re-sort is a pure cost sort and undoes that promotion. This
+-- re-applies the same stick test on the post-wsim costs, judged against the
+-- NEW leader exactly as the first pass judges its winner: only a "type" or
+-- "target" leader pays the ratio, and the defend close-interrupt plain
+-- compare comes from the leader's own _ci_forced_hyst. The current entry
+-- goes back to pool[1] unless wsim killed it, it is unaffordable (>= 1e29),
+-- the leader is exempt, or the leader now beats it by the ratio. Returns
+-- "hold", "switch" or nil (no stick to check). On M, not a
 -- module local: this chunk is at Lua's 200-local cap.
 function M.hyst_stick_reapply(pool)
   local hs = pool._hyst_stick
@@ -17754,9 +17756,17 @@ function M.hyst_stick_reapply(pool)
     return nil
   end
   local lead = pool[1]
-  local ratio = pool._hyst_stick_ratio or C.GOAL_SWITCH_RATIO
+  -- Same gate as the first hysteresis pass: only a "type" or "target"
+  -- switch pays the ratio. Exempt leaders ("none:haul_setup",
+  -- "none:no_lgm", escape-no-hyst, same target) take pool[1] as is.
+  if lead.hysteresis ~= "type" and lead.hysteresis ~= "target" then
+    return nil
+  end
+  -- The plain-compare flag belongs to the new leader, not the old winner.
+  local ci = lead._ci_forced_hyst and C.DEFEND_ALARM_CLOSE_INTERRUPT
+  local ratio = ci and 1.0 or C.GOAL_SWITCH_RATIO
   local hold
-  if pool._hyst_stick_ci then
+  if ci then
     hold = lead.cost >= hs.cost
   else
     hold = lead.cost > hs.cost * ratio
@@ -19632,8 +19642,6 @@ local function goal_selection(state, world, info, quiet)
           -- below cannot undo it. Hash fields on pool, not new locals
           -- (this function is near Lua's local cap).
           pool._hyst_stick = cur_entry
-          pool._hyst_stick_ratio = _ratio
-          pool._hyst_stick_ci = _ci_skip
         end
       end
     end

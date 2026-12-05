@@ -9,8 +9,10 @@
 -- took take_cover. The helper re-applies the stick after that re-sort.
 -- Checks: the t=5347 numbers hold refuel; a leader that beats the ratio
 -- after wsim switches; a wsim-killed or unaffordable current goal does not
--- stick; no stick mark -> nothing; the close-interrupt plain compare; the
--- knob is on by default and off in PRESETS.keel and PRESETS.mast.
+-- stick; no stick mark -> nothing; the close-interrupt plain compare taken
+-- from the new leader; an exempt leader (hysteresis "none:haul_setup",
+-- "none:no_lgm" or same target) is not held back; the knob is on by default
+-- and off in PRESETS.keel and PRESETS.mast.
 -- No engine.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -37,16 +39,18 @@ local function entry(kind, cost)
   return { goal = { kind = kind, mx = 1, my = 1 }, cost = cost }
 end
 -- The pool after the wsim re-sort: pure cost order, stick marked on cur.
+-- The leader is a "type" switch unless opts.hyst says otherwise; opts.ci
+-- marks it as the forced-hysteresis close defend row.
 local function resorted(lead_cost, cur_cost, opts)
   opts = opts or {}
   local lead = entry("take_cover", lead_cost)
+  lead.hysteresis = opts.hyst or "type"
+  lead._ci_forced_hyst = opts.ci
   local cur = entry("refuel_at_base", cur_cost)
   local other = entry("attack_pill", 1e30)
   cur.wsim_killed = opts.killed
   local pool = { lead, cur, other }
   pool._hyst_stick = cur
-  pool._hyst_stick_ratio = opts.ratio or 0.7
-  pool._hyst_stick_ci = opts.ci
   return pool, lead, cur
 end
 
@@ -90,12 +94,36 @@ end
 
 print("5. close interrupt: plain compare")
 do
-  local pool, _, cur = resorted(250, 250, { ci = true, ratio = 1.0 })
+  local pool, _, cur = resorted(250, 250, { ci = true })
   check("ci tie: hold", G.hyst_stick_reapply(pool) == "hold")
   check("ci tie: current first", pool[1] == cur)
-  local p2, lead = resorted(249, 250, { ci = true, ratio = 1.0 })
+  local p2, lead = resorted(249, 250, { ci = true })
   check("ci cheaper leader: switch", G.hyst_stick_reapply(p2) == "switch")
   check("ci cheaper leader: leader first", p2[1] == lead)
+  -- 200 vs 250: a ratio compare (250 * 0.7 = 175) would hold; the ci
+  -- leader's plain compare switches.
+  local p3, l3 = resorted(200, 250, { ci = true })
+  check("ci-forced leader 200 vs 250: plain compare switches",
+        G.hyst_stick_reapply(p3) == "switch")
+  check("ci-forced leader stays first", p3[1] == l3)
+  -- The same numbers with a plain "type" leader hold by the ratio.
+  local p4, _, c4 = resorted(200, 250)
+  check("type leader 200 vs 250*0.7: hold", G.hyst_stick_reapply(p4) == "hold")
+  check("type leader: current first", p4[1] == c4)
+end
+
+print("5b. exempt leader: no hold")
+do
+  for _, h in ipairs({ "none:haul_setup", "none:no_lgm" }) do
+    local pool, lead = resorted(224, 300.5, { hyst = h })
+    check(h .. ": nil", G.hyst_stick_reapply(pool) == nil)
+    check(h .. ": leader stays first", pool[1] == lead)
+  end
+  -- Same target / escape-no-hyst rows carry no hysteresis tag.
+  local pool, lead = resorted(224, 300.5, { hyst = false })
+  lead.hysteresis = nil
+  check("untagged leader: nil", G.hyst_stick_reapply(pool) == nil)
+  check("untagged leader: stays first", pool[1] == lead)
 end
 
 print("6. knob and presets")
