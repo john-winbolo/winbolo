@@ -264,7 +264,12 @@ local function get_formula_inner(e)
         stale    = "neutral, unseen too long",
         depleted = "recently observed low on stock we need",
         danger   = "pill fire on base — too dangerous to refuel",
-      })[e._reject] or e._reject
+      })[e._reject]
+        -- C.REFUEL_PADHIT_REJECT (goals.lua pool-1 branch): the tag is the
+        -- padhit chip itself.
+        or (e._reject:sub(1, 7) == "padhit{"
+            and "a live hostile/neutral pill reaches the refuel pad (REFUEL_PADHIT_REJECT)")
+        or e._reject
       e.formula = string.format(
         "REJECT %s%s @(%d,%d)||reject:%s%s — %s",
         e._reject, rem_tok, e._mx or 0, e._my or 0,
