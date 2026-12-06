@@ -1155,6 +1155,14 @@ M.PILL_WAR_SHOT_TICKS = 9000                   -- Andrew, 2026-12-05: 1:30
 -- lower pill ids. Log PILL_WAR_PICK on change. false = the first pair (old).
 -- PRESETS.mast and PRESETS.keel = false.
 M.PILL_WAR_BY_NEED = true                      -- Andrew, 2026-12-06
+-- PILL_WAR_NEAR_TANK (Andrew, 2026-12-06): "when looking at pill wars to
+-- support, we should consider distance to the tank. driving to the far west
+-- is silly when pill 10 is right there and needs support". PILL_WAR_BY_NEED
+-- order becomes: fewest support, then the smallest straight-line distance
+-- from our tank square to the pair midpoint, then the pair distance, then
+-- the pill ids. false = the old order (no tank term). PRESETS.mast and
+-- PRESETS.keel = false.
+M.PILL_WAR_NEAR_TANK = true                    -- Andrew, 2026-12-06
 -- REPO_APPROVAL_SWITCH (bug fix, Andrew, 2026-12-05; debug session
 -- 20261205_145101_4_shakedown_bcb bot0 t=87402-91903): (a) when the
 -- reposition bid wins the pool for a pill other than the one our held
@@ -4284,6 +4292,13 @@ M.STRATEGIC_PLACE_CLOSE_TANK_DIST    = 7
 M.STRATEGIC_PLACE_CLOSE_TANK_PENALTY = 60
 M.STRATEGIC_PLACE_MAX_BASE_DIST       = 15    -- don't place pills too far from bases
 M.STRATEGIC_PLACE_DEFENSE_RADIUS      = 8     -- radius to count defending pills
+-- PLACE_DEFENSE_NEED_RADIUS (Andrew, 2026-12-06): the strategic placement
+-- sc2 "base defense need" term (eval scan and heatmap mirror only) counts
+-- friendly pills within this radius (Manhattan, count_pills_near) instead of
+-- STRATEGIC_PLACE_DEFENSE_RADIUS: a pill 5-8 away gave little real support,
+-- so the spot lost its underdefended bonus. The unguarded-base checks keep
+-- STRATEGIC_PLACE_DEFENSE_RADIUS. PRESETS.mast and PRESETS.keel = 8 (old).
+M.PLACE_DEFENSE_NEED_RADIUS = 4                -- tiles (Manhattan); Andrew, 2026-12-06
 M.STRATEGIC_PLACE_UNDERDEFENDED_BONUS = 50    -- bonus per missing defender (target: 2)
 M.STRATEGIC_PLACE_BEYOND_FRONT_PENALTY = 100  -- penalty for placing in enemy territory
 M.STRATEGIC_PLACE_FRONT_PROX_CAP      = 80    -- influence cap for front proximity bonus
@@ -4359,6 +4374,28 @@ M.LONG_BUILD_PENALTY_CAP = 120                 -- enm + sea; Andrew, 2026-12-04
 M.PLACE_SUPPORT_TERMS = true                   -- Andrew, 2026-12-05
 M.PLACE_DEAD_COVER_W = 60                      -- Andrew, 2026-12-05
 M.PLACE_FOREST_POCKET_W = 40                   -- Andrew, 2026-12-05
+-- PLACE_DEEP_SEA_PENALTY (Andrew, 2026-12-06): a pill next to deep sea
+-- covers less ground and is easy to reach by boat. Strategic placement term
+-- sea (sea_penalty.lua): d = straight-line distance (tile centres) from the
+-- candidate square to the nearest deep-sea square (C.T_DEEPSEA; an off-map
+-- square counts as deep sea, an unknown square does not: the same test as
+-- the PLACE_SUPPORT_TERMS dead term), searched within
+-- PLACE_DEEP_SEA_PENALTY_RADIUS only (dx*dx + dy*dy <= R*R).
+--   sea = -MAX x (MIN / MAX)^((d - 1) / (R - 1))
+-- (MAX 250, MIN 100, R 6: -250 x 0.4^((d - 1) / 5), "meant to be a pretty
+-- hefty penalty"): d=1 -250, sqrt2 -232.1, 2 -208.2, 3 -173.4, 4 -144.4,
+-- 5 -120.2, 6 -100; no deep sea within R = 0. Exempt (0): a square within
+-- PLACE_DEEP_SEA_EXEMPT_RADIUS (straight line) of any base (any owner) or
+-- any player start square (info.gameinfo.starts, BrainInfo num_starts /
+-- start_x / start_y; world.starts). Same squares as the dead term (not
+-- turtle, not a focused spike tile, not a spike pair second); it adds to
+-- dead, which is unchanged. false = no sea term. PRESETS.mast and
+-- PRESETS.keel = false.
+M.PLACE_DEEP_SEA_PENALTY = true                -- Andrew, 2026-12-06
+M.PLACE_DEEP_SEA_PENALTY_MAX = 250             -- penalty at d = 1; Andrew, 2026-12-06
+M.PLACE_DEEP_SEA_PENALTY_MIN = 100             -- penalty at d = RADIUS; Andrew, 2026-12-06: a hefty penalty out to R
+M.PLACE_DEEP_SEA_PENALTY_RADIUS = 6            -- tiles, deep-sea search; Andrew, 2026-12-06
+M.PLACE_DEEP_SEA_EXEMPT_RADIUS = 5             -- tiles, base / start exemption; Andrew, 2026-12-06
 -- PLACE_ALARM_SUPPORT (Andrew, 2026-12-05; 20261205_155332 shakedown chew
 -- bot1 t=17697/18047/18079): friendly pill #0 (119,126) had its defend alarm
 -- ON (hostile #3 6 tiles off) while the bot carried 2 pills, and a cost-1
@@ -9757,6 +9794,10 @@ M.PRESETS = {
     PILL_WAR_REAL                 = false,
     --   2026-12-06: the war zone took the first pill pair, not the neediest.
     PILL_WAR_BY_NEED              = false,
+    --   2026-12-06: sc2 base defense need counted friendly pills within 8, not 4.
+    PLACE_DEFENSE_NEED_RADIUS     = 8,
+    --   2026-12-06: the war zone pick ignored the distance to our tank.
+    PILL_WAR_NEAR_TANK            = false,
     --   2026-12-05: a won reposition bid replaces a held approval.
     REPO_APPROVAL_SWITCH          = false,
     --   2026-12-05: one vote moves two close back pills. KEEL: none.
@@ -9765,6 +9806,8 @@ M.PRESETS = {
     LONG_BUILD_TERMS              = false,
     --   2026-12-05: placement dead-cover / forest-pocket terms. KEEL: none.
     PLACE_SUPPORT_TERMS           = false,
+    --   2026-12-06: placement deep-sea proximity term. KEEL: none.
+    PLACE_DEEP_SEA_PENALTY        = false,
     --   2026-12-05: alarmed pill pulls placement to within 6 of it. KEEL: none.
     PLACE_ALARM_SUPPORT           = false,
     --   2026-12-05: well-defended counts defend/repair claims by target. KEEL: mx/my only.
@@ -10977,10 +11020,13 @@ M.PRESETS.mast = {
   REPOSITION_HANDOFF_ON_DEFEND      = false,  -- 2.2.1: a flat-LOCK reposition beat a defend alarm
   PILL_WAR_REAL                     = false,  -- 2.2.1: any neutral pill near our pill made a pill war
   PILL_WAR_BY_NEED                  = false,  -- 2.2.1: the war zone was the first pill pair in table order
+  PLACE_DEFENSE_NEED_RADIUS         = 8,      -- 2.2.1: sc2 counted friendly pills within 8 (STRATEGIC_PLACE_DEFENSE_RADIUS)
+  PILL_WAR_NEAR_TANK                = false,  -- 2.2.1: the war zone pick ignored the distance to our tank
   REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
   REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   PLACE_SUPPORT_TERMS               = false,  -- 2.2.1 had no dead-cover/forest-pocket placement terms
+  PLACE_DEEP_SEA_PENALTY            = false,  -- 2.2.1 had no deep-sea proximity placement term
   PLACE_ALARM_SUPPORT               = false,  -- 2.2.1 placement ignored a defend alarm
   DEFEND_WD_COUNT_BY_TARGET         = false,  -- 2.2.1 well-defended matched defend/repair claims by mx/my only
   DEFEND_ALARM_UNCOVERED_NO_HYST    = false,  -- 2.2.1: an alarm nobody answered still paid switch + commitment

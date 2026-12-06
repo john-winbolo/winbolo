@@ -80,6 +80,9 @@
 #include "bot_manager.h"
 #include "../steam/steam_wrapper.h"
 
+/* BrainInfo start_x / start_y hold every start (brain.h). */
+BOLO_STATIC_ASSERT(BRAIN_MAX_STARTS == MAX_STARTS, brain_max_starts_matches_max_starts);
+
 /*********************************************************
 *NAME:          brainDataMakeViewData
 *AUTHOR:        John Morrison
@@ -411,6 +414,25 @@ void brainDataMakeInfo(ClientSim *csPtr, BrainInfo *value, bool first, aiType ai
     }
     value->pills_on_map = pillMask;
     value->bases_on_map = baseMask;
+  }
+  /* The map's live start squares (map squares, as the bases'). No starts
+   * list yet (the map has not arrived): none. */
+  {
+    BYTE n = 0;
+    if (gs->ss != NULL) {
+      BYTE numSs = startsGetNumStarts(&gs->ss);
+      BYTE i;
+      for (i = 1; i <= numSs && n < BRAIN_MAX_STARTS; i++) {
+        if (startsIsActive(&gs->ss, i)) {
+          start st;
+          startsGetStartStruct(&gs->ss, &st, i);
+          value->start_x[n] = st.x;
+          value->start_y[n] = st.y;
+          n++;
+        }
+      }
+    }
+    value->num_starts = n;
   }
   value->carriedbases = 0;
 

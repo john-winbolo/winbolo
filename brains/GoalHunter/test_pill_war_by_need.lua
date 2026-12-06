@@ -6,6 +6,8 @@
 -- enemy #15 (130,133) with no friendly pill within PILL_FIRE_RANGE. With the
 -- knob on, the pair whose friendly pill has the fewest friendly pills in
 -- range wins: #13/#15, midpoint floor(130.5+0.5), floor(132.5+0.5) = (131,133).
+-- 2026-12-06: C.PILL_WAR_NEAR_TANK (tank to midpoint distance after
+-- support), sections 6-7.
 --
 -- Run from this directory:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_pill_war_by_need.lua
@@ -63,8 +65,8 @@ local function idx(w, p)
   for k, v in pairs(w.pills) do if v == p then return k end end
 end
 
-local function run(w)
-  local x, y, fp, hp = G._detect_pill_war_zone(w)
+local function run(w, tx, ty)
+  local x, y, fp, hp = G._detect_pill_war_zone(w, tx, ty)
   local s = x and string.format("(%d,%d) #%s/#%s", x, y, idx(w, fp), idx(w, hp)) or "nil"
   return x, y, idx(w, fp), idx(w, hp), s
 end
@@ -80,6 +82,14 @@ do
   end
   check("C_NAMES has PILL_WAR_BY_NEED", found)
 end
+check("PILL_WAR_NEAR_TANK default true", C.PILL_WAR_NEAR_TANK == true, C.PILL_WAR_NEAR_TANK)
+check("PRESETS.keel PILL_WAR_NEAR_TANK = false", C.PRESETS.keel.PILL_WAR_NEAR_TANK == false, C.PRESETS.keel.PILL_WAR_NEAR_TANK)
+check("PRESETS.mast PILL_WAR_NEAR_TANK = false", C.PRESETS.mast.PILL_WAR_NEAR_TANK == false, C.PRESETS.mast.PILL_WAR_NEAR_TANK)
+do
+  local seen = {}
+  for _, n in ipairs(require("pool_render").C_NAMES) do seen[n] = true end
+  check("C_NAMES has PILL_WAR_NEAR_TANK", seen.PILL_WAR_NEAR_TANK)
+end
 
 print("1. t=12800, knob on")
 C.PILL_WAR_BY_NEED = true
@@ -89,7 +99,7 @@ do
   logs = {}
   local x, y, f, h, s = run(w)
   check("pair #13/#15, mid (131,133)", f == 13 and h == 15 and x == 131 and y == 133, s)
-  check("one PILL_WAR_PICK log", #logs == 1 and logs[1]:find("PILL_WAR_PICK t=12800 pair=#13/15 mid=(131,133) support=0 dist=2 was=#-", 1, true) ~= nil, logs[1])
+  check("one PILL_WAR_PICK log", #logs == 1 and logs[1]:find("PILL_WAR_PICK t=12800 pair=#13/15 mid=(131,133) support=0 dist=2 tank_dist=- was=#-", 1, true) ~= nil, logs[1])
   run(w)
   check("same pick again: no new log", #logs == 1, #logs)
   -- #13 dies: #11 (support 0) pairs #2 (dist 9) over #6 (15) and #15 (16)
@@ -192,6 +202,63 @@ do
   w._pwz_pick = "1/2"
   local x = run(w)
   check("no pair: nil, stored pick cleared", x == nil and w._pwz_pick == nil, x)
+end
+
+print("6. PILL_WAR_NEAR_TANK: equal support, near pair beats a closer pair")
+do
+  local p = {}
+  p[1] = pill("friendly", 20, 100)
+  p[2] = pill("hostile", 22, 100)    -- far pair, dist 2, mid (21,100)
+  p[3] = pill("friendly", 150, 100)
+  p[4] = pill("hostile", 160, 100)   -- near pair, dist 10, mid (155,100)
+  local w = { tick = 1, pills = p }
+  C.PILL_WAR_NEAR_TANK = true
+  logs = {}
+  local _, _, f, h, s = run(w, 150, 110)
+  check("knob on: near pair #3/#4", f == 3 and h == 4, s)
+  check("log has tank_dist=11.2", logs[1] and logs[1]:find("tank_dist=11.2 ", 1, true) ~= nil, logs[1])
+  local _, _, f2, h2, s2 = run(w)
+  check("knob on, no tank: old order, #1/#2", f2 == 1 and h2 == 2, s2)
+  C.PILL_WAR_NEAR_TANK = false
+  local _, _, f3, h3, s3 = run(w, 150, 110)
+  check("knob off: closer pair #1/#2", f3 == 1 and h3 == 2, s3)
+  C.PILL_WAR_NEAR_TANK = true
+  -- support still comes first
+  p[5] = pill("friendly", 156, 100)
+  local _, _, f4, _, s4 = run(w, 150, 110)
+  check("near pair supported: far #1/#2", f4 == 1, s4)
+end
+
+print("7. game case: tank (134,116)")
+do
+  -- #0 (111,126) / neutral #1 (111,127) d=1; #5 (135,113) / hostile #8
+  -- (125,110) d=13; #10 (130,112) / #8 d=7. Support (Euclidean <= 8): #5 and
+  -- #10 support each other ((5,1): 26 <= 64), #0 has none. Support comes
+  -- first, so #0/#1 wins with the knob on or off.
+  local function wg()
+    local p = {}
+    p[0]  = pill("friendly", 111, 126)
+    p[1]  = pill("neutral", 111, 127)
+    p[5]  = pill("friendly", 135, 113)
+    p[8]  = pill("hostile", 125, 110)
+    p[10] = pill("friendly", 130, 112)
+    return { tick = 1, pills = p }
+  end
+  C.PILL_WAR_REAL = false   -- the neutral #1 counts
+  C.PILL_WAR_NEAR_TANK = true
+  local _, _, f, h, s = run(wg(), 134, 116)
+  check("knob on: #0/#1 (support 0 beats support 1)", f == 0 and h == 1, s)
+  -- With #10 gone, #5 has support 0 too: the near pair #5/#8, mid (130,112)
+  -- (tank dist sqrt 32), beats #0/#1 (mid (111,127), sqrt 650).
+  local w = wg(); w.pills[10] = nil
+  local x, y, f2, h2, s2 = run(w, 134, 116)
+  check("#10 gone, knob on: #5/#8 mid (130,112)", f2 == 5 and h2 == 8 and x == 130 and y == 112, s2)
+  C.PILL_WAR_NEAR_TANK = false
+  w = wg(); w.pills[10] = nil
+  local _, _, f3, h3, s3 = run(w, 134, 116)
+  check("#10 gone, knob off: #0/#1 (dist 1)", f3 == 0 and h3 == 1, s3)
+  C.PILL_WAR_NEAR_TANK = true
+  C.PILL_WAR_REAL = true
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
