@@ -1060,6 +1060,22 @@ M.REPOS_NO_INTERRUPT_REFUEL = true             -- Andrew, 2026-12-05
 -- false = the old rule (0 shells dropped the goal; the dead pill stayed).
 -- PRESETS.mast and PRESETS.keel = false.
 M.REPOS_DEAD_PILL_PICKUP = true                -- Andrew, 2026-12-05
+-- REPOSITION_HANDOFF_ON_DEFEND (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot1 t=33447): an approved reposition
+-- (LOCK, x0.5 influence = 15) beat the defend alarm on our pill #6 (212.5)
+-- and the pill was lost. With the knob on:
+--   * the approved / locked reposition row costs LOCK + the bid's travel
+--     term to the pill (PILL_REPOSITION_DISTANCE_W, no new weight);
+--   * a defend alarm ON for another friendly pill this replan, and the
+--     reposition pill not yet carried (alive, not in a tank, not the pair's
+--     pill 2 with pill 1 in hand): the holder hands the approval to an ally
+--     that is free and nearer the pill (/info rvh, ally answers /info rva),
+--     else keeps it (REPO_YIELD_DEFEND); either way its reposition row is
+--     out of the pool this replan (in reposition_shoot: the honest bid cost,
+--     no influence mult) and the defend row pays no switch / commitment.
+-- Logs REPO_HANDOFF and REPO_YIELD_DEFEND. false = the old rule.
+-- PRESETS.mast and PRESETS.keel = false.
+M.REPOSITION_HANDOFF_ON_DEFEND = true          -- Andrew, 2026-12-06
 -- GPB_TWO_WITH_REFUEL (Andrew, 2026-12-05): fetch 2 blockers when, at the
 -- fetch start, the team cap has room for 2, a 2nd eligible pill is within
 -- GET_PILL_BLOCKERS_RANGE of the 1st, a usable base makes the trip
@@ -9372,6 +9388,8 @@ M.PRESETS = {
     REPOS_NO_INTERRUPT_REFUEL     = false,
     --   2026-12-05: 0 shells dropped a reposition with the kill shell in flight.
     REPOS_DEAD_PILL_PICKUP        = false,
+    --   2026-12-06: an approved reposition beat a defend alarm; lock had no travel.
+    REPOSITION_HANDOFF_ON_DEFEND  = false,
     --   2026-12-05: a neutral pill makes a pill war only when seen shot.
     PILL_WAR_REAL                 = false,
     --   2026-12-05: a won reposition bid replaces a held approval.
@@ -10560,6 +10578,7 @@ M.PRESETS.mast = {
   GPB_TWO_WITH_REFUEL               = false,  -- 2.2.1 fetched no pill for a take
   REPOS_NO_INTERRUPT_REFUEL         = false,  -- 2.2.1: a reposition bid could end a refuel at any shell count
   REPOS_DEAD_PILL_PICKUP            = false,  -- 2.2.1: 0 shells dropped a reposition; the dead pill stayed
+  REPOSITION_HANDOFF_ON_DEFEND      = false,  -- 2.2.1: a flat-LOCK reposition beat a defend alarm
   PILL_WAR_REAL                     = false,  -- 2.2.1: any neutral pill near our pill made a pill war
   REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
   REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote

@@ -161,7 +161,10 @@ do
   local r = repo({ hp2 = 1, shells = 0, inflight = 1 })
   check("kill shell in flight, goal none: no reject", r and r._reject == nil, r and r._reject)
   check("  target pill 2", r and r.goal.target_id == 2, r and r.goal.target_id)
-  check("  lock cost", r and r.cost == (C.PILL_REPOSITION_LOCK_COST or 30), r and r.cost)
+  -- C.REPOSITION_HANDOFF_ON_DEFEND: the LOCK row also pays the travel to the pill.
+  local lock_exp = (C.PILL_REPOSITION_LOCK_COST or 30)
+    + (C.REPOSITION_HANDOFF_ON_DEFEND and G.repo_pill_travel({}, 2, world(1).pills[2], false) or 0)
+  check("  lock cost", r and r.cost == lock_exp, r and r.cost)
   -- Goal held on pill 2 (init.lua keeps it): the pool row holds it too.
   r = repo({ hp2 = 1, shells = 0, inflight = 1, goal = repos_goal(2) })
   check("kill shell in flight, goal held: no low_ammo", r and r._reject == nil, r and r._reject)
