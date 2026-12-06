@@ -315,6 +315,33 @@ function M.process_message(sender, text, tick, state)
       return
     end
   end
+  -- C.REPOSITION_HANDOFF_ON_DEFEND (Andrew, 2026-12-06): rvh = the holder of
+  -- an approved reposition offers pill <pid> to ally <to_pn>; rva = that
+  -- ally's answer (1 = took the approval, 0 = no). Queued; reposition_vote's
+  -- handoff_rx drains both lists. Parsed whatever the knob: the receiver
+  -- answers 0 with the knob off.
+  do
+    local pid, to = text:match("^/info rvh (%-?%d+) (%d+)$")
+    if pid then
+      if state then
+        state._repo_rx_ho = state._repo_rx_ho or {}
+        state._repo_rx_ho[#state._repo_rx_ho + 1] = { pid = tonumber(pid), to = tonumber(to),
+                                                      from = sender, tick = tick }
+      end
+      print2(string.format("REPO_RX rvh from p%s pill=%s to=p%s t=%d", tostring(sender), pid, to, tick))
+      return
+    end
+    local apid, aok = text:match("^/info rva (%-?%d+) (%d)$")
+    if apid then
+      if state then
+        state._repo_rx_hoa = state._repo_rx_hoa or {}
+        state._repo_rx_hoa[#state._repo_rx_hoa + 1] = { pid = tonumber(apid), ok = (aok == "1"),
+                                                        from = sender, tick = tick }
+      end
+      print2(string.format("REPO_RX rva from p%s pill=%s ok=%s t=%d", tostring(sender), apid, aok, tick))
+      return
+    end
+  end
 
   -- ── Focused spike vote verbs (fso/fsy/fsn/fsr/fsg/fsa/fsu/fsk/fsc/fsp/fss) ──
   -- One-shot, queued on state._fs_rx in arrival order; focus_vote.lua parses

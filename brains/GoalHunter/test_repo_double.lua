@@ -394,7 +394,10 @@ do
   local r = repo("p2", 40, true)
   check("p2: pill 2 bid, no cooldown reject", r and r._reject == nil and r.goal.target_id == 2,
         r and (r._reject or r.goal.target_id))
-  check("p2: lock cost", r and r.cost == (C.PILL_REPOSITION_LOCK_COST or 30), r and r.cost)
+  -- C.REPOSITION_HANDOFF_ON_DEFEND: the LOCK row also pays the travel to the pill.
+  local lock_exp = (C.PILL_REPOSITION_LOCK_COST or 30)
+    + (C.REPOSITION_HANDOFF_ON_DEFEND and G.repo_pill_travel({}, 2, world().pills[2], false) or 0)
+  check("p2: lock cost", r and r.cost == lock_exp, r and r.cost)
   r = repo("p2", 12, false)
   check("p2: 12 shells >= pill 2 health 15? no -> low_ammo", r and r._reject == "low_ammo", r and r._reject)
   r = repo("p2", 15, false)

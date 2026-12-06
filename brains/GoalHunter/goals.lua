@@ -7511,7 +7511,8 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
   -- C.PLACE_ALARM_SUPPORT: every pill with its alarm ON this replan (the
   -- DEFEND_ALARM_ON rows), stashed on state._alarm_sup for the placement
   -- pool, which runs after this one (FINALIZE_POOLS 2 before 8). nil = off.
-  local als_on = C.PLACE_ALARM_SUPPORT and {} or nil
+  -- C.REPOSITION_HANDOFF_ON_DEFEND reads the same stash (pool 10, M.repo_yield_defend).
+  local als_on = (C.PLACE_ALARM_SUPPORT or C.REPOSITION_HANDOFF_ON_DEFEND) and {} or nil
   for _, id in ipairs(ids) do
     local p = world.pills[id]
     if p and (p.owner == "friendly" or p.owner == "allied")
@@ -8225,6 +8226,76 @@ function M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
   return pos, surp_disc, card_disc, base_pen, act_pen, tank_pen
 end
 
+-- C.REPOSITION_HANDOFF_ON_DEFEND (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot1 t=33447). Module fields, not locals:
+-- the main chunk is at the 200-local limit.
+-- M.repo_pill_cand: this replan's candidate row for pill pid (its .travel
+-- and .score were set by the read path of eval_reposition_pill), or nil.
+function M.repo_pill_cand(state, pid)
+  local sc = state._repo_score
+  for _, c in ipairs((sc and sc.cands) or {}) do
+    if c.pid == pid then return c end
+  end
+  return nil
+end
+
+-- M.repo_pill_travel: the bid's travel term (Dijkstra tank -> pill x
+-- PILL_REPOSITION_DISTANCE_W) for pill pid, so the LOCK row pays its trip.
+function M.repo_pill_travel(state, pid, pill, boat)
+  local c = M.repo_pill_cand(state, pid)
+  if c and c.travel then return c.travel end
+  local tv = travel_cost_to_pill(pill.mx, pill.my, boat)
+  return (tv == math.huge) and 1e7 or (tv * (C.PILL_REPOSITION_DISTANCE_W or 1.0))
+end
+
+-- M.repo_yield_defend: the approved / locked reposition of pill pid while a
+-- defend alarm is ON for ANOTHER friendly pill this replan
+-- (state._alarm_sup, written by eval_defend_pill_alarm in the same
+-- finalize, FINALIZE_POOLS 2 before 10). carrying = the move is past the
+-- shoot: the pill dead (pickup pending), in a tank or carried, or the pair's
+-- pill 2 with pill 1 in our tank (REPOSITION_DOUBLE p2) -> nil, unchanged.
+-- Returns the action:
+--   "handoff" an ally took / is asked to take the approval (reposition_vote
+--             handoff_offer); our row is out of the pool;
+--   "unlock"  no ally, we are in reposition_shoot: the row costs the honest
+--             bid (position + travel), no influence mult;
+--   "exclude" no ally, not shooting yet: the row is out of the pool and the
+--             approval is kept for after the alarm.
+-- state._repo_yield feeds goal_selection (M.repo_yield_row).
+function M.repo_yield_defend(state, world, info, pid, pill, carrying)
+  if carrying or not pill or pill.in_tank or pill.carrier or pill._synth_carry
+     or (pill.health or 0) <= 0 then
+    return nil
+  end
+  local sup = state._alarm_sup
+  if not (sup and sup.tick == (state.tick or 0)) then return nil end
+  local d = nil
+  for _, e in ipairs(sup.list) do
+    if not e.latched and e.id ~= pid and (not d or (e.cost or 0) < (d.cost or 0)) then d = e end
+  end
+  if not d then return nil end
+  local g = state.goal
+  local shooting = g and g.kind == "capture_pill" and g.reposition and g.target_id == pid
+                   and g.substate == "reposition_shoot"
+  local to = require("reposition_vote").handoff_offer(state, world, info, pid, pill, d.id)
+  local act = to and "handoff" or (shooting and "unlock" or "exclude")
+  state._repo_yield = { tick = sup.tick, pid = pid, dpid = d.id, act = act }
+  print2(string.format("REPO_YIELD_DEFEND t=%d repo_pid=%d defend_pid=%s action=%s%s",
+         state.tick or 0, pid, tostring(d.id), act, to and (" to=p" .. tostring(to)) or ""))
+  return act
+end
+
+-- M.repo_yield_row: goal_selection's question for a defend_pill alarm row.
+-- True when this replan's reposition pool yielded to the alarm and our
+-- current goal is that reposition: the row pays no switch / commitment
+-- (they come from the reposition we are leaving).
+function M.repo_yield_row(state)
+  if not C.REPOSITION_HANDOFF_ON_DEFEND then return false end
+  local y, sup, g = state._repo_yield, state._alarm_sup, state.goal
+  return (y and sup and y.tick == sup.tick and g and g.kind == "capture_pill"
+          and g.reposition and g.target_id == y.pid) and true or false
+end
+
 -- score_only=true (called via M.rescan_reposition from init.lua's quiet-tick
 -- scheduler) runs ONLY the heavy position scan, caches it, and returns nil. The
 -- normal replan call reads that cache (cheap) and adds the fresh per-tick terms.
@@ -8470,6 +8541,16 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
       dbl_p2 = false   -- pill 2 lost: reposition_vote's dbl_tick ends the pair
     end
   end
+  -- C.REPOSITION_HANDOFF_ON_DEFEND: an approval an ally handed us
+  -- (reposition_vote handoff_rx) names its pill, as the lock forces a
+  -- committed one; our own best candidate may be another pill.
+  if C.REPOSITION_HANDOFF_ON_DEFEND and not repos_locked and not dbl_p2
+     and state._repo_handoff_in ~= nil and state._repo_handoff_in == state._repo_approved_pid then
+    local lp = world.pills[state._repo_handoff_in]
+    if lp and lp.owner == "friendly" and (lp.health or 0) > 0 and not lp.in_tank then
+      best_pill, best_pid = lp, state._repo_handoff_in
+    end
+  end
 
   -- C.REPOS_DEAD_PILL_PICKUP (bug fix, Andrew, 2026-12-05; session
   -- 20261205_213607_3_shakedown_bcb bot1 t=52618): the approved pill is dead
@@ -8565,6 +8646,19 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     end
   end
 
+  -- C.REPOSITION_HANDOFF_ON_DEFEND (bug fix, Andrew, 2026-12-06; debug
+  -- session 20261205_233341_2_shakedown_oil bot1 t=33447): an approved /
+  -- locked move not yet carried, and a defend alarm ON for another friendly
+  -- pill this replan. "handoff" / "exclude": the row is out of the pool;
+  -- "unlock" (in reposition_shoot): the honest bid cost below.
+  local ho_act = nil
+  if not reject and C.REPOSITION_HANDOFF_ON_DEFEND and (repos_locked or approved) then
+    ho_act = M.repo_yield_defend(state, world, info, best_pid, best_pill,
+                                 dbl_p2 or repos_pickup)
+    if ho_act == "unlock" and not M.repo_pill_cand(state, best_pid) then ho_act = "exclude" end
+    if ho_act == "handoff" or ho_act == "exclude" then reject = "defend_" .. ho_act end
+  end
+
   if reject then
     local mx = best_pill and best_pill.mx or tmx
     local my = best_pill and best_pill.my or tmy
@@ -8588,14 +8682,23 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
   --   * otherwise (a BID)      → the HONEST total (position + travel). It
   --     competes in the pool on merit; only if it WINS does reposition_vote open
   --     a team vote. The destructive shoot is separately gated on approval.
+  -- C.REPOSITION_HANDOFF_ON_DEFEND: the LOCK cost + the bid's travel term to
+  -- the locked pill (the holder pays its trip, as a BID does); "unlock" =
+  -- that pill's honest bid total. Knob off: the flat LOCK cost.
   local cost
-  if repos_locked or approved then
+  if ho_act == "unlock" then
+    cost = math.max(1, M.repo_pill_cand(state, best_pid).score or 0)
+  elseif repos_locked or approved then
     cost = C.PILL_REPOSITION_LOCK_COST or 30
+    if C.REPOSITION_HANDOFF_ON_DEFEND then
+      cost = cost + M.repo_pill_travel(state, best_pid, best_pill, boat)
+    end
   else
     cost = math.max(1, best_total)
   end
 
-  local bc = best_cand or {}
+  local bc = (C.REPOSITION_HANDOFF_ON_DEFEND and (repos_locked or approved)
+              and M.repo_pill_cand(state, best_pid)) or best_cand or {}
   return {
     cost = cost,
     -- Reposition = capture_pill on our OWN pill: drive up to it, the reposition
@@ -8605,11 +8708,13 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     goal = { kind = "capture_pill", mx = best_pill.mx, my = best_pill.my,
              wx = U.m2w(best_pill.mx), wy = U.m2w(best_pill.my),
              target_id = best_pid, reposition = true,
-             awaiting_vote = not (repos_locked or approved) },
+             awaiting_vote = not (repos_locked or approved),
+             -- goal_selection skips the influence mult on an "unlock" row.
+             _repo_yield_unlock = (ho_act == "unlock") or nil },
     desc = BRAIN_POOL_VIZ and string.format(
            "%s{%.0f} reposition pill#%d@(%d,%d) cat=%s | base%.0f -surp%.0f -card%.0f +basep%.0f +act%.0f +tank%.0f +trav%.0f"..
            "||list EVERY friendly pill, only BACK eligible; lower=more worth moving. if this BID wins the pool a team vote opens; the shoot is gated on approval. surp comes from balance back %d/%d front %d/%d aggro %d/%d util %d/%d @ %s",
-           (repos_locked and "LOCK" or (approved and "APPROVED" or "BID")),
+           (ho_act == "unlock" and "YIELD" or (repos_locked and "LOCK" or (approved and "APPROVED" or "BID"))),
            cost, best_pid, best_pill.mx, best_pill.my, tostring(bc.cat),
            C.PILL_REPOSITION_BASE_COST or 500, -(bc.surp or 0), -(bc.card or 0),
            (bc.base or 0), (bc.act or 0), (bc.tank or 0), (bc.travel or 0),
@@ -21067,6 +21172,7 @@ local function goal_selection(state, world, info, quiet)
            and not INF_EXEMPT[c.goal.kind] and not c.goal.follow_through
            and not M.focus_plan_flat(c.goal, info)
            and not c.goal.km_ally_pn
+           and not c.goal._repo_yield_unlock
            and not c._reject_sentinel then
           local im, inf = M.influence_mult_at(c.goal.mx, c.goal.my)
           if im ~= 1.0 then
@@ -21354,6 +21460,15 @@ local function goal_selection(state, world, info, quiet)
           _defend_tier = "full"
           c._ci_forced_hyst = true
         end
+      end
+      -- C.REPOSITION_HANDOFF_ON_DEFEND: the defend alarm row this replan's
+      -- reposition pool yielded to pays no switch / commitment: they come
+      -- from the reposition we are leaving (M.repo_yield_row).
+      if c.goal.kind == "defend_pill" and c.goal.alarm and M.repo_yield_row(state) then
+        c.hysteresis  = "none:repo_yield"
+        c.switch_flat = 0
+        c.commit_val  = 0
+        goto continue_hyst
       end
       -- ESCAPE_NO_BUILDER_SKIP_HYST: a FULL zero for the escape rows while
       -- the tank is loaded and builder-less. Checked BEFORE the ordinary

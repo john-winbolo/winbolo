@@ -179,6 +179,8 @@ print("1. knob off")
 local old_goal
 do
   C.PLACE_ALARM_SUPPORT = false
+  -- REPOSITION_HANDOFF_ON_DEFEND reads the same stash: off here too.
+  C.REPOSITION_HANDOFF_ON_DEFEND = false
   local d, r, st = replan(true)
   check("defend alarm ON for pill #4", d and d.goal.target_id == 4, d and d.goal.target_id)
   check("no stash", st._alarm_sup == nil)
@@ -187,6 +189,7 @@ do
   check("no PLACE_ALARM_SUPPORT log", logged("PLACE_ALARM_SUPPORT") == nil)
   old_goal = r and r.goal
   C.PLACE_ALARM_SUPPORT = true
+  C.REPOSITION_HANDOFF_ON_DEFEND = true
 end
 
 -- ── 2. knob on, alarm ON: the disc, attacker bonus ───────────────────────
@@ -334,9 +337,11 @@ do
   check("no trigger: no latch", st4._alarm_sup and #st4._alarm_sup.list == 0)
   -- Knob off: no stash at all.
   C.PLACE_ALARM_SUPPORT = false
+  C.REPOSITION_HANDOFF_ON_DEFEND = false   -- reads the same stash
   local _, _, st5 = run8(r0 and r0.goal)
   check("knob off: no stash", st5._alarm_sup == nil)
   C.PLACE_ALARM_SUPPORT = true
+  C.REPOSITION_HANDOFF_ON_DEFEND = true
   _G.BRAIN_DEBUG_MODE = nil
 end
 

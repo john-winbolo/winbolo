@@ -697,6 +697,163 @@ function M.check_bid_timeout(state, world, now)
 end
 
 -- -------------------------------------------------------------------------
+-- C.REPOSITION_HANDOFF_ON_DEFEND (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot1 t=33447): the holder of an approved
+-- reposition has a defend alarm ON for another friendly pill. It offers the
+-- approval to the nearest FREE ally that is nearer the reposition pill than
+-- the holder (/info rvh <pid> <to_pn>); the ally takes it or not
+-- (/info rva <pid> <1|0>). On a 1 the holder drops its approval and the
+-- ally's goals.lua reposition pool locks on the handed pill. On a 0, or no
+-- answer within REPOSITION_VOTE_WINDOW_TICKS + 30 (the rule for a silent
+-- proposer), the holder keeps the approval and that ally is not asked again
+-- for this pill. Ally positions: our own view (info.objects, the allied
+-- tanks, as tanks_near reads them). "Free": its /info state slate.
+-- -------------------------------------------------------------------------
+local HO_BUSY = { defend_pill = true, flee_to_base = true, refuel_at_base = true,
+                  rescue_lgm = true, capture_pill = true, kill_lgm = true,
+                  attack_tank = true, take_cover = true }
+
+-- One rule for the ally's slate (holder side) and our own goal (receiver
+-- side): not low on armour / shells, not repositioning, not in a blitz, not
+-- on a busy goal, and an attack_pill only in a set-up step (no shell at the
+-- pill yet, goals.ATTACK_PILL_SETUP_SUBS). Returns ok, why.
+local function ho_free(kind, sub, low, repos, sqst)
+  if low then return false, "low" end
+  if repos then return false, "repos" end
+  if sqst == "blitz" or sqst == "join" then return false, "blitz" end
+  if kind and HO_BUSY[kind] then return false, "goal:" .. kind end
+  if kind == "attack_pill" and not (sub and require("goals").ATTACK_PILL_SETUP_SUBS[sub]) then
+    return false, "attack_pill:" .. tostring(sub)
+  end
+  return true, nil
+end
+
+-- Nearest free ally nearer the pill than us. Returns pn, d_from, d_to or nil.
+function M.handoff_pick(state, info, pill, refused)
+  local now = state.tick or 0
+  local self_pn = info.player_number
+  local d_from = tdist(bit.rshift(info.tankx or 0, 8), bit.rshift(info.tanky or 0, 8),
+                       pill.mx, pill.my)
+  local best, best_d = nil, nil
+  for _, ob in ipairs(info.objects or {}) do
+    local pn = ob.idnum
+    if ob.type == OBJECT_TANK and bit.band(ob.info, OBJECT_HOSTILE) == 0
+       and pn ~= self_pn and not (refused and refused[pn])
+       and ally_state.is_fresh(pn, now, 1750) then
+      local d = tdist(bit.rshift(ob.x, 8), bit.rshift(ob.y, 8), pill.mx, pill.my)
+      local ai = ally_state.get(pn).info or {}
+      if d < d_from and (not best_d or d < best_d)
+         and ho_free(ai.goal, ai.sub, ai.low == "1", ai.repos == "1", ai.sqst) then
+        best, best_d = pn, d
+      end
+    end
+  end
+  if best then return best, d_from, best_d end
+  return nil
+end
+
+-- Holder side, called by goals.lua's reposition pool on a replan with the
+-- alarm on. Returns the ally pn the offer is out to (pending), or nil when
+-- no ally can take it (the holder keeps the approval).
+function M.handoff_offer(state, world, info, pid, pill, dpid)
+  local now = state.tick or 0
+  local ho = state._repo_ho
+  if not ho or ho.pid ~= pid then
+    ho = { pid = pid, refused = {} }
+    state._repo_ho = ho
+  end
+  if ho.to and (now - ho.tick) > ((C.REPOSITION_VOTE_WINDOW_TICKS or 10) + 30) then
+    print2(string.format("REPO_HANDOFF t=%d pid=%d from=p%s to=p%s why=defend#%s st=no_answer",
+           now, pid, tostring(info.player_number), tostring(ho.to), tostring(ho.dpid)))
+    ho.refused[ho.to] = true
+    ho.to = nil
+  end
+  if ho.to then return ho.to end
+  local to, d_from, d_to = M.handoff_pick(state, info, pill, ho.refused)
+  if not to then return nil end
+  ho.to, ho.tick, ho.dpid = to, now, dpid
+  state._repo_outbox = state._repo_outbox or {}
+  state._repo_outbox[#state._repo_outbox + 1] = string.format("/info rvh %d %d", pid, to)
+  print2(string.format("REPO_HANDOFF t=%d pid=%d from=p%s to=p%s why=defend#%s dist_from=%.1f dist_to=%.1f st=offer",
+         now, pid, tostring(info.player_number), tostring(to), tostring(dpid), d_from, d_to))
+  return to
+end
+
+-- Both sides of the handshake, every tick from M.update. tx = its queue.
+local function handoff_rx(state, world, info, now, tx)
+  local self_pn = info.player_number
+  -- Receiver: an offer addressed to us.
+  local offers = state._repo_rx_ho
+  if offers then
+    for _, o in ipairs(offers) do
+      if o.to == self_pn then
+        local ok, why = C.REPOSITION_HANDOFF_ON_DEFEND == true, "knob_off"
+        local p = world.pills and world.pills[o.pid]
+        if ok and not (p and p.owner == "friendly" and (p.health or 0) > 0
+                       and not p.in_tank and not p.carrier) then
+          ok, why = false, "pill_gone"
+        elseif ok and (state._repo_approved_pid or state._repo_my_vote or state._repo_dbl) then
+          ok, why = false, "own_vote"
+        elseif ok and not can_carry_now(state, info) then
+          ok, why = false, "cannot_carry"
+        elseif ok then
+          -- Our own goal, by the same rule; "low" = the /info state low=1
+          -- lines. An attack_pill counts as set-up only with no shell at
+          -- the pill yet (goals.attack_pill_in_setup, its shot marks too).
+          local g = state.goal
+          local low = (info.armour or 0) < (C.ARMOUR_COMBAT or 30)
+                      or (info.shells or 0) < (C.SHELLS_COMBAT or 30)
+          if g and g.kind == "attack_pill" then
+            ok, why = ho_free(nil, nil, low, false, state.squad_status)
+            if ok and not require("goals").attack_pill_in_setup(g) then
+              ok, why = false, "attack_pill:" .. tostring(g.substate)
+            end
+          else
+            ok, why = ho_free(g and g.kind, g and g.substate, low, false, state.squad_status)
+          end
+        end
+        if ok then
+          state._repo_approved_pid  = o.pid
+          state._repo_approved_tick = now
+          state._repo_approved_used = 0
+          state._repo_handoff_in    = o.pid
+          print2(string.format("REPO_VOTE_TBL t=%d ev=handoff pid=%d by=p%s from=p%s",
+                 now, o.pid, tostring(self_pn), tostring(o.from)))
+        end
+        tx(string.format("/info rva %d %d", o.pid, ok and 1 or 0))
+        print2(string.format("REPO_HANDOFF t=%d pid=%d from=p%s to=p%s st=%s%s",
+               now, o.pid, tostring(o.from), tostring(self_pn),
+               ok and "accept" or "refuse", ok and "" or (" why=" .. tostring(why))))
+      end
+    end
+    state._repo_rx_ho = nil
+  end
+  -- Holder: the answer to our offer.
+  local answers = state._repo_rx_hoa
+  if answers then
+    local ho = state._repo_ho
+    for _, a in ipairs(answers) do
+      if ho and ho.to and a.from == ho.to and a.pid == ho.pid then
+        if a.ok and state._repo_approved_pid == ho.pid then
+          state._repo_approved_pid  = nil
+          state._repo_approved_used = nil
+          state._reposition_lock_tick = nil
+          print2(string.format("REPO_HANDOFF t=%d pid=%d from=p%s to=p%s why=defend#%s st=accepted",
+                 now, ho.pid, tostring(self_pn), tostring(ho.to), tostring(ho.dpid)))
+          ho.to = nil
+        else
+          print2(string.format("REPO_HANDOFF t=%d pid=%d from=p%s to=p%s why=defend#%s st=refused",
+                 now, ho.pid, tostring(self_pn), tostring(ho.to), tostring(ho.dpid)))
+          ho.refused[ho.to] = true
+          ho.to = nil
+        end
+      end
+    end
+    state._repo_rx_hoa = nil
+  end
+end
+
+-- -------------------------------------------------------------------------
 -- M.update(state, world, info, now)
 -- Drive the vote state machine for one tick. Queues outbound verbs on
 -- state._repo_outbox (init.lua's send section drains them via try_send).
@@ -716,6 +873,9 @@ function M.update(state, world, info, now)
 
   local WINDOW  = C.REPOSITION_VOTE_WINDOW_TICKS or 10
   local self_pn = info.player_number
+
+  -- C.REPOSITION_HANDOFF_ON_DEFEND: offers to us and answers to our offer.
+  if state._repo_rx_ho or state._repo_rx_hoa then handoff_rx(state, world, info, now, tx) end
 
   -- Refresh carry-eligibility on the cached candidate (+ top-N for the viz)
   -- every tick — the position scan that built them runs only periodically.
