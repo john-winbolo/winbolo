@@ -2870,6 +2870,17 @@ M.ATTACK_BASE_COMMITMENT_BONUS  = 250  -- extra commitment when mid-attack on a 
 -- over. GOAL_SWITCH_PENALTY and the plain commitment stay. KEEL and MAST:
 -- off (the bonus counted from the moment the goal was picked).
 M.ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT = true
+-- CAPTURE_BASE_COMMIT_AFTER_SHOT (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot0 t=37550): Andrew: the capture bonus
+-- below "was meant to only happen once the bot started actually shooting the
+-- base". It was added for the whole drive to any base, from 20 tiles away.
+-- With the knob on, CAPTURE_BASE_COMMITMENT_BONUS counts only when this bot
+-- shot that base down itself: the capture_base goal is our attack_base on it
+-- with a shell fired, or our last shot at that base on attack_base was less
+-- than ATTACK_BASE_COMMIT_TICKS ago (goals.capture_base_commit_bonus). Else
+-- the plain commitment only. FINAL_SCORES shows cbcmt=. false = the old
+-- rule. PRESETS.mast and PRESETS.keel = false.
+M.CAPTURE_BASE_COMMIT_AFTER_SHOT = true        -- Andrew, 2026-12-06
 M.CAPTURE_BASE_COMMITMENT_BONUS = 250  -- extra commitment when mid-CAPTURE of a base (driving onto a neutral/ground-down base). Comparable to ATTACK_BASE: if you did the work to grind a base down, follow through and actually take it ??? don't let a normal-cost goal (another base/pill, non-critical refuel) steal it. No shell gate (capturing needs no ammo). Critical-armour flee still preempts via the urgent goal-override path.
 M.BLITZ_STANDOFF_SCORE_BUCKET   = 50   -- soldier blitz-standoff pick: ellipse spots are bucketed into score bands this wide; all spots in the best spot's band are the "best pool", and the soldier offers the one CLOSEST to its tank (least travel for ~equal shield quality) instead of the globally-top-scored far spot.
 -- Blitz spot line-of-sight margin (tiles), 2026-09-24. A blitz spot's shot line
@@ -5762,6 +5773,19 @@ M.DEFEND_ALARM_WELL_DEFENDED  = true
 -- While this bot is on defend_pill/repair_pill for the same pill, only a
 -- lower player number's claim counts. false = mx/my match only (2.2.1).
 M.DEFEND_WD_COUNT_BY_TARGET = true              -- Andrew, 2026-12-05
+-- DEFEND_ALARM_UNCOVERED_NO_HYST (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot0 t=37550): bot0 drove to capture base
+-- #14 while our pill #15, 9.5 tiles away, was shot. Its defend alarm row
+-- cost 34.5 but paid switch 30 + commitment 325 (389.4), so capture_base
+-- (62.6) won and the pill died. No ally was answering the alarm. With the
+-- knob on, an alarmed defend_pill row pays no switch and no commitment
+-- (hysteresis "none:alarm_uncovered") when no ally answers that pill: no
+-- ally on defend_pill / repair_pill for it and no ally placing a pill round
+-- it (the responders of the well-defended rule, goals.defend_alarm_responders).
+-- An ally on it, the close-interrupt row, or an attack_pill current goal:
+-- the normal rules. Logs DEFEND_UNCOVERED_NO_HYST. false = the old rule.
+-- PRESETS.mast and PRESETS.keel = false.
+M.DEFEND_ALARM_UNCOVERED_NO_HYST = true        -- Andrew, 2026-12-06
 M.DEFEND_ALARM_BASE_COST      = 100  -- flat cost of an alarmed defend trip before the discount
 M.DEFEND_ALARM_HIT_DISCOUNT   = 10   -- subtracted per enemy hit counted in the window
 M.DEFEND_ALARM_MIN_COST       = 50   -- floor the discount can never go below
@@ -9505,6 +9529,10 @@ M.PRESETS = {
     PLACE_ALARM_SUPPORT           = false,
     --   2026-12-05: well-defended counts defend/repair claims by target. KEEL: mx/my only.
     DEFEND_WD_COUNT_BY_TARGET     = false,
+    --   2026-12-06: uncovered defend alarm pays no switch/commitment. KEEL: none.
+    DEFEND_ALARM_UNCOVERED_NO_HYST = false,
+    --   2026-12-06: capture_base bonus only after our own shot. KEEL: whole drive.
+    CAPTURE_BASE_COMMIT_AFTER_SHOT = false,
     --   2026-12-05: refuel commitment released when not low. KEEL: none.
     COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -10688,6 +10716,8 @@ M.PRESETS.mast = {
   PLACE_SUPPORT_TERMS               = false,  -- 2.2.1 had no dead-cover/forest-pocket placement terms
   PLACE_ALARM_SUPPORT               = false,  -- 2.2.1 placement ignored a defend alarm
   DEFEND_WD_COUNT_BY_TARGET         = false,  -- 2.2.1 well-defended matched defend/repair claims by mx/my only
+  DEFEND_ALARM_UNCOVERED_NO_HYST    = false,  -- 2.2.1: an alarm nobody answered still paid switch + commitment
+  CAPTURE_BASE_COMMIT_AFTER_SHOT    = false,  -- 2.2.1: the capture bonus held for the whole drive to any base
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels

@@ -2502,6 +2502,22 @@ local function render_state(state, K)
           "abcommit:attack_base bonus in the commitment = %d (%s)", gc.ab_commit,
           gc.ab_commit > 0 and "a shell has gone at the base" or "held back: no shell at the base yet")
       end
+      -- CAPTURE_BASE_COMMIT_AFTER_SHOT: the capture_base bonus inside the
+      -- commitment (0 = held back, we did not shoot this base down).
+      if gc and gc.cb_why then
+        local cbw = (gc.cb_why == "ab_goal") and "this goal was our attack_base on the base and a shell left the tank"
+          or (gc.cb_why == "shot") and "our last shot at this base on attack_base was less than ATTACK_BASE_COMMIT_TICKS ago"
+          or (gc.cb_why == "knob_off") and string.format("CAPTURE_BASE_COMMIT_AFTER_SHOT is %s: the bonus counts on the whole drive", tostring(C.CAPTURE_BASE_COMMIT_AFTER_SHOT))
+          or "held back: we did not shoot this base down, so the plain commitment only"
+        detail_map[#detail_map + 1] = string.format(
+          "cbcommit:capture_base bonus in the commitment = %d (%s)", gc.cb_commit or 0, cbw)
+      end
+      -- DEFEND_ALARM_UNCOVERED_NO_HYST: why this defend alarm row pays sw 0 + cmt 0.
+      if gc and gc.hyst == "none:alarm_uncovered" then
+        detail_map[#detail_map + 1] = string.format(
+          "hyst:none:alarm_uncovered -- DEFEND_ALARM_UNCOVERED_NO_HYST (%s). No ally answers this pill's alarm (no ally on defend_pill / repair_pill for it, no ally placing a pill round it), so the row pays switch(0) + commit(0) instead of switch %.0f + commit %.0f, and skips the GOAL_SWITCH_RATIO bar. Once defend_pill is the goal, other rows pay the normal switch + commitment to displace it.",
+          tostring(C.DEFEND_ALARM_UNCOVERED_NO_HYST), gc.uncov_sw_was or 0, gc.uncov_cmt_was or 0)
+      end
 
       -- LOADED, BUILDER-LESS surcharge. The LAST multiplier applied to the
       -- row -- after influence, after the suicider/refuel shaping, after
@@ -3093,6 +3109,7 @@ M.C_NAMES = {
   "BUILDER_POOL_RETURN_PREDICT_MAX_TICKS",
   "BUILDER_POOL_TOPUP_PER_HP",
   "BUILDER_POOL_TRIP_W",
+  "CAPTURE_BASE_COMMIT_AFTER_SHOT",
   "CAPTURE_BASE_EXTRA_COST",
   "CAPTURE_CLUSTER_DIVISOR_MAX",
   "CAPTURE_CLUSTER_GUARD_MAX",
@@ -3113,6 +3130,7 @@ M.C_NAMES = {
   "COMMIT_RELEASE_ON_DONE",
   "CONTESTED_BASE_PENALTY",
   "CONTESTED_BASE_RANGE",
+  "DEFEND_ALARM_UNCOVERED_NO_HYST",
   "DEFEND_WD_COUNT_BY_TARGET",
   "FOCUS_OTHER_COST_MULT",
   "GOAL_REPLAN_INTERVAL",
