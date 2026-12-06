@@ -5935,8 +5935,9 @@ end
 -- Determinism: both loops only COUNT, and ally_state.iter_active walks player
 -- numbers in ascending order, so no result here depends on hash order.
 --
--- Returns (held, allies_near, foes_near, ratio, als_n, tgt_n); als_n = the
--- (c) count, tgt_n = the (d) count.
+-- Returns (held, allies_near, foes_near, ratio, als_n, tgt_n, resp_n); als_n =
+-- the (c) count, tgt_n = the (d) count, resp_n = the responders alone
+-- ((b) + (c) + (d), no visible tanks): M.defend_alarm_responders.
 local function defend_well_defended(state, info, p, now, world)
   local wr  = C.DEFEND_WELL_DEFENDED_RADIUS or 10
   local wr2 = wr * wr
@@ -6011,7 +6012,38 @@ local function defend_well_defended(state, info, p, now, world)
   if theirs_total < 1 then theirs_total = 1 end
   local ratio = math.ceil(theirs_total / ours_total)
   local held = (allies_near > 0) and (foes_near <= allies_near * ratio)
-  return held, allies_near, foes_near, ratio, als_n, tgt_n
+  return held, allies_near, foes_near, ratio, als_n, tgt_n, responders
+end
+
+-- C.DEFEND_ALARM_UNCOVERED_NO_HYST (bug fix, Andrew, 2026-12-06; debug
+-- session 20261205_233341_2_shakedown_oil bot0 t=37550). Module fields, not
+-- locals: the main chunk is at the 200-local limit.
+-- M.defend_alarm_responders: how many allies answer pill p's alarm, counted
+-- by the well-defended rule above ((b) defend_pill / repair_pill claims near
+-- the pill, (c) als placements, (d) defend_pill / repair_pill target). Visible
+-- tanks that are only passing by do not count.
+function M.defend_alarm_responders(state, world, info, p)
+  local _, _, _, _, _, _, resp = defend_well_defended(state, info, p, state.tick or 0, world)
+  return resp or 0
+end
+
+-- M.defend_uncovered_row: goal_selection's question for a defend_pill row.
+-- True when the row is an alarm row (goal.alarm), not the close interrupt,
+-- not the pill we already defend, and no ally answers that pill's alarm. Then
+-- the row pays no switch and no commitment: nobody else will save the pill.
+-- An ally on it -> false (normal hysteresis).
+function M.defend_uncovered_row(state, world, info, g)
+  if not C.DEFEND_ALARM_UNCOVERED_NO_HYST then return false end
+  if not g or g.kind ~= "defend_pill" or not g.alarm or g.close_interrupt then
+    return false
+  end
+  local cur = state.goal
+  if cur and cur.kind == "defend_pill" and cur.target_id == g.target_id then
+    return false
+  end
+  local p = g.target_id and world and world.pills and world.pills[g.target_id]
+  if not p then return false end
+  return M.defend_alarm_responders(state, world, info, p) == 0
 end
 
 local function defend_pill_score(state, world, info, p, travel, now, tmx, tmy)
@@ -17018,6 +17050,35 @@ function M.attack_base_commit_bonus(goal, info)
   return C.ATTACK_BASE_COMMITMENT_BONUS
 end
 
+-- C.CAPTURE_BASE_COMMIT_AFTER_SHOT (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot0 t=37550): CAPTURE_BASE_COMMITMENT_BONUS
+-- only when this bot shot the base down itself. Returns (bonus, why), or nil
+-- when the goal is not capture_base. The shot is either
+--   "ab_goal" - this goal was our attack_base on the base (init.lua turns it
+--               into capture_base in place at armour 0) and a shell left the
+--               tank in it (goal._ab_shot_fired, steering.note_base_shot), or
+--   "shot"    - state._base_commit (init.lua: our shells dropped while on
+--               attack_base) is this base, less than ATTACK_BASE_COMMIT_TICKS
+--               ago.
+-- Once found, goal._cb_shot keeps it for the rest of this goal. Else
+-- (0, "no_shot"): the plain commitment only. Knob off: (bonus, "knob_off").
+function M.capture_base_commit_bonus(state, goal)
+  if not goal or goal.kind ~= "capture_base" then return nil end
+  local bonus = C.CAPTURE_BASE_COMMITMENT_BONUS
+  if not C.CAPTURE_BASE_COMMIT_AFTER_SHOT then return bonus, "knob_off" end
+  if not goal._cb_shot then
+    local bc = state and state._base_commit
+    if goal._ab_shot_fired then
+      goal._cb_shot = "ab_goal"
+    elseif bc and bc.mx == goal.mx and bc.my == goal.my and bc.tick
+           and ((state.tick or 0) - bc.tick) < (C.ATTACK_BASE_COMMIT_TICKS or 500) then
+      goal._cb_shot = "shot"
+    end
+  end
+  if goal._cb_shot then return bonus, goal._cb_shot end
+  return 0, "no_shot"
+end
+
 -- Pool 6 pick on the full factors (C.POOL6_PICK_WITH_FACTORS, and/or a
 -- C.NEUTRAL_PILL_OWN_GROUND_FACTOR other than 1.0). Runs after
 -- rederive_pool_partial_best. Each candidate that is not rejected is
@@ -20964,6 +21025,11 @@ local function goal_selection(state, world, info, quiet)
     local cur_is_attack_tank = (state.goal.kind == "attack_tank")
     local cur_is_attack_base = (state.goal.kind == "attack_base")
     local cur_is_capture_base = (state.goal.kind == "capture_base")
+    -- The capture_base bonus in effective_commit and its reason (log only).
+    local _cb_commit, _cb_why = 0, nil
+    if cur_is_capture_base then
+      _cb_commit, _cb_why = M.capture_base_commit_bonus(state, state.goal)
+    end
     for _, c in ipairs(pool) do
       -- defend_pill vs an in-progress attack_pill: tier the resistance by the
       -- take's real investment (see ATK_SHOOTING_SUBS / ATK_BUILD_SUBS).
@@ -21092,8 +21158,11 @@ local function goal_selection(state, world, info, quiet)
       -- onto a neutral / just-ground-down base), hold it as hard as the grind.
       -- No shell gate — capturing needs no ammo. Critical-armour flee still
       -- preempts via init.lua's urgent goal-override (separate from this).
+      -- C.CAPTURE_BASE_COMMIT_AFTER_SHOT: only when we shot this base down
+      -- ourselves (M.capture_base_commit_bonus; _cb_commit / _cb_why are
+      -- computed once above the loop).
       if cur_is_capture_base then
-        effective_commit = effective_commit + C.CAPTURE_BASE_COMMITMENT_BONUS
+        effective_commit = effective_commit + _cb_commit
       end
       -- defend_pill interrupting a wall-BUILDING attack: replace the full
       -- attack-pill commitment stack with a modest flat so a clearly cheaper
@@ -21101,19 +21170,42 @@ local function goal_selection(state, world, info, quiet)
       if _defend_tier == "moderate" then
         effective_commit = C.DEFEND_ATTACK_BUILD_COMMITMENT or 40
       end
+      -- C.DEFEND_ALARM_UNCOVERED_NO_HYST: an alarmed defend_pill row that
+      -- no ally answers pays no switch and no commitment (the pill is lost
+      -- otherwise). Not against an attack_pill (its tiers above decide) and
+      -- not the close-interrupt row (it pays them on purpose).
+      local _sw, _hy = nil, nil
       if cg ~= cur_group then
-        c.cost = c.cost + C.GOAL_SWITCH_PENALTY + effective_commit
-        c.hysteresis = "type"
-        c.switch_flat = C.GOAL_SWITCH_PENALTY
-        c.commit_val  = effective_commit
-        c._ab_commit  = _ab_commit
+        _sw, _hy = C.GOAL_SWITCH_PENALTY, "type"
       elseif (c.goal.mx ~= state.goal.mx or c.goal.my ~= state.goal.my)
              and not M.pt2_same_take(c.goal, state.goal) then
-        c.cost = c.cost + C.GOAL_TARGET_SWITCH_PENALTY + effective_commit
-        c.hysteresis = "target"
-        c.switch_flat = C.GOAL_TARGET_SWITCH_PENALTY
+        _sw, _hy = C.GOAL_TARGET_SWITCH_PENALTY, "target"
+      end
+      if _sw and _defend_tier == nil and c.goal.kind == "defend_pill"
+         and M.defend_uncovered_row(state, world, info, c.goal) then
+        c.hysteresis  = "none:alarm_uncovered"
+        c.switch_flat = 0
+        c.commit_val  = 0
+        c._uncov_sw_was, c._uncov_cmt_was = _sw, effective_commit
+        if not quiet and BRAIN_DEBUG_MODE then
+          print2(string.format(
+            "DEFEND_UNCOVERED_NO_HYST t=%d pill#%s@%d,%d cur=%s@%d,%d sw_was=%.1f cmt_was=%.1f -> sw 0 + cmt 0 (no ally answers the alarm)",
+            state.tick or 0, tostring(c.goal.target_id), c.goal.mx or -1, c.goal.my or -1,
+            tostring(state.goal.kind), state.goal.mx or -1, state.goal.my or -1,
+            _sw, effective_commit))
+        end
+        if c.desc and c.desc ~= "" then
+          c.desc = c.desc .. string.format(
+            " uncovered{no ally answers pill#%s: sw %.1f + cmt %.1f waived}",
+            tostring(c.goal.target_id), _sw, effective_commit)
+        end
+      elseif _sw then
+        c.cost = c.cost + _sw + effective_commit
+        c.hysteresis = _hy
+        c.switch_flat = _sw
         c.commit_val  = effective_commit
         c._ab_commit  = _ab_commit
+        if cur_is_capture_base then c._cb_commit, c._cb_why = _cb_commit, _cb_why end
       end
       ::continue_hyst::
     end
@@ -21392,6 +21484,13 @@ local function goal_selection(state, world, info, quiet)
         inf_mult     = c._inf_mult or 1.0,
         neutral_mult = c._neutral_mult or 1.0,
         ab_commit    = c._ab_commit,
+        -- CAPTURE_BASE_COMMIT_AFTER_SHOT: the capture_base bonus inside the
+        -- commitment and why; DEFEND_ALARM_UNCOVERED_NO_HYST: the switch and
+        -- commitment the uncovered alarm row did not pay.
+        cb_commit    = c._cb_commit,
+        cb_why       = c._cb_why,
+        uncov_sw_was  = c._uncov_sw_was,
+        uncov_cmt_was = c._uncov_cmt_was,
         suicider_mult = c._suicider_mult or 1.0,
         refuel_mult   = c._refuel_mult or 1.0,
         focus_mult    = c._focus_mult or 1.0,
@@ -21975,7 +22074,7 @@ local function goal_selection(state, world, info, quiet)
         --             defend_pill row: (base x mults + sw + cmt) x ci,
         --             then + hist, then x nobuild
         print2(string.format(
-          "  [%d] %s@%d,%d total=%.1f base=%.1f pen=%.1f inf=%.2f neu=%.2f nobuild=%.1f fight=%.2f ci=%.2f ratio=%s hyst=%s sw=%.1f cmt=%.1f abcmt=%s histT=%s histK=%s wsim=%.1f dens=%.2f pickup=%.1f desc=%s",
+          "  [%d] %s@%d,%d total=%.1f base=%.1f pen=%.1f inf=%.2f neu=%.2f nobuild=%.1f fight=%.2f ci=%.2f ratio=%s hyst=%s sw=%.1f cmt=%.1f abcmt=%s cbcmt=%s histT=%s histK=%s wsim=%.1f dens=%.2f pickup=%.1f desc=%s",
           i,
           c.goal and c.goal.kind or "?",
           c.goal and c.goal.mx or 0, c.goal and c.goal.my or 0,
@@ -21987,6 +22086,8 @@ local function goal_selection(state, world, info, quiet)
           tostring(c.hysteresis or "-"),
           c.switch_flat or 0, c.commit_val or 0,
           c._ab_commit and string.format("%d", c._ab_commit) or "-",
+          c._cb_why and (c._cb_commit > 0 and string.format("%d:%s", c._cb_commit, c._cb_why)
+                                          or string.format("0:%s", c._cb_why)) or "-",
           tostring(c.hist_target or 0), tostring(c.hist_kind or 0),
           c.wsim_add or 0,
           c.density_mult or 1.0,
