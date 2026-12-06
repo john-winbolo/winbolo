@@ -8413,6 +8413,19 @@ M.KILL_ME_EXECUTE_TILES = 12
 -- challenger has to be 10% cheaper than the ally already claiming the request
 -- before it takes the job over.
 M.ALLY_CLAIMED_STEAL_FRAC_KILLME = 0.10
+-- KILL_ME_WAIT_STICKY (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_1_shakedown_chew bot1 t=8647): bot1 waited at armour 5
+-- with 3 pills and no builder. Ally bot0 had claimed it and was shooting it.
+-- At the replan the cover picker chose a new wait tile (129,144) instead of
+-- (128,146). The pool then priced that row as a new target: switch 15 +
+-- commitment 50 + history 150 (its own ten earlier wait tiles). It cost
+-- 222.5, refuel_at_base won at 69.4, the token dropped and bot0 left. With
+-- the knob on, a kill_me_wait row is the same goal as the kill_me_wait we
+-- hold, on any tile: no target switch, no commitment, no history penalty.
+-- While an ally claims us, the row also keeps the tile we hold, so the wait
+-- tile stops moving under the claimant. Logs KILL_ME_STICKY.
+-- false = the old rule. PRESETS.mast and PRESETS.keel = false.
+M.KILL_ME_WAIT_STICKY = true                   -- Andrew, 2026-12-06
 
 -- ══════════════════════════════════════════════════════════════════════════
 -- BOT COMMANDS (chat orders) — stage 1
@@ -9533,6 +9546,8 @@ M.PRESETS = {
     DEFEND_ALARM_UNCOVERED_NO_HYST = false,
     --   2026-12-06: capture_base bonus only after our own shot. KEEL: whole drive.
     CAPTURE_BASE_COMMIT_AFTER_SHOT = false,
+    --   2026-12-06: a moved kill_me_wait tile is the same goal. KEEL: a new target.
+    KILL_ME_WAIT_STICKY           = false,
     --   2026-12-05: refuel commitment released when not low. KEEL: none.
     COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -10718,6 +10733,7 @@ M.PRESETS.mast = {
   DEFEND_WD_COUNT_BY_TARGET         = false,  -- 2.2.1 well-defended matched defend/repair claims by mx/my only
   DEFEND_ALARM_UNCOVERED_NO_HYST    = false,  -- 2.2.1: an alarm nobody answered still paid switch + commitment
   CAPTURE_BASE_COMMIT_AFTER_SHOT    = false,  -- 2.2.1: the capture bonus held for the whole drive to any base
+  KILL_ME_WAIT_STICKY               = false,  -- 2.2.1: a moved kill_me_wait tile paid switch + commitment + history
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels

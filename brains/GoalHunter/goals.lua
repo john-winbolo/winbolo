@@ -10484,6 +10484,16 @@ function KM.eval_wait(state, world, info, tmx, tmy)
     wmx, wmy = best.mx, best.my
     where = "cover"
   end
+  -- C.KILL_ME_WAIT_STICKY: while an ally claims us, keep the tile we hold.
+  -- The cover pick above runs again on each replan and can move the wait
+  -- tile under the claimant (debug session 20261205_233341_1_shakedown_chew
+  -- bot1: six moves after bot0 claimed at t=8226).
+  local cg = state.goal
+  if C.KILL_ME_WAIT_STICKY and km.claimed_by and cg and cg.kind == "kill_me_wait"
+     and cg.mx and cg.my then
+    if cg.mx ~= wmx or cg.my ~= wmy then where = where .. "->held" end
+    wmx, wmy = cg.mx, cg.my
+  end
   local cost = C.KILL_ME_WAIT_COST or 15
   local claimed = km.claimed_by
   local desc = BRAIN_POOL_VIZ and string.format(
@@ -10521,6 +10531,7 @@ function KM.eval_wait(state, world, info, tmx, tmy)
     desc = desc,
   }
 end
+M.km_eval_wait = KM.eval_wait   -- test_kill_me_sticky.lua
 
 -- Map overlay for the take_cover scan (viz id "take_cover_viz", default OFF).
 -- Candidate tiles tinted by safety (green = safer than here, red = worse),
@@ -17513,6 +17524,17 @@ function M.pt2_same_take(new_goal, cur)
   return gt ~= nil and new_goal.mx == gt.mx and new_goal.my == gt.my
 end
 
+-- C.KILL_ME_WAIT_STICKY: there is one kill_me request per tank, so a
+-- kill_me_wait row is the kill_me_wait goal we hold, on any tile. The wait
+-- tile comes from the cover pick and can move between replans. Without this
+-- a moved tile paid the target switch, the commitment and the history
+-- penalty of its own earlier tiles, and a cheap row pulled the tank off a
+-- hand-off in progress.
+function M.km_same_wait(new_goal, cur)
+  return (C.KILL_ME_WAIT_STICKY and new_goal and cur
+          and new_goal.kind == "kill_me_wait" and cur.kind == "kill_me_wait") and true or false
+end
+
 function M.attack_base_commit_bonus(goal, info)
   if not goal or goal.kind ~= "attack_base" or (info.shells or 0) <= 0 then return nil end
   if C.ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT and not goal._ab_shot_fired then return 0 end
@@ -21602,7 +21624,8 @@ local function goal_selection(state, world, info, quiet)
         local cg = goal_group(c.goal.kind)
         if cg == cur_group
            and (c.goal.mx ~= state.goal.mx or c.goal.my ~= state.goal.my)
-           and not M.pt2_same_take(c.goal, state.goal) then
+           and not M.pt2_same_take(c.goal, state.goal)
+           and not M.km_same_wait(c.goal, state.goal) then
           c.cost = c.cost + C.GOAL_TARGET_SWITCH_PENALTY
           c.hysteresis = "target"
           c.switch_flat = C.GOAL_TARGET_SWITCH_PENALTY
@@ -21654,7 +21677,16 @@ local function goal_selection(state, world, info, quiet)
         _sw, _hy = C.GOAL_SWITCH_PENALTY, "type"
       elseif (c.goal.mx ~= state.goal.mx or c.goal.my ~= state.goal.my)
              and not M.pt2_same_take(c.goal, state.goal) then
-        _sw, _hy = C.GOAL_TARGET_SWITCH_PENALTY, "target"
+        if M.km_same_wait(c.goal, state.goal) then
+          -- C.KILL_ME_WAIT_STICKY: our own kill_me_wait on a moved tile.
+          -- The waived numbers go to the KILL_ME_STICKY line below.
+          c.hysteresis  = "none:km_sticky"
+          c.switch_flat = 0
+          c.commit_val  = 0
+          c._km_sticky  = { sw = C.GOAL_TARGET_SWITCH_PENALTY, cmt = effective_commit }
+        else
+          _sw, _hy = C.GOAL_TARGET_SWITCH_PENALTY, "target"
+        end
       end
       if _sw and _defend_tier == nil and c.goal.kind == "defend_pill"
          and M.defend_uncovered_row(state, world, info, c.goal) then
@@ -21806,6 +21838,16 @@ local function goal_selection(state, world, info, quiet)
            and ((info.armour or 99) <= C.ARMOUR_LOW or (info.shells or 99) <= 0) then
           hist_pen = 0
         end
+        -- C.KILL_ME_WAIT_STICKY: our own kill_me_wait on a moved tile is the
+        -- current goal too. Its history is its own earlier wait tiles, not
+        -- a loop between goals. (The current-goal exemption above matches
+        -- on the tile, so it missed this row.)
+        if M.km_same_wait(c.goal, state.goal) then
+          c._km_sticky = c._km_sticky or { sw = 0, cmt = 0 }
+          c._km_sticky.hist = hist_pen
+          c._km_sticky.hk, c._km_sticky.ht = kind_count, target_count
+          hist_pen = 0
+        end
         if hist_pen > 0 then
           c.cost = c.cost + hist_pen
           if BRAIN_DEBUG_MODE then c._hist_pen = hist_pen end
@@ -21813,6 +21855,28 @@ local function goal_selection(state, world, info, quiet)
           c.hist_kind   = kind_count
         end
         ::continue_hist::
+      end
+    end
+
+    -- C.KILL_ME_WAIT_STICKY audit line: what the moved kill_me_wait row
+    -- would have paid under the old rule.
+    for _, c in ipairs(pool) do
+      local ks = c._km_sticky
+      if ks then
+        if not quiet and BRAIN_DEBUG_MODE then
+          print2(string.format(
+            "KILL_ME_STICKY t=%d tile_was=%d,%d tile_now=%d,%d sw_was=%.1f cmt_was=%.1f hist_was=%.1f (histT=%d histK=%d) claim=%s -> same goal: sw 0 + cmt 0 + hist 0",
+            state.tick or 0, state.goal.mx or -1, state.goal.my or -1,
+            c.goal.mx or -1, c.goal.my or -1, ks.sw or 0, ks.cmt or 0, ks.hist or 0,
+            ks.ht or 0, ks.hk or 0,
+            c.goal.km_claimed_by and ("p" .. tostring(c.goal.km_claimed_by)) or "none"))
+        end
+        if c.desc and c.desc ~= "" then
+          c.desc = c.desc .. string.format(
+            " km_sticky{same kill_me_wait, tile %d,%d -> %d,%d: sw %.1f + cmt %.1f + hist %.1f waived}",
+            state.goal.mx or -1, state.goal.my or -1, c.goal.mx or -1, c.goal.my or -1,
+            ks.sw or 0, ks.cmt or 0, ks.hist or 0)
+        end
       end
     end
 
@@ -22046,7 +22110,8 @@ local function goal_selection(state, world, info, quiet)
           if (c.goal.kind == state.goal.kind
               and c.goal.mx == state.goal.mx
               and c.goal.my == state.goal.my)
-             or M.pt2_same_take(c.goal, state.goal) then
+             or M.pt2_same_take(c.goal, state.goal)
+             or M.km_same_wait(c.goal, state.goal) then
             cur_entry = c
             break
           end
