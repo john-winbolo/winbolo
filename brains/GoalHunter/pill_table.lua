@@ -69,6 +69,19 @@ function M.draw(viz, world, state, info)
     end
   end
 
+  -- C.PLACE_ALLY_PENDING_AS_PILL: the ally pending pills the last strategic
+  -- scan counted as built (place_pending.last: the scan's own list, with the
+  -- role it gave each). They count here as they did in the scan; the ratio
+  -- line marks them "(+N pending)". Knob off or no recent scan: nil.
+  local pend = require("place_pending").last(state, 50)
+  local pend_n = { back = 0, front = 0, aggro = 0 }
+  if pend then
+    for _, e in ipairs(pend) do
+      if counts[e.cat] ~= nil then counts[e.cat] = counts[e.cat] + 1 end
+      if pend_n[e.cat] ~= nil then pend_n[e.cat] = pend_n[e.cat] + 1 end
+    end
+  end
+
   -- Targets over the full pool (back/front/aggro/util incl. carried).
   local placed_total = counts.back + counts.front + counts.aggro
   local targets = PP.targets(placed_total + counts.utility)
@@ -96,9 +109,12 @@ function M.draw(viz, world, state, info)
 
   -- Ratio line: have/target per category; missing (deficit) shown as (-N).
   do
-    local bd = (need.back  > 0) and string.format("(-%d)", need.back)  or ""
-    local fd = (need.front > 0) and string.format("(-%d)", need.front) or ""
-    local ad = (need.aggro > 0) and string.format("(-%d)", need.aggro) or ""
+    local function pd(cat)
+      return pend_n[cat] > 0 and string.format(" (+%d pending)", pend_n[cat]) or ""
+    end
+    local bd = ((need.back  > 0) and string.format("(-%d)", need.back)  or "") .. pd("back")
+    local fd = ((need.front > 0) and string.format("(-%d)", need.front) or "") .. pd("front")
+    local ad = ((need.aggro > 0) and string.format("(-%d)", need.aggro) or "") .. pd("aggro")
     viz.hud_text("pill_portfolio", x, y,
       string.format("ratio  back %d/%d%s  front %d/%d%s  aggro %d/%d%s  util %d/%d",
         counts.back, targets.back, bd, counts.front, targets.front, fd,
@@ -113,6 +129,24 @@ function M.draw(viz, world, state, info)
     viz.hud_text("pill_portfolio", x, y,
       string.format("#%d %s%s", r.id, r.label, deep), "topleft", c[1], c[2], c[3], 245)
     y = y + dy
+  end
+
+  -- Pending rows, and on the map a hollow square in the role colour with
+  -- "pN" (the ally whose builder or goal claims the tile).
+  if pend then
+    for _, e in ipairs(pend) do
+      local c = COLORS[e.cat] or { 200, 200, 200 }
+      viz.hud_text("pill_portfolio", x, y,
+        string.format("(%d,%d) %s pending ally p%d [%s]", e.mx, e.my, e.cat or "?", e.pn, e.src),
+        "topleft", c[1], c[2], c[3], 200)
+      y = y + dy
+      if viz.rect then
+        viz.rect("pill_portfolio", e.mx, e.my, e.mx + 1, e.my + 1, c[1], c[2], c[3], 230, false)
+      end
+      if viz.text then
+        viz.text("pill_portfolio", e.mx + 0.5, e.my + 0.5, "p" .. e.pn, "center", c[1], c[2], c[3], 240)
+      end
+    end
   end
 
   -- "Building" intent: when the followed bot holds a pill and has chosen a

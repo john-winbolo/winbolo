@@ -12205,7 +12205,16 @@ function Brain.think(info)
       -- 9th char "P" = a pill build/repair trip (pending pill for allies'
       -- blitz spot tests). Only with C.BLITZ_SPOT_PENDING_PILLS, so KEEL
       -- sends the old 8-char advert byte for byte.
-      if ld.pbox and C.BLITZ_SPOT_PENDING_PILLS then bse.lgmd = bse.lgmd .. "P" end
+      -- C.PLACE_ALLY_PENDING_AS_PILL also sends the "P" (allies count the
+      -- tile as a pill in their placement scan, place_pending.lua), and a
+      -- 10th char "D" while our builder is dead: the pill will not come.
+      -- Readers of the 9th char are unchanged.
+      if ld.pbox and (C.BLITZ_SPOT_PENDING_PILLS or C.PLACE_ALLY_PENDING_AS_PILL) then
+        bse.lgmd = bse.lgmd .. "P"
+        if C.PLACE_ALLY_PENDING_AS_PILL and info.man_status == C.LGM_DEAD then
+          bse.lgmd = bse.lgmd .. "D"
+        end
+      end
     else
       -- C.QUICK_REPAIR_LAG_AWARE: the record stays D - 1 more thinks (D =
       -- the key delay), as the man leaves the tank D thinks after the order.

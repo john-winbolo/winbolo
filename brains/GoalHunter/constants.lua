@@ -4041,6 +4041,35 @@ M.PLACE_ALARM_SUPPORT = true                   -- Andrew, 2026-12-05
 M.PLACE_ALARM_SUPPORT_RADIUS = 6              -- tiles, Euclidean; Andrew, 2026-12-05
 M.PLACE_ALARM_SUPPORT_ATTACKER_BONUS = 60     -- Andrew, 2026-12-05
 
+-- PLACE_ALLY_PENDING_AS_PILL (Andrew, 2026-12-05; 20261205_184430 shakedown
+-- oil: bot0 sent its builder to (126,114) at t=3839, bot1 knew at t=3841,
+-- yet at t=3897 bot1 picked (126,113) with the full "no pill here" credit).
+-- "the other bots need to operate like there's already a pill there (for
+-- place_pill_strategic; panic build can do as it wants)". true = in the
+-- strategic placement scan, an ally's pending strategic pill (builder out on
+-- the trip, lgmd "P"; or, from a lower player number, a broadcast
+-- place_pill_strategic goal) is a live friendly pill: pill counts, spacing,
+-- coverage, guardian and the portfolio counts (back/front/aggro, by the
+-- tile's role) all see it. A dead builder ("D") or a tile that already has
+-- the real pill does not count. Panic, forced and urgent builds do not use
+-- it. See place_pending.lua. false = the old scan (KEEL, MAST).
+M.PLACE_ALLY_PENDING_AS_PILL = true            -- Andrew, 2026-12-05
+
+-- PLACE_YIELD_TO_CLOSER_ALLY (Andrew, 2026-12-05; same shakedown, t=3747:
+-- bot1 at (137,109) carrying 2 was 27 path from (126,113); t=3800 bot0 at
+-- (138,124) carrying 1 picked (126,114) at A* 318). "bad idea to send it so
+-- far across the map when the closer ally is going to build it up there".
+-- true = strategic placement term 19: a tile gets -PLACE_ALLY_CLOSER_PENALTY
+-- when an ally that carries a pill (fresh slot, tank and builder not dead,
+-- tank in view) is closer to it (Manhattan, tank to tile) than our tank; a
+-- tie goes to the lower player number. One penalty per tile, not one per
+-- ally. No hard yield: the penalty decides. And when our own place goal is
+-- near an ally's broadcast place goal, the closer tank keeps its spot (the
+-- ally pending claim is not counted). Not on spike pairs or urgent, panic,
+-- forced builds. false = the old scan (KEEL, MAST).
+M.PLACE_YIELD_TO_CLOSER_ALLY = true            -- Andrew, 2026-12-05
+M.PLACE_ALLY_CLOSER_PENALTY = 200              -- PENDING Andrew's approval (proposed 2026-12-05)
+
 -- Pill war reinforcement
 M.STRATEGIC_PLACE_WAR_ZONE_BONUS          = 60   -- bonus for tiles near an active pill war
 -- Portfolio model (see PILL_REPOSITION_PLAN.md / pill_portfolio.lua). Classify
@@ -9862,6 +9891,11 @@ M.PRESETS = {
     --   2026-12-05: a builder who has not moved for 3 s is fetched by the
     --   tank. KEEL waited for him.
     LGM_FROZEN_FETCH = false,
+    --   2026-12-05: an ally's pending strategic pill counts as built in the
+    --   placement scan, and a tile an ally with a pill is closer to scores
+    --   lower. KEEL did not look at ally claims or ally tanks.
+    PLACE_ALLY_PENDING_AS_PILL = false,
+    PLACE_YIELD_TO_CLOSER_ALLY = false,
     --   2026-11-16: pool 6 picks its pill on the full factors (phase weight,
     --   influence, neutral-own-ground). KEEL picked on raw cost.
     POOL6_PICK_WITH_FACTORS = false,
@@ -10415,6 +10449,8 @@ M.PRESETS.mast = {
   LGM_STRANDED_BLESS_DISPATCH       = false,  -- 2.2.1 had no bless in the stranded walk
   LGM_STRANDED_RECHECK              = false,  -- 2.2.1 kept the stranded flag until home
   LGM_FROZEN_FETCH                  = false,  -- 2.2.1 waited for a builder who never moved
+  PLACE_ALLY_PENDING_AS_PILL        = false,  -- 2.2.1 did not count an ally's pending pill
+  PLACE_YIELD_TO_CLOSER_ALLY        = false,  -- 2.2.1 did not mark down tiles a closer ally would take
   PT2_CHAIN_CLAIM                   = false,  -- 2.2.1 had no pill take v2
   PT2_C_EVAL                        = false,  -- 2.2.1 had no pill take v2
   PT2_C_STANDABLE                   = false,  -- 2.2.1 had no pill take v2
