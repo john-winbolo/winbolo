@@ -1555,13 +1555,15 @@ function M.bp_row_formula(row)
     .. " 'all' = BUILDER_POOL_FARM_SECTORS is 1 (one row, nearest anywhere).",
     C.BUILDER_POOL_LEASH or 8) or nil
   local tail = string.format(
-    " %s trees need %d, have %d, reserved %d. leash %d, dist %s, front_dist %d.%s",
+    " %s trees need %d, have %d, reserved %d%s. leash %d, dist %s, front_dist %d.%s",
     row.forced
       and "FORCED (PING_DEFEND_REPAIR): MIN_SCORE, leash, tree reserve,"
           .. " reserve_eta and mode_owned are waived; the safety gates still apply."
       or string.format("Fires only if score >= BUILDER_POOL_MIN_SCORE(%d) and no"
                        .. " gate rejects.", MIN),
     row.trees_need or 0, row.f_trees or 0, row.f_reserve or 0,
+    row.r_drop and string.format(" (base TREE_RESERVE %d dropped: dead pill,"
+                                 .. " BUILDER_DEAD_REBUILD_NO_BASE_RESERVE)", row.r_drop) or "",
     row.leash or C.BUILDER_POOL_LEASH or 8, row.dist and fmt_ld(row.dist) or "-1", fd,
     reject and (" REJECTED: " .. reject) or " ACCEPTED.")
   local segs
@@ -3051,6 +3053,7 @@ M.C_NAMES = {
   "BASE_STEAL_MIN_ARMOUR",
   "BASE_STEAL_OBS_STALE",
   "BASE_STEAL_RANGE",
+  "BUILDER_DEAD_REBUILD_NO_BASE_RESERVE",
   "BUILDER_POOL_DANGER_W",
   "BUILDER_POOL_FARM_LOW_TREES",
   "BUILDER_POOL_FARM_URGENCY",

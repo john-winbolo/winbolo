@@ -831,6 +831,25 @@ function M.tree_reserve(state, info, b)
   return base + pills + goal_need + sea + extra, base, pills, goal_need, sea
 end
 
+-- C.BUILDER_DEAD_REBUILD_NO_BASE_RESERVE: one line per dead pill each time
+-- its reserve numbers change (have / need / full / used), not per tick.
+-- Same BRAIN_DEBUG_MODE wrapping as log_ally_capture, for lua_strip.
+local function log_dead_rebuild_reserve(state, now, row, have, need, full, used)
+  if BRAIN_DEBUG_MODE then
+    state._bp_dead_res_seen = state._bp_dead_res_seen or {}
+    local k = row.my * 256 + row.mx
+    local v = have * 1000000 + need * 10000 + full * 100 + used
+    if state._bp_dead_res_seen[k] ~= v then
+      state._bp_dead_res_seen[k] = v
+      print2(string.format(
+        "BP_DEAD_REBUILD_RESERVE t=%d pill#%s@(%d,%d) have=%d need=%d"
+        .. " reserve_full=%d reserve_used=%d (base %d dropped) -> %s",
+        now, tostring(row.id), row.mx, row.my, have, need, full, used,
+        full - used, (have - used) >= need and "pass" or "still_short"))
+    end
+  end
+end
+
 -- -------------------------------------------------------------------------
 -- Eligibility: the POOL-WIDE half.
 --
@@ -1427,15 +1446,33 @@ function M.gate_row(state, world, info, now, row, ctx)
                            row.leash or C.BUILDER_POOL_LEASH or 8)
   end
   if not reject and not trip then reject = "unreachable" end
+  -- The reserve THIS row is held to. C.BUILDER_DEAD_REBUILD_NO_BASE_RESERVE:
+  -- a rebuild of a DEAD friendly/allied pill drops the base TREE_RESERVE part
+  -- (ctx.r_base; only the ordinary ctx carries it -- the seed, quick and
+  -- forced contexts already reserve 0). The pills / goal / sea parts still
+  -- count. The base part is the wood kept back for jobs like this one.
+  local reserve = ctx.reserve or 0
+  local r_drop = 0
+  if C.BUILDER_DEAD_REBUILD_NO_BASE_RESERVE and row.type == "rebuild"
+     and (row.hp or 0) <= 0
+     and (row.own == "friendly" or row.own == "allied")
+     and (ctx.r_base or 0) > 0 then
+    r_drop = math.min(ctx.r_base, reserve)
+    reserve = reserve - r_drop
+  end
+  row.r_drop = r_drop > 0 and r_drop or nil
   if not reject then
     local have = info.trees or 0
     local need = row.trees_need or 0
+    if r_drop > 0 then
+      log_dead_rebuild_reserve(state, now, row, have, need, ctx.reserve, reserve)
+    end
     if row.forced == "repair" and have < need then
       -- The forced repair asks for its own one tree and nothing more; with
       -- none, ping_force's step is "harvest" and a farm row goes first.
       reject = string.format("no_wood(have %d < need %d)", have, need)
-    elseif row.type ~= "farm" and (have - ctx.reserve) < need then
-      reject = string.format("tree_reserve(%d,%d,%d)", ctx.reserve, have, need)
+    elseif row.type ~= "farm" and (have - reserve) < need then
+      reject = string.format("tree_reserve(%d,%d,%d)", reserve, have, need)
     end
   end
   if not reject then
@@ -1534,7 +1571,7 @@ function M.gate_row(state, world, info, now, row, ctx)
   -- the row.  Everything else it prints is already a row field, so the string
   -- can be rebuilt later from the row alone.
   row.f_trees   = info.trees or 0
-  row.f_reserve = ctx.reserve
+  row.f_reserve = reserve
   -- Where the tank stood when this row's legs were measured. On the row for
   -- the same reason as the two above: pred{} is only hand-checkable if the
   -- START of the extrapolation is on the row beside its heading and speed.
@@ -2216,7 +2253,7 @@ function M.update(state, world, info, now)
     bp.reserve_waived = "seeded_competes"
   end
 
-  local ctx = { ok = ok, reason = reason, reserve = reserve,
+  local ctx = { ok = ok, reason = reason, reserve = reserve, r_base = r_base,
                 reserve_eta = ctx_reserve_eta }
 
   -- A seeded job (repair_pill arrival / defend->repair handoff) is a row like

@@ -7577,6 +7577,16 @@ M.FIRE_BLOCK_TIMING_SLACK_TICKS = 1
 M.BUILDER_POOL_TREES_REBUILD = 4  -- = REPAIR_DEAD_MIN_TREES / LGM_COST_PILLREPAIR x 4
 M.BUILDER_POOL_TREES_TOPUP   = 1  -- one tree = PILL_REPAIR_AMOUNT(4) armour
 M.BUILDER_POOL_TREES_FARM    = 0  -- a farm trip SPENDS nothing, it brings wood home
+-- BUILDER_DEAD_REBUILD_NO_BASE_RESERVE (bug fix, Andrew, 2026-12-05; debug
+-- session 20261205_213607_4_shakedown_bcb bot0 t=75678): a builder-pool
+-- rebuild row for a DEAD friendly/allied pill drops the base TREE_RESERVE
+-- from its tree reserve check. The pills / goal / sea parts still count.
+-- Rebuilding a dead pill is the job the base reserve keeps wood for; with
+-- 5 trees, need 4 and base 4 the old check (5 - 4 < 4) refused it and the
+-- pill stayed dead. Damaged-pill top-ups and other rows keep the full
+-- reserve. Log BP_DEAD_REBUILD_RESERVE. false = the old rule.
+-- PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = true   -- Andrew, 2026-12-05
 
 -- ── Substate classes ─────────────────────────────────────────────────────
 -- ONE table, keyed by substate name (they are unique enough across goals that
@@ -9884,6 +9894,8 @@ M.PRESETS = {
     HAUL_SPLIT_AIM_HOLD_EARLIER = false,
     -- 2026-12-05: hauling with no builder could take any goal; flee went to the cheapest base (old rule).
     HAUL_AVOID_COVER = false,
+    -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
+    BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-05: blockers do not cut the anger cool-down wait (old 0.65 gate).
     PT2_AIM_COOL_BY_BLOCKERS = false,
     -- 2026-12-05: a base square can be a shield slot; own blitz line stops a pill blocker (old rules).
@@ -10491,6 +10503,7 @@ M.PRESETS.mast = {
   HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
   HAUL_AVOID_COVER                  = false,  -- 2.2.1: hauling with no builder took any goal; flee to the cheapest base
+  BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
   SHIELD_SLOT_FIXES                 = false,  -- 2.2.1: a base square could be a shield slot
   BASE_SHIELD_REFUEL_KIND_FIX       = false,  -- 2.2.1 never built the proactive base shield wall
