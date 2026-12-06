@@ -604,6 +604,17 @@ function M.attack_tick(state, goal, info, world, now, obs_fn)
   return true
 end
 
+-- PT2_FAST_SETUP_BUILDER_SAFE: hold the run's fire while our builder is out
+-- on a take wall and a pill shell would kill him on the rest of his trip
+-- with the tank firing (pt2_attack.builder_fire_hold, the shoot_pill hold,
+-- logged as "fs_fire"). The tank keeps driving and aiming; the fire waits.
+-- Asked before U.fire_hold_block, so a held shot does not start its timer.
+function M.builder_hold(state, goal, world, info)
+  if not C.PT2_FAST_SETUP_BUILDER_SAFE then return false end
+  return require("pt2_attack").builder_fire_hold(state, goal, world, info,
+                                                 state.tick or 0, "fs_fire")
+end
+
 -- steering.lua's in_range_position with goal._fs set, phases turn and run
 -- (align uses the old creep, aimed at S). Returns keys, taps, fire or nil.
 function M.steer(state, world, info, goal)
@@ -617,6 +628,7 @@ function M.steer(state, world, info, goal)
   -- Fire: the test passed this tick and no turn key last tick.
   local fire = false
   if fs.fire_ok and not fs.turned_prev and info.shells > C.SHELL_RESERVE
+     and not M.builder_hold(state, goal, world, info)
      and not U.fire_hold_block(state, C.FIRE_HOLD_TICKS) then
     local p = goal.target_id and world.pills and world.pills[goal.target_id]
     local hp = p and (p.health or 0) or 0

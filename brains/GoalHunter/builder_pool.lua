@@ -2485,7 +2485,12 @@ function M.update(state, world, info, now)
   local winner = nil
   if can_send then
     for _, row in ipairs(rows) do
-      if not row.reject then
+      -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): a visible enemy
+      -- tank within the keep-out radius of the row's target or the walk
+      -- rejects the row (reason enemy_keepout) and the next row is asked.
+      if not row.reject
+         and not (C.BUILDER_ENEMY_TANK_KEEPOUT
+                  and require("builder_keepout").pool_deny(state, info, now, row)) then
         -- BUILDER_SEND_CERTAIN_DEATH_ONLY: the improved prediction, run
         -- whatever BUILDER_POOL_SHELL_GATE says. Off: lgm_shell_gate.
         -- A quick row always asks the certain-death prediction (its rule).

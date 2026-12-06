@@ -4273,6 +4273,12 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- them; fx/fy/fc/fe/fd = the first of them (spot, new class, nearest
   -- target, its distance). For the PLACE_FRONT_NOTARGET line.
   local fnt = { tgts = PP.front_targets(world), n = 0 }
+  -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): fnt.ko = the visible
+  -- enemy tanks and their keep-out radii; score_cell drops a square inside
+  -- one (on fnt: score_cell is at its upvalue cap). nil = knob off / none.
+  if C.BUILDER_ENEMY_TANK_KEEPOUT then
+    fnt.ko = require("builder_keepout").cand_ctx(state, info)
+  end
   -- C.LONG_BUILD_TERMS gate (longbuild.lua): the regular scan of a long
   -- build, i.e. clamped scan radius R >= LONG_BUILD_MIN_RADIUS, not
   -- place_urgent, not turtle. score_cell adds the terms on every cell of
@@ -4351,6 +4357,8 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
       end
       if U.is_placeable(cx, cy, world) then
         if near_repos_origin(cx, cy) then return end
+        -- C.BUILDER_ENEMY_TANK_KEEPOUT: not within an enemy tank's keep-out.
+        if fnt.ko and fnt.ko:rej(cx, cy) then return end
         if blocked_tiles then
           local _blk_until = blocked_tiles[cy * MAPW + cx]
           if _blk_until and blk_now < _blk_until then return end
@@ -4896,6 +4904,9 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
       end
     end
   end
+  -- C.BUILDER_ENEMY_TANK_KEEPOUT: one BUILDER_KEEPOUT action=reject_cand
+  -- line for the scan (edge-triggered per enemy player).
+  if fnt.ko then require("builder_keepout").log_cands(state, fnt.ko, blk_now) end
   if n_tchk_skip > 0 then
     print2(string.format("PLACE_TILE_CHECK t=%d site=strategic_scan skipped=%d tile(s) (man path / behind-only) -> best=%s",
       blk_now, n_tchk_skip, best_mx and string.format("(%d,%d)", best_mx, best_my) or "none"))
@@ -4948,6 +4959,12 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
     if pffr then
       best_mx, best_my, best_row = pffr.mx, pffr.my, nil
       if not (best_score > -math.huge) then best_score = 0 end
+      -- C.BUILDER_ENEMY_TANK_KEEPOUT: the fallback tile is held to the same
+      -- keep-out as a scan square; inside it = no place row (keep carrying).
+      if fnt.ko and fnt.ko:rej(pffr.mx, pffr.my) then
+        require("builder_keepout").log_cands(state, fnt.ko, blk_now)
+        return nil
+      end
     end
   end
 
@@ -5736,9 +5753,13 @@ function M.get_strategic_place_heatmap(state, world, info)
                  and require("place_pending").closer_allies(state, info, state.tick or 0) or nil
   local hm_als = C.PLACE_ALARM_SUPPORT and state._als_box or nil
   if hm_als and (state.tick or 0) - hm_als.tick > 50 then hm_als = nil end
+  -- C.BUILDER_ENEMY_TANK_KEEPOUT: the eval scan's enemy keep-out (fnt.ko).
+  local hm_ko = C.BUILDER_ENEMY_TANK_KEEPOUT
+                and require("builder_keepout").cand_ctx(state, info) or nil
 
   local function hm_cell(cx, cy)
       if hm_als and (cx - hm_als.mx) ^ 2 + (cy - hm_als.my) ^ 2 > hm_als.r2 then return end
+      if hm_ko and hm_ko:rej(cx, cy) then return end
       if U.is_placeable(cx, cy, world) then
         -- Skip a category already at/over its projected target (no room).
         -- Turtle: no skip (matches the eval scan).
@@ -9051,7 +9072,7 @@ end
 -- to builder) with 1 pill aboard, HAUL_KEEP_LGM_KILL_TILES_MANY with more.
 -- Clear = kill_lgm's own LOS test (pathfinder.wall_hp_between == 0).
 -- Returns the builder entry and its distance in squares, or nil.
-local function haul_lgm_kill_target(state, info, carry)
+local function haul_lgm_kill_target(state, info, carry, world)
   local row = state.pool_cache and state.pool_cache[13]
   local lgm = row and row.goal and row.goal._lgm_track
   if not (lgm and lgm.wx and lgm.wy and info.tankx and info.tanky) then return nil end
@@ -9061,6 +9082,11 @@ local function haul_lgm_kill_target(state, info, carry)
   if not n or d > n then return nil end
   if PF.wall_hp_between(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
                         lgm.mx, lgm.my) ~= 0 then
+    return nil
+  end
+  -- C.KILL_LGM_LOS_BASES: a base that stops our shell blocks the line too.
+  if C.KILL_LGM_LOS_BASES and require("kill_lgm").line_base_blocked(world,
+       bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), lgm.mx, lgm.my) then
     return nil
   end
   return lgm, d
@@ -9143,9 +9169,13 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
     pill_at = 0,
   }
   local man = h.man
+  -- C.HAUL_STUCK_UNDER_FIRE (haul_avoid.lua M.stuck_fire): pills aboard, shot
+  -- recently, still and not firing = level 1.0 and triggered (set at the end).
+  local stuck = M.HA.stuck_fire(state, info, state.tick or 0)
+  h.stuck_fire = stuck
   -- The no-builder level 1.0 rule lives in haul_avoid.lua (M.HA.no_builder),
   -- shared with C.HAUL_AVOID_COVER's goal reject.
-  if M.HA.no_builder(info) then
+  if M.HA.no_builder(info) or stuck then
     h.level = 1.0
   elseif h.carry >= 2 and man == C.LGM_INTANK then
     local full = (C.FLEE_HAUL_FULL_PILLS or 4)
@@ -9247,7 +9277,7 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
       -- (the same pt2_haul_shell_src test, no chain pills to leave out) or
       -- low armour fires the haul.
       local lgm, ld
-      if C.HAUL_KEEP_LGM_KILL then lgm, ld = haul_lgm_kill_target(state, info, h.carry) end
+      if C.HAUL_KEEP_LGM_KILL then lgm, ld = haul_lgm_kill_target(state, info, h.carry, world) end
       if lgm then
         local now = state.tick or 0
         local old_why = (h.pill_shooting and "pill_at" or "")
@@ -9317,6 +9347,7 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
       end
     end
   end
+  if stuck then h.triggered = true end
   if C.HAUL_SHELL_SPLIT then M.haul_shell_log(state, h, state.goal, info, tmx, tmy) end
   return h
 end
@@ -19033,6 +19064,21 @@ function M.refresh_kill_lgm(state, info, world)
     end
     elgms = kept
   end
+  -- C.KILL_LGM_STUCK / C.HAUL_STUCK_UNDER_FIRE: a builder the stuck check
+  -- dropped (haul_avoid.lua M.tick) sits out KILL_LGM_STUCK_BLOCK_TICKS.
+  if elgms and state._kill_lgm_bl and next(state._kill_lgm_bl) then
+    local _kl, _now, kept = require("kill_lgm"), state.tick or 0, {}
+    for _, lgm in ipairs(elgms) do
+      if not _kl.target_blocked(state, lgm.idnum or -1, _now) then
+        kept[#kept + 1] = lgm
+      elseif state.cost_cache then
+        state.cost_cache["13:" .. (lgm.idnum or 0)] = nil
+      end
+    end
+    elgms = kept
+  end
+  -- C.KILL_LGM_LOS_BASES: kill_lgm's LOS also needs no shell-stopping base.
+  local _los_base = C.KILL_LGM_LOS_BASES and require("kill_lgm").line_base_blocked or nil
   if elgms and #elgms > 0 and (info.shells or 0) > 0 then
     -- Cost model mirrors eval_attack_tank: per-target evaluation with
     -- LOS-fast-engage vs Manhattan-boundary-standoff branches, plus
@@ -19107,6 +19153,7 @@ function M.refresh_kill_lgm(state, info, world)
       local los_range = R + C.TANK_COMBAT_LOS_EXTRA_RANGE
       local los_engage = (lgm.dist or 1e9) <= los_range
                      and PF.wall_hp_between(tmx, tmy, lgm.mx, lgm.my) == 0
+                     and not (_los_base and _los_base(world, tmx, tmy, lgm.mx, lgm.my))
 
       local cost, formula_str, shoot_mx, shoot_my
       local best_shoot_cost = math.huge
@@ -19170,7 +19217,8 @@ function M.refresh_kill_lgm(state, info, world)
             local mx = center_mx + dx
             local my = center_my + dy
             if U.in_map(mx, my)
-               and PF.wall_hp_between(mx, my, center_mx, center_my) == 0 then
+               and PF.wall_hp_between(mx, my, center_mx, center_my) == 0
+               and not (_los_base and _los_base(world, mx, my, center_mx, center_my)) then
               local c = cpf.smart_cost_dij_only(KIND_NORMAL, mx, my, boat)
               if c and c < best_shoot_cost then
                 best_shoot_cost = c

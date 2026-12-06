@@ -365,4 +365,140 @@ function M.explore_guard(state, world, info, g, quiet)
            target_id = bid, _haul_hold = true }
 end
 
+-- =========================================================================
+-- Stuck trackers: C.KILL_LGM_STUCK and C.HAUL_STUCK_UNDER_FIRE (constants.lua).
+-- Debug session 20261205_213607_4_shakedown_bcb bot1 t=85498..85640.
+-- =========================================================================
+-- The tank must move this far (world units, Chebyshev) from its anchor to
+-- count as moving: steering.lua STUCK_MOVE_WU.
+M.STILL_MOVE_WU = 24
+
+-- Shared still / fire tracker, updated every think (init.lua, beside the
+-- _last_damage_tick stamp). state._ha_still = { ax, ay = anchor, since =
+-- tick the anchor was set, shells = last shell count, fire = tick shells
+-- last went down }.
+function M.track(state, info, now)
+  local x, y = info.tankx or 0, info.tanky or 0
+  local sh = info.shells or 0
+  local st = state._ha_still
+  if not st then
+    state._ha_still = { ax = x, ay = y, since = now, shells = sh, fire = -1e9 }
+    return
+  end
+  if math.max(math.abs(x - st.ax), math.abs(y - st.ay)) > M.STILL_MOVE_WU then
+    st.ax, st.ay, st.since = x, y, now
+  end
+  if sh < st.shells then st.fire = now end
+  st.shells = sh
+end
+
+-- Ages for the log lines and tests: still ticks, ticks since a shell went
+-- out, ticks since damage (huge when none).
+function M.ages(state, now)
+  local st = state._ha_still
+  local still = st and (now - st.since) or 0
+  local fire_age = st and (now - st.fire) or 1e9
+  local dmg_age = state._last_damage_tick and (now - state._last_damage_tick) or 1e9
+  return still, fire_age, dmg_age
+end
+
+-- C.HAUL_STUCK_UNDER_FIRE: pills aboard, damage within W, still for W and no
+-- shell out for W (W = C.STUCK_UNDER_FIRE_TICKS). Read by goals.lua
+-- haul_flee_eval (level 1.0, triggered).
+function M.stuck_fire(state, info, now)
+  if not C.HAUL_STUCK_UNDER_FIRE then return false end
+  if (info.carried_pills or 0) < 1 then return false end
+  local w = C.STUCK_UNDER_FIRE_TICKS or 40
+  local still, fire_age, dmg_age = M.ages(state, now or state.tick or 0)
+  return dmg_age <= w and still >= w and fire_age >= w
+end
+
+-- Drop kill_lgm: block its builder, force a replan, take pool 13 out now.
+local function kill_lgm_drop(state, g, now, why)
+  local tid = g.target_id
+  if tid == nil then tid = (g.mx or 0) * 256 + (g.my or 0) end
+  state._kill_lgm_bl = state._kill_lgm_bl or {}
+  state._kill_lgm_bl[tid] = now + (C.KILL_LGM_STUCK_BLOCK_TICKS or 300)
+  state._force_replan_reason = state._force_replan_reason or why
+  if state.pool_cache then state.pool_cache[13] = nil end
+  state._kls = nil
+  return tid
+end
+
+-- C.KILL_LGM_STUCK: progress check for the kill_lgm goal. state._kls =
+-- { tid, start, best_d, dprog }. Progress = the tank moved (track's anchor),
+-- a shell went out, or the builder got STILL_MOVE_WU closer than his best.
+-- Returns true when it dropped the goal.
+function M.kill_lgm_check(state, info, now)
+  local g = state.goal
+  if not (C.KILL_LGM_STUCK and g and g.kind == "kill_lgm") then
+    state._kls = nil
+    return false
+  end
+  local k = state._kls
+  if not k or k.tid ~= g.target_id then
+    k = { tid = g.target_id, start = now, dprog = now }
+    state._kls = k
+  end
+  for _, e in ipairs((state.perc and state.perc.enemy_lgms) or {}) do
+    if (g.target_id ~= nil and e.idnum == g.target_id)
+       or (g.target_id == nil and e.mx == g.mx and e.my == g.my) then
+      if e.wx and e.wy then
+        local dx, dy = e.wx - (info.tankx or 0), e.wy - (info.tanky or 0)
+        local d = math.sqrt(dx * dx + dy * dy)
+        if not k.best_d then
+          k.best_d = d
+        elseif d < k.best_d - M.STILL_MOVE_WU then
+          k.best_d, k.dprog = d, now
+        end
+      end
+      break
+    end
+  end
+  local still, fire_age, dmg_age = M.ages(state, now)
+  local wf = C.STUCK_UNDER_FIRE_TICKS or 40
+  local w = (dmg_age <= wf) and wf or (C.KILL_LGM_STUCK_TICKS or 100)
+  local last = math.max(k.start, now - still, now - fire_age, k.dprog)
+  if now - last < w then return false end
+  local tid = kill_lgm_drop(state, g, now, "kill_lgm_stuck")
+  print2(string.format("KILL_LGM_STUCK t=%d still_ticks=%d last_fire_age=%s dmg_age=%s target=%s"
+    .. " at=(%d,%d) window=%d carry=%d armour=%d block=%d",
+    now, still, fire_age >= 1e8 and "-" or tostring(fire_age),
+    dmg_age >= 1e8 and "-" or tostring(dmg_age), tostring(tid),
+    math.floor((info.tankx or 0) / 256), math.floor((info.tanky or 0) / 256), w,
+    info.carried_pills or 0, info.armour or 0, C.KILL_LGM_STUCK_BLOCK_TICKS or 300))
+  return true
+end
+
+-- Every think (init.lua): the tracker, then HAUL_STUCK_FIRE (edge, and again
+-- every STUCK_UNDER_FIRE_TICKS while it holds: forced replan; a kill_lgm goal
+-- is dropped), then the kill_lgm progress check.
+function M.tick(state, info, now)
+  M.track(state, info, now)
+  if M.stuck_fire(state, info, now) then
+    local w = C.STUCK_UNDER_FIRE_TICKS or 40
+    if not state._ha_stuck_t or now - state._ha_stuck_t >= w then
+      state._ha_stuck_t = now
+      local g = state.goal
+      local still, fire_age, dmg_age = M.ages(state, now)
+      print2(string.format("HAUL_STUCK_FIRE t=%d carry=%d dmg_age=%d still_ticks=%d last_fire_age=%s goal=%s"
+        .. " at=(%d,%d) armour=%d",
+        now, info.carried_pills or 0, dmg_age, still,
+        fire_age >= 1e8 and "-" or tostring(fire_age), tostring(g and g.kind),
+        math.floor((info.tankx or 0) / 256), math.floor((info.tanky or 0) / 256), info.armour or 0))
+      state._force_replan_reason = state._force_replan_reason or "haul_stuck_fire"
+      if g and g.kind == "kill_lgm" then
+        local tid = kill_lgm_drop(state, g, now, "haul_stuck_fire")
+        print2(string.format("KILL_LGM_STUCK t=%d still_ticks=%d last_fire_age=%s dmg_age=%d target=%s"
+          .. " why=haul_stuck_fire block=%d",
+          now, still, fire_age >= 1e8 and "-" or tostring(fire_age), dmg_age, tostring(tid),
+          C.KILL_LGM_STUCK_BLOCK_TICKS or 300))
+      end
+    end
+  else
+    state._ha_stuck_t = nil
+  end
+  return M.kill_lgm_check(state, info, now)
+end
+
 return M

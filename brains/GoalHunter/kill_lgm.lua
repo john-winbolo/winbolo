@@ -1551,4 +1551,25 @@ function M.reset_tuning()
   _tuning = nil
 end
 
+-- C.KILL_LGM_LOS_BASES: does a base square between (x0,y0) and (x1,y1)
+-- stop a shell our tank fires from (x0,y0)? The squares strictly between the
+-- two ends (U.bresenham leaves both out), the fire gate's base rule
+-- (U.base_tile_stops_tank_shell: hostile base, or any base from a boat).
+function M.line_base_blocked(world, x0, y0, x1, y1)
+  if not (world and world.base_at) then return false end
+  return U.bresenham(x0, y0, x1, y1, function(cx, cy)
+    return U.base_tile_stops_tank_shell(world, cx, cy, x0, y0) or nil
+  end) == true
+end
+
+-- C.KILL_LGM_STUCK: is builder `idnum` blocked for kill_lgm at tick now?
+-- state._kill_lgm_bl[idnum] = tick the block ends (haul_avoid.lua M.tick).
+function M.target_blocked(state, idnum, now)
+  local bl = state and state._kill_lgm_bl
+  local t = bl and idnum ~= nil and bl[idnum]
+  if not t then return false end
+  if now >= t then bl[idnum] = nil; return false end
+  return true
+end
+
 return M
