@@ -956,9 +956,15 @@ int run_view_pill_reveal_full_sync(void) {
     /* Lifted and put back inside the scenario's hook itself, which runs after
      * both of the frame's pill comparisons: nothing ever sees the pill in a
      * tank. It is marked all the same, or it would go out unmarked where one
-     * put down a square away goes out as having left. The mark from the case
-     * above is cleared first by driving over to the pill and away again, and
-     * the square is made one a pill can land on whatever the map has there. */
+     * put down a square away goes out as having left. The pill is made dead
+     * and slot 1's own first, and a frame run to settle that, so the lift and
+     * drop leave its record exactly as it was — the case in which no pill
+     * comparison has anything to report. The mark from the case above is then
+     * cleared by driving over to the pill and away again, and the square is
+     * made one a pill can land on whatever the map has there. */
+    gs->pb->item[1].owner  = 1;
+    gs->pb->item[1].armour = 0;
+    serverSimTick(sim);
     vp_place_tank(gs, 0, 120, 120);
     serverSimPillShadowTick(sim);
     vp_place_tank(gs, 0, 200, 200);
@@ -991,6 +997,38 @@ int run_view_pill_reveal_full_sync(void) {
                   "flags 0x%02x, not the held square marked left",
                   (unsigned)po[1].x, (unsigned)po[1].y,
                   (unsigned)po[1].pillFlags);
+
+    /* The player is not left waiting for a full sync to hear it: the next
+     * frame's pill comparison sends an update for the pill although nothing
+     * in its record differs, and that update goes to slot 0 marked left. */
+    serverSimTick(sim);
+    {
+        ViewportRect vps[MAX_VIEWPORTS];
+        int numVps = serverSimBuildViewports(sim, 0, vps, MAX_VIEWPORTS);
+        const GameEvent *frame = serverSimGetEvents(sim);
+        int frameCount = (int)serverSimGetEventCount(sim);
+        bool sent = false;
+        int e;
+
+        for (e = 0; e < frameCount; e++) {
+            GameEvent fogged;
+
+            if (frame[e].type != EVENT_PILL_UPDATE || frame[e].data[0] != 1) {
+                continue;
+            }
+            fogged = frame[e];
+            serverSimFogPillUpdateEvent(sim, 0, &fogged, vps, numVps);
+            UT_ASSERT_MSG(!pillPosCurrentFromByte(fogged.data[4]) &&
+                              pillPosLeftFromByte(fogged.data[4]),
+                          "the update for the pill put back inside the hook "
+                          "reached slot 0 with flags 0x%02x, not marked left",
+                          (unsigned)fogged.data[4]);
+            sent = true;
+        }
+        UT_ASSERT_MSG(sent,
+                      "no pill update followed a lift and drop that left the "
+                      "record unchanged, so slot 0 waits for a full sync");
+    }
 
     serverSimDestroy(sim);
     return 0;

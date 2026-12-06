@@ -95,7 +95,11 @@ static inline bool    pillPosCurrentFromByte(uint8_t b) {
  * was carried off and put back down on that very square, so it says only that
  * the square is no longer to be drawn. A recipient that watched the pill go
  * into a tank and come out again works that out for itself, and one that
- * joined or took a fresh map after the move cannot. */
+ * joined or took a fresh map after the move cannot.
+ *
+ * Bits 5 and 6 both clear on a pill that is on the map says the other thing:
+ * the pill has not left the square sent, and a recipient that had it down as
+ * gone draws it there again. */
 #define PILL_POS_LEFT 0x40
 static inline uint8_t pillSetPosLeft(uint8_t b, bool left) {
     return (uint8_t)(left ? (b | PILL_POS_LEFT)
@@ -110,7 +114,8 @@ static inline bool    pillPosLeftFromByte(uint8_t b) {
  * still the last one we were given and nothing says the pill has left it.
  * Moved means the pill is somewhere we were never told about — the server
  * said it has left the square, or we watched it go into a tank and come out
- * again — so the square means nothing. */
+ * again — so the square means nothing, until the server sends it as current
+ * or sends the pill on the map without saying it has left. */
 #define PILL_SQUARE_CONFIRMED  0
 #define PILL_SQUARE_REMEMBERED 1
 #define PILL_SQUARE_MOVED      2
@@ -663,7 +668,10 @@ BYTE pillsGetPosState(pillboxes *value, BYTE pillNum);
 *  somewhere this client was never told about. So was one
 *  the server says has left the square it sent, which is
 *  how a client that was not there to see the pill carried
-*  off learns of it.
+*  off learns of it. A pill on the map sent with neither
+*  bit is on the square sent, whatever this client had
+*  worked out before: the server sets the left bit whenever
+*  that is in doubt.
 *
 *ARGUMENTS:
 *  value      - Pointer to the pillbox structure

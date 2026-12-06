@@ -174,8 +174,9 @@ static void overviewTankBlock(const OverviewViewInputs *in, BYTE tankMX,
 }
 
 /* Rewrites every square of an inclusive rect from the current sim state.
- * This is the only writer of OverviewMap::tile in the codebase - nothing
- * else may touch it, or the memory stops being a record of what was seen.
+ * This and overviewClearPillSquare below are the only writers of
+ * OverviewMap::tile in the codebase - nothing else may touch it, or the
+ * memory stops being a record of what was seen.
  * Returns TRUE if any byte came out different.
  *
  * A live rect grants sight along with the ground. Both bits come from the
@@ -235,6 +236,55 @@ static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
         changed = TRUE;
       }
     }
+  }
+  return changed;
+}
+
+/* Takes a pillbox off one square of the memory, for a pill the player knows
+ * has left it. The only writer of OverviewMap::tile besides overviewStampRect,
+ * and it writes one thing: the base or the ground the square would show with
+ * no pillbox on it. Returns TRUE if any byte moved.
+ *
+ * Nothing is written unless the memory is drawing a pillbox there. The record
+ * can hold a square the pill was never drawn at: the server confirms the
+ * square of any pill inside the area it sends, whether or not the player has a
+ * line of sight to it, so a pill put down behind a wall is known to be there
+ * while the memory goes on showing the ground it last saw. Such a square has
+ * nothing on it to take off, and writing it would only show what has changed
+ * on ground the player cannot see into.
+ *
+ * And what is written leaves every pillbox out, not only the one that left.
+ * Another can have taken the square since the last update, and the player may
+ * have no sight of it: drawing the square as the sim has it would put that
+ * pillbox on the map through a wall, and the hidden-square rule would then
+ * keep it there. If the square is one the player can see, the live pass that
+ * follows draws whatever stands on it.
+ *
+ * The square comes out with no live, sight or hidden bit, as a stamp outside
+ * every block leaves it; one inside a block gets them back from that same
+ * pass. */
+static bool overviewClearPillSquare(OverviewMap *om, struct GameSim *sim,
+                                    BYTE me, BYTE x, BYTE y) {
+  bool changed;  /* Did any byte move */
+  bool isMine;   /* Mine visible on this square */
+  BYTE tileNum;  /* Tile the square shows with no pillbox on it */
+  BYTE flagBits; /* Flags the square carries now */
+
+  if (pillsIsPillTile(om->tile[x][y]) == FALSE) {
+    return FALSE;
+  }
+
+  changed = FALSE;
+  isMine = FALSE;
+  tileNum = viewportCalcSquareGround(sim, me, x, y, &isMine);
+  flagBits = (BYTE)(isMine == TRUE ? OVERVIEW_F_MINE : 0);
+  if (om->tile[x][y] != tileNum) {
+    om->tile[x][y] = tileNum;
+    changed = TRUE;
+  }
+  if (om->flags[x][y] != flagBits) {
+    om->flags[x][y] = flagBits;
+    changed = TRUE;
   }
   return changed;
 }
@@ -791,11 +841,11 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
     idx++;
   }
 
-  /* Pickup stamp. A pillbox that has just been lifted into a tank leaves the
+  /* Pickup clear. A pillbox that has just been lifted into a tank leaves the
    * square it stood on, and the memory has to be told: the square is frozen,
    * so nothing else will ever rewrite it and the map would keep drawing a
    * pillbox on ground that has not had one since. Only the one square is
-   * restamped, and a pill leaves its map position behind when it is carried,
+   * rewritten, and a pill leaves its map position behind when it is carried,
    * so that position is the square the memory is showing it at.
    *
    * This says nothing the player was not already being told - the status
@@ -817,27 +867,17 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
    * now is, and a removal is announced to everyone, so the square it held
    * before is one the player already knows it has left.
    *
-   * Each of these stamps a square once, when the memory may still be showing
+   * Each of these clears a square once, when the memory may still be showing
    * the pillbox on it, and never again while it stays carried or known to have
    * left. A carried pill put down out of sight keeps the square it was lifted
    * from and becomes one known to have left it, and a pill known to have left
    * can be lifted in turn: neither is news about that square, which was
-   * cleared the first time. A second stamp would write whatever has changed
+   * cleared the first time. A second write would show whatever has changed
    * there since, with no sight mask over it.
    *
-   * Nor is a square stamped unless the memory is drawing a pillbox on it. The
-   * record can hold a square the pill was never drawn at: the server confirms
-   * the square of any pill inside the area it sends, whether or not the player
-   * has a line of sight to it, so a pill put down behind a wall is known to be
-   * there while the memory goes on showing the ground it last saw. Such a
-   * square has nothing on it to take off, and stamping it would only show what
-   * has changed on ground the player cannot see into.
-   *
-   * The single-square rect is zeroed whole here, once for both passes that
-   * use it: only its edges are written below, and the rest of it has to be
-   * something defined rather than whatever was on the stack, so a stamp that
-   * reads another field one day reads a rect and not rubbish. */
-  memset(&square, 0, sizeof(square));
+   * overviewClearPillSquare does the writing, and holds the two rules about
+   * what it may show: nothing on a square the memory is not drawing a pillbox
+   * on, and never another pillbox in place of the one that left. */
   numPills = pillsGetNumPills(&sim->pb);
   for (i = 0; i < MAX_PILLS; i++) {
     nowOnMap = (bool)(i < (int)numPills &&
@@ -848,29 +888,21 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
                             PILL_SQUARE_MOVED)
                    : FALSE;
     if ((nowInTank == TRUE || nowMoved == TRUE) &&
-        om->pillWasInTank[i] == FALSE && om->pillWasMoved[i] == FALSE &&
-        pillsIsPillTile(
-            om->tile[sim->pb->item[i].x][sim->pb->item[i].y]) == TRUE) {
-      square.left = square.right = (int)sim->pb->item[i].x;
-      square.top = square.bottom = (int)sim->pb->item[i].y;
-      if (overviewStampRect(om, sim, myPlayerNum, &square, FALSE, NULL) ==
-          TRUE) {
+        om->pillWasInTank[i] == FALSE && om->pillWasMoved[i] == FALSE) {
+      if (overviewClearPillSquare(om, sim, myPlayerNum, sim->pb->item[i].x,
+                                  sim->pb->item[i].y) == TRUE) {
         changed = TRUE;
       }
     }
     /* Under the same rule: one that was already carried or known to have left
-     * had its square restamped when that happened. A pill a scenario has taken
+     * had its square cleared when that happened. A pill a scenario has taken
      * off the map leaves its square the same way one moved elsewhere does. */
     if (om->pillHadSquare[i] == TRUE && om->pillWasInTank[i] == FALSE &&
         om->pillWasMoved[i] == FALSE &&
         (nowOnMap == FALSE || sim->pb->item[i].x != om->pillLastX[i] ||
-         sim->pb->item[i].y != om->pillLastY[i]) &&
-        pillsIsPillTile(om->tile[om->pillLastX[i]][om->pillLastY[i]]) ==
-            TRUE) {
-      square.left = square.right = (int)om->pillLastX[i];
-      square.top = square.bottom = (int)om->pillLastY[i];
-      if (overviewStampRect(om, sim, myPlayerNum, &square, FALSE, NULL) ==
-          TRUE) {
+         sim->pb->item[i].y != om->pillLastY[i])) {
+      if (overviewClearPillSquare(om, sim, myPlayerNum, om->pillLastX[i],
+                                  om->pillLastY[i]) == TRUE) {
         changed = TRUE;
       }
     }
@@ -894,7 +926,13 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
    * draws in its owner's colour and the tile does not move.
    *
    * A base inside a live region is skipped and left to the pass below, which
-   * is about to write the square anyway. */
+   * is about to write the square anyway.
+   *
+   * The single-square rect is zeroed whole first: only its edges are written
+   * below, and the rest of it has to be something defined rather than
+   * whatever was on the stack, so a stamp that reads another field one day
+   * reads a rect and not rubbish. */
+  memset(&square, 0, sizeof(square));
   numBases = basesGetNumBases(&sim->bs);
   for (i = 0; i < (int)numBases; i++) {
     if (basesIsActive(&sim->bs, (BYTE)(i + 1)) == FALSE) {

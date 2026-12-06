@@ -933,6 +933,14 @@ struct ServerSim {
     uint8_t      prevPillCount;
     uint8_t      prevBaseCount;
 
+    /* Set when a tank takes a pill, and cleared by the next pill comparison,
+     * which sends an update for that pill whether or not its record differs.
+     * A scenario can take a dead pill and put it back on its square with the
+     * same owner between two comparisons, and then nothing differs: the
+     * reveal is due and no update goes out to say so, so a player out of
+     * sight would go on drawing the pill until the next full sync. */
+    bool         pillUpdateOwed[MAX_PILLS];
+
     /* Per-recipient last closest base (1-based, or BASE_NOT_FOUND). When a
      * recipient's closest base changes, its current stock is pushed immediately
      * so ammo appears on arrival instead of waiting for the next full-sync. */

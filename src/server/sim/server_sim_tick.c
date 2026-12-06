@@ -1164,10 +1164,17 @@ static void simRunHalfStep(ServerSim *sim) {
              * then reports "unchanged" and the creation is never sent, leaving
              * every client a pill short until the next full sync. Count a new
              * index as changed rather than trust a compare against data from
-             * another round. */
+             * another round.
+             *
+             * A pill a tank has taken since the last comparison is sent too,
+             * changed or not: see pillUpdateOwed. */
             if (p >= (int)sim->prevPillCount ||
+                (p < MAX_PILLS && sim->pillUpdateOwed[p]) ||
                 memcmp(&currentPills[p], &sim->prevPills[p], sizeof(PillSnapshot)) != 0) {
                 GameEvent ev;
+                if (p < MAX_PILLS) {
+                    sim->pillUpdateOwed[p] = false;
+                }
                 ev.type = EVENT_PILL_UPDATE;
                 memset(ev.data, 0, sizeof(ev.data));
                 ev.data[0] = (uint8_t)p;

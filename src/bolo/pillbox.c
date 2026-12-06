@@ -1673,9 +1673,16 @@ void pillsUpdatePosState(pillboxes *value, BYTE pillNum, bool posCurrent,
     /* It has been put down, and we were not told where. The square we hold is
        the one it was picked up from, which it is no longer on. */
     (*value)->posStale[pillNum] = PILL_SQUARE_MOVED;
-  } else if ((*value)->posStale[pillNum] != PILL_SQUARE_MOVED) {
-    /* Nothing new about the square. Only a confirmed one clears the moved
-       state, so an unconfirmed update cannot talk us back into drawing it. */
+  } else if (nowInTank == FALSE ||
+             (*value)->posStale[pillNum] != PILL_SQUARE_MOVED) {
+    /* On the map with neither bit set: the server holds that the pill has not
+       left the square it sent, and it sets the left bit whenever that is in
+       doubt, so the square is good — also when we had it down as moved. That
+       happens when the update that confirmed the square was lost, or was built
+       after we had driven out of sight again; the server has it as delivered
+       and will not send it twice, so without this the pill would stay off the
+       map until we next saw it. A carried pill's update says nothing about its
+       square either way, and leaves a moved one moved. */
     (*value)->posStale[pillNum] = PILL_SQUARE_REMEMBERED;
   }
 }

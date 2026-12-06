@@ -1459,6 +1459,53 @@ int run_overview_pill_capture(void) {
         clientSimDisplayTick(f.cs, false);
     }
 
+    /* The memory is drawing a hostile pill on its first square again, out of
+     * every live block. Between two updates that pill's record moves away and
+     * a second hostile pill's record takes the square. Taking the first one
+     * off must not draw the second in its place: the square goes back to the
+     * ground, and the second pill waits to be seen like any other. The second
+     * record is then dropped and the first put back as it was. */
+    {
+        BYTE groundOnly;
+
+        f.gs->pb->item[0].inTank = FALSE;
+        clientSimDisplayTick(f.cs, false);
+        f.gs->pb->item[0].owner = hostile;
+        clientSimDisplayTick(f.cs, false);
+        UT_ASSERT_MSG(om->tile[pillX][pillY] == enemyTile,
+                      "the pill put back froze on tile %u, expected %u",
+                      (unsigned)om->tile[pillX][pillY], (unsigned)enemyTile);
+
+        pillsSetNumPills(&f.gs->pb, 2);
+        f.gs->pb->item[1].x = pillX;
+        f.gs->pb->item[1].y = pillY;
+        f.gs->pb->item[1].inTank = FALSE;
+        f.gs->pb->item[1].armour = 0;
+        f.gs->pb->item[1].owner = hostile;
+        pillsSetPosState(&f.gs->pb, 1, PILL_SQUARE_CONFIRMED);
+        f.gs->pb->item[0].y = elseY;
+        UT_ASSERT_MSG(pillsIsPillTile(viewportCalcSquarePure(
+                          f.gs, f.me, pillX, pillY, &isMine)) == TRUE,
+                      "the calculator does not put the second pill on the "
+                      "square — nothing here to test");
+        groundOnly = viewportCalcSquareGround(f.gs, f.me, pillX, pillY, &isMine);
+        UT_ASSERT_MSG(pillsIsPillTile(groundOnly) != TRUE,
+                      "the ground-only calculator answered with a pill tile "
+                      "(%u)", (unsigned)groundOnly);
+        clientSimDisplayTick(f.cs, false);
+        UT_ASSERT_MSG(om->tile[pillX][pillY] == groundOnly,
+                      "taking a pill off its square drew tile %u there, "
+                      "expected the ground under it (%u) and not the pill "
+                      "that replaced it", (unsigned)om->tile[pillX][pillY],
+                      (unsigned)groundOnly);
+
+        pillsSetNumPills(&f.gs->pb, 1);
+        f.gs->pb->item[0].y = pillY;
+        f.gs->pb->item[0].inTank = TRUE;
+        f.gs->pb->item[0].owner = f.me;
+        clientSimDisplayTick(f.cs, false);
+    }
+
     /* The tank goes the same way: its block stops being live and keeps every
      * tile it already had. */
     BYTE saved[OVERVIEW_TANK_SIDE * OVERVIEW_TANK_SIDE];
