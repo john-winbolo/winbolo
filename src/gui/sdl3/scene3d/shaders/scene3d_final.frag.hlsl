@@ -117,6 +117,18 @@ cbuffer FinalUniforms : register(b0, space3) {
                        blur */
 };
 
+/* Built with SCENE3D_QUALITY_MOST defined (as scene3d.frag.hlsl explains),
+ * the shader keeps only what the quality levels below ultra draw: ultra
+ * quality's finish (uAir.w), its tone fold (uTone.x) and the focus blurs
+ * by distance (uFocus.x, which only ultra's focusKinds turns on) are read
+ * as 0, so the shader compiler leaves out the code behind them. Without the
+ * define the shader is the same as it always was. */
+#if defined(SCENE3D_QUALITY_MOST) && SCENE3D_QUALITY_MOST < 3
+#define uAir float4(uAir.xyz, 0.0)
+#define uTone float4(0.0, uTone.yzw)
+#define uFocus float4(0.0, uFocus.yzw)
+#endif
+
 struct FragmentInput {
   float2 uv : TEXCOORD0;
 };

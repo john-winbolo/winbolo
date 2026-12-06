@@ -232,6 +232,46 @@ cbuffer PaletteUniforms : register(b1, space3) {
   float4   uMaterials[2];
 };
 
+/* Built with SCENE3D_QUALITY_MOST defined, the shader keeps only what the
+ * quality levels up to that one draw (SCENE3D_PRESET_* of scene3d_detail.h:
+ * 0 low, 1 medium, 2 high; 3, ultra, keeps everything), for a build that is
+ * smaller and quicker to make ready. The uniforms that only higher levels set (scene3dGpuFrameBegin and
+ * the draw's own in scene3d_gpu.c) are read as the values those levels give
+ * them, so the shader compiler leaves out the code behind them: the rich
+ * lighting (uRich.x), a model's maps (uMaps.x and y), the soft lobes'
+ * fading (uBlast.y) and craters filling with water (uFloodInfo.x) are ultra
+ * quality's alone; light from blasts (uBlast.x) and the wider shadow
+ * sampling (uMore.x 2) begin at high. Low and medium give them all the same
+ * values. Everything else, the miniature look included, which a skin
+ * chooses at any quality, is left as it is. Without the define the shader
+ * is the same as it always was. */
+#if defined(SCENE3D_QUALITY_MOST) && SCENE3D_QUALITY_MOST < 3
+#define uRich float4(0.0, uRich.y, uRich.z, uRich.w)
+#define uMaps float4(0.0, 0.0, uMaps.z, uMaps.w)
+#define uFloodInfo float4(0.0, uFloodInfo.y, uFloodInfo.z, uFloodInfo.w)
+#if SCENE3D_QUALITY_MOST >= 2
+#define uBlast float4(uBlast.x, 0.0, uBlast.z, uBlast.w)
+#define uMore float4(2.0, uMore.y, uMore.z, uMore.w)
+#else
+#define uBlast float4(0.0, 0.0, uBlast.z, uBlast.w)
+#define uMore float4(1.0, uMore.y, uMore.z, uMore.w)
+#endif
+#endif
+
+/* Only for measuring how long a browser takes to make the shader ready
+ * without the miniature look: built with SCENE3D_MEASURE_PLAIN_LOOK
+ * defined, uRich.y is read as 0, as it is for a skin without that look, and
+ * the code for the look is left out. Such a build draws a miniature skin
+ * wrongly and is never shipped. */
+#ifdef SCENE3D_MEASURE_PLAIN_LOOK
+#ifdef uRich
+#undef uRich
+#define uRich float4(0.0, 0.0, uRich.z, uRich.w)
+#else
+#define uRich float4(uRich.x, 0.0, uRich.z, uRich.w)
+#endif
+#endif
+
 struct FragmentInput {
   float3 worldPos : TEXCOORD0;
   float3 normal   : TEXCOORD1;
@@ -3251,6 +3291,14 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
     /* The material is named in the tag. */
     material = floor(input.tag.x + 0.5);
   }
+#ifdef SCENE3D_MEASURE_MATERIAL
+  /* Only for measuring how long a browser takes to make the shader ready
+   * when it draws one material alone: every surface is drawn as material
+   * SCENE3D_MEASURE_MATERIAL (SCENE3D_MATERIAL_* of scene3d_types.h), so
+   * the code for the others is left out. Such a build draws the scene
+   * wrongly and is never shipped. */
+  material = float(SCENE3D_MEASURE_MATERIAL);
+#endif
   float3 normal = normalLength > 0.001 ? input.normal / normalLength
                                        : float3(0.0, 1.0, 0.0);
   float3 toCamera = uCameraPos.xyz - input.worldPos;

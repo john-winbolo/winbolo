@@ -46,15 +46,59 @@
 # numbers (--msl-decoration-binding). It renames the entry point "main" to
 # "main0", which is what scene3d_gpu.c asks Metal for.
 #
+# --gles writes a separate file instead, scene3d_shaders_gles.inc, holding
+# each shader as GLSL ES 3.00 source (WebGL2) made from the same SPIR-V by
+# spirv-cross. Only the web build uses it, and it needs glslc and spirv-cross
+# but not dxc. Before conversion the SPIR-V is given names (OpName), since
+# glslc -O leaves none, so that the GLSL names say which SDL slot each
+# resource is in and the two stages of a program agree:
+#   vs_tex<n>_smp<m>  a vertex texture: SDL vertex sampler slot n, sampled
+#                     with the sampler of slot m; fs_ the same for fragment.
+#                     _fetch in place of _smp<m> is a texture only read with
+#                     texelFetch.
+#   VsUniforms<n>     the vertex uniform block of SDL slot n (instance vs_ubo<n>);
+#                     FsUniforms<n> for fragment.
+#   wb_a<n>           vertex input at location n (layout(location = n)).
+#   wb_v<n>           the value passed from vertex to fragment at location n;
+#                     GLSL ES 3.00 matches these by name, not location.
+#   wb_o<n>           fragment output at location n.
+# spirv-cross is run with --es --version 300, and on vertex shaders with
+# --fixup-clipspace, which turns the [0, w] depth SDL's shaders write into
+# the [-w, w] GL expects. Y is not flipped: SDL's clip space already has +Y
+# up, as GL's does. spirv-cross makes a fragment shader's default float
+# precision mediump; it is set to highp, the precision the shaders get on
+# every other driver.
+#
+# --wgsl writes src/wasm/web/js/webshader_wgsl.js, used only by the web
+# shader test (src/wasm/web/webshader.html): every shader above and the
+# test's own smaller builds (WEB_TEST_SHADERS) as GLSL ES 3.00, made as for
+# --gles, and as WGSL for WebGPU, made from the same SPIR-V by naga
+# (naga-cli; NAGA names it). For WGSL each sampler's binding is moved past
+# the textures' (spirv_rebind_samplers), so a fragment shader has its
+# textures at @group(2) @binding(0..n-1), their samplers at n..2n-1 and its
+# uniform blocks at @group(3); a vertex shader uses groups 0 and 1 the same
+# way. A build whose SPIR-V is the same as an earlier one's is listed with
+# "sameAs" in place of its sources.
+#
 # Usage:
 #   python3 tools/build_scene3d_shaders.py
 #   python3 tools/build_scene3d_shaders.py --check
 #       (exit 1 if the output would change instead of writing it)
+#   python3 tools/build_scene3d_shaders.py --gles [--check]
+#       (the same for scene3d_shaders_gles.inc)
+#   python3 tools/build_scene3d_shaders.py --wgsl [--check]
+#       (the same for src/wasm/web/js/webshader_wgsl.js, below)
+#   python3 tools/build_scene3d_shaders.py --gles-js <file.js>
+#       (write the GLSL in scene3d_shaders_gles.inc as a script that sets
+#       window.WEBSHADER_SOURCES; the web build does this, no tools needed)
 
 import argparse
 import glob
+import json
 import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -63,6 +107,12 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHADER_DIR = REPO_ROOT / "src/gui/sdl3/scene3d/shaders"
 OUTPUT = REPO_ROOT / "src/gui/sdl3/scene3d/scene3d_shaders.inc"
+GLES_OUTPUT = REPO_ROOT / "src/gui/sdl3/scene3d/scene3d_shaders_gles.inc"
+
+# Options for spirv-cross's GLSL ES 3.00 output; vertex shaders add
+# GLES_VERTEX_OPTIONS.
+GLES_OPTIONS = ["--es", "--version", "300"]
+GLES_VERTEX_OPTIONS = ["--fixup-clipspace"]
 
 # Options for spirv-cross. MSL 2.1 is what every device SDL's Metal driver
 # accepts can compile (macOS 10.14 and iOS 12 onwards).
@@ -82,6 +132,44 @@ SHADERS = [
     ("scene3d.frag.hlsl", "frag", "ps_6_0", "kScene3dFragDistance",
      ["SCENE3D_DISTANCE_TARGET"]),
 ]
+
+# The web shader test's own builds, written only by --wgsl: smaller forms of
+# the shaders for quality levels below ultra (SCENE3D_QUALITY_MOST, see
+# scene3d.frag.hlsl), and builds made only to measure how long a browser
+# takes over a smaller shader (SCENE3D_MEASURE_*), which draw wrongly and
+# are never shipped. (source file, glslc stage, name, defines)
+WEB_TEST_SHADERS = [
+    ("scene3d.frag.hlsl", "frag", "kScene3dFragLow",
+     ["SCENE3D_QUALITY_MOST=0"]),
+    ("scene3d.frag.hlsl", "frag", "kScene3dFragMedium",
+     ["SCENE3D_QUALITY_MOST=1"]),
+    ("scene3d.frag.hlsl", "frag", "kScene3dFragHigh",
+     ["SCENE3D_QUALITY_MOST=2"]),
+    ("scene3d_sky.frag.hlsl", "frag", "kScene3dSkyFragLow",
+     ["SCENE3D_QUALITY_MOST=0"]),
+    ("scene3d_final.frag.hlsl", "frag", "kScene3dFinalFragHigh",
+     ["SCENE3D_QUALITY_MOST=2"]),
+    ("scene3d.frag.hlsl", "frag", "kScene3dFragLowPlain",
+     ["SCENE3D_QUALITY_MOST=0", "SCENE3D_MEASURE_PLAIN_LOOK"]),
+    ("scene3d.frag.hlsl", "frag", "kScene3dFragLowGround",
+     ["SCENE3D_QUALITY_MOST=0", "SCENE3D_MEASURE_MATERIAL=3"]),
+    ("scene3d.frag.hlsl", "frag", "kScene3dFragLowWater",
+     ["SCENE3D_QUALITY_MOST=0", "SCENE3D_MEASURE_MATERIAL=2"]),
+    ("scene3d.frag.hlsl", "frag", "kScene3dFragLowPlainGround",
+     ["SCENE3D_QUALITY_MOST=0", "SCENE3D_MEASURE_PLAIN_LOOK",
+      "SCENE3D_MEASURE_MATERIAL=3"]),
+]
+WGSL_OUTPUT = REPO_ROOT / "src/wasm/web/js/webshader_wgsl.js"
+
+# Options for naga's WGSL output. SDL's shaders already put +Y up in clip
+# space, as WebGPU does, so naga must not flip Y as it would for Vulkan's.
+NAGA_OPTIONS = ["--keep-coordinate-space"]
+
+# WGSL only allows derivatives, and sampling that picks its own mip level,
+# where every pixel of a quad is known to take the same path; the shaders do
+# both inside branches on values read per pixel, as HLSL and GLSL allow. The
+# directive turns that check off for the whole module.
+WGSL_HEADER = "diagnostic(off, derivative_uniformity);\n\n"
 
 BYTES_PER_LINE = 12
 
@@ -130,12 +218,290 @@ def render_array(symbol, data):
     return lines
 
 
+def spirv_name_instruction(target, name):
+    data = name.encode("utf-8") + b"\0"
+    data += b"\0" * (-len(data) % 4)
+    words = list(struct.unpack(f"<{len(data) // 4}I", data))
+    return [((2 + len(words)) << 16) | 5, target] + words
+
+
+def name_spirv(code, stage):
+    """The SPIR-V with names for its textures, samplers, uniform blocks and
+    located inputs and outputs (see the header), added after any names it
+    has so that they are the ones used."""
+    words = list(struct.unpack(f"<{len(code) // 4}I", code))
+    decorations = {}  # id -> {decoration: value}
+    pointers = {}     # pointer type id -> pointee type id
+    opcodes = {}      # type id -> opcode
+    variables = []    # (id, pointer type, storage class)
+    insert_at = None
+    index = 5
+    while index < len(words):
+        count, op = words[index] >> 16, words[index] & 0xFFFF
+        ins = words[index:index + count]
+        if op in (15, 16, 331):        # OpEntryPoint, OpExecutionMode(Id)
+            insert_at = index + count
+        elif op in (2, 3, 4, 5, 6, 7):  # debug instructions
+            insert_at = index + count
+        elif op == 71 and len(ins) >= 3:  # OpDecorate
+            decorations.setdefault(ins[1], {})[ins[2]] = (
+                ins[3] if len(ins) > 3 else None)
+        elif op == 32:                  # OpTypePointer
+            pointers[ins[1]] = ins[3]
+        elif op in (25, 26, 27, 30):    # image, sampler, sampled image, struct
+            opcodes[ins[1]] = op
+        elif op == 59:                  # OpVariable
+            variables.append((ins[2], ins[1], ins[3]))
+        index += count
+
+    prefix = "vs_" if stage == "vert" else "fs_"
+    block = "VsUniforms" if stage == "vert" else "FsUniforms"
+    names = []
+    for var, pointer, storage in variables:
+        decor = decorations.get(var, {})
+        pointee = pointers.get(pointer)
+        kind = opcodes.get(pointee)
+        binding = decor.get(33)
+        location = decor.get(30)
+        if storage == 0 and binding is not None:  # UniformConstant
+            if kind in (25, 27):
+                names.append((var, f"{prefix}tex{binding}"))
+            elif kind == 26:
+                names.append((var, f"{prefix}smp{binding}"))
+        elif storage == 2 and binding is not None and kind == 30:  # Uniform
+            names.append((var, f"{prefix}ubo{binding}"))
+            names.append((pointee, f"{block}{binding}"))
+        elif storage in (1, 3) and location is not None:  # Input, Output
+            if stage == "vert":
+                stem = "wb_a" if storage == 1 else "wb_v"
+            else:
+                stem = "wb_v" if storage == 1 else "wb_o"
+            names.append((var, f"{stem}{location}"))
+
+    added = []
+    for target, name in names:
+        added += spirv_name_instruction(target, name)
+    words[insert_at:insert_at] = added
+    return struct.pack(f"<{len(words)}I", *words)
+
+
+# spirv-cross names a texture and the sampler it is used with together
+# SPIRV_Cross_Combined<texture><sampler>, or with SPIRV_Cross_DummySampler for
+# one read with texelFetch alone.
+COMBINED_NAME = re.compile(
+    r"SPIRV_Cross_Combined(vs_|fs_)tex(\d+)"
+    r"(?:(?:vs_|fs_)smp(\d+)|SPIRV_Cross_DummySampler)")
+
+
+def gles_tidy(text, stage):
+    text = COMBINED_NAME.sub(
+        lambda m: f"{m.group(1)}tex{m.group(2)}_" +
+        (f"smp{m.group(3)}" if m.group(3) is not None else "fetch"), text)
+    if stage == "frag":
+        text = text.replace("precision mediump float;",
+                            "precision highp float;", 1)
+    return text
+
+
+def c_string_lines(text):
+    lines = []
+    for line in text.splitlines():
+        escaped = line.replace("\\", "\\\\").replace('"', '\\"')
+        lines.append(f'    "{escaped}\\n"')
+    return lines
+
+
+def build_gles(glslc, spirv_cross, check):
+    lines = [
+        "/* src/gui/sdl3/scene3d/scene3d_shaders_gles.inc -- generated by",
+        " * tools/build_scene3d_shaders.py --gles. Do not hand-edit; re-run it",
+        " * after changing a file in src/gui/sdl3/scene3d/shaders/.",
+        " *",
+        " * The 3D view's shaders as GLSL ES 3.00 source for WebGL2, made by",
+        " * spirv-cross from the SPIR-V in scene3d_shaders.inc. Only the web",
+        " * build uses this file. The script's header says how resources are",
+        " * named: fs_tex<n>_smp<m> is fragment texture slot n with sampler",
+        " * slot m, FsUniforms<n> fragment uniform slot n, wb_v<n> the value",
+        " * passed from vertex to fragment at location n; vs_ for vertex.",
+        " */",
+        "",
+    ]
+    stems = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for entry in SHADERS:
+            source, stage, _profile, stem = entry[:4]
+            defines = entry[4] if len(entry) > 4 else []
+            spv = Path(tmp) / (stem + ".spv")
+            named = Path(tmp) / (stem + ".named.spv")
+            glsl = Path(tmp) / (stem + ".glsl")
+            run([glslc, "-x", "hlsl", f"-fshader-stage={stage}",
+                 "-fentry-point=main", "-O"] +
+                [f"-D{name}" for name in defines] +
+                [str(SHADER_DIR / source), "-o", str(spv)])
+            named.write_bytes(name_spirv(spv.read_bytes(), stage))
+            options = GLES_OPTIONS + (
+                GLES_VERTEX_OPTIONS if stage == "vert" else [])
+            run([spirv_cross] + options + [str(named), "--output", str(glsl)])
+            text = gles_tidy(glsl.read_text(encoding="utf-8"), stage)
+            lines.append(f"static const char {stem}Gles[] =")
+            lines += c_string_lines(text)
+            lines[-1] += ";"
+            lines.append("")
+            stems.append((stem, "vertex" if stage == "vert" else "fragment"))
+
+    lines.append("/* Every shader above, by name, with its stage. */")
+    lines.append("static const char *const kScene3dGlesNames[] = {")
+    lines += [f'    "{stem}",' for stem, _ in stems]
+    lines.append("};")
+    lines.append("static const char *const kScene3dGlesStages[] = {")
+    lines += [f'    "{stage}",' for _, stage in stems]
+    lines.append("};")
+    lines.append("static const char *const kScene3dGlesSources[] = {")
+    lines += [f"    {stem}Gles," for stem, _ in stems]
+    lines.append("};")
+    lines.append("")
+    return write_output(GLES_OUTPUT, "\n".join(lines), check)
+
+
+def spirv_rebind_samplers(code):
+    """The SPIR-V with each sampler's binding moved past every texture's, so
+    that no two resources of a set share a binding, as WGSL requires: SDL
+    numbers a stage's textures and samplers from 0 each, the texture and the
+    sampler of a slot alike. Textures keep their numbers; the sampler of slot
+    n becomes binding n plus the number of texture slots."""
+    words = list(struct.unpack(f"<{len(code) // 4}I", code))
+    binding_at = {}   # id -> index of its Binding value
+    pointers = {}
+    opcodes = {}
+    variables = []
+    index = 5
+    while index < len(words):
+        count, op = words[index] >> 16, words[index] & 0xFFFF
+        ins = words[index:index + count]
+        if op == 71 and len(ins) >= 4 and ins[2] == 33:
+            binding_at[ins[1]] = index + 3
+        elif op == 32:
+            pointers[ins[1]] = ins[3]
+        elif op in (25, 26, 27):
+            opcodes[ins[1]] = op
+        elif op == 59 and ins[3] == 0:  # UniformConstant
+            variables.append((ins[2], opcodes.get(pointers.get(ins[1]))))
+        index += count
+    textures = [words[binding_at[v]] for v, kind in variables
+                if kind in (25, 27) and v in binding_at]
+    first = max(textures) + 1 if textures else 0
+    for var, kind in variables:
+        if kind == 26 and var in binding_at:
+            words[binding_at[var]] += first
+    return struct.pack(f"<{len(words)}I", *words)
+
+
+def build_wgsl(glslc, spirv_cross, naga, check):
+    """Every shader, and the web test's own builds (WEB_TEST_SHADERS), as
+    GLSL ES 3.00 and WGSL, in a script for the web shader test alone."""
+    shaders = {}
+    spirv_of = {}
+    entries = [(e[0], e[1], e[3], e[4] if len(e) > 4 else [])
+               for e in SHADERS] + WEB_TEST_SHADERS
+    with tempfile.TemporaryDirectory() as tmp:
+        for source, stage, name, defines in entries:
+            spv = Path(tmp) / (name + ".spv")
+            named = Path(tmp) / (name + ".named.spv")
+            rebound = Path(tmp) / (name + ".wgsl.spv")
+            glsl = Path(tmp) / (name + ".glsl")
+            wgsl = Path(tmp) / (name + ".wgsl")
+            run([glslc, "-x", "hlsl", f"-fshader-stage={stage}",
+                 "-fentry-point=main", "-O"] +
+                [f"-D{define}" for define in defines] +
+                [str(SHADER_DIR / source), "-o", str(spv)])
+            code = spv.read_bytes()
+            entry = {"stage": "vertex" if stage == "vert" else "fragment",
+                     "defines": defines, "spirvBytes": len(code)}
+            same = spirv_of.get(code)
+            if same is not None:
+                # Nothing the defines turn off is in this one's code.
+                entry["sameAs"] = same
+                shaders[name] = entry
+                continue
+            spirv_of[code] = name
+            named.write_bytes(name_spirv(code, stage))
+            options = GLES_OPTIONS + (
+                GLES_VERTEX_OPTIONS if stage == "vert" else [])
+            run([spirv_cross] + options + [str(named), "--output", str(glsl)])
+            entry["glsl"] = gles_tidy(glsl.read_text(encoding="utf-8"), stage)
+            rebound.write_bytes(spirv_rebind_samplers(code))
+            run([naga] + NAGA_OPTIONS + [str(rebound), str(wgsl)])
+            entry["wgsl"] = WGSL_HEADER + wgsl.read_text(encoding="utf-8")
+            shaders[name] = entry
+    out = ("// src/wasm/web/js/webshader_wgsl.js -- generated by\n"
+           "// tools/build_scene3d_shaders.py --wgsl. Do not hand-edit.\n"
+           "// The 3D view's shaders, and the web shader test's own smaller\n"
+           "// builds of them, as GLSL ES 3.00 and WGSL, for that test alone.\n"
+           "self.WEBSHADER_WGSL = " + json.dumps(shaders, indent=1) + ";\n")
+    return write_output(WGSL_OUTPUT, out, check)
+
+
+def write_output(path, content, check):
+    existing = path.read_text(encoding="utf-8") if path.exists() else None
+    if existing == content:
+        print("unchanged: " + str(path.relative_to(REPO_ROOT)),
+              file=sys.stderr)
+        return 0
+    if check:
+        print("would update: " + str(path.relative_to(REPO_ROOT)),
+              file=sys.stderr)
+        return 1
+    path.write_text(content, encoding="utf-8")
+    print("wrote: " + str(path.relative_to(REPO_ROOT)), file=sys.stderr)
+    return 0
+
+
+def write_gles_js(out_path):
+    """scene3d_shaders_gles.inc's shaders as a script for a page that cannot
+    read the C file."""
+    text = GLES_OUTPUT.read_text(encoding="utf-8")
+    sources = {}
+    for match in re.finditer(r"static const char (\w+)Gles\[\] =\n(.*?);\n",
+                             text, re.S):
+        parts = re.findall(r'^    "((?:[^"\\]|\\.)*)"$', match.group(2), re.M)
+        sources[match.group(1)] = "".join(
+            re.sub(r"\\(.)", lambda m: "\n" if m.group(1) == "n"
+                   else m.group(1), part) for part in parts)
+    names = re.search(r"kScene3dGlesNames\[\] = \{\n(.*?)\};", text, re.S)
+    stage_list = re.search(r"kScene3dGlesStages\[\] = \{\n(.*?)\};", text,
+                           re.S)
+    names = re.findall(r'"(\w+)"', names.group(1))
+    stage_list = re.findall(r'"(\w+)"', stage_list.group(1))
+    stages = dict(zip(names, stage_list))
+    shaders = {name: {"stage": stages[name], "source": sources[name]}
+               for name in names}
+    out = ("// Generated by tools/build_scene3d_shaders.py --gles-js from\n"
+           "// src/gui/sdl3/scene3d/scene3d_shaders_gles.inc.\n"
+           "window.WEBSHADER_SOURCES = " + json.dumps(shaders, indent=1) +
+           ";\n")
+    Path(out_path).write_text(out, encoding="utf-8")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true",
                         help="Exit 1 if the output would change instead of "
                              "writing it.")
+    parser.add_argument("--gles", action="store_true",
+                        help="Write the GLSL ES 3.00 forms into "
+                             "scene3d_shaders_gles.inc instead (web build).")
+    parser.add_argument("--gles-js", metavar="FILE",
+                        help="Write scene3d_shaders_gles.inc's shaders as a "
+                             "script setting window.WEBSHADER_SOURCES.")
+    parser.add_argument("--wgsl", action="store_true",
+                        help="Write the shaders and the web test's own "
+                             "builds as GLSL and WGSL into "
+                             "src/wasm/web/js/webshader_wgsl.js instead.")
     args = parser.parse_args()
+
+    if args.gles_js:
+        return write_gles_js(args.gles_js)
 
     glslc = find_tool("GLSLC", ["glslc"], [
         "~/Android/Sdk/ndk/*/shader-tools/linux-x86_64/glslc",
@@ -149,6 +515,21 @@ def main():
         "~/VulkanSDK/*/x86_64/bin/spirv-cross",
         "~/VulkanSDK/*/macOS/bin/spirv-cross",
     ])
+    if args.wgsl:
+        naga = find_tool("NAGA", ["naga"], [])
+        if not glslc or not spirv_cross or not naga:
+            print("error: --wgsl needs glslc, spirv-cross and naga; set "
+                  f"GLSLC, SPIRV_CROSS and NAGA. Found glslc={glslc} "
+                  f"spirv-cross={spirv_cross} naga={naga}", file=sys.stderr)
+            return 1
+        return build_wgsl(glslc, spirv_cross, naga, args.check)
+    if args.gles:
+        if not glslc or not spirv_cross:
+            print("error: --gles needs glslc and spirv-cross; set GLSLC and "
+                  f"SPIRV_CROSS. Found glslc={glslc} "
+                  f"spirv-cross={spirv_cross}", file=sys.stderr)
+            return 1
+        return build_gles(glslc, spirv_cross, args.check)
     if not glslc or not dxc or not spirv_cross:
         print("error: need glslc, dxc and spirv-cross; set GLSLC, DXC and "
               f"SPIRV_CROSS. Found glslc={glslc} dxc={dxc} "

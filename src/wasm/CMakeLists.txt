@@ -400,6 +400,9 @@ set(WASM_SOURCES
     # finder polls for the reply each frame; wbn_serverlist.c parses it, with
     # its http.c fetch compiled out here.
     ${CMAKE_CURRENT_SOURCE_DIR}/finder_wasm.c
+    # The 3D view's shaders as GLSL ES 3.00, for the page's shader test
+    # (?shadertest=1, js/webshader.js); nothing in the game uses them.
+    ${CMAKE_CURRENT_SOURCE_DIR}/shadertest_wasm.c
     ${SRC_ROOT}/winbolonet/wbn_serverlist.c
     ${SRC_ROOT}/steam/steam_wrapper_stub.c
     ${SRC_ROOT}/common/sentry_integration.c
@@ -617,7 +620,7 @@ target_link_options(winbolo PRIVATE
     "SHELL:--preload-file ${REPO_ROOT}/AUTHORS.md@/data/AUTHORS.md"
     # _malloc/_free + the string/value helpers are used by prefs_bridge_wasm.c's
     # EM_ASYNC_JS fetch transport to hand response bodies back to C.
-    "SHELL:-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_wbWasmWheel','_wbWasmResetHeldKeys']"
+    "SHELL:-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_wbWasmWheel','_wbWasmResetHeldKeys','_wbWasmShaderTestCount','_wbWasmShaderTestName','_wbWasmShaderTestStage','_wbWasmShaderTestSource']"
     "SHELL:-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','lengthBytesUTF8','stringToUTF8','UTF8ToString','setValue']"
     -sALLOW_MEMORY_GROWTH=1
     "-sINITIAL_MEMORY=67108864"
@@ -671,7 +674,8 @@ set_target_properties(winbolo PROPERTIES
 # serves the same URLs the site does. One command per file, each depending
 # on its source, so editing one re-copies it on the next build.
 set(WEB_FILES_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/web")
-set(_web_files js/relay.js img/favicon.png img/wb2-logo.png img/wb2-og.jpg)
+set(_web_files js/relay.js img/favicon.png img/wb2-logo.png img/wb2-og.jpg
+    js/webshader.js js/webshader_wgsl.js webshader.html)
 set(_web_files_out)
 foreach(_w IN LISTS _web_files)
     get_filename_component(_w_dir "${CMAKE_CURRENT_BINARY_DIR}/${_w}" DIRECTORY)
@@ -685,6 +689,23 @@ foreach(_w IN LISTS _web_files)
         VERBATIM)
     list(APPEND _web_files_out "${CMAKE_CURRENT_BINARY_DIR}/${_w}")
 endforeach()
+# The shader test's shaders for webshader.html, which runs the test on its
+# own and may be opened as a file, so reads them from a script rather than
+# from the game. Made from the same scene3d_shaders_gles.inc the game has.
+# Neither the test page nor its scripts go in wasm-dist below.
+if(Python3_FOUND)
+    set(_gles_inc "${SRC_ROOT}/gui/sdl3/scene3d/scene3d_shaders_gles.inc")
+    set(_gles_js "${CMAKE_CURRENT_BINARY_DIR}/js/webshader_sources.js")
+    add_custom_command(
+        OUTPUT ${_gles_js}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/js
+        COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/tools/build_scene3d_shaders.py
+                --gles-js ${_gles_js}
+        DEPENDS ${_gles_inc} ${REPO_ROOT}/tools/build_scene3d_shaders.py
+        COMMENT "Writing js/webshader_sources.js"
+        VERBATIM)
+    list(APPEND _web_files_out ${_gles_js})
+endif()
 add_custom_target(web_files DEPENDS ${_web_files_out})
 add_dependencies(winbolo web_files)
 
