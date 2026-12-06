@@ -64,6 +64,7 @@
 #include "cJSON.h"
 #include "gamefront_wasm.h"
 #include "webgpu_triangle.h"
+#include "web3d.h"
 
 #include <sys/stat.h>
 
@@ -444,6 +445,8 @@ static void main_loop_iteration(void) {
       clientFrontRenderPrepare(cs, tick);
       clientRenderFrame(cs, redraw);
       gameViewDrawn = (cs != NULL);
+      /* The 3D view's copy of the game (?gpu3d=game, web3d.h). */
+      if (gameViewDrawn) web3dGameTake(cs);
     }
   } else if (s_connFailed) {
     /* Frozen: don't render the (possibly never-connected) game; clear to black
@@ -474,6 +477,18 @@ static void main_loop_iteration(void) {
     }
   }
   webGpuTriangleFrame();
+
+  /* The 3D view (?gpu3d=game, web3d.h) in the same place, under the panels
+   * and the ImGui windows drawn next. */
+  if (gameViewDrawn && web3dShowing() && !sdl3DrawIsOverviewInWindow()) {
+    float gx, gy, gw, gh, x0, y0, x1, y1;
+    if (sdl3DrawGetMainViewGameRect(&gx, &gy, &gw, &gh, NULL, NULL) &&
+        sdl3DrawGameToRenderCoords(gx, gy, &x0, &y0) &&
+        sdl3DrawGameToRenderCoords(gx + gw, gy + gh, &x1, &y1)) {
+      SDL_FRect view = { x0, y0, x1 - x0, y1 - y0 };
+      web3dGameFrame(sdl3DrawGetRenderer(), &view);
+    }
+  }
 
   /* ImGui overlay + present. The interface is drawing too, and present is
    * timed as the wait on the graphics card (clientFrontCpuPresent). */

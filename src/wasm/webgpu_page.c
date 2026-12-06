@@ -194,6 +194,11 @@ static bool makePipeline(WGPUDevice device) {
 }
 
 bool webGpuPageShowTexture(SDL_GPUDevice *device, SDL_GPUTexture *texture) {
+  return webGpuPageShowTextureIn(device, texture, NULL, 0, 0);
+}
+
+bool webGpuPageShowTextureIn(SDL_GPUDevice *device, SDL_GPUTexture *texture,
+                             const SDL_FRect *rect, int outW, int outH) {
   WGPUDevice wdevice = webSdlGpuDeviceHandle(device);
   WGPUTextureView picture = webSdlGpuTextureSampleView(texture);
   int w = 0, h = 0;
@@ -225,7 +230,20 @@ bool webGpuPageShowTexture(SDL_GPUDevice *device, SDL_GPUTexture *texture) {
   WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &pass);
   wgpuRenderPassEncoderSetPipeline(rp, s_pipeline);
   wgpuRenderPassEncoderSetBindGroup(rp, 0, group, 0, NULL);
-  wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+  if (rect != NULL && outW > 0 && outH > 0) {
+    /* rect in the canvas's own pixels, kept on it. */
+    float sx = (float)w / (float)outW, sy = (float)h / (float)outH;
+    float x0 = SDL_clamp(rect->x * sx, 0.0f, (float)w);
+    float y0 = SDL_clamp(rect->y * sy, 0.0f, (float)h);
+    float x1 = SDL_clamp((rect->x + rect->w) * sx, 0.0f, (float)w);
+    float y1 = SDL_clamp((rect->y + rect->h) * sy, 0.0f, (float)h);
+    if (x1 > x0 && y1 > y0) {
+      wgpuRenderPassEncoderSetViewport(rp, x0, y0, x1 - x0, y1 - y0, 0.0f, 1.0f);
+      wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+    }
+  } else {
+    wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+  }
   wgpuRenderPassEncoderEnd(rp);
   wgpuRenderPassEncoderRelease(rp);
   WGPUCommandBuffer cmds = wgpuCommandEncoderFinish(enc, NULL);

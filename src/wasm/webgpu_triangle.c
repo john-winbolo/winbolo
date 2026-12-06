@@ -40,6 +40,7 @@
 #include "webgpu_device.h"
 #include "webgpu_page.h"
 #include "webgpu_test.h"
+#include "web3d.h"
 #include "../gui/sdl3/dialogs/imgui_keysetup.h"
 #include "../gui/sdl3/sdl3draw.h"
 
@@ -344,6 +345,7 @@ void webGpuTriangleFrame(void) {
   double start;
 
   webGpuTestFrame();
+  web3dFrame();
   if (s_mode == TRIANGLE_UNREAD) readPageSetting();
   if (s_mode != TRIANGLE_ON) return;
 

@@ -70,7 +70,12 @@
 #include "scene3d_shared_table.h"
 #include "scene3d_palette.h"
 #include "scene3d_reveal.h"
+#if defined(SCENE3D_SHADERS_WGSL)
+/* The web build's shaders: WGSL alone (src/wasm/scene3d_shaders_wgsl.inc). */
+#include "scene3d_shaders_wgsl.inc"
+#else
 #include "scene3d_shaders.inc"
+#endif
 #include "scene3d_vram.h"
 
 /* Pipelines are picked by the draw's flags: bit 0 two-sided, bit 1 blend. */
@@ -985,6 +990,16 @@ static bool scene3dUploadBatch(Scene3dGpu *gpu, Uint32 size,
   return true;
 }
 
+#if defined(SCENE3D_SHADERS_WGSL)
+/* One shader in the one form the web build carries: WGSL text for WebGPU. */
+typedef struct Scene3dShaderCode {
+  const char *wgsl;
+  Uint32      samplers, uniformBuffers;
+} Scene3dShaderCode;
+
+#define SCENE3D_SHADER_CODE(stem, samplers, uniforms)                    \
+  { stem##Wgsl, samplers, uniforms }
+#else
 /* One shader in the three forms this module carries: SPIR-V for Vulkan,
  * DXIL for Direct3D 12 and MSL source for Metal. */
 typedef struct Scene3dShaderCode {
@@ -997,6 +1012,7 @@ typedef struct Scene3dShaderCode {
   { stem##Spirv, stem##Dxil, stem##Msl,                                  \
     sizeof stem##Spirv, sizeof stem##Dxil, sizeof stem##Msl,             \
     samplers, uniforms }
+#endif
 
 static SDL_GPUShader *scene3dCreateShader(SDL_GPUDevice *device,
                                           SDL_GPUShaderFormat format,
@@ -1005,6 +1021,10 @@ static SDL_GPUShader *scene3dCreateShader(SDL_GPUDevice *device,
   SDL_GPUShaderCreateInfo info;
   SDL_zero(info);
   info.entrypoint = "main";
+#if defined(SCENE3D_SHADERS_WGSL)
+  info.code = (const Uint8 *)code->wgsl;
+  info.code_size = SDL_strlen(code->wgsl);
+#else
   if (format == SDL_GPU_SHADERFORMAT_SPIRV) {
     info.code = code->spirv;
     info.code_size = code->spirvSize;
@@ -1017,6 +1037,7 @@ static SDL_GPUShader *scene3dCreateShader(SDL_GPUDevice *device,
     info.code_size = code->mslSize;
     info.entrypoint = "main0";
   }
+#endif
   info.num_samplers = code->samplers;
   info.num_uniform_buffers = code->uniformBuffers;
   info.format = format;
@@ -1285,6 +1306,16 @@ static bool makingShaders(Scene3dGpuMaking *m) {
   SDL_GPUDevice *device = m->device;
   SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(device);
   SDL_GPUShaderFormat format;
+#if defined(SCENE3D_SHADERS_WGSL)
+  if (formats & SDL_GPU_SHADERFORMAT_WGSL) {
+    format = SDL_GPU_SHADERFORMAT_WGSL;
+  } else {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: GPU driver %s takes no WGSL shaders",
+                 SDL_GetGPUDeviceDriver(device));
+    return false;
+  }
+#else
   if (formats & SDL_GPU_SHADERFORMAT_SPIRV) {
     format = SDL_GPU_SHADERFORMAT_SPIRV;
   } else if (formats & SDL_GPU_SHADERFORMAT_DXIL) {
@@ -1298,6 +1329,7 @@ static bool makingShaders(Scene3dGpuMaking *m) {
                  SDL_GetGPUDeviceDriver(device));
     return false;
   }
+#endif
 
   Scene3dGpu *gpu = SDL_calloc(1, sizeof *gpu);
   if (gpu == NULL) {

@@ -464,6 +464,11 @@
            makes no WebGPU canvas or device. */
         Module.wbGpu1 = new URLSearchParams(window.location.search).get('gpu1') || '';
 
+        /* ?gpu3d=<what>: the 3D view drawn with SDL's GPU functions on
+           WebGPU, on the same canvas (web3d.c). Without it the game makes
+           no WebGPU canvas or device and no 3D view. */
+        Module.wbGpu3d = new URLSearchParams(window.location.search).get('gpu3d') || '';
+
         /* ?shadertest=1: compile the 3D view's shaders for WebGL2 on a
            canvas of the test's own (js/webshader.js, which webshader.html
            runs on its own too) and show the results in a panel over the

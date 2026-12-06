@@ -42,9 +42,12 @@
  *   - Sample counts are 1 and 4: 2 and 8 are reported as
  *     unsupported, and a texture or pipeline asked for with
  *     them gets 4.
- *   - Waiting on a fence the GPU has not yet passed fails
- *     (a page cannot stop and wait for the GPU): poll it
- *     with SDL_QueryGPUFence once a frame instead.
+ *   - Waiting on a fence (SDL_WaitForGPUFences,
+ *     SDL_WaitForGPUIdle) lets the browser run until the GPU
+ *     has passed it, through Asyncify, which the page's own
+ *     loop runs on; it fails after two minutes, and anywhere
+ *     Asyncify cannot stop the C stack. A frame loop should
+ *     still poll with SDL_QueryGPUFence rather than wait.
  *********************************************************/
 
 #ifndef SDL_GPU_WEB_H
@@ -154,7 +157,17 @@
 #define SDL_GetPixelFormatFromGPUTextureFormat WebSDL_GetPixelFormatFromGPUTextureFormat
 #define SDL_GetGPUTextureFormatFromPixelFormat WebSDL_GetGPUTextureFormatFromPixelFormat
 
+/* One of SDL's 2D renderer calls, for the way a GPU picture reaches the 2D
+   renderer (SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER): the web's 2D
+   renderer is WebGL and cannot draw from a GPU texture, so such a texture
+   comes back as a 1x1 stand-in carrying the GPU texture in its property
+   WEBSDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, for the page to show itself
+   (webgpu_page.h). Every other texture is made as SDL makes it. */
+#define SDL_CreateTextureWithProperties WebSDL_CreateTextureWithProperties
+#define WEBSDL_PROP_TEXTURE_GPU_TEXTURE_POINTER "WebSDL.texture.gpu_texture"
+
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_render.h>
 
 /* Names from a later SDL (3.6) than the one the web build uses, under the
    same names and values, for WGSL shaders. A newer SDL_gpu.h defines them

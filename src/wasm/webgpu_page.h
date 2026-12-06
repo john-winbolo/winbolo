@@ -65,6 +65,12 @@ bool webGpuPageFitCanvas(int *width, int *height);
    device, the page hidden, the canvas not shown). */
 bool webGpuPageShowTexture(SDL_GPUDevice *device, SDL_GPUTexture *texture);
 
+/* The same, drawn into rect alone (in a space outW x outH across that
+   covers the canvas, as SDL's render output size and coordinates), the rest
+   of the canvas left clear. */
+bool webGpuPageShowTextureIn(SDL_GPUDevice *device, SDL_GPUTexture *texture,
+                             const SDL_FRect *rect, int outW, int outH);
+
 #ifdef __cplusplus
 }
 #endif

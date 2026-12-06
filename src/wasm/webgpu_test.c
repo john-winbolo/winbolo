@@ -514,11 +514,16 @@ static void runErrors(void) {
     say("four command buffers at once: cancel %s, submits %s", cancelled ? "true" : "false",
         submitted ? "true" : "false");
     if (!cancelled || !submitted) s_wrong++;
-    /* A fence the GPU cannot have passed yet. */
+    /* A fence the GPU cannot have passed yet: the wait lets the browser
+       run until it has. */
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(s_device);
     gpuTestDraw(s_test, s_scene, 0, cmd);
     s_fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
-    expectFail("waiting on a fresh fence", !SDL_WaitForGPUFences(s_device, true, &s_fence, 1));
+    double waitStart = emscripten_get_now();
+    bool waited = SDL_WaitForGPUFences(s_device, true, &s_fence, 1);
+    say("waiting on a fresh fence: %s after %.1f ms%s", waited ? "passed" : "failed",
+        emscripten_get_now() - waitStart, waited ? "" : SDL_GetError());
+    if (!waited) s_wrong++;
     s_step = 1;
     s_frame = 0;
     return;

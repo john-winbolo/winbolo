@@ -64,9 +64,17 @@
  *   Once the device is lost every call fails or does
  *   nothing.
  *
+ *   Waits (SDL_WaitForGPUFences, SDL_WaitForGPUIdle) let
+ *   the browser run through Asyncify until the GPU's answer
+ *   comes, as SDL's WebGPU driver waits.
+ *
+ *   SDL_CreateTextureWithProperties with a GPU texture gives
+ *   a stand-in carrying it (sdl_gpu_web.h), as the web's 2D
+ *   renderer cannot draw from one.
+ *
  *   Not on the web: compute, storage textures and buffers,
- *   mipmap generation, blits, window swapchains and waiting
- *   for the GPU. Those calls fail with a reason.
+ *   mipmap generation, blits and window swapchains. Those
+ *   calls fail with a reason.
  *********************************************************/
 
 #include "sdl_gpu_web.h"
@@ -1208,7 +1216,8 @@ SDL_GPUTransferBuffer *SDL_CreateGPUTransferBuffer(
   t->current = blockNew(t);
   if (t->current == NULL) {
     SDL_free(t);
-    SDL_OutOfMemory();
+    SDL_SetError("Out of memory for a transfer buffer of %u bytes",
+                 (unsigned)createinfo->size);
     return NULL;
   }
   return t;
@@ -2355,11 +2364,9 @@ static bool mirrorPipelineMake(SDL_GPUDevice *d) {
   return d->mirrorPipeline != NULL;
 }
 
-/* Brings the float copy of a depth texture's first level up to date, in
-   the command buffer after the pass that drew into it. */
-static void mirrorRefresh(SDL_GPUCommandBuffer *c, SDL_GPUTexture *t) {
-  SDL_GPUDevice *d = c->device;
-  if (!mirrorPipelineMake(d)) return;
+/* Makes the float copy of a depth texture, with nothing in it yet. */
+static bool mirrorMake(SDL_GPUDevice *d, SDL_GPUTexture *t) {
+  if (!mirrorPipelineMake(d)) return false;
   if (t->mirror == NULL) {
     SDL_GPUTextureCreateInfo info;
     SDL_zero(info);
@@ -2371,7 +2378,7 @@ static void mirrorRefresh(SDL_GPUCommandBuffer *c, SDL_GPUTexture *t) {
     info.layer_count_or_depth = 1;
     info.num_levels = 1;
     t->mirror = SDL_CreateGPUTexture(d, &info);
-    if (t->mirror == NULL) return;
+    if (t->mirror == NULL) return false;
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
     vd.dimension = WGPUTextureViewDimension_2D;
     vd.mipLevelCount = 1;
@@ -2388,6 +2395,11 @@ static void mirrorRefresh(SDL_GPUCommandBuffer *c, SDL_GPUTexture *t) {
     t->mirrorGroup = wgpuDeviceCreateBindGroup(d->device, &gd);
     wgpuTextureViewRelease(view);
   }
+  return t->mirror != NULL && t->mirrorGroup != NULL;
+}
+
+/* Records the copy of a depth texture's first level into its float copy. */
+static void mirrorDraw(SDL_GPUDevice *d, SDL_GPUTexture *t, WGPUCommandEncoder encoder) {
   WGPURenderPassColorAttachment colour = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
   colour.view = targetView(t->mirror, 0, 0);
   colour.loadOp = WGPULoadOp_Clear;
@@ -2395,13 +2407,38 @@ static void mirrorRefresh(SDL_GPUCommandBuffer *c, SDL_GPUTexture *t) {
   WGPURenderPassDescriptor pd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
   pd.colorAttachmentCount = 1;
   pd.colorAttachments = &colour;
-  WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encoderOf(c), &pd);
+  WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encoder, &pd);
   wgpuRenderPassEncoderSetPipeline(pass, d->mirrorPipeline);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, t->mirrorGroup, 0, NULL);
   wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
   wgpuRenderPassEncoderEnd(pass);
   wgpuRenderPassEncoderRelease(pass);
+}
+
+/* Brings the float copy of a depth texture's first level up to date, in
+   the command buffer after the pass that drew into it. */
+static void mirrorRefresh(SDL_GPUCommandBuffer *c, SDL_GPUTexture *t) {
+  SDL_GPUDevice *d = c->device;
+  if (!mirrorMake(d, t)) return;
+  mirrorDraw(d, t, encoderOf(c));
   c->encoderUsed = true;
+}
+
+/* Makes the float copy of a depth texture that a shader is to read for
+   the first time, filled at once from what the GPU's work submitted so far
+   has left in it. A command buffer recorded at the same time (a shadow pass
+   recorded beside the picture that reads it) and submitted first brings it
+   up to date again as its pass ends, so the reading draw sees what that
+   pass drew, as it would read the depth texture itself. */
+static bool mirrorStart(SDL_GPUDevice *d, SDL_GPUTexture *t) {
+  if (!mirrorMake(d, t)) return false;
+  WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(d->device, NULL);
+  mirrorDraw(d, t, enc);
+  WGPUCommandBuffer cmds = wgpuCommandEncoderFinish(enc, NULL);
+  wgpuCommandEncoderRelease(enc);
+  wgpuQueueSubmit(d->queue, 1, &cmds);
+  wgpuCommandBufferRelease(cmds);
+  return true;
 }
 
 static SDL_GPUTexture *standinColour(SDL_GPUDevice *d) {
@@ -2502,9 +2539,13 @@ static WGPUTextureView slotView(SDL_GPUDevice *d, const SlotDecl *decl, SDL_GPUT
       if (t->mirror == NULL) {
         sayOnce("a depth texture is read where the shader declares a float texture; "
                 "it is read through a float copy, made after each pass that draws it");
-        /* No copy yet: this draw reads the plain white stand-in. */
-        t = standinColour(d);
-        if (t == NULL) return NULL;
+        if (!mirrorStart(d, t)) {
+          /* No copy can be made: this draw reads the plain white stand-in. */
+          t = standinColour(d);
+          if (t == NULL) return NULL;
+        } else {
+          t = t->mirror;
+        }
       } else {
         t = t->mirror;
       }
@@ -3285,17 +3326,37 @@ bool SDL_QueryGPUFence(SDL_GPUDevice *device, SDL_GPUFence *fence) {
   return fence->outstanding == 0;
 }
 
+/* How long a wait gives the browser to answer before it fails: long enough
+   for the first use of many big pipelines, which a browser may build then. */
+#define WEBSDL_WAIT_MOST_MS 120000.0
+
+/* Lets the browser run for a moment, so that the answers it owes (work
+   done, buffers mapped) can arrive, as SDL's WebGPU driver does when it
+   waits. Only a page built with Asyncify can stop part-way through a frame
+   like this; false where it cannot, or after WEBSDL_WAIT_MOST_MS. */
+static bool waitAMoment(double since) {
+  if (!emscripten_has_asyncify()) return false;
+  if (emscripten_get_now() - since > WEBSDL_WAIT_MOST_MS) return false;
+  emscripten_sleep(1);
+  return true;
+}
+
 bool SDL_WaitForGPUFences(SDL_GPUDevice *device, bool wait_all,
                           SDL_GPUFence *const *fences, Uint32 num_fences) {
   if (device == NULL || fences == NULL) return SDL_InvalidParamError("fences");
-  if (deviceLost(device)) return failLost();
-  Uint32 done = 0;
-  for (Uint32 i = 0; i < num_fences; i++) {
-    if (fences[i] != NULL && fences[i]->outstanding == 0) done++;
+  double since = emscripten_get_now();
+  for (;;) {
+    if (deviceLost(device)) return failLost();
+    Uint32 done = 0;
+    for (Uint32 i = 0; i < num_fences; i++) {
+      if (fences[i] != NULL && fences[i]->outstanding == 0) done++;
+    }
+    if ((wait_all && done == num_fences) || (!wait_all && done > 0)) return true;
+    if (!waitAMoment(since)) break;
   }
-  if ((wait_all && done == num_fences) || (!wait_all && done > 0)) return true;
-  return SDL_SetError("A web page cannot wait for the GPU; poll the fence with "
-                      "SDL_QueryGPUFence on later frames");
+  return SDL_SetError("The GPU's work was not done in time, or this page cannot "
+                      "wait for it; poll the fence with SDL_QueryGPUFence on "
+                      "later frames");
 }
 
 void SDL_ReleaseGPUFence(SDL_GPUDevice *device, SDL_GPUFence *fence) {
@@ -3310,10 +3371,14 @@ bool SDL_WaitForGPUIdle(SDL_GPUDevice *device) {
   if (deviceLost(device)) return failLost();
   /* Work submitted runs in order and what it uses is kept until it is
      done, so only downloads still on their way are worth waiting for. */
-  if (device->downloadsInFlight > 0) {
-    return SDL_SetError("A web page cannot wait for the GPU; %d download(s) are "
-                        "still on their way",
-                        device->downloadsInFlight);
+  double since = emscripten_get_now();
+  while (device->downloadsInFlight > 0) {
+    if (deviceLost(device)) return failLost();
+    if (!waitAMoment(since)) {
+      return SDL_SetError("%d download(s) from the GPU were not done in time, "
+                          "or this page cannot wait for them",
+                          device->downloadsInFlight);
+    }
   }
   return true;
 }
@@ -3575,4 +3640,26 @@ void webSdlGpuCounts(SDL_GPUDevice *device, int *uniformBlocks, int *bindGroups,
   if (uniformBlocks) *uniformBlocks = device ? device->blocksMade : 0;
   if (bindGroups) *bindGroups = groups;
   if (commandBuffers) *commandBuffers = device ? device->commandBuffersMade : 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* SDL's 2D renderer and GPU pictures                                   */
+/* ------------------------------------------------------------------ */
+
+#undef SDL_CreateTextureWithProperties
+extern SDL_DECLSPEC SDL_Texture *SDLCALL SDL_CreateTextureWithProperties(SDL_Renderer *renderer,
+                                                                        SDL_PropertiesID props);
+
+SDL_Texture *WebSDL_CreateTextureWithProperties(SDL_Renderer *renderer, SDL_PropertiesID props) {
+  SDL_GPUTexture *gpu =
+      SDL_GetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, NULL);
+  if (gpu == NULL) return SDL_CreateTextureWithProperties(renderer, props);
+  SDL_Texture *t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, 1, 1);
+  if (t != NULL &&
+      !SDL_SetPointerProperty(SDL_GetTextureProperties(t), WEBSDL_PROP_TEXTURE_GPU_TEXTURE_POINTER,
+                              gpu)) {
+    SDL_DestroyTexture(t);
+    t = NULL;
+  }
+  return t;
 }

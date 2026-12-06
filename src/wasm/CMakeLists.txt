@@ -414,6 +414,9 @@ set(WASM_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_page.c
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_test.c
     ${REPO_ROOT}/tests/sdl_gpu_web/gputest.c
+    # The 3D view, only in a page opened with ?gpu3d (web3d.c), with its
+    # sources in SCENE3D_SOURCES below.
+    ${CMAKE_CURRENT_SOURCE_DIR}/web3d.c
     ${SRC_ROOT}/winbolonet/wbn_serverlist.c
     ${SRC_ROOT}/steam/steam_wrapper_stub.c
     ${SRC_ROOT}/common/sentry_integration.c
@@ -453,6 +456,55 @@ set(WASM_SOURCES
     ${SRC_ROOT}/gui/sdl3/voice_settings.c
 )
 
+# The 3D view: the files the desktop's scene3d library is made of
+# (SCENE3D_SOURCES in the top CMakeLists.txt, which this project cannot
+# read, so they are listed again here), and Scene3dShot, which draws a
+# fixed scene for comparing a picture with the desktop's (web3d.c calls
+# its main, renamed). They take sdl_gpu_web.h ahead of everything, and the
+# WGSL shaders in place of the desktop's (SCENE3D_SHADERS_WGSL,
+# scene3d_shaders_wgsl.inc).
+set(SCENE3D_DIR ${SRC_ROOT}/gui/sdl3/scene3d)
+set(SCENE3D_SOURCES
+    ${SCENE3D_DIR}/scene3d_gpu.c
+    ${SCENE3D_DIR}/scene3d_view.c
+    ${SCENE3D_DIR}/scene3d_view_snapshot.c
+    ${SCENE3D_DIR}/scene3d_mesh.c
+    ${SCENE3D_DIR}/scene3d_models.c
+    ${SCENE3D_DIR}/scene3d_ground.c
+    ${SCENE3D_DIR}/scene3d_entities.c
+    ${SCENE3D_DIR}/scene3d_camera.c
+    ${SCENE3D_DIR}/scene3d_inset.c
+    ${SCENE3D_DIR}/scene3d_compass.c
+    ${SCENE3D_DIR}/scene3d_handover.c
+    ${SCENE3D_DIR}/scene3d_death_hold.c
+    ${SCENE3D_DIR}/scene3d_freecam.c
+    ${SCENE3D_DIR}/scene3d_reveal.c
+    ${SCENE3D_DIR}/scene3d_flags.c
+    ${SCENE3D_DIR}/scene3d_swell.c
+    ${SCENE3D_DIR}/scene3d_tree_wind.c
+    ${SCENE3D_DIR}/scene3d_flood.c
+    ${SCENE3D_DIR}/scene3d_swamp.c
+    ${SCENE3D_DIR}/scene3d_settle.c
+    ${SCENE3D_DIR}/scene3d_overlay.c
+    ${SCENE3D_DIR}/scene3d_gltf.c
+    ${SCENE3D_DIR}/scene3d_skin.c
+    ${SCENE3D_DIR}/scene3d_skin_share.c
+    ${SCENE3D_DIR}/scene3d_look.c
+    ${SCENE3D_DIR}/scene3d_pieces.c
+    ${SCENE3D_DIR}/scene3d_chimney.c
+    ${SCENE3D_DIR}/scene3d_world_clock.c
+    ${SCENE3D_DIR}/scene3d_prep.c
+    ${SCENE3D_DIR}/scene3d_shared_table.c
+    ${SCENE3D_DIR}/scene3d_detail.c
+    ${SCENE3D_DIR}/scene3d_vram.c
+    ${SCENE3D_DIR}/scene3d_photo.c
+    # The skin's models for a view, as the desktop game's view has them.
+    ${SRC_ROOT}/gui/sdl3/scene3d_skin_host.c
+    ${SRC_ROOT}/tools/scene3d_shot.c
+    # scene3d_gltf.c's writer and Scene3dShot's pictures.
+    ${SRC_ROOT}/third_party/stb/stb_image_write_impl.c
+)
+
 ###
 # Build the WASM executable
 #
@@ -464,6 +516,7 @@ add_executable(winbolo
     ${MAPEDITOR_SOURCES}
     ${LOGVIEWER_SOURCES}
     ${WASM_SOURCES}
+    ${SCENE3D_SOURCES}
 )
 
 target_include_directories(winbolo PRIVATE
@@ -534,6 +587,20 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "${_webgpu_port};${_sdl_gpu_web}"
                INCLUDE_DIRECTORIES "${REPO_ROOT}/tests/sdl_gpu_web")
 target_link_options(winbolo PRIVATE "${_webgpu_port}")
+set_source_files_properties(${SCENE3D_SOURCES}
+    PROPERTIES COMPILE_OPTIONS "${_webgpu_port};${_sdl_gpu_web}"
+               COMPILE_DEFINITIONS "SCENE3D_SHADERS_WGSL=1"
+               INCLUDE_DIRECTORIES "${SCENE3D_DIR};${CMAKE_CURRENT_SOURCE_DIR};${SRC_ROOT}/bolo/public;${SRC_ROOT}/third_party/stb")
+# gui_stubs_wasm.c's stbi_write_png fails every write on purpose (the map
+# chooser's thumbnails); Scene3dShot's pictures take the real one under a
+# name of its own.
+set_source_files_properties(${SRC_ROOT}/tools/scene3d_shot.c
+    PROPERTIES COMPILE_DEFINITIONS "SCENE3D_SHADERS_WGSL=1;main=scene3dShotMain;SDL_Quit=web3dShotQuit;stbi_write_png=web3dShotWritePng")
+set_source_files_properties(${SRC_ROOT}/third_party/stb/stb_image_write_impl.c
+    PROPERTIES COMPILE_DEFINITIONS "stbi_write_png=web3dShotWritePng")
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/web3d.c
+    PROPERTIES COMPILE_OPTIONS "${_webgpu_port};${_sdl_gpu_web}"
+               INCLUDE_DIRECTORIES "${SCENE3D_DIR};${SRC_ROOT}/bolo/public")
 
 # The 3D view's GPU code compiled, unchanged, against sdl_gpu_web.h: a check
 # that it builds for the web. Not linked into the game, and built only when
@@ -548,6 +615,8 @@ target_compile_definitions(scene3d_gpu_web_check PRIVATE
 target_compile_options(scene3d_gpu_web_check PRIVATE
     -Werror=undef -fno-common "SHELL:-include sys/types.h" ${_webgpu_port}
     "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/sdl_gpu_web.h")
+target_compile_definitions(scene3d_gpu_web_check PRIVATE SCENE3D_SHADERS_WGSL=1)
+target_include_directories(scene3d_gpu_web_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(scene3d_gpu_web_check PRIVATE SDL3::SDL3 cjson)
 
 # scenario_static ahead of server_sim_static: it calls the funnel and the

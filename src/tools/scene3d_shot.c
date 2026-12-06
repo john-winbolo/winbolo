@@ -7915,7 +7915,11 @@ int main(int argc, char **argv) {
   int exitCode = 1;
   SDL_GPUDevice *device = SDL_CreateGPUDevice(
       SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL |
-          SDL_GPU_SHADERFORMAT_MSL,
+          SDL_GPU_SHADERFORMAT_MSL
+#if defined(SDL_GPU_SHADERFORMAT_WGSL)
+          | SDL_GPU_SHADERFORMAT_WGSL
+#endif
+      ,
       false, NULL);
   if (device == NULL) {
     fprintf(stderr, "Scene3dShot: no GPU device: %s\n", SDL_GetError());
