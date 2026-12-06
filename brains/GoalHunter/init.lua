@@ -6640,8 +6640,15 @@ function Brain.think(info)
           -- then needs the LGM to pick it up. With no LGM that just leaves our
           -- own pill destroyed. (LGM_MOVING is fine — that's the LGM out doing
           -- the pickup; only LGM_DEAD means we can't finish.)
+          -- C.REPOS_DEAD_PILL_PICKUP (session 20261205_213607_3_shakedown_bcb
+          -- bot1 t=52618): 0 shells does not end a reposition whose last shell
+          -- is still in flight and covers the pill's health. The goal holds
+          -- until the pill dies, then the dead-pill pickup above runs.
           if not lp or lp.owner ~= "friendly" or (lp.health or 0) <= 0
-             or (info.shells or 0) <= 0
+             or ((info.shells or 0) <= 0
+                 and not (C.REPOS_DEAD_PILL_PICKUP and state.goal.reposition
+                          and require("reposition_vote").dead_pickup(state, world, info)
+                              == state.goal.target_id))
              or info.man_status == C.LGM_DEAD then
             goal_valid = false
           end

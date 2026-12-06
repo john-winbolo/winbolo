@@ -8450,6 +8450,20 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     end
   end
 
+  -- C.REPOS_DEAD_PILL_PICKUP (bug fix, Andrew, 2026-12-05; session
+  -- 20261205_213607_3_shakedown_bcb bot1 t=52618): the approved pill is dead
+  -- on the ground, or our in-flight shells will kill it at 0 shells. It is
+  -- the reposition pill and the shell gates (cooldown, low_ammo,
+  -- low_shells_refuel) do not hold it: the pickup needs no shells.
+  local repos_pickup = false
+  if C.REPOS_DEAD_PILL_PICKUP then
+    local dp_pid, dp_pill = require("reposition_vote").dead_pickup(state, world, info)
+    if dp_pid then
+      repos_pickup = true
+      best_pill, best_pid = dp_pill, dp_pid
+    end
+  end
+
   local approved  = (state._repo_approved_pid ~= nil) and (best_pid ~= nil)
                     and (state._repo_approved_pid == best_pid)
   local my_voting = state._repo_my_vote and best_pid and state._repo_my_vote.pid == best_pid
@@ -8479,7 +8493,7 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     -- Distinguish "back line is at/under target" (the common, healthy case)
     -- from genuinely having no friendly pills, so the pool viz reads clearly.
     reject = (back_surplus <= 0) and "no_back_surplus" or "no_team_pills"
-  elseif not repos_locked and not dbl_p2 and state._reposition_cooldown_tick
+  elseif not repos_locked and not dbl_p2 and not repos_pickup and state._reposition_cooldown_tick
          and ((state.tick or 0) - state._reposition_cooldown_tick)
              < (C.PILL_REPOSITION_COOLDOWN_TICKS or 0) then
     -- Per-bot rate limit: we just finished (or bailed on) a reposition. Hold off
@@ -8489,14 +8503,15 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     reject = "cooldown"
   elseif (info.shells or 0) < (C.PILL_REPOSITION_MIN_SHELLS or 15)
          and not (repos_locked and (info.shells or 0) > 0)
-         and not (dbl_p2 and (info.shells or 0) >= (best_pill.health or 0)) then
+         and not (dbl_p2 and (info.shells or 0) >= (best_pill.health or 0))
+         and not repos_pickup then
     -- Repositioning means shooting our own pill down to 0 to pick it up, then
     -- replacing it — pointless to START if we can't afford to kill it. But once
     -- we've COMMITTED (it's the current reposition goal, repos_locked), see it
     -- through unless ammo is truly 0 — bailing on low_ammo mid-reposition leaves
     -- our pill half-dead and the swap unfinished.
     reject = "low_ammo"
-  elseif C.REPOS_NO_INTERRUPT_REFUEL and not repos_locked and state.goal
+  elseif C.REPOS_NO_INTERRUPT_REFUEL and not repos_locked and not repos_pickup and state.goal
          and (state.goal.kind == "refuel_at_base" or state.goal.kind == "flee_to_base")
          and (info.shells or 0) < (best_pill.health or 0) + (C.SHELL_RESERVE or 0) then
     -- C.REPOS_NO_INTERRUPT_REFUEL (bug fix, Andrew, 2026-12-05; debug session
