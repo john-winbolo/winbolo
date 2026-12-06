@@ -812,22 +812,24 @@ int run_view_pill_reveal_full_sync(void) {
     UT_ASSERT_MSG(!sim->clientPillRevealDue[0][1],
                   "a pill that did not move must not be marked for reveal");
 
-    /* Carried back unseen to the square the player holds: no reveal due.
-     * The tank goes over to pill 1 first so 55,55 is out of its view. */
+    /* Carried back unseen to the square the player holds: the reveal stays
+     * due, because the client was told the pill had left and draws it nowhere
+     * until it is sent a square marked current. The tank goes over to pill 1
+     * first so 55,55 is out of its view. */
     vp_place_tank(gs, 0, 120, 120);
     gs->pb->item[0].x = 55;
     gs->pb->item[0].y = 55;
     serverSimPillShadowTick(sim);
-    UT_ASSERT_MSG(!sim->clientPillRevealDue[0][0],
-                  "a pill back on the square the player holds should not "
-                  "stay marked for reveal");
+    UT_ASSERT_MSG(sim->clientPillRevealDue[0][0],
+                  "a pill back on the square the player holds should stay "
+                  "marked for reveal until that square is sent as current");
 
-    /* Out again: marked again. */
+    /* Out again: still marked. */
     gs->pb->item[0].x = 200;
     gs->pb->item[0].y = 200;
     serverSimPillShadowTick(sim);
     UT_ASSERT_MSG(sim->clientPillRevealDue[0][0],
-                  "a pill that moved unseen again should be marked again");
+                  "a pill that moved unseen again should still be marked");
 
     /* Drive over to the pill that never moved: no full sync. */
     sim->lastFullSyncTick[0] = 77;

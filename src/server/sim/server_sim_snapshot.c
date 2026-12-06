@@ -554,10 +554,13 @@ bool serverSimPillPosVisible(ServerSim *sim, BYTE slot, BYTE pillIdx,
 }
 
 /* Whether the square a slot holds for a pill it cannot see is one the pill has
- * left: the pill is on the map, and on some other square. Both places that
- * send that slot the square it holds — the full-sync pill block and the pill
- * update event — say so with PILL_POS_LEFT, so the client stops drawing a pill
- * there. Where the pill went stays withheld.
+ * left since the slot was given it: the pill is on the map and a reveal is due
+ * (see serverSimPillShadowTick). Both places that send that slot the square it
+ * holds — the full-sync pill block and the pill update event — say so with
+ * PILL_POS_LEFT, so the client stops drawing a pill there. Where the pill went
+ * stays withheld, and that includes whether it came back: a pill carried off
+ * and put down again out of sight is reported the same whichever square it
+ * landed on, so the bit cannot be read as "it is back where you last saw it".
  *
  * A client that was connected when the pill was carried off reads the same
  * thing off the in-tank flag, which is public. One that joined afterwards was
@@ -567,12 +570,15 @@ bool serverSimPillPosVisible(ServerSim *sim, BYTE slot, BYTE pillIdx,
  *
  * Only for a pill serverSimPillPosVisible has refused, which is what makes the
  * slot's record valid and the index in range. A carried pill is left out: it
- * is drawn nowhere, and the square it comes down on decides this. */
+ * is drawn nowhere, and the square it comes down on decides this. The squares
+ * are compared as well as the mark read, so a caller that has moved a pill
+ * and not yet run the shadow tick is still answered correctly. */
 static bool pillHeldSquareLeft(const ServerSim *sim, BYTE slot, BYTE p) {
     const pillbox *item = &(*sim->sim.pb).item[p];
 
     if (item->inTank != FALSE) return false;
-    return sim->clientKnownPillX[slot][p] != item->x ||
+    return sim->clientPillRevealDue[slot][p] ||
+           sim->clientKnownPillX[slot][p] != item->x ||
            sim->clientKnownPillY[slot][p] != item->y;
 }
 
@@ -623,22 +629,31 @@ void serverSimPillShadowTick(ServerSim *sim) {
         for (p = 0; p < np; p++) {
             BYTE liveX = (*sim->sim.pb).item[p].x;
             BYTE liveY = (*sim->sim.pb).item[p].y;
-            if (!serverSimPillPosVisible(sim, slot, p, vps, numVps)) {
-                /* Out of sight: a reveal is due only while the square this
-                 * slot holds is wrong. A pill carried back to that square
-                 * needs none. */
-                sim->clientPillRevealDue[slot][p] =
-                    (sim->clientKnownPillX[slot][p] != liveX ||
-                     sim->clientKnownPillY[slot][p] != liveY);
-                continue;
+            bool carried = ((*sim->sim.pb).item[p].inTank != FALSE);
+            bool visible = serverSimPillPosVisible(sim, slot, p, vps, numVps);
+
+            /* A reveal falls due when the pill is carried, or is found off the
+             * square this slot holds while out of its sight, and it stays due
+             * until the slot is sent the square the pill stands on. Coming
+             * back to the square the slot holds does not clear it: the client
+             * was told the pill had been lifted, or had left, and draws it
+             * nowhere until a square arrives marked current — so a pill put
+             * back where it was needs revealing as much as one put anywhere
+             * else. A carried pill counts whether or not its square is in
+             * sight, because where it comes down is what decides. */
+            if (carried || (!visible &&
+                            (sim->clientKnownPillX[slot][p] != liveX ||
+                             sim->clientKnownPillY[slot][p] != liveY))) {
+                sim->clientPillRevealDue[slot][p] = true;
             }
-            /* Back in sight after moving unseen. A pill update event only goes
-             * out when the pill itself changes, so nothing would carry the new
-             * square until the next full sync — ask for one now. Only the
-             * square the slot was holding wrong triggers it, so a pill sitting
-             * on the edge of a view area does not. Bots take their snapshots
-             * on their own cadence and are left to it. */
-            if (sim->clientPillRevealDue[slot][p]) {
+            if (!visible) continue;
+            /* On the map and in sight with a reveal due. A pill update event
+             * only goes out when the pill itself changes, and is sent once, so
+             * nothing certain would carry the square until the next full sync
+             * — ask for one now. A pill that has sat untouched on the edge of
+             * a view area has no reveal due and asks for nothing. Bots take
+             * their snapshots on their own cadence and are left to it. */
+            if (!carried && sim->clientPillRevealDue[slot][p]) {
                 sim->clientPillRevealDue[slot][p] = false;
                 if (!serverSimIsBot(sim, slot)) {
                     sim->lastFullSyncTick[slot] = 0;

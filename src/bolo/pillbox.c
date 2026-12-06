@@ -1496,7 +1496,10 @@ bool pillsDeadPos(pillboxes *value, BYTE xValue, BYTE yValue) {
 
 /* The scan both pillsGetPillNum and pillsGetViewPillNum run. skipStale drops a
  * pill whose square this client has not been told is current, which is the
- * difference between the two. */
+ * difference between the two. A pill known to have left its square is dropped
+ * either way, as pillsScanExistPos and pillsGetScreenHealth drop it: the
+ * number drawn on a square has to belong to the pill drawn there, not to one
+ * that used to stand on it. */
 static BYTE pillsScanPillNum(pillboxes *value, BYTE xValue, BYTE yValue, bool careInTank, bool inTank, bool skipStale) {
   BYTE returnValue; /* Value to return */
   BYTE count;       /* Looping Variable */
@@ -1505,6 +1508,7 @@ static BYTE pillsScanPillNum(pillboxes *value, BYTE xValue, BYTE yValue, bool ca
   count = 0;
   while (count < ((*value)->numPills)) {
     if ((*value)->active[count] != FALSE && ((*value)->item[count].x) == xValue && ((*value)->item[count].y) == yValue
+        && ((*value)->posStale[count]) != PILL_SQUARE_MOVED
         && (skipStale == FALSE || ((*value)->posStale[count]) == 0)) {
       if (careInTank == FALSE || ((*value)->item[count].inTank == inTank)) {
         returnValue = (BYTE) (count+1);
@@ -1551,6 +1555,8 @@ BYTE pillsGetPillNum(pillboxes *value, BYTE xValue, BYTE yValue, bool careInTank
 *  camera and the displays use this so a pill you have lost
 *  sight of stays selectable and stays drawn where you last
 *  saw it.
+*  A pill known to have left that square is passed over,
+*  as the sprite lookup passes over it.
 *
 *ARGUMENTS:
 *  value      - Pointer to the pillbox structure
@@ -1635,11 +1641,11 @@ void pillsUpdatePosState(pillboxes *value, BYTE pillNum, bool posCurrent,
        whatever we believed about it before. */
     (*value)->posStale[pillNum] = PILL_SQUARE_CONFIRMED;
   } else if (posLeft == TRUE) {
-    /* The server says the pill is on the map and not on the square we hold.
-       This is the only way to learn it for a pill that was moved before we
-       joined, or before a fresh map put every square back to confirmed: the
-       in-tank flag we would have read it from below had already come and
-       gone. */
+    /* The server says the pill is on the map and has left the square we hold
+       since we were given it. This is the only way to learn it for a pill
+       that was moved before we joined, or before a fresh map put every square
+       back to confirmed: the in-tank flag we would have read it from below
+       had already come and gone. */
     (*value)->posStale[pillNum] = PILL_SQUARE_MOVED;
   } else if (wasInTank == TRUE && nowInTank == FALSE) {
     /* It has been put down, and we were not told where. The square we hold is

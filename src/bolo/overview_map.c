@@ -357,6 +357,7 @@ void overviewMapReset(OverviewMap *om) {
   memset(om->baseWasLive, 0, sizeof(om->baseWasLive));
   memset(om->allyWasLive, 0, sizeof(om->allyWasLive));
   memset(om->pillWasInTank, 0, sizeof(om->pillWasInTank));
+  memset(om->pillWasMoved, 0, sizeof(om->pillWasMoved));
   om->generation = 0;
   om->seenCount = 0;
 }
@@ -640,6 +641,7 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
   BYTE numPills; /* Pills on the map */
   BYTE numBases; /* Bases on the map */
   bool nowInTank;      /* Is this pill being carried this update */
+  bool nowMoved;       /* Is this pill known to have left the square we hold */
   OverviewRect square; /* A single square being held current on its own */
   bool hideOn;         /* Is sight hiding squares inside the live blocks */
   const BYTE *visPtr;  /* The mask the rect being stamped is masked with */
@@ -797,6 +799,12 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
    * it is put down is a different matter, and stays hidden: the new square is
    * written only if it is one the player can see.
    *
+   * The same goes for a pillbox the client has just learned is no longer on
+   * the square it holds for it, without having seen it lifted: one moved
+   * before this player joined, which the server reports as having left its
+   * square. The memory was seeded with a pillbox there when the map landed,
+   * and no pickup will ever arrive to take it off again.
+   *
    * The single-square rect is zeroed whole here, once for both passes that
    * use it: only its edges are written below, and the rest of it has to be
    * something defined rather than whatever was on the stack, so a stamp that
@@ -807,7 +815,12 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
     nowInTank = (i < (int)numPills && pillsIsActive(&sim->pb, (BYTE)(i + 1)))
                     ? sim->pb->item[i].inTank
                     : FALSE;
-    if (nowInTank == TRUE && om->pillWasInTank[i] == FALSE) {
+    nowMoved = (i < (int)numPills && pillsIsActive(&sim->pb, (BYTE)(i + 1)))
+                   ? (bool)(pillsGetPosState(&sim->pb, (BYTE)i) ==
+                            PILL_SQUARE_MOVED)
+                   : FALSE;
+    if ((nowInTank == TRUE && om->pillWasInTank[i] == FALSE) ||
+        (nowMoved == TRUE && om->pillWasMoved[i] == FALSE)) {
       square.left = square.right = (int)sim->pb->item[i].x;
       square.top = square.bottom = (int)sim->pb->item[i].y;
       if (overviewStampRect(om, sim, myPlayerNum, &square, FALSE, NULL) ==
@@ -816,6 +829,7 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
       }
     }
     om->pillWasInTank[i] = nowInTank;
+    om->pillWasMoved[i] = nowMoved;
   }
 
   /* Ownership stamp. A base changing hands shows on the status panel the

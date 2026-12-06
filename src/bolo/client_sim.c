@@ -4790,6 +4790,12 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
       if (pillsIsActive(&gs->pb, i) == FALSE) {
         continue;
       }
+      /* Nor is a pill known to have left the square its record still holds:
+       * the lookup by square passes over it, and the square is not where a
+       * label for it belongs. */
+      if (pillsGetPosState(&gs->pb, (BYTE)(i - 1)) == PILL_SQUARE_MOVED) {
+        continue;
+      }
       l = &s->itemLabels[s->itemLabelCount++];
       memset(&item, 0, sizeof(item));
       pillsGetPill(&gs->pb, &item, i);

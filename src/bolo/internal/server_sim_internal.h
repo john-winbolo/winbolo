@@ -901,11 +901,15 @@ struct ServerSim {
     BYTE clientKnownPillY[MAX_TANKS][MAX_PILLS];
     bool clientKnownPillValid[MAX_TANKS];
 
-    /* Set when a pill moves while the slot cannot see it, so the square the
-     * slot holds for it is out of date. The tick that brings the pill back
-     * into one of the slot's view areas clears it and asks for a full sync,
-     * so the client is handed the new square at once rather than at the next
-     * FULL_SYNC_INTERVAL. Cleared by every seed. */
+    /* Set when a pill is carried, or is found off the square the slot holds
+     * while the slot cannot see it — the two things that make the client stop
+     * drawing it. It stays set until the pill is on the map in one of the
+     * slot's view areas: that tick clears it and asks for a full sync, so the
+     * client is handed the square at once rather than at the next
+     * FULL_SYNC_INTERVAL. A pill put back on the very square the slot holds
+     * does not clear it, since the client has no way to know that. While it is
+     * set and the pill is out of sight, the square goes out with
+     * PILL_POS_LEFT. Cleared by every seed. */
     bool clientPillRevealDue[MAX_TANKS][MAX_PILLS];
 
     /* The pill squares as they stood when the current map was installed — the

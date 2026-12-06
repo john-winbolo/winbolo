@@ -88,12 +88,14 @@ static inline bool    pillPosCurrentFromByte(uint8_t b) {
     return (b & PILL_POS_CURRENT) != 0;
 }
 
-/* Bit 6 of the same byte: the pill is on the map, but not on the x/y sent with
- * it. Only ever set with bit 5 clear. The square is still the last one the
- * recipient was given and where the pill went is still withheld; this says
- * only that the square is one the pill has left. A recipient that watched the
- * pill go into a tank and come out again works that out for itself, and one
- * that joined or took a fresh map after the move cannot. */
+/* Bit 6 of the same byte: the pill is on the map, and has left the x/y sent
+ * with it since the recipient was given that square. Only ever set with bit 5
+ * clear. The square is still the last one the recipient was given and where
+ * the pill went is still withheld — it is set just the same for a pill that
+ * was carried off and put back down on that very square, so it says only that
+ * the square is no longer to be drawn. A recipient that watched the pill go
+ * into a tank and come out again works that out for itself, and one that
+ * joined or took a fresh map after the move cannot. */
 #define PILL_POS_LEFT 0x40
 static inline uint8_t pillSetPosLeft(uint8_t b, bool left) {
     return (uint8_t)(left ? (b | PILL_POS_LEFT)
@@ -572,6 +574,8 @@ BYTE pillsGetPillNum(pillboxes *value, BYTE xValue, BYTE yValue, bool careInTank
 *  camera and the displays use this so a pill you have lost
 *  sight of stays selectable and stays drawn where you last
 *  saw it.
+*  A pill known to have left that square is passed over,
+*  as the sprite lookup passes over it.
 *
 *ARGUMENTS:
 *  value      - Pointer to the pillbox structure
