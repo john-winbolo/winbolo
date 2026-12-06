@@ -1799,6 +1799,49 @@ M.BASE_SHIELD_CLOSE_PARK = true
 -- rebuild, farm, farm_return, hold, give_up). false = the old rules (no
 -- repair of a half wall, no harvest for the shield). KEEL / MAST: false.
 M.BASE_SHIELD_SUSTAIN = true
+-- BASE_SHIELD_V2_PLAN (2026-12-06): the base shield plan, second version
+-- (base_shield_v2.lua M.plan). Andrew allowed behaviour changes here, with
+-- one hard rule: never lose the builder, and "we'll always need just one
+-- square beside the tank". For every pill threat, at any distance and
+-- anger, it picks the park point first (one of the 25 pad grid points),
+-- then at most one new wall: the pad neighbour square that point's shell
+-- ray crosses. The park point and its in-grid neighbours (up to 8) must be
+-- covered: out of range (centre distance > pill range, util.c:316), a shell
+-- that misses, or a wall on the ray. No such point: the most covered
+-- neighbours. Tie-breaks: no new wall (out of range first, then a standing
+-- ring wall reused); no forest wall (weak cover: harvest, then build); the
+-- wall not on another hostile pill's ray; shortest builder walk (gt);
+-- nearest the grid centre. The wall keeps the tank a way off the pad.
+-- The pill's start gate (BASE_SHIELD_ANGRY_SKIP) needs BASE_SHIELD_V2_STAY. Only with the engine-exact shell
+-- walk (SHOT_SIM_ENGINE_EXACT). The park point stays live while the builder
+-- is out, and no harvest may cut its cover forest. No one-wall plan: the old
+-- rules. Log BASE_SHIELD_CLOSE_PARK (walls = every wall square counted),
+-- BASE_SHIELD_V2_SKIP. false = the old rules. KEEL / MAST: false.
+M.BASE_SHIELD_V2_PLAN = true
+-- BASE_SHIELD_V2_SCHED (2026-12-06): the sustain loop's builder schedule
+-- (builder.lua M.bsv2_sustain, base_shield_v2.lua track / gate / farm_ok).
+-- Needs BASE_SHIELD_SUSTAIN. Hits per wall square (kept across a replan),
+-- the pill interval measured from its last two fires (it overrides the
+-- anger model, also in the trip check), repair after hit
+-- BSV2_REPAIR_AT_HITS or of a half wall with an unknown count, the step-on
+-- 1-2 gt after a landing, the depth wall, the first build the tick after a
+-- shell lands on the tank, the tree reserve and one harvest trip. A held
+-- send keeps the builder in the tank (the recall). Log BASE_SHIELD_V2 (land).
+-- false = the BASE_SHIELD_SUSTAIN rules. KEEL / MAST: false.
+M.BASE_SHIELD_V2_SCHED = true
+-- BASE_SHIELD_V2_STAY (2026-12-06): stay or leave the shielded pad
+-- (base_shield_v2.lua M.verdict), and no shot at the shield pill while the
+-- sustain loop runs (M.hold_fire). Leave = the base is blocked for refuel
+-- for BSV2_LEAVE_HOLD_GT (util.set_blocked). Leave when: an enemy tank within
+-- TANK_COMBAT_ENGAGE_RANGE with a clear line; base armour under
+-- BSV2_BASE_GIVE_MIN with tank armour not full; interval under BSV2_LEAVE_IV;
+-- the last wall hit due with no repair possible; exposed and the hostile
+-- fire rate is at least one shell per base give (BSV2_BASE_GIVE_GT), or the
+-- base cannot cover the expected hits. Builder dead: stay for the shield's
+-- hits left x interval. No pill-take handover bonus (only a proposal).
+-- Log BASE_SHIELD_V2_LEAVE, BASE_SHIELD_V2_HOLD_FIRE. false = the old rules.
+-- KEEL / MAST: false.
+M.BASE_SHIELD_V2_STAY = true
 M.AIM_COOL_WALL_POINTS = 5
 M.AIM_COOL_PILL_POINTS = 15
 M.AIM_COOL_FULL_POINTS = 15
@@ -2538,6 +2581,41 @@ M.BASE_SHIELD_MAX_ANGER = 0.3   -- pill anger must be below this
 M.BASE_SHIELD_MIN_DIST  = 3     -- pill must be 3+ tiles away
 M.BASE_SHIELD_BUILD_COST = 2    -- trees consumed to build the wall
 M.BASE_SHIELD_REPAIR_COST = 1   -- trees to repair a half wall (engine LGM_COST_REPAIRBUILDING, lgm.h)
+-- C.BASE_SHIELD_V2_* numbers (2026-12-06). Units: game ticks (gt, 20 ms);
+-- the brain thinks once per gt (state.tick + 1 per think, init.lua;
+-- src/bolo/internal/tank.h:122-126), so gt = brain ticks, factor 1.
+-- Wall life: a full wall takes 5 hits (the first makes it a half wall with
+-- life BUILDING_LIFE 4, building.h:49; each hit takes 1, rubble at 0,
+-- building.c:108-119). A map-start half wall takes 4.
+M.BSV2_WALL_LIFE         = 5
+M.BSV2_REPAIR_AT_HITS    = 3    -- Andrew's spec: repair after hit 3
+M.BSV2_REPAIR_MIN_IV     = 45   -- spec: repair only with this interval or more (gt)
+M.BSV2_ONSQUARE_GT       = 35   -- spec: builder time on the wall square (lgm_build_ticks 20, lgm.c:1005, plus the step on and off)
+M.BSV2_STEP_ON_LO        = 1    -- spec: step onto the square 1..2 gt after a landing
+M.BSV2_STEP_ON_HI        = 2
+M.BSV2_LEAVE_IV          = 12   -- spec: under this interval (gt) the tank leaves the pad
+M.BSV2_TREE_RESERVE      = 3    -- spec: trees kept for the shield
+M.BSV2_TREE_TARGET       = 5    -- spec: a harvest trip fills to this
+M.BSV2_HARVEST_GT        = 44   -- Fable's figure for one harvest on the square (no engine line found)
+M.BSV2_FARM_MAX_HITS     = 3    -- spec: (trip + 44 + 20) / interval <= 3 hits
+M.BSV2_FARM_TRIPS        = 1    -- spec: at most one harvest trip per shield
+M.BSV2_FARM_AFTER_WORK_GT = 10  -- "right after a build or repair": within this many gt of his return
+M.BSV2_BURST_CLEAR_WU    = 144  -- builder blast radius round a shell burst (lgm.c:642, 1679)
+M.BSV2_BASE_GIVE_GT      = 46   -- gt between base armour gives (BASE_REFUEL_ARMOUR, bases.h:78)
+M.BSV2_SHELL_GIVE_GT     = 7.5  -- gt between shell gives (BASE_REFUEL_SHELLS 7.5, bases.h:79; bases.c:2396 alternates 7 and 8)
+M.BSV2_ANGRY_RECHECK_GT  = 100  -- an angry-pill skip blocks the base at least this long before a re-check
+M.BSV2_BASE_GIVE_MIN     = 15   -- base armour needed for a give: BASE_MIN_ARMOUR 10 + BASE_ARMOUR_GIVE 5 (bases.h:71,75; bases.c:1244)
+M.BSV2_LEAVE_HOLD_GT     = 300  -- 6 s refuel block on a base we left
+M.BSV2_HOLD_FIRE_BRADS   = 16   -- no shot when the gun is this close to the shield pill (256 brads a turn)
+M.BSV2_RAY_CACHE_KEYS    = 8    -- pads x pills kept in the ray and plan caches
+M.BSV2_FIRE_SAME_GT      = 3    -- two fire readings this close are one fire
+M.BSV2_IV_MIN            = 6    -- shortest pill interval (pill_attack_min_ticks, live_physics.lua:53)
+-- Builder speed (wu/gt) by square for the straight-line walk fallback
+-- (bolo_map.h:93-101 MAP_MANSPEED_*; a zero square he builds on walks at
+-- the base speed 16, lgm.c:947-949). The game walk uses cpf_lgm_travel_ticks_map.
+M.BSV2_MAN_SPEED_ROAD    = 16
+M.BSV2_MAN_SPEED_FOREST  = 8
+M.BSV2_MAN_SPEED_SLOW    = 4
 
 -- Basic pill capture (bpc) ??? circle-strafe attack inspired by human play.
 -- Basic pill capture ??? "hardline" technique (from ErYan's replay):
@@ -6035,6 +6113,15 @@ M.WSIM_DRIVE_WHILE_SLIDING = true
 -- (at least 1 inside half range). A parked tank takes full damage either way.
 M.WSIM_HIT_FULL_DIST = 2  -- Andrew, 2026-11-21
 M.WSIM_HIT_FAR_FRAC  = 0.4  -- Andrew, 2026-11-21
+-- WSIM_PILL_COOLDOWN_STEP (2026-12-06, G4): the C world sim's calm-down of
+-- a pill. The engine adds 1 to the pill's speed (its reload) when the
+-- cooldown runs out, and starts a new cooldown of pill_cooldown_ticks while
+-- speed < pill_attack_ticks (pillbox.c:744-751, 988-993). The old sim
+-- doubled the speed once and stopped (brain_worldsim.c:839-846), so a pill
+-- calmed far too fast. true = the engine rule (wsim_set_fixes field
+-- pill_cooldown_step; an older exe ignores it). false = the old doubling.
+-- KEEL / MAST: false.
+M.WSIM_PILL_COOLDOWN_STEP = true
 -- WSIM_CAPTURE_EXIT_MAX (C): capture_pill sims (the goal pool sim and the
 -- CAPTURE_ROUTE sim) drive ON to the pill square (the pickup is instant,
 -- no dwell), then back along the incoming path, at most this many squares
@@ -10175,6 +10262,14 @@ M.PRESETS = {
     BASE_SHIELD_CLOSE_PARK = false,
     -- 2026-12-06: no half-wall repair and no tree harvest for the base shield (old rule).
     BASE_SHIELD_SUSTAIN = false,
+    -- 2026-12-06: base shield v2 off: no park-first one-wall plan (old rule).
+    BASE_SHIELD_V2_PLAN = false,
+    -- 2026-12-06: base shield v2 off: no builder shell-gap schedule (old rule).
+    BASE_SHIELD_V2_SCHED = false,
+    -- 2026-12-06: base shield v2 off: no stay/leave verdict, no hold fire (old rule).
+    BASE_SHIELD_V2_STAY = false,
+    -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
+    WSIM_PILL_COOLDOWN_STEP = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
@@ -10804,6 +10899,10 @@ M.PRESETS.mast = {
   BASE_SHIELD_CLOSE_PILL            = false,  -- 2.2.1: no base shield against a pill closer than 3, or firing from 3
   BASE_SHIELD_CLOSE_PARK            = false,  -- 2.2.1: no part-cover wall and park point for a close pill
   BASE_SHIELD_SUSTAIN               = false,  -- 2.2.1: no half-wall repair and no tree harvest for the base shield
+  BASE_SHIELD_V2_PLAN               = false,  -- 2026-12-06: 2.2.1 had no park-first one-wall plan
+  BASE_SHIELD_V2_SCHED              = false,  -- 2026-12-06: 2.2.1 had no builder shell-gap schedule
+  BASE_SHIELD_V2_STAY               = false,  -- 2026-12-06: 2.2.1 had no stay/leave verdict or hold fire
+  WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot

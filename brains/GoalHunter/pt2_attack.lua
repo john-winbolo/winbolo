@@ -893,7 +893,12 @@ function M.builder_trip_hit(goal, world, info, now, walls, ox, oy, x, opts)
       for i = 1, #(extra or {}) do more[#more + 1] = extra[i] end
     end
     -- this pill's reload at tick t (ticks from now)
+    -- opts.iv[pill key] (C.BASE_SHIELD_V2_SCHED, 2026-12-06): the interval
+    -- measured from the pill's last two fires; it overrides the anger model
+    -- (only with the tank not firing at this pill).
+    local miv = opts.iv and not shot_at and opts.iv[g.p.my * 256 + g.p.mx]
     local function iv_at(t)
+      if miv then return miv end
       if eh then return PS.engine_reload(eh, now + t, x, more) end
       local a = a0
       if shot_at and t >= 1 + hit_flight then

@@ -3360,6 +3360,10 @@ static int l_wsim_set_fixes(lua_State *L) {
   if (lua_isnumber(L, -1)) far_frac = (float)lua_tonumber(L, -1);
   lua_pop(L, 1);
   brainWorldSimSetFixes(ws, drive, full, far_frac);
+  /* pill_cooldown_step (WSIM_PILL_COOLDOWN_STEP): missing = old model. */
+  lua_getfield(L, 1, "pill_cooldown_step");
+  brainWorldSimSetCooldownStep(ws, lua_toboolean(L, -1));
+  lua_pop(L, 1);
   return 0;
 }
 

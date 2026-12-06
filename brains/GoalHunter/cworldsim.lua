@@ -71,10 +71,13 @@ function M.push_fixes()
   local d = C.WSIM_DRIVE_WHILE_SLIDING and true or false
   local f = C.WSIM_HIT_FULL_DIST or 0
   local r = C.WSIM_HIT_FAR_FRAC or 0
+  -- WSIM_PILL_COOLDOWN_STEP (2026-12-06): the engine's +1 a cooldown.
+  local cs = C.WSIM_PILL_COOLDOWN_STEP and true or false
   local p = pushed_fixes
-  if p and p[1] == d and p[2] == f and p[3] == r then return end
-  set({ drive_while_sliding = d, hit_full_dist = f, hit_far_frac = r })
-  pushed_fixes = { d, f, r }
+  if p and p[1] == d and p[2] == f and p[3] == r and p[4] == cs then return end
+  set({ drive_while_sliding = d, hit_full_dist = f, hit_far_frac = r,
+        pill_cooldown_step = cs })
+  pushed_fixes = { d, f, r, cs }
 end
 
 --- Forget what was sent (tests; a new sim).

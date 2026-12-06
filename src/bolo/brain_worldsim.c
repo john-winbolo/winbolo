@@ -289,6 +289,7 @@ BrainWorldSim *brainWorldSimCreate(void) {
   sim->tank_slide_step       = classic.tank_slide_step;
   sim->tank_bump_decay_shift = classic.tank_bump_decay_shift;
   sim->drive_while_sliding   = 0;
+  sim->pill_cooldown_step    = 0;
   sim->hit_full_dist         = 0.0f;
   sim->hit_far_frac          = 0.0f;
   sim->lgm.dispatch_tick     = -1;   /* no builder out, as brainWorldSimClear */
@@ -400,6 +401,11 @@ void brainWorldSimSetFixes(BrainWorldSim *sim, int drive_while_sliding,
   sim->drive_while_sliding = drive_while_sliding ? 1 : 0;
   sim->hit_full_dist = hit_full_dist;
   sim->hit_far_frac = hit_far_frac;
+}
+
+void brainWorldSimSetCooldownStep(BrainWorldSim *sim, int on) {
+  if (!sim) return;
+  sim->pill_cooldown_step = on ? 1 : 0;
 }
 
 void brainWorldSimAddPill(BrainWorldSim *sim, int mx, int my,
@@ -836,7 +842,16 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
       pill->reload++;
 
       /* Cooldown: anger decays over time */
-      if (pill->cooldown > 0) {
+      if (pill->cooldown > 0 && sim->pill_cooldown_step) {
+        /* The engine rule (pillbox.c:744-751): +1 a cooldown, which
+         * starts again while the pill is still faster than calm. */
+        pill->cooldown--;
+        if (pill->cooldown == 0) {
+          if (pill->speed < 255) pill->speed++;
+          if (pill->speed < sim->pill_attack_ticks)
+            pill->cooldown = (uint8_t)sim->pill_cooldown_ticks;
+        }
+      } else if (pill->cooldown > 0) {
         pill->cooldown--;
         if (pill->cooldown == 0 && pill->speed < sim->pill_attack_ticks) {
           /* Anger expired: speed drifts back up (simplified) */

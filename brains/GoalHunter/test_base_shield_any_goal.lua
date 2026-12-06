@@ -72,6 +72,9 @@ _G.cpf_lgm_travel_ticks_map = function(sx, sy, dx, dy)
 end
 
 local C      = require("constants")
+-- 2026-12-06: these checks pin the rules before BASE_SHIELD_V2_* (the v2
+-- rules have their own tests, test_base_shield_v2*.lua).
+C.BASE_SHIELD_V2_PLAN, C.BASE_SHIELD_V2_SCHED, C.BASE_SHIELD_V2_STAY = false, false, false
 local cpf    = require("cpathfinder")
 local danger = require("danger")
 local B      = require("builder")
