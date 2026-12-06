@@ -30,6 +30,8 @@
 -- bases by route score = route squares on enemy ground (influence < 0) +
 -- distinct pills whose fire covers a route square. Tie -> lower path cost.
 -- The current flee base is kept unless another base is strictly better.
+-- C.HAUL_FLEE_REFUEL_STICKY: with the builder out on a job (alive), the
+-- refuel_at_base base is kept, and the flee goal that came from it keeps it.
 --
 -- Explore: M.explore_guard checks the explore goal the same way. A rejected
 -- target gives way to the cheapest frontier square that passes. When no
@@ -269,6 +271,7 @@ end
 -- base/bid/bdist: nearest_resupply_base's pick; cands: its candidate list.
 -- cur_mx/cur_my: the base we already flee to, if any. Returns base, id, cost.
 function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands, cur_mx, cur_my)
+  state._ha_flee_sticky = nil
   local bases = world and world.bases or {}
   local list, seen = {}, {}
   for _, c in ipairs(cands or {}) do
@@ -304,16 +307,29 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
   end
   local kept = false
   if cur and best ~= cur and best.score >= cur.score then best = cur; kept = true end
+  -- C.HAUL_FLEE_REFUEL_STICKY: the builder is out on a job (alive). Keep the
+  -- base the refuel_at_base goal drives to, and keep it while the flee goal
+  -- that came from it holds (goal._ha_sticky, set by the goals.lua flee
+  -- injection from state._ha_flee_sticky).
+  local g = state.goal
+  if C.HAUL_FLEE_REFUEL_STICKY and cur and info.man_status == C.LGM_MOVING and g
+     and (g.kind == "refuel_at_base" or (g.kind == "flee_to_base" and g._ha_sticky)) then
+    if best ~= cur then kept = true end
+    best = cur
+    state._ha_flee_sticky = true
+  end
   state._ha_flee_note = string.format(" haul_flee{#%s route=%d enemy=%d pills=%d%s}",
-    tostring(best.id), best.score, best.enemy, best.np, kept and " kept" or "")
-  local key = tostring(best.id) .. "|" .. tostring(bid)
+    tostring(best.id), best.score, best.enemy, best.np,
+    state._ha_flee_sticky and " sticky" or (kept and " kept" or ""))
+  local key = tostring(best.id) .. "|" .. tostring(bid) .. (state._ha_flee_sticky and "|s" or "")
   if key ~= state._ha_flee_key then
     state._ha_flee_key = key
     print2(string.format("HAUL_FLEE_BASE t=%d pick=#%s@(%d,%d) route=%d enemy=%d pills=%d cost=%.0f"
       .. " cheapest=#%s@(%d,%d) route=%s cost=%.0f kept=%s n=%d",
       state.tick or 0, tostring(best.id), best.b.mx, best.b.my, best.score, best.enemy, best.np,
       best.cost or 0, tostring(bid), base and base.mx or -1, base and base.my or -1,
-      orig and tostring(orig.score) or "-", bdist or 0, tostring(kept), #list))
+      orig and tostring(orig.score) or "-", bdist or 0,
+      state._ha_flee_sticky and "sticky" or tostring(kept), #list))
   end
   return best.b, best.id, best.cost
 end
