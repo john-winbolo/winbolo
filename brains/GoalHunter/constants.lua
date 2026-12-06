@@ -1146,6 +1146,15 @@ M.GPB_REFUEL_TIMEOUT_TICKS = 3000
 -- PRESETS.mast and PRESETS.keel = false.
 M.PILL_WAR_REAL = true                         -- Andrew, 2026-12-05
 M.PILL_WAR_SHOT_TICKS = 9000                   -- Andrew, 2026-12-05: 1:30
+-- PILL_WAR_BY_NEED (Andrew, 2026-12-06; debug session
+-- 20261205_233341_1_shakedown_chew bot0 t=12800): the pill war zone took the
+-- first friendly/hostile pair in table order (#3/#14, centre (120,140)),
+-- while our pill #13 stood next to enemy #15 with no friendly pill in range.
+-- On: of all pairs, pick the one whose friendly pill has the fewest other
+-- live friendly pills within PILL_FIRE_RANGE; then the closer pair; then the
+-- lower pill ids. Log PILL_WAR_PICK on change. false = the first pair (old).
+-- PRESETS.mast and PRESETS.keel = false.
+M.PILL_WAR_BY_NEED = true                      -- Andrew, 2026-12-06
 -- REPO_APPROVAL_SWITCH (bug fix, Andrew, 2026-12-05; debug session
 -- 20261205_145101_4_shakedown_bcb bot0 t=87402-91903): (a) when the
 -- reposition bid wins the pool for a pill other than the one our held
@@ -9530,6 +9539,8 @@ M.PRESETS = {
     REPOSITION_HANDOFF_ON_DEFEND  = false,
     --   2026-12-05: a neutral pill makes a pill war only when seen shot.
     PILL_WAR_REAL                 = false,
+    --   2026-12-06: the war zone took the first pill pair, not the neediest.
+    PILL_WAR_BY_NEED              = false,
     --   2026-12-05: a won reposition bid replaces a held approval.
     REPO_APPROVAL_SWITCH          = false,
     --   2026-12-05: one vote moves two close back pills. KEEL: none.
@@ -10725,6 +10736,7 @@ M.PRESETS.mast = {
   REPOS_DEAD_PILL_PICKUP            = false,  -- 2.2.1: 0 shells dropped a reposition; the dead pill stayed
   REPOSITION_HANDOFF_ON_DEFEND      = false,  -- 2.2.1: a flat-LOCK reposition beat a defend alarm
   PILL_WAR_REAL                     = false,  -- 2.2.1: any neutral pill near our pill made a pill war
+  PILL_WAR_BY_NEED                  = false,  -- 2.2.1: the war zone was the first pill pair in table order
   REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
   REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
