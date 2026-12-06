@@ -13,6 +13,10 @@
 --      info.gameinfo.starts)
 --   4. eval_place_pill_strategic: on - off = sea; knob off = 0; turtle = 0;
 --      heatmap mirror = eval score; PLACE_CAND_TOP carries sea=
+--      (run with C.PLACE_DEEP_SEA_REJECT = false: the old penalty)
+--   5. C.PLACE_DEEP_SEA_REJECT (Andrew, 2026-12-06): a square the term
+--      would penalise is not a candidate (eval scan, re-score, heatmap);
+--      exempt squares stay; all rejected = no pick
 -- No engine.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -52,10 +56,14 @@ check("MAX 250", C.PLACE_DEEP_SEA_PENALTY_MAX == 250, C.PLACE_DEEP_SEA_PENALTY_M
 check("MIN 100", C.PLACE_DEEP_SEA_PENALTY_MIN == 100, C.PLACE_DEEP_SEA_PENALTY_MIN)
 check("RADIUS 6", C.PLACE_DEEP_SEA_PENALTY_RADIUS == 6, C.PLACE_DEEP_SEA_PENALTY_RADIUS)
 check("EXEMPT_RADIUS 5", C.PLACE_DEEP_SEA_EXEMPT_RADIUS == 5, C.PLACE_DEEP_SEA_EXEMPT_RADIUS)
+check("PLACE_DEEP_SEA_REJECT default true", C.PLACE_DEEP_SEA_REJECT == true, C.PLACE_DEEP_SEA_REJECT)
+check("PRESETS.keel REJECT = false", C.PRESETS.keel.PLACE_DEEP_SEA_REJECT == false, C.PRESETS.keel.PLACE_DEEP_SEA_REJECT)
+check("PRESETS.mast REJECT = false", C.PRESETS.mast.PLACE_DEEP_SEA_REJECT == false, C.PRESETS.mast.PLACE_DEEP_SEA_REJECT)
 do
   local seen = {}
   for _, n in ipairs(require("pool_render").C_NAMES) do seen[n] = true end
   check("C_NAMES has PLACE_DEEP_SEA_PENALTY", seen.PLACE_DEEP_SEA_PENALTY)
+  check("C_NAMES has PLACE_DEEP_SEA_REJECT", seen.PLACE_DEEP_SEA_REJECT)
 end
 
 -- ── synthetic terrain ────────────────────────────────────────────────────
@@ -143,6 +151,16 @@ do
   check("fmt: none", SP.fmt({ p_sea = 0 }) == "0(none)")
   check("fmt: value", SP.fmt({ p_sea = -125, p_sea_d = 2 }) == "-125.0(d=2.00)", SP.fmt({ p_sea = -125, p_sea_d = 2 }))
   check("fmt: not applied", SP.fmt({}) == "-")
+  -- SP.rej: true where the term would apply, false when exempt / none
+  local cnt = { n = 0 }
+  check("rej: (148,150) sea d=2 -> rejected", SP.rej(g3, 148, 150, cnt) == true)
+  check("rej: (151,150) exempt (base) -> kept", SP.rej(g3, 151, 150, cnt) == false)
+  check("rej: (101,100) exempt (new base) -> kept", SP.rej(g3, 101, 100, cnt) == false)
+  check("rej: (40,40) no sea within R -> kept", SP.rej(g3, 40, 40, cnt) == false)
+  check("rej: (150,156) d=6 boundary -> rejected", SP.rej(g3, 150, 156, cnt) == true)
+  check("rej: count 2, first (148,150) d=2", cnt.n == 2 and cnt.x == 148 and cnt.y == 150 and near(cnt.d, 2),
+        cnt.n .. " " .. tostring(cnt.x))
+  check("rej: no counter is fine", SP.rej(g3, 148, 150) == true)
 end
 
 print("3b. start exemption")
@@ -224,6 +242,8 @@ C.PLACE_SUPPORT_TERMS   = false
 C.PLACE_SCAN_PILL_LINE  = false
 C.STRATEGIC_PLACE_MIN_SCORE       = -1e9
 C.STRATEGIC_PLACE_MIN_SCORE_FLOOR = -1e9
+-- Section 4 tests the penalty numbers: the old behaviour (REJECT off).
+C.PLACE_DEEP_SEA_REJECT = false
 PP.set_targets(0, 1, 0, 0, "test")
 PP.place_classify = function() return "front" end
 
@@ -355,6 +375,141 @@ do
     check("heatmap on - off = sea at d 1, 2, 3, 5, 6", okd)
     check("heatmap (107,100) d=7: on = off", hm[K(107, 100)] == hm_off[K(107, 100)])
   end
+  _G.BRAIN_DEBUG_MODE = nil
+end
+
+-- ── 5. C.PLACE_DEEP_SEA_REJECT ──────────────────────────────────────────
+print("5. PLACE_DEEP_SEA_REJECT")
+do
+  C.PLACE_DEEP_SEA_PENALTY = true
+  -- the scan squares (99..107, 96..104) with deep sea within 6 of (100,100)
+  local function rejected_sq(cx, cy) return (cx - 100) ^ 2 + (cy - 100) ^ 2 <= 36 end
+  local want_n = 0
+  for cy = TMY - 4, TMY + 4 do
+    for cx = TMX - 4, TMX + 4 do if rejected_sq(cx, cy) then want_n = want_n + 1 end end
+  end
+
+  -- REJECT off: the old numbers (re-check one square here too)
+  C.PLACE_DEEP_SEA_REJECT = false
+  C.PLACE_DEEP_SEA_PENALTY = false
+  local off1 = rescore(101, 100)
+  C.PLACE_DEEP_SEA_PENALTY = true
+  local on1 = rescore(101, 100)
+  check("REJECT off: (101,100) still a candidate, on - off = -250",
+        off1 and on1 and near(on1 - off1, -250, 1e-6), on1 and off1 and (on1 - off1))
+
+  C.PLACE_DEEP_SEA_REJECT = true
+  -- re-score: rejected squares are not candidates; d > 6 stays, unchanged
+  local ok = true
+  for _, c in ipairs({ { 101, 100 }, { 102, 101 }, { 105, 100 }, { 106, 100 }, { 104, 104 } }) do
+    local r = rescore(c[1], c[2])
+    if r ~= nil then ok = false; print(string.format("    (%d,%d) scored %s", c[1], c[2], tostring(r))) end
+  end
+  check("REJECT on: d = 1 .. 6 squares re-score to nil", ok)
+  C.PLACE_DEEP_SEA_REJECT = false
+  local k_off = rescore(107, 100)
+  C.PLACE_DEEP_SEA_REJECT = true
+  local k_on = rescore(107, 100)
+  check("REJECT on: (107,100) d=7 kept, same score", k_on ~= nil and near(k_on, k_off), tostring(k_on) .. " " .. tostring(k_off))
+
+  -- exempt: a base within 5 keeps the square a candidate (no term)
+  local wb = function()
+    local w = world()
+    w.bases[1] = { owner = "neutral", mx = 99, my = 103 }   -- (101,100) is 3.6 away
+    return w
+  end
+  local ex_on = ev(new_state(), wb(), { mx = 101, my = 100, sc7 = 0 })
+  C.PLACE_DEEP_SEA_PENALTY = false
+  local ex_off = ev(new_state(), wb(), { mx = 101, my = 100, sc7 = 0 })
+  C.PLACE_DEEP_SEA_PENALTY = true
+  check("REJECT on: (101,100) near a base is kept, no sea term",
+        ex_on ~= nil and ex_off ~= nil and near(ex_on, ex_off), tostring(ex_on) .. " " .. tostring(ex_off))
+
+  -- spike pair second / focused spike tiles: see goals.lua (same exemption
+  -- as term 17b); turtle: no ctx, so no reject
+  C.PILL_PLACE_TURTLE = true
+  local t_r = rescore(101, 100)
+  C.PILL_PLACE_TURTLE = false
+  check("REJECT on: turtle keeps (101,100)", t_r ~= nil, t_r)
+
+  -- full scan: the pick is outside radius 6; one log line with the count
+  _G.BRAIN_DEBUG_MODE = true
+  for i = #LOG, 1, -1 do LOG[i] = nil end
+  local st = new_state()
+  local r = ev(st, world(), nil)
+  local g = r and r.goal
+  check("full scan picks a square outside radius 6",
+        g ~= nil and g.mx and not rejected_sq(g.mx, g.my), g and string.format("(%s,%s)", tostring(g.mx), tostring(g.my)))
+  local line
+  for _, s in ipairs(LOG) do if s:find("^PLACE_DEEP_SEA_REJECT") then line = s end end
+  check(string.format("PLACE_DEEP_SEA_REJECT line, rejected=%d", want_n),
+        line and line:find("rejected=" .. want_n .. " ", 1, true) ~= nil, line)
+  if line then print("    " .. line) end
+  local cand_sea = false
+  for _, s in ipairs(LOG) do
+    if s:find("^PLACE_CAND_TOP") then
+      local x, y = s:match("%((%d+),(%d+)%)")
+      if x and rejected_sq(tonumber(x), tonumber(y)) then cand_sea = true end
+    end
+  end
+  check("no PLACE_CAND_TOP row inside radius 6", not cand_sea)
+  -- edge trigger: the same scan again logs nothing new
+  for i = #LOG, 1, -1 do LOG[i] = nil end
+  ev(st, world(), nil)
+  local again = false
+  for _, s in ipairs(LOG) do if s:find("^PLACE_DEEP_SEA_REJECT") then again = true end end
+  check("same scan again: no repeat line", not again)
+
+  -- heatmap: rejected squares have no row (as for other rejects); the kept
+  -- squares match the REJECT-off heatmap
+  local hm = heat(st, world())
+  C.PLACE_DEEP_SEA_REJECT = false
+  local hm_old = heat(st, world())
+  C.PLACE_DEEP_SEA_REJECT = true
+  if hm and hm_old then
+    local good, nk, nr = true, 0, 0
+    for cy = TMY - 4, TMY + 4 do
+      for cx = TMX - 4, TMX + 4 do
+        local k = K(cx, cy)
+        if rejected_sq(cx, cy) then
+          if hm[k] ~= nil then good = false end
+          if hm_old[k] ~= nil then nr = nr + 1 end
+        else
+          if hm[k] == nil or hm[k] ~= hm_old[k] then good = false end
+          nk = nk + 1
+        end
+      end
+    end
+    check(string.format("heatmap: %d rejected squares gone, %d kept unchanged", nr, nk),
+          good and nr == want_n and nk == 81 - want_n, nr .. "/" .. nk)
+  else
+    check("heatmap built (reject)", false)
+  end
+
+  -- every square rejected: deep sea down column x = 103 (d <= 4 on all
+  -- 81 squares). New terrain: drop the cache.
+  local saved = {}
+  for y = 80, 120 do saved[y] = terrain[K(103, y)]; terrain[K(103, y)] = C.T_DEEPSEA end
+  SP.reset()
+  for i = #LOG, 1, -1 do LOG[i] = nil end
+  local st2 = new_state()
+  local ra = ev(st2, world(), nil)
+  local la
+  for _, s in ipairs(LOG) do if s:find("^PLACE_DEEP_SEA_REJECT") then la = s end end
+  check("all rejected: no pick (nil result)", ra == nil or ra.goal == nil, ra and ra.goal and ra.goal.kind)
+  check("all rejected: line says rejected=81 best=none",
+        la and la:find("rejected=81 ", 1, true) and la:find("best=none", 1, true), la)
+  if la then print("    " .. la) end
+  local hma = heat(st2, world())
+  local nrow = 0
+  if hma then
+    for cy = TMY - 4, TMY + 4 do
+      for cx = TMX - 4, TMX + 4 do if hma[K(cx, cy)] then nrow = nrow + 1 end end
+    end
+  end
+  check("all rejected: heatmap has no row on the 81 scan squares", hma ~= nil and nrow == 0, nrow)
+  for y = 80, 120 do terrain[K(103, y)] = saved[y] end
+  SP.reset()
   _G.BRAIN_DEBUG_MODE = nil
 end
 
