@@ -1682,6 +1682,20 @@ M.HAUL_SPLIT_AIM_HOLD_EARLIER = true
 -- Logs: HAUL_AVOID_COVER, HAUL_FLEE_BASE. false = the old rule.
 -- KEEL / MAST: false.
 M.HAUL_AVOID_COVER = true
+-- HAUL_FLEE_REFUEL_STICKY (2026-12-06): pills aboard and the builder out on a
+-- job (alive, LGM_MOVING). The haul flee goes to the base the current
+-- refuel_at_base goal already drives to, and keeps that base while the flee
+-- goal holds. It does not re-choose by HAUL_AVOID_COVER route score
+-- (haul_avoid.lua M.flee_pick). A dead builder keeps the route-score pick.
+-- Why: with the builder in the tank the refuel scorer picks the base; with
+-- the builder out the haul flee picks it. The two disagreed, and every short
+-- builder job flipped the plan. Debug session
+-- 20261206_014555_1_shakedown_bcb bot0 t=18300..19181: 1 pill aboard,
+-- refuel_at_base #14 (118,114) won with the builder in; a tree repair job sent
+-- the builder out 5 ticks later; the haul flee then picked #15 (116,141),
+-- under the fire of pill #1. It flipped 8 times, never left, armour 10 -> 0.
+-- Log: HAUL_FLEE_BASE "sticky". false = the old pick. KEEL / MAST: false.
+M.HAUL_FLEE_REFUEL_STICKY = true
 -- KILL_LGM_STUCK / HAUL_STUCK_UNDER_FIRE / KILL_LGM_LOS_BASES (Andrew,
 -- 2026-12-05, HELM). Debug session 20261205_213607_4_shakedown_bcb bot1
 -- t=85498..85640: 2 pills aboard, builder in tank, kill_lgm on a builder 3
@@ -10188,6 +10202,8 @@ M.PRESETS = {
     HAUL_SPLIT_AIM_HOLD_EARLIER = false,
     -- 2026-12-05: hauling with no builder could take any goal; flee went to the cheapest base (old rule).
     HAUL_AVOID_COVER = false,
+    -- 2026-12-06: the haul flee re-chose its base with the builder out on a job (old rule).
+    HAUL_FLEE_REFUEL_STICKY = false,
     -- 2026-12-05: no kill_lgm stuck drop, no stuck-under-fire haul, bases not in kill_lgm LOS (old rules).
     KILL_LGM_STUCK = false,
     HAUL_STUCK_UNDER_FIRE = false,
@@ -10820,6 +10836,7 @@ M.PRESETS.mast = {
   HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
   HAUL_AVOID_COVER                  = false,  -- 2.2.1: hauling with no builder took any goal; flee to the cheapest base
+  HAUL_FLEE_REFUEL_STICKY           = false,  -- 2.2.1: the haul flee did not keep the refuel base
   KILL_LGM_STUCK                    = false,  -- 2.2.1: kill_lgm had no stuck drop
   HAUL_STUCK_UNDER_FIRE             = false,  -- 2.2.1: still + shot with pills aboard did not haul
   KILL_LGM_LOS_BASES                = false,  -- 2.2.1: kill_lgm's LOS test ignored bases

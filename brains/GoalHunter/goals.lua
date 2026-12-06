@@ -20456,6 +20456,7 @@ local function goal_selection(state, world, info, quiet)
     -- C.HAUL_AVOID_COVER: hauling, flee to the base whose route crosses the
     -- least enemy ground and pill fire (haul_avoid.lua M.flee_pick).
     state._ha_flee_note = nil
+    state._ha_flee_sticky = nil
     if base and C.HAUL_AVOID_COVER and _haul.level > 0 then
       base, bid, bdist = M.HA.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist,
                                         base_cands, cur_mx, cur_my)
@@ -20482,6 +20483,9 @@ local function goal_selection(state, world, info, quiet)
         goal = {
           kind = "flee_to_base", mx = base.mx, my = base.my,
           wx = U.m2w(base.mx), wy = U.m2w(base.my), target_id = bid,
+          -- C.HAUL_FLEE_REFUEL_STICKY (haul_avoid.lua M.flee_pick): this flee
+          -- kept the refuel base; flee_pick keeps it while this goal holds.
+          _ha_sticky = state._ha_flee_sticky or nil,
         },
         cost = _crit_cost,
         desc = flee_desc,
