@@ -22,6 +22,10 @@ _G.print2 = cap
 
 local C = require("constants")
 local G = require("goals")
+-- Sections 1-7 were written for the old support radius (PILL_FIRE_RANGE 8);
+-- section 8 tests C.PILL_WAR_SUPPORT_RADIUS = 4 (Andrew 2026-12-06).
+local SR_DEFAULT = C.PILL_WAR_SUPPORT_RADIUS
+C.PILL_WAR_SUPPORT_RADIUS = 8
 
 local pass, fail = 0, 0
 local function check(name, cond, got)
@@ -259,6 +263,37 @@ do
   check("#10 gone, knob off: #0/#1 (dist 1)", f3 == 0 and h3 == 1, s3)
   C.PILL_WAR_NEAR_TANK = true
   C.PILL_WAR_REAL = true
+end
+
+print("8. PILL_WAR_SUPPORT_RADIUS: support within 4 (Euclidean)")
+do
+  check("default 4", SR_DEFAULT == 4, SR_DEFAULT)
+  check("PRESETS.mast 8", C.PRESETS.mast.PILL_WAR_SUPPORT_RADIUS == 8)
+  check("PRESETS.keel 8", C.PRESETS.keel.PILL_WAR_SUPPORT_RADIUS == 8)
+  local names = {}
+  for _, n in ipairs(require("pool_render").C_NAMES) do names[n] = true end
+  check("C_NAMES lists it", names.PILL_WAR_SUPPORT_RADIUS == true)
+  C.PILL_WAR_SUPPORT_RADIUS = 4
+  local p = {}
+  p[1] = pill("friendly", 100, 100)
+  p[2] = pill("hostile", 110, 100)   -- dist 10 from #1
+  p[3] = pill("friendly", 150, 100)
+  p[4] = pill("hostile", 153, 100)   -- dist 3 from #3
+  p[5] = pill("friendly", 150, 106)  -- 6 from #3: support at 8, not at 4
+  local w = { tick = 1, pills = p }
+  local _, _, f, h, s = run(w)
+  check("friend at 6: no support at r 4, #3/#4 wins", f == 3 and h == 4, s)
+  p[5] = pill("friendly", 150, 104)  -- exactly 4: counts
+  local _, _, f2, h2, s2 = run(w)
+  check("friend at 4: support 1, #1/#2 wins", f2 == 1 and h2 == 2, s2)
+  p[5] = pill("friendly", 153, 103)  -- (3,3) = 4.24 > 4: out
+  local _, _, f3, _, s3 = run(w)
+  check("friend at (3,3) = 4.24: out, #3 again", f3 == 3, s3)
+  C.PILL_WAR_SUPPORT_RADIUS = nil    -- nil = PILL_FIRE_RANGE (8)
+  p[5] = pill("friendly", 150, 106)
+  local _, _, f4, _, s4 = run(w)
+  check("nil radius = 8: friend at 6 supports, #1 wins", f4 == 1, s4)
+  C.PILL_WAR_SUPPORT_RADIUS = SR_DEFAULT
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

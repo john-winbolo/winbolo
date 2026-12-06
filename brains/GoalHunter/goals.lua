@@ -2685,6 +2685,8 @@ local function detect_pill_war_zone(world, tmx, tmy)
   local now = world.tick or 0
   local win = C.PILL_WAR_SHOT_TICKS or 9000
   local R = C.PILL_FIRE_RANGE
+  -- C.PILL_WAR_SUPPORT_RADIUS (Andrew 2026-12-06): support radius; nil = R.
+  local SR = C.PILL_WAR_SUPPORT_RADIUS or R
   local b_fp, b_hp, b_fi, b_hi, b_sup, b_d, b_td2
   for fi, fp in pairs(world.pills) do
     if fp.owner == "friendly" and fp.health > 0 then
@@ -2708,7 +2710,7 @@ local function detect_pill_war_zone(world, tmx, tmy)
               for _, q in pairs(world.pills) do
                 if q ~= fp and q.owner == "friendly" and q.health > 0 then
                   local dx, dy = q.mx - fp.mx, q.my - fp.my
-                  if dx * dx + dy * dy <= R * R then sup = sup + 1 end
+                  if dx * dx + dy * dy <= SR * SR then sup = sup + 1 end
                 end
               end
             end
