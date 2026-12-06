@@ -812,9 +812,10 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
    * And for a pillbox whose record turns up on a different square with
    * neither of those seen first: the pickup was lost on the way, or the update
    * that carried it and the one that put it down both landed between two of
-   * these updates, or a scenario moved it outright. The record only takes a
-   * new square when the client is told where the pillbox now is, so the
-   * square it held before is one the player already knows it has left.
+   * these updates, or a scenario moved it outright or took it off the map. The
+   * record only takes a new square when the client is told where the pillbox
+   * now is, and a removal is announced to everyone, so the square it held
+   * before is one the player already knows it has left.
    *
    * The single-square rect is zeroed whole here, once for both passes that
    * use it: only its edges are written below, and the rest of it has to be
@@ -839,8 +840,14 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
         changed = TRUE;
       }
     }
-    if (nowOnMap == TRUE && om->pillHadSquare[i] == TRUE &&
-        (sim->pb->item[i].x != om->pillLastX[i] ||
+    /* Only while the memory may still be showing the pill there. One that was
+     * already carried or known to have left had its square restamped when that
+     * happened, and a second stamp now would write whatever has changed on the
+     * square since, with no sight mask over it. A pill a scenario has taken
+     * off the map leaves its square the same way one moved elsewhere does. */
+    if (om->pillHadSquare[i] == TRUE && om->pillWasInTank[i] == FALSE &&
+        om->pillWasMoved[i] == FALSE &&
+        (nowOnMap == FALSE || sim->pb->item[i].x != om->pillLastX[i] ||
          sim->pb->item[i].y != om->pillLastY[i])) {
       square.left = square.right = (int)om->pillLastX[i];
       square.top = square.bottom = (int)om->pillLastY[i];

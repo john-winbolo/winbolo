@@ -776,6 +776,13 @@ int run_view_pill_pos_allied(void) {
     return 0;
 }
 
+/* Stands in for a scenario's on_tick that puts a carried pill straight back
+ * down: pill 1, where it was lifted from. */
+static void vp_put_pill_1_down(void *ctx) {
+    GameSim *gs = (GameSim *)ctx;
+    gs->pb->item[1].inTank = FALSE;
+}
+
 /* 11. A pill that moved while out of a player's view areas asks for a full
  *     sync the tick it comes back into view, so the client is handed the new
  *     square at once. A pill that never moved does not, and neither does a
@@ -912,7 +919,27 @@ int run_view_pill_reveal_full_sync(void) {
                   "not its square marked current", (unsigned)po[1].x,
                   (unsigned)po[1].y, (unsigned)po[1].pillFlags);
 
+    /* Lifted, and put straight back on its square by a scenario before the
+     * frame ends, with the player away again. The shadow tick never sees it
+     * carried, but the clients are told it was, so the reveal is due. */
     sim->botMgr.bots[1].active = false;
+    vp_place_tank(gs, 0, 200, 200);
+    serverSimPillShadowTick(sim);
+    UT_ASSERT_MSG(!sim->clientPillRevealDue[0][1],
+                  "pill 1 is marked for reveal before anything has happened "
+                  "to it");
+    gs->pb->item[1].inTank = TRUE;
+    sim->scenarioTick    = vp_put_pill_1_down;
+    sim->scenarioTickCtx = gs;
+    serverSimTick(sim);
+    sim->scenarioTick    = NULL;
+    sim->scenarioTickCtx = NULL;
+    UT_ASSERT_MSG(gs->pb->item[1].inTank == FALSE,
+                  "the stand-in scenario hook did not put the pill down");
+    UT_ASSERT_MSG(sim->clientPillRevealDue[0][1],
+                  "a pill lifted and put back inside one frame should be "
+                  "marked for reveal");
+
     serverSimDestroy(sim);
     return 0;
 }

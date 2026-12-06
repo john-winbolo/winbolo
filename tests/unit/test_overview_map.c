@@ -1298,6 +1298,23 @@ int run_overview_pill_capture(void) {
                   "the pill put back froze on tile %u, expected %u",
                   (unsigned)om->tile[pillX][pillY], (unsigned)enemyTile);
 
+    /* Taken off the map by a scenario: its square goes back to the ground the
+     * same way. Then on the map again, and frozen as before. */
+    UT_ASSERT(pillsSetActive(&f.gs->pb, 1, FALSE) == TRUE);
+    clientSimDisplayTick(f.cs, false);
+    UT_ASSERT_MSG(om->tile[pillX][pillY] == leftTile,
+                  "the square of a pill taken off the map still holds tile "
+                  "%u, expected %u", (unsigned)om->tile[pillX][pillY],
+                  (unsigned)leftTile);
+    UT_ASSERT(pillsSetActive(&f.gs->pb, 1, TRUE) == TRUE);
+    f.gs->pb->item[0].owner = f.me;
+    clientSimDisplayTick(f.cs, false);
+    f.gs->pb->item[0].owner = hostile;
+    clientSimDisplayTick(f.cs, false);
+    UT_ASSERT_MSG(om->tile[pillX][pillY] == enemyTile,
+                  "the pill put back on the map froze on tile %u, expected %u",
+                  (unsigned)om->tile[pillX][pillY], (unsigned)enemyTile);
+
     /* Now reported as having left its square without ever being seen lifted —
      * what a player who joined after the move is told. The square goes back
      * to the ground under it rather than keeping the pill the memory holds. */
@@ -1328,6 +1345,35 @@ int run_overview_pill_capture(void) {
     UT_ASSERT_MSG(om->tile[pillX][pillY] == groundTile,
                   "the carried pill's square froze on tile %u, expected %u",
                   (unsigned)om->tile[pillX][pillY], (unsigned)groundTile);
+
+    /* The ground there then changes out of the player's sight, and the pill
+     * is put down somewhere else. The square was cleared at the pickup, so it
+     * keeps what the player last saw there: putting the pill down must not
+     * stamp it a second time and show the change. Everything is then put back
+     * as it was, the pill carried again from its first square. */
+    {
+        BYTE wasTerrain = mapGetPos(&f.gs->mp, pillX, pillY);
+        BYTE changedTile;
+
+        mapSetPos(f.gs, &f.gs->mp, pillX, pillY,
+                  (BYTE)(wasTerrain == BUILDING ? GRASS : BUILDING), TRUE, TRUE);
+        changedTile = viewportCalcSquarePure(f.gs, f.me, pillX, pillY, &isMine);
+        UT_ASSERT_MSG(changedTile != groundTile,
+                      "the changed ground renders as tile %u, the same as "
+                      "before — nothing here for a second stamp to show",
+                      (unsigned)changedTile);
+        f.gs->pb->item[0].y = elseY;
+        f.gs->pb->item[0].inTank = FALSE;
+        clientSimDisplayTick(f.cs, false);
+        UT_ASSERT_MSG(om->tile[pillX][pillY] == groundTile,
+                      "putting the pill down elsewhere restamped the square "
+                      "it was lifted from: tile %u, expected the remembered %u",
+                      (unsigned)om->tile[pillX][pillY], (unsigned)groundTile);
+        mapSetPos(f.gs, &f.gs->mp, pillX, pillY, wasTerrain, TRUE, TRUE);
+        f.gs->pb->item[0].y = pillY;
+        f.gs->pb->item[0].inTank = TRUE;
+        clientSimDisplayTick(f.cs, false);
+    }
 
     /* The tank goes the same way: its block stops being live and keeps every
      * tile it already had. */

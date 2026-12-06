@@ -1177,6 +1177,14 @@ static void simRunHalfStep(ServerSim *sim) {
                 ev.data[4] = currentPills[p].pillFlags;
                 ev.data[5] = currentPills[p].armour;
                 serverSimAddEvent(sim, &ev);
+                /* The clients are about to be told this pill is in a tank.
+                 * Noted here as well as by the shadow tick, which only sees
+                 * how the frame ends: a scenario can put the pill back down
+                 * before then, and a client that saw it lifted has stopped
+                 * drawing it all the same. */
+                if (pillInTankFromByte(currentPills[p].pillFlags)) {
+                    serverSimPillShadowNoteCarried(sim, (BYTE)p);
+                }
             }
         }
         memcpy(sim->prevPills, currentPills, np * sizeof(PillSnapshot));

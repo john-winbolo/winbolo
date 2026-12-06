@@ -606,6 +606,17 @@ void serverSimFogPillUpdateEvent(ServerSim *sim, BYTE slot, GameEvent *ev,
                                  pillHeldSquareLeft(sim, slot, p));
 }
 
+void serverSimPillShadowNoteCarried(ServerSim *sim, BYTE pillIdx) {
+    BYTE slot;
+
+    if (sim == NULL || pillIdx >= MAX_PILLS) return;
+    /* Every slot, seeded or not: a seed clears the marks it owns, and the
+     * shadow tick only reads those of a seeded, connected slot. */
+    for (slot = 0; slot < MAX_TANKS; slot++) {
+        sim->clientPillRevealDue[slot][pillIdx] = true;
+    }
+}
+
 void serverSimPillShadowTick(ServerSim *sim) {
     ViewportRect vps[MAX_VIEWPORTS];
     BYTE slot;

@@ -1995,6 +1995,12 @@ void serverSimShadowTick(ServerSim *sim);
  * same point in the frame. */
 void serverSimPillShadowTick(ServerSim *sim);
 
+/* Mark a reveal due for every slot on a pill the clients are being told is in
+ * a tank. The shadow tick does the same for a pill still carried when the frame
+ * ends; this is for one lifted and put down again inside a frame, which it
+ * never sees carried. */
+void serverSimPillShadowNoteCarried(ServerSim *sim, BYTE pillIdx);
+
 /* Which slots the tick skips (shadowCulledSlots above). The UDP transport owns
  * this: it marks a slot on join and unmarks it on disconnect. Nothing else
  * should set it — an unmarked slot is one whose client is handed every map
