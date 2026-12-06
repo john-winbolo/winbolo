@@ -19,6 +19,10 @@
 --        (straight line) of any base the brain knows (any owner) or of any
 --        player start square (world.starts, from info.gameinfo.starts).
 --
+--   Reject (C.PLACE_DEEP_SEA_REJECT, Andrew 2026-12-06): with both knobs
+--        on, a square that would get a sea term (SP.rej) is not a
+--        candidate at all, so the term itself never adds anything.
+--
 -- Deep sea does not change and bases and starts do not move, so a square's
 -- value is worked out once, on first use, and kept. The cache is keyed by
 -- the map (info.gameinfo.mapname), the known base squares (a base can be
@@ -142,6 +146,35 @@ function SP.at(g, cx, cy)
   end
   g.pen[k], g.dist[k] = 0, false
   return 0, nil, false
+end
+
+-- C.PLACE_DEEP_SEA_REJECT (Andrew, 2026-12-06): true = the square would get
+-- a sea term (deep sea within R, not exempt), so the scan drops it. cnt
+-- (optional, per scan) = { n = 0 }: counts the rejects and keeps the first
+-- one (x, y, d) for the log. The caller tests the knob and the deep /
+-- pair2 exemptions (the same squares as term 17b).
+function SP.rej(g, cx, cy, cnt)
+  local _, d, ex = SP.at(g, cx, cy)
+  if d == nil or ex then return false end
+  if cnt then
+    cnt.n = cnt.n + 1
+    if not cnt.x then cnt.x, cnt.y, cnt.d = cx, cy, d end
+  end
+  return true
+end
+
+-- After the scan: one PLACE_DEEP_SEA_REJECT line naming the first rejected
+-- square, how many were rejected and the pick. Edge-triggered on that text
+-- (the pool runs this scan often).
+function SP.log_rej(state, cnt, now, bx, by)
+  if not cnt or cnt.n == 0 then return end
+  local key = string.format("%d,%d,%d,%s,%s", cnt.n, cnt.x, cnt.y, tostring(bx), tostring(by))
+  if state._place_dsr_log == key then return end
+  state._place_dsr_log = key
+  require("print2")(string.format(
+    "PLACE_DEEP_SEA_REJECT t=%d site=strategic_scan rejected=%d first=(%d,%d) d=%.2f radius=%d -> best=%s",
+    now or 0, cnt.n, cnt.x, cnt.y, cnt.d, C.PLACE_DEEP_SEA_PENALTY_RADIUS or 6,
+    bx and string.format("(%d,%d)", bx, by) or "none"))
 end
 
 return SP

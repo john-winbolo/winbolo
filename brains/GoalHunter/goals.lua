@@ -3918,6 +3918,10 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- cache (sea_penalty.lua); score_cell adds it on the same squares as the
   -- dead term. On fnt: score_cell is at its upvalue cap. Knob off: nil.
   if C.PLACE_DEEP_SEA_PENALTY and not turtle then fnt.dsp = M.sp.ctx(world, info) end
+  -- C.PLACE_DEEP_SEA_REJECT (Andrew, 2026-12-06): score_cell drops those
+  -- squares instead (sea_penalty.lua SP.rej); fnt.dsr = the per-scan reject
+  -- count for the PLACE_DEEP_SEA_REJECT line. Knob off: nil, the penalty.
+  if fnt.dsp and C.PLACE_DEEP_SEA_REJECT then fnt.dsr = { n = 0 } end
   -- C.PLACE_ALARM_SUPPORT (Andrew, 2026-12-05): a friendly pill with its
   -- defend alarm ON this replan (state._alarm_sup, eval_defend_pill_alarm,
   -- same tick), we carry a pill (actionable) and the build is not urgent:
@@ -4037,6 +4041,9 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         -- "single" is the first version (every aggro tile).
         local deep = ad ~= nil and cell_cat == "aggro"
                      and (pair2 or ad.spike.deep_ok(ad, cx, cy))
+        -- C.PLACE_DEEP_SEA_REJECT: a square term 17b would penalise is not a
+        -- candidate (same squares: not a focused spike tile, not a pair second).
+        if fnt.dsr and not deep and not pair2 and M.sp.rej(fnt.dsp, cx, cy, fnt.dsr) then return end
 
         -- 1. Base proximity (soft bonus only — no hard cutoff. A far spot just
         --    misses the bonus; it isn't rejected, so aggressive pills can still
@@ -4536,6 +4543,8 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- C.BUILDER_ENEMY_TANK_KEEPOUT: one BUILDER_KEEPOUT action=reject_cand
   -- line for the scan (edge-triggered per enemy player).
   if fnt.ko then require("builder_keepout").log_cands(state, fnt.ko, blk_now) end
+  -- C.PLACE_DEEP_SEA_REJECT: one PLACE_DEEP_SEA_REJECT line for the scan.
+  if fnt.dsr then M.sp.log_rej(state, fnt.dsr, blk_now, best_mx, best_my) end
   if n_tchk_skip > 0 then
     print2(string.format("PLACE_TILE_CHECK t=%d site=strategic_scan skipped=%d tile(s) (man path / behind-only) -> best=%s",
       blk_now, n_tchk_skip, best_mx and string.format("(%d,%d)", best_mx, best_my) or "none"))
@@ -5406,6 +5415,9 @@ function M.get_strategic_place_heatmap(state, world, info)
         if not pair2 and not turtle and _ctgt and (pf_counts[cell_cat] or 0) >= _ctgt then return end
         local deep = ad ~= nil and cell_cat == "aggro"
                      and (pair2 or ad.spike.deep_ok(ad, cx, cy))
+        -- C.PLACE_DEEP_SEA_REJECT: no row for a rejected square (matches the eval scan).
+        if hm_dsp and C.PLACE_DEEP_SEA_REJECT and not deep and not pair2
+           and M.sp.rej(hm_dsp, cx, cy) then return end
         local w_base  = turtle and C.PILL_PLACE_TURTLE_BASE_WEIGHT or C.STRATEGIC_PLACE_BASE_WEIGHT
         local w_undef = turtle and C.PILL_PLACE_TURTLE_UNDERDEFENDED_BONUS or C.STRATEGIC_PLACE_UNDERDEFENDED_BONUS
         local w_bfp   = turtle and C.PILL_PLACE_TURTLE_BEYOND_FRONT_PENALTY or C.STRATEGIC_PLACE_BEYOND_FRONT_PENALTY

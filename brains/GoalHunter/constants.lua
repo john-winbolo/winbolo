@@ -4349,6 +4349,16 @@ M.PLACE_DEEP_SEA_PENALTY_MAX = 250             -- penalty at d = 1; Andrew, 2026
 M.PLACE_DEEP_SEA_PENALTY_MIN = 100             -- penalty at d = RADIUS; Andrew, 2026-12-06: a hefty penalty out to R
 M.PLACE_DEEP_SEA_PENALTY_RADIUS = 6            -- tiles, deep-sea search; Andrew, 2026-12-06
 M.PLACE_DEEP_SEA_EXEMPT_RADIUS = 5             -- tiles, base / start exemption; Andrew, 2026-12-06
+-- PLACE_DEEP_SEA_REJECT (Andrew, 2026-12-06: "instead of -250 to -100 we
+-- should just straight-up reject those ones"): with PLACE_DEEP_SEA_PENALTY
+-- on, a square that would get a sea term (deep sea within RADIUS, not
+-- exempt; not turtle, not a focused spike tile, not a spike pair second)
+-- is not a placement candidate at all (eval scan and heatmap mirror), so
+-- the sea term never adds anything. One PLACE_DEEP_SEA_REJECT log line per
+-- scan. No candidate left = no scan pick, as for any other reject. false =
+-- the old behaviour: the square stays a candidate and gets -250 .. -100.
+-- KEEL / MAST: false.
+M.PLACE_DEEP_SEA_REJECT = true                 -- Andrew, 2026-12-06
 -- PLACE_ALARM_SUPPORT (Andrew, 2026-12-05; 20261205_155332 shakedown chew
 -- bot1 t=17697/18047/18079): friendly pill #0 (119,126) had its defend alarm
 -- ON (hostile #3 6 tiles off) while the bot carried 2 pills, and a cost-1
@@ -9712,6 +9722,8 @@ M.PRESETS = {
     PLACE_SUPPORT_TERMS           = false,
     --   2026-12-06: placement deep-sea proximity term. KEEL: none.
     PLACE_DEEP_SEA_PENALTY        = false,
+    --   2026-12-06: reject squares the deep-sea term would penalise. KEEL: none.
+    PLACE_DEEP_SEA_REJECT         = false,
     --   2026-12-05: alarmed pill pulls placement to within 6 of it. KEEL: none.
     PLACE_ALARM_SUPPORT           = false,
     --   2026-12-05: well-defended counts defend/repair claims by target. KEEL: mx/my only.
@@ -10931,6 +10943,7 @@ M.PRESETS.mast = {
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   PLACE_SUPPORT_TERMS               = false,  -- 2.2.1 had no dead-cover/forest-pocket placement terms
   PLACE_DEEP_SEA_PENALTY            = false,  -- 2.2.1 had no deep-sea proximity placement term
+  PLACE_DEEP_SEA_REJECT             = false,  -- 2.2.1 never rejected a square for nearby deep sea
   PLACE_ALARM_SUPPORT               = false,  -- 2.2.1 placement ignored a defend alarm
   DEFEND_WD_COUNT_BY_TARGET         = false,  -- 2.2.1 well-defended matched defend/repair claims by mx/my only
   DEFEND_ALARM_UNCOVERED_NO_HYST    = false,  -- 2.2.1: an alarm nobody answered still paid switch + commitment
