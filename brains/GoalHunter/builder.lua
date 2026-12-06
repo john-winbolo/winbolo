@@ -652,7 +652,10 @@ end
 -- to the pad stops a shell only when the shell enters that square before it
 -- reaches the tank. The plan is the fewest new walls (one, else two) that
 -- stop the shell to every point; walls and forest already there count.
--- Returns the new walls ({mx,my} list, build order) or nil. The squares
+-- Returns the new walls ({mx,my} list, build order) or nil. With
+-- C.BASE_SHIELD_CLOSE_PARK, when no plan covers every point, it returns the
+-- fewest new walls (maybe none) that cover some point, and the park point
+-- (M.bsc_park_eval, plus pad, pill, wall mask, tx/ty tiles, wx/wy wu). The squares
 -- each shell enters depend only on the pill and the pad, so they are kept
 -- on state. BASE_SHIELD_CLOSE_SKIP is logged once per pill and pad when
 -- the pad has no plan (open = points still open with the best walls).
@@ -665,6 +668,53 @@ local function bsc_open(masks, w)
     if m and bit.band(m, w) == 0 then n = n + 1 end
   end
   return n
+end
+-- C.BASE_SHIELD_CLOSE_PARK (2026-12-06): the park point for walls w (the
+-- bit mask of squares next to the pad). A point is covered when its shell
+-- misses or enters a wall square first. The park point is the covered point
+-- with the most covered neighbours (of 8) on the 5x5 grid, then the one
+-- nearest the grid centre, then the first in scan order. Returns nil when
+-- no point is covered, else { i, j (0..4), cov (25-bit mask, bit k-1 for
+-- point k = j*5+i+1), ncov (covered count), nb (covered neighbours) }.
+function M.bsc_park_eval(masks, w)
+  local cov, ncov = 0, 0
+  for k = 1, #masks do
+    local m = masks[k]
+    if m == false or (m and bit.band(m, w) ~= 0) then
+      cov = bit.bor(cov, bit.lshift(1, k - 1)); ncov = ncov + 1
+    end
+  end
+  if ncov == 0 then return nil end
+  local bi, bj, bnb, bc
+  for j = 0, 4 do
+    for i = 0, 4 do
+      if bit.band(cov, bit.lshift(1, j * 5 + i)) ~= 0 then
+        local nb = 0
+        for dj = -1, 1 do
+          for di = -1, 1 do
+            local ni, nj = i + di, j + dj
+            if (di ~= 0 or dj ~= 0) and ni >= 0 and ni <= 4 and nj >= 0 and nj <= 4
+               and bit.band(cov, bit.lshift(1, nj * 5 + ni)) ~= 0 then
+              nb = nb + 1
+            end
+          end
+        end
+        local c = (i - 2) * (i - 2) + (j - 2) * (j - 2)
+        if not bnb or nb > bnb or (nb == bnb and c < bc) then
+          bi, bj, bnb, bc = i, j, nb, c
+        end
+      end
+    end
+  end
+  return { i = bi, j = bj, cov = cov, ncov = ncov, nb = bnb }
+end
+-- Is park result p better than q? More covered neighbours, then more covered
+-- points. A tie keeps q (the lower wall square, in BSC_DX order).
+function M.bsc_park_better(p, q)
+  if not p then return false end
+  if not q then return true end
+  if p.nb ~= q.nb then return p.nb > q.nb end
+  return p.ncov > q.ncov
 end
 function M.base_shield_close_plan(state, world, pill, bmx, bmy, pdist)
   if not cpf_simulate_shot_with_tanks then return nil end
@@ -736,6 +786,48 @@ function M.base_shield_close_plan(state, world, pill, bmx, bmy, pdist)
       if d2w then break end
     end
   end
+  -- C.BASE_SHIELD_CLOSE_PARK: no plan covers every point, so take the
+  -- fewest walls (none, one, else two) that cover SOME point, and park there.
+  if not d1w and C.BASE_SHIELD_CLOSE_PARK then
+    local pk, pw = M.bsc_park_eval(masks, have), have
+    if not pk then
+      for d1 = 1, 8 do
+        local bd = bit.lshift(1, d1 - 1)
+        if bit.band(can, bd) ~= 0 then
+          local p = M.bsc_park_eval(masks, bit.bor(have, bd))
+          if M.bsc_park_better(p, pk) then pk, pw = p, bit.bor(have, bd) end
+        end
+      end
+    end
+    if not pk then
+      for d1 = 1, 7 do
+        for d2 = d1 + 1, 8 do
+          local w = bit.bor(bit.lshift(1, d1 - 1), bit.lshift(1, d2 - 1))
+          if bit.band(can, w) == w then
+            local p = M.bsc_park_eval(masks, bit.bor(have, w))
+            if M.bsc_park_better(p, pk) then pk, pw = p, bit.bor(have, w) end
+          end
+        end
+      end
+    end
+    if pk then
+      local walls = {}
+      for d = 1, 8 do
+        local bd = bit.lshift(1, d - 1)
+        if bit.band(pw, bd) ~= 0 and bit.band(have, bd) == 0 then
+          walls[#walls + 1] = { mx = bmx + BSC_DX[d], my = bmy + BSC_DY[d] }
+        end
+      end
+      local e = C.REFUEL_PARK_EDGE_MARGIN or 0.15
+      local step = (1 - 2 * e) / 4
+      pk.bmx, pk.bmy, pk.pmx, pk.pmy, pk.wmask = bmx, bmy, pill.mx, pill.my, pw
+      pk.e, pk.step, pk.n = e, step, #masks
+      pk.tx, pk.ty = bmx + e + step * pk.i, bmy + e + step * pk.j
+      pk.wx = math.floor(pk.tx * 256 + 0.5)
+      pk.wy = math.floor(pk.ty * 256 + 0.5)
+      return walls, pk
+    end
+  end
   if not d1w then
     if state._bsc_skip_key ~= key then
       state._bsc_skip_key = key
@@ -767,27 +859,33 @@ end
 -- BASE_SHIELD_MIN_DIST, or firing from 3) is taken when
 -- base_shield_close_plan finds walls that stop its shells to the pad. Then
 -- wx, wy is the first wall to build and a 5th value lists all of them.
+-- C.BASE_SHIELD_CLOSE_PARK: a 6th value is the park point when the walls
+-- cover only part of the pad (the list can then be empty: walls all up,
+-- and wx, wy are nil).
 function M.base_shield_pick(state, tmx, tmy, world)
-  local shield_pill, shield_dist, walls = nil, math.huge, nil
+  local shield_pill, shield_dist, walls, park = nil, math.huge, nil, nil
   local pill_threats = state.perc and state.perc.pill_threats or {}
   local close = C.BASE_SHIELD_CLOSE_PILL and world
   for _, pt in ipairs(pill_threats) do
     if pt.dist >= C.BASE_SHIELD_MIN_DIST and pt.dist < shield_dist then
       if pt.anger < C.BASE_SHIELD_MAX_ANGER then
-        shield_pill, shield_dist, walls = pt.pill, pt.dist, nil
+        shield_pill, shield_dist, walls, park = pt.pill, pt.dist, nil, nil
       elseif pt.anger > 0.3 and pt.dist >= 4 then
-        shield_pill, shield_dist, walls = pt.pill, pt.dist, nil
+        shield_pill, shield_dist, walls, park = pt.pill, pt.dist, nil, nil
       elseif close and pt.anger > 0.3 then
-        local w = M.base_shield_close_plan(state, world, pt.pill, tmx, tmy, pt.dist)
-        if w then shield_pill, shield_dist, walls = pt.pill, pt.dist, w end
+        local w, pk = M.base_shield_close_plan(state, world, pt.pill, tmx, tmy, pt.dist)
+        if w then shield_pill, shield_dist, walls, park = pt.pill, pt.dist, w, pk end
       end
     elseif close and pt.dist < shield_dist then
-      local w = M.base_shield_close_plan(state, world, pt.pill, tmx, tmy, pt.dist)
-      if w then shield_pill, shield_dist, walls = pt.pill, pt.dist, w end
+      local w, pk = M.base_shield_close_plan(state, world, pt.pill, tmx, tmy, pt.dist)
+      if w then shield_pill, shield_dist, walls, park = pt.pill, pt.dist, w, pk end
     end
   end
   if not shield_pill then return nil end
-  if walls then return shield_pill, shield_dist, walls[1].mx, walls[1].my, walls end
+  if walls then
+    local w1 = walls[1]
+    return shield_pill, shield_dist, w1 and w1.mx, w1 and w1.my, walls, park
+  end
   local dx, dy = shield_pill.mx - tmx, shield_pill.my - tmy
   local wx, wy
   if math.abs(dx) >= math.abs(dy) then
@@ -808,25 +906,36 @@ end
 -- base for refuel_at_base. Sets goal.shield_wall_mx/my (goal._bsa marks them
 -- as ours) so decide()'s angry-pill test skips the pill we shield against, as
 -- it does for the goals.lua shield; clears them when the tank leaves the pad.
+-- C.BASE_SHIELD_CLOSE_PARK: goal._bsc_park is the close plan's park point
+-- (set each tick while the plan is live; steering.lua refuel_park_target
+-- drives there). It needs no trees once the walls are up.
 local function base_shield_any_goal(state, world, info, goal, b)
   local kind = goal.kind
   if goal._bsa then
     goal._bsa = nil
     goal.shield_wall_mx, goal.shield_wall_my = nil, nil
   end
+  goal._bsc_park = nil
   if kind ~= "flee_to_base" and kind ~= "refuel_at_base" then return end
   if b.mode == "base_shield" then return end
-  if (info.trees or 0) < C.BASE_SHIELD_BUILD_COST then return end
+  local park_on = C.BASE_SHIELD_CLOSE_PARK and C.BASE_SHIELD_CLOSE_PILL
+  if not park_on and (info.trees or 0) < C.BASE_SHIELD_BUILD_COST then return end
   if not (info.tankx and info.tanky) then return end
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
   if kind == "flee_to_base" and not (goal.mx == tmx and goal.my == tmy) then return end
   local be = world.base_at and world.base_at[tmy * C.MAP_W + tmx]
   if not (be and be.base and be.base.owner == "friendly") then return end
-  local pill, pdist, wx, wy, walls = M.base_shield_pick(state, tmx, tmy, world)
+  local pill, pdist, wx, wy, walls, park = M.base_shield_pick(state, tmx, tmy, world)
   if not pill then return end
-  -- C.BASE_SHIELD_CLOSE_PILL: the trees for every planned wall, and a way
-  -- off the pad with all of them up.
-  if walls and (info.trees or 0) < C.BASE_SHIELD_BUILD_COST * #walls then return end
+  if park and #walls == 0 then
+    -- C.BASE_SHIELD_CLOSE_PARK: the walls are up; only the park point.
+    goal._bsc_park = park
+    M.bsc_park_log(state, park)
+    return
+  end
+  -- C.BASE_SHIELD_CLOSE_PILL: the trees for every planned wall (one for the
+  -- old rules), and a way off the pad with all of them up.
+  if (info.trees or 0) < C.BASE_SHIELD_BUILD_COST * (walls and #walls or 1) then return end
   local w2 = walls and walls[2]
   if not M.base_shield_exit_ok(world, tmx, tmy, wx, wy, w2 and w2.mx, w2 and w2.my) then return end
   b.mode = "base_shield"
@@ -834,6 +943,10 @@ local function base_shield_any_goal(state, world, info, goal, b)
   b.close_shield = walls and true or nil
   goal.shield_wall_mx, goal.shield_wall_my = wx, wy
   goal._bsa = true
+  if park then
+    goal._bsc_park = park
+    M.bsc_park_log(state, park)
+  end
   if walls then
     local ck = string.format("%d,%d|%d,%d|%d,%d", tmx, tmy, pill.mx, pill.my, wx, wy)
     if state._bsc_last ~= ck then
@@ -855,6 +968,23 @@ local function base_shield_any_goal(state, world, info, goal, b)
       tmx, tmy, tostring(be.id), wx, wy, pill.mx, pill.my, pdist, pill.anger or 0,
       info.trees or 0))
   end
+end
+
+-- BASE_SHIELD_CLOSE_PARK log, once per pad, pill, walls and park point.
+-- walls = every wall square the cover counts (built or planned).
+function M.bsc_park_log(state, pk)
+  local ws = {}
+  for d = 1, 8 do
+    if bit.band(pk.wmask, bit.lshift(1, d - 1)) ~= 0 then
+      ws[#ws + 1] = string.format("(%d,%d)", pk.bmx + BSC_DX[d], pk.bmy + BSC_DY[d])
+    end
+  end
+  local s = string.format("pad=(%d,%d) pill=(%d,%d) walls=%s park=(%.3f,%.3f) grid=(%d,%d)",
+    pk.bmx, pk.bmy, pk.pmx, pk.pmy, table.concat(ws, "+"), pk.tx, pk.ty, pk.i, pk.j)
+  if state._bsc_park_last == s then return end
+  state._bsc_park_last = s
+  print2(string.format("BASE_SHIELD_CLOSE_PARK t=%d %s covered=%d/%d nbrs=%d",
+    state.tick or 0, s, pk.ncov, pk.n, pk.nb))
 end
 
 -- -------------------------------------------------------------------------

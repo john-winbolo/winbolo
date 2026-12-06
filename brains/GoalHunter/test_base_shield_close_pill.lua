@@ -6,9 +6,9 @@
 -- 20261206_014555_1_shakedown_bcb bot1: refuel_at_base #12 (102,131), pill
 -- #15 (101,132) on the pad corner, 8 trees, no wall, dead at 2410.
 --   1. knobs: default true, KEEL and MAST false, C_NAMES.
---   2. the case: pill on the pad corner (101,132). No wall next to the pad
---      stops every shell (the pad centre stays open), so no shield;
---      BASE_SHIELD_CLOSE_SKIP logged once with open=7/25.
+--   2. the case: pill on the pad corner (101,132), BASE_SHIELD_CLOSE_PARK
+--      off. No wall next to the pad stops every shell (the pad centre stays
+--      open), so no shield; BASE_SHIELD_CLOSE_SKIP logged once, open=7/25.
 --   3. straight dist 2 (100,131): wall (101,131), decide BUILD there,
 --      BASE_SHIELD_CLOSE logged once.
 --   4. firing pill 3 straight (99,131): wall (101,131).
@@ -20,6 +20,11 @@
 --      the first built, the plan is the second.
 --  10. BUILDER_CERTAIN_DEATH still stops the trip.
 --  11. took-damage pick in decide keeps the close plan's wall.
+--  12. BASE_SHIELD_CLOSE_PARK (2026-12-06): knobs; the case builds the
+--      corner wall (102,132) and parks on grid (3,3); log; edge-to-edge pill
+--      still skips; wall up -> park only, with no trees; steering
+--      refuel_park_target drives to the point, brakes there, stays on a
+--      covered point, aims again from an open one; other pad: no override.
 -- The shell walk is a Lua port of the engine's (shells.c, util.c, classic
 -- rules) standing in for cpf_simulate_shot_with_tanks. Terrain and the LGM
 -- walks are stubs.
@@ -212,9 +217,10 @@ check("pool_render C_NAMES lists it", (function()
   return false
 end)())
 
-print("2. the case: pill (101,132) on the pad corner")
+print("2. the case: pill (101,132) on the pad corner (park knob off)")
 for _, anger in ipairs({ 0, 1.0 }) do
   reset(true)
+  C.BASE_SHIELD_CLOSE_PARK = false
   local st, w, inf, goal = mk(101, 132, { anger = anger })
   B.set_mode(st, w, inf, goal)
   check("anger " .. anger .. ": no shield", st.builder.mode ~= "base_shield", st.builder.mode)
@@ -225,6 +231,8 @@ for _, anger in ipairs({ 0, 1.0 }) do
         and count_log("BASE_SHIELD_CLOSE_SKIP") == 1, LOG[1])
   check("anger " .. anger .. ": no BASE_SHIELD_CLOSE", count_log("^BASE_SHIELD_CLOSE t=") == 0)
 end
+
+C.BASE_SHIELD_CLOSE_PARK = true
 
 print("3. straight dist 2 (100,131)")
 do
@@ -340,6 +348,124 @@ do
   check("BUILD on (101,131)", c and c.action == BUILDMODE_BUILD and c.x == 101 and c.y == 131, fmt(c))
 end
 
+print("12. BASE_SHIELD_CLOSE_PARK")
+check("BASE_SHIELD_CLOSE_PARK default true", C.BASE_SHIELD_CLOSE_PARK == true)
+check("PRESETS.keel false", C.PRESETS.keel and C.PRESETS.keel.BASE_SHIELD_CLOSE_PARK == false)
+check("PRESETS.mast false", C.PRESETS.mast and C.PRESETS.mast.BASE_SHIELD_CLOSE_PARK == false)
+check("pool_render C_NAMES lists it", (function()
+  for _, n in ipairs(require("pool_render").C_NAMES) do
+    if n == "BASE_SHIELD_CLOSE_PARK" then return true end
+  end
+  return false
+end)())
+local S = require("steering")
+local PARK_LOG = "^BASE_SHIELD_CLOSE_PARK t=2197 pad=%(102,131%) pill=%(101,132%) walls=%(102,132%) "
+  .. "park=%(102%.675,131%.675%) grid=%(3,3%) covered=9/25 nbrs=7$"
+for _, anger in ipairs({ 0, 1.0 }) do
+  reset(true)
+  local st, w, inf, goal = mk(101, 132, { anger = anger })
+  B.set_mode(st, w, inf, goal)
+  local b = st.builder
+  check("anger " .. anger .. ": base_shield, wall (102,132)", b.mode == "base_shield" and wall_is(b, 102, 132), wt(b))
+  local P = goal._bsc_park
+  check("anger " .. anger .. ": park grid (3,3) on pad 12", P and P.i == 3 and P.j == 3 and P.bmx == 102 and P.bmy == 131,
+        P and (P.i .. "," .. P.j))
+  B.set_mode(st, w, inf, goal)
+  check("anger " .. anger .. ": PARK logged once", count_log(PARK_LOG) == 1 and count_log("BASE_SHIELD_CLOSE_PARK") == 1, LOG[1])
+  check("anger " .. anger .. ": BASE_SHIELD_CLOSE logged, no SKIP",
+        count_log("^BASE_SHIELD_CLOSE t=2197 .* walls=%(102,132%) ") == 1 and count_log("SKIP") == 0)
+  local c = decide(st, w, inf)
+  check("anger " .. anger .. ": decide BUILD on (102,132)", c and c.action == BUILDMODE_BUILD and c.x == 102 and c.y == 132, fmt(c))
+end
+do
+  -- wall built, no trees left: park point only, no shield, no SKIP
+  reset(true)
+  TER[132 * 256 + 102] = C.T_BUILDING
+  local st, w, inf, goal = mk(101, 132, { anger = 1.0, trees = 0 })
+  B.set_mode(st, w, inf, goal)
+  check("wall up, 0 trees: no shield", st.builder.mode ~= "base_shield", st.builder.mode)
+  local P = goal._bsc_park
+  check("wall up, 0 trees: park grid (3,3)", P and P.i == 3 and P.j == 3)
+  check("wall up: PARK logged", count_log(PARK_LOG) == 1, LOG[1])
+  -- half-built wall still counts
+  reset(true)
+  TER[132 * 256 + 102] = C.T_HALFBUILD
+  st, w, inf, goal = mk(101, 132, { anger = 1.0, trees = 0 })
+  B.set_mode(st, w, inf, goal)
+  check("half wall: park grid (3,3)", goal._bsc_park and goal._bsc_park.i == 3)
+  -- other corner already a wall: it is the cover, park in its triangle
+  reset(true)
+  TER[131 * 256 + 101] = C.T_BUILDING
+  st, w, inf, goal = mk(101, 132, { anger = 1.0 })
+  B.set_mode(st, w, inf, goal)
+  P = goal._bsc_park
+  check("(101,131) up: no new wall, park grid (1,1)", st.builder.mode ~= "base_shield" and P and P.i == 1 and P.j == 1,
+        P and (P.i .. "," .. P.j))
+  -- (102,132) is river: wall (101,131), park (1,1)
+  reset(true)
+  TER[132 * 256 + 102] = C.T_RIVER
+  st, w, inf, goal = mk(101, 132, { anger = 1.0 })
+  B.set_mode(st, w, inf, goal)
+  P = goal._bsc_park
+  check("(102,132) river: wall (101,131), park (1,1)",
+        wall_is(st.builder, 101, 131) and P and P.i == 1 and P.j == 1, wt(st.builder))
+  -- too few trees and no wall up: no park
+  reset(true)
+  st, w, inf, goal = mk(101, 132, { anger = 1.0, trees = 0 })
+  B.set_mode(st, w, inf, goal)
+  check("no trees, no wall: no park", goal._bsc_park == nil)
+  -- edge to edge: no cover from any wall, skip
+  reset(true)
+  st, w, inf, goal = mk(101, 131, { anger = 1.0 })
+  B.set_mode(st, w, inf, goal)
+  check("edge pill (101,131): no park, SKIP open=25/25",
+        goal._bsc_park == nil and count_log("pill=%(101,131%) dist=1 anger=1.00 open=25/25") == 1, LOG[1])
+  -- full plan cases keep no park point
+  reset(true)
+  st, w, inf, goal = mk(100, 131, { anger = 0 })
+  B.set_mode(st, w, inf, goal)
+  check("full plan (100,131): no park point", goal._bsc_park == nil and wall_is(st.builder, 101, 131))
+  -- flee_to_base on that pad
+  reset(true)
+  st, w, inf, goal = mk(101, 132, { anger = 1.0, kind = "flee_to_base" })
+  B.set_mode(st, w, inf, goal)
+  check("flee_to_base: park grid (3,3)", goal._bsc_park and goal._bsc_park.i == 3)
+  -- knob off: no park
+  reset(true)
+  C.BASE_SHIELD_CLOSE_PARK = false
+  st, w, inf, goal = mk(101, 132, { anger = 1.0 })
+  goal._bsc_park = { bmx = 102, bmy = 131 }
+  B.set_mode(st, w, inf, goal)
+  check("knob off: no shield, park cleared", st.builder.mode ~= "base_shield" and goal._bsc_park == nil)
+  C.BASE_SHIELD_CLOSE_PARK = true
+end
+do
+  -- steering: the park point overrides the refuel park
+  reset(true)
+  local st, w, inf, goal = mk(101, 132, { anger = 1.0 })
+  B.set_mode(st, w, inf, goal)
+  local P = goal._bsc_park
+  inf.tankx, inf.tanky = TX * 256 + 128, TY * 256 + 128   -- pad centre (2,2): open
+  local px, py = S.refuel_park_target(st, w, inf, goal)
+  check("centre: drive to the park point", px == P.wx and py == P.wy, tostring(px) .. "," .. tostring(py))
+  inf.tankx, inf.tanky = P.wx + 10, P.wy - 10                -- at the point
+  px = S.refuel_park_target(st, w, inf, goal)
+  check("at the point: brake (nil)", px == nil and goal._bsc_arrived == true, px)
+  inf.tankx, inf.tanky = math.floor((TX + 0.85) * 256), math.floor((TY + 0.85) * 256)  -- (4,4) covered
+  px = S.refuel_park_target(st, w, inf, goal)
+  check("coast to covered (4,4): still braked", px == nil, px)
+  inf.tankx, inf.tanky = math.floor((TX + 0.5) * 256), math.floor((TY + 0.5) * 256)    -- (2,2) open
+  px = S.refuel_park_target(st, w, inf, goal)
+  check("coast to open (2,2): aim again", px == P.wx and goal._bsc_arrived == nil, px)
+  inf.tankx, inf.tanky = math.floor((TX + 0.85) * 256), math.floor((TY + 0.85) * 256)
+  px = S.refuel_park_target(st, w, inf, goal)
+  check("not arrived, on covered (4,4): keep driving to (3,3)", px == P.wx, px)
+  goal.mx, goal.my = 110, 120   -- refuel goal for another base
+  px = S.refuel_park_target(st, w, inf, goal)
+  check("other goal base: no shield override", px ~= P.wx, px)
+end
+
 C.BASE_SHIELD_CLOSE_PILL = true
+C.BASE_SHIELD_CLOSE_PARK = true
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end
