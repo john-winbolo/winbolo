@@ -14588,6 +14588,11 @@ function M.step_eval_queue(state, world, info)
           local _bp, _bby = require("pt2_claim").chain_ally_claimed(state, de.ids, now, info.player_number or -1)
           if _bp then _q, _qwhy, _dbl_block = false, "ally_claim", { pid = _bp, by = _bby } end
         end
+        -- PT2_DBL_NO_CROSS_INFLUENCE: a chain pill across the front (pt2_dbl
+        -- gives no discount); the row text names it
+        if not _q and not _dbl_block and C.PT2_DBL_NO_CROSS_INFLUENCE then
+          _dbl_block = D.cross_block(state, id)
+        end
         if BRAIN_DEBUG_MODE and de and not _q and now - (state._pt2_dbl.noq_log_t or -1e9) >= 50 then
           state._pt2_dbl.noq_log_t = now
           print2(string.format("PT2_DBL_NOQ t=%d pill#%s why=%s", now, tostring(id), tostring(_qwhy)))

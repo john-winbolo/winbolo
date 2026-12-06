@@ -1942,6 +1942,17 @@ M.PT2_DBL_EVENT_FILE = ""
 -- discount: they cannot win at the discount price. false = every pill.
 -- KEEL / MAST: false.
 M.PT2_DBL_CAN_WIN = true
+-- PT2_DBL_NO_CROSS_INFLUENCE (Dec 5, Andrew's bug report: a double take
+-- 0 and 2 across an influence barrier, Oil Rig Corners shakedown): a pill
+-- take v2 chain may not hold a pill whose square is in enemy influence
+-- (cpathfinder influence_at < 0) unless one of our live pills (friendly or
+-- allied, health > 0, not carried) is within PILL_FIRE_RANGE (Euclidean)
+-- of it. Such a chain gets no PT2_DOUBLE_TAKE_DISCOUNT and is never
+-- planned: a barred target takes with chains off, a barred other pill is
+-- left out of the chain (inp.chain_skip). Single takes are not touched.
+-- No new number. pt2_dbl.lua (cross_bar, cross_inp); log PT2_DBL_SKIP.
+-- false = the old rule. PRESETS.mast and PRESETS.keel = false.
+M.PT2_DBL_NO_CROSS_INFLUENCE = true
 -- PT2_LIVE_SHELL (Nov 18, Andrew: rays must follow the engine's shell
 -- exactly): the v2 shadow's shell walks (shadow.lua cast / tank_shot and
 -- gh_pt2_old.c) use the live rules from info.rules (shell_speed,
@@ -9885,6 +9896,7 @@ M.PRESETS = {
     PT2_DBL_SPLIT = false,
     PT2_DBL_PART_LEAVE_REST = false,
     PT2_DBL_CAN_WIN = false,
+    PT2_DBL_NO_CROSS_INFLUENCE = false,
     PT2_LIVE_SHELL = false,
     SHOT_SIM_ENGINE_EXACT = false,
     PT2_TANKSHOT_BLOCKERS = false,
@@ -10231,6 +10243,9 @@ end
 -- here, in the same commit that adds the knob. test_preset_mast.lua checks
 -- the 2.2.1 defaults.
 M.PRESETS.mast = {
+  -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
+  -- (PT2_DBL_NO_CROSS_INFLUENCE comment).
+  PT2_DBL_NO_CROSS_INFLUENCE        = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 fired the forest shot with no
   -- first-hit test (FOREST_SHOT_FIRST_HIT comment).
   FOREST_SHOT_FIRST_HIT             = false,

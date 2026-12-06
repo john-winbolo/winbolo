@@ -256,6 +256,11 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
   if C.PT2_CHAIN_CLAIM then
     inp.chain_skip = require("pt2_claim").chain_skip(state, inp, now, (info and info.player_number) or -1)
   end
+  -- PT2_DBL_NO_CROSS_INFLUENCE: no chain with a pill across the front
+  -- (enemy influence, none of our pills in fire range of it): a barred
+  -- target gets no chains, a barred other pill joins chain_skip. The real
+  -- take and the double-take shadow run both come through here.
+  if C.PT2_DBL_NO_CROSS_INFLUENCE then require("pt2_dbl").cross_inp(state, world, inp, now) end
   -- PT2_V2_CACHE: the tick (the store's age) and the log head of the check
   if C.PT2_V2_CACHE then
     inp._v2_pc_now = now

@@ -36,6 +36,8 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- PT2_DBL_NO_CROSS_INFLUENCE reads the influence map: 0 here (no front)
+_G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 
 local OLD, SRC = false, "."
 for _, a in ipairs(arg or {}) do

@@ -642,7 +642,13 @@ local function get_formula_inner(e)
     local db = e._dbl
     local _db_spot, _db_trav, _db_diff, _db_xf, _db_term = "", "", "", "", ""
     local _d_dbl = "no safe double take cached for this pill → x1.0"
-    if not db and e._dbl_block then
+    if not db and e._dbl_block and e._dbl_block.why == "cross_influence" then
+      -- PT2_DBL_NO_CROSS_INFLUENCE: a chain pill is in enemy influence with
+      -- none of our pills in fire range of it
+      _db_term = string.format(" x dbl{blocked: #%d across the front}", e._dbl_block.pid or -1)
+      _d_dbl = string.format("PT2_DBL_NO_CROSS_INFLUENCE=%s: chain pill #%d is in enemy influence (%.1f) with none of our pills within PILL_FIRE_RANGE=%d of it → no double take, x1.0",
+        tostring(C.PT2_DBL_NO_CROSS_INFLUENCE), e._dbl_block.pid or -1, e._dbl_block.inf or 0, C.PILL_FIRE_RANGE or 8)
+    elseif not db and e._dbl_block then
       -- PT2_CHAIN_CLAIM: a safe double take exists but an ally claims a chain pill
       _db_term = string.format(" x dbl{blocked: #%d claimed by p%d}", e._dbl_block.pid, e._dbl_block.by)
       _d_dbl = string.format("pill take v2 has a safe double take here, but chain pill #%d is claimed by ally p%d → no discount, x1.0",
@@ -3099,6 +3105,7 @@ M.C_NAMES = {
   "PLACE_SUPPORT_TERMS",
   "PLACE_YIELD_TO_CLOSER_ALLY",
   "PT2_DBL_CACHE_TICKS",
+  "PT2_DBL_NO_CROSS_INFLUENCE",
   "REFUEL_BASE_COST",
   "REFUEL_DANGER_PENALTY",
   "REFUEL_DANGER_WEIGHT",
