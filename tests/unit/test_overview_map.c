@@ -1271,6 +1271,21 @@ int run_overview_pill_capture(void) {
                   "the captured pill froze on tile %u, expected %u",
                   (unsigned)om->tile[pillX][pillY], (unsigned)enemyTile);
 
+    /* Still hostile and outside every live block, and now reported as having
+     * left its square without ever being seen lifted — what a player who
+     * joined after the move is told. The square goes back to the ground under
+     * it rather than keeping the pill the memory was seeded with. */
+    pillsSetPosState(&f.gs->pb, 0, PILL_SQUARE_MOVED);
+    clientSimDisplayTick(f.cs, false);
+    BYTE leftTile = viewportCalcSquarePure(f.gs, f.me, pillX, pillY, &isMine);
+    UT_ASSERT_MSG(leftTile != enemyTile,
+                  "a square the pill has left renders as tile %u, the same as "
+                  "the pill", (unsigned)leftTile);
+    UT_ASSERT_MSG(om->tile[pillX][pillY] == leftTile,
+                  "the square the pill left still holds tile %u, expected %u",
+                  (unsigned)om->tile[pillX][pillY], (unsigned)leftTile);
+    pillsSetPosState(&f.gs->pb, 0, PILL_SQUARE_CONFIRMED);
+
     /* Alive and owned again, then picked up: the square goes back to the
      * ground that was under it. */
     f.gs->pb->item[0].owner = f.me;

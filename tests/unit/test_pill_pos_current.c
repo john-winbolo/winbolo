@@ -257,6 +257,17 @@ int run_pill_pos_current_duplicate_square(void) {
     UT_ASSERT_MSG(pillsViewExistPos(&pb, sx, sy) == TRUE,
                   "two stale pills should still draw one");
 
+    /* A pill known to have left the square, first in item[], and a live one
+     * standing there: the number the view draws is the live pill's, as the
+     * sprite is. */
+    pc_make_pills(&pills, 2);
+    pills.item[0].x = sx; pills.item[0].y = sy;
+    pills.item[1].x = sx; pills.item[1].y = sy;
+    pillsSetPosState(&pb, 0, PILL_SQUARE_MOVED);
+    UT_ASSERT_MSG(pillsGetViewPillNum(&pb, sx, sy, FALSE, FALSE) == 2,
+                  "the view numbered the square for the pill that left it, "
+                  "got %u", pillsGetViewPillNum(&pb, sx, sy, FALSE, FALSE));
+
     return 0;
 }
 
@@ -479,6 +490,28 @@ int run_pill_pos_current_moved_state(void) {
                   "the pill should draw and be solid at its true square");
     UT_ASSERT_MSG(pillsViewExistPos(&pb, px, py) == FALSE,
                   "the square the pill left should be clear");
+
+    /* The server saying the pill has left the square we hold does the same as
+     * watching it go, for a client that never saw it in a tank: the state a
+     * late joiner is in. Only a confirmed square brings it back. */
+    pc_make_pills(&pills, 1);
+    pillsUpdatePosState(&pb, 0, false, false, false);
+    UT_ASSERT_MSG(pillsViewExistPos(&pb, px, py) == TRUE,
+                  "a remembered pill should draw before it is reported left");
+    pillsUpdatePosState(&pb, 0, false, true, false);
+    UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_MOVED,
+                  "the left bit should mark the square moved, got %u",
+                  pillsGetPosState(&pb, 0));
+    UT_ASSERT_MSG(pillsViewExistPos(&pb, px, py) == FALSE,
+                  "a pill reported left must not draw at the square we hold");
+    pillsUpdatePosState(&pb, 0, false, false, false);
+    UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_MOVED,
+                  "an update without the left bit must not bring the pill "
+                  "back, got %u", pillsGetPosState(&pb, 0));
+    pillsUpdatePosState(&pb, 0, true, false, false);
+    UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_CONFIRMED,
+                  "a confirmed square should clear a reported move, got %u",
+                  pillsGetPosState(&pb, 0));
 
     /* Out-of-range indexes are refused by both new calls. */
     pillsUpdatePosState(&pb, MAX_PILLS, false, false, false);

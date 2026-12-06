@@ -803,6 +803,10 @@ int run_view_pill_reveal_full_sync(void) {
     serverSimPillShadowSeed(sim, 1);
     serverSimPillShadowTick(sim);
 
+    SnapshotHeader hdr;
+    PillSnapshot po[MAX_SNAPSHOT_PILLS];
+    GameEvent ev[MAX_SNAPSHOT_EVENTS];
+
     /* Pill 0 is carried away out of sight. */
     gs->pb->item[0].x = 200;
     gs->pb->item[0].y = 200;
@@ -811,6 +815,17 @@ int run_view_pill_reveal_full_sync(void) {
                   "a pill that moved unseen should be marked for reveal");
     UT_ASSERT_MSG(!sim->clientPillRevealDue[0][1],
                   "a pill that did not move must not be marked for reveal");
+    /* The full sync says so: the square the player holds, marked as one the
+     * pill has left. The pill that did not move carries no such mark. */
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(po[0].x == 55 && po[0].y == 55 &&
+                      !pillPosCurrentFromByte(po[0].pillFlags) &&
+                      pillPosLeftFromByte(po[0].pillFlags),
+                  "the moved pill went out at %u,%u with flags 0x%02x, not the "
+                  "held square marked left", (unsigned)po[0].x,
+                  (unsigned)po[0].y, (unsigned)po[0].pillFlags);
+    UT_ASSERT_MSG(!pillPosLeftFromByte(po[1].pillFlags),
+                  "a pill that did not move went out marked left");
 
     /* Carried back unseen to the square the player holds: the reveal stays
      * due, because the client was told the pill had left and draws it nowhere
@@ -823,6 +838,12 @@ int run_view_pill_reveal_full_sync(void) {
     UT_ASSERT_MSG(sim->clientPillRevealDue[0][0],
                   "a pill back on the square the player holds should stay "
                   "marked for reveal until that square is sent as current");
+    /* And it still goes out marked left, so the mark cannot be read as "it is
+     * back where you last saw it". */
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(pillPosLeftFromByte(po[0].pillFlags),
+                  "a pill put back on the held square out of sight went out "
+                  "unmarked, which tells the client where it is");
 
     /* Out again: still marked. */
     gs->pb->item[0].x = 200;
@@ -857,6 +878,39 @@ int run_view_pill_reveal_full_sync(void) {
     serverSimPillShadowTick(sim);
     UT_ASSERT_MSG(sim->lastFullSyncTick[0] == 88,
                   "a pill sitting in view asked for a full sync again");
+
+    /* Pill 1, now out of view, is lifted into a tank and put down again on
+     * the very square it came from. The client saw the in-tank flag come and
+     * go and stopped drawing it, so the reveal is due all the same, and
+     * driving back into view asks for the full sync that confirms it. */
+    gs->pb->item[1].inTank = TRUE;
+    serverSimPillShadowTick(sim);
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(!pillPosLeftFromByte(po[1].pillFlags),
+                  "a carried pill went out marked left — it is on no square");
+    gs->pb->item[1].inTank = FALSE;
+    serverSimPillShadowTick(sim);
+    UT_ASSERT_MSG(sim->clientPillRevealDue[0][1],
+                  "a pill lifted and put back unseen should be marked for "
+                  "reveal");
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(pillPosLeftFromByte(po[1].pillFlags),
+                  "a pill lifted and put back unseen went out unmarked");
+    sim->lastFullSyncTick[0] = 77;
+    vp_place_tank(gs, 0, 120, 120);
+    serverSimPillShadowTick(sim);
+    UT_ASSERT_MSG(sim->lastFullSyncTick[0] == 0 &&
+                      !sim->clientPillRevealDue[0][1],
+                  "the pill put back on its square came into view and no full "
+                  "sync was asked for (lastFullSyncTick %u)",
+                  (unsigned)sim->lastFullSyncTick[0]);
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(po[1].x == 120 && po[1].y == 120 &&
+                      pillPosCurrentFromByte(po[1].pillFlags) &&
+                      !pillPosLeftFromByte(po[1].pillFlags),
+                  "the pill back in view went out at %u,%u with flags 0x%02x, "
+                  "not its square marked current", (unsigned)po[1].x,
+                  (unsigned)po[1].y, (unsigned)po[1].pillFlags);
 
     sim->botMgr.bots[1].active = false;
     serverSimDestroy(sim);
