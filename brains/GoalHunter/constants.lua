@@ -1116,6 +1116,12 @@ M.PILL_WAR_BY_NEED = true                      -- Andrew, 2026-12-06
 -- the pill ids. false = the old order (no tank term). PRESETS.mast and
 -- PRESETS.keel = false.
 M.PILL_WAR_NEAR_TANK = true                    -- Andrew, 2026-12-06
+-- PILL_WAR_SUPPORT_RADIUS (Andrew, 2026-12-06: "Support = the number of our
+-- other live pills within 4 euclidean"): the PILL_WAR_BY_NEED support count
+-- (how many other live friendly pills stand near OUR pill of the pair) uses
+-- this straight-line radius in squares. nil = PILL_FIRE_RANGE (8), the old
+-- radius. PRESETS.mast and PRESETS.keel = 8.
+M.PILL_WAR_SUPPORT_RADIUS = 4                  -- Andrew, 2026-12-06
 -- REPO_APPROVAL_SWITCH (bug fix, Andrew, 2026-12-05; debug session
 -- 20261205_145101_4_shakedown_bcb bot0 t=87402-91903): (a) when the
 -- reposition bid wins the pool for a pill other than the one our held
@@ -9712,6 +9718,8 @@ M.PRESETS = {
     PLACE_DEFENSE_NEED_RADIUS     = 8,
     --   2026-12-06: the war zone pick ignored the distance to our tank.
     PILL_WAR_NEAR_TANK            = false,
+    --   2026-12-06: war zone support counted friendly pills within 8.
+    PILL_WAR_SUPPORT_RADIUS       = 8,
     --   2026-12-05: a won reposition bid replaces a held approval.
     REPO_APPROVAL_SWITCH          = false,
     --   2026-12-05: one vote moves two close back pills. KEEL: none.
@@ -10938,6 +10946,7 @@ M.PRESETS.mast = {
   PILL_WAR_BY_NEED                  = false,  -- 2.2.1: the war zone was the first pill pair in table order
   PLACE_DEFENSE_NEED_RADIUS         = 8,      -- 2.2.1: sc2 counted friendly pills within 8 (STRATEGIC_PLACE_DEFENSE_RADIUS)
   PILL_WAR_NEAR_TANK                = false,  -- 2.2.1: the war zone pick ignored the distance to our tank
+  PILL_WAR_SUPPORT_RADIUS           = 8,      -- 2.2.1: war zone support counted friendly pills within PILL_FIRE_RANGE 8
   REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
   REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
