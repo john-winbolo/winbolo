@@ -1016,6 +1016,15 @@ int run_autoclose_boot_does_not_close_while_empty(void);
 int run_autoclose_closes_after_last_player_leaves(void);
 int run_autoclose_lobby_boot_waits_for_a_joiner(void);
 int run_autoclose_failed_bot_add_leaves_check_armed(void);
+/* Only human players count: bots staying on does not hold the server open,
+ * and bots alone never close it. */
+int run_autoclose_human_leaves_bots_stay_closes(void);
+int run_autoclose_bots_only_never_closes(void);
+int run_autoclose_lobby_round_human_leaves_closes(void);
+/* The same with real ticks on a lobby server: the round ends, the hold runs
+ * and the server goes back to the lobby, where it must quit. */
+int run_autoclose_lobby_round_ticks_to_lobby_closes(void);
+int run_autoclose_lobby_all_quit_in_hold_closes(void);
 
 /* Round transition off the tick thread (test_round_transition_tick.c). The
  * boundary queues server/quit, the round-log upload and server/register for
@@ -3767,6 +3776,18 @@ int run_sim_pause_when_empty_check_off(void);
  * serverInstanceTick (test_pause_when_empty_reset.c). */
 int run_pause_when_empty_new_game(void);
 int run_pause_when_empty_new_game_maprotate(void);
+/* -autoclose and -maprotate with bots on the server, through
+ * serverInstanceTick (test_pause_when_empty_reset.c): without
+ * -pausewhenempty -autoclose quits as soon as the last human player leaves;
+ * with it, the quit waits for the empty time (also with -noemptyreset), a
+ * human player rejoining in that time cancels it, and -maprotate with
+ * -autoclose starts a new game instead of quitting. */
+int run_autoclose_bots_quits_when_last_human_leaves(void);
+int run_autoclose_bots_only_never_quits(void);
+int run_pause_when_empty_autoclose_waits(void);
+int run_pause_when_empty_autoclose_rejoin_cancels(void);
+int run_pause_when_empty_autoclose_noemptyreset_quits(void);
+int run_pause_when_empty_maprotate_autoclose_rotates(void);
 int run_sim_pause_determinism(void);
 int run_loopback_join_waiting_server(void);
 int run_loopback_spectator_does_not_start_waiting_game(void);
