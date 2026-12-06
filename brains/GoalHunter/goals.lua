@@ -2208,29 +2208,69 @@ end
 -- "under attack": our own view saw its armour drop on the map
 -- (p.last_hit_tick, world.lua) within the last PILL_WAR_SHOT_TICKS. Hostile
 -- pills count as before. Knob off: every neutral pill counts (the old rule).
+-- C.PILL_WAR_BY_NEED (Andrew, 2026-12-06): pick the pair whose friendly pill
+-- needs help most, not the first pair pairs() finds. Need = fewest other live
+-- friendly pills within PILL_FIRE_RANGE (straight line) of our pill; then the
+-- closer pair (mdist); then the lower friendly id, then the lower hostile id.
+-- Knob off: the first qualifying pair, as before. The pick is logged once per
+-- change (PILL_WAR_PICK; world._pwz_pick holds the last "f/h").
 local function detect_pill_war_zone(world)
   local real = C.PILL_WAR_REAL == true
+  local by_need = C.PILL_WAR_BY_NEED == true
   local now = world.tick or 0
   local win = C.PILL_WAR_SHOT_TICKS or 9000
-  for _, fp in pairs(world.pills) do
+  local R = C.PILL_FIRE_RANGE
+  local b_fp, b_hp, b_fi, b_hi, b_sup, b_d
+  for fi, fp in pairs(world.pills) do
     if fp.owner == "friendly" and fp.health > 0 then
-      for _, hp in pairs(world.pills) do
+      local sup = nil   -- friendly support count, worked out on first use
+      for hi, hp in pairs(world.pills) do
         if (hp.owner == "hostile" or (hp.owner == "neutral"
               and (not real or ((hp.last_hit_tick or 0) > 0
                                 and not hp.in_tank
                                 and now - hp.last_hit_tick <= win))))
            and hp.health > 0 then
-          if U.mdist(fp.mx, fp.my, hp.mx, hp.my) <= C.PILL_FIRE_RANGE * 2 then
-            -- Midpoint of the two pills
-            local mx = math.floor((fp.mx + hp.mx) / 2 + 0.5)
-            local my = math.floor((fp.my + hp.my) / 2 + 0.5)
-            return mx, my, fp, hp
+          local d = U.mdist(fp.mx, fp.my, hp.mx, hp.my)
+          if d <= R * 2 then
+            if not by_need then
+              -- Midpoint of the two pills
+              local mx = math.floor((fp.mx + hp.mx) / 2 + 0.5)
+              local my = math.floor((fp.my + hp.my) / 2 + 0.5)
+              return mx, my, fp, hp
+            end
+            if sup == nil then
+              sup = 0
+              for _, q in pairs(world.pills) do
+                if q ~= fp and q.owner == "friendly" and q.health > 0 then
+                  local dx, dy = q.mx - fp.mx, q.my - fp.my
+                  if dx * dx + dy * dy <= R * R then sup = sup + 1 end
+                end
+              end
+            end
+            if not b_fp or sup < b_sup
+               or (sup == b_sup and (d < b_d
+                   or (d == b_d and (fi < b_fi
+                       or (fi == b_fi and hi < b_hi))))) then
+              b_fp, b_hp, b_fi, b_hi, b_sup, b_d = fp, hp, fi, hi, sup, d
+            end
           end
         end
       end
     end
   end
-  return nil, nil, nil, nil
+  if not b_fp then
+    if by_need then world._pwz_pick = nil end
+    return nil, nil, nil, nil
+  end
+  local mx = math.floor((b_fp.mx + b_hp.mx) / 2 + 0.5)
+  local my = math.floor((b_fp.my + b_hp.my) / 2 + 0.5)
+  local key = b_fi .. "/" .. b_hi
+  if world._pwz_pick ~= key then
+    print2(string.format("PILL_WAR_PICK t=%d pair=#%s mid=(%d,%d) support=%d dist=%d was=#%s",
+      now, key, mx, my, b_sup, b_d, tostring(world._pwz_pick or "-")))
+    world._pwz_pick = key
+  end
+  return mx, my, b_fp, b_hp
 end
 M._detect_pill_war_zone = detect_pill_war_zone   -- unit tests (test_pill_war_real.lua)
 

@@ -18,6 +18,9 @@ _G.print2 = cap
 
 local C = require("constants")
 local G = require("goals")
+-- These cases test the neutral-pill rule with the old first-pair pick.
+-- PILL_WAR_BY_NEED (2026-12-06) has its own test, test_pill_war_by_need.lua.
+C.PILL_WAR_BY_NEED = false
 
 local pass, fail = 0, 0
 local function check(name, cond, got)
@@ -99,6 +102,16 @@ do
   check("knob off, shot long ago: (130,124)", s2 == "130,124", s2)
 end
 C.PILL_WAR_REAL = true
+
+print("3. PILL_WAR_BY_NEED on")
+C.PILL_WAR_BY_NEED = true
+do
+  -- #10 and #13 both have 1 friend in range; #13/#3 is the closer pair
+  -- (mdist 11 vs 15), so the midpoint moves to (130,126).
+  local _, _, s = run(world_t20200(NOW - 1000))
+  check("#3 shot, by need: #13/#3 (130,126)", s == "130,126", s)
+end
+C.PILL_WAR_BY_NEED = false
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end
