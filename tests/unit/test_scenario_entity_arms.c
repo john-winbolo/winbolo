@@ -230,7 +230,12 @@ int run_scenario_entity_add_pill(void) {
                   (unsigned)pillsGetNumPills(&gs->pb));
 
     /* The add itself: it lands in the freed slot rather than extending the
-       list, which is the whole point of the tombstone. */
+       list, which is the whole point of the tombstone. The pill that had the
+       slot before had moved out of slot 0's sight, so that slot is holding a
+       square for the index and has a reveal due on it. */
+    sim->clientKnownPillX[0][1] = (BYTE)(lx + 1);
+    sim->clientKnownPillY[0][1] = ly;
+    sim->clientPillRevealDue[0][1] = true;
     memset(&out, 0, sizeof(out));
     out.index = 0xFF;
     eaAddPillOp(&op, lx, ly, 3, 7, 40);
@@ -239,6 +244,19 @@ int run_scenario_entity_add_pill(void) {
     UT_ASSERT_MSG(out.index == 1,
                   "the add reported index %u, expected the freed slot 1",
                   (unsigned)out.index);
+    /* Every client is told where the new pill is, so what slot 0 holds for
+       the index is the new pill's square, and the old pill's reveal has gone
+       with the old pill. Left in place it would have the new one reported to
+       that client as having left the square it was just put on. */
+    UT_ASSERT_MSG(sim->clientKnownPillX[0][1] == lx &&
+                      sim->clientKnownPillY[0][1] == ly,
+                  "slot 0 holds %u,%u for the added pill, not the %u,%u it "
+                  "was told", (unsigned)sim->clientKnownPillX[0][1],
+                  (unsigned)sim->clientKnownPillY[0][1], (unsigned)lx,
+                  (unsigned)ly);
+    UT_ASSERT_MSG(!sim->clientPillRevealDue[0][1],
+                  "the added pill inherited the reveal due on the pill that "
+                  "had its slot before");
     UT_ASSERT_MSG(pillsGetNumPills(&gs->pb) == before,
                   "reusing a slot changed the count to %u",
                   (unsigned)pillsGetNumPills(&gs->pb));

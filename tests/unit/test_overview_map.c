@@ -1373,6 +1373,34 @@ int run_overview_pill_capture(void) {
         f.gs->pb->item[0].y = pillY;
         f.gs->pb->item[0].inTank = TRUE;
         clientSimDisplayTick(f.cs, false);
+
+        /* The same change again, and this time the pill is put down out of
+         * sight, which is how it really goes: the record keeps the square the
+         * pill was lifted from and is marked as having left it. That is no
+         * second stamp either, and nor is someone lifting it again from
+         * wherever it went. Hostile throughout, so no block of its own goes
+         * live over the square. */
+        f.gs->pb->item[0].owner = hostile;
+        mapSetPos(f.gs, &f.gs->mp, pillX, pillY,
+                  (BYTE)(wasTerrain == BUILDING ? GRASS : BUILDING), TRUE, TRUE);
+        f.gs->pb->item[0].inTank = FALSE;
+        pillsSetPosState(&f.gs->pb, 0, PILL_SQUARE_MOVED);
+        clientSimDisplayTick(f.cs, false);
+        UT_ASSERT_MSG(om->tile[pillX][pillY] == groundTile,
+                      "a pill put down out of sight restamped the square it "
+                      "was lifted from: tile %u, expected the remembered %u",
+                      (unsigned)om->tile[pillX][pillY], (unsigned)groundTile);
+        f.gs->pb->item[0].inTank = TRUE;
+        clientSimDisplayTick(f.cs, false);
+        UT_ASSERT_MSG(om->tile[pillX][pillY] == groundTile,
+                      "a pill lifted again from out of sight restamped the "
+                      "square it first left: tile %u, expected the remembered "
+                      "%u", (unsigned)om->tile[pillX][pillY],
+                      (unsigned)groundTile);
+        mapSetPos(f.gs, &f.gs->mp, pillX, pillY, wasTerrain, TRUE, TRUE);
+        pillsSetPosState(&f.gs->pb, 0, PILL_SQUARE_CONFIRMED);
+        f.gs->pb->item[0].owner = f.me;
+        clientSimDisplayTick(f.cs, false);
     }
 
     /* The tank goes the same way: its block stops being live and keeps every

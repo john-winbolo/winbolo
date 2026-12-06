@@ -2001,6 +2001,15 @@ void serverSimPillShadowTick(ServerSim *sim);
  * never sees carried. */
 void serverSimPillShadowNoteCarried(ServerSim *sim, BYTE pillIdx);
 
+/* Record, for every slot, that a pill a scenario has just put on the map is on
+ * the square it was put on, with no reveal due. The add is announced to every
+ * client with that square in it, in or out of sight, so it is what each of
+ * them now holds. Without this a slot that cannot see the square goes on
+ * holding whatever the index had before — the square and the reveal mark of a
+ * pill since taken off the map, or nothing at all for an index the list has
+ * only just grown to — and the next thing it is sent contradicts the add. */
+void serverSimPillShadowNoteAdded(ServerSim *sim, BYTE pillIdx);
+
 /* Which slots the tick skips (shadowCulledSlots above). The UDP transport owns
  * this: it marks a slot on join and unmarks it on disconnect. Nothing else
  * should set it — an unmarked slot is one whose client is handed every map

@@ -817,6 +817,14 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
    * now is, and a removal is announced to everyone, so the square it held
    * before is one the player already knows it has left.
    *
+   * Each of these stamps a square once, when the memory may still be showing
+   * the pillbox on it, and never again while it stays carried or known to have
+   * left. A carried pill put down out of sight keeps the square it was lifted
+   * from and becomes one known to have left it, and a pill known to have left
+   * can be lifted in turn: neither is news about that square, which was
+   * cleared the first time. A second stamp would write whatever has changed
+   * there since, with no sight mask over it.
+   *
    * The single-square rect is zeroed whole here, once for both passes that
    * use it: only its edges are written below, and the rest of it has to be
    * something defined rather than whatever was on the stack, so a stamp that
@@ -831,8 +839,8 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
                    ? (bool)(pillsGetPosState(&sim->pb, (BYTE)i) ==
                             PILL_SQUARE_MOVED)
                    : FALSE;
-    if ((nowInTank == TRUE && om->pillWasInTank[i] == FALSE) ||
-        (nowMoved == TRUE && om->pillWasMoved[i] == FALSE)) {
+    if ((nowInTank == TRUE || nowMoved == TRUE) &&
+        om->pillWasInTank[i] == FALSE && om->pillWasMoved[i] == FALSE) {
       square.left = square.right = (int)sim->pb->item[i].x;
       square.top = square.bottom = (int)sim->pb->item[i].y;
       if (overviewStampRect(om, sim, myPlayerNum, &square, FALSE, NULL) ==
@@ -840,10 +848,8 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
         changed = TRUE;
       }
     }
-    /* Only while the memory may still be showing the pill there. One that was
-     * already carried or known to have left had its square restamped when that
-     * happened, and a second stamp now would write whatever has changed on the
-     * square since, with no sight mask over it. A pill a scenario has taken
+    /* Under the same rule: one that was already carried or known to have left
+     * had its square restamped when that happened. A pill a scenario has taken
      * off the map leaves its square the same way one moved elsewhere does. */
     if (om->pillHadSquare[i] == TRUE && om->pillWasInTank[i] == FALSE &&
         om->pillWasMoved[i] == FALSE &&

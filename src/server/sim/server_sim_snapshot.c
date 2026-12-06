@@ -617,6 +617,21 @@ void serverSimPillShadowNoteCarried(ServerSim *sim, BYTE pillIdx) {
     }
 }
 
+void serverSimPillShadowNoteAdded(ServerSim *sim, BYTE pillIdx) {
+    BYTE slot;
+
+    if (sim == NULL || sim->sim.pb == NULL || pillIdx >= MAX_PILLS ||
+        pillIdx >= pillsGetNumPills(&sim->sim.pb)) {
+        return;
+    }
+    /* Every slot, seeded or not, as the carried note above writes them. */
+    for (slot = 0; slot < MAX_TANKS; slot++) {
+        sim->clientKnownPillX[slot][pillIdx] = (*sim->sim.pb).item[pillIdx].x;
+        sim->clientKnownPillY[slot][pillIdx] = (*sim->sim.pb).item[pillIdx].y;
+        sim->clientPillRevealDue[slot][pillIdx] = false;
+    }
+}
+
 void serverSimPillShadowTick(ServerSim *sim) {
     ViewportRect vps[MAX_VIEWPORTS];
     BYTE slot;
