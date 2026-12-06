@@ -193,7 +193,15 @@ do
   V2.hits_tab(st)[WK] = 2
   check("hit 2: no repair", not V2.needs_repair(st, W.mx, W.my))
   V2.hits_tab(st)[WK] = 3
-  check("hit 3: 2 left, repair", V2.hits_left(st, W.mx, W.my) == 2 and V2.needs_repair(st, W.mx, W.my))
+  check("hit 3, no interval (short rule): 2 left, repair",
+        V2.hits_left(st, W.mx, W.my) == 2 and V2.needs_repair(st, W.mx, W.my))
+  check("hit 3, iv 100: no repair (wait for 1 hit left)", not V2.needs_repair(st, W.mx, W.my, 100))
+  check("hit 3, iv 49 (< BSV2_REPAIR_LATE_MIN_IV 50): repair", V2.needs_repair(st, W.mx, W.my, 49))
+  check("repair_at_hits: iv 50 -> 4, iv 49 -> 3, nil -> 3",
+        V2.repair_at_hits(50) == 4 and V2.repair_at_hits(49) == 3 and V2.repair_at_hits(nil) == 3)
+  V2.hits_tab(st)[WK] = 4
+  check("hit 4, iv 100: 1 left, repair", V2.hits_left(st, W.mx, W.my) == 1
+        and V2.needs_repair(st, W.mx, W.my, 100))
   TER[WK] = C.T_FOREST
   check("forest: 1 left", V2.hits_left(st, W.mx, W.my) == 1)
 end
@@ -210,8 +218,12 @@ do
   TER[WK] = C.T_BUILDING
   FIRE = 1000; V2.track(st, w, info, S, 1000, X)
   check("first fire: no interval yet", S.v2.iv == nil)
-  check("full wall, one landing: count 1", V2.hits_tab(st)[WK] == 1, V2.hits_tab(st)[WK])
+  check("full wall, fire in flight: not counted yet (0)", V2.hits_tab(st)[WK] == 0, V2.hits_tab(st)[WK])
+  V2.track(st, w, info, S, 1001, X)
+  check("full wall next tick: still 0", V2.hits_tab(st)[WK] == 0, V2.hits_tab(st)[WK])
   TER[WK] = C.T_HALFBUILD   -- the engine: the first hit leaves a half wall
+  V2.track(st, w, info, S, 1016, X)
+  check("full wall seen, now half: count 1 (not unknown)", V2.hits_tab(st)[WK] == 1, V2.hits_tab(st)[WK])
   local I0, meas0 = V2.interval(st, S, X, 1000)
   check("no measure: the anger model (anger 1 = 3 hits: 6)", I0 == 6 and not meas0, I0)
   FIRE = 1050; V2.track(st, w, info, S, 1050, X)
@@ -262,6 +274,59 @@ do
   local any2 = false
   for now = 1000, 1010 do if V2.gate(st, w, info, S, W, "build", now, X) then any2 = true end end
   check(string.format("build, iv 30: walk %d + 35 > left: never", walk), not any2)
+  -- no wall yet: the shells land on the tank. A seen tank hit (armour drop,
+  -- track) opens the window even when the predicted landing is later.
+  S.v2 = { land = {}, f1 = 1000, iv = 100, land_tank = 1025, hit_tank = 1012 }
+  local ht = {}
+  for now = 1005, 1024 do if V2.gate(st, w, info, S, W, "build", now, X) then ht[#ht + 1] = now - 1012 end end
+  check("no wall, seen tank hit at 1012 (predicted 1025): sent 1-2 gt after the hit",
+        #ht == 2 and ht[1] == 1 and ht[2] == 2, table.concat(ht, ","))
+  -- a landing on the work square from the pill opens it too
+  S.v2 = { land = { [WK] = 1012 }, f1 = 1000, iv = 100 }
+  local ws = {}
+  for now = 1005, 1024 do if V2.gate(st, w, info, S, W, "build", now, X) then ws[#ws + 1] = now - 1012 end end
+  check("no wall, landing on the wall square: sent 1-2 gt after", #ws == 2 and ws[1] == 1, table.concat(ws, ","))
+  -- quiet: no landing for a whole interval (missed fires): go now
+  S.v2 = { land = {}, f1 = 1150, iv = 100, land_tank = 1000 }
+  check("no landing for > one interval: build goes now", V2.gate(st, w, info, S, W, "build", 1150, X))
+  S.v2.iv = 30
+  local okq, whyq = V2.gate(st, w, info, S, W, "build", 1150, X)
+  check("quiet but walk + 35 > iv 30: wait", not okq and (whyq or ""):find("quiet") ~= nil, whyq)
+end
+
+print("3b. track: a seen tank hit")
+reset()
+do
+  local st, w, info, S = mk()
+  FIRE = 1000
+  info.armour = 20; V2.track(st, w, info, S, 1000, X)
+  check("first tick: no hit", S.v2.hit_tank == nil)
+  info.armour = 15; V2.track(st, w, info, S, 1010, X)
+  check("armour 20 -> 15 while the pill fires: hit at 1010", S.v2.hit_tank == 1010, S.v2.hit_tank)
+  info.armour = 20; V2.track(st, w, info, S, 1011, X)
+  check("a refill is no hit", S.v2.hit_tank == 1010, S.v2.hit_tank)
+end
+
+print("5b. base_shield_sustain: a shove off the pad keeps the loop")
+reset()
+do
+  local st, w, info, S = mk()
+  local b = st.builder
+  local b12 = { mx = TX, my = TY, owner = "friendly" }
+  w.base_at[TY * C.MAP_W + TX] = { id = 12, base = b12 }
+  local goal = { kind = "refuel_at_base", mx = TX, my = TY }
+  info.tankx, info.tanky = (TX + 1) * 256 + 20, TY * 256 + 128   -- one square E, off the pad tile
+  B.base_shield_sustain(st, w, info, goal, b)
+  check("shoved one square off the pad: loop kept", st._bss == S, tostring(st._bss))
+  check("no end logged", count_log("SUSTAIN t=%d+ end") == 0, LOG[#LOG])
+  info.tankx = (TX + 2) * 256 + 20                                   -- two squares E
+  B.base_shield_sustain(st, w, info, goal, b)
+  check("two squares off: loop ends (off_pad)", st._bss == nil and count_log("why=off_pad") == 1, LOG[#LOG])
+  st._bss = S
+  info.tankx = (TX + 1) * 256 + 20
+  goal = { kind = "explore" }
+  B.base_shield_sustain(st, w, info, goal, b)
+  check("goal change: loop ends", st._bss == nil and count_log("why=goal=explore") == 1, LOG[#LOG])
 end
 
 print("4. farm_ok")
@@ -290,10 +355,17 @@ reset()
 do
   local st, w, info, S = mk()
   local b = st.builder
-  info.tankx = info.tankx + 200
+  info.tankx = info.tankx + 300
   B.bsv2_sustain(st, w, info, b, S, 1000, X)
-  check("knocked off the park point, wall to build: hold", b.bss and b.bss.act == "hold", b.bss and b.bss.act)
-  info.tankx = info.tankx - 200
+  check("knocked 300 wu off the park point, wall to build: hold", b.bss and b.bss.act == "hold", b.bss and b.bss.act)
+  info.tankx = info.tankx - 300
+  -- a shell hit shoves the tank about 120 wu: the loop goes on (no off_park)
+  info.tankx = info.tankx + 120
+  b.bss = nil
+  B.bsv2_sustain(st, w, info, b, S, 1000, X)
+  check("shoved 120 wu: no off_park hold, the build goes", b.bss and b.bss.act == "build"
+        and not (b.bss.why or ""):find("off_park"), b.bss and (b.bss.act .. " " .. tostring(b.bss.why)))
+  info.tankx = info.tankx - 120
   info.man_status = C.LGM_DEAD
   b.bss = nil
   B.bsv2_sustain(st, w, info, b, S, 1000, X)
