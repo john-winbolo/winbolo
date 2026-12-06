@@ -165,6 +165,15 @@ local function get_formula_inner(e)
   -- Bot-command ORDER reject row. While this bot holds a chat order every
   -- other STRATEGIC candidate stays in its pool but is priced out, so the
   -- panel still shows what it would have cost and who took the decision away.
+  -- C.HAUL_AVOID_COVER (haul_avoid.lua cache_pass): pills aboard, no builder.
+  if e._reject == "haul_avoid_cover" then
+    return reject_with_breakdown(e,
+      string.format("REJECT haul_avoid_cover @(%d,%d)", e._mx or 0, e._my or 0),
+      string.format("reject:haul_avoid_cover — pills aboard and no builder (HAUL_AVOID_COVER %s): %s."
+        .. " The target or a route square is in hostile/neutral pill fire (<= PILL_FIRE_RANGE{%d}, clear line)"
+        .. " or on enemy ground (influence < 0)",
+        tostring(C.HAUL_AVOID_COVER), tostring(e._haul_why), C.PILL_FIRE_RANGE or 8))
+  end
   if e._reject == "order" then
     return reject_with_breakdown(e, "REJECT order",
       string.format("reject:order — %s's order %s #%s, %d s left",
@@ -3082,6 +3091,7 @@ M.C_NAMES = {
   "FOCUS_OTHER_COST_MULT",
   "GOAL_REPLAN_INTERVAL",
   "GOAL_SWITCH_RATIO",
+  "HAUL_AVOID_COVER",
   "IMMINENT_CAPTURE_FLOOR",
   "KILL_ME_SHELL_MARGIN",
   "LGM_BUILD_TIME",
