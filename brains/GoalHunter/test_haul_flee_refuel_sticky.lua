@@ -14,6 +14,9 @@
 --   7. replan loop (builder in / out x8): knob off flips the target each
 --      replan; knob on never changes the target.
 --   8. goals.lua flee injection copies the mark onto the flee goal.
+--   9-15 (test pass 2): builder in or dead with the mark; a refuel, flee,
+--      flee chain; no current base (no base, nil goal, explore, hostile);
+--      knob off; the mark resets per call; the HAUL_FLEE_BASE log; C_NAMES.
 -- No engine: a hand-made grass map, stubbed influence / path / LOS.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -197,6 +200,106 @@ do
   if f then f:close() end
   check("flee goal carries _ha_sticky", s:find("_ha_sticky = state._ha_flee_sticky or nil", 1, true) ~= nil)
   check("mark cleared before the pick", s:find("state._ha_flee_sticky = nil", 1, true) ~= nil)
+end
+
+-- ── 9. more cases (2026-12-06, test pass 2) ─────────────────────────────
+-- Logs: haul_avoid.lua holds the print2 object; route its calls to LOG.
+local LOG = {}
+getmetatable(package.loaded["print2"]).__call = function(_, s) LOG[#LOG + 1] = tostring(s) end
+local function count_log(pat)
+  local n = 0
+  for i = 1, #LOG do if LOG[i]:find(pat) then n = n + 1 end end
+  return n
+end
+C.HAUL_FLEE_REFUEL_STICKY = true
+print("9. builder in the tank or dead: route-score pick")
+do
+  local st = mkstate(refuel_goal(14))
+  check("refuel #14, builder in: #15", pick(st, C.LGM_INTANK) == 15)
+  check("  ... no sticky mark", st._ha_flee_sticky == nil)
+  check("  ... note has no sticky", st._ha_flee_note and not st._ha_flee_note:find("sticky"), st._ha_flee_note)
+  st = mkstate({ kind = "flee_to_base", mx = 100, my = 85, target_id = 14, _ha_sticky = true })
+  check("flee #14 from the refuel, builder in: #15 (the mark needs the builder out)", pick(st, C.LGM_INTANK) == 15)
+  st = mkstate({ kind = "flee_to_base", mx = 100, my = 85, target_id = 14, _ha_sticky = true })
+  check("flee #14 from the refuel, builder dead: #15", pick(st, C.LGM_DEAD) == 15)
+end
+print("10. chain refuel -> flee -> flee, then the builder comes back")
+do
+  local g = refuel_goal(14)
+  for i = 1, 4 do
+    local st = mkstate(g)
+    local id, b = pick(st, C.LGM_MOVING)
+    check("step " .. i .. " (" .. g.kind .. "): keeps #14, sticky", id == 14 and st._ha_flee_sticky == true, id)
+    g = { kind = "flee_to_base", mx = b.mx, my = b.my, target_id = id, _ha_sticky = st._ha_flee_sticky or nil }
+  end
+  local st = mkstate(g)
+  check("builder back in the tank: #15", pick(st, C.LGM_INTANK) == 15)
+end
+print("11. no current base")
+do
+  local st = mkstate({ kind = "refuel_at_base", mx = 50, my = 50, target_id = 99 })
+  check("refuel goal on a square with no base, builder out: #15, no sticky",
+        pick(st, C.LGM_MOVING) == 15 and st._ha_flee_sticky == nil)
+  st = mkstate(nil)
+  check("goal nil, builder out: #15, no sticky", pick(st, C.LGM_MOVING) == 15 and st._ha_flee_sticky == nil)
+  st = mkstate({ kind = "explore", mx = 100, my = 85 })
+  check("explore goal on base #14's square, builder out: #15 (cur only for flee / refuel)",
+        pick(st, C.LGM_MOVING) == 15 and st._ha_flee_sticky == nil)
+  BASES[14].owner = "hostile"
+  st = mkstate(refuel_goal(14))
+  check("refuel #14 now hostile, builder out: #15, no sticky",
+        pick(st, C.LGM_MOVING) == 15 and st._ha_flee_sticky == nil)
+  BASES[14].owner = "friendly"
+  -- cur passed, but the goal is not refuel / flee.
+  st = mkstate({ kind = "capture_pill", mx = 1, my = 1 })
+  local _, id = HA.flee_pick(st, W, mkinfo(C.LGM_MOVING), TMX, TMY, false, BASES[15], 15, 60, CANDS, 100, 85)
+  check("cur #14 passed with goal capture_pill, builder out: #15, no sticky",
+        id == 15 and st._ha_flee_sticky == nil, id)
+end
+print("12. knob off")
+do
+  C.HAUL_FLEE_REFUEL_STICKY = false
+  local st = mkstate({ kind = "flee_to_base", mx = 100, my = 85, target_id = 14, _ha_sticky = true })
+  check("flee #14 with the mark, builder out: #15", pick(st, C.LGM_MOVING) == 15)
+  check("  ... no sticky mark", st._ha_flee_sticky == nil)
+  C.HAUL_FLEE_REFUEL_STICKY = true
+end
+print("13. the mark resets on each call")
+do
+  local st = mkstate(refuel_goal(14))
+  pick(st, C.LGM_MOVING)
+  check("first call: sticky", st._ha_flee_sticky == true)
+  pick(st, C.LGM_INTANK)
+  check("second call, builder in: mark cleared", st._ha_flee_sticky == nil)
+end
+print("14. HAUL_FLEE_BASE log")
+do
+  for i = #LOG, 1, -1 do LOG[i] = nil end
+  local st = mkstate(refuel_goal(14))
+  pick(st, C.LGM_MOVING)
+  check("sticky pick logs kept=sticky",
+        count_log("^HAUL_FLEE_BASE t=%d+ pick=#14@%(100,85%) .* kept=sticky n=2$") == 1, LOG[1])
+  pick(st, C.LGM_MOVING); pick(st, C.LGM_MOVING)
+  check("same pick again: no new line", #LOG == 1, #LOG)
+  pick(st, C.LGM_INTANK)
+  check("builder in: a new line, pick #15, kept=false",
+        #LOG == 2 and LOG[2]:find("pick=#15@%(106,100%)") ~= nil and LOG[2]:find("kept=false n=2$") ~= nil, LOG[2])
+  pick(st, C.LGM_MOVING)
+  check("builder out again: a 3rd line, sticky", #LOG == 3 and LOG[3]:find("kept=sticky") ~= nil, LOG[3])
+  check("note: haul_flee{#14 ... sticky}",
+        st._ha_flee_note:find("^ haul_flee{#14 route=2 enemy=%d+ pills=%d+ sticky}$") ~= nil, st._ha_flee_note)
+  local st2 = mkstate(refuel_goal(15))
+  pick(st2, C.LGM_MOVING)
+  check("refuel #15 (already the best), builder out: sticky mark, note sticky",
+        st2._ha_flee_sticky == true and st2._ha_flee_note:find(" sticky}$") ~= nil, st2._ha_flee_note)
+end
+print("15. C_NAMES")
+do
+  local ok = false
+  for _, n in ipairs(require("pool_render").C_NAMES) do
+    if n == "HAUL_FLEE_REFUEL_STICKY" then ok = true end
+  end
+  check("pool_render C_NAMES lists HAUL_FLEE_REFUEL_STICKY", ok)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
