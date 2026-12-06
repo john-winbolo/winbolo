@@ -1696,6 +1696,22 @@ M.HAUL_AVOID_COVER = true
 -- under the fire of pill #1. It flipped 8 times, never left, armour 10 -> 0.
 -- Log: HAUL_FLEE_BASE "sticky". false = the old pick. KEEL / MAST: false.
 M.HAUL_FLEE_REFUEL_STICKY = true
+-- HAUL_LOW_TREES_NO_ENGAGE (Andrew, 2026-12-06, HELM): "engaging without
+-- enough trees to panic build is stupid choice". A pill aboard, fewer trees
+-- than one pill place (PILL_PLACE_TREE_COST) and a visible enemy tank within
+-- the panic build range (OFF_BUILD_THREAT_RANGE, Euclidean squares) =
+--   * the haul fires (goals.lua haul_flee_eval, level at least 0.25):
+--     take_cover bids its haul floor and the flee is injected;
+--   * every attack_tank pool row is rejected (a human's order is kept);
+--   * the haul take_cover row and the flee_to_base row enter with no switch
+--     and no commitment (hyst=none:low_trees; history still applies).
+-- With PILL_PLACE_TREE_COST trees or more nothing changes. Debug session
+-- 20261206_140605_1_shakedown_chew bot1 t=20447: carry 1, trees 3, tank #2 at
+-- 5.3; attack_tank 61.3 beat the haul take_cover 122.7 (base 10 + switch 30 +
+-- commitment 75 + history); the in-combat guard drop then set place_pill and
+-- the place gate refused it (trees 3/4). Log: HAUL_LOW_TREES. false = the
+-- old rule. KEEL / MAST: false.
+M.HAUL_LOW_TREES_NO_ENGAGE = true
 -- KILL_LGM_STUCK / HAUL_STUCK_UNDER_FIRE / KILL_LGM_LOS_BASES (Andrew,
 -- 2026-12-05, HELM). Debug session 20261205_213607_4_shakedown_bcb bot1
 -- t=85498..85640: 2 pills aboard, builder in tank, kill_lgm on a builder 3
@@ -10346,6 +10362,8 @@ M.PRESETS = {
     HAUL_AVOID_COVER = false,
     -- 2026-12-06: the haul flee re-chose its base with the builder out on a job (old rule).
     HAUL_FLEE_REFUEL_STICKY = false,
+    -- 2026-12-06: a pill aboard with too few trees for a panic place could still engage a close tank (old rule).
+    HAUL_LOW_TREES_NO_ENGAGE = false,
     -- 2026-12-05: no kill_lgm stuck drop, no stuck-under-fire haul, bases not in kill_lgm LOS (old rules).
     KILL_LGM_STUCK = false,
     HAUL_STUCK_UNDER_FIRE = false,
@@ -10993,6 +11011,7 @@ M.PRESETS.mast = {
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
   HAUL_AVOID_COVER                  = false,  -- 2.2.1: hauling with no builder took any goal; flee to the cheapest base
   HAUL_FLEE_REFUEL_STICKY           = false,  -- 2.2.1: the haul flee did not keep the refuel base
+  HAUL_LOW_TREES_NO_ENGAGE          = false,  -- 2.2.1: carry with < 4 trees could engage a close tank
   KILL_LGM_STUCK                    = false,  -- 2.2.1: kill_lgm had no stuck drop
   HAUL_STUCK_UNDER_FIRE             = false,  -- 2.2.1: still + shot with pills aboard did not haul
   KILL_LGM_LOS_BASES                = false,  -- 2.2.1: kill_lgm's LOS test ignored bases

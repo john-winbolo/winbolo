@@ -9344,7 +9344,9 @@ end
 -- 200-local limit.
 M.HA = require("haul_avoid")
 
-local function haul_flee_eval(state, info, tmx, tmy, world)
+-- The haul ladder without the HAUL_LOW_TREES_NO_ENGAGE trigger; on M, not a
+-- local (main chunk at the 200-local limit). Callers use haul_flee_eval.
+function M.haul_flee_core(state, info, tmx, tmy, world)
   local h = {
     level = 0,
     mode_ok = (C.CRITICAL_FLEE_ENABLED == "no_builder_and_carrying_only"),
@@ -9535,7 +9537,85 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
   if C.HAUL_SHELL_SPLIT then M.haul_shell_log(state, h, state.goal, info, tmx, tmy) end
   return h
 end
+
+-- HAUL_LOW_TREES_NO_ENGAGE (Andrew, 2026-12-06): pill aboard, fewer trees
+-- than one pill place (PILL_PLACE_TREE_COST), and a visible enemy tank within
+-- the panic build range (OFF_BUILD_THREAT_RANGE, Euclidean squares). The
+-- panic build cannot happen, so a fight risks the pill for nothing.
+-- Returns the nearest such tank and its distance, or nil.
+function M.haul_low_trees(state, info, tmx, tmy)
+  if not C.HAUL_LOW_TREES_NO_ENGAGE then return nil end
+  if (info.carried_pills or 0) < 1 then return nil end
+  if (info.trees or 0) >= (C.PILL_PLACE_TREE_COST or 4) then return nil end
+  local ets = state.perc and state.perc.enemy_tanks
+  if not ets then return nil end
+  local r = C.OFF_BUILD_THREAT_RANGE or 8
+  local best, bd = nil, math.huge
+  for _, et in ipairs(ets) do
+    if et.mx and et.my and not attack.peace_spared(state, et.id) then
+      local d = U.edist(tmx, tmy, et.mx, et.my)
+      if d <= r and d < bd then best, bd = et, d end
+    end
+  end
+  return best, best and bd or nil
+end
+
+-- The ladder plus HAUL_LOW_TREES_NO_ENGAGE: the rule fires the haul (level
+-- at least 0.25), so take_cover bids its haul floor and the flee is injected.
+-- Edge-triggered HAUL_LOW_TREES line when the tank id changes.
+local function haul_flee_eval(state, info, tmx, tmy, world)
+  local h = M.haul_flee_core(state, info, tmx, tmy, world)
+  local et, d = M.haul_low_trees(state, info, tmx, tmy)
+  if et then
+    if h.level < 0.25 then h.level = 0.25 end
+    h.low_trees, h.low_trees_id = d, et.id
+    h.triggered = true
+  end
+  local key = et and tostring(et.id) or nil
+  if key ~= state._haul_low_trees_key then
+    state._haul_low_trees_key = key
+    print2(string.format("HAUL_LOW_TREES t=%d tank=%s d=%s trees=%d need=%d carry=%d at=(%d,%d)",
+      state.tick or 0, key or "none", d and string.format("%.1f", d) or "-",
+      info.trees or 0, C.PILL_PLACE_TREE_COST or 4, info.carried_pills or 0, tmx or -1, tmy or -1))
+  end
+  return h
+end
 M.haul_flee_eval = haul_flee_eval   -- test_haul_keep_lgm_kill.lua
+
+-- HAUL_LOW_TREES_NO_ENGAGE pool pass (goal_selection, after the
+-- HAUL_AVOID_COVER pass): while M.haul_low_trees holds, every attack_tank
+-- row goes to the reject sentinel (a human's order is kept), and
+-- state._haul_lt_tick marks this tick for the hysteresis waiver
+-- (M.haul_lt_escape). Debug session 20261206_140605_1_shakedown_chew bot1
+-- t=20447: carry 1, trees 3, tank #2 at 5.3; attack_tank 61.3 (no
+-- hysteresis) beat the haul take_cover 122.7 (base 10 + switch 30 +
+-- commitment 75 + history).
+function M.low_trees_pool_pass(state, info, tmx, tmy, pool)
+  local et, d = M.haul_low_trees(state, info, tmx, tmy)
+  if not et then return end
+  state._haul_lt_tick = state.tick
+  for _, c in ipairs(pool) do
+    local g = c.goal
+    if g and g.kind == "attack_tank" and not g._ordered then
+      c.cost = C.POOL_REJECT_COST or 1e30
+      c._low_trees_reject = true
+      c.desc = (c.desc or "") .. string.format(
+        " REJECT haul_low_trees{trees %d < %d, tank#%s d=%.1f <= %d}",
+        info.trees or 0, C.PILL_PLACE_TREE_COST or 4, tostring(et.id), d,
+        C.OFF_BUILD_THREAT_RANGE or 8)
+    end
+  end
+end
+-- Is pool row goal g an escape row that enters free under the rule? The
+-- flee_to_base row, and a take_cover row that fired on its haul trigger
+-- (prefix match: _tc_trigger picks up a "_holding" suffix).
+function M.haul_lt_escape(state, g)
+  if not (g and state._haul_lt_tick ~= nil and state._haul_lt_tick == state.tick) then
+    return false
+  end
+  if g.kind == "flee_to_base" then return true end
+  return g.kind == "take_cover" and (g._tc_trigger or ""):sub(1, 4) == "haul"
+end
 
 -- Standable for a TANK: the terrain a take_cover tile is allowed to be.
 -- Mirrors the pathfinder's wall/deepsea table (brain_pathfinder.c) plus the
@@ -10160,7 +10240,10 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
     cost_str = string.format(
       "HAUL_FLOOR{%.0f} (carry=%d man=%s level=%.2f trigger=%s)",
       cost, haul.carry, tostring(haul.man), haul.level,
-      haul.tank_engaging and string.format("tank_engaging d=%.1f<=%.1f",
+      haul.low_trees and string.format("low_trees %d<%d tank#%s d=%.1f<=%d (HAUL_LOW_TREES_NO_ENGAGE)",
+           info.trees or 0, C.PILL_PLACE_TREE_COST or 4, tostring(haul.low_trees_id),
+           haul.low_trees, C.OFF_BUILD_THREAT_RANGE or 8)
+      or haul.tank_engaging and string.format("tank_engaging d=%.1f<=%.1f",
                                            haul.tank_dist or -1, haul.range or 0)
       or haul.split_shell and string.format("shell %s %s armour %d%s (HAUL_SHELL_SPLIT)",
            haul.split_shell, tostring(haul.shell_src), info.armour or -1,
@@ -21250,6 +21333,9 @@ local function goal_selection(state, world, info, quiet)
     -- reject sentinel, like the STAY_AREA pass. refuel / flee / take_cover
     -- and the other escape or protect kinds are exempt (M.HA.EXEMPT).
     if C.HAUL_AVOID_COVER then M.HA.pool_pass(state, world, info, pool) end
+    -- HAUL_LOW_TREES_NO_ENGAGE: pill aboard, too few trees for a panic place,
+    -- enemy tank close: no attack_tank row (M.low_trees_pool_pass).
+    M.low_trees_pool_pass(state, info, tmx, tmy, pool)
 
     -- ── Pin REJECT sentinels ──
     -- A rejected row's cost is a DISPLAY sentinel (1e30), not a score. Running
@@ -21631,6 +21717,16 @@ local function goal_selection(state, world, info, quiet)
           c._escape_no_hyst = true
           goto continue_hyst
         end
+      end
+      -- HAUL_LOW_TREES_NO_ENGAGE: the haul take_cover and the flee enter
+      -- free (switch 0, commitment 0; history still applies). Same
+      -- asymmetry as the rules above: once one is the goal, others pay.
+      if M.haul_lt_escape(state, c.goal) then
+        c.hysteresis  = "none:low_trees"
+        c.switch_flat = 0
+        c.commit_val  = 0
+        c._low_trees_no_hyst = true
+        goto continue_hyst
       end
       if HAUL_SETUP_SUB and c.goal.kind == "take_cover"
          and (c.goal._tc_trigger or ""):sub(1, 4) == "haul" then
