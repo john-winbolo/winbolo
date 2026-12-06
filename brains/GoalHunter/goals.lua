@@ -2221,13 +2221,19 @@ end
 -- closer pair (mdist); then the lower friendly id, then the lower hostile id.
 -- Knob off: the first qualifying pair, as before. The pick is logged once per
 -- change (PILL_WAR_PICK; world._pwz_pick holds the last "f/h").
-local function detect_pill_war_zone(world)
+-- C.PILL_WAR_NEAR_TANK (Andrew, 2026-12-06): tmx, tmy = our tank square
+-- (optional). With the knob on and a tank square, the by-need order is
+-- support, then the straight-line distance from the tank square to the pair
+-- midpoint (the returned mx, my), then the pair distance, then the ids.
+-- nil tank or knob off: the old order.
+local function detect_pill_war_zone(world, tmx, tmy)
   local real = C.PILL_WAR_REAL == true
   local by_need = C.PILL_WAR_BY_NEED == true
+  local near = C.PILL_WAR_NEAR_TANK == true and tmx ~= nil and tmy ~= nil
   local now = world.tick or 0
   local win = C.PILL_WAR_SHOT_TICKS or 9000
   local R = C.PILL_FIRE_RANGE
-  local b_fp, b_hp, b_fi, b_hi, b_sup, b_d
+  local b_fp, b_hp, b_fi, b_hi, b_sup, b_d, b_td2
   for fi, fp in pairs(world.pills) do
     if fp.owner == "friendly" and fp.health > 0 then
       local sup = nil   -- friendly support count, worked out on first use
@@ -2254,11 +2260,19 @@ local function detect_pill_war_zone(world)
                 end
               end
             end
+            -- Tank to pair midpoint, squared (0 = no tank term: old order).
+            local td2 = 0
+            if near then
+              local ex = math.floor((fp.mx + hp.mx) / 2 + 0.5) - tmx
+              local ey = math.floor((fp.my + hp.my) / 2 + 0.5) - tmy
+              td2 = ex * ex + ey * ey
+            end
             if not b_fp or sup < b_sup
-               or (sup == b_sup and (d < b_d
+               or (sup == b_sup and (td2 < b_td2
+                   or (td2 == b_td2 and (d < b_d
                    or (d == b_d and (fi < b_fi
-                       or (fi == b_fi and hi < b_hi))))) then
-              b_fp, b_hp, b_fi, b_hi, b_sup, b_d = fp, hp, fi, hi, sup, d
+                       or (fi == b_fi and hi < b_hi))))))) then
+              b_fp, b_hp, b_fi, b_hi, b_sup, b_d, b_td2 = fp, hp, fi, hi, sup, d, td2
             end
           end
         end
@@ -2273,8 +2287,10 @@ local function detect_pill_war_zone(world)
   local my = math.floor((b_fp.my + b_hp.my) / 2 + 0.5)
   local key = b_fi .. "/" .. b_hi
   if world._pwz_pick ~= key then
-    print2(string.format("PILL_WAR_PICK t=%d pair=#%s mid=(%d,%d) support=%d dist=%d was=#%s",
-      now, key, mx, my, b_sup, b_d, tostring(world._pwz_pick or "-")))
+    print2(string.format("PILL_WAR_PICK t=%d pair=#%s mid=(%d,%d) support=%d dist=%d tank_dist=%s was=#%s",
+      now, key, mx, my, b_sup, b_d,
+      near and string.format("%.1f", math.sqrt(b_td2)) or "-",
+      tostring(world._pwz_pick or "-")))
     world._pwz_pick = key
   end
   return mx, my, b_fp, b_hp
@@ -2978,6 +2994,7 @@ end
 -- C.LONG_BUILD_TERMS: the enm / fcov / sea terms of a regular long build
 -- (longbuild.lua). On M for the same reason.
 M.lb = require("longbuild")
+M.sp = require("sea_penalty")   -- C.PLACE_DEEP_SEA_PENALTY (Andrew, 2026-12-06)
 function M.enemy_reach(world, cx, cy, with_bases)
   local r = (C.PILLBOX_RANGE_WU or 2048) / 256
   local r2 = r * r
@@ -3631,7 +3648,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
 
   -- 1. Pill war zone (wz_mx is also the war-zone term's centre, so it is
   --    looked up even when the turtle home already holds the centre)
-  local wz_mx, wz_my = detect_pill_war_zone(world)
+  local wz_mx, wz_my = detect_pill_war_zone(world, tmx, tmy)
   if wz_mx and not search_mx then
     search_mx, search_my = wz_mx, wz_my
     search_reason = "pill_war"
@@ -3897,6 +3914,10 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- context (row prefix sums). No R / urgency gate, so a harvest re-score
   -- needs no pinned gate. Knob off: nil, and score_cell is the old one.
   if C.PLACE_SUPPORT_TERMS and not turtle then fnt.pst = M.lb.place_ctx() end
+  -- C.PLACE_DEEP_SEA_PENALTY (Andrew, 2026-12-06): the per-map sea term
+  -- cache (sea_penalty.lua); score_cell adds it on the same squares as the
+  -- dead term. On fnt: score_cell is at its upvalue cap. Knob off: nil.
+  if C.PLACE_DEEP_SEA_PENALTY and not turtle then fnt.dsp = M.sp.ctx(world, info) end
   -- C.PLACE_ALARM_SUPPORT (Andrew, 2026-12-05): a friendly pill with its
   -- defend alarm ON this replan (state._alarm_sup, eval_defend_pill_alarm,
   -- same tick), we carry a pill (actionable) and the build is not urgent:
@@ -4039,9 +4060,12 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           score = score + sc_center
         end
 
-        -- 2. Base defense need
+        -- 2. Base defense need. C.PLACE_DEFENSE_NEED_RADIUS (Andrew,
+        --    2026-12-06): friendly pills counted within this radius
+        --    (Manhattan, count_pills_near); nil = STRATEGIC_PLACE_DEFENSE_RADIUS.
         do
-          local base_pill_count = count_pills_near(world, cx, cy, C.STRATEGIC_PLACE_DEFENSE_RADIUS, "friendly")
+          local base_pill_count = count_pills_near(world, cx, cy,
+            C.PLACE_DEFENSE_NEED_RADIUS or C.STRATEGIC_PLACE_DEFENSE_RADIUS, "friendly")
           if base_pill_count < 2 then
             sc2 = w_undef * (2 - base_pill_count)
             score = score + sc2
@@ -4250,6 +4274,15 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           score = score + p_dead + p_fpk
         end
 
+        -- 17b. C.PLACE_DEEP_SEA_PENALTY: sea = -MAX x (MIN/MAX)^((d-1)/(R-1)),
+        --      d = distance to the nearest deep sea within R; 0 near a base or
+        --      a start (sea_penalty.lua). Same squares as 17; adds to dead.
+        local p_sea, p_sea_d, p_sea_ex
+        if fnt.dsp and not deep and not pair2 then
+          p_sea, p_sea_d, p_sea_ex = M.sp.at(fnt.dsp, cx, cy)
+          score = score + p_sea
+        end
+
         -- 18. C.PLACE_ALARM_SUPPORT: + ATTACKER_BONUS when the alarm's
         --     attacking tank is within PILL_FIRE_RANGE (Euclidean) of the tile.
         local sc_als = nil
@@ -4293,6 +4326,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           nt_lost = nt_lost, nt_e = nt_e, nt_d = nt_d,
           lng_enm = l_enm, lng_fcov = l_fcov, lng_sea = l_sea,
           p_dead = p_dead, p_fpk = p_fpk,
+          p_sea = p_sea, p_sea_d = p_sea_d, p_sea_ex = p_sea_ex,
         }
         all_cands[#all_cands + 1] = row
         if als then row.sc_als = sc_als; als.n = als.n + 1 end
@@ -4737,7 +4771,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
       for i = 1, math.min(5, #all_cands) do
         local c = all_cands[i]
         L[i] = string.format(
-          "#%d (%d,%d) score=%.1f cat=%s sc1=%.0f sc2=%.0f sc3=%.0f sc4=%.0f sc5=%.0f sc6=%.0f sc7=%.1f sc8=%.0f sc9=%.0f sc10=%.0f sc11=%.0f sc12=%.0f sc13=%.0f sc_center=%.0f ebase=%.0f depth=%.0f l_enm=%s l_fcov=%s l_sea=%s rch=%.0f dead=%s fpocket=%s ally=%s",
+          "#%d (%d,%d) score=%.1f cat=%s sc1=%.0f sc2=%.0f sc3=%.0f sc4=%.0f sc5=%.0f sc6=%.0f sc7=%.1f sc8=%.0f sc9=%.0f sc10=%.0f sc11=%.0f sc12=%.0f sc13=%.0f sc_center=%.0f ebase=%.0f depth=%.0f l_enm=%s l_fcov=%s l_sea=%s rch=%.0f dead=%s fpocket=%s sea=%s ally=%s",
           i, c.mx, c.my, c.score, c.cat, c.sc1, c.sc2, c.sc3, c.sc4, c.sc5, c.sc6, c.sc7,
           c.sc8, c.sc9, c.sc10, c.sc11 or 0, c.sc12 or 0, c.sc13 or 0, c.sc_center or 0,
           c.sc_ebase or 0, c.sc_depth or 0,
@@ -4747,6 +4781,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           c.sc_rch or 0,
           c.p_dead and string.format("%.1f", c.p_dead) or "-",
           c.p_fpk and string.format("%.1f", c.p_fpk) or "-",
+          M.sp.fmt(c),
           c.sc_ally and string.format("%.0f%s", c.sc_ally, c.ally_pn and ("(p" .. c.ally_pn .. ")") or "") or "-")
       end
       -- C.PLACE_YIELD_TO_CLOSER_ALLY: which allies term 19 used, how many
@@ -4787,7 +4822,9 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         -- (its parts are in the lng{} detail below).
         c.lng_enm and string.format(" + lng{%.0f}", c.lng_enm + c.lng_fcov + c.lng_sea) or "",
         -- C.PLACE_SUPPORT_TERMS: dead cover + forest pocket, when they applied.
-        c.p_dead and string.format(" + dead{%.1f} + fpocket{%.1f}", c.p_dead, c.p_fpk) or "",
+        (c.p_dead and string.format(" + dead{%.1f} + fpocket{%.1f}", c.p_dead, c.p_fpk) or "")
+        -- C.PLACE_DEEP_SEA_PENALTY: the sea term and its distance, when it applied.
+        .. (c.p_sea and (" + sea{" .. M.sp.fmt(c) .. "}") or ""),
         c.sc_ebase or 0, c.sc_depth or 0, c.sc_rch or 0,
         -- PLACE_ENEMY_REACH: how rch was built (weight x targets in range).
         C.PLACE_ENEMY_REACH ~= 0 and string.format("  rch{%g x (%d hostile pills + %d hostile bases) within %.1f euclid%s}",
@@ -5266,7 +5303,7 @@ function M.get_strategic_place_heatmap(state, world, info)
     end
   end
 
-  local wz_mx, wz_my = detect_pill_war_zone(world)
+  local wz_mx, wz_my = detect_pill_war_zone(world, tmx, tmy)
   if wz_mx and not search_mx then
     search_mx, search_my = wz_mx, wz_my
     search_reason = "pill_war"
@@ -5340,6 +5377,8 @@ function M.get_strategic_place_heatmap(state, world, info)
   local hm_lng = C.LONG_BUILD_TERMS and state._lng_gate and M.lb.ctx(state, world) or nil
   -- C.PLACE_SUPPORT_TERMS: dead / fpocket, the eval scan's gate (not turtle).
   local hm_pst = C.PLACE_SUPPORT_TERMS and not turtle and M.lb.place_ctx() or nil
+  -- C.PLACE_DEEP_SEA_PENALTY: the same per-map cache as the eval scan.
+  local hm_dsp = C.PLACE_DEEP_SEA_PENALTY and not turtle and M.sp.ctx(world, info) or nil
   -- C.PLACE_ALARM_SUPPORT: the disc the last real scan used (state._als_box,
   -- nil when it had none); a box older than 50 ticks is not shown.
   -- C.PLACE_YIELD_TO_CLOSER_ALLY: term 19 (matches the eval scan, which
@@ -5390,7 +5429,9 @@ function M.get_strategic_place_heatmap(state, world, info)
         end
 
         do
-          local bpc = count_pills_near(world, cx, cy, C.STRATEGIC_PLACE_DEFENSE_RADIUS, "friendly")
+          -- C.PLACE_DEFENSE_NEED_RADIUS: as the eval scan's sc2.
+          local bpc = count_pills_near(world, cx, cy,
+            C.PLACE_DEFENSE_NEED_RADIUS or C.STRATEGIC_PLACE_DEFENSE_RADIUS, "friendly")
           if bpc < 2 then score = score + w_undef * (2 - bpc) end
         end
 
@@ -5519,6 +5560,10 @@ function M.get_strategic_place_heatmap(state, world, info)
         if hm_pst and not deep and not pair2 then
           local p_dead, p_fpk = M.lb.place_terms(hm_pst, cx, cy)
           score = score + p_dead + p_fpk
+        end
+        -- 17b. C.PLACE_DEEP_SEA_PENALTY: sea (matches the eval scan).
+        if hm_dsp and not deep and not pair2 then
+          score = score + M.sp.at(hm_dsp, cx, cy)
         end
         -- 18. C.PLACE_ALARM_SUPPORT: attacker bonus (matches the eval scan).
         if hm_als and hm_als.ex

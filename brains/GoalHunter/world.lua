@@ -313,8 +313,35 @@ local function note_eng_hit(p, info, tick, lost)
 end
 M.note_eng_hit = note_eng_hit   -- unit tests
 
+-- The map's live player start squares: info.gameinfo.starts = { x1, y1,
+-- x2, y2, ... } (braincore.c; map squares, the same space as the bases').
+-- world.starts = { { mx =, my = }, ... }, rebuilt only when the list
+-- changes. nil from an engine that predates it. (Andrew, 2026-12-06: the
+-- placement sea term exempts squares near a start.)
+local function note_starts(world, info)
+  local g = info.gameinfo
+  local s = g and g.starts
+  if s == nil then world.starts = nil; return end
+  local cur = world.starts
+  local n = math.floor(#s / 2)
+  local same = cur ~= nil and #cur == n
+  if same then
+    for i = 1, n do
+      local e = cur[i]
+      if e.mx ~= s[2 * i - 1] or e.my ~= s[2 * i] then same = false; break end
+    end
+  end
+  if not same then
+    local list = {}
+    for i = 1, n do list[i] = { mx = s[2 * i - 1], my = s[2 * i] } end
+    world.starts = list
+  end
+end
+M._note_starts = note_starts   -- unit tests
+
 function M.update(world, info, tick)
   world.tick = tick  -- store for staleness reporting
+  note_starts(world, info)
   -- C.PLACE_ALLY_PENDING_AS_PILL: a placement scan killed part way (budget)
   -- can leave its pending pills in world.pills; take them out here.
   if world._ppv then require("place_pending").clear(world) end

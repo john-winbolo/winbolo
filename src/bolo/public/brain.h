@@ -321,6 +321,10 @@ typedef struct
 /* This header file describes Bolo BrainInfo structure version 3 */
 #define CURRENT_BRAININFO_VERSION 3
 
+/* Room for the map's start squares in BrainInfo (num_starts, start_x,
+ * start_y). Equal to MAX_STARTS (types.h); brain_data.c checks it. */
+#define BRAIN_MAX_STARTS 16
+
 enum { BRAIN_OPEN=0, BRAIN_CLOSE, BRAIN_THINK, BRAIN_MENU=200 };
 
 typedef struct
@@ -494,6 +498,16 @@ typedef struct
 	// hears a sound's side and rough distance; off, only near or far. A
 	// brain reads it to hear no more than a human would. Appended.
 	BYTE    positional_sound;
+
+	// The map's player start squares, live ones only, in start-number
+	// order: start_x[i], start_y[i] for i < num_starts. Map squares, the
+	// same space as the bases' squares (both come from the loaded map and
+	// move together when it is centred). 0 starts before the map arrives.
+	// brain_data.c fills them once per tick. Appended, like everything else
+	// here (Andrew, 2026-12-06: placement exempts squares near a start).
+	BYTE    num_starts;
+	BYTE    start_x[BRAIN_MAX_STARTS];
+	BYTE    start_y[BRAIN_MAX_STARTS];
 
 	} BrainInfo;
 

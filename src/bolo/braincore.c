@@ -965,6 +965,29 @@ void brainCorePushInfo(lua_State *L, const BrainInfo *info) {
     /* The lobby's positional sound option, as a human player's client has
      * it: off, a human hears only near or far of each sound (no side). */
     lua_pushboolean(L, info->positional_sound);           lua_setfield(L, -2, "positional_sound");
+    /* The map's live start squares: gameinfo.starts = { x1, y1, x2, y2,
+     * ... } (map squares, as the bases'). A persistent table, overwritten
+     * in place; slots past the count are cleared. */
+    {
+      int i;
+      int n = info->num_starts;
+      if (n > BRAIN_MAX_STARTS) n = BRAIN_MAX_STARTS;
+      lua_getfield(L, -1, "starts");
+      if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        lua_createtable(L, 2 * BRAIN_MAX_STARTS, 0);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, -3, "starts");
+      }
+      for (i = 0; i < n; i++) {
+        lua_pushinteger(L, info->start_x[i]); lua_rawseti(L, -2, 2 * i + 1);
+        lua_pushinteger(L, info->start_y[i]); lua_rawseti(L, -2, 2 * i + 2);
+      }
+      for (i = 2 * n + 1; i <= 2 * BRAIN_MAX_STARTS; i++) {
+        lua_pushnil(L); lua_rawseti(L, -2, i);
+      }
+      lua_pop(L, 1);
+    }
     lua_pop(L, 1);
   }
 
