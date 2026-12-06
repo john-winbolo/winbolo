@@ -3,12 +3,13 @@
 -- C.BASE_SHIELD_V2_SCHED (G2), C.BASE_SHIELD_V2_STAY (G3), the angry-pill
 -- start gate (BASE_SHIELD_ANGRY_SKIP) and C.WSIM_PILL_COOLDOWN_STEP (G4).
 --   1. hits per square: full wall 5, half wall life - n, unknown 1, forest 1;
---      repair after hit 3 or at an unknown half wall.
+--      repair after hit 4 (iv >= 50; else 3) or at an unknown half wall.
 --   2. track: fire gaps make the measured interval; a landing on the wall
 --      adds one hit; the measured interval beats the anger model.
 --   3. gate: repair only with interval >= 45, stepping on 1-2 gt after a
 --      landing on the wall; build when exposed 1-2 gt after a tank landing.
---   4. farm_ok: one trip, only right after work, (trip+44+20)/I <= 3 hits.
+--   4. farm_ok: one harvest trip per gap, only when it ends before the
+--      next repair walk (repair_due); 4b. sustain harvests under the target.
 --   5. bsv2_sustain: hold when knocked off the park point; builder dead.
 --   6. verdict rows; hold_fire.
 --   7. start gate: calm pill starts; angry pill skips (logged, base
@@ -292,6 +293,17 @@ do
   S.v2.iv = 30
   local okq, whyq = V2.gate(st, w, info, S, W, "build", 1150, X)
   check("quiet but walk + 35 > iv 30: wait", not okq and (whyq or ""):find("quiet") ~= nil, whyq)
+  -- no fire seen yet, tank exposed: a build waits up to one interval from
+  -- the loop start (t0) for the first fire (c_far Dec 6: man shot on the
+  -- wall square by the pill's first shell)
+  S.v2 = { land = {}, iv = 100, t0 = 1000 }
+  local okf, whyf = V2.gate(st, w, info, S, W, "build", 1050, X)
+  check("no fire yet, 50 gt into the loop: wait for the first fire",
+        not okf and (whyf or ""):find("^first_fire") ~= nil, whyf)
+  check("no fire yet, one interval passed: build goes", V2.gate(st, w, info, S, W, "build", 1100, X))
+  check("no fire yet: a repair is not held", V2.gate(st, w, info, S, W, "repair", 1050, X))
+  S.v2.t0 = nil
+  check("no loop start known: build goes", V2.gate(st, w, info, S, W, "build", 1050, X))
 end
 
 print("3b. track: a seen tank hit")
@@ -329,25 +341,95 @@ do
   check("goal change: loop ends", st._bss == nil and count_log("why=goal=explore") == 1, LOG[#LOG])
 end
 
-print("4. farm_ok")
+print("4. farm_ok: a harvest trip in the gap before the next repair")
 reset()
 do
   local st, w, info, S = mk()
   TER[WK] = C.T_BUILDING
-  S.v2 = { land = {}, iv = 100, farm_trips = 0, work_back = 995 }
   local fc = { mx = TX + 3, my = TY }
-  local trip = 2 * V2.walk_gt(info.tankx / 256, info.tanky / 256, fc.mx, fc.my)
-  local ok, why = V2.farm_ok(st, S, info, fc, 1000, X)
-  local hits = math.ceil((trip + 44 + 20) / 100)
-  check(string.format("iv 100, trip %d: %d hit(s) <= 3, < 5 left: ok", trip, hits), ok, why)
-  ok, why = V2.farm_ok(st, S, info, fc, 1020, X)
-  check("25 gt after work: not 'right after'", not ok and why == "not_after_work", why)
-  S.v2.farm_trips = 1
+  local tx, ty = info.tankx / 256, info.tanky / 256
+  local T = 2 * V2.walk_gt(tx, ty, fc.mx, fc.my) + C.BSV2_HARVEST_GT + 20
+  local WR = V2.walk_gt(tx, ty, W.mx, W.my)
+  local function gap_of(due, now) return due + C.BSV2_STEP_ON_LO - WR - now - C.BSV2_FARM_SPARE_GT end
+  print(string.format("  trip %d gt (walk out+back, harvest %d, build 20), repair walk %d gt, spare %d",
+    T, C.BSV2_HARVEST_GT, WR, C.BSV2_FARM_SPARE_GT))
+  -- just repaired: full wall, last landing 990 (hit 4, before the repair)
+  S.v2 = { land = { [WK] = 990 }, iv = 100, f1 = 974, gap_farms = 0 }
+  local due, R, n = V2.repair_due(st, S, info, 1000, X)
+  check("full wall, landing done: due = 990 + 4 x 100 = 1390 (hit 4 of 4, n 0)",
+        due == 1390 and R == 4 and n == 0, tostring(due) .. " " .. tostring(n))
+  local ok, why, trip, gap = V2.farm_ok(st, S, info, fc, 1000, X)
+  check(string.format("gap %d >= trip %d: go", gap_of(1390, 1000), T), ok and trip == T
+        and gap == gap_of(1390, 1000), why)
+  -- shell in flight at the full wall: it is hit 1
+  S.v2.land[WK] = 1010
+  due = V2.repair_due(st, S, info, 1000, X)
+  check("full wall, shell in flight (lands 1010): due = 1010 + 3 x 100 = 1310", due == 1310, due)
+  -- one trip per gap
+  S.v2.land[WK] = 990; S.v2.gap_farms = 1
   ok, why = V2.farm_ok(st, S, info, fc, 1000, X)
-  check("second trip: no", not ok and why == "trips", why)
-  S.v2.farm_trips = 0; S.v2.iv = 20
-  ok, why = V2.farm_ok(st, S, info, fc, 1000, X)
-  check("iv 20: too many hits", not ok, why)
+  check("second trip in the same gap: no", not ok and why == "gap_trips", why)
+  S.v2.gap_farms = 0
+  -- half wall after hit 3 (landed 1300): repair due at hit 4 = 1400
+  TER[WK] = C.T_HALFBUILD; V2.hits_tab(st)[WK] = 3
+  S.v2.land[WK] = 1300; S.v2.f1 = 1284
+  due = V2.repair_due(st, S, info, 1310, X)
+  check("hit 3 landed 1300: due 1400", due == 1400, due)
+  ok, why, trip, gap = V2.farm_ok(st, S, info, fc, 1310, X)
+  check(string.format("gap %d < trip %d: no trip (the repair goes first)", gap_of(1400, 1310), T),
+        not ok and why:find("^gap") and gap == gap_of(1400, 1310), why)
+  -- the boundary: the last tick the trip fits
+  local last = 1400 + C.BSV2_STEP_ON_LO - WR - C.BSV2_FARM_SPARE_GT - T
+  V2.hits_tab(st)[WK] = 2; S.v2.land[WK] = 1300   -- due 1300 + 2 x 100 = 1500
+  local lastb = last + 100
+  ok = V2.farm_ok(st, S, info, fc, lastb, X)
+  check(string.format("hit 2, due 1500: go at %d (gap = trip)", lastb), ok)
+  ok = V2.farm_ok(st, S, info, fc, lastb + 1, X)
+  check(string.format("hit 2, due 1500: no at %d (1 gt late)", lastb + 1), not ok)
+  -- hit 4: due now
+  V2.hits_tab(st)[WK] = 4
+  ok, why = V2.farm_ok(st, S, info, fc, 1310, X)
+  check("hit 4 (1 left): no trip", not ok, why)
+  -- short interval: repair after hit 3; hit 2 landed 1000, iv 49 -> due 1049
+  V2.hits_tab(st)[WK] = 2; S.v2.land[WK] = 1000; S.v2.iv = 49; S.v2.f1 = 990
+  due, R = V2.repair_due(st, S, info, 1000, X)
+  check("iv 49: repair at hit 3, due 1049", due == 1049 and R == 3, tostring(due) .. " R" .. tostring(R))
+  ok = V2.farm_ok(st, S, info, fc, 1000, X)
+  check("iv 49: no trip", not ok)
+  -- unknown count: due now
+  V2.hits_tab(st)[WK] = -1; S.v2.iv = 100
+  ok = V2.farm_ok(st, S, info, fc, 1000, X)
+  check("unknown count: no trip", not ok)
+  -- pill quiet (no fire in 3 intervals): no timing
+  V2.hits_tab(st)[WK] = 3; S.v2.f1 = 600
+  ok = V2.farm_ok(st, S, info, fc, 1000, X)
+  check("pill quiet: go", ok)
+end
+
+print("4b. bsv2_sustain: harvest under BSV2_TREE_TARGET")
+reset()
+do
+  local st, w, info, S = mk({ trees = 6 })
+  TER[WK] = C.T_BUILDING
+  TER[TY * 256 + TX + 3] = C.T_FOREST
+  local b = st.builder
+  S.v2 = { land = { [WK] = 990 }, iv = 100, f1 = 974 }
+  B.bsv2_sustain(st, w, info, b, S, 1000, X)
+  check("wall full, trees 6 (>= reserve 3, < target 12): farm", b.bss and b.bss.act == "farm",
+        b.bss and b.bss.act)
+  b.bss = nil; info.trees = C.BSV2_TREE_TARGET
+  B.bsv2_sustain(st, w, info, b, S, 1000, X)
+  check("trees at target: no order", b.bss == nil, b.bss and b.bss.act)
+  b.bss = nil; info.trees = 6
+  TER[WK] = C.T_HALFBUILD; V2.hits_tab(st)[WK] = 4; S.v2.land[WK] = 990
+  B.bsv2_sustain(st, w, info, b, S, 1000, X)
+  check("hit 4 and trees 6: the repair, not the harvest",
+        b.bss and (b.bss.act == "build" or b.bss.act == "hold") and b.bss.act ~= "farm",
+        b.bss and b.bss.act)
+  b.bss = nil
+  st._bss.v2.out_kind = "repair"
+  B.bsv2_sustain(st, w, info, b, S, 1001, X)
+  check("back from a repair: a new gap (gap_farms 0)", S.v2.gap_farms == 0, S.v2.gap_farms)
 end
 
 print("5. bsv2_sustain")

@@ -4,12 +4,14 @@
 --
 -- Layout from the brain's unit tests (brains/GoalHunter):
 --   test_base_shield_close_pill.lua 3: pad (102,131), pill (100,131) straight dist 2, 8 trees, no forest; wall (101,131)
---   Arena change: none
+--   Arena change: a forest patch of 8 squares 2-4 squares from the pad, off the pill's shell
+--   lines and in the clip view, so the harvest trips in the repair gaps show;
+--   the tank starts with 2 trees (one build), so it must harvest more than once
 -- Map: tests/scenario/maps/bsv2_shield_d_straight2.map, open grass 92..160 (its middle is
 -- (126,126), so the loader does not move it), our base at (102,131), and a
 -- one-square spawn pond at (112,134), filled with grass once the tank has
 -- driven off. The script puts down the pill (neutral, 15 armour, calm), the
--- forest, and the tank's stocks: 15 armour, 2 shells, 14 trees, 0 mines.
+-- forest, and the tank's stocks: 15 armour, 2 shells, 2 trees, 0 mines.
 -- The base is kept full (re-asserted every 3 s) and gives 1 armour a give
 -- (base_armour_give 1, classic 5), so the refuel runs about 35 s and the
 -- loop has time to go round. The brain still models the classic give.
@@ -31,10 +33,10 @@
 --   armour   the tank's armour, lowest after the stock and at the end
 --
 -- PASS: a ring wall built (on (101,131)), the tank parked on the pad with a
--- wall up for 10 s or more, 2 or more repairs or rebuilds after the first
--- build, every repair made with 1 hit left on the wall (C.BSV2_REPAIR_AT_HITS 4),
+-- wall up for 10 s or more, 3 or more repairs, every repair made with 1 hit left on the wall (C.BSV2_REPAIR_AT_HITS 4),
 -- one job per builder trip (no road on a ring square, no trip with two
--- jobs, at most 1 trip with no job), no harvest asked (no forest), the builder never died, the tank
+-- jobs, at most 1 trip with no job), 2 or more harvest trips with the wall up (in the repair gaps),
+-- no wall lost to rubble while the tank had trees, the builder never died, the tank
 -- never died before its armour was full, and the armour reached full (40).
 --
 -- Clock: game.tick() counts 100 a second and goes up by 2 a frame (README,
@@ -46,13 +48,14 @@ local ANGRY  = false
 local p0 = 0
 local PAD = { 102, 131 }
 local PILL = { 100, 131 }
-local FORESTS = {  }
+local FORESTS = { { 104, 127 }, { 105, 127 }, { 104, 128 }, { 105, 128 }, { 106, 128 }, { 104, 129 }, { 105, 129 }, { 106, 129 } }
 local WALL = { 101, 131 }          -- the plan's wall square from the unit test, or nil
-local TREES = 14
+local TREES = 2
 local SPAWN = { 112, 134 }
 local ARMOUR0, SHELLS0 = 15, 2
 local FULL = 40
-local FARM_TRIPS = 1             -- C.BSV2_FARM_TRIPS: one harvest trip per shield
+local GAP_HARVESTS = 2           -- harvest trips with a ring wall up (in the repair gaps)
+local MIN_REPAIRS = 3            -- repair cycles in the refuel
 local ANGRY_NEAR = 99            -- the pill is angry from the start (squares from the pad)
 
 local A = { pill_n = nil, stocked = false, filled = false, next_stock = 300,
@@ -62,7 +65,8 @@ local A = { pill_n = nil, stocked = false, filled = false, next_stock = 300,
             arrive = nil, full_at = nil, ring = {}, wall_sq = {}, out_ticks = 0,
             out_near = 0, tank_dead = 0, first_wall = nil,
             rep_late = 0, rep_early = 0, ring_roads = 0,
-            trip = nil, trips = 0, trips_empty = 0, trips_multi = 0, trips_work = 0 }
+            trip = nil, trips = 0, trips_empty = 0, trips_multi = 0, trips_work = 0,
+            gap_harvests = 0, rubble_trees = 0 }
 local REPAIR_LEFT = 1            -- C.BSV2_REPAIR_AT_HITS 4: repair a half wall with 1 hit left
                                  -- (pill interval 100 gt >= BSV2_REPAIR_LATE_MIN_IV 50)
 
@@ -159,7 +163,7 @@ local function ring_wall_up(g)
   return false
 end
 
-local function watch_ring(g, tick)
+local function watch_ring(g, tick, t)
   for dy = -1, 1 do
     for dx = -1, 1 do
       if dx ~= 0 or dy ~= 0 then
@@ -167,7 +171,13 @@ local function watch_ring(g, tick)
         local k = y * 256 + x
         local s = string.format("%d/%d", g.map_tile(x, y) or -1, g.wall_shots(x, y) or 0)
         if A.ring[k] ~= nil and A.ring[k] ~= s then
-          g.log(string.format("BSV2_RING t=%d (%d,%d) %s -> %s", tick, x, y, A.ring[k], s))
+          g.log(string.format("BSV2_RING t=%d (%d,%d) %s -> %s trees=%s", tick, x, y, A.ring[k], s,
+            tostring(t and t.trees)))
+          -- a wall lost to rubble while the tank had trees: a missed repair
+          if s:match("^" .. g.TERRAIN.rubble .. "/") and A.ring[k]:match("^" .. g.TERRAIN.half_building .. "/")
+             and t and not t.dead and (t.trees or 0) > 0 and not A.full_at then
+            A.rubble_trees = A.rubble_trees + 1
+          end
         end
         A.ring[k] = s
       end
@@ -209,7 +219,7 @@ function on_tick(g, tick)
     g.set_pill_armour(A.pill_n, A.angry_low and 14 or 15)
     g.set_pill_speed(A.pill_n, 6)
   end
-  watch_ring(g, tick)
+  watch_ring(g, tick, t)
   if not (A.stocked and t) or t.dead then return end
   if A.min_arm == nil or t.armour < A.min_arm then A.min_arm = t.armour end
   if t.armour > A.max_arm then A.max_arm = t.armour end
@@ -232,14 +242,16 @@ function on_tick(g, tick)
   local near_pad = math.abs(t.mx - PAD[1]) <= 1 and math.abs(t.my - PAD[2]) <= 1
   if b and b.state ~= "in_tank" and b.state ~= "parachuting" and not A.trip and near_pad and not A.full_at
      and not (WANT == "skip" and A.tank_dead > 0) then
-    A.trip = { start = tick, acts = 0 }
+    A.trip = { start = tick, acts = 0, wall_up = A.first_wall ~= nil and ring_wall_up(g), trees0 = t.trees }
   elseif A.trip and (not b or b.state == "in_tank" or b.state == "parachuting") then
     A.trips = A.trips + 1
     if A.trip.acts == 0 then A.trips_empty = A.trips_empty + 1
     elseif A.trip.acts > 1 and not (A.trip.what or ""):match("^trees trees") then
       A.trips_multi = A.trips_multi + 1
     end
-    g.log(string.format("BSV2_TRIP t=%d..%d acts=%d %s", A.trip.start, tick, A.trip.acts, A.trip.what or "-"))
+    if A.trip.wall_up and (A.trip.what or ""):match("^trees") then A.gap_harvests = A.gap_harvests + 1 end
+    g.log(string.format("BSV2_TRIP t=%d..%d acts=%d %s%s trees=%s->%s", A.trip.start, tick, A.trip.acts,
+      A.trip.what or "- ", A.trip.wall_up and "(gap)" or "", tostring(A.trip.trees0), tostring(t.trees)))
     A.trip = nil
   end
   if b and b.state ~= "in_tank" then
@@ -247,7 +259,7 @@ function on_tick(g, tick)
     if math.abs(b.mx - PAD[1]) <= 1 and math.abs(b.my - PAD[2]) <= 1
        and not (WANT == "skip" and A.tank_dead > 0) then A.out_near = A.out_near + 2 end
   end
-  if tick % 1000 == 0 then
+  if tick % 500 == 0 then
     g.log(string.format("BSV2_STATE t=%d tank=(%d,%d) arm=%d sh=%d trees=%d lgm=%s",
       tick, t.mx, t.my, t.armour, t.shells, t.trees, tostring(b and b.state)))
   end
@@ -256,9 +268,9 @@ end
 VERDICT_CHECK = function(g)
   local t = g.tank(p0)
   local arm = t and t.armour or -1
-  local s = string.format("b%d r%d(late%d early%d) h%d dead%d park%d hit%d/%d arm%s>%d trips%d empty%d multi%d road%d",
+  local s = string.format("b%d r%d(late%d early%d) h%d dead%d park%d hit%d/%d arm%s>%d trips%d empty%d multi%d road%d gaph%d rubble%d",
     A.builds, A.repairs, A.rep_late, A.rep_early, A.harvests, A.lgm_dead, A.parked, A.on_tank_pad, A.on_tank,
-    tostring(A.min_arm), A.max_arm, A.trips, A.trips_empty, A.trips_multi, A.ring_roads)
+    tostring(A.min_arm), A.max_arm, A.trips, A.trips_empty, A.trips_multi, A.ring_roads, A.gap_harvests, A.rubble_trees)
   g.log("BSV2_RESULT " .. s .. string.format(" arrive=%s full=%s out=%d near=%d first_wall=%s tank_dead=%d",
     tostring(A.arrive), tostring(A.full_at), A.out_ticks, A.out_near,
     A.first_wall and string.format("(%d,%d)", A.first_wall[1], A.first_wall[2]) or "none", A.tank_dead))
@@ -267,9 +279,10 @@ VERDICT_CHECK = function(g)
     if WALL and not A.wall_sq[WALL[2] * 256 + WALL[1]] then
       return false, string.format("wall not on (%d,%d); ", WALL[1], WALL[2]) .. s end
     if A.parked < 1000 then return false, "not parked behind a wall 10 s; " .. s end
-    if A.repairs + A.builds < 3 then return false, "under 2 repairs/rebuilds; " .. s end
-    if #FORESTS > 0 and A.harvests < FARM_TRIPS then
-      return false, string.format("under %d harvest trip(s); ", FARM_TRIPS) .. s end
+    if A.repairs < MIN_REPAIRS then return false, string.format("under %d repairs; ", MIN_REPAIRS) .. s end
+    if A.gap_harvests < GAP_HARVESTS then
+      return false, string.format("under %d harvest trips in the repair gaps; ", GAP_HARVESTS) .. s end
+    if A.rubble_trees > 0 then return false, "a wall went to rubble while the tank had trees; " .. s end
     if A.lgm_dead > 0 then return false, "builder died; " .. s end
     if A.ring_roads > 0 then return false, "road built on a ring square; " .. s end
     if A.rep_early > 0 then return false, string.format("repair with more than %d hit left; ", REPAIR_LEFT) .. s end

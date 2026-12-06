@@ -9,7 +9,7 @@
 --   C.BASE_SHIELD_V2_SCHED (G2) the builder schedule: hits per wall square,
 --       the measured pill interval, repair after hit 3 in a shell gap, the
 --       depth wall, the first build after a landing on the tank, the tree
---       reserve and the one harvest trip (M.track, M.gate, M.farm_ok).
+--       reserve and the harvest in the repair gaps (M.track, M.gate, M.farm_ok).
 --   C.BASE_SHIELD_V2_STAY  (G3) stay or leave the pad (M.verdict), and no
 --       fire at the shield pill while the loop runs (M.hold_fire).
 --
@@ -505,6 +505,7 @@ end
 function M.track(state, world, info, S, now, x)
   local v = S.v2
   if not v then v = { land = {}, farm_trips = 0 }; S.v2 = v end
+  v.t0 = v.t0 or now
   -- A seen tank hit: the armour dropped while the pill fires. The engine's
   -- landing on the tank, seen the tick it happens (the predicted v.land_tank
   -- can be off by the fire-detect lag). The build gate opens on it.
@@ -607,8 +608,18 @@ end
 -- rebuild). Returns true, or false and the reason.
 function M.gate(state, world, info, S, w, kind, now, x)
   local I = M.interval(state, S, x, now)
-  if not firing(S, I, now) then return true end
   local v = S.v2
+  if not firing(S, I, now) then
+    -- No fire seen yet this shield, the tank in the pill's line: the pill
+    -- may be reloading. Hold a build up to one interval from the loop
+    -- start for the first fire, then time from it (c_far Dec 6: the man
+    -- walked out before the first shot and died on the wall square).
+    if (kind == "build" or kind == "rebuild") and v and not v.f1 and v.t0 and now - v.t0 < I
+       and not M.land_square(S.pill.mx, S.pill.my, info.tankx, info.tanky) then
+      return false, string.format("first_fire wait=%d iv=%d", I - (now - v.t0), I)
+    end
+    return true
+  end
   local tx, ty = info.tankx / 256, info.tanky / 256
   local walk = M.walk_gt(tx, ty, w.mx, w.my)
   local k = w.my * 256 + w.mx
@@ -673,24 +684,56 @@ function M.shield_left(state, S, info)
   return n, k
 end
 
--- One harvest trip from the pad, only right after a build or repair, and
--- only when (trip + BSV2_HARVEST_GT + LGM build time) / interval hits fit:
--- at most BSV2_FARM_MAX_HITS and fewer than the shield's hits left.
+-- The tick the front wall's next repair is due: the landing of hit
+-- repair_at_hits(I) on it (M.needs_repair). L = the latest landing tick on
+-- the square (v.land, set at the fire); n = the hits counted (a half wall
+-- counts the shell in flight at its fire; a full wall counts its first hit
+-- only when seen half, so a shell in flight at a full wall is hit 1).
+-- Returns due, R, n (nil: no front wall).
+function M.repair_due(state, S, info, now, x)
+  local _, k = M.shield_left(state, S, info)
+  if not k then return nil end
+  local I = M.interval(state, S, x, now)
+  local R = M.repair_at_hits(I)
+  local v = S.v2 or {}
+  local L = v.land and v.land[k]
+  local tt = U.ttype(k % 256, floor(k / 256))
+  local n
+  if tt == C.T_HALFBUILD then
+    n = hits_tab(state)[k]
+    if not n or n < 0 then return now, R, -1 end   -- unknown count: due now
+  elseif tt == C.T_BUILDING then
+    n = (L and L > now) and 1 or 0
+  else
+    return now, R, 0                                -- forest front: no repair timing
+  end
+  if n >= R then return now, R, n end
+  return (L or now) + (R - n) * I, R, n
+end
+
+-- C.BASE_SHIELD_V2_SCHED harvest in the gap between wall jobs: up to
+-- BSV2_FARM_TRIPS trips per gap (a gap starts when the builder is back from
+-- a build or repair). The trip (walk out + BSV2_HARVEST_GT + LGM build time
+-- + walk back) must end before the repair walk must start: the repair is
+-- due at M.repair_due; the builder must leave walk_rep before due +
+-- BSV2_STEP_ON_LO; less BSV2_FARM_SPARE_GT. Pill not firing: no timing.
+-- Returns ok, why, and the trip and gap gt.
 function M.farm_ok(state, S, info, fc, now, x)
   local v = S.v2 or {}
-  if (v.farm_trips or 0) >= C.BSV2_FARM_TRIPS then return false, "trips" end
-  if not (v.work_back and now - v.work_back <= C.BSV2_FARM_AFTER_WORK_GT) then
-    return false, "not_after_work"
-  end
+  if (v.gap_farms or 0) >= C.BSV2_FARM_TRIPS then return false, "gap_trips" end
   local I = M.interval(state, S, x, now)
   local tx, ty = info.tankx / 256, info.tanky / 256
-  local trip = 2 * M.walk_gt(tx, ty, fc.mx, fc.my)
-  local hits = math.ceil((trip + C.BSV2_HARVEST_GT + (x.lgm_build_ticks or 20)) / I)
-  local left = M.shield_left(state, S, info)
-  if hits > C.BSV2_FARM_MAX_HITS or hits >= left then
-    return false, string.format("hits=%d left=%d trip=%d iv=%d", hits, left, trip, I)
+  local trip = 2 * M.walk_gt(tx, ty, fc.mx, fc.my) + C.BSV2_HARVEST_GT + (x.lgm_build_ticks or 20)
+  if not firing(S, I, now) then return true, nil, trip, nil end
+  local due, R, n = M.repair_due(state, S, info, now, x)
+  if not due then return true, nil, trip, nil end
+  local _, k = M.shield_left(state, S, info)
+  local walk_rep = M.walk_gt(tx, ty, k % 256, floor(k / 256))
+  local gap = due + C.BSV2_STEP_ON_LO - walk_rep - now - C.BSV2_FARM_SPARE_GT
+  if trip > gap then
+    return false, string.format("gap trip=%d>gap=%d due=%d hit=%d/%d iv=%d", trip, gap, due, n, R, I), trip, gap
   end
-  return true
+  return true, nil, trip, gap
 end
 
 -- ── G3: stay or leave ──
