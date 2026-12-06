@@ -1030,6 +1030,51 @@ int run_view_pill_reveal_full_sync(void) {
                       "record unchanged, so slot 0 waits for a full sync");
     }
 
+    /* A pill update is queued by a pill comparison and filtered when the
+     * frame is over, and a scenario can lift the pill in between. The update
+     * still says the pill is on the map, so it has to be marked for a pill on
+     * the map: read off the pill as it stands by then, in a tank, it went out
+     * with neither bit, which tells the client the pill is on the square it
+     * holds. The other way round, an update that says the pill is carried is
+     * never marked, whatever the pill has done since. */
+    {
+        ViewportRect vps[MAX_VIEWPORTS];
+        int numVps = serverSimBuildViewports(sim, 0, vps, MAX_VIEWPORTS);
+        GameEvent queued;
+        GameEvent fogged;
+
+        UT_ASSERT_MSG(sim->clientPillRevealDue[0][1] &&
+                          !serverSimPillPosVisible(sim, 0, 1, vps, numVps),
+                      "pill 1 should still be out of slot 0's sight with its "
+                      "reveal due");
+        memset(&queued, 0, sizeof(queued));
+        queued.type    = EVENT_PILL_UPDATE;
+        queued.data[0] = 1;
+        queued.data[1] = gs->pb->item[1].x;
+        queued.data[2] = gs->pb->item[1].y;
+        queued.data[3] = gs->pb->item[1].owner;
+        queued.data[4] = pillSetInTank(0, false);
+
+        gs->pb->item[1].inTank = TRUE;
+        fogged = queued;
+        serverSimFogPillUpdateEvent(sim, 0, &fogged, vps, numVps);
+        UT_ASSERT_MSG(!pillPosCurrentFromByte(fogged.data[4]) &&
+                          pillPosLeftFromByte(fogged.data[4]),
+                      "an update queued for a pill on the map and filtered "
+                      "after it was lifted went out with flags 0x%02x, not "
+                      "marked left", (unsigned)fogged.data[4]);
+
+        gs->pb->item[1].inTank = FALSE;
+        queued.data[4] = pillSetInTank(0, true);
+        fogged = queued;
+        serverSimFogPillUpdateEvent(sim, 0, &fogged, vps, numVps);
+        UT_ASSERT_MSG(!pillPosCurrentFromByte(fogged.data[4]) &&
+                          !pillPosLeftFromByte(fogged.data[4]),
+                      "an update that says the pill is carried went out with "
+                      "flags 0x%02x — a carried pill is on no square to have "
+                      "left", (unsigned)fogged.data[4]);
+    }
+
     serverSimDestroy(sim);
     return 0;
 }

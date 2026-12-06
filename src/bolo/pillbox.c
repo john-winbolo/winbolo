@@ -1639,8 +1639,8 @@ BYTE pillsGetPosState(pillboxes *value, BYTE pillNum) {
 *LAST MODIFIED: 5/9/26
 *PURPOSE:
 *  Folds one arriving pill update into that pill's square
-*  state. Call it before writing the new inTank, so the
-*  in-tank flag it reads is the one this client held.
+*  state, from the two position bits and the in-tank flag
+*  that arrived with it.
 *
 *ARGUMENTS:
 *  value      - Pointer to the pillbox structure
@@ -1651,38 +1651,32 @@ BYTE pillsGetPosState(pillboxes *value, BYTE pillNum) {
 *********************************************************/
 void pillsUpdatePosState(pillboxes *value, BYTE pillNum, bool posCurrent,
                          bool posLeft, bool nowInTank) {
-  bool wasInTank; /* The in-tank flag this client held */
-
   if (pillNum >= MAX_PILLS) {
     return;
   }
 
-  wasInTank = (*value)->item[pillNum].inTank;
   if (posCurrent == TRUE) {
     /* The square arrived with the update, so it is where the pill is —
        whatever we believed about it before. */
     (*value)->posStale[pillNum] = PILL_SQUARE_CONFIRMED;
   } else if (posLeft == TRUE) {
     /* The server says the pill is on the map and has left the square we hold
-       since we were given it. This is the only way to learn it for a pill
-       that was moved before we joined, or before a fresh map put every square
-       back to confirmed: the in-tank flag we would have read it from below
-       had already come and gone. */
-    (*value)->posStale[pillNum] = PILL_SQUARE_MOVED;
-  } else if (wasInTank == TRUE && nowInTank == FALSE) {
-    /* It has been put down, and we were not told where. The square we hold is
-       the one it was picked up from, which it is no longer on. */
+       since we were given it: put down out of our sight, or moved before we
+       joined, or before a fresh map put every square back to confirmed. */
     (*value)->posStale[pillNum] = PILL_SQUARE_MOVED;
   } else if (nowInTank == FALSE ||
              (*value)->posStale[pillNum] != PILL_SQUARE_MOVED) {
     /* On the map with neither bit set: the server holds that the pill has not
        left the square it sent, and it sets the left bit whenever that is in
-       doubt, so the square is good — also when we had it down as moved. That
-       happens when the update that confirmed the square was lost, or was built
-       after we had driven out of sight again; the server has it as delivered
-       and will not send it twice, so without this the pill would stay off the
-       map until we next saw it. A carried pill's update says nothing about its
-       square either way, and leaves a moved one moved. */
+       doubt, so the square is good — also when we had it down as moved, and
+       also when the last we heard was that it was in a tank. Both happen when
+       the update that confirmed the square was lost, or was built after we had
+       driven out of sight again; the server has it as delivered and will not
+       send it twice, so without this the pill would stay off the map until we
+       next saw it. Nothing here is worked out from the in-tank flag coming
+       and going: the server's two bits are the whole of it. A carried pill's
+       update says nothing about its square either way, and leaves a moved one
+       moved. */
     (*value)->posStale[pillNum] = PILL_SQUARE_REMEMBERED;
   }
 }
@@ -2004,9 +1998,23 @@ BYTE pillsGetArmourPos(pillboxes *value, BYTE mx, BYTE my) {
   returnValue = PILL_NOT_FOUND;
   count = 0;
   while (count < ((*value)->numPills)) {
-    if ((*value)->active[count] != FALSE && ((*value)->item[count].x) == mx && ((*value)->item[count].y) == my && ((*value)->item[count].inTank) == FALSE) {
-      returnValue = (*value)->item[count].armour;
-      count = (*value)->numPills;
+    /* A pill known to have left the square is passed over, as every other
+       lookup by square passes over it: its record still holds the square, and
+       the armour asked for is that of the pill standing there now. Answering
+       with the one that left made a tank's collision test read a live pill
+       that had taken the square as the dead one that used to be on it. A pill
+       whose square is confirmed wins over one that is only remembered there,
+       for the same reason: the confirmed one is the solid one. A server holds
+       every square as confirmed, so there the first match still answers. */
+    if ((*value)->active[count] != FALSE && ((*value)->item[count].x) == mx && ((*value)->item[count].y) == my && ((*value)->item[count].inTank) == FALSE
+        && ((*value)->posStale[count]) != PILL_SQUARE_MOVED) {
+      if (returnValue == PILL_NOT_FOUND ||
+          ((*value)->posStale[count]) == PILL_SQUARE_CONFIRMED) {
+        returnValue = (*value)->item[count].armour;
+      }
+      if (((*value)->posStale[count]) == PILL_SQUARE_CONFIRMED) {
+        count = (*value)->numPills;
+      }
     }
     count++;
   }

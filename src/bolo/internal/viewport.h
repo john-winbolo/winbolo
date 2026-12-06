@@ -84,8 +84,9 @@ BYTE viewportCalcSquare(ViewPort *vp, struct GameSim *sim, BYTE myPlayerNum,
 BYTE viewportCalcSquarePure(struct GameSim *sim, BYTE myPlayerNum,
                             BYTE xValue, BYTE yValue, bool *isMine);
 /* The same calculation with every pillbox left out of it: the base or the
- * terrain the square would show if no pillbox stood there. For a caller taking
- * one pillbox off a square that must not draw another in its place. */
+ * terrain the square would show if no pillbox stood there. For the map memory,
+ * which notes what is under each pillbox it draws so that it has something to
+ * go back to when the pillbox leaves. */
 BYTE viewportCalcSquareGround(struct GameSim *sim, BYTE myPlayerNum,
                               BYTE xValue, BYTE yValue, bool *isMine);
 void viewportPanX(ViewPort *vp, int dxTiles);

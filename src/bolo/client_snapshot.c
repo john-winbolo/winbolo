@@ -807,10 +807,8 @@ static void clientApplyGameEventsInner(ClientSim *csPtr,
               }
               pillsSetNumPills(&csPtr->sim.pb, (BYTE)(idx + 1));
             }
-            /* Before the fields below, so the in-tank flag this reads is the
-             * one we held: a pill that was in a tank and is not any more,
-             * arriving without its square, has been put down somewhere we were
-             * never told about. */
+            /* What the update says about the pill's square: the two position
+             * bits decide it, and the server sets them for this recipient. */
             pillsUpdatePosState(&csPtr->sim.pb, idx,
                                 pillPosCurrentFromByte(events[i].data[4]),
                                 pillPosLeftFromByte(events[i].data[4]),
@@ -1671,9 +1669,8 @@ void clientApplySnapshot(ClientSim *csPtr,
       pillsSetNumPills(&csPtr->sim.pb, (BYTE)newCount);
     }
     for (i = 0; i < pillCount && i < MAX_PILLS; i++) {
-      /* Before the fields below, so the in-tank flag this reads is the one we
-       * held: a pill that was in a tank and is not any more, arriving without
-       * its square, has been put down somewhere we were never told about. */
+      /* What the full sync says about the pill's square: the two position bits
+       * decide it, and the server sets them for this recipient. */
       pillsUpdatePosState(&csPtr->sim.pb, (BYTE)i,
                           pillPosCurrentFromByte(pillSnaps[i].pillFlags),
                           pillPosLeftFromByte(pillSnaps[i].pillFlags),

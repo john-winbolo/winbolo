@@ -1506,6 +1506,49 @@ int run_overview_pill_capture(void) {
         clientSimDisplayTick(f.cs, false);
     }
 
+    /* The hostile pill remembered on its first square once more, and this
+     * time the ground under it changes out of the player's sight before its
+     * record moves away. The square goes back to the ground the player last
+     * saw there, not to what is there now. */
+    {
+        BYTE wasTerrain = mapGetPos(&f.gs->mp, pillX, pillY);
+        BYTE seenGround = om->tile[pillX][pillY];
+        BYTE changedTile;
+
+        UT_ASSERT_MSG(pillsIsPillTile(seenGround) != TRUE,
+                      "the memory is still drawing a pill (tile %u) on the "
+                      "square of one being carried", (unsigned)seenGround);
+        f.gs->pb->item[0].inTank = FALSE;
+        clientSimDisplayTick(f.cs, false);
+        f.gs->pb->item[0].owner = hostile;
+        clientSimDisplayTick(f.cs, false);
+        UT_ASSERT_MSG(om->tile[pillX][pillY] == enemyTile,
+                      "the pill put back froze on tile %u, expected %u",
+                      (unsigned)om->tile[pillX][pillY], (unsigned)enemyTile);
+
+        mapSetPos(f.gs, &f.gs->mp, pillX, pillY,
+                  (BYTE)(wasTerrain == BUILDING ? GRASS : BUILDING), TRUE, TRUE);
+        f.gs->pb->item[0].y = elseY;
+        changedTile = viewportCalcSquarePure(f.gs, f.me, pillX, pillY, &isMine);
+        UT_ASSERT_MSG(changedTile != seenGround,
+                      "the changed ground renders as tile %u, the same as "
+                      "before — nothing here for the clear to show",
+                      (unsigned)changedTile);
+        clientSimDisplayTick(f.cs, false);
+        UT_ASSERT_MSG(om->tile[pillX][pillY] == seenGround,
+                      "taking a pill off its square drew tile %u there, "
+                      "expected the ground last seen under it (%u) and not "
+                      "what is there now (%u)",
+                      (unsigned)om->tile[pillX][pillY], (unsigned)seenGround,
+                      (unsigned)changedTile);
+
+        mapSetPos(f.gs, &f.gs->mp, pillX, pillY, wasTerrain, TRUE, TRUE);
+        f.gs->pb->item[0].y = pillY;
+        f.gs->pb->item[0].inTank = TRUE;
+        f.gs->pb->item[0].owner = f.me;
+        clientSimDisplayTick(f.cs, false);
+    }
+
     /* The tank goes the same way: its block stops being live and keeps every
      * tile it already had. */
     BYTE saved[OVERVIEW_TANK_SIDE * OVERVIEW_TANK_SIDE];

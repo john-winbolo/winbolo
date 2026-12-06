@@ -96,6 +96,12 @@ typedef struct OverviewRect {
 typedef struct OverviewMap {
     BYTE         tile[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];   /* [x][y] tilenum index as last seen */
     BYTE         flags[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];  /* [x][y] OVERVIEW_F_* */
+    /* For a square whose tile is a pillbox: the base or ground tile it would
+     * have shown without one, taken at the same moment the pillbox was written.
+     * It is what the square goes back to when the pillbox is known to have
+     * left, so that taking it off shows the ground as last seen and not as it
+     * is now. Not for frontends, and meaningless on any other square. */
+    BYTE         ground[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
     /* Whether the latest update masked the blocks round the tank by line of
      * sight, so some of their squares are hidden rather than live. It is the
      * record of what the map did rather than of which mode is on, so a frontend

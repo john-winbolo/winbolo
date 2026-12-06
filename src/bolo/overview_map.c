@@ -42,14 +42,15 @@
  *  blocks only say what the client is allowed to draw with
  *  what it has been sent.
  *
- *  Two kinds of square are held current wherever they are,
+ *  Two kinds of square are rewritten wherever they are,
  *  because the status panels report both live and a frozen
  *  square would leave the map contradicting them: the one a
  *  pillbox has just been lifted from, and every base's. A
  *  base square is its alliance and nothing else. The lifted
- *  pill's square is the one place a square outside a live
- *  region reads current ground, which is one square, and the
- *  alternative is a pillbox drawn where there is none.
+ *  pill's square goes back to the ground that was under the
+ *  pillbox when the square was last seen, which the memory
+ *  notes for the purpose, so taking a pillbox off shows
+ *  nothing that has happened there since.
  *
  *  Dying closes the block round the tank rather than
  *  holding it: the player watches their own explosion, and
@@ -188,12 +189,18 @@ static void overviewTankBlock(const OverviewViewInputs *in, BYTE tankMX,
  * the mine it last showed, which is the whole of what the player remembers of
  * ground they cannot see into, and carries OVERVIEW_F_HIDDEN in place of the
  * live and sight bits so nothing moving on it is drawn and the fog stays over
- * it. */
+ * it.
+ *
+ * A square written as a pillbox also has the ground under it noted, in
+ * OverviewMap::ground. The pillbox covers that ground, so the tile alone
+ * would leave nothing to go back to when the pillbox leaves; see
+ * overviewClearPillSquare. */
 static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
                               const OverviewRect *r, bool setLive,
                               const BYTE *vis) {
   bool changed;  /* Did any byte move */
   bool isMine;   /* Mine visible on this square */
+  bool underMine; /* Mine on the ground under a pillbox; not kept */
   BYTE tileNum;  /* Tile the square shows now */
   BYTE liveBits; /* What being inside this rect is worth, the same everywhere */
   BYTE flagBits; /* Flags the square carries now */
@@ -235,6 +242,11 @@ static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
         om->flags[x][y] = flagBits;
         changed = TRUE;
       }
+      if (pillsIsPillTile(tileNum) == TRUE) {
+        underMine = FALSE;
+        om->ground[x][y] = viewportCalcSquareGround(sim, me, (BYTE)x, (BYTE)y,
+                                                    &underMine);
+      }
     }
   }
   return changed;
@@ -242,48 +254,45 @@ static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
 
 /* Takes a pillbox off one square of the memory, for a pill the player knows
  * has left it. The only writer of OverviewMap::tile besides overviewStampRect,
- * and it writes one thing: the base or the ground the square would show with
- * no pillbox on it. Returns TRUE if any byte moved.
+ * and it writes one thing: the base or the ground that was under the pillbox
+ * when the square was last written, which overviewStampRect noted at the time.
+ * Returns TRUE if any byte moved.
+ *
+ * It reads nothing from the sim. The square may be one the player cannot see
+ * into, and what the sim has there now is not theirs to be shown: a second
+ * pillbox can have taken the square since the last update, and the ground can
+ * have changed under the first - a scenario can write it, and a wall can go up
+ * between the pickup and the next update. Either would go onto the map through
+ * a sight obstruction, and the hidden-square rule would then keep it there. If
+ * the square is one the player can see, the live pass that follows draws
+ * whatever is on it now.
  *
  * Nothing is written unless the memory is drawing a pillbox there. The record
  * can hold a square the pill was never drawn at: the server confirms the
  * square of any pill inside the area it sends, whether or not the player has a
  * line of sight to it, so a pill put down behind a wall is known to be there
  * while the memory goes on showing the ground it last saw. Such a square has
- * nothing on it to take off, and writing it would only show what has changed
- * on ground the player cannot see into.
- *
- * And what is written leaves every pillbox out, not only the one that left.
- * Another can have taken the square since the last update, and the player may
- * have no sight of it: drawing the square as the sim has it would put that
- * pillbox on the map through a wall, and the hidden-square rule would then
- * keep it there. If the square is one the player can see, the live pass that
- * follows draws whatever stands on it.
+ * nothing on it to take off.
  *
  * The square comes out with no live, sight or hidden bit, as a stamp outside
  * every block leaves it; one inside a block gets them back from that same
- * pass. */
-static bool overviewClearPillSquare(OverviewMap *om, struct GameSim *sim,
-                                    BYTE me, BYTE x, BYTE y) {
-  bool changed;  /* Did any byte move */
-  bool isMine;   /* Mine visible on this square */
-  BYTE tileNum;  /* Tile the square shows with no pillbox on it */
-  BYTE flagBits; /* Flags the square carries now */
+ * pass. It comes out with no mine either: a square showing a pillbox carries
+ * none, and one laid since is no more the player's to see than the ground. */
+static bool overviewClearPillSquare(OverviewMap *om, BYTE x, BYTE y) {
+  bool changed; /* Did any byte move */
 
-  if (pillsIsPillTile(om->tile[x][y]) == FALSE) {
+  if (pillsIsPillTile(om->tile[x][y]) == FALSE ||
+      om->ground[x][y] == OVERVIEW_UNSEEN) {
     return FALSE;
   }
 
   changed = FALSE;
-  isMine = FALSE;
-  tileNum = viewportCalcSquareGround(sim, me, x, y, &isMine);
-  flagBits = (BYTE)(isMine == TRUE ? OVERVIEW_F_MINE : 0);
-  if (om->tile[x][y] != tileNum) {
-    om->tile[x][y] = tileNum;
+  if (om->tile[x][y] != om->ground[x][y]) {
+    om->tile[x][y] = om->ground[x][y];
     changed = TRUE;
   }
-  if (om->flags[x][y] != flagBits) {
-    om->flags[x][y] = flagBits;
+  if (om->flags[x][y] != 0) {
+    om->flags[x][y] = 0;
     changed = TRUE;
   }
   return changed;
@@ -391,6 +400,7 @@ void overviewMapReset(OverviewMap *om) {
 
   memset(om->tile, OVERVIEW_UNSEEN, sizeof(om->tile));
   memset(om->flags, 0, sizeof(om->flags));
+  memset(om->ground, OVERVIEW_UNSEEN, sizeof(om->ground));
   om->hiddenActive = FALSE;
   memset(om->live, 0, sizeof(om->live));
   om->liveCount = 0;
@@ -872,12 +882,13 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
    * left. A carried pill put down out of sight keeps the square it was lifted
    * from and becomes one known to have left it, and a pill known to have left
    * can be lifted in turn: neither is news about that square, which was
-   * cleared the first time. A second write would show whatever has changed
-   * there since, with no sight mask over it.
+   * cleared the first time. A second clear would take off another pillbox
+   * that had been seen on the square since.
    *
-   * overviewClearPillSquare does the writing, and holds the two rules about
-   * what it may show: nothing on a square the memory is not drawing a pillbox
-   * on, and never another pillbox in place of the one that left. */
+   * overviewClearPillSquare does the writing, and holds the rules about what
+   * it may show: nothing on a square the memory is not drawing a pillbox on,
+   * and nothing the sim has there now - only the ground last seen under the
+   * pillbox that left. */
   numPills = pillsGetNumPills(&sim->pb);
   for (i = 0; i < MAX_PILLS; i++) {
     nowOnMap = (bool)(i < (int)numPills &&
@@ -889,7 +900,7 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
                    : FALSE;
     if ((nowInTank == TRUE || nowMoved == TRUE) &&
         om->pillWasInTank[i] == FALSE && om->pillWasMoved[i] == FALSE) {
-      if (overviewClearPillSquare(om, sim, myPlayerNum, sim->pb->item[i].x,
+      if (overviewClearPillSquare(om, sim->pb->item[i].x,
                                   sim->pb->item[i].y) == TRUE) {
         changed = TRUE;
       }
@@ -901,8 +912,8 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
         om->pillWasMoved[i] == FALSE &&
         (nowOnMap == FALSE || sim->pb->item[i].x != om->pillLastX[i] ||
          sim->pb->item[i].y != om->pillLastY[i])) {
-      if (overviewClearPillSquare(om, sim, myPlayerNum, om->pillLastX[i],
-                                  om->pillLastY[i]) == TRUE) {
+      if (overviewClearPillSquare(om, om->pillLastX[i], om->pillLastY[i]) ==
+          TRUE) {
         changed = TRUE;
       }
     }

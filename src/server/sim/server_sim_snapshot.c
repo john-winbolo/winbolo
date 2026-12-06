@@ -562,21 +562,26 @@ bool serverSimPillPosVisible(ServerSim *sim, BYTE slot, BYTE pillIdx,
  * and put down again out of sight is reported the same whichever square it
  * landed on, so the bit cannot be read as "it is back where you last saw it".
  *
- * A client that was connected when the pill was carried off reads the same
- * thing off the in-tank flag, which is public. One that joined afterwards was
- * handed the round-start square with the pill already back on the map, and one
- * that has just installed a fresh map has had what it worked out wiped, so
- * neither has anything to read it from.
+ * The bit is the only thing that tells a client so. A client takes a pill
+ * sent on the map without it as standing on the square sent, whatever it held
+ * before, so the answer here has to be right every time the pill goes out as
+ * on the map.
  *
  * Only for a pill serverSimPillPosVisible has refused, which is what makes the
- * slot's record valid and the index in range. A carried pill is left out: it
- * is drawn nowhere, and the square it comes down on decides this. The squares
- * are compared as well as the mark read, so a caller that has moved a pill
- * and not yet run the shadow tick is still answered correctly. */
-static bool pillHeldSquareLeft(const ServerSim *sim, BYTE slot, BYTE p) {
+ * slot's record valid and the index in range. sentInTank is the in-tank flag
+ * going out with the square, not the pill's own flag at this moment: a pill
+ * update is queued by a pill comparison and filtered when the frame is over,
+ * and a scenario can lift the pill in between. Going out as carried, the pill
+ * is drawn nowhere and the square it comes down on decides this. Going out as
+ * on the map, it is answered for as on the map — and a pill lifted since has
+ * its reveal marked by the pickup, so it reads as having left, which it has.
+ * The squares are compared as well as the mark read, so a caller that has
+ * moved a pill and not yet run the shadow tick is still answered correctly. */
+static bool pillHeldSquareLeft(const ServerSim *sim, BYTE slot, BYTE p,
+                               bool sentInTank) {
     const pillbox *item = &(*sim->sim.pb).item[p];
 
-    if (item->inTank != FALSE) return false;
+    if (sentInTank) return false;
     return sim->clientPillRevealDue[slot][p] ||
            sim->clientKnownPillX[slot][p] != item->x ||
            sim->clientKnownPillY[slot][p] != item->y;
@@ -602,8 +607,9 @@ void serverSimFogPillUpdateEvent(ServerSim *sim, BYTE slot, GameEvent *ev,
     ev->data[1] = sim->clientKnownPillX[slot][p];
     ev->data[2] = sim->clientKnownPillY[slot][p];
     ev->data[4] = pillSetPosCurrent(ev->data[4], false);
-    ev->data[4] = pillSetPosLeft(ev->data[4],
-                                 pillHeldSquareLeft(sim, slot, p));
+    ev->data[4] = pillSetPosLeft(
+        ev->data[4],
+        pillHeldSquareLeft(sim, slot, p, pillInTankFromByte(ev->data[4])));
 }
 
 void serverSimPillShadowNoteCarried(ServerSim *sim, BYTE pillIdx) {
@@ -1541,8 +1547,11 @@ void serverSimBuildSnapshot(ServerSim *sim, BYTE clientIdx,
                 pillsOut[i].x = sim->clientKnownPillX[clientIdx][i];
                 pillsOut[i].y = sim->clientKnownPillY[clientIdx][i];
                 pillsOut[i].pillFlags =
-                    pillSetPosLeft(pillsOut[i].pillFlags,
-                                   pillHeldSquareLeft(sim, clientIdx, (BYTE)i));
+                    pillSetPosLeft(
+                        pillsOut[i].pillFlags,
+                        pillHeldSquareLeft(
+                            sim, clientIdx, (BYTE)i,
+                            pillInTankFromByte(pillsOut[i].pillFlags)));
             }
         }
         /* Checksum the terrain and the pill squares this recipient has actually
