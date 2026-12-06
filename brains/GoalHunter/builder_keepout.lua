@@ -15,8 +15,9 @@
 --   * any square of the straight walk from the tank's square to the target
 --     (one square per step, both ends included). The cheap stand-in for his
 --     real walk, as haul_avoid's fallback route.
--- Distance is CHEBYSHEV in squares (the larger axis), as util.human_ally_near
--- and the other "within N tiles" rules. The radius is per enemy:
+-- Distance is EUCLIDEAN in squares (Andrew 2026-12-06: "enemy keep-out
+-- should be euclidean"): inside when dx*dx + dy*dy <= r*r, a round area, not
+-- the old Chebyshev box. The radius is per enemy:
 --   BUILDER_ENEMY_BOT_KEEPOUT_TILES   for a bot   (info.player_bots bit set)
 --   BUILDER_ENEMY_HUMAN_KEEPOUT_TILES for a human (bit clear, or no number)
 -- The tank object's idnum is the owner's player number (util.human_ally_near).
@@ -86,23 +87,17 @@ function M.enemies(state, info)
   return list
 end
 
-local function cheb(ax, ay, bx, by)
-  local dx, dy = ax - bx, ay - by
-  if dx < 0 then dx = -dx end
-  if dy < 0 then dy = -dy end
-  return (dx > dy) and dx or dy
-end
-
--- The nearest enemy (by Chebyshev distance) inside its radius of (x, y), or
--- nil. Returns the enemy entry and the distance.
+-- The nearest enemy (by Euclidean distance) inside its radius of (x, y), or
+-- nil. Returns the enemy entry and the distance (squares, not squared).
 local function hit_at(list, x, y)
-  local best, bd
+  local best, bd2
   for i = 1, #list do
     local e = list[i]
-    local d = cheb(x, y, e.mx, e.my)
-    if d <= e.r and (not bd or d < bd) then best, bd = e, d end
+    local dx, dy = x - e.mx, y - e.my
+    local d2 = dx * dx + dy * dy
+    if d2 <= e.r * e.r and (not bd2 or d2 < bd2) then best, bd2 = e, d2 end
   end
-  return best, bd
+  return best, bd2 and math.sqrt(bd2)
 end
 
 -- The trip test. nil = clear (or knob off / no enemy seen). Else a hit
@@ -144,7 +139,7 @@ function M.log(state, now, job, mx, my, hit, action, extra, key_ov)
   end
   if lg then lg[site] = { key = key, tick = now } end
   print2(string.format(
-    "BUILDER_KEEPOUT t=%d job=%s target=(%d,%d) enemy=p%s@(%d,%d) dist=%d r=%d %s action=%s on=%s%s",
+    "BUILDER_KEEPOUT t=%d job=%s target=(%d,%d) enemy=p%s@(%d,%d) dist=%.1f r=%d %s action=%s on=%s%s",
     now or 0, site, mx, my, tostring(e.pn), e.mx, e.my, hit.dist, e.r, e.kind,
     action, hit.on, extra and (" " .. extra) or ""))
 end
@@ -166,7 +161,7 @@ end
 function M.pool_deny(state, info, now, row)
   local no, hit = M.deny(state, info, now, "pool:" .. tostring(row.type), row.mx, row.my)
   if not no then return false end
-  row.reject = string.format("enemy_keepout(p%s %s d=%d r=%d on=%s)",
+  row.reject = string.format("enemy_keepout(p%s %s d=%.1f r=%d on=%s)",
                              tostring(hit.e.pn), hit.e.kind, hit.dist, hit.e.r, hit.on)
   row.reject_key = "enemy_keepout:p" .. tostring(hit.e.pn)
   return true

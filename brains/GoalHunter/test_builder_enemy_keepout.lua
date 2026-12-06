@@ -115,7 +115,7 @@ do
   check("deny", no == true, no)
   local s = logged("^BUILDER_KEEPOUT ")
   check("log line format",
-        s == "BUILDER_KEEPOUT t=4788 job=place_pill target=(110,128) enemy=p1@(115,128) dist=5 r=6 bot action=deny on=target",
+        s == "BUILDER_KEEPOUT t=4788 job=place_pill target=(110,128) enemy=p1@(115,128) dist=5.0 r=6 bot action=deny on=target",
         s)
 end
 
@@ -126,9 +126,15 @@ do
   local st = tstate({ { 1, 117, 128 } })
   check("allow", BKO.deny(st, tinfo(), NOW, "place_pill", 110, 128) == false)
   check("no log", logged("BUILDER_KEEPOUT") == nil, LOG[1])
-  -- Exactly 6 (the radius) still denies; Chebyshev: (116,134) is 6.
-  local st6 = tstate({ { 1, 116, 134 } })
-  check("Chebyshev 6 denies", BKO.deny(st6, tinfo(), NOW, "farm", 110, 128) == true)
+  -- Exactly 6 (the radius) still denies; Euclidean: (116,128) is 6.
+  local st6 = tstate({ { 1, 116, 128 } })
+  check("Euclidean 6 denies", BKO.deny(st6, tinfo(), NOW, "farm", 110, 128) == true)
+  -- Diagonal (116,134): Chebyshev 6 but Euclidean 8.5: allow (round area).
+  local std = tstate({ { 1, 116, 134 } })
+  check("diagonal Chebyshev 6 / Euclidean 8.5 allows", BKO.deny(std, tinfo(), NOW, "farm", 110, 128) == false)
+  -- (114,132): Euclidean 5.7 denies.
+  local st57 = tstate({ { 1, 114, 132 } })
+  check("Euclidean 5.7 denies", BKO.deny(st57, tinfo(), NOW, "farm", 110, 128) == true)
 end
 
 -- ── 3. walk path ─────────────────────────────────────────────────────────
@@ -157,7 +163,7 @@ do
   local sth4 = tstate({ { 2, 114, 128 } })    -- human, 4 away
   LOG = {}
   check("human at 4, HUMAN r=4: deny", BKO.deny(sth4, tinfo(), NOW, "farm", 110, 128) == true)
-  check("log says human r=4", logged("enemy=p2@%(114,128%) dist=4 r=4 human action=deny") ~= nil, LOG[1])
+  check("log says human r=4", logged("enemy=p2@%(114,128%) dist=4.0 r=4 human action=deny") ~= nil, LOG[1])
   -- No player number: the human radius.
   check("radius(nil) is the human one", select(2, BKO.radius(tinfo(), nil)) == "human")
   C.BUILDER_ENEMY_HUMAN_KEEPOUT_TILES = 6
@@ -210,7 +216,7 @@ do
   local st = tstate({ { 1, 112, 125 } })
   local row = { type = "rebuild", mx = 113, my = 126 }
   check("row denied", BKO.pool_deny(st, tinfo(), NOW, row) == true)
-  check("row.reject enemy_keepout", row.reject and row.reject:find("^enemy_keepout%(p1 bot d=1 r=6 on=target%)") ~= nil,
+  check("row.reject enemy_keepout", row.reject and row.reject:find("^enemy_keepout%(p1 bot d=1%.4 r=6 on=target%)") ~= nil,
         row.reject)
   check("row.reject_key", row.reject_key == "enemy_keepout:p1", row.reject_key)
   check("log job=pool:rebuild", logged("job=pool:rebuild target=%(113,126%)") ~= nil, LOG[1])
@@ -295,7 +301,7 @@ local function place(enemies, pr)
   if not ok then print("    place error: " .. tostring(r)); r = nil end
   return r and r.goal, st
 end
-local function cheb(g, x, y) return math.max(math.abs(g.mx - x), math.abs(g.my - y)) end
+local function eucl(g, x, y) return math.sqrt((g.mx - x) ^ 2 + (g.my - y) ^ 2) end
 
 do
   -- Enemy far away: the pick the scan makes on its own.
@@ -306,13 +312,13 @@ do
     -- the radius (the builder would walk up to the enemy tank).
     C.BUILDER_ENEMY_TANK_KEEPOUT = false
     local goff = place({ { 1, g0.mx, g0.my } })
-    check("knob off: pick within 6 of the enemy", goff and cheb(goff, g0.mx, g0.my) <= 6,
+    check("knob off: pick within 6 of the enemy", goff and eucl(goff, g0.mx, g0.my) <= 6,
           goff and (goff.mx .. "," .. goff.my))
     check("knob off: no BUILDER_KEEPOUT", logged("BUILDER_KEEPOUT") == nil)
     C.BUILDER_ENEMY_TANK_KEEPOUT = true
     -- Knob on: the pick is out of the radius of the enemy bot.
     local g1 = place({ { 1, g0.mx, g0.my } })
-    check("knob on: pick moved out of the radius (Chebyshev > 6)", g1 and cheb(g1, g0.mx, g0.my) > 6,
+    check("knob on: pick moved out of the radius (Euclidean > 6)", g1 and eucl(g1, g0.mx, g0.my) > 6,
           g1 and (g1.mx .. "," .. g1.my))
     check("reject_cand logged", logged("^BUILDER_KEEPOUT t=4788 job=place_scan .* action=reject_cand on=target n=%d+") ~= nil,
           logged("BUILDER_KEEPOUT"))

@@ -1707,9 +1707,9 @@ M.KILL_LGM_STUCK_BLOCK_TICKS = 300  -- approved Dec 6
 -- BUILDER_ENEMY_TANK_KEEPOUT (Andrew, 2026-12-06, HELM): "bots send out the
 -- builder right close by to an enemy tank, too aggressive". The builder is
 -- not sent on a trip (placement, builder pool jobs, every builder.decide
--- send) when a visible enemy tank is within the keep-out radius (Chebyshev
--- squares) of the trip's target square or of the straight walk from our
--- tank's square to it; a placement scan square within the radius is not a
+-- send) when a visible enemy tank is within the keep-out radius (Euclidean
+-- squares; Andrew Dec 6, was Chebyshev) of the trip's target square or
+-- of the straight walk from our tank's square to it; a placement scan square within the radius is not a
 -- candidate. Radius per enemy: BOT for a player_bots slot, HUMAN otherwise.
 -- Exempt: a player's own place order (goal pill_place) and the emergency
 -- drop beside our tank (goal._place_forced: offensive_build / panic). No
