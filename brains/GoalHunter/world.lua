@@ -315,6 +315,9 @@ M.note_eng_hit = note_eng_hit   -- unit tests
 
 function M.update(world, info, tick)
   world.tick = tick  -- store for staleness reporting
+  -- C.PLACE_ALLY_PENDING_AS_PILL: a placement scan killed part way (budget)
+  -- can leave its pending pills in world.pills; take them out here.
+  if world._ppv then require("place_pending").clear(world) end
   note_on_map(world, info)
 
   local obj_count = 0

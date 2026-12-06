@@ -3034,7 +3034,10 @@ function M.wsim_goal(goal)
   return goal
 end
 
-local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, ammo, only)
+-- The scan body. Called only through eval_place_pill_strategic below (the
+-- C.PLACE_ALLY_PENDING_AS_PILL wrapper), never directly. A field, not a
+-- local: the main chunk is at its 200-local limit.
+M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   if not C.STRATEGIC_PLACE_ENABLED then return nil end
   -- C.PLACE_FRONT_FALLBACK: the front fail clock (place_fallback.lua), on
   -- every real eval before any early return. Off: never required.
@@ -3543,6 +3546,13 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
      or gk == "pill_place" then return nil end
   end  -- if not only
 
+  -- C.PLACE_ALLY_PENDING_AS_PILL (place_pending.lua): an ally's pending
+  -- strategic pill is a live friendly pill for the rest of this scan (pill
+  -- counts, spacing, coverage, guardian, portfolio). After the panic /
+  -- offensive drop and the urgency test above, which "can do as they want".
+  -- The wrapper below clears it. Knob off: nothing is added.
+  if C.PLACE_ALLY_PENDING_AS_PILL then require("place_pending").inject(state, world, info) end
+
   -- ── Strategic-bias center (priority chain) ──────────────────────────────
   -- This is no longer the SEARCH center — the scan below is tank-centric (we
   -- look around our own position for the best placeable spot). The center
@@ -3861,6 +3871,18 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
                   fr2 = C.PILL_FIRE_RANGE * C.PILL_FIRE_RANGE,
                   bonus = C.PLACE_ALARM_SUPPORT_ATTACKER_BONUS or 0 }
     end
+  end
+
+  -- C.PLACE_YIELD_TO_CLOSER_ALLY (Andrew, 2026-12-05): fnt.cal = the allies
+  -- with a pill whose tank is in view (place_pending.closer_allies), tank
+  -- tile tx/ty, pen. score_cell term 19 gives a tile -pen when one of them
+  -- is closer to it than we are, so the ally that will build there keeps it
+  -- and we place on our own side. Not on a spike pair (ad), urgent build or
+  -- harvest re-score (only); panic/forced/attack builds returned above.
+  -- On fnt: score_cell is at its upvalue cap. Knob off: nil, no term.
+  if C.PLACE_YIELD_TO_CLOSER_ALLY and not only and not ad and not place_urgent then
+    fnt.cal = require("place_pending").closer_allies(state, info, state.tick or 0)
+    if fnt.cal then fnt.cal.tx, fnt.cal.ty = tmx, tmy end
   end
 
   -- Per-tile scoring. One closure over the scan context above (pf_counts /
@@ -4185,6 +4207,25 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           score = score + sc_als
         end
 
+        -- 19. C.PLACE_YIELD_TO_CLOSER_ALLY: -pen when an ally with a pill is
+        --     closer (Manhattan, tank to tile) than our tank. One penalty, the
+        --     largest, not one per ally. A tie goes to the lower player number.
+        local sc_ally, ally_pn = nil, nil
+        local cal = fnt.cal
+        if cal then
+          sc_ally = 0
+          local od = math.abs(cx - cal.tx) + math.abs(cy - cal.ty)
+          for i = 1, #cal do
+            local a = cal[i]
+            local d = math.abs(cx - a.mx) + math.abs(cy - a.my)
+            if d < od or (d == od and a.pn < cal.self_pn) then
+              sc_ally, ally_pn = -cal.pen, a.pn
+              break
+            end
+          end
+          score = score + sc_ally
+        end
+
         local row = {
           mx = cx, my = cy, score = score,
           inf = cell_inf,
@@ -4200,6 +4241,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
         }
         all_cands[#all_cands + 1] = row
         if als then row.sc_als = sc_als; als.n = als.n + 1 end
+        if cal then row.sc_ally = sc_ally; row.ally_pn = ally_pn end
         if nt_lost and (not fnt.best or score > fnt.best.score) then fnt.best = row end
         if score > best_score then
           best_score = score; best_mx = cx; best_my = cy
@@ -4631,7 +4673,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
       for i = 1, math.min(5, #all_cands) do
         local c = all_cands[i]
         L[i] = string.format(
-          "#%d (%d,%d) score=%.1f cat=%s sc1=%.0f sc2=%.0f sc3=%.0f sc4=%.0f sc5=%.0f sc6=%.0f sc7=%.1f sc8=%.0f sc9=%.0f sc10=%.0f sc11=%.0f sc12=%.0f sc13=%.0f sc_center=%.0f ebase=%.0f depth=%.0f l_enm=%s l_fcov=%s l_sea=%s rch=%.0f dead=%s fpocket=%s",
+          "#%d (%d,%d) score=%.1f cat=%s sc1=%.0f sc2=%.0f sc3=%.0f sc4=%.0f sc5=%.0f sc6=%.0f sc7=%.1f sc8=%.0f sc9=%.0f sc10=%.0f sc11=%.0f sc12=%.0f sc13=%.0f sc_center=%.0f ebase=%.0f depth=%.0f l_enm=%s l_fcov=%s l_sea=%s rch=%.0f dead=%s fpocket=%s ally=%s",
           i, c.mx, c.my, c.score, c.cat, c.sc1, c.sc2, c.sc3, c.sc4, c.sc5, c.sc6, c.sc7,
           c.sc8, c.sc9, c.sc10, c.sc11 or 0, c.sc12 or 0, c.sc13 or 0, c.sc_center or 0,
           c.sc_ebase or 0, c.sc_depth or 0,
@@ -4640,7 +4682,26 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           c.lng_sea and string.format("%.0f", c.lng_sea) or "-",
           c.sc_rch or 0,
           c.p_dead and string.format("%.1f", c.p_dead) or "-",
-          c.p_fpk and string.format("%.1f", c.p_fpk) or "-")
+          c.p_fpk and string.format("%.1f", c.p_fpk) or "-",
+          c.sc_ally and string.format("%.0f%s", c.sc_ally, c.ally_pn and ("(p" .. c.ally_pn .. ")") or "") or "-")
+      end
+      -- C.PLACE_YIELD_TO_CLOSER_ALLY: which allies term 19 used, how many
+      -- scanned tiles it marked down, and the pick's own term.
+      local cal = fnt.cal
+      if cal then
+        local np, al = 0, {}
+        for _, c in ipairs(all_cands) do if (c.sc_ally or 0) < 0 then np = np + 1 end end
+        for i = 1, #cal do
+          al[i] = string.format("p%d@(%d,%d)carry=%d", cal[i].pn, cal[i].mx, cal[i].my, cal[i].carry)
+        end
+        local pr = best_row
+        local yk = string.format("%s|%d|%d,%d", table.concat(al, " "), np, best_mx, best_my)
+        if state._place_yield_log ~= yk then
+          state._place_yield_log = yk
+          print2(string.format("PLACE_YIELD_ALLY t=%d us=(%d,%d) allies=[%s] pen=%d marked=%d/%d pick=(%d,%d) pick_ally=%s",
+            state.tick or 0, cal.tx, cal.ty, table.concat(al, " "), cal.pen, np, #all_cands,
+            best_mx, best_my, pr and pr.sc_ally and string.format("%.0f", pr.sc_ally) or "-"))
+        end
       end
       local k = string.format("%d,%d|", best_mx, best_my) .. table.concat(L, "|")
       if state._place_cand_top_log ~= k then
@@ -4697,6 +4758,11 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           pf_counts.aggro, pf_targets.aggro, pf_counts.utility or 0, util_reserve,
           PP.targets_label()) or "")
       -- C.PLACE_ALARM_SUPPORT: the attacker bonus (term 18), in score{}.
+      -- C.PLACE_YIELD_TO_CLOSER_ALLY: term 19, in score{}.
+      if c.sc_ally and c.sc_ally ~= 0 then
+        fmt = fmt .. string.format("  ally{%.0f: p%s with a pill is closer to the tile than we are (PLACE_ALLY_CLOSER_PENALTY)}",
+          c.sc_ally, tostring(c.ally_pn))
+      end
       if c.sc_als then
         fmt = fmt .. string.format("  alarm_sup{+%.0f: attacker within %d of the tile; disc r=%d around the alarmed pill}",
           c.sc_als, C.PILL_FIRE_RANGE, C.PLACE_ALARM_SUPPORT_RADIUS or 6)
@@ -4805,6 +4871,20 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
              pffr.band, pffr.depth, pffr.td, pffr.ft) or "") or "",
     cands = cands,
   }
+end
+
+-- C.PLACE_ALLY_PENDING_AS_PILL: the scan body runs in pcall so the pending
+-- pills it put into world.pills (place_pending.inject) are taken out on
+-- every return and on an error; the error is raised again. Knob off: the
+-- body is called directly, exactly the old call.
+local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, ammo, only)
+  if not C.PLACE_ALLY_PENDING_AS_PILL then
+    return M._eval_pps_body(state, world, info, tmx, tmy, boat, ammo, only)
+  end
+  local ok, res = pcall(M._eval_pps_body, state, world, info, tmx, tmy, boat, ammo, only)
+  require("place_pending").clear(world)
+  if not ok then error(res, 0) end
+  return res
 end
 
 -- Harvest resume: re-score ONE tile with the placement scan's context rebuilt
@@ -5094,6 +5174,9 @@ end
 -- =========================================================================
 function M.get_strategic_place_heatmap(state, world, info)
   if not info then return nil end
+  -- C.PLACE_ALLY_PENDING_AS_PILL: the same pending pills as the eval scan,
+  -- taken out again before the return below (place_pending.lua).
+  if C.PLACE_ALLY_PENDING_AS_PILL then require("place_pending").inject(state, world, info) end
   local tmx = bit.rshift(info.tankx, 8)
   local tmy = bit.rshift(info.tanky, 8)
 
@@ -5195,6 +5278,10 @@ function M.get_strategic_place_heatmap(state, world, info)
   local hm_pst = C.PLACE_SUPPORT_TERMS and not turtle and M.lb.place_ctx() or nil
   -- C.PLACE_ALARM_SUPPORT: the disc the last real scan used (state._als_box,
   -- nil when it had none); a box older than 50 ticks is not shown.
+  -- C.PLACE_YIELD_TO_CLOSER_ALLY: term 19 (matches the eval scan, which
+  -- also skips it on a spike pair).
+  local hm_cal = C.PLACE_YIELD_TO_CLOSER_ALLY and not ad
+                 and require("place_pending").closer_allies(state, info, state.tick or 0) or nil
   local hm_als = C.PLACE_ALARM_SUPPORT and state._als_box or nil
   if hm_als and (state.tick or 0) - hm_als.tick > 50 then hm_als = nil end
 
@@ -5370,6 +5457,18 @@ function M.get_strategic_place_heatmap(state, world, info)
            and (hm_als.ex - cx) ^ 2 + (hm_als.ey - cy) ^ 2 <= hm_als.fr2 then
           score = score + hm_als.bonus
         end
+        -- 19. C.PLACE_YIELD_TO_CLOSER_ALLY: closer ally penalty (matches the eval scan).
+        if hm_cal then
+          local od = math.abs(cx - tmx) + math.abs(cy - tmy)
+          for i = 1, #hm_cal do
+            local a = hm_cal[i]
+            local d = math.abs(cx - a.mx) + math.abs(cy - a.my)
+            if d < od or (d == od and a.pn < hm_cal.self_pn) then
+              score = score - hm_cal.pen
+              break
+            end
+          end
+        end
 
         lines[#lines + 1] = string.format("%d\t%d\t%.1f", cx, cy, score)
       end
@@ -5450,6 +5549,7 @@ function M.get_strategic_place_heatmap(state, world, info)
       end
     end
   end
+  if C.PLACE_ALLY_PENDING_AS_PILL then require("place_pending").clear(world) end
   return table.concat(lines, "\n")
 end
 
