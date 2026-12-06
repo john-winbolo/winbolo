@@ -894,10 +894,13 @@ function M.base_shield_pick(state, tmx, tmy, world)
     wx = tmx; wy = tmy + (dy > 0 and 1 or -1)
   end
   local wtt = U.ttype(wx, wy)
-  if wtt == C.T_BUILDING or wtt == C.T_HALFBUILD
-     or wtt == C.T_RIVER or wtt == C.T_DEEPSEA then
-    return nil
+  if wtt == C.T_BUILDING or wtt == C.T_HALFBUILD then
+    -- C.BASE_SHIELD_SUSTAIN: no new wall, but the 7th value names the
+    -- standing one, so the sustain loop keeps it (repairs it, rebuilds it).
+    return nil, nil, nil, nil, nil, nil,
+      C.BASE_SHIELD_SUSTAIN and { pill = shield_pill, mx = wx, my = wy } or nil
   end
+  if wtt == C.T_RIVER or wtt == C.T_DEEPSEA then return nil end
   return shield_pill, shield_dist, wx, wy
 end
 
@@ -919,14 +922,24 @@ local function base_shield_any_goal(state, world, info, goal, b)
   if kind ~= "flee_to_base" and kind ~= "refuel_at_base" then return end
   if b.mode == "base_shield" then return end
   local park_on = C.BASE_SHIELD_CLOSE_PARK and C.BASE_SHIELD_CLOSE_PILL
-  if not park_on and (info.trees or 0) < C.BASE_SHIELD_BUILD_COST then return end
+  -- C.BASE_SHIELD_SUSTAIN: the plan is read with trees short too (the
+  -- builder harvests for it; M.base_shield_sustain).
+  if not park_on and not C.BASE_SHIELD_SUSTAIN
+     and (info.trees or 0) < C.BASE_SHIELD_BUILD_COST then return end
   if not (info.tankx and info.tanky) then return end
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
   if kind == "flee_to_base" and not (goal.mx == tmx and goal.my == tmy) then return end
   local be = world.base_at and world.base_at[tmy * C.MAP_W + tmx]
   if not (be and be.base and be.base.owner == "friendly") then return end
-  local pill, pdist, wx, wy, walls, park = M.base_shield_pick(state, tmx, tmy, world)
-  if not pill then return end
+  local pill, pdist, wx, wy, walls, park, up = M.base_shield_pick(state, tmx, tmy, world)
+  if not pill then
+    -- C.BASE_SHIELD_SUSTAIN: the one-wall shield already stands.
+    if up then b._bs_pick = { pill = up.pill, wx = up.mx, wy = up.my } end
+    return
+  end
+  if C.BASE_SHIELD_SUSTAIN then
+    b._bs_pick = { pill = pill, walls = walls, wx = wx, wy = wy, park = park }
+  end
   if park and #walls == 0 then
     -- C.BASE_SHIELD_CLOSE_PARK: the walls are up; only the park point.
     goal._bsc_park = park
@@ -935,7 +948,15 @@ local function base_shield_any_goal(state, world, info, goal, b)
   end
   -- C.BASE_SHIELD_CLOSE_PILL: the trees for every planned wall (one for the
   -- old rules), and a way off the pad with all of them up.
-  if (info.trees or 0) < C.BASE_SHIELD_BUILD_COST * (walls and #walls or 1) then return end
+  if (info.trees or 0) < C.BASE_SHIELD_BUILD_COST * (walls and #walls or 1) then
+    -- C.BASE_SHIELD_SUSTAIN: the tank parks for the plan while the builder
+    -- harvests the trees for it (only with a forest he may harvest).
+    if C.BASE_SHIELD_SUSTAIN and park and #M.bss_forests(tmx, tmy) > 0 then
+      goal._bsc_park = park
+      M.bsc_park_log(state, park)
+    end
+    return
+  end
   local w2 = walls and walls[2]
   if not M.base_shield_exit_ok(world, tmx, tmy, wx, wy, w2 and w2.mx, w2 and w2.my) then return end
   b.mode = "base_shield"
@@ -987,6 +1008,198 @@ function M.bsc_park_log(state, pk)
     state.tick or 0, s, pk.ncov, pk.n, pk.nb))
 end
 
+-- C.BASE_SHIELD_SUSTAIN (2026-12-06, debug session
+-- 20261206_014555_1_shakedown_bcb): one BASE_SHIELD_SUSTAIN line. A "hold"
+-- or "give_up" line prints once until the reason changes (S._last). once:
+-- true (the key is the line's text) or the key string.
+function M.bss_log(state, what, detail, once)
+  local S = state._bss
+  local s = string.format("BASE_SHIELD_SUSTAIN t=%d %s pad=(%d,%d) %s",
+    state.tick or 0, what, S and S.bmx or -1, S and S.bmy or -1, detail or "")
+  if once and S then
+    local k = (once == true) and (what .. " " .. (detail or "")) or once
+    if S._last == k then return end
+    S._last = k
+  elseif S then
+    S._last = nil
+  end
+  print2(s)
+end
+
+-- C.BASE_SHIELD_SUSTAIN: keep the base shield up while the tank refuels (or
+-- fled) on a friendly pad. Called by set_mode after base_shield_any_goal.
+-- state._bss = { bmx, bmy (the pad), walls (the planned wall squares, in
+-- plan order), set, pill (the shield pill), farm (a harvest trip out) }.
+-- The walls are every wall the plans gave on this pad while the tank sat
+-- on it: base_shield_any_goal's pick (b._bs_pick: the close plan's new
+-- walls, or every wall square its park cover counts, or the old rules'
+-- single wall), or the goals.lua refuel wall. It ends when the tank leaves
+-- the pad, the goal is not refuel_at_base / flee_to_base, or the pill is
+-- no longer a pill threat. Work, first wall in plan order: a half wall is
+-- repaired (BASE_SHIELD_REPAIR_COST), a wall square with no wall is built
+-- again (BASE_SHIELD_BUILD_COST). The reserve is BASE_SHIELD_BUILD_COST per
+-- planned wall: under it (or under the work's cost) the builder harvests.
+-- Sets b.mode = "base_shield", b.bss = { act = "build"|"farm", kind, cost,
+-- need } and b.wall_target (the work wall) when there is something to do;
+-- decide() hands that to M.base_shield_sustain_decide. b.need_trees is the
+-- reserve, so the builder pool keeps those trees.
+-- Choice: the trees to keep for the shield (S = state._bss). Today: one
+-- full rebuild of every planned wall.
+function M.bss_reserve(S)
+  return C.BASE_SHIELD_BUILD_COST * #S.walls
+end
+-- Choice: the wall to work on, in plan order: the first that is half
+-- (repair, BASE_SHIELD_REPAIR_COST) or has no wall and can take one
+-- (rebuild if it stood before, else build; BASE_SHIELD_BUILD_COST). Marks
+-- S.built for squares seen standing. Returns wall, cost, kind or nil.
+function M.bss_work(world, S)
+  local PC = require("pill_cover")
+  local work, wcost, wkind
+  for _, w in ipairs(S.walls) do
+    local tt, k = U.ttype(w.mx, w.my), w.my * 256 + w.mx
+    if tt == C.T_BUILDING then
+      S.built[k] = true
+    elseif tt == C.T_HALFBUILD then
+      S.built[k] = true
+      if not work then work, wcost, wkind = w, C.BASE_SHIELD_REPAIR_COST, "repair" end
+    elseif not work and tt ~= C.T_FOREST and not BAD_TERRAIN_FOR_WALL[tt]
+           and not (world.base_at and world.base_at[w.my * C.MAP_W + w.mx])
+           and not PC.pill_on_square(world, w.mx, w.my) then
+      work, wcost, wkind = w, C.BASE_SHIELD_BUILD_COST, S.built[k] and "rebuild" or "build"
+    end
+  end
+  return work, wcost, wkind
+end
+
+function M.base_shield_sustain(state, world, info, goal, b)
+  local S = state._bss
+  local kind = goal.kind
+  local tmx = info.tankx and bit.rshift(info.tankx, 8)
+  local tmy = info.tanky and bit.rshift(info.tanky, 8)
+  local be = tmx and tmy and world.base_at and world.base_at[tmy * C.MAP_W + tmx]
+  local why
+  if kind ~= "refuel_at_base" and kind ~= "flee_to_base" then why = "goal=" .. tostring(kind)
+  elseif not (be and be.base and be.base.owner == "friendly") then why = "off_pad"
+  elseif kind == "flee_to_base" and not (goal.mx == tmx and goal.my == tmy) then why = "off_pad"
+  elseif S and (S.bmx ~= tmx or S.bmy ~= tmy) then why = "new_pad" end
+  if why then
+    if S then
+      M.bss_log(state, "end", "why=" .. why)
+      state._bss = nil
+      S = nil
+    end
+    if why ~= "new_pad" then return end
+  end
+  -- The plan this tick.
+  local pk, pw = b._bs_pick, nil
+  if pk and pk.park then
+    pw = {}
+    for d = 1, 8 do
+      if bit.band(pk.park.wmask, bit.lshift(1, d - 1)) ~= 0 then
+        local sx, sy = tmx + BSC_DX[d], tmy + BSC_DY[d]
+        if U.ttype(sx, sy) ~= C.T_FOREST then pw[#pw + 1] = { mx = sx, my = sy } end
+      end
+    end
+  elseif pk and pk.walls then
+    pw = {}
+    for _, w in ipairs(pk.walls) do pw[#pw + 1] = { mx = w.mx, my = w.my } end
+  elseif pk and pk.wx then
+    pw = { { mx = pk.wx, my = pk.wy } }
+  elseif b.mode == "base_shield" and b.wall_target then
+    pw = { { mx = b.wall_target.mx, my = b.wall_target.my } }
+  end
+  if pw and #pw > 0 then
+    if not S then
+      S = { bmx = tmx, bmy = tmy, walls = {}, set = {}, built = {} }
+      state._bss = S
+    end
+    local added = {}
+    for _, w in ipairs(pw) do
+      local k = w.my * 256 + w.mx
+      if not S.set[k] then
+        S.set[k] = true
+        S.walls[#S.walls + 1] = w
+        added[#added + 1] = string.format("(%d,%d)", w.mx, w.my)
+      end
+    end
+    if pk and pk.pill then S.pill = { mx = pk.pill.mx, my = pk.pill.my } end
+    if #added > 0 then
+      M.bss_log(state, "plan", string.format("pill=(%d,%d) walls+=%s now=%d trees=%d",
+        S.pill and S.pill.mx or -1, S.pill and S.pill.my or -1,
+        table.concat(added, "+"), #S.walls, info.trees or 0))
+    end
+  end
+  if not S then return end
+  -- No plan this tick and no planned wall ever seen standing: the shield
+  -- rules no longer ask for it (nothing to keep up).
+  if not (pw and #pw > 0) and next(S.built) == nil then
+    local any = false
+    for _, w in ipairs(S.walls) do
+      local tt = U.ttype(w.mx, w.my)
+      if tt == C.T_BUILDING or tt == C.T_HALFBUILD then any = true; break end
+    end
+    if not any then
+      M.bss_log(state, "end", "why=no_plan")
+      state._bss = nil
+      return
+    end
+  end
+  -- The shield pill is gone (dead, ours, or out of range): done.
+  if S.pill then
+    local live = false
+    for _, pt in ipairs(state.perc and state.perc.pill_threats or {}) do
+      if pt.pill.mx == S.pill.mx and pt.pill.my == S.pill.my then live = true; break end
+    end
+    if not live then
+      M.bss_log(state, "end", string.format("why=pill_gone pill=(%d,%d)", S.pill.mx, S.pill.my))
+      state._bss = nil
+      return
+    end
+  end
+  local reserve = M.bss_reserve(S)
+  b.need_trees = math.max(b.need_trees or 0, reserve)
+  if info.man_status == C.LGM_DEAD then
+    M.bss_log(state, "give_up", "why=builder_dead", true)
+    S.farm = nil
+    return
+  end
+  local trees = info.trees or 0
+  if S.farm and info.man_status == C.LGM_INTANK then
+    M.bss_log(state, "farm_return", string.format("forest=(%d,%d) trees=%d->%d",
+      S.farm.mx, S.farm.my, S.farm.trees, trees))
+    S.farm = nil
+  end
+  local work, wcost, wkind = M.bss_work(world, S)
+  local need = math.max(reserve, wcost or 0)
+  local act
+  if work and trees >= wcost then
+    act = "build"
+    -- A wall never built: the tank keeps a way off the pad with the
+    -- walls not standing yet up (as base_shield_any_goal asks).
+    if wkind == "build" then
+      local o2
+      for _, w in ipairs(S.walls) do
+        local tt = U.ttype(w.mx, w.my)
+        if w ~= work and not o2 and tt ~= C.T_BUILDING and tt ~= C.T_HALFBUILD then o2 = w end
+      end
+      if not M.base_shield_exit_ok(world, tmx, tmy, work.mx, work.my, o2 and o2.mx, o2 and o2.my) then
+        M.bss_log(state, "hold", string.format("why=no_exit wall=(%d,%d)", work.mx, work.my), true)
+        act = nil
+      end
+    end
+  elseif trees < need then
+    if #M.bss_forests(tmx, tmy) > 0 then
+      act = "farm"
+    else
+      M.bss_log(state, "give_up", string.format("why=no_forest trees=%d need=%d", trees, need), true)
+    end
+  end
+  if not act then return end
+  b.mode = "base_shield"
+  b.wall_target = (act == "build") and { mx = work.mx, my = work.my } or nil
+  b.bss = { act = act, kind = wkind, cost = wcost, need = need }
+end
+
 -- -------------------------------------------------------------------------
 -- set_mode: call each tick after goal selection to populate state.builder
 -- -------------------------------------------------------------------------
@@ -1001,6 +1214,8 @@ function M.set_mode(state, world, info, goal)
   b.need_trees     = 0
   b.defensive_debug = nil
   b.close_shield   = nil
+  b._bs_pick       = nil   -- C.BASE_SHIELD_SUSTAIN
+  b.bss            = nil
 
   -- Pre-flight tree gather for PPT pill takes. The plan_position substate
   -- transitions here when the bot is short on trees for the planned shield
@@ -1149,6 +1364,10 @@ function M.set_mode(state, world, info, goal)
   -- refuel_at_base on any friendly pad, checked every tick.
   if C.BASE_SHIELD_ANY_GOAL then
     base_shield_any_goal(state, world, info, goal, b)
+  end
+  -- C.BASE_SHIELD_SUSTAIN: repair, rebuild and harvest for that shield.
+  if C.BASE_SHIELD_SUSTAIN then
+    M.base_shield_sustain(state, world, info, goal, b)
   end
 
   -- Strategic pill placement: dispatch LGM to place the pill. Normal placement
@@ -1741,6 +1960,202 @@ local function send_refused(state, world, info, now, site, x, y)
 end
 M._send_refused = send_refused
 
+-- C.BASE_SHIELD_SUSTAIN: the squares a hostile pill's shell at our tank
+-- passes over or lands on, as a set (my * 256 + mx = true). Every live
+-- non-friendly pill in range of the tank (quick_repair.guns_at) shoots at
+-- the tank where it is now; the shell walks from the pill in engine steps
+-- (SHELL_SPEED) to where it ends (quick_repair.shell_end: the first square
+-- that stops it, a standing wall or forest included, or the tank). A shell
+-- that ends on a square marks that square only (lgm.c lgmBlastCatches: a
+-- hit on a square kills a builder on that square only). A shell that runs
+-- out of range marks every square its blast reaches (lgm_open_blast_catches
+-- at the square's nearest point). A shell that ends on the tank marks no
+-- blast squares: the builder's walk starts and ends at the tank, and the
+-- trip check (M.bss_trip_hit) times that blast. The pill's own square and
+-- the tank square (every walk starts there) are left out.
+function M.bss_fire_squares(world, info, x)
+  local QR = require("quick_repair")
+  local tx, ty = info.tankx / 256.0, info.tanky / 256.0
+  local range = (x.pill_range or 2048) / 256
+  local spd = (C.SHELL_SPEED or 32) / 256
+  local set = {}
+  local tmx, tmy = math.floor(tx), math.floor(ty)
+  for _, g in ipairs(QR.guns_at(world, tx, ty, range)) do
+    local e = QR.shell_end(world, g, tx, ty, range, nil, info)
+    local ax, ay = e.ex - g.gx, e.ey - g.gy
+    local len = math.sqrt(ax * ax + ay * ay)
+    local pmx, pmy = math.floor(g.gx), math.floor(g.gy)
+    if len > 0.01 then
+      local ux, uy = ax / len, ay / len
+      local d = 0
+      while d <= len do
+        local mx, my = math.floor(g.gx + ux * d), math.floor(g.gy + uy * d)
+        if not (mx == pmx and my == pmy) and not (mx == tmx and my == tmy) then
+          set[my * 256 + mx] = true
+        end
+        d = d + spd
+      end
+    end
+    if e.sq_mx then
+      set[e.sq_my * 256 + e.sq_mx] = true
+    elseif e.how == "range" then
+      local fx, fy = math.floor(e.ex), math.floor(e.ey)
+      for dy = -1, 1 do
+        for dx = -1, 1 do
+          local sx, sy = fx + dx, fy + dy
+          local cx = math.max(sx, math.min(sx + 1, e.ex))
+          local cy = math.max(sy, math.min(sy + 1, e.ey))
+          if not (sx == pmx and sy == pmy)
+             and U.lgm_open_blast_catches((cx - e.ex) * 256, (cy - e.ey) * 256) then
+            set[sy * 256 + sx] = true
+          end
+        end
+      end
+    end
+  end
+  return set
+end
+
+-- C.BASE_SHIELD_SUSTAIN: the first pill shell that lands on the builder on
+-- a trip from the tank square to square w (out, LGM_BUILD_TIME there, home),
+-- or nil. The take's builder trip model (pt2_attack.builder_trip_hit, the
+-- tank not firing): shells in the air now, and every hostile pill in range
+-- firing at the tank on its reload; a wall at w counts as up from the tick
+-- he reaches it, so a shell that ends there while he stands on it kills him.
+function M.bss_trip_hit(world, info, now, w, x)
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  return require("pt2_attack").builder_trip_hit({}, world, info, now, { w }, tmx, tmy, x,
+    { fire = false, tx = info.tankx / 256.0, ty = info.tanky / 256.0 })
+end
+
+-- C.BASE_SHIELD_SUSTAIN choice: the forests the builder may harvest for
+-- the shield, nearest first: within LGM_DEPLOY_DIST_REFUEL of the tank
+-- square, and not next to it (those squares can shield the pad).
+function M.bss_forests(tmx, tmy)
+  local deploy = C.LGM_DEPLOY_DIST_REFUEL or 5
+  local out = {}
+  for _, fc in ipairs(nearby_forests(tmx, tmy, deploy, nil)) do
+    if fc.d <= deploy and math.max(math.abs(fc.mx - tmx), math.abs(fc.my - tmy)) > 1 then
+      out[#out + 1] = fc
+    end
+  end
+  return out
+end
+
+-- C.BASE_SHIELD_SUSTAIN choice: the forest to harvest now, or nil. Takes
+-- M.bss_forests in order. A forest is skipped when the builder cannot
+-- reach it, or its square or the straight walk there (0.125-tile steps, the
+-- tank square left out) is on a pill's shell line (M.bss_fire_squares).
+-- Up to LGM_GATHER_RETRIES of the rest are tried: the send must not be
+-- refused (enemy tank keep-out, a shell in the air) and no pill shell may
+-- land on him on the trip (M.bss_trip_hit). Returns fc, or nil and the
+-- counts { forests, line, far, tried, hit }.
+function M.bss_pick_forest(state, world, info, now, refuse, x)
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local cands = M.bss_forests(tmx, tmy)
+  local r = { forests = #cands, line = 0, far = 0, tried = 0, hit = nil }
+  if #cands == 0 then return nil, r end
+  local fire = M.bss_fire_squares(world, info, x)
+  local spd = (C.SHELL_SPEED or 32) / 256
+  local tx, ty = info.tankx / 256.0, info.tanky / 256.0
+  local tries = C.LGM_GATHER_RETRIES or 5
+  for _, fc in ipairs(cands) do
+    if r.tried >= tries then break end
+    local on_line = fire[fc.my * 256 + fc.mx] == true
+    if not on_line then
+      local ax, ay = fc.mx + 0.5 - tx, fc.my + 0.5 - ty
+      local len = math.sqrt(ax * ax + ay * ay)
+      local d = 0
+      while d <= len and not on_line do
+        local mx = math.floor(tx + ax * d / len)
+        local my = math.floor(ty + ay * d / len)
+        if not (mx == tmx and my == tmy) and fire[my * 256 + mx] then on_line = true end
+        d = d + spd
+      end
+    end
+    if on_line then
+      r.line = r.line + 1
+    elseif not lgm_can_reach(info, fc.mx, fc.my) then
+      r.far = r.far + 1
+    else
+      r.tried = r.tried + 1
+      if not refuse("base_shield_sustain_farm", fc.mx, fc.my) then
+        local h = M.bss_trip_hit(world, info, now, { mx = fc.mx, my = fc.my }, x)
+        if not h then return fc, r end
+        r.hit = h
+      end
+    end
+  end
+  return nil, r
+end
+
+-- C.BASE_SHIELD_SUSTAIN: decide() for the sustain loop (b.bss, set by
+-- M.base_shield_sustain). Returns the builder order, or nil (he waits in
+-- the tank; the tank keeps refuelling on its park point).
+--   build: repair / rebuild / build the wall b.wall_target, when he can
+--     reach it, the send is not refused (enemy tank keep-out, a shell in the
+--     air that kills him) and no pill shell lands on him on the trip.
+--   farm: the nearest forest within LGM_DEPLOY_DIST_REFUEL that he can
+--     reach, not next to the pad (those squares can shield it), with its
+--     square and the straight walk there off every pill's shell line to
+--     the tank (M.bss_fire_squares; the pad square itself is left out), then
+--     the same refuse and trip checks, up to LGM_GATHER_RETRIES forests.
+function M.base_shield_sustain_decide(state, world, info, now, refuse)
+  local b, S = state.builder, state._bss
+  local s = b.bss
+  if not S then return nil end
+  local x = require("live_physics").context(info, {})
+  local trees = info.trees or 0
+  local function hit_str(h)
+    return string.format("pill#%s shell at %+dt lands (%d,%d) builder (%.1f,%.1f)",
+      tostring(h.id), h.t or 0, h.sq_mx or math.floor(h.ex or 0),
+      h.sq_my or math.floor(h.ey or 0), h.lx or 0, h.ly or 0)
+  end
+  if s.act == "build" then
+    local w = b.wall_target
+    local tt = U.ttype(w.mx, w.my)
+    if not lgm_can_reach(info, w.mx, w.my) then
+      M.bss_log(state, "hold", string.format("%s wall=(%d,%d) why=no_reach", s.kind, w.mx, w.my), true)
+      return nil
+    end
+    if refuse("base_shield_sustain", w.mx, w.my) then
+      M.bss_log(state, "hold", string.format("%s wall=(%d,%d) why=refused(%s)", s.kind, w.mx, w.my,
+        tostring(state._builder_no_dispatch and state._builder_no_dispatch.why)), true)
+      return nil
+    end
+    local h = M.bss_trip_hit(world, info, now, w, x)
+    if h then
+      M.bss_log(state, "hold", string.format("%s wall=(%d,%d) why=shell_due %s", s.kind, w.mx, w.my,
+        hit_str(h)), string.format("shell_due %d,%d %s", w.mx, w.my, tostring(h.id)))
+      return nil
+    end
+    M.bss_log(state, s.kind, string.format("wall=(%d,%d) tt=%d trees=%d cost=%d",
+      w.mx, w.my, tt, trees, s.cost))
+    state._wall_shield_dispatch = { tick = now, wx = w.mx, wy = w.my, action = "BUILD" }
+    return { x = w.mx, y = w.my, action = BUILDMODE_BUILD }
+  end
+  -- Harvest.
+  local fc, r = M.bss_pick_forest(state, world, info, now, refuse, x)
+  if fc then
+    S.farm = { mx = fc.mx, my = fc.my, trees = trees }
+    M.bss_log(state, "farm", string.format("forest=(%d,%d) d=%d trees=%d need=%d",
+      fc.mx, fc.my, fc.d, trees, s.need))
+    return { x = fc.mx, y = fc.my, action = BUILDMODE_FARM }
+  end
+  if r.forests == 0 then
+    M.bss_log(state, "give_up", string.format("why=no_forest trees=%d need=%d", trees, s.need), true)
+  elseif r.tried == 0 then
+    M.bss_log(state, "give_up", string.format("why=no_safe_forest forests=%d on_fire_line=%d unreachable=%d trees=%d need=%d",
+      r.forests, r.line, r.far, trees, s.need), true)
+  else
+    local h = r.hit
+    M.bss_log(state, "hold", string.format("farm why=%s tried=%d on_fire_line=%d trees=%d need=%d",
+      h and ("shell_due " .. hit_str(h)) or "refused", r.tried, r.line, trees, s.need),
+      string.format("farm_hold %s %d %d", h and tostring(h.id) or "refused", r.tried, trees))
+  end
+  return nil
+end
+
 -- -------------------------------------------------------------------------
 -- road_ahead: pave the next A* waypoint if it's slow terrain and we have
 -- enough trees.  Extracted from the old init.lua inline block.
@@ -1971,7 +2386,9 @@ M._decide_inner = function(state, world, info, now)
 
   -- C.BASE_SHIELD_CLOSE_PILL: set_mode's close-pill wall plan (b.close_shield)
   -- is kept; this angle pick would put the wall on another square.
-  if on_base and is_refueling and has_trees and took_dmg and not b.close_shield then
+  -- C.BASE_SHIELD_SUSTAIN: the sustain loop's wall (b.bss) is kept too.
+  if on_base and is_refueling and has_trees and took_dmg and not b.close_shield
+     and not b.bss then
     local bmx, bmy = info.base.x, info.base.y
     local perc = state.perc
     local pill_threats = perc and perc.pill_threats or {}
@@ -2312,6 +2729,12 @@ M._decide_inner = function(state, world, info, now)
       b.place_gate_fails, b.place_gate_key = 0, nil
     end
     return nil
+  end
+
+  -- C.BASE_SHIELD_SUSTAIN: set_mode's sustain loop (b.bss) owns the builder:
+  -- repair, rebuild or harvest, or wait in the tank (nil).
+  if b.mode == "base_shield" and b.bss then
+    return M.base_shield_sustain_decide(state, world, info, now, refuse)
   end
 
   -- Priority 2.5: wall-shield / base-shield — build wall at target location
