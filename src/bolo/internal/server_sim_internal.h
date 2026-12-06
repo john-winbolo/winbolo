@@ -2029,7 +2029,8 @@ bool serverSimPillPosVisible(ServerSim *sim, BYTE slot, BYTE pillIdx,
  * pill's armour, owner and in-tank flag between full syncs, so it is rewritten
  * and never dropped: the real square with the position-current bit set when the
  * recipient can see the pill, otherwise the square it already holds with the
- * bit clear. */
+ * bit clear — and the left-this-square bit set when the pill is on the map but
+ * no longer on that square. */
 void serverSimFogPillUpdateEvent(ServerSim *sim, BYTE slot, GameEvent *ev,
                                  const ViewportRect *vps, int numVps);
 

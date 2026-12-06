@@ -813,6 +813,7 @@ static void clientApplyGameEventsInner(ClientSim *csPtr,
              * never told about. */
             pillsUpdatePosState(&csPtr->sim.pb, idx,
                                 pillPosCurrentFromByte(events[i].data[4]),
+                                pillPosLeftFromByte(events[i].data[4]),
                                 pillInTankFromByte(events[i].data[4]));
             /* The square is written as sent — for a pill we cannot see it is
              * the one the server has us holding, which is what the checksum is
@@ -1675,6 +1676,7 @@ void clientApplySnapshot(ClientSim *csPtr,
        * its square, has been put down somewhere we were never told about. */
       pillsUpdatePosState(&csPtr->sim.pb, (BYTE)i,
                           pillPosCurrentFromByte(pillSnaps[i].pillFlags),
+                          pillPosLeftFromByte(pillSnaps[i].pillFlags),
                           pillInTankFromByte(pillSnaps[i].pillFlags));
       /* The square is written as sent — for a pill we cannot see it is the one
        * the server has us holding, which is what the checksum is taken over.

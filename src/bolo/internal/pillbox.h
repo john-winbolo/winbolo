@@ -66,7 +66,7 @@ struct ClientSim;
 #define PILLS_MAX_ARMOUR 15
 
 /* A pill's flags byte. Armour travels in a byte of its own; this byte carries
- * the two flags below and nothing else.
+ * the three flags below and nothing else.
  *
  * Bit 4: the pill is inside a tank rather than on the map. */
 #define PILL_IN_TANK 0x10
@@ -88,11 +88,27 @@ static inline bool    pillPosCurrentFromByte(uint8_t b) {
     return (b & PILL_POS_CURRENT) != 0;
 }
 
+/* Bit 6 of the same byte: the pill is on the map, but not on the x/y sent with
+ * it. Only ever set with bit 5 clear. The square is still the last one the
+ * recipient was given and where the pill went is still withheld; this says
+ * only that the square is one the pill has left. A recipient that watched the
+ * pill go into a tank and come out again works that out for itself, and one
+ * that joined or took a fresh map after the move cannot. */
+#define PILL_POS_LEFT 0x40
+static inline uint8_t pillSetPosLeft(uint8_t b, bool left) {
+    return (uint8_t)(left ? (b | PILL_POS_LEFT)
+                          : (b & (uint8_t)~PILL_POS_LEFT));
+}
+static inline bool    pillPosLeftFromByte(uint8_t b) {
+    return (b & PILL_POS_LEFT) != 0;
+}
+
 /* Values in pillsObj::posStale. Confirmed means the server has just told us
  * this is where the pill is. Remembered means it has not, but the square is
- * still the last one we were given and a pill that has not been picked up
- * cannot have left it. Moved means we watched it go into a tank and come out
- * again without ever being told where, so the square means nothing. */
+ * still the last one we were given and nothing says the pill has left it.
+ * Moved means the pill is somewhere we were never told about — the server
+ * said it has left the square, or we watched it go into a tank and come out
+ * again — so the square means nothing. */
 #define PILL_SQUARE_CONFIRMED  0
 #define PILL_SQUARE_REMEMBERED 1
 #define PILL_SQUARE_MOVED      2
@@ -629,16 +645,20 @@ BYTE pillsGetPosState(pillboxes *value, BYTE pillNum);
 *  state. Call it BEFORE writing the new inTank, so it can
 *  see the flag the client held: a pill that was in a tank
 *  and is not any more, with no square sent, was put down
-*  somewhere this client was never told about.
+*  somewhere this client was never told about. So was one
+*  the server says has left the square it sent, which is
+*  how a client that was not there to see the pill carried
+*  off learns of it.
 *
 *ARGUMENTS:
 *  value      - Pointer to the pillbox structure
 *  pillNum    - Pillbox index, 0 based
 *  posCurrent - The position-current bit off the wire
+*  posLeft    - The left-this-square bit off the wire
 *  nowInTank  - The in-tank flag that arrived
 *********************************************************/
 void pillsUpdatePosState(pillboxes *value, BYTE pillNum, bool posCurrent,
-                         bool nowInTank);
+                         bool posLeft, bool nowInTank);
 
 /*********************************************************
 *NAME:          pillsIsPosStale

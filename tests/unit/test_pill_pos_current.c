@@ -416,21 +416,21 @@ int run_pill_pos_current_moved_state(void) {
     BYTE py = pills.item[0].y;
 
     /* An update carrying the square says where the pill is. */
-    pillsUpdatePosState(&pb, 0, true, false);
+    pillsUpdatePosState(&pb, 0, true, false, false);
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_CONFIRMED,
                   "the bit set should confirm the square, got %u",
                   pillsGetPosState(&pb, 0));
 
     /* Without it, on a pill that is not in a tank, the square is the one we
      * were last given and the pill cannot have left it. */
-    pillsUpdatePosState(&pb, 0, false, false);
+    pillsUpdatePosState(&pb, 0, false, false, false);
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_REMEMBERED,
                   "the bit clear on a pill nobody has touched should leave the "
                   "square remembered, got %u", pillsGetPosState(&pb, 0));
 
     /* Into a tank: still remembered — the square is where it was picked up
      * from, and a pill in a tank draws nowhere anyway. */
-    pillsUpdatePosState(&pb, 0, false, true);
+    pillsUpdatePosState(&pb, 0, false, false, true);
     pills.item[0].inTank = TRUE;
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_REMEMBERED,
                   "going into a tank should not move the state on, got %u",
@@ -439,7 +439,7 @@ int run_pill_pos_current_moved_state(void) {
                   "a pill in a tank should not draw at its old square");
 
     /* And out again with no square: what we hold means nothing now. */
-    pillsUpdatePosState(&pb, 0, false, false);
+    pillsUpdatePosState(&pb, 0, false, false, false);
     pills.item[0].inTank = FALSE;
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_MOVED,
                   "coming out of a tank with the bit clear should mark the "
@@ -447,7 +447,7 @@ int run_pill_pos_current_moved_state(void) {
 
     /* Further unconfirmed updates leave it there — this is what stops the pill
      * being drawn back at the square it was taken from. */
-    pillsUpdatePosState(&pb, 0, false, false);
+    pillsUpdatePosState(&pb, 0, false, false, false);
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_MOVED,
                   "an unconfirmed update must not downgrade a moved square, "
                   "got %u", pillsGetPosState(&pb, 0));
@@ -469,7 +469,7 @@ int run_pill_pos_current_moved_state(void) {
 
     /* The true square arriving clears the moved state outright. */
     pillsSetPosState(&pb, 0, PILL_SQUARE_MOVED);
-    pillsUpdatePosState(&pb, 0, true, false);
+    pillsUpdatePosState(&pb, 0, true, false, false);
     pills.item[0].x = (BYTE)(px + 5);
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_CONFIRMED,
                   "the bit set should clear a moved square, got %u",
@@ -481,7 +481,7 @@ int run_pill_pos_current_moved_state(void) {
                   "the square the pill left should be clear");
 
     /* Out-of-range indexes are refused by both new calls. */
-    pillsUpdatePosState(&pb, MAX_PILLS, false, false);
+    pillsUpdatePosState(&pb, MAX_PILLS, false, false, false);
     UT_ASSERT_MSG(pillsGetPosState(&pb, MAX_PILLS) == PILL_SQUARE_CONFIRMED,
                   "an index past MAX_PILLS should answer confirmed");
 

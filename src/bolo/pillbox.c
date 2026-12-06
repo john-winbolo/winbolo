@@ -1618,10 +1618,11 @@ BYTE pillsGetPosState(pillboxes *value, BYTE pillNum) {
 *  value      - Pointer to the pillbox structure
 *  pillNum    - Pillbox index, 0 based
 *  posCurrent - The position-current bit off the wire
+*  posLeft    - The left-this-square bit off the wire
 *  nowInTank  - The in-tank flag that arrived
 *********************************************************/
 void pillsUpdatePosState(pillboxes *value, BYTE pillNum, bool posCurrent,
-                         bool nowInTank) {
+                         bool posLeft, bool nowInTank) {
   bool wasInTank; /* The in-tank flag this client held */
 
   if (pillNum >= MAX_PILLS) {
@@ -1633,6 +1634,13 @@ void pillsUpdatePosState(pillboxes *value, BYTE pillNum, bool posCurrent,
     /* The square arrived with the update, so it is where the pill is —
        whatever we believed about it before. */
     (*value)->posStale[pillNum] = PILL_SQUARE_CONFIRMED;
+  } else if (posLeft == TRUE) {
+    /* The server says the pill is on the map and not on the square we hold.
+       This is the only way to learn it for a pill that was moved before we
+       joined, or before a fresh map put every square back to confirmed: the
+       in-tank flag we would have read it from below had already come and
+       gone. */
+    (*value)->posStale[pillNum] = PILL_SQUARE_MOVED;
   } else if (wasInTank == TRUE && nowInTank == FALSE) {
     /* It has been put down, and we were not told where. The square we hold is
        the one it was picked up from, which it is no longer on. */
@@ -2401,10 +2409,12 @@ void pillsSetPillCompressData(pillboxes *value, BYTE *buff, int dataLen) {
   /* The copy above stops at the wire format, so the position-current flags
    * still describe whatever list was here before. Every square in the blob is
    * one this client was given, so start them all current and let the next
-   * snapshot say which of them the pill has moved off. That does mean a pill
-   * that really has moved counts as solid for up to a full-sync interval after
-   * a mid-game resync; the other default would make every pill on the map
-   * non-solid for the same window, including the one you are driving at. */
+   * full sync say which of them the pill has moved off — its left-this-square
+   * bit is what says so, since the pickup that would have told us is already
+   * in the past. The server sends one as soon as it knows this install has
+   * happened, so a pill that really has moved counts as solid only until that
+   * arrives; the other default would make every pill on the map non-solid for
+   * the same window, including the one you are driving at. */
   memset((*value)->posStale, 0, sizeof((*value)->posStale));
   /* The live flags sit past the wire format too, so they also still describe
      whatever list was here before. A blob is a map, and every pill a map

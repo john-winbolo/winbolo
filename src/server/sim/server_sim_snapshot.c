@@ -553,6 +553,29 @@ bool serverSimPillPosVisible(ServerSim *sim, BYTE slot, BYTE pillIdx,
                          (*sim->sim.pb).item[pillIdx].y);
 }
 
+/* Whether the square a slot holds for a pill it cannot see is one the pill has
+ * left: the pill is on the map, and on some other square. Both places that
+ * send that slot the square it holds — the full-sync pill block and the pill
+ * update event — say so with PILL_POS_LEFT, so the client stops drawing a pill
+ * there. Where the pill went stays withheld.
+ *
+ * A client that was connected when the pill was carried off reads the same
+ * thing off the in-tank flag, which is public. One that joined afterwards was
+ * handed the round-start square with the pill already back on the map, and one
+ * that has just installed a fresh map has had what it worked out wiped, so
+ * neither has anything to read it from.
+ *
+ * Only for a pill serverSimPillPosVisible has refused, which is what makes the
+ * slot's record valid and the index in range. A carried pill is left out: it
+ * is drawn nowhere, and the square it comes down on decides this. */
+static bool pillHeldSquareLeft(const ServerSim *sim, BYTE slot, BYTE p) {
+    const pillbox *item = &(*sim->sim.pb).item[p];
+
+    if (item->inTank != FALSE) return false;
+    return sim->clientKnownPillX[slot][p] != item->x ||
+           sim->clientKnownPillY[slot][p] != item->y;
+}
+
 void serverSimFogPillUpdateEvent(ServerSim *sim, BYTE slot, GameEvent *ev,
                                  const ViewportRect *vps, int numVps) {
     BYTE p;
@@ -565,6 +588,7 @@ void serverSimFogPillUpdateEvent(ServerSim *sim, BYTE slot, GameEvent *ev,
     }
     if (serverSimPillPosVisible(sim, slot, p, vps, numVps)) {
         ev->data[4] = pillSetPosCurrent(ev->data[4], true);
+        ev->data[4] = pillSetPosLeft(ev->data[4], false);
         return;
     }
     /* Owner, armour and the flags byte's in-tank bit are left as they are: they
@@ -572,6 +596,8 @@ void serverSimFogPillUpdateEvent(ServerSim *sim, BYTE slot, GameEvent *ev,
     ev->data[1] = sim->clientKnownPillX[slot][p];
     ev->data[2] = sim->clientKnownPillY[slot][p];
     ev->data[4] = pillSetPosCurrent(ev->data[4], false);
+    ev->data[4] = pillSetPosLeft(ev->data[4],
+                                 pillHeldSquareLeft(sim, slot, p));
 }
 
 void serverSimPillShadowTick(ServerSim *sim) {
@@ -1463,7 +1489,8 @@ void serverSimBuildSnapshot(ServerSim *sim, BYTE clientIdx,
          * a pill inside one of this recipient's rects reports its real square
          * with the position-current bit set; one it cannot see reports the
          * square it was last given, bit clear, while owner, armour and the
-         * in-tank flag stay real and keep updating. */
+         * in-tank flag stay real and keep updating. If the pill is no longer
+         * on that square the left-this-square bit says so, and nothing more. */
         for (i = 0; i < hdr->pillCount && i < MAX_PILLS; i++) {
             if (serverSimPillPosVisible(sim, clientIdx, (BYTE)i, viewports,
                                         numViewports)) {
@@ -1472,6 +1499,9 @@ void serverSimBuildSnapshot(ServerSim *sim, BYTE clientIdx,
             } else {
                 pillsOut[i].x = sim->clientKnownPillX[clientIdx][i];
                 pillsOut[i].y = sim->clientKnownPillY[clientIdx][i];
+                pillsOut[i].pillFlags =
+                    pillSetPosLeft(pillsOut[i].pillFlags,
+                                   pillHeldSquareLeft(sim, clientIdx, (BYTE)i));
             }
         }
         /* Checksum the terrain and the pill squares this recipient has actually
