@@ -7568,6 +7568,18 @@ M.LGM_STRANDED_BLESS_DISPATCH = true
 -- home again (log LGM_STRANDED_CLEAR). Before, the flag stayed set until he
 -- was back in the tank. false = the old way (KEEL / MAST).
 M.LGM_STRANDED_RECHECK = true
+-- LGM_FROZEN_FETCH (Dec 5 2026, shakedown 20261205_184430 oil, bot1: the
+-- builder stuck on the edge of our own pill square for 32,000 ticks while
+-- the bot waited; Andrew: "he just needs to drive up to it"). A builder out
+-- walking whose reported place has not changed for LGM_FROZEN_TICKS brain
+-- ticks is stranded, whatever the walk sim says (lgm_bless.update_frozen).
+-- The flag holds until he is back in the tank or has walked more than
+-- LGM_FROZEN_RELEASE_WU away, so the stranded recheck cannot clear it.
+-- rescue_lgm then drives the tank to him and lgmReturn takes him in at
+-- 128 wu. false = the old way (KEEL / MAST).
+M.LGM_FROZEN_FETCH = true
+M.LGM_FROZEN_TICKS = 150          -- 3 s; a job takes LGM_BUILD_TIME 20 ticks
+M.LGM_FROZEN_RELEASE_WU = 384     -- 1.5 squares; the slide along a pill edge is less
 -- How far the "prison" check looks from the builder, in map squares, each
 -- way. 2 = a 5x5 box centred on him: the walkable floor he is shut in may
 -- reach 2 squares from him, and a walkable square farther out means "not
@@ -9847,6 +9859,9 @@ M.PRESETS = {
     --   square (or, 2026-11-16, a live pill square) is shot free (killed).
     --   KEEL waited for him.
     LGM_WALLED_KILL = false,
+    --   2026-12-05: a builder who has not moved for 3 s is fetched by the
+    --   tank. KEEL waited for him.
+    LGM_FROZEN_FETCH = false,
     --   2026-11-16: pool 6 picks its pill on the full factors (phase weight,
     --   influence, neutral-own-ground). KEEL picked on raw cost.
     POOL6_PICK_WITH_FACTORS = false,
@@ -10399,6 +10414,7 @@ M.PRESETS.mast = {
   APPROACH_SKIP_RUNUP_SHIELD_CHECK  = false,  -- 2.2.1 had no run-up skip
   LGM_STRANDED_BLESS_DISPATCH       = false,  -- 2.2.1 had no bless in the stranded walk
   LGM_STRANDED_RECHECK              = false,  -- 2.2.1 kept the stranded flag until home
+  LGM_FROZEN_FETCH                  = false,  -- 2.2.1 waited for a builder who never moved
   PT2_CHAIN_CLAIM                   = false,  -- 2.2.1 had no pill take v2
   PT2_C_EVAL                        = false,  -- 2.2.1 had no pill take v2
   PT2_C_STANDABLE                   = false,  -- 2.2.1 had no pill take v2
