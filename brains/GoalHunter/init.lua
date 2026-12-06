@@ -3222,6 +3222,7 @@ function Brain.think(info)
     state.lgm_stranded = nil
     state.lgm_stranded_check_tick = nil
     state._lgm_stranded_factors = nil
+    state._lgm_frozen = nil   -- C.LGM_FROZEN_FETCH (lgm_bless.update_frozen)
     state.lgm_walled = nil
     state.lgm_walled_reload = nil
   end

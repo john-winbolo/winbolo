@@ -62,12 +62,99 @@ function M.square(state, mx, my)
   return 0, 0
 end
 
+-- C.LGM_FROZEN_FETCH (Dec 5 2026, shakedown 20261205_184430 oil, bot1): is
+-- the builder out walking but not moving at all? Called every tick while
+-- man_status == LGM_MOVING. Returns true while he is "frozen".
+--
+-- The case: he parachuted onto the square of our own pill (#9 at
+-- (120,129)). lgm.c sets onTop, and lgmReturn then lets him walk only
+-- inside that square (and onto a joining pill, wall or enemy base); his
+-- own square's man speed is 0 (MAP_MANSPEED_TPILLBOX), so the normal step
+-- never takes him off it. He walks to the edge that faces the tank and
+-- stays there until the tank comes within lgm_return_tolerance (128 wu)
+-- of him. The brain reads his place from lgmGetMX/PX: x - 1 and y - 2,
+-- rounded down to a game pixel (16 wu). At the west or north edge of the
+-- pill square (x = 30720) that reads one pixel into the next square
+-- (30704 = (119,129), road). The walk sim from there finds a way home, so
+-- the stranded flag cleared (LGM_STRANDED_CLEAR) and lgm_walled_kind said
+-- nil, and the bot waited for him for 32,000 ticks.
+--
+-- A builder out walking always changes position in a few ticks (a job
+-- takes LGM_BUILD_TIME 20 ticks). If the reported place stays the same for
+-- C.LGM_FROZEN_TICKS brain ticks, he is stuck where the engine holds him,
+-- whatever the brain map says. Then the flag latches until he is back in
+-- the tank, or until he is more than C.LGM_FROZEN_RELEASE_WU from the
+-- latch point on either axis (he walks away for real). The slide along
+-- the pill edge as the tank comes near is less than that, so the latch
+-- holds through it. A gap of more than 50 ticks between calls (he was in
+-- the tank, or dead) starts the count again.
+function M.update_frozen(state, info, now)
+  if not C.LGM_FROZEN_FETCH then
+    state._lgm_frozen = nil
+    return false
+  end
+  local x, y = info.man_x or 0, info.man_y or 0
+  local f = state._lgm_frozen
+  if not f or not f.seen or now - f.seen > 50 then
+    state._lgm_frozen = { x = x, y = y, since = now, seen = now }
+    return false
+  end
+  f.seen = now
+  if f.latched then
+    local rel = C.LGM_FROZEN_RELEASE_WU or 384
+    if math.max(math.abs(x - f.lx), math.abs(y - f.ly)) > rel then
+      f.latched = nil
+      f.x, f.y, f.since = x, y, now
+      if BRAIN_DEBUG_MODE then
+        print2(string.format("LGM_FROZEN_RELEASE t=%d man=(%d,%d) wpos=(%d,%d)",
+          now, bit.rshift(x, 8), bit.rshift(y, 8), x, y))
+      end
+      return false
+    end
+    return true
+  end
+  if x ~= f.x or y ~= f.y then
+    f.x, f.y, f.since = x, y, now
+    return false
+  end
+  if now - f.since >= (C.LGM_FROZEN_TICKS or 150) then
+    f.latched = true
+    f.lx, f.ly = x, y
+    if BRAIN_DEBUG_MODE then
+      print2(string.format("LGM_FROZEN t=%d man=(%d,%d) wpos=(%d,%d) still=%d ticks tank=(%d,%d)",
+        now, bit.rshift(x, 8), bit.rshift(y, 8), x, y, now - f.since,
+        bit.rshift(info.tankx or 0, 8), bit.rshift(info.tanky or 0, 8)))
+    end
+    return true
+  end
+  return false
+end
+
 -- The stranded check from goal_selection (goals.lua, Override 0), moved
 -- here unchanged apart from the bless square and the re-check, so the unit
 -- test can run it. Called every tick while the builder is out walking
 -- (man_status == LGM_MOVING). Sets state.lgm_stranded and
 -- state._lgm_stranded_factors (read by the rescue gate and the viz).
 function M.update_stranded(state, info, lgm_mx, lgm_my, tmx, tmy, lgm_dist, now, in_build_dispatch)
+  -- C.LGM_FROZEN_FETCH: a builder who has not moved for LGM_FROZEN_TICKS is
+  -- stranded, whatever the walk sim says, and the recheck below may not
+  -- clear him while he stays frozen. The rescue override then drives the
+  -- tank to his reported place, and lgmReturn takes him in once the tank is
+  -- within 128 wu of him. Also through the build-dispatch carve-out: that
+  -- carve-out is for a pathfind that may be wrong for a few ticks, and a
+  -- builder who stands still for 3 seconds is a fact.
+  if M.update_frozen(state, info, now) then
+    state.lgm_stranded = true
+    state.builder.lgm_nearby = false
+    local fac = state._lgm_stranded_factors or {}
+    fac.frozen = true
+    fac.frozen_since = state._lgm_frozen and state._lgm_frozen.since
+    fac.lgm_dist = lgm_dist
+    fac.updated_tick = now
+    state._lgm_stranded_factors = fac
+    return
+  end
+  if state._lgm_stranded_factors then state._lgm_stranded_factors.frozen = nil end
   -- C.LGM_STRANDED_BLESS_DISPATCH: the walk sim gets
   -- the builder's job square as the blessed square while he stands on
   -- it, as the engine does, so a builder on the pill or wall he just
