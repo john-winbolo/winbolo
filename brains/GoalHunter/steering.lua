@@ -337,7 +337,10 @@ local function pick_base_engage_point(goal, state, world, info, rush_mx, rush_my
     local dx, dy = px - bmx, py - bmy
     local d = math.sqrt(dx * dx + dy * dy)
     -- in firing gate, off the base tile, crossfire within budget, and a real shot
-    if d >= 1.0 and d <= gate and threat.coverage_at(px, py) <= maxcf then
+    -- ATTACK_BASE_LANE_FRIENDLY_PILL: skip a tile where the real lane
+    -- crossed our own pill (M.ab_lane_friendly_pill marks it).
+    if d >= 1.0 and d <= gate and threat.coverage_at(px, py) <= maxcf
+       and not (goal._ab_lane_bad and goal._ab_lane_bad[py * 256 + px]) then
       if shot_path_clear(info, world, bwx, bwy, bmx, bmy, maxwalls,
                          U.m2w(px), U.m2w(py), true) and d < best_d then
         best_d, best_mx, best_my = d, px, py
@@ -348,6 +351,63 @@ local function pick_base_engage_point(goal, state, world, info, rush_mx, rush_my
   if BRAIN_DEBUG_MODE and best_mx then print2(string.format("BASE_ENGAGE t=%d base(%d,%d) -> engage(%d,%d) d=%.1f cf<=%d (closest crossfire-free shot)", now, bmx, bmy, best_mx, best_my, best_d, maxcf)) end
   if BRAIN_DEBUG_MODE and not best_mx then print2(string.format("BASE_ENGAGE t=%d base(%d,%d) no crossfire-free shot tile on path — rushing", now, bmx, bmy)) end
   return best_mx, best_my
+end
+
+-- ATTACK_BASE_LANE_FRIENDLY_PILL (2026-12-06). Our own live pill in the REAL
+-- shell lane to the base: the lane the shell takes at the gun's current angle
+-- (cpf.simulate_shot_angle, the lane the attack_base fire check reads). The
+-- shell sim is geometry only: it does not stop at a pill, so the fire check
+-- must look. The engine stops a shell at any LIVE pill (pillsHitSlot: armour
+-- > 0, not in a tank), friendly too; a dead pill does not stop it, so a dead
+-- pill is not counted here.
+-- Counts a pill before the base tile when the lane reaches the base tile, or
+-- one no farther than the base when it does not (the point-blank fallback can
+-- fire on such a lane). Returns nil (knob off, clear lane), or
+--   { id, mx, my, settled }
+-- settled: the body is inside the attack_base turn deadband (|corr| <= 2
+-- brad, the tap rule in M.steer), so the tank will not turn off this lane.
+-- When settled, the tank's tile goes in goal._ab_lane_bad: the engage-point
+-- picker and the point-blank tile pick skip it for this goal, and the cached
+-- engage point is recomputed.
+function M.ab_lane_friendly_pill(info, world, goal, wdist_base)
+  if not C.ATTACK_BASE_LANE_FRIENDLY_PILL then return nil end
+  local p = cpf.simulate_shot_angle(info.tankx, info.tanky, U.gun_angle(info),
+                                    cpf.SHOT_TANK, info.gunrange or 14)
+  if not p or not world.pill_at or not world.pills then return nil end
+  local hit, reach_i = nil, nil
+  for i, t in ipairs(p) do
+    if t.mx == goal.mx and t.my == goal.my then reach_i = i; break end
+    if not hit then
+      local plist = world.pill_at[t.my * 256 + t.mx]
+      if plist then
+        for _, e in ipairs(plist) do
+          local pl = e.id and world.pills[e.id]
+          if pl and not pl.in_tank and (pl.health or 0) > 0
+             and pl.mx == t.mx and pl.my == t.my
+             and (pl.owner == "friendly" or pl.owner == "allied") then
+            hit = { id = e.id, mx = t.mx, my = t.my }
+            break
+          end
+        end
+      end
+    end
+  end
+  if not hit then return nil end
+  if not reach_i
+     and U.wdist(info.tankx, info.tanky, U.m2w(hit.mx), U.m2w(hit.my)) > wdist_base then
+    return nil   -- beyond the base on a lane that misses it
+  end
+  local corr = U.adiff(U.gun_angle(info), U.aim_at(info.tankx, info.tanky, goal.wx, goal.wy))
+  hit.settled = math.abs(corr) <= 2
+  if hit.settled then
+    local k = bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
+    goal._ab_lane_bad = goal._ab_lane_bad or {}
+    if not goal._ab_lane_bad[k] then
+      goal._ab_lane_bad[k] = true
+      goal._engage_tick = nil   -- recompute the engage point without this tile
+    end
+  end
+  return hit
 end
 
 -- Per-tick accumulators feeding the nav-dispatch/path breakdown in the
@@ -5291,15 +5351,19 @@ local function steer_core(state, world, info, goal)
       -- the tank crawls around the base instead of firing (seen when a
       -- capture_base drive-over degrades to attack_base after the base
       -- restocked above capturable armour).
+      -- ATTACK_BASE_LANE_FRIENDLY_PILL: not a tile marked in goal._ab_lane_bad
+      -- (our own pill in the real shot lane from there).
       if math.abs(tmx - bmx) <= 1 and math.abs(tmy - bmy) <= 1
-         and not (tmx == bmx and tmy == bmy) then
+         and not (tmx == bmx and tmy == bmy)
+         and not (goal._ab_lane_bad and goal._ab_lane_bad[tmy * 256 + tmx]) then
         best_amx, best_amy = tmx, tmy
       else
       for dy = -1, 1 do
         for dx = -1, 1 do
           if dx ~= 0 or dy ~= 0 then
             local cx, cy = U.mclamp(bmx + dx), U.mclamp(bmy + dy)
-            if not U.is_water(U.ttype(cx, cy)) then
+            if not U.is_water(U.ttype(cx, cy))
+               and not (goal._ab_lane_bad and goal._ab_lane_bad[cy * 256 + cx]) then
               local c = cpf.smart_cost_dij_only(cpf.KIND_NORMAL, cx, cy, bf)
               if c and c < best_c then best_c = c; best_amx, best_amy = cx, cy end
             end
@@ -6921,6 +6985,15 @@ local function steer_core(state, world, info, goal)
     local wdist_base = U.wdist(info.tankx, info.tanky, goal.wx, goal.wy)
     local shot_ok = shot_path_clear(info, world, goal.wx, goal.wy, goal.mx, goal.my,
                                     C.ATTACK_BASE_MAX_WALLS or 1)
+    -- ATTACK_BASE_LANE_FRIENDLY_PILL: shot_path_clear checks the straight
+    -- line to the base, but the shell flies on the gun's real angle. Our own
+    -- live pill on THAT lane holds fire (below); once the heading has settled
+    -- on that lane the shot is blocked, so the stall latch lets go and nav
+    -- moves us (M.ab_lane_friendly_pill).
+    local lane_pill = (shot_ok and not info.inboat
+                       and wdist_base <= C.ATTACK_PILL_RANGE * 256)
+                      and M.ab_lane_friendly_pill(info, world, goal, wdist_base) or nil
+    if lane_pill and lane_pill.settled then shot_ok = false end
     if wdist_base <= C.ATTACK_PILL_RANGE * 256 and shot_ok and not info.inboat then
       local aim_dir = U.aim_at(info.tankx, info.tanky, goal.wx, goal.wy)
       local corr    = U.adiff(U.gun_angle(info), aim_dir)
@@ -7018,8 +7091,9 @@ local function steer_core(state, world, info, goal)
       -- toward dead-center (taps above) for tighter follow-up shots. Instead,
       -- simulate the shell at our CURRENT heading: if its trajectory crosses the
       -- base tile, that's good enough — shoot. The sim is bit-exact with the
-      -- engine and terminates at the first wall/pillbox/base, so "reaches the base
-      -- tile" already means no pillbox or OTHER base is in the way. We additionally
+      -- engine's shell FLIGHT but is geometry only: it does NOT stop at a
+      -- wall, pillbox or base (shot_ok above checks the straight aim line for
+      -- those; lane_pill checks THIS lane for our own pill). We additionally
       -- reject an ALLIED tank sitting in the lane (friendly fire). This kills the
       -- old corr<3 deadband that left the tank lined-up-enough but never firing.
       local firing = false
@@ -7053,6 +7127,12 @@ local function steer_core(state, world, info, goal)
          and math.abs(corr) <= (C.ATTACK_BASE_POINTBLANK_CORR or 12) then
         firing = true
       end
+      -- ATTACK_BASE_LANE_FRIENDLY_PILL: our own live pill on the real lane
+      -- (heading not settled yet: keep turning, hold fire).
+      if lane_pill then
+        firing = false
+        if BRAIN_DEBUG_MODE then print2(string.format("BASE_NOFIRE t=%d reason=friendly_pill_in_lane pill=#%s@(%d,%d) corr=%.1f wdist=%.0f settled=false", state.tick or 0, tostring(lane_pill.id), lane_pill.mx, lane_pill.my, corr, wdist_base)) end
+      end
       if firing then
         -- DIFFICULTY FIRE_HOLD_TICKS: pace base shelling too, but EXEMPT the
         -- close-out (base a few shots from neutral) — holding there can stall a
@@ -7071,7 +7151,7 @@ local function steer_core(state, world, info, goal)
           if not goal._ab_shot_fired then goal._ab_shoot_shells = info.shells end
         end
       end
-      if BRAIN_DEBUG_MODE and not firing then print2(string.format("BASE_NOFIRE t=%d reason=heading_misses corr=%.1f wdist=%.0f (shell at current heading doesn't cross base tile)", state.tick or 0, corr, wdist_base)) end
+      if BRAIN_DEBUG_MODE and not firing and not lane_pill then print2(string.format("BASE_NOFIRE t=%d reason=heading_misses corr=%.1f wdist=%.0f (shell at current heading doesn't cross base tile)", state.tick or 0, corr, wdist_base)) end
 
       log.reason("steer", {
         mode = "attack_base", aim_corr = corr,
@@ -7084,7 +7164,9 @@ local function steer_core(state, world, info, goal)
       -- clean point-blank shot. Just log the wait state. Any stall latch is
       -- void here — a blocked/out-of-range shot means we MUST keep moving.
       state._ab_stall = nil
-      if BRAIN_DEBUG_MODE then print2(string.format("BASE_NOFIRE t=%d reason=%s wdist=%.0f range=%d shot_ok=%s inboat=%s", state.tick or 0, (wdist_base > C.ATTACK_PILL_RANGE * 256) and "out_of_range" or (not shot_ok and "shot_blocked" or "inboat"), wdist_base, C.ATTACK_PILL_RANGE * 256, tostring(shot_ok), tostring(info.inboat))) end
+      if BRAIN_DEBUG_MODE and lane_pill then
+        print2(string.format("BASE_NOFIRE t=%d reason=friendly_pill_in_lane pill=#%s@(%d,%d) wdist=%.0f settled=true -> move (tile (%d,%d) off the engage list)", state.tick or 0, tostring(lane_pill.id), lane_pill.mx, lane_pill.my, wdist_base, bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)))
+      elseif BRAIN_DEBUG_MODE then print2(string.format("BASE_NOFIRE t=%d reason=%s wdist=%.0f range=%d shot_ok=%s inboat=%s", state.tick or 0, (wdist_base > C.ATTACK_PILL_RANGE * 256) and "out_of_range" or (not shot_ok and "shot_blocked" or "inboat"), wdist_base, C.ATTACK_PILL_RANGE * 256, tostring(shot_ok), tostring(info.inboat))) end
       log.reason("steer", {
         mode = "attack_base_approach",
         base_dist = wdist_base, shot_ok = shot_ok,

@@ -3044,6 +3044,20 @@ M.ATTACK_BASE_STALL_WINDOW      = 50  -- ~1 s @ 50 Hz measurement window
 -- regardless of the trace, and let the fire fallback shoot once we face the base.
 M.ATTACK_BASE_POINTBLANK_WU   = 900   -- <= this (wu) = point-blank; ~3.5 tiles
 M.ATTACK_BASE_POINTBLANK_CORR = 12    -- brad; fire fallback once body within this of aim
+-- Own pill in the REAL shell lane (2026-12-06). The attack_base fire check
+-- simulates the shell at the gun's real angle, but it stopped only for an ally
+-- TANK in that lane: the shell sim is geometry only, so a live friendly pill
+-- between the tank and the base did not stop it, and the bot shelled its own
+-- pill to death (shakedown_oil 2026-12-05 bot1: pill #5 at (119,141), attack_base
+-- #9). The straight aim line (shot_path_clear) missed the pill by one tile;
+-- the body heading settled 1.9 brad off it, inside the turn deadband.
+-- true: a live friendly pill on the real lane before the base holds fire
+-- (log BASE_NOFIRE reason=friendly_pill_in_lane). When the heading has settled
+-- (it will not turn further) the shot counts as blocked, so the stall latch
+-- lets go and nav moves the tank; that tile is not picked again as the engage
+-- or point-blank tile for this goal. false: the old rule (fire through it).
+-- PRESETS.mast and PRESETS.keel = false.
+M.ATTACK_BASE_LANE_FRIENDLY_PILL = true
 
 -- Boat shoreline forward-alignment: while threading a shoreline afloat, sprint
 -- only when the heading will cross into the same next tile the steering wants;
@@ -10107,6 +10121,9 @@ M.PRESETS = {
     --   2026-11-16: the attack_base commitment bonus counts only after the
     --   first shell at the base. KEEL counted it from the start of the goal.
     ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT = false,
+    --   2026-12-06: a live friendly pill in the real shell lane to the
+    --   base holds fire. KEEL fired through it.
+    ATTACK_BASE_LANE_FRIENDLY_PILL = false,
     --   2026-11-04: a tank's shell is a kill when it kills the builder at
     --   any rewind 1..13. KEEL tested rewind 1 only.
     BUILDER_CERTAIN_DEATH_REWIND_MAX = 1,
@@ -10371,6 +10388,7 @@ M.PRESETS.mast = {
   -- Added after 2.2.1: the 2.2.1 behaviour.
   ATK_REPRICE_EVENTS                = false,
   ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT = false,
+  ATTACK_BASE_LANE_FRIENDLY_PILL    = false,
   BLITZ_SETUP_16DIR                 = false,
   BLOCKER_MIN_LANE_BRAD             = 0,
   BUILDER_CERTAIN_DEATH_REWIND_MAX  = 1,
