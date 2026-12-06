@@ -9194,6 +9194,23 @@ M.CHARGE_NOW_IGNORE_SAFETY    = true  -- keel false
 -- lands nothing. true = today.
 M.SOLO_SHELL_ABORT = true
 
+-- SHOOT_PILL_ABORT_FIX (2026-12-06, bot bug, Andrew ordered the fix; debug
+-- session 20261206_014555_1_shakedown_bcb, player 0, pill #8 at (107,106),
+-- t=10072). The shell check in shoot_pill and charge dropped a take that was
+-- landing: "obstacles=1 hp=15 needed=16 have=15 inflight=0". Two faults:
+--   1. Our shell fired at 10046 was one step from the tree at (109,108) and
+--      cleared it, but the tree still counted as 1 shot to clear.
+--   2. Our shells fired at 10059 and 10072 were in the air toward the pill
+--      (they hit it at 10110 and 10123), but they counted as 0 in flight,
+--      because the tree still stood on their line.
+-- true: each shell in the air, oldest first, lands on the first tree or wall
+-- on its line that still needs hits; a square that gets the hits it needs
+-- costs no more shots, and later shells fly on through it. Same hit costs
+-- as before (tree 1, wall 5, half wall 4); no new value. Logs
+-- SHOOT_PILL_ABORT_FIX_KEEP / CHARGE_ABORT_FIX_KEEP when this keeps a take
+-- the old count would drop. false = the old count. KEEL / MAST: false.
+M.SHOOT_PILL_ABORT_FIX = true
+
 -- A HUMAN SHOOTING THE PILL = CHARGE NOW (2026-10-02, Andrew).  A bot with
 -- an attack_pill goal (ordered or its own) that sees a human team-mate
 -- shooting at that pill (orders.note_human_shooting: a shell that human
@@ -10202,6 +10219,8 @@ M.PRESETS = {
     PT2_FINISH_CAPTURE_LOCK = false,
     --   2026-11-17: a dead pill blocks v1's shot-path checks (old rule).
     SHOT_PATH_SKIP_DEAD_PILLS = false,
+    --   2026-12-06: trees our shells in flight will clear still count (old rule).
+    SHOOT_PILL_ABORT_FIX = false,
     --   2026-11-17: the kill_hardline gate tested again after plan_position.
     KILL_HARDLINE_RECHECK = false,
     --   2026-11-16: neutral live pill in our ground x0.75. KEEL: x1.
@@ -10672,6 +10691,7 @@ M.PRESETS.mast = {
   REPAIR_LOW_DMG_MULT_MAX           = 1.0,
   REPAIR_STANDOFF_ENABLED           = false,
   REPLAN_OFFSET_MODE                = "random",
+  SHOOT_PILL_ABORT_FIX              = false,  -- 2026-12-06 bug fix, 2.2.1 counted the old way
   SHOT_PATH_SKIP_DEAD_PILLS         = false,
   SPIKE_PEN_SKIP_MAX_SHOTS          = 0,
   SPIKE_REPAIR_PRIORITY             = false,
