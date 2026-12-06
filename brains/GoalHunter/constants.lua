@@ -5644,7 +5644,10 @@ M.DEFEND_ALARM_WINDOW_TICKS   = 250  -- 5 s at 50 brain ticks/s (one think per 2
 M.DEFEND_ALARM_BUILD_RADIUS   = 4    -- cond 2b: stamp radius around a watched pill, in
                                      -- euclidean tiles.  The offset list is computed ONCE at
                                      -- module load (perception.lua ALARM_STAMP), never per tick.
-M.DEFEND_ALARM_MIN_DIST       = 9    -- cond 3: we must be MORE than this many tiles from the
+-- Andrew, 2026-12-06: 9 -> 4 (shakedown_oil _2 bot0 t=37600: the alarm for
+-- pill #15 went off at 8.6 tiles while bot0 drove past on capture_base, and
+-- the pill fell 15 ticks later). PRESETS.mast = 9.
+M.DEFEND_ALARM_MIN_DIST       = 4    -- cond 3: we must be MORE than this many tiles from the
                                      -- pill.  Inside it there is nothing to travel to
                                      -- (reject `alarm_off:too_close`).
 -- cond 4 (2026-09-07): a pill that is ALREADY HELD raises no alarm.  Andrew:
@@ -10569,6 +10572,7 @@ M.PRESETS.mast = {
   DEFEND_ALARM_CLOSE_INTERRUPT      = false,
   DEFEND_ALARM_CLOSE_TOTAL_MULT     = 1.0,
   DEFEND_ALARM_HEAT                 = false,
+  DEFEND_ALARM_MIN_DIST             = 9,      -- 2.2.1 dropped the alarm inside 9 tiles
   DEFEND_ALARM_LGM                  = false,  -- 2.2.1: only a hostile tank raises the alarm
   GET_PILL_BLOCKERS                 = false,  -- 2.2.1 fetched no pill for a take (experiment)
   GPB_RANGE_TANK_OR_TARGET          = false,  -- 2.2.1 fetched no pill for a take

@@ -6481,7 +6481,7 @@ M._defend_pill_score = defend_pill_score
 --          The watch list and the stamp are perception.lua's (see its
 --          ALARM_STAMP block): the offsets are computed ONCE at module load,
 --          never per tick.
---   3. AND we are MORE than DEFEND_ALARM_MIN_DIST (9) tiles from the pill.
+--   3. AND we are MORE than DEFEND_ALARM_MIN_DIST (4) tiles from the pill.
 --   4. AND the pill is not already WELL DEFENDED (C.DEFEND_ALARM_WELL_DEFENDED,
 --      2026-09-07).  Andrew: "Let's just reject the ones that are
 --      well_defended / No need to raise that alarm if it's well_defended."

@@ -288,6 +288,10 @@ end
 -- while it is the current goal, a too_close-only pill stays in the stash.
 print("6. 9-tile ring latch")
 do
+  -- The latch is tested at the old 9-tile ring (the live value is 4 since
+  -- 2026-12-06); the tank below sits 8 tiles from the pill.
+  local min_dist0 = C.DEFEND_ALARM_MIN_DIST
+  C.DEFEND_ALARM_MIN_DIST = 9
   _G.BRAIN_DEBUG_MODE = true
   local _, r0 = replan(true)
   check("placement goal carries _als_id = 4", r0 and r0.goal._als_id == 4, r0 and r0.goal._als_id)
@@ -342,6 +346,7 @@ do
   check("knob off: no stash", st5._alarm_sup == nil)
   C.PLACE_ALARM_SUPPORT = true
   C.REPOSITION_HANDOFF_ON_DEFEND = true
+  C.DEFEND_ALARM_MIN_DIST = min_dist0
   _G.BRAIN_DEBUG_MODE = nil
 end
 
