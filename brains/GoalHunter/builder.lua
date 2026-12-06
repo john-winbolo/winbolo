@@ -622,24 +622,133 @@ end
 -- C.BASE_SHIELD_REFUEL_KIND_FIX: with a wall on (wx,wy), does the tank on the
 -- base (bmx,bmy) still have a square to drive off onto? One of the other three
 -- edge squares must be land or river (not wall, deep sea or a pill).
+-- (wx2,wy2): a second planned wall (C.BASE_SHIELD_CLOSE_PILL), or nil.
 local BASE_EXIT_TERRAIN = {
   [C.T_ROAD] = true, [C.T_GRASS] = true, [C.T_FOREST] = true,
   [C.T_SWAMP] = true, [C.T_CRATER] = true, [C.T_RUBBLE] = true,
   [C.T_RIVER] = true, [C.T_BOAT] = true, [C.T_REFBASE] = true,
 }
-function M.base_shield_exit_ok(world, bmx, bmy, wx, wy)
+function M.base_shield_exit_ok(world, bmx, bmy, wx, wy, wx2, wy2)
   if not bmx or not bmy then return false end
   local PC = require("pill_cover")
   local DX, DY = { 1, -1, 0, 0 }, { 0, 0, 1, -1 }
   for d = 1, 4 do
     local nx, ny = bmx + DX[d], bmy + DY[d]
-    if not (nx == wx and ny == wy) and U.in_map(nx, ny)
+    if not (nx == wx and ny == wy) and not (nx == wx2 and ny == wy2)
+       and U.in_map(nx, ny)
        and BASE_EXIT_TERRAIN[U.ttype(nx, ny)]
        and not PC.pill_on_square(world, nx, ny) then
       return true
     end
   end
   return false
+end
+
+-- C.BASE_SHIELD_CLOSE_PILL (2026-12-06): the walls that stop a close pill's
+-- shells to a tank on the pad (bmx,bmy). The shell walk is the engine's own
+-- (cpf.simulate_shot_with_tanks: start offset, step, and the tank hit circle
+-- tested before the square on each step). It runs from the pill to each of
+-- the 25 pad points of util.refuel_pad_park's grid. A wall on a square next
+-- to the pad stops a shell only when the shell enters that square before it
+-- reaches the tank. The plan is the fewest new walls (one, else two) that
+-- stop the shell to every point; walls and forest already there count.
+-- Returns the new walls ({mx,my} list, build order) or nil. The squares
+-- each shell enters depend only on the pill and the pad, so they are kept
+-- on state. BASE_SHIELD_CLOSE_SKIP is logged once per pill and pad when
+-- the pad has no plan (open = points still open with the best walls).
+local BSC_DX = { 0, 1, 1, 1, 0, -1, -1, -1 }
+local BSC_DY = { -1, -1, 0, 1, 1, 1, 0, -1 }
+local function bsc_open(masks, w)
+  local n = 0
+  for k = 1, #masks do
+    local m = masks[k]
+    if m and bit.band(m, w) == 0 then n = n + 1 end
+  end
+  return n
+end
+function M.base_shield_close_plan(state, world, pill, bmx, bmy, pdist)
+  if not cpf_simulate_shot_with_tanks then return nil end
+  local key = ((pill.my * 256 + pill.mx) * 256 + bmy) * 256 + bmx
+  local masks = state._bsc_masks
+  if not masks or masks.key ~= key then
+    masks = { key = key }
+    local ox, oy = pill.mx * 256 + 128, pill.my * 256 + 128
+    local e = C.REFUEL_PARK_EDGE_MARGIN or 0.15
+    local step = (1 - 2 * e) / 4
+    local tank = { { wx = 0, wy = 0, player_num = 0 } }
+    for j = 0, 4 do
+      for i = 0, 4 do
+        local px = math.floor((bmx + e + step * i) * 256 + 0.5)
+        local py = math.floor((bmy + e + step * j) * 256 + 0.5)
+        tank[1].wx, tank[1].wy = px, py
+        local tiles = cpf.simulate_shot_with_tanks(ox, oy, px, py, cpf.SHOT_PILL, 0, tank, 255)
+        local m, hit = 0, false
+        for k = 1, #tiles do
+          local t = tiles[k]
+          if t.hit_type == cpf.SHOT_HIT_TANK then hit = true; break end
+          for d = 1, 8 do
+            if t.mx == bmx + BSC_DX[d] and t.my == bmy + BSC_DY[d] then
+              m = bit.bor(m, bit.lshift(1, d - 1))
+            end
+          end
+        end
+        masks[#masks + 1] = hit and m or false   -- false: the shell misses
+      end
+    end
+    state._bsc_masks = masks
+  end
+  -- have: wall or forest already there; can: a wall can go there.
+  local PC = require("pill_cover")
+  local have, can = 0, 0
+  for d = 1, 8 do
+    local sx, sy = bmx + BSC_DX[d], bmy + BSC_DY[d]
+    if U.in_map(sx, sy) and not (sx == pill.mx and sy == pill.my) then
+      local tt, bd = U.ttype(sx, sy), bit.lshift(1, d - 1)
+      if tt == C.T_BUILDING or tt == C.T_HALFBUILD or tt == C.T_FOREST then
+        have = bit.bor(have, bd)
+      elseif not BAD_TERRAIN_FOR_WALL[tt]
+             and not (world.base_at and world.base_at[sy * C.MAP_W + sx])
+             and not PC.pill_on_square(world, sx, sy) then
+        can = bit.bor(can, bd)
+      end
+    end
+  end
+  local best = bsc_open(masks, have)
+  if best == 0 then return nil end   -- already shielded
+  local d1w, d2w
+  for d1 = 1, 8 do
+    if bit.band(can, bit.lshift(1, d1 - 1)) ~= 0 then
+      local o = bsc_open(masks, bit.bor(have, bit.lshift(1, d1 - 1)))
+      if o < best then best = o end
+      if o == 0 then d1w = d1; break end
+    end
+  end
+  if not d1w then
+    for d1 = 1, 7 do
+      for d2 = d1 + 1, 8 do
+        local w = bit.bor(bit.lshift(1, d1 - 1), bit.lshift(1, d2 - 1))
+        if bit.band(can, w) == w then
+          local o = bsc_open(masks, bit.bor(have, w))
+          if o < best then best = o end
+          if o == 0 then d1w, d2w = d1, d2; break end
+        end
+      end
+      if d2w then break end
+    end
+  end
+  if not d1w then
+    if state._bsc_skip_key ~= key then
+      state._bsc_skip_key = key
+      print2(string.format(
+        "BASE_SHIELD_CLOSE_SKIP t=%d pad=(%d,%d) pill=(%d,%d) dist=%d anger=%.2f open=%d/%d (no wall next to the pad stops every shell)",
+        state.tick or 0, bmx, bmy, pill.mx, pill.my, pdist or -1, pill.anger or 0,
+        best, #masks))
+    end
+    return nil
+  end
+  local walls = { { mx = bmx + BSC_DX[d1w], my = bmy + BSC_DY[d1w] } }
+  if d2w then walls[2] = { mx = bmx + BSC_DX[d2w], my = bmy + BSC_DY[d2w] } end
+  return walls
 end
 
 -- C.BASE_SHIELD_ANY_GOAL (2026-12-06): the base shield for a tank that sits
@@ -654,19 +763,31 @@ end
 -- (keep them the same): a pill BASE_SHIELD_MIN_DIST+ away, calm (anger below
 -- BASE_SHIELD_MAX_ANGER) or firing (anger above 0.3) from 4+ tiles. The wall
 -- goes on the pad side that faces the pill. Returns pill, dist, wx, wy.
-function M.base_shield_pick(state, tmx, tmy)
-  local shield_pill, shield_dist = nil, math.huge
+-- C.BASE_SHIELD_CLOSE_PILL: a pill those rules turn down (closer than
+-- BASE_SHIELD_MIN_DIST, or firing from 3) is taken when
+-- base_shield_close_plan finds walls that stop its shells to the pad. Then
+-- wx, wy is the first wall to build and a 5th value lists all of them.
+function M.base_shield_pick(state, tmx, tmy, world)
+  local shield_pill, shield_dist, walls = nil, math.huge, nil
   local pill_threats = state.perc and state.perc.pill_threats or {}
+  local close = C.BASE_SHIELD_CLOSE_PILL and world
   for _, pt in ipairs(pill_threats) do
     if pt.dist >= C.BASE_SHIELD_MIN_DIST and pt.dist < shield_dist then
       if pt.anger < C.BASE_SHIELD_MAX_ANGER then
-        shield_pill, shield_dist = pt.pill, pt.dist
+        shield_pill, shield_dist, walls = pt.pill, pt.dist, nil
       elseif pt.anger > 0.3 and pt.dist >= 4 then
-        shield_pill, shield_dist = pt.pill, pt.dist
+        shield_pill, shield_dist, walls = pt.pill, pt.dist, nil
+      elseif close and pt.anger > 0.3 then
+        local w = M.base_shield_close_plan(state, world, pt.pill, tmx, tmy, pt.dist)
+        if w then shield_pill, shield_dist, walls = pt.pill, pt.dist, w end
       end
+    elseif close and pt.dist < shield_dist then
+      local w = M.base_shield_close_plan(state, world, pt.pill, tmx, tmy, pt.dist)
+      if w then shield_pill, shield_dist, walls = pt.pill, pt.dist, w end
     end
   end
   if not shield_pill then return nil end
+  if walls then return shield_pill, shield_dist, walls[1].mx, walls[1].my, walls end
   local dx, dy = shield_pill.mx - tmx, shield_pill.my - tmy
   local wx, wy
   if math.abs(dx) >= math.abs(dy) then
@@ -701,13 +822,30 @@ local function base_shield_any_goal(state, world, info, goal, b)
   if kind == "flee_to_base" and not (goal.mx == tmx and goal.my == tmy) then return end
   local be = world.base_at and world.base_at[tmy * C.MAP_W + tmx]
   if not (be and be.base and be.base.owner == "friendly") then return end
-  local pill, pdist, wx, wy = M.base_shield_pick(state, tmx, tmy)
+  local pill, pdist, wx, wy, walls = M.base_shield_pick(state, tmx, tmy, world)
   if not pill then return end
-  if not M.base_shield_exit_ok(world, tmx, tmy, wx, wy) then return end
+  -- C.BASE_SHIELD_CLOSE_PILL: the trees for every planned wall, and a way
+  -- off the pad with all of them up.
+  if walls and (info.trees or 0) < C.BASE_SHIELD_BUILD_COST * #walls then return end
+  local w2 = walls and walls[2]
+  if not M.base_shield_exit_ok(world, tmx, tmy, wx, wy, w2 and w2.mx, w2 and w2.my) then return end
   b.mode = "base_shield"
   b.wall_target = { mx = wx, my = wy }
+  b.close_shield = walls and true or nil
   goal.shield_wall_mx, goal.shield_wall_my = wx, wy
   goal._bsa = true
+  if walls then
+    local ck = string.format("%d,%d|%d,%d|%d,%d", tmx, tmy, pill.mx, pill.my, wx, wy)
+    if state._bsc_last ~= ck then
+      state._bsc_last = ck
+      print2(string.format(
+        "BASE_SHIELD_CLOSE t=%d pad=(%d,%d) pill=(%d,%d) dist=%d anger=%.2f walls=%s trees=%d",
+        state.tick or 0, tmx, tmy, pill.mx, pill.my, pdist, pill.anger or 0,
+        string.format("(%d,%d)", wx, wy)
+          .. (w2 and string.format("+(%d,%d)", w2.mx, w2.my) or ""),
+        info.trees or 0))
+    end
+  end
   local key = string.format("%s|%d,%d|%d,%d", kind, tmx, tmy, wx, wy)
   if state._bsa_last ~= key then
     state._bsa_last = key
@@ -732,6 +870,7 @@ function M.set_mode(state, world, info, goal)
   b.target         = nil
   b.need_trees     = 0
   b.defensive_debug = nil
+  b.close_shield   = nil
 
   -- Pre-flight tree gather for PPT pill takes. The plan_position substate
   -- transitions here when the bot is short on trees for the planned shield
@@ -1700,7 +1839,9 @@ M._decide_inner = function(state, world, info, now)
     viz.hud_text("base_shield_viz", 10, 72, "BaseShield: " .. table.concat(parts, " | "), "topleft", cr, cg, 0)
   end
 
-  if on_base and is_refueling and has_trees and took_dmg then
+  -- C.BASE_SHIELD_CLOSE_PILL: set_mode's close-pill wall plan (b.close_shield)
+  -- is kept; this angle pick would put the wall on another square.
+  if on_base and is_refueling and has_trees and took_dmg and not b.close_shield then
     local bmx, bmy = info.base.x, info.base.y
     local perc = state.perc
     local pill_threats = perc and perc.pill_threats or {}
