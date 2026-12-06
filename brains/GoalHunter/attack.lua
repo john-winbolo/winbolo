@@ -2043,7 +2043,12 @@ end
 -- Optional quiet (8th arg): no SHOT_REACH_DBG line when the shell misses the
 -- pill. The finetune lane sampler (M.finetune_lane_target) tests many angles
 -- that miss on purpose.
-local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_wx, from_wy, quiet)
+--
+-- Optional clear (9th arg, C.SHOOT_PILL_ABORT_FIX): square index -> hits our
+-- shells in flight will put on that tree / wall (update_shot_accounting's
+-- goal._clear_hits). A square costs only the shots it still needs after
+-- those hits. The 4th return is the count without that credit (the old rule).
+local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_wx, from_wy, quiet, clear)
   local pmx, pmy = goal.mx, goal.my
   -- Fire the tank's LIVE float gun angle (info.tank_angle, straight from the
   -- engine's MY_TANK->angle) — bit-exact with the shot the engine will actually
@@ -2078,7 +2083,7 @@ local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_
   if not tiles then return 0, "no sim" end
   local origin_mx = bit.rshift(ox, 8)
   local origin_my = bit.rshift(oy, 8)
-  local shots = 0
+  local shots, raw_shots = 0, 0
   local reached_pill = false
   local prev_mx, prev_my = nil, nil
   for _, t in ipairs(tiles) do
@@ -2104,12 +2109,13 @@ local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_
     prev_mx, prev_my = t.mx, t.my
     if t.mx ~= origin_mx or t.my ~= origin_my then
       local tt = U.ttype(t.mx, t.my)
-      if tt == C.T_BUILDING then
-        shots = shots + 5                    -- 1 hit → halfbuild + 4 life
-      elseif tt == C.T_HALFBUILD then
-        shots = shots + 4                    -- worst case: life=4
-      elseif tt == C.T_FOREST then
-        shots = shots + 1
+      local cost = (tt == C.T_BUILDING and 5)      -- 1 hit → halfbuild + 4 life
+                or (tt == C.T_HALFBUILD and 4)     -- worst case: life=4
+                or (tt == C.T_FOREST and 1) or 0
+      if cost > 0 then
+        raw_shots = raw_shots + cost
+        local inbound = clear and clear[t.my * 256 + t.mx] or 0
+        if inbound < cost then shots = shots + (cost - inbound) end
       else
         local plist = world.pill_at and world.pill_at[t.my * 256 + t.mx]
         if plist then
@@ -2136,8 +2142,9 @@ local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_
       pmx, pmy, info.tank_angle or -1, bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
       #tiles, lastt and tostring(lastt.mx) or "?", lastt and tostring(lastt.my) or "?"))
   end
-  return shots, nil, reached_pill
+  return shots, nil, reached_pill, raw_shots
 end
+M._shot_path_obstacle_count = shot_path_obstacle_count   -- unit tests
 
 -- CLEAR_TURN_TAP_PROGRESS: the clear lane around the gun from where the tank
 -- stands now. An angle is clear when its shell (same sim and gun range as the
@@ -5751,6 +5758,15 @@ local function update_shot_accounting(goal, world, now)
   local hit2 = hit_tol_wu * hit_tol_wu
   local fired, on_target_fired, on_target_in_flight, misses = 0, 0, 0, 0
   local last_fire_tick = nil
+  -- C.SHOOT_PILL_ABORT_FIX: the hits our in-flight shells will put on each
+  -- tree / wall square (square index -> shells), oldest shell first. An
+  -- older shell is ahead in the lane, so it reaches the square first. Once a
+  -- square has the hits it needs (tree 1, wall 5, half wall 4: the costs
+  -- shot_path_obstacle_count uses), the next shell flies on through it.
+  -- raw_in_flight is the count the old rule gives (every tree stops it), for
+  -- the SHOOT_PILL_ABORT_FIX log line.
+  local clear_hits = C.SHOOT_PILL_ABORT_FIX and {} or nil
+  local raw_in_flight = 0
   for _, s in ipairs(shot_tracker.shots) do
     -- The gun's reload runs from our newest shot, in this attack or not.
     if not last_fire_tick or s.fire_tick > last_fire_tick then
@@ -5767,6 +5783,7 @@ local function update_shot_accounting(goal, world, now)
       -- clip the corner of an adjacent tile no longer counts.
       local sm = math.sqrt(s.step_x * s.step_x + s.step_y * s.step_y)
       local on_target = false
+      local passed_clear = false   -- flew through a square an older shell clears
       local real, real_k
       if sm > 0 then
         -- Project a target point far down the firing direction so
@@ -5814,7 +5831,21 @@ local function update_shot_accounting(goal, world, now)
             if t.mx ~= o_mx or t.my ~= o_my then
               local tt = U.ttype(t.mx, t.my)
               if tt == C.T_FOREST or tt == C.T_BUILDING or tt == C.T_HALFBUILD then
-                break
+                -- C.SHOOT_PILL_ABORT_FIX (BCB shakedown 20261206_014555_1,
+                -- player 0, t=10072): the shell fired at 10046 was one step
+                -- from the tree at (109,108) and cleared it; the shells fired
+                -- at 10059 and 10072 then flew on and hit the pill at 10110
+                -- and 10123. The old rule stopped all three at the tree.
+                if not (clear_hits and s.status == "in_flight") then break end
+                local idx = t.my * 256 + t.mx
+                local need = (tt == C.T_FOREST) and 1
+                             or (tt == C.T_HALFBUILD and 4 or 5)
+                local got = clear_hits[idx] or 0
+                if got < need then
+                  clear_hits[idx] = got + 1   -- this shell lands on the square
+                  break
+                end
+                passed_clear = true          -- older shells clear it first
               end
               local plist = world.pill_at and world.pill_at[t.my * 256 + t.mx]
               if plist then
@@ -5832,6 +5863,7 @@ local function update_shot_accounting(goal, world, now)
         on_target_fired = on_target_fired + 1
         if s.status == "in_flight" then
           on_target_in_flight = on_target_in_flight + 1
+          if not passed_clear then raw_in_flight = raw_in_flight + 1 end
           if land or kl_shells then
             local lt = real_k and (now + real_k) or QR.shot_land_tick(s, pmx, pmy, now)
             -- run_c7: the sim says it reaches the pill; a graze still lands
@@ -5866,6 +5898,10 @@ local function update_shot_accounting(goal, world, now)
   goal._last_fire_tick      = last_fire_tick
   goal._on_target_shells      = kl_shells
   goal._on_target_shells_tick = kl_shells and now or nil
+  -- C.SHOOT_PILL_ABORT_FIX: read by the shoot_pill / charge shell checks.
+  goal._clear_hits             = clear_hits
+  goal._clear_hits_tick        = clear_hits and now or nil
+  goal._on_target_in_flight_raw = raw_in_flight
 end
 M._update_shot_accounting = update_shot_accounting   -- unit tests
 
@@ -10236,7 +10272,11 @@ local function update_attack_substate_body(goal, state, world, info)
     -- or insufficient ammo when the shot DOES reach.
     do
       local pill_hp_live = pill and pill.health or 0
-      local obstacle_shots, obstacle_reason, reached = shot_path_obstacle_count(info, goal, world)
+      -- C.SHOOT_PILL_ABORT_FIX: credit trees / walls our shells in flight
+      -- will clear (same as shoot_pill). raw_obs = the old count, for the log.
+      local obstacle_shots, obstacle_reason, reached, raw_obs = shot_path_obstacle_count(
+        info, goal, world, nil, nil, nil, nil, nil,
+        goal._clear_hits_tick == now and goal._clear_hits or nil)
       if obstacle_shots == math.huge then
         -- ── Step 0 of the blocked-line ladder: are we even there yet? ──
         -- loss_b6 bot3 t=9483: the blitz commander was 8 tiles short of its
@@ -10307,6 +10347,14 @@ local function update_attack_substate_body(goal, state, world, info)
         -- reduced) so info.shells doesn't undercount and false-abort.
         local in_flight = goal._on_target_in_flight or 0
         local avail_shots = info.shells + in_flight
+        if C.SHOOT_PILL_ABORT_FIX and avail_shots >= total_needed
+           and info.shells + (goal._on_target_in_flight_raw or in_flight) < (raw_obs or obstacle_shots) + pill_hp_live
+           and goal._abort_fix_logged ~= info.shells then
+          goal._abort_fix_logged = info.shells   -- once per shell count, not every tick
+          print2(string.format("CHARGE_ABORT_FIX_KEEP t=%d obstacles=%d (old %d) hp=%d have=%d inflight=%d (old %d) pill=(%d,%d)",
+            now, obstacle_shots, raw_obs or obstacle_shots, pill_hp_live, info.shells,
+            in_flight, goal._on_target_in_flight_raw or in_flight, pmx, pmy))
+        end
         -- In a 2+ blitz, don't abort for insufficient ammo: the ally(ies) share the
         -- finishing shells, so the team's combined fire can drop the pill even when
         -- OUR magazine alone can't. Only a solo (or lone-"blitz"-of-one) take needs
@@ -10993,13 +11041,29 @@ local function update_attack_substate_body(goal, state, world, info)
     do
       local first_shoot_tick = not goal._shoot_reach_checked
       goal._shoot_reach_checked = true
-      local obstacle_shots, obstacle_reason, reached = shot_path_obstacle_count(info, goal, world)
+      -- C.SHOOT_PILL_ABORT_FIX: a tree or wall our shells in flight will
+      -- clear costs no more shots (goal._clear_hits, this tick's
+      -- update_shot_accounting). raw_obs is the old count, for the log line.
+      local obstacle_shots, obstacle_reason, reached, raw_obs = shot_path_obstacle_count(
+        info, goal, world, nil, nil, nil, nil, nil,
+        goal._clear_hits_tick == now and goal._clear_hits or nil)
       local total_needed = obstacle_shots + pill_hp
       -- Credit shells already in flight toward the pill: they've left inventory
       -- but haven't reduced pill_hp yet, so info.shells alone undercounts our
       -- effective ammo and false-aborts a take that's actively landing shots.
       local in_flight = goal._on_target_in_flight or 0
       local avail_shots = info.shells + in_flight
+      -- C.SHOOT_PILL_ABORT_FIX: say so when the fix keeps a take the old
+      -- count would have dropped (old count: every tree stops a shell).
+      if C.SHOOT_PILL_ABORT_FIX and obstacle_shots ~= math.huge
+         and avail_shots >= total_needed
+         and info.shells + (goal._on_target_in_flight_raw or in_flight) < (raw_obs or obstacle_shots) + pill_hp
+         and goal._abort_fix_logged ~= info.shells then
+        goal._abort_fix_logged = info.shells   -- once per shell count, not every tick
+        print2(string.format("SHOOT_PILL_ABORT_FIX_KEEP t=%d obstacles=%d (old %d) hp=%d have=%d inflight=%d (old %d) pill=(%d,%d)",
+          now, obstacle_shots, raw_obs or obstacle_shots, pill_hp, info.shells,
+          in_flight, goal._on_target_in_flight_raw or in_flight, pmx, pmy))
+      end
       if obstacle_shots == math.huge then
         -- Blocked-line ladder (loss_b6 bot3 t=9483 is the charge-side twin).
         -- We are parked behind the shield at our engage spot, so a blocked line
