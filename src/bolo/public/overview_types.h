@@ -119,6 +119,9 @@ typedef struct OverviewMap {
     bool         allyWasLive[MAX_TANKS];                 /* player i's tank had a region last update */
     bool         pillWasInTank[MAX_PILLS];               /* pill i was being carried last update */
     bool         pillWasMoved[MAX_PILLS];                /* pill i was known to have left its square last update */
+    bool         pillHadSquare[MAX_PILLS];               /* pill i was on the map last update, so the two below mean something */
+    BYTE         pillLastX[MAX_PILLS];                   /* the square its record held then */
+    BYTE         pillLastY[MAX_PILLS];
     unsigned     generation;                             /* +1 per update that changed anything */
     unsigned     seenCount;                              /* squares with tile != OVERVIEW_UNSEEN */
 } OverviewMap;

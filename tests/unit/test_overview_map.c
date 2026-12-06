@@ -1271,13 +1271,39 @@ int run_overview_pill_capture(void) {
                   "the captured pill froze on tile %u, expected %u",
                   (unsigned)om->tile[pillX][pillY], (unsigned)enemyTile);
 
-    /* Still hostile and outside every live block, and now reported as having
-     * left its square without ever being seen lifted — what a player who
-     * joined after the move is told. The square goes back to the ground under
-     * it rather than keeping the pill the memory was seeded with. */
-    pillsSetPosState(&f.gs->pb, 0, PILL_SQUARE_MOVED);
+    /* Still hostile and outside every live block, and its record turns up on
+     * another square with no pickup seen in between — the pickup was lost, or
+     * a scenario moved the pill outright. The square it was on goes back to
+     * the ground under it. */
+    BYTE elseY = (BYTE)(pillY < 128 ? pillY + 20 : pillY - 20);
+    f.gs->pb->item[0].y = elseY;
     clientSimDisplayTick(f.cs, false);
     BYTE leftTile = viewportCalcSquarePure(f.gs, f.me, pillX, pillY, &isMine);
+    UT_ASSERT_MSG(leftTile != enemyTile,
+                  "a square the pill was moved off renders as tile %u, the "
+                  "same as the pill", (unsigned)leftTile);
+    UT_ASSERT_MSG(om->tile[pillX][pillY] == leftTile,
+                  "the square the pill was moved off still holds tile %u, "
+                  "expected %u", (unsigned)om->tile[pillX][pillY],
+                  (unsigned)leftTile);
+
+    /* Back where it was, seen once as the player's own so the memory takes it
+     * again, and hostile once more. */
+    f.gs->pb->item[0].y = pillY;
+    f.gs->pb->item[0].owner = f.me;
+    clientSimDisplayTick(f.cs, false);
+    f.gs->pb->item[0].owner = hostile;
+    clientSimDisplayTick(f.cs, false);
+    UT_ASSERT_MSG(om->tile[pillX][pillY] == enemyTile,
+                  "the pill put back froze on tile %u, expected %u",
+                  (unsigned)om->tile[pillX][pillY], (unsigned)enemyTile);
+
+    /* Now reported as having left its square without ever being seen lifted —
+     * what a player who joined after the move is told. The square goes back
+     * to the ground under it rather than keeping the pill the memory holds. */
+    pillsSetPosState(&f.gs->pb, 0, PILL_SQUARE_MOVED);
+    clientSimDisplayTick(f.cs, false);
+    leftTile = viewportCalcSquarePure(f.gs, f.me, pillX, pillY, &isMine);
     UT_ASSERT_MSG(leftTile != enemyTile,
                   "a square the pill has left renders as tile %u, the same as "
                   "the pill", (unsigned)leftTile);
