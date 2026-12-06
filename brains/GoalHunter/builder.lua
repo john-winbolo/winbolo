@@ -642,6 +642,83 @@ function M.base_shield_exit_ok(world, bmx, bmy, wx, wy)
   return false
 end
 
+-- C.BASE_SHIELD_ANY_GOAL (2026-12-06): the base shield for a tank that sits
+-- on a friendly base pad under flee_to_base or refuel_at_base. goals.lua arms
+-- the shield only at a replan, only for refuel_at_base, and only when that
+-- goal's own base is the tank square. Debug session
+-- 20261206_014555_1_shakedown_bcb bot0: from tick 18300 to 19181 the tank sat
+-- on base #15 (116,141) under pill #1 (117,135), armour 10 -> 0, with 16-22
+-- trees. The goal was flee_to_base #15 or refuel_at_base #14 (another base),
+-- so no wall went up until refuel_at_base #15 won at 19181. This runs each
+-- tick from set_mode. The pill rules are the goals.lua "Base shield" rules
+-- (keep them the same): a pill BASE_SHIELD_MIN_DIST+ away, calm (anger below
+-- BASE_SHIELD_MAX_ANGER) or firing (anger above 0.3) from 4+ tiles. The wall
+-- goes on the pad side that faces the pill. Returns pill, dist, wx, wy.
+function M.base_shield_pick(state, tmx, tmy)
+  local shield_pill, shield_dist = nil, math.huge
+  local pill_threats = state.perc and state.perc.pill_threats or {}
+  for _, pt in ipairs(pill_threats) do
+    if pt.dist >= C.BASE_SHIELD_MIN_DIST and pt.dist < shield_dist then
+      if pt.anger < C.BASE_SHIELD_MAX_ANGER then
+        shield_pill, shield_dist = pt.pill, pt.dist
+      elseif pt.anger > 0.3 and pt.dist >= 4 then
+        shield_pill, shield_dist = pt.pill, pt.dist
+      end
+    end
+  end
+  if not shield_pill then return nil end
+  local dx, dy = shield_pill.mx - tmx, shield_pill.my - tmy
+  local wx, wy
+  if math.abs(dx) >= math.abs(dy) then
+    wx = tmx + (dx > 0 and 1 or -1); wy = tmy
+  else
+    wx = tmx; wy = tmy + (dy > 0 and 1 or -1)
+  end
+  local wtt = U.ttype(wx, wy)
+  if wtt == C.T_BUILDING or wtt == C.T_HALFBUILD
+     or wtt == C.T_RIVER or wtt == C.T_DEEPSEA then
+    return nil
+  end
+  return shield_pill, shield_dist, wx, wy
+end
+
+-- Arm b.mode = "base_shield" for C.BASE_SHIELD_ANY_GOAL. The pad is the tank
+-- square: a friendly base, the goal's base for flee_to_base, any friendly
+-- base for refuel_at_base. Sets goal.shield_wall_mx/my (goal._bsa marks them
+-- as ours) so decide()'s angry-pill test skips the pill we shield against, as
+-- it does for the goals.lua shield; clears them when the tank leaves the pad.
+local function base_shield_any_goal(state, world, info, goal, b)
+  local kind = goal.kind
+  if goal._bsa then
+    goal._bsa = nil
+    goal.shield_wall_mx, goal.shield_wall_my = nil, nil
+  end
+  if kind ~= "flee_to_base" and kind ~= "refuel_at_base" then return end
+  if b.mode == "base_shield" then return end
+  if (info.trees or 0) < C.BASE_SHIELD_BUILD_COST then return end
+  if not (info.tankx and info.tanky) then return end
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  if kind == "flee_to_base" and not (goal.mx == tmx and goal.my == tmy) then return end
+  local be = world.base_at and world.base_at[tmy * C.MAP_W + tmx]
+  if not (be and be.base and be.base.owner == "friendly") then return end
+  local pill, pdist, wx, wy = M.base_shield_pick(state, tmx, tmy)
+  if not pill then return end
+  if not M.base_shield_exit_ok(world, tmx, tmy, wx, wy) then return end
+  b.mode = "base_shield"
+  b.wall_target = { mx = wx, my = wy }
+  goal.shield_wall_mx, goal.shield_wall_my = wx, wy
+  goal._bsa = true
+  local key = string.format("%s|%d,%d|%d,%d", kind, tmx, tmy, wx, wy)
+  if state._bsa_last ~= key then
+    state._bsa_last = key
+    print2(string.format(
+      "BASE_SHIELD_ANY_GOAL t=%d goal=%s#%s goal_base=(%d,%d) pad=(%d,%d) base#%s wall=(%d,%d) pill=(%d,%d) dist=%.1f anger=%.2f trees=%d",
+      state.tick or 0, kind, tostring(goal.target_id), goal.mx or -1, goal.my or -1,
+      tmx, tmy, tostring(be.id), wx, wy, pill.mx, pill.my, pdist, pill.anger or 0,
+      info.trees or 0))
+  end
+end
+
 -- -------------------------------------------------------------------------
 -- set_mode: call each tick after goal selection to populate state.builder
 -- -------------------------------------------------------------------------
@@ -798,6 +875,11 @@ function M.set_mode(state, world, info, goal)
         end
       end
     end
+  end
+  -- C.BASE_SHIELD_ANY_GOAL: also flee_to_base on its base, and
+  -- refuel_at_base on any friendly pad, checked every tick.
+  if C.BASE_SHIELD_ANY_GOAL then
+    base_shield_any_goal(state, world, info, goal, b)
   end
 
   -- Strategic pill placement: dispatch LGM to place the pill. Normal placement
@@ -1597,7 +1679,10 @@ M._decide_inner = function(state, world, info, now)
   -- adjacent to the base.
   local has_base = info.base and info.base.x
   local on_base = has_base and tmx == info.base.x and tmy == info.base.y
-  local is_refueling = state.goal and state.goal.kind == "refuel_at_base"
+  -- C.BASE_SHIELD_ANY_GOAL: flee_to_base counts too (the tank sits on the
+  -- base it fled to; on_base below still requires the tank on the pad).
+  local is_refueling = state.goal and (state.goal.kind == "refuel_at_base"
+    or (C.BASE_SHIELD_ANY_GOAL and state.goal.kind == "flee_to_base"))
   local has_trees = info.trees >= C.BASE_SHIELD_BUILD_COST
   local took_dmg = state.took_damage_this_tick
   local pill_threats_exist = state.perc and state.perc.pill_threats and #state.perc.pill_threats > 0
