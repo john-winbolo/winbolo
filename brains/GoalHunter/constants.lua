@@ -1603,6 +1603,26 @@ M.HAUL_SHELL_SPLIT = true
 -- bot1 t=8909..9574: held in aim on anger ~1.0, enemy tank shot it 20->0, no
 -- haul. Log: AIM_HOLD. false = the old rule. KEEL / MAST: false.
 M.HAUL_SPLIT_AIM_HOLD_EARLIER = true
+-- HAUL_AVOID_COVER (Andrew, 2026-12-05, HELM): pills aboard and no builder
+-- (haul level 1.0: carry >= 1 and our builder DEAD or MOVING) = stay in our
+-- own influence territory and out of pill fire (haul_avoid.lua).
+--   Goal reject: a candidate goal whose target square or route square is in
+--     the fire of a live hostile/neutral pill (Euclidean <= PILL_FIRE_RANGE,
+--     clear shell line) or on enemy ground (cpf.influence_at < 0) is
+--     rejected. Exempt: refuel_at_base, flee_to_base, take_cover,
+--     place_pill_strategic, rescue_lgm, defend_pill, kill_lgm, wait_for_lgm,
+--     kill_me_wait, attack_pill (pill take keeps its own haul rules),
+--     goto_tile, flee_pill, escape_water, and a chat order.
+--   Flee base: at any haul level > 0 the flee goes to the friendly base whose
+--     route has the fewest enemy-ground squares + covering pills (tie: lower
+--     path cost); the current flee base is kept unless another is strictly
+--     better.
+-- Debug session 20261205_202031_1_shakedown_chew bot0 t=4997..7199: 2 pills
+-- aboard, builder dead, it chose capture_base@143,126 under pills 4/5/6, was
+-- shot, then fled on a route through enemy ground and died with both pills.
+-- Logs: HAUL_AVOID_COVER, HAUL_FLEE_BASE. false = the old rule.
+-- KEEL / MAST: false.
+M.HAUL_AVOID_COVER = true
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -9948,6 +9968,8 @@ M.PRESETS = {
     HAUL_SHELL_SPLIT = false,
     -- 2026-12-05: aim holding on anger / first repair is past the point of no return (old rule).
     HAUL_SPLIT_AIM_HOLD_EARLIER = false,
+    -- 2026-12-05: hauling with no builder could take any goal; flee went to the cheapest base (old rule).
+    HAUL_AVOID_COVER = false,
     -- 2026-12-05: blockers do not cut the anger cool-down wait (old 0.65 gate).
     PT2_AIM_COOL_BY_BLOCKERS = false,
     -- 2026-12-05: a base square can be a shield slot; own blitz line stops a pill blocker (old rules).
@@ -10553,6 +10575,7 @@ M.PRESETS.mast = {
   HAUL_ONE_PILL_BRAVE               = false,  -- 2.2.1: 1 pill aboard hauled on any pill stamp
   HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
+  HAUL_AVOID_COVER                  = false,  -- 2.2.1: hauling with no builder took any goal; flee to the cheapest base
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
   SHIELD_SLOT_FIXES                 = false,  -- 2.2.1: a base square could be a shield slot
   BASE_SHIELD_REFUEL_KIND_FIX       = false,  -- 2.2.1 never built the proactive base shield wall

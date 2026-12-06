@@ -9114,6 +9114,11 @@ function M.haul_shell_log(state, h, g, info, tmx, tmy)
     h.level, h.carry, tostring(h.pretend == true), info.armour or 0, tmx or -1, tmy or -1))
 end
 
+-- C.HAUL_AVOID_COVER (haul_avoid.lua): the no-builder rule, the goal reject
+-- passes and the flee base pick. On M, not a local: the main chunk is at the
+-- 200-local limit.
+M.HA = require("haul_avoid")
+
 local function haul_flee_eval(state, info, tmx, tmy, world)
   local h = {
     level = 0,
@@ -9123,7 +9128,9 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
     pill_at = 0,
   }
   local man = h.man
-  if h.carry >= 1 and (man == C.LGM_DEAD or man == C.LGM_MOVING) then
+  -- The no-builder level 1.0 rule lives in haul_avoid.lua (M.HA.no_builder),
+  -- shared with C.HAUL_AVOID_COVER's goal reject.
+  if M.HA.no_builder(info) then
     h.level = 1.0
   elseif h.carry >= 2 and man == C.LGM_INTANK then
     local full = (C.FLEE_HAUL_FULL_PILLS or 4)
@@ -17787,6 +17794,8 @@ function M.finalize_pools(state, world, info)
   apply_blitz_capture_defer(state, info)
   apply_blitz_only_gate(state, info, world)
   M.stay_area_rejects(state)
+  -- C.HAUL_AVOID_COVER: per-candidate reject (and clear) before the re-pick.
+  M.HA.cache_pass(state, world, info)
   rederive_pool_partial_best(state)
   M.repick_pool6_with_factors(state, info)
   local _t_apply = clock_us()
@@ -20153,6 +20162,13 @@ local function goal_selection(state, world, info, quiet)
     end
     local base, bid, bdist, base_cands = nearest_resupply_base(world, tmx, tmy, boat, ammo, state, info,
                                                     C.FLEE_DANGER_WEIGHT, cur_mx, cur_my, C.FLEE_DANGER_REJECT)
+    -- C.HAUL_AVOID_COVER: hauling, flee to the base whose route crosses the
+    -- least enemy ground and pill fire (haul_avoid.lua M.flee_pick).
+    state._ha_flee_note = nil
+    if base and C.HAUL_AVOID_COVER and _haul.level > 0 then
+      base, bid, bdist = M.HA.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist,
+                                        base_cands, cur_mx, cur_my)
+    end
     if base then
       local win_cand = nil
       for _, c in ipairs(base_cands) do
@@ -20168,8 +20184,9 @@ local function goal_selection(state, world, info, quiet)
       -- BASE_COST/DEFICIT/LGM_WAIT don't layer on top.
       local _prev_cost = (state.pool_cache[1] and state.pool_cache[1].cost) or math.huge
       local _crit_cost = math.min(40, _prev_cost)
-      local flee_desc = BRAIN_POOL_VIZ and string.format("CRITICAL flee_to_base#%d arm=%.0f<%d dist=%.0f cost=%.0f",
-                                       bid, info.armour, flee_threshold, bdist, _crit_cost) or ""
+      local flee_desc = BRAIN_POOL_VIZ and (string.format("CRITICAL flee_to_base#%d arm=%.0f<%d dist=%.0f cost=%.0f",
+                                       bid, info.armour, flee_threshold, bdist, _crit_cost)
+                                       .. (state._ha_flee_note or "")) or ""
       state.pool_cache[1] = {
         goal = {
           kind = "flee_to_base", mx = base.mx, my = base.my,
@@ -20924,6 +20941,13 @@ local function goal_selection(state, world, info, quiet)
         end
       end
     end
+
+    -- ── HAUL_AVOID_COVER reject pass (haul_avoid.lua) ───────────────────
+    -- Pills aboard and no builder (haul level 1.0): a row whose target or
+    -- route is in hostile/neutral pill fire or on enemy ground goes to the
+    -- reject sentinel, like the STAY_AREA pass. refuel / flee / take_cover
+    -- and the other escape or protect kinds are exempt (M.HA.EXEMPT).
+    if C.HAUL_AVOID_COVER then M.HA.pool_pass(state, world, info, pool) end
 
     -- ── Pin REJECT sentinels ──
     -- A rejected row's cost is a DISPLAY sentinel (1e30), not a score. Running
@@ -21785,7 +21809,9 @@ local function goal_selection(state, world, info, quiet)
             if pce and pce.goal and pce.cost
                and pce.goal.kind == state.goal.kind
                and pce.goal.mx == state.goal.mx
-               and pce.goal.my == state.goal.my then
+               and pce.goal.my == state.goal.my
+               -- C.HAUL_AVOID_COVER: a rejected current goal is not carried.
+               and not (C.HAUL_AVOID_COVER and M.HA.goal_why(state, world, info, state.goal)) then
               -- Carried-forward costs come straight from pool_cache, which is
               -- PRE-selection — so the suicider multiplier (applied in the pool
               -- pass above, which this entry missed) has to be re-applied here
@@ -22521,6 +22547,12 @@ function M.pick_goal(state, world, info, quiet)
     state._stay_rejected = { kind = g.kind, mx = g.mx, my = g.my, tick = state.tick or 0 }
     g = { kind = "explore", mx = cx, my = cy, wx = U.m2w(cx), wy = U.m2w(cy),
           _stay_fallback = true }
+  end
+  -- HAUL_AVOID_COVER: pills aboard and no builder = the explore target and
+  -- route stay in our territory and out of pill fire, or the tank holds on
+  -- the safest friendly base (haul_avoid.lua M.explore_guard).
+  if C.HAUL_AVOID_COVER and g and g.kind == "explore" then
+    g = M.HA.explore_guard(state, world, info, g, quiet)
   end
   return g
 end
