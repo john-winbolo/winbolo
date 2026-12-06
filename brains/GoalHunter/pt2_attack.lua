@@ -1048,6 +1048,7 @@ local function bsafe_log(goal, now, what, hit, act)
   end
   local tag = what .. "|" .. key
   local field = what == "fire" and "_pt2_bsafe_fire"
+    or what == "fs_fire" and "_pt2_bsafe_fs"   -- PT2_FAST_SETUP_BUILDER_SAFE
     or (what:sub(1, 12) == "shield_wall=" and "_pt2_bsafe_shield" or "_pt2_bsafe_bg")
   local was = goal[field]
   if was == tag then return end
@@ -1066,8 +1067,9 @@ end
 -- out on a take wall (M.current_trip) and a pill shell kills him on the rest
 -- of his trip with the tank firing at the target pill (builder_trip_hit,
 -- fire = true). The caller stays in its pre-fire substate and asks again
--- next tick.
-function M.builder_fire_hold(state, goal, world, info, now)
+-- next tick. what: the log name ("fire" if nil; fast setup's run fire
+-- passes "fs_fire", PT2_FAST_SETUP_BUILDER_SAFE).
+function M.builder_fire_hold(state, goal, world, info, now, what)
   if not C.PT2_START_BUILDER_SAFE then return false end
   local legs, home = M.current_trip(state, goal, world, info, now)
   local hit
@@ -1077,7 +1079,7 @@ function M.builder_fire_hold(state, goal, world, info, now)
       { legs = legs, home = home, fire = true,
         tx = (info.tankx or 0) / 256.0, ty = (info.tanky or 0) / 256.0 })
   end
-  bsafe_log(goal, now, "fire", hit)
+  bsafe_log(goal, now, what or "fire", hit)
   return hit ~= nil
 end
 

@@ -1400,6 +1400,18 @@ M.PT2_FAST_SETUP = true
 -- drove 7 squares south to (140.03,133.07). A bug fix (fast_setup.lua).
 -- false = the saved point (KEEL / MAST).
 M.PT2_FAST_SETUP_UNDO_FRESH = true
+-- PT2_FAST_SETUP_BUILDER_SAFE (Andrew, 2026-12-06: "bot kills its own
+-- builder from a pill take, sloppy"). 20261205_233341_1_shakedown_oil bot0
+-- t=9427: during the fast setup run (substate in_range_position) a pill take
+-- v2 background wall sent the builder to (132,131), on pill #15's line to
+-- the tank; he was still walking there when #15's shell landed on him (9555).
+-- (1) The run's fire asks pt2_attack.builder_fire_hold itself (log what =
+-- "fs_fire"), so a held shot is not pressed, counted or logged as fired.
+-- (2) builder.lua sends no background wall while fast setup runs
+-- (goal._fs): it fires as shoot_pill does, and shoot_pill gets none. Log:
+-- PT2_START ... bg_wall=(x,y) fast setup phase=P -> hold. Needs
+-- PT2_START_BUILDER_SAFE for (1). false = the old rules (KEEL / MAST).
+M.PT2_FAST_SETUP_BUILDER_SAFE = true
 -- APPROACH_SKIP_RUNUP_ON_LANE (Nov 20, Andrew: "yes fix it"): the attack_pill
 -- approach step drives to a run-up point ATTACK_APPROACH_OFFSET tiles behind
 -- the standoff. When the tank is already on the firing lane at the standoff
@@ -1586,6 +1598,54 @@ M.HAUL_SPLIT_AIM_HOLD_EARLIER = true
 -- Logs: HAUL_AVOID_COVER, HAUL_FLEE_BASE. false = the old rule.
 -- KEEL / MAST: false.
 M.HAUL_AVOID_COVER = true
+-- KILL_LGM_STUCK / HAUL_STUCK_UNDER_FIRE / KILL_LGM_LOS_BASES (Andrew,
+-- 2026-12-05, HELM). Debug session 20261205_213607_4_shakedown_bcb bot1
+-- t=85498..85640: 2 pills aboard, builder in tank, kill_lgm on a builder 3
+-- squares south with a hostile base square between. kill_lgm priced it "LOS"
+-- (pathfinder.wall_hp_between ignores bases), steering halted in range, the
+-- fire gate saw the base block the shell and held fire. It sat on one square
+-- 85 ticks, never fired, pill #3 shot it 20 -> 0, the 2 pills were lost.
+-- Shared tracker (haul_avoid.lua M.tick, every think): "still" = the tank
+-- has not moved HA.STILL_MOVE_WU (24, steering STUCK_MOVE_WU) from its anchor;
+-- "fired" = shells went down; damage = state._last_damage_tick (armour down).
+-- KILL_LGM_STUCK: while kill_lgm is the goal, no progress (tank moved, shell
+-- fired, or the target builder STILL_MOVE_WU closer than its best) for
+-- KILL_LGM_STUCK_TICKS, or STUCK_UNDER_FIRE_TICKS when damage came within
+-- STUCK_UNDER_FIRE_TICKS = drop kill_lgm, block that builder for
+-- KILL_LGM_STUCK_BLOCK_TICKS (refresh_kill_lgm skips him) and force a
+-- replan. Any carry. Log: KILL_LGM_STUCK.
+-- HAUL_STUCK_UNDER_FIRE: carry >= 1, damage within STUCK_UNDER_FIRE_TICKS,
+-- still and no shell fired for STUCK_UNDER_FIRE_TICKS = haul level 1.0 and
+-- triggered (goals.lua haul_flee_eval), a forced replan, and a kill_lgm goal
+-- is dropped as above. Log: HAUL_STUCK_FIRE.
+-- KILL_LGM_LOS_BASES: kill_lgm's LOS test (refresh_kill_lgm LOS branch and
+-- standoff scan, steering's in-range halt, HAUL_KEEP_LGM_KILL) also counts a
+-- base square that stops our shell (U.base_tile_stops_tank_shell, the fire
+-- gate's rule). Blocked in range = drive to a standoff square, not halt.
+-- false = the old rules. KEEL / MAST: false.
+M.KILL_LGM_STUCK = true
+M.HAUL_STUCK_UNDER_FIRE = true
+M.KILL_LGM_LOS_BASES = true
+M.KILL_LGM_STUCK_TICKS = 100        -- approved Dec 6 (= steering STUCK_TICKS); 6,000 ticks = 1 min
+M.STUCK_UNDER_FIRE_TICKS = 40       -- approved Dec 6
+M.KILL_LGM_STUCK_BLOCK_TICKS = 300  -- approved Dec 6
+-- BUILDER_ENEMY_TANK_KEEPOUT (Andrew, 2026-12-06, HELM): "bots send out the
+-- builder right close by to an enemy tank, too aggressive". The builder is
+-- not sent on a trip (placement, builder pool jobs, every builder.decide
+-- send) when a visible enemy tank is within the keep-out radius (Chebyshev
+-- squares) of the trip's target square or of the straight walk from our
+-- tank's square to it; a placement scan square within the radius is not a
+-- candidate. Radius per enemy: BOT for a player_bots slot, HUMAN otherwise.
+-- Exempt: a player's own place order (goal pill_place) and the emergency
+-- drop beside our tank (goal._place_forced: offensive_build / panic). No
+-- recall: a player brain cannot call the builder back. Debug session
+-- 20261205_233341_1_shakedown_oil bot0 t=4788: placement 2-3 squares from
+-- enemy tank p3, builder died at 4955, pill fell neutral on the spot.
+-- Module builder_keepout.lua. Log: BUILDER_KEEPOUT. false = the old rule.
+-- KEEL / MAST: false.
+M.BUILDER_ENEMY_TANK_KEEPOUT = true
+M.BUILDER_ENEMY_BOT_KEEPOUT_TILES = 6    -- Andrew 2026-12-06
+M.BUILDER_ENEMY_HUMAN_KEEPOUT_TILES = 6  -- Andrew 2026-12-06 (may go lower later)
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -9881,6 +9941,8 @@ M.PRESETS = {
     PT2_FAST_SETUP = false,
     --   2026-12-05: the fast setup undo puts back the saved approach point (old rule).
     PT2_FAST_SETUP_UNDO_FRESH = false,
+    --   2026-12-06: fast setup's run fire and background walls skip the builder check (old rule).
+    PT2_FAST_SETUP_BUILDER_SAFE = false,
     --   2026-11-18: a neutral pill's shell can keep our shell in flight (old rule).
     SHOT_TRACK_OWN_SHELLS_ONLY = false,
     PF_DANGER_INITIAL_LOAD = false,
@@ -9894,6 +9956,12 @@ M.PRESETS = {
     HAUL_SPLIT_AIM_HOLD_EARLIER = false,
     -- 2026-12-05: hauling with no builder could take any goal; flee went to the cheapest base (old rule).
     HAUL_AVOID_COVER = false,
+    -- 2026-12-05: no kill_lgm stuck drop, no stuck-under-fire haul, bases not in kill_lgm LOS (old rules).
+    KILL_LGM_STUCK = false,
+    HAUL_STUCK_UNDER_FIRE = false,
+    KILL_LGM_LOS_BASES = false,
+    -- 2026-12-06: the builder went out with an enemy tank by his target (old rule).
+    BUILDER_ENEMY_TANK_KEEPOUT = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-05: blockers do not cut the anger cool-down wait (old 0.65 gate).
@@ -10365,6 +10433,7 @@ M.PRESETS.mast = {
   PT2_FINISH_NO_COVER_MAX_ANGER     = -1,
   PT2_FAST_SETUP                    = false,
   PT2_FAST_SETUP_UNDO_FRESH         = false,  -- 2.2.1 had no fast setup
+  PT2_FAST_SETUP_BUILDER_SAFE       = false,  -- 2.2.1 had no fast setup
   SHOT_TRACK_OWN_SHELLS_ONLY        = false,
   PF_DANGER_INITIAL_LOAD            = false,  -- 2.2.1 copied danger only on rebuild
   PT2_HAUL_KEEP_TAKE                = false,  -- 2.2.1 had no pill take v2
@@ -10503,6 +10572,10 @@ M.PRESETS.mast = {
   HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
   HAUL_AVOID_COVER                  = false,  -- 2.2.1: hauling with no builder took any goal; flee to the cheapest base
+  KILL_LGM_STUCK                    = false,  -- 2.2.1: kill_lgm had no stuck drop
+  HAUL_STUCK_UNDER_FIRE             = false,  -- 2.2.1: still + shot with pills aboard did not haul
+  KILL_LGM_LOS_BASES                = false,  -- 2.2.1: kill_lgm's LOS test ignored bases
+  BUILDER_ENEMY_TANK_KEEPOUT        = false,  -- 2.2.1 sent the builder with an enemy tank by his target
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
   SHIELD_SLOT_FIXES                 = false,  -- 2.2.1: a base square could be a shield slot

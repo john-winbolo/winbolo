@@ -736,6 +736,25 @@ function M.set_mode(state, world, info, goal)
      and info.man_status == C.LGM_INTANK and not state._place_trip then
     local PA = require("pt2_attack")
     local w = PA.bg_wall(goal, world)
+    -- PT2_FAST_SETUP_BUILDER_SAFE: no background wall trip while fast setup
+    -- runs (goal._fs). It fires from in_range_position, a BG_TAKE substate,
+    -- as shoot_pill (not in BG_TAKE) does. The trip check below gave a
+    -- "safe" that came out wrong (20261205_233341_1_shakedown_oil bot0
+    -- t=9427: out to (132,131) on pill #15's line, dead at 9555). He stays
+    -- in; the walls go out after the take's fire. Logged once per change.
+    -- Only in in_range_position, where the run owns the tick (attack.lua).
+    if C.PT2_FAST_SETUP_BUILDER_SAFE then
+      local fs = goal.substate == "in_range_position" and goal._fs or nil
+      local tag = (w and fs) and string.format("%d,%d|%s", w.mx, w.my, tostring(fs.phase)) or nil
+      if tag ~= goal._pt2_bsafe_fsbg then
+        if tag then
+          print2(string.format("PT2_START t=%d bg_wall=(%d,%d) fast setup phase=%s -> hold",
+            state.tick or 0, w.mx, w.my, tostring(fs.phase)))
+        end
+        goal._pt2_bsafe_fsbg = tag
+      end
+      if fs then w = nil end
+    end
     if w and not PA.bg_trip_ok(state, goal, world, info, state.tick or 0, w) then w = nil end
     if w then
       b.mode = "wall_shield"
@@ -1344,6 +1363,22 @@ end
 -- the knob off, always false (the old fire checks run instead).
 -- -------------------------------------------------------------------------
 local function send_refused(state, world, info, now, site, x, y)
+  -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): a visible enemy tank
+  -- within the keep-out radius of the target or the walk = no send. Asked
+  -- whatever BUILDER_SEND_CERTAIN_DEATH_ONLY says. Exempt: a player's own
+  -- place order (goal pill_place) and the emergency drop beside our tank
+  -- (goal._place_forced: offensive_build / panic, whose job is to fight
+  -- that enemy tank).
+  local g = state.goal
+  if C.BUILDER_ENEMY_TANK_KEEPOUT
+     and not (g and (g.kind == "pill_place"
+                     or (site == "place_pill" and g._place_forced)))
+     and require("builder_keepout").deny(state, info, now, site, x, y) then
+    state._builder_no_dispatch = { tick = now, why = "enemy_keepout",
+                                   site = site,
+                                   mode = state.builder and state.builder.mode }
+    return true
+  end
   if not C.BUILDER_SEND_CERTAIN_DEATH_ONLY then return false end
   local hit = danger.lgm_certain_death(world, info, x, y)
   if not hit then return false end

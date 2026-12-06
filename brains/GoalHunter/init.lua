@@ -5194,6 +5194,10 @@ function Brain.think(info)
     state._last_damage_tick = now
   end
   state._prev_armour = info.armour
+  -- C.KILL_LGM_STUCK / C.HAUL_STUCK_UNDER_FIRE: still / fire tracker and the
+  -- stuck checks (haul_avoid.lua M.tick, reached through goals.HA: think()
+  -- is at its upvalue cap). May set _force_replan_reason for this think.
+  goals.HA.tick(state, info, now)
   -- Peace list: a listed seat that just hurt us becomes a normal enemy for
   -- a while. No-op without a "peace=" token.
   attack.peace_update(state, info, now)

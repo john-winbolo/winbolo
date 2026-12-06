@@ -228,8 +228,9 @@ do
   -- Heatmap mirror: the disc only.
   local ok, hm = pcall(G.get_strategic_place_heatmap, st, world(true), info())
   local far = ok and type(hm) == "string" and hm:find("\n100\t128\t") ~= nil
-  local near = ok and type(hm) == "string" and hm:find("\n126\t128\t") ~= nil
-  check("heatmap: disc tile (126,128) shown, tank tile (100,128) not", near and not far,
+  -- (124,128): 7 from attacker #9, outside C.BUILDER_ENEMY_TANK_KEEPOUT's 6.
+  local near = ok and type(hm) == "string" and hm:find("\n124\t128\t") ~= nil
+  check("heatmap: disc tile (124,128) shown, tank tile (100,128) not", near and not far,
         ok and hm and hm:sub(1, 80))
   _G.BRAIN_DEBUG_MODE = nil
 end

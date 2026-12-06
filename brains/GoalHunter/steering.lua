@@ -4967,6 +4967,20 @@ local function steer_core(state, world, info, goal)
     -- the firing block in init.lua to gate on aim_corr.
     local in_shooting_range = matched_elm and matched_elm.dist
                               and matched_elm.dist <= C.KILL_LGM_SHOOT_RANGE
+    -- C.KILL_LGM_LOS_BASES: a base that stops our shell between us and him
+    -- = not engaged (no halt): drive to refresh_kill_lgm's standoff square,
+    -- which is now scanned with the same base rule.  Debug session
+    -- 20261205_213607_4_shakedown_bcb bot1 t=85540: halted behind hostile
+    -- base (136,123), the fire gate held every shot, pill #3 killed it.
+    local los_base_blocked = false
+    if C.KILL_LGM_LOS_BASES and matched_elm then
+      los_base_blocked = require("kill_lgm").line_base_blocked(world, tmx, tmy,
+                                                               matched_elm.mx, matched_elm.my)
+      if los_base_blocked then
+        in_shooting_range = false
+        if state._kill_lgm_engaged_id == goal.target_id then state._kill_lgm_engaged_id = nil end
+      end
+    end
     -- Sticky engage: once we've crossed into shooting range for THIS
     -- LGM (same target_id), stay in engage mode even if the LGM later
     -- drifts back out of range.  Reverting to approach would brake the
