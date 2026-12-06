@@ -28,6 +28,7 @@
 #include "server_sim.h"
 #include "server_sim_internal.h"   /* serverSimBuildViewports / ViewportRect / view state */
 #include "game_sim.h"
+#include "bolo_map.h"              /* mapSetPos — a square a pill can land on */
 #include "tank.h"
 #include "pillbox.h"
 #include "bases.h"
@@ -783,6 +784,18 @@ static void vp_put_pill_1_down(void *ctx) {
     gs->pb->item[1].inTank = FALSE;
 }
 
+/* Whether the stand-in below got its pill back onto the map. */
+static bool vp_pill_1_relaid;
+
+/* Another stand-in for a scenario's tick hook: pill 1 handed to slot 1's tank
+ * and put straight back on the square it came from, which is what
+ * game.give_pill followed by game.drop_pill runs. */
+static void vp_lift_and_relay_pill_1(void *ctx) {
+    GameSim *gs = (GameSim *)ctx;
+    tankTakePill(gs, &gs->tanks[1], 2);
+    vp_pill_1_relaid = (tankDropPillAt(gs, &gs->tanks[1], 2, 120, 120) != FALSE);
+}
+
 /* 11. A pill that moved while out of a player's view areas asks for a full
  *     sync the tick it comes back into view, so the client is handed the new
  *     square at once. A pill that never moved does not, and neither does a
@@ -939,6 +952,45 @@ int run_view_pill_reveal_full_sync(void) {
     UT_ASSERT_MSG(sim->clientPillRevealDue[0][1],
                   "a pill lifted and put back inside one frame should be "
                   "marked for reveal");
+
+    /* Lifted and put back inside the scenario's hook itself, which runs after
+     * both of the frame's pill comparisons: nothing ever sees the pill in a
+     * tank. It is marked all the same, or it would go out unmarked where one
+     * put down a square away goes out as having left. The mark from the case
+     * above is cleared first by driving over to the pill and away again, and
+     * the square is made one a pill can land on whatever the map has there. */
+    vp_place_tank(gs, 0, 120, 120);
+    serverSimPillShadowTick(sim);
+    vp_place_tank(gs, 0, 200, 200);
+    serverSimPillShadowTick(sim);
+    UT_ASSERT_MSG(!sim->clientPillRevealDue[0][1],
+                  "pill 1 is still marked for reveal after being seen on its "
+                  "square");
+    mapSetPos(gs, &gs->mp, 120, 120, GRASS, TRUE, TRUE);
+    vp_pill_1_relaid     = false;
+    sim->scenarioTick    = vp_lift_and_relay_pill_1;
+    sim->scenarioTickCtx = gs;
+    serverSimTick(sim);
+    sim->scenarioTick    = NULL;
+    sim->scenarioTickCtx = NULL;
+    UT_ASSERT_MSG(vp_pill_1_relaid && gs->pb->item[1].inTank == FALSE &&
+                      gs->pb->item[1].x == 120 && gs->pb->item[1].y == 120,
+                  "the stand-in scenario hook did not put the pill back on "
+                  "120,120");
+    UT_ASSERT_MSG(playersIsAllie(&gs->plyrs, gs->pb->item[1].owner, 0) != TRUE,
+                  "slot 0 is allied to the pill's new owner, so it is never "
+                  "out of its sight");
+    UT_ASSERT_MSG(sim->clientPillRevealDue[0][1],
+                  "a pill lifted and put back inside the scenario hook should "
+                  "be marked for reveal");
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(po[1].x == 120 && po[1].y == 120 &&
+                      !pillPosCurrentFromByte(po[1].pillFlags) &&
+                      pillPosLeftFromByte(po[1].pillFlags),
+                  "the pill put back inside the hook went out at %u,%u with "
+                  "flags 0x%02x, not the held square marked left",
+                  (unsigned)po[1].x, (unsigned)po[1].y,
+                  (unsigned)po[1].pillFlags);
 
     serverSimDestroy(sim);
     return 0;

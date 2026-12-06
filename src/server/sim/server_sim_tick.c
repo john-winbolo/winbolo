@@ -1181,7 +1181,9 @@ static void simRunHalfStep(ServerSim *sim) {
                  * Noted here as well as by the shadow tick, which only sees
                  * how the frame ends: a scenario can put the pill back down
                  * before then, and a client that saw it lifted has stopped
-                 * drawing it all the same. */
+                 * drawing it all the same. The pickup callback has already
+                 * noted a pill a tank took; this covers a record that reads
+                 * in a tank however it came to. */
                 if (pillInTankFromByte(currentPills[p].pillFlags)) {
                     serverSimPillShadowNoteCarried(sim, (BYTE)p);
                 }

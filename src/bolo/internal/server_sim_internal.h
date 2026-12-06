@@ -1995,10 +1995,11 @@ void serverSimShadowTick(ServerSim *sim);
  * same point in the frame. */
 void serverSimPillShadowTick(ServerSim *sim);
 
-/* Mark a reveal due for every slot on a pill the clients are being told is in
- * a tank. The shadow tick does the same for a pill still carried when the frame
- * ends; this is for one lifted and put down again inside a frame, which it
- * never sees carried. */
+/* Mark a reveal due for every slot on a pill that has been lifted into a tank.
+ * The shadow tick does the same for a pill still carried when the frame ends;
+ * this is for one lifted and put down again inside a frame, which it never
+ * sees carried. Called at the lift itself, and again when the pill comparison
+ * finds a record in a tank and tells the clients so. */
 void serverSimPillShadowNoteCarried(ServerSim *sim, BYTE pillIdx);
 
 /* Record, for every slot, that a pill a scenario has just put on the map is on

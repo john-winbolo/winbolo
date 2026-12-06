@@ -825,6 +825,14 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
    * cleared the first time. A second stamp would write whatever has changed
    * there since, with no sight mask over it.
    *
+   * Nor is a square stamped unless the memory is drawing a pillbox on it. The
+   * record can hold a square the pill was never drawn at: the server confirms
+   * the square of any pill inside the area it sends, whether or not the player
+   * has a line of sight to it, so a pill put down behind a wall is known to be
+   * there while the memory goes on showing the ground it last saw. Such a
+   * square has nothing on it to take off, and stamping it would only show what
+   * has changed on ground the player cannot see into.
+   *
    * The single-square rect is zeroed whole here, once for both passes that
    * use it: only its edges are written below, and the rest of it has to be
    * something defined rather than whatever was on the stack, so a stamp that
@@ -840,7 +848,9 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
                             PILL_SQUARE_MOVED)
                    : FALSE;
     if ((nowInTank == TRUE || nowMoved == TRUE) &&
-        om->pillWasInTank[i] == FALSE && om->pillWasMoved[i] == FALSE) {
+        om->pillWasInTank[i] == FALSE && om->pillWasMoved[i] == FALSE &&
+        pillsIsPillTile(
+            om->tile[sim->pb->item[i].x][sim->pb->item[i].y]) == TRUE) {
       square.left = square.right = (int)sim->pb->item[i].x;
       square.top = square.bottom = (int)sim->pb->item[i].y;
       if (overviewStampRect(om, sim, myPlayerNum, &square, FALSE, NULL) ==
@@ -854,7 +864,9 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
     if (om->pillHadSquare[i] == TRUE && om->pillWasInTank[i] == FALSE &&
         om->pillWasMoved[i] == FALSE &&
         (nowOnMap == FALSE || sim->pb->item[i].x != om->pillLastX[i] ||
-         sim->pb->item[i].y != om->pillLastY[i])) {
+         sim->pb->item[i].y != om->pillLastY[i]) &&
+        pillsIsPillTile(om->tile[om->pillLastX[i]][om->pillLastY[i]]) ==
+            TRUE) {
       square.left = square.right = (int)om->pillLastX[i];
       square.top = square.bottom = (int)om->pillLastY[i];
       if (overviewStampRect(om, sim, myPlayerNum, &square, FALSE, NULL) ==

@@ -1069,6 +1069,28 @@ static BYTE pillsArmourTile(GameSim *sim, BYTE armour, bool allied) {
 }
 
 /*********************************************************
+*NAME:          pillsIsPillTile
+*PURPOSE:
+*  Whether a tile number is one of the pillbox pictures,
+*  either colour and any armour. Read off the two arrays
+*  above rather than a range, because the pictures are not
+*  one run in the tile numbering.
+*
+*ARGUMENTS:
+*  tile - The tile number to test
+*********************************************************/
+bool pillsIsPillTile(BYTE tile) {
+  int level; /* Looping variable */
+
+  for (level = 0; level <= PILLS_MAX_ARMOUR; level++) {
+    if (tile == pillEvilTiles[level] || tile == pillGoodTiles[level]) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+/*********************************************************
 *NAME:          pillsGetScreenHealth
 *AUTHOR:        John Morrison
 *CREATION DATE: 30/10/98

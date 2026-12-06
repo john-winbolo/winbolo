@@ -480,6 +480,17 @@ bool pillsDamagePos(struct GameSim *sim, BYTE xValue, BYTE yValue, bool wantDama
 BYTE pillsGetScreenHealth(struct GameSim *sim, pillboxes *value, BYTE xValue, BYTE yValue, BYTE viewPlayer);
 
 /*********************************************************
+*NAME:          pillsIsPillTile
+*PURPOSE:
+*  Whether a tile number is one of the pillbox pictures,
+*  either colour and any armour.
+*
+*ARGUMENTS:
+*  tile - The tile number to test
+*********************************************************/
+bool pillsIsPillTile(BYTE tile);
+
+/*********************************************************
 *NAME:          pillsTargetTank
 *AUTHOR:        John Morrison
 *CREATION DATE:  1/12/98

@@ -1403,6 +1403,62 @@ int run_overview_pill_capture(void) {
         clientSimDisplayTick(f.cs, false);
     }
 
+    /* A hostile pill's record put on a square the memory never drew it at,
+     * which is what a pill the server confirms behind a wall looks like here:
+     * the square is known and the memory goes on showing remembered ground.
+     * The ground then changes out of the player's sight. Neither the pill
+     * being lifted nor its record moving off outright may stamp that square —
+     * there is no pill on it to take off, and the stamp would show the
+     * change. Everything is put back afterwards, the pill carried from its
+     * first square. */
+    {
+        BYTE wasTerrain = mapGetPos(&f.gs->mp, pillX, elseY);
+        BYTE shownTile;
+        BYTE changedTile;
+
+        f.gs->pb->item[0].owner = hostile;
+        f.gs->pb->item[0].y = elseY;
+        f.gs->pb->item[0].inTank = FALSE;
+        clientSimDisplayTick(f.cs, false);
+        shownTile = om->tile[pillX][elseY];
+        UT_ASSERT_MSG(pillsIsPillTile(shownTile) != TRUE,
+                      "the memory is drawing a pill (tile %u) on a square "
+                      "outside every live block — nothing here to test",
+                      (unsigned)shownTile);
+        UT_ASSERT_MSG(pillsIsPillTile(viewportCalcSquarePure(
+                          f.gs, f.me, pillX, elseY, &isMine)) == TRUE,
+                      "the calculator does not put the pill on the square its "
+                      "record holds");
+
+        f.gs->pb->item[0].inTank = TRUE;
+        mapSetPos(f.gs, &f.gs->mp, pillX, elseY,
+                  (BYTE)(wasTerrain == BUILDING ? GRASS : BUILDING), TRUE, TRUE);
+        changedTile = viewportCalcSquarePure(f.gs, f.me, pillX, elseY, &isMine);
+        UT_ASSERT_MSG(changedTile != shownTile,
+                      "the changed ground renders as tile %u, the same as the "
+                      "memory holds — nothing here for a stamp to show",
+                      (unsigned)changedTile);
+        clientSimDisplayTick(f.cs, false);
+        UT_ASSERT_MSG(om->tile[pillX][elseY] == shownTile,
+                      "lifting a pill the memory never drew stamped its "
+                      "square: tile %u, expected the remembered %u",
+                      (unsigned)om->tile[pillX][elseY], (unsigned)shownTile);
+
+        f.gs->pb->item[0].inTank = FALSE;
+        clientSimDisplayTick(f.cs, false);
+        f.gs->pb->item[0].y = pillY;
+        clientSimDisplayTick(f.cs, false);
+        UT_ASSERT_MSG(om->tile[pillX][elseY] == shownTile,
+                      "moving a pill the memory never drew stamped the square "
+                      "it left: tile %u, expected the remembered %u",
+                      (unsigned)om->tile[pillX][elseY], (unsigned)shownTile);
+
+        mapSetPos(f.gs, &f.gs->mp, pillX, elseY, wasTerrain, TRUE, TRUE);
+        f.gs->pb->item[0].inTank = TRUE;
+        f.gs->pb->item[0].owner = f.me;
+        clientSimDisplayTick(f.cs, false);
+    }
+
     /* The tank goes the same way: its block stops being live and keeps every
      * tile it already had. */
     BYTE saved[OVERVIEW_TANK_SIDE * OVERVIEW_TANK_SIDE];
