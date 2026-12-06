@@ -2599,11 +2599,15 @@ M.BSV2_STEP_ON_LO        = 1    -- spec: step onto the square 1..2 gt after a la
 M.BSV2_STEP_ON_HI        = 2
 M.BSV2_LEAVE_IV          = 12   -- spec: under this interval (gt) the tank leaves the pad
 M.BSV2_TREE_RESERVE      = 3    -- spec: trees kept for the shield
-M.BSV2_TREE_TARGET       = 5    -- spec: a harvest trip fills to this
+M.BSV2_TREE_TARGET       = 12   -- Dec 6: harvest in the repair gaps while under this (one gap trip
+                                --   gives lgm_gather_trees 4, a repair costs 1: 12 = 12 repairs or 6
+                                --   rebuilds banked if the forest goes; well under the 40 cap)
 M.BSV2_HARVEST_GT        = 44   -- Fable's figure for one harvest on the square (no engine line found)
-M.BSV2_FARM_MAX_HITS     = 3    -- spec: (trip + 44 + 20) / interval <= 3 hits
-M.BSV2_FARM_TRIPS        = 1    -- spec: at most one harvest trip per shield
-M.BSV2_FARM_AFTER_WORK_GT = 10  -- "right after a build or repair": within this many gt of his return
+M.BSV2_FARM_TRIPS        = 1    -- Dec 6: harvest trips per gap between wall jobs (was 1 per shield):
+                                --   the builder is home most of the gap, the trees come in over the cycles
+M.BSV2_FARM_SPARE_GT     = 15   -- Dec 6: the gap trip ends this long before the repair walk must
+                                --   start: fire-detect lag BSV2_FIRE_SAME_GT 3 + 12 (~0.75 square
+                                --   of LGM walk, 16 gt a square) for a detour or a late turn back
 M.BSV2_BURST_CLEAR_WU    = 144  -- builder blast radius round a shell burst (lgm.c:642, 1679)
 M.BSV2_BASE_GIVE_GT      = 46   -- gt between base armour gives (BASE_REFUEL_ARMOUR, bases.h:78)
 M.BSV2_SHELL_GIVE_GT     = 7.5  -- gt between shell gives (BASE_REFUEL_SHELLS 7.5, bases.h:79; bases.c:2396 alternates 7 and 8)

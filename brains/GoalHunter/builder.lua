@@ -1159,9 +1159,10 @@ end
 -- triggers hold every send: an enemy tank in keep-out
 -- (the send's refuse), interval below BSV2_REPAIR_MIN_IV (gate), the tank
 -- knocked off its park point.
--- Trees: reserve BSV2_TREE_RESERVE; a harvest trip fills to
--- BSV2_TREE_TARGET; one trip per shield, right after a build or repair
--- (base_shield_v2.farm_ok) while a wall stands.
+-- Trees: reserve BSV2_TREE_RESERVE; under BSV2_TREE_TARGET the builder
+-- harvests in the gap between wall jobs, BSV2_FARM_TRIPS trips a gap, when
+-- the trip ends before the next repair walk (base_shield_v2.farm_ok); the
+-- repair goes first.
 function M.bsv2_work(state, world, S, I)
   for _, w in ipairs(S.walls) do
     local tt, k = U.ttype(w.mx, w.my), w.my * 256 + w.mx
@@ -1197,7 +1198,7 @@ function M.bsv2_sustain(state, world, info, b, S, now, x)
   -- the man came home: a work trip ends (farm_ok's "right after")
   if info.man_status == C.LGM_INTANK then
     if v.out_kind then
-      if v.out_kind ~= "farm" then v.work_back = now end
+      if v.out_kind ~= "farm" then v.work_back = now; v.gap_farms = 0 end
       v.out_kind = nil
     end
     if S.farm then
@@ -1245,6 +1246,8 @@ function M.bsv2_sustain(state, world, info, b, S, now, x)
       M.bss_log(state, "give_up", string.format("why=no_forest trees=%d need=%d", trees, reserve), true)
       return
     end
+  elseif trees < C.BSV2_TREE_TARGET and #M.bss_forests(S.bmx, S.bmy) > 0 then
+    act = "farm"   -- a gap harvest (farm_ok times it against the next repair)
   end
   if not act then return end
   b.mode = "base_shield"
@@ -2367,16 +2370,20 @@ function M.base_shield_sustain_decide(state, world, info, now, refuse)
   -- Harvest.
   local fc, r = M.bss_pick_forest(state, world, info, now, refuse, x, iv)
   if fc and s.v2 then
-    -- C.BASE_SHIELD_V2_SCHED: one trip, right after a build or repair, while
-    -- the shield takes at most BSV2_FARM_MAX_HITS hits (none standing yet:
-    -- free to go, the trip check above times the shells).
+    -- C.BASE_SHIELD_V2_SCHED: a gap harvest while a wall stands: the trip
+    -- must end before the next repair walk (farm_ok); none standing yet:
+    -- free to go, the trip check above times the shells.
     local left = BSV2.shield_left(state, S, info)
     if left > 0 then
-      local ok, why = BSV2.farm_ok(state, S, info, fc, now, x)
+      local ok, why, trip, gap = BSV2.farm_ok(state, S, info, fc, now, x)
       if not ok then
-        M.bss_log(state, "hold", "farm why=" .. tostring(why), "farm_v2 " .. tostring(why))
+        M.bss_log(state, "hold", "farm why=" .. tostring(why),
+          "farm_v2 " .. tostring(why):match("^%S+"))
         return nil
       end
+      S.v2.gap_farms = (S.v2.gap_farms or 0) + 1
+      M.bss_log(state, "gap_farm", string.format("forest=(%d,%d) trip=%d gap=%s trees=%d",
+        fc.mx, fc.my, trip or -1, tostring(gap), trees))
     end
     S.v2.farm_trips = (S.v2.farm_trips or 0) + (left > 0 and 1 or 0)
     S.v2.out_kind = "farm"
