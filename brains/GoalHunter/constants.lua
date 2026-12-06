@@ -1812,6 +1812,19 @@ M.BASE_SHIELD_ANY_GOAL = true
 -- pill #15 (101,132) on the pad corner, 8 trees, no wall; dead at 2410.
 -- Needs BASE_SHIELD_ANY_GOAL. false = the old pill rules. KEEL / MAST: false.
 M.BASE_SHIELD_CLOSE_PILL = true
+-- BASE_SHIELD_CLOSE_PARK (2026-12-06): when no BASE_SHIELD_CLOSE_PILL wall
+-- plan stops the shell to every park point on the pad, take the fewest
+-- walls (none, one, else two) that stop it to some points, and park the
+-- tank on the stopped point with the most stopped points around it on the
+-- 5x5 grid. The tank parks there under refuel_at_base and flee_to_base on
+-- that pad (steering.lua refuel_park_target) while the plan is live. Log
+-- BASE_SHIELD_CLOSE_PARK. Debug session 20261206_014555_1_shakedown_bcb
+-- bot1: pad #12 (102,131), pill #15 (101,132) on the pad corner; both corner
+-- walls left 7 of 25 points open, so no wall went up; dead at 2410. Andrew:
+-- build a wall in the open corner and park so the pill hits the wall.
+-- Needs BASE_SHIELD_CLOSE_PILL. false = the old rule (no wall, no park).
+-- KEEL / MAST: false.
+M.BASE_SHIELD_CLOSE_PARK = true
 M.AIM_COOL_WALL_POINTS = 5
 M.AIM_COOL_PILL_POINTS = 15
 M.AIM_COOL_FULL_POINTS = 15
@@ -10234,6 +10247,8 @@ M.PRESETS = {
     BASE_SHIELD_ANY_GOAL = false,
     -- 2026-12-06: no base shield against a pill closer than 3, or firing from 3 (old rule).
     BASE_SHIELD_CLOSE_PILL = false,
+    -- 2026-12-06: no part-cover wall and park point for a close pill (old rule).
+    BASE_SHIELD_CLOSE_PARK = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
@@ -10861,6 +10876,7 @@ M.PRESETS.mast = {
   BASE_SHIELD_REFUEL_KIND_FIX       = false,  -- 2.2.1 never built the proactive base shield wall
   BASE_SHIELD_ANY_GOAL              = false,  -- 2.2.1: no base shield for flee_to_base or another base's refuel
   BASE_SHIELD_CLOSE_PILL            = false,  -- 2.2.1: no base shield against a pill closer than 3, or firing from 3
+  BASE_SHIELD_CLOSE_PARK            = false,  -- 2.2.1: no part-cover wall and park point for a close pill
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot

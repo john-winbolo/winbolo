@@ -4463,7 +4463,15 @@ end
 -- branch brakes on the tile as before.  Returns the world point to drive to
 -- while the tank is NOT yet out of every partial pill's range + margin; nil
 -- once it is (brake there).  One REFUEL_PARKED line per arrival.
+-- C.BASE_SHIELD_CLOSE_PARK: while builder.lua's close-pill plan is live
+-- for this pad (goal._bsc_park, set by set_mode on the tick before), the
+-- park point is the plan's covered point instead.
 function M.refuel_park_target(state, world, info, goal)
+  local P = C.BASE_SHIELD_CLOSE_PARK and goal._bsc_park
+  if P and P.bmx == goal.mx and P.bmy == goal.my then
+    return M.bsc_park_target(state, info, goal, P)
+  end
+  if not C.REFUEL_PAD_PARK then return nil end
   local key = goal.my * 256 + goal.mx
   if goal._park_key ~= key then
     goal._park_key = key
@@ -4504,6 +4512,35 @@ function M.refuel_park_target(state, world, info, goal)
   -- Out of the safe part (not there yet, or coasted out): aim again.
   goal._park_arrived = nil
   return goal.park_wx, goal.park_wy
+end
+
+-- C.BASE_SHIELD_CLOSE_PARK: drive to the close-pill plan's park point P on
+-- the pad (builder.lua base_shield_close_plan). The tank has arrived when the
+-- nearest of the 25 grid points is the park point; it stays arrived while
+-- the nearest point is any covered point (P.cov), and aims again when it
+-- coasts onto an open one. Returns the world point to drive to, or nil
+-- (brake). One BASE_SHIELD_CLOSE_PARKED line per arrival (debug).
+function M.bsc_park_target(state, info, goal, P)
+  local function near(v, b)
+    local k = math.floor((v / 256 - b - P.e) / P.step + 0.5)
+    if k < 0 then return 0 elseif k > 4 then return 4 end
+    return k
+  end
+  local i, j = near(info.tankx, P.bmx), near(info.tanky, P.bmy)
+  local covered = bit.band(P.cov, bit.lshift(1, j * 5 + i)) ~= 0
+  if (i == P.i and j == P.j) or (goal._bsc_arrived and covered) then
+    if not goal._bsc_arrived then
+      goal._bsc_arrived = true
+      if BRAIN_DEBUG_MODE then
+        print2(string.format("BASE_SHIELD_CLOSE_PARKED t=%d pad=(%d,%d) tank (%.2f,%.2f) grid=(%d,%d) park (%.3f,%.3f) speed %d",
+          state.tick or 0, P.bmx, P.bmy, info.tankx / 256, info.tanky / 256,
+          i, j, P.tx, P.ty, info.speed or 0))
+      end
+    end
+    return nil
+  end
+  goal._bsc_arrived = nil
+  return P.wx, P.wy
 end
 
 local function steer_core(state, world, info, goal)
@@ -5310,7 +5347,8 @@ local function steer_core(state, world, info, goal)
           viz.circle("pf_destination", ngx, ngy, 0.25, 100, 0, 140, 220)
         end
       end
-    elseif C.REFUEL_PAD_PARK and goal.substate ~= "wait_for_ally" then
+    elseif (C.REFUEL_PAD_PARK or C.BASE_SHIELD_CLOSE_PARK)
+           and goal.substate ~= "wait_for_ally" then
       -- On the base tile.  C.REFUEL_PAD_PARK: when only part of the tile is
       -- in pill range, drive to the safe park point inside it (same shape as
       -- the generic "on the destination tile, steer to the point" step);
