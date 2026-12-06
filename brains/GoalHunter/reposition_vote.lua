@@ -103,6 +103,44 @@ local function can_carry_now(state, info)
   return true
 end
 
+-- C.REPOS_DEAD_PILL_PICKUP (bug fix, Andrew, 2026-12-05; debug session
+-- 20261205_213607_3_shakedown_bcb bot1 t=52618): the committed reposition
+-- pill (the approval: a single move, or REPOSITION_DOUBLE pill 2 after
+-- dbl_go_p2) needs no shells to finish. Returns pid, pill, why, in_flight
+-- when the pill is on the ground and either dead ("dead") or alive with
+-- our in-flight shells >= its health at 0 shells ("kill_shell_in_flight").
+-- nil otherwise. The approval, not state.goal, names the target, so the
+-- answer holds on the tick the goal is cleared. init.lua keeps the capture
+-- goal valid with it; goals.lua's reposition pool lifts its shell gates.
+-- Logs REPOS_DEAD_PICKUP once per pill and why.
+function M.dead_pickup(state, world, info)
+  if not C.REPOS_DEAD_PILL_PICKUP then return nil end
+  local pid = state._repo_approved_pid
+  if not pid then
+    state._repos_dpu_key = nil
+    return nil
+  end
+  local p = world and world.pills and world.pills[pid]
+  if not p or p.in_tank or p.owner == "hostile" then return nil end
+  local hp = p.health or 0
+  local why, n = nil, 0
+  if hp <= 0 then
+    why = "dead"
+  elseif p.owner == "friendly" and (info.shells or 0) <= 0 then
+    n = require("shot_tracker").in_flight_count()
+    if n >= hp then why = "kill_shell_in_flight" end
+  end
+  if not why then return nil end
+  local key = pid .. ":" .. why
+  if state._repos_dpu_key ~= key then
+    state._repos_dpu_key = key
+    print2(string.format("REPOS_DEAD_PICKUP t=%d pill#%d@(%d,%d) why=%s hp=%d shells=%d in_flight=%d goal=%s",
+           state.tick or 0, pid, p.mx or -1, p.my or -1, why, hp, info.shells or 0, n,
+           tostring(state.goal and state.goal.kind)))
+  end
+  return pid, p, why, n
+end
+
 -- ── C.REPOSITION_DOUBLE (Andrew, 2026-12-05) ─────────────────────────────
 -- state._repo_dbl = the passed pair we carry out (nil = none):
 --   p1, p2 (pill ids), p2mx/p2my, p2hp, carried0 (carried at the vote),

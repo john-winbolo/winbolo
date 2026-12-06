@@ -1050,6 +1050,16 @@ M.GPB_REFUEL_FIRST = true                      -- Andrew, 2026-12-05
 -- GET_PILL_BLOCKERS uses). Reject tag "low_shells_refuel".
 -- false = the old rule. PRESETS.mast and PRESETS.keel = false.
 M.REPOS_NO_INTERRUPT_REFUEL = true             -- Andrew, 2026-12-05
+-- REPOS_DEAD_PILL_PICKUP (bug fix, Andrew, 2026-12-05; debug session
+-- 20261205_213607_3_shakedown_bcb bot1 t=52618): our committed reposition
+-- pill (the approved one, single or REPOSITION_DOUBLE pill 2) needs no
+-- shells to pick up once it is dead, or once our shells in flight cover its
+-- health. The capture goal stays valid at 0 shells while the kill shell
+-- flies (init.lua), and the reposition pool does not reject it for
+-- cooldown / low_ammo / low_shells_refuel (goals.lua). Log REPOS_DEAD_PICKUP.
+-- false = the old rule (0 shells dropped the goal; the dead pill stayed).
+-- PRESETS.mast and PRESETS.keel = false.
+M.REPOS_DEAD_PILL_PICKUP = true                -- Andrew, 2026-12-05
 -- GPB_TWO_WITH_REFUEL (Andrew, 2026-12-05): fetch 2 blockers when, at the
 -- fetch start, the team cap has room for 2, a 2nd eligible pill is within
 -- GET_PILL_BLOCKERS_RANGE of the 1st, a usable base makes the trip
@@ -9276,6 +9286,8 @@ M.PRESETS = {
     GPB_REFUEL_FIRST              = false,
     GPB_TWO_WITH_REFUEL           = false,
     REPOS_NO_INTERRUPT_REFUEL     = false,
+    --   2026-12-05: 0 shells dropped a reposition with the kill shell in flight.
+    REPOS_DEAD_PILL_PICKUP        = false,
     --   2026-12-05: a neutral pill makes a pill war only when seen shot.
     PILL_WAR_REAL                 = false,
     --   2026-12-05: a won reposition bid replaces a held approval.
@@ -10448,6 +10460,7 @@ M.PRESETS.mast = {
   GPB_REFUEL_FIRST                  = false,  -- 2.2.1 fetched no pill for a take
   GPB_TWO_WITH_REFUEL               = false,  -- 2.2.1 fetched no pill for a take
   REPOS_NO_INTERRUPT_REFUEL         = false,  -- 2.2.1: a reposition bid could end a refuel at any shell count
+  REPOS_DEAD_PILL_PICKUP            = false,  -- 2.2.1: 0 shells dropped a reposition; the dead pill stayed
   PILL_WAR_REAL                     = false,  -- 2.2.1: any neutral pill near our pill made a pill war
   REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
   REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
