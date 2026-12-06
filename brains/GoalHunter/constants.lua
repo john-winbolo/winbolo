@@ -1240,6 +1240,18 @@ M.PT2_LINK_CUT_MIN_SHOTS = 10
 -- stands now beats cover the builder must make. false = the old order.
 -- KEEL / MAST: false.
 M.PT2_PREFER_EXISTING_COVER = true
+-- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06, Andrew: "should try to use the
+-- existing blockers it just built a few minutes ago. why didn't it?";
+-- debug session 20261206_014555_1_shakedown_bcb, player 0, pill #8 at
+-- (107,106), tick 10645). v2 and its C port. Two points of the same safe
+-- and kills: a point that needs no new wall or pill drop (its cover stands
+-- now) beats a point that needs one, even outside the travel band. Before,
+-- the walls (108,108), (109,109), (110,110) stood, v2 found the point at
+-- 136 deg safe with no new wall, but its travel score (287) was not inside
+-- the band (6.25) of a point that built 3 new walls (138 + 3 x 10 = 168),
+-- so v2 picked that point and built 3 more walls. No new value.
+-- false = the old rank. KEEL / MAST: false.
+M.PT2_REUSE_EXISTING_BLOCKERS = true
 -- PT2_CHAINS_ONLY (S10, speed): the v2 runs whose answer counts only as a
 -- safe chain (a non-goal A in group_step, the pt2_dbl shadow runs) plan no
 -- single take. A ring with no safe chain stops the run ("no chain") when
@@ -10108,6 +10120,7 @@ M.PRESETS = {
     PT2_LINK_COVERS_PREV = false,
     PT2_LINK_CLEAR_FRONT = false,
     PT2_PREFER_EXISTING_COVER = false,
+    PT2_REUSE_EXISTING_BLOCKERS = false,
     PT2_CHAINS_ONLY = false,
     PT2_AIM_POINTS = 5,
     PT2_AIM_AVOID_CHAIN_NEIGHBOUR = false,
@@ -10607,6 +10620,7 @@ M.PRESETS.mast = {
   PT2_LINK_COVERS_PREV              = false,
   PT2_LINK_CLEAR_FRONT              = false,  -- 2.2.1 had no pill take v2
   PT2_PREFER_EXISTING_COVER         = false,  -- 2.2.1 had no pill take v2
+  PT2_REUSE_EXISTING_BLOCKERS       = false,  -- 2.2.1 had no pill take v2
   PT2_CHAINS_ONLY                   = false,  -- 2.2.1 had no pill take v2
   PT2_AIM_POINTS                    = 5,      -- 2.2.1 had no pill take v2
   PT2_AIM_AVOID_CHAIN_NEIGHBOUR     = false,  -- 2.2.1 had no pill take v2

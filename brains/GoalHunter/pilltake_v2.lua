@@ -74,6 +74,9 @@ function M.knob_inp(C, inp)
   inp = OLD.knob_inp(C, inp)
   -- PT2_PREFER_EXISTING_COVER (E1)
   inp.prefer_existing_cover = C.PT2_PREFER_EXISTING_COVER ~= false
+  -- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): no new blocker beats new
+  -- blockers, outside the travel band too
+  inp.reuse_blockers = C.PT2_REUSE_EXISTING_BLOCKERS ~= false
   -- PT2_AIM_POINTS (E3): 9 = M.AIMS9, else the old 5
   inp.aim_points = C.PT2_AIM_POINTS or 5
   -- PT2_AIM_AVOID_CHAIN_NEIGHBOUR (Nov 24): an aim beside a chain member last
@@ -275,6 +278,14 @@ end
 
 function M.better(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
   local keys = a.safe == b.safe and a.kills == b.kills
+  -- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): of the same safe and kills,
+  -- a plan that builds nothing (its cover stands now) wins over a plan
+  -- that builds, before the travel band. An unscored record (no n_built)
+  -- counts as one that builds.
+  if keys and opt and opt.reuse_blockers then
+    local za, zb = a.n_built == 0, b.n_built == 0
+    if za ~= zb then return za end
+  end
   if keys and opt and opt.quick_side_first and band and band > 0 then
     local sa, sb = a.score, b.score
     local m = math.min(sa, sb, a.tier_min or sa, b.tier_min or sb)
@@ -2938,13 +2949,32 @@ function M.evaluate_lua(inp)
       end
       if co then kmin_co = kmin_of end
       for _, q in ipairs(co and {} or singles) do q.lb = q.base + kmin_of(q.a_need) * bc end
+      -- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): the points whose A ray
+      -- needs no new blocker go first, and the band does not stop them
+      -- until one of them is a safe plan that builds nothing (m0). That
+      -- plan beats every plan that builds (M.better), so the points that
+      -- need a blocker are then not planned. The old cut stopped the
+      -- covered point at 136 deg (BCB, tick 10645): its travel was out of
+      -- the band of a nearer point that built 3 walls.
+      local reuse = inp.reuse_blockers and not co
       table.sort(singles, function(a, b)
+        if reuse then
+          local za, zb = kmin_of(a.a_need) == 0, kmin_of(b.a_need) == 0
+          if za ~= zb then return za end
+        end
         if a.lb ~= b.lb then return a.lb < b.lb end
         return a.deg < b.deg
       end)
-      local m = nil
+      local m, m0 = nil, nil
       for i, q in ipairs(co and {} or singles) do
-        if m and q.lb > m + band then
+        local cut
+        if reuse then
+          local z = kmin_of(q.a_need) == 0
+          cut = (m0 and (not z or q.lb > m0 + band)) or (not z and m and q.lb > m + band)
+        else
+          cut = m and q.lb > m + band
+        end
+        if cut then
           st.plan_skipped = st.plan_skipped + (#singles - i + 1)
           break
         end
@@ -2974,6 +3004,9 @@ function M.evaluate_lua(inp)
         score_of(ctx, fin)
         scored[#scored + 1] = fin
         if fin.safe and fin.kills == 1 and (not m or fin.score < m) then m = fin.score end
+        if reuse and fin.safe and fin.kills == 1 and fin.n_built == 0 and (not m0 or fin.score < m0) then
+          m0 = fin.score
+        end
         unit()
       end
     elseif lone and band and band > 0 then

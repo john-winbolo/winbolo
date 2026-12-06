@@ -1091,6 +1091,7 @@ struct St {
     double finish_min_armour, armour;
     int    has_armour;
     int    pec, swb, rise, chains_only, xcover_later, has_cache;
+    int    reuse;               /* PT2_REUSE_EXISTING_BLOCKERS (2026-12-06) */
     /* PT2_ONE_RING_WALK (Nov 29, off; shadow study only so far): per
      * bearing, an inner ring point is scored only when every ring before
      * it at that bearing had no good point (safe, kills >= orw_need).
@@ -1216,6 +1217,7 @@ struct St {
     int    has_singles_co;
     int    lone_r;
     double m; int has_m;
+    double m0; int has_m0;      /* PT2_REUSE_EXISTING_BLOCKERS: least safe single that builds nothing */
     int    ci;                  /* loop index */
     Rec   *X, *Lr;
     int    again;
@@ -5332,6 +5334,14 @@ static int old_better(Ev *e, const Rec *a, const Rec *b) {
 /* M.better(a, b, cap, band, pec, swb, no_s0, far, inp) */
 static int better(Ev *e, const Rec *a, const Rec *b, int no_s0) {
     int keys = a->safe == b->safe && a->kills == b->kills;
+    /* PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): of the same safe and kills,
+     * a plan that builds nothing (its cover stands now) wins over a plan
+     * that builds, before the travel band. Unscored = one that builds. */
+    if (keys && e->reuse) {
+        int za = (a->flags & RF_SCORED) && a->n_built == 0;
+        int zb = (b->flags & RF_SCORED) && b->n_built == 0;
+        if (za != zb) return za;
+    }
     /* PT2_QUICK_SIDE_FIRST: the place keys only when both are in the band */
     if (keys && e->qsf && e->has_band && e->band > 0) {
         double sa = a->score, sb = b->score;
@@ -6151,6 +6161,7 @@ static void ev_read_inp__p(Ev *e) {
     e->finish_min_armour = getnum(L, S_INP, "finish_min_armour", 5, NULL);
     e->armour = getnum(L, S_INP, "armour", 0, &e->has_armour);
     e->pec = getbool(L, S_INP, "prefer_existing_cover");
+    e->reuse = getbool(L, S_INP, "reuse_blockers");
     e->swb = getbool(L, S_INP, "start_while_building");
     e->aim_nb_on = getbool(L, S_INP, "aim_avoid_nb");
     e->fbp_on = getbool(L, S_INP, "favor_blocker_place");
@@ -6375,6 +6386,15 @@ static int single_lt(void *cx, void *pa, void *pb) {
         return a->lb < b->lb;
     }
     return a->deg < b->deg;
+}
+/* PT2_REUSE_EXISTING_BLOCKERS: the singles whose A ray needs no new
+ * blocker first, then single_lt (cx: the Ev, for kmin_of) */
+static int single_reuse_lt(void *cx, void *pa, void *pb) {
+    Ev *e = (Ev *)cx;
+    const Rec *a = (const Rec *)pa, *b = (const Rec *)pb;
+    int za = kmin_of(e, a->a_need) == 0, zb = kmin_of(e, b->a_need) == 0;
+    if (za != zb) return za;
+    return single_lt(NULL, pa, pb);
 }
 static int order_lt(void *cx, void *pa, void *pb) {
     (void)cx;
@@ -7003,13 +7023,26 @@ static int ev_run(Ev *e) {
                         q->flags |= RF_LB;
                     }
                 }
-                lsort(e->L, (void **)e->singles, e->nsingles, single_lt, NULL);
+                /* PT2_REUSE_EXISTING_BLOCKERS: as the Lua (the points that need
+                 * no new blocker first; the band stops them only after a safe
+                 * plan that builds nothing, m0, which beats every plan that builds).
+                 * No local: UNIT(4) below resumes inside the loop. */
+                lsort(e->L, (void **)e->singles, e->nsingles, (e->reuse && !e->co) ? single_reuse_lt : single_lt, e);
                 if (t_pf) t_pf->cnt[C_pt_singles] += e->nsingles;
                 e->has_m = 0;
+                e->has_m0 = 0;
                 if (!e->co) {
                     for (e->ci = 1; e->ci <= e->nsingles; e->ci++) {
                         Rec *q = e->singles[e->ci];
-                        if (e->has_m && q->lb > e->m + e->band) {
+                        int cut;
+                        if (e->reuse) {   /* (e->co: this loop does not run) */
+                            int z = kmin_of(e, q->a_need) == 0;
+                            cut = (e->has_m0 && (!z || q->lb > e->m0 + e->band))
+                               || (!z && e->has_m && q->lb > e->m + e->band);
+                        } else {
+                            cut = e->has_m && q->lb > e->m + e->band;
+                        }
+                        if (cut) {
                             e->plan_skipped += e->nsingles - e->ci + 1;
                             if (t_pf) t_pf->cnt[C_pt_plan_skipped] += e->nsingles - e->ci + 1;
                             break;
@@ -7043,6 +7076,9 @@ static int ev_run(Ev *e) {
                         score_of(e, fin);
                         scored_push(e, fin);
                         if (fin->safe && fin->kills == 1 && (!e->has_m || fin->score < e->m)) { e->m = fin->score; e->has_m = 1; }
+                        if (e->reuse && fin->safe && fin->kills == 1 && fin->n_built == 0 && (!e->has_m0 || fin->score < e->m0)) {
+                            e->m0 = fin->score; e->has_m0 = 1;
+                        }
                         UNIT(4, 0, 0);
                     }
                 }

@@ -624,6 +624,12 @@ local function finish(a, inp, res, cost)
     print2(string.format("PT2_FINISH_IN_TAKE t=%d n=%d sub=%s kept=%s", a.now,
       goal._pt2_finish_in_take, tostring(goal.substate), sq_list(kept)))
   end
+  -- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): the pick builds nothing, so
+  -- its cover stands now and every plan that builds ranked below it
+  if inp.reuse_blockers and #(b.plan or {}) == 0 and _G._PRINT2_ENABLED then
+    print2(string.format("PT2_REUSE_BLOCKERS t=%d A=(%d,%d) so=(%.2f,%.2f) deg=%.1f kills=%d have=%s need=%s score=%.0f -> no new blocker, standing cover wins over plans that build",
+      a.now, A.mx, A.my, b.cx, b.cy, b.deg, b.kills or 0, tostring(b.have), tostring(b.need), b.score or 0))
+  end
   -- hold point: the tank waits here until every planned wall stands
   local h = b.hold
   if h then
