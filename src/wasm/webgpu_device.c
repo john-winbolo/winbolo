@@ -199,6 +199,23 @@ static void onAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter,
   s_adapter = adapter;
   recordAdapterInfo(adapter);
 
+  /* The features SDL's GPU functions on the web (sdl_gpu_web.c) use where
+     the adapter has them; 32-bit float filtering is the one they cannot do
+     without. */
+  static const WGPUFeatureName wanted[] = {
+      WGPUFeatureName_Float32Filterable,
+      WGPUFeatureName_DepthClipControl,
+      WGPUFeatureName_Depth32FloatStencil8,
+      WGPUFeatureName_TextureCompressionBC,
+      WGPUFeatureName_RG11B10UfloatRenderable,
+  };
+  static WGPUFeatureName features[sizeof wanted / sizeof wanted[0]];
+  size_t featureCount = 0;
+  for (size_t i = 0; i < sizeof wanted / sizeof wanted[0]; i++) {
+    if (wgpuAdapterHasFeature(adapter, wanted[i])) features[featureCount++] = wanted[i];
+  }
+  desc.requiredFeatureCount = featureCount;
+  desc.requiredFeatures = features;
   desc.label = sv("winbolo device");
   desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
   desc.deviceLostCallbackInfo.callback = onDeviceLost;

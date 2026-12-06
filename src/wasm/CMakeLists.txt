@@ -407,6 +407,13 @@ set(WASM_SOURCES
     # canvas, only in a page opened with ?gpu0 (webgpu_triangle.h).
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_device.c
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_triangle.c
+    # SDL's GPU functions on WebGPU (sdl_gpu_web.h), the page canvas they
+    # show on, and test scenes drawn with them only in a page opened with
+    # ?gpu1 (webgpu_test.c).
+    ${CMAKE_CURRENT_SOURCE_DIR}/sdl_gpu_web.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_page.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_test.c
+    ${REPO_ROOT}/tests/sdl_gpu_web/gputest.c
     ${SRC_ROOT}/winbolonet/wbn_serverlist.c
     ${SRC_ROOT}/steam/steam_wrapper_stub.c
     ${SRC_ROOT}/common/sentry_integration.c
@@ -509,14 +516,39 @@ target_compile_options(winbolo PRIVATE -Werror=undef -fno-common -include sys/ty
 target_link_options(winbolo PRIVATE "LINKER:--allow-multiple-definition")
 
 # WebGPU through Emscripten's emdawnwebgpu port (webgpu.h and its JS
-# library), which the SDK fetches into its cache on first use. Only the two
+# library), which the SDK fetches into its cache on first use. Only the
 # files that include webgpu.h need its headers; the link takes its library.
+# A file that calls SDL's GPU functions takes sdl_gpu_web.h ahead of
+# everything else, which sends the calls to sdl_gpu_web.c.
 set(_webgpu_port "--use-port=emdawnwebgpu:cpp_bindings=false")
+set(_sdl_gpu_web "-include;${CMAKE_CURRENT_SOURCE_DIR}/sdl_gpu_web.h")
 set_source_files_properties(
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_device.c
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_triangle.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/sdl_gpu_web.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_page.c
     PROPERTIES COMPILE_OPTIONS "${_webgpu_port}")
+set_source_files_properties(
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_test.c
+    ${REPO_ROOT}/tests/sdl_gpu_web/gputest.c
+    PROPERTIES COMPILE_OPTIONS "${_webgpu_port};${_sdl_gpu_web}"
+               INCLUDE_DIRECTORIES "${REPO_ROOT}/tests/sdl_gpu_web")
 target_link_options(winbolo PRIVATE "${_webgpu_port}")
+
+# The 3D view's GPU code compiled, unchanged, against sdl_gpu_web.h: a check
+# that it builds for the web. Not linked into the game, and built only when
+# asked for (make scene3d_gpu_web_check).
+add_library(scene3d_gpu_web_check OBJECT EXCLUDE_FROM_ALL
+    ${SRC_ROOT}/gui/sdl3/scene3d/scene3d_gpu.c
+    ${SRC_ROOT}/gui/sdl3/scene3d/scene3d_vram.c)
+target_include_directories(scene3d_gpu_web_check PRIVATE
+    $<TARGET_PROPERTY:winbolo,INCLUDE_DIRECTORIES>)
+target_compile_definitions(scene3d_gpu_web_check PRIVATE
+    $<TARGET_PROPERTY:winbolo,COMPILE_DEFINITIONS>)
+target_compile_options(scene3d_gpu_web_check PRIVATE
+    -Werror=undef -fno-common "SHELL:-include sys/types.h" ${_webgpu_port}
+    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/sdl_gpu_web.h")
+target_link_libraries(scene3d_gpu_web_check PRIVATE SDL3::SDL3 cjson)
 
 # scenario_static ahead of server_sim_static: it calls the funnel and the
 # round-start registration, which the server library provides.

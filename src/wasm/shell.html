@@ -459,6 +459,11 @@
            device. */
         Module.wbGpu0 = new URLSearchParams(window.location.search).get('gpu0') || '';
 
+        /* ?gpu1=<scene>: test scenes drawn with SDL's GPU functions on
+           WebGPU, on the same canvas (webgpu_test.c). Without it the game
+           makes no WebGPU canvas or device. */
+        Module.wbGpu1 = new URLSearchParams(window.location.search).get('gpu1') || '';
+
         /* ?shadertest=1: compile the 3D view's shaders for WebGL2 on a
            canvas of the test's own (js/webshader.js, which webshader.html
            runs on its own too) and show the results in a panel over the

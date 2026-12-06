@@ -73,11 +73,11 @@
 # shader test (src/wasm/web/webshader.html): every shader above and the
 # test's own smaller builds (WEB_TEST_SHADERS) as GLSL ES 3.00, made as for
 # --gles, and as WGSL for WebGPU, made from the same SPIR-V by naga
-# (naga-cli; NAGA names it). For WGSL each sampler's binding is moved past
-# the textures' (spirv_rebind_samplers), so a fragment shader has its
-# textures at @group(2) @binding(0..n-1), their samplers at n..2n-1 and its
-# uniform blocks at @group(3); a vertex shader uses groups 0 and 1 the same
-# way. A build whose SPIR-V is the same as an earlier one's is listed with
+# (naga-cli; NAGA names it). For WGSL the bindings are numbered as SDL's
+# WebGPU driver binds them (spirv_rebind_samplers): a fragment shader has
+# texture slot n at @group(2) @binding(2n), its sampler at @binding(2n + 1)
+# and uniform slot n at @group(3) @binding(n); a vertex shader uses groups
+# 0 and 1 the same way. A build whose SPIR-V is the same as an earlier one's is listed with
 # "sameAs" in place of its sources.
 #
 # Usage:
@@ -364,11 +364,11 @@ def build_gles(glslc, spirv_cross, check):
 
 
 def spirv_rebind_samplers(code):
-    """The SPIR-V with each sampler's binding moved past every texture's, so
-    that no two resources of a set share a binding, as WGSL requires: SDL
-    numbers a stage's textures and samplers from 0 each, the texture and the
-    sampler of a slot alike. Textures keep their numbers; the sampler of slot
-    n becomes binding n plus the number of texture slots."""
+    """The SPIR-V with each texture and sampler binding numbered the way
+    SDL's WebGPU driver binds them, as WGSL needs no two resources of a set
+    to share a binding: SDL numbers a stage's textures and samplers from 0
+    each, the texture and the sampler of a slot alike, and its WebGPU driver
+    puts slot n's texture at binding 2n and its sampler at 2n + 1."""
     words = list(struct.unpack(f"<{len(code) // 4}I", code))
     binding_at = {}   # id -> index of its Binding value
     pointers = {}
@@ -387,12 +387,13 @@ def spirv_rebind_samplers(code):
         elif op == 59 and ins[3] == 0:  # UniformConstant
             variables.append((ins[2], opcodes.get(pointers.get(ins[1]))))
         index += count
-    textures = [words[binding_at[v]] for v, kind in variables
-                if kind in (25, 27) and v in binding_at]
-    first = max(textures) + 1 if textures else 0
     for var, kind in variables:
-        if kind == 26 and var in binding_at:
-            words[binding_at[var]] += first
+        if var not in binding_at:
+            continue
+        if kind in (25, 27):
+            words[binding_at[var]] *= 2
+        elif kind == 26:
+            words[binding_at[var]] = words[binding_at[var]] * 2 + 1
     return struct.pack(f"<{len(words)}I", *words)
 
 

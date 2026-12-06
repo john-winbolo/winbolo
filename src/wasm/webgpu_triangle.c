@@ -21,7 +21,7 @@
  *   events, so the mouse and keyboard reach SDL's canvas as
  *   before. Each frame it is placed on SDL's canvas's box and
  *   its drawing buffer sized to that box times the display's
- *   pixel ratio.
+ *   pixel ratio. webgpu_page.c makes, shows and places it.
  *
  *   SDL makes its WebGL context with alpha (SDL's default 8
  *   alpha bits) and premultiplied alpha, so a pixel the game
@@ -38,10 +38,10 @@
 #include <string.h>
 
 #include "webgpu_device.h"
+#include "webgpu_page.h"
+#include "webgpu_test.h"
 #include "../gui/sdl3/dialogs/imgui_keysetup.h"
 #include "../gui/sdl3/sdl3draw.h"
-
-#define TRIANGLE_CANVAS_ID "wbgpu3d"
 
 typedef enum {
   TRIANGLE_UNREAD = 0, /* the page's parameter not read yet */
@@ -77,56 +77,6 @@ EM_JS(int, webGpuTrianglePageSetting, (void), {
   var v = String((typeof Module !== "undefined" && Module.wbGpu0) || "");
   if (v.length === 0) return 0;
   return (v === "shown" || v === "2") ? 2 : 1;
-});
-
-/* Makes the canvas, hidden, on <html> before <body>. */
-EM_JS(void, webGpuTriangleMakeCanvas, (void), {
-  if (document.getElementById('wbgpu3d')) return;
-  var c = document.createElement('canvas');
-  c.id = 'wbgpu3d';
-  c.setAttribute('aria-hidden', 'true');
-  c.style.position = 'fixed';
-  c.style.left = '0px';
-  c.style.top = '0px';
-  c.style.width = '1px';
-  c.style.height = '1px';
-  c.style.pointerEvents = 'none';
-  c.style.display = 'none';
-  c.width = 1;
-  c.height = 1;
-  document.documentElement.insertBefore(c, document.body);
-});
-
-/* Shows or hides the canvas, and takes the game canvas's CSS background
-   off while it shows. */
-EM_JS(void, webGpuTriangleShowCanvas, (int on), {
-  var c = document.getElementById('wbgpu3d');
-  var game = Module.canvas || document.getElementById('canvas');
-  if (c) c.style.display = on ? 'block' : 'none';
-  if (game) game.style.background = on ? "transparent" : "";
-});
-
-/* Puts the canvas on the game canvas's box and returns the drawing buffer
-   size that box needs at the display's pixel ratio, width in the high 16
-   bits and height in the low 16; 0 when there is no box, or the page is
-   hidden and nothing drawn would be seen (its frames then come from a
-   timer, not the display). */
-EM_JS(int, webGpuTriangleFitCanvas, (void), {
-  var c = document.getElementById('wbgpu3d');
-  var game = Module.canvas || document.getElementById('canvas');
-  if (!c || !game || document.hidden) return 0;
-  var r = game.getBoundingClientRect();
-  if (r.width <= 0 || r.height <= 0) return 0;
-  var left = r.left + 'px', top = r.top + 'px';
-  var width = r.width + 'px', height = r.height + 'px';
-  if (c.style.left !== left) c.style.left = left;
-  if (c.style.top !== top) c.style.top = top;
-  if (c.style.width !== width) c.style.width = width;
-  if (c.style.height !== height) c.style.height = height;
-  var ratio = window.devicePixelRatio || 1;
-  var w = Math.min(Math.max(Math.round(r.width * ratio), 1), 16384);
-  var h = Math.min(Math.max(Math.round(r.height * ratio), 1), 16384);
-  return (w << 16) | h;
 });
 
 static const char kTriangleWgsl[] =
@@ -348,7 +298,7 @@ static void readPageSetting(void) {
   }
   s_mode = TRIANGLE_ON;
   s_wanted = (setting == 2);
-  webGpuTriangleMakeCanvas();
+  webGpuPageMakeCanvas();
   SDL_AddEventWatch(onEvent, NULL);
   printf("[webgpu] triangle test on (F3 switches it, %s now); 2D renderer %s\n",
          s_wanted ? "shown" : "hidden", r ? SDL_GetRendererName(r) : "none");
@@ -364,7 +314,9 @@ void webGpuTriangleClearBehind(SDL_Renderer *renderer, const SDL_FRect *rect) {
   Uint8 r = 0, g = 0, b = 0, a = 0;
   int outW = 0, outH = 0;
 
-  if (renderer == NULL || !webGpuTriangleShowing()) return;
+  if (renderer == NULL || !(webGpuTriangleShowing() || webGpuTestShowing())) {
+    return;
+  }
   SDL_GetRenderDrawBlendMode(renderer, &mode);
   SDL_GetRenderDrawColor(renderer, &r, &g, &b, &a);
   SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
@@ -391,12 +343,13 @@ void webGpuTriangleFrame(void) {
   bool show;
   double start;
 
+  webGpuTestFrame();
   if (s_mode == TRIANGLE_UNREAD) readPageSetting();
   if (s_mode != TRIANGLE_ON) return;
 
   start = emscripten_get_now();
   if (s_wanted && webGpuDeviceState() == WEBGPU_DEVICE_NONE) {
-    webGpuDeviceRequest("#" TRIANGLE_CANVAS_ID);
+    webGpuPageRequestDevice();
   }
   if ((webGpuDeviceState() == WEBGPU_DEVICE_FAILED || s_drawFailed) &&
       !s_failureSaid) {
@@ -408,13 +361,13 @@ void webGpuTriangleFrame(void) {
 
   show = webGpuTriangleShowing();
   if (show != s_canvasShown) {
-    webGpuTriangleShowCanvas(show ? 1 : 0);
+    webGpuPageShowCanvas(show);
     s_canvasShown = show;
     printf("[webgpu] triangle canvas %s\n", show ? "shown" : "hidden");
   }
   if (show) {
-    int packed = webGpuTriangleFitCanvas();
-    if (packed != 0) drawTriangle((packed >> 16) & 0xFFFF, packed & 0xFFFF);
+    int w = 0, h = 0;
+    if (webGpuPageFitCanvas(&w, &h)) drawTriangle(w, h);
     s_costMs += emscripten_get_now() - start;
     if (++s_costFrames == 600) {
       printf("[webgpu] triangle: %.3f ms a frame on the page's thread "
