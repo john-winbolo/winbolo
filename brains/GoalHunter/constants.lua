@@ -1825,6 +1825,27 @@ M.BASE_SHIELD_CLOSE_PILL = true
 -- Needs BASE_SHIELD_CLOSE_PILL. false = the old rule (no wall, no park).
 -- KEEL / MAST: false.
 M.BASE_SHIELD_CLOSE_PARK = true
+-- BASE_SHIELD_SUSTAIN (2026-12-06): keep the base shield up for the whole
+-- refuel. Andrew: "It should sustain a recharge while grabbing trees as
+-- needed and rebuilding the wall to charge longer" and "without losing
+-- builder". Debug session 20261206_014555_1_shakedown_bcb. While the tank
+-- refuels (or fled) on a friendly pad behind a planned shield wall, the
+-- builder repairs a half wall (BASE_SHIELD_REPAIR_COST tree) and rebuilds a
+-- wall that is rubble or gone (BASE_SHIELD_BUILD_COST). When trees are under
+-- the cost of every planned wall, he harvests the nearest safe forest
+-- (radius and tries as the gather: LGM_DEPLOY_DIST_REFUEL, LGM_GATHER_RETRIES;
+-- never a forest next to the pad, since it can shield the pad). No forest
+-- he may harvest: no harvest and no park hold for it (the old rule).
+-- Safe: no forest square or straight walk square on a hostile pill's shell
+-- line to the tank (that line ends at a standing wall), no enemy tank
+-- keep-out (BUILDER_ENEMY_TANK_KEEPOUT), and no pill shell, in the air or
+-- fired later at the tank, lands on him on the trip (the take's builder trip
+-- model, pt2_attack.builder_trip_hit; a wall counts as up from the tick he
+-- reaches it). No safe trip: he waits in the tank and the tank keeps
+-- refuelling on its park point. Log BASE_SHIELD_SUSTAIN (build, repair,
+-- rebuild, farm, farm_return, hold, give_up). false = the old rules (no
+-- repair of a half wall, no harvest for the shield). KEEL / MAST: false.
+M.BASE_SHIELD_SUSTAIN = true
 M.AIM_COOL_WALL_POINTS = 5
 M.AIM_COOL_PILL_POINTS = 15
 M.AIM_COOL_FULL_POINTS = 15
@@ -2563,6 +2584,7 @@ M.PPT_LAST_WALL_EARLY_TICKS = 250
 M.BASE_SHIELD_MAX_ANGER = 0.3   -- pill anger must be below this
 M.BASE_SHIELD_MIN_DIST  = 3     -- pill must be 3+ tiles away
 M.BASE_SHIELD_BUILD_COST = 2    -- trees consumed to build the wall
+M.BASE_SHIELD_REPAIR_COST = 1   -- trees to repair a half wall (engine LGM_COST_REPAIRBUILDING, lgm.h)
 
 -- Basic pill capture (bpc) ??? circle-strafe attack inspired by human play.
 -- Basic pill capture ??? "hardline" technique (from ErYan's replay):
@@ -10249,6 +10271,8 @@ M.PRESETS = {
     BASE_SHIELD_CLOSE_PILL = false,
     -- 2026-12-06: no part-cover wall and park point for a close pill (old rule).
     BASE_SHIELD_CLOSE_PARK = false,
+    -- 2026-12-06: no half-wall repair and no tree harvest for the base shield (old rule).
+    BASE_SHIELD_SUSTAIN = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
@@ -10877,6 +10901,7 @@ M.PRESETS.mast = {
   BASE_SHIELD_ANY_GOAL              = false,  -- 2.2.1: no base shield for flee_to_base or another base's refuel
   BASE_SHIELD_CLOSE_PILL            = false,  -- 2.2.1: no base shield against a pill closer than 3, or firing from 3
   BASE_SHIELD_CLOSE_PARK            = false,  -- 2.2.1: no part-cover wall and park point for a close pill
+  BASE_SHIELD_SUSTAIN               = false,  -- 2.2.1: no half-wall repair and no tree harvest for the base shield
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot
