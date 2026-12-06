@@ -505,12 +505,24 @@ end
 function M.track(state, world, info, S, now, x)
   local v = S.v2
   if not v then v = { land = {}, farm_trips = 0 }; S.v2 = v end
+  -- A seen tank hit: the armour dropped while the pill fires. The engine's
+  -- landing on the tank, seen the tick it happens (the predicted v.land_tank
+  -- can be off by the fire-detect lag). The build gate opens on it.
+  local arm = info.armour
+  if arm and v.arm_prev and arm < v.arm_prev and v.f1
+     and now - v.f1 <= (x.pill_attack_ticks or 100) then
+    v.hit_tank = now
+    M.log(state, "hit", string.format("armour=%d->%d", v.arm_prev, arm))
+  end
+  v.arm_prev = arm
   local H = hits_tab(state)
   for _, w in ipairs(S.walls) do
     local k, tt = w.my * 256 + w.mx, U.ttype(w.mx, w.my)
     if tt == C.T_BUILDING then H[k] = 0
     elseif tt == C.T_HALFBUILD then
-      if not H[k] or H[k] == 0 then H[k] = -1 end
+      -- full wall seen (0), now half: its first hit landed (1). Never seen
+      -- full: unknown (-1).
+      if H[k] == 0 then H[k] = 1 elseif not H[k] then H[k] = -1 end
     elseif tt ~= C.T_FOREST then H[k] = nil end
   end
   if not S.pill then return end
@@ -532,8 +544,13 @@ function M.track(state, world, info, S, now, x)
     if fl then
       if k then
         v.land[k] = v.f1 + fl
+        -- Counted at the fire (the hit is in flight), only on a half wall:
+        -- a full wall's first hit is counted when the half wall is seen
+        -- (above). Counting it here was lost: the full wall reset it to 0
+        -- the next tick, so the half wall read "unknown" and was repaired
+        -- after hit 2.
         local n = H[k]
-        if n and n >= 0 and U.ttype(k % 256, floor(k / 256)) ~= C.T_FOREST then
+        if n and n >= 1 and U.ttype(k % 256, floor(k / 256)) == C.T_HALFBUILD then
           H[k] = math.min(C.BSV2_WALL_LIFE - 1, n + 1)
         end
         v.last_k = k
@@ -568,11 +585,22 @@ local function firing(S, I, now)
   return v and v.f1 and now - v.f1 <= 3 * I
 end
 
--- Repair needed on a half wall (hit BSV2_REPAIR_AT_HITS+, or unknown).
-function M.needs_repair(state, mx, my)
+-- The hit after which a half wall is repaired at pill interval I (gt):
+-- BSV2_REPAIR_AT_HITS (4: 1 hit left; one builder trip brings the wall back
+-- to full, and the man walks on the wall square as fast as on road) when
+-- I >= BSV2_REPAIR_LATE_MIN_IV leaves time for the repair before the next
+-- landing; else BSV2_REPAIR_AT_HITS_SHORT (3: one spare hit). I nil: the
+-- short rule.
+function M.repair_at_hits(I)
+  if I and I >= C.BSV2_REPAIR_LATE_MIN_IV then return C.BSV2_REPAIR_AT_HITS end
+  return C.BSV2_REPAIR_AT_HITS_SHORT
+end
+
+-- Repair needed on a half wall (hit repair_at_hits(I)+, or unknown).
+function M.needs_repair(state, mx, my, I)
   if U.ttype(mx, my) ~= C.T_HALFBUILD then return false end
   local n = hits_tab(state)[my * 256 + mx]
-  return n == nil or n < 0 or n >= C.BSV2_REPAIR_AT_HITS
+  return n == nil or n < 0 or n >= M.repair_at_hits(I)
 end
 
 -- The send gate for a build order to w (kind: repair, clear, build,
@@ -599,9 +627,25 @@ function M.gate(state, world, info, S, w, kind, now, x)
   -- before the next shell lands on it.
   local lk = M.land_square(S.pill.mx, S.pill.my, info.tankx, info.tanky)
   if lk then return true end
-  local L = v.land_tank
+  -- The wall square has no wall, so the pill's shells land on the tank (or
+  -- on the square): the latest landing by now opens the window, whichever
+  -- we have: predicted on the tank, a seen tank hit (track), or on the work
+  -- square. A predicted landing still ahead does not count.
+  local function later(a, b2)
+    if b2 and b2 <= now and (not a or b2 > a) then return b2 end
+    return a
+  end
+  local L = later(later(later(nil, v.land_tank), v.hit_tank), v.land[k])
   if not L then return false, "no_landing_seen" end
   local since = now - L
+  -- Quiet: no shell has landed for a whole interval (the pill misses its
+  -- fires on us, or turned to another target): no landing to time from.
+  -- Go now when the walk and the work fit in one interval (the old
+  -- base_shield sent at once).
+  if since > I + C.BSV2_STEP_ON_HI then
+    if walk + C.BSV2_ONSQUARE_GT <= I then return true end
+    return false, string.format("quiet walk=%d+%d>%d", walk, C.BSV2_ONSQUARE_GT, I)
+  end
   if since < C.BSV2_STEP_ON_LO or since > C.BSV2_STEP_ON_HI then
     return false, string.format("after_landing since=%d", since)
   end

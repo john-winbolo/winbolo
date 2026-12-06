@@ -2635,7 +2635,11 @@ M.BASE_SHIELD_REPAIR_COST = 1   -- trees to repair a half wall (engine LGM_COST_
 -- life BUILDING_LIFE 4, building.h:49; each hit takes 1, rubble at 0,
 -- building.c:108-119). A map-start half wall takes 4.
 M.BSV2_WALL_LIFE         = 5
-M.BSV2_REPAIR_AT_HITS    = 3    -- Andrew's spec: repair after hit 3
+M.BSV2_REPAIR_AT_HITS    = 4    -- Andrew Dec 6: repair after hit 4 (1 hit left), one trip to full
+M.BSV2_REPAIR_AT_HITS_SHORT = 3 -- fallback under BSV2_REPAIR_LATE_MIN_IV: repair after hit 3
+-- Interval for the hit-4 repair: step on STEP_ON_HI (2) + ONSQUARE_GT (35)
+-- + the fire-detect lag BSV2_FIRE_SAME_GT (3) + 10 gt spare = 50.
+M.BSV2_REPAIR_LATE_MIN_IV = 50
 M.BSV2_REPAIR_MIN_IV     = 45   -- spec: repair only with this interval or more (gt)
 M.BSV2_ONSQUARE_GT       = 35   -- spec: builder time on the wall square (lgm_build_ticks 20, lgm.c:1005, plus the step on and off)
 M.BSV2_STEP_ON_LO        = 1    -- spec: step onto the square 1..2 gt after a landing

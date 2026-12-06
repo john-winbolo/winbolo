@@ -1150,7 +1150,7 @@ end
 -- C.BASE_SHIELD_V2_SCHED (2026-12-06): the sustain loop's builder
 -- schedule. The work, first in plan order: a forest wall square is cleared
 -- (a FARM order on it, then built); a wall square with no wall is built or
--- rebuilt; a half wall is repaired after hit BSV2_REPAIR_AT_HITS or when its
+-- rebuilt; a half wall is repaired after hit BSV2.repair_at_hits(I) or when its
 -- count is unknown. (No depth wall: the one wall is next to the pad, so no
 -- square lies between it and the tank.) Every send waits for
 -- base_shield_v2.gate (the shell gap). A hold keeps
@@ -1162,12 +1162,12 @@ end
 -- Trees: reserve BSV2_TREE_RESERVE; a harvest trip fills to
 -- BSV2_TREE_TARGET; one trip per shield, right after a build or repair
 -- (base_shield_v2.farm_ok) while a wall stands.
-function M.bsv2_work(state, world, S)
+function M.bsv2_work(state, world, S, I)
   for _, w in ipairs(S.walls) do
     local tt, k = U.ttype(w.mx, w.my), w.my * 256 + w.mx
     if tt == C.T_BUILDING or tt == C.T_HALFBUILD then S.built[k] = true end
     if tt == C.T_HALFBUILD then
-      if BSV2.needs_repair(state, w.mx, w.my) then return w, C.BASE_SHIELD_REPAIR_COST, "repair" end
+      if BSV2.needs_repair(state, w.mx, w.my, I) then return w, C.BASE_SHIELD_REPAIR_COST, "repair" end
     elseif tt == C.T_FOREST then
       -- only the v2 plan puts a forest square in the walls (its new wall)
       return w, 0, "clear"
@@ -1206,13 +1206,16 @@ function M.bsv2_sustain(state, world, info, b, S, now, x)
       S.farm = nil
     end
   end
-  local work, wcost, wkind = M.bsv2_work(state, world, S)
+  local work, wcost, wkind = M.bsv2_work(state, world, S, BSV2.interval(state, S, x, now))
   local trees = info.trees or 0
-  -- knocked off the park point: hold until the tank parks again
+  -- knocked off the park point: hold until the tank parks again. A shell
+  -- hit shoves the tank about 120 wu; within one square of the park point
+  -- the loop goes on (steering drives back to the point) so the send that
+  -- times off that very landing is not lost. Further off: hold.
   local pk = S.park
   if pk and info.tankx then
     local dx, dy = info.tankx - pk.wx, info.tanky - pk.wy
-    local r = (pk.step or 0.175) * 256
+    local r = 256
     if dx * dx + dy * dy > r * r then
       if work or trees < reserve then hold("off_park") end
       return
@@ -1257,7 +1260,19 @@ function M.base_shield_sustain(state, world, info, goal, b)
   local tmy = info.tanky and bit.rshift(info.tanky, 8)
   local be = tmx and tmy and world.base_at and world.base_at[tmy * C.MAP_W + tmx]
   local why
-  if kind ~= "refuel_at_base" and kind ~= "flee_to_base" then why = "goal=" .. tostring(kind)
+  -- C.BASE_SHIELD_V2_SCHED: a shell hit shoved the tank off the pad tile,
+  -- but it is still within one square of the loop's pad and the goal is
+  -- still the refuel: keep the loop (steering drives back to the park point).
+  local shoved = false
+  if C.BASE_SHIELD_V2_SCHED and S and tmx and (kind == "refuel_at_base" or kind == "flee_to_base")
+     and (tmx ~= S.bmx or tmy ~= S.bmy)
+     and math.abs(tmx - S.bmx) <= 1 and math.abs(tmy - S.bmy) <= 1 then
+    local sb = world.base_at and world.base_at[S.bmy * C.MAP_W + S.bmx]
+    shoved = (sb and sb.base and sb.base.owner == "friendly") and true or false
+  end
+  if shoved then
+    -- no end; the pad is the loop's pad
+  elseif kind ~= "refuel_at_base" and kind ~= "flee_to_base" then why = "goal=" .. tostring(kind)
   elseif not (be and be.base and be.base.owner == "friendly") then why = "off_pad"
   elseif kind == "flee_to_base" and not (goal.mx == tmx and goal.my == tmy) then why = "off_pad"
   elseif S and (S.bmx ~= tmx or S.bmy ~= tmy) then why = "new_pad" end
@@ -1269,8 +1284,9 @@ function M.base_shield_sustain(state, world, info, goal, b)
     end
     if why ~= "new_pad" then return end
   end
-  -- The plan this tick.
+  -- The plan this tick (none while shoved: the pick is for the pad tile).
   local pk, pw = b._bs_pick, nil
+  if shoved then pk = nil end
   if pk and pk.park and pk.park.v2 then
     -- C.BASE_SHIELD_V2_PLAN: every wall square the park cover counts
     -- (standing, forest to clear, or the new wall).
@@ -1317,7 +1333,7 @@ function M.base_shield_sustain(state, world, info, goal, b)
   if not S then return end
   -- No plan this tick and no planned wall ever seen standing: the shield
   -- rules no longer ask for it (nothing to keep up).
-  if not (pw and #pw > 0) and next(S.built) == nil then
+  if not shoved and not (pw and #pw > 0) and next(S.built) == nil then
     local any = false
     for _, w in ipairs(S.walls) do
       local tt = U.ttype(w.mx, w.my)

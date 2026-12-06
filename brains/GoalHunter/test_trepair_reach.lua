@@ -196,6 +196,28 @@ do
   check("builder out: no sim to the job tile", SIMS == 0, SIMS)
 end
 
+print("base-shield wall square: no road (BASE_SHIELD_V2_SCHED)")
+do
+  reset()
+  local DM = require("demine")
+  local st, w, inf = mk()
+  st._trepair_job = nil
+  TER[JY * 256 + JX] = C.T_RUBBLE
+  local mx, my = DM._find_repair_target(st, w, inf)
+  check("rubble, no shield plan: repair target", mx == JX and my == JY,
+        mx and string.format("(%d,%d)", mx, my))
+  st._bss = { walls = { { mx = JX, my = JY } } }
+  mx, my = DM._find_repair_target(st, w, inf)
+  check("rubble on the shield wall square: no road", mx == nil,
+        mx and string.format("(%d,%d)", mx, my))
+  local saved = C.BASE_SHIELD_V2_SCHED
+  C.BASE_SHIELD_V2_SCHED = false
+  mx, my = DM._find_repair_target(st, w, inf)
+  check("knob off: the old road", mx == JX and my == JY, mx and string.format("(%d,%d)", mx, my))
+  C.BASE_SHIELD_V2_SCHED = saved
+  TER[JY * 256 + JX] = C.T_CRATER
+end
+
 print("knob off")
 do
   local saved = C.TREPAIR_REACH_CHECK
