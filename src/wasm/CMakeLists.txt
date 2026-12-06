@@ -403,6 +403,10 @@ set(WASM_SOURCES
     # The 3D view's shaders as GLSL ES 3.00, for the page's shader test
     # (?shadertest=1, js/webshader.js); nothing in the game uses them.
     ${CMAKE_CURRENT_SOURCE_DIR}/shadertest_wasm.c
+    # A WebGPU device and a test triangle drawn with it under the game's
+    # canvas, only in a page opened with ?gpu0 (webgpu_triangle.h).
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_device.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_triangle.c
     ${SRC_ROOT}/winbolonet/wbn_serverlist.c
     ${SRC_ROOT}/steam/steam_wrapper_stub.c
     ${SRC_ROOT}/common/sentry_integration.c
@@ -503,6 +507,16 @@ target_compile_definitions(winbolo PRIVATE
 )
 target_compile_options(winbolo PRIVATE -Werror=undef -fno-common -include sys/types.h)
 target_link_options(winbolo PRIVATE "LINKER:--allow-multiple-definition")
+
+# WebGPU through Emscripten's emdawnwebgpu port (webgpu.h and its JS
+# library), which the SDK fetches into its cache on first use. Only the two
+# files that include webgpu.h need its headers; the link takes its library.
+set(_webgpu_port "--use-port=emdawnwebgpu:cpp_bindings=false")
+set_source_files_properties(
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_device.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_triangle.c
+    PROPERTIES COMPILE_OPTIONS "${_webgpu_port}")
+target_link_options(winbolo PRIVATE "${_webgpu_port}")
 
 # scenario_static ahead of server_sim_static: it calls the funnel and the
 # round-start registration, which the server library provides.

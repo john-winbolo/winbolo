@@ -54,6 +54,8 @@ extern "C" {
 #include "../../ios/ios_drops.h"  /* iosDropsWelcomeResult */
 #elif defined(__ANDROID__)
 #include "../../../android/android_drops.h"  /* androidDropsWelcomeResult */
+#elif defined(__EMSCRIPTEN__)
+#include "../../../wasm/webgpu_triangle.h"  /* the page's WebGPU test */
 #endif
 #include "imgui_keyboard.h" /* keyboardUpdate */
 
@@ -888,6 +890,13 @@ extern "C" int imguiWelcomeShow(void) {
             SDL_FRect overlayRect = { 0, 0, (float)winW, (float)winH };
             SDL_RenderFillRect(renderer, &overlayRect);
         }
+#ifdef __EMSCRIPTEN__
+        /* The web page's WebGPU test triangle (?gpu0), under this canvas:
+           while it shows, the background is cleared to let it through
+           under the menu. Nothing without the page's parameter. */
+        webGpuTriangleClearBehind(renderer, NULL);
+        webGpuTriangleFrame();
+#endif
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         sdl3DrawDebugFrameDump();

@@ -63,6 +63,7 @@
 #include "../server/server_lifecycle.h"  /* serverInstanceTick */
 #include "cJSON.h"
 #include "gamefront_wasm.h"
+#include "webgpu_triangle.h"
 
 #include <sys/stat.h>
 
@@ -421,6 +422,7 @@ static void main_loop_iteration(void) {
    * instead of a blank screen; the lobby is the one case that clears instead
    * of rendering (see below). */
   tick = SDL_GetTicks();
+  bool gameViewDrawn = false;
   clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
   clientMutexWaitFor();
   if (finishedLoop == FALSE && !s_connFailed) {
@@ -441,6 +443,7 @@ static void main_loop_iteration(void) {
     } else {
       clientFrontRenderPrepare(cs, tick);
       clientRenderFrame(cs, redraw);
+      gameViewDrawn = (cs != NULL);
     }
   } else if (s_connFailed) {
     /* Frozen: don't render the (possibly never-connected) game; clear to black
@@ -456,6 +459,21 @@ static void main_loop_iteration(void) {
      filled, now that the lock is off. */
   sdl3DrawFlushOverviewInWindow();
   clientFrontCpuEnd();
+
+  /* The WebGPU test triangle (?gpu0, webgpu_triangle.h): while it shows,
+   * the game's 15x15 view is cleared to let it through, under the panels
+   * and the ImGui windows drawn next. */
+  if (gameViewDrawn && webGpuTriangleShowing() &&
+      !sdl3DrawIsOverviewInWindow()) {
+    float gx, gy, gw, gh, x0, y0, x1, y1;
+    if (sdl3DrawGetMainViewGameRect(&gx, &gy, &gw, &gh, NULL, NULL) &&
+        sdl3DrawGameToRenderCoords(gx, gy, &x0, &y0) &&
+        sdl3DrawGameToRenderCoords(gx + gw, gy + gh, &x1, &y1)) {
+      SDL_FRect view = { x0, y0, x1 - x0, y1 - y0 };
+      webGpuTriangleClearBehind(sdl3DrawGetRenderer(), &view);
+    }
+  }
+  webGpuTriangleFrame();
 
   /* ImGui overlay + present. The interface is drawing too, and present is
    * timed as the wait on the graphics card (clientFrontCpuPresent). */

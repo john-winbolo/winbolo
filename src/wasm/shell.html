@@ -452,6 +452,13 @@
             Module.wbRelayProbe();
         }
 
+        /* ?gpu0=1: a WebGPU test triangle on a canvas under the game's,
+           shown and hidden with F3; ?gpu0=shown starts with it shown
+           (webgpu_triangle.c). Read now, as the game replaces the address
+           once it starts. Without it the game makes no WebGPU canvas or
+           device. */
+        Module.wbGpu0 = new URLSearchParams(window.location.search).get('gpu0') || '';
+
         /* ?shadertest=1: compile the 3D view's shaders for WebGL2 on a
            canvas of the test's own (js/webshader.js, which webshader.html
            runs on its own too) and show the results in a panel over the
