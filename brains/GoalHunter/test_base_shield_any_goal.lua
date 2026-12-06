@@ -228,6 +228,8 @@ end
 
 -- 8. pill rules (same as goals.lua)
 print("8. pill rules")
+-- The old rules: BASE_SHIELD_CLOSE_PILL off (test_base_shield_close_pill.lua).
+C.BASE_SHIELD_CLOSE_PILL = false
 do
   reset(true)
   local st, w, inf, goal = mk("flee_to_base", 116, 141, { pdist = 3, pmy = 138 })
@@ -247,6 +249,7 @@ do
   B.set_mode(st, w, inf, goal)
   check("wall square already a wall: no shield", st.builder.mode ~= "base_shield", st.builder.mode)
 end
+C.BASE_SHIELD_CLOSE_PILL = true
 
 -- 9. too few trees
 print("9. too few trees")
