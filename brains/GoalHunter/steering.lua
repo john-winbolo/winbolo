@@ -4467,7 +4467,9 @@ end
 -- for this pad (goal._bsc_park, set by set_mode on the tick before), the
 -- park point is the plan's covered point instead.
 function M.refuel_park_target(state, world, info, goal)
-  local P = C.BASE_SHIELD_CLOSE_PARK and goal._bsc_park
+  local P = goal._bsc_park
+  -- C.BASE_SHIELD_V2_PLAN: the v2 park point needs no CLOSE_PARK knob.
+  if P and not (C.BASE_SHIELD_CLOSE_PARK or (C.BASE_SHIELD_V2_PLAN and P.v2)) then P = nil end
   if P and P.bmx == goal.mx and P.bmy == goal.my then
     return M.bsc_park_target(state, info, goal, P)
   end
@@ -7532,6 +7534,11 @@ function M.steer(state, world, info, goal)
     cpf.rebuild_edge_costs()
   end
   local keys, taps = steer_core(state, world, info, goal)
+  -- C.BASE_SHIELD_V2_STAY (2026-12-06): no shot at the shield pill while
+  -- the sustain loop runs (the shell lands on our own wall).
+  if C.BASE_SHIELD_V2_STAY and keys and state._bss then
+    keys, taps = require("base_shield_v2").hold_fire(state, info, keys, taps)
+  end
   -- C.BOAT_SHELL_DODGE: a boat turns and changes speed to get out of the way
   -- of a hostile shell that would hit it. Default false never enters.
   if C.BOAT_SHELL_DODGE and keys and info.inboat then

@@ -131,6 +131,9 @@ _G.cpf_simulate_shot_with_tanks = function(ox, oy, tx, ty, shooter, sight, tanks
 end
 
 local C      = require("constants")
+-- 2026-12-06: these checks pin the rules before BASE_SHIELD_V2_* (the v2
+-- rules have their own tests, test_base_shield_v2*.lua).
+C.BASE_SHIELD_V2_PLAN, C.BASE_SHIELD_V2_SCHED, C.BASE_SHIELD_V2_STAY = false, false, false
 local U      = require("util")
 local cpf    = require("cpathfinder")
 local danger = require("danger")

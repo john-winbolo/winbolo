@@ -171,6 +171,12 @@ struct BrainWorldSim {
    *     in a line to hit_far_frac of it at pill range. Both 0 = the old
    *     1 - dist/range discount with its floor of 1. */
   int           drive_while_sliding;
+  /* pill_cooldown_step (WSIM_PILL_COOLDOWN_STEP, 2026-12-06): when a
+   * pill's cooldown runs out its speed (reload) goes up by 1 and a new
+   * cooldown of pill_cooldown_ticks starts while speed < pill_attack_ticks,
+   * as the engine does (pillbox.c:744-751). 0 = the old model: the speed
+   * doubles once and the cooldown stops. A clear keeps it. */
+  int           pill_cooldown_step;
   float         hit_full_dist;         /* squares */
   float         hit_far_frac;          /* 0..1 */
   int           tank_slide_step;       /* WU of the first push tick (32) */
@@ -260,6 +266,8 @@ void brainWorldSimSetRules(BrainWorldSim *sim, int shell_damage, int pill_range,
  * hit_full_dist to >= 0. */
 void brainWorldSimSetFixes(BrainWorldSim *sim, int drive_while_sliding,
                            float hit_full_dist, float hit_far_frac);
+/* Set the pill_cooldown_step fix (0 = the old model). A clear keeps it. */
+void brainWorldSimSetCooldownStep(BrainWorldSim *sim, int on);
 /* The damage one pill shell does to a MOVING tank dsq (WU squared) from the
  * pill, under the sim's rules and fixes. A parked tank takes shell_damage. */
 int brainWorldSimHitDamage(const BrainWorldSim *sim, int dsq);

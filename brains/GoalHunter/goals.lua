@@ -692,6 +692,13 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
   local candidates = {}
   for id, b in pairs(world.bases) do
     if b.owner == "friendly" or b.owner == "neutral" then
+      -- C.BASE_SHIELD_V2_STAY (2026-12-06): a pad under an angry pill that
+      -- will not calm by our arrival gets no shielded refuel; it is blocked
+      -- until the predicted calm time (BASE_SHIELD_ANGRY_SKIP), below.
+      if C.BASE_SHIELD_V2_STAY and C.BASE_SHIELD_V2_PLAN and state and info
+         and b.owner == "friendly" then
+        require("base_shield_v2").start_skip(state, world, info, b, tmx, tmy, now)
+      end
       -- Skip blocked destinations
       if state and state.blocked then
         local bk = U.mkey(b.mx, b.my)

@@ -1,0 +1,467 @@
+-- =========================================================================
+-- test_base_shield_v2_sched.lua -- standalone unit tests (2026-12-06) for
+-- C.BASE_SHIELD_V2_SCHED (G2), C.BASE_SHIELD_V2_STAY (G3), the angry-pill
+-- start gate (BASE_SHIELD_ANGRY_SKIP) and C.WSIM_PILL_COOLDOWN_STEP (G4).
+--   1. hits per square: full wall 5, half wall life - n, unknown 1, forest 1;
+--      repair after hit 3 or at an unknown half wall.
+--   2. track: fire gaps make the measured interval; a landing on the wall
+--      adds one hit; the measured interval beats the anger model.
+--   3. gate: repair only with interval >= 45, stepping on 1-2 gt after a
+--      landing on the wall; build when exposed 1-2 gt after a tank landing.
+--   4. farm_ok: one trip, only right after work, (trip+44+20)/I <= 3 hits.
+--   5. bsv2_sustain: hold when knocked off the park point; builder dead.
+--   6. verdict rows; hold_fire.
+--   7. start gate: calm pill starts; angry pill skips (logged, base
+--      blocked); angry pill that calms before arrival starts; pill angered
+--      mid-loop: leave at the right hit count.
+--   8. anger to interval mapping: the proxy and the engine ladder.
+--   9. G4: push_fixes sends pill_cooldown_step; opts.iv in builder_trip_hit.
+-- Run from this directory with the LuaJIT built beside the game:
+--   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_base_shield_v2_sched.lua
+-- =========================================================================
+
+package.path = "./?.lua;" .. package.path
+
+local LOG = {}
+package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
+  __call = function(_, s) LOG[#LOG + 1] = tostring(s) end })
+_G.print2 = function(s) LOG[#LOG + 1] = tostring(s) end
+
+_G.gh_threat = _G.gh_threat or setmetatable({}, { __index = function()
+  return function() return 0 end
+end })
+if math.atan2 then
+  local _a1, _a2 = math.atan, math.atan2
+  math.atan = function(y, x) if x == nil then return _a1(y) else return _a2(y, x) end end
+end
+
+_G.OBJECT_TANK, _G.OBJECT_SHOT = 0, 1
+_G.OBJECT_HOSTILE, _G.OBJECT_NEUTRAL = 1, 2
+_G.BUILDMODE_FARM, _G.BUILDMODE_ROAD, _G.BUILDMODE_BUILD = 1, 2, 3
+_G.BUILDMODE_PBOX, _G.BUILDMODE_MINE = 4, 5
+_G.TERRAIN_MASK, _G.TERRAIN_MINE_FLAG = 0x0F, 0x40
+_G.KIND_NORMAL = 0
+_G.cpf_estimate_tank_travel_ticks = function() return 50 end
+
+local GRASS = 7
+local TER = {}
+_G.get_terrain = function(mx, my) return TER[my * 256 + mx] or GRASS end
+_G.cpf_lgm_walk_path = function(sx, sy, dx, dy, bx, by, maxt, stuck, out)
+  local x, y = sx * 256 + 128, sy * 256 + 128
+  local tx, ty = dx * 256 + 128, dy * 256 + 128
+  local n = 0
+  while (x ~= tx or y ~= ty) and n < maxt do
+    if x ~= tx then x = x + (tx > x and 16 or -16)
+    else y = y + (ty > y and 16 or -16) end
+    n = n + 1
+    out[n * 2 - 1], out[n * 2] = x, y
+  end
+  return n
+end
+_G.cpf_lgm_travel_ticks_map = function(sx, sy, dx, dy)
+  return (math.abs(sx - dx) + math.abs(sy - dy)) * 16
+end
+
+-- Engine pill-shell walk (classic rules: shell_speed 32, shell_start_add 5,
+-- shell_life 8, pill_fire_length 8.375, tank_hit_radius 112). utilCalcAngle
+-- aim, utilCalcDistance start offset, 24.8 step, tank circle before the
+-- square on each step (brain_pathfinder.c simulate_shot_walk_tanks).
+local R2PI = 2.0 * 3.14159
+local function rnd(v) if v >= 0 then return math.floor(v + 0.5) else return -math.floor(-v + 0.5) end end
+local function calc_angle(x1, y1, x2, y2)
+  local gx, gy = math.abs(x2 - x1), math.abs(y2 - y1)
+  local a = (gy ~= 0) and math.atan(gx / gy) or math.pi / 2
+  local r = (256.0 / 360.0) * ((a / R2PI) * 360.0)
+  if x2 - x1 <= 0 and y2 - y1 <= 0 then r = 256.0 - r
+  elseif x2 - x1 > 0 and y2 - y1 >= 0 then r = 128.0 - r
+  elseif x2 - x1 <= 0 and y2 - y1 >= 0 then r = r + 128.0 end
+  return r
+end
+local SIM_CALLS = 0
+_G.cpf_simulate_shot_with_tanks = function(ox, oy, tx, ty, shooter, sight, tanks, owner)
+  SIM_CALLS = SIM_CALLS + 1
+  local ang = calc_angle(ox, oy, tx, ty) - 64
+  if ang < 0 then ang = ang + 256.0 end
+  local d = ((360.0 / 256.0) * ang / 360.0) * R2PI
+  local x = ox + 5 * rnd(32 * math.cos(d))
+  local y = oy + 5 * rnd(32 * math.sin(d))
+  local xs, ys = rnd(32 * math.cos(d) * 256.0), rnd(32 * math.sin(d) * 256.0)
+  local xa, ya = 0, 0
+  local out = { { mx = math.floor(ox / 256), my = math.floor(oy / 256), hit_type = 0, hit_id = 0 } }
+  local lx, ly = out[1].mx, out[1].my
+  local mx, my = math.floor(x / 256), math.floor(y / 256)
+  if mx ~= lx or my ~= ly then
+    out[#out + 1] = { mx = mx, my = my, hit_type = 0, hit_id = 0 }; lx, ly = mx, my
+  end
+  for _ = 1, 1 + math.floor(8 * 8.375) - 5 do
+    xa, ya = xa + xs, ya + ys
+    local xm, ym = math.floor(xa / 256), math.floor(ya / 256)
+    xa, ya = xa - xm * 256, ya - ym * 256
+    x, y = x + xm, y + ym
+    for i = 1, #tanks do
+      local t = tanks[i]
+      if t.player_num ~= owner then
+        local dx, dy = t.wx - x, t.wy - y
+        if math.abs(dx) < 112 and math.abs(dy) < 112 and dx * dx + dy * dy < 112 * 112 then
+          out[#out + 1] = { mx = math.floor(x / 256), my = math.floor(y / 256), hit_type = 1, hit_id = t.player_num }
+          return out
+        end
+      end
+    end
+    mx, my = math.floor(x / 256), math.floor(y / 256)
+    if mx ~= lx or my ~= ly then
+      out[#out + 1] = { mx = mx, my = my, hit_type = 0, hit_id = 0 }; lx, ly = mx, my
+    end
+  end
+  return out
+end
+
+
+local C      = require("constants")
+local cpf    = require("cpathfinder")
+local danger = require("danger")
+local B      = require("builder")
+local V2     = require("base_shield_v2")
+local U      = require("util")
+local QR     = require("quick_repair")
+local PS     = require("pt2_start")
+local KLK    = require("pt2_kill_lock")
+require("pill_cover").pill_on_square = function() return nil end
+cpf.influence_at = function() return 1 end
+danger.tank_fire_age = function() return nil, nil end
+
+local pass, fail = 0, 0
+local function check(name, cond, got)
+  if cond then pass = pass + 1; print(string.format("  ok   %s", name))
+  else fail = fail + 1; print(string.format("  FAIL %s   (got %s)", name, tostring(got))) end
+end
+local function count_log(pat)
+  local n = 0
+  for i = 1, #LOG do if LOG[i]:find(pat) then n = n + 1 end end
+  return n
+end
+local X = { pill_range = 2048, pill_attack_ticks = 100, pill_attack_min_ticks = 6,
+            pill_angry_divisor = 2, pill_cooldown_ticks = 32, lgm_build_ticks = 20,
+            shell_damage = 5, tank_full_armour = 40, tank_full_shells = 40 }
+local TX, TY = 102, 131
+local PMX, PMY = 99, 131          -- pill 3 W of the pad
+local function reset()
+  for k in pairs(TER) do TER[k] = nil end
+  for i = #LOG, 1, -1 do LOG[i] = nil end
+  C.SHOT_SIM_ENGINE_EXACT = true
+  C.BASE_SHIELD_V2_PLAN, C.BASE_SHIELD_V2_SCHED, C.BASE_SHIELD_V2_STAY = true, true, true
+end
+-- one loop record: pad, pill, the wall the plan gives, the park point
+local function mk(opts)
+  opts = opts or {}
+  local pill = { mx = PMX, my = PMY, anger = opts.anger or 0, anger_tick = opts.anger_tick or 1000,
+                 owner = "hostile", health = 15 }
+  local state = { tick = 1000, perc = { enemy_tanks = {}, pill_threats = { { pill = pill, id = 15, dist = 3 } } },
+                  builder = { mode = "opportunistic" } }
+  local world = { pills = { [15] = pill }, bases = {}, pill_at = {}, base_at = {} }
+  local walls, pk = V2.plan(state, world, pill, TX, TY)
+  local info = { tankx = pk.wx, tanky = pk.wy, man_status = C.LGM_INTANK, trees = opts.trees or 8,
+                 armour = opts.armour or 10, shells = opts.shells or 40, objects = {}, base = { x = TX, y = TY } }
+  local S = { bmx = TX, bmy = TY, pill = pill, park = pk, walls = {}, built = {} }
+  for _, w in ipairs(pk.wsq) do S.walls[#S.walls + 1] = { mx = w.mx, my = w.my } end
+  state._bss = S
+  return state, world, info, S, pk, walls
+end
+
+reset()
+local st0, _, _, S0, pk0, w0 = mk()
+local W = S0.walls[1]
+local WK = W.my * 256 + W.mx
+print(string.format("setup: pad (%d,%d) pill (%d,%d) wall (%d,%d) park (%d,%d) margin %d",
+  TX, TY, PMX, PMY, W.mx, W.my, pk0.i, pk0.j, pk0.margin))
+check("setup: one new wall", #w0 == 1)
+
+print("1. hits per square, repair rule")
+reset()
+do
+  local st = {}
+  check("no wall: 0 hits left", V2.hits_left(st, W.mx, W.my) == 0)
+  TER[WK] = C.T_BUILDING
+  check("full wall: 5", V2.hits_left(st, W.mx, W.my) == 5)
+  check("full wall: no repair", not V2.needs_repair(st, W.mx, W.my))
+  TER[WK] = C.T_HALFBUILD
+  check("half wall, count unknown: 1 left", V2.hits_left(st, W.mx, W.my) == 1)
+  check("half wall, count unknown: repair", V2.needs_repair(st, W.mx, W.my))
+  V2.hits_tab(st)[WK] = 1
+  check("half wall hit 1: 4 left", V2.hits_left(st, W.mx, W.my) == 4)
+  check("hit 1: no repair", not V2.needs_repair(st, W.mx, W.my))
+  V2.hits_tab(st)[WK] = 2
+  check("hit 2: no repair", not V2.needs_repair(st, W.mx, W.my))
+  V2.hits_tab(st)[WK] = 3
+  check("hit 3: 2 left, repair", V2.hits_left(st, W.mx, W.my) == 2 and V2.needs_repair(st, W.mx, W.my))
+  TER[WK] = C.T_FOREST
+  check("forest: 1 left", V2.hits_left(st, W.mx, W.my) == 1)
+end
+
+-- fire stub: the pill's last fire tick
+local FIRE = nil
+local real_pnf = QR.pill_next_fire
+QR.pill_next_fire = function(p, info, now, x) return (FIRE or now) + 100, 100, FIRE end
+
+print("2. track")
+reset()
+do
+  local st, w, info, S = mk({ anger = 1 })
+  TER[WK] = C.T_BUILDING
+  FIRE = 1000; V2.track(st, w, info, S, 1000, X)
+  check("first fire: no interval yet", S.v2.iv == nil)
+  check("full wall, one landing: count 1", V2.hits_tab(st)[WK] == 1, V2.hits_tab(st)[WK])
+  TER[WK] = C.T_HALFBUILD   -- the engine: the first hit leaves a half wall
+  local I0, meas0 = V2.interval(st, S, X, 1000)
+  check("no measure: the anger model (anger 1 = 3 hits: 6)", I0 == 6 and not meas0, I0)
+  FIRE = 1050; V2.track(st, w, info, S, 1050, X)
+  check("second fire 50 later: measured 50", S.v2.iv == 50, S.v2.iv)
+  local I1, meas1 = V2.interval(st, S, X, 1050)
+  check("measured interval beats the model", I1 == 50 and meas1, I1)
+  check("landing on the wall: count 2 (two fires)", V2.hits_tab(st)[WK] == 2, V2.hits_tab(st)[WK])
+  check("landing tick recorded", S.v2.land[WK] and S.v2.land[WK] > 1050, S.v2.land[WK])
+  FIRE = 1051; V2.track(st, w, info, S, 1051, X)
+  check("a fire 1 gt later is the same fire (no count)", V2.hits_tab(st)[WK] == 2)
+  FIRE = 1400; V2.track(st, w, info, S, 1400, X)
+  check("gap 350 > 100: no new interval (a missed fire)", S.v2.iv == 50, S.v2.iv)
+  check("land logged", count_log("BASE_SHIELD_V2 t=%d+ land") >= 1 or count_log(" land pad=") >= 1, LOG[#LOG])
+end
+
+print("3. gate")
+reset()
+do
+  local st, w, info, S = mk()
+  TER[WK] = C.T_HALFBUILD
+  S.v2 = { land = {}, f1 = 1000, iv = 50 }
+  local walk = V2.walk_gt(info.tankx / 256, info.tanky / 256, W.mx, W.my)
+  S.v2.land[WK] = 1000 + 3
+  local okn, sent = 0, {}
+  for now = 1000, 1060 do
+    local ok = V2.gate(st, w, info, S, W, "repair", now, X)
+    if ok then okn = okn + 1; sent[#sent + 1] = (now + walk - 1003) % 50 end
+  end
+  check("repair, iv 50: sent only on arrival 1-2 gt after a landing", okn == 2 and sent[1] == 1 and sent[2] == 2,
+        okn .. " " .. table.concat(sent, ","))
+  S.v2.iv = 40
+  local any = false
+  for now = 1000, 1060 do if V2.gate(st, w, info, S, W, "repair", now, X) then any = true end end
+  check("repair, iv 40 < 45: never", not any)
+  S.v2.iv = 50; S.v2.land[WK] = nil
+  local ok, why = V2.gate(st, w, info, S, W, "repair", 1010, X)
+  check("repair with no landing seen: wait", not ok and why == "no_landing_seen", why)
+  -- not firing (no fire for > 3 intervals): go now
+  S.v2.f1 = 500
+  check("pill quiet: repair goes now", V2.gate(st, w, info, S, W, "repair", 1010, X))
+  -- build when exposed: 1-2 gt after a tank landing
+  TER[WK] = nil
+  S.v2 = { land = {}, f1 = 1000, iv = 100, land_tank = 1004 }
+  local bt = {}
+  for now = 1000, 1010 do if V2.gate(st, w, info, S, W, "build", now, X) then bt[#bt + 1] = now - 1004 end end
+  check("build, iv 100: sent 1-2 gt after the tank landing", #bt == 2 and bt[1] == 1 and bt[2] == 2, table.concat(bt, ","))
+  S.v2.iv = 30
+  local any2 = false
+  for now = 1000, 1010 do if V2.gate(st, w, info, S, W, "build", now, X) then any2 = true end end
+  check(string.format("build, iv 30: walk %d + 35 > left: never", walk), not any2)
+end
+
+print("4. farm_ok")
+reset()
+do
+  local st, w, info, S = mk()
+  TER[WK] = C.T_BUILDING
+  S.v2 = { land = {}, iv = 100, farm_trips = 0, work_back = 995 }
+  local fc = { mx = TX + 3, my = TY }
+  local trip = 2 * V2.walk_gt(info.tankx / 256, info.tanky / 256, fc.mx, fc.my)
+  local ok, why = V2.farm_ok(st, S, info, fc, 1000, X)
+  local hits = math.ceil((trip + 44 + 20) / 100)
+  check(string.format("iv 100, trip %d: %d hit(s) <= 3, < 5 left: ok", trip, hits), ok, why)
+  ok, why = V2.farm_ok(st, S, info, fc, 1020, X)
+  check("25 gt after work: not 'right after'", not ok and why == "not_after_work", why)
+  S.v2.farm_trips = 1
+  ok, why = V2.farm_ok(st, S, info, fc, 1000, X)
+  check("second trip: no", not ok and why == "trips", why)
+  S.v2.farm_trips = 0; S.v2.iv = 20
+  ok, why = V2.farm_ok(st, S, info, fc, 1000, X)
+  check("iv 20: too many hits", not ok, why)
+end
+
+print("5. bsv2_sustain")
+reset()
+do
+  local st, w, info, S = mk()
+  local b = st.builder
+  info.tankx = info.tankx + 200
+  B.bsv2_sustain(st, w, info, b, S, 1000, X)
+  check("knocked off the park point, wall to build: hold", b.bss and b.bss.act == "hold", b.bss and b.bss.act)
+  info.tankx = info.tankx - 200
+  info.man_status = C.LGM_DEAD
+  b.bss = nil
+  B.bsv2_sustain(st, w, info, b, S, 1000, X)
+  check("builder dead: no order", b.bss == nil)
+  check("give_up logged", count_log("give_up") >= 1)
+  info.man_status = C.LGM_INTANK
+  S.v2 = { land = {} }
+  B.bsv2_sustain(st, w, info, b, S, 1000, X)
+  check("pill quiet: build the wall", b.bss and b.bss.act == "build" and b.wall_target
+        and b.wall_target.mx == W.mx and b.wall_target.my == W.my, b.bss and b.bss.act)
+  check("tree reserve 3", (b.need_trees or 0) >= 3)
+end
+
+print("6. verdict, hold_fire")
+reset()
+do
+  local st, w, info, S = mk()
+  TER[WK] = C.T_BUILDING
+  S.v2 = { land = {}, f1 = 1000, iv = 50 }
+  check("wall up, iv 50: stay", V2.verdict(st, w, info, S, 100, 1010, X) == nil)
+  st.perc.enemy_tanks = { { wx = info.tankx + 3 * 256, wy = info.tanky } }
+  check("enemy tank 3 away, clear line: leave", V2.verdict(st, w, info, S, 100, 1010, X) == "enemy_tank")
+  st.perc.enemy_tanks = {}
+  local r = V2.verdict(st, w, info, S, 10, 1010, X)
+  check("base armour 10 < 15, tank not full: leave", r and r:find("base_armour=10<15"), r)
+  info.armour = 40
+  check("base armour 10, tank full: stay", V2.verdict(st, w, info, S, 10, 1010, X) == nil)
+  -- hold_fire
+  _G.KEY_SHOOT = 0x10
+  st.tick = 1010
+  local a = U.aim_at(info.tankx, info.tanky, PMX * 256 + 128, PMY * 256 + 128)
+  info.tank_angle = a
+  local k = V2.hold_fire(st, info, 0x10 + 1, nil)
+  check("gun on the pill: shoot cleared", k == 1, k)
+  info.tank_angle = (a + 64) % 256
+  k = V2.hold_fire(st, info, 0x10 + 1, nil)
+  check("gun 90 deg off: shoot kept", k == 0x11, k)
+end
+
+print("7. start gate")
+local real_guns = QR.guns_at
+local function gate_case(anger, anger_tick, arrive, now, armour)
+  reset()
+  local st, w, info = mk({ anger = anger, anger_tick = anger_tick, armour = armour or 10 })
+  st._bss = nil
+  local p = w.pills[15]
+  QR.guns_at = function() return { { id = 15, p = p } } end
+  _G.cpf_estimate_tank_travel_ticks = function() return arrive end
+  local b = { mx = TX, my = TY, owner = "friendly" }
+  local skip = V2.start_skip(st, w, info, b, TX + 20, TY, now)
+  return skip, st
+end
+do
+  local need = V2.refuel_need_gt({}, { armour = 10, shells = 40 }, X)
+  -- armour 10 -> 40: 30 / 5 = 6 gives x 46 + 46 entry = 322 gt
+  check("refuel need: armour 10 -> 40, shells full: 46 + 6x46 = 322", need == 322, need)
+  check("refuel need: shells 30 -> 40 adds 10 x 7.5", V2.refuel_need_gt({}, { armour = 40, shells = 30 }, X) == 46 + 75)
+  check("sustainable: iv 45", V2.sustainable(45, 10000))
+  check("sustainable: iv 25, 5x25 = 125 < 322: no", not V2.sustainable(25, 322))
+  check("sustainable: iv 25, need 121: yes", V2.sustainable(25, 121))
+  local skip = gate_case(0, 1000, 50, 1000)
+  check("calm pill: start", skip == false)
+  local st
+  skip, st = gate_case(1.0, 1000, 50, 1000)
+  check("angry pill (anger 1.0): skip", skip == true)
+  check("ANGRY_SKIP logged with pill, anger, iv, source, need",
+        count_log("^BASE_SHIELD_ANGRY_SKIP t=1000 base=%(102,131%) pill=%(99,131%) anger=1.00 iv_now=6%(model%) iv_arrive=6%(model%) arrive=%+50 need=322") == 1,
+        LOG[#LOG])
+  local bk = U.mkey(TX, TY)
+  check("base blocked for refuel", st.blocked and st.blocked[bk] and st.blocked[bk] > 1000, st.blocked and st.blocked[bk])
+  -- anger 0.5 at t=0 (2 hits proxy: 25); arrival 2000 gt later the decay
+  -- (1/3000 a gt) leaves 0.5 - 0.667 < 0: calm, 100.
+  skip = gate_case(0.5, 0, 2000, 0)
+  check("angry now (iv 25), calm at arrival: start", skip == false)
+  check("no skip log", count_log("ANGRY_SKIP") == 0)
+  skip = gate_case(0.5, 0, 50, 0)
+  check("same pill, arrival 50 gt: skip", skip == true)
+  -- engine ladder from seen hits: 2 hits at t=0: 100 -> 50 -> 25; +1 per
+  -- 32 gt of calm: back to 45 after 20 x 32 = 640 gt.
+  reset()
+  do
+    local _, w = mk()
+    local p = w.pills[15]
+    p._eng_hits = { 0, 0 }
+    local I, src = V2.est_interval({}, p, 0, X)
+    check("engine: 2 hits = 25", I == 25 and src == "engine", I)
+    I = V2.est_interval({}, p, 640, X)
+    check("engine: 640 gt later = 45", I == 45, I)
+  end
+  QR.guns_at = real_guns
+end
+do
+  -- pill angered mid-loop: measured iv 25, no repair; armour 10 -> 40
+  -- rest = 322 - 46 = 276 gt. Stay while left x 25 >= 276 cannot hold
+  -- (5 x 25 = 125), so stay until the last hit, then leave.
+  reset()
+  local st, w, info, S = mk()
+  TER[WK] = C.T_BUILDING
+  S.v2 = { land = {}, f1 = 1000, iv = 25 }
+  local left_at = nil
+  for n = 0, 4 do
+    if n == 0 then TER[WK] = C.T_BUILDING else TER[WK] = C.T_HALFBUILD; V2.hits_tab(st)[WK] = n end
+    local r = V2.verdict(st, w, info, S, 100, 1010, X)
+    if r and not left_at then left_at = n end
+  end
+  check("angered mid-loop (iv 25): leave after hit 4 (1 hit left)", left_at == 4, left_at)
+  -- the same, nearly full: rest = 46 x 1 = 46 <= 2 x 25: stays to the end
+  info.armour = 35
+  TER[WK] = C.T_HALFBUILD; V2.hits_tab(st)[WK] = 3
+  check("iv 25, 2 hits left, rest 46 gt: stay", V2.verdict(st, w, info, S, 100, 1010, X) == nil)
+  info.armour = 10
+  S.v2.iv = 6
+  TER[WK] = C.T_BUILDING
+  local r = V2.verdict(st, w, info, S, 100, 1010, X)
+  check("iv 6 < 12: leave at once (5 x 6 = 30 < 276)", r and r:find("^iv=6<12"), r)
+end
+
+print("8. anger to interval")
+do
+  local rows = {}
+  for _, a in ipairs({ 0, 0.1, 0.3333, 0.34, 0.6666, 0.7, 1.0 }) do
+    rows[#rows + 1] = string.format("%.4f->%d", a, KLK.pill_reload(a, X))
+  end
+  print("     proxy: " .. table.concat(rows, " "))
+  check("proxy 0 = 100", KLK.pill_reload(0, X) == 100)
+  check("proxy one bump = 50", KLK.pill_reload(0.3333, X) == 50)
+  check("proxy two bumps = 25", KLK.pill_reload(0.6666, X) == 25)
+  check("proxy 3 bumps = 6 (engine 12: pessimistic)", KLK.pill_reload(1.0, X) == 6
+        and PS.engine_reload({ 0, 0, 0 }, 0, X) == 12)
+  local lad = {}
+  for h = 0, 5 do
+    local hs = {}
+    for i = 1, h do hs[i] = 0 end
+    lad[#lad + 1] = PS.engine_reload(hs, 0, X)
+  end
+  print("     engine ladder hits 0..5: " .. table.concat(lad, ","))
+  check("engine ladder 100,50,25,12,6,6", table.concat(lad, ",") == "100,50,25,12,6,6")
+  check("engine calm: 6 + 1 per 32 gt (192 gt: 12)", PS.engine_reload({ 0, 0, 0, 0 }, 192, X) == 12)
+end
+
+print("9. G4 push field; opts.iv")
+do
+  local CW = require("cworldsim")
+  local got
+  _G.wsim_set_fixes = function(t) got = t end
+  CW.reset_fixes()
+  C.WSIM_PILL_COOLDOWN_STEP = true
+  CW.push_fixes()
+  check("push_fixes sends pill_cooldown_step = true", got and got.pill_cooldown_step == true)
+  got = nil
+  CW.push_fixes()
+  check("unchanged: not sent again", got == nil)
+  C.WSIM_PILL_COOLDOWN_STEP = false
+  CW.push_fixes()
+  check("knob off: sent false", got and got.pill_cooldown_step == false)
+  _G.wsim_set_fixes = nil
+  CW.reset_fixes()
+  C.WSIM_PILL_COOLDOWN_STEP = true
+  -- bsv2_iv: the measured interval keyed by pill square
+  reset()
+  local st, _, _, S = mk()
+  S.v2 = { iv = 37 }
+  local t = B.bsv2_iv(st)
+  check("bsv2_iv: measured interval by pill key", t and t[PMY * 256 + PMX] == 37)
+  C.BASE_SHIELD_V2_SCHED = false
+  check("bsv2_iv: SCHED off: nil", B.bsv2_iv(st) == nil)
+end
+QR.pill_next_fire = real_pnf
+
+print(string.format("%d passed, %d failed", pass, fail))
+os.exit(fail == 0 and 0 or 1)
