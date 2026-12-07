@@ -1219,6 +1219,23 @@ M.PT2_PREFER_EXISTING_COVER = true
 -- so v2 picked that point and built 3 more walls. No new value.
 -- false = the old rank. KEEL / MAST: false.
 M.PT2_REUSE_EXISTING_BLOCKERS = true
+-- PT2_LOW_ARMOUR_COVER (Andrew, 2026-12-07; debug session
+-- 20261207_003915_1_shakedown_oil, bot1, tick 1347: armour 20, neutral
+-- pill #4 at 15 health, a double take 4-6 with need=10 have=5 build=2;
+-- the armour floor ATTACK_PILL_UNSAFE_ARMOUR_FLOOR 20 let it through).
+-- Our armour at or under PT2_LOW_ARMOUR_COVER_ARM and the goal pill at
+-- ATTACK_PILL_UNSAFE_HP_THRESHOLD health or more: each pill of the take
+-- needs PT2_LOW_ARMOUR_COVER_SHOTS of cover (15 = three walls). The single
+-- bar (PPT_COVER_TARGET_SHOTS) and the chain bar
+-- (PT2_CHAIN_BLOCKER_MIN_SHOTS) rise to it before the fight (plan,
+-- gather, approach, wall build; never in aim / charge / finish). No plan
+-- reaches it (no point, no build spot, no trees): the take ends and pool 6
+-- rejects the pill ("pt2_low_armour_cover") until we refuel, so the bot
+-- refuels. Lua only: the C copies read the bars from inp (pt2_attack.lua).
+-- false = the old bars. KEEL / MAST: false.
+M.PT2_LOW_ARMOUR_COVER = true                 -- Andrew, 2026-12-07
+M.PT2_LOW_ARMOUR_COVER_ARM = 20               -- Andrew, 2026-12-07: our armour <= this
+M.PT2_LOW_ARMOUR_COVER_SHOTS = 15             -- Andrew, 2026-12-07: cover shots per pill (3 walls x SHIELD_WALL_COVER_SHOTS 5)
 -- PT2_CHAINS_ONLY (S10, speed): the v2 runs whose answer counts only as a
 -- safe chain (a non-goal A in group_step, the pt2_dbl shadow runs) plan no
 -- single take. A ring with no safe chain stops the run ("no chain") when
@@ -10353,6 +10370,7 @@ M.PRESETS = {
     PT2_LINK_CLEAR_FRONT = false,
     PT2_PREFER_EXISTING_COVER = false,
     PT2_REUSE_EXISTING_BLOCKERS = false,
+    PT2_LOW_ARMOUR_COVER = false,
     PT2_CHAINS_ONLY = false,
     PT2_AIM_POINTS = 5,
     PT2_AIM_AVOID_CHAIN_NEIGHBOUR = false,
@@ -10875,6 +10893,7 @@ M.PRESETS.mast = {
   PT2_LINK_CLEAR_FRONT              = false,  -- 2.2.1 had no pill take v2
   PT2_PREFER_EXISTING_COVER         = false,  -- 2.2.1 had no pill take v2
   PT2_REUSE_EXISTING_BLOCKERS       = false,  -- 2.2.1 had no pill take v2
+  PT2_LOW_ARMOUR_COVER              = false,  -- 2.2.1 had no pill take v2
   PT2_CHAINS_ONLY                   = false,  -- 2.2.1 had no pill take v2
   PT2_AIM_POINTS                    = 5,      -- 2.2.1 had no pill take v2
   PT2_AIM_AVOID_CHAIN_NEIGHBOUR     = false,  -- 2.2.1 had no pill take v2

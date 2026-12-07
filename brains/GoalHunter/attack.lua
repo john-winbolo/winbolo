@@ -8144,6 +8144,9 @@ local function update_attack_substate_body(goal, state, world, info)
           state = state, goal = goal, info = info, world = world, pill = pill,
           sscan = sscan, no_builder = no_builder, npb = _num_pill_blockers,
           radius = scan_radius, now = now, v1_later = _v1_later }
+        -- PT2_LOW_ARMOUR_COVER: the rule for this plan (pt2_attack.low_arm_begin),
+        -- before v2's build_inp reads it
+        if C.PT2_LOW_ARMOUR_COVER then _pa.low_arm_begin(state, goal, info, pill, blitz_2plus) end
         if _split_pa then
           -- the plan tick runs v1 only (with PT2_V2_FIRST, nothing); v2's
           -- parts run on the next ticks.
@@ -8154,6 +8157,16 @@ local function update_attack_substate_body(goal, state, world, info)
           sscan = _out
         else
           sscan = require("pt2_attack").one_go(_a, _scan_key)
+        end
+        -- PT2_LOW_ARMOUR_COVER: at low armour on a healthy pill, a take with
+        -- no v2 plan that reaches PT2_LOW_ARMOUR_COVER_SHOTS per pill is not
+        -- possible: no v1 fallback, the take ends and pool 6 rejects the pill
+        -- (pt2_attack.low_arm_pool), so the bot refuels instead.
+        if goal._pt2_lac and C.PILLTAKE_V2_EVALUATOR and goal._is_ppt and _pa.v1_needed(sscan) then
+          if _split_pa then _split_pa.split_done(goal) end
+          clear_attack_goal(state, "abort@plan_position — "
+            .. _pa.low_arm_fail(state, goal, info, pill, now, "no_plan"))
+          return
         end
         -- PT2_V2_FIRST: v2 found no safe point, erred or gave up: v1's scan
         -- now, and the take goes on with v1's answer, as in the old order.
@@ -8468,6 +8481,14 @@ local function update_attack_substate_body(goal, state, world, info)
       local unsafe = armour_unsafe_for_pill_take(info, pill and pill.health, blitz_2plus, goal)
       if unsafe then
         clear_attack_goal(state, "abort@approach_entry — " .. unsafe)
+        return
+      end
+      -- PT2_LOW_ARMOUR_COVER: no trees for the walls is no cover at low
+      -- armour: no take without a shield, refuel instead.
+      if C.PT2_LOW_ARMOUR_COVER and goal._is_ppt
+         and require("pt2_attack").low_arm_cover(state, goal, info, pill, blitz_2plus) then
+        clear_attack_goal(state, "abort@gather_trees — "
+          .. require("pt2_attack").low_arm_fail(state, goal, info, pill, now, "trees"))
         return
       end
       goal.substate = "approach"
