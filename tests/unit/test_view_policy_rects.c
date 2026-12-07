@@ -1073,6 +1073,29 @@ int run_view_pill_reveal_full_sync(void) {
                       "an update that says the pill is carried went out with "
                       "flags 0x%02x — a carried pill is on no square to have "
                       "left", (unsigned)fogged.data[4]);
+
+        /* And a scenario can move the pill into the player's view in between.
+         * The square that goes out marked current has to be the one the pill
+         * was found visible on: the queued one is where it stood before, which
+         * the player may never have been told. */
+        {
+            ViewportRect seen;
+
+            seen.minMX = seen.maxMX = gs->pb->item[1].x;
+            seen.minMY = seen.maxMY = gs->pb->item[1].y;
+            queued.data[1] = (BYTE)(gs->pb->item[1].x + 40);
+            queued.data[2] = (BYTE)(gs->pb->item[1].y + 40);
+            queued.data[4] = pillSetInTank(0, false);
+            fogged = queued;
+            serverSimFogPillUpdateEvent(sim, 0, &fogged, &seen, 1);
+            UT_ASSERT_MSG(pillPosCurrentFromByte(fogged.data[4]) &&
+                              fogged.data[1] == gs->pb->item[1].x &&
+                              fogged.data[2] == gs->pb->item[1].y,
+                          "an update queued before the pill moved into view "
+                          "went out as %u,%u with flags 0x%02x, not the square "
+                          "it is on marked current", (unsigned)fogged.data[1],
+                          (unsigned)fogged.data[2], (unsigned)fogged.data[4]);
+        }
     }
 
     serverSimDestroy(sim);

@@ -1105,20 +1105,29 @@ bool pillsIsPillTile(BYTE tile) {
 *********************************************************/
 BYTE pillsGetScreenHealth(GameSim *sim, pillboxes *value, BYTE xValue, BYTE yValue, BYTE viewPlayer) {
   bool done;        /* Finished searching */
+  bool found;       /* A pill on the square has answered */
   BYTE returnValue; /* Value to return */
   BYTE count;       /* Looping Variable */
 
   done = FALSE;
+  found = FALSE;
   count = 0;
   returnValue = PILL_EVIL_15;
 
   while (done == FALSE && count < ((*value)->numPills)) {
     /* The same skip pillsViewExistPos makes, which is asked first: two pills
-       on one square must not answer differently about which of them is there. */
+       on one square must not answer differently about which of them is there.
+       And the same choice pillsGetArmourPos makes between two that are both
+       eligible: the first answers unless it is only remembered there and a
+       later one is confirmed, so the pill drawn is the one a tank runs into. */
     if ((*value)->active[count] != FALSE && ((*value)->item[count].x) == xValue && ((*value)->item[count].y) == yValue && (*value)->item[count].inTank == FALSE
-        && ((*value)->posStale[count]) != PILL_SQUARE_MOVED) {
+        && ((*value)->posStale[count]) != PILL_SQUARE_MOVED
+        && (found == FALSE || ((*value)->posStale[count]) == PILL_SQUARE_CONFIRMED)) {
       /* Pillbox has been Hit */
-      done = TRUE;
+      found = TRUE;
+      if (((*value)->posStale[count]) == PILL_SQUARE_CONFIRMED) {
+        done = TRUE;
+      }
 
       returnValue = pillsArmourTile(
           sim, (*value)->item[count].armour,
@@ -1521,10 +1530,17 @@ bool pillsDeadPos(pillboxes *value, BYTE xValue, BYTE yValue) {
  * difference between the two. A pill known to have left its square is dropped
  * either way, as pillsScanExistPos and pillsGetScreenHealth drop it: the
  * number drawn on a square has to belong to the pill drawn there, not to one
- * that used to stand on it. */
+ * that used to stand on it.
+ *
+ * The first match answers, unless it is only remembered on the square and a
+ * later one is on the ground there and confirmed: that one is the pill
+ * pillsGetScreenHealth draws and pillsGetArmourPos makes solid. With skipStale
+ * every match is confirmed, and on a server every square is, so there the
+ * first match answers as it always has. */
 static BYTE pillsScanPillNum(pillboxes *value, BYTE xValue, BYTE yValue, bool careInTank, bool inTank, bool skipStale) {
   BYTE returnValue; /* Value to return */
   BYTE count;       /* Looping Variable */
+  bool confirmed;   /* This pill's square is confirmed */
 
   returnValue = PILL_NOT_FOUND-1;
   count = 0;
@@ -1533,8 +1549,16 @@ static BYTE pillsScanPillNum(pillboxes *value, BYTE xValue, BYTE yValue, bool ca
         && ((*value)->posStale[count]) != PILL_SQUARE_MOVED
         && (skipStale == FALSE || ((*value)->posStale[count]) == 0)) {
       if (careInTank == FALSE || ((*value)->item[count].inTank == inTank)) {
-        returnValue = (BYTE) (count+1);
-        count = (*value)->numPills;
+        confirmed = (bool)(((*value)->posStale[count]) == PILL_SQUARE_CONFIRMED);
+        if (returnValue == PILL_NOT_FOUND-1) {
+          returnValue = (BYTE) (count+1);
+          if (confirmed == TRUE) {
+            count = (*value)->numPills;
+          }
+        } else if (confirmed == TRUE && (*value)->item[count].inTank == FALSE) {
+          returnValue = (BYTE) (count+1);
+          count = (*value)->numPills;
+        }
       }
     }
     count++;

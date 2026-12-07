@@ -598,6 +598,12 @@ void serverSimFogPillUpdateEvent(ServerSim *sim, BYTE slot, GameEvent *ev,
         return;
     }
     if (serverSimPillPosVisible(sim, slot, p, vps, numVps)) {
+        /* The square marked current is the one the pill was just found visible
+         * on, not the one the update was queued with. A scenario can move the
+         * pill between the two, and the queued square is then one this
+         * recipient may never have been entitled to. */
+        ev->data[1] = (*sim->sim.pb).item[p].x;
+        ev->data[2] = (*sim->sim.pb).item[p].y;
         ev->data[4] = pillSetPosCurrent(ev->data[4], true);
         ev->data[4] = pillSetPosLeft(ev->data[4], false);
         return;

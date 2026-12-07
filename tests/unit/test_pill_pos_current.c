@@ -224,11 +224,32 @@ int run_pill_pos_current_duplicate_square(void) {
     UT_ASSERT_MSG(pillsGetPillNum(&pb, sx, sy, FALSE, FALSE) == 2,
                   "the stale entry must not mask the live pill, got %u",
                   pillsGetPillNum(&pb, sx, sy, FALSE, FALSE));
-    UT_ASSERT_MSG(pillsGetViewPillNum(&pb, sx, sy, FALSE, FALSE) == 1,
-                  "the camera takes the first entry on the square, got %u",
+    UT_ASSERT_MSG(pillsGetViewPillNum(&pb, sx, sy, FALSE, FALSE) == 2,
+                  "the view should number the square for the confirmed pill, "
+                  "the one a tank runs into, got %u",
                   pillsGetViewPillNum(&pb, sx, sy, FALSE, FALSE));
     UT_ASSERT_MSG(pillsViewExistPos(&pb, sx, sy) == TRUE,
                   "the view should see a pill on a square holding both");
+    {
+        /* And draw it: a dead pill remembered there must not be the picture
+         * on a square a live one is confirmed on. */
+        ClientSim *cs = clientSimAlloc();
+        GameSim *gs;
+        BYTE dead;
+        BYTE live;
+
+        UT_ASSERT_MSG(cs != NULL, "clientSimAlloc returned NULL");
+        gs = clientSimGetGameSim(cs);
+        live = pillsGetScreenHealth(gs, &pb, sx, sy, gs->viewPlayer);
+        pills.item[0].armour = 0;
+        dead = pillsGetScreenHealth(gs, &pb, sx, sy, gs->viewPlayer);
+        pills.item[0].armour = PILLS_MAX_ARMOUR;
+        clientSimDestroy(cs);
+        UT_ASSERT_MSG(dead == live,
+                      "the square drew tile %u, the dead pill remembered "
+                      "there, not the confirmed one's %u", (unsigned)dead,
+                      (unsigned)live);
+    }
 
     /* The dead-pill lookup answers for the live one only. */
     pills.item[0].armour = 0;
