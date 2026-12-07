@@ -1368,6 +1368,10 @@ function M.update(state, world, info)
   end
 
   state.perc = perc
+  -- C.DEFEND_ALARM_V2 (Andrew, 2026-12-06): the per-tick aim streaks
+  -- (defend_alarm_v2.lua), after perc.enemy_tanks is this tick's list.
+  -- Knob off: not called.
+  if C.DEFEND_ALARM_V2 then require("defend_alarm_v2").tick(state, world, now or 0) end
 end
 
 -- Friendly-fire repair guard: stamp any friendly pill a friendly shot (own OR

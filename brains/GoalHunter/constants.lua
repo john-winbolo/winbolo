@@ -4387,6 +4387,30 @@ M.PLACE_DEEP_SEA_REJECT = true                 -- Andrew, 2026-12-06
 M.PLACE_ALARM_SUPPORT = true                   -- Andrew, 2026-12-05
 M.PLACE_ALARM_SUPPORT_RADIUS = 6              -- tiles, Euclidean; Andrew, 2026-12-05
 M.PLACE_ALARM_SUPPORT_ATTACKER_BONUS = 60     -- Andrew, 2026-12-05
+-- PLACE_STRATEGIC_V2 (Andrew, 2026-12-06; Chew Toy 3 Corners bot0 t=30826):
+-- "place_pill_strategic v2" (place_strategic_v2.lua). Only how the scan
+-- picks a square for a front / aggro placement. "Our pills" = friendly and
+-- allied. Support of pill P = other live our pills within PSV2_SUPPORT_R.
+-- Focus list, first with a valid square wins:
+--   1 our front/aggro pills with 0 support (dead ones too);
+--   2 enemy pills / bases on the front/aggro line with no live our pill
+--     within PSV2_SUPPORT_R;
+--   3 our front/aggro pills with 1 support;
+--   4 the first front-line square on the ray tank -> enemy centre of mass.
+-- Ties: alarm FULL > LOW > none, nearer the tank, lower id. Candidates:
+-- PSV2_BAND_MIN..PSV2_BAND_MAX from the focus (focus 4: 0..BAND_MAX).
+-- Score = score_cell + PSV2_SUPPORT_K x (front/aggro our pills, dead or
+-- alive, with < 2 support, within BAND_MIN..BAND_MAX of the square); no
+-- sc4 clustering penalty in a focus. Every reject still applies. Front and
+-- aggro both low: both types are candidates in a focus. With the knob on,
+-- place_r is a hard limit (no pill-line / line-extra squares). No valid
+-- square in any focus: the normal scan. Logs PSV2.
+-- false = the old scan. PRESETS.mast and PRESETS.keel = false.
+M.PLACE_STRATEGIC_V2 = true                    -- Andrew, 2026-12-06
+M.PSV2_SUPPORT_R = 4.5                         -- Andrew, 2026-12-06: tiles, Euclidean, pill to pill
+M.PSV2_BAND_MIN = 2                            -- Andrew, 2026-12-06: tiles, focus to candidate
+M.PSV2_BAND_MAX = 4.5                          -- Andrew, 2026-12-06: tiles, focus to candidate
+M.PSV2_SUPPORT_K = 100                         -- Andrew, 2026-12-06: score per weak pill the square supports
 
 -- PLACE_ALLY_PENDING_AS_PILL (Andrew, 2026-12-05; 20261205_184430 shakedown
 -- oil: bot0 sent its builder to (126,114) at t=3839, bot1 knew at t=3841,
@@ -5948,6 +5972,28 @@ M.DEFEND_WD_COUNT_BY_TARGET = true              -- Andrew, 2026-12-05
 -- the normal rules. Logs DEFEND_UNCOVERED_NO_HYST. false = the old rule.
 -- PRESETS.mast and PRESETS.keel = false.
 M.DEFEND_ALARM_UNCOVERED_NO_HYST = true        -- Andrew, 2026-12-06
+-- DEFEND_ALARM_V2 (Andrew, 2026-12-06; Chew Toy 3 Corners bot0 t=30826):
+-- the defend_pill alarm's condition 1 (tank path) becomes an AIM test
+-- (defend_alarm_v2.lua): an enemy tank within DEFEND_ALARM_V2_AIM_TILES
+-- (Euclidean) whose facing wedge (+-AIM_HALF_DEG) touches the AIM_RADIUS
+-- circle round the pill, held AIM_HOLD_TICKS straight by the same tank,
+-- and kept AIM_OFF_TICKS after the aim stops. The LGM path is unchanged.
+-- Condition 2 (hit / build trigger) no longer rejects: without it the
+-- alarm is LOW and the row pays + NO_HIT_COST (+ NO_HIT_COST_MULTI instead
+-- when 2+ tanks pass condition 1); with it the alarm is FULL (no add). An
+-- uncovered LOW row pays LOW_SWITCH_MULT x (switch + commitment); FULL pays
+-- none (DEFEND_ALARM_UNCOVERED_NO_HYST). PLACE_ALARM_SUPPORT is off while
+-- this is on. REPOSITION_HANDOFF_ON_DEFEND sees LOW and FULL alarms.
+-- false = the old alarm. PRESETS.mast and PRESETS.keel = false.
+M.DEFEND_ALARM_V2 = true                       -- Andrew, 2026-12-06
+M.DEFEND_ALARM_V2_AIM_TILES = 10               -- Andrew, 2026-12-06: tiles, Euclidean, tank to pill
+M.DEFEND_ALARM_V2_AIM_RADIUS = 4.5             -- Andrew, 2026-12-06: tiles, circle round the pill
+M.DEFEND_ALARM_V2_AIM_HALF_DEG = 11.25         -- Andrew, 2026-12-06: degrees, half of one 16-step
+M.DEFEND_ALARM_V2_AIM_HOLD_TICKS = 50          -- Andrew, 2026-12-06: ticks of aim, same tank id
+M.DEFEND_ALARM_V2_AIM_OFF_TICKS = 50           -- Andrew, 2026-12-06: ticks kept after the aim stops
+M.DEFEND_ALARM_V2_NO_HIT_COST = 50             -- Andrew, 2026-12-06: LOW alarm add, one tank
+M.DEFEND_ALARM_V2_NO_HIT_COST_MULTI = 25       -- Andrew, 2026-12-06: LOW alarm add, 2+ tanks
+M.DEFEND_ALARM_V2_LOW_SWITCH_MULT = 0.5        -- Andrew, 2026-12-06: LOW uncovered row pays this x (switch + commitment)
 M.DEFEND_ALARM_BASE_COST      = 100  -- flat cost of an alarmed defend trip before the discount
 M.DEFEND_ALARM_HIT_DISCOUNT   = 10   -- subtracted per enemy hit counted in the window
 M.DEFEND_ALARM_MIN_COST       = 50   -- floor the discount can never go below
@@ -9738,6 +9784,10 @@ M.PRESETS = {
     DEFEND_WD_COUNT_BY_TARGET     = false,
     --   2026-12-06: uncovered defend alarm pays no switch/commitment. KEEL: none.
     DEFEND_ALARM_UNCOVERED_NO_HYST = false,
+    --   2026-12-06: defend alarm aim test + LOW level. KEEL: none.
+    DEFEND_ALARM_V2               = false,
+    --   2026-12-06: placement focus list (weak pills first). KEEL: none.
+    PLACE_STRATEGIC_V2            = false,
     --   2026-12-06: capture_base bonus only after our own shot. KEEL: whole drive.
     CAPTURE_BASE_COMMIT_AFTER_SHOT = false,
     --   2026-12-06: a moved kill_me_wait tile is the same goal. KEEL: a new target.
@@ -10956,6 +11006,8 @@ M.PRESETS.mast = {
   PLACE_ALARM_SUPPORT               = false,  -- 2.2.1 placement ignored a defend alarm
   DEFEND_WD_COUNT_BY_TARGET         = false,  -- 2.2.1 well-defended matched defend/repair claims by mx/my only
   DEFEND_ALARM_UNCOVERED_NO_HYST    = false,  -- 2.2.1: an alarm nobody answered still paid switch + commitment
+  DEFEND_ALARM_V2                   = false,  -- 2.2.1: alarm needed a tank within 11 + a hit / build trigger
+  PLACE_STRATEGIC_V2                = false,  -- 2.2.1: placement scan had no weak-pill focus list
   CAPTURE_BASE_COMMIT_AFTER_SHOT    = false,  -- 2.2.1: the capture bonus held for the whole drive to any base
   KILL_ME_WAIT_STICKY               = false,  -- 2.2.1: a moved kill_me_wait tile paid switch + commitment + history
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel

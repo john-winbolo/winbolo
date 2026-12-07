@@ -22,6 +22,7 @@
 package.path = "./?.lua;" .. package.path
 
 local C      = require("constants")
+C.PLACE_STRATEGIC_V2 = false   -- 2026-12-06: this file tests the old placement scan (knob on: test_place_strategic_v2.lua)
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
 local U      = require("util")
 local cpf    = require("cpathfinder")

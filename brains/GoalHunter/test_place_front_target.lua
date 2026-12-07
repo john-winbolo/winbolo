@@ -28,6 +28,7 @@ package.loaded["print2"] = setmetatable({ set_tick = function() end },
   { __call = function(_, s) LOG[#LOG + 1] = tostring(s) end })
 
 local C      = require("constants")
+C.PLACE_STRATEGIC_V2 = false   -- 2026-12-06: this file tests the old placement scan (knob on: test_place_strategic_v2.lua)
 local U      = require("util")
 local cpf    = require("cpathfinder")
 local threat = require("threat")

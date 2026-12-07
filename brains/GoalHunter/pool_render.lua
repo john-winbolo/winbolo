@@ -2499,6 +2499,14 @@ local function render_state(state, K)
           "hyst:none:alarm_uncovered -- DEFEND_ALARM_UNCOVERED_NO_HYST (%s). No ally answers this pill's alarm (no ally on defend_pill / repair_pill for it, no ally placing a pill round it), so the row pays switch(0) + commit(0) instead of switch %.0f + commit %.0f, and skips the GOAL_SWITCH_RATIO bar. Once defend_pill is the goal, other rows pay the normal switch + commitment to displace it.",
           tostring(C.DEFEND_ALARM_UNCOVERED_NO_HYST), gc.uncov_sw_was or 0, gc.uncov_cmt_was or 0)
       end
+      -- DEFEND_ALARM_V2: a LOW alarm pays half of them instead.
+      if gc and gc.hyst == "half:alarm_low_uncovered" then
+        local m = C.DEFEND_ALARM_V2_LOW_SWITCH_MULT or 0.5
+        detail_map[#detail_map + 1] = string.format(
+          "hyst:half:alarm_low_uncovered -- DEFEND_ALARM_V2 LOW alarm (no hit / build trigger), no ally answers it: the row pays (switch %.0f + commit %.0f) x %.2f = %.1f (DEFEND_ALARM_V2_LOW_SWITCH_MULT), and skips the GOAL_SWITCH_RATIO bar like the FULL uncovered row.",
+          gc.uncov_sw_was or 0, gc.uncov_cmt_was or 0, m,
+          ((gc.uncov_sw_was or 0) + (gc.uncov_cmt_was or 0)) * m)
+      end
 
       -- LOADED, BUILDER-LESS surcharge. The LAST multiplier applied to the
       -- row -- after influence, after the suicider/refuel shaping, after
@@ -3119,6 +3127,7 @@ M.C_NAMES = {
   "CONTESTED_BASE_PENALTY",
   "CONTESTED_BASE_RANGE",
   "DEFEND_ALARM_UNCOVERED_NO_HYST",
+  "DEFEND_ALARM_V2",
   "DEFEND_WD_COUNT_BY_TARGET",
   "FOCUS_OTHER_COST_MULT",
   "GOAL_REPLAN_INTERVAL",
@@ -3158,6 +3167,7 @@ M.C_NAMES = {
   "PLACE_DEEP_SEA_PENALTY",
   "PLACE_DEEP_SEA_REJECT",
   "PLACE_DEFENSE_NEED_RADIUS",
+  "PLACE_STRATEGIC_V2",
   "PLACE_SUPPORT_TERMS",
   "PLACE_YIELD_TO_CLOSER_ALLY",
   "PT2_DBL_CACHE_TICKS",

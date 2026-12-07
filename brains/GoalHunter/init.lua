@@ -11754,7 +11754,7 @@ function Brain.think(info)
       -- (its world.pills key). Allies' defend_well_defended counts us as a
       -- responder for that pill, so a second bot does not answer the same
       -- attacker. 1-3 digits, about 7 bytes against the 128-byte cap.
-      if C.PLACE_ALARM_SUPPORT and state.goal.kind == "place_pill_strategic"
+      if (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and state.goal.kind == "place_pill_strategic"
          and state.goal._als_id ~= nil then
         bsi.als = tostring(state.goal._als_id)
       end

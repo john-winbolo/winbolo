@@ -37,6 +37,8 @@ _G.cpf_lgm_travel_ticks_map = function() return 10 end
 _G.KIND_NORMAL = 0
 
 local C       = require("constants")
+C.DEFEND_ALARM_V2 = false   -- 2026-12-06: this file tests the old alarm (knob on: test_defend_alarm_v2.lua)
+C.PLACE_STRATEGIC_V2 = false   -- 2026-12-06: this file tests the old placement scan (knob on: test_place_strategic_v2.lua)
 local U       = require("util")
 local cpf     = require("cpathfinder")
 local threat  = require("threat")
