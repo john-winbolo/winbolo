@@ -43,6 +43,7 @@ _G.get_terrain = function() return 7 end
 _G.cpf_dijkstra_trace_path = function() return nil end
 
 local C  = require("constants")
+C.DEFEND_ALARM_V2 = false   -- 2026-12-06: this file tests the old alarm (knob on: test_defend_alarm_v2.lua)
 local G  = require("goals")
 local AS = require("ally_state")
 G.warm_ready = function() return true end   -- section 3: run goal_selection
@@ -334,6 +335,29 @@ do
   d = row("defend_pill") or ""
   check("shot base: defend cmt 325", d:find("sw=30.0 cmt=325.0", 1, true) ~= nil, d)
   check("shot base: cbcmt=250:shot", d:find("cbcmt=250:shot", 1, true) ~= nil, d)
+
+  -- C.DEFEND_ALARM_V2 (2026-12-06): a LOW alarm row (goal.alarm_level =
+  -- "low", set only with the knob on) that no ally answers pays
+  -- DEFEND_ALARM_V2_LOW_SWITCH_MULT 0.5 x (sw 30 + cmt 75) = 52.5:
+  -- 34.5 + 15 + 37.5 = 87.0, so capture_base 62.6 is kept.
+  ok, pick, err = run(true, true, nil, nil, false,
+                      function(st) st.pool_cache[2].goal.alarm_level = "low" end)
+  check("low: pick_goal ran", ok, err)
+  d = row("defend_pill") or ""
+  check("low: hyst half:alarm_low_uncovered sw 15 cmt 37.5",
+        d:find("hyst=half:alarm_low_uncovered sw=15.0 cmt=37.5", 1, true) ~= nil, d)
+  check("low: defend total 87.0", d:find("total=87.0", 1, true) ~= nil, d)
+  check("low: capture_base kept", pick.kind == "capture_base", pick.kind)
+  local l = log_has("DEFEND_UNCOVERED_NO_HYST t=37550") or ""
+  check("low: log says sw 15.0 + cmt 37.5, alarm LOW",
+        l:find("-> sw 15.0 + cmt 37.5 (no ally answers the alarm; alarm LOW", 1, true) ~= nil, l)
+  -- FULL ("full") is the old waiver.
+  ok, pick, err = run(true, true, nil, nil, false,
+                      function(st) st.pool_cache[2].goal.alarm_level = "full" end)
+  d = row("defend_pill") or ""
+  check("full: hyst none:alarm_uncovered sw 0 cmt 0",
+        d:find("hyst=none:alarm_uncovered sw=0.0 cmt=0.0", 1, true) ~= nil, d)
+  check("full: defend_pill wins", pick.kind == "defend_pill", pick.kind)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

@@ -3449,6 +3449,10 @@ end
 -- (longbuild.lua). On M for the same reason.
 M.lb = require("longbuild")
 M.sp = require("sea_penalty")   -- C.PLACE_DEEP_SEA_PENALTY (Andrew, 2026-12-06)
+-- C.DEFEND_ALARM_V2 / C.PLACE_STRATEGIC_V2 (Andrew, 2026-12-06): fields, not
+-- locals, for the same reason.
+M.DAV2 = require("defend_alarm_v2")
+M.PSV2 = require("place_strategic_v2")
 function M.enemy_reach(world, cx, cy, with_bases)
   local r = (C.PILLBOX_RANGE_WU or 2048) / 256
   local r2 = r * r
@@ -3562,7 +3566,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   if C.PLACE_FRONT_FALLBACK and not only then require("place_fallback").clock(state, info) end
   -- C.PLACE_ALARM_SUPPORT: no disc until this scan sets one, so an early
   -- return below leaves no stale box for the heatmap mirror.
-  if C.PLACE_ALARM_SUPPORT and not only then state._als_box = nil end
+  if (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and not only then state._als_box = nil end
 
   -- ── Follow-through: a HARVEST trip is live ──────────────────────────────
   -- The builder is out chopping the very tile we chose for the pill, so the
@@ -4383,7 +4387,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- is the square around it with only tiles within PLACE_ALARM_SUPPORT_RADIUS
   -- scored (score_cell term 18 adds the attacker bonus). On fnt: score_cell
   -- is at its upvalue cap. Knob off / no alarm: nil, the old scan.
-  if C.PLACE_ALARM_SUPPORT and not only and actionable and not place_urgent
+  if (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and not only and actionable and not place_urgent
      and not (ad and (ad.role == "first" or ad.role == "second")) then
     local sup = state._alarm_sup
     if sup and sup.tick == (state.tick or 0) and #sup.list > 0 then
@@ -4473,7 +4477,12 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         -- back 5/1), so any slack here bleeds the portfolio out of
         -- balance. Panic/offensive_build/desperate drops bypass this scan
         -- entirely and stay exempt.
-        if not pair2 and not turtle and (C.STRATEGIC_PLACE_STRICT_NEED ~= false)
+        -- C.PLACE_STRATEGIC_V2 focus: the focus types (the need, plus the
+        -- other of front / aggro when it is low too) instead of the gate.
+        local psv = fnt.psv2
+        if psv and not pair2 then
+          if not psv.cats[cell_cat] then return end
+        elseif not pair2 and not turtle and (C.STRATEGIC_PLACE_STRICT_NEED ~= false)
            and pf_need_cat and cell_cat ~= pf_need_cat then
           return
         end
@@ -4557,11 +4566,18 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         do
           local s0 = score
           local pill_dist = nearest_friendly_pill_dist(world, cx, cy)
+          if psv then psv.sc4p = 0 end
           if pill_dist < w_gap then
             local deficit = w_gap - pill_dist
             local pen = C.STRATEGIC_PLACE_PILL_PENALTY_W
                       * (C.STRATEGIC_PLACE_PILL_PENALTY_BASE ^ deficit - 1)
+            -- C.PLACE_STRATEGIC_V2 focus: no clustering penalty (kept for
+            -- the log and the re-score reference); the spacing bonus stays.
+            if psv then
+              psv.sc4p = -math.min(C.STRATEGIC_PLACE_PILL_PENALTY_CAP, pen)
+            else
             score = score - math.min(C.STRATEGIC_PLACE_PILL_PENALTY_CAP, pen)
+            end
           elseif pill_dist <= C.STRATEGIC_PLACE_SPACING_BONUS_MAX then
             score = score + C.STRATEGIC_PLACE_SPACING_BONUS
           end
@@ -4775,6 +4791,14 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           score = score + sc_ally
         end
 
+        -- 20. C.PLACE_STRATEGIC_V2 focus: + PSV2_SUPPORT_K x weak pills
+        --     (front/aggro, < 2 support) BAND_MIN..BAND_MAX from the tile.
+        local sc_psv2, psv_n
+        if psv then
+          sc_psv2, psv_n = psv:bonus(cx, cy)
+          score = score + sc_psv2
+        end
+
         local row = {
           mx = cx, my = cy, score = score,
           inf = cell_inf,
@@ -4792,6 +4816,9 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         all_cands[#all_cands + 1] = row
         if als then row.sc_als = sc_als; als.n = als.n + 1 end
         if cal then row.sc_ally = sc_ally; row.ally_pn = ally_pn end
+        if psv then
+          row.sc_psv2, row.psv2_n, row.psv2_sc4, row.psv2_f = sc_psv2, psv_n, psv.sc4p, psv.f
+        end
         if nt_lost and (not fnt.best or score > fnt.best.score) then fnt.best = row end
         if score > best_score then
           best_score = score; best_mx = cx; best_my = cy
@@ -4868,6 +4895,57 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   if fnt.als then
     sq_mx, sq_my, sq_r = fnt.als.p.mx, fnt.als.p.my, math.ceil(fnt.als.r)
   end
+  -- C.PLACE_STRATEGIC_V2 (place_strategic_v2.lua): front / aggro need
+  -- only. The focus list first; each focus scores only its band squares
+  -- (inside place_r round the scan centre; same filters and score_cell
+  -- rejects). The first focus with a valid square wins and the normal
+  -- square below is not scanned. No focus with a valid square: the scan
+  -- counters are put back and the normal scan runs. Not for a re-score
+  -- (only), a focused spike, or an alarm disc. Off: nothing changes.
+  if C.PLACE_STRATEGIC_V2 and not only and not ad and not fnt.als then
+    local ctx = M.PSV2.prep(state, world, info, {
+      tmx = tmx, tmy = tmy, sx = scan_mx, sy = scan_my, lim = place_r or R,
+      need = pf_need_cat, targets = pf_targets, counts = pf_counts, tick = blk_now })
+    if ctx then
+      local keep = { fnt.n, fnt.fx, fnt.fy, fnt.fc, fnt.fe, fnt.fd, fnt.best,
+                     n_line_skip, n_tchk_skip }
+      fnt.psv2 = ctx
+      while true do
+        local f = ctx:next()
+        if not f then break end
+        ctx.f = f
+        local n0 = #all_cands
+        local x0, x1, y0, y1 = ctx:box(f)
+        for cy = y0, y1 do
+          for cx = x0, x1 do
+            if ctx:in_band(f, cx, cy) then
+              f.n_sq = f.n_sq + 1
+              if blitz_lines and U.is_placeable(cx, cy, world)
+                 and squad.tile_on_blitz_line(world, blitz_lines, cx, cy, blk_now) then
+                n_line_skip = n_line_skip + 1
+              elseif tchk_on and U.is_placeable(cx, cy, world)
+                     and builder.place_tile_check(state, world, info, cx, cy, blk_now, true) then
+                n_tchk_skip = n_tchk_skip + 1
+              else
+                score_cell(cx, cy)
+              end
+            end
+          end
+        end
+        f.n_rej = f.n_sq - (#all_cands - n0)
+        if #all_cands > n0 then ctx.win = f; break end
+      end
+      fnt.psv2 = nil
+      if not ctx.win then
+        fnt.n, fnt.fx, fnt.fy, fnt.fc, fnt.fe, fnt.fd, fnt.best,
+          n_line_skip, n_tchk_skip = keep[1], keep[2], keep[3], keep[4], keep[5],
+          keep[6], keep[7], keep[8], keep[9]
+      end
+      if actionable then M.PSV2.report(state, ctx, best_row, best_mx, best_my, blk_now) end
+      fnt.psv2_ctx = ctx
+    end
+  end
+  if not (fnt.psv2_ctx and fnt.psv2_ctx.win) then
   for dy = -sq_r, sq_r do
     for dx = -sq_r, sq_r do
       -- TANK-centric: scan around our position (the turtle home instead,
@@ -4884,6 +4962,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
       end
     end
   end
+  end  -- PLACE_STRATEGIC_V2 focus win: no normal square
   -- C.PLACE_SCAN_PILL_LINE (place_line.lua): a second square of the same R
   -- around the pill line centre (the band tile nearest the war zone, else
   -- the tank), only when that centre is more than R tiles (Chebyshev) from
@@ -4892,8 +4971,11 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- spike pair second pill or a turtle home square. Off: pls stays nil and
   -- nothing below changes.
   local pls = nil
+  -- C.PLACE_STRATEGIC_V2: place_r is a hard limit, so no pill-line square
+  -- (and no line-extra square inside it) while the knob is on.
   if C.PLACE_SCAN_PILL_LINE and actionable and not (ad and ad.role == "second")
-     and scan_mx == tmx and scan_my == tmy and not fnt.als then
+     and scan_mx == tmx and scan_my == tmy and not fnt.als
+     and not C.PLACE_STRATEGIC_V2 then
     local PL = require("place_line")
     pls = PL.prep(state, world, info, tmx, tmy, R, wz_mx, wz_my, fnt.tgts)
     if pls then
@@ -5067,7 +5149,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- so a tile that reaches the attacker can pass a floor it would fail on
   -- its own terms. state._als_box = the disc for the heatmap mirror (nil on
   -- a scan without it).
-  if C.PLACE_ALARM_SUPPORT and not only then
+  if (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and not only then
     local als = fnt.als
     state._als_box = als and { tick = state.tick or 0, mx = als.p.mx, my = als.p.my,
                                r = als.r, r2 = als.r2, ex = als.ex, ey = als.ey,
@@ -5331,6 +5413,14 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         fmt = fmt .. string.format("  alarm_sup{+%.0f: attacker within %d of the tile; disc r=%d around the alarmed pill}",
           c.sc_als, C.PILL_FIRE_RANGE, C.PLACE_ALARM_SUPPORT_RADIUS or 6)
       end
+      -- C.PLACE_STRATEGIC_V2: the focus, the support term (in score{}) and
+      -- the clustering penalty left out of spc{}.
+      if c.sc_psv2 then
+        fmt = fmt .. string.format("  psv2{focus %s band %g..%g; + K %d x %d weak pills (< 2 support) %g..%g from the tile = +%.0f; sc4 penalty off (%.1f)}",
+          M.PSV2.focus_text(c.psv2_f), c.psv2_f and c.psv2_f.b0 or 0, c.psv2_f and c.psv2_f.b1 or 0,
+          C.PSV2_SUPPORT_K or 100, c.psv2_n or 0, C.PSV2_BAND_MIN or 2, C.PSV2_BAND_MAX or 4.5,
+          c.sc_psv2, c.psv2_sc4 or 0)
+      end
       cands[#cands + 1] = {
         id = c.my * 256 + c.mx,
         mx = c.mx, my = c.my,
@@ -5383,7 +5473,15 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
              -- harvest resume does not re-score it.)
              -- C.PLACE_ALARM_SUPPORT: less the attacker bonus (that re-score
              -- has no alarm context, so it never adds it).
-             _spot_score = (not pffr) and (best_score - (best_row and best_row.sc_als or 0)) or nil,
+             -- C.PLACE_STRATEGIC_V2: less the support term, with the
+             -- clustering penalty put back (the re-score has no focus).
+             _spot_score = (not pffr) and (best_score - (best_row and best_row.sc_als or 0)
+                                           - (best_row and best_row.sc_psv2 or 0)
+                                           + (best_row and best_row.psv2_sc4 or 0)) or nil,
+             -- C.PLACE_STRATEGIC_V2: the focus the spot was picked in (nil
+             -- when off, or when the normal scan picked it).
+             _psv2_focus = (not pffr) and best_row and best_row.psv2_f
+                           and M.PSV2.focus_text(best_row.psv2_f) or nil,
              -- C.PLACE_FRONT_FALLBACK step 1: the band (tiles behind the
              -- front). goal_selection: no type switch / commitment, no wsim.
              _place_fallback = pffr and pffr.band or nil,
@@ -5848,7 +5946,7 @@ function M.get_strategic_place_heatmap(state, world, info)
   -- also skips it on a spike pair).
   local hm_cal = C.PLACE_YIELD_TO_CLOSER_ALLY and not ad
                  and require("place_pending").closer_allies(state, info, state.tick or 0) or nil
-  local hm_als = C.PLACE_ALARM_SUPPORT and state._als_box or nil
+  local hm_als = (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and state._als_box or nil
   if hm_als and (state.tick or 0) - hm_als.tick > 50 then hm_als = nil end
   -- C.BUILDER_ENEMY_TANK_KEEPOUT: the eval scan's enemy keep-out (fnt.ko).
   local hm_ko = C.BUILDER_ENEMY_TANK_KEEPOUT
@@ -6501,7 +6599,7 @@ local function defend_well_defended(state, info, p, now, world)
   local wr2 = wr * wr
   local allies_near = 0
   -- (c) setup: nil when off, so the loop below is the old one.
-  local als_w = C.PLACE_ALARM_SUPPORT and world and world.pills or nil
+  local als_w = (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and world and world.pills or nil
   local als_n, als_mine = 0, false
   if als_w then
     local g = state.goal
@@ -7286,7 +7384,25 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
       defend_well_defended(state, info, p, now, world)
   end
   -- Condition 1 — live sighting, this tick.
-  local et, ed = defend_alarm_enemy(state, p)
+  -- C.DEFEND_ALARM_V2 (Andrew, 2026-12-06): the tank path is the AIM test
+  -- instead (defend_alarm_v2.lua): a tank within 10 whose facing wedge
+  -- touches the 4.5 circle round the pill, held 50 ticks, kept 50 ticks
+  -- after. a.aim / a.aim_n = the representative tank's streak and how many
+  -- tanks pass. Knob off: the old nearest-tank-within-11 test.
+  local et, ed
+  if C.DEFEND_ALARM_V2 then
+    local DV = M.DAV2
+    DV.tick(state, world, now)
+    local pid = p.id
+    if pid == nil and world and world.pills then
+      for k, v in pairs(world.pills) do if v == p then pid = k; break end end
+    end
+    local n, rec
+    et, ed, n, rec = DV.enemy(state, p, pid, now)
+    a.aim, a.aim_n = rec, n
+  else
+    et, ed = defend_alarm_enemy(state, p)
+  end
   a.enemy, a.enemy_d = et, ed
   -- DEFEND_ALARM_LGM (Andrew, 2026-12-04): with no hostile tank in the ring,
   -- a hostile LGM seen THIS tick within DEFEND_ALARM_LGM_TILES satisfies
@@ -7337,7 +7453,16 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
     a.trig_build  = (a.build ~= nil) and a.lgm_fresh
   end
   if not (a.trig_damage or a.trig_build or a.trig_lgm) then
-    return false, ALARM_R_NO_TRIG, ALARM_R_NO_TRIG, a
+    -- C.DEFEND_ALARM_V2: no trigger is not a reject. The alarm is LOW
+    -- (conditions 1, 3, 4) and the row pays DEFEND_ALARM_V2_NO_HIT_COST
+    -- (or _MULTI with 2+ aiming tanks) on top.
+    if not C.DEFEND_ALARM_V2 then
+      return false, ALARM_R_NO_TRIG, ALARM_R_NO_TRIG, a
+    end
+    a.level = "low"
+    a.v2_add = M.DAV2.low_add(a.aim_n)
+  elseif C.DEFEND_ALARM_V2 then
+    a.level = "full"
   end
   -- Condition 3 — we must be MORE than MIN_DIST tiles away.  Waived (and
   -- only this one) by the close interrupt; a.close_interrupt then carries the
@@ -7517,6 +7642,16 @@ local function defend_alarm_evidence(a)
     and string.format(" al_enemy{#%s @%.1ft}", tostring(a.enemy.id or "?"),
                       a.enemy_d or 0)
     or  string.format(" al_enemy{none in %dt}", C.DEFEND_ALARM_ENEMY_TILES or 11)
+  -- C.DEFEND_ALARM_V2: condition 1 is the aim test; say so, and the level.
+  if C.DEFEND_ALARM_V2 then
+    en = (a.aim and string.format(" al_aim{p%s @%.1ft held %dt off %dt%s x%d}",
+                                  tostring(a.aim.id), a.enemy_d or 0, a.aim.held or 0,
+                                  a.aim.off_age or 0, (a.enemy and a.enemy.ghost) and " unseen" or "",
+                                  a.aim_n or 0)
+              or string.format(" al_aim{none in %dt for %dt}", C.DEFEND_ALARM_V2_AIM_TILES or 10,
+                               C.DEFEND_ALARM_V2_AIM_HOLD_TICKS or 50))
+    if a.level then en = en .. " al_lvl{" .. M.DAV2.label(a) .. "}" end
+  end
   if a.lgm_on then
     en = en .. (a.lgm and string.format(" al_lgm{@%.1ft}", a.lgm_d or 0)
                      or string.format(" al_lgm{none in %st}",
@@ -7613,7 +7748,7 @@ local function defend_alarm_detail(a, bd, p, hp)
                   (a.wd_ratio == nil)
                     and "DEFEND_ALARM_WELL_DEFENDED is off — nothing is counted and this condition never rejects."
                     or string.format("%s%sHere: foes %d, allies %d, R %d -> %s.",
-                                     C.PLACE_ALARM_SUPPORT
+                                     (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2)
                                        and string.format("PLACE_ALARM_SUPPORT: an ally whose broadcast als names this pill (it answers the alarm by placing a pill near it) also counts as a responder; while this bot answers the same pill that way, only a lower player number's als counts. Counted via als: %d. ", a.wd_als or 0)
                                        or "",
                                      C.DEFEND_WD_COUNT_BY_TARGET
@@ -7651,6 +7786,10 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
   -- pool, which runs after this one (FINALIZE_POOLS 2 before 8). nil = off.
   -- C.REPOSITION_HANDOFF_ON_DEFEND reads the same stash (pool 10, M.repo_yield_defend).
   local als_on = (C.PLACE_ALARM_SUPPORT or C.REPOSITION_HANDOFF_ON_DEFEND) and {} or nil
+  -- C.DEFEND_ALARM_V2 / C.PLACE_STRATEGIC_V2: this replan's alarm level per
+  -- pill id ("low" / "full"; v2 off: every alarm-on row is "full"), read by
+  -- the placement focus tie-break (place_strategic_v2.lua). nil = both off.
+  local lvl = (C.DEFEND_ALARM_V2 or C.PLACE_STRATEGIC_V2) and { tick = now } or nil
   for _, id in ipairs(ids) do
     local p = world.pills[id]
     if p and (p.owner == "friendly" or p.owner == "allied")
@@ -7668,6 +7807,11 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
         if not on then
           reject_key = "alarm_off:" .. key
           reject_txt = "alarm_off:" .. why
+          -- C.DEFEND_ALARM_V2: mark the reject as the v2 rule (no spaces:
+          -- tests/defend_alarm_test.py reads this field as one token).
+          if C.DEFEND_ALARM_V2 then reject_txt = reject_txt .. ",v2aim" end
+        elseif lvl then
+          lvl[id] = a.level or "full"
         end
       end
       -- C.PLACE_ALARM_SUPPORT latch: the current goal is a placement picked
@@ -7694,6 +7838,12 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
         bd.net_raw = base - (a.hits or 0) * disc
         bd.net = bd.net_raw
         if bd.net < flr then bd.net = flr; bd.floored = true end
+        -- C.DEFEND_ALARM_V2: a LOW alarm (no hit / build trigger) pays
+        -- DEFEND_ALARM_V2_NO_HIT_COST (or _MULTI, 2+ aiming tanks) on top.
+        if a.level == "low" and a.v2_add then
+          bd.net = bd.net + a.v2_add
+          bd.v2_add = a.v2_add
+        end
         local tcost, method, stop_i, nsteps, smx, smy
         if a.close_interrupt then
           -- CLOSE INTERRUPT: already inside MIN_DIST, no trip to price.
@@ -7753,7 +7903,8 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
             "DEFEND_ALARM_ON t=%d pill#%s@(%d,%d) cost=%.0f = net{%.0f = %d - %dx%d%s} + dij{%.0f %s}"
             .. " enemy=#%s@%.1ft trigger=%s dist=%.1f%s",
             now, tostring(id), p.mx, p.my, cost, bd.net, base, a.hits or 0, disc,
-            bd.floored and string.format(" floored to %d", flr) or "",
+            (bd.floored and string.format(" floored to %d", flr) or "")
+            .. (bd.v2_add and string.format(" + low %d", bd.v2_add) or ""),
             tcost, bd.dij_chip,
             a.lgm and "none" or tostring(a.enemy and a.enemy.id or "?"),
             a.enemy_d or 0,
@@ -7766,7 +7917,12 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
             a.close_interrupt
               and string.format(" alarm_on:close_interrupt(%.1f<=%d cur=%s) total x%.2f at selection",
                                 a.dist or 0, a.min_dist or 9, a.close_interrupt, ci_m)
-              or ""))
+              or "")
+            -- C.DEFEND_ALARM_V2: the level and the LOW add (net includes it).
+            .. (C.DEFEND_ALARM_V2 and string.format(" level=%s aim=%s n_aim=%d low_add=%d",
+                  (a.level == "low") and "LOW" or "FULL",
+                  a.aim and string.format("p%s/%dt/off%dt", tostring(a.aim.id), a.aim.held or 0, a.aim.off_age or 0) or "none",
+                  a.aim_n or 0, a.v2_add or 0) or ""))
         end
       end
       -- Every REJECTED row says so out loud, once per replan per pill, with
@@ -7806,11 +7962,13 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
                                     or "state:hp=0 — rebuild/capture territory, not defend")
         else
           formula = string.format(
-            "ALARM%s al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s + al_dij{%s} = %.0f%s%s%s||%s",
+            "ALARM%s%s al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s%s + al_dij{%s} = %.0f%s%s%s||%s",
+            C.DEFEND_ALARM_V2 and (" " .. M.DAV2.label(a)) or "",
             a.trig_lgm and (" " .. M.ALARM_LGM_R.text(a)) or "",
             bd.base, a.hits or 0,
             C.DEFEND_ALARM_HIT_DISCOUNT or 10, bd.net_raw,
             bd.floored and string.format(" al_floor{%d}", C.DEFEND_ALARM_MIN_COST or 50) or "",
+            bd.v2_add and string.format(" + al_low{%d}", bd.v2_add) or "",
             bd.dij_chip, cost,
             a.close_interrupt
               and string.format(" alarm_on:close_interrupt(%.1f<=%d cur=%s) then (x pw x inf + switch + commit) x%.2f at selection",
@@ -7839,17 +7997,20 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
 
   state.defend_breakdown = rows and { tick = now, rows = rows } or nil
   if als_on then state._alarm_sup = { tick = now, list = als_on } end
+  if lvl then state._alarm_lvl = lvl end
   if not best then return nil end
 
   local best_desc = ""
   if BRAIN_POOL_VIZ then
     best_desc = string.format(
-      "defend#%s@(%d,%d) ALARM%s al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s + al_dij{%s} = %.0f%s",
+      "defend#%s@(%d,%d) ALARM%s%s al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s%s + al_dij{%s} = %.0f%s",
       tostring(best_id), best.mx, best.my,
+      C.DEFEND_ALARM_V2 and (" " .. M.DAV2.label(best_a)) or "",
       best_a.trig_lgm and (" " .. M.ALARM_LGM_R.text(best_a)) or "",
       best_bd.base, best_a.hits or 0,
       C.DEFEND_ALARM_HIT_DISCOUNT or 10, best_bd.net_raw,
       best_bd.floored and string.format(" al_floor{%d}", C.DEFEND_ALARM_MIN_COST or 50) or "",
+      best_bd.v2_add and string.format(" + al_low{%d}", best_bd.v2_add) or "",
       best_bd.dij_chip, best_cost, defend_alarm_evidence(best_a))
   end
   -- CLOSE INTERRUPT winner: say so on the desc FINAL_SCORES prints, so the
@@ -7873,6 +8034,9 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
              wx = U.m2w(best.mx), wy = U.m2w(best.my),
              target_id = best_id,
              alarm = true,
+             -- C.DEFEND_ALARM_V2: "low" / "full" (goal_selection halves the
+             -- uncovered switch + commitment waiver on "low"). nil when off.
+             alarm_level = C.DEFEND_ALARM_V2 and best_a.level or nil,
              -- CLOSE INTERRUPT: goal_selection multiplies this row's total by
              -- DEFEND_ALARM_CLOSE_TOTAL_MULT; the validity hook keeps the goal
              -- inside MIN_DIST while conditions 1, 2 and 4 hold.
@@ -21900,17 +22064,37 @@ local function goal_selection(state, world, info, quiet)
         c.switch_flat = 0
         c.commit_val  = 0
         c._uncov_sw_was, c._uncov_cmt_was = _sw, effective_commit
+        -- C.DEFEND_ALARM_V2: a LOW alarm (no hit / build trigger) pays
+        -- DEFEND_ALARM_V2_LOW_SWITCH_MULT (0.5) of the switch + commitment
+        -- instead of none. FULL: none, as above.
+        if c.goal.alarm_level == "low" then
+          local m = C.DEFEND_ALARM_V2_LOW_SWITCH_MULT or 0.5
+          c.hysteresis  = "half:alarm_low_uncovered"
+          c.switch_flat = _sw * m
+          c.commit_val  = effective_commit * m
+          c.cost = c.cost + c.switch_flat + c.commit_val
+        end
         if not quiet and BRAIN_DEBUG_MODE then
           print2(string.format(
-            "DEFEND_UNCOVERED_NO_HYST t=%d pill#%s@%d,%d cur=%s@%d,%d sw_was=%.1f cmt_was=%.1f -> sw 0 + cmt 0 (no ally answers the alarm)",
+            "DEFEND_UNCOVERED_NO_HYST t=%d pill#%s@%d,%d cur=%s@%d,%d sw_was=%.1f cmt_was=%.1f -> sw %s + cmt %s (no ally answers the alarm%s)",
             state.tick or 0, tostring(c.goal.target_id), c.goal.mx or -1, c.goal.my or -1,
             tostring(state.goal.kind), state.goal.mx or -1, state.goal.my or -1,
-            _sw, effective_commit))
+            _sw, effective_commit,
+            (c.switch_flat ~= 0) and string.format("%.1f", c.switch_flat) or "0",
+            (c.commit_val ~= 0) and string.format("%.1f", c.commit_val) or "0",
+            (c.goal.alarm_level == "low") and "; alarm LOW pays DEFEND_ALARM_V2_LOW_SWITCH_MULT" or ""))
         end
         if c.desc and c.desc ~= "" then
+          if c.goal.alarm_level == "low" then
+            c.desc = c.desc .. string.format(
+              " uncovered_low{no ally answers pill#%s, alarm LOW: (sw %.1f + cmt %.1f) x%.2f = %.1f}",
+              tostring(c.goal.target_id), _sw, effective_commit,
+              C.DEFEND_ALARM_V2_LOW_SWITCH_MULT or 0.5, c.switch_flat + c.commit_val)
+          else
           c.desc = c.desc .. string.format(
             " uncovered{no ally answers pill#%s: sw %.1f + cmt %.1f waived}",
             tostring(c.goal.target_id), _sw, effective_commit)
+          end
         end
       elseif _sw then
         c.cost = c.cost + _sw + effective_commit

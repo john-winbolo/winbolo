@@ -29,6 +29,7 @@ _G.KIND_NORMAL = 0
 _G.cpf_dijkstra_trace_path_by_kind = function() return nil end   -- no trace: the "disc" fallback
 
 local C   = require("constants")
+C.DEFEND_ALARM_V2 = false   -- 2026-12-06: this file tests the old alarm (knob on: test_defend_alarm_v2.lua)
 local U   = require("util")
 local cpf = require("cpathfinder")
 local G   = require("goals")
