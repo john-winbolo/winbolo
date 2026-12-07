@@ -100,10 +100,26 @@ typedef struct SkinMapPalette {
     int32_t team[SKIN_TEAM_COLOUR_COUNT];
 } SkinMapPalette;
 
+/* [WindowPalette] section of skin.ini: the colours the classic window's
+   status column is drawn in where it draws rather than shows the skin's art -
+   the stock bars, the fills under the panels and the bars, and the numbers
+   and the newswire. Each entry is 0xRRGGBB, or SKIN_COLOUR_NONE.
+
+   Parsed here for the same reason as SkinMapPalette; what the entries colour,
+   and the built-in colours they replace, belong to window_colours.h. */
+typedef struct SkinWindowPalette {
+    int32_t bars;      /* the tank's and the base's stock bars */
+    int32_t barBoxes;  /* behind the bars, in their two boxes */
+    int32_t panels;    /* the three status panels, an emptied slot in them,
+                          and the builder's box */
+    int32_t text;      /* kills and deaths, the newswire, the panels'
+                          pillbox and base numbers */
+} SkinWindowPalette;
+
 /* [Skin] section of skin.ini. Absent keys leave empty strings / zeros,
    except recommendedFilter, whose "absent" is SKIN_FILTER_NONE, and
-   mapPalette and scene3d, whose every entry is SKIN_COLOUR_NONE or
-   SKIN_NUMBER_NONE. */
+   mapPalette, windowPalette and scene3d, whose every entry is
+   SKIN_COLOUR_NONE or SKIN_NUMBER_NONE. */
 typedef struct SkinInfo {
     char     name[SKIN_NAME_MAX];
     char     author[SKIN_NAME_MAX];
@@ -115,7 +131,10 @@ typedef struct SkinInfo {
     int      recommendedFilter; /* SKIN_FILTER_*, SKIN_FILTER_NONE = not set */
     SkinMapPalette mapPalette;  /* [MapPalette], every entry SKIN_COLOUR_NONE
                                    when the section is absent */
-    SkinScene3d    scene3d;     /* [Scene3d], the 3D view's world colours,
+    SkinWindowPalette windowPalette; /* [WindowPalette], every entry
+                                        SKIN_COLOUR_NONE when the section
+                                        is absent */
+    SkinScene3d    scene3d;    /* [Scene3d], the 3D view's world colours,
                                    every entry absent when the section is */
     SkinScene3dPalette scene3dPalette; /* [Scene3dPalette], the miniature
                                           look's palette, every entry
@@ -215,7 +234,8 @@ bool        skinSourceReadHead(SkinSource *src, const char *relName,
  * NAME:          skinSourceReadIni
  * PURPOSE:
  *   Fills out from the skin's skin.ini: its [Skin],
- *   [MapPalette], [Scene3d] and [Scene3dPalette] sections.
+ *   [MapPalette], [WindowPalette], [Scene3d] and
+ *   [Scene3dPalette] sections.
  *   Clears out first, so a missing ini leaves it empty and
  *   recommendedFilter SKIN_FILTER_NONE. Parsed once per
  *   source and cached, so calling it every frame is a
@@ -240,6 +260,14 @@ void        skinSourceParseIniText(char *text, SkinInfo *out);
  *   NULL past the last.
  *********************************************************/
 const char *skinMapPaletteKeyName(int index);
+
+/*********************************************************
+ * NAME:          skinWindowPaletteKeyName
+ * PURPOSE:
+ *   The index'th [WindowPalette] key as skin.ini spells
+ *   it, NULL past the last.
+ *********************************************************/
+const char *skinWindowPaletteKeyName(int index);
 
 /*********************************************************
  * NAME:          skinSourceEntryCount / skinSourceEntryName

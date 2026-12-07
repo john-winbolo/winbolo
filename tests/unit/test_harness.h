@@ -2573,6 +2573,11 @@ int run_map_colours_markers(void);
 int run_map_colours_palette_key(void);
 int run_map_colours_team(void);
 
+/* The classic window's status colours (test_window_colours.c): the
+ * [WindowPalette] section of skin.ini, the built-ins, and the colours
+ * following the active skin as it is loaded, changed and unloaded. */
+int run_window_colours_skin(void);
+
 /* The marker shapes (test_map_markers.c): how far the tank triangle reaches
  * past the square its sprite would fill, which the log viewer's repaint
  * marks. */

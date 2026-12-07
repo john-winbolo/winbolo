@@ -7,6 +7,7 @@
  * game lets pass per frame.
  */
 
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -118,6 +119,14 @@ int run_frame_pacing_plan(void) {
     UT_ASSERT(framePacingRefreshHz(19.9) == 60.0);
     UT_ASSERT(framePacingRefreshHz(20.0) == 20.0);
     UT_ASSERT(framePacingRefreshHz(144.0) == 144.0);
+    UT_ASSERT(framePacingRefreshHz(NAN) == 60.0);
+    /* Known from 20 Hz up; under that, and NaN, not known. */
+    UT_ASSERT(!framePacingRefreshKnown(0.0));
+    UT_ASSERT(!framePacingRefreshKnown(-1.0));
+    UT_ASSERT(!framePacingRefreshKnown(19.9));
+    UT_ASSERT(framePacingRefreshKnown(20.0));
+    UT_ASSERT(framePacingRefreshKnown(144.0));
+    UT_ASSERT(!framePacingRefreshKnown(NAN));
     UT_ASSERT(fpPlanIs(FRAME_LIMIT_30, 0.0, FRAME_PACE_PACER, 30));
     UT_ASSERT(fpPlanIs(FRAME_LIMIT_60, 0.0, FRAME_PACE_VSYNC, 0));
 
@@ -191,6 +200,10 @@ int run_frame_pacing_vsync_broken(void) {
     /* Either side of 0.6 of the period (10 ms at 60 Hz). */
     UT_ASSERT(framePacingVsyncBroken(FP_MS(9), refresh));
     UT_ASSERT(!framePacingVsyncBroken(FP_MS(11), refresh));
+    /* One frame by the same share. */
+    UT_ASSERT(framePacingFrameShort(FP_MS(9), refresh));
+    UT_ASSERT(!framePacingFrameShort(FP_MS(11), refresh));
+    UT_ASSERT(!framePacingFrameShort(FP_MS(4), 0));
     /* A slow frame is not a broken vsync. */
     UT_ASSERT(!framePacingVsyncBroken(FP_MS(50), refresh));
     /* No refresh period known: nothing to compare with. */

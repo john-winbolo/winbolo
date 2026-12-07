@@ -277,6 +277,7 @@ set(GUI_SOURCES
     # call into these. map_markers.c builds its disc from ring_band.c, which
     # this target already has.
     ${SRC_ROOT}/gui/sdl3/map_colours.c
+    ${SRC_ROOT}/gui/sdl3/window_colours.c
     ${SRC_ROOT}/gui/sdl3/map_markers.c
     ${SRC_ROOT}/gui/sdl3/map_terrain.c
     ${SRC_ROOT}/gui/sdl3/sprite_positions.c

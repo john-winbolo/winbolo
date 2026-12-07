@@ -48,8 +48,8 @@ extern "C" {
 /* The milliseconds of a frame a preview may build ground for with only the
  * menu round it, on a display refreshing refreshHz times a second:
  * MAP_PREVIEW_BUILD_SHARE of the frame, held to MAP_PREVIEW_BUILD_MOST_MS
- * and never less than usualMs, what it builds for otherwise. A rate under 20
- * or unknown (0) counts as 60, as framePacingRefreshHz counts it. */
+ * and never less than usualMs, what it builds for otherwise. refreshHz goes
+ * through framePacingRefreshHz, so a rate under 20, 0 or NaN counts as 60. */
 float mapPreviewBuildBudgetMs(double refreshHz, float usualMs);
 
 /* How many threads a preview's ground builder builds on while it builds a

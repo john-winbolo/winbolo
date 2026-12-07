@@ -14,6 +14,9 @@
 #define FF_US(us) ((uint64_t)(us) * 1000ull)
 #define FF_MS(ms) ((uint64_t)(ms) * 1000000ull)
 #define FF_PERIOD(hz) ((uint64_t)(1e9 / (hz)))
+/* The shortest frame that is not short at hz: 0.6 of a period, rounded up
+ * (framePacingFrameShort). */
+#define FF_NOT_SHORT(hz) ((FF_PERIOD(hz) * 3 + 4) / 5)
 
 /* One pass of a loop: the loop's own work and present take workNs, then the
  * rule is asked. Returns how long the frame was held (0 for not held) and
@@ -78,7 +81,7 @@ int run_frame_fallback_vsync_untouched(void) {
     return 0;
 }
 
-/* Frames shorter than half a period: the first FRAME_FALLBACK_SHORT_RUN - 1
+/* Frames shorter than 0.6 of a period: the first FRAME_FALLBACK_SHORT_RUN - 1
  * go unheld, then each is made to last one period of the fastest display. */
 int run_frame_fallback_short_run(void) {
     FrameFallback f;
@@ -98,21 +101,21 @@ int run_frame_fallback_short_run(void) {
     UT_ASSERT(ffStep(&f, &clock, FF_MS(2), 144.0, true, false) ==
               FF_PERIOD(144.0) - FF_MS(2));
 
-    /* One frame of half a period or more ends the run at once. */
-    UT_ASSERT(ffStep(&f, &clock, FF_PERIOD(144.0) / 2, 144.0, true, false) == 0);
+    /* One frame of 0.6 of a period or more ends the run at once. */
+    UT_ASSERT(ffStep(&f, &clock, FF_NOT_SHORT(144.0), 144.0, true, false) == 0);
     for (i = 0; i < FRAME_FALLBACK_SHORT_RUN - 1; i++) {
         UT_ASSERT(ffStep(&f, &clock, FF_US(100), 144.0, true, false) == 0);
     }
     UT_ASSERT(ffStep(&f, &clock, FF_US(100), 144.0, true, false) != 0);
 
-    /* Just under half a period counts as short. */
+    /* Just under 0.6 of a period counts as short. */
     memset(&f, 0, sizeof f);
     UT_ASSERT(ffStep(&f, &clock, FF_MS(1), 60.0, true, false) == 0);
     for (i = 0; i < FRAME_FALLBACK_SHORT_RUN - 1; i++) {
-        UT_ASSERT(ffStep(&f, &clock, FF_PERIOD(60.0) / 2 - 1, 60.0, true, false) == 0);
+        UT_ASSERT(ffStep(&f, &clock, FF_NOT_SHORT(60.0) - 1, 60.0, true, false) == 0);
     }
-    UT_ASSERT(ffStep(&f, &clock, FF_PERIOD(60.0) / 2 - 1, 60.0, true, false) ==
-              FF_PERIOD(60.0) - (FF_PERIOD(60.0) / 2 - 1));
+    UT_ASSERT(ffStep(&f, &clock, FF_NOT_SHORT(60.0) - 1, 60.0, true, false) ==
+              FF_PERIOD(60.0) - (FF_NOT_SHORT(60.0) - 1));
     return 0;
 }
 
@@ -231,17 +234,17 @@ int run_frame_fallback_rates(void) {
         UT_ASSERT(ffStep(&f, &clock, FF_MS(1), hz, false, false) ==
                   FF_PERIOD(FRAME_FALLBACK_HIDDEN_HZ) - FF_MS(1));
     }
-    /* A known rate: 8 ms is short at 60 Hz, 9 ms is not. */
+    /* A known rate: 9 ms is short at 60 Hz, 10 ms is not. */
     {
         FrameFallback f;
         uint64_t clock = FF_MS(5000);
         memset(&f, 0, sizeof f);
         for (i = 0; i < FRAME_FALLBACK_SHORT_RUN; i++) {
-            (void)ffStep(&f, &clock, FF_MS(8), 60.0, true, false);
+            (void)ffStep(&f, &clock, FF_MS(9), 60.0, true, false);
         }
-        UT_ASSERT(ffStep(&f, &clock, FF_MS(8), 60.0, true, false) ==
-                  FF_PERIOD(60.0) - FF_MS(8));
-        UT_ASSERT(ffStep(&f, &clock, FF_MS(9), 60.0, true, false) == 0);
+        UT_ASSERT(ffStep(&f, &clock, FF_MS(9), 60.0, true, false) ==
+                  FF_PERIOD(60.0) - FF_MS(9));
+        UT_ASSERT(ffStep(&f, &clock, FF_MS(10), 60.0, true, false) == 0);
     }
     {
         FrameFallback f;

@@ -92,8 +92,9 @@ WorkshopId=
 WorkshopAuthor=
 ```
 
-Two more sections are described further down: `[MapPalette]` under
-[The map palette](#the-map-palette), and `[Scene3d]` under
+Three more sections are described further down: `[MapPalette]` under
+[The map palette](#the-map-palette), `[WindowPalette]` under
+[The window palette](#the-window-palette), and `[Scene3d]` under
 [The [Scene3d] section](#the-scene3d-section). Any other section is ignored,
 so a skin may carry its own without the game reading it.
 
@@ -253,6 +254,53 @@ These colours are the map at a glance rather than the map in detail, so the
 built-in set keeps the ground dark and low contrast and lets the markers carry
 the eye. A set with loud ground will read as busy once pings, fog and markers
 are drawn over it.
+
+### The window palette
+
+Most of the classic window is your `background.bmp` and your sprites, but a
+few parts of its status column are drawn by the game in flat colours: the
+stock bars, the fill under the three status panels, and the numbers and the
+newswire text. A skin sets those in a `[WindowPalette]` section of
+`skin.ini`:
+
+```ini
+[WindowPalette]
+Bars=#00ff00
+BarBoxes=#000000
+Panels=#000000
+Text=#c8c8c8
+```
+
+Those are the built-in values, so that block changes nothing — copy it and edit
+the lines you care about.
+
+- **`Bars`** — the tank's four stock bars (shells, mines, armour, trees) and
+  the nearby base's three. The Log Viewer's Tank window draws its bars in it
+  too.
+- **`BarBoxes`** — the two boxes the bars stand in, where no bar covers them.
+- **`Panels`** — the three status panels (bases, pillboxes, tanks) under their
+  small pictures, the place left when a scenario takes a base or a pillbox
+  off the map, and the box behind the builder's indicator at the top right.
+  The small status pictures (`status_*`) are copied over this colour as they
+  are, without blending, so a clear pixel in one does not show the panel
+  through it: paint their background in the `Panels` colour.
+- **`Text`** — the kills and deaths numbers, both newswire lines, and the
+  pillbox and base numbers on the status panels when the player has them on.
+  The fonts stay WinBolo's own.
+
+The rules are those of [the map palette](#the-map-palette): every key is
+optional and stands on its own, `#rrggbb`, `rrggbb` and `0xrrggbb` are accepted
+in either case, key names are matched without regard to case, anything that is
+not exactly six hex digits leaves that key at its built-in colour, and
+`#000000` is black, not "unset".
+
+The full screen map's panels are cut from the same drawing, so `Panels` and
+`Text` follow the skin there too, inside frames the game draws in its own
+greys. The touch layout keeps its own bars, frames and backings; only its
+newswire and kills and deaths text take `Text`. The builder's indicator itself
+(the white ring and arrow, and the orange disc while he is dead), the captions
+drawn over the play area and the full screen map, and the menus and dialogs
+stay WinBolo's own.
 
 ### 3D models, images and colours
 
@@ -2078,7 +2126,13 @@ your skin, and no artwork changes it.
 
 ## What a skin cannot change
 
-- Fonts, menu and dialog colours, and the lobby and settings interface.
+- Fonts, menu and dialog colours, and the lobby and settings interface. The
+  colour of the classic window's numbers and newswire text is the skin's (see
+  [The window palette](#the-window-palette)); the fonts are not.
+- The builder's indicator at the top right of the classic window: its white
+  ring and arrow, and the orange disc while he is dead.
+- The frames the touch layout and the full screen map draw round their
+  panels.
 - The map overview's own layers — its fog, grid and labels.
 - Anything about how the game plays. A skin is artwork and sound only.
 - In the 3D view, the effects and shapes listed under

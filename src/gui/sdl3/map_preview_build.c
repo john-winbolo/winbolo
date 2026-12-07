@@ -24,8 +24,10 @@
 
 #include "map_preview_build.h"
 
+#include "../../client_frontend/frame_pacing.h"
+
 float mapPreviewBuildBudgetMs(double refreshHz, float usualMs) {
-  double hz = refreshHz >= 20.0 ? refreshHz : 60.0;
+  double hz = framePacingRefreshHz(refreshHz);
   float ms = (float)(MAP_PREVIEW_BUILD_SHARE * 1000.0 / hz);
   if (ms > MAP_PREVIEW_BUILD_MOST_MS) {
     ms = MAP_PREVIEW_BUILD_MOST_MS;

@@ -80,15 +80,14 @@ static void frameLimitClearSamples(void) {
  * that display's current mode. A rate the display does not report comes
  * back as 60. */
 static double frameLimitReadRefreshHz(void) {
-  double hz = 0.0;
-  SDL_Window *window = sdl3DrawGetWindow();
+  return framePacingRefreshHz(frameLimitWindowRefreshHz(sdl3DrawGetWindow()));
+}
+
+double frameLimitWindowRefreshHz(SDL_Window *window) {
   SDL_DisplayID display = window != NULL ? SDL_GetDisplayForWindow(window) : 0;
   const SDL_DisplayMode *mode =
       display != 0 ? SDL_GetCurrentDisplayMode(display) : NULL;
-  if (mode != NULL) {
-    hz = (double)mode->refresh_rate;
-  }
-  return framePacingRefreshHz(hz);
+  return mode != NULL ? (double)mode->refresh_rate : 0.0;
 }
 
 /* Returns true when the game's window is covered by other windows, minimised

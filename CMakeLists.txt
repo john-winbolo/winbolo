@@ -1137,6 +1137,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/mapview.c
     src/gui/sdl3/mapview_overlay.c
     src/gui/sdl3/map_colours.c
+    src/gui/sdl3/window_colours.c
     src/gui/sdl3/map_markers.c
     src/gui/sdl3/map_terrain.c
     src/gui/sdl3/sprite_positions.c
@@ -2203,7 +2204,7 @@ set(CLIENT_SOURCES
     src/gui/sdl3/ping_marker.c
     src/gui/sdl3/ring_band.c
     src/gui/sdl3/minimap_render.c
-    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_scene3d.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/tank_label_live.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
+    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_scene3d.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/window_colours.c src/gui/sdl3/tank_label.c src/gui/sdl3/tank_label_live.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
     # Real bodies for the spectator_input.h seam: the embedded LogViewer's
     # spectatorRun reads the controller through it for overview pan/zoom. Reads
     # the singleton gamepad input_gamepad.c owns. The standalone LogViewer links
@@ -2891,6 +2892,8 @@ add_custom_command(TARGET WinBoloDS POST_BUILD
 # ---------------------------------------------------------------------------
 
 file(GLOB LOGVIEWER_SOURCES src/logviewer/*.c src/common/*.c)
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND LOGVIEWER_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3062,6 +3065,9 @@ add_executable(LogViewer
     # and ring_band.c, all of which this target already has.
     src/gui/sdl3/map_colours.c
     src/gui/sdl3/map_markers.c
+    # The status column's colours, which sdl3draw_status.c draws the bars,
+    # the panel fills and the numbers in. Plain SDL and skin_source.c.
+    src/gui/sdl3/window_colours.c
     src/gui/ui_mode.c
     src/steam/steam_wrapper_stub.c
 )
@@ -3186,6 +3192,8 @@ list(APPEND HEADLESS_SOURCES ${HEADLESS_BSD_SOURCES})
 # common/ utilities
 file(GLOB HEADLESS_COMMON_SOURCES src/common/*.c)
 list(APPEND HEADLESS_SOURCES ${HEADLESS_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND HEADLESS_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER HEADLESS_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3305,6 +3313,8 @@ list(APPEND GYM_SOURCES ${GYM_BSD_SOURCES})
 # common/ utilities
 file(GLOB GYM_COMMON_SOURCES src/common/*.c)
 list(APPEND GYM_SOURCES ${GYM_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND GYM_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER GYM_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3613,6 +3623,8 @@ list(APPEND BRAINTEST_SOURCES ${BRAINTEST_BSD_SOURCES})
 # common/ utilities
 file(GLOB BRAINTEST_COMMON_SOURCES src/common/*.c)
 list(APPEND BRAINTEST_SOURCES ${BRAINTEST_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND BRAINTEST_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER BRAINTEST_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3766,6 +3778,8 @@ list(APPEND MAPEDITOR_SOURCES ${MAPEDITOR_BSD_SOURCES})
 
 file(GLOB MAPEDITOR_COMMON_SOURCES src/common/*.c)
 list(APPEND MAPEDITOR_SOURCES ${MAPEDITOR_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND MAPEDITOR_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER MAPEDITOR_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -4921,6 +4935,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_mapview_sprite_scale.c
     tests/unit/test_mapview_overlay.c
     tests/unit/test_map_colours.c
+    tests/unit/test_window_colours.c
     tests/unit/test_map_markers.c
     tests/unit/test_map_terrain.c
     tests/unit/test_mapview_tiles.c
@@ -5452,6 +5467,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # target already builds for its own tests — and its functions are a tile
     # number in and a colour out. test_map_colours.c drives it directly.
     src/gui/sdl3/map_colours.c
+    # window_colours.c on the same footing: SDL3 for the colour type and
+    # skin_source.h for a skin's [WindowPalette]. test_window_colours.c
+    # drives it directly.
+    src/gui/sdl3/window_colours.c
     # map_markers.c draws over those colours with plain SDL and ring_band.c,
     # which this target already has. test_map_markers.c asks it how far the
     # tank triangle reaches; nothing here draws one.
@@ -7190,6 +7209,7 @@ set(_unit_test_names
     map_colours_markers
     map_colours_palette_key
     map_colours_team
+    window_colours_skin
     map_markers_tank_reach
     map_terrain_sprite
     map_terrain_simple
