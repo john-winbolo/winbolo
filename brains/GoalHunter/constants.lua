@@ -3131,6 +3131,15 @@ M.REFUEL_URGENCY_MIN       = 0.37  -- minimum urgency multiplier for refuel cost
 M.REFUEL_CRITICAL_NEED_MIN = 0.9   -- at/below ARMOUR_LOW, refuel need is at least this
 M.REFUEL_COST_MULT = 1.0  -- whole-cost multiplier on the "refuel" GOAL_GROUP (refuel_at_base + flee_to_base, the same group the pill-suicider surcharge exempts), applied at the ONE selection-layer choke point in goal_selection next to the phase weight / influence / suicider passes. 1.0 = no change. >1 makes a bot resupply less readily (it holds the line longer and dies more), <1 more readily. DEFAULT ONLY: a per-bot "refuel=X" BRAIN_INIT_ARG token replaces it, so read goals.refuel_mult()
 M.REFUEL_MIN_COST          = 25    -- routine-refuel cost floor: an on-base top-off otherwise collapses to ~4 and outbids free-pill grabs (20260703_210207 t=5747). Bypassed at ARMOUR_CRITICAL ??? survival refuel may enter the reserved <20 band.
+-- REFUEL_RECHARGED_FLOOR (Andrew, 2026-12-07; shakedown_oil bot0 t=3050):
+-- once armour is no longer low (> ARMOUR_LOW), the FINAL pool-1 refuel
+-- cost (after the deficit bonus and after the LGM-wait clamp) never goes
+-- below REFUEL_RECHARGED_FLOOR_COST. A tank on a pad with low shells and
+-- recharged armour otherwise scored ~5 (25 - 19.7 shell deficit) or 4
+-- (LGM-wait clamp) and sat while dead pills nearby cost 10. Applies after
+-- the LGM-wait clamp too (Andrew: option b). false = no floor (mast, keel).
+M.REFUEL_RECHARGED_FLOOR      = true   -- Andrew, 2026-12-07
+M.REFUEL_RECHARGED_FLOOR_COST = 11     -- Andrew, 2026-12-07: pool-1 cost floor when armour > ARMOUR_LOW
                                    -- (with squared urgency: floor cost at
                                    -- bscore ?? 0.37; e.g. bscore=60 ??? ~22)
 -- 2026-11-04 (Andrew): not-low refuel markup. When armour > ARMOUR_LOW AND
@@ -9792,6 +9801,8 @@ M.PRESETS = {
     CAPTURE_BASE_COMMIT_AFTER_SHOT = false,
     --   2026-12-06: a moved kill_me_wait tile is the same goal. KEEL: a new target.
     KILL_ME_WAIT_STICKY           = false,
+    --   2026-12-07: refuel cost floor 11 once armour is not low. KEEL: none.
+    REFUEL_RECHARGED_FLOOR        = false,
     --   2026-12-05: refuel commitment released when not low. KEEL: none.
     COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -11010,6 +11021,7 @@ M.PRESETS.mast = {
   PLACE_STRATEGIC_V2                = false,  -- 2.2.1: placement scan had no weak-pill focus list
   CAPTURE_BASE_COMMIT_AFTER_SHOT    = false,  -- 2.2.1: the capture bonus held for the whole drive to any base
   KILL_ME_WAIT_STICKY               = false,  -- 2.2.1: a moved kill_me_wait tile paid switch + commitment + history
+  REFUEL_RECHARGED_FLOOR            = false,  -- 2.2.1: an on-pad refuel with armour not low could fall to ~4
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
