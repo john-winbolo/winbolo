@@ -284,6 +284,9 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/sdl3/skin_source.c
     ${SRC_ROOT}/gui/sdl3/skin_scene3d.c
     ${SRC_ROOT}/gui/sdl3/gfx_settings.c
+    # The 3D quality and its Custom values in the preferences, read and
+    # written under the desktop's keys (view3d_prefs.inc).
+    ${SRC_ROOT}/gui/sdl3/view3d_detail.c
     ${SRC_ROOT}/gui/sdl3/sdl3draw.c
     ${SRC_ROOT}/gui/sdl3/newswire_slide.c
     ${SRC_ROOT}/gui/sdl3/sdl3draw_status.c

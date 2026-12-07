@@ -515,7 +515,7 @@ static void main_loop_iteration(void) {
  * (wasmSetFastHiddenFrames) also resolves it, every 20 ms. Whichever fires
  * first wins and the others are cancelled or ignored. Suspends main's stack
  * through ASYNCIFY, so only C on that stack may call it. */
-EM_ASYNC_JS(void, wasmFrameWait, (void), {
+EM_ASYNC_JS(void, wasmFrameWaitJs, (void), {
     await new Promise((resolve) => {
         let done = false;
         let timer = 0;
@@ -538,6 +538,14 @@ EM_ASYNC_JS(void, wasmFrameWait, (void), {
         }
     });
 });
+
+/* The page's full screen, followed once a frame (below). */
+static void wasmFullScreenFollowPage(void);
+
+void wasmFrameWait(void) {
+  wasmFullScreenFollowPage();
+  wasmFrameWaitJs();
+}
 
 /* Turn the hidden-page tick on or off for a network game. A network game
  * must keep running in a hidden page: voice sends and plays a frame every
@@ -1350,6 +1358,9 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
     keys.kiQuickPillbox = prefInt(k, "Quick Pillbox",  keys.kiQuickPillbox);
     keys.kiQuickMine    = prefInt(k, "Quick Mine",     keys.kiQuickMine);
     keys.kiPause        = prefInt(k, "Pause",          keys.kiPause);
+    keys.kiView3d       = prefInt(k, "3D View",            keys.kiView3d);
+    keys.kiView3dSlideUp   = prefInt(k, "3D View Slide Up",   keys.kiView3dSlideUp);
+    keys.kiView3dSlideDown = prefInt(k, "3D View Slide Down", keys.kiView3dSlideDown);
     keys.kiPing[0]      = prefInt(k, "Ping 1",         keys.kiPing[0]);
     keys.kiPing[1]      = prefInt(k, "Ping 2",         keys.kiPing[1]);
     keys.kiPing[2]      = prefInt(k, "Ping 3",         keys.kiPing[2]);
@@ -1517,19 +1528,70 @@ void windowSetMasterVolume(int pct) {
   voiceSetMasterVolume((float)pct / 100.0f);
 }
 
+/* Full screen through the browser's Fullscreen API, on the whole page rather
+ * than on SDL's canvas: the 3D view's picture is a second canvas under
+ * SDL's (webgpu_page.c), and only the element sent full screen and what is
+ * inside it are shown, so SDL's own way (its canvas alone) would leave the
+ * 3D picture out. With the page full screen the browser window simply grows
+ * to the screen: SDL's page-filling canvas follows it as it follows any
+ * resize, and the 3D canvas follows SDL's. The request needs the player's
+ * gesture, which the browser counts for a few seconds after a click or a
+ * key, so a request from the frame that handles the click still has it.
+ * Module.wbFullScreen.asked is set until the browser has answered. */
+EM_JS(void, wasmPageFullScreenJs, (int on), {
+  var d = document, el = d.documentElement;
+  var state = Module.wbFullScreen || (Module.wbFullScreen = {asked: false});
+  if (on) {
+    if (d.fullscreenElement === el || !el.requestFullscreen) return;
+    state.asked = true;
+    el.requestFullscreen({navigationUI: "hide"})
+        .catch(function(e) { console.warn("[fullscreen] refused: " + e); })
+        .finally(function() { state.asked = false; });
+  } else if (d.fullscreenElement && d.exitFullscreen) {
+    state.asked = true;
+    d.exitFullscreen()
+        .catch(function() {})
+        .finally(function() { state.asked = false; });
+  }
+});
+
+/* 1 when the page is full screen, 0 when not, -1 while a request is being
+   answered. */
+EM_JS(int, wasmPageFullScreenStateJs, (void), {
+  if (Module.wbFullScreen && Module.wbFullScreen.asked) return -1;
+  return document.fullscreenElement ? 1 : 0;
+});
+
+/* Once a frame: SDL's window flag and the app's full screen flag brought in
+   line with the page, however its full screen came or went (the player's
+   Esc or F11, or a request the browser refused). SDL is told only once the
+   page already is as asked, so it finds its own full screen already there
+   and asks the browser for nothing itself; its window event then sets the
+   app's flag and saves it, as on the desktop (sdl3imgui.cpp). */
+static void wasmFullScreenFollowPage(void) {
+  SDL_Window *win = sdl3DrawGetWindow();
+  int page = wasmPageFullScreenStateJs();
+  if (win == NULL || page < 0) return;
+  bool sdlFull = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
+  if (sdlFull != (page == 1)) {
+    SDL_SetWindowFullscreen(win, page == 1);
+  } else if ((bool)gameFrontFullScreen != (page == 1)) {
+    /* Asked for and refused: the flag goes back to what the page is. */
+    gameFrontFullScreen = (page == 1);
+    gameFrontSaveCurrentPrefs();
+  }
+}
+
 /* Full screen from the screens outside a game. Here for the same reason as
  * the setters below: the welcome, lobby and settings dialogs are shared and
- * call this, and winbolo.c's copy is not part of this build. SDL maps it onto
- * the browser's Fullscreen API, which needs a user gesture — every call site
- * is inside a click handler, so that holds. No SDL_SyncWindow: the desktop
- * copy waits because Wayland and X11 apply the change asynchronously under a
- * dialog that is about to read the window position, and neither applies. */
+ * call this, and winbolo.c's copy is not part of this build. The page goes
+ * full screen (wasmPageFullScreenJs) and SDL's window follows it
+ * (wasmFullScreenFollowPage). No SDL_SyncWindow: the desktop copy waits
+ * because Wayland and X11 apply the change asynchronously under a dialog
+ * that is about to read the window position, and neither applies. */
 void windowFullScreenChoose(bool on) {
   gameFrontFullScreen = on;
-  SDL_Window *win = sdl3DrawGetWindow();
-  if (win) {
-    SDL_SetWindowFullscreen(win, on);
-  }
+  wasmPageFullScreenJs(on ? 1 : 0);
   gameFrontSaveCurrentPrefs();
 }
 

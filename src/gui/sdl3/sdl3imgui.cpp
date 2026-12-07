@@ -92,6 +92,13 @@ extern "C" {
 #include "scene3d_photo.h"
 #include "skin_turntable_3d.h"  /* the Settings panel's skin turntable */
 #include "../../logviewer/game_view3d.h"  /* lv_view3dHandoverBack */
+#elif defined(__EMSCRIPTEN__)
+extern "C" {
+#include "../../wasm/web3d.h"  /* web3dShowing: what full screen does */
+}
+/* The marks over the web client's 3D picture and its preparation bar. */
+#include "scene3d/scene3d_view.h"
+#include "scene3d/scene3d_prep.h"
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
 #include "settings_shortcut.h"  /* the Settings key, Ctrl+comma / Cmd+comma */
@@ -1686,6 +1693,15 @@ static bool fullScreenFlagIsMapChoice(SDL_Window *win) {
  * window, or nothing. Shared by Alt+Enter, the macOS Window menu and the
  * in-game Settings tick, so all three follow one rule. */
 static FullScreenKeyAction fullScreenActionNow(ClientSim *cs) {
+#if defined(__EMSCRIPTEN__)
+    /* The web's 3D view is drawn in the classic view's place, and the map
+       coming up over the window takes its place: with it showing in a game,
+       full screen is the page's own, which carries the 3D view's canvas with
+       the game's (src/wasm/main_wasm.c). */
+    if (cs != nullptr && clientSimIsRunning(cs) && web3dShowing()) {
+        return FULLSCREEN_KEY_WINDOW;
+    }
+#endif
 #if BOLO_MOBILE
     const bool windowOwnsFlag = false;
 #else
@@ -2174,6 +2190,11 @@ static Uint64 s_view3dPrepFadeFrom = 0;
 static float  s_view3dPrepProgress = 0.0f;
 static int    s_view3dPrepStep     = 0;
 
+#endif /* WINBOLO_SCENE3D */
+
+/* The preparation's words and colours and its slim bar (view3dPrepBarDraw),
+ * drawn by the desktop and by the web client's 3D view alike. */
+#if defined(WINBOLO_SCENE3D) || defined(__EMSCRIPTEN__)
 static const char *view3dPrepStepText(int step) {
     switch (step) {
     case SCENE3D_PREP_PIPELINES: return langGetText(STR_VIEW3D_PREP_PIPELINES);
@@ -2190,6 +2211,91 @@ static ImU32 view3dPrepColour(ImGuiCol which, float alpha) {
     c.w *= alpha;
     return ImGui::ColorConvertFloat4ToU32(c);
 }
+
+/* The slim bar itself, on dl, across the top middle of left to right, below
+ * top (view3dPrepBarDraw). */
+static void view3dPrepBarDrawAt(ImDrawList *dl, float alpha, int step,
+                                float progress, float left, float right,
+                                float top) {
+    ImGuiIO &io = ImGui::GetIO();
+    if (io.DisplaySize.x < 1.0f || io.DisplaySize.y < 1.0f) return;
+    const float s = dialogComputeScale((int)io.DisplaySize.x,
+                                       (int)io.DisplaySize.y);
+    ImFont *face = ImGui::GetFont();
+    const float font = ImGui::GetFontSize();
+    const char *title = langGetText(STR_VIEW3D_PREP_TITLE);
+    const char *what = view3dPrepStepText(step);
+    const ImVec2 titleExt = face->CalcTextSizeA(font, FLT_MAX, 0.0f, title);
+    const ImVec2 whatExt = face->CalcTextSizeA(font, FLT_MAX, 0.0f, what);
+    const float pad = SDL_floorf(8.0f * s);
+    const float gap = SDL_floorf(14.0f * s);
+    const float margin = SDL_floorf(8.0f * s);
+    const float barH = SDL_max(3.0f, SDL_floorf(4.0f * s));
+    const float lineGap = SDL_floorf(5.0f * s);
+    /* As wide as its line needs, at least 280 and at most 520 (at the
+       window's scale), and never wider than the clear part of the top. */
+    float width = titleExt.x + gap + whatExt.x + pad * 2.0f;
+    width = SDL_max(width, 280.0f * s);
+    width = SDL_min(width, 520.0f * s);
+    width = SDL_min(width, right - left - margin * 2.0f);
+    if (width < 40.0f) return;
+    width = SDL_ceilf(width);
+    /* Where the line does not fit (the Deck's larger text over its narrower
+       view), the step goes on a line of its own under the title. */
+    const bool twoLines = titleExt.x + gap + whatExt.x + pad * 2.0f > width;
+    const float textH = twoLines ? titleExt.y + whatExt.y
+                                 : SDL_max(titleExt.y, whatExt.y);
+    const float height = pad + textH + lineGap + barH + pad;
+    const ImVec2 p0(SDL_floorf((left + right - width) * 0.5f),
+                    SDL_floorf(top + margin));
+    const ImVec2 p1(p0.x + width, p0.y + height);
+    const float round = SDL_floorf(5.0f * s);
+    dl->AddRectFilled(p0, p1, view3dPrepColour(ImGuiCol_WindowBg, 0.9f * alpha),
+                      round);
+    dl->AddRect(p0, p1, view3dPrepColour(ImGuiCol_Border, alpha), round);
+    /* The line, clipped to the panel where the window is narrow. */
+    dl->PushClipRect(ImVec2(p0.x + pad, p0.y), ImVec2(p1.x - pad, p1.y), true);
+    const float y = p0.y + pad;
+    dl->AddText(face, font, ImVec2(p0.x + pad, y),
+                view3dPrepColour(ImGuiCol_Text, alpha), title);
+    const ImVec2 whatAt = twoLines
+                              ? ImVec2(p0.x + pad, y + titleExt.y)
+                              : ImVec2(p0.x + pad + titleExt.x + gap, y);
+    dl->AddText(face, font, whatAt,
+                view3dPrepColour(ImGuiCol_Text, 0.62f * alpha), what);
+    dl->PopClipRect();
+    /* The bar: the theme's frame for the track, its check mark's blue for
+       what is done. */
+    const ImVec2 b0(p0.x + pad, y + textH + lineGap);
+    const ImVec2 b1(p1.x - pad, b0.y + barH);
+    const float barRound = barH * 0.5f;
+    dl->AddRectFilled(b0, b1, view3dPrepColour(ImGuiCol_FrameBg, alpha),
+                      barRound);
+    if (progress < 0.0f) progress = 0.0f;
+    if (progress > 1.0f) progress = 1.0f;
+    const float fillW = SDL_floorf((b1.x - b0.x) * progress);
+    if (fillW >= 1.0f) {
+        dl->AddRectFilled(b0, ImVec2(b0.x + SDL_max(fillW, barH), b1.y),
+                          view3dPrepColour(ImGuiCol_CheckMark, alpha),
+                          barRound);
+    }
+}
+
+#if defined(__EMSCRIPTEN__)
+/* The same bar over the web client's classic view while its 3D view is
+ * prepared (src/wasm/web3d.c), across the top middle of left to right. */
+extern "C" void sdl3ImguiView3dPrepBarDraw(void *drawList, float alpha,
+                                           int step, float progress,
+                                           float left, float right,
+                                           float top) {
+    if (drawList == nullptr) return;
+    view3dPrepBarDrawAt((ImDrawList *)drawList, alpha, step, progress, left,
+                        right, top);
+}
+#endif
+#endif /* WINBOLO_SCENE3D || __EMSCRIPTEN__ */
+
+#if defined(WINBOLO_SCENE3D)
 
 static void view3dPrepDraw(float alpha, int step, float progress) {
     ImGuiIO &io = ImGui::GetIO();
@@ -2326,72 +2432,11 @@ static bool view3dPrepBarRegion(float *left, float *right, float *top) {
  * as large as the window, which would hide it, so it goes over them. It
  * takes no input. */
 static void view3dPrepBarDraw(float alpha, int step, float progress) {
-    ImGuiIO &io = ImGui::GetIO();
-    if (io.DisplaySize.x < 1.0f || io.DisplaySize.y < 1.0f) return;
     float left = 0.0f, right = 0.0f, top = 0.0f;
     const bool inGame = view3dPrepBarRegion(&left, &right, &top);
-    const float s = dialogComputeScale((int)io.DisplaySize.x,
-                                       (int)io.DisplaySize.y);
-    ImFont *face = ImGui::GetFont();
-    const float font = ImGui::GetFontSize();
-    const char *title = langGetText(STR_VIEW3D_PREP_TITLE);
-    const char *what = view3dPrepStepText(step);
-    const ImVec2 titleExt = face->CalcTextSizeA(font, FLT_MAX, 0.0f, title);
-    const ImVec2 whatExt = face->CalcTextSizeA(font, FLT_MAX, 0.0f, what);
-    const float pad = SDL_floorf(8.0f * s);
-    const float gap = SDL_floorf(14.0f * s);
-    const float margin = SDL_floorf(8.0f * s);
-    const float barH = SDL_max(3.0f, SDL_floorf(4.0f * s));
-    const float lineGap = SDL_floorf(5.0f * s);
-    /* As wide as its line needs, at least 280 and at most 520 (at the
-       window's scale), and never wider than the clear part of the top. */
-    float width = titleExt.x + gap + whatExt.x + pad * 2.0f;
-    width = SDL_max(width, 280.0f * s);
-    width = SDL_min(width, 520.0f * s);
-    width = SDL_min(width, right - left - margin * 2.0f);
-    if (width < 40.0f) return;
-    width = SDL_ceilf(width);
-    /* Where the line does not fit (the Deck's larger text over its narrower
-       view), the step goes on a line of its own under the title. */
-    const bool twoLines = titleExt.x + gap + whatExt.x + pad * 2.0f > width;
-    const float textH = twoLines ? titleExt.y + whatExt.y
-                                 : SDL_max(titleExt.y, whatExt.y);
-    const float height = pad + textH + lineGap + barH + pad;
-    const ImVec2 p0(SDL_floorf((left + right - width) * 0.5f),
-                    SDL_floorf(top + margin));
-    const ImVec2 p1(p0.x + width, p0.y + height);
     ImDrawList *dl = inGame ? ImGui::GetBackgroundDrawList()
                             : ImGui::GetForegroundDrawList();
-    const float round = SDL_floorf(5.0f * s);
-    dl->AddRectFilled(p0, p1, view3dPrepColour(ImGuiCol_WindowBg, 0.9f * alpha),
-                      round);
-    dl->AddRect(p0, p1, view3dPrepColour(ImGuiCol_Border, alpha), round);
-    /* The line, clipped to the panel where the window is narrow. */
-    dl->PushClipRect(ImVec2(p0.x + pad, p0.y), ImVec2(p1.x - pad, p1.y), true);
-    const float y = p0.y + pad;
-    dl->AddText(face, font, ImVec2(p0.x + pad, y),
-                view3dPrepColour(ImGuiCol_Text, alpha), title);
-    const ImVec2 whatAt = twoLines
-                              ? ImVec2(p0.x + pad, y + titleExt.y)
-                              : ImVec2(p0.x + pad + titleExt.x + gap, y);
-    dl->AddText(face, font, whatAt,
-                view3dPrepColour(ImGuiCol_Text, 0.62f * alpha), what);
-    dl->PopClipRect();
-    /* The bar: the theme's frame for the track, its check mark's blue for
-       what is done. */
-    const ImVec2 b0(p0.x + pad, y + textH + lineGap);
-    const ImVec2 b1(p1.x - pad, b0.y + barH);
-    const float barRound = barH * 0.5f;
-    dl->AddRectFilled(b0, b1, view3dPrepColour(ImGuiCol_FrameBg, alpha),
-                      barRound);
-    if (progress < 0.0f) progress = 0.0f;
-    if (progress > 1.0f) progress = 1.0f;
-    const float fillW = SDL_floorf((b1.x - b0.x) * progress);
-    if (fillW >= 1.0f) {
-        dl->AddRectFilled(b0, ImVec2(b0.x + SDL_max(fillW, barH), b1.y),
-                          view3dPrepColour(ImGuiCol_CheckMark, alpha),
-                          barRound);
-    }
+    view3dPrepBarDrawAt(dl, alpha, step, progress, left, right, top);
 }
 
 /* What was drawn for the preparation in the last frame
@@ -2838,15 +2883,6 @@ static void view3dFrame(ClientSim *cs) {
     }
 }
 
-/* Text centred on a point with a dark edge, so it reads over any ground. */
-static void view3dText(ImDrawList *dl, float cx, float cy, ImU32 colour,
-                       const char *text) {
-    ImVec2 size = ImGui::CalcTextSize(text);
-    ImVec2 pos(SDL_floorf(cx - size.x * 0.5f), SDL_floorf(cy - size.y * 0.5f));
-    dl->AddText(ImVec2(pos.x + 1.0f, pos.y + 1.0f), IM_COL32(0, 0, 0, 220), text);
-    dl->AddText(pos, colour, text);
-}
-
 /* Draws the corner map's picture for this frame, before the ImGui frame is
  * built: the target switch belongs between whole draws and not in the middle
  * of a draw list. Drawn on the main renderer from the snapshot the 3D scene
@@ -3085,6 +3121,60 @@ static void view3dInsetDraw(ImDrawList *dl, float left, float top, float size,
     }
 }
 
+#endif /* WINBOLO_SCENE3D */
+
+/* The marks over the 3D scene, drawn with ImGui over the picture: by the
+ * desktop over its own view, and by the web client (src/wasm/web3d.c) over
+ * the one it draws on its WebGPU canvas, through sdl3ImguiView3dMarksDraw. */
+#if defined(WINBOLO_SCENE3D) || defined(__EMSCRIPTEN__)
+/* Text centred on a point with a dark edge, so it reads over any ground. */
+static void view3dText(ImDrawList *dl, float cx, float cy, ImU32 colour,
+                       const char *text) {
+    ImVec2 size = ImGui::CalcTextSize(text);
+    ImVec2 pos(SDL_floorf(cx - size.x * 0.5f), SDL_floorf(cy - size.y * 0.5f));
+    dl->AddText(ImVec2(pos.x + 1.0f, pos.y + 1.0f), IM_COL32(0, 0, 0, 220), text);
+    dl->AddText(pos, colour, text);
+}
+
+/* The window's pixels to one of the picture's: 1 on the desktop, where the
+ * picture is drawn at the window's size; less on the web, where it is drawn
+ * at the screen's own pixels (sdl3ImguiView3dMarksDraw). What the view says
+ * of where things are in its picture is multiplied by it. */
+static float s_view3dPicScale = 1.0f;
+
+/* scene3dViewProject and scene3dViewNumberPoint in the window's pixels. */
+static bool view3dProject(const Scene3dView *view, float mapX, float mapY,
+                          float lift, float *sx, float *sy) {
+    bool in = scene3dViewProject(view, mapX, mapY, lift, sx, sy);
+    *sx *= s_view3dPicScale;
+    *sy *= s_view3dPicScale;
+    return in;
+}
+
+static bool view3dNumberPoint(const Scene3dView *view, float mapX, float mapY,
+                              float *sx, float *sy) {
+    bool in = scene3dViewNumberPoint(view, mapX, mapY, sx, sy);
+    *sx *= s_view3dPicScale;
+    *sy *= s_view3dPicScale;
+    return in;
+}
+
+/* The tanks the last render drew, with their places in the window's
+ * pixels: the view's own list where the two are the same. */
+static const Scene3dViewTank *view3dTanks(const Scene3dView *view, int *count) {
+    *count = scene3dViewTankCount(view);
+    const Scene3dViewTank *tanks = scene3dViewTanks(view);
+    if (s_view3dPicScale == 1.0f || tanks == nullptr) return tanks;
+    static Scene3dViewTank scaled[MAX_TANKS];
+    if (*count > MAX_TANKS) *count = MAX_TANKS;
+    for (int i = 0; i < *count; i++) {
+        scaled[i] = tanks[i];
+        scaled[i].x *= s_view3dPicScale;
+        scaled[i].y *= s_view3dPicScale;
+    }
+    return scaled;
+}
+
 /* How far inside the scene's edge an arrow sits, the most arrows drawn at
  * once, and how far away a pillbox or base may be and still get one, in
  * squares. */
@@ -3133,7 +3223,7 @@ static void view3dEdgeArrow(ImDrawList *dl, const Scene3dView *view, float rx,
                             float mapX, float mapY, ImU32 colour,
                             const char *text) {
     float sx = 0.0f, sy = 0.0f;
-    if (scene3dViewProject(view, mapX, mapY, 0.4f, &sx, &sy) && sx >= 0.0f &&
+    if (view3dProject(view, mapX, mapY, 0.4f, &sx, &sy) && sx >= 0.0f &&
         sy >= 0.0f && sx <= rw && sy <= rh &&
         !view3dUnderPanel(sx, sy, 0, VIEW3D_PANELS - 1)) {
         return;
@@ -3321,8 +3411,8 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
     }
     clientMutexRelease();
 
-    int tankCount = scene3dViewTankCount(view);
-    const Scene3dViewTank *tanks = scene3dViewTanks(view);
+    int tankCount = 0;
+    const Scene3dViewTank *tanks = view3dTanks(view, &tankCount);
 
     s_view3dOwnTankShown = false;
     for (int i = 0; i < tankCount; i++) {
@@ -3386,7 +3476,7 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
         const Scene3dViewPill *pills = scene3dViewPills(view);
         for (int i = 0; i < pillCount; i++) {
             float px = 0.0f, py = 0.0f;
-            if (!scene3dViewNumberPoint(view, pills[i].mapX, pills[i].mapY, &px, &py)) continue;
+            if (!view3dNumberPoint(view, pills[i].mapX, pills[i].mapY, &px, &py)) continue;
             if (px < 0.0f || py < 0.0f || px > rw || py > rh) continue;
             if (view3dUnderPanel(px, py, 0, VIEW3D_PANELS - 1)) continue;
             view3dBar(dl, SDL_floorf(rx + px - VIEW3D_PILL_BAR_W * 0.5f),
@@ -3409,7 +3499,7 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
     }
 
     float nx = 0.0f, ny = 0.0f;
-    if (stockShown && scene3dViewNumberPoint(view, stockX, stockY, &nx, &ny)) {
+    if (stockShown && view3dNumberPoint(view, stockX, stockY, &nx, &ny)) {
         float uv[3][4];
         SDL_Texture *icon[3];
         int iconW = 0, iconH = 0;
@@ -3427,7 +3517,7 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
            far it reaches from there, taken as the height of its number over
            the ground, never less than 16 pixels. */
         float gx = nx, gy = ny;
-        scene3dViewProject(view, stockX, stockY, 0.0f, &gx, &gy);
+        view3dProject(view, stockX, stockY, 0.0f, &gx, &gy);
         float reach = gy - ny > 16.0f ? gy - ny : 16.0f;
         /* The player's own tank, when it is in the picture: from a little
            over its name point down to its foot, and 1.2 times as wide as it
@@ -3439,7 +3529,7 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
             if (t->relation != SCENE3D_VIEW_TANK_SELF || !t->inView) continue;
             float tx = 0.0f, ty = 0.0f;
             float tall = 16.0f;
-            if (scene3dViewProject(view, t->mapX, t->mapY, 0.0f, &tx, &ty) &&
+            if (view3dProject(view, t->mapX, t->mapY, 0.0f, &tx, &ty) &&
                 ty - t->y > tall) {
                 tall = ty - t->y;
             }
@@ -3513,7 +3603,7 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
            on the boards round one he is building, a pointer at a man's
            height over the ground would be drawn over him. */
         float lift = 0.75f + scene3dViewBuilderLift(view, builderX, builderY);
-        if (scene3dViewProject(view, builderX, builderY, lift, &sx, &sy) &&
+        if (view3dProject(view, builderX, builderY, lift, &sx, &sy) &&
             sx >= 0.0f && sy >= 0.0f && sx <= rw && sy <= rh &&
             !view3dUnderPanel(sx, sy, 0, VIEW3D_PANELS - 1)) {
             /* A pointer that bobs over the builder's head. */
@@ -3634,6 +3724,31 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
     }
 }
 
+#if defined(__EMSCRIPTEN__)
+/* The web client's marks over its 3D picture, at (rx, ry) by (rw, rh) in the
+ * window, which the picture fills at picScale of the window's pixels to one
+ * of its own. There are no panels over the web's picture, so all of it is
+ * clear. The keys note (view3dHint) is the desktop's alone: it names the
+ * camera's moves off the tank and the look round, which the web's view does
+ * not have. */
+extern "C" void sdl3ImguiView3dMarksDraw(void *drawList, ClientSim *cs,
+                                         const Scene3dView *view, float rx,
+                                         float ry, float rw, float rh,
+                                         float picScale) {
+    ImDrawList *dl = (ImDrawList *)drawList;
+    if (dl == nullptr || view == nullptr) return;
+    const float clear[4] = { 0.0f, 0.0f, rw, rh };
+    s_view3dPicScale = picScale > 0.0f ? picScale : 1.0f;
+    dl->PushClipRect(ImVec2(rx, ry), ImVec2(rx + rw, ry + rh), true);
+    view3dHud(cs, dl, view, rx, ry, rw, rh, clear);
+    dl->PopClipRect();
+    s_view3dPicScale = 1.0f;
+}
+#endif
+
+#endif /* WINBOLO_SCENE3D || __EMSCRIPTEN__ */
+
+#if defined(WINBOLO_SCENE3D)
 /* The build strip over the 3D scene, in the view's own style where the
  * classic view has its slice of the classic frame: each build item on a dark
  * see-through plate of its own, at the rect the layout gives the item, with a
@@ -12211,7 +12326,7 @@ static void renderSettingsPanel(ClientSim *cs) {
     present[STAB_DISPLAY]  = true;
     /* The 3D view's settings, wherever the 3D view is built; the touch layout
        has no 3D view to set. */
-#if defined(WINBOLO_SCENE3D)
+#if IMGUI_SETTINGS_3D_TAB
     present[STAB_3D]       = !uiModeIsTablet();
 #else
     present[STAB_3D]       = false;
@@ -12278,7 +12393,7 @@ static void renderSettingsPanel(ClientSim *cs) {
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
-#if defined(WINBOLO_SCENE3D)
+#if IMGUI_SETTINGS_3D_TAB
         if (present[STAB_3D] &&
             ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_3D), nullptr,
                 s_igForceTab == STAB_3D ? ImGuiTabItemFlags_SetSelected : 0)) {

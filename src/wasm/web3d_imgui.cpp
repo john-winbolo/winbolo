@@ -9,98 +9,35 @@
  * Purpose:
  *   What the web client's 3D view (web3d.c) draws with
  *   ImGui over its picture: the bar of how far its
- *   preparation has got, as the desktop draws it
- *   (sdl3imgui.cpp, which the web build compiles without
- *   the 3D view), and the view's outlines and labels. Drawn
+ *   preparation has got and the marks over the picture,
+ *   both drawn by the desktop's code (sdl3imgui.cpp), and
+ *   the view's outlines and labels. Drawn
  *   on the background list at the start of each interface
  *   frame, so every window and menu stays over them.
  *********************************************************/
 
 #include <SDL3/SDL.h>
-#include <float.h>
 
 #include "imgui.h"
 #include "imgui_internal.h" /* ImGuiContextHook */
 
 extern "C" {
 #include "web3d.h"
-#include "../gui/lang.h"
-#include "../gui/sdl3/scene3d/scene3d_prep.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 }
-#include "../gui/sdl3/dialogs/imgui_dialog_utils.h"
 
 static bool s_hooked;
 
-static const char *stepText(int step) {
-  switch (step) {
-  case SCENE3D_PREP_PIPELINES: return langGetText(STR_VIEW3D_PREP_PIPELINES);
-  case SCENE3D_PREP_MODELS:    return langGetText(STR_VIEW3D_PREP_MODELS);
-  case SCENE3D_PREP_IMAGES:    return langGetText(STR_VIEW3D_PREP_IMAGES);
-  case SCENE3D_PREP_GROUND:    return langGetText(STR_VIEW3D_PREP_GROUND);
-  default:                     return "";
-  }
-}
-
-/* A colour of the theme at alpha times its own. */
-static ImU32 themeColour(ImGuiCol which, float alpha) {
-  ImVec4 c = ImGui::GetStyle().Colors[which];
-  c.w *= alpha;
-  return ImGui::ColorConvertFloat4ToU32(c);
-}
-
-/* The desktop's slim bar (view3dPrepBarDraw), across the top middle of the
-   view's place. */
-static void drawBar(ImDrawList *dl, float alpha, int step, float progress,
-                    const SDL_FRect &place) {
-  ImGuiIO &io = ImGui::GetIO();
-  if (io.DisplaySize.x < 1.0f || io.DisplaySize.y < 1.0f) return;
-  const float left = place.x, right = place.x + place.w, top = place.y;
-  const float s = dialogComputeScale((int)io.DisplaySize.x, (int)io.DisplaySize.y);
-  ImFont *face = ImGui::GetFont();
-  const float font = ImGui::GetFontSize();
-  const char *title = langGetText(STR_VIEW3D_PREP_TITLE);
-  const char *what = stepText(step);
-  const ImVec2 titleExt = face->CalcTextSizeA(font, FLT_MAX, 0.0f, title);
-  const ImVec2 whatExt = face->CalcTextSizeA(font, FLT_MAX, 0.0f, what);
-  const float pad = SDL_floorf(8.0f * s);
-  const float gap = SDL_floorf(14.0f * s);
-  const float margin = SDL_floorf(8.0f * s);
-  const float barH = SDL_max(3.0f, SDL_floorf(4.0f * s));
-  const float lineGap = SDL_floorf(5.0f * s);
-  float width = titleExt.x + gap + whatExt.x + pad * 2.0f;
-  width = SDL_max(width, 280.0f * s);
-  width = SDL_min(width, 520.0f * s);
-  width = SDL_min(width, right - left - margin * 2.0f);
-  if (width < 40.0f) return;
-  width = SDL_ceilf(width);
-  const bool twoLines = titleExt.x + gap + whatExt.x + pad * 2.0f > width;
-  const float textH = twoLines ? titleExt.y + whatExt.y : SDL_max(titleExt.y, whatExt.y);
-  const float height = pad + textH + lineGap + barH + pad;
-  const ImVec2 p0(SDL_floorf((left + right - width) * 0.5f), SDL_floorf(top + margin));
-  const ImVec2 p1(p0.x + width, p0.y + height);
-  const float round = SDL_floorf(5.0f * s);
-  dl->AddRectFilled(p0, p1, themeColour(ImGuiCol_WindowBg, 0.9f * alpha), round);
-  dl->AddRect(p0, p1, themeColour(ImGuiCol_Border, alpha), round);
-  dl->PushClipRect(ImVec2(p0.x + pad, p0.y), ImVec2(p1.x - pad, p1.y), true);
-  const float y = p0.y + pad;
-  dl->AddText(face, font, ImVec2(p0.x + pad, y), themeColour(ImGuiCol_Text, alpha), title);
-  const ImVec2 whatAt = twoLines ? ImVec2(p0.x + pad, y + titleExt.y)
-                                 : ImVec2(p0.x + pad + titleExt.x + gap, y);
-  dl->AddText(face, font, whatAt, themeColour(ImGuiCol_Text, 0.62f * alpha), what);
-  dl->PopClipRect();
-  const ImVec2 b0(p0.x + pad, y + textH + lineGap);
-  const ImVec2 b1(p1.x - pad, b0.y + barH);
-  const float barRound = barH * 0.5f;
-  dl->AddRectFilled(b0, b1, themeColour(ImGuiCol_FrameBg, alpha), barRound);
-  if (progress < 0.0f) progress = 0.0f;
-  if (progress > 1.0f) progress = 1.0f;
-  const float fillW = SDL_floorf((b1.x - b0.x) * progress);
-  if (fillW >= 1.0f) {
-    dl->AddRectFilled(b0, ImVec2(b0.x + SDL_max(fillW, barH), b1.y),
-                      themeColour(ImGuiCol_CheckMark, alpha), barRound);
-  }
-}
+/* Drawn by the desktop's code, which the web build compiles for them
+   (sdl3imgui.cpp): the preparation's slim bar and the marks over the
+   picture (the armour bar, the arrows, the builder's marker and the bars
+   over pillboxes and bases). */
+extern "C" void sdl3ImguiView3dPrepBarDraw(void *drawList, float alpha, int step,
+                                           float progress, float left, float right,
+                                           float top);
+extern "C" void sdl3ImguiView3dMarksDraw(void *drawList, ClientSim *cs,
+                                         const Scene3dView *view, float rx, float ry,
+                                         float rw, float rh, float picScale);
 
 static void shadowedText(ImDrawList *dl, float cx, float cy, ImU32 colour, const char *text) {
   ImVec2 size = ImGui::CalcTextSize(text);
@@ -169,6 +106,7 @@ static void drawOverlays(ImDrawList *dl) {
     shadowedText(dl, x, y, colour, l->text);
   }
   dl->PopClipRect();
+  sdl3ImguiView3dMarksDraw(dl, web3dOverlaySim(), view, r.x, r.y, r.w, r.h, kx);
 }
 
 static void frameBegun(ImGuiContext *ctx, ImGuiContextHook *hook) {
@@ -179,7 +117,9 @@ static void frameBegun(ImGuiContext *ctx, ImGuiContextHook *hook) {
   float alpha = 1.0f, progress = 0.0f;
   int step = 0;
   SDL_FRect place;
-  if (web3dBar(&alpha, &step, &progress, &place)) drawBar(dl, alpha, step, progress, place);
+  if (web3dBar(&alpha, &step, &progress, &place)) {
+    sdl3ImguiView3dPrepBarDraw(dl, alpha, step, progress, place.x, place.x + place.w, place.y);
+  }
 }
 
 extern "C" void web3dImguiFrame(void) {

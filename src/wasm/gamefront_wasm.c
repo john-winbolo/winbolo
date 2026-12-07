@@ -58,6 +58,8 @@
 #include "../gui/sdl3/build_cursor.h"
 #include "../gui/voice.h"
 #include "../common/prefs.h"
+#include "../gui/sdl3/view3d_detail.h"
+#include "../gui/sdl3/skin_source.h"  /* the skin's blurs, view3d_prefs.inc */
 #include "cJSON.h"
 #include "gamefront_wasm.h"
 
@@ -202,6 +204,10 @@ float gameFrontOverviewZoom = 1.0f;
 bool  gameFrontOverviewFollow = TRUE;
 bool  gameFrontShowMapOverview = FALSE;
 bool  gameFrontFullScreen = FALSE;
+
+/* The 3D view's settings, their values until changed and their keys in the
+   WINDOW section, shared with the desktop's gamefront.c. */
+#include "../gui/sdl3/view3d_prefs.inc"
 
 /* Scenario panel position, size and two opacities (-1 = never moved/resized/set;
  * [WINDOW] section on desktop). The wasm build never persists window
@@ -353,6 +359,9 @@ static void gameFrontSetDefaultKeys(keyItems *keys) {
   keys->kiPushToTalk   = DEFAULT_PUSHTOTALK;
   keys->kiMuteMic      = DEFAULT_MUTEMIC;
   keys->kiPause        = DEFAULT_PAUSE;
+  keys->kiView3d          = DEFAULT_VIEW3D;
+  keys->kiView3dSlideUp   = DEFAULT_VIEW3D_SLIDE_UP;
+  keys->kiView3dSlideDown = DEFAULT_VIEW3D_SLIDE_DOWN;
   keys->kiFrameGraph   = 0;  /* no frame-time graph in the web client */
   /* Smart-ping chord slots. The web client runs the same pie menu as the
      desktop (ping_overlay.cpp is in the wasm build and shared sdl3imgui.cpp
@@ -578,6 +587,20 @@ bool gameFrontWasmSetup(keyItems *keys) {
    * their synced settings) are applied afterwards by wasmApplyJoinPrefs, and
    * no game start seeds them again, so they last for the page. */
   gameFrontSetDefaultKeys(keys);
+
+  /* The 3D view's settings, from the page's preferences document. A player
+     who has never chosen a 3D quality gets Low here (the desktop's Medium is
+     too much for most browsers); never chosen, it is not written, as on the
+     desktop. */
+  gameFrontView3dPrefsRead();
+  {
+    View3dQuality q;
+    gameFrontView3dQualityGet(&q);
+    if (!q.chosen) {
+      q.choice = SCENE3D_PRESET_LOW;
+      gameFrontView3dQualityPut(&q);
+    }
+  }
 
   langSetup();
   /* The browser's language, as a fresh desktop install picks it
@@ -1702,6 +1725,14 @@ void gameFrontPutPrefs(keyItems *keys) {
   wasmPrefsSetFloat("VOICE", "Mic Gain",     voiceGetMicGain());
   wasmPrefsSetFloat("VOICE", "Voice Volume", voiceGetOutputVolume());
   wasmPrefsSetBool("VOICE", "Tank Icons", windowGetShowTankMicIcons());
+
+  /* The 3D view's own keys and settings, as the desktop writes them. The
+     WINDOW section stays on this device (prefs.c): it is neither sent to
+     WinBolo.net nor taken from it, so a snapshot leaves it out. */
+  wasmPrefsSetInt("KEYS", "3D View",            keys->kiView3d);
+  wasmPrefsSetInt("KEYS", "3D View Slide Up",   keys->kiView3dSlideUp);
+  wasmPrefsSetInt("KEYS", "3D View Slide Down", keys->kiView3dSlideDown);
+  if (s_wasmPrefsRecord == NULL) gameFrontView3dPrefsWrite();
 }
 
 /* Write the current settings, with the key bindings the game holds. */

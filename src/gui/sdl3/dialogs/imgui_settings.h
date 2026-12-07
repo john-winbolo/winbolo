@@ -77,7 +77,15 @@ typedef struct SettingsRenderCtx {
  * pick via ctx->wantSkinReload. */
 void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx);
 
-#if defined(WINBOLO_SCENE3D)
+/* The 3D tab is offered wherever there is a 3D view to set: the desktop's
+ * 3D build and the web client (src/wasm/web3d.c). */
+#if defined(WINBOLO_SCENE3D) || defined(__EMSCRIPTEN__)
+#define IMGUI_SETTINGS_3D_TAB 1
+#else
+#define IMGUI_SETTINGS_3D_TAB 0
+#endif
+
+#if IMGUI_SETTINGS_3D_TAB
 /* Render the shared 3D (Experimental) tab: the 3D view's quality and a plain
  * list of the skins by name at the top, then the rest of the 3D view's
  * settings under headings.  Each setting applies and is saved as it is

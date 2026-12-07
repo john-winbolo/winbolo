@@ -23,9 +23,10 @@
  *     game         the 3D view on from the first game, as if
  *                   the key had been pressed
  *   The value may also hold, anywhere in it: medium or high
- *   for that quality (Low otherwise); tiles for the ground
- *   from the classic tiles; msaa1 for one sample a pixel
- *   rather than four; debug for every line of the GPU layer.
+ *   for that quality (the player's, from Settings, 3D,
+ *   otherwise); tiles for the ground from the classic tiles;
+ *   msaa1 for one sample a pixel rather than four; debug for
+ *   every line of the GPU layer.
  *   So ?gpu3d=game:medium:tiles, or ?gpu3d=opt:high for the
  *   key to switch to High.
  *   Lines go to the console and to /__gpu3d/log; the end to
@@ -66,6 +67,8 @@
 #include "../gui/sdl3/scene3d/scene3d_prep.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/scene3d_skin_host.h"
+#include "../gui/sdl3/view3d_detail.h"
+#include "../gui/sdl3/view3d_setting.h"
 #include "sdl_gpu_web_internal.h"
 #include "webgpu_page.h"
 
@@ -262,7 +265,10 @@ static bool s_inGame;       /* a game frame since the last web3dFrame */
 static bool s_inGameLast;   /* ... and before that one */
 static bool s_switchPressed;
 static bool s_watching;     /* the switch's event watch is in */
-static int s_quality = SCENE3D_VIEW_QUALITY_LOW;
+/* A quality or ground the page's address asks for (?gpu3d=...:medium,
+   :high, :tiles), over the player's settings; -1 for none. */
+static int s_qualityForced = -1;
+static int s_tilesForced = -1;
 /* Samples a pixel, at every quality: four (WebGPU has one or four). At one
    the view also makes the pipelines that only the Ultra quality draws with
    (distances as full floats, which WebGPU allows at one sample only), and
@@ -270,7 +276,6 @@ static int s_quality = SCENE3D_VIEW_QUALITY_LOW;
    Edge, 22 s at a few frames a second, against 14 s at a full frame rate
    at four. ?gpu3d=game:msaa1 asks for one, for comparing. */
 static int s_samples = 4;
-static bool s_tiles;        /* the ground wears the classic tiles */
 static char s_why[256];     /* why the view cannot be had, or "" */
 static bool s_lost;         /* the device was lost: the switch asks again */
 
@@ -298,7 +303,11 @@ static SDL_Renderer *s_renderer;
 /* The camera the player moves: where it is between the chase position (0)
    and straight down (1), and its zoom. A game opens straight down, as the
    desktop's setting does unless changed. */
-static Scene3dFreeCam s_cam = {.slide = 1.0f, .zoom = 1.0f};
+/* The camera's slide and zoom are the player's 3D View Slide and Zoom
+   settings (gameFrontView3dSlide, gameFrontView3dZoom), saved a second
+   after they stop changing, as on the desktop. */
+static Uint64 s_camSaveAt;
+static bool s_camOpened;  /* the camera put where a game opens, this game */
 static int s_zoomSteps;          /* the wheel's notches since the last frame */
 static bool s_zoomInWas, s_zoomOutWas, s_slideUpWas;
 static Scene3dFreeCamRules s_rules;
@@ -351,10 +360,34 @@ static void logLines(void) {
 }
 
 static void web3dReadQuality(const char *setting) {
-  if (SDL_strstr(setting, "medium") != NULL) s_quality = SCENE3D_VIEW_QUALITY_MEDIUM;
-  if (SDL_strstr(setting, "high") != NULL) s_quality = SCENE3D_VIEW_QUALITY_HIGH;
+  if (SDL_strstr(setting, "medium") != NULL) s_qualityForced = SCENE3D_VIEW_QUALITY_MEDIUM;
+  if (SDL_strstr(setting, "high") != NULL) s_qualityForced = SCENE3D_VIEW_QUALITY_HIGH;
   if (SDL_strstr(setting, "msaa1") != NULL) s_samples = 1;
-  if (SDL_strstr(setting, "tiles") != NULL) s_tiles = true;
+  if (SDL_strstr(setting, "tiles") != NULL) s_tilesForced = 1;
+}
+
+/* The quality drawn: the player's (Settings, 3D), at most High, which is
+   the most the web offers; Ultra and Custom, which a preferences document
+   may hold, draw as High. */
+static int qualityNow(void) {
+  if (s_qualityForced >= 0) return s_qualityForced;
+  int q = gameFrontView3dQuality;
+  if (q < SCENE3D_VIEW_QUALITY_LOW) q = SCENE3D_VIEW_QUALITY_LOW;
+  if (q > SCENE3D_VIEW_QUALITY_HIGH) q = SCENE3D_VIEW_QUALITY_HIGH;
+  return q;
+}
+
+/* Whether the view is wanted, kept in the player's 3D View setting too
+   (view3d_prefs.inc), so the next game opens as this one is left. */
+static bool s_settingSeen;  /* the 3D View setting the view last followed */
+
+static void setWant(bool on) {
+  s_want = on;
+  s_settingSeen = on;
+  if ((bool)gameFrontView3d != on) {
+    gameFrontView3d = on;
+    gameFrontSaveCurrentPrefs();
+  }
 }
 
 static void hidePicture(void) {
@@ -396,6 +429,8 @@ static void cannot(ClientSim *cs, const char *fmt, ...) {
   SDL_vsnprintf(s_why, sizeof s_why, fmt, ap);
   va_end(ap);
   bool wanted = s_want;
+  /* The setting stays as the player left it, as on the desktop where the
+     view cannot be drawn: this browser cannot, another may. */
   s_want = false;
   teardown();
   if (wanted) tell(cs, s_why);
@@ -450,7 +485,7 @@ static void switchOn(ClientSim *cs) {
     return;
   }
   logLines();
-  s_want = true;
+  setWant(true);
   s_askedAt = nowMs();
   if (scene3dPrepRunning(&s_prep)) {
     scene3dPrepSetWanted(&s_prep, true);
@@ -462,7 +497,7 @@ static void switchOn(ClientSim *cs) {
 }
 
 static void switchOff(void) {
-  s_want = false;
+  setWant(false);
   hidePicture();
   if (scene3dPrepRunning(&s_prep)) {
     /* The preparing goes on quietly, so the next press is instant. */
@@ -692,7 +727,30 @@ static void cameraInput(void) {
   }
   in.zoomSteps = s_zoomSteps;
   s_zoomSteps = 0;
-  (void)scene3dFreeCamApply(&s_cam, camRules(), &in);
+  if (!s_camOpened) {
+    /* The first 3D frame of a game: the camera goes where the setting
+       says a game opens, and stays the player's to move after that. */
+    s_camOpened = true;
+    if (gameFrontView3dOpen == VIEW3D_OPEN_CHASE) {
+      gameFrontView3dSlide = 0.0f;
+    } else if (gameFrontView3dOpen == VIEW3D_OPEN_TOP_DOWN) {
+      gameFrontView3dSlide = 1.0f;
+    }
+  }
+  Scene3dFreeCam cam;
+  SDL_zero(cam);
+  cam.slide = gameFrontView3dSlide;
+  cam.zoom = gameFrontView3dZoom;
+  (void)scene3dFreeCamApply(&cam, camRules(), &in);
+  Uint64 nowMsTicks = SDL_GetTicks();
+  if (cam.slide != gameFrontView3dSlide || cam.zoom != gameFrontView3dZoom) {
+    gameFrontView3dSlide = cam.slide;
+    gameFrontView3dZoom = cam.zoom;
+    s_camSaveAt = nowMsTicks + 1000;
+  } else if (s_camSaveAt != 0 && nowMsTicks >= s_camSaveAt) {
+    s_camSaveAt = 0;
+    gameFrontSaveCurrentPrefs();
+  }
 }
 
 /* The tile sheet the classic view draws from, for the ground's tiles,
@@ -733,7 +791,9 @@ static void feedTankPictures(void) {
   static const uint8_t backing[3] = {SCENE3D_PAL_TANK_FLAG_BACKING};
   for (int i = 0; i < MAX_TANKS; i++) {
     char want[3] = "";
-    if (sdl3ImguiPlayerIsBot((unsigned char)i)) {
+    if (!gameFrontView3dTankFlags) {
+      /* The setting is off: every tank flies its pennant. */
+    } else if (sdl3ImguiPlayerIsBot((unsigned char)i)) {
       want[0] = sdl3ImguiPlayerIsAlly((unsigned char)i) ? '+' : '-';
     } else {
       sdl3ImguiPlayerCountry((unsigned char)i, want);
@@ -760,31 +820,41 @@ static void applySettings(void) {
   extern bool labelSelf;
   extern bool showPillLabels;
   extern bool showBaseLabels;
-  scene3dViewSetSlide(s_view, s_cam.slide);
-  scene3dViewSetZoom(s_view, scene3dCameraZoomAllowed(s_cam.zoom, s_cam.slide));
+  /* The player's settings (Settings, 3D), applied as the desktop applies
+     them (sdl3draw.c) each frame. */
+  scene3dViewSetSlide(s_view, gameFrontView3dSlide);
+  scene3dViewSetZoom(s_view, scene3dCameraZoomAllowed(gameFrontView3dZoom, gameFrontView3dSlide));
   scene3dViewSetMarkedPlayer(s_view, SCENE3D_VIEW_MARK_NONE);
   scene3dViewSetLabelSelf(s_view, labelSelf);
   scene3dViewSetNumberLabels(s_view, showPillLabels, showBaseLabels);
-  scene3dViewSetGroundTiles(s_view, s_tiles);
-  scene3dViewSetQuality(s_view, s_quality);
-  /* The desktop's settings as they stand until changed (gamefront.c). */
-  scene3dViewSetWind(s_view, true);
-  scene3dViewSetBaseBeams(s_view, true);
-  scene3dViewSetGrid(s_view, true);
+  scene3dViewSetGroundTiles(s_view, s_tilesForced > 0 || gameFrontView3dTiles);
+  /* The level's values, with the player's own tank motion and camera shake
+     at every level. */
+  scene3dViewSetQuality(s_view, qualityNow());
+  const Scene3dDetail *level = scene3dViewDetail(s_view);
+  if (level != NULL) {
+    Scene3dDetail detail = *level;
+    detail.motion = gameFrontView3dTankMotion ? 1 : 0;
+    detail.shake = gameFrontView3dShake ? 1 : 0;
+    scene3dViewSetDetail(s_view, &detail);
+  }
+  scene3dViewSetWind(s_view, gameFrontView3dWind);
+  scene3dViewSetBaseBeams(s_view, gameFrontView3dHudBaseBeams);
+  scene3dViewSetGrid(s_view, gameFrontView3dGrid);
   scene3dViewSetGunsightShown(s_view, true);
-  scene3dViewSetShake(s_view, true);
-  scene3dViewSetCameraNorthUp(s_view, false);
-  scene3dViewSetCameraTopPitch(s_view, 90.0f);
-  scene3dViewSetCameraTurnTime(s_view, 0.0f);
-  scene3dViewSetClouds(s_view, true);
-  scene3dViewSetCloudsOverhead(s_view, true);
+  scene3dViewSetShake(s_view, gameFrontView3dShake);
+  scene3dViewSetCameraNorthUp(s_view, gameFrontView3dNorthUp);
+  scene3dViewSetCameraTopPitch(s_view, gameFrontView3dTopAngle);
+  scene3dViewSetCameraTurnTime(s_view, gameFrontView3dTurnTime);
+  scene3dViewSetClouds(s_view, gameFrontView3dClouds);
+  scene3dViewSetCloudsOverhead(s_view, gameFrontView3dCloudsOverhead);
   Scene3dViewBlurs blurs;
   SDL_zero(blurs);
-  blurs.sightDim = 1.0f;
-  blurs.sightBlur = 0.0f;
-  blurs.sightLine = false;
-  blurs.focusBlur = SCENE3D_FOCUS_BUILT_IN;
-  blurs.focusStrength = 1.0f;
+  blurs.sightDim = (float)gameFrontView3dSightDim / 100.0f;
+  blurs.sightBlur = (float)gameFrontView3dSightBlur / 100.0f;
+  blurs.sightLine = gameFrontView3dSightLine;
+  blurs.focusBlur = (uint32_t)gameFrontView3dFocusBlur;
+  blurs.focusStrength = (float)gameFrontView3dFocusStrength / 100.0f;
   scene3dViewSetBlurs(s_view, &blurs);
   /* The player's own tank's damage alone (scene3dFeedDamage). */
   float damage[MAX_TANKS];
@@ -793,7 +863,7 @@ static void applySettings(void) {
   if (own >= 0 && overviewSnapshotTankAlive(s_snap)) me = overviewSnapshotMyPlayerNum(s_snap);
   scene3dDamageOwnTank(damage, me, own >> 8, own & 0xFF);
   scene3dViewSetPlayerDamage(s_view, damage, MAX_TANKS);
-  scene3dViewSetHurtSmoke(s_view, true);
+  scene3dViewSetHurtSmoke(s_view, gameFrontView3dTankSmoke);
   /* The dead bases someone holds, whose flags are lowered. */
   uint8_t squares[MAX_BASES][2];
   int n = 0;
@@ -978,7 +1048,10 @@ void web3dGameFrame(SDL_Renderer *renderer, const SDL_FRect *rect) {
   bool preparing = scene3dPrepRunning(&s_prep);
   if (!s_want && !preparing) return;
   if (s_want && serverRefuses(cs)) {
-    switchOff();
+    /* This server's game alone: the setting is kept for the next. */
+    s_want = false;
+    hidePicture();
+    if (scene3dPrepRunning(&s_prep)) scene3dPrepSetWanted(&s_prep, false);
     tell(cs, "This server does not allow the 3D view.");
     return;
   }
@@ -1086,6 +1159,16 @@ Scene3dView *web3dOverlayView(SDL_FRect *place, float *perPixelX, float *perPixe
   return s_view;
 }
 
+bool web3dCannotDraw(void) {
+  /* A device lost while drawing is not counted: the next press asks the
+     browser again. */
+  return s_why[0] != '\0' && !s_lost;
+}
+
+ClientSim *web3dOverlaySim(void) {
+  return humanSim;
+}
+
 /* ---- the page's frame ---- */
 
 bool web3dShowing(void) {
@@ -1113,6 +1196,23 @@ void web3dFrame(void) {
   }
   web3dImguiFrame();
   ClientSim *cs = humanSim;
+  /* The 3D View setting changed by other than the switch: read from the
+     preferences at the page's start, or ticked in Settings. In a game it
+     acts as a press would; out of one the view is wanted, and prepared
+     over the classic view, from the next game's first frame. */
+  if ((bool)gameFrontView3d != s_settingSeen) {
+    s_settingSeen = (bool)gameFrontView3d;
+    if (s_settingSeen != s_want) {
+      if (!s_settingSeen) {
+        switchOff();
+      } else if (s_inGame || s_inGameLast) {
+        switchOn(cs);
+      } else {
+        s_want = true;
+        s_askedAt = nowMs();
+      }
+    }
+  }
   /* A press of the switch acts in a game only. */
   if (s_switchPressed) {
     s_switchPressed = false;
@@ -1140,6 +1240,7 @@ void web3dFrame(void) {
   /* Out of the game (the menu, the lobby) the picture goes, and comes
      back with the next game frame. */
   if (s_showing && !s_inGame) hidePicture();
+  if (!s_inGame) s_camOpened = false;
   filterOn(s_showing);
   s_inGameLast = s_inGame;
   s_inGame = false;

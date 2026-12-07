@@ -74,6 +74,11 @@ extern "C" {
 #include "../workshop_sync.h"  /* workshopSyncGeneration — the skin picker */
 #include "imgui_settings.h"
 #include "../native_dialog.h"
+#if defined(__EMSCRIPTEN__)
+extern "C" {
+#include "../../../wasm/web3d.h"  /* web3dCannotDraw */
+}
+#endif
 #if defined(WINBOLO_SCENE3D)
 #include "imgui_bench3d.h"
 #include "imgui_autoq.h"
@@ -549,7 +554,7 @@ static bool s_skinPopupWasOpen = false;
 
 /* The same for the plain skin list on the 3D tab.  The two pickers share the
    rows: they are on different tabs, so only one of them is ever open. */
-#if defined(WINBOLO_SCENE3D)
+#if IMGUI_SETTINGS_3D_TAB
 static bool s_skin3dPopupWasOpen = false;
 #endif
 
@@ -970,16 +975,7 @@ extern "C" void imguiSettingsVoiceMicTest(float barWidth) {
  * tile sheet and sound set rebuilt, which the shell does after the
  * frame off ctx->wantSkinReload.
  * ------------------------------------------------------- */
-/* The full screen map's panel settings: how see-through the newswire, the
- * builder tools and the status panel are drawn, and the newswire's auto-hide.
- * The desktop's full screen map and the touch layout's full screen read
- * the same four settings; touchLayout picks the transparency tooltips, since
- * the builder tools and the status panel sit in different places there.
- * Each slider is applied as it moves so the panel changes under it, and
- * written to the preferences once it is let go. The web shows none of
- * them. */
-#if !defined(__EMSCRIPTEN__)
-#if defined(WINBOLO_SCENE3D)
+#if IMGUI_SETTINGS_3D_TAB
 /* How ground out of sight and the focus blur are drawn in the 3D view, under
    a heading of their own in its section. A control that does nothing at the
    chosen quality is shown but cannot be changed, and says which it needs. */
@@ -1120,6 +1116,15 @@ static void view3dSightAndFocus() {
 }
 #endif
 
+/* The full screen map's panel settings: how see-through the newswire, the
+ * builder tools and the status panel are drawn, and the newswire's auto-hide.
+ * The desktop's full screen map and the touch layout's full screen read
+ * the same four settings; touchLayout picks the transparency tooltips, since
+ * the builder tools and the status panel sit in different places there.
+ * Each slider is applied as it moves so the panel changes under it, and
+ * written to the preferences once it is let go. The web shows none of
+ * them. */
+#if !defined(__EMSCRIPTEN__)
 static void renderFullScreenPanelSettings(bool touchLayout) {
     int trans = sdl3DrawGetNewswireTransparency();
     settingsRowLabel(langGetText(STR_DLGSETTINGS_NEWS_TRANSPARENCY),
@@ -1900,7 +1905,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
     }
 }
 
-#if defined(WINBOLO_SCENE3D)
+#if IMGUI_SETTINGS_3D_TAB
 /* -------------------------------------------------------
  * 3D tab — every setting of the 3D view, shared by the pre-game
  * dialog and the in-game overlay: the quality and the skin at the
@@ -1920,12 +1925,23 @@ static void view3dQuality(SettingsRenderCtx *ctx) {
         langGetText(STR_BENCH3D_Q_HIGH), langGetText(STR_BENCH3D_Q_ULTRA),
         langGetText(STR_DLG3D_Q_CUSTOM) };
     int quality = gameFrontView3dQuality;
+#if defined(__EMSCRIPTEN__)
+    /* The web draws Low, Medium and High (src/wasm/web3d.c): Ultra's exact
+       distances need a picture of one sample a pixel, where the web draws
+       four, and Custom's values are mostly Ultra's. Nor is there the
+       automatic check, which plays the benchmark. */
+    (void)ctx;
+    const int choices = SCENE3D_PRESET_HIGH + 1;
+    if (quality >= choices) quality = SCENE3D_PRESET_HIGH;
+    settingsRowLabel("3D quality", langGetText(STR_DLG3D_QUALITY_TIP));
+#else
+    const int choices = VIEW3D_QUALITY_CHOICES;
     settingsRowLabel("3D quality", langGetText(STR_DLG3D_QUALITY_TIP));
     /* The picker leaves room in the control column for the automatic
        check's button after it. */
     settingsRowSplitForButton(langGetText(STR_AUTOQ_BUTTON));
-    if (ImGui::Combo("##view3dQuality", &quality, levels,
-                     VIEW3D_QUALITY_CHOICES)) {
+#endif
+    if (ImGui::Combo("##view3dQuality", &quality, levels, choices)) {
         View3dQuality q;
         gameFrontView3dQualityGet(&q);
         bool firstCustom = quality == VIEW3D_QUALITY_CUSTOM && !q.customSet;
@@ -1942,10 +1958,12 @@ static void view3dQuality(SettingsRenderCtx *ctx) {
         gameFrontSaveCurrentPrefs();
     }
     settingsRowTip(langGetText(STR_DLG3D_QUALITY_TIP), nullptr, true);
+#if !defined(__EMSCRIPTEN__)
     /* The automatic check, on the same row, and what it last came to under
        it in the control column. */
     imguiAutoQualityButton(ctx);
     imguiAutoQualityLine(ctx);
+#endif
 }
 
 extern "C" int imguiSettings3dDetailLevelNames(int which, const char **out) {
@@ -1998,6 +2016,7 @@ extern "C" int imguiSettings3dDetailLevelNames(int which, const char **out) {
     return n;
 }
 
+#if !defined(__EMSCRIPTEN__)
 /* The samples a pixel the graphics card draws the 3D view with when asked
    for this many: the most it can that is not more. Any count where there is
    no device to ask. */
@@ -2110,6 +2129,7 @@ static void view3dQualityDetails() {
         ImGui::PopID();
     }
 }
+#endif /* !__EMSCRIPTEN__ */
 
 /* The skins by name alone.  It picks the same skin as the Display tab's Skin
    picker, which is the one to use for a skin's source, its author and notes,
@@ -2168,7 +2188,11 @@ static void view3dViewSection() {
     bool view3d = (bool)gameFrontView3d;
     /* Tried at this start and it cannot be drawn here: the control is
        shown but cannot be changed, with the reason under it. */
+#if defined(__EMSCRIPTEN__)
+    bool never = web3dCannotDraw();
+#else
     bool never = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
+#endif
     ImGui::BeginDisabled(never);
     if (settingsRowCheckbox("3D view (prototype)", &view3d,
                             "Shows the game in 3D with a camera that follows "
@@ -2183,14 +2207,17 @@ static void view3dViewSection() {
                             "drag with the right mouse button to look round.")) {
         gameFrontView3d = view3d;
         gameFrontSaveCurrentPrefs();
+#if !defined(__EMSCRIPTEN__)
         /* Turned on here is a press of the switch: the view's first making
            of the run is shown by the bar over the 2D picture, not the
            loading screen. Turned off while that is under way, the bar goes
-           and it finishes quietly. */
+           and it finishes quietly. On the web the view follows the setting
+           itself (src/wasm/web3d.c). */
         if (view3d) {
             (void)sdl3DrawScene3dAvailableOnPress();
         }
         sdl3DrawScene3dPrepareWant(view3d);
+#endif
     }
     ImGui::EndDisabled();
     /* The one note kept on the page: why the box cannot be ticked, or that
@@ -2198,10 +2225,13 @@ static void view3dViewSection() {
     const char *note = nullptr;
     if (never) {
         note = "The 3D view is not available on this computer.";
-    } else if (gameFrontView3d && !sdl3DrawScene3dAvailable() &&
-               !sdl3DrawScene3dPreparing()) {
+    }
+#if !defined(__EMSCRIPTEN__)
+    else if (gameFrontView3d && !sdl3DrawScene3dAvailable() &&
+             !sdl3DrawScene3dPreparing()) {
         note = "Restart WinBolo to use the 3D view.";
     }
+#endif
     if (note != nullptr) settingsRowNote(note);
     bool tiles = (bool)gameFrontView3dTiles;
     if (settingsRowCheckbox("Classic tiles on the 3D ground", &tiles,
@@ -2217,8 +2247,10 @@ static void view3dViewSection() {
         gameFrontView3dGrid = grid;
         gameFrontSaveCurrentPrefs();
     }
+#if !defined(__EMSCRIPTEN__)
     /* The same size the grip on the corner map's top right corner sets,
-       shown as whichever of the three it is nearest. */
+       shown as whichever of the three it is nearest. The web's 3D view has
+       no corner map. */
     const char *sizes[] = { "Small", "Medium", "Large" };
     const char *insetTip = "The small classic map on the left of the 3D "
                            "view. It can also be resized by dragging the "
@@ -2233,6 +2265,7 @@ static void view3dViewSection() {
         gameFrontSaveCurrentPrefs();
     }
     settingsRowTip(insetTip);
+#endif
 }
 
 /* Where the camera starts, how it turns and how it looks down. */
@@ -2418,14 +2451,21 @@ static void view3dSkySection() {
 
 extern "C" void imguiSettingsRender3dTab(SettingsRenderCtx *ctx) {
     view3dQuality(ctx);
+#if !defined(__EMSCRIPTEN__)
+    /* Not on the web, whose levels are fixed: four samples a pixel at each,
+       and no Custom to set them in. */
     view3dQualityDetails();
+#endif
     view3dSkinPicker(ctx);
     view3dViewSection();
     view3dCameraSection();
     view3dMarkersSection();
     view3dSkySection();
     view3dSightAndFocus();
+#if !defined(__EMSCRIPTEN__)
+    /* The benchmark plays a recording through the desktop's own 3D view. */
     imguiBench3dSection(ctx);
+#endif
 }
 #endif
 
@@ -3559,7 +3599,7 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
         present[STAB_DISPLAY] = true;
         /* The 3D view's settings, wherever the 3D view is built; the touch
            layout has no 3D view to set. */
-#if defined(WINBOLO_SCENE3D)
+#if IMGUI_SETTINGS_3D_TAB
         present[STAB_3D]      = !uiModeIsTablet();
 #else
         present[STAB_3D]      = false;
@@ -3665,7 +3705,7 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-#if defined(WINBOLO_SCENE3D)
+#if IMGUI_SETTINGS_3D_TAB
             if (present[STAB_3D] &&
                 ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_3D), nullptr,
                     s_pgForceTab == STAB_3D ? ImGuiTabItemFlags_SetSelected : 0)) {
