@@ -3454,6 +3454,17 @@ M.LGM_ETA_DEPART_BUFFER    = 10  -- ticks: leave base this many ticks before LGM
 M.LGM_NEARBY_TILES         = 3   -- tiles: consider LGM "nearby" within this range
 M.LGM_NEARBY_ARRIVAL_TICKS = 60  -- ticks: if LGM arrives within this, skip rescue
 M.LGM_NEARBY_NOPACE_TICKS  = 30  -- ticks: if LGM arrives within this, don't slow down
+-- 2026-12-07 (Andrew): "We used to have the top speed lower for when lgm is
+-- out so it can catch up. can we add that back in if you have >= 1 pills in
+-- tank". steering.lua paces the tank to 0.7 x the builder's speed while he
+-- is out, but not while he farms, on a quick take repair, or on capture_pill
+-- and capture_base (races). true => with 1 or more pills in the tank, those
+-- four exemptions do not apply and the tank paces for him. The walled-in,
+-- rescue_lgm, escape_water and arriving-soon rules are unchanged.
+-- false => the exemptions apply whatever the tank carries (the old rule).
+-- Log effect: steer_why reads lgm_pacing on more ticks.
+-- PRESETS.mast and PRESETS.keel = false.
+M.LGM_PACE_WITH_PILLS = true
 
 -- 2026-09-07: the rescue_lgm override's "don't drive off to fetch the man
 -- while we are being shot at" test. It used perc.under_fire, which is the
@@ -10743,6 +10754,9 @@ M.PRESETS = {
     --   2026-12-07: a shell stops on a forest or boat square in the
     --   certain-death test. KEEL let it fly through.
     BLAST_TERRAIN_SQUARE_HIT      = false,
+    --   2026-12-07: pace for the builder with 1+ pills aboard. KEEL kept
+    --   the farm, quick-take and capture exemptions.
+    LGM_PACE_WITH_PILLS           = false,
     --   2026-11-04: no idle tree harvest while under fire with enough trees.
     --   KEEL harvested whenever the other checks allowed.
     BUILDER_NO_IDLE_FARM_UNDER_FIRE = false,
@@ -11259,6 +11273,7 @@ M.PRESETS.mast = {
   HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
   BLAST_TERRAIN_SQUARE_HIT          = false,  -- 2.2.1: certain-death shells flew through forest and boats
+  LGM_PACE_WITH_PILLS               = false,  -- 2.2.1: no builder pacing while farming or capturing, pills or not
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks
