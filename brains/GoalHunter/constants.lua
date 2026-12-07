@@ -2010,6 +2010,14 @@ M.PLACE_SCAN_PILL_LINE = true
 -- soldier's pick from the scan (blitz_pick_from_scan). Log:
 -- BLITZ_PICK_DRIVE_BLOCKED. false = the old checks. KEEL / MAST: false.
 M.STANDOFF_DRIVE_PILLS = true
+-- CHARGE_BLOCKED_REPLAN (Andrew, 2026-12-07; 20261207_003915_2_shakedown_oil
+-- bot1 t=23255): a charge that has not moved 0.1 tile for CHARGE_BLOCKED_TICKS
+-- while a live pill / wall / hostile base sits on the line from the tank to
+-- the standoff bans that angle and picks another spot (blocked_line_replan).
+-- Before: the tank pushed into our pill #9 for 128 ticks, then STUCK_FLEE.
+-- Log: CHARGE_BLOCKED_REPLAN. KEEL / MAST: false.
+M.CHARGE_BLOCKED_REPLAN = true
+M.CHARGE_BLOCKED_TICKS  = 50   -- 0.5 s with no movement
 M.STANDOFF_NO_WATER = true
 M.STANDOFF_NO_WATER_PILL_HP = 3   -- RIVER allowed when pill health <= this (BOAT / DEEPSEA never)
 -- STANDOFF_RIVER_LOWHP_PENALTY: a river standoff left in by the rule above
@@ -9834,6 +9842,8 @@ M.PRESETS = {
     REFUEL_RECHARGED_FLOOR        = false,
     --   2026-12-07: live pills block the setup-to-standoff drive line. KEEL: none.
     STANDOFF_DRIVE_PILLS          = false,
+    --   2026-12-07: a charge stuck on a blocked drive line re-picks its spot. KEEL: none.
+    CHARGE_BLOCKED_REPLAN         = false,
     --   2026-12-05: refuel commitment released when not low. KEEL: none.
     COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -11054,6 +11064,7 @@ M.PRESETS.mast = {
   KILL_ME_WAIT_STICKY               = false,  -- 2.2.1: a moved kill_me_wait tile paid switch + commitment + history
   REFUEL_RECHARGED_FLOOR            = false,  -- 2.2.1: an on-pad refuel with armour not low could fall to ~4
   STANDOFF_DRIVE_PILLS              = false,  -- 2.2.1: a pill on the setup-to-standoff drive line did not block it
+  CHARGE_BLOCKED_REPLAN             = false,  -- 2.2.1: a charge stuck on a blocker waited for STUCK_FLEE
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
