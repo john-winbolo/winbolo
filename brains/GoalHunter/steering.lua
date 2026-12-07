@@ -6526,10 +6526,16 @@ local function steer_core(state, world, info, goal)
     local quick_take = C.PT2_REPAIR_NO_PACE and bpj and bpj.quick
                        and goal.kind == "attack_pill"
                        and require("quick_repair").pre_shoot(goal)
-    if lgm_out and not lgm_is_farming and goal.kind ~= "escape_water"
-       and not lgm_walled and not quick_take
+    -- C.LGM_PACE_WITH_PILLS: with 1+ pills in the tank, the builder's life
+    -- matters more than the race, so the farm, quick-take and capture
+    -- exemptions do not apply: the tank paces for him on every errand.
+    local pace_pills = C.LGM_PACE_WITH_PILLS and (info.carried_pills or 0) >= 1
+    if lgm_out and goal.kind ~= "escape_water"
+       and not lgm_walled
        and goal.kind ~= "rescue_lgm"
-       and goal.kind ~= "capture_pill" and goal.kind ~= "capture_base" then
+       and (pace_pills
+            or (not lgm_is_farming and not quick_take
+                and goal.kind ~= "capture_pill" and goal.kind ~= "capture_base")) then
       -- Estimate LGM speed: use the terrain at the LGM's position
       local man_mx = bit.rshift(info.man_x, 8)
       local man_my = bit.rshift(info.man_y, 8)
