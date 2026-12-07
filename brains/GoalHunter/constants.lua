@@ -7080,6 +7080,13 @@ M.PLACE_DISPATCH_IMDANGER = 30   -- imdanger at/below this => dispatch
 M.PLACE_DISPATCH_MAX_DIST = 15   -- tiles: furthest we will send the builder on a
                                  -- trigger. Beyond this the walk is too long to
                                  -- be worth committing to (it cannot be recalled).
+-- PLACE_COVERAGE_DRIVE_CLOSER (Andrew, 2026-12-07; 20261207_003915_2_shakedown_oil
+-- bot1 t=27997): on the "coverage" trigger only, the tank drives on and sends
+-- the builder from PLACE_COVERAGE_SEND_DIST (leash distance) or from the first
+-- square a hostile pill covers, whichever comes first. A shorter walk gives
+-- enemy tanks less time to shoot the builder. KEEL / MAST: false.
+M.PLACE_COVERAGE_DRIVE_CLOSER = true
+M.PLACE_COVERAGE_SEND_DIST    = 5    -- tiles
 
 -- The LGM danger gate, neutralised rather than deleted at its call site: a
 -- threshold nothing exceeds, so the path sample is never taken for a placement.
@@ -9844,6 +9851,8 @@ M.PRESETS = {
     STANDOFF_DRIVE_PILLS          = false,
     --   2026-12-07: a charge stuck on a blocked drive line re-picks its spot. KEEL: none.
     CHARGE_BLOCKED_REPLAN         = false,
+    --   2026-12-07: covered placement spot: drive closer before the send. KEEL: none.
+    PLACE_COVERAGE_DRIVE_CLOSER   = false,
     --   2026-12-05: refuel commitment released when not low. KEEL: none.
     COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -11065,6 +11074,7 @@ M.PRESETS.mast = {
   REFUEL_RECHARGED_FLOOR            = false,  -- 2.2.1: an on-pad refuel with armour not low could fall to ~4
   STANDOFF_DRIVE_PILLS              = false,  -- 2.2.1: a pill on the setup-to-standoff drive line did not block it
   CHARGE_BLOCKED_REPLAN             = false,  -- 2.2.1: a charge stuck on a blocker waited for STUCK_FLEE
+  PLACE_COVERAGE_DRIVE_CLOSER       = false,  -- 2.2.1 sent the builder up to 15 tiles to a covered spot
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels

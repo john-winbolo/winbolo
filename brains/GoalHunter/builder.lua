@@ -1679,8 +1679,22 @@ function M.set_mode(state, world, info, goal)
         if r > goal._stand_val + 1e-6 then deep_send = false end
       elseif r > (goal._stand_r or 0) + 1e-6 then deep_send = false end
     end
+    -- C.PLACE_COVERAGE_DRIVE_CLOSER (Andrew, 2026-12-07;
+    -- 20261207_003915_2_shakedown_oil bot1 t=27997): on the "coverage"
+    -- trigger only (the spot is under a hostile pill, the tank is not in
+    -- danger), drive on toward the spot and send the builder once it is
+    -- within PLACE_COVERAGE_SEND_DIST (leash distance) or the tank's own
+    -- square is covered too. Before: the builder walked 7.8 tiles from
+    -- (117,124) to (122,118) and an enemy tank shot it. "vuln" / "imdanger"
+    -- triggers keep the long send.
+    local trig_send = trigger ~= nil and ldist <= C.PLACE_DISPATCH_MAX_DIST
+    if trig_send and trigger == "coverage" and C.PLACE_COVERAGE_DRIVE_CLOSER
+       and ldist > (C.PLACE_COVERAGE_SEND_DIST or 5)
+       and (threat.coverage_at(tmx, tmy) or 0) <= 0 then
+      trig_send = false
+    end
     local close_enough = (goal._place_forced and pdist <= C.PLACE_EMERGENCY_MAX_DIST)
-                         or (trigger ~= nil and ldist <= C.PLACE_DISPATCH_MAX_DIST)
+                         or trig_send
                          or pdist <= 1
                          or deep_send
     local _pp_ok = close_enough and (info.carried_pills or 0) > 0
