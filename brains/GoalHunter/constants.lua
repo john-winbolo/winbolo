@@ -184,6 +184,21 @@ M.BASE_INFLUENCE_RADIUS   = 12
 M.BASE_INFLUENCE_STRENGTH = 100
 M.PILL_INFLUENCE_RADIUS   = 8
 M.PILL_INFLUENCE_STRENGTH = 60
+-- 2026-12-07 (Andrew, shakedown Oil 20261207_020756_2 bot0 tick 53301): the
+-- enemy stole back base 13, which no enemy pill guards and which is easily
+-- taken back, yet its stamp (r12, 100) bent the front line deep into our
+-- side and pulled a pill placement there. "pills only, with bases used while
+-- the total live pills (both sides) is less than or under N", N = 4.
+-- Bases stamp influence only while the live pills on the map (friendly +
+-- hostile, not carried, not dead; neutral pills do not count) number this
+-- many or fewer. Above it, only pills stamp. The early game, with few pills,
+-- still gets a front line from the bases. One grid, so every influence
+-- reader changes with it (pill roles, placement, goal pricing x2/x0.5, take
+-- spots, standoff, haul, demine, double take). A value at or above the
+-- map's pill count (16 on most maps, 999 always) = bases always stamp,
+-- the old rule. Log effect: INF_CHANGE adds bases=on|off and live=N.
+-- PRESETS.mast and PRESETS.keel = 999.
+M.INF_BASES_MAX_LIVE_PILLS = 4
 -- Influence tail: grow each side's stamped cores outward over passable ground
 -- so unclaimed gaps between our pills/bases read as ours (and theirs as
 -- theirs), and the front line forms where the two tails meet instead of at
@@ -10659,6 +10674,9 @@ M.PRESETS = {
     --   2026-12-07: pace for the builder with 1+ pills aboard. KEEL kept
     --   the farm, quick-take and capture exemptions.
     LGM_PACE_WITH_PILLS           = false,
+    --   2026-12-07: bases stamp influence only while live pills <= 4.
+    --   KEEL: bases always stamp.
+    INF_BASES_MAX_LIVE_PILLS      = 999,
     --   2026-11-04: no idle tree harvest while under fire with enough trees.
     --   KEEL harvested whenever the other checks allowed.
     BUILDER_NO_IDLE_FARM_UNDER_FIRE = false,
@@ -11176,6 +11194,7 @@ M.PRESETS.mast = {
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
   BLAST_TERRAIN_SQUARE_HIT          = false,  -- 2.2.1: certain-death shells flew through forest and boats
   LGM_PACE_WITH_PILLS               = false,  -- 2.2.1: no builder pacing while farming or capturing, pills or not
+  INF_BASES_MAX_LIVE_PILLS          = 999,    -- 2.2.1: bases always stamped influence
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks

@@ -299,13 +299,29 @@ function M.merge_influence_tail() cpf_merge_influence_tail() end
 --- = the same list: the same stamps in the same order and the same tail
 --- signature, so the grid from the last think is already the grid this think
 --- would make. Two buffers in state are swapped, so no table per think.
+-- C.INF_BASES_MAX_LIVE_PILLS: bases stamp only while the live friendly +
+-- hostile pills (not carried) number this many or fewer (nil = always).
+function M.inf_use_bases(world)
+  local cap = C.INF_BASES_MAX_LIVE_PILLS
+  if not cap then return true, -1 end
+  local live = 0
+  for _, pm in pairs(world.pills) do
+    if pm.health > 0 and not pm.in_tank
+       and (pm.owner == "friendly" or pm.owner == "hostile") then
+      live = live + 1
+    end
+  end
+  return live <= cap, live
+end
+
 function M.inf_stamps_same(state, world)
   local cur = state._inf_keys_b or {}
   local prev = state._inf_keys
   cur[1] = C.BASE_INFLUENCE_RADIUS; cur[2] = C.BASE_INFLUENCE_STRENGTH
   cur[3] = C.PILL_INFLUENCE_RADIUS; cur[4] = C.PILL_INFLUENCE_STRENGTH
   cur[5] = C.EXPAND_ENABLED and 1 or 0
-  local n = 5
+  cur[6] = C.INF_BASES_MAX_LIVE_PILLS or 1e9
+  local n = 6
   for id, b in pairs(world.bases) do
     local o = b.owner
     if o == "friendly" or o == "hostile" then

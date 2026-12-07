@@ -4969,8 +4969,13 @@ function Brain.think(info)
   -- pairs(world.pills) pass: it is a plain sum, so it does not depend on
   -- iteration order and folding the two walks together cannot change it.
   local _nsig = 0
+  -- C.INF_BASES_MAX_LIVE_PILLS (cpf.inf_use_bases): bases stamp only while
+  -- few pills are live. Its inputs (the knob and the live pill set) are in
+  -- cpf.inf_stamps_same's key list, so the skip above stays exact.
+  local _inf_ub, _inf_live = cpf.inf_use_bases(world)
   for id, b in pairs(world.bases) do
-    if b.owner == "friendly" then
+    if not _inf_ub then -- bases off: no stamp, no signature
+    elseif b.owner == "friendly" then
       if not state._inf_skip then cpf.stamp_influence(b.mx, b.my, C.BASE_INFLUENCE_RADIUS, C.BASE_INFLUENCE_STRENGTH) end
       _inf_bf = _inf_bf + 1; _inf_sig = _inf_sig + (id * 131 + 1 + b.mx * 7 + b.my * 13)
     elseif b.owner == "hostile" then
@@ -5001,8 +5006,9 @@ function Brain.think(info)
   -- actually changes. sig is position-sensitive, so two allies with identical
   -- grids share a sig — diff the fire-tick across allies to see convergence lag.
   if state._inf_last_sig ~= _inf_sig then
-    print2(string.format("INF_CHANGE t=%s pn=%s bf=%d bh=%d pf=%d ph=%d sig=%d (was %s)",
-      tostring(now), tostring(info.player_number), _inf_bf, _inf_bh, _inf_pf, _inf_ph, _inf_sig, tostring(state._inf_last_sig)))
+    print2(string.format("INF_CHANGE t=%s pn=%s bf=%d bh=%d pf=%d ph=%d sig=%d (was %s) bases=%s live=%d",
+      tostring(now), tostring(info.player_number), _inf_bf, _inf_bh, _inf_pf, _inf_ph, _inf_sig, tostring(state._inf_last_sig),
+      _inf_ub and "on" or "off", _inf_live))
     state._inf_last_sig = _inf_sig
   end
   -- Influence tail (constants.lua EXPAND_*). Rebuilt in C only when the
