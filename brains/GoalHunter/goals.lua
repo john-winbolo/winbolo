@@ -2866,7 +2866,14 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
     local boat_sink = (target_tt == C.T_DEEPSEA) and info.shells >= 1
     -- Per-candidate low_shells gate: bypassed for boat_sink targets.
     local local_gate = gate_reason
-    if not local_gate and low_shells_global and not boat_sink then
+    -- C.ATTACK_TANK_CLOSE_ANY_SHELLS (Andrew, 2026-12-07): an enemy tank
+    -- within ATTACK_TANK_CLOSE_RADIUS (Euclidean tiles) of our tank is never
+    -- rejected for low shells while we hold at least 1 shell. It is already
+    -- on us, so running away to refuel only takes its fire for free.
+    local close_any = C.ATTACK_TANK_CLOSE_ANY_SHELLS and info.shells >= 1 and et.wx and et.wy
+      and ((et.wx - info.tankx) ^ 2 + (et.wy - info.tanky) ^ 2)
+          <= ((C.ATTACK_TANK_CLOSE_RADIUS or 4.5) * 256) ^ 2
+    if not local_gate and low_shells_global and not boat_sink and not close_any then
       local_gate = string.format("low_shells(%d<%d)", info.shells, C.TANK_COMBAT_MIN_SHELLS)
     end
     -- C.ATTACK_TANK_PILL_HEAT_ONLY: this bot does not fight tanks itself, so a
@@ -2967,8 +2974,10 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
 
         path_cost = so_path
         shells_on_arrival = so_shells
-        if shells_on_arrival and shells_on_arrival < C.TANK_COMBAT_MIN_SHELLS then
+        if shells_on_arrival and shells_on_arrival < C.TANK_COMBAT_MIN_SHELLS
+           and not (close_any and shells_on_arrival >= 1) then
           -- Won't have enough shells left after clearing walls to fight effectively.
+          -- (ATTACK_TANK_CLOSE_ANY_SHELLS: a close tank needs only 1 shell left.)
           breakdown[#breakdown + 1] = {
             id = et.id, mx = et.mx, my = et.my, dist = et.dist, speed = et.speed,
             path_cost = path_cost, base = C.TANK_COMBAT_BASE_COST,
