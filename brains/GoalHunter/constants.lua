@@ -8221,6 +8221,20 @@ M.LGM_SHELL_HULL_TRACK = true
 -- How near (world units) a shell's straight path must come to our tank
 -- before LGM_SHELL_HULL_TRACK runs the c-sim. 768 = 3 squares.
 M.LGM_SHELL_HULL_TRACK_NEAR_WU = 768
+-- 2026-12-07 (shakedown Oil, 20261207_020756_1 bot0, tick 2790): a pill's
+-- shell flew into the forest square the builder stood on and killed him. The
+-- engine counts a shell's hit on a forest or a boat as a hit on that square
+-- (shells.c outSquareHit): the shell stops there, and a builder anywhere on
+-- the square dies. danger.lgm_certain_death has a check for this since
+-- 88e98ee50 (Nov 7), but that check reads C.BLAST_TERRAIN_SQUARE_HIT, and
+-- this constant was never set, so the shell flew on through the forest in
+-- the prediction and the send was allowed.
+-- true => a shell ends on a forest or a boat square in the certain-death
+-- prediction, and the builder test uses the square rule (how "terrain").
+-- false => the shell flies through (the old check). Log effect: more
+-- BUILDER_CERTAIN_DEATH lines, with "terrain" as the ending.
+-- PRESETS.mast and PRESETS.keel = false.
+M.BLAST_TERRAIN_SQUARE_HIT = true
 -- Andrew, same order: "That said, let's avoid just idle tree harvesting when
 -- under fire once we have a minimum level of trees in tank (no need to risk
 -- it). This should be behind another feature flag type thing"
@@ -10628,6 +10642,9 @@ M.PRESETS = {
     --   2026-12-05: the certain-death check drives our tank along its nav
     --   path for the hull test. KEEL held the tank still.
     LGM_SHELL_HULL_TRACK          = false,
+    --   2026-12-07: a shell stops on a forest or boat square in the
+    --   certain-death test. KEEL let it fly through.
+    BLAST_TERRAIN_SQUARE_HIT      = false,
     --   2026-11-04: no idle tree harvest while under fire with enough trees.
     --   KEEL harvested whenever the other checks allowed.
     BUILDER_NO_IDLE_FARM_UNDER_FIRE = false,
@@ -11143,6 +11160,7 @@ M.PRESETS.mast = {
   PLACE_FALLBACK_SPACING            = false,  -- 2.2.1 had no fallback pick (PLACE_FRONT_FALLBACK); old pick had no pill spacing
   HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
+  BLAST_TERRAIN_SQUARE_HIT          = false,  -- 2.2.1: certain-death shells flew through forest and boats
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks
