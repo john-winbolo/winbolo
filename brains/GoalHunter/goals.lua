@@ -21380,6 +21380,17 @@ local function goal_selection(state, world, info, quiet)
               if ce then ce._lgm_wait_floor = wait_floor end
             end
           end
+          -- REFUEL_RECHARGED_FLOOR: armour no longer low = the final refuel cost
+          -- never drops below the floor, even after the LGM-wait clamp.
+          if C.REFUEL_RECHARGED_FLOOR and (info.armour or 0) > C.ARMOUR_LOW
+             and final_cost < C.REFUEL_RECHARGED_FLOOR_COST then
+            if BRAIN_DEBUG_MODE then
+              print2(string.format("REFUEL_RECHARGED_FLOOR t=%d base=(%d,%d) arm=%d > %d: cost %.1f -> %.1f",
+                now, entry.goal.mx or -1, entry.goal.my or -1, info.armour or -1, C.ARMOUR_LOW,
+                final_cost, C.REFUEL_RECHARGED_FLOOR_COST))
+            end
+            final_cost = C.REFUEL_RECHARGED_FLOOR_COST
+          end
           entry = { goal = entry.goal, desc = entry.desc,
                     cost = final_cost,
                     cands = entry.cands, _pill = entry._pill, _pill_id = entry._pill_id,
