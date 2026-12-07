@@ -20,6 +20,7 @@
 #include "webgpu_device.h"
 
 #include <emscripten.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -34,6 +35,13 @@ static WGPUDevice s_device;
 static WGPUQueue s_queue;
 static WGPUSurface s_surface;
 static WGPUTextureFormat s_format = WGPUTextureFormat_Undefined;
+
+/* Counted up by each webGpuDeviceForget, and carried by every callback, so
+   an answer about a device let go of is not taken for the one asked for
+   after it. */
+static int s_generation;
+#define GENERATION_OF(u) ((int)(intptr_t)(u))
+#define GENERATION_DATA ((void *)(intptr_t)s_generation)
 
 /* The canvas's drawing buffer size as last configured; 0 before. */
 static int s_configuredW;
@@ -118,8 +126,8 @@ static void recordAdapterInfo(WGPUAdapter adapter) {
 static void onDeviceLost(WGPUDevice const *device, WGPUDeviceLostReason reason,
                          WGPUStringView message, void *u1, void *u2) {
   (void)device;
-  (void)u1;
   (void)u2;
+  if (GENERATION_OF(u1) != s_generation) return;
   /* A device that never came arrives here too, after the request's own
      callback has already said so. */
   if (s_state == WEBGPU_DEVICE_FAILED) return;
@@ -173,8 +181,11 @@ static bool makeSurface(void) {
 
 static void onDevice(WGPURequestDeviceStatus status, WGPUDevice device,
                      WGPUStringView message, void *u1, void *u2) {
-  (void)u1;
   (void)u2;
+  if (GENERATION_OF(u1) != s_generation) {
+    if (device != NULL) wgpuDeviceRelease(device);
+    return;
+  }
   if (status != WGPURequestDeviceStatus_Success || device == NULL) {
     fail("WebGPU device refused", message);
     return;
@@ -190,8 +201,11 @@ static void onAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter,
                       WGPUStringView message, void *u1, void *u2) {
   WGPUDeviceDescriptor desc = WGPU_DEVICE_DESCRIPTOR_INIT;
   WGPURequestDeviceCallbackInfo cb = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
-  (void)u1;
   (void)u2;
+  if (GENERATION_OF(u1) != s_generation) {
+    if (adapter != NULL) wgpuAdapterRelease(adapter);
+    return;
+  }
   if (status != WGPURequestAdapterStatus_Success || adapter == NULL) {
     fail("no WebGPU adapter", message);
     return;
@@ -219,9 +233,11 @@ static void onAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter,
   desc.label = sv("winbolo device");
   desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
   desc.deviceLostCallbackInfo.callback = onDeviceLost;
+  desc.deviceLostCallbackInfo.userdata1 = GENERATION_DATA;
   desc.uncapturedErrorCallbackInfo.callback = onUncapturedError;
   cb.mode = WGPUCallbackMode_AllowSpontaneous;
   cb.callback = onDevice;
+  cb.userdata1 = GENERATION_DATA;
   wgpuAdapterRequestDevice(adapter, &desc, cb);
 }
 
@@ -241,7 +257,7 @@ void webGpuDeviceRequest(const char *canvasSelector) {
     fail("this browser has no WebGPU (navigator.gpu is missing)", sv(""));
     return;
   }
-  s_instance = wgpuCreateInstance(NULL);
+  if (s_instance == NULL) s_instance = wgpuCreateInstance(NULL);
   if (s_instance == NULL) {
     fail("could not make a WebGPU instance", sv(""));
     return;
@@ -250,6 +266,7 @@ void webGpuDeviceRequest(const char *canvasSelector) {
   opts.powerPreference = WGPUPowerPreference_HighPerformance;
   cb.mode = WGPUCallbackMode_AllowSpontaneous;
   cb.callback = onAdapter;
+  cb.userdata1 = GENERATION_DATA;
   wgpuInstanceRequestAdapter(s_instance, &opts, cb);
 }
 
@@ -312,4 +329,24 @@ void webGpuDeviceFrameEnd(void) {
   if (s_frameTexture != NULL) wgpuTextureRelease(s_frameTexture);
   s_frameView = NULL;
   s_frameTexture = NULL;
+}
+
+void webGpuDeviceForget(void) {
+  if (s_state != WEBGPU_DEVICE_FAILED) return;
+  webGpuDeviceFrameEnd();
+  if (s_surface != NULL) {
+    wgpuSurfaceUnconfigure(s_surface);
+    wgpuSurfaceRelease(s_surface);
+  }
+  if (s_queue != NULL) wgpuQueueRelease(s_queue);
+  if (s_device != NULL) wgpuDeviceRelease(s_device);
+  if (s_adapter != NULL) wgpuAdapterRelease(s_adapter);
+  s_surface = NULL;
+  s_queue = NULL;
+  s_device = NULL;
+  s_adapter = NULL;
+  s_configuredW = s_configuredH = 0;
+  s_failure[0] = '\0';
+  s_generation++;
+  s_state = WEBGPU_DEVICE_NONE;
 }

@@ -193,6 +193,17 @@ static bool makePipeline(WGPUDevice device) {
   return s_pipeline != NULL && s_sampler != NULL;
 }
 
+void webGpuPageForgetDevice(void) {
+  if (s_pipeline != NULL) wgpuRenderPipelineRelease(s_pipeline);
+  if (s_layout != NULL) wgpuBindGroupLayoutRelease(s_layout);
+  if (s_sampler != NULL) wgpuSamplerRelease(s_sampler);
+  s_pipeline = NULL;
+  s_layout = NULL;
+  s_sampler = NULL;
+  s_pipelineDevice = NULL;
+  webGpuDeviceForget();
+}
+
 bool webGpuPageShowTexture(SDL_GPUDevice *device, SDL_GPUTexture *texture) {
   return webGpuPageShowTextureIn(device, texture, NULL, 0, 0);
 }

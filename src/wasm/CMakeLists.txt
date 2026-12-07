@@ -414,9 +414,11 @@ set(WASM_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_page.c
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_test.c
     ${REPO_ROOT}/tests/sdl_gpu_web/gputest.c
-    # The 3D view, only in a page opened with ?gpu3d (web3d.c), with its
-    # sources in SCENE3D_SOURCES below.
+    # The 3D view the player switches on in a game (web3d.c) and what is
+    # drawn over it (web3d_imgui.cpp), with its sources in SCENE3D_SOURCES
+    # below.
     ${CMAKE_CURRENT_SOURCE_DIR}/web3d.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/web3d_imgui.cpp
     ${SRC_ROOT}/winbolonet/wbn_serverlist.c
     ${SRC_ROOT}/steam/steam_wrapper_stub.c
     ${SRC_ROOT}/common/sentry_integration.c
@@ -541,10 +543,13 @@ bolo_apply_include_rules(winbolo gui)
 # lobby-background animation; mirror the main build's per-file grant.
 # server_stubs_wasm.c's local-only serverInstanceStartup calls
 # serverSimApplyInstanceConfig, declared in internal/server_sim_lifecycle.h.
+# web3d.c puts the 3D view's answers on the game's message line with
+# clientMessageAdd (internal/messages.h), under a "3D view" heading.
 bolo_grant_internal_source_access(winbolo
     ${SRC_ROOT}/bolo/transport_udp_client.c
     ${SRC_ROOT}/gui/sdl3/bg_game.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/server_stubs_wasm.c)
+    ${CMAKE_CURRENT_SOURCE_DIR}/server_stubs_wasm.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/web3d.c)
 
 target_compile_definitions(winbolo PRIVATE
     _GNU_SOURCE

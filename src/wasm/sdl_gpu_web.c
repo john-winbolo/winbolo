@@ -64,6 +64,17 @@
  *   Once the device is lost every call fails or does
  *   nothing.
  *
+ *   Pipelines. Made as SDL makes them, at once, unless the
+ *   device was made with the web's own property for it
+ *   (sdl_gpu_web.h): then the browser builds
+ *   each one on a thread of its own and the handle comes
+ *   back at once, before the pipeline is there. A draw with
+ *   a pipeline still on its way is left out, so the caller
+ *   waits for webSdlGpuBackgroundPipelines to say none is
+ *   (sdl_gpu_web_internal.h). Made at once, a pipeline of a
+ *   large shader holds up the browser's GPU work for the
+ *   whole page, the 2D canvas too, for as long as it takes.
+ *
  *   Waits (SDL_WaitForGPUFences, SDL_WaitForGPUIdle) let
  *   the browser run through Asyncify until the GPU's answer
  *   comes, as SDL's WebGPU driver waits.
@@ -174,6 +185,7 @@ struct SDL_GPUDevice {
   bool depthClipControl;
   bool compressionBC;
   bool rg11b10Renderable;
+  bool pipelinesInBackground;
   WGPULimits limits;
 };
 
@@ -241,12 +253,20 @@ struct SDL_GPUShader {
 
 struct SDL_GPUGraphicsPipeline {
   SDL_GPUDevice *device;
-  WGPURenderPipeline pipeline;
+  WGPURenderPipeline pipeline; /* NULL while made in the background */
   SlotDecl slots[2][WEBSDL_SLOTS];
   WGPUBindGroupLayout layout[2];
   Uint32 numColorTargets;
   ErrorCell *error;
+  bool waiting;   /* being made in the background */
+  bool released;  /* released while waiting: freed when it comes */
+  double askedAt; /* page time it was asked for, ms */
+  int number;     /* in the order asked for, from 1 */
 };
+
+/* The pipelines made in the background on every device, for
+   webSdlGpuBackgroundPipelines. */
+static WebSdlGpuBackground s_background;
 
 struct SDL_GPUComputePipeline {
   int unused;
@@ -634,6 +654,8 @@ SDL_GPUDevice *SDL_CreateGPUDeviceWithProperties(SDL_PropertiesID props) {
   wgpuQueueAddRef(d->queue);
   d->debug = SDL_GetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN,
                                     true);
+  d->pipelinesInBackground = SDL_GetBooleanProperty(
+      props, WEBSDL_PROP_GPU_DEVICE_CREATE_PIPELINES_IN_BACKGROUND_BOOLEAN, false);
   d->nextSerial = 1;
   d->float32Filterable =
       wgpuDeviceHasFeature(d->device, WGPUFeatureName_Float32Filterable);
@@ -1640,6 +1662,55 @@ static WGPUStencilFaceState stencilFaceOf(const SDL_GPUStencilOpState *s) {
   return f;
 }
 
+/* A pipeline made in the background has come, or failed. One released
+   while it was on its way is let go of now. */
+static void freePipeline(SDL_GPUGraphicsPipeline *p) {
+  if (p->pipeline != NULL) wgpuRenderPipelineRelease(p->pipeline);
+  cellDrop(p->error);
+  SDL_free(p);
+}
+
+static void pipelineMade(WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline pipeline,
+                         WGPUStringView message, void *u1, void *u2) {
+  SDL_GPUGraphicsPipeline *p = u1;
+  (void)u2;
+  if (p == NULL) return;
+  double now = emscripten_get_now();
+  double took = now - p->askedAt;
+  p->waiting = false;
+  p->pipeline = pipeline;
+  s_background.waiting--;
+  s_background.lastMadeMs = now;
+  if (took > s_background.longestMs) s_background.longestMs = took;
+  if (status == WGPUCreatePipelineAsyncStatus_Success && pipeline != NULL) {
+    s_background.made++;
+  } else {
+    s_background.failed++;
+    if (p->error != NULL) {
+      p->error->failed = true;
+      SDL_snprintf(p->error->message, sizeof p->error->message, "%.*s",
+                   (int)(message.length == WGPU_STRLEN ? SDL_strlen(message.data)
+                                                       : message.length),
+                   message.data ? message.data : "");
+    }
+    /* The first failure is named; the rest, most often the same, are
+       counted (webSdlGpuBackgroundPipelines). */
+    if (status != WGPUCreatePipelineAsyncStatus_CallbackCancelled && s_background.failed == 1) {
+      SDL_LogError(SDL_LOG_CATEGORY_GPU,
+                   "sdl_gpu_web: a graphics pipeline made in the background failed "
+                   "(status %d): %.*s",
+                   (int)status,
+                   (int)(message.length == WGPU_STRLEN ? SDL_strlen(message.data)
+                                                       : message.length),
+                   message.data ? message.data : "");
+    }
+  }
+  SDL_LogDebug(SDL_LOG_CATEGORY_GPU,
+               "sdl_gpu_web: pipeline %d (%d of %d come) made in the background after %.0f ms",
+               p->number, s_background.made + s_background.failed, s_background.asked, took);
+  if (p->released) freePipeline(p);
+}
+
 SDL_GPUGraphicsPipeline *SDL_CreateGPUGraphicsPipeline(
     SDL_GPUDevice *device, const SDL_GPUGraphicsPipelineCreateInfo *createinfo) {
   if (device == NULL || createinfo == NULL) {
@@ -1840,6 +1911,24 @@ SDL_GPUGraphicsPipeline *SDL_CreateGPUGraphicsPipeline(
   desc.fragment = &fragment;
 
   p->error = cellNew("graphics pipeline");
+  if (device->pipelinesInBackground) {
+    /* The browser builds it on a thread of its own and answers in
+       pipelineMade; the handle is the caller's at once. */
+    WGPUCreateRenderPipelineAsyncCallbackInfo made =
+        WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+    made.mode = WGPUCallbackMode_AllowSpontaneous;
+    made.callback = pipelineMade;
+    made.userdata1 = p;
+    p->waiting = true;
+    p->askedAt = emscripten_get_now();
+    if (s_background.waiting == 0) s_background.firstAskedMs = p->askedAt;
+    s_background.asked++;
+    p->number = s_background.asked;
+    s_background.waiting++;
+    wgpuDeviceCreateRenderPipelineAsync(device->device, &desc, made);
+    wgpuPipelineLayoutRelease(layout);
+    return p;
+  }
   scopeBegin(device);
   p->pipeline = wgpuDeviceCreateRenderPipeline(device->device, &desc);
   scopeEnd(device, p->error);
@@ -1858,11 +1947,15 @@ SDL_GPUGraphicsPipeline *SDL_CreateGPUGraphicsPipeline(
 void SDL_ReleaseGPUGraphicsPipeline(SDL_GPUDevice *device,
                                     SDL_GPUGraphicsPipeline *graphics_pipeline) {
   if (device == NULL || graphics_pipeline == NULL) return;
-  wgpuRenderPipelineRelease(graphics_pipeline->pipeline);
   wgpuBindGroupLayoutRelease(graphics_pipeline->layout[0]);
   wgpuBindGroupLayoutRelease(graphics_pipeline->layout[1]);
-  cellDrop(graphics_pipeline->error);
-  SDL_free(graphics_pipeline);
+  graphics_pipeline->layout[0] = graphics_pipeline->layout[1] = NULL;
+  if (graphics_pipeline->waiting) {
+    /* Let go of when the browser's answer comes. */
+    graphics_pipeline->released = true;
+    return;
+  }
+  freePipeline(graphics_pipeline);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2752,7 +2845,11 @@ void SDL_BindGPUGraphicsPipeline(SDL_GPURenderPass *render_pass,
   SDL_GPUCommandBuffer *c = render_pass->cmd;
   if (c->pass == NULL) return;
   if (c->pipeline == graphics_pipeline) return;
-  wgpuRenderPassEncoderSetPipeline(c->pass, graphics_pipeline->pipeline);
+  /* One still being made in the background is bound once it has come;
+     until then the draws with it are left out (drawReady). */
+  if (graphics_pipeline->pipeline != NULL) {
+    wgpuRenderPassEncoderSetPipeline(c->pass, graphics_pipeline->pipeline);
+  }
   if (c->pipeline == NULL ||
       c->pipeline->layout[0] != graphics_pipeline->layout[0] ||
       SDL_memcmp(c->pipeline->slots[0], graphics_pipeline->slots[0], sizeof c->pipeline->slots[0]) != 0) {
@@ -2891,6 +2988,10 @@ static bool drawReady(SDL_GPURenderPass *render_pass) {
   if (c->pass == NULL || c->pipeline == NULL || c->failed) return false;
   if (cellFailed(c->pipeline->error)) {
     sayOnce("a draw with a pipeline WebGPU refused is left out");
+    return false;
+  }
+  if (c->pipeline->pipeline == NULL) {
+    sayOnce("a draw with a pipeline still being made in the background is left out");
     return false;
   }
   bool newPass = c->binds[0].current == NULL && c->binds[1].current == NULL;
@@ -3627,6 +3728,10 @@ WGPUTextureView webSdlGpuTextureSampleView(SDL_GPUTexture *texture) {
 void webSdlGpuTextureSize(SDL_GPUTexture *texture, Uint32 *width, Uint32 *height) {
   if (width) *width = texture ? texture->info.width : 0;
   if (height) *height = texture ? texture->info.height : 0;
+}
+
+void webSdlGpuBackgroundPipelines(WebSdlGpuBackground *out) {
+  if (out != NULL) *out = s_background;
 }
 
 void webSdlGpuCounts(SDL_GPUDevice *device, int *uniformBlocks, int *bindGroups,

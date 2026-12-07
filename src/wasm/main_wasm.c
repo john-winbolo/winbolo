@@ -201,6 +201,9 @@ void wbWasmWheel(double deltaY) {
    * deltaY is negative when scrolling up; the gunsight increases on scroll-up. */
   if (!humanSim || clientSimGetNetStatus(humanSim) != netRunning) return;
   if (sdl3ImguiWheelCapturedByUi()) return;
+  /* Over the 3D view with the map's zoom key held, the wheel zooms its
+     camera instead (web3d.h). */
+  if (web3dWheel(deltaY)) return;
   inputBumpGunsight(deltaY < 0.0 ? +1 : -1);
 }
 
@@ -445,7 +448,7 @@ static void main_loop_iteration(void) {
       clientFrontRenderPrepare(cs, tick);
       clientRenderFrame(cs, redraw);
       gameViewDrawn = (cs != NULL);
-      /* The 3D view's copy of the game (?gpu3d=game, web3d.h). */
+      /* The 3D view's copy of the game, while it is on (web3d.h). */
       if (gameViewDrawn) web3dGameTake(cs);
     }
   } else if (s_connFailed) {
@@ -478,8 +481,9 @@ static void main_loop_iteration(void) {
   }
   webGpuTriangleFrame();
 
-  /* The 3D view (?gpu3d=game, web3d.h) in the same place, under the panels
-   * and the ImGui windows drawn next. */
+  /* The 3D view, while the player has it on or it is being prepared
+   * (web3d.h), in the same place, under the panels and the ImGui windows
+   * drawn next. */
   if (gameViewDrawn && web3dShowing() && !sdl3DrawIsOverviewInWindow()) {
     float gx, gy, gw, gh, x0, y0, x1, y1;
     if (sdl3DrawGetMainViewGameRect(&gx, &gy, &gw, &gh, NULL, NULL) &&

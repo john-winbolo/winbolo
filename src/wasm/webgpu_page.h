@@ -46,6 +46,11 @@ bool webGpuPageDeviceReady(void);
    with the reason. */
 bool webGpuPageDeviceFailed(const char **why);
 
+/* After the device failed (lost above all): lets go of it and of what was
+   made on it here, so that the next webGpuPageRequestDevice asks the
+   browser again. Every SDL device made on it must be gone first. */
+void webGpuPageForgetDevice(void);
+
 /* Makes the canvas, hidden, if it is not there yet. */
 void webGpuPageMakeCanvas(void);
 

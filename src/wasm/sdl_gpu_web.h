@@ -166,6 +166,14 @@
 #define SDL_CreateTextureWithProperties WebSDL_CreateTextureWithProperties
 #define WEBSDL_PROP_TEXTURE_GPU_TEXTURE_POINTER "WebSDL.texture.gpu_texture"
 
+/* A device property of the web's own, for SDL_CreateGPUDeviceWithProperties:
+   true has the browser build each graphics pipeline in the background, so
+   making one never holds up the page; the handle comes back at once and its
+   draws are left out until it has come (sdl_gpu_web_internal.h tells when).
+   False, or unset, makes them as SDL does, at once. */
+#define WEBSDL_PROP_GPU_DEVICE_CREATE_PIPELINES_IN_BACKGROUND_BOOLEAN \
+  "WebSDL.gpu.device.create.pipelines_in_background"
+
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_render.h>
 

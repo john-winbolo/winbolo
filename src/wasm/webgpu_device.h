@@ -18,8 +18,9 @@
  *   later through the browser's promises: nothing here
  *   waits, so nothing holds up the game. Where the browser
  *   has no WebGPU, refuses an adapter or a device, or loses
- *   the device later, the state becomes failed for good and
- *   webGpuDeviceFailure says why.
+ *   the device later, the state becomes failed and
+ *   webGpuDeviceFailure says why, until webGpuDeviceForget
+ *   lets the next request try again.
  *
  *   Main thread only, like every WebGPU object in a page.
  *********************************************************/
@@ -34,7 +35,8 @@ typedef enum {
   WEBGPU_DEVICE_NONE = 0, /* not asked for yet */
   WEBGPU_DEVICE_ASKING,   /* adapter or device on its way */
   WEBGPU_DEVICE_READY,    /* device and canvas ready to draw */
-  WEBGPU_DEVICE_FAILED    /* none to be had, or lost: stays so */
+  WEBGPU_DEVICE_FAILED    /* none to be had, or lost: stays so until
+                             webGpuDeviceForget */
 } WebGpuDeviceState;
 
 /* Asks for an adapter and a device, the first time only, for drawing on
@@ -50,6 +52,13 @@ const char *webGpuDeviceFailure(void);
 /* The adapter's vendor, architecture, description and backend, as one
    line, or "" before the adapter arrives. */
 const char *webGpuDeviceAdapterInfo(void);
+
+/* After a failure, lets go of everything that was had and puts the state
+   back to not asked for, so that the next webGpuDeviceRequest asks the
+   browser again (a lost device can often be had again). Does nothing in
+   any other state. Every SDL device made on the old one must be gone
+   first. */
+void webGpuDeviceForget(void);
 
 /* NULL until the state is ready. */
 WGPUDevice webGpuDeviceGet(void);

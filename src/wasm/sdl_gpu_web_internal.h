@@ -7,7 +7,7 @@
  * Name:          sdl_gpu_web_internal
  * Filename:      sdl_gpu_web_internal.h
  * Purpose:
- *   What the web-only page code (webgpu_page.c) needs from
+ *   What the web-only page code (webgpu_page.c, web3d.c) needs from
  *   the WebGPU objects behind SDL's GPU handles in
  *   sdl_gpu_web.c. Nothing that stands in for SDL uses it.
  *********************************************************/
@@ -30,6 +30,18 @@ WGPUTextureView webSdlGpuTextureSampleView(SDL_GPUTexture *texture);
 /* The texture's width and height. */
 void webSdlGpuTextureSize(SDL_GPUTexture *texture, Uint32 *width,
                           Uint32 *height);
+
+/* The graphics pipelines made in the background
+   (WEBSDL_PROP_GPU_DEVICE_CREATE_PIPELINES_IN_BACKGROUND_BOOLEAN) since the
+   page loaded, on every device: asked for, still on their way, come, and
+   refused; the page times of the first ask of the latest run and of the
+   last answer, and the longest one took, in milliseconds. */
+typedef struct WebSdlGpuBackground {
+  int asked, waiting, made, failed;
+  double firstAskedMs, lastMadeMs, longestMs;
+} WebSdlGpuBackground;
+
+void webSdlGpuBackgroundPipelines(WebSdlGpuBackground *out);
 
 /* What the device holds, for the web test's memory check: uniform blocks
    made, bind groups cached, command buffers made. */
