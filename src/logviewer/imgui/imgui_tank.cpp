@@ -73,6 +73,7 @@ extern "C" {
     #include "../../gui/positions.h"
     #include "../../gui/tiles.h"
     #include "../../gui/sdl3/map_colours.h"  /* mapColourTeam */
+    #include "../../gui/sdl3/window_colours.h"  /* the bars' colour */
 
     /* External functions from backend - using C types directly. They are
      * declared here because backend.h could not be included beside lang.h
@@ -128,8 +129,11 @@ extern "C" {
  * gauges. */
 #define TANK_DEFAULT_W 300.0f
 
-/* The game's green. */
-#define TANK_BAR_COLOUR IM_COL32(0, 255, 0, 255)
+/* The game's bar colour: green, or the skin's [WindowPalette] Bars. */
+static ImU32 tankBarColour(void) {
+    SDL_Color c = windowColour(WINDOW_COLOUR_BARS);
+    return IM_COL32(c.r, c.g, c.b, 255);
+}
 
 /* The near base's bars: the part of the background picture they stand in,
  * with the S, M and A at their left and a little black round them. The
@@ -547,7 +551,7 @@ static void tank_gauges(const LvTankStatus &st, ImVec2 origin, float scale) {
                                     STATUS_TANK_BARS_HEIGHT);
         if (h > 0.0f) {
             dl->AddRectFilled(ImVec2(x0, floorf(bottom - s * h)), ImVec2(x1, bottom),
-                              TANK_BAR_COLOUR);
+                              tankBarColour());
         }
 
         /* The room a gauge answers the mouse in: its own column of the
@@ -916,7 +920,7 @@ static void tank_base_row(const LvTankStatus &st, float s) {
                                            BAR_BASE_FULL_PIXELS, STATUS_BASE_BARS_MAX_WIDTH);
             if (w > 0.0f) {
                 dl->AddRectFilled(ImVec2(left, y0), ImVec2(floorf(left + s * w), y1),
-                                  TANK_BAR_COLOUR);
+                                  tankBarColour());
             }
         }
 

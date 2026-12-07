@@ -727,6 +727,7 @@ enum {
   SEC_OTHER = 0,
   SEC_SKIN,
   SEC_MAP,
+  SEC_WINDOW,
   SEC_S3D,
   SEC_S3D_PALETTE,
   SEC_S3D_BUILDINGS,
@@ -734,7 +735,7 @@ enum {
   SECTIONS
 };
 static const char *const kSectionNames[SECTIONS] = {
-    "", "Skin", "MapPalette", "Scene3d", "Scene3dPalette", "Scene3dBuildings",
+    "", "Skin", "MapPalette", "WindowPalette", "Scene3d", "Scene3dPalette", "Scene3dBuildings",
     "Scene3dCover"};
 
 /* The game's parser on text: what it makes of it. */
@@ -754,7 +755,8 @@ static void parseText(const char *text, SkinInfo *out) {
  * game's parser with a key only that section has. */
 static int sectionOf(const char *header) {
   static const char *const trial[SECTIONS] = {
-      NULL, "Name=trial", "MarkerSelf=#010203", "Look=Miniature", NULL,
+      NULL, "Name=trial", "MarkerSelf=#010203", "Panels=#010203",
+      "Look=Miniature", NULL,
       "LotSizeMin=3", "GrassDensity=2"};
   char text[512];
   int s;
@@ -777,6 +779,15 @@ static int sectionOf(const char *header) {
         parseText("", &clear);
         if (memcmp(&clear.mapPalette, &info.mapPalette,
                    sizeof info.mapPalette) != 0) {
+          return s;
+        }
+        break;
+      }
+      case SEC_WINDOW: {
+        SkinInfo clear;
+        parseText("", &clear);
+        if (memcmp(&clear.windowPalette, &info.windowPalette,
+                   sizeof info.windowPalette) != 0) {
           return s;
         }
         break;
@@ -811,6 +822,11 @@ static void sectionKeys(int section, Names *out) {
     case SEC_MAP:
       for (i = 0; skinMapPaletteKeyName(i) != NULL; i++) {
         namesAdd(out, skinMapPaletteKeyName(i));
+      }
+      break;
+    case SEC_WINDOW:
+      for (i = 0; skinWindowPaletteKeyName(i) != NULL; i++) {
+        namesAdd(out, skinWindowPaletteKeyName(i));
       }
       break;
     case SEC_S3D:
@@ -1114,23 +1130,32 @@ static void checkKeyValue(SkinCheckReport *r, int section, const char *key,
     checkSkinKey(r, key, value, lineNo);
     return;
   }
-  if (section == SEC_MAP) {
+  if (section == SEC_MAP || section == SEC_WINDOW) {
     SkinInfo clear, info;
     char text[512];
     bool known = false;
+    bool same;
     int i;
-    for (i = 0; skinMapPaletteKeyName(i) != NULL && !known; i++) {
-      known = SDL_strcasecmp(skinMapPaletteKeyName(i), key) == 0;
+    const char *(*keyName)(int) = section == SEC_MAP
+                                      ? skinMapPaletteKeyName
+                                      : skinWindowPaletteKeyName;
+    for (i = 0; keyName(i) != NULL && !known; i++) {
+      known = SDL_strcasecmp(keyName(i), key) == 0;
     }
     if (!known) {
       unknownKey(r, section, key, lineNo);
       return;
     }
     parseText("", &clear);
-    snprintf(text, sizeof text, "[MapPalette]\n%s=%s\n", key, value);
+    snprintf(text, sizeof text, "[%s]\n%s=%s\n", kSectionNames[section], key,
+             value);
     parseText(text, &info);
-    if (memcmp(&clear.mapPalette, &info.mapPalette, sizeof clear.mapPalette) ==
-        0) {
+    same = section == SEC_MAP
+               ? memcmp(&clear.mapPalette, &info.mapPalette,
+                        sizeof clear.mapPalette) == 0
+               : memcmp(&clear.windowPalette, &info.windowPalette,
+                        sizeof clear.windowPalette) == 0;
+    if (same) {
       addLine(r, SKIN_CHECK_AREA_INI, name, SKIN_CHECK_PROBLEM, 1,
               "line %d: '%s' is not a colour (#rrggbb); the built-in colour "
               "is kept",

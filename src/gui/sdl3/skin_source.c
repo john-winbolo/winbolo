@@ -769,13 +769,17 @@ bool skinSourceReadHead(SkinSource *src, const char *relName,
 static void skinInfoClear(SkinInfo *info) {
     int32_t *c = (int32_t *)&info->mapPalette;
     size_t   n = sizeof(info->mapPalette) / sizeof(int32_t);
+    int32_t *w = (int32_t *)&info->windowPalette;
+    size_t   wn = sizeof(info->windowPalette) / sizeof(int32_t);
     size_t   i;
 
     SDL_memset(info, 0, sizeof(*info));
     info->recommendedFilter = SKIN_FILTER_NONE;
-    /* SkinMapPalette is int32_t throughout, so its entries clear in one walk
-       and adding a colour to it needs no edit here. */
+    /* SkinMapPalette and SkinWindowPalette are int32_t throughout, so their
+       entries clear in one walk each and adding a colour to either needs no
+       edit here. */
     for (i = 0; i < n; i++) c[i] = SKIN_COLOUR_NONE;
+    for (i = 0; i < wn; i++) w[i] = SKIN_COLOUR_NONE;
     skinScene3dClear(&info->scene3d);
     skinScene3dPaletteClear(&info->scene3dPalette);
     skinScene3dBuildingsClear(&info->scene3dBuildings);
@@ -846,6 +850,38 @@ static bool applyPaletteKey(SkinMapPalette *out, const char *k, const char *v) {
     return false;
 }
 
+/* The [WindowPalette] keys, and where each one lands. */
+static const struct {
+    const char *key;
+    size_t      offset;
+} kWindowKeys[] = {
+    { "Bars",     offsetof(SkinWindowPalette, bars)     },
+    { "BarBoxes", offsetof(SkinWindowPalette, barBoxes) },
+    { "Panels",   offsetof(SkinWindowPalette, panels)   },
+    { "Text",     offsetof(SkinWindowPalette, text)     },
+};
+
+/* One key per entry, as for kPaletteKeys. */
+BOLO_STATIC_ASSERT(sizeof(kWindowKeys) / sizeof(kWindowKeys[0]) ==
+                       sizeof(SkinWindowPalette) / sizeof(int32_t),
+                   skin_window_keys_cover_every_entry);
+
+/* As applyPaletteKey, for [WindowPalette]. */
+static bool applyWindowKey(SkinWindowPalette *out, const char *k,
+                           const char *v) {
+    size_t i;
+    for (i = 0; i < sizeof(kWindowKeys) / sizeof(kWindowKeys[0]); i++) {
+        if (SDL_strcasecmp(k, kWindowKeys[i].key) == 0) {
+            int32_t rgb = skinParseColour(v);
+            if (rgb != SKIN_COLOUR_NONE) {
+                *(int32_t *)((char *)out + kWindowKeys[i].offset) = rgb;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The value spellings RecommendedFilter accepts. "Pixel art" gets three
  * because authors write it all three ways; these are spellings of a value,
  * not of a key, so how key names are matched is untouched. Anything else is
@@ -867,6 +903,7 @@ typedef enum {
     INI_SECTION_OTHER = 0,
     INI_SECTION_SKIN,
     INI_SECTION_MAP_PALETTE,
+    INI_SECTION_WINDOW_PALETTE,
     INI_SECTION_SCENE3D,
     INI_SECTION_SCENE3D_PALETTE,
     INI_SECTION_SCENE3D_BUILDINGS,
@@ -905,6 +942,8 @@ static void parseSkinIni(char *text, SkinInfo *out) {
                 section = INI_SECTION_SKIN;
             } else if (SDL_strncasecmp(line, "[MapPalette]", 12) == 0) {
                 section = INI_SECTION_MAP_PALETTE;
+            } else if (SDL_strncasecmp(line, "[WindowPalette]", 15) == 0) {
+                section = INI_SECTION_WINDOW_PALETTE;
             } else if (SDL_strncasecmp(line, "[Scene3d]", 9) == 0) {
                 section = INI_SECTION_SCENE3D;
             } else if (SDL_strncasecmp(line, "[Scene3dPalette]", 16) == 0) {
@@ -935,6 +974,8 @@ static void parseSkinIni(char *text, SkinInfo *out) {
 
         if (section == INI_SECTION_MAP_PALETTE) {
             applyPaletteKey(&out->mapPalette, k, v);
+        } else if (section == INI_SECTION_WINDOW_PALETTE) {
+            applyWindowKey(&out->windowPalette, k, v);
         } else if (section == INI_SECTION_SCENE3D) {
             skinScene3dApplyKey(&out->scene3d, k, v);
         } else if (section == INI_SECTION_SCENE3D_PALETTE) {
@@ -975,6 +1016,14 @@ const char *skinMapPaletteKeyName(int index) {
         return NULL;
     }
     return kPaletteKeys[index].key;
+}
+
+const char *skinWindowPaletteKeyName(int index) {
+    if (index < 0 ||
+        (size_t)index >= sizeof(kWindowKeys) / sizeof(kWindowKeys[0])) {
+        return NULL;
+    }
+    return kWindowKeys[index].key;
 }
 
 void skinSourceReadIni(SkinSource *src, SkinInfo *out) {

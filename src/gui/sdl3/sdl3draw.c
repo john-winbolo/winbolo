@@ -103,6 +103,7 @@
 #include "client_render.h"
 #include "macos_pinch.h"
 #include "safe_insets.h"     /* the black strips beside the touch layout */
+#include "window_colours.h"  /* the builder's box fill */
 #if defined(__ANDROID__)
 #include "../../android/android_device.h"  /* androidDeviceAppPath: font files */
 #endif
@@ -6879,7 +6880,11 @@ static void sdl3RenderManStatusTex(void) {
 
   SDL_SetRenderTarget(gRenderer, gManStatusTex);
   SDL_SetTextureBlendMode(gManStatusTex, SDL_BLENDMODE_NONE);
-  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
+  {
+    /* The box is filled as the status panels are. */
+    SDL_Color fill = windowColour(WINDOW_COLOUR_PANELS);
+    SDL_SetRenderDrawColor(gRenderer, fill.r, fill.g, fill.b, 255);
+  }
   SDL_RenderFillRect(gRenderer, NULL); /* avoid SDL3 Metal sampler bug in SDL_RenderClear */
 
   sdl3DrawManStatusShape(0.0f, 0.0f, (float)gZoomFactor, 1.0f,

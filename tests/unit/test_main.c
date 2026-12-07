@@ -1423,6 +1423,7 @@ static const UnitTestEntry s_tests[] = {
     { "map_colours_markers",                     run_map_colours_markers                     },
     { "map_colours_palette_key",                 run_map_colours_palette_key                 },
     { "map_colours_team",                        run_map_colours_team                        },
+    { "window_colours_skin",                     run_window_colours_skin                     },
     { "map_markers_tank_reach",                  run_map_markers_tank_reach                  },
     { "map_terrain_sprite",                      run_map_terrain_sprite                      },
     { "map_terrain_simple",                      run_map_terrain_simple                      },
