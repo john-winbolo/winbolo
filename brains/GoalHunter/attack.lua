@@ -2477,6 +2477,37 @@ function M.human_decoy_txt(cost, space, behind, d_sh, d_sp, d_hp)
     C.HUMAN_DECOY_BEHIND_MARGIN or 0, d_sp or 0)
 end
 
+-- C.STANDOFF_DRIVE_PILLS: true when the drive line (x0,y0)-(x1,y1) from a
+-- SETUP point to a standoff is blocked by a wall, a half wall, a live pill
+-- (any owner; the terrain map never shows pills) or a hostile base. The
+-- square (skip_mx, skip_my) (the standoff square) is not tested. Returns
+-- blocked, mx, my, what.
+function M.drive_line_blocked(world, x0, y0, x1, y1, skip_mx, skip_my)
+  local bmx, bmy, what
+  U.line_walk_tiles(x0, y0, x1, y1, function(lx, ly)
+    if lx == skip_mx and ly == skip_my then return nil end
+    local wt = U.ttype(lx, ly)
+    if wt == C.T_BUILDING or wt == C.T_HALFBUILD or wt == C.T_PILLBOX then
+      bmx, bmy, what = lx, ly, "wall"; return true
+    end
+    local key = ly * 256 + lx
+    local be = world and world.base_at and world.base_at[key]
+    if be and be.base and be.base.owner == "hostile" then
+      bmx, bmy, what = lx, ly, "base"; return true
+    end
+    local plist = world and world.pill_at and world.pill_at[key]
+    if plist then
+      for _, e in ipairs(plist) do
+        if e.pill and (e.pill.health or 0) > 0 then
+          bmx, bmy, what = lx, ly, "pill#" .. tostring(e.pill.id); return true
+        end
+      end
+    end
+    return nil
+  end)
+  return bmx ~= nil, bmx, bmy, what
+end
+
 local function score_standoff(world, cx, cy, pill, info, orbit_radius)
   if not U.in_map(cx, cy) then return math.huge end
 
@@ -2496,6 +2527,11 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
     local sfx = (pill.mx + 0.5) + ux * setup_dist
     local sfy = (pill.my + 0.5) + uy * setup_dist
     local drive_blocked = false
+    if C.STANDOFF_DRIVE_PILLS then
+      if M.drive_line_blocked(world, sfx, sfy, cx + 0.5, cy + 0.5, cx, cy) then
+        return math.huge
+      end
+    end
     U.line_walk(sfx, sfy, cx + 0.5, cy + 0.5, function(wx, wy)
       if wx == cx and wy == cy then return end  -- standoff tile itself is fine
       local wt = U.ttype(wx, wy)
@@ -6004,6 +6040,9 @@ function M.blitz_setup_16dir(world, goal, pcx, pcy, setup_dist, old_fx, old_fy)
   end
   local smx, smy = math.floor(fx), math.floor(fy)
   local blocked = false
+  if C.STANDOFF_DRIVE_PILLS and M.drive_line_blocked(world, nfx, nfy, fx, fy, smx, smy) then
+    rec.reason = "drive_blocked"; return nil, nil, rec
+  end
   U.line_walk(nfx, nfy, fx, fy, function(lx, ly)
     if lx == smx and ly == smy then return end  -- the spot tile itself is fine
     local wt = U.ttype(lx, ly)
@@ -6199,7 +6238,27 @@ local function blitz_pick_from_scan(spots, state, tmx, tmy, wallset, pmx, pmy, w
       if exact and s.cx and s.cy then sfx, sfy = s.cx, s.cy end
       local afx, afy
       local ok = true
-      if margin > 0 then
+      -- C.STANDOFF_DRIVE_PILLS: the soldier holds at the SETUP point (same
+      -- radius as blitz_commit_negotiated) and charges to this spot on GO;
+      -- a live pill, wall or hostile base on that line blocks the charge.
+      if C.STANDOFF_DRIVE_PILLS then
+        local pcx, pcy = pmx + 0.5, pmy + 0.5
+        local dx, dy = sfx - pcx, sfy - pcy
+        local dl = math.sqrt(dx * dx + dy * dy)
+        if dl > 0.01 then
+          local sd = (C.ATTACK_PILL_STANDOFF or 7.4) + (C.ATTACK_APPROACH_OFFSET or 2.25)
+          local qx, qy = pcx + dx / dl * sd, pcy + dy / dl * sd
+          local bl, bmx, bmy, what = M.drive_line_blocked(world, qx, qy, sfx, sfy, s.mx, s.my)
+          if bl then
+            ok = false
+            if _G._PRINT2_ENABLED then
+              print2(string.format("BLITZ_PICK_DRIVE_BLOCKED t=%d pill=(%d,%d) spot=(%.2f,%.2f) setup=(%.2f,%.2f) by=%s@(%d,%d)",
+                state.tick or 0, pmx, pmy, sfx, sfy, qx, qy, tostring(what), bmx, bmy))
+            end
+          end
+        end
+      end
+      if ok and margin > 0 then
         -- The scan shell-tested s.aim_idx from (s.cx,s.cy) with no shield walls:
         -- trust it only when we test from that same point without walls.
         local trusted = (exact and s.cx and not need_clear) and s.aim_idx or nil
@@ -6211,10 +6270,10 @@ local function blitz_pick_from_scan(spots, state, tmx, tmy, wallset, pmx, pmy, w
             site = "pick", tick = state.tick })
         if idx then afx, afy = awx / 256.0, awy / 256.0
         else ok = false; n_mrej = n_mrej + 1 end
-      elseif need_clear then
+      elseif ok and need_clear then
         afx, afy = blitz_clear_aim(sfx, sfy, pmx, pmy, wallset, world)
         ok = afx ~= nil
-      elseif s.aim_wx and s.aim_wy then
+      elseif ok and s.aim_wx and s.aim_wy then
         -- No commander walls to dodge, so take the aim the spot scan already
         -- proved is shootable from here instead of defaulting to the centre.
         afx, afy = s.aim_wx / 256.0, s.aim_wy / 256.0

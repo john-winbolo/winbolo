@@ -514,6 +514,46 @@ end
 -- visited tile via viz.rect. When viz_color is set, viz_id MUST also
 -- be supplied (the V-dialog checkbox the rect is gated by); calling
 -- with viz_color and no viz_id raises a Lua error from viz.rect.
+-- Every tile the segment (fx0,fy0)-(fx1,fy1) touches, in order (grid
+-- traversal, Amanatides-Woo). line_walk samples every 0.5 tile and can skip a
+-- tile the line only clips at a corner; this one cannot. A line through an
+-- exact tile corner visits both side tiles. fn(mx, my) returning a truthy
+-- value stops the walk and that value is returned.
+function M.line_walk_tiles(fx0, fy0, fx1, fy1, fn)
+  local mx, my = math.floor(fx0), math.floor(fy0)
+  local ex, ey = math.floor(fx1), math.floor(fy1)
+  local dx, dy = fx1 - fx0, fy1 - fy0
+  local sx = dx > 0 and 1 or (dx < 0 and -1 or 0)
+  local sy = dy > 0 and 1 or (dy < 0 and -1 or 0)
+  local tdx = sx ~= 0 and math.abs(1 / dx) or math.huge
+  local tdy = sy ~= 0 and math.abs(1 / dy) or math.huge
+  local tmx = sx > 0 and (mx + 1 - fx0) * tdx or (sx < 0 and (fx0 - mx) * tdx or math.huge)
+  local tmy = sy > 0 and (my + 1 - fy0) * tdy or (sy < 0 and (fy0 - my) * tdy or math.huge)
+  local r = fn(mx, my)
+  if r then return r end
+  local n = math.abs(ex - mx) + math.abs(ey - my)
+  for _ = 1, n + 2 do
+    if mx == ex and my == ey then return nil end
+    if math.abs(tmx - tmy) < 1e-9 then
+      -- Exact corner: visit both side tiles, then the diagonal one.
+      r = fn(mx + sx, my); if r then return r end
+      r = fn(mx, my + sy); if r then return r end
+      mx, my = mx + sx, my + sy
+      tmx, tmy = tmx + tdx, tmy + tdy
+    elseif tmx < tmy then
+      mx = mx + sx; tmx = tmx + tdx
+    else
+      my = my + sy; tmy = tmy + tdy
+    end
+    if tmx > 1 + 1e-9 and tmy > 1 + 1e-9 and not (mx == ex and my == ey) then
+      -- Float drift past the end: stop on the end tile.
+      mx, my = ex, ey
+    end
+    r = fn(mx, my); if r then return r end
+  end
+  return nil
+end
+
 function M.line_walk(fx0, fy0, fx1, fy1, fn, viz_color, viz_id)
   local ddx = fx1 - fx0
   local ddy = fy1 - fy0

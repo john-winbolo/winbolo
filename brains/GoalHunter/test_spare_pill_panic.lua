@@ -91,9 +91,9 @@ end
 
 -- ── 1. knobs ─────────────────────────────────────────────────────────────
 print("1. knobs")
-check("PANIC_BUILD_SPARE_PILL default true", DEFAULT_ON == true, DEFAULT_ON)
-check("PRESETS.keel PANIC_BUILD_SPARE_PILL = false", C.PRESETS.keel.PANIC_BUILD_SPARE_PILL == false)
-check("PRESETS.mast PANIC_BUILD_SPARE_PILL = false", C.PRESETS.mast.PANIC_BUILD_SPARE_PILL == false)
+-- Andrew, 2026-12-07: default off; the rest of this file tests the knob on.
+check("PANIC_BUILD_SPARE_PILL default false", DEFAULT_ON == false, DEFAULT_ON)
+C.PANIC_BUILD_SPARE_PILL = true
 
 -- ── 2. recorded: blitz soldier, util 0 ───────────────────────────────────
 print("2. recorded bot0: blitz soldier in blitz_wait, 1 pill, util 0")
