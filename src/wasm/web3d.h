@@ -25,11 +25,16 @@
 extern "C" {
 #endif
 
-typedef struct ClientSim ClientSim;
+struct ClientSim;
 
 /* Whether the 3D view is on or being prepared: the place for it is to be
    handed to web3dGameFrame. */
 bool web3dShowing(void);
+
+/* Whether the last game frame showed the 3D picture: the place handed to
+   web3dGameFrame is the picture's, and what would be drawn there (the full
+   screen map) need not be. */
+bool web3dPictureUp(void);
 
 /* Once a frame, from the page's loop: reads the page's parameter the first
    time, then does what it asks. */
@@ -38,7 +43,7 @@ void web3dFrame(void);
 /* Takes what the game's view draws from the game: call once a frame with
    the client mutex held, after the game's frame is drawn. Does nothing
    unless the view is on or being prepared. */
-void web3dGameTake(ClientSim *cs);
+void web3dGameTake(struct ClientSim *cs);
 
 /* The game's frame: clears rect of the 2D target to transparent and draws
    the 3D view into the same place on the page canvas, from the game as it
@@ -64,7 +69,7 @@ struct Scene3dView *web3dOverlayView(SDL_FRect *place, float *perPixelX,
 bool web3dCannotDraw(void);
 
 /* The game the marks over the picture are read from. */
-ClientSim *web3dOverlaySim(void);
+struct ClientSim *web3dOverlaySim(void);
 
 /* web3d_imgui.cpp: puts the drawing over the picture into each interface
    frame once ImGui is up (call once a frame); and whether ImGui has the

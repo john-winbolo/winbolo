@@ -94,7 +94,7 @@ extern "C" {
 #include "../../logviewer/game_view3d.h"  /* lv_view3dHandoverBack */
 #elif defined(__EMSCRIPTEN__)
 extern "C" {
-#include "../../wasm/web3d.h"  /* web3dShowing: what full screen does */
+#include "../../wasm/web3d.h"  /* web3dPictureUp: the 3D view in the frame */
 }
 /* The marks over the web client's 3D picture and its preparation bar. */
 #include "scene3d/scene3d_view.h"
@@ -1693,15 +1693,10 @@ static bool fullScreenFlagIsMapChoice(SDL_Window *win) {
  * window, or nothing. Shared by Alt+Enter, the macOS Window menu and the
  * in-game Settings tick, so all three follow one rule. */
 static FullScreenKeyAction fullScreenActionNow(ClientSim *cs) {
-#if defined(__EMSCRIPTEN__)
-    /* The web's 3D view is drawn in the classic view's place, and the map
-       coming up over the window takes its place: with it showing in a game,
-       full screen is the page's own, which carries the 3D view's canvas with
-       the game's (src/wasm/main_wasm.c). */
-    if (cs != nullptr && clientSimIsRunning(cs) && web3dShowing()) {
-        return FULLSCREEN_KEY_WINDOW;
-    }
-#endif
+    /* On the web the 3D view goes with the frame: in the classic view's
+       place while the frame is down and in the map's place while it is up
+       (src/wasm/web3d.c), so the key switches between the two with the 3D
+       view on as it does with it off. */
 #if BOLO_MOBILE
     const bool windowOwnsFlag = false;
 #else
@@ -1859,6 +1854,18 @@ static struct {
     int   frame;
     float xl, xr, y;
 } s_fullFrameAnchor = { -10, 0.0f, 0.0f, 0.0f };
+
+#if defined(__EMSCRIPTEN__)
+/* Whether the last frame had the pointer on the web's 3D picture in the
+   frame's place, off its panels and under no other window: the picture's
+   clicks and square under the pointer are its own there (src/wasm/web3d.c),
+   though the frame's window is under the pointer. */
+static bool s_webFramePointerOnScene = false;
+
+extern "C" bool sdl3ImguiFramePointerOnScene(void) {
+    return s_webFramePointerOnScene;
+}
+#endif
 
 #if defined(WINBOLO_SCENE3D)
 /* -------------------------------------------------------
@@ -3727,17 +3734,20 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
 #if defined(__EMSCRIPTEN__)
 /* The web client's marks over its 3D picture, at (rx, ry) by (rw, rh) in the
  * window, which the picture fills at picScale of the window's pixels to one
- * of its own. There are no panels over the web's picture, so all of it is
- * clear. The keys note (view3dHint) is the desktop's alone: it names the
- * camera's moves off the tank and the look round, which the web's view does
- * not have. */
+ * of its own. clearArea is the part no panel covers, as left, top, right and
+ * bottom from (rx, ry), where the arrows keep to: NULL for all of it, as in
+ * the classic view, where the panels lie outside the picture. The keys note
+ * (view3dHint) is the desktop's alone: it names the camera's moves off the
+ * tank and the look round, which the web's view does not have. */
 extern "C" void sdl3ImguiView3dMarksDraw(void *drawList, ClientSim *cs,
                                          const Scene3dView *view, float rx,
                                          float ry, float rw, float rh,
-                                         float picScale) {
+                                         float picScale,
+                                         const float *clearArea) {
     ImDrawList *dl = (ImDrawList *)drawList;
     if (dl == nullptr || view == nullptr) return;
-    const float clear[4] = { 0.0f, 0.0f, rw, rh };
+    float clear[4] = { 0.0f, 0.0f, rw, rh };
+    if (clearArea != nullptr) SDL_memcpy(clear, clearArea, sizeof(clear));
     s_view3dPicScale = picScale > 0.0f ? picScale : 1.0f;
     dl->PushClipRect(ImVec2(rx, ry), ImVec2(rx + rw, ry + rh), true);
     view3dHud(cs, dl, view, rx, ry, rw, rh, clear);
@@ -6930,6 +6940,9 @@ static bool overviewHudRectHit(ImVec2 mouse, float originX, float originY,
  * the start of the frame so it sits at the back of the z-order and never takes
  * a click from a panel or dialog on top of it. */
 static void renderOverviewInWindow(ClientSim *cs) {
+#if defined(__EMSCRIPTEN__)
+    s_webFramePointerOnScene = false;
+#endif
     if (!sdl3DrawIsOverviewInWindow()) return;
 
     /* Cleared before anything can bail out below, and set again once the map
@@ -7084,6 +7097,19 @@ static void renderOverviewInWindow(ClientSim *cs) {
                                    micEl->dstW, micEl->dstH)) {
                 voiceSetSelfMuted(!voiceIsSelfMuted());
             }
+        }
+#endif
+
+#if defined(__EMSCRIPTEN__)
+        /* The web's 3D picture in the map's place takes its own pointer and
+           keys (src/wasm/web3d.c): the map's pan, zoom, readout and ping
+           surface mean nothing under it. The pointer is the picture's where
+           it is on the frame and off the panels. */
+        if (web3dPictureUp()) {
+            s_webFramePointerOnScene = hovered && !overHud;
+            overviewViewReleaseCursor(view);
+            ImGui::End();
+            return;
         }
 #endif
 
@@ -12707,11 +12733,16 @@ static void renderMenuBar(ClientSim *cs) {
                 ImGui::SetTooltip("%s", langGetText(STR_MENU_CLASSIC_MODE_TIP));
             /* No shortcut label while classic mode greys the item out, as
                on the desktop: the key does not open it then. */
+            /* The item does what Alt+Enter does (fullScreenActionNow): with
+               the 3D view on, the frame comes up with the 3D picture in the
+               map's place. */
+            const bool pageFull = cs != nullptr && clientSimIsRunning(cs) &&
+                                  fullScreenActionNow(cs) == FULLSCREEN_KEY_WINDOW;
             if (ImGui::MenuItem(langGetText(STR_MENU_OVERVIEW_IN_WINDOW),
                                 overviewSuppressed() ? nullptr : "Alt+Enter",
-                                sdl3DrawIsOverviewInWindow(),
+                                pageFull ? (bool)gameFrontFullScreen : sdl3DrawIsOverviewInWindow(),
                                 cs != nullptr && clientSimIsRunning(cs) && !overviewSuppressed())) {
-                overviewInWindowChoose(!sdl3DrawIsOverviewInWindow());
+                sdl3ImguiToggleFullScreen(cs);
             }
             if (overviewSuppressed() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("%s", langGetText(STR_MENU_CLASSIC_MODE_TIP));

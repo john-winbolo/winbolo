@@ -56,6 +56,11 @@ EM_JS(void, webGpuPageShowCanvasJs, (int on), {
   var game = Module.canvas || document.getElementById('canvas');
   if (c) c.style.display = on ? 'block' : 'none';
   if (game) game.style.background = on ? "transparent" : "";
+  /* No focus ring on the game's canvas while this one shows through it:
+     Edge and Chrome draw a canvas that has its ring (once a key is pressed
+     after a click has given it the focus) without its see-through parts,
+     so the 3D picture under it went black. */
+  if (game) game.style.outline = on ? "none" : "";
 });
 
 /* The size packed as width << 16 | height, or 0. */

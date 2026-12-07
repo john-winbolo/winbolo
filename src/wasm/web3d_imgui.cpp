@@ -11,8 +11,9 @@
  *   ImGui over its picture: the bar of how far its
  *   preparation has got and the marks over the picture,
  *   both drawn by the desktop's code (sdl3imgui.cpp), and
- *   the view's outlines and labels. Drawn
- *   on the background list at the start of each interface
+ *   the view's outlines and labels, kept clear of the full
+ *   screen map's panels where the picture fills its frame.
+ *   Drawn on the background list at the start of each interface
  *   frame, so every window and menu stays over them.
  *********************************************************/
 
@@ -23,6 +24,8 @@
 
 extern "C" {
 #include "web3d.h"
+#include "../gui/sdl3/overview_hud_layout.h"
+#include "../gui/sdl3/sdl3draw.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 }
 
@@ -37,7 +40,43 @@ extern "C" void sdl3ImguiView3dPrepBarDraw(void *drawList, float alpha, int step
                                            float top);
 extern "C" void sdl3ImguiView3dMarksDraw(void *drawList, ClientSim *cs,
                                          const Scene3dView *view, float rx, float ry,
-                                         float rw, float rh, float picScale);
+                                         float rw, float rh, float picScale,
+                                         const float *clearArea);
+/* Whether the pointer is on the picture where it fills the full screen
+   map's frame, off the frame's panels (sdl3imgui.cpp). */
+extern "C" bool sdl3ImguiFramePointerOnScene(void);
+
+#define WEB3D_PANELS 3
+
+/* In the full screen map's frame the picture lies under the frame's panels
+   (the build strip on the left, the status column on the right, the
+   newswire along the bottom): their rects, as left, top, right and bottom
+   from the picture's corner in the interface's units, into panels, and the
+   part they leave clear into clear. Returns the number of panels, 0 in the
+   classic view's place, where the panels lie outside the picture. */
+static int framePanels(const SDL_FRect *r, float panels[WEB3D_PANELS][4], float clear[4]) {
+  clear[0] = 0.0f;
+  clear[1] = 0.0f;
+  clear[2] = r->w;
+  clear[3] = r->h;
+  OverviewHudLayout hud;
+  float fx = 0.0f, fy = 0.0f, fw = 0.0f, fh = 0.0f;
+  if (!sdl3DrawIsOverviewInWindow() || !sdl3DrawGetOverviewInWindowRect(&fx, &fy, &fw, &fh) ||
+      fx != r->x || fy != r->y || !sdl3DrawGetOverviewHudLayout(&hud)) {
+    return 0;
+  }
+  float *b = panels[0], *c = panels[1], *n = panels[2];
+  b[0] = hud.buildX;    b[1] = hud.buildY;    b[2] = hud.buildX + hud.buildW;
+  b[3] = hud.buildY + hud.buildH;
+  c[0] = hud.columnX;   c[1] = hud.columnY;   c[2] = hud.columnX + hud.columnW;
+  c[3] = hud.columnY + hud.columnH;
+  n[0] = hud.newswireX; n[1] = hud.newswireY; n[2] = hud.newswireX + hud.newswireW;
+  n[3] = hud.newswireY + hud.newswireH;
+  if (hud.buildW > 0.0f) clear[0] = hud.buildX + hud.buildW;
+  if (hud.columnW > 0.0f && hud.columnX > clear[0]) clear[2] = hud.columnX;
+  if (hud.newswireH > 0.0f && hud.newswireY > 0.0f) clear[3] = hud.newswireY;
+  return WEB3D_PANELS;
+}
 
 static void shadowedText(ImDrawList *dl, float cx, float cy, ImU32 colour, const char *text) {
   ImVec2 size = ImGui::CalcTextSize(text);
@@ -55,7 +94,11 @@ static void drawOverlays(ImDrawList *dl) {
   bool hover = false;
   Scene3dView *view = web3dOverlayView(&r, &kx, &ky, &hover);
   if (view == NULL) return;
-  dl->PushClipRect(ImVec2(r.x, r.y), ImVec2(r.x + r.w, r.y + r.h), true);
+  float panels[WEB3D_PANELS][4], clear[4];
+  int panelCount = framePanels(&r, panels, clear);
+  /* The outlines and labels stay off the panels. */
+  dl->PushClipRect(ImVec2(r.x + clear[0], r.y + clear[1]), ImVec2(r.x + clear[2], r.y + clear[3]),
+                   true);
   float corners[8];
   if (hover && scene3dViewHoverOutline(view, corners)) {
     ImVec2 pts[4];
@@ -73,11 +116,17 @@ static void drawOverlays(ImDrawList *dl) {
     }
   }
   /* The next frame's labels laid out for this font, in the picture's
-     pixels; the panels lie outside the view's place here, so nothing in it
-     is to be kept clear. */
+     pixels, kept clear of the frame's panels where the picture lies under
+     them. */
+  for (int i = 0; i < panelCount; i++) {
+    panels[i][0] /= kx;
+    panels[i][1] /= ky;
+    panels[i][2] /= kx;
+    panels[i][3] /= ky;
+  }
   ImVec2 sample = ImGui::CalcTextSize("Mn0e");
   scene3dViewSetLabelMetrics(view, sample.x * 0.25f / kx, sample.y / ky);
-  scene3dViewSetLabelAvoid(view, NULL, 0);
+  scene3dViewSetLabelAvoid(view, panelCount > 0 ? (const float(*)[4])panels : NULL, panelCount);
   int count = scene3dViewLabelCount(view);
   const Scene3dViewLabel *labels = scene3dViewLabels(view);
   for (int i = 0; i < count; i++) {
@@ -106,7 +155,8 @@ static void drawOverlays(ImDrawList *dl) {
     shadowedText(dl, x, y, colour, l->text);
   }
   dl->PopClipRect();
-  sdl3ImguiView3dMarksDraw(dl, web3dOverlaySim(), view, r.x, r.y, r.w, r.h, kx);
+  sdl3ImguiView3dMarksDraw(dl, web3dOverlaySim(), view, r.x, r.y, r.w, r.h, kx,
+                           panelCount > 0 ? clear : NULL);
 }
 
 static void frameBegun(ImGuiContext *ctx, ImGuiContextHook *hook) {
@@ -135,5 +185,7 @@ extern "C" void web3dImguiFrame(void) {
 
 extern "C" bool web3dImguiWantsMouse(void) {
   ImGuiContext *ctx = ImGui::GetCurrentContext();
-  return ctx != NULL && ImGui::GetIO().WantCaptureMouse;
+  /* The full screen map's frame is a window over the whole picture, and
+     the pointer on it off its panels is the picture's. */
+  return ctx != NULL && ImGui::GetIO().WantCaptureMouse && !sdl3ImguiFramePointerOnScene();
 }

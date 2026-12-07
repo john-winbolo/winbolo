@@ -236,7 +236,11 @@ static void shotFrame(void) {
 /* ---- the game's view ----
 
    The player's switch (F3, or the key Key Setup gives the 3D view) turns
-   the view on and off in a game, as often as wanted. The first time on, the
+   the view on and off in a game, as often as wanted. It is drawn in the
+   place of the classic view's squares, or, while the frame of the full
+   screen map is up (Alt+Enter), in the map's place under the frame's
+   panels (sdl3DrawFlushOverviewInWindow), and the switch leaves the frame
+   as it is. The first time on, the
    WebGPU device is asked for and the view is prepared over the next frames
    (scene3d_prep.h) while the classic view stays up and playable, with the
    desktop's bar of how far it has got over it (web3d_imgui.cpp). The
@@ -248,7 +252,8 @@ static void shotFrame(void) {
    Where the view cannot be had (no WebGPU in the browser, no adapter, the
    device refused or lost, a pipeline WebGPU will not build) the game goes
    on in the classic view, and the switch says why on the game's message
-   line. A lost device is asked for again by the next press. */
+   line and the browser's console. The next press asks for the device and
+   the view again, whatever stopped them. */
 
 #define WEB3D_SLICE_NS 4000000u  /* the preparation's share of a frame */
 #define WEB3D_FADE_MS 250        /* the bar's fade once the view is made */
@@ -433,7 +438,10 @@ static void cannot(ClientSim *cs, const char *fmt, ...) {
      view cannot be drawn: this browser cannot, another may. */
   s_want = false;
   teardown();
+  /* On the console always, for a report; on the message line when the
+     player had asked for the view. */
   if (wanted) tell(cs, s_why);
+  else say("%s", s_why);
 }
 
 /* Whether the game's server keeps the overview from its players, as the
@@ -472,17 +480,16 @@ static void switchOn(ClientSim *cs) {
     tell(cs, "This server does not allow the 3D view.");
     return;
   }
-  if (s_lost || webGpuPageDeviceFailed(NULL)) {
-    /* Lost, or refused before: asked for again. A browser with no WebGPU
+  if (s_lost || s_why[0] != '\0' || webGpuPageDeviceFailed(NULL)) {
+    /* Lost, refused or failed before: the device and the view are asked
+       for again, so a press always tries afresh. A browser with no WebGPU
        at all says so again at once. */
+    say("the switch pressed after the 3D view failed (%s): asked for afresh",
+        s_why[0] != '\0' ? s_why : "the device was lost");
     teardown();
     webGpuPageForgetDevice();
     s_lost = false;
     s_why[0] = '\0';
-  }
-  if (s_why[0] != '\0') {
-    tell(cs, s_why);
-    return;
   }
   logLines();
   setWant(true);
@@ -1175,6 +1182,10 @@ bool web3dShowing(void) {
   if (s_mode == MODE_UNREAD) readSetting();
   if (s_mode == MODE_SHOT) return false;
   return s_want || scene3dPrepRunning(&s_prep);
+}
+
+bool web3dPictureUp(void) {
+  return s_showing && s_view != NULL;
 }
 
 void web3dFrame(void) {

@@ -110,6 +110,9 @@
 #if defined(WINBOLO_VOICE)
 #include "../voice.h"        /* own mute state and level for the mic indicator */
 #endif
+#if defined(__EMSCRIPTEN__)
+#include "../../wasm/web3d.h" /* the web's 3D view in the full screen map's place */
+#endif
 
 /* From gui/winbolo.h (can't include directly — Win32 headers) */
 #ifndef NO_SELECT
@@ -5010,7 +5013,14 @@ void sdl3DrawFlushOverviewInWindow(void) {
 #else
   bool build3d = FALSE;
 #endif
-  if (sceneTex == NULL && !mapDrawn) {
+  /* The web's 3D picture is in the map's place (src/wasm/web3d.c): the map
+     is neither drawn nor put up under it. While the view is still prepared,
+     or was not shown last frame, the map is drawn as ever. */
+  bool web3dUp = FALSE;
+#if defined(__EMSCRIPTEN__)
+  web3dUp = web3dPictureUp();
+#endif
+  if (sceneTex == NULL && !mapDrawn && !web3dUp) {
     overviewViewRenderOffscreen(gOverviewView, gRenderer, gTilesTex, gSheetScale,
                                 gSpritesTex, gSpriteAtlas,
                                 gCrosshairTex, w, h, gOverviewSnapshot, true);
@@ -5045,7 +5055,9 @@ void sdl3DrawFlushOverviewInWindow(void) {
     SDL_RenderFillRect(gRenderer, NULL); /* avoid SDL3 Metal sampler bug in SDL_RenderClear */
   }
 
-  SDL_Texture *tex = sceneTex ? sceneTex : overviewViewGetTexture(gOverviewView);
+  SDL_Texture *tex = web3dUp  ? NULL
+                   : sceneTex ? sceneTex
+                              : overviewViewGetTexture(gOverviewView);
   if (tex) {
     SDL_FRect dest = { mapX, menuBarHeight, (float)w, (float)h };
     /* BLENDMODE_NONE for the same reason the classic blit uses it: alpha
@@ -5069,6 +5081,15 @@ void sdl3DrawFlushOverviewInWindow(void) {
        status strip over exactly these numbers. */
     gOverviewRect = dest;
   }
+#if defined(__EMSCRIPTEN__)
+  if (web3dShowing()) {
+    /* The web's 3D view in the map's place: a slice of its preparing while
+       the map shows, then its picture, which the panels below go over. */
+    SDL_FRect dest = { mapX, menuBarHeight, (float)w, (float)h };
+    gOverviewRect = dest;
+    web3dGameFrame(gRenderer, &dest);
+  }
+#endif
 
   /* The touch layout's status grids over its full screen map, at the status
      panel's transparency: a straight copy when it is solid, as the HUD's
