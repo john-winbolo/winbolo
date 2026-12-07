@@ -12260,13 +12260,17 @@ local function update_attack_substate_body(goal, state, world, info)
   end
   end -- BRAIN_DEBUG_MODE
 
-  -- ══════════════════════════════════════════════════════════════════
-  -- Persistent chosen-standoff marker: solid beige disc + pill id label.
-  -- Drawn every tick the attack goal has a standoff, so it stays visible
-  -- until the standoff is replaced (e.g. shield re-pick) or the goal ends.
-  -- Disc faked with concentric outline circles since the overlay primitive
-  -- has no fill mode.
-  -- ══════════════════════════════════════════════════════════════════
+end
+
+-- Persistent chosen-standoff marker: solid beige disc + pill id label.
+-- Drawn every tick the attack goal has a standoff, so it stays visible
+-- until the standoff is replaced (e.g. shield re-pick) or the goal ends.
+-- Disc faked with concentric outline circles since the overlay primitive
+-- has no fill mode. Drawn from M.update_attack_substate after the body, not
+-- at the body's end: the blitz_wait handler returns early every tick, so a
+-- parked blitz soldier / commander showed no marker
+-- (20261207_003915_1_shakedown_oil bot1 t=19683).
+local function draw_standoff_marker(goal)
   if goal.standoff_fx or goal.standoff_mx then
     local sfx = goal.standoff_fx or (goal.standoff_mx + 0.5)
     local sfy = goal.standoff_fy or (goal.standoff_my + 0.5)
@@ -12281,15 +12285,16 @@ local function update_attack_substate_body(goal, state, world, info)
                "center", 0, 0, 0, 255)
     end
   end
-
 end
 
 -- A wall-pass take (goal.through_walls, C.ATTACK_PILL_WALL_FALLBACK) runs with
 -- spot_margin's walls_ok on, so every shell-line test it makes (re-aim ladder,
 -- blitz margin, spot checks) treats built walls as shells to spend. Off again
 -- on the way out; walls_reset at the top of each think covers a budget kill.
-local function walls_off(...)
+-- It also draws the standoff marker (draw_standoff_marker above).
+local function walls_off(goal, state, ...)
   SM.walls_ok = false
+  if goal and state.goal == goal then draw_standoff_marker(goal) end
   return ...
 end
 
@@ -12299,7 +12304,7 @@ function M.update_attack_substate(goal, state, world, info)
     require("pt2_kill_lock").update(state, world, info, state.tick or 0)
   end
   SM.walls_ok = (goal and goal.through_walls) and true or false
-  return walls_off(update_attack_substate_body(goal, state, world, info))
+  return walls_off(goal, state, update_attack_substate_body(goal, state, world, info))
 end
 
 function M.walls_reset()
