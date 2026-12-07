@@ -111,7 +111,8 @@ SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
                                     int height);
 /* The 3D view, which is drawn where the full screen map is: with it set, the
    in-window frame (sdl3DrawSetOverviewInWindow) shows the 3D scene under the
-   same HUD panels. Available is false unless the window's renderer is the
+   same HUD panels, or, with sdl3DrawSetScene3dInClassic, the classic window
+   shows it in its play field. Available is false unless the window's renderer is the
    GPU one and the view could be made on its device, which the first call
    finds out by making it. Setting it on where it is not available does
    nothing. IsScene3d
@@ -183,6 +184,16 @@ SDL_Texture *sdl3DrawScene3dPrepareLogo(void);
 void sdl3DrawSetScene3d(bool on);
 bool sdl3DrawIsScene3d(void);
 struct Scene3dView *sdl3DrawScene3dView(void);
+/* The 3D view in the classic window: with it set, and the scene on while the
+   full screen frame is down, the classic window is drawn as ever, background,
+   panels and newswire, and the 3D scene is drawn over its 15x15 play field.
+   IsScene3dInClassic is true while that is what the window shows, and
+   GetScene3dClassicRect gives where the scene was last drawn, in renderer
+   coordinates (ImGui's), false while it is not up or not yet drawn. */
+void sdl3DrawSetScene3dInClassic(bool on);
+bool sdl3DrawIsScene3dInClassic(void);
+bool sdl3DrawGetScene3dClassicRect(float *outX, float *outY, float *outW,
+                                   float *outH);
 /* Asks for the 3D scene, as the next frame draws it and with no panel over
    it, to be saved as a PNG at path. Does nothing while the 3D view is off.
    TakePictureResult says how the last one went, once: 1 saved, -1 failed, 0

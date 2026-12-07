@@ -230,6 +230,9 @@ static OverviewView *gOverviewView     = NULL;
    renderer goes. */
 static Scene3dView  *gScene3dView       = NULL;
 static bool          gScene3dOn         = FALSE;
+/* The scene goes in the classic window's play field rather than in the full
+   screen frame (sdl3DrawSetScene3dInClassic). */
+static bool          gScene3dClassic    = FALSE;
 static bool          gScene3dHaveTiles  = FALSE;
 /* Where the view's models come from: the active skin's model files. */
 static Scene3dSkinHost gScene3dSkin;
@@ -358,6 +361,9 @@ static float              gOverviewPrepMenuBar  = 0.0f;
    map takes the place of the 15x15 game view and is drawn inside it. */
 static float              gOverviewPrepX        = 0.0f;
 static bool               gOverviewPrepInTablet = FALSE;
+/* The frame is the 3D scene in the classic window's play field, drawn over
+   the classic frame just blitted, which is not to be cleared. */
+static bool               gOverviewPrepInClassic = FALSE;
 static OverviewHudLayout  gOverviewPrepHud;
 static bool               gOverviewPrepDrawHud  = FALSE;
 /* The item view's caption, read from the sim by the first half so the second
@@ -717,6 +723,25 @@ static bool overviewInTabletView(void) {
 
 bool sdl3DrawIsTabletMapFullScreen(void) {
   return gOverviewInWindow && overviewInTabletView() && gameFrontFullScreen;
+}
+
+/* The 3D scene drawn in the classic window's play field: asked for, the scene
+   on, the full screen frame down, and the desktop layout. */
+static bool scene3dInClassic(void) {
+#if defined(WINBOLO_SCENE3D)
+  return gScene3dClassic && gScene3dOn && !gOverviewInWindow &&
+         !uiModeIsTablet();
+#else
+  return false;
+#endif
+}
+
+/* Whether the point, in window coordinates, is on the 3D scene in the classic
+   window's play field. */
+static bool scene3dClassicCovers(float winX, float winY) {
+  if (!scene3dInClassic() || gOverviewRect.w <= 0.0f) return false;
+  return winX >= gOverviewRect.x && winX < gOverviewRect.x + gOverviewRect.w &&
+         winY >= gOverviewRect.y && winY < gOverviewRect.y + gOverviewRect.h;
 }
 
 /* Lay out the tablet layout's game view: the largest whole zoom at which the
@@ -1841,6 +1866,9 @@ void sdl3DrawHandleEvent(ClientSim *cs, SDL_Event *ev) {
       /* The classic 15x15 mapping means nothing while the overview owns the
          window, and the overview drives the shared build cursor itself. */
       if (gOverviewInWindow) break;
+      /* Nor while the 3D scene covers the play field: the scene drives the
+         build cursor from the square it picks under the pointer. */
+      if (scene3dInClassic()) break;
       classicPointerAt(cs, ev->motion.x, ev->motion.y,
                        ev->motion.xrel != 0.0f || ev->motion.yrel != 0.0f);
       break;
@@ -1850,6 +1878,12 @@ void sdl3DrawHandleEvent(ClientSim *cs, SDL_Event *ev) {
          cursor — and the build-select hit-test would fire at chrome
          positions that are not on screen in this mode. */
       if (gOverviewInWindow) break;
+      /* With the 3D scene over the play field a click on it is the scene's
+         (it builds at the square the scene picks), and the classic square
+         mapping below means nothing there; the panels round it still take
+         their clicks. */
+      bool scene3dField = scene3dInClassic();
+      if (scene3dField && scene3dClassicCovers(ev->button.x, ev->button.y)) break;
       /* A finger has no resting position for the view to scroll under, so a
          press it makes (SDL's mouse press from a touch) points at its square
          and builds there at once: the press is also the hand moving to it.
@@ -1859,7 +1893,8 @@ void sdl3DrawHandleEvent(ClientSim *cs, SDL_Event *ev) {
       }
       if (ev->button.button == SDL_BUTTON_LEFT) {
         BYTE xVal = 0, yVal = 0;
-        if (cursorPos(NULL, &xVal, &yVal, clientSimGetSubPosX(cs), clientSimGetSubPosY(cs))) {
+        if (!scene3dField &&
+            cursorPos(NULL, &xVal, &yVal, clientSimGetSubPosX(cs), clientSimGetSubPosY(cs))) {
           /* Build at the latched target — the square the reticle is drawn on,
              i.e. where the player last moved the mouse.  Deriving the tile
              from the pointer here instead would re-target the build to
@@ -2402,10 +2437,38 @@ void sdl3DrawSetScene3d(bool on) {
 
 bool sdl3DrawIsScene3d(void) {
 #if defined(WINBOLO_SCENE3D)
-  return gScene3dOn && gOverviewInWindow;
+  return gScene3dOn && (gOverviewInWindow || scene3dInClassic());
 #else
   return false;
 #endif
+}
+
+void sdl3DrawSetScene3dInClassic(bool on) {
+#if defined(WINBOLO_SCENE3D)
+  if ((bool)gScene3dClassic == on) return;
+  gScene3dClassic = on;
+  /* The rect is the full screen frame's while that is up, and is drawn
+     afresh by its next frame; the play field's is dropped with the scene. */
+  if (!gOverviewInWindow) {
+    gOverviewRect.x = gOverviewRect.y = gOverviewRect.w = gOverviewRect.h = 0.0f;
+  }
+#else
+  (void)on;
+#endif
+}
+
+bool sdl3DrawIsScene3dInClassic(void) {
+  return scene3dInClassic();
+}
+
+bool sdl3DrawGetScene3dClassicRect(float *outX, float *outY, float *outW,
+                                   float *outH) {
+  if (!scene3dInClassic() || gOverviewRect.w <= 0.0f) return false;
+  if (outX) *outX = gOverviewRect.x;
+  if (outY) *outY = gOverviewRect.y;
+  if (outW) *outW = gOverviewRect.w;
+  if (outH) *outH = gOverviewRect.h;
+  return true;
 }
 
 struct Scene3dView *sdl3DrawScene3dView(void) {
@@ -4814,6 +4877,25 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
     w             = gTabletVpW;
     h             = gTabletVpH;
   }
+  /* The 3D scene in the classic window: it takes the 15x15 play field of the
+     classic frame drawn just before this, where that frame's blit put it, and
+     the classic panels round it are the HUD. */
+  bool inClassic = !inTablet && scene3dInClassic();
+  if (inClassic) {
+    float gx = 0.0f, gy = 0.0f, gw = 0.0f, gh = 0.0f;
+    float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+    if (!sdl3DrawGetMainViewGameRect(&gx, &gy, &gw, &gh, NULL, NULL) ||
+        !sdl3DrawGameToRenderCoords(gx, gy, &x0, &y0) ||
+        !sdl3DrawGameToRenderCoords(gx + gw, gy + gh, &x1, &y1)) {
+      return;
+    }
+    /* Whole pixels covering the whole field, so none of the classic frame's
+       own squares shows along an edge. */
+    mapX          = SDL_floorf(x0);
+    menuBarHeight = SDL_floorf(y0);
+    w             = (int)(SDL_ceilf(x1) - mapX);
+    h             = (int)(SDL_ceilf(y1) - menuBarHeight);
+  }
 #if defined(WINBOLO_SCENE3D)
   /* Photo mode's picture takes the whole window, under the menu bar's place
      too, outside the touch layout (where photo mode is not offered). */
@@ -4867,13 +4949,15 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   OverviewHudLayout hud;
   /* The tablet layout has its own controls, status grids and newswire round
      the game view, so the map there carries no HUD of its own. */
-  bool haveHud = !inTablet && !photoWhole &&
+  /* Nor does the 3D scene in the classic window, which has the classic
+     window's own panels round it. */
+  bool haveHud = !inTablet && !inClassic && !photoWhole &&
                  overviewHudLayout(w, h, voiceWanted, &hud);
 #if defined(WINBOLO_SCENE3D)
   /* The full screen map goes without its panels in a window too small for
      them at a scale that reads well, since the classic view is a key away.
      The 3D view is played in, so it takes them smaller over not at all. */
-  if (!haveHud && !inTablet && !photoWhole && gScene3dOn) {
+  if (!haveHud && !inTablet && !inClassic && !photoWhole && gScene3dOn) {
     haveHud = overviewHudLayoutMinScale(w, h, voiceWanted,
                                         SCENE3D_HUD_MIN_SCALE, &hud);
   }
@@ -4927,6 +5011,7 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   gOverviewPrepMenuBar = menuBarHeight;
   gOverviewPrepX       = mapX;
   gOverviewPrepInTablet = inTablet;
+  gOverviewPrepInClassic = inClassic;
   if (haveHud) gOverviewPrepHud = hud;
   gOverviewPrepDrawHud = drawHud;
   gOverviewPrepPending = TRUE;
@@ -5011,7 +5096,9 @@ void sdl3DrawFlushOverviewInWindow(void) {
 #else
   bool build3d = FALSE;
 #endif
-  if (sceneTex == NULL && !mapDrawn) {
+  /* In the classic window a frame with no scene leaves the classic view
+     drawn under it showing, rather than the map. */
+  if (sceneTex == NULL && !mapDrawn && !gOverviewPrepInClassic) {
     overviewViewRenderOffscreen(gOverviewView, gRenderer, gTilesTex, gSheetScale,
                                 gSpritesTex, gSpriteAtlas,
                                 gCrosshairTex, w, h, gOverviewSnapshot, true);
@@ -5040,13 +5127,16 @@ void sdl3DrawFlushOverviewInWindow(void) {
 
   /* In the tablet layout the classic frame has already drawn the chrome and
      the controls' backing round the game view, and the map covers the view,
-     so there is nothing to clear. */
-  if (!gOverviewPrepInTablet) {
+     so there is nothing to clear. The 3D scene in the classic window is the
+     same: the classic frame is round it. */
+  if (!gOverviewPrepInTablet && !gOverviewPrepInClassic) {
     SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
     SDL_RenderFillRect(gRenderer, NULL); /* avoid SDL3 Metal sampler bug in SDL_RenderClear */
   }
 
-  SDL_Texture *tex = sceneTex ? sceneTex : overviewViewGetTexture(gOverviewView);
+  SDL_Texture *tex = sceneTex ? sceneTex
+                   : gOverviewPrepInClassic ? NULL
+                   : overviewViewGetTexture(gOverviewView);
   if (tex) {
     SDL_FRect dest = { mapX, menuBarHeight, (float)w, (float)h };
     /* BLENDMODE_NONE for the same reason the classic blit uses it: alpha
@@ -5964,8 +6054,9 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
   /* The iOS tablet layout keeps the frame above, chrome and status grids
      included, and puts the map over the game view it has just drawn. This is
      the first half; sdl3DrawFlushOverviewInWindow draws it once the lock is
-     released, as it does for the whole-window map. */
-  if (gOverviewInWindow && overviewInTabletView()) {
+     released, as it does for the whole-window map. The 3D scene in the
+     classic window goes over the play field the same way. */
+  if ((gOverviewInWindow && overviewInTabletView()) || scene3dInClassic()) {
     sdl3DrawOverviewInWindowFrame(cs, showPillLabels, showBaseLabels);
   }
 }

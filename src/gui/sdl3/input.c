@@ -177,12 +177,13 @@ void inputSwallowKeyUntilRelease(int scancode) {
    go back to the classic scroll, latching the manual override until autoscroll
    takes the block back.
 
-   The 3D view in the same frame has them under either window: they move its
-   camera (view3dMoveCamera), and the window is placed round the tank by the
-   3D view itself, which would put back any move the classic scroll made. */
+   The 3D view has them under either window, in the full screen frame or in
+   the classic window's play field: they move its camera (view3dMoveCamera),
+   and the window is placed round the tank by the 3D view itself, which would
+   put back any move the classic scroll made. */
 static bool overviewOwnsScrollKeys(ClientSim *cs) {
-  return sdl3DrawIsOverviewInWindow() &&
-         (sdl3DrawIsScene3d() || !clientSimOverviewWindowFollowsView(cs));
+  return sdl3DrawIsScene3d() ||
+         (sdl3DrawIsOverviewInWindow() && !clientSimOverviewWindowFollowsView(cs));
 }
 
 /*********************************************************

@@ -1707,9 +1707,10 @@ static FullScreenKeyAction fullScreenActionNow(ClientSim *cs) {
 static void overviewInWindowSet(bool on) {
     SDL_Window *win = sdl3DrawGetWindow();
     if (on && !win) return;
-    /* The 3D view is drawn by the same in-window frame, so while it is up the
-       frame stays on whatever the map is told. */
-    bool frameOn = on || sdl3DrawIsScene3d();
+    /* The 3D view in the full screen layout is drawn by the same in-window
+       frame, so while it is up the frame stays on whatever the map is told;
+       in the classic window it needs no frame. */
+    bool frameOn = on || (sdl3DrawIsScene3d() && !sdl3DrawIsScene3dInClassic());
     if (frameOn != sdl3DrawIsOverviewInWindow()) {
         sdl3DrawSetOverviewInWindow(frameOn);  /* hands the OS pointer back on the way out */
     }
@@ -1776,6 +1777,10 @@ static void overviewInWindowSwapForms(bool on) {
     }
 }
 
+#if defined(WINBOLO_SCENE3D)
+static void view3dLayoutAfterFullScreen(bool full);
+#endif
+
 /* The player asking for the mode, on or off, which is what the next game
  * brings back. The auto-exit at the end of a game and the teardown in
  * sdl3ImguiCleanup call overviewInWindowSet directly instead: an automatic
@@ -1793,6 +1798,11 @@ static void overviewInWindowChoose(bool on) {
     const bool flagIsChoice = fullScreenFlagIsMapChoice(win);
     if (flagIsChoice) gameFrontFullScreen = on;
     overviewInWindowSet(on);
+#if defined(WINBOLO_SCENE3D)
+    /* Under the 3D view the choice moves the view between the full screen
+       layout and the classic window. */
+    view3dLayoutAfterFullScreen(on);
+#endif
     /* Follows the frame, not the request: the 3D view keeps the frame up
        when the map is turned off under it. */
     overviewInWindowSwapForms(sdl3DrawIsOverviewInWindow());
@@ -1863,6 +1873,8 @@ static struct {
 #define VIEW3D_INSET_WEDGE_ARC 13    /* points along the wedge's far edge */
 
 static bool        s_view3dApplied     = false;
+/* The view is up in the classic window's play field (view3dLayoutSync). */
+static bool        s_view3dClassic     = false;
 static bool        s_view3dTold        = false;
 static Uint64      s_view3dNoticeUntil = 0;
 static const char *s_view3dNoticeText  = nullptr;
@@ -1993,22 +2005,49 @@ static bool view3dOffered(void) {
 
 static void view3dLatchForget(void);
 
-/* Puts the 3D view up or takes it down in a running game. Down leaves the
- * full screen map up when that is the player's full screen choice. */
+/* Where the 3D view is drawn: in the classic window's play field, with the
+ * classic window's own panels round it, or in the full screen layout. The 3D
+ * key opens the view in the layout the player is in and never changes the
+ * layout; the full screen key (Alt+Enter) and the View menu's full screen item
+ * move between the two with the 3D view staying on, as they move between the
+ * classic view and the full screen map in 2D (overviewInWindowChoose). So
+ * either layout shows either view. */
+static void view3dLayoutSync(bool on, bool classic) {
+    classic = on && classic && !uiModeIsTablet();
+    if (classic != s_view3dClassic) {
+        /* The square held under a resting pointer and the corner map belong
+           to the place the scene was drawn in. */
+        view3dLatchForget();
+        sdl3DrawSetScene3dHoverSquare(-1, -1);
+        s_view3dInsetPx = 0;
+    }
+    s_view3dClassic = classic;
+    sdl3DrawSetScene3dInClassic(classic);
+    /* Up, the frame is the full screen layout's; down, the full screen map
+       stays where the 3D view was in the full screen layout. */
+    bool frameOn = on ? !classic : sdl3DrawIsOverviewInWindow() && !overviewSuppressed();
+    if (frameOn != sdl3DrawIsOverviewInWindow()) {
+        sdl3DrawSetOverviewInWindow(frameOn);
+        overviewInWindowSwapForms(frameOn);
+    } else if (on && !classic) {
+        mapOverviewHide();
+    }
+}
+
+/* The full screen choice made with the 3D view up: the view moves to the
+ * layout chosen. */
+static void view3dLayoutAfterFullScreen(bool full) {
+    if (s_view3dApplied) view3dLayoutSync(true, !full);
+}
+
+/* Puts the 3D view up or takes it down in a running game. */
 static void view3dApply(bool on) {
     /* While the scene is still up for a view going down. */
     view3dCameraForget();
     view3dMapForget();
     sdl3DrawSetScene3d(on);
-    bool mapWanted = gameFrontFullScreen && fullScreenFlagIsMapChoice(s_window) &&
-                     !overviewSuppressed();
-    bool frameOn = on || mapWanted;
-    if (frameOn != sdl3DrawIsOverviewInWindow()) {
-        sdl3DrawSetOverviewInWindow(frameOn);
-        overviewInWindowSwapForms(frameOn);
-    } else if (on) {
-        mapOverviewHide();
-    }
+    /* Up, in the layout the player is in now. */
+    view3dLayoutSync(on, !sdl3DrawIsOverviewInWindow());
     if (!on) sdl3DrawSetScene3dHoverSquare(-1, -1);
     view3dLatchForget();
     /* The view comes up following the tank, and says so, as the full
@@ -2024,6 +2063,8 @@ static void view3dGameOver(void) {
     view3dCameraForget();
     view3dMapForget();
     sdl3DrawSetScene3d(false);
+    sdl3DrawSetScene3dInClassic(false);
+    s_view3dClassic = false;
     s_view3dApplied = false;
     s_view3dOpened  = false;
     s_view3dGameDrawn = false;
@@ -4497,8 +4538,12 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         Scene3dFreeCam cam = {};
         cam.slide = slide;
         cam.zoom = zoom;
-        if (scene3dFreeCamApply(&cam, view3dRules(), &in) &
-            SCENE3D_FREECAM_ZOOM_PAST) {
+        /* In the classic window there is no full screen map to hand over
+           to: the camera stops at its furthest, and the full screen key is
+           the way to the map. */
+        if ((scene3dFreeCamApply(&cam, view3dRules(), &in) &
+             SCENE3D_FREECAM_ZOOM_PAST) &&
+            !s_view3dClassic) {
             view3dMapOut(rw, rh);
         }
         slide = cam.slide;
@@ -6815,7 +6860,10 @@ static bool overviewHudRectHit(ImVec2 mouse, float originX, float originY,
  * the start of the frame so it sits at the back of the z-order and never takes
  * a click from a panel or dialog on top of it. */
 static void renderOverviewInWindow(ClientSim *cs) {
-    if (!sdl3DrawIsOverviewInWindow()) return;
+    /* The 3D view in the classic window's play field takes its input here
+       too, over the play field alone. */
+    const bool inClassic = sdl3DrawIsScene3dInClassic();
+    if (!sdl3DrawIsOverviewInWindow() && !inClassic) return;
 
     /* Cleared before anything can bail out below, and set again once the map
        really is up: a frame that never gets as far as the hit-test must not
@@ -6825,7 +6873,10 @@ static void renderOverviewInWindow(ClientSim *cs) {
     OverviewView *view = sdl3DrawOverviewInWindowView();
     if (!view) return;
     float rx = 0.0f, ry = 0.0f, rw = 0.0f, rh = 0.0f;
-    if (!sdl3DrawGetOverviewInWindowRect(&rx, &ry, &rw, &rh)) return;
+    if (inClassic ? !sdl3DrawGetScene3dClassicRect(&rx, &ry, &rw, &rh)
+                  : !sdl3DrawGetOverviewInWindowRect(&rx, &ry, &rw, &rh)) {
+        return;
+    }
 
     /* Cleared here rather than only set below, so a frame that never reaches
        the hit-test cannot leave a panel stuck faded up under a pointer that
@@ -6900,7 +6951,7 @@ static void renderOverviewInWindow(ClientSim *cs) {
         /* Where the vote and alliance panels go while this frame is up
            (autoPanelComputeAnchors): over the status column, or against the
            frame's right side where there is no column. */
-        s_fullFrameAnchor.frame = ImGui::GetFrameCount();
+        if (!inClassic) s_fullFrameAnchor.frame = ImGui::GetFrameCount();
         s_fullFrameAnchor.y     = ry + (haveHud ? hud.columnY : 0.0f);
         if (haveHud && hud.columnW > 0.0f) {
             s_fullFrameAnchor.xl = rx + hud.columnX;
@@ -7042,7 +7093,9 @@ static void renderOverviewInWindow(ClientSim *cs) {
                 insetLeft = rx + (x > 0.0f ? x : 0.0f);
                 insetTop  = ry + (y > 0.0f ? y : 0.0f);
             }
-            if (gameFrontView3dSlide >= 0.9f ||
+            /* Nor in the classic window, whose play field is small and
+               which has the overview window for the map. */
+            if (gameFrontView3dSlide >= 0.9f || inClassic ||
                 scene3dHandoverActive(&s_view3dMap.h)) {
                 insetSize = 0.0f;
             }
