@@ -17228,6 +17228,15 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
         e.formula = nil
       end
     end
+    -- Pool 6: PT2_LOW_ARMOUR_COVER (pt2_attack.low_arm_pool). Our last
+    -- take plan on this pill at low armour reached no cover of
+    -- PT2_LOW_ARMOUR_COVER_SHOTS per pill: rejected until we refuel or
+    -- the pill changes, so the bot refuels instead of picking it again.
+    if pool_idx == 6 and C.PT2_LOW_ARMOUR_COVER and state._pt2_lac_rej
+       and require("pt2_attack").low_arm_pool(state, e, info, cur_armour,
+                                              ammoless_helper or state.is_pill_suicider) then
+      goto continue_entry
+    end
     -- Pool 6 (attack_pill): the same carrying-pill armour floor the approach
     -- uses (attack.lua, CARRY_APPROACH_MIN_ARMOUR_ONE / _MANY). Without it the
     -- bot picks the take, the approach drops it at once, and it picks it again

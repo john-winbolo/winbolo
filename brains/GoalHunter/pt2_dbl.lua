@@ -632,6 +632,13 @@ end
 local function stale_why(e, world, info, now, state)
   if now - e.tick > tier_val(state, "dbl_cache", "PT2_DBL_CACHE_TICKS", 250) then return "age" end
   if (info.carried_pills or 0) ~= e.carried then return "carried" end
+  -- PT2_LOW_ARMOUR_COVER: the run's bars came from our armour then
+  -- (e.la, pt2_attack.low_arm_inp); a change of the rule's answer drops it
+  if C.PT2_LOW_ARMOUR_COVER and e.la ~= nil and world.pills then
+    local p = world.pills[e.ids[1]]
+    local lac = require("pt2_attack").low_arm_cover   -- nil in a test stub
+    if p and lac and lac(state, nil, info, p, false) ~= e.la then return "armour" end
+  end
   -- PT2_V2_CACHE: the trees we carry are no v2 input, so a trees change
   -- keeps the entry; it takes the trees now, and M.qualifies checks them
   if C.PT2_V2_CACHE then e.trees = info.trees or 0
@@ -736,6 +743,7 @@ local function run(state, world, info, id, pill, now)
   if prof then prof.build_inp = clock_us() - t0; prof.world_inp = PA and PA.prof_world_us or 0 end
   local e = new_entry(info, id, pill, now)
   if not inp then return e end
+  e.la = inp.low_arm_cover or false   -- PT2_LOW_ARMOUR_COVER (stale_why)
   local t1 = prof and clock_us()
   local res = V2.evaluate_group(inp)
   if prof then
@@ -1153,6 +1161,7 @@ local function start_job(s, state, world, info, id, pill, now)
   local inp = make_inp(state, world, info, pill, now)
   local e = new_entry(info, id, pill, now)
   if not inp then s.by_id[id] = e; return e end
+  e.la = inp.low_arm_cover or false   -- PT2_LOW_ARMOUR_COVER (stale_why)
   local job = { id = id, state = state, t0 = now, e = e, inp = inp, snap = snap_pills(inp),
                 g = V2.group_begin(inp), us = clock_us() - t0, n = 0, total = nil }
   if (C.PT2_DBL_STDERR_LOG) then job.sig = job_sig(state, info, inp, job.g, now) end

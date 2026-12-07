@@ -98,6 +98,134 @@ local function lgm_ticks(ox, oy, mx, my, bmx, bmy)
   return t
 end
 
+-- ── PT2_LOW_ARMOUR_COVER (Andrew, 2026-12-07) ────────────────────────────
+-- Our armour at or under PT2_LOW_ARMOUR_COVER_ARM (20) and the goal pill at
+-- ATTACK_PILL_UNSAFE_HP_THRESHOLD (13) health or more: each pill of the
+-- take needs PT2_LOW_ARMOUR_COVER_SHOTS (15, three walls) of cover. The
+-- single bar (PPT_COVER_TARGET_SHOTS) and the chain bar
+-- (PT2_CHAIN_BLOCKER_MIN_SHOTS) rise to it in inp (build_inp); the C
+-- copies (gh_pt2_v2.c, gh_pt2_old.c) read the same inp.bar_single and
+-- inp.bar_chain, so they need no change. The bystander bar (bar_other) and
+-- a finish (bar 0 on A) do not change. The rule applies only before the
+-- fight (M.LAC_PRE substates): a replan in aim / charge / finish keeps the
+-- old bars. No plan that reaches the bar: attack.lua drops the take
+-- (M.low_arm_fail) and pool 6 rejects the pill (M.low_arm_pool) until we
+-- refuel or the pill changes, so the bot refuels instead.
+-- Not applied (the same as armour_unsafe_for_pill_take and the pool-6
+-- armour_too_low reject): a blitz of 2+ tanks, CHARGE NOW, a forced
+-- order, a pill suicider, an ammoless helper.
+M.LAC_PRE = { plan_position = true, select_pill = true, gather_trees = true,
+              approach = true, build_walls = true, blitz_wait = true }
+
+-- Does the rule apply to a take of pill now? goal nil or {} (the pt2_dbl
+-- shadow run): only the armour, the pill and the state.
+function M.low_arm_cover(state, goal, info, pill, blitz2)
+  if not C.PT2_LOW_ARMOUR_COVER or not pill then return false end
+  if blitz2 then return false end
+  if (pill.health or 0) < (C.ATTACK_PILL_UNSAFE_HP_THRESHOLD or 13) then return false end
+  if ((info and info.armour) or 0) > (C.PT2_LOW_ARMOUR_COVER_ARM or 20) then return false end
+  if state and (state.is_pill_suicider or state.ammo_deprived) then return false end
+  if info and info.shells == 0 then return false end
+  if goal then
+    if goal._order_forced then return false end
+    if goal._charge_now and C.CHARGE_NOW_IGNORE_SAFETY then return false end
+    if goal.substate ~= nil and not M.LAC_PRE[goal.substate] then return false end
+  end
+  return true
+end
+
+-- attack.lua plan_position, before each v2 run on the take: the rule for
+-- this plan (with the blitz count only attack.lua knows), and no result yet.
+function M.low_arm_begin(state, goal, info, pill, blitz2)
+  goal._pt2_lac = M.low_arm_cover(state, goal, info, pill, blitz2)
+  goal._pt2_lac_res = nil
+  return goal._pt2_lac
+end
+
+-- build_inp: raise the bars when the rule applies. A goal that went
+-- through low_arm_begin keeps its answer (false: a 2+ tank blitz), asked
+-- again for the armour and substate now.
+function M.low_arm_inp(state, goal, info, inp)
+  if goal and goal._pt2_lac == false then return inp end
+  if not M.low_arm_cover(state, goal, info, inp.A, false) then return inp end
+  local s = C.PT2_LOW_ARMOUR_COVER_SHOTS or 15
+  inp.low_arm_cover = true
+  if (inp.bar_single or 0) < s then inp.bar_single = s end
+  if (inp.bar_chain or 0) < s then inp.bar_chain = s end
+  return inp
+end
+
+-- attack.lua: the take cannot be made at low armour. Stamps the pill for
+-- pool 6 (state._pt2_lac_rej[id]) and returns the clear reason.
+-- why: "no_plan" (v2 found no point that reaches the bar, or no answer),
+-- "trees" (the walls need trees we cannot gather).
+function M.low_arm_fail(state, goal, info, pill, now, why)
+  local arm = (info and info.armour) or 0
+  local hp = (pill and pill.health) or 0
+  local r = goal and goal._pt2_lac_res
+  local id = goal and goal.target_id
+  local trees = (info and info.trees) or 0
+  if id then
+    state._pt2_lac_rej = state._pt2_lac_rej or {}
+    state._pt2_lac_rej[id] = { arm = arm, hp = hp, carried = (info and info.carried_pills) or 0,
+                               trees = trees, tick = now or 0, why = why,
+                               have = r and r.have, need = r and r.need, kills = r and r.kills }
+  end
+  local detail
+  if why == "trees" then
+    detail = string.format("walls need %d trees, have %d, gather failed",
+      goal and goal._trees_for_walls or 0, trees)
+  elseif r and r.need then
+    detail = string.format("best point have=%s need=%s kills=%s", tostring(r.have), tostring(r.need), tostring(r.kills))
+  else
+    detail = r and r.what or "no v2 answer"
+  end
+  local s = string.format("pt2_low_armour_cover: arm=%d (<= %d) vs pillHP=%d (>= %d), no take plan reaches %d blocker shots per pill (%s)",
+    arm, C.PT2_LOW_ARMOUR_COVER_ARM or 20, hp, C.ATTACK_PILL_UNSAFE_HP_THRESHOLD or 13,
+    C.PT2_LOW_ARMOUR_COVER_SHOTS or 15, detail)
+  print2(string.format("PT2_LOW_ARMOUR_REJECT t=%d pill#%s why=%s %s", now or 0, tostring(id), tostring(why), s))
+  return s
+end
+
+-- goals.lua pool 6: the stamp of M.low_arm_fail on this pill holds the
+-- reject "pt2_low_armour_cover" until our armour rises (a refuel), the
+-- pill's health changes, our carried pills change, or (a "trees" stamp)
+-- we carry more trees. exempt: an ammoless helper or a pill suicider (the
+-- stamp stays). A forced order on the pill drops the stamp. Returns true
+-- while the pill is rejected.
+function M.low_arm_pool(state, e, info, arm, exempt)
+  local t = state._pt2_lac_rej
+  local r = t and e._id and t[e._id]
+  if r then
+    local o = state._order
+    local forced = o and o.force and o.kind == "attack_pill" and o.tid == e._id
+    if not C.PT2_LOW_ARMOUR_COVER or forced or (arm or 0) > r.arm or (e._hpv or 0) ~= r.hp
+       or ((info and info.carried_pills) or 0) ~= r.carried
+       or (r.why == "trees" and ((info and info.trees) or 0) > r.trees) then
+      t[e._id] = nil
+      r = nil
+    end
+  end
+  if r and not exempt then
+    if e._reject ~= "pt2_low_armour_cover" then
+      e._reject = "pt2_low_armour_cover"
+      e._reject_remaining = 0
+      e.formula = nil  -- re-render with REJECT text
+    end
+    e._lac = r
+    e._armour_at_reject = arm or 0
+    return true
+  end
+  if e._reject == "pt2_low_armour_cover" then
+    e._reject = nil
+    e._reject_remaining = 0
+    e._lac = nil
+    e._armour_at_reject = nil
+    e.formula = nil
+  end
+  return false
+end
+
 local build_inp_body
 function M.build_inp(state, goal, info, world, pill, no_builder, npb, radius, now)
   -- PT2_C_PROF (C.PT2_PROF_LOG, log only): build_inp's time goes into
@@ -261,6 +389,8 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
   -- target gets no chains, a barred other pill joins chain_skip. The real
   -- take and the double-take shadow run both come through here.
   if C.PT2_DBL_NO_CROSS_INFLUENCE then require("pt2_dbl").cross_inp(state, world, inp, now) end
+  -- PT2_LOW_ARMOUR_COVER: low armour and a healthy goal pill raise the bars
+  if C.PT2_LOW_ARMOUR_COVER then M.low_arm_inp(state, goal, info, inp) end
   -- PT2_V2_CACHE: the tick (the store's age) and the log head of the check
   if C.PT2_V2_CACHE then
     inp._v2_pc_now = now
@@ -542,6 +672,12 @@ local function finish(a, inp, res, cost)
   end
   if not drive then
     if master then goal._pt2 = nil end
+    -- PT2_LOW_ARMOUR_COVER: what v2 found, for attack.lua's reject text
+    if inp.low_arm_cover then
+      local bb = res.best
+      goal._pt2_lac_res = bb and { have = bb.have, need = bb.need, kills = bb.kills }
+        or { what = "no point" }
+    end
     return a.sscan
   end
   local b = res.best

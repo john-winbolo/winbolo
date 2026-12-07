@@ -238,6 +238,24 @@ local function get_formula_inner(e)
         e._armour_at_reject or 0, C.ATTACK_PILL_UNSAFE_ARMOUR_FLOOR,
         e._pillhp_at_reject or 0, C.ATTACK_PILL_UNSAFE_HP_THRESHOLD))
   end
+  if e._reject == "pt2_low_armour_cover" then
+    -- PT2_LOW_ARMOUR_COVER (pt2_attack.low_arm_fail / low_arm_pool)
+    local r = e._lac or {}
+    local det
+    if r.why == "trees" then
+      det = string.format("walls need trees, had %d, gather failed", r.trees or 0)
+    elseif r.need then
+      det = string.format("best point have=%s need=%s kills=%s", tostring(r.have), tostring(r.need), tostring(r.kills))
+    else
+      det = "no point"
+    end
+    return reject_with_breakdown(e,
+      string.format("REJECT pt2_low_armour_cover @(%d,%d)", e._mx or 0, e._my or 0),
+      string.format("reject:pt2_low_armour_cover — arm=%d (<= %d) vs pillHP=%d (>= %d): no take plan reaches %d blocker shots per pill (%s, at t=%d arm=%d); held until armour rises or the pill changes",
+        e._armour_at_reject or 0, C.PT2_LOW_ARMOUR_COVER_ARM or 20,
+        r.hp or 0, C.ATTACK_PILL_UNSAFE_HP_THRESHOLD,
+        C.PT2_LOW_ARMOUR_COVER_SHOTS or 15, det, r.tick or 0, r.arm or 0))
+  end
   if e._reject == "carry_armour_too_low" then
     return reject_with_breakdown(e,
       string.format("REJECT carry_armour_too_low @(%d,%d)", e._mx or 0, e._my or 0),
@@ -1184,6 +1202,7 @@ local function get_formula(e)
   if e._reject == "ally_claimed"
      or e._reject == "order"
      or e._reject == "armour_too_low"
+     or e._reject == "pt2_low_armour_cover"
      or e._reject == "blitz_only"
      or e._reject == "ally_pill_take_priority" then
     return f
@@ -3193,6 +3212,9 @@ M.C_NAMES = {
   "PT2_DBL_CACHE_TICKS",
   "PT2_DBL_NO_CROSS_INFLUENCE",
   "PT2_FAST_SETUP_BUILDER_SAFE",
+  "PT2_LOW_ARMOUR_COVER",
+  "PT2_LOW_ARMOUR_COVER_ARM",
+  "PT2_LOW_ARMOUR_COVER_SHOTS",
   "PT2_REUSE_EXISTING_BLOCKERS",
   "REFUEL_BASE_COST",
   "REFUEL_DANGER_PENALTY",
