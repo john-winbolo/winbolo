@@ -292,7 +292,12 @@ print("6. 9-tile ring latch")
 do
   -- The latch is tested at the old 9-tile ring (the live value is 4 since
   -- 2026-12-06); the tank below sits 8 tiles from the pill.
+  -- 2026-12-07: the old ring rule (too_close whatever the goal), so
+  -- DEFEND_ALARM_CLOSE_BY_STATE is off here (its own test:
+  -- test_defend_close_by_state.lua).
   local min_dist0 = C.DEFEND_ALARM_MIN_DIST
+  local cbs0 = C.DEFEND_ALARM_CLOSE_BY_STATE
+  C.DEFEND_ALARM_CLOSE_BY_STATE = false
   C.DEFEND_ALARM_MIN_DIST = 9
   _G.BRAIN_DEBUG_MODE = true
   local _, r0 = replan(true)
@@ -349,6 +354,7 @@ do
   C.PLACE_ALARM_SUPPORT = true
   C.REPOSITION_HANDOFF_ON_DEFEND = true
   C.DEFEND_ALARM_MIN_DIST = min_dist0
+  C.DEFEND_ALARM_CLOSE_BY_STATE = cbs0
   _G.BRAIN_DEBUG_MODE = nil
 end
 
