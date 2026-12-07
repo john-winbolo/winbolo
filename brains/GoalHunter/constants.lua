@@ -1998,6 +1998,18 @@ M.PLACE_SCAN_PILL_LINE = true
 -- the tank), and a RIVER square unless the pill health is <=
 -- STANDOFF_NO_WATER_PILL_HP. Helper: standoff_terrain.water_spot_rejected. Log:
 -- STANDOFF_WATER. false = the old picks. KEEL / MAST: false.
+-- STANDOFF_DRIVE_PILLS (Andrew, 2026-12-07; shakedown_oil bot1 t=19683): the
+-- drive line from the SETUP point to the standoff must be free of live pills.
+-- The terrain map never shows a pill (U.ttype is not T_PILLBOX on a pill
+-- square), so the old T_PILLBOX test on that line never matched: blitz
+-- soldier s1 parked at (142.85,137.53) with our live pill #6 on (141,136)
+-- between it and its standoff (141.38,135.32). With the knob on, the line
+-- is walked tile by tile (U.line_walk_tiles, no corner skip) and a live pill
+-- of any owner, a wall, a half wall or a hostile base on it blocks it.
+-- Checked in score_standoff, the BLITZ_SETUP_16DIR check and the blitz
+-- soldier's pick from the scan (blitz_pick_from_scan). Log:
+-- BLITZ_PICK_DRIVE_BLOCKED. false = the old checks. KEEL / MAST: false.
+M.STANDOFF_DRIVE_PILLS = true
 M.STANDOFF_NO_WATER = true
 M.STANDOFF_NO_WATER_PILL_HP = 3   -- RIVER allowed when pill health <= this (BOAT / DEEPSEA never)
 -- STANDOFF_RIVER_LOWHP_PENALTY: a river standoff left in by the rule above
@@ -9820,6 +9832,8 @@ M.PRESETS = {
     KILL_ME_WAIT_STICKY           = false,
     --   2026-12-07: refuel cost floor 11 once armour is not low. KEEL: none.
     REFUEL_RECHARGED_FLOOR        = false,
+    --   2026-12-07: live pills block the setup-to-standoff drive line. KEEL: none.
+    STANDOFF_DRIVE_PILLS          = false,
     --   2026-12-05: refuel commitment released when not low. KEEL: none.
     COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -11041,6 +11055,7 @@ M.PRESETS.mast = {
   CAPTURE_BASE_COMMIT_AFTER_SHOT    = false,  -- 2.2.1: the capture bonus held for the whole drive to any base
   KILL_ME_WAIT_STICKY               = false,  -- 2.2.1: a moved kill_me_wait tile paid switch + commitment + history
   REFUEL_RECHARGED_FLOOR            = false,  -- 2.2.1: an on-pad refuel with armour not low could fall to ~4
+  STANDOFF_DRIVE_PILLS              = false,  -- 2.2.1: a pill on the setup-to-standoff drive line did not block it
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
