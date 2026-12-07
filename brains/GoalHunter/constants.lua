@@ -6013,7 +6013,11 @@ M.DEFEND_ALARM_BUILD_RADIUS   = 4    -- cond 2b: stamp radius around a watched p
 -- Andrew, 2026-12-06: 9 -> 4 (shakedown_oil _2 bot0 t=37600: the alarm for
 -- pill #15 went off at 8.6 tiles while bot0 drove past on capture_base, and
 -- the pill fell 15 ticks later). PRESETS.mast = 9.
-M.DEFEND_ALARM_MIN_DIST       = 4    -- cond 3: we must be MORE than this many tiles from the
+-- Andrew, 2026-12-07: 4 -> back to 9. With DEFEND_ALARM_CLOSE_BY_STATE on,
+-- condition 3 depends on the CURRENT goal: inside 9 the alarm is off only
+-- while we already defend the pill, so the 8.6-tile drive-past above now
+-- keeps the alarm on.
+M.DEFEND_ALARM_MIN_DIST       = 9    -- cond 3: we must be MORE than this many tiles from the
                                      -- pill.  Inside it there is nothing to travel to
                                      -- (reject `alarm_off:too_close`).
 -- cond 4 (2026-09-07): a pill that is ALREADY HELD raises no alarm.  Andrew:
@@ -6095,6 +6099,28 @@ M.DEFEND_ALARM_DIJ_STOP_TILES = 9    -- stop summing per-tile Dijkstra cost once
 -- KEEL / MAST: false / 1.0 (too_close always rejects).
 M.DEFEND_ALARM_CLOSE_INTERRUPT  = true
 M.DEFEND_ALARM_CLOSE_TOTAL_MULT = 0.5  -- Andrew, 2026-11-18
+-- CLOSE BY STATE (Andrew, 2026-12-07).  Replaces the close interrupt above
+-- (M.defend_close_interrupt returns nil while this is on).  Game g06: the
+-- interrupt's "defend_pill/held" clause never ended, the plain defend_pill
+-- drove onto the pill square and drew a neighbouring enemy pill's fire onto
+-- our own pill.  Condition 3 now depends on the CURRENT goal:
+--   * inside DEFEND_ALARM_MIN_DIST the alarm is off (too_close) ONLY while
+--     the current goal already defends pill P (goals.lua
+--     M.defend_close_by_state): attack_tank on the alarm's enemy or on any
+--     enemy tank within DEFEND_ALARM_ENEMY_TILES of P; kill_lgm on an enemy
+--     builder within ENEMY_TILES of P; defend_pill on P in the heat sub-mode;
+--     repair_pill on P; place_pill_strategic with its spot within 4.5 tiles
+--     of P; our builder out on a wall/pill build within 4.5 tiles of P.
+--   * any other goal: the alarm stays ON at any distance, priced the normal
+--     way (the Dijkstra part already stops DIJ_STOP_TILES out).
+--   * a plain defend_pill on P (no heat) inside MIN_DIST has ARRIVED: the
+--     alarm turns off, the goal ends, and the pill holds its alarm off for
+--     DEFEND_ALARM_ARRIVE_HOLD_TICKS (any goal), so we do not pick it again
+--     at once.
+-- KEEL / MAST: false (MIN_DIST rejects too_close, the close interrupt
+-- rules as before).
+M.DEFEND_ALARM_CLOSE_BY_STATE    = true
+M.DEFEND_ALARM_ARRIVE_HOLD_TICKS = 50   -- brain ticks (100 game ticks = 1 s). Andrew, 2026-12-07. KEEL / MAST: 0
 -- ALARM HEAT (Andrew, Nov 18).  While we hold an alarm-mode defend_pill goal
 -- for pill D and enemy tank E is at D, heat a friendly pill with the
 -- attack_tank heat volley (attack.lua defend_heat_steer; same rules as
@@ -9836,6 +9862,10 @@ M.PRESETS = {
     --   goal (close interrupt), total x0.5. KEEL: too_close always rejects.
     DEFEND_ALARM_CLOSE_INTERRUPT  = false,
     DEFEND_ALARM_CLOSE_TOTAL_MULT = 1.0,
+    --   2026-12-07: inside MIN_DIST the alarm is off only while the current
+    --   goal defends the pill; arrive hold 1 s. KEEL: too_close always rejects.
+    DEFEND_ALARM_CLOSE_BY_STATE    = false,
+    DEFEND_ALARM_ARRIVE_HOLD_TICKS = 0,
     --   2026-11-18: alarm defend heats D or a neighbour pill. KEEL: no heat.
     --   (DEFEND_HEAT_NEAR_ENEMY_* need no entry: unread with this off.)
     DEFEND_ALARM_HEAT             = false,
@@ -11099,6 +11129,8 @@ M.PRESETS.mast = {
   PT2_FINISH_CAPTURE_LOCK           = false,
   DEFEND_ALARM_CLOSE_INTERRUPT      = false,
   DEFEND_ALARM_CLOSE_TOTAL_MULT     = 1.0,
+  DEFEND_ALARM_CLOSE_BY_STATE       = false,  -- 2.2.1: too_close at MIN_DIST whatever the goal
+  DEFEND_ALARM_ARRIVE_HOLD_TICKS    = 0,      -- 2.2.1 had no arrive hold
   DEFEND_ALARM_HEAT                 = false,
   DEFEND_ALARM_MIN_DIST             = 9,      -- 2.2.1 dropped the alarm inside 9 tiles
   DEFEND_ALARM_LGM                  = false,  -- 2.2.1: only a hostile tank raises the alarm

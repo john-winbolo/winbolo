@@ -6739,6 +6739,9 @@ function Brain.think(info)
       -- function waives too_close for it on the same pill, so it is not
       -- dropped here the tick after it is installed; conditions 1, 2 and 4
       -- still end it.
+      -- C.DEFEND_ALARM_CLOSE_BY_STATE (2026-12-07) replaces the interrupt: a
+      -- plain defend_pill inside MIN_DIST has ARRIVED, the status says off
+      -- here, and it stamps the pill's arrive hold (p._alarm_hold_until).
       if goal_valid and C.DEFEND_ALARM_MODE and p then
         local _al_on, _al_why = goals.defend_alarm_status(
           state, world, info, p, now,

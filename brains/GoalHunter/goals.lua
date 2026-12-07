@@ -6776,6 +6776,8 @@ local ALARM_R_WELL_DEF  = "well_defended"
 --   lgm_build  same, plus a NEW enemy wall/pill within LGM_TILES in the window
 --   no_lgm     reject text suffix: no tank in the 11 ring AND no LGM in range
 M.ALARM_LGM_R = { lgm = "lgm", lgm_build = "lgm_build", none = "no_lgm" }
+-- C.DEFEND_ALARM_CLOSE_BY_STATE: reject key while a pill's arrive hold runs.
+M.ALARM_R_ARRIVE_HOLD = "arrive_hold"
 
 -- Enemy-attributed hits on this pill inside the window, from perception's
 -- ring.  Returns (count, newest_tick, newest_src).
@@ -6892,6 +6894,9 @@ end
 
 function M.defend_close_interrupt(state, p)
   if not C.DEFEND_ALARM_CLOSE_INTERRUPT then return nil end
+  -- C.DEFEND_ALARM_CLOSE_BY_STATE supersedes the close interrupt: it never
+  -- fires, so no row or goal carries close_interrupt.
+  if C.DEFEND_ALARM_CLOSE_BY_STATE then return nil end
   local g = state.goal
   if not g then return nil end
   if g.kind == "attack_pill" then
@@ -6906,6 +6911,77 @@ function M.defend_close_interrupt(state, p)
   elseif g.kind == "defend_pill" and g.close_interrupt
          and g.pill_mx == p.mx and g.pill_my == p.my then
     return "defend_pill/held"
+  end
+  return nil
+end
+
+-- CLOSE BY STATE (C.DEFEND_ALARM_CLOSE_BY_STATE, Andrew 2026-12-07): does
+-- our CURRENT goal already defend pill p?  Asked only inside
+-- DEFEND_ALARM_MIN_DIST; a label means condition 3 turns the alarm off
+-- (too_close), nil means the alarm stays on.  a = the status evidence
+-- (a.enemy = the tank the alarm names, a.man_out = our builder is out).
+-- "Near p" = within DEFEND_ALARM_ENEMY_TILES (11) euclidean tiles.
+--   attack_tank   target is a.enemy, or any enemy tank near p
+--   kill_lgm      the enemy builder it hunts is near p
+--   defend_pill   on p, heat sub-mode only (goal.heat); a plain defend_pill
+--                 is the ARRIVED case in defend_alarm_status, not this
+--   repair_pill   on p
+--   place_pill_strategic  spot within 4.5 tiles of p (not seek_trees)
+--   builder job   our man out on a wall / pillbox dispatch
+--                 (state._lgm_dispatch, action BUILDMODE 3 or 4) within
+--                 4.5 tiles of p; read only, any goal
+M.DEFEND_CBS_PLACE_R = 4.5
+function M.defend_close_by_state(state, world, p, a)
+  local near = C.DEFEND_ALARM_ENEMY_TILES or 11
+  local pr   = M.DEFEND_CBS_PLACE_R
+  local g    = state.goal
+  local k    = g and g.kind
+  if k == "attack_tank" then
+    local e = a and a.enemy
+    if e and e.id ~= nil and g.target_id == e.id then
+      return "attack_tank#" .. tostring(e.id)
+    end
+    -- The target's position: this tick's sighting, else a ghost, else the
+    -- goal's own last tile.
+    local tx, ty = g.mx, g.my
+    local perc = state.perc
+    local found = false
+    for _, list in ipairs({ (perc and perc.enemy_tanks) or {},
+                            (perc and perc.ghost_tanks) or {} }) do
+      for _, et in ipairs(list) do
+        if et.id == g.target_id then tx, ty, found = et.mx, et.my, true; break end
+      end
+      if found then break end
+    end
+    if tx and ty and U.edist(tx, ty, p.mx, p.my) <= near then
+      return "attack_tank#" .. tostring(g.target_id)
+    end
+  elseif k == "kill_lgm" then
+    local tr = g._lgm_track
+    local lx, ly = (tr and tr.mx) or g.mx, (tr and tr.my) or g.my
+    if lx and ly and U.edist(lx, ly, p.mx, p.my) <= near then
+      return "kill_lgm#" .. tostring(g.target_id)
+    end
+  elseif k == "defend_pill" then
+    if g.heat and (g.pill_mx or g.mx) == p.mx and (g.pill_my or g.my) == p.my then
+      return "defend_pill/heat"
+    end
+  elseif k == "repair_pill" then
+    if g.mx == p.mx and g.my == p.my then return "repair_pill" end
+  elseif k == "place_pill_strategic" then
+    if g.substate ~= "seek_trees" and g.mx and g.my then
+      local d = U.edist(g.mx, g.my, p.mx, p.my)
+      if d <= pr then return string.format("place_pill_strategic@%.1f", d) end
+    end
+  end
+  -- Builder job, whatever the tank goal.
+  local ld = state._lgm_dispatch
+  local la = state.builder and state.builder.last_action
+  if ld and a and a.man_out and (la == 3 or la == 4) and ld.x and ld.y then
+    local d = U.edist(ld.x, ld.y, p.mx, p.my)
+    if d <= pr then
+      return string.format("builder/%s@%.1f", (la == 4) and "pbox" or "wall", d)
+    end
   end
   return nil
 end
@@ -6931,6 +7007,10 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
   -- returned in condition order.
   a.min_dist = C.DEFEND_ALARM_MIN_DIST or 9
   a.dist = U.edist(tmx or 0, tmy or 0, p.mx, p.my)
+  -- C.DEFEND_ALARM_CLOSE_BY_STATE: is our builder out of the tank (the
+  -- builder-job defending state)?  Unread when the knob is off.
+  a.man_out = info ~= nil and info.man_status ~= nil
+              and info.man_status ~= C.LGM_INTANK
   -- Condition 4's evidence, computed here for the same reason the distance is:
   -- the al_wd chip has to be on EVERY row, including the ones that never reach
   -- condition 4, or it is a chip the reader cannot trust.  Counting only; the
@@ -7024,7 +7104,39 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
   -- Condition 3 — we must be MORE than MIN_DIST tiles away.  Waived (and
   -- only this one) by the close interrupt; a.close_interrupt then carries the
   -- current-goal label and the row is priced without a Dijkstra part.
-  if a.dist <= a.min_dist then
+  if C.DEFEND_ALARM_CLOSE_BY_STATE then
+    -- CLOSE BY STATE (Andrew, 2026-12-07).  First the ARRIVE HOLD: a plain
+    -- defend_pill that arrived at this pill keeps its alarm off for
+    -- DEFEND_ALARM_ARRIVE_HOLD_TICKS, whatever the goal and the distance.
+    local hu = p._alarm_hold_until
+    if hu and now < hu then
+      a.close_why = string.format("hold %d", hu - now)
+      return false, string.format("arrive_hold(%d left)", hu - now),
+             M.ALARM_R_ARRIVE_HOLD, a
+    end
+    if a.dist <= a.min_dist then
+      local g = state.goal
+      if g and g.kind == "defend_pill" and not g.heat
+         and (g.pill_mx or g.mx) == p.mx and (g.pill_my or g.my) == p.my then
+        -- ARRIVED: the goal ends here (pool row and validity hook give the
+        -- same answer) and the pill is stamped ONCE: the hold above answers
+        -- every later call until it runs out.
+        local ht = C.DEFEND_ALARM_ARRIVE_HOLD_TICKS or 0
+        if ht > 0 then p._alarm_hold_until = now + ht end
+        a.close_why = "arrived"
+        return false, string.format("too_close(%.1f<=%d arrived)", a.dist, a.min_dist),
+               ALARM_R_TOO_CLOSE, a
+      end
+      local lbl = M.defend_close_by_state(state, world, p, a)
+      if lbl then
+        a.close_why = "cur=" .. lbl
+        return false, string.format("too_close(%.1f<=%d cur=%s)", a.dist, a.min_dist, lbl),
+               ALARM_R_TOO_CLOSE, a
+      end
+      -- Not defending this pill: the alarm stays on, priced the normal way.
+      a.close_why = "open"
+    end
+  elseif a.dist <= a.min_dist then
     local ci = M.defend_close_interrupt(state, p)
     if not ci then
       return false, string.format("too_close(%.1f<=%d)", a.dist, a.min_dist),
@@ -7242,6 +7354,11 @@ local function defend_alarm_evidence(a)
   if a.close_interrupt then
     di = string.format(" al_dist{%.1f<=%d close_interrupt cur=%s}", a.dist or 0,
                        a.min_dist or 9, a.close_interrupt)
+  elseif a.close_why then
+    -- C.DEFEND_ALARM_CLOSE_BY_STATE: why condition 3 went the way it did.
+    di = string.format(" al_dist{%.1f%s%d %s}", a.dist or 0,
+                       ((a.dist or 0) <= (a.min_dist or 9)) and "<=" or ">",
+                       a.min_dist or 9, a.close_why)
   else
     di = string.format(" al_dist{%.1f>%d}", a.dist or 0, a.min_dist or 9)
   end
@@ -7298,8 +7415,19 @@ local function defend_alarm_detail(a, bd, p, hp)
       and string.format("al_dist:condition 3 — normally we must be MORE than DEFEND_ALARM_MIN_DIST (%d) tiles from the pill. We are %.1f, but it is WAIVED: CLOSE INTERRUPT (DEFEND_ALARM_CLOSE_INTERRUPT) — the current goal is %s (an attack_pill set-up step plan_position/approach/blitz_wait with no shell at the pill yet, a capture_pill reposition not in reposition_shoot, or the defend goal this rule started). The row has no Dijkstra part, and goal_selection multiplies its total (cost + switch + commitment) by DEFEND_ALARM_CLOSE_TOTAL_MULT %.2f.",
                         a.min_dist or 9, a.dist or 0, a.close_interrupt,
                         C.DEFEND_ALARM_CLOSE_TOTAL_MULT or 1.0)
+      or (C.DEFEND_ALARM_CLOSE_BY_STATE
+          and string.format("al_dist:condition 3 (DEFEND_ALARM_CLOSE_BY_STATE) — we are %.1f tiles from the pill (DEFEND_ALARM_MIN_DIST %d). Inside that radius the alarm turns off ONLY while the current goal already defends this pill: attack_tank on the alarm's enemy or on any enemy tank within %d tiles of the pill, kill_lgm on an enemy builder within %d tiles, defend_pill heat on it, repair_pill on it, place_pill_strategic within %.1f tiles, or our builder out on a wall/pillbox build within %.1f tiles. Any other goal keeps the alarm on at any distance, priced the normal way. A plain defend_pill that gets inside has ARRIVED: the goal ends and the pill's alarm stays off for DEFEND_ALARM_ARRIVE_HOLD_TICKS (%d). Here: %s.",
+                          a.dist or 0, a.min_dist or 9,
+                          C.DEFEND_ALARM_ENEMY_TILES or 11, C.DEFEND_ALARM_ENEMY_TILES or 11,
+                          M.DEFEND_CBS_PLACE_R, M.DEFEND_CBS_PLACE_R,
+                          C.DEFEND_ALARM_ARRIVE_HOLD_TICKS or 0,
+                          (a.close_why == nil) and "outside the radius, so this condition passes"
+                            or (a.close_why == "open") and "inside, but the current goal does not defend this pill, so the alarm stays on"
+                            or (a.close_why == "arrived") and "a plain defend_pill arrived, so the alarm turns off and the hold starts"
+                            or (a.close_why:sub(1, 4) == "hold") and ("the arrive hold is running (" .. a.close_why .. " ticks left), so the alarm is off")
+                            or ("the current goal defends this pill (" .. a.close_why .. "), so the alarm turns off"))
       or string.format("al_dist:condition 3 — we must be MORE than DEFEND_ALARM_MIN_DIST (%d) tiles from the pill. We are %.1f. Inside that radius there is nothing left to travel to, so the alarm drops and the goal with it.",
-                  a.min_dist or 9, a.dist or 0),
+                  a.min_dist or 9, a.dist or 0)),
     string.format("al_wd:condition 4 — the pill must not already be HELD. Allies within DEFEND_WELL_DEFENDED_RADIUS (%d tiles) of it — visible allied tanks, or allies whose broadcast goal is a defend_pill/repair_pill response aimed here, whichever count is larger, this bot excluded — versus enemy tanks in the same radius. R = ceil(their_team/our_team) rounds the coverage requirement in the defenders' favour, so it is held when foes <= allies x R (and no visible foes plus any ally is held). %s",
                   C.DEFEND_WELL_DEFENDED_RADIUS or 10,
                   (a.wd_ratio == nil)
