@@ -10344,6 +10344,44 @@ local function update_attack_substate_body(goal, state, world, info)
       end
     end
 
+    -- C.CHARGE_BLOCKED_REPLAN (Andrew, 2026-12-07; 20261207_003915_2_shakedown_oil
+    -- bot1 t=23255-23383): the tank pushes into a live pill / wall on its drive
+    -- line to the standoff and does not move. CHARGE_LEEWAY saw the obstacle
+    -- but kept the spot; STUCK_FLEE fired 128 ticks later and the soldier left
+    -- the blitz. Now: moved less than 0.1 tile for CHARGE_BLOCKED_TICKS while
+    -- the line from the tank to the standoff is blocked (M.drive_line_blocked)
+    -- -> ban the angle and pick another spot (blocked_line_replan; give up
+    -- after SANITY_PILL_REPLANS_MAX spots).
+    if C.CHARGE_BLOCKED_REPLAN and goal.standoff_fx and goal.standoff_fy then
+      local tfx, tfy = info.tankx / 256.0, info.tanky / 256.0
+      local lx, ly = goal._cbr_fx, goal._cbr_fy
+      if not lx or (tfx - lx) * (tfx - lx) + (tfy - ly) * (tfy - ly) > 0.01 then
+        goal._cbr_fx, goal._cbr_fy, goal._cbr_since = tfx, tfy, now
+      elseif now - (goal._cbr_since or now) >= (C.CHARGE_BLOCKED_TICKS or 50) then
+        local sfx, sfy = goal.standoff_fx, goal.standoff_fy
+        local smx, smy = math.floor(sfx), math.floor(sfy)
+        local far = (tfx - sfx) * (tfx - sfx) + (tfy - sfy) * (tfy - sfy) > 0.25
+        local bl, bmx, bmy, what = false, nil, nil, nil
+        if far then
+          bl, bmx, bmy, what = M.drive_line_blocked(world, tfx, tfy, sfx, sfy, smx, smy)
+        end
+        if bl then
+          goal._cbr_fx, goal._cbr_fy, goal._cbr_since = nil, nil, nil
+          local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+          print2(string.format("CHARGE_BLOCKED_REPLAN t=%d pill=(%d,%d) tank=(%.2f,%.2f) standoff=(%.2f,%.2f) by=%s@(%d,%d) still=%dt -> %s (ban=%s try %d/%d)",
+            now, pmx, pmy, tfx, tfy, sfx, sfy, tostring(what), bmx, bmy,
+            C.CHARGE_BLOCKED_TICKS or 50, abandon and "abandon" or "replan",
+            tostring(bucket), tries or 0, C.SANITY_PILL_REPLANS_MAX or 3))
+          if abandon then
+            clear_attack_goal(state, "charge blocked on the drive line")
+            return
+          end
+          if goal._blitz then goal._blitz_brj_resync = true end
+          return
+        end
+      end
+    end
+
     -- Shot-path obstacle check: every tick, simulate the shell path
     -- and count obstacles. Updates _bullets_needed so the swerve
     -- trigger accounts for walls/trees that need clearing before the
