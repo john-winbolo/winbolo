@@ -1219,7 +1219,6 @@ void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView,
         showCursor = buildCursorResolveReticle(cs, showCursor, cursorX, cursorY,
                                                &cursorX, &cursorY, &cursorFaint);
         sdl3DrawSetCursorFaint(cursorFaint);
-        sdl3DrawSetNetFailed(clientSimGetNetStatus(cs) == netFailed);
         sdl3DrawMainScreen(cs, value, mineView, tks, gs, sBullet, lgms,
                            NULL, showPillLabels, showBaseLabels,
                            srtDelay, isPillView, edgeX, edgeY,

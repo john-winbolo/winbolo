@@ -642,9 +642,6 @@ static TTF_Font    *gFallbackFontTiny  = NULL;
 static int          gCurrentEdgeX = 0;
 static int          gCurrentEdgeY = 0;
 
-/* Network-failed flag: set by sdl3DrawSetNetFailed() before each frame */
-static bool         gNetFailed    = false;
-
 /* The player's own tank's armour and the full armour, set by
    sdl3DrawSetOwnArmour, as one number so the two are read together from
    another thread: armour * 256 + full, plus 1. 0 until the game has said. */
@@ -5809,9 +5806,6 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
       if (isItemView) {
         sdl3DrawItemInView(cs);
       }
-      if (gNetFailed) {
-        sdl3DrawNetFailed();
-      }
     }
 
     SDL_SetRenderClipRect(gRenderer, NULL);
@@ -6982,22 +6976,8 @@ void sdl3DrawStartDelay(RECT *rcWindow, int32_t srtDelay) {
   }
 }
 
-void sdl3DrawSetNetFailed(bool v) {
-  gNetFailed = v;
-}
-
 void sdl3DrawSetOwnArmour(BYTE armour, BYTE fullArmour) {
   SDL_SetAtomicInt(&gOwnArmour, ((int)armour << 8 | (int)fullArmour) + 1);
-}
-
-void sdl3DrawNetFailed(void) {
-  if (!gRenderer) return;
-  SDL_Color white = {200, 200, 200, 255};
-  int originX = MAIN_OFFSET_X * gZoomFactor;
-  int originY = MAIN_OFFSET_Y * gZoomFactor;
-  float tx = (float)(originX + 3 * TILE_SIZE_X * gZoomFactor);
-  float ty = (float)(originY + 8 * TILE_SIZE_Y * gZoomFactor);
-  sdl3DrawStatusRenderText(gFontMsg, "Network Failed - Resyncing", white, tx, ty);
 }
 
 /* The one place the three view names are spelled. The classic corner label

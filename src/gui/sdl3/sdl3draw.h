@@ -642,15 +642,6 @@ void sdl3DrawSelectIndentsOff(buildSelect value, int x, int y);
 void sdl3DrawStartDelay(RECT *rcWindow, int32_t srtDelay);
 
 /*********************************************************
-*NAME:          sdl3DrawSetNetFailed
-*PURPOSE:
-*  Call with v=true before sdl3DrawMainScreen when
-*  clientSimGetNetStatus(cs)==netFailed so the overlay is drawn
-*  inside the same frame.  Call with v=false otherwise.
-*********************************************************/
-void sdl3DrawSetNetFailed(bool v);
-
-/*********************************************************
 *NAME:          sdl3DrawSetOwnArmour
 *PURPOSE:
 *  The player's own tank's armour and what a full tank
@@ -661,15 +652,6 @@ void sdl3DrawSetNetFailed(bool v);
 *  the thread the game ticks on.
 *********************************************************/
 void sdl3DrawSetOwnArmour(BYTE armour, BYTE fullArmour);
-
-/*********************************************************
-*NAME:          sdl3DrawNetFailed
-*PURPOSE:
-*  Renders "Network Failed - Resyncing" text inside the
-*  game area.  Only draws when sdl3DrawSetNetFailed(true)
-*  was called this frame.
-*********************************************************/
-void sdl3DrawNetFailed(void);
 
 /*********************************************************
 *NAME:          sdl3DrawItemInView
