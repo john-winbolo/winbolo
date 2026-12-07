@@ -2891,6 +2891,8 @@ add_custom_command(TARGET WinBoloDS POST_BUILD
 # ---------------------------------------------------------------------------
 
 file(GLOB LOGVIEWER_SOURCES src/logviewer/*.c src/common/*.c)
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND LOGVIEWER_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3186,6 +3188,8 @@ list(APPEND HEADLESS_SOURCES ${HEADLESS_BSD_SOURCES})
 # common/ utilities
 file(GLOB HEADLESS_COMMON_SOURCES src/common/*.c)
 list(APPEND HEADLESS_SOURCES ${HEADLESS_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND HEADLESS_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER HEADLESS_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3305,6 +3309,8 @@ list(APPEND GYM_SOURCES ${GYM_BSD_SOURCES})
 # common/ utilities
 file(GLOB GYM_COMMON_SOURCES src/common/*.c)
 list(APPEND GYM_SOURCES ${GYM_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND GYM_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER GYM_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3613,6 +3619,8 @@ list(APPEND BRAINTEST_SOURCES ${BRAINTEST_BSD_SOURCES})
 # common/ utilities
 file(GLOB BRAINTEST_COMMON_SOURCES src/common/*.c)
 list(APPEND BRAINTEST_SOURCES ${BRAINTEST_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND BRAINTEST_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER BRAINTEST_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3766,6 +3774,8 @@ list(APPEND MAPEDITOR_SOURCES ${MAPEDITOR_BSD_SOURCES})
 
 file(GLOB MAPEDITOR_COMMON_SOURCES src/common/*.c)
 list(APPEND MAPEDITOR_SOURCES ${MAPEDITOR_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND MAPEDITOR_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER MAPEDITOR_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()

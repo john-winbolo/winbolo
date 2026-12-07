@@ -31,6 +31,7 @@
 #include "../auto_quality.h"
 #include "../bench3d.h"
 #include "../bench3d_run.h"
+#include "../frame_limit.h"  /* frameLimitWindowRefreshHz, framePacingRefreshKnown */
 #include "../map_preview_3d.h"
 #include "../view3d_detail.h"
 #include "../scene3d/scene3d_view.h"  /* SCENE3D_VIEW_QUALITY_* */
@@ -126,15 +127,14 @@ static const char *choiceName(int choice) {
     return levelName(choice);
 }
 
-/* The display's refresh rate, 0 when it is not known. */
+/* The display's refresh rate, 0 when it is not known
+   (framePacingRefreshKnown). */
 static int displayRefreshHz(SDL_Renderer *renderer) {
     SDL_Window *window = renderer != nullptr ? SDL_GetRenderWindow(renderer)
                                              : nullptr;
-    if (window == nullptr) return 0;
-    const SDL_DisplayMode *mode =
-        SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
-    if (mode == nullptr || mode->refresh_rate < 1.0f) return 0;
-    return (int)(mode->refresh_rate + 0.5f);
+    double hz = frameLimitWindowRefreshHz(window);
+    if (!framePacingRefreshKnown(hz)) return 0;
+    return (int)(hz + 0.5);
 }
 
 static bool canMeasure(void) {

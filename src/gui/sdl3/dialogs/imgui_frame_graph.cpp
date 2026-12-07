@@ -24,6 +24,7 @@
 
 #include "imgui.h"
 
+#include "../frame_limit.h"  /* frameLimitWindowRefreshHz, framePacingRefreshKnown */
 #include "../wb_theme.h"
 
 #include "../../lang.h"
@@ -44,13 +45,12 @@ typedef struct {
     char   text[192];
 } FigureLine;
 
-/* The display's interval in milliseconds, 0 when it is not known. */
+/* The display's interval in milliseconds, 0 when it is not known
+   (framePacingRefreshKnown). */
 static float refreshMsOf(SDL_Window *window) {
-    if (window == nullptr) return 0.0f;
-    const SDL_DisplayMode *mode =
-        SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
-    if (mode == nullptr || mode->refresh_rate < 1.0f) return 0.0f;
-    return 1000.0f / mode->refresh_rate;
+    double hz = frameLimitWindowRefreshHz(window);
+    if (!framePacingRefreshKnown(hz)) return 0.0f;
+    return (float)(1000.0 / hz);
 }
 
 /* A bar's colour by its frame's time: the theme's ready, warning and error

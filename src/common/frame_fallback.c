@@ -9,28 +9,16 @@
 
 #include <SDL3/SDL.h>
 
-/* A refresh rate under this, or none, means the displays did not say. */
-#define FRAME_FALLBACK_MIN_HZ 20.0
+#include "../client_frontend/frame_pacing.h"
 
-/* With no rate from the displays: a frame shorter than this is short (half
+/* With no rate from the displays, a frame shorter than this is short (half
  * a period of a 500 Hz display, so that no display's vsync is taken for a
- * loop that does not wait), and a held frame lasts 1/60 s. */
+ * loop that does not wait). A held frame then lasts one period at the rate
+ * framePacingRefreshHz gives for an unknown one. */
 #define FRAME_FALLBACK_UNKNOWN_SHORT_NS 1000000ULL
-#define FRAME_FALLBACK_UNKNOWN_HZ 60.0
 
 /* How often the displays' refresh rates are read again. */
 #define FRAME_FALLBACK_DISPLAY_READ_NS 1000000000ULL
-
-/* Returns true when hz is a refresh rate a display gave. Written so that
- * NaN gives false. */
-static bool frameFallbackRateKnown(double hz) {
-  return hz >= FRAME_FALLBACK_MIN_HZ;
-}
-
-/* The length of one frame at hz in nanoseconds. */
-static uint64_t frameFallbackPeriodNs(double hz) {
-  return (uint64_t)(1e9 / hz);
-}
 
 /* The time a frame that started at startNs is held until, or 0 when nowNs
  * is already past it. */
@@ -44,7 +32,8 @@ uint64_t frameFallbackDeadline(FrameFallback *f, uint64_t nowNs,
                                double fastestHz, bool shown,
                                bool freeWhenShown) {
   uint64_t periodNs;
-  uint64_t shortNs;
+  uint64_t frameNs;
+  bool isShort;
 
   /* The first frame, or a clock that went back: nothing to measure. */
   if (f->lastEndNs == 0 || nowNs < f->lastEndNs) {
@@ -58,17 +47,17 @@ uint64_t frameFallbackDeadline(FrameFallback *f, uint64_t nowNs,
     f->shortRun = 0;
     f->waitedRun = 0;
     return frameFallbackHoldUntil(
-        f->lastEndNs, nowNs, frameFallbackPeriodNs(FRAME_FALLBACK_HIDDEN_HZ));
+        f->lastEndNs, nowNs, framePacingPeriodNs(FRAME_FALLBACK_HIDDEN_HZ));
   }
 
-  if (frameFallbackRateKnown(fastestHz)) {
-    periodNs = frameFallbackPeriodNs(fastestHz);
-    shortNs = periodNs / 2;
+  frameNs = nowNs - f->lastEndNs;
+  periodNs = framePacingPeriodNs(framePacingRefreshHz(fastestHz));
+  if (framePacingRefreshKnown(fastestHz)) {
+    isShort = framePacingFrameShort(frameNs, periodNs);
   } else {
-    periodNs = frameFallbackPeriodNs(FRAME_FALLBACK_UNKNOWN_HZ);
-    shortNs = FRAME_FALLBACK_UNKNOWN_SHORT_NS;
+    isShort = frameNs < FRAME_FALLBACK_UNKNOWN_SHORT_NS;
   }
-  if (freeWhenShown || nowNs - f->lastEndNs >= shortNs) {
+  if (freeWhenShown || !isShort) {
     /* A frame some wait held back, or one meant to run free. */
     f->shortRun = 0;
     f->waitedRun = 0;

@@ -16,13 +16,15 @@
  *
  *  - No window of the program is shown (every one is hidden or minimised):
  *    each frame is made to last at least 1/60 of a second.
- *  - Otherwise, after FRAME_FALLBACK_SHORT_RUN frames in a row each shorter
- *    than half a refresh period of the fastest display, each frame is made to
- *    last at least one refresh period of that display. A present that waits
- *    for any display makes a frame last about a whole period of it, so a
- *    loop held by vsync never meets this. When no display gives a refresh
- *    rate, a short frame is one under 1 ms (half a period at 500 Hz) and a
- *    held frame lasts 1/60 s. Every FRAME_FALLBACK_RETEST frames
+ *  - Otherwise, after FRAME_FALLBACK_SHORT_RUN frames in a row each short
+ *    by framePacingFrameShort (under 0.6 of a refresh period of the fastest
+ *    display), each frame is made to last at least one refresh period of
+ *    that display. A present that waits for any display makes a frame last
+ *    about a whole period of it, so a loop held by vsync never meets this.
+ *    When no display gives a refresh rate (framePacingRefreshKnown), a short
+ *    frame is one under 1 ms (half a period at 500 Hz) and a held frame
+ *    lasts 1/60 s, the period framePacingRefreshHz gives for an unknown
+ *    rate. Every FRAME_FALLBACK_RETEST frames
  *    so held, the count starts again and the next frames are measured
  *    without a wait, so a loop whose present waits again goes back to no
  *    wait at all within about a second.
@@ -45,8 +47,7 @@
 extern "C" {
 #endif
 
-/* Frames in a row shorter than half a refresh period before the wait
- * starts in a shown window. */
+/* Short frames in a row before the wait starts in a shown window. */
 #define FRAME_FALLBACK_SHORT_RUN 8
 
 /* Frames waited for in a shown window before the count starts again. */
@@ -64,7 +65,8 @@ typedef struct {
 
 /* Returns the time the frame ending at nowNs is to be held until, or 0 for
  * no wait, and moves the count on. fastestHz is the refresh rate of the
- * fastest display (under 20, or NaN, means no display gave one). shown is
+ * fastest display; a rate framePacingRefreshKnown does not accept (under 20,
+ * or NaN) means no display gave one. shown is
  * true when some window of the program is neither hidden nor minimised.
  * With freeWhenShown true a shown window never waits (the Frame rate setting's
  * Unlimited choice for a recording played in the game's Log Viewer); a

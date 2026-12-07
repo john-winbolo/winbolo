@@ -41,6 +41,7 @@ extern "C" {
 #endif
 
 struct SDL_Renderer;
+struct SDL_Window;
 
 /* Work done between the slices of a wait. Returns true when the wait must
  * end now. */
@@ -149,6 +150,12 @@ void frameLimitViewerFrameEnd(void);
 /* Returns true when the game's window exists and is minimised. A window
  * that is only covered by another window does not count. */
 bool frameLimitMainWindowMinimised(void);
+
+/* Returns the refresh rate the current mode of the display window is on
+ * reports, as SDL gives it, or 0 when window is NULL or no mode can be read.
+ * The rate is not checked: pass it to framePacingRefreshKnown or
+ * framePacingRefreshHz. */
+double frameLimitWindowRefreshHz(struct SDL_Window *window);
 
 #ifdef __cplusplus
 }

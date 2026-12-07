@@ -574,11 +574,8 @@ void mapPreview3dFrameStats(const MapPreview3d *p, float *cpuMs,
 /* The refresh rate of the display renderer's window is on, in Hz; 60 where
  * it is not known (framePacingRefreshHz). */
 static double refreshHzOf(SDL_Renderer *renderer) {
-  SDL_Window *window = SDL_GetRenderWindow(renderer);
-  SDL_DisplayID display = window != NULL ? SDL_GetDisplayForWindow(window) : 0;
-  const SDL_DisplayMode *mode =
-      display != 0 ? SDL_GetCurrentDisplayMode(display) : NULL;
-  return framePacingRefreshHz(mode != NULL ? (double)mode->refresh_rate : 0.0);
+  return framePacingRefreshHz(
+      frameLimitWindowRefreshHz(SDL_GetRenderWindow(renderer)));
 }
 
 /* While a new map's ground is built and no game or Log Viewer session runs
