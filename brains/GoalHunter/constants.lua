@@ -4841,6 +4841,13 @@ M.PILL_PLACE_TURTLE_SPACING = 2
 -- Tank combat
 M.TANK_COMBAT_ENABLED           = true
 M.TANK_COMBAT_MIN_SHELLS        = 10    -- don't engage with fewer shells
+-- ATTACK_TANK_CLOSE_ANY_SHELLS (Andrew, 2026-12-07): an enemy tank within
+-- ATTACK_TANK_CLOSE_RADIUS (Euclidean tiles, tank centre to tank centre) of
+-- our tank is not rejected for low shells (the TANK_COMBAT_MIN_SHELLS gate and
+-- the shells-on-arrival skip) unless we hold 0 shells. The low-shells cost
+-- penalty still applies. KEEL / MAST: false.
+M.ATTACK_TANK_CLOSE_ANY_SHELLS = true
+M.ATTACK_TANK_CLOSE_RADIUS     = 4.5
 M.TANK_COMBAT_MIN_ARMOUR        = 10    -- don't engage with less armour
 M.TANK_COMBAT_MAX_RANGE         = 15    -- only consider tanks within this many tiles
 M.TANK_COMBAT_AIM_BONUS         = 40    -- cost reduction if already aimed near target
@@ -9853,6 +9860,8 @@ M.PRESETS = {
     CHARGE_BLOCKED_REPLAN         = false,
     --   2026-12-07: covered placement spot: drive closer before the send. KEEL: none.
     PLACE_COVERAGE_DRIVE_CLOSER   = false,
+    --   2026-12-07: close enemy tank, no low-shells reject. KEEL: none.
+    ATTACK_TANK_CLOSE_ANY_SHELLS  = false,
     --   2026-12-05: refuel commitment released when not low. KEEL: none.
     COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -11075,6 +11084,7 @@ M.PRESETS.mast = {
   STANDOFF_DRIVE_PILLS              = false,  -- 2.2.1: a pill on the setup-to-standoff drive line did not block it
   CHARGE_BLOCKED_REPLAN             = false,  -- 2.2.1: a charge stuck on a blocker waited for STUCK_FLEE
   PLACE_COVERAGE_DRIVE_CLOSER       = false,  -- 2.2.1 sent the builder up to 15 tiles to a covered spot
+  ATTACK_TANK_CLOSE_ANY_SHELLS      = false,  -- 2.2.1 rejected attack_tank below 10 shells at any range
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
