@@ -12,7 +12,8 @@
 --   7. knob off: allow, no log.
 --   8. send_refused: refused + bail; pill_place / _place_forced exempt.
 --   9. pool row reject trip_limit(...).
---  10. placement scan ctx: rejects + one job=place_scan line.
+--  10. placement scan ctx: the last tile of the walk (L <= 1); one
+--      job=place_scan line. 10b. log edge per job + destination.
 --  11. ok lines only under BRAIN_DEBUG_MODE; keep-out still wins first.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -254,20 +255,72 @@ do
 end
 
 -- ── 10. placement scan ctx ───────────────────────────────────────────────
+-- Review 2026-12-07: a place job drives the tank to the spot and the man
+-- walks about 1 tile, so the scan tests the segment from 1 tile short of
+-- the square (toward our tank) to its centre, L <= 1. At MIN_TILES 2 no
+-- scan square is refused by the trip limit; MIN_TILES 0 shows the geometry.
 print("10. placement scan")
 do
   LOG = {}
   local st = tstate({ { 1, 101, 136 } })
   local ctx = BKO.cand_ctx(st, tinfo())
-  check("3-tile square rejected", ctx:rej(103, 128) == true)
-  check("2-tile square kept", ctx:rej(102, 128) == false)
-  check("20-tile square rejected", ctx:rej(120, 128) == true)
-  check("keep-out count untouched", ctx.n == 0 and ctx.tn == 2, ctx.tn)
-  BKO.log_cands(st, ctx, NOW)
+  check("MIN 2: 3-tile square kept (L 1 <= 2)", ctx:rej(103, 128) == false)
+  check("MIN 2: 20-tile square kept", ctx:rej(120, 128) == false)
+  check("MIN 2: no trip rejects", ctx.n == 0 and ctx.tn == 0, ctx.tn)
+  local saved_min = C.BUILDER_TRIP_MIN_TILES
+  C.BUILDER_TRIP_MIN_TILES = 0
+  -- (103,128): last tile (102.5..103.5, 128.5); enemy (101.5,136.5):
+  -- d_min = sqrt(1 + 64) = 8.06, L_max = 0.67 * 1.06 + 0.16 = 0.87 < L 1.
+  -- (120,128): d_min = sqrt(18^2 + 8^2) = 19.7: allowed (the old walk from
+  -- our tank passed 8 from the enemy and was refused).
+  local c2 = BKO.cand_ctx(st, tinfo())
+  check("MIN 0: square 8.06 from the enemy rejected", c2:rej(103, 128) == true)
+  check("MIN 0: L of the scan walk = 1", c2.tfirst and near(c2.tfirst.th.L, 1), c2.tfirst and c2.tfirst.th.L)
+  check("MIN 0: d_min 8.06", c2.tfirst and math.abs(c2.tfirst.th.d_min - math.sqrt(65)) < 1e-6,
+        c2.tfirst and c2.tfirst.th.d_min)
+  check("MIN 0: far square kept (walk from the tank not tested)", c2:rej(120, 128) == false)
+  check("MIN 0: our own square kept (L 0)", c2:rej(100, 128) == false)
+  check("MIN 0: one trip reject", c2.n == 0 and c2.tn == 1, c2.tn)
+  BKO.log_cands(st, c2, NOW)
   check("one place_scan line",
-        logged("^BUILDER_TRIP_LIMIT t=5000 job=place_scan dest=%(103,128%) .*%-> refuse cands=2$") ~= nil,
+        logged("^BUILDER_TRIP_LIMIT t=5000 job=place_scan dest=%(103,128%) L=1.0 .*%-> refuse cands=1$") ~= nil,
         logged("BUILDER_TRIP_LIMIT"))
   check("no BUILDER_KEEPOUT line", logged("BUILDER_KEEPOUT") == nil)
+  C.BUILDER_TRIP_MIN_TILES = saved_min
+  -- The real send (M.deny) still tests the walk from our tank.
+  check("send to (120,128) still refused", BKO.deny(st, tinfo(), NOW, "place_pill", 120, 128) == true)
+end
+
+-- ── 10b. log edge per job + destination ──────────────────────────────────
+-- Review 2026-12-07: two refused pool rows of one type on the same tick
+-- each log once, not every tick by turns.
+print("10b. log edge per destination")
+do
+  LOG = {}
+  local st = tstate({ { 1, 110, 136 } })
+  for t = 0, 3 do
+    BKO.pool_deny(st, tinfo(), NOW + t, { type = "repair", mx = 120, my = 128 })
+    BKO.pool_deny(st, tinfo(), NOW + t, { type = "repair", mx = 121, my = 128 })
+  end
+  local n = 0
+  for _, l in ipairs(LOG) do if l:find("^BUILDER_TRIP_LIMIT") then n = n + 1 end end
+  check("two rows, 4 ticks: 2 lines", n == 2, n)
+  check("row (120,128) logged", logged("job=pool:repair dest=%(120,128%)") ~= nil)
+  check("row (121,128) logged", logged("job=pool:repair dest=%(121,128%)") ~= nil)
+  -- Keep-out lines too (enemy within the radius of both rows).
+  LOG = {}
+  local sk = tstate({ { 1, 120, 131 } })
+  for t = 10, 13 do
+    BKO.pool_deny(sk, tinfo(), NOW + t, { type = "farm", mx = 120, my = 128 })
+    BKO.pool_deny(sk, tinfo(), NOW + t, { type = "farm", mx = 121, my = 128 })
+  end
+  local k = 0
+  for _, l in ipairs(LOG) do if l:find("^BUILDER_KEEPOUT") then k = k + 1 end end
+  check("keep-out: two rows, 4 ticks: 2 lines", k == 2, k)
+  -- A gap of 2 ticks logs again.
+  LOG = {}
+  BKO.pool_deny(sk, tinfo(), NOW + 16, { type = "farm", mx = 120, my = 128 })
+  check("after a gap: logs again", logged("^BUILDER_KEEPOUT") ~= nil)
 end
 
 -- ── 11. ok lines, keep-out first ─────────────────────────────────────────

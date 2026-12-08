@@ -5307,6 +5307,11 @@ M.LGM_AIM_LEAD_AT_LAUNCH_SL = true
 -- LGM_DEST_MIN_SPEED, or on a tile of speed 0, keeps the measured velocity.
 -- false = the measured velocity. KEEL / MAST: false.
 M.LGM_AIM_TERRAIN_SPEED   = true
+-- LGM_AIM_TERRAIN_SPEED_MIN_FRAC (2026-12-07, review): the tile speed
+-- replaces the measured speed only when the measured speed is at least
+-- this fraction of it; slower (he is slowing, turning or blocked) keeps
+-- the measured velocity. Proposed, awaiting Andrew's yes.
+M.LGM_AIM_TERRAIN_SPEED_MIN_FRAC = 0.75   -- 2026-12-07: proposed, awaiting Andrew's yes
 -- LGM_FIRE_RETURN_HOLD (2026-12-07, Andrew): a man walking home
 -- (find_dest_pill why = "returning") heads for his tank, which moves, so his
 -- path bends and the straight lead is weak. When the burst-to-lead gap is
@@ -6974,6 +6979,24 @@ M.BLITZ_SWERVE_ONLY_WHEN_HIT = true   -- default ON; KEEL false
 M.BLITZ_ONLY_WHEN_HIT_MIN    = 3      -- committed-blitzer threshold (self + allies on the same pill)
 M.BLITZ_ABORT_BUILD_ON_READY = true  -- if a soldier JOINS while the commander is mid build_walls (laying its guard pills/shield), abandon the remaining blocks and rally NOW (build_walls -> blitz_wait, unshielded charge route). The joiner's simultaneous overwhelm replaces the shield as protection ??? same routing as if the joiner had answered before the in-position decision. Off = finish the shield first, then rally (original behavior).
 M.BLITZ_MIN_READY_TO_CHARGE = 2  -- (used with BLITZ_ABORT_BUILD_ON_READY) DEFAULT ONLY, see SQUAD_BLITZ_GO_EARLY_READY: minimum READY blitzers ??? total tanks in position and aimed (rdy=1) ??? required before the commander abandons the build and charges. The commander itself always counts as 1 (it's at its standoff). 2 = commander + one ready soldier; a still-approaching 3rd is left to keep closing and joins the charge when it arrives. Default 2 = original abort-on-join behavior.
+-- BLITZ_BLOCKER_PILL (Andrew, 2026-12-07, HELM): in a blitz, a member that
+-- carries a pill builds it as a BLOCKER pill on the target pill's fire line
+-- to its own standoff, off its own shot and off the other members' charge
+-- and drive lines, and off their aims (an ally may move to another corner
+-- or the centre within SQUAD_BLITZ_AIM_TOL). The build starts when the last
+-- member's ETA <= man walk + LGM_BUILD_TIME (last ourselves = on arrival).
+-- The square goes out as "/info bbk <pill> <mx> <my> <st>"; allies re-aim
+-- around it. The commander holds GO while a blocker is planned or building,
+-- up to BLITZ_BLOCKER_TIMEOUT_TICKS, then charges as today. With the
+-- blocker up, the member fires from cover (goal._blitz_shielded).
+-- BLITZ_ABORT_BUILD_ON_READY does not touch this build (it acts only in
+-- build_walls). blitz_blocker.lua. Log: BLITZ_BLOCKER. Off (MAST, KEEL) =
+-- none of this runs: no state, no logs, no messages.
+M.BLITZ_BLOCKER_PILL = true            -- Andrew 2026-12-07
+-- BLITZ_BLOCKER_TIMEOUT_TICKS (Andrew, 2026-12-07): the longest the
+-- commander holds GO for a blocker pill, in brain ticks (100 = 2 s),
+-- counted from its first GO verdict (all other members ready).
+M.BLITZ_BLOCKER_TIMEOUT_TICKS = 100    -- Andrew 2026-12-07
 -- ── DIFFICULTY (Stage 3 Pass A) control-flow knobs ───────────────────────
 -- All default to the NO-OP value so Hard (MODE_LEVELS.default.hard = {}) stays
 -- bit-for-bit today's brain; Easy/Medium set them in MODE_LEVELS below. Read on
@@ -9889,6 +9912,9 @@ M.ORDER_HINT_ESCORT_TILES = 3
 -- not match the constant it replaces.
 M.PRESETS = {
   keel = {
+    -- 2026-12-07 (Andrew): no blocker pill in a blitz (BLITZ_BLOCKER_PILL
+    -- comment).
+    BLITZ_BLOCKER_PILL = false,
     -- 2026-12-07: no forward bias on farm rows and the slow-terrain road
     -- (BUILDER_FORWARD_BIAS comment).
     BUILDER_FORWARD_BIAS = false,
@@ -11180,6 +11206,9 @@ end
 -- here, in the same commit that adds the knob. test_preset_mast.lua checks
 -- the 2.2.1 defaults.
 M.PRESETS.mast = {
+  -- Added after 2.2.1 (2026-12-07, Andrew): 2.2.1 built no blocker pill in
+  -- a blitz (BLITZ_BLOCKER_PILL comment).
+  BLITZ_BLOCKER_PILL                = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_NO_CROSS_INFLUENCE comment).
   PT2_DBL_NO_CROSS_INFLUENCE        = false,

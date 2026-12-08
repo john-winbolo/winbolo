@@ -313,13 +313,20 @@ find_dest_pill_core = function(h, lgm, pills, tanks, now)
     speed = speed,
   }
 
+  -- ret_along: his tank's depth on the ray when he walks at it. With
+  -- C.LGM_OWNER_BY_IDNUM (review 2026-12-07) the owner is always his real
+  -- tank, so a pill on the ray NEARER than the tank is still his
+  -- destination: the pill scan below runs and "returning" wins only when
+  -- no pill candidate is nearer than the tank. Off: "returning" at once.
+  local ret_along
   if lgm and lgm.near_tank_idnum ~= nil and tanks then
     for _, t in ipairs(tanks) do
       if t.id == lgm.near_tank_idnum and t.wx and t.wy then
         local rx, ry = t.wx - b.wx, t.wy - b.wy
         local along = rx * ux + ry * uy
         if along > 0 and math.abs(rx * uy - ry * ux) <= RETURN_PERP_WU then
-          return nil, ray, "returning"
+          if not C.LGM_OWNER_BY_IDNUM then return nil, ray, "returning" end
+          ret_along = along
         end
         break
       end
@@ -378,6 +385,9 @@ find_dest_pill_core = function(h, lgm, pills, tanks, now)
         end
       end
     end
+  end
+  if ret_along and not (best and best.along < ret_along) then
+    return nil, ray, "returning"
   end
   if not best then return nil, ray, "no_pill" end
   if second and (second.along - best.along) < AMBIG_ALONG_WU then
@@ -1056,6 +1066,8 @@ end
 -- the brain ticks in a row his tank was seen with a measured speed of at
 -- least OWNER_MOVING_WU wu per brain tick (seen on the tick before, too).
 -- 0 when it is slower, not seen, or seen after a gap.
+-- h.owner_still (review 2026-12-07): the same count for ticks in a row it
+-- was seen with a measured speed below OWNER_MOVING_WU (a parked tank).
 local OWNER_MOVING_WU = 1  -- wu per brain tick: "moving" (no tank threshold existed)
 M.OWNER_MOVING_WU = OWNER_MOVING_WU
 function M.note_owner_pos(h, lgm, tanks, now)
@@ -1063,7 +1075,7 @@ function M.note_owner_pos(h, lgm, tanks, now)
   local id = lgm and lgm.near_tank_idnum
   if id ~= nil and h.owner_id ~= id then
     h.owner_id, h.owner_wx, h.owner_wy, h.owner_src = id, nil, nil, nil
-    h.owner_tick, h.owner_moving = nil, 0
+    h.owner_tick, h.owner_moving, h.owner_still = nil, 0, 0
   end
   if id ~= nil and tanks then
     for _, t in ipairs(tanks) do
@@ -1079,8 +1091,10 @@ function M.note_owner_pos(h, lgm, tanks, now)
         end
         if vx * vx + vy * vy >= OWNER_MOVING_WU * OWNER_MOVING_WU then
           h.owner_moving = (seen_last and (h.owner_moving or 0) or 0) + 1
+          h.owner_still = 0
         else
           h.owner_moving = 0
+          h.owner_still = (seen_last and (h.owner_still or 0) or 0) + 1
         end
         h.owner_wx, h.owner_wy, h.owner_src = t.wx, t.wy, "tank"
         h.owner_vx, h.owner_vy, h.owner_tick = vx, vy, now
@@ -1088,7 +1102,7 @@ function M.note_owner_pos(h, lgm, tanks, now)
       end
     end
   end
-  h.owner_vx, h.owner_vy, h.owner_moving = nil, nil, 0
+  h.owner_vx, h.owner_vy, h.owner_moving, h.owner_still = nil, nil, 0, 0
   if h.owner_wx then h.owner_src = "tank_last" end
 end
 
@@ -1474,11 +1488,13 @@ function M.predict_aim(tank_wx, tank_wy, lgm, h)
   end
   -- C.LGM_AIM_RETURN_PURSUIT: a man walking home (find_dest_pill why
   -- "returning") whose tank we see this tick: step him toward the tank's
-  -- position of each tick (return_pursuit_lead). Only in place of the
-  -- linear tier: a destination pill or a dest_lock keeps its own tier.
-  -- Writes h.pursuit (fire check, lead_for_T, log).
+  -- position of each tick (return_pursuit_lead). In place of the linear
+  -- tier, and of a dest_lock when he is returning (review 2026-12-07: the
+  -- lock is a fixed point, his tank moves); a destination pill keeps its
+  -- own tier. Writes h.pursuit (fire check, lead_for_T, log).
   if C.LGM_AIM_RETURN_PURSUIT and h and not pill
-     and not (h.dest_locked and h.dest_wx and h.dest_wy) then
+     and (lgm.dest_why == "returning"
+          or not (h.dest_locked and h.dest_wx and h.dest_wy)) then
     local ps = M.return_pursuit_state(lgm, h)
     if ps then
       local p_wx, p_wy = M.return_pursuit_lead(tank_wx, tank_wy, lgm_wx, lgm_wy, ps)
@@ -1545,6 +1561,9 @@ end
 --   * terrain speed 0 (river, a wall, a pill tile: his blessed square or a
 --     boat, where the engine uses man_speed_refuel_base, which the brain
 --     cannot see): the measured velocity stays.
+--   * measured speed below C.LGM_AIM_TERRAIN_SPEED_MIN_FRAC x the tile's
+--     speed (review 2026-12-07): he is not walking freely (slowing, turning,
+--     blocked); the measured velocity stays. At or above it: the tile's speed.
 -- Returns vx, vy.
 -- --------------------------------------------------------------------------
 function M.terrain_speed_v(wx, wy, vx, vy)
@@ -1552,6 +1571,7 @@ function M.terrain_speed_v(wx, wy, vx, vy)
   if sp < (C.LGM_DEST_MIN_SPEED or 3) then return vx, vy end
   local ts = man_speed_at(bit.rshift(math.floor(wx), 8), bit.rshift(math.floor(wy), 8))
   if ts <= 0 then return vx, vy end
+  if sp < (C.LGM_AIM_TERRAIN_SPEED_MIN_FRAC or 0) * ts then return vx, vy end
   return vx / sp * ts, vy / sp * ts
 end
 
@@ -1586,7 +1606,7 @@ function M.return_pursuit_state(lgm, h)
   return { tx = h.owner_wx + 0.0, ty = h.owner_wy + 0.0,
            tvx = (h.owner_vx or 0) + 0.0, tvy = (h.owner_vy or 0) + 0.0,
            fb = math.sqrt(mvx * mvx + mvy * mvy), tank = h.owner_id,
-           moving = h.owner_moving or 0 }
+           moving = h.owner_moving or 0, still = h.owner_still or 0 }
 end
 
 -- C.LGM_PURSUIT_ENTER_MOVING_TICKS (2026-12-07, Andrew): may a predicted
@@ -1597,9 +1617,13 @@ end
 -- that is really driving away (try2: hold every tick, walk home 108 ticks,
 -- no shot). Otherwise the entry is ignored: the shot is checked as normal,
 -- at the same pursuit aim point.
+-- Review 2026-12-07: also when his tank has been seen STILL (speed below
+-- OWNER_MOVING_WU) for that many ticks in a row (ps.still, h.owner_still):
+-- a parked tank does not drive away, so the entry is real.
 function M.pursuit_entry_holds(ps)
   if not ps then return false end
-  return (ps.moving or 0) >= C.LGM_PURSUIT_ENTER_MOVING_TICKS
+  local n = C.LGM_PURSUIT_ENTER_MOVING_TICKS
+  return (ps.moving or 0) >= n or (ps.still or 0) >= n
 end
 
 -- Walk him `steps` brain ticks. Returns end_wx, end_wy, enters (bool),
@@ -1744,8 +1768,13 @@ end
 -- at once; a man not returning is never held.
 -- Called once per man per fire-check tick (it keeps the last gap on
 -- h.ret_hold, so it runs on ticks that do not fire too).
--- Returns hold (bool), prev_off (nil = no gap last tick), held (holds in a
--- row, this one included).
+-- Returns hold (bool), prev_off (nil = no gap last tick), held (holds
+-- counted so far, this one not included).
+-- Review 2026-12-07: only a hold that is the fire check's reported status
+-- counts toward the MAX: the fire check calls M.return_hold_taken when
+-- status "return_hold" wins. A tick where the hold would apply but another
+-- status wins (enters_tank) leaves the count as it is; a tick where it
+-- does not apply resets it.
 -- --------------------------------------------------------------------------
 function M.return_hold(h, why, off, now, fire_wu)
   if not h then return false, nil, 0 end
@@ -1758,9 +1787,78 @@ function M.return_hold(h, why, off, now, fire_wu)
                and off <= fire_wu
                and prev ~= nil and off < prev
                and st.held < (C.LGM_FIRE_RETURN_HOLD_MAX_TICKS or 3)
-  if hold then st.held = st.held + 1 else st.held = 0 end
+  if not hold then st.held = 0 end
   st.off, st.tick = off, now
   return hold, prev, st.held
+end
+
+-- The fire check reported "return_hold" this tick: count it. Returns the
+-- holds in a row, this one included.
+function M.return_hold_taken(h)
+  local st = h and h.ret_hold
+  if not st then return 0 end
+  st.held = st.held + 1
+  return st.held
+end
+
+-- --------------------------------------------------------------------------
+-- The fire check's burst and launch-sight lead (init.lua; the code moved
+-- here unchanged so it can run at two places, review 2026-12-07). The burst
+-- of a shell fired now at info.gunrange (C.LGM_AIM_LAUNCH_POSE: the sight
+-- and heading it will really leave with, lgm_aim.launch_impact; rate =
+-- steering.turn_rate_brads, nil with that knob off). Then
+-- C.LGM_AIM_LEAD_AT_LAUNCH_SL: when the launch sight is not target_sl, the
+-- lead for the launch sight's flight (lead_for_T, the same tier) and the
+-- aim moved by it (the aim error / miss deflections move with it). Writes
+-- ev.launch_sl, ev.lead_T, ev.enters, ev.enter_k.
+-- With C.LGM_AIM_LEAD_AT_LAUNCH_SL on, the fire check calls this BEFORE
+-- its off_aim gate and LOS test, so both use the shifted aim; off, after
+-- them, as before.
+-- Returns cur_sl, explode_wx, explode_wy, aim_wx, aim_wy.
+-- --------------------------------------------------------------------------
+function M.launch_burst(state, info, now, keys, taps, elm, target_sl, aim_wx, aim_wy, ev, rate)
+  local cur_sl = info.gunrange or 14
+  -- C.LGM_SHELL_MODEL_RULES: the engine's burst (else 128 * sight).
+  local shell_travel_wu = M.shell_travel(cur_sl)
+  local rad = (info.gun_angle or 0) * C.TWO_PI / 256
+  local explode_wx = info.tankx + math.sin(rad) * shell_travel_wu
+  local explode_wy = info.tanky - math.cos(rad) * shell_travel_wu
+  -- C.LGM_AIM_LAUNCH_POSE: score the burst of the shell as it will
+  -- really leave: the sight and heading after the keys still in
+  -- flight and this think's own sight / turn keys (lgm_aim.lua).
+  -- The server does not rewind the shooter, so this is all of it.
+  if C.LGM_AIM_LAUNCH_POSE then
+    explode_wx, explode_wy, cur_sl = require("lgm_aim").launch_impact(
+      state, info, now, keys, taps, rate)
+    ev.launch_sl = cur_sl
+  end
+  -- C.LGM_AIM_LEAD_AT_LAUNCH_SL (2026-12-07): the lead point was made
+  -- for the flight of target_sl; a shell that leaves with another
+  -- sight flies another time. Lead him for the launch sight's flight
+  -- (lead_for_T, the same tier) and score that point.
+  ev.lead_T = elm.flight_ticks or 0
+  -- C.LGM_AIM_RETURN_PURSUIT: he steps into his tank before the
+  -- shell bursts (return_pursuit_sim); a launch-sight lead below
+  -- replaces the answer for its own flight.
+  ev.enters = elm.predict_tier == "return_pursuit" and elm.pursuit
+              and elm.pursuit.enters or false
+  ev.enter_k = ev.enters and elm.pursuit.enter_k or nil
+  if C.LGM_AIM_LEAD_AT_LAUNCH_SL and target_sl and cur_sl ~= target_sl
+     and elm.predicted_wx then
+    local T = M.flight_ticks(cur_sl)
+    local hist = state._enemy_lgm_history
+    local nx, ny, en, ek = M.lead_for_T(elm, hist and elm.idnum and hist[elm.idnum],
+                                        elm.predict_tier, T)
+    if nx then
+      aim_wx = aim_wx + (nx - elm.predicted_wx)
+      aim_wy = aim_wy + (ny - elm.predicted_wy)
+      ev.lead_T = T
+      if elm.predict_tier == "return_pursuit" then
+        ev.enters, ev.enter_k = en and true or false, ek
+      end
+    end
+  end
+  return cur_sl, explode_wx, explode_wy, aim_wx, aim_wy
 end
 
 -- --------------------------------------------------------------------------

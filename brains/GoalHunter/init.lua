@@ -9310,6 +9310,17 @@ function Brain.think(info)
                                           aim_wx, aim_wy, elm.idnum,
                                           elm.v_ema_x, elm.v_ema_y)
         local target_sl = elm.target_sightLen
+        -- C.LGM_AIM_LEAD_AT_LAUNCH_SL (review 2026-12-07): the burst and
+        -- the launch-sight shift (kill_lgm.launch_burst) come BEFORE the
+        -- off_aim gate and the LOS test, so both test the shifted aim.
+        -- Off: launch_burst runs after them, as before (cur_sl nil here).
+        local cur_sl, explode_wx, explode_wy
+        if C.LGM_AIM_LEAD_AT_LAUNCH_SL then
+          cur_sl, explode_wx, explode_wy, aim_wx, aim_wy = kill_lgm.launch_burst(
+            state, info, now, keys, taps, elm, target_sl, aim_wx, aim_wy, _ev,
+            C.LGM_AIM_LAUNCH_POSE and steer.turn_rate_brads(info, U.ttype_peek(
+              math.floor(info.tankx / 256), math.floor(info.tanky / 256))) or nil)
+        end
         local aim_dir = U.aim_at(info.tankx, info.tanky, aim_wx, aim_wy)
         local aim_corr = U.adiff(info.gun_angle, aim_dir)
         _ev.aim_corr = aim_corr
@@ -9380,49 +9391,15 @@ function Brain.think(info)
           -- explodes at tank + kill_lgm.shell_travel(sl) wu in the
           -- firing direction (128*sl with C.LGM_SHELL_MODEL_RULES off;
           -- 128*sl + 32 in the engine on the classic rules).
-          local cur_sl = info.gunrange or 14
-          -- C.LGM_SHELL_MODEL_RULES: the engine's burst (else 128 * sight).
-          local shell_travel_wu = kill_lgm.shell_travel(cur_sl)
-          local rad = (info.gun_angle or 0) * C.TWO_PI / 256
-          local explode_wx = info.tankx + math.sin(rad) * shell_travel_wu
-          local explode_wy = info.tanky - math.cos(rad) * shell_travel_wu
-          -- C.LGM_AIM_LAUNCH_POSE: score the burst of the shell as it will
-          -- really leave: the sight and heading after the keys still in
-          -- flight and this think's own sight / turn keys (lgm_aim.lua).
-          -- The server does not rewind the shooter, so this is all of it.
-          if C.LGM_AIM_LAUNCH_POSE then
-            local _rate = steer.turn_rate_brads(info, U.ttype_peek(
-              math.floor(info.tankx / 256), math.floor(info.tanky / 256)))
-            explode_wx, explode_wy, cur_sl = require("lgm_aim").launch_impact(
-              state, info, now, keys, taps, _rate)
-            _ev.launch_sl = cur_sl
-          end
-          -- C.LGM_AIM_LEAD_AT_LAUNCH_SL (2026-12-07): the lead point was made
-          -- for the flight of target_sl; a shell that leaves with another
-          -- sight flies another time. Lead him for the launch sight's flight
-          -- (kill_lgm.lead_for_T, the same tier) and score that point. The
-          -- deflections above (aim error, miss) move with it.
-          _ev.lead_T = elm.flight_ticks or 0
-          -- C.LGM_AIM_RETURN_PURSUIT: he steps into his tank before the
-          -- shell bursts (kill_lgm.return_pursuit_sim); a launch-sight lead
-          -- below replaces the answer for its own flight.
-          _ev.enters = elm.predict_tier == "return_pursuit" and elm.pursuit
-                       and elm.pursuit.enters or false
-          _ev.enter_k = _ev.enters and elm.pursuit.enter_k or nil
-          if C.LGM_AIM_LEAD_AT_LAUNCH_SL and target_sl and cur_sl ~= target_sl
-             and elm.predicted_wx then
-            local _T = kill_lgm.flight_ticks(cur_sl)
-            local _hist = state._enemy_lgm_history
-            local _nx, _ny, _en, _ek = kill_lgm.lead_for_T(elm, _hist and elm.idnum and _hist[elm.idnum],
-                                                 elm.predict_tier, _T)
-            if _nx then
-              aim_wx = aim_wx + (_nx - elm.predicted_wx)
-              aim_wy = aim_wy + (_ny - elm.predicted_wy)
-              _ev.lead_T = _T
-              if elm.predict_tier == "return_pursuit" then
-                _ev.enters, _ev.enter_k = _en and true or false, _ek
-              end
-            end
+          -- The burst (C.LGM_AIM_LAUNCH_POSE) and the launch-sight lead
+          -- (C.LGM_AIM_LEAD_AT_LAUNCH_SL; ev.enters for
+          -- C.LGM_AIM_RETURN_PURSUIT): kill_lgm.launch_burst. Already run
+          -- above the off_aim gate when LGM_AIM_LEAD_AT_LAUNCH_SL is on.
+          if not cur_sl then
+            cur_sl, explode_wx, explode_wy, aim_wx, aim_wy = kill_lgm.launch_burst(
+              state, info, now, keys, taps, elm, target_sl, aim_wx, aim_wy, _ev,
+              C.LGM_AIM_LAUNCH_POSE and steer.turn_rate_brads(info, U.ttype_peek(
+                math.floor(info.tankx / 256), math.floor(info.tanky / 256))) or nil)
           end
           local ex_dx = explode_wx - aim_wx
           local ex_dy = explode_wy - aim_wy
@@ -9472,11 +9449,23 @@ function Brain.think(info)
             -- has moved C.LGM_PURSUIT_ENTER_MOVING_TICKS ticks in a row
             -- (kill_lgm.pursuit_entry_holds); else the entry is ignored.
             _ev.status = "enters_tank"
-            print2(string.format("LGM_FIRE_HOLD t=%d lgm=%s off=%d enters_tank k=%s T=%d why=returning",
-              now, tostring(elm.idnum), math.floor(impact_off + 0.5),
-              tostring(_ev.enter_k), _ev.lead_T or 0))
+            -- One line when the hold starts (review 2026-12-07): not on a
+            -- tick that follows an enters_tank tick for the same man. The
+            -- last tick is kept on his history entry (no think upvalue).
+            local _eh = state._enemy_lgm_history
+            _eh = _eh and elm.idnum and _eh[elm.idnum]
+            if not (_eh and _eh.enters_hold_tick == now - 1) then
+              print2(string.format("LGM_FIRE_HOLD t=%d lgm=%s off=%d enters_tank k=%s T=%d why=returning",
+                now, tostring(elm.idnum), math.floor(impact_off + 0.5),
+                tostring(_ev.enter_k), _ev.lead_T or 0))
+            end
+            if _eh then _eh.enters_hold_tick = now end
           elseif _ev.ret_hold then
             -- C.LGM_FIRE_RETURN_HOLD: returning man, gap still closing.
+            -- Only a reported hold counts toward the MAX (review
+            -- 2026-12-07, kill_lgm.return_hold_taken).
+            local _rh = state._enemy_lgm_history
+            _ev.ret_held = kill_lgm.return_hold_taken(_rh and elm.idnum and _rh[elm.idnum])
             _ev.status = "return_hold"
             print2(string.format("LGM_FIRE_HOLD t=%d lgm=%s off=%d prev=%d held=%d why=returning",
               now, tostring(elm.idnum), math.floor(impact_off + 0.5),
@@ -10652,6 +10641,12 @@ function Brain.think(info)
         (state.builder and state.builder.mode) or "build")
       build_cmd = nil
     end
+  end
+  -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): a blitz member's blocker pill
+  -- goes out here when it is due, and while it is planned another drop of
+  -- that one pill is held back (blitz_blocker.lua).
+  if C.BLITZ_BLOCKER_PILL then
+    build_cmd = require("blitz_blocker").build_cmd(state, world, info, now, build_cmd)
   end
   -- Repair-pill completion: the builder dispatched the LGM onto a
   -- friendly damaged pill (engine auto-repairs on arrival). Clear the
@@ -12202,6 +12197,23 @@ function Brain.think(info)
           state._last_bwl_sent = _bwl
           state._last_bwl_tick = now
           print2(string.format("BLITZ_TX bwl t=%d %s", now, msg))
+        end
+      end
+    end
+
+    -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): our blocker pill square
+    -- (bbk "<pill> <mx> <my> <st>", st p/b/d), same shape as bwl: on change
+    -- + slow heartbeat; empty payload clears it on receivers.
+    if C.BLITZ_BLOCKER_PILL then
+      local _bbk = require("blitz_blocker").tx_payload(state)
+      if _bbk ~= state._last_bbk_sent
+         or (_bbk and (now - (state._last_bbk_tick or -100000)) >= 300) then
+        local msg = _bbk and ("/info bbk " .. _bbk)
+                    or (state._last_bbk_sent and "/info bbk")
+        if msg and try_send(msg, 0) then
+          state._last_bbk_sent = _bbk
+          state._last_bbk_tick = now
+          print2(string.format("BLITZ_TX bbk t=%d %s", now, msg))
         end
       end
     end

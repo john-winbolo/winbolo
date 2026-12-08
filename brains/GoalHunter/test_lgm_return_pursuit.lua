@@ -227,11 +227,30 @@ do
   l2.dest_why = "no_pill"
   local _, _, _, _, _, t2 = K.predict_aim(GUN_X, GUN_Y, l2, h2)
   check("not returning: linear", t2 == "linear", t2)
-  -- A dest_lock keeps its tier.
+  -- Review 2026-12-07: a returning man with a dest_lock gets the pursuit
+  -- tier (the lock is a fixed point, his tank moves).
   local l3, h3 = returning(10 * 256, 0, 0, 12)
   h3.dest_locked, h3.dest_wx, h3.dest_wy = true, MX + 100 * 256, MY
   local _, _, _, _, _, t3 = K.predict_aim(GUN_X, GUN_Y, l3, h3)
-  check("dest_lock: unchanged", t3 == "dest_lock", t3)
+  check("dest_lock + returning: return_pursuit wins", t3 == "return_pursuit", t3)
+  -- Not returning: the dest_lock keeps its tier.
+  local l4, h4 = returning(10 * 256, 0, 0, 12)
+  l4.dest_why = "no_pill"
+  h4.dest_locked, h4.dest_wx, h4.dest_wy = true, MX + 100 * 256, MY
+  local _, _, _, _, _, t4 = K.predict_aim(GUN_X, GUN_Y, l4, h4)
+  check("dest_lock, not returning: dest_lock", t4 == "dest_lock", t4)
+  -- Returning but his tank not seen: no pursuit inputs, the dest_lock.
+  local l5, h5 = returning(10 * 256, 0, 0, 12, "tank_last")
+  h5.dest_locked, h5.dest_wx, h5.dest_wy = true, MX + 100 * 256, MY
+  local _, _, _, _, _, t5 = K.predict_aim(GUN_X, GUN_Y, l5, h5)
+  check("dest_lock + returning, tank not seen: dest_lock", t5 == "dest_lock", t5)
+  -- Knob off: the dest_lock, as before.
+  C.LGM_AIM_RETURN_PURSUIT = false
+  local l6, h6 = returning(10 * 256, 0, 0, 12)
+  h6.dest_locked, h6.dest_wx, h6.dest_wy = true, MX + 100 * 256, MY
+  local _, _, _, _, _, t6 = K.predict_aim(GUN_X, GUN_Y, l6, h6)
+  check("knob off, dest_lock + returning: dest_lock", t6 == "dest_lock", t6)
+  C.LGM_AIM_RETURN_PURSUIT = true
 end
 do
   -- Knob off: the linear tier exactly as before.
@@ -324,6 +343,34 @@ do
   check("new owner: streak restarts at 1", h2.owner_moving == 1, h2.owner_moving)
 end
 do
+  -- Review 2026-12-07: h.owner_still, the same count for a tank seen still.
+  local h = {}
+  local lgm = { near_tank_idnum = 2 }
+  for t = 1, 10 do
+    K.note_owner_pos(h, lgm, { { id = 2, wx = 1000, wy = 2000, vx = 0, vy = 0 } }, t)
+  end
+  check("10 still ticks: still 10, moving 0", h.owner_still == 10 and h.owner_moving == 0, h.owner_still)
+  K.note_owner_pos(h, lgm, { { id = 2, wx = 1004, wy = 2000, vx = 4, vy = 0 } }, 11)
+  check("moves: still 0, moving 1", h.owner_still == 0 and h.owner_moving == 1, h.owner_still)
+  K.note_owner_pos(h, lgm, { { id = 2, wx = 1004, wy = 2000, vx = 0.5, vy = 0 } }, 12)
+  check("below 1 wu: still 1", h.owner_still == 1, h.owner_still)
+  K.note_owner_pos(h, lgm, { { id = 2, wx = 1004, wy = 2000, vx = 0, vy = 0 } }, 14)
+  check("a gap: still restarts at 1", h.owner_still == 1, h.owner_still)
+  K.note_owner_pos(h, lgm, {}, 15)
+  check("not visible: still 0", h.owner_still == 0, h.owner_still)
+  K.note_owner_pos(h, lgm, { { id = 2, wx = 1004, wy = 2000, vx = 0, vy = 0 } }, 16)
+  K.note_owner_pos(h, { near_tank_idnum = 4 }, { { id = 4, wx = 9, wy = 9, vx = 0, vy = 0 } }, 17)
+  check("new owner: still restarts at 1", h.owner_still == 1, h.owner_still)
+  check("return_pursuit_state carries ps.still",
+        K.return_pursuit_state({ dest_why = "returning", near_tank_idnum = 4 },
+          { owner_src = "tank", owner_wx = 9, owner_wy = 9, owner_id = 4,
+            owner_still = 7 }).still == 7)
+  check("holds: still 10", K.pursuit_entry_holds({ moving = 0, still = 10 }) == true)
+  check("holds: still 9, moving 9: no", K.pursuit_entry_holds({ moving = 9, still = 9 }) == false)
+  check("holds: moving 10", K.pursuit_entry_holds({ moving = 10, still = 0 }) == true)
+  check("holds: no ps: no", K.pursuit_entry_holds(nil) == false)
+end
+do
   -- The try2 case: his tank 2 tiles east has just set off from rest, so
   -- its measured velocity is 0; the sim walks him into it before the burst.
   local lgm, h = returning(512, 0, 0, 0, "tank", 0)
@@ -348,10 +395,54 @@ do
   local e10 = { wx = MX, wy = MY, predicted_wx = a10x, predicted_wy = a10y,
                 predict_tier = t10, pursuit = h10.pursuit, flight_ticks = f10 }
   check("10 moving ticks: enters_tank", fire_status(e10, h10, s10, s10, 10, 140) == "enters_tank")
+  -- Review 2026-12-07: his tank seen still (parked) 10 ticks: the entry
+  -- is real, hold; 9 ticks: shoot.
+  local ls, hs = returning(512, 0, 0, 0, "tank", 0)
+  hs.owner_still = 10
+  local asx, asy, ss, fs, _, ts = K.predict_aim(GUN_X, GUN_Y, ls, hs)
+  local es = { wx = MX, wy = MY, predicted_wx = asx, predicted_wy = asy,
+               predict_tier = ts, pursuit = hs.pursuit, flight_ticks = fs }
+  check("parked 10 ticks: enters_tank", fire_status(es, hs, ss, ss, 10, 140) == "enters_tank")
+  hs.owner_still = 9
+  K.predict_aim(GUN_X, GUN_Y, ls, hs)
+  es.pursuit = hs.pursuit
+  check("parked 9 ticks: shoot", fire_status(es, hs, ss, ss, 10, 140) == "shooting")
   C.LGM_PURSUIT_ENTER_MOVING_TICKS = 0
   check("constant 0: from rest holds again (old behaviour)",
         fire_status(elm, h, sl, sl, 10, 140) == "enters_tank")
   C.LGM_PURSUIT_ENTER_MOVING_TICKS = 10
+end
+restore()
+
+-- ── D: find_dest_pill, a pill nearer than his tank (review 2026-12-07) ────
+print("D  LGM_OWNER_BY_IDNUM: find_dest_pill keeps a nearer pill")
+do
+  local function q16(v) return math.floor(v / 16) * 16 end
+  local function walk_east(n)
+    local st, lgm = {}, nil
+    for i = 1, n do
+      lgm = { wx = q16(MX + 16 * (i - 1)), wy = q16(MY), idnum = 7 }
+      K.update_velocity(st, lgm, i)
+    end
+    return st._enemy_lgm_history[7], lgm, n
+  end
+  C.LGM_DEST_AIM, C.LGM_DEST_LIVE_PILLS, C.LGM_DEST_PASS_THROUGH = true, true, false
+  local h, lgm, now = walk_east(24)   -- ends near x = 101.4 tiles
+  lgm.near_tank_idnum = 4
+  local pills = { [1] = { mx = 105, my = 100, health = 0, owner = "hostile", in_tank = false } }
+  local tank_far  = { { id = 4, wx = 108 * 256, wy = MY } }   -- behind the pill
+  local tank_near = { { id = 4, wx = 103 * 256, wy = MY } }   -- before the pill
+  C.LGM_OWNER_BY_IDNUM = true
+  local dp, _, why = K.find_dest_pill(h, lgm, pills, tank_far, now)
+  check("on: pill nearer than his tank -> lock", dp and dp.id == 1 and why == "lock", why)
+  local dp2, _, why2 = K.find_dest_pill(h, lgm, pills, tank_near, now)
+  check("on: his tank nearer than the pill -> returning", dp2 == nil and why2 == "returning", why2)
+  local dp3, _, why3 = K.find_dest_pill(h, lgm, {}, tank_far, now)
+  check("on: no pill -> returning", dp3 == nil and why3 == "returning", why3)
+  C.LGM_OWNER_BY_IDNUM = false
+  local dp4, _, why4 = K.find_dest_pill(h, lgm, pills, tank_far, now)
+  check("off: returning at once (as before)", dp4 == nil and why4 == "returning", why4)
+  C.LGM_OWNER_BY_IDNUM = true
 end
 restore()
 

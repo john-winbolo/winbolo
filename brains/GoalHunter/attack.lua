@@ -6196,6 +6196,9 @@ local function blitz_clear_aim(sfx, sfy, pmx, pmy, wallset, world)
   end
   return nil
 end
+-- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): blitz_blocker.lua reads both.
+M._blitz_clear_aim = blitz_clear_aim
+M._BLITZ_AIM_OFFS  = _AIM_OFFS
 
 -- When `wallset` (commander's bwl shield walls) is non-empty, a spot is eligible
 -- only if it has a wall-CLEAR aim point (center or a corner) — mandatory, per the
@@ -8786,6 +8789,12 @@ local function update_attack_substate_body(goal, state, world, info)
       return
     end
 
+    -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): a carried pill becomes a
+    -- blocker pill, timed to the last member (blitz_blocker.lua).
+    if C.BLITZ_BLOCKER_PILL then
+      require("blitz_blocker").update(state, world, info, goal, pmx, pmy, now)
+    end
+
     -- Commit to firing on GO. If we BUILT a shield (goal._blitz_shielded — only a
     -- no-joiner full-pill blitz does) AND we're still effectively solo, fire from
     -- BEHIND it via the normal aim → in_range PPT path; it must NOT charge into its
@@ -8845,7 +8854,11 @@ local function update_attack_substate_body(goal, state, world, info)
         -- Blitz LOS margin (C.BLITZ_SPOT_LOS_MARGIN > 0): the line must also
         -- keep its tapering distance from walls / pills / bases. Re-aims onto
         -- another aim point that passes both tests; nil when none does.
-        if go_obs ~= math.huge and goal._blitz then
+        -- BLITZ_BLOCKER_PILL (2026-12-07, Andrew): our built blocker sits
+        -- next to our line by design, and we fire from the exact standoff
+        -- (no charge drift), so the margin does not apply; the shell test does.
+        if go_obs ~= math.huge and goal._blitz
+           and not (C.BLITZ_BLOCKER_PILL and goal._bbk and goal._bbk.phase == "built") then
           local mwhy = blitz_go_margin(state, goal, world, gox, goy, pmx, pmy, now)
           if mwhy then go_obs, go_why = math.huge, mwhy end
         end
@@ -8901,6 +8914,10 @@ local function update_attack_substate_body(goal, state, world, info)
         -- aim → in_range_aim_pre → in_range_aim → shoot_pill before it can fire;
         -- broadcasting GO now would send a lone late soldier charging in long
         -- before we're actually shooting from behind the shield to support it.
+      elseif C.BLITZ_BLOCKER_PILL and goal._bbk
+             and require("blitz_blocker").fire_from_cover(goal, world, now) then
+        -- BLITZ_BLOCKER_PILL (2026-12-07, Andrew): our blocker pill is up.
+        -- Fire from cover at our standoff behind it, no charge.
       else
         -- Overwhelm charge: no shield to thread around, so charge FAST like the
         -- soldiers. Clear _is_ppt — otherwise steering's charge uses the slow PPT
@@ -9131,6 +9148,13 @@ local function update_attack_substate_body(goal, state, world, info)
         clear_attack_goal(state, string.format("blitz_wait: READY_TIMEOUT short-handed (party=%d parked=%d < min=%d, ext=%d)", party, set_inwait, bmin, goal._blitz_only_ext_n or 0))
         return
       end
+      -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): hold GO while a member's
+      -- blocker pill is planned or building, up to
+      -- BLITZ_BLOCKER_TIMEOUT_TICKS; then GO as today.
+      if verdict == "go" and C.BLITZ_BLOCKER_PILL
+         and require("blitz_blocker").go_hold(state, world, info, goal, pmx, pmy, now) then
+        return
+      end
       if verdict == "go" then
         state.squad_blitz_go = true        -- broadcast GO (bgo) in init.lua
         -- Same moment the quorum is met (NOT the short-handed abandon above):
@@ -9223,6 +9247,11 @@ local function update_attack_substate_body(goal, state, world, info)
   end
 
   if goal.substate == "approach" then
+    -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): plan and time a blocker pill
+    -- while we drive in (blitz_blocker.lua; it returns at once off a blitz).
+    if C.BLITZ_BLOCKER_PILL then
+      require("blitz_blocker").update(state, world, info, goal, pmx, pmy, now)
+    end
     -- Armour minimums are re-enforced EVERY tick on approach, not just at join /
     -- build-walls entry: if we take fire on the way in and drop below the floor,
     -- ABORT the take instead of diving in weak.

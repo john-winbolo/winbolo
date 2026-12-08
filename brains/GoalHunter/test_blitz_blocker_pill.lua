@@ -1,0 +1,482 @@
+-- =========================================================================
+-- test_blitz_blocker_pill.lua -- unit tests for C.BLITZ_BLOCKER_PILL
+-- (Andrew, 2026-12-07; blitz_blocker.lua): in a blitz, a member that
+-- carries a pill builds it as a blocker pill, timed to the last member.
+--   1. the square is on the pill's return-fire line and off our own shot
+--      (a corner aim);
+--   2. a square on an ally's charge line / drive line is rejected;
+--   3. an ally re-aim within SQUAD_BLITZ_AIM_TOL is allowed, beyond it the
+--      square is rejected;
+--   4. the closer square wins;
+--   5. timing: start when ETA_last <= man + build; last ourselves = wait;
+--   6. GO hold, then built;
+--   7. GO hold timeout at BLITZ_BLOCKER_TIMEOUT_TICKS -> GO;
+--   8. knob off (MAST, KEEL) -> no hold, no build, no message.
+-- No engine: terrain is all road, shells walk straight lines, allies are fed
+-- straight into ally_state.
+--
+-- Run from this directory with the LuaJIT built beside the game:
+--   ../../build/_deps/luajit_src-src/src/luajit.exe test_blitz_blocker_pill.lua
+-- =========================================================================
+
+package.path = "./?.lua;" .. package.path
+
+local C   = require("constants")
+local AS  = require("ally_state")
+local U   = require("util")
+local cpf = require("cpathfinder")
+
+-- ── Engine stand-ins ─────────────────────────────────────────────────────
+U.ttype      = function() return C.T_ROAD end
+U.ttype_peek = function() return C.T_ROAD end
+cpf.SHOT_TANK = cpf.SHOT_TANK or 0
+_G.cpf_lgm_travel_ticks_map = function() return 10 end
+_G.print2 = _G.print2 or function() end
+_G.BUILDMODE_PBOX = _G.BUILDMODE_PBOX or 3
+_G.OBJECT_TANK = _G.OBJECT_TANK or 1
+_G.OBJECT_HOSTILE = _G.OBJECT_HOSTILE or 1
+cpf.simulate_shot = function(ox, oy, awx, awy)
+  local x0, y0, x1, y1 = ox / 256, oy / 256, awx / 256, awy / 256
+  local n = math.ceil(math.max(math.abs(x1 - x0), math.abs(y1 - y0)) * 16) + 1
+  local out, last = {}, nil
+  for i = 0, n do
+    local t = i / n
+    local mx, my = math.floor(x0 + (x1 - x0) * t), math.floor(y0 + (y1 - y0) * t)
+    local k = my * 256 + mx
+    if k ~= last then out[#out + 1] = { mx = mx, my = my }; last = k end
+  end
+  return out
+end
+
+local A  = require("attack")
+local BB = require("blitz_blocker")
+local comms = require("comms")
+
+
+local pass, fail = 0, 0
+local function check(name, cond, got)
+  if cond then
+    pass = pass + 1
+    print(string.format("  ok   %s", name))
+  else
+    fail = fail + 1
+    print(string.format("  FAIL %s   (got %s)", name, tostring(got)))
+  end
+end
+
+local PMX, PMY = 100, 100
+local function new_world() return { pills = {}, pill_at = {}, base_at = {} } end
+
+local function shot_tiles(sfx, sfy, afx, afy)
+  local set = {}
+  for _, t in ipairs(cpf.simulate_shot(math.floor(sfx * 256 + 0.5), math.floor(sfy * 256 + 0.5),
+                                       math.floor(afx * 256 + 0.5), math.floor(afy * 256 + 0.5))) do
+    if t.mx == PMX and t.my == PMY then break end
+    set[t.my * 256 + t.mx] = true
+  end
+  return set
+end
+
+-- ── 0. Knobs ─────────────────────────────────────────────────────────────
+print("knobs")
+check("BLITZ_BLOCKER_PILL default true (HELM)", C.BLITZ_BLOCKER_PILL == true)
+check("BLITZ_BLOCKER_TIMEOUT_TICKS = 100", C.BLITZ_BLOCKER_TIMEOUT_TICKS == 100)
+check("PRESETS.mast BLITZ_BLOCKER_PILL = false", C.PRESETS.mast.BLITZ_BLOCKER_PILL == false)
+check("PRESETS.keel BLITZ_BLOCKER_PILL = false", C.PRESETS.keel.BLITZ_BLOCKER_PILL == false)
+
+-- ── 1. Square on the return-fire line, off our own shot (corner aim) ─────
+print("1. return-fire line, own shot clear")
+local SFX, SFY = 105.5, 105.9          -- our standoff, south-east of the pill
+do
+  local world = new_world()
+  local cands = BB.candidates(world, PMX, PMY, SFX, SFY, math.floor(SFX), math.floor(SFY))
+  check("candidates found", #cands > 0, #cands)
+  local sq = BB.pick_square({ world = world, pmx = PMX, pmy = PMY,
+    tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
+    setup_fx = SFX, setup_fy = SFY, wallset = {}, members = {}, cands = cands })
+  check("a square is picked", sq ~= nil)
+  if sq then
+    local ret = shot_tiles(PMX + 0.5, PMY + 0.5, SFX, SFY)   -- pill -> standoff
+    -- the pill's own shell path (start at the pill, walk to the standoff)
+    local on_ret = false
+    for _, t in ipairs(cpf.simulate_shot(PMX * 256 + 128, PMY * 256 + 128,
+                       math.floor(SFX * 256 + 0.5), math.floor(SFY * 256 + 0.5))) do
+      if t.mx == sq.mx and t.my == sq.my then on_ret = true end
+    end
+    check("square on the pill's return-fire line", on_ret, string.format("(%d,%d)", sq.mx, sq.my))
+    local own = shot_tiles(SFX, SFY, sq.aim_fx, sq.aim_fy)
+    check("square off our own shot for the aim we use", not own[sq.my * 256 + sq.mx])
+    local corner = math.abs(sq.aim_fx - (PMX + 0.5)) > 0.1 or math.abs(sq.aim_fy - (PMY + 0.5)) > 0.1
+    check("aim is a corner (centre blocked by the square)", corner,
+          string.format("(%.3f,%.3f)", sq.aim_fx, sq.aim_fy))
+    local centre = shot_tiles(SFX, SFY, PMX + 0.5, PMY + 0.5)
+    check("square is on the centre line (why the corner)", centre[sq.my * 256 + sq.mx] == true)
+  end
+end
+
+-- ── 2. Ally charge line / drive line ─────────────────────────────────────
+print("2. ally lines")
+local ASX, ASY = 95.5, 105.9           -- ally standoff, south-west
+local ASETX, ASETY = BB.setup_point(PMX, PMY, ASX, ASY)
+do
+  local world = new_world()
+  -- A square half way along the ally's charge line (setup -> standoff),
+  -- nearer our tank, and a farther free square.
+  local cmx = math.floor((ASX + ASETX) / 2)
+  local cmy = math.floor((ASY + ASETY) / 2)
+  local far = { mx = 103, my = 104 }
+  local ally = { pn = 1, spot_fx = ASX, spot_fy = ASY, setup_fx = ASETX, setup_fy = ASETY }
+  local sq, why, rej = BB.pick_square({ world = world, pmx = PMX, pmy = PMY,
+    tank_fx = cmx + 0.5, tank_fy = cmy + 0.5, spot_fx = SFX, spot_fy = SFY,
+    setup_fx = SFX, setup_fy = SFY, wallset = {}, members = { ally },
+    cands = { { mx = cmx, my = cmy }, far } })
+  check("charge-line square rejected", rej and rej[1] and rej[1].why == "charge_line_p1",
+        rej and rej[1] and rej[1].why)
+  check("the other square is picked", sq and sq.mx == far.mx and sq.my == far.my)
+  -- Drive line: the ally drives from (90,115) to its setup.
+  ally.pos_fx, ally.pos_fy = 90.5, 116.5
+  local dmx = math.floor((ally.pos_fx + ASETX) / 2)
+  local dmy = math.floor((ally.pos_fy + ASETY) / 2)
+  sq, why, rej = BB.pick_square({ world = world, pmx = PMX, pmy = PMY,
+    tank_fx = dmx + 0.5, tank_fy = dmy + 0.5, spot_fx = SFX, spot_fy = SFY,
+    setup_fx = SFX, setup_fy = SFY, wallset = {}, members = { ally },
+    cands = { { mx = dmx, my = dmy }, far } })
+  check("drive-line square rejected", rej and rej[1] and rej[1].why == "drive_line_p1",
+        rej and rej[1] and rej[1].why)
+end
+
+-- ── 3. Ally re-aim within / beyond tolerance ─────────────────────────────
+print("3. ally aim tolerance")
+do
+  local world = new_world()
+  -- Ally close to the pill (3 tiles south-west) so a corner is a few brads
+  -- off its centre aim.
+  local ax, ay = 97.3, 103.9
+  local ally = { pn = 2, spot_fx = ax, spot_fy = ay,
+                 setup_fx = ax - 0.01, setup_fy = ay + 0.01 }  -- no line through the test square
+  -- The second tile on the ally's centre line (from the ally end).
+  local line = {}
+  for _, t in ipairs(cpf.simulate_shot(math.floor(ax * 256 + 0.5), math.floor(ay * 256 + 0.5),
+                                       PMX * 256 + 128, PMY * 256 + 128)) do
+    if t.mx == PMX and t.my == PMY then break end
+    line[#line + 1] = t
+  end
+  -- The first tile on that line that blocks the centre but leaves a corner.
+  local sqt, cx, cy, da = nil, nil, nil, -1
+  local centre_a = U.aim_at_f(ax, ay, PMX + 0.5, PMY + 0.5)
+  for _, t in ipairs(line) do
+    if not (t.mx == math.floor(ax) and t.my == math.floor(ay)) then
+      local x, y = A._blitz_clear_aim(ax, ay, PMX, PMY, { [t.my * 256 + t.mx] = true }, world)
+      if x then
+        sqt, cx, cy = t, x, y
+        da = math.abs(U.adiff(U.aim_at_f(ax, ay, x, y), centre_a))
+        break
+      end
+    end
+  end
+  check("ally keeps a corner aim with the square", sqt ~= nil)
+  check("that corner is off the centre by some brads", da > 2, da)
+  local tol0 = C.SQUAD_BLITZ_AIM_TOL
+  local ctx = { world = world, pmx = PMX, pmy = PMY, tank_fx = sqt.mx + 0.5, tank_fy = sqt.my + 0.5,
+    spot_fx = SFX, spot_fy = SFY, setup_fx = SFX, setup_fy = SFY, wallset = {},
+    members = { ally }, cands = { { mx = sqt.mx, my = sqt.my } } }
+  C.SQUAD_BLITZ_AIM_TOL = math.ceil(da) + 1
+  local sq = BB.pick_square(ctx)
+  check("re-aim within tolerance: square allowed", sq ~= nil)
+  C.SQUAD_BLITZ_AIM_TOL = math.floor(da) - 1
+  local sq2, why2, rej2 = BB.pick_square(ctx)
+  check("re-aim beyond tolerance: square rejected", sq2 == nil and rej2[1] and rej2[1].why == "ally_aim_tol_p2",
+        rej2[1] and rej2[1].why)
+  C.SQUAD_BLITZ_AIM_TOL = tol0
+end
+
+-- ── 4. Closer square wins ────────────────────────────────────────────────
+print("4. nearest square")
+do
+  local world = new_world()
+  local cands = BB.candidates(world, PMX, PMY, SFX, SFY, math.floor(SFX), math.floor(SFY))
+  -- Tank near the pill end of the line: the square nearest the pill wins.
+  local near_pill = BB.pick_square({ world = world, pmx = PMX, pmy = PMY,
+    tank_fx = 101.5, tank_fy = 101.5, spot_fx = SFX, spot_fy = SFY,
+    setup_fx = SFX, setup_fy = SFY, wallset = {}, members = {}, cands = cands })
+  local near_spot = BB.pick_square({ world = world, pmx = PMX, pmy = PMY,
+    tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
+    setup_fx = SFX, setup_fy = SFY, wallset = {}, members = {}, cands = cands })
+  check("tank at the standoff: (103,104)", near_spot and near_spot.mx == 103 and near_spot.my == 104,
+        near_spot and string.format("(%d,%d)", near_spot.mx, near_spot.my))
+  check("tank near the pill: (101,102)", near_pill and near_pill.mx == 101 and near_pill.my == 102,
+        near_pill and string.format("(%d,%d)", near_pill.mx, near_pill.my))
+end
+
+-- ── 5. Timing ────────────────────────────────────────────────────────────
+print("5. timing")
+do
+  check("eta 3 tiles at grass 12 = 64", BB.eta(3, 0) == 64, BB.eta(3, 0))
+  check("eta uses measured speed 16 = 48", BB.eta(3, 16) == 48, BB.eta(3, 16))
+  check("man walk 2 tiles of road at 16 = 32", BB.man_ticks(100.5, 100.5, 102, 100) == 32,
+        BB.man_ticks(100.5, 100.5, 102, 100))
+  local v, last = BB.start_verdict(0, { 80 }, 32, 20)
+  check("ETA_last 80 > 52: wait", v == "wait" and last == 80, v)
+  v, last = BB.start_verdict(0, { 52 }, 32, 20)
+  check("ETA_last 52 <= 52: start", v == "start", v)
+  v, last = BB.start_verdict(10, { 0, 30 }, 32, 20)
+  check("ETA_last 30 <= 52, we are not last: start", v == "start", v)
+  local self_last
+  v, last, self_last = BB.start_verdict(60, { 0, 5 }, 32, 20)
+  check("we are last: wait for arrival", v == "wait" and self_last == true, v)
+  v, last, self_last = BB.start_verdict(0, { 0, 0 }, 32, 20)
+  check("we arrived last: start", v == "start" and self_last == false, v)
+end
+
+-- ── 6/7. GO hold ─────────────────────────────────────────────────────────
+local PID = 5
+local function setup_take()
+  AS.init()
+  AS.set_info(1, 1000, { goal = "attack_pill", target = tostring(PID), role = "s",
+                         cmdr = "0", sqst = "y", sub = "blitz_wait", rdy = "1",
+                         bes = string.format("%.4f,%.4f", ASX, ASY) })
+  local state = { squad_role = "c", tank_dead_at = {}, tick = 1000 }
+  local goal = { kind = "attack_pill", target_id = PID, mx = PMX, my = PMY,
+                 _blitz = true, substate = "blitz_wait",
+                 standoff_fx = SFX, standoff_fy = SFY }
+  state.goal = goal
+  local info = { player_number = 0, objects = {}, tankx = math.floor(SFX * 256),
+                 tanky = math.floor(SFY * 256), speed = 0, man_status = C.LGM_INTANK,
+                 carried_pills = 0, trees = 10 }
+  return state, goal, info
+end
+
+print("6. GO hold, then built (ally blocker)")
+do
+  local state, goal, info = setup_take()
+  local world = new_world()
+  comms.process_message(1, "/info bbk 5 96 103 b", 1000, state)
+  check("bbk stored from the message", AS.get_key(1, "bbk") == "5 96 103 b", AS.get_key(1, "bbk"))
+  check("GO held while ally builds", BB.go_hold(state, world, info, goal, PMX, PMY, 1000) == true)
+  check("still held at +50", BB.go_hold(state, world, info, goal, PMX, PMY, 1050) == true)
+  comms.process_message(1, "/info bbk 5 96 103 d", 1060, state)
+  check("built: GO released", BB.go_hold(state, world, info, goal, PMX, PMY, 1060) == false)
+  check("no hold again this take", BB.go_hold(state, world, info, goal, PMX, PMY, 1061) == false)
+end
+
+print("6b. own blocker: build -> built -> fire from cover")
+do
+  local state, goal, info = setup_take()
+  local world = new_world()
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "build", sent_tick = 990, out_tick = 991, pid = PID }
+  info.man_status = C.LGM_MOVING
+  check("GO held while our man builds", BB.go_hold(state, world, info, goal, PMX, PMY, 1000) == true)
+  check("bbk payload 'b'", BB.tx_payload(state) == "5 103 104 b", BB.tx_payload(state))
+  -- the pill goes up
+  local p = { id = 9, mx = 103, my = 104, owner = "friendly", health = 15 }
+  world.pills[9] = p
+  world.pill_at[104 * 256 + 103] = { { id = 9, pill = p } }
+  BB.update(state, world, info, goal, PMX, PMY, 1010)
+  check("phase built", goal._bbk.phase == "built", goal._bbk.phase)
+  check("_blitz_shielded set", goal._blitz_shielded == true)
+  check("bbk payload 'd'", BB.tx_payload(state) == "5 103 104 d", BB.tx_payload(state))
+  check("GO released", BB.go_hold(state, world, info, goal, PMX, PMY, 1011) == false)
+end
+
+print("6c. own blocker: start -> build order -> man out")
+do
+  local state, goal, info = setup_take()
+  local world = new_world()
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+  info.carried_pills = 1
+  local cmd = BB.build_cmd(state, world, info, 1000, nil)
+  check("PBOX order on the square", cmd and cmd.action == BUILDMODE_PBOX and cmd.x == 103 and cmd.y == 104)
+  info.man_status = C.LGM_MOVING
+  BB.update(state, world, info, goal, PMX, PMY, 1001)
+  check("phase build once the man is out", goal._bbk.phase == "build", goal._bbk.phase)
+  info.man_status = C.LGM_DEAD
+  BB.update(state, world, info, goal, PMX, PMY, 1005)
+  check("man dead: cancel", goal._bbk.phase == "cancel", goal._bbk.phase)
+  check("cancelled blocker sends no payload", BB.tx_payload(state) == nil)
+  -- a planned blocker keeps its one pill: another drop is held back
+  goal._bbk.phase = "plan"
+  info.carried_pills = 1
+  local other = BB.build_cmd(state, world, info, 1006, { x = 90, y = 90, action = BUILDMODE_PBOX })
+  check("other pill drop held while the blocker is planned", other == nil)
+  local wall = BB.build_cmd(state, world, info, 1006, { x = 90, y = 90, action = 2 })
+  check("other builds pass", wall and wall.action == 2)
+end
+
+print("6d. update: pick, then start when all are parked")
+do
+  local state, goal, info = setup_take()
+  local world = new_world()
+  info.carried_pills = 1
+  BB.update(state, world, info, goal, PMX, PMY, 1000)
+  local bk = goal._bbk
+  check("square picked", bk and bk.mx ~= nil, bk and bk.phase)
+  check("all parked, ETA_last 0: start", bk and bk.phase == "start", bk and bk.phase)
+  check("payload 'p' while due", BB.tx_payload(state) ~= nil and BB.tx_payload(state):sub(-1) == "p",
+        BB.tx_payload(state))
+  check("our aim moved off the square",
+        bk and goal.aim_wx ~= nil and not shot_tiles(SFX, SFY, goal.aim_wx / 256, goal.aim_wy / 256)[bk.my * 256 + bk.mx])
+  -- the ally is still 6 tiles out: wait
+  local s2, g2, i2 = setup_take()
+  i2.carried_pills = 1
+  AS.set_info(1, 1000, { goal = "attack_pill", target = tostring(PID), role = "s",
+                         cmdr = "0", sqst = "y", sub = "approach", bd = "6",
+                         bes = string.format("%.4f,%.4f", ASX, ASY) })
+  BB.update(s2, world, i2, g2, PMX, PMY, 1000)
+  check("ally 6 tiles out (128 ticks): wait", g2._bbk and g2._bbk.phase == "plan", g2._bbk and g2._bbk.phase)
+end
+
+print("6e. GO with our blocker built: fire from cover, no charge")
+do
+  -- One blitz_wait tick with CHARGE NOW: commit_fire runs at once.
+  A.advance_pill_eval_chunk = A.advance_pill_eval_chunk or function() return "in_progress" end
+  local function go_tick(knob, built)
+    local k0 = C.BLITZ_BLOCKER_PILL
+    C.BLITZ_BLOCKER_PILL = knob
+    local state, goal, info = setup_take()
+    local world = new_world()
+    local tgt = { id = PID, mx = PMX, my = PMY, owner = "hostile", health = 15, anger = 0 }
+    world.pills[PID] = tgt
+    world.pill_at[PMY * 256 + PMX] = { { id = PID, pill = tgt } }
+    if built then
+      local p = { id = 9, mx = 103, my = 104, owner = "friendly", health = 15 }
+      world.pills[9] = p
+      world.pill_at[104 * 256 + 103] = { { id = 9, pill = p } }
+      goal._bbk = { pn = 0, mx = 103, my = 104, phase = "built", pid = PID }
+      goal._blitz_shielded = true
+      goal.aim_wx, goal.aim_wy = math.floor(100.94 * 256), math.floor(100.06 * 256)
+    end
+    goal.standoff_mx, goal.standoff_my = math.floor(SFX), math.floor(SFY)
+    goal._blitz_committed = true   -- update hook idle; GO path only
+    goal._charge_now = true
+    info.armour, info.shells, info.mines = 40, 40, 40
+    state._pill_eval_cache, state._pill_eval_progress = {}, {}
+    info.direction, info.gunrange = 64, 7
+    local ok, err = xpcall(function() return A.update_attack_substate(goal, state, world, info) end, debug.traceback)
+    C.BLITZ_BLOCKER_PILL = k0
+    return goal, ok, err, state, world, info
+  end
+  local g, ok, err = go_tick(true, true)
+  check("update runs", ok, err)
+  check("no charge: PPT creep to the standoff", g.substate == "in_range_position", g.substate)
+  check("_is_ppt on (aim kept, PPT fire steps)", g._is_ppt == true)
+  check("standoff not pulled in (no charge_pull)",
+        g.standoff_fx == SFX and g.standoff_fy == SFY, tostring(g.standoff_fx) .. "," .. tostring(g.standoff_fy))
+  check("aim = the aim picked off the square",
+        math.abs(g.aim_mx - g.aim_wx / 256) < 1e-9 and math.abs(g.aim_my - g.aim_wy / 256) < 1e-9)
+  check("GO sent", g._blitz_go == true)
+  check("no _shield_scan needed", g._shield_scan == nil)
+  -- Parked on the standoff, stopped: the PPT steps run on to the aim/fire
+  -- substates; never a charge.
+  do
+    local g5, _, _, s5, w5, i5 = go_tick(true, true)
+    _G.cpf_simulate_shot_angle = _G.cpf_simulate_shot_angle or function() return nil end
+    local seen, err5 = {}, nil
+    for t = 1, 20 do
+      s5.tick = 1000 + t
+      local ok5, e = pcall(A.update_attack_substate, g5, s5, w5, i5)
+      if not ok5 then err5 = e; break end
+      seen[g5.substate] = true
+    end
+    check("standoff ticks run", err5 == nil, err5)
+    check("moves on to in_range_aim_pre (fires from the standoff)",
+          seen.in_range_aim_pre or seen.in_range_aim or seen.in_range_aim_finetune or seen.shoot_pill,
+          g5.substate)
+    check("never a charge", not seen.charge, g5.substate)
+  end
+  local g2, ok2, err2 = go_tick(false, false)
+  check("knob off: update runs", ok2, err2)
+  check("knob off: charges as before", g2.substate == "charge", g2.substate)
+  check("knob off: _is_ppt false", g2._is_ppt == false)
+  -- Knob off with a stray built _bbk: the old GO path (no fire from cover).
+  local g2b = go_tick(false, true)
+  check("knob off, _bbk built: no fire from cover",
+        g2b.substate ~= "in_range_position" and g2b._is_ppt ~= true, g2b.substate)
+  local g3 = go_tick(true, false)
+  check("knob on, no blocker: charges as before", g3.substate == "charge", g3.substate)
+  -- Blocker phase built, but the pill is gone: no cover, charge.
+  local s4, g4 = setup_take()
+  g4._bbk = { pn = 0, mx = 103, my = 104, phase = "built", pid = PID }
+  g4.aim_wx, g4.aim_wy = 25840, 25728
+  check("built but no pill on the square: no cover", BB.fire_from_cover(g4, new_world(), 1000) == false)
+end
+
+print("6f. re-pick when our tank moves more than 1 tile")
+do
+  local state, goal, info = setup_take()
+  local world = new_world()
+  info.carried_pills = 1
+  -- The ally is 6 tiles out, so the blocker stays in phase plan.
+  AS.set_info(1, 1000, { goal = "attack_pill", target = tostring(PID), role = "s",
+                         cmdr = "0", sqst = "y", sub = "approach", bd = "6",
+                         bes = string.format("%.4f,%.4f", ASX, ASY) })
+  goal.substate = "approach"
+  info.tankx, info.tanky = 108 * 256, 108 * 256   -- near our setup point
+  BB.update(state, world, info, goal, PMX, PMY, 1000)
+  local bk = goal._bbk
+  check("picked, plan", bk and bk.phase == "plan" and bk.pick_tick == 1000, bk and bk.phase)
+  info.tankx = info.tankx - 200            -- 0.78 tile
+  BB.update(state, world, info, goal, PMX, PMY, 1030)
+  check("moved 0.78 tile: no re-pick", bk.pick_tick == 1000, bk.pick_tick)
+  info.tankx = info.tankx - 100            -- 1.17 tiles from the pick
+  BB.update(state, world, info, goal, PMX, PMY, 1031)
+  check("moved 1.17 tiles: re-pick", bk.pick_tick == 1031, bk.pick_tick)
+  check("pick point stored", math.abs(bk.pick_fx - info.tankx / 256) < 1e-9)
+  info.tankx = info.tankx - 300
+  BB.update(state, world, info, goal, PMX, PMY, 1040)
+  check("re-pick still waits 25 ticks", bk.pick_tick == 1031, bk.pick_tick)
+  bk.phase = "build"
+  BB.update(state, world, info, goal, PMX, PMY, 1100)
+  check("phase build: a move does not re-pick", bk.pick_tick == 1031, bk.pick_tick)
+end
+
+print("7. GO hold timeout")
+do
+  local state, goal, info = setup_take()
+  local world = new_world()
+  comms.process_message(1, "/info bbk 5 96 103 p", 1000, state)
+  check("held at first GO", BB.go_hold(state, world, info, goal, PMX, PMY, 1000) == true)
+  check("held at +99", BB.go_hold(state, world, info, goal, PMX, PMY, 1099) == true)
+  check("released at +100 (timeout -> charge)", BB.go_hold(state, world, info, goal, PMX, PMY, 1100) == false)
+  check("no hold after the timeout", BB.go_hold(state, world, info, goal, PMX, PMY, 1101) == false)
+  -- ally gone (dead) = no hold
+  local s2, g2, i2 = setup_take()
+  comms.process_message(1, "/info bbk 5 96 103 b", 1000, s2)
+  s2.tank_dead_at[1] = 1001
+  check("dead ally's blocker does not hold", BB.go_hold(s2, world, i2, g2, PMX, PMY, 1002) == false)
+end
+
+-- ── 8. Knob off ──────────────────────────────────────────────────────────
+print("8. knob off")
+do
+  local k0 = C.BLITZ_BLOCKER_PILL
+  C.BLITZ_BLOCKER_PILL = false
+  local state, goal, info = setup_take()
+  comms.process_message(1, "/info bbk 5 96 103 b", 1000, state)
+  check("knob off: bbk not stored", AS.get_key(1, "bbk") == "", AS.get_key(1, "bbk"))
+  C.BLITZ_BLOCKER_PILL = k0
+  -- Every call into blitz_blocker sits behind the knob.
+  local function gated(path)
+    local f = io.open(path, "rb"); local s = f:read("*a"); f:close()
+    local lines = {}
+    for l in (s .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = l end
+    local n, bad = 0, 0
+    for i, l in ipairs(lines) do
+      if l:find('require%("blitz_blocker"%)') then
+        n = n + 1
+        local ok = false
+        for j = math.max(1, i - 3), i do
+          if lines[j]:find("C%.BLITZ_BLOCKER_PILL") then ok = true end
+        end
+        if not ok then bad = bad + 1 end
+      end
+    end
+    return n, bad
+  end
+  local n, bad = gated("attack.lua")
+  check("attack.lua: 4 calls, all gated", n == 4 and bad == 0, n .. "/" .. bad)
+  n, bad = gated("init.lua")
+  check("init.lua: 2 calls, all gated", n == 2 and bad == 0, n .. "/" .. bad)
+end
+
+print(string.format("\n%d passed, %d failed", pass, fail))
+os.exit(fail == 0 and 0 or 1)
