@@ -14,7 +14,8 @@
 --   6g. no plan / cancel when the blocker can never be built (man dead,
 --      in a boat, no pill, trees below cost); man out on a job = plan stays;
 --   7. GO hold timeout at BLITZ_BLOCKER_TIMEOUT_TICKS -> GO;
---   8. knob off (MAST, KEEL) -> no hold, no build, no message.
+--   8. knob off (MAST, KEEL) -> no hold, no build, no message;
+--   11. a member that joins late gets our bbk at once.
 -- No engine: terrain is all road, shells walk straight lines, allies are fed
 -- straight into ally_state.
 --
@@ -605,7 +606,7 @@ do
   local n, bad = gated("attack.lua")
   check("attack.lua: 8 calls, all gated", n == 8 and bad == 0, n .. "/" .. bad)
   n, bad = gated("init.lua")
-  check("init.lua: 3 calls, all gated", n == 3 and bad == 0, n .. "/" .. bad)
+  check("init.lua: 4 calls, all gated", n == 4 and bad == 0, n .. "/" .. bad)
 end
 
 -- ── 9. Review round 2 (2026-12-08) ──────────────────────────────────────
@@ -1043,6 +1044,56 @@ do
   -- start_verdict: last ourselves, close enough = start (was wait).
   local v, _, self_last = BB.start_verdict(50, { 0, 5 }, 32, 20)
   check("last ourselves, 50 <= 52: start en route", v == "start" and self_last == true, v)
+end
+
+print("11. a member that joins late gets our bbk at once (bug fix 2026-12-08)")
+do
+  local state, goal, info = setup_take()
+  -- Commander p0 with ally p1 already in the take; our blocker is building.
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "build", sent_tick = 990, out_tick = 991, pid = PID }
+  local sent = {}
+  local function try_send(msg) sent[#sent + 1] = msg; return true end
+  check("first tick: p1 is new", BB.new_member(state, info, 1000) == 1)
+  BB.tx(state, 1000, BB.new_member(state, info, 1000), try_send)
+  check("change: bbk sent", sent[#sent] == "/info bbk 5 103 104 b", sent[#sent])
+  -- Drain the change resends (3, 5 ticks apart), then nothing until heartbeat.
+  for t = 1001, 1040 do BB.tx(state, t, BB.new_member(state, info, t), try_send) end
+  check("3 change resends, then quiet", #sent == 4, #sent)
+  check("same set: no join", BB.new_member(state, info, 1041) == nil)
+  BB.tx(state, 1041, nil, try_send)
+  check("no send at 1041 (heartbeat at 1300)", #sent == 4, #sent)
+  -- p2 joins as a soldier of ours at 1050.
+  AS.set_info(2, 1050, { goal = "attack_pill", target = tostring(PID), role = "s",
+                         cmdr = "0", sqst = "y", sub = "approach",
+                         bes = string.format("%.4f,%.4f", ASX, ASY + 3) })
+  local j = BB.new_member(state, info, 1050)
+  check("p2 detected as joined", j == 2, j)
+  BB.tx(state, 1050, j, try_send)
+  check("join: bbk resent at once", #sent == 5 and sent[5] == "/info bbk 5 103 104 b", sent[#sent])
+  check("next tick: p2 no longer new", BB.new_member(state, info, 1051) == nil)
+  for t = 1051, 1080 do BB.tx(state, t, nil, try_send) end
+  check("join: 3 more resends", #sent == 8, #sent)
+  -- Chat slot busy on the join tick: the resend goes out on the next tick.
+  AS.set_info(3, 1100, { goal = "attack_pill", target = tostring(PID), role = "s",
+                         cmdr = "0", sqst = "y", sub = "approach",
+                         bes = string.format("%.4f,%.4f", ASX - 1, ASY + 3) })
+  local j3 = BB.new_member(state, info, 1100)
+  check("p3 joined", j3 == 3, j3)
+  BB.tx(state, 1100, j3, function() return false end)
+  BB.tx(state, 1101, BB.new_member(state, info, 1101), try_send)
+  check("busy slot: resent next tick", #sent == 9, #sent)
+  -- A soldier still negotiating (sqst nego) is not a member yet.
+  AS.set_info(4, 1200, { goal = "attack_pill", target = tostring(PID), role = "s",
+                         cmdr = "0", sqst = "nego", sub = "approach" })
+  check("nego soldier: no join", BB.new_member(state, info, 1200) == nil)
+  -- No payload of ours: a join sends nothing.
+  local s2, g2, i2 = setup_take()
+  local sent2 = {}
+  BB.tx(s2, 1000, BB.new_member(s2, i2, 1000), function(m) sent2[#sent2 + 1] = m; return true end)
+  check("no payload: nothing sent on join", #sent2 == 0, #sent2)
+  -- Off a blitz: no join, seen set cleared.
+  g2._blitz = nil
+  check("off a blitz: nil", BB.new_member(s2, i2, 1001) == nil and s2._bbk_seen == nil)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

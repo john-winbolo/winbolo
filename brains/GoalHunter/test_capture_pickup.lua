@@ -1,17 +1,20 @@
 -- =========================================================================
 -- test_capture_pickup.lua — standalone unit tests (2026-12-08) for
--- C.CAPTURE_FULL_SPEED (steering.lgm_pace_cap) and C.CAPTURE_PICKUP_FIRST
--- (steering.capture_pickup_goal).
+-- C.CAPTURE_FULL_SPEED and C.CAPTURE_PICKUP_FIRST (steering.lgm_pace_cap,
+-- steering.capture_far_out).
 --
--- Andrew: capture trips run at full speed, even while the man chases the
--- tank home. A far capture (more than CAPTURE_PICKUP_TILES) with the man out
--- picks him up first; a near one goes now; man in the tank: no change.
+-- Andrew 2026-12-08: a capture within CAPTURE_PICKUP_TILES, or with the man
+-- in the tank, runs at full speed. A far capture with the man out keeps
+-- driving but is paced for him (LGM_PACE_ONLY_CHASING: only while he walks
+-- back and the gap grows). No meet; the builder pool may still send him.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build/_deps/luajit_src-src/src/luajit.exe test_capture_pickup.lua
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+local logged = {}
+package.loaded["print2"] = function(s) logged[#logged + 1] = s end
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 _G.BUILDMODE_FARM = _G.BUILDMODE_FARM or 1
 
@@ -70,125 +73,138 @@ local function chase_state(goal)
   step(st, inf(W(39), W(40), W(30) - 48), goal)
   return st
 end
-local CP = { kind = "capture_pill", mx = 60, my = 40 }
+local CP = { kind = "capture_pill", mx = 60, my = 40 }   -- 30 squares: far
 local CB = { kind = "capture_base", mx = 60, my = 40 }
+local NP = { kind = "capture_pill", mx = 38, my = 40 }   -- 8 squares: near
+local NB = { kind = "capture_base", mx = 38, my = 40 }
 local AP = { kind = "attack_pill", mx = 60, my = 40 }
+local CHASE = function() return inf(W(39) - 16, W(40), W(30) - 200) end
 
--- ── CAPTURE_FULL_SPEED ────────────────────────────────────────────────────
-print("full speed: knob on")
+-- ── Far capture, man out: paced only while he chases back ────────────────
+print("far capture, man out")
 do
-  local st = chase_state(CP)
-  check("capture_pill in a chase: no cap", step(st, inf(W(39) - 16, W(40), W(30) - 200), CP) == nil)
-  st = chase_state(CB)
-  check("capture_base in a chase: no cap", step(st, inf(W(39) - 16, W(40), W(30) - 200), CB) == nil)
-  st = chase_state(AP)
-  check("attack_pill in a chase: cap (unchanged)",
-        step(st, inf(W(39) - 16, W(40), W(30) - 200), AP) == GRASS)
-  st = chase_state(CP)
-  check("capture: chase record still kept", st._lgm_chase and st._lgm_chase.back == true)
-  -- Old rule (ONLY_CHASING off) with pills aboard paced a capture; not now.
-  C.LGM_PACE_ONLY_CHASING = false
-  st = new_state({ x = 40, y = 40, tick = 90 })
-  check("old rule, pill aboard, capture: no cap",
-        step(st, inf(W(33), W(40), nil, nil, { carried_pills = 1 }), CP) == nil)
-  C.LGM_PACE_ONLY_CHASING = true
-  -- Boat full stop is kept.
-  st = new_state({ x = 40, y = 40, tick = 90 })
-  st.builder.lgm_nearby = true
-  check("boat, builder nearby: full stop (0)",
-        step(st, inf(W(31), W(40), nil, nil, { inboat = true }), CP) == 0)
+  for _, g in ipairs({ CP, CB }) do
+    local st = chase_state(g)
+    check(g.kind .. " far, chase back, gap grows: cap", step(st, CHASE(), g) == GRASS)
+    check(g.kind .. " far: pace log record", st._capture_far_pace ~= nil)
+  end
+  -- Going out and working: no cap (ONLY_CHASING phases).
+  local st = new_state({ x = 40, y = 40, tick = 90 })
+  check("far, going out: no cap", step(st, inf(W(33), W(40)), CP) == nil)
+  for mx = 34, 40 do step(st, inf(W(mx), W(40)), CP) end
+  check("far, working on the square: no cap", step(st, inf(W(40), W(40)), CP) == nil)
+  check("far, not paced: no log record", st._capture_far_pace == nil)
+  -- Exempt captures stay full speed.
+  for _, f in ipairs({ "sea", "reposition", "_for_take", "kill_grab" }) do
+    local gx = { kind = "capture_pill", mx = 60, my = 40 }; gx[f] = true
+    st = chase_state(gx)
+    check(f .. " far chase: no cap", step(st, CHASE(), gx) == nil)
+  end
+  st = chase_state(CP); st._pt2_lock = {}
+  check("finish capture lock far chase: no cap", step(st, CHASE(), CP) == nil)
+  st = chase_state(CP); st.lgm_stranded = true
+  check("stranded man far chase: no cap", step(st, CHASE(), CP) == nil)
+  -- 10 squares is near, 11 is far (tank at (30,40)).
+  local g10 = { kind = "capture_pill", mx = 40, my = 40 }
+  local g11 = { kind = "capture_pill", mx = 41, my = 40 }
+  check("target 10 away: not far", S.capture_far_out(new_state(), inf(W(33), W(40)), g10) == nil)
+  check("target 11 away: far", S.capture_far_out(new_state(), inf(W(33), W(40)), g11) ~= nil)
 end
 
-print("full speed: knob off (old pacing)")
+-- ── Near capture: never paced ────────────────────────────────────────────
+print("near capture")
 do
-  C.CAPTURE_FULL_SPEED = false
+  for _, g in ipairs({ NP, NB }) do
+    local st = chase_state(g)
+    check(g.kind .. " near, chase: no cap", step(st, CHASE(), g) == nil)
+  end
+  check("attack_pill chase: cap (unchanged)", step(chase_state(AP), CHASE(), AP) == GRASS)
+end
+
+-- ── Man in: full speed ───────────────────────────────────────────────────
+print("man in")
+do
   local st = chase_state(CP)
-  check("capture_pill in a chase: cap", step(st, inf(W(39) - 16, W(40), W(30) - 200), CP) == GRASS)
+  step(st, CHASE(), CP)
+  local i = inf(W(30), W(40)); i.man_status = C.LGM_INTANK
+  check("far, man in: no cap", step(st, i, CP) == nil)
+  check("man in: pace log record cleared", st._capture_far_pace == nil)
+  check("man in: capture_far_out nil", S.capture_far_out(new_state(), i, CP) == nil)
+end
+
+-- ── Log lines ────────────────────────────────────────────────────────────
+print("debug log")
+do
+  _G.BRAIN_DEBUG_MODE = true
+  for k in pairs(logged) do logged[k] = nil end
+  local st = chase_state(CP)
+  step(st, CHASE(), CP)
+  step(st, CHASE(), CP)
+  local i = inf(W(30), W(40)); i.man_status = C.LGM_INTANK
+  step(st, i, CP)
+  _G.BRAIN_DEBUG_MODE = nil
+  local starts, ends = 0, 0
+  for _, l in ipairs(logged) do
+    if l:find("^CAPTURE_FAR_PACE t=") then starts = starts + 1 end
+    if l:find("^CAPTURE_FAR_PACE end") then ends = ends + 1 end
+  end
+  check("one start line", starts == 1, starts)
+  check("one end line", ends == 1, ends)
+  check("start line fields", logged[1] and logged[1]:find("goal=capture_pill target=%(60,40%) dist=") ~= nil
+        and logged[1]:find("cap=") ~= nil, logged[1])
+end
+
+-- ── Old rule (LGM_PACE_ONLY_CHASING off) ─────────────────────────────────
+print("LGM_PACE_ONLY_CHASING off")
+do
   C.LGM_PACE_ONLY_CHASING = false
+  local st = new_state({ x = 40, y = 40, tick = 90 })
+  check("far capture, going out: cap (old rule)", step(st, inf(W(33), W(40)), CP) == GRASS)
+  st.builder.last_action = BUILDMODE_FARM
+  check("far capture, farming: cap", step(st, inf(W(33), W(40)), CP) == GRASS)
+  st.builder.last_action = nil
+  check("near capture, going out: no cap", step(st, inf(W(33), W(40)), NP) == nil)
+  C.LGM_PACE_ONLY_CHASING = true
+end
+
+-- ── Knobs off: the old behaviour ─────────────────────────────────────────
+print("knobs off")
+do
+  C.CAPTURE_PICKUP_FIRST = false
+  local st = chase_state(CP)
+  check("PICKUP_FIRST off: far chase not paced (full speed)", step(st, CHASE(), CP) == nil)
+  C.CAPTURE_FULL_SPEED = false
+  st = chase_state(CP)
+  check("both off: far chase paced (ONLY_CHASING)", step(st, CHASE(), CP) == GRASS)
+  st = chase_state(NP)
+  check("both off: near chase paced (ONLY_CHASING)", step(st, CHASE(), NP) == GRASS)
+  C.LGM_PACE_ONLY_CHASING = false
+  st = new_state({ x = 40, y = 40, tick = 90 })
+  check("both off, old rule: far capture not paced", step(st, inf(W(33), W(40)), CP) == nil)
   local kp = C.LGM_PACE_WITH_PILLS
   C.LGM_PACE_WITH_PILLS = true
-  st = new_state({ x = 40, y = 40, tick = 90 })
-  check("old rule, pill aboard, capture: cap",
+  check("both off, old rule, pill aboard: paced",
         step(st, inf(W(33), W(40), nil, nil, { carried_pills = 1 }), CP) == GRASS)
-  check("old rule, no pill, capture: no cap", step(st, inf(W(33), W(40)), CP) == nil)
   C.LGM_PACE_WITH_PILLS = kp
   C.LGM_PACE_ONLY_CHASING = true
+  check("both off: no pace log record", st._capture_far_pace == nil)
   C.CAPTURE_FULL_SPEED = true
+  C.CAPTURE_PICKUP_FIRST = true
 end
 
--- ── CAPTURE_PICKUP_FIRST ──────────────────────────────────────────────────
-print("pickup first")
+-- ── Meet removed ─────────────────────────────────────────────────────────
+print("no meet")
 do
-  local st = new_state()
-  -- Target (60,40) is 30 squares from the tank at (30,40); man at (33,41).
-  local g = S.capture_pickup_goal(st, inf(W(33), W(41)), CP)
-  check("far capture, man out: meet", g and g.kind == "rescue_lgm", g and g.kind)
-  check("meet drives to the man's square", g and g.mx == 33 and g.my == 41)
-  check("meet uses his live position", g and g.wx == W(33) and g.wy == W(41))
-  check("meet recorded", st._capture_pickup ~= nil)
-  check("meet goal is not paced", g and S.lgm_pace_cap(st, inf(W(33), W(41)), g) == nil)
-  g = S.capture_pickup_goal(st, inf(W(32), W(41)), CP)
-  check("man moves: meet follows him", g and g.mx == 32)
-  local g2 = S.capture_pickup_goal(st, inf(W(33), W(41)), CB)
-  check("far capture_base, man out: meet", g2 and g2.kind == "rescue_lgm")
-
-  -- Man back in: capture goes on, record cleared.
-  local i = inf(W(30), W(40)); i.man_status = C.LGM_INTANK
-  check("man in: no meet", S.capture_pickup_goal(st, i, CP) == nil)
-  check("man in: record cleared", st._capture_pickup == nil)
-
-  -- Near: exactly 10 squares is near (not more than 10).
-  st = new_state()
-  local near = { kind = "capture_pill", mx = 40, my = 40 }
-  check("target 10 away: go now", S.capture_pickup_goal(st, inf(W(33), W(41)), near) == nil)
-  local edge = { kind = "capture_pill", mx = 41, my = 40 }
-  check("target 11 away: meet", S.capture_pickup_goal(st, inf(W(33), W(41)), edge) ~= nil)
-  -- Euclidean: (37,47) is 7 east, 7 south = 9.9 squares; Manhattan 14.
-  st = new_state()
-  local diag = { kind = "capture_pill", mx = 37, my = 47 }
-  check("diagonal 9.9 away: go now", S.capture_pickup_goal(st, inf(W(33), W(41)), diag) == nil)
-
-  -- Dead man: not out.
-  i = inf(W(33), W(41)); i.man_status = C.LGM_DEAD
-  check("man dead: no meet", S.capture_pickup_goal(new_state(), i, CP) == nil)
-  -- Other goal kinds: no meet.
-  check("attack_pill: no meet", S.capture_pickup_goal(new_state(), inf(W(33), W(41)), AP) == nil)
-
-  -- Exempt captures.
-  for _, f in ipairs({ "sea", "reposition", "_for_take", "kill_grab" }) do
-    local gx = { kind = "capture_pill", mx = 60, my = 40 }
-    gx[f] = true
-    check(f .. ": no meet", S.capture_pickup_goal(new_state(), inf(W(33), W(41)), gx) == nil)
-  end
-  st = new_state(); st._pt2_lock = {}
-  check("finish capture lock: no meet", S.capture_pickup_goal(st, inf(W(33), W(41)), CP) == nil)
-  st = new_state(); st.lgm_stranded = true
-  check("stranded man: no meet (rescue_lgm owns it)",
-        S.capture_pickup_goal(st, inf(W(33), W(41)), CP) == nil)
-  st = new_state(); st.lgm_walled = "ring"
-  check("walled man: no meet", S.capture_pickup_goal(st, inf(W(33), W(41)), CP) == nil)
-
-  -- Capture goal replaced by another goal mid-meet: record cleared.
-  st = new_state()
-  S.capture_pickup_goal(st, inf(W(33), W(41)), CP)
-  check("goal changes: no meet", S.capture_pickup_goal(st, inf(W(33), W(41)), AP) == nil)
-  check("goal changes: record cleared", st._capture_pickup == nil)
+  check("capture_pickup_goal gone", S.capture_pickup_goal == nil)
+  local f = io.open("steering.lua", "r"); local src = f:read("*a"); f:close()
+  check("steer drives the goal as given",
+        src:find("local keys, taps = steer_core(state, world, info, goal)", 1, true) ~= nil)
+  f = io.open("init.lua", "r"); src = f:read("*a"); f:close()
+  check("no _capture_pickup stuck line", src:find("_capture_pickup", 1, true) == nil)
 end
 
-print("pickup first: knob off")
-do
-  -- M.steer only calls capture_pickup_goal with the knob on; check the
-  -- gate in the source so knob off cannot reach it.
-  local f = io.open("steering.lua", "r")
-  local src = f:read("*a"); f:close()
-  check("steer gates the meet on the knob",
-        src:find("if C.CAPTURE_PICKUP_FIRST then\n    drive_goal = M.capture_pickup_goal", 1, true) ~= nil)
-end
-
--- ── Builder stays in on a far capture (builder.capture_far) ──────────────
--- No pool job, farm or road sends him out on a far capture drive, or the
--- tank would turn back for him the tick he left (the meet above).
-print("builder: no send on a far capture")
+-- ── Builder: far capture keeps the old modes (sends allowed) ─────────────
+print("builder: far capture, old modes")
 do
   _G.cpf_estimate_tank_travel_ticks = _G.cpf_estimate_tank_travel_ticks
                                       or function() return 50 end
@@ -197,6 +213,7 @@ do
   local B  = require("builder")
   local BP = require("builder_pool")
   danger.tank_fire_age = function() return nil, nil end
+  check("builder.capture_far gone", B.capture_far == nil)
   local function bi(mx, my)
     return { tankx = W(mx), tanky = W(my), carried_pills = 0,
              man_status = C.LGM_INTANK, inboat = false, armour = 40,
@@ -211,50 +228,17 @@ do
     return st.builder.mode, ok, why
   end
   -- Tank at (100,100).
-  local function far_p()  return { kind = "capture_pill", mx = 111, my = 100 } end
-  local function near_p() return { kind = "capture_pill", mx = 110, my = 100 } end
-  local function far_b()  return { kind = "capture_base", mx = 100, my = 120 } end
-  local function near_b() return { kind = "capture_base", mx = 104, my = 100 } end
-
-  local m, ok, why = run(far_p())
-  check("far capture_pill (11): suppressed", m == "suppressed", m)
-  check("far capture_pill: pool says no", ok == false, why)
-  m, ok, why = run(near_p())
-  check("near capture_pill (10): opportunistic (as today)", m == "opportunistic", m)
-  check("near capture_pill: pool eligible", ok == true, why)
-  m, ok = run(far_b())
-  check("far capture_base: suppressed", m == "suppressed", m)
-  check("far capture_base: pool says no", ok == false)
-  m = run(near_b())
-  check("near capture_base: opportunistic (as today)", m == "opportunistic", m)
-  local sea = far_p(); sea.substate = "seek_trees"
-  sea.sea = { trees_need = 21, S = { 103, 100 }, F = { 102, 100 } }
-  m = run(sea)
-  check("far sea capture: gather (unchanged)", m == "gather", m)
-  local ft = far_p(); ft._for_take = 7
-  check("far take fetch: capture_far false", B.capture_far({}, bi(100, 100), ft) == false)
-  check("far lock: capture_far false",
-        B.capture_far({ _pt2_lock = {} }, bi(100, 100), far_p()) == false)
-  -- Harvest resume is held on a far capture, kept on a near one.
+  local m, ok, why = run({ kind = "capture_pill", mx = 130, my = 100 })
+  check("far capture_pill: opportunistic", m == "opportunistic", m)
+  check("far capture_pill: pool eligible", ok == true, why)
+  m, ok, why = run({ kind = "capture_base", mx = 100, my = 130 })
+  check("far capture_base: opportunistic", m == "opportunistic", m)
+  check("far capture_base: pool eligible", ok == true, why)
   local i = bi(100, 100); i.carried_pills = 1
-  local st = { tick = 10577, builder = {}, goal = far_p(),
+  local st = { tick = 10577, builder = {}, goal = { kind = "capture_pill", mx = 130, my = 100 },
                _place_resume = { mx = 101, my = 101 } }
   B.set_mode(st, { pills = {}, bases = {}, pill_at = {} }, i, st.goal)
-  check("far capture: harvest resume held", st.builder.place_resume == nil
-        and st.builder.mode == "suppressed", st.builder.mode)
-  st.builder, st.goal = {}, near_p()
-  B.set_mode(st, { pills = {}, bases = {}, pill_at = {} }, i, st.goal)
-  check("near capture: harvest resume goes", st.builder.place_resume == true,
-        st.builder.mode)
-
-  -- Knob off: the old modes.
-  C.CAPTURE_PICKUP_FIRST = false
-  m = run(far_p())
-  check("knob off: far capture_pill opportunistic (old)", m == "opportunistic", m)
-  m = run(far_b())
-  check("knob off: far capture_base opportunistic (old)", m == "opportunistic", m)
-  check("knob off: capture_far false", B.capture_far({}, bi(100, 100), far_p()) == false)
-  C.CAPTURE_PICKUP_FIRST = true
+  check("far capture: harvest resume goes", st.builder.place_resume == true, st.builder.mode)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

@@ -764,6 +764,69 @@ function M.tx_payload(state)
   return string.format("%d %d %d %s", g.target_id, bk.mx, bk.my, st)
 end
 
+-- init.lua, once per tick before the bwl / bbk sends: the player number of
+-- a member that joined our blitz take since the last tick, or nil. bbk and
+-- bwl go out on change and on a 300-tick heartbeat, so a member that joined
+-- after our last send heard nothing until the heartbeat: it acted on no
+-- blocker square / no shield walls for up to 300 ticks, past the whole GO
+-- hold (bug fix 2026-12-08). The caller resends our current payloads.
+-- Members as M.members reads them (soldiers past "nego"). The seen set is
+-- per take: a new target pill starts it again. Off a blitz = nil, cleared.
+function M.new_member(state, info, now)
+  local g = state.goal
+  if not (g and g.kind == "attack_pill" and g._blitz and g.target_id and g.mx and g.my) then
+    state._bbk_seen = nil
+    return nil
+  end
+  local pid = g.target_id
+  local prev = state._bbk_seen
+  if prev and prev.pid ~= pid then prev = nil end
+  local cur = { pid = pid, pns = {} }
+  local joined = nil
+  for _, m in ipairs(M.members(state, info, now, pid, g.mx, g.my)) do
+    cur.pns[m.pn] = true
+    if joined == nil and not (prev and prev.pns[m.pn]) then joined = m.pn end
+  end
+  state._bbk_seen = cur
+  return joined
+end
+
+-- init.lua, the bbk send (C.BLITZ_BLOCKER_PILL on): on a change (a new
+-- state or the clear), then 3 more times 5 ticks apart (review round 2);
+-- on a 300-tick heartbeat; and (bug fix 2026-12-08) when a member joined
+-- (joined = its player number, M.new_member) while we hold a payload: it
+-- goes out at once (next tick if the chat slot is busy), then 3 more
+-- times like a change. try_send(msg, dest) -> true when sent.
+-- Returns the message sent, or nil.
+function M.tx(state, now, joined, try_send)
+  local _bbk = M.tx_payload(state)
+  if joined ~= nil and _bbk ~= nil then state._bbk_join_send = joined end
+  if _bbk == nil then state._bbk_join_send = nil end
+  local join = state._bbk_join_send
+  local msg
+  if _bbk ~= state._last_bbk_sent then
+    msg = _bbk and ("/info bbk " .. _bbk) or (state._last_bbk_sent and "/info bbk")
+  elseif join
+      or (_bbk and (now - (state._last_bbk_tick or -100000)) >= 300)
+      or ((state._bbk_resend or 0) > 0 and now - (state._last_bbk_tick or 0) >= 5) then
+    msg = _bbk and ("/info bbk " .. _bbk) or "/info bbk"
+  end
+  if msg and try_send(msg, 0) then
+    if _bbk ~= state._last_bbk_sent or join then
+      state._bbk_resend = 3
+    elseif (state._bbk_resend or 0) > 0 then
+      state._bbk_resend = state._bbk_resend - 1
+    end
+    state._bbk_join_send = nil
+    state._last_bbk_sent = _bbk
+    state._last_bbk_tick = now
+    print2(string.format("BLITZ_TX bbk t=%d %s%s", now, msg,
+      join and string.format(" (joined p%d)", join) or ""))
+    return msg
+  end
+  return nil
+end
+
 -- attack.lua, at every GO commit (commit_fire and the early GO en route):
 -- a blocker whose order has not gone out (plan, start) is cancelled.
 -- Review round 3: the early GO en route skipped this; one helper for both.

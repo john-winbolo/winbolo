@@ -5964,9 +5964,6 @@ function Brain.think(info)
     or (state.goal.kind == "defend_pill" and DEFEND_HEAT_STATIONARY_SUBS[state.goal.substate or ""])
     or state.goal.kind == "rescue_lgm"
     or state.goal.kind == "wait_for_lgm"
-    -- C.CAPTURE_PICKUP_FIRST: a capture whose steering meets the builder
-    -- first (steering.capture_pickup_goal) holds beside him on purpose.
-    or state._capture_pickup ~= nil
     -- take_cover parks ON PURPOSE once it reaches the chosen tile; the whole
     -- goal is "stand here instead of there", so stuck detection must not read
     -- the hold as a wedged tank and fire flee_pill.
@@ -12195,17 +12192,29 @@ function Brain.think(info)
     -- is in build_walls (current_shield_wall_tiles gates it). Blitz soldiers read
     -- it to route their engage spot + aim point AROUND our fresh shield walls.
     -- Change-detect + slow heartbeat, same shape as pblk; empty payload clears.
+    -- Bug fix 2026-12-08: a member that joined our blitz take since the last
+    -- tick gets our current bwl and bbk at once, not at the next 300-tick
+    -- heartbeat (blitz_blocker.new_member). A join with walls up keeps a
+    -- pending bwl resend until it goes out. Read with C.BLITZ_BLOCKER_PILL
+    -- on only (knob off = blitz_blocker never runs; MAST / KEEL unchanged).
+    local _bjoin = C.BLITZ_BLOCKER_PILL
+                   and require("blitz_blocker").new_member(state, info, now) or nil
     do
       local _bwl = (state._shield_wall_tiles and #state._shield_wall_tiles > 0)
         and table.concat(state._shield_wall_tiles, ",") or nil
-      if _bwl ~= state._last_bwl_sent
+      if _bjoin and _bwl then state._bwl_join_send = _bjoin end
+      if not _bwl then state._bwl_join_send = nil end
+      if _bwl ~= state._last_bwl_sent or (_bwl and state._bwl_join_send)
          or (_bwl and (now - (state._last_bwl_tick or -100000)) >= 300) then
         local msg = _bwl and ("/info bwl " .. _bwl)
                     or (state._last_bwl_sent and "/info bwl")   -- now empty → clear
         if msg and try_send(msg, 0) then
+          local _jn = state._bwl_join_send
+          state._bwl_join_send = nil
           state._last_bwl_sent = _bwl
           state._last_bwl_tick = now
-          print2(string.format("BLITZ_TX bwl t=%d %s", now, msg))
+          print2(string.format("BLITZ_TX bwl t=%d %s%s", now, msg,
+            _jn and string.format(" (joined p%d)", _jn) or ""))
         end
       end
     end
@@ -12215,26 +12224,10 @@ function Brain.think(info)
     -- + slow heartbeat; empty payload clears it on receivers.
     -- Review round 2 (2026-12-08): a change (a new state or the clear) goes
     -- out 3 more times, 5 ticks apart, so a lost message does not leave an
-    -- ally on the old state until the 300-tick heartbeat.
+    -- ally on the old state until the 300-tick heartbeat. Bug fix
+    -- 2026-12-08: also at once when a member joined (blitz_blocker.tx).
     if C.BLITZ_BLOCKER_PILL then
-      local _bbk = require("blitz_blocker").tx_payload(state)
-      local msg
-      if _bbk ~= state._last_bbk_sent then
-        msg = _bbk and ("/info bbk " .. _bbk) or (state._last_bbk_sent and "/info bbk")
-      elseif (_bbk and (now - (state._last_bbk_tick or -100000)) >= 300)
-          or ((state._bbk_resend or 0) > 0 and now - (state._last_bbk_tick or 0) >= 5) then
-        msg = _bbk and ("/info bbk " .. _bbk) or "/info bbk"
-      end
-      if msg and try_send(msg, 0) then
-        if _bbk ~= state._last_bbk_sent then
-          state._bbk_resend = 3
-        elseif (state._bbk_resend or 0) > 0 then
-          state._bbk_resend = state._bbk_resend - 1
-        end
-        state._last_bbk_sent = _bbk
-        state._last_bbk_tick = now
-        print2(string.format("BLITZ_TX bbk t=%d %s", now, msg))
-      end
+      require("blitz_blocker").tx(state, now, _bjoin, try_send)
     end
 
     -- PT2_CHAIN_CLAIM: a v2 chain claims all of its pills (pt2_claim.lua).
