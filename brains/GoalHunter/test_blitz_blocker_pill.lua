@@ -352,9 +352,13 @@ print("6e. GO with our blocker built: fire from cover, no charge")
 do
   -- One blitz_wait tick with CHARGE NOW: commit_fire runs at once.
   A.advance_pill_eval_chunk = A.advance_pill_eval_chunk or function() return "in_progress" end
-  local function go_tick(knob, built, phase)
-    local k0 = C.BLITZ_BLOCKER_PILL
+  -- enroute: GO on our first blitz_wait tick (early GO en route); else we
+  -- were parked since tick 990. cover_knob: C.BLITZ_COVER_ONLY_AT_STANDOFF
+  -- (nil = the default).
+  local function go_tick(knob, built, phase, enroute, cover_knob)
+    local k0, kc0 = C.BLITZ_BLOCKER_PILL, C.BLITZ_COVER_ONLY_AT_STANDOFF
     C.BLITZ_BLOCKER_PILL = knob
+    if cover_knob ~= nil then C.BLITZ_COVER_ONLY_AT_STANDOFF = cover_knob end
     local state, goal, info = setup_take()
     local world = new_world()
     local tgt = { id = PID, mx = PMX, my = PMY, owner = "hostile", health = 15, anger = 0 }
@@ -369,6 +373,7 @@ do
       goal.aim_wx, goal.aim_wy = math.floor(100.94 * 256), math.floor(100.06 * 256)
     end
     if phase then goal._bbk = { pn = 0, mx = 103, my = 104, phase = phase, pid = PID } end
+    if not enroute then goal._bbk_wait_from, goal._bbk_wait_last = 990, 999 end
     goal.standoff_mx, goal.standoff_my = math.floor(SFX), math.floor(SFY)
     goal._blitz_committed = true   -- update hook idle; GO path only
     goal._charge_now = true
@@ -376,7 +381,7 @@ do
     state._pill_eval_cache, state._pill_eval_progress = {}, {}
     info.direction, info.gunrange = 64, 7
     local ok, err = xpcall(function() return A.update_attack_substate(goal, state, world, info) end, debug.traceback)
-    C.BLITZ_BLOCKER_PILL = k0
+    C.BLITZ_BLOCKER_PILL, C.BLITZ_COVER_ONLY_AT_STANDOFF = k0, kc0
     return goal, ok, err, state, world, info
   end
   local g, ok, err = go_tick(true, true)
@@ -427,6 +432,37 @@ do
   check("GO: blocker being built stays", gb._bbk.phase == "build", gb._bbk.phase)
   local gk = go_tick(false, false, "plan")
   check("knob off: stray planned _bbk untouched at GO", gk._bbk.phase == "plan", gk._bbk.phase)
+  -- C.BLITZ_COVER_ONLY_AT_STANDOFF (Andrew 2026-12-08 (delegated decision,
+  -- review)): an early GO en route (our first blitz_wait tick) charges.
+  check("cover knob is HELM true", C.BLITZ_COVER_ONLY_AT_STANDOFF == true)
+  local ge, oke, erre = go_tick(true, true, nil, true)
+  check("early GO en route: update runs", oke, erre)
+  check("early GO en route: charge, no cover", ge.substate == "charge", ge.substate)
+  check("early GO en route: _is_ppt false", ge._is_ppt == false)
+  check("early GO en route: GO sent", ge._blitz_go == true)
+  check("early GO en route: stay starts now", ge._bbk_wait_from == 1000, ge._bbk_wait_from)
+  local gw = go_tick(true, true, nil, false)
+  check("GO while parked at the setup point: cover",
+        gw.substate == "in_range_position" and gw._is_ppt == true, gw.substate)
+  check("parked: stay kept from tick 990", gw._bbk_wait_from == 990, gw._bbk_wait_from)
+  local go_ = go_tick(true, true, nil, true, false)
+  check("cover knob off, early GO: cover as before",
+        go_.substate == "in_range_position" and go_._is_ppt == true, go_.substate)
+  check("cover knob off: no wait fields", go_._bbk_wait_from == nil and go_._bbk_wait_last == nil)
+  -- A gap of more than 3 ticks since the last blitz_wait tick starts a
+  -- new stay (we left blitz_wait and came back).
+  do
+    local g = {}
+    BB.note_wait(g, 100)
+    check("note_wait: first tick, not parked before", not BB.parked_before(g, 100))
+    BB.note_wait(g, 101)
+    check("note_wait: second tick, parked before", BB.parked_before(g, 101))
+    BB.note_wait(g, 105)
+    check("note_wait: gap 4, new stay", g._bbk_wait_from == 105 and not BB.parked_before(g, 105))
+    BB.note_wait(g, 108)
+    check("note_wait: gap 3, same stay", g._bbk_wait_from == 105 and BB.parked_before(g, 108))
+    check("parked_before: stale (no note this tick) = false", not BB.parked_before(g, 109))
+  end
   -- Blocker phase built, but the pill is gone: no cover, charge.
   local s4, g4 = setup_take()
   g4._bbk = { pn = 0, mx = 103, my = 104, phase = "built", pid = PID }
@@ -604,7 +640,7 @@ do
     return n, bad
   end
   local n, bad = gated("attack.lua")
-  check("attack.lua: 9 calls, all gated", n == 9 and bad == 0, n .. "/" .. bad)
+  check("attack.lua: 10 calls, all gated", n == 10 and bad == 0, n .. "/" .. bad)
   n, bad = gated("init.lua")
   check("init.lua: 4 calls, all gated", n == 4 and bad == 0, n .. "/" .. bad)
 end

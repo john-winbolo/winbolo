@@ -7063,6 +7063,16 @@ M.BLITZ_BLOCKER_TIMEOUT_TICKS = 175    -- Andrew 2026-12-08: 3.5 s
 -- start whose build order did not go out in this many brain ticks
 -- (150 = 3 s; the man stayed out on another job) is cancelled.
 M.BLITZ_BLOCKER_NO_DISPATCH_TICKS = 150  -- Andrew approved 2026-12-08
+-- BLITZ_COVER_ONLY_AT_STANDOFF (Andrew 2026-12-08 (delegated decision,
+-- review), HELM): a member with its blocker pill up fires from cover at GO
+-- (blitz_blocker.fire_from_cover) only when it was already parked in
+-- blitz_wait before the GO tick. A GO on its first blitz_wait tick (it was
+-- still driving in when the set was ready: early GO en route) charges and
+-- fires while driving, as without the blocker. Arena A take 4: the cover
+-- creep (slow drive, stop, aim) took ~177 ticks to the first shot while the
+-- soldier charged alone. blitz_blocker.lua. Log: BLITZ_BLOCKER ... why=
+-- cover_skip_en_route. Off (MAST, KEEL) = fire from cover at every GO.
+M.BLITZ_COVER_ONLY_AT_STANDOFF = true  -- Andrew 2026-12-08
 -- BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM): a blitz soldier
 -- that is committed commits its negotiated spot from its own solo take's
 -- build substates too (gather_trees, detree, build_walls), not only from
@@ -10001,6 +10011,9 @@ M.PRESETS = {
     -- 2026-12-07 (Andrew): no blocker pill in a blitz (BLITZ_BLOCKER_PILL
     -- comment).
     BLITZ_BLOCKER_PILL = false,
+    -- 2026-12-08 (Andrew): fire from cover at every GO
+    -- (BLITZ_COVER_ONLY_AT_STANDOFF comment).
+    BLITZ_COVER_ONLY_AT_STANDOFF = false,
     -- 2026-12-08 (Andrew): a committed soldier stays in its solo build
     -- substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD comment).
     BLITZ_SOLDIER_SKIP_SOLO_BUILD = false,
@@ -11310,6 +11323,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-07, Andrew): 2.2.1 built no blocker pill in
   -- a blitz (BLITZ_BLOCKER_PILL comment).
   BLITZ_BLOCKER_PILL                = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no blocker pill, so
+  -- no cover rule (BLITZ_COVER_ONLY_AT_STANDOFF comment).
+  BLITZ_COVER_ONLY_AT_STANDOFF      = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 a committed soldier
   -- stayed in its solo build substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD).
   BLITZ_SOLDIER_SKIP_SOLO_BUILD     = false,

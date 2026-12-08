@@ -8829,6 +8829,12 @@ local function update_attack_substate_body(goal, state, world, info)
   -- ══════════════════════════════════════════════════════════════════
   if goal.substate == "blitz_wait" then
     state.squad_blitz_in_position = true
+    -- C.BLITZ_COVER_ONLY_AT_STANDOFF (Andrew 2026-12-08 (delegated decision,
+    -- review)): note the first tick of this blitz_wait stay. Fire from cover
+    -- at GO needs a stay that began before the GO tick.
+    if C.BLITZ_BLOCKER_PILL and C.BLITZ_COVER_ONLY_AT_STANDOFF then
+      require("blitz_blocker").note_wait(goal, now)
+    end
     -- "Aimed" gate for our readiness report: we only tell the commander we're
     -- ready (rdy=1, broadcast in init.lua) once we're not just in position but
     -- actually FACING the pill within SQUAD_BLITZ_AIM_TOL brad. The blitz_wait
