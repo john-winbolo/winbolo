@@ -6996,7 +6996,8 @@ M.BLITZ_MIN_READY_TO_CHARGE = 2  -- (used with BLITZ_ABORT_BUILD_ON_READY) DEFAU
 -- to its own standoff, off its own shot and off the other members' charge
 -- and drive lines, and off their aims (an ally may move to another corner
 -- or the centre within SQUAD_BLITZ_AIM_TOL). The build starts when the last
--- member's ETA <= man walk + LGM_BUILD_TIME (last ourselves = on arrival).
+-- member's ETA <= man walk + LGM_BUILD_TIME (last ourselves: our own ETA,
+-- so the man leaves while our tank still drives in; Andrew 2026-12-08).
 -- The square goes out as "/info bbk <pill> <mx> <my> <st>"; allies re-aim
 -- around it. The commander holds GO while a blocker is starting or building
 -- (or planned and still buildable in the time left), up to
@@ -7007,13 +7008,23 @@ M.BLITZ_MIN_READY_TO_CHARGE = 2  -- (used with BLITZ_ABORT_BUILD_ON_READY) DEFAU
 -- none of this runs: no state, no logs, no messages.
 M.BLITZ_BLOCKER_PILL = true            -- Andrew 2026-12-07
 -- BLITZ_BLOCKER_TIMEOUT_TICKS (Andrew, 2026-12-07): the longest the
--- commander holds GO for a blocker pill, in brain ticks (100 = 2 s),
+-- commander holds GO for a blocker pill, in brain ticks (50 = 1 s),
 -- counted from its first GO verdict (all other members ready).
-M.BLITZ_BLOCKER_TIMEOUT_TICKS = 100    -- Andrew 2026-12-07
+-- Was 100 (2 s): a man walk + build of 144-167 ticks never fit it.
+M.BLITZ_BLOCKER_TIMEOUT_TICKS = 175    -- Andrew 2026-12-08: 3.5 s
 -- BLITZ_BLOCKER_NO_DISPATCH_TICKS (Andrew, 2026-12-08): a blocker in phase
 -- start whose build order did not go out in this many brain ticks
 -- (150 = 3 s; the man stayed out on another job) is cancelled.
 M.BLITZ_BLOCKER_NO_DISPATCH_TICKS = 150  -- Andrew approved 2026-12-08
+-- BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM): a blitz soldier
+-- that is committed commits its negotiated spot from its own solo take's
+-- build substates too (gather_trees, detree, build_walls), not only from
+-- plan_position / approach, and goes straight to the blitz. Before, a
+-- soldier that entered gather_trees while it negotiated stalled there until
+-- the 250-tick no-progress exit (arena A job 4). attack.lua
+-- blitz_soldier_precommit_sub. Log: BLITZ_SOLDIER_SKIP_SOLO_BUILD.
+-- Off (MAST, KEEL) = plan_position and approach only, as before.
+M.BLITZ_SOLDIER_SKIP_SOLO_BUILD = true  -- Andrew 2026-12-08
 -- INFO_EXTRA_KEEP_HANDSHAKE (Andrew 2026-12-08, HELM): an ally key that
 -- arrives on its own verb (set_handshake in ally_state.lua: brj, bac, pblk,
 -- bwl) is not evicted by that ally's next "/info extra", which carries only
@@ -9943,6 +9954,9 @@ M.PRESETS = {
     -- 2026-12-07 (Andrew): no blocker pill in a blitz (BLITZ_BLOCKER_PILL
     -- comment).
     BLITZ_BLOCKER_PILL = false,
+    -- 2026-12-08 (Andrew): a committed soldier stays in its solo build
+    -- substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD comment).
+    BLITZ_SOLDIER_SKIP_SOLO_BUILD = false,
     -- 2026-12-08 (Andrew): an ally's /info extra evicts its handshake keys,
     -- as before (INFO_EXTRA_KEEP_HANDSHAKE comment).
     INFO_EXTRA_KEEP_HANDSHAKE = false,
@@ -11242,6 +11256,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-07, Andrew): 2.2.1 built no blocker pill in
   -- a blitz (BLITZ_BLOCKER_PILL comment).
   BLITZ_BLOCKER_PILL                = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 a committed soldier
+  -- stayed in its solo build substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD).
+  BLITZ_SOLDIER_SKIP_SOLO_BUILD     = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 an ally's /info extra
   -- evicted its handshake keys (INFO_EXTRA_KEEP_HANDSHAKE comment).
   INFO_EXTRA_KEEP_HANDSHAKE         = false,

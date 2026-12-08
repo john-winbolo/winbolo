@@ -38,6 +38,7 @@ local MAX_TANKS = 16
 -- clear message (a stopped reject/accept leaves only by this age-out);
 -- pblk/bwl have a clear message and a 300-tick heartbeat (two beats +
 -- slack). A key not listed here evicts as before.
+-- Andrew approved 2026-12-08
 local HS_KEEP_TICKS = { brj = 25, bac = 25, pblk = 650, bwl = 650 }
 M.HS_KEEP_TICKS = HS_KEEP_TICKS   -- unit tests
 M.MAX_TANKS = MAX_TANKS

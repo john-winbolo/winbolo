@@ -6086,6 +6086,23 @@ end
 -- pill) via the shared `approach` substate, exactly like a regular non-PPT
 -- take — NOT the standoff tile itself. Returns true on commit, false if no
 -- spot could be resolved (caller falls back to a normal plan_position take).
+-- Substates a blitz SOLDIER commits its negotiated spot from: plan_position
+-- and approach. C.BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM):
+-- also from its own solo take's build substates (gather_trees, detree,
+-- build_walls). A soldier on the blitz pill plans its own take while it
+-- negotiates and can enter gather_trees; once committed, the commit never ran
+-- from there and it stalled until the 250-tick no-progress exit (arena A job
+-- 4, bot1: gather_trees t=3560, bac t=3561, BLITZ_COMMIT only t=3812).
+-- Off = plan_position and approach only.
+function M.blitz_soldier_precommit_sub(sub)
+  if sub == "plan_position" or sub == "approach" then return true end
+  if C.BLITZ_SOLDIER_SKIP_SOLO_BUILD
+     and (sub == "gather_trees" or sub == "detree" or sub == "build_walls") then
+    return true
+  end
+  return false
+end
+
 local function blitz_commit_negotiated(goal, state, world, info, pmx, pmy)
   local smx, smy = state.squad_blitz_engage_mx, state.squad_blitz_engage_my
   -- No negotiated engage spot (the ellipse scan produced none) → DO NOT commit a
@@ -7069,9 +7086,20 @@ local function update_attack_substate_body(goal, state, world, info)
       -- approach (picking a spot that clashes with the commander, since both use
       -- the same scorer) BEFORE the squad layer marks it committed. Re-committing
       -- here overrides that self-scan with the negotiated spot once committed.
-      local in_precommit = goal.substate == "plan_position" or goal.substate == "approach"
+      local in_precommit = M.blitz_soldier_precommit_sub(goal.substate)
       if in_precommit and not goal._blitz_started then
         goal._blitz_started = true
+        -- C.BLITZ_SOLDIER_SKIP_SOLO_BUILD: leaving our own solo build
+        -- substate for the blitz; drop its per-substate timers and list.
+        if goal.substate ~= "plan_position" and goal.substate ~= "approach" then
+          print2(string.format("BLITZ_SOLDIER_SKIP_SOLO_BUILD t=%d pill=#%s sub=%s -> blitz commit",
+            now, tostring(goal.target_id), tostring(goal.substate)))
+          goal._trees_for_walls      = nil
+          goal._gather_start         = nil
+          goal._gather_last_progress = nil
+          goal._gather_last_trees    = nil
+          goal._wall_build_list      = nil
+        end
         if not blitz_commit_negotiated(goal, state, world, info, pmx, pmy) then
           -- No negotiated/derivable spot yet — retry the commit next tick.
           goal._blitz_started = nil

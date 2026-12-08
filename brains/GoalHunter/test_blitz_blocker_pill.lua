@@ -8,7 +8,8 @@
 --   3. an ally re-aim within SQUAD_BLITZ_AIM_TOL is allowed, beyond it the
 --      square is rejected;
 --   4. the closer square wins;
---   5. timing: start when ETA_last <= man + build; last ourselves = wait;
+--   5. timing: start when ETA_last <= man + build (our own ETA too);
+--   5b. option A: the man leaves while we drive in; not too early; no_time;
 --   6. GO hold, then built;
 --   6g. no plan / cancel when the blocker can never be built (man dead,
 --      in a boat, no pill, trees below cost); man out on a job = plan stays;
@@ -82,7 +83,10 @@ end
 -- ── 0. Knobs ─────────────────────────────────────────────────────────────
 print("knobs")
 check("BLITZ_BLOCKER_PILL default true (HELM)", C.BLITZ_BLOCKER_PILL == true)
-check("BLITZ_BLOCKER_TIMEOUT_TICKS = 100", C.BLITZ_BLOCKER_TIMEOUT_TICKS == 100)
+check("BLITZ_BLOCKER_TIMEOUT_TICKS = 175 (3.5 s)", C.BLITZ_BLOCKER_TIMEOUT_TICKS == 175)
+-- The GO-hold cases below were written for a 100-tick hold; pin it so
+-- their tick numbers stay exact (section 7 also checks 175).
+C.BLITZ_BLOCKER_TIMEOUT_TICKS = 100
 check("BLITZ_BLOCKER_NO_DISPATCH_TICKS = 150", C.BLITZ_BLOCKER_NO_DISPATCH_TICKS == 150)
 check("PRESETS.mast BLITZ_BLOCKER_PILL = false", C.PRESETS.mast.BLITZ_BLOCKER_PILL == false)
 check("PRESETS.keel BLITZ_BLOCKER_PILL = false", C.PRESETS.keel.BLITZ_BLOCKER_PILL == false)
@@ -236,7 +240,7 @@ do
   check("ETA_last 30 <= 52, we are not last: start", v == "start", v)
   local self_last
   v, last, self_last = BB.start_verdict(60, { 0, 5 }, 32, 20)
-  check("we are last: wait for arrival", v == "wait" and self_last == true, v)
+  check("we are last, too far: wait", v == "wait" and self_last == true, v)
   v, last, self_last = BB.start_verdict(0, { 0, 0 }, 32, 20)
   check("we arrived last: start", v == "start" and self_last == false, v)
 end
@@ -560,6 +564,15 @@ do
   comms.process_message(1, "/info bbk 5 96 103 b", 1000, s2)
   s2.tank_dead_at[1] = 1001
   check("dead ally's blocker does not hold", BB.go_hold(s2, world, i2, g2, PMX, PMY, 1002) == false)
+  -- The default (175, Andrew 2026-12-08: 3.5 s).
+  local t0 = C.BLITZ_BLOCKER_TIMEOUT_TICKS
+  C.BLITZ_BLOCKER_TIMEOUT_TICKS = 175
+  local s3, g3, i3 = setup_take()
+  comms.process_message(1, "/info bbk 5 96 103 b", 1000, s3)
+  check("175: held at first GO", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1000) == true)
+  check("175: held at +174", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1174) == true)
+  check("175: released at +175", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1175) == false)
+  C.BLITZ_BLOCKER_TIMEOUT_TICKS = t0
 end
 
 -- ── 8. Knob off ──────────────────────────────────────────────────────────
@@ -961,6 +974,75 @@ do
   g9._bbk.phase = "build"
   BB.on_commit(g9, { player_number = 0 }, 1000)
   check("on_commit: build kept", g9._bbk.phase == "build")
+end
+
+print("5b. option A: the man leaves while our tank still drives in")
+do
+  -- We are last (the ally is parked, rdy=1). Our tank drives along the
+  -- standoff ray to the setup point; grass speed (speed 0 = 12), man on
+  -- road at 16.
+  local SETX, SETY = BB.setup_point(PMX, PMY, SFX, SFY)
+  local ux, uy = SETX - (PMX + 0.5), SETY - (PMY + 0.5)
+  local ul = math.sqrt(ux * ux + uy * uy)
+  ux, uy = ux / ul, uy / ul
+  local function at(d)
+    local state, goal, info = setup_take()
+    goal.substate = "approach"
+    goal.approach_fx, goal.approach_fy = SETX, SETY
+    info.carried_pills = 1
+    info.tankx = math.floor((SETX + ux * d) * 256)
+    info.tanky = math.floor((SETY + uy * d) * 256)
+    return state, goal, info
+  end
+  -- 2 tiles out: our ETA <= man + build: start now, en route.
+  local state, goal, info = at(2)
+  local world = new_world()
+  BB.update(state, world, info, goal, PMX, PMY, 1000)
+  local bk = goal._bbk
+  check("2 tiles out: square picked", bk and bk.mx ~= nil, bk and bk.phase)
+  check("2 tiles out: start en route", bk and bk.phase == "start" and bk.last_log == "start|en_route",
+        bk and bk.last_log)
+  check("2 tiles out: eta_last <= man + build", bk and bk.eta_last <= bk.man + C.LGM_BUILD_TIME,
+        bk and string.format("eta=%s man=%s", tostring(bk.eta_last), tostring(bk.man)))
+  local cmd = BB.build_cmd(state, world, info, 1000, nil)
+  check("2 tiles out: PBOX order goes out while driving",
+        cmd and cmd.action == BUILDMODE_PBOX and cmd.x == bk.mx and cmd.y == bk.my)
+  -- 30 tiles out: too early, wait (self_last).
+  local s2, g2, i2 = at(30)
+  BB.update(s2, world, i2, g2, PMX, PMY, 1000)
+  local b2 = g2._bbk
+  check("30 tiles out: plan, not started", b2 and b2.phase == "plan", b2 and b2.phase)
+  check("30 tiles out: logged wait self_last", b2 and b2.last_log == "wait|self_last", b2 and b2.last_log)
+  check("30 tiles out: eta_last > man + build", b2 and b2.eta_last > b2.man + C.LGM_BUILD_TIME,
+        b2 and string.format("eta=%s man=%s", tostring(b2.eta_last), tostring(b2.man)))
+  -- Drive in tile by tile: the first start comes with eta_last <= man + build
+  -- and our tank still short of the setup point.
+  local started_d
+  for d = 29, 0, -1 do
+    local tx, ty = SETX + ux * d, SETY + uy * d
+    i2.tankx, i2.tanky = math.floor(tx * 256), math.floor(ty * 256)
+    b2.pick_tick = -1000
+    BB.update(s2, world, i2, g2, PMX, PMY, 2000 + (29 - d) * 30)
+    if b2.phase == "start" then started_d = d; break end
+  end
+  check("driving in: starts before arrival", started_d ~= nil and started_d > 0, started_d)
+  check("driving in: not too early (eta_last <= man + build)",
+        b2.phase == "start" and b2.eta_last <= b2.man + C.LGM_BUILD_TIME,
+        string.format("eta=%s man=%s", tostring(b2.eta_last), tostring(b2.man)))
+  -- One tile further out it was still a wait.
+  local s4, g4, i4 = at((started_d or 0) + 1)
+  BB.update(s4, world, i4, g4, PMX, PMY, 1000)
+  check("one tile further out: still wait", g4._bbk and g4._bbk.phase == "plan", g4._bbk and g4._bbk.phase)
+  -- no_time still works: hold over (0 left), start on arrival = cancel.
+  local s3, g3, i3 = setup_take()
+  i3.carried_pills = 1
+  g3._bbk_hold_over = true
+  BB.update(s3, world, i3, g3, PMX, PMY, 1000)
+  check("no hold left: cancelled why=no_time", g3._bbk and g3._bbk.phase == "cancel"
+        and (g3._bbk.last_log or ""):find("^cancel|no_time") ~= nil, g3._bbk and g3._bbk.last_log)
+  -- start_verdict: last ourselves, close enough = start (was wait).
+  local v, _, self_last = BB.start_verdict(50, { 0, 5 }, 32, 20)
+  check("last ourselves, 50 <= 52: start en route", v == "start" and self_last == true, v)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
