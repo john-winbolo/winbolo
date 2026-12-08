@@ -6098,6 +6098,15 @@ int run_scene3d_handover(void);
 /* The 3D view's picture kept after the player's own tank dies, before its
  * black fades in (test_scene3d_death_hold.c). */
 int run_scene3d_death_hold(void);
+/* The marks the 3D view draws by the classic view's and the full screen
+ * map's rules: the build square, the notices, the respawn ring and its
+ * ground, the item border and the voice glyph (test_scene3d_marks.c). */
+int run_scene3d_marks_build_square(void);
+int run_scene3d_marks_notice(void);
+int run_scene3d_marks_respawn(void);
+int run_scene3d_marks_ground_ring(void);
+int run_scene3d_marks_item_border(void);
+int run_scene3d_marks_voice_glyph(void);
 /* The game's 3D view is black, not an empty sky, until the player has seen
  * some of the map (test_scene3d_nothing_seen.c). */
 int run_scene3d_view_nothing_seen(void);

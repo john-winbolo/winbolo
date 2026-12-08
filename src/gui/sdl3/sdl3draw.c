@@ -73,6 +73,8 @@
 #include "scene3d/scene3d_prep.h"
 #include "scene3d/scene3d_models.h"  /* scene3dTankPictureCompose */
 #include "scene3d/scene3d_palette.h" /* SCENE3D_PAL_TANK_FLAG_BACKING */
+#include "scene3d/scene3d_marks.h"   /* the classic view's notices, the ring's ground */
+#include "overview_marks.h"          /* the respawn ring and the item border */
 #include "flags.h"                   /* flagsRasterize */
 #endif
 #include "gpu_renderer.h"
@@ -329,6 +331,8 @@ static int           gScene3dHoverX     = -1;
 /* The change to the full screen map (sdl3DrawSetScene3dHandover). */
 static Scene3dHandover gScene3dHandover = { 0.0f, 0 };
 static int           gScene3dHoverY     = -1;
+/* Whether that square is drawn faint (sdl3DrawSetScene3dHoverFaint). */
+static bool          gScene3dHoverFaint = FALSE;
 /* Whether a 3D scene has been drawn from the snapshot since the corner map
    last took it (sdl3DrawScene3dTakeSnapshot). */
 static bool          gScene3dSnapDrawn  = FALSE;
@@ -364,6 +368,12 @@ static bool               gOverviewPrepDrawHud  = FALSE;
    has nothing left to ask it. */
 static char               gOverviewPrepLabel[128];
 static bool               gOverviewPrepHaveLabel = FALSE;
+#if defined(WINBOLO_SCENE3D)
+/* Whether the 3D picture carries the classic view's start delay countdown this
+   frame, and the start delay it counts, read in the first half. */
+static Scene3dNotice      gOverviewPrepNotice = SCENE3D_NOTICE_NONE;
+static int32_t            gOverviewPrepStartDelay = 0;
+#endif
 /* Whether the microphone indicator belongs on this frame and what it should
    say, read from the voice module by the first half for the same reason. */
 static bool               gOverviewPrepVoiceWanted       = FALSE;
@@ -641,6 +651,10 @@ static TTF_Font    *gFallbackFontTiny  = NULL;
    Tank-label cache (gLabelTex/gLabelStr) moved to sdl3draw_status.c. */
 static int          gCurrentEdgeX = 0;
 static int          gCurrentEdgeY = 0;
+
+/* The words the classic view's start delay countdown is written in, which the
+   3D view's copy of it uses as well. */
+#define SDL3DRAW_START_DELAY_TEXT "Game Starts in %ld"
 
 /* The player's own tank's armour and the full armour, set by
    sdl3DrawSetOwnArmour, as one number so the two are read together from
@@ -2459,9 +2473,27 @@ void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY) {
 #if defined(WINBOLO_SCENE3D)
   gScene3dHoverX = mapX;
   gScene3dHoverY = mapY;
+  /* Solid unless the caller says otherwise after this. */
+  gScene3dHoverFaint = FALSE;
 #else
   (void)mapX;
   (void)mapY;
+#endif
+}
+
+bool sdl3DrawScene3dBlackedOut(void) {
+#if defined(WINBOLO_SCENE3D)
+  return gOverviewPrepNotice == SCENE3D_NOTICE_START_DELAY;
+#else
+  return false;
+#endif
+}
+
+void sdl3DrawSetScene3dHoverFaint(bool faint) {
+#if defined(WINBOLO_SCENE3D)
+  gScene3dHoverFaint = faint;
+#else
+  (void)faint;
 #endif
 }
 
@@ -3348,6 +3380,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   } else {
     scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   }
+  scene3dViewSetHoverFaint(gScene3dView, gScene3dHoverFaint);
   scene3dViewSetPaused(gScene3dView, gScene3dPaused);
   SDL_Texture *scene =
       scene3dViewRender(gScene3dView, gOverviewSnapshot,
@@ -3630,6 +3663,213 @@ static void scene3dDrawDeathBlackout(const SDL_FRect *dest) {
   SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, alpha);
   SDL_RenderFillRect(gRenderer, dest);
   SDL_SetRenderDrawBlendMode(gRenderer, was);
+}
+
+/* The yellow frame round the picture while an item view is on, as the full
+   screen map draws it round its own (overviewItemBorderRuns): it says one is
+   on, and the caption along the bottom says which. */
+static void scene3dDrawItemViewBorder(const SDL_FRect *dest) {
+  SDL_FRect runs[4];
+  int n = overviewItemBorderRuns(dest->x, dest->y, (int)dest->w, (int)dest->h,
+                                 runs);
+  if (n == 0) return;
+  SDL_SetRenderDrawColor(gRenderer, OVERVIEW_MARK_RED, OVERVIEW_MARK_GREEN,
+                         OVERVIEW_MARK_BLUE, 255);
+  SDL_RenderFillRects(gRenderer, runs, n);
+}
+
+/* The 3D view's own run of the respawn clock (overview_marks.h). */
+static OverviewRespawnClock gScene3dRespawn;
+
+/* The 3D view's projection of the ground, in the form scene3dMarksGroundRing
+   takes. */
+static bool scene3dMarksProjectGround(const void *ctx, float mapX, float mapY,
+                                      float *sx, float *sy) {
+  return scene3dViewProject((const Scene3dView *)ctx, mapX, mapY, 0.0f, sx, sy);
+}
+
+/* Points round a respawn ring or spotlight edge. */
+#define SCENE3D_RESPAWN_POINTS 96
+
+/* A band between two rings of points going round a middle on the picture,
+   one alpha at the inner ring and another at the outer, as triangles in one
+   colour: ringBandDraw's band, laid on the ground's rings rather than on
+   circles. */
+static void scene3dDrawRingBand(const float (*inner)[2], const float (*outer)[2],
+                                int count, Uint8 red, Uint8 green, Uint8 blue,
+                                Uint8 innerAlpha, Uint8 outerAlpha) {
+  SDL_Vertex verts[SCENE3D_RESPAWN_POINTS * 2];
+  int idx[SCENE3D_RESPAWN_POINTS * 6];
+  SDL_FColor ci = { red / 255.0f, green / 255.0f, blue / 255.0f,
+                    innerAlpha / 255.0f };
+  SDL_FColor co = { red / 255.0f, green / 255.0f, blue / 255.0f,
+                    outerAlpha / 255.0f };
+  if (count < 3 || count > SCENE3D_RESPAWN_POINTS) return;
+  for (int i = 0; i < count; i++) {
+    verts[i * 2].position.x = inner[i][0];
+    verts[i * 2].position.y = inner[i][1];
+    verts[i * 2].color = ci;
+    verts[i * 2 + 1].position.x = outer[i][0];
+    verts[i * 2 + 1].position.y = outer[i][1];
+    verts[i * 2 + 1].color = co;
+    verts[i * 2].tex_coord.x = verts[i * 2].tex_coord.y = 0.0f;
+    verts[i * 2 + 1].tex_coord.x = verts[i * 2 + 1].tex_coord.y = 0.0f;
+    int j = (i + 1) % count;
+    idx[i * 6 + 0] = i * 2;
+    idx[i * 6 + 1] = i * 2 + 1;
+    idx[i * 6 + 2] = j * 2 + 1;
+    idx[i * 6 + 3] = i * 2;
+    idx[i * 6 + 4] = j * 2 + 1;
+    idx[i * 6 + 5] = j * 2;
+  }
+  SDL_RenderGeometry(gRenderer, NULL, verts, count * 2, idx, count * 6);
+}
+
+/* Each point of a ring moved `by` pixels along the line from (cx, cy)
+   through it: out for more than 0, in for less. */
+static void scene3dRingPush(const float (*in)[2], float (*out)[2], int count,
+                            float cx, float cy, float by) {
+  for (int i = 0; i < count; i++) {
+    float dx = in[i][0] - cx, dy = in[i][1] - cy;
+    float len = SDL_sqrtf(dx * dx + dy * dy);
+    if (len < 1e-3f) {
+      out[i][0] = in[i][0];
+      out[i][1] = in[i][1];
+      continue;
+    }
+    out[i][0] = in[i][0] + dx / len * by;
+    out[i][1] = in[i][1] + dy / len * by;
+  }
+}
+
+/* The full screen map's answer to a respawn over the 3D picture, which has
+   been blitted to dest: on the frame the tank is back the picture goes dark
+   but for a soft-edged disc round it, the light spreads, and a yellow ring
+   closes onto the tank over the half second after (overview_marks.h). The
+   disc and the ring lie on the ground round the tank, so a camera looking
+   along the ground sees them as the ground's own circles; their sizes are
+   the map's, in squares. Drawn under the HUD panels, which are not dimmed,
+   as on the map. The clock is stepped on every frame the 3D picture is up;
+   draw false steps it and draws nothing. */
+static void scene3dDrawRespawn(const SDL_FRect *dest, bool draw) {
+  Uint64 now = SDL_GetTicks();
+  Uint64 elapsed = 0;
+  float tankX = 0.0f, tankY = 0.0f;
+  float cx = 0.0f, cy = 0.0f;
+  overviewRespawnClockStep(&gScene3dRespawn,
+                           overviewSnapshotTankAlive(gOverviewSnapshot), now);
+  if (!overviewRespawnClockElapsed(&gScene3dRespawn, now, &elapsed) || !draw ||
+      gScene3dView == NULL) {
+    return;
+  }
+  /* The tank where the picture has it, which moves smoothly between the
+     game's steps; the game's own position where the picture has none. Gone
+     means there is nothing to mark. */
+  if (!overviewSnapshotTankPos(gOverviewSnapshot, &tankX, &tankY)) return;
+  {
+    const Scene3dViewTank *tanks = scene3dViewTanks(gScene3dView);
+    int n = scene3dViewTankCount(gScene3dView);
+    for (int i = 0; tanks != NULL && i < n; i++) {
+      if (tanks[i].relation == SCENE3D_VIEW_TANK_SELF) {
+        tankX = tanks[i].mapX;
+        tankY = tanks[i].mapY;
+        break;
+      }
+    }
+  }
+  if (!scene3dViewProject(gScene3dView, tankX, tankY, 0.0f, &cx, &cy)) return;
+
+  SDL_Rect clip, oldClip;
+  bool hadClip = SDL_RenderClipEnabled(gRenderer);
+  SDL_GetRenderClipRect(gRenderer, &oldClip);
+  clip.x = (int)dest->x;
+  clip.y = (int)dest->y;
+  clip.w = (int)dest->w;
+  clip.h = (int)dest->h;
+  SDL_SetRenderClipRect(gRenderer, &clip);
+  SDL_BlendMode was = SDL_BLENDMODE_NONE;
+  SDL_GetRenderDrawBlendMode(gRenderer, &was);
+  SDL_SetRenderDrawBlendMode(gRenderer, SDL_BLENDMODE_BLEND);
+
+  static float hole[SCENE3D_RESPAWN_POINTS][2];
+  static float edge[SCENE3D_RESPAWN_POINTS][2];
+  static float outer[SCENE3D_RESPAWN_POINTS][2];
+  const int count = SCENE3D_RESPAWN_POINTS;
+  float ox = dest->x, oy = dest->y;
+  float pcx = ox + cx, pcy = oy + cy;
+
+  /* The dark first, so the ring is drawn into the light it leaves rather
+     than through it: clear inside the disc, a band out to the full dim, and
+     the full dim beyond it out past every corner of the picture. */
+  Uint8 alpha = 0;
+  float holeSq = 0.0f, featherSq = 0.0f;
+  if (overviewRespawnDimAt(elapsed, &alpha, &holeSq, &featherSq) &&
+      scene3dMarksGroundRing(scene3dMarksProjectGround, gScene3dView, tankX,
+                             tankY, holeSq, count, hole) &&
+      scene3dMarksGroundRing(scene3dMarksProjectGround, gScene3dView, tankX,
+                             tankY, holeSq + featherSq, count, edge)) {
+    float reach = (dest->w + dest->h) * 2.0f;
+    for (int i = 0; i < count; i++) {
+      hole[i][0] += ox; hole[i][1] += oy;
+      edge[i][0] += ox; edge[i][1] += oy;
+    }
+    scene3dRingPush((const float (*)[2])edge, outer, count, pcx, pcy, reach);
+    scene3dDrawRingBand((const float (*)[2])hole, (const float (*)[2])edge,
+                        count, 0, 0, 0, 0, alpha);
+    scene3dDrawRingBand((const float (*)[2])edge, (const float (*)[2])outer,
+                        count, 0, 0, 0, alpha, alpha);
+  }
+
+  /* The close and the pulse, from the shared curve, at one alpha across a
+     band the full screen map's weight wide, so it fades flat. */
+  const RingAnim ring = overviewRespawnRingAnim();
+  float radiusSq = OVERVIEW_RESPAWN_RING_END_SQ;
+  float fade = 1.0f;
+  ringAnimAt(&ring, elapsed, &radiusSq, &fade);
+  Uint8 ringAlpha = (Uint8)(255.0f * fade);
+  if (scene3dMarksGroundRing(scene3dMarksProjectGround, gScene3dView, tankX,
+                             tankY, radiusSq, count, hole)) {
+    for (int i = 0; i < count; i++) {
+      hole[i][0] += ox; hole[i][1] += oy;
+    }
+    scene3dRingPush((const float (*)[2])hole, edge, count, pcx, pcy,
+                    -OVERVIEW_RESPAWN_RING_WEIGHT * 0.5f);
+    scene3dRingPush((const float (*)[2])hole, outer, count, pcx, pcy,
+                    OVERVIEW_RESPAWN_RING_WEIGHT * 0.5f);
+    scene3dDrawRingBand((const float (*)[2])edge, (const float (*)[2])outer,
+                        count, OVERVIEW_MARK_RED, OVERVIEW_MARK_GREEN,
+                        OVERVIEW_MARK_BLUE, ringAlpha, ringAlpha);
+  }
+
+  SDL_SetRenderDrawBlendMode(gRenderer, was);
+  SDL_SetRenderClipRect(gRenderer, hadClip ? &oldClip : NULL);
+}
+
+/* The classic view's start delay countdown over the 3D picture, which has
+   been blitted to dest, on the terms the classic view shows it
+   (scene3dMarksNotice, read in the first half): the picture blacked out with
+   the seconds left in the middle of it. In the same face, grey and words as
+   the classic view's. Under the HUD panels, which the classic view's game
+   area leaves out too. */
+static void scene3dDrawNotice(const SDL_FRect *dest) {
+  SDL_Color white = {200, 200, 200, 255};
+  char str[64];
+  if (gOverviewPrepNotice != SCENE3D_NOTICE_START_DELAY || gFontMsg == NULL) {
+    return;
+  }
+  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
+  SDL_RenderFillRect(gRenderer, dest);
+  snprintf(str, sizeof(str), SDL3DRAW_START_DELAY_TEXT,
+           scene3dMarksStartSeconds(gOverviewPrepStartDelay,
+                                    GAME_NUMGAMETICKS_SEC));
+  int textW = 0, textH = 0;
+  SDL_Texture *tex = sdl3DrawStatusTextTexture(gFontMsg, str, white, &textW,
+                                               &textH);
+  if (tex == NULL) return;
+  SDL_FRect d = { SDL_floorf(dest->x + (dest->w - (float)textW) * 0.5f),
+                  SDL_floorf(dest->y + (dest->h - (float)textH) * 0.5f),
+                  (float)textW, (float)textH };
+  SDL_RenderTexture(gRenderer, tex, NULL, &d);
 }
 
 static void scene3dDestroyView(void) {
@@ -4913,6 +5153,14 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
       sdl3DrawGetItemViewLabel(cs, gOverviewPrepLabel,
                                sizeof(gOverviewPrepLabel));
 
+#if defined(WINBOLO_SCENE3D)
+  /* The classic view's start delay countdown, on the terms it shows it: read
+     here, as the rest of the frame's sim reads are, for the 3D picture to
+     carry. */
+  gOverviewPrepStartDelay = clientSimGetGmeStartDelay(cs);
+  gOverviewPrepNotice = scene3dMarksNotice(gOverviewPrepStartDelay);
+#endif
+
   gOverviewPrepVoiceWanted       = voiceWanted;
   gOverviewPrepVoiceMuted        = voiceMuted;
   gOverviewPrepVoiceTransmitting = voiceTransmitting;
@@ -5056,8 +5304,24 @@ void sdl3DrawFlushOverviewInWindow(void) {
       if (!gScene3dPhoto.on) {
         scene3dDrawPings(&dest);
         scene3dDrawScnMarkers(&dest);
+        /* Before the blackout, so a death takes it down with the rest of
+           the picture, as on the full screen map. */
+        if (overviewSnapshotInItemView(gOverviewSnapshot)) {
+          scene3dDrawItemViewBorder(&dest);
+        }
       }
       scene3dDrawDeathBlackout(&dest);
+      /* The way back out of a death, after the blackout as on the full
+         screen map: the two are ends of the same edge. */
+      scene3dDrawRespawn(&dest, !gScene3dPhoto.on);
+      if (!gScene3dPhoto.on) {
+        scene3dDrawNotice(&dest);
+      }
+    } else {
+      /* A frame with no 3D picture of the game breaks the run of frames the
+         respawn is told from: the next one starts afresh, so a tank that
+         came back while the picture was elsewhere is not met with a ring. */
+      SDL_zero(gScene3dRespawn);
     }
     if (mapOverTex != NULL) {
       scene3dViewCrossFade(gRenderer, mapOverTex, &dest, mapOverShare);
@@ -5522,7 +5786,7 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
       if (gFontMsg) {
         char str[64];
         long secs = srtDelay / GAME_NUMGAMETICKS_SEC;
-        snprintf(str, sizeof(str), "Game Starts in %ld", secs);
+        snprintf(str, sizeof(str), SDL3DRAW_START_DELAY_TEXT, secs);
         SDL_Color white = {200, 200, 200, 255};
         int textW = 0;
         int textH = 0;
@@ -6925,6 +7189,8 @@ void sdl3DrawNewGame(buildSelect value) {
 #if defined(WINBOLO_SCENE3D)
   /* The 3D view keeps its meshes of the last game's ground the same way. */
   scene3dViewReset(gScene3dView);
+  /* And its respawn clock the tank's last state. */
+  SDL_zero(gScene3dRespawn);
 #endif
   /* Its copy of the map memory goes with it. The copy is refreshed when the
      memory's change count differs from the one it was taken at, and each
@@ -6959,7 +7225,7 @@ void sdl3DrawStartDelay(RECT *rcWindow, int32_t srtDelay) {
   if (gFontMsg) {
     char str[64];
     long secs = srtDelay / GAME_NUMGAMETICKS_SEC;
-    snprintf(str, sizeof(str), "Game Starts in %ld", secs);
+    snprintf(str, sizeof(str), SDL3DRAW_START_DELAY_TEXT, secs);
     SDL_Color white = {200, 200, 200, 255};
     int textW = 0;
     int textH = 0;

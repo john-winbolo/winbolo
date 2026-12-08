@@ -395,6 +395,7 @@ struct Scene3dView {
   int          swampSide;
 
   Scene3dGpuMesh *hoverMesh;
+  Scene3dGpuMesh *hoverFaintMesh;
   Scene3dGpuMesh *gunsightMesh;
   /* The squares the host has asked to be outlined on the ground
    * (scene3dViewSetOutlinedSquares), and the mesh of their outlines, which
@@ -520,6 +521,8 @@ struct Scene3dView {
   int             beamColours;
 
   int hoverX, hoverY;
+  /* Whether the hover square is drawn faint (scene3dViewSetHoverFaint). */
+  bool hoverFaint;
   /* Whether the gunsight's marker is left out (scene3dViewSetGunsightShown). */
   bool  sightHidden;
   /* Where the gunsight's marker was drawn in the last picture: its middle
@@ -601,9 +604,11 @@ static bool markerQuad(Scene3dMesh *m, float x0, float z0, float x1, float z1,
 }
 
 /* The outline of one square, lying on y = 0 with its north west corner at the
- * origin. */
-static Scene3dGpuMesh *buildHoverMesh(Scene3dGpu *gpu) {
-  static const uint8_t colour[4] = {255, 255, 255, 190};
+ * origin, at the alpha given: the hover square's own, or half of it for a
+ * faint one, as the classic view halves its mouse square's. */
+#define VIEW_HOVER_ALPHA 190
+static Scene3dGpuMesh *buildHoverMesh(Scene3dGpu *gpu, uint8_t alpha) {
+  const uint8_t colour[4] = {255, 255, 255, alpha};
   const float t = 0.07f;
   Scene3dMesh m;
   Scene3dGpuMesh *out;
@@ -862,7 +867,8 @@ Scene3dView *scene3dViewCreateSamples(SDL_GPUDevice *device,
   /* A tank's lean comes in its model matrix, so one model serves every
    * slope. */
   scene3dEntitiesLeanInMatrixIn(v->entities, true);
-  v->hoverMesh = buildHoverMesh(v->gpu);
+  v->hoverMesh = buildHoverMesh(v->gpu, VIEW_HOVER_ALPHA);
+  v->hoverFaintMesh = buildHoverMesh(v->gpu, VIEW_HOVER_ALPHA / 2);
   v->gunsightMesh = buildGunsightMesh(v->gpu);
   v->selfMesh = buildSelfMesh(v->gpu);
   /* A quality forced on the drawer holds from the first frame, before any
@@ -997,6 +1003,9 @@ void scene3dViewDestroy(Scene3dView *v) {
     }
     viewDropModels(v);
     if (v->hoverMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->hoverMesh);
+    if (v->hoverFaintMesh != NULL) {
+      scene3dGpuMeshDestroy(v->gpu, v->hoverFaintMesh);
+    }
     if (v->outlineMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->outlineMesh);
     if (v->gunsightMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->gunsightMesh);
     if (v->selfMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->selfMesh);
@@ -1155,6 +1164,12 @@ void scene3dViewSetHoverSquare(Scene3dView *v, int mapX, int mapY) {
   } else {
     v->hoverX = mapX;
     v->hoverY = mapY;
+  }
+}
+
+void scene3dViewSetHoverFaint(Scene3dView *v, bool faint) {
+  if (v != NULL) {
+    v->hoverFaint = faint;
   }
 }
 
@@ -2623,6 +2638,9 @@ static void viewAddLabel(Scene3dView *v, const float world[3], float raise,
   l->ownerX = l->x;
   l->ownerY = l->y;
   l->kind = kind;
+  if (kind == SCENE3D_LABEL_TANK) {
+    l->playerNum = (uint8_t)key;
+  }
   memcpy(l->rgba, rgba, 4);
   snprintf(l->text, sizeof l->text, "%s", text);
 }
@@ -3792,7 +3810,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     }
     if (v->hoverX >= 0) {
       float x = (float)v->hoverX, z = (float)v->hoverY;
-      viewDrawMarker(v, v->hoverMesh, x,
+      viewDrawMarker(v, v->hoverFaint ? v->hoverFaintMesh : v->hoverMesh, x,
                      scene3dGroundHeightAtIn(v->seen, heights, x + 0.5f, z + 0.5f) +
                          viewSquareTop(om, v->hoverX, v->hoverY) +
                          VIEW_MARKER_LIFT,

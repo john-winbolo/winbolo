@@ -90,6 +90,7 @@ extern "C" {
 #include "scene3d_prep.h"     /* SCENE3D_PREP_*: the loading screen's steps */
 #include "scene3d_vram.h"   /* the Video memory (3D view) row */
 #include "scene3d_photo.h"
+#include "scene3d_marks.h"  /* the build square, the respawn ring's ground */
 #include "skin_turntable_3d.h"  /* the Settings panel's skin turntable */
 #include "../../logviewer/game_view3d.h"  /* lv_view3dHandoverBack */
 #endif
@@ -137,6 +138,7 @@ extern "C" {
 #include "../../steam/steam_input_actions.h"
 #include "../../steam/steam_wrapper.h"  /* steam_workshop_available — the Workshop tab */
 }
+#include "tank_label.h"    /* the voice glyph beside a name in the 3D view */
 
 #include "sdl3imgui_tablet.h"
 #include "nanosvg.h"
@@ -2847,6 +2849,48 @@ static void view3dText(ImDrawList *dl, float cx, float cy, ImU32 colour,
     dl->AddText(pos, colour, text);
 }
 
+#if defined(WINBOLO_VOICE)
+/* The voice glyphs beside the 3D view's names, made on the main renderer. */
+static TankLabelCache s_view3dVoiceCache;
+
+/* The voice glyph a tank's name carries in the classic view and the full
+ * screen map, after the name the 3D view centred on (cx, cy), when the same
+ * facts give it one there (tankLabelVoiceShown): the same glyph and alpha,
+ * at three quarters of the text's height, over the same black shadow a glyph
+ * pixel down and right, a little gap after the name. The flag or bot chip
+ * the 2D label has between the two rides on the tank's aerial here. */
+static void view3dNameVoice(ImDrawList *dl, float cx, float cy,
+                            const char *text, uint8_t playerNum) {
+    TankLabelFacts facts;
+    if (playerNum >= MAX_TANKS) return;
+    tankLabelFactsLive(playerNum, &facts);
+    if (!tankLabelVoiceShown(&facts)) return;
+    SDL_Renderer *r = s_renderer ? s_renderer : sdl3DrawGetRenderer();
+    if (r != s_view3dVoiceCache.renderer) {
+        tankLabelCacheFlush(&s_view3dVoiceCache);
+        s_view3dVoiceCache.renderer = r;
+    }
+    ImVec2 size = ImGui::CalcTextSize(text);
+    float h = size.y;
+    SDL_Texture *tex = tankLabelVoiceTexture(&s_view3dVoiceCache, r,
+                                             facts.voice,
+                                             (int)(h * 0.75f + 0.5f));
+    if (tex == nullptr) return;
+    float vw = 0.0f, vh = 0.0f;
+    SDL_GetTextureSize(tex, &vw, &vh);
+    float shOff = h * (1.0f / 13.0f);
+    if (shOff < 1.0f) shOff = 1.0f;
+    float x = SDL_floorf(cx - size.x * 0.5f) + size.x + h * (2.0f / 13.0f);
+    float y = SDL_floorf(cy - size.y * 0.5f) + (h - vh) * 0.5f;
+    ImU32 alpha = tankLabelVoiceAlpha(facts.voice);
+    dl->AddImage((ImTextureID)tex, ImVec2(x + shOff, y + shOff),
+                 ImVec2(x + shOff + vw, y + shOff + vh), ImVec2(0, 0),
+                 ImVec2(1, 1), IM_COL32(0, 0, 0, alpha));
+    dl->AddImage((ImTextureID)tex, ImVec2(x, y), ImVec2(x + vw, y + vh),
+                 ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, alpha));
+}
+#endif
+
 /* Draws the corner map's picture for this frame, before the ImGui frame is
  * built: the target switch belongs between whole draws and not in the middle
  * of a draw list. Drawn on the main renderer from the snapshot the 3D scene
@@ -4566,6 +4610,9 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
        The same holds before the first snapshot has made the player's tank,
        which clientSimIsMyTankAlive reads as not alive. */
     bool waiting = cs != nullptr && !clientSimIsMyTankAlive(cs);
+    /* The start delay's countdown blacks the picture out, as the classic
+       view's: nothing marks the scene under it. */
+    const bool blackedOut = sdl3DrawScene3dBlackedOut();
     /* The 3D picture as the ping pie's map, recorded for the event hook that
        runs before ImGui, as the full screen map records its own. A chord
        opens a pie where a click would pick a square: on the scene, off the
@@ -4584,7 +4631,24 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     }
     bool picked = view3dPointerSquare(view, onMap && !waiting, rx, ry, rw, rh,
                                       &mx, &my);
-    sdl3DrawSetScene3dHoverSquare(picked ? mx : -1, picked ? my : -1);
+    /* The square marked is the one a build goes to, read as the full screen
+       map reads it (scene3dMarksBuildSquare): the controller's build cursor
+       while cursor mode is on, the pointer's square, or with the pointer off
+       the picture the target locked in, faint. Only marked here; how each
+       square is chosen is the pointer's and the build cursor's own. */
+    Scene3dBuildSquare buildSquare = {};
+    bool buildShown = false;
+    if (!waiting) {
+        BYTE cursorX = 0, cursorY = 0, targetX = 0, targetY = 0;
+        bool cursorMode = buildCursorGetTile(&cursorX, &cursorY);
+        bool target = buildCursorGetTargetTile(&targetX, &targetY);
+        buildShown = scene3dMarksBuildSquare(picked, mx, my, cursorMode,
+                                             cursorX, cursorY, target,
+                                             targetX, targetY, &buildSquare);
+    }
+    sdl3DrawSetScene3dHoverSquare(buildShown ? buildSquare.x : -1,
+                                  buildShown ? buildSquare.y : -1);
+    sdl3DrawSetScene3dHoverFaint(buildShown && buildSquare.faint);
     /* Moving the pointer over the scene drives the one shared build cursor,
        as moving it over the full screen map does, so build mode taken up from
        the keyboard starts where the pointer is. */
@@ -4608,17 +4672,19 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
 
     ImDrawList *dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(ImVec2(rx, ry), ImVec2(rx + rw, ry + rh), true);
-    {
-        /* The square under the pointer has a marker in the scene, which a
+    if (!blackedOut) {
+        /* The build square has a marker in the scene, which a
            wall or a forest in front of it hides. A faint outline over the
            picture keeps the square in sight there. */
         float corners[8];
-        if (picked && scene3dViewHoverOutline(view, corners)) {
+        if (buildShown && scene3dViewHoverOutline(view, corners)) {
             ImVec2 pts[4];
             for (int i = 0; i < 4; i++) {
                 pts[i] = ImVec2(rx + corners[i * 2], ry + corners[i * 2 + 1]);
             }
-            dl->AddPolyline(pts, 4, IM_COL32(255, 255, 255, 110),
+            /* Half as strong for a faint square, as the marker is. */
+            dl->AddPolyline(pts, 4,
+                            IM_COL32(255, 255, 255, buildSquare.faint ? 55 : 110),
                             ImDrawFlags_Closed, 1.5f);
         }
         /* The gunsight the same way: at long range it lies among trees or
@@ -4656,7 +4722,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         }
         scene3dViewSetLabelAvoid(view, avoid, avoidCount);
     }
-    int count = scene3dViewLabelCount(view);
+    int count = blackedOut ? 0 : scene3dViewLabelCount(view);
     const Scene3dViewLabel *labels = scene3dViewLabels(view);
     /* A label moved aside to make room has a thin line back to what it
        names. The lines go down first, so that none crosses a word. */
@@ -4695,8 +4761,15 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
                               IM_COL32(12, 16, 22, 170), 3.0f);
         }
         view3dText(dl, rx + l->x, ry + l->y, colour, l->text);
+#if defined(WINBOLO_VOICE)
+        if (l->kind == SCENE3D_LABEL_TANK) {
+            view3dNameVoice(dl, rx + l->x, ry + l->y, l->text, l->playerNum);
+        }
+#endif
     }
-    view3dHud(cs, dl, view, rx, ry, rw, rh, clear);
+    if (!blackedOut) {
+        view3dHud(cs, dl, view, rx, ry, rw, rh, clear);
+    }
     view3dHint(dl, rx, ry, rw, rh, clear);
     view3dCameraNotice(dl, &keys, noteX, noteY);
     if (insetSize > 0.0f) {

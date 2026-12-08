@@ -93,6 +93,7 @@ typedef struct Scene3dViewLabel {
   bool    moved;
   float   lineX0, lineY0, lineX1, lineY1;
   uint8_t kind;    /* SCENE3D_LABEL_* */
+  uint8_t playerNum; /* for a tank's name, the slot of the player it names */
   uint8_t rgba[4];
   char    text[SCENE3D_VIEW_LABEL_TEXT];
 } Scene3dViewLabel;
@@ -657,6 +658,9 @@ void scene3dViewForgetEffects(Scene3dView *v);
 /* The square a marker is drawn on, usually the one under the mouse.
  * Negative mapX for none. */
 void scene3dViewSetHoverSquare(Scene3dView *v, int mapX, int mapY);
+/* Whether that marker is drawn faint, at half its alpha: a build target
+ * locked in with nothing steering it. Solid unless set. */
+void scene3dViewSetHoverFaint(Scene3dView *v, bool faint);
 
 /* Photo mode's hands on the camera (scene3d_photo.h). SetLookAngles puts a look
  * round where it is given, yaw radians to the right and pitch radians

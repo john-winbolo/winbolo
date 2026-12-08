@@ -212,8 +212,17 @@ void sdl3DrawSetScene3dPhoto(const Sdl3DrawScene3dPhoto *photo);
    0 nothing to tell yet. */
 bool sdl3DrawScene3dPhotoShot(const char *path);
 int  sdl3DrawScene3dTakePhotoShotResult(void);
-/* The square the 3D view marks as under the mouse; negative for none. */
+/* The square the 3D view marks as under the mouse; negative for none. Each
+   call puts the mark back to solid. */
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY);
+/* Whether the marked square is drawn faint: a build target locked in with
+   nothing steering it, as the classic view draws its own. */
+void sdl3DrawSetScene3dHoverFaint(bool faint);
+
+/* True while the 3D picture is blacked out for the start delay's countdown,
+ * as the classic view's is, so nothing that marks the scene is drawn over
+ * the black. */
+bool sdl3DrawScene3dBlackedOut(void);
 /* Whether the game is paused, for the 3D view, whose picture of the world
    stands still while it is (scene3dViewSetPaused). The client sets it each
    frame, before the frame is drawn. */

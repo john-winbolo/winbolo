@@ -3450,6 +3450,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_compass.c
     src/gui/sdl3/scene3d/scene3d_handover.c
     src/gui/sdl3/scene3d/scene3d_death_hold.c
+    src/gui/sdl3/scene3d/scene3d_marks.c
     src/gui/sdl3/scene3d/scene3d_freecam.c
     src/gui/sdl3/scene3d/scene3d_reveal.c
     src/gui/sdl3/scene3d/scene3d_flags.c
@@ -5829,6 +5830,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_camera.c
     tests/unit/test_scene3d_handover.c
     tests/unit/test_scene3d_death_hold.c
+    tests/unit/test_scene3d_marks.c
     tests/unit/test_scene3d_nothing_seen.c
     tests/unit/test_scene3d_prep.c
     tests/unit/test_scene3d_shared_table.c
@@ -9340,6 +9342,12 @@ set(_unit_test_names
     scene3d_compass
     scene3d_handover
     scene3d_death_hold
+    scene3d_marks_build_square
+    scene3d_marks_notice
+    scene3d_marks_respawn
+    scene3d_marks_ground_ring
+    scene3d_marks_item_border
+    scene3d_marks_voice_glyph
     scene3d_view_nothing_seen
     scene3d_prep_weights
     scene3d_prep_steps
