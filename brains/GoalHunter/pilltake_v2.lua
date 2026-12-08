@@ -107,6 +107,9 @@ function M.knob_inp(C, inp)
   -- PT2_MIRROR_SAFE_TIE (Nov 24): S0 nearer the tank, then north, then angle
   -- (inp.tank_wx, inp.tank_wy: build_inp)
   inp.mirror_tie = C.PT2_MIRROR_SAFE_TIE ~= false
+  -- PT2_TIE_TANK_ANGLE (Dec 8): in the band, the point nearer the tank's
+  -- bearing from the pill before the ring radius (M.better)
+  inp.tie_tank_angle = C.PT2_TIE_TANK_ANGLE ~= false
   -- PT2_CHAINS_ONLY (S10): the runs that only a safe chain can use (a
   -- non-goal A in group_step, the pt2_dbl shadow runs) plan no single take
   inp.chains_only_runs = C.PT2_CHAINS_ONLY ~= false
@@ -265,6 +268,30 @@ M.AIMS9[9] = { 24, 128 }
 --     moves (many ring points share one travel score per square);
 --   * after py, the smaller min(deg, 360 - deg) (the same for a point
 --     and its east-west mirror), and only then the smaller deg.
+-- PT2_TIE_TANK_ANGLE (Andrew 2026-12-08: "All standoff points are
+-- considered, but a scoring should pick the one closest to the tank's
+-- current angle, all things being equal."): opt.tie_tank_angle on, two
+-- points of the same safe and kills, both in the travel band (the
+-- PT2_QUICK_SIDE_FIRST test) and equal on bp_tier, wall_far and aimnb,
+-- rank next by M.tank_off: the point whose bearing from its pill is nearer
+-- the tank's bearing from that pill wins. Before the ring radius
+-- (PT2_FARTHEST_RING), E1, E4, OLD and S0.
+--
+-- M.tank_off(r, tx, ty): degrees (0..180) between r.deg and the bearing of
+-- the tank (tx, ty: world units) from r's pill; nil without a ring point.
+-- The pill centre is the square centre under cx - sin * R, cy + cos * R.
+function M.tank_off(r, tx, ty)
+  local R, g = r.radius, r.deg
+  if not (R and g and r.cx and r.cy) then return nil end
+  local t = math.rad(g)
+  local pcx = math.floor(r.cx - math.sin(t) * R) + 0.5
+  local pcy = math.floor(r.cy + math.cos(t) * R) + 0.5
+  local tb = math.deg(math.atan2(tx / 256 - pcx, -(ty / 256 - pcy))) % 360
+  local d = math.abs(g - tb)
+  if d > 180 then d = 360 - d end
+  return d
+end
+
 function M.qsf_key(r) return (r.safe and 1000 or 0) + (r.kills or 0) end
 
 -- PT2_QUICK_SIDE_FIRST: note each record's score in floor (per key)
@@ -286,11 +313,13 @@ function M.better(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
     local za, zb = a.n_built == 0, b.n_built == 0
     if za ~= zb then return za end
   end
+  local inband = false
   if keys and opt and opt.quick_side_first and band and band > 0 then
     local sa, sb = a.score, b.score
     local m = math.min(sa, sb, a.tier_min or sa, b.tier_min or sb)
     if floor and floor < m then m = floor end
     keys = sa <= m + band and sb <= m + band
+    inband = keys
   end
   if keys then
     -- PT2_FAVOR_BLOCKER_PLACE: the lower blocker pill tier, then the
@@ -301,6 +330,12 @@ function M.better(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
     if wa ~= wb then return wa < wb end
     local na, nb = a.aimnb or false, b.aimnb or false
     if na ~= nb then return nb end
+    -- PT2_TIE_TANK_ANGLE: nearer the tank's bearing from the pill
+    if inband and opt.tie_tank_angle and opt.tank_wx and opt.tank_wy then
+      local oa = M.tank_off(a, opt.tank_wx, opt.tank_wy)
+      local ob = M.tank_off(b, opt.tank_wx, opt.tank_wy)
+      if oa and ob and oa ~= ob then return oa < ob end
+    end
     if far then
       local ra, rb = a.radius or 0, b.radius or 0
       if ra ~= rb then return ra > rb end
@@ -360,13 +395,14 @@ function M.better_key(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
     local za, zb = a.n_built == 0, b.n_built == 0
     if za ~= zb then return za, "reuse_blockers" end
   end
-  local qsf_out = false
+  local qsf_out, inband = false, false
   if keys and opt and opt.quick_side_first and band and band > 0 then
     local sa, sb = a.score, b.score
     local m = math.min(sa, sb, a.tier_min or sa, b.tier_min or sb)
     if floor and floor < m then m = floor end
     keys = sa <= m + band and sb <= m + band
     qsf_out = not keys
+    inband = keys
   end
   if keys then
     local ta, tb = a.bp_tier or 0, b.bp_tier or 0
@@ -375,6 +411,11 @@ function M.better_key(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
     if wa ~= wb then return wa < wb, "wall_far" end
     local na, nb = a.aimnb or false, b.aimnb or false
     if na ~= nb then return nb, "aimnb" end
+    if inband and opt.tie_tank_angle and opt.tank_wx and opt.tank_wy then
+      local oa = M.tank_off(a, opt.tank_wx, opt.tank_wy)
+      local ob = M.tank_off(b, opt.tank_wx, opt.tank_wy)
+      if oa and ob and oa ~= ob then return oa < ob, "tank_angle" end
+    end
     if far then
       local ra, rb = a.radius or 0, b.radius or 0
       if ra ~= rb then return ra > rb, "radius" end

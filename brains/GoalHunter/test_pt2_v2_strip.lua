@@ -1493,6 +1493,44 @@ do
   local k = V.knob_inp(C, {})
   check("knob_inp: PT2_QUICK_SIDE_FIRST", k.quick_side_first == (C.PT2_QUICK_SIDE_FIRST ~= false))
   check("knob_inp: PT2_MIRROR_SAFE_TIE", k.mirror_tie == (C.PT2_MIRROR_SAFE_TIE ~= false))
+  check("knob_inp: PT2_TIE_TANK_ANGLE", k.tie_tank_angle == (C.PT2_TIE_TANK_ANGLE ~= false))
+
+  -- PT2_TIE_TANK_ANGLE (blitz_blocker_A job 2): pill A at (140, 125), the
+  -- tank west of it at bearing 291. West point 289 deg R 7.20, east point
+  -- 62 deg R 7.40, both in the band and equal on the place keys: the west
+  -- point (2 deg off the tank) wins; off, the larger ring (east) wins.
+  do
+    local pcx, pcy = 140.5, 125.5
+    local function ring(deg, R, score)
+      local t = math.rad(deg)
+      local cx, cy = pcx + math.sin(t) * R, pcy - math.cos(t) * R
+      return { safe = true, kills = 1, score = score, n_built = 1, depth = 0, blk = 1, leeway = 8,
+               bp_tier = 0, wall_far = 0, aimnb = false, deg = deg, radius = R,
+               cx = cx, cy = cy, px = math.floor(cx * 256), py = math.floor(cy * 256) }
+    end
+    local tb = math.rad(291)
+    local o = { quick_side_first = true, tie_tank_angle = true, mirror_tie = true,
+                tank_wx = (pcx + math.sin(tb) * 5) * 256, tank_wy = (pcy - math.cos(tb) * 5) * 256 }
+    local west, east = ring(289, 7.20, 42), ring(62, 7.40, 40)
+    check("tank_off: west 2 deg, east 131 deg",
+      math.abs(V.tank_off(west, o.tank_wx, o.tank_wy) - 2) < 1e-6
+      and math.abs(V.tank_off(east, o.tank_wx, o.tank_wy) - 131) < 1e-6)
+    check("tie on: west 289 beats east 62 (tank 291)",
+      V.better(west, east, 8, 6.25, true, true, false, true, o) == true
+      and V.better(east, west, 8, 6.25, true, true, false, true, o) == false)
+    local w, key = V.better_key(west, east, 8, 6.25, true, true, false, true, o)
+    check("better_key: tank_angle", w == true and key == "tank_angle")
+    o.tie_tank_angle = false
+    check("tie off: east 62 wins on the larger ring",
+      V.better(east, west, 8, 6.25, true, true, false, true, o) == true)
+    o.tie_tank_angle = true
+    local far_west = ring(289, 7.20, 47)
+    check("tie on: a west point out of the band still loses",
+      V.better(east, far_west, 8, 6.25, true, true, false, true, o) == true)
+    local west_t1 = ring(289, 7.20, 42); west_t1.bp_tier = 1
+    check("tie on: the blocker tier still ranks first",
+      V.better(east, west_t1, 8, 6.25, true, true, false, true, o) == true)
+  end
   clear()
 end
 

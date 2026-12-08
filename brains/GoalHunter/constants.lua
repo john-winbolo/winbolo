@@ -1319,6 +1319,15 @@ M.PT2_FAVOR_BLOCKER_PLACE = true
 -- pilltake_v2.sfb, pt2_attack.lua. Log: PT2_SFB. Off (MAST, KEEL) = the
 -- pill drop planned at every ring point, as before.
 M.PT2_STANDOFF_FIRST_BLOCKER = true  -- Andrew 2026-12-08
+-- PT2_TIE_TANK_ANGLE (Andrew 2026-12-08, HELM): "All standoff points are
+-- considered, but a scoring should pick the one closest to the tank's
+-- current angle, all things being equal." Two points of the same safe and
+-- kills, both in the travel band and equal on the blocker place keys
+-- (bp_tier, wall_far, aimnb): the point whose bearing from its pill is
+-- nearer the tank's bearing from that pill wins, before the ring radius
+-- (PT2_FARTHEST_RING) and every later key. M.better, gh_pt2_v2.c better().
+-- Off (MAST, KEEL) = the old order (radius first).
+M.PT2_TIE_TANK_ANGLE = true  -- Andrew 2026-12-08
 -- PT2_START_WHILE_BUILDING (Nov 23, Andrew's yes, E4): v2 and its caller.
 -- The take may start while the builder still builds the planned walls when
 -- the armour holds the shells that get through (pt2_start.lua):
@@ -9975,6 +9984,9 @@ M.PRESETS = {
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
+    -- 2026-12-08 (Andrew): the ring radius before the tank's angle
+    -- (PT2_TIE_TANK_ANGLE comment).
+    PT2_TIE_TANK_ANGLE = false,
     -- 2026-12-08 (Andrew): a committed soldier stays in its solo build
     -- substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD comment).
     BLITZ_SOLDIER_SKIP_SOLO_BUILD = false,
@@ -11286,6 +11298,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
+  -- (PT2_TIE_TANK_ANGLE comment).
+  PT2_TIE_TANK_ANGLE                = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 a committed soldier
   -- stayed in its solo build substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD).
   BLITZ_SOLDIER_SKIP_SOLO_BUILD     = false,
