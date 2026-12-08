@@ -1916,6 +1916,7 @@ local function fb_track(tr, key, x, y, dcx, dcy, now, box_slack)
     tr.lastd = d
   end
 end
+M.fb_track = fb_track   -- steering.lgm_chase_pace (C.LGM_PACE_ONLY_CHASING)
 
 -- Keep the place we saw a builder at this tick (newest first). A gap of
 -- more than 2 ticks starts the list again.
