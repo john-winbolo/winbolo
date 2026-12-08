@@ -1543,10 +1543,12 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
      * The viewer's panels draw these same textures through ImGui::Image,
      * and the ImGui SDL renderer backend writes its own scale mode (LINEAR
      * unless a draw callback says otherwise) into every texture it binds
-     * (imgui_impl_sdlrenderer3.cpp). The mode stays on the texture after
-     * ImGui is done, so without this the map samples them LINEAR: a sprite
-     * that does not sit on whole pixels (the N, E, S and W shells) comes
-     * out smeared. The game view draws
+     * (imgui_impl_sdlrenderer3.cpp). Before ImGui 1.93 the mode stayed on
+     * the texture after ImGui was done, so without this the map sampled
+     * them LINEAR: a sprite that does not sit on whole pixels (the N, E, S
+     * and W shells) came out smeared. 1.93 puts each texture's own mode
+     * back at the end of its render pass; this stays so the map does not
+     * depend on that. The game view draws
      * the same tile sheet, so this is set before the game view returns. */
     lvDrawSpriteSheetsNearest();
 

@@ -496,7 +496,7 @@ static void renderAboutModalBody(void) {
         default: SDL_strlcpy(verBuf, "Copied!", sizeof(verBuf)); break;
     }
     if (ImGui::Selectable(verBuf, false,
-                          ImGuiSelectableFlags_DontClosePopups)) {
+                          ImGuiSelectableFlags_NoAutoClosePopups)) {
         if (s_verStage == 0) {
             s_verStage = 1;
         } else if (s_verStage == 1) {

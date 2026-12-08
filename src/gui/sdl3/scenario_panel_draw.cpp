@@ -207,24 +207,23 @@ static void drawRect(ImDrawList *dl, const ScnPanelDrawEnv *env,
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), col);
         return;
     }
-    /* Outlined. ImGui strokes centred on the path, so the rect is pulled in
-       by half the stroke and the outline covers the same box a filled one
-       would — a script drawing an outline and a fill at the same operands
-       gets two shapes the same size. */
+    /* Outlined. Since ImGui 1.93 AddRect strokes inside the rectangle, so
+       the outline covers the same box a filled one would — a script
+       drawing an outline and a fill at the same operands gets two shapes
+       the same size. */
     {
         float t = strokeWidth(env);
-        float h = t * 0.5f;
         if (x1 - x0 <= t || y1 - y0 <= t) {
-            /* Too thin to inset without turning inside out: a rect this
-               small is a line, and is drawn as the solid it looks like. */
+            /* Too thin for an outline that does not overlap itself: a rect
+               this small is a line, and is drawn as the solid it looks
+               like. */
             dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), col);
             return;
         }
         /* rounding then thickness: ImGui swapped thickness and flags in
            1.92.8, and the old order still compiles against the shim while
            meaning something else. */
-        dl->AddRect(ImVec2(x0 + h, y0 + h), ImVec2(x1 - h, y1 - h), col,
-                    0.0f, t);
+        dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), col, 0.0f, t);
     }
 }
 

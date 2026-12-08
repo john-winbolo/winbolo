@@ -645,7 +645,7 @@ void renderTierControl(int registry_idx, const char *body) {
                           "tier together.");
     }
 
-    ImGui::PushButtonRepeat(true);
+    ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
     if (ImGui::ArrowButton("##tier_up", ImGuiDir_Up)) {
         int next = controlTier + 1;
         if (next > 10) next = 10;
@@ -657,7 +657,7 @@ void renderTierControl(int registry_idx, const char *body) {
         if (next < 1) next = 1;
         pushTierOverride(registry_idx, next, s_apply_to_all);
     }
-    ImGui::PopButtonRepeat();
+    ImGui::PopItemFlag();
     ImGui::SameLine();
     ImGui::Text("set tier");
     ImGui::SameLine(0.0f, 24.0f);

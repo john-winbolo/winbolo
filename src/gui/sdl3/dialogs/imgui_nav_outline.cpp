@@ -503,13 +503,13 @@ extern "C" void dialogDrawNavOutline(void) {
        artifact: stroke positions land between pixels and AA rasterises
        them inconsistently.  Snapping eliminates that.
 
-       The stroke is centred on the path and 3px (odd) wide, so its fill
-       spans path-1.5 .. path+1.5.  Land the path on a pixel centre
-       (integer + 0.5) so those edges fall on whole-pixel boundaries
-       (int-1 .. int+2); snapping to a plain integer would straddle
-       pixels on both edges and stay soft. */
-    a.x = floorf(a.x) + 0.5f; a.y = floorf(a.y) + 0.5f;
-    b.x = floorf(b.x) + 0.5f; b.y = floorf(b.y) + 0.5f;
+       The 3px stroke covers whole pixels int-1 .. int+2 around each
+       snapped edge.  Since ImGui 1.93 AddRect draws its stroke inside
+       the rectangle, so the rectangle is the outer edge of that band:
+       one pixel out on the top/left and two on the bottom/right, all on
+       whole-pixel boundaries so no edge is soft. */
+    a.x = floorf(a.x) - 1.0f; a.y = floorf(a.y) - 1.0f;
+    b.x = floorf(b.x) + 2.0f; b.y = floorf(b.y) + 2.0f;
 
     ImDrawList *dl = win->DrawList;
     /* Theme's NavHighlight colour (light blue 0.40, 0.72, 0.88, 1.0)
@@ -517,18 +517,15 @@ extern "C" void dialogDrawNavOutline(void) {
        can't read it back through the style. */
     const ImU32 col = IM_COL32(102, 184, 224, 255);
     /* Match the button frame rounding so the outline curves with the
-       button corners.  3px stroke at integer positions reads cleanly. */
-    const float rounding = ImGui::GetStyle().FrameRounding;
-    /* Force the geometry-based AA path for this stroke.  With the default
-       textured AA, a 3px line is drawn by bilinear-sampling a baked line
-       bitmap from the atlas; at 1:1 (non-Retina) that maps ~one texel per
-       pixel and smears the stroke into uneven thickness.  Geometry AA
-       builds the stroke from triangles at the already-snapped coords, so
-       it stays crisp at 1:1 and unchanged on Retina. */
-    ImDrawListFlags savedFlags = dl->Flags;
-    dl->Flags &= ~ImDrawListFlags_AntiAliasedLinesUseTex;
-    dl->AddRect(a, b, col, rounding, ImDrawFlags_None, 3.0f);
-    dl->Flags = savedFlags;
+       button corners.  The rounding applies to the outer edge, which
+       sits 1.5px outside the middle of the stroke. */
+    const float rounding = ImGui::GetStyle().FrameRounding + 1.5f;
+    /* ImGui before 1.93 drew this 3px line from a baked atlas bitmap
+       unless the draw list's AntiAliasedLinesUseTex flag was cleared,
+       which smeared it at 1:1.  1.93 builds every stroke from triangles
+       and made that flag a name for AALines, so clearing it now turns
+       anti-aliasing off; the draw list's flags are left as they are. */
+    dl->AddRect(a, b, col, rounding, 3.0f);
 }
 
 extern "C" bool dialogNavIsInsideSubRegion(void) {

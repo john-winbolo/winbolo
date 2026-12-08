@@ -3647,7 +3647,7 @@ static void renderPlayersContent(ClientSim *cs) {
          * drawn over it — the checkbox, the two icon buttons, the volume
          * slider — hoverable and clickable in their own right; coming after
          * it in draw order is the other half of that, so nothing that takes
-         * a click may be moved in front of it. DontClosePopups because this
+         * a click may be moved in front of it. NoAutoClosePopups because this
          * panel is also rendered inside a popup, which would close on every
          * click without it.
          *
@@ -3682,7 +3682,7 @@ static void renderPlayersContent(ClientSim *cs) {
             ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ImVec4(0, 0, 0, 0));
             if (ImGui::Selectable(selectLabel, s_playerChecked[i],
                                   ImGuiSelectableFlags_AllowOverlap |
-                                  ImGuiSelectableFlags_DontClosePopups,
+                                  ImGuiSelectableFlags_NoAutoClosePopups,
                                   ImVec2(rowWidth, rowH))) {
                 clientSimTogglePlayerCheckState(cs, (BYTE)i);
             }
@@ -8798,10 +8798,10 @@ static void renderMenuBar(ClientSim *cs) {
         }
 #endif
         ImGui::Separator();
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALL),    false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAllNonePlayers(cs, true);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NONE),   false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAllNonePlayers(cs, false);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALLIES), false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAlliedPlayers(cs);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NEARBY), false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckNearbyPlayers(cs);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALL),    false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAllNonePlayers(cs, true);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NONE),   false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAllNonePlayers(cs, false);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALLIES), false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAlliedPlayers(cs);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NEARBY), false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckNearbyPlayers(cs);
         /* Who we are allied with, for the coloured indicator and the bot chip
          * on each roster row below. The Request / Leave items further down ask
          * allianceActionState instead, so this loop decides nothing. */
@@ -8887,7 +8887,7 @@ static void renderMenuBar(ClientSim *cs) {
                     ImGui::PushStyleVar(ImGuiStyleVar_Alpha,
                                         ImGui::GetStyle().Alpha * 0.45f);
                 }
-                if (ImGui::Selectable(selectLabel, false, ImGuiSelectableFlags_DontClosePopups,
+                if (ImGui::Selectable(selectLabel, false, ImGuiSelectableFlags_NoAutoClosePopups,
                                       ImVec2(nameWidth, 0))) {
                     clientSimTogglePlayerCheckState(cs, (BYTE)i);
                 }

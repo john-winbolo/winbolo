@@ -52,7 +52,7 @@ FetchContent_Declare(sdl3_ttf
 # dropped names the shared ImGui code still uses.
 FetchContent_Declare(imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.92.9b-docking
+    GIT_TAG        v1.93.1-docking
     GIT_SHALLOW    TRUE
 )
 FetchContent_Declare(lua

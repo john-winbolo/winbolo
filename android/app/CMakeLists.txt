@@ -38,7 +38,7 @@ FetchContent_Declare(
 # still uses.
 FetchContent_Declare(
     imgui
-    URL      https://github.com/ocornut/imgui/archive/refs/tags/v1.92.9b-docking.tar.gz
+    URL      https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1-docking.tar.gz
     SYSTEM
 )
 FetchContent_Declare(

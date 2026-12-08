@@ -73,7 +73,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - Pulls in FreeType (FreeType License) and HarfBuzz (MIT)
 
 ### Dear ImGui
-- Version: v1.92.9b-docking (the wasm client and log viewer track the docking branch)
+- Version: v1.93.1-docking (the wasm client and log viewer track the docking branch)
 - License: MIT
 - https://github.com/ocornut/imgui
 
