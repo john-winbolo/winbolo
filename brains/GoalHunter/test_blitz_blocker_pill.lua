@@ -1467,9 +1467,11 @@ print("13b. update: no build order while the commander drives in")
 do
   local SP = { 94.4383, 104.7445 }
   local CS = { 93.1282, 99.8550 }
-  local function run(knob, parked, now)
+  local function run(knob, parked, now, unseen, ru)
     local k0, t0 = C.BLITZ_BLOCKER_SPOT_NO_MOVE, C.BLITZ_BLOCKER_TIMEOUT_TICKS
+    local r0 = C.BLITZ_BLOCKER_READY_UNSEEN_CMDR
     C.BLITZ_BLOCKER_SPOT_NO_MOVE = knob
+    if ru ~= nil then C.BLITZ_BLOCKER_READY_UNSEEN_CMDR = ru end
     C.BLITZ_BLOCKER_TIMEOUT_TICKS = 175
     AS.init()
     BB.rx(0, nil)
@@ -1485,8 +1487,10 @@ do
                    speed = 0, man_status = C.LGM_INTANK, carried_pills = 1, trees = 10,
                    objects = { { type = OBJECT_TANK, info = 0, idnum = 0, x = math.floor(cx * 256),
                                  y = math.floor(cy * 256), speed = parked and 0 or 12 } } }
+    if unseen then info.objects = {} end
     BB.update(state, new_world(), info, goal, PMX, PMY, now)
     C.BLITZ_BLOCKER_SPOT_NO_MOVE, C.BLITZ_BLOCKER_TIMEOUT_TICKS = k0, t0
+    C.BLITZ_BLOCKER_READY_UNSEEN_CMDR = r0
     return goal, state, info
   end
   local g1 = run(true, false, 2000)
@@ -1506,6 +1510,24 @@ do
   else
     check("knob on, commander parked: no square for both = no build", b2 and b2.phase == "none", b2 and b2.phase)
   end
+  -- BLITZ_BLOCKER_READY_UNSEEN_CMDR (arena A job 3, tie): the commander
+  -- broadcasts blitz_wait but its tank is out of our view
+  local gu = run(true, true, 2000, true, true)
+  local bu = gu._bbk
+  check("ready unseen, knob on: no cmdr_moving wait",
+        bu and bu.last_log ~= "wait|cmdr_moving" and (bu.phase == "start" or bu.phase == "none"),
+        bu and (bu.phase .. " " .. tostring(bu.last_log)))
+  check("ready unseen, knob on: a pick is verified", not (bu and bu.mx) or bu.cmdr_unverified == nil)
+  local gx = run(true, true, 2000, true, false)
+  local bx = gx._bbk
+  check("ready unseen, knob off: waits (cmdr_moving) as before",
+        bx and (bx.last_log == "wait|cmdr_moving" or bx.phase == "none"), bx and bx.last_log)
+  local gm = run(true, false, 2000, true, true)
+  check("not ready, unseen, knob on: no start",
+        not (gm._bbk and gm._bbk.phase == "start"), gm._bbk and gm._bbk.phase)
+  check("ready_unseen test", BB._cmdr_ready_unseen({ ready = true }) == (C.BLITZ_BLOCKER_READY_UNSEEN_CMDR == true)
+        and BB._cmdr_ready_unseen({ ready = false }) == false
+        and BB._cmdr_ready_unseen({ ready = true, pos_fx = 1, pos_fy = 1, speed = 9 }) == false)
 end
 
 print("13c. after GO a built blocker stays in our bbk broadcast")

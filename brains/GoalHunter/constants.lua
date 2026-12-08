@@ -7037,6 +7037,16 @@ M.BLITZ_COVER_ONLY_AT_STANDOFF = true  -- Andrew 2026-12-08
 -- and the bbk clear at GO got our spot rejected (t=788 re-pick).
 -- blitz_blocker.lua. Off (MAST, KEEL) = the 9acf4a400 behaviour.
 M.BLITZ_BLOCKER_SPOT_NO_MOVE = true  -- Andrew 2026-12-08
+-- BLITZ_BLOCKER_READY_UNSEEN_CMDR (2026-12-08, bug fix, HELM): with
+-- BLITZ_BLOCKER_SPOT_NO_MOVE on, a commander that broadcasts a ready
+-- substate (blitz_wait) but whose tank is not in our view counts as parked:
+-- its GO gate is tested from its run-up ray (it waits on that ray and will
+-- not move before GO), and the build order may go out. Before, "parked"
+-- needed its tank in our view, so the wait (why=cmdr_moving) never ended
+-- and held its GO until the hold ran out: arena A job 3 (tie), commander
+-- parked at (148,120), soldier at (130,126), GO held 156 ticks.
+-- blitz_blocker.lua. Off (MAST, KEEL) = parked only when seen stopped.
+M.BLITZ_BLOCKER_READY_UNSEEN_CMDR = true  -- 2026-12-08
 -- BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM): a blitz soldier
 -- that is committed commits its negotiated spot from its own solo take's
 -- build substates too (gather_trees, detree, build_walls), not only from
@@ -9981,6 +9991,9 @@ M.PRESETS = {
     -- 2026-12-08 (Andrew): blocker square picked as before, bbk cleared
     -- at GO (BLITZ_BLOCKER_SPOT_NO_MOVE comment).
     BLITZ_BLOCKER_SPOT_NO_MOVE = false,
+    -- 2026-12-08: parked only when seen stopped
+    -- (BLITZ_BLOCKER_READY_UNSEEN_CMDR comment).
+    BLITZ_BLOCKER_READY_UNSEEN_CMDR = false,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
@@ -11295,6 +11308,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no blocker pill, so
   -- no blocker spot rule (BLITZ_BLOCKER_SPOT_NO_MOVE comment).
   BLITZ_BLOCKER_SPOT_NO_MOVE        = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no blocker pill
+  -- (BLITZ_BLOCKER_READY_UNSEEN_CMDR comment).
+  BLITZ_BLOCKER_READY_UNSEEN_CMDR   = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,

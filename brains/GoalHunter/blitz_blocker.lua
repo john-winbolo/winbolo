@@ -211,6 +211,15 @@ local function cmdr_parked(m)
 end
 M._cmdr_parked = cmdr_parked   -- unit tests
 
+-- C.BLITZ_BLOCKER_READY_UNSEEN_CMDR: a commander in a ready substate whose
+-- tank is not in our view. It waits on its run-up ray and will not move
+-- before GO, but we cannot see it stop: it counts as settled, and its GO
+-- gate is tested from the run-up ray (cmdr_go_origins), not a live spot.
+local function cmdr_ready_unseen(m)
+  return C.BLITZ_BLOCKER_READY_UNSEEN_CMDR == true and m.ready == true and m.pos_fx == nil
+end
+M._cmdr_ready_unseen = cmdr_ready_unseen   -- unit tests
+
 local function copy_set(s)
   local t = {}
   if s then for k, v in pairs(s) do t[k] = v end end
@@ -291,7 +300,7 @@ function M.pick_square(ctx)
       if m.cmdr and m.spot_fx then cm = m; break end
     end
     if not cm then return nil, "no_cmdr_view", {} end
-    if not cmdr_parked(cm) then unverified = true end
+    if not (cmdr_parked(cm) or cmdr_ready_unseen(cm)) then unverified = true end
   end
   if ctx.arb then
     for _, m in ipairs(ctx.members or {}) do
@@ -678,7 +687,8 @@ function M.update(state, world, info, goal, pmx, pmy, now)
     -- re-picks, so its GO gate is tested from where it stands.
     if C.BLITZ_BLOCKER_SPOT_NO_MOVE and m.cmdr then
       mkey[#mkey] = mkey[#mkey] .. (cmdr_parked(m)
-        and string.format("P%.2f,%.2f", m.pos_fx, m.pos_fy) or "M")
+        and string.format("P%.2f,%.2f", m.pos_fx, m.pos_fy)
+        or (cmdr_ready_unseen(m) and "R" or "M"))
     end
   end
   local bwl = bwl_set(state, info)
