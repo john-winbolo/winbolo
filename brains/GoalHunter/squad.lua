@@ -1179,6 +1179,22 @@ function M.blitz_arbitrate(state, info, now, self_pn)
           now, tostring(pn), tostring(slot.info.bes):sub(1, 40),
           tostring(state.goal and state.goal.mx), tostring(state.goal and state.goal.my), BES_MAX_PILL_DIST))
       end
+      -- C.BLITZ_SPOT_WAIT_FOR_SCAN (Andrew Dec 8 2026, g06): a negotiating
+      -- soldier with no bes is still running its full spot scan. It stays
+      -- in the roster as pending (not answered: neither accepted nor
+      -- rejected) until its spot arrives; log the wait once per stretch.
+      if C.BLITZ_SPOT_WAIT_FOR_SCAN and BRAIN_DEBUG_MODE then
+        state._blitz_arb_pending = state._blitz_arb_pending or {}
+        if slot.info.sqst == "nego" and not slot.info.bes then
+          if not state._blitz_arb_pending[pn] then
+            state._blitz_arb_pending[pn] = now
+            print2(string.format("BLITZ_ARB_PENDING t=%d p%s negotiating, spot pending (scan not ready) -- waiting for its bes", now, tostring(pn)))
+          end
+        elseif state._blitz_arb_pending[pn] then
+          print2(string.format("BLITZ_ARB_PENDING t=%d p%s spot arrived after %dt bes=%s", now, tostring(pn), now - state._blitz_arb_pending[pn], tostring(slot.info.bes)))
+          state._blitz_arb_pending[pn] = nil
+        end
+      end
       parts[#parts + 1] = { pn = pn, fx = fx, fy = fy,
                             bd = tonumber(slot.info.bd or ""),
                             committed = (slot.info.sub == "blitz_wait") or (slot.info.rdy == "1") }
