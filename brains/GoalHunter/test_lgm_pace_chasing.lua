@@ -156,13 +156,17 @@ do
   check("no dispatch record, gap growing: cap", c1 == nil and c2 == GRASS,
         tostring(c1) .. "," .. tostring(c2))
 
-  -- Farming and capture: the rule applies to them too.
+  -- Farming and capture: the rule applies to them too (capture only with
+  -- C.CAPTURE_FULL_SPEED off; test_capture_pickup.lua covers it on).
+  local kcf = C.CAPTURE_FULL_SPEED
+  C.CAPTURE_FULL_SPEED = false
   for _, g in ipairs({ "capture_pill", "capture_base" }) do
     st = out_and_back(new_state({ x = 40, y = 40, tick = 90 }))
     step(st, inf(W(39), W(40), W(30) - 48), { kind = g })
     local c = step(st, inf(W(39) - 16, W(40), W(30) - 200), { kind = g })
     check(g .. ": chase is paced", c == GRASS, c)
   end
+  C.CAPTURE_FULL_SPEED = kcf
   st = out_and_back(new_state({ x = 40, y = 40, tick = 90 }))
   st.builder.last_action = BUILDMODE_FARM
   step(st, inf(W(39), W(40), W(30) - 48))
@@ -217,6 +221,8 @@ end
 print("knob off: the old pacing")
 do
   C.LGM_PACE_ONLY_CHASING = false
+  local kcf = C.CAPTURE_FULL_SPEED
+  C.CAPTURE_FULL_SPEED = false   -- the old decision in full
   local st = new_state({ x = 40, y = 40, tick = 90 })
   check("going out on a build: cap", step(st, inf(W(33), W(40))) == GRASS)
   check("working on the square: cap",
@@ -237,6 +243,7 @@ do
   st.builder.lgm_arrival_ticks = C.LGM_NEARBY_NOPACE_TICKS - 1
   check("arriving soon: no cap", step(st, inf(W(33), W(40))) == nil)
   check("knob off: no chase record", st._lgm_chase == nil, st._lgm_chase)
+  C.CAPTURE_FULL_SPEED = kcf
   C.LGM_PACE_ONLY_CHASING = true
 end
 

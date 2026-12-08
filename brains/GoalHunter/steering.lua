@@ -7483,7 +7483,14 @@ function M.steer(state, world, info, goal)
      and (state.tick or 0) % C.EDGE_COST_REFRESH_THINKS == 0 then
     cpf.rebuild_edge_costs()
   end
-  local keys, taps = steer_core(state, world, info, goal)
+  -- C.CAPTURE_PICKUP_FIRST: a far capture with the builder out drives to
+  -- him first (M.capture_pickup_goal). Only steering sees the meet goal;
+  -- state.goal stays the capture.
+  local drive_goal = goal
+  if C.CAPTURE_PICKUP_FIRST then
+    drive_goal = M.capture_pickup_goal(state, info, goal) or goal
+  end
+  local keys, taps = steer_core(state, world, info, drive_goal)
   -- C.BASE_SHIELD_V2_STAY (2026-12-06): no shot at the shield pill while
   -- the sustain loop runs (the shell lands on our own wall).
   if C.BASE_SHIELD_V2_STAY and keys and state._bss then
@@ -7658,6 +7665,12 @@ function M.lgm_pace_cap(state, info, goal)
   -- C.LGM_PACE_ONLY_CHASING: pace only while he walks back and the gap
   -- does not close (M.lgm_chase_pace). This replaces the farm, quick-take,
   -- capture and pills tests above.
+  -- C.CAPTURE_FULL_SPEED (Andrew 2026-12-08): a capture is never paced,
+  -- in either rule, pills aboard or not. Under LGM_PACE_ONLY_CHASING the
+  -- chase record is still kept up to date (lgm_chase_pace runs first), so
+  -- the next goal reads the right phase.
+  local capture_free = C.CAPTURE_FULL_SPEED
+                       and (goal.kind == "capture_pill" or goal.kind == "capture_base")
   local pace_now
   if C.LGM_PACE_ONLY_CHASING then
     if not lgm_out then state._lgm_chase = nil end
@@ -7665,6 +7678,7 @@ function M.lgm_pace_cap(state, info, goal)
                and not lgm_walled
                and goal.kind ~= "rescue_lgm"
                and M.lgm_chase_pace(state, info)
+               and not capture_free
   else
     pace_now = lgm_out and goal.kind ~= "escape_water"
                and not lgm_walled
@@ -7672,6 +7686,7 @@ function M.lgm_pace_cap(state, info, goal)
                and (pace_pills
                     or (not lgm_is_farming and not quick_take
                         and goal.kind ~= "capture_pill" and goal.kind ~= "capture_base"))
+               and not capture_free
   end
   if pace_now then
     -- Estimate LGM speed: use the terrain at the LGM's position
@@ -7695,6 +7710,78 @@ function M.lgm_pace_cap(state, info, goal)
     lgm_speed_cap = nil  -- arriving imminently, don't slow down
   end
   return lgm_speed_cap
+end
+
+-- C.CAPTURE_PICKUP_FIRST (Andrew 2026-12-08): pick the builder up before a
+-- far capture. Returns the goal steering drives this tick in place of the
+-- capture: a rescue_lgm meet on the man's live position (steer_core chases
+-- it off the Dijkstra slate, and lgm_pace_cap never paces a rescue_lgm), or
+-- nil to drive the capture as it is. The meet applies while all hold:
+--   * goal is capture_pill or capture_base, man out (LGM_MOVING)
+--   * target more than C.CAPTURE_PICKUP_TILES from the tank (straight
+--     line, in squares)
+--   * not a sea harvest (goal.sea: the builder is part of the trip), a
+--     reposition or take fetch (goal.reposition / goal._for_take), a kill
+--     grab (goal.kill_grab) or a PT2 finish capture lock (state._pt2_lock)
+--   * man not stranded or walled in (the rescue_lgm goal owns that case)
+-- state._capture_pickup holds the live meet (init.lua's stuck test reads
+-- it, so the hold beside the man is not read as a wedge). It is cleared
+-- the first tick the rule does not apply; then the capture drives on at
+-- full speed (C.CAPTURE_FULL_SPEED). One CAPTURE_PICKUP_FIRST line at the
+-- start and one at the end of each meet (debug mode).
+function M.capture_pickup_goal(state, info, goal)
+  local cp = state._capture_pickup
+  local why
+  local k = goal and goal.kind
+  if k ~= "capture_pill" and k ~= "capture_base" then
+    why = "goal"
+  elseif info.man_status ~= C.LGM_MOVING or not info.man_x or not info.man_y then
+    why = "man_in"
+  elseif goal.sea or goal.reposition or goal._for_take or goal.kill_grab
+         or state._pt2_lock then
+    why = "exempt"
+  elseif state.lgm_stranded or state.lgm_walled then
+    why = "stranded"
+  elseif not goal.mx or not goal.my then
+    why = "no_target"
+  end
+  local dist
+  if not why then
+    local dx = (goal.mx * 256 + 128 - info.tankx) / 256
+    local dy = (goal.my * 256 + 128 - info.tanky) / 256
+    dist = math.sqrt(dx * dx + dy * dy)
+    if dist <= (C.CAPTURE_PICKUP_TILES or 10) then why = "near" end
+  end
+  if why then
+    if cp then
+      state._capture_pickup = nil
+      if BRAIN_DEBUG_MODE then
+        print2(string.format(
+          "CAPTURE_PICKUP_FIRST end t=%d why=%s goal=%s target=(%s,%s) ticks=%d",
+          state.tick or 0, why, tostring(cp.kind), tostring(cp.mx), tostring(cp.my),
+          (state.tick or 0) - (cp.tick or 0)))
+      end
+    end
+    return nil
+  end
+  local man_mx, man_my = bit.rshift(info.man_x, 8), bit.rshift(info.man_y, 8)
+  if not cp or cp.kind ~= k or cp.mx ~= goal.mx or cp.my ~= goal.my then
+    cp = { kind = k, mx = goal.mx, my = goal.my, tick = state.tick or 0,
+           meet = { kind = "rescue_lgm", pickup = true } }
+    state._capture_pickup = cp
+    if BRAIN_DEBUG_MODE then
+      local tr = state._lgm_chase
+      local ph = tr and (tr.back and "back" or (tr.arrive and "work" or "out")) or "unknown"
+      local mdx, mdy = (info.man_x - info.tankx) / 256, (info.man_y - info.tanky) / 256
+      print2(string.format(
+        "CAPTURE_PICKUP_FIRST meet t=%d goal=%s target=(%d,%d) dist=%.1f>%d man=(%d,%d) man_dist=%.1f man_state=%s",
+        state.tick or 0, k, goal.mx, goal.my, dist, C.CAPTURE_PICKUP_TILES or 10,
+        man_mx, man_my, math.sqrt(mdx * mdx + mdy * mdy), ph))
+    end
+  end
+  local m = cp.meet
+  m.mx, m.my, m.wx, m.wy = man_mx, man_my, info.man_x, info.man_y
+  return m
 end
 
 -- C.LGM_PACE_ONLY_CHASING (Andrew 2026-12-08): does the tank wait for its

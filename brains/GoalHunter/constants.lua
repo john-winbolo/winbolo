@@ -3544,6 +3544,35 @@ M.LGM_PACE_WITH_PILLS = true
 -- false => the old pacing decision. Log effect: steer_why reads lgm_pacing
 -- on fewer ticks. PRESETS.mast and PRESETS.keel = false.
 M.LGM_PACE_ONLY_CHASING = true
+-- 2026-12-08 (Andrew): capture trips run at full speed. true => a
+-- capture_pill or capture_base goal is never paced for the builder
+-- (steering.lgm_pace_cap), not even while he walks back and the gap grows,
+-- and not with pills aboard (LGM_PACE_WITH_PILLS). This puts back the old
+-- "captures are races" exemption that LGM_PACE_ONLY_CHASING replaced. Farm
+-- and quick-take trips keep the LGM_PACE_ONLY_CHASING rule. Kept: the boat
+-- full stop and the arriving-soon rule. false => the old pacing decision.
+-- Log effect: steer_why reads lgm_pacing on fewer capture ticks.
+-- PRESETS.mast and PRESETS.keel = false.
+M.CAPTURE_FULL_SPEED = true
+-- 2026-12-08 (Andrew): pick the builder up before a far capture. A tank
+-- that drives across the map with the man running behind leaves him open
+-- to snipes. true => while the builder is out of the tank (going out,
+-- working or walking back) and the capture target is more than
+-- CAPTURE_PICKUP_TILES away (straight line, tank to target), steering
+-- drives to the man (the rescue_lgm meet) instead of to the target. The
+-- capture goal itself stays; when he is back in, the tank drives the
+-- capture at full speed. Target at or within CAPTURE_PICKUP_TILES, or the
+-- man in the tank: no change. Not used for a stranded or walled-in man
+-- (rescue_lgm owns that), a sea harvest, a reposition / take fetch
+-- (_for_take), a kill grab or a PT2 finish capture lock.
+-- Builder side (builder.capture_far): on such a far capture the builder
+-- mode is "suppressed", so no pool job, farm, road or harvest resume sends
+-- him out on the drive (the tank would turn back for him at once). Within
+-- CAPTURE_PICKUP_TILES the capture keeps its old mode.
+-- Log: CAPTURE_PICKUP_FIRST meet / end lines (debug mode).
+-- false => no meet (the old drive). PRESETS.mast and PRESETS.keel = false.
+M.CAPTURE_PICKUP_FIRST = true
+M.CAPTURE_PICKUP_TILES = 10   -- Andrew 2026-12-08: tiles, tank to target
 
 -- 2026-09-07: the rescue_lgm override's "don't drive off to fetch the man
 -- while we are being shot at" test. It used perc.under_fire, which is the
@@ -11022,6 +11051,10 @@ M.PRESETS = {
     --   2026-12-08: pace for the builder only while he chases the tank on
     --   his walk back. KEEL paced for the whole errand.
     LGM_PACE_ONLY_CHASING         = false,
+    --   2026-12-08: captures never paced for the builder, and a far
+    --   capture fetches the builder first. KEEL had neither.
+    CAPTURE_FULL_SPEED            = false,
+    CAPTURE_PICKUP_FIRST          = false,
     --   2026-12-07: bases stamp influence only while live pills <= 4.
     --   KEEL: bases always stamp.
     INF_BASES_MAX_LIVE_PILLS      = 999,
@@ -11567,6 +11600,8 @@ M.PRESETS.mast = {
   BLAST_TERRAIN_SQUARE_HIT          = false,  -- 2.2.1: certain-death shells flew through forest and boats
   LGM_PACE_WITH_PILLS               = false,  -- 2.2.1: no builder pacing while farming or capturing, pills or not
   LGM_PACE_ONLY_CHASING             = false,  -- 2.2.1: paced for the whole builder errand, not only his chase back
+  CAPTURE_FULL_SPEED                = false,  -- 2.2.1: captures followed the pacing rule above
+  CAPTURE_PICKUP_FIRST              = false,  -- 2.2.1: a far capture left with the builder still out
   INF_BASES_MAX_LIVE_PILLS          = 999,    -- 2.2.1: bases always stamped influence
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
