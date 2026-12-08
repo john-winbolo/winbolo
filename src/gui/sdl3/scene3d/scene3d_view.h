@@ -281,6 +281,16 @@ void scene3dViewSetFocusFirst(Scene3dView *v, bool first);
  * limit allows. 0, the default, is no limit. For a host that does not show
  * a picture until its ground is all there (a map preview). */
 void scene3dViewSetBuildBudget(Scene3dView *v, float ms);
+/* With on set, nothing a frame shows depends on how long frames take or
+ * when they come by the clock on the wall: each frame takes in every chunk
+ * the ground builder's threads were given in the frame before, waiting for
+ * them if it must; the models made ahead and the ground under substitute
+ * squares are built in full rather than for as long as a frame allows; and
+ * a long wait between frames is not taken for a pause. With no build budget
+ * as well (scene3dViewSetBuildBudget), the same steps, clock and lists give
+ * the same pictures: for a host that writes every frame of a film. Off
+ * unless set. */
+void scene3dViewSetSteady(Scene3dView *v, bool on);
 /* How many threads the ground builder builds on from now on: more than the
  * view was made with, for a host that wants a lot of ground at once and has
  * cores to spare (scene3dGroundBuilderSetThreads), or 0 for the number it
@@ -522,6 +532,10 @@ void scene3dViewFrameBase(struct Scene3dGpuFrame *frame,
 /* The colour the player's own tank is drawn in when the host gives no
  * colours for the players, as R, G, B, A. */
 const uint8_t *scene3dViewOwnColour(void);
+/* The colour this view draws the player's own tank in, in place of that
+ * one, when the host gives no colours for the players: R, G, B, A, copied.
+ * NULL goes back to it, which is how a view starts. */
+void scene3dViewSetOwnColour(Scene3dView *v, const uint8_t rgba[4]);
 
 /* The host has changed the squares from (x0, y0) to (x1, y1), corners
  * included, in the map memory or the heights it draws from. The chunks that
@@ -751,6 +765,43 @@ bool scene3dViewNumberPoint(const Scene3dView *v, float mapX, float mapY,
  * along. False when the point is where the camera looks. */
 bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
                           float *dx, float *dy);
+
+/* Puts the eye at `eye` looking at `target`, both in world units (x east,
+ * y up, z south, a square a unit), with a field of view of fovDegrees from
+ * the top of the picture to the bottom, in place of where the camera rig
+ * would put it: for a picture taken from a chosen place. up is the way up
+ * the picture, or NULL for straight up (north when looking straight up or
+ * down). The rig goes on following its focus all the while, and the
+ * entities and the chimneys' smoke still go by its eye. Kept until given
+ * again; a NULL eye goes back to the rig's. Off unless set. */
+void scene3dViewSetEye(Scene3dView *v, const float eye[3],
+                       const float target[3], const float up[3],
+                       float fovDegrees);
+
+/* A light of the host's own in place of the view's, for pictures:
+ *   bearing   the side of the sky it comes from, degrees clockwise from
+ *             north (SCENE3D_LIGHT_BEARING is the view's own)
+ *   height    how far above the horizon it is, in degrees; 0 for the
+ *             view's own
+ *   colours   sun and sky are the light's colour and the light all round,
+ *             in place of the view's and the look's
+ *   fogStart, fogEnd
+ *             where the haze begins and is complete, from the eye, used
+ *             where fogEnd is past fogStart
+ *   dusk      most of the light taken away, the sky's colour with it: to
+ *             see what gives light of its own
+ * Copied; NULL goes back to the view's own light, which a view starts
+ * with. */
+typedef struct Scene3dViewLight {
+  float bearing;
+  float height;
+  bool  colours;
+  float sun[3];
+  float sky[3];
+  float fogStart, fogEnd;
+  bool  dusk;
+} Scene3dViewLight;
+void scene3dViewSetLight(Scene3dView *v, const Scene3dViewLight *light);
 
 /* What a frame spends on its looks: low leaves out the glow, the shading of
  * creases, the blur and the tone curve; high adds to medium. Medium until

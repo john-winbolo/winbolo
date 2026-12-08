@@ -9576,11 +9576,18 @@ endif()
 # Scene3dShot also draws a piece of map through the builders above, with
 # tiles picked by the game's own neighbour rules, and reads a skin folder's
 # [Scene3d] colours (--skin) with skin_scene3d.c.
+# Its --skin is read as the game reads a skin, through the skin host and the
+# skin reader (a folder, a .wsf or a .zip), which have no Steam Workshop
+# here.
 target_sources(Scene3dShot PRIVATE
     ${WINBOLO_SCENE3D_SOURCES}
     src/bolo/screencalc.c
     src/gui/sdl3/sprite_positions.c
-    src/gui/sdl3/skin_scene3d.c)
+    src/gui/sdl3/skin_scene3d.c
+    src/gui/sdl3/skin_source.c
+    src/gui/sdl3/scene3d_skin_host.c
+    src/steam/steam_wrapper_stub.c)
+target_link_libraries(Scene3dShot PRIVATE minizip)
 target_include_directories(Scene3dShot PRIVATE src/bolo/public src/gui/sdl3)
 
 # unit_test_names_match: every test registered in tests/unit/test_main.c
