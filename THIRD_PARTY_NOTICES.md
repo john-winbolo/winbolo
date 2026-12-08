@@ -139,7 +139,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - UPnP / NAT-PMP / PCP port mapping for hosted servers
 
 ### sentry-native (optional, ENABLE_SENTRY; desktop)
-- Version: 0.14.2
+- Version: 0.17.7
 - License: MIT
 - https://github.com/getsentry/sentry-native
 - On Windows (MSVC) and Linux, sentry-native is built with its crashpad

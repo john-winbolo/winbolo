@@ -1991,7 +1991,7 @@ if(ENABLE_SENTRY AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT EMSCRIPTEN)
     FetchContent_Declare(
         sentry
         GIT_REPOSITORY https://github.com/getsentry/sentry-native.git
-        GIT_TAG        0.14.2
+        GIT_TAG        0.17.7
         GIT_SHALLOW    TRUE
         SYSTEM
         EXCLUDE_FROM_ALL
