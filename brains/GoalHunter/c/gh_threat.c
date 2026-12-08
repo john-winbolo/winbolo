@@ -484,7 +484,7 @@ static int l_naThreatPillRebuildBegin(lua_State *L) {
     return 0;
 }
 
-/* gh_threat.stamp_pill(px, py, anger, hp [, mult]) -> contrib_table
+/* gh_threat.stamp_pill(px, py, anger, hp [, mult [, live]]) -> contrib_table
  *
  * Stamps the pill at (px, py) directly into the C-side pill_grid_c and
  * cov_grid_c flat arrays (no Lua table I/O for pill_grid or coverage).
@@ -501,6 +501,13 @@ static int l_naThreatStampPill(lua_State *L) {
      * scenario that changes it with cfg= on a running brain takes effect at
      * the next pill-grid rebuild. Absent (an older brain) = 1.0. */
     float mult  = (float)luaL_optnumber(L, 5, 1.0);
+    /* Optional 6th argument: C.PILL_DANGER_LIVE_TERRAIN. True = each disk
+     * tile's terrain factor (speed, hazard neighbour, tree hide) is read
+     * again from the live map before it is used, and the cache is updated
+     * with it. The cache is otherwise refreshed only for tiles the Lua side
+     * saw change (util.ttype), so a tile changed out of its sight (an arena
+     * paint, a crater, a cut forest, a built road) kept its old factor. */
+    int live = lua_toboolean(L, 6) && ctx->world_ptr_ptr && *ctx->world_ptr_ptr;
 
     if (!ctx->disk_built) build_disk(ctx);
 
@@ -536,6 +543,8 @@ static int l_naThreatStampPill(lua_State *L) {
 
         /* coverage: direct C write — no Lua API call */
         ctx->cov_grid_c[k] += 1.0f;
+
+        if (live) compute_terrain_factor_at_c(ctx, nx, ny);
 
         float penalty = base * ctx->prox_cache[off];
 

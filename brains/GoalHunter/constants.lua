@@ -157,6 +157,15 @@ M.PILL_DANGER_ANGER = 200  -- additional penalty when fully angry (anger=1.0, qu
 -- Pillbox Tag sets 0.01 on every bot, so pills count almost nothing.
 -- 1.0 = no change (an ordinary game).
 M.PILL_DANGER_MULT  = 1.0  -- keel 1.0
+-- PILL_DANGER_LIVE_TERRAIN (2026-12-08, bug fix, HELM): the pill danger
+-- stamp reads each tile's terrain factor (16 / speed, hazard neighbour,
+-- tree hide) from the live map when it stamps (gh_threat.stamp_pill). Off
+-- (MAST, KEEL) = the factor cache built on the first think and refreshed
+-- only for tiles the brain saw change. A tile changed out of its sight kept
+-- its old factor: arena A's field, painted grass after the brain started,
+-- still priced as deep sea (x5.3), so every grass standoff cost about 4x the
+-- road band's and Alpha drove east round the pill in job 3 (tie5).
+M.PILL_DANGER_LIVE_TERRAIN = true  -- 2026-12-08
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -10041,6 +10050,8 @@ M.PRESETS = {
     BLITZ_BLOCKER_QUICK_REPAIR = false,
     -- 2026-12-08: the float walk (QUICK_REPAIR_OWN_SHELL_EXACT comment).
     QUICK_REPAIR_OWN_SHELL_EXACT = false,
+    -- 2026-12-08: the cached terrain factor (PILL_DANGER_LIVE_TERRAIN comment).
+    PILL_DANGER_LIVE_TERRAIN = false,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
@@ -11370,6 +11381,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
   -- (QUICK_REPAIR_OWN_SHELL_EXACT comment).
   QUICK_REPAIR_OWN_SHELL_EXACT      = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 stamped with the cached terrain
+  -- factor (PILL_DANGER_LIVE_TERRAIN comment).
+  PILL_DANGER_LIVE_TERRAIN          = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,
