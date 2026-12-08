@@ -5937,6 +5937,9 @@ function Brain.think(info)
     or (state.goal.kind == "defend_pill" and DEFEND_HEAT_STATIONARY_SUBS[state.goal.substate or ""])
     or state.goal.kind == "rescue_lgm"
     or state.goal.kind == "wait_for_lgm"
+    -- C.CAPTURE_PICKUP_FIRST: a capture whose steering meets the builder
+    -- first (steering.capture_pickup_goal) holds beside him on purpose.
+    or state._capture_pickup ~= nil
     -- take_cover parks ON PURPOSE once it reaches the chosen tile; the whole
     -- goal is "stand here instead of there", so stuck detection must not read
     -- the hold as a wedged tank and fire flee_pill.
