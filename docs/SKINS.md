@@ -1621,7 +1621,7 @@ says who is driving it. A tank whose player's country is not known keeps the
 pennant. The flag hangs from the aerial's tip, so it moves with
 `TankAerialRight`, `TankAerialAhead` and `TankAerialFoot`, and a tank with
 `TankAerial=0` has none. A player who turns off **Flags on tanks** in
-Settings, **3D (Experimental)**, sees the pennant on every tank.
+Settings, **3D Renderer**, sees the pennant on every tank.
 
 | Key | Built in | Range | What it does |
 | --- | --- | --- | --- |
@@ -1919,7 +1919,7 @@ water; these are drawn in both looks, at every quality:
 ### Trying a 3D skin
 
 **Pick it.** Choose the skin in Settings, either in the **Skin** list at the
-top of the **3D (Experimental)** tab or under Display & Sound, Skin. Its 3D
+top of the **3D Renderer** tab or on the **Skin** tab. Its 3D
 parts are used from the next picture the 3D view draws. After you change a
 file, pick another skin and then yours again to have it read again: picking
 the skin that is already chosen does nothing.

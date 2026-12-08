@@ -2029,6 +2029,7 @@ STR_DLGLOBBY_WINDOW_EXPANDED=Расширенное
 STR_DLGLOBBY_WINDOW_CLASSIC=Классическое
 # Skin section of the Display & Sound settings tab
 STR_DLGSETTINGS_SKIN=Скин
+STR_DLGSETTINGS_TAB_SKIN=Скин
 STR_DLGSKIN_DEFAULT=По умолчанию
 STR_DLGSKIN_SRC_BUILTIN=Встроенный
 STR_DLGSKIN_SRC_USER=Пользовательский

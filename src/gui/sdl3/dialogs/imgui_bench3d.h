@@ -18,7 +18,7 @@
 /*********************************************************
  * Name:          imgui_bench3d.h
  * Purpose:       The Benchmark row at the foot of the
- *                Settings dialog's 3D (Experimental) tab,
+ *                Settings dialog's 3D Renderer tab,
  *                and the window its button opens: tick
  *                boxes for the resolutions, skins and
  *                qualities to run, the length, Run, and the

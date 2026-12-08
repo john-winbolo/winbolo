@@ -961,14 +961,12 @@ extern "C" void imguiSettingsVoiceMicTest(float barWidth) {
 /* -------------------------------------------------------
  * Display tab — the display controls shared by the pre-game dialog
  * and the in-game overlay: frame rate, window size, UI scale, full
- * screen, letterbox, the map HUD panels and Skin.  Frame rate,
- * letterbox and Skin apply in both; window size and UI scale only
- * apply in-game (ctx->inGame), and their results are returned via
+ * screen, letterbox and the map HUD panels.  Frame rate and
+ * letterbox apply in both; window size and UI scale only apply
+ * in-game (ctx->inGame), and their results are returned via
  * ctx->pendingZoom / ctx->wantAtlasRebuild for the in-game shell to
  * apply after the frame, the full screen pick likewise via
- * ctx->pendingFullScreen.  A skin pick applies at once but needs the
- * tile sheet and sound set rebuilt, which the shell does after the
- * frame off ctx->wantSkinReload.
+ * ctx->pendingFullScreen.  The skin's settings are on the Skin tab.
  * ------------------------------------------------------- */
 /* The full screen map's panel settings: how see-through the newswire, the
  * builder tools and the status panel are drawn, and the newswire's auto-hide.
@@ -1364,7 +1362,17 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
         renderFullScreenPanelSettings(true);
     }
 #endif
+}
 
+/* -------------------------------------------------------
+ * Skin tab — the skin picker and the settings for how its art is drawn:
+ * tile detail, animation smoothness, texture filter and fog of war style.
+ * Shared by the pre-game dialog and the in-game overlay, and shown on
+ * every platform.  A skin or tile detail pick needs the tile sheet and
+ * sound set rebuilt, which the shell does after the frame off
+ * ctx->wantSkinReload.
+ * ------------------------------------------------------- */
+extern "C" void imguiSettingsRenderSkinTab(SettingsRenderCtx *ctx) {
     /* ---- Skin ---- */
     settingsRowHeading(langGetText(STR_DLGSETTINGS_SKIN));
     {
@@ -2111,7 +2119,7 @@ static void view3dQualityDetails() {
     }
 }
 
-/* The skins by name alone.  It picks the same skin as the Display tab's Skin
+/* The skins by name alone.  It picks the same skin as the Skin tab's Skin
    picker, which is the one to use for a skin's source, its author and notes,
    the skins folder and publishing; a pick here is applied and saved the same
    way, and reloads the tile sheet after the frame through
@@ -3551,12 +3559,13 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
         /* Controller tab cycling: shoulder buttons (or the Steam menu-tab
            actions where the pad is hidden from SDL) step through the visible
            tabs, skipping any that aren't present and wrapping at the ends. */
-        enum { STAB_GENERAL, STAB_DISPLAY, STAB_3D, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
+        enum { STAB_GENERAL, STAB_DISPLAY, STAB_SKIN, STAB_3D, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
         static int s_pgActiveTab = STAB_GENERAL;
         static int s_pgForceTab  = -1;
         bool present[STAB_COUNT];
         present[STAB_GENERAL] = true;
         present[STAB_DISPLAY] = true;
+        present[STAB_SKIN]    = true;
         /* The 3D view's settings, wherever the 3D view is built; the touch
            layout has no 3D view to set. */
 #if defined(WINBOLO_SCENE3D)
@@ -3611,7 +3620,7 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
             }
         }
 
-        /* With nine tabs the bar is wider than a 1280-wide window: it scrolls,
+        /* With ten tabs the bar is wider than a 1280-wide window: it scrolls,
            so every name is shown whole, and the chosen tab is brought into
            view. */
         if (ImGui::BeginTabBar("##settingsTabs",
@@ -3661,6 +3670,16 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                 ImGui::BeginChild("##displayPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
                 settingsRowsBegin("##rows");
                 imguiSettingsRenderDisplayTab(&ctx);
+                settingsRowsEnd();
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_SKIN), nullptr,
+                    s_pgForceTab == STAB_SKIN ? ImGuiTabItemFlags_SetSelected : 0)) {
+                s_pgActiveTab = STAB_SKIN;
+                ImGui::BeginChild("##skinPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                settingsRowsBegin("##rows");
+                imguiSettingsRenderSkinTab(&ctx);
                 settingsRowsEnd();
                 ImGui::EndChild();
                 ImGui::EndTabItem();

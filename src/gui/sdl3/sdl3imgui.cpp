@@ -2188,7 +2188,7 @@ static void view3dToggle(void) {
     }
     s_view3dNoticeText = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER
         ? kView3dNever
-        : "Turn the 3D view on in Settings, 3D (Experimental), then restart "
+        : "Turn the 3D view on in Settings, 3D Renderer, then restart "
           "WinBolo to use it.";
     s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
 }
@@ -12421,7 +12421,7 @@ static void renderSettingsPanel(ClientSim *cs) {
        where a browser tab can't listen for connections, Steam Workshop
        anywhere Steam's Workshop is not running, and 3D where there is no 3D
        view. */
-    enum { STAB_GENERAL, STAB_DISPLAY, STAB_3D, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
+    enum { STAB_GENERAL, STAB_DISPLAY, STAB_SKIN, STAB_3D, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
     static int s_igActiveTab = STAB_GENERAL;
     static int s_igForceTab  = -1;
 #if defined(WINBOLO_SCENE3D)
@@ -12434,6 +12434,7 @@ static void renderSettingsPanel(ClientSim *cs) {
     bool present[STAB_COUNT];
     present[STAB_GENERAL]  = true;
     present[STAB_DISPLAY]  = true;
+    present[STAB_SKIN]     = true;
     /* The 3D view's settings, wherever the 3D view is built; the touch layout
        has no 3D view to set. */
 #if defined(WINBOLO_SCENE3D)
@@ -12467,7 +12468,7 @@ static void renderSettingsPanel(ClientSim *cs) {
         }
     }
 
-    /* With nine tabs the bar is wider than a 1280-wide window: it scrolls,
+    /* With ten tabs the bar is wider than a 1280-wide window: it scrolls,
        so every name is shown whole, and the chosen tab is brought into
        view. */
     if (ImGui::BeginTabBar("##settingsTabs",
@@ -12499,6 +12500,16 @@ static void renderSettingsPanel(ClientSim *cs) {
             ImGui::BeginChild("##displayPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
             settingsRowsBegin("##rows");
             imguiSettingsRenderDisplayTab(&ctx);
+            settingsRowsEnd();
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_SKIN), nullptr,
+                s_igForceTab == STAB_SKIN ? ImGuiTabItemFlags_SetSelected : 0)) {
+            s_igActiveTab = STAB_SKIN;
+            ImGui::BeginChild("##skinPanelIG", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
+            imguiSettingsRenderSkinTab(&ctx);
             settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
@@ -15843,7 +15854,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     renderBrainSettingsWindow();
     renderSettingsPanel(cs);
 #if defined(WINBOLO_SCENE3D)
-    /* The Display tab's skin turntable, let go of once the panel or its tab
+    /* The Skin tab's skin turntable, let go of once the panel or its tab
        has been shut for a moment. */
     skinTurntable3dReleaseIfUnseen();
 #endif

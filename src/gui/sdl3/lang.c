@@ -2312,7 +2312,7 @@ static const LangEntry langTable[] = {
     /* Log viewer Options item: present the round on a game-relative clock. */
     {1921, "Hide Lobby"},
 
-    /* Skin section of the Display & Sound settings tab */
+    /* The Settings dialog's Skin tab */
     {1948, "Skin"},
     {1949, "Default"},
     {1950, "Built-in"},
@@ -3161,7 +3161,8 @@ static const LangEntry langTable[] = {
     {4052, "Each tank flies its player's country flag on its aerial, or the bot chip for a bot. Off, or for a player whose country is not known, the tank flies a pennant in its team colour."},
     {4305, "Wind in the trees and grass"},
     {4306, "Trees, and the grass, reeds and flowers on the ground, lean and sway in a gentle wind that gusts across the map. Off, they stand still. Flags fly either way. No quality setting changes it. The Log Viewer follows this too."},
-    {4053, "3D (Experimental)"},
+    {4307, "Skin"},
+    {4053, "3D Renderer"},
     {4054, "View"},
     {4055, "Camera"},
     {4056, "Markers"},

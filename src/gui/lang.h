@@ -3917,6 +3917,9 @@
 #define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4052
 #define STR_DLGSETTINGS_3D_WIND                  4305
 #define STR_DLGSETTINGS_3D_WIND_TIP              4306
+/* The Settings dialog's Skin tab, which holds the skin picker and the
+ * settings for how the skin's art is drawn. */
+#define STR_DLGSETTINGS_TAB_SKIN                 4307
 /* The Settings dialog's tab for the 3D view, and the headings its settings are
  * grouped under below the quality and the skin. */
 #define STR_DLGSETTINGS_TAB_3D                   4053
@@ -3924,7 +3927,7 @@
 #define STR_DLGSETTINGS_3D_CAMERA                4055
 #define STR_DLGSETTINGS_3D_MARKERS               4056
 #define STR_DLGSETTINGS_3D_SKY                   4057
-/* The 3D (Experimental) tab's Benchmark section: its headings, choices and
+/* The 3D Renderer tab's Benchmark section: its headings, choices and
  * buttons, the line shown over a run, the results' columns and header, and
  * why a run has no figures. */
 #define STR_BENCH3D_HEADING                      4058
@@ -4011,7 +4014,7 @@
 #define STR_DISPLAYMODE_KEEP_TEXT                4135
 #define STR_DISPLAYMODE_KEEP                     4136
 #define STR_DISPLAYMODE_REVERT                   4137
-/* The 3D (Experimental) tab's Benchmark row: the button that opens the
+/* The 3D Renderer tab's Benchmark row: the button that opens the
  * benchmark's window, and the line beside it saying what it does. */
 #define STR_BENCH3D_OPEN                         4138
 #define STR_BENCH3D_OPEN_NOTE                    4139
@@ -4026,7 +4029,7 @@
 #define STR_VIEW3D_PREP_MODELS                   4277
 #define STR_VIEW3D_PREP_IMAGES                   4278
 #define STR_VIEW3D_PREP_GROUND                   4279
-/* The 3D (Experimental) tab's Quality: the Custom choice, the Quality
+/* The 3D Renderer tab's Quality: the Custom choice, the Quality
  * details group with each value's name, tooltip and levels, the notes beside
  * them, the tank motion setting, and the benchmark's Custom quality: its
  * tick's tooltip and the title of its values under the results. Then a

@@ -20,7 +20,7 @@
  *Filename:      bench3d.h
  *Purpose:
  *  The parts of the 3D view's benchmark (Settings, 3D
- *  (Experimental), Benchmark) that need no window: the list
+ *  Renderer, Benchmark) that need no window: the list
  *  of runs from the ticked boxes and how long they take,
  *  the figures from a run's frame times, the camera's path
  *  over the scene as a function of the run's time, and the

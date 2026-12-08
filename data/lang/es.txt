@@ -447,6 +447,7 @@ STR_DLGLOBBY_AI_LBL=IA:
 
 # Skin section of the Display & Sound settings tab
 STR_DLGSETTINGS_SKIN=Skin
+STR_DLGSETTINGS_TAB_SKIN=Skin
 STR_DLGSKIN_DEFAULT=Predeterminado
 STR_DLGSKIN_SRC_BUILTIN=Integrado
 STR_DLGSKIN_SRC_USER=Usuario
