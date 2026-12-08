@@ -7905,6 +7905,25 @@ M.BUILDER_POOL_FARM_URGENCY    = 12
 -- unchanged; with one bucket every tile lands in it and the same tile wins).
 -- Any other value is read as 1.
 M.BUILDER_POOL_FARM_SECTORS    = 4
+-- BUILDER_FORWARD_BIAS (2026-12-07, Andrew): keep the builder ahead of the
+-- tank, not behind it. builder_pool.travel_dir gives the tank's travel
+-- direction: toward the route point BUILDER_FORWARD_PATH_TILES tiles ahead
+-- (state.pf.path_chain), else the tank's heading when it moved in the last
+-- 8 ticks, else none.
+--   Farm rows: the trip cost (tripcost{}) x fwd{}, from the angle between
+--     the travel direction and tank->forest: <= 45 deg x
+--     BUILDER_FORWARD_FARM_AHEAD, 45-135 deg x 1.0, > 135 deg x
+--     BUILDER_FORWARD_FARM_BEHIND.
+--   Slow-terrain road (init.lua state.slow_build): of the tank's tile and
+--     the next 2 route tiles that are slow terrain, the FARTHEST one the man
+--     can walk to and build on (LGM_BUILD_TIME) before the tank gets there.
+--     None: the tank's own tile, as before. Logs SLOW_BUILD_FWD on change.
+-- false = the old rows and the old road tile. PRESETS.mast and PRESETS.keel
+-- = false.
+M.BUILDER_FORWARD_BIAS         = true
+M.BUILDER_FORWARD_PATH_TILES   = 3     -- route point this many tiles ahead
+M.BUILDER_FORWARD_FARM_AHEAD   = 0.7   -- tripcost x this, forest <= 45 deg ahead
+M.BUILDER_FORWARD_FARM_BEHIND  = 1.5   -- tripcost x this, forest > 135 deg (behind)
 M.BUILDER_POOL_TOPUP_PER_HP    = 6    -- + this per point of missing armour on a top-up, so
                                       -- a 4/15 pill outbids a 14/15 one
 M.BUILDER_POOL_TOPUP_MIN_MISSING = 4  -- don't walk out for less than one tree's worth
@@ -9780,6 +9799,9 @@ M.ORDER_HINT_ESCORT_TILES = 3
 -- not match the constant it replaces.
 M.PRESETS = {
   keel = {
+    -- 2026-12-07: no forward bias on farm rows and the slow-terrain road
+    -- (BUILDER_FORWARD_BIAS comment).
+    BUILDER_FORWARD_BIAS = false,
     -- 2026-12-05: forest shot fires straight ahead with no first-hit test,
     -- as before (FOREST_SHOT_FIRST_HIT comment).
     FOREST_SHOT_FIRST_HIT = false,
@@ -11063,6 +11085,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_NO_CROSS_INFLUENCE comment).
   PT2_DBL_NO_CROSS_INFLUENCE        = false,
+  -- Added after 2.2.1 (2026-12-07): 2.2.1 had no forward bias on farm rows
+  -- or the slow-terrain road (BUILDER_FORWARD_BIAS comment).
+  BUILDER_FORWARD_BIAS              = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 fired the forest shot with no
   -- first-hit test (FOREST_SHOT_FIRST_HIT comment).
   FOREST_SHOT_FIRST_HIT             = false,

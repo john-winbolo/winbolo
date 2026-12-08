@@ -293,6 +293,163 @@ local function route_str(fc)
 end
 
 -- -------------------------------------------------------------------------
+-- C.BUILDER_FORWARD_BIAS (2026-12-07, Andrew): keep the builder AHEAD of the
+-- tank. Three helpers, all inert with the knob off (their callers do not
+-- call them then):
+--   M.fwd_note        one position sample per tick (M.update calls it)
+--   M.travel_dir      the tank's travel direction, a unit vector or nil
+--   M.farm_fwd_factor the farm row's tripcost multiplier
+--   M.slow_build_tile the slow-terrain road tile (init.lua state.slow_build)
+-- -------------------------------------------------------------------------
+local FWD_MOVE_TICKS = 8   -- "moving" = the tank's position changed in this many ticks
+
+function M.fwd_note(state, info, now)
+  local h = state._bfwd_hist
+  if not h then h = {}; state._bfwd_hist = h end
+  local k = now % FWD_MOVE_TICKS + 1
+  local e = h[k]
+  if not e then e = {}; h[k] = e end
+  e.t, e.x, e.y = now, info.tankx, info.tanky
+end
+
+-- travel_dir: returns dx, dy (a unit vector in tile space, +y = south), src.
+--   1. "route":   toward the route point BUILDER_FORWARD_PATH_TILES tiles
+--                 ahead (route_forecast, the snapped state.pf.path_chain),
+--                 or the route's end when it is shorter.
+--   2. "heading": the tank's angle (0 = N, clockwise, 256 per turn) when its
+--                 position changed in the last FWD_MOVE_TICKS ticks. With no
+--                 sample from those ticks, info.speed > 0 decides instead.
+--   3. nil, "none": the tank is not moving.
+-- Memoised per (tick, chain): steering replaces the chain between the
+-- slow-road pick (before steering) and the farm rows (after it).
+function M.travel_dir(state, info, now)
+  now = now or state.tick or 0
+  local chain = state.pf and state.pf.path_chain
+  local m = state._bfwd
+  if m and m.tick == now and m.chain == chain then return m.dx, m.dy, m.src end
+  m = { tick = now, chain = chain, src = "none" }
+  state._bfwd = m
+  local twx, twy = info.tankx / 256, info.tanky / 256
+  local fc = route_forecast(state, info)
+  if fc then
+    local want = C.BUILDER_FORWARD_PATH_TILES or 3
+    local x1, y1 = fc.x[1], fc.y[1]
+    local pick = fc.n
+    for i = 2, fc.n do
+      local ddx, ddy = fc.x[i] - x1, fc.y[i] - y1
+      if ddx * ddx + ddy * ddy >= want * want then pick = i; break end
+    end
+    local vx, vy = fc.x[pick] + 0.5 - twx, fc.y[pick] + 0.5 - twy
+    local len = math.sqrt(vx * vx + vy * vy)
+    if len > 1e-6 then
+      m.dx, m.dy, m.src, m.px, m.py = vx / len, vy / len, "route", fc.x[pick], fc.y[pick]
+      return m.dx, m.dy, m.src
+    end
+  end
+  local moved, seen = false, false
+  local h = state._bfwd_hist
+  if h then
+    for k = 1, FWD_MOVE_TICKS do
+      local e = h[k]
+      if e and e.t < now and now - e.t <= FWD_MOVE_TICKS then
+        seen = true
+        if e.x ~= info.tankx or e.y ~= info.tanky then moved = true; break end
+      end
+    end
+  end
+  if not seen then moved = (info.speed or 0) > 0 end
+  local a = info.tank_angle or info.direction
+  if moved and a then
+    local r = a * C.TWO_PI / 256
+    m.dx, m.dy, m.src = math.sin(r), -math.cos(r), "heading"
+  end
+  return m.dx, m.dy, m.src
+end
+
+-- farm_fwd_factor: the tripcost multiplier for a farm row's forest (fx, fy)
+-- from the angle between the travel direction and tank->forest:
+--   <= 45 deg  BUILDER_FORWARD_FARM_AHEAD (0.7)
+--   45..135    1.0
+--   > 135 deg  BUILDER_FORWARD_FARM_BEHIND (1.5)
+-- No travel direction, or the forest under the tank: 1.0.
+-- Returns factor, angle in degrees (nil when none), the direction's src.
+local COS45 = math.sqrt(0.5)
+function M.farm_fwd_factor(state, info, now, fx, fy)
+  local dx, dy, src = M.travel_dir(state, info, now)
+  if not dx then return 1.0, nil, src end
+  local vx, vy = fx + 0.5 - info.tankx / 256, fy + 0.5 - info.tanky / 256
+  local len = math.sqrt(vx * vx + vy * vy)
+  if len < 1e-6 then return 1.0, nil, src end
+  local c = (dx * vx + dy * vy) / len
+  if c > 1 then c = 1 elseif c < -1 then c = -1 end
+  local deg = math.deg(math.acos(c))
+  if c >= COS45 - 1e-9 then
+    return C.BUILDER_FORWARD_FARM_AHEAD or 0.7, deg, src
+  elseif c < -COS45 - 1e-9 then
+    return C.BUILDER_FORWARD_FARM_BEHIND or 1.5, deg, src
+  end
+  return 1.0, deg, src
+end
+
+-- slow_build_pick: of the tank's tile (idx 0) and the next 2 route tiles
+-- (idx 1, 2), the FARTHEST slow-terrain tile (C.ROAD_BUILD_TERRAIN) the man
+-- can walk to and build on before the tank gets there:
+--   man = sum over legs of (leg/2) / MAN_SPEED[from tile]
+--                        + (leg/2) / MAN_SPEED[to tile]
+--   eta = sum over legs of leg / MAP_SPEED[to tile]   (the tank, as route_forecast)
+--   qualifies: man + LGM_BUILD_TIME < eta, and trees >= tile cost + reserve
+-- Legs run from the tank's world position through the route tile centres
+-- (WU; speeds are WU per brain tick). A tile the man cannot stand on (man
+-- speed 0) ends the scan. None qualifies, or no route: the tank's own tile.
+-- Returns x, y, idx, man ticks, eta ticks (0, 0 for the own tile).
+function M.slow_build_pick(state, world, info, now, cur_mx, cur_my)
+  local fc = route_forecast(state, info)
+  if not fc then return cur_mx, cur_my, 0, 0, 0 end
+  local B = package.loaded["builder"]
+  local rsv = (type(B) == "table" and B.road_tree_reserve)
+              and B.road_tree_reserve(state, world, info) or (C.TREE_RESERVE or 4)
+  local trees = info.trees or 0
+  local build = C.LGM_BUILD_TIME or 20
+  local bx, by, bi, bman, beta = cur_mx, cur_my, 0, 0, 0
+  local px, py = info.tankx, info.tanky
+  local pmx, pmy = cur_mx, cur_my
+  local man, eta = 0, 0
+  for i = 2, math.min(fc.n, 3) do
+    local nx, ny = fc.x[i], fc.y[i]
+    local cx, cy = nx * 256 + 128, ny * 256 + 128
+    local leg = math.sqrt((cx - px) * (cx - px) + (cy - py) * (cy - py))
+    local tt = U.ttype(nx, ny)
+    local ms_from = C.MAN_SPEED[U.ttype(pmx, pmy)] or 0
+    local ms_to = C.MAN_SPEED[tt] or 0
+    local ts = C.MAP_SPEED[tt] or 12
+    if ms_from <= 0 or ms_to <= 0 or ts <= 0 then break end
+    man = man + (leg / 2) / ms_from + (leg / 2) / ms_to
+    eta = eta + leg / ts
+    local cost = C.ROAD_BUILD_TERRAIN[tt]
+    if cost and trees >= cost + rsv and man + build < eta then
+      bx, by, bi, bman, beta = nx, ny, i - 1, man, eta
+    end
+    px, py, pmx, pmy = cx, cy, nx, ny
+  end
+  return bx, by, bi, bman, beta
+end
+
+-- slow_build_tile: init.lua's state.slow_build record. Knob off: the tank's
+-- own tile, exactly as before. Knob on: slow_build_pick, with one
+-- SLOW_BUILD_FWD line each time the pick changes.
+function M.slow_build_tile(state, world, info, now, cur_mx, cur_my)
+  if not C.BUILDER_FORWARD_BIAS then return { x = cur_mx, y = cur_my } end
+  local x, y, idx, man, eta = M.slow_build_pick(state, world, info, now, cur_mx, cur_my)
+  local key = (y * 256 + x) * 4 + idx
+  if state._sbf_key ~= key then
+    state._sbf_key = key
+    print2(string.format("SLOW_BUILD_FWD t=%d pick=(%d,%d) idx=%d man=%d eta=%d",
+      now, x, y, idx, math.floor(man + 0.5), math.floor(eta + 0.5)))
+  end
+  return { x = x, y = y }
+end
+
+-- -------------------------------------------------------------------------
 -- lgm_trip: outbound walk ticks (real sim), round trip, and reachability.
 --
 -- The wall-shield / repair dispatch walk-time math: the C tick-by-tick LGM sim
@@ -1416,8 +1573,14 @@ function M.score_row(state, world, info, now, row, ctx)
   M.set_trip_legs(row, out_ticks, det)
   local dgr = threat.at(row.mx, row.my) or 0
   row.danger = dgr
+  -- C.BUILDER_FORWARD_BIAS: a forest ahead of the tank costs less trip, one
+  -- behind it more (M.farm_fwd_factor). row.fwd stays nil with the knob off.
+  if row.type == "farm" and C.BUILDER_FORWARD_BIAS then
+    row.fwd, row.fwd_deg, row.fwd_src = M.farm_fwd_factor(state, info, now, row.mx, row.my)
+  end
   if trip then
     row.c_trip   = (C.BUILDER_POOL_TRIP_W or 0.5) * trip
+    if row.fwd then row.c_trip = row.c_trip * row.fwd end
     row.c_danger = (C.BUILDER_POOL_DANGER_W or 1.5) * dgr
     row.score = row.value - row.c_trip - row.c_danger
   else
@@ -2141,6 +2304,7 @@ end
 -- -------------------------------------------------------------------------
 function M.update(state, world, info, now)
   if BRAIN_PROFILE then OPT.zone_start("bp") end
+  if C.BUILDER_FORWARD_BIAS then M.fwd_note(state, info, now) end
   danger.update_fire_clock(state, info, now)
   if BRAIN_PROFILE then OPT.zone("bp", "fire_clock") end
   M.update_job(state, world, info, now)
@@ -2640,7 +2804,8 @@ function M.update(state, world, info, now)
         top.pred_mx and string.format("(%d,%d)/%s", top.pred_mx, top.pred_my,
                                       tostring(top.pred_src or "-"))
                     or ("same/" .. tostring(top.pred_why or "-")),
-        top.wedge and (" wedge=" .. top.wedge) or "",
+        (top.wedge and (" wedge=" .. top.wedge) or "")
+          .. (top.fwd and string.format(" fwd=%.2f", top.fwd) or ""),
         seed_tail(rows, top, true)))
     end
   elseif winner then
@@ -2734,7 +2899,8 @@ function M.rung(state, world, info, now)
     row.pred_mx and string.format("(%d,%d)/%s", row.pred_mx, row.pred_my,
                                   tostring(row.pred_src or "-"))
                 or ("same/" .. tostring(row.pred_why or "-")),
-    row.wedge and (" wedge=" .. row.wedge) or "",
+    (row.wedge and (" wedge=" .. row.wedge) or "")
+      .. (row.fwd and string.format(" fwd=%.2f", row.fwd) or ""),
     -- The seeded row, when the man went somewhere ELSE: the goal asked for a
     -- job and a better-scoring one won, which is exactly what
     -- BUILDER_POOL_SEEDED_COMPETES is for. `seeded_by=` is already up beside

@@ -1426,11 +1426,13 @@ function M.bp_score_terms(row)
   local urg_name = (row.type == "farm") and "urg" or "topup_hp"
   return string.format(
     "bp_score{%s} = bp_base{%.0f} + %s{%.0f} + front{%.0f} = value{%.0f}"
-    .. " - trip_w{%.2f} x trip{%st} = tripcost{%.0f}"
+    .. " - trip_w{%.2f} x trip{%st}%s = tripcost{%.0f}"
     .. " - danger_w{%.2f} x bp_danger{%.0f} = dangercost{%.0f}%s%s%s",
     score_str, row.v_base or 0, urg_name, row.v_hp or 0, row.v_front or 0,
     row.value or 0,
-    C.BUILDER_POOL_TRIP_W or 0.5, tostring(row.trip or "-"), row.c_trip or 0,
+    C.BUILDER_POOL_TRIP_W or 0.5, tostring(row.trip or "-"),
+    -- C.BUILDER_FORWARD_BIAS (2026-12-07): x fwd{} on a farm row; absent off.
+    row.fwd and string.format(" x fwd{%.2f}", row.fwd) or "", row.c_trip or 0,
     C.BUILDER_POOL_DANGER_W or 1.5, row.danger or 0, row.c_danger or 0,
     goal_chips(row) .. spike_chips(row), force_chips(row), leg_chips(row))
 end
@@ -1642,8 +1644,9 @@ function M.bp_row_formula(row)
       trip_seg,
       out_seg, build_seg, back_seg, pred_seg, predsrc_seg,
       string.format("trip_w:BUILDER_POOL_TRIP_W(%.2f) = points per round-trip tick", tw),
-      string.format("tripcost:trip_w(%.2f) x trip(%s) = %.0f",
-        tw, tostring(trip or "-"), row.c_trip or 0),
+      string.format("tripcost:trip_w(%.2f) x trip(%s)%s = %.0f",
+        tw, tostring(trip or "-"),
+        row.fwd and string.format(" x fwd(%.2f)", row.fwd) or "", row.c_trip or 0),
       string.format("bp_danger:threat.at(%d,%d) = %.0f (hostile pills/tanks with the tile in range)",
         row.mx, row.my, dgr),
       string.format("danger_w:BUILDER_POOL_DANGER_W(%.2f) = points per danger unit", dw),
@@ -1737,6 +1740,17 @@ function M.bp_row_formula(row)
            .. " load and the engine spends only what the damage needs.")
   end
   if wedge_seg then segs[#segs + 1] = wedge_seg end
+  -- C.BUILDER_FORWARD_BIAS (2026-12-07): the farm row's fwd{} factor.
+  if row.fwd then
+    segs[#segs + 1] = string.format(
+      "fwd:angle between the tank's travel direction (%s) and tank->forest = %s;"
+      .. " <= 45 deg BUILDER_FORWARD_FARM_AHEAD(%.2f), 45-135 deg 1.00,"
+      .. " > 135 deg BUILDER_FORWARD_FARM_BEHIND(%.2f); no direction 1.00. = %.2f",
+      tostring(row.fwd_src or "none"),
+      row.fwd_deg and string.format("%.0f deg", row.fwd_deg) or "none",
+      C.BUILDER_FORWARD_FARM_AHEAD or 0.7, C.BUILDER_FORWARD_FARM_BEHIND or 1.5,
+      row.fwd)
+  end
   return short .. "||" .. table.concat(segs, "|")
 end
 
@@ -3108,6 +3122,10 @@ M.C_NAMES = {
   "BUILDER_ENEMY_BOT_KEEPOUT_TILES",
   "BUILDER_ENEMY_HUMAN_KEEPOUT_TILES",
   "BUILDER_ENEMY_TANK_KEEPOUT",
+  "BUILDER_FORWARD_BIAS",
+  "BUILDER_FORWARD_FARM_AHEAD",
+  "BUILDER_FORWARD_FARM_BEHIND",
+  "BUILDER_FORWARD_PATH_TILES",
   "BUILDER_POOL_DANGER_W",
   "BUILDER_POOL_FARM_LOW_TREES",
   "BUILDER_POOL_FARM_URGENCY",

@@ -6311,7 +6311,9 @@ function Brain.think(info)
     local slow_tt = not info.inboat and C.ROAD_BUILD_TERRAIN[tank_tt] or nil
     if slow_tt and info.man_status == C.LGM_INTANK
        and info.trees >= slow_tt + builder.road_tree_reserve(state, world, info) then
-      state.slow_build = { x = cur_mx, y = cur_my }
+      -- C.BUILDER_FORWARD_BIAS (2026-12-07): maybe a route tile ahead of the
+      -- tank instead (builder_pool.slow_build_tile); off = the tank's tile.
+      state.slow_build = bpool.slow_build_tile(state, world, info, now, cur_mx, cur_my)
     else
       state.slow_build = nil
     end
