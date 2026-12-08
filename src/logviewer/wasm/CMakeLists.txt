@@ -62,7 +62,7 @@ FetchContent_Declare(zlib
 )
 FetchContent_Declare(cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
-    GIT_TAG        v1.7.18
+    GIT_TAG        v1.7.19
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL

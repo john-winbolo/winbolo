@@ -95,7 +95,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - https://github.com/madler/zlib
 
 ### cJSON
-- Version: 1.7.18
+- Version: 1.7.19
 - License: MIT
 - https://github.com/DaveGamble/cJSON
 
