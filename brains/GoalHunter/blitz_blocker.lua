@@ -561,6 +561,13 @@ function M.follow_build(state, world, info, goal, now)
   if built_on(world, bk.mx, bk.my) then
     bk.phase = "built"
     if not goal._blitz_committed then goal._bbk_cover = true end
+    -- C.BLITZ_BLOCKER_QUICK_REPAIR: our man built it, so its quick repair
+    -- is ours (own_built_square). Kept on the goal, not the record, so a
+    -- replan (on_replan clears _bbk) does not lose it.
+    if C.BLITZ_BLOCKER_QUICK_REPAIR and goal.target_id then
+      goal._bbk_marks = goal._bbk_marks or {}
+      goal._bbk_marks[bk.my * 256 + bk.mx] = goal.target_id
+    end
     log(state, bk, now, "built", "pill_up")
   elseif info.man_status == C.LGM_DEAD then
     bk.phase = "cancel"
@@ -1125,6 +1132,31 @@ function M.own_square_key(goal)
     return bk.my * 256 + bk.mx
   end
   return nil
+end
+
+-- C.BLITZ_BLOCKER_QUICK_REPAIR (quick_repair.lua pick_blocker): true when
+-- our own man built a blocker pill on (mx, my) for this take's target.
+function M.own_built_square(goal, mx, my)
+  local mk = goal and goal._bbk_marks
+  return mk ~= nil and goal.target_id ~= nil and mk[my * 256 + mx] == goal.target_id
+end
+
+-- C.BLITZ_BLOCKER_QUICK_REPAIR: true when an ally's bbk broadcast names
+-- (mx, my) as its blocker on this take's target, being built ("b") or
+-- built ("d"). That ally's man built it, so the quick repair is its own.
+function M.ally_built_square(goal, info, mx, my)
+  local tid = goal and goal.target_id
+  if not tid then return false end
+  local me = info and info.player_number
+  for pn, pay in pairs(rx) do
+    if pn ~= me then
+      local pid, bmx, bmy, st = M.parse(pay)
+      if pid == tid and bmx == mx and bmy == my and (st == "b" or st == "d") then
+        return true
+      end
+    end
+  end
+  return false
 end
 
 -- squad.lua arbitration: the packed key of soldier pn's own blocker square

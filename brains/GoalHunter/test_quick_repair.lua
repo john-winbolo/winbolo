@@ -173,6 +173,49 @@ do
                        [5] = pill(99, 100, 15, "friendly", true) })
   local p, id = QR.pick_blocker(w, { tankx = 100 * 256 + 128, tanky = 100 * 256 + 128 })
   check("pick_blocker: lowest hp _in_use pill", id == 2 and p.mx == 106, id)
+
+  -- C.BLITZ_BLOCKER_QUICK_REPAIR: whoever built the blocker repairs it.
+  local BBK = require("blitz_blocker")
+  local inf0 = { tankx = 100 * 256 + 128, tanky = 100 * 256 + 128, player_number = 1 }
+  local saved = C.BLITZ_BLOCKER_QUICK_REPAIR
+  C.BLITZ_BLOCKER_QUICK_REPAIR = true
+  -- Our own built blocker (not _in_use: no take marks its tile) is picked.
+  local wb = world_of({ [3] = pill(104, 100, 5, "friendly", nil),
+                        [5] = pill(99, 100, 9, "friendly", true) })
+  local gown = { kind = "attack_pill", target_id = 7, _bbk_marks = { [100 * 256 + 104] = 7 } }
+  p, id = QR.pick_blocker(wb, inf0, gown)
+  check("bbk qr: own built blocker picked without _in_use", id == 3, id)
+  -- A mark from another take's target is not ours now.
+  p, id = QR.pick_blocker(wb, inf0, { kind = "attack_pill", target_id = 8,
+                                      _bbk_marks = { [100 * 256 + 104] = 7 } })
+  check("bbk qr: other target's mark ignored", id == 5, id)
+  -- No goal = the old rule.
+  p, id = QR.pick_blocker(wb, inf0)
+  check("bbk qr: no goal -> _in_use only", id == 5, id)
+  -- An ally's built ("d") square on our target: left to that ally, even _in_use.
+  local wa = world_of({ [3] = pill(104, 100, 5, "friendly", true),
+                        [5] = pill(99, 100, 9, "friendly", true) })
+  BBK.rx(0, "7 104 100 d")
+  p, id = QR.pick_blocker(wa, inf0, { kind = "attack_pill", target_id = 7 })
+  check("bbk qr: ally's built blocker skipped", id == 5, id)
+  BBK.rx(0, "7 104 100 b")
+  p, id = QR.pick_blocker(wa, inf0, { kind = "attack_pill", target_id = 7 })
+  check("bbk qr: ally's building blocker skipped", id == 5, id)
+  BBK.rx(0, "7 104 100 p")
+  p, id = QR.pick_blocker(wa, inf0, { kind = "attack_pill", target_id = 7 })
+  check("bbk qr: ally's planned square does not skip", id == 3, id)
+  BBK.rx(0, "9 104 100 d")
+  p, id = QR.pick_blocker(wa, inf0, { kind = "attack_pill", target_id = 7 })
+  check("bbk qr: ally square of another target does not skip", id == 3, id)
+  -- Knob off: the old rule, the ally square does not matter.
+  BBK.rx(0, "7 104 100 d")
+  C.BLITZ_BLOCKER_QUICK_REPAIR = false
+  p, id = QR.pick_blocker(wa, inf0, { kind = "attack_pill", target_id = 7 })
+  check("bbk qr off: ally square not skipped", id == 3, id)
+  p, id = QR.pick_blocker(wb, inf0, gown)
+  check("bbk qr off: own mark needs _in_use", id == 5, id)
+  BBK.rx(0, nil)
+  C.BLITZ_BLOCKER_QUICK_REPAIR = saved
 end
 
 -- ── 2. The timing rule ───────────────────────────────────────────────────
@@ -503,6 +546,9 @@ do
   check("keel: QUICK_REPAIR_ON_TAKE = false", K.QUICK_REPAIR_ON_TAKE == false)
   check("keel: QUICK_REPAIR_PREDICT_SHOTS = false", K.QUICK_REPAIR_PREDICT_SHOTS == false)
   check("keel: margin not changed", K.QUICK_REPAIR_MARGIN_TICKS == nil)
+  check("keel: BLITZ_BLOCKER_QUICK_REPAIR = false", K.BLITZ_BLOCKER_QUICK_REPAIR == false)
+  check("mast: BLITZ_BLOCKER_QUICK_REPAIR = false", C.PRESETS.mast.BLITZ_BLOCKER_QUICK_REPAIR == false)
+  check("helm: BLITZ_BLOCKER_QUICK_REPAIR = true", C.BLITZ_BLOCKER_QUICK_REPAIR == true)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

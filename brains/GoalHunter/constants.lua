@@ -7047,6 +7047,17 @@ M.BLITZ_BLOCKER_SPOT_NO_MOVE = true  -- Andrew 2026-12-08
 -- parked at (148,120), soldier at (130,126), GO held 156 ticks.
 -- blitz_blocker.lua. Off (MAST, KEEL) = parked only when seen stopped.
 M.BLITZ_BLOCKER_READY_UNSEEN_CMDR = true  -- 2026-12-08
+-- BLITZ_BLOCKER_QUICK_REPAIR (Andrew 2026-12-08, bug fix, HELM): "whoever
+-- build the blocker should be quick-repairing it". In a blitz the tank whose
+-- man built the take's blocker pill owns its quick repair, commander or
+-- soldier. Its square counts as a take blocker for quick_repair.lua
+-- pick_blocker even when no take marks the tile _in_use; a pill on an
+-- ally's blitz blocker square ("b"/"d" on bbk) is left to that ally, so two
+-- men are never sent. The send timing rules (T_safe, margin, wood, certain
+-- death) do not change. Before: the blitz blocker square is in no shield
+-- scan, so it was never _in_use and arena A job 3 sent no repair while the
+-- blocker went 15 -> 5. Off (MAST, KEEL) = _in_use blockers only.
+M.BLITZ_BLOCKER_QUICK_REPAIR = true  -- 2026-12-08
 -- BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM): a blitz soldier
 -- that is committed commits its negotiated spot from its own solo take's
 -- build substates too (gather_trees, detree, build_walls), not only from
@@ -9994,6 +10005,8 @@ M.PRESETS = {
     -- 2026-12-08: parked only when seen stopped
     -- (BLITZ_BLOCKER_READY_UNSEEN_CMDR comment).
     BLITZ_BLOCKER_READY_UNSEEN_CMDR = false,
+    -- 2026-12-08: _in_use blockers only (BLITZ_BLOCKER_QUICK_REPAIR comment).
+    BLITZ_BLOCKER_QUICK_REPAIR = false,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
@@ -11311,6 +11324,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no blocker pill
   -- (BLITZ_BLOCKER_READY_UNSEEN_CMDR comment).
   BLITZ_BLOCKER_READY_UNSEEN_CMDR   = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no blocker pill
+  -- (BLITZ_BLOCKER_QUICK_REPAIR comment).
+  BLITZ_BLOCKER_QUICK_REPAIR        = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,

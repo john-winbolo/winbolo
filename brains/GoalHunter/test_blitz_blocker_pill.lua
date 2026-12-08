@@ -296,6 +296,9 @@ do
   BB.update(state, world, info, goal, PMX, PMY, 1010)
   check("phase built", goal._bbk.phase == "built", goal._bbk.phase)
   check("_bbk_cover set", goal._bbk_cover == true)
+  -- C.BLITZ_BLOCKER_QUICK_REPAIR: the built square is ours to quick-repair.
+  check("own built square marked", BB.own_built_square(goal, 103, 104) == true)
+  check("other square not marked", BB.own_built_square(goal, 104, 104) == false)
   check("_blitz_shielded not touched", goal._blitz_shielded == nil)
   check("bbk payload 'd'", BB.tx_payload(state) == "5 103 104 d", BB.tx_payload(state))
   check("GO released", BB.go_hold(state, world, info, goal, PMX, PMY, 1011) == false)

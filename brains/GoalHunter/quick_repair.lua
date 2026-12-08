@@ -552,7 +552,7 @@ function M.repair_blocker(state, world, info)
     end
     return rb
   end
-  local p = M.pick_blocker(world, info)
+  local p = M.pick_blocker(world, info, state.goal)
   if p then
     return { mx = p.mx, my = p.my, why = (p.health or 0) <= 0 and "dead" or "damaged" }
   end
@@ -1199,14 +1199,32 @@ function M.walk_ticks(info, mx, my)
   return out
 end
 
--- The blocker to repair (see CHOICE OF BLOCKER), or nil.
-function M.pick_blocker(world, info)
+-- C.BLITZ_BLOCKER_QUICK_REPAIR (Andrew, 2026-12-08: "whoever build the
+-- blocker should be quick-repairing it"): in a blitz the tank whose man
+-- built the take's blocker pill owns its quick repair. Our own built
+-- blocker square counts as a take blocker even when no take marks its
+-- tile (_in_use: the blitz blocker square is in no shield scan, so arena A
+-- job 3 sent no repair while it went 15 -> 5). A pill on an ally's blitz
+-- blocker square of this take ("b" or "d" on bbk) is never ours to repair,
+-- so two men are never sent to it. Off (MAST, KEEL) = _in_use only.
+local function blocker_ok(p, goal, info)
+  if not C.BLITZ_BLOCKER_QUICK_REPAIR or not goal then return p._in_use end
+  local BBK = require("blitz_blocker")
+  if BBK.own_built_square(goal, p.mx, p.my) then return true end
+  if not p._in_use then return false end
+  return not BBK.ally_built_square(goal, info, p.mx, p.my)
+end
+
+-- The blocker to repair (see CHOICE OF BLOCKER), or nil. goal (optional):
+-- the take, for C.BLITZ_BLOCKER_QUICK_REPAIR.
+function M.pick_blocker(world, info, goal)
   local maxhp = C.PILLS_MAX_HEALTH or 15
   local tx, ty = info.tankx / 256.0, info.tanky / 256.0
   local best, best_d, best_id
   for pid, p in pairs(world.pills or {}) do
-    if p._in_use and (p.owner == "friendly" or p.owner == "allied")
-       and not p.in_tank and not p.carrier and (p.health or 0) < maxhp then
+    if (p.owner == "friendly" or p.owner == "allied")
+       and not p.in_tank and not p.carrier and (p.health or 0) < maxhp
+       and blocker_ok(p, goal, info) then
       local dx, dy = p.mx + 0.5 - tx, p.my + 0.5 - ty
       local d = dx * dx + dy * dy
       local better = false
@@ -1599,7 +1617,7 @@ function M.evaluate(state, world, info, now)
   if first then
     p, pid = M.pick_first_blocker(state, world, info)
   else
-    p, pid = M.pick_blocker(world, info)
+    p, pid = M.pick_blocker(world, info, goal)
   end
   if not p then state._qr_log_key = nil; return nil end
 
