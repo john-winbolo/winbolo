@@ -486,6 +486,23 @@ void scene3dViewSetBaseBeams(Scene3dView *v, bool on);
  * ground, to judge distance by. Off until it is set. */
 void scene3dViewSetGrid(Scene3dView *v, bool on);
 
+/* Keeps the picture to a window of squares (scene3d_window.h), or to none
+ * with NULL or a window that is off, which is how a view starts: nothing of
+ * any square outside it shows, is labelled, listed or picked, and nothing
+ * further than two squares from it is built; every pixel whose line of sight
+ * meets level ground outside it is `colour` (0..1, kept from
+ * the last call that gave one), and the camera looks straight down on it
+ * with north up, the window filling the shorter side of the picture and its
+ * middle the picture's, whatever the slide, zoom, look round, turn to the map
+ * or camera settings are; a square is picked where the pixel meets level
+ * ground. */
+struct Scene3dWindow;
+void scene3dViewSetWindow(Scene3dView *v, const struct Scene3dWindow *window,
+                          const float colour[3]);
+/* Whether the point (mapX, mapY), in map squares, is in the window the
+ * picture is kept to: true for every point with none. */
+bool scene3dViewWindowHas(const Scene3dView *v, float mapX, float mapY);
+
 /* How strong the grid's lines are: 1, as a view starts, is the game's faint
  * line, and a larger number is darker and stays in sight further from the
  * camera, for a view a map is edited in. */

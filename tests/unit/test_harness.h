@@ -6133,6 +6133,10 @@ int run_scene3d_shared_table_kept(void);
 /* What the mouse and the keys do to the 3D view's free camera, by each
  * host's rules (test_scene3d_freecam.c). */
 int run_scene3d_freecam(void);
+/* The squares a 3D picture is kept to under Classic Mode and an overview
+ * window of None, and the zoom and the camera held to them
+ * (test_scene3d_window.c). */
+int run_scene3d_window(void);
 /* A map preview's 3D camera and the 2D/3D choice every preview shares
  * (test_map_preview_cam.c). */
 int run_map_preview_cam_fit(void);

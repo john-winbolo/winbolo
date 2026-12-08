@@ -3611,6 +3611,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_shared_table_failed",           run_scene3d_shared_table_failed             },
     { "scene3d_shared_table_kept",             run_scene3d_shared_table_kept               },
     { "scene3d_freecam",                       run_scene3d_freecam                         },
+    { "scene3d_window",                        run_scene3d_window                          },
     { "map_preview_cam_fit",                   run_map_preview_cam_fit                     },
     { "map_preview_cam_reset",                 run_map_preview_cam_reset                   },
     { "map_preview_build_budget",              run_map_preview_build_budget                },

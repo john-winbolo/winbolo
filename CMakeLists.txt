@@ -3452,6 +3452,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_death_hold.c
     src/gui/sdl3/scene3d/scene3d_marks.c
     src/gui/sdl3/scene3d/scene3d_freecam.c
+    src/gui/sdl3/scene3d/scene3d_window.c
     src/gui/sdl3/scene3d/scene3d_reveal.c
     src/gui/sdl3/scene3d/scene3d_flags.c
     src/gui/sdl3/scene3d/scene3d_swell.c
@@ -5835,6 +5836,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_prep.c
     tests/unit/test_scene3d_shared_table.c
     tests/unit/test_scene3d_freecam.c
+    tests/unit/test_scene3d_window.c
     tests/unit/test_scene3d_photo.c
     # A map preview's 3D camera and its 2D/3D choice, with the files they
     # test.
@@ -9364,6 +9366,7 @@ set(_unit_test_names
     scene3d_shared_table_failed
     scene3d_shared_table_kept
     scene3d_freecam
+    scene3d_window
     map_preview_cam_fit
     map_preview_cam_reset
     map_preview_build_budget

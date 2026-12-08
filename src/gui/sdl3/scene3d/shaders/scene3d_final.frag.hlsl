@@ -115,6 +115,12 @@ cbuffer FinalUniforms : register(b0, space3) {
                        first step of a blur (blurSource), 0 otherwise; z: 1
                        for the blur of what is out of sight, 2 for the focus
                        blur */
+  /* The squares the picture is kept to, as scene3d.frag.hlsl's uWindow: z
+     below x for none. With one the eye, the way it looks and uInvViewProj
+     are filled, and a pixel is judged by where its line of sight meets level
+     ground. */
+  float4 uWindow;
+  float4 uWindowColour; /* rgb: the picture everywhere outside the window */
 };
 
 struct FragmentInput {
@@ -393,6 +399,28 @@ float3 sightLine(float3 colour, float seen) {
   return lerp(colour, float3(0.96, 0.94, 0.86), 0.45 * mark);
 }
 
+/* Kept to a window: a pixel whose line of sight meets level ground (y = 0)
+ * outside it is the window's colour, whatever it shows, the sky included.
+ * The camera looking down on the window fits its squares to the picture at
+ * that level, so this is the window's part of the picture to the pixel. */
+float3 windowKept(float2 uv, float3 colour) {
+  if (!(uWindow.z > uWindow.x)) {
+    return colour;
+  }
+  float4 farPoint = mul(uInvViewProj, float4(uv.x * 2.0 - 1.0,
+                                             1.0 - uv.y * 2.0, 1.0, 1.0));
+  float3 ray = farPoint.xyz / farPoint.w - uCloudEye.xyz;
+  if (!(ray.y < -1e-6)) {
+    return uWindowColour.rgb;
+  }
+  float2 at = uCloudEye.xz + ray.xz * (-uCloudEye.y / ray.y);
+  if (at.x < uWindow.x || at.y < uWindow.y || at.x >= uWindow.z ||
+      at.y >= uWindow.w) {
+    return uWindowColour.rgb;
+  }
+  return colour;
+}
+
 /* The first step of a blur, drawn into a picture half the size: the scene
  * there, each part of it by how much it is to be blurred, with that amount
  * in alpha, from the four of the scene's pixels it covers. What is to stay
@@ -610,6 +638,7 @@ float4 ultraMain(float2 uv) {
   if (uGrade.z > 0.5) {
     colour = ultraGrade(colour, uv);
   }
+  colour = windowKept(uv, colour);
   return float4(colour, 1.0);
 }
 
@@ -754,5 +783,6 @@ float4 main(FragmentInput input) : SV_Target0 {
       ? lerp(float3(0.92, 0.94, 0.97), float3(0.80, 0.82, 0.86), thick)
       : lerp(float3(0.84, 0.88, 0.94), float3(1.0, 1.0, 1.0), thick);
   colour = lerp(colour, white * uCloudColour.rgb, cloud);
+  colour = windowKept(uv, colour);
   return float4(colour, 1.0);
 }

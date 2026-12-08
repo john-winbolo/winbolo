@@ -55,6 +55,7 @@
 #include "scene3d_skin.h"
 #include "scene3d_skin_share.h"
 #include "scene3d_types.h"
+#include "scene3d_window.h"
 #include "scene3d_world_clock.h"
 
 #define VIEW_MSAA            4
@@ -422,6 +423,17 @@ struct Scene3dView {
   int             subWanted, subBuilt;
   float           subMs;
   bool            subHeld; /* some subChunk may be built */
+
+  /* The squares the picture is kept to (scene3dViewSetWindow) and the
+   * colour drawn everywhere else; and the map the picture is drawn from while
+   * it is kept to them, with every other square taken out, and the
+   * generation that map is given, which moves on when the map or the squares
+   * the window covers do. */
+  Scene3dWindow   window;
+  float           windowColour[3];
+  OverviewMap    *windowMap;
+  int             windowMapped[4];
+  unsigned        windowFrom, windowGeneration;
 
   Scene3dCamera camera;
   /* This view's own memory of marks, wrecks and effects. */
@@ -1026,6 +1038,7 @@ void scene3dViewDestroy(Scene3dView *v) {
   scene3dOverlayFree(&v->overlay);
   free(v->subMap);
   free(v->subHeights);
+  free(v->windowMap);
   free(v->swampWater);
   free(v->marks);
   free(v->seen);
@@ -2325,6 +2338,42 @@ static void viewLiftEye(const Scene3dView *v, Scene3dCamera *cam,
   }
 }
 
+/* How many squares round those a window covers the map it is drawn from
+ * keeps. The picture is cut to the window to the pixel by the drawer, and
+ * ground already built round it means a scroll, which the smooth scroll keys
+ * make many squares a second, never shows squares whose ground is still
+ * being built. */
+#define VIEW_WINDOW_MAP_MARGIN 2
+
+/* The map the picture is drawn from while it is kept to a window: om with
+ * every square more than VIEW_WINDOW_MAP_MARGIN from the window taken out,
+ * so nothing on them is built, placed, smoked over or labelled. Its
+ * generation moves on whenever om's does or the squares kept do, which is
+ * when the ground is synced again. NULL where there is no room for it. */
+static const OverviewMap *viewWindowMap(Scene3dView *v, const OverviewMap *om) {
+  if (v->windowMap == NULL) {
+    v->windowMap = malloc(sizeof *v->windowMap);
+    if (v->windowMap == NULL) {
+      return NULL;
+    }
+    v->windowGeneration = 0x80000000u;
+    v->windowMapped[0] = -1;
+  }
+  /* A window part way through a scroll covers the same squares until an edge
+     crosses into the next one, and the ground is built again only then. */
+  const int covered[4] = {v->window.x0, v->window.y0, v->window.x1,
+                          v->window.y1};
+  if (om->generation != v->windowFrom ||
+      memcmp(covered, v->windowMapped, sizeof covered) != 0) {
+    v->windowGeneration++;
+    v->windowFrom = om->generation;
+    memcpy(v->windowMapped, covered, sizeof covered);
+  }
+  scene3dWindowMaskMap(&v->window, VIEW_WINDOW_MAP_MARGIN, om, v->windowMap);
+  v->windowMap->generation = v->windowGeneration;
+  return v->windowMap;
+}
+
 static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
                            const Scene3dPlacement *self, int total,
                            float dt) {
@@ -2394,6 +2443,19 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
   v->camera.item = item;
   scene3dCameraUpdate(&v->camera, x, scene3dGroundHeightAtIn(v->seen, heights, x, z), z,
                       heading, dt);
+  /* Kept to a window, the picture is the window's squares from straight
+   * above with north up, whatever the rig, its zoom, a look round or a turn
+   * to the map would make of it: the window fills the shorter side and its
+   * middle is the picture's. The squares fit at the height of level ground,
+   * as the classic view draws every square the same size. The rig is still
+   * updated, so the camera it follows with is where it was left when the
+   * window goes. */
+  if (v->window.on) {
+    float mx = 0.0f, mz = 0.0f;
+    scene3dWindowMiddle(&v->window, &mx, &mz);
+    scene3dCameraOverSquares(&v->camera, mx, mz, 0.0f, v->window.size);
+    return;
+  }
   scene3dCameraZoom(&v->camera, v->zoom);
   scene3dCameraTowardsTopDown(&v->camera, v->topDown, v->topDownX,
                               v->topDownZ, v->topDownDistance);
@@ -2612,6 +2674,10 @@ static void viewAddLabel(Scene3dView *v, const float world[3], float raise,
                          uint16_t key, int owner) {
   float sx = 0.0f, sy = 0.0f;
   if (v->labelCount >= VIEW_MAX_LABELS || text == NULL || text[0] == '\0') {
+    return;
+  }
+  /* Nothing outside a window the picture is kept to is named. */
+  if (!scene3dWindowHasPoint(&v->window, world[0], world[2])) {
     return;
   }
   if (!scene3dCameraWorldToScreen(&v->camera, world, &sx, &sy)) {
@@ -2890,7 +2956,11 @@ static float viewNameRaise(const Scene3dCamera *cam) {
 }
 
 static void viewAddTank(Scene3dView *v, const Scene3dPlacement *p) {
-  if (v->tankCount >= MAX_TANKS) {
+  /* Kept to a window, a tank on a square it covers is drawn, and the part
+     of it past the window's edge is not. */
+  if (v->tankCount >= MAX_TANKS ||
+      !scene3dWindowHas(&v->window, (int)floorf(p->pos[0]),
+                        (int)floorf(p->pos[2]))) {
     return;
   }
   const Scene3dCamera *cam = &v->camera;
@@ -3150,6 +3220,19 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   if (v->lightSet) {
     viewFrameHostLight(&v->light, frame);
   }
+  /* Kept to a window: nothing outside it is drawn, and its colour is there
+     in place of the sky. A frame with no finish has nothing to put it over
+     the sky with, so it has no sky and is cleared to it. */
+  if (v->window.on) {
+    frame->flags |= SCENE3D_FRAME_WINDOW;
+    scene3dWindowEdges(&v->window, frame->window);
+    memcpy(frame->windowColour, v->windowColour, sizeof frame->windowColour);
+    if (!v->detail.finish) {
+      frame->flags |= SCENE3D_FRAME_NO_SKY;
+      memcpy(frame->clearColour, v->windowColour, 3 * sizeof(float));
+      frame->clearColour[3] = 1.0f;
+    }
+  }
 }
 
 /* The beams built so far, all of them. */
@@ -3341,6 +3424,25 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     v->rigKept = false;
   }
 
+  /* Kept to a window, the camera is straight above it (viewMoveCamera), and
+   * everything that goes by the camera's slide, zoom or a turn to the map
+   * goes by that: the top of the slide, no zoom and no turn. The host gives
+   * its own again every frame, so they are back once the window goes. And
+   * the picture is drawn from the map with every other square taken out. */
+  Scene3dViewInput kept;
+  if (v->window.on) {
+    scene3dCameraSetSlide(&v->camera, 1.0f);
+    v->zoom = 1.0f;
+    v->topDown = 0.0f;
+  }
+  if (v->window.on && in->om != NULL) {
+    const OverviewMap *masked = viewWindowMap(v, in->om);
+    if (masked != NULL) {
+      kept = *in;
+      kept.om = masked;
+      in = &kept;
+    }
+  }
   const OverviewMap *om = in->om;
   const uint8_t *heights = in->heights;
   v->lastHeights = heights;
@@ -4569,6 +4671,25 @@ void scene3dViewSetGridStrength(Scene3dView *v, float strength) {
   }
 }
 
+void scene3dViewSetWindow(Scene3dView *v, const Scene3dWindow *window,
+                          const float colour[3]) {
+  if (v == NULL) {
+    return;
+  }
+  if (window == NULL || !window->on) {
+    memset(&v->window, 0, sizeof v->window);
+    return;
+  }
+  v->window = *window;
+  if (colour != NULL) {
+    memcpy(v->windowColour, colour, sizeof v->windowColour);
+  }
+}
+
+bool scene3dViewWindowHas(const Scene3dView *v, float mapX, float mapY) {
+  return v == NULL || scene3dWindowHasPoint(&v->window, mapX, mapY);
+}
+
 void scene3dViewSetGrid(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->grid = on;
@@ -4669,7 +4790,8 @@ bool scene3dViewGunsightOutline(const Scene3dView *v, float xy[16]) {
   /* The marker's four arms (buildGunsightMesh): west, east, north, south. */
   static const float arm[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
   const float inner = 0.12f, outer = 0.5f;
-  if (v == NULL || !v->sightDrawn) {
+  if (v == NULL || !v->sightDrawn ||
+      !scene3dWindowHasPoint(&v->window, v->sightX, v->sightZ)) {
     return false;
   }
   for (int i = 0; i < 4; i++) {
@@ -4787,6 +4909,15 @@ bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
                            int *mapX, int *mapY) {
   if (v == NULL || !v->camera.placed) {
     return false;
+  }
+  /* Kept to a window, the square is the one under the pixel on level
+     ground, which is where the classic view has it at that pixel, and one
+     outside the window's picture is not there to be picked. */
+  if (v->window.on) {
+    float hit[3];
+    return scene3dCameraPickSurface(&v->camera, px, py, NULL, NULL, hit,
+                                    mapX, mapY) &&
+           scene3dWindowHasPoint(&v->window, hit[0], hit[2]);
   }
   return scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
                                   scene3dGroundTopsIn(v->seen), NULL, mapX,

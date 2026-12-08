@@ -370,6 +370,15 @@ void scene3dCameraZoom(Scene3dCamera *cam, float zoom);
 float scene3dCameraRigDistance(float slide, float item, float viewW,
                                float viewH);
 
+/* Puts the camera straight above (x, z), looking straight down with north at
+ * the top of the picture, with the lens it has at slide 1 and as far up as
+ * shows `squares` squares of the plane y = ground across the picture's
+ * shorter side, and works the matrices out from there. Slide, zoom, look
+ * round, shake and the rest of the rig are left out of it; an update puts the
+ * rig's own camera back. */
+void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
+                              float ground, float squares);
+
 /* How far the eye stands from what it looks at at slide 1 with no zoom, for
  * a view of this size in pixels: far enough that SCENE3D_CAM_TOP_SPAN squares
  * fit across the shorter side. */

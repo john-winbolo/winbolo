@@ -748,14 +748,18 @@ static void pingWorldToScreen(struct ClientSim *cs, const PingDrawView *v,
         float mapX = (float)worldX / 256.0f, mapY = (float)worldY / 256.0f;
         float sx = 0.0f, sy = 0.0f, dx = 0.0f, dy = 0.0f;
         float cx = v->ox + s_surface.w * 0.5f, cy = v->oy + s_surface.h * 0.5f;
-        if (view != nullptr &&
+        /* A square outside the classic view's squares the picture is kept
+           to is off the picture, as it is off the classic view: it gets an
+           edge marker the way it lies. */
+        if (view != nullptr && scene3dViewWindowHas(view, mapX, mapY) &&
             scene3dViewProject(view, mapX, mapY, 0.0f, &sx, &sy)) {
             *outX = v->ox + sx;
             *outY = v->oy + sy;
             return;
         }
-        /* Behind the camera: a point far out the way the 3D view's own edge
-           arrows point to it stands in, so its edge marker is on that side. */
+        /* Behind the camera or outside the window: a point far out the way
+           the 3D view's own edge arrows point to it stands in, so its edge
+           marker is on that side. */
         if (view != nullptr &&
             scene3dViewDirection(view, mapX, mapY, &dx, &dy)) {
             *outX = cx + dx * PING_SCENE3D_BEHIND_PX;
