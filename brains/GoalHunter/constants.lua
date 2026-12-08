@@ -8051,6 +8051,28 @@ M.BUILDER_POOL_RETURN_PREDICT_MAX_TICKS = 400
 -- since driven away from, so a snap is needed; 2 tiles is tight enough that a
 -- chain left over from an abandoned goal cannot be mistaken for a live one.
 M.BUILDER_POOL_RETURN_PREDICT_ROUTE_SNAP = 2
+-- BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE (2026-12-08, Andrew, HELM): walk the
+-- route steering drives THIS tick. state.pf.path_chain can be an old A*
+-- trace: steering takes cpf.trace_path() (the last A* search, which stays
+-- "done" until the next one) before the Dijkstra trace. Arena fwd_bias M2A
+-- s1: a 1-tile A* search at t=1148 left path_chain = {109,126} for the rest
+-- of the game, so every prediction said "no_route" and the man's chase after
+-- the tank going east was never priced. On: a chain that does not hold
+-- steering's next step (pf.next_mx/my) is replaced by the Dijkstra trace to
+-- pf.dest when that holds it, else no prediction (builder_pool.live_chain).
+-- On the tick the Dijkstra is rebuilt it has no trace (M2A s1: every
+-- t = 1 mod 10); the last good trace to the same pf.dest serves then.
+-- Off (MAST, KEEL) = path_chain as it is.
+M.BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE = true
+-- BUILDER_POOL_RETURN_PREDICT_CHASE (2026-12-08, Andrew, HELM): price the
+-- walk back as a chase. The tank keeps driving its route while the man walks
+-- back, paced only while it pulls away (LGM_PACE_ONLY_CHASING, 0.7 x his
+-- speed as in steering.lua); back = when he catches it on the route, or
+-- reaches the route end (builder_pool.chase_back). M2A s1 t=2154: back 57
+-- (walk to the tank's square at out + build) against 231 really walked.
+-- BP_DISPATCH: chase=<how>@(x,y) back_old= back_chase=.
+-- Off (MAST, KEEL) = back is the walk to the tank's square at out + build.
+M.BUILDER_POOL_RETURN_PREDICT_CHASE = true
 
 -- ── Value: the front-distance clock ──────────────────────────────────────
 -- A dead pill AT the contact line is ticking -- the enemy is right there and
@@ -10469,6 +10491,12 @@ M.PRESETS = {
     -- home mirrored the walk out, as if the tank had stood still, which priced
     -- a forest ahead of a moving tank exactly like one behind it.
     BUILDER_POOL_RETURN_PREDICT = false,
+    -- 2026-12-08 (Andrew): path_chain as it is, even an old A* trace
+    -- (BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE comment).
+    BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE = false,
+    -- 2026-12-08 (Andrew): back = the walk to the tank's square at out +
+    -- build (BUILDER_POOL_RETURN_PREDICT_CHASE comment).
+    BUILDER_POOL_RETURN_PREDICT_CHASE = false,
     -- 2026-09-06: the global cliff brake's heading ray now also tests the two
     -- tiles a 64 wu sample hop cut across when it changed BOTH axes. KEEL only
     -- looked up the tile each sample landed in, so on the DH-Oil Rig staircase
@@ -11360,6 +11388,12 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-07): 2.2.1 had no forward bias on farm rows
   -- or the slow-terrain road (BUILDER_FORWARD_BIAS comment).
   BUILDER_FORWARD_BIAS              = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 walked path_chain as it
+  -- was (BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE comment).
+  BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 priced no chase
+  -- (BUILDER_POOL_RETURN_PREDICT_CHASE comment).
+  BUILDER_POOL_RETURN_PREDICT_CHASE = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 fired the forest shot with no
   -- first-hit test (FOREST_SHOT_FIRST_HIT comment).
   FOREST_SHOT_FIRST_HIT             = false,
