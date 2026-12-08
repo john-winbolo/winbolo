@@ -4363,6 +4363,27 @@ local function human_decoy_repick(state, goal, world, info)
     if not a then return end
     why = "ally p" .. tostring(a.pn)
   end
+  -- C.HUMAN_DECOY_REPICK_SELF_GATE (Andrew Dec 8 2026, g06 bot1 t=3930):
+  -- no re-pick while our own tank is more than HUMAN_DECOY_REPICK_SELF_RANGE
+  -- tiles from the current spot.  A tank driving past the spot far ahead of
+  -- us is gone before we get there.  Nothing is counted or stamped here, so
+  -- the re-pick runs as before once we are in range.
+  if C.HUMAN_DECOY_REPICK_SELF_GATE and info and info.tankx and info.tanky then
+    local range = C.HUMAN_DECOY_REPICK_SELF_RANGE or 5
+    local sdx = info.tankx / 256 - goal.standoff_fx
+    local sdy = info.tanky / 256 - goal.standoff_fy
+    local d_self = math.sqrt(sdx * sdx + sdy * sdy)
+    if d_self > range then
+      if _G._PRINT2_ENABLED and now - (f.defer_log_t or -1e9) >= 100 then
+        f.defer_log_t = now
+        print2(string.format("HUMAN_DECOY_REPICK_DEFER t=%d pill=%s p%s sub=%s standoff=(%.2f,%.2f) human=(%.2f,%.2f) d=%.2f min=%g why=%s d_self=%.2f range=%g",
+          now, tostring(goal.target_id), tostring(f.pn), tostring(goal.substate),
+          goal.standoff_fx, goal.standoff_fy, f.hx / 256, f.hy / 256, d, min, why,
+          d_self, range))
+      end
+      return
+    end
+  end
   local max = C.HUMAN_DECOY_REPICK_MAX or 0
   if max > 0 and (goal._hd_repicks or 0) >= max then return end
   f.repick_t = now

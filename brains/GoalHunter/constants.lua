@@ -9620,6 +9620,19 @@ M.HUMAN_DECOY_BEHIND_MARGIN = 0.5    -- keel 0.5 (moot)
 M.HUMAN_DECOY_REPICK_TICKS  = 50     -- keel 50 (moot)
 M.HUMAN_DECOY_PROJECTED     = true   -- keel false
 M.HUMAN_DECOY_REPICK_MAX    = 1      -- keel 0
+-- Re-pick only when we are near our spot (Andrew Dec 8 2026, g06 case:
+-- I:/dh_oil50_20261208_1702/g06 bot1 t=3930 was ~21 tiles from its good
+-- spot (121.5,111.0) on pill #2 when ally p0 drove past 1.78 tiles from it;
+-- the re-pick's hard rule then left only (135,113) in enemy ground, and p0
+-- was gone 2 s later).  true => HUMAN_DECOY_REPICK (decoy and stopped-ally
+-- causes) waits while our own tank is more than
+-- HUMAN_DECOY_REPICK_SELF_RANGE tiles (straight) from the current spot.
+-- Nothing is counted while it waits.  Log line HUMAN_DECOY_REPICK_DEFER
+-- (at most once per 100 ticks).  false = re-pick at any distance, as
+-- before.  MAST and KEEL false.
+M.HUMAN_DECOY_REPICK_SELF_GATE  = true
+-- Andrew Dec 8 2026: 5 tiles.
+M.HUMAN_DECOY_REPICK_SELF_RANGE = 5
 -- 2026-10-14 (Andrew, PR #510 review item 3): THE STANDOFF IS NEVER ON AN
 -- ALLY.  Every standoff pick (pill takes: pick_standoff, the blitz spot pick,
 -- plan_position; tank attacks: evaluate_tank_standoff), decoy or not:
@@ -10223,6 +10236,9 @@ M.PRESETS = {
     WAIT_LGM_NO_IMMINENT_HOLD = false,
     WAIT_LGM_DANGER_PENALTY = false,
     WAIT_LGM_WSIM_KILL_REJECT = false,
+    -- 2026-12-08 (Andrew): re-pick at any distance
+    -- (HUMAN_DECOY_REPICK_SELF_GATE comment).
+    HUMAN_DECOY_REPICK_SELF_GATE = false,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
@@ -11578,6 +11594,9 @@ M.PRESETS.mast = {
   WAIT_LGM_NO_IMMINENT_HOLD         = false,
   WAIT_LGM_DANGER_PENALTY           = false,
   WAIT_LGM_WSIM_KILL_REJECT         = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 re-picked at any
+  -- distance (HUMAN_DECOY_REPICK_SELF_GATE comment).
+  HUMAN_DECOY_REPICK_SELF_GATE      = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,
