@@ -1758,6 +1758,22 @@ M.HAUL_FLEE_REFUEL_STICKY = true
 -- the place gate refused it (trees 3/4). Log: HAUL_LOW_TREES. false = the
 -- old rule. KEEL / MAST: false.
 M.HAUL_LOW_TREES_NO_ENGAGE = true
+-- HAUL_FLEE_HOLD_TICKS (Andrew, 2026-12-07, HELM): when a haul trigger fires
+-- the CRITICAL flee_to_base injection (goals.lua M.haul_flee_hold), the flee
+-- stays injected for this many brain ticks after the trigger ends (150 brain
+-- ticks = 3 s). It holds only while pills are aboard (haul level > 0), not in
+-- a pretend carry and not in a "KILL ME". A hold tick does not restart the
+-- count; only a new real trigger does. Carry 0 or the knob at 0 ends the hold.
+-- Only the flee injection uses the hold: take_cover and every other reader of
+-- the haul trigger are unchanged. Why: the shell trigger (HAUL_SHELL_SPLIT
+-- no blocker) is true only while a shell is in flight at us. Debug session
+-- g05 bot1 t=116832..116997: 1 pill aboard, builder in tank; a pill shell
+-- injected the flee; at the timer replan 116897 no shell was in flight (last
+-- hit 35 ticks before), no flee row was injected and capture_base beside an
+-- enemy pill won. Each later hit injected the flee again, but it lost on
+-- switch penalty + commitment. Log: HAUL_FLEE_HOLD. 0 = the old rule (no
+-- hold). KEEL / MAST: 0.
+M.HAUL_FLEE_HOLD_TICKS = 150
 -- KILL_LGM_STUCK / HAUL_STUCK_UNDER_FIRE / KILL_LGM_LOS_BASES (Andrew,
 -- 2026-12-05, HELM). Debug session 20261205_213607_4_shakedown_bcb bot1
 -- t=85498..85640: 2 pills aboard, builder in tank, kill_lgm on a builder 3
@@ -10620,6 +10636,8 @@ M.PRESETS = {
     HAUL_FLEE_REFUEL_STICKY = false,
     -- 2026-12-06: a pill aboard with too few trees for a panic place could still engage a close tank (old rule).
     HAUL_LOW_TREES_NO_ENGAGE = false,
+    -- 2026-12-07: the haul flee was injected only while its trigger held (old rule).
+    HAUL_FLEE_HOLD_TICKS = 0,
     -- 2026-12-05: no kill_lgm stuck drop, no stuck-under-fire haul, bases not in kill_lgm LOS (old rules).
     KILL_LGM_STUCK = false,
     HAUL_STUCK_UNDER_FIRE = false,
@@ -11290,6 +11308,7 @@ M.PRESETS.mast = {
   HAUL_AVOID_COVER                  = false,  -- 2.2.1: hauling with no builder took any goal; flee to the cheapest base
   HAUL_FLEE_REFUEL_STICKY           = false,  -- 2.2.1: the haul flee did not keep the refuel base
   HAUL_LOW_TREES_NO_ENGAGE          = false,  -- 2.2.1: carry with < 4 trees could engage a close tank
+  HAUL_FLEE_HOLD_TICKS              = 0,      -- 2.2.1: the haul flee was injected only while its trigger held
   KILL_LGM_STUCK                    = false,  -- 2.2.1: kill_lgm had no stuck drop
   HAUL_STUCK_UNDER_FIRE             = false,  -- 2.2.1: still + shot with pills aboard did not haul
   KILL_LGM_LOS_BASES                = false,  -- 2.2.1: kill_lgm's LOS test ignored bases

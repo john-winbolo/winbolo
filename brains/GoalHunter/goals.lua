@@ -9942,6 +9942,59 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
 end
 M.haul_flee_eval = haul_flee_eval   -- test_haul_keep_lgm_kill.lua
 
+-- C.HAUL_FLEE_HOLD_TICKS: the haul flee injection hold (goal_selection's
+-- "no_builder_and_carrying_only" branch). do_flee = the injection's own
+-- answer this tick. A real trigger that fires the flee stamps
+-- state._haul_flee_hold_until = tick + knob. While the stamp is in the
+-- future, pills are aboard (h.level > 0), not a pretend carry and not
+-- "KILL ME", the flee is injected with no trigger (a hold tick; it does not
+-- re-stamp). The stamp clears at carry 0, knob 0 or when it runs out.
+-- Only the flee injection calls this: h.triggered is not changed.
+-- Returns do_flee; state._haul_flee_hold_left = ticks left on a hold tick,
+-- else nil (the CRITICAL flee desc reads it). Edge-triggered HAUL_FLEE_HOLD
+-- line on start / hold / end. On M, not a local (main chunk at the 200-local
+-- limit).
+function M.haul_flee_hold(state, info, h, do_flee, km_exec)
+  local n = C.HAUL_FLEE_HOLD_TICKS
+  local t = state.tick or 0
+  local until_t = state._haul_flee_hold_until
+  local function note(st, left, why)
+    if st == state._haul_flee_hold_st then return end
+    state._haul_flee_hold_st = st
+    print2(string.format("HAUL_FLEE_HOLD t=%d state=%s left=%d why=%s carry=%d level=%.2f",
+      t, st or "end", left, why, info.carried_pills or 0, h.level or 0))
+  end
+  state._haul_flee_hold_left = nil
+  local why = nil
+  if not n or n == false or n <= 0 then why = "off"
+  elseif (h.level or 0) <= 0 or (info.carried_pills or 0) < 1 then why = "carry0"
+  end
+  if why then
+    if until_t then
+      state._haul_flee_hold_until = nil
+      note(nil, 0, why)
+    end
+    return do_flee
+  end
+  if do_flee and h.triggered then
+    state._haul_flee_hold_until = t + n
+    note("start", n, h.split_shell or (h.low_trees and "low_trees") or (h.stuck_fire and "stuck") or "trigger")
+    return do_flee
+  end
+  if until_t and t >= until_t then
+    state._haul_flee_hold_until = nil
+    note(nil, 0, "expired")
+    return do_flee
+  end
+  if until_t and not do_flee and not h.pretend and not km_exec then
+    local left = until_t - t
+    state._haul_flee_hold_left = left
+    note("hold", left, "no_trigger")
+    return true
+  end
+  return do_flee
+end
+
 -- HAUL_LOW_TREES_NO_ENGAGE pool pass (goal_selection, after the
 -- HAUL_AVOID_COVER pass): while M.haul_low_trees holds, every attack_tank
 -- row goes to the reject sentinel (a human's order is kept), and
@@ -20894,6 +20947,9 @@ local function goal_selection(state, world, info, quiet)
       -- trigger only; critical armour does not flee here (knob off: level 0).
       _do_flee = (_haul.triggered or (critical and not _haul.split_only)) and not _km_exec
     end
+    -- C.HAUL_FLEE_HOLD_TICKS: keep the flee injected for a while after the
+    -- trigger ends (M.haul_flee_hold; the flee injection only).
+    _do_flee = M.haul_flee_hold(state, info, _haul, _do_flee, _km_exec)
   elseif _flee_mode then
     _do_flee = critical and not _km_exec
   end
@@ -20937,7 +20993,9 @@ local function goal_selection(state, world, info, quiet)
       local _crit_cost = math.min(40, _prev_cost)
       local flee_desc = BRAIN_POOL_VIZ and (string.format("CRITICAL flee_to_base#%d arm=%.0f<%d dist=%.0f cost=%.0f",
                                        bid, info.armour, flee_threshold, bdist, _crit_cost)
-                                       .. (state._ha_flee_note or "")) or ""
+                                       .. (state._ha_flee_note or "")
+                                       .. (state._haul_flee_hold_left
+                                           and string.format(" hold(%d left)", state._haul_flee_hold_left) or "")) or ""
       state.pool_cache[1] = {
         goal = {
           kind = "flee_to_base", mx = base.mx, my = base.my,
