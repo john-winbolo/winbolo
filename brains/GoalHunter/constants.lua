@@ -6908,9 +6908,10 @@ M.BLITZ_MIN_READY_TO_CHARGE = 2  -- (used with BLITZ_ABORT_BUILD_ON_READY) DEFAU
 -- or the centre within SQUAD_BLITZ_AIM_TOL). The build starts when the last
 -- member's ETA <= man walk + LGM_BUILD_TIME (last ourselves = on arrival).
 -- The square goes out as "/info bbk <pill> <mx> <my> <st>"; allies re-aim
--- around it. The commander holds GO while a blocker is planned or building,
--- up to BLITZ_BLOCKER_TIMEOUT_TICKS, then charges as today. With the
--- blocker up, the member fires from cover (goal._blitz_shielded).
+-- around it. The commander holds GO while a blocker is starting or building
+-- (or planned and still buildable in the time left), up to
+-- BLITZ_BLOCKER_TIMEOUT_TICKS, then charges as today. With the blocker up,
+-- the member fires from cover (goal._bbk_cover).
 -- BLITZ_ABORT_BUILD_ON_READY does not touch this build (it acts only in
 -- build_walls). blitz_blocker.lua. Log: BLITZ_BLOCKER. Off (MAST, KEEL) =
 -- none of this runs: no state, no logs, no messages.

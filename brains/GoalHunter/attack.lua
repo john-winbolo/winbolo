@@ -4197,6 +4197,18 @@ local function reset_to_plan_position(state, goal)
   goal._blitz_wait_entry        = nil
   goal._blitz_follow_logged     = nil
   state.squad_blitz_in_position = nil
+  -- BLITZ_BLOCKER_PILL (review round 2, 2026-12-08): a new spot makes the
+  -- blocker plan stale. One out or up stays cancelled for this take (no
+  -- second pill); one only planned is dropped and picked again.
+  if C.BLITZ_BLOCKER_PILL and goal._bbk then
+    if goal._bbk.phase == "build" or goal._bbk.phase == "built" then
+      goal._bbk.phase = "cancel"
+    else
+      goal._bbk = nil
+    end
+    goal._bbk_cover   = nil
+    goal._bbk_ally_key = nil
+  end
   -- A re-entered charge has to start its own accounting. Left set, the stall
   -- backstop would still be measuring progress against the FIRST charge and
   -- could fire the moment we arrive at the new spot. (commit_soak_finish is
@@ -4452,6 +4464,11 @@ local function blitz_go_margin(state, goal, world, ox, oy, pmx, pmy, now)
   local margin = C.BLITZ_SPOT_LOS_MARGIN or 0
   if margin <= 0 then return nil end
   local ctx = SM.new_ctx(world, pmx, pmy)
+  -- BLITZ_BLOCKER_PILL (review round 2, 2026-12-08): our own built blocker
+  -- sits next to our line by design, so only its square is left out of the
+  -- margin test. Every other blocker still counts.
+  local bk = C.BLITZ_BLOCKER_PILL and goal._bbk_cover and goal._bbk
+  if bk and bk.phase == "built" and bk.mx then ctx.memo[bk.my * 256 + bk.mx] = false end
   local awx = goal.aim_wx or bit.bor((bit.lshift(pmx, 8)), 128)
   local awy = goal.aim_wy or bit.bor((bit.lshift(pmy, 8)), 128)
   local ok, f = SM.line_margin(ctx, ox / 256.0, oy / 256.0, awx / 256.0, awy / 256.0, margin)
@@ -4472,6 +4489,7 @@ local function blitz_go_margin(state, goal, world, ox, oy, pmx, pmy, now)
     now, pmx, pmy, shield.AIM_NAMES[idx] or tostring(idx), idx, trees or 0))
   return nil
 end
+M._blitz_go_margin = blitz_go_margin   -- unit tests
 
 -- Known blitz spots a soldier's own plan_position pick must keep clear of
 -- (C.BLITZ_NOSPOT_RENEGOTIATE, 2026-09-25 evening). Recorded case: after a
@@ -8854,11 +8872,9 @@ local function update_attack_substate_body(goal, state, world, info)
         -- Blitz LOS margin (C.BLITZ_SPOT_LOS_MARGIN > 0): the line must also
         -- keep its tapering distance from walls / pills / bases. Re-aims onto
         -- another aim point that passes both tests; nil when none does.
-        -- BLITZ_BLOCKER_PILL (2026-12-07, Andrew): our built blocker sits
-        -- next to our line by design, and we fire from the exact standoff
-        -- (no charge drift), so the margin does not apply; the shell test does.
-        if go_obs ~= math.huge and goal._blitz
-           and not (C.BLITZ_BLOCKER_PILL and goal._bbk and goal._bbk.phase == "built") then
+        -- BLITZ_BLOCKER_PILL: blitz_go_margin leaves our own built blocker
+        -- square out of the test (review round 2, 2026-12-08).
+        if go_obs ~= math.huge and goal._blitz then
           local mwhy = blitz_go_margin(state, goal, world, gox, goy, pmx, pmy, now)
           if mwhy then go_obs, go_why = math.huge, mwhy end
         end
@@ -8894,6 +8910,14 @@ local function update_attack_substate_body(goal, state, world, info)
       end
       goal._blitz_committed    = true
       goal._blitz_start_armour = info.armour or 0  -- baseline for damage-gated swerve
+      -- BLITZ_BLOCKER_PILL (review round 2, 2026-12-08): at GO, a blocker
+      -- whose build order has not gone out (plan, start) is cancelled.
+      if C.BLITZ_BLOCKER_PILL and goal._bbk and goal._bbk.phase ~= "build"
+         and goal._bbk.phase ~= "built" and goal._bbk.phase ~= "cancel" then
+        goal._bbk.phase = "cancel"
+        print2(string.format("BLITZ_BLOCKER t=%d pn=%s sq=(%s,%s) cancel why=go_commit",
+          now, tostring(info.player_number), tostring(goal._bbk.mx or "-"), tostring(goal._bbk.my or "-")))
+      end
       goal._blitz_party        = blitz_party_count(state, now, info.player_number or -1, goal.target_id)
       goal._blitz_party_tick   = now
       if goal._blitz_shielded and goal._shield_scan then

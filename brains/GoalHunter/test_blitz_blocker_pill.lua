@@ -184,8 +184,18 @@ do
     spot_fx = SFX, spot_fy = SFY, setup_fx = SFX, setup_fy = SFY, wallset = {},
     members = { ally }, cands = { { mx = sqt.mx, my = sqt.my } } }
   C.SQUAD_BLITZ_AIM_TOL = math.ceil(da) + 1
+  local m0 = C.BLITZ_SPOT_LOS_MARGIN
+  C.BLITZ_SPOT_LOS_MARGIN = 0
   local sq = BB.pick_square(ctx)
-  check("re-aim within tolerance: square allowed", sq ~= nil)
+  check("re-aim within tolerance (margin 0): square allowed", sq ~= nil)
+  -- Review round 2: the ally's re-aim must also keep BLITZ_SPOT_LOS_MARGIN
+  -- from the square (its GO gate test). The square sits on the ally's
+  -- centre line, so the corner aim passes close to it.
+  C.BLITZ_SPOT_LOS_MARGIN = 0.5
+  local sq1, why1, rej1 = BB.pick_square(ctx)
+  check("re-aim within tolerance, margin 0.5: square rejected (ally_margin_p2)",
+        sq1 == nil and rej1[1] and rej1[1].why == "ally_margin_p2", rej1[1] and rej1[1].why)
+  C.BLITZ_SPOT_LOS_MARGIN = m0
   C.SQUAD_BLITZ_AIM_TOL = math.floor(da) - 1
   local sq2, why2, rej2 = BB.pick_square(ctx)
   check("re-aim beyond tolerance: square rejected", sq2 == nil and rej2[1] and rej2[1].why == "ally_aim_tol_p2",
@@ -276,7 +286,8 @@ do
   world.pill_at[104 * 256 + 103] = { { id = 9, pill = p } }
   BB.update(state, world, info, goal, PMX, PMY, 1010)
   check("phase built", goal._bbk.phase == "built", goal._bbk.phase)
-  check("_blitz_shielded set", goal._blitz_shielded == true)
+  check("_bbk_cover set", goal._bbk_cover == true)
+  check("_blitz_shielded not touched", goal._blitz_shielded == nil)
   check("bbk payload 'd'", BB.tx_payload(state) == "5 103 104 d", BB.tx_payload(state))
   check("GO released", BB.go_hold(state, world, info, goal, PMX, PMY, 1011) == false)
 end
@@ -332,7 +343,7 @@ print("6e. GO with our blocker built: fire from cover, no charge")
 do
   -- One blitz_wait tick with CHARGE NOW: commit_fire runs at once.
   A.advance_pill_eval_chunk = A.advance_pill_eval_chunk or function() return "in_progress" end
-  local function go_tick(knob, built)
+  local function go_tick(knob, built, phase)
     local k0 = C.BLITZ_BLOCKER_PILL
     C.BLITZ_BLOCKER_PILL = knob
     local state, goal, info = setup_take()
@@ -345,9 +356,10 @@ do
       world.pills[9] = p
       world.pill_at[104 * 256 + 103] = { { id = 9, pill = p } }
       goal._bbk = { pn = 0, mx = 103, my = 104, phase = "built", pid = PID }
-      goal._blitz_shielded = true
+      goal._bbk_cover = true
       goal.aim_wx, goal.aim_wy = math.floor(100.94 * 256), math.floor(100.06 * 256)
     end
+    if phase then goal._bbk = { pn = 0, mx = 103, my = 104, phase = phase, pid = PID } end
     goal.standoff_mx, goal.standoff_my = math.floor(SFX), math.floor(SFY)
     goal._blitz_committed = true   -- update hook idle; GO path only
     goal._charge_now = true
@@ -396,6 +408,16 @@ do
         g2b.substate ~= "in_range_position" and g2b._is_ppt ~= true, g2b.substate)
   local g3 = go_tick(true, false)
   check("knob on, no blocker: charges as before", g3.substate == "charge", g3.substate)
+  -- Review round 2: GO cancels a blocker whose order has not gone out.
+  local gp = go_tick(true, false, "plan")
+  check("GO: planned blocker cancelled", gp._bbk.phase == "cancel", gp._bbk.phase)
+  check("GO: planned blocker, charge", gp.substate == "charge", gp.substate)
+  local gs = go_tick(true, false, "start")
+  check("GO: started (not sent) blocker cancelled", gs._bbk.phase == "cancel", gs._bbk.phase)
+  local gb = go_tick(true, false, "build")
+  check("GO: blocker being built stays", gb._bbk.phase == "build", gb._bbk.phase)
+  local gk = go_tick(false, false, "plan")
+  check("knob off: stray planned _bbk untouched at GO", gk._bbk.phase == "plan", gk._bbk.phase)
   -- Blocker phase built, but the pill is gone: no cover, charge.
   local s4, g4 = setup_take()
   g4._bbk = { pn = 0, mx = 103, my = 104, phase = "built", pid = PID }
@@ -512,7 +534,7 @@ print("7. GO hold timeout")
 do
   local state, goal, info = setup_take()
   local world = new_world()
-  comms.process_message(1, "/info bbk 5 96 103 p", 1000, state)
+  comms.process_message(1, "/info bbk 5 96 103 b", 1000, state)
   check("held at first GO", BB.go_hold(state, world, info, goal, PMX, PMY, 1000) == true)
   check("held at +99", BB.go_hold(state, world, info, goal, PMX, PMY, 1099) == true)
   check("released at +100 (timeout -> charge)", BB.go_hold(state, world, info, goal, PMX, PMY, 1100) == false)
@@ -554,7 +576,207 @@ do
   local n, bad = gated("attack.lua")
   check("attack.lua: 4 calls, all gated", n == 4 and bad == 0, n .. "/" .. bad)
   n, bad = gated("init.lua")
-  check("init.lua: 2 calls, all gated", n == 2 and bad == 0, n .. "/" .. bad)
+  check("init.lua: 3 calls, all gated", n == 3 and bad == 0, n .. "/" .. bad)
+end
+
+-- ── 9. Review round 2 (2026-12-08) ──────────────────────────────────────
+print("9a. build order only before GO, in approach / blitz_wait")
+do
+  local state, goal, info = setup_take()
+  local world = new_world()
+  info.carried_pills = 1
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+  goal._blitz_committed = true
+  check("committed: builder command passes, no order",
+        BB.build_cmd(state, world, info, 1000, nil) == nil and goal._bbk.sent_tick == nil)
+  goal._blitz_committed = nil
+  goal.substate = "aim"
+  check("substate aim: no order", BB.build_cmd(state, world, info, 1000, nil) == nil)
+  goal.substate = "approach"
+  local cmd = BB.build_cmd(state, world, info, 1000, nil)
+  check("approach: order goes out", cmd and cmd.x == 103 and cmd.y == 104)
+end
+
+print("9b. no order on a taken square")
+do
+  local state, goal, info = setup_take()
+  local world = new_world()
+  info.carried_pills = 1
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+  local p = { id = 9, mx = 103, my = 104, owner = "hostile", health = 15 }
+  world.pills[9] = p
+  world.pill_at[104 * 256 + 103] = { { id = 9, pill = p } }
+  check("pill on the square: no order", BB.build_cmd(state, world, info, 1000, nil) == nil)
+  check("pill on the square: cancel", goal._bbk.phase == "cancel", goal._bbk.phase)
+  local s2, g2, i2 = setup_take()
+  i2.carried_pills = 1
+  g2._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+  local tt0 = U.ttype
+  U.ttype = function(x, y) if x == 103 and y == 104 then return C.T_HALFBUILD end return C.T_ROAD end
+  check("half wall on the square: no order", BB.build_cmd(s2, new_world(), i2, 1000, nil) == nil)
+  check("half wall on the square: cancel", g2._bbk.phase == "cancel", g2._bbk.phase)
+  U.ttype = tt0
+end
+
+print("9c. FOCUS_SPIKE and keep-out gates on the order")
+do
+  local FV, BK = require("focus_vote"), require("builder_keepout")
+  local mp0, dn0, ko0 = FV.may_place, BK.deny, C.BUILDER_ENEMY_TANK_KEEPOUT
+  local deny_calls = 0
+  FV.may_place = function() return false end
+  local state, goal, info = setup_take()
+  info.carried_pills = 1
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+  check("focus_spike refuses: no order", BB.build_cmd(state, new_world(), info, 1000, nil) == nil)
+  check("focus_spike refuses: cancel", goal._bbk.phase == "cancel", goal._bbk.phase)
+  FV.may_place = function() return true end
+  BK.deny = function(_, _, _, job) deny_calls = deny_calls + 1; return job == "blitz_blocker" end
+  C.BUILDER_ENEMY_TANK_KEEPOUT = true
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+  check("keep-out refuses: no order", BB.build_cmd(state, new_world(), info, 1000, nil) == nil)
+  check("keep-out refuses: cancel", goal._bbk.phase == "cancel" and deny_calls == 1, goal._bbk.phase)
+  C.BUILDER_ENEMY_TANK_KEEPOUT = false
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+  local cmd = BB.build_cmd(state, new_world(), info, 1000, nil)
+  check("keep-out knob off: not asked, order goes out", cmd ~= nil and deny_calls == 1)
+  FV.may_place, BK.deny, C.BUILDER_ENEMY_TANK_KEEPOUT = mp0, dn0, ko0
+end
+
+print("9d. pill reserve puts the builder counters back")
+do
+  local state, goal, info = setup_take()
+  local world = new_world()
+  info.carried_pills = 1
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "plan", pid = PID }
+  goal._pillbox_blockers_used = 1
+  local wsd0 = { tick = 900 }
+  state._wall_shield_dispatch = wsd0
+  BB.pre_decide(state, 1000)
+  -- builder.decide counts a wall_shield PBOX:
+  goal._pillbox_blockers_used = 2
+  state._wall_shield_dispatch = { tick = 1000, wx = 90, wy = 90, action = "PBOX" }
+  local out = BB.build_cmd(state, world, info, 1000, { x = 90, y = 90, action = BUILDMODE_PBOX })
+  check("drop held back", out == nil)
+  check("_pillbox_blockers_used put back", goal._pillbox_blockers_used == 1, goal._pillbox_blockers_used)
+  check("_wall_shield_dispatch put back", state._wall_shield_dispatch == wsd0)
+  -- Outside approach / blitz_wait the reserve does not apply.
+  goal.substate = "in_range_position"
+  local cmd = { x = 90, y = 90, action = BUILDMODE_PBOX }
+  check("other substate: the drop passes", BB.build_cmd(state, world, info, 1001, cmd) == cmd)
+end
+
+print("9e. reset_to_plan_position drops the blocker plan")
+do
+  local state, goal = setup_take()
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "plan", pid = PID }
+  goal._bbk_ally_key = "x"
+  A._reset_to_plan_position(state, goal)
+  check("planned blocker dropped", goal._bbk == nil and goal._bbk_ally_key == nil)
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "built", pid = PID }
+  goal._bbk_cover = true
+  A._reset_to_plan_position(state, goal)
+  check("built blocker: cancelled, cover off", goal._bbk.phase == "cancel" and goal._bbk_cover == nil)
+  local k0 = C.BLITZ_BLOCKER_PILL
+  C.BLITZ_BLOCKER_PILL = false
+  goal._bbk = { phase = "plan" }
+  A._reset_to_plan_position(state, goal)
+  check("knob off: untouched", goal._bbk and goal._bbk.phase == "plan")
+  C.BLITZ_BLOCKER_PILL = k0
+end
+
+print("9f. GO margin skips only our own blocker square")
+do
+  local m0 = C.BLITZ_SPOT_LOS_MARGIN
+  C.BLITZ_SPOT_LOS_MARGIN = 0.5
+  local function margin_run(cover, extra)
+    local state, goal = setup_take()
+    local world = new_world()
+    local p = { id = 9, mx = 103, my = 104, owner = "friendly", health = 15 }
+    world.pills[9] = p
+    world.pill_at[104 * 256 + 103] = { { id = 9, pill = p } }
+    if extra then
+      local q = { id = 8, mx = extra[1], my = extra[2], owner = "friendly", health = 15 }
+      world.pills[8] = q
+      world.pill_at[extra[2] * 256 + extra[1]] = { { id = 8, pill = q } }
+    end
+    goal._bbk = { pn = 0, mx = 103, my = 104, phase = "built", pid = PID }
+    goal._bbk_cover = cover
+    goal.aim_wx, goal.aim_wy = PMX * 256 + 128, PMY * 256 + 128   -- centre: through (103,104)
+    local why = A._blitz_go_margin(state, goal, world, math.floor(SFX * 256), math.floor(SFY * 256), PMX, PMY, 1000)
+    return why, goal
+  end
+  local why, g = margin_run(true)
+  check("own blocker on the line: passes, aim kept", why == nil and g.aim_wx == PMX * 256 + 128, why)
+  local why2, g2 = margin_run(nil)
+  check("same pill not ours as cover: margin applies (re-aim or blocked)",
+        why2 ~= nil or g2.aim_wx ~= PMX * 256 + 128 or g2.aim_wy ~= PMY * 256 + 128, why2)
+  local why3, g3 = margin_run(true, { 102, 102 })
+  check("another pill on the line still counts",
+        why3 ~= nil or g3.aim_wx ~= PMX * 256 + 128 or g3.aim_wy ~= PMY * 256 + 128, why3)
+  C.BLITZ_SPOT_LOS_MARGIN = m0
+end
+
+print("9g. re-aim around ally squares keeps off our own square")
+do
+  -- Our man is still building (no pill on the square yet), so only the
+  -- wall set keeps the re-aim off it.
+  local state, goal, info = setup_take()
+  local world = new_world()
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "build", pid = PID, sent_tick = 999 }
+  info.man_status = C.LGM_MOVING
+  comms.process_message(1, "/info bbk 5 96 103 p", 1000, state)
+  BB.update(state, world, info, goal, PMX, PMY, 1000)
+  check("re-aimed", goal.aim_wx ~= nil)
+  check("our aim misses our own square",
+        goal.aim_wx and not shot_tiles(SFX, SFY, goal.aim_wx / 256, goal.aim_wy / 256)[104 * 256 + 103])
+end
+
+print("9h. two members on one square: lower player number keeps it")
+do
+  local function run(self_pn)
+    local state, goal, info = setup_take()
+    local world = new_world()
+    info.player_number = self_pn
+    info.carried_pills = 1
+    AS.set_info(1, 1000, { goal = "attack_pill", target = tostring(PID), role = "s",
+                           cmdr = tostring(self_pn), sqst = "y", sub = "approach", bd = "6",
+                           bes = string.format("%.4f,%.4f", ASX, ASY) })
+    BB.update(state, world, info, goal, PMX, PMY, 1000)
+    local bk = goal._bbk
+    local mx, my = bk.mx, bk.my
+    comms.process_message(1, string.format("/info bbk 5 %d %d p", mx, my), 1001, state)
+    bk.pick_tick = -1000
+    BB.update(state, world, info, goal, PMX, PMY, 1030)
+    return mx, my, goal._bbk
+  end
+  local mx, my, bk = run(0)
+  check("pn 0 vs ally pn 1: keeps the square", bk.mx == mx and bk.my == my,
+        string.format("(%d,%d)->(%s,%s)", mx, my, tostring(bk.mx), tostring(bk.my)))
+  mx, my, bk = run(2)
+  check("pn 2 vs ally pn 1: picks another square", bk.mx ~= nil and not (bk.mx == mx and bk.my == my),
+        string.format("(%d,%d)->(%s,%s)", mx, my, tostring(bk.mx), tostring(bk.my)))
+end
+
+print("9i. GO hold: a plan holds only while it can still be built in time")
+do
+  -- Ally "p", no tank in view: man 0 + build 20 <= time left.
+  local state, goal, info = setup_take()
+  local world = new_world()
+  comms.process_message(1, "/info bbk 5 96 103 p", 1000, state)
+  check("ally plan: held at first GO", BB.go_hold(state, world, info, goal, PMX, PMY, 1000) == true)
+  check("ally plan: held at +80 (20 left)", BB.go_hold(state, world, info, goal, PMX, PMY, 1080) == true)
+  check("ally plan: released at +81 (19 left)", BB.go_hold(state, world, info, goal, PMX, PMY, 1081) == false)
+  -- Our own plan: max(eta_last 50, man 10 + build 20) = 50 <= time left.
+  local s2, g2, i2 = setup_take()
+  g2._bbk = { pn = 0, mx = 103, my = 104, phase = "plan", pid = PID, eta_last = 50, man = 10 }
+  check("own plan: held at first GO", BB.go_hold(s2, world, i2, g2, PMX, PMY, 1000) == true)
+  check("own plan: held at +50 (50 left)", BB.go_hold(s2, world, i2, g2, PMX, PMY, 1050) == true)
+  check("own plan: released at +51 (49 left)", BB.go_hold(s2, world, i2, g2, PMX, PMY, 1051) == false)
+  -- Our own start: holds to the timeout.
+  local s3, g3, i3 = setup_take()
+  g3._bbk = { pn = 0, mx = 103, my = 104, phase = "start", pid = PID, eta_last = 500, man = 10 }
+  check("own start: held at first GO", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1000) == true)
+  check("own start: held at +99", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1099) == true)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
