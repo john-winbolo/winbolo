@@ -55,6 +55,7 @@ extern "C" {
 #include "spec_delay.h"  /* HOSTING_SPEC_DELAY_MAX_SECS — hosting spectator delay */
 #include "playername_validate.h"
 #include "frame_pacing.h"  /* FrameLimit — the Frame rate choices */
+#include "word_filter.h"   /* the Hide Offensive Words checkbox */
 #include "../bg_game.h"
 #include "../skin_source.h"
 #include "../skin_preview.h"
@@ -1853,6 +1854,10 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     { bool ai = (bool)showAIMessages;            if (ImGui::Checkbox(langGetText(STR_MENU_AI_MSGS),        &ai)) windowMenuAI_toggle(cs); }
     { bool ns = (bool)showNetworkStatusMessages; if (ImGui::Checkbox(langGetText(STR_MENU_NETSTATUS_MSGS), &ns)) windowMenuNetwork_toggle(cs); }
     { bool nd = (bool)showNetworkDebugMessages;  if (ImGui::Checkbox(langGetText(STR_MENU_NETDEBUG_MSGS),  &nd)) windowMenuNetworkDebug_toggle(cs); }
+    /* The offensive word filter (word_filter.h). The filter holds the
+     * setting itself; gamefront.c reads and saves it with the rest of the
+     * MENU preferences. */
+    { bool fw = wordFilterIsEnabled() != 0;      if (ImGui::Checkbox(langGetText(STR_MENU_FILTER_WORDS),   &fw)) wordFilterSetEnabled(fw ? 1 : 0); }
 }
 
 /* Folder-picker glue for the Hosting tab's Upload Directory field. The

@@ -352,6 +352,7 @@ STR_MENU_ASSISTANT_MSGS=Сообщения помощника
 STR_MENU_AI_MSGS=Сообщения Brain (ИИ)
 STR_MENU_NETSTATUS_MSGS=Сообщения статуса сети
 STR_MENU_NETDEBUG_MSGS=Сетевые отладочные сообщения
+STR_MENU_FILTER_WORDS=Скрывать оскорбительные слова
 STR_MENU_SETTINGS=Настройки...
 STR_MENU_PLAYERS=Игроки
 STR_MENU_SEND_MESSAGE=Отправить сообщение

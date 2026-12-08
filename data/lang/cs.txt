@@ -352,6 +352,7 @@ STR_MENU_ASSISTANT_MSGS=Zprávy asistenta
 STR_MENU_AI_MSGS=Zprávy Brain AI
 STR_MENU_NETSTATUS_MSGS=Zprávy stavu sítě
 STR_MENU_NETDEBUG_MSGS=Zprávy ladění sítě
+STR_MENU_FILTER_WORDS=Skrýt urážlivá slova
 STR_MENU_SETTINGS=Nastavení...
 STR_MENU_PLAYERS=Hráči
 STR_MENU_SEND_MESSAGE=Odeslat zprávu

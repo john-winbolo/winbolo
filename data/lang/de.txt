@@ -352,6 +352,7 @@ STR_MENU_ASSISTANT_MSGS=Assistent-Nachrichten
 STR_MENU_AI_MSGS=KI-Brain-Nachrichten
 STR_MENU_NETSTATUS_MSGS=Netzwerkstatus-Nachrichten
 STR_MENU_NETDEBUG_MSGS=Netzwerk-Debug-Nachrichten
+STR_MENU_FILTER_WORDS=Anstößige Wörter ausblenden
 STR_MENU_SETTINGS=Einstellungen...
 STR_MENU_PLAYERS=Spieler
 STR_MENU_SEND_MESSAGE=Nachricht senden

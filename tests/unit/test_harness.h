@@ -5357,6 +5357,16 @@ int run_lv_panel_set_live(void);
 int run_lv_chat_view_fade(void);
 int run_lv_chat_view_visible(void);
 int run_lv_chat_view_parts(void);
+/* The offensive word filter (test_word_filter.c): whole-word matching, the
+ * languages in use, Chinese / Japanese / Korean, the setting, the generated
+ * table, the game's own text, and the message window. */
+int run_word_filter_whole_words(void);
+int run_word_filter_languages(void);
+int run_word_filter_unspaced(void);
+int run_word_filter_setting(void);
+int run_word_filter_table_sorted_and_folded(void);
+int run_word_filter_game_text_unchanged(void);
+int run_word_filter_message_window(void);
 /* The one list of ticked kinds of the Controls and Events panels, and the
  * Events panel's saved choice. */
 int run_lv_event_kinds_filter(void);

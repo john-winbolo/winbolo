@@ -35,6 +35,7 @@
 #include "frontend.h"
 #include "server_sim.h"
 #include "server_text.h"   /* serverTextSanitize, SERVER_NAME_LEN / SERVER_DESC_LEN */
+#include "word_filter.h"
 #include "../server/server_lifecycle.h"
 #include "../server/server_dedicated_log.h"
 #include "../scenario/scenario_host.h"
@@ -1656,6 +1657,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   wasmPrefsSetBool("MENU", "Show Gunsight",   showGunsight);
   wasmPrefsSetBool("MENU", "Sound Effects",   soundEffects);
   wasmPrefsSetBool("MENU", "Show Newswire Messages",  showNewswireMessages);
+  wasmPrefsSetBool("MENU", "Filter Offensive Words",  wordFilterIsEnabled() != 0);
   wasmPrefsSetBool("MENU", "Show Assistant Messages", showAssistantMessages);
   wasmPrefsSetBool("MENU", "Show AI Messages",        showAIMessages);
   wasmPrefsSetBool("MENU", "Show Network Status Messages",

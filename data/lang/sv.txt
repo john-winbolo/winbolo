@@ -352,6 +352,7 @@ STR_MENU_ASSISTANT_MSGS=Assistentmeddelanden
 STR_MENU_AI_MSGS=AI Brain-meddelanden
 STR_MENU_NETSTATUS_MSGS=Nätverksstatusmeddelanden
 STR_MENU_NETDEBUG_MSGS=Nätverksfelsökningsmeddelanden
+STR_MENU_FILTER_WORDS=Dölj stötande ord
 STR_MENU_SETTINGS=Inställningar...
 STR_MENU_PLAYERS=Spelare
 STR_MENU_SEND_MESSAGE=Skicka meddelande

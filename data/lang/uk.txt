@@ -352,6 +352,7 @@ STR_MENU_ASSISTANT_MSGS=Повідомлення помічника
 STR_MENU_AI_MSGS=Повідомлення Brain
 STR_MENU_NETSTATUS_MSGS=Повідомлення про стан мережі
 STR_MENU_NETDEBUG_MSGS=Налагоджувальні повідомлення мережі
+STR_MENU_FILTER_WORDS=Приховувати образливі слова
 STR_MENU_SETTINGS=Налаштування...
 STR_MENU_PLAYERS=Гравці
 STR_MENU_SEND_MESSAGE=Надіслати повідомлення

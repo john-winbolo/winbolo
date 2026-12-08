@@ -35,6 +35,10 @@
 #include "lv_util.h"
 #include "lv_messages.h"
 #include "backend.h"
+#include "../bolo/public/word_filter.h"
+
+/* Room for the filtered copy of one line in lv_messageAddItem. */
+#define LV_MESSAGE_FILTER_BYTES 1024
 
 /* Module Variables */
 
@@ -136,6 +140,22 @@ void lv_messageAddItem(char *top, char *bottom) {
   unsigned int count;     /* Looping variable */
   unsigned int longest;   /* Longest item */
   bool newQ;     /* Denotes a new queue */
+  /* The offensive word filter, as in the game's messageAddItem: every line
+   * the message window scrolls comes through here, and only these copies
+   * change. A line too long for the copy is not chat and scrolls as given. */
+  char topShown[LV_MESSAGE_FILTER_BYTES];
+  char bottomShown[LV_MESSAGE_FILTER_BYTES];
+
+  if (wordFilterIsEnabled()) {
+    if (strlen(top) < sizeof(topShown)) {
+      wordFilterApply(top, topShown, sizeof(topShown));
+      top = topShown;
+    }
+    if (strlen(bottom) < sizeof(bottomShown)) {
+      wordFilterApply(bottom, bottomShown, sizeof(bottomShown));
+      bottom = bottomShown;
+    }
+  }
 
   /* Get the location to add it to */
   

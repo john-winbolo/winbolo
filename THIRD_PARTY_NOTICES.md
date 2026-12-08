@@ -339,6 +339,14 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - Author: Microsoft Corporation
 - github.svg is the icon as published (src/icons/github.svg), used for the repository link in the About box. github-outline.svg is a modified copy for the main menu: coordinates rounded and shifted on to a 24-unit grid, the cat stroked rather than filled, and the viewBox padded so the mark draws smaller.
 
+### List of Dirty, Naughty, Obscene, and Otherwise Bad Words
+- Location: src/third_party/ldnoobw/ (the lists as published), src/bolo/word_filter_data.inc (the table built from them, compiled into the game and the Log Viewer)
+- License: Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+- https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words
+- Author: Shutterstock, Inc. and contributors
+- Version: commit 5faf2ba42d7b1c0977169ec3611df25a3c08eb13
+- The words the Hide Offensive Words setting hides in chat and player names. The files in src/third_party/ldnoobw/ are unmodified. The table is a modified copy, built by tools/gen_word_filter.py: it holds the English list, the lists of the languages the game is translated into, and the Arabic, Persian, Hindi and Thai lists; terms are lower-cased and merged, single Chinese, Japanese and Korean characters are dropped, and the terms in tools/word_filter_remove.txt are taken out.
+
 ### flag-icons
 - Location: data/flags/
 - License: MIT

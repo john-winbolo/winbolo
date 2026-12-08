@@ -343,6 +343,9 @@ STR_MENU_ASSISTANT_MSGS=Assistant Messages
 STR_MENU_AI_MSGS=AI Brain Messages
 STR_MENU_NETSTATUS_MSGS=Network Status Messages
 STR_MENU_NETDEBUG_MSGS=Network Debug Messages
+
+# Settings, Messages, and the Log Viewer's Options menu: the offensive word filter
+STR_MENU_FILTER_WORDS=Hide Offensive Words
 STR_MENU_SETTINGS=Settings...
 STR_MENU_PLAYERS=Players
 STR_MENU_SEND_MESSAGE=Send Message

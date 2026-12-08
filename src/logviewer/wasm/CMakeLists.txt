@@ -233,6 +233,10 @@ add_executable(logviewer
     # parser compile in directly. Both call nothing but libc.
     ${SRC_ROOT}/bolo/sim_rules.c
     ${SRC_ROOT}/bolo/scenario_panel.c
+    # The offensive word filter the chat panel, the message window and the
+    # tank labels call, and lang.c tells the language to. libc only, as in
+    # the standalone.
+    ${SRC_ROOT}/bolo/word_filter.c
     # The round summary (lv_stats.c, called after a load) rebuilds a round's
     # stats, awards and highlights from the attribution track with these.
     # Only the public round_stats headers and libc, as in the standalone.
