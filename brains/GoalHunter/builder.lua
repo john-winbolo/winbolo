@@ -603,38 +603,10 @@ local GOAL_TO_MODE = {
   kill_mine            = "suppressed",  -- de-mine interrupt: LGM stays in (blast!)
 }
 
--- C.CAPTURE_PICKUP_FIRST (Andrew 2026-12-08): is this a far capture? A
--- capture_pill or capture_base whose target is more than
--- C.CAPTURE_PICKUP_TILES from the tank (straight line, in squares). The
--- same captures steering.capture_pickup_goal leaves alone are left alone
--- here: a sea harvest, a reposition / take fetch, a kill grab, the PT2
--- finish capture lock. On a far capture the builder stays in the tank, or
--- the tank would turn back to fetch him the tick he left. False with the
--- knob off.
-function M.capture_far(state, info, goal)
-  if not C.CAPTURE_PICKUP_FIRST or not goal or not info or not info.tankx then
-    return false
-  end
-  local k = goal.kind
-  if k ~= "capture_pill" and k ~= "capture_base" then return false end
-  if goal.sea or goal.reposition or goal._for_take or goal.kill_grab
-     or (state and state._pt2_lock) or not goal.mx or not goal.my then
-    return false
-  end
-  local dx = (goal.mx * 256 + 128 - info.tankx) / 256
-  local dy = (goal.my * 256 + 128 - info.tanky) / 256
-  return math.sqrt(dx * dx + dy * dy) > (C.CAPTURE_PICKUP_TILES or 10)
-end
-
 -- The goal's own builder mode. A land capture_pill (no goal.sea) is
 -- "opportunistic" under C.CAPTURE_PILL_BUILDER_FREE, so the builder pool may
 -- send the builder on its jobs during the drive; otherwise GOAL_TO_MODE.
--- C.CAPTURE_PICKUP_FIRST: a far capture (M.capture_far) is "suppressed":
--- no pool job, farm, road or tile repair sends him out on the drive.
-local function goal_mode(kind, goal, state, info)
-  if C.CAPTURE_PICKUP_FIRST and M.capture_far(state, info, goal) then
-    return "suppressed"
-  end
+local function goal_mode(kind, goal)
   if kind == "capture_pill" and C.CAPTURE_PILL_BUILDER_FREE
      and not (goal and goal.sea) then
     return "opportunistic"
@@ -1451,7 +1423,7 @@ function M.set_mode(state, world, info, goal)
   local b    = state.builder
   local kind = goal.kind
 
-  b.mode           = goal_mode(kind, goal, state, info)
+  b.mode           = goal_mode(kind, goal)
   b.bg_wall        = nil
   b.spare_panic    = nil
   b.target         = nil
@@ -1876,10 +1848,7 @@ function M.set_mode(state, world, info, goal)
   b.place_resume = nil
   local rs = state._place_resume
   if rs and (info.carried_pills or 0) > 0
-     and info.man_status == C.LGM_INTANK and not info.inboat
-     -- C.CAPTURE_PICKUP_FIRST: not on a far capture drive either; the
-     -- resume waits (init.lua drops it after HARVEST_RESUME_MAX_TICKS).
-     and not (C.CAPTURE_PICKUP_FIRST and M.capture_far(state, info, goal)) then
+     and info.man_status == C.LGM_INTANK and not info.inboat then
     b.mode         = "place_pill"
     b.pill_target  = { mx = rs.mx, my = rs.my }
     b.place_resume = true
@@ -1904,7 +1873,7 @@ function M.set_mode(state, world, info, goal)
         print2(string.format("PLACE_BLOCKED t=%d goal=%s tile=(%d,%d) reason=%s %s -> no new pill",
           state.tick or 0, tostring(kind), b.pill_target.mx, b.pill_target.my, why, det or ""))
       end
-      b.mode         = goal_mode(kind, goal, state, info)
+      b.mode         = goal_mode(kind, goal)
       b.pill_target  = nil
       b.place_resume = nil
     elseif b._place_block_key then
