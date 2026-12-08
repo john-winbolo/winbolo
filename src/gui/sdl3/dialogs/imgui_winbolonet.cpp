@@ -55,6 +55,9 @@ extern "C" SDL_Texture *sdl3ImguiGetSteamIcon(void);
  * button mirror that to match the "Single Player" button. */
 extern "C" struct BgGame *bgGameGetShared(void);
 
+/* The website page where a signed-in player deletes their account. */
+#define WBN_DELETE_ACCOUNT_URL "https://www.winbolo.net/playermodify"
+
 /* ---- markdown (inline-link hint) ---- */
 
 /* imgui_markdown link callback: open only http/https links in the browser. */
@@ -1008,6 +1011,19 @@ extern "C" void imguiWinbolonetDrawStatsDialog(void) {
 
             ImGui::EndTable();
         }
+    }
+
+    /* Account deletion. App Store guideline 5.1.1(v) requires that a player
+     * can start deleting their account from inside the app, so the link is
+     * here, in the dialog that shows the signed-in account. The deletion
+     * itself is done on the website. On its own line, away from the footer
+     * buttons, so it is not pressed by mistake. */
+    ImGui::Spacing();
+    {
+        char deleteMd[256];
+        SDL_snprintf(deleteMd, sizeof(deleteMd), "[%s](%s)",
+                     langGetText(STR_DLGWBN_DELETE_ACCOUNT), WBN_DELETE_ACCOUNT_URL);
+        ImGui::Markdown(deleteMd, SDL_strlen(deleteMd), wbnMarkdownConfig());
     }
 
     ImGui::Spacing();

@@ -1510,6 +1510,7 @@ STR_DLGONBOARD_SKIP=Пропустити
 STR_DLGONBOARD_TITLE=Ласкаво просимо до WinBolo Online
 STR_DLGWBN_CREATE_ACCOUNT=Немає облікового запису? Створіть його
 STR_DLGWBN_CREATE_BROWSER=Створити окремий обліковий запис у браузері
+STR_DLGWBN_DELETE_ACCOUNT=Видалити обліковий запис на winbolo.net
 STR_DLGWBN_CREATE_BTN=Створити обліковий запис через Steam
 STR_DLGWBN_CREATE_STEAM=Створити обліковий запис WinBolo.net
 STR_DLGWBN_EMAIL=E-mail:

@@ -1894,6 +1894,7 @@ static const LangEntry langTable[] = {
     {1457, "Have a password account? Link your Steam account at [winbolo.net](https://www.winbolo.net/playermodify)."},
     {1458, "No WinBolo.net account is linked to this Steam yet. Create one below."},
     {1459, "Create a standalone account in your browser"},
+    {4050, "Delete your account on winbolo.net"},
     {1460, "Email:"},
     {1461, "or"},
     {1462, "Steam couldn't verify your account. Please try again."},

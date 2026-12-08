@@ -1510,6 +1510,7 @@ STR_DLGONBOARD_SKIP=Hoppa över
 STR_DLGONBOARD_TITLE=Välkommen till WinBolo Online
 STR_DLGWBN_CREATE_ACCOUNT=Inget konto? Skapa ett
 STR_DLGWBN_CREATE_BROWSER=Skapa ett fristående konto i din webbläsare
+STR_DLGWBN_DELETE_ACCOUNT=Ta bort ditt konto på winbolo.net
 STR_DLGWBN_CREATE_BTN=Skapa konto med Steam
 STR_DLGWBN_CREATE_STEAM=Skapa ett WinBolo.net-konto
 STR_DLGWBN_EMAIL=E-post:

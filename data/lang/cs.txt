@@ -1524,6 +1524,7 @@ STR_DLGONBOARD_SKIP=Přeskočit
 STR_DLGONBOARD_TITLE=Vítej v WinBolo Online
 STR_DLGWBN_CREATE_ACCOUNT=Nemáš účet? Vytvoř si ho
 STR_DLGWBN_CREATE_BROWSER=Vytvoř samostatný účet v prohlížeči
+STR_DLGWBN_DELETE_ACCOUNT=Smazat účet na winbolo.net
 STR_DLGWBN_CREATE_BTN=Vytvořit účet přes Steam
 STR_DLGWBN_CREATE_STEAM=Vytvořit účet WinBolo.net
 STR_DLGWBN_EMAIL=E-mail:
