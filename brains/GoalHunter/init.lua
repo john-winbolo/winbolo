@@ -28,6 +28,15 @@ if os and os.getenv and os.getenv("WINBOLO_PT2_DG_SHADOW") == "1" and rawget(_G,
   _dg_clock_install()
   _G._dg_shadow_on = true
 end
+-- PT2_RANK_DUMP (log only, pt2_rankdump): env WINBOLO_PT2_RANK_DUMP=1 in a
+-- -brain-debug game prints each finished pill take v2 plan's points (a
+-- keep_all copy of the search) and the M.better key that decided the pick.
+-- Its time is left out of clock_us as the shadows' is. BRAIN_DEBUG_MODE is
+-- set after this file loads, so pilltake_v2's job_done checks it.
+if os and os.getenv and os.getenv("WINBOLO_PT2_RANK_DUMP") == "1" and rawget(_G, "clock_us") then
+  _dg_clock_install()
+  _G._rk_dump_on = true
+end
 if os and os.getenv and os.getenv("WINBOLO_PT2_RING_SHADOW") == "1" and rawget(_G, "clock_us") then
   _dg_clock_install()
   _G._rs_env = true

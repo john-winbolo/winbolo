@@ -349,6 +349,93 @@ function M.better(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
   return (a.radius or 0) > (b.radius or 0)
 end
 
+-- PT2_RANK_DUMP (log only): the same steps as M.better (and OLD.better
+-- inside it), in the same order, but returns (a_wins, key): the name of
+-- the first key that told a and b apart ("tie" when none did). Keep it in
+-- step with M.better and OLD.better; pt2_rankdump checks its answer
+-- against M.better on every line it prints (chk=).
+function M.better_key(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
+  local keys = a.safe == b.safe and a.kills == b.kills
+  if keys and opt and opt.reuse_blockers then
+    local za, zb = a.n_built == 0, b.n_built == 0
+    if za ~= zb then return za, "reuse_blockers" end
+  end
+  local qsf_out = false
+  if keys and opt and opt.quick_side_first and band and band > 0 then
+    local sa, sb = a.score, b.score
+    local m = math.min(sa, sb, a.tier_min or sa, b.tier_min or sb)
+    if floor and floor < m then m = floor end
+    keys = sa <= m + band and sb <= m + band
+    qsf_out = not keys
+  end
+  if keys then
+    local ta, tb = a.bp_tier or 0, b.bp_tier or 0
+    if ta ~= tb then return ta < tb, "bp_tier" end
+    local wa, wb = a.wall_far or 0, b.wall_far or 0
+    if wa ~= wb then return wa < wb, "wall_far" end
+    local na, nb = a.aimnb or false, b.aimnb or false
+    if na ~= nb then return nb, "aimnb" end
+    if far then
+      local ra, rb = a.radius or 0, b.radius or 0
+      if ra ~= rb then return ra > rb, "radius" end
+    end
+  end
+  if (pec or swb) and band and band > 0 and a.safe == b.safe and a.kills == b.kills then
+    local sa, sb = a.score, b.score
+    local m = math.min(sa, sb, a.tier_min or sa, b.tier_min or sb)
+    if sa <= m + band and sb <= m + band then
+      if pec then
+        local na, nb = a.n_built or 0, b.n_built or 0
+        if na ~= nb then return na < nb, "n_built" end
+      end
+      if swb then
+        local ga, gb = a.start_now or false, b.start_now or false
+        if ga ~= gb then return ga, "start_now" end
+      end
+    end
+  end
+  -- OLD.better (pilltake_v2_old.lua), both ways
+  if a.safe ~= b.safe then return a.safe, "OLD.safe" end
+  if a.kills ~= b.kills then return a.kills > b.kills, "OLD.kills" end
+  if band and band > 0 then
+    local sa, sb = a.score, b.score
+    local m = math.min(sa, sb, a.tier_min or sa, b.tier_min or sb)
+    local ia, ib = sa <= m + band, sb <= m + band
+    if ia ~= ib then return ia, qsf_out and "OLD.in_band(qsf_out)" or "OLD.in_band" end
+    if not ia and sa ~= sb then return sa < sb, "OLD.score_out_of_band" end
+  end
+  if a.kills >= 2 and (a.depth or 0) ~= (b.depth or 0) then return (a.depth or 0) > (b.depth or 0), "OLD.depth" end
+  if a.blk ~= b.blk then return (a.blk or 0) > (b.blk or 0), "OLD.blk" end
+  if a.kills >= 2 and a.score ~= b.score then return a.score < b.score, "OLD.chain_score" end
+  local c = cap or 8
+  local la, lb = math.min(a.leeway or -1, c), math.min(b.leeway or -1, c)
+  if la ~= lb then return la > lb, "OLD.leeway" end
+  if a.score ~= b.score then return a.score < b.score, "OLD.score" end
+  if no_s0 then return false, "tie" end
+  if opt and opt.mirror_tie and a.px and b.px then
+    local qx, qy = opt.prev_px, opt.prev_py
+    if qx and qy then
+      local pa, pb = a.px == qx and a.py == qy, b.px == qx and b.py == qy
+      if pa ~= pb then return pa, "S0.prev_point" end
+    end
+    local tx, ty = opt.tank_wx, opt.tank_wy
+    if tx and ty then
+      local ax, ay, bx, by = a.px - tx, a.py - ty, b.px - tx, b.py - ty
+      local d2a, d2b = ax * ax + ay * ay, bx * bx + by * by
+      if d2a ~= d2b then return d2a < d2b, "S0.tank_dist" end
+    end
+    if a.py ~= b.py then return a.py < b.py, "S0.py" end
+    local da, db = a.deg or 0, b.deg or 0
+    local ma, mb = math.min(da, 360 - da), math.min(db, 360 - db)
+    if ma ~= mb then return ma < mb, "S0.mirror_deg" end
+  end
+  local da, db = a.deg or 0, b.deg or 0
+  if da ~= db then return da < db, "S0.deg" end
+  local ra, rb = a.radius or 0, b.radius or 0
+  if ra ~= rb then return ra > rb, "S0.radius" end
+  return false, "tie"
+end
+
 local sqrt, floor, sin, cos, rad, abs, min, max =
   math.sqrt, math.floor, math.sin, math.cos, math.rad, math.abs, math.min, math.max
 local atan2 = math.atan2 or math.atan
@@ -3923,6 +4010,9 @@ local function job_done(job)
   if _G._rs_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").ring_run(job, M) end
   -- PT2_ONE_RING_WALK_SHADOW (log only): every run, 4 rings against the walk
   if _G._ow_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").ow_run(job, M) end
+  -- PT2_RANK_DUMP (log only): every point of the finished plan, and the key
+  -- that decided the pick
+  if _G._rk_dump_on and BRAIN_DEBUG_MODE and not job.inp._dg_copy then require("pt2_rankdump").run(job, M) end
   if job.pc_entry then pc_finish(job)
   else
     -- the job's own cache (not a PT2_V2_CACHE store entry): free the C job's

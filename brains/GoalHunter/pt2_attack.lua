@@ -375,11 +375,42 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
       if dij >= 1e29 then dij = cpf.estimate_cost(tmx, tmy, mx, my, boat) end
       return dij + ((s and s._hd_cost) or 0)
     end
+    -- PT2_RANK_DUMP (log only, pt2_rankdump): score_fn's parts for one
+    -- point, read the same way but with no count. green: the nearest scan
+    -- spot is green (nil: no spot); pen: the 10000+ non-green price;
+    -- dij: the Dijkstra cost from the tank to (mx, my) (noA: less A's own
+    -- danger); est: the estimate used when the square is off the map; hd:
+    -- the spot's _hd_cost. dij_at: the plain Dijkstra cost to a square.
+    if _G._rk_dump_on then
+      inp.score_parts = function(deg, mx, my)
+        local s = nil
+        if curA == goalA then
+          s = spot_of[deg]
+          if s == nil then s = nearest_spot(spots, deg) or false; spot_of[deg] = s end
+          s = s or nil
+        end
+        if fin_A ~= curA then fin_A, fin_v = curA, V2.finish_ok(inp, curA) or false end
+        local p = { green = s and (greens[s] and true or false) or nil, fin = fin_v and true or false,
+                    hd = (s and s._hd_cost) or 0 }
+        if s and not greens[s] and not fin_v then p.pen = 10000 + (s._adj_score or 1000) end
+        local dij
+        if fin_v then
+          local cA = th and th.pill_contrib and th.pill_contrib[curA.my * 256 + curA.mx] or nil
+          if cA then dij = cpf.dijkstra_lookup_subtract_by_kind(cpf.KIND_NORMAL, mx, my, boat, cA); p.noA = true end
+        end
+        if not dij then dij = cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, mx, my, boat) end
+        p.dij = dij
+        if dij >= 1e29 then p.est = cpf.estimate_cost(tmx, tmy, mx, my, boat) end
+        return p
+      end
+      inp.dij_at = function(mx, my) return cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, mx, my, boat) end
+      inp._rk_tank = { tmx, tmy, boat }
+    end
   end
   bind(inp)
-  if _G._dg_shadow_on or _G._rs_shadow_on or _G._ow_shadow_on then inp._dg_rebind = bind end
-  -- PT2_RING_SHADOW, PT2_ONE_RING_WALK_SHADOW (log only): the line's tick and player
-  if _G._rs_shadow_on or _G._ow_shadow_on then inp._rs_now, inp._rs_pn = now, info and info.player_number end
+  if _G._dg_shadow_on or _G._rs_shadow_on or _G._ow_shadow_on or _G._rk_dump_on then inp._dg_rebind = bind end
+  -- PT2_RING_SHADOW, PT2_ONE_RING_WALK_SHADOW, PT2_RANK_DUMP (log only): the line's tick and player
+  if _G._rs_shadow_on or _G._ow_shadow_on or _G._rk_dump_on then inp._rs_now, inp._rs_pn = now, info and info.player_number end
   -- PT2_CHAIN_CLAIM: chain pills an ally holds against us (pt2_claim.keep)
   if C.PT2_CHAIN_CLAIM then
     inp.chain_skip = require("pt2_claim").chain_skip(state, inp, now, (info and info.player_number) or -1)
