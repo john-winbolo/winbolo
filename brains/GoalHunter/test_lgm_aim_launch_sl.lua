@@ -110,6 +110,39 @@ do
   local bx, by, bT = fire_check_aim(elm, nil, x8, y8, 8, 8)
   check("on: same sight = no change", near(bx, x8) and near(by, y8) and bT == T8)
 
+  -- kill_lgm.launch_burst (the init.lua fire check's code) gives the same
+  -- shifted aim (LGM_AIM_LAUNCH_POSE off: the burst at info.gunrange).
+  local saved_lp = C.LGM_AIM_LAUNCH_POSE
+  C.LGM_AIM_LAUNCH_POSE = false
+  local ev = {}
+  local binfo = { tankx = MX, tanky = MY - 8 * 256, gunrange = 9, gun_angle = 128 }
+  local csl, bxx, byy, lx, ly = K.launch_burst({}, binfo, 1, 0, 0, elm, 8, x8 + 10, y8, ev, nil)
+  check("launch_burst: aim shifted as the fire check", near(lx, x9 + 10) and near(ly, y9),
+        string.format("%.1f,%.1f", lx, ly))
+  check("launch_burst: cur_sl 9, ev.lead_T = T9", csl == 9 and ev.lead_T == T9, ev.lead_T)
+  check("launch_burst: burst straight south at shell_travel(9)",
+        near(bxx, MX, 1e-6) and near(byy, MY - 8 * 256 + K.shell_travel(9), 1e-6), byy)
+  C.LGM_AIM_LEAD_AT_LAUNCH_SL = false
+  local _, _, _, ux, uy = K.launch_burst({}, binfo, 1, 0, 0, elm, 8, x8, y8, {}, nil)
+  check("launch_burst, knob off: aim kept", near(ux, x8) and near(uy, y8))
+  C.LGM_AIM_LEAD_AT_LAUNCH_SL = true
+  C.LGM_AIM_LAUNCH_POSE = saved_lp
+  -- Review 2026-12-07 fix 12: in init.lua the knob-on call comes before the
+  -- off_aim gate and the LOS raycast, so both use the shifted aim.
+  do
+    local f = io.open("init.lua", "r")
+    local src = f and f:read("*a") or ""
+    if f then f:close() end
+    local CALL = "cur_sl, explode_wx, explode_wy, aim_wx, aim_wy = kill_lgm.launch_burst("
+    local a1 = src:find(CALL, 1, true)
+    local g = src:find('_ev.status = "off_aim"', 1, true)
+    local los = src:find("cpf.simulate_shot(info.tankx, info.tanky,", 1, true)
+    local a2 = a1 and src:find(CALL, a1 + 1, true)
+    check("init.lua: knob-on launch_burst before off_aim and LOS",
+          a1 and g and los and a1 < g and a1 < los, tostring(a1) .. "/" .. tostring(g))
+    check("init.lua: knob-off launch_burst after the LOS test", a2 and los and a2 > los, a2)
+  end
+
   C.LGM_AIM_LEAD_AT_LAUNCH_SL = false
   local ox, oy, oT = fire_check_aim(elm, nil, x8, y8, 8, 9)
   check("off: old lead point kept", near(ox, x8) and near(oy, y8) and oT == T8,
@@ -165,6 +198,28 @@ do
   local rx, ry = K.terrain_speed_v(MX, MY, 0, 12.8)
   check("river (speed 0): measured kept", rx == 0 and ry == 12.8, ry)
   painted[100 * 256 + 100] = nil
+  -- Review 2026-12-07: LGM_AIM_TERRAIN_SPEED_MIN_FRAC 0.75. On grass (16)
+  -- the tile speed replaces the measured one from 12 wu up; below, the
+  -- measured velocity stays.
+  check("LGM_AIM_TERRAIN_SPEED_MIN_FRAC = 0.75", C.LGM_AIM_TERRAIN_SPEED_MIN_FRAC == 0.75)
+  check("C_NAMES has LGM_AIM_TERRAIN_SPEED_MIN_FRAC", listed.LGM_AIM_TERRAIN_SPEED_MIN_FRAC == true)
+  local ax12, ay12 = K.terrain_speed_v(MX, MY, 0, 12)
+  check("grass: 12 = 0.75 x 16 -> 16", ax12 == 0 and near(ay12, 16), ay12)
+  local ax11, ay11 = K.terrain_speed_v(MX, MY, 0, 11.9)
+  check("grass: 11.9 < 0.75 x 16 -> measured kept", ax11 == 0 and ay11 == 11.9, ay11)
+  local dx5, dy5 = K.terrain_speed_v(MX, MY, 5, 5)
+  check("grass: diagonal 7.07 -> measured kept", dx5 == 5 and dy5 == 5, dx5)
+  painted[100 * 256 + 100] = C.T_FOREST
+  local fx6, fy6 = K.terrain_speed_v(MX, MY, 0, 6)
+  check("forest (8): 6 = 0.75 x 8 -> 8", near(fy6, 8) and fx6 == 0, fy6)
+  local fx5, fy5 = K.terrain_speed_v(MX, MY, 0, 5)
+  check("forest (8): 5 -> measured kept", fy5 == 5 and fx5 == 0, fy5)
+  painted[100 * 256 + 100] = nil
+  local sv = C.LGM_AIM_TERRAIN_SPEED_MIN_FRAC
+  C.LGM_AIM_TERRAIN_SPEED_MIN_FRAC = 0
+  local zx11, zy11 = K.terrain_speed_v(MX, MY, 0, 11.9)
+  check("MIN_FRAC 0: any speed -> 16 (the old rule)", zx11 == 0 and near(zy11, 16), zy11)
+  C.LGM_AIM_TERRAIN_SPEED_MIN_FRAC = sv
 
   -- Through predict_aim's linear tier.
   C.LGM_DEST_AIM, C.LGM_LEAD_STOP_RETURN = false, false
@@ -231,11 +286,14 @@ check("pool_render C_NAMES has the hold knobs", listed.LGM_FIRE_RETURN_HOLD
 -- The init.lua fire-check order: gap above fire_wu = no shot; then the hold
 -- (knob on only); else fire.
 local FW = 140
-local function decide(h, why, off, now)
+-- enters = a status above the hold wins this tick (enters_tank); only a
+-- reported hold is counted (K.return_hold_taken, review 2026-12-07).
+local function decide(h, why, off, now, enters)
   local hold = false
   if C.LGM_FIRE_RETURN_HOLD then hold = K.return_hold(h, why, off, now, FW) end
   if off > FW then return "gunrange_off" end
-  if hold then return "hold" end
+  if enters then return "enters_tank" end
+  if hold then K.return_hold_taken(h); return "hold" end
   return "fire"
 end
 do
@@ -245,6 +303,19 @@ do
   check("hold 2", decide(h, "returning", 124, 3) == "hold")
   check("hold 3", decide(h, "returning", 120, 4) == "hold")
   check("hold count reached 3: fire", decide(h, "returning", 116, 5) == "fire")
+end
+do
+  -- Review 2026-12-07: ticks where enters_tank wins do not count.
+  local h = {}
+  decide(h, "returning", 136, 1)
+  check("enters wins t2 (hold would apply)", decide(h, "returning", 132, 2, true) == "enters_tank")
+  check("enters wins t3", decide(h, "returning", 130, 3, true) == "enters_tank")
+  check("count still 0 after 2 enters ticks", h.ret_hold.held == 0, h.ret_hold.held)
+  check("t4: hold 1", decide(h, "returning", 128, 4) == "hold")
+  check("t5: hold 2", decide(h, "returning", 124, 5) == "hold")
+  check("t6: hold 3", decide(h, "returning", 120, 6) == "hold")
+  check("t7: count 3 reached: fire", decide(h, "returning", 116, 7) == "fire")
+  check("return_hold_taken(nil) = 0", K.return_hold_taken(nil) == 0)
 end
 do
   local h = {}
@@ -274,6 +345,7 @@ do
   if f then f:close() end
   check("init.lua: hold branch wired", src:find("elseif _ev.ret_hold then", 1, true) ~= nil
         and src:find("kill_lgm.return_hold(", 1, true) ~= nil
+        and src:find("kill_lgm.return_hold_taken(", 1, true) ~= nil
         and src:find("LGM_FIRE_HOLD t=%d lgm=%s off=%d prev=%d held=%d why=returning", 1, true) ~= nil)
 end
 restore()

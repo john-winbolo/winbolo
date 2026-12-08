@@ -5217,6 +5217,11 @@ M.LGM_AIM_LEAD_AT_LAUNCH_SL = true
 -- LGM_DEST_MIN_SPEED, or on a tile of speed 0, keeps the measured velocity.
 -- false = the measured velocity. KEEL / MAST: false.
 M.LGM_AIM_TERRAIN_SPEED   = true
+-- LGM_AIM_TERRAIN_SPEED_MIN_FRAC (2026-12-07, review): the tile speed
+-- replaces the measured speed only when the measured speed is at least
+-- this fraction of it; slower (he is slowing, turning or blocked) keeps
+-- the measured velocity. Proposed, awaiting Andrew's yes.
+M.LGM_AIM_TERRAIN_SPEED_MIN_FRAC = 0.75   -- 2026-12-07: proposed, awaiting Andrew's yes
 -- LGM_FIRE_RETURN_HOLD (2026-12-07, Andrew): a man walking home
 -- (find_dest_pill why = "returning") heads for his tank, which moves, so his
 -- path bends and the straight lead is weak. When the burst-to-lead gap is

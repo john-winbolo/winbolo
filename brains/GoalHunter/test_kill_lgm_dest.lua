@@ -211,8 +211,18 @@ do
   local h, lgm, now = feed(walk)
   lgm.near_tank_idnum = 4
   local tanks = { { id = 4, wx = 108 * 256, wy = 100 * 256 + 128 } }
+  -- The pill (105) is nearer than his tank (108). LGM_OWNER_BY_IDNUM off:
+  -- "returning" at once; on (review 2026-12-07): the nearer pill locks.
+  local saved_ob = C.LGM_OWNER_BY_IDNUM
+  C.LGM_OWNER_BY_IDNUM = false
   local dp, _, why = K.find_dest_pill(h, lgm, { [1] = pill(105, 100) }, tanks, now)
   check("walking toward his tank -> fallback returning", dp == nil and why == "returning", why)
+  C.LGM_OWNER_BY_IDNUM = true
+  local dpo, _, whyo = K.find_dest_pill(h, lgm, { [1] = pill(105, 100) }, tanks, now)
+  check("owner by idnum: pill nearer than his tank -> lock", dpo and dpo.id == 1, whyo)
+  local dpf, _, whyf = K.find_dest_pill(h, lgm, { [1] = pill(110, 100) }, tanks, now)
+  check("owner by idnum: pill past his tank -> returning", dpf == nil and whyf == "returning", whyf)
+  C.LGM_OWNER_BY_IDNUM = saved_ob
   local tanks_behind = { { id = 4, wx = 98 * 256, wy = 100 * 256 + 128 } }
   local dp2 = K.find_dest_pill(h, lgm, { [1] = pill(105, 100) }, tanks_behind, now)
   check("his tank behind him -> still locks", dp2 and dp2.id == 1, dp2)

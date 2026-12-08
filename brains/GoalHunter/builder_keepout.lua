@@ -29,7 +29,8 @@
 --
 -- Placement scan: a candidate square within the radius of a visible enemy
 -- tank is not a candidate (M.cand_ctx / ctx.rej, the target test only: the
--- tank drives up before the builder leaves).
+-- tank drives up before the builder leaves). The trip limit there tests the
+-- last tile of the walk only (Ctx.rej, review 2026-12-07).
 --
 -- No recall: a player brain cannot call the builder back (lgmRecall is a
 -- scenario op only; quick_repair.lua outbound_check says the same), so a
@@ -139,23 +140,43 @@ function M.check(state, info, mx, my, fx, fy)
   return nil
 end
 
--- One BUILDER_KEEPOUT line, edge-triggered per site: printed when the key
--- changes or the same deny comes back after a gap of more than one tick.
--- Key = (target, enemy player, action); the enemy's square is not in it, so
--- a tank moving about keeps one line. key_ov replaces it (the scan's
--- reject_cand line keys on the enemy player only).
+-- Edge trigger shared by M.log and M.trip_log. root[site] is a small table
+-- per site, keyed by the destination square (sub): one record per job +
+-- destination, so two pool rows refused on the same tick (same site
+-- "pool:<type>", two squares) each keep their own record and each logs once
+-- per change, not every tick by turns (review 2026-12-07). A record not
+-- touched last tick is stale (the gap rule prints again anyway) and is
+-- dropped when the site's table is written. true = print.
+local function edge(state, field, site, sub, key, now)
+  if not state then return true end
+  local root = state[field]
+  if not root then root = {}; state[field] = root end
+  local recs = root[site]
+  if not recs then recs = {}; root[site] = recs end
+  local last = recs[sub]
+  if last and last.key == key and now - last.tick <= 1 then
+    last.tick = now
+    return false
+  end
+  for k, r in pairs(recs) do
+    if now - r.tick > 1 then recs[k] = nil end
+  end
+  recs[sub] = { key = key, tick = now }
+  return true
+end
+
+-- One BUILDER_KEEPOUT line, edge-triggered per site and destination:
+-- printed when the key changes or the same deny comes back after a gap of
+-- more than one tick. Key = (target, enemy player, action); the enemy's
+-- square is not in it, so a tank moving about keeps one line. key_ov
+-- replaces it (the scan's reject_cand line keys on the enemy player only,
+-- with one record for the site whatever the square).
 function M.log(state, now, job, mx, my, hit, action, extra, key_ov)
   local e = hit.e
   local key = key_ov or string.format("%d,%d|%s|%s", mx, my, tostring(e.pn), action)
   local site = tostring(job)
-  local lg = state and state._bko_log
-  if state and not lg then lg = {}; state._bko_log = lg end
-  local last = lg and lg[site]
-  if last and last.key == key and now - last.tick <= 1 then
-    last.tick = now
-    return
-  end
-  if lg then lg[site] = { key = key, tick = now } end
+  local sub = key_ov and "*" or (my * 256 + mx)
+  if not edge(state, "_bko_log", site, sub, key, now) then return end
   print2(string.format(
     "BUILDER_KEEPOUT t=%d job=%s target=(%d,%d) enemy=p%s@(%d,%d) dist=%.1f r=%d %s action=%s on=%s%s",
     now or 0, site, mx, my, tostring(e.pn), e.mx, e.my, hit.dist, e.r, e.kind,
@@ -252,20 +273,14 @@ function M.trip(state, info, mx, my)
            d_eff = d_eff, L_max = L_max, e = e }
 end
 
--- One BUILDER_TRIP_LIMIT line, edge-triggered per site like M.log (key =
--- dest, enemy player, verdict; key_ov replaces it).
+-- One BUILDER_TRIP_LIMIT line, edge-triggered per site and destination like
+-- M.log (key = dest, enemy player, verdict; key_ov replaces it).
 function M.trip_log(state, now, job, mx, my, th, extra, key_ov)
   local verdict = th.refuse and "refuse" or "ok"
   local key = key_ov or string.format("%d,%d|%s|%s", mx, my, tostring(th.e.pn), verdict)
   local site = tostring(job)
-  local lg = state and state._btl_log
-  if state and not lg then lg = {}; state._btl_log = lg end
-  local last = lg and lg[site]
-  if last and last.key == key and now - last.tick <= 1 then
-    last.tick = now
-    return
-  end
-  if lg then lg[site] = { key = key, tick = now } end
+  local sub = key_ov and "*" or (my * 256 + mx)
+  if not edge(state, "_btl_log", site, sub, key, now) then return end
   print2(string.format(
     "BUILDER_TRIP_LIMIT t=%d job=%s dest=(%d,%d) L=%.1f d_min=%.1f n=%d d_eff=%.1f L_max=%.1f enemy=p%s -> %s%s",
     now or 0, site, mx, my, th.L, th.d_min, th.n, th.d_eff, th.L_max,
@@ -293,6 +308,19 @@ function M.deny(state, info, now, job, mx, my)
     M.trip_log(state, now or 0, job, mx, my, th)
   end
   return false
+end
+
+-- M.deny's verdict with nothing logged: true = a send to (mx, my) from the
+-- tank's square would be refused (keep-out on the target or walk, then the
+-- trip limit). builder_pool.slow_build_tile drops such a road tile so the
+-- pick falls back to a nearer one (review 2026-12-07).
+function M.refused(state, info, mx, my)
+  if not C.BUILDER_ENEMY_TANK_KEEPOUT then return false end
+  local fx = info and info.tankx and bit.rshift(info.tankx, 8)
+  local fy = info and info.tanky and bit.rshift(info.tanky, 8)
+  if M.check(state, info, mx, my, fx, fy) then return true end
+  local th = M.trip(state, info, mx, my)
+  return th and th.refuse or false
 end
 
 -- Builder pool winner gate: a row the keep-out refuses gets row.reject
@@ -324,10 +352,20 @@ function Ctx.rej(ctx, cx, cy)
     if not ctx.first then ctx.first = { x = cx, y = cy, hit = { e = e, dist = d, on = "target" } } end
     return true
   end
-  -- C.BUILDER_TRIP_LIMIT: the walk from our tank to the square's centre.
+  -- C.BUILDER_TRIP_LIMIT: a place job drives the tank to the spot and the
+  -- man walks out about 1 tile (builder.lua sends at pdist <= 1). So the
+  -- walk is the segment from the point 1 tile from the square's centre
+  -- toward our tank, to the centre (L about 1; shorter when the tank is
+  -- nearer). The real send (M.deny) still tests the walk from where the
+  -- tank is then (review 2026-12-07).
   if not ctx.tx then return false end
+  local ccx, ccy = cx + 0.5, cy + 0.5
+  local vx, vy = ctx.tx - ccx, ctx.ty - ccy
+  local vl = math.sqrt(vx * vx + vy * vy)
+  local sx, sy = ctx.tx, ctx.ty
+  if vl > 1 then sx, sy = ccx + vx / vl, ccy + vy / vl end
   local refuse, L, d_min, n, d_eff, L_max, te =
-    trip_eval(ctx.list, ctx.pills, ctx.tx, ctx.ty, cx + 0.5, cy + 0.5, true)
+    trip_eval(ctx.list, ctx.pills, sx, sy, ccx, ccy, true)
   if not refuse then return false end
   ctx.tn = ctx.tn + 1
   if not ctx.tfirst then
