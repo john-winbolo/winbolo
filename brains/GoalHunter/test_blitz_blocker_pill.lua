@@ -10,6 +10,8 @@
 --   4. the closer square wins;
 --   5. timing: start when ETA_last <= man + build; last ourselves = wait;
 --   6. GO hold, then built;
+--   6g. no plan / cancel when the blocker can never be built (man dead,
+--      in a boat, no pill, trees below cost); man out on a job = plan stays;
 --   7. GO hold timeout at BLITZ_BLOCKER_TIMEOUT_TICKS -> GO;
 --   8. knob off (MAST, KEEL) -> no hold, no build, no message.
 -- No engine: terrain is all road, shells walk straight lines, allies are fed
@@ -81,6 +83,7 @@ end
 print("knobs")
 check("BLITZ_BLOCKER_PILL default true (HELM)", C.BLITZ_BLOCKER_PILL == true)
 check("BLITZ_BLOCKER_TIMEOUT_TICKS = 100", C.BLITZ_BLOCKER_TIMEOUT_TICKS == 100)
+check("BLITZ_BLOCKER_NO_DISPATCH_TICKS = 150", C.BLITZ_BLOCKER_NO_DISPATCH_TICKS == 150)
 check("PRESETS.mast BLITZ_BLOCKER_PILL = false", C.PRESETS.mast.BLITZ_BLOCKER_PILL == false)
 check("PRESETS.keel BLITZ_BLOCKER_PILL = false", C.PRESETS.keel.BLITZ_BLOCKER_PILL == false)
 
@@ -427,6 +430,82 @@ do
   bk.phase = "build"
   BB.update(state, world, info, goal, PMX, PMY, 1100)
   check("phase build: a move does not re-pick", bk.pick_tick == 1031, bk.pick_tick)
+end
+
+print("6g. skip the blocker when it can never be built")
+do
+  -- One case: set up a take with a pill, apply a change, run update.
+  local function skip_case(change)
+    local state, goal, info = setup_take()
+    local world = new_world()
+    info.carried_pills = 1
+    change(info)
+    BB.update(state, world, info, goal, PMX, PMY, 1000)
+    return state, goal, info, world
+  end
+  local cases = {
+    { "man dead", function(i) i.man_status = C.LGM_DEAD end, "man_dead" },
+    { "trees below cost", function(i) i.trees = (C.PILL_PLACE_TREE_COST or 4) - 1 end, "trees" },
+    { "in a boat", function(i) i.inboat = true end, "in_boat" },
+    { "no carried pill", function(i) i.carried_pills = 0 end, "no_pill" },
+  }
+  for _, c in ipairs(cases) do
+    local state, goal, info, world = skip_case(c[2])
+    check(c[1] .. ": cant_build = " .. c[3], BB.cant_build(info) == c[3], BB.cant_build(info))
+    check(c[1] .. ": no plan", not (goal._bbk and goal._bbk.mx), goal._bbk and goal._bbk.phase)
+    check(c[1] .. ": no payload", BB.tx_payload(state) == nil, BB.tx_payload(state))
+    check(c[1] .. ": no GO hold", BB.go_hold(state, world, info, goal, PMX, PMY, 1001) == false)
+  end
+  -- A planned / started blocker is cancelled when it can no longer be built.
+  for _, ph in ipairs({ "plan", "start" }) do
+    local state, goal, info = setup_take()
+    local world = new_world()
+    info.carried_pills = 1
+    goal._bbk = { pn = 0, mx = 103, my = 104, phase = ph, start_tick = 1000, pid = PID,
+                  pick_tick = 1000, pick_fx = SFX, pick_fy = SFY }
+    info.trees = 0
+    BB.update(state, world, info, goal, PMX, PMY, 1001)
+    check(ph .. " + no trees: cancel", goal._bbk.phase == "cancel", goal._bbk.phase)
+    check(ph .. " + no trees: no payload", BB.tx_payload(state) == nil, BB.tx_payload(state))
+    check(ph .. " + no trees: no GO hold", BB.go_hold(state, world, info, goal, PMX, PMY, 1002) == false)
+  end
+  -- Order sent (start + sent_tick): today's handling, no skip cancel.
+  do
+    local state, goal, info = setup_take()
+    local world = new_world()
+    goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000,
+                  sent_tick = 1000, pid = PID }
+    info.carried_pills, info.trees = 0, 0     -- the pill and trees went with the man
+    BB.update(state, world, info, goal, PMX, PMY, 1001)
+    check("order sent: no skip cancel", goal._bbk.phase == "start", goal._bbk.phase)
+  end
+  -- Man out on another job: not a skip, the plan stays.
+  do
+    local state, goal, info = setup_take()
+    local world = new_world()
+    info.carried_pills = 1
+    info.man_status = C.LGM_MOVING
+    AS.set_info(1, 1000, { goal = "attack_pill", target = tostring(PID), role = "s",
+                           cmdr = "0", sqst = "y", sub = "approach", bd = "6",
+                           bes = string.format("%.4f,%.4f", ASX, ASY) })
+    BB.update(state, world, info, goal, PMX, PMY, 1000)
+    local bk = goal._bbk
+    check("man out: plan stays", bk and bk.mx and bk.phase == "plan", bk and bk.phase)
+    check("man out: cant_build nil", BB.cant_build(info) == nil, BB.cant_build(info))
+  end
+  -- No-dispatch stop uses the named constant.
+  do
+    local state, goal, info = setup_take()
+    local world = new_world()
+    info.carried_pills = 1
+    info.man_status = C.LGM_MOVING
+    local n = C.BLITZ_BLOCKER_NO_DISPATCH_TICKS
+    goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+    BB.update(state, world, info, goal, PMX, PMY, 1000 + n)
+    check("start, man out, +N: still start", goal._bbk.phase == "start", goal._bbk.phase)
+    BB.update(state, world, info, goal, PMX, PMY, 1001 + n)
+    check("start, man out, +N+1: no_dispatch cancel", goal._bbk.phase == "cancel", goal._bbk.phase)
+  end
 end
 
 print("7. GO hold timeout")
