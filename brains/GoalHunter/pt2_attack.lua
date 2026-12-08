@@ -716,7 +716,8 @@ local function sfb_run(a, inp, res)
   -- PT2_SFB_PATH (log only, with PT2_RANK_DUMP on): the Dijkstra path from
   -- the tank to the standoff square and to the same ring's square at the
   -- tank's bearing, each square as x,y:cumulative cost:A's danger there
-  -- (threat.pill_contrib[A], the stamp the path's cost carries).
+  -- (threat.pill_contrib[A], the stamp the path's cost carries):tm<the
+-- threat terrain multiplier there>, T when the square counts as in trees.
   if _G._rk_dump_on and L.std_cx and L.tb then
     local A = inp.A
     local acx, acy = A.mx + 0.5, A.my + 0.5
@@ -733,7 +734,11 @@ local function sfb_run(a, inp, res)
           local c = cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, x, y, 0)
           local d = cA and cA[y * 256 + x] or 0
           dsum = dsum + d
-          parts[#parts + 1] = string.format("%d,%d:%.1f:%.1f", x, y, c, d)
+          local gt = rawget(_G, "gh_threat")
+          local okt, tm, intr = false, nil, nil
+          if gt and gt.terrain_factor_at then okt, tm, intr = pcall(gt.terrain_factor_at, x, y) end
+          parts[#parts + 1] = string.format("%d,%d:%.1f:%.1f:tm%s%s", x, y, c, d,
+            okt and string.format("%.2f", tm) or "-", (okt and intr) and "T" or "")
         end
       end
       print2(string.format("PT2_SFB_PATH t=%s %s deg=%.0f goal=(%d,%d) cost=%.1f n=%d dangerA_sum=%.1f path=%s",
