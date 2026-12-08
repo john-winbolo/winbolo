@@ -1096,5 +1096,72 @@ do
   check("off a blitz: nil", BB.new_member(s2, i2, 1001) == nil and s2._bbk_seen == nil)
 end
 
+-- ── 12. Waste fixes (2026-12-08, arena A take 1) ─────────────────────────
+print("12a. pick_square tests our aim as the commander's arbitration does")
+do
+  check("LOS margin on (HELM)", (C.BLITZ_SPOT_LOS_MARGIN or 0) > 0, C.BLITZ_SPOT_LOS_MARGIN)
+  local world0 = new_world()
+  local cands = BB.candidates(world0, PMX, PMY, SFX, SFY, math.floor(SFX), math.floor(SFY))
+  local base = BB.pick_square({ world = world0, pmx = PMX, pmy = PMY,
+    tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
+    setup_fx = SFX, setup_fy = SFY, wallset = {}, members = {}, cands = cands })
+  check("empty map: a square is picked", base ~= nil)
+  -- Find a live pill tile that the old plain 5-aim shell test lets through
+  -- for this square (no tile on the shell path) but the LOS margin fails
+  -- for every aim: the case the commander rejected after the man left.
+  local hit = nil
+  if base then
+    local k0 = base.my * 256 + base.mx
+    for by = PMY - 1, PMY + 8 do
+      for bx = PMX - 1, PMX + 8 do
+        local k = by * 256 + bx
+        if not hit and k ~= k0 and not (bx == PMX and by == PMY)
+           and not (bx == math.floor(SFX) and by == math.floor(SFY)) then
+          local w = new_world()
+          w.pills[77] = { mx = bx, my = by, health = 8, owner = "friendly" }
+          w.pill_at[k] = { { id = 77 } }
+          local ws = { [k0] = true }
+          local old = A._blitz_clear_aim(SFX, SFY, PMX, PMY, ws, w)
+          local new = BB._own_aim(SFX, SFY, PMX, PMY, ws, w, base.mx, base.my)
+          if old and not new then hit = { bx = bx, by = by, w = w } end
+        end
+      end
+    end
+  end
+  check("a pill the old test missed and the margin catches", hit ~= nil)
+  if hit then
+    local sq, _, rej = BB.pick_square({ world = hit.w, pmx = PMX, pmy = PMY,
+      tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
+      setup_fx = SFX, setup_fy = SFY, wallset = {}, members = {}, cands = cands })
+    local r = nil
+    for _, e in ipairs(rej or {}) do if e.mx == base.mx and e.my == base.my then r = e.why end end
+    check("that square is rejected: own_aim_blocked", r == "own_aim_blocked", r)
+    -- Whatever square is picked now, the commander's arbitration (square
+    -- pending, our bbk square as own_k) accepts our spot. Same for the old
+    -- square: rejected, as in the arena (shot_blocked).
+    local SQ = require("squad")
+    if sq then
+      local k = sq.my * 256 + sq.mx
+      hit.w.pending_pill_at = { [k] = true }
+      check("picked square: commander's shot test passes",
+            SQ._blitz_spot_shot_blocked(hit.w, SFX, SFY, PMX, PMY, 1, 1, true, k) == false)
+    end
+    local k0 = base.my * 256 + base.mx
+    hit.w.pending_pill_at = { [k0] = true }
+    check("old square: commander rejects it",
+          SQ._blitz_spot_shot_blocked(hit.w, SFX, SFY, PMX, PMY, 1, 1, true, k0) == true)
+    hit.w.pending_pill_at = nil
+  end
+  -- Margin 0 (KEEL-like): the old 5-aim test, unchanged.
+  local saved = C.BLITZ_SPOT_LOS_MARGIN
+  C.BLITZ_SPOT_LOS_MARGIN = 0
+  if hit and base then
+    local ws = { [base.my * 256 + base.mx] = true }
+    local ax = BB._own_aim(SFX, SFY, PMX, PMY, ws, hit.w, base.mx, base.my)
+    check("margin 0: old test (aim found)", ax ~= nil)
+  end
+  C.BLITZ_SPOT_LOS_MARGIN = saved
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

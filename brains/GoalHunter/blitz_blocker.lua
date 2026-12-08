@@ -12,6 +12,9 @@
 --     standoff) or drive line (live position -> setup), or when it leaves
 --     another member without a clear aim within C.SQUAD_BLITZ_AIM_TOL of its
 --     current aim (a re-aim to another corner or the centre is allowed).
+--     Our own aim with the square in place passes the commander's spot
+--     test (margin + shell, own_aim) so the spot is not rejected after the
+--     man leaves (waste fix 2026-12-08).
 --   Timing: ETA per member = straight distance / speed (measured speed while
 --     moving, else C.MAP_SPEED grass, wu per brain tick). Start when
 --     ETA_last <= man walk (C.MAN_SPEED by terrain) + C.LGM_BUILD_TIME.
@@ -140,6 +143,29 @@ local function margin_ok(world, pmx, pmy, sfx, sfy, ax, ay, mx, my)
   return (SM.line_margin(ctx, sfx, sfy, ax, ay, margin))
 end
 
+-- Our own aim from (sfx,sfy) with square (mx,my) in place, or nil.
+-- C.BLITZ_SPOT_LOS_MARGIN > 0: spot_margin.clear_aim_margin, the commander's
+-- arbitration test (squad.blitz_spot_shot_blocked): its aim set, the margin
+-- against every other blocker and the shell test. The square is a pending
+-- pill in the shell walk (wallset ws holds it, plus the walls and ally
+-- squares). The margin leaves the square out, as the arbitration and our GO
+-- gate do: it sits next to our line by design, and counted there it fails
+-- nearly every square. Margin 0: attack's 5-aim shell test, as before.
+-- Returns the aim point in float tile coords.
+local function own_aim(sfx, sfy, pmx, pmy, ws, world, mx, my)
+  local margin = C.BLITZ_SPOT_LOS_MARGIN or 0
+  if margin <= 0 then
+    return require("attack")._blitz_clear_aim(sfx, sfy, pmx, pmy, ws, world)
+  end
+  local ctx = SM.new_ctx(world, pmx, pmy)
+  ctx.memo[my * 256 + mx] = false
+  local idx, awx, awy = SM.clear_aim_margin(math.floor(sfx * 256 + 0.5), math.floor(sfy * 256 + 0.5),
+    pmx, pmy, world, margin, { ctx = ctx, wallset = ws, quiet = true })
+  if not idx then return nil end
+  return awx / 256.0, awy / 256.0
+end
+M._own_aim = own_aim   -- unit tests
+
 local function copy_set(s)
   local t = {}
   if s then for k, v in pairs(s) do t[k] = v end end
@@ -223,7 +249,12 @@ function M.pick_square(ctx)
     if not why then
       ws = copy_set(base); ws[k] = true
       -- Our own clear aim with the square in place (corner aims allowed).
-      local ax, ay = clear_aim(ctx.spot_fx, ctx.spot_fy, pmx, pmy, ws, world)
+      -- Waste fix 2026-12-08 (arena A take 1, t=332): with the LOS margin
+      -- on, the same test the commander's arbitration runs on our spot
+      -- (spot_margin.clear_aim_margin: margin + shell test), with the square
+      -- read as a pending pill. The plain 5-aim test passed (139,126) and
+      -- the commander rejected the spot (shot_blocked) as the man left.
+      local ax, ay = own_aim(ctx.spot_fx, ctx.spot_fy, pmx, pmy, ws, world, c.mx, c.my)
       if not ax then
         why = "own_aim_blocked"
       else
