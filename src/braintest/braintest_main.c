@@ -3032,6 +3032,22 @@ static bool findBrainScript(const char *base, char *out, size_t outLen) {
         if (io) { SDL_CloseIO(io); SDL_snprintf(out, outLen, "%s", tryPath); return true; }
     }
 
+    /* Then the same names beside the exe. A -loadsession replay is often run
+     * with cwd set to the recording's game folder, which has no brains dir;
+     * without this no bot is created, so Tab has no bot to switch to. */
+    bool absolute = (base[0] == '/' || base[0] == '\\' ||
+                     (base[0] && base[1] == ':'));
+    const char *exeDir = absolute ? NULL : SDL_GetBasePath();
+    if (exeDir) {
+        const char *exePrefixes[] = { "", "Brains/", "brains/", "../brains/", "data/Brains/" };
+        for (int i = 0; i < 5; i++) {
+            SDL_snprintf(tryPath, sizeof(tryPath), "%s%s%s/init.lua",
+                         exeDir, exePrefixes[i], base);
+            io = SDL_IOFromFile(tryPath, "r");
+            if (io) { SDL_CloseIO(io); SDL_snprintf(out, outLen, "%s", tryPath); return true; }
+        }
+    }
+
     return false;
 }
 
