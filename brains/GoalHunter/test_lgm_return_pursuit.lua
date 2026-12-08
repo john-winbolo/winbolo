@@ -10,6 +10,9 @@
 --   C  C.LGM_PURSUIT_ENTER_MOVING_TICKS: the enters_tank hold only once his
 --      tank has moved that many brain ticks in a row (note_owner_pos
 --      h.owner_moving); a tank that just set off from rest does not hold
+--   E  C.LGM_AIM_PURSUIT_TURN_BLEND: his tank's turn rate (note_owner_pos,
+--      frame heading, wrap-safe); a turning tank blends the pursuit point
+--      with the straight-line point (predict_aim, lead_for_T)
 -- No engine: the terrain is stubbed to open grass.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -446,6 +449,110 @@ do
   local dp4, _, why4 = K.find_dest_pill(h, lgm, pills, tank_far, now)
   check("off: returning at once (as before)", dp4 == nil and why4 == "returning", why4)
   C.LGM_OWNER_BY_IDNUM = true
+end
+
+-- ── E: LGM_AIM_PURSUIT_TURN_BLEND ─────────────────────────────────────────
+print("E  LGM_AIM_PURSUIT_TURN_BLEND")
+check("default: blend off", C.LGM_AIM_PURSUIT_TURN_BLEND == false)
+for _, p in ipairs({ "mast", "keel" }) do
+  check(p .. ": LGM_AIM_PURSUIT_TURN_BLEND = false", C.PRESETS[p].LGM_AIM_PURSUIT_TURN_BLEND == false)
+end
+check("pool_render C_NAMES has the blend knobs",
+      listed.LGM_AIM_PURSUIT_TURN_BLEND and listed.LGM_AIM_PURSUIT_TURN_BRADS
+      and listed.LGM_AIM_PURSUIT_TURN_WEIGHT)
+do
+  -- Heading from the tank object's frame (0-15, +16 on a boat, 255 dead).
+  check("heading: frame 4 = 64 brads", K.tank_heading_brads({ dir = 4 }) == 64)
+  check("heading: obj.direction read", K.tank_heading_brads({ obj = { direction = 8 } }) == 128)
+  check("heading: boat frame 20 = 64 brads", K.tank_heading_brads({ dir = 20 }) == 64)
+  check("heading: 255 = nil", K.tank_heading_brads({ dir = 255 }) == nil)
+  check("wrap: 0 - 240 = +16", K.wrap_brads(0 - 240) == 16)
+  check("wrap: 240 - 0 = -16", K.wrap_brads(240 - 0) == -16)
+end
+do
+  C.LGM_AIM_PURSUIT_TURN_BLEND = true
+  local lgm = { near_tank_idnum = 2 }
+  local h = {}
+  local function seen(t, frame)
+    K.note_owner_pos(h, lgm, { { id = 2, wx = 1000, wy = 2000, vx = 4, vy = 0, dir = frame } }, t)
+  end
+  for t = 1, 10 do seen(t, 4) end
+  check("straight: turn rate 0", h.owner_turn_rate == 0, h.owner_turn_rate)
+  seen(11, 5)
+  check("one frame step in 8 ticks: 16/8 = 2 brads/tick", near(h.owner_turn_rate, 2), h.owner_turn_rate)
+  for t = 12, 19 do seen(t, 5) end
+  check("8 ticks after the step: the window has passed, 0", h.owner_turn_rate == 0, h.owner_turn_rate)
+  -- Wrap: frame 15 -> 0 -> 1 is two steps of 16, not 240.
+  h = {}
+  local h2 = h
+  seen(1, 15); seen(2, 0); seen(3, 1)
+  check("wrap 15 -> 0 -> 1: 32 / 2 = 16 brads/tick", near(h2.owner_turn_rate, 16), h2.owner_turn_rate)
+  -- A gap in sighting starts over.
+  K.note_owner_pos(h2, lgm, {}, 4)
+  check("not seen: rate 0, history cleared", h2.owner_turn_rate == 0 and h2.owner_turn_hist == nil)
+  seen(6, 3)
+  check("seen again after a gap: rate 0", h2.owner_turn_rate == 0, h2.owner_turn_rate)
+  -- Knob off: no turn fields written.
+  C.LGM_AIM_PURSUIT_TURN_BLEND = false
+  local h3 = {}
+  K.note_owner_pos(h3, lgm, { { id = 2, wx = 1, wy = 1, dir = 3 } }, 1)
+  check("off: no turn fields", h3.owner_turn_hist == nil and h3.owner_turn_rate == nil)
+end
+do
+  -- predict_aim: a turning tank blends the pursuit and straight-line points.
+  local function aim(blend, rate, locked)
+    C.LGM_AIM_PURSUIT_TURN_BLEND = blend
+    local lgm, h = returning(10 * 256, 0, 0, 12)
+    h.owner_turn_rate = rate
+    if locked then h.dest_locked, h.dest_wx, h.dest_wy = true, MX + 100 * 256, MY end
+    local ax, ay, sl, ft, _, tier = K.predict_aim(GUN_X, GUN_Y, lgm, h)
+    return ax, ay, sl, ft, tier, h, lgm
+  end
+  local px, py, _, _, ptier, ph = aim(false, 4)
+  check("blend off: pure pursuit point", ptier == "return_pursuit"
+        and near(px, ph.pursuit.ex) and near(py, ph.pursuit.ey) and ph.pursuit.blend_w == nil)
+  local nx, ny, _, _, _, nh = aim(true, 1)   -- at the limit, not above
+  check("blend on, rate = limit: not turning, pursuit point",
+        near(nx, px) and near(ny, py) and nh.pursuit.turning == false)
+  local bx, by, bsl, bft, btier, bh, blgm = aim(true, 2)
+  local ps = bh.pursuit
+  check("blend on, turning: tier stays return_pursuit", btier == "return_pursuit", btier)
+  check("turning flag + weight on ps", ps.turning == true and ps.blend_w == 0.5
+        and ps.straight_tier == "linear")
+  check("aim = 0.5 pursuit + 0.5 straight",
+        near(bx, 0.5 * ps.ex + 0.5 * ps.sx) and near(by, 0.5 * ps.ey + 0.5 * ps.sy),
+        string.format("%.1f,%.1f", bx, by))
+  -- The straight point = what predict_aim gives with pursuit off.
+  C.LGM_AIM_RETURN_PURSUIT = false
+  local lx, ly = aim(false, 2)
+  C.LGM_AIM_RETURN_PURSUIT = true
+  check("straight point = the aim with pursuit off", near(ps.sx, lx) and near(ps.sy, ly))
+  check("blend: aim between the two (y)", by > math.min(ps.ey, ps.sy) - 1e-6
+        and by < math.max(ps.ey, ps.sy) + 1e-6 and not near(ps.ey, ps.sy))
+  check("flight = flight_ticks(sight)", bft == K.flight_ticks(bsl))
+  -- Weight 1 = pursuit, weight 0 = straight.
+  C.LGM_AIM_PURSUIT_TURN_WEIGHT = 1
+  local w1x, w1y = aim(true, 2)
+  check("weight 1: pursuit point", near(w1x, px) and near(w1y, py))
+  C.LGM_AIM_PURSUIT_TURN_WEIGHT = 0
+  local w0x, w0y = aim(true, 2)
+  check("weight 0: straight point", near(w0x, lx) and near(w0y, ly))
+  C.LGM_AIM_PURSUIT_TURN_WEIGHT = 0.5
+  -- dest_lock: the straight point is the dest_lock tier's.
+  local _, _, _, _, _, dh = aim(true, 2, true)
+  C.LGM_AIM_RETURN_PURSUIT = false
+  local slx, sly, _, _, stier = aim(false, 2, true)
+  C.LGM_AIM_RETURN_PURSUIT = true
+  check("dest_lock: straight tier dest_lock", dh.pursuit.straight_tier == "dest_lock"
+        and stier == "dest_lock" and near(dh.pursuit.sx, slx) and near(dh.pursuit.sy, sly))
+  -- lead_for_T blends the same way for a forced T.
+  local T9 = K.flight_ticks(9)
+  local x9, y9, en9 = K.lead_for_T(blgm, bh, "return_pursuit", T9)
+  local rx, ry = K.return_pursuit_at(MX, MY, ps, T9)
+  local sx, sy = K.lead_for_T(blgm, bh, "linear", T9)
+  check("lead_for_T: blended for T", near(x9, 0.5 * rx + 0.5 * sx) and near(y9, 0.5 * ry + 0.5 * sy))
+  check("lead_for_T: enters flag still from the pursuit sim", en9 == false)
+  C.LGM_AIM_PURSUIT_TURN_BLEND = false
 end
 restore()
 

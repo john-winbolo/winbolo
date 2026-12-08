@@ -1166,9 +1166,13 @@ do
   end
   check("a pill the old test missed and the margin catches", hit ~= nil)
   if hit then
+    -- No commander member here: the pre-SPOT_NO_MOVE pick (knob off).
+    local k_nm = C.BLITZ_BLOCKER_SPOT_NO_MOVE
+    C.BLITZ_BLOCKER_SPOT_NO_MOVE = false
     local sq, _, rej = BB.pick_square({ world = hit.w, pmx = PMX, pmy = PMY,
       tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
       setup_fx = SFX, setup_fy = SFY, wallset = {}, members = {}, cands = cands, arb = true })
+    C.BLITZ_BLOCKER_SPOT_NO_MOVE = k_nm
     local r = nil
     for _, e in ipairs(rej or {}) do if e.mx == base.mx and e.my == base.my then r = e.why end end
     check("that square is rejected: own_aim_blocked", r == "own_aim_blocked", r)
@@ -1373,6 +1377,151 @@ do
     local g = { _bbk = { pn = 0, mx = 103, my = 104, phase = ph, pid = PID }, _bbk_cover = (ph == "built") or nil }
     BB.on_replan(g, 1000)
     check(ph .. " (no order out): dropped", g._bbk == nil and g._bbk_cover == nil)
+  end
+end
+
+-- ── 13. C.BLITZ_BLOCKER_SPOT_NO_MOVE (Andrew 2026-12-08, arena A take 1) ──
+-- Arena A take 1 (coverG) moved by (-40,-25): pill (140,125) -> (100,100).
+-- Soldier p1 standoff (134.44,129.74), tank (131.71,129.32); commander p0
+-- standoff (133.13,124.86), parked at (132.02,124.66). The soldier built
+-- (139,125) -> (99,100): its view of p0 was stale (goal=explore), so the
+-- member list was empty and no commander test ran.
+print("13. blocker spot works for both tanks with no move (SPOT_NO_MOVE)")
+do
+  check("knob HELM true", C.BLITZ_BLOCKER_SPOT_NO_MOVE == true)
+  check("PRESETS.mast false", C.PRESETS.mast.BLITZ_BLOCKER_SPOT_NO_MOVE == false)
+  check("PRESETS.keel false", C.PRESETS.keel.BLITZ_BLOCKER_SPOT_NO_MOVE == false)
+  local SP = { 94.4383, 104.7445 }
+  local TK = { 91.71, 104.32 }
+  local CS = { 93.1282, 99.8550 }
+  local LIVE = { 92.02, 99.66 }
+  local K99 = 100 * 256 + 99
+  local sstx, ssty = BB.setup_point(PMX, PMY, SP[1], SP[2])
+  local cstx, csty = BB.setup_point(PMX, PMY, CS[1], CS[2])
+  local world0 = new_world()
+  local cands = BB.candidates(world0, PMX, PMY, SP[1], SP[2], math.floor(TK[1]), math.floor(TK[2]))
+  local function pick(members, knob)
+    local k0 = C.BLITZ_BLOCKER_SPOT_NO_MOVE
+    C.BLITZ_BLOCKER_SPOT_NO_MOVE = knob
+    local sq, why, rej = BB.pick_square({ world = world0, pmx = PMX, pmy = PMY,
+      tank_fx = TK[1], tank_fy = TK[2], spot_fx = SP[1], spot_fy = SP[2],
+      setup_fx = sstx, setup_fy = ssty, wallset = {}, members = members, cands = cands, arb = true })
+    C.BLITZ_BLOCKER_SPOT_NO_MOVE = k0
+    return sq, why, rej
+  end
+  local function cmdr(parked)
+    return { pn = 0, cmdr = true, spot_fx = CS[1], spot_fy = CS[2], setup_fx = cstx, setup_fy = csty,
+             pos_fx = parked and LIVE[1] or 91.5, pos_fy = parked and LIVE[2] or 99.6,
+             speed = parked and 0 or 12, ready = parked or false }
+  end
+  -- The arena square spoils the commander's GO gate from where it stood.
+  check("A1: GO gate from the live spot passes with no square",
+        BB._go_test(LIVE[1], LIVE[2], PMX, PMY, {}, world0, nil) == true)
+  check("A1: (99,100) fails it",
+        BB._go_test(LIVE[1], LIVE[2], PMX, PMY, { [K99] = true }, world0, K99) == false)
+  check("A1: (99,100) is a candidate", (function()
+    for _, c in ipairs(cands) do if c.mx == 99 and c.my == 100 then return true end end
+    return false end)())
+  -- a) stale view (no member): knob off picks with no commander test (old).
+  local sq0 = pick({}, false)
+  check("knob off, no commander in view: a square is picked (old)", sq0 ~= nil)
+  local sq1, why1 = pick({}, true)
+  check("knob on, no commander in view: no pick, why=no_cmdr_view",
+        sq1 == nil and why1 == "no_cmdr_view", why1)
+  -- b) commander parked: its GO gate from the live spot.
+  -- Only (99,100) on offer: the arena's one surviving square.
+  local all = cands
+  local c99 = {}
+  for _, c in ipairs(all) do if c.mx == 99 and c.my == 100 then c99[1] = c end end
+  cands = c99
+  local sq0b = pick({}, false)
+  check("knob off, no commander in view: (99,100) picked (arena A1)",
+        sq0b and sq0b.mx == 99 and sq0b.my == 100, sq0b and string.format("(%d,%d)", sq0b.mx, sq0b.my))
+  local sq2, why2, rej2 = pick({ cmdr(true) }, true)
+  local r99 = nil
+  for _, e in ipairs(rej2 or {}) do if e.mx == 99 and e.my == 100 then r99 = e.why end end
+  -- Rejected by a commander test (its standoff margin is tried first).
+  check("knob on, parked: (99,100) rejected for p0", r99 ~= nil and r99:match("_p0$") ~= nil, r99)
+  check("knob on, parked, only (99,100): no square for both = skip", sq2 == nil and why2 == "all_rejected", why2)
+  cands = all
+  sq2, why2 = pick({ cmdr(true) }, true)
+  if sq2 then
+    local k = sq2.my * 256 + sq2.mx
+    check("knob on, parked: picked square keeps the live GO gate open",
+          BB._go_test(LIVE[1], LIVE[2], PMX, PMY, { [k] = true }, world0, k))
+    check("knob on, parked: pick verified", sq2.cmdr_unverified == nil)
+  else
+    check("knob on, parked: no square works for both -> skip", why2 == "all_rejected", why2)
+  end
+  -- c) commander still driving in: a ray pick, marked unverified.
+  local sq3 = pick({ cmdr(false) }, true)
+  check("knob on, moving: pick marked unverified", sq3 == nil or sq3.cmdr_unverified == true)
+  local sq4 = pick({ cmdr(false) }, false)
+  check("knob off, moving: no unverified mark (old)", sq4 == nil or sq4.cmdr_unverified == nil)
+  check("parked test: ready + stopped + seen", BB._cmdr_parked(cmdr(true)) == true
+        and BB._cmdr_parked(cmdr(false)) == false
+        and BB._cmdr_parked({ ready = true, speed = 0 }) == false)
+end
+
+print("13b. update: no build order while the commander drives in")
+do
+  local SP = { 94.4383, 104.7445 }
+  local CS = { 93.1282, 99.8550 }
+  local function run(knob, parked, now)
+    local k0, t0 = C.BLITZ_BLOCKER_SPOT_NO_MOVE, C.BLITZ_BLOCKER_TIMEOUT_TICKS
+    C.BLITZ_BLOCKER_SPOT_NO_MOVE = knob
+    C.BLITZ_BLOCKER_TIMEOUT_TICKS = 175
+    AS.init()
+    BB.rx(0, nil)
+    AS.set_info(0, now, { goal = "attack_pill", target = tostring(PID), role = "c", sqst = "blitz",
+                          sub = parked and "blitz_wait" or "approach",
+                          bes = string.format("%.4f,%.4f", CS[1], CS[2]) })
+    local state = { squad_role = "s", squad_cmdr = 0, tank_dead_at = {}, tick = now }
+    local goal = { kind = "attack_pill", target_id = PID, mx = PMX, my = PMY, _blitz = true,
+                   substate = "blitz_wait", standoff_fx = SP[1], standoff_fy = SP[2] }
+    state.goal = goal
+    local cx, cy = parked and 92.02 or 91.5, parked and 99.66 or 99.6
+    local info = { player_number = 1, tankx = math.floor(SP[1] * 256), tanky = math.floor(SP[2] * 256),
+                   speed = 0, man_status = C.LGM_INTANK, carried_pills = 1, trees = 10,
+                   objects = { { type = OBJECT_TANK, info = 0, idnum = 0, x = math.floor(cx * 256),
+                                 y = math.floor(cy * 256), speed = parked and 0 or 12 } } }
+    BB.update(state, new_world(), info, goal, PMX, PMY, now)
+    C.BLITZ_BLOCKER_SPOT_NO_MOVE, C.BLITZ_BLOCKER_TIMEOUT_TICKS = k0, t0
+    return goal, state, info
+  end
+  local g1 = run(true, false, 2000)
+  local b1 = g1._bbk
+  check("knob on, commander driving: no start", not (b1 and b1.phase == "start"), b1 and b1.phase)
+  check("knob on, commander driving: why=cmdr_moving or no square",
+        b1 and (b1.last_log == "wait|cmdr_moving" or b1.phase == "none"), b1 and b1.last_log)
+  local g0 = run(false, false, 2000)
+  check("knob off, commander driving: start as before (all ETAs 0)",
+        g0._bbk and g0._bbk.phase == "start", g0._bbk and g0._bbk.phase)
+  local g2 = run(true, true, 2000)
+  local b2 = g2._bbk
+  if b2 and b2.phase == "start" then
+    local k = b2.my * 256 + b2.mx
+    check("knob on, commander parked: start on a square its live GO gate passes",
+          BB._go_test(92.02, 99.66, PMX, PMY, { [k] = true }, new_world(), k))
+  else
+    check("knob on, commander parked: no square for both = no build", b2 and b2.phase == "none", b2 and b2.phase)
+  end
+end
+
+print("13c. after GO a built blocker stays in our bbk broadcast")
+do
+  for _, knob in ipairs({ true, false }) do
+    local k0 = C.BLITZ_BLOCKER_SPOT_NO_MOVE
+    C.BLITZ_BLOCKER_SPOT_NO_MOVE = knob
+    for _, ph in ipairs({ "built", "build", "plan" }) do
+      local state, goal = setup_take()
+      goal._bbk = { pn = 0, mx = 103, my = 104, phase = ph, pid = PID }
+      goal._blitz_committed = true
+      local p = BB.tx_payload(state)
+      local want = (knob and ph == "built" and "5 103 104 d") or (knob and ph == "build" and "5 103 104 b") or nil
+      check(string.format("knob %s, committed, %s: payload %s", tostring(knob), ph, tostring(want)), p == want, p)
+    end
+    C.BLITZ_BLOCKER_SPOT_NO_MOVE = k0
   end
 end
 

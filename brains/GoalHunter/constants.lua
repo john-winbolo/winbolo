@@ -5412,6 +5412,21 @@ M.LGM_AIM_RETURN_PURSUIT  = true
 -- ignored and the shot is checked as normal at the pursuit aim point.
 -- Read only with LGM_AIM_RETURN_PURSUIT (false in KEEL / MAST).
 M.LGM_PURSUIT_ENTER_MOVING_TICKS = 10
+-- LGM_AIM_PURSUIT_TURN_BLEND (2026-12-08): with LGM_AIM_RETURN_PURSUIT, when
+-- his tank is turning (heading change above LGM_AIM_PURSUIT_TURN_BRADS
+-- brads per brain tick over the last 8 brain ticks it was seen,
+-- kill_lgm.note_owner_pos; heading = the tank object's frame x 16), the
+-- aim point = LGM_AIM_PURSUIT_TURN_WEIGHT x the pursuit point + (1 - weight)
+-- x the straight-line point (the dest_lock / linear tier the pursuit
+-- replaces). The pursuit sim moves his tank on its measured velocity, which
+-- a turn makes wrong (arena lgm_return_snipe scene B: the tank turns east
+-- 25 ticks after the shot). Also in kill_lgm.lead_for_T.
+-- false = the pursuit point alone. KEEL / MAST: false.
+M.LGM_AIM_PURSUIT_TURN_BLEND  = false
+-- Proposed 2026-12-08, awaiting Andrew (both numbers below). Read only with
+-- LGM_AIM_PURSUIT_TURN_BLEND.
+M.LGM_AIM_PURSUIT_TURN_BRADS  = 1    -- brads per brain tick: "turning" above this
+M.LGM_AIM_PURSUIT_TURN_WEIGHT = 0.5  -- weight of the pursuit point while turning
 -- 2026-11-22: the same shell model (kill_lgm.shell_travel / sight_for, from
 -- info.rules: classic 128 * sight + 32 wu) for every other site that needs
 -- where a tank shell ends: the kill_mine and sea-pill detonate sight and
@@ -7073,6 +7088,21 @@ M.BLITZ_BLOCKER_NO_DISPATCH_TICKS = 150  -- Andrew approved 2026-12-08
 -- soldier charged alone. blitz_blocker.lua. Log: BLITZ_BLOCKER ... why=
 -- cover_skip_en_route. Off (MAST, KEEL) = fire from cover at every GO.
 M.BLITZ_COVER_ONLY_AT_STANDOFF = true  -- Andrew 2026-12-08
+-- BLITZ_BLOCKER_SPOT_NO_MOVE (Andrew 2026-12-08, HELM): a soldier builds
+-- its blocker pill only on a square that works for both tanks' spots with
+-- no move: the commander's GO gate (shell walk + LOS margin, its aim set)
+-- passes from the commander's live position once it is parked in
+-- blitz_wait, and our own aim from our standoff passes the commander's
+-- spot test. No commander in our view (no state heard for this take) = no
+-- pick (why=no_cmdr_view); commander still driving in = plan from its
+-- run-up ray, no build order until it parks (why=cmdr_moving), then a
+-- re-pick from its live position. After GO a blocker being built or built
+-- stays in our bbk broadcast, so the commander's arbitration still leaves
+-- our own square out. Arena A take 1 (coverG): our view of the commander
+-- was stale at the pick, (139,125) blocked its GO line (t=676 replan),
+-- and the bbk clear at GO got our spot rejected (t=788 re-pick).
+-- blitz_blocker.lua. Off (MAST, KEEL) = the 9acf4a400 behaviour.
+M.BLITZ_BLOCKER_SPOT_NO_MOVE = true  -- Andrew 2026-12-08
 -- BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM): a blitz soldier
 -- that is committed commits its negotiated spot from its own solo take's
 -- build substates too (gather_trees, detree, build_walls), not only from
@@ -10014,6 +10044,9 @@ M.PRESETS = {
     -- 2026-12-08 (Andrew): fire from cover at every GO
     -- (BLITZ_COVER_ONLY_AT_STANDOFF comment).
     BLITZ_COVER_ONLY_AT_STANDOFF = false,
+    -- 2026-12-08 (Andrew): blocker square picked as before, bbk cleared
+    -- at GO (BLITZ_BLOCKER_SPOT_NO_MOVE comment).
+    BLITZ_BLOCKER_SPOT_NO_MOVE = false,
     -- 2026-12-08 (Andrew): a committed soldier stays in its solo build
     -- substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD comment).
     BLITZ_SOLDIER_SKIP_SOLO_BUILD = false,
@@ -11009,6 +11042,7 @@ M.PRESETS = {
     --   2026-12-07: owner = nearest tank at first sighting; linear lead home.
     LGM_OWNER_BY_IDNUM       = false,
     LGM_AIM_RETURN_PURSUIT   = false,
+    LGM_AIM_PURSUIT_TURN_BLEND = false,
     --   2026-11-22: drive-by tank shots at any sight, no reach test.
     DRIVEBY_REQUIRE_REACH    = false,
     DRIVEBY_YIELD_LGM_KILL   = false,
@@ -11326,6 +11360,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no blocker pill, so
   -- no cover rule (BLITZ_COVER_ONLY_AT_STANDOFF comment).
   BLITZ_COVER_ONLY_AT_STANDOFF      = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no blocker pill, so
+  -- no blocker spot rule (BLITZ_BLOCKER_SPOT_NO_MOVE comment).
+  BLITZ_BLOCKER_SPOT_NO_MOVE        = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 a committed soldier
   -- stayed in its solo build substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD).
   BLITZ_SOLDIER_SKIP_SOLO_BUILD     = false,
@@ -11496,6 +11533,7 @@ M.PRESETS.mast = {
   LGM_FIRE_RETURN_HOLD              = false,  -- 2.2.1: no hold on a returning man
   LGM_OWNER_BY_IDNUM                = false,  -- 2.2.1: owner = nearest tank at first sighting
   LGM_AIM_RETURN_PURSUIT            = false,  -- 2.2.1: linear lead for a man walking home
+  LGM_AIM_PURSUIT_TURN_BLEND        = false,  -- 2.2.1: no pursuit, so no blend
   LGM_KILL_FIRE_WU                  = 144,    -- before 2026-12-07 (read only with LGM_KILL_IMPROVED)
   DRIVEBY_REQUIRE_REACH             = false,  -- 2.2.1: drive-by tank shots at any sight
   DRIVEBY_YIELD_LGM_KILL            = false,  -- 2.2.1: drive-by shots with a man in range
