@@ -167,6 +167,41 @@ local function own_aim(sfx, sfy, pmx, pmy, ws, world, mx, my)
 end
 M._own_aim = own_aim   -- unit tests
 
+-- The commander's GO gate (attack.lua: shot test on its aim, try_reaim over
+-- the other aims, then blitz_go_margin) passes from origin (ofx,ofy) when
+-- one aim passes both the shell walk (wallset ws) and the LOS margin. With
+-- sqk set, that square is a pill in the margin too (the commander's GO gate
+-- exempts only its own square, not a soldier's). Margin 0: the 5-aim shell
+-- test. true = the GO gate passes.
+local function go_test(ofx, ofy, pmx, pmy, ws, world, sqk)
+  local margin = C.BLITZ_SPOT_LOS_MARGIN or 0
+  if margin <= 0 then
+    return require("attack")._blitz_clear_aim(ofx, ofy, pmx, pmy, ws, world) ~= nil
+  end
+  local ctx = SM.new_ctx(world, pmx, pmy)
+  if sqk then ctx.memo[sqk] = "pill" end
+  return SM.clear_aim_margin(math.floor(ofx * 256 + 0.5), math.floor(ofy * 256 + 0.5),
+    pmx, pmy, world, margin, { ctx = ctx, wallset = ws, quiet = true }) ~= nil
+end
+M._go_test = go_test   -- unit tests
+
+-- Where the commander member m can stand when it runs its GO gate: it
+-- tests from its live tank, which waits on the run-up ray from its standoff
+-- out to its setup point (its exact approach point is not broadcast: arena
+-- A take 1 waited 1.1 tiles out, not 2.25). So: the standoff, the middle
+-- of the ray, the setup point, and its live position when stopped.
+local function cmdr_go_origins(m)
+  local pts = {}
+  if m.spot_fx and m.setup_fx then
+    for _, t in ipairs({ 0, 0.5, 1 }) do
+      pts[#pts + 1] = { m.spot_fx + (m.setup_fx - m.spot_fx) * t,
+                        m.spot_fy + (m.setup_fy - m.spot_fy) * t }
+    end
+  end
+  if m.pos_fx and (m.speed or 0) <= STOP_SPEED then pts[#pts + 1] = { m.pos_fx, m.pos_fy } end
+  return pts
+end
+
 local function copy_set(s)
   local t = {}
   if s then for k, v in pairs(s) do t[k] = v end end
@@ -225,6 +260,24 @@ function M.pick_square(ctx)
     if a.my ~= b.my then return a.my < b.my end
     return a.mx < b.mx
   end)
+  -- Waste fix 2026-12-08 (arena A take 1): a soldier's square must not
+  -- block the commander's GO gate. Per commander origin, the GO result
+  -- without any new square, once. Only an origin that passes now can be
+  -- spoiled by a square.
+  local cmdr_go = nil
+  if ctx.arb then
+    for _, m in ipairs(ctx.members or {}) do
+      if m.cmdr then
+        cmdr_go = { m = m, pts = {} }
+        for _, pt in ipairs(cmdr_go_origins(m)) do
+          if go_test(pt[1], pt[2], pmx, pmy, base, world, nil) then
+            cmdr_go.pts[#cmdr_go.pts + 1] = pt
+          end
+        end
+        break
+      end
+    end
+  end
   local rejects = {}
   for _, c in ipairs(list) do
     local why = nil
@@ -285,6 +338,13 @@ function M.pick_square(ctx)
         end
       end
     end
+    if not why and cmdr_go then
+      for _, pt in ipairs(cmdr_go.pts) do
+        if not go_test(pt[1], pt[2], pmx, pmy, ws, world, k) then
+          why = "cmdr_go_p" .. tostring(cmdr_go.m.pn); break
+        end
+      end
+    end
     if not why then return c, nil, rejects end
     rejects[#rejects + 1] = { mx = c.mx, my = c.my, why = why }
   end
@@ -330,7 +390,7 @@ function M.members(state, info, now, pid, pmx, pmy)
       local member = (pn == cmdr) or (h.role == "s" and tonumber(h.cmdr or "") == cmdr
                                       and h.sqst ~= "nego")
       if not is_dead and on_take and member then
-        local m = { pn = pn, bd = tonumber(h.bd or ""), bbk = rx[pn] }
+        local m = { pn = pn, bd = tonumber(h.bd or ""), bbk = rx[pn], cmdr = (pn == cmdr) or nil }
         local sfx, sfy = squad.parse_bes(h.bes, pmx, pmy)
         if sfx then
           m.spot_fx, m.spot_fy = sfx, sfy

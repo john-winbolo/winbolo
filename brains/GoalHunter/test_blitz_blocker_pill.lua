@@ -1163,6 +1163,64 @@ do
   C.BLITZ_SPOT_LOS_MARGIN = saved
 end
 
+print("12e. a soldier's square must not block the commander's GO gate")
+do
+  local world0 = new_world()
+  local cands = BB.candidates(world0, PMX, PMY, SFX, SFY, math.floor(SFX), math.floor(SFY))
+  local pcx, pcy = PMX + 0.5, PMY + 0.5
+  -- Walk the commander's standoff around the pill (radius 7.4, 2 degree
+  -- steps) until a soldier pick rejects a square only for the commander's
+  -- GO gate from its run-up ray (cmdr_go_p0).
+  local found = nil
+  for deg = 0, 358, 2 do
+    local r = math.rad(deg)
+    local cfx, cfy = pcx + math.cos(r) * 7.4, pcy + math.sin(r) * 7.4
+    local stfx, stfy = BB.setup_point(PMX, PMY, cfx, cfy)
+    local m = { pn = 0, cmdr = true, spot_fx = cfx, spot_fy = cfy, setup_fx = stfx, setup_fy = stfy }
+    local sq, _, rej = BB.pick_square({ world = world0, pmx = PMX, pmy = PMY,
+      tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
+      setup_fx = SFX, setup_fy = SFY, wallset = {}, members = { m }, cands = cands, arb = true })
+    for _, e in ipairs(rej or {}) do
+      if not found and e.why == "cmdr_go_p0" then found = { m = m, sq = sq, e = e, deg = deg } end
+    end
+    if found then break end
+  end
+  check("a commander bearing where a square is rejected: cmdr_go_p0", found ~= nil,
+        found and ("deg=" .. found.deg))
+  if found then
+    local m, e = found.m, found.e
+    -- The rejected square: the GO gate passes from some origin on the
+    -- commander's run-up ray without it and fails with it.
+    local spoiled = false
+    for _, t in ipairs({ 0, 0.5, 1 }) do
+      local ofx = m.spot_fx + (m.setup_fx - m.spot_fx) * t
+      local ofy = m.spot_fy + (m.setup_fy - m.spot_fy) * t
+      local k = e.my * 256 + e.mx
+      if BB._go_test(ofx, ofy, PMX, PMY, {}, world0, nil)
+         and not BB._go_test(ofx, ofy, PMX, PMY, { [k] = true }, world0, k) then spoiled = true end
+    end
+    check("rejected square spoils the commander's GO gate", spoiled)
+    if found.sq then
+      local k = found.sq.my * 256 + found.sq.mx
+      local ok = true
+      for _, t in ipairs({ 0, 0.5, 1 }) do
+        local ofx = m.spot_fx + (m.setup_fx - m.spot_fx) * t
+        local ofy = m.spot_fy + (m.setup_fy - m.spot_fy) * t
+        if BB._go_test(ofx, ofy, PMX, PMY, {}, world0, nil)
+           and not BB._go_test(ofx, ofy, PMX, PMY, { [k] = true }, world0, k) then ok = false end
+      end
+      check("picked square keeps the commander's GO gate open", ok)
+    end
+    -- The commander's own pick (arb nil) does not run this test.
+    local _, _, rej2 = BB.pick_square({ world = world0, pmx = PMX, pmy = PMY,
+      tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
+      setup_fx = SFX, setup_fy = SFY, wallset = {}, members = { m }, cands = cands })
+    local cmdr_rej = false
+    for _, x in ipairs(rej2 or {}) do if x.why == "cmdr_go_p0" then cmdr_rej = true end end
+    check("commander's own pick: no cmdr_go reject", not cmdr_rej)
+  end
+end
+
 print("12b. arbitration: own square left out of the margin AND the shell walk")
 do
   local SQ = require("squad")
