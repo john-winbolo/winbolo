@@ -1132,7 +1132,7 @@ do
   if hit then
     local sq, _, rej = BB.pick_square({ world = hit.w, pmx = PMX, pmy = PMY,
       tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
-      setup_fx = SFX, setup_fy = SFY, wallset = {}, members = {}, cands = cands })
+      setup_fx = SFX, setup_fy = SFY, wallset = {}, members = {}, cands = cands, arb = true })
     local r = nil
     for _, e in ipairs(rej or {}) do if e.mx == base.mx and e.my == base.my then r = e.why end end
     check("that square is rejected: own_aim_blocked", r == "own_aim_blocked", r)

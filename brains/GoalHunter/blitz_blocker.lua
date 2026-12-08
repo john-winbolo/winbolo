@@ -255,7 +255,15 @@ function M.pick_square(ctx)
       -- (spot_margin.clear_aim_margin: margin + shell test), with the square
       -- read as a pending pill. The plain 5-aim test passed (139,126) and
       -- the commander rejected the spot (shot_blocked) as the man left.
-      local ax, ay = own_aim(ctx.spot_fx, ctx.spot_fy, pmx, pmy, ws, world, c.mx, c.my)
+      -- Only for a soldier (ctx.arb): the commander's spot is not
+      -- arbitrated, and its fire from cover skips the GO margin (arena A
+      -- take 4: this test on the commander lost a 769-tick cover take).
+      local ax, ay
+      if ctx.arb then
+        ax, ay = own_aim(ctx.spot_fx, ctx.spot_fy, pmx, pmy, ws, world, c.mx, c.my)
+      else
+        ax, ay = clear_aim(ctx.spot_fx, ctx.spot_fy, pmx, pmy, ws, world)
+      end
       if not ax then
         why = "own_aim_blocked"
       else
@@ -607,7 +615,8 @@ function M.update(state, world, info, goal, pmx, pmy, now)
       world = world, pmx = pmx, pmy = pmy, tank_fx = tank_fx, tank_fy = tank_fy,
       spot_fx = goal.standoff_fx, spot_fy = goal.standoff_fy,
       setup_fx = setup_fx, setup_fy = setup_fy,
-      wallset = ws, members = members, cands = cands })
+      wallset = ws, members = members, cands = cands,
+      arb = state.squad_role ~= "c" and not goal._blitz_cmdr })
     bk = bk or { pn = info.player_number }
     goal._bbk = bk
     bk.key, bk.pick_tick, bk.pid = key, now, pid
