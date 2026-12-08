@@ -4152,4 +4152,146 @@ function M.leeway_at(inp, px, py, extra)
   return (leeway(ctx, rec, inp.leeway_ring_wu))
 end
 
+-- ── PT2_STANDOFF_FIRST_BLOCKER (Andrew 2026-12-08) ────────────────────────
+-- "The pill drop calculated only AFTER the existing, unmodified 'choose
+-- standoff point' and only THEN can it vary the standoff slightly like max
+-- 2 degrees each side to try to find a block that blocks the pill but
+-- doesn't block our shots."
+-- The caller (pt2_attack) ran the evaluate with no carried pill (no pill
+-- drop, no blocker place keys) and keeps the carried count in
+-- inp.sfb_npb / inp.sfb_carried. Here, for a safe single take on the goal
+-- pill: the chosen point, then the points of its ring at +-1 and +-2
+-- degrees round A (at each step the one nearer the tank first). At each
+-- point, a plan with a pill drop:
+--   A's ray covered now: a square of A's ray (from A out) that passes
+--     slot_ok off the lane of a clear aim (the point's aim first), then
+--     the plan's confirm with the pill there;
+--   else: plan_point with the carried pills (a pill first at each size,
+--     the walls only when the pill is not enough); the plan must hold a pill.
+-- The first point that works is the take's point. None: res stays (the
+-- first point, its plan with no pill).
+-- Returns res (or a copy with the new best) and the log facts
+-- { std_deg, std_cx, std_cy, tb, tried, pick, blk, why }.
+local SFB_OFFS = { 1, 2 }
+local function sfb_pill(plan)
+  for _, q in ipairs(plan or {}) do if q.kind == "pill" then return q end end
+  return nil
+end
+local function sfb_covered(ctx, rec)
+  local A = ctx.A
+  local i = rec.ri[A]
+  local r = i and rec.rays[i]
+  if not r then return nil, "no_ray" end
+  local aims = clear_aims_of(ctx, rec)
+  local order = { rec.aim_idx }
+  for _, ai in ipairs(aims) do if ai ~= rec.aim_idx then order[#order + 1] = ai end end
+  local sets = {}
+  for n, ai in ipairs(order) do
+    local s = {}
+    for _, q in ipairs(rec.lanes[ai] or {}) do s[q] = true end
+    sets[n] = s
+  end
+  local why = "no_square"
+  local shots = ctx.inp.pill_drop_shots
+  for k = 1, r.n_sq do
+    for n, ai in ipairs(order) do
+      local ok, w = slot_ok(ctx, rec, r, k, sets[n], {})
+      if ok then
+        local f = confirm_plan(ctx, rec, ai, { { sq = r.sq[k], kind = "pill", shots = shots } })
+        if f then return f end
+        why = "confirm"
+      elseif w == "lane" and why == "no_square" then
+        why = "lane"
+      end
+    end
+  end
+  return nil, why
+end
+function M.sfb(inp, res, now)
+  local b = res and res.best
+  local A = inp.A
+  local L = { tried = {}, pick = nil, blk = nil }
+  if not b or not b.safe then L.why = "no_safe"; return res, L end
+  L.std_deg, L.std_cx, L.std_cy = b.deg, b.cx, b.cy
+  local pcx, pcy = A.mx + 0.5, A.my + 0.5
+  local tx, ty = (inp.tank_wx or 0) / 256, (inp.tank_wy or 0) / 256
+  L.tb = math.deg(bearing(tx - pcx, ty - pcy)) % 360
+  if (res.A or A) ~= A then L.why = "retarget"; return res, L end
+  if b.chain_mode or (b.kills or 1) ~= 1 then L.why = "chain"; return res, L end
+  if b.finish then L.why = "finish"; return res, L end
+  if not b.radius or not b.deg then L.why = "no_ring"; return res, L end
+  -- the carried pills back in for this search only
+  local npb0, car0, cache0 = inp.num_pill_blockers, inp.carried_pills, inp._v2_cache
+  inp.num_pill_blockers, inp.carried_pills, inp._v2_cache = inp.sfb_npb or 0, inp.sfb_carried or 0, nil
+  local ok, fin, deg_hit = pcall(function()
+    local ctx = new_ctx(inp, A)
+    local R = b.radius
+    local degs = { b.deg }
+    for _, o in ipairs(SFB_OFFS) do
+      local two = {}
+      for _, s in ipairs({ 1, -1 }) do
+        local d = (b.deg + s * o) % 360
+        local cx, cy = pcx + sin(rad(d)) * R, pcy - cos(rad(d)) * R
+        two[#two + 1] = { d = d, k = (cx - tx) ^ 2 + (cy - ty) ^ 2, s = s }
+      end
+      table.sort(two, function(x, y) if x.k ~= y.k then return x.k < y.k end return x.s > y.s end)
+      for _, t in ipairs(two) do degs[#degs + 1] = t.d end
+    end
+    for _, deg in ipairs(degs) do
+      local cx, cy = pcx + sin(rad(deg)) * R, pcy - cos(rad(deg)) * R
+      local mx, my = floor(cx), floor(cy)
+      local why = nil
+      local f = nil
+      if not (inp.in_map(mx, my) and inp.stay_in(mx, my) and inp.standable(mx, my)) then
+        why = "area"
+      elseif inp.banned and inp.banned(deg) then
+        why = "banned"
+      else
+        local rec, w = eval_point(ctx, floor(cx * 256), floor(cy * 256), nil, nil, true, false)
+        if not rec then
+          why = w or "point"
+        else
+          if rec.nudge_wu > 0 then
+            cx, cy = rec.px / 256, rec.py / 256
+            mx, my = floor(cx), floor(cy)
+          end
+          rec.deg, rec.cx, rec.cy, rec.mx, rec.my, rec.radius = deg, cx, cy, mx, my, R
+          rec.base = inp.score_fn(deg, mx, my, cx, cy)
+          rec.omx = floor(cx + sin(rad(deg)) * inp.approach_offset)
+          rec.omy = floor(cy - cos(rad(deg)) * inp.approach_offset)
+          if rec.covered then
+            f, why = sfb_covered(ctx, rec)
+          else
+            f = plan_point(ctx, rec)
+            if not f.covered or not f.plan or #f.plan == 0 then f, why = nil, "no_plan"
+            elseif not sfb_pill(f.plan) then f, why = nil, "walls" end
+          end
+          if f then
+            carry(f, rec)
+            score_of(ctx, f)
+            if not f.safe then f, why = nil, "unsafe" end
+          end
+        end
+      end
+      L.tried[#L.tried + 1] = string.format("%.0f:%s", deg, f and "ok" or tostring(why))
+      if f then
+        if inp.leeway_on then f.leeway, f.leeway_pts = leeway(ctx, f, inp.leeway_ring_wu) end
+        f.hold = OLD.hold_point(ctx, f)
+        if (inp.extra_cover_walls or 0) > 0 then f.extra_cover = extra_cover(ctx, f) end
+        return f, deg
+      end
+    end
+    return nil
+  end)
+  inp.num_pill_blockers, inp.carried_pills, inp._v2_cache = npb0, car0, cache0
+  if not ok then L.why = "error:" .. tostring(fin); return res, L end
+  if not fin then L.why = "none"; return res, L end
+  local q = sfb_pill(fin.plan)
+  L.pick, L.blk, L.why = deg_hit, q and { mx = q.mx, my = q.my }, "ok"
+  local r2 = {}
+  for k, v in pairs(res) do r2[k] = v end
+  r2.best = fin
+  return r2, L
+end
+
 return M

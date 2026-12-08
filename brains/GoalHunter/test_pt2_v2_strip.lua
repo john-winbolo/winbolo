@@ -1635,5 +1635,56 @@ do
   clear(); V.reset()
 end
 
+-- ── PT2_STANDOFF_FIRST_BLOCKER: the standoff first, then the blocker ─────
+print("PT2_STANDOFF_FIRST_BLOCKER: the pill drop after the standoff pick")
+do
+  clear(); V.reset()
+  local T = { mx = 128, my = 120, owner = "hostile", health = 15 }
+  local function first()
+    local inp = make_inp(make_world({ T }), T, 0)
+    inp.favor_blocker_place, inp.carried_pills = false, 0
+    inp.sfb_npb, inp.sfb_carried = 1, 1
+    inp.tank_wx, inp.tank_wy = 128.5 * 256, 140.5 * 256
+    return inp, V.evaluate_lua(inp)
+  end
+  local inp, res = first()
+  local b0 = res.best
+  check("step 1: a safe point with no pill drop", b0 and b0.safe and not (function()
+    for _, q in ipairs(b0.plan or {}) do if q.kind == "pill" then return true end end
+  end)())
+  local r2, L = V.sfb(inp, res, 0)
+  local b = r2.best
+  local q = nil
+  for _, x in ipairs(b.plan or {}) do if x.kind == "pill" then q = x end end
+  check("a blocker pill found", L.why == "ok" and q ~= nil, L.why)
+  local dd = math.abs(((b.deg - b0.deg + 180) % 360) - 180)
+  check("its point is within 2 degrees of the first", dd <= 2 + 1e-9, dd)
+  check("the first point tried first", L.tried[1] and L.tried[1]:find(string.format("^%.0f:", b0.deg)) ~= nil,
+        L.tried[1])
+  check("the result is a copy (res.best kept)", res.best == b0 and r2 ~= res)
+  local lane = b.lanes and b.lanes[b.aim_idx] or {}
+  local on_lane = false
+  for _, s in ipairs(lane) do if s == q.sq then on_lane = true end end
+  check("the pill is off our shot's lane", q and not on_lane)
+  local ri = b.ri[T]
+  local r = ri and b.rays[ri]
+  local on_ray = false
+  for k = 1, (r and r.n_sq or 0) do if r.sq[k] == q.sq then on_ray = true end end
+  check("the pill is on the pill's ray to us", on_ray)
+  check("the inputs are back", inp.num_pill_blockers == 0 and inp.carried_pills == 0)
+  -- no legal square: no blocker, the first point stays
+  local inp2, res2 = first()
+  inp2.buildable = function() return false end
+  local r3, L3 = V.sfb(inp2, res2, 0)
+  check("no square: why none, the first point stays", L3.why == "none" and r3 == res2 and #L3.tried == 5,
+        L3.why .. " " .. table.concat(L3.tried, " "))
+  check("PT2_STANDOFF_FIRST_BLOCKER in pool_render C_NAMES", (function()
+    for _, n in ipairs(require("pool_render").C_NAMES) do if n == "PT2_STANDOFF_FIRST_BLOCKER" then return true end end
+  end)() == true)
+  check("knob: HELM on, MAST and KEEL off", C.PT2_STANDOFF_FIRST_BLOCKER == true
+        and C.PRESETS.mast.PT2_STANDOFF_FIRST_BLOCKER == false and C.PRESETS.keel.PT2_STANDOFF_FIRST_BLOCKER == false)
+  clear(); V.reset()
+end
+
 print(string.format("%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

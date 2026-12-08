@@ -678,6 +678,44 @@ function M.v1_needed(sscan)
   return not (sscan and sscan.pt2)
 end
 
+-- PT2_STANDOFF_FIRST_BLOCKER (Andrew 2026-12-08): the take's evaluate
+-- picks the standoff with no carried pill (no pill drop in its plans, no
+-- PT2_FAVOR_BLOCKER_PLACE keys); finish() then looks for the blocker pill
+-- at that point and up to 2 degrees each side (pilltake_v2.sfb). The
+-- pill take's two after_scan paths only (not pt2_dbl, not approach_skip).
+local function sfb_prep(inp, a)
+  if not inp or not C.PT2_STANDOFF_FIRST_BLOCKER then return end
+  local ev = inp._pt2_ev
+  if not (ev and ev.sfb) then return end
+  if (inp.num_pill_blockers or 0) <= 0 then return end
+  inp.sfb_npb, inp.sfb_carried = inp.num_pill_blockers, inp.carried_pills or 0
+  inp.num_pill_blockers, inp.carried_pills = 0, 0
+  inp.favor_blocker_place = false
+end
+-- the search and its PT2_SFB line; src: the first square of the travel
+-- path to the first point (cpf slate trace, log only) and the tank square
+local function sfb_run(a, inp, res)
+  local ev = inp._pt2_ev
+  local r2, L = ev.sfb(inp, res, a.now)
+  local function f2(v) return v and string.format("%.0f", v) or "-" end
+  local src = "-"
+  if L.std_cx then
+    local okp, path = pcall(cpf.dijkstra_trace_path_by_kind, cpf.KIND_NORMAL, math.floor(L.std_cx),
+                            math.floor(L.std_cy), 2048)
+    if okp and type(path) == "table" and path[1] then
+      src = string.format("(%d,%d)->(%d,%d)n=%d", path[1], path[2], path[#path - 1], path[#path], #path / 2)
+    end
+  end
+  print2(string.format(
+    "PT2_SFB t=%s p=%s A=(%d,%d) std=(%s,so=(%.2f,%.2f)) tb=%s tank_sq=(%d,%d) carried=%d"
+    .. " tried=[%s] pick=%s blocker=%s why=%s src=%s",
+    tostring(a.now), tostring(a.info and a.info.player_number), inp.A.mx, inp.A.my, f2(L.std_deg),
+    L.std_cx or -1, L.std_cy or -1, f2(L.tb), math.floor((inp.tank_wx or 0) / 256),
+    math.floor((inp.tank_wy or 0) / 256), inp.sfb_carried or 0, table.concat(L.tried, " "),
+    f2(L.pick), L.blk and string.format("(%d,%d)", L.blk.mx, L.blk.my) or "none", tostring(L.why), src))
+  return r2
+end
+
 -- The part of after_scan after the evaluate: inp/res from build_inp and
 -- evaluate_group, cost their time in us. The split run (PT2_AFTER_SCAN_SPLIT)
 -- ends here too, so both give the same answer for the same inp and res.
@@ -687,6 +725,7 @@ local function finish(a, inp, res, cost)
   local goal, pill = a.goal, a.pill
   local viz_on = BRAIN_DEBUG_MODE and PV.any_on()
   if not inp or not res then return a.sscan end
+  if inp.sfb_npb then res = sfb_run(a, inp, res) end
   -- PT2_DOUBLE_TAKE_DISCOUNT: pt2_dbl's first shadow run uses this as its cost
   if C.PT2_DOUBLE_TAKE_DISCOUNT and a.state then a.state._pt2_v2_last_us = cost end
   -- before cmp_line: its v1 price adds to the counts
@@ -1448,6 +1487,7 @@ function M.after_scan(a)
   local ok, inp, res = pcall(function()
     local i = M.build_inp(a.state, a.goal, a.info, a.world, a.pill, a.no_builder, a.npb, a.radius, a.now)
     if not i then return nil, nil end
+    sfb_prep(i, a)
     if viz_on then i.keep_all = true end
     return i, V2.evaluate_group(i)
   end)
@@ -1767,6 +1807,7 @@ local function run_part(sp, a)
       if i and BRAIN_DEBUG_MODE and PV.any_on() and (C.PT2_SPLIT_FULL_VIZ or not C.PT2_SLICE_BY_TIME) then
         i.keep_all = true
       end
+      sfb_prep(i, a)
       if i then sp.g, sp.snap = V2.group_begin(i), snap_pills(i) end
       sp.inp, sp.a = i or false, a
       return not i

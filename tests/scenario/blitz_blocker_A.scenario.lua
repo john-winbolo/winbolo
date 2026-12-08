@@ -45,8 +45,21 @@
 -- plan/start/built/GO ticks; the runner joins them by game tick (BBK job
 -- lines carry the game tick of the job start).
 --
--- THE VERDICT. Informational: PASS when every job ends (captured or not).
--- "BBK_RESULT" sums it up.
+-- THE DRIVE CHECK (Andrew 2026-12-08): per job and per tank of ours, the
+-- drive from the job start to the arrival at its standoff, against a
+-- straight drive. Arrival (scenario side; the brain's BLITZ_INPOS print2 is
+-- not seen here): the first frame the tank stands still (same world x, y
+-- for DRIVE_STOP_FRAMES frames in a row) within pill_range + 1 square of P.
+-- straight = the straight-line distance from its start square to that
+-- square / the grass top speed (rule speed_grass, world units per frame;
+-- measured 12 wu per frame in the spotH tracks). arc = the angle round P from the
+-- start's bearing to the arrival's. Log: "BBK job N drive pX=<frames>
+-- straight=<frames> ratio=<r> arc=<deg>". A tank that never arrives (dead,
+-- or the take ended first) is logged and not judged.
+--
+-- THE VERDICT. PASS when every job ends (captured or not) and no tank of
+-- any job drove round the pill (ratio > DRIVE_RATIO_MAX or arc >
+-- DRIVE_ARC_MAX: the job's "drive=FAIL"). "BBK_RESULT" sums it up.
 --
 -- Twins: blitz_blocker_A_old, _B, _B_old, _C, _C_old.
 --
@@ -61,6 +74,10 @@ local JOB_FRAMES = 3000          -- 60 s
 local SETTLE = 60
 local SETUP_FRAMES = 150
 local BUSY_R, BUSY_D, BUSY_MAX = 14, 28, 6
+-- the drive check (THE DRIVE CHECK above)
+local DRIVE_RATIO_MAX = 1.5      -- Andrew's yes, Dec 8
+local DRIVE_ARC_MAX = 90         -- degrees, Andrew's yes, Dec 8
+local DRIVE_STOP_FRAMES = 3
 
 -- Our places from P (dx, dy) and which one carries the pill.
 local LAYOUT = {
@@ -80,6 +97,7 @@ local phase_at = 0
 local J = nil
 local res = {}
 local caps, built_n = 0, 0
+local drive_fails = {}
 local ntracks = 0
 
 local function opt(name, dflt)
@@ -149,7 +167,11 @@ local function place(g)
     g.give_pill(L.carrier, K)
   end
   J = { trial = trial, carrier = L.carrier, f0 = frame, tick0 = g.tick(), dmg = { 0, 0 },
-        deaths = { 0, 0 }, shells = { 0, 0 } }
+        deaths = { 0, 0 }, shells = { 0, 0 }, drv = {} }
+  for i in ipairs(US) do
+    local d = (i == 1) and L.a or L.b
+    J.drv[i] = { sx = Pp.x + d[1], sy = Pp.y + d[2], still = 0 }
+  end
   for i, p in ipairs(US) do
     local t = g.tank(p)
     J["arm" .. i] = t and t.armour or 0
@@ -159,6 +181,50 @@ local function place(g)
   g.log(string.format("BBK job %d start f%d tick %d carrier=p%d trees=%d P=(%d,%d) a=(%d,%d) b=(%d,%d)",
     trial, frame, J.tick0, L.carrier, opt("BBK_TREES", 8), Pp.x, Pp.y,
     Pp.x + L.a[1], Pp.y + L.a[2], Pp.x + L.b[1], Pp.y + L.b[2]))
+end
+
+-- the drive check: per frame, each tank of ours until it arrives
+local function bearing_deg(dx, dy)
+  return math.deg(math.atan2 and math.atan2(dx, -dy) or math.atan(dx, -dy)) % 360
+end
+local function drive_watch(g, f)
+  local reach = (g.rule("pill_range") or 2048) + 256
+  local pcx, pcy = Pp.x * 256 + 128, Pp.y * 256 + 128
+  for i, p in ipairs(US) do
+    local D = J.drv[i]
+    local t = g.tank(p)
+    if not D.done and t then
+      if t.dead then
+        D.done, D.why = true, "dead"
+      else
+        local inside = (t.wx - pcx) ^ 2 + (t.wy - pcy) ^ 2 <= reach * reach
+        if inside and D.lx == t.wx and D.ly == t.wy then
+          D.still = D.still + 1
+          if D.still == 1 then D.f_stop = f - 1 end
+        else
+          D.still = 0
+        end
+        D.lx, D.ly = t.wx, t.wy
+        if D.still >= DRIVE_STOP_FRAMES then
+          D.done = true
+          D.f, D.mx, D.my = D.f_stop, t.mx, t.my
+          -- top grass speed in world units per frame: the tracks of the
+          -- spotH runs show 12 wu per frame (= rule speed_grass) at full speed
+          local v = g.rule("speed_grass") or 12
+          local dist = math.sqrt(((D.mx - D.sx) * 256) ^ 2 + ((D.my - D.sy) * 256) ^ 2)
+          D.straight = dist / v
+          D.ratio = D.straight > 0 and D.f / D.straight or 0
+          local b0 = bearing_deg(D.sx - Pp.x, D.sy - Pp.y)
+          local b1 = bearing_deg(D.mx - Pp.x, D.my - Pp.y)
+          D.arc = math.abs((b1 - b0 + 180) % 360 - 180)
+          D.fail = D.ratio > DRIVE_RATIO_MAX or D.arc > DRIVE_ARC_MAX
+          g.log(string.format("BBK job %d drive p%d=%d straight=%.0f ratio=%.2f arc=%.0f"
+            .. " from=(%d,%d) at=(%d,%d) tick %d %s", trial, p, D.f, D.straight, D.ratio, D.arc,
+            D.sx, D.sy, D.mx, D.my, g.tick(), D.fail and "FAIL" or "ok"))
+        end
+      end
+    end
+  end
 end
 
 -- per frame: damage, deaths, shells fired (no base on the field: no refills)
@@ -176,6 +242,7 @@ local function watch(g)
     end
   end
   local f = frame - J.f0
+  drive_watch(g, f)
   if f == 5 then
     local a, b = g.tank(P0), g.tank(P1)
     g.log(string.format("BBK job %d pills p0=%d p1=%d trees p0=%d p1=%d", trial,
@@ -231,11 +298,21 @@ local function finish(g, why)
   if J.cap then caps = caps + 1 end
   if J.built then built_n = built_n + 1 end
   res[#res + 1] = J.cap and tostring(J.cap.f) or "-"
-  g.log(string.format("BBK job %d end %s f+%d: carrier=p%d built=%s cap=%s dead=%s busy=%s",
+  local dfail = false
+  for i, p in ipairs(US) do
+    local D = J.drv[i]
+    if D.fail then dfail = true end
+    if not D.f then
+      g.log(string.format("BBK job %d drive p%d=- why=%s", J.trial, p, D.why or "no_stop"))
+    end
+  end
+  if dfail then drive_fails[#drive_fails + 1] = J.trial end
+  g.log(string.format("BBK job %d end %s f+%d: carrier=p%d built=%s cap=%s dead=%s busy=%s drive=%s",
     J.trial, why, f, J.carrier,
     J.built and string.format("f+%d(%d,%d)d%.1f", J.built.f, J.built.x, J.built.y, J.built.d) or "-",
     J.cap and string.format("f+%d/p%d", J.cap.f, J.cap.by) or "-",
-    J.dead_at and ("f+" .. J.dead_at) or "-", J.busy and ("f+" .. J.busy) or "-"))
+    J.dead_at and ("f+" .. J.dead_at) or "-", J.busy and ("f+" .. J.busy) or "-",
+    dfail and "FAIL" or "ok"))
   g.log(string.format("BBK job %d stats dmg p0=%d p1=%d deaths p0=%d p1=%d shells p0=%d p1=%d tick0=%d",
     J.trial, J.dmg[1], J.dmg[2], J.deaths[1], J.deaths[2], J.shells[1], J.shells[2], J.tick0))
 end
@@ -327,11 +404,12 @@ function on_tick(g, tick)
     end
   elseif phase == "after" then
     if trial >= opt("BBK_TRIALS", #LAYOUT) then
-      g.log(string.format("BBK_RESULT trees=%d busy=%s tokens=%s caps=%d/%d built=%d [%s]",
+      local dr = #drive_fails > 0 and ("FAIL(jobs " .. table.concat(drive_fails, ",") .. ")") or "ok"
+      g.log(string.format("BBK_RESULT trees=%d busy=%s tokens=%s caps=%d/%d built=%d [%s] drive=%s",
         opt("BBK_TREES", 8), tostring(opt("BBK_BUSY", false)), opt("BBK_TOKENS", "-"),
-        caps, trial, built_n, table.concat(res, " ")))
-      verdict(true, string.format("caps %d/%d built %d [%s]", caps, trial, built_n,
-        table.concat(res, " ")))
+        caps, trial, built_n, table.concat(res, " "), dr))
+      verdict(#drive_fails == 0, string.format("caps %d/%d built %d [%s] drive %s", caps, trial, built_n,
+        table.concat(res, " "), dr))
       return
     end
     g.builder_recall(P0); g.builder_recall(P1)

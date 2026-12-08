@@ -1304,6 +1304,21 @@ M.PT2_FARTHEST_RING_RADII = { 7.4, 7.2, 7.0, 6.6 }
 -- wfar= and carried= on PT2_CMP and PT2_DRIVE. false = the old rank.
 -- KEEL / MAST: false.
 M.PT2_FAVOR_BLOCKER_PLACE = true
+-- PT2_STANDOFF_FIRST_BLOCKER (Andrew 2026-12-08, HELM): "the pill drop
+-- calculated only AFTER the existing, unmodified 'choose standoff point'
+-- and only THEN can it vary the standoff slightly like max 2 degrees each
+-- side to try to find a block that blocks the pill but doesn't block our
+-- shots." Carrying a pill: v2 picks the standoff with no carried pill (no
+-- pill drop in its plans, no PT2_FAVOR_BLOCKER_PLACE keys). Then, for a
+-- safe single take, the blocker search: the chosen point, then the points
+-- of the same ring at +-1 and +-2 degrees round the pill (the one nearer
+-- the tank first). At each, a pill drop on a square that blocks the
+-- pill's fire at the tank and is off our shot's lane (v2's slot and lane
+-- tests, then the plan's confirm). The first that works is the standoff;
+-- none = no blocker pill for this take, the first point stays.
+-- pilltake_v2.sfb, pt2_attack.lua. Log: PT2_SFB. Off (MAST, KEEL) = the
+-- pill drop planned at every ring point, as before.
+M.PT2_STANDOFF_FIRST_BLOCKER = true  -- Andrew 2026-12-08
 -- PT2_START_WHILE_BUILDING (Nov 23, Andrew's yes, E4): v2 and its caller.
 -- The take may start while the builder still builds the planned walls when
 -- the armour holds the shells that get through (pt2_start.lua):
@@ -9957,6 +9972,9 @@ M.PRESETS = {
     -- 2026-12-08 (Andrew): blocker square picked as before, bbk cleared
     -- at GO (BLITZ_BLOCKER_SPOT_NO_MOVE comment).
     BLITZ_BLOCKER_SPOT_NO_MOVE = false,
+    -- 2026-12-08 (Andrew): the pill drop planned at every ring point
+    -- (PT2_STANDOFF_FIRST_BLOCKER comment).
+    PT2_STANDOFF_FIRST_BLOCKER = false,
     -- 2026-12-08 (Andrew): a committed soldier stays in its solo build
     -- substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD comment).
     BLITZ_SOLDIER_SKIP_SOLO_BUILD = false,
@@ -11265,6 +11283,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no blocker pill, so
   -- no blocker spot rule (BLITZ_BLOCKER_SPOT_NO_MOVE comment).
   BLITZ_BLOCKER_SPOT_NO_MOVE        = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
+  -- (PT2_STANDOFF_FIRST_BLOCKER comment).
+  PT2_STANDOFF_FIRST_BLOCKER        = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 a committed soldier
   -- stayed in its solo build substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD).
   BLITZ_SOLDIER_SKIP_SOLO_BUILD     = false,
