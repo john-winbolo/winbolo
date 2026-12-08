@@ -81,9 +81,13 @@ set(SDLTTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
 # Fetch freetype and make it available before SDL3_ttf configures
 FetchContent_Declare(
     freetype
-    URL      https://github.com/freetype/freetype/archive/refs/tags/VER-2-13-3.tar.gz
+    URL      https://github.com/freetype/freetype/archive/refs/tags/VER-2-15-0.tar.gz
     SYSTEM
 )
+# FreeType 2.14 added FT_DYNAMIC_HARFBUZZ, on by default, which builds in a
+# dlopen() of libharfbuzz at run time. The APK ships no HarfBuzz, so turn
+# HarfBuzz off as the build had it before (none was found on the NDK).
+set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(freetype)
 
 # Set Freetype variables so SDL3_ttf's find_package(Freetype) succeeds
