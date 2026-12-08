@@ -4673,7 +4673,7 @@ static void renderHUD(BrainTestApp *app, int screenW, int screenH) {
 
         if (histN > 0) {
             float graphH = 40.0f;
-            float barW   = 2.0f;
+            float barW   = 1.7f;   /* Andrew Dec 8 2026: 15% narrower (was 2.0) */
             float maxMs  = 20.0f;
             float graphW = histN * barW;
             float gx = ((float)screenW - graphW) / 2.0f;
@@ -4696,7 +4696,7 @@ static void renderHUD(BrainTestApp *app, int screenW, int screenH) {
                 else                 { r = 255; g =  50; b =  40; }
                 SDL_SetRenderDrawColor(app->renderer, r, g, b, 220);
                 SDL_FRect bar = { gx + i * barW, gy + graphH - h,
-                                  barW - 1, h };
+                                  1.0f, h };
                 SDL_RenderFillRect(app->renderer, &bar);
             }
 
