@@ -167,6 +167,9 @@ int  sdl3DrawScene3dWhyNot(void);
    threads behind the screen took longer, as the frames between drew the
    view and the screen.
    PrepareLogo is the main menu's logo on the window's renderer, or NULL.
+   PrepareSplash is the picture behind the loading screen: one of the JPEGs
+   in data/splash, picked at random once a run, or NULL where there is
+   none.
    WINBOLO_DEBUG_3D_PREP_SLOW=<milliseconds> makes each step last at least
    that long, for watching it on a fast computer. */
 void sdl3DrawScene3dSetPrepareInFrames(bool on);
@@ -181,6 +184,7 @@ int  sdl3DrawScene3dPrepareStatus(float *progress);
 bool sdl3DrawScene3dPrepareTakeFailed(void);
 void sdl3DrawScene3dPrepareGroundDrawn(struct Scene3dView *view);
 SDL_Texture *sdl3DrawScene3dPrepareLogo(void);
+SDL_Texture *sdl3DrawScene3dPrepareSplash(void);
 void sdl3DrawSetScene3d(bool on);
 bool sdl3DrawIsScene3d(void);
 struct Scene3dView *sdl3DrawScene3dView(void);

@@ -313,6 +313,10 @@ static void             *gPrepOldFilterData = NULL;
    first time it is drawn, and let go of with that renderer. */
 static SDL_Texture      *gPrepLogo      = NULL;
 static bool              gPrepLogoTried = FALSE;
+/* The picture behind the screen: one of data/splash, picked at random the
+   first time the screen is drawn in a run, and let go of with the renderer. */
+static SDL_Texture      *gPrepSplash      = NULL;
+static bool              gPrepSplashTried = FALSE;
 /* A picture of the scene asked for and not yet saved, and how the last one
    went: 1 saved, -1 failed, 0 nothing to tell. */
 static char          gScene3dPicturePath[FILENAME_MAX] = "";
@@ -2058,7 +2062,8 @@ SDL_Texture *sdl3DrawCreateCrosshairTexture(SDL_Renderer *r) {
 
 /* -------------------------------------------------------
  * Loading screen — show smalllogo-transparent.png centered
- * on black.  Called immediately after window/renderer
+ * on one of the pictures in data/splash, or on black where
+ * there is none.  Called immediately after window/renderer
  * creation so the user sees something while fonts, tiles
  * and audio load.
  * ------------------------------------------------------- */
@@ -2104,6 +2109,29 @@ static void sdl3DrawShowLoadingScreen(void) {
   /* Center the logo */
   SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
   SDL_RenderFillRect(gRenderer, NULL); /* avoid SDL3 Metal sampler bug in SDL_RenderClear */
+
+  /* The run's picture from data/splash behind the logo, scaled to fill the
+     window with what overhangs cut off evenly, and darkened a little so the
+     logo stands out. The 3D view's loading screen shows the same one. */
+  SDL_Texture *splash = sdl3DrawScene3dPrepareSplash();
+  float splashW = 0.0f, splashH = 0.0f;
+  if (splash != NULL && screenW > 0 && screenH > 0 &&
+      SDL_GetTextureSize(splash, &splashW, &splashH) &&
+      splashW >= 1.0f && splashH >= 1.0f) {
+    SDL_FRect src = { 0.0f, 0.0f, splashW, splashH };
+    if (splashW * (float)screenH > splashH * (float)screenW) {
+      src.w = splashH * (float)screenW / (float)screenH;
+      src.x = (splashW - src.w) * 0.5f;
+    } else {
+      src.h = splashW * (float)screenH / (float)screenW;
+      src.y = (splashH - src.h) * 0.5f;
+    }
+    SDL_FRect all = { 0.0f, 0.0f, (float)screenW, (float)screenH };
+    SDL_RenderTexture(gRenderer, splash, &src, &all);
+    SDL_SetRenderDrawBlendMode(gRenderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 90);
+    SDL_RenderFillRect(gRenderer, &all);
+  }
 
   if (screenW > 0 && screenH > 0) {
     /* Scale logo to fit ~40% of the smaller screen dimension */
@@ -3195,22 +3223,11 @@ void sdl3DrawScene3dPrepareGroundDrawn(struct Scene3dView *view) {
 #endif
 }
 
-SDL_Texture *sdl3DrawScene3dPrepareLogo(void) {
 #if defined(WINBOLO_SCENE3D)
-  if (gPrepLogo != NULL || gPrepLogoTried || gRenderer == NULL) {
-    return gPrepLogo;
-  }
-  gPrepLogoTried = TRUE;
-  /* The main menu's logo, found the way the menu finds it, or beside the
-     program as the start's loading screen finds it. */
-  SDL_IOStream *io = SDL_IOFromFile("smalllogo-transparent.png", "rb");
-  if (io == NULL) io = SDL_IOFromFile("data/smalllogo-transparent.png", "rb");
-  if (io == NULL && SDL_GetBasePath() != NULL) {
-    char path[1024];
-    SDL_snprintf(path, sizeof path, "%ssmalllogo-transparent.png",
-                 SDL_GetBasePath());
-    io = SDL_IOFromFile(path, "rb");
-  }
+/* A picture file (PNG or JPEG) as a texture on the window's renderer, or
+   NULL. Closes io; NULL in gives NULL back. */
+static SDL_Texture *scene3dPrepPicture(SDL_IOStream *io) {
+  SDL_Texture *tex = NULL;
   if (io == NULL) return NULL;
   Sint64 size = SDL_GetIOSize(io);
   unsigned char *buf = size > 0 ? (unsigned char *)SDL_malloc((size_t)size)
@@ -3231,11 +3248,68 @@ SDL_Texture *sdl3DrawScene3dPrepareLogo(void) {
   SDL_Surface *surf =
       SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, pixels, w * 4);
   if (surf != NULL) {
-    gPrepLogo = SDL_CreateTextureFromSurface(gRenderer, surf);
+    tex = SDL_CreateTextureFromSurface(gRenderer, surf);
     SDL_DestroySurface(surf);
   }
   stbi_image_free(pixels);
+  return tex;
+}
+#endif
+
+SDL_Texture *sdl3DrawScene3dPrepareLogo(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (gPrepLogo != NULL || gPrepLogoTried || gRenderer == NULL) {
+    return gPrepLogo;
+  }
+  gPrepLogoTried = TRUE;
+  /* The main menu's logo, found the way the menu finds it, or beside the
+     program as the start's loading screen finds it. */
+  SDL_IOStream *io = SDL_IOFromFile("smalllogo-transparent.png", "rb");
+  if (io == NULL) io = SDL_IOFromFile("data/smalllogo-transparent.png", "rb");
+  if (io == NULL && SDL_GetBasePath() != NULL) {
+    char path[1024];
+    SDL_snprintf(path, sizeof path, "%ssmalllogo-transparent.png",
+                 SDL_GetBasePath());
+    io = SDL_IOFromFile(path, "rb");
+  }
+  gPrepLogo = scene3dPrepPicture(io);
   return gPrepLogo;
+#else
+  return NULL;
+#endif
+}
+
+SDL_Texture *sdl3DrawScene3dPrepareSplash(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (gPrepSplash != NULL || gPrepSplashTried || gRenderer == NULL) {
+    return gPrepSplash;
+  }
+  gPrepSplashTried = TRUE;
+  /* data/splash beside the program, or under the folder it was started
+     in. */
+  char dir[1024];
+  char **names = NULL;
+  int count = 0;
+  const char *base = SDL_GetBasePath();
+  if (base != NULL) {
+    SDL_snprintf(dir, sizeof dir, "%sdata/splash", base);
+    names = SDL_GlobDirectory(dir, "*.jpg", SDL_GLOB_CASEINSENSITIVE, &count);
+  }
+  if (names == NULL || count < 1) {
+    SDL_free(names);
+    SDL_strlcpy(dir, "data/splash", sizeof dir);
+    names = SDL_GlobDirectory(dir, "*.jpg", SDL_GLOB_CASEINSENSITIVE, &count);
+  }
+  if (names != NULL && count > 0) {
+    char path[1280];
+    SDL_snprintf(path, sizeof path, "%s/%s", dir, names[SDL_rand(count)]);
+    gPrepSplash = scene3dPrepPicture(SDL_IOFromFile(path, "rb"));
+    if (gPrepSplash != NULL) {
+      SDL_SetTextureScaleMode(gPrepSplash, SDL_SCALEMODE_LINEAR);
+    }
+  }
+  SDL_free(names);
+  return gPrepSplash;
 #else
   return NULL;
 #endif
@@ -4592,6 +4666,11 @@ void sdl3DrawCleanup(void) {
     gPrepLogo = NULL;
   }
   gPrepLogoTried = FALSE;
+  if (gPrepSplash != NULL) {
+    SDL_DestroyTexture(gPrepSplash);
+    gPrepSplash = NULL;
+  }
+  gPrepSplashTried = FALSE;
   scene3dDestroyView();
   gScene3dOn = FALSE;
   gScene3dTried = FALSE;

@@ -2227,8 +2227,9 @@ extern "C" bool sdl3ImguiView3dSwitchEvent(const SDL_Event *ev) {
 /* The 3D view's loading screen, over whatever screen is up while the view
  * is made for the first time in a run (sdl3DrawScene3dPreparing): the main
  * menu's logo, "Preparing 3D view..." with the step under way under it, and
- * a bar of how much is done, centred on a dimmed copy of the screen. It goes
- * with a short fade once the view is made. */
+ * a bar of how much is done, on a panel over one of the pictures in
+ * data/splash filling the window (or the theme's window colour where there
+ * is no picture). It goes with a short fade once the view is made. */
 #define VIEW3D_PREP_FADE_MS 250
 static Uint64 s_view3dPrepFadeFrom = 0;
 static float  s_view3dPrepProgress = 0.0f;
@@ -2265,12 +2266,29 @@ static void view3dPrepDraw(float alpha, int step, float progress) {
     const float stepSize = font;
     ImFont *face = ImGui::GetFont();
 
-    /* The screen under it covered in the theme's window colour, opaque, so
-       the text reads over any map or window. */
+    /* The screen under it covered, opaque: by the run's picture, scaled to
+       fill the window with what overhangs cut off evenly, or by the theme's
+       window colour where there is no picture. */
     ImVec4 back = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
-    back.w = alpha;
-    dl->AddRectFilled(ImVec2(0.0f, 0.0f), screen,
-                      ImGui::ColorConvertFloat4ToU32(back));
+    SDL_Texture *splash = sdl3DrawScene3dPrepareSplash();
+    float splashW = 0.0f, splashH = 0.0f;
+    if (splash != nullptr) SDL_GetTextureSize(splash, &splashW, &splashH);
+    const bool pictured = splash != nullptr && splashW >= 1.0f && splashH >= 1.0f;
+    if (pictured) {
+        float u = 0.0f, v = 0.0f;
+        if (splashW * screen.y > splashH * screen.x) {
+            u = 0.5f - 0.5f * (splashH * screen.x) / (splashW * screen.y);
+        } else {
+            v = 0.5f - 0.5f * (splashW * screen.y) / (splashH * screen.x);
+        }
+        dl->AddImage((ImTextureID)splash, ImVec2(0.0f, 0.0f), screen,
+                     ImVec2(u, v), ImVec2(1.0f - u, 1.0f - v),
+                     IM_COL32(255, 255, 255, (int)(255.0f * alpha)));
+    } else {
+        back.w = alpha;
+        dl->AddRectFilled(ImVec2(0.0f, 0.0f), screen,
+                          ImGui::ColorConvertFloat4ToU32(back));
+    }
 
     SDL_Texture *logo = sdl3DrawScene3dPrepareLogo();
     float logoW = 0.0f, logoH = 0.0f;
@@ -2305,6 +2323,20 @@ static void view3dPrepDraw(float alpha, int step, float progress) {
     float y = SDL_floorf((screen.y - height) * 0.45f);
     if (y < 0.0f) y = 0.0f;
     const float cx = screen.x * 0.5f;
+
+    if (pictured) {
+        /* A panel in the theme's window colour under the logo, the text and
+           the bar, so they read over any picture. */
+        const float pad = SDL_floorf(24.0f * s);
+        const float wide = SDL_max(SDL_max(barW, logoW),
+                                   SDL_max(titleExt.x, whatExt.x));
+        back.w = 0.82f * alpha;
+        dl->AddRectFilled(ImVec2(SDL_floorf(cx - wide * 0.5f) - pad, y - pad),
+                          ImVec2(SDL_floorf(cx + wide * 0.5f) + pad,
+                                 y + height + pad),
+                          ImGui::ColorConvertFloat4ToU32(back),
+                          SDL_floorf(10.0f * s));
+    }
 
     if (logo != nullptr) {
         ImVec2 at(SDL_floorf(cx - logoW * 0.5f), y);
