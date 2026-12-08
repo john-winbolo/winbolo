@@ -2278,6 +2278,8 @@
 #define STR_DLGWBN_LINK_HINT                1457
 #define STR_DLGWBN_ERR_STEAM_NOT_LINKED     1458
 #define STR_DLGWBN_CREATE_BROWSER           1459
+/* My Stats dialog: link that opens the account deletion page on the website */
+#define STR_DLGWBN_DELETE_ACCOUNT           4050
 #define STR_DLGWBN_EMAIL                    1460
 #define STR_DLGWBN_OR                       1461
 #define STR_DLGWBN_ERR_STEAM_TICKET         1462

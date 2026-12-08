@@ -1511,6 +1511,7 @@ STR_DLGONBOARD_SKIP=Pular
 STR_DLGONBOARD_TITLE=Bem-vindo ao WinBolo Online
 STR_DLGWBN_CREATE_ACCOUNT=Sem conta? Crie uma
 STR_DLGWBN_CREATE_BROWSER=Crie uma conta independente no seu navegador
+STR_DLGWBN_DELETE_ACCOUNT=Excluir sua conta em winbolo.net
 STR_DLGWBN_CREATE_BTN=Criar conta com Steam
 STR_DLGWBN_CREATE_STEAM=Criar uma conta WinBolo.net
 STR_DLGWBN_EMAIL=E-mail:

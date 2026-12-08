@@ -2059,6 +2059,9 @@ STR_DLGWBN_OR_PASSWORD=or sign in with a password
 STR_DLGWBN_LINK_HINT=Have a password account? Link your Steam account at [winbolo.net](https://www.winbolo.net/playermodify).
 STR_DLGWBN_ERR_STEAM_NOT_LINKED=No WinBolo.net account is linked to this Steam yet. Create one below.
 STR_DLGWBN_CREATE_BROWSER=Create a standalone account in your browser
+
+# My Stats dialog: link that opens the account deletion page on the website
+STR_DLGWBN_DELETE_ACCOUNT=Delete your account on winbolo.net
 STR_DLGWBN_EMAIL=Email:
 STR_DLGWBN_OR=or
 STR_DLGWBN_ERR_STEAM_TICKET=Steam couldn't verify your account. Please try again.

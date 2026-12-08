@@ -1510,6 +1510,7 @@ STR_DLGONBOARD_SKIP=Überspringen
 STR_DLGONBOARD_TITLE=Willkommen bei WinBolo Online
 STR_DLGWBN_CREATE_ACCOUNT=Kein Konto? Jetzt erstellen
 STR_DLGWBN_CREATE_BROWSER=Erstelle ein eigenständiges Konto in deinem Browser
+STR_DLGWBN_DELETE_ACCOUNT=Konto auf winbolo.net löschen
 STR_DLGWBN_CREATE_BTN=Konto mit Steam erstellen
 STR_DLGWBN_CREATE_STEAM=WinBolo.net-Konto erstellen
 STR_DLGWBN_EMAIL=E-Mail:

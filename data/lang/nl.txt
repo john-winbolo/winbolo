@@ -1510,6 +1510,7 @@ STR_DLGONBOARD_SKIP=Overslaan
 STR_DLGONBOARD_TITLE=Welkom bij WinBolo Online
 STR_DLGWBN_CREATE_ACCOUNT=Geen account? Maak er een aan
 STR_DLGWBN_CREATE_BROWSER=Maak een zelfstandig account aan in je browser
+STR_DLGWBN_DELETE_ACCOUNT=Je account verwijderen op winbolo.net
 STR_DLGWBN_CREATE_BTN=Account aanmaken met Steam
 STR_DLGWBN_CREATE_STEAM=Een WinBolo.net-account aanmaken
 STR_DLGWBN_EMAIL=E-mail:
