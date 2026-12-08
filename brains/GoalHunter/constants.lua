@@ -6925,6 +6925,15 @@ M.BLITZ_BLOCKER_TIMEOUT_TICKS = 100    -- Andrew 2026-12-07
 -- start whose build order did not go out in this many brain ticks
 -- (150 = 3 s; the man stayed out on another job) is cancelled.
 M.BLITZ_BLOCKER_NO_DISPATCH_TICKS = 150  -- Andrew approved 2026-12-08
+-- BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM): a blitz soldier
+-- that is committed commits its negotiated spot from its own solo take's
+-- build substates too (gather_trees, detree, build_walls), not only from
+-- plan_position / approach, and goes straight to the blitz. Before, a
+-- soldier that entered gather_trees while it negotiated stalled there until
+-- the 250-tick no-progress exit (arena A job 4). attack.lua
+-- blitz_soldier_precommit_sub. Log: BLITZ_SOLDIER_SKIP_SOLO_BUILD.
+-- Off (MAST, KEEL) = plan_position and approach only, as before.
+M.BLITZ_SOLDIER_SKIP_SOLO_BUILD = true  -- Andrew 2026-12-08
 -- INFO_EXTRA_KEEP_HANDSHAKE (Andrew 2026-12-08, HELM): an ally key that
 -- arrives on its own verb (set_handshake in ally_state.lua: brj, bac, pblk,
 -- bwl) is not evicted by that ally's next "/info extra", which carries only
@@ -9854,6 +9863,9 @@ M.PRESETS = {
     -- 2026-12-07 (Andrew): no blocker pill in a blitz (BLITZ_BLOCKER_PILL
     -- comment).
     BLITZ_BLOCKER_PILL = false,
+    -- 2026-12-08 (Andrew): a committed soldier stays in its solo build
+    -- substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD comment).
+    BLITZ_SOLDIER_SKIP_SOLO_BUILD = false,
     -- 2026-12-08 (Andrew): an ally's /info extra evicts its handshake keys,
     -- as before (INFO_EXTRA_KEEP_HANDSHAKE comment).
     INFO_EXTRA_KEEP_HANDSHAKE = false,
@@ -11145,6 +11157,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-07, Andrew): 2.2.1 built no blocker pill in
   -- a blitz (BLITZ_BLOCKER_PILL comment).
   BLITZ_BLOCKER_PILL                = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 a committed soldier
+  -- stayed in its solo build substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD).
+  BLITZ_SOLDIER_SKIP_SOLO_BUILD     = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 an ally's /info extra
   -- evicted its handshake keys (INFO_EXTRA_KEEP_HANDSHAKE comment).
   INFO_EXTRA_KEEP_HANDSHAKE         = false,
