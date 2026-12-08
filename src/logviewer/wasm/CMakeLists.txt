@@ -46,7 +46,7 @@ FetchContent_Declare(sdl3
 )
 FetchContent_Declare(sdl3_ttf
     GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-    GIT_TAG        release-3.2.0
+    GIT_TAG        release-3.2.2
 )
 # The same release every other build pins (CMakeLists.txt). The docking
 # branch head moves, so a fresh configure would otherwise compile the shared

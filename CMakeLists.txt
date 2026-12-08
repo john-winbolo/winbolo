@@ -127,7 +127,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     sdl3_ttf
     GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-    GIT_TAG        release-3.2.0
+    GIT_TAG        release-3.2.2
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL

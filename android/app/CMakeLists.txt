@@ -30,7 +30,7 @@ FetchContent_Declare(
 )
 FetchContent_Declare(
     sdl3_ttf
-    URL      https://github.com/libsdl-org/SDL_ttf/archive/refs/tags/release-3.2.0.tar.gz
+    URL      https://github.com/libsdl-org/SDL_ttf/archive/refs/tags/release-3.2.2.tar.gz
     SYSTEM
 )
 # The same release the desktop, iOS and web builds pin. The docking branch

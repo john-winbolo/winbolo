@@ -67,7 +67,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - https://github.com/libsdl-org/SDL
 
 ### SDL3_ttf
-- Version: 3.2.0
+- Version: 3.2.2
 - License: Zlib
 - https://github.com/libsdl-org/SDL_ttf
 - Pulls in FreeType (FreeType License) and HarfBuzz (MIT)

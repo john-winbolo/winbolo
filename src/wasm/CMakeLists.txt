@@ -45,7 +45,7 @@ FetchContent_Declare(sdl3
 )
 FetchContent_Declare(sdl3_ttf
     GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-    GIT_TAG        release-3.2.0
+    GIT_TAG        release-3.2.2
 )
 # The same release the desktop and iOS builds pin (CMakeLists.txt). The
 # docking branch head moves, and a reconfigure that fetched a newer one
