@@ -239,8 +239,10 @@ function M.process_message(sender, text, tick, state)
   -- square ("<pill> <mx> <my> <st>"); empty clears. Knob off = not read.
   if text:sub(1, 9) == "/info bbk" and (#text == 9 or text:sub(10, 10) == " ")
      and require("constants").BLITZ_BLOCKER_PILL then
+    -- Stored in blitz_blocker, not slot.info: the ally's next /info extra
+    -- (merge_info) would evict it (arena fix 2026-12-08).
     local pl = text:match("^/info bbk (.+)$")
-    if state then ally_state.set_handshake(sender, tick, "bbk", pl) end
+    if state then require("blitz_blocker").rx(sender, pl or "") end
     print2(string.format("BLITZ_RX bbk from p%s payload=%s t=%d", tostring(sender), tostring(pl), tick))
     return
   end

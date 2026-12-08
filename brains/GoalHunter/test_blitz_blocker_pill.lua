@@ -245,6 +245,7 @@ end
 local PID = 5
 local function setup_take()
   AS.init()
+  BB.rx(1, nil)
   AS.set_info(1, 1000, { goal = "attack_pill", target = tostring(PID), role = "s",
                          cmdr = "0", sqst = "y", sub = "blitz_wait", rdy = "1",
                          bes = string.format("%.4f,%.4f", ASX, ASY) })
@@ -264,7 +265,10 @@ do
   local state, goal, info = setup_take()
   local world = new_world()
   comms.process_message(1, "/info bbk 5 96 103 b", 1000, state)
-  check("bbk stored from the message", AS.get_key(1, "bbk") == "5 96 103 b", AS.get_key(1, "bbk"))
+  check("bbk stored from the message", BB.rx_get(1) == "5 96 103 b", BB.rx_get(1))
+  -- Arena fix 2026-12-08: the ally's next /info extra must not evict it.
+  comms.process_message(1, "/info extra bpj=- cost=30 lgmd=-", 1000, state)
+  check("bbk kept after the ally's /info extra", BB.rx_get(1) == "5 96 103 b", BB.rx_get(1))
   check("GO held while ally builds", BB.go_hold(state, world, info, goal, PMX, PMY, 1000) == true)
   check("still held at +50", BB.go_hold(state, world, info, goal, PMX, PMY, 1050) == true)
   comms.process_message(1, "/info bbk 5 96 103 d", 1060, state)
@@ -553,7 +557,7 @@ do
   C.BLITZ_BLOCKER_PILL = false
   local state, goal, info = setup_take()
   comms.process_message(1, "/info bbk 5 96 103 b", 1000, state)
-  check("knob off: bbk not stored", AS.get_key(1, "bbk") == "", AS.get_key(1, "bbk"))
+  check("knob off: bbk not stored", AS.get_key(1, "bbk") == "" and BB.rx_get(1) == nil, BB.rx_get(1))
   C.BLITZ_BLOCKER_PILL = k0
   -- Every call into blitz_blocker sits behind the knob.
   local function gated(path)

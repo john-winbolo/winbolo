@@ -246,6 +246,20 @@ function M.pick_square(ctx)
   return nil, (#list == 0) and "no_slot" or "all_rejected", rejects
 end
 
+-- Receiver: the last "/info bbk" payload per ally (nil clears). Kept here,
+-- not in slot.info (arena fix 2026-12-08): set_handshake puts a key on
+-- slot.extra, and the ally's next "/info extra" (merge_info) evicts every
+-- slot.extra key it does not carry, bbk included, so the commander read
+-- h.bbk = nil and never held GO for a soldier's blocker. Same store as
+-- pt2_claim's "/info pch".
+local rx = {}
+function M.rx(pn, payload)
+  if pn == nil then return end
+  if payload == "" then payload = nil end
+  rx[pn] = payload
+end
+function M.rx_get(pn) return pn ~= nil and rx[pn] or nil end
+
 -- The other members of our take, with what our view knows of them.
 -- Commander: soldiers answering us. Soldier: our commander plus the other
 -- soldiers answering it. Each { pn, spot_fx, spot_fy, setup_fx, setup_fy,
@@ -271,7 +285,7 @@ function M.members(state, info, now, pid, pmx, pmy)
       local member = (pn == cmdr) or (h.role == "s" and tonumber(h.cmdr or "") == cmdr
                                       and h.sqst ~= "nego")
       if not is_dead and on_take and member then
-        local m = { pn = pn, bd = tonumber(h.bd or ""), bbk = h.bbk }
+        local m = { pn = pn, bd = tonumber(h.bd or ""), bbk = rx[pn] }
         local sfx, sfy = squad.parse_bes(h.bes, pmx, pmy)
         if sfx then
           m.spot_fx, m.spot_fy = sfx, sfy
