@@ -706,6 +706,8 @@ Scene3dExport`. The models with a team colour are written in the 3D view's
 red, with their team parts named, so a model you change still takes every
 side's colour (see [Team colour](#team-colour)).
 
+Programs that write whole skins from code (Miniature's 2D sprites, Diorama, Classic (smooth), Classic (blocky) 2 and Alien) are in `tools/skin-gen`; see [its README](../tools/skin-gen/README.md).
+
 Model files are glTF binary files (`.glb`). Open one in a 3D modelling program
 that reads and writes glTF binary, change it, and write it back out as glTF
 binary under the same name.
