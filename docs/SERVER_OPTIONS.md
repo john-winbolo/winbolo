@@ -412,8 +412,9 @@ change and a return to the lobby: the next game starts paused. A manual
 game pause stops the return to the lobby when the last human leaves,
 because that return is part of the game tick. Bots count as players for
 the lobby empty-server reset, so a paused bot game does not reset.
-`-autoclose` and the `-maprotate` empty rotation count human players only. Players and spectators see a note on the screen while a
-pause is on.
+`-autoclose` and the `-maprotate` empty rotation count human players
+only. Players and spectators see a note on the screen while a pause is
+on.
 
 With `-pausewhenempty` (see [Map rotation and
 shutdown](#map-rotation-and-shutdown)) a manual game pause still holds the
