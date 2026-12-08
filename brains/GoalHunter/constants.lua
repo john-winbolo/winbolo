@@ -1844,6 +1844,11 @@ M.BUILDER_TRIP_FREE_TILES = 23         -- Andrew 2026-12-07: d_eff at or past th
 M.BUILDER_TRIP_COVER_TILES = 3         -- Andrew 2026-12-07: d_eff bonus per covering pill
 M.BUILDER_TRIP_COVER_MAX = 2           -- Andrew 2026-12-07: covering pills counted at most
 M.BUILDER_TRIP_COVER_DEG = 30          -- Andrew 2026-12-07: max angle at P between P->enemy and P->pill
+-- BUILDER_TRIP_ALL_ENEMIES (Andrew, 2026-12-08, HELM): true = L_max for
+-- EVERY visible enemy tank (each with its own P, d, cover, d_eff) and the
+-- smallest (strictest) counts; the log names that enemy. false = only the
+-- enemy nearest the walk (the 2026-12-07 rule). KEEL / MAST: false.
+M.BUILDER_TRIP_ALL_ENEMIES = true      -- Andrew 2026-12-08
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -5310,8 +5315,8 @@ M.LGM_AIM_TERRAIN_SPEED   = true
 -- LGM_AIM_TERRAIN_SPEED_MIN_FRAC (2026-12-07, review): the tile speed
 -- replaces the measured speed only when the measured speed is at least
 -- this fraction of it; slower (he is slowing, turning or blocked) keeps
--- the measured velocity. Proposed, awaiting Andrew's yes.
-M.LGM_AIM_TERRAIN_SPEED_MIN_FRAC = 0.75   -- 2026-12-07: proposed, awaiting Andrew's yes
+-- the measured velocity. Andrew approved 2026-12-08.
+M.LGM_AIM_TERRAIN_SPEED_MIN_FRAC = 0.75   -- Andrew approved 2026-12-08
 -- LGM_FIRE_RETURN_HOLD (2026-12-07, Andrew): a man walking home
 -- (find_dest_pill why = "returning") heads for his tank, which moves, so his
 -- path bends and the straight lead is weak. When the burst-to-lead gap is
@@ -6997,6 +7002,10 @@ M.BLITZ_BLOCKER_PILL = true            -- Andrew 2026-12-07
 -- commander holds GO for a blocker pill, in brain ticks (100 = 2 s),
 -- counted from its first GO verdict (all other members ready).
 M.BLITZ_BLOCKER_TIMEOUT_TICKS = 100    -- Andrew 2026-12-07
+-- BLITZ_BLOCKER_NO_DISPATCH_TICKS (Andrew, 2026-12-08): a blocker in phase
+-- start whose build order did not go out in this many brain ticks
+-- (150 = 3 s; the man stayed out on another job) is cancelled.
+M.BLITZ_BLOCKER_NO_DISPATCH_TICKS = 150  -- Andrew approved 2026-12-08
 -- ── DIFFICULTY (Stage 3 Pass A) control-flow knobs ───────────────────────
 -- All default to the NO-OP value so Hard (MODE_LEVELS.default.hard = {}) stays
 -- bit-for-bit today's brain; Easy/Medium set them in MODE_LEVELS below. Read on
@@ -10775,6 +10784,8 @@ M.PRESETS = {
     BUILDER_ENEMY_TANK_KEEPOUT = false,
     -- 2026-12-07 (Andrew): no builder trip limit near a visible enemy tank (old rule).
     BUILDER_TRIP_LIMIT = false,
+    -- 2026-12-08 (Andrew): the trip limit used only the enemy nearest the walk.
+    BUILDER_TRIP_ALL_ENEMIES = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-05: blockers do not cut the anger cool-down wait (old 0.65 gate).
@@ -11465,6 +11476,7 @@ M.PRESETS.mast = {
   KILL_LGM_LOS_BASES                = false,  -- 2.2.1: kill_lgm's LOS test ignored bases
   BUILDER_ENEMY_TANK_KEEPOUT        = false,  -- 2.2.1 sent the builder with an enemy tank by his target
   BUILDER_TRIP_LIMIT                = false,  -- 2026-12-07 Andrew: 2.2.1 had no trip limit near an enemy tank
+  BUILDER_TRIP_ALL_ENEMIES          = false,  -- 2026-12-08 Andrew: the trip limit used only the enemy nearest the walk
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
   SHIELD_SLOT_FIXES                 = false,  -- 2.2.1: a base square could be a shield slot

@@ -335,6 +335,16 @@ local function built_on(world, mx, my)
   return p and p.owner == "friendly" and (p.health or 0) > 0
 end
 
+-- Why our blocker can never be built now, or nil: man dead, in a boat, no
+-- carried pill, or fewer trees than a pill costs.
+function M.cant_build(info)
+  if info.man_status == C.LGM_DEAD then return "man_dead" end
+  if info.inboat then return "in_boat" end
+  if (info.carried_pills or 0) < 1 then return "no_pill" end
+  if (info.trees or 0) < (C.PILL_PLACE_TREE_COST or 4) then return "trees" end
+  return nil
+end
+
 -- Per-tick update from attack.lua (substates approach and blitz_wait), with
 -- the knob on. Picks the square, times the start, follows the build.
 function M.update(state, world, info, goal, pmx, pmy, now)
@@ -402,13 +412,32 @@ function M.update(state, world, info, goal, pmx, pmy, now)
       log(state, bk, now, "wait", "building")
       return
     end
-    -- Safety stop, not a tuned value: no dispatch in 3 s (the man stayed
-    -- out on another job, no trees, a boat) = give the blocker up.
-    if now - (bk.start_tick or now) > 150 then
+    -- Safety stop: no dispatch in BLITZ_BLOCKER_NO_DISPATCH_TICKS (the
+    -- man stayed out on another job) = give the blocker up.
+    if now - (bk.start_tick or now) > (C.BLITZ_BLOCKER_NO_DISPATCH_TICKS or 150) then
       bk.phase = "cancel"
       log(state, bk, now, "cancel", "no_dispatch")
       return
     end
+  end
+
+  -- Skip the blocker when it can never be built (2026-12-08, Andrew): no
+  -- plan, and a plan or start not yet dispatched is cancelled, so it never
+  -- holds the commander's GO. A man out on another job is no skip: he may
+  -- come back (the no-dispatch stop above covers that).
+  if not (bk and bk.sent_tick) then
+    local why = M.cant_build(info)
+    if why then
+      if bk and (bk.phase == "plan" or bk.phase == "start") then
+        bk.phase = "cancel"
+        log(state, bk, now, "cancel", why)
+      elseif goal._bbk_skip ~= why then
+        goal._bbk_skip = why
+        log(state, bk, now, "skip", why)
+      end
+      return
+    end
+    goal._bbk_skip = nil
   end
 
   -- (Re)pick when our spot, the members' spots, the walls or the ally

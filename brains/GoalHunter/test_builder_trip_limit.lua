@@ -15,6 +15,8 @@
 --  10. placement scan ctx: the last tile of the walk (L <= 1); one
 --      job=place_scan line. 10b. log edge per job + destination.
 --  11. ok lines only under BRAIN_DEBUG_MODE; keep-out still wins first.
+--  12. BUILDER_TRIP_ALL_ENEMIES (2026-12-08): the strictest L_max of all
+--      enemies counts; off = the nearest enemy only.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_trip_limit.lua
@@ -347,6 +349,60 @@ do
   check("keep-out denies", BKO.deny(sk, tinfo(), NOW, "farm", 120, 128) == true)
   check("keep-out line, no trip line",
         logged("^BUILDER_KEEPOUT") ~= nil and logged("BUILDER_TRIP_LIMIT") == nil, LOG[1])
+end
+
+-- ── 12. BUILDER_TRIP_ALL_ENEMIES (Andrew, 2026-12-08) ────────────────────
+-- Walk (100.5,128.5) -> (104.5,128.5), L 4. p1 at (101.5,136.5): d 8, two
+-- covering pills -> d_eff 14, L_max 4.85. p2 at (103.5,119.5): d 9, no
+-- cover (the pills are on the far side) -> L_max max(2, 0.67*2 + 0.16) = 2.
+print("12. all enemies: the strictest L_max")
+do
+  check("ALL_ENEMIES default true", C.BUILDER_TRIP_ALL_ENEMIES == true)
+  check("PRESETS.keel ALL_ENEMIES off", C.PRESETS.keel.BUILDER_TRIP_ALL_ENEMIES == false)
+  check("PRESETS.mast ALL_ENEMIES off", C.PRESETS.mast.BUILDER_TRIP_ALL_ENEMIES == false)
+  local have = false
+  for _, nm in ipairs(require("pool_render").C_NAMES) do
+    if nm == "BUILDER_TRIP_ALL_ENEMIES" then have = true end
+  end
+  check("pool_render C_NAMES has BUILDER_TRIP_ALL_ENEMIES", have)
+  local PILLS = { { 1, 3 }, { 0, 2 } }
+  local function two() return tstate({ { 1, 101, 136 }, { 2, 103, 119 } }, PILLS, 101, 128) end
+  LOG = {}
+  local r = BKO.trip(two(), tinfo(), 104, 128)
+  check("on: strictest is p2", r and r.e.pn == 2, r and r.e.pn)
+  check("on: d_min 9, n 0, d_eff 9, L_max 2",
+        r and near(r.d_min, 9) and r.n == 0 and near(r.d_eff, 9) and near(r.L_max, 2),
+        r and r.L_max)
+  check("on: 4-tile walk refused", BKO.deny(two(), tinfo(), NOW, "farm", 104, 128) == true)
+  check("on: log names p2",
+        logged("^BUILDER_TRIP_LIMIT") ==
+        "BUILDER_TRIP_LIMIT t=5000 job=farm dest=(104,128) L=4.0 d_min=9.0 n=0 d_eff=9.0 L_max=2.0 enemy=p2 -> refuse",
+        logged("^BUILDER_TRIP_LIMIT"))
+  -- The scan (quick mode) refuses too (MIN 0, so the 1-tile scan walk counts).
+  local saved_min = C.BUILDER_TRIP_MIN_TILES
+  C.BUILDER_TRIP_MIN_TILES = 0
+  local ctx = BKO.cand_ctx(two(), tinfo())
+  check("on: scan square (110,119) refused by p2 (d 7)",
+        ctx:rej(110, 119) == true and ctx.tfirst and ctx.tfirst.th.e.pn == 2,
+        ctx.tfirst and ctx.tfirst.th.e.pn)
+  C.BUILDER_TRIP_MIN_TILES = saved_min
+  C.BUILDER_TRIP_ALL_ENEMIES = false
+  LOG = {}
+  local r0 = BKO.trip(two(), tinfo(), 104, 128)
+  check("off: nearest p1 counts (d 8, n 2, L_max 4.85)",
+        r0 and r0.e.pn == 1 and near(r0.d_min, 8) and r0.n == 2 and near(r0.L_max, 4.85),
+        r0 and r0.e.pn)
+  check("off: 4-tile walk allowed", BKO.deny(two(), tinfo(), NOW, "farm", 104, 128) == false)
+  check("off: no log", logged("BUILDER_TRIP_LIMIT") == nil, LOG[1])
+  -- One enemy: the same answer either way.
+  local function one() return tstate({ { 1, 101, 136 } }, PILLS, 101, 128) end
+  local a = BKO.trip(one(), tinfo(), 104, 128)
+  C.BUILDER_TRIP_ALL_ENEMIES = true
+  local b = BKO.trip(one(), tinfo(), 104, 128)
+  check("single enemy: on == off",
+        a and b and a.e.pn == b.e.pn and a.refuse == b.refuse and a.n == b.n
+        and near(a.d_min, b.d_min) and near(a.d_eff, b.d_eff) and near(a.L_max, b.L_max),
+        b and b.L_max)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
