@@ -200,10 +200,12 @@ void wbWasmWheel(double deltaY) {
    * wheel over a scenario window's bar or grip still reaches the game. Browser
    * deltaY is negative when scrolling up; the gunsight increases on scroll-up. */
   if (!humanSim || clientSimGetNetStatus(humanSim) != netRunning) return;
-  if (sdl3ImguiWheelCapturedByUi()) return;
   /* Over the 3D view with the map's zoom key held, the wheel zooms its
-     camera instead (web3d.h). */
+     camera instead (web3d.h). The 3D picture in the full screen map's frame
+     lies under the frame's window, so the interface's claim on the wheel
+     does not count there. */
   if (web3dWheel(deltaY)) return;
+  if (sdl3ImguiWheelCapturedByUi() && !web3dWheelOnPicture()) return;
   inputBumpGunsight(deltaY < 0.0 ? +1 : -1);
 }
 

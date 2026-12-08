@@ -976,11 +976,15 @@ static void pointer(ClientSim *cs) {
   }
 }
 
-bool web3dWheel(double deltaY) {
-  if (!s_showing || s_view == NULL || deltaY == 0.0) return false;
+bool web3dWheelOnPicture(void) {
+  if (!s_showing || s_view == NULL) return false;
   float mx = 0.0f, my = 0.0f, px, py;
   SDL_GetMouseState(&mx, &my);
-  if (!toPicture(mx, my, &px, &py) || web3dImguiWantsMouse()) return false;
+  return toPicture(mx, my, &px, &py) && !web3dImguiWantsMouse();
+}
+
+bool web3dWheel(double deltaY) {
+  if (deltaY == 0.0 || !web3dWheelOnPicture()) return false;
   /* As on the desktop: the wheel zooms the camera with the map's zoom key
      held (Left Ctrl unless Key Setup changes it), or always where that key
      is none; otherwise it is the gunsight's as ever. */

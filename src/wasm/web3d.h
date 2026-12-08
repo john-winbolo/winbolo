@@ -57,6 +57,12 @@ void web3dGameFrame(SDL_Renderer *renderer, const SDL_FRect *rect);
    zoom key held, and so is not the gunsight's. */
 bool web3dWheel(double deltaY);
 
+/* Whether the pointer is on the 3D picture and on none of the interface's
+   windows. In the full screen map's frame the frame is a window under the
+   pointer, so the interface claims the wheel there; over the picture the
+   wheel is still the camera's or the gunsight's, as on the desktop. */
+bool web3dWheelOnPicture(void);
+
 /* For web3d_imgui.cpp: the preparation's bar this frame, false for none;
    and the view whose outlines and labels go over its picture, with the
    picture's place and the interface's units a picture pixel, NULL while
