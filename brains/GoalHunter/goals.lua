@@ -9650,7 +9650,8 @@ M.HAUL_SPLIT_EARLIER_SUBS = {
 -- Is attack_pill goal g in an "earlier" step? blitz_wait is earlier only
 -- before the blitz GO and with no shield of its own: commit_fire latches
 -- goal._blitz_committed (and goal._blitz_go on a charge / 2+ tank GO), and
--- goal._blitz_shielded marks a commander holding behind the blocker it built.
+-- goal._blitz_shielded marks a commander holding behind the blocker it built,
+-- and goal._bbk_cover a member behind its built blocker pill (BLITZ_BLOCKER_PILL).
 -- HAUL_SPLIT_AIM_HOLD_EARLIER: aim is earlier while attack.lua's aim block
 -- holds (goal._aim_hold = "anger" | "repair", marked at goal._aim_hold_tick);
 -- a mark older than 2 ticks, or no `now`, does not count.
@@ -9660,7 +9661,7 @@ function M.haul_split_earlier(g, now)
   local sub = g.substate
   if not sub then return nil end
   if sub == "blitz_wait" then
-    if g._blitz_committed or g._blitz_go or g._blitz_shielded then return nil end
+    if g._blitz_committed or g._blitz_go or g._blitz_shielded or g._bbk_cover then return nil end
     return sub
   end
   if sub == "aim" then

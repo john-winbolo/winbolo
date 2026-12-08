@@ -212,14 +212,25 @@ do
   lgm.near_tank_idnum = 4
   local tanks = { { id = 4, wx = 108 * 256, wy = 100 * 256 + 128 } }
   -- The pill (105) is nearer than his tank (108). LGM_OWNER_BY_IDNUM off:
-  -- "returning" at once; on (review 2026-12-07): the nearer pill locks.
+  -- "returning" at once; on: "returning" too (review round 2, 2026-12-08:
+  -- his tank is on the same ray beyond the pill, he walks past it).
   local saved_ob = C.LGM_OWNER_BY_IDNUM
   C.LGM_OWNER_BY_IDNUM = false
   local dp, _, why = K.find_dest_pill(h, lgm, { [1] = pill(105, 100) }, tanks, now)
   check("walking toward his tank -> fallback returning", dp == nil and why == "returning", why)
   C.LGM_OWNER_BY_IDNUM = true
   local dpo, _, whyo = K.find_dest_pill(h, lgm, { [1] = pill(105, 100) }, tanks, now)
-  check("owner by idnum: pill nearer than his tank -> lock", dpo and dpo.id == 1, whyo)
+  check("owner by idnum: pill nearer than his tank on the ray -> returning",
+        dpo == nil and whyo == "returning", whyo)
+  -- A damaged live pill before the tank: the same.
+  local dmg = pill(105, 100); dmg.health = 5
+  local dpd, _, whyd = K.find_dest_pill(h, lgm, { [1] = dmg }, tanks, now)
+  check("owner by idnum: damaged pill before his tank -> returning",
+        dpd == nil and whyd == "returning", whyd)
+  -- His tank off the ray (2 tiles to the side): the pill locks.
+  local side = { { id = 4, wx = 108 * 256, wy = 102 * 256 + 128 } }
+  local dps = K.find_dest_pill(h, lgm, { [1] = pill(105, 100) }, side, now)
+  check("owner by idnum: tank off the ray -> the pill locks", dps and dps.id == 1, dps)
   local dpf, _, whyf = K.find_dest_pill(h, lgm, { [1] = pill(110, 100) }, tanks, now)
   check("owner by idnum: pill past his tank -> returning", dpf == nil and whyf == "returning", whyf)
   C.LGM_OWNER_BY_IDNUM = saved_ob

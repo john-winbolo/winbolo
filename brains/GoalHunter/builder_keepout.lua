@@ -29,8 +29,10 @@
 --
 -- Placement scan: a candidate square within the radius of a visible enemy
 -- tank is not a candidate (M.cand_ctx / ctx.rej, the target test only: the
--- tank drives up before the builder leaves). The trip limit there tests the
--- last tile of the walk only (Ctx.rej, review 2026-12-07).
+-- tank drives up before the builder leaves). The scan has no trip limit
+-- (review round 2, 2026-12-08, Andrew: the man walks at most about 1 tile
+-- from the spot and L_max is never under BUILDER_TRIP_MIN_TILES 2, so it
+-- could never refuse; the real send, M.deny, still tests the walk).
 --
 -- No recall: a player brain cannot call the builder back (lgmRecall is a
 -- scenario op only; quick_repair.lua outbound_check says the same), so a
@@ -54,10 +56,14 @@
 -- C.BUILDER_TRIP_ALL_ENEMIES (Andrew, 2026-12-08): L_max for EVERY visible
 -- enemy (each its own P, d, n, d_eff) and the smallest counts; the log's
 -- d_min / n / d_eff / enemy are that strictest enemy's. Off = nearest only.
+-- C.BUILDER_TRIP_REPAIR_BONUS_TILES (Andrew, 2026-12-08): a pill repair
+-- (builder pool row type "topup", job "pool:topup") gets L_max + that many
+-- tiles; an unlimited L_max stays unlimited. Rebuilds, walls, farming and
+-- placements get no bonus. The log line then shows bonus=.
 -- Log (edge-triggered per site, as BUILDER_KEEPOUT):
 --   BUILDER_TRIP_LIMIT t= job= dest=(x,y) L= d_min= n= d_eff= L_max=
---     enemy=pN -> refuse|ok   (ok only under BRAIN_DEBUG_MODE)
--- Pool row reject: trip_limit(...). The scan logs one line, job=place_scan.
+--     [bonus=] enemy=pN -> refuse|ok   (L_max includes the bonus)   (ok only under BRAIN_DEBUG_MODE)
+-- Pool row reject: trip_limit(...).
 -- =========================================================================
 
 local C      = require("constants")
@@ -236,10 +242,8 @@ end
 
 -- C.BUILDER_TRIP_ALL_ENEMIES (Andrew, 2026-12-08): L_max per enemy, the
 -- smallest wins (tie: the nearer enemy). Cover only raises L_max, so an
--- enemy whose no-cover L_max is above the best so far is not counted, and
--- in quick mode one whose no-cover L_max is already >= L (cannot refuse)
--- is not counted either (n 0, as the nearest-only quick exit).
-local function trip_eval_all(list, pills, tx, ty, sx, sy, L2, L, quick)
+-- enemy whose no-cover L_max is above the best so far is not counted.
+local function trip_eval_all(list, pills, tx, ty, sx, sy, L2, L)
   local ct, cmax = C.BUILDER_TRIP_COVER_TILES or 3, C.BUILDER_TRIP_COVER_MAX or 2
   local be, bd, bn, bdeff, blmax
   for i = 1, #list do
@@ -255,7 +259,7 @@ local function trip_eval_all(list, pills, tx, ty, sx, sy, L2, L, quick)
     local d = math.sqrt(d2)
     local lmax = trip_lmax(d)
     local n = 0
-    if lmax ~= math.huge and not (quick and L <= lmax) and not (blmax and lmax > blmax) then
+    if lmax ~= math.huge and not (blmax and lmax > blmax) then
       n = cover_count(pills, e, px, py, d2)
       lmax = trip_lmax(d + ct * math.min(n, cmax))
     end
@@ -270,14 +274,12 @@ end
 
 -- The trip test for the walk (tx, ty) -> (dx, dy) (tiles, floats). Returns
 -- refuse, L, d_min, n, d_eff, L_max, enemy; enemy nil = none seen (allow).
--- quick = the scan: cover is counted only when it could change the answer
--- (n then 0 on an allow).
-local function trip_eval(list, pills, tx, ty, dx, dy, quick)
+local function trip_eval(list, pills, tx, ty, dx, dy)
   local sx, sy = dx - tx, dy - ty
   local L2 = sx * sx + sy * sy
   local L = math.sqrt(L2)
   if C.BUILDER_TRIP_ALL_ENEMIES then
-    return trip_eval_all(list, pills, tx, ty, sx, sy, L2, L, quick)
+    return trip_eval_all(list, pills, tx, ty, sx, sy, L2, L)
   end
   local best, bd2, bpx, bpy
   for i = 1, #list do
@@ -295,7 +297,6 @@ local function trip_eval(list, pills, tx, ty, dx, dy, quick)
   if not best then return false, L end
   local d_min = math.sqrt(bd2)
   local l0 = trip_lmax(d_min)
-  if quick and L <= l0 then return false, L, d_min, 0, d_min, l0, best end
   local n = 0
   if l0 ~= math.huge then
     n = cover_count(pills, best, bpx, bpy, bd2)
@@ -307,17 +308,31 @@ end
 
 -- The trip test for a send to square (mx, my). nil = knob off, no tank
 -- position or no enemy seen; else { trip = true, refuse, L, d_min, n,
--- d_eff, L_max, e }.
-function M.trip(state, info, mx, my)
+-- d_eff, L_max, e, bonus }. bonus (tiles, optional) is added to L_max (the
+-- repair bonus; see M.job_bonus).
+function M.trip(state, info, mx, my, bonus)
   if not C.BUILDER_TRIP_LIMIT or not mx or not my then return nil end
   if not (info and info.tankx and info.tanky) then return nil end
   local list = M.enemies(state, info)
   if not list then return nil end
   local refuse, L, d_min, n, d_eff, L_max, e =
-    trip_eval(list, cover_pills(state), info.tankx / 256, info.tanky / 256, mx + 0.5, my + 0.5, false)
+    trip_eval(list, cover_pills(state), info.tankx / 256, info.tanky / 256, mx + 0.5, my + 0.5)
   if not e then return nil end
+  if bonus and bonus > 0 then
+    L_max = L_max + bonus          -- math.huge stays math.huge
+    refuse = L > L_max
+  else
+    bonus = nil
+  end
   return { trip = true, refuse = refuse, L = L, d_min = d_min, n = n,
-           d_eff = d_eff, L_max = L_max, e = e }
+           d_eff = d_eff, L_max = L_max, e = e, bonus = bonus }
+end
+
+-- The trip bonus for a send site: C.BUILDER_TRIP_REPAIR_BONUS_TILES for a
+-- pill repair (the pool's topup row, job "pool:topup"), else 0.
+function M.job_bonus(job)
+  if job == "pool:topup" then return C.BUILDER_TRIP_REPAIR_BONUS_TILES or 0 end
+  return 0
 end
 
 -- One BUILDER_TRIP_LIMIT line, edge-triggered per site and destination like
@@ -329,8 +344,9 @@ function M.trip_log(state, now, job, mx, my, th, extra, key_ov)
   local sub = key_ov and "*" or (my * 256 + mx)
   if not edge(state, "_btl_log", site, sub, key, now) then return end
   print2(string.format(
-    "BUILDER_TRIP_LIMIT t=%d job=%s dest=(%d,%d) L=%.1f d_min=%.1f n=%d d_eff=%.1f L_max=%.1f enemy=p%s -> %s%s",
+    "BUILDER_TRIP_LIMIT t=%d job=%s dest=(%d,%d) L=%.1f d_min=%.1f n=%d d_eff=%.1f L_max=%.1f%s enemy=p%s -> %s%s",
     now or 0, site, mx, my, th.L, th.d_min, th.n, th.d_eff, th.L_max,
+    th.bonus and string.format(" bonus=%g", th.bonus) or "",
     tostring(th.e.pn), verdict, extra and (" " .. extra) or ""))
 end
 
@@ -345,7 +361,7 @@ function M.deny(state, info, now, job, mx, my)
     M.log(state, now or 0, job, mx, my, hit, "deny")
     return true, hit
   end
-  local th = M.trip(state, info, mx, my)
+  local th = M.trip(state, info, mx, my, M.job_bonus(job))
   if not th then return false end
   if th.refuse then
     M.trip_log(state, now or 0, job, mx, my, th)
@@ -376,8 +392,9 @@ function M.pool_deny(state, info, now, row)
   local no, hit = M.deny(state, info, now, "pool:" .. tostring(row.type), row.mx, row.my)
   if not no then return false end
   if hit.trip then
-    row.reject = string.format("trip_limit(p%s L=%.1f L_max=%.1f d_min=%.1f n=%d)",
-                               tostring(hit.e.pn), hit.L, hit.L_max, hit.d_min, hit.n)
+    row.reject = string.format("trip_limit(p%s L=%.1f L_max=%.1f d_min=%.1f n=%d%s)",
+                               tostring(hit.e.pn), hit.L, hit.L_max, hit.d_min, hit.n,
+                               hit.bonus and string.format(" bonus=%g", hit.bonus) or "")
     row.reject_key = "trip_limit:p" .. tostring(hit.e.pn)
     return true
   end
@@ -399,54 +416,23 @@ function Ctx.rej(ctx, cx, cy)
     if not ctx.first then ctx.first = { x = cx, y = cy, hit = { e = e, dist = d, on = "target" } } end
     return true
   end
-  -- C.BUILDER_TRIP_LIMIT: a place job drives the tank to the spot and the
-  -- man walks out about 1 tile (builder.lua sends at pdist <= 1). So the
-  -- walk is the segment from the point 1 tile from the square's centre
-  -- toward our tank, to the centre (L about 1; shorter when the tank is
-  -- nearer). The real send (M.deny) still tests the walk from where the
-  -- tank is then (review 2026-12-07).
-  if not ctx.tx then return false end
-  local ccx, ccy = cx + 0.5, cy + 0.5
-  local vx, vy = ctx.tx - ccx, ctx.ty - ccy
-  local vl = math.sqrt(vx * vx + vy * vy)
-  local sx, sy = ctx.tx, ctx.ty
-  if vl > 1 then sx, sy = ccx + vx / vl, ccy + vy / vl end
-  local refuse, L, d_min, n, d_eff, L_max, te =
-    trip_eval(ctx.list, ctx.pills, sx, sy, ccx, ccy, true)
-  if not refuse then return false end
-  ctx.tn = ctx.tn + 1
-  if not ctx.tfirst then
-    ctx.tfirst = { x = cx, y = cy, th = { trip = true, refuse = true, L = L, d_min = d_min,
-                                          n = n, d_eff = d_eff, L_max = L_max, e = te } }
-  end
-  return true
+  return false
 end
 
 function M.cand_ctx(state, info)
   local list = M.enemies(state, info)
   if not list then return nil end
-  local ctx = setmetatable({ list = list, n = 0, tn = 0 }, Ctx)
-  if C.BUILDER_TRIP_LIMIT and info and info.tankx and info.tanky then
-    ctx.tx, ctx.ty = info.tankx / 256, info.tanky / 256
-    ctx.pills = cover_pills(state)
-  end
-  return ctx
+  return setmetatable({ list = list, n = 0 }, Ctx)
 end
 
 -- After the scan: one reject_cand line (edge-triggered) naming the first
--- rejected square and how many were rejected; the same for the trip limit
--- (one BUILDER_TRIP_LIMIT job=place_scan line, cands=).
+-- rejected square and how many were rejected.
 function M.log_cands(state, ctx, now)
   if not ctx then return end
   if ctx.n > 0 and ctx.first then
     local f = ctx.first
     M.log(state, now or 0, "place_scan", f.x, f.y, f.hit, "reject_cand",
           string.format("n=%d", ctx.n), "p" .. tostring(f.hit.e.pn))
-  end
-  if (ctx.tn or 0) > 0 and ctx.tfirst then
-    local f = ctx.tfirst
-    M.trip_log(state, now or 0, "place_scan", f.x, f.y, f.th,
-               string.format("cands=%d", ctx.tn), "p" .. tostring(f.th.e.pn))
   end
 end
 

@@ -1849,6 +1849,13 @@ M.BUILDER_TRIP_COVER_DEG = 30          -- Andrew 2026-12-07: max angle at P betw
 -- smallest (strictest) counts; the log names that enemy. false = only the
 -- enemy nearest the walk (the 2026-12-07 rule). KEEL / MAST: false.
 M.BUILDER_TRIP_ALL_ENEMIES = true      -- Andrew 2026-12-08
+-- BUILDER_TRIP_REPAIR_BONUS_TILES (Andrew, 2026-12-08): a pill repair (the
+-- builder pool's topup row: our or an allied damaged, live pill) may walk
+-- this many tiles more than L_max (the strictest enemy's with
+-- BUILDER_TRIP_ALL_ENEMIES); no limit stays no limit. Not for a rebuild of
+-- a dead pill, walls, farming or placements. Under BUILDER_TRIP_LIMIT (no
+-- knob of its own). Log: bonus= on the BUILDER_TRIP_LIMIT line.
+M.BUILDER_TRIP_REPAIR_BONUS_TILES = 3  -- Andrew 2026-12-08
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -6991,9 +6998,10 @@ M.BLITZ_MIN_READY_TO_CHARGE = 2  -- (used with BLITZ_ABORT_BUILD_ON_READY) DEFAU
 -- or the centre within SQUAD_BLITZ_AIM_TOL). The build starts when the last
 -- member's ETA <= man walk + LGM_BUILD_TIME (last ourselves = on arrival).
 -- The square goes out as "/info bbk <pill> <mx> <my> <st>"; allies re-aim
--- around it. The commander holds GO while a blocker is planned or building,
--- up to BLITZ_BLOCKER_TIMEOUT_TICKS, then charges as today. With the
--- blocker up, the member fires from cover (goal._blitz_shielded).
+-- around it. The commander holds GO while a blocker is starting or building
+-- (or planned and still buildable in the time left), up to
+-- BLITZ_BLOCKER_TIMEOUT_TICKS, then charges as today. With the blocker up,
+-- the member fires from cover (goal._bbk_cover).
 -- BLITZ_ABORT_BUILD_ON_READY does not touch this build (it acts only in
 -- build_walls). blitz_blocker.lua. Log: BLITZ_BLOCKER. Off (MAST, KEEL) =
 -- none of this runs: no state, no logs, no messages.

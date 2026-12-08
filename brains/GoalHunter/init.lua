@@ -10627,6 +10627,12 @@ function Brain.think(info)
     opt(string.format("  builder_pool.update done %.2f ms",
       (t_build_pool - t_build_setmode) / 1000))
   end
+  -- C.BLITZ_BLOCKER_PILL (review round 2, 2026-12-08): keep the builder
+  -- counters a PBOX command bumps, so the blocker's pill reserve can put
+  -- them back when it holds that command back (blitz_blocker.lua).
+  if C.BLITZ_BLOCKER_PILL then
+    require("blitz_blocker").pre_decide(state, now)
+  end
   local build_cmd = builder.decide(state, world, info, now)
   -- FOCUS_SPIKE_ALL_AGGRO: while a plan is active every carried pill is for
   -- the spike. A new pill goes only on this bot's picked spike spot; a repair
@@ -12204,17 +12210,27 @@ function Brain.think(info)
     -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): our blocker pill square
     -- (bbk "<pill> <mx> <my> <st>", st p/b/d), same shape as bwl: on change
     -- + slow heartbeat; empty payload clears it on receivers.
+    -- Review round 2 (2026-12-08): a change (a new state or the clear) goes
+    -- out 3 more times, 5 ticks apart, so a lost message does not leave an
+    -- ally on the old state until the 300-tick heartbeat.
     if C.BLITZ_BLOCKER_PILL then
       local _bbk = require("blitz_blocker").tx_payload(state)
-      if _bbk ~= state._last_bbk_sent
-         or (_bbk and (now - (state._last_bbk_tick or -100000)) >= 300) then
-        local msg = _bbk and ("/info bbk " .. _bbk)
-                    or (state._last_bbk_sent and "/info bbk")
-        if msg and try_send(msg, 0) then
-          state._last_bbk_sent = _bbk
-          state._last_bbk_tick = now
-          print2(string.format("BLITZ_TX bbk t=%d %s", now, msg))
+      local msg
+      if _bbk ~= state._last_bbk_sent then
+        msg = _bbk and ("/info bbk " .. _bbk) or (state._last_bbk_sent and "/info bbk")
+      elseif (_bbk and (now - (state._last_bbk_tick or -100000)) >= 300)
+          or ((state._bbk_resend or 0) > 0 and now - (state._last_bbk_tick or 0) >= 5) then
+        msg = _bbk and ("/info bbk " .. _bbk) or "/info bbk"
+      end
+      if msg and try_send(msg, 0) then
+        if _bbk ~= state._last_bbk_sent then
+          state._bbk_resend = 3
+        elseif (state._bbk_resend or 0) > 0 then
+          state._bbk_resend = state._bbk_resend - 1
         end
+        state._last_bbk_sent = _bbk
+        state._last_bbk_tick = now
+        print2(string.format("BLITZ_TX bbk t=%d %s", now, msg))
       end
     end
 
