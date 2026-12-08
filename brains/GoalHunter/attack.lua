@@ -4202,7 +4202,8 @@ local function reset_to_plan_position(state, goal)
   -- old spot (planned, building, built or cancelled) is cleared, so a fresh
   -- plan can start at the new standoff while we still carry a pill. A pill
   -- already built at the old spot stays where it is. The GO-hold budget
-  -- stays per take (blitz_blocker.on_replan).
+  -- stays per take (blitz_blocker.on_replan). Waste fix 2026-12-08: a
+  -- blocker whose build order is out (the man cannot be recalled) is kept.
   if C.BLITZ_BLOCKER_PILL then
     require("blitz_blocker").on_replan(goal, state.tick)
   end

@@ -1243,5 +1243,44 @@ do
   check("knob off: PP hold (as before)", g3._pp_hold_since ~= nil)
 end
 
+print("12d. a replan keeps a blocker whose build order is out")
+do
+  local K = 104 * 256 + 103
+  -- build: kept, followed to built in plan_position, cover + own square.
+  local state, goal, info = setup_take()
+  local world = new_world()
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "build", sent_tick = 990, out_tick = 991, pid = PID }
+  goal._bbk_ally_key = "1:96,103"
+  info.man_status = C.LGM_MOVING
+  BB.on_replan(goal, 1000)
+  check("build: record kept", goal._bbk and goal._bbk.phase == "build")
+  check("build: ally re-aim key reset", goal._bbk_ally_key == nil)
+  check("build: still broadcast 'b'", BB.tx_payload(state) == "5 103 104 b", BB.tx_payload(state))
+  check("build: own square for the GO margin", BB.own_square_key(goal) == K)
+  goal.substate = "plan_position"
+  local p = { id = 9, mx = 103, my = 104, owner = "friendly", health = 15 }
+  world.pills[9] = p
+  world.pill_at[K] = { { id = 9, pill = p } }
+  BB.pre_decide(state, world, info, 1010)
+  check("build: built in plan_position", goal._bbk.phase == "built", goal._bbk.phase)
+  check("build: our cover", goal._bbk_cover == true)
+  check("built: own square", BB.own_square_key(goal) == K)
+  -- start with the order out: kept, turns to build once the man is out.
+  local s2, g2, i2 = setup_take()
+  g2._bbk = { pn = 0, mx = 103, my = 104, phase = "start", sent_tick = 999, pid = PID }
+  BB.on_replan(g2, 1000)
+  check("start, order out: kept", g2._bbk and g2._bbk.phase == "start")
+  g2.substate = "plan_position"
+  i2.man_status = C.LGM_MOVING
+  BB.pre_decide(s2, new_world(), i2, 1001)
+  check("start, man out: build in plan_position", g2._bbk.phase == "build", g2._bbk.phase)
+  -- start not yet sent, plan, built: dropped as before.
+  for _, ph in ipairs({ "start", "plan", "built", "cancel" }) do
+    local g = { _bbk = { pn = 0, mx = 103, my = 104, phase = ph, pid = PID }, _bbk_cover = (ph == "built") or nil }
+    BB.on_replan(g, 1000)
+    check(ph .. " (no order out): dropped", g._bbk == nil and g._bbk_cover == nil)
+  end
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

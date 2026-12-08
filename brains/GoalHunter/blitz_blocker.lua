@@ -690,6 +690,15 @@ end
 function M.pre_decide(state, world, info, now)
   local g = state.goal
   local bk = g and g.kind == "attack_pill" and g._blitz and g._bbk
+  -- Waste fix 2026-12-08: a start whose order went out, kept over a replan
+  -- (M.on_replan), turns to build here too: M.update does not run in
+  -- plan_position.
+  if bk and bk.phase == "start" and bk.sent_tick and info
+     and info.man_status ~= C.LGM_INTANK and info.man_status ~= C.LGM_DEAD then
+    bk.phase = "build"
+    bk.out_tick = now
+    log(state, bk, now, "wait", "building")
+  end
   if bk and bk.phase == "build" and world and info then
     M.follow_build(state, world, info, g, now)
   end
@@ -882,8 +891,20 @@ end
 -- _bbk_hold_since and _bbk_hold_over are kept, so a second blocker never
 -- adds a second C.BLITZ_BLOCKER_TIMEOUT_TICKS hold (hold_left reads the
 -- time already held, 0 once the hold is over).
+-- Waste fix 2026-12-08 (arena A take 1, t=336): a record whose build order
+-- is out (build, or start with sent_tick) is KEPT. The brain cannot recall
+-- the man, so the pill goes up anyway; dropped, it went up unknown to us
+-- (no bbk broadcast, no cover, our new spot rejected on it). Kept, it is
+-- followed to built (pre_decide / follow_build) and stays our cover and our
+-- own square for the GO margin and the commander's test. A start not yet
+-- sent (no pill coming) is dropped as before.
 function M.on_replan(goal, now)
   local bk = goal._bbk
+  if bk and bk.mx and (bk.phase == "build" or (bk.phase == "start" and bk.sent_tick)) then
+    log({ _bbk_pn = bk.pn }, bk, now or 0, "wait", "replan keep " .. bk.phase)
+    goal._bbk_ally_key = nil
+    return
+  end
   if bk and bk.mx and (bk.phase == "build" or bk.phase == "built") then
     -- Arena fix 2026-12-08 (bug 2): log it, so a pill that goes up after
     -- the replan is not left unexplained.
