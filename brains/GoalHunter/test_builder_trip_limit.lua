@@ -12,8 +12,8 @@
 --   7. knob off: allow, no log.
 --   8. send_refused: refused + bail; pill_place / _place_forced exempt.
 --   9. pool row reject trip_limit(...).
---  10. placement scan ctx: the last tile of the walk (L <= 1); one
---      job=place_scan line. 10b. log edge per job + destination.
+--  10. placement scan ctx: no trip limit (review round 2, 2026-12-08);
+--      the real send still tests the walk. 10b. log edge per job + dest.
 --  11. ok lines only under BRAIN_DEBUG_MODE; keep-out still wins first.
 --  12. BUILDER_TRIP_ALL_ENEMIES (2026-12-08): the strictest L_max of all
 --      enemies counts; off = the nearest enemy only.
@@ -257,38 +257,28 @@ do
 end
 
 -- ── 10. placement scan ctx ───────────────────────────────────────────────
--- Review 2026-12-07: a place job drives the tank to the spot and the man
--- walks about 1 tile, so the scan tests the segment from 1 tile short of
--- the square (toward our tank) to its centre, L <= 1. At MIN_TILES 2 no
--- scan square is refused by the trip limit; MIN_TILES 0 shows the geometry.
+-- Review round 2 (2026-12-08, Andrew): the scan's 1-tile walk could never
+-- pass L_max (never under MIN_TILES 2), so the scan has no trip limit now.
+-- Even at MIN_TILES 0 no scan square is refused by it; the keep-out target
+-- test still runs, and the real send (M.deny) still tests the walk.
 print("10. placement scan")
 do
   LOG = {}
   local st = tstate({ { 1, 101, 136 } })
   local ctx = BKO.cand_ctx(st, tinfo())
-  check("MIN 2: 3-tile square kept (L 1 <= 2)", ctx:rej(103, 128) == false)
+  check("MIN 2: 3-tile square kept", ctx:rej(103, 128) == false)
   check("MIN 2: 20-tile square kept", ctx:rej(120, 128) == false)
-  check("MIN 2: no trip rejects", ctx.n == 0 and ctx.tn == 0, ctx.tn)
+  check("MIN 2: no rejects", ctx.n == 0, ctx.n)
   local saved_min = C.BUILDER_TRIP_MIN_TILES
   C.BUILDER_TRIP_MIN_TILES = 0
-  -- (103,128): last tile (102.5..103.5, 128.5); enemy (101.5,136.5):
-  -- d_min = sqrt(1 + 64) = 8.06, L_max = 0.67 * 1.06 + 0.16 = 0.87 < L 1.
-  -- (120,128): d_min = sqrt(18^2 + 8^2) = 19.7: allowed (the old walk from
-  -- our tank passed 8 from the enemy and was refused).
   local c2 = BKO.cand_ctx(st, tinfo())
-  check("MIN 0: square 8.06 from the enemy rejected", c2:rej(103, 128) == true)
-  check("MIN 0: L of the scan walk = 1", c2.tfirst and near(c2.tfirst.th.L, 1), c2.tfirst and c2.tfirst.th.L)
-  check("MIN 0: d_min 8.06", c2.tfirst and math.abs(c2.tfirst.th.d_min - math.sqrt(65)) < 1e-6,
-        c2.tfirst and c2.tfirst.th.d_min)
-  check("MIN 0: far square kept (walk from the tank not tested)", c2:rej(120, 128) == false)
-  check("MIN 0: our own square kept (L 0)", c2:rej(100, 128) == false)
-  check("MIN 0: one trip reject", c2.n == 0 and c2.tn == 1, c2.tn)
+  check("MIN 0: square 8.06 from the enemy kept (no scan trip limit)", c2:rej(103, 128) == false)
+  check("MIN 0: no trip fields on the ctx", c2.tn == nil and c2.tfirst == nil)
+  check("MIN 0: no rejects", c2.n == 0, c2.n)
   BKO.log_cands(st, c2, NOW)
-  check("one place_scan line",
-        logged("^BUILDER_TRIP_LIMIT t=5000 job=place_scan dest=%(103,128%) L=1.0 .*%-> refuse cands=1$") ~= nil,
-        logged("BUILDER_TRIP_LIMIT"))
-  check("no BUILDER_KEEPOUT line", logged("BUILDER_KEEPOUT") == nil)
+  check("no place_scan line", logged("place_scan") == nil, logged("place_scan"))
   C.BUILDER_TRIP_MIN_TILES = saved_min
+  check("keep-out target test still rejects", c2:rej(101, 134) == true and c2.n == 1, c2.n)
   -- The real send (M.deny) still tests the walk from our tank.
   check("send to (120,128) still refused", BKO.deny(st, tinfo(), NOW, "place_pill", 120, 128) == true)
 end
@@ -378,14 +368,6 @@ do
         logged("^BUILDER_TRIP_LIMIT") ==
         "BUILDER_TRIP_LIMIT t=5000 job=farm dest=(104,128) L=4.0 d_min=9.0 n=0 d_eff=9.0 L_max=2.0 enemy=p2 -> refuse",
         logged("^BUILDER_TRIP_LIMIT"))
-  -- The scan (quick mode) refuses too (MIN 0, so the 1-tile scan walk counts).
-  local saved_min = C.BUILDER_TRIP_MIN_TILES
-  C.BUILDER_TRIP_MIN_TILES = 0
-  local ctx = BKO.cand_ctx(two(), tinfo())
-  check("on: scan square (110,119) refused by p2 (d 7)",
-        ctx:rej(110, 119) == true and ctx.tfirst and ctx.tfirst.th.e.pn == 2,
-        ctx.tfirst and ctx.tfirst.th.e.pn)
-  C.BUILDER_TRIP_MIN_TILES = saved_min
   C.BUILDER_TRIP_ALL_ENEMIES = false
   LOG = {}
   local r0 = BKO.trip(two(), tinfo(), 104, 128)
