@@ -746,10 +746,10 @@ function M.update(state, world, info)
         _ent.pursuit = h and h.pursuit or nil
         if BRAIN_DEBUG_MODE and tier == "return_pursuit" and _ent.pursuit then
           local ps = _ent.pursuit
-          print2(string.format("LGM_PURSUIT t=%d lgm=%s tank=%s T=%d end=(%d,%d) enters=%s",
+          print2(string.format("LGM_PURSUIT t=%d lgm=%s tank=%s T=%d end=(%d,%d) enters=%s moving=%d",
             now, tostring(_ent.idnum), tostring(ps.tank), ps.T or 0,
             math.floor(ps.ex + 0.5), math.floor(ps.ey + 0.5),
-            ps.enters and ("true@" .. tostring(ps.enter_k)) or "false"))
+            ps.enters and ("true@" .. tostring(ps.enter_k)) or "false", ps.moving or 0))
         end
         -- LGM_DEST_HOLD_FIRE: the fire gates hold the trigger on this flag.
         -- Only predict_aim's hold branch sets tier dest_pill_hold, so the

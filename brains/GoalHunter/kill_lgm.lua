@@ -1052,23 +1052,35 @@ end
 -- velocity in wu per brain tick while it is visible: perception's measured
 -- tank velocity (enemy_tanks[].vx/vy), else the step from the position seen
 -- last tick (now - 1), else 0. nil while the tank is not visible.
+-- C.LGM_PURSUIT_ENTER_MOVING_TICKS (2026-12-07, Andrew): also h.owner_moving,
+-- the brain ticks in a row his tank was seen with a measured speed of at
+-- least OWNER_MOVING_WU wu per brain tick (seen on the tick before, too).
+-- 0 when it is slower, not seen, or seen after a gap.
+local OWNER_MOVING_WU = 1  -- wu per brain tick: "moving" (no tank threshold existed)
+M.OWNER_MOVING_WU = OWNER_MOVING_WU
 function M.note_owner_pos(h, lgm, tanks, now)
   if not h then return end
   local id = lgm and lgm.near_tank_idnum
   if id ~= nil and h.owner_id ~= id then
     h.owner_id, h.owner_wx, h.owner_wy, h.owner_src = id, nil, nil, nil
-    h.owner_tick = nil
+    h.owner_tick, h.owner_moving = nil, 0
   end
   if id ~= nil and tanks then
     for _, t in ipairs(tanks) do
       if t.id == id and t.wx and t.wy then
+        local seen_last = now and h.owner_src == "tank" and h.owner_tick == now - 1
         local vx, vy = t.vx, t.vy
         if vx == nil or vy == nil then
-          if now and h.owner_src == "tank" and h.owner_tick == now - 1 and h.owner_wx then
+          if seen_last and h.owner_wx then
             vx, vy = t.wx - h.owner_wx, t.wy - h.owner_wy
           else
             vx, vy = 0, 0
           end
+        end
+        if vx * vx + vy * vy >= OWNER_MOVING_WU * OWNER_MOVING_WU then
+          h.owner_moving = (seen_last and (h.owner_moving or 0) or 0) + 1
+        else
+          h.owner_moving = 0
         end
         h.owner_wx, h.owner_wy, h.owner_src = t.wx, t.wy, "tank"
         h.owner_vx, h.owner_vy, h.owner_tick = vx, vy, now
@@ -1076,7 +1088,7 @@ function M.note_owner_pos(h, lgm, tanks, now)
       end
     end
   end
-  h.owner_vx, h.owner_vy = nil, nil
+  h.owner_vx, h.owner_vy, h.owner_moving = nil, nil, 0
   if h.owner_wx then h.owner_src = "tank_last" end
 end
 
@@ -1573,7 +1585,21 @@ function M.return_pursuit_state(lgm, h)
   local mvy = h.v_ema_y or lgm.v_ema_y or 0.0
   return { tx = h.owner_wx + 0.0, ty = h.owner_wy + 0.0,
            tvx = (h.owner_vx or 0) + 0.0, tvy = (h.owner_vy or 0) + 0.0,
-           fb = math.sqrt(mvx * mvx + mvy * mvy), tank = h.owner_id }
+           fb = math.sqrt(mvx * mvx + mvy * mvy), tank = h.owner_id,
+           moving = h.owner_moving or 0 }
+end
+
+-- C.LGM_PURSUIT_ENTER_MOVING_TICKS (2026-12-07, Andrew): may a predicted
+-- entry (the fire check's enters, from this ps or from lead_for_T) hold the
+-- shot? Only when his tank has been moving for at least that many brain
+-- ticks in a row (ps.moving, note_owner_pos). A tank that just set off from
+-- rest has a measured velocity near 0, so the sim walks him into a tank
+-- that is really driving away (try2: hold every tick, walk home 108 ticks,
+-- no shot). Otherwise the entry is ignored: the shot is checked as normal,
+-- at the same pursuit aim point.
+function M.pursuit_entry_holds(ps)
+  if not ps then return false end
+  return (ps.moving or 0) >= C.LGM_PURSUIT_ENTER_MOVING_TICKS
 end
 
 -- Walk him `steps` brain ticks. Returns end_wx, end_wy, enters (bool),
