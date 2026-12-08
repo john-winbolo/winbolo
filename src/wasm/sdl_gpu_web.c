@@ -74,6 +74,11 @@
  *   (sdl_gpu_web_internal.h). Made at once, a pipeline of a
  *   large shader holds up the browser's GPU work for the
  *   whole page, the 2D canvas too, for as long as it takes.
+ *   A second property of the web's own hands them over one
+ *   at a time, for a browser that builds them all on the
+ *   one thread its WebGL needs too. Each shader handed
+ *   over and each pipeline asked for and come is a line on
+ *   the console with the time, on such a device.
  *
  *   Waits (SDL_WaitForGPUFences, SDL_WaitForGPUIdle) let
  *   the browser run through Asyncify until the GPU's answer
@@ -92,6 +97,10 @@
 
 #include <SDL3/SDL.h>
 #include <emscripten.h>
+#include <emscripten/eventloop.h>
+#include <emscripten/html5.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <webgpu/webgpu.h>
 
 #include "sdl_gpu_web_internal.h"
@@ -186,6 +195,7 @@ struct SDL_GPUDevice {
   bool compressionBC;
   bool rg11b10Renderable;
   bool pipelinesInBackground;
+  bool pipelinesOneAtATime;
   WGPULimits limits;
 };
 
@@ -260,9 +270,27 @@ struct SDL_GPUGraphicsPipeline {
   ErrorCell *error;
   bool waiting;   /* being made in the background */
   bool released;  /* released while waiting: freed when it comes */
-  double askedAt; /* page time it was asked for, ms */
+  double askedAt; /* page time it was handed to the browser, ms */
   int number;     /* in the order asked for, from 1 */
+  bool oneAtATime; /* handed over one at a time */
+  struct PipelineAsk *ask;               /* kept until handed over */
+  struct SDL_GPUGraphicsPipeline *later; /* the next kept one */
 };
+
+/* A pipeline's description kept until it is handed to the browser
+   (WEBSDL_PROP_GPU_DEVICE_CREATE_PIPELINES_ONE_AT_A_TIME_BOOLEAN), holding
+   everything it points to. */
+typedef struct PipelineAsk {
+  WGPUDevice device;
+  WGPURenderPipelineDescriptor desc;
+  WGPUVertexBufferLayout buffers[8];
+  WGPUVertexAttribute attrs[16];
+  WGPUColorTargetState targets[WEBSDL_MAX_TARGETS];
+  WGPUBlendState blends[WEBSDL_MAX_TARGETS];
+  WGPUFragmentState fragment;
+  WGPUDepthStencilState depth;
+  char *vertexEntry, *fragmentEntry, *label;
+} PipelineAsk;
 
 /* The pipelines made in the background on every device, for
    webSdlGpuBackgroundPipelines. */
@@ -656,6 +684,10 @@ SDL_GPUDevice *SDL_CreateGPUDeviceWithProperties(SDL_PropertiesID props) {
                                     true);
   d->pipelinesInBackground = SDL_GetBooleanProperty(
       props, WEBSDL_PROP_GPU_DEVICE_CREATE_PIPELINES_IN_BACKGROUND_BOOLEAN, false);
+  d->pipelinesOneAtATime =
+      d->pipelinesInBackground &&
+      SDL_GetBooleanProperty(props, WEBSDL_PROP_GPU_DEVICE_CREATE_PIPELINES_ONE_AT_A_TIME_BOOLEAN,
+                             false);
   d->nextSerial = 1;
   d->float32Filterable =
       wgpuDeviceHasFeature(d->device, WGPUFeatureName_Float32Filterable);
@@ -1491,6 +1523,45 @@ static WGPUBindGroupLayout makeSlotLayout(SDL_GPUDevice *d, const SlotDecl *slot
   return wgpuDeviceCreateBindGroupLayout(d->device, &desc);
 }
 
+/* A line on the browser's console with the page time, for the stages of
+   making shaders and pipelines on a device that makes its pipelines in the
+   background: where a hand tester's wait goes. */
+static void timing(const char *fmt, ...) {
+  char line[256];
+  va_list ap;
+  va_start(ap, fmt);
+  SDL_vsnprintf(line, sizeof line, fmt, ap);
+  va_end(ap);
+  printf("sdl_gpu_web: at %.0f ms: %s\n", emscripten_performance_now(), line);
+}
+
+typedef struct ShaderTiming {
+  int number;
+  double handedAt;
+} ShaderTiming;
+
+static int s_shadersHanded;
+
+/* The browser's answer about a shader handed over: it has read the WGSL
+   by now. Asking never waits. */
+static void shaderReady(WGPUCompilationInfoRequestStatus status,
+                        const WGPUCompilationInfo *info, void *u1, void *u2) {
+  ShaderTiming *t = u1;
+  (void)u2;
+  if (t == NULL) return;
+  int errors = 0;
+  size_t count = info != NULL ? info->messageCount : 0;
+  for (size_t i = 0; i < count; i++) {
+    if (info->messages[i].type == WGPUCompilationMessageType_Error) errors++;
+  }
+  timing("shader %d read by the browser %.0f ms after it was handed over%s (%d errors, "
+         "%d other messages)",
+         t->number, emscripten_get_now() - t->handedAt,
+         status == WGPUCompilationInfoRequestStatus_Success ? "" : ", no answer", errors,
+         (int)count - errors);
+  SDL_free(t);
+}
+
 SDL_GPUShader *SDL_CreateGPUShader(SDL_GPUDevice *device,
                                    const SDL_GPUShaderCreateInfo *createinfo) {
   if (device == NULL || createinfo == NULL) {
@@ -1547,9 +1618,25 @@ SDL_GPUShader *SDL_CreateGPUShader(SDL_GPUDevice *device,
   desc.label = sv(SDL_GetStringProperty(createinfo->props,
                                         SDL_PROP_GPU_SHADER_CREATE_NAME_STRING, NULL));
   s->error = cellNew("shader");
+  double began = emscripten_get_now();
   scopeBegin(device);
   s->module = wgpuDeviceCreateShaderModule(device->device, &desc);
   scopeEnd(device, s->error);
+  if (s->module != NULL && device->pipelinesInBackground) {
+    ShaderTiming *t = SDL_malloc(sizeof *t);
+    if (t != NULL) {
+      t->number = ++s_shadersHanded;
+      t->handedAt = emscripten_get_now();
+      timing("shader %d (%s, %u KB of WGSL) handed to the browser in %.1f ms", t->number,
+             s->stage == SDL_GPU_SHADERSTAGE_VERTEX ? "vertex" : "fragment",
+             (unsigned)(wgsl.code.length / 1024), t->handedAt - began);
+      WGPUCompilationInfoCallbackInfo cb = WGPU_COMPILATION_INFO_CALLBACK_INFO_INIT;
+      cb.mode = WGPUCallbackMode_AllowSpontaneous;
+      cb.callback = shaderReady;
+      cb.userdata1 = t;
+      wgpuShaderModuleGetCompilationInfo(s->module, cb);
+    }
+  }
   if (s->module == NULL) {
     if (s->layout) wgpuBindGroupLayoutRelease(s->layout);
     cellDrop(s->error);
@@ -1670,6 +1757,135 @@ static void freePipeline(SDL_GPUGraphicsPipeline *p) {
   SDL_free(p);
 }
 
+/* The pipelines kept to be handed over one at a time, in the order they
+   were made; whether one is with the browser, and whether the next is
+   already due. */
+static SDL_GPUGraphicsPipeline *s_laterFirst, *s_laterLast;
+static bool s_oneWithBrowser, s_nextDue;
+
+#define WEBSDL_ONE_AT_A_TIME_GAP_MS 16.0 /* between one coming and the next asked for: a frame */
+
+static void pipelineMade(WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline pipeline,
+                         WGPUStringView message, void *u1, void *u2);
+
+static void askFree(PipelineAsk *a) {
+  if (a == NULL) return;
+  if (a->desc.layout) wgpuPipelineLayoutRelease(a->desc.layout);
+  if (a->desc.vertex.module) wgpuShaderModuleRelease(a->desc.vertex.module);
+  if (a->fragment.module) wgpuShaderModuleRelease(a->fragment.module);
+  if (a->device) wgpuDeviceRelease(a->device);
+  SDL_free(a->vertexEntry);
+  SDL_free(a->fragmentEntry);
+  SDL_free(a->label);
+  SDL_free(a);
+}
+
+/* Hands p's pipeline to the browser to build in the background. */
+static void askBrowser(SDL_GPUGraphicsPipeline *p, WGPUDevice device,
+                       const WGPURenderPipelineDescriptor *desc) {
+  WGPUCreateRenderPipelineAsyncCallbackInfo made =
+      WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+  made.mode = WGPUCallbackMode_AllowSpontaneous;
+  made.callback = pipelineMade;
+  made.userdata1 = p;
+  p->askedAt = emscripten_get_now();
+  timing("pipeline %d handed to the browser (%d of %d still to come)", p->number,
+         s_background.waiting, s_background.asked);
+  wgpuDeviceCreateRenderPipelineAsync(device, desc, made);
+}
+
+/* The next kept pipeline to the browser, a released one let go of instead. */
+static void askNextLater(void *unused) {
+  (void)unused;
+  s_nextDue = false;
+  while (s_laterFirst != NULL && !s_oneWithBrowser) {
+    SDL_GPUGraphicsPipeline *p = s_laterFirst;
+    s_laterFirst = p->later;
+    if (s_laterFirst == NULL) s_laterLast = NULL;
+    p->later = NULL;
+    PipelineAsk *a = p->ask;
+    p->ask = NULL;
+    if (p->released) {
+      /* Nobody wants it now: never built. */
+      s_background.waiting--;
+      askFree(a);
+      freePipeline(p);
+      continue;
+    }
+    s_oneWithBrowser = true;
+    askBrowser(p, a->device, &a->desc);
+    askFree(a);
+  }
+}
+
+/* Keeps p's pipeline, its description copied with all it points to, to be
+   handed over when the one with the browser has come. False when there is
+   no memory for it. */
+static bool askLater(SDL_GPUGraphicsPipeline *p, WGPUDevice device,
+                     const WGPURenderPipelineDescriptor *desc) {
+  PipelineAsk *a = SDL_calloc(1, sizeof *a);
+  if (a == NULL) return false;
+  a->desc = *desc;
+  a->vertexEntry = SDL_strdup(desc->vertex.entryPoint.data ? desc->vertex.entryPoint.data : "");
+  a->fragmentEntry = SDL_strdup(desc->fragment->entryPoint.data ? desc->fragment->entryPoint.data
+                                                                : "");
+  a->label = desc->label.data != NULL ? SDL_strdup(desc->label.data) : NULL;
+  if (a->vertexEntry == NULL || a->fragmentEntry == NULL) {
+    SDL_free(a->vertexEntry);
+    SDL_free(a->fragmentEntry);
+    SDL_free(a->label);
+    SDL_free(a);
+    return false;
+  }
+  a->device = device;
+  wgpuDeviceAddRef(device);
+  wgpuPipelineLayoutAddRef(desc->layout);
+  wgpuShaderModuleAddRef(desc->vertex.module);
+  wgpuShaderModuleAddRef(desc->fragment->module);
+  a->desc.label = sv(a->label);
+  a->desc.vertex.entryPoint = sv(a->vertexEntry);
+  size_t nb = desc->vertex.bufferCount;
+  if (nb > SDL_arraysize(a->buffers)) nb = SDL_arraysize(a->buffers);
+  size_t na = 0;
+  for (size_t i = 0; i < nb; i++) {
+    a->buffers[i] = desc->vertex.buffers[i];
+    size_t n = desc->vertex.buffers[i].attributeCount;
+    if (n > SDL_arraysize(a->attrs) - na) n = SDL_arraysize(a->attrs) - na;
+    if (n > 0) SDL_memcpy(&a->attrs[na], desc->vertex.buffers[i].attributes, n * sizeof a->attrs[0]);
+    a->buffers[i].attributes = n > 0 ? &a->attrs[na] : NULL;
+    a->buffers[i].attributeCount = n;
+    na += n;
+  }
+  a->desc.vertex.buffers = nb > 0 ? a->buffers : NULL;
+  a->fragment = *desc->fragment;
+  a->fragment.entryPoint = sv(a->fragmentEntry);
+  size_t nt = desc->fragment->targetCount;
+  if (nt > WEBSDL_MAX_TARGETS) nt = WEBSDL_MAX_TARGETS;
+  for (size_t i = 0; i < nt; i++) {
+    a->targets[i] = desc->fragment->targets[i];
+    if (desc->fragment->targets[i].blend != NULL) {
+      a->blends[i] = *desc->fragment->targets[i].blend;
+      a->targets[i].blend = &a->blends[i];
+    }
+  }
+  a->fragment.targets = nt > 0 ? a->targets : NULL;
+  a->fragment.targetCount = nt;
+  a->desc.fragment = &a->fragment;
+  if (desc->depthStencil != NULL) {
+    a->depth = *desc->depthStencil;
+    a->desc.depthStencil = &a->depth;
+  }
+  p->ask = a;
+  if (s_laterLast != NULL) {
+    s_laterLast->later = p;
+  } else {
+    s_laterFirst = p;
+  }
+  s_laterLast = p;
+  timing("pipeline %d kept to be handed over after the one with the browser", p->number);
+  return true;
+}
+
 static void pipelineMade(WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline pipeline,
                          WGPUStringView message, void *u1, void *u2) {
   SDL_GPUGraphicsPipeline *p = u1;
@@ -1678,6 +1894,15 @@ static void pipelineMade(WGPUCreatePipelineAsyncStatus status, WGPURenderPipelin
   double now = emscripten_get_now();
   double took = now - p->askedAt;
   p->waiting = false;
+  if (p->oneAtATime && s_oneWithBrowser) {
+    /* The next, once the page has had a few frames: the browser's thread
+       that built this one is the one the page's WebGL waits on. */
+    s_oneWithBrowser = false;
+    if (s_laterFirst != NULL && !s_nextDue) {
+      s_nextDue = true;
+      emscripten_set_timeout(askNextLater, WEBSDL_ONE_AT_A_TIME_GAP_MS, NULL);
+    }
+  }
   p->pipeline = pipeline;
   s_background.waiting--;
   s_background.lastMadeMs = now;
@@ -1705,9 +1930,11 @@ static void pipelineMade(WGPUCreatePipelineAsyncStatus status, WGPURenderPipelin
                    message.data ? message.data : "");
     }
   }
-  SDL_LogDebug(SDL_LOG_CATEGORY_GPU,
-               "sdl_gpu_web: pipeline %d (%d of %d come) made in the background after %.0f ms",
-               p->number, s_background.made + s_background.failed, s_background.asked, took);
+  timing("pipeline %d %s by the browser %.0f ms after it was handed over (%d of %d come)",
+         p->number,
+         status == WGPUCreatePipelineAsyncStatus_Success && pipeline != NULL ? "built"
+                                                                              : "refused",
+         took, s_background.made + s_background.failed, s_background.asked);
   if (p->released) freePipeline(p);
 }
 
@@ -1912,20 +2139,31 @@ SDL_GPUGraphicsPipeline *SDL_CreateGPUGraphicsPipeline(
 
   p->error = cellNew("graphics pipeline");
   if (device->pipelinesInBackground) {
-    /* The browser builds it on a thread of its own and answers in
-       pipelineMade; the handle is the caller's at once. */
-    WGPUCreateRenderPipelineAsyncCallbackInfo made =
-        WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
-    made.mode = WGPUCallbackMode_AllowSpontaneous;
-    made.callback = pipelineMade;
-    made.userdata1 = p;
+    /* The browser builds it in the background and answers in
+       pipelineMade; the handle is the caller's at once. One at a time,
+       it waits its turn with its description kept. */
     p->waiting = true;
-    p->askedAt = emscripten_get_now();
-    if (s_background.waiting == 0) s_background.firstAskedMs = p->askedAt;
+    if (s_background.waiting == 0) s_background.firstAskedMs = emscripten_get_now();
     s_background.asked++;
     p->number = s_background.asked;
     s_background.waiting++;
-    wgpuDeviceCreateRenderPipelineAsync(device->device, &desc, made);
+    p->oneAtATime = device->pipelinesOneAtATime;
+    if (!device->pipelinesOneAtATime) {
+      askBrowser(p, device->device, &desc);
+    } else if (!s_oneWithBrowser && s_laterFirst == NULL && !s_nextDue) {
+      s_oneWithBrowser = true;
+      askBrowser(p, device->device, &desc);
+    } else if (!askLater(p, device->device, &desc)) {
+      s_background.asked--;
+      s_background.waiting--;
+      wgpuPipelineLayoutRelease(layout);
+      wgpuBindGroupLayoutRelease(p->layout[0]);
+      wgpuBindGroupLayoutRelease(p->layout[1]);
+      cellDrop(p->error);
+      SDL_free(p);
+      SDL_OutOfMemory();
+      return NULL;
+    }
     wgpuPipelineLayoutRelease(layout);
     return p;
   }

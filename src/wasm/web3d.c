@@ -26,10 +26,13 @@
  *   for that quality (the player's, from Settings, 3D,
  *   otherwise); tiles for the ground from the classic tiles;
  *   msaa1 for one sample a pixel rather than four; debug for
- *   every line of the GPU layer.
+ *   every line of the GPU layer; together for the pipelines
+ *   handed to the browser all at once rather than one at a
+ *   time.
  *   So ?gpu3d=game:medium:tiles, or ?gpu3d=opt:high for the
  *   key to switch to High.
- *   Lines go to the console and to /__gpu3d/log; the end to
+ *   Lines go to the console, and to /__gpu3d/log as well
+ *   under shot: or with log in the value; the end to
  *   /__gpu3d/done. The device is the page's WebGPU device
  *   through SDL's GPU functions (sdl_gpu_web.h).
  *********************************************************/
@@ -107,8 +110,12 @@ static void say(const char *fmt, ...) {
   SDL_vsnprintf(line, sizeof line - 1, fmt, ap);
   va_end(ap);
   printf("[gpu3d] %s\n", line);
-  SDL_strlcat(line, "\n", sizeof line);
-  web3dPostJs("/__gpu3d/log", line, (int)SDL_strlen(line));
+  /* Sent to the test server too when it is taking pictures or the setting
+     asks for the log; a page served by anything else has nowhere to send it. */
+  if (s_mode == MODE_SHOT || (s_setting != NULL && SDL_strstr(s_setting, "log") != NULL)) {
+    SDL_strlcat(line, "\n", sizeof line);
+    web3dPostJs("/__gpu3d/log", line, (int)SDL_strlen(line));
+  }
 }
 
 static void finish(const char *how) {
@@ -515,6 +522,12 @@ static void switchOff(void) {
 
 /* ---- the preparation ---- */
 
+/* 1 in Firefox, by its user agent, for the console: the browser whose
+   WebGPU builds pipelines on the thread its WebGL uses (deviceMade). */
+EM_JS(int, web3dFirefoxJs, (void), {
+  return navigator.userAgent.indexOf('Firefox/') >= 0 ? 1 : 0;
+});
+
 static bool deviceMade(ClientSim *cs) {
   if (s_device != NULL) return true;
   const char *why = NULL;
@@ -531,6 +544,19 @@ static bool deviceMade(ClientSim *cs) {
   SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
   SDL_SetBooleanProperty(props, WEBSDL_PROP_GPU_DEVICE_CREATE_PIPELINES_IN_BACKGROUND_BOOLEAN,
                          true);
+  /* The pipelines one at a time. Firefox builds every pipeline, one after
+     another, on the thread in its GPU process that the page's WebGL also
+     waits on, so asked for together the page stops until the last is
+     built; one at a time it carries on between them. Edge and Chrome build
+     the first with the large shader once and the rest from it in a few
+     milliseconds each, where together each builds it again side by side:
+     one at a time is quicker there too. ?gpu3d=...:together asks for them
+     all at once, for comparing. */
+  bool oneAtATime = !(s_setting != NULL && SDL_strstr(s_setting, "together") != NULL);
+  SDL_SetBooleanProperty(props, WEBSDL_PROP_GPU_DEVICE_CREATE_PIPELINES_ONE_AT_A_TIME_BOOLEAN,
+                         oneAtATime);
+  say("pipelines to be handed to the browser %s%s", oneAtATime ? "one at a time" : "together",
+      web3dFirefoxJs() ? " (Firefox)" : "");
   s_device = SDL_CreateGPUDeviceWithProperties(props);
   SDL_DestroyProperties(props);
   if (s_device == NULL) {

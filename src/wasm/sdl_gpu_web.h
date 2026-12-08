@@ -174,6 +174,17 @@
 #define WEBSDL_PROP_GPU_DEVICE_CREATE_PIPELINES_IN_BACKGROUND_BOOLEAN \
   "WebSDL.gpu.device.create.pipelines_in_background"
 
+/* With the one above: true hands the browser one such pipeline at a time,
+   the next a little after the last has come, rather than all as they are
+   made. A browser that builds pipelines on the thread its WebGL also needs
+   is held, and the page with it, until the last of those asked for at once
+   is built; one at a time the page goes on between them. A browser that
+   keeps a built shader for the next pipeline builds it once, where asked
+   for at once it may build it for each side by side. False, or unset,
+   hands each over as it is made. */
+#define WEBSDL_PROP_GPU_DEVICE_CREATE_PIPELINES_ONE_AT_A_TIME_BOOLEAN \
+  "WebSDL.gpu.device.create.pipelines_one_at_a_time"
+
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_render.h>
 
