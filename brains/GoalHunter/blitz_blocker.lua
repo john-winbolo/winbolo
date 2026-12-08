@@ -336,17 +336,29 @@ end
 M._log = log
 
 -- Squares other members broadcast as blockers for this pill (packed set,
--- value = the member's player number).
+-- value = the LOWEST player number on that square; review round 3: the
+-- upward member list used to leave the highest). fixed[k] = true when a
+-- member on that square is past plan ("b" building, "d" built): it cannot
+-- pick again, so we always yield that square.
 local function ally_squares(members, pid)
-  local set, key = {}, {}
+  local set, key, fixed = {}, {}, {}
   for _, m in ipairs(members) do
     local bpid, mx, my, st = M.parse(m.bbk)
     if bpid == pid and st ~= "c" then
-      set[my * 256 + mx] = m.pn
+      local k = my * 256 + mx
+      if set[k] == nil or m.pn < set[k] then set[k] = m.pn end
+      if st ~= "p" then fixed[k] = true end
       key[#key + 1] = string.format("%d:%d,%d", m.pn, mx, my)
     end
   end
-  return set, table.concat(key, ";")
+  return set, table.concat(key, ";"), fixed
+end
+
+-- Is (mx,my) taken: a pill, a wall or a half wall on it?
+local function occupied(world, mx, my)
+  if PC.pill_on_square(world, mx, my) then return true end
+  local tt = U.ttype(mx, my)
+  return tt == C.T_BUILDING or tt == C.T_HALFBUILD
 end
 
 local function bwl_set(state, info)
@@ -385,6 +397,39 @@ function M.cant_build(info)
   return nil
 end
 
+-- Follow a blocker whose man is out (phase "build"): built on pill_up,
+-- cancel on man dead or a failed build. Arena fix 2026-12-08: called every
+-- tick from M.pre_decide too, so it runs in every substate and after GO
+-- (M.update stops outside approach / blitz_wait, and a blocker going up
+-- after GO was never logged). The cover flag is set only before GO: it is
+-- read at GO (fire_from_cover) and by the GO margin, never after.
+-- Returns true while phase was "build" (the caller is done this tick).
+function M.follow_build(state, world, info, goal, now)
+  local bk = goal and goal._bbk
+  if not (bk and bk.phase == "build" and bk.mx) then return false end
+  if built_on(world, bk.mx, bk.my) then
+    bk.phase = "built"
+    if not goal._blitz_committed then goal._bbk_cover = true end
+    log(state, bk, now, "built", "pill_up")
+  elseif info.man_status == C.LGM_DEAD then
+    bk.phase = "cancel"
+    log(state, bk, now, "cancel", "man_dead")
+  elseif info.man_status == C.LGM_INTANK and now - (bk.out_tick or now) > 2 then
+    bk.phase = "cancel"
+    log(state, bk, now, "cancel", "build_failed")
+  end
+  return true
+end
+
+-- Ticks of GO hold left for a build that starts now (arena fix
+-- 2026-12-08, bug 3): C.BLITZ_BLOCKER_TIMEOUT_TICKS less what the
+-- commander has held so far (0 once its hold is over). A soldier does not
+-- know the commander's hold, so it reads the full timeout.
+local function hold_left(goal, now)
+  if goal._bbk_hold_over then return 0 end
+  return (C.BLITZ_BLOCKER_TIMEOUT_TICKS or 100) - (now - (goal._bbk_hold_since or now))
+end
+
 -- Per-tick update from attack.lua (substates approach and blitz_wait), with
 -- the knob on. Picks the square, times the start, follows the build.
 function M.update(state, world, info, goal, pmx, pmy, now)
@@ -396,7 +441,7 @@ function M.update(state, world, info, goal, pmx, pmy, now)
   state._bbk_pn = info.player_number
   local A = require("attack")
   local members = M.members(state, info, now, pid, pmx, pmy)
-  local others_set, others_key = ally_squares(members, pid)
+  local others_set, others_key, others_fixed = ally_squares(members, pid)
 
   -- Re-aim around the blocker squares of other members (any member, with or
   -- without a pill of its own), when that set changes.
@@ -436,20 +481,7 @@ function M.update(state, world, info, goal, pmx, pmy, now)
   local setup_fy = goal.approach_fy or goal.standoff_fy
 
   -- Build in progress: follow the man.
-  if bk and bk.phase == "build" then
-    if built_on(world, bk.mx, bk.my) then
-      bk.phase = "built"
-      goal._bbk_cover = true
-      log(state, bk, now, "built", "pill_up")
-    elseif info.man_status == C.LGM_DEAD then
-      bk.phase = "cancel"
-      log(state, bk, now, "cancel", "man_dead")
-    elseif info.man_status == C.LGM_INTANK and now - (bk.out_tick or now) > 2 then
-      bk.phase = "cancel"
-      log(state, bk, now, "cancel", "build_failed")
-    end
-    return
-  end
+  if M.follow_build(state, world, info, goal, now) then return end
   if bk and bk.phase == "start" then
     -- Our order went out (M.build_cmd set sent_tick) and the man left.
     if bk.sent_tick and info.man_status ~= C.LGM_INTANK then
@@ -471,12 +503,19 @@ function M.update(state, world, info, goal, pmx, pmy, now)
   -- plan, and a plan or start not yet dispatched is cancelled, so it never
   -- holds the commander's GO. A man out on another job is no skip: he may
   -- come back (the no-dispatch stop above covers that).
+  -- Review round 3: a plan meeting one of these is only dropped (phase
+  -- none, picked again when the reason is gone: a boat trip, trees briefly
+  -- low), the same as before a plan; a start is cancelled as before.
   if not (bk and bk.sent_tick) then
     local why = M.cant_build(info)
     if why then
-      if bk and (bk.phase == "plan" or bk.phase == "start") then
+      if bk and bk.phase == "start" then
         bk.phase = "cancel"
         log(state, bk, now, "cancel", why)
+      elseif bk and bk.phase == "plan" then
+        log(state, bk, now, "skip", why)
+        bk.mx, bk.my, bk.phase, bk.key = nil, nil, "none", nil
+        goal._bbk_skip = why
       elseif goal._bbk_skip ~= why then
         goal._bbk_skip = why
         log(state, bk, now, "skip", why)
@@ -500,10 +539,9 @@ function M.update(state, world, info, goal, pmx, pmy, now)
   table.sort(bwl_keys)
   local key = string.format("%.2f,%.2f|%s|%s|%s", goal.standoff_fx, goal.standoff_fy,
     table.concat(mkey, ";"), others_key, table.concat(bwl_keys, ","))
-  local stale = bk and bk.mx and not built_on(world, bk.mx, bk.my)
-                and (PC.pill_on_square(world, bk.mx, bk.my) ~= nil
-                     or U.ttype(bk.mx, bk.my) == C.T_BUILDING
-                     or U.ttype(bk.mx, bk.my) == C.T_HALFBUILD)
+  -- Review round 3: a planned square taken by anything (our own pills
+  -- too) is stale; only "build" / "built" (returned above) own a pill there.
+  local stale = bk and bk.mx and bk.phase == "plan" and occupied(world, bk.mx, bk.my)
   -- Re-pick when our tank moved more than 1 tile since the last pick: the
   -- man's walk and our view of the squares changed (2026-12-07, Andrew).
   -- Only before the build goes out (plan/none): a build or a built pill
@@ -519,10 +557,12 @@ function M.update(state, world, info, goal, pmx, pmy, now)
     local ws = bwl
     -- Review round 2: two members on the same square = the lower player
     -- number keeps it; the higher one reads it as taken and picks again.
+    -- Review round 3: only against a member still in plan ("p"); one
+    -- building or built cannot pick again, so we always yield to it.
     local own_k = bk and bk.mx and (bk.my * 256 + bk.mx)
     local self_pn = info.player_number or -1
     for k, opn in pairs(others_set) do
-      if not (k == own_k and opn > self_pn) then ws[k] = true end
+      if not (k == own_k and opn > self_pn and not others_fixed[k]) then ws[k] = true end
     end
     local omx, omy = math.floor(tank_fx), math.floor(tank_fy)
     local cands = M.candidates(world, pmx, pmy, goal.standoff_fx, goal.standoff_fy, omx, omy)
@@ -557,6 +597,20 @@ function M.update(state, world, info, goal, pmx, pmy, now)
   bk.man = M.man_ticks(tank_fx, tank_fy, bk.mx, bk.my)
   local verdict, eta_last, self_last = M.start_verdict(self_eta, etas, bk.man, C.LGM_BUILD_TIME or 20)
   bk.eta_last = eta_last
+  -- Arena fix 2026-12-08 (bug 3): the build runs past the last arrival by
+  -- man + build - eta_last ticks, and the commander holds GO at most the
+  -- hold left (the same rule go_hold uses for a plan). A build that cannot
+  -- fit is cancelled now (why=no_time) instead of holding GO for nothing:
+  -- arena A job 2, start on arrival with man=124 build=20 against a
+  -- 100-tick hold. Waiting cannot help: eta_last only shrinks.
+  if verdict == "start" then
+    local need = bk.man + (C.LGM_BUILD_TIME or 20) - eta_last
+    if need > hold_left(goal, now) then
+      bk.phase = "cancel"
+      log(state, bk, now, "cancel", string.format("no_time need=%d left=%d", need, hold_left(goal, now)))
+      return
+    end
+  end
   if verdict == "start" then
     bk.phase = "start"
     bk.start_tick = now
@@ -594,22 +648,20 @@ end
 -- builder counters a PBOX command bumps (goal._pillbox_blockers_used,
 -- state._wall_shield_dispatch), so the pill reserve rule in M.build_cmd
 -- can put them back when it holds that command back.
-function M.pre_decide(state, now)
+-- Arena fix 2026-12-08 (bug 2): also follows a blocker being built, in
+-- every substate and after GO (M.follow_build).
+function M.pre_decide(state, world, info, now)
   local g = state.goal
   local bk = g and g.kind == "attack_pill" and g._blitz and g._bbk
+  if bk and bk.phase == "build" and world and info then
+    M.follow_build(state, world, info, g, now)
+  end
   if bk and bk.phase == "plan" then
     state._bbk_snap = { tick = now, pbu = g._pillbox_blockers_used,
                         wsd = state._wall_shield_dispatch }
   else
     state._bbk_snap = nil
   end
-end
-
--- Is (mx,my) taken: a pill, a wall or a half wall on it?
-local function occupied(world, mx, my)
-  if PC.pill_on_square(world, mx, my) then return true end
-  local tt = U.ttype(mx, my)
-  return tt == C.T_BUILDING or tt == C.T_HALFBUILD
 end
 
 -- init.lua, after builder.decide: issue the blocker build when it is due.
@@ -632,11 +684,12 @@ function M.build_cmd(state, world, info, now, build_cmd)
     return build_cmd
   end
   if bk.phase == "start" then
+    -- Review round 3: a square taken by anything is cancelled, our own
+    -- pill too (it used to read as built and sat in start, holding GO,
+    -- until the no-dispatch stop).
     if occupied(world, bk.mx, bk.my) then
-      if not built_on(world, bk.mx, bk.my) then
-        bk.phase = "cancel"
-        log(state, bk, now, "cancel", "occupied")
-      end
+      bk.phase = "cancel"
+      log(state, bk, now, "cancel", "occupied")
       return build_cmd
     end
     if info.man_status == C.LGM_INTANK and not info.inboat
@@ -647,11 +700,27 @@ function M.build_cmd(state, world, info, now, build_cmd)
         log(state, bk, now, "cancel", "focus_spike")
         return build_cmd
       end
-      if C.BUILDER_ENEMY_TANK_KEEPOUT
-         and require("builder_keepout").deny(state, info, now, "blitz_blocker", bk.mx, bk.my) then
-        bk.phase = "cancel"
-        log(state, bk, now, "cancel", "keepout")
-        return build_cmd
+      if C.BUILDER_ENEMY_TANK_KEEPOUT then
+        local no, hit = require("builder_keepout").deny(state, info, now, "blitz_blocker", bk.mx, bk.my)
+        if no then
+          bk.phase = "cancel"
+          -- Review round 3: name the trip limit apart from the keep-out
+          -- (deny returns the trip verdict, marked .trip).
+          log(state, bk, now, "cancel", (type(hit) == "table" and hit.trip) and "trip" or "keepout")
+          return build_cmd
+        end
+      end
+      -- Review round 3: the builder's certain-death refusal (builder.lua
+      -- send_refused, C.BUILDER_SEND_CERTAIN_DEATH_ONLY): a shell will kill
+      -- the man on this errand = no order this tick (wait, no cancel).
+      if C.BUILDER_SEND_CERTAIN_DEATH_ONLY then
+        local danger = require("danger")
+        local hit = danger.lgm_certain_death(world, info, bk.mx, bk.my)
+        if hit then
+          danger.log_certain_death(now, "blitz_blocker", bk.mx, bk.my, hit)
+          log(state, bk, now, "wait", "certain_death")
+          return build_cmd
+        end
       end
       bk.sent_tick = now
       return { x = bk.mx, y = bk.my, action = BUILDMODE_PBOX }
@@ -690,6 +759,67 @@ function M.tx_payload(state)
   return string.format("%d %d %d %s", g.target_id, bk.mx, bk.my, st)
 end
 
+-- attack.lua, at every GO commit (commit_fire and the early GO en route):
+-- a blocker whose order has not gone out (plan, start) is cancelled.
+-- Review round 3: the early GO en route skipped this; one helper for both.
+function M.on_commit(goal, info, now)
+  local bk = goal._bbk
+  if bk and bk.phase ~= "build" and bk.phase ~= "built" and bk.phase ~= "cancel"
+     and bk.phase ~= "none" then
+    bk.phase = "cancel"
+    print2(string.format("BLITZ_BLOCKER t=%d pn=%s sq=(%s,%s) cancel why=go_commit",
+      now, tostring(info.player_number), tostring(bk.mx or "-"), tostring(bk.my or "-")))
+  end
+end
+
+-- attack.lua reset_to_plan_position: a new spot makes the blocker record
+-- stale. Andrew, 2026-12-08: several blockers per take are OK. The record
+-- from the old spot (plan, start, build, built or cancel) is cleared, so a
+-- member that still carries a pill can plan and build a fresh blocker at
+-- its new standoff. A pill already built at the old spot stays where it is
+-- (it is only no longer our cover). The GO-hold budget stays per take:
+-- _bbk_hold_since and _bbk_hold_over are kept, so a second blocker never
+-- adds a second C.BLITZ_BLOCKER_TIMEOUT_TICKS hold (hold_left reads the
+-- time already held, 0 once the hold is over).
+function M.on_replan(goal, now)
+  local bk = goal._bbk
+  if bk and bk.mx and (bk.phase == "build" or bk.phase == "built") then
+    -- Arena fix 2026-12-08 (bug 2): log it, so a pill that goes up after
+    -- the replan is not left unexplained.
+    log({ _bbk_pn = bk.pn }, bk, now or 0, "cancel", "replan " .. bk.phase)
+  end
+  goal._bbk          = nil
+  goal._bbk_cover    = nil
+  goal._bbk_ally_key = nil
+end
+
+-- attack.lua blitz_go_margin: the packed key of our own blocker square
+-- while its pill is ours to place (start, build) or up as our cover
+-- (built with goal._bbk_cover, as before), or nil. The square sits next to our line by design (our aim was
+-- picked with it in place), so the margin test leaves it out. Arena fix
+-- 2026-12-08 (bug 1): a pending square (start / build) counts too, not only
+-- a built one; it failed our own GO margin at the hold timeout (A job 2:
+-- kind=pill_pending off=0.000 -> plan_position, 318 ticks lost).
+function M.own_square_key(goal)
+  local bk = goal._bbk
+  if bk and bk.mx and (bk.phase == "start" or bk.phase == "build"
+                       or (bk.phase == "built" and goal._bbk_cover)) then
+    return bk.my * 256 + bk.mx
+  end
+  return nil
+end
+
+-- squad.lua arbitration: the packed key of soldier pn's own blocker square
+-- on pill pid from its bbk broadcast ("p", "b" or "d"), or nil. Bug 7
+-- (arena smoke4_C t=3064): the commander rejected the soldier's spot every
+-- tick for the soldier's own pending blocker, which by design sits on the
+-- soldier's centre line (its aim is a corner off the square).
+function M.ally_square_key(pn, pid)
+  local bpid, mx, my, st = M.parse(rx[pn])
+  if bpid and bpid == pid and st ~= "c" then return my * 256 + mx end
+  return nil
+end
+
 -- Commander, at a GO verdict: true = hold GO this tick. Holds while a
 -- member's blocker (ours or an ally's) is starting or building, up to
 -- C.BLITZ_BLOCKER_TIMEOUT_TICKS from the first held GO. On timeout the hold
@@ -699,7 +829,11 @@ end
 --   ours (plan):  max(eta_last, man + build) <= left
 --   an ally ("p", plan or start; its ETA is not sent): man + build <= left,
 --     man = the walk from its tank (when we see it) to the square, else 0.
--- Ours in start or build, and an ally's "b", hold as before.
+-- Ours in build, ours in start with the order out, and an ally's "b",
+-- hold as before.
+-- Arena fix 2026-12-08 (bug 3): ours in start with no order out yet holds
+-- only when man + build <= left, the same rule as a plan; else it is
+-- cancelled (why=no_time) and does not hold.
 function M.go_hold(state, world, info, goal, pmx, pmy, now)
   if goal._bbk_hold_over then return false end
   state._bbk_pn = info.player_number
@@ -707,15 +841,22 @@ function M.go_hold(state, world, info, goal, pmx, pmy, now)
   local holders = {}
   local bk = goal._bbk
   local build = C.LGM_BUILD_TIME or 20
-  local left = (C.BLITZ_BLOCKER_TIMEOUT_TICKS or 100) - (now - (goal._bbk_hold_since or now))
+  local left = hold_left(goal, now)
+  if bk and bk.mx and bk.phase == "start" and not bk.sent_tick
+     and (bk.man or 0) + build > left then
+    bk.phase = "cancel"
+    log(state, bk, now, "cancel", string.format("no_time need=%d left=%d", (bk.man or 0) + build, left))
+  end
   if bk and bk.mx and (bk.phase == "start" or bk.phase == "build") then
     holders[#holders + 1] = "self"
   elseif bk and bk.mx and bk.phase == "plan" then
     local man = bk.man or (info.tankx and M.man_ticks(info.tankx / 256.0, info.tanky / 256.0, bk.mx, bk.my)) or 0
     if math.max(bk.eta_last or 0, man + build) <= left then holders[#holders + 1] = "self" end
   end
+  local ally_built = false
   for _, m in ipairs(M.members(state, info, now, pid, pmx, pmy)) do
     local bpid, mx, my, st = M.parse(m.bbk)
+    if bpid == pid and st == "d" then ally_built = true end
     if bpid == pid and st == "b" then
       holders[#holders + 1] = "p" .. m.pn
     elseif bpid == pid and st == "p" then
@@ -726,7 +867,11 @@ function M.go_hold(state, world, info, goal, pmx, pmy, now)
   if #holders == 0 then
     if goal._bbk_hold_since then
       goal._bbk_hold_over = true
-      log(state, bk, now, "built", "go_release " .. string.format("held=%d", now - goal._bbk_hold_since))
+      -- Review round 3: "built" only when a blocker is up; else the hold
+      -- ended because a plan can no longer be up in time, or was cancelled.
+      local up = (bk and bk.phase == "built") or ally_built
+      log(state, bk, now, up and "built" or "release", string.format("go_release held=%d own=%s",
+        now - goal._bbk_hold_since, tostring(bk and bk.phase or "-")))
     end
     return false
   end

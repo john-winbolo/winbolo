@@ -10604,7 +10604,7 @@ function Brain.think(info)
   -- counters a PBOX command bumps, so the blocker's pill reserve can put
   -- them back when it holds that command back (blitz_blocker.lua).
   if C.BLITZ_BLOCKER_PILL then
-    require("blitz_blocker").pre_decide(state, now)
+    require("blitz_blocker").pre_decide(state, world, info, now)
   end
   local build_cmd = builder.decide(state, world, info, now)
   -- FOCUS_SPIKE_ALL_AGGRO: while a plan is active every carried pill is for
