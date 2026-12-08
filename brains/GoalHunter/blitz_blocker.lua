@@ -23,7 +23,8 @@
 --     Andrew, option A), so the blocker is up about when we arrive. The
 --     engine lets the man leave a moving tank and walks him back to the
 --     tank wherever it is (lgm.c lgmNewPrimaryRequest / lgmReturn), and
---     approach does not wait for him. No extra margin: both ETAs are
+--     approach does not wait for him; nor does plan_position's PP_HOLD_LGM
+--     after a replan (M.man_on_job, waste fix 2026-12-08). No extra margin: both ETAs are
 --     straight lines (they run short), and the GO hold absorbs a late pill.
 --   Broadcast: "/info bbk <pill> <mx> <my> <st>", st p = planned, b =
 --     building, d = built. Allies re-aim around the square.
@@ -759,6 +760,7 @@ function M.build_cmd(state, world, info, now, build_cmd)
         end
       end
       bk.sent_tick = now
+      g._bbk_job_out = now   -- M.man_on_job; kept over a replan
       return { x = bk.mx, y = bk.my, action = BUILDMODE_PBOX }
     end
     log(state, bk, now, "wait", (info.man_status ~= C.LGM_INTANK) and "man_out"
@@ -890,6 +892,25 @@ function M.on_replan(goal, now)
   goal._bbk          = nil
   goal._bbk_cover    = nil
   goal._bbk_ally_key = nil
+end
+
+-- attack.lua PP_HOLD_LGM (waste fix 2026-12-08, arena A take 1): true while
+-- our man is out on this take's blocker job (the build order went out, he
+-- has not come back). plan_position then does not wait for him: the tank
+-- goes and the engine walks him back to it (see the header). The hold held
+-- the tank ~490 ticks after a replan. goal._bbk_job_out (the order tick)
+-- lives on the goal, not the record, so a replan does not lose it. It
+-- clears once the man is back in the tank (or dead), 2 ticks after the
+-- order at the earliest (the man leaves the tick after it).
+function M.man_on_job(goal, info, now)
+  local t = goal and goal._bbk_job_out
+  if not t then return false end
+  local ms = info and info.man_status
+  if ms == C.LGM_INTANK or ms == C.LGM_DEAD then
+    if (now or 0) - t > 2 then goal._bbk_job_out = nil end
+    return false
+  end
+  return true
 end
 
 -- attack.lua blitz_go_margin: the packed key of our own blocker square

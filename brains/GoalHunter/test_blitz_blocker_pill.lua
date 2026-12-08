@@ -604,7 +604,7 @@ do
     return n, bad
   end
   local n, bad = gated("attack.lua")
-  check("attack.lua: 8 calls, all gated", n == 8 and bad == 0, n .. "/" .. bad)
+  check("attack.lua: 9 calls, all gated", n == 9 and bad == 0, n .. "/" .. bad)
   n, bad = gated("init.lua")
   check("init.lua: 4 calls, all gated", n == 4 and bad == 0, n .. "/" .. bad)
 end
@@ -1180,6 +1180,67 @@ do
   w.pending_pill_at[100 * 256 + 105] = true
   check("own_k: another pending square still rejects",
         SQ._blitz_spot_shot_blocked(w, 108.0, 100.5, PMX, PMY, 334, 1, true, K) == true)
+end
+
+print("12c. PP_HOLD_LGM does not hold a member whose man is out on its blocker")
+do
+  -- man_on_job: set by the build order, kept over a replan, cleared once
+  -- the man is back.
+  local state, goal, info = setup_take()
+  goal.substate = "approach"
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", pid = PID, start_tick = 999 }
+  info.carried_pills, info.trees = 1, 10
+  local cmd = BB.build_cmd(state, new_world(), info, 1000, nil)
+  check("order out: PBOX", cmd and cmd.action == BUILDMODE_PBOX)
+  check("order out: job flag set", goal._bbk_job_out == 1000, goal._bbk_job_out)
+  check("same tick, man in tank: not on job", BB.man_on_job(goal, info, 1000) == false)
+  check("flag kept (man leaves next tick)", goal._bbk_job_out == 1000)
+  info.man_status = C.LGM_MOVING
+  check("man out: on job", BB.man_on_job(goal, info, 1001) == true)
+  BB.on_replan(goal, 1002)
+  check("replan: still on job", BB.man_on_job(goal, info, 1003) == true)
+  info.man_status = C.LGM_INTANK
+  check("man back: not on job, flag cleared", BB.man_on_job(goal, info, 1100) == false
+        and goal._bbk_job_out == nil)
+  check("no flag: not on job", BB.man_on_job({}, info, 1100) == false)
+
+  -- attack.update_attack_substate in plan_position, man out walking.
+  A.advance_pill_eval_chunk = A.advance_pill_eval_chunk or function() return "in_progress" end
+  local function run(job, knob)
+    local K0 = C.BLITZ_BLOCKER_PILL
+    C.BLITZ_BLOCKER_PILL = knob
+    local DBG = _G.BRAIN_DEBUG_MODE
+    _G.BRAIN_DEBUG_MODE = true
+    AS.init()
+    BB.rx(0, nil)
+    AS.set_info(0, 1200, { goal = "attack_pill", target = tostring(PID), role = "c",
+                           sqst = "blitz", sub = "approach" })
+    local w = { pills = { [PID] = { mx = PMX, my = PMY, health = 15, owner = "hostile" } },
+                pill_at = {}, bases = {}, tanks = {}, base_at = {} }
+    local g = { kind = "attack_pill", target_id = PID, mx = PMX, my = PMY,
+                substate = "plan_position", _blitz = true, _bbk_job_out = job }
+    local st = { tick = 1200, phase = "mid", goal = g, squad_role = "s",
+                 squad_cmdr = 0, squad_blitz_target = PID, squad_blitz_accepted = 0,
+                 _pill_eval_cache = {}, _pill_eval_progress = {} }
+    local inf = { player_number = 1, armour = 40, shells = 40, carried_pills = 0,
+                  mines = 0, trees = 0, tankx = 108 * 256, tanky = 108 * 256,
+                  man_status = C.LGM_MOVING, objects = {}, gameinfo = {},
+                  direction = 0, tank_angle = 0, speed = 0 }
+    local ok, err = xpcall(function() return A.update_attack_substate(g, st, w, inf) end, debug.traceback)
+    _G.BRAIN_DEBUG_MODE = DBG
+    C.BLITZ_BLOCKER_PILL = K0
+    return g, ok, err
+  end
+  local g1, ok1, e1 = run(1100, true)
+  check("blocker job: no error", ok1, e1)
+  check("blocker job: no PP hold", g1._pp_hold_since == nil and g1._pp_hold_bbk_logged == true,
+        tostring(g1._pp_hold_since))
+  local g2, ok2, e2 = run(nil, true)
+  check("other job: no error", ok2, e2)
+  check("other job: PP hold (as before)", g2._pp_hold_since ~= nil)
+  local g3, ok3, e3 = run(1100, false)
+  check("knob off: no error", ok3, e3)
+  check("knob off: PP hold (as before)", g3._pp_hold_since ~= nil)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
