@@ -7,6 +7,9 @@
 --      toward his moving tank, tick by tick (lgm.c lgmReturn); predict_aim
 --      tier "return_pursuit"; lead_for_T with it; the fire check holds when
 --      he enters his tank before the burst ("enters_tank")
+--   C  C.LGM_PURSUIT_ENTER_MOVING_TICKS: the enters_tank hold only once his
+--      tank has moved that many brain ticks in a row (note_owner_pos
+--      h.owner_moving); a tank that just set off from rest does not hold
 -- No engine: the terrain is stubbed to open grass.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -57,7 +60,9 @@ local function fire_status(elm, h, target_sl, cur_sl, impact_off, kill_wu)
     if nx and elm.predict_tier == "return_pursuit" then enters = en and true or false end
   end
   if impact_off > kill_wu then return "gunrange_off" end
-  if C.LGM_AIM_RETURN_PURSUIT and enters then return "enters_tank" end
+  if C.LGM_AIM_RETURN_PURSUIT and enters and K.pursuit_entry_holds(elm.pursuit) then
+    return "enters_tank"
+  end
   return "shooting"
 end
 
@@ -173,12 +178,13 @@ end
 
 -- ── B: predict_aim tier ───────────────────────────────────────────────────
 print("B  LGM_AIM_RETURN_PURSUIT: predict_aim")
-local function returning(owner_dx, owner_dy, tvx, tvy, src)
+local function returning(owner_dx, owner_dy, tvx, tvy, src, moving)
   local lgm = { wx = MX, wy = MY, v_ema_x = 16, v_ema_y = 0, idnum = 2,
                 near_tank_idnum = 2, dest_why = "returning" }
   local h = { v_ema_x = 16, v_ema_y = 0, owner_id = 2, owner_src = src or "tank",
               owner_wx = MX + owner_dx, owner_wy = MY + owner_dy,
-              owner_vx = tvx, owner_vy = tvy }
+              owner_vx = tvx, owner_vy = tvy,
+              owner_moving = moving or C.LGM_PURSUIT_ENTER_MOVING_TICKS }
   return lgm, h
 end
 C.LGM_DEST_AIM, C.LGM_LEAD_STOP_RETURN, C.LGM_AIM_TERRAIN_SPEED = true, false, false
@@ -270,15 +276,82 @@ do
   local src = f and f:read("*a") or ""
   if f then f:close() end
   check("init.lua: enters_tank branch wired",
-        src:find('elseif C.LGM_AIM_RETURN_PURSUIT and _ev.enters then', 1, true) ~= nil
+        src:find('elseif C.LGM_AIM_RETURN_PURSUIT and _ev.enters', 1, true) ~= nil
+        and src:find('and kill_lgm.pursuit_entry_holds(elm.pursuit) then', 1, true) ~= nil
         and src:find('_ev.status = "enters_tank"', 1, true) ~= nil)
   f = io.open("perception.lua", "r")
   local ps = f and f:read("*a") or ""
   if f then f:close() end
   check("perception.lua: owner_tank_id + pursuit log wired",
         ps:find("kill_lgm.owner_tank_id(ob, near_tank_idnum, enemy_tanks)", 1, true) ~= nil
-        and ps:find("LGM_PURSUIT t=%d lgm=%s tank=%s T=%d end=(%d,%d) enters=%s", 1, true) ~= nil
+        and ps:find("LGM_PURSUIT t=%d lgm=%s tank=%s T=%d end=(%d,%d) enters=%s moving=%d", 1, true) ~= nil
         and ps:find("C.LGM_DEST_HOLD_FIRE or C.LGM_AIM_RETURN_PURSUIT", 1, true) ~= nil)
+end
+
+-- ── C: the enters_tank hold needs a moving streak ─────────────────────────
+print("C  LGM_PURSUIT_ENTER_MOVING_TICKS")
+check("LGM_PURSUIT_ENTER_MOVING_TICKS = 10", C.LGM_PURSUIT_ENTER_MOVING_TICKS == 10)
+check("pool_render C_NAMES has LGM_PURSUIT_ENTER_MOVING_TICKS",
+      listed.LGM_PURSUIT_ENTER_MOVING_TICKS == true)
+check("moving threshold = 1 wu per brain tick", K.OWNER_MOVING_WU == 1)
+do
+  -- note_owner_pos counts the ticks in a row his tank moves >= 1 wu a tick.
+  local h = {}
+  local lgm = { near_tank_idnum = 2 }
+  local x = 1000
+  K.note_owner_pos(h, lgm, { { id = 2, wx = x, wy = 2000, vx = 0, vy = 0 } }, 1)
+  check("at rest: streak 0", h.owner_moving == 0, h.owner_moving)
+  for t = 2, 11 do
+    x = x + 6
+    K.note_owner_pos(h, lgm, { { id = 2, wx = x, wy = 2000, vx = 6, vy = 0 } }, t)
+  end
+  check("10 moving ticks: streak 10", h.owner_moving == 10, h.owner_moving)
+  K.note_owner_pos(h, lgm, { { id = 2, wx = x, wy = 2000, vx = 0.5, vy = 0.5 } }, 12)
+  check("speed below 1 wu: streak back to 0", h.owner_moving == 0, h.owner_moving)
+  K.note_owner_pos(h, lgm, { { id = 2, wx = x, wy = 2000, vx = 0, vy = 1 } }, 13)
+  check("exactly 1 wu a tick counts as moving", h.owner_moving == 1, h.owner_moving)
+  K.note_owner_pos(h, lgm, { { id = 2, wx = x, wy = 2000, vx = 4, vy = 0 } }, 15)
+  check("a gap (tick 14 not seen): streak restarts at 1", h.owner_moving == 1, h.owner_moving)
+  K.note_owner_pos(h, lgm, {}, 16)
+  check("not visible: streak 0", h.owner_moving == 0, h.owner_moving)
+  -- velocity from the position step (no vx on the entry)
+  local h2 = {}
+  K.note_owner_pos(h2, lgm, { { id = 2, wx = 500, wy = 500 } }, 1)
+  K.note_owner_pos(h2, lgm, { { id = 2, wx = 508, wy = 500 } }, 2)
+  check("stepped 8 wu (no vx): streak 1", h2.owner_moving == 1, h2.owner_moving)
+  -- a new owner id restarts
+  K.note_owner_pos(h2, { near_tank_idnum = 3 }, { { id = 3, wx = 9, wy = 9, vx = 5, vy = 0 } }, 3)
+  check("new owner: streak restarts at 1", h2.owner_moving == 1, h2.owner_moving)
+end
+do
+  -- The try2 case: his tank 2 tiles east has just set off from rest, so
+  -- its measured velocity is 0; the sim walks him into it before the burst.
+  local lgm, h = returning(512, 0, 0, 0, "tank", 0)
+  local ax, ay, sl, ft, _, tier = K.predict_aim(GUN_X, GUN_Y, lgm, h)
+  check("from rest: tier return_pursuit, enters predicted",
+        tier == "return_pursuit" and h.pursuit and h.pursuit.enters == true)
+  check("from rest: ps.moving = 0", h.pursuit and h.pursuit.moving == 0)
+  local elm = { wx = MX, wy = MY, predicted_wx = ax, predicted_wy = ay,
+                predict_tier = tier, pursuit = h.pursuit, flight_ticks = ft }
+  check("from rest: entry ignored, shoot", fire_status(elm, h, sl, sl, 10, 140) == "shooting")
+  check("from rest: aim kept at the pursuit point",
+        near(ax, h.pursuit.ex) and near(ay, h.pursuit.ey))
+  check("from rest: far gap still gunrange_off", fire_status(elm, h, sl, sl, 200, 140) == "gunrange_off")
+  -- 9 ticks moving: still ignored; 10: the hold.
+  local l9, h9 = returning(512, 0, 0, 0, "tank", 9)
+  local a9x, a9y, s9, f9, _, t9 = K.predict_aim(GUN_X, GUN_Y, l9, h9)
+  local e9 = { wx = MX, wy = MY, predicted_wx = a9x, predicted_wy = a9y,
+               predict_tier = t9, pursuit = h9.pursuit, flight_ticks = f9 }
+  check("9 moving ticks: shoot", fire_status(e9, h9, s9, s9, 10, 140) == "shooting")
+  local l10, h10 = returning(512, 0, 0, 0, "tank", 10)
+  local a10x, a10y, s10, f10, _, t10 = K.predict_aim(GUN_X, GUN_Y, l10, h10)
+  local e10 = { wx = MX, wy = MY, predicted_wx = a10x, predicted_wy = a10y,
+                predict_tier = t10, pursuit = h10.pursuit, flight_ticks = f10 }
+  check("10 moving ticks: enters_tank", fire_status(e10, h10, s10, s10, 10, 140) == "enters_tank")
+  C.LGM_PURSUIT_ENTER_MOVING_TICKS = 0
+  check("constant 0: from rest holds again (old behaviour)",
+        fire_status(elm, h, sl, sl, 10, 140) == "enters_tank")
+  C.LGM_PURSUIT_ENTER_MOVING_TICKS = 10
 end
 restore()
 

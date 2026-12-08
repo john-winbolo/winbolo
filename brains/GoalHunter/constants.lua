@@ -5248,6 +5248,16 @@ M.TEST_SHOT_SOURCE_SAY    = false
 -- repair of his own team's DEAD pill. When his recent positions lie on one
 -- clean line and that line, projected forward, passes a dead hostile pill,
 -- kill_lgm.predict_aim takes the PILL CENTRE as his destination instead of
+-- LGM_PURSUIT_ENTER_MOVING_TICKS (2026-12-07, Andrew): with
+-- LGM_AIM_RETURN_PURSUIT, the "enters_tank" hold applies only when his tank
+-- has been moving (measured speed >= 1 wu per brain tick,
+-- kill_lgm.OWNER_MOVING_WU) for at least this many brain ticks in a row. A
+-- tank that just set off from rest measures ~0 velocity, so the sim walked
+-- him into a tank that was driving away (arena try2: hold on every tick, a
+-- 108-tick walk home, no shot). Below the streak the predicted entry is
+-- ignored and the shot is checked as normal at the pursuit aim point.
+-- Read only with LGM_AIM_RETURN_PURSUIT (false in KEEL / MAST).
+M.LGM_PURSUIT_ENTER_MOVING_TICKS = 10
 -- the map-edge point the 3-window dest_lock uses: the lead sim stops at the
 -- pill (he stands there for LGM_BUILD_TIME, 20 game ticks), and any predicted
 -- impact inside the pill tile snaps to the tile centre. A dead pill does not

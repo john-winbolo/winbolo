@@ -9436,9 +9436,12 @@ function Brain.think(info)
             _ev.status = "dest_hold"
           elseif impact_off > KILL_WU then
             _ev.status = "gunrange_off"
-          elseif C.LGM_AIM_RETURN_PURSUIT and _ev.enters then
+          elseif C.LGM_AIM_RETURN_PURSUIT and _ev.enters
+                 and kill_lgm.pursuit_entry_holds(elm.pursuit) then
             -- C.LGM_AIM_RETURN_PURSUIT: he is inside his tank before the
-            -- burst; the shell cannot kill him there.
+            -- burst; the shell cannot kill him there. Only once his tank
+            -- has moved C.LGM_PURSUIT_ENTER_MOVING_TICKS ticks in a row
+            -- (kill_lgm.pursuit_entry_holds); else the entry is ignored.
             _ev.status = "enters_tank"
             print2(string.format("LGM_FIRE_HOLD t=%d lgm=%s off=%d enters_tank k=%s T=%d why=returning",
               now, tostring(elm.idnum), math.floor(impact_off + 0.5),
