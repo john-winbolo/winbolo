@@ -2101,6 +2101,32 @@ local function planned_aim_tile(goal)
   return goal.aim_mx or (goal.mx + 0.5), goal.aim_my or (goal.my + 0.5)
 end
 
+-- C.CHARGE_SHOT_PILL_STOP (2026-12-08, bug fix, HELM): does the shell walk
+-- `path` (cpf.simulate_shot_angle tiles) reach the target pill (pmx, pmy)
+-- with no other live pill before it? The walk is a plain tile walk for the
+-- shell's whole length: it stops at nothing, so "the target is on the
+-- walk" alone also passes a line through our own blocker pill. Knob off:
+-- only "the target is on the walk", as before. The origin square is skipped.
+local function charge_path_reaches(world, path, pmx, pmy)
+  if not path then return false end
+  local stop = C.CHARGE_SHOT_PILL_STOP == true
+  for i, t in ipairs(path) do
+    if t.mx == pmx and t.my == pmy then return true end
+    if stop and i > 1 then
+      local plist = world and world.pill_at and world.pill_at[t.my * 256 + t.mx]
+      if plist then
+        for _, e in ipairs(plist) do
+          local p = e.id and world.pills and world.pills[e.id]
+          if p and not p.in_tank and (p.health or 0) > 0 and p.mx == t.mx and p.my == t.my then
+            return false
+          end
+        end
+      end
+    end
+  end
+  return false
+end
+
 -- C.STANDOFF_NO_WATER (2026-12-05): true when square (mx, my) is no place to
 -- stand and shoot the pill (boat / deep sea always; river unless the pill is
 -- nearly dead). standoff_terrain is required only with the knob on, so the
@@ -2277,12 +2303,7 @@ local function attack_pill_steer(state, world, info, goal)
         local ang = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, c[1], c[2])
         local p = cpf.simulate_shot_angle(info.tankx, info.tanky, ang,
                                           cpf.SHOT_TANK, info.gunrange or 14)
-        local clear = false
-        if p then
-          for _, t in ipairs(p) do
-            if t.mx == goal.mx and t.my == goal.my then clear = true; break end
-          end
-        end
+        local clear = charge_path_reaches(world, p, goal.mx, goal.my)
         if clear then aim_tx, aim_ty = c[1], c[2]; break end
       end
     end
@@ -2340,12 +2361,7 @@ local function attack_pill_steer(state, world, info, goal)
       local angle_f = info.tank_angle or info.direction
       local path = cpf.simulate_shot_angle(info.tankx, info.tanky, angle_f,
                                             cpf.SHOT_TANK, info.gunrange or 14)
-      local hits_pill = false
-      if path then
-        for _, t in ipairs(path) do
-          if t.mx == goal.mx and t.my == goal.my then hits_pill = true; break end
-        end
-      end
+      local hits_pill = charge_path_reaches(world, path, goal.mx, goal.my)
       if hits_pill and not U.fire_hold_block(state, C.FIRE_HOLD_TICKS) then
         keys = bit.bor(keys, KEY_SHOOT)
         -- Pre-fire predictive swerve: if this on-target shot would be

@@ -216,15 +216,87 @@ end
 -- left over from a goal the tank has since abandoned is not a plan, and
 -- predicting along it would be worse than not predicting at all.
 -- -------------------------------------------------------------------------
+-- live_chain (C.BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE, fix 2026-12-08):
+-- the route steering is driving THIS tick. state.pf.path_chain is not always
+-- that: steering.lua takes cpf.trace_path() first, which reads the LAST A*
+-- search, and only traces the Dijkstra when that is empty. An A* search that
+-- once finished stays "done" until the next A* search, and most navigation is
+-- Dijkstra now, so its old trace comes back for the rest of the game. Arena
+-- fwd_bias M2A s1: at t=1148 the tank asked for its own tile (109,126), the
+-- Dijkstra had no step, A* finished with the 1-tile path (109,126), and from
+-- then on every path_chain was that one point (6121 of 7256 ticks). At t=1371
+-- the tank at (119,126) drove to the base (139,126) on a 21-tile Dijkstra
+-- route, but the chain was {109,126}: "no_route", the tank predicted to stay,
+-- and the man's chase after it never priced.
+-- Current = the chain holds steering's next step this tick (pf.next_mx/my),
+-- the same test fwd_forecast makes. Not current: the Dijkstra trace to
+-- pf.dest (the slate the next step came from), when IT holds the next step.
+-- Neither: nil, so the forecast falls back to the tank's own tile.
+-- Returns chain-or-nil, source ("chain" / "dij" / a reason).
+local function chain_has(chain, x, y)
+  for i = 1, #chain - 1, 2 do
+    if chain[i] == x and chain[i + 1] == y then return true end
+  end
+  return false
+end
+local function live_chain(state, chain)
+  local pf = state.pf
+  if not pf or (pf.status ~= "done" and pf.status ~= "running") then
+    return nil, "pf_" .. tostring(pf and pf.status)
+  end
+  local nx, ny = pf.next_mx, pf.next_my
+  if not nx or nx < 0 then return nil, "no_next" end
+  if chain and #chain >= 4 and chain_has(chain, nx, ny) then return chain, "chain" end
+  local dx, dy = pf.dest_mx, pf.dest_my
+  if not dx or dx < 0 or type(cpf_dijkstra_trace_path) ~= "function" then
+    return nil, "no_dest"
+  end
+  local tr = cpf_dijkstra_trace_path(0, dx, dy)   -- 0 = cpf.KIND_NORMAL
+  if tr and #tr >= 4 and chain_has(tr, nx, ny) then
+    state._bp_last_trace = { dx = dx, dy = dy, tr = tr }
+    return tr, "dij"
+  end
+  -- The Dijkstra has no trace on the tick it is rebuilt (arena fwd_bias M2A
+  -- s1: nil on every tick t = 1 mod 10, and the pool dispatched on t=2161).
+  -- The last good trace to the same destination still serves while it holds
+  -- steering's next step.
+  local last = state._bp_last_trace
+  if tr == nil and last and last.dx == dx and last.dy == dy
+     and chain_has(last.tr, nx, ny) then
+    return last.tr, "dij_last"
+  end
+  return nil, "not_current"
+end
+M._live_chain = live_chain   -- unit tests
+
 local function route_forecast(state, info)
   local now = state.tick or 0
-  local chain = state.pf and state.pf.path_chain
+  local pf = state.pf
+  local chain = pf and pf.path_chain
   local memo = state._bp_route
-  if memo and memo.tick == now and memo.chain == chain then
+  -- LIVE_ROUTE: the answer also depends on steering's next step and the
+  -- destination (live_chain), which can change while the chain table stays.
+  local live = C.BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE
+  if memo and memo.tick == now and memo.chain == chain
+     and (not live or (pf and memo.st == pf.status and memo.nx == pf.next_mx
+                       and memo.ny == pf.next_my and memo.dx == pf.dest_mx
+                       and memo.dy == pf.dest_my)) then
     return memo.ok and memo or nil
   end
   memo = { tick = now, chain = chain, ok = false }
+  if live and pf then
+    memo.st, memo.nx, memo.ny = pf.status, pf.next_mx, pf.next_my
+    memo.dx, memo.dy = pf.dest_mx, pf.dest_my
+  end
   state._bp_route = memo
+  -- memo.chain stays steering's table (the memo key); the walk below may use
+  -- the live Dijkstra trace instead.
+  if live then
+    local src
+    chain, src = live_chain(state, chain)
+    memo.chain_src = src
+    if not chain then memo.why = "no_route_" .. src; return nil end
+  end
 
   local nwp = chain and math.floor(#chain / 2) or 0
   if nwp < 2 then memo.why = "no_route"; return nil end
@@ -303,6 +375,26 @@ end
 -- -------------------------------------------------------------------------
 local FWD_MOVE_TICKS = 8   -- "moving" = the tank's position changed in this many ticks
 
+-- fwd_forecast (fix 2026-12-08, Andrew approved): route_forecast, but only
+-- when it is the tank's CURRENT route. state.pf.path_chain can be a trace of
+-- another search (cpf.trace_path reads the last A* run, which other callers
+-- also start): S3 swamp s5 t=3498, tank on (115,126) going east, next step
+-- (116,126), chain (139,126) -> ... -> (111,125) one row off and backwards;
+-- the snap (2 tiles) took it, and the "ahead" road went to (114,125), behind
+-- the tank. Current = the forecast's first step after the tank's tile is
+-- steering's next step this tick (state.pf.next_mx/my). Not current, or
+-- fewer than 2 points: nil, so the callers use their no-route answer (the
+-- tank's own tile; for travel_dir the heading).
+local function fwd_forecast(state, info)
+  local fc = route_forecast(state, info)
+  if not fc or fc.n < 2 then return nil end
+  local pf = state.pf
+  local nx, ny = pf.next_mx, pf.next_my
+  if not nx or nx < 0 or fc.x[2] ~= nx or fc.y[2] ~= ny then return nil end
+  return fc
+end
+M.fwd_forecast = fwd_forecast
+
 function M.fwd_note(state, info, now)
   local h = state._bfwd_hist
   if not h then h = {}; state._bfwd_hist = h end
@@ -314,8 +406,9 @@ end
 
 -- travel_dir: returns dx, dy (a unit vector in tile space, +y = south), src.
 --   1. "route":   toward the route point BUILDER_FORWARD_PATH_TILES tiles
---                 ahead (route_forecast, the snapped state.pf.path_chain),
---                 or the route's end when it is shorter.
+--                 ahead (fwd_forecast: the snapped state.pf.path_chain,
+--                 only when it is the current route), or the route's end
+--                 when it is shorter.
 --   2. "heading": the tank's angle (0 = N, clockwise, 256 per turn) when its
 --                 position changed in the last FWD_MOVE_TICKS ticks. With no
 --                 sample from those ticks, info.speed > 0 decides instead.
@@ -330,7 +423,7 @@ function M.travel_dir(state, info, now)
   m = { tick = now, chain = chain, src = "none" }
   state._bfwd = m
   local twx, twy = info.tankx / 256, info.tanky / 256
-  local fc = route_forecast(state, info)
+  local fc = fwd_forecast(state, info)
   if fc then
     local want = C.BUILDER_FORWARD_PATH_TILES or 3
     local x1, y1 = fc.x[1], fc.y[1]
@@ -391,6 +484,110 @@ function M.farm_fwd_factor(state, info, now, fx, fy)
   return 1.0, deg, src
 end
 
+-- farm_block_fwd (fix 2026-12-08, Andrew's M1 report): discovery offers the
+-- NEAREST forest square of each wedge, and farm_fwd_factor gives every
+-- square inside the 45 deg cone the same x0.7, so in a forest block the
+-- nearer square always won, even when the next one along the travel
+-- direction was only a little further. M1 s1 t=1148: tank (109,126) going
+-- east; (111,124) trip 112 x 0.70 score 24 dispatched; (112,124) trip 144
+-- x 0.70 score 13, below_min_score. Now: each 8-neighbour forest square of
+-- a passing farm row whose centre is further along the travel direction
+-- (dot product with M.travel_dir, from the tank's position) is scored as
+-- its own row with one more x BUILDER_FORWARD_FARM_AHEAD on its tripcost
+-- (it is ahead of the row's square; no new number). The best of them that
+-- passes every gate and scores >= the row replaces the row: with the same
+-- danger, that is trip(alt) x 0.7 <= trip(row) (144 x 0.7 = 101 <= 112).
+-- Ties between neighbours: the higher score, then further along, then the
+-- scan order (dy, dx ascending). One step only (the alt's own neighbours
+-- are not asked). No travel direction, or the row rejected: nil.
+-- Three checks (round 2, 2026-12-08; the fresh-opt arena runs: S2A trip 2
+-- stepped (109,128) -> (110,129) behind the tank, out 331 vs 183; M2A trip
+-- 1 stepped (117,128) -> (118,128) through the forest, out 208 vs 159 and
+-- no second trip). A neighbour is asked only when
+--   1. "behind": it is ahead of the tank's CURRENT position (along > 0);
+--   2. "wider":  it is no further from the tank's line of travel than the
+--                row's square (|cross(dir, square - tank)|);
+--   3. "forest_walk": the man's walk out to it (lgm_trip out ticks) is at
+--                most one grass tile (BUILDER_POOL_GRASS_TICKS_PER_TILE)
+--                longer than to the row's square. A walk through a forest
+--                square (man speed 8, not 16) costs more than that. The
+--                straight-line test would also refuse M1 (the line to
+--                (112,124) clips the corner of (111,124)); the walk sim
+--                says +16 there, M2A +32.
+-- 1 and 2 are tested before the walk sim; 3 after it.
+-- One FARM_BLK_FWD line per wedge each time its verdict changes; each
+-- neighbour names the check that blocked it.
+local BLK_EPS = 1e-9
+function M.farm_block_fwd(state, world, info, now, row, ctx)
+  if row.type ~= "farm" or row.reject or row.forced or not row.fwd_deg then return nil end
+  local dx, dy = M.travel_dir(state, info, now)
+  if not dx then return nil end
+  local twx, twy = info.tankx / 256, info.tanky / 256
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local function along(x, y) return (x + 0.5 - twx) * dx + (y + 0.5 - twy) * dy end
+  local function wide(x, y) return math.abs((y + 0.5 - twy) * dx - (x + 0.5 - twx) * dy) end
+  local p0 = along(row.mx, row.my)
+  local w0 = wide(row.mx, row.my)
+  local step = C.BUILDER_POOL_GRASS_TICKS_PER_TILE or 16
+  local leash = row.leash or (C.BUILDER_POOL_LEASH or 8)
+  local best, best_p
+  local parts = {}
+  for oy = -1, 1 do
+    for ox = -1, 1 do
+      local fx, fy = row.mx + ox, row.my + oy
+      if (ox ~= 0 or oy ~= 0) and U.in_map(fx, fy)
+         and U.ttype(fx, fy) == C.T_FOREST then
+        local p = along(fx, fy)
+        local w = wide(fx, fy)
+        if p > p0 + BLK_EPS and p <= BLK_EPS then
+          parts[#parts + 1] = string.format("(%d,%d) along=%.2f blocked=behind", fx, fy, p)
+        elseif p > p0 + BLK_EPS and w > w0 + BLK_EPS then
+          parts[#parts + 1] = string.format("(%d,%d) along=%.2f wide=%.2f>%.2f blocked=wider",
+            fx, fy, p, w, w0)
+        elseif p > p0 + BLK_EPS then
+          local alt = { type = "farm", id = -(fy * 256 + fx), mx = fx, my = fy,
+                        dist = U.mdist(tmx, tmy, fx, fy), leash = leash,
+                        out_of_leash = (math.abs(fx - tmx) > leash
+                                        or math.abs(fy - tmy) > leash) or nil,
+                        wedge = row.wedge, trees_need = row.trees_need,
+                        blk_x = row.mx, blk_y = row.my }
+          M.score_row(state, world, info, now, alt, ctx)
+          local fwalk = alt.out_ticks and row.out_ticks
+                        and alt.out_ticks - row.out_ticks > step
+          parts[#parts + 1] = string.format("(%d,%d) along=%.2f out=%s/%s trip=%s fwd=%.2f score=%.0f %s",
+            fx, fy, p, tostring(alt.out_ticks), tostring(row.out_ticks),
+            tostring(alt.trip), alt.fwd or 1, alt.score or 0,
+            alt.reject and ("reject=" .. alt.reject)
+              or (fwalk and string.format("blocked=forest_walk(+%d>%d)",
+                                          alt.out_ticks - row.out_ticks, step))
+              or "ok")
+          if not alt.reject and not fwalk and alt.score >= row.score
+             and (not best or alt.score > best.score
+                  or (alt.score == best.score and p > best_p + BLK_EPS)) then
+            best, best_p = alt, p
+          end
+        end
+      end
+    end
+  end
+  if #parts > 0 then
+    -- Edge-triggered per wedge on the verdict (squares, trips, pick).
+    local key = string.format("%d,%d:%s:%s", row.mx, row.my, tostring(row.trip),
+      best and string.format("%d,%d,%s", best.mx, best.my, tostring(best.trip)) or "keep")
+    state._bp_blk_keys = state._bp_blk_keys or {}
+    local wk = row.wedge or "all"
+    if state._bp_blk_keys[wk] ~= key then
+      state._bp_blk_keys[wk] = key
+      print2(string.format(
+        "FARM_BLK_FWD t=%d dir=(%.2f,%.2f) row=(%d,%d) along=%.2f trip=%s fwd=%.2f score=%.0f | %s -> %s",
+        now, dx, dy, row.mx, row.my, p0, tostring(row.trip), row.fwd or 1, row.score or 0,
+        table.concat(parts, " | "),
+        best and string.format("pick (%d,%d)", best.mx, best.my) or "keep"))
+    end
+  end
+  return best
+end
+
 -- slow_build_pick: of the tank's tile (idx 0) and the next 2 route tiles
 -- (idx 1, 2), the FARTHEST slow-terrain tile (C.ROAD_BUILD_TERRAIN) the man
 -- can walk to and build on before the tank gets there:
@@ -400,7 +597,8 @@ end
 --   qualifies: man + LGM_BUILD_TIME < eta, and trees >= tile cost + reserve
 -- Legs run from the tank's world position through the route tile centres
 -- (WU; speeds are WU per brain tick). A tile the man cannot stand on (man
--- speed 0) ends the scan. None qualifies, or no route: the tank's own tile.
+-- speed 0) ends the scan. None qualifies, or no current route (fwd_forecast):
+-- the tank's own tile.
 --
 -- Net time gain (review 2026-12-07, same horizon review round 2
 -- 2026-12-08; no new number). When the tank's own tile is slow terrain AND
@@ -445,7 +643,7 @@ local function own_tile_part(px, py, mx, my, cx, cy)
 end
 
 function M.slow_build_pick(state, world, info, now, cur_mx, cur_my, skip)
-  local fc = route_forecast(state, info)
+  local fc = fwd_forecast(state, info)
   if not fc then return cur_mx, cur_my, 0, 0, 0 end
   local B = package.loaded["builder"]
   local rsv = (type(B) == "table" and B.road_tree_reserve)
@@ -603,6 +801,113 @@ local MAN_WALKABLE = {
   [C.T_BOAT] = true, [C.T_REFBASE] = true, [C.T_UNKNOWN] = true,
 }
 
+-- -------------------------------------------------------------------------
+-- chase_back (C.BUILDER_POOL_RETURN_PREDICT_CHASE, 2026-12-08, Andrew): the
+-- walk back is a CHASE, not a walk to where the tank was. Arena fwd_bias
+-- M2A s1 t=2154: farm (118,128), tank going east on grass (MAP_SPEED 12)
+-- from (119,126), man on grass (MAN_SPEED 16). The old back leg walked him
+-- to (121,126), where the tank was at out + build (57 ticks); the tank had
+-- driven on, and he caught it at (132,126): out 287 ticks, not 113.
+-- The tank keeps driving the forecast route while he walks back. It is
+-- paced only while it pulls away (steering.lgm_chase_pace, LGM_PACE_ONLY_
+-- CHASING): while the tank is not slower than the man, its speed is capped
+-- at max(1, floor(0.7 x his speed)), the same cap steering.lua uses
+-- (tank_pace = floor(lgm_speed_cap * 0.7), ~line 6505; lgm_speed_cap is the
+-- MAN_SPEED of the man's square). Not paced where steering would not pace:
+-- escape_water, rescue_lgm, a walled-in man, and a capture within
+-- CAPTURE_PICKUP_TILES (CAPTURE_FULL_SPEED; steering.capture_far_out).
+-- Model, from R = out + build (the man starts back): he walks STRAIGHT at
+-- the meeting point, the way the game walks him at the tank, at the mean
+-- speed of the old back leg (256 x tiles from the job to the tank's square
+-- at R / back0 ticks, so a walk out of forest is slow). The tank is at its
+-- forecast spot at R and drives on along the route at MAP_SPEED of each
+-- square, paced as above when it is not slower than him. The meeting point
+-- is the first route point P where his straight walk to P takes no longer
+-- than the tank takes to get there (found per route square: the gap shrinks
+-- along a square once he gains, then a bisection). Past the route end (or
+-- the BUILDER_POOL_RETURN_PREDICT_MAX_TICKS horizon) the tank stops there:
+-- back = the later of his walk to it and its arrival.
+-- M2A s1 t=2154: back0 57, back 232 on (132,126); he walked 231. M1 s1
+-- t=2846: back0 31, back 65; he walked 82.
+-- Returns back (ticks from R), how ("caught" / "end"), and the square.
+local CHASE_PACE_FRAC = 0.7   -- steering.lua: tank_pace = floor(cap * 0.7); not a new number
+local function chase_paced(state, x, y)
+  local g = state.goal
+  local k = g and g.kind
+  if k == "escape_water" or k == "rescue_lgm" then return false end
+  if C.LGM_WALLED_KILL and state.lgm_walled then return false end
+  if C.CAPTURE_FULL_SPEED and (k == "capture_pill" or k == "capture_base") then
+    local far = C.CAPTURE_PICKUP_FIRST and g.mx and g.my
+                and not (g.sea or g.reposition or g._for_take or g.kill_grab
+                         or state._pt2_lock or state.lgm_stranded or state.lgm_walled)
+    if far then
+      local dx, dy = g.mx - x, g.my - y
+      far = math.sqrt(dx * dx + dy * dy) > (C.CAPTURE_PICKUP_TILES or 10)
+    end
+    if not far then return false end
+  end
+  return true
+end
+local function chase_back(state, fc, k, R, back0, mx, my)
+  local n = fc.n
+  -- Route distances from point k (WU).
+  local D = { [k] = 0 }
+  for j = k + 1, n do
+    local dx, dy = fc.x[j] - fc.x[j - 1], fc.y[j] - fc.y[j - 1]
+    D[j] = D[j - 1] + 256 * math.sqrt(dx * dx + dy * dy)
+  end
+  -- The tank at R: on segment tj (tj .. tj + 1), st WU past k.
+  local tj, st = k, 0
+  while tj < n and fc.t[tj + 1] <= R do tj = tj + 1 end
+  if tj >= n then
+    tj, st = n, D[n]
+  else
+    local t0, t1 = fc.t[tj], fc.t[tj + 1]
+    st = D[tj] + (D[tj + 1] - D[tj]) * math.max(0, (R - t0) / (t1 - t0))
+  end
+  -- His speed: the old back leg's mean.
+  local ax, ay = fc.x[k] - mx, fc.y[k] - my
+  local d0 = math.sqrt(ax * ax + ay * ay)
+  local vm = (back0 > 0 and d0 > 0) and 256 * d0 / back0
+             or C.MAN_SPEED_BLESSED
+  -- His straight-walk time to the route spot s WU past k, on segment j.
+  local function walk(j, s)
+    local f = (j < n and D[j + 1] > D[j]) and (s - D[j]) / (D[j + 1] - D[j]) or 0
+    local px = fc.x[j] + (j < n and (fc.x[j + 1] - fc.x[j]) * f or 0)
+    local py = fc.y[j] + (j < n and (fc.y[j + 1] - fc.y[j]) * f or 0)
+    local dx, dy = px - mx, py - my
+    return 256 * math.sqrt(dx * dx + dy * dy) / vm
+  end
+  local t = 0                       -- ticks since R, the tank at st
+  local j0 = tj
+  for j = j0, n - 1 do
+    local s0 = (j == j0) and st or D[j]
+    local tt = U.ttype(fc.x[j + 1], fc.y[j + 1])
+    local vt = C.MAP_SPEED[tt] or 0
+    if vt > 0 and vt >= vm and chase_paced(state, fc.x[j + 1], fc.y[j + 1]) then
+      vt = math.max(1, math.floor(vm * CHASE_PACE_FRAC))
+    end
+    if vt <= 0 then break end       -- the tank stops here
+    local s1 = D[j + 1]
+    local t1 = t + (s1 - s0) / vt
+    if walk(j, s0) <= t then return t, "caught", fc.x[j], fc.y[j] end
+    if walk(j, s1) <= t1 then
+      local lo, hi = s0, s1         -- walk > tank time at lo, <= at hi
+      for _ = 1, 16 do
+        local mid = 0.5 * (lo + hi)
+        if walk(j, mid) <= t + (mid - s0) / vt then hi = mid else lo = mid end
+      end
+      local back = t + (hi - s0) / vt
+      local cj = ((hi - D[j]) * 2 >= (s1 - D[j])) and j + 1 or j
+      return back, "caught", fc.x[cj], fc.y[cj]
+    end
+    t, tj = t1, j + 1
+  end
+  -- The tank stops at route point tj (the end, or ground it cannot drive).
+  return math.max(walk(tj, D[tj]), t), "end", fc.x[tj], fc.y[tj]
+end
+M._chase_back = chase_back   -- unit tests
+
 function M.lgm_trip(state, info, mx, my)
   local tmx = bit.rshift(info.tankx, 8)
   local tmy = bit.rshift(info.tanky, 8)
@@ -687,6 +992,15 @@ function M.lgm_trip(state, info, mx, my)
     -- number, and there is no second walk sim to pay for.
     det.src = "same"
     det.back = out
+    -- CHASE: a route that has not left the tank's square by R still moves
+    -- on while he walks back (horizon_too_short only; every other fallback
+    -- has no usable route).
+    if C.BUILDER_POOL_RETURN_PREDICT_CHASE and fc and det.fallback == "horizon_too_short" then
+      local cb, how, cx, cy = chase_back(state, fc, det.route_i, horizon, out, mx, my)
+      det.back_meet, det.chase, det.chase_x, det.chase_y = out, how, cx, cy
+      det.back = math.floor(cb + 0.5)
+      return out, out + build_t + det.back, det
+    end
     return out, out + build_t + out, det
   end
 
@@ -710,6 +1024,12 @@ function M.lgm_trip(state, info, mx, my)
   end
   det.back = back
   det.pred_mx, det.pred_my = pmx, pmy
+  if C.BUILDER_POOL_RETURN_PREDICT_CHASE then
+    local cb, how, cx, cy = chase_back(state, fc, det.route_i, horizon, back, mx, my)
+    det.back_meet, det.chase, det.chase_x, det.chase_y = back, how, cx, cy
+    back = math.floor(cb + 0.5)
+    det.back = back
+  end
   return out, out + build_t + back, det
 end
 
@@ -1480,6 +1800,7 @@ function M.set_trip_legs(row, out_ticks, det)
     row.pred_mx, row.pred_my, row.pred_src = nil, nil, nil
     row.pred_why, row.pred_horizon = nil, nil
     row.pred_route_i, row.pred_route_n, row.pred_route_t = nil, nil, nil
+    row.back_meet, row.chase, row.chase_x, row.chase_y = nil, nil, nil, nil
     return
   end
   row.build_ticks  = det.build
@@ -1492,6 +1813,9 @@ function M.set_trip_legs(row, out_ticks, det)
   row.pred_route_i = det.route_i
   row.pred_route_n = det.route_n
   row.pred_route_t = det.route_t
+  row.back_meet    = det.back_meet
+  row.chase        = det.chase
+  row.chase_x, row.chase_y = det.chase_x, det.chase_y
 end
 
 -- -------------------------------------------------------------------------
@@ -1669,6 +1993,9 @@ function M.score_row(state, world, info, now, row, ctx)
   -- behind it more (M.farm_fwd_factor). row.fwd stays nil with the knob off.
   if row.type == "farm" and C.BUILDER_FORWARD_BIAS then
     row.fwd, row.fwd_deg, row.fwd_src = M.farm_fwd_factor(state, info, now, row.mx, row.my)
+    -- M.farm_block_fwd's square (row.blk_x/y = the row it steps from): one
+    -- more x BUILDER_FORWARD_FARM_AHEAD, the step being ahead of that row.
+    if row.blk_x then row.fwd = row.fwd * (C.BUILDER_FORWARD_FARM_AHEAD or 0.7) end
   end
   if trip then
     row.c_trip   = (C.BUILDER_POOL_TRIP_W or 0.5) * trip
@@ -2616,6 +2943,17 @@ function M.update(state, world, info, now)
     M.score_row(state, world, info, now, row, rctx)
     if row.forced then M.apply_force_bonus(row) end
   end
+  -- C.BUILDER_FORWARD_BIAS: in a forest block, the square further along the
+  -- travel direction (M.farm_block_fwd). Farm rows are scored with ctx. Only
+  -- while the man can be sent (no extra walks while he is out).
+  if C.BUILDER_FORWARD_BIAS and can_send then
+    for i, row in ipairs(rows) do
+      if row.type == "farm" then
+        local alt = M.farm_block_fwd(state, world, info, now, row, ctx)
+        if alt then rows[i] = alt end
+      end
+    end
+  end
   -- The forced pill was not offered by discovery: it is missing less than
   -- BUILDER_POOL_TOPUP_MIN_MISSING. (Discovery reaches 2 x the repair leash,
   -- 22 tiles Manhattan, and 10 tiles straight line is at most 14 Manhattan,
@@ -2999,7 +3337,10 @@ function M.rung(state, world, info, now)
     -- target= when the winner IS the seeded row, so it is not repeated here.
     seed_tail(bp.rows or {}, row, false)
       .. (row.forced and (" forced=" .. row.forced) or "")
-      .. (row.quick and " quick=1" or "")))
+      .. (row.quick and " quick=1" or "")
+      .. (row.chase and string.format(" chase=%s@(%s,%s) back_old=%s back_chase=%s",
+                                      row.chase, tostring(row.chase_x), tostring(row.chase_y),
+                                      tostring(row.back_meet), tostring(row.back_ticks)) or "")))
   -- QUICK_REPAIR_SEND: one searchable line when the quick repair of a take
   -- blocker (C.QUICK_REPAIR_ON_TAKE) actually sends the builder.
   if row.quick then
@@ -3027,12 +3368,13 @@ function M.rung(state, world, info, now)
   -- lua_strip takes the whole thing (route_str included) out of opt/.
   print2(string.format(
     "BP_PRED t=%d job=%s target=(%d,%d) src=%s horizon=%s pred=%s wp=%s/%s"
-    .. " route=%s",
+    .. " chain=%s route=%s",
     now, row.type, row.mx, row.my, tostring(row.pred_src or "-"),
     tostring(row.pred_horizon or "-"),
     row.pred_mx and string.format("(%d,%d)", row.pred_mx, row.pred_my)
                 or ("same/" .. tostring(row.pred_why or "-")),
     tostring(row.pred_route_i or 0), tostring(row.pred_route_n or 0),
+    tostring(state._bp_route and state._bp_route.chain_src or "-"),
     route_str(state._bp_route)))
   return { x = row.mx, y = row.my, action = action }
 end

@@ -203,6 +203,125 @@ do
   BP.lgm_trip = saved_trip
 end
 
+-- ── 2b. forest block: the square further along (M.farm_block_fwd) ───────
+-- Andrew's M1 report (s1 trial 2, t=1148): tank (109,126) driving east, no
+-- route, 2x2 forest (111..112, 123..124). (111,124) trip 112 was sent;
+-- (112,124) trip 144 is further east: 144 x 0.7 = 101 <= 112, so it wins.
+print("farm block")
+do
+  local saved_trip = BP.lgm_trip
+  local TRIPS = {}
+  -- out = trip / 2: the no-route return leg mirrors the walk out.
+  BP.lgm_trip = function(_, _, mx, my) local t = TRIPS[my * 256 + mx]; return t and t / 2, t, nil end
+  TER = {}
+  for _, p in ipairs({ { 111, 123 }, { 112, 123 }, { 111, 124 }, { 112, 124 } }) do
+    TER[p[2] * 256 + p[1]] = C.T_FOREST
+  end
+  local W = { pills = {}, bases = {} }
+  local function setup(trips)
+    TRIPS = trips
+    local st = { tick = 1148, perc = { enemy_tanks = {} } }
+    BP.fwd_note(st, info_at(108, 126), 1144)
+    local inf = info_at(109, 126, { wx = 109 * 256 + 8, angle = 64, speed = 12, trees = 8 })
+    local row = { type = "farm", id = -(124 * 256 + 111), mx = 111, my = 124, dist = 4,
+                  leash = 8, wedge = "N", trees_need = 0 }
+    local ctx = { ok = true, reserve = 0 }
+    BP.score_row(st, W, inf, 1148, row, ctx)
+    return st, inf, row, ctx
+  end
+  local function K(x, y) return y * 256 + x end
+  LOG = {}
+  local st, inf, row, ctx = setup({ [K(111, 124)] = 112, [K(112, 124)] = 144,
+                                    [K(112, 123)] = 176 })
+  check("A: row (111,124) passes, fwd 0.7", not row.reject and row.fwd == 0.7, row.reject or row.fwd)
+  local alt = BP.farm_block_fwd(st, W, inf, 1148, row, ctx)
+  check("A: picks (112,124)", alt and alt.mx == 112 and alt.my == 124,
+        alt and string.format("(%d,%d)", alt.mx, alt.my) or "nil")
+  check("A: alt fwd 0.7 x 0.7", alt and near(alt.fwd, 0.49, 1e-9), alt and alt.fwd)
+  check("A: alt score >= row score", alt and alt.score >= row.score, alt and alt.score)
+  check("A: alt keeps the step-from square", alt and alt.blk_x == 111 and alt.blk_y == 124)
+  local ln = logged("^FARM_BLK_FWD t=1148 ")
+  check("A: FARM_BLK_FWD line, pick (112,124)",
+        ln and ln:find("row=(111,124)", 1, true) and ln:find("pick (112,124)", 1, true), ln)
+  check("A: (111,123) not asked (not further east)", ln and not ln:find("(111,123)", 1, true), ln)
+  check("A: (112,124) out +16 = one grass tile -> ok",
+        ln and ln:find("(112,124) along=3.47 out=72/56 trip=144 fwd=0.49 score=28 ok", 1, true), ln)
+  check("A: (112,123) further off the line -> blocked=wider",
+        ln and ln:find("(112,123) along=3.47 wide=3.00>2.00 blocked=wider", 1, true), ln)
+  -- B: the step costs more than the ahead factor gives back: 168 x 0.7 = 118 > 112.
+  st, inf, row, ctx = setup({ [K(111, 124)] = 112, [K(112, 124)] = 168, [K(112, 123)] = 200 })
+  check("B: too far -> keep the row (nil)", BP.farm_block_fwd(st, W, inf, 1148, row, ctx) == nil)
+  -- C: unreachable neighbours -> keep.
+  st, inf, row, ctx = setup({ [K(111, 124)] = 112 })
+  check("C: unreachable neighbours -> nil", BP.farm_block_fwd(st, W, inf, 1148, row, ctx) == nil)
+  -- D: no travel direction -> nil.
+  local sd = { tick = 1148, perc = { enemy_tanks = {} } }
+  local rd = { type = "farm", id = -1, mx = 111, my = 124, dist = 4, leash = 8, wedge = "N", trees_need = 0 }
+  local id = info_at(109, 126, { trees = 8 })
+  TRIPS = { [K(111, 124)] = 112, [K(112, 124)] = 144 }
+  BP.score_row(sd, W, id, 1148, rd, { ok = true, reserve = 0 })
+  check("D: stopped -> nil", BP.farm_block_fwd(sd, W, id, 1148, rd, { ok = true, reserve = 0 }) == nil)
+  -- F: S2A s1 trip 2 (t=1978): tank (111,126) east, forest 109..110 x
+  -- 128..130, row (109,128) behind the tank. (110,129) and (110,128) are
+  -- further east but still behind the tank -> blocked=behind, keep.
+  -- (Trips scaled to pass the min score; the check needs no trip.)
+  local function blk(tx, ty, trees, rx, ry, trips)
+    TER = {}
+    for _, p in ipairs(trees) do TER[p[2] * 256 + p[1]] = C.T_FOREST end
+    TRIPS = trips
+    local s = { tick = 2000, perc = { enemy_tanks = {} } }
+    BP.fwd_note(s, info_at(tx - 1, ty), 1996)
+    local i = info_at(tx, ty, { wx = tx * 256 + 8, angle = 64, speed = 12, trees = 8 })
+    local r = { type = "farm", id = -(ry * 256 + rx), mx = rx, my = ry, dist = 4,
+                leash = 8, wedge = "S", trees_need = 0 }
+    local c = { ok = true, reserve = 0 }
+    BP.score_row(s, W, i, 2000, r, c)
+    LOG = {}
+    return BP.farm_block_fwd(s, W, i, 2000, r, c), logged("^FARM_BLK_FWD t=2000 "), r
+  end
+  local clump = function(x0, y0)
+    local t = {}
+    for y = y0, y0 + 2 do for x = x0, x0 + 1 do t[#t + 1] = { x, y } end end
+    return t
+  end
+  local af, lf = blk(111, 126, clump(109, 128), 109, 128,
+                     { [K(109, 128)] = 60, [K(110, 128)] = 68, [K(110, 129)] = 76 })
+  check("F: S2A trip 2 -> keep (nil)", af == nil, af and string.format("(%d,%d)", af.mx, af.my))
+  check("F: (110,128) blocked=behind",
+        lf and lf:find("(110,128) along=-0.53 blocked=behind", 1, true), lf)
+  check("F: (110,129) blocked=behind",
+        lf and lf:find("(110,129) along=-0.53 blocked=behind", 1, true), lf)
+  -- G: M2A s1 trip 1 (t=1212): tank (112,126) east, forest 117..118 x
+  -- 128..130, row (117,128). Real trips 190 / 254 (out +32); here scaled
+  -- to 90 / 154 so the row passes the min score with this mock's value.
+  -- The walk to (118,128) goes through (117,128): out +32 > 16 ->
+  -- blocked=forest_walk. (118,129) is
+  -- further off the line -> blocked=wider. Keep.
+  local ag, lg = blk(112, 126, clump(117, 128), 117, 128,
+                     { [K(117, 128)] = 90, [K(118, 128)] = 154, [K(118, 129)] = 186 })
+  check("G: M2A trip 1 -> keep (nil)", ag == nil, ag and string.format("(%d,%d)", ag.mx, ag.my))
+  check("G: (118,128) blocked=forest_walk(+32>16)",
+        lg and lg:find("(118,128) along=6.47 out=77/45", 1, true)
+           and lg:find("blocked=forest_walk(+32>16)", 1, true), lg)
+  check("G: (118,129) blocked=wider",
+        lg and lg:find("(118,129) along=6.47 wide=3.00>2.00 blocked=wider", 1, true), lg)
+  check("G: verdict keep", lg and lg:find("-> keep", 1, true), lg)
+  TER = {}
+  for _, p in ipairs({ { 111, 123 }, { 112, 123 }, { 111, 124 }, { 112, 124 } }) do
+    TER[p[2] * 256 + p[1]] = C.T_FOREST
+  end
+  -- E: knob off -> score_row ignores blk_x (no fwd at all).
+  C.BUILDER_FORWARD_BIAS = false
+  st, inf, row, ctx = setup({ [K(112, 124)] = 144 })
+  local ro = { type = "farm", id = -1, mx = 112, my = 124, dist = 5, leash = 8, wedge = "N",
+               trees_need = 0, blk_x = 111, blk_y = 124 }
+  BP.score_row(st, W, inf, 1148, ro, ctx)
+  check("E: knob off -> no fwd on a blk row", ro.fwd == nil, ro.fwd)
+  C.BUILDER_FORWARD_BIAS = true
+  TER = {}
+  BP.lgm_trip = saved_trip
+end
+
 -- ── 3. slow-terrain road ────────────────────────────────────────────────
 print("slow_build")
 do
@@ -303,6 +422,33 @@ do
   local sd = { tick = 900 }
   local dx, _, di = BP.slow_build_pick(sd, world, info_at(100, 100), 900, 100, 100)
   check("D: no route -> own tile", dx == 100 and di == 0, di)
+
+  -- G: fix 2026-12-08 (fwd_forecast). The S3 swamp s5 t=3498 case: the
+  -- tank on (115,126) going east (next step (116,126)), the chain a trace of
+  -- another search, (139,126) -> (138,125) -> ... -> (111,125), one row off
+  -- and backwards. Old: pick (114,125) behind the tank. Now: own tile, and
+  -- travel_dir falls back to the heading.
+  TER = {}
+  for x = 110, 140 do set(x, 125, SW); set(x, 126, SW) end
+  local gpts = { { 139, 126 } }
+  for x = 138, 111, -1 do gpts[#gpts + 1] = { x, 125 } end
+  local sg = { tick = 3498, pf = route(gpts) }
+  sg.pf.next_mx, sg.pf.next_my = 116, 126
+  local IG = function() return info_at(115, 126, { wx = 115 * 256 + 200, angle = 64, speed = 12 }) end
+  local gx, gy, gi = BP.slow_build_pick(sg, world, IG(), 3498, 115, 126)
+  check("G: stale chain -> own tile (115,126)", gx == 115 and gy == 126 and gi == 0,
+        string.format("(%s,%s) idx=%s", tostring(gx), tostring(gy), tostring(gi)))
+  local _, _, gsrc = BP.travel_dir(sg, IG(), 3498)
+  check("G: stale chain -> travel_dir from the heading", gsrc == "heading", gsrc)
+  -- The same chain with next matching its step: used as before.
+  sg.pf.next_mx, sg.pf.next_my = 114, 125
+  sg._bfwd = nil
+  local _, _, gsrc2 = BP.travel_dir(sg, IG(), 3499)
+  check("G: next on the chain -> route", gsrc2 == "route", gsrc2)
+  -- No next step (failed search): own tile.
+  sg.pf.next_mx, sg.pf.next_my = -1, -1
+  local hx2, _, hi2 = BP.slow_build_pick(sg, world, IG(), 3500, 115, 126)
+  check("G: no next step -> own tile", hx2 == 115 and hi2 == 0, hi2)
 
   -- E: knob off -> own tile, no line.
   C.BUILDER_FORWARD_BIAS = false

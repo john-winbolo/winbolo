@@ -174,6 +174,62 @@ do
           f(shell(105, 100, 64, 1, 20), 1, 110, 100) == false)
     check("no target: false", f(shell(105, 100, 64, 1), 1, nil, nil) == false)
   end
+  -- C.QUICK_REPAIR_OWN_SHELL_EXACT: the engine's integer flight.
+  local saved = C.QUICK_REPAIR_OWN_SHELL_EXACT
+  C.QUICK_REPAIR_OWN_SHELL_EXACT = true
+  local xs, ys = QR.engine_shell_step(64, 32)
+  check("exact step east = (8192, 0)", xs == 8192 and ys == 0, xs .. "," .. ys)
+  xs, ys = QR.engine_shell_step(0, 32)
+  check("exact step north = (0, -8192)", xs == 0 and ys == -8192, xs .. "," .. ys)
+  xs, ys = QR.engine_shell_step(54, 32)
+  check("exact step 54 = (7946, -1991)", xs == 7946 and ys == -1991, xs .. "," .. ys)
+  check("exact: our shell going east reaches the target",
+        f(shell(105, 100, 64, 1), 1, 110, 100, 14) == true)
+  check("exact: an ally shell is not ours", f(shell(105, 100, 64, 2), 1, 110, 100, 14) == false)
+  check("exact: our shell going north misses", f(shell(105, 100, 0, 1), 1, 110, 100, 14) == false)
+  check("exact: too little life falls short", f(shell(105, 100, 64, 1, 20), 1, 110, 100, 14) == false)
+  -- A corner graze where the float walk and the engine differ: the engine's
+  -- integer steps (carried fraction from the spawn, e = 52 - 52 = 0) pass
+  -- beside (140,125); the float walk enters it.
+  local g = { type = OBJECT_SHOT, x = 34288, y = 32391, angle = 54, life = 52, owner = 1, info = 0 }
+  check("exact: corner graze judged as the engine moves", f(g, 1, 140, 125, 14) == false)
+  local d = { type = OBJECT_SHOT, x = 36009, y = 32128, angle = 64, life = 0, owner = 1, info = 0 }
+  check("exact: a dead shell on the target square counts", f(d, 1, 140, 125, 14) == true)
+  C.QUICK_REPAIR_OWN_SHELL_EXACT = false
+  check("float: the same graze reaches", f(g, 1, 140, 125, 14) == true)
+  C.QUICK_REPAIR_OWN_SHELL_EXACT = true
+  -- Our shell flown from the pose of its fire tick (the float tank angle).
+  -- The C walk is stubbed: it records the pose it was given and returns a
+  -- path that ends on (140,125) only for an angle of 53.75.
+  local got
+  local old_walk = rawget(_G, "cpf_simulate_shot_angle")
+  _G.cpf_simulate_shot_angle = function(ox, oy, a, shooter, sl)
+    got = { ox, oy, a, sl }
+    if a == 53.75 then return { { mx = 139, my = 125 }, { mx = 140, my = 125 } } end
+    return { { mx = 139, my = 125 }, { mx = 140, my = 124 } }
+  end
+  local st = {}
+  for t = 900, 950 do
+    QR.note_fire_pose(st, { tankx = 34100, tanky = 32420, tank_angle = (t == 940) and 60.2 or 53.75,
+                            gunrange = 14 }, t)
+  end
+  -- Seen at 950 with life 51: spawn life 52, so fired at 949 (or 1-2 before).
+  local s1 = { type = OBJECT_SHOT, x = 34308, y = 32399, angle = 53, life = 51, owner = 1, info = 0 }
+  check("pose: our shell flown at the float angle hits", QR.fired_shell_hits(st, 950, s1, 140, 125) == true)
+  check("pose: the fire tick's pose was used", got and got[1] == 34100 and got[3] == 53.75 and got[4] == 14,
+        got and table.concat(got, ","))
+  check("pose: own_shell_at_target uses it", f(s1, 1, 140, 125, 14, st, 950) == true)
+  local s2 = { type = OBJECT_SHOT, x = 34308, y = 32399, angle = 60, life = 42, owner = 1, info = 0 }
+  check("pose: angle 60 matches the tick-940 pose (60.2), which misses",
+        QR.fired_shell_hits(st, 950, s2, 140, 125) == false and got[3] == 60.2)
+  local s3 = { type = OBJECT_SHOT, x = 34308, y = 32399, angle = 90, life = 51, owner = 1, info = 0 }
+  check("pose: no pose with that angle = nil", QR.fired_shell_hits(st, 950, s3, 140, 125) == nil)
+  _G.cpf_simulate_shot_angle = old_walk
+  check("pose: no C walk = nil", QR.fired_shell_hits(st, 950, s1, 140, 125) == nil)
+  C.QUICK_REPAIR_OWN_SHELL_EXACT = saved
+  check("helm: QUICK_REPAIR_OWN_SHELL_EXACT = true", C.QUICK_REPAIR_OWN_SHELL_EXACT == true)
+  check("keel: QUICK_REPAIR_OWN_SHELL_EXACT = false", C.PRESETS.keel.QUICK_REPAIR_OWN_SHELL_EXACT == false)
+  check("mast: QUICK_REPAIR_OWN_SHELL_EXACT = false", C.PRESETS.mast.QUICK_REPAIR_OWN_SHELL_EXACT == false)
 end
 
 -- ── 2. The two stamps ────────────────────────────────────────────────────

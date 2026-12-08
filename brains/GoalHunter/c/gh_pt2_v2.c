@@ -1105,6 +1105,7 @@ struct St {
     int    fbp_on; double carried_pills;
     int    qsf;                    /* PT2_QUICK_SIDE_FIRST */
     int    mtie, has_tank; double tank_wx, tank_wy;   /* PT2_MIRROR_SAFE_TIE */
+    int    tta;                    /* PT2_TIE_TANK_ANGLE */
     int    has_prev; double prev_px, prev_py;          /* the last plan's point */
     /* PT2_QUICK_SIDE_FIRST: the lowest score per M.qsf_key over the rings
      * (qsf_floor), and the floor of the compare now (has_cmpf) */
@@ -5331,6 +5332,20 @@ static int old_better(Ev *e, const Rec *a, const Rec *b) {
     return a->score < b->score;
 }
 
+/* M.tank_off(r, tx, ty): degrees between r's bearing from its pill and
+ * the tank's bearing from that pill; -1 = no ring point (the Lua's nil) */
+static double tank_off(const Rec *r, double tx, double ty) {
+    if (!(r->flags & RF_POS)) return -1;
+    double R = r->radius, g = r->deg;
+    double t = g * 0.017453292519943295;
+    double pcx = floor(r->cx - sin(t) * R) + 0.5;
+    double pcy = floor(r->cy + cos(t) * R) + 0.5;
+    double tb = luamod(atan2(tx / 256 - pcx, -(ty / 256 - pcy)) * 57.29577951308232, 360);
+    double d = fabs(g - tb);
+    if (d > 180) d = 360 - d;
+    return d;
+}
+
 /* M.better(a, b, cap, band, pec, swb, no_s0, far, inp) */
 static int better(Ev *e, const Rec *a, const Rec *b, int no_s0) {
     int keys = a->safe == b->safe && a->kills == b->kills;
@@ -5343,6 +5358,7 @@ static int better(Ev *e, const Rec *a, const Rec *b, int no_s0) {
         if (za != zb) return za;
     }
     /* PT2_QUICK_SIDE_FIRST: the place keys only when both are in the band */
+    int inband = 0;
     if (keys && e->qsf && e->has_band && e->band > 0) {
         double sa = a->score, sb = b->score;
         double m = sa;
@@ -5353,6 +5369,7 @@ static int better(Ev *e, const Rec *a, const Rec *b, int no_s0) {
         if (tb < m) m = tb;
         if (e->has_cmpf && e->cmpf < m) m = e->cmpf;
         keys = sa <= m + e->band && sb <= m + e->band;
+        inband = keys;
     }
     if (keys) {
         double ta = (a->flags & RF_FBP) ? a->bp_tier : 0, tb = (b->flags & RF_FBP) ? b->bp_tier : 0;
@@ -5361,6 +5378,11 @@ static int better(Ev *e, const Rec *a, const Rec *b, int no_s0) {
         if (wa != wb) return wa < wb;
         int na = (a->flags & RF_AIMNB) ? a->aimnb : 0, nb = (b->flags & RF_AIMNB) ? b->aimnb : 0;
         if (na != nb) return nb;
+        /* PT2_TIE_TANK_ANGLE: nearer the tank's bearing from the pill */
+        if (inband && e->tta && e->has_tank) {
+            double oa = tank_off(a, e->tank_wx, e->tank_wy), ob = tank_off(b, e->tank_wx, e->tank_wy);
+            if (oa >= 0 && ob >= 0 && oa != ob) return oa < ob;
+        }
         if (e->far) {
             double ra = (a->flags & RF_POS) ? a->radius : 0, rb = (b->flags & RF_POS) ? b->radius : 0;
             if (ra != rb) return ra > rb;
@@ -6167,6 +6189,7 @@ static void ev_read_inp__p(Ev *e) {
     e->fbp_on = getbool(L, S_INP, "favor_blocker_place");
     e->qsf = getbool(L, S_INP, "quick_side_first");
     e->mtie = getbool(L, S_INP, "mirror_tie");
+    e->tta = getbool(L, S_INP, "tie_tank_angle");
     {
         int hx, hy;
         e->tank_wx = getnum(L, S_INP, "tank_wx", 0, &hx);

@@ -1493,6 +1493,44 @@ do
   local k = V.knob_inp(C, {})
   check("knob_inp: PT2_QUICK_SIDE_FIRST", k.quick_side_first == (C.PT2_QUICK_SIDE_FIRST ~= false))
   check("knob_inp: PT2_MIRROR_SAFE_TIE", k.mirror_tie == (C.PT2_MIRROR_SAFE_TIE ~= false))
+  check("knob_inp: PT2_TIE_TANK_ANGLE", k.tie_tank_angle == (C.PT2_TIE_TANK_ANGLE ~= false))
+
+  -- PT2_TIE_TANK_ANGLE (blitz_blocker_A job 2): pill A at (140, 125), the
+  -- tank west of it at bearing 291. West point 289 deg R 7.20, east point
+  -- 62 deg R 7.40, both in the band and equal on the place keys: the west
+  -- point (2 deg off the tank) wins; off, the larger ring (east) wins.
+  do
+    local pcx, pcy = 140.5, 125.5
+    local function ring(deg, R, score)
+      local t = math.rad(deg)
+      local cx, cy = pcx + math.sin(t) * R, pcy - math.cos(t) * R
+      return { safe = true, kills = 1, score = score, n_built = 1, depth = 0, blk = 1, leeway = 8,
+               bp_tier = 0, wall_far = 0, aimnb = false, deg = deg, radius = R,
+               cx = cx, cy = cy, px = math.floor(cx * 256), py = math.floor(cy * 256) }
+    end
+    local tb = math.rad(291)
+    local o = { quick_side_first = true, tie_tank_angle = true, mirror_tie = true,
+                tank_wx = (pcx + math.sin(tb) * 5) * 256, tank_wy = (pcy - math.cos(tb) * 5) * 256 }
+    local west, east = ring(289, 7.20, 42), ring(62, 7.40, 40)
+    check("tank_off: west 2 deg, east 131 deg",
+      math.abs(V.tank_off(west, o.tank_wx, o.tank_wy) - 2) < 1e-6
+      and math.abs(V.tank_off(east, o.tank_wx, o.tank_wy) - 131) < 1e-6)
+    check("tie on: west 289 beats east 62 (tank 291)",
+      V.better(west, east, 8, 6.25, true, true, false, true, o) == true
+      and V.better(east, west, 8, 6.25, true, true, false, true, o) == false)
+    local w, key = V.better_key(west, east, 8, 6.25, true, true, false, true, o)
+    check("better_key: tank_angle", w == true and key == "tank_angle")
+    o.tie_tank_angle = false
+    check("tie off: east 62 wins on the larger ring",
+      V.better(east, west, 8, 6.25, true, true, false, true, o) == true)
+    o.tie_tank_angle = true
+    local far_west = ring(289, 7.20, 47)
+    check("tie on: a west point out of the band still loses",
+      V.better(east, far_west, 8, 6.25, true, true, false, true, o) == true)
+    local west_t1 = ring(289, 7.20, 42); west_t1.bp_tier = 1
+    check("tie on: the blocker tier still ranks first",
+      V.better(east, west_t1, 8, 6.25, true, true, false, true, o) == true)
+  end
   clear()
 end
 
@@ -1632,6 +1670,57 @@ do
   check("tanks tested: no short cut", walks == 3, walks)
   inp.env.ts_tanks = nil
   SH.tank_shot_angle = real_angle
+  clear(); V.reset()
+end
+
+-- ── PT2_STANDOFF_FIRST_BLOCKER: the standoff first, then the blocker ─────
+print("PT2_STANDOFF_FIRST_BLOCKER: the pill drop after the standoff pick")
+do
+  clear(); V.reset()
+  local T = { mx = 128, my = 120, owner = "hostile", health = 15 }
+  local function first()
+    local inp = make_inp(make_world({ T }), T, 0)
+    inp.favor_blocker_place, inp.carried_pills = false, 0
+    inp.sfb_npb, inp.sfb_carried = 1, 1
+    inp.tank_wx, inp.tank_wy = 128.5 * 256, 140.5 * 256
+    return inp, V.evaluate_lua(inp)
+  end
+  local inp, res = first()
+  local b0 = res.best
+  check("step 1: a safe point with no pill drop", b0 and b0.safe and not (function()
+    for _, q in ipairs(b0.plan or {}) do if q.kind == "pill" then return true end end
+  end)())
+  local r2, L = V.sfb(inp, res, 0)
+  local b = r2.best
+  local q = nil
+  for _, x in ipairs(b.plan or {}) do if x.kind == "pill" then q = x end end
+  check("a blocker pill found", L.why == "ok" and q ~= nil, L.why)
+  local dd = math.abs(((b.deg - b0.deg + 180) % 360) - 180)
+  check("its point is within 2 degrees of the first", dd <= 2 + 1e-9, dd)
+  check("the first point tried first", L.tried[1] and L.tried[1]:find(string.format("^%.0f:", b0.deg)) ~= nil,
+        L.tried[1])
+  check("the result is a copy (res.best kept)", res.best == b0 and r2 ~= res)
+  local lane = b.lanes and b.lanes[b.aim_idx] or {}
+  local on_lane = false
+  for _, s in ipairs(lane) do if s == q.sq then on_lane = true end end
+  check("the pill is off our shot's lane", q and not on_lane)
+  local ri = b.ri[T]
+  local r = ri and b.rays[ri]
+  local on_ray = false
+  for k = 1, (r and r.n_sq or 0) do if r.sq[k] == q.sq then on_ray = true end end
+  check("the pill is on the pill's ray to us", on_ray)
+  check("the inputs are back", inp.num_pill_blockers == 0 and inp.carried_pills == 0)
+  -- no legal square: no blocker, the first point stays
+  local inp2, res2 = first()
+  inp2.buildable = function() return false end
+  local r3, L3 = V.sfb(inp2, res2, 0)
+  check("no square: why none, the first point stays", L3.why == "none" and r3 == res2 and #L3.tried == 5,
+        L3.why .. " " .. table.concat(L3.tried, " "))
+  check("PT2_STANDOFF_FIRST_BLOCKER in pool_render C_NAMES", (function()
+    for _, n in ipairs(require("pool_render").C_NAMES) do if n == "PT2_STANDOFF_FIRST_BLOCKER" then return true end end
+  end)() == true)
+  check("knob: HELM on, MAST and KEEL off", C.PT2_STANDOFF_FIRST_BLOCKER == true
+        and C.PRESETS.mast.PT2_STANDOFF_FIRST_BLOCKER == false and C.PRESETS.keel.PT2_STANDOFF_FIRST_BLOCKER == false)
   clear(); V.reset()
 end
 

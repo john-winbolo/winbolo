@@ -1415,13 +1415,16 @@ function M.stamp_friendly_fire(state, world, info, now)
   if _qr_g and _qr_g.kind == "attack_pill" and _qr_g.mx and _qr_g.my then
     _qr_tmx, _qr_tmy = _qr_g.mx, _qr_g.my
   end
+  if _qr_skip and C.QUICK_REPAIR_OWN_SHELL_EXACT then
+    require("quick_repair").note_fire_pose(state, info, now)
+  end
   for _, ob in ipairs(info.objects) do
     if ob.type == 1 and ob.info == 0 then  -- 1 = OBJECT_SHOT, 0 = SHELLS_BRAIN_FRIENDLY
       fshot_tiles = fshot_tiles or {}
       local k = U.mkey(bit.rshift(ob.x, 8), bit.rshift(ob.y, 8))
       fshot_tiles[k] = true
       if _qr_skip and not (_qr_tmx and require("quick_repair").own_shell_at_target(
-                             ob, info.player_number, _qr_tmx, _qr_tmy)) then
+                             ob, info.player_number, _qr_tmx, _qr_tmy, info.gunrange, state, now)) then
         fshot_other = fshot_other or {}
         fshot_other[k] = true
       end

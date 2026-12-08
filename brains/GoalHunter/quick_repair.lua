@@ -243,15 +243,145 @@ end
 -- its exact angle, its remaining life in moves, the same flight as
 -- shells_on_blocker) reaches the target tile. Walls are not looked at: a
 -- shell we fired at the target is our shot at the target either way.
-function M.own_shell_at_target(ob, self_pn, tmx, tmy)
+-- gunrange, state, now (optional): our gunsight now (info.gunrange), the
+-- bot state and the tick, for C.QUICK_REPAIR_OWN_SHELL_EXACT below.
+function M.own_shell_at_target(ob, self_pn, tmx, tmy, gunrange, state, now)
   if not (ob and self_pn ~= nil and tmx and tmy) then return false end
   if ob.owner ~= self_pn then return false end
+  if C.QUICK_REPAIR_OWN_SHELL_EXACT then
+    local hit = M.fired_shell_hits(state, now, ob, tmx, tmy)
+    if hit ~= nil then return hit end
+    return M.engine_shell_reaches(ob, tmx, tmy, gunrange)
+  end
   local N = C.LGM_SHELL_PREDICT_TICKS or 63
   local life = ob.life
   local moves = (type(life) == "number" and life >= 0 and life <= N) and life or N
   local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
   local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
   return M.ticks_to_tile(ob.x + 0.0, ob.y + 0.0, vx, vy, tmx, tmy, moves) ~= nil
+end
+
+-- C.QUICK_REPAIR_OWN_SHELL_EXACT: the engine's own shell flight and pill hit
+-- test, in the same integer world units, so the brain counts exactly the
+-- hits the engine counts. Arena A job 3 (tie3, tie4): p1's shells hit the
+-- target (140,125) on their last move (its armour fell on the tick each one
+-- ended), but the float walk ended them in (140,124). They stamped our
+-- blitz blocker as friendly fire and the pool refused its quick repair.
+--
+-- Why the shell in the snapshot is not enough: the server fires at the
+-- tank's FLOAT angle (shells.c shellsAddItem; tank.angle is TURNTYPE =
+-- float, platform_types.h), but the brain's shell carries the 8-bit angle
+-- (brain_data.c: idnum = angle << 8 | owner) and the client's place for it.
+-- p1 sat at 53.6+ bradians; angle 53 ends the same shell 3 wu short of the
+-- target's square. So for OUR shells we keep our own pose each tick
+-- (M.note_fire_pose: tank place, float info.tank_angle, gunsight) and fly
+-- the shell from the pose of its fire tick with the engine's own walk
+-- (cpf.simulate_shot_angle = brain_pathfinder.c simulate_shot_walk, the
+-- shellAdvance1Tick / shellsCalcCollision mirror, braincore.c
+-- l_cpf_simulate_shot_angle). Fire tick = now - (spawn life - ob.life);
+-- the pose that matches is the one whose angle floors to ob.angle.
+-- With no matching pose (or no C walk, as in the unit tests) we fall
+-- back to the integer replay below from the snapshot.
+--
+-- The engine (src/bolo):
+--   * step: util.c utilCalcDistanceHP: angle -= BRADIANS_EAST (64), wrap
+--     by BRADIANS_MAX (256); rad = (DEGREES_MAX / BRADIANS_MAX * angle) /
+--     DEGREES_MAX * RADIANS_MAX, RADIANS_MAX = 2.0 * 3.14159 (global.h);
+--     xStep = roundDouble(speed * cos(rad) * 256), yStep the same with sin;
+--     roundDouble (util.c) rounds half away from zero;
+--   * move: shells.c shellAdvance1Tick: acc += step; move = acc >> 8
+--     (floor); acc -= move << 8; x += move. acc starts at 0 at the spawn
+--     (shells.c shellsAddItem: q->xAcc = 0), so after e moves it is
+--     (e * step) mod 256;
+--   * each tick while length > SHELL_DEATH (0): move, then
+--     shellsCalcCollision tests the square (x >> 8, y >> 8)
+--     (TANK_SHIFT_MAPSIZE 8): a pill on it is hit (pillsHitSlot); no hit
+--     = length--. So a shell with life L makes L more moves, each tested;
+--   * life at the spawn: shells.c shellLifeTicks(sightLen / 2) =
+--     1 + (int)(shell_life * sightLen / 2) - shell_start_add.
+-- The shell rules are the engine's own (info.rules via
+-- kill_lgm.SHELL_RULES; the classic table when a host sends none). e =
+-- the spawn life at our gunsight now - ob.life; with no gunsight, or a
+-- gunsight changed since the shot (e out of range), the residue is 0.
+-- Returns true when the shell is on (tmx, tmy) now, or one of its L moves
+-- lands there.
+local RADIANS_MAX = 2.0 * 3.14159   -- global.h RADIANS_MAX, as the engine has it
+local function round_double(v)      -- util.c roundDouble
+  if v >= 0 then return math.floor(v + 0.5) end
+  return -math.floor(-v + 0.5)
+end
+function M.engine_shell_step(angle, speed)
+  local a = angle - 64
+  if a < 0 then a = a + 256 end
+  local rad = ((360.0 / 256.0) * a / 360.0) * RADIANS_MAX
+  return round_double(speed * math.cos(rad) * 256.0),
+         round_double(speed * math.sin(rad) * 256.0)
+end
+function M.engine_shell_reaches(ob, tmx, tmy, gunrange)
+  local x, y, life = ob.x, ob.y, ob.life
+  if not (x and y and ob.angle and type(life) == "number") then return false end
+  local SR = require("kill_lgm").SHELL_RULES
+  local xs, ys = M.engine_shell_step(ob.angle, SR.speed)
+  local ax, ay = 0, 0
+  if gunrange then
+    local L0 = 1 + math.floor(SR.life * gunrange / 2) - SR.start_add
+    local e = L0 - life
+    if e >= 0 and e <= L0 then ax, ay = (e * xs) % 256, (e * ys) % 256 end
+  end
+  x, y = math.floor(x), math.floor(y)
+  -- Already on the target square: the engine has tested it (a hit, or the
+  -- blast one tick after its last move).
+  if math.floor(x / 256) == tmx and math.floor(y / 256) == tmy then return true end
+  for _ = 1, life do
+    ax, ay = ax + xs, ay + ys
+    local mx, my = math.floor(ax / 256), math.floor(ay / 256)
+    ax, ay = ax - mx * 256, ay - my * 256
+    x, y = x + mx, y + my
+    if math.floor(x / 256) == tmx and math.floor(y / 256) == tmy then return true end
+  end
+  return false
+end
+
+-- C.QUICK_REPAIR_OWN_SHELL_EXACT: our pose this tick, kept for
+-- FIRE_POSE_TICKS ticks (a shell lives at most 63 moves, LGM_SHELL_PREDICT
+-- _TICKS). Rows are reused.
+local FIRE_POSE_TICKS = 64
+function M.note_fire_pose(state, info, now)
+  if not (state and info and now and info.tankx and info.tank_angle) then return end
+  local ring = state._qr_fire_pose
+  if not ring then ring = {}; state._qr_fire_pose = ring end
+  local i = now % FIRE_POSE_TICKS
+  local r = ring[i]
+  if not r then r = {}; ring[i] = r end
+  r.t, r.x, r.y, r.a, r.g = now, info.tankx, info.tanky, info.tank_angle, info.gunrange
+end
+
+-- Our shell ob, flown from the pose of its fire tick by the engine's walk:
+-- true / false = it reaches / misses (tmx, tmy); nil = no pose matches, or
+-- no C walk.
+function M.fired_shell_hits(state, now, ob, tmx, tmy)
+  local ring = state and state._qr_fire_pose
+  if not (ring and now and ob.angle and type(ob.life) == "number") then return nil end
+  local cpf = require("cpathfinder")
+  if type(cpf_simulate_shot_angle) ~= "function" then return nil end
+  local SR = require("kill_lgm").SHELL_RULES
+  -- The fire tick is the tick of the spawn or the one before it (the
+  -- brain sees the shell after its first move, life = spawn life - 1).
+  for back = 0, 2 do
+    for _, rec in pairs(ring) do
+      local L0 = 1 + math.floor(SR.life * (rec.g or SR.sight_max) / 2) - SR.start_add
+      if rec.t == now - (L0 - ob.life) - back
+         and math.floor(rec.a) % 256 == ob.angle then
+        local path = cpf.simulate_shot_angle(rec.x, rec.y, rec.a, cpf.SHOT_TANK, rec.g or 0)
+        if not path then return nil end
+        for _, t in ipairs(path) do
+          if t.mx == tmx and t.my == tmy then return true end
+        end
+        return false
+      end
+    end
+  end
+  return nil
 end
 
 -- A pill's next fire tick (tank_clear (b) below, and
@@ -552,7 +682,7 @@ function M.repair_blocker(state, world, info)
     end
     return rb
   end
-  local p = M.pick_blocker(world, info)
+  local p = M.pick_blocker(world, info, state.goal)
   if p then
     return { mx = p.mx, my = p.my, why = (p.health or 0) <= 0 and "dead" or "damaged" }
   end
@@ -957,13 +1087,16 @@ function M.any_phase(p, info, now, x, horizon, death, fires)
   return out
 end
 
-function M.fire_conflict(world, info, now, goal, k, rb, bx0, by0, t0, t_arr, sd, swerving, org)
+-- t_in      (C.QUICK_REPAIR_LIVE_ENTRY) the tick he steps onto a live
+--           blocker's square, or nil: the window then starts at t_in - 1.
+function M.fire_conflict(world, info, now, goal, k, rb, bx0, by0, t0, t_arr, sd, swerving, org, t_in)
   local x = LP.context(info, LPX) or {}
   local range = (x.pill_range or 2048) / 256
   local m = C.REPAIR_FIRE_LANE_MARGIN_TILES or 0
   local spd = (C.SHELL_SPEED or 32) / 256          -- tiles a tick
   local _, t_end = M.stay_window(t_arr)
   local t_lo = t_arr - 1
+  if t_in and t_in - 1 < t_lo then t_lo = t_in - 1 end
   local lead = M.shell_lead(info)
   local tx, ty = info.tankx / 256.0, info.tanky / 256.0
   local guns = M.guns(world, info, range, rb.mx, rb.my)
@@ -1199,14 +1332,51 @@ function M.walk_ticks(info, mx, my)
   return out
 end
 
--- The blocker to repair (see CHOICE OF BLOCKER), or nil.
-function M.pick_blocker(world, info)
+-- C.QUICK_REPAIR_LIVE_ENTRY: the ticks from his start to his first tick
+-- on square (mx, my), by the engine's walk (cpf_lgm_walk_path_wu from
+-- danger.lgm_start_pos), looked at for `walk` ticks. nil when not known.
+local EW = {}
+function M.entry_ticks(info, mx, my, walk)
+  if not walk or type(cpf_lgm_walk_path_wu) ~= "function" then return nil end
+  local sx, sy = danger.lgm_start_pos(info, mx, my)
+  sx, sy = math.floor(sx), math.floor(sy)
+  if bit.rshift(sx, 8) == mx and bit.rshift(sy, 8) == my then return 0 end
+  local n = cpf_lgm_walk_path_wu(sx, sy, mx, my, mx, my, walk,
+                                 C.BUILDER_POOL_LGM_STUCK_TICKS or 150, EW) or 0
+  for i = 1, n do
+    if bit.rshift(EW[i * 2 - 1], 8) == mx and bit.rshift(EW[i * 2], 8) == my then
+      return i
+    end
+  end
+  return nil
+end
+
+-- C.BLITZ_BLOCKER_QUICK_REPAIR (Andrew, 2026-12-08: "whoever build the
+-- blocker should be quick-repairing it"): in a blitz the tank whose man
+-- built the take's blocker pill owns its quick repair. Our own built
+-- blocker square counts as a take blocker even when no take marks its
+-- tile (_in_use: the blitz blocker square is in no shield scan, so arena A
+-- job 3 sent no repair while it went 15 -> 5). A pill on an ally's blitz
+-- blocker square of this take ("b" or "d" on bbk) is never ours to repair,
+-- so two men are never sent to it. Off (MAST, KEEL) = _in_use only.
+local function blocker_ok(p, goal, info)
+  if not C.BLITZ_BLOCKER_QUICK_REPAIR or not goal then return p._in_use end
+  local BBK = require("blitz_blocker")
+  if BBK.own_built_square(goal, p.mx, p.my) then return true end
+  if not p._in_use then return false end
+  return not BBK.ally_built_square(goal, info, p.mx, p.my)
+end
+
+-- The blocker to repair (see CHOICE OF BLOCKER), or nil. goal (optional):
+-- the take, for C.BLITZ_BLOCKER_QUICK_REPAIR.
+function M.pick_blocker(world, info, goal)
   local maxhp = C.PILLS_MAX_HEALTH or 15
   local tx, ty = info.tankx / 256.0, info.tanky / 256.0
   local best, best_d, best_id
   for pid, p in pairs(world.pills or {}) do
-    if p._in_use and (p.owner == "friendly" or p.owner == "allied")
-       and not p.in_tank and not p.carrier and (p.health or 0) < maxhp then
+    if (p.owner == "friendly" or p.owner == "allied")
+       and not p.in_tank and not p.carrier and (p.health or 0) < maxhp
+       and blocker_ok(p, goal, info) then
       local dx, dy = p.mx + 0.5 - tx, p.my + 0.5 - ty
       local d = dx * dx + dy * dy
       local better = false
@@ -1286,10 +1456,11 @@ function M.side_and_fire(state, world, info, now, goal, k, p, qr, dry)
       sd, sw, org = shot_side(state, goal, now)
     end
     local wa, wb = M.stay_window(qr.t_repair)
+    if qr.t_in and qr.t_in < wa then wa = qr.t_in end
     qr.window = { wa, wb }
     local cf = M.fire_conflict(world, info, now, goal, k, rb,
                                info.tankx / 256.0, info.tanky / 256.0,
-                               now + M.lag_d(state), qr.t_repair, sd, sw, org)
+                               now + M.lag_d(state), qr.t_repair, sd, sw, org, qr.t_in)
     if cf then
       qr.fire = cf
       return cf.target and "wait:fire_predict" or "wait:other_pill"
@@ -1599,7 +1770,7 @@ function M.evaluate(state, world, info, now)
   if first then
     p, pid = M.pick_first_blocker(state, world, info)
   else
-    p, pid = M.pick_blocker(world, info)
+    p, pid = M.pick_blocker(world, info, goal)
   end
   if not p then state._qr_log_key = nil; return nil end
 
@@ -1630,6 +1801,12 @@ function M.evaluate(state, world, info, now)
   qr.t_safe = t_safe
   qr.walk = M.walk_ticks(info, p.mx, p.my)
   qr.t_repair = qr.walk and (now + d + qr.walk) or nil
+  -- C.QUICK_REPAIR_LIVE_ENTRY: a shell on a live blocker kills him from
+  -- the tick he steps onto its square (qr.t_in), before he reaches the centre.
+  if C.QUICK_REPAIR_LIVE_ENTRY and qr.walk and (p.health or 0) > 0 then
+    local e = M.entry_ticks(info, p.mx, p.my, qr.walk)
+    if e and e < qr.walk then qr.t_in = now + d + e end
+  end
   qr.d = d
   qr.trees_need = M.trees_need(p)
 
@@ -1644,9 +1821,9 @@ function M.evaluate(state, world, info, now)
     result = "wait:nokill"
   elseif not qr.walk then
     result = "wait:reach"
-  elseif qr.t_repair < t_safe + margin then
+  elseif (qr.t_in or qr.t_repair) < t_safe + margin then
     result = "wait:early"
-    qr.open_in = t_safe + margin - qr.t_repair
+    qr.open_in = t_safe + margin - (qr.t_in or qr.t_repair)
   elseif info.man_status ~= C.LGM_INTANK or info.inboat or state._bp_job then
     result = "wait:man"
   elseif (info.trees or 0) < qr.trees_need then
@@ -1667,7 +1844,7 @@ function M.evaluate(state, world, info, now)
       print2(string.format(
         "QUICK_REPAIR t=%d pill=(%d,%d) hp=%d target=(%d,%d) T_kill=%s src=%s"
         .. " T_safe=%s walk=%s dwell=%d -> %s%s"
-        .. " (T_repair=now+%d+walk=%s margin=%d hostile_hits=%d inflight=%d/%d%s trees=%d/%d)",
+        .. " (T_repair=now+%d+walk=%s%s margin=%d hostile_hits=%d inflight=%d/%d%s trees=%d/%d)",
         now, p.mx, p.my, qr.hp, goal.mx, goal.my, tostring(k.t),
         tostring(k.src or k.why or "-"), tostring(t_safe), tostring(qr.walk),
         qr.dwell, result .. M.fire_txt(qr, now),
@@ -1685,7 +1862,8 @@ function M.evaluate(state, world, info, now)
                            qr.tank.last and string.format("%+dt", qr.tank.last) or "none",
                            qr.tank.reload or 0, qr.tank.flight or 0))
         or "",
-        qr.d or 1, tostring(qr.t_repair), margin, #qr.hits,
+        qr.d or 1, tostring(qr.t_repair),
+        qr.t_in and string.format(" T_in=%d", qr.t_in) or "", margin, #qr.hits,
         k.n_inflight or 0, k.hp or 0,
         k.src == "predict" and string.format(
           " reload=%d first_fire=%d remaining=%d flight=%d", k.reload, k.first,

@@ -204,6 +204,32 @@ M.PILL_DANGER_ANGER = 200  -- additional penalty when fully angry (anger=1.0, qu
 -- Pillbox Tag sets 0.01 on every bot, so pills count almost nothing.
 -- 1.0 = no change (an ordinary game).
 M.PILL_DANGER_MULT  = 1.0  -- keel 1.0
+-- PILL_DANGER_LIVE_TERRAIN (2026-12-08, bug fix, HELM): the pill danger
+-- stamp reads each tile's terrain factor (16 / speed, hazard neighbour,
+-- tree hide) from the live map when it stamps (gh_threat.stamp_pill). Off
+-- (MAST, KEEL) = the factor cache built on the first think and refreshed
+-- only for tiles the brain saw change. A tile changed out of its sight kept
+-- its old factor: arena A's field, painted grass after the brain started,
+-- still priced as deep sea (x5.3), so every grass standoff cost about 4x the
+-- road band's and Alpha drove east round the pill in job 3 (tie5).
+M.PILL_DANGER_LIVE_TERRAIN = true  -- 2026-12-08
+-- CHARGE_SHOT_PILL_STOP (2026-12-08, bug fix, HELM): the charge (steering
+-- attack_pill_steer) fires, and picks its aim point, only on a shell line
+-- with no live pill before the target. Its shell test is a plain tile walk
+-- that stops at nothing, so a line through our own blocker pill passed:
+-- arena A job 2 (tie6), 13 shots into our blocker (136,123) until it died.
+-- Off (MAST, KEEL): the target on the walk is enough, as before.
+M.CHARGE_SHOT_PILL_STOP = true  -- 2026-12-08
+-- QUICK_REPAIR_LIVE_ENTRY (2026-12-08, bug fix, HELM): a quick repair of a
+-- LIVE blocker (top-up) counts the builder as in danger from the tick he
+-- steps onto the blocker square (the engine's walk, cpf_lgm_walk_path_wu),
+-- not from his arrival at its centre. A shell that hits the live pill
+-- explodes on that square, so it kills him there before he reaches the
+-- centre. The early rule (T_safe + margin) and the fire check's stay window
+-- start at that entry tick. Before: tie7 A take 2, send at t=1641 walk=39
+-- (centre 1681); he stepped onto (136,123) at 1674 and the target's last
+-- shot (fired 1643, landed 1675) killed him. Off (MAST, KEEL) = centre.
+M.QUICK_REPAIR_LIVE_ENTRY = true  -- 2026-12-08
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -1351,6 +1377,30 @@ M.PT2_FARTHEST_RING_RADII = { 7.4, 7.2, 7.0, 6.6 }
 -- wfar= and carried= on PT2_CMP and PT2_DRIVE. false = the old rank.
 -- KEEL / MAST: false.
 M.PT2_FAVOR_BLOCKER_PLACE = true
+-- PT2_STANDOFF_FIRST_BLOCKER (Andrew 2026-12-08, HELM): "the pill drop
+-- calculated only AFTER the existing, unmodified 'choose standoff point'
+-- and only THEN can it vary the standoff slightly like max 2 degrees each
+-- side to try to find a block that blocks the pill but doesn't block our
+-- shots." Carrying a pill: v2 picks the standoff with no carried pill (no
+-- pill drop in its plans, no PT2_FAVOR_BLOCKER_PLACE keys). Then, for a
+-- safe single take, the blocker search: the chosen point, then the points
+-- of the same ring at +-1 and +-2 degrees round the pill (the one nearer
+-- the tank first). At each, a pill drop on a square that blocks the
+-- pill's fire at the tank and is off our shot's lane (v2's slot and lane
+-- tests, then the plan's confirm). The first that works is the standoff;
+-- none = no blocker pill for this take, the first point stays.
+-- pilltake_v2.sfb, pt2_attack.lua. Log: PT2_SFB. Off (MAST, KEEL) = the
+-- pill drop planned at every ring point, as before.
+M.PT2_STANDOFF_FIRST_BLOCKER = true  -- Andrew 2026-12-08
+-- PT2_TIE_TANK_ANGLE (Andrew 2026-12-08, HELM): "All standoff points are
+-- considered, but a scoring should pick the one closest to the tank's
+-- current angle, all things being equal." Two points of the same safe and
+-- kills, both in the travel band and equal on the blocker place keys
+-- (bp_tier, wall_far, aimnb): the point whose bearing from its pill is
+-- nearer the tank's bearing from that pill wins, before the ring radius
+-- (PT2_FARTHEST_RING) and every later key. M.better, gh_pt2_v2.c better().
+-- Off (MAST, KEEL) = the old order (radius first).
+M.PT2_TIE_TANK_ANGLE = true  -- Andrew 2026-12-08
 -- PT2_START_WHILE_BUILDING (Nov 23, Andrew's yes, E4): v2 and its caller.
 -- The take may start while the builder still builds the planned walls when
 -- the armour holds the shells that get through (pt2_start.lua):
@@ -7103,6 +7153,37 @@ M.BLITZ_COVER_ONLY_AT_STANDOFF = true  -- Andrew 2026-12-08
 -- and the bbk clear at GO got our spot rejected (t=788 re-pick).
 -- blitz_blocker.lua. Off (MAST, KEEL) = the 9acf4a400 behaviour.
 M.BLITZ_BLOCKER_SPOT_NO_MOVE = true  -- Andrew 2026-12-08
+-- BLITZ_BLOCKER_READY_UNSEEN_CMDR (2026-12-08, bug fix, HELM): with
+-- BLITZ_BLOCKER_SPOT_NO_MOVE on, a commander that broadcasts a ready
+-- substate (blitz_wait) but whose tank is not in our view counts as parked:
+-- its GO gate is tested from its run-up ray (it waits on that ray and will
+-- not move before GO), and the build order may go out. Before, "parked"
+-- needed its tank in our view, so the wait (why=cmdr_moving) never ended
+-- and held its GO until the hold ran out: arena A job 3 (tie), commander
+-- parked at (148,120), soldier at (130,126), GO held 156 ticks.
+-- blitz_blocker.lua. Off (MAST, KEEL) = parked only when seen stopped.
+M.BLITZ_BLOCKER_READY_UNSEEN_CMDR = true  -- 2026-12-08
+-- BLITZ_BLOCKER_QUICK_REPAIR (Andrew 2026-12-08, bug fix, HELM): "whoever
+-- build the blocker should be quick-repairing it". In a blitz the tank whose
+-- man built the take's blocker pill owns its quick repair, commander or
+-- soldier. Its square counts as a take blocker for quick_repair.lua
+-- pick_blocker even when no take marks the tile _in_use; a pill on an
+-- ally's blitz blocker square ("b"/"d" on bbk) is left to that ally, so two
+-- men are never sent. The send timing rules (T_safe, margin, wood, certain
+-- death) do not change. Before: the blitz blocker square is in no shield
+-- scan, so it was never _in_use and arena A job 3 sent no repair while the
+-- blocker went 15 -> 5. Off (MAST, KEEL) = _in_use blockers only.
+M.BLITZ_BLOCKER_QUICK_REPAIR = true  -- 2026-12-08
+-- QUICK_REPAIR_OWN_SHELL_EXACT (2026-12-08, bug fix, HELM): with
+-- QUICK_REPAIR_SKIP_OWN_FIRE, our own shell counts as "at the target" by the
+-- engine's own flight and pill hit test: flown from our pose on its fire
+-- tick (tank place, float tank angle, gunsight) by the engine's shell walk
+-- (quick_repair.fired_shell_hits); with no pose, an integer replay from the
+-- snapshot (quick_repair.engine_shell_reaches). The float walk used the
+-- shell's 8-bit angle and missed shells that hit the target on their last
+-- move, so they stamped our blocker as friendly fire and the pool refused
+-- its quick repair (arena A job 3, tie3). Off (MAST, KEEL) = the float walk.
+M.QUICK_REPAIR_OWN_SHELL_EXACT = true  -- 2026-12-08
 -- BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM): a blitz soldier
 -- that is committed commits its negotiated spot from its own solo take's
 -- build substates too (gather_trees, detree, build_walls), not only from
@@ -8086,6 +8167,28 @@ M.BUILDER_POOL_RETURN_PREDICT_MAX_TICKS = 400
 -- since driven away from, so a snap is needed; 2 tiles is tight enough that a
 -- chain left over from an abandoned goal cannot be mistaken for a live one.
 M.BUILDER_POOL_RETURN_PREDICT_ROUTE_SNAP = 2
+-- BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE (2026-12-08, Andrew, HELM): walk the
+-- route steering drives THIS tick. state.pf.path_chain can be an old A*
+-- trace: steering takes cpf.trace_path() (the last A* search, which stays
+-- "done" until the next one) before the Dijkstra trace. Arena fwd_bias M2A
+-- s1: a 1-tile A* search at t=1148 left path_chain = {109,126} for the rest
+-- of the game, so every prediction said "no_route" and the man's chase after
+-- the tank going east was never priced. On: a chain that does not hold
+-- steering's next step (pf.next_mx/my) is replaced by the Dijkstra trace to
+-- pf.dest when that holds it, else no prediction (builder_pool.live_chain).
+-- On the tick the Dijkstra is rebuilt it has no trace (M2A s1: every
+-- t = 1 mod 10); the last good trace to the same pf.dest serves then.
+-- Off (MAST, KEEL) = path_chain as it is.
+M.BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE = true
+-- BUILDER_POOL_RETURN_PREDICT_CHASE (2026-12-08, Andrew, HELM): price the
+-- walk back as a chase. The tank keeps driving its route while the man walks
+-- back, paced only while it pulls away (LGM_PACE_ONLY_CHASING, 0.7 x his
+-- speed as in steering.lua); back = when he catches it on the route, or
+-- reaches the route end (builder_pool.chase_back). M2A s1 t=2154: back 57
+-- (walk to the tank's square at out + build) against 231 really walked.
+-- BP_DISPATCH: chase=<how>@(x,y) back_old= back_chase=.
+-- Off (MAST, KEEL) = back is the walk to the tank's square at out + build.
+M.BUILDER_POOL_RETURN_PREDICT_CHASE = true
 
 -- ── Value: the front-distance clock ──────────────────────────────────────
 -- A dead pill AT the contact line is ticking -- the enemy is right there and
@@ -10047,6 +10150,25 @@ M.PRESETS = {
     -- 2026-12-08 (Andrew): blocker square picked as before, bbk cleared
     -- at GO (BLITZ_BLOCKER_SPOT_NO_MOVE comment).
     BLITZ_BLOCKER_SPOT_NO_MOVE = false,
+    -- 2026-12-08: parked only when seen stopped
+    -- (BLITZ_BLOCKER_READY_UNSEEN_CMDR comment).
+    BLITZ_BLOCKER_READY_UNSEEN_CMDR = false,
+    -- 2026-12-08: _in_use blockers only (BLITZ_BLOCKER_QUICK_REPAIR comment).
+    BLITZ_BLOCKER_QUICK_REPAIR = false,
+    -- 2026-12-08: the float walk (QUICK_REPAIR_OWN_SHELL_EXACT comment).
+    QUICK_REPAIR_OWN_SHELL_EXACT = false,
+    -- 2026-12-08: the cached terrain factor (PILL_DANGER_LIVE_TERRAIN comment).
+    PILL_DANGER_LIVE_TERRAIN = false,
+    -- 2026-12-08: the charge shot test (CHARGE_SHOT_PILL_STOP comment).
+    CHARGE_SHOT_PILL_STOP = false,
+    -- 2026-12-08: arrival at the centre (QUICK_REPAIR_LIVE_ENTRY comment).
+    QUICK_REPAIR_LIVE_ENTRY = false,
+    -- 2026-12-08 (Andrew): the pill drop planned at every ring point
+    -- (PT2_STANDOFF_FIRST_BLOCKER comment).
+    PT2_STANDOFF_FIRST_BLOCKER = false,
+    -- 2026-12-08 (Andrew): the ring radius before the tank's angle
+    -- (PT2_TIE_TANK_ANGLE comment).
+    PT2_TIE_TANK_ANGLE = false,
     -- 2026-12-08 (Andrew): a committed soldier stays in its solo build
     -- substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD comment).
     BLITZ_SOLDIER_SKIP_SOLO_BUILD = false,
@@ -10499,6 +10621,12 @@ M.PRESETS = {
     -- home mirrored the walk out, as if the tank had stood still, which priced
     -- a forest ahead of a moving tank exactly like one behind it.
     BUILDER_POOL_RETURN_PREDICT = false,
+    -- 2026-12-08 (Andrew): path_chain as it is, even an old A* trace
+    -- (BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE comment).
+    BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE = false,
+    -- 2026-12-08 (Andrew): back = the walk to the tank's square at out +
+    -- build (BUILDER_POOL_RETURN_PREDICT_CHASE comment).
+    BUILDER_POOL_RETURN_PREDICT_CHASE = false,
     -- 2026-09-06: the global cliff brake's heading ray now also tests the two
     -- tiles a 64 wu sample hop cut across when it changed BOTH axes. KEEL only
     -- looked up the tile each sample landed in, so on the DH-Oil Rig staircase
@@ -11363,6 +11491,30 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no blocker pill, so
   -- no blocker spot rule (BLITZ_BLOCKER_SPOT_NO_MOVE comment).
   BLITZ_BLOCKER_SPOT_NO_MOVE        = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no blocker pill
+  -- (BLITZ_BLOCKER_READY_UNSEEN_CMDR comment).
+  BLITZ_BLOCKER_READY_UNSEEN_CMDR   = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no blocker pill
+  -- (BLITZ_BLOCKER_QUICK_REPAIR comment).
+  BLITZ_BLOCKER_QUICK_REPAIR        = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
+  -- (QUICK_REPAIR_OWN_SHELL_EXACT comment).
+  QUICK_REPAIR_OWN_SHELL_EXACT      = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 stamped with the cached terrain
+  -- factor (PILL_DANGER_LIVE_TERRAIN comment).
+  PILL_DANGER_LIVE_TERRAIN          = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1's charge fired through its own
+  -- pills (CHARGE_SHOT_PILL_STOP comment).
+  CHARGE_SHOT_PILL_STOP             = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
+  -- (QUICK_REPAIR_LIVE_ENTRY comment).
+  QUICK_REPAIR_LIVE_ENTRY           = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
+  -- (PT2_STANDOFF_FIRST_BLOCKER comment).
+  PT2_STANDOFF_FIRST_BLOCKER        = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
+  -- (PT2_TIE_TANK_ANGLE comment).
+  PT2_TIE_TANK_ANGLE                = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 a committed soldier
   -- stayed in its solo build substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD).
   BLITZ_SOLDIER_SKIP_SOLO_BUILD     = false,
@@ -11375,6 +11527,12 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-07): 2.2.1 had no forward bias on farm rows
   -- or the slow-terrain road (BUILDER_FORWARD_BIAS comment).
   BUILDER_FORWARD_BIAS              = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 walked path_chain as it
+  -- was (BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE comment).
+  BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 priced no chase
+  -- (BUILDER_POOL_RETURN_PREDICT_CHASE comment).
+  BUILDER_POOL_RETURN_PREDICT_CHASE = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 fired the forest shot with no
   -- first-hit test (FOREST_SHOT_FIRST_HIT comment).
   FOREST_SHOT_FIRST_HIT             = false,
