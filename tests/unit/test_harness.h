@@ -3788,6 +3788,9 @@ int run_pause_when_empty_autoclose_waits(void);
 int run_pause_when_empty_autoclose_rejoin_cancels(void);
 int run_pause_when_empty_autoclose_noemptyreset_quits(void);
 int run_pause_when_empty_maprotate_autoclose_rotates(void);
+/* -maprotate with -noemptyreset: no rotation when the empty time is up; the
+ * game is paused on the same map. */
+int run_pause_when_empty_maprotate_noemptyreset_pauses(void);
 int run_sim_pause_determinism(void);
 int run_loopback_join_waiting_server(void);
 int run_loopback_spectator_does_not_start_waiting_game(void);

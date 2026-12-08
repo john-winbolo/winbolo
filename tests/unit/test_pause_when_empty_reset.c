@@ -45,6 +45,10 @@
  *  - pause_when_empty_maprotate_autoclose_rotates: -maprotate with
  *    -autoclose starts a new game on another map when the time is up, and
  *    does not quit.
+ *  - pause_when_empty_maprotate_noemptyreset_pauses: -maprotate with
+ *    -noemptyreset does not rotate when the time is up. The game is paused
+ *    where it stands, on the same map, and a human player joining resumes
+ *    it.
  *
  * Single threaded, with no network: the test runs serverInstanceTick itself
  * with acceptRemoteClients off, and a human player is a slot added with
@@ -589,5 +593,55 @@ int run_pause_when_empty_maprotate_autoclose_rotates(void) {
     UT_ASSERT_MSG(strcmp(newMap, firstMap) != 0,
                   "the new game must be on another map (was \"%s\", is \"%s\")",
                   firstMap, newMap);
+    return 0;
+}
+
+/* -maprotate with -noemptyreset and a bot: when the empty time is up there
+ * is no rotation. The game is paused where it stands, on the same map, and a
+ * human player joining resumes the same game. */
+int run_pause_when_empty_maprotate_noemptyreset_pauses(void) {
+    char why[192] = "";
+    char mapDir[512];
+    UT_ASSERT_MSG(pweMakeMapDir(mapDir, sizeof(mapDir)),
+                  "the map directory could not be made");
+    PweOptions opt = { mapDir, true, false, false };
+    ServerSim *sim = pweStartWith(&opt);
+    if (sim == NULL) {
+        pweStop(NULL);
+        UT_FAIL("the server could not be started");
+    }
+    char firstMap[64];
+    SDL_strlcpy(firstMap, serverSimGetMapName(sim), sizeof(firstMap));
+
+    if (!pweWaitThenPlay(sim, why, sizeof(why))) {
+        pweStop(sim);
+        UT_FAIL("%s", why);
+    }
+    uint32_t tickLeft = pweLeaveAndRunOn(sim, why, sizeof(why));
+    if (tickLeft == 0) {
+        pweStop(sim);
+        UT_FAIL("%s", why);
+    }
+    /* The last frame of the empty time, and some more. */
+    pweFrames(sim, 50);
+    bool sameMap = strcmp(serverSimGetMapName(sim), firstMap) == 0;
+    bool paused = serverSimGetState(sim) == serverStateRunning &&
+                  serverSimIsGamePaused(sim) && serverSimIsPausedForEmpty(sim);
+    uint32_t tickPaused = serverSimGetTick(sim);
+    serverSimAddPlayer(sim, PWE_HUMAN, "Human", false);
+    pweFrames(sim, 10);
+    bool resumed = !serverSimIsGamePaused(sim) &&
+                   serverSimGetTick(sim) > tickPaused &&
+                   strcmp(serverSimGetMapName(sim), firstMap) == 0;
+    pweStop(sim);
+
+    UT_ASSERT_MSG(sameMap, "with -noemptyreset, -maprotate must not change "
+                  "the map for an empty server");
+    UT_ASSERT_MSG(paused && tickPaused >= tickLeft, "the game must be paused "
+                  "where it stands when the empty time is up (paused %d, tick "
+                  "%u, left at %u)", (int)paused, (unsigned)tickPaused,
+                  (unsigned)tickLeft);
+    UT_ASSERT_MSG(resumed, "a human joining must resume the same game on the "
+                  "same map");
     return 0;
 }

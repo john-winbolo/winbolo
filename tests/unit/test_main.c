@@ -1952,6 +1952,7 @@ static const UnitTestEntry s_tests[] = {
     { "pause_when_empty_autoclose_rejoin_cancels", run_pause_when_empty_autoclose_rejoin_cancels },
     { "pause_when_empty_autoclose_noemptyreset_quits", run_pause_when_empty_autoclose_noemptyreset_quits },
     { "pause_when_empty_maprotate_autoclose_rotates", run_pause_when_empty_maprotate_autoclose_rotates },
+    { "pause_when_empty_maprotate_noemptyreset_pauses", run_pause_when_empty_maprotate_noemptyreset_pauses },
     { "sim_pause_determinism",                   run_sim_pause_determinism                   },
     { "loopback_join_waiting_server",            run_loopback_join_waiting_server            },
     { "loopback_spectator_does_not_start_waiting_game", run_loopback_spectator_does_not_start_waiting_game },

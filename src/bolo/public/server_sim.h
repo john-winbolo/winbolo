@@ -1499,11 +1499,12 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  * leaves a game that has had one, the game runs on for the empty reset
  * time (-emptyresetmins); then a new game starts and waits, or with
  * -autoclose (and no -maprotate) the server quits, or with -noemptyreset
- * the game is paused where it stands until a human player connects. The game target has a third cause, a player's own pause
+ * the game is paused where it stands until a human player connects. The
+ * game target has a third cause, a player's own pause
  * (serverSimPlayerPause below), when the Pauses per player setting is above
  * none. The game is paused while any of its causes is on. A paused bot is
- * never killed by the brain time
- * budget, and it is given no backlog of think time on resume.
+ * never killed by the brain time budget, and it is given no backlog of
+ * think time on resume.
  *
  * Every player client is told the pause state by CTRL_PAUSE_STATE: once
  * each time the flags, the reason or who paused change, or whether a

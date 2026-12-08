@@ -1043,8 +1043,10 @@ void printArgs() {
   fprintf(stderr, "                player leaves, boot all players, pick the next -mapdir map\n");
   fprintf(stderr, "                and restart a fresh round. Bots and spectators do not count.\n");
   fprintf(stderr, "                With -pausewhenempty the empty rotation waits for the\n");
-  fprintf(stderr, "                -emptyresetmins time. Never auto-quits (Ctrl-C / quit only).\n");
-  fprintf(stderr, "                Implies -nolobby and requires -mapdir.\n");
+  fprintf(stderr, "                -emptyresetmins time, and with -noemptyreset too there is\n");
+  fprintf(stderr, "                no empty rotation: the game is paused where it stands.\n");
+  fprintf(stderr, "                Never auto-quits (Ctrl-C / quit only). Implies -nolobby\n");
+  fprintf(stderr, "                and requires -mapdir.\n");
   fprintf(stderr, "-noemptyreset - Disable automatic lobby reset when server is empty\n");
   fprintf(stderr, "                (enabled by default, resets after 5 minutes). With\n");
   fprintf(stderr, "                -pausewhenempty on a no-lobby server: no new game, the\n");

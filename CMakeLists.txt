@@ -7491,6 +7491,7 @@ set(_unit_test_names
     pause_when_empty_autoclose_rejoin_cancels
     pause_when_empty_autoclose_noemptyreset_quits
     pause_when_empty_maprotate_autoclose_rotates
+    pause_when_empty_maprotate_noemptyreset_pauses
     sim_pause_determinism
     loopback_join_waiting_server
     loopback_spectator_does_not_start_waiting_game
