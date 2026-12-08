@@ -173,6 +173,16 @@ M.PILL_DANGER_LIVE_TERRAIN = true  -- 2026-12-08
 -- arena A job 2 (tie6), 13 shots into our blocker (136,123) until it died.
 -- Off (MAST, KEEL): the target on the walk is enough, as before.
 M.CHARGE_SHOT_PILL_STOP = true  -- 2026-12-08
+-- QUICK_REPAIR_LIVE_ENTRY (2026-12-08, bug fix, HELM): a quick repair of a
+-- LIVE blocker (top-up) counts the builder as in danger from the tick he
+-- steps onto the blocker square (the engine's walk, cpf_lgm_walk_path_wu),
+-- not from his arrival at its centre. A shell that hits the live pill
+-- explodes on that square, so it kills him there before he reaches the
+-- centre. The early rule (T_safe + margin) and the fire check's stay window
+-- start at that entry tick. Before: tie7 A take 2, send at t=1641 walk=39
+-- (centre 1681); he stepped onto (136,123) at 1674 and the target's last
+-- shot (fired 1643, landed 1675) killed him. Off (MAST, KEEL) = centre.
+M.QUICK_REPAIR_LIVE_ENTRY = true  -- 2026-12-08
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -10061,6 +10071,8 @@ M.PRESETS = {
     PILL_DANGER_LIVE_TERRAIN = false,
     -- 2026-12-08: the charge shot test (CHARGE_SHOT_PILL_STOP comment).
     CHARGE_SHOT_PILL_STOP = false,
+    -- 2026-12-08: arrival at the centre (QUICK_REPAIR_LIVE_ENTRY comment).
+    QUICK_REPAIR_LIVE_ENTRY = false,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
@@ -11396,6 +11408,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): 2.2.1's charge fired through its own
   -- pills (CHARGE_SHOT_PILL_STOP comment).
   CHARGE_SHOT_PILL_STOP             = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
+  -- (QUICK_REPAIR_LIVE_ENTRY comment).
+  QUICK_REPAIR_LIVE_ENTRY           = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,

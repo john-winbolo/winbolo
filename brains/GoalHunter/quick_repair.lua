@@ -1087,13 +1087,16 @@ function M.any_phase(p, info, now, x, horizon, death, fires)
   return out
 end
 
-function M.fire_conflict(world, info, now, goal, k, rb, bx0, by0, t0, t_arr, sd, swerving, org)
+-- t_in      (C.QUICK_REPAIR_LIVE_ENTRY) the tick he steps onto a live
+--           blocker's square, or nil: the window then starts at t_in - 1.
+function M.fire_conflict(world, info, now, goal, k, rb, bx0, by0, t0, t_arr, sd, swerving, org, t_in)
   local x = LP.context(info, LPX) or {}
   local range = (x.pill_range or 2048) / 256
   local m = C.REPAIR_FIRE_LANE_MARGIN_TILES or 0
   local spd = (C.SHELL_SPEED or 32) / 256          -- tiles a tick
   local _, t_end = M.stay_window(t_arr)
   local t_lo = t_arr - 1
+  if t_in and t_in - 1 < t_lo then t_lo = t_in - 1 end
   local lead = M.shell_lead(info)
   local tx, ty = info.tankx / 256.0, info.tanky / 256.0
   local guns = M.guns(world, info, range, rb.mx, rb.my)
@@ -1329,6 +1332,25 @@ function M.walk_ticks(info, mx, my)
   return out
 end
 
+-- C.QUICK_REPAIR_LIVE_ENTRY: the ticks from his start to his first tick
+-- on square (mx, my), by the engine's walk (cpf_lgm_walk_path_wu from
+-- danger.lgm_start_pos), looked at for `walk` ticks. nil when not known.
+local EW = {}
+function M.entry_ticks(info, mx, my, walk)
+  if not walk or type(cpf_lgm_walk_path_wu) ~= "function" then return nil end
+  local sx, sy = danger.lgm_start_pos(info, mx, my)
+  sx, sy = math.floor(sx), math.floor(sy)
+  if bit.rshift(sx, 8) == mx and bit.rshift(sy, 8) == my then return 0 end
+  local n = cpf_lgm_walk_path_wu(sx, sy, mx, my, mx, my, walk,
+                                 C.BUILDER_POOL_LGM_STUCK_TICKS or 150, EW) or 0
+  for i = 1, n do
+    if bit.rshift(EW[i * 2 - 1], 8) == mx and bit.rshift(EW[i * 2], 8) == my then
+      return i
+    end
+  end
+  return nil
+end
+
 -- C.BLITZ_BLOCKER_QUICK_REPAIR (Andrew, 2026-12-08: "whoever build the
 -- blocker should be quick-repairing it"): in a blitz the tank whose man
 -- built the take's blocker pill owns its quick repair. Our own built
@@ -1434,10 +1456,11 @@ function M.side_and_fire(state, world, info, now, goal, k, p, qr, dry)
       sd, sw, org = shot_side(state, goal, now)
     end
     local wa, wb = M.stay_window(qr.t_repair)
+    if qr.t_in and qr.t_in < wa then wa = qr.t_in end
     qr.window = { wa, wb }
     local cf = M.fire_conflict(world, info, now, goal, k, rb,
                                info.tankx / 256.0, info.tanky / 256.0,
-                               now + M.lag_d(state), qr.t_repair, sd, sw, org)
+                               now + M.lag_d(state), qr.t_repair, sd, sw, org, qr.t_in)
     if cf then
       qr.fire = cf
       return cf.target and "wait:fire_predict" or "wait:other_pill"
@@ -1778,6 +1801,12 @@ function M.evaluate(state, world, info, now)
   qr.t_safe = t_safe
   qr.walk = M.walk_ticks(info, p.mx, p.my)
   qr.t_repair = qr.walk and (now + d + qr.walk) or nil
+  -- C.QUICK_REPAIR_LIVE_ENTRY: a shell on a live blocker kills him from
+  -- the tick he steps onto its square (qr.t_in), before he reaches the centre.
+  if C.QUICK_REPAIR_LIVE_ENTRY and qr.walk and (p.health or 0) > 0 then
+    local e = M.entry_ticks(info, p.mx, p.my, qr.walk)
+    if e and e < qr.walk then qr.t_in = now + d + e end
+  end
   qr.d = d
   qr.trees_need = M.trees_need(p)
 
@@ -1792,9 +1821,9 @@ function M.evaluate(state, world, info, now)
     result = "wait:nokill"
   elseif not qr.walk then
     result = "wait:reach"
-  elseif qr.t_repair < t_safe + margin then
+  elseif (qr.t_in or qr.t_repair) < t_safe + margin then
     result = "wait:early"
-    qr.open_in = t_safe + margin - qr.t_repair
+    qr.open_in = t_safe + margin - (qr.t_in or qr.t_repair)
   elseif info.man_status ~= C.LGM_INTANK or info.inboat or state._bp_job then
     result = "wait:man"
   elseif (info.trees or 0) < qr.trees_need then
@@ -1815,7 +1844,7 @@ function M.evaluate(state, world, info, now)
       print2(string.format(
         "QUICK_REPAIR t=%d pill=(%d,%d) hp=%d target=(%d,%d) T_kill=%s src=%s"
         .. " T_safe=%s walk=%s dwell=%d -> %s%s"
-        .. " (T_repair=now+%d+walk=%s margin=%d hostile_hits=%d inflight=%d/%d%s trees=%d/%d)",
+        .. " (T_repair=now+%d+walk=%s%s margin=%d hostile_hits=%d inflight=%d/%d%s trees=%d/%d)",
         now, p.mx, p.my, qr.hp, goal.mx, goal.my, tostring(k.t),
         tostring(k.src or k.why or "-"), tostring(t_safe), tostring(qr.walk),
         qr.dwell, result .. M.fire_txt(qr, now),
@@ -1833,7 +1862,8 @@ function M.evaluate(state, world, info, now)
                            qr.tank.last and string.format("%+dt", qr.tank.last) or "none",
                            qr.tank.reload or 0, qr.tank.flight or 0))
         or "",
-        qr.d or 1, tostring(qr.t_repair), margin, #qr.hits,
+        qr.d or 1, tostring(qr.t_repair),
+        qr.t_in and string.format(" T_in=%d", qr.t_in) or "", margin, #qr.hits,
         k.n_inflight or 0, k.hp or 0,
         k.src == "predict" and string.format(
           " reload=%d first_fire=%d remaining=%d flight=%d", k.reload, k.first,
