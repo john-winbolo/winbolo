@@ -1457,8 +1457,12 @@ bool serverSimCheckGameWin(ServerSim *sim, bool printWinners);
 /*********************************************************
  *NAME:          serverSimCheckAutoClose
  *PURPOSE:
- *  Returns TRUE if at least one player has connected and
- *  then all players have disconnected.
+ *  Returns TRUE if at least one human player has
+ *  connected and then all human players have
+ *  disconnected. Bots (server bots, and Bot Host seats
+ *  once the server has Bot Host connections) and
+ *  spectators do not count. A server that only ever had
+ *  bots never returns TRUE.
  *********************************************************/
 bool serverSimCheckAutoClose(ServerSim *sim);
 
@@ -1494,12 +1498,13 @@ BYTE serverSimGetNumHumans(ServerSim *sim);
  * is connected, and starts when one connects. After the last human player
  * leaves a game that has had one, the game runs on for the empty reset
  * time (-emptyresetmins); then a new game starts and waits, or with
- * -noemptyreset the game is paused where it stands until a human player
- * connects. The game target has a third cause, a player's own pause
+ * -autoclose (and no -maprotate) the server quits, or with -noemptyreset
+ * the game is paused where it stands until a human player connects. The
+ * game target has a third cause, a player's own pause
  * (serverSimPlayerPause below), when the Pauses per player setting is above
  * none. The game is paused while any of its causes is on. A paused bot is
- * never killed by the brain time
- * budget, and it is given no backlog of think time on resume.
+ * never killed by the brain time budget, and it is given no backlog of
+ * think time on resume.
  *
  * Every player client is told the pause state by CTRL_PAUSE_STATE: once
  * each time the flags, the reason or who paused change, or whether a
@@ -1620,11 +1625,21 @@ bool     serverSimConsoleEndPlayerPause(ServerSim *sim);
  * no-lobby server, counts the time since the last human player left a
  * running game that has had one. A human player connecting stops the
  * count. When the count reaches the empty reset time (-emptyresetmins):
- * returns true if a new game is to be started now, which the caller
- * does; with -noemptyreset it pauses the game where it stands and
+ * returns true if the server is to quit (serverSimPauseWhenEmptyQuits) or
+ * a new game is to be started now, which the caller does; with
+ * -noemptyreset and no quit it pauses the game where it stands and
  * returns false. Returns false at every other time. Bots and spectators
  * are not human players. */
 bool serverSimPauseWhenEmptyCheck(ServerSim *sim);
+/* True when -pausewhenempty applies: it is on and the server has no
+ * lobby. The empty-server -autoclose and -maprotate check in
+ * serverInstanceTick does not run then, so the last human player leaving
+ * waits the empty reset time of serverSimPauseWhenEmptyCheck first. */
+bool serverSimPauseWhenEmptyIsOn(const ServerSim *sim);
+/* True when the end of the -pausewhenempty empty time quits the server:
+ * -autoclose without -maprotate. Otherwise it starts a new game, or with
+ * -noemptyreset pauses the game. */
+bool serverSimPauseWhenEmptyQuits(const ServerSim *sim);
 /* True while the game is paused because no human player is connected. */
 bool serverSimIsPausedForEmpty(const ServerSim *sim);
 /* The single player freeze, for the recording. The game client stops its

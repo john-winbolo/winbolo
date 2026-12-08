@@ -20,6 +20,7 @@
 
 #include "../lang.h"
 #include "../../common/wb_log.h"
+#include "../../bolo/public/word_filter.h"
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -271,7 +272,6 @@ static const LangEntry langTable[] = {
     {1990, "Full Screen"},
     {542,  "Exit"},
     {543,  "Edit"},
-    {544,  "Frame Rate"},
     {545,  "Window Size"},
     {546,  "Normal"},
     {547,  "Double"},
@@ -290,7 +290,6 @@ static const LangEntry langTable[] = {
     {560,  "Don't label own tank"},
     {561,  "Pillbox Labels"},
     {562,  "Refuelling Base Labels"},
-    {563,  "Hide Main View"},
     {564,  "Device:"},
     {565,  "Desktop"},
     {566,  "WinBolo"},
@@ -303,6 +302,7 @@ static const LangEntry langTable[] = {
     {573,  "AI Brain Messages"},
     {574,  "Network Status Messages"},
     {575,  "Network Debug Messages"},
+    {4060, "Hide Offensive Words"},
     {576,  "Settings..."},
     {577,  "Players"},
     {578,  "Send Message"},
@@ -1738,6 +1738,12 @@ static const LangEntry langTable[] = {
     {2021, "How much of the map shows through the status panel\ndown the right of the full screen view - the LGM,\nkills and deaths, the base, pillbox and tank rows,\nand the stock bars. 0% is solid, and the slider stops\nat 90% so it cannot be made invisible."},
     {2022, "Fill the whole screen instead of running in a window.\nRemembered for next time."},
 
+    /* Settings > Display > Frame rate: the two choices that are words, and
+       the help line */
+    {4047, "Match display"},
+    {4048, "Unlimited"},
+    {4049, "30 uses less power and leaves more time for computer players in a game you host. Unlimited uses a whole CPU core."},
+
     /* Item view caption — the corner label and the full screen map's
      * caption both come through sdl3DrawGetItemViewLabel. */
     {2023, "Pillbox View"},
@@ -1890,6 +1896,7 @@ static const LangEntry langTable[] = {
     {1457, "Have a password account? Link your Steam account at [winbolo.net](https://www.winbolo.net/playermodify)."},
     {1458, "No WinBolo.net account is linked to this Steam yet. Create one below."},
     {1459, "Create a standalone account in your browser"},
+    {4050, "Delete your account on winbolo.net"},
     {1460, "Email:"},
     {1461, "or"},
     {1462, "Steam couldn't verify your account. Please try again."},
@@ -2207,8 +2214,8 @@ static const LangEntry langTable[] = {
     {1906, "Hosting"},
     {1907, "Port"},
     {1908, "Allow Spectators"},
-    {4047, "Allow guests from the web client"},
-    {4048, "Players who are not signed in to WinBolo.net may join your Internet games from the web client. WinBolo.net applies this when they join."},
+    {4061, "Allow guests from the web client"},
+    {4062, "Players who are not signed in to WinBolo.net may join your Internet games from the web client. WinBolo.net applies this when they join."},
     {1909, "Max Spectators"},
     {1910, "Map Uploads"},
     {1911, "Off"},
@@ -2260,15 +2267,15 @@ static const LangEntry langTable[] = {
     {1871, "Could not reach the server to get a join code."},
     {1872, "Could not connect to the server."},
     {1873, "Could not join the game (the server did not respond, or your invite link has already been used or expired)."},
-    {4049, "You are not signed in to WinBolo.net. Sign in, or choose a name and play as a guest."},
-    {4050, "Guest name"},
-    {4051, "Play as guest"},
-    {4052, "That name cannot be used. Choose another."},
-    {4053, "That name is taken or reserved. Choose another."},
-    {4054, "This game does not allow guests. Sign in to WinBolo.net to join it."},
-    {4055, "Guest play is busy right now. Try again shortly."},
-    {4056, "Guest names can be at most 32 characters."},
-    {4057, "Join cancelled."},
+    {4063, "You are not signed in to WinBolo.net. Sign in, or choose a name and play as a guest."},
+    {4064, "Guest name"},
+    {4065, "Play as guest"},
+    {4066, "That name cannot be used. Choose another."},
+    {4067, "That name is taken or reserved. Choose another."},
+    {4068, "This game does not allow guests. Sign in to WinBolo.net to join it."},
+    {4069, "Guest play is busy right now. Try again shortly."},
+    {4070, "Guest names can be at most 32 characters."},
+    {4071, "Join cancelled."},
 
     /* soundSetup: none of the sound effects could be loaded. */
     {2118, "Error loading sound effects"},
@@ -3203,6 +3210,8 @@ static void clearOverrides(void) {
     }
     memset(&loadedMeta, 0, sizeof(loadedMeta));
     loadedMetaValid = FALSE;
+    /* No translation loaded is English: see the end of langLoadFile. */
+    wordFilterSetLanguage("en");
 }
 
 static bool ensureOverrideSlot(unsigned int id) {
@@ -3363,6 +3372,19 @@ bool langLoadFile(const char *path) {
     if (n >= sizeof(langFileName)) n = sizeof(langFileName) - 1;
     memcpy(langFileName, path, n);
     langFileName[n] = '\0';
+
+    /* The offensive word filter uses the word list of the language in use,
+     * which is the file's name: ".../lang/pt-BR.txt" is "pt-BR". Every way
+     * the language changes comes through here or through clearOverrides,
+     * which puts the filter back to English. */
+    {
+        const char *name = path;
+        const char *p;
+        for (p = path; *p != '\0'; p++) {
+            if (*p == '/' || *p == '\\') name = p + 1;
+        }
+        wordFilterSetLanguage(name);
+    }
 
     return TRUE;
 }

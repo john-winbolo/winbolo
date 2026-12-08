@@ -68,7 +68,9 @@ static void overlayClipEnd(MapViewCtx *ctx, const OverlayClip *saved) {
    overview may be on the pop-out's. The label string goes through whole, so
    the Tank Labels setting (none / short / long, and with it the icon)
    applies to every view. A name whose top-left is past the right or bottom
-   of the box would draw nothing and is skipped. */
+   of the box would draw nothing and is skipped. Only the game draws this
+   layer, so what the label says about each player comes from the game's own
+   players (tankLabelFactsLive). */
 static void overlayDrawTankLabels(MapViewCtx *ctx, const MapViewOverlay *ov,
                                   screenTanks *tks,
                                   float baseX, float baseY) {
@@ -88,6 +90,7 @@ static void overlayDrawTankLabels(MapViewCtx *ctx, const MapViewOverlay *ov,
     BYTE wx, wy, angle = 0;
     char name[256];
     float sx = 0.0f, sy = 0.0f;
+    TankLabelFacts facts;
 
     screenTanksGetItem(tks, count, &mx, &my, &px, &py, &frame, &playerNum,
                        name);
@@ -103,8 +106,9 @@ static void overlayDrawTankLabels(MapViewCtx *ctx, const MapViewOverlay *ov,
                               (int)wx, (int)wy, ov->clipLeft, &sx, &sy);
     if (sx > ov->clipRight || sy > ov->clipBottom) continue;
 
+    tankLabelFactsLive(playerNum, &facts);
     tankLabelDraw(ov->labelCache, ctx->renderer, ov->labelFont, name,
-                  playerNum, sx, sy, ov->labelDisplayScale);
+                  playerNum, &facts, sx, sy, ov->labelDisplayScale);
   }
   overlayClipEnd(ctx, &clip);
 }

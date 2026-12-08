@@ -181,6 +181,10 @@ static SDL_Texture *s_settingsBackdrop = NULL;
  * own frame over it. */
 static bool         s_settingsRedraw = FALSE;
 
+/* Called by the loops of logViewerRun and spectatorRun after each frame they
+ * present (logviewer.h). Null here; only WinBolo sets it. */
+void (*logViewerFrameEndHook)(void) = NULL;
+
 /* --------------------------------------------------------------------------
  * Helper: default team colour value for index
  *
@@ -2515,6 +2519,11 @@ static void lvHostRenderFrame(const char *overlay) {
     }
 
     SDL_RenderPresent(g_lv->renderer);
+    /* The host's wait between frames, if it has one. Only after a present:
+     * the frame drawn again for the Settings window's backdrop returned
+     * above, and that window's own loop makes its own wait. No mutex is held
+     * here, so the timer that plays the log runs on through the wait. */
+    if (logViewerFrameEndHook != NULL) logViewerFrameEndHook();
 }
 
 /* --------------------------------------------------------------------------
@@ -3104,6 +3113,9 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         }
         lv_imgui_context_render();
         SDL_RenderPresent(g_lv->renderer);
+        /* The host's wait between frames, as after lvHostRenderFrame's
+         * present. */
+        if (logViewerFrameEndHook != NULL) logViewerFrameEndHook();
     }
 
     /* Seed the decoder and open in the block-grid overview. The seed load is

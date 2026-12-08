@@ -90,59 +90,6 @@ void utilCalcDistanceHP(int32_t *xStep, int32_t *yStep, TURNTYPE angle, int spee
 
 
 /*********************************************************
-*NAME:          utilGetDir
-*AUTHOR:        John Morrison
-*CREATION DATE: 26/11/98
-*LAST MODIFIED: 26/11/98
-*PURPOSE:
-*  Converts BRadians to 16 direction (0-16)
-*
-*ARGUMENTS:
-*  value - The angle in brandians
-*********************************************************/
-BYTE utilGetDir(TURNTYPE value) {
-  BYTE returnValue; /* Value to return */
-
-  if (value <= 8) {
-    returnValue = 0;
-  } else if (value <= 24) {
-    returnValue = 1;
-  } else if (value <= 40) {
-    returnValue = 2;
-  } else if (value <= 56) {
-    returnValue = 3;
-  } else if (value <= 72) {
-    returnValue = 4;
-  } else if (value <= 88) {
-    returnValue = 5;
-  } else if (value <= 104) {
-    returnValue = 6;
-  } else if (value <= 120) {
-    returnValue = 7;
-  } else if (value <= 136) {
-    returnValue = 8;
-  } else if (value <= 152) {
-    returnValue = 9;
-  } else if (value <= 168) {
-    returnValue = 10;
-  } else if (value <= 184) {
-    returnValue = 11;
-  } else if (value <= 200) {
-    returnValue = 12;
-  } else if (value <= 216) {
-    returnValue = 13;
-  } else if (value <= 232) {
-    returnValue = 14;
-  } else if (value <= 248) {
-    returnValue = 15;
-  } else {
-    returnValue = 0;
-  } 
-
-  return returnValue;
-}
-
-/*********************************************************
 *NAME:          utilGet16Dir
 *AUTHOR:        John Morrison
 *CREATION DATE: 27/11/98

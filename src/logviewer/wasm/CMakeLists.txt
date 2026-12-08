@@ -233,13 +233,18 @@ add_executable(logviewer
     # parser compile in directly. Both call nothing but libc.
     ${SRC_ROOT}/bolo/sim_rules.c
     ${SRC_ROOT}/bolo/scenario_panel.c
+    # The offensive word filter the chat panel, the message window and the
+    # tank labels call, and lang.c tells the language to. libc only, as in
+    # the standalone.
+    ${SRC_ROOT}/bolo/word_filter.c
     # The round summary (lv_stats.c, called after a load) rebuilds a round's
     # stats, awards and highlights from the attribution track with these.
     # Only the public round_stats headers and libc, as in the standalone.
     ${SRC_ROOT}/bolo/round_stats_derive.c
     # The game's tile joining and its shell, tank and builder lists, which
-    # the viewer calls, and global.c for the allocator the shell and builder
-    # lists' New / Dispose use. This target links no bolo_static, so they
+    # the viewer calls, global.c for the allocator the shell and builder
+    # lists' New / Dispose use, and util_dir.c for the utilGetDir mapview.c
+    # and lv_mapdraw.c call. This target links no bolo_static, so they
     # compile in directly. Public headers and libc only, as in the
     # standalone.
     ${SRC_ROOT}/bolo/screencalc.c
@@ -247,6 +252,7 @@ add_executable(logviewer
     ${SRC_ROOT}/bolo/screentank.c
     ${SRC_ROOT}/bolo/screenlgm.c
     ${SRC_ROOT}/bolo/global.c
+    ${SRC_ROOT}/bolo/util_dir.c
     # The panel square's drawer, the game's own. It needs ImGui, the public
     # scenario_panel.h and sprite_positions.c above, and nothing else.
     ${SRC_ROOT}/gui/sdl3/scenario_panel_draw.cpp

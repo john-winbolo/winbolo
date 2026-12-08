@@ -54,6 +54,8 @@ extern "C" {
 #include "server_voice_mode.h"  /* ServerVoiceMode — hosting voice combo */
 #include "spec_delay.h"  /* HOSTING_SPEC_DELAY_MAX_SECS — hosting spectator delay */
 #include "playername_validate.h"
+#include "frame_pacing.h"  /* FrameLimit — the Frame rate choices */
+#include "word_filter.h"   /* the Hide Offensive Words checkbox */
 #include "../bg_game.h"
 #include "../skin_source.h"
 #include "../skin_preview.h"
@@ -73,16 +75,7 @@ extern "C" {
 #endif
 }
 
-/* Frame-rate / zoom constants (mirrors winbolo.h values) */
-#ifndef FRAME_RATE_10
-#define FRAME_RATE_10  19
-#define FRAME_RATE_12  23
-#define FRAME_RATE_15  28
-#define FRAME_RATE_20  37
-#define FRAME_RATE_30  55
-#define FRAME_RATE_50  82
-#define FRAME_RATE_60  111
-#endif
+/* Zoom constants (mirrors winbolo.h values) */
 #ifndef ZOOM_FACTOR_NORMAL
 #define ZOOM_FACTOR_NORMAL 1
 #define ZOOM_FACTOR_DOUBLE 2
@@ -882,28 +875,51 @@ static void renderFullScreenPanelSettings(bool touchLayout) {
 #endif
 
 extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
-    /* ---- Frame rate ---- */
+    /* ---- Frame rate — desktop only ---- The browser paces the web game and
+       the mobile game loops keep their own pace, so the choice does nothing
+       there and is left out. A pick applies at once in a game, and is
+       written to the preferences as it is made. */
+#if !defined(__EMSCRIPTEN__) && !BOLO_MOBILE
     if (!uiModeIsTablet()) {
-        const char *frLabels[] = { "60", "50", "30", "20", "15", "12", "10" };
-        int frValues[] = { FRAME_RATE_60, FRAME_RATE_50, FRAME_RATE_30,
-                           FRAME_RATE_20, FRAME_RATE_15, FRAME_RATE_12, FRAME_RATE_10 };
-        int curFrIdx = 2;
-        for (int i = 0; i < 7; i++) {
+        const int frCount = 4;
+        const char *frLabels[frCount] = {
+            langGetText(STR_FRAMELIMIT_MATCH_DISPLAY),
+            "60",
+            "30",
+            langGetText(STR_FRAMELIMIT_UNLIMITED),
+        };
+        const int frValues[frCount] = { FRAME_LIMIT_DISPLAY, FRAME_LIMIT_60,
+                                        FRAME_LIMIT_30, FRAME_LIMIT_UNLIMITED };
+        /* A value that is none of the four shows as Match display. */
+        int curFrIdx = 0;
+        for (int i = 0; i < frCount; i++) {
             if (frameRate == frValues[i]) { curFrIdx = i; break; }
+        }
+        /* Wide enough for the longest label in this language, with the
+           frame's padding and the arrow button beside it. */
+        float frComboW = dialogFontW(80.0f);
+        for (int i = 0; i < frCount; i++) {
+            float w = ImGui::CalcTextSize(frLabels[i]).x +
+                      ImGui::GetStyle().FramePadding.x * 2.0f +
+                      ImGui::GetFrameHeight();
+            if (w > frComboW) frComboW = w;
         }
         ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_FRAMERATE));
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(dialogFontW(80.0f));
+        ImGui::SetNextItemWidth(frComboW);
         if (ImGui::BeginCombo("##framerate", frLabels[curFrIdx])) {
-            for (int i = 0; i < 7; i++) {
+            for (int i = 0; i < frCount; i++) {
                 bool selected = (curFrIdx == i);
-                if (ImGui::Selectable(frLabels[i], selected)) {
+                if (ImGui::Selectable(frLabels[i], selected) && i != curFrIdx) {
                     windowSetFrameRate(frValues[i], ctx->inGame);
+                    gameFrontSaveCurrentPrefs();
                 }
             }
             ImGui::EndCombo();
         }
+        imguiHelpTooltip(langGetText(STR_FRAMELIMIT_HELP));
     }
+#endif
 
     /* The web canvas follows the page, so it has no window size to pick. */
 #ifndef __EMSCRIPTEN__
@@ -1690,9 +1706,11 @@ extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
        whole of this frame: the input meter further down needs a live level to
        show, and the controls in between can reach into the voice module,
        which decides there and then whether anything still wants the device.
-       Not drawing this section is what gives the hold up again — the voice
-       tick takes it back — so only the pre-game dialog, whose exit stops the
-       ticking, says so explicitly when it closes. */
+       Not drawing this section is what gives the hold up again — it lasts a
+       quarter of a second from the last frame that drew the section, and
+       the next voice tick then releases the device — so only the pre-game
+       dialog, whose exit stops the ticking, says so explicitly when it
+       closes. */
     voiceSettingsSectionDrawn();
     /* Read the master switch once: the checkbox below writes it, and
        BeginDisabled / EndDisabled have to be told the same answer. */
@@ -1846,6 +1864,10 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     { bool ai = (bool)showAIMessages;            if (ImGui::Checkbox(langGetText(STR_MENU_AI_MSGS),        &ai)) windowMenuAI_toggle(cs); }
     { bool ns = (bool)showNetworkStatusMessages; if (ImGui::Checkbox(langGetText(STR_MENU_NETSTATUS_MSGS), &ns)) windowMenuNetwork_toggle(cs); }
     { bool nd = (bool)showNetworkDebugMessages;  if (ImGui::Checkbox(langGetText(STR_MENU_NETDEBUG_MSGS),  &nd)) windowMenuNetworkDebug_toggle(cs); }
+    /* The offensive word filter (word_filter.h). The filter holds the
+     * setting itself; gamefront.c reads and saves it with the rest of the
+     * MENU preferences. */
+    { bool fw = wordFilterIsEnabled() != 0;      if (ImGui::Checkbox(langGetText(STR_MENU_FILTER_WORDS),   &fw)) wordFilterSetEnabled(fw ? 1 : 0); }
 }
 
 /* Folder-picker glue for the Hosting tab's Upload Directory field. The
@@ -3075,8 +3097,9 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
     }
 
 #if defined(WINBOLO_VOICE)
-    /* The Sound tab holds the microphone open for its level meter, and that
-     * hold is otherwise given up by the voice tick this loop was running.
+    /* The Sound tab holds the microphone open for its level meter. That hold
+     * lasts a quarter of a second from the last frame that drew the tab, and
+     * it is a voice tick after that which releases the device.
      * Nothing ticks voice at the menu we are handing back to, so the release
      * has to happen here or the recording device runs on with no-one draining
      * it. The in-game overlay needs no such call: the game loop keeps

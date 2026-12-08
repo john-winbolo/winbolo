@@ -477,10 +477,13 @@ float voiceGetInputMeter(void);
 *  which is the player saying they do not want the microphone
 *  open at all.
 *
-*  The hold lapses on its own: voiceTick reads it and clears
-*  it once a tick, so a section that stops being drawn stops
-*  asking, and no caller inside a loop that keeps ticking has
-*  to say when it went away.
+*  The hold lapses on its own, a quarter of a second after
+*  the last frame that called this, and the next voiceTick
+*  then releases the device. So a section that stops being
+*  drawn stops asking, and no caller inside a loop that keeps
+*  ticking has to say when it went away. It lasts by time
+*  because a loop may call voiceTick several times between
+*  two frames, or less than once per frame.
 *
 *ARGUMENTS:
 *  (none)

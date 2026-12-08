@@ -37,6 +37,7 @@
 #include "../lv_event_list.h"
 #include "../lv_chat_view.h"
 #include "../../gui/lang.h"
+#include "../../bolo/public/word_filter.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -114,7 +115,14 @@ static void chat_line(const LvEvent &e) {
     lv_screenFormatTime(e.timeMs, stamp, sizeof(stamp));
     ImGui::TextDisabled("%s", stamp);
     ImGui::SameLine();
-    ImGui::TextColored(sender_colour(e.team), "%s", e.chatFrom);
+    /* The offensive word filter, on the sender's name and on the words
+     * typed, each time the line is drawn: the list keeps both as recorded,
+     * so the setting takes effect on the lines already shown. */
+    char from[256];
+    char text[1024];
+    wordFilterApply(e.chatFrom, from, sizeof(from));
+    wordFilterApply(e.chatText, text, sizeof(text));
+    ImGui::TextColored(sender_colour(e.team), "%s", from);
     if (e.chatNote != nullptr) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", e.chatNote);
@@ -123,7 +131,7 @@ static void chat_line(const LvEvent &e) {
     ImGui::TextUnformatted(":");
     ImGui::SameLine();
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextUnformatted(e.chatText);
+    ImGui::TextUnformatted(text);
     ImGui::PopTextWrapPos();
 }
 

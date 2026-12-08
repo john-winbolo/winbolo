@@ -1016,6 +1016,15 @@ int run_autoclose_boot_does_not_close_while_empty(void);
 int run_autoclose_closes_after_last_player_leaves(void);
 int run_autoclose_lobby_boot_waits_for_a_joiner(void);
 int run_autoclose_failed_bot_add_leaves_check_armed(void);
+/* Only human players count: bots staying on does not hold the server open,
+ * and bots alone never close it. */
+int run_autoclose_human_leaves_bots_stay_closes(void);
+int run_autoclose_bots_only_never_closes(void);
+int run_autoclose_lobby_round_human_leaves_closes(void);
+/* The same with real ticks on a lobby server: the round ends, the hold runs
+ * and the server goes back to the lobby, where it must quit. */
+int run_autoclose_lobby_round_ticks_to_lobby_closes(void);
+int run_autoclose_lobby_all_quit_in_hold_closes(void);
 
 /* Round transition off the tick thread (test_round_transition_tick.c). The
  * boundary queues server/quit, the round-log upload and server/register for
@@ -2590,6 +2599,16 @@ int run_mapview_draw_tanks_look(void);
 int run_mapview_draw_tanks_unchanged(void);
 int run_mapview_draw_tank_markers_look(void);
 
+/* The tank label drawer and its facts (test_tank_label.c), in a software
+ * renderer on a surface: the same facts draw the same bytes; the bot, ally,
+ * long-labels and voice facts change what is drawn and rebuild the cached
+ * slot; the drawer asks the game nothing; and tankLabelFactsLive returns
+ * what the game's accessors answer. */
+int run_tank_label_facts_repeatable(void);
+int run_tank_label_facts_icons(void);
+int run_tank_label_facts_voice(void);
+int run_tank_label_facts_live(void);
+
 int run_stall_advances_processed_tick(void);
 int run_turn_release_no_overshoot(void);
 int run_turn_gap_preserves_ramp(void);
@@ -3262,11 +3281,6 @@ int run_screen_lists_tank_look(void);
 int run_screen_lists_tank_name_cut(void);
 int run_screen_lists_lgm_slot(void);
 
-/* The standalone and web Log Viewers' copy of utilGetDir (lv_shim_dir.h)
- * gives the game's answer for every angle (test_lv_shim_dir.c). Issue #736
- * removes the copy and this case. */
-int run_lv_shim_dir_matches_game(void);
-
 /* Smart-ping pure headers and wire shape (test_ping.c): the chord packing
  * and its exact-modifier match rule, the pie's slice selection including the
  * wrap at the top and the dead zone, the off-screen edge marker on all four
@@ -3777,6 +3791,21 @@ int run_sim_pause_when_empty_check_off(void);
  * serverInstanceTick (test_pause_when_empty_reset.c). */
 int run_pause_when_empty_new_game(void);
 int run_pause_when_empty_new_game_maprotate(void);
+/* -autoclose and -maprotate with bots on the server, through
+ * serverInstanceTick (test_pause_when_empty_reset.c): without
+ * -pausewhenempty -autoclose quits as soon as the last human player leaves;
+ * with it, the quit waits for the empty time (also with -noemptyreset), a
+ * human player rejoining in that time cancels it, and -maprotate with
+ * -autoclose starts a new game instead of quitting. */
+int run_autoclose_bots_quits_when_last_human_leaves(void);
+int run_autoclose_bots_only_never_quits(void);
+int run_pause_when_empty_autoclose_waits(void);
+int run_pause_when_empty_autoclose_rejoin_cancels(void);
+int run_pause_when_empty_autoclose_noemptyreset_quits(void);
+int run_pause_when_empty_maprotate_autoclose_rotates(void);
+/* -maprotate with -noemptyreset: no rotation when the empty time is up; the
+ * game is paused on the same map. */
+int run_pause_when_empty_maprotate_noemptyreset_pauses(void);
 int run_sim_pause_determinism(void);
 int run_loopback_join_waiting_server(void);
 int run_loopback_spectator_does_not_start_waiting_game(void);
@@ -3852,6 +3881,12 @@ int run_client_frontend_cpu_percent(void);
 int run_client_frontend_cpu_figures(void);
 int run_client_frontend_cpu_exclusive(void);
 int run_client_frontend_cpu_window(void);
+/* The rules of the Frame rate setting (test_frame_pacing.c). */
+int run_frame_pacing_pref_parse(void);
+int run_frame_pacing_plan(void);
+int run_frame_pacing_deadline(void);
+int run_frame_pacing_vsync_broken(void);
+int run_frame_pacing_bg_every_n(void);
 int run_cmd_stdin_player_pause_ops(void);
 int run_loopback_player_pause_two_clients(void);
 int run_loopback_player_pause_survives_time_limit(void);
@@ -5337,6 +5372,16 @@ int run_lv_panel_set_live(void);
 int run_lv_chat_view_fade(void);
 int run_lv_chat_view_visible(void);
 int run_lv_chat_view_parts(void);
+/* The offensive word filter (test_word_filter.c): whole-word matching, the
+ * languages in use, Chinese / Japanese / Korean, the setting, the generated
+ * table, the game's own text, and the message window. */
+int run_word_filter_whole_words(void);
+int run_word_filter_languages(void);
+int run_word_filter_unspaced(void);
+int run_word_filter_setting(void);
+int run_word_filter_table_sorted_and_folded(void);
+int run_word_filter_game_text_unchanged(void);
+int run_word_filter_message_window(void);
 /* The one list of ticked kinds of the Controls and Events panels, and the
  * Events panel's saved choice. */
 int run_lv_event_kinds_filter(void);

@@ -809,10 +809,23 @@ static inline DialogSafeInsets dialogGetSafeInsets(SDL_Window *window) {
     return insets;
 }
 
-/* Frame rate cap for mobile platforms (Android/iOS).
- * Call at the top of the render loop to record frame start, then call
- * dialogFrameCapEnd() after SDL_RenderPresent to delay if needed.
- * Targets 60 FPS (16ms per frame). */
+/* The wait a dialog's loop makes after its present when the dialog was opened
+ * during a game on the desktop. The game sets it once at startup
+ * (sdl3ImguiSetDialogFrameWait). It is null in every program that has no
+ * Frame rate setting (the standalone Log Viewer, Map Editor and BrainTest,
+ * the web and mobile builds), and null means no wait. An inline variable, so
+ * the whole program has one copy however many files include this header. */
+inline void (*g_dialogFrameEndWait)(void) = nullptr;
+
+/* The wait between the frames of a dialog's own loop.
+ * Call dialogFrameCapBegin() at the top of the loop to record the frame's
+ * start, then dialogFrameCapEnd() after SDL_RenderPresent.
+ *  - Android and iOS: delays so that a frame takes at least 16 ms (60 FPS).
+ *  - Browser: waits for the next animation frame.
+ *  - Desktop: vsync on the renderer paces the loop, so there is no wait here
+ *    unless g_dialogFrameEndWait is set. The game sets it to the Frame rate
+ *    setting's wait, which does something only for a dialog opened during a
+ *    game whose Frame rate choice has turned vsync off. */
 #if defined(__ANDROID__) || defined(__IPHONEOS__)
 #define DIALOG_FRAME_CAP_MS 16
 
@@ -841,7 +854,12 @@ static inline void dialogFrameCapEnd(Uint64 frameStart) {
 }
 #else
 static inline Uint64 dialogFrameCapBegin(void) { return 0; }
-static inline void dialogFrameCapEnd(Uint64 frameStart) { (void)frameStart; }
+static inline void dialogFrameCapEnd(Uint64 frameStart) {
+    (void)frameStart;
+    if (g_dialogFrameEndWait != nullptr) {
+        g_dialogFrameEndWait();
+    }
+}
 #endif
 
 /* -------------------------------------------------------

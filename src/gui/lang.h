@@ -355,7 +355,6 @@
 #define STR_MENU_OVERVIEW_IN_WINDOW         1990
 #define STR_MENU_EXIT                       542
 #define STR_MENU_EDIT                       543
-#define STR_MENU_FRAME_RATE                 544
 #define STR_MENU_WINDOW_SIZE                545
 #define STR_MENU_NORMAL                     546
 #define STR_MENU_DOUBLE                     547
@@ -375,7 +374,6 @@
 #define STR_MENU_NO_OWN_LABEL               560
 #define STR_MENU_PILLBOX_LABELS             561
 #define STR_MENU_BASE_LABELS                562
-#define STR_MENU_HIDE_MAIN                  563
 #define STR_MENU_DEVICE                     564
 #define STR_MENU_DESKTOP                    565
 #define STR_MENU_WINBOLO                    566
@@ -388,6 +386,8 @@
 #define STR_MENU_AI_MSGS                    573
 #define STR_MENU_NETSTATUS_MSGS             574
 #define STR_MENU_NETDEBUG_MSGS              575
+/* Settings, Messages, and the Log Viewer's Options menu: the offensive word filter */
+#define STR_MENU_FILTER_WORDS               4060
 #define STR_MENU_SETTINGS                   576
 #define STR_MENU_PLAYERS                    577
 #define STR_MENU_SEND_MESSAGE               578
@@ -1892,6 +1892,11 @@
 #define STR_DLGSETTINGS_STATUS_TRANSPARENCY 2020
 #define STR_DLGSETTINGS_STATUS_TRANSPARENCY_TIP 2021
 #define STR_DLGSETTINGS_FULLSCREEN_TIP      2022
+/* Settings > Display > Frame rate: the two choices that are words, and the
+   help line. The choices 60 and 30 are numbers and are not strings. */
+#define STR_FRAMELIMIT_MATCH_DISPLAY        4047
+#define STR_FRAMELIMIT_UNLIMITED            4048
+#define STR_FRAMELIMIT_HELP                 4049
 /* Item view caption — the corner label and the full screen map's caption */
 #define STR_ITEMVIEW_PILL                   2023
 #define STR_ITEMVIEW_BASE                   2024
@@ -1980,8 +1985,8 @@
 #define STR_DLGSETTINGS_TAB_HOSTING             1906
 #define STR_DLGSETTINGS_HOSTING_PORT            1907
 #define STR_DLGSETTINGS_HOSTING_ALLOWSPEC       1908
-#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS     4047
-#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP 4048
+#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS     4061
+#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP 4062
 #define STR_DLGSETTINGS_HOSTING_MAXSPEC         1909
 #define STR_DLGSETTINGS_HOSTING_MAPUPLOADS      1910
 #define STR_DLGSETTINGS_HOSTING_UPLOAD_OFF      1911
@@ -2277,6 +2282,8 @@
 #define STR_DLGWBN_LINK_HINT                1457
 #define STR_DLGWBN_ERR_STEAM_NOT_LINKED     1458
 #define STR_DLGWBN_CREATE_BROWSER           1459
+/* My Stats dialog: link that opens the account deletion page on the website */
+#define STR_DLGWBN_DELETE_ACCOUNT           4050
 #define STR_DLGWBN_EMAIL                    1460
 #define STR_DLGWBN_OR                       1461
 #define STR_DLGWBN_ERR_STEAM_TICKET         1462
@@ -2560,15 +2567,15 @@
 #define STR_WEB_JOIN_CODE_UNREACHABLE       1871
 #define STR_WEB_CONNECT_FAILED              1872
 #define STR_WEB_JOIN_NO_RESPONSE            1873
-#define STR_WEB_GUEST_PROMPT                4049
-#define STR_WEB_GUEST_NAME                  4050
-#define STR_WEB_GUEST_PLAY                  4051
-#define STR_WEB_GUEST_NAME_INVALID          4052
-#define STR_WEB_GUEST_NAME_TAKEN            4053
-#define STR_WEB_GUEST_NOT_ALLOWED           4054
-#define STR_WEB_GUEST_TRY_LATER             4055
-#define STR_WEB_GUEST_NAME_TOO_LONG         4056
-#define STR_WEB_JOIN_CANCELLED              4057
+#define STR_WEB_GUEST_PROMPT                4063
+#define STR_WEB_GUEST_NAME                  4064
+#define STR_WEB_GUEST_PLAY                  4065
+#define STR_WEB_GUEST_NAME_INVALID          4066
+#define STR_WEB_GUEST_NAME_TAKEN            4067
+#define STR_WEB_GUEST_NOT_ALLOWED           4068
+#define STR_WEB_GUEST_TRY_LATER             4069
+#define STR_WEB_GUEST_NAME_TOO_LONG         4070
+#define STR_WEB_JOIN_CANCELLED              4071
 
 /* Players menu — open the players panel */
 #define STR_MENU_PLAYERS_PANEL                  2058

@@ -105,7 +105,7 @@ int run_lv_base_near_game_screen(void) {
     LvTankStatus st;
     char location[1] = "";
     BYTE s = 99, m = 99, a = 99;
-    bool near;
+    bool nearBase;
 
     UT_ASSERT(lv != NULL);
     /* The setup every load runs: the base store and an empty players table. */
@@ -123,9 +123,9 @@ int run_lv_base_near_game_screen(void) {
     bnSetBase(lv, 3, 102, 100, 1, 90, 90, 90);
 
     /* The enemy's base is nearer; the neutral one is shown. */
-    near = lv_screenNearBaseStock(1, &s, &m, &a);
-    UT_ASSERT_MSG(near && s == 40 && m == 20 && a == 10,
-                  "neutral base: near %d, stock %u/%u/%u (want 40/20/10)", near, s, m, a);
+    nearBase = lv_screenNearBaseStock(1, &s, &m, &a);
+    UT_ASSERT_MSG(nearBase && s == 40 && m == 20 && a == 10,
+                  "neutral base: near %d, stock %u/%u/%u (want 40/20/10)", nearBase, s, m, a);
     lv_screenTankStatusSnapshot(&st);
     UT_ASSERT_MSG(st.baseNear == 1 && st.baseNum == 2 &&
                   st.baseValue[LV_BASE_GAUGE_SHELLS] == s &&
@@ -136,9 +136,9 @@ int run_lv_base_near_game_screen(void) {
 
     /* Allied to player 2: player 2's base is now the nearest friendly one. */
     lv_playersAcceptAlliance(1, 2);
-    near = lv_screenNearBaseStock(1, &s, &m, &a);
-    UT_ASSERT_MSG(near && s == 5 && m == 6 && a == 7,
-                  "allied base: near %d, stock %u/%u/%u (want 5/6/7)", near, s, m, a);
+    nearBase = lv_screenNearBaseStock(1, &s, &m, &a);
+    UT_ASSERT_MSG(nearBase && s == 5 && m == 6 && a == 7,
+                  "allied base: near %d, stock %u/%u/%u (want 5/6/7)", nearBase, s, m, a);
     lv_screenTankStatusSnapshot(&st);
     UT_ASSERT_MSG(st.baseNear == 1 && st.baseNum == 1, "the Tank panel shows base %u",
                   st.baseNum);
@@ -146,9 +146,9 @@ int run_lv_base_near_game_screen(void) {
     /* Dead: no base, and the bars are empty. */
     lv->gameViewHud[1].alive = FALSE;
     s = m = a = 99;
-    near = lv_screenNearBaseStock(1, &s, &m, &a);
-    UT_ASSERT_MSG(!near && s == 0 && m == 0 && a == 0,
-                  "dead tank: near %d, stock %u/%u/%u (want none)", near, s, m, a);
+    nearBase = lv_screenNearBaseStock(1, &s, &m, &a);
+    UT_ASSERT_MSG(!nearBase && s == 0 && m == 0 && a == 0,
+                  "dead tank: near %d, stock %u/%u/%u (want none)", nearBase, s, m, a);
     lv_screenTankStatusSnapshot(&st);
     UT_ASSERT(st.baseNear == 0);
 
@@ -156,9 +156,9 @@ int run_lv_base_near_game_screen(void) {
     lv->gameViewHud[1].alive = TRUE;
     lv_playersUpdateTank(1, 90, 100, 8, 8, 0, FALSE);
     s = m = a = 99;
-    near = lv_screenNearBaseStock(1, &s, &m, &a);
-    UT_ASSERT_MSG(!near && s == 0 && m == 0 && a == 0,
-                  "far tank: near %d, stock %u/%u/%u (want none)", near, s, m, a);
+    nearBase = lv_screenNearBaseStock(1, &s, &m, &a);
+    UT_ASSERT_MSG(!nearBase && s == 0 && m == 0 && a == 0,
+                  "far tank: near %d, stock %u/%u/%u (want none)", nearBase, s, m, a);
     lv_screenTankStatusSnapshot(&st);
     UT_ASSERT(st.baseNear == 0);
 

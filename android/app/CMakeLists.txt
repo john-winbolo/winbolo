@@ -491,6 +491,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/client_frontend/client_frontend_connect.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_tick.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_cpu.c
+    ${PROJ_ROOT}/src/client_frontend/frame_pacing.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_pause.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_pause_control.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_common.c
@@ -503,6 +504,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/newswire_slide.c
     ${PROJ_ROOT}/src/gui/sdl3/sdl3draw_status.c
     ${PROJ_ROOT}/src/gui/sdl3/tank_label.c
+    ${PROJ_ROOT}/src/gui/sdl3/tank_label_live.c
     ${PROJ_ROOT}/src/gui/sdl3/tileloader.c
     ${PROJ_ROOT}/src/gui/sdl3/skin_source.c
     ${PROJ_ROOT}/src/gui/sdl3/gfx_settings.c

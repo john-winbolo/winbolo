@@ -1,0 +1,13 @@
+List of Dirty, Naughty, Obscene, and Otherwise Bad Words
+
+Source:  https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words
+Commit:  5faf2ba42d7b1c0977169ec3611df25a3c08eb13
+License: Creative Commons Attribution 4.0 International (see LICENSE)
+
+The word list files in this directory (one per language, named by language
+code) are copied from that commit unmodified. To update them, copy the files
+from a newer commit over these, change the commit above, and run
+tools/gen_word_filter.py.
+
+WinBolo's own removals and additions are not made here. They are in
+tools/word_filter_remove.txt and tools/word_filter_add.txt.

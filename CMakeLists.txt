@@ -1127,6 +1127,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/newswire_slide.c
     src/gui/sdl3/sdl3draw_status.c
     src/gui/sdl3/tank_label.c
+    src/gui/sdl3/tank_label_live.c
     src/gui/sdl3/mapview.c
     src/gui/sdl3/mapview_overlay.c
     src/gui/sdl3/map_colours.c
@@ -1234,6 +1235,7 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
@@ -2130,9 +2132,13 @@ set(CLIENT_SOURCES
     src/gui/sdl3/scenario_marker.c
     src/gui/sdl3/cursor.c src/gui/sdl3/flags.c src/gui/sdl3/dns_lookups.c
     src/gui/sdl3/winbolo.c src/gui/sdl3/gamefront.c
+    # The Frame rate setting applied to the game's renderer: vsync on or off
+    # and the wait between frames. Desktop game only.
+    src/gui/sdl3/frame_limit.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
@@ -2172,7 +2178,7 @@ set(CLIENT_SOURCES
     src/gui/sdl3/ping_marker.c
     src/gui/sdl3/ring_band.c
     src/gui/sdl3/minimap_render.c
-    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
+    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/tank_label_live.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
     # Real bodies for the spectator_input.h seam: the embedded LogViewer's
     # spectatorRun reads the controller through it for overview pan/zoom. Reads
     # the singleton gamepad input_gamepad.c owns. The standalone LogViewer links
@@ -2978,8 +2984,9 @@ add_executable(LogViewer
     # spectator_replay.c — the standalone links no bolo sim.
     src/bolo/round_stats_derive.c
     # The game's tile joining and its shell, tank and builder lists, which
-    # the viewer and the copy of mapview.c here both call, and global.c for
-    # the allocator the shell and builder lists' New / Dispose use. The
+    # the viewer and the copy of mapview.c here both call, global.c for
+    # the allocator the shell and builder lists' New / Dispose use, and
+    # util_dir.c for the utilGetDir mapview.c and lv_mapdraw.c call. The
     # standalone links no bolo_static, so they compile in directly. Public
     # headers and libc only.
     src/bolo/screencalc.c
@@ -2987,6 +2994,7 @@ add_executable(LogViewer
     src/bolo/screentank.c
     src/bolo/screenlgm.c
     src/bolo/global.c
+    src/bolo/util_dir.c
     # No-op stubs for the spectator_drain.h seam: logviewer.c carries
     # spectatorRun, but the standalone links no bolo sim (the real wrappers
     # live in client_sim.c / bolo_static for the WinBolo client) and never
@@ -3004,6 +3012,10 @@ add_executable(LogViewer
     # parser compile in directly. Both call nothing but libc.
     src/bolo/sim_rules.c
     src/bolo/scenario_panel.c
+    # The offensive word filter the chat panel, the message window and the
+    # tank labels call, and lang.c tells the language to. libc only; the
+    # standalone links no bolo_static, so it compiles in directly.
+    src/bolo/word_filter.c
     # The panel square's drawer, the game's own. It needs ImGui, the public
     # scenario_panel.h and sprite_positions.c below, and nothing else.
     src/gui/sdl3/scenario_panel_draw.cpp
@@ -4576,6 +4588,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # client_frontend_common.c stays out (it drags the sdl3 draw layer).
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
     src/client_frontend/client_frontend_pause.c
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_connect.c
@@ -4583,6 +4596,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The CPU Usage rows of the System Info panel: the percentages of a
     # sample and the time a slice keeps once the slices inside it are out.
     tests/unit/test_client_frontend_cpu.c
+    # The Frame rate setting's rules: the pref strings, vsync or the pacer.
+    tests/unit/test_frame_pacing.c
     tests/unit/test_client_frontend_pause.c
     tests/unit/test_client_pause_control.c
     tests/unit/test_await_join.c
@@ -4708,6 +4723,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_map_terrain.c
     tests/unit/test_mapview_tiles.c
     tests/unit/test_mapview_draw.c
+    # Compiles tank_label.c and tank_label_live.c into itself, with voice on
+    # as the game clients build them; see the file's header.
+    tests/unit/test_tank_label.c
     tests/unit/test_stall_lockout_rebase.c
     # The catch-up loop behind a hitch, driven without a sim through
     # serverTickCatchUp (server_lifecycle.c, in with server_static).
@@ -5025,9 +5043,6 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The tank and builder lists: the log viewer's extra fields, set on the
     # entry added last, and the name cut to fit an entry.
     tests/unit/test_screen_lists.c
-    # The standalone and web Log Viewers' copy of utilGetDir against the
-    # game's. Issue #736 removes the copy and this test.
-    tests/unit/test_lv_shim_dir.c
     tests/unit/test_client_type.c
     # A downloaded map's bases/pillboxes/starts are memcpy'd from the wire, so
     # the file-load setters' per-field clamps never run on that path.
@@ -5383,6 +5398,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # (lv_chat_view.h, header only), and the chat parts of a line of the
     # events list (lv_event_list.c).
     tests/unit/test_lv_chat_view.c
+    # The offensive word filter (src/bolo/word_filter.c, in bolo_static): the
+    # matching rules, the languages, the generated table, the game's own
+    # text in every translation, and the message window.
+    tests/unit/test_word_filter.c
     # The viewer's playback times as text, to the hundredth of a second, and
     # the ring flashed on the map round an event's place (lv_time_fmt.h,
     # lv_event_flash.h, header only).
@@ -5609,6 +5628,13 @@ add_custom_command(TARGET WinBoloUnitTests POST_BUILD
 # like the game does. Stage the library here so a tests-only build runs,
 # rather than depending on WinBoloDS's copy of it into the same directory.
 winbolo_stage_onnxruntime(WinBoloUnitTests)
+# The same for SDL3_ttf, which test_tank_label.c links: WinBolo's copy of it
+# lands in this directory only when WinBolo has been built.
+add_custom_command(TARGET WinBoloUnitTests POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:SDL3_ttf::SDL3_ttf>" "$<TARGET_FILE_DIR:WinBoloUnitTests>"
+    COMMENT "Copying SDL3_ttf to WinBoloUnitTests output directory"
+)
 
 target_include_directories(WinBoloUnitTests PRIVATE
     src/gui/sdl3
@@ -5651,7 +5677,9 @@ target_link_libraries(WinBoloUnitTests PRIVATE
     # voice_core.c is compiled into this target for the codec round-trip test.
     Opus::opus
     # imgui_nav_outline.cpp and test_nav_outline.cpp drive a real ImGui context.
-    imgui_backends)
+    imgui_backends
+    # test_tank_label.c draws tank names with the game's face.
+    SDL3_ttf::SDL3_ttf)
 
 if(WIN32)
     target_link_libraries(WinBoloUnitTests PRIVATE ws2_32 winmm user32)
@@ -6781,6 +6809,10 @@ set(_unit_test_names
     mapview_draw_tanks_look
     mapview_draw_tanks_unchanged
     mapview_draw_tank_markers_look
+    tank_label_facts_repeatable
+    tank_label_facts_icons
+    tank_label_facts_voice
+    tank_label_facts_live
     stall_advances_processed_tick
     turn_release_no_overshoot
     turn_gap_preserves_ramp
@@ -7231,7 +7263,6 @@ set(_unit_test_names
     screen_lists_tank_look
     screen_lists_tank_name_cut
     screen_lists_lgm_slot
-    lv_shim_dir_matches_game
     mdns_discovery
     mdns_discovery_aaaa_only
     mdns_discovery_both_prefers_v4
@@ -7378,6 +7409,11 @@ set(_unit_test_names
     autoclose_closes_after_last_player_leaves
     autoclose_lobby_boot_waits_for_a_joiner
     autoclose_failed_bot_add_leaves_check_armed
+    autoclose_human_leaves_bots_stay_closes
+    autoclose_bots_only_never_closes
+    autoclose_lobby_round_human_leaves_closes
+    autoclose_lobby_round_ticks_to_lobby_closes
+    autoclose_lobby_all_quit_in_hold_closes
     game_vote_state_codec_surrender_passed
     game_vote_state_codec_back_to_lobby
     game_vote_state_decoder_rejects_short
@@ -7469,6 +7505,13 @@ set(_unit_test_names
     sim_pause_when_empty_check_off
     pause_when_empty_new_game
     pause_when_empty_new_game_maprotate
+    autoclose_bots_quits_when_last_human_leaves
+    autoclose_bots_only_never_quits
+    pause_when_empty_autoclose_waits
+    pause_when_empty_autoclose_rejoin_cancels
+    pause_when_empty_autoclose_noemptyreset_quits
+    pause_when_empty_maprotate_autoclose_rotates
+    pause_when_empty_maprotate_noemptyreset_pauses
     sim_pause_determinism
     loopback_join_waiting_server
     loopback_spectator_does_not_start_waiting_game
@@ -7524,6 +7567,11 @@ set(_unit_test_names
     client_frontend_cpu_figures
     client_frontend_cpu_exclusive
     client_frontend_cpu_window
+    frame_pacing_pref_parse
+    frame_pacing_plan
+    frame_pacing_deadline
+    frame_pacing_vsync_broken
+    frame_pacing_bg_every_n
     cmd_stdin_player_pause_ops
     loopback_player_pause_two_clients
     loopback_player_pause_survives_time_limit
@@ -8487,6 +8535,13 @@ set(_unit_test_names
     lv_chat_view_fade
     lv_chat_view_visible
     lv_chat_view_parts
+    word_filter_whole_words
+    word_filter_languages
+    word_filter_unspaced
+    word_filter_setting
+    word_filter_table_sorted_and_folded
+    word_filter_game_text_unchanged
+    word_filter_message_window
     lv_event_kinds_filter
     lv_event_kinds_prefs
     lv_event_marker

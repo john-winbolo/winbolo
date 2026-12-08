@@ -4790,13 +4790,23 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
       if (pillsIsActive(&gs->pb, i) == FALSE) {
         continue;
       }
-      l = &s->itemLabels[s->itemLabelCount++];
+      /* Nor is a pill known to have left the square its record still holds,
+       * or one being carried, whose record holds the square it was lifted
+       * from: the lookup by square passes over both, and that square is not
+       * where a label for either belongs. */
+      if (pillsGetPosState(&gs->pb, (BYTE)(i - 1)) == PILL_SQUARE_MOVED) {
+        continue;
+      }
       memset(&item, 0, sizeof(item));
       pillsGetPill(&gs->pb, &item, i);
+      if (item.inTank != FALSE) {
+        continue;
+      }
+      l = &s->itemLabels[s->itemLabelCount++];
       l->mapX   = item.x;
       l->mapY   = item.y;
       l->number = (BYTE)(pillsGetViewPillNum(&gs->pb, item.x, item.y,
-                                             FALSE, FALSE) - 1);
+                                             TRUE, FALSE) - 1);
       l->isBase = false;
     }
     n = basesGetNumBases(&gs->bs);
@@ -5250,7 +5260,10 @@ baseAlliance clientSimGetBaseAlliance(ClientSim *cs, BYTE baseNum) {
 }
 
 BYTE clientSimGetPillNumPos(ClientSim *cs, BYTE mx, BYTE my) {
-  return pillsGetViewPillNum(&clientSimGetGameSim(cs)->pb, (BYTE) (clientSimGetXOffset(cs) + mx), (BYTE) (clientSimGetYOffset(cs) + my), FALSE, FALSE);
+  /* A grounded pill only: a carried pill's record still holds the square it
+     was lifted from, and the number drawn there has to be that of the pill the
+     view draws on it, which is never a carried one. */
+  return pillsGetViewPillNum(&clientSimGetGameSim(cs)->pb, (BYTE) (clientSimGetXOffset(cs) + mx), (BYTE) (clientSimGetYOffset(cs) + my), TRUE, FALSE);
 }
 
 BYTE clientSimGetBaseNumPos(ClientSim *cs, BYTE mx, BYTE my) {

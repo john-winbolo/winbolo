@@ -34,6 +34,7 @@
 #include "gui/status_grid.h"   /* sdl3StatusItemPos: the game's grid sum */
 #include "logviewer.h"
 #include "lv_host.h"
+#include "../../bolo/public/word_filter.h"
 #include "lv_stats.h"
 #include "lv_players.h"     /* the perspective the HUD panel picks */
 #include "lv_dock_fit.h"    /* LvDockMargins and the fit of the squares */
@@ -694,6 +695,14 @@ int main(int argc, char *argv[]) {
     lvHostDockReset();
     lv_imgui_dock_set_standalone(1);
     lv_imgui_main_menu_standalone_defaults();
+    /* The offensive word filter, on until turned off in the Options menu
+     * (saved by lv_imgui_main_menu_save). */
+    {
+        char val[8];
+        lv_platform_config_get_string("LOGVIEWER", "Filter Offensive Words", "Yes",
+                                      val, sizeof(val));
+        wordFilterSetEnabled(!(val[0] == 'N' || val[0] == 'n'));
+    }
     lvHostFirstViewSetHost(TRUE);
 
     /* The canvas covers the page and follows the browser window's size, as

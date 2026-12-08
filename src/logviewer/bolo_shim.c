@@ -28,7 +28,7 @@
 *  bolo_static supplies them. The web viewer's source glob
 *  takes this file in as well.
 *
-*  Four parts:
+*  Three parts:
 *
 *  Part 1 - playersScreenAllience, answered from the
 *  viewer's own players (lv_playersScreenAllience).
@@ -40,16 +40,13 @@
 *  mapViewRenderCentered. They exist only to satisfy the
 *  linker.
 *
-*  Part 3 - the tank label's icon hooks and the
+*  Part 3 - the pictures the tank label asks for and the
 *  render-thread test sdl3draw_status.c makes.
 *
-*  Part 4 - utilGetDir, which mapViewDrawTanks calls, with
-*  the body of the game's.
-*
-*  The tank, builder and shell lists and the tile joining
-*  are the game's own: these targets compile
-*  src/bolo/screentank.c, screenlgm.c, screenbullet.c and
-*  screencalc.c.
+*  The tank, builder and shell lists, the tile joining and
+*  utilGetDir are the game's own: these targets compile
+*  src/bolo/screentank.c, screenlgm.c, screenbullet.c,
+*  screencalc.c and util_dir.c.
 *
 *  This file MUST NOT enter the WinBolo target, which has
 *  bolo_static: it would collide with src/bolo's
@@ -62,8 +59,6 @@
 #include "lv_bases.h"
 #include "lv_bolo_map.h"
 #include "lv_players.h"
-
-#include "lv_shim_dir.h"  /* lvShimUtilGetDir */
 
 #include <stdlib.h>  /* abort */
 
@@ -191,14 +186,16 @@ int serverSimGetTankExplosionSnapshot(struct ServerSim *sim,
 
 
 /* ====================================================================
- * Part 3 — tank-label icon hooks (linker-only, return "unavailable").
+ * Part 3 — tank-label pictures (linker-only, return "unavailable").
  *
  * tank_label.c (the label drawer shared with the main game) hangs a
  * country flag or AI-brain badge beside the tank name, built from
  * surfaces that live in flags.c / sdl3imgui.cpp — neither of which
- * the standalone LogViewer links. Returning NULL / false here makes
- * the drawer fall back to rendering the full "name@loc" text,
- * preserving the LogViewer's existing label appearance.
+ * the standalone LogViewer links. Returning NULL here makes the
+ * drawer draw the label text as it is given, with no icon: a recorded
+ * bot keeps the "[AI]" name the game view gives it and has no chip.
+ * What the label knows about the player comes from the recording, in
+ * the facts the game view hands it, so nothing here answers that.
  *
  * Opaque SDL_Surface forward declaration — resolved by symbol name at
  * link time; the real signatures live in flags.h / sdl3imgui.h.
@@ -216,56 +213,9 @@ struct SDL_Surface *sdl3ImguiGetBotIconSurface(bool isAlly) {
   return NULL;
 }
 
-bool sdl3ImguiPlayerIsBot(unsigned char playerNum) {
-  (void)playerNum;
-  return false;
-}
-
-/* The viewer has no label-length setting; the bot branch never fires here
- * anyway (see sdl3ImguiPlayerIsBot above). */
-bool sdl3ImguiTankLabelsLong(void) {
-  return true;
-}
-
-/* The log viewer compiles tank_label.c, which asks this to pick a bot's chip.
- * There are no alliances to report when replaying a recording, and the bot
- * branch above never fires here anyway, so the red chip is the answer. */
-bool sdl3ImguiPlayerIsAlly(unsigned char playerNum) {
-  (void)playerNum;
-  return false;
-}
-
 /* Render-thread guard, defined in the main client's sdl3draw.c but referenced
  * by the shared sdl3draw_status.c renderers. The standalone LogViewer does all
  * its drawing on the main thread, so the guard is always satisfied here. */
 bool sdl3DrawOnRenderThread(void) {
   return true;
-}
-
-/* ====================================================================
- * Part 4 - utilGetDir, with the game's body.
- *
- * Not a stub: mapViewDrawTanks calls it in the Classic animation mode
- * (the default) for every tank it draws, to snap a tank facing a
- * diagonal to the diagonal pixel lattice, and the viewer's map draws its
- * tanks with mapViewDrawTanks. src/bolo/util.c cannot be compiled into
- * these targets, so the body is a copy of its utilGetDir. The copy is
- * lvShimUtilGetDir in lv_shim_dir.h, where the unit test
- * lv_shim_dir_matches_game compares it with the game's. Issue #736 is to
- * remove the copy and that test.
- * ==================================================================== */
-
-/*********************************************************
-*NAME:          utilGetDir
-*AUTHOR:        John Morrison
-*CREATION DATE: 26/11/98
-*LAST MODIFIED: 26/11/98
-*PURPOSE:
-*  Converts BRadians to 16 direction (0-16)
-*
-*ARGUMENTS:
-*  value - The angle in brandians
-*********************************************************/
-BYTE utilGetDir(TURNTYPE value) {
-  return lvShimUtilGetDir(value);
 }
