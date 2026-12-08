@@ -6924,6 +6924,17 @@ M.BLITZ_BLOCKER_TIMEOUT_TICKS = 100    -- Andrew 2026-12-07
 -- start whose build order did not go out in this many brain ticks
 -- (150 = 3 s; the man stayed out on another job) is cancelled.
 M.BLITZ_BLOCKER_NO_DISPATCH_TICKS = 150  -- Andrew approved 2026-12-08
+-- INFO_EXTRA_KEEP_HANDSHAKE (Andrew 2026-12-08, HELM): an ally key that
+-- arrives on its own verb (set_handshake in ally_state.lua: brj, bac, pblk,
+-- bwl) is not evicted by that ally's next "/info extra", which carries only
+-- the extra slate. Before, merge_info dropped every key the extra did not
+-- carry, so these keys were lost a few ticks after they arrived (arena A:
+-- pblk rx t=508, gone at t=511; a commander that sends pblk and extra in the
+-- same batch loses it at once). A kept key still leaves on its own clear
+-- message, or at an /info extra once it is older than its keep window
+-- (ally_state HS_KEEP_TICKS: brj/bac 25 ticks, pblk/bwl 650 ticks).
+-- Off (MAST, KEEL) = the old eviction.
+M.INFO_EXTRA_KEEP_HANDSHAKE = true     -- Andrew 2026-12-08
 -- ── DIFFICULTY (Stage 3 Pass A) control-flow knobs ───────────────────────
 -- All default to the NO-OP value so Hard (MODE_LEVELS.default.hard = {}) stays
 -- bit-for-bit today's brain; Easy/Medium set them in MODE_LEVELS below. Read on
@@ -9842,6 +9853,9 @@ M.PRESETS = {
     -- 2026-12-07 (Andrew): no blocker pill in a blitz (BLITZ_BLOCKER_PILL
     -- comment).
     BLITZ_BLOCKER_PILL = false,
+    -- 2026-12-08 (Andrew): an ally's /info extra evicts its handshake keys,
+    -- as before (INFO_EXTRA_KEEP_HANDSHAKE comment).
+    INFO_EXTRA_KEEP_HANDSHAKE = false,
     -- 2026-12-07: no forward bias on farm rows and the slow-terrain road
     -- (BUILDER_FORWARD_BIAS comment).
     BUILDER_FORWARD_BIAS = false,
@@ -11130,6 +11144,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-07, Andrew): 2.2.1 built no blocker pill in
   -- a blitz (BLITZ_BLOCKER_PILL comment).
   BLITZ_BLOCKER_PILL                = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 an ally's /info extra
+  -- evicted its handshake keys (INFO_EXTRA_KEEP_HANDSHAKE comment).
+  INFO_EXTRA_KEEP_HANDSHAKE         = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_NO_CROSS_INFLUENCE comment).
   PT2_DBL_NO_CROSS_INFLUENCE        = false,

@@ -27,7 +27,19 @@
 
 local M = {}
 
+local C = require("constants")
+
 local MAX_TANKS = 16
+
+-- C.INFO_EXTRA_KEEP_HANDSHAKE (Andrew 2026-12-08): how long, in brain ticks
+-- (50 = 1 s), a key set by set_handshake survives an ally's /info extra
+-- that does not carry it, counted from the key's last set. Sized from each
+-- sender's resend: brj/bac go out every tick while pending and have no
+-- clear message (a stopped reject/accept leaves only by this age-out);
+-- pblk/bwl have a clear message and a 300-tick heartbeat (two beats +
+-- slack). A key not listed here evicts as before.
+local HS_KEEP_TICKS = { brj = 25, bac = 25, pblk = 650, bwl = 650 }
+M.HS_KEEP_TICKS = HS_KEEP_TICKS   -- unit tests
 M.MAX_TANKS = MAX_TANKS
 
 M.slots = {}
@@ -60,6 +72,7 @@ function M.init()
     else
       for k in pairs(slot.info) do slot.info[k] = nil end
       if slot.extra then for k in pairs(slot.extra) do slot.extra[k] = nil end end
+      if slot.hs then for k in pairs(slot.hs) do slot.hs[k] = nil end end
       slot.last_tick = 0
       slot.state_tick = 0
       slot.active    = false
@@ -141,15 +154,26 @@ function M.merge_info(player_num, now, new_hash)
   -- because set_info deliberately protects extra keys from its own
   -- eviction sweep.  /info state keys (never tracked on slot.extra) are
   -- left untouched.
+  -- C.INFO_EXTRA_KEEP_HANDSHAKE (Andrew 2026-12-08): a key that came on
+  -- its own verb (set_handshake: brj, bac, pblk, bwl) is not part of the
+  -- /info extra set, so it stays while its sender keeps it fresh (see
+  -- HS_KEEP_TICKS). Off = every absent key evicts, as before.
+  local hs = slot.hs
+  local keep = hs ~= nil and C.INFO_EXTRA_KEEP_HANDSHAKE
   for k in pairs(extra) do
     if new_hash[k] == nil then
-      info[k]  = nil
-      extra[k] = nil
+      local t = keep and hs[k]
+      if not (t and HS_KEEP_TICKS[k] and now - t <= HS_KEEP_TICKS[k]) then
+        info[k]  = nil
+        extra[k] = nil
+        if hs then hs[k] = nil end
+      end
     end
   end
   for k, v in pairs(new_hash) do
     info[k]  = v
     extra[k] = true
+    if hs then hs[k] = nil end
   end
   slot.last_tick = now
   if not slot.active then n_active = n_active + 1 end
@@ -167,12 +191,18 @@ function M.set_handshake(player_num, now, key, value)
   if slot == nil then return end
   local extra = slot.extra
   if extra == nil then extra = {}; slot.extra = extra end
+  -- slot.hs[key] = tick of the last set (merge_info keep window). Pure
+  -- bookkeeping: read only with C.INFO_EXTRA_KEEP_HANDSHAKE on.
+  local hs = slot.hs
+  if hs == nil then hs = {}; slot.hs = hs end
   if value == nil or value == "" then
     slot.info[key] = nil
     extra[key]     = nil
+    hs[key]        = nil
   else
     slot.info[key] = value
     extra[key]     = true
+    hs[key]        = now
   end
   slot.last_tick = now
   if not slot.active then n_active = n_active + 1 end
@@ -184,6 +214,7 @@ function M.clear(player_num)
   if slot == nil then return end
   for k in pairs(slot.info) do slot.info[k] = nil end
   if slot.extra then for k in pairs(slot.extra) do slot.extra[k] = nil end end
+  if slot.hs then for k in pairs(slot.hs) do slot.hs[k] = nil end end
   slot.last_tick = 0
   if slot.active then n_active = n_active - 1 end
   slot.active    = false
