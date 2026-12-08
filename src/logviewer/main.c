@@ -41,6 +41,7 @@
 #include "../winbolonet/http.h"
 #include "../winbolonet/winbolonet_core.h"
 #include "platform/platform_config.h"
+#include "../bolo/public/word_filter.h"
 #include "lv_fullscreen_game.h"
 
 int main(int argc, char *argv[]);
@@ -77,6 +78,15 @@ int main(int argc, char *argv[]) {
     atexit(wb_log_shutdown);
 
     lv_platform_config_init("LogViewer");
+
+    /* The offensive word filter, on until turned off in the Options menu
+     * (saved by lv_imgui_main_menu_save). */
+    {
+        char val[8];
+        lv_platform_config_get_string("LOGVIEWER", "Filter Offensive Words", "Yes",
+                                      val, sizeof(val));
+        wordFilterSetEnabled(!(val[0] == 'N' || val[0] == 'n'));
+    }
 
     /* Load the process-global preferences document the shared winbolonet code
      * reads through. Mirror platform_config's SDL_GetPrefPath WinBolo location

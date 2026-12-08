@@ -352,6 +352,7 @@ STR_MENU_ASSISTANT_MSGS=Asistan Mesajları
 STR_MENU_AI_MSGS=YZ Brain Mesajları
 STR_MENU_NETSTATUS_MSGS=Ağ Durum Mesajları
 STR_MENU_NETDEBUG_MSGS=Ağ Hata Ayıklama Mesajları
+STR_MENU_FILTER_WORDS=Rahatsız edici kelimeleri gizle
 STR_MENU_SETTINGS=Ayarlar...
 STR_MENU_PLAYERS=Oyuncular
 STR_MENU_SEND_MESSAGE=Mesaj Gönder

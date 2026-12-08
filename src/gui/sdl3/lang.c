@@ -20,6 +20,7 @@
 
 #include "../lang.h"
 #include "../../common/wb_log.h"
+#include "../../bolo/public/word_filter.h"
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -301,6 +302,7 @@ static const LangEntry langTable[] = {
     {573,  "AI Brain Messages"},
     {574,  "Network Status Messages"},
     {575,  "Network Debug Messages"},
+    {4060, "Hide Offensive Words"},
     {576,  "Settings..."},
     {577,  "Players"},
     {578,  "Send Message"},
@@ -3197,6 +3199,8 @@ static void clearOverrides(void) {
     }
     memset(&loadedMeta, 0, sizeof(loadedMeta));
     loadedMetaValid = FALSE;
+    /* No translation loaded is English: see the end of langLoadFile. */
+    wordFilterSetLanguage("en");
 }
 
 static bool ensureOverrideSlot(unsigned int id) {
@@ -3357,6 +3361,19 @@ bool langLoadFile(const char *path) {
     if (n >= sizeof(langFileName)) n = sizeof(langFileName) - 1;
     memcpy(langFileName, path, n);
     langFileName[n] = '\0';
+
+    /* The offensive word filter uses the word list of the language in use,
+     * which is the file's name: ".../lang/pt-BR.txt" is "pt-BR". Every way
+     * the language changes comes through here or through clearOverrides,
+     * which puts the filter back to English. */
+    {
+        const char *name = path;
+        const char *p;
+        for (p = path; *p != '\0'; p++) {
+            if (*p == '/' || *p == '\\') name = p + 1;
+        }
+        wordFilterSetLanguage(name);
+    }
 
     return TRUE;
 }

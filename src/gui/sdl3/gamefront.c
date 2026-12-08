@@ -60,6 +60,7 @@
 #include "discovery.h"
 #include "global.h"
 #include "util.h"
+#include "word_filter.h"
 #include "../scn_panel_prefs.h"
 #include "gui_message.h"
 #include "frontend.h"
@@ -5413,6 +5414,9 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   windowSetMasterVolume(atoi(buff));
   prefsGetString("MENU", "Show Newswire Messages", "Yes", buff, FILENAME_MAX);
   showNewswireMessages = YESNO_TO_TRUEFALSE(buff[0]);
+  /* The offensive word filter: on unless the player turned it off. */
+  prefsGetString("MENU", "Filter Offensive Words", "Yes", buff, FILENAME_MAX);
+  wordFilterSetEnabled(YESNO_TO_TRUEFALSE(buff[0]));
   prefsGetString("MENU", "Show Assistant Messages", "Yes", buff, FILENAME_MAX);
   showAssistantMessages = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("MENU", "Show AI Messages", "Yes", buff, FILENAME_MAX);
@@ -5988,6 +5992,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   intToStr(windowMasterVolume, buff, sizeof(buff));
   prefsSetString("MENU", "Master Volume", buff);
   prefsSetString("MENU", "Show Newswire Messages", TRUEFALSE_TO_STR(showNewswireMessages));
+  prefsSetString("MENU", "Filter Offensive Words", wordFilterIsEnabled() ? "Yes" : "No");
   prefsSetString("MENU", "Show Assistant Messages", TRUEFALSE_TO_STR(showAssistantMessages));
   prefsSetString("MENU", "Show AI Messages", TRUEFALSE_TO_STR(showAIMessages));
   prefsSetString("MENU", "Show Network Status Messages", TRUEFALSE_TO_STR(showNetworkStatusMessages));

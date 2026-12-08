@@ -352,6 +352,7 @@ STR_MENU_ASSISTANT_MSGS=Messages Assistant
 STR_MENU_AI_MSGS=Messages Brain IA
 STR_MENU_NETSTATUS_MSGS=Messages d'état réseau
 STR_MENU_NETDEBUG_MSGS=Messages de débogage réseau
+STR_MENU_FILTER_WORDS=Masquer les mots offensants
 STR_MENU_SETTINGS=Paramètres...
 STR_MENU_PLAYERS=Joueurs
 STR_MENU_SEND_MESSAGE=Envoyer un message

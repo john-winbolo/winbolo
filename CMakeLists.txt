@@ -3012,6 +3012,10 @@ add_executable(LogViewer
     # parser compile in directly. Both call nothing but libc.
     src/bolo/sim_rules.c
     src/bolo/scenario_panel.c
+    # The offensive word filter the chat panel, the message window and the
+    # tank labels call, and lang.c tells the language to. libc only; the
+    # standalone links no bolo_static, so it compiles in directly.
+    src/bolo/word_filter.c
     # The panel square's drawer, the game's own. It needs ImGui, the public
     # scenario_panel.h and sprite_positions.c below, and nothing else.
     src/gui/sdl3/scenario_panel_draw.cpp
@@ -5394,6 +5398,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # (lv_chat_view.h, header only), and the chat parts of a line of the
     # events list (lv_event_list.c).
     tests/unit/test_lv_chat_view.c
+    # The offensive word filter (src/bolo/word_filter.c, in bolo_static): the
+    # matching rules, the languages, the generated table, the game's own
+    # text in every translation, and the message window.
+    tests/unit/test_word_filter.c
     # The viewer's playback times as text, to the hundredth of a second, and
     # the ring flashed on the map round an event's place (lv_time_fmt.h,
     # lv_event_flash.h, header only).
@@ -8515,6 +8523,13 @@ set(_unit_test_names
     lv_chat_view_fade
     lv_chat_view_visible
     lv_chat_view_parts
+    word_filter_whole_words
+    word_filter_languages
+    word_filter_unspaced
+    word_filter_setting
+    word_filter_table_sorted_and_folded
+    word_filter_game_text_unchanged
+    word_filter_message_window
     lv_event_kinds_filter
     lv_event_kinds_prefs
     lv_event_marker

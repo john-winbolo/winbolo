@@ -18,6 +18,7 @@
 #include "platform_config.h"
 #include "../../gui/lang.h"
 #include "../../gui/sdl3/dialogs/imgui_wbn_browser.h"
+#include "../../bolo/public/word_filter.h"
 #include <SDL3/SDL.h>
 
 #include <cfloat>
@@ -269,6 +270,11 @@ void lv_imgui_main_menu_standalone_defaults(void) {
 
 void lv_imgui_main_menu_save(void) {
     lv_imgui_dock_save();
+    /* The offensive word filter. Saved here and read by the standalone
+     * viewers alone, each in its main(): inside WinBolo the setting is the
+     * game's, and reading this there would overrule it. */
+    lv_platform_config_set_string("LOGVIEWER", "Filter Offensive Words",
+                                  wordFilterIsEnabled() ? "Yes" : "No");
     lv_platform_config_set_string("LOGVIEWER", "Tank Centred", s_tank_centred ? "Yes" : "No");
     lv_platform_config_set_string("LOGVIEWER", "Hide Lobby",
                                   lv_screenGetHideLobby() ? "Yes" : "No");
@@ -995,6 +1001,19 @@ int lv_imgui_main_menu_bar(void) {
             if (ImGui::MenuItem(langGetText(STR_LV_TEAM_COLOURS))) {
                 show_team_colours_dialog();
                 clicked = 1;
+            }
+            /* The offensive word filter, where there is no Settings window
+             * to hold its checkbox: the standalone viewer and the live
+             * spectator. In the spectator this changes the game's setting,
+             * which the game saves. */
+            if (!s_has_settings) {
+                sep.end();
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_MENU_FILTER_WORDS), NULL,
+                                    wordFilterIsEnabled() != 0)) {
+                    wordFilterSetEnabled(wordFilterIsEnabled() ? 0 : 1);
+                    clicked = 1;
+                }
             }
             /* The game's Settings window, inside WinBolo only. No key: Ctrl+,
              * steps the replay back. */

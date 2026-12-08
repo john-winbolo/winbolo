@@ -386,6 +386,8 @@
 #define STR_MENU_AI_MSGS                    573
 #define STR_MENU_NETSTATUS_MSGS             574
 #define STR_MENU_NETDEBUG_MSGS              575
+/* Settings, Messages, and the Log Viewer's Options menu: the offensive word filter */
+#define STR_MENU_FILTER_WORDS               4060
 #define STR_MENU_SETTINGS                   576
 #define STR_MENU_PLAYERS                    577
 #define STR_MENU_SEND_MESSAGE               578

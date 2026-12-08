@@ -352,6 +352,7 @@ STR_MENU_ASSISTANT_MSGS=Mensagens do Assistente
 STR_MENU_AI_MSGS=Mensagens do Brain de IA
 STR_MENU_NETSTATUS_MSGS=Mensagens de status de rede
 STR_MENU_NETDEBUG_MSGS=Mensagens de depuração de rede
+STR_MENU_FILTER_WORDS=Ocultar palavras ofensivas
 STR_MENU_SETTINGS=Configurações...
 STR_MENU_PLAYERS=Jogadores
 STR_MENU_SEND_MESSAGE=Enviar mensagem
