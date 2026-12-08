@@ -259,6 +259,9 @@ typedef struct Scene3dFragmentUniforms {
   /* Craters filling with water at ultra quality, as the vertex uniforms'. */
   float floodInfo[4];
   float floodWindow[4];
+  /* The squares the picture is kept to (SCENE3D_FRAME_WINDOW): west, north,
+   * east and south edges, the east below the west for none. */
+  float window[4];
 } Scene3dFragmentUniforms;
 
 /* The fragment shader's second cbuffer, byte for byte: what stays the same
@@ -464,6 +467,10 @@ typedef struct Scene3dFinalUniforms {
   float softStep[4];  /* one pixel of the scene in uv (2) while this draws the
                          first step of a blur, 0 otherwise; 1 for the blur of
                          ground out of sight, 2 for the focus blur; not used */
+  /* The squares the picture is kept to (SCENE3D_FRAME_WINDOW), as the
+   * fragment uniforms' window, and the colour everywhere else. */
+  float window[4];
+  float windowColour[4];
 } Scene3dFinalUniforms;
 
 /* The shadow map is square, one for each of the frame's shadow levels: low,
@@ -3245,6 +3252,9 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   SDL_memcpy(gpu->shadowFragmentUniforms.fadeAt, fu->fadeAt,
              sizeof fu->fadeAt);
   gpu->shadowFragmentUniforms.fade[1] = 2.0f;
+  /* Nothing outside the window casts a shadow into it. */
+  SDL_memcpy(gpu->shadowFragmentUniforms.window, fu->window,
+             sizeof fu->window);
 
   fu->shadow[0] = strength > 1.0f ? 1.0f : strength;
   /* How far apart the fragment shader's samples of the map are: as wide on
@@ -3962,6 +3972,11 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     fu->fogColour[i] = frame->fogColour[i];
     fu->cameraPos[i] = frame->cameraPos[i];
   }
+  /* No window: the east edge below the west. */
+  fu->window[2] = -1.0f;
+  if (frame->flags & SCENE3D_FRAME_WINDOW) {
+    SDL_memcpy(fu->window, frame->window, sizeof fu->window);
+  }
   fu->params[0] = frame->fogStart;
   fu->params[1] = frame->fogEnd;
   /* The look of remembered ground, as the ground builder gives it
@@ -4370,6 +4385,22 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     }
     if (haveLook) {
       scene3dFinishBlurs(gpu, frame, target, ff, inverse, look, spread);
+    }
+    /* Kept to a window: every pixel whose place is outside it, the sky's
+     * included, is drawn in its colour, and the place each pixel shows is
+     * worked out from these. */
+    ff->window[2] = -1.0f;
+    if ((frame->flags & SCENE3D_FRAME_WINDOW) && haveLook) {
+      SDL_memcpy(ff->window, frame->window, sizeof ff->window);
+      for (int i = 0; i < 3; i++) {
+        ff->windowColour[i] = frame->windowColour[i];
+      }
+      ff->windowColour[3] = 1.0f;
+      SDL_memcpy(ff->invViewProj, inverse, sizeof ff->invViewProj);
+      for (int i = 0; i < 3; i++) {
+        ff->cloudEye[i] = frame->cameraPos[i];
+        ff->cloudLook[i] = look[i];
+      }
     }
   }
 

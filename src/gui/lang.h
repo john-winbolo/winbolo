@@ -386,6 +386,8 @@
 #define STR_MENU_AI_MSGS                    573
 #define STR_MENU_NETSTATUS_MSGS             574
 #define STR_MENU_NETDEBUG_MSGS              575
+/* Settings, Messages, and the Log Viewer's Options menu: the offensive word filter */
+#define STR_MENU_FILTER_WORDS               4060
 #define STR_MENU_SETTINGS                   576
 #define STR_MENU_PLAYERS                    577
 #define STR_MENU_SEND_MESSAGE               578
@@ -2296,6 +2298,8 @@
 #define STR_DLGWBN_LINK_HINT                1457
 #define STR_DLGWBN_ERR_STEAM_NOT_LINKED     1458
 #define STR_DLGWBN_CREATE_BROWSER           1459
+/* My Stats dialog: link that opens the account deletion page on the website */
+#define STR_DLGWBN_DELETE_ACCOUNT           4050
 #define STR_DLGWBN_EMAIL                    1460
 #define STR_DLGWBN_OR                       1461
 #define STR_DLGWBN_ERR_STEAM_TICKET         1462
@@ -3912,11 +3916,14 @@
 #define STR_MAPPREVIEW_RESET                     4294
 #define STR_MAPPREVIEW_RESET_TIP                 4295
 #define STR_MAPPREVIEW_3D_NEXT_START             4296
-#define STR_MAPPREVIEW_3D_NEVER                  4050
+#define STR_MAPPREVIEW_3D_NEVER                  4308
 #define STR_DLGSETTINGS_3D_TANK_FLAGS            4051
 #define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4052
 #define STR_DLGSETTINGS_3D_WIND                  4305
 #define STR_DLGSETTINGS_3D_WIND_TIP              4306
+/* The Settings dialog's Skin tab, which holds the skin picker and the
+ * settings for how the skin's art is drawn. */
+#define STR_DLGSETTINGS_TAB_SKIN                 4307
 /* The Settings dialog's tab for the 3D view, and the headings its settings are
  * grouped under below the quality and the skin. */
 #define STR_DLGSETTINGS_TAB_3D                   4053
@@ -3924,12 +3931,12 @@
 #define STR_DLGSETTINGS_3D_CAMERA                4055
 #define STR_DLGSETTINGS_3D_MARKERS               4056
 #define STR_DLGSETTINGS_3D_SKY                   4057
-/* The 3D (Experimental) tab's Benchmark section: its headings, choices and
+/* The 3D Renderer tab's Benchmark section: its headings, choices and
  * buttons, the line shown over a run, the results' columns and header, and
  * why a run has no figures. */
 #define STR_BENCH3D_HEADING                      4058
 #define STR_BENCH3D_INTRO                        4059
-#define STR_BENCH3D_RESOLUTION                   4060
+#define STR_BENCH3D_RESOLUTION                   4309
 #define STR_BENCH3D_SKIN                         4061
 #define STR_BENCH3D_QUALITY                      4062
 #define STR_BENCH3D_RES_WINDOW                   4063
@@ -4011,7 +4018,7 @@
 #define STR_DISPLAYMODE_KEEP_TEXT                4135
 #define STR_DISPLAYMODE_KEEP                     4136
 #define STR_DISPLAYMODE_REVERT                   4137
-/* The 3D (Experimental) tab's Benchmark row: the button that opens the
+/* The 3D Renderer tab's Benchmark row: the button that opens the
  * benchmark's window, and the line beside it saying what it does. */
 #define STR_BENCH3D_OPEN                         4138
 #define STR_BENCH3D_OPEN_NOTE                    4139
@@ -4026,7 +4033,7 @@
 #define STR_VIEW3D_PREP_MODELS                   4277
 #define STR_VIEW3D_PREP_IMAGES                   4278
 #define STR_VIEW3D_PREP_GROUND                   4279
-/* The 3D (Experimental) tab's Quality: the Custom choice, the Quality
+/* The 3D Renderer tab's Quality: the Custom choice, the Quality
  * details group with each value's name, tooltip and levels, the notes beside
  * them, the tank motion setting, and the benchmark's Custom quality: its
  * tick's tooltip and the title of its values under the results. Then a

@@ -70,12 +70,17 @@ typedef struct SettingsRenderCtx {
 } SettingsRenderCtx;
 
 /* Render the shared Display tab (frame rate, window size, UI scale, letterbox,
- * full screen, skin).  Window size and UI scale only apply in-game; their
- * results are returned via ctx->pendingZoom / ctx->wantAtlasRebuild for the
- * shell to act on after the frame, the full screen pick likewise via
- * ctx->pendingFullScreen — the window must not be moved mid-frame — and a skin
- * pick via ctx->wantSkinReload. */
+ * full screen).  Window size and UI scale only apply in-game; their results
+ * are returned via ctx->pendingZoom / ctx->wantAtlasRebuild for the shell to
+ * act on after the frame, and the full screen pick likewise via
+ * ctx->pendingFullScreen — the window must not be moved mid-frame. */
 void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx);
+
+/* Render the shared Skin tab (the skin picker, tile detail, animation
+ * smoothness, texture filter, fog of war style).  A skin or tile detail pick
+ * is returned via ctx->wantSkinReload for the shell to act on after the
+ * frame. */
+void imguiSettingsRenderSkinTab(SettingsRenderCtx *ctx);
 
 /* The 3D tab is offered wherever there is a 3D view to set: the desktop's
  * 3D build and the web client (src/wasm/web3d.c). */
@@ -86,10 +91,10 @@ void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx);
 #endif
 
 #if IMGUI_SETTINGS_3D_TAB
-/* Render the shared 3D (Experimental) tab: the 3D view's quality and a plain
- * list of the skins by name at the top, then the rest of the 3D view's
+/* Render the shared 3D Renderer tab: the Enable 3D Renderer switch, then
+ * the 3D view's quality and a plain list of the skins by name at the top, then the rest of the 3D view's
  * settings under headings.  Each setting applies and is saved as it is
- * changed; a skin pick is returned via ctx->wantSkinReload, as the Display
+ * changed; a skin pick is returned via ctx->wantSkinReload, as the Skin
  * tab's is.  Shown where the Display tab showed the 3D view's settings: not
  * on the touch layout. */
 void imguiSettingsRender3dTab(SettingsRenderCtx *ctx);

@@ -3043,6 +3043,10 @@ add_executable(LogViewer
     # parser compile in directly. Both call nothing but libc.
     src/bolo/sim_rules.c
     src/bolo/scenario_panel.c
+    # The offensive word filter the chat panel, the message window and the
+    # tank labels call, and lang.c tells the language to. libc only; the
+    # standalone links no bolo_static, so it compiles in directly.
+    src/bolo/word_filter.c
     # The panel square's drawer, the game's own. It needs ImGui, the public
     # scenario_panel.h and sprite_positions.c below, and nothing else.
     src/gui/sdl3/scenario_panel_draw.cpp
@@ -3450,7 +3454,9 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_compass.c
     src/gui/sdl3/scene3d/scene3d_handover.c
     src/gui/sdl3/scene3d/scene3d_death_hold.c
+    src/gui/sdl3/scene3d/scene3d_marks.c
     src/gui/sdl3/scene3d/scene3d_freecam.c
+    src/gui/sdl3/scene3d/scene3d_window.c
     src/gui/sdl3/scene3d/scene3d_reveal.c
     src/gui/sdl3/scene3d/scene3d_flags.c
     src/gui/sdl3/scene3d/scene3d_swell.c
@@ -5690,6 +5696,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # (lv_chat_view.h, header only), and the chat parts of a line of the
     # events list (lv_event_list.c).
     tests/unit/test_lv_chat_view.c
+    # The offensive word filter (src/bolo/word_filter.c, in bolo_static): the
+    # matching rules, the languages, the generated table, the game's own
+    # text in every translation, and the message window.
+    tests/unit/test_word_filter.c
     # The viewer's playback times as text, to the hundredth of a second, and
     # the ring flashed on the map round an event's place (lv_time_fmt.h,
     # lv_event_flash.h, header only).
@@ -5829,10 +5839,12 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_camera.c
     tests/unit/test_scene3d_handover.c
     tests/unit/test_scene3d_death_hold.c
+    tests/unit/test_scene3d_marks.c
     tests/unit/test_scene3d_nothing_seen.c
     tests/unit/test_scene3d_prep.c
     tests/unit/test_scene3d_shared_table.c
     tests/unit/test_scene3d_freecam.c
+    tests/unit/test_scene3d_window.c
     tests/unit/test_scene3d_photo.c
     # A map preview's 3D camera and its 2D/3D choice, with the files they
     # test.
@@ -7876,6 +7888,11 @@ set(_unit_test_names
     autoclose_closes_after_last_player_leaves
     autoclose_lobby_boot_waits_for_a_joiner
     autoclose_failed_bot_add_leaves_check_armed
+    autoclose_human_leaves_bots_stay_closes
+    autoclose_bots_only_never_closes
+    autoclose_lobby_round_human_leaves_closes
+    autoclose_lobby_round_ticks_to_lobby_closes
+    autoclose_lobby_all_quit_in_hold_closes
     game_vote_state_codec_surrender_passed
     game_vote_state_codec_back_to_lobby
     game_vote_state_decoder_rejects_short
@@ -7979,6 +7996,13 @@ set(_unit_test_names
     sim_pause_when_empty_check_off
     pause_when_empty_new_game
     pause_when_empty_new_game_maprotate
+    autoclose_bots_quits_when_last_human_leaves
+    autoclose_bots_only_never_quits
+    pause_when_empty_autoclose_waits
+    pause_when_empty_autoclose_rejoin_cancels
+    pause_when_empty_autoclose_noemptyreset_quits
+    pause_when_empty_maprotate_autoclose_rotates
+    pause_when_empty_maprotate_noemptyreset_pauses
     sim_pause_determinism
     loopback_join_waiting_server
     loopback_spectator_does_not_start_waiting_game
@@ -9023,6 +9047,13 @@ set(_unit_test_names
     lv_chat_view_fade
     lv_chat_view_visible
     lv_chat_view_parts
+    word_filter_whole_words
+    word_filter_languages
+    word_filter_unspaced
+    word_filter_setting
+    word_filter_table_sorted_and_folded
+    word_filter_game_text_unchanged
+    word_filter_message_window
     lv_event_kinds_filter
     lv_event_kinds_prefs
     lv_event_marker
@@ -9340,6 +9371,12 @@ set(_unit_test_names
     scene3d_compass
     scene3d_handover
     scene3d_death_hold
+    scene3d_marks_build_square
+    scene3d_marks_notice
+    scene3d_marks_respawn
+    scene3d_marks_ground_ring
+    scene3d_marks_item_border
+    scene3d_marks_voice_glyph
     scene3d_view_nothing_seen
     scene3d_prep_weights
     scene3d_prep_steps
@@ -9356,6 +9393,7 @@ set(_unit_test_names
     scene3d_shared_table_failed
     scene3d_shared_table_kept
     scene3d_freecam
+    scene3d_window
     map_preview_cam_fit
     map_preview_cam_reset
     map_preview_build_budget
@@ -9576,12 +9614,116 @@ endif()
 # Scene3dShot also draws a piece of map through the builders above, with
 # tiles picked by the game's own neighbour rules, and reads a skin folder's
 # [Scene3d] colours (--skin) with skin_scene3d.c.
+# Its --skin is read as the game reads a skin, through the skin host and the
+# skin reader (a folder, a .wsf or a .zip), which have no Steam Workshop
+# here.
 target_sources(Scene3dShot PRIVATE
     ${WINBOLO_SCENE3D_SOURCES}
     src/bolo/screencalc.c
     src/gui/sdl3/sprite_positions.c
-    src/gui/sdl3/skin_scene3d.c)
+    src/gui/sdl3/skin_scene3d.c
+    src/gui/sdl3/skin_source.c
+    src/gui/sdl3/scene3d_skin_host.c
+    src/steam/steam_wrapper_stub.c)
+target_link_libraries(Scene3dShot PRIVATE minizip)
 target_include_directories(Scene3dShot PRIVATE src/bolo/public src/gui/sdl3)
+
+# The skin generators in tools/skin-gen (tools/skin-gen/README.md says what
+# each makes and how to run it). Off unless configured with
+# -DWINBOLO_BUILD_SKIN_GEN=ON, so a normal build and the packages do not have
+# them. The programs go in <build>/skin-gen; SkinGen builds them all:
+#   SkinGenMiniature      mini_shot and hoods (the Miniature skin's sprites)
+#   SkinGenDiorama        builtin_2d (the Diorama skin)
+#   SkinGenClassicBlocky2 classic_blocky (the Classic (blocky) 2 skin)
+#   SkinGenClassicSmooth  classic_smooth (the Classic (smooth) skin)
+#   SkinGenAlien          alien_skin (the Alien skin)
+#   SkinGenTileTest       tile_test, which lays a test map out of a skin's
+#                         2D sprites
+# They write files with POSIX calls, so they are built on Linux and macOS.
+option(WINBOLO_BUILD_SKIN_GEN "Build the skin generators in tools/skin-gen" OFF)
+if(WINBOLO_BUILD_SKIN_GEN AND WIN32)
+    message(WARNING "WINBOLO_BUILD_SKIN_GEN: the skin generators are built on Linux and macOS only")
+elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
+    set(_skin_gen_dir ${CMAKE_BINARY_DIR}/skin-gen)
+    set(_skin_gen_includes src/third_party/stb src/gui/sdl3/scene3d
+        src/gui/sdl3 src src/bolo/public src/bolo)
+    # A copy of Scene3dShot from when it drew its own ground and models,
+    # with four more options for pictures taken straight down
+    # (tools/skin-gen/miniature/mini_shot.c).
+    add_executable(SkinGenMiniShot
+        tools/skin-gen/miniature/mini_shot.c
+        src/third_party/stb/stb_image_write_impl.c
+        ${WINBOLO_SCENE3D_SOURCES}
+        src/bolo/screencalc.c
+        src/gui/sdl3/sprite_positions.c
+        src/gui/sdl3/skin_scene3d.c)
+    target_include_directories(SkinGenMiniShot PRIVATE src/tools
+                               src/bolo/public src/gui/sdl3)
+    target_link_libraries(SkinGenMiniShot PRIVATE scene3d nanosvg ${MATH_LIB})
+    # mini_shot reads data/tile.bmp from the folder it runs in.
+    add_custom_command(TARGET SkinGenMiniShot POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_SOURCE_DIR}/data/tile.bmp ${_skin_gen_dir}/data/tile.bmp)
+    add_executable(SkinGenHoods
+        tools/skin-gen/miniature/hoods.c
+        src/bolo/screencalc.c)
+    target_include_directories(SkinGenHoods PRIVATE src/bolo/public src/bolo)
+    add_executable(SkinGenDiorama
+        tools/skin-gen/diorama/builtin_2d.c
+        src/third_party/stb/stb_image_write_impl.c
+        src/bolo/screencalc.c)
+    add_executable(SkinGenClassicBlocky2
+        tools/skin-gen/classic-blocky-2/classic_blocky.c
+        src/third_party/stb/stb_image_write_impl.c
+        src/bolo/screencalc.c)
+    add_executable(SkinGenClassicSmooth
+        tools/skin-gen/classic-smooth/classic_smooth.c
+        src/third_party/stb/stb_image_write_impl.c)
+    # alien_skin.c includes the rest of tools/skin-gen/alien/*.c itself.
+    add_executable(SkinGenAlien
+        tools/skin-gen/alien/alien_skin.c
+        src/third_party/stb/stb_image_write_impl.c
+        src/bolo/screencalc.c)
+    foreach(_t SkinGenDiorama SkinGenClassicBlocky2 SkinGenClassicSmooth
+            SkinGenAlien)
+        target_include_directories(${_t} PRIVATE ${_skin_gen_includes})
+        target_link_libraries(${_t} PRIVATE scene3d ${MATH_LIB})
+    endforeach()
+    add_executable(SkinGenTileTest
+        tools/skin-gen/common/tile_test.c
+        src/third_party/stb/stb_image_write_impl.c
+        src/bolo/screencalc.c)
+    target_include_directories(SkinGenTileTest PRIVATE ${_skin_gen_includes})
+    target_link_libraries(SkinGenTileTest PRIVATE stb_image ${MATH_LIB})
+    # The build tree's own RPATH, so they find SDL3 where it was built.
+    foreach(_t SkinGenMiniShot SkinGenHoods SkinGenDiorama
+            SkinGenClassicBlocky2 SkinGenClassicSmooth SkinGenAlien
+            SkinGenTileTest)
+        set_target_properties(${_t} PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${_skin_gen_dir}
+            BUILD_WITH_INSTALL_RPATH FALSE)
+    endforeach()
+    # The generators keep helpers that some skins do not use, and build
+    # file names in fixed-size buffers.
+    foreach(_t SkinGenDiorama SkinGenClassicBlocky2 SkinGenClassicSmooth
+            SkinGenAlien SkinGenTileTest SkinGenHoods)
+        target_compile_options(${_t} PRIVATE -Wno-unused-function
+                               -Wno-format-truncation)
+    endforeach()
+    set_target_properties(SkinGenMiniShot PROPERTIES OUTPUT_NAME mini_shot)
+    set_target_properties(SkinGenHoods PROPERTIES OUTPUT_NAME hoods)
+    set_target_properties(SkinGenDiorama PROPERTIES OUTPUT_NAME builtin_2d)
+    set_target_properties(SkinGenClassicBlocky2 PROPERTIES
+                          OUTPUT_NAME classic_blocky)
+    set_target_properties(SkinGenClassicSmooth PROPERTIES
+                          OUTPUT_NAME classic_smooth)
+    set_target_properties(SkinGenAlien PROPERTIES OUTPUT_NAME alien_skin)
+    set_target_properties(SkinGenTileTest PROPERTIES OUTPUT_NAME tile_test)
+    add_custom_target(SkinGenMiniature DEPENDS SkinGenMiniShot SkinGenHoods)
+    add_custom_target(SkinGen DEPENDS SkinGenMiniature SkinGenDiorama
+                      SkinGenClassicBlocky2 SkinGenClassicSmooth SkinGenAlien
+                      SkinGenTileTest)
+endif()
 
 # unit_test_names_match: every test registered in tests/unit/test_main.c
 # must be in _unit_test_names, so CTest runs it. Left out on purpose: the

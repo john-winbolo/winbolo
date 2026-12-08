@@ -483,6 +483,7 @@ set(SCENE3D_SOURCES
     ${SCENE3D_DIR}/scene3d_compass.c
     ${SCENE3D_DIR}/scene3d_handover.c
     ${SCENE3D_DIR}/scene3d_death_hold.c
+    ${SCENE3D_DIR}/scene3d_window.c
     ${SCENE3D_DIR}/scene3d_freecam.c
     ${SCENE3D_DIR}/scene3d_reveal.c
     ${SCENE3D_DIR}/scene3d_flags.c

@@ -22,7 +22,7 @@
  *  The player's 3D quality: one of the four levels, or
  *  Custom, whose values (Scene3dDetail, scene3d_detail.h)
  *  the player sets one by one in Settings, 3D
- *  (Experimental), Quality details. Custom starts from the
+ *  Renderer, Quality details. Custom starts from the
  *  level that was showing the first time it is picked;
  *  after that its own values are kept, in the preferences
  *  too, and come back whenever it is picked again.

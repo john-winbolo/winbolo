@@ -1027,6 +1027,15 @@ int run_autoclose_boot_does_not_close_while_empty(void);
 int run_autoclose_closes_after_last_player_leaves(void);
 int run_autoclose_lobby_boot_waits_for_a_joiner(void);
 int run_autoclose_failed_bot_add_leaves_check_armed(void);
+/* Only human players count: bots staying on does not hold the server open,
+ * and bots alone never close it. */
+int run_autoclose_human_leaves_bots_stay_closes(void);
+int run_autoclose_bots_only_never_closes(void);
+int run_autoclose_lobby_round_human_leaves_closes(void);
+/* The same with real ticks on a lobby server: the round ends, the hold runs
+ * and the server goes back to the lobby, where it must quit. */
+int run_autoclose_lobby_round_ticks_to_lobby_closes(void);
+int run_autoclose_lobby_all_quit_in_hold_closes(void);
 
 /* Round transition off the tick thread (test_round_transition_tick.c). The
  * boundary queues server/quit, the round-log upload and server/register for
@@ -3920,6 +3929,21 @@ int run_sim_pause_when_empty_check_off(void);
  * serverInstanceTick (test_pause_when_empty_reset.c). */
 int run_pause_when_empty_new_game(void);
 int run_pause_when_empty_new_game_maprotate(void);
+/* -autoclose and -maprotate with bots on the server, through
+ * serverInstanceTick (test_pause_when_empty_reset.c): without
+ * -pausewhenempty -autoclose quits as soon as the last human player leaves;
+ * with it, the quit waits for the empty time (also with -noemptyreset), a
+ * human player rejoining in that time cancels it, and -maprotate with
+ * -autoclose starts a new game instead of quitting. */
+int run_autoclose_bots_quits_when_last_human_leaves(void);
+int run_autoclose_bots_only_never_quits(void);
+int run_pause_when_empty_autoclose_waits(void);
+int run_pause_when_empty_autoclose_rejoin_cancels(void);
+int run_pause_when_empty_autoclose_noemptyreset_quits(void);
+int run_pause_when_empty_maprotate_autoclose_rotates(void);
+/* -maprotate with -noemptyreset: no rotation when the empty time is up; the
+ * game is paused on the same map. */
+int run_pause_when_empty_maprotate_noemptyreset_pauses(void);
 int run_sim_pause_determinism(void);
 int run_loopback_join_waiting_server(void);
 int run_loopback_spectator_does_not_start_waiting_game(void);
@@ -5522,6 +5546,16 @@ int run_lv_panel_set_live(void);
 int run_lv_chat_view_fade(void);
 int run_lv_chat_view_visible(void);
 int run_lv_chat_view_parts(void);
+/* The offensive word filter (test_word_filter.c): whole-word matching, the
+ * languages in use, Chinese / Japanese / Korean, the setting, the generated
+ * table, the game's own text, and the message window. */
+int run_word_filter_whole_words(void);
+int run_word_filter_languages(void);
+int run_word_filter_unspaced(void);
+int run_word_filter_setting(void);
+int run_word_filter_table_sorted_and_folded(void);
+int run_word_filter_game_text_unchanged(void);
+int run_word_filter_message_window(void);
 /* The one list of ticked kinds of the Controls and Events panels, and the
  * Events panel's saved choice. */
 int run_lv_event_kinds_filter(void);
@@ -6098,6 +6132,15 @@ int run_scene3d_handover(void);
 /* The 3D view's picture kept after the player's own tank dies, before its
  * black fades in (test_scene3d_death_hold.c). */
 int run_scene3d_death_hold(void);
+/* The marks the 3D view draws by the classic view's and the full screen
+ * map's rules: the build square, the notices, the respawn ring and its
+ * ground, the item border and the voice glyph (test_scene3d_marks.c). */
+int run_scene3d_marks_build_square(void);
+int run_scene3d_marks_notice(void);
+int run_scene3d_marks_respawn(void);
+int run_scene3d_marks_ground_ring(void);
+int run_scene3d_marks_item_border(void);
+int run_scene3d_marks_voice_glyph(void);
 /* The game's 3D view is black, not an empty sky, until the player has seen
  * some of the map (test_scene3d_nothing_seen.c). */
 int run_scene3d_view_nothing_seen(void);
@@ -6124,6 +6167,10 @@ int run_scene3d_shared_table_kept(void);
 /* What the mouse and the keys do to the 3D view's free camera, by each
  * host's rules (test_scene3d_freecam.c). */
 int run_scene3d_freecam(void);
+/* The squares a 3D picture is kept to under Classic Mode and an overview
+ * window of None, and the zoom and the camera held to them
+ * (test_scene3d_window.c). */
+int run_scene3d_window(void);
 /* A map preview's 3D camera and the 2D/3D choice every preview shares
  * (test_map_preview_cam.c). */
 int run_map_preview_cam_fit(void);

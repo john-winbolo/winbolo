@@ -55,6 +55,7 @@
 #include "scene3d_skin.h"
 #include "scene3d_skin_share.h"
 #include "scene3d_types.h"
+#include "scene3d_window.h"
 #include "scene3d_world_clock.h"
 
 #define VIEW_MSAA            4
@@ -123,6 +124,10 @@ static const uint8_t kViewOwnColour[4] = {226, 222, 204, 255};
  * ground to reach it. */
 #define VIEW_EYE_CLEARANCE      0.6f
 #define VIEW_EYE_LIFT_MAX_PITCH 1.2f
+/* The near and far planes of an eye put at a point of its own
+ * (scene3dViewSetEye). */
+#define VIEW_EYE_NEAR 0.1f
+#define VIEW_EYE_FAR  200.0f
 
 /* Where a moving thing was drawn last frame, so this frame can draw it part
  * of the way to where the sim now has it. */
@@ -391,6 +396,7 @@ struct Scene3dView {
   int          swampSide;
 
   Scene3dGpuMesh *hoverMesh;
+  Scene3dGpuMesh *hoverFaintMesh;
   Scene3dGpuMesh *gunsightMesh;
   /* The squares the host has asked to be outlined on the ground
    * (scene3dViewSetOutlinedSquares), and the mesh of their outlines, which
@@ -417,6 +423,17 @@ struct Scene3dView {
   int             subWanted, subBuilt;
   float           subMs;
   bool            subHeld; /* some subChunk may be built */
+
+  /* The squares the picture is kept to (scene3dViewSetWindow) and the
+   * colour drawn everywhere else; and the map the picture is drawn from while
+   * it is kept to them, with every other square taken out, and the
+   * generation that map is given, which moves on when the map or the squares
+   * the window covers do. */
+  Scene3dWindow   window;
+  float           windowColour[3];
+  OverviewMap    *windowMap;
+  int             windowMapped[4];
+  unsigned        windowFrom, windowGeneration;
 
   Scene3dCamera camera;
   /* This view's own memory of marks, wrecks and effects. */
@@ -447,6 +464,9 @@ struct Scene3dView {
   Uint64 buildFrameNs;
   int    buildsThisFrame;
   int    statWaiting;
+  /* Each frame goes by what it is given and never by the clock on the wall
+   * (scene3dViewSetSteady). */
+  bool   steady;
   /* Counted for timing log lines (scene3dViewBuildCounts): chunks built on
    * this thread and the time that took, and chunks taken from the builder's
    * threads and the time their uploads took. */
@@ -513,6 +533,8 @@ struct Scene3dView {
   int             beamColours;
 
   int hoverX, hoverY;
+  /* Whether the hover square is drawn faint (scene3dViewSetHoverFaint). */
+  bool hoverFaint;
   /* Whether the gunsight's marker is left out (scene3dViewSetGunsightShown). */
   bool  sightHidden;
   /* Where the gunsight's marker was drawn in the last picture: its middle
@@ -554,7 +576,31 @@ struct Scene3dView {
   float statMs;
   int   statChunks;
   int   statModels;
+
+  /* An eye put at a point of its own (scene3dViewSetEye): where it is, what
+   * it looks at, which way is up (all 0 for the usual up) and the field of
+   * view in degrees. The camera the rig moved is kept in rigCamera while the
+   * picture is drawn from the eye, and the rig goes on from it. */
+  bool          eyeFixed;
+  float         eyeAt[3], eyeTarget[3], eyeUp[3];
+  float         eyeFov;
+  bool          rigKept;
+  Scene3dCamera rigCamera;
+
+  /* A light of the host's own in place of the view's (scene3dViewSetLight). */
+  bool             lightSet;
+  Scene3dViewLight light;
+  /* The player's own tank's colour where the host gives one
+   * (scene3dViewSetOwnColour), in place of kViewOwnColour. */
+  bool             ownSet;
+  uint8_t          ownRgba[4];
 };
+
+/* The colour the player's own tank is drawn in when no player colours are
+ * given. */
+static const uint8_t *viewOwnColour(const Scene3dView *v) {
+  return v->ownSet ? v->ownRgba : kViewOwnColour;
+}
 
 static void viewDropSquarePictures(Scene3dView *v);
 
@@ -570,9 +616,11 @@ static bool markerQuad(Scene3dMesh *m, float x0, float z0, float x1, float z1,
 }
 
 /* The outline of one square, lying on y = 0 with its north west corner at the
- * origin. */
-static Scene3dGpuMesh *buildHoverMesh(Scene3dGpu *gpu) {
-  static const uint8_t colour[4] = {255, 255, 255, 190};
+ * origin, at the alpha given: the hover square's own, or half of it for a
+ * faint one, as the classic view halves its mouse square's. */
+#define VIEW_HOVER_ALPHA 190
+static Scene3dGpuMesh *buildHoverMesh(Scene3dGpu *gpu, uint8_t alpha) {
+  const uint8_t colour[4] = {255, 255, 255, alpha};
   const float t = 0.07f;
   Scene3dMesh m;
   Scene3dGpuMesh *out;
@@ -831,7 +879,8 @@ Scene3dView *scene3dViewCreateSamples(SDL_GPUDevice *device,
   /* A tank's lean comes in its model matrix, so one model serves every
    * slope. */
   scene3dEntitiesLeanInMatrixIn(v->entities, true);
-  v->hoverMesh = buildHoverMesh(v->gpu);
+  v->hoverMesh = buildHoverMesh(v->gpu, VIEW_HOVER_ALPHA);
+  v->hoverFaintMesh = buildHoverMesh(v->gpu, VIEW_HOVER_ALPHA / 2);
   v->gunsightMesh = buildGunsightMesh(v->gpu);
   v->selfMesh = buildSelfMesh(v->gpu);
   /* A quality forced on the drawer holds from the first frame, before any
@@ -966,6 +1015,9 @@ void scene3dViewDestroy(Scene3dView *v) {
     }
     viewDropModels(v);
     if (v->hoverMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->hoverMesh);
+    if (v->hoverFaintMesh != NULL) {
+      scene3dGpuMeshDestroy(v->gpu, v->hoverFaintMesh);
+    }
     if (v->outlineMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->outlineMesh);
     if (v->gunsightMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->gunsightMesh);
     if (v->selfMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->selfMesh);
@@ -986,6 +1038,7 @@ void scene3dViewDestroy(Scene3dView *v) {
   scene3dOverlayFree(&v->overlay);
   free(v->subMap);
   free(v->subHeights);
+  free(v->windowMap);
   free(v->swampWater);
   free(v->marks);
   free(v->seen);
@@ -1124,6 +1177,12 @@ void scene3dViewSetHoverSquare(Scene3dView *v, int mapX, int mapY) {
   } else {
     v->hoverX = mapX;
     v->hoverY = mapY;
+  }
+}
+
+void scene3dViewSetHoverFaint(Scene3dView *v, bool faint) {
+  if (v != NULL) {
+    v->hoverFaint = faint;
   }
 }
 
@@ -1610,7 +1669,7 @@ static void viewBuildAhead(Scene3dView *v) {
        n++) {
     const Scene3dModelKey *k = &v->ahead[v->aheadDone++];
     viewModel(v, k->kind, k->param, k->rgba);
-    if (SDL_GetTicksNS() - began > VIEW_AHEAD_NS) {
+    if (!v->steady && SDL_GetTicksNS() - began > VIEW_AHEAD_NS) {
       break;
     }
   }
@@ -1625,7 +1684,7 @@ static void viewBuildAhead(Scene3dView *v) {
     int had = viewModelCount(v);
     for (int c = 0; c < colours && viewModelCount(v) == had; c++) {
       const uint8_t *rgba = v->havePlayerRgba ? v->playerRgba[c]
-                            : c == 0          ? kViewOwnColour
+                            : c == 0          ? viewOwnColour(v)
                             : c == 1          ? kScene3dColourAlly
                                               : kScene3dColourEnemy;
       for (int k = 0; k < 2 && viewModelCount(v) == had; k++) {
@@ -2089,6 +2148,13 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
 static void viewTakeChunks(Scene3dView *v) {
   Uint64 began = SDL_GetTicksNS();
   Scene3dGroundBuilt *built;
+  /* A steady view takes every build the last frame started, however long
+     they take, and nothing that came sooner or later by the clock. */
+  if (v->steady) {
+    while (scene3dGroundBuilderBusy(v->builder) > 0) {
+      SDL_DelayNS(100000);
+    }
+  }
   while ((built = scene3dGroundBuilderTake(v->builder)) != NULL) {
     int index = SCENE3D_CHUNK_INDEX(built->chunkX, built->chunkY);
     v->building[index] = 0;
@@ -2134,6 +2200,9 @@ static void viewTakeChunks(Scene3dView *v) {
     scene3dGroundBuilderGive(v->builder, built);
     v->countTaken++;
     Uint64 now = SDL_GetTicksNS();
+    if (v->steady) {
+      continue;
+    }
     if (v->buildBudgetNs > 0 ? now - v->buildFrameNs > v->buildBudgetNs
                              : now - began > VIEW_TAKE_NS) {
       break;
@@ -2211,7 +2280,8 @@ static void viewBuildSubstitutes(Scene3dView *v, const OverviewMap *om,
   Uint64 start = SDL_GetTicksNS();
   scene3dOverlayApply(&v->overlay, om, heights, v->subMap, v->subHeights);
   for (int k = 0; k < wanted; k++) {
-    if (k > 0 && SDL_GetTicksNS() - start > VIEW_SUBSTITUTE_BUDGET_NS) {
+    if (k > 0 && !v->steady &&
+        SDL_GetTicksNS() - start > VIEW_SUBSTITUTE_BUDGET_NS) {
       break;
     }
     int index = order[k];
@@ -2266,6 +2336,42 @@ static void viewLiftEye(const Scene3dView *v, Scene3dCamera *cam,
   if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
     scene3dMatIdentity(cam->invViewProj);
   }
+}
+
+/* How many squares round those a window covers the map it is drawn from
+ * keeps. The picture is cut to the window to the pixel by the drawer, and
+ * ground already built round it means a scroll, which the smooth scroll keys
+ * make many squares a second, never shows squares whose ground is still
+ * being built. */
+#define VIEW_WINDOW_MAP_MARGIN 2
+
+/* The map the picture is drawn from while it is kept to a window: om with
+ * every square more than VIEW_WINDOW_MAP_MARGIN from the window taken out,
+ * so nothing on them is built, placed, smoked over or labelled. Its
+ * generation moves on whenever om's does or the squares kept do, which is
+ * when the ground is synced again. NULL where there is no room for it. */
+static const OverviewMap *viewWindowMap(Scene3dView *v, const OverviewMap *om) {
+  if (v->windowMap == NULL) {
+    v->windowMap = malloc(sizeof *v->windowMap);
+    if (v->windowMap == NULL) {
+      return NULL;
+    }
+    v->windowGeneration = 0x80000000u;
+    v->windowMapped[0] = -1;
+  }
+  /* A window part way through a scroll covers the same squares until an edge
+     crosses into the next one, and the ground is built again only then. */
+  const int covered[4] = {v->window.x0, v->window.y0, v->window.x1,
+                          v->window.y1};
+  if (om->generation != v->windowFrom ||
+      memcmp(covered, v->windowMapped, sizeof covered) != 0) {
+    v->windowGeneration++;
+    v->windowFrom = om->generation;
+    memcpy(v->windowMapped, covered, sizeof covered);
+  }
+  scene3dWindowMaskMap(&v->window, VIEW_WINDOW_MAP_MARGIN, om, v->windowMap);
+  v->windowMap->generation = v->windowGeneration;
+  return v->windowMap;
 }
 
 static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
@@ -2337,10 +2443,63 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
   v->camera.item = item;
   scene3dCameraUpdate(&v->camera, x, scene3dGroundHeightAtIn(v->seen, heights, x, z), z,
                       heading, dt);
+  /* Kept to a window, the picture is the window's squares from straight
+   * above with north up, whatever the rig, its zoom, a look round or a turn
+   * to the map would make of it: the window fills the shorter side and its
+   * middle is the picture's. The squares fit at the height of level ground,
+   * as the classic view draws every square the same size. The rig is still
+   * updated, so the camera it follows with is where it was left when the
+   * window goes. */
+  if (v->window.on) {
+    float mx = 0.0f, mz = 0.0f;
+    scene3dWindowMiddle(&v->window, &mx, &mz);
+    scene3dCameraOverSquares(&v->camera, mx, mz, 0.0f, v->window.size);
+    return;
+  }
   scene3dCameraZoom(&v->camera, v->zoom);
   scene3dCameraTowardsTopDown(&v->camera, v->topDown, v->topDownX,
                               v->topDownZ, v->topDownDistance);
   viewLiftEye(v, &v->camera, heights);
+}
+
+/* Puts the camera's eye where scene3dViewSetEye said, looking at its target
+ * with its field of view, and works the matrices out again from there. The
+ * eye's distance from the target is the camera's distance, which the haze
+ * and the shadows are laid out by. */
+static void viewFixEye(Scene3dView *v) {
+  Scene3dCamera *cam = &v->camera;
+  float d[3], up[3] = {0.0f, 1.0f, 0.0f};
+  for (int c = 0; c < 3; c++) {
+    cam->eye[c] = v->eyeAt[c];
+    cam->target[c] = v->eyeTarget[c];
+    d[c] = v->eyeTarget[c] - v->eyeAt[c];
+  }
+  float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+  if (!(dist > 0.0f)) {
+    return;
+  }
+  if (v->eyeUp[0] != 0.0f || v->eyeUp[1] != 0.0f || v->eyeUp[2] != 0.0f) {
+    memcpy(up, v->eyeUp, sizeof up);
+  } else if (fabsf(d[1]) > 0.999f * dist) {
+    /* Straight up or down "up" means nothing: north is up the picture. */
+    up[1] = 0.0f;
+    up[2] = -1.0f;
+  }
+  cam->distance = dist;
+  cam->pitch = asinf(-d[1] / dist);
+  if (d[0] != 0.0f || d[2] != 0.0f) {
+    cam->yaw = atan2f(d[0], -d[2]);
+  }
+  cam->fovY = v->eyeFov * 0.017453292f;
+  cam->nearZ = VIEW_EYE_NEAR;
+  cam->farZ = VIEW_EYE_FAR;
+  float aspect = cam->viewH > 0.0f ? cam->viewW / cam->viewH : 1.0f;
+  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
+  scene3dMatPerspective(cam->proj, cam->fovY, aspect, cam->nearZ, cam->farZ);
+  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
+  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
+    scene3dMatIdentity(cam->invViewProj);
+  }
 }
 
 /* The zoom that what is drawn, hazed and shadowed reaches out by: the
@@ -2517,6 +2676,10 @@ static void viewAddLabel(Scene3dView *v, const float world[3], float raise,
   if (v->labelCount >= VIEW_MAX_LABELS || text == NULL || text[0] == '\0') {
     return;
   }
+  /* Nothing outside a window the picture is kept to is named. */
+  if (!scene3dWindowHasPoint(&v->window, world[0], world[2])) {
+    return;
+  }
   if (!scene3dCameraWorldToScreen(&v->camera, world, &sx, &sy)) {
     return;
   }
@@ -2541,6 +2704,9 @@ static void viewAddLabel(Scene3dView *v, const float world[3], float raise,
   l->ownerX = l->x;
   l->ownerY = l->y;
   l->kind = kind;
+  if (kind == SCENE3D_LABEL_TANK) {
+    l->playerNum = (uint8_t)key;
+  }
   memcpy(l->rgba, rgba, 4);
   snprintf(l->text, sizeof l->text, "%s", text);
 }
@@ -2790,7 +2956,11 @@ static float viewNameRaise(const Scene3dCamera *cam) {
 }
 
 static void viewAddTank(Scene3dView *v, const Scene3dPlacement *p) {
-  if (v->tankCount >= MAX_TANKS) {
+  /* Kept to a window, a tank on a square it covers is drawn, and the part
+     of it past the window's edge is not. */
+  if (v->tankCount >= MAX_TANKS ||
+      !scene3dWindowHas(&v->window, (int)floorf(p->pos[0]),
+                        (int)floorf(p->pos[2]))) {
     return;
   }
   const Scene3dCamera *cam = &v->camera;
@@ -2980,6 +3150,37 @@ const uint8_t *scene3dViewOwnColour(void) {
   return kViewOwnColour;
 }
 
+/* A host's own light over the frame's (scene3dViewSetLight). */
+static void viewFrameHostLight(const Scene3dViewLight *l,
+                               Scene3dGpuFrame *frame) {
+  if (l->height > 0.0f) {
+    float up = l->height * 0.017453292f;
+    scene3dLookLightDir(l->bearing, cosf(up), sinf(up), frame->lightDir);
+  } else {
+    scene3dLookLightDir(l->bearing, VIEW_LIGHT_ACROSS, VIEW_LIGHT_DOWN,
+                        frame->lightDir);
+  }
+  if (l->colours) {
+    memcpy(frame->lightColour, l->sun, sizeof frame->lightColour);
+    memcpy(frame->ambient, l->sky, sizeof frame->ambient);
+  }
+  if (l->fogEnd > l->fogStart) {
+    frame->fogStart = l->fogStart;
+    frame->fogEnd = l->fogEnd;
+  }
+  if (l->dusk) {
+    for (int i = 0; i < 3; i++) {
+      frame->lightColour[i] *= 0.22f;
+      frame->ambient[i] *= 0.38f;
+      frame->clearColour[i] *= 0.30f;
+      frame->fogColour[i] *= 0.30f;
+      frame->skyTop[i] *= 0.30f;
+      frame->skyHorizon[i] *= 0.30f;
+      frame->cloudColour[i] *= 0.40f;
+    }
+  }
+}
+
 static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   const Scene3dCamera *cam = &v->camera;
   viewFrameBaseReach(frame, cam, v->zoom, viewReach(v), v->quality);
@@ -3014,6 +3215,22 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
       float keep = v->topDown < 1.0f ? 1.0f - v->topDown : 0.0f;
       frame->clouds *= keep;
       frame->cloudsOverhead *= keep;
+    }
+  }
+  if (v->lightSet) {
+    viewFrameHostLight(&v->light, frame);
+  }
+  /* Kept to a window: nothing outside it is drawn, and its colour is there
+     in place of the sky. A frame with no finish has nothing to put it over
+     the sky with, so it has no sky and is cleared to it. */
+  if (v->window.on) {
+    frame->flags |= SCENE3D_FRAME_WINDOW;
+    scene3dWindowEdges(&v->window, frame->window);
+    memcpy(frame->windowColour, v->windowColour, sizeof frame->windowColour);
+    if (!v->detail.finish) {
+      frame->flags |= SCENE3D_FRAME_NO_SKY;
+      memcpy(frame->clearColour, v->windowColour, 3 * sizeof(float));
+      frame->clearColour[3] = 1.0f;
     }
   }
 }
@@ -3201,7 +3418,31 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     return NULL;
   }
   viewTakePalette(v);
+  /* The rig goes on from where it was, not from an eye put elsewhere. */
+  if (v->rigKept) {
+    v->camera = v->rigCamera;
+    v->rigKept = false;
+  }
 
+  /* Kept to a window, the camera is straight above it (viewMoveCamera), and
+   * everything that goes by the camera's slide, zoom or a turn to the map
+   * goes by that: the top of the slide, no zoom and no turn. The host gives
+   * its own again every frame, so they are back once the window goes. And
+   * the picture is drawn from the map with every other square taken out. */
+  Scene3dViewInput kept;
+  if (v->window.on) {
+    scene3dCameraSetSlide(&v->camera, 1.0f);
+    v->zoom = 1.0f;
+    v->topDown = 0.0f;
+  }
+  if (v->window.on && in->om != NULL) {
+    const OverviewMap *masked = viewWindowMap(v, in->om);
+    if (masked != NULL) {
+      kept = *in;
+      kept.om = masked;
+      in = &kept;
+    }
+  }
   const OverviewMap *om = in->om;
   const uint8_t *heights = in->heights;
   v->lastHeights = heights;
@@ -3213,7 +3454,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
    * flight would be new and flash, every changed square fall at once, and a
    * tank that has gone could be given a wreck. The builder is told, and its
    * first build after the stretch compares nothing with the one before. */
-  bool gap = v->lastRenderNs != 0 &&
+  bool gap = !v->steady && v->lastRenderNs != 0 &&
              startNs - v->lastRenderNs > VIEW_GAP_NS;
   if (gap || (v->lastBlackout && !blackout)) {
     scene3dEntitiesNoteGapIn(v->entities);
@@ -3338,7 +3579,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       Scene3dPlacement *p = &v->placements[i];
       if ((p->flags & SCENE3D_ENT_SELF) && viewKindIsTank(p->kind) &&
           memcmp(p->rgba, kScene3dColourSelf, 4) == 0) {
-        memcpy(p->rgba, kViewOwnColour, 4);
+        memcpy(p->rgba, viewOwnColour(v), 4);
       }
     }
   }
@@ -3356,6 +3597,11 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
 
   scene3dCameraSetViewport(&v->camera, (float)width, (float)height);
   viewMoveCamera(v, in, self, total, dt);
+  if (v->eyeFixed) {
+    v->rigCamera = v->camera;
+    v->rigKept = true;
+    viewFixEye(v);
+  }
 
   Scene3dGpuFrame frame;
   viewFrameSetup(v, &frame);
@@ -3666,7 +3912,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     }
     if (v->hoverX >= 0) {
       float x = (float)v->hoverX, z = (float)v->hoverY;
-      viewDrawMarker(v, v->hoverMesh, x,
+      viewDrawMarker(v, v->hoverFaint ? v->hoverFaintMesh : v->hoverMesh, x,
                      scene3dGroundHeightAtIn(v->seen, heights, x + 0.5f, z + 0.5f) +
                          viewSquareTop(om, v->hoverX, v->hoverY) +
                          VIEW_MARKER_LIFT,
@@ -4172,6 +4418,13 @@ void scene3dViewSetBuildBudget(Scene3dView *v, float ms) {
   }
 }
 
+void scene3dViewSetSteady(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    v->steady = on;
+    scene3dEntitiesSetWallClockIn(v->entities, !on);
+  }
+}
+
 void scene3dViewSetBuildThreads(Scene3dView *v, int threads) {
   if (v != NULL) {
     scene3dGroundBuilderSetThreads(v->builder, threads);
@@ -4418,6 +4671,25 @@ void scene3dViewSetGridStrength(Scene3dView *v, float strength) {
   }
 }
 
+void scene3dViewSetWindow(Scene3dView *v, const Scene3dWindow *window,
+                          const float colour[3]) {
+  if (v == NULL) {
+    return;
+  }
+  if (window == NULL || !window->on) {
+    memset(&v->window, 0, sizeof v->window);
+    return;
+  }
+  v->window = *window;
+  if (colour != NULL) {
+    memcpy(v->windowColour, colour, sizeof v->windowColour);
+  }
+}
+
+bool scene3dViewWindowHas(const Scene3dView *v, float mapX, float mapY) {
+  return v == NULL || scene3dWindowHasPoint(&v->window, mapX, mapY);
+}
+
 void scene3dViewSetGrid(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->grid = on;
@@ -4518,7 +4790,8 @@ bool scene3dViewGunsightOutline(const Scene3dView *v, float xy[16]) {
   /* The marker's four arms (buildGunsightMesh): west, east, north, south. */
   static const float arm[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
   const float inner = 0.12f, outer = 0.5f;
-  if (v == NULL || !v->sightDrawn) {
+  if (v == NULL || !v->sightDrawn ||
+      !scene3dWindowHasPoint(&v->window, v->sightX, v->sightZ)) {
     return false;
   }
   for (int i = 0; i < 4; i++) {
@@ -4562,6 +4835,12 @@ void scene3dViewSetShake(Scene3dView *v, bool on) {
 void scene3dViewSetCameraNorthUp(Scene3dView *v, bool northUp) {
   if (v != NULL) {
     scene3dCameraSetNorthUp(&v->camera, northUp);
+  }
+}
+
+void scene3dViewSetCameraTopDown(Scene3dView *v, bool topDown) {
+  if (v != NULL) {
+    scene3dCameraSetTopDown(&v->camera, topDown);
   }
 }
 
@@ -4636,6 +4915,15 @@ bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
                            int *mapX, int *mapY) {
   if (v == NULL || !v->camera.placed) {
     return false;
+  }
+  /* Kept to a window, the square is the one under the pixel on level
+     ground, which is where the classic view has it at that pixel, and one
+     outside the window's picture is not there to be picked. */
+  if (v->window.on) {
+    float hit[3];
+    return scene3dCameraPickSurface(&v->camera, px, py, NULL, NULL, hit,
+                                    mapX, mapY) &&
+           scene3dWindowHasPoint(&v->window, hit[0], hit[2]);
   }
   return scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
                                   scene3dGroundTopsIn(v->seen), NULL, mapX,
@@ -4771,4 +5059,44 @@ void scene3dViewGpuStats(const Scene3dView *v, Scene3dGpuStats *out) {
     return;
   }
   scene3dGpuFrameStats(v->gpu, out);
+}
+
+void scene3dViewSetEye(Scene3dView *v, const float eye[3],
+                       const float target[3], const float up[3],
+                       float fovDegrees) {
+  if (v == NULL) {
+    return;
+  }
+  v->eyeFixed = eye != NULL && target != NULL && fovDegrees > 0.0f;
+  if (!v->eyeFixed) {
+    return;
+  }
+  memcpy(v->eyeAt, eye, sizeof v->eyeAt);
+  memcpy(v->eyeTarget, target, sizeof v->eyeTarget);
+  if (up != NULL) {
+    memcpy(v->eyeUp, up, sizeof v->eyeUp);
+  } else {
+    memset(v->eyeUp, 0, sizeof v->eyeUp);
+  }
+  v->eyeFov = fovDegrees;
+}
+
+void scene3dViewSetLight(Scene3dView *v, const Scene3dViewLight *light) {
+  if (v == NULL) {
+    return;
+  }
+  v->lightSet = light != NULL;
+  if (light != NULL) {
+    v->light = *light;
+  }
+}
+
+void scene3dViewSetOwnColour(Scene3dView *v, const uint8_t rgba[4]) {
+  if (v == NULL) {
+    return;
+  }
+  v->ownSet = rgba != NULL;
+  if (rgba != NULL) {
+    memcpy(v->ownRgba, rgba, sizeof v->ownRgba);
+  }
 }

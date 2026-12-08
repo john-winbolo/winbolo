@@ -113,6 +113,7 @@ add_library(bolo_static STATIC
     voice_segment.c
     voice_talker_select.c
     wbn_key_codec.c
+    word_filter.c
 )
 
 bolo_apply_include_rules(bolo_static sim_owner)

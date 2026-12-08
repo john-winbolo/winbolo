@@ -111,7 +111,8 @@ SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
                                     int height);
 /* The 3D view, which is drawn where the full screen map is: with it set, the
    in-window frame (sdl3DrawSetOverviewInWindow) shows the 3D scene under the
-   same HUD panels. Available is false unless the window's renderer is the
+   same HUD panels, or, with sdl3DrawSetScene3dInClassic, the classic window
+   shows it in its play field. Available is false unless the window's renderer is the
    GPU one and the view could be made on its device, which the first call
    finds out by making it. Setting it on where it is not available does
    nothing. IsScene3d
@@ -166,6 +167,9 @@ int  sdl3DrawScene3dWhyNot(void);
    threads behind the screen took longer, as the frames between drew the
    view and the screen.
    PrepareLogo is the main menu's logo on the window's renderer, or NULL.
+   PrepareSplash is the picture behind the loading screen: one of the JPEGs
+   in data/splash, picked at random once a run, or NULL where there is
+   none.
    WINBOLO_DEBUG_3D_PREP_SLOW=<milliseconds> makes each step last at least
    that long, for watching it on a fast computer. */
 void sdl3DrawScene3dSetPrepareInFrames(bool on);
@@ -180,9 +184,28 @@ int  sdl3DrawScene3dPrepareStatus(float *progress);
 bool sdl3DrawScene3dPrepareTakeFailed(void);
 void sdl3DrawScene3dPrepareGroundDrawn(struct Scene3dView *view);
 SDL_Texture *sdl3DrawScene3dPrepareLogo(void);
+SDL_Texture *sdl3DrawScene3dPrepareSplash(void);
 void sdl3DrawSetScene3d(bool on);
 bool sdl3DrawIsScene3d(void);
 struct Scene3dView *sdl3DrawScene3dView(void);
+/* The 3D view in the classic window: with it set, and the scene on while the
+   full screen frame is down, the classic window is drawn as ever, background,
+   panels and newswire, and the 3D scene is drawn over its 15x15 play field.
+   IsScene3dInClassic is true while that is what the window shows, and
+   GetScene3dClassicRect gives where the scene was last drawn, in renderer
+   coordinates (ImGui's), false while it is not up or not yet drawn. */
+void sdl3DrawSetScene3dInClassic(bool on);
+bool sdl3DrawIsScene3dInClassic(void);
+bool sdl3DrawGetScene3dClassicRect(float *outX, float *outY, float *outW,
+                                   float *outH);
+/* Under Classic Mode and under an overview window of None the 3D picture is
+   kept to the squares the classic view shows at its scroll, read with each
+   snapshot (scene3dViewSetWindow), for a player and not a spectator.
+   IsScene3dWindowed is true while the 3D view is on and kept to them;
+   Scene3dWindowHas says whether a point, in map squares, is in them, and is
+   true for every point while the picture is kept to none. */
+bool sdl3DrawIsScene3dWindowed(void);
+bool sdl3DrawScene3dWindowHas(float mapX, float mapY);
 /* Asks for the 3D scene, as the next frame draws it and with no panel over
    it, to be saved as a PNG at path. Does nothing while the 3D view is off.
    TakePictureResult says how the last one went, once: 1 saved, -1 failed, 0
@@ -212,8 +235,17 @@ void sdl3DrawSetScene3dPhoto(const Sdl3DrawScene3dPhoto *photo);
    0 nothing to tell yet. */
 bool sdl3DrawScene3dPhotoShot(const char *path);
 int  sdl3DrawScene3dTakePhotoShotResult(void);
-/* The square the 3D view marks as under the mouse; negative for none. */
+/* The square the 3D view marks as under the mouse; negative for none. Each
+   call puts the mark back to solid. */
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY);
+/* Whether the marked square is drawn faint: a build target locked in with
+   nothing steering it, as the classic view draws its own. */
+void sdl3DrawSetScene3dHoverFaint(bool faint);
+
+/* True while the 3D picture is blacked out for the start delay's countdown,
+ * as the classic view's is, so nothing that marks the scene is drawn over
+ * the black. */
+bool sdl3DrawScene3dBlackedOut(void);
 /* Whether the game is paused, for the 3D view, whose picture of the world
    stands still while it is (scene3dViewSetPaused). The client sets it each
    frame, before the frame is drawn. */
@@ -642,15 +674,6 @@ void sdl3DrawSelectIndentsOff(buildSelect value, int x, int y);
 void sdl3DrawStartDelay(RECT *rcWindow, int32_t srtDelay);
 
 /*********************************************************
-*NAME:          sdl3DrawSetNetFailed
-*PURPOSE:
-*  Call with v=true before sdl3DrawMainScreen when
-*  clientSimGetNetStatus(cs)==netFailed so the overlay is drawn
-*  inside the same frame.  Call with v=false otherwise.
-*********************************************************/
-void sdl3DrawSetNetFailed(bool v);
-
-/*********************************************************
 *NAME:          sdl3DrawSetOwnArmour
 *PURPOSE:
 *  The player's own tank's armour and what a full tank
@@ -661,15 +684,6 @@ void sdl3DrawSetNetFailed(bool v);
 *  the thread the game ticks on.
 *********************************************************/
 void sdl3DrawSetOwnArmour(BYTE armour, BYTE fullArmour);
-
-/*********************************************************
-*NAME:          sdl3DrawNetFailed
-*PURPOSE:
-*  Renders "Network Failed - Resyncing" text inside the
-*  game area.  Only draws when sdl3DrawSetNetFailed(true)
-*  was called this frame.
-*********************************************************/
-void sdl3DrawNetFailed(void);
 
 /*********************************************************
 *NAME:          sdl3DrawItemInView

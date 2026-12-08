@@ -1544,6 +1544,10 @@ int run_pill_shadow_withheld_crc_matches(void) {
                           "cannot see, not the withheld %u,%u",
                           (unsigned)ev[i].data[1], (unsigned)ev[i].data[2],
                           (unsigned)keptX, (unsigned)keptY);
+            UT_ASSERT_MSG(pillPosLeftFromByte(ev[i].data[4]),
+                          "the pill event for a pill moved out of sight does "
+                          "not say it has left the withheld square (flags "
+                          "0x%02x)", (unsigned)ev[i].data[4]);
         }
         scratch.item[idx].x      = ev[i].data[1];
         scratch.item[idx].y      = ev[i].data[2];

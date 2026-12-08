@@ -901,11 +901,15 @@ struct ServerSim {
     BYTE clientKnownPillY[MAX_TANKS][MAX_PILLS];
     bool clientKnownPillValid[MAX_TANKS];
 
-    /* Set when a pill moves while the slot cannot see it, so the square the
-     * slot holds for it is out of date. The tick that brings the pill back
-     * into one of the slot's view areas clears it and asks for a full sync,
-     * so the client is handed the new square at once rather than at the next
-     * FULL_SYNC_INTERVAL. Cleared by every seed. */
+    /* Set when a pill is carried, or is found off the square the slot holds
+     * while the slot cannot see it — the two things that make the client stop
+     * drawing it. It stays set until the pill is on the map in one of the
+     * slot's view areas: that tick clears it and asks for a full sync, so the
+     * client is handed the square at once rather than at the next
+     * FULL_SYNC_INTERVAL. A pill put back on the very square the slot holds
+     * does not clear it, since the client has no way to know that. While it is
+     * set and the pill is out of sight, the square goes out with
+     * PILL_POS_LEFT. Cleared by every seed. */
     bool clientPillRevealDue[MAX_TANKS][MAX_PILLS];
 
     /* The pill squares as they stood when the current map was installed — the
@@ -928,6 +932,14 @@ struct ServerSim {
     BaseSnapshot prevBases[MAX_SNAPSHOT_BASES];
     uint8_t      prevPillCount;
     uint8_t      prevBaseCount;
+
+    /* Set when a tank takes a pill, and cleared by the next pill comparison,
+     * which sends an update for that pill whether or not its record differs.
+     * A scenario can take a dead pill and put it back on its square with the
+     * same owner between two comparisons, and then nothing differs: the
+     * reveal is due and no update goes out to say so, so a player out of
+     * sight would go on drawing the pill until the next full sync. */
+    bool         pillUpdateOwed[MAX_PILLS];
 
     /* Per-recipient last closest base (1-based, or BASE_NOT_FOUND). When a
      * recipient's closest base changes, its current stock is pushed immediately
@@ -1991,6 +2003,22 @@ void serverSimShadowTick(ServerSim *sim);
  * same point in the frame. */
 void serverSimPillShadowTick(ServerSim *sim);
 
+/* Mark a reveal due for every slot on a pill that has been lifted into a tank.
+ * The shadow tick does the same for a pill still carried when the frame ends;
+ * this is for one lifted and put down again inside a frame, which it never
+ * sees carried. Called at the lift itself, and again when the pill comparison
+ * finds a record in a tank and tells the clients so. */
+void serverSimPillShadowNoteCarried(ServerSim *sim, BYTE pillIdx);
+
+/* Record, for every slot, that a pill a scenario has just put on the map is on
+ * the square it was put on, with no reveal due. The add is announced to every
+ * client with that square in it, in or out of sight, so it is what each of
+ * them now holds. Without this a slot that cannot see the square goes on
+ * holding whatever the index had before — the square and the reveal mark of a
+ * pill since taken off the map, or nothing at all for an index the list has
+ * only just grown to — and the next thing it is sent contradicts the add. */
+void serverSimPillShadowNoteAdded(ServerSim *sim, BYTE pillIdx);
+
 /* Which slots the tick skips (shadowCulledSlots above). The UDP transport owns
  * this: it marks a slot on join and unmarks it on disconnect. Nothing else
  * should set it — an unmarked slot is one whose client is handed every map
@@ -2029,7 +2057,8 @@ bool serverSimPillPosVisible(ServerSim *sim, BYTE slot, BYTE pillIdx,
  * pill's armour, owner and in-tank flag between full syncs, so it is rewritten
  * and never dropped: the real square with the position-current bit set when the
  * recipient can see the pill, otherwise the square it already holds with the
- * bit clear. */
+ * bit clear — and the left-this-square bit set when the pill is on the map but
+ * no longer on that square. */
 void serverSimFogPillUpdateEvent(ServerSim *sim, BYTE slot, GameEvent *ev,
                                  const ViewportRect *vps, int numVps);
 

@@ -737,6 +737,21 @@ void serverSimCbRecordPillPickup(void *ctx, BYTE picker, BYTE pillIndex,
         ev.data[0] = picker;
         ev.data[1] = (BYTE)(pillIndex - 1);
         serverSimAddEvent(sim, &ev);
+        /* Every slot has a reveal due on a pill that has been lifted, wherever
+           it comes down. Marked here, at the lift itself, because nothing later
+           is sure to see it: a scenario's tick hook runs after both of the
+           frame's pill comparisons, and one that takes a pill and puts it
+           straight back on its square leaves a record neither they nor the
+           shadow tick can tell from one that never moved. That pill would then
+           go out unmarked where one put down a square away goes out marked as
+           having left, which says where it is. */
+        serverSimPillShadowNoteCarried(sim, (BYTE)(pillIndex - 1));
+        /* And the next pill comparison sends this pill's update even if the
+           record has come out the same, which is what carries the mark to a
+           player who cannot see it. */
+        if (pillIndex <= MAX_PILLS) {
+            sim->pillUpdateOwed[pillIndex - 1] = true;
+        }
     }
     if (sim->state != serverStateRunning) return;
     AttrPickupRecord r;

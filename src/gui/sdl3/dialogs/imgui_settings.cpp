@@ -59,6 +59,7 @@ extern "C" {
 #include "spec_delay.h"  /* HOSTING_SPEC_DELAY_MAX_SECS — hosting spectator delay */
 #include "playername_validate.h"
 #include "frame_pacing.h"  /* FrameLimit — the Frame rate choices */
+#include "word_filter.h"   /* the Hide Offensive Words checkbox */
 #include "../bg_game.h"
 #include "../view3d_switch.h"
 #include "../skin_source.h"
@@ -966,14 +967,12 @@ extern "C" void imguiSettingsVoiceMicTest(float barWidth) {
 /* -------------------------------------------------------
  * Display tab — the display controls shared by the pre-game dialog
  * and the in-game overlay: frame rate, window size, UI scale, full
- * screen, letterbox, the map HUD panels and Skin.  Frame rate,
- * letterbox and Skin apply in both; window size and UI scale only
- * apply in-game (ctx->inGame), and their results are returned via
+ * screen, letterbox and the map HUD panels.  Frame rate and
+ * letterbox apply in both; window size and UI scale only apply
+ * in-game (ctx->inGame), and their results are returned via
  * ctx->pendingZoom / ctx->wantAtlasRebuild for the in-game shell to
  * apply after the frame, the full screen pick likewise via
- * ctx->pendingFullScreen.  A skin pick applies at once but needs the
- * tile sheet and sound set rebuilt, which the shell does after the
- * frame off ctx->wantSkinReload.
+ * ctx->pendingFullScreen.  The skin's settings are on the Skin tab.
  * ------------------------------------------------------- */
 #if IMGUI_SETTINGS_3D_TAB
 /* How ground out of sight and the focus blur are drawn in the 3D view, under
@@ -1369,7 +1368,17 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
         renderFullScreenPanelSettings(true);
     }
 #endif
+}
 
+/* -------------------------------------------------------
+ * Skin tab — the skin picker and the settings for how its art is drawn:
+ * tile detail, animation smoothness, texture filter and fog of war style.
+ * Shared by the pre-game dialog and the in-game overlay, and shown on
+ * every platform.  A skin or tile detail pick needs the tile sheet and
+ * sound set rebuilt, which the shell does after the frame off
+ * ctx->wantSkinReload.
+ * ------------------------------------------------------- */
+extern "C" void imguiSettingsRenderSkinTab(SettingsRenderCtx *ctx) {
     /* ---- Skin ---- */
     settingsRowHeading(langGetText(STR_DLGSETTINGS_SKIN));
     {
@@ -2131,7 +2140,7 @@ static void view3dQualityDetails() {
 }
 #endif /* !__EMSCRIPTEN__ */
 
-/* The skins by name alone.  It picks the same skin as the Display tab's Skin
+/* The skins by name alone.  It picks the same skin as the Skin tab's Skin
    picker, which is the one to use for a skin's source, its author and notes,
    the skins folder and publishing; a pick here is applied and saved the same
    way, and reloads the tile sheet after the frame through
@@ -2179,12 +2188,11 @@ static void view3dSkinPicker(SettingsRenderCtx *ctx) {
     }
 }
 
-/* Turning the 3D view on, and how the ground and the corner map look in it.
-   The game reads the view's setting each frame, so a tick in a game changes
-   the view at once where the GPU renderer is running; where it is not, the
-   renderer is chosen at the next start. */
-static void view3dViewSection() {
-    settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_VIEW));
+/* The switch that turns the 3D view on, the first thing on the tab. The game
+   reads the view's setting each frame, so a tick in a game changes the view
+   at once where the GPU renderer is running; where it is not, the renderer
+   is chosen at the next start. */
+static void view3dEnableSwitch() {
     bool view3d = (bool)gameFrontView3d;
     /* Tried at this start and it cannot be drawn here: the control is
        shown but cannot be changed, with the reason under it. */
@@ -2194,7 +2202,7 @@ static void view3dViewSection() {
     bool never = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
 #endif
     ImGui::BeginDisabled(never);
-    if (settingsRowCheckbox("3D view (prototype)", &view3d,
+    if (settingsRowCheckbox("Enable 3D Renderer", &view3d,
                             "Shows the game in 3D with a camera that follows "
                             "your tank. F3 switches it, on the menu and in the "
                             "lobby as in a game; Page Up and Page Down "
@@ -2233,6 +2241,11 @@ static void view3dViewSection() {
     }
 #endif
     if (note != nullptr) settingsRowNote(note);
+}
+
+/* How the ground and the corner map look in the 3D view. */
+static void view3dViewSection() {
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_VIEW));
     bool tiles = (bool)gameFrontView3dTiles;
     if (settingsRowCheckbox("Classic tiles on the 3D ground", &tiles,
                             "Off, the 3D ground is painted. On, each square wears the "
@@ -2278,7 +2291,23 @@ static void view3dCameraSection() {
         gameFrontView3dOpen = open;
         gameFrontSaveCurrentPrefs();
     }
-    bool northUp = (bool)gameFrontView3dNorthUp;
+    bool topDown = (bool)gameFrontView3dTopDown;
+    if (settingsRowCheckbox("Always look straight down", &topDown,
+                            "The camera looks straight down on your tank "
+                            "with north at the top however far in or out "
+                            "you zoom: zooming only brings it nearer or "
+                            "takes it further off. Dragging with the right "
+                            "mouse button still looks round, and the scroll "
+                            "keys still move the camera.")) {
+        gameFrontView3dTopDown = topDown;
+        gameFrontSaveCurrentPrefs();
+    }
+    /* Straight down keeps north up and never tilts, so the three below say
+       nothing while it is on: greyed, names and all. */
+    ImGui::BeginDisabled(topDown);
+    /* Straight down keeps north up too, so the tick shows it while that is
+       on; the player's own choice is kept, for when it is turned off. */
+    bool northUp = (bool)gameFrontView3dNorthUp || topDown;
     if (settingsRowCheckbox("Keep north up", &northUp,
                             "The camera never turns with your tank: north "
                             "stays at the top however close in it is, and "
@@ -2319,6 +2348,7 @@ static void view3dCameraSection() {
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
     settingsRowTip(angleTip);
+    ImGui::EndDisabled();
     bool shake = (bool)gameFrontView3dShake;
     if (settingsRowCheckbox("Camera shakes at explosions", &shake,
                             langGetText(STR_DLG3D_SHAKE_TIP))) {
@@ -2450,6 +2480,7 @@ static void view3dSkySection() {
 }
 
 extern "C" void imguiSettingsRender3dTab(SettingsRenderCtx *ctx) {
+    view3dEnableSwitch();
     view3dQuality(ctx);
 #if !defined(__EMSCRIPTEN__)
     /* Not on the web, whose levels are fixed: four samples a pixel at each,
@@ -2701,6 +2732,10 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     { bool ai = (bool)showAIMessages;            if (settingsRowCheckbox(langGetText(STR_MENU_AI_MSGS),        &ai)) windowMenuAI_toggle(cs); }
     { bool ns = (bool)showNetworkStatusMessages; if (settingsRowCheckbox(langGetText(STR_MENU_NETSTATUS_MSGS), &ns)) windowMenuNetwork_toggle(cs); }
     { bool nd = (bool)showNetworkDebugMessages;  if (settingsRowCheckbox(langGetText(STR_MENU_NETDEBUG_MSGS),  &nd)) windowMenuNetworkDebug_toggle(cs); }
+    /* The offensive word filter (word_filter.h). The filter holds the
+     * setting itself; gamefront.c reads and saves it with the rest of the
+     * MENU preferences. */
+    { bool fw = wordFilterIsEnabled() != 0;      if (settingsRowCheckbox(langGetText(STR_MENU_FILTER_WORDS),   &fw)) wordFilterSetEnabled(fw ? 1 : 0); }
 }
 
 /* Folder-picker glue for the Hosting tab's Upload Directory field. The
@@ -3591,12 +3626,13 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
         /* Controller tab cycling: shoulder buttons (or the Steam menu-tab
            actions where the pad is hidden from SDL) step through the visible
            tabs, skipping any that aren't present and wrapping at the ends. */
-        enum { STAB_GENERAL, STAB_DISPLAY, STAB_3D, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
+        enum { STAB_GENERAL, STAB_DISPLAY, STAB_SKIN, STAB_3D, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
         static int s_pgActiveTab = STAB_GENERAL;
         static int s_pgForceTab  = -1;
         bool present[STAB_COUNT];
         present[STAB_GENERAL] = true;
         present[STAB_DISPLAY] = true;
+        present[STAB_SKIN]    = true;
         /* The 3D view's settings, wherever the 3D view is built; the touch
            layout has no 3D view to set. */
 #if IMGUI_SETTINGS_3D_TAB
@@ -3651,7 +3687,7 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
             }
         }
 
-        /* With nine tabs the bar is wider than a 1280-wide window: it scrolls,
+        /* With ten tabs the bar is wider than a 1280-wide window: it scrolls,
            so every name is shown whole, and the chosen tab is brought into
            view. */
         if (ImGui::BeginTabBar("##settingsTabs",
@@ -3701,6 +3737,16 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                 ImGui::BeginChild("##displayPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
                 settingsRowsBegin("##rows");
                 imguiSettingsRenderDisplayTab(&ctx);
+                settingsRowsEnd();
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_SKIN), nullptr,
+                    s_pgForceTab == STAB_SKIN ? ImGuiTabItemFlags_SetSelected : 0)) {
+                s_pgActiveTab = STAB_SKIN;
+                ImGui::BeginChild("##skinPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                settingsRowsBegin("##rows");
+                imguiSettingsRenderSkinTab(&ctx);
                 settingsRowsEnd();
                 ImGui::EndChild();
                 ImGui::EndTabItem();

@@ -506,7 +506,20 @@ static void stopEmptyCount(ServerSim *sim) {
     sim->pause.emptyFrames = -1;
 }
 
+bool serverSimPauseWhenEmptyIsOn(const ServerSim *sim) {
+    return sim != NULL && sim->pause.whenEmpty && !sim->lobbyEnabled;
+}
+
+bool serverSimPauseWhenEmptyQuits(const ServerSim *sim) {
+    /* -maprotate never quits for being empty (the empty-server rotation in
+     * serverInstanceTick reads it first too), so -autoclose quits only
+     * without it. */
+    return sim != NULL && sim->autoCloseOnEmpty &&
+           !serverSimIsMapRotateEnabled(sim);
+}
+
 bool serverSimPauseWhenEmptyCheck(ServerSim *sim) {
+    bool quits;
     if (sim == NULL) {
         return false;
     }
@@ -536,14 +549,16 @@ bool serverSimPauseWhenEmptyCheck(ServerSim *sim) {
         stopEmptyCount(sim);
         return false;
     }
+    quits = serverSimPauseWhenEmptyQuits(sim);
     if (sim->pause.emptyFrames <= 0) {
         int minutes = sim->emptyResetMinutes;
         char msg[96];
         sim->pause.emptyFrames =
             (int32_t)minutes * 60 * (int32_t)PAUSE_FRAMES_PER_SECOND;
         snprintf(msg, sizeof(msg), "No human players. %s %d minute%s.",
-                 sim->pause.newGameWhenEmpty ? "A new game starts in"
-                                             : "The game pauses in",
+                 quits ? "The server closes in"
+                 : sim->pause.newGameWhenEmpty ? "A new game starts in"
+                                               : "The game pauses in",
                  minutes, minutes == 1 ? "" : "s");
         serverSimConsoleMessage(msg);
     }
@@ -554,7 +569,11 @@ bool serverSimPauseWhenEmptyCheck(ServerSim *sim) {
     }
     stopEmptyCount(sim);
     sim->pause.gameHadHuman = false;
-    if (sim->pause.newGameWhenEmpty) {
+    /* -autoclose quits the server, with -noemptyreset too: the server is
+     * asked to quit once it has no human players, and a game paused with
+     * nobody to resume it would keep it open. The caller decides which of
+     * the two to do (serverSimPauseWhenEmptyQuits). */
+    if (sim->pause.newGameWhenEmpty || quits) {
         return true;
     }
     /* -noemptyreset: pause the game where it stands. decideWaiting keeps

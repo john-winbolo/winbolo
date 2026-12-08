@@ -36,6 +36,7 @@
 #include "client_net.h"
 #include "gui_message.h"
 #include "playername_validate.h"
+#include "word_filter.h"
 #include "../gui/brainsHandler.h"
 #include "../gui/clientmutex.h"
 #include "../gui/draw.h"
@@ -1381,6 +1382,7 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
     showGunsight              = prefBool(m, "Show Gunsight",                 showGunsight);
     soundEffects              = prefBool(m, "Sound Effects",                 soundEffects);
     showNewswireMessages      = prefBool(m, "Show Newswire Messages",        showNewswireMessages);
+    wordFilterSetEnabled(prefBool(m, "Filter Offensive Words", wordFilterIsEnabled() != 0) ? 1 : 0);
     showAssistantMessages     = prefBool(m, "Show Assistant Messages",       showAssistantMessages);
     showAIMessages            = prefBool(m, "Show AI Messages",              showAIMessages);
     showNetworkStatusMessages = prefBool(m, "Show Network Status Messages",  showNetworkStatusMessages);
@@ -1723,7 +1725,6 @@ void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView,
     showCursor = buildCursorResolveReticle(cs, showCursor, cursorX, cursorY,
                                            &cursorX, &cursorY, &cursorFaint);
     sdl3DrawSetCursorFaint(cursorFaint);
-    sdl3DrawSetNetFailed(clientSimGetNetStatus(cs) == netFailed);
     sdl3DrawMainScreen(cs, value, mineView, tks, gs, sBullet, lgms,
                        NULL, showPillLabels, showBaseLabels,
                        srtDelay, isPillView, edgeX, edgeY,

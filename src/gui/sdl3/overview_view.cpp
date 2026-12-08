@@ -79,6 +79,7 @@ extern "C" {
 #include "scenario_marker.h" /* scnMarkerDraw — a scenario's marks, beside it */
 #include "ping_overlay.h"    /* pingOverlayIsMenuOpen — the wheel's gate */
 #include "ring_band.h"       /* the respawn ring's band, sides and curve */
+#include "overview_marks.h"  /* the respawn ring's and the item border's numbers */
 #include "../lang.h"         /* the camera readout's words */
 #include "../ui_mode.h"      /* uiShouldUseControllerMode — no key hint there */
 }
@@ -142,48 +143,12 @@ static inline bool overviewViewSimple(float zoomScale, bool ownsWindow) {
  * being taken away is the picture, not the block. */
 #define OVERVIEW_DEATH_BLACK_FADE_MS 700    /* to reach full black */
 
-/* The respawn ring, and the other half of that answer. The blackout stops
- * drawing on the frame the tank is back — the map cuts in, somewhere the
- * player may not have been looking when they died — so a circle closes on the
- * new square in the half second after it and says where the tank is.
- *
- * The radii are in map squares rather than view pixels, so the ring opens
- * seven squares across at every rung of the zoom ladder. It closes to a little
- * wider than the tank's own square, then opens slightly and shuts again as it
- * fades out, which is what keeps it from ending on a cut. */
-#define OVERVIEW_RESPAWN_RING_START_SQ 3.5f   /* radius: seven squares across */
-#define OVERVIEW_RESPAWN_RING_END_SQ   0.6f   /* just outside the tank sprite */
-#define OVERVIEW_RESPAWN_RING_PULSE_SQ 0.85f  /* how far the pulse reopens */
-#define OVERVIEW_RESPAWN_RING_MS       550    /* the close */
-#define OVERVIEW_RESPAWN_RING_PULSE_MS 200    /* the pulse, and the fade with it */
-#define OVERVIEW_RESPAWN_RING_WEIGHT   6.0f   /* px of stroke, across the band */
-
-/* How many sides the drawn circle has is ring_band.h's business now
- * (RING_BAND_SIDE_PX / MIN_SEG / MAX_SEG), along with the band itself and the
- * two-stage curve above: the smart ping's world marker closes a ring of its
- * own in the same way, so the drawing is shared and only the numbers here are
- * this view's. */
-
-/* The spotlight the ring arrives in: the map dark everywhere but a disc round
- * the tank, lifting over the moment after. The lit disc is wider than the ring
- * opens, so the ring is inside the light rather than crossing its edge, and it
- * opens a little further as the dark goes. Radii in map squares, like the
- * ring's. */
-#define OVERVIEW_RESPAWN_DIM_MS        600  /* dark at the cut, gone by here */
-#define OVERVIEW_RESPAWN_DIM_ALPHA     170  /* how dark, at the cut */
-#define OVERVIEW_RESPAWN_DIM_HOLE_SQ   4.5f /* lit radius at the cut */
-#define OVERVIEW_RESPAWN_DIM_OPEN_SQ   7.0f /* and where it has opened to */
-#define OVERVIEW_RESPAWN_DIM_FEATHER_SQ 2.5f /* squares of soft edge */
-
-/* The frame drawn round the picture while an item view is on. The weight is
- * taken from the view's height so it holds up on a small screen as well as a
- * desktop one, and capped so inset + weight never passes HUD_MARGIN (8): that
- * is what keeps the runs clear of the status column on the right and the build
- * strip on the left rather than under them. */
-#define OVERVIEW_ITEM_BORDER_INSET 2      /* px from the picture's edge */
-#define OVERVIEW_ITEM_BORDER_DIV   240    /* view height per px of weight */
-#define OVERVIEW_ITEM_BORDER_MIN   2
-#define OVERVIEW_ITEM_BORDER_MAX   6      /* inset + weight stays inside HUD_MARGIN (8) */
+/* The respawn ring and its spotlight, and the frame round the picture while an
+ * item view is on: the numbers and the arithmetic are overview_marks.h's, which
+ * the 3D view draws the same marks from. How many sides a drawn circle has is
+ * ring_band.h's business (RING_BAND_SIDE_PX / MIN_SEG / MAX_SEG), along with
+ * the band itself and the ring's two-stage curve: the smart ping's world
+ * marker closes a ring of its own in the same way, so the drawing is shared. */
 
 /* The camera readout — the zoom, and whether the camera follows the tank —
  * is on screen for a moment after either changes, and when the view comes up,
@@ -274,16 +239,10 @@ struct OverviewView {
     Uint64         blackoutTick;
 
     /* The local tank's state as the last frame left it, and when the respawn
-     * ring started — 0 when none is running.
-     *
-     * aliveKnown is what keeps the first frame from reading as a respawn: the
-     * view is built the first time full screen draws, which can be in the
-     * middle of a game, and a tank that has simply always been alive would
-     * otherwise come up as one that had just come back. The first frame
+     * ring started (overview_marks.h). The view is built the first time full
+     * screen draws, which can be in the middle of a game, so the first frame
      * records what it finds and draws nothing. */
-    bool           aliveKnown;
-    bool           wasAlive;
-    Uint64         respawnTick;
+    OverviewRespawnClock respawn;
 
     /* The item view as it stood last frame, and what the camera did about it.
      * Entering one saves the follow flag and turns following on, aimed at the
@@ -683,21 +642,13 @@ static void overviewViewDrawDeathBlackout(OverviewView *v, SDL_Renderer *r,
 static void overviewViewDrawRespawnDim(SDL_Renderer *r, float cx, float cy,
                                        int viewW, int viewH, float zoomScale,
                                        Uint64 elapsed) {
-    if (elapsed >= OVERVIEW_RESPAWN_DIM_MS) return;
-
-    float t = (float)elapsed / (float)OVERVIEW_RESPAWN_DIM_MS;
-    float u = 1.0f - t;
-
-    /* Squared, so the dark is deepest at the cut and most of it is gone by
-     * halfway — the cue lands, then the map is handed back. */
-    Uint8 alpha = (Uint8)((float)OVERVIEW_RESPAWN_DIM_ALPHA * u * u);
-    if (alpha == 0) return;
+    Uint8 alpha = 0;
+    float holeSq = 0.0f, featherSq = 0.0f;
+    if (!overviewRespawnDimAt(elapsed, &alpha, &holeSq, &featherSq)) return;
 
     float tilePx  = (float)OVERVIEW_TILE_PX * zoomScale;
-    float hole    = (OVERVIEW_RESPAWN_DIM_HOLE_SQ +
-                     (OVERVIEW_RESPAWN_DIM_OPEN_SQ -
-                      OVERVIEW_RESPAWN_DIM_HOLE_SQ) * t) * tilePx;
-    float feather = OVERVIEW_RESPAWN_DIM_FEATHER_SQ * tilePx;
+    float hole    = holeSq * tilePx;
+    float feather = featherSq * tilePx;
 
     /* Far enough out to cover the corner of the view from wherever the tank
      * is, with the slack a polygon needs: its flat sides fall inside the
@@ -719,7 +670,7 @@ static void overviewViewDrawRespawnDim(SDL_Renderer *r, float cx, float cy,
  * The same edge the blackout ends on — both read clientSimIsMyTankAlive — so
  * the ring it starts is on the picture from the first frame there is a map to
  * draw it over. Dying again ends a ring still running: the next respawn is a
- * fresh one, not the rest of the old.
+ * fresh one, not the rest of the old (overviewRespawnClockStep).
  *
  * Answered here rather than where the ring is drawn because the other half of
  * the answer is a camera move, and the camera is settled further down this
@@ -733,25 +684,10 @@ static void overviewViewDrawRespawnDim(SDL_Renderer *r, float cx, float cy,
  * the player parked it. */
 static void overviewViewTickRespawn(OverviewView *v, int viewW, int viewH,
                                     const OverviewSnapshot *snap) {
-    bool alive = overviewSnapshotTankAlive(snap);
-
-    /* The first frame the view sees only records what it found: see
-     * aliveKnown. */
-    if (!v->aliveKnown) {
-        v->aliveKnown = true;
-        v->wasAlive   = alive;
+    if (!overviewRespawnClockStep(&v->respawn, overviewSnapshotTankAlive(snap),
+                                  SDL_GetTicks())) {
         return;
     }
-
-    bool respawned = alive && !v->wasAlive;
-    v->wasAlive = alive;
-    if (!alive) {
-        v->respawnTick = 0;
-        return;
-    }
-    if (!respawned) return;
-
-    v->respawnTick = SDL_GetTicks();
 
     float tankX = 0.0f, tankY = 0.0f;
     if (overviewSnapshotTankPos(snap, &tankX, &tankY)) {
@@ -769,13 +705,12 @@ static void overviewViewTickRespawn(OverviewView *v, int viewW, int viewH,
 static void overviewViewDrawRespawn(OverviewView *v, SDL_Renderer *r,
                                     int viewW, int viewH,
                                     const OverviewSnapshot *snap) {
-    if (v->respawnTick == 0 || snap == NULL) return;
+    if (snap == NULL) return;
 
     /* The ring's two stages outlast the dim, so their end is the whole
      * effect's. */
-    Uint64 elapsed = SDL_GetTicks() - v->respawnTick;
-    if (elapsed >= OVERVIEW_RESPAWN_RING_MS + OVERVIEW_RESPAWN_RING_PULSE_MS) {
-        v->respawnTick = 0;
+    Uint64 elapsed = 0;
+    if (!overviewRespawnClockElapsed(&v->respawn, SDL_GetTicks(), &elapsed)) {
         return;
     }
 
@@ -798,18 +733,14 @@ static void overviewViewDrawRespawn(OverviewView *v, SDL_Renderer *r,
     overviewViewDrawRespawnDim(r, cx, cy, viewW, viewH, zoomScale, elapsed);
 
     /* The close and the pulse, from the shared curve (ring_band.h). The
-     * radii stay here in map squares, so the ring opens seven squares across
+     * radii stay in map squares, so the ring opens seven squares across
      * at every rung of the zoom ladder whatever the ping marker's ring is
      * doing with the same arithmetic.
      *
      * The defaults are what a finished ring would leave, which the guard at
      * the top of this function already means cannot happen — kept so it stays
      * right if that guard changes. */
-    const RingAnim ring = { OVERVIEW_RESPAWN_RING_START_SQ,
-                            OVERVIEW_RESPAWN_RING_END_SQ,
-                            OVERVIEW_RESPAWN_RING_PULSE_SQ,
-                            OVERVIEW_RESPAWN_RING_MS,
-                            OVERVIEW_RESPAWN_RING_PULSE_MS };
+    const RingAnim ring = overviewRespawnRingAnim();
     float radiusSq = OVERVIEW_RESPAWN_RING_END_SQ;
     float fade     = 1.0f;
     ringAnimAt(&ring, elapsed, &radiusSq, &fade);
@@ -823,7 +754,8 @@ static void overviewViewDrawRespawn(OverviewView *v, SDL_Renderer *r,
                      radiusPx - OVERVIEW_RESPAWN_RING_WEIGHT * 0.5f,
                      radiusPx + OVERVIEW_RESPAWN_RING_WEIGHT * 0.5f,
                      ringBandSegments(radiusPx),
-                     255, 205, 40, alpha, alpha);
+                     OVERVIEW_MARK_RED, OVERVIEW_MARK_GREEN, OVERVIEW_MARK_BLUE,
+                     alpha, alpha);
     }
     SDL_SetRenderDrawBlendMode(r, was);
 }
@@ -838,35 +770,15 @@ static void overviewViewDrawRespawn(OverviewView *v, SDL_Renderer *r,
  * as chrome. Rectangle fills only — no texture and no font — so it is valid on
  * either host's renderer. The alpha is 255, so whatever blend mode the entity
  * pass left behind gives the same result and there is nothing to save or put
- * back. */
+ * back. The runs are overviewItemBorderRuns's, which the 3D view draws its
+ * border from too. */
 static void overviewViewDrawItemViewBorder(SDL_Renderer *r, int viewW, int viewH) {
-    int weight = (int)SDL_roundf((float)viewH / (float)OVERVIEW_ITEM_BORDER_DIV);
-    if (weight < OVERVIEW_ITEM_BORDER_MIN) weight = OVERVIEW_ITEM_BORDER_MIN;
-    if (weight > OVERVIEW_ITEM_BORDER_MAX) weight = OVERVIEW_ITEM_BORDER_MAX;
-
-    float inset = (float)OVERVIEW_ITEM_BORDER_INSET;
-    float x = inset;
-    float y = inset;
-    float bw = (float)viewW - 2.0f * inset;
-    float bh = (float)viewH - 2.0f * inset;
-    if (bw <= 0.0f || bh <= 0.0f) return;
-
-    /* A view small enough for the opposite runs to meet is filled solid
-     * instead, rather than asking SDL to draw sides of negative height. */
-    float wt   = (float)weight;
-    float half = (bw < bh ? bw : bh) * 0.5f;
-    if (wt > half) wt = half;
-
-    /* The top and bottom runs span the full width and the sides fit between
-     * them, so the corners are covered and the rectangle closes. */
-    SDL_FRect runs[4] = {
-        { x,           y,           bw, wt },
-        { x,           y + bh - wt, bw, wt },
-        { x,           y + wt,      wt, bh - 2.0f * wt },
-        { x + bw - wt, y + wt,      wt, bh - 2.0f * wt },
-    };
-    SDL_SetRenderDrawColor(r, 255, 205, 40, 255);
-    SDL_RenderFillRects(r, runs, 4);
+    SDL_FRect runs[4];
+    int n = overviewItemBorderRuns(0.0f, 0.0f, viewW, viewH, runs);
+    if (n == 0) return;
+    SDL_SetRenderDrawColor(r, OVERVIEW_MARK_RED, OVERVIEW_MARK_GREEN,
+                           OVERVIEW_MARK_BLUE, 255);
+    SDL_RenderFillRects(r, runs, n);
 }
 
 /* The pill and base numbers the shared pass draws. The snapshot lists every

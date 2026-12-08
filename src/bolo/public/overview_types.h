@@ -101,6 +101,12 @@ typedef struct OverviewMap {
      * OVERVIEW_UNSEEN on every other square and where nothing is known. Only
      * the 3D view reads it, to draw the pillbox on what it stands on. */
     BYTE         under[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+    /* For a square whose tile is a pillbox: the base or ground tile it would
+     * have shown without one, taken at the same moment the pillbox was written.
+     * It is what the square goes back to when the pillbox is known to have
+     * left, so that taking it off shows the ground as last seen and not as it
+     * is now. Not for frontends, and meaningless on any other square. */
+    BYTE         ground[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
     /* Whether the latest update masked the blocks round the tank by line of
      * sight, so some of their squares are hidden rather than live. It is the
      * record of what the map did rather than of which mode is on, so a frontend
@@ -125,6 +131,10 @@ typedef struct OverviewMap {
     bool         baseWasLive[MAX_BASES];                 /* base i had a region last update */
     bool         allyWasLive[MAX_TANKS];                 /* player i's tank had a region last update */
     bool         pillWasInTank[MAX_PILLS];               /* pill i was being carried last update */
+    bool         pillWasMoved[MAX_PILLS];                /* pill i was known to have left its square last update */
+    bool         pillHadSquare[MAX_PILLS];               /* pill i was on the map last update, so the two below mean something */
+    BYTE         pillLastX[MAX_PILLS];                   /* the square its record held then */
+    BYTE         pillLastY[MAX_PILLS];
     unsigned     generation;                             /* +1 per update that changed anything */
     unsigned     seenCount;                              /* squares with tile != OVERVIEW_UNSEEN */
 } OverviewMap;

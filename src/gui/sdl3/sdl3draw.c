@@ -67,12 +67,16 @@
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_handover.h"
 #include "scene3d/scene3d_death_hold.h"
+#include "scene3d/scene3d_window.h"
+#include "view_policy.h" /* overviewWindowNone */
 #include "scene3d/scene3d_compass.h"
 #include "scene3d_skin_host.h"
 #include "scene3d/scene3d_skin_share.h"
 #include "scene3d/scene3d_prep.h"
 #include "scene3d/scene3d_models.h"  /* scene3dTankPictureCompose */
 #include "scene3d/scene3d_palette.h" /* SCENE3D_PAL_TANK_FLAG_BACKING */
+#include "scene3d/scene3d_marks.h"   /* the classic view's notices, the ring's ground */
+#include "overview_marks.h"          /* the respawn ring and the item border */
 #include "flags.h"                   /* flagsRasterize */
 #endif
 #include "gpu_renderer.h"
@@ -233,6 +237,9 @@ static OverviewView *gOverviewView     = NULL;
    renderer goes. */
 static Scene3dView  *gScene3dView       = NULL;
 static bool          gScene3dOn         = FALSE;
+/* The scene goes in the classic window's play field rather than in the full
+   screen frame (sdl3DrawSetScene3dInClassic). */
+static bool          gScene3dClassic    = FALSE;
 static bool          gScene3dHaveTiles  = FALSE;
 /* Where the view's models come from: the active skin's model files. */
 static Scene3dSkinHost gScene3dSkin;
@@ -309,6 +316,10 @@ static void             *gPrepOldFilterData = NULL;
    first time it is drawn, and let go of with that renderer. */
 static SDL_Texture      *gPrepLogo      = NULL;
 static bool              gPrepLogoTried = FALSE;
+/* The picture behind the screen: one of data/splash, picked at random the
+   first time the screen is drawn in a run, and let go of with the renderer. */
+static SDL_Texture      *gPrepSplash      = NULL;
+static bool              gPrepSplashTried = FALSE;
 /* A picture of the scene asked for and not yet saved, and how the last one
    went: 1 saved, -1 failed, 0 nothing to tell. */
 static char          gScene3dPicturePath[FILENAME_MAX] = "";
@@ -332,6 +343,8 @@ static int           gScene3dHoverX     = -1;
 /* The change to the full screen map (sdl3DrawSetScene3dHandover). */
 static Scene3dHandover gScene3dHandover = { 0.0f, 0 };
 static int           gScene3dHoverY     = -1;
+/* Whether that square is drawn faint (sdl3DrawSetScene3dHoverFaint). */
+static bool          gScene3dHoverFaint = FALSE;
 /* Whether a 3D scene has been drawn from the snapshot since the corner map
    last took it (sdl3DrawScene3dTakeSnapshot). */
 static bool          gScene3dSnapDrawn  = FALSE;
@@ -361,12 +374,21 @@ static float              gOverviewPrepMenuBar  = 0.0f;
    map takes the place of the 15x15 game view and is drawn inside it. */
 static float              gOverviewPrepX        = 0.0f;
 static bool               gOverviewPrepInTablet = FALSE;
+/* The frame is the 3D scene in the classic window's play field, drawn over
+   the classic frame just blitted, which is not to be cleared. */
+static bool               gOverviewPrepInClassic = FALSE;
 static OverviewHudLayout  gOverviewPrepHud;
 static bool               gOverviewPrepDrawHud  = FALSE;
 /* The item view's caption, read from the sim by the first half so the second
    has nothing left to ask it. */
 static char               gOverviewPrepLabel[128];
 static bool               gOverviewPrepHaveLabel = FALSE;
+#if defined(WINBOLO_SCENE3D)
+/* Whether the 3D picture carries the classic view's start delay countdown this
+   frame, and the start delay it counts, read in the first half. */
+static Scene3dNotice      gOverviewPrepNotice = SCENE3D_NOTICE_NONE;
+static int32_t            gOverviewPrepStartDelay = 0;
+#endif
 /* Whether the microphone indicator belongs on this frame and what it should
    say, read from the voice module by the first half for the same reason. */
 static bool               gOverviewPrepVoiceWanted       = FALSE;
@@ -645,8 +667,9 @@ static TTF_Font    *gFallbackFontTiny  = NULL;
 static int          gCurrentEdgeX = 0;
 static int          gCurrentEdgeY = 0;
 
-/* Network-failed flag: set by sdl3DrawSetNetFailed() before each frame */
-static bool         gNetFailed    = false;
+/* The words the classic view's start delay countdown is written in, which the
+   3D view's copy of it uses as well. */
+#define SDL3DRAW_START_DELAY_TEXT "Game Starts in %ld"
 
 /* The player's own tank's armour and the full armour, set by
    sdl3DrawSetOwnArmour, as one number so the two are read together from
@@ -720,6 +743,25 @@ static bool overviewInTabletView(void) {
 
 bool sdl3DrawIsTabletMapFullScreen(void) {
   return gOverviewInWindow && overviewInTabletView() && gameFrontFullScreen;
+}
+
+/* The 3D scene drawn in the classic window's play field: asked for, the scene
+   on, the full screen frame down, and the desktop layout. */
+static bool scene3dInClassic(void) {
+#if defined(WINBOLO_SCENE3D)
+  return gScene3dClassic && gScene3dOn && !gOverviewInWindow &&
+         !uiModeIsTablet();
+#else
+  return false;
+#endif
+}
+
+/* Whether the point, in window coordinates, is on the 3D scene in the classic
+   window's play field. */
+static bool scene3dClassicCovers(float winX, float winY) {
+  if (!scene3dInClassic() || gOverviewRect.w <= 0.0f) return false;
+  return winX >= gOverviewRect.x && winX < gOverviewRect.x + gOverviewRect.w &&
+         winY >= gOverviewRect.y && winY < gOverviewRect.y + gOverviewRect.h;
 }
 
 /* Lay out the tablet layout's game view: the largest whole zoom at which the
@@ -1844,6 +1886,9 @@ void sdl3DrawHandleEvent(ClientSim *cs, SDL_Event *ev) {
       /* The classic 15x15 mapping means nothing while the overview owns the
          window, and the overview drives the shared build cursor itself. */
       if (gOverviewInWindow) break;
+      /* Nor while the 3D scene covers the play field: the scene drives the
+         build cursor from the square it picks under the pointer. */
+      if (scene3dInClassic()) break;
       classicPointerAt(cs, ev->motion.x, ev->motion.y,
                        ev->motion.xrel != 0.0f || ev->motion.yrel != 0.0f);
       break;
@@ -1853,6 +1898,12 @@ void sdl3DrawHandleEvent(ClientSim *cs, SDL_Event *ev) {
          cursor — and the build-select hit-test would fire at chrome
          positions that are not on screen in this mode. */
       if (gOverviewInWindow) break;
+      /* With the 3D scene over the play field a click on it is the scene's
+         (it builds at the square the scene picks), and the classic square
+         mapping below means nothing there; the panels round it still take
+         their clicks. */
+      bool scene3dField = scene3dInClassic();
+      if (scene3dField && scene3dClassicCovers(ev->button.x, ev->button.y)) break;
       /* A finger has no resting position for the view to scroll under, so a
          press it makes (SDL's mouse press from a touch) points at its square
          and builds there at once: the press is also the hand moving to it.
@@ -1862,7 +1913,8 @@ void sdl3DrawHandleEvent(ClientSim *cs, SDL_Event *ev) {
       }
       if (ev->button.button == SDL_BUTTON_LEFT) {
         BYTE xVal = 0, yVal = 0;
-        if (cursorPos(NULL, &xVal, &yVal, clientSimGetSubPosX(cs), clientSimGetSubPosY(cs))) {
+        if (!scene3dField &&
+            cursorPos(NULL, &xVal, &yVal, clientSimGetSubPosX(cs), clientSimGetSubPosY(cs))) {
           /* Build at the latched target — the square the reticle is drawn on,
              i.e. where the player last moved the mouse.  Deriving the tile
              from the pointer here instead would re-target the build to
@@ -2013,7 +2065,8 @@ SDL_Texture *sdl3DrawCreateCrosshairTexture(SDL_Renderer *r) {
 
 /* -------------------------------------------------------
  * Loading screen — show smalllogo-transparent.png centered
- * on black.  Called immediately after window/renderer
+ * on one of the pictures in data/splash, or on black where
+ * there is none.  Called immediately after window/renderer
  * creation so the user sees something while fonts, tiles
  * and audio load.
  * ------------------------------------------------------- */
@@ -2059,6 +2112,29 @@ static void sdl3DrawShowLoadingScreen(void) {
   /* Center the logo */
   SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
   SDL_RenderFillRect(gRenderer, NULL); /* avoid SDL3 Metal sampler bug in SDL_RenderClear */
+
+  /* The run's picture from data/splash behind the logo, scaled to fill the
+     window with what overhangs cut off evenly, and darkened a little so the
+     logo stands out. The 3D view's loading screen shows the same one. */
+  SDL_Texture *splash = sdl3DrawScene3dPrepareSplash();
+  float splashW = 0.0f, splashH = 0.0f;
+  if (splash != NULL && screenW > 0 && screenH > 0 &&
+      SDL_GetTextureSize(splash, &splashW, &splashH) &&
+      splashW >= 1.0f && splashH >= 1.0f) {
+    SDL_FRect src = { 0.0f, 0.0f, splashW, splashH };
+    if (splashW * (float)screenH > splashH * (float)screenW) {
+      src.w = splashH * (float)screenW / (float)screenH;
+      src.x = (splashW - src.w) * 0.5f;
+    } else {
+      src.h = splashW * (float)screenH / (float)screenW;
+      src.y = (splashH - src.h) * 0.5f;
+    }
+    SDL_FRect all = { 0.0f, 0.0f, (float)screenW, (float)screenH };
+    SDL_RenderTexture(gRenderer, splash, &src, &all);
+    SDL_SetRenderDrawBlendMode(gRenderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 90);
+    SDL_RenderFillRect(gRenderer, &all);
+  }
 
   if (screenW > 0 && screenH > 0) {
     /* Scale logo to fit ~40% of the smaller screen dimension */
@@ -2405,10 +2481,97 @@ void sdl3DrawSetScene3d(bool on) {
 
 bool sdl3DrawIsScene3d(void) {
 #if defined(WINBOLO_SCENE3D)
-  return gScene3dOn && gOverviewInWindow;
+  return gScene3dOn && (gOverviewInWindow || scene3dInClassic());
 #else
   return false;
 #endif
+}
+
+void sdl3DrawSetScene3dInClassic(bool on) {
+#if defined(WINBOLO_SCENE3D)
+  if ((bool)gScene3dClassic == on) return;
+  gScene3dClassic = on;
+  /* The rect is the full screen frame's while that is up, and is drawn
+     afresh by its next frame; the play field's is dropped with the scene. */
+  if (!gOverviewInWindow) {
+    gOverviewRect.x = gOverviewRect.y = gOverviewRect.w = gOverviewRect.h = 0.0f;
+  }
+#else
+  (void)on;
+#endif
+}
+
+bool sdl3DrawIsScene3dInClassic(void) {
+  return scene3dInClassic();
+}
+
+#if defined(WINBOLO_SCENE3D)
+/* The squares the 3D picture is kept to, read with the snapshot by
+   scene3dTakeWindow: off but under Classic Mode and an overview window of
+   None. The colour drawn everywhere else is black. */
+static Scene3dWindow gScene3dWindow;
+static const float kScene3dWindowColour[3] = {0.0f, 0.0f, 0.0f};
+
+/* Reads the window while the lock the snapshot was filled under is held:
+   the fifteen squares after the classic view's offset, which are the squares
+   the server's overview window narrows the live block to, moved by the part
+   of a square the classic view is drawn moved by part way through a scroll
+   (sdl3DrawMainScreen's edge), so the 3D picture is where the classic one
+   would be to the pixel. A spectator is on the delayed stream that shows
+   everything, and is kept to none. */
+static void scene3dTakeWindow(ClientSim *cs) {
+  SDL_zero(gScene3dWindow);
+  if (cs == NULL || clientSimIsSpectator(cs)) return;
+  if (!clientSimGetClassicMode(cs) &&
+      clientSimGetOverviewWindow(cs) != (uint8_t)overviewWindowNone) {
+    return;
+  }
+  /* As the classic view works it out: the scroll's own part of a square and
+     the smooth scroll keys' pixels, none of the first in a pillbox or base
+     view, all in whole pixels of the field at its zoom. */
+  bool itemView = clientSimIsInItemView(cs) &&
+                  clientSimGetViewKind(cs) != VIEW_KIND_ALLY;
+  int subX = itemView ? 0 : clientSimGetSubPosX(cs);
+  int subY = itemView ? 0 : clientSimGetSubPosY(cs);
+  int tileW = TILE_SIZE_X * gZoomFactor, tileH = TILE_SIZE_Y * gZoomFactor;
+  float shiftX = 0.0f, shiftY = 0.0f;
+  if (tileW > 0 && tileH > 0) {
+    shiftX = (float)(gDragOffsetX + subX * tileW / 256) / (float)tileW;
+    shiftY = (float)(gDragOffsetY + subY * tileH / 256) / (float)tileH;
+  }
+  gScene3dWindow = scene3dWindowFromOffset(
+      (int)clientSimGetXOffset(cs), (int)clientSimGetYOffset(cs), shiftX,
+      shiftY, MAIN_SCREEN_SIZE_X);
+}
+#endif
+
+bool sdl3DrawIsScene3dWindowed(void) {
+#if defined(WINBOLO_SCENE3D)
+  return sdl3DrawIsScene3d() && gScene3dWindow.on;
+#else
+  return false;
+#endif
+}
+
+bool sdl3DrawScene3dWindowHas(float mapX, float mapY) {
+#if defined(WINBOLO_SCENE3D)
+  return !sdl3DrawIsScene3dWindowed() ||
+         scene3dWindowHasPoint(&gScene3dWindow, mapX, mapY);
+#else
+  (void)mapX;
+  (void)mapY;
+  return true;
+#endif
+}
+
+bool sdl3DrawGetScene3dClassicRect(float *outX, float *outY, float *outW,
+                                   float *outH) {
+  if (!scene3dInClassic() || gOverviewRect.w <= 0.0f) return false;
+  if (outX) *outX = gOverviewRect.x;
+  if (outY) *outY = gOverviewRect.y;
+  if (outW) *outW = gOverviewRect.w;
+  if (outH) *outH = gOverviewRect.h;
+  return true;
 }
 
 struct Scene3dView *sdl3DrawScene3dView(void) {
@@ -2465,9 +2628,27 @@ void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY) {
 #if defined(WINBOLO_SCENE3D)
   gScene3dHoverX = mapX;
   gScene3dHoverY = mapY;
+  /* Solid unless the caller says otherwise after this. */
+  gScene3dHoverFaint = FALSE;
 #else
   (void)mapX;
   (void)mapY;
+#endif
+}
+
+bool sdl3DrawScene3dBlackedOut(void) {
+#if defined(WINBOLO_SCENE3D)
+  return gOverviewPrepNotice == SCENE3D_NOTICE_START_DELAY;
+#else
+  return false;
+#endif
+}
+
+void sdl3DrawSetScene3dHoverFaint(bool faint) {
+#if defined(WINBOLO_SCENE3D)
+  gScene3dHoverFaint = faint;
+#else
+  (void)faint;
 #endif
 }
 
@@ -3045,22 +3226,11 @@ void sdl3DrawScene3dPrepareGroundDrawn(struct Scene3dView *view) {
 #endif
 }
 
-SDL_Texture *sdl3DrawScene3dPrepareLogo(void) {
 #if defined(WINBOLO_SCENE3D)
-  if (gPrepLogo != NULL || gPrepLogoTried || gRenderer == NULL) {
-    return gPrepLogo;
-  }
-  gPrepLogoTried = TRUE;
-  /* The main menu's logo, found the way the menu finds it, or beside the
-     program as the start's loading screen finds it. */
-  SDL_IOStream *io = SDL_IOFromFile("smalllogo-transparent.png", "rb");
-  if (io == NULL) io = SDL_IOFromFile("data/smalllogo-transparent.png", "rb");
-  if (io == NULL && SDL_GetBasePath() != NULL) {
-    char path[1024];
-    SDL_snprintf(path, sizeof path, "%ssmalllogo-transparent.png",
-                 SDL_GetBasePath());
-    io = SDL_IOFromFile(path, "rb");
-  }
+/* A picture file (PNG or JPEG) as a texture on the window's renderer, or
+   NULL. Closes io; NULL in gives NULL back. */
+static SDL_Texture *scene3dPrepPicture(SDL_IOStream *io) {
+  SDL_Texture *tex = NULL;
   if (io == NULL) return NULL;
   Sint64 size = SDL_GetIOSize(io);
   unsigned char *buf = size > 0 ? (unsigned char *)SDL_malloc((size_t)size)
@@ -3081,11 +3251,68 @@ SDL_Texture *sdl3DrawScene3dPrepareLogo(void) {
   SDL_Surface *surf =
       SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, pixels, w * 4);
   if (surf != NULL) {
-    gPrepLogo = SDL_CreateTextureFromSurface(gRenderer, surf);
+    tex = SDL_CreateTextureFromSurface(gRenderer, surf);
     SDL_DestroySurface(surf);
   }
   stbi_image_free(pixels);
+  return tex;
+}
+#endif
+
+SDL_Texture *sdl3DrawScene3dPrepareLogo(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (gPrepLogo != NULL || gPrepLogoTried || gRenderer == NULL) {
+    return gPrepLogo;
+  }
+  gPrepLogoTried = TRUE;
+  /* The main menu's logo, found the way the menu finds it, or beside the
+     program as the start's loading screen finds it. */
+  SDL_IOStream *io = SDL_IOFromFile("smalllogo-transparent.png", "rb");
+  if (io == NULL) io = SDL_IOFromFile("data/smalllogo-transparent.png", "rb");
+  if (io == NULL && SDL_GetBasePath() != NULL) {
+    char path[1024];
+    SDL_snprintf(path, sizeof path, "%ssmalllogo-transparent.png",
+                 SDL_GetBasePath());
+    io = SDL_IOFromFile(path, "rb");
+  }
+  gPrepLogo = scene3dPrepPicture(io);
   return gPrepLogo;
+#else
+  return NULL;
+#endif
+}
+
+SDL_Texture *sdl3DrawScene3dPrepareSplash(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (gPrepSplash != NULL || gPrepSplashTried || gRenderer == NULL) {
+    return gPrepSplash;
+  }
+  gPrepSplashTried = TRUE;
+  /* data/splash beside the program, or under the folder it was started
+     in. */
+  char dir[1024];
+  char **names = NULL;
+  int count = 0;
+  const char *base = SDL_GetBasePath();
+  if (base != NULL) {
+    SDL_snprintf(dir, sizeof dir, "%sdata/splash", base);
+    names = SDL_GlobDirectory(dir, "*.jpg", SDL_GLOB_CASEINSENSITIVE, &count);
+  }
+  if (names == NULL || count < 1) {
+    SDL_free(names);
+    SDL_strlcpy(dir, "data/splash", sizeof dir);
+    names = SDL_GlobDirectory(dir, "*.jpg", SDL_GLOB_CASEINSENSITIVE, &count);
+  }
+  if (names != NULL && count > 0) {
+    char path[1280];
+    SDL_snprintf(path, sizeof path, "%s/%s", dir, names[SDL_rand(count)]);
+    gPrepSplash = scene3dPrepPicture(SDL_IOFromFile(path, "rb"));
+    if (gPrepSplash != NULL) {
+      SDL_SetTextureScaleMode(gPrepSplash, SDL_SCALEMODE_LINEAR);
+    }
+  }
+  SDL_free(names);
+  return gPrepSplash;
 #else
   return NULL;
 #endif
@@ -3315,10 +3542,12 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   if (photoCam) {
     /* Turned by the player alone, at once, and straight down at the top. */
     scene3dViewSetCameraNorthUp(gScene3dView, FALSE);
+    scene3dViewSetCameraTopDown(gScene3dView, FALSE);
     scene3dViewSetCameraTopPitch(gScene3dView, SCENE3D_CAM_TOP_PITCH);
     scene3dViewSetCameraTurnTime(gScene3dView, 0.0f);
   } else {
     scene3dViewSetCameraNorthUp(gScene3dView, gameFrontView3dNorthUp);
+    scene3dViewSetCameraTopDown(gScene3dView, gameFrontView3dTopDown);
     scene3dViewSetCameraTopPitch(gScene3dView, gameFrontView3dTopAngle);
     scene3dViewSetCameraTurnTime(gScene3dView, gameFrontView3dTurnTime);
   }
@@ -3354,7 +3583,11 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   } else {
     scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   }
+  scene3dViewSetHoverFaint(gScene3dView, gScene3dHoverFaint);
   scene3dViewSetPaused(gScene3dView, gScene3dPaused);
+  /* Kept to the classic view's squares under Classic Mode and an overview
+     window of None, whatever the quality and the camera. */
+  scene3dViewSetWindow(gScene3dView, &gScene3dWindow, kScene3dWindowColour);
   SDL_Texture *scene =
       scene3dViewRender(gScene3dView, gOverviewSnapshot,
                         gScene3dDeathHold.shown || gScene3dDeathHold.fading,
@@ -3636,6 +3869,213 @@ static void scene3dDrawDeathBlackout(const SDL_FRect *dest) {
   SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, alpha);
   SDL_RenderFillRect(gRenderer, dest);
   SDL_SetRenderDrawBlendMode(gRenderer, was);
+}
+
+/* The yellow frame round the picture while an item view is on, as the full
+   screen map draws it round its own (overviewItemBorderRuns): it says one is
+   on, and the caption along the bottom says which. */
+static void scene3dDrawItemViewBorder(const SDL_FRect *dest) {
+  SDL_FRect runs[4];
+  int n = overviewItemBorderRuns(dest->x, dest->y, (int)dest->w, (int)dest->h,
+                                 runs);
+  if (n == 0) return;
+  SDL_SetRenderDrawColor(gRenderer, OVERVIEW_MARK_RED, OVERVIEW_MARK_GREEN,
+                         OVERVIEW_MARK_BLUE, 255);
+  SDL_RenderFillRects(gRenderer, runs, n);
+}
+
+/* The 3D view's own run of the respawn clock (overview_marks.h). */
+static OverviewRespawnClock gScene3dRespawn;
+
+/* The 3D view's projection of the ground, in the form scene3dMarksGroundRing
+   takes. */
+static bool scene3dMarksProjectGround(const void *ctx, float mapX, float mapY,
+                                      float *sx, float *sy) {
+  return scene3dViewProject((const Scene3dView *)ctx, mapX, mapY, 0.0f, sx, sy);
+}
+
+/* Points round a respawn ring or spotlight edge. */
+#define SCENE3D_RESPAWN_POINTS 96
+
+/* A band between two rings of points going round a middle on the picture,
+   one alpha at the inner ring and another at the outer, as triangles in one
+   colour: ringBandDraw's band, laid on the ground's rings rather than on
+   circles. */
+static void scene3dDrawRingBand(const float (*inner)[2], const float (*outer)[2],
+                                int count, Uint8 red, Uint8 green, Uint8 blue,
+                                Uint8 innerAlpha, Uint8 outerAlpha) {
+  SDL_Vertex verts[SCENE3D_RESPAWN_POINTS * 2];
+  int idx[SCENE3D_RESPAWN_POINTS * 6];
+  SDL_FColor ci = { red / 255.0f, green / 255.0f, blue / 255.0f,
+                    innerAlpha / 255.0f };
+  SDL_FColor co = { red / 255.0f, green / 255.0f, blue / 255.0f,
+                    outerAlpha / 255.0f };
+  if (count < 3 || count > SCENE3D_RESPAWN_POINTS) return;
+  for (int i = 0; i < count; i++) {
+    verts[i * 2].position.x = inner[i][0];
+    verts[i * 2].position.y = inner[i][1];
+    verts[i * 2].color = ci;
+    verts[i * 2 + 1].position.x = outer[i][0];
+    verts[i * 2 + 1].position.y = outer[i][1];
+    verts[i * 2 + 1].color = co;
+    verts[i * 2].tex_coord.x = verts[i * 2].tex_coord.y = 0.0f;
+    verts[i * 2 + 1].tex_coord.x = verts[i * 2 + 1].tex_coord.y = 0.0f;
+    int j = (i + 1) % count;
+    idx[i * 6 + 0] = i * 2;
+    idx[i * 6 + 1] = i * 2 + 1;
+    idx[i * 6 + 2] = j * 2 + 1;
+    idx[i * 6 + 3] = i * 2;
+    idx[i * 6 + 4] = j * 2 + 1;
+    idx[i * 6 + 5] = j * 2;
+  }
+  SDL_RenderGeometry(gRenderer, NULL, verts, count * 2, idx, count * 6);
+}
+
+/* Each point of a ring moved `by` pixels along the line from (cx, cy)
+   through it: out for more than 0, in for less. */
+static void scene3dRingPush(const float (*in)[2], float (*out)[2], int count,
+                            float cx, float cy, float by) {
+  for (int i = 0; i < count; i++) {
+    float dx = in[i][0] - cx, dy = in[i][1] - cy;
+    float len = SDL_sqrtf(dx * dx + dy * dy);
+    if (len < 1e-3f) {
+      out[i][0] = in[i][0];
+      out[i][1] = in[i][1];
+      continue;
+    }
+    out[i][0] = in[i][0] + dx / len * by;
+    out[i][1] = in[i][1] + dy / len * by;
+  }
+}
+
+/* The full screen map's answer to a respawn over the 3D picture, which has
+   been blitted to dest: on the frame the tank is back the picture goes dark
+   but for a soft-edged disc round it, the light spreads, and a yellow ring
+   closes onto the tank over the half second after (overview_marks.h). The
+   disc and the ring lie on the ground round the tank, so a camera looking
+   along the ground sees them as the ground's own circles; their sizes are
+   the map's, in squares. Drawn under the HUD panels, which are not dimmed,
+   as on the map. The clock is stepped on every frame the 3D picture is up;
+   draw false steps it and draws nothing. */
+static void scene3dDrawRespawn(const SDL_FRect *dest, bool draw) {
+  Uint64 now = SDL_GetTicks();
+  Uint64 elapsed = 0;
+  float tankX = 0.0f, tankY = 0.0f;
+  float cx = 0.0f, cy = 0.0f;
+  overviewRespawnClockStep(&gScene3dRespawn,
+                           overviewSnapshotTankAlive(gOverviewSnapshot), now);
+  if (!overviewRespawnClockElapsed(&gScene3dRespawn, now, &elapsed) || !draw ||
+      gScene3dView == NULL) {
+    return;
+  }
+  /* The tank where the picture has it, which moves smoothly between the
+     game's steps; the game's own position where the picture has none. Gone
+     means there is nothing to mark. */
+  if (!overviewSnapshotTankPos(gOverviewSnapshot, &tankX, &tankY)) return;
+  {
+    const Scene3dViewTank *tanks = scene3dViewTanks(gScene3dView);
+    int n = scene3dViewTankCount(gScene3dView);
+    for (int i = 0; tanks != NULL && i < n; i++) {
+      if (tanks[i].relation == SCENE3D_VIEW_TANK_SELF) {
+        tankX = tanks[i].mapX;
+        tankY = tanks[i].mapY;
+        break;
+      }
+    }
+  }
+  if (!scene3dViewProject(gScene3dView, tankX, tankY, 0.0f, &cx, &cy)) return;
+
+  SDL_Rect clip, oldClip;
+  bool hadClip = SDL_RenderClipEnabled(gRenderer);
+  SDL_GetRenderClipRect(gRenderer, &oldClip);
+  clip.x = (int)dest->x;
+  clip.y = (int)dest->y;
+  clip.w = (int)dest->w;
+  clip.h = (int)dest->h;
+  SDL_SetRenderClipRect(gRenderer, &clip);
+  SDL_BlendMode was = SDL_BLENDMODE_NONE;
+  SDL_GetRenderDrawBlendMode(gRenderer, &was);
+  SDL_SetRenderDrawBlendMode(gRenderer, SDL_BLENDMODE_BLEND);
+
+  static float hole[SCENE3D_RESPAWN_POINTS][2];
+  static float edge[SCENE3D_RESPAWN_POINTS][2];
+  static float outer[SCENE3D_RESPAWN_POINTS][2];
+  const int count = SCENE3D_RESPAWN_POINTS;
+  float ox = dest->x, oy = dest->y;
+  float pcx = ox + cx, pcy = oy + cy;
+
+  /* The dark first, so the ring is drawn into the light it leaves rather
+     than through it: clear inside the disc, a band out to the full dim, and
+     the full dim beyond it out past every corner of the picture. */
+  Uint8 alpha = 0;
+  float holeSq = 0.0f, featherSq = 0.0f;
+  if (overviewRespawnDimAt(elapsed, &alpha, &holeSq, &featherSq) &&
+      scene3dMarksGroundRing(scene3dMarksProjectGround, gScene3dView, tankX,
+                             tankY, holeSq, count, hole) &&
+      scene3dMarksGroundRing(scene3dMarksProjectGround, gScene3dView, tankX,
+                             tankY, holeSq + featherSq, count, edge)) {
+    float reach = (dest->w + dest->h) * 2.0f;
+    for (int i = 0; i < count; i++) {
+      hole[i][0] += ox; hole[i][1] += oy;
+      edge[i][0] += ox; edge[i][1] += oy;
+    }
+    scene3dRingPush((const float (*)[2])edge, outer, count, pcx, pcy, reach);
+    scene3dDrawRingBand((const float (*)[2])hole, (const float (*)[2])edge,
+                        count, 0, 0, 0, 0, alpha);
+    scene3dDrawRingBand((const float (*)[2])edge, (const float (*)[2])outer,
+                        count, 0, 0, 0, alpha, alpha);
+  }
+
+  /* The close and the pulse, from the shared curve, at one alpha across a
+     band the full screen map's weight wide, so it fades flat. */
+  const RingAnim ring = overviewRespawnRingAnim();
+  float radiusSq = OVERVIEW_RESPAWN_RING_END_SQ;
+  float fade = 1.0f;
+  ringAnimAt(&ring, elapsed, &radiusSq, &fade);
+  Uint8 ringAlpha = (Uint8)(255.0f * fade);
+  if (scene3dMarksGroundRing(scene3dMarksProjectGround, gScene3dView, tankX,
+                             tankY, radiusSq, count, hole)) {
+    for (int i = 0; i < count; i++) {
+      hole[i][0] += ox; hole[i][1] += oy;
+    }
+    scene3dRingPush((const float (*)[2])hole, edge, count, pcx, pcy,
+                    -OVERVIEW_RESPAWN_RING_WEIGHT * 0.5f);
+    scene3dRingPush((const float (*)[2])hole, outer, count, pcx, pcy,
+                    OVERVIEW_RESPAWN_RING_WEIGHT * 0.5f);
+    scene3dDrawRingBand((const float (*)[2])edge, (const float (*)[2])outer,
+                        count, OVERVIEW_MARK_RED, OVERVIEW_MARK_GREEN,
+                        OVERVIEW_MARK_BLUE, ringAlpha, ringAlpha);
+  }
+
+  SDL_SetRenderDrawBlendMode(gRenderer, was);
+  SDL_SetRenderClipRect(gRenderer, hadClip ? &oldClip : NULL);
+}
+
+/* The classic view's start delay countdown over the 3D picture, which has
+   been blitted to dest, on the terms the classic view shows it
+   (scene3dMarksNotice, read in the first half): the picture blacked out with
+   the seconds left in the middle of it. In the same face, grey and words as
+   the classic view's. Under the HUD panels, which the classic view's game
+   area leaves out too. */
+static void scene3dDrawNotice(const SDL_FRect *dest) {
+  SDL_Color white = {200, 200, 200, 255};
+  char str[64];
+  if (gOverviewPrepNotice != SCENE3D_NOTICE_START_DELAY || gFontMsg == NULL) {
+    return;
+  }
+  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
+  SDL_RenderFillRect(gRenderer, dest);
+  snprintf(str, sizeof(str), SDL3DRAW_START_DELAY_TEXT,
+           scene3dMarksStartSeconds(gOverviewPrepStartDelay,
+                                    GAME_NUMGAMETICKS_SEC));
+  int textW = 0, textH = 0;
+  SDL_Texture *tex = sdl3DrawStatusTextTexture(gFontMsg, str, white, &textW,
+                                               &textH);
+  if (tex == NULL) return;
+  SDL_FRect d = { SDL_floorf(dest->x + (dest->w - (float)textW) * 0.5f),
+                  SDL_floorf(dest->y + (dest->h - (float)textH) * 0.5f),
+                  (float)textW, (float)textH };
+  SDL_RenderTexture(gRenderer, tex, NULL, &d);
 }
 
 static void scene3dDestroyView(void) {
@@ -4231,6 +4671,11 @@ void sdl3DrawCleanup(void) {
     gPrepLogo = NULL;
   }
   gPrepLogoTried = FALSE;
+  if (gPrepSplash != NULL) {
+    SDL_DestroyTexture(gPrepSplash);
+    gPrepSplash = NULL;
+  }
+  gPrepSplashTried = FALSE;
   scene3dDestroyView();
   gScene3dOn = FALSE;
   gScene3dTried = FALSE;
@@ -4817,6 +5262,25 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
     w             = gTabletVpW;
     h             = gTabletVpH;
   }
+  /* The 3D scene in the classic window: it takes the 15x15 play field of the
+     classic frame drawn just before this, where that frame's blit put it, and
+     the classic panels round it are the HUD. */
+  bool inClassic = !inTablet && scene3dInClassic();
+  if (inClassic) {
+    float gx = 0.0f, gy = 0.0f, gw = 0.0f, gh = 0.0f;
+    float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+    if (!sdl3DrawGetMainViewGameRect(&gx, &gy, &gw, &gh, NULL, NULL) ||
+        !sdl3DrawGameToRenderCoords(gx, gy, &x0, &y0) ||
+        !sdl3DrawGameToRenderCoords(gx + gw, gy + gh, &x1, &y1)) {
+      return;
+    }
+    /* Whole pixels covering the whole field, so none of the classic frame's
+       own squares shows along an edge. */
+    mapX          = SDL_floorf(x0);
+    menuBarHeight = SDL_floorf(y0);
+    w             = (int)(SDL_ceilf(x1) - mapX);
+    h             = (int)(SDL_ceilf(y1) - menuBarHeight);
+  }
 #if defined(WINBOLO_SCENE3D)
   /* Photo mode's picture takes the whole window, under the menu bar's place
      too, outside the touch layout (where photo mode is not offered). */
@@ -4870,13 +5334,15 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   OverviewHudLayout hud;
   /* The tablet layout has its own controls, status grids and newswire round
      the game view, so the map there carries no HUD of its own. */
-  bool haveHud = !inTablet && !photoWhole &&
+  /* Nor does the 3D scene in the classic window, which has the classic
+     window's own panels round it. */
+  bool haveHud = !inTablet && !inClassic && !photoWhole &&
                  overviewHudLayout(w, h, voiceWanted, &hud);
 #if defined(WINBOLO_SCENE3D)
   /* The full screen map goes without its panels in a window too small for
      them at a scale that reads well, since the classic view is a key away.
      The 3D view is played in, so it takes them smaller over not at all. */
-  if (!haveHud && !inTablet && !photoWhole && gScene3dOn) {
+  if (!haveHud && !inTablet && !inClassic && !photoWhole && gScene3dOn) {
     haveHud = overviewHudLayoutMinScale(w, h, voiceWanted,
                                         SCENE3D_HUD_MIN_SCALE, &hud);
   }
@@ -4901,6 +5367,7 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   clientSimFillOverviewSnapshot(cs, gOverviewSnapshot);
 #if defined(WINBOLO_SCENE3D)
   scene3dTakeDeath(cs);
+  scene3dTakeWindow(cs);
 #endif
 
   /* The HUD's source frame reads alliances and counts out of the sim, so it
@@ -4919,6 +5386,14 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
       sdl3DrawGetItemViewLabel(cs, gOverviewPrepLabel,
                                sizeof(gOverviewPrepLabel));
 
+#if defined(WINBOLO_SCENE3D)
+  /* The classic view's start delay countdown, on the terms it shows it: read
+     here, as the rest of the frame's sim reads are, for the 3D picture to
+     carry. */
+  gOverviewPrepStartDelay = clientSimGetGmeStartDelay(cs);
+  gOverviewPrepNotice = scene3dMarksNotice(gOverviewPrepStartDelay);
+#endif
+
   gOverviewPrepVoiceWanted       = voiceWanted;
   gOverviewPrepVoiceMuted        = voiceMuted;
   gOverviewPrepVoiceTransmitting = voiceTransmitting;
@@ -4930,6 +5405,7 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   gOverviewPrepMenuBar = menuBarHeight;
   gOverviewPrepX       = mapX;
   gOverviewPrepInTablet = inTablet;
+  gOverviewPrepInClassic = inClassic;
   if (haveHud) gOverviewPrepHud = hud;
   gOverviewPrepDrawHud = drawHud;
   gOverviewPrepPending = TRUE;
@@ -5021,7 +5497,9 @@ void sdl3DrawFlushOverviewInWindow(void) {
 #if defined(__EMSCRIPTEN__)
   web3dUp = web3dPictureUp();
 #endif
-  if (sceneTex == NULL && !mapDrawn && !web3dUp) {
+  /* In the classic window a frame with no scene leaves the classic view
+     drawn under it showing, rather than the map. */
+  if (sceneTex == NULL && !mapDrawn && !web3dUp && !gOverviewPrepInClassic) {
     overviewViewRenderOffscreen(gOverviewView, gRenderer, gTilesTex, gSheetScale,
                                 gSpritesTex, gSpriteAtlas,
                                 gCrosshairTex, w, h, gOverviewSnapshot, true);
@@ -5050,15 +5528,17 @@ void sdl3DrawFlushOverviewInWindow(void) {
 
   /* In the tablet layout the classic frame has already drawn the chrome and
      the controls' backing round the game view, and the map covers the view,
-     so there is nothing to clear. */
-  if (!gOverviewPrepInTablet) {
+     so there is nothing to clear. The 3D scene in the classic window is the
+     same: the classic frame is round it. */
+  if (!gOverviewPrepInTablet && !gOverviewPrepInClassic) {
     SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
     SDL_RenderFillRect(gRenderer, NULL); /* avoid SDL3 Metal sampler bug in SDL_RenderClear */
   }
 
   SDL_Texture *tex = web3dUp  ? NULL
                    : sceneTex ? sceneTex
-                              : overviewViewGetTexture(gOverviewView);
+                   : gOverviewPrepInClassic ? NULL
+                   : overviewViewGetTexture(gOverviewView);
   if (tex) {
     SDL_FRect dest = { mapX, menuBarHeight, (float)w, (float)h };
     /* BLENDMODE_NONE for the same reason the classic blit uses it: alpha
@@ -5071,8 +5551,24 @@ void sdl3DrawFlushOverviewInWindow(void) {
       if (!gScene3dPhoto.on) {
         scene3dDrawPings(&dest);
         scene3dDrawScnMarkers(&dest);
+        /* Before the blackout, so a death takes it down with the rest of
+           the picture, as on the full screen map. */
+        if (overviewSnapshotInItemView(gOverviewSnapshot)) {
+          scene3dDrawItemViewBorder(&dest);
+        }
       }
       scene3dDrawDeathBlackout(&dest);
+      /* The way back out of a death, after the blackout as on the full
+         screen map: the two are ends of the same edge. */
+      scene3dDrawRespawn(&dest, !gScene3dPhoto.on);
+      if (!gScene3dPhoto.on) {
+        scene3dDrawNotice(&dest);
+      }
+    } else {
+      /* A frame with no 3D picture of the game breaks the run of frames the
+         respawn is told from: the next one starts afresh, so a tank that
+         came back while the picture was elsewhere is not met with a ring. */
+      SDL_zero(gScene3dRespawn);
     }
     if (mapOverTex != NULL) {
       scene3dViewCrossFade(gRenderer, mapOverTex, &dest, mapOverShare);
@@ -5546,7 +6042,7 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
       if (gFontMsg) {
         char str[64];
         long secs = srtDelay / GAME_NUMGAMETICKS_SEC;
-        snprintf(str, sizeof(str), "Game Starts in %ld", secs);
+        snprintf(str, sizeof(str), SDL3DRAW_START_DELAY_TEXT, secs);
         SDL_Color white = {200, 200, 200, 255};
         int textW = 0;
         int textH = 0;
@@ -5830,9 +6326,6 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
       if (isItemView) {
         sdl3DrawItemInView(cs);
       }
-      if (gNetFailed) {
-        sdl3DrawNetFailed();
-      }
     }
 
     SDL_SetRenderClipRect(gRenderer, NULL);
@@ -5985,8 +6478,9 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
   /* The iOS tablet layout keeps the frame above, chrome and status grids
      included, and puts the map over the game view it has just drawn. This is
      the first half; sdl3DrawFlushOverviewInWindow draws it once the lock is
-     released, as it does for the whole-window map. */
-  if (gOverviewInWindow && overviewInTabletView()) {
+     released, as it does for the whole-window map. The 3D scene in the
+     classic window goes over the play field the same way. */
+  if ((gOverviewInWindow && overviewInTabletView()) || scene3dInClassic()) {
     sdl3DrawOverviewInWindowFrame(cs, showPillLabels, showBaseLabels);
   }
 }
@@ -6952,6 +7446,8 @@ void sdl3DrawNewGame(buildSelect value) {
 #if defined(WINBOLO_SCENE3D)
   /* The 3D view keeps its meshes of the last game's ground the same way. */
   scene3dViewReset(gScene3dView);
+  /* And its respawn clock the tank's last state. */
+  SDL_zero(gScene3dRespawn);
 #endif
   /* Its copy of the map memory goes with it. The copy is refreshed when the
      memory's change count differs from the one it was taken at, and each
@@ -6986,7 +7482,7 @@ void sdl3DrawStartDelay(RECT *rcWindow, int32_t srtDelay) {
   if (gFontMsg) {
     char str[64];
     long secs = srtDelay / GAME_NUMGAMETICKS_SEC;
-    snprintf(str, sizeof(str), "Game Starts in %ld", secs);
+    snprintf(str, sizeof(str), SDL3DRAW_START_DELAY_TEXT, secs);
     SDL_Color white = {200, 200, 200, 255};
     int textW = 0;
     int textH = 0;
@@ -7003,22 +7499,8 @@ void sdl3DrawStartDelay(RECT *rcWindow, int32_t srtDelay) {
   }
 }
 
-void sdl3DrawSetNetFailed(bool v) {
-  gNetFailed = v;
-}
-
 void sdl3DrawSetOwnArmour(BYTE armour, BYTE fullArmour) {
   SDL_SetAtomicInt(&gOwnArmour, ((int)armour << 8 | (int)fullArmour) + 1);
-}
-
-void sdl3DrawNetFailed(void) {
-  if (!gRenderer) return;
-  SDL_Color white = {200, 200, 200, 255};
-  int originX = MAIN_OFFSET_X * gZoomFactor;
-  int originY = MAIN_OFFSET_Y * gZoomFactor;
-  float tx = (float)(originX + 3 * TILE_SIZE_X * gZoomFactor);
-  float ty = (float)(originY + 8 * TILE_SIZE_Y * gZoomFactor);
-  sdl3DrawStatusRenderText(gFontMsg, "Network Failed - Resyncing", white, tx, ty);
 }
 
 /* The one place the three view names are spelled. The classic corner label

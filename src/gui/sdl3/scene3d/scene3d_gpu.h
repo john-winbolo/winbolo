@@ -202,6 +202,12 @@ typedef struct Scene3dGpuFrame {
   float followed[3];    /* where the camera follows: the place the focus blurs
                            by distance keep sharp, and the player's own tank,
                            which the blur of ground out of sight leaves alone */
+  /* With SCENE3D_FRAME_WINDOW, the squares the picture is kept to as their
+   * west, north, east and south edges in map squares (scene3dWindowEdges),
+   * and the colour of the picture everywhere else, 0..1. A frame with no
+   * sky (SCENE3D_FRAME_NO_SKY) wants it as clearColour too. */
+  float window[4];
+  float windowColour[3];
 } Scene3dGpuFrame;
 
 /* Scene3dGpuFrame.focusBlur */
@@ -320,6 +326,10 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_FRAME_SKY_FREE     0x40000u /* and not held, even in the
                                                miniature look, where they are
                                                held otherwise */
+#define SCENE3D_FRAME_WINDOW       0x80000u /* nothing outside window is
+                                               drawn, into the picture or the
+                                               shadows, and windowColour is
+                                               there in its place */
 
 /* Scene3dGpuDraw.flags */
 #define SCENE3D_DRAW_TWO_SIDED 0x1u /* draw back faces too (cut-out sprites) */

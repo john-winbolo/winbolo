@@ -46,10 +46,15 @@
  *    Scene3dShot --selftest [--out file.png]
  *
  *  --scene sample draws a hand-made piece of map with one of
- *  everything on it, and --map a map file, both built by the
- *  3D view's own ground and model builders, textured from
+ *  everything on it, and --map a map file, both drawn by the
+ *  game's own 3D view (scene3d_view.h) on a 2D renderer with
+ *  no window, as the game draws its frames, its ground from
  *  the tile sheet and seen through its camera rig: --slide 0
- *  is the chase camera and 1 is straight down. --north-up
+ *  is the chase camera and 1 is straight down. The ring round
+ *  the player's tank and the labels over the tanks,
+ *  pillboxes and bases are drawn as the game draws them
+ *  (the labels in SDL's own small font) unless --no-ring or
+ *  --no-labels leaves them out. --north-up
  *  keeps north up at every slide and --top-angle is how far
  *  below the horizon the camera looks at slide 1, as the 3D
  *  view's own two settings do. --sight-shadows marks strips
@@ -74,31 +79,31 @@
  *  --scene models stands every model in rows on a floor, and
  *  --scene effects the shell and each stage of the explosion
  *  in a row, west to east, with a puff of smoke in front of
- *  stage 2 and behind stage 5.
+ *  stage 2 and behind stage 5; these, --scene birds and the
+ *  board are drawn by scene3d_gpu itself.
  *  --eye and --target replace the rig's camera when given.
  *  --time sets the frame's clock, in seconds. --all-live
  *  draws no ground as remembered. The ground is painted
  *  unless --tiles asks for it to be drawn from the tile
- *  sheet, and --plain turns shadows and the tile sheet's
- *  smaller copies off. A beam of light stands over each base
- *  near the focus, as the game's view draws it, unless
- *  --no-beams leaves them out.
+ *  sheet. A beam of light stands over each base near the
+ *  focus, as the game's view draws it, unless --no-beams
+ *  leaves them out.
  *
- *  --skin <folder> draws the models from a skin folder's
- *  3d/<name>.glb files where it has them (scene3d_skin.h),
- *  each model it has no usable file for built-in, the
- *  painted ground with its 3d/ground_<name>.png images,
- *  and the sample and map scenes in the colours of the
- *  [Scene3d] section of its skin.ini (scene3d_look.h), as
- *  the game's view does with the active skin's.
+ *  --skin <skin> draws the scenes with a skin, a folder, a
+ *  .wsf or a .zip, read as the game reads one through the
+ *  skin host (scene3d_skin_host.h): its 3d/ models where it
+ *  has them, the painted ground with its images and the
+ *  colours of its skin.ini's [Scene3d] sections. With no
+ *  --skin, WINBOLO_DEBUG_SKIN3D names one as it does in the
+ *  game.
  *
  *  --compose shows the scene the way the game will: an SDL
  *  GPU 2D renderer on the same device draws the off-screen
  *  target as an ordinary texture, with 2D drawing over it,
  *  and the PNG is that renderer's picture.
  *
- *  --vram, with --map, prints after the picture the video
- *  memory the drawer has asked for, by kind (scene3d_vram.h).
+ *  --vram prints after the picture the video memory the
+ *  drawer has asked for, by kind (scene3d_vram.h).
  *
  *  --selftest draws the board from straight above with north
  *  up and exits non-zero when the picture is blank, or when
@@ -139,7 +144,10 @@
 #include "../gui/sdl3/scene3d/scene3d_look.h"
 #include "../gui/sdl3/scene3d/scene3d_skin.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
+#include "../gui/sdl3/scene3d/scene3d_view_parts.h"
 #include "../gui/sdl3/skin_scene3d.h"
+#include "../gui/sdl3/skin_source.h"
+#include "../gui/sdl3/scene3d_skin_host.h"
 #include "../third_party/stb/stb_image_write.h"
 #include "nanosvg.h"
 #include "nanosvgrast.h"
@@ -797,46 +805,12 @@ out:
   return ok;
 }
 
-/* Fills the map memory the ground builder reads: tiles for every square
- * within MAP_BUILD_HALF of the focus, live inside the block the server would
- * feed and remembered outside it. */
 /* Set by --sight-shadows. */
 static bool gSightShadows = false;
-/* Set once the drawer has been given what is in sight (shotLightByDrawer):
-   the ground is then drawn as the game draws it, dimmed as it is drawn. */
-static bool gDrawLit = false;
 
-/* Hands the drawer what is in sight on the map, as the game's own view
-   does, and marks every known square live so the ground is built as if all
-   of it were in sight: the dimming of what is not is then the drawer's,
-   which is the way the game shows it. */
-static bool shotLightByDrawer(Scene3dGpu *gpu, OverviewMap *om, bool tiles) {
-  Scene3dReveal *reveal = malloc(sizeof *reveal);
-  uint8_t *texels = malloc((size_t)MAP_ARRAY_SIZE * MAP_ARRAY_SIZE * 4);
-  bool ok = reveal != NULL && texels != NULL;
-  if (ok) {
-    scene3dRevealReset(reveal);
-    scene3dRevealAim(reveal, om);
-    scene3dRevealSettle(reveal);
-    scene3dRevealTexels(reveal, texels);
-    ok = scene3dGpuSetLitMap(gpu, texels, tiles);
-  }
-  if (ok) {
-    for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
-      for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
-        if (om->tile[x][y] != OVERVIEW_UNSEEN) {
-          om->flags[x][y] |= OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
-          om->flags[x][y] &= (uint8_t)~OVERVIEW_F_HIDDEN;
-        }
-      }
-    }
-    gDrawLit = true;
-  }
-  free(reveal);
-  free(texels);
-  return ok;
-}
-
+/* Fills the map memory the view reads: tiles for every square within
+ * MAP_BUILD_HALF of the focus, live inside the block the server would feed
+ * and remembered outside it. */
 static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive,
                              int liveHalf, bool pillGround) {
   memset(om, 0, sizeof *om);
@@ -875,34 +849,12 @@ static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive,
   }
 }
 
-/* The tile sheet's layout as uv rects, one for each tilenum index. */
-static void shotBuildAtlas(Scene3dAtlas *atlas, int sheetW, int sheetH) {
-  memset(atlas, 0, sizeof *atlas);
-  mapViewInit();
-  for (int t = 0; t < 256; t++) {
-    int x = mapViewPosX[t], y = mapViewPosY[t];
-    /* The table leaves an index it has no tile for at 0,0, which is where
-     * ROAD_HORZ is. */
-    if (x == 0 && y == 0 && t != ROAD_HORZ) {
-      continue;
-    }
-    if (x + TILE_SIZE_X > sheetW || y + TILE_SIZE_Y > sheetH) {
-      continue;
-    }
-    atlas->tile[t].u0 = (float)x / (float)sheetW;
-    atlas->tile[t].v0 = (float)y / (float)sheetH;
-    atlas->tile[t].u1 = (float)(x + TILE_SIZE_X) / (float)sheetW;
-    atlas->tile[t].v1 = (float)(y + TILE_SIZE_Y) / (float)sheetH;
-  }
-}
-
 /* ---- the map scene on the GPU ---- */
 
 /* The height layer the map scenes are built on: heights[mx * 256 + my], or
  * NULL for flat ground. */
 static uint8_t *gHeights = NULL;
 /* --chunks: print what every ground chunk is made of and costs. */
-static bool gChunkStats = false;
 
 /* The models of --skin's folder, or NULL for the built-in ones. */
 static Scene3dSkin *gSkin = NULL;
@@ -928,16 +880,6 @@ static Scene3dGpuMesh *shotMeshAs(Scene3dGpu *gpu, const Scene3dMesh *mesh,
                                   Scene3dVramKind kind) {
   Scene3dVramKind was = scene3dGpuVramUse(gpu, kind);
   Scene3dGpuMesh *made = scene3dGpuMeshCreate(gpu, mesh);
-  scene3dGpuVramUse(gpu, was);
-  return made;
-}
-
-static Scene3dGpuMesh *shotMeshOrderedAs(Scene3dGpu *gpu,
-                                         const Scene3dMesh *mesh,
-                                         Scene3dGpuMeshOrder *order,
-                                         Scene3dVramKind kind) {
-  Scene3dVramKind was = scene3dGpuVramUse(gpu, kind);
-  Scene3dGpuMesh *made = scene3dGpuMeshCreateOrdered(gpu, mesh, order);
   scene3dGpuVramUse(gpu, was);
   return made;
 }
@@ -981,268 +923,21 @@ static void shotDrawMaps(Scene3dGpuDraw *draw, const ShotTexture *maps) {
   draw->normalScale = maps != NULL ? maps->normalScale : 0.0f;
 }
 
-/* Whether the skin folder holds any file directly in its 3d folder, as the
- * game's skin source counts one (skinSourceHasFolder). */
-static bool shotSkinHolds3d(const char *folder) {
-  char path[1024];
-  char **names;
-  int count = 0, i;
-  bool any = false;
-  snprintf(path, sizeof path, "%s/3d", folder);
-  names = SDL_GlobDirectory(path, NULL, 0, &count);
-  for (i = 0; names != NULL && i < count && !any; i++) {
-    char file[1200];
-    SDL_PathInfo info;
-    snprintf(file, sizeof file, "%s/%s", path, names[i]);
-    any = SDL_GetPathInfo(file, &info) && info.type == SDL_PATHTYPE_FILE;
-  }
-  SDL_free(names);
-  return any;
-}
-
 /* The colours of --skin's world, from its skin.ini, or the built-in ones. */
 static Scene3dLook gLook;
 /* SCENE3D_ALIVE_* bits turned off whatever the skin says (--alive-off), to
  * draw a play without one of the world's small happenings. */
 static uint32_t gAliveOff;
 
-/* Reads the [Scene3d] and [Scene3dPalette] sections of the skin folder's
- * skin.ini into gLook, and gives the ground builder its ground colours and
- * its palette. */
-static void shotReadLook(const char *folder) {
-  char path[1024];
-  size_t len = 0;
-  SkinScene3d section;
-  SkinScene3dPalette palette;
-  SkinScene3dBuildings buildings;
-  SkinScene3dCover cover;
-  void *text;
-  int count;
-  snprintf(path, sizeof path, "%s/skin.ini", folder);
-  text = SDL_LoadFile(path, &len);
-  skinScene3dParseIni((const char *)text, text != NULL ? len : 0, &section);
-  skinScene3dPaletteParseIni((const char *)text, text != NULL ? len : 0,
-                             &palette);
-  skinScene3dBuildingsParseIni((const char *)text, text != NULL ? len : 0,
-                               &buildings);
-  skinScene3dCoverParseIni((const char *)text, text != NULL ? len : 0, &cover);
-  SDL_free(text);
-  scene3dLookFromSkin(&gLook, &section);
-  scene3dLookSetPalette(&gLook, &palette);
-  scene3dLookSetBuildings(&gLook, &buildings);
-  scene3dLookSetCover(&gLook, &cover);
-  scene3dGroundSetColours(scene3dLookGround(&gLook));
-  scene3dGroundSetPalette(scene3dLookPalette(&gLook));
-  scene3dModelSetPalette(scene3dLookPalette(&gLook));
-  scene3dEntitiesSetPalette(scene3dLookPalette(&gLook));
-  scene3dEntitiesSetLanding(gLook.landing);
-  scene3dEntitiesSetAliveOff(gLook.aliveOff | gAliveOff);
-  scene3dGroundSetBuildings(scene3dLookBuildings(&gLook));
-  scene3dGroundSetCover(scene3dLookCover(&gLook));
-  scene3dGroundSetTrees(gLook.trees, SCENE3D_TREE_VARIANTS);
-  if (skinScene3dCoverCount(&cover) > 0) {
-    printf("skin: %d entr%s from [Scene3dCover]\n",
-           skinScene3dCoverCount(&cover),
-           skinScene3dCoverCount(&cover) == 1 ? "y" : "ies");
-  }
-  if (skinScene3dBuildingsCount(&buildings) > 0) {
-    printf("skin: %d rule%s from [Scene3dBuildings]\n",
-           skinScene3dBuildingsCount(&buildings),
-           skinScene3dBuildingsCount(&buildings) == 1 ? "" : "s");
-  }
-  if (skinScene3dPaletteCount(&palette) > 0) {
-    printf("skin: %d palette entr%s from [Scene3dPalette]\n",
-           skinScene3dPaletteCount(&palette),
-           skinScene3dPaletteCount(&palette) == 1 ? "y" : "ies");
-  }
-  count = skinScene3dCount(&section);
-  if (text == NULL) {
-    printf("skin: no skin.ini: the built-in colours\n");
-  } else if (count == 0) {
-    printf("skin: skin.ini has no [Scene3d] keys: the built-in look\n");
-  } else {
-    printf("skin: %d key%s from skin.ini [Scene3d]\n", count,
-           count == 1 ? "" : "s");
-  }
-}
-
-/* The skin's provider: the file `name` under the folder. */
-/* How many files the skin has read, and the time spent reading them. */
-static int gSkinFetches = 0;
-static Uint64 gSkinFetchNs = 0;
-/* The frame of a play being drawn with --worst, or -1 before it; with
- * --worst every file read is named. */
-static int gPlayFrame = -1;
-static bool gNameReads = false;
 /* The skin's look is the miniature one, where the tanks and the wreck are
  * the fuller models (scene3dModelFullParam), as the game's view builds
  * them. */
 static bool gFullModels = false;
 
-static bool shotSkinFetchTimed(void *ctx, const char *name, uint8_t **data,
-                               size_t *size);
 
-static bool shotSkinFetch(void *ctx, const char *name, uint8_t **data,
-                          size_t *size) {
-  Uint64 began = SDL_GetTicksNS();
-  bool ok = shotSkinFetchTimed(ctx, name, data, size);
-  Uint64 took = SDL_GetTicksNS() - began;
-  if (ok) {
-    gSkinFetches++;
-    if (gNameReads) {
-      printf("skin: %s read at frame %d (%.2f ms)\n", name, gPlayFrame,
-             (double)took / 1.0e6);
-    }
-  }
-  gSkinFetchNs += took;
-  return ok;
-}
-
-static bool shotSkinFetchTimed(void *ctx, const char *name, uint8_t **data,
-                               size_t *size) {
-  char path[1024];
-  snprintf(path, sizeof path, "%s/%s", (const char *)ctx, name);
-  FILE *f = fopen(path, "rb");
-  if (f == NULL) {
-    return false;
-  }
-  /* One byte over the reader's limit is enough to have it refuse the file. */
-  uint8_t *bytes = malloc(SCENE3D_GLTF_READ_FILE_MAX + 1u);
-  size_t got = bytes != NULL
-                   ? fread(bytes, 1, SCENE3D_GLTF_READ_FILE_MAX + 1u, f)
-                   : 0;
-  bool ok = bytes != NULL && !ferror(f) && got > 0;
-  fclose(f);
-  if (!ok) {
-    free(bytes);
-    return false;
-  }
-  *data = bytes;
-  *size = got;
-  return true;
-}
-
-static void shotSkinUnused(void *ctx, const char *name, const char *reason) {
-  (void)ctx;
-  printf("skin: %s: its texture is not drawn: %s\n", name, reason);
-}
-
-static void shotSkinRemark(void *ctx, const char *name, const char *what) {
-  (void)ctx;
-  printf("skin: %s: %s\n", name, what);
-}
-
-static void shotSkinNote(void *ctx, const char *name, const char *reason) {
-  (void)ctx;
-  if (reason == NULL) {
-    printf("skin: %s used\n", name);
-  } else {
-    printf("skin: %s refused: %s\n", name, reason);
-  }
-}
-
-/* Hands the drawer --skin's images for painted ground, as the game's view
- * does, with how often each repeats, and tells the ground builder which
- * surfaces have one. With no --skin, the repeats alone, which draw
- * nothing. */
-static void shotGroundImages(Scene3dGpu *gpu) {
-  Scene3dSkinGround ground;
-  float repeat[SCENE3D_SURFACE_COUNT];
-  uint32_t surfaces = 0;
-  for (int i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
-    repeat[i] = scene3dLookRepeat(&gLook, i);
-  }
-  scene3dGpuSetGroundRepeats(gpu, repeat, SCENE3D_SURFACE_COUNT);
-  if (gSkin == NULL || !scene3dSkinGround(gSkin, &ground)) {
-    return;
-  }
-  if (ground.count > 0 &&
-      scene3dGpuSetGroundImages(gpu, ground.rgba, ground.count, ground.side,
-                                ground.layer, SCENE3D_SURFACE_COUNT)) {
-    for (int i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
-      if (ground.layer[i] >= 0) {
-        surfaces |= 1u << i;
-      }
-    }
-    printf("skin: %d ground image%s at %dx%d, %.1f MB on the GPU with their "
-           "smaller copies\n",
-           ground.count, ground.count == 1 ? "" : "s", ground.side,
-           ground.side,
-           (double)ground.count * ground.side * ground.side * 4.0 * 4.0 /
-               3.0 / (1024.0 * 1024.0));
-  }
-  scene3dSkinGroundFree(&ground);
-  scene3dGroundSetSurfaces(surfaces);
-  /* Where its swamp image shows water, for the swamp's bubbles, as the
-   * game's view reads it. */
-  {
-    uint8_t *water = NULL;
-    int side = 0;
-    if ((surfaces & (1u << SCENE3D_SURFACE_SWAMP)) != 0 &&
-        scene3dSkinSwampWater(gSkin, &water, &side)) {
-      printf("skin: swamp water mask at %dx%d\n", side, side);
-    }
-    scene3dEntitiesSetSwamp(surfaces, water, side,
-                            repeat[SCENE3D_SURFACE_SWAMP]);
-    free(water);
-  }
-  /* The skin's images for the marks in the sky. */
-  for (int mark = 0; mark < 2; mark++) {
-    Scene3dSkinSky sky;
-    if (scene3dSkinSkyImage(gSkin, mark, &sky) &&
-        scene3dGpuSetSkyImage(gpu, mark, sky.rgba, sky.side)) {
-      printf("skin: %s at %dx%d\n", scene3dSkinSkyName(mark), sky.side,
-             sky.side);
-    }
-    scene3dSkinSkyFree(&sky);
-  }
-}
-
-/* The triangles of the ground built so far, by what they are: painted
- * ground, rock, water, leaves, the crowns that stand in for leaves far off,
- * everything else, a deep forest's roof of leaves, and the small things on
- * the ground. */
-static uint32_t gBuiltParts[8];
-
-/* A chunk's models that come with a skin file's image, a mesh for each
- * image (scene3dGroundBuildChunkImages), drawn after the chunk with the
- * image's texture. */
-typedef struct ShotChunkImages {
-  int                count;
-  Scene3dGpuMesh    *mesh[SCENE3D_GROUND_IMAGES_MAX];
-  Scene3dGpuTexture *texture[SCENE3D_GROUND_IMAGES_MAX]; /* or NULL */
-  const ShotTexture *maps[SCENE3D_GROUND_IMAGES_MAX];    /* or NULL */
-  /* As the view keeps them: the image each was built for and the hash of
-     what it was uploaded from, where known. */
-  unsigned           image[SCENE3D_GROUND_IMAGES_MAX];
-  uint64_t           hash[SCENE3D_GROUND_IMAGES_MAX];
-  bool               hashKnown[SCENE3D_GROUND_IMAGES_MAX];
-} ShotChunkImages;
-
-/* Builds the ground's chunks: those built first, on this thread with its
- * kept models, and in a play those whose ground changed, on its threads as
- * the game's view builds them. */
-static Scene3dGroundBuilder *gGroundBuilder = NULL;
-/* The chimneys that smoke, as the map scene's ground was built. */
-static Scene3dChimneySmoke gShotChimneys;
-
-/* What the builder's threads work out for each mesh, as the view's do. */
-static void *shotPrepareMesh(void *ctx, const Scene3dMesh *mesh) {
-  (void)ctx;
-  return scene3dGpuMeshOrderMake(mesh);
-}
-
-static void shotUnprepareMesh(void *ctx, void *prepared) {
-  (void)ctx;
-  scene3dGpuMeshOrderFree((Scene3dGpuMeshOrder *)prepared);
-}
 
 typedef struct MapScene {
-  Scene3dGpuMesh    *chunk[SCENE3D_CHUNK_COUNT];
-  ShotChunkImages   *chunkImages[SCENE3D_CHUNK_COUNT]; /* NULL for none */
-  /* The hash of what each chunk was uploaded from, where known. */
-  uint64_t           chunkHash[SCENE3D_CHUNK_COUNT];
-  bool               chunkHashKnown[SCENE3D_CHUNK_COUNT];
+  Scene3dGpuMesh    *floor;
   Scene3dGpuMesh    *model[MAP_MODELS_MAX];
   float              modelMat[MAP_MODELS_MAX][16];
   uint32_t           modelFlags[MAP_MODELS_MAX]; /* SCENE3D_DRAW_* */
@@ -1253,146 +948,27 @@ typedef struct MapScene {
   float              modelSwell[MAP_MODELS_MAX][4];    /* Scene3dGpuDraw's */
   float              modelGun[MAP_MODELS_MAX][4];      /* Scene3dGpuDraw's */
   int                modelCount;
-  bool               modelsKept; /* the models are the play's table's
-                                    (playModel), not the scene's own */
-  Scene3dGpuTexture *atlasTex;
   uint32_t           triangles;
 } MapScene;
 
-static void mapSceneDropChunkImages(Scene3dGpu *gpu, MapScene *scene,
-                                    int index) {
-  ShotChunkImages *images = scene->chunkImages[index];
-  if (images == NULL) {
-    return;
-  }
-  for (int i = 0; i < images->count; i++) {
-    scene3dGpuMeshDestroy(gpu, images->mesh[i]);
-  }
-  free(images);
-  scene->chunkImages[index] = NULL;
-}
-
-/* Uploads what a chunk build put beside chunk `index`'s own mesh, in place
- * of what the chunk had. False only where memory ran out. */
-static bool mapSceneSetChunkImages(Scene3dGpu *gpu, MapScene *scene,
-                                   int index,
-                                   const Scene3dGroundImages *built) {
-  mapSceneDropChunkImages(gpu, scene, index);
-  if (built->count == 0) {
-    return true;
-  }
-  ShotChunkImages *images = calloc(1, sizeof *images);
-  if (images == NULL) {
-    return false;
-  }
-  scene->chunkImages[index] = images;
-  for (int i = 0; i < built->count; i++) {
-    Scene3dSkinImage image;
-    Scene3dGpuMesh *mesh = shotMeshAs(gpu, &built->mesh[i], SCENE3D_VRAM_GROUND);
-    if (mesh == NULL) {
-      return false;
-    }
-    images->mesh[images->count] = mesh;
-    images->image[images->count] = built->image[i];
-    images->hash[images->count] = scene3dGroundMeshHash(&built->mesh[i]);
-    images->hashKnown[images->count] = true;
-    images->maps[images->count] =
-        scene3dSkinImageOf(gSkin, built->image[i], &image)
-            ? shotTexture(gpu, &image)
-            : NULL;
-    images->texture[images->count] =
-        images->maps[images->count] != NULL
-            ? images->maps[images->count]->texture
-            : NULL;
-    images->count++;
-  }
-  return true;
-}
-
-/* Uploads what a chunk build put beside chunk `index`'s own mesh as the
- * game's view does (viewSetChunkImages): into the meshes the chunk has,
- * leaving one as it is where hash says it came out the same, with
- * prepared, NULL or one for each mesh, what was worked out for each upload.
- * False only where memory ran out. */
-static bool mapSceneUpdateChunkImages(Scene3dGpu *gpu, MapScene *scene,
-                                      int index,
-                                      const Scene3dGroundImages *built,
-                                      const uint64_t *hash, void **prepared) {
-  if (built->count == 0) {
-    mapSceneDropChunkImages(gpu, scene, index);
-    return true;
-  }
-  if (scene->chunkImages[index] == NULL) {
-    scene->chunkImages[index] = calloc(1, sizeof(ShotChunkImages));
-    if (scene->chunkImages[index] == NULL) {
-      return false;
-    }
-  }
-  ShotChunkImages *images = scene->chunkImages[index];
-  int kept = 0;
-  for (int i = 0; i < built->count; i++) {
-    Scene3dSkinImage image;
-    Scene3dGpuMesh *mesh = kept < images->count ? images->mesh[kept] : NULL;
-    Scene3dGpuMeshOrder *order =
-        prepared != NULL ? (Scene3dGpuMeshOrder *)prepared[i] : NULL;
-    if (prepared != NULL) {
-      prepared[i] = NULL;
-    }
-    if (mesh != NULL && hash != NULL && images->hashKnown[kept] &&
-        images->hash[kept] == hash[i] &&
-        images->image[kept] == built->image[i]) {
-      scene3dGpuMeshOrderFree(order);
-    } else if (mesh == NULL) {
-      mesh = shotMeshOrderedAs(gpu, &built->mesh[i], order, SCENE3D_VRAM_GROUND);
-    } else if (!scene3dGpuMeshUpdateOrdered(gpu, mesh, &built->mesh[i],
-                                            order)) {
-      images->hashKnown[kept] = false;
-      continue;
-    }
-    if (mesh == NULL) {
-      continue;
-    }
-    images->mesh[kept] = mesh;
-    images->image[kept] = built->image[i];
-    images->hashKnown[kept] = hash != NULL;
-    images->hash[kept] = hash != NULL ? hash[i] : 0;
-    images->maps[kept] = scene3dSkinImageOf(gSkin, built->image[i], &image)
-                             ? shotTexture(gpu, &image)
-                             : NULL;
-    images->texture[kept] =
-        images->maps[kept] != NULL ? images->maps[kept]->texture : NULL;
-    kept++;
-  }
-  for (int i = kept; i < images->count; i++) {
-    scene3dGpuMeshDestroy(gpu, images->mesh[i]);
-  }
-  images->count = kept;
-  return true;
-}
-
 static void mapSceneFree(Scene3dGpu *gpu, MapScene *scene) {
-  for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
-    scene3dGpuMeshDestroy(gpu, scene->chunk[i]);
-    mapSceneDropChunkImages(gpu, scene, i);
-  }
-  for (int i = 0; i < scene->modelCount && !scene->modelsKept; i++) {
+  scene3dGpuMeshDestroy(gpu, scene->floor);
+  for (int i = 0; i < scene->modelCount; i++) {
     scene3dGpuMeshDestroy(gpu, scene->model[i]);
   }
-  scene3dGpuTextureDestroy(gpu, scene->atlasTex);
   memset(scene, 0, sizeof *scene);
 }
 
-/* --game-own-colour: the player's own tank, on land or on its boat, and
- * the pennant on its aerial in the colour the game's view draws them in
- * (scene3dViewOwnColour), in place of the colour the entity builder gives
- * them; or with --own-colour, in that colour. */
-static bool gGameOwnColour = false;
+/* The player's own tank, on land or on its boat, and the pennant on its
+ * aerial in the colour the game's view draws them in (scene3dViewOwnColour),
+ * in place of the colour the entity builder gives them; or with
+ * --own-colour, in that colour. */
 static bool gOwnColourGiven = false;
 static uint8_t gOwnColour[4] = {0, 0, 0, 255};
 
 static const uint8_t *shotOwnColour(Scene3dModelKind kind,
                                     const uint8_t rgba[4]) {
-  if (gGameOwnColour && memcmp(rgba, kScene3dColourSelf, 4) == 0 &&
+  if (memcmp(rgba, kScene3dColourSelf, 4) == 0 &&
       (kind == SCENE3D_MODEL_TANK || kind == SCENE3D_MODEL_TANK_BOAT ||
        kind == SCENE3D_MODEL_AERIAL)) {
     return gOwnColourGiven ? gOwnColour : scene3dViewOwnColour();
@@ -1408,8 +984,6 @@ static const uint8_t *shotOwnColour(Scene3dModelKind kind,
  * the size the game's tank label has it, laid on the flag's backing
  * (scene3dTankPictureCompose). */
 static char gTankPictureCode[MAX_TANKS][8];
-static Scene3dGpuTexture *gTankPicture[MAX_TANKS];
-static bool gTankPictureTried[MAX_TANKS];
 
 static bool shotTankPicturesParse(const char *list) {
   int n = 0;
@@ -1456,9 +1030,10 @@ static bool shotRasterizeSvg(const char *name, int w, int h, uint8_t *rgba) {
   return rast != NULL;
 }
 
-/* The picture player playerNum's tank flies, on the GPU, or NULL for the
- * pennant. */
-static Scene3dGpuTexture *shotTankPicture(Scene3dGpu *gpu, int playerNum) {
+/* The picture player playerNum's tank flies, SCENE3D_TANK_PICTURE_W by _H
+ * pixels of R, G, B, A, or NULL for the pennant. The same buffer each
+ * call. */
+static const uint8_t *shotTankPictureRgba(int playerNum) {
   static uint8_t drawn[SCENE3D_TANK_PICTURE_W * SCENE3D_TANK_PICTURE_H * 4];
   static uint8_t picture[SCENE3D_TANK_PICTURE_W * SCENE3D_TANK_PICTURE_H * 4];
   static const uint8_t backing[3] = {SCENE3D_PAL_TANK_FLAG_BACKING};
@@ -1469,8 +1044,6 @@ static Scene3dGpuTexture *shotTankPicture(Scene3dGpu *gpu, int playerNum) {
       gTankPictureCode[playerNum][0] == '\0') {
     return NULL;
   }
-  if (gTankPictureTried[playerNum]) return gTankPicture[playerNum];
-  gTankPictureTried[playerNum] = true;
   const char *code = gTankPictureCode[playerNum];
   bool made = false;
   if (strcmp(code, "bot+") == 0 || strcmp(code, "bot-") == 0) {
@@ -1496,19 +1069,7 @@ static Scene3dGpuTexture *shotTankPicture(Scene3dGpu *gpu, int playerNum) {
            "the pennant\n", playerNum, code);
     return NULL;
   }
-  Scene3dVramKind vramWas = scene3dGpuVramUse(gpu, SCENE3D_VRAM_SKIN);
-  gTankPicture[playerNum] = scene3dGpuTextureCreateModel(
-      gpu, picture, SCENE3D_TANK_PICTURE_W, SCENE3D_TANK_PICTURE_H);
-  scene3dGpuVramUse(gpu, vramWas);
-  return gTankPicture[playerNum];
-}
-
-static void shotTankPicturesFree(Scene3dGpu *gpu) {
-  for (int i = 0; i < MAX_TANKS; i++) {
-    scene3dGpuTextureDestroy(gpu, gTankPicture[i]);
-    gTankPicture[i] = NULL;
-    gTankPictureTried[i] = false;
-  }
+  return picture;
 }
 
 /* Builds and uploads one model, placed by a model matrix. trackLinks is a
@@ -1574,531 +1135,123 @@ static bool mapSceneAddModel(Scene3dGpu *gpu, MapScene *scene,
   return mapSceneAddModelAt(gpu, scene, kind, param, rgba, mat, NULL);
 }
 
-/* One placement from the entity builder, lean and all. */
-static bool mapSceneAddPlacement(Scene3dGpu *gpu, MapScene *scene,
-                                 const Scene3dPlacement *p) {
-  float mat[16];
-  Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES + 1];
-  int pieces = scene3dEntityAerial(p, aerial);
-  Scene3dGpuTexture *picture =
-      pieces > 0 ? shotTankPicture(gpu, p->playerNum) : NULL;
-  if (picture != NULL) {
-    scene3dEntityAerialFlag(aerial, &aerial[pieces]);
-    pieces++;
-  }
-  scene3dEntityModelMatrix(p, mat);
-  if (!mapSceneAddModelAt(gpu, scene, (Scene3dModelKind)p->kind, p->param,
-                          p->rgba, mat, p->trackLinks)) {
-    return false;
-  }
-  memcpy(scene->modelSwell[scene->modelCount - 1], p->swell, sizeof p->swell);
-  scene->modelGun[scene->modelCount - 1][0] = p->gun;
-  for (int k = 0; k < pieces; k++) {
-    if (!mapSceneAddModelAt(gpu, scene, SCENE3D_MODEL_AERIAL, aerial[k].param,
-                            aerial[k].rgba, aerial[k].model, NULL)) {
-      return false;
-    }
-    if (k == SCENE3D_AERIAL_PIECES) {
-      scene->modelTex[scene->modelCount - 1] = picture;
-      scene->modelMaps[scene->modelCount - 1] = NULL;
-    }
-  }
-  return true;
-}
 
-/* The models a play draws, kept by kind, param and colour as the game's view
- * keeps them (VIEW_MAX_MODELS there), so that a model is built and uploaded
- * the first time it is drawn and not again. */
-#define PLAY_MODELS_MAX 1024
-typedef struct PlayModel {
-  uint8_t            kind, param;
-  uint8_t            rgba[4];
-  Scene3dGpuMesh    *mesh;
-  const ShotTexture *maps;
-  float              advance[2][2];
-  float              gunPivot[2]; /* Scene3dGpuDraw.gun's height and z */
-} PlayModel;
-static PlayModel gPlayModels[PLAY_MODELS_MAX];
-static int gPlayModelCount = 0;
-
-/* What the models of a play cost in the frame being drawn. */
-typedef struct PlayCost {
-  int    built;    /* models built and uploaded */
-  Uint64 buildNs;  /* building their meshes, skin files read and decoded */
-  Uint64 meshNs;   /* making their GPU buffers and uploading them */
-  Uint64 imageNs;  /* making the GPU textures of their images */
-} PlayCost;
-static PlayCost gPlayCost;
-
-static const PlayModel *playModel(Scene3dGpu *gpu, uint8_t kind, uint8_t param,
-                                  const uint8_t rgba[4]) {
-  rgba = shotOwnColour((Scene3dModelKind)kind, rgba);
-  param = (uint8_t)scene3dModelFullParam((Scene3dModelKind)kind, param,
-                                         gFullModels);
-  for (int i = 0; i < gPlayModelCount; i++) {
-    const PlayModel *m = &gPlayModels[i];
-    if (m->kind == kind && m->param == param && memcmp(m->rgba, rgba, 4) == 0) {
-      return m;
-    }
-  }
-  if (gPlayModelCount >= PLAY_MODELS_MAX) {
-    return NULL;
-  }
-  Scene3dMesh mesh;
-  Scene3dSkinImage image;
-  Uint64 began = SDL_GetTicksNS();
-  scene3dMeshInit(&mesh);
-  if (scene3dSkinBuildImage(gSkin, &mesh, (Scene3dModelKind)kind, param, rgba,
-                            &image) == SCENE3D_SKIN_FAILED) {
-    scene3dMeshFree(&mesh);
-    return NULL;
-  }
-  Uint64 built = SDL_GetTicksNS();
-  if (gNameReads && gPlayFrame > 0 &&
-      (kind == SCENE3D_MODEL_SHELL || kind == SCENE3D_MODEL_EXPLOSION ||
-       kind == SCENE3D_MODEL_PUFF || kind == SCENE3D_MODEL_MUZZLE_FLASH ||
-       kind == SCENE3D_MODEL_SPLASH || kind == SCENE3D_MODEL_FLAME ||
-       kind == SCENE3D_MODEL_DEBRIS || kind == SCENE3D_MODEL_RIPPLE ||
-       kind == SCENE3D_MODEL_WRECK || kind == SCENE3D_MODEL_SPARKS ||
-       (kind == SCENE3D_MODEL_TREE && param >= SCENE3D_TREE_FELLED) ||
-       /* and in the miniature look what is built ahead with the fuller
-          tanks */
-       (gFullModels && (kind == SCENE3D_MODEL_BUILDER ||
-                        kind == SCENE3D_MODEL_BUILDER_CHUTE ||
-                        kind == SCENE3D_MODEL_BOAT)))) {
-    printf("timing: an effect's model (kind %d, param %d, colour %d,%d,%d,%d) "
-           "built at frame %d\n",
-           kind, param, rgba[0], rgba[1], rgba[2], rgba[3], gPlayFrame);
-  }
-  const ShotTexture *maps = image.id != 0 ? shotTexture(gpu, &image) : NULL;
-  Uint64 imaged = SDL_GetTicksNS();
-  Scene3dGpuMesh *gpuMesh = shotMeshAs(gpu, &mesh, SCENE3D_VRAM_MODELS);
-  Uint64 sent = SDL_GetTicksNS();
-  gPlayCost.built++;
-  gPlayCost.buildNs += built - began;
-  gPlayCost.imageNs += imaged - built;
-  gPlayCost.meshNs += sent - imaged;
-  if (gpuMesh == NULL) {
-    scene3dMeshFree(&mesh);
-    return NULL;
-  }
-  PlayModel *m = &gPlayModels[gPlayModelCount++];
-  memset(m, 0, sizeof *m);
-  m->kind = kind;
-  m->param = param;
-  memcpy(m->rgba, rgba, 4);
-  m->mesh = gpuMesh;
-  m->maps = maps;
-  if (maps != NULL && maps->texture != NULL) {
-    scene3dGltfTrackAdvance(&mesh, m->advance);
-  }
-  if (scene3dMeshGunPivot(&mesh, &m->gunPivot[0], &m->gunPivot[1])) {
-    m->gunPivot[1] = -m->gunPivot[1];
-  }
-  scene3dMeshFree(&mesh);
-  return m;
-}
-
-static void playModelsFree(Scene3dGpu *gpu) {
-  for (int i = 0; i < gPlayModelCount; i++) {
-    scene3dGpuMeshDestroy(gpu, gPlayModels[i].mesh);
-  }
-  gPlayModelCount = 0;
-}
-
-/* One model from the play's table, placed by a model matrix. */
-static bool mapSceneAddKept(MapScene *scene, const PlayModel *pm,
-                            const float mat[16], const double *trackLinks) {
-  if (scene->modelCount >= MAP_MODELS_MAX) {
-    return false;
-  }
-  int i = scene->modelCount++;
-  scene->model[i] = pm->mesh;
-  memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
-  scene->modelFlags[i] = 0;
-  scene->modelMaps[i] = pm->maps;
-  scene->modelTex[i] = pm->maps != NULL ? pm->maps->texture : NULL;
-  memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
-  memset(scene->modelSwell[i], 0, sizeof scene->modelSwell[i]);
-  memset(scene->modelGun[i], 0, sizeof scene->modelGun[i]);
-  scene->modelGun[i][1] = pm->gunPivot[0];
-  scene->modelGun[i][2] = pm->gunPivot[1];
-  if (scene->modelTex[i] != NULL) {
-    for (int side = 0; side < 2; side++) {
-      scene3dTrackShift(pm->advance[side],
-                        trackLinks != NULL ? trackLinks[side] : 0.0,
-                        scene->modelTrack[i][side]);
-      scene->modelTrack[i][side][2] = pm->advance[side][0];
-      scene->modelTrack[i][side][3] = pm->advance[side][1];
-    }
-  }
-  return true;
-}
-
-/* mapSceneAddPlacement through the play's table of models. A model the
- * table has no room for is left out, as the view leaves it out. */
-static bool mapSceneAddPlacementKept(Scene3dGpu *gpu, MapScene *scene,
-                                     const Scene3dPlacement *p) {
-  float mat[16];
-  Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES + 1];
-  int pieces = scene3dEntityAerial(p, aerial);
-  Scene3dGpuTexture *picture =
-      pieces > 0 ? shotTankPicture(gpu, p->playerNum) : NULL;
-  if (picture != NULL) {
-    scene3dEntityAerialFlag(aerial, &aerial[pieces]);
-    pieces++;
-  }
-  const PlayModel *pm = playModel(gpu, p->kind, p->param, p->rgba);
-  scene3dEntityModelMatrix(p, mat);
-  if (pm != NULL) {
-    if (!mapSceneAddKept(scene, pm, mat, p->trackLinks)) {
-      return false;
-    }
-    memcpy(scene->modelSwell[scene->modelCount - 1], p->swell,
-           sizeof p->swell);
-    scene->modelGun[scene->modelCount - 1][0] = p->gun;
-  }
-  for (int k = 0; k < pieces; k++) {
-    pm = playModel(gpu, SCENE3D_MODEL_AERIAL, (uint8_t)aerial[k].param,
-                   aerial[k].rgba);
-    if (pm != NULL && !mapSceneAddKept(scene, pm, aerial[k].model, NULL)) {
-      return false;
-    }
-    if (pm != NULL && k == SCENE3D_AERIAL_PIECES) {
-      scene->modelTex[scene->modelCount - 1] = picture;
-      scene->modelMaps[scene->modelCount - 1] = NULL;
-    }
-  }
-  return true;
-}
 
 static void playPlace(BYTE *mx, BYTE *my, BYTE *wx, BYTE *wy, float x,
                       float z);
 
-/* The tanks, builders, shells and explosions that stand on the sample map,
- * through the same placement code the game uses. */
-static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
-                                      const OverviewMap *om, uint8_t heading,
-                                      int focusX, int focusY,
-                                      const float *enemy, int enemyAngle,
-                                      bool enemyBoat) {
-  static struct screenLgmObj walker, chute;
-  static struct screenBulletsObj shell, fired, bangs[4];
-  static screenTanks tanks;
-  screenLgm lgms = &walker;
-  screenBullets bullets = &shell;
-  Scene3dPlacement placed[96];
+/* The tanks, builders, shells and explosions that stand on the sample map.
+ * They drive up to where they stand over SAMPLE_STEPS steps of
+ * SAMPLE_STEP_TIME seconds, which leaves their dust and wake in the air; the
+ * smoke of the dying explosion and of the damaged pillboxes has the same
+ * time to rise. */
+#define SAMPLE_STEPS     24
+#define SAMPLE_STEP_TIME 0.05f
+typedef struct SampleLists {
+  struct screenLgmObj     walker, chute;
+  struct screenBulletsObj shell, fired, bangs[4];
+  screenTanks             tanks; /* where they stand at the end */
+  screenTanks             moved; /* where they are at the step asked for */
+  screenLgm               lgms;
+  screenBullets           bullets;
+} SampleLists;
 
-  memset(&tanks, 0, sizeof tanks);
-  tanks.numTanksScreen = 5;
-  tanks.pos[0].mx = (BYTE)focusX;
-  tanks.pos[0].my = (BYTE)focusY;
-  tanks.pos[0].angle = heading;
-  tanks.pos[0].frame = TANK_SELF_2;
-  tanks.pos[1].mx = 42;
-  tanks.pos[1].my = 34;
-  tanks.pos[1].wx = 100;
-  tanks.pos[1].angle = 150;
-  tanks.pos[1].frame = TANK_EVIL_9;
-  tanks.pos[2].mx = 47;
-  tanks.pos[2].my = 37;
-  tanks.pos[2].wx = 128;
-  tanks.pos[2].angle = 128;
-  tanks.pos[2].frame = TANK_GOODBOAT_8;
-  tanks.pos[3].mx = 38;
-  tanks.pos[3].my = 41;
-  tanks.pos[3].wy = 128;
-  tanks.pos[3].angle = 64;
-  tanks.pos[3].frame = 32 + 4; /* an ally heading east */
+static void sampleListsMake(SampleLists *s, uint8_t heading, int focusX,
+                            int focusY, const float *enemy, int enemyAngle,
+                            bool enemyBoat) {
+  screenTanks *tanks = &s->tanks;
+  memset(s, 0, sizeof *s);
+  tanks->numTanksScreen = 5;
+  tanks->pos[0].mx = (BYTE)focusX;
+  tanks->pos[0].my = (BYTE)focusY;
+  tanks->pos[0].angle = heading;
+  tanks->pos[0].frame = TANK_SELF_2;
+  tanks->pos[1].mx = 42;
+  tanks->pos[1].my = 34;
+  tanks->pos[1].wx = 100;
+  tanks->pos[1].angle = 150;
+  tanks->pos[1].frame = TANK_EVIL_9;
+  tanks->pos[2].mx = 47;
+  tanks->pos[2].my = 37;
+  tanks->pos[2].wx = 128;
+  tanks->pos[2].angle = 128;
+  tanks->pos[2].frame = TANK_GOODBOAT_8;
+  tanks->pos[3].mx = 38;
+  tanks->pos[3].my = 41;
+  tanks->pos[3].wy = 128;
+  tanks->pos[3].angle = 64;
+  tanks->pos[3].frame = 32 + 4; /* an ally heading east */
   for (int i = 0; i < 5; i++) {
-    tanks.pos[i].playerNum = (BYTE)i;
+    tanks->pos[i].playerNum = (BYTE)i;
   }
-  tanks.pos[4].mx = 29;
-  tanks.pos[4].my = 46;
-  tanks.pos[4].angle = 200;
-  tanks.pos[4].frame = TANK_EVIL_9; /* an enemy in the forest */
+  tanks->pos[4].mx = 29;
+  tanks->pos[4].my = 46;
+  tanks->pos[4].angle = 200;
+  tanks->pos[4].frame = TANK_EVIL_9; /* an enemy in the forest */
   if (enemy != NULL) {
     /* One more, where the caller puts it: by its middle. */
-    playPlace(&tanks.pos[5].mx, &tanks.pos[5].my, &tanks.pos[5].wx,
-              &tanks.pos[5].wy, enemy[0] - 0.5f, enemy[1] - 0.5f);
-    tanks.pos[5].angle = (BYTE)enemyAngle;
-    tanks.pos[5].frame =
+    playPlace(&tanks->pos[5].mx, &tanks->pos[5].my, &tanks->pos[5].wx,
+              &tanks->pos[5].wy, enemy[0] - 0.5f, enemy[1] - 0.5f);
+    tanks->pos[5].angle = (BYTE)enemyAngle;
+    tanks->pos[5].frame =
         (BYTE)(enemyBoat ? TANK_EVIL_9 + TANK_BOAT_ADD : TANK_EVIL_9);
-    tanks.pos[5].playerNum = 5;
-    tanks.numTanksScreen = 6;
+    tanks->pos[5].playerNum = 5;
+    tanks->numTanksScreen = 6;
   }
 
-  memset(&walker, 0, sizeof walker);
-  memset(&chute, 0, sizeof chute);
-  walker.mx = 41;
-  walker.my = 38;
-  walker.wx = 120;
-  walker.frame = LGM0;
-  walker.next = &chute;
-  chute.mx = 38;
-  chute.my = 38;
-  chute.frame = LGM3;
+  s->walker.mx = 41;
+  s->walker.my = 38;
+  s->walker.wx = 120;
+  s->walker.frame = LGM0;
+  s->walker.next = &s->chute;
+  s->chute.mx = 38;
+  s->chute.my = 38;
+  s->chute.frame = LGM3;
 
-  memset(&shell, 0, sizeof shell);
-  memset(bangs, 0, sizeof bangs);
-  shell.mx = 41;
-  shell.my = 39;
-  shell.wx = 200;
-  shell.frame = SHELL_DIR2;
-  shell.next = &fired;
+  s->shell.mx = 41;
+  s->shell.my = 39;
+  s->shell.wx = 200;
+  s->shell.frame = SHELL_DIR2;
+  s->shell.next = &s->fired;
   /* One the ally has just fired, for the flash at its muzzle. */
-  memset(&fired, 0, sizeof fired);
-  fired.mx = 39;
-  fired.my = 42;
-  fired.wx = 60;
-  fired.frame = SHELL_DIR4;
-  fired.next = &bangs[0];
+  s->fired.mx = 39;
+  s->fired.my = 42;
+  s->fired.wx = 60;
+  s->fired.frame = SHELL_DIR4;
+  s->fired.next = &s->bangs[0];
   for (int i = 0; i < 4; i++) {
     static const BYTE kFrame[4] = {SHELL_EXPLOSION1, SHELL_EXPLOSION4,
                                    SHELL_EXPLOSION8, SHELL_EXPLOSION4};
-    bangs[i].mx = (BYTE)(38 + i * 2);
-    bangs[i].my = 35;
-    bangs[i].frame = kFrame[i];
-    bangs[i].next = i < 3 ? &bangs[i + 1] : NULL;
+    s->bangs[i].mx = (BYTE)(38 + i * 2);
+    s->bangs[i].my = 35;
+    s->bangs[i].frame = kFrame[i];
+    s->bangs[i].next = i < 3 ? &s->bangs[i + 1] : NULL;
   }
   /* The last is over the river: a splash. */
-  bangs[3].mx = 47;
-  bangs[3].my = 32;
-
-  /* The tanks drive up to where they stand over a second or so, which
-   * leaves their dust and wake in the air; the smoke of the dying explosion
-   * and of the damaged pillboxes has the same time to rise. */
-  int count = 0;
-  const int steps = 24;
-  for (int step = steps; step >= 0; step--) {
-    screenTanks moved = tanks;
-    for (int i = 0; i < moved.numTanksScreen; i++) {
-      float back = (float)step * 0.07f;
-      float heading = scene3dEntityHeadingFromAngle(moved.pos[i].angle);
-      float x = (float)moved.pos[i].mx + (float)moved.pos[i].wx / 256.0f -
-                sinf(heading) * back;
-      float z = (float)moved.pos[i].my + (float)moved.pos[i].wy / 256.0f +
-                cosf(heading) * back;
-      moved.pos[i].mx = (BYTE)floorf(x);
-      moved.pos[i].my = (BYTE)floorf(z);
-      moved.pos[i].wx = (BYTE)((x - floorf(x)) * 256.0f);
-      moved.pos[i].wy = (BYTE)((z - floorf(z)) * 256.0f);
-    }
-    /* The ally's shell is new in the last steps: a flash is drawn only for
-     * a shell that was not there the build before. */
-    shell.next = step <= 1 ? &fired : &bangs[0];
-    scene3dEntitiesAdvance(0.05f);
-    count = scene3dEntitiesBuild(placed, 96, &moved, &lgms, &bullets, om,
-                                 gHeights);
-  }
-  for (int i = 0; i < count && i < 96; i++) {
-    if (!mapSceneAddPlacement(gpu, scene, &placed[i])) {
-      return false;
-    }
-  }
-  return true;
+  s->bangs[3].mx = 47;
+  s->bangs[3].my = 32;
+  s->lgms = &s->walker;
+  s->bullets = &s->shell;
 }
 
-/* The followed tank of a map file's picture, standing at the focus, through
- * the placement code the game uses. */
-static bool mapSceneAddMapTank(Scene3dGpu *gpu, MapScene *scene,
-                               const OverviewMap *om, const ShotMap *map,
-                               uint8_t heading) {
-  static screenTanks tanks;
-  Scene3dPlacement placed[64];
-  memset(&tanks, 0, sizeof tanks);
-  tanks.numTanksScreen = 1;
-  tanks.pos[0].mx = (BYTE)map->focusX;
-  tanks.pos[0].my = (BYTE)map->focusY;
-  tanks.pos[0].angle = heading;
-  tanks.pos[0].frame = TANK_SELF_2;
-  int count = scene3dEntitiesBuild(placed, 64, &tanks, NULL, NULL, om, gHeights);
-  for (int i = 0; i < count && i < 64; i++) {
-    if (!mapSceneAddPlacement(gpu, scene, &placed[i])) {
-      return false;
-    }
+/* The lists `step` steps before the end, SAMPLE_STEPS down to 0. */
+static void sampleListsAt(SampleLists *s, int step) {
+  s->moved = s->tanks;
+  for (int i = 0; i < s->moved.numTanksScreen; i++) {
+    float back = (float)step * 0.07f;
+    float heading = scene3dEntityHeadingFromAngle(s->moved.pos[i].angle);
+    float x = (float)s->moved.pos[i].mx + (float)s->moved.pos[i].wx / 256.0f -
+              sinf(heading) * back;
+    float z = (float)s->moved.pos[i].my + (float)s->moved.pos[i].wy / 256.0f +
+              cosf(heading) * back;
+    s->moved.pos[i].mx = (BYTE)floorf(x);
+    s->moved.pos[i].my = (BYTE)floorf(z);
+    s->moved.pos[i].wx = (BYTE)((x - floorf(x)) * 256.0f);
+    s->moved.pos[i].wy = (BYTE)((z - floorf(z)) * 256.0f);
   }
-  return true;
-}
-
-/* A beam over each base within reach of the focus, as the game's view draws
- * it (viewDrawBeams in scene3d_view.c): its strength by the distance and the
- * slide, its colour the base model's, its foot at the top of the flagpole. */
-static bool mapSceneAddBeams(Scene3dGpu *gpu, MapScene *scene,
-                             const OverviewMap *om, float focusX,
-                             float focusZ, float slide) {
-  for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
-    for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
-      uint8_t rgba[4];
-      if (!scene3dGroundBaseColour(om->tile[x][y], rgba)) {
-        continue;
-      }
-      float dx = (float)x + 0.5f - focusX, dz = (float)y + 0.5f - focusZ;
-      int step = scene3dBeamStep(
-          scene3dBeamStrength(sqrtf(dx * dx + dz * dz), slide));
-      if (step == 0 || scene->modelCount >= MAP_MODELS_MAX) {
-        continue;
-      }
-      float px = (float)x + 0.5f;
-      float pz = (float)y + 0.5f;
-      float mat[16];
-      scene3dMatModel(mat, px,
-                      scene3dGroundHeightAt(gHeights, px, pz) +
-                          gLook.points.beamFoot,
-                      pz, 0.0f, 1.0f);
-      Scene3dMesh mesh;
-      scene3dMeshInit(&mesh);
-      bool ok = scene3dModelBeam(&mesh, rgba,
-                                 (float)step / (float)SCENE3D_BEAM_STEPS);
-      if (ok) {
-        int i = scene->modelCount;
-        scene->model[i] = shotMeshAs(gpu, &mesh, SCENE3D_VRAM_MODELS);
-        memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
-        scene->modelFlags[i] = SCENE3D_DRAW_TWO_SIDED | SCENE3D_DRAW_NO_SHADOW;
-        scene->modelTex[i] = NULL;
-        scene->modelMaps[i] = NULL;
-        memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
-        memset(scene->modelSwell[i], 0, sizeof scene->modelSwell[i]);
-        memset(scene->modelGun[i], 0, sizeof scene->modelGun[i]);
-        ok = scene->model[i] != NULL;
-        if (ok) {
-          scene->modelCount++;
-          scene->triangles += mesh.indexCount / 3;
-        }
-      }
-      scene3dMeshFree(&mesh);
-      if (!ok) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-/* Adds a mesh's triangles to gBuiltParts by what they are. */
-static void countBuiltParts(const Scene3dMesh *m) {
-  for (uint32_t t = 0; t + 2 < m->indexCount; t += 3) {
-    const Scene3dVertex *a = &m->verts[m->indices[t]];
-    const Scene3dVertex *b = &m->verts[m->indices[t + 1]];
-    const Scene3dVertex *c = &m->verts[m->indices[t + 2]];
-    bool named = SCENE3D_VERTEX_NAMED(a);
-    int part = 5;
-    if (a->rgba[3] < 255 || b->rgba[3] < 255 || c->rgba[3] < 255) {
-      part = 2;
-    } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
-                            SCENE3D_MATERIAL_LEAVES) {
-      part = 3;
-    } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
-                            SCENE3D_MATERIAL_LEAVES_FAR) {
-      part = 4;
-    } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
-                            SCENE3D_MATERIAL_CANOPY) {
-      part = 6;
-    } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
-                            SCENE3D_MATERIAL_TUFT) {
-      part = 7;
-    } else if (named && a->tag[0] == SCENE3D_MATERIAL_ROCK) {
-      part = 1;
-    } else if (named && (a->tag[0] == SCENE3D_MATERIAL_GROUND ||
-                         a->tag[0] == SCENE3D_MATERIAL_SWAMP ||
-                         a->tag[0] == SCENE3D_MATERIAL_PLAIN)) {
-      part = 0;
-    }
-    gBuiltParts[part]++;
-  }
-}
-
-/* Builds the ground chunks round the focus and uploads them. */
-static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
-                                const OverviewMap *om,
-                                const Scene3dAtlas *atlas) {
-  Scene3dMesh mesh;
-  Scene3dGroundImages images;
-  scene3dMeshInit(&mesh);
-  scene3dGroundImagesInit(&images);
-  bool ok = true;
-  Uint64 building = 0, uploading = 0;
-  uint64_t vertices = 0;
-  int built = 0, imageMeshes = 0;
-  scene3dChimneySmokeReset(&gShotChimneys);
-  for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS && ok; cy++) {
-    for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS && ok; cx++) {
-      Uint64 began = SDL_GetTicksNS();
-      ok = scene3dGroundBuilderBuildNow(
-          gGroundBuilder, NULL, &mesh, &images, om, atlas, gHeights, cx, cy,
-          atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
-                        : SCENE3D_GROUND_STYLE_PAINTED);
-      building += SDL_GetTicksNS() - began;
-      built += mesh.indexCount > 0 ? 1 : 0;
-      if (ok && mesh.indexCount > 0) {
-        int i = SCENE3D_CHUNK_INDEX(cx, cy);
-        Uint64 sent = SDL_GetTicksNS();
-        scene->chunk[i] = shotMeshAs(gpu, &mesh, SCENE3D_VRAM_GROUND);
-        scene->chunkHash[i] = scene3dGroundMeshHash(&mesh);
-        scene->chunkHashKnown[i] = scene->chunk[i] != NULL;
-        ok = scene->chunk[i] != NULL &&
-             mapSceneSetChunkImages(gpu, scene, i, &images);
-        scene3dChimneySmokeSetChunk(&gShotChimneys, i,
-                                    (const float (*)[3])images.smoke,
-                                    images.smokeCount);
-        uploading += SDL_GetTicksNS() - sent;
-        vertices += mesh.vertCount;
-        scene->triangles += mesh.indexCount / 3;
-        for (int k = 0; k < images.count; k++) {
-          vertices += images.mesh[k].vertCount;
-          scene->triangles += images.mesh[k].indexCount / 3;
-          countBuiltParts(&images.mesh[k]);
-          imageMeshes++;
-        }
-        countBuiltParts(&mesh);
-        if (gChunkStats) {
-          /* What the chunk is made of, beside what it costs. */
-          int forest = 0, walls = 0, water = 0;
-          for (int x = cx * 16; x < cx * 16 + 16; x++) {
-            for (int y = cy * 16; y < cy * 16 + 16; y++) {
-              switch (scene3dGroundKindOfTile(om->tile[x][y])) {
-                case SCENE3D_GROUND_FOREST: forest++; break;
-                case SCENE3D_GROUND_BUILDING:
-                case SCENE3D_GROUND_HALF_BUILDING: walls++; break;
-                case SCENE3D_GROUND_RIVER:
-                case SCENE3D_GROUND_DEEP_SEA: water++; break;
-                default: break;
-              }
-            }
-          }
-          printf("chunk %2d,%2d: %6u triangles %6u vertices; %3d forest "
-                 "%3d wall %3d water squares\n",
-                 cx, cy, (unsigned)(mesh.indexCount / 3),
-                 (unsigned)mesh.vertCount, forest, walls, water);
-        }
-      }
-    }
-  }
-  if (built > 0) {
-    printf("ground: %d chunks built in %.1f ms, %.2f ms each\n", built,
-           (double)building / 1.0e6, (double)building / 1.0e6 / (double)built);
-    printf("ground: %llu vertices, %llu vertex bytes, uploaded in %.1f ms\n",
-           (unsigned long long)vertices,
-           (unsigned long long)(vertices * sizeof(Scene3dVertex)),
-           (double)uploading / 1.0e6);
-    {
-      size_t keptBytes = 0;
-      int kept = scene3dGroundBuilderModels(gGroundBuilder, &keptBytes);
-      printf("ground: the builder keeps %d models in %.2f MB\n", kept,
-             (double)keptBytes / 1048576.0);
-    }
-    printf("built: %u ground, %u rock, %u water, %u leaves, %u far crowns, "
-           "%u forest roof, %u ground detail, %u other triangles\n",
-           gBuiltParts[0], gBuiltParts[1], gBuiltParts[2], gBuiltParts[3],
-           gBuiltParts[4], gBuiltParts[6], gBuiltParts[7], gBuiltParts[5]);
-    if (imageMeshes > 0) {
-      printf("ground: %d meshes of models drawn with a skin's images\n",
-             imageMeshes);
-    }
-  }
-  scene3dMeshFree(&mesh);
-  scene3dGroundImagesFree(&images);
-  return ok;
+  /* The ally's shell is new in the last steps: a flash is drawn only for a
+   * shell that was not there the build before. */
+  s->shell.next = step <= 1 ? &s->fired : &s->bangs[0];
 }
 
 /* Every model in rows on a floor, each turned a little so that fronts and
@@ -2135,8 +1288,8 @@ static bool mapSceneBuildModelSheet(Scene3dGpu *gpu, MapScene *scene) {
   scene3dMeshInit(&floor);
   bool ok = scene3dMeshAddBox(&floor, lo, hi, kFloor, SCENE3D_FACE_UP);
   if (ok) {
-    scene->chunk[0] = shotMeshAs(gpu, &floor, SCENE3D_VRAM_GROUND);
-    ok = scene->chunk[0] != NULL;
+    scene->floor = shotMeshAs(gpu, &floor, SCENE3D_VRAM_GROUND);
+    ok = scene->floor != NULL;
   }
   scene3dMeshFree(&floor);
   for (int i = 0; ok && i < (int)SDL_arraysize(kModels); i++) {
@@ -2174,8 +1327,8 @@ static bool mapSceneBuildBirdSheet(Scene3dGpu *gpu, MapScene *scene) {
   scene3dMeshInit(&floor);
   ok = scene3dMeshAddBox(&floor, lo, hi, kFloor, SCENE3D_FACE_UP);
   if (ok) {
-    scene->chunk[0] = shotMeshAs(gpu, &floor, SCENE3D_VRAM_GROUND);
-    ok = scene->chunk[0] != NULL;
+    scene->floor = shotMeshAs(gpu, &floor, SCENE3D_VRAM_GROUND);
+    ok = scene->floor != NULL;
   }
   scene3dMeshFree(&floor);
   for (row = 0; ok && row < 2; row++) {
@@ -2208,8 +1361,8 @@ static bool mapSceneBuildEffectSheet(Scene3dGpu *gpu, MapScene *scene,
   scene3dMeshInit(&floor);
   bool ok = scene3dMeshAddBox(&floor, lo, hi, kFloor, SCENE3D_FACE_UP);
   if (ok) {
-    scene->chunk[0] = shotMeshAs(gpu, &floor, SCENE3D_VRAM_GROUND);
-    ok = scene->chunk[0] != NULL;
+    scene->floor = shotMeshAs(gpu, &floor, SCENE3D_VRAM_GROUND);
+    ok = scene->floor != NULL;
   }
   scene3dMeshFree(&floor);
   /* At ultra, the fuller shell and explosion the game draws there, with
@@ -2240,47 +1393,21 @@ static bool mapSceneBuildEffectSheet(Scene3dGpu *gpu, MapScene *scene,
   return ok;
 }
 
-/* How long the last mapSceneDraw spent in scene3dGpuFrameEnd. */
-static Uint64 gFrameEndNs = 0;
-
-/* The bases' flags the next frame drawn lowers (scene3dGpuSetFlagsDown):
- * set by the --capture play. */
-static float gFlagsDown[SCENE3D_FLAGS_DOWN][4];
-static int gFlagsDownCount = 0;
-
-/* --blackout: mapSceneDraw draws nothing of the world. */
-static bool gBlackout = false;
 
 static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                          const MapScene *scene, const Scene3dGpuFrame *frame) {
   if (!scene3dGpuFrameBegin(gpu, target, frame)) {
     return false;
   }
-  if (gFlagsDownCount > 0) {
-    scene3dGpuSetFlagsDown(gpu, (const float (*)[4])gFlagsDown,
-                           gFlagsDownCount);
-  }
   Scene3dGpuDraw draw;
   memset(&draw, 0, sizeof draw);
   matIdentity(draw.model);
-  for (int i = 0; i < SCENE3D_CHUNK_COUNT && !gBlackout; i++) {
-    if (scene->chunk[i] != NULL) {
-      const ShotChunkImages *images = scene->chunkImages[i];
-      draw.mesh = scene->chunk[i];
-      draw.texture = scene->atlasTex;
-      draw.flags = (gDrawLit ? SCENE3D_DRAW_LIT : 0) | SCENE3D_DRAW_GROUND;
-      scene3dGpuFrameDraw(gpu, &draw);
-      for (int k = 0; images != NULL && k < images->count; k++) {
-        draw.mesh = images->mesh[k];
-        draw.texture = images->texture[k];
-        shotDrawMaps(&draw, images->maps[k]);
-        scene3dGpuFrameDraw(gpu, &draw);
-      }
-      shotDrawMaps(&draw, NULL);
-    }
+  if (scene->floor != NULL) {
+    draw.mesh = scene->floor;
+    draw.flags = SCENE3D_DRAW_GROUND;
+    scene3dGpuFrameDraw(gpu, &draw);
   }
-  draw.texture = NULL;
-  for (int i = 0; i < scene->modelCount && !gBlackout; i++) {
+  for (int i = 0; i < scene->modelCount; i++) {
     draw.mesh = scene->model[i];
     memcpy(draw.model, scene->modelMat[i], sizeof draw.model);
     draw.flags = scene->modelFlags[i];
@@ -2291,10 +1418,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     memcpy(draw.gun, scene->modelGun[i], sizeof draw.gun);
     scene3dGpuFrameDraw(gpu, &draw);
   }
-  Uint64 began = SDL_GetTicksNS();
-  bool ok = scene3dGpuFrameEnd(gpu);
-  gFrameEndNs = SDL_GetTicksNS() - began;
-  return ok;
+  return scene3dGpuFrameEnd(gpu);
 }
 
 /* ---- options ---- */
@@ -2366,7 +1490,6 @@ typedef struct Options {
   bool        eyeGiven;   /* --eye replaces the rig's camera */
   bool        allLive;    /* no remembered ground */
   float       time;       /* the frame's clock, seconds */
-  bool        plain;      /* no shadows and no smaller copies of the tiles */
   uint32_t    quality;    /* SCENE3D_QUALITY_*; 0 leaves it to the drawer */
   /* The values the picture is drawn with: the quality's, with --detail's
      changes when it was given, when the frame carries them itself. */
@@ -2381,8 +1504,6 @@ typedef struct Options {
                                their fireballs flying (fireballLists) */
   bool        fireballTip;  /* and the camera kept on the player's wreck, as
                                it was before it followed the fireball */
-  bool        fireballNoTop; /* and the thrown top halves left out, to
-                                compare with a picture that has them */
   int         fireballClose; /* and the camera close: FIRE_CLOSE_* */
   bool        fireballSea;   /* and the player's fireball into the sea */
   bool        playSink;   /* the ally on the boat is blown up, and the camera
@@ -2442,9 +1563,6 @@ typedef struct Options {
   bool        playPillKnock; /* in place of the play: the player's tank
                                 firing three times at a pillbox, its wall
                                 knocked down at each hit */
-  bool        blackout;   /* the picture drawn as the game's view draws a
-                             player waiting to come back: nothing of the
-                             world */
   bool        playPillFire; /* in place of the play: a pillbox firing three
                                times at the player's tank, each shell
                                hitting it */
@@ -2461,14 +1579,8 @@ typedef struct Options {
                              the player's tank many times a second, each
                              changing the square it lands on, on the sample
                              map or a map file */
-  bool        syncChunks; /* a play builds the chunks whose ground changed
-                             on the frame's thread, as the view did before
-                             it had a builder */
   int         groundThreads; /* the builder's threads, or -1 for as many as
                                 the game's view has */
-  int         drawers;    /* how many drawers are made on the device before
-                             the picture, each timed: the later ones share
-                             the first's pipelines */
   bool        playAim;    /* in place of the play: the player's tank on the
                              road facing --heading, firing along it */
   bool        aimBoat;    /* and with it on a boat at aimAt, not firing */
@@ -2487,7 +1599,6 @@ typedef struct Options {
                              the game's view stands it still while the game is
                              paused; -1 for never */
   int         pauseFrames; /* for this many frames, after which it goes on */
-  uint32_t    frameFlags; /* SCENE3D_FRAME_* bits added to the frame's */
   bool        noClouds;   /* no clouds on their sheet, as the view's clouds
                              setting off */
   bool        noWind;     /* trees and ground cover stand still, as the
@@ -2500,10 +1611,6 @@ typedef struct Options {
                              long one took */
   int         windFrames; /* draw the still this many times more, --step
                              apart, to out-000.png and on */
-  bool        noAhead;    /* a play builds no model before it is drawn */
-  int         worst;      /* print the play's or the frames' this many
-                             longest frames and what each spent its time
-                             on */
   bool        tiles;      /* ground drawn from the tile sheet, not painted */
   const char *heights;    /* a file of 256x256 height bytes, or NULL */
   bool        hills;      /* made-up hills and a cliff under the sample map */
@@ -2529,23 +1636,22 @@ typedef struct Options {
   float       damage[MAX_TANKS]; /* how damaged each player's tank is in a
                                     play, 0..1, or SCENE3D_DAMAGE_UNKNOWN */
   bool        damageGiven;
-  const char *skin;       /* a skin folder whose 3d/ models are drawn */
+  const char *skin;       /* a skin, its folder, .wsf or .zip */
   bool        lightGiven; /* --light-bearing was given */
   int         heroShot;   /* the hero scene's camera, 0..HERO_SHOTS-1 */
   float       heroFire;   /* seconds before the hero scene's end that the
                              player's gun goes off */
   float       heroBig;    /* and that the tank on the island blows up */
   float       heroSun;    /* the hero scene's sun, degrees over the horizon */
-  bool        asGame;     /* the frame the game's view gives the drawer:
-                             its light, haze, shadows and grid, ground out
-                             of the classic window remembered, and the
-                             player's own tank in the game's colour */
-  bool        noGrid;     /* with asGame, no grid, as the view's grid
-                             setting off */
-  Scene3dViewBlurs blurs; /* with asGame, ground out of sight and the focus
-                             blur, as the view's settings for them */
+  bool        noGrid;     /* no grid, as the view's grid setting off */
+  Scene3dViewBlurs blurs; /* ground out of sight and the focus blur, as the
+                             view's settings for them */
   int         liveHalf;   /* how far each way from the tank the ground is
                              live, in squares; -1 for the default */
+  bool        noRing;     /* no ring on the ground round the player's own
+                             tank */
+  bool        noLabels;   /* no names over the tanks and no numbers over the
+                             pillboxes and bases */
 } Options;
 
 /* --flood's list, "x,y,seconds" for each square, with ",terrain" after it
@@ -2650,14 +1756,14 @@ static int usage(void) {
           "                   [--eye x,y,z] [--target x,y,z] [--up x,y,z]\n"
           "                   [--fov degrees] [--msaa 1|2|4|8]\n"
           "                   [--fog start,end] [--tile path/to/tile.bmp]\n"
-          "                   [--compose] [--skin folder]\n"
+          "                   [--compose] [--skin folder|file.wsf|file.zip]\n"
           "       Scene3dShot --scene sample|models|effects|hero|pills|mines|birds\n"
           "                   [--slide 0..1]\n"
           "                   [--zoom 0.4..6]\n"
           "                   [--north-up] [--top-angle 45..90]\n"
           "                   [--sight-shadows]\n"
           "                   [--heading 0..255] [--time seconds]\n"
-          "                   [--all-live] [--tiles] [--plain]\n"
+          "                   [--all-live] [--tiles] [--no-ring] [--no-labels]\n"
           "                   [--no-beams] [--no-clouds] [--no-overhead]\n"
           "                   [--no-wind]\n"
           "                   [--light-bearing degrees]\n"
@@ -2677,7 +1783,6 @@ static int usage(void) {
           "       --pill-ground draws the ground under each pillbox as\n"
           "       what the map has there, as --scene pills does, and not\n"
           "       as grass\n"
-          "       --chunks prints each ground chunk's triangles\n"
           "       --quality low|medium|high|ultra; --frames N times N frames;\n"
           "       --wind-frames N draws the still N times more, the clock\n"
           "       moving on by --step each time and nothing else, to\n"
@@ -2689,13 +1794,14 @@ static int usage(void) {
           "       shadows, bloom, corners, trees, water, lighting,\n"
           "       effects, pillsmoke, ambient, focuskinds, motion and\n"
           "       shake; the frame then carries the values itself\n"
-          "       --flags N adds SCENE3D_FRAME_* bits to the frame\n"
-          "       --as-game draws the frame the game's view draws: its\n"
-          "       light, haze, shadows and faint grid (--no-grid for\n"
-          "       none), the ground live only in the classic window round\n"
-          "       the tank and remembered past it, and the player's own\n"
-          "       tank in the game's colour; --game-own-colour that colour\n"
-          "       alone, --own-colour r,g,b another in its place;\n"
+          "       every picture but the board and the sheets is drawn by\n"
+          "       the game's 3D view: its light, haze, shadows and faint\n"
+          "       grid (--no-grid for none), the ground live only in the\n"
+          "       classic window round the tank and remembered past it,\n"
+          "       the player's own tank in the game's colour (--own-colour\n"
+          "       r,g,b another in its place), the ring round it and the\n"
+          "       labels over the tanks, pillboxes and bases (--no-ring,\n"
+          "       --no-labels to leave them out);\n"
           "       --tank-pictures a,b,.. gives the tanks, by player\n"
           "       number, the picture each flies on its aerial: a\n"
           "       country's two letters, bot+ or bot- for the bot chip\n"
@@ -2706,13 +1812,9 @@ static int usage(void) {
           "       (0), --sight-line draws a line round what is in sight,\n"
           "       --focus-blur builtin|off|depth|band|close picks the\n"
           "       focus blur and --focus-strength 0..200 how strong it is\n"
-          "       (100), as the 3D view's settings do (--as-game only);\n"
+          "       (100), as the 3D view's settings do;\n"
           "       --live N makes the ground live N squares each\n"
-          "       way from the tank (14 unless --as-game, which is 7)\n"
-          "       --worst N times each frame of --play or --frames and\n"
-          "       prints the N longest and what each spent its time on;\n"
-          "       --no-ahead builds no effect's model before a play draws\n"
-          "       it, where the game's view builds them all ahead\n"
+          "       way from the tank (7, the classic window, by default)\n"
           "       --play N draws N frames of a short play on the sample\n"
           "       map, --step seconds apart, to out-000.png and on;\n"
           "       --every K writes one frame in K; --pause-at K\n"
@@ -2725,7 +1827,6 @@ static int usage(void) {
           "       the player's own tank killed by shells, each fireball\n"
           "       flying off as the game's do, the camera following the\n"
           "       player's (--fireball-wreck keeps it on the wreck,\n"
-          "       --fireball-no-top leaves the thrown top halves out,\n"
           "       --fireball-close below|side|hull puts the camera close\n"
           "       under or beside the player's top half, or over the hull,\n"
           "       --fireball-sea sends the player's fireball into the sea);\n"
@@ -2808,15 +1909,12 @@ static int usage(void) {
           "       --pill-knock the player's tank firing three times at\n"
           "       the pillbox south of it, its armour going down 3 at\n"
           "       each hit\n"
-          "       --blackout draws the picture as the game's view draws a\n"
-          "       player waiting to come back: nothing of the world\n"
-          "       --sync-chunks builds the chunks a play changes on the\n"
-          "       frame's thread, as the view did before its builder;\n"
-          "       --ground-threads N gives the builder N threads (0:\n"
-          "       on the frame's thread, one a frame)\n"
-          "       --drawers N makes N drawers on the device, one after\n"
-          "       another, and prints how long each took: the first makes\n"
-          "       the device's pipelines and the rest share them\n"
+          "       --ground-threads N gives the view's ground builder N\n"
+          "       threads\n"
+          "       --plain, --chunks, --flags, --as-game, --game-own-colour,\n"
+          "       --worst, --no-ahead, --fireball-no-top, --blackout,\n"
+          "       --sync-chunks and --drawers are still accepted and do\n"
+          "       nothing: the drawing they changed is the game's view's\n"
           "       --aim the player's tank on the road facing --heading,\n"
           "       which need not be one of the sixteen frames, firing\n"
           "       twice along it; --aim-boat x,z puts it on a boat\n"
@@ -2865,6 +1963,13 @@ static int usage(void) {
   return 2;
 }
 
+/* An option for the drawing the game's 3D view now does itself: accepted,
+ * and said to do nothing. */
+static void shotNoLonger(const char *arg) {
+  printf("Scene3dShot: %s no longer does anything: pictures are drawn by "
+         "the game's 3D view\n", arg);
+}
+
 static bool parseOptions(int argc, char **argv, Options *o) {
   o->out = "scene3d_shot.png";
   o->tile = NULL;
@@ -2901,26 +2006,21 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->heights = NULL;
   o->hills = false;
   o->noBeams = false;
-  o->plain = false;
   o->tiles = false;
   o->quality = SCENE3D_QUALITY_DEFAULT;
   o->detailGiven = false;
   o->detailText = NULL;
-  o->frameFlags = 0;
   o->noClouds = false;
   o->noWind = false;
   o->noOverhead = false;
   o->lightBearing = SCENE3D_LIGHT_BEARING;
   o->frames = 0;
   o->windFrames = 0;
-  o->worst = 0;
-  o->noAhead = false;
   o->play = 0;
   o->playStep = 0.05f;
   o->playDie = false;
   o->playFireball = false;
   o->fireballTip = false;
-  o->fireballNoTop = false;
   o->fireballClose = FIRE_CLOSE_NONE;
   o->fireballSea = false;
   o->playSink = false;
@@ -2928,7 +2028,6 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playCapture = false;
   o->playBaseDies = false;
   o->playPillFire = false;
-  o->blackout = false;
   o->playPillKnock = false;
   o->playPickup = false;
   o->pickupOwn = false;
@@ -2958,9 +2057,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playHits = false;
   o->lifeAt = 0.0f;
   o->life = LIFE_NONE;
-  o->syncChunks = false;
   o->groundThreads = -1;
-  o->drawers = 1;
   o->playAim = false;
   o->aimBoat = false;
   o->playSmokeRun = false;
@@ -2983,7 +2080,6 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->heroFire = 0.05f;
   o->heroBig = 0.16f;
   o->heroSun = 35.0f;
-  o->asGame = false;
   o->noGrid = false;
   o->blurs.sightDim = 1.0f;
   o->blurs.sightBlur = 0.0f;
@@ -3011,7 +2107,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       continue;
     }
     if (strcmp(arg, "--plain") == 0) {
-      o->plain = true;
+      shotNoLonger(arg);
       continue;
     }
     if (strcmp(arg, "--all-live") == 0) {
@@ -3046,13 +2142,17 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->noBeams = true;
       continue;
     }
-    if (strcmp(arg, "--as-game") == 0) {
-      o->asGame = true;
-      gGameOwnColour = true;
+    if (strcmp(arg, "--as-game") == 0 ||
+        strcmp(arg, "--game-own-colour") == 0) {
+      /* What these asked for is how every picture is drawn now. */
       continue;
     }
-    if (strcmp(arg, "--game-own-colour") == 0) {
-      gGameOwnColour = true;
+    if (strcmp(arg, "--no-ring") == 0) {
+      o->noRing = true;
+      continue;
+    }
+    if (strcmp(arg, "--no-labels") == 0) {
+      o->noLabels = true;
       continue;
     }
     if (strcmp(arg, "--no-grid") == 0) {
@@ -3110,7 +2210,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--fireball-no-top") == 0) {
       o->playFireball = true;
-      o->fireballNoTop = true;
+      shotNoLonger(arg);
       continue;
     }
     if (strcmp(arg, "--capture") == 0) {
@@ -3142,7 +2242,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       continue;
     }
     if (strcmp(arg, "--blackout") == 0) {
-      o->blackout = true;
+      shotNoLonger(arg);
       continue;
     }
     if (strcmp(arg, "--pill-fire") == 0) {
@@ -3228,11 +2328,11 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       continue;
     }
     if (strcmp(arg, "--sync-chunks") == 0) {
-      o->syncChunks = true;
+      shotNoLonger(arg);
       continue;
     }
     if (strcmp(arg, "--no-ahead") == 0) {
-      o->noAhead = true;
+      shotNoLonger(arg);
       continue;
     }
     if (strcmp(arg, "--aim") == 0) {
@@ -3248,7 +2348,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       continue;
     }
     if (strcmp(arg, "--chunks") == 0) {
-      gChunkStats = true;
+      shotNoLonger(arg);
       continue;
     }
     if (value == NULL) {
@@ -3357,7 +2457,6 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       gOwnColour[1] = (uint8_t)(g & 255);
       gOwnColour[2] = (uint8_t)(b & 255);
       gOwnColourGiven = true;
-      gGameOwnColour = true;
     } else if (strcmp(arg, "--live") == 0) {
       o->liveHalf = atoi(value);
       if (o->liveHalf < 0) return false;
@@ -3374,7 +2473,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
                    : strcmp(value, "ultra") == 0  ? SCENE3D_QUALITY_ULTRA
                                                   : SCENE3D_QUALITY_DEFAULT;
     } else if (strcmp(arg, "--flags") == 0) {
-      o->frameFlags = (uint32_t)strtoul(value, NULL, 0);
+      shotNoLonger(arg);
     } else if (strcmp(arg, "--play") == 0) {
       o->play = atoi(value);
     } else if (strcmp(arg, "--step") == 0) {
@@ -3438,11 +2537,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->windFrames = atoi(value) > 0 ? atoi(value) : 0;
     } else if (strcmp(arg, "--ground-threads") == 0) {
       o->groundThreads = atoi(value);
-    } else if (strcmp(arg, "--drawers") == 0) {
-      o->drawers = atoi(value);
-      if (o->drawers < 1 || o->drawers > 16) return false;
-    } else if (strcmp(arg, "--worst") == 0) {
-      o->worst = atoi(value) > 0 ? atoi(value) : 0;
+    } else if (strcmp(arg, "--drawers") == 0 ||
+               strcmp(arg, "--worst") == 0) {
+      shotNoLonger(arg);
     } else if (strcmp(arg, "--focus") == 0) {
       if (sscanf(value, "%d,%d", &o->focusX, &o->focusY) != 2 ||
           o->focusX < 1 || o->focusX > MAP_ARRAY_SIZE - 2 || o->focusY < 1 ||
@@ -3503,7 +2600,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   if (o->liveHalf < 0) {
     /* The game's ground is live in the classic view's window round the
        tank, which is what a server gives a player unless it widens it. */
-    o->liveHalf = o->asGame ? OVERVIEW_CLASSIC_HALF : OVERVIEW_TANK_HALF;
+    o->liveHalf = OVERVIEW_CLASSIC_HALF;
   }
   if (o->selftest) {
     /* Straight down on the middle of the board, north at the top. */
@@ -3609,32 +2706,6 @@ static void frameSetClouds(Scene3dGpuFrame *frame, const Options *o,
   }
 }
 
-/* --as-game: the frame the game's view starts each of its frames from
- * (scene3dViewFrameBase) for the rig, with the grid the game's settings
- * draw unless --no-grid, and the frame's matrix and eye kept, which --eye
- * may have moved from the rig's. */
-static void gameSceneLook(Scene3dGpuFrame *frame, const Options *o,
-                          const Scene3dCamera *cam) {
-  float viewProj[16], eye[3];
-  memcpy(viewProj, frame->viewProj, sizeof viewProj);
-  memcpy(eye, frame->cameraPos, sizeof eye);
-  scene3dViewFrameBase(frame, cam, o->zoom, o->quality);
-  frame->detail = o->detailGiven ? &o->detail : NULL;
-  memcpy(frame->viewProj, viewProj, sizeof viewProj);
-  memcpy(frame->cameraPos, eye, sizeof eye);
-  if (!o->noGrid) {
-    frame->flags |= SCENE3D_FRAME_GRID;
-    frame->gridStrength = 1.0f;
-  }
-  scene3dViewBlursFrame(&o->blurs, frame);
-  if (o->fogEnd > o->fogStart) {
-    frame->fogStart = o->fogStart;
-    frame->fogEnd = o->fogEnd;
-  }
-  scene3dLookFrame(&gLook, frame, cam->distance);
-  frame->shoreBand = scene3dLookShoreBandOfDetail(&gLook, &o->detail);
-}
-
 /* Fills in the light, sky and haze the map scenes are drawn with. */
 static void mapSceneLookDay(Scene3dGpuFrame *frame, const Options *o,
                             const Scene3dCamera *cam);
@@ -3661,10 +2732,6 @@ static void mapSceneLook(Scene3dGpuFrame *frame, const Options *o,
 static void mapSceneLookDay(Scene3dGpuFrame *frame, const Options *o,
                             const Scene3dCamera *cam) {
   static const float kSky[3] = {0.62f, 0.74f, 0.86f};
-  if (o->asGame) {
-    gameSceneLook(frame, o, cam);
-    return;
-  }
   /* The sun is fairly high, on the side of the sky the view's is
    * (SCENE3D_LIGHT_BEARING) unless --light-bearing says another. */
   scene3dLookLightDir(o->lightBearing, 0.6020797f, 0.80f, frame->lightDir);
@@ -3707,8 +2774,13 @@ static void playPlace(BYTE *mx, BYTE *my, BYTE *wx, BYTE *wy, float x,
 
 /* An explosion's frame `since` seconds after it began, or 0 once it is over
  * or before it has begun. */
+static uint8_t shotHit(int x, int y, uint8_t terrain);
+
+/* An explosion steps on a frame every EXPLOAD_UPDATE_TIME game ticks
+ * (explosions.c): three of 20 ms. */
+#define PLAY_BANG_STEP 0.06f
 static BYTE playBangFrame(float since) {
-  int stage = (int)floorf(since / 0.05f);
+  int stage = (int)floorf(since / PLAY_BANG_STEP);
   if (since < 0.0f || stage >= 8) return 0;
   return (BYTE)(SHELL_EXPLOSION1 - stage);
 }
@@ -3819,18 +2891,19 @@ static bool playLists(float t, float step, bool die, bool sink, ShotMap *map,
   }
   if (b > 0) *bullets = &shot[0];
 
-  /* The ground: a tree goes at 1 s, a wall at 1.4 s and another, half way,
-     at 2.4 s. Each is done in the one step that crosses its time. */
+  /* The ground: a tree goes at 1 s, and a wall is hit at 1.4 s and another
+     at 2.4 s, each left a half building by its one hit. Each is done in the
+     one step that crosses its time. */
   if (t >= 1.0f && t - step < 1.0f) {
     map->terrain[38][39] = GRASS;
     changed = true;
   }
   if (t >= 1.4f && t - step < 1.4f) {
-    map->terrain[43][37] = RUBBLE;
+    map->terrain[43][37] = shotHit(43, 37, map->terrain[43][37]);
     changed = true;
   }
   if (t >= 2.4f && t - step < 2.4f) {
-    map->terrain[43][38] = HALFBUILDING;
+    map->terrain[43][38] = shotHit(43, 38, map->terrain[43][38]);
     changed = true;
   }
   return changed;
@@ -3965,44 +3038,6 @@ static void fireballLists(float t, bool wreck, bool sea, screenTanks *tanks,
     fireAt(&own, made <= own.steps ? made : own.steps, &self[0], &self[1]);
     *fireFollowed = true;
   }
-}
-
-/* The camera for --fireball-close, after the frame's lists are built: under
- * or beside the top half nearest the player's (x, z) in self, or over the
- * player's wreck, looking at it. Left as it is while there is none. */
-static void fireCloseCamera(Scene3dGpuFrame *frame, const Options *o,
-                            const float self[3]) {
-  Scene3dEntityTopHalf tops[4];
-  float at[3], best = 1e9f, ground;
-  Vec3 eye, target;
-  int n, i;
-  bool found = false;
-  if (o->fireballClose == FIRE_CLOSE_HULL) {
-    if (!scene3dEntitiesSelfWreck(at, NULL)) return;
-    target = v3(at[0], at[1] + 0.12f, at[2]);
-    eye = v3(at[0] + 0.40f, at[1] + 0.80f, at[2] + 0.50f);
-  } else {
-    n = scene3dEntitiesTopHalvesIn(NULL, tops, 4);
-    for (i = 0; i < n && i < 4; i++) {
-      float dx = tops[i].pos[0] - self[0], dz = tops[i].pos[2] - self[1];
-      if (dx * dx + dz * dz < best) {
-        best = dx * dx + dz * dz;
-        memcpy(at, tops[i].pos, sizeof at);
-        found = true;
-      }
-    }
-    if (!found) return;
-    target = v3(at[0], at[1], at[2]);
-    if (o->fireballClose == FIRE_CLOSE_BELOW) {
-      eye = v3(at[0] + 0.30f, at[1] - 0.55f, at[2] + 0.30f);
-    } else {
-      eye = v3(at[0] + 0.70f, at[1] + 0.05f, at[2] + 0.30f);
-    }
-    ground = scene3dGroundHeightAt(gHeights, eye.x, eye.z) + 0.05f;
-    if (eye.y < ground) eye.y = ground;
-  }
-  frameSetCamera(frame, eye, target, v3(0.0f, 1.0f, 0.0f), o->fov, o->width,
-                 o->height);
 }
 
 /* The --drive play: an enemy tank on the grass south of the road, at rest,
@@ -5351,6 +4386,41 @@ static uint8_t hitsChange(uint8_t terrain) {
   }
 }
 
+/* The hits a wall, a half building or rubble has left in it, by square, as
+ * building.c and rubble.c count them: a wall hit becomes a half building
+ * with SHOT_BUILDING_LIFE hits left, a half building hit with none counted
+ * has one fewer, and rubble hit with none counted starts at
+ * SHOT_RUBBLE_LIFE; the hit that takes the last makes a half building
+ * rubble and rubble river. The game's rules' building_life and rubble_life,
+ * classic (BUILDING_LIFE, RUBBLE_LIFE). 0 for none counted. */
+#define SHOT_BUILDING_LIFE 4
+#define SHOT_RUBBLE_LIFE   4
+static uint8_t gHitLife[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+
+/* What a shell landing on square (x, y) of terrain leaves there, counted as
+ * the game counts it, or 255 for ground a shell leaves as it is. */
+static uint8_t shotHit(int x, int y, uint8_t terrain) {
+  uint8_t *life = &gHitLife[x][y];
+  switch (terrain) {
+    case BUILDING:
+      *life = SHOT_BUILDING_LIFE;
+      return HALFBUILDING;
+    case HALFBUILDING:
+      *life = *life == 0 ? (uint8_t)(SHOT_BUILDING_LIFE - 1)
+                         : (uint8_t)(*life - 1);
+      return *life == 0 ? RUBBLE : HALFBUILDING;
+    case RUBBLE:
+      if (*life == 0) {
+        *life = SHOT_RUBBLE_LIFE;
+        return RUBBLE;
+      }
+      *life = (uint8_t)(*life - 1);
+      return *life == 0 ? RIVER : RUBBLE;
+    default:
+      return hitsChange(terrain);
+  }
+}
+
 static bool hitsIn(int x, int y) {
   return x >= 0 && y >= 0 && x < MAP_ARRAY_SIZE && y < MAP_ARRAY_SIZE;
 }
@@ -5481,10 +4551,14 @@ static bool hitsLists(float t, float step, float x, float z, ShotMap *map,
       /* Lands in this step: the square changes now. */
       int mx = -1, my = -1;
       if (hitsSquare(map, n, x, z, &mx, &my)) {
-        printf("hits: %d lands on %d,%d, terrain %d to %d\n", n, mx, my,
-               map->terrain[mx][my], hitsChange(map->terrain[mx][my]));
-        map->terrain[mx][my] = hitsChange(map->terrain[mx][my]);
-        changed = true;
+        uint8_t was = map->terrain[mx][my];
+        uint8_t now = shotHit(mx, my, was);
+        printf("hits: %d lands on %d,%d, terrain %d to %d\n", n, mx, my, was,
+               now);
+        if (now != was) {
+          map->terrain[mx][my] = now;
+          changed = true;
+        }
       }
       landed[n][0] = mx;
       landed[n][1] = my;
@@ -5958,935 +5032,128 @@ static bool floodLists(float t, float step, const Options *o, ShotMap *map,
   return changed;
 }
 
-/* How far the flag of the base model the play's ground is built with comes
- * down, as the game's view measures it. */
-static float captureFlagDrop(void) {
-  uint8_t rgba[4];
-  Scene3dMesh base;
-  bool built;
-  scene3dGroundBaseColour(BASE_NEUTRAL, rgba);
-  scene3dMeshInit(&base);
-  if (gSkin != NULL || gFullModels) {
-    built = (gFullModels ? scene3dSkinBuildModelFull : scene3dSkinBuildModel)(
-        gSkin, &base, SCENE3D_MODEL_BASE, 0, rgba, NULL);
+/* What a play draws: its lists, the point the camera follows and which way,
+ * whether the camera is on the player's fireball, and --pill-fire's armour. */
+typedef struct PlayLists {
+  struct screenLgmObj     lgm[2];
+  struct screenBulletsObj shot[6];
+  struct screenBulletsObj fireShot[FIRE_SHOTS];
+  struct screenBulletsObj fight[FIGHT_GUNS];
+  struct screenBulletsObj hits[HITS_SHOWN];
+  screenTanks             tanks;
+  screenLgm               lgms;
+  screenBullets           bullets;
+  float                   self[3];
+  bool                    fireFollowed;
+  float                   pillDamage[MAX_TANKS];
+} PlayLists;
+
+/* The play the options name, t seconds in, into p, with the map changed to
+ * match. True where the map changed at this step. */
+static bool playListsAt(PlayLists *p, const Options *o, float t,
+                        ShotMap *map) {
+  bool changed = false;
+  p->lgms = &p->lgm[0];
+  p->bullets = NULL;
+  if (o->playFireball) {
+    fireballLists(t, o->fireballTip, o->fireballSea, &p->tanks, p->fireShot,
+                  &p->bullets, p->self, &p->fireFollowed);
+    p->lgms = NULL;
+  } else if (o->playDrive) {
+    driveLists(t, &p->tanks, p->shot, &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->playWade) {
+    wadeLists(t, &p->tanks, p->shot, &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->splash != NULL) {
+    splashLists(t, splashCase(o->splash), &p->tanks, p->shot, &p->bullets,
+                p->self);
+    p->lgms = NULL;
+  } else if (o->alive != NULL) {
+    changed = aliveLists(t, o->playStep, aliveCase(o->alive), map, &p->tanks,
+                         p->shot, &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->playBirds) {
+    birdsLists(t, &p->tanks, p->shot, &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->playSail) {
+    sailLists(t, &p->tanks, p->shot, &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->playForest) {
+    forestLists(t, &p->tanks, p->self);
+    p->lgms = NULL;
+  } else if (o->playFight) {
+    fightLists(t, &p->tanks, p->fight, &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->playThicket) {
+    thicketLists(t, &p->tanks, p->shot, &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->playCurves) {
+    curvesLists(t, &p->tanks, p->self);
+    p->lgms = NULL;
+  } else if (o->playTracks) {
+    tracksLists(t, &p->tanks, p->self);
+    p->lgms = NULL;
+  } else if (o->playSwamp) {
+    swampLists(t, &p->tanks, p->self);
+    p->lgms = NULL;
+  } else if (o->playFell) {
+    changed = fellLists(t, o->playStep, map, &p->tanks, p->shot, &p->bullets,
+                        p->self);
+    p->lgms = NULL;
+  } else if (o->life != LIFE_NONE) {
+    lifeLists(t, &p->tanks, p->shot, &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->playHits) {
+    changed = hitsLists(t, o->playStep, (float)map->focusX + 0.5f,
+                        (float)map->focusY + 0.5f, map, &p->tanks, p->hits,
+                        &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->playAim) {
+    aimLists(t, o->heading, o->aimBoat ? o->aimAt : NULL, &p->tanks, p->shot,
+             &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->playSmokeRun) {
+    smokeRunLists(t, o->holdFire, &p->tanks, p->shot, &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->lean != NULL) {
+    leanLists(t, o->lean, &p->tanks, p->shot, &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->settle != NULL) {
+    settleLists(t, o->settle, &p->tanks, p->self);
+    p->lgms = NULL;
+  } else if (o->playPillFire) {
+    pillFireLists(t, &p->tanks, p->shot, &p->bullets, p->self, p->pillDamage);
+    p->lgms = NULL;
+  } else if (o->floodCount > 0) {
+    changed = floodLists(t, o->playStep, o, map, &p->tanks, p->self);
+    p->lgms = NULL;
+  } else if (o->playGrow) {
+    changed = growLists(t, o->playStep, map, &p->tanks, p->self);
+    p->lgms = NULL;
+  } else if (o->playPickup) {
+    changed = pickupLists(t, map, &p->tanks, p->self, o->pickupOwn,
+                          o->pickupHostGiven ? o->pickupHost : NULL);
+    p->lgms = NULL;
+  } else if (o->playPillKnock) {
+    changed = pillKnockLists(t, o->playStep, map, &p->tanks, p->shot,
+                             &p->bullets, p->self);
+    p->lgms = NULL;
+  } else if (o->playCapture || o->playBaseDies) {
+    captureLists(t, o->playStep, map, &p->tanks, p->self, o->playBaseDies);
+    /* The map memory filled again every frame: the flags may hold the
+       base in the colour it had. */
+    changed = true;
+    p->lgms = NULL;
+  } else if (o->build != NULL) {
+    changed = buildLists(t, o->playStep, o->build, map, &p->tanks, p->lgm,
+                         p->self);
   } else {
-    built = scene3dModelBuild(&base, SCENE3D_MODEL_BASE, 0, rgba);
+    changed = playLists(t, o->playStep, o->playDie, o->playSink, map,
+                        &p->tanks, p->lgm, p->shot, &p->bullets, p->self);
   }
-  float drop = built ? scene3dFlagDropOf(&base) : 0.0f;
-  scene3dMeshFree(&base);
-  return drop;
-}
-
-/* The bases of the map memory, in sight or not, as the game's view hands
- * them to the flags, the one on the play's square dead when `dead` says;
- * those whose flags are coming down are then put back in the map memory in
- * the colour they had, which is how the view holds them (with the ground's
- * colours for pillboxes and bases). Below ultra quality nothing moves: a
- * dead base's flag is simply down, as the view draws it at high. */
-static void captureFlags(Scene3dFlags *flags, OverviewMap *om, float dt,
-                         float drop, bool dead, bool ultra) {
-  Scene3dFlagBase now[SCENE3D_FLAGS_BASES];
-  uint8_t squares[SCENE3D_FLAGS_DOWN][2], rgba[SCENE3D_FLAGS_DOWN][4];
-  int n = 0;
-  for (int x = 0; x < MAP_ARRAY_SIZE && n < SCENE3D_FLAGS_BASES; x++) {
-    for (int y = 0; y < MAP_ARRAY_SIZE && n < SCENE3D_FLAGS_BASES; y++) {
-      if (!scene3dGroundBaseColour(om->tile[x][y], now[n].rgba)) continue;
-      now[n].mx = (uint8_t)x;
-      now[n].my = (uint8_t)y;
-      now[n].live = !scene3dGroundIsRemembered(om->flags[x][y]);
-      now[n].dead = dead && x == CAPTURE_SQUARE_X && y == CAPTURE_SQUARE_Y;
-      n++;
-    }
-  }
-  if (!ultra) {
-    gFlagsDownCount = scene3dFlagsKeptIn(now, n, drop, gFlagsDown,
-                                         SCENE3D_FLAGS_DOWN);
-    return;
-  }
-  scene3dFlagsStep(flags, dt);
-  scene3dFlagsSee(flags, now, n);
-  int held = scene3dFlagsHeldIn(flags, squares, rgba, SCENE3D_FLAGS_DOWN);
-  for (int h = 0; h < held; h++) {
-    static const uint8_t kTiles[3] = {BASE_GOOD, BASE_NEUTRAL, BASE_EVIL};
-    for (int k = 0; k < 3; k++) {
-      uint8_t c[4];
-      scene3dGroundBaseColour(kTiles[k], c);
-      if (memcmp(c, rgba[h], 4) == 0) {
-        om->tile[squares[h][0]][squares[h][1]] = kTiles[k];
-      }
-    }
-  }
-  gFlagsDownCount = scene3dFlagsDownIn(flags, drop, gFlagsDown,
-                                       SCENE3D_FLAGS_DOWN);
-}
-
-/* What one frame of a play cost, for --worst. */
-typedef struct PlayTime {
-  int      frame;
-  Uint64   lists;    /* the play's own lists and any ground built again */
-  Uint64   entities; /* scene3dEntitiesAdvance and scene3dEntitiesBuild */
-  Uint64   models;   /* finding the models, building any new one */
-  Uint64   draws;    /* scene3dGpuFrameBegin and every scene3dGpuFrameDraw */
-  Uint64   end;      /* scene3dGpuFrameEnd, the batch in it */
-  Uint64   wait;     /* reading the picture back: the GPU's drawing */
-  PlayCost cost;
-  int      fetches;
-  Uint64   fetchNs;
-  int      placements;
-  Scene3dGpuStats stats;
-  uint32_t buffers, transfers, textures, submits; /* made in the frame */
-} PlayTime;
-
-static Uint64 playTimeCpu(const PlayTime *t) {
-  return t->lists + t->entities + t->models + t->draws + t->end;
-}
-
-static int playTimeCompare(const void *a, const void *b) {
-  Uint64 ta = playTimeCpu((const PlayTime *)a);
-  Uint64 tb = playTimeCpu((const PlayTime *)b);
-  return ta < tb ? 1 : ta > tb ? -1 : 0;
-}
-
-static double playMs(Uint64 ns) { return (double)ns / 1.0e6; }
-
-/* Prints the longest frames of a play by their time on the CPU, and the
- * average. Frame 0 is the play's first, which builds what a game builds as
- * it starts, and is given by itself. */
-static void playTimesPrint(PlayTime *times, int count, int worst) {
-  Uint64 cpu = 0, wait = 0;
-  int built = 0, fetched = 0;
-  uint32_t buffers = 0, transfers = 0, textures = 0;
-  if (count < 1) return;
-  printf("timing: frame 0: %.2f ms on the CPU (entities %.2f, models %.2f "
-         "with %d built, draws %.2f, end %.2f), %.2f ms waiting\n",
-         playMs(playTimeCpu(&times[0])), playMs(times[0].entities),
-         playMs(times[0].models), times[0].cost.built, playMs(times[0].draws),
-         playMs(times[0].end), playMs(times[0].wait));
-  for (int i = 1; i < count; i++) {
-    cpu += playTimeCpu(&times[i]);
-    wait += times[i].wait;
-    built += times[i].cost.built;
-    fetched += times[i].fetches;
-    buffers += times[i].buffers;
-    transfers += times[i].transfers;
-    textures += times[i].textures;
-  }
-  if (count < 2) return;
-  double average = playMs(cpu) / (double)(count - 1);
-  printf("timing: frames 1..%d: %.2f ms on the CPU on average, %.2f ms "
-         "waiting; after frame 0 %d models built, %d skin files read, %u GPU "
-         "buffers, %u transfer buffers and %u textures made\n",
-         count - 1, average, playMs(wait) / (double)(count - 1), built,
-         fetched, buffers, transfers, textures);
-  qsort(times + 1, (size_t)(count - 1), sizeof *times, playTimeCompare);
-  printf("timing: the %d longest (ms): frame cpu xavg | lists entities "
-         "models(built: build mesh image) draws end(batch verts fill send) | "
-         "wait | placements fetched made(buf xfer tex submits)\n",
-         worst < count - 1 ? worst : count - 1);
-  for (int i = 1; i < count && i <= worst; i++) {
-    const PlayTime *t = &times[i];
-    printf("timing: %4d %6.2f %4.2fx | %5.2f %5.2f %6.2f(%d: %.2f %.2f %.2f) "
-           "%6.2f %6.2f(%u %.2f %.2f) | %7.2f | %d %d (%u %u %u %u)\n",
-           t->frame, playMs(playTimeCpu(t)),
-           average > 0.0 ? playMs(playTimeCpu(t)) / average : 0.0,
-           playMs(t->lists), playMs(t->entities), playMs(t->models),
-           t->cost.built, playMs(t->cost.buildNs), playMs(t->cost.meshNs),
-           playMs(t->cost.imageNs), playMs(t->draws), playMs(t->end),
-           t->stats.batchVerts, playMs(t->stats.batchNs),
-           playMs(t->stats.batchSendNs), playMs(t->wait), t->placements,
-           t->fetches, t->buffers, t->transfers, t->textures, t->submits);
-  }
-}
-
-/* ---- the ground of a play ----
- *
- * As the game's view keeps it: a square that changes puts the chunks whose
- * meshes read it out of date (scene3dGroundMarkSquare), and each frame the
- * nearest of them are started on the ground builder's threads and uploaded
- * once built, or with --sync-chunks built and uploaded on the frame's thread
- * as the view did before it had a builder. */
-
-/* How many out-of-date chunks a frame starts or, with --sync-chunks, builds;
- * and the time a frame spends uploading finished ones: the view's. */
-#define PLAY_REBUILDS_A_FRAME      4
-#define PLAY_REBUILDS_A_FRAME_HERE 1
-#define PLAY_REBUILDS_SYNC         3
-#define PLAY_TAKE_NS               500000ull
-
-typedef struct PlayGround {
-  OverviewMap *was; /* the map as the chunks were last marked from */
-  uint8_t  dirty[SCENE3D_CHUNK_COUNT];
-  uint8_t  building[SCENE3D_CHUNK_COUNT];
-  int      dirtyAt[SCENE3D_CHUNK_COUNT];  /* the frame it went out of date */
-  int      buildFrom[SCENE3D_CHUNK_COUNT]; /* dirtyAt of what is building */
-  int      built, same, wanted, lagMax, lagSum, lagCount;
-  Scene3dMesh         mesh;   /* for --sync-chunks */
-  Scene3dGroundImages images;
-} PlayGround;
-
-static PlayGround gPlayGround;
-
-/* Marks the chunks every square that differs from the map as last marked
- * reads, as the view's ground sync does. */
-static void playGroundMark(PlayGround *g, const OverviewMap *om, int frame) {
-  uint8_t marked[SCENE3D_CHUNK_COUNT];
-  memset(marked, 0, sizeof marked);
-  for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
-    for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
-      if (g->was->tile[x][y] != om->tile[x][y] ||
-          g->was->flags[x][y] != om->flags[x][y]) {
-        scene3dGroundMarkSquare(marked, x, y);
-      }
-    }
-  }
-  for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
-    if (marked[i] && !g->dirty[i]) {
-      g->dirty[i] = 1;
-      g->dirtyAt[i] = frame;
-    }
-  }
-  memcpy(g->was, om, sizeof *om);
-}
-
-/* The craters filling with water the play's chunks are built round, as the
- * game's view notes them at ultra quality (scene3dGroundSeenSetFloods):
- * each --flood square that has just become river is noted before its chunks
- * are built, and each the entity builder no longer plays filling is
- * forgotten and its chunks built again. */
-static uint8_t gPlayFlood[SCENE3D_GROUND_FLOODS][2];
-static uint8_t gPlayFloodWas[SCENE3D_GROUND_FLOODS];
-static int gPlayFloodCount = 0;
-/* Every --flood square that has become river, as the game's view keeps them
- * while a crater is beside them (SCENE3D_GROUND_FRESH). */
-static uint8_t gPlayFresh[SCENE3D_GROUND_FRESH][2];
-static int gPlayFreshCount = 0;
-
-static void playFloodsMark(PlayGround *g, int mx, int my, int frame) {
-  uint8_t marked[SCENE3D_CHUNK_COUNT];
-  memset(marked, 0, sizeof marked);
-  scene3dGroundMarkRect(marked, mx - 1, my - 1, mx + 1, my + 1);
-  for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
-    if (marked[i] && !g->dirty[i]) {
-      g->dirty[i] = 1;
-      g->dirtyAt[i] = frame;
-    }
-  }
-}
-
-/* Notes a square of flood with the tile it had before. */
-static void playFloodsAdd(int x, int y, uint8_t before) {
-  for (int i = 0; i < gPlayFloodCount; i++) {
-    if (gPlayFlood[i][0] == x && gPlayFlood[i][1] == y) return;
-  }
-  if (gPlayFloodCount >= SCENE3D_GROUND_FLOODS) return;
-  gPlayFlood[gPlayFloodCount][0] = (uint8_t)x;
-  gPlayFlood[gPlayFloodCount][1] = (uint8_t)y;
-  gPlayFloodWas[gPlayFloodCount] = before;
-  gPlayFloodCount++;
-}
-
-static void playFloodsNote(const Options *o, const ShotMap *map,
-                           const OverviewMap *was, const OverviewMap *om) {
-  if (o->detail.effects < SCENE3D_EFFECTS_FULL || o->tiles) return;
-  for (int i = 0; i < o->floodCount; i++) {
-    int x = o->floodX[i], y = o->floodY[i];
-    if (map->terrain[x][y] != RIVER ||
-        scene3dGroundKindOfTile(was->tile[x][y]) != SCENE3D_GROUND_CRATER) {
-      continue;
-    }
-    if (gPlayFreshCount < SCENE3D_GROUND_FRESH) {
-      gPlayFresh[gPlayFreshCount][0] = (uint8_t)x;
-      gPlayFresh[gPlayFreshCount][1] = (uint8_t)y;
-      gPlayFreshCount++;
-    }
-    playFloodsAdd(x, y, was->tile[x][y]);
-  }
-  /* A road beside one whose look has changed with it, as the game's view
-     notes it (scene3dGroundSync). */
-  for (int x = 1; x < MAP_ARRAY_SIZE - 1; x++) {
-    for (int y = 1; y < MAP_ARRAY_SIZE - 1; y++) {
-      Scene3dGroundKind before, now;
-      bool beside = false;
-      if (was->tile[x][y] == om->tile[x][y]) continue;
-      before = scene3dGroundKindOfTile(was->tile[x][y]);
-      now = scene3dGroundKindOfTile(om->tile[x][y]);
-      if ((before != SCENE3D_GROUND_ROAD && before != SCENE3D_GROUND_BRIDGE) ||
-          (now != SCENE3D_GROUND_ROAD && now != SCENE3D_GROUND_BRIDGE)) {
-        continue;
-      }
-      for (int i = 0; i < gPlayFloodCount; i++) {
-        int ox = abs(gPlayFlood[i][0] - x), oy = abs(gPlayFlood[i][1] - y);
-        beside = beside || (ox <= 1 && oy <= 1 && (ox != 0 || oy != 0));
-      }
-      if (beside) playFloodsAdd(x, y, was->tile[x][y]);
-    }
-  }
-  scene3dGroundSetFloods((const uint8_t (*)[2])gPlayFlood, gPlayFloodCount);
-  scene3dGroundSetFloodsWere(gPlayFloodWas);
-  scene3dGroundSetFresh((const uint8_t (*)[2])gPlayFresh, gPlayFreshCount);
-}
-
-static void playFloodsKeep(PlayGround *g, int frame) {
-  float rows[SCENE3D_FLOODING_MAX * SCENE3D_FLOOD_ROWS][4];
-  int playing = scene3dEntitiesFloodingIn(NULL, rows, SCENE3D_FLOODING_MAX);
-  int kept = 0;
-  for (int i = 0; i < gPlayFloodCount; i++) {
-    bool still = false;
-    for (int k = 0; k < playing && !still; k++) {
-      still = (int)rows[k * SCENE3D_FLOOD_ROWS][0] == gPlayFlood[i][0] &&
-              (int)rows[k * SCENE3D_FLOOD_ROWS][1] == gPlayFlood[i][1];
-    }
-    if (still) {
-      gPlayFlood[kept][0] = gPlayFlood[i][0];
-      gPlayFlood[kept][1] = gPlayFlood[i][1];
-      gPlayFloodWas[kept] = gPlayFloodWas[i];
-      kept++;
-    } else {
-      playFloodsMark(g, gPlayFlood[i][0], gPlayFlood[i][1], frame);
-    }
-  }
-  gPlayFloodCount = kept;
-  scene3dGroundSetFloods((const uint8_t (*)[2])gPlayFlood, gPlayFloodCount);
-  scene3dGroundSetFloodsWere(gPlayFloodWas);
-}
-
-/* Counts how many frames late a chunk built from a change made at frame
- * `from` came. */
-static void playGroundLag(PlayGround *g, int from, int frame) {
-  int lag = frame - from;
-  if (lag > g->lagMax) g->lagMax = lag;
-  g->lagSum += lag;
-  g->lagCount++;
-}
-
-/* The out-of-date chunks to build or start, nearest what the camera looks at
- * first. */
-static int playGroundPick(const PlayGround *g, const Scene3dCamera *cam,
-                          int most, int order[]) {
-  float dist[SCENE3D_CHUNK_COUNT];
-  int count = 0;
-  for (int index = 0; index < SCENE3D_CHUNK_COUNT; index++) {
-    if (!g->dirty[index] || g->building[index]) continue;
-    float mx = ((float)(index % SCENE3D_CHUNKS_ACROSS) + 0.5f) *
-               SCENE3D_CHUNK_SQUARES;
-    float mz = ((float)(index / SCENE3D_CHUNKS_ACROSS) + 0.5f) *
-               SCENE3D_CHUNK_SQUARES;
-    float dx = mx - cam->target[0], dz = mz - cam->target[2];
-    float d = dx * dx + dz * dz;
-    int at = count < most ? count++ : most;
-    while (at > 0 && dist[at - 1] > d) {
-      if (at < most) {
-        order[at] = order[at - 1];
-        dist[at] = dist[at - 1];
-      }
-      at--;
-    }
-    if (at < most) {
-      order[at] = index;
-      dist[at] = d;
-    }
-  }
-  return count;
-}
-
-/* Builds a chunk here and now and uploads it, as the view did. */
-static bool playGroundBuildHere(PlayGround *g, Scene3dGpu *gpu,
-                                MapScene *scene, const OverviewMap *om,
-                                const Scene3dAtlas *atlas, int index,
-                                int frame) {
-  int cx = index % SCENE3D_CHUNKS_ACROSS, cy = index / SCENE3D_CHUNKS_ACROSS;
-  bool ok = scene3dGroundBuildChunkImages(
-      NULL, &g->mesh, &g->images, om, atlas, gHeights, cx, cy,
-      atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
-                    : SCENE3D_GROUND_STYLE_PAINTED);
-  if (!ok) return false;
-  if (scene->chunk[index] == NULL) {
-    scene->chunk[index] = shotMeshAs(gpu, &g->mesh, SCENE3D_VRAM_GROUND);
-    ok = scene->chunk[index] != NULL;
-  } else {
-    ok = scene3dGpuMeshUpdate(gpu, scene->chunk[index], &g->mesh);
-  }
-  ok = ok && mapSceneUpdateChunkImages(gpu, scene, index, &g->images, NULL,
-                                       NULL);
-  scene->chunkHashKnown[index] = false;
-  g->dirty[index] = 0;
-  g->built++;
-  playGroundLag(g, g->dirtyAt[index], frame);
-  return ok;
-}
-
-/* Uploads one build the builder finished. */
-static bool playGroundTakeOne(PlayGround *g, Scene3dGpu *gpu, MapScene *scene,
-                              Scene3dGroundBuilt *built, int frame) {
-  int index = SCENE3D_CHUNK_INDEX(built->chunkX, built->chunkY);
-  bool ok = true;
-  g->building[index] = 0;
-  if (!built->ok || scene->chunk[index] == NULL) {
-    /* Wanted a model the builder had not got, made now: built again. */
-    g->wanted += built->wanted ? 1 : 0;
-    if (!g->dirty[index]) {
-      g->dirty[index] = 1;
-      g->dirtyAt[index] = g->buildFrom[index];
-    } else if (g->buildFrom[index] < g->dirtyAt[index]) {
-      g->dirtyAt[index] = g->buildFrom[index];
-    }
-  } else {
-    if (!scene->chunkHashKnown[index] ||
-        scene->chunkHash[index] != built->meshHash) {
-      scene->chunkHashKnown[index] = scene3dGpuMeshUpdateOrdered(
-          gpu, scene->chunk[index], &built->mesh,
-          (Scene3dGpuMeshOrder *)built->meshPrepared);
-      scene->chunkHash[index] = built->meshHash;
-      built->meshPrepared = NULL;
-      ok = scene->chunkHashKnown[index];
-    } else {
-      g->same++;
-    }
-    ok = ok && mapSceneUpdateChunkImages(gpu, scene, index, &built->images,
-                                         built->imageHash,
-                                         built->imagePrepared);
-    g->built++;
-    playGroundLag(g, g->buildFrom[index], frame);
-  }
-  scene3dGroundBuilderGive(gGroundBuilder, built);
-  return ok;
-}
-
-/* One frame of the ground: marks what changed, then builds, starts and
- * uploads as the view does. With settle, the frame is to be written: it
- * waits until every chunk is up to date, so that a picture does not depend
- * on how fast the threads were. */
-static bool playGroundStep(PlayGround *g, Scene3dGpu *gpu, MapScene *scene,
-                           const Options *o, const OverviewMap *om,
-                           const Scene3dAtlas *atlas, const Scene3dCamera *cam,
-                           int frame, bool changed, bool settle) {
-  int order[PLAY_REBUILDS_A_FRAME > PLAY_REBUILDS_SYNC ? PLAY_REBUILDS_A_FRAME
-                                                       : PLAY_REBUILDS_SYNC];
-  Scene3dGroundStyle style = atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
-                                           : SCENE3D_GROUND_STYLE_PAINTED;
-  bool ok = true;
-  if (changed) playGroundMark(g, om, frame);
-  if (o->syncChunks) {
-    do {
-      int count = playGroundPick(g, cam, PLAY_REBUILDS_SYNC, order);
-      for (int k = 0; ok && k < count; k++) {
-        ok = playGroundBuildHere(g, gpu, scene, om, atlas, order[k], frame);
-      }
-      if (count == 0) break;
-    } while (ok && settle);
-    return ok;
-  }
-  int most = scene3dGroundBuilderThreads(gGroundBuilder) > 0
-                 ? PLAY_REBUILDS_A_FRAME
-                 : PLAY_REBUILDS_A_FRAME_HERE;
-  for (;;) {
-    Uint64 began = SDL_GetTicksNS();
-    Scene3dGroundBuilt *built;
-    while (ok && (built = scene3dGroundBuilderTake(gGroundBuilder)) != NULL) {
-      ok = playGroundTakeOne(g, gpu, scene, built, frame);
-      if (!settle && SDL_GetTicksNS() - began > PLAY_TAKE_NS) break;
-    }
-    int count = playGroundPick(g, cam, most, order);
-    for (int k = 0; ok && k < count; k++) {
-      int index = order[k];
-      if (scene->chunk[index] == NULL) {
-        /* Nothing built yet: built here, as the view does. */
-        ok = playGroundBuildHere(g, gpu, scene, om, atlas, index, frame);
-        continue;
-      }
-      if (!scene3dGroundBuilderStart(gGroundBuilder, NULL, om, atlas,
-                                     gHeights, index % SCENE3D_CHUNKS_ACROSS,
-                                     index / SCENE3D_CHUNKS_ACROSS, style,
-                                     true)) {
-        break;
-      }
-      g->building[index] = 1;
-      g->dirty[index] = 0;
-      g->buildFrom[index] = g->dirtyAt[index];
-    }
-    if (!settle || !ok) break;
-    bool waiting = scene3dGroundBuilderBusy(gGroundBuilder) > 0;
-    bool left = false;
-    for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
-      left = left || g->dirty[i] || g->building[i];
-    }
-    if (!left) break;
-    if (waiting) SDL_Delay(1);
-  }
-  return ok;
-}
-
-/* Plays the sample map's short play and writes its frames. The scene's
- * ground must be built already. */
-static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
-                    MapScene *scene, const Options *o, ShotMap *map,
-                    OverviewMap *om, const Scene3dAtlas *atlas,
-                    Scene3dCamera *cam, uint8_t *rgbaOut) {
-  static struct screenLgmObj lgm[2];
-  static struct screenBulletsObj shot[6];
-  static struct screenBulletsObj fireShot[FIRE_SHOTS];
-  bool fireFollowed = false;
-  static struct screenBulletsObj fight[FIGHT_GUNS];
-  static struct screenBulletsObj hits[HITS_SHOWN];
-  static screenTanks tanks;
-  static Scene3dPlacement placed[PLAY_PLACED_MAX];
-  float pillDamage[MAX_TANKS];
-  Scene3dMesh mesh;
-  Scene3dGroundImages images;
-  char path[1024];
-  size_t stem = strlen(o->out);
-  bool ok = true;
-
-  if (stem > 4 && strcmp(o->out + stem - 4, ".png") == 0) stem -= 4;
-  if (stem > sizeof path - 16) return false;
-  scene3dMeshInit(&mesh);
-  scene3dGroundImagesInit(&images);
-  PlayGround *ground = &gPlayGround;
-  static Scene3dFlags flags;
-  float flagDrop =
-      o->playCapture || o->playBaseDies ? captureFlagDrop() : 0.0f;
-  scene3dFlagsReset(&flags);
-  gFlagsDownCount = 0;
-  if (o->playCapture || o->playBaseDies) {
-    printf("capture: the base's flag comes down %.3f squares\n", flagDrop);
-  }
-  memset(ground, 0, sizeof *ground);
-  gPlayFloodCount = 0;
-  scene3dGroundSetFloods(NULL, 0);
-  scene3dGroundSetFloodsWere(NULL);
-  gPlayFreshCount = 0;
-  scene3dGroundSetFresh(NULL, 0);
-  scene3dMeshInit(&ground->mesh);
-  scene3dGroundImagesInit(&ground->images);
-  ground->was = malloc(sizeof *ground->was);
-  if (ground->was == NULL) return false;
-  memcpy(ground->was, om, sizeof *om);
-  if (o->life != LIFE_NONE && !lifeFind(o, map, om, placed, PLAY_PLACED_MAX)) {
-    return false;
-  }
-  scene3dEntitiesReset();
-  /* The play steps its own time, and writing a picture may take seconds. */
-  scene3dEntitiesSetWallClock(false);
-  /* The frames drawn: the play's, and those with its world standing still
-     (--pause-at, --pause-frames). */
-  int frames = o->play + (o->pauseAt >= 0 ? o->pauseFrames : 0);
-  int lead = 0; /* steps of the play that passed with nothing drawn */
-  /* What the lists were at the last frame played, which a frame with the
-     world standing still draws again. */
-  float heldSelf[3] = {0.0f, 0.0f, 0.0f};
-  screenBullets heldBullets = NULL;
-  screenLgm heldLgms = NULL;
-  if (o->life != LIFE_NONE) {
-    shotEntitiesDetail(o);
-    scene3dEntitiesSetClockIn(NULL, gLife.clock);
-  } else if (o->lifeAt > 0.0f) {
-    shotEntitiesDetail(o);
-    scene3dEntitiesSetClockIn(NULL, o->lifeAt);
-  }
-  PlayTime *times = o->worst > 0 ? calloc((size_t)frames, sizeof *times)
-                                 : NULL;
-  if (!o->noAhead) {
-    /* The effects' models, built as the game's view builds them ahead of a
-       fight (viewBuildAhead), all at once here. */
-    static Scene3dModelKey ahead[SCENE3D_EFFECT_MODELS_MAX];
-    Uint64 began = SDL_GetTicksNS();
-    int count = scene3dEntitiesEffectModelsForIn(NULL, &o->detail, ahead,
-                                                 SCENE3D_EFFECT_MODELS_MAX);
-    memset(&gPlayCost, 0, sizeof gPlayCost);
-    for (int i = 0; i < count && i < SCENE3D_EFFECT_MODELS_MAX; i++) {
-      playModel(gpu, ahead[i].kind, ahead[i].param, ahead[i].rgba);
-    }
-    /* And in the miniature look the fuller tanks, as the view builds them
-       ahead. */
-    for (int c = 0; c < 3 && gFullModels; c++) {
-      const uint8_t *rgba = c == 0   ? kScene3dColourSelf
-                            : c == 1 ? kScene3dColourAlly
-                                     : kScene3dColourEnemy;
-      playModel(gpu, SCENE3D_MODEL_TANK, 0, rgba);
-      playModel(gpu, SCENE3D_MODEL_TANK_BOAT, 0, rgba);
-    }
-    /* And the builder in each pose and under his parachute, and the empty
-       boat a tank's sinks on, in the plain colour they are drawn in. */
-    for (int k = 0; k <= SCENE3D_BUILDER_POSES && gFullModels; k++) {
-      playModel(gpu,
-                k < SCENE3D_BUILDER_POSES ? SCENE3D_MODEL_BUILDER
-                                          : SCENE3D_MODEL_BUILDER_CHUTE,
-                (uint8_t)(k < SCENE3D_BUILDER_POSES ? k : 0),
-                kScene3dColourPlain);
-    }
-    if (gFullModels) {
-      playModel(gpu, SCENE3D_MODEL_BOAT, 0, kScene3dColourPlain);
-    }
-    if (times != NULL) {
-      printf("timing: %d effects' models built ahead in %.2f ms (build %.2f, "
-             "mesh %.2f, image %.2f)\n",
-             gPlayCost.built, playMs(SDL_GetTicksNS() - began),
-             playMs(gPlayCost.buildNs), playMs(gPlayCost.meshNs),
-             playMs(gPlayCost.imageNs));
-    }
-  }
-  /* --lead: the --tracks play's first seconds pass with nothing drawn, at
-     the quality the frames will be drawn at, which the drawer would have
-     told the entity builder at the first of them. */
-  if (o->playTracks && o->playLead > 0.0f) {
-    scene3dEntitiesSetQuality(o->quality);
-  }
-  for (int k = 0; o->playTracks && (float)k * o->playStep < o->playLead;
-       k++) {
-    screenTanks leadTanks;
-    screenLgm noLgms = NULL;
-    screenBullets noBullets = NULL;
-    float leadSelf[3];
-    tracksLists((float)k * o->playStep, &leadTanks, leadSelf);
-    scene3dEntitiesAdvance(k == 0 ? 0.0f : o->playStep);
-    scene3dEntitiesSetSwellTime(10.0f + (float)k * o->playStep);
-    scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &leadTanks, &noLgms,
-                         &noBullets, om, gHeights);
-    lead = k + 1;
-  }
-  for (int k = 0; ok && k < frames; k++) {
-    /* A frame in which the world stands still draws the play's frame before
-       it again with no time passing; the play's frames after go on from
-       there. */
-    bool still = o->pauseAt >= 0 && k >= o->pauseAt &&
-                 k < o->pauseAt + o->pauseFrames;
-    int playK = still ? o->pauseAt - 1
-                : (o->pauseAt >= 0 && k >= o->pauseAt + o->pauseFrames)
-                    ? k - o->pauseFrames
-                    : k;
-    float t = (float)(playK + lead) * o->playStep;
-    float self[3];
-    screenLgm lgms = &lgm[0];
-    screenBullets bullets = NULL;
-    Scene3dGpuFrame frame;
-    PlayTime time;
-    Scene3dGpuStats before;
-    Uint64 began = SDL_GetTicksNS(), at;
-    int fetchesBefore = gSkinFetches;
-    Uint64 fetchNsBefore = gSkinFetchNs;
-
-    memset(&time, 0, sizeof time);
-    memset(&gPlayCost, 0, sizeof gPlayCost);
-    scene3dGpuFrameStats(gpu, &before);
-    gPlayFrame = times != NULL ? k : -1;
-    time.frame = k;
-
-    bool changed = false;
-    if (still) {
-      memcpy(self, heldSelf, sizeof self);
-      bullets = heldBullets;
-      lgms = heldLgms;
-    } else if (o->playFireball) {
-      fireballLists(t, o->fireballTip, o->fireballSea, &tanks, fireShot,
-                    &bullets, self,
-                    &fireFollowed);
-      lgms = NULL;
-    } else if (o->playDrive) {
-      driveLists(t, &tanks, shot, &bullets, self);
-      lgms = NULL;
-    } else if (o->playWade) {
-      wadeLists(t, &tanks, shot, &bullets, self);
-      lgms = NULL;
-    } else if (o->splash != NULL) {
-      splashLists(t, splashCase(o->splash), &tanks, shot, &bullets, self);
-      lgms = NULL;
-    } else if (o->alive != NULL) {
-      changed = aliveLists(t, o->playStep, aliveCase(o->alive), map, &tanks,
-                           shot, &bullets, self);
-      lgms = NULL;
-    } else if (o->playBirds) {
-      birdsLists(t, &tanks, shot, &bullets, self);
-      lgms = NULL;
-    } else if (o->playSail) {
-      sailLists(t, &tanks, shot, &bullets, self);
-      lgms = NULL;
-    } else if (o->playForest) {
-      forestLists(t, &tanks, self);
-      lgms = NULL;
-    } else if (o->playFight) {
-      fightLists(t, &tanks, fight, &bullets, self);
-      lgms = NULL;
-    } else if (o->playThicket) {
-      thicketLists(t, &tanks, shot, &bullets, self);
-      lgms = NULL;
-    } else if (o->playCurves) {
-      curvesLists(t, &tanks, self);
-      lgms = NULL;
-    } else if (o->playTracks) {
-      tracksLists(t, &tanks, self);
-      lgms = NULL;
-    } else if (o->playSwamp) {
-      swampLists(t, &tanks, self);
-      lgms = NULL;
-    } else if (o->playFell) {
-      changed = fellLists(t, o->playStep, map, &tanks, shot, &bullets, self);
-      lgms = NULL;
-    } else if (o->life != LIFE_NONE) {
-      lifeLists(t, &tanks, shot, &bullets, self);
-      lgms = NULL;
-    } else if (o->playHits) {
-      changed = hitsLists(t, o->playStep, (float)map->focusX + 0.5f,
-                          (float)map->focusY + 0.5f, map, &tanks, hits,
-                          &bullets, self);
-      lgms = NULL;
-    } else if (o->playAim) {
-      aimLists(t, o->heading, o->aimBoat ? o->aimAt : NULL, &tanks, shot,
-               &bullets, self);
-      lgms = NULL;
-    } else if (o->playSmokeRun) {
-      smokeRunLists(t, o->holdFire, &tanks, shot, &bullets, self);
-      lgms = NULL;
-    } else if (o->lean != NULL) {
-      leanLists(t, o->lean, &tanks, shot, &bullets, self);
-      lgms = NULL;
-    } else if (o->settle != NULL) {
-      settleLists(t, o->settle, &tanks, self);
-      bullets = NULL;
-      lgms = NULL;
-    } else if (o->playPillFire) {
-      pillFireLists(t, &tanks, shot, &bullets, self, pillDamage);
-      lgms = NULL;
-    } else if (o->floodCount > 0) {
-      changed = floodLists(t, o->playStep, o, map, &tanks, self);
-      lgms = NULL;
-    } else if (o->playGrow) {
-      changed = growLists(t, o->playStep, map, &tanks, self);
-      lgms = NULL;
-    } else if (o->playPickup) {
-      changed = pickupLists(t, map, &tanks, self, o->pickupOwn,
-                            o->pickupHostGiven ? o->pickupHost : NULL);
-      lgms = NULL;
-    } else if (o->playPillKnock) {
-      changed = pillKnockLists(t, o->playStep, map, &tanks, shot, &bullets,
-                               self);
-      lgms = NULL;
-    } else if (o->playCapture || o->playBaseDies) {
-      captureLists(t, o->playStep, map, &tanks, self, o->playBaseDies);
-      /* The map memory filled again every frame: the flags may hold the
-         base in the colour it had. */
-      changed = true;
-      lgms = NULL;
-    } else if (o->build != NULL) {
-      changed = buildLists(t, o->playStep, o->build, map, &tanks, lgm, self);
-    } else {
-      changed = playLists(t, o->playStep, o->playDie, o->playSink, map,
-                          &tanks, lgm, shot, &bullets, self);
-    }
-    if (o->build != NULL && lgm[0].mx == 0) lgms = NULL;
-    if (!still) {
-      memcpy(heldSelf, self, sizeof heldSelf);
-      heldBullets = bullets;
-      heldLgms = lgms;
-    }
-    if (changed) {
-      unsigned generation = om->generation + 1u;
-      shotFillOverview(om, map, o->allLive, o->liveHalf, o->pillGround);
-      om->generation = generation;
-      if (o->floodCount > 0) playFloodsNote(o, map, ground->was, om);
-    }
-    if ((o->playCapture && o->detail.effects >= SCENE3D_EFFECTS_FULL) ||
-        (o->playBaseDies && o->detail.effects >= SCENE3D_EFFECTS_HIGH)) {
-      captureFlags(&flags, om, k == 0 || still ? 0.0f : o->playStep, flagDrop,
-                   o->playBaseDies && captureDead(t),
-                   o->detail.effects >= SCENE3D_EFFECTS_FULL);
-    }
-    ok = ok && playGroundStep(ground, gpu, scene, o, om, atlas, cam, k,
-                              changed, k % o->playEvery == 0);
-    for (int i = 0; i < scene->modelCount && !scene->modelsKept; i++) {
-      scene3dGpuMeshDestroy(gpu, scene->model[i]);
-    }
-    scene->modelCount = 0;
-    /* From here the models are the play's table's, as the view's are. */
-    scene->modelsKept = true;
-    at = SDL_GetTicksNS();
-    time.lists = at - began;
-    began = at;
-    scene3dEntitiesAdvance((k == 0 && lead == 0) || still ? 0.0f
-                                                          : o->playStep);
-    /* --pill-fire's armour goes down unless --damage holds it. */
-    scene3dEntitiesSetDamage(o->damageGiven    ? o->damage
-                             : o->playPillFire ? pillDamage
-                                               : NULL,
-                             MAX_TANKS);
-    /* As the 3D view does: the eye of the frame before, which thins the
-       player's own smoke with the camera close. */
-    scene3dEntitiesSetEye(k == 0 ? NULL : cam->eye);
-    scene3dEntitiesSetSwellTime(10.0f + t);
-    int count =scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, &lgms,
-                                     &bullets, om, gHeights);
-    if (o->fireballNoTop) {
-      int kept = 0, at;
-      for (at = 0; at < count; at++) {
-        if (placed[at].kind == SCENE3D_MODEL_WRECK &&
-            scene3dModelPlainParam(SCENE3D_MODEL_WRECK, placed[at].param) ==
-                SCENE3D_WRECK_TOP) {
-          continue;
-        }
-        placed[kept++] = placed[at];
-      }
-      count = kept;
-    }
-    if (o->floodCount > 0) playFloodsKeep(ground, k);
-    if (o->lean != NULL && count > 0 &&
-        placed[0].kind == SCENE3D_MODEL_TANK) {
-      printf("lean: frame %d tank at %.3f %.3f %.3f pitch %.3f roll %.3f "
-             "gun %.3f; ground at the crater's middle %.3f\n",
-             k, (double)placed[0].pos[0], (double)placed[0].pos[1],
-             (double)placed[0].pos[2], (double)placed[0].pitch,
-             (double)placed[0].roll, (double)placed[0].gun,
-             (double)scene3dGroundHeightAt(gHeights,
-                                           (float)LEAN_CRATER_X + 0.5f,
-                                           (float)LEAN_CRATER_Z + 0.5f));
-    }
-    if (o->settle != NULL && count > 0 &&
-        placed[0].kind == SCENE3D_MODEL_TANK) {
-      printf("settle: frame %d tank at %.3f %.3f %.4f pitch %.4f roll %.4f\n",
-             k, (double)placed[0].pos[0], (double)placed[0].pos[2],
-             (double)placed[0].pos[1], (double)placed[0].pitch,
-             (double)placed[0].roll);
-    }
-    if (o->playFight && k + 1 == frames) {
-      int shells = 0, bursts = 0;
-      for (int i = 0; i < count && i < PLAY_PLACED_MAX; i++) {
-        shells += placed[i].kind == SCENE3D_MODEL_SHELL ? 1 : 0;
-        bursts += placed[i].kind == SCENE3D_MODEL_EXPLOSION ? 1 : 0;
-      }
-      printf("fight: %d shells in the air and %d explosions in the last "
-             "frame, %d placements in all\n",
-             shells, bursts, count);
-    }
-    at = SDL_GetTicksNS();
-    time.entities = at - began;
-    began = at;
-    time.placements = count;
-    /* A frame before --play-from's is played and not drawn. */
-    bool drawn = k >= o->playFrom;
-    for (int i = 0; drawn && ok && i < count && i < PLAY_PLACED_MAX &&
-                    scene->modelCount + 1 + SCENE3D_AERIAL_PIECES <= MAP_MODELS_MAX;
-         i++) {
-      ok = mapSceneAddPlacementKept(gpu, scene, &placed[i]);
-    }
-    at = SDL_GetTicksNS();
-    time.models = at - began;
-    time.cost = gPlayCost;
-    if (!still) {
-      /* Held with the world, so that two frames of it can be compared; the
-         game's view keeps its camera live. */
-      /* As the game's view: once on the player's fireball, the wreck
-         does not hold the camera. */
-      cam->fireFollowed = fireFollowed;
-      scene3dCameraUpdate(cam, self[0],
-                          scene3dGroundHeightAt(gHeights, self[0], self[1]),
-                          self[1], self[2], k == 0 ? 0.0f : o->playStep);
-      scene3dCameraZoom(cam, o->zoom);
-    }
-    memset(&frame, 0, sizeof frame);
-    memcpy(frame.viewProj, cam->viewProj, sizeof frame.viewProj);
-    memcpy(frame.cameraPos, cam->eye, sizeof frame.cameraPos);
-    if (o->eyeGiven) {
-      frameSetCamera(&frame, o->eye, o->target, o->up, o->fov, o->width,
-                     o->height);
-    }
-    if (o->fireballClose != FIRE_CLOSE_NONE) fireCloseCamera(&frame, o, self);
-    mapSceneLook(&frame, o, cam);
-    frame.time = 10.0f + t;
-    frameSetClouds(&frame, o, cam);
-    frame.quality = o->quality;
-    frame.detail = o->detailGiven ? &o->detail : NULL;
-    frame.flags |= o->frameFlags;
-    began = SDL_GetTicksNS();
-    if (!drawn) continue;
-    ok = ok && mapSceneDraw(gpu, target, scene, &frame);
-    at = SDL_GetTicksNS();
-    time.end = gFrameEndNs;
-    time.draws = at - began - gFrameEndNs;
-    if (ok && times != NULL) {
-      /* Each frame waits for the last, so none of the GPU's work is counted
-         in the next frame's. */
-      began = SDL_GetTicksNS();
-      ok = scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
-      time.wait = SDL_GetTicksNS() - began;
-    }
-    if (ok && times == NULL && k % o->playEvery != 0) {
-      /* A frame that is not read back: without this the play runs ahead of
-         the GPU and every frame still waiting keeps its targets, some
-         9 MB a frame at 1720x709 on a software GPU. */
-      ok = scene3dGpuWaitIdle(gpu);
-    }
-    if (ok && k % o->playEvery == 0) {
-      memcpy(path, o->out, stem);
-      snprintf(path + stem, sizeof path - stem, "-%03d.png", k);
-      ok = (times != NULL || scene3dGpuTargetReadPixels(gpu, target, rgbaOut)) &&
-           stbi_write_png(path, o->width, o->height, 4, rgbaOut,
-                          o->width * 4) != 0;
-      if (o->playSmokeRun) {
-        smokeRunBand(k, self, frame.viewProj, o->width, o->height);
-      }
-    }
-    if (times != NULL) {
-      Scene3dGpuStats after;
-      scene3dGpuFrameStats(gpu, &after);
-      time.stats = after;
-      time.buffers = after.buffersMade - before.buffersMade;
-      time.transfers = after.transfersMade - before.transfersMade;
-      time.textures = after.texturesMade - before.texturesMade;
-      time.submits = after.uploadSubmits - before.uploadSubmits;
-      time.fetches = gSkinFetches - fetchesBefore;
-      time.fetchNs = gSkinFetchNs - fetchNsBefore;
-      times[k] = time;
-    }
-  }
-  gPlayFrame = -1;
-  gFlagsDownCount = 0;
-  /* The picture drawn after the play shows the ground as it was left, every
-     chunk built. */
-  ok = ok && playGroundStep(ground, gpu, scene, o, om, atlas, cam, o->play,
-                            false, true);
-  if (times != NULL && ok) {
-    playTimesPrint(times, frames, o->worst);
-    printf("timing: the models' table holds %d (the game's view keeps "
-           "256)\n",
-           gPlayModelCount);
-    if (gSkin != NULL) {
-      size_t meshBytes = 0;
-      unsigned reads = 0;
-      int meshes = scene3dSkinMeshesHeld(gSkin, &meshBytes, &reads);
-      printf("timing: the skin holds %.1f MB of files and images and %d "
-             "models in %.1f MB, under a cap of %.1f MB; %d files read and "
-             "%u models read from them in all\n",
-             (double)scene3dSkinBytesHeld(gSkin) / 1048576.0, meshes,
-             (double)meshBytes / 1048576.0,
-             (double)SCENE3D_SKIN_BYTES_MAX / 1048576.0, gSkinFetches, reads);
-    }
-  }
-  if (times != NULL && ok) {
-    size_t keptBytes = 0;
-    int kept = scene3dGroundBuilderModels(gGroundBuilder, &keptBytes);
-    printf("ground: the builder keeps %d models in %.1f MB\n", kept,
-           (double)keptBytes / 1048576.0);
-    printf("ground: %d chunks built again (%s), %d of them the same as "
-           "before, %d built again for a model they wanted; a change was "
-           "drawn at most %d frames after it was made, %.2f on average\n",
-           ground->built,
-           o->syncChunks ? "on the frame's thread"
-                         : scene3dGroundBuilderThreads(gGroundBuilder) > 0
-                               ? "on the builder's threads"
-                               : "by the builder on the frame's thread",
-           ground->same, ground->wanted, ground->lagMax,
-           ground->lagCount > 0
-               ? (double)ground->lagSum / (double)ground->lagCount
-               : 0.0);
-  }
-  /* Nothing is left being built from this play's map. */
-  scene3dGroundBuilderForget(gGroundBuilder);
-  free(ground->was);
-  ground->was = NULL;
-  scene3dMeshFree(&ground->mesh);
-  scene3dGroundImagesFree(&ground->images);
-  free(times);
-  scene3dMeshFree(&mesh);
-  scene3dGroundImagesFree(&images);
-  return ok;
+  if (o->build != NULL && p->lgm[0].mx == 0) p->lgms = NULL;
+  return changed;
 }
 
 /* ---- the hero scene ---- */
@@ -7158,40 +5425,6 @@ static void heroLists(float t, float fire, float bigAt, screenTanks *tanks,
   *bullets = b > 0 ? &shot[0] : NULL;
 }
 
-/* Plays the hero scene's moment out and places what stands at its end.
- * self is left as the player's tank. */
-static bool mapSceneAddHeroEntities(Scene3dGpu *gpu, MapScene *scene,
-                                    const OverviewMap *om, float fire,
-                                    float bigAt, float self[3]) {
-  static struct screenLgmObj lgm[2];
-  static struct screenBulletsObj shot[16];
-  static screenTanks tanks;
-  static Scene3dPlacement placed[PLAY_PLACED_MAX];
-  int count = 0;
-
-  scene3dEntitiesReset();
-  scene3dEntitiesSetWallClock(false);
-  for (int k = 0; k <= HERO_STEPS; k++) {
-    screenLgm lgms = NULL;
-    screenBullets bullets = NULL;
-    heroLists((float)k * HERO_STEP, fire, bigAt, &tanks, lgm, shot, &lgms,
-              &bullets, self);
-    scene3dEntitiesAdvance(k == 0 ? 0.0f : HERO_STEP);
-    count = scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, &lgms,
-                                 &bullets, om, gHeights);
-  }
-  for (int i = 0; i < count && i < PLAY_PLACED_MAX; i++) {
-    if (!mapSceneAddPlacement(gpu, scene, &placed[i])) {
-      return false;
-    }
-  }
-  printf("hero: %d placements; the player's tank at %.2f,%.2f,%.2f\n", count,
-         count > 0 ? (double)placed[0].pos[0] : 0.0,
-         count > 0 ? (double)placed[0].pos[1] : 0.0,
-         count > 0 ? (double)placed[0].pos[2] : 0.0);
-  return true;
-}
-
 /* The hero scene's cameras, by --hero-shot: an eye, what it looks at and
  * the field of view. Shot 0 is the game's own chase camera. */
 typedef struct HeroShot {
@@ -7213,99 +5446,787 @@ static const HeroShot kHeroShots[HERO_SHOTS] = {
   {{22.0f, 16.0f, 72.0f}, {42.0f, 0.0f, 48.0f}, 50.0f, 200.0f},
 };
 
-/* The hero scene's light: a lower sun than the map scenes', so things are
- * modelled by it and cast longer shadows, brighter against the sky's light.
- * --hero-sun sets its height in degrees. */
-static void heroLook(Scene3dGpuFrame *frame, const Options *o) {
-  const float up = o->heroSun * 0.017453292f;
-  scene3dLookLightDir(o->lightBearing, cosf(up), sinf(up), frame->lightDir);
-  frame->lightColour[0] = 0.86f;
-  frame->lightColour[1] = 0.80f;
-  frame->lightColour[2] = 0.68f;
-  frame->ambient[0] = 0.40f;
-  frame->ambient[1] = 0.44f;
-  frame->ambient[2] = 0.52f;
-  /* Haze from well past the island, so it and the high views stay clear. */
-  if (!(o->fogEnd > o->fogStart)) {
-    frame->fogStart = 40.0f;
-    frame->fogEnd = 150.0f;
-  }
-}
-
 /* Draws the sample map, a map file or the model sheet and leaves the picture
  * in rgbaOut. */
-/* The smoke of the chimneys the ground was built with, at ultra quality, at
- * the picture's time, as the game's view places it (viewChimneySmoke), with
- * no shadow. False only where a model could not be added. */
-static bool mapSceneAddChimneySmoke(Scene3dGpu *gpu, MapScene *scene,
-                                    const Scene3dCamera *cam,
-                                    const Options *o) {
-  static Scene3dPlacement puffs[SCENE3D_CHIMNEY_DRAWN * SCENE3D_CHIMNEY_PUFFS];
-  const Scene3dPalette *palette = scene3dLookPalette(&gLook);
-  const uint8_t *rgb = (palette != NULL ? palette : &kScene3dPaletteBuiltIn)
-                           ->colour[SCENE3D_PALI_FX_SMOKE_CHIMNEY];
-  uint8_t rgba[4] = {rgb[0], rgb[1], rgb[2], 255};
-  float forward[3];
-  if (!(cam->distance > 0.0f)) return true;
-  for (int c = 0; c < 3; c++) {
-    forward[c] = (cam->target[c] - cam->eye[c]) / cam->distance;
+/* The heights the map scenes are built on, into gHeights: --hills' made-up
+ * ones or --heights' file, and none (flat ground) without either. False
+ * where the file is not a map's heights. */
+static bool shotHeights(const Options *o) {
+  if (o->hills && o->heights == NULL) {
+    /* Rolling ground, level along the river, with a block of high ground
+     * north east of the tank to make cliffs. */
+    gHeights = SDL_calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+    if (gHeights == NULL) return false;
+    for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+      for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+        float h = 7.0f + 7.0f * sinf((float)x * 0.33f) * cosf((float)y * 0.29f);
+        if (x >= 41 && x <= 42 && y >= 32 && y <= 33) h += 14.0f;
+        if (x >= 26 && x <= 28 && y >= 40 && y <= 41) h += 11.0f;
+        SCENE3D_HEIGHT_AT(gHeights, x, y) = (uint8_t)(h < 0.0f ? 0.0f : h);
+      }
+    }
   }
-  gShotChimneys.clock = o->time;
-  int count = scene3dChimneySmokePlace(
-      &gShotChimneys, cam->eye, cam->target, forward,
-      46.0f * (o->zoom > 1.0f ? o->zoom : 1.0f), rgba, puffs,
-      SCENE3D_CHIMNEY_DRAWN * SCENE3D_CHIMNEY_PUFFS);
-  for (int i = 0; i < count; i++) {
-    if (!mapSceneAddPlacement(gpu, scene, &puffs[i])) return false;
-    scene->modelFlags[scene->modelCount - 1] = SCENE3D_DRAW_NO_SHADOW;
+  if (o->heights != NULL) {
+    size_t size = 0;
+    gHeights = SDL_LoadFile(o->heights, &size);
+    if (gHeights == NULL || size != MAP_ARRAY_SIZE * MAP_ARRAY_SIZE) {
+      fprintf(stderr, "Scene3dShot: %s is not 256x256 height bytes\n",
+              o->heights);
+      return false;
+    }
   }
-  printf("chimneys: %d smoking, %d puffs placed\n", gShotChimneys.count,
-         count);
   return true;
 }
 
-static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
-                        const Options *o, const uint8_t *sheetPixels,
-                        int sheetW, int sheetH, uint8_t *rgbaOut) {
-  static ShotMap map;
-  MapScene scene;
-  Scene3dAtlas atlas;
-  Scene3dCamera cam;
-  Scene3dGpuFrame frame;
-  OverviewMap *om = calloc(1, sizeof *om);
-  bool ok = om != NULL;
-  /* The hero scene's own camera, light and ground in place of the options'. */
-  Options heroOptions = *o;
-  float heroSelf[3] = {HERO_TANK_X, HERO_TANK_Z, 0.0f};
+/* --terrain: one line for each row of the map, one hex digit for each
+ * square's terrain, to find a place worth a picture. */
+static void shotWriteTerrain(const ShotMap *map, const char *path) {
+  FILE *text = fopen(path, "w");
+  if (text != NULL) {
+    for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+      for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+        fputc("0123456789abcdef"[map->terrain[x][y] & 15], text);
+      }
+      fputc('\n', text);
+    }
+    fclose(text);
+  }
+}
 
-  if (o->scene == SCENE_HERO) {
-    heroOptions.allLive = true;
-    heroOptions.noBeams = true;
+/* --unseen: a block of squares nobody has seen. */
+static void shotUnseen(OverviewMap *om, const Options *o) {
+  if (!o->unseenGiven) return;
+  for (int x = o->unseen[0]; x <= o->unseen[2]; x++) {
+    for (int y = o->unseen[1]; y <= o->unseen[3]; y++) {
+      if (x < 0 || x >= MAP_ARRAY_SIZE || y < 0 || y >= MAP_ARRAY_SIZE) {
+        continue;
+      }
+      om->tile[x][y] = OVERVIEW_UNSEEN;
+      om->flags[x][y] = 0;
+    }
+  }
+}
+
+/* ---- through the game's 3D view ---- */
+
+/* A picture drawn by the game's own 3D view (scene3d_view.h), the way the
+ * game draws its frames, on a 2D renderer of its own with no window. */
+typedef struct ShotView {
+  SDL_Renderer *renderer;
+  Scene3dView  *view;
+  SDL_Texture  *page;     /* the picture with the labels over it */
+  int           width, height;
+} ShotView;
+
+/* The view's quality for a SCENE3D_QUALITY_*. */
+static int shotViewQuality(uint32_t quality) {
+  switch (quality) {
+    case SCENE3D_QUALITY_LOW:   return SCENE3D_VIEW_QUALITY_LOW;
+    case SCENE3D_QUALITY_HIGH:  return SCENE3D_VIEW_QUALITY_HIGH;
+    case SCENE3D_QUALITY_ULTRA: return SCENE3D_VIEW_QUALITY_ULTRA;
+    default:                    return SCENE3D_VIEW_QUALITY_MEDIUM;
+  }
+}
+
+/* The light the picture is drawn in: the view's own unless --light-bearing,
+ * --fog or --dusk says otherwise, or the hero scene's lower sun. */
+static void shotViewLight(Scene3dView *v, const Options *o, bool hero) {
+  Scene3dViewLight light;
+  memset(&light, 0, sizeof light);
+  light.bearing = o->lightBearing;
+  light.fogStart = o->fogStart;
+  light.fogEnd = o->fogEnd;
+  light.dusk = o->dusk;
+  if (hero) {
+    /* A lower sun than the game's, so things are modelled by it and cast
+       longer shadows, brighter against the sky's light, and haze from well
+       past the island, so it and the high views stay clear. */
+    static const float kSun[3] = {0.86f, 0.80f, 0.68f};
+    static const float kSky[3] = {0.40f, 0.44f, 0.52f};
+    light.height = o->heroSun;
+    light.colours = true;
+    memcpy(light.sun, kSun, sizeof light.sun);
+    memcpy(light.sky, kSky, sizeof light.sky);
+    if (!(o->fogEnd > o->fogStart)) {
+      light.fogStart = 40.0f;
+      light.fogEnd = 150.0f;
+    }
+  } else if (!o->lightGiven && !o->dusk && !(o->fogEnd > o->fogStart)) {
+    scene3dViewSetLight(v, NULL);
+    return;
+  }
+  scene3dViewSetLight(v, &light);
+}
+
+/* The skin the view draws: --skin's folder, .wsf or .zip, or the one
+ * WINBOLO_DEBUG_SKIN3D names, as the game's views take it; NULL for the
+ * built-in models and look. */
+static const char *shotSkinPath(const Options *o) {
+  if (o->skin != NULL) return o->skin;
+  return scene3dSkinHostStandIn() ? SDL_getenv("WINBOLO_DEBUG_SKIN3D") : NULL;
+}
+
+/* Gives the view the skin at path, read as the skin host reads a skin that
+ * is not the active one (the skin preview's way): its models and images
+ * through the host's provider, keyed by the skin's own serial, and its look,
+ * which gLook is made too. False where path does not open as a skin. */
+static bool shotViewSkin(Scene3dView *v, const char *path) {
+  SkinSource *src = skinSourceOpen(path);
+  if (src == NULL) {
+    fprintf(stderr, "Scene3dShot: %s does not open as a skin\n", path);
+    return false;
+  }
+  scene3dSkinHostLookOf(src, &gLook);
+  Scene3dSkinProvider provider;
+  if (scene3dSkinHostProvider(path, &provider)) {
+    printf("skin: %s%s\n", path, provider.holds3d ? "" : " (no 3d folder)");
+    scene3dViewSetSkinModels(v, &provider, skinSourceSerial(src));
+  }
+  skinSourceClose(src);
+  return true;
+}
+
+/* Makes the renderer and the view and gives the view what the options say.
+ * The settings a host gives its view from the player's choices are given
+ * here from the options; kept here until the hosts share a way of giving
+ * them. */
+static bool shotViewOpen(ShotView *sv, SDL_GPUDevice *device, const Options *o,
+                         const uint8_t *sheet, int sheetW, int sheetH,
+                         bool hero) {
+  memset(sv, 0, sizeof *sv);
+  sv->width = o->width;
+  sv->height = o->height;
+  /* No window: the renderer draws into a texture of its own. */
+  sv->renderer = SDL_CreateGPURenderer(device, NULL);
+  if (sv->renderer == NULL) {
+    fprintf(stderr, "Scene3dShot: no 2D renderer: %s\n", SDL_GetError());
+    return false;
+  }
+  sv->view = scene3dViewCreateSamples(device, sv->renderer,
+                                      o->msaa > 0 ? o->msaa : 4);
+  if (sv->view == NULL) {
+    fprintf(stderr, "Scene3dShot: could not make the 3D view\n");
+    return false;
+  }
+  Scene3dView *v = sv->view;
+  printf("MSAA samples: %d\n", scene3dViewSamples(v));
+  /* Each frame goes by the steps and the clock given and not by how long it
+     took, every chunk is built before it is drawn, and the lists are drawn
+     where they say. */
+  scene3dViewSetSteady(v, true);
+  if (o->groundThreads > 0) scene3dViewSetBuildThreads(v, o->groundThreads);
+  scene3dViewSetSmoothMotion(v, false);
+  scene3dViewSetShake(v, false);
+  mapViewInit();
+  scene3dViewSetTileSheet(v, sheet, sheetW, sheetH, mapViewPosX, mapViewPosY,
+                          1);
+  scene3dViewSetGroundTiles(v, o->tiles);
+  if (shotSkinPath(o) != NULL && !shotViewSkin(v, shotSkinPath(o))) {
+    return false;
+  }
+  scene3dViewSetLook(v, &gLook);
+  scene3dViewSetQuality(v, shotViewQuality(o->quality));
+  if (o->detailGiven) scene3dViewSetDetail(v, &o->detail);
+  scene3dViewSetSlide(v, o->slide);
+  scene3dViewSetZoom(v, o->zoom);
+  scene3dViewSetCameraNorthUp(v, o->northUp);
+  if (o->topAngle > 0.0f) scene3dViewSetCameraTopPitch(v, o->topAngle);
+  if (o->eyeGiven) {
+    float eye[3] = {o->eye.x, o->eye.y, o->eye.z};
+    float target[3] = {o->target.x, o->target.y, o->target.z};
+    float up[3] = {o->up.x, o->up.y, o->up.z};
+    scene3dViewSetEye(v, eye, target, up, o->fov);
+  }
+  /* A time of exactly 0 would be the drawer's own clock, and a picture must
+     come out the same every run. */
+  scene3dViewSetClock(v, o->time != 0.0f ? o->time : 0.001f);
+  scene3dViewSetClouds(v, !o->noClouds);
+  scene3dViewSetCloudsOverhead(v, !o->noOverhead);
+  scene3dViewSetWind(v, !o->noWind);
+  scene3dViewSetBaseBeams(v, !o->noBeams);
+  scene3dViewSetGrid(v, !o->noGrid);
+  scene3dViewSetBlurs(v, &o->blurs);
+  scene3dViewSetMarkedPlayer(v, o->noRing ? SCENE3D_VIEW_MARK_NONE
+                                          : SCENE3D_VIEW_MARK_SELF);
+  scene3dViewSetNumberLabels(v, !o->noLabels, !o->noLabels);
+  scene3dViewSetLabelMetrics(v, (float)SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE,
+                             (float)SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE + 4.0f);
+  if (gOwnColourGiven) scene3dViewSetOwnColour(v, gOwnColour);
+  if (o->damageGiven) scene3dViewSetPlayerDamage(v, o->damage, MAX_TANKS);
+  for (int i = 0; i < MAX_TANKS; i++) {
+    const uint8_t *picture = shotTankPictureRgba(i);
+    if (picture != NULL) scene3dViewSetTankPicture(v, i, picture);
+  }
+  shotViewLight(v, o, hero);
+  struct Scene3dEntityState *entities = scene3dViewCamera(v)->entities;
+  scene3dEntitiesSetWaterFireIn(entities, o->waterFire);
+  scene3dEntitiesSetAliveOffIn(entities, gLook.aliveOff | gAliveOff);
+  return true;
+}
+
+static void shotViewClose(ShotView *sv) {
+  if (sv->page != NULL) SDL_DestroyTexture(sv->page);
+  if (sv->view != NULL) scene3dViewDestroy(sv->view);
+  if (sv->renderer != NULL) SDL_DestroyRenderer(sv->renderer);
+  memset(sv, 0, sizeof *sv);
+}
+
+/* One frame of the view: the world moved on by step seconds (0 stands it
+ * still) and the camera by dt. */
+static SDL_Texture *shotViewFrame(ShotView *sv, const Scene3dViewParts *parts,
+                                  float step, float dt) {
+  scene3dViewSetWorldStep(sv->view, step);
+  return scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, dt);
+}
+
+/* The most frames a picture waits for the ground in it to be built, and
+ * then for the ground and the models drawn to stop changing; and how many
+ * frames running they must have stayed the same. */
+#define SHOT_BUILD_MAX  600
+#define SHOT_SETTLE_MAX 60
+#define SHOT_SETTLED    3
+
+/* Draws the same moment again, the world standing still, until every chunk
+ * in the picture is built and then the chunks and models drawn have stayed
+ * the same for SHOT_SETTLED frames running, or SHOT_SETTLE_MAX frames have
+ * gone by since they were all built: the rule the map preview's first
+ * picture is handed out by. Kept here until the hosts share it. */
+static SDL_Texture *shotViewSettle(ShotView *sv,
+                                   const Scene3dViewParts *parts) {
+  SDL_Texture *tex = NULL;
+  int lastChunks = -1, lastModels = -1, same = 0, settled = 0;
+  for (int f = 0; f < SHOT_BUILD_MAX; f++) {
+    tex = shotViewFrame(sv, parts, 0.0f, 0.0f);
+    if (tex == NULL) return NULL;
+    int chunks = 0, models = 0;
+    scene3dViewStats(sv->view, NULL, &chunks, &models);
+    if (scene3dViewChunksWaiting(sv->view) > 0) {
+      same = 0;
+    } else {
+      settled++;
+      same = settled > 1 && chunks == lastChunks && models == lastModels
+                 ? same + 1
+                 : 0;
+    }
+    lastChunks = chunks;
+    lastModels = models;
+    if (same >= SHOT_SETTLED || settled >= SHOT_SETTLE_MAX) break;
+  }
+  return tex;
+}
+
+/* The labels the view laid out, in SDL's own small font with a dark edge,
+ * and a line from each one moved aside to what it names: in place of the
+ * game's text, which needs its font. */
+static void shotViewDrawLabels(ShotView *sv) {
+  const int n = scene3dViewLabelCount(sv->view);
+  const Scene3dViewLabel *labels = scene3dViewLabels(sv->view);
+  const float c = (float)SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE;
+  SDL_SetRenderDrawBlendMode(sv->renderer, SDL_BLENDMODE_BLEND);
+  for (int i = 0; i < n; i++) {
+    const Scene3dViewLabel *l = &labels[i];
+    if (l->text[0] == '\0') continue;
+    if (l->moved) {
+      SDL_SetRenderDrawColor(sv->renderer, l->rgba[0], l->rgba[1], l->rgba[2],
+                             160);
+      SDL_RenderLine(sv->renderer, l->lineX0, l->lineY0, l->lineX1, l->lineY1);
+    }
+    float x = l->x - (float)strlen(l->text) * c * 0.5f;
+    float y = l->y - c * 0.5f;
+    SDL_SetRenderDrawColor(sv->renderer, 0, 0, 0, 200);
+    SDL_RenderDebugText(sv->renderer, x + 1.0f, y + 1.0f, l->text);
+    SDL_SetRenderDrawColor(sv->renderer, l->rgba[0], l->rgba[1], l->rgba[2],
+                           255);
+    SDL_RenderDebugText(sv->renderer, x, y, l->text);
+  }
+}
+
+/* The picture the view last drew, with its labels over it unless
+ * --no-labels, into rgbaOut. */
+static bool shotViewRead(ShotView *sv, SDL_Texture *tex, const Options *o,
+                         uint8_t *rgbaOut) {
+  if (tex == NULL) return false;
+  if (sv->page == NULL) {
+    sv->page = SDL_CreateTexture(sv->renderer, SDL_PIXELFORMAT_RGBA32,
+                                 SDL_TEXTUREACCESS_TARGET, sv->width,
+                                 sv->height);
+    if (sv->page == NULL) return false;
+  }
+  if (!SDL_SetRenderTarget(sv->renderer, sv->page)) return false;
+  SDL_BlendMode was = SDL_BLENDMODE_NONE;
+  SDL_GetTextureBlendMode(tex, &was);
+  SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+  SDL_RenderTexture(sv->renderer, tex, NULL, NULL);
+  SDL_SetTextureBlendMode(tex, was);
+  if (!o->noLabels) shotViewDrawLabels(sv);
+  SDL_Surface *shot = SDL_RenderReadPixels(sv->renderer, NULL);
+  SDL_Surface *rgba =
+      shot != NULL ? SDL_ConvertSurface(shot, SDL_PIXELFORMAT_RGBA32) : NULL;
+  SDL_DestroySurface(shot);
+  SDL_SetRenderTarget(sv->renderer, NULL);
+  if (rgba == NULL) return false;
+  for (int y = 0; y < sv->height && y < rgba->h; y++) {
+    memcpy(rgbaOut + (size_t)y * (size_t)sv->width * 4,
+           (const uint8_t *)rgba->pixels + (size_t)y * (size_t)rgba->pitch,
+           (size_t)sv->width * 4);
+  }
+  SDL_DestroySurface(rgba);
+  SDL_RenderPresent(sv->renderer);
+  return true;
+}
+
+/* What the view drew last, as the raw drawer's pictures print it. */
+static void shotViewPrintStats(ShotView *sv, const Options *o) {
+  Scene3dGpuStats stats;
+  int chunks = 0, models = 0;
+  scene3dViewStats(sv->view, NULL, &chunks, &models);
+  scene3dViewGpuStats(sv->view, &stats);
+  printf("scene: %d chunks, %d models; drawn %u triangles in %d draws (%d "
+         "blended, %d with thinned trees), %u triangles in %d shadow draws, "
+         "%d draws left out\n",
+         chunks, models, (unsigned)stats.triangles, stats.draws,
+         stats.blendedDraws, stats.thinnedDraws,
+         (unsigned)stats.shadowTriangles, stats.shadowDraws, stats.leftOut);
+  if (o->vram) {
+    Scene3dVramFigures vram;
+    scene3dVramGet(&vram);
+    printf("vram: %.1f MB now, %.1f MB at most;",
+           (double)vram.total / 1048576.0, (double)vram.peak / 1048576.0);
+    for (int k = 0; k < SCENE3D_VRAM_KINDS; k++) {
+      printf(" %s %.2f MB (%u)%s", scene3dVramKindName((Scene3dVramKind)k),
+             (double)vram.bytes[k] / 1048576.0, (unsigned)vram.count[k],
+             k + 1 < SCENE3D_VRAM_KINDS ? "," : "\n");
+    }
+  }
+}
+
+/* The still's last steps: the picture settled, --frames timed, the picture
+ * read back with its labels, --mark-bubbles' rings, and --wind-frames'
+ * later clocks written beside it. */
+static bool shotViewStill(ShotView *sv, const Options *o,
+                          const Scene3dViewParts *parts, const ShotMap *map,
+                          uint8_t *rgbaOut) {
+  SDL_Texture *tex = shotViewSettle(sv, parts);
+  bool ok = tex != NULL;
+  if (ok && o->frames > 0) {
+    Uint64 began = SDL_GetTicksNS();
+    for (int i = 0; ok && i < o->frames; i++) {
+      tex = shotViewFrame(sv, parts, 0.0f, 0.0f);
+      ok = shotViewRead(sv, tex, o, rgbaOut);
+    }
+    printf("frame: %.1f ms each over %d frames\n",
+           (double)(SDL_GetTicksNS() - began) / 1.0e6 / (double)o->frames,
+           o->frames);
+  }
+  ok = ok && shotViewRead(sv, tex, o, rgbaOut);
+  if (ok && o->markBubbles > 0 && o->play == 0) {
+    markBubbles(o, map, parts->map, scene3dViewCamera(sv->view)->viewProj,
+                rgbaOut);
+  }
+  if (ok && o->windFrames > 0 && o->play == 0) {
+    /* The same picture at later times: the clock alone moves on, so what
+     * changes is what moves by it (the wind in the trees and grass, flags,
+     * the water). */
+    uint8_t *more = malloc((size_t)o->width * (size_t)o->height * 4);
+    char path[1024];
+    size_t stem = strlen(o->out);
+    float from = o->time != 0.0f ? o->time : 0.001f;
+    if (stem > 4 && strcmp(o->out + stem - 4, ".png") == 0) stem -= 4;
+    ok = more != NULL && stem <= sizeof path - 16;
+    for (int i = 0; ok && i < o->windFrames; i++) {
+      scene3dViewSetClock(sv->view, from + (float)i * o->playStep);
+      memcpy(path, o->out, stem);
+      snprintf(path + stem, sizeof path - stem, "-%03d.png", i);
+      ok = shotViewRead(sv, shotViewFrame(sv, parts, 0.0f, 0.0f), o, more) &&
+           stbi_write_png(path, o->width, o->height, 4, more,
+                          o->width * 4) != 0;
+    }
+    free(more);
+  }
+  if (ok) shotViewPrintStats(sv, o);
+  return ok;
+}
+
+/* The close camera of --fireball-close, from where the view's entity
+ * builder has the player's thrown top half or hull now: the eye and what it
+ * looks at, false where there is neither. */
+static bool fireCloseEye(const struct Scene3dEntityState *entities,
+                         const Options *o, const float self[3], float eye[3],
+                         float target[3]) {
+  Scene3dEntityTopHalf tops[4];
+  float at[3], best = 1e9f;
+  bool found = false;
+  if (o->fireballClose == FIRE_CLOSE_HULL) {
+    if (!scene3dEntitiesSelfWreckIn(entities, at, NULL)) return false;
+    target[0] = at[0];
+    target[1] = at[1] + 0.12f;
+    target[2] = at[2];
+    eye[0] = at[0] + 0.40f;
+    eye[1] = at[1] + 0.80f;
+    eye[2] = at[2] + 0.50f;
+    return true;
+  }
+  int n = scene3dEntitiesTopHalvesIn(entities, tops, 4);
+  for (int i = 0; i < n && i < 4; i++) {
+    float dx = tops[i].pos[0] - self[0], dz = tops[i].pos[2] - self[1];
+    if (dx * dx + dz * dz < best) {
+      best = dx * dx + dz * dz;
+      memcpy(at, tops[i].pos, sizeof at);
+      found = true;
+    }
+  }
+  if (!found) return false;
+  memcpy(target, at, sizeof at);
+  if (o->fireballClose == FIRE_CLOSE_BELOW) {
+    eye[0] = at[0] + 0.30f;
+    eye[1] = at[1] - 0.55f;
+    eye[2] = at[2] + 0.30f;
+  } else {
+    eye[0] = at[0] + 0.70f;
+    eye[1] = at[1] + 0.05f;
+    eye[2] = at[2] + 0.30f;
+  }
+  float ground = scene3dGroundHeightAt(gHeights, eye[0], eye[2]) + 0.05f;
+  if (eye[1] < ground) eye[1] = ground;
+  return true;
+}
+
+/* Puts the view's eye where --fireball-close or --eye says, or leaves it to
+ * the camera rig. */
+static void playViewEye(ShotView *sv, const Options *o, const float self[3]) {
+  float eye[3], target[3], up[3] = {0.0f, 1.0f, 0.0f};
+  if (o->fireballClose != FIRE_CLOSE_NONE &&
+      fireCloseEye(scene3dViewCamera(sv->view)->entities, o, self, eye,
+                   target)) {
+    scene3dViewSetEye(sv->view, eye, target, up, o->fov);
+  } else if (o->eyeGiven) {
+    float e[3] = {o->eye.x, o->eye.y, o->eye.z};
+    float t[3] = {o->target.x, o->target.y, o->target.z};
+    float u[3] = {o->up.x, o->up.y, o->up.z};
+    scene3dViewSetEye(sv->view, e, t, u, o->fov);
+  } else {
+    scene3dViewSetEye(sv->view, NULL, NULL, NULL, 0.0f);
+  }
+}
+
+/* A play through the view: each of its frames given to the view with the
+ * world moved on by --step, the frames --every picks written to
+ * out-NNN.png once their ground is all built, and the picture after the
+ * play left in rgbaOut. --lean, --settle and --fight print what the
+ * player's tank and the shells are doing from a second entity builder fed
+ * the same lists, as the view does not hand out its placements. */
+static bool playRunView(ShotView *sv, const Options *o, ShotMap *map,
+                        OverviewMap *om, uint8_t *rgbaOut) {
+  static PlayLists pl;
+  static Scene3dPlacement placed[PLAY_PLACED_MAX];
+  Scene3dView *v = sv->view;
+  struct Scene3dEntityState *entities = scene3dViewCamera(v)->entities;
+  const bool printing = o->lean != NULL || o->settle != NULL || o->playFight;
+  char path[1024];
+  size_t stem = strlen(o->out);
+  bool ok = true;
+
+  if (stem > 4 && strcmp(o->out + stem - 4, ".png") == 0) stem -= 4;
+  if (stem > sizeof path - 16) return false;
+  memset(gHitLife, 0, sizeof gHitLife);
+  memset(&pl, 0, sizeof pl);
+  if (o->life != LIFE_NONE && !lifeFind(o, map, om, placed, PLAY_PLACED_MAX)) {
+    return false;
+  }
+  if (o->life != LIFE_NONE) {
+    scene3dEntitiesSetClockIn(entities, gLife.clock);
+  } else if (o->lifeAt > 0.0f) {
+    scene3dEntitiesSetClockIn(entities, o->lifeAt);
+  }
+  if (printing) {
+    scene3dEntitiesReset();
+    scene3dEntitiesSetWallClock(false);
+    shotEntitiesDetail(o);
+    if (o->lean != NULL) ok = leanGround(om, o->tiles);
+    if (o->settle != NULL) ok = settleGround(om, o->tiles);
+  }
+  /* The camera follows the point each play gives, and not the player's tank
+     where the play has it elsewhere. */
+  scene3dViewSetFocusFirst(v, true);
+  Scene3dViewParts parts = {om, &pl.tanks, &pl.lgms, &pl.bullets, gHeights};
+  /* --lead: the --tracks play's first seconds, played and not written. */
+  int lead = 0;
+  for (int k = 0; ok && o->playTracks && (float)k * o->playStep < o->playLead;
+       k++) {
+    float t = (float)k * o->playStep;
+    pl.lgms = NULL;
+    pl.bullets = NULL;
+    tracksLists(t, &pl.tanks, pl.self);
+    scene3dViewSetFocus(v, pl.self[0], pl.self[1], pl.self[2]);
+    scene3dViewSetClock(v, 10.0f + t);
+    ok = shotViewFrame(sv, &parts, k == 0 ? 0.0f : o->playStep,
+                       k == 0 ? 0.0f : o->playStep) != NULL;
+    lead = k + 1;
+  }
+  int frames = o->play + (o->pauseAt >= 0 ? o->pauseFrames : 0);
+  float heldT = 0.0f;
+  for (int k = 0; ok && k < frames; k++) {
+    /* A frame in which the world stands still draws the play's frame before
+       it again with no time passing; the play's frames after go on from
+       there. */
+    bool still = o->pauseAt >= 0 && k >= o->pauseAt &&
+                 k < o->pauseAt + o->pauseFrames;
+    int playK = still ? o->pauseAt - 1
+                : (o->pauseAt >= 0 && k >= o->pauseAt + o->pauseFrames)
+                    ? k - o->pauseFrames
+                    : k;
+    float t = still ? heldT : (float)(playK + lead) * o->playStep;
+    float step = (k == 0 && lead == 0) || still ? 0.0f : o->playStep;
+    if (!still) {
+      heldT = t;
+      bool changed = playListsAt(&pl, o, t, map);
+      if (changed) {
+        unsigned generation = om->generation + 1u;
+        shotFillOverview(om, map, o->allLive, o->liveHalf, o->pillGround);
+        om->generation = generation;
+      }
+    }
+    if (o->playPickup && o->pickupHostGiven) {
+      /* The square's host colour while the pillbox is on it. */
+      static const uint8_t square[1][2] = {{PICKUP_X, PICKUP_Y}};
+      scene3dViewSetItemColours(v, square,
+                                (const uint8_t (*)[4]) & o->pickupHost,
+                                map->item[PICKUP_X][PICKUP_Y] != 0 ? 1 : 0);
+    }
+    if (o->playBaseDies) {
+      static const uint8_t base[1][2] = {{CAPTURE_SQUARE_X, CAPTURE_SQUARE_Y}};
+      scene3dViewSetDeadBases(v, base, captureDead(t) ? 1 : 0);
+    }
+    /* --pill-fire's armour goes down unless --damage holds it. */
+    scene3dViewSetPlayerDamage(v,
+                               o->damageGiven    ? o->damage
+                               : o->playPillFire ? pl.pillDamage
+                                                 : NULL,
+                               MAX_TANKS);
+    scene3dViewSetFocus(v, pl.self[0], pl.self[1], pl.self[2]);
+    scene3dViewSetClock(v, 10.0f + t);
+    playViewEye(sv, o, pl.self);
+    SDL_Texture *tex =
+        shotViewFrame(sv, &parts, step, k == 0 || still ? 0.0f : o->playStep);
+    ok = tex != NULL;
+    if (ok && printing) {
+      scene3dEntitiesAdvance(step);
+      int count = scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &pl.tanks,
+                                       &pl.lgms, &pl.bullets, om, gHeights);
+      if (o->lean != NULL && count > 0 &&
+          placed[0].kind == SCENE3D_MODEL_TANK) {
+        printf("lean: frame %d tank at %.3f %.3f %.3f pitch %.3f roll %.3f "
+               "gun %.3f; ground at the crater's middle %.3f\n",
+               k, (double)placed[0].pos[0], (double)placed[0].pos[1],
+               (double)placed[0].pos[2], (double)placed[0].pitch,
+               (double)placed[0].roll, (double)placed[0].gun,
+               (double)scene3dGroundHeightAt(gHeights,
+                                             (float)LEAN_CRATER_X + 0.5f,
+                                             (float)LEAN_CRATER_Z + 0.5f));
+      }
+      if (o->settle != NULL && count > 0 &&
+          placed[0].kind == SCENE3D_MODEL_TANK) {
+        printf("settle: frame %d tank at %.3f %.3f %.4f pitch %.4f roll "
+               "%.4f\n",
+               k, (double)placed[0].pos[0], (double)placed[0].pos[2],
+               (double)placed[0].pos[1], (double)placed[0].pitch,
+               (double)placed[0].roll);
+      }
+      if (o->playFight && k + 1 == frames) {
+        int shells = 0, bursts = 0;
+        for (int i = 0; i < count && i < PLAY_PLACED_MAX; i++) {
+          shells += placed[i].kind == SCENE3D_MODEL_SHELL ? 1 : 0;
+          bursts += placed[i].kind == SCENE3D_MODEL_EXPLOSION ? 1 : 0;
+        }
+        printf("fight: %d shells in the air and %d explosions in the last "
+               "frame, %d placements in all\n",
+               shells, bursts, count);
+      }
+    }
+    /* A frame before --play-from's is played and not written. */
+    if (ok && k >= o->playFrom && k % o->playEvery == 0) {
+      playViewEye(sv, o, pl.self);
+      tex = shotViewSettle(sv, &parts);
+      memcpy(path, o->out, stem);
+      snprintf(path + stem, sizeof path - stem, "-%03d.png", k);
+      ok = shotViewRead(sv, tex, o, rgbaOut) &&
+           stbi_write_png(path, o->width, o->height, 4, rgbaOut,
+                          o->width * 4) != 0;
+      if (ok && o->playSmokeRun) {
+        smokeRunBand(k, pl.self, scene3dViewCamera(v)->viewProj, o->width,
+                     o->height);
+      }
+    }
+  }
+  /* The picture after the play: the world as the play left it, at --time. */
+  scene3dViewSetClock(v, o->time != 0.0f ? o->time : 0.001f);
+  return ok && shotViewStill(sv, o, &parts, map, rgbaOut);
+}
+
+/* Whether the picture asked for is drawn through the game's view. */
+static bool shotThroughView(const Options *o) {
+  return o->scene == SCENE_SAMPLE || o->scene == SCENE_PILLS ||
+         o->scene == SCENE_MINES || o->scene == SCENE_HERO;
+}
+
+/* The hero scene's moment played out in the view, its map whole and live
+ * so the sea runs on past where the map scenes stop building and no
+ * remembered ground shows at the edge of a wide view. */
+static bool heroRunView(ShotView *sv, const Options *o, ShotMap *map,
+                        OverviewMap *om, uint8_t *rgbaOut) {
+  static struct screenLgmObj lgm[2];
+  static struct screenBulletsObj shot[16];
+  static screenTanks tanks;
+  float self[3];
+  gHeights = SDL_calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+  if (gHeights == NULL) return false;
+  heroMap(map, gHeights);
+  shotFillOverview(om, map, true, o->liveHalf, o->pillGround);
+  for (int x = 1; x < MAP_ARRAY_SIZE - 1; x++) {
+    for (int y = 1; y < MAP_ARRAY_SIZE - 1; y++) {
+      om->tile[x][y] = shotTileAt(map, x, y);
+      om->flags[x][y] = (uint8_t)(OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
+                                  (map->mine[x][y] ? OVERVIEW_F_MINE : 0));
+    }
+  }
+  screenLgm lgms = NULL;
+  screenBullets bullets = NULL;
+  Scene3dViewParts parts = {om, &tanks, &lgms, &bullets, gHeights};
+  for (int k = 0; k <= HERO_STEPS; k++) {
+    heroLists((float)k * HERO_STEP, o->heroFire, o->heroBig, &tanks, lgm, shot,
+              &lgms, &bullets, self);
+    if (shotViewFrame(sv, &parts, k == 0 ? 0.0f : HERO_STEP,
+                      k == 0 ? 0.0f : HERO_STEP) == NULL) {
+      return false;
+    }
+  }
+  printf("hero: the player's tank at %.2f,%.2f\n", (double)self[0],
+         (double)self[1]);
+  return shotViewStill(sv, o, &parts, map, rgbaOut);
+}
+
+/* A still through the view: the sample map, the pillbox or mine map, a map
+ * file or the hero scene, with what stands on them played up to the moment
+ * drawn. */
+static bool runViewScene(SDL_GPUDevice *device, const Options *o,
+                         const uint8_t *sheetPixels, int sheetW, int sheetH,
+                         uint8_t *rgbaOut) {
+  static ShotMap map;
+  static SampleLists lists;
+  static screenTanks one;
+  ShotView sv;
+  OverviewMap *om = calloc(1, sizeof *om);
+  Options given = *o;
+  const bool hero = o->scene == SCENE_HERO;
+  bool ok = om != NULL;
+  if (hero) {
+    /* The hero scene's own camera and light in place of the options'. */
+    given.noBeams = true;
     if (!o->lightGiven) {
-      heroOptions.lightBearing = kHeroShots[o->heroShot].light;
+      given.lightBearing = kHeroShots[o->heroShot].light;
     }
     if (!o->eyeGiven && o->heroShot > 0) {
       const HeroShot *shot = &kHeroShots[o->heroShot];
-      heroOptions.eye = v3(shot->eye[0], shot->eye[1], shot->eye[2]);
-      heroOptions.target =
-          v3(shot->target[0], shot->target[1], shot->target[2]);
-      heroOptions.fov = shot->fov;
-      heroOptions.eyeGiven = true;
+      given.eye = v3(shot->eye[0], shot->eye[1], shot->eye[2]);
+      given.target = v3(shot->target[0], shot->target[1], shot->target[2]);
+      given.fov = shot->fov;
+      given.eyeGiven = true;
     }
-    o = &heroOptions;
   }
+  o = &given;
+  ok = ok && shotViewOpen(&sv, device, o, sheetPixels, sheetW, sheetH, hero);
+  if (ok && hero) {
+    ok = heroRunView(&sv, o, &map, om, rgbaOut);
+    goto out;
+  }
+  if (ok) {
+    if (o->map != NULL) {
+      ok = shotLoadMap(&map, o->map);
+      if (!ok) {
+        fprintf(stderr, "Scene3dShot: could not read map %s\n", o->map);
+      }
+    } else if (o->scene == SCENE_PILLS) {
+      shotPillsMap(&map);
+    } else if (o->scene == SCENE_MINES) {
+      shotMinesMap(&map);
+    } else {
+      shotSampleMap(&map);
+    }
+  }
+  if (ok) {
+    if (o->focusGiven) {
+      map.focusX = o->focusX;
+      map.focusY = o->focusY;
+    }
+    shotSetSquares(&map, o->wreck, HALFBUILDING);
+    shotSetSquares(&map, o->rubble, RUBBLE);
+    shotSetSquares(&map, o->boats, BOAT);
+    shotSetSquares(&map, o->craters, CRATER);
+    if (o->lean != NULL && strcmp(o->lean, "flat") != 0) leanMap(&map);
+    if (o->settle != NULL) settleMap(&map);
+    shotSetMines(&map, o->mines);
+    if (o->playPickup) {
+      /* --pickup's pillbox as it is when the play starts. */
+      static screenTanks unused;
+      float at[3];
+      pickupLists(0.0f, &map, &unused, at, o->pickupOwn,
+                  o->pickupHostGiven ? o->pickupHost : NULL);
+    }
+    ok = shotHeights(o);
+  }
+  if (ok && o->terrainOut != NULL) shotWriteTerrain(&map, o->terrainOut);
+  if (ok) {
+    shotFillOverview(om, &map, o->allLive, o->liveHalf, o->pillGround);
+    shotUnseen(om, o);
+  }
+  if (ok && o->play > 0 && o->scene == SCENE_SAMPLE &&
+      (o->map == NULL || o->playHits || o->life != LIFE_NONE)) {
+    ok = playRunView(&sv, o, &map, om, rgbaOut);
+  } else if (ok && o->map == NULL && o->scene == SCENE_SAMPLE) {
+    float enemy[2] = {o->enemyX, o->enemyZ};
+    sampleListsMake(&lists, (uint8_t)o->heading, map.focusX, map.focusY,
+                    o->enemyGiven ? enemy : NULL, o->enemyAngle, o->enemyBoat);
+    Scene3dViewParts parts = {om, &lists.moved, &lists.lgms, &lists.bullets,
+                              gHeights};
+    for (int step = SAMPLE_STEPS; ok && step >= 0; step--) {
+      sampleListsAt(&lists, step);
+      ok = shotViewFrame(&sv, &parts, SAMPLE_STEP_TIME,
+                         step == SAMPLE_STEPS ? 0.0f : SAMPLE_STEP_TIME) !=
+           NULL;
+    }
+    ok = ok && shotViewStill(&sv, o, &parts, &map, rgbaOut);
+  } else if (ok) {
+    /* The followed tank alone, standing at the focus. */
+    memset(&one, 0, sizeof one);
+    one.numTanksScreen = 1;
+    one.pos[0].mx = (BYTE)map.focusX;
+    one.pos[0].my = (BYTE)map.focusY;
+    one.pos[0].angle = (BYTE)o->heading;
+    one.pos[0].frame = TANK_SELF_2;
+    if (o->lifeAt > 0.0f) {
+      scene3dEntitiesSetClockIn(scene3dViewCamera(sv.view)->entities,
+                                o->lifeAt);
+    }
+    Scene3dViewParts parts = {om, &one, NULL, NULL, gHeights};
+    ok = shotViewStill(&sv, o, &parts, &map, rgbaOut);
+  }
+out:
+  shotViewClose(&sv);
+  free(om);
+  return ok;
+}
+
+/* Draws the model, bird or effect sheet through the drawer itself and
+ * leaves the picture in rgbaOut. */
+static bool runSheetScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
+                          const Options *o, uint8_t *rgbaOut) {
+  MapScene scene;
+  Scene3dCamera cam;
+  Scene3dGpuFrame frame;
+  bool ok = true;
+
   memset(&scene, 0, sizeof scene);
   memset(&frame, 0, sizeof frame);
-  {
-    int cores = SDL_GetNumLogicalCPUCores();
-    int threads = o->groundThreads >= 0 ? o->groundThreads
-                  : cores >= 4          ? 2
-                  : cores >= 2          ? 1
-                                        : 0;
-    gGroundBuilder = scene3dGroundBuilderCreate(threads);
-    scene3dGroundBuilderSetPrepare(gGroundBuilder, shotPrepareMesh,
-                                   shotUnprepareMesh, NULL);
-  }
   scene3dCameraInit(&cam);
   scene3dCameraSetViewport(&cam, (float)o->width, (float)o->height);
   scene3dCameraSetSlide(&cam, o->slide);
@@ -7336,14 +6257,6 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     }
     scene3dEntitiesSetPoints(&points);
   }
-  /* A skin's explosion is placed as it is. The drawer tells the entity
-     builder the quality as each frame starts, which is after the first
-     build: ultra is told before it, so the first picture has the fuller
-     effects too. */
-  /* A boat rides the swell by the time the picture is drawn at. */
-  scene3dEntitiesSetSwellTime(o->time != 0.0f ? o->time : 0.001f);
-  scene3dEntitiesSetSkinBurstsIn(NULL,
-                                 gSkin != NULL && scene3dSkinBursts(gSkin));
   {
     uint32_t given = 0u;
     int slots;
@@ -7363,204 +6276,17 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     scene3dEntitiesSetQuality(SCENE3D_QUALITY_ULTRA);
   }
   scene3dEntitiesSetStyle(gLook.style);
-  scene3dEntitiesSetWaterFireIn(NULL, o->waterFire);
-  /* With ambient life on swamps are built as marsh, as the game's view
-     builds them. */
-  scene3dGroundSetMarsh(o->detail.ambient != 0);
-  /* And where the look draws a wet band along a shore, the ground is built
-     for it. */
-  scene3dGroundSetShoreBand(scene3dLookShoreBandOfDetail(&gLook, &o->detail) >
-                            0.0f);
 
-  if (ok && o->scene == SCENE_MODELS) {
+  if (o->scene == SCENE_MODELS) {
     ok = mapSceneBuildModelSheet(gpu, &scene);
     scene3dCameraUpdate(&cam, 4.2f, 0.0f, 1.6f, 0.0f, 0.0f);
-  } else if (ok && o->scene == SCENE_BIRDS) {
+  } else if (o->scene == SCENE_BIRDS) {
     ok = mapSceneBuildBirdSheet(gpu, &scene);
     scene3dCameraUpdate(&cam, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f);
-  } else if (ok && o->scene == SCENE_EFFECTS) {
+  } else {
     ok = mapSceneBuildEffectSheet(gpu, &scene,
                                   o->detail.effects >= SCENE3D_EFFECTS_FULL);
     scene3dCameraUpdate(&cam, 4.8f, 0.0f, 0.0f, 0.0f, 0.0f);
-  } else if (ok && o->scene == SCENE_HERO) {
-    /* Built as the sample map is, from its own map and heights. */
-    gHeights = SDL_calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
-    ok = gHeights != NULL;
-    if (ok) {
-      heroMap(&map, gHeights);
-      shotFillOverview(om, &map, true, o->liveHalf, o->pillGround);
-      /* The whole map live, so the sea runs on past where the map scenes
-         stop building and no remembered ground shows at the edge of a wide
-         view. */
-      for (int x = 1; x < MAP_ARRAY_SIZE - 1; x++) {
-        for (int y = 1; y < MAP_ARRAY_SIZE - 1; y++) {
-          om->tile[x][y] = shotTileAt(&map, x, y);
-          om->flags[x][y] = (uint8_t)(OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
-                                      (map.mine[x][y] ? OVERVIEW_F_MINE : 0));
-          /* As the game draws it, only the window round the player's tank
-             is live and the rest is remembered. */
-          if (o->asGame &&
-              (abs(x - (int)floorf(heroSelf[0])) > o->liveHalf ||
-               abs(y - (int)floorf(heroSelf[1])) > o->liveHalf)) {
-            om->flags[x][y] &= (uint8_t)OVERVIEW_F_MINE;
-          }
-        }
-      }
-      shotBuildAtlas(&atlas, sheetW, sheetH);
-      scene3dGroundSetMiniature(gLook.style == SCENE3D_STYLE_MINIATURE);
-      Scene3dVramKind vramWas = scene3dGpuVramUse(gpu, SCENE3D_VRAM_GROUND);
-      scene.atlasTex = o->plain
-                           ? scene3dGpuTextureCreate(gpu, sheetPixels, sheetW,
-                                                     sheetH, false)
-                           : scene3dGpuTextureCreateAtlas(
-                                 gpu, sheetPixels, sheetW, sheetH, TILE_SIZE_X);
-      scene3dGpuVramUse(gpu, vramWas);
-      ok = scene.atlasTex != NULL &&
-           mapSceneBuildGround(gpu, &scene, om, o->tiles ? &atlas : NULL);
-    }
-    ok = ok && mapSceneAddHeroEntities(gpu, &scene, om, o->heroFire,
-                                       o->heroBig, heroSelf);
-    scene3dCameraUpdate(&cam, heroSelf[0],
-                        scene3dGroundHeightAt(gHeights, heroSelf[0],
-                                              heroSelf[1]),
-                        heroSelf[1], heroSelf[2], 0.0f);
-    scene3dCameraZoom(&cam, o->zoom);
-  } else if (ok) {
-    if (o->map != NULL) {
-      ok = shotLoadMap(&map, o->map);
-      if (!ok) {
-        fprintf(stderr, "Scene3dShot: could not read map %s\n", o->map);
-      }
-    } else if (o->scene == SCENE_PILLS) {
-      shotPillsMap(&map);
-    } else if (o->scene == SCENE_MINES) {
-      shotMinesMap(&map);
-    } else {
-      shotSampleMap(&map);
-    }
-    if (ok && o->focusGiven) {
-      map.focusX = o->focusX;
-      map.focusY = o->focusY;
-    }
-    if (ok) {
-      shotSetSquares(&map, o->wreck, HALFBUILDING);
-      shotSetSquares(&map, o->rubble, RUBBLE);
-      shotSetSquares(&map, o->boats, BOAT);
-      shotSetSquares(&map, o->craters, CRATER);
-      if (o->lean != NULL && strcmp(o->lean, "flat") != 0) {
-        leanMap(&map);
-      }
-      if (o->settle != NULL) settleMap(&map);
-      shotSetMines(&map, o->mines);
-    }
-    if (ok && o->playPickup) {
-      /* --pickup's pillbox and its square's colour as they are when the
-         play starts, before the first chunk is built. */
-      static screenTanks unused;
-      float at[3];
-      pickupLists(0.0f, &map, &unused, at, o->pickupOwn,
-                  o->pickupHostGiven ? o->pickupHost : NULL);
-    }
-    if (ok && o->hills && o->heights == NULL) {
-      /* Rolling ground, level along the river, with a block of high ground
-       * north east of the tank to make cliffs. */
-      gHeights = SDL_calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
-      ok = gHeights != NULL;
-      for (int x = 0; ok && x < MAP_ARRAY_SIZE; x++) {
-        for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
-          float h = 7.0f + 7.0f * sinf((float)x * 0.33f) * cosf((float)y * 0.29f);
-          if (x >= 41 && x <= 42 && y >= 32 && y <= 33) h += 14.0f;
-          if (x >= 26 && x <= 28 && y >= 40 && y <= 41) h += 11.0f;
-          SCENE3D_HEIGHT_AT(gHeights, x, y) = (uint8_t)(h < 0.0f ? 0.0f : h);
-        }
-      }
-    }
-    if (ok && o->heights != NULL) {
-      size_t size = 0;
-      gHeights = SDL_LoadFile(o->heights, &size);
-      if (gHeights == NULL || size != MAP_ARRAY_SIZE * MAP_ARRAY_SIZE) {
-        fprintf(stderr, "Scene3dShot: %s is not 256x256 height bytes\n",
-                o->heights);
-        ok = false;
-      }
-    }
-    if (ok && o->terrainOut != NULL) {
-      /* One line for each row of the map, one hex digit for each square's
-         terrain, to find a place worth a picture. */
-      FILE *text = fopen(o->terrainOut, "w");
-      if (text != NULL) {
-        for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
-          for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
-            fputc("0123456789abcdef"[map.terrain[x][y] & 15], text);
-          }
-          fputc('\n', text);
-        }
-        fclose(text);
-      }
-    }
-    if (ok) {
-      shotFillOverview(om, &map, o->allLive, o->liveHalf, o->pillGround);
-      if (o->unseenGiven) {
-        for (int x = o->unseen[0]; x <= o->unseen[2]; x++) {
-          for (int y = o->unseen[1]; y <= o->unseen[3]; y++) {
-            if (x < 0 || x >= MAP_ARRAY_SIZE || y < 0 || y >= MAP_ARRAY_SIZE) {
-              continue;
-            }
-            om->tile[x][y] = OVERVIEW_UNSEEN;
-            om->flags[x][y] = 0;
-          }
-        }
-      }
-      if (gSightShadows) ok = shotLightByDrawer(gpu, om, o->tiles);
-      shotBuildAtlas(&atlas, sheetW, sheetH);
-      /* The miniature look builds its own buildings, wrecks and rubble. */
-      scene3dGroundSetMiniature(gLook.style == SCENE3D_STYLE_MINIATURE);
-      Scene3dVramKind vramWas = scene3dGpuVramUse(gpu, SCENE3D_VRAM_GROUND);
-      scene.atlasTex = o->plain
-                           ? scene3dGpuTextureCreate(gpu, sheetPixels, sheetW,
-                                                     sheetH, false)
-                           : scene3dGpuTextureCreateAtlas(
-                                 gpu, sheetPixels, sheetW, sheetH, TILE_SIZE_X);
-      scene3dGpuVramUse(gpu, vramWas);
-      ok = ok && scene.atlasTex != NULL &&
-           mapSceneBuildGround(gpu, &scene, om, o->tiles ? &atlas : NULL);
-      if (ok && o->lean != NULL) ok = leanGround(om, o->tiles);
-      if (ok && o->settle != NULL) ok = settleGround(om, o->tiles);
-    }
-    if (ok && o->map == NULL && o->scene == SCENE_SAMPLE) {
-      float enemy[2] = {o->enemyX, o->enemyZ};
-      ok = mapSceneAddSampleEntities(gpu, &scene, om, (uint8_t)o->heading,
-                                     map.focusX, map.focusY,
-                                     o->enemyGiven ? enemy : NULL,
-                                     o->enemyAngle, o->enemyBoat);
-    } else if (ok) {
-      if (o->lifeAt > 0.0f && o->play == 0) {
-        shotEntitiesDetail(o);
-        scene3dEntitiesSetClockIn(NULL, o->lifeAt);
-      }
-      ok = mapSceneAddMapTank(gpu, &scene, om, &map, (uint8_t)o->heading);
-    }
-    scene3dCameraUpdate(&cam, (float)map.focusX + 0.5f,
-                        scene3dGroundHeightAt(gHeights,
-                                              (float)map.focusX + 0.5f,
-                                              (float)map.focusY + 0.5f),
-                        (float)map.focusY + 0.5f,
-                        scene3dEntityHeadingFromAngle((uint8_t)o->heading),
-                        0.0f);
-    scene3dCameraZoom(&cam, o->zoom);
-    if (ok && !o->noBeams) {
-      ok = mapSceneAddBeams(gpu, &scene, om, (float)map.focusX + 0.5f,
-                            (float)map.focusY + 0.5f, o->slide);
-    }
-    if (ok && o->detail.effects >= SCENE3D_EFFECTS_FULL && o->play == 0) {
-      ok = mapSceneAddChimneySmoke(gpu, &scene, &cam, o);
-    }
-  }
-
-  if (ok && o->play > 0 && o->scene == SCENE_SAMPLE &&
-      (o->map == NULL || o->playHits || o->life != LIFE_NONE)) {
-    ok = playRun(gpu, target, &scene, o, &map, om, o->tiles ? &atlas : NULL,
-                 &cam, rgbaOut);
   }
   if (ok) {
     memcpy(frame.viewProj, cam.viewProj, sizeof frame.viewProj);
@@ -7570,30 +6296,14 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                      o->height);
     }
     mapSceneLook(&frame, o, &cam);
-    if (o->scene == SCENE_HERO && !o->asGame) {
-      heroLook(&frame, o);
-    }
     /* A time of exactly 0 would be the drawer's own clock, and a picture
-     * must come out the same every run. Shadows are left to the drawer's
-     * defaults; the game's view sets its own, which --as-game draws. */
+     * must come out the same every run. */
     frame.time = o->time != 0.0f ? o->time : 0.001f;
     frameSetClouds(&frame, o, &cam);
-    if (o->plain) {
-      frame.flags |= SCENE3D_FRAME_NO_SHADOWS;
-    }
     frame.quality = o->quality;
     frame.detail = o->detailGiven ? &o->detail : NULL;
-    frame.flags |= o->frameFlags;
-    if (o->blackout) {
-      /* Nothing of the world: no chunk and no model is drawn. */
-      scene3dLookBlackout(&frame);
-      gBlackout = true;
-    }
     ok = mapSceneDraw(gpu, target, &scene, &frame) &&
          scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
-    if (ok && o->markBubbles > 0 && o->play == 0) {
-      markBubbles(o, &map, om, frame.viewProj, rgbaOut);
-    }
     if (ok && o->frames > 0) {
       /* Reading the picture back waits for the GPU, so each turn is a whole
        * frame. */
@@ -7605,36 +6315,6 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       printf("frame: %.1f ms each over %d frames\n",
              (double)(SDL_GetTicksNS() - began) / 1.0e6 / (double)o->frames,
              o->frames);
-      /* The same again with the picture read back once, after the last
-       * frame: on a real GPU the reading back above is most of the time, and
-       * this is the drawing alone. */
-      began = SDL_GetTicksNS();
-      for (int i = 0; ok && i < o->frames; i++) {
-        ok = mapSceneDraw(gpu, target, &scene, &frame);
-      }
-      ok = ok && scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
-      printf("drawing: %.2f ms each over %d frames read back once\n",
-             (double)(SDL_GetTicksNS() - began) / 1.0e6 / (double)o->frames,
-             o->frames);
-    }
-    if (ok && o->windFrames > 0 && o->play == 0) {
-      /* The same picture at later times: the clock alone moves on, so what
-       * changes is what moves by it (the wind in the trees and grass, flags,
-       * the water). */
-      char path[1024];
-      size_t stem = strlen(o->out);
-      float from = frame.time;
-      if (stem > 4 && strcmp(o->out + stem - 4, ".png") == 0) stem -= 4;
-      ok = stem <= sizeof path - 16;
-      for (int i = 0; ok && i < o->windFrames; i++) {
-        frame.time = from + (float)i * o->playStep;
-        memcpy(path, o->out, stem);
-        snprintf(path + stem, sizeof path - stem, "-%03d.png", i);
-        ok = mapSceneDraw(gpu, target, &scene, &frame) &&
-             scene3dGpuTargetReadPixels(gpu, target, rgbaOut) &&
-             stbi_write_png(path, o->width, o->height, 4, rgbaOut,
-                            o->width * 4) != 0;
-      }
     }
     Scene3dGpuStats stats;
     scene3dGpuFrameStats(gpu, &stats);
@@ -7645,25 +6325,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
            (unsigned)stats.triangles, stats.draws, stats.blendedDraws,
            stats.thinnedDraws,
            (unsigned)stats.shadowTriangles, stats.shadowDraws, stats.leftOut);
-    if (o->vram) {
-      /* What the drawer has asked the GPU for now, by kind, and the most at
-       * any time since the program started (scene3d_vram.h). */
-      Scene3dVramFigures vram;
-      scene3dVramGet(&vram);
-      printf("vram: %.1f MB now, %.1f MB at most;",
-             (double)vram.total / 1048576.0, (double)vram.peak / 1048576.0);
-      for (int k = 0; k < SCENE3D_VRAM_KINDS; k++) {
-        printf(" %s %.2f MB (%u)%s", scene3dVramKindName((Scene3dVramKind)k),
-               (double)vram.bytes[k] / 1048576.0, (unsigned)vram.count[k],
-               k + 1 < SCENE3D_VRAM_KINDS ? "," : "\n");
-      }
-    }
   }
   mapSceneFree(gpu, &scene);
-  playModelsFree(gpu);
-  scene3dGroundBuilderDestroy(gGroundBuilder);
-  gGroundBuilder = NULL;
-  free(om);
   return ok;
 }
 
@@ -7832,29 +6495,31 @@ int main(int argc, char **argv) {
   if (!parseOptions(argc, argv, &o)) {
     return usage();
   }
-  gNameReads = o.worst > 0;
+  const bool viaView = o.scene != SCENE_BOARD && shotThroughView(&o);
+  const char *skinPath = shotSkinPath(&o);
   scene3dLookBuiltIn(&gLook);
-  if (o.skin != NULL) {
-    shotReadLook(o.skin);
-  }
-  scene3dEntitiesSetAliveOff(gLook.aliveOff | gAliveOff);
-  gFullModels = gLook.style == SCENE3D_STYLE_MINIATURE;
-  if (o.skin != NULL) {
+  if (skinPath != NULL && !viaView) {
+    /* The sheets drawn by the drawer itself read the skin as the game's
+       views do, through the skin host: its look, and its models through the
+       host's provider. */
+    SkinSource *src = skinSourceOpen(skinPath);
     Scene3dSkinProvider provider;
+    if (src == NULL || !scene3dSkinHostProvider(skinPath, &provider)) {
+      fprintf(stderr, "Scene3dShot: %s does not open as a skin\n", skinPath);
+      skinSourceClose(src);
+      return 1;
+    }
+    scene3dSkinHostLookOf(src, &gLook);
+    skinSourceClose(src);
     gSkin = scene3dSkinCreate();
     if (gSkin == NULL) {
       fprintf(stderr, "Scene3dShot: no memory for the skin\n");
       return 1;
     }
-    memset(&provider, 0, sizeof provider);
-    provider.fetch = shotSkinFetch;
-    provider.note = shotSkinNote;
-    provider.unused = shotSkinUnused;
-    provider.remark = shotSkinRemark;
-    provider.image = shotSkinNote;
-    provider.ctx = (void *)o.skin;
-    provider.holds3d = shotSkinHolds3d(o.skin);
     scene3dSkinSetProvider(gSkin, &provider);
+    scene3dModelSetPalette(scene3dLookPalette(&gLook));
+    scene3dEntitiesSetPalette(scene3dLookPalette(&gLook));
+    scene3dEntitiesSetLanding(gLook.landing);
     /* Its gulls and ducks: only those of its files where it has a 3d folder
      * or a look of its own, as the game's view has them. */
     {
@@ -7868,26 +6533,9 @@ int main(int argc, char **argv) {
     }
     /* Its tank stands on its boat where its skin.ini says the deck is. */
     scene3dSkinSetBoatDeck(gSkin, gLook.points.boatDeck);
-    /* The pillboxes, bases, boats and mines the ground builds too. */
-    scene3dGroundSetModels(gFullModels ? scene3dSkinBuildModelFull
-                                       : scene3dSkinBuildModel,
-                           gSkin);
-    /* And the building pieces it gives. */
-    {
-      Scene3dPieceSet pieces;
-      int p, count = 0;
-      scene3dSkinPieces(gSkin, &pieces);
-      scene3dGroundSetPieces(&pieces);
-      for (p = 0; p < SCENE3D_PIECES; p++) count += pieces.variants[p] > 0;
-      if (count > 0) {
-        printf("skin: %d building piece%s\n", count, count == 1 ? "" : "s");
-      }
-    }
-  } else if (gFullModels) {
-    /* In the miniature look the ground's are the fuller built-in ones, as
-       the game's view has them. */
-    scene3dGroundSetModels(scene3dSkinBuildModelFull, NULL);
   }
+  scene3dEntitiesSetAliveOff(gLook.aliveOff | gAliveOff);
+  gFullModels = gLook.style == SCENE3D_STYLE_MINIATURE;
   /* The flash, the aerial and the smoke where the skin's models have them,
    * as the game's view puts them. */
   scene3dEntitiesSetPoints(&gLook.points);
@@ -7930,25 +6578,9 @@ int main(int argc, char **argv) {
          SDL_GetStringProperty(SDL_GetGPUDeviceProperties(device),
                                SDL_PROP_GPU_DEVICE_NAME_STRING, "?"));
 
-  /* Each drawer made is timed. The first made on the device makes its
-   * pipelines; the others made while it lives share them, as the game's
-   * views do (--drawers). */
-  Scene3dGpu *gpu = NULL;
-  Scene3dGpu *more[16] = {NULL};
-  for (int i = 0; i < o.drawers; i++) {
-    Uint64 began = SDL_GetTicksNS();
-    Scene3dGpu *made = scene3dGpuCreate(device, o.msaa);
-    printf("drawer %d made in %.1f ms\n", i + 1,
-           (double)(SDL_GetTicksNS() - began) / 1.0e6);
-    if (i == 0) {
-      gpu = made;
-    } else {
-      more[i] = made;
-    }
-  }
-  for (int i = 1; i < o.drawers; i++) {
-    scene3dGpuDestroy(more[i]);
-  }
+  /* The board and the sheets are drawn by the drawer itself; the rest by
+     the view, which makes its own. */
+  Scene3dGpu *gpu = viaView ? NULL : scene3dGpuCreate(device, o.msaa);
   Scene3dGpuTarget *target =
       gpu != NULL ? scene3dGpuTargetCreate(gpu, o.width, o.height) : NULL;
   scene3dGpuSetWind(gpu, !o.noWind);
@@ -7959,12 +6591,13 @@ int main(int argc, char **argv) {
   Scene3dGpuTexture *sheetTex = NULL, *discTex = NULL;
   uint8_t *pixels = NULL;
 
-  if (target == NULL) {
+  if (target == NULL && !viaView) {
     fprintf(stderr, "Scene3dShot: could not set up the drawer\n");
     goto done;
   }
-  printf("MSAA samples: %d\n", scene3dGpuSamples(gpu));
-  shotGroundImages(gpu);
+  if (!viaView) {
+    printf("MSAA samples: %d\n", scene3dGpuSamples(gpu));
+  }
 
   /* The tile sheet: the path given, else data/tile.bmp beside the program
    * or under the current directory. */
@@ -7986,10 +6619,23 @@ int main(int argc, char **argv) {
                     "--tile path/to/tile.bmp\n", SDL_GetError());
     goto done;
   }
+  if (viaView) {
+    pixels = malloc((size_t)o.width * (size_t)o.height * 4);
+    if (pixels != NULL &&
+        runViewScene(device, &o, sheetPixels, sheetW, sheetH, pixels) &&
+        stbi_write_png(o.out, o.width, o.height, 4, pixels, o.width * 4)) {
+      printf("wrote %s (%dx%d)\n", o.out, o.width, o.height);
+      exitCode = 0;
+    } else {
+      fprintf(stderr, "Scene3dShot: could not draw or write the picture\n");
+    }
+    free(sheetPixels);
+    goto done;
+  }
   if (o.scene != SCENE_BOARD) {
     pixels = malloc((size_t)o.width * (size_t)o.height * 4);
     if (pixels != NULL &&
-        runMapScene(gpu, target, &o, sheetPixels, sheetW, sheetH, pixels) &&
+        runSheetScene(gpu, target, &o, pixels) &&
         stbi_write_png(o.out, o.width, o.height, 4, pixels, o.width * 4)) {
       printf("wrote %s (%dx%d)\n", o.out, o.width, o.height);
       exitCode = 0;
@@ -8097,15 +6743,10 @@ done:
       scene3dGpuTextureDestroy(gpu, gShotTextures[i].finish);
     }
     gShotTextureCount = 0;
-    shotTankPicturesFree(gpu);
     scene3dGpuDestroy(gpu);
   }
   SDL_DestroyGPUDevice(device);
   SDL_Quit();
-  scene3dGroundSetModels(NULL, NULL);
-  scene3dGroundSetColours(NULL);
-  scene3dGroundSetSurfaces(0);
-  scene3dGroundSetMiniature(false);
   scene3dSkinDestroy(gSkin);
   return exitCode;
 }

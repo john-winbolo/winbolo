@@ -2253,8 +2253,9 @@ void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView,
     /* None of the classic pointer plumbing applies while the overview owns
      * the window: the 15x15 cell mapping corresponds to nothing on screen,
      * and the overview drives the shared build cursor from absolute map
-     * coordinates of its own. */
-    if (!sdl3DrawIsOverviewInWindow()) {
+     * coordinates of its own. The 3D view over the classic play field is the
+     * same: it picks the square under the pointer from its own picture. */
+    if (!sdl3DrawIsOverviewInWindow() && !sdl3DrawIsScene3dInClassic()) {
       /* Carry the mouse pointer along with the map as the view scrolls, so it
        * stays over the square it was on (and so over the build selection)
        * and a click or a nudge of the mouse doesn't jump the selection to
@@ -2317,7 +2318,6 @@ void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView,
     }
     sdl3DrawSetCursorFaint(cursorFaint);
 
-    sdl3DrawSetNetFailed(clientSimGetNetStatus(cs) == netFailed);
     sdl3DrawMainScreen(cs, value, mineView, tks, gs, sBullet, lgms,
                        NULL, showPillLabels, showBaseLabels,
                        srtDelay, isPillView, edgeX, edgeY,

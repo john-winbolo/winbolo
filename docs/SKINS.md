@@ -706,6 +706,8 @@ Scene3dExport`. The models with a team colour are written in the 3D view's
 red, with their team parts named, so a model you change still takes every
 side's colour (see [Team colour](#team-colour)).
 
+Programs that write whole skins from code (Miniature's 2D sprites, Diorama, Classic (smooth), Classic (blocky) 2 and Alien) are in `tools/skin-gen`; see [its README](../tools/skin-gen/README.md).
+
 Model files are glTF binary files (`.glb`). Open one in a 3D modelling program
 that reads and writes glTF binary, change it, and write it back out as glTF
 binary under the same name.
@@ -1619,7 +1621,7 @@ says who is driving it. A tank whose player's country is not known keeps the
 pennant. The flag hangs from the aerial's tip, so it moves with
 `TankAerialRight`, `TankAerialAhead` and `TankAerialFoot`, and a tank with
 `TankAerial=0` has none. A player who turns off **Flags on tanks** in
-Settings, **3D (Experimental)**, sees the pennant on every tank.
+Settings, **3D Renderer**, sees the pennant on every tank.
 
 | Key | Built in | Range | What it does |
 | --- | --- | --- | --- |
@@ -1917,7 +1919,7 @@ water; these are drawn in both looks, at every quality:
 ### Trying a 3D skin
 
 **Pick it.** Choose the skin in Settings, either in the **Skin** list at the
-top of the **3D (Experimental)** tab or under Display & Sound, Skin. Its 3D
+top of the **3D Renderer** tab or on the **Skin** tab. Its 3D
 parts are used from the next picture the 3D view draws. After you change a
 file, pick another skin and then yours again to have it read again: picking
 the skin that is already chosen does nothing.

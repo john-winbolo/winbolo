@@ -43,7 +43,7 @@
  *  north, and never part way between, so the map never
  *  swings as the tank turns.
  *
- *  Three things the player may choose change that. With
+ *  Things the player may choose change that. With
  *  north kept up (scene3dCameraSetNorthUp) the camera never
  *  turns with the tank: at the low end of the slide it
  *  stands where it stands round a thing that has no heading,
@@ -52,7 +52,10 @@
  *  straight down (scene3dCameraSetTopPitch), for a tilted
  *  picture of the whole block. And the turn behind the tank
  *  may be smoothed (scene3dCameraSetTurnTime), so it starts
- *  and stops gently and lags a tank that spins.
+ *  and stops gently and lags a tank that spins. A fourth,
+ *  straight down kept (scene3dCameraSetTopDown), keeps north
+ *  up and looks straight down at every slide, so the slide
+ *  only brings the camera nearer or takes it further off.
  *
  *  What is watched may be a thing that stands still and
  *  faces no way, a pillbox or a base in an item view. Set
@@ -233,6 +236,9 @@ typedef struct Scene3dCamera {
    * scene3dCameraInit leaves: a camera that turns with the tank at once and
    * goes to straight down. */
   bool  northUp;    /* never turns with the tank */
+  bool  topDown;    /* straight down at every slide (scene3dCameraSetTopDown) */
+  float topDownBlend; /* 0 the rig's own pitch .. 1 straight down; eased by
+                         updates */
   float topPitch;   /* degrees below the horizon at slide 1; 0 is
                        SCENE3D_CAM_TOP_PITCH */
   float turnTime;   /* seconds the turn behind the tank is smoothed over */
@@ -292,6 +298,16 @@ void scene3dCameraSetOffTank(Scene3dCamera *cam, bool off);
  * look-ahead. A look round and a camera moved off the tank work as ever. The
  * change either way is eased over the next updates. */
 void scene3dCameraSetNorthUp(Scene3dCamera *cam, bool northUp);
+
+/* Straight down at every slide. While set, the camera looks straight down
+ * with north at the top however near or far the slide and the zoom put it:
+ * north is kept up as scene3dCameraSetNorthUp keeps it, with the tank in the
+ * middle of the picture and no look-ahead, and the slide moves only the
+ * eye's distance and the lens, as it does without it. The top pitch
+ * (scene3dCameraSetTopPitch) is not used. A look round and a camera moved off
+ * the tank work as ever. The change either way is eased over the next
+ * updates. */
+void scene3dCameraSetTopDown(Scene3dCamera *cam, bool topDown);
 
 /* How far below the horizon the camera looks at slide 1, in degrees, held to
  * SCENE3D_CAM_TOP_PITCH_MIN..SCENE3D_CAM_TOP_PITCH: 90 is straight down, less
@@ -369,6 +385,15 @@ void scene3dCameraZoom(Scene3dCamera *cam, float zoom);
  * slide changes scales its zoom by the old distance over the new. */
 float scene3dCameraRigDistance(float slide, float item, float viewW,
                                float viewH);
+
+/* Puts the camera straight above (x, z), looking straight down with north at
+ * the top of the picture, with the lens it has at slide 1 and as far up as
+ * shows `squares` squares of the plane y = ground across the picture's
+ * shorter side, and works the matrices out from there. Slide, zoom, look
+ * round, shake and the rest of the rig are left out of it; an update puts the
+ * rig's own camera back. */
+void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
+                              float ground, float squares);
 
 /* How far the eye stands from what it looks at at slide 1 with no zoom, for
  * a view of this size in pixels: far enough that SCENE3D_CAM_TOP_SPAN squares

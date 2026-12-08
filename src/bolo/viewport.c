@@ -314,18 +314,25 @@ BYTE viewportCalcGroundPure(struct GameSim *sim, BYTE xValue, BYTE yValue,
 
 BYTE viewportCalcSquarePure(struct GameSim *sim, BYTE myPlayerNum,
                             BYTE xValue, BYTE yValue, bool *isMine) {
-  baseAlliance ba;
-  BYTE returnValue;
-
   *isMine = FALSE;
-  /* Set up Items */
   /* The remembered answer: a pill this client has lost sight of keeps its tile
    * at the square it was last seen on rather than showing the ground under it.
    * It is no longer solid — that is pillsExistPos's job, which the movement and
    * collision paths ask. */
   if ((pillsViewExistPos(&sim->pb, xValue, yValue)) == TRUE) {
-    returnValue = pillsGetScreenHealth(sim, &sim->pb, xValue, yValue, myPlayerNum);
-  } else if ((basesExistPos(&sim->bs, xValue, yValue)) == TRUE) {
+    return pillsGetScreenHealth(sim, &sim->pb, xValue, yValue, myPlayerNum);
+  }
+  return viewportCalcSquareGround(sim, myPlayerNum, xValue, yValue, isMine);
+}
+
+BYTE viewportCalcSquareGround(struct GameSim *sim, BYTE myPlayerNum,
+                              BYTE xValue, BYTE yValue, bool *isMine) {
+  baseAlliance ba;
+  BYTE returnValue;
+
+  *isMine = FALSE;
+  /* Set up Items */
+  if ((basesExistPos(&sim->bs, xValue, yValue)) == TRUE) {
     ba = basesGetAlliancePos(sim, xValue, yValue, myPlayerNum);
     switch (ba) {
     case baseOwnGood:

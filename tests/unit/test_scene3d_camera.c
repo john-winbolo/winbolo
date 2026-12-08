@@ -1331,6 +1331,69 @@ int run_scene3d_camera_choices(void) {
         UT_ASSERT(offDist(cam.eye, ref.eye) < 0.02f);
     }
 
+    /* ---- straight down kept ---- */
+    {
+        Scene3dCamera cam, ref;
+        float lastDist = 0.0f;
+
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        cam.shakeOff = true;
+        scene3dCameraSetTopDown(&cam, true);
+        /* The top angle is not used. */
+        scene3dCameraSetTopPitch(&cam, 60.0f);
+        /* Straight down and north up at every slide, the tank in the middle,
+         * the slide moving the eye further off as it goes up. */
+        for (i = 0; i <= 10; i++) {
+            scene3dCameraSetSlide(&cam, (float)i / 10.0f);
+            scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, 0.0f);
+            UT_ASSERT(cam.yaw == 0.0f);
+            UT_ASSERT(fabsf(cam.pitch - PI_F * 0.5f) < 1e-5f);
+            UT_ASSERT(offCentred(&cam, tank));
+            UT_ASSERT(fabsf(cam.eye[0] - tx) < 1e-3f &&
+                      fabsf(cam.eye[2] - tz) < 1e-3f);
+            UT_ASSERT(cam.distance >= lastDist);
+            lastDist = cam.distance;
+        }
+        /* The tank turning turns nothing. */
+        scene3dCameraSetSlide(&cam, 0.0f);
+        for (i = 0; i < 60; i++) {
+            scene3dCameraUpdate(&cam, tx, 0.0f, tz, (float)i * 0.1f, OFF_DT);
+            UT_ASSERT(cam.yaw == 0.0f);
+            UT_ASSERT(fabsf(cam.pitch - PI_F * 0.5f) < 1e-5f);
+        }
+        /* A zoom keeps it straight down over the tank. */
+        scene3dCameraZoom(&cam, 1.5f);
+        UT_ASSERT(offCentred(&cam, tank));
+        UT_ASSERT(fabsf(cam.eye[0] - tx) < 1e-3f &&
+                  fabsf(cam.eye[2] - tz) < 1e-3f);
+        /* A look round can still tilt it, and let go it comes back. */
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookBy(&cam, 0.3f, -0.5f);
+        scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, OFF_DT);
+        UT_ASSERT(cam.pitch < PI_F * 0.5f - 0.4f);
+        scene3dCameraLookHold(&cam, false);
+        for (i = 0; i < 240; i++) {
+            scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, OFF_DT);
+        }
+        UT_ASSERT(cam.yaw == 0.0f);
+        UT_ASSERT(fabsf(cam.pitch - PI_F * 0.5f) < 1e-5f);
+
+        /* Turned off again, the camera eases back behind the tank and ends
+         * where one that never had it stands. */
+        scene3dCameraSetTopDown(&cam, false);
+        scene3dCameraSetTopPitch(&cam, SCENE3D_CAM_TOP_PITCH);
+        scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, OFF_DT);
+        UT_ASSERT(cam.pitch > SCENE3D_CAM_CHASE_PITCH * PI_F / 180.0f + 0.1f);
+        for (i = 0; i < 600; i++) {
+            scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, OFF_DT);
+        }
+        offFollowing(&ref, 0.0f, 2.0f, tx, tz);
+        UT_ASSERT(offAngle(cam.yaw, ref.yaw) < 1e-3f);
+        UT_ASSERT(fabsf(cam.pitch - ref.pitch) < 1e-4f);
+        UT_ASSERT(offDist(cam.eye, ref.eye) < 0.02f);
+    }
+
     /* ---- the angle at the top of the slide ---- */
     {
         Scene3dCamera cam, down;

@@ -245,7 +245,7 @@ typedef struct {
 typedef struct {
     uint8_t x, y;
     uint8_t owner;
-    uint8_t pillFlags;  /* PILL_IN_TANK, PILL_POS_CURRENT — see pillbox.h */
+    uint8_t pillFlags;  /* PILL_IN_TANK, PILL_POS_CURRENT, PILL_POS_LEFT — see pillbox.h */
     uint8_t armour;
 } PillSnapshot;
 
