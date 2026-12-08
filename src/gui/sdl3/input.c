@@ -180,8 +180,12 @@ void inputSwallowKeyUntilRelease(int scancode) {
    The 3D view has them under either window, in the full screen frame or in
    the classic window's play field: they move its camera (view3dMoveCamera),
    and the window is placed round the tank by the 3D view itself, which would
-   put back any move the classic scroll made. */
+   put back any move the classic scroll made. All but where its picture is
+   kept to the classic view's squares (sdl3DrawIsScene3dWindowed): there the
+   classic scroll places the window and the picture with it, and the keys
+   are the classic scroll's, as they are for the classic view. */
 static bool overviewOwnsScrollKeys(ClientSim *cs) {
+  if (sdl3DrawIsScene3dWindowed()) return false;
   return sdl3DrawIsScene3d() ||
          (sdl3DrawIsOverviewInWindow() && !clientSimOverviewWindowFollowsView(cs));
 }

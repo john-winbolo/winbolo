@@ -209,6 +209,12 @@ cbuffer FragmentUniforms : register(b0, space3) {
      map's window: x and y its north west corner, z its side in points. */
   float4   uFloodInfo;
   float4   uFloodWindow;
+  /* The squares the picture is kept to: x and y the west and north edges of
+     the window, z and w its east and south ones, on level ground (y = 0) in
+     world space. With z below x there is no window. Nothing whose line of
+     sight meets level ground outside it is drawn, into the picture or into
+     the shadow map. */
+  float4   uWindow;
 };
 
 /* What stays the same for a whole frame (Scene3dPaletteUniforms in
@@ -3130,6 +3136,18 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
   /* And the point in the model's own space, for ultra quality's wear. */
   float3 localAcross = ddx(input.local);
   float3 localDown = ddy(input.local);
+  /* Outside the window the picture is kept to, nothing at all. A surface is
+     judged by where the line of sight through it (in the shadow map, the
+     light's) meets level ground, which is where the camera looking down on
+     the window fits its squares to the picture: so the window is the same
+     part of the picture for water below that level and a roof above it. */
+  if (uWindow.z > uWindow.x) {
+    float2 seen = floodSeenAt(input.worldPos, 0.0);
+    if (seen.x < uWindow.x || seen.y < uWindow.y || seen.x >= uWindow.z ||
+        seen.y >= uWindow.w) {
+      discard;
+    }
+  }
   /* A vertex's colour is 0..1. With multisampling a pixel only partly
    * covered by a triangle is shaded at its middle, which may lie well
    * outside a thin one, a blade of grass or a stalk, where the colour is

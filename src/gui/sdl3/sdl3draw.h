@@ -194,6 +194,14 @@ void sdl3DrawSetScene3dInClassic(bool on);
 bool sdl3DrawIsScene3dInClassic(void);
 bool sdl3DrawGetScene3dClassicRect(float *outX, float *outY, float *outW,
                                    float *outH);
+/* Under Classic Mode and under an overview window of None the 3D picture is
+   kept to the squares the classic view shows at its scroll, read with each
+   snapshot (scene3dViewSetWindow), for a player and not a spectator.
+   IsScene3dWindowed is true while the 3D view is on and kept to them;
+   Scene3dWindowHas says whether a point, in map squares, is in them, and is
+   true for every point while the picture is kept to none. */
+bool sdl3DrawIsScene3dWindowed(void);
+bool sdl3DrawScene3dWindowHas(float mapX, float mapY);
 /* Asks for the 3D scene, as the next frame draws it and with no panel over
    it, to be saved as a PNG at path. Does nothing while the 3D view is off.
    TakePictureResult says how the last one went, once: 1 saved, -1 failed, 0

@@ -1538,6 +1538,14 @@ static bool s_noOverview = false;
 
 static bool overviewSuppressed(void) { return s_noOverview; }
 
+/* Whether the 3D view is up in the running game (s_view3dApplied). Where the
+ * server withholds the overview the 3D view is still offered, kept to the
+ * classic view's squares (sdl3DrawIsScene3dWindowed), and while it is up the
+ * full screen key moves it between the classic window and the full screen
+ * layout as it does anywhere else: the full screen map itself stays
+ * withheld. */
+static bool view3dIsApplied(void);
+
 /* The overview is the one pop-out whose geometry is remembered, so every
  * place that opens it comes through here rather than calling popOutCreate
  * with a fixed size. A saved size below 200 px is treated as junk and
@@ -1693,7 +1701,8 @@ static FullScreenKeyAction fullScreenActionNow(ClientSim *cs) {
                                 !overviewLeavesWindowAlone(s_window);
 #endif
     return fullScreenKeyAction(cs != nullptr && clientSimIsRunning(cs),
-                               overviewSuppressed(), windowOwnsFlag);
+                               overviewSuppressed() && !view3dIsApplied(),
+                               windowOwnsFlag);
 }
 
 /* Turn the in-window overview on or off. The mode takes the main window
@@ -1793,7 +1802,7 @@ static void overviewInWindowChoose(bool on) {
        would be stuck in it.
        Ahead of the assignment below on purpose: gameFrontFullScreen is the
        player's own preference and must survive such a server. */
-    if (on && overviewSuppressed()) return;
+    if (on && overviewSuppressed() && !view3dIsApplied()) return;
     SDL_Window *win = sdl3DrawGetWindow();
     const bool flagIsChoice = fullScreenFlagIsMapChoice(win);
     if (flagIsChoice) gameFrontFullScreen = on;
@@ -1873,6 +1882,15 @@ static struct {
 #define VIEW3D_INSET_WEDGE_ARC 13    /* points along the wedge's far edge */
 
 static bool        s_view3dApplied     = false;
+static bool view3dIsApplied(void) { return s_view3dApplied; }
+/* The 3D view is up where the server withholds the overview, so its picture
+ * is kept to the classic view's squares from straight above
+ * (sdl3DrawIsScene3dWindowed): its camera is the window's, and nothing the
+ * player does turns, tilts, zooms or moves it. The classic scroll places the
+ * window as it does for the classic view. */
+static bool view3dKeptToWindow(void) {
+    return s_view3dApplied && overviewSuppressed();
+}
 /* The view is up in the classic window's play field (view3dLayoutSync). */
 static bool        s_view3dClassic     = false;
 static bool        s_view3dTold        = false;
@@ -2096,8 +2114,7 @@ bool sdl3ImguiView3dAboutToOpen(struct ClientSim *cs) {
     }
     if (s_view3dGameDrawn) return false;
     bool pending = gameFrontView3d && view3dOffered() &&
-                   sdl3DrawScene3dAvailable() && !overviewSuppressed() &&
-                   !s_view3dApplied;
+                   sdl3DrawScene3dAvailable() && !s_view3dApplied;
     if (!pending || held >= 2) {
         s_view3dGameDrawn = true;
         held = 0;
@@ -2796,8 +2813,6 @@ static void view3dFrame(ClientSim *cs) {
         why = unavailable
                   ? kView3dNever
                   : "The 3D view starts with the next launch of WinBolo. Restart to use it.";
-    } else if (asked && overviewSuppressed()) {
-        why = "This server does not allow the 3D view.";
     }
     if (why != nullptr) {
         /* A computer that cannot draw the view is told once, not every game. */
@@ -2826,9 +2841,12 @@ static void view3dFrame(ClientSim *cs) {
             gameFrontView3dSlide = 1.0f;
         }
     }
+    /* Kept to the classic view's squares, the window is the classic view's
+       own and stays the classic scroll's: it is not kept to be put back. */
+    const bool kept = want && overviewSuppressed();
     if (want != s_view3dApplied) {
         if (want) {
-            view3dSaveWindow(cs);
+            if (!kept) view3dSaveWindow(cs);
         } else if (running) {
             view3dRestoreWindow(cs);
         }
@@ -2837,14 +2855,17 @@ static void view3dFrame(ClientSim *cs) {
     }
     if (!running) s_view3dHaveScroll = false;
     /* The classic scroll does not follow the tank while the 3D view places
-       the window. */
+       the window. Kept to the classic view's squares it places it, as it
+       does for the classic view: near the edge it moves the window on, and
+       the scroll keys move it. */
+    const bool placed = want && !kept;
     if (cs != nullptr) {
         clientMutexWaitFor();
-        clientSimSetScrollSuspended(cs, want);
+        clientSimSetScrollSuspended(cs, placed);
         clientMutexRelease();
-        s_view3dScrollHeld = want;
+        s_view3dScrollHeld = placed;
     }
-    if (want) view3dPlaceWindow(cs);
+    if (placed) view3dPlaceWindow(cs);
     view3dMapFrame(want);
     photoFrame(cs);
 
@@ -3174,6 +3195,9 @@ static void view3dEdgeArrow(ImDrawList *dl, const Scene3dView *view, float rx,
                             float mapX, float mapY, ImU32 colour,
                             const char *text) {
     float sx = 0.0f, sy = 0.0f;
+    /* Kept to the classic view's squares, nothing outside them is pointed
+       at: the classic view shows nothing of it. */
+    if (!sdl3DrawScene3dWindowHas(mapX, mapY)) return;
     if (scene3dViewProject(view, mapX, mapY, 0.4f, &sx, &sy) && sx >= 0.0f &&
         sy >= 0.0f && sx <= rw && sy <= rh &&
         !view3dUnderPanel(sx, sy, 0, VIEW3D_PANELS - 1)) {
@@ -3450,6 +3474,10 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
     }
 
     float nx = 0.0f, ny = 0.0f;
+    /* Kept to the classic view's squares, a base outside them has no marks
+       and the builder outside them no pointer. */
+    if (!sdl3DrawScene3dWindowHas(stockX, stockY)) stockShown = false;
+    if (!sdl3DrawScene3dWindowHas(builderX, builderY)) builderOut = false;
     if (stockShown && scene3dViewNumberPoint(view, stockX, stockY, &nx, &ny)) {
         float uv[3][4];
         SDL_Texture *icon[3];
@@ -3947,7 +3975,9 @@ static void view3dCameraNoticeStart(int kind) {
 static void view3dCameraNotice(ImDrawList *dl, const keyItems *keys, float x,
                                float y) {
     float alpha = view3dCameraNoticeAlpha(SDL_GetTicks());
-    if (alpha <= 0.0f) {
+    /* Kept to the classic view's squares the camera has no zoom and no
+       following of its own to tell of. */
+    if (alpha <= 0.0f || view3dKeptToWindow()) {
         s_view3dCam.noticeTick = 0;
         return;
     }
@@ -4197,6 +4227,22 @@ static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
     if (followingAfter != followingBefore) {
         view3dCameraNoticeStart(VIEW3D_NOTICE_FOLLOW);
     }
+}
+
+/* Kept to the classic view's squares: the camera follows the tank, as far as
+   anything follows it, and is not off it, turned or looked round with; the
+   arrows and scroll keys are the classic scroll's (overviewOwnsScrollKeys in
+   input.c). A camera moved off the tank before is brought back, and a look
+   round held is let go. The view itself puts the camera over the window. */
+static void view3dKeptCamera(Scene3dView *view) {
+    s_view3dCam.free = false;
+    s_view3dCam.returning = false;
+    s_view3dCam.freeAfterItem = false;
+    scene3dViewSetFocusFirst(view, false);
+    scene3dViewClearFocus(view);
+    scene3dViewLookKeep(view, false);
+    scene3dViewSetOffTank(view, false);
+    if (scene3dViewLookHeld(view)) scene3dViewLookHold(view, false);
 }
 
 /* Whether the wheel zooms this instant: while the map's zoom key is held, or
@@ -4507,6 +4553,16 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     int zoomSteps = view3dZoomInput(cs, &keys, onMap, keysFree);
     bool slideUp = false, slideDown = false;
     view3dSlidePresses(&keys, keysFree, &slideUp, &slideDown);
+    /* Kept to the classic view's squares the camera is the window's: the
+       tilt and zoom bindings, the wheel's zoom and the controller's tilt are
+       read, so a press is not kept for later, and change nothing, and the
+       player's own slide and zoom stay as they were for when the window
+       goes. */
+    const bool kept = view3dKeptToWindow();
+    if (kept) {
+        zoomSteps = 0;
+        slideUp = slideDown = false;
+    }
     Scene3dHandover *handover = &s_view3dMap.h;
     if (scene3dHandoverActive(handover)) {
         /* On the way to the map or back from it the camera is the change's,
@@ -4521,7 +4577,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         zoomSteps = 0;
     }
     float zoom = gameFrontView3dZoom;
-    if (!scene3dHandoverActive(handover)) {
+    if (!kept && !scene3dHandoverActive(handover)) {
         /* The held tilt keys and the controller's two slide bindings, and
            the zoom along the rungs, raising the camera past the furthest
            and handing over to the full screen map one step past that
@@ -4565,7 +4621,11 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
 
     if (view == nullptr) return;
 
-    view3dMoveCamera(cs, view, &keys, keysFree);
+    if (kept) {
+        view3dKeptCamera(view);
+    } else {
+        view3dMoveCamera(cs, view, &keys, keysFree);
+    }
 
     /* A look round: the right button held on the scene and dragged turns
        the camera, as a right drag pans the full screen map. It starts only
@@ -4575,7 +4635,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
        off it (view3dMoveCamera). A press that is a ping chord is the pie's:
        the pie takes it before ImGui does when it can open, and where it
        cannot it is not a look either. */
-    if (onMap && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
+    if (onMap && !kept && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
         !pingOverlayIsMenuOpen()) {
         SDL_Keymod km = SDL_GetModState();
         int mods = 0;
@@ -4851,8 +4911,10 @@ extern "C" bool sdl3ImguiPhotoModeOn(void) {
     return s_photo.on;
 }
 
+/* Not while the 3D view is kept to the classic view's squares, where its
+   camera is the window's and is not flown or turned. */
 extern "C" bool sdl3ImguiPhotoModeOffered(void) {
-    return !s_photo.on &&
+    return !s_photo.on && !view3dKeptToWindow() &&
            photoKindNow(s_photoClient, nullptr) != SCENE3D_PHOTO_NONE;
 }
 
@@ -5128,7 +5190,9 @@ static void photoFrame(ClientSim *cs) {
                         !s_showSettings;
         bool ask = s_photo.enterAsked || (photoPress && keysFree);
         s_photo.enterAsked = false;
-        if (ask && cs != nullptr) photoEnter(cs);
+        /* Kept to the classic view's squares the key does nothing: the
+           camera is the window's. */
+        if (ask && cs != nullptr && !view3dKeptToWindow()) photoEnter(cs);
     } else {
         /* It goes when the game no longer has it to give, or when something
            comes up that wants the player: a dialog, a menu, an alliance
@@ -5146,7 +5210,7 @@ static void photoFrame(ClientSim *cs) {
         photoPadButtons(&pad, padNow);
         bool padLeave = padNow[PHOTO_PAD_LEAVE] && !s_photo.padWas[PHOTO_PAD_LEAVE];
         if (kind == SCENE3D_PHOTO_NONE || interrupted || photoPress ||
-            escPress || padLeave) {
+            escPress || padLeave || view3dKeptToWindow()) {
             photoLeave(cs);
         }
         s_photo.enterAsked = false;
@@ -7095,7 +7159,10 @@ static void renderOverviewInWindow(ClientSim *cs) {
             }
             /* Nor in the classic window, whose play field is small and
                which has the overview window for the map. */
+            /* Nor where the 3D picture is kept to the classic view's
+               squares: the map is withheld there. */
             if (gameFrontView3dSlide >= 0.9f || inClassic ||
+                sdl3DrawIsScene3dWindowed() ||
                 scene3dHandoverActive(&s_view3dMap.h)) {
                 insetSize = 0.0f;
             }
@@ -12602,11 +12669,13 @@ static void renderMenuBar(ClientSim *cs) {
                 ImGui::SetTooltip("%s", langGetText(STR_MENU_CLASSIC_MODE_TIP));
             /* No shortcut label while classic mode greys the item out:
                Alt+Enter then toggles the window's full screen instead
-               (fullscreen_key.h), not this item. */
+               (fullscreen_key.h), not this item. With the 3D view up it
+               moves the 3D view between the two layouts there too. */
+            const bool layoutOffered = !noOverviewMenu || s_view3dApplied;
             if (ImGui::MenuItem(langGetText(STR_MENU_OVERVIEW_IN_WINDOW),
-                                noOverviewMenu ? nullptr : "Alt+Enter",
+                                layoutOffered ? "Alt+Enter" : nullptr,
                                 sdl3ImguiIsOverviewInWindowOpen(),
-                                cs != nullptr && clientSimIsRunning(cs) && !noOverviewMenu)) {
+                                cs != nullptr && clientSimIsRunning(cs) && layoutOffered)) {
                 overviewInWindowChoose(!sdl3ImguiIsOverviewInWindowOpen());
             }
 #if defined(WINBOLO_SCENE3D)
@@ -14888,7 +14957,7 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
                              !gameFrontFullScreen && !overviewSuppressed());
     s->overviewInWindow        = sdl3ImguiIsOverviewInWindowOpen();
     s->overviewInWindowEnabled = (cs != nullptr && clientSimIsRunning(cs) &&
-                                  !overviewSuppressed());
+                                  (!overviewSuppressed() || s_view3dApplied));
     s->fullScreenOn            = gameFrontFullScreen;
 
     int dispW = 99999, dispH = 99999;

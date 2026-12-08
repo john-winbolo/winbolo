@@ -67,6 +67,8 @@
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_handover.h"
 #include "scene3d/scene3d_death_hold.h"
+#include "scene3d/scene3d_window.h"
+#include "view_policy.h" /* overviewWindowNone */
 #include "scene3d/scene3d_compass.h"
 #include "scene3d_skin_host.h"
 #include "scene3d/scene3d_skin_share.h"
@@ -2461,6 +2463,65 @@ bool sdl3DrawIsScene3dInClassic(void) {
   return scene3dInClassic();
 }
 
+#if defined(WINBOLO_SCENE3D)
+/* The squares the 3D picture is kept to, read with the snapshot by
+   scene3dTakeWindow: off but under Classic Mode and an overview window of
+   None. The colour drawn everywhere else is black. */
+static Scene3dWindow gScene3dWindow;
+static const float kScene3dWindowColour[3] = {0.0f, 0.0f, 0.0f};
+
+/* Reads the window while the lock the snapshot was filled under is held:
+   the fifteen squares after the classic view's offset, which are the squares
+   the server's overview window narrows the live block to, moved by the part
+   of a square the classic view is drawn moved by part way through a scroll
+   (sdl3DrawMainScreen's edge), so the 3D picture is where the classic one
+   would be to the pixel. A spectator is on the delayed stream that shows
+   everything, and is kept to none. */
+static void scene3dTakeWindow(ClientSim *cs) {
+  SDL_zero(gScene3dWindow);
+  if (cs == NULL || clientSimIsSpectator(cs)) return;
+  if (!clientSimGetClassicMode(cs) &&
+      clientSimGetOverviewWindow(cs) != (uint8_t)overviewWindowNone) {
+    return;
+  }
+  /* As the classic view works it out: the scroll's own part of a square and
+     the smooth scroll keys' pixels, none of the first in a pillbox or base
+     view, all in whole pixels of the field at its zoom. */
+  bool itemView = clientSimIsInItemView(cs) &&
+                  clientSimGetViewKind(cs) != VIEW_KIND_ALLY;
+  int subX = itemView ? 0 : clientSimGetSubPosX(cs);
+  int subY = itemView ? 0 : clientSimGetSubPosY(cs);
+  int tileW = TILE_SIZE_X * gZoomFactor, tileH = TILE_SIZE_Y * gZoomFactor;
+  float shiftX = 0.0f, shiftY = 0.0f;
+  if (tileW > 0 && tileH > 0) {
+    shiftX = (float)(gDragOffsetX + subX * tileW / 256) / (float)tileW;
+    shiftY = (float)(gDragOffsetY + subY * tileH / 256) / (float)tileH;
+  }
+  gScene3dWindow = scene3dWindowFromOffset(
+      (int)clientSimGetXOffset(cs), (int)clientSimGetYOffset(cs), shiftX,
+      shiftY, MAIN_SCREEN_SIZE_X);
+}
+#endif
+
+bool sdl3DrawIsScene3dWindowed(void) {
+#if defined(WINBOLO_SCENE3D)
+  return sdl3DrawIsScene3d() && gScene3dWindow.on;
+#else
+  return false;
+#endif
+}
+
+bool sdl3DrawScene3dWindowHas(float mapX, float mapY) {
+#if defined(WINBOLO_SCENE3D)
+  return !sdl3DrawIsScene3dWindowed() ||
+         scene3dWindowHasPoint(&gScene3dWindow, mapX, mapY);
+#else
+  (void)mapX;
+  (void)mapY;
+  return true;
+#endif
+}
+
 bool sdl3DrawGetScene3dClassicRect(float *outX, float *outY, float *outW,
                                    float *outH) {
   if (!scene3dInClassic() || gOverviewRect.w <= 0.0f) return false;
@@ -3415,6 +3476,9 @@ static SDL_Texture *scene3dFrame(int w, int h) {
     scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   }
   scene3dViewSetPaused(gScene3dView, gScene3dPaused);
+  /* Kept to the classic view's squares under Classic Mode and an overview
+     window of None, whatever the quality and the camera. */
+  scene3dViewSetWindow(gScene3dView, &gScene3dWindow, kScene3dWindowColour);
   SDL_Texture *scene =
       scene3dViewRender(gScene3dView, gOverviewSnapshot,
                         gScene3dDeathHold.shown || gScene3dDeathHold.fading,
@@ -4982,6 +5046,7 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   clientSimFillOverviewSnapshot(cs, gOverviewSnapshot);
 #if defined(WINBOLO_SCENE3D)
   scene3dTakeDeath(cs);
+  scene3dTakeWindow(cs);
 #endif
 
   /* The HUD's source frame reads alliances and counts out of the sim, so it

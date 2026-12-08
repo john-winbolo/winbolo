@@ -467,6 +467,45 @@ float scene3dCameraRigDistance(float slide, float item, float viewW,
               powf(slide, SCENE3D_CAM_DISTANCE_EASE));
 }
 
+void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
+                              float ground, float squares) {
+  if (!isfinite(x) || !isfinite(z) || !isfinite(ground) ||
+      !(squares > 0.0f) || !isfinite(squares)) {
+    return;
+  }
+  cam->yaw = 0.0f;
+  cam->pitch = SCENE3D_CAM_TOP_PITCH * DEG_TO_RAD;
+  cam->fovY = SCENE3D_CAM_TOP_FOV * DEG_TO_RAD;
+  /* The squares fit the shorter side: the height of a view as wide as it is
+     tall or wider, the width of a taller one. */
+  float d = (squares * 0.5f) / tanf(cam->fovY * 0.5f);
+  if (cam->viewW > 0.0f && cam->viewH > 0.0f && cam->viewW < cam->viewH) {
+    d *= cam->viewH / cam->viewW;
+  }
+  cam->distance = d;
+  /* The near plane keeps the share of the distance it has at the top of the
+     rig, and the far one stays well past the ground. */
+  cam->nearZ = d * SCENE3D_CAM_NEAR_TOP /
+               scene3dCameraTopDistance(cam->viewW, cam->viewH);
+  cam->farZ = SCENE3D_CAM_FAR;
+  if (cam->farZ < d * 2.0f + 20.0f) cam->farZ = d * 2.0f + 20.0f;
+  cam->target[0] = x;
+  cam->target[1] = ground;
+  cam->target[2] = z;
+  cam->eye[0] = x;
+  cam->eye[1] = ground + d;
+  cam->eye[2] = z;
+  /* North, which is towards smaller y on the map, at the top. */
+  const float up[3] = {0.0f, 0.0f, -1.0f};
+  float aspect = cam->viewH > 0.0f ? cam->viewW / cam->viewH : 1.0f;
+  scene3dMatPerspective(cam->proj, cam->fovY, aspect, cam->nearZ, cam->farZ);
+  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
+  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
+  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
+    scene3dMatIdentity(cam->invViewProj);
+  }
+}
+
 float scene3dCameraTopDistance(float viewW, float viewH) {
   /* Far enough at the top that the span fits the view's shorter side. */
   float d = (SCENE3D_CAM_TOP_SPAN * 0.5f) /
