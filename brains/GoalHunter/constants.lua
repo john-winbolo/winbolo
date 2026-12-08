@@ -5180,6 +5180,33 @@ M.LGM_FIRE_LOS_STRICT     = true
 -- the rest of lgm_build_ticks, then on his walk back the way he came
 -- (kill_lgm.stop_return_plan). false = the linear lead of his last walk.
 M.LGM_LEAD_STOP_RETURN    = true
+-- 2026-12-07 (Andrew; session 20261207_180326_4_oil50b_g05 bot 1,
+-- t=69264-69290): two kill-LGM misses.
+-- LGM_AIM_LEAD_AT_LAUNCH_SL: the fire check leads the man for the flight of
+-- the sight the shell really leaves with (lgm_aim.launch_impact), not the
+-- sight the lead was made for (kill_lgm.lead_for_T, same tier). Shot 1: lead
+-- for sight 8, shell left at sight 9 (5 ticks longer), missed by 178 wu.
+-- false = score the old lead point. KEEL / MAST: false.
+M.LGM_AIM_LEAD_AT_LAUNCH_SL = true
+-- LGM_AIM_TERRAIN_SPEED: the linear lead keeps the measured heading of a
+-- moving man but walks him at the engine speed of his tile (MAN_SPEED, 16
+-- wu a tick on grass and road; kill_lgm.terrain_speed_v). Shot 2: the
+-- measured v_y read 12.8 / 14.4 / 16.0, lead error 72 wu. A man below
+-- LGM_DEST_MIN_SPEED, or on a tile of speed 0, keeps the measured velocity.
+-- false = the measured velocity. KEEL / MAST: false.
+M.LGM_AIM_TERRAIN_SPEED   = true
+-- LGM_FIRE_RETURN_HOLD (2026-12-07, Andrew): a man walking home
+-- (find_dest_pill why = "returning") heads for his tank, which moves, so his
+-- path bends and the straight lead is weak. When the burst-to-lead gap is
+-- above LGM_FIRE_RETURN_HOLD_WU and smaller than last tick's gap for the
+-- same man, hold the shot (the aim is still closing), at most
+-- LGM_FIRE_RETURN_HOLD_MAX_TICKS ticks in a row; then fire if still inside
+-- the fire check. A gap at or below the hold WU fires at once; a man not
+-- returning is never held (kill_lgm.return_hold). false = fire at once.
+-- KEEL / MAST: false.
+M.LGM_FIRE_RETURN_HOLD          = true
+M.LGM_FIRE_RETURN_HOLD_WU       = 100  -- wu: a gap at or below this fires at once
+M.LGM_FIRE_RETURN_HOLD_MAX_TICKS = 3   -- brain ticks: most holds in a row per man
 -- 2026-11-22: the same shell model (kill_lgm.shell_travel / sight_for, from
 -- info.rules: classic 128 * sight + 32 wu) for every other site that needs
 -- where a tank shell ends: the kill_mine and sea-pill detonate sight and
@@ -5298,7 +5325,10 @@ M.LGM_KILL_IMPROVED    = true
 -- than 128 wu from the predicted builder does not kill him.  KEEL: 64.
 -- 2026-11-30: 144, the classic builder kill circle from #668
 -- (lgm_blast_shape 2). Never below 144 (Andrew).
-M.LGM_KILL_FIRE_WU     = 144  -- wu: take the shot inside the engine's blast reach (the classic builder kill circle of 144, #668)
+-- 2026-12-07 (Andrew): 140, "use 140 to give just a bit of extra leeway"
+-- (4 wu inside the 144 kill circle for the aim error that is left).
+-- PRESETS.mast and PRESETS.keel keep their old values (144 / 64).
+M.LGM_KILL_FIRE_WU     = 140  -- wu: take the shot 4 wu inside the classic builder kill circle of 144 (#668)
 
 -- ── Aim target: a QUARTER tile (2026-09-13, Andrew) ───────────────────────
 -- LGM_KILL_FIRE_WU says when the shot is worth taking.  This says when the AIM
@@ -10666,6 +10696,10 @@ M.PRESETS = {
     LGM_SHELL_MODEL_RULES    = false,
     LGM_FIRE_LOS_STRICT      = false,
     LGM_LEAD_STOP_RETURN     = false,
+    --   2026-12-07: the lead for the lead sight's flight, measured man speed.
+    LGM_AIM_LEAD_AT_LAUNCH_SL = false,
+    LGM_AIM_TERRAIN_SPEED    = false,
+    LGM_FIRE_RETURN_HOLD     = false,
     --   2026-11-22: drive-by tank shots at any sight, no reach test.
     DRIVEBY_REQUIRE_REACH    = false,
     DRIVEBY_YIELD_LGM_KILL   = false,
@@ -10962,8 +10996,9 @@ end
 --     (the old behaviour, or off).
 -- A sub-value that is read only while its master switch is on is not here
 -- when the master is off here (the FOCUS_SPIKE_* values under
--- FOCUS_SPIKE_ENABLED, and LGM_KILL_FIRE_WU, CAPTURE_LGM_HUNT_TRACK_TILES and
--- CAPTURE_LGM_HUNT_PICK_NEAREST_PILL under LGM_KILL_IMPROVED). So
+-- FOCUS_SPIKE_ENABLED, and CAPTURE_LGM_HUNT_TRACK_TILES and
+-- CAPTURE_LGM_HUNT_PICK_NEAREST_PILL under LGM_KILL_IMPROVED; LGM_KILL_FIRE_WU
+-- is here at 144, its value before 2026-12-07, so the 140 stays HELM's). So
 -- `preset=mast cfg=<master>=true` tests the feature with today's values.
 -- RULE: every new behaviour knob adds its MAST value (the 2.2.1 behaviour)
 -- here, in the same commit that adds the knob. test_preset_mast.lua checks
@@ -11125,6 +11160,10 @@ M.PRESETS.mast = {
   LGM_SHELL_MODEL_RULES             = false,  -- 2.2.1: shell bursts at 128 * sight
   LGM_FIRE_LOS_STRICT               = false,  -- 2.2.1: line check stops at the man's tile
   LGM_LEAD_STOP_RETURN              = false,  -- 2.2.1: no stop-and-return lead
+  LGM_AIM_LEAD_AT_LAUNCH_SL         = false,  -- 2.2.1: lead for the lead sight's flight
+  LGM_AIM_TERRAIN_SPEED             = false,  -- 2.2.1: measured man velocity
+  LGM_FIRE_RETURN_HOLD              = false,  -- 2.2.1: no hold on a returning man
+  LGM_KILL_FIRE_WU                  = 144,    -- before 2026-12-07 (read only with LGM_KILL_IMPROVED)
   DRIVEBY_REQUIRE_REACH             = false,  -- 2.2.1: drive-by tank shots at any sight
   DRIVEBY_YIELD_LGM_KILL            = false,  -- 2.2.1: drive-by shots with a man in range
   SHELL_MODEL_RULES_ALL             = false,  -- 2.2.1: other shell sites at 128 * sight

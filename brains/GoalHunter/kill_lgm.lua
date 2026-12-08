@@ -1377,6 +1377,8 @@ function M.predict_aim(tank_wx, tank_wy, lgm, h)
   local lgm_wy = lgm.wy + 0.0
   local vx = (h and h.v_ema_x) or lgm.v_ema_x or 0.0
   local vy = (h and h.v_ema_y) or lgm.v_ema_y or 0.0
+  -- C.LGM_AIM_TERRAIN_SPEED: measured heading, engine terrain speed.
+  if C.LGM_AIM_TERRAIN_SPEED then vx, vy = M.terrain_speed_v(lgm_wx, lgm_wy, vx, vy) end
   local tier = "linear"
   local dest_wx, dest_wy
   -- LGM_DEST_AIM: a dead pill on his straight-line heading (find_dest_pill,
@@ -1456,6 +1458,112 @@ function M.predict_aim(tank_wx, tank_wy, lgm, h)
   local fD  = math.sqrt(fdx * fdx + fdy * fdy)
   local sightLen = M.sight_for(fD)
   return aim_wx, aim_wy, sightLen, M.flight_ticks(sightLen), fD, tier
+end
+
+-- --------------------------------------------------------------------------
+-- C.LGM_AIM_TERRAIN_SPEED (2026-12-07, Andrew): the man's velocity for the
+-- linear lead keeps the measured heading, with the engine's speed for the
+-- tile he stands on (C.MAN_SPEED, wu per brain tick; lgm.c lgmMoveAway
+-- walks him at mapGetManSpeed of his square every tick). Session
+-- 20261207_180326_4_oil50b_g05 bot 1, t=69290: the measured v_y read
+-- 12.8 / 14.4 / 16.0 on grass, where he walks exactly 16.
+--   * measured speed below C.LGM_DEST_MIN_SPEED: he is stopped or at work;
+--     the measured velocity stays (0 for a man who stands).
+--   * terrain speed 0 (river, a wall, a pill tile: his blessed square or a
+--     boat, where the engine uses man_speed_refuel_base, which the brain
+--     cannot see): the measured velocity stays.
+-- Returns vx, vy.
+-- --------------------------------------------------------------------------
+function M.terrain_speed_v(wx, wy, vx, vy)
+  local sp = math.sqrt(vx * vx + vy * vy)
+  if sp < (C.LGM_DEST_MIN_SPEED or 3) then return vx, vy end
+  local ts = man_speed_at(bit.rshift(math.floor(wx), 8), bit.rshift(math.floor(wy), 8))
+  if ts <= 0 then return vx, vy end
+  return vx / sp * ts, vy / sp * ts
+end
+
+-- --------------------------------------------------------------------------
+-- C.LGM_AIM_LEAD_AT_LAUNCH_SL (2026-12-07, Andrew): the lead point for a
+-- FORCED flight time T (brain ticks), with the tier predict_aim picked.
+-- The fire check calls this when the shell leaves with another sight than
+-- the one the lead was made for (session 20261207_180326_4_oil50b_g05 bot 1,
+-- t=69264: lead for sight 8, flight about 26 brain ticks; the shell left at
+-- sight 9, flight 31; the man walked 5 more ticks and the shot missed by
+-- 178 wu).
+-- The same steps as lead_point / stop_return_at, with no refit of T:
+--   linear          pos + v * T * KILL_LGM_LEAD_SCALE (v as predict_aim,
+--                   C.LGM_AIM_TERRAIN_SPEED included)
+--   dest_lock       sim_forward_to_dest toward h.dest_wx/wy
+--   dest_pill_lead  sim toward the pill centre (blessed); on the pill tile
+--                   = the tile centre, as predict_aim
+--   stop_return     stop_return_at(h.stop_return, T)
+-- Returns aim_wx, aim_wy, or nil when the tier's aim does not depend on T
+-- (dest_pill / dest_pill_hold aim at the pill centre) or no data is there.
+-- No delay D: the server rewinds the target builder (lgm_aim.lua), so the
+-- lead in predict_aim has none either.
+-- --------------------------------------------------------------------------
+function M.lead_for_T(lgm, h, tier, T)
+  if not (lgm and lgm.wx and T) then return nil end
+  local LEAD = C.KILL_LGM_LEAD_SCALE
+  local wx, wy = lgm.wx + 0.0, lgm.wy + 0.0
+  if tier == "linear" then
+    local vx = (h and h.v_ema_x) or lgm.v_ema_x or 0.0
+    local vy = (h and h.v_ema_y) or lgm.v_ema_y or 0.0
+    if C.LGM_AIM_TERRAIN_SPEED then vx, vy = M.terrain_speed_v(wx, wy, vx, vy) end
+    return wx + vx * T * LEAD, wy + vy * T * LEAD
+  elseif tier == "dest_lock" then
+    if not (h and h.dest_wx and h.dest_wy) then return nil end
+    local sT = math.floor(T * LEAD + 0.5)
+    if sT < 1 then return wx, wy end
+    return M.sim_forward_to_dest(wx, wy, h.dest_wx, h.dest_wy, sT)
+  elseif tier == "dest_pill_lead" then
+    local pill = h and h.dest_pill
+    if not pill then return nil end
+    local sT = math.floor(T * LEAD + 0.5)
+    local ax, ay = wx, wy
+    if sT >= 1 then
+      ax, ay = M.sim_forward_to_dest(wx, wy, pill.cx, pill.cy, sT, pill.mx, pill.my)
+    end
+    if bit.rshift(math.floor(ax), 8) == pill.mx and bit.rshift(math.floor(ay), 8) == pill.my then
+      return pill.cx + 0.0, pill.cy + 0.0
+    end
+    return ax, ay
+  elseif tier == "stop_return" then
+    local sr = h and h.stop_return
+    if not sr then return nil end
+    return stop_return_at(sr, T)
+  end
+  return nil
+end
+
+-- --------------------------------------------------------------------------
+-- C.LGM_FIRE_RETURN_HOLD (2026-12-07, Andrew): a man walking home
+-- (find_dest_pill why = "returning") heads for a tank that moves, so his
+-- path bends and the straight lead is weak. While the burst-to-lead gap
+-- (impact_off) is above C.LGM_FIRE_RETURN_HOLD_WU but inside the fire check
+-- (fire_wu) and smaller than the last tick's gap for the same man, hold the
+-- shot: the aim is still closing. At most C.LGM_FIRE_RETURN_HOLD_MAX_TICKS
+-- holds in a row, then the shot goes. A gap at or below the hold WU fires
+-- at once; a man not returning is never held.
+-- Called once per man per fire-check tick (it keeps the last gap on
+-- h.ret_hold, so it runs on ticks that do not fire too).
+-- Returns hold (bool), prev_off (nil = no gap last tick), held (holds in a
+-- row, this one included).
+-- --------------------------------------------------------------------------
+function M.return_hold(h, why, off, now, fire_wu)
+  if not h then return false, nil, 0 end
+  local st = h.ret_hold
+  if not st then st = { held = 0 }; h.ret_hold = st end
+  local prev = (st.tick == now - 1) and st.off or nil
+  if st.tick ~= now - 1 then st.held = 0 end
+  local hold = why == "returning"
+               and off > (C.LGM_FIRE_RETURN_HOLD_WU or 100)
+               and off <= fire_wu
+               and prev ~= nil and off < prev
+               and st.held < (C.LGM_FIRE_RETURN_HOLD_MAX_TICKS or 3)
+  if hold then st.held = st.held + 1 else st.held = 0 end
+  st.off, st.tick = off, now
+  return hold, prev, st.held
 end
 
 -- --------------------------------------------------------------------------
