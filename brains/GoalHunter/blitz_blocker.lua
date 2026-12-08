@@ -14,8 +14,14 @@
 --     current aim (a re-aim to another corner or the centre is allowed).
 --   Timing: ETA per member = straight distance / speed (measured speed while
 --     moving, else C.MAP_SPEED grass, wu per brain tick). Start when
---     ETA_last <= man walk (C.MAN_SPEED by terrain) + C.LGM_BUILD_TIME. When
---     we are last ourselves we build on arrival (substate blitz_wait).
+--     ETA_last <= man walk (C.MAN_SPEED by terrain) + C.LGM_BUILD_TIME.
+--     ETA_last counts our own ETA too: when we are last ourselves the man
+--     leaves while our tank still drives to its setup point (2026-12-08,
+--     Andrew, option A), so the blocker is up about when we arrive. The
+--     engine lets the man leave a moving tank and walks him back to the
+--     tank wherever it is (lgm.c lgmNewPrimaryRequest / lgmReturn), and
+--     approach does not wait for him. No extra margin: both ETAs are
+--     straight lines (they run short), and the GO hold absorbs a late pill.
 --   Broadcast: "/info bbk <pill> <mx> <my> <st>", st p = planned, b =
 --     building, d = built. Allies re-aim around the square.
 --   GO hold: the commander holds GO while a member's blocker is starting
@@ -92,12 +98,11 @@ function M.start_verdict(self_eta, others, man, build)
   end
   local eta_last = math.max(self_eta or 0, last_other)
   local self_last = (self_eta or 0) > 0 and (self_eta or 0) >= last_other
-  if self_last then
-    -- We are last: build on arrival at the standoff.
-    return "wait", eta_last, true
-  end
-  if eta_last <= (man or 0) + (build or 0) then return "start", eta_last, false end
-  return "wait", eta_last, false
+  -- Option A (2026-12-08, Andrew): the same rule when we are last ourselves.
+  -- Before, we waited for our own arrival, and the walk + build then ran
+  -- past the GO hold (arena A: 144-167 ticks against 100, why=no_time).
+  if eta_last <= (man or 0) + (build or 0) then return "start", eta_last, self_last end
+  return "wait", eta_last, self_last
 end
 
 -- The setup point for a standoff float point (same formula as
@@ -614,7 +619,7 @@ function M.update(state, world, info, goal, pmx, pmy, now)
   if verdict == "start" then
     bk.phase = "start"
     bk.start_tick = now
-    log(state, bk, now, "start", self_eta == 0 and "arrived" or "eta")
+    log(state, bk, now, "start", self_eta == 0 and "arrived" or self_last and "en_route" or "eta")
   else
     log(state, bk, now, "wait", self_last and "self_last" or "eta")
   end

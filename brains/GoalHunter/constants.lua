@@ -6906,7 +6906,8 @@ M.BLITZ_MIN_READY_TO_CHARGE = 2  -- (used with BLITZ_ABORT_BUILD_ON_READY) DEFAU
 -- to its own standoff, off its own shot and off the other members' charge
 -- and drive lines, and off their aims (an ally may move to another corner
 -- or the centre within SQUAD_BLITZ_AIM_TOL). The build starts when the last
--- member's ETA <= man walk + LGM_BUILD_TIME (last ourselves = on arrival).
+-- member's ETA <= man walk + LGM_BUILD_TIME (last ourselves: our own ETA,
+-- so the man leaves while our tank still drives in; Andrew 2026-12-08).
 -- The square goes out as "/info bbk <pill> <mx> <my> <st>"; allies re-aim
 -- around it. The commander holds GO while a blocker is starting or building
 -- (or planned and still buildable in the time left), up to
