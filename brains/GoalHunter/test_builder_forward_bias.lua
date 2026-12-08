@@ -1,0 +1,265 @@
+-- =========================================================================
+-- test_builder_forward_bias.lua -- standalone unit tests (Andrew, 2026-12-07)
+-- for C.BUILDER_FORWARD_BIAS (builder_pool.lua: M.travel_dir,
+-- M.farm_fwd_factor, M.slow_build_pick / M.slow_build_tile, the farm row's
+-- tripcost x fwd in M.score_row; init.lua state.slow_build).
+--   0. knobs: on by default, off in KEEL and MAST; values; C_NAMES.
+--   1. travel_dir from the route (3 tiles ahead), from the heading with no
+--      route, nil when stopped; info.speed only with no recent sample.
+--   2. farm factor 0.7 / 1.0 / 1.5 by angle; score_row tripcost x fwd and
+--      the fwd{} chip; knob off = no fwd, the old tripcost.
+--   3. slow_build: a tile ahead when the man beats the tank, the own tile
+--      when he cannot, and with no route; knob off = own tile; one
+--      SLOW_BUILD_FWD line per change.
+--
+-- Run from this directory with the LuaJIT built beside the game:
+--   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_forward_bias.lua
+-- =========================================================================
+
+package.path = "./?.lua;" .. package.path
+
+local LOG = {}
+local function cap(...)
+  local t = {}
+  for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end
+  LOG[#LOG + 1] = table.concat(t, "")
+end
+package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
+  __call = function(_, ...) return cap(...) end })
+_G.gh_threat = _G.gh_threat or setmetatable({}, { __index = function()
+  return function() return 0 end
+end })
+_G.clock_us = _G.clock_us or function() return os.clock() * 1e6 end
+_G.TERRAIN_MASK, _G.TERRAIN_MINE_FLAG = 0x0F, 0x40
+_G.OBJECT_TANK, _G.OBJECT_SHOT = _G.OBJECT_TANK or 0, _G.OBJECT_SHOT or 1
+_G.OBJECT_HOSTILE = _G.OBJECT_HOSTILE or 1
+_G.KIND_NORMAL = 0
+_G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
+
+-- Terrain: grass everywhere unless TER names the tile.
+local TER = {}
+_G.get_terrain = function(mx, my) return TER[my * 256 + mx] or 7 end
+
+local C      = require("constants")
+local threat = require("threat")
+local BP     = require("builder_pool")
+threat.at = function() return 0 end
+
+local pass, fail = 0, 0
+local function check(name, cond, got)
+  if cond then
+    pass = pass + 1
+    print(string.format("  ok   %s", name))
+  else
+    fail = fail + 1
+    print(string.format("  FAIL %s   (got %s)", name, tostring(got)))
+  end
+end
+local function near(a, b, eps)
+  return type(a) == "number" and type(b) == "number" and math.abs(a - b) <= (eps or 0.01)
+end
+local function logged(pat)
+  for _, s in ipairs(LOG) do if s:find(pat) then return s end end
+  return nil
+end
+
+local function info_at(mx, my, opt)
+  opt = opt or {}
+  return { tankx = opt.wx or (mx * 256 + 128), tanky = opt.wy or (my * 256 + 128),
+           tank_angle = opt.angle, direction = opt.angle, speed = opt.speed or 0,
+           carried_pills = 0, man_status = C.LGM_INTANK, inboat = false,
+           armour = 40, shells = 40, trees = opt.trees or 40, mines = 0,
+           player_number = 0 }
+end
+local function route(pts)
+  local chain = {}
+  for _, p in ipairs(pts) do chain[#chain + 1] = p[1]; chain[#chain + 1] = p[2] end
+  return { status = "done", next_mx = pts[2] and pts[2][1] or -1,
+           next_my = pts[2] and pts[2][2] or -1, path_chain = chain }
+end
+local function east_route()
+  local pts = {}
+  for x = 100, 110 do pts[#pts + 1] = { x, 100 } end
+  return route(pts)
+end
+
+-- ── 0. knobs ────────────────────────────────────────────────────────────
+print("knobs")
+check("BUILDER_FORWARD_BIAS default true (HELM)", C.BUILDER_FORWARD_BIAS == true)
+check("BUILDER_FORWARD_PATH_TILES 3", C.BUILDER_FORWARD_PATH_TILES == 3)
+check("BUILDER_FORWARD_FARM_AHEAD 0.7", C.BUILDER_FORWARD_FARM_AHEAD == 0.7)
+check("BUILDER_FORWARD_FARM_BEHIND 1.5", C.BUILDER_FORWARD_FARM_BEHIND == 1.5)
+check("keel: BUILDER_FORWARD_BIAS false", C.PRESETS.keel.BUILDER_FORWARD_BIAS == false)
+check("mast: BUILDER_FORWARD_BIAS false", C.PRESETS.mast.BUILDER_FORWARD_BIAS == false)
+do
+  local names = {}
+  for _, n in ipairs(require("pool_render").C_NAMES) do names[n] = true end
+  for _, n in ipairs({ "BUILDER_FORWARD_BIAS", "BUILDER_FORWARD_PATH_TILES",
+                       "BUILDER_FORWARD_FARM_AHEAD", "BUILDER_FORWARD_FARM_BEHIND" }) do
+    check("C_NAMES has " .. n, names[n] == true)
+  end
+end
+
+-- ── 1. travel direction ─────────────────────────────────────────────────
+print("travel_dir")
+do
+  -- Route east from (100,100): the point 3 tiles ahead is (103,100).
+  local st = { tick = 500, pf = east_route() }
+  local dx, dy, src = BP.travel_dir(st, info_at(100, 100), 500)
+  check("route: src route", src == "route", src)
+  check("route: east (1,0)", near(dx, 1) and near(dy, 0), tostring(dx) .. "," .. tostring(dy))
+  check("route: point 3 tiles ahead (103,100)", st._bfwd.px == 103 and st._bfwd.py == 100,
+        tostring(st._bfwd.px) .. "," .. tostring(st._bfwd.py))
+  -- A short route (2 tiles) aims at its end.
+  local st2 = { tick = 500, pf = route({ { 100, 100 }, { 100, 101 }, { 100, 102 } }) }
+  local ex, ey, es = BP.travel_dir(st2, info_at(100, 100), 500)
+  check("short route: aims at the end (south)", es == "route" and near(ex, 0) and near(ey, 1),
+        tostring(ex) .. "," .. tostring(ey))
+  -- A new chain on the same tick is re-read (memo keyed on the chain).
+  st.pf = route({ { 100, 100 }, { 99, 100 }, { 98, 100 }, { 97, 100 } })
+  local wx = BP.travel_dir(st, info_at(100, 100), 500)
+  check("same tick, new chain: west", near(wx, -1), wx)
+
+  -- No route, moved in the last 8 ticks: heading. Angle 64 = east.
+  local sh = { tick = 600 }
+  BP.fwd_note(sh, info_at(100, 100), 596)
+  local hx, hy, hs = BP.travel_dir(sh, info_at(100, 100, { wx = 100 * 256 + 160, angle = 64 }), 600)
+  check("heading: src heading", hs == "heading", hs)
+  check("heading 64: east (1,0)", near(hx, 1) and near(hy, 0), tostring(hx) .. "," .. tostring(hy))
+  local sh2 = { tick = 600 }
+  BP.fwd_note(sh2, info_at(100, 100), 597)
+  local nx, ny = BP.travel_dir(sh2, info_at(100, 100, { wy = 100 * 256 + 100, angle = 0 }), 600)
+  check("heading 0: north (0,-1)", near(nx, 0) and near(ny, -1), tostring(nx) .. "," .. tostring(ny))
+
+  -- Stopped: same position in the window -> nil, even with a stale speed.
+  local ss = { tick = 700 }
+  BP.fwd_note(ss, info_at(100, 100), 695)
+  BP.fwd_note(ss, info_at(100, 100), 699)
+  local sx, _, s_src = BP.travel_dir(ss, info_at(100, 100, { angle = 64, speed = 12 }), 700)
+  check("stopped (no move in 8 ticks): nil", sx == nil and s_src == "none", s_src)
+  -- An old sample (> 8 ticks) does not count; no recent sample: speed decides.
+  local so = { tick = 800 }
+  BP.fwd_note(so, info_at(90, 90), 780)
+  local ox = BP.travel_dir(so, info_at(100, 100, { angle = 64, speed = 0 }), 800)
+  check("no recent sample, speed 0: nil", ox == nil, ox)
+  so._bfwd = nil
+  local ox2, _, os2 = BP.travel_dir(so, info_at(100, 100, { angle = 64, speed = 8 }), 801)
+  check("no recent sample, speed 8: heading", os2 == "heading" and near(ox2, 1), os2)
+end
+
+-- ── 2. farm factor ──────────────────────────────────────────────────────
+print("farm factor")
+do
+  local function fac(fx, fy)
+    local st = { tick = 500, pf = east_route() }
+    return BP.farm_fwd_factor(st, info_at(100, 100), 500, fx, fy)
+  end
+  local f, deg = fac(104, 100)
+  check("ahead (0 deg): 0.7", f == 0.7 and near(deg, 0), f)
+  check("ahead (45 deg, (104,104)): 0.7", fac(104, 104) == 0.7, fac(104, 104))
+  check("side (63 deg, (102,104)): 1.0", fac(102, 104) == 1.0, fac(102, 104))
+  check("side (90 deg, (100,104)): 1.0", fac(100, 104) == 1.0, fac(100, 104))
+  check("side (135 deg, (96,104)): 1.0", fac(96, 104) == 1.0, fac(96, 104))
+  local fb, db = fac(96, 100)
+  check("behind (180 deg): 1.5", fb == 1.5 and near(db, 180), fb)
+  check("behind (153 deg, (96,102)): 1.5", fac(96, 102) == 1.5, fac(96, 102))
+  local st = { tick = 500 }
+  check("no direction: 1.0", BP.farm_fwd_factor(st, info_at(100, 100), 500, 104, 100) == 1.0)
+
+  -- score_row on a farm row: tripcost = TRIP_W x trip x fwd.
+  local saved_trip = BP.lgm_trip
+  BP.lgm_trip = function() return 40, 100, nil end
+  local function farm_row(fx, fy)
+    return { type = "farm", id = -(fy * 256 + fx), mx = fx, my = fy, dist = 4,
+             leash = 8, wedge = "E", trees_need = 0 }
+  end
+  local function scored(fx, fy)
+    local st = { tick = 500, pf = east_route(), perc = { enemy_tanks = {} } }
+    local r = farm_row(fx, fy)
+    BP.score_row(st, { pills = {}, bases = {} }, info_at(100, 100, { trees = 5 }), 500, r,
+                 { ok = true, reserve = 0 })
+    return r
+  end
+  local tw = C.BUILDER_POOL_TRIP_W
+  local ra = scored(104, 100)
+  check("score_row ahead: fwd 0.7", ra.fwd == 0.7, ra.fwd)
+  check("score_row ahead: c_trip = trip_w x 100 x 0.7", near(ra.c_trip, tw * 100 * 0.7), ra.c_trip)
+  local rb = scored(96, 100)
+  check("score_row behind: c_trip = trip_w x 100 x 1.5", near(rb.c_trip, tw * 100 * 1.5), rb.c_trip)
+  local terms = BP.score_terms(ra)
+  check("score_terms: x fwd{0.70} = tripcost{}", terms:find("x trip{100t} x fwd{0.70} = tripcost{", 1, true) ~= nil, terms)
+  local form = BP.row_formula(ra)
+  check("row_formula: fwd segment", form:find("|fwd:angle between", 1, true) ~= nil, form)
+  check("row_formula: tripcost x fwd(0.70)", form:find("x trip(100) x fwd(0.70) =", 1, true) ~= nil, form)
+
+  C.BUILDER_FORWARD_BIAS = false
+  local ro = scored(104, 100)
+  check("knob off: no fwd", ro.fwd == nil, ro.fwd)
+  check("knob off: c_trip = trip_w x 100", near(ro.c_trip, tw * 100), ro.c_trip)
+  check("knob off: no fwd chip", not BP.score_terms(ro):find("fwd", 1, true))
+  C.BUILDER_FORWARD_BIAS = true
+  BP.lgm_trip = saved_trip
+end
+
+-- ── 3. slow-terrain road ────────────────────────────────────────────────
+print("slow_build")
+do
+  local SW, RD = C.T_SWAMP, C.T_ROAD
+  local function set(x, y, t) TER[y * 256 + x] = t end
+  local world = { pills = {} }
+
+  -- A: swamp, swamp, swamp. The man (4 WU/t on swamp) beats the tank (3):
+  --   idx1: man 128/4 + 128/4 = 64, +20 = 84 < eta 256/3 = 85.3
+  --   idx2: man 128, +20 = 148 < eta 170.7  -> the farthest, (102,100).
+  TER = {}
+  set(100, 100, SW); set(101, 100, SW); set(102, 100, SW)
+  local st = { tick = 900, pf = east_route() }
+  LOG = {}
+  local x, y, idx, man, eta = BP.slow_build_pick(st, world, info_at(100, 100), 900, 100, 100)
+  check("A: picks (102,100) idx 2", x == 102 and y == 100 and idx == 2,
+        string.format("(%s,%s) idx=%s", tostring(x), tostring(y), tostring(idx)))
+  check("A: man 128, eta 170.7", near(man, 128) and near(eta, 512 / 3), tostring(man) .. "/" .. tostring(eta))
+  local rec = BP.slow_build_tile(st, world, info_at(100, 100), 900, 100, 100)
+  check("A: slow_build_tile record (102,100)", rec.x == 102 and rec.y == 100)
+  check("A: SLOW_BUILD_FWD line", logged("^SLOW_BUILD_FWD t=900 pick=%(102,100%) idx=2 man=128 eta=171$") ~= nil,
+        LOG[1])
+  LOG = {}
+  BP.slow_build_tile(st, world, info_at(100, 100), 901, 100, 100)
+  check("A: no second line while the pick holds", #LOG == 0, #LOG)
+
+  -- B: the tank stands at the east edge of its swamp tile; next swamp, then
+  -- road (not slow). idx1: leg 134 WU: man 67/4 x 2 = 33.5, +20 = 53.5 >=
+  -- eta 134/3 = 44.7 -> no. idx2 is road -> no. The own tile.
+  TER = {}
+  set(100, 100, SW); set(101, 100, SW); set(102, 100, RD)
+  local sb = { tick = 900, pf = east_route() }
+  local ib = info_at(100, 100, { wx = 100 * 256 + 250 })
+  local bx, by, bi = BP.slow_build_pick(sb, world, ib, 900, 100, 100)
+  check("B: man cannot beat the tank -> own tile", bx == 100 and by == 100 and bi == 0,
+        string.format("(%s,%s) idx=%s", tostring(bx), tostring(by), tostring(bi)))
+
+  -- C: same as A but too few trees for a tile ahead (cost 2 + reserve 4).
+  TER = {}
+  set(100, 100, SW); set(101, 100, SW); set(102, 100, SW)
+  local sc = { tick = 900, pf = east_route() }
+  local cx, _, ci = BP.slow_build_pick(sc, world, info_at(100, 100, { trees = 5 }), 900, 100, 100)
+  check("C: trees 5 < 2 + reserve -> own tile", cx == 100 and ci == 0, ci)
+
+  -- D: no route -> own tile.
+  local sd = { tick = 900 }
+  local dx, _, di = BP.slow_build_pick(sd, world, info_at(100, 100), 900, 100, 100)
+  check("D: no route -> own tile", dx == 100 and di == 0, di)
+
+  -- E: knob off -> own tile, no line.
+  C.BUILDER_FORWARD_BIAS = false
+  LOG = {}
+  local se = { tick = 900, pf = east_route() }
+  local re = BP.slow_build_tile(se, world, info_at(100, 100), 900, 100, 100)
+  check("E: knob off -> own tile", re.x == 100 and re.y == 100)
+  check("E: knob off -> no SLOW_BUILD_FWD", #LOG == 0, #LOG)
+  C.BUILDER_FORWARD_BIAS = true
+  TER = {}
+end
+
+print(string.format("\n%d passed, %d failed", pass, fail))
+if fail > 0 then os.exit(1) end
