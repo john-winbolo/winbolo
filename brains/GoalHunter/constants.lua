@@ -6918,9 +6918,10 @@ M.BLITZ_MIN_READY_TO_CHARGE = 2  -- (used with BLITZ_ABORT_BUILD_ON_READY) DEFAU
 -- none of this runs: no state, no logs, no messages.
 M.BLITZ_BLOCKER_PILL = true            -- Andrew 2026-12-07
 -- BLITZ_BLOCKER_TIMEOUT_TICKS (Andrew, 2026-12-07): the longest the
--- commander holds GO for a blocker pill, in brain ticks (100 = 2 s),
+-- commander holds GO for a blocker pill, in brain ticks (50 = 1 s),
 -- counted from its first GO verdict (all other members ready).
-M.BLITZ_BLOCKER_TIMEOUT_TICKS = 100    -- Andrew 2026-12-07
+-- Was 100 (2 s): a man walk + build of 144-167 ticks never fit it.
+M.BLITZ_BLOCKER_TIMEOUT_TICKS = 175    -- Andrew 2026-12-08: 3.5 s
 -- BLITZ_BLOCKER_NO_DISPATCH_TICKS (Andrew, 2026-12-08): a blocker in phase
 -- start whose build order did not go out in this many brain ticks
 -- (150 = 3 s; the man stayed out on another job) is cancelled.

@@ -83,7 +83,10 @@ end
 -- ── 0. Knobs ─────────────────────────────────────────────────────────────
 print("knobs")
 check("BLITZ_BLOCKER_PILL default true (HELM)", C.BLITZ_BLOCKER_PILL == true)
-check("BLITZ_BLOCKER_TIMEOUT_TICKS = 100", C.BLITZ_BLOCKER_TIMEOUT_TICKS == 100)
+check("BLITZ_BLOCKER_TIMEOUT_TICKS = 175 (3.5 s)", C.BLITZ_BLOCKER_TIMEOUT_TICKS == 175)
+-- The GO-hold cases below were written for a 100-tick hold; pin it so
+-- their tick numbers stay exact (section 7 also checks 175).
+C.BLITZ_BLOCKER_TIMEOUT_TICKS = 100
 check("BLITZ_BLOCKER_NO_DISPATCH_TICKS = 150", C.BLITZ_BLOCKER_NO_DISPATCH_TICKS == 150)
 check("PRESETS.mast BLITZ_BLOCKER_PILL = false", C.PRESETS.mast.BLITZ_BLOCKER_PILL == false)
 check("PRESETS.keel BLITZ_BLOCKER_PILL = false", C.PRESETS.keel.BLITZ_BLOCKER_PILL == false)
@@ -561,6 +564,15 @@ do
   comms.process_message(1, "/info bbk 5 96 103 b", 1000, s2)
   s2.tank_dead_at[1] = 1001
   check("dead ally's blocker does not hold", BB.go_hold(s2, world, i2, g2, PMX, PMY, 1002) == false)
+  -- The default (175, Andrew 2026-12-08: 3.5 s).
+  local t0 = C.BLITZ_BLOCKER_TIMEOUT_TICKS
+  C.BLITZ_BLOCKER_TIMEOUT_TICKS = 175
+  local s3, g3, i3 = setup_take()
+  comms.process_message(1, "/info bbk 5 96 103 b", 1000, s3)
+  check("175: held at first GO", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1000) == true)
+  check("175: held at +174", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1174) == true)
+  check("175: released at +175", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1175) == false)
+  C.BLITZ_BLOCKER_TIMEOUT_TICKS = t0
 end
 
 -- ── 8. Knob off ──────────────────────────────────────────────────────────

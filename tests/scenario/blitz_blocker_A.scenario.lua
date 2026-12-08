@@ -4,7 +4,7 @@
 -- in a blitz (2+ allied bot tanks taking one enemy pill together) a member
 -- that carries a pill builds it as a BLOCKER on the target pill's fire line
 -- to its own standoff. The commander holds GO until the pill is built (at
--- most BLITZ_BLOCKER_TIMEOUT_TICKS = 100 brain ticks), then the member fires
+-- most BLITZ_BLOCKER_TIMEOUT_TICKS = 175 brain ticks), then the member fires
 -- from cover and the others go as normal.
 --
 -- WHAT IS REAL. The engine (WinBoloDS), two GoalHunter brains on one team
