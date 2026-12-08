@@ -185,5 +185,77 @@ do
         src:find("if C.CAPTURE_PICKUP_FIRST then\n    drive_goal = M.capture_pickup_goal", 1, true) ~= nil)
 end
 
+-- ── Builder stays in on a far capture (builder.capture_far) ──────────────
+-- No pool job, farm or road sends him out on a far capture drive, or the
+-- tank would turn back for him the tick he left (the meet above).
+print("builder: no send on a far capture")
+do
+  _G.cpf_estimate_tank_travel_ticks = _G.cpf_estimate_tank_travel_ticks
+                                      or function() return 50 end
+  _G.KIND_NORMAL = _G.KIND_NORMAL or 0
+  local danger = require("danger")
+  local B  = require("builder")
+  local BP = require("builder_pool")
+  danger.tank_fire_age = function() return nil, nil end
+  local function bi(mx, my)
+    return { tankx = W(mx), tanky = W(my), carried_pills = 0,
+             man_status = C.LGM_INTANK, inboat = false, armour = 40,
+             shells = 40, trees = 12, mines = 0, player_number = 0 }
+  end
+  local function run(goal)
+    local st = { tick = 10577, builder = {}, goal = goal }
+    local w = { pills = {}, bases = {}, pill_at = {} }
+    local i = bi(100, 100)
+    B.set_mode(st, w, i, goal)
+    local ok, why = BP.eligibility(st, w, i, st.tick)
+    return st.builder.mode, ok, why
+  end
+  -- Tank at (100,100).
+  local function far_p()  return { kind = "capture_pill", mx = 111, my = 100 } end
+  local function near_p() return { kind = "capture_pill", mx = 110, my = 100 } end
+  local function far_b()  return { kind = "capture_base", mx = 100, my = 120 } end
+  local function near_b() return { kind = "capture_base", mx = 104, my = 100 } end
+
+  local m, ok, why = run(far_p())
+  check("far capture_pill (11): suppressed", m == "suppressed", m)
+  check("far capture_pill: pool says no", ok == false, why)
+  m, ok, why = run(near_p())
+  check("near capture_pill (10): opportunistic (as today)", m == "opportunistic", m)
+  check("near capture_pill: pool eligible", ok == true, why)
+  m, ok = run(far_b())
+  check("far capture_base: suppressed", m == "suppressed", m)
+  check("far capture_base: pool says no", ok == false)
+  m = run(near_b())
+  check("near capture_base: opportunistic (as today)", m == "opportunistic", m)
+  local sea = far_p(); sea.substate = "seek_trees"
+  sea.sea = { trees_need = 21, S = { 103, 100 }, F = { 102, 100 } }
+  m = run(sea)
+  check("far sea capture: gather (unchanged)", m == "gather", m)
+  local ft = far_p(); ft._for_take = 7
+  check("far take fetch: capture_far false", B.capture_far({}, bi(100, 100), ft) == false)
+  check("far lock: capture_far false",
+        B.capture_far({ _pt2_lock = {} }, bi(100, 100), far_p()) == false)
+  -- Harvest resume is held on a far capture, kept on a near one.
+  local i = bi(100, 100); i.carried_pills = 1
+  local st = { tick = 10577, builder = {}, goal = far_p(),
+               _place_resume = { mx = 101, my = 101 } }
+  B.set_mode(st, { pills = {}, bases = {}, pill_at = {} }, i, st.goal)
+  check("far capture: harvest resume held", st.builder.place_resume == nil
+        and st.builder.mode == "suppressed", st.builder.mode)
+  st.builder, st.goal = {}, near_p()
+  B.set_mode(st, { pills = {}, bases = {}, pill_at = {} }, i, st.goal)
+  check("near capture: harvest resume goes", st.builder.place_resume == true,
+        st.builder.mode)
+
+  -- Knob off: the old modes.
+  C.CAPTURE_PICKUP_FIRST = false
+  m = run(far_p())
+  check("knob off: far capture_pill opportunistic (old)", m == "opportunistic", m)
+  m = run(far_b())
+  check("knob off: far capture_base opportunistic (old)", m == "opportunistic", m)
+  check("knob off: capture_far false", B.capture_far({}, bi(100, 100), far_p()) == false)
+  C.CAPTURE_PICKUP_FIRST = true
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end

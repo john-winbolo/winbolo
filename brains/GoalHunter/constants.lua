@@ -3518,7 +3518,11 @@ M.CAPTURE_FULL_SPEED = true
 -- man in the tank: no change. Not used for a stranded or walled-in man
 -- (rescue_lgm owns that), a sea harvest, a reposition / take fetch
 -- (_for_take), a kill grab or a PT2 finish capture lock.
--- Log: CAPTURE_PICKUP_FIRST start / end lines (debug mode).
+-- Builder side (builder.capture_far): on such a far capture the builder
+-- mode is "suppressed", so no pool job, farm, road or harvest resume sends
+-- him out on the drive (the tank would turn back for him at once). Within
+-- CAPTURE_PICKUP_TILES the capture keeps its old mode.
+-- Log: CAPTURE_PICKUP_FIRST meet / end lines (debug mode).
 -- false => no meet (the old drive). PRESETS.mast and PRESETS.keel = false.
 M.CAPTURE_PICKUP_FIRST = true
 M.CAPTURE_PICKUP_TILES = 10   -- Andrew 2026-12-08: tiles, tank to target
