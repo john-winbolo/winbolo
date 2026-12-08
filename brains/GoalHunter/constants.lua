@@ -1775,6 +1775,28 @@ M.KILL_LGM_STUCK_BLOCK_TICKS = 300  -- approved Dec 6
 M.BUILDER_ENEMY_TANK_KEEPOUT = true
 M.BUILDER_ENEMY_BOT_KEEPOUT_TILES = 6    -- Andrew 2026-12-06
 M.BUILDER_ENEMY_HUMAN_KEEPOUT_TILES = 6  -- Andrew 2026-12-06 (may go lower later)
+-- BUILDER_TRIP_LIMIT (Andrew, 2026-12-07, HELM): limit how far the builder
+-- is sent when a visible enemy tank could drive into gun range of his walk.
+-- Walk S = our tank -> the target square's centre, length L (tiles,
+-- Euclidean). d_min = the smallest distance from a visible enemy tank to S.
+-- Cover: our / allied live pills at P (the point of S nearest that enemy)
+-- within COVER_DEG of the direction P->enemy and closer to P than the enemy;
+-- d_eff = d_min + COVER_TILES * min(n, COVER_MAX). L_max = max(MIN_TILES,
+-- SLOPE * (d_eff - GUN_TILES) + OFFSET); d_eff >= FREE_TILES = no limit.
+-- Refuse when L > L_max. (Enemy on grass 12 wu/tick, man 16 wu/tick, gun
+-- range 7 tiles: the trip must end before the enemy can get within 7 of
+-- it.) Runs inside builder_keepout.lua with the keep-out (same call sites,
+-- same exemptions; both must pass). Log: BUILDER_TRIP_LIMIT.
+-- KEEL / MAST: false.
+M.BUILDER_TRIP_LIMIT = true            -- Andrew 2026-12-07
+M.BUILDER_TRIP_MIN_TILES = 2           -- Andrew 2026-12-07: shortest walk always allowed
+M.BUILDER_TRIP_SLOPE = 0.67            -- Andrew 2026-12-07: walk tiles per tile of d_eff past gun range
+M.BUILDER_TRIP_GUN_TILES = 7           -- Andrew 2026-12-07: tank gun range
+M.BUILDER_TRIP_OFFSET = 0.16           -- Andrew 2026-12-07
+M.BUILDER_TRIP_FREE_TILES = 23         -- Andrew 2026-12-07: d_eff at or past this = no limit
+M.BUILDER_TRIP_COVER_TILES = 3         -- Andrew 2026-12-07: d_eff bonus per covering pill
+M.BUILDER_TRIP_COVER_MAX = 2           -- Andrew 2026-12-07: covering pills counted at most
+M.BUILDER_TRIP_COVER_DEG = 30          -- Andrew 2026-12-07: max angle at P between P->enemy and P->pill
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -10605,6 +10627,8 @@ M.PRESETS = {
     KILL_LGM_LOS_BASES = false,
     -- 2026-12-06: the builder went out with an enemy tank by his target (old rule).
     BUILDER_ENEMY_TANK_KEEPOUT = false,
+    -- 2026-12-07 (Andrew): no builder trip limit near a visible enemy tank (old rule).
+    BUILDER_TRIP_LIMIT = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-05: blockers do not cut the anger cool-down wait (old 0.65 gate).
@@ -11288,6 +11312,7 @@ M.PRESETS.mast = {
   HAUL_STUCK_UNDER_FIRE             = false,  -- 2.2.1: still + shot with pills aboard did not haul
   KILL_LGM_LOS_BASES                = false,  -- 2.2.1: kill_lgm's LOS test ignored bases
   BUILDER_ENEMY_TANK_KEEPOUT        = false,  -- 2.2.1 sent the builder with an enemy tank by his target
+  BUILDER_TRIP_LIMIT                = false,  -- 2026-12-07 Andrew: 2.2.1 had no trip limit near an enemy tank
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
   SHIELD_SLOT_FIXES                 = false,  -- 2.2.1: a base square could be a shield slot

@@ -53,6 +53,9 @@ local danger  = require("danger")
 local squad   = require("squad")
 local builder = require("builder")
 local BKO     = require("builder_keepout")
+-- 2026-12-07: this file tests the keep-out alone; the trip limit has its
+-- own test (test_builder_trip_limit.lua).
+C.BUILDER_TRIP_LIMIT = false
 
 local pass, fail = 0, 0
 local function check(name, cond, got)
