@@ -133,7 +133,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
   `THIRD_PARTY_NOTICES-onnxruntime.txt`, beside this file.
 
 ### libplum (optional, BOLO_PORTMAP; not built on iOS or wasm)
-- Version: 0.5.3
+- Version: 0.6.0
 - License: Mozilla Public License 2.0
 - https://github.com/paullouisageneau/libplum
 - UPnP / NAT-PMP / PCP port mapping for hosted servers

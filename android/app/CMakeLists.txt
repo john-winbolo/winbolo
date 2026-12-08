@@ -196,7 +196,7 @@ target_compile_options(lua_static INTERFACE
 FetchContent_Declare(
     libplum
     GIT_REPOSITORY https://github.com/paullouisageneau/libplum.git
-    GIT_TAG        v0.5.3
+    GIT_TAG        v0.6.0
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
