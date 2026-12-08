@@ -304,6 +304,33 @@ do
   local dx, _, di = BP.slow_build_pick(sd, world, info_at(100, 100), 900, 100, 100)
   check("D: no route -> own tile", dx == 100 and di == 0, di)
 
+  -- G: fix 2026-12-08 (fwd_forecast). The S3 swamp s5 t=3498 case: the
+  -- tank on (115,126) going east (next step (116,126)), the chain a trace of
+  -- another search, (139,126) -> (138,125) -> ... -> (111,125), one row off
+  -- and backwards. Old: pick (114,125) behind the tank. Now: own tile, and
+  -- travel_dir falls back to the heading.
+  TER = {}
+  for x = 110, 140 do set(x, 125, SW); set(x, 126, SW) end
+  local gpts = { { 139, 126 } }
+  for x = 138, 111, -1 do gpts[#gpts + 1] = { x, 125 } end
+  local sg = { tick = 3498, pf = route(gpts) }
+  sg.pf.next_mx, sg.pf.next_my = 116, 126
+  local IG = function() return info_at(115, 126, { wx = 115 * 256 + 200, angle = 64, speed = 12 }) end
+  local gx, gy, gi = BP.slow_build_pick(sg, world, IG(), 3498, 115, 126)
+  check("G: stale chain -> own tile (115,126)", gx == 115 and gy == 126 and gi == 0,
+        string.format("(%s,%s) idx=%s", tostring(gx), tostring(gy), tostring(gi)))
+  local _, _, gsrc = BP.travel_dir(sg, IG(), 3498)
+  check("G: stale chain -> travel_dir from the heading", gsrc == "heading", gsrc)
+  -- The same chain with next matching its step: used as before.
+  sg.pf.next_mx, sg.pf.next_my = 114, 125
+  sg._bfwd = nil
+  local _, _, gsrc2 = BP.travel_dir(sg, IG(), 3499)
+  check("G: next on the chain -> route", gsrc2 == "route", gsrc2)
+  -- No next step (failed search): own tile.
+  sg.pf.next_mx, sg.pf.next_my = -1, -1
+  local hx2, _, hi2 = BP.slow_build_pick(sg, world, IG(), 3500, 115, 126)
+  check("G: no next step -> own tile", hx2 == 115 and hi2 == 0, hi2)
+
   -- E: knob off -> own tile, no line.
   C.BUILDER_FORWARD_BIAS = false
   LOG = {}

@@ -303,6 +303,26 @@ end
 -- -------------------------------------------------------------------------
 local FWD_MOVE_TICKS = 8   -- "moving" = the tank's position changed in this many ticks
 
+-- fwd_forecast (fix 2026-12-08, Andrew approved): route_forecast, but only
+-- when it is the tank's CURRENT route. state.pf.path_chain can be a trace of
+-- another search (cpf.trace_path reads the last A* run, which other callers
+-- also start): S3 swamp s5 t=3498, tank on (115,126) going east, next step
+-- (116,126), chain (139,126) -> ... -> (111,125) one row off and backwards;
+-- the snap (2 tiles) took it, and the "ahead" road went to (114,125), behind
+-- the tank. Current = the forecast's first step after the tank's tile is
+-- steering's next step this tick (state.pf.next_mx/my). Not current, or
+-- fewer than 2 points: nil, so the callers use their no-route answer (the
+-- tank's own tile; for travel_dir the heading).
+local function fwd_forecast(state, info)
+  local fc = route_forecast(state, info)
+  if not fc or fc.n < 2 then return nil end
+  local pf = state.pf
+  local nx, ny = pf.next_mx, pf.next_my
+  if not nx or nx < 0 or fc.x[2] ~= nx or fc.y[2] ~= ny then return nil end
+  return fc
+end
+M.fwd_forecast = fwd_forecast
+
 function M.fwd_note(state, info, now)
   local h = state._bfwd_hist
   if not h then h = {}; state._bfwd_hist = h end
@@ -314,8 +334,9 @@ end
 
 -- travel_dir: returns dx, dy (a unit vector in tile space, +y = south), src.
 --   1. "route":   toward the route point BUILDER_FORWARD_PATH_TILES tiles
---                 ahead (route_forecast, the snapped state.pf.path_chain),
---                 or the route's end when it is shorter.
+--                 ahead (fwd_forecast: the snapped state.pf.path_chain,
+--                 only when it is the current route), or the route's end
+--                 when it is shorter.
 --   2. "heading": the tank's angle (0 = N, clockwise, 256 per turn) when its
 --                 position changed in the last FWD_MOVE_TICKS ticks. With no
 --                 sample from those ticks, info.speed > 0 decides instead.
@@ -330,7 +351,7 @@ function M.travel_dir(state, info, now)
   m = { tick = now, chain = chain, src = "none" }
   state._bfwd = m
   local twx, twy = info.tankx / 256, info.tanky / 256
-  local fc = route_forecast(state, info)
+  local fc = fwd_forecast(state, info)
   if fc then
     local want = C.BUILDER_FORWARD_PATH_TILES or 3
     local x1, y1 = fc.x[1], fc.y[1]
@@ -400,7 +421,8 @@ end
 --   qualifies: man + LGM_BUILD_TIME < eta, and trees >= tile cost + reserve
 -- Legs run from the tank's world position through the route tile centres
 -- (WU; speeds are WU per brain tick). A tile the man cannot stand on (man
--- speed 0) ends the scan. None qualifies, or no route: the tank's own tile.
+-- speed 0) ends the scan. None qualifies, or no current route (fwd_forecast):
+-- the tank's own tile.
 --
 -- Net time gain (review 2026-12-07, same horizon review round 2
 -- 2026-12-08; no new number). When the tank's own tile is slow terrain AND
@@ -445,7 +467,7 @@ local function own_tile_part(px, py, mx, my, cx, cy)
 end
 
 function M.slow_build_pick(state, world, info, now, cur_mx, cur_my, skip)
-  local fc = route_forecast(state, info)
+  local fc = fwd_forecast(state, info)
   if not fc then return cur_mx, cur_my, 0, 0, 0 end
   local B = package.loaded["builder"]
   local rsv = (type(B) == "table" and B.road_tree_reserve)
