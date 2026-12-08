@@ -6497,65 +6497,9 @@ local function steer_core(state, world, info, goal)
       viz.text("steering_text", twx, twy + 1.8, decision_line, "center", 180, 220, 255, 255)
     end
 
-    -- Pace the LGM: if the builder is out on a *build* mission, limit tank
-    -- speed so we don't outrun him (important when building bridges).
-    -- Farming is excluded: the LGM walks ahead to chop a tree and returns;
-    -- the tank has no reason to slow down for that.
-    local lgm_out = info.man_status == C.LGM_MOVING
-    local lgm_is_farming = state.builder.last_action == BUILDMODE_FARM
-    local lgm_speed_cap = nil
-    -- capture_pill / capture_base are exempt: captures are races (builder.lua
-    -- already skips new repair/farm dispatches mid base-race for the same
-    -- reason), and the grab itself never needs the LGM — a dead pill or a
-    -- base is collected by driving onto it. Sprint to the objective and let
-    -- the LGM catch up while we sit on it. (Saw a capture_pill crawl at the
-    -- pace cap for 300+ ticks two tiles from a free pill because the builder
-    -- was out on an unrelated road job.)
-    -- LGM_WALLED_KILL: a walled-in builder (goals.lgm_walled_kind) cannot
-    -- follow the tank at all, so pacing for him only makes the trip for
-    -- shells crawl.
-    local lgm_walled = (C.LGM_WALLED_KILL and state.lgm_walled) and true or false
-    -- PT2_REPAIR_NO_PACE: a take's quick blocker repair before the first
-    -- shot (builder_pool row quick, quick_repair.pre_shoot) is a walk to a
-    -- pill beside the take and back to the tank; the
-    -- tank does not wait for him on its way in (attack.lua first_hold holds
-    -- the first shot for him). dt_demo d2 noc beside_n (Nov 24): the repair
-    -- went out at t=43 (walk 143), the paced tank reached aim at t=499; the
-    -- rule off (d0) reached it at t=315.
-    local bpj = state._bp_job
-    local quick_take = C.PT2_REPAIR_NO_PACE and bpj and bpj.quick
-                       and goal.kind == "attack_pill"
-                       and require("quick_repair").pre_shoot(goal)
-    -- C.LGM_PACE_WITH_PILLS: with 1+ pills in the tank, the builder's life
-    -- matters more than the race, so the farm, quick-take and capture
-    -- exemptions do not apply: the tank paces for him on every errand.
-    local pace_pills = C.LGM_PACE_WITH_PILLS and (info.carried_pills or 0) >= 1
-    if lgm_out and goal.kind ~= "escape_water"
-       and not lgm_walled
-       and goal.kind ~= "rescue_lgm"
-       and (pace_pills
-            or (not lgm_is_farming and not quick_take
-                and goal.kind ~= "capture_pill" and goal.kind ~= "capture_base")) then
-      -- Estimate LGM speed: use the terrain at the LGM's position
-      local man_mx = bit.rshift(info.man_x, 8)
-      local man_my = bit.rshift(info.man_y, 8)
-      local man_tt = U.ttype(man_mx, man_my)
-      local man_spd = C.MAN_SPEED[man_tt] or 0
-      -- If LGM is on his blessed build square, he moves at full speed
-      if man_spd == 0 then man_spd = C.MAN_SPEED_BLESSED end
-      lgm_speed_cap = man_spd
-    end
-
-    -- Smart LGM pickup: if LGM is nearby and arriving soon, adjust behavior.
-    -- In a boat: stop completely so LGM can reach us before we sail away.
-    -- Very close: don't pace at all, LGM will catch up naturally.
-    local lgm_nearby = state.builder and state.builder.lgm_nearby
-    if lgm_nearby and info.inboat then
-      lgm_speed_cap = 0  -- full stop in boat
-    elseif lgm_nearby and state.builder.lgm_arrival_ticks
-           and state.builder.lgm_arrival_ticks < C.LGM_NEARBY_NOPACE_TICKS then
-      lgm_speed_cap = nil  -- arriving imminently, don't slow down
-    end
+    -- Builder pacing: the man-speed cap for this tick, or nil (no cap); 0 =
+    -- the boat full stop. M.lgm_pace_cap (bottom of this file).
+    local lgm_speed_cap = M.lgm_pace_cap(state, info, goal)
 
     -- Slightly slower than the LGM so he can catch up
     local tank_pace = lgm_speed_cap and math.max(1, math.floor(lgm_speed_cap * 0.7))
@@ -7671,6 +7615,142 @@ function M.steer(state, world, info, goal)
     end
   end
   return keys, taps
+end
+
+-- The builder pacing decision, moved out of steer_core unchanged so it can
+-- be tested (test_lgm_pace_chasing.lua). Returns the man speed the tank's
+-- cap is taken from (steer_core caps at 0.7 x this), 0 for the boat full
+-- stop, or nil for no cap.
+function M.lgm_pace_cap(state, info, goal)
+  -- Pace the LGM: if the builder is out on a *build* mission, limit tank
+  -- speed so we don't outrun him (important when building bridges).
+  -- Farming is excluded: the LGM walks ahead to chop a tree and returns;
+  -- the tank has no reason to slow down for that.
+  local lgm_out = info.man_status == C.LGM_MOVING
+  local lgm_is_farming = state.builder.last_action == BUILDMODE_FARM
+  local lgm_speed_cap = nil
+  -- capture_pill / capture_base are exempt: captures are races (builder.lua
+  -- already skips new repair/farm dispatches mid base-race for the same
+  -- reason), and the grab itself never needs the LGM — a dead pill or a
+  -- base is collected by driving onto it. Sprint to the objective and let
+  -- the LGM catch up while we sit on it. (Saw a capture_pill crawl at the
+  -- pace cap for 300+ ticks two tiles from a free pill because the builder
+  -- was out on an unrelated road job.)
+  -- LGM_WALLED_KILL: a walled-in builder (goals.lgm_walled_kind) cannot
+  -- follow the tank at all, so pacing for him only makes the trip for
+  -- shells crawl.
+  local lgm_walled = (C.LGM_WALLED_KILL and state.lgm_walled) and true or false
+  -- PT2_REPAIR_NO_PACE: a take's quick blocker repair before the first
+  -- shot (builder_pool row quick, quick_repair.pre_shoot) is a walk to a
+  -- pill beside the take and back to the tank; the
+  -- tank does not wait for him on its way in (attack.lua first_hold holds
+  -- the first shot for him). dt_demo d2 noc beside_n (Nov 24): the repair
+  -- went out at t=43 (walk 143), the paced tank reached aim at t=499; the
+  -- rule off (d0) reached it at t=315.
+  local bpj = state._bp_job
+  local quick_take = C.PT2_REPAIR_NO_PACE and bpj and bpj.quick
+                     and goal.kind == "attack_pill"
+                     and require("quick_repair").pre_shoot(goal)
+  -- C.LGM_PACE_WITH_PILLS: with 1+ pills in the tank, the builder's life
+  -- matters more than the race, so the farm, quick-take and capture
+  -- exemptions do not apply: the tank paces for him on every errand.
+  local pace_pills = C.LGM_PACE_WITH_PILLS and (info.carried_pills or 0) >= 1
+  -- C.LGM_PACE_ONLY_CHASING: pace only while he walks back and the gap
+  -- does not close (M.lgm_chase_pace). This replaces the farm, quick-take,
+  -- capture and pills tests above.
+  local pace_now
+  if C.LGM_PACE_ONLY_CHASING then
+    if not lgm_out then state._lgm_chase = nil end
+    pace_now = lgm_out and goal.kind ~= "escape_water"
+               and not lgm_walled
+               and goal.kind ~= "rescue_lgm"
+               and M.lgm_chase_pace(state, info)
+  else
+    pace_now = lgm_out and goal.kind ~= "escape_water"
+               and not lgm_walled
+               and goal.kind ~= "rescue_lgm"
+               and (pace_pills
+                    or (not lgm_is_farming and not quick_take
+                        and goal.kind ~= "capture_pill" and goal.kind ~= "capture_base"))
+  end
+  if pace_now then
+    -- Estimate LGM speed: use the terrain at the LGM's position
+    local man_mx = bit.rshift(info.man_x, 8)
+    local man_my = bit.rshift(info.man_y, 8)
+    local man_tt = U.ttype(man_mx, man_my)
+    local man_spd = C.MAN_SPEED[man_tt] or 0
+    -- If LGM is on his blessed build square, he moves at full speed
+    if man_spd == 0 then man_spd = C.MAN_SPEED_BLESSED end
+    lgm_speed_cap = man_spd
+  end
+
+  -- Smart LGM pickup: if LGM is nearby and arriving soon, adjust behavior.
+  -- In a boat: stop completely so LGM can reach us before we sail away.
+  -- Very close: don't pace at all, LGM will catch up naturally.
+  local lgm_nearby = state.builder and state.builder.lgm_nearby
+  if lgm_nearby and info.inboat then
+    lgm_speed_cap = 0  -- full stop in boat
+  elseif lgm_nearby and state.builder.lgm_arrival_ticks
+         and state.builder.lgm_arrival_ticks < C.LGM_NEARBY_NOPACE_TICKS then
+    lgm_speed_cap = nil  -- arriving imminently, don't slow down
+  end
+  return lgm_speed_cap
+end
+
+-- C.LGM_PACE_ONLY_CHASING (Andrew 2026-12-08): does the tank wait for its
+-- builder this tick? Called each think while he is out (LGM_MOVING). The
+-- brain is not told the engine's going / returning state, so it is read
+-- from where he walks: danger.fb_track (the fire_block errand tracker)
+-- marks his arrival in the box round his job square and his walk back
+-- (left the box, or turned away before he got there). No job on record
+-- (no state._lgm_dispatch): he can only be walking back.
+--   out / work : no pacing. Bridge exception: a road job on a RIVER square
+--                that is the tank's square or its next path step keeps the
+--                cap, so the tank does not drive into the river first.
+--   back       : pace while the tank-man distance is above the smallest
+--                distance seen on this walk back. A closing gap sets a new
+--                smallest distance and is not paced; a gap that grows is
+--                paced until he has won it back. (A tick-to-tick test would
+--                settle at a gap that neither grows nor shrinks, and he
+--                would never catch up.)
+-- Returns pace (bool) and the phase ("out", "work", "bridge", "closing",
+-- "chase") for logs and tests. Record: state._lgm_chase, cleared by the
+-- caller while he is in the tank or dead.
+function M.lgm_chase_pace(state, info)
+  local mx, my = info.man_x, info.man_y
+  if not mx or not my then return false, "none" end
+  local tr = state._lgm_chase
+  if not tr then tr = {}; state._lgm_chase = tr end
+  local disp = state._lgm_dispatch
+  local key = disp and disp.tick or -1
+  if tr.key ~= key then tr.dmin = nil end
+  local track = require("danger").fb_track
+  if disp then
+    track(tr, key, mx, my, disp.x * 256 + 128, disp.y * 256 + 128, state.tick or 0, 0)
+  else
+    track(tr, key, mx, my, nil, nil, state.tick or 0, 0)
+    tr.back = true
+  end
+  if not tr.back then
+    tr.dmin = nil
+    if disp and U.ttype(disp.x, disp.y) == C.T_RIVER then
+      local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+      local pf = state.pf
+      if (disp.x == tmx and disp.y == tmy)
+         or (pf and pf.next_mx == disp.x and pf.next_my == disp.y) then
+        return true, "bridge"
+      end
+    end
+    return false, tr.arrive and "work" or "out"
+  end
+  local dx, dy = mx - info.tankx, my - info.tanky
+  local d = math.sqrt(dx * dx + dy * dy)
+  if not tr.dmin or d < tr.dmin then
+    tr.dmin = d
+    return false, "closing"
+  end
+  if d > tr.dmin then return true, "chase" end
+  return false, "closing"
 end
 
 return M

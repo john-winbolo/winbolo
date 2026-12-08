@@ -3483,6 +3483,20 @@ M.LGM_NEARBY_NOPACE_TICKS  = 30  -- ticks: if LGM arrives within this, don't slo
 -- Log effect: steer_why reads lgm_pacing on more ticks.
 -- PRESETS.mast and PRESETS.keel = false.
 M.LGM_PACE_WITH_PILLS = true
+-- 2026-12-08 (Andrew): "the tank only needs to slow down when the man is
+-- chasing after the tank and would not catch up otherwise". true => while
+-- the builder is out, steering.lgm_chase_pace decides the pacing: no cap
+-- while he walks out to his job square or works on it, and no cap while he
+-- walks back and the tank-man gap closes. The cap (0.7 x his speed) applies
+-- only while he walks back and the gap is above the smallest gap seen on
+-- this walk back (the tank drove away from him). This rule replaces the
+-- farm, quick-take, capture and LGM_PACE_WITH_PILLS tests. Kept: walled-in,
+-- rescue_lgm, escape_water, the boat full stop and the arriving-soon rule.
+-- Bridge: a road job on a river square that is the tank's square or its
+-- next path step keeps the cap while he walks out and builds.
+-- false => the old pacing decision. Log effect: steer_why reads lgm_pacing
+-- on fewer ticks. PRESETS.mast and PRESETS.keel = false.
+M.LGM_PACE_ONLY_CHASING = true
 
 -- 2026-09-07: the rescue_lgm override's "don't drive off to fetch the man
 -- while we are being shot at" test. It used perc.under_fire, which is the
@@ -10907,6 +10921,9 @@ M.PRESETS = {
     --   2026-12-07: pace for the builder with 1+ pills aboard. KEEL kept
     --   the farm, quick-take and capture exemptions.
     LGM_PACE_WITH_PILLS           = false,
+    --   2026-12-08: pace for the builder only while he chases the tank on
+    --   his walk back. KEEL paced for the whole errand.
+    LGM_PACE_ONLY_CHASING         = false,
     --   2026-12-07: bases stamp influence only while live pills <= 4.
     --   KEEL: bases always stamp.
     INF_BASES_MAX_LIVE_PILLS      = 999,
@@ -11451,6 +11468,7 @@ M.PRESETS.mast = {
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
   BLAST_TERRAIN_SQUARE_HIT          = false,  -- 2.2.1: certain-death shells flew through forest and boats
   LGM_PACE_WITH_PILLS               = false,  -- 2.2.1: no builder pacing while farming or capturing, pills or not
+  LGM_PACE_ONLY_CHASING             = false,  -- 2.2.1: paced for the whole builder errand, not only his chase back
   INF_BASES_MAX_LIVE_PILLS          = 999,    -- 2.2.1: bases always stamped influence
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
