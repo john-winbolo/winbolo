@@ -9395,6 +9395,24 @@ function Brain.think(info)
               state, info, now, keys, taps, _rate)
             _ev.launch_sl = cur_sl
           end
+          -- C.LGM_AIM_LEAD_AT_LAUNCH_SL (2026-12-07): the lead point was made
+          -- for the flight of target_sl; a shell that leaves with another
+          -- sight flies another time. Lead him for the launch sight's flight
+          -- (kill_lgm.lead_for_T, the same tier) and score that point. The
+          -- deflections above (aim error, miss) move with it.
+          _ev.lead_T = elm.flight_ticks or 0
+          if C.LGM_AIM_LEAD_AT_LAUNCH_SL and target_sl and cur_sl ~= target_sl
+             and elm.predicted_wx then
+            local _T = kill_lgm.flight_ticks(cur_sl)
+            local _hist = state._enemy_lgm_history
+            local _nx, _ny = kill_lgm.lead_for_T(elm, _hist and elm.idnum and _hist[elm.idnum],
+                                                 elm.predict_tier, _T)
+            if _nx then
+              aim_wx = aim_wx + (_nx - elm.predicted_wx)
+              aim_wy = aim_wy + (_ny - elm.predicted_wy)
+              _ev.lead_T = _T
+            end
+          end
           local ex_dx = explode_wx - aim_wx
           local ex_dy = explode_wy - aim_wy
           local impact_off = math.sqrt(ex_dx * ex_dx + ex_dy * ex_dy)
@@ -9407,6 +9425,18 @@ function Brain.think(info)
           -- engine's full kill radius (128 wu).  KEEL used 64, half of it,
           -- and held fire on shots that would kill.
           local KILL_WU = kill_lgm.tuning().fire_wu
+          -- C.LGM_FIRE_RETURN_HOLD (2026-12-07): a man walking home (dest_why
+          -- "returning") bends his path toward a moving tank; while the gap
+          -- is above LGM_FIRE_RETURN_HOLD_WU and still shrinking, wait (at
+          -- most LGM_FIRE_RETURN_HOLD_MAX_TICKS ticks). kill_lgm.return_hold
+          -- keeps the last gap on his history entry.
+          if C.LGM_FIRE_RETURN_HOLD and not los_blocked
+             and not (C.LGM_DEST_HOLD_FIRE and elm.dest_hold) then
+            local _hist = state._enemy_lgm_history
+            _ev.ret_hold, _ev.ret_prev, _ev.ret_held = kill_lgm.return_hold(
+              _hist and elm.idnum and _hist[elm.idnum], elm.dest_why,
+              impact_off, now, KILL_WU)
+          end
           -- Order of the checks (LGM_DEST_* and the LGM_KILL_* package both
           -- act here, each behind its own knobs): 1. a wall in the way;
           -- 2. LGM_DEST_HOLD_FIRE holds the trigger while the blast would
@@ -9424,6 +9454,12 @@ function Brain.think(info)
             _ev.status = "dest_hold"
           elseif impact_off > KILL_WU then
             _ev.status = "gunrange_off"
+          elseif _ev.ret_hold then
+            -- C.LGM_FIRE_RETURN_HOLD: returning man, gap still closing.
+            _ev.status = "return_hold"
+            print2(string.format("LGM_FIRE_HOLD t=%d lgm=%s off=%d prev=%d held=%d why=returning",
+              now, tostring(elm.idnum), math.floor(impact_off + 0.5),
+              math.floor((_ev.ret_prev or 0) + 0.5), _ev.ret_held or 0))
           elseif C.LGM_AIM_DELAY_CONFIRM and not require("lgm_aim").delay_confirmed(state) then
             -- C.LGM_AIM_DELAY_CONFIRM: the delay D has too few samples yet.
             _ev.status = "delay_unconfirmed"
@@ -9442,11 +9478,13 @@ function Brain.think(info)
             -- delay D, so a miss can be taken apart from the log alone.
             print2(string.format(
               "LGM_FIRE_CHECK t=%d man=(%.0f,%.0f) v=(%.1f,%.1f) aim=(%.0f,%.0f)"
-              .. " burst=(%.0f,%.0f) off=%.0f sl=%d D=%d tank=(%d,%d) dir=%s",
+              .. " burst=(%.0f,%.0f) off=%.0f sl=%d D=%d tank=(%d,%d) dir=%s"
+              .. " lead_sl=%d launch_sl=%d T=%d",
               now, elm.wx or 0, elm.wy or 0, elm.v_ema_x or 0, elm.v_ema_y or 0,
               aim_wx, aim_wy, explode_wx, explode_wy, impact_off, cur_sl,
               require("lgm_aim").delay(state), info.tankx, info.tanky,
-              tostring(info.tank_angle or info.direction)))
+              tostring(info.tank_angle or info.direction),
+              target_sl or 0, cur_sl, _ev.lead_T or 0))
             log.event("kill_lgm_shot",
               string.format("lgm@(%d,%d) dist=%d aim=%.0f sl=%d/%d v=(%.1f,%.1f)",
                             elm.mx, elm.my, elm.dist, aim_corr,
