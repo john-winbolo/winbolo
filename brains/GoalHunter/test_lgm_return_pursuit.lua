@@ -414,8 +414,10 @@ do
 end
 restore()
 
--- ── D: find_dest_pill, a pill nearer than his tank (review 2026-12-07) ────
-print("D  LGM_OWNER_BY_IDNUM: find_dest_pill keeps a nearer pill")
+-- ── D: find_dest_pill, a pill nearer than his tank ───────────────────────
+-- Review round 2 (2026-12-08): his tank on the same ray beyond the pill =
+-- returning (he walks past the pill); round 1 locked the pill.
+print("D  LGM_OWNER_BY_IDNUM: find_dest_pill, tank beyond the pill = returning")
 do
   local function q16(v) return math.floor(v / 16) * 16 end
   local function walk_east(n)
@@ -434,7 +436,8 @@ do
   local tank_near = { { id = 4, wx = 103 * 256, wy = MY } }   -- before the pill
   C.LGM_OWNER_BY_IDNUM = true
   local dp, _, why = K.find_dest_pill(h, lgm, pills, tank_far, now)
-  check("on: pill nearer than his tank -> lock", dp and dp.id == 1 and why == "lock", why)
+  check("on: pill nearer than his tank (tank on the ray beyond) -> returning",
+        dp == nil and why == "returning", why)
   local dp2, _, why2 = K.find_dest_pill(h, lgm, pills, tank_near, now)
   check("on: his tank nearer than the pill -> returning", dp2 == nil and why2 == "returning", why2)
   local dp3, _, why3 = K.find_dest_pill(h, lgm, {}, tank_far, now)

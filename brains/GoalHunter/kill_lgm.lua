@@ -313,11 +313,11 @@ find_dest_pill_core = function(h, lgm, pills, tanks, now)
     speed = speed,
   }
 
-  -- ret_along: his tank's depth on the ray when he walks at it. With
-  -- C.LGM_OWNER_BY_IDNUM (review 2026-12-07) the owner is always his real
-  -- tank, so a pill on the ray NEARER than the tank is still his
-  -- destination: the pill scan below runs and "returning" wins only when
-  -- no pill candidate is nearer than the tank. Off: "returning" at once.
+  -- His own tank on the ray ahead of him = "returning", also when a pill
+  -- of the scan below lies on the ray before the tank (review round 2,
+  -- 2026-12-08: the man walks past that pill on his way home; round 1 let
+  -- the nearer pill win). With C.LGM_OWNER_BY_IDNUM the pass-through
+  -- bookkeeping below still runs first (ret_along); off: at once.
   local ret_along
   if lgm and lgm.near_tank_idnum ~= nil and tanks then
     for _, t in ipairs(tanks) do
@@ -386,9 +386,7 @@ find_dest_pill_core = function(h, lgm, pills, tanks, now)
       end
     end
   end
-  if ret_along and not (best and best.along < ret_along) then
-    return nil, ray, "returning"
-  end
+  if ret_along then return nil, ray, "returning" end
   if not best then return nil, ray, "no_pill" end
   if second and (second.along - best.along) < AMBIG_ALONG_WU then
     return nil, ray, "ambiguous"
