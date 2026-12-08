@@ -3670,7 +3670,34 @@ M.WAIT_LGM_DANGER_OK          = 0    -- threat.at at/below this counts as a safe
 M.WAIT_LGM_BETA_COST          = 6    -- cost per tile of extra LGM walk (~1/3 of tank per-tile travel: prefer sliding toward the LGM when safe)
 M.WAIT_LGM_DANGER_W           = 25   -- fallback weight per danger point when NO fully safe tile exists (pick least-bad)
 M.WAIT_LGM_HOLD_ARRIVAL_TICKS = 150  -- ~3s: LGM arriving sooner ??? hold despite danger (moving drags the pickup point) ??? unless low armour AND under fire
-M.ENEMY_LGM_RETURN_TICKS   = 3000     -- estimated ticks for enemy LGM to respawn (~60 sec)
+-- Dec 8 2026 (Andrew's order), case g06 of a DH-Oil Rig run, bot 0, tick
+-- 3682: the tank picked up a pill with its builder out 4 tiles away, inside
+-- the range of enemy pill #2 at (128,113). wait_for_lgm cost 115 (20 base +
+-- 95) beat attack_pill #2 (449), and pick_wait_spot's lgm_imminent hold kept
+-- the tank on its tile in pill range for 76 ticks.
+-- WAIT_LGM_NO_IMMINENT_HOLD: true = no lgm_imminent hold; the danger-aware
+--   spot pick runs even when the man arrives soon. false = the old hold.
+-- WAIT_LGM_DANGER_PENALTY: true = wait_for_lgm costs more for each live
+--   hostile/neutral pill that has the tank's current position in fire range
+--   (PILL_FIRE_RANGE tiles, pill tile centre to tank position). Per pill:
+--     dist_term  = linear from WAIT_LGM_PILL_PEN_NEAR at 1 tile (or closer)
+--                  down to WAIT_LGM_PILL_PEN_EDGE at PILL_FIRE_RANGE
+--     anger_mult = 1 + (WAIT_LGM_PILL_ANGER_MAX_MULT - 1) * anger
+--                  (the brain's own anger estimate, 0 calm .. 1 fully angry)
+--     term       = dist_term * anger_mult
+-- WAIT_LGM_WSIM_KILL_REJECT: true = when a pill has the tank in range, run
+--   the wsim dwell model (stand at the wait spot for the builder's arrival
+--   ticks, clamped WSIM_DWELL_MIN/MAX_TICKS) and reject wait_for_lgm on a
+--   predicted death, under the same WSIM_* rules as the attack goals.
+-- Numbers: Andrew Dec 8 2026.
+-- PRESETS.mast and PRESETS.keel set all three switches false.
+M.WAIT_LGM_NO_IMMINENT_HOLD    = true
+M.WAIT_LGM_DANGER_PENALTY      = true
+M.WAIT_LGM_WSIM_KILL_REJECT    = true
+M.WAIT_LGM_PILL_PEN_NEAR       = 500  -- Andrew Dec 8 2026: tank 1 tile from the pill
+M.WAIT_LGM_PILL_PEN_EDGE       = 20   -- Andrew Dec 8 2026: tank at the edge of pill range
+M.WAIT_LGM_PILL_ANGER_MAX_MULT = 5    -- Andrew Dec 8 2026: calm pill x1, fully angry x5
+M.ENEMY_LGM_RETURN_TICKS   = 3000    -- estimated ticks for enemy LGM to respawn (~60 sec)
 M.RESPAWN_CACHE_WIPE_DIST  = 12       -- tiles; if respawn point is farther than this from death point, wipe all distance-dependent caches
 M.ENEMY_LGM_DEAD_ATTACK_DISCOUNT = 0.5  -- multiply attack pill cost when enemy LGM is dead
 
@@ -10163,6 +10190,11 @@ M.PRESETS = {
     CHARGE_SHOT_PILL_STOP = false,
     -- 2026-12-08: arrival at the centre (QUICK_REPAIR_LIVE_ENTRY comment).
     QUICK_REPAIR_LIVE_ENTRY = false,
+    -- 2026-12-08 (Andrew): the lgm_imminent hold and no pill penalty on
+    -- wait_for_lgm (WAIT_LGM_NO_IMMINENT_HOLD comment).
+    WAIT_LGM_NO_IMMINENT_HOLD = false,
+    WAIT_LGM_DANGER_PENALTY = false,
+    WAIT_LGM_WSIM_KILL_REJECT = false,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
@@ -11509,6 +11541,11 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
   -- (QUICK_REPAIR_LIVE_ENTRY comment).
   QUICK_REPAIR_LIVE_ENTRY           = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 held on lgm_imminent and
+  -- had no pill penalty on wait_for_lgm (WAIT_LGM_NO_IMMINENT_HOLD comment).
+  WAIT_LGM_NO_IMMINENT_HOLD         = false,
+  WAIT_LGM_DANGER_PENALTY           = false,
+  WAIT_LGM_WSIM_KILL_REJECT         = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,

@@ -9316,7 +9316,9 @@ local function pick_wait_spot(state, info, tmx, tmy)
   end
   local b = state.builder
   local critical = (info.armour or 40) <= (C.ARMOUR_LOW or 15) and under_fire
-  if not critical and b and b.lgm_nearby
+  -- WAIT_LGM_NO_IMMINENT_HOLD (Dec 8 2026, g06 case): on, the hold below is
+  -- skipped and the danger-aware spot pick runs even with the man close.
+  if not C.WAIT_LGM_NO_IMMINENT_HOLD and not critical and b and b.lgm_nearby
      and (b.lgm_arrival_ticks or 1e9) <= (C.WAIT_LGM_HOLD_ARRIVAL_TICKS or 150) then
     return tmx, tmy, "lgm_imminent"
   end
@@ -9374,12 +9376,112 @@ local function pick_wait_spot(state, info, tmx, tmy)
   return tmx, tmy, "no_alternative"
 end
 
+-- WAIT_LGM_DANGER_PENALTY (Andrew Dec 8 2026, g06 case): extra wait_for_lgm
+-- cost for the pills that have the TANK's current position in range. Uses
+-- world.pills (the brain's own pill list and its own anger estimate, p.anger
+-- 0..1) and the engine's fire test (utilIsItemInRange: pill tile centre to
+-- tank world position <= PILL_FIRE_RANGE tiles). Hostile and neutral pills
+-- both fire. Per pill, d = that distance in tiles:
+--   dist_term  = linear from WAIT_LGM_PILL_PEN_NEAR at d <= 1
+--                down to WAIT_LGM_PILL_PEN_EDGE at d = PILL_FIRE_RANGE
+--   anger_mult = 1 + (WAIT_LGM_PILL_ANGER_MAX_MULT - 1) * anger
+--   term       = dist_term * anger_mult
+-- Returns total, list ({id, dist, anger, term}) or nil when no pill has the
+-- tank in range. The list is also built when only WAIT_LGM_WSIM_KILL_REJECT
+-- is on (it gates that sim); total is 0 unless WAIT_LGM_DANGER_PENALTY is on.
+function M.wait_lgm_pill_penalty(world, info)
+  if not (C.WAIT_LGM_DANGER_PENALTY or C.WAIT_LGM_WSIM_KILL_REJECT) then return 0, nil end
+  local pills = world and world.pills
+  if not pills or not info or not info.tankx then return 0, nil end
+  local range = C.PILL_FIRE_RANGE or 8
+  local rng2 = (range * 256) * (range * 256)
+  local near = C.WAIT_LGM_PILL_PEN_NEAR or 0
+  local edge = C.WAIT_LGM_PILL_PEN_EDGE or 0
+  local mmax = C.WAIT_LGM_PILL_ANGER_MAX_MULT or 1
+  local total, list = 0, nil
+  for id, p in pairs(pills) do
+    if (p.owner == "hostile" or p.owner == "neutral")
+       and (p.health or 0) > 0
+       and not p.in_tank and not p.carrier and not p._synth_carry then
+      local dx = p.mx * 256 + 128 - info.tankx
+      local dy = p.my * 256 + 128 - info.tanky
+      local dd = dx * dx + dy * dy
+      if dd <= rng2 then
+        local d = math.sqrt(dd) / 256
+        local f = (range > 1) and (d - 1) / (range - 1) or 1
+        if f < 0 then f = 0 elseif f > 1 then f = 1 end
+        local dist_term = near + (edge - near) * f
+        local a = p.anger or 0
+        if a < 0 then a = 0 elseif a > 1 then a = 1 end
+        local mult = 1 + (mmax - 1) * a
+        local term = dist_term * mult
+        total = total + term
+        list = list or {}
+        list[#list + 1] = { id = id, dist = d, dist_term = dist_term,
+                            anger = a, mult = mult, term = term }
+      end
+    end
+  end
+  if list then
+    table.sort(list, function(x, y) return (tonumber(x.id) or 0) < (tonumber(y.id) or 0) end)
+  end
+  if not C.WAIT_LGM_DANGER_PENALTY then total = 0 end
+  return total, list
+end
+
+-- WAIT_LGM_WSIM_KILL_REJECT (Andrew Dec 8 2026, g06 case): run the wsim dwell
+-- model for the wait -- drive to the wait spot (straight line; usually the
+-- tank's own tile) and stand there for the builder's remaining arrival ticks,
+-- clamped WSIM_DWELL_MIN_TICKS..WSIM_DWELL_MAX_TICKS (WSIM_DWELL_MAX_TICKS
+-- when the arrival is not known). A predicted death rejects the candidate
+-- (+99999), under the same rules as the attack goals: WSIM_ENABLED,
+-- WSIM_OPENING_ENABLED, WSIM_KILL_REJECT, WSIM_KILL_REJECT_OPENING, the
+-- stuck-desperate skip and the capacity tier's wsim=false. CPU: the caller
+-- runs it only when a hostile/neutral pill has the tank in range.
+-- Returns reject_add, desc.
+function M.wait_lgm_wsim_check(state, world, info, tmx, tmy, wmx, wmy)
+  if not C.WSIM_ENABLED then return 0, " wsim:off" end
+  local in_opening = (state.phase == "opening")
+  if in_opening and C.WSIM_OPENING_ENABLED == false then return 0, " wsim:off(opening)" end
+  if state._capacity and state._capacity.wsim == false then return 0, " wsim:off(capacity)" end
+  if not C.WSIM_KILL_REJECT then return 0, " wsim:off(no_reject)" end
+  if in_opening and not C.WSIM_KILL_REJECT_OPENING then return 0, " wsim:off(opening)" end
+  if state._stuck_desperate then return 0, " wsim:off(desperate)" end
+  local b = state.builder
+  local arr = (b and b.lgm_nearby and b.lgm_arrival_ticks) or nil
+  local dwell = arr or C.WSIM_DWELL_MAX_TICKS
+  if dwell < C.WSIM_DWELL_MIN_TICKS then dwell = C.WSIM_DWELL_MIN_TICKS end
+  if dwell > C.WSIM_DWELL_MAX_TICKS then dwell = C.WSIM_DWELL_MAX_TICKS end
+  local path
+  local dx, dy = wmx - tmx, wmy - tmy
+  local steps = math.max(math.abs(dx), math.abs(dy))
+  if steps == 0 then
+    path = { tmx, tmy }
+  else
+    path = {}
+    for i = 1, steps do
+      local t = i / steps
+      path[2*i-1] = math.floor(tmx + dx * t + 0.5)
+      path[2*i]   = math.floor(tmy + dy * t + 0.5)
+    end
+  end
+  wsim.snapshot(world, info, path, nil)
+  wsim.set_dwell(dwell)
+  local r = wsim.run(C.WSIM_PLACE_MAX_TICKS or 1000)
+  local d = string.format(" wsim:%ddmg arm=%d->%d dwell:%dt%s/%ddmg%s%s",
+    r.damage or 0, info.armour or 0, r.armour or 0, dwell,
+    arr and "" or "(arr?)", r.dwell_damage or 0,
+    r.truncated and " TRUNC" or "", r.killed and " KILL+99999" or " ok")
+  if r.killed then return 99999, d end
+  return 0, d
+end
+
 -- Inject a low-cost wait_for_lgm candidate so the bot prefers to wait
 -- when the LGM is out (e.g. farming) and we'd otherwise wander off.
 -- Skipped during goals that ARE actively driving the LGM to do
 -- something (build_walls, ws_*, pill_place, repair_pill, capture_pill,
 -- rescue_lgm) so we don't preempt a real LGM-using mission.
-local function eval_wait_for_lgm(state, info)
+local function eval_wait_for_lgm(state, info, world)
   -- Carrying a pillbox forces this candidate ON (even with the master toggle off)
   -- and at a higher priority below — a tank holding a pill should wait for its LGM
   -- to return so it can build quickly, not wander off.
@@ -9439,13 +9541,39 @@ local function eval_wait_for_lgm(state, info)
   -- own tile, but a safe tile toward/away from the LGM when parked ground
   -- is under fire. Steering drives to goal.mx/my then stands still.
   local wmx, wmy, wreason = pick_wait_spot(state, info, tmx, tmy)
+  -- Pill danger at the tank's own position (wait_lgm_pill_penalty above).
+  local base_cost = cost
+  local pen, pen_list = M.wait_lgm_pill_penalty(world, info)
+  cost = cost + pen
+  local wsim_add, wsim_desc = 0, ""
+  if C.WAIT_LGM_WSIM_KILL_REJECT then
+    if pen_list then
+      wsim_add, wsim_desc = M.wait_lgm_wsim_check(state, world, info, tmx, tmy, wmx, wmy)
+      cost = cost + wsim_add
+    else
+      wsim_desc = " wsim:skip(no pill in range)"
+    end
+  end
+  local pen_desc = ""
+  if BRAIN_POOL_VIZ and C.WAIT_LGM_DANGER_PENALTY then
+    local parts = {}
+    for i, e in ipairs(pen_list or {}) do
+      parts[i] = string.format("#%s d=%.2f dist=%.0f a=%.2f x%.2f +%.0f",
+                               tostring(e.id), e.dist, e.dist_term, e.anger, e.mult, e.term)
+    end
+    pen_desc = string.format(" = base %d + pillpen %.0f [%s] (dist %d@1..%d@%d tiles, x1..x%g anger)",
+                             base_cost, pen, table.concat(parts, ", "),
+                             C.WAIT_LGM_PILL_PEN_NEAR or 0, C.WAIT_LGM_PILL_PEN_EDGE or 0,
+                             C.PILL_FIRE_RANGE or 8, C.WAIT_LGM_PILL_ANGER_MAX_MULT or 1)
+  end
   return {
     cost = cost,
     goal = { kind = "wait_for_lgm", mx = wmx, my = wmy,
              wx = U.m2w(wmx), wy = U.m2w(wmy) },
-    desc = BRAIN_POOL_VIZ and string.format("wait_for_lgm@(%d,%d) lgm=(%d,%d) cost=%d spot=%s%s",
+    desc = BRAIN_POOL_VIZ and string.format("wait_for_lgm@(%d,%d) lgm=(%d,%d) cost=%.0f%s%s spot=%s%s",
                          wmx, wmy,
-                         bit.rshift((info.man_x or 0), 8), bit.rshift((info.man_y or 0), 8), cost, wreason,
+                         bit.rshift((info.man_x or 0), 8), bit.rshift((info.man_y or 0), 8), cost, pen_desc,
+                         wsim_desc, wreason,
                          (wmx ~= tmx or wmy ~= tmy) and string.format(" (tank@%d,%d)", tmx, tmy) or "") or "",
     cands = {
       { id = 0, mx = wmx, my = wmy, cost = cost,
@@ -19299,7 +19427,7 @@ function M.finalize_pools(state, world, info)
   -- fixed low cost so it competes with normal pool winners. See
   -- eval_wait_for_lgm for suppression conditions (won't fire while a
   -- goal that needs the LGM is already running).
-  state.pool_cache[12] = eval_wait_for_lgm(state, info)
+  state.pool_cache[12] = eval_wait_for_lgm(state, info, world)
   -- take_cover: pool 14. ALWAYS produces an entry (rejected ones carry
   -- _reject + TAKE_COVER_REJECT_COST) so its score is visible every replan.
   state.pool_cache[14] = eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
@@ -20215,7 +20343,7 @@ function M.fill_pool_cache(state, world, info)
   for i, evaluator in ipairs(POOL_EVALUATORS) do
     state.pool_cache[i] = evaluator(state, world, info, tmx, tmy, boat, ammo)
   end
-  state.pool_cache[12] = eval_wait_for_lgm(state, info)
+  state.pool_cache[12] = eval_wait_for_lgm(state, info, world)
   state.pool_cache[14] = eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   -- Pool 15: the kill_me_wait INITIATOR row (see eval_kill_me_wait).
   state.pool_cache[15] = KM.eval_wait(state, world, info, tmx, tmy)
