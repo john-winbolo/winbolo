@@ -17,6 +17,8 @@
 --  11. ok lines only under BRAIN_DEBUG_MODE; keep-out still wins first.
 --  12. BUILDER_TRIP_ALL_ENEMIES (2026-12-08): the strictest L_max of all
 --      enemies counts; off = the nearest enemy only.
+--  13. BUILDER_TRIP_REPAIR_BONUS_TILES (2026-12-08): a pool topup (pill
+--      repair) gets L_max + 3; farm and rebuild do not.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_trip_limit.lua
@@ -385,6 +387,47 @@ do
         a and b and a.e.pn == b.e.pn and a.refuse == b.refuse and a.n == b.n
         and near(a.d_min, b.d_min) and near(a.d_eff, b.d_eff) and near(a.L_max, b.L_max),
         b and b.L_max)
+end
+
+-- ── 13. repair bonus ─────────────────────────────────────────────────────
+-- Walk (100.5,128.5) -> (104.5,128.5), L 4. p1 at (102.5,136.5): d_min 8,
+-- no cover -> L_max max(2, 0.67*1 + 0.16) = 2. A repair (pool topup) gets
+-- 2 + 3 = 5 >= 4: allowed. The same walk as farm or rebuild: refused.
+print("13. repair bonus")
+do
+  check("REPAIR_BONUS 3", C.BUILDER_TRIP_REPAIR_BONUS_TILES == 3)
+  local have = false
+  for _, nm in ipairs(require("pool_render").C_NAMES) do
+    if nm == "BUILDER_TRIP_REPAIR_BONUS_TILES" then have = true end
+  end
+  check("pool_render C_NAMES has BUILDER_TRIP_REPAIR_BONUS_TILES", have)
+  local function st() return tstate({ { 1, 102, 136 } }) end
+  check("job_bonus topup 3, rebuild/farm/place 0",
+        BKO.job_bonus("pool:topup") == 3 and BKO.job_bonus("pool:rebuild") == 0
+        and BKO.job_bonus("pool:farm") == 0 and BKO.job_bonus("place_pill") == 0)
+  LOG = {}
+  local rr = { type = "topup", mx = 104, my = 128 }
+  check("repair 4-tile walk allowed (L_max 2 -> 5)",
+        BKO.pool_deny(st(), tinfo(), NOW, rr) == false and rr.reject == nil, rr.reject)
+  local th = BKO.trip(st(), tinfo(), 104, 128, BKO.job_bonus("pool:topup"))
+  check("repair L_max 5, bonus 3", th and near(th.L_max, 5) and th.bonus == 3 and th.refuse == false,
+        th and th.L_max)
+  local rf = { type = "farm", mx = 104, my = 128 }
+  check("farm same walk refused", BKO.pool_deny(st(), tinfo(), NOW, rf) == true, rf.reject)
+  check("farm reject has no bonus", rf.reject == "trip_limit(p1 L=4.0 L_max=2.0 d_min=8.0 n=0)", rf.reject)
+  local rb = { type = "rebuild", mx = 104, my = 128 }
+  check("rebuild same walk refused", BKO.pool_deny(st(), tinfo(), NOW, rb) == true, rb.reject)
+  -- A longer repair walk is refused, and the line shows bonus=3.
+  LOG = {}
+  local r6 = { type = "topup", mx = 106, my = 128 }
+  check("repair 6-tile walk refused (L_max 5)", BKO.pool_deny(st(), tinfo(), NOW, r6) == true, r6.reject)
+  check("repair reject shows bonus", r6.reject and r6.reject:find("L_max=5.0 .*bonus=3%)$") ~= nil, r6.reject)
+  check("log line shows bonus=3",
+        logged("^BUILDER_TRIP_LIMIT t=5000 job=pool:topup dest=%(106,128%) .*L_max=5.0 bonus=3 enemy=p1 %-> refuse$") ~= nil,
+        logged("BUILDER_TRIP_LIMIT"))
+  -- No limit (d_eff >= 23) stays no limit.
+  local far = BKO.trip(tstate({ { 1, 102, 160 } }), tinfo(), 104, 128, 3)
+  check("unlimited stays unlimited", far and far.L_max == math.huge and far.refuse == false, far and far.L_max)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

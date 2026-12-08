@@ -1802,6 +1802,13 @@ M.BUILDER_TRIP_COVER_DEG = 30          -- Andrew 2026-12-07: max angle at P betw
 -- smallest (strictest) counts; the log names that enemy. false = only the
 -- enemy nearest the walk (the 2026-12-07 rule). KEEL / MAST: false.
 M.BUILDER_TRIP_ALL_ENEMIES = true      -- Andrew 2026-12-08
+-- BUILDER_TRIP_REPAIR_BONUS_TILES (Andrew, 2026-12-08): a pill repair (the
+-- builder pool's topup row: our or an allied damaged, live pill) may walk
+-- this many tiles more than L_max (the strictest enemy's with
+-- BUILDER_TRIP_ALL_ENEMIES); no limit stays no limit. Not for a rebuild of
+-- a dead pill, walls, farming or placements. Under BUILDER_TRIP_LIMIT (no
+-- knob of its own). Log: bonus= on the BUILDER_TRIP_LIMIT line.
+M.BUILDER_TRIP_REPAIR_BONUS_TILES = 3  -- Andrew 2026-12-08
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per

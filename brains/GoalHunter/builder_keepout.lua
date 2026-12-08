@@ -56,9 +56,13 @@
 -- C.BUILDER_TRIP_ALL_ENEMIES (Andrew, 2026-12-08): L_max for EVERY visible
 -- enemy (each its own P, d, n, d_eff) and the smallest counts; the log's
 -- d_min / n / d_eff / enemy are that strictest enemy's. Off = nearest only.
+-- C.BUILDER_TRIP_REPAIR_BONUS_TILES (Andrew, 2026-12-08): a pill repair
+-- (builder pool row type "topup", job "pool:topup") gets L_max + that many
+-- tiles; an unlimited L_max stays unlimited. Rebuilds, walls, farming and
+-- placements get no bonus. The log line then shows bonus=.
 -- Log (edge-triggered per site, as BUILDER_KEEPOUT):
 --   BUILDER_TRIP_LIMIT t= job= dest=(x,y) L= d_min= n= d_eff= L_max=
---     enemy=pN -> refuse|ok   (ok only under BRAIN_DEBUG_MODE)
+--     [bonus=] enemy=pN -> refuse|ok   (L_max includes the bonus)   (ok only under BRAIN_DEBUG_MODE)
 -- Pool row reject: trip_limit(...).
 -- =========================================================================
 
@@ -304,8 +308,9 @@ end
 
 -- The trip test for a send to square (mx, my). nil = knob off, no tank
 -- position or no enemy seen; else { trip = true, refuse, L, d_min, n,
--- d_eff, L_max, e }.
-function M.trip(state, info, mx, my)
+-- d_eff, L_max, e, bonus }. bonus (tiles, optional) is added to L_max (the
+-- repair bonus; see M.job_bonus).
+function M.trip(state, info, mx, my, bonus)
   if not C.BUILDER_TRIP_LIMIT or not mx or not my then return nil end
   if not (info and info.tankx and info.tanky) then return nil end
   local list = M.enemies(state, info)
@@ -313,8 +318,21 @@ function M.trip(state, info, mx, my)
   local refuse, L, d_min, n, d_eff, L_max, e =
     trip_eval(list, cover_pills(state), info.tankx / 256, info.tanky / 256, mx + 0.5, my + 0.5)
   if not e then return nil end
+  if bonus and bonus > 0 then
+    L_max = L_max + bonus          -- math.huge stays math.huge
+    refuse = L > L_max
+  else
+    bonus = nil
+  end
   return { trip = true, refuse = refuse, L = L, d_min = d_min, n = n,
-           d_eff = d_eff, L_max = L_max, e = e }
+           d_eff = d_eff, L_max = L_max, e = e, bonus = bonus }
+end
+
+-- The trip bonus for a send site: C.BUILDER_TRIP_REPAIR_BONUS_TILES for a
+-- pill repair (the pool's topup row, job "pool:topup"), else 0.
+function M.job_bonus(job)
+  if job == "pool:topup" then return C.BUILDER_TRIP_REPAIR_BONUS_TILES or 0 end
+  return 0
 end
 
 -- One BUILDER_TRIP_LIMIT line, edge-triggered per site and destination like
@@ -326,8 +344,9 @@ function M.trip_log(state, now, job, mx, my, th, extra, key_ov)
   local sub = key_ov and "*" or (my * 256 + mx)
   if not edge(state, "_btl_log", site, sub, key, now) then return end
   print2(string.format(
-    "BUILDER_TRIP_LIMIT t=%d job=%s dest=(%d,%d) L=%.1f d_min=%.1f n=%d d_eff=%.1f L_max=%.1f enemy=p%s -> %s%s",
+    "BUILDER_TRIP_LIMIT t=%d job=%s dest=(%d,%d) L=%.1f d_min=%.1f n=%d d_eff=%.1f L_max=%.1f%s enemy=p%s -> %s%s",
     now or 0, site, mx, my, th.L, th.d_min, th.n, th.d_eff, th.L_max,
+    th.bonus and string.format(" bonus=%g", th.bonus) or "",
     tostring(th.e.pn), verdict, extra and (" " .. extra) or ""))
 end
 
@@ -342,7 +361,7 @@ function M.deny(state, info, now, job, mx, my)
     M.log(state, now or 0, job, mx, my, hit, "deny")
     return true, hit
   end
-  local th = M.trip(state, info, mx, my)
+  local th = M.trip(state, info, mx, my, M.job_bonus(job))
   if not th then return false end
   if th.refuse then
     M.trip_log(state, now or 0, job, mx, my, th)
@@ -373,8 +392,9 @@ function M.pool_deny(state, info, now, row)
   local no, hit = M.deny(state, info, now, "pool:" .. tostring(row.type), row.mx, row.my)
   if not no then return false end
   if hit.trip then
-    row.reject = string.format("trip_limit(p%s L=%.1f L_max=%.1f d_min=%.1f n=%d)",
-                               tostring(hit.e.pn), hit.L, hit.L_max, hit.d_min, hit.n)
+    row.reject = string.format("trip_limit(p%s L=%.1f L_max=%.1f d_min=%.1f n=%d%s)",
+                               tostring(hit.e.pn), hit.L, hit.L_max, hit.d_min, hit.n,
+                               hit.bonus and string.format(" bonus=%g", hit.bonus) or "")
     row.reject_key = "trip_limit:p" .. tostring(hit.e.pn)
     return true
   end
