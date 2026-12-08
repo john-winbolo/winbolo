@@ -6433,6 +6433,72 @@ end
 
 M._blitz_pick_from_scan = blitz_pick_from_scan   -- unit tests
 
+-- C.BLITZ_REJECT_NO_SAFE_SPOT (Andrew Dec 8 2026, g06 bot1 t=3930): is a
+-- blitz commander's standoff candidate UNSAFE?  Unsafe = (A or C) and B:
+--   A. a live pill other than the target that is not ours (hostile or
+--      neutral) has the spot in its fire range (C.PILL_FIRE_RANGE, straight);
+--   B. the spot is on enemy ground: plan_position's influence term
+--      s._infl_adj > 0 (cpf.influence_at < 0, the "infl 5" of
+--      HUMAN_DECOY_CAND);
+--   C. an enemy tank we can see (state.perc.enemy_tanks, own view) is within
+--      C.BLITZ_REJECT_ENEMY_TANK_RANGE tiles (straight) of the spot.
+-- s = a plan_position spot (mx, my, cx, cy, _infl_adj).  Returns
+-- unsafe, why ("A", "C", "AC" or nil), pill id, pill dist, tank id, tank dist.
+function M.blitz_spot_unsafe(state, world, tid, s)
+  if not ((s._infl_adj or 0) > 0) then return false end   -- B fails
+  local fx, fy = s.cx or (s.mx + 0.5), s.cy or (s.my + 0.5)
+  local a_pid, a_d
+  local pr = C.PILL_FIRE_RANGE or 8
+  for pid, p in pairs((world and world.pills) or {}) do
+    if pid ~= tid and (p.health or 0) > 0 and not p.in_tank
+       and (p.owner == "hostile" or p.owner == "neutral") then
+      local dx, dy = fx - (p.mx + 0.5), fy - (p.my + 0.5)
+      local d = math.sqrt(dx * dx + dy * dy)
+      if d <= pr and (not a_d or d < a_d) then a_pid, a_d = pid, d end
+    end
+  end
+  local c_id, c_d
+  local tr = C.BLITZ_REJECT_ENEMY_TANK_RANGE or 8
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    local ex = et.wx and et.wx / 256 or ((et.mx or 0) + 0.5)
+    local ey = et.wy and et.wy / 256 or ((et.my or 0) + 0.5)
+    local dx, dy = fx - ex, fy - ey
+    local d = math.sqrt(dx * dx + dy * dy)
+    if d <= tr and (not c_d or d < c_d) then c_id, c_d = et.id, d end
+  end
+  if not (a_d or c_d) then return false end
+  return true, (a_d and "A" or "") .. (c_d and "C" or ""), a_pid, a_d, c_id, c_d
+end
+
+-- True when every candidate in `cands` is UNSAFE (M.blitz_spot_unsafe), so
+-- the blitz commander gives the blitz up.  Only for a blitz commander's own
+-- pre-GO take with C.BLITZ_REJECT_NO_SAFE_SPOT on; false otherwise, and
+-- false when one candidate is safe (the pick then runs exactly as before).
+-- One BLITZ_SPOT_UNSAFE line per unsafe candidate (print2 only).
+function M.blitz_reject_no_safe_spot(state, world, goal, cands)
+  if not C.BLITZ_REJECT_NO_SAFE_SPOT then return false end
+  if not (goal and goal._blitz and goal._blitz_cmdr) or goal._blitz_solo
+     or goal._blitz_committed then
+    return false
+  end
+  if not cands or #cands == 0 then return false end
+  local all = true
+  for _, s in ipairs(cands) do
+    local bad, why, pid, pd, eid, ed = M.blitz_spot_unsafe(state, world, goal.target_id, s)
+    if bad then
+      if _G._PRINT2_ENABLED then
+        print2(string.format("BLITZ_SPOT_UNSAFE t=%d pill=%s (%d,%d) why=%s+B infl %d pill=%s/%s tank=%s/%s",
+          state.tick or 0, tostring(goal.target_id), s.mx, s.my, why, s._infl_adj or 0,
+          tostring(pid), pd and string.format("%.1f", pd) or "-",
+          tostring(eid), ed and string.format("%.1f", ed) or "-"))
+      end
+    else
+      all = false
+    end
+  end
+  return all
+end
+
 -- C.BLITZ_SPOT_SCAN_REPOSITION (Andrew Dec 8 2026, g06 bot0 t=4055): a
 -- soldier that offered (and committed) the quick pick_standoff spot because
 -- its full scan was not ready keeps driving the scan. When the scan finishes
@@ -7873,6 +7939,22 @@ local function update_attack_substate_body(goal, state, world, info)
             end
           end
         end
+      end
+      -- C.BLITZ_REJECT_NO_SAFE_SPOT (Andrew Dec 8 2026, g06 bot1 t=3930): a
+      -- blitz commander whose every candidate is unsafe gives the blitz up.
+      -- Clearing the goal closes the call (init.lua sends bcc), so soldiers
+      -- drop out ("blitz ended: commander gone"), and pick_goal re-plans.
+      -- The pill stays out of the pool for PP_BLACKLIST_TICKS (the same
+      -- hold as BLITZ_GO_ABANDON) so the next pick does not re-adopt it.
+      if best and M.blitz_reject_no_safe_spot(state, world, goal, greens) then
+        print2(string.format("BLITZ_REJECT_NO_SAFE_SPOT t=%d pill=#%s (%d,%d) cands=%d hold=%dt",
+          state.tick or 0, tostring(pid), pmx, pmy, #greens, C.PP_BLACKLIST_TICKS or 500))
+        if pid ~= nil then
+          state._pp_blacklist = state._pp_blacklist or {}
+          state._pp_blacklist[pid] = (state.tick or 0) + (C.PP_BLACKLIST_TICKS or 500)
+        end
+        clear_attack_goal(state, string.format("blitz: no safe standoff among %d spots", #greens))
+        return
       end
       if BRAIN_DEBUG_MODE and state._plan_trace then
         state._plan_trace.greens_n = #greens
