@@ -63,7 +63,8 @@
 -- jobs whose layout is in reach.
 --
 -- Twins: lgm_return_snipe_B (dodge), _C (park), _A_old / _B_old / _C_old, and
--- _A_nopursuit / _B_nopursuit / _C_nopursuit (LGM_AIM_RETURN_PURSUIT false).
+-- _A_nopursuit / _B_nopursuit / _C_nopursuit (LGM_AIM_RETURN_PURSUIT false),
+-- and _A_blend / _B_blend / _C_blend (LGM_AIM_PURSUIT_TURN_BLEND true).
 --
 -- GATE: ticks=24000 bots=0 ai=yesfull gametype=open
 

@@ -1068,12 +1068,53 @@ end
 -- was seen with a measured speed below OWNER_MOVING_WU (a parked tank).
 local OWNER_MOVING_WU = 1  -- wu per brain tick: "moving" (no tank threshold existed)
 M.OWNER_MOVING_WU = OWNER_MOVING_WU
+-- C.LGM_AIM_PURSUIT_TURN_BLEND (2026-12-08): his tank's heading change, in
+-- brads per brain tick, over the last OWNER_TURN_WINDOW brain ticks it was
+-- seen. The engine gives a tank object its sprite frame as direction
+-- (players.c playersGetBrainTanksInRect: item.frame = utilGetDir(angle),
+-- 0-15, +16 on a boat), so the heading is (frame % 16) * 16 brads and a
+-- turn shows as a 16-brad step. Each step is wrapped to -128..127, so 15 ->
+-- 0 is one step of 16, not 240. The rate = the sum of |step| over the
+-- window / the ticks the window covers. A gap in sighting starts it over.
+local OWNER_TURN_WINDOW = 8  -- brain ticks
+M.OWNER_TURN_WINDOW = OWNER_TURN_WINDOW
+function M.tank_heading_brads(t)
+  local f = t.dir
+  if f == nil and t.obj then f = t.obj.direction end
+  if f == nil or f < 0 or f >= 32 then return nil end  -- 255 = destroyed
+  return (f % 16) * 16
+end
+function M.wrap_brads(d)
+  return ((d + 128) % 256) - 128
+end
+-- Add this tick's heading to h.owner_turn_hist ({tick, brads} oldest
+-- first) and set h.owner_turn_rate (brads per brain tick; 0 with fewer than
+-- two samples). seen_last = the tank was seen on the tick before.
+local function note_owner_turn(h, t, now, seen_last)
+  local b = M.tank_heading_brads(t)
+  local hist = h.owner_turn_hist
+  if not (seen_last and hist) or b == nil or now == nil then
+    hist = {}
+    h.owner_turn_hist = hist
+  end
+  if b == nil or now == nil then h.owner_turn_rate = 0; return end
+  hist[#hist + 1] = { now, b }
+  while #hist > 1 and now - hist[1][1] > OWNER_TURN_WINDOW do
+    table.remove(hist, 1)
+  end
+  local n = #hist
+  if n < 2 then h.owner_turn_rate = 0; return end
+  local sum = 0
+  for i = 2, n do sum = sum + math.abs(M.wrap_brads(hist[i][2] - hist[i - 1][2])) end
+  h.owner_turn_rate = sum / (hist[n][1] - hist[1][1])
+end
 function M.note_owner_pos(h, lgm, tanks, now)
   if not h then return end
   local id = lgm and lgm.near_tank_idnum
   if id ~= nil and h.owner_id ~= id then
     h.owner_id, h.owner_wx, h.owner_wy, h.owner_src = id, nil, nil, nil
     h.owner_tick, h.owner_moving, h.owner_still = nil, 0, 0
+    if C.LGM_AIM_PURSUIT_TURN_BLEND then h.owner_turn_hist, h.owner_turn_rate = nil, 0 end
   end
   if id ~= nil and tanks then
     for _, t in ipairs(tanks) do
@@ -1094,6 +1135,7 @@ function M.note_owner_pos(h, lgm, tanks, now)
           h.owner_moving = 0
           h.owner_still = (seen_last and (h.owner_still or 0) or 0) + 1
         end
+        if C.LGM_AIM_PURSUIT_TURN_BLEND then note_owner_turn(h, t, now, seen_last) end
         h.owner_wx, h.owner_wy, h.owner_src = t.wx, t.wy, "tank"
         h.owner_vx, h.owner_vy, h.owner_tick = vx, vy, now
         return
@@ -1101,6 +1143,7 @@ function M.note_owner_pos(h, lgm, tanks, now)
     end
   end
   h.owner_vx, h.owner_vy, h.owner_moving, h.owner_still = nil, nil, 0, 0
+  if C.LGM_AIM_PURSUIT_TURN_BLEND then h.owner_turn_hist, h.owner_turn_rate = nil, 0 end
   if h.owner_wx then h.owner_src = "tank_last" end
 end
 
@@ -1497,6 +1540,23 @@ function M.predict_aim(tank_wx, tank_wy, lgm, h)
     if ps then
       local p_wx, p_wy = M.return_pursuit_lead(tank_wx, tank_wy, lgm_wx, lgm_wy, ps)
       h.pursuit = ps
+      -- C.LGM_AIM_PURSUIT_TURN_BLEND: his tank is turning, so its measured
+      -- velocity will not hold; blend the pursuit point with the
+      -- straight-line point (the tier below: dest_lock or linear).
+      if C.LGM_AIM_PURSUIT_TURN_BLEND and ps.turning then
+        local s_dx, s_dy
+        if h.dest_locked and h.dest_wx and h.dest_wy then
+          s_dx, s_dy = h.dest_wx, h.dest_wy
+          ps.straight_tier = "dest_lock"
+        else
+          ps.straight_tier = "linear"
+        end
+        local s_wx, s_wy = lead_point(tank_wx, tank_wy, lgm_wx, lgm_wy, vx, vy, s_dx, s_dy)
+        local w = C.LGM_AIM_PURSUIT_TURN_WEIGHT
+        ps.blend_w, ps.sx, ps.sy = w, s_wx, s_wy
+        p_wx = w * p_wx + (1 - w) * s_wx
+        p_wy = w * p_wy + (1 - w) * s_wy
+      end
       local qx, qy = tank_wx - p_wx, tank_wy - p_wy
       local qD = math.sqrt(qx * qx + qy * qy)
       local qsl = M.sight_for(qD)
@@ -1604,7 +1664,12 @@ function M.return_pursuit_state(lgm, h)
   return { tx = h.owner_wx + 0.0, ty = h.owner_wy + 0.0,
            tvx = (h.owner_vx or 0) + 0.0, tvy = (h.owner_vy or 0) + 0.0,
            fb = math.sqrt(mvx * mvx + mvy * mvy), tank = h.owner_id,
-           moving = h.owner_moving or 0, still = h.owner_still or 0 }
+           moving = h.owner_moving or 0, still = h.owner_still or 0,
+           -- C.LGM_AIM_PURSUIT_TURN_BLEND: heading change above the limit.
+           turn_rate = h.owner_turn_rate or 0,
+           turning = C.LGM_AIM_PURSUIT_TURN_BLEND
+                     and (h.owner_turn_rate or 0) > C.LGM_AIM_PURSUIT_TURN_BRADS
+                     or false }
 end
 
 -- C.LGM_PURSUIT_ENTER_MOVING_TICKS (2026-12-07, Andrew): may a predicted
@@ -1750,7 +1815,17 @@ function M.lead_for_T(lgm, h, tier, T)
   elseif tier == "return_pursuit" then
     local ps = h and h.pursuit
     if not ps then return nil end
-    return M.return_pursuit_at(wx, wy, ps, T)
+    local ax, ay, en, ek = M.return_pursuit_at(wx, wy, ps, T)
+    -- C.LGM_AIM_PURSUIT_TURN_BLEND: the same blend as predict_aim, with
+    -- the straight-line tier's point for this T.
+    if ps.blend_w and ps.straight_tier then
+      local sx, sy = M.lead_for_T(lgm, h, ps.straight_tier, T)
+      if sx then
+        local w = ps.blend_w
+        ax, ay = w * ax + (1 - w) * sx, w * ay + (1 - w) * sy
+      end
+    end
+    return ax, ay, en, ek
   end
   return nil
 end
