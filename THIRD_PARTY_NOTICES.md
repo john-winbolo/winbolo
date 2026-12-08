@@ -62,7 +62,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 ## FetchContent Dependencies (downloaded at build time)
 
 ### SDL3 (Simple DirectMedia Layer)
-- Version: 3.4.14
+- Version: 3.4.22
 - License: Zlib
 - https://github.com/libsdl-org/SDL
 

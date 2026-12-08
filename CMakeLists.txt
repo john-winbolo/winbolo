@@ -119,7 +119,7 @@ FetchContent_Declare(
     # stale run could free the device while its audio thread was still
     # converting stream data -> EXCEPTION_ACCESS_VIOLATION_READ in
     # SDL_Convert_S16_to_F32_SSE2 (Sentry crash on Windows, WinBolo 2.02).
-    GIT_TAG        release-3.4.14
+    GIT_TAG        release-3.4.22
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
