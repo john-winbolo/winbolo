@@ -950,7 +950,7 @@ set(HAVE_SENTRY_IOS FALSE)
 if(ENABLE_SENTRY AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
     FetchContent_Declare(
         sentry_cocoa
-        URL https://github.com/getsentry/sentry-cocoa/releases/download/9.8.0/Sentry.xcframework.zip
+        URL https://github.com/getsentry/sentry-cocoa/releases/download/9.36.1/Sentry.xcframework.zip
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/Sentry.xcframework"
     )

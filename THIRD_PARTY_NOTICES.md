@@ -155,7 +155,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - https://github.com/getsentry/mini_chromium
 
 ### sentry-cocoa (optional, ENABLE_SENTRY; iOS)
-- Version: 9.8.0
+- Version: 9.36.1
 - License: MIT
 - https://github.com/getsentry/sentry-cocoa
 
