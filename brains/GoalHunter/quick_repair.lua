@@ -243,12 +243,14 @@ end
 -- its exact angle, its remaining life in moves, the same flight as
 -- shells_on_blocker) reaches the target tile. Walls are not looked at: a
 -- shell we fired at the target is our shot at the target either way.
--- gunrange (optional): our gunsight now (info.gunrange), for
--- C.QUICK_REPAIR_OWN_SHELL_EXACT below.
-function M.own_shell_at_target(ob, self_pn, tmx, tmy, gunrange)
+-- gunrange, state, now (optional): our gunsight now (info.gunrange), the
+-- bot state and the tick, for C.QUICK_REPAIR_OWN_SHELL_EXACT below.
+function M.own_shell_at_target(ob, self_pn, tmx, tmy, gunrange, state, now)
   if not (ob and self_pn ~= nil and tmx and tmy) then return false end
   if ob.owner ~= self_pn then return false end
   if C.QUICK_REPAIR_OWN_SHELL_EXACT then
+    local hit = M.fired_shell_hits(state, now, ob, tmx, tmy)
+    if hit ~= nil then return hit end
     return M.engine_shell_reaches(ob, tmx, tmy, gunrange)
   end
   local N = C.LGM_SHELL_PREDICT_TICKS or 63
@@ -261,11 +263,26 @@ end
 
 -- C.QUICK_REPAIR_OWN_SHELL_EXACT: the engine's own shell flight and pill hit
 -- test, in the same integer world units, so the brain counts exactly the
--- hits the engine counts. The float walk above missed shells that graze the
--- target's corner (arena A job 3, tie3: p1's shells crossed (139,125) ->
--- (140,124) in the float walk, but the engine's integer steps entered
--- (140,125) and hit the pill), so our own shots stamped the blocker as
--- friendly fire and the pool refused the quick repair.
+-- hits the engine counts. Arena A job 3 (tie3, tie4): p1's shells hit the
+-- target (140,125) on their last move (its armour fell on the tick each one
+-- ended), but the float walk ended them in (140,124). They stamped our
+-- blitz blocker as friendly fire and the pool refused its quick repair.
+--
+-- Why the shell in the snapshot is not enough: the server fires at the
+-- tank's FLOAT angle (shells.c shellsAddItem; tank.angle is TURNTYPE =
+-- float, platform_types.h), but the brain's shell carries the 8-bit angle
+-- (brain_data.c: idnum = angle << 8 | owner) and the client's place for it.
+-- p1 sat at 53.6+ bradians; angle 53 ends the same shell 3 wu short of the
+-- target's square. So for OUR shells we keep our own pose each tick
+-- (M.note_fire_pose: tank place, float info.tank_angle, gunsight) and fly
+-- the shell from the pose of its fire tick with the engine's own walk
+-- (cpf.simulate_shot_angle = brain_pathfinder.c simulate_shot_walk, the
+-- shellAdvance1Tick / shellsCalcCollision mirror, braincore.c
+-- l_cpf_simulate_shot_angle). Fire tick = now - (spawn life - ob.life);
+-- the pose that matches is the one whose angle floors to ob.angle.
+-- With no matching pose (or no C walk, as in the unit tests) we fall
+-- back to the integer replay below from the snapshot.
+--
 -- The engine (src/bolo):
 --   * step: util.c utilCalcDistanceHP: angle -= BRADIANS_EAST (64), wrap
 --     by BRADIANS_MAX (256); rad = (DEGREES_MAX / BRADIANS_MAX * angle) /
@@ -323,6 +340,48 @@ function M.engine_shell_reaches(ob, tmx, tmy, gunrange)
     if math.floor(x / 256) == tmx and math.floor(y / 256) == tmy then return true end
   end
   return false
+end
+
+-- C.QUICK_REPAIR_OWN_SHELL_EXACT: our pose this tick, kept for
+-- FIRE_POSE_TICKS ticks (a shell lives at most 63 moves, LGM_SHELL_PREDICT
+-- _TICKS). Rows are reused.
+local FIRE_POSE_TICKS = 64
+function M.note_fire_pose(state, info, now)
+  if not (state and info and now and info.tankx and info.tank_angle) then return end
+  local ring = state._qr_fire_pose
+  if not ring then ring = {}; state._qr_fire_pose = ring end
+  local i = now % FIRE_POSE_TICKS
+  local r = ring[i]
+  if not r then r = {}; ring[i] = r end
+  r.t, r.x, r.y, r.a, r.g = now, info.tankx, info.tanky, info.tank_angle, info.gunrange
+end
+
+-- Our shell ob, flown from the pose of its fire tick by the engine's walk:
+-- true / false = it reaches / misses (tmx, tmy); nil = no pose matches, or
+-- no C walk.
+function M.fired_shell_hits(state, now, ob, tmx, tmy)
+  local ring = state and state._qr_fire_pose
+  if not (ring and now and ob.angle and type(ob.life) == "number") then return nil end
+  local cpf = require("cpathfinder")
+  if type(cpf_simulate_shot_angle) ~= "function" then return nil end
+  local SR = require("kill_lgm").SHELL_RULES
+  -- The fire tick is the tick of the spawn or the one before it (the
+  -- brain sees the shell after its first move, life = spawn life - 1).
+  for back = 0, 2 do
+    for _, rec in pairs(ring) do
+      local L0 = 1 + math.floor(SR.life * (rec.g or SR.sight_max) / 2) - SR.start_add
+      if rec.t == now - (L0 - ob.life) - back
+         and math.floor(rec.a) % 256 == ob.angle then
+        local path = cpf.simulate_shot_angle(rec.x, rec.y, rec.a, cpf.SHOT_TANK, rec.g or 0)
+        if not path then return nil end
+        for _, t in ipairs(path) do
+          if t.mx == tmx and t.my == tmy then return true end
+        end
+        return false
+      end
+    end
+  end
+  return nil
 end
 
 -- A pill's next fire tick (tank_clear (b) below, and

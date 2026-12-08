@@ -7060,11 +7060,13 @@ M.BLITZ_BLOCKER_READY_UNSEEN_CMDR = true  -- 2026-12-08
 M.BLITZ_BLOCKER_QUICK_REPAIR = true  -- 2026-12-08
 -- QUICK_REPAIR_OWN_SHELL_EXACT (2026-12-08, bug fix, HELM): with
 -- QUICK_REPAIR_SKIP_OWN_FIRE, our own shell counts as "at the target" by the
--- engine's own flight and pill hit test (integer steps with a carried
--- fraction, tile = world >> 8; quick_repair.engine_shell_reaches). The float
--- walk missed shells that graze the target's corner, so they stamped our
--- blocker as friendly fire and the pool refused its quick repair (arena A
--- job 3, tie3). Off (MAST, KEEL) = the float walk.
+-- engine's own flight and pill hit test: flown from our pose on its fire
+-- tick (tank place, float tank angle, gunsight) by the engine's shell walk
+-- (quick_repair.fired_shell_hits); with no pose, an integer replay from the
+-- snapshot (quick_repair.engine_shell_reaches). The float walk used the
+-- shell's 8-bit angle and missed shells that hit the target on their last
+-- move, so they stamped our blocker as friendly fire and the pool refused
+-- its quick repair (arena A job 3, tie3). Off (MAST, KEEL) = the float walk.
 M.QUICK_REPAIR_OWN_SHELL_EXACT = true  -- 2026-12-08
 -- BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM): a blitz soldier
 -- that is committed commits its negotiated spot from its own solo take's
