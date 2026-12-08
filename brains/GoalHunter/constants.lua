@@ -7058,6 +7058,14 @@ M.BLITZ_BLOCKER_READY_UNSEEN_CMDR = true  -- 2026-12-08
 -- scan, so it was never _in_use and arena A job 3 sent no repair while the
 -- blocker went 15 -> 5. Off (MAST, KEEL) = _in_use blockers only.
 M.BLITZ_BLOCKER_QUICK_REPAIR = true  -- 2026-12-08
+-- QUICK_REPAIR_OWN_SHELL_EXACT (2026-12-08, bug fix, HELM): with
+-- QUICK_REPAIR_SKIP_OWN_FIRE, our own shell counts as "at the target" by the
+-- engine's own flight and pill hit test (integer steps with a carried
+-- fraction, tile = world >> 8; quick_repair.engine_shell_reaches). The float
+-- walk missed shells that graze the target's corner, so they stamped our
+-- blocker as friendly fire and the pool refused its quick repair (arena A
+-- job 3, tie3). Off (MAST, KEEL) = the float walk.
+M.QUICK_REPAIR_OWN_SHELL_EXACT = true  -- 2026-12-08
 -- BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM): a blitz soldier
 -- that is committed commits its negotiated spot from its own solo take's
 -- build substates too (gather_trees, detree, build_walls), not only from
@@ -10007,6 +10015,8 @@ M.PRESETS = {
     BLITZ_BLOCKER_READY_UNSEEN_CMDR = false,
     -- 2026-12-08: _in_use blockers only (BLITZ_BLOCKER_QUICK_REPAIR comment).
     BLITZ_BLOCKER_QUICK_REPAIR = false,
+    -- 2026-12-08: the float walk (QUICK_REPAIR_OWN_SHELL_EXACT comment).
+    QUICK_REPAIR_OWN_SHELL_EXACT = false,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
@@ -11327,6 +11337,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no blocker pill
   -- (BLITZ_BLOCKER_QUICK_REPAIR comment).
   BLITZ_BLOCKER_QUICK_REPAIR        = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
+  -- (QUICK_REPAIR_OWN_SHELL_EXACT comment).
+  QUICK_REPAIR_OWN_SHELL_EXACT      = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,

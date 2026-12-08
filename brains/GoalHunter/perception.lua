@@ -1421,7 +1421,7 @@ function M.stamp_friendly_fire(state, world, info, now)
       local k = U.mkey(bit.rshift(ob.x, 8), bit.rshift(ob.y, 8))
       fshot_tiles[k] = true
       if _qr_skip and not (_qr_tmx and require("quick_repair").own_shell_at_target(
-                             ob, info.player_number, _qr_tmx, _qr_tmy)) then
+                             ob, info.player_number, _qr_tmx, _qr_tmy, info.gunrange)) then
         fshot_other = fshot_other or {}
         fshot_other[k] = true
       end

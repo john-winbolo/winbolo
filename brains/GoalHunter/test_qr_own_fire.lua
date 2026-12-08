@@ -174,6 +174,33 @@ do
           f(shell(105, 100, 64, 1, 20), 1, 110, 100) == false)
     check("no target: false", f(shell(105, 100, 64, 1), 1, nil, nil) == false)
   end
+  -- C.QUICK_REPAIR_OWN_SHELL_EXACT: the engine's integer flight.
+  local saved = C.QUICK_REPAIR_OWN_SHELL_EXACT
+  C.QUICK_REPAIR_OWN_SHELL_EXACT = true
+  local xs, ys = QR.engine_shell_step(64, 32)
+  check("exact step east = (8192, 0)", xs == 8192 and ys == 0, xs .. "," .. ys)
+  xs, ys = QR.engine_shell_step(0, 32)
+  check("exact step north = (0, -8192)", xs == 0 and ys == -8192, xs .. "," .. ys)
+  xs, ys = QR.engine_shell_step(54, 32)
+  check("exact step 54 = (7946, -1991)", xs == 7946 and ys == -1991, xs .. "," .. ys)
+  check("exact: our shell going east reaches the target",
+        f(shell(105, 100, 64, 1), 1, 110, 100, 14) == true)
+  check("exact: an ally shell is not ours", f(shell(105, 100, 64, 2), 1, 110, 100, 14) == false)
+  check("exact: our shell going north misses", f(shell(105, 100, 0, 1), 1, 110, 100, 14) == false)
+  check("exact: too little life falls short", f(shell(105, 100, 64, 1, 20), 1, 110, 100, 14) == false)
+  -- A corner graze where the float walk and the engine differ: the engine's
+  -- integer steps (carried fraction from the spawn, e = 52 - 52 = 0) pass
+  -- beside (140,125); the float walk enters it.
+  local g = { type = OBJECT_SHOT, x = 34288, y = 32391, angle = 54, life = 52, owner = 1, info = 0 }
+  check("exact: corner graze judged as the engine moves", f(g, 1, 140, 125, 14) == false)
+  local d = { type = OBJECT_SHOT, x = 36009, y = 32128, angle = 64, life = 0, owner = 1, info = 0 }
+  check("exact: a dead shell on the target square counts", f(d, 1, 140, 125, 14) == true)
+  C.QUICK_REPAIR_OWN_SHELL_EXACT = false
+  check("float: the same graze reaches", f(g, 1, 140, 125, 14) == true)
+  C.QUICK_REPAIR_OWN_SHELL_EXACT = saved
+  check("helm: QUICK_REPAIR_OWN_SHELL_EXACT = true", C.QUICK_REPAIR_OWN_SHELL_EXACT == true)
+  check("keel: QUICK_REPAIR_OWN_SHELL_EXACT = false", C.PRESETS.keel.QUICK_REPAIR_OWN_SHELL_EXACT == false)
+  check("mast: QUICK_REPAIR_OWN_SHELL_EXACT = false", C.PRESETS.mast.QUICK_REPAIR_OWN_SHELL_EXACT == false)
 end
 
 -- ── 2. The two stamps ────────────────────────────────────────────────────

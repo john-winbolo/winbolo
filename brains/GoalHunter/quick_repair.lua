@@ -243,15 +243,86 @@ end
 -- its exact angle, its remaining life in moves, the same flight as
 -- shells_on_blocker) reaches the target tile. Walls are not looked at: a
 -- shell we fired at the target is our shot at the target either way.
-function M.own_shell_at_target(ob, self_pn, tmx, tmy)
+-- gunrange (optional): our gunsight now (info.gunrange), for
+-- C.QUICK_REPAIR_OWN_SHELL_EXACT below.
+function M.own_shell_at_target(ob, self_pn, tmx, tmy, gunrange)
   if not (ob and self_pn ~= nil and tmx and tmy) then return false end
   if ob.owner ~= self_pn then return false end
+  if C.QUICK_REPAIR_OWN_SHELL_EXACT then
+    return M.engine_shell_reaches(ob, tmx, tmy, gunrange)
+  end
   local N = C.LGM_SHELL_PREDICT_TICKS or 63
   local life = ob.life
   local moves = (type(life) == "number" and life >= 0 and life <= N) and life or N
   local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
   local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
   return M.ticks_to_tile(ob.x + 0.0, ob.y + 0.0, vx, vy, tmx, tmy, moves) ~= nil
+end
+
+-- C.QUICK_REPAIR_OWN_SHELL_EXACT: the engine's own shell flight and pill hit
+-- test, in the same integer world units, so the brain counts exactly the
+-- hits the engine counts. The float walk above missed shells that graze the
+-- target's corner (arena A job 3, tie3: p1's shells crossed (139,125) ->
+-- (140,124) in the float walk, but the engine's integer steps entered
+-- (140,125) and hit the pill), so our own shots stamped the blocker as
+-- friendly fire and the pool refused the quick repair.
+-- The engine (src/bolo):
+--   * step: util.c utilCalcDistanceHP: angle -= BRADIANS_EAST (64), wrap
+--     by BRADIANS_MAX (256); rad = (DEGREES_MAX / BRADIANS_MAX * angle) /
+--     DEGREES_MAX * RADIANS_MAX, RADIANS_MAX = 2.0 * 3.14159 (global.h);
+--     xStep = roundDouble(speed * cos(rad) * 256), yStep the same with sin;
+--     roundDouble (util.c) rounds half away from zero;
+--   * move: shells.c shellAdvance1Tick: acc += step; move = acc >> 8
+--     (floor); acc -= move << 8; x += move. acc starts at 0 at the spawn
+--     (shells.c shellsAddItem: q->xAcc = 0), so after e moves it is
+--     (e * step) mod 256;
+--   * each tick while length > SHELL_DEATH (0): move, then
+--     shellsCalcCollision tests the square (x >> 8, y >> 8)
+--     (TANK_SHIFT_MAPSIZE 8): a pill on it is hit (pillsHitSlot); no hit
+--     = length--. So a shell with life L makes L more moves, each tested;
+--   * life at the spawn: shells.c shellLifeTicks(sightLen / 2) =
+--     1 + (int)(shell_life * sightLen / 2) - shell_start_add.
+-- The shell rules are the engine's own (info.rules via
+-- kill_lgm.SHELL_RULES; the classic table when a host sends none). e =
+-- the spawn life at our gunsight now - ob.life; with no gunsight, or a
+-- gunsight changed since the shot (e out of range), the residue is 0.
+-- Returns true when the shell is on (tmx, tmy) now, or one of its L moves
+-- lands there.
+local RADIANS_MAX = 2.0 * 3.14159   -- global.h RADIANS_MAX, as the engine has it
+local function round_double(v)      -- util.c roundDouble
+  if v >= 0 then return math.floor(v + 0.5) end
+  return -math.floor(-v + 0.5)
+end
+function M.engine_shell_step(angle, speed)
+  local a = angle - 64
+  if a < 0 then a = a + 256 end
+  local rad = ((360.0 / 256.0) * a / 360.0) * RADIANS_MAX
+  return round_double(speed * math.cos(rad) * 256.0),
+         round_double(speed * math.sin(rad) * 256.0)
+end
+function M.engine_shell_reaches(ob, tmx, tmy, gunrange)
+  local x, y, life = ob.x, ob.y, ob.life
+  if not (x and y and ob.angle and type(life) == "number") then return false end
+  local SR = require("kill_lgm").SHELL_RULES
+  local xs, ys = M.engine_shell_step(ob.angle, SR.speed)
+  local ax, ay = 0, 0
+  if gunrange then
+    local L0 = 1 + math.floor(SR.life * gunrange / 2) - SR.start_add
+    local e = L0 - life
+    if e >= 0 and e <= L0 then ax, ay = (e * xs) % 256, (e * ys) % 256 end
+  end
+  x, y = math.floor(x), math.floor(y)
+  -- Already on the target square: the engine has tested it (a hit, or the
+  -- blast one tick after its last move).
+  if math.floor(x / 256) == tmx and math.floor(y / 256) == tmy then return true end
+  for _ = 1, life do
+    ax, ay = ax + xs, ay + ys
+    local mx, my = math.floor(ax / 256), math.floor(ay / 256)
+    ax, ay = ax - mx * 256, ay - my * 256
+    x, y = x + mx, y + my
+    if math.floor(x / 256) == tmx and math.floor(y / 256) == tmy then return true end
+  end
+  return false
 end
 
 -- A pill's next fire tick (tank_clear (b) below, and
