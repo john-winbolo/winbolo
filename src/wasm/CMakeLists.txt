@@ -61,7 +61,7 @@ FetchContent_Declare(lua
 )
 FetchContent_Declare(zlib
     GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG        v1.3.1
+    GIT_TAG        v1.4
 )
 FetchContent_Declare(cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
@@ -79,7 +79,11 @@ FetchContent_Declare(opus
 )
 
 # Disable all test/example targets from dependencies
-set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+# zlib 1.4 builds a shared library, its tests (which join ctest) and
+# install rules unless told not to; only zlibstatic is linked.
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
@@ -117,6 +121,8 @@ add_compile_options(-pthread)
 add_link_options(-pthread)
 
 FetchContent_MakeAvailable(sdl3 sdl3_ttf imgui lua zlib cjson opus)
+include(${REPO_ROOT}/cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 ###
 # nanosvg — header-only SVG parser/rasterizer (vendored)

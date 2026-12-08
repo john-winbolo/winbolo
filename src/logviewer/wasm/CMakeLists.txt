@@ -58,7 +58,7 @@ FetchContent_Declare(imgui
 )
 FetchContent_Declare(zlib
     GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG        v1.3.1
+    GIT_TAG        v1.4
 )
 FetchContent_Declare(cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
@@ -74,7 +74,15 @@ set(ENABLE_CJSON_TEST OFF CACHE BOOL "" FORCE)
 set(ENABLE_CJSON_INSTALL OFF CACHE BOOL "" FORCE)
 set(ENABLE_CJSON_UNINSTALL OFF CACHE BOOL "" FORCE)
 
+# zlib 1.4 builds a shared library, its tests (which join ctest) and
+# install rules unless told not to; only zlibstatic is linked.
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
+
 FetchContent_MakeAvailable(sdl3 sdl3_ttf imgui zlib cjson)
+include(${REPO_ROOT}/cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 ###
 # minizip (from zlib contrib)

@@ -157,7 +157,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     zlib
     GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG        v1.3.1
+    GIT_TAG        v1.4
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -609,7 +609,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # to look for SDL3::SDL3-shared.  Force it OFF so it uses the static SDL3.
     set(_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    # zlib 1.4 builds a shared library, its tests (which join ctest) and
+    # install rules unless told not to; only zlibstatic is linked.
+    set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(sdl3_ttf imgui zlib)
     set(BUILD_SHARED_LIBS "${_saved_build_shared_libs}" CACHE BOOL "" FORCE)
     # Restore try_compile mode now that all probing dependencies are fetched
@@ -622,9 +626,15 @@ else()
         set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
         set(SDLTTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
     endif()
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    # zlib 1.4 builds a shared library, its tests (which join ctest) and
+    # install rules unless told not to; only zlibstatic is linked.
+    set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(sdl3_ttf imgui zlib)
 endif()
+include(cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 # MinGW debug builds: HarfBuzz's single-file amalgamation overflows COFF debug
 # section limits. Use -Wa,-mbig-obj so the assembler emits PE-COFF bigobj format.

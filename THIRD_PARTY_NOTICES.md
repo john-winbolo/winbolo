@@ -90,7 +90,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - Runs the bot brains. Not available on wasm or iOS.
 
 ### zlib (includes minizip)
-- Version: 1.3.1
+- Version: 1.4
 - License: Zlib
 - https://github.com/madler/zlib
 

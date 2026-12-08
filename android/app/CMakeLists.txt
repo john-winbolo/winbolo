@@ -43,7 +43,7 @@ FetchContent_Declare(
 )
 FetchContent_Declare(
     zlib
-    URL      https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz
+    URL      https://github.com/madler/zlib/archive/refs/tags/v1.4.tar.gz
     SYSTEM
 )
 FetchContent_Declare(
@@ -114,7 +114,15 @@ set(ENABLE_CJSON_TEST OFF CACHE BOOL "" FORCE)
 set(ENABLE_CJSON_INSTALL OFF CACHE BOOL "" FORCE)
 set(ENABLE_CJSON_UNINSTALL OFF CACHE BOOL "" FORCE)
 
+# zlib 1.4 builds a shared library, its tests (which join ctest) and
+# install rules unless told not to; only zlibstatic is linked.
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
+
 FetchContent_MakeAvailable(sdl3 sdl3_ttf imgui zlib libmaxminddb cjson)
+include(${PROJ_ROOT}/cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 # ---------------------------------------------------------------------------
 # LuaJIT, for the bot brains, as the desktop builds run them: the commit the
