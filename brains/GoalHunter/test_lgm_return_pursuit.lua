@@ -1,0 +1,286 @@
+-- =========================================================================
+-- test_lgm_return_pursuit.lua — standalone unit tests for the 2026-12-07
+-- kill-LGM changes:
+--   A  C.LGM_OWNER_BY_IDNUM: kill_lgm.owner_tank_id (perception's
+--      near_tank_idnum) = the LGM object's idnum, his owner's player number
+--   B  C.LGM_AIM_RETURN_PURSUIT: kill_lgm.return_pursuit_sim walks a man home
+--      toward his moving tank, tick by tick (lgm.c lgmReturn); predict_aim
+--      tier "return_pursuit"; lead_for_T with it; the fire check holds when
+--      he enters his tank before the burst ("enters_tank")
+-- No engine: the terrain is stubbed to open grass.
+--
+-- Run from this directory with the LuaJIT built beside the game:
+--   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_lgm_return_pursuit.lua
+-- =========================================================================
+
+package.path = "./?.lua;" .. package.path
+
+local C = require("constants")
+
+-- Terrain stub: open grass everywhere unless a test paints a tile.
+TERRAIN_MASK = 0xFF
+local painted = {}
+function get_terrain(mx, my)
+  return painted[my * 256 + mx] or C.T_GRASS
+end
+
+local K = require("kill_lgm")
+
+local pass, fail = 0, 0
+local function check(name, cond, got)
+  if cond then
+    pass = pass + 1
+    print(string.format("  ok   %s", name))
+  else
+    fail = fail + 1
+    print(string.format("  FAIL %s   (got %s)", name, tostring(got)))
+  end
+end
+local function near(a, b, eps) return math.abs(a - b) <= (eps or 1e-6) end
+
+local SAVED = {}
+for k, v in pairs(C) do SAVED[k] = v end
+local function restore()
+  for k in pairs(C) do if SAVED[k] == nil then C[k] = nil end end
+  for k, v in pairs(SAVED) do C[k] = v end
+end
+
+-- The init.lua fire-check steps for this change, as written there: the
+-- enters flag from predict_aim, replaced by lead_for_T's when the shell
+-- leaves with another sight; then the status order (gunrange_off first).
+local function fire_status(elm, h, target_sl, cur_sl, impact_off, kill_wu)
+  local enters = elm.predict_tier == "return_pursuit" and elm.pursuit
+                 and elm.pursuit.enters or false
+  if C.LGM_AIM_LEAD_AT_LAUNCH_SL and target_sl and cur_sl ~= target_sl
+     and elm.predicted_wx then
+    local nx, _, en = K.lead_for_T(elm, h, elm.predict_tier, K.flight_ticks(cur_sl))
+    if nx and elm.predict_tier == "return_pursuit" then enters = en and true or false end
+  end
+  if impact_off > kill_wu then return "gunrange_off" end
+  if C.LGM_AIM_RETURN_PURSUIT and enters then return "enters_tank" end
+  return "shooting"
+end
+
+local MX, MY = 100 * 256 + 128, 100 * 256 + 128
+
+-- ── defaults ──────────────────────────────────────────────────────────────
+print("defaults")
+check("LGM_OWNER_BY_IDNUM = true", C.LGM_OWNER_BY_IDNUM == true)
+check("LGM_AIM_RETURN_PURSUIT = true", C.LGM_AIM_RETURN_PURSUIT == true)
+for _, p in ipairs({ "mast", "keel" }) do
+  local t = C.PRESETS[p]
+  check(p .. ": LGM_OWNER_BY_IDNUM = false", t.LGM_OWNER_BY_IDNUM == false)
+  check(p .. ": LGM_AIM_RETURN_PURSUIT = false", t.LGM_AIM_RETURN_PURSUIT == false)
+end
+local PR = require("pool_render")
+local listed = {}
+for _, n in ipairs(PR.C_NAMES) do listed[n] = true end
+check("pool_render C_NAMES has both knobs",
+      listed.LGM_OWNER_BY_IDNUM and listed.LGM_AIM_RETURN_PURSUIT)
+
+-- ── A: owner by idnum ─────────────────────────────────────────────────────
+print("A  LGM_OWNER_BY_IDNUM")
+do
+  -- Tank 5 stands next to the man; his own tank (player 2) is 3 tiles off.
+  local tanks = { { id = 2, wx = MX + 3 * 256, wy = MY },
+                  { id = 5, wx = MX + 64,      wy = MY } }
+  local ob = { idnum = 2, x = MX, y = MY }
+  C.LGM_OWNER_BY_IDNUM = true
+  check("on: owner = ob.idnum (2), not the nearer tank 5",
+        K.owner_tank_id(ob, nil, tanks) == 2, K.owner_tank_id(ob, nil, tanks))
+  check("on: a wrong kept id is replaced", K.owner_tank_id(ob, 5, tanks) == 2)
+  check("on: his tank not in view: still ob.idnum", K.owner_tank_id(ob, nil, {}) == 2)
+  C.LGM_OWNER_BY_IDNUM = false
+  check("off: first sighting = nearest tank (5)", K.owner_tank_id(ob, nil, tanks) == 5,
+        K.owner_tank_id(ob, nil, tanks))
+  check("off: kept id stays", K.owner_tank_id(ob, 2, tanks) == 2)
+  check("off: no tank within 4 tiles = nil",
+        K.owner_tank_id(ob, nil, { { id = 7, wx = MX + 5 * 256, wy = MY } }) == nil)
+  C.LGM_OWNER_BY_IDNUM = true
+end
+do
+  -- note_owner_pos keeps his tank's velocity: perception's vx/vy, else the
+  -- step from last tick's position.
+  local h = {}
+  local lgm = { near_tank_idnum = 2 }
+  K.note_owner_pos(h, lgm, { { id = 2, wx = 1000, wy = 2000, vx = 3, vy = -4 } }, 10)
+  check("owner velocity from the tank entry", h.owner_vx == 3 and h.owner_vy == -4
+        and h.owner_src == "tank")
+  K.note_owner_pos(h, lgm, { { id = 2, wx = 1010, wy = 2005 } }, 11)
+  check("no vx on the entry: step from last tick", h.owner_vx == 10 and h.owner_vy == 5,
+        tostring(h.owner_vx) .. "," .. tostring(h.owner_vy))
+  K.note_owner_pos(h, lgm, {}, 12)
+  check("tank not visible: tank_last, no velocity", h.owner_src == "tank_last"
+        and h.owner_vx == nil)
+end
+
+-- ── B: pursuit sim ────────────────────────────────────────────────────────
+print("B  LGM_AIM_RETURN_PURSUIT: sim")
+C.KILL_LGM_LEAD_SCALE = 1.0
+do
+  -- Still tank 10 tiles east: a straight walk at 16 wu a tick on grass.
+  local ps = { tx = MX + 10 * 256, ty = MY, tvx = 0, tvy = 0, fb = 16 }
+  local ex, ey, en, k = K.return_pursuit_sim(MX, MY, ps, 20)
+  check("still tank: 20 ticks = 320 wu straight east", near(ex, MX + 320, 1e-6) and near(ey, MY, 1e-6),
+        string.format("%.2f,%.2f", ex, ey))
+  check("still tank: does not enter", en == false and k == nil)
+end
+do
+  -- Tank 10 tiles east driving south (+y) at 12 wu a tick: the path bends.
+  local T = 30
+  local ps = { tx = MX + 10 * 256, ty = MY, tvx = 0, tvy = 12, fb = 16 }
+  local ex, ey, en = K.return_pursuit_sim(MX, MY, ps, T)
+  -- The straight lead toward the tank's start (no bend).
+  local sx, sy = MX + 16 * T, MY
+  local gap = math.sqrt((ex - sx) ^ 2 + (ey - sy) ^ 2)
+  check("moving tank: he walks south too (> 24 wu)", ey > MY + 24, ey - MY)
+  check("moving tank: end differs from the straight lead by > 24 wu", gap > 24, gap)
+  check("moving tank: each step is 16 wu (total path <= 16 * T)",
+        math.sqrt((ex - MX) ^ 2 + (ey - MY) ^ 2) <= 16 * T + 1e-6)
+  check("moving tank: not in yet", en == false)
+end
+do
+  -- Still tank 2 tiles east: 512 wu; he enters once |dx| <= 128: k = 24.
+  local ps = { tx = MX + 512, ty = MY, tvx = 0, tvy = 0, fb = 16 }
+  local ex, ey, en, k = K.return_pursuit_sim(MX, MY, ps, 30)
+  check("enters at tick 24", en == true and k == 24, k)
+  check("end point = where he enters (dx 128)", near(ex, MX + 384, 1e-6) and near(ey, MY, 1e-6), ex - MX)
+  local _, _, en2 = K.return_pursuit_sim(MX, MY, ps, 23)
+  check("23 ticks: not in yet", en2 == false)
+end
+do
+  -- Tile of speed 0 under him (his blessed square): his measured speed.
+  painted[100 * 256 + 100] = C.T_PILLBOX
+  local ps = { tx = MX + 10 * 256, ty = MY, tvx = 0, tvy = 0, fb = 8 }
+  local ex = K.return_pursuit_sim(MX, MY, ps, 1)
+  check("speed-0 tile: steps at his measured speed (8)", near(ex, MX + 8, 1e-6), ex - MX)
+  painted[100 * 256 + 100] = nil
+  -- A river tile east of him blocks the x step.
+  painted[100 * 256 + 101] = C.T_RIVER
+  local ps2 = { tx = MX + 10 * 256, ty = MY, tvx = 0, tvy = 0, fb = 16 }
+  local bx = K.return_pursuit_sim(MX, MY, ps2, 20)
+  check("river east: blocked at the tile edge", bx < 101 * 256, bx)
+  painted[100 * 256 + 101] = nil
+end
+do
+  -- Lead scale: 0.5 = half the steps.
+  C.KILL_LGM_LEAD_SCALE = 0.5
+  local ps = { tx = MX + 10 * 256, ty = MY, tvx = 0, tvy = 0, fb = 16 }
+  local ex = K.return_pursuit_at(MX, MY, ps, 20)
+  check("lead scale 0.5: 10 steps", near(ex, MX + 160, 1e-6), ex - MX)
+  C.KILL_LGM_LEAD_SCALE = 1.0
+end
+
+-- ── B: predict_aim tier ───────────────────────────────────────────────────
+print("B  LGM_AIM_RETURN_PURSUIT: predict_aim")
+local function returning(owner_dx, owner_dy, tvx, tvy, src)
+  local lgm = { wx = MX, wy = MY, v_ema_x = 16, v_ema_y = 0, idnum = 2,
+                near_tank_idnum = 2, dest_why = "returning" }
+  local h = { v_ema_x = 16, v_ema_y = 0, owner_id = 2, owner_src = src or "tank",
+              owner_wx = MX + owner_dx, owner_wy = MY + owner_dy,
+              owner_vx = tvx, owner_vy = tvy }
+  return lgm, h
+end
+C.LGM_DEST_AIM, C.LGM_LEAD_STOP_RETURN, C.LGM_AIM_TERRAIN_SPEED = true, false, false
+local GUN_X, GUN_Y = MX, MY - 6 * 256   -- our tank 6 tiles north
+do
+  local lgm, h = returning(10 * 256, 0, 0, 12)
+  local ax, ay, sl, ft, _, tier = K.predict_aim(GUN_X, GUN_Y, lgm, h)
+  check("returning + tank seen: tier return_pursuit", tier == "return_pursuit", tier)
+  check("h.pursuit written", h.pursuit ~= nil and h.pursuit.T ~= nil)
+  check("aim = pursuit end point", h.pursuit and near(ax, h.pursuit.ex) and near(ay, h.pursuit.ey))
+  check("aim = return_pursuit_at at the refit T",
+        h.pursuit and (function()
+          local x, y = K.return_pursuit_at(MX, MY, h.pursuit, h.pursuit.T)
+          return near(x, ax) and near(y, ay)
+        end)())
+  check("flight = flight_ticks(sight)", ft == K.flight_ticks(sl))
+  -- The refit: T is the flight to the aim point (converge loop).
+  local qd = math.sqrt((GUN_X - ax) ^ 2 + (GUN_Y - ay) ^ 2)
+  check("T settled on the flight to the lead point",
+        h.pursuit and h.pursuit.T == K.flight_ticks(K.sight_for(qd)), h.pursuit and h.pursuit.T)
+  check("bent: aim south of his row", ay > MY + 16, ay - MY)
+
+  -- lead_for_T with the new tier = the same sim for a forced T.
+  local T9 = K.flight_ticks(9)
+  local x9, y9, en9 = K.lead_for_T(lgm, h, "return_pursuit", T9)
+  local rx, ry = K.return_pursuit_at(MX, MY, h.pursuit, T9)
+  check("lead_for_T(return_pursuit) = return_pursuit_at", near(x9, rx) and near(y9, ry))
+  check("lead_for_T(return_pursuit) gives the enters flag", en9 == false)
+  check("lead_for_T(return_pursuit) without h.pursuit = nil",
+        K.lead_for_T(lgm, {}, "return_pursuit", T9) == nil)
+end
+do
+  -- Tank not visible this tick: linear, as before.
+  local lgm, h = returning(10 * 256, 0, 0, 12, "tank_last")
+  local _, _, _, _, _, tier = K.predict_aim(GUN_X, GUN_Y, lgm, h)
+  check("tank not seen: linear", tier == "linear", tier)
+  check("tank not seen: no h.pursuit", h.pursuit == nil)
+  -- Not returning: linear.
+  local l2, h2 = returning(10 * 256, 0, 0, 12)
+  l2.dest_why = "no_pill"
+  local _, _, _, _, _, t2 = K.predict_aim(GUN_X, GUN_Y, l2, h2)
+  check("not returning: linear", t2 == "linear", t2)
+  -- A dest_lock keeps its tier.
+  local l3, h3 = returning(10 * 256, 0, 0, 12)
+  h3.dest_locked, h3.dest_wx, h3.dest_wy = true, MX + 100 * 256, MY
+  local _, _, _, _, _, t3 = K.predict_aim(GUN_X, GUN_Y, l3, h3)
+  check("dest_lock: unchanged", t3 == "dest_lock", t3)
+end
+do
+  -- Knob off: the linear tier exactly as before.
+  local lgm, h = returning(10 * 256, 0, 0, 12)
+  C.LGM_AIM_RETURN_PURSUIT = false
+  local ax, ay, sl, _, _, tier = K.predict_aim(GUN_X, GUN_Y, lgm, h)
+  check("off: tier linear", tier == "linear", tier)
+  check("off: no h.pursuit", h.pursuit == nil)
+  local lx, ly = K.lead_for_T(lgm, h, "linear", K.flight_ticks(sl))
+  check("off: aim = linear pos + v * T", near(ax, lx) and near(ay, ly) and near(ay, MY),
+        string.format("%.1f,%.1f", ax, ay))
+  C.LGM_AIM_RETURN_PURSUIT = true
+end
+
+-- ── B: enters his tank before the burst ───────────────────────────────────
+print("B  LGM_AIM_RETURN_PURSUIT: enters_tank")
+do
+  -- His tank 2 tiles east, still: he is in it at tick 24; the flight from
+  -- 6 tiles is longer.
+  local lgm, h = returning(512, 0, 0, 0)
+  local ax, ay, sl, ft, _, tier = K.predict_aim(GUN_X, GUN_Y, lgm, h)
+  check("enters: tier return_pursuit", tier == "return_pursuit", tier)
+  check("enters: flag set, tick 24", h.pursuit and h.pursuit.enters == true
+        and h.pursuit.enter_k == 24, h.pursuit and h.pursuit.enter_k)
+  check("enters: flight longer than 24 ticks", ft > 24, ft)
+  local elm = { wx = MX, wy = MY, predicted_wx = ax, predicted_wy = ay,
+                predict_tier = tier, pursuit = h.pursuit, flight_ticks = ft }
+  check("fire check: enters_tank (no shot)", fire_status(elm, h, sl, sl, 10, 140) == "enters_tank")
+  check("fire check: far gap still gunrange_off", fire_status(elm, h, sl, sl, 200, 140) == "gunrange_off")
+  -- Launch sight much shorter: the lead_for_T answer for that flight wins.
+  local short_sl = 2
+  check("launch sight 2: flight shorter than 24", K.flight_ticks(short_sl) < 24, K.flight_ticks(short_sl))
+  check("fire check, launch sight 2: he is not in yet, shoot",
+        fire_status(elm, h, sl, short_sl, 10, 140) == "shooting")
+  C.LGM_AIM_RETURN_PURSUIT = false
+  check("knob off: no enters hold", fire_status(elm, h, sl, sl, 10, 140) == "shooting")
+  C.LGM_AIM_RETURN_PURSUIT = true
+end
+do
+  -- init.lua and perception.lua wiring.
+  local f = io.open("init.lua", "r")
+  local src = f and f:read("*a") or ""
+  if f then f:close() end
+  check("init.lua: enters_tank branch wired",
+        src:find('elseif C.LGM_AIM_RETURN_PURSUIT and _ev.enters then', 1, true) ~= nil
+        and src:find('_ev.status = "enters_tank"', 1, true) ~= nil)
+  f = io.open("perception.lua", "r")
+  local ps = f and f:read("*a") or ""
+  if f then f:close() end
+  check("perception.lua: owner_tank_id + pursuit log wired",
+        ps:find("kill_lgm.owner_tank_id(ob, near_tank_idnum, enemy_tanks)", 1, true) ~= nil
+        and ps:find("LGM_PURSUIT t=%d lgm=%s tank=%s T=%d end=(%d,%d) enters=%s", 1, true) ~= nil
+        and ps:find("C.LGM_DEST_HOLD_FIRE or C.LGM_AIM_RETURN_PURSUIT", 1, true) ~= nil)
+end
+restore()
+
+print(string.format("\n%d passed, %d failed", pass, fail))
+if fail > 0 then os.exit(1) end

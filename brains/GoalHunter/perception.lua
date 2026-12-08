@@ -679,14 +679,10 @@ function M.update(state, world, info)
           seen_since = best_match.seen_since
           near_tank_idnum = best_match.near_tank_idnum
         end
-        -- First sighting: associate with the nearest visible enemy tank.
-        if near_tank_idnum == nil then
-          local best_t_d = 4 * 256  -- 4 tile tolerance
-          for _, et in ipairs(enemy_tanks) do
-            local md = math.abs(et.wx - ob.x) + math.abs(et.wy - ob.y)
-            if md < best_t_d then best_t_d = md; near_tank_idnum = et.id end
-          end
-        end
+        -- His tank (kill_lgm.owner_tank_id): C.LGM_OWNER_BY_IDNUM = the
+        -- enemy tank with id == ob.idnum (2026-12-07); off = the nearest
+        -- enemy tank within 4 tiles on first sighting.
+        near_tank_idnum = kill_lgm.owner_tank_id(ob, near_tank_idnum, enemy_tanks)
         local _ent = {
           mx = lmx, my = lmy,
           wx = ob.x, wy = ob.y,
@@ -729,7 +725,10 @@ function M.update(state, world, info)
             end
             -- LGM_DEST_HOLD_FIRE: his tank's last known position, for the
             -- walk off the pill tile after the build (predict_dest_hold).
-            if C.LGM_DEST_HOLD_FIRE then kill_lgm.note_owner_pos(h, _ent, enemy_tanks) end
+            -- C.LGM_AIM_RETURN_PURSUIT reads it too (with his tank's velocity).
+            if C.LGM_DEST_HOLD_FIRE or C.LGM_AIM_RETURN_PURSUIT then
+              kill_lgm.note_owner_pos(h, _ent, enemy_tanks, now)
+            end
           end
         end
         local aim_wx, aim_wy, sl, ft, d_wu, tier = kill_lgm.predict_aim(
@@ -743,6 +742,15 @@ function M.update(state, world, info)
         _ent.flight_ticks     = ft
         _ent.predicted_dist_wu = d_wu
         _ent.predict_tier     = tier
+        -- C.LGM_AIM_RETURN_PURSUIT: his walk home behind his moving tank.
+        _ent.pursuit = h and h.pursuit or nil
+        if BRAIN_DEBUG_MODE and tier == "return_pursuit" and _ent.pursuit then
+          local ps = _ent.pursuit
+          print2(string.format("LGM_PURSUIT t=%d lgm=%s tank=%s T=%d end=(%d,%d) enters=%s",
+            now, tostring(_ent.idnum), tostring(ps.tank), ps.T or 0,
+            math.floor(ps.ex + 0.5), math.floor(ps.ey + 0.5),
+            ps.enters and ("true@" .. tostring(ps.enter_k)) or "false"))
+        end
         -- LGM_DEST_HOLD_FIRE: the fire gates hold the trigger on this flag.
         -- Only predict_aim's hold branch sets tier dest_pill_hold, so the
         -- flag is false with the knob (or LGM_DEST_AIM) off.

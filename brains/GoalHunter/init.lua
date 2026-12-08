@@ -9401,16 +9401,25 @@ function Brain.think(info)
           -- (kill_lgm.lead_for_T, the same tier) and score that point. The
           -- deflections above (aim error, miss) move with it.
           _ev.lead_T = elm.flight_ticks or 0
+          -- C.LGM_AIM_RETURN_PURSUIT: he steps into his tank before the
+          -- shell bursts (kill_lgm.return_pursuit_sim); a launch-sight lead
+          -- below replaces the answer for its own flight.
+          _ev.enters = elm.predict_tier == "return_pursuit" and elm.pursuit
+                       and elm.pursuit.enters or false
+          _ev.enter_k = _ev.enters and elm.pursuit.enter_k or nil
           if C.LGM_AIM_LEAD_AT_LAUNCH_SL and target_sl and cur_sl ~= target_sl
              and elm.predicted_wx then
             local _T = kill_lgm.flight_ticks(cur_sl)
             local _hist = state._enemy_lgm_history
-            local _nx, _ny = kill_lgm.lead_for_T(elm, _hist and elm.idnum and _hist[elm.idnum],
+            local _nx, _ny, _en, _ek = kill_lgm.lead_for_T(elm, _hist and elm.idnum and _hist[elm.idnum],
                                                  elm.predict_tier, _T)
             if _nx then
               aim_wx = aim_wx + (_nx - elm.predicted_wx)
               aim_wy = aim_wy + (_ny - elm.predicted_wy)
               _ev.lead_T = _T
+              if elm.predict_tier == "return_pursuit" then
+                _ev.enters, _ev.enter_k = _en and true or false, _ek
+              end
             end
           end
           local ex_dx = explode_wx - aim_wx
@@ -9454,6 +9463,13 @@ function Brain.think(info)
             _ev.status = "dest_hold"
           elseif impact_off > KILL_WU then
             _ev.status = "gunrange_off"
+          elseif C.LGM_AIM_RETURN_PURSUIT and _ev.enters then
+            -- C.LGM_AIM_RETURN_PURSUIT: he is inside his tank before the
+            -- burst; the shell cannot kill him there.
+            _ev.status = "enters_tank"
+            print2(string.format("LGM_FIRE_HOLD t=%d lgm=%s off=%d enters_tank k=%s T=%d why=returning",
+              now, tostring(elm.idnum), math.floor(impact_off + 0.5),
+              tostring(_ev.enter_k), _ev.lead_T or 0))
           elseif _ev.ret_hold then
             -- C.LGM_FIRE_RETURN_HOLD: returning man, gap still closing.
             _ev.status = "return_hold"
