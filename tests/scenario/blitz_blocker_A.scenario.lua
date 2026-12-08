@@ -50,12 +50,12 @@
 -- straight drive. Arrival (scenario side; the brain's BLITZ_INPOS print2 is
 -- not seen here): the first frame the tank stands still (same world x, y
 -- for DRIVE_STOP_FRAMES frames in a row) within pill_range + 1 square of P.
--- straight = the straight-line distance from its start square to that
--- square / the grass top speed (rule speed_grass, world units per frame;
--- measured 12 wu per frame in the spotH tracks). arc = the angle round P from the
+-- ratio = the path the tank drove (the sum of its moves frame by frame,
+-- so waits do not count) / the straight-line distance from its position at
+-- the job start to its arrival position. arc = the angle round P from the
 -- start's bearing to the arrival's. Log: "BBK job N drive pX=<frames>
--- straight=<frames> ratio=<r> arc=<deg>". A tank that never arrives (dead,
--- or the take ended first) is logged and not judged.
+-- path=<squares> straight=<squares> ratio=<r> arc=<deg>". A tank that never
+-- arrives (dead, or the take ended first) is logged and not judged.
 --
 -- THE VERDICT. PASS when every job ends (captured or not) and no tank of
 -- any job drove round the pill (ratio > DRIVE_RATIO_MAX or arc >
@@ -204,22 +204,27 @@ local function drive_watch(g, f)
         else
           D.still = 0
         end
+        if D.lx then
+          local step = math.sqrt((t.wx - D.lx) ^ 2 + (t.wy - D.ly) ^ 2)
+          if step < 128 then D.path = (D.path or 0) + step end  -- no teleports
+        else
+          D.x0, D.y0 = t.wx, t.wy
+        end
         D.lx, D.ly = t.wx, t.wy
         if D.still >= DRIVE_STOP_FRAMES then
           D.done = true
           D.f, D.mx, D.my = D.f_stop, t.mx, t.my
-          -- top grass speed in world units per frame: the tracks of the
-          -- spotH runs show 12 wu per frame (= rule speed_grass) at full speed
-          local v = g.rule("speed_grass") or 12
-          local dist = math.sqrt(((D.mx - D.sx) * 256) ^ 2 + ((D.my - D.sy) * 256) ^ 2)
-          D.straight = dist / v
-          D.ratio = D.straight > 0 and D.f / D.straight or 0
+          local dist = math.sqrt((t.wx - D.x0) ^ 2 + (t.wy - D.y0) ^ 2)
+          D.path = D.path or 0
+          D.straight = dist
+          D.ratio = dist > 0 and D.path / dist or 0
           local b0 = bearing_deg(D.sx - Pp.x, D.sy - Pp.y)
           local b1 = bearing_deg(D.mx - Pp.x, D.my - Pp.y)
           D.arc = math.abs((b1 - b0 + 180) % 360 - 180)
           D.fail = D.ratio > DRIVE_RATIO_MAX or D.arc > DRIVE_ARC_MAX
-          g.log(string.format("BBK job %d drive p%d=%d straight=%.0f ratio=%.2f arc=%.0f"
-            .. " from=(%d,%d) at=(%d,%d) tick %d %s", trial, p, D.f, D.straight, D.ratio, D.arc,
+          g.log(string.format("BBK job %d drive p%d=%d path=%.1f straight=%.1f ratio=%.2f arc=%.0f"
+            .. " from=(%d,%d) at=(%d,%d) tick %d %s", trial, p, D.f, D.path / 256, D.straight / 256,
+            D.ratio, D.arc,
             D.sx, D.sy, D.mx, D.my, g.tick(), D.fail and "FAIL" or "ok"))
         end
       end

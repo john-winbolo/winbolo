@@ -713,6 +713,37 @@ local function sfb_run(a, inp, res)
     L.std_cx or -1, L.std_cy or -1, f2(L.tb), math.floor((inp.tank_wx or 0) / 256),
     math.floor((inp.tank_wy or 0) / 256), inp.sfb_carried or 0, table.concat(L.tried, " "),
     f2(L.pick), L.blk and string.format("(%d,%d)", L.blk.mx, L.blk.my) or "none", tostring(L.why), src))
+  -- PT2_SFB_PATH (log only, with PT2_RANK_DUMP on): the Dijkstra path from
+  -- the tank to the standoff square and to the same ring's square at the
+  -- tank's bearing, each square as x,y:cumulative cost:A's danger there
+  -- (threat.pill_contrib[A], the stamp the path's cost carries).
+  if _G._rk_dump_on and L.std_cx and L.tb then
+    local A = inp.A
+    local acx, acy = A.mx + 0.5, A.my + 0.5
+    local R = math.sqrt((L.std_cx - acx) ^ 2 + (L.std_cy - acy) ^ 2)
+    local th = package.loaded["threat"]
+    local cA = th and th.pill_contrib and th.pill_contrib[A.my * 256 + A.mx] or nil
+    local function dump(tag, deg, cx, cy)
+      local gx, gy = math.floor(cx), math.floor(cy)
+      local okp, path = pcall(cpf.dijkstra_trace_path_by_kind, cpf.KIND_NORMAL, gx, gy, 2048)
+      local parts, dsum = {}, 0
+      if okp and type(path) == "table" then
+        for i = 1, #path - 1, 2 do
+          local x, y = path[i], path[i + 1]
+          local c = cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, x, y, 0)
+          local d = cA and cA[y * 256 + x] or 0
+          dsum = dsum + d
+          parts[#parts + 1] = string.format("%d,%d:%.1f:%.1f", x, y, c, d)
+        end
+      end
+      print2(string.format("PT2_SFB_PATH t=%s %s deg=%.0f goal=(%d,%d) cost=%.1f n=%d dangerA_sum=%.1f path=%s",
+        tostring(a.now), tag, deg, gx, gy, cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, gx, gy, 0),
+        #parts, dsum, table.concat(parts, " ")))
+    end
+    dump("std", L.std_deg, L.std_cx, L.std_cy)
+    local rd = math.rad(L.tb)
+    dump("tankside", L.tb, acx + math.sin(rd) * R, acy - math.cos(rd) * R)
+  end
   return r2
 end
 
