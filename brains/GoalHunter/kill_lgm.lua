@@ -714,7 +714,11 @@ end
 -- The rules come from info.rules (M.set_rules, once a think in perception),
 -- with the classic table (sim_rules.c simRulesClassic) when a host sends
 -- none. No new numbers: the classic values only stand in for a missing rule.
-local SR = { speed = 32, life = 8, start_add = 5, sight_max = 14, build = 20 }
+-- ret_tol: lgm_return_tolerance (C.LGM_AIM_RETURN_PURSUIT), the box half-size
+-- in which a man walking home enters his tank (lgm.c lgmReturn). The brain
+-- rules (braincore.c BRC_RULES_FIELDS) do not carry it today, so the classic
+-- LGM_RETURN_MAX_GOAL (lgm.h, 16 * 8 = 128 wu) stands in.
+local SR = { speed = 32, life = 8, start_add = 5, sight_max = 14, build = 20, ret_tol = 128 }
 M.SHELL_RULES = SR
 
 local function rule_num(r, k, dflt, lo)
@@ -729,6 +733,7 @@ function M.set_rules(rules)
   SR.start_add = rule_num(rules, "shell_start_add", 5, 0)
   SR.sight_max = math.floor(rule_num(rules, "gunsight_max", 14, 2))
   SR.build     = rule_num(rules, "lgm_build_ticks", 20, 0)
+  SR.ret_tol   = rule_num(rules, "lgm_return_tolerance", 128, 1)
 end
 
 local function life_moves(sl)
@@ -1043,21 +1048,59 @@ end
 --   h.owner_src = "tank"      his tank is visible this tick
 --               = "tank_last" not visible: the position we last saw it at
 --   h.owner_wx/wy stay nil until his tank has been seen once.
-function M.note_owner_pos(h, lgm, tanks)
+-- C.LGM_AIM_RETURN_PURSUIT (2026-12-07): also h.owner_vx/vy, his tank's
+-- velocity in wu per brain tick while it is visible: perception's measured
+-- tank velocity (enemy_tanks[].vx/vy), else the step from the position seen
+-- last tick (now - 1), else 0. nil while the tank is not visible.
+function M.note_owner_pos(h, lgm, tanks, now)
   if not h then return end
   local id = lgm and lgm.near_tank_idnum
   if id ~= nil and h.owner_id ~= id then
     h.owner_id, h.owner_wx, h.owner_wy, h.owner_src = id, nil, nil, nil
+    h.owner_tick = nil
   end
   if id ~= nil and tanks then
     for _, t in ipairs(tanks) do
       if t.id == id and t.wx and t.wy then
+        local vx, vy = t.vx, t.vy
+        if vx == nil or vy == nil then
+          if now and h.owner_src == "tank" and h.owner_tick == now - 1 and h.owner_wx then
+            vx, vy = t.wx - h.owner_wx, t.wy - h.owner_wy
+          else
+            vx, vy = 0, 0
+          end
+        end
         h.owner_wx, h.owner_wy, h.owner_src = t.wx, t.wy, "tank"
+        h.owner_vx, h.owner_vy, h.owner_tick = vx, vy, now
         return
       end
     end
   end
+  h.owner_vx, h.owner_vy = nil, nil
   if h.owner_wx then h.owner_src = "tank_last" end
+end
+
+-- Per enemy LGM object, from perception: which enemy tank is his (the
+-- near_tank_idnum on his entry). prev_id = the id kept from last tick's
+-- match (nil on first sighting).
+-- C.LGM_OWNER_BY_IDNUM (2026-12-07, Andrew): the engine gives an LGM object
+-- the idnum of its owner's player number, the same idnum his tank object
+-- carries (players.c playersGetBrainLgmsInRect and
+-- playersGetBrainTanksInRect both call brainDataAddObject with the player
+-- index `count`; perception's enemy_tanks[].id = that idnum). So his tank
+-- is the enemy tank with id == ob.idnum, seen now or not.
+-- Off: prev_id, else the nearest enemy tank within 4 tiles (Manhattan wu)
+-- on first sighting, else nil.
+function M.owner_tank_id(ob, prev_id, enemy_tanks)
+  if C.LGM_OWNER_BY_IDNUM and ob.idnum ~= nil then return ob.idnum end
+  if prev_id ~= nil then return prev_id end
+  local id
+  local best_t_d = 4 * 256  -- 4 tile tolerance
+  for _, et in ipairs(enemy_tanks) do
+    local md = math.abs(et.wx - ob.x) + math.abs(et.wy - ob.y)
+    if md < best_t_d then best_t_d = md; id = et.id end
+  end
+  return id
 end
 
 -- predict_aim's LGM_DEST_HOLD_FIRE branch.  Aims at the pill centre (the gun
@@ -1387,6 +1430,7 @@ function M.predict_aim(tank_wx, tank_wy, lgm, h)
   local pill = C.LGM_DEST_AIM and h and h.dest_pill or nil
   if h and h.dest_timing then h.dest_timing = nil end
   if h and h.dest_intercept then h.dest_intercept = nil end
+  if h and h.pursuit then h.pursuit = nil end
   -- LGM_DEST_HOLD_FIRE: aim at the pill, fire only for a blast while he is
   -- on its tile.  nil = the sim cannot walk him there: no pill, old aim.
   if pill and C.LGM_DEST_HOLD_FIRE then
@@ -1414,6 +1458,23 @@ function M.predict_aim(tank_wx, tank_wy, lgm, h)
       local qD = math.sqrt(qx * qx + qy * qy)
       local qsl = M.sight_for(qD)
       return s_wx, s_wy, qsl, M.flight_ticks(qsl), qD, "stop_return"
+    end
+  end
+  -- C.LGM_AIM_RETURN_PURSUIT: a man walking home (find_dest_pill why
+  -- "returning") whose tank we see this tick: step him toward the tank's
+  -- position of each tick (return_pursuit_lead). Only in place of the
+  -- linear tier: a destination pill or a dest_lock keeps its own tier.
+  -- Writes h.pursuit (fire check, lead_for_T, log).
+  if C.LGM_AIM_RETURN_PURSUIT and h and not pill
+     and not (h.dest_locked and h.dest_wx and h.dest_wy) then
+    local ps = M.return_pursuit_state(lgm, h)
+    if ps then
+      local p_wx, p_wy = M.return_pursuit_lead(tank_wx, tank_wy, lgm_wx, lgm_wy, ps)
+      h.pursuit = ps
+      local qx, qy = tank_wx - p_wx, tank_wy - p_wy
+      local qD = math.sqrt(qx * qx + qy * qy)
+      local qsl = M.sight_for(qD)
+      return p_wx, p_wy, qsl, M.flight_ticks(qsl), qD, "return_pursuit"
     end
   end
   local bless_mx, bless_my
@@ -1483,6 +1544,109 @@ function M.terrain_speed_v(wx, wy, vx, vy)
 end
 
 -- --------------------------------------------------------------------------
+-- C.LGM_AIM_RETURN_PURSUIT (2026-12-07, Andrew): a man walking home heads
+-- for his tank's CURRENT position every tick (lgm.c lgmReturn:
+-- tankGetWorld, utilCalcAngle, utilCalcDistance at mapGetManSpeed of his
+-- square), so behind a moving tank his path bends. Step him one brain tick
+-- at a time:
+--   * the tank moves by its measured velocity (h.owner_vx/vy, from
+--     note_owner_pos) each tick;
+--   * the man moves toward that tick's tank position at man_speed_at(his
+--     tile) wu; a tile of speed 0 (his blessed square, a boat) uses his
+--     measured speed (ps.fb); a step into a tile of speed 0 is blocked per
+--     axis, y first, as lgmReturn does;
+--   * he enters the tank once both axes are within lgm_return_tolerance
+--     (SR.ret_tol, 128 wu) of it, after his step (lgmReturn's arrive test).
+-- No look at the enemy's state: his position and speed, his tank's
+-- position and velocity, all as we see them.
+-- --------------------------------------------------------------------------
+
+-- The pursuit inputs for this tick, or nil when the tier does not apply:
+-- he is "returning" (find_dest_pill, lgm.dest_why) and his tank
+-- (near_tank_idnum) is visible this tick (h.owner_src == "tank").
+function M.return_pursuit_state(lgm, h)
+  if not (h and lgm and lgm.dest_why == "returning") then return nil end
+  if h.owner_src ~= "tank" or not h.owner_wx or h.owner_id ~= lgm.near_tank_idnum then
+    return nil
+  end
+  local mvx = h.v_ema_x or lgm.v_ema_x or 0.0
+  local mvy = h.v_ema_y or lgm.v_ema_y or 0.0
+  return { tx = h.owner_wx + 0.0, ty = h.owner_wy + 0.0,
+           tvx = (h.owner_vx or 0) + 0.0, tvy = (h.owner_vy or 0) + 0.0,
+           fb = math.sqrt(mvx * mvx + mvy * mvy), tank = h.owner_id }
+end
+
+-- Walk him `steps` brain ticks. Returns end_wx, end_wy, enters (bool),
+-- enter_k (the tick he enters; nil when he does not). On entry the end
+-- point is where he stands as he enters.
+function M.return_pursuit_sim(wx, wy, ps, steps)
+  local tx, ty = ps.tx, ps.ty
+  local tol = SR.ret_tol
+  for k = 1, steps do
+    tx, ty = tx + ps.tvx, ty + ps.tvy
+    local cur_mx = bit.rshift(math.floor(wx), 8)
+    local cur_my = bit.rshift(math.floor(wy), 8)
+    local sp = man_speed_at(cur_mx, cur_my)
+    if sp <= 0 then sp = ps.fb or 0 end
+    local ddx, ddy = tx - wx, ty - wy
+    local d = math.sqrt(ddx * ddx + ddy * ddy)
+    if d >= 1 and sp > 0 then
+      local nx = wx + ddx / d * sp
+      local ny = wy + ddy / d * sp
+      local new_mx = bit.rshift(math.floor(nx), 8)
+      local new_my = bit.rshift(math.floor(ny), 8)
+      if new_my == cur_my or not is_blocked(cur_mx, new_my) then
+        wy = ny
+      else
+        new_my = cur_my
+      end
+      if (new_mx == cur_mx and new_my == cur_my) or not is_blocked(new_mx, new_my) then
+        wx = nx
+      end
+    end
+    if math.abs(wx - tx) <= tol and math.abs(wy - ty) <= tol then
+      return wx, wy, true, k
+    end
+  end
+  return wx, wy, false, nil
+end
+
+-- The lead point for a flight of T brain ticks (KILL_LGM_LEAD_SCALE scales
+-- the steps, as the dest_lock sim does). Returns wx, wy, enters, enter_k.
+function M.return_pursuit_at(wx, wy, ps, T)
+  local s = math.floor(T * C.KILL_LGM_LEAD_SCALE + 0.5)
+  if s < 1 then return wx, wy, false, nil end
+  return M.return_pursuit_sim(wx, wy, ps, s)
+end
+
+-- predict_aim's tier: the flight time refit as lead_point does (the
+-- C.LGM_AIM_LEAD_CONVERGE loop, else the old two-pass T2 > T1 refit).
+-- Fills ps.T, ps.ex/ey, ps.enters, ps.enter_k. Returns aim_wx, aim_wy.
+function M.return_pursuit_lead(tank_wx, tank_wy, lgm_wx, lgm_wy, ps)
+  local dx, dy = tank_wx - lgm_wx, tank_wy - lgm_wy
+  local T = M.flight_ticks(M.sight_for(math.sqrt(dx * dx + dy * dy)))
+  local ax, ay, en, k = M.return_pursuit_at(lgm_wx, lgm_wy, ps, T)
+  if C.LGM_AIM_LEAD_CONVERGE then
+    for _ = 1, LEAD_CONVERGE_STEPS do
+      local qx, qy = tank_wx - ax, tank_wy - ay
+      local nT = M.flight_ticks(M.sight_for(math.sqrt(qx * qx + qy * qy)))
+      if nT == T then break end
+      T = nT
+      ax, ay, en, k = M.return_pursuit_at(lgm_wx, lgm_wy, ps, T)
+    end
+  else
+    local qx, qy = tank_wx - ax, tank_wy - ay
+    local T2 = M.flight_ticks(M.sight_for(math.sqrt(qx * qx + qy * qy)))
+    if T2 > T then
+      T = T2
+      ax, ay, en, k = M.return_pursuit_at(lgm_wx, lgm_wy, ps, T)
+    end
+  end
+  ps.T, ps.ex, ps.ey, ps.enters, ps.enter_k = T, ax, ay, en, k
+  return ax, ay
+end
+
+-- --------------------------------------------------------------------------
 -- C.LGM_AIM_LEAD_AT_LAUNCH_SL (2026-12-07, Andrew): the lead point for a
 -- FORCED flight time T (brain ticks), with the tier predict_aim picked.
 -- The fire check calls this when the shell leaves with another sight than
@@ -1497,6 +1661,9 @@ end
 --   dest_pill_lead  sim toward the pill centre (blessed); on the pill tile
 --                   = the tile centre, as predict_aim
 --   stop_return     stop_return_at(h.stop_return, T)
+--   return_pursuit  return_pursuit_at with h.pursuit (C.LGM_AIM_RETURN_PURSUIT);
+--                   a 3rd and 4th value: enters (he is in his tank before
+--                   T), enter_k
 -- Returns aim_wx, aim_wy, or nil when the tier's aim does not depend on T
 -- (dest_pill / dest_pill_hold aim at the pill centre) or no data is there.
 -- No delay D: the server rewinds the target builder (lgm_aim.lua), so the
@@ -1532,6 +1699,10 @@ function M.lead_for_T(lgm, h, tier, T)
     local sr = h and h.stop_return
     if not sr then return nil end
     return stop_return_at(sr, T)
+  elseif tier == "return_pursuit" then
+    local ps = h and h.pursuit
+    if not ps then return nil end
+    return M.return_pursuit_at(wx, wy, ps, T)
   end
   return nil
 end

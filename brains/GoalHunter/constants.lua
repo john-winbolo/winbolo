@@ -5207,6 +5207,25 @@ M.LGM_AIM_TERRAIN_SPEED   = true
 M.LGM_FIRE_RETURN_HOLD          = true
 M.LGM_FIRE_RETURN_HOLD_WU       = 100  -- wu: a gap at or below this fires at once
 M.LGM_FIRE_RETURN_HOLD_MAX_TICKS = 3   -- brain ticks: most holds in a row per man
+-- LGM_OWNER_BY_IDNUM (2026-12-07, Andrew): the engine gives an enemy LGM
+-- object the idnum of its owner's player number, the same idnum his tank
+-- object carries (players.c playersGetBrainLgmsInRect /
+-- playersGetBrainTanksInRect: both pass the player index). perception ties
+-- the man to the enemy tank with that id (near_tank_idnum = ob.idnum), so
+-- "his tank" is right even when another tank stood nearer at first
+-- sighting. false = the nearest enemy tank within 4 tiles on first
+-- sighting. KEEL / MAST: false.
+M.LGM_OWNER_BY_IDNUM      = true
+-- LGM_AIM_RETURN_PURSUIT (2026-12-07, Andrew): a man walking home
+-- (find_dest_pill why = "returning") with his tank visible this tick is led
+-- by a tick-by-tick sim (kill_lgm.return_pursuit_sim): his tank moves by its
+-- measured velocity, he walks toward it at the man speed of his tile, and he
+-- enters it inside lgm_return_tolerance (128 wu, lgm.c lgmReturn). New
+-- predict_aim tier "return_pursuit" in place of the linear tier; also in
+-- kill_lgm.lead_for_T. When he enters the tank before the burst, the fire
+-- check holds (status "enters_tank"). false = the linear tier.
+-- KEEL / MAST: false.
+M.LGM_AIM_RETURN_PURSUIT  = true
 -- 2026-11-22: the same shell model (kill_lgm.shell_travel / sight_for, from
 -- info.rules: classic 128 * sight + 32 wu) for every other site that needs
 -- where a tank shell ends: the kill_mine and sea-pill detonate sight and
@@ -10700,6 +10719,9 @@ M.PRESETS = {
     LGM_AIM_LEAD_AT_LAUNCH_SL = false,
     LGM_AIM_TERRAIN_SPEED    = false,
     LGM_FIRE_RETURN_HOLD     = false,
+    --   2026-12-07: owner = nearest tank at first sighting; linear lead home.
+    LGM_OWNER_BY_IDNUM       = false,
+    LGM_AIM_RETURN_PURSUIT   = false,
     --   2026-11-22: drive-by tank shots at any sight, no reach test.
     DRIVEBY_REQUIRE_REACH    = false,
     DRIVEBY_YIELD_LGM_KILL   = false,
@@ -11163,6 +11185,8 @@ M.PRESETS.mast = {
   LGM_AIM_LEAD_AT_LAUNCH_SL         = false,  -- 2.2.1: lead for the lead sight's flight
   LGM_AIM_TERRAIN_SPEED             = false,  -- 2.2.1: measured man velocity
   LGM_FIRE_RETURN_HOLD              = false,  -- 2.2.1: no hold on a returning man
+  LGM_OWNER_BY_IDNUM                = false,  -- 2.2.1: owner = nearest tank at first sighting
+  LGM_AIM_RETURN_PURSUIT            = false,  -- 2.2.1: linear lead for a man walking home
   LGM_KILL_FIRE_WU                  = 144,    -- before 2026-12-07 (read only with LGM_KILL_IMPROVED)
   DRIVEBY_REQUIRE_REACH             = false,  -- 2.2.1: drive-by tank shots at any sight
   DRIVEBY_YIELD_LGM_KILL            = false,  -- 2.2.1: drive-by shots with a man in range
