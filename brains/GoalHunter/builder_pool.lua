@@ -402,27 +402,36 @@ end
 -- (WU; speeds are WU per brain tick). A tile the man cannot stand on (man
 -- speed 0) ends the scan. None qualifies, or no route: the tank's own tile.
 --
--- Net time gain (review 2026-12-07; no new number). When the tank's own
--- tile is slow terrain AND buildable (C.ROAD_BUILD_TERRAIN, trees >= cost +
--- reserve; init.lua only asks then), a tile ahead must also get the tank to
--- that tile no later than the own-tile road would:
---   ahead time = eta                  (the tank crawls on, no stop)
---   own time   = man_out + LGM_BUILD_TIME + own_part / MAP_SPEED[road]
---                + (eta - own_part / MAP_SPEED[own tile])
+-- Net time gain (review 2026-12-07, same horizon review round 2
+-- 2026-12-08; no new number). When the tank's own tile is slow terrain AND
+-- buildable (C.ROAD_BUILD_TERRAIN, trees >= cost + reserve; init.lua only
+-- asks then), a tile ahead must also get the tank to the same point H no
+-- later than the own-tile road would. H = the far edge of the ahead tile j
+-- along the route (its centre when it is the last route tile). Each stretch
+-- of the way is priced at the speed of the tile it is in (MAP_SPEED; road
+-- = MAP_SPEED[road]):
+--   own_len = the first leg inside the own tile (tank -> where the line to
+--             the first route tile centre leaves it)
+--   in_1    = the rest of the first leg (inside route tile 1)
+--   in_k    = half the leg into route tile k (k >= 2)
+--   out_k   = half the leg out to the next route tile (0 = no next tile)
+--   X       = in_j + out_j (the stretch the ahead road turns into road)
+--   shared  = sum over the tiles k between (1 .. j-1) of (in_k + out_k) /
+--             MAP_SPEED[k], the same either way
+--   ahead time = own_len / MAP_SPEED[own] + shared + X / road
+--               (the tank crawls on, no stop; the man is done before it
+--               arrives: the qualify test above)
+--   own time   = man_out + LGM_BUILD_TIME + own_len / road + shared
+--               + X / MAP_SPEED[j]
 -- man_out = tank -> own tile centre / MAN_SPEED[own tile] (the man steps
--- out; 0 at the centre). own_part = the first leg's length inside the own
--- tile (tank -> where the line to the first route tile centre leaves it):
--- the stretch the own-tile road turns from a crawl into road speed; the
--- rest of the way is the same either way. So: ahead wins only when
---   own_part * (1/MAP_SPEED[own] - 1/MAP_SPEED[road]) <= man_out + build
--- i.e. the time the own-tile road saves is no more than the stop it costs.
--- In a swamp run from the tile centre (own_part 128): 128/3 - 128/16 =
--- 34.7 > 20, so the own tile wins; near the tile's far edge the ahead tile
--- can win.
+-- out; 0 at the centre). Ahead wins when ahead time <= own time. Both
+-- count their own road's gain over the same way, so neither side is
+-- favoured. Swamp (3) vs road (16) from the tile centre, X = 256:
+-- ahead 128/3 + 256/16 = 58.7, own 20 + 128/16 + 256/3 = 113.3: ahead.
 -- skip(x, y) (optional): true = never pick that tile ahead (slow_build_tile
 -- passes the enemy keep-out / trip-limit test).
 -- Returns x, y, idx, man ticks, eta ticks (0, 0 for the own tile), own
--- time (nil when not compared).
+-- time and ahead time to H (nil when not compared).
 local function own_tile_part(px, py, mx, my, cx, cy)
   local dx, dy = cx - px, cy - py
   local len = math.sqrt(dx * dx + dy * dy)
@@ -443,25 +452,29 @@ function M.slow_build_pick(state, world, info, now, cur_mx, cur_my, skip)
               and B.road_tree_reserve(state, world, info) or (C.TREE_RESERVE or 4)
   local trees = info.trees or 0
   local build = C.LGM_BUILD_TIME or 20
-  local bx, by, bi, bman, beta, bown = cur_mx, cur_my, 0, 0, 0, nil
+  local bx, by, bi, bman, beta, bown, bahd = cur_mx, cur_my, 0, 0, 0, nil, nil
   local px, py = info.tankx, info.tanky
   local pmx, pmy = cur_mx, cur_my
   local man, eta = 0, 0
-  -- The own-tile road's cost and saving (comment above). own_fix = man_out
-  -- + build + own_part * (1/road - 1/own); nil = the own tile is not slow
-  -- and buildable: no comparison, as before.
+  -- The same-horizon compare (comment above). own_t0 / ahd_t0 = each
+  -- option's time over the own tile (own: man_out + build + own_len / road;
+  -- ahead: own_len / own speed); shared = the terrain time over the route
+  -- tiles before the ahead tile; nil own_t0 = the own tile is not slow and
+  -- buildable: no comparison, as before.
   local own_tt = U.ttype(cur_mx, cur_my)
   local own_cost = C.ROAD_BUILD_TERRAIN[own_tt]
   local own_ts = C.MAP_SPEED[own_tt] or 0
   local own_ms = C.MAN_SPEED[own_tt] or 0
   local road_ts = C.MAP_SPEED[C.T_ROAD] or 16
-  local own_fix
+  local own_t0, ahd_t0, own_len
+  local shared = 0
   if own_cost and trees >= own_cost + rsv and own_ts > 0 and fc.n >= 2 then
     local ocx, ocy = cur_mx * 256 + 128, cur_my * 256 + 128
     local odx, ody = ocx - px, ocy - py
     local man_out = own_ms > 0 and math.sqrt(odx * odx + ody * ody) / own_ms or 0
-    local part = own_tile_part(px, py, cur_mx, cur_my, fc.x[2] * 256 + 128, fc.y[2] * 256 + 128)
-    own_fix = man_out + build + part / road_ts - part / own_ts
+    own_len = own_tile_part(px, py, cur_mx, cur_my, fc.x[2] * 256 + 128, fc.y[2] * 256 + 128)
+    own_t0 = man_out + build + own_len / road_ts
+    ahd_t0 = own_len / own_ts
   end
   for i = 2, math.min(fc.n, 3) do
     local nx, ny = fc.x[i], fc.y[i]
@@ -475,16 +488,29 @@ function M.slow_build_pick(state, world, info, now, cur_mx, cur_my, skip)
     man = man + (leg / 2) / ms_from + (leg / 2) / ms_to
     eta = eta + leg / ts
     local cost = C.ROAD_BUILD_TERRAIN[tt]
+    -- Times to H (the far edge of this tile) for both options.
+    local own_h, ahd_h, x_len
+    if own_t0 then
+      local in_len = (i == 2) and (leg - own_len) or (leg / 2)
+      local out_len = 0
+      if i < fc.n then
+        local qx, qy = fc.x[i + 1] * 256 + 128, fc.y[i + 1] * 256 + 128
+        out_len = math.sqrt((qx - cx) * (qx - cx) + (qy - cy) * (qy - cy)) / 2
+      end
+      x_len = in_len + out_len
+      own_h = own_t0 + shared + x_len / ts
+      ahd_h = ahd_t0 + shared + x_len / road_ts
+    end
     if cost and trees >= cost + rsv and man + build < eta
-       -- ahead time eta <= own time eta + own_fix, i.e. own_fix >= 0
-       and (not own_fix or own_fix >= 0)
+       and (not own_t0 or ahd_h <= own_h)
        and not (skip and skip(nx, ny)) then
       bx, by, bi, bman, beta = nx, ny, i - 1, man, eta
-      bown = own_fix and eta + own_fix or nil
+      bown, bahd = own_h, ahd_h
     end
+    if own_t0 then shared = shared + x_len / ts end
     px, py, pmx, pmy = cx, cy, nx, ny
   end
-  return bx, by, bi, bman, beta, bown
+  return bx, by, bi, bman, beta, bown, bahd
 end
 
 -- slow_build_tile: init.lua's state.slow_build record. Knob off: the tank's
@@ -504,13 +530,13 @@ function M.slow_build_tile(state, world, info, now, cur_mx, cur_my)
     local KO = require("builder_keepout")
     skip = function(x, y) return KO.refused(state, info, x, y) end
   end
-  local x, y, idx, man, eta, own = M.slow_build_pick(state, world, info, now, cur_mx, cur_my, skip)
+  local x, y, idx, man, eta, own, ahd = M.slow_build_pick(state, world, info, now, cur_mx, cur_my, skip)
   local key = (y * 256 + x) * 4 + idx
   if state._sbf_key ~= key then
     state._sbf_key = key
     print2(string.format("SLOW_BUILD_FWD t=%d pick=(%d,%d) idx=%d man=%d eta=%d%s",
       now, x, y, idx, math.floor(man + 0.5), math.floor(eta + 0.5),
-      own and string.format(" own=%d", math.floor(own + 0.5)) or ""))
+      own and string.format(" own=%d ahd=%d", math.floor(own + 0.5), math.floor(ahd + 0.5)) or ""))
   end
   return { x = x, y = y }
 end

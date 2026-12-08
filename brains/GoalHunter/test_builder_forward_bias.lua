@@ -9,7 +9,7 @@
 --   2. farm factor 0.7 / 1.0 / 1.5 by angle; score_row tripcost x fwd and
 --      the fwd{} chip; knob off = no fwd, the old tripcost.
 --   3. slow_build: a tile ahead when the man beats the tank AND it is a
---      net time gain over the own-tile road (review 2026-12-07), the own
+--      time gain over the own-tile road to the same point (review round 2), the own
 --      tile when not, and with no route; a tile builder.lua would refuse
 --      (enemy keep-out / trip limit) is not picked; knob off = own tile;
 --      one SLOW_BUILD_FWD line per change.
@@ -210,25 +210,39 @@ do
   local function set(x, y, t) TER[y * 256 + x] = t end
   local world = { pills = {} }
 
-  -- A0: swamp, swamp, swamp, the tank at its tile centre. The man beats
-  -- the tank to idx 1 / 2, but the own-tile road is faster (review
-  -- 2026-12-07, slow_build_pick comment): own_fix = man_out 0 + build 20
-  -- + 128/16 - 128/3 = -14.7 < 0 -> the own tile. Before: idx 2, and the
-  -- tank kept crawling through the swamp.
+  -- A0: swamp, swamp, swamp, the tank at its tile centre. Same horizon
+  -- (review round 2, 2026-12-08, slow_build_pick comment): own_len 128,
+  -- man_out 0. To the far edge of (102,100):
+  --   own   = 20 + 128/16 + 256/3 + 256/3 = 198.67
+  --   ahead = 128/3 + 256/3 + 256/16      = 144.0  -> ahead (idx 2).
+  -- Round 1 left the ahead road's gain out and picked the own tile.
   TER = {}
   set(100, 100, SW); set(101, 100, SW); set(102, 100, SW)
   local s0 = { tick = 900, pf = east_route() }
-  local x0, y0, i0 = BP.slow_build_pick(s0, world, info_at(100, 100), 900, 100, 100)
-  check("A0: centre of a swamp run -> own tile", x0 == 100 and y0 == 100 and i0 == 0,
+  local x0, y0, i0, m0, e0, o0, a0 = BP.slow_build_pick(s0, world, info_at(100, 100), 900, 100, 100)
+  check("A0: centre of a swamp run -> (102,100) idx 2", x0 == 102 and y0 == 100 and i0 == 2,
         string.format("(%s,%s) idx=%s", tostring(x0), tostring(y0), tostring(i0)))
+  check("A0: own 198.67, ahead 144", near(o0, 20 + 8 + 512 / 3) and near(a0, 128 / 3 + 256 / 3 + 16),
+        tostring(o0) .. "/" .. tostring(a0))
+
+  -- F: the ahead tile is the last route tile: H = its centre (out 0).
+  --   own   = 20 + 128/16 + 128/3 = 70.67; ahead = 128/3 + 128/16 = 50.67.
+  TER = {}
+  set(100, 100, SW); set(101, 100, SW)
+  local sf = { tick = 900, pf = route({ { 100, 100 }, { 101, 100 } }) }
+  local xf, _, iff, _, _, of, af = BP.slow_build_pick(sf, world, info_at(100, 100), 900, 100, 100)
+  check("F: last route tile -> idx 1", xf == 101 and iff == 1, iff)
+  check("F: own 70.67, ahead 50.67 (H = the tile centre)",
+        near(of, 28 + 128 / 3) and near(af, 128 / 3 + 8), tostring(of) .. "/" .. tostring(af))
+  set(102, 100, SW)
 
   -- A: the same run, the tank at x = 200 of its tile (56 wu from the east
-  -- edge). own_part 56, man_out 72/4 = 18:
-  --   own_fix = 18 + 20 + 56/16 - 56/3 = 22.83 >= 0 -> ahead allowed.
+  -- edge). own_len 56, man_out 72/4 = 18:
   --   idx1: leg 184: man 92/4 x 2 = 46, +20 = 66 >= eta 61.3 -> no.
   --   idx2: man 46 + 64 = 110, +20 = 130 < eta 61.3 + 85.3 = 146.7 -> yes.
-  -- Own-tile way: 146.7 + 22.83 = 169.5 ticks to (102,100); crawling on
-  -- with the road built ahead: 146.7. A real gain of 22.8 ticks.
+  -- To the far edge of (102,100):
+  --   own   = 18 + 20 + 56/16 + 256/3 + 256/3 = 212.17
+  --   ahead = 56/3 + 256/3 + 256/16           = 120.0. A gain of 92.2.
   local IA = function() return info_at(100, 100, { wx = 100 * 256 + 200 }) end
   local st = { tick = 900, pf = east_route() }
   LOG = {}
@@ -236,12 +250,12 @@ do
   check("A: picks (102,100) idx 2", x == 102 and y == 100 and idx == 2,
         string.format("(%s,%s) idx=%s", tostring(x), tostring(y), tostring(idx)))
   check("A: man 110, eta 146.7", near(man, 110) and near(eta, 440 / 3), tostring(man) .. "/" .. tostring(eta))
-  check("A: own-tile way 169.5", near(own, 440 / 3 + 38 + 3.5 - 56 / 3), own)
-  check("A: real gain (ahead eta < own-tile way by 22.8)",
-        own and eta < own and near(own - eta, 38 + 3.5 - 56 / 3), own and (own - eta))
+  local ahd = select(7, BP.slow_build_pick(st, world, IA(), 900, 100, 100))
+  check("A: own-tile way 212.17", near(own, 41.5 + 512 / 3), own)
+  check("A: ahead way 120", near(ahd, 56 / 3 + 256 / 3 + 16), ahd)
   local rec = BP.slow_build_tile(st, world, IA(), 900, 100, 100)
   check("A: slow_build_tile record (102,100)", rec.x == 102 and rec.y == 100)
-  check("A: SLOW_BUILD_FWD line", logged("^SLOW_BUILD_FWD t=900 pick=%(102,100%) idx=2 man=110 eta=147 own=170$") ~= nil,
+  check("A: SLOW_BUILD_FWD line", logged("^SLOW_BUILD_FWD t=900 pick=%(102,100%) idx=2 man=110 eta=147 own=212 ahd=120$") ~= nil,
         LOG[1])
   LOG = {}
   BP.slow_build_tile(st, world, IA(), 901, 100, 100)
