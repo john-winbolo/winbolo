@@ -270,5 +270,27 @@ do
   cpf.simulate_shot = saved
 end
 
+-- 8. Aim-end touch (C.BLITZ_BLOCKER_PILL waste fix 2026-12-08, arena A
+-- take 1 t=786): the corner aim (140+1/256,125+1/256) from (132.55,123.27)
+-- meets blocker (139,125) only 0.004 tile from the aim end (off=0,
+-- need=0.0003). Knob on: pass. Knob off: fail as before. A blocker across
+-- the middle of the line still fails.
+do
+  local CC = require("constants")
+  local saved = CC.BLITZ_BLOCKER_PILL
+  local AX, AY = 140 + 1 / 256, 125 + 1 / 256
+  CC.BLITZ_BLOCKER_PILL = true
+  local ok1 = SM.line_margin(ctx_with(140, 125, { { 139, 125 } }), 132.55, 123.27, AX, AY, MARGIN)
+  check("8a knob on: aim-end touch passes", ok1 == true)
+  local ok3, f3 = SM.line_margin(ctx_with(140, 125, { { 136, 124 } }), 132.55, 123.27, AX, AY, MARGIN)
+  check("8c knob on: blocker across the middle of the line still fails", ok3 == false,
+        f3 and string.format("off=%.3f need=%.3f", f3.off, f3.need))
+  CC.BLITZ_BLOCKER_PILL = false
+  local ok2, f2 = SM.line_margin(ctx_with(140, 125, { { 139, 125 } }), 132.55, 123.27, AX, AY, MARGIN)
+  check("8b knob off: same touch fails (mast, keel unchanged)", ok2 == false,
+        f2 and string.format("off=%.3f d=%.4f need=%.4f", f2.off, f2.d, f2.need))
+  CC.BLITZ_BLOCKER_PILL = saved
+end
+
 print(string.format("\n%d passed, %d failed", passes, fails))
 os.exit(fails == 0 and 0 or 1)

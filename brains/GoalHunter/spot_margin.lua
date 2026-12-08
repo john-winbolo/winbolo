@@ -220,6 +220,14 @@ function M.line_margin(ctx, ofx, ofy, afx, afy, margin)
   if x1 > 255 then x1 = 255 end
   if y1 > 255 then y1 = 255 end
   local worst, worst_short = nil, 0
+  -- BLITZ_BLOCKER_PILL (waste fix 2026-12-08, arena A take 1 t=786): a corner
+  -- aim (inset 1 world unit on each axis) next to a blocker square touches
+  -- that square only at the aim end: off=0.000, d=0.004 tile, need=0.0003,
+  -- and the old test failed every such corner aim. The shell is in the pill
+  -- tile by then. With the knob on, a blocker the line meets only within
+  -- 2 world units (2/256 tile) of the aim point does not count. Knob off
+  -- (mast, keel): the exact test as before.
+  local end_d = C.BLITZ_BLOCKER_PILL and (2 / 256) or -1
   for by = y0, y1 do
     for bx = x0, x1 do
       if not (bx == pmx and by == pmy) and not (bx == omx and by == omy) then
@@ -231,7 +239,7 @@ function M.line_margin(ctx, ofx, ofy, afx, afy, margin)
         if kind then
           local off, d, L = M.seg_square_dist(afx, afy, ofx, ofy, bx, by)
           local need = (L > 0) and (margin * d / L) or 0
-          if off < need then
+          if off < need and d > end_d then
             local short = need - off
             if not worst or short > worst_short then
               worst_short = short
