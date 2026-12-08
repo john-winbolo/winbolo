@@ -21,6 +21,15 @@
 --   S2B  the same clump BEHIND: 5-6 tiles west of START, 2-4 rows south.
 --   S3   no forest; a SWAMP band x 114..123 across the whole field height,
 --        so the route has to cross 10 tiles of slow terrain, and 16 trees.
+--   M1   ahead vs behind ON THE MOVE: 8 trees (no farming) until the tank
+--        reaches x 115, then 2. One 2x2 clump behind it (111..112,
+--        123..124) and one a little farther ahead (118..119, 128..129).
+--        Measured: both clumps sit 2 rows off the route, so the pool farms
+--        them at 8 trees already, before the cut; with the knob on the
+--        cheaper ahead row clears the score floor sooner and the man is
+--        sent out earlier.
+--   M2A/M2B  S2A / S2B with the clump at x 117 / x 106 and the stock cut
+--        to 2 at x 112: a lone forest ahead / behind, decided on the move.
 -- S1/S2 start with 2 trees, so the farm rows are live from the first tick.
 -- The pool farms while trees are under its reserve (4), so one trip (+4
 -- trees) per drive is the normal count.
@@ -30,6 +39,10 @@
 -- forest at all (cands=0 the whole way), on every later one it does. Between trials the man is recalled (a
 -- scenario reset, not bot behaviour), the field is repainted and the base
 -- handed back to neutral.
+--
+-- PRODUCTION BRAIN. Without -brain-debug the server loads the stripped
+-- brains/GoalHunter/opt/ copy. Stage a freshly stripped opt/ (strip.sh)
+-- or the run measures whatever opt/ was last committed.
 --
 -- MEASURES, per trial, from the engine (game.tank / game.builder), in hook
 -- ticks (100 a second), logged as two "FWD trial" lines:
@@ -85,6 +98,18 @@ local SCENES = {
   end },
   S2A = { trees = 2, plant = function(g, T) clump(g, 109, 128, 2, 3, T) end },
   S2B = { trees = 2, plant = function(g, T) clump(g, 98, 128, 2, 3, T) end },
+  -- MOVING variants: 8 trees (over the reserve, so no farming) until the
+  -- tank first reaches column DROP_X, then 2 -- the farm decision is made
+  -- on the move, with a travel direction, not on the standing start.
+  -- M1: at the drop the tank is at x 115 with one clump BEHIND (111..112,
+  -- 123..124: ~146 deg, 3.6 tiles) and one AHEAD (118..119, 128..129:
+  -- ~35 deg, 4.3 tiles). Off: the nearer one behind; on: x1.5 vs x0.7.
+  M1 = { trees = 8, drop_x = 115, plant = function(g, T)
+    clump(g, 111, 123, 2, 2, T)
+    clump(g, 118, 128, 2, 2, T)
+  end },
+  M2A = { trees = 8, drop_x = 112, plant = function(g, T) clump(g, 117, 128, 2, 3, T) end },
+  M2B = { trees = 8, drop_x = 112, plant = function(g, T) clump(g, 106, 128, 2, 3, T) end },
   S3 = { trees = 16, plant = function(g, T)
     g.fill_rect(BAND[1], FIELD[2], BAND[2], FIELD[4], T.swamp)
   end },
@@ -180,6 +205,11 @@ local function track(g, tick, tk)
     if out then J.wait = J.wait + 1 end
   end
   J.pwx, J.pwy = tk.wx, tk.wy
+  local sc = scene()
+  if sc.drop_x and not J.dropped and not tk.dead and tk.mx >= sc.drop_x then
+    J.dropped = tick
+    g.set_stocks(P0, { trees = 2 })
+  end
   if tk.trees > J.ptrees then J.trees = J.trees + (tk.trees - J.ptrees) end
   J.ptrees = tk.trees
   J.pstate = st
