@@ -412,6 +412,79 @@ function M.farm_fwd_factor(state, info, now, fx, fy)
   return 1.0, deg, src
 end
 
+-- farm_block_fwd (fix 2026-12-08, Andrew's M1 report): discovery offers the
+-- NEAREST forest square of each wedge, and farm_fwd_factor gives every
+-- square inside the 45 deg cone the same x0.7, so in a forest block the
+-- nearer square always won, even when the next one along the travel
+-- direction was only a little further. M1 s1 t=1148: tank (109,126) going
+-- east; (111,124) trip 112 x 0.70 score 24 dispatched; (112,124) trip 144
+-- x 0.70 score 13, below_min_score. Now: each 8-neighbour forest square of
+-- a passing farm row whose centre is further along the travel direction
+-- (dot product with M.travel_dir, from the tank's position) is scored as
+-- its own row with one more x BUILDER_FORWARD_FARM_AHEAD on its tripcost
+-- (it is ahead of the row's square; no new number). The best of them that
+-- passes every gate and scores >= the row replaces the row: with the same
+-- danger, that is trip(alt) x 0.7 <= trip(row) (144 x 0.7 = 101 <= 112).
+-- Ties between neighbours: the higher score, then further along, then the
+-- scan order (dy, dx ascending). One step only (the alt's own neighbours
+-- are not asked). No travel direction, or the row rejected: nil.
+-- One FARM_BLK_FWD line per wedge each time its verdict changes.
+local BLK_EPS = 1e-9
+function M.farm_block_fwd(state, world, info, now, row, ctx)
+  if row.type ~= "farm" or row.reject or row.forced or not row.fwd_deg then return nil end
+  local dx, dy = M.travel_dir(state, info, now)
+  if not dx then return nil end
+  local twx, twy = info.tankx / 256, info.tanky / 256
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local function along(x, y) return (x + 0.5 - twx) * dx + (y + 0.5 - twy) * dy end
+  local p0 = along(row.mx, row.my)
+  local leash = row.leash or (C.BUILDER_POOL_LEASH or 8)
+  local best, best_p
+  local parts = {}
+  for oy = -1, 1 do
+    for ox = -1, 1 do
+      local fx, fy = row.mx + ox, row.my + oy
+      if (ox ~= 0 or oy ~= 0) and U.in_map(fx, fy)
+         and U.ttype(fx, fy) == C.T_FOREST then
+        local p = along(fx, fy)
+        if p > p0 + BLK_EPS then
+          local alt = { type = "farm", id = -(fy * 256 + fx), mx = fx, my = fy,
+                        dist = U.mdist(tmx, tmy, fx, fy), leash = leash,
+                        out_of_leash = (math.abs(fx - tmx) > leash
+                                        or math.abs(fy - tmy) > leash) or nil,
+                        wedge = row.wedge, trees_need = row.trees_need,
+                        blk_x = row.mx, blk_y = row.my }
+          M.score_row(state, world, info, now, alt, ctx)
+          parts[#parts + 1] = string.format("(%d,%d) along=%.2f trip=%s fwd=%.2f score=%.0f %s",
+            fx, fy, p, tostring(alt.trip), alt.fwd or 1, alt.score or 0,
+            alt.reject and ("reject=" .. alt.reject) or "ok")
+          if not alt.reject and alt.score >= row.score
+             and (not best or alt.score > best.score
+                  or (alt.score == best.score and p > best_p + BLK_EPS)) then
+            best, best_p = alt, p
+          end
+        end
+      end
+    end
+  end
+  if #parts > 0 then
+    -- Edge-triggered per wedge on the verdict (squares, trips, pick).
+    local key = string.format("%d,%d:%s:%s", row.mx, row.my, tostring(row.trip),
+      best and string.format("%d,%d,%s", best.mx, best.my, tostring(best.trip)) or "keep")
+    state._bp_blk_keys = state._bp_blk_keys or {}
+    local wk = row.wedge or "all"
+    if state._bp_blk_keys[wk] ~= key then
+      state._bp_blk_keys[wk] = key
+      print2(string.format(
+        "FARM_BLK_FWD t=%d dir=(%.2f,%.2f) row=(%d,%d) along=%.2f trip=%s fwd=%.2f score=%.0f | %s -> %s",
+        now, dx, dy, row.mx, row.my, p0, tostring(row.trip), row.fwd or 1, row.score or 0,
+        table.concat(parts, " | "),
+        best and string.format("pick (%d,%d)", best.mx, best.my) or "keep"))
+    end
+  end
+  return best
+end
+
 -- slow_build_pick: of the tank's tile (idx 0) and the next 2 route tiles
 -- (idx 1, 2), the FARTHEST slow-terrain tile (C.ROAD_BUILD_TERRAIN) the man
 -- can walk to and build on before the tank gets there:
@@ -1691,6 +1764,9 @@ function M.score_row(state, world, info, now, row, ctx)
   -- behind it more (M.farm_fwd_factor). row.fwd stays nil with the knob off.
   if row.type == "farm" and C.BUILDER_FORWARD_BIAS then
     row.fwd, row.fwd_deg, row.fwd_src = M.farm_fwd_factor(state, info, now, row.mx, row.my)
+    -- M.farm_block_fwd's square (row.blk_x/y = the row it steps from): one
+    -- more x BUILDER_FORWARD_FARM_AHEAD, the step being ahead of that row.
+    if row.blk_x then row.fwd = row.fwd * (C.BUILDER_FORWARD_FARM_AHEAD or 0.7) end
   end
   if trip then
     row.c_trip   = (C.BUILDER_POOL_TRIP_W or 0.5) * trip
@@ -2637,6 +2713,17 @@ function M.update(state, world, info, now)
     end
     M.score_row(state, world, info, now, row, rctx)
     if row.forced then M.apply_force_bonus(row) end
+  end
+  -- C.BUILDER_FORWARD_BIAS: in a forest block, the square further along the
+  -- travel direction (M.farm_block_fwd). Farm rows are scored with ctx. Only
+  -- while the man can be sent (no extra walks while he is out).
+  if C.BUILDER_FORWARD_BIAS and can_send then
+    for i, row in ipairs(rows) do
+      if row.type == "farm" then
+        local alt = M.farm_block_fwd(state, world, info, now, row, ctx)
+        if alt then rows[i] = alt end
+      end
+    end
   end
   -- The forced pill was not offered by discovery: it is missing less than
   -- BUILDER_POOL_TOPUP_MIN_MISSING. (Discovery reaches 2 x the repair leash,

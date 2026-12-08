@@ -203,6 +203,71 @@ do
   BP.lgm_trip = saved_trip
 end
 
+-- ── 2b. forest block: the square further along (M.farm_block_fwd) ───────
+-- Andrew's M1 report (s1 trial 2, t=1148): tank (109,126) driving east, no
+-- route, 2x2 forest (111..112, 123..124). (111,124) trip 112 was sent;
+-- (112,124) trip 144 is further east: 144 x 0.7 = 101 <= 112, so it wins.
+print("farm block")
+do
+  local saved_trip = BP.lgm_trip
+  local TRIPS = {}
+  BP.lgm_trip = function(_, _, mx, my) local t = TRIPS[my * 256 + mx]; return t and 46, t, nil end
+  TER = {}
+  for _, p in ipairs({ { 111, 123 }, { 112, 123 }, { 111, 124 }, { 112, 124 } }) do
+    TER[p[2] * 256 + p[1]] = C.T_FOREST
+  end
+  local W = { pills = {}, bases = {} }
+  local function setup(trips)
+    TRIPS = trips
+    local st = { tick = 1148, perc = { enemy_tanks = {} } }
+    BP.fwd_note(st, info_at(108, 126), 1144)
+    local inf = info_at(109, 126, { wx = 109 * 256 + 8, angle = 64, speed = 12, trees = 8 })
+    local row = { type = "farm", id = -(124 * 256 + 111), mx = 111, my = 124, dist = 4,
+                  leash = 8, wedge = "N", trees_need = 0 }
+    local ctx = { ok = true, reserve = 0 }
+    BP.score_row(st, W, inf, 1148, row, ctx)
+    return st, inf, row, ctx
+  end
+  local function K(x, y) return y * 256 + x end
+  LOG = {}
+  local st, inf, row, ctx = setup({ [K(111, 124)] = 112, [K(112, 124)] = 144,
+                                    [K(112, 123)] = 176 })
+  check("A: row (111,124) passes, fwd 0.7", not row.reject and row.fwd == 0.7, row.reject or row.fwd)
+  local alt = BP.farm_block_fwd(st, W, inf, 1148, row, ctx)
+  check("A: picks (112,124)", alt and alt.mx == 112 and alt.my == 124,
+        alt and string.format("(%d,%d)", alt.mx, alt.my) or "nil")
+  check("A: alt fwd 0.7 x 0.7", alt and near(alt.fwd, 0.49, 1e-9), alt and alt.fwd)
+  check("A: alt score >= row score", alt and alt.score >= row.score, alt and alt.score)
+  check("A: alt keeps the step-from square", alt and alt.blk_x == 111 and alt.blk_y == 124)
+  local ln = logged("^FARM_BLK_FWD t=1148 ")
+  check("A: FARM_BLK_FWD line, pick (112,124)",
+        ln and ln:find("row=(111,124)", 1, true) and ln:find("pick (112,124)", 1, true), ln)
+  check("A: (111,123) not asked (not further east)", ln and not ln:find("(111,123)", 1, true), ln)
+  -- B: the step costs more than the ahead factor gives back: 168 x 0.7 = 118 > 112.
+  st, inf, row, ctx = setup({ [K(111, 124)] = 112, [K(112, 124)] = 168, [K(112, 123)] = 200 })
+  check("B: too far -> keep the row (nil)", BP.farm_block_fwd(st, W, inf, 1148, row, ctx) == nil)
+  -- C: unreachable neighbours -> keep.
+  st, inf, row, ctx = setup({ [K(111, 124)] = 112 })
+  check("C: unreachable neighbours -> nil", BP.farm_block_fwd(st, W, inf, 1148, row, ctx) == nil)
+  -- D: no travel direction -> nil.
+  local sd = { tick = 1148, perc = { enemy_tanks = {} } }
+  local rd = { type = "farm", id = -1, mx = 111, my = 124, dist = 4, leash = 8, wedge = "N", trees_need = 0 }
+  local id = info_at(109, 126, { trees = 8 })
+  TRIPS = { [K(111, 124)] = 112, [K(112, 124)] = 144 }
+  BP.score_row(sd, W, id, 1148, rd, { ok = true, reserve = 0 })
+  check("D: stopped -> nil", BP.farm_block_fwd(sd, W, id, 1148, rd, { ok = true, reserve = 0 }) == nil)
+  -- E: knob off -> score_row ignores blk_x (no fwd at all).
+  C.BUILDER_FORWARD_BIAS = false
+  st, inf, row, ctx = setup({ [K(112, 124)] = 144 })
+  local ro = { type = "farm", id = -1, mx = 112, my = 124, dist = 5, leash = 8, wedge = "N",
+               trees_need = 0, blk_x = 111, blk_y = 124 }
+  BP.score_row(st, W, inf, 1148, ro, ctx)
+  check("E: knob off -> no fwd on a blk row", ro.fwd == nil, ro.fwd)
+  C.BUILDER_FORWARD_BIAS = true
+  TER = {}
+  BP.lgm_trip = saved_trip
+end
+
 -- ── 3. slow-terrain road ────────────────────────────────────────────────
 print("slow_build")
 do
