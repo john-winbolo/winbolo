@@ -51,6 +51,9 @@
 -- than E and within COVER_DEG of P->E. d_eff = d_min + COVER_TILES *
 -- min(n, COVER_MAX); L_max = max(MIN_TILES, SLOPE * (d_eff - GUN_TILES) +
 -- OFFSET), no limit at d_eff >= FREE_TILES. Refuse when L > L_max.
+-- C.BUILDER_TRIP_ALL_ENEMIES (Andrew, 2026-12-08): L_max for EVERY visible
+-- enemy (each its own P, d, n, d_eff) and the smallest counts; the log's
+-- d_min / n / d_eff / enemy are that strictest enemy's. Off = nearest only.
 -- Log (edge-triggered per site, as BUILDER_KEEPOUT):
 --   BUILDER_TRIP_LIMIT t= job= dest=(x,y) L= d_min= n= d_eff= L_max=
 --     enemy=pN -> refuse|ok   (ok only under BRAIN_DEBUG_MODE)
@@ -210,6 +213,61 @@ local function trip_lmax(d)
                   + (C.BUILDER_TRIP_OFFSET or 0.16))
 end
 
+-- The covering pills for enemy e at P = (px, py), d2 = |P->e|^2.
+local function cover_count(pills, e, px, py, d2)
+  local n = 0
+  local ex, ey = e.wx - px, e.wy - py
+  local cm = math.cos(math.rad(C.BUILDER_TRIP_COVER_DEG or 30))
+  local cm2 = cm * cm
+  for j = 1, #pills, 2 do
+    local ux, uy = pills[j] - px, pills[j + 1] - py
+    local u2 = ux * ux + uy * uy
+    if u2 < d2 then
+      if u2 == 0 then
+        n = n + 1
+      else
+        local dot = ux * ex + uy * ey
+        if dot > 0 and dot * dot >= cm2 * u2 * d2 then n = n + 1 end
+      end
+    end
+  end
+  return n
+end
+
+-- C.BUILDER_TRIP_ALL_ENEMIES (Andrew, 2026-12-08): L_max per enemy, the
+-- smallest wins (tie: the nearer enemy). Cover only raises L_max, so an
+-- enemy whose no-cover L_max is above the best so far is not counted, and
+-- in quick mode one whose no-cover L_max is already >= L (cannot refuse)
+-- is not counted either (n 0, as the nearest-only quick exit).
+local function trip_eval_all(list, pills, tx, ty, sx, sy, L2, L, quick)
+  local ct, cmax = C.BUILDER_TRIP_COVER_TILES or 3, C.BUILDER_TRIP_COVER_MAX or 2
+  local be, bd, bn, bdeff, blmax
+  for i = 1, #list do
+    local e = list[i]
+    local t = 0
+    if L2 > 0 then
+      t = ((e.wx - tx) * sx + (e.wy - ty) * sy) / L2
+      if t < 0 then t = 0 elseif t > 1 then t = 1 end
+    end
+    local px, py = tx + t * sx, ty + t * sy
+    local qx, qy = e.wx - px, e.wy - py
+    local d2 = qx * qx + qy * qy
+    local d = math.sqrt(d2)
+    local lmax = trip_lmax(d)
+    local n = 0
+    if lmax ~= math.huge and not (quick and L <= lmax) and not (blmax and lmax > blmax) then
+      n = cover_count(pills, e, px, py, d2)
+      lmax = trip_lmax(d + ct * math.min(n, cmax))
+    end
+    if not blmax or lmax < blmax or (lmax == blmax and d < bd) then
+      be, bd, bn, blmax = e, d, n, lmax
+      bdeff = d + ct * math.min(n, cmax)
+    end
+  end
+  if not be then return false, L end
+  return L > blmax, L, bd, bn, bdeff, blmax, be
+end
+
 -- The trip test for the walk (tx, ty) -> (dx, dy) (tiles, floats). Returns
 -- refuse, L, d_min, n, d_eff, L_max, enemy; enemy nil = none seen (allow).
 -- quick = the scan: cover is counted only when it could change the answer
@@ -218,6 +276,9 @@ local function trip_eval(list, pills, tx, ty, dx, dy, quick)
   local sx, sy = dx - tx, dy - ty
   local L2 = sx * sx + sy * sy
   local L = math.sqrt(L2)
+  if C.BUILDER_TRIP_ALL_ENEMIES then
+    return trip_eval_all(list, pills, tx, ty, sx, sy, L2, L, quick)
+  end
   local best, bd2, bpx, bpy
   for i = 1, #list do
     local e = list[i]
@@ -237,21 +298,7 @@ local function trip_eval(list, pills, tx, ty, dx, dy, quick)
   if quick and L <= l0 then return false, L, d_min, 0, d_min, l0, best end
   local n = 0
   if l0 ~= math.huge then
-    local ex, ey = best.wx - bpx, best.wy - bpy
-    local cm = math.cos(math.rad(C.BUILDER_TRIP_COVER_DEG or 30))
-    local cm2 = cm * cm
-    for j = 1, #pills, 2 do
-      local ux, uy = pills[j] - bpx, pills[j + 1] - bpy
-      local u2 = ux * ux + uy * uy
-      if u2 < bd2 then
-        if u2 == 0 then
-          n = n + 1
-        else
-          local dot = ux * ex + uy * ey
-          if dot > 0 and dot * dot >= cm2 * u2 * bd2 then n = n + 1 end
-        end
-      end
-    end
+    n = cover_count(pills, best, bpx, bpy, bd2)
   end
   local d_eff = d_min + (C.BUILDER_TRIP_COVER_TILES or 3) * math.min(n, C.BUILDER_TRIP_COVER_MAX or 2)
   local L_max = trip_lmax(d_eff)
