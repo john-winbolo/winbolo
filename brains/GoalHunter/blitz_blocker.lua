@@ -726,6 +726,27 @@ function M.update(state, world, info, goal, pmx, pmy, now)
   end
 end
 
+-- C.BLITZ_COVER_ONLY_AT_STANDOFF (Andrew 2026-12-08 (delegated decision,
+-- review)): attack.lua calls this on every blitz_wait tick (knob on only).
+-- goal._bbk_wait_from = the first tick of the current blitz_wait stay; a
+-- gap of more than WAIT_GAP ticks since the last blitz_wait tick (we left
+-- blitz_wait and came back) starts a new stay.
+local WAIT_GAP = 3
+function M.note_wait(goal, now)
+  local last = goal._bbk_wait_last
+  if not last or now < last or now - last > WAIT_GAP then
+    goal._bbk_wait_from = now
+  end
+  goal._bbk_wait_last = now
+end
+
+-- True when this blitz_wait stay began before tick now (we were parked at
+-- our setup point when GO came, not still driving in).
+function M.parked_before(goal, now)
+  return goal._bbk_wait_last == now and goal._bbk_wait_from ~= nil
+     and goal._bbk_wait_from < now
+end
+
 -- attack.lua commit_fire, at GO: our own blocker pill is up on its square.
 -- Then fire from cover instead of charging: drive onto our standoff behind
 -- the blocker and fire the aim picked off the square, through the PPT steps
@@ -740,6 +761,15 @@ function M.fire_from_cover(goal, world, now)
     return false
   end
   if not built_on(world, bk.mx, bk.my) then return false end
+  -- C.BLITZ_COVER_ONLY_AT_STANDOFF (Andrew 2026-12-08 (delegated decision,
+  -- review)): cover only when we were already parked in blitz_wait before
+  -- this tick (M.note_wait). A GO on our first blitz_wait tick is an early
+  -- GO en route: charge and fire while driving, as without the blocker.
+  if C.BLITZ_COVER_ONLY_AT_STANDOFF and not M.parked_before(goal, now) then
+    log({ _bbk_pn = bk.pn }, bk, now, "built", string.format("cover_skip_en_route wait_from=%s",
+      tostring(goal._bbk_wait_from)))
+    return false
+  end
   goal._is_ppt = true
   goal.aim_mx, goal.aim_my = goal.aim_wx / 256.0, goal.aim_wy / 256.0
   goal.substate = "in_range_position"
