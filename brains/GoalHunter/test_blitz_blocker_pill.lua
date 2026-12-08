@@ -604,7 +604,7 @@ do
     return n, bad
   end
   local n, bad = gated("attack.lua")
-  check("attack.lua: 8 calls, all gated", n == 8 and bad == 0, n .. "/" .. bad)
+  check("attack.lua: 9 calls, all gated", n == 9 and bad == 0, n .. "/" .. bad)
   n, bad = gated("init.lua")
   check("init.lua: 4 calls, all gated", n == 4 and bad == 0, n .. "/" .. bad)
 end
@@ -1094,6 +1094,250 @@ do
   -- Off a blitz: no join, seen set cleared.
   g2._blitz = nil
   check("off a blitz: nil", BB.new_member(s2, i2, 1001) == nil and s2._bbk_seen == nil)
+end
+
+-- ── 12. Waste fixes (2026-12-08, arena A take 1) ─────────────────────────
+print("12a. pick_square tests our aim as the commander's arbitration does")
+do
+  check("LOS margin on (HELM)", (C.BLITZ_SPOT_LOS_MARGIN or 0) > 0, C.BLITZ_SPOT_LOS_MARGIN)
+  local world0 = new_world()
+  local cands = BB.candidates(world0, PMX, PMY, SFX, SFY, math.floor(SFX), math.floor(SFY))
+  local base = BB.pick_square({ world = world0, pmx = PMX, pmy = PMY,
+    tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
+    setup_fx = SFX, setup_fy = SFY, wallset = {}, members = {}, cands = cands })
+  check("empty map: a square is picked", base ~= nil)
+  -- Find a live pill tile that the old plain 5-aim shell test lets through
+  -- for this square (no tile on the shell path) but the LOS margin fails
+  -- for every aim: the case the commander rejected after the man left.
+  local hit = nil
+  if base then
+    local k0 = base.my * 256 + base.mx
+    for by = PMY - 1, PMY + 8 do
+      for bx = PMX - 1, PMX + 8 do
+        local k = by * 256 + bx
+        if not hit and k ~= k0 and not (bx == PMX and by == PMY)
+           and not (bx == math.floor(SFX) and by == math.floor(SFY)) then
+          local w = new_world()
+          w.pills[77] = { mx = bx, my = by, health = 8, owner = "friendly" }
+          w.pill_at[k] = { { id = 77 } }
+          local ws = { [k0] = true }
+          local old = A._blitz_clear_aim(SFX, SFY, PMX, PMY, ws, w)
+          local new = BB._own_aim(SFX, SFY, PMX, PMY, ws, w, base.mx, base.my)
+          if old and not new then hit = { bx = bx, by = by, w = w } end
+        end
+      end
+    end
+  end
+  check("a pill the old test missed and the margin catches", hit ~= nil)
+  if hit then
+    local sq, _, rej = BB.pick_square({ world = hit.w, pmx = PMX, pmy = PMY,
+      tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
+      setup_fx = SFX, setup_fy = SFY, wallset = {}, members = {}, cands = cands, arb = true })
+    local r = nil
+    for _, e in ipairs(rej or {}) do if e.mx == base.mx and e.my == base.my then r = e.why end end
+    check("that square is rejected: own_aim_blocked", r == "own_aim_blocked", r)
+    -- Whatever square is picked now, the commander's arbitration (square
+    -- pending, our bbk square as own_k) accepts our spot. Same for the old
+    -- square: rejected, as in the arena (shot_blocked).
+    local SQ = require("squad")
+    if sq then
+      local k = sq.my * 256 + sq.mx
+      hit.w.pending_pill_at = { [k] = true }
+      check("picked square: commander's shot test passes",
+            SQ._blitz_spot_shot_blocked(hit.w, SFX, SFY, PMX, PMY, 1, 1, true, k) == false)
+    end
+    local k0 = base.my * 256 + base.mx
+    hit.w.pending_pill_at = { [k0] = true }
+    check("old square: commander rejects it",
+          SQ._blitz_spot_shot_blocked(hit.w, SFX, SFY, PMX, PMY, 1, 1, true, k0) == true)
+    hit.w.pending_pill_at = nil
+  end
+  -- Margin 0 (KEEL-like): the old 5-aim test, unchanged.
+  local saved = C.BLITZ_SPOT_LOS_MARGIN
+  C.BLITZ_SPOT_LOS_MARGIN = 0
+  if hit and base then
+    local ws = { [base.my * 256 + base.mx] = true }
+    local ax = BB._own_aim(SFX, SFY, PMX, PMY, ws, hit.w, base.mx, base.my)
+    check("margin 0: old test (aim found)", ax ~= nil)
+  end
+  C.BLITZ_SPOT_LOS_MARGIN = saved
+end
+
+print("12e. a soldier's square must not block the commander's GO gate")
+do
+  local world0 = new_world()
+  local cands = BB.candidates(world0, PMX, PMY, SFX, SFY, math.floor(SFX), math.floor(SFY))
+  local pcx, pcy = PMX + 0.5, PMY + 0.5
+  -- Walk the commander's standoff around the pill (radius 7.4, 2 degree
+  -- steps) until a soldier pick rejects a square only for the commander's
+  -- GO gate from its run-up ray (cmdr_go_p0).
+  local found = nil
+  for deg = 0, 358, 2 do
+    local r = math.rad(deg)
+    local cfx, cfy = pcx + math.cos(r) * 7.4, pcy + math.sin(r) * 7.4
+    local stfx, stfy = BB.setup_point(PMX, PMY, cfx, cfy)
+    local m = { pn = 0, cmdr = true, spot_fx = cfx, spot_fy = cfy, setup_fx = stfx, setup_fy = stfy }
+    local sq, _, rej = BB.pick_square({ world = world0, pmx = PMX, pmy = PMY,
+      tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
+      setup_fx = SFX, setup_fy = SFY, wallset = {}, members = { m }, cands = cands, arb = true })
+    for _, e in ipairs(rej or {}) do
+      if not found and e.why == "cmdr_go_p0" then found = { m = m, sq = sq, e = e, deg = deg } end
+    end
+    if found then break end
+  end
+  check("a commander bearing where a square is rejected: cmdr_go_p0", found ~= nil,
+        found and ("deg=" .. found.deg))
+  if found then
+    local m, e = found.m, found.e
+    -- The rejected square: the GO gate passes from some origin on the
+    -- commander's run-up ray without it and fails with it.
+    local spoiled = false
+    for _, t in ipairs({ 0, 0.5, 1 }) do
+      local ofx = m.spot_fx + (m.setup_fx - m.spot_fx) * t
+      local ofy = m.spot_fy + (m.setup_fy - m.spot_fy) * t
+      local k = e.my * 256 + e.mx
+      if BB._go_test(ofx, ofy, PMX, PMY, {}, world0, nil)
+         and not BB._go_test(ofx, ofy, PMX, PMY, { [k] = true }, world0, k) then spoiled = true end
+    end
+    check("rejected square spoils the commander's GO gate", spoiled)
+    if found.sq then
+      local k = found.sq.my * 256 + found.sq.mx
+      local ok = true
+      for _, t in ipairs({ 0, 0.5, 1 }) do
+        local ofx = m.spot_fx + (m.setup_fx - m.spot_fx) * t
+        local ofy = m.spot_fy + (m.setup_fy - m.spot_fy) * t
+        if BB._go_test(ofx, ofy, PMX, PMY, {}, world0, nil)
+           and not BB._go_test(ofx, ofy, PMX, PMY, { [k] = true }, world0, k) then ok = false end
+      end
+      check("picked square keeps the commander's GO gate open", ok)
+    end
+    -- The commander's own pick (arb nil) does not run this test.
+    local _, _, rej2 = BB.pick_square({ world = world0, pmx = PMX, pmy = PMY,
+      tank_fx = SFX, tank_fy = SFY, spot_fx = SFX, spot_fy = SFY,
+      setup_fx = SFX, setup_fy = SFY, wallset = {}, members = { m }, cands = cands })
+    local cmdr_rej = false
+    for _, x in ipairs(rej2 or {}) do if x.why == "cmdr_go_p0" then cmdr_rej = true end end
+    check("commander's own pick: no cmdr_go reject", not cmdr_rej)
+  end
+end
+
+print("12b. arbitration: own square left out of the margin AND the shell walk")
+do
+  local SQ = require("squad")
+  -- Soldier spot due east of the pill; its pending blocker (103,100) sits
+  -- on all 5 shell lines (the arena t=334-336 case: margin skipped it,
+  -- the shell walk did not, every aim failed, no reject line).
+  local K = 100 * 256 + 103
+  local w = new_world()
+  w.pending_pill_at = { [K] = true }
+  check("own_k: spot accepted",
+        SQ._blitz_spot_shot_blocked(w, 108.0, 100.5, PMX, PMY, 334, 1, true, K) == false)
+  check("no own_k: rejected (as before)",
+        SQ._blitz_spot_shot_blocked(w, 108.0, 100.5, PMX, PMY, 334, 1, true, nil) == true)
+  -- Another member's pending square on the line still blocks.
+  w.pending_pill_at[100 * 256 + 105] = true
+  check("own_k: another pending square still rejects",
+        SQ._blitz_spot_shot_blocked(w, 108.0, 100.5, PMX, PMY, 334, 1, true, K) == true)
+end
+
+print("12c. PP_HOLD_LGM does not hold a member whose man is out on its blocker")
+do
+  -- man_on_job: set by the build order, kept over a replan, cleared once
+  -- the man is back.
+  local state, goal, info = setup_take()
+  goal.substate = "approach"
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", pid = PID, start_tick = 999 }
+  info.carried_pills, info.trees = 1, 10
+  local cmd = BB.build_cmd(state, new_world(), info, 1000, nil)
+  check("order out: PBOX", cmd and cmd.action == BUILDMODE_PBOX)
+  check("order out: job flag set", goal._bbk_job_out == 1000, goal._bbk_job_out)
+  check("same tick, man in tank: not on job", BB.man_on_job(goal, info, 1000) == false)
+  check("flag kept (man leaves next tick)", goal._bbk_job_out == 1000)
+  info.man_status = C.LGM_MOVING
+  check("man out: on job", BB.man_on_job(goal, info, 1001) == true)
+  BB.on_replan(goal, 1002)
+  check("replan: still on job", BB.man_on_job(goal, info, 1003) == true)
+  info.man_status = C.LGM_INTANK
+  check("man back: not on job, flag cleared", BB.man_on_job(goal, info, 1100) == false
+        and goal._bbk_job_out == nil)
+  check("no flag: not on job", BB.man_on_job({}, info, 1100) == false)
+
+  -- attack.update_attack_substate in plan_position, man out walking.
+  A.advance_pill_eval_chunk = A.advance_pill_eval_chunk or function() return "in_progress" end
+  local function run(job, knob)
+    local K0 = C.BLITZ_BLOCKER_PILL
+    C.BLITZ_BLOCKER_PILL = knob
+    local DBG = _G.BRAIN_DEBUG_MODE
+    _G.BRAIN_DEBUG_MODE = true
+    AS.init()
+    BB.rx(0, nil)
+    AS.set_info(0, 1200, { goal = "attack_pill", target = tostring(PID), role = "c",
+                           sqst = "blitz", sub = "approach" })
+    local w = { pills = { [PID] = { mx = PMX, my = PMY, health = 15, owner = "hostile" } },
+                pill_at = {}, bases = {}, tanks = {}, base_at = {} }
+    local g = { kind = "attack_pill", target_id = PID, mx = PMX, my = PMY,
+                substate = "plan_position", _blitz = true, _bbk_job_out = job }
+    local st = { tick = 1200, phase = "mid", goal = g, squad_role = "s",
+                 squad_cmdr = 0, squad_blitz_target = PID, squad_blitz_accepted = 0,
+                 _pill_eval_cache = {}, _pill_eval_progress = {} }
+    local inf = { player_number = 1, armour = 40, shells = 40, carried_pills = 0,
+                  mines = 0, trees = 0, tankx = 108 * 256, tanky = 108 * 256,
+                  man_status = C.LGM_MOVING, objects = {}, gameinfo = {},
+                  direction = 0, tank_angle = 0, speed = 0 }
+    local ok, err = xpcall(function() return A.update_attack_substate(g, st, w, inf) end, debug.traceback)
+    _G.BRAIN_DEBUG_MODE = DBG
+    C.BLITZ_BLOCKER_PILL = K0
+    return g, ok, err
+  end
+  local g1, ok1, e1 = run(1100, true)
+  check("blocker job: no error", ok1, e1)
+  check("blocker job: no PP hold", g1._pp_hold_since == nil and g1._pp_hold_bbk_logged == true,
+        tostring(g1._pp_hold_since))
+  local g2, ok2, e2 = run(nil, true)
+  check("other job: no error", ok2, e2)
+  check("other job: PP hold (as before)", g2._pp_hold_since ~= nil)
+  local g3, ok3, e3 = run(1100, false)
+  check("knob off: no error", ok3, e3)
+  check("knob off: PP hold (as before)", g3._pp_hold_since ~= nil)
+end
+
+print("12d. a replan keeps a blocker whose build order is out")
+do
+  local K = 104 * 256 + 103
+  -- build: kept, followed to built in plan_position, cover + own square.
+  local state, goal, info = setup_take()
+  local world = new_world()
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "build", sent_tick = 990, out_tick = 991, pid = PID }
+  goal._bbk_ally_key = "1:96,103"
+  info.man_status = C.LGM_MOVING
+  BB.on_replan(goal, 1000)
+  check("build: record kept", goal._bbk and goal._bbk.phase == "build")
+  check("build: ally re-aim key reset", goal._bbk_ally_key == nil)
+  check("build: still broadcast 'b'", BB.tx_payload(state) == "5 103 104 b", BB.tx_payload(state))
+  check("build: own square for the GO margin", BB.own_square_key(goal) == K)
+  goal.substate = "plan_position"
+  local p = { id = 9, mx = 103, my = 104, owner = "friendly", health = 15 }
+  world.pills[9] = p
+  world.pill_at[K] = { { id = 9, pill = p } }
+  BB.pre_decide(state, world, info, 1010)
+  check("build: built in plan_position", goal._bbk.phase == "built", goal._bbk.phase)
+  check("build: our cover", goal._bbk_cover == true)
+  check("built: own square", BB.own_square_key(goal) == K)
+  -- start with the order out: kept, turns to build once the man is out.
+  local s2, g2, i2 = setup_take()
+  g2._bbk = { pn = 0, mx = 103, my = 104, phase = "start", sent_tick = 999, pid = PID }
+  BB.on_replan(g2, 1000)
+  check("start, order out: kept", g2._bbk and g2._bbk.phase == "start")
+  g2.substate = "plan_position"
+  i2.man_status = C.LGM_MOVING
+  BB.pre_decide(s2, new_world(), i2, 1001)
+  check("start, man out: build in plan_position", g2._bbk.phase == "build", g2._bbk.phase)
+  -- start not yet sent, plan, built: dropped as before.
+  for _, ph in ipairs({ "start", "plan", "built", "cancel" }) do
+    local g = { _bbk = { pn = 0, mx = 103, my = 104, phase = ph, pid = PID }, _bbk_cover = (ph == "built") or nil }
+    BB.on_replan(g, 1000)
+    check(ph .. " (no order out): dropped", g._bbk == nil and g._bbk_cover == nil)
+  end
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

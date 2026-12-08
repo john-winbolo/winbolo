@@ -4202,7 +4202,8 @@ local function reset_to_plan_position(state, goal)
   -- old spot (planned, building, built or cancelled) is cleared, so a fresh
   -- plan can start at the new standoff while we still carry a pill. A pill
   -- already built at the old spot stays where it is. The GO-hold budget
-  -- stays per take (blitz_blocker.on_replan).
+  -- stays per take (blitz_blocker.on_replan). Waste fix 2026-12-08: a
+  -- blocker whose build order is out (the man cannot be recalled) is kept.
   if C.BLITZ_BLOCKER_PILL then
     require("blitz_blocker").on_replan(goal, state.tick)
   end
@@ -7268,10 +7269,23 @@ local function update_attack_substate_body(goal, state, world, info)
   -- had the stranded flag set.
   local _pp_hold_stranded = C.ATTACK_PP_HOLD_SKIP_STRANDED
                             and state.lgm_stranded or false
+  -- C.BLITZ_BLOCKER_PILL (waste fix 2026-12-08, arena A take 1): a blitz
+  -- member whose man is out on its blocker job does not wait for him; the
+  -- tank goes and he walks back to it (blitz_blocker.man_on_job). The hold
+  -- held the tank ~490 ticks after a BRJ replan.
+  local _pp_hold_bbk = C.BLITZ_BLOCKER_PILL and goal._blitz
+                       and goal.substate == "plan_position"
+                       and require("blitz_blocker").man_on_job(goal, info, state.tick or 0)
+  if _pp_hold_bbk and BRAIN_DEBUG_MODE and not goal._pp_hold_bbk_logged then
+    goal._pp_hold_bbk_logged = true
+    print2(string.format("PP_HOLD_LGM t=%d pill=(%d,%d) skip why=bbk_man_out man_status=%d",
+      state.tick or 0, pmx, pmy, info.man_status or -1))
+  end
   if goal.substate == "plan_position"
      and not goal.scan_spots
      and not _hardline_candidate
      and not _pp_hold_stranded
+     and not _pp_hold_bbk
      -- A person's attack order past HUMAN_ATTACK_BLITZ_WAIT_MAX_S does not
      -- wait for the man: the tank goes and he walks back to it.
      and not goal._hcap_over

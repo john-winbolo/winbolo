@@ -12,6 +12,9 @@
 --     standoff) or drive line (live position -> setup), or when it leaves
 --     another member without a clear aim within C.SQUAD_BLITZ_AIM_TOL of its
 --     current aim (a re-aim to another corner or the centre is allowed).
+--     Our own aim with the square in place passes the commander's spot
+--     test (margin + shell, own_aim) so the spot is not rejected after the
+--     man leaves (waste fix 2026-12-08).
 --   Timing: ETA per member = straight distance / speed (measured speed while
 --     moving, else C.MAP_SPEED grass, wu per brain tick). Start when
 --     ETA_last <= man walk (C.MAN_SPEED by terrain) + C.LGM_BUILD_TIME.
@@ -20,7 +23,8 @@
 --     Andrew, option A), so the blocker is up about when we arrive. The
 --     engine lets the man leave a moving tank and walks him back to the
 --     tank wherever it is (lgm.c lgmNewPrimaryRequest / lgmReturn), and
---     approach does not wait for him. No extra margin: both ETAs are
+--     approach does not wait for him; nor does plan_position's PP_HOLD_LGM
+--     after a replan (M.man_on_job, waste fix 2026-12-08). No extra margin: both ETAs are
 --     straight lines (they run short), and the GO hold absorbs a late pill.
 --   Broadcast: "/info bbk <pill> <mx> <my> <st>", st p = planned, b =
 --     building, d = built. Allies re-aim around the square.
@@ -140,6 +144,64 @@ local function margin_ok(world, pmx, pmy, sfx, sfy, ax, ay, mx, my)
   return (SM.line_margin(ctx, sfx, sfy, ax, ay, margin))
 end
 
+-- Our own aim from (sfx,sfy) with square (mx,my) in place, or nil.
+-- C.BLITZ_SPOT_LOS_MARGIN > 0: spot_margin.clear_aim_margin, the commander's
+-- arbitration test (squad.blitz_spot_shot_blocked): its aim set, the margin
+-- against every other blocker and the shell test. The square is a pending
+-- pill in the shell walk (wallset ws holds it, plus the walls and ally
+-- squares). The margin leaves the square out, as the arbitration and our GO
+-- gate do: it sits next to our line by design, and counted there it fails
+-- nearly every square. Margin 0: attack's 5-aim shell test, as before.
+-- Returns the aim point in float tile coords.
+local function own_aim(sfx, sfy, pmx, pmy, ws, world, mx, my)
+  local margin = C.BLITZ_SPOT_LOS_MARGIN or 0
+  if margin <= 0 then
+    return require("attack")._blitz_clear_aim(sfx, sfy, pmx, pmy, ws, world)
+  end
+  local ctx = SM.new_ctx(world, pmx, pmy)
+  ctx.memo[my * 256 + mx] = false
+  local idx, awx, awy = SM.clear_aim_margin(math.floor(sfx * 256 + 0.5), math.floor(sfy * 256 + 0.5),
+    pmx, pmy, world, margin, { ctx = ctx, wallset = ws, quiet = true })
+  if not idx then return nil end
+  return awx / 256.0, awy / 256.0
+end
+M._own_aim = own_aim   -- unit tests
+
+-- The commander's GO gate (attack.lua: shot test on its aim, try_reaim over
+-- the other aims, then blitz_go_margin) passes from origin (ofx,ofy) when
+-- one aim passes both the shell walk (wallset ws) and the LOS margin. With
+-- sqk set, that square is a pill in the margin too (the commander's GO gate
+-- exempts only its own square, not a soldier's). Margin 0: the 5-aim shell
+-- test. true = the GO gate passes.
+local function go_test(ofx, ofy, pmx, pmy, ws, world, sqk)
+  local margin = C.BLITZ_SPOT_LOS_MARGIN or 0
+  if margin <= 0 then
+    return require("attack")._blitz_clear_aim(ofx, ofy, pmx, pmy, ws, world) ~= nil
+  end
+  local ctx = SM.new_ctx(world, pmx, pmy)
+  if sqk then ctx.memo[sqk] = "pill" end
+  return SM.clear_aim_margin(math.floor(ofx * 256 + 0.5), math.floor(ofy * 256 + 0.5),
+    pmx, pmy, world, margin, { ctx = ctx, wallset = ws, quiet = true }) ~= nil
+end
+M._go_test = go_test   -- unit tests
+
+-- Where the commander member m can stand when it runs its GO gate: it
+-- tests from its live tank, which waits on the run-up ray from its standoff
+-- out to its setup point (its exact approach point is not broadcast: arena
+-- A take 1 waited 1.1 tiles out, not 2.25). So: the standoff, the middle
+-- of the ray, the setup point, and its live position when stopped.
+local function cmdr_go_origins(m)
+  local pts = {}
+  if m.spot_fx and m.setup_fx then
+    for _, t in ipairs({ 0, 0.5, 1 }) do
+      pts[#pts + 1] = { m.spot_fx + (m.setup_fx - m.spot_fx) * t,
+                        m.spot_fy + (m.setup_fy - m.spot_fy) * t }
+    end
+  end
+  if m.pos_fx and (m.speed or 0) <= STOP_SPEED then pts[#pts + 1] = { m.pos_fx, m.pos_fy } end
+  return pts
+end
+
 local function copy_set(s)
   local t = {}
   if s then for k, v in pairs(s) do t[k] = v end end
@@ -198,6 +260,24 @@ function M.pick_square(ctx)
     if a.my ~= b.my then return a.my < b.my end
     return a.mx < b.mx
   end)
+  -- Waste fix 2026-12-08 (arena A take 1): a soldier's square must not
+  -- block the commander's GO gate. Per commander origin, the GO result
+  -- without any new square, once. Only an origin that passes now can be
+  -- spoiled by a square.
+  local cmdr_go = nil
+  if ctx.arb then
+    for _, m in ipairs(ctx.members or {}) do
+      if m.cmdr then
+        cmdr_go = { m = m, pts = {} }
+        for _, pt in ipairs(cmdr_go_origins(m)) do
+          if go_test(pt[1], pt[2], pmx, pmy, base, world, nil) then
+            cmdr_go.pts[#cmdr_go.pts + 1] = pt
+          end
+        end
+        break
+      end
+    end
+  end
   local rejects = {}
   for _, c in ipairs(list) do
     local why = nil
@@ -223,7 +303,20 @@ function M.pick_square(ctx)
     if not why then
       ws = copy_set(base); ws[k] = true
       -- Our own clear aim with the square in place (corner aims allowed).
-      local ax, ay = clear_aim(ctx.spot_fx, ctx.spot_fy, pmx, pmy, ws, world)
+      -- Waste fix 2026-12-08 (arena A take 1, t=332): with the LOS margin
+      -- on, the same test the commander's arbitration runs on our spot
+      -- (spot_margin.clear_aim_margin: margin + shell test), with the square
+      -- read as a pending pill. The plain 5-aim test passed (139,126) and
+      -- the commander rejected the spot (shot_blocked) as the man left.
+      -- Only for a soldier (ctx.arb): the commander's spot is not
+      -- arbitrated, and its fire from cover skips the GO margin (arena A
+      -- take 4: this test on the commander lost a 769-tick cover take).
+      local ax, ay
+      if ctx.arb then
+        ax, ay = own_aim(ctx.spot_fx, ctx.spot_fy, pmx, pmy, ws, world, c.mx, c.my)
+      else
+        ax, ay = clear_aim(ctx.spot_fx, ctx.spot_fy, pmx, pmy, ws, world)
+      end
       if not ax then
         why = "own_aim_blocked"
       else
@@ -242,6 +335,13 @@ function M.pick_square(ctx)
           if not margin_ok(world, pmx, pmy, m.spot_fx, m.spot_fy, ax, ay, c.mx, c.my) then
             why = "ally_margin_p" .. tostring(m.pn); break
           end
+        end
+      end
+    end
+    if not why and cmdr_go then
+      for _, pt in ipairs(cmdr_go.pts) do
+        if not go_test(pt[1], pt[2], pmx, pmy, ws, world, k) then
+          why = "cmdr_go_p" .. tostring(cmdr_go.m.pn); break
         end
       end
     end
@@ -290,7 +390,7 @@ function M.members(state, info, now, pid, pmx, pmy)
       local member = (pn == cmdr) or (h.role == "s" and tonumber(h.cmdr or "") == cmdr
                                       and h.sqst ~= "nego")
       if not is_dead and on_take and member then
-        local m = { pn = pn, bd = tonumber(h.bd or ""), bbk = rx[pn] }
+        local m = { pn = pn, bd = tonumber(h.bd or ""), bbk = rx[pn], cmdr = (pn == cmdr) or nil }
         local sfx, sfy = squad.parse_bes(h.bes, pmx, pmy)
         if sfx then
           m.spot_fx, m.spot_fy = sfx, sfy
@@ -575,7 +675,8 @@ function M.update(state, world, info, goal, pmx, pmy, now)
       world = world, pmx = pmx, pmy = pmy, tank_fx = tank_fx, tank_fy = tank_fy,
       spot_fx = goal.standoff_fx, spot_fy = goal.standoff_fy,
       setup_fx = setup_fx, setup_fy = setup_fy,
-      wallset = ws, members = members, cands = cands })
+      wallset = ws, members = members, cands = cands,
+      arb = state.squad_role ~= "c" and not goal._blitz_cmdr })
     bk = bk or { pn = info.player_number }
     goal._bbk = bk
     bk.key, bk.pick_tick, bk.pid = key, now, pid
@@ -658,6 +759,15 @@ end
 function M.pre_decide(state, world, info, now)
   local g = state.goal
   local bk = g and g.kind == "attack_pill" and g._blitz and g._bbk
+  -- Waste fix 2026-12-08: a start whose order went out, kept over a replan
+  -- (M.on_replan), turns to build here too: M.update does not run in
+  -- plan_position.
+  if bk and bk.phase == "start" and bk.sent_tick and info
+     and info.man_status ~= C.LGM_INTANK and info.man_status ~= C.LGM_DEAD then
+    bk.phase = "build"
+    bk.out_tick = now
+    log(state, bk, now, "wait", "building")
+  end
   if bk and bk.phase == "build" and world and info then
     M.follow_build(state, world, info, g, now)
   end
@@ -728,6 +838,7 @@ function M.build_cmd(state, world, info, now, build_cmd)
         end
       end
       bk.sent_tick = now
+      g._bbk_job_out = now   -- M.man_on_job; kept over a replan
       return { x = bk.mx, y = bk.my, action = BUILDMODE_PBOX }
     end
     log(state, bk, now, "wait", (info.man_status ~= C.LGM_INTANK) and "man_out"
@@ -849,8 +960,20 @@ end
 -- _bbk_hold_since and _bbk_hold_over are kept, so a second blocker never
 -- adds a second C.BLITZ_BLOCKER_TIMEOUT_TICKS hold (hold_left reads the
 -- time already held, 0 once the hold is over).
+-- Waste fix 2026-12-08 (arena A take 1, t=336): a record whose build order
+-- is out (build, or start with sent_tick) is KEPT. The brain cannot recall
+-- the man, so the pill goes up anyway; dropped, it went up unknown to us
+-- (no bbk broadcast, no cover, our new spot rejected on it). Kept, it is
+-- followed to built (pre_decide / follow_build) and stays our cover and our
+-- own square for the GO margin and the commander's test. A start not yet
+-- sent (no pill coming) is dropped as before.
 function M.on_replan(goal, now)
   local bk = goal._bbk
+  if bk and bk.mx and (bk.phase == "build" or (bk.phase == "start" and bk.sent_tick)) then
+    log({ _bbk_pn = bk.pn }, bk, now or 0, "wait", "replan keep " .. bk.phase)
+    goal._bbk_ally_key = nil
+    return
+  end
   if bk and bk.mx and (bk.phase == "build" or bk.phase == "built") then
     -- Arena fix 2026-12-08 (bug 2): log it, so a pill that goes up after
     -- the replan is not left unexplained.
@@ -859,6 +982,25 @@ function M.on_replan(goal, now)
   goal._bbk          = nil
   goal._bbk_cover    = nil
   goal._bbk_ally_key = nil
+end
+
+-- attack.lua PP_HOLD_LGM (waste fix 2026-12-08, arena A take 1): true while
+-- our man is out on this take's blocker job (the build order went out, he
+-- has not come back). plan_position then does not wait for him: the tank
+-- goes and the engine walks him back to it (see the header). The hold held
+-- the tank ~490 ticks after a replan. goal._bbk_job_out (the order tick)
+-- lives on the goal, not the record, so a replan does not lose it. It
+-- clears once the man is back in the tank (or dead), 2 ticks after the
+-- order at the earliest (the man leaves the tick after it).
+function M.man_on_job(goal, info, now)
+  local t = goal and goal._bbk_job_out
+  if not t then return false end
+  local ms = info and info.man_status
+  if ms == C.LGM_INTANK or ms == C.LGM_DEAD then
+    if (now or 0) - t > 2 then goal._bbk_job_out = nil end
+    return false
+  end
+  return true
 end
 
 -- attack.lua blitz_go_margin: the packed key of our own blocker square

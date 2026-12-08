@@ -878,6 +878,12 @@ local _ARB_AIM_Y = { 128, 1, 1, 254, 254 }
 -- own_k (C.BLITZ_BLOCKER_PILL, arena fix 2026-12-08): the packed square of
 -- that soldier's own blocker pill, left out of the LOS margin (as the GO
 -- gate leaves out our own); nil = every blocker counts, as before.
+-- Waste fix 2026-12-08 (arena A take 1, t=334-336): the square is left out
+-- of the shell walk too (skip_key). Only the margin skipped it, so every
+-- aim failed the shell test on the soldier's pending pill and the spot was
+-- rejected with no reject line. The soldier picked its aim with that square
+-- as a block (blitz_blocker.pick_square), so its own aim does not need it.
+-- A shell-only reject with own_k now prints BLITZ_SPOT_SHELL_REJECT.
 local function blitz_spot_shot_blocked(world, sfx, sfy, pmx, pmy, now, pn, quiet, own_k)
   local ox = math.floor(sfx * 256 + 0.5)
   local oy = math.floor(sfy * 256 + 0.5)
@@ -890,7 +896,8 @@ local function blitz_spot_shot_blocked(world, sfx, sfy, pmx, pmy, now, pn, quiet
       ctx.memo[own_k] = false
     end
     local idx = SM.clear_aim_margin(ox, oy, pmx, pmy, world, margin,
-      { site = "arb_p" .. tostring(pn), tick = now, spot_fx = sfx, spot_fy = sfy, quiet = quiet, ctx = ctx })
+      { site = "arb_p" .. tostring(pn), tick = now, spot_fx = sfx, spot_fy = sfy, quiet = quiet, ctx = ctx,
+        skip_key = own_k, log_shell = own_k ~= nil })
     return idx == nil
   end
   -- Clear if ANY aim point (pill center or a corner) has an unobstructed shell
