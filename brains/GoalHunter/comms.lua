@@ -235,6 +235,15 @@ function M.process_message(sender, text, tick, state)
     print2(string.format("BLITZ_RX bwl from p%s payload=%s t=%d", tostring(sender), tostring(text:match("^/info bwl (.+)$")), tick))
     return
   end
+  -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): an ally's blitz blocker pill
+  -- square ("<pill> <mx> <my> <st>"); empty clears. Knob off = not read.
+  if text:sub(1, 9) == "/info bbk" and (#text == 9 or text:sub(10, 10) == " ")
+     and require("constants").BLITZ_BLOCKER_PILL then
+    local pl = text:match("^/info bbk (.+)$")
+    if state then ally_state.set_handshake(sender, tick, "bbk", pl) end
+    print2(string.format("BLITZ_RX bbk from p%s payload=%s t=%d", tostring(sender), tostring(pl), tick))
+    return
+  end
 
   -- ── Reposition VOTE protocol (one-shot events, stashed on state) ──────────
   -- rvo: a bot OPENS a vote to move pill <pid> at (<mx>,<my>) with desirability

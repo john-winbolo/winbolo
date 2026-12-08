@@ -10626,6 +10626,12 @@ function Brain.think(info)
       build_cmd = nil
     end
   end
+  -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): a blitz member's blocker pill
+  -- goes out here when it is due, and while it is planned another drop of
+  -- that one pill is held back (blitz_blocker.lua).
+  if C.BLITZ_BLOCKER_PILL then
+    build_cmd = require("blitz_blocker").build_cmd(state, world, info, now, build_cmd)
+  end
   -- Repair-pill completion: the builder dispatched the LGM onto a
   -- friendly damaged pill (engine auto-repairs on arrival). Clear the
   -- goal so this tick's downstream goal-tracking and next tick's
@@ -12175,6 +12181,23 @@ function Brain.think(info)
           state._last_bwl_sent = _bwl
           state._last_bwl_tick = now
           print2(string.format("BLITZ_TX bwl t=%d %s", now, msg))
+        end
+      end
+    end
+
+    -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): our blocker pill square
+    -- (bbk "<pill> <mx> <my> <st>", st p/b/d), same shape as bwl: on change
+    -- + slow heartbeat; empty payload clears it on receivers.
+    if C.BLITZ_BLOCKER_PILL then
+      local _bbk = require("blitz_blocker").tx_payload(state)
+      if _bbk ~= state._last_bbk_sent
+         or (_bbk and (now - (state._last_bbk_tick or -100000)) >= 300) then
+        local msg = _bbk and ("/info bbk " .. _bbk)
+                    or (state._last_bbk_sent and "/info bbk")
+        if msg and try_send(msg, 0) then
+          state._last_bbk_sent = _bbk
+          state._last_bbk_tick = now
+          print2(string.format("BLITZ_TX bbk t=%d %s", now, msg))
         end
       end
     end
