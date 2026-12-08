@@ -112,7 +112,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - Echo cancellation, noise suppression and automatic gain control on captured voice. Desktop client only — the browser gets these from getUserMedia.
 
 ### curl (Windows only; Linux/macOS use system libcurl)
-- Version: 8.12.1
+- Version: 8.23.0
 - License: MIT
 - https://github.com/curl/curl
 

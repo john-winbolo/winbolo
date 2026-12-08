@@ -202,7 +202,7 @@ if(WIN32)
     FetchContent_Declare(
         curl
         GIT_REPOSITORY https://github.com/curl/curl.git
-        GIT_TAG        curl-8_12_1
+        GIT_TAG        curl-8_23_0
         GIT_SHALLOW    TRUE
         SYSTEM
         EXCLUDE_FROM_ALL
