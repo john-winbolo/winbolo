@@ -9545,6 +9545,23 @@ M.HUMAN_DECOY_REPICK_MAX    = 1      -- keel 0
 M.HUMAN_DECOY_REPICK_SELF_GATE  = true
 -- Andrew Dec 8 2026: 5 tiles.
 M.HUMAN_DECOY_REPICK_SELF_RANGE = 5
+-- No blitz without a safe standoff (Andrew Dec 8 2026, g06 case:
+-- I:/dh_oil50_20261208_1702/g06 bot1 t=3930, blitz commander on pill #2:
+-- the decoy re-pick left 4 spots and the winner (135,113) was in enemy
+-- ground; enemy tank #3 was later seen at (143,115) and bot 1 was shot up).
+-- true => at the commander's plan_position pick (the first pick and the
+-- human-decoy / ally re-pick), a candidate spot is UNSAFE when (A or C)
+-- and B:  A = a live pill other than the target that is not ours (hostile
+-- or neutral) has the spot in PILL_FIRE_RANGE;  B = enemy ground (the
+-- pick's influence term "infl" > 0);  C = an enemy tank we see is within
+-- BLITZ_REJECT_ENEMY_TANK_RANGE tiles.  Every candidate unsafe: the
+-- commander clears the take (the call closes, soldiers leave), the pill is
+-- held off the pool for PP_BLACKLIST_TICKS, and pick_goal re-plans.  One
+-- safe candidate: the pick is as before.  Not after GO.  Log lines
+-- BLITZ_SPOT_UNSAFE and BLITZ_REJECT_NO_SAFE_SPOT.  false = as before.
+-- MAST and KEEL false.
+M.BLITZ_REJECT_NO_SAFE_SPOT     = true
+M.BLITZ_REJECT_ENEMY_TANK_RANGE = 8   -- Andrew Dec 8 2026: 8 tiles
 -- 2026-10-14 (Andrew, PR #510 review item 3): THE STANDOFF IS NEVER ON AN
 -- ALLY.  Every standoff pick (pill takes: pick_standoff, the blitz spot pick,
 -- plan_position; tank attacks: evaluate_tank_standoff), decoy or not:
@@ -10151,6 +10168,9 @@ M.PRESETS = {
     -- 2026-12-08 (Andrew): re-pick at any distance
     -- (HUMAN_DECOY_REPICK_SELF_GATE comment).
     HUMAN_DECOY_REPICK_SELF_GATE = false,
+    -- 2026-12-08 (Andrew): blitz with any spot
+    -- (BLITZ_REJECT_NO_SAFE_SPOT comment).
+    BLITZ_REJECT_NO_SAFE_SPOT = false,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
@@ -11501,6 +11521,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 re-picked at any
   -- distance (HUMAN_DECOY_REPICK_SELF_GATE comment).
   HUMAN_DECOY_REPICK_SELF_GATE      = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 blitzed from any spot
+  -- (BLITZ_REJECT_NO_SAFE_SPOT comment).
+  BLITZ_REJECT_NO_SAFE_SPOT         = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 spaced 2 tiles from
   -- a human or ally (HUMAN_DECOY_MIN_TILES comment).
   HUMAN_DECOY_MIN_TILES             = 2,
