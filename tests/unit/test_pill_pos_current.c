@@ -224,11 +224,32 @@ int run_pill_pos_current_duplicate_square(void) {
     UT_ASSERT_MSG(pillsGetPillNum(&pb, sx, sy, FALSE, FALSE) == 2,
                   "the stale entry must not mask the live pill, got %u",
                   pillsGetPillNum(&pb, sx, sy, FALSE, FALSE));
-    UT_ASSERT_MSG(pillsGetViewPillNum(&pb, sx, sy, FALSE, FALSE) == 1,
-                  "the camera takes the first entry on the square, got %u",
+    UT_ASSERT_MSG(pillsGetViewPillNum(&pb, sx, sy, FALSE, FALSE) == 2,
+                  "the view should number the square for the confirmed pill, "
+                  "the one a tank runs into, got %u",
                   pillsGetViewPillNum(&pb, sx, sy, FALSE, FALSE));
     UT_ASSERT_MSG(pillsViewExistPos(&pb, sx, sy) == TRUE,
                   "the view should see a pill on a square holding both");
+    {
+        /* And draw it: a dead pill remembered there must not be the picture
+         * on a square a live one is confirmed on. */
+        ClientSim *cs = clientSimAlloc();
+        GameSim *gs;
+        BYTE dead;
+        BYTE live;
+
+        UT_ASSERT_MSG(cs != NULL, "clientSimAlloc returned NULL");
+        gs = clientSimGetGameSim(cs);
+        live = pillsGetScreenHealth(gs, &pb, sx, sy, gs->viewPlayer);
+        pills.item[0].armour = 0;
+        dead = pillsGetScreenHealth(gs, &pb, sx, sy, gs->viewPlayer);
+        pills.item[0].armour = PILLS_MAX_ARMOUR;
+        clientSimDestroy(cs);
+        UT_ASSERT_MSG(dead == live,
+                      "the square drew tile %u, the dead pill remembered "
+                      "there, not the confirmed one's %u", (unsigned)dead,
+                      (unsigned)live);
+    }
 
     /* The dead-pill lookup answers for the live one only. */
     pills.item[0].armour = 0;
@@ -256,6 +277,17 @@ int run_pill_pos_current_duplicate_square(void) {
                   "two stale pills should leave the square clear for movement");
     UT_ASSERT_MSG(pillsViewExistPos(&pb, sx, sy) == TRUE,
                   "two stale pills should still draw one");
+
+    /* A pill known to have left the square, first in item[], and a live one
+     * standing there: the number the view draws is the live pill's, as the
+     * sprite is. */
+    pc_make_pills(&pills, 2);
+    pills.item[0].x = sx; pills.item[0].y = sy;
+    pills.item[1].x = sx; pills.item[1].y = sy;
+    pillsSetPosState(&pb, 0, PILL_SQUARE_MOVED);
+    UT_ASSERT_MSG(pillsGetViewPillNum(&pb, sx, sy, FALSE, FALSE) == 2,
+                  "the view numbered the square for the pill that left it, "
+                  "got %u", pillsGetViewPillNum(&pb, sx, sy, FALSE, FALSE));
 
     return 0;
 }
@@ -416,21 +448,21 @@ int run_pill_pos_current_moved_state(void) {
     BYTE py = pills.item[0].y;
 
     /* An update carrying the square says where the pill is. */
-    pillsUpdatePosState(&pb, 0, true, false);
+    pillsUpdatePosState(&pb, 0, true, false, false);
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_CONFIRMED,
                   "the bit set should confirm the square, got %u",
                   pillsGetPosState(&pb, 0));
 
     /* Without it, on a pill that is not in a tank, the square is the one we
      * were last given and the pill cannot have left it. */
-    pillsUpdatePosState(&pb, 0, false, false);
+    pillsUpdatePosState(&pb, 0, false, false, false);
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_REMEMBERED,
                   "the bit clear on a pill nobody has touched should leave the "
                   "square remembered, got %u", pillsGetPosState(&pb, 0));
 
     /* Into a tank: still remembered — the square is where it was picked up
      * from, and a pill in a tank draws nowhere anyway. */
-    pillsUpdatePosState(&pb, 0, false, true);
+    pillsUpdatePosState(&pb, 0, false, false, true);
     pills.item[0].inTank = TRUE;
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_REMEMBERED,
                   "going into a tank should not move the state on, got %u",
@@ -438,19 +470,46 @@ int run_pill_pos_current_moved_state(void) {
     UT_ASSERT_MSG(pillsViewExistPos(&pb, px, py) == FALSE,
                   "a pill in a tank should not draw at its old square");
 
-    /* And out again with no square: what we hold means nothing now. */
-    pillsUpdatePosState(&pb, 0, false, false);
+    /* Out again on the map with neither bit: the server is saying it is on
+     * the square sent, and it is drawn there at once. This is the first thing
+     * a client hears when the update that confirmed the drop was lost and it
+     * has since driven out of sight; reading the pill as gone because it was
+     * last seen carried would hide it until a second update came. */
+    pillsUpdatePosState(&pb, 0, false, false, false);
+    pills.item[0].inTank = FALSE;
+    UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_REMEMBERED,
+                  "coming out of a tank with neither bit should leave the "
+                  "square remembered, got %u", pillsGetPosState(&pb, 0));
+    UT_ASSERT_MSG(pillsViewExistPos(&pb, px, py) == TRUE,
+                  "a pill sent on the map with neither bit should draw at the "
+                  "square sent, though it was last seen in a tank");
+
+    /* Into a tank and out again marked as having left, which is how a drop
+     * out of our sight arrives: what we hold means nothing now. */
+    pillsUpdatePosState(&pb, 0, false, false, true);
+    pills.item[0].inTank = TRUE;
+    pillsUpdatePosState(&pb, 0, false, true, false);
     pills.item[0].inTank = FALSE;
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_MOVED,
-                  "coming out of a tank with the bit clear should mark the "
-                  "square moved, got %u", pillsGetPosState(&pb, 0));
+                  "coming out of a tank marked left should mark the square "
+                  "moved, got %u", pillsGetPosState(&pb, 0));
 
-    /* Further unconfirmed updates leave it there — this is what stops the pill
-     * being drawn back at the square it was taken from. */
-    pillsUpdatePosState(&pb, 0, false, false);
+    /* Further updates marked as having left, which is how the server sends a
+     * pill put down out of sight until it is seen again, leave it there — this
+     * is what stops the pill being drawn back at the square it was taken
+     * from. So does one that finds it in a tank again, which says nothing
+     * about the square. */
+    pillsUpdatePosState(&pb, 0, false, true, false);
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_MOVED,
-                  "an unconfirmed update must not downgrade a moved square, "
+                  "an update marked left must not downgrade a moved square, "
                   "got %u", pillsGetPosState(&pb, 0));
+    pillsUpdatePosState(&pb, 0, false, false, true);
+    pills.item[0].inTank = TRUE;
+    UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_MOVED,
+                  "an update for a carried pill must not downgrade a moved "
+                  "square, got %u", pillsGetPosState(&pb, 0));
+    pillsUpdatePosState(&pb, 0, false, true, false);
+    pills.item[0].inTank = FALSE;
     UT_ASSERT_MSG(pillsIsPosStale(&pb, 0) == TRUE,
                   "a moved square is not one we have been told is current");
 
@@ -469,7 +528,7 @@ int run_pill_pos_current_moved_state(void) {
 
     /* The true square arriving clears the moved state outright. */
     pillsSetPosState(&pb, 0, PILL_SQUARE_MOVED);
-    pillsUpdatePosState(&pb, 0, true, false);
+    pillsUpdatePosState(&pb, 0, true, false, false);
     pills.item[0].x = (BYTE)(px + 5);
     UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_CONFIRMED,
                   "the bit set should clear a moved square, got %u",
@@ -480,8 +539,62 @@ int run_pill_pos_current_moved_state(void) {
     UT_ASSERT_MSG(pillsViewExistPos(&pb, px, py) == FALSE,
                   "the square the pill left should be clear");
 
+    /* The server saying the pill has left the square we hold does the same as
+     * watching it go, for a client that never saw it in a tank: the state a
+     * late joiner is in. */
+    pc_make_pills(&pills, 1);
+    pillsUpdatePosState(&pb, 0, false, false, false);
+    UT_ASSERT_MSG(pillsViewExistPos(&pb, px, py) == TRUE,
+                  "a remembered pill should draw before it is reported left");
+    pillsUpdatePosState(&pb, 0, false, true, false);
+    UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_MOVED,
+                  "the left bit should mark the square moved, got %u",
+                  pillsGetPosState(&pb, 0));
+    UT_ASSERT_MSG(pillsViewExistPos(&pb, px, py) == FALSE,
+                  "a pill reported left must not draw at the square we hold");
+    /* An update for the pill on the map with neither bit brings it back: the
+     * server sets the left bit whenever the square is in doubt, so its absence
+     * says the pill is on the square sent. This is what recovers a client
+     * whose confirming update was lost — the server has that square down as
+     * delivered and sends it unmarked from then on. */
+    pillsUpdatePosState(&pb, 0, false, false, false);
+    UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_REMEMBERED,
+                  "an update on the map with neither bit should bring a moved "
+                  "pill back as remembered, got %u", pillsGetPosState(&pb, 0));
+    UT_ASSERT_MSG(pillsViewExistPos(&pb, px, py) == TRUE,
+                  "a pill the server no longer reports as left should draw at "
+                  "the square sent");
+    pillsUpdatePosState(&pb, 0, false, true, false);
+    pillsUpdatePosState(&pb, 0, true, false, false);
+    UT_ASSERT_MSG(pillsGetPosState(&pb, 0) == PILL_SQUARE_CONFIRMED,
+                  "a confirmed square should clear a reported move, got %u",
+                  pillsGetPosState(&pb, 0));
+
+    /* Two records on one square: a dead pill that has left it, and a live one
+     * confirmed there since. The armour asked for by square is the live
+     * pill's — the collision test asks it of a square it has just been told
+     * is solid, and the dead pill's answer let a tank drive through. A pill
+     * only remembered there does not win over the confirmed one either. */
+    pc_make_pills(&pills, 2);
+    pills.item[1].x = px;
+    pills.item[1].y = py;
+    pills.item[0].armour = 0;
+    pillsSetPosState(&pb, 0, PILL_SQUARE_MOVED);
+    UT_ASSERT_MSG(pillsExistPos(&pb, px, py) == TRUE,
+                  "the confirmed pill should be solid on the shared square");
+    UT_ASSERT_MSG(pillsGetArmourPos(&pb, px, py) == PILLS_MAX_ARMOUR,
+                  "the armour on the square came back as %u, the pill that "
+                  "left it, not the one standing there",
+                  (unsigned)pillsGetArmourPos(&pb, px, py));
+    pillsSetPosState(&pb, 0, PILL_SQUARE_REMEMBERED);
+    UT_ASSERT_MSG(pillsGetArmourPos(&pb, px, py) == PILLS_MAX_ARMOUR,
+                  "the armour on the square came back as %u, the remembered "
+                  "pill's, not the confirmed one's",
+                  (unsigned)pillsGetArmourPos(&pb, px, py));
+    pc_make_pills(&pills, 1);
+
     /* Out-of-range indexes are refused by both new calls. */
-    pillsUpdatePosState(&pb, MAX_PILLS, false, false);
+    pillsUpdatePosState(&pb, MAX_PILLS, false, false, false);
     UT_ASSERT_MSG(pillsGetPosState(&pb, MAX_PILLS) == PILL_SQUARE_CONFIRMED,
                   "an index past MAX_PILLS should answer confirmed");
 
@@ -548,8 +661,10 @@ int run_pill_pos_current_carry_cycle(void) {
                   "the pill is still in a tank and must not draw");
 
     /* The carrier drops it somewhere we cannot see: inTank goes false with no
-     * square. This is the step the reported ghost came out of. */
+     * square, marked as having left the one we hold. This is the step the
+     * reported ghost came out of. */
     ev = pc_pill_event(0, oldX, oldY, NEUTRAL, 0, false, false);
+    ev.data[4] = pillSetPosLeft(ev.data[4], true);
     hdr = pc_header(tick++, 0);
     hdr.reliableEventCount = 1;
     clientApplySnapshot(cs, &hdr, NULL, 0, NULL, 0, NULL, 0, NULL, 0,
@@ -566,9 +681,11 @@ int run_pill_pos_current_carry_cycle(void) {
     UT_ASSERT_MSG(pillsExistPos(&gs->pb, oldX, oldY) == FALSE,
                   "and nothing may be solid there either");
 
-    /* Driving back over that square: still nothing, however many unconfirmed
-     * updates arrive on the way. */
+    /* Driving back over that square: still nothing, however many updates
+     * arrive on the way. Each one says the pill has left, as the server goes
+     * on saying until we see it. */
     ev = pc_pill_event(0, oldX, oldY, NEUTRAL, 0, false, false);
+    ev.data[4] = pillSetPosLeft(ev.data[4], true);
     hdr = pc_header(tick++, 0);
     hdr.reliableEventCount = 1;
     clientApplySnapshot(cs, &hdr, NULL, 0, NULL, 0, NULL, 0, NULL, 0,
@@ -576,6 +693,25 @@ int run_pill_pos_current_carry_cycle(void) {
 
     UT_ASSERT_MSG(pillsViewExistPos(&gs->pb, oldX, oldY) == FALSE,
                   "the pill must not reappear at the square it left");
+
+    /* We drive into sight of it and out again, and the update that carried
+     * its square never reaches us. The server has the square down as
+     * delivered, so the next thing it sends is that square with neither bit
+     * set. That has to be enough to draw the pill there: nothing else will
+     * arrive until we see it again. */
+    po[0] = pc_pill_snap(newX, newY, NEUTRAL, 0, false, false);
+    hdr = pc_header(tick++, 1);
+    clientApplySnapshot(cs, &hdr, NULL, 0, NULL, 0, NULL, 0, NULL, 0,
+                        po, 1, NULL, 0, 0);
+
+    UT_ASSERT_MSG(pillsGetPosState(&gs->pb, 0) == PILL_SQUARE_REMEMBERED,
+                  "a full sync sending the pill on the map with neither bit "
+                  "should bring it back as remembered, got %u",
+                  pillsGetPosState(&gs->pb, 0));
+    UT_ASSERT_MSG(pillsViewExistPos(&gs->pb, newX, newY) == TRUE &&
+                      pillsViewExistPos(&gs->pb, oldX, oldY) == FALSE,
+                  "the pill should draw at the square the full sync sent and "
+                  "not at the one it left");
 
     /* The real square finally arrives, and the pill is back to normal there. */
     ev = pc_pill_event(0, newX, newY, NEUTRAL, 0, false, true);
@@ -623,13 +759,36 @@ int run_pill_pos_current_carry_cycle(void) {
     UT_ASSERT_MSG(pillsViewExistPos(&gs->pb, newX, newY) == TRUE,
                   "the pill should still draw after a fogged full sync");
 
-    /* And a full sync is enough on its own to see the carry: in a tank, then
-     * out of it with no square. */
+    /* A carry seen only through full syncs, the drop that ended it lost: in a
+     * tank, then on the map at a square with neither bit. The server has that
+     * square down as delivered, so it is where the pill is, and the first
+     * such sync draws it there. */
     po[0] = pc_pill_snap(newX, newY, NEUTRAL, 0, true, false);
     hdr = pc_header(tick++, 1);
     clientApplySnapshot(cs, &hdr, NULL, 0, NULL, 0, NULL, 0, NULL, 0,
                         po, 1, NULL, 0, 0);
-    po[0] = pc_pill_snap(newX, newY, NEUTRAL, 0, false, false);
+    po[0] = pc_pill_snap(oldX, oldY, NEUTRAL, 0, false, false);
+    hdr = pc_header(tick++, 1);
+    clientApplySnapshot(cs, &hdr, NULL, 0, NULL, 0, NULL, 0, NULL, 0,
+                        po, 1, NULL, 0, 0);
+
+    UT_ASSERT_MSG(pillsGetPosState(&gs->pb, 0) == PILL_SQUARE_REMEMBERED,
+                  "a pill last seen carried and then sent on the map with "
+                  "neither bit should be remembered at once, got %u",
+                  pillsGetPosState(&gs->pb, 0));
+    UT_ASSERT_MSG(pillsViewExistPos(&gs->pb, oldX, oldY) == TRUE &&
+                      pillsViewExistPos(&gs->pb, newX, newY) == FALSE,
+                  "the pill should draw at the square the sync sent and not "
+                  "at the one it was lifted from");
+
+    /* And a full sync is enough on its own to see a carry that ends out of
+     * sight: in a tank, then out of it marked as having left. */
+    po[0] = pc_pill_snap(oldX, oldY, NEUTRAL, 0, true, false);
+    hdr = pc_header(tick++, 1);
+    clientApplySnapshot(cs, &hdr, NULL, 0, NULL, 0, NULL, 0, NULL, 0,
+                        po, 1, NULL, 0, 0);
+    po[0] = pc_pill_snap(oldX, oldY, NEUTRAL, 0, false, false);
+    po[0].pillFlags = pillSetPosLeft(po[0].pillFlags, true);
     hdr = pc_header(tick++, 1);
     clientApplySnapshot(cs, &hdr, NULL, 0, NULL, 0, NULL, 0, NULL, 0,
                         po, 1, NULL, 0, 0);
@@ -637,7 +796,7 @@ int run_pill_pos_current_carry_cycle(void) {
     UT_ASSERT_MSG(pillsGetPosState(&gs->pb, 0) == PILL_SQUARE_MOVED,
                   "a carry seen only through full syncs should mark the square "
                   "moved, got %u", pillsGetPosState(&gs->pb, 0));
-    UT_ASSERT_MSG(pillsViewExistPos(&gs->pb, newX, newY) == FALSE,
+    UT_ASSERT_MSG(pillsViewExistPos(&gs->pb, oldX, oldY) == FALSE,
                   "nothing may draw at the square the pill was taken from");
 
     clientSimDestroy(cs);

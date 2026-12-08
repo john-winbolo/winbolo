@@ -1164,10 +1164,17 @@ static void simRunHalfStep(ServerSim *sim) {
              * then reports "unchanged" and the creation is never sent, leaving
              * every client a pill short until the next full sync. Count a new
              * index as changed rather than trust a compare against data from
-             * another round. */
+             * another round.
+             *
+             * A pill a tank has taken since the last comparison is sent too,
+             * changed or not: see pillUpdateOwed. */
             if (p >= (int)sim->prevPillCount ||
+                (p < MAX_PILLS && sim->pillUpdateOwed[p]) ||
                 memcmp(&currentPills[p], &sim->prevPills[p], sizeof(PillSnapshot)) != 0) {
                 GameEvent ev;
+                if (p < MAX_PILLS) {
+                    sim->pillUpdateOwed[p] = false;
+                }
                 ev.type = EVENT_PILL_UPDATE;
                 memset(ev.data, 0, sizeof(ev.data));
                 ev.data[0] = (uint8_t)p;
@@ -1177,6 +1184,16 @@ static void simRunHalfStep(ServerSim *sim) {
                 ev.data[4] = currentPills[p].pillFlags;
                 ev.data[5] = currentPills[p].armour;
                 serverSimAddEvent(sim, &ev);
+                /* The clients are about to be told this pill is in a tank.
+                 * Noted here as well as by the shadow tick, which only sees
+                 * how the frame ends: a scenario can put the pill back down
+                 * before then, and a client that saw it lifted has stopped
+                 * drawing it all the same. The pickup callback has already
+                 * noted a pill a tank took; this covers a record that reads
+                 * in a tank however it came to. */
+                if (pillInTankFromByte(currentPills[p].pillFlags)) {
+                    serverSimPillShadowNoteCarried(sim, (BYTE)p);
+                }
             }
         }
         memcpy(sim->prevPills, currentPills, np * sizeof(PillSnapshot));

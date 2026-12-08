@@ -1220,6 +1220,46 @@ int run_overview_snapshot_fogged_pill_keeps_number(void) {
                       mapViewItemLabelNumber(got, false));
     }
 
+    /* A carried pill's record keeps the square it was lifted from. With a
+     * second pill now standing on that square, the one label there is the
+     * second pill's, and the classic view's lookup agrees. */
+    {
+        BYTE sx = f.gs->pb->item[0].x;
+        BYTE sy = f.gs->pb->item[0].y;
+        const OverviewItemLabel *labels;
+        int total;
+        int onSquare = 0;
+        int i;
+
+        f.gs->pb->numPills = 2;
+        f.gs->pb->active[1] = TRUE;
+        f.gs->pb->item[1] = f.gs->pb->item[0];
+        f.gs->pb->posStale[1] = 0;
+        f.gs->pb->item[0].inTank = TRUE;
+        clientSimFillOverviewSnapshot(f.cs, f.snap);
+        total = overviewSnapshotItemLabelCount(f.snap);
+        labels = overviewSnapshotItemLabels(f.snap);
+        for (i = 0; i < total; i++) {
+            if (labels[i].isBase == false && labels[i].mapX == sx &&
+                labels[i].mapY == sy) {
+                UT_ASSERT_MSG(labels[i].number == 1,
+                              "the pill standing at %u,%u is labelled %u — the "
+                              "carried pill's number, not its own (1)",
+                              (unsigned)sx, (unsigned)sy,
+                              (unsigned)labels[i].number);
+                onSquare++;
+            }
+        }
+        UT_ASSERT_MSG(onSquare == 1,
+                      "%d pill labels at %u,%u, wanted the one for the pill "
+                      "standing there", onSquare, (unsigned)sx, (unsigned)sy);
+        UT_ASSERT_MSG(clientSimGetPillNumPos(
+                          f.cs, (BYTE)(sx - clientSimGetXOffset(f.cs)),
+                          (BYTE)(sy - clientSimGetYOffset(f.cs))) == 2,
+                      "the classic view numbers the square for the carried "
+                      "pill");
+    }
+
     snapFixtureStop(&f);
     return 0;
 }
