@@ -653,12 +653,21 @@ bool serverSimCheckGameWin(ServerSim *sim, bool printWinners) {
 }
 
 bool serverSimCheckAutoClose(ServerSim *sim) {
+    /* Only human players count (serverSimGetNumHumans). A server bot (and a
+     * Bot Host seat, once the server has Bot Host connections) keeps the
+     * world busy, but it is server configuration, not someone playing, and
+     * a spectator holds no player seat at all. Counting every connected
+     * seat meant a server with bots never read as empty, so -autoclose never
+     * quit and -maprotate never rotated after the last human player left.
+     * The latch is set only while a human player is here, so a server that
+     * only ever had bots never closes or rotates for being empty. */
+    BYTE numHumans = serverSimGetNumHumans(sim);
     if (!sim->hadPlayersEver) {
-        if (serverSimGetNumPlayers(sim) > 0) {
+        if (numHumans > 0) {
             sim->hadPlayersEver = TRUE;
         }
     } else {
-        if (serverSimGetNumPlayers(sim) == 0) {
+        if (numHumans == 0) {
             return TRUE;
         }
     }
@@ -967,6 +976,7 @@ void serverSimReturnToLobby(ServerSim *sim) {
     BYTE i;
     bool savedConnected[MAX_TANKS];
     LobbyPlayer savedLobby[MAX_TANKS];
+    bool savedHadPlayersEver;
 
     if (!sim->lobbyEnabled) {
         return;
@@ -1020,6 +1030,8 @@ void serverSimReturnToLobby(ServerSim *sim) {
         savedConnected[i] = sim->playerConnected[i];
         savedLobby[i] = sim->lobbyPlayers[i];
     }
+    /* The reset clears the empty-server latch too; it is set again below. */
+    savedHadPlayersEver = sim->hadPlayersEver;
 
     /* Full world reset — reloads map from cached data */
     serverSimResetGameWorld(sim);
@@ -1065,7 +1077,20 @@ void serverSimReturnToLobby(ServerSim *sim) {
             playersClearSlot(&sim->sim.plyrs, i);
         }
     }
-    sim->hadPlayersEver = TRUE;
+    /* The empty-server latch counts human players only
+     * (serverSimCheckAutoClose). serverSimResetGameWorld above cleared it, so
+     * it is set again here when it was set before the reset, when the round
+     * that just ended had a human player in it, or when a human player is in
+     * the lobby now. Without the first two, -autoclose on a lobby server
+     * would not quit after the last human player left the round (the round
+     * ends, the game-over hold runs, and nobody is here to set it again), nor
+     * after every human player quit during the game-over hold. A round and a
+     * lobby of bots alone have had nobody to leave them, so they do not set
+     * it. */
+    if (savedHadPlayersEver || sim->roundHadHuman ||
+        serverSimGetNumHumans(sim) > 0) {
+        sim->hadPlayersEver = TRUE;
+    }
     sim->gameLength = sim->originalGameLength;
     /* A time limit the scenario's lobby block fixes holds over the reset. */
     serverSimScenarioApplyLobbyFixes(sim, false);
@@ -1924,7 +1949,12 @@ void serverSimStartGame(ServerSim *sim) {
     for (i = 0; i < MAX_TANKS; i++) {
         sim->playerConnected[i] = savedConnected[i];
     }
-    sim->hadPlayersEver = TRUE;
+    /* Set only when a human player is in the round: a round of bots alone
+     * has had nobody to leave it (serverSimCheckAutoClose counts human
+     * players only). */
+    if (serverSimGetNumHumans(sim) > 0) {
+        sim->hadPlayersEver = TRUE;
+    }
 
     /* Seed jitter target from lobby ping — localhost players start at minimum
      * buffer depth instead of waiting for the adaptive algorithm to shrink.
@@ -2086,10 +2116,12 @@ void serverSimMapRotateRound(ServerSim *sim) {
     serverSimScenarioApplyLobbyFixes(sim, false);
     sim->emptyResetTicks = -1;
 
-    /* serverSimStartGame latches hadPlayersEver = TRUE, which would make the
-     * lifecycle's empty-server check fire on the very next tick (the round
-     * starts with zero players) and rotate again immediately. Re-arm it so
-     * the empty trigger can only fire once someone joins and then leaves. */
+    /* serverSimStartGame sets hadPlayersEver when a human player is in the
+     * round. The lifecycle booted every human player first, so it should not
+     * be set here, but if it were, the lifecycle's empty-server check would
+     * fire on the very next tick and rotate again at once. Clear it so the
+     * empty trigger can only fire once a human player joins and then
+     * leaves. */
     sim->hadPlayersEver = FALSE;
 
     serverSimConsoleMessage("Map rotation: started new round.");

@@ -27,6 +27,29 @@
  *    of two maps. The new game is on a map from the directory, not the one
  *    the first game was played on, and it waits.
  *
+ * -autoclose and -maprotate with a bot on the server. Bots do not count as
+ * players for either:
+ *
+ *  - autoclose_bots_quits_when_last_human_leaves: no -pausewhenempty. The
+ *    server quits on the frame after the last human player leaves, with the
+ *    bot still playing.
+ *  - autoclose_bots_only_never_quits: no -pausewhenempty, and no human
+ *    player ever joins. The bot plays on and the server stays up.
+ *  - pause_when_empty_autoclose_waits: with -pausewhenempty the server runs
+ *    on for the empty time and quits when it is up, not before.
+ *  - pause_when_empty_autoclose_rejoin_cancels: a human player who joins in
+ *    the empty time keeps the server up past the end of that time; when
+ *    they leave again, the whole empty time is counted again.
+ *  - pause_when_empty_autoclose_noemptyreset_quits: with -noemptyreset too,
+ *    -autoclose still quits when the time is up rather than pausing.
+ *  - pause_when_empty_maprotate_autoclose_rotates: -maprotate with
+ *    -autoclose starts a new game on another map when the time is up, and
+ *    does not quit.
+ *  - pause_when_empty_maprotate_noemptyreset_pauses: -maprotate with
+ *    -noemptyreset does not rotate when the time is up. The game is paused
+ *    where it stands, on the same map, and a human player joining resumes
+ *    it.
+ *
  * Single threaded, with no network: the test runs serverInstanceTick itself
  * with acceptRemoteClients off, and a human player is a slot added with
  * serverSimAddPlayer. The bot runs the fixture brain from test_stubs.c. The
@@ -60,14 +83,22 @@ static void pweFrames(ServerSim *sim, uint32_t n) {
     }
 }
 
-/* A no-lobby server with -pausewhenempty and the empty time at one minute,
- * started the way servermain starts one (skipLobby), with no network, and a
- * bot added after the start as -bots adds them. mapDir, when not NULL, is a
- * -mapdir for -maprotate. Returns NULL on any failure. */
-static ServerSim *pweStart(const char *mapDir) {
+/* The server options a test starts with. */
+typedef struct {
+    const char *mapDir;         /* -mapdir with -maprotate, or NULL */
+    bool        pauseWhenEmpty; /* -pausewhenempty */
+    bool        newGame;        /* false for -noemptyreset */
+    bool        autoClose;      /* -autoclose */
+} PweOptions;
+
+/* A no-lobby server with the empty time at one minute, started the way
+ * servermain starts one (skipLobby), with no network, and a bot added after
+ * the start as -bots adds them. Returns NULL on any failure. */
+static ServerSim *pweStartWith(const PweOptions *opt) {
     BYTE emap[6000] = E_MAP;
     ServerInstanceConfig cfg;
     ServerSim *sim;
+    const char *mapDir = opt->mapDir;
 
     if (!threadsCreate(TRUE)) {
         return NULL;
@@ -77,9 +108,10 @@ static ServerSim *pweStart(const char *mapDir) {
     if (sim == NULL) {
         return NULL;
     }
-    serverSimSetPauseWhenEmpty(sim, true);
-    serverSimSetPauseWhenEmptyNewGame(sim, true);
+    serverSimSetPauseWhenEmpty(sim, opt->pauseWhenEmpty);
+    serverSimSetPauseWhenEmptyNewGame(sim, opt->newGame);
     serverSimSetEmptyResetMinutes(sim, 1);
+    serverSimSetAutoCloseOnEmpty(sim, opt->autoClose);
     if (mapDir != NULL) {
         serverSimSetMapRotate(sim, true);
         if (!serverSimMapDirBuild(sim, mapDir)) {
@@ -110,6 +142,13 @@ static ServerSim *pweStart(const char *mapDir) {
         return NULL;
     }
     return sim;
+}
+
+/* -pausewhenempty with a new game when the empty time is up. mapDir, when
+ * not NULL, is a -mapdir for -maprotate. */
+static ServerSim *pweStart(const char *mapDir) {
+    PweOptions opt = { mapDir, true, true, false };
+    return pweStartWith(&opt);
 }
 
 static void pweStop(ServerSim *sim) {
@@ -342,5 +381,267 @@ int run_pause_when_empty_new_game_maprotate(void) {
                   newMap);
     UT_ASSERT_MSG(botTank, "the bot must have a tank in the new game");
     UT_ASSERT_MSG(started, "%s", why);
+    return 0;
+}
+
+/* -- -autoclose and -maprotate with a bot on the server ------------------ */
+
+/* True when the server has entered the game over that shuts it down. */
+static bool pweQuit(ServerSim *sim) {
+    return serverSimIsTerminalGameOver(sim);
+}
+
+/* Without -pausewhenempty the game starts at once with the bot playing. A
+ * human joins, plays, and leaves; -autoclose quits the server on the next
+ * frame, though the bot is still connected. */
+int run_autoclose_bots_quits_when_last_human_leaves(void) {
+    PweOptions opt = { NULL, false, true, true };
+    ServerSim *sim = pweStartWith(&opt);
+    if (sim == NULL) {
+        pweStop(NULL);
+        UT_FAIL("the server could not be started");
+    }
+    pweFrames(sim, 10);
+    bool ranAlone = !serverSimIsGamePaused(sim) && serverSimGetTick(sim) > 0 &&
+                    !pweQuit(sim);
+    serverSimAddPlayer(sim, PWE_HUMAN, "Human", false);
+    pweFrames(sim, 100);
+    bool upWithHuman = !pweQuit(sim) &&
+                       serverSimGetState(sim) == serverStateRunning;
+    serverSimRemovePlayer(sim, PWE_HUMAN);
+    bool botStays = serverSimIsPlayerConnected(sim, PWE_BOT) &&
+                    serverSimGetNumHumans(sim) == 0;
+    pweFrames(sim, 1);
+    bool quit = pweQuit(sim);
+    pweStop(sim);
+
+    UT_ASSERT_MSG(ranAlone, "without -pausewhenempty the bot must play from "
+                  "the start and the server must stay up");
+    UT_ASSERT_MSG(upWithHuman, "the server must stay up with a human in it");
+    UT_ASSERT_MSG(botStays, "setup: the bot must stay when the human leaves");
+    UT_ASSERT_MSG(quit, "-autoclose must quit the server on the frame after "
+                  "the last human player leaves, with the bot still on it");
+    return 0;
+}
+
+/* Without -pausewhenempty, a server that only ever had a bot never quits for
+ * being empty: nobody has left it. */
+int run_autoclose_bots_only_never_quits(void) {
+    PweOptions opt = { NULL, false, true, true };
+    ServerSim *sim = pweStartWith(&opt);
+    if (sim == NULL) {
+        pweStop(NULL);
+        UT_FAIL("the server could not be started");
+    }
+    pweFrames(sim, PWE_EMPTY_FRAMES + 100);
+    bool quit = pweQuit(sim);
+    ServerState st = serverSimGetState(sim);
+    uint32_t tick = serverSimGetTick(sim);
+    pweStop(sim);
+
+    UT_ASSERT_MSG(!quit && st == serverStateRunning,
+                  "a server with only a bot on it must not quit (state %d)",
+                  (int)st);
+    UT_ASSERT_MSG(tick > 0, "the bot's game must run");
+    return 0;
+}
+
+/* With -pausewhenempty, -autoclose waits for the empty time: the game runs
+ * on with the bot to one frame before the end, and the server quits on the
+ * last frame. */
+int run_pause_when_empty_autoclose_waits(void) {
+    char why[192] = "";
+    PweOptions opt = { NULL, true, true, true };
+    ServerSim *sim = pweStartWith(&opt);
+    if (sim == NULL) {
+        pweStop(NULL);
+        UT_FAIL("the server could not be started");
+    }
+    if (!pweWaitThenPlay(sim, why, sizeof(why))) {
+        pweStop(sim);
+        UT_FAIL("%s", why);
+    }
+    serverSimRemovePlayer(sim, PWE_HUMAN);
+    pweFrames(sim, 1);
+    bool quitAtOnce = pweQuit(sim);
+    pweFrames(sim, PWE_EMPTY_FRAMES - 2);
+    bool quitEarly = pweQuit(sim);
+    bool running = serverSimGetState(sim) == serverStateRunning &&
+                   !serverSimIsGamePaused(sim);
+    pweFrames(sim, 1);
+    bool quit = pweQuit(sim);
+    pweStop(sim);
+
+    UT_ASSERT_MSG(!quitAtOnce, "with -pausewhenempty, -autoclose must not "
+                  "quit as soon as the last human player leaves");
+    UT_ASSERT_MSG(!quitEarly && running, "the game must run on with the bot "
+                  "until the empty time is up");
+    UT_ASSERT_MSG(quit, "-autoclose must quit the server when the empty time "
+                  "is up");
+    return 0;
+}
+
+/* A human who joins in the empty time keeps the server up past the end of
+ * the first count. When they leave again, the empty time starts again. */
+int run_pause_when_empty_autoclose_rejoin_cancels(void) {
+    char why[192] = "";
+    PweOptions opt = { NULL, true, true, true };
+    ServerSim *sim = pweStartWith(&opt);
+    if (sim == NULL) {
+        pweStop(NULL);
+        UT_FAIL("the server could not be started");
+    }
+    if (!pweWaitThenPlay(sim, why, sizeof(why))) {
+        pweStop(sim);
+        UT_FAIL("%s", why);
+    }
+    serverSimRemovePlayer(sim, PWE_HUMAN);
+    pweFrames(sim, PWE_EMPTY_FRAMES / 2);
+    uint32_t tickRejoin = serverSimGetTick(sim);
+    serverSimAddPlayer(sim, PWE_HUMAN, "Human", false);
+    /* Past the end of the first count, with the human in the game. */
+    pweFrames(sim, PWE_EMPTY_FRAMES);
+    bool upWithHuman = !pweQuit(sim) &&
+                       serverSimGetState(sim) == serverStateRunning &&
+                       serverSimGetTick(sim) > tickRejoin;
+    /* They leave again: the whole empty time is counted again. */
+    serverSimRemovePlayer(sim, PWE_HUMAN);
+    pweFrames(sim, PWE_EMPTY_FRAMES - 1);
+    bool quitEarly = pweQuit(sim);
+    pweFrames(sim, 1);
+    bool quit = pweQuit(sim);
+    pweStop(sim);
+
+    UT_ASSERT_MSG(upWithHuman, "a human rejoining in the empty time must "
+                  "keep the server up and the same game running");
+    UT_ASSERT_MSG(!quitEarly, "the empty time must start again when the "
+                  "human leaves again");
+    UT_ASSERT_MSG(quit, "-autoclose must quit when the second empty time is "
+                  "up");
+    return 0;
+}
+
+/* -noemptyreset with -autoclose: the server quits when the empty time is up,
+ * rather than pausing the game with nobody to resume it. */
+int run_pause_when_empty_autoclose_noemptyreset_quits(void) {
+    char why[192] = "";
+    PweOptions opt = { NULL, true, false, true };
+    ServerSim *sim = pweStartWith(&opt);
+    if (sim == NULL) {
+        pweStop(NULL);
+        UT_FAIL("the server could not be started");
+    }
+    if (!pweWaitThenPlay(sim, why, sizeof(why))) {
+        pweStop(sim);
+        UT_FAIL("%s", why);
+    }
+    uint32_t tickLeft = pweLeaveAndRunOn(sim, why, sizeof(why));
+    bool quitEarly = pweQuit(sim);
+    pweFrames(sim, 1);
+    bool quit = pweQuit(sim);
+    bool pausedForEmpty = serverSimIsPausedForEmpty(sim);
+    pweStop(sim);
+
+    UT_ASSERT_MSG(tickLeft != 0, "%s", why);
+    UT_ASSERT_MSG(!quitEarly, "the server must not quit before the empty time "
+                  "is up");
+    UT_ASSERT_MSG(quit && !pausedForEmpty, "with -noemptyreset, -autoclose "
+                  "must quit when the empty time is up, not pause the game "
+                  "(quit %d, paused for empty %d)", (int)quit,
+                  (int)pausedForEmpty);
+    return 0;
+}
+
+/* -maprotate with -autoclose and a bot: the empty time runs, then a new game
+ * starts on another map and waits. The server does not quit. */
+int run_pause_when_empty_maprotate_autoclose_rotates(void) {
+    char why[192] = "";
+    char mapDir[512];
+    UT_ASSERT_MSG(pweMakeMapDir(mapDir, sizeof(mapDir)),
+                  "the map directory could not be made");
+    PweOptions opt = { mapDir, true, true, true };
+    ServerSim *sim = pweStartWith(&opt);
+    if (sim == NULL) {
+        pweStop(NULL);
+        UT_FAIL("the server could not be started");
+    }
+    char firstMap[64];
+    SDL_strlcpy(firstMap, serverSimGetMapName(sim), sizeof(firstMap));
+
+    if (!pweWaitThenPlay(sim, why, sizeof(why))) {
+        pweStop(sim);
+        UT_FAIL("%s", why);
+    }
+    uint32_t tickLeft = pweLeaveAndRunOn(sim, why, sizeof(why));
+    if (tickLeft == 0) {
+        pweStop(sim);
+        UT_FAIL("%s", why);
+    }
+    bool sameMapInTime = strcmp(serverSimGetMapName(sim), firstMap) == 0;
+    if (!pweNewGameWaits(sim, why, sizeof(why))) {
+        pweStop(sim);
+        UT_FAIL("%s", why);
+    }
+    char newMap[64];
+    SDL_strlcpy(newMap, serverSimGetMapName(sim), sizeof(newMap));
+    bool quit = serverSimGetState(sim) == serverStateGameOver;
+    pweStop(sim);
+
+    UT_ASSERT_MSG(sameMapInTime, "the map must not change before the empty "
+                  "time is up");
+    UT_ASSERT_MSG(!quit, "-maprotate must not quit the server");
+    UT_ASSERT_MSG(strcmp(newMap, firstMap) != 0,
+                  "the new game must be on another map (was \"%s\", is \"%s\")",
+                  firstMap, newMap);
+    return 0;
+}
+
+/* -maprotate with -noemptyreset and a bot: when the empty time is up there
+ * is no rotation. The game is paused where it stands, on the same map, and a
+ * human player joining resumes the same game. */
+int run_pause_when_empty_maprotate_noemptyreset_pauses(void) {
+    char why[192] = "";
+    char mapDir[512];
+    UT_ASSERT_MSG(pweMakeMapDir(mapDir, sizeof(mapDir)),
+                  "the map directory could not be made");
+    PweOptions opt = { mapDir, true, false, false };
+    ServerSim *sim = pweStartWith(&opt);
+    if (sim == NULL) {
+        pweStop(NULL);
+        UT_FAIL("the server could not be started");
+    }
+    char firstMap[64];
+    SDL_strlcpy(firstMap, serverSimGetMapName(sim), sizeof(firstMap));
+
+    if (!pweWaitThenPlay(sim, why, sizeof(why))) {
+        pweStop(sim);
+        UT_FAIL("%s", why);
+    }
+    uint32_t tickLeft = pweLeaveAndRunOn(sim, why, sizeof(why));
+    if (tickLeft == 0) {
+        pweStop(sim);
+        UT_FAIL("%s", why);
+    }
+    /* The last frame of the empty time, and some more. */
+    pweFrames(sim, 50);
+    bool sameMap = strcmp(serverSimGetMapName(sim), firstMap) == 0;
+    bool paused = serverSimGetState(sim) == serverStateRunning &&
+                  serverSimIsGamePaused(sim) && serverSimIsPausedForEmpty(sim);
+    uint32_t tickPaused = serverSimGetTick(sim);
+    serverSimAddPlayer(sim, PWE_HUMAN, "Human", false);
+    pweFrames(sim, 10);
+    bool resumed = !serverSimIsGamePaused(sim) &&
+                   serverSimGetTick(sim) > tickPaused &&
+                   strcmp(serverSimGetMapName(sim), firstMap) == 0;
+    pweStop(sim);
+
+    UT_ASSERT_MSG(sameMap, "with -noemptyreset, -maprotate must not change "
+                  "the map for an empty server");
+    UT_ASSERT_MSG(paused && tickPaused >= tickLeft, "the game must be paused "
+                  "where it stands when the empty time is up (paused %d, tick "
+                  "%u, left at %u)", (int)paused, (unsigned)tickPaused,
+                  (unsigned)tickLeft);
+    UT_ASSERT_MSG(resumed, "a human joining must resume the same game on the "
+                  "same map");
     return 0;
 }

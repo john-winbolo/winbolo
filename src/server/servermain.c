@@ -1032,13 +1032,21 @@ void printArgs() {
   fprintf(stderr, "-no-voice     - Alias for -voice off. Wins when both are given.\n");
 
   fprintf(stderr, "\nLifecycle & shutdown:\n");
-  fprintf(stderr, "-autoclose    - Automatically quit the server when all players have left\n");
-  fprintf(stderr, "                the game\n");
+  fprintf(stderr, "-autoclose    - Automatically quit the server when all human players have\n");
+  fprintf(stderr, "                left the game. Bots and spectators do not count: a server\n");
+  fprintf(stderr, "                with bots quits when its last human player leaves, and one\n");
+  fprintf(stderr, "                that only ever had bots never quits for being empty. With\n");
+  fprintf(stderr, "                -pausewhenempty it quits when the -emptyresetmins time is\n");
+  fprintf(stderr, "                up instead, also with -noemptyreset.\n");
   fprintf(stderr, "-quitonwin    - Quit server when a player/alliance wins\n");
-  fprintf(stderr, "-maprotate    - No-lobby map rotation: on a win or when the server empties,\n");
-  fprintf(stderr, "                boot all players, pick the next -mapdir map and restart a\n");
-  fprintf(stderr, "                fresh round. Never auto-quits (Ctrl-C / quit only). Implies\n");
-  fprintf(stderr, "                -nolobby and requires -mapdir.\n");
+  fprintf(stderr, "-maprotate    - No-lobby map rotation: on a win or when the last human\n");
+  fprintf(stderr, "                player leaves, boot all players, pick the next -mapdir map\n");
+  fprintf(stderr, "                and restart a fresh round. Bots and spectators do not count.\n");
+  fprintf(stderr, "                With -pausewhenempty the empty rotation waits for the\n");
+  fprintf(stderr, "                -emptyresetmins time, and with -noemptyreset too there is\n");
+  fprintf(stderr, "                no empty rotation: the game is paused where it stands.\n");
+  fprintf(stderr, "                Never auto-quits (Ctrl-C / quit only). Implies -nolobby\n");
+  fprintf(stderr, "                and requires -mapdir.\n");
   fprintf(stderr, "-noemptyreset - Disable automatic lobby reset when server is empty\n");
   fprintf(stderr, "                (enabled by default, resets after 5 minutes). With\n");
   fprintf(stderr, "                -pausewhenempty on a no-lobby server: no new game, the\n");
@@ -1046,7 +1054,8 @@ void printArgs() {
   fprintf(stderr, "-emptyresetmins <N> - Minutes before empty server resets to lobby, 1 or\n");
   fprintf(stderr, "                more (default: 5). 0 or a negative number keeps 5. With\n");
   fprintf(stderr, "                -pausewhenempty on a no-lobby server: how long the game\n");
-  fprintf(stderr, "                runs on after the last human player leaves.\n");
+  fprintf(stderr, "                runs on after the last human player leaves, before a new\n");
+  fprintf(stderr, "                game starts or -autoclose quits the server.\n");
   fprintf(stderr, "-pausewhenempty - No-lobby servers only. The game starts paused and starts\n");
   fprintf(stderr, "                when the first human player joins. Empty here means no\n");
   fprintf(stderr, "                human player: bots and spectators do not count, unlike\n");
@@ -1059,7 +1068,9 @@ void printArgs() {
   fprintf(stderr, "                A human player who joins in that time plays on in the\n");
   fprintf(stderr, "                same game. Then a new game starts and waits: on the next\n");
   fprintf(stderr, "                map with -maprotate, on the same map without it. With\n");
-  fprintf(stderr, "                -noemptyreset the game is paused where it stands instead.\n");
+  fprintf(stderr, "                -autoclose (and no -maprotate) the server quits instead.\n");
+  fprintf(stderr, "                With -noemptyreset the game is paused where it stands\n");
+  fprintf(stderr, "                instead, unless -autoclose quits the server.\n");
   fprintf(stderr, "-ticks <N>    - Exit cleanly after N game-ticks of running play.\n");
   fprintf(stderr, "                \"0\" or omitted means unlimited (default).\n");
   fprintf(stderr, "-ticklimit <N> - End the current game (transition to GAME_OVER) after N\n");
@@ -2831,11 +2842,13 @@ int main(int argc, char **argv) {
       bool newGame = (argExist(argc, argv, "noemptyreset") == FALSE);
       serverSimSetPauseWhenEmpty(serverSim, true);
       serverSimSetPauseWhenEmptyNewGame(serverSim, newGame);
+      bool quits = argExist(argc, argv, "autoclose") == TRUE && !mapRotate;
       fprintf(stderr, "Pause when empty: the game starts when a human player "
                       "joins. %d minute%s after the last human player leaves, %s\n",
               emptyResetMins, emptyResetMins == 1 ? "" : "s",
-              newGame ? "a new game starts and waits."
-                      : "the game is paused (-noemptyreset).");
+              quits     ? "the server quits (-autoclose)."
+              : newGame ? "a new game starts and waits."
+                        : "the game is paused (-noemptyreset).");
     } else {
       fprintf(stderr, "-pausewhenempty does nothing on a lobby server: the lobby already waits for players.\n");
     }

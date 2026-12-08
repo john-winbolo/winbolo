@@ -7390,6 +7390,11 @@ set(_unit_test_names
     autoclose_closes_after_last_player_leaves
     autoclose_lobby_boot_waits_for_a_joiner
     autoclose_failed_bot_add_leaves_check_armed
+    autoclose_human_leaves_bots_stay_closes
+    autoclose_bots_only_never_closes
+    autoclose_lobby_round_human_leaves_closes
+    autoclose_lobby_round_ticks_to_lobby_closes
+    autoclose_lobby_all_quit_in_hold_closes
     game_vote_state_codec_surrender_passed
     game_vote_state_codec_back_to_lobby
     game_vote_state_decoder_rejects_short
@@ -7480,6 +7485,13 @@ set(_unit_test_names
     sim_pause_when_empty_check_off
     pause_when_empty_new_game
     pause_when_empty_new_game_maprotate
+    autoclose_bots_quits_when_last_human_leaves
+    autoclose_bots_only_never_quits
+    pause_when_empty_autoclose_waits
+    pause_when_empty_autoclose_rejoin_cancels
+    pause_when_empty_autoclose_noemptyreset_quits
+    pause_when_empty_maprotate_autoclose_rotates
+    pause_when_empty_maprotate_noemptyreset_pauses
     sim_pause_determinism
     loopback_join_waiting_server
     loopback_spectator_does_not_start_waiting_game
