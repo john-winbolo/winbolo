@@ -661,6 +661,9 @@ void scene3dViewSetShake(Scene3dView *v, bool on);
  * turn behind the tank is smoothed over (scene3dCameraSetTurnTime). Unless
  * set, a camera that turns with the tank at once and goes to straight down. */
 void scene3dViewSetCameraNorthUp(Scene3dView *v, bool northUp);
+/* Straight down at every slide and zoom, with north up
+ * (scene3dCameraSetTopDown). Off unless set. */
+void scene3dViewSetCameraTopDown(Scene3dView *v, bool topDown);
 void scene3dViewSetCameraTopPitch(Scene3dView *v, float degrees);
 void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds);
 

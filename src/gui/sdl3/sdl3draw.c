@@ -3539,10 +3539,12 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   if (photoCam) {
     /* Turned by the player alone, at once, and straight down at the top. */
     scene3dViewSetCameraNorthUp(gScene3dView, FALSE);
+    scene3dViewSetCameraTopDown(gScene3dView, FALSE);
     scene3dViewSetCameraTopPitch(gScene3dView, SCENE3D_CAM_TOP_PITCH);
     scene3dViewSetCameraTurnTime(gScene3dView, 0.0f);
   } else {
     scene3dViewSetCameraNorthUp(gScene3dView, gameFrontView3dNorthUp);
+    scene3dViewSetCameraTopDown(gScene3dView, gameFrontView3dTopDown);
     scene3dViewSetCameraTopPitch(gScene3dView, gameFrontView3dTopAngle);
     scene3dViewSetCameraTurnTime(gScene3dView, gameFrontView3dTurnTime);
   }

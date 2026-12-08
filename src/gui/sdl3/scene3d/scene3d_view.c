@@ -4838,6 +4838,12 @@ void scene3dViewSetCameraNorthUp(Scene3dView *v, bool northUp) {
   }
 }
 
+void scene3dViewSetCameraTopDown(Scene3dView *v, bool topDown) {
+  if (v != NULL) {
+    scene3dCameraSetTopDown(&v->camera, topDown);
+  }
+}
+
 void scene3dViewSetCameraTopPitch(Scene3dView *v, float degrees) {
   if (v != NULL) {
     scene3dCameraSetTopPitch(&v->camera, degrees);

@@ -475,6 +475,7 @@ bool  gameFrontView3dGrid = TRUE;
 bool  gameFrontView3dShake = TRUE;
 bool  gameFrontView3dWind = TRUE;
 bool  gameFrontView3dNorthUp = FALSE;
+bool  gameFrontView3dTopDown = FALSE;
 float gameFrontView3dTopAngle = VIEW3D_TOP_ANGLE_MAX;
 float gameFrontView3dTurnTime = VIEW3D_TURN_TIME_DEFAULT;
 bool  gameFrontView3dClouds = TRUE;
@@ -5792,6 +5793,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontView3dShake = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View North Up", "No", buff, FILENAME_MAX);
   gameFrontView3dNorthUp = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Top Down", "No", buff, FILENAME_MAX);
+  gameFrontView3dTopDown = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Top Angle", "90", buff, FILENAME_MAX);
   gameFrontView3dTopAngle = (float)atof(buff);
   if (!(gameFrontView3dTopAngle >= VIEW3D_TOP_ANGLE_MIN) ||
@@ -6498,6 +6501,8 @@ void gameFrontFlushWindowSettings(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dShake));
   prefsSetString("WINDOW", "3D View North Up",
                  TRUEFALSE_TO_STR(gameFrontView3dNorthUp));
+  prefsSetString("WINDOW", "3D View Top Down",
+                 TRUEFALSE_TO_STR(gameFrontView3dTopDown));
   SDL_snprintf(buff, sizeof(buff), "%.0f", (double)gameFrontView3dTopAngle);
   prefsSetString("WINDOW", "3D View Top Angle", buff);
   SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dTurnTime);

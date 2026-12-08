@@ -2731,9 +2731,10 @@ static void view3dPlaceWindow(ClientSim *cs) {
             at.y = s_view3dCam.y;
             scene3dFreeCamWindowSquare(&at, &midX, &midY);
         } else {
-            /* With north kept up the camera looks north whichever way the
-               tank faces, and that is the way the window goes. */
-            float angle = gameFrontView3dNorthUp
+            /* With north kept up, or straight down kept, the camera looks
+               north whichever way the tank faces, and that is the way the
+               window goes. */
+            float angle = (gameFrontView3dNorthUp || gameFrontView3dTopDown)
                 ? 0.0f
                 : (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
             float lead  = VIEW3D_WINDOW_LEAD * (1.0f - gameFrontView3dSlide);

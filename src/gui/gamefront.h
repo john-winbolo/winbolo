@@ -1232,6 +1232,10 @@ extern bool  gameFrontView3dWind;
 #define VIEW3D_TURN_TIME_MAX     1.5f
 #define VIEW3D_TURN_TIME_DEFAULT 0.0f
 extern bool  gameFrontView3dNorthUp;
+/* The 3D view's camera looks straight down with north up at every zoom
+   (scene3dCameraSetTopDown); Keep north up, the turn time and the top angle
+   do nothing while it is on. */
+extern bool  gameFrontView3dTopDown;
 extern float gameFrontView3dTopAngle;
 extern float gameFrontView3dTurnTime;
 /* The 3D view's little drifting clouds: whether there are any, and whether

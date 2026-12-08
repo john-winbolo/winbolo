@@ -2253,7 +2253,23 @@ static void view3dCameraSection() {
         gameFrontView3dOpen = open;
         gameFrontSaveCurrentPrefs();
     }
-    bool northUp = (bool)gameFrontView3dNorthUp;
+    bool topDown = (bool)gameFrontView3dTopDown;
+    if (settingsRowCheckbox("Always look straight down", &topDown,
+                            "The camera looks straight down on your tank "
+                            "with north at the top however far in or out "
+                            "you zoom: zooming only brings it nearer or "
+                            "takes it further off. Dragging with the right "
+                            "mouse button still looks round, and the scroll "
+                            "keys still move the camera.")) {
+        gameFrontView3dTopDown = topDown;
+        gameFrontSaveCurrentPrefs();
+    }
+    /* Straight down keeps north up and never tilts, so the three below say
+       nothing while it is on: greyed, names and all. */
+    ImGui::BeginDisabled(topDown);
+    /* Straight down keeps north up too, so the tick shows it while that is
+       on; the player's own choice is kept, for when it is turned off. */
+    bool northUp = (bool)gameFrontView3dNorthUp || topDown;
     if (settingsRowCheckbox("Keep north up", &northUp,
                             "The camera never turns with your tank: north "
                             "stays at the top however close in it is, and "
@@ -2294,6 +2310,7 @@ static void view3dCameraSection() {
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
     settingsRowTip(angleTip);
+    ImGui::EndDisabled();
     bool shake = (bool)gameFrontView3dShake;
     if (settingsRowCheckbox("Camera shakes at explosions", &shake,
                             langGetText(STR_DLG3D_SHAKE_TIP))) {

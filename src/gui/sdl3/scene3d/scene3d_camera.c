@@ -282,6 +282,10 @@ void scene3dCameraSetNorthUp(Scene3dCamera *cam, bool northUp) {
   cam->northUp = northUp;
 }
 
+void scene3dCameraSetTopDown(Scene3dCamera *cam, bool topDown) {
+  cam->topDown = topDown;
+}
+
 void scene3dCameraSetTopPitch(Scene3dCamera *cam, float degrees) {
   if (!(degrees >= SCENE3D_CAM_TOP_PITCH_MIN)) {
     degrees = SCENE3D_CAM_TOP_PITCH_MIN;
@@ -373,6 +377,12 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   cam->pitch = lerp(lerp(SCENE3D_CAM_CHASE_PITCH, SCENE3D_CAM_ITEM_PITCH, item),
                     rigTopPitch(cam), powf(s, SCENE3D_CAM_PITCH_EASE)) *
                DEG_TO_RAD;
+  /* Straight down kept: the slide moves the eye nearer or further, and the
+     pitch stays at the top whatever it is. */
+  if (cam->topDownBlend > 0.0f) {
+    cam->pitch = lerp(cam->pitch, SCENE3D_CAM_TOP_PITCH * DEG_TO_RAD,
+                      cam->topDownBlend);
+  }
   /* A look round goes on top of the rig's own direction. With none, yaw and
      pitch are the rig's to the last bit. */
   cam->yaw = cam->followYaw;
@@ -631,8 +641,9 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
   /* Behind a tank while the slide is low, and north up once it is past
      SCENE3D_CAM_FOLLOW_UNTIL or when what is watched faces no way at all.
      The turn from the one to the other is the same eased turn as any. */
-  /* With north kept up a tank is watched as a thing with no heading is. */
-  const bool still = cam->item || cam->northUp;
+  /* With north kept up, or straight down kept, a tank is watched as a thing
+     with no heading is. */
+  const bool still = cam->item || cam->northUp || cam->topDown;
   float wantYaw = still ? 0.0f
                         : wrapPi(heading) *
                               scene3dCameraFollowWeight(cam->slide);
@@ -693,6 +704,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->followYawRate = 0.0f;
     cam->wantYawLast = wantYaw;
     cam->itemBlend = still ? 1.0f : 0.0f;
+    cam->topDownBlend = cam->topDown ? 1.0f : 0.0f;
     cam->offBlend = cam->offTank ? 1.0f : 0.0f;
     cam->fireBlend = cam->fireFollowed ? 1.0f : 0.0f;
     cam->placed = true;
@@ -727,6 +739,11 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
           wrapPi(cam->followYaw + wrapPi(wantYaw - cam->followYaw) * turn);
     }
     cam->itemBlend += ((still ? 1.0f : 0.0f) - cam->itemBlend) * turn;
+    /* Exactly straight down, or exactly the rig's own, at the end. */
+    cam->topDownBlend +=
+        ((cam->topDown ? 1.0f : 0.0f) - cam->topDownBlend) * turn;
+    if (cam->topDownBlend > 0.999f) cam->topDownBlend = 1.0f;
+    if (cam->topDownBlend < 0.001f) cam->topDownBlend = 0.0f;
     cam->fireBlend += ((cam->fireFollowed ? 1.0f : 0.0f) - cam->fireBlend) *
                       turn;
     if (cam->offTank) {
