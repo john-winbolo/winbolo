@@ -6412,6 +6412,81 @@ end
 
 M._blitz_pick_from_scan = blitz_pick_from_scan   -- unit tests
 
+-- C.BLITZ_SPOT_SCAN_REPOSITION (Andrew Dec 8 2026, g06 bot0 t=4055): a
+-- soldier that offered (and committed) the quick pick_standoff spot because
+-- its full scan was not ready keeps driving the scan. When the scan finishes
+-- with a spot over 0.5 tile from the quick one, re-commit to the scan spot;
+-- the new bes goes out and the commander's arbiter re-checks it as usual.
+-- state._blitz_offer_fallback = { pid, mx, my } marks the quick spot (set in
+-- blitz_negotiate). Not once the charge started (goal._blitz_committed), and
+-- only from approach or blitz_wait. Returns "wait", "keep", "moved" or nil.
+function M.blitz_spot_reposition(state, world, info, now)
+  local fb = state._blitz_offer_fallback
+  if not fb then return nil end
+  if not C.BLITZ_SPOT_SCAN_REPOSITION then state._blitz_offer_fallback = nil; return nil end
+  local goal = state.goal
+  -- Accepted but the goal has not switched to the take yet: wait.
+  if not (goal and goal.kind == "attack_pill" and goal._blitz_started
+          and goal.target_id == fb.pid) then return "wait" end
+  local function drop(why)
+    state._blitz_offer_fallback = nil
+    print2(string.format("BLITZ_SPOT_REPOSITION t=%d pill=#%s quick=(%d,%d) -> keep (%s)",
+      now, tostring(fb.pid), fb.mx, fb.my, why))
+    return "keep"
+  end
+  if goal._blitz_committed then return drop("charge started") end
+  -- Another path (brj replan) already moved us off the quick spot.
+  if goal.standoff_mx ~= fb.mx or goal.standoff_my ~= fb.my then return drop("spot already changed") end
+  local sub = goal.substate
+  if sub ~= "approach" and sub ~= "blitz_wait" then return "wait" end
+  local pill = world and world.pills and world.pills[fb.pid]
+  if not pill then return drop("pill gone") end
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local status = M.advance_pill_eval_chunk(state, world, info, tmx, tmy, fb.pid, pill)
+  if status == "blacklisted" then return drop("scan blacklisted") end
+  local cached = state._pill_eval_cache and state._pill_eval_cache[fb.pid]
+  if not (cached and cached.spots) then return "wait" end
+  local wallset
+  local bwl = state.squad_blitz_accepted and ally_state.get_key(state.squad_blitz_accepted, "bwl")
+  if bwl and bwl ~= "" then
+    wallset = {}
+    for s in string.gmatch(bwl, "%d+") do wallset[tonumber(s)] = true end
+  end
+  local smx, smy, aim_fx, aim_fy, spot_fx, spot_fy, spot_deg =
+    blitz_pick_from_scan(cached.spots, state, tmx, tmy, wallset, pill.mx, pill.my, world, info)
+  if not smx then return drop("scan found no spot") end
+  local ofx = state.squad_blitz_engage_fx or (fb.mx + 0.5)
+  local ofy = state.squad_blitz_engage_fy or (fb.my + 0.5)
+  local nfx, nfy = spot_fx or (smx + 0.5), spot_fy or (smy + 0.5)
+  local d = math.sqrt((nfx - ofx) ^ 2 + (nfy - ofy) ^ 2)
+  if d <= 0.5 then return drop(string.format("scan spot (%.2f,%.2f) only %.2f away", nfx, nfy, d)) end
+  state._blitz_offer_fallback = nil
+  state.squad_blitz_engage_mx, state.squad_blitz_engage_my = smx, smy
+  if C.BLITZ_SPOT_EXACT_ORIGIN then
+    state.squad_blitz_engage_fx, state.squad_blitz_engage_fy = spot_fx, spot_fy
+    state.squad_blitz_engage_deg = spot_deg
+  else
+    state.squad_blitz_engage_fx, state.squad_blitz_engage_fy = nil, nil
+    state.squad_blitz_engage_deg = nil
+  end
+  state.squad_blitz_aim_fx, state.squad_blitz_aim_fy = aim_fx, aim_fy
+  -- We leave the old spot: the wait/ready handshake starts again at the new one.
+  goal._blitz_ready_since       = nil
+  goal._blitz_wait_since        = nil
+  goal._blitz_wait_entry        = nil
+  goal._blitz_follow_logged     = nil
+  state.squad_blitz_in_position = nil
+  state.squad_blitz_aimed       = nil
+  if C.BLITZ_BLOCKER_PILL then
+    require("blitz_blocker").on_replan(goal, now)
+  end
+  print2(string.format("BLITZ_SPOT_REPOSITION t=%d pill=#%s C%s quick=(%.2f,%.2f) -> scan=(%.2f,%.2f) deg=%s d=%.2f sub=%s -> move",
+    now, tostring(fb.pid), tostring(state.squad_blitz_accepted), ofx, ofy, nfx, nfy,
+    tostring(spot_deg), d, tostring(sub)))
+  blitz_commit_negotiated(goal, state, world, info, pill.mx, pill.my)
+  return "moved"
+end
+
 function M.blitz_negotiate(state, world, info, now)
   local cmdr = state.squad_negotiate_cmdr
   if not cmdr or state.squad_blitz_accepted then
@@ -6454,7 +6529,11 @@ function M.blitz_negotiate(state, world, info, now)
           end
         end
       end
+      -- Committed on a quick spot: move to the full scan's spot once it is ready.
+      if state._blitz_offer_fallback then M.blitz_spot_reposition(state, world, info, now) end
     end
+    if not state.squad_blitz_accepted then state._blitz_offer_fallback = nil end
+    state._blitz_spot_pending = nil
     state._blitz_negotiate_scan = nil  -- not negotiating → drop the scan viz
     state._blitz_offer_pill = nil
     return
@@ -6483,7 +6562,7 @@ function M.blitz_negotiate(state, world, info, now)
   -- cache) and pick from its scored spots; stash them for the one-frame viz
   -- (blitz_negotiate_scan). Fall back to pick_standoff until the scan completes.
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
-  M.advance_pill_eval_chunk(state, world, info, tmx, tmy, pid, pill)
+  local scan_status = M.advance_pill_eval_chunk(state, world, info, tmx, tmy, pid, pill)
   local cached = state._pill_eval_cache and state._pill_eval_cache[pid]
   -- Commander's shield walls (broadcast bwl only while it's in build_walls): route
   -- our engage spot + aim point AROUND them so our shell never strikes a friendly wall.
@@ -6511,9 +6590,45 @@ function M.blitz_negotiate(state, world, info, now)
   -- the no-spot path so we never commit a spot whose only shot crosses a friendly wall.
   -- Same for the LOS margin (C.BLITZ_SPOT_LOS_MARGIN): pick_standoff knows
   -- nothing about it, so a ready scan whose spots all failed the margin bails.
+  -- C.BLITZ_SPOT_WAIT_FOR_SCAN (Andrew Dec 8 2026, g06 bot0 t=4055): while
+  -- the full scan is not ready, offer NO spot (no bes, no bd). We still
+  -- broadcast cmdr + sqst "nego", so the commander holds us as pending (not
+  -- accepted, not rejected) until the spot arrives. After
+  -- BLITZ_SPOT_PENDING_MAX_TICKS, or when the scan is blacklisted (it will
+  -- never finish), offer the quick spot as before; BLITZ_SPOT_SCAN_REPOSITION
+  -- then moves us to the scan spot once the scan finishes.
+  if scan_ready then
+    state._blitz_spot_pending = nil
+  elseif C.BLITZ_SPOT_WAIT_FOR_SCAN and scan_status ~= "blacklisted" then
+    local pend = state._blitz_spot_pending
+    if not (pend and pend.pid == pid and pend.cmdr == cmdr) then
+      pend = { pid = pid, cmdr = cmdr, since = now }
+      state._blitz_spot_pending = pend
+      local sw = state._pill_eval_progress and state._pill_eval_progress[pid]
+      print2(string.format("BLITZ_SPOT_PENDING t=%d pill=#%s C%s scan=%s deg=%s -- full scan not ready, no offer yet (wait up to %dt)",
+        now, tostring(pid), tostring(cmdr), tostring(scan_status),
+        tostring(sw and sw.deg_cursor), C.BLITZ_SPOT_PENDING_MAX_TICKS or 30))
+    end
+    if (now - pend.since) < (C.BLITZ_SPOT_PENDING_MAX_TICKS or 30) then
+      state.squad_blitz_engage_mx, state.squad_blitz_engage_my = nil, nil
+      state.squad_blitz_engage_fx, state.squad_blitz_engage_fy = nil, nil
+      state.squad_blitz_engage_deg = nil
+      state.squad_blitz_aim_fx, state.squad_blitz_aim_fy = nil, nil
+      state.squad_blitz_bd = nil
+      state._blitz_offer_pill = nil
+      return
+    end
+    if not pend.timed_out then
+      pend.timed_out = true
+      print2(string.format("BLITZ_SPOT_PENDING_TIMEOUT t=%d pill=#%s C%s waited %dt -- offering the quick spot",
+        now, tostring(pid), tostring(cmdr), now - pend.since))
+    end
+  end
+  local used_quick = false
   if not smx and not (scan_ready and (walls_active or nospot_why == "margin")) then
     smx, smy = M.pick_standoff(world, info, pill, state)
     spot_fx, spot_fy, spot_deg = nil, nil, nil   -- tile centre, no scan angle
+    used_quick = (smx ~= nil) and not scan_ready   -- the scan may still give a better spot
   end
   if not smx then
     -- No appropriate standoff spot for this blitz pill: reject it for ~30s so the
@@ -6545,6 +6660,8 @@ function M.blitz_negotiate(state, world, info, now)
   state.squad_blitz_aim_fx, state.squad_blitz_aim_fy = aim_fx, aim_fy   -- wall-clear aim (nil = aim pill center)
   state._blitz_offer_pill = pid   -- mark the offer as made for this pill (hold it)
   state._blitz_offer_bwl = bwl or ""   -- commander's wall set we validated against (busts hold on change)
+  -- Quick spot offered: blitz_spot_reposition moves us to the scan spot later.
+  state._blitz_offer_fallback = used_quick and { pid = pid, mx = smx, my = smy } or nil
   state.squad_blitz_bd = math.floor((cpf.estimate_cost(tmx, tmy, smx, smy, 0) or 0) + 0.5)
   if state._blitz_call_rejected
      and (now - (state._blitz_repick_tick or -100000)) >= (C.SQUAD_BLITZ_REPICK_GAP or 30) then

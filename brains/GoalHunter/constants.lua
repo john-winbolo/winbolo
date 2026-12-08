@@ -3217,6 +3217,30 @@ M.BLITZ_SPOT_LOS_MARGIN         = 0.5
 -- soldier re-broadcasts its new spot and avoids the commander's. false = the
 -- tile centre and no angle, as before. KEEL false.
 M.BLITZ_SPOT_EXACT_ORIGIN       = true
+-- Blitz soldier waits for its full spot scan (Andrew Dec 8 2026, g06 case:
+-- I:/dh_oil50_20261208_1702/g06 bot0 t=4055 joined p1's blitz on pill #2
+-- before its full standoff scan was ready, offered the quick pick_standoff
+-- spot (122.5,117.5), kept it, and lost 10 armour there to neutral pills
+-- #10 and #11). true => while the scan is not ready, the negotiating soldier
+-- offers NO spot (no bes, no bd): it keeps cmdr + sqst "nego", so the
+-- commander keeps it pending (neither accepted nor rejected) until the spot
+-- arrives. After BLITZ_SPOT_PENDING_MAX_TICKS (or when the scan is
+-- blacklisted) it offers the quick spot as before. Log lines
+-- BLITZ_SPOT_PENDING / BLITZ_SPOT_PENDING_TIMEOUT (soldier),
+-- BLITZ_ARB_PENDING (commander). false = offer the quick spot at once.
+-- MAST and KEEL false.
+M.BLITZ_SPOT_WAIT_FOR_SCAN      = true
+-- Longest wait for the scan, in ticks (Andrew Dec 8 2026: 0.3 s). A normal
+-- full scan takes 6 ticks (72 angles, 12 per tick).
+M.BLITZ_SPOT_PENDING_MAX_TICKS  = 30
+-- Blitz soldier moves to its scan spot (Andrew Dec 8 2026, same g06 case).
+-- true => a soldier that offered and committed the quick pick_standoff spot
+-- keeps driving the full scan; when the scan finishes with a different spot
+-- (over 0.5 tile away) it re-commits to the scan spot and re-broadcasts bes,
+-- so the commander re-checks it as usual. Not once the charge has started
+-- (goal._blitz_committed) and only in approach or blitz_wait. Log line
+-- BLITZ_SPOT_REPOSITION. false = keep the quick spot. MAST and KEEL false.
+M.BLITZ_SPOT_SCAN_REPOSITION    = true
 -- Blitz GO gate from the standoff (fix C), 2026-09-24. true => a blitz SOLDIER
 -- waiting at its SETUP point runs the GO-time shot check from its planned
 -- standoff float point (where the charge fires from), not from where it waits,
@@ -10081,6 +10105,10 @@ M.PRESETS = {
     -- 2026-12-07 (Andrew): no blocker pill in a blitz (BLITZ_BLOCKER_PILL
     -- comment).
     BLITZ_BLOCKER_PILL = false,
+    -- 2026-12-08 (Andrew): offer the quick spot at once and keep it
+    -- (BLITZ_SPOT_WAIT_FOR_SCAN / BLITZ_SPOT_SCAN_REPOSITION comments).
+    BLITZ_SPOT_WAIT_FOR_SCAN = false,
+    BLITZ_SPOT_SCAN_REPOSITION = false,
     -- 2026-12-08 (Andrew): fire from cover at every GO
     -- (BLITZ_COVER_ONLY_AT_STANDOFF comment).
     BLITZ_COVER_ONLY_AT_STANDOFF = false,
@@ -11419,6 +11447,10 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-07, Andrew): 2.2.1 built no blocker pill in
   -- a blitz (BLITZ_BLOCKER_PILL comment).
   BLITZ_BLOCKER_PILL                = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 offered the quick spot at
+  -- once and kept it (BLITZ_SPOT_WAIT_FOR_SCAN comment).
+  BLITZ_SPOT_WAIT_FOR_SCAN          = false,
+  BLITZ_SPOT_SCAN_REPOSITION        = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no blocker pill, so
   -- no cover rule (BLITZ_COVER_ONLY_AT_STANDOFF comment).
   BLITZ_COVER_ONLY_AT_STANDOFF      = false,
