@@ -211,7 +211,8 @@ print("farm block")
 do
   local saved_trip = BP.lgm_trip
   local TRIPS = {}
-  BP.lgm_trip = function(_, _, mx, my) local t = TRIPS[my * 256 + mx]; return t and 46, t, nil end
+  -- out = trip / 2: the no-route return leg mirrors the walk out.
+  BP.lgm_trip = function(_, _, mx, my) local t = TRIPS[my * 256 + mx]; return t and t / 2, t, nil end
   TER = {}
   for _, p in ipairs({ { 111, 123 }, { 112, 123 }, { 111, 124 }, { 112, 124 } }) do
     TER[p[2] * 256 + p[1]] = C.T_FOREST
@@ -243,6 +244,10 @@ do
   check("A: FARM_BLK_FWD line, pick (112,124)",
         ln and ln:find("row=(111,124)", 1, true) and ln:find("pick (112,124)", 1, true), ln)
   check("A: (111,123) not asked (not further east)", ln and not ln:find("(111,123)", 1, true), ln)
+  check("A: (112,124) out +16 = one grass tile -> ok",
+        ln and ln:find("(112,124) along=3.47 out=72/56 trip=144 fwd=0.49 score=28 ok", 1, true), ln)
+  check("A: (112,123) further off the line -> blocked=wider",
+        ln and ln:find("(112,123) along=3.47 wide=3.00>2.00 blocked=wider", 1, true), ln)
   -- B: the step costs more than the ahead factor gives back: 168 x 0.7 = 118 > 112.
   st, inf, row, ctx = setup({ [K(111, 124)] = 112, [K(112, 124)] = 168, [K(112, 123)] = 200 })
   check("B: too far -> keep the row (nil)", BP.farm_block_fwd(st, W, inf, 1148, row, ctx) == nil)
@@ -256,6 +261,55 @@ do
   TRIPS = { [K(111, 124)] = 112, [K(112, 124)] = 144 }
   BP.score_row(sd, W, id, 1148, rd, { ok = true, reserve = 0 })
   check("D: stopped -> nil", BP.farm_block_fwd(sd, W, id, 1148, rd, { ok = true, reserve = 0 }) == nil)
+  -- F: S2A s1 trip 2 (t=1978): tank (111,126) east, forest 109..110 x
+  -- 128..130, row (109,128) behind the tank. (110,129) and (110,128) are
+  -- further east but still behind the tank -> blocked=behind, keep.
+  -- (Trips scaled to pass the min score; the check needs no trip.)
+  local function blk(tx, ty, trees, rx, ry, trips)
+    TER = {}
+    for _, p in ipairs(trees) do TER[p[2] * 256 + p[1]] = C.T_FOREST end
+    TRIPS = trips
+    local s = { tick = 2000, perc = { enemy_tanks = {} } }
+    BP.fwd_note(s, info_at(tx - 1, ty), 1996)
+    local i = info_at(tx, ty, { wx = tx * 256 + 8, angle = 64, speed = 12, trees = 8 })
+    local r = { type = "farm", id = -(ry * 256 + rx), mx = rx, my = ry, dist = 4,
+                leash = 8, wedge = "S", trees_need = 0 }
+    local c = { ok = true, reserve = 0 }
+    BP.score_row(s, W, i, 2000, r, c)
+    LOG = {}
+    return BP.farm_block_fwd(s, W, i, 2000, r, c), logged("^FARM_BLK_FWD t=2000 "), r
+  end
+  local clump = function(x0, y0)
+    local t = {}
+    for y = y0, y0 + 2 do for x = x0, x0 + 1 do t[#t + 1] = { x, y } end end
+    return t
+  end
+  local af, lf = blk(111, 126, clump(109, 128), 109, 128,
+                     { [K(109, 128)] = 60, [K(110, 128)] = 68, [K(110, 129)] = 76 })
+  check("F: S2A trip 2 -> keep (nil)", af == nil, af and string.format("(%d,%d)", af.mx, af.my))
+  check("F: (110,128) blocked=behind",
+        lf and lf:find("(110,128) along=-0.53 blocked=behind", 1, true), lf)
+  check("F: (110,129) blocked=behind",
+        lf and lf:find("(110,129) along=-0.53 blocked=behind", 1, true), lf)
+  -- G: M2A s1 trip 1 (t=1212): tank (112,126) east, forest 117..118 x
+  -- 128..130, row (117,128). Real trips 190 / 254 (out +32); here scaled
+  -- to 90 / 154 so the row passes the min score with this mock's value.
+  -- The walk to (118,128) goes through (117,128): out +32 > 16 ->
+  -- blocked=forest_walk. (118,129) is
+  -- further off the line -> blocked=wider. Keep.
+  local ag, lg = blk(112, 126, clump(117, 128), 117, 128,
+                     { [K(117, 128)] = 90, [K(118, 128)] = 154, [K(118, 129)] = 186 })
+  check("G: M2A trip 1 -> keep (nil)", ag == nil, ag and string.format("(%d,%d)", ag.mx, ag.my))
+  check("G: (118,128) blocked=forest_walk(+32>16)",
+        lg and lg:find("(118,128) along=6.47 out=77/45", 1, true)
+           and lg:find("blocked=forest_walk(+32>16)", 1, true), lg)
+  check("G: (118,129) blocked=wider",
+        lg and lg:find("(118,129) along=6.47 wide=3.00>2.00 blocked=wider", 1, true), lg)
+  check("G: verdict keep", lg and lg:find("-> keep", 1, true), lg)
+  TER = {}
+  for _, p in ipairs({ { 111, 123 }, { 112, 123 }, { 111, 124 }, { 112, 124 } }) do
+    TER[p[2] * 256 + p[1]] = C.T_FOREST
+  end
   -- E: knob off -> score_row ignores blk_x (no fwd at all).
   C.BUILDER_FORWARD_BIAS = false
   st, inf, row, ctx = setup({ [K(112, 124)] = 144 })

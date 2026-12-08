@@ -428,7 +428,23 @@ end
 -- Ties between neighbours: the higher score, then further along, then the
 -- scan order (dy, dx ascending). One step only (the alt's own neighbours
 -- are not asked). No travel direction, or the row rejected: nil.
--- One FARM_BLK_FWD line per wedge each time its verdict changes.
+-- Three checks (round 2, 2026-12-08; the fresh-opt arena runs: S2A trip 2
+-- stepped (109,128) -> (110,129) behind the tank, out 331 vs 183; M2A trip
+-- 1 stepped (117,128) -> (118,128) through the forest, out 208 vs 159 and
+-- no second trip). A neighbour is asked only when
+--   1. "behind": it is ahead of the tank's CURRENT position (along > 0);
+--   2. "wider":  it is no further from the tank's line of travel than the
+--                row's square (|cross(dir, square - tank)|);
+--   3. "forest_walk": the man's walk out to it (lgm_trip out ticks) is at
+--                most one grass tile (BUILDER_POOL_GRASS_TICKS_PER_TILE)
+--                longer than to the row's square. A walk through a forest
+--                square (man speed 8, not 16) costs more than that. The
+--                straight-line test would also refuse M1 (the line to
+--                (112,124) clips the corner of (111,124)); the walk sim
+--                says +16 there, M2A +32.
+-- 1 and 2 are tested before the walk sim; 3 after it.
+-- One FARM_BLK_FWD line per wedge each time its verdict changes; each
+-- neighbour names the check that blocked it.
 local BLK_EPS = 1e-9
 function M.farm_block_fwd(state, world, info, now, row, ctx)
   if row.type ~= "farm" or row.reject or row.forced or not row.fwd_deg then return nil end
@@ -437,7 +453,10 @@ function M.farm_block_fwd(state, world, info, now, row, ctx)
   local twx, twy = info.tankx / 256, info.tanky / 256
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
   local function along(x, y) return (x + 0.5 - twx) * dx + (y + 0.5 - twy) * dy end
+  local function wide(x, y) return math.abs((y + 0.5 - twy) * dx - (x + 0.5 - twx) * dy) end
   local p0 = along(row.mx, row.my)
+  local w0 = wide(row.mx, row.my)
+  local step = C.BUILDER_POOL_GRASS_TICKS_PER_TILE or 16
   local leash = row.leash or (C.BUILDER_POOL_LEASH or 8)
   local best, best_p
   local parts = {}
@@ -447,7 +466,13 @@ function M.farm_block_fwd(state, world, info, now, row, ctx)
       if (ox ~= 0 or oy ~= 0) and U.in_map(fx, fy)
          and U.ttype(fx, fy) == C.T_FOREST then
         local p = along(fx, fy)
-        if p > p0 + BLK_EPS then
+        local w = wide(fx, fy)
+        if p > p0 + BLK_EPS and p <= BLK_EPS then
+          parts[#parts + 1] = string.format("(%d,%d) along=%.2f blocked=behind", fx, fy, p)
+        elseif p > p0 + BLK_EPS and w > w0 + BLK_EPS then
+          parts[#parts + 1] = string.format("(%d,%d) along=%.2f wide=%.2f>%.2f blocked=wider",
+            fx, fy, p, w, w0)
+        elseif p > p0 + BLK_EPS then
           local alt = { type = "farm", id = -(fy * 256 + fx), mx = fx, my = fy,
                         dist = U.mdist(tmx, tmy, fx, fy), leash = leash,
                         out_of_leash = (math.abs(fx - tmx) > leash
@@ -455,10 +480,16 @@ function M.farm_block_fwd(state, world, info, now, row, ctx)
                         wedge = row.wedge, trees_need = row.trees_need,
                         blk_x = row.mx, blk_y = row.my }
           M.score_row(state, world, info, now, alt, ctx)
-          parts[#parts + 1] = string.format("(%d,%d) along=%.2f trip=%s fwd=%.2f score=%.0f %s",
-            fx, fy, p, tostring(alt.trip), alt.fwd or 1, alt.score or 0,
-            alt.reject and ("reject=" .. alt.reject) or "ok")
-          if not alt.reject and alt.score >= row.score
+          local fwalk = alt.out_ticks and row.out_ticks
+                        and alt.out_ticks - row.out_ticks > step
+          parts[#parts + 1] = string.format("(%d,%d) along=%.2f out=%s/%s trip=%s fwd=%.2f score=%.0f %s",
+            fx, fy, p, tostring(alt.out_ticks), tostring(row.out_ticks),
+            tostring(alt.trip), alt.fwd or 1, alt.score or 0,
+            alt.reject and ("reject=" .. alt.reject)
+              or (fwalk and string.format("blocked=forest_walk(+%d>%d)",
+                                          alt.out_ticks - row.out_ticks, step))
+              or "ok")
+          if not alt.reject and not fwalk and alt.score >= row.score
              and (not best or alt.score > best.score
                   or (alt.score == best.score and p > best_p + BLK_EPS)) then
             best, best_p = alt, p
