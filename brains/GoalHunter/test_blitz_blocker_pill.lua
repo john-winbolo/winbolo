@@ -245,6 +245,7 @@ end
 local PID = 5
 local function setup_take()
   AS.init()
+  BB.rx(1, nil)
   AS.set_info(1, 1000, { goal = "attack_pill", target = tostring(PID), role = "s",
                          cmdr = "0", sqst = "y", sub = "blitz_wait", rdy = "1",
                          bes = string.format("%.4f,%.4f", ASX, ASY) })
@@ -264,7 +265,10 @@ do
   local state, goal, info = setup_take()
   local world = new_world()
   comms.process_message(1, "/info bbk 5 96 103 b", 1000, state)
-  check("bbk stored from the message", AS.get_key(1, "bbk") == "5 96 103 b", AS.get_key(1, "bbk"))
+  check("bbk stored from the message", BB.rx_get(1) == "5 96 103 b", BB.rx_get(1))
+  -- Arena fix 2026-12-08: the ally's next /info extra must not evict it.
+  comms.process_message(1, "/info extra bpj=- cost=30 lgmd=-", 1000, state)
+  check("bbk kept after the ally's /info extra", BB.rx_get(1) == "5 96 103 b", BB.rx_get(1))
   check("GO held while ally builds", BB.go_hold(state, world, info, goal, PMX, PMY, 1000) == true)
   check("still held at +50", BB.go_hold(state, world, info, goal, PMX, PMY, 1050) == true)
   comms.process_message(1, "/info bbk 5 96 103 d", 1060, state)
@@ -478,7 +482,8 @@ do
     check(c[1] .. ": no payload", BB.tx_payload(state) == nil, BB.tx_payload(state))
     check(c[1] .. ": no GO hold", BB.go_hold(state, world, info, goal, PMX, PMY, 1001) == false)
   end
-  -- A planned / started blocker is cancelled when it can no longer be built.
+  -- A started blocker is cancelled when it can no longer be built; a
+  -- planned one is dropped (review round 3: picked again later).
   for _, ph in ipairs({ "plan", "start" }) do
     local state, goal, info = setup_take()
     local world = new_world()
@@ -487,7 +492,18 @@ do
                   pick_tick = 1000, pick_fx = SFX, pick_fy = SFY }
     info.trees = 0
     BB.update(state, world, info, goal, PMX, PMY, 1001)
-    check(ph .. " + no trees: cancel", goal._bbk.phase == "cancel", goal._bbk.phase)
+    if ph == "start" then
+      check(ph .. " + no trees: cancel", goal._bbk.phase == "cancel", goal._bbk.phase)
+    else
+      check(ph .. " + no trees: dropped, not cancelled",
+        goal._bbk.phase == "none" and goal._bbk.mx == nil, goal._bbk.phase)
+      info.trees = 40
+      BB.update(state, world, info, goal, PMX, PMY, 1030)  -- past the 25-tick re-pick limit
+      check(ph .. " + trees back: picked again", goal._bbk.mx ~= nil and (goal._bbk.phase == "plan" or goal._bbk.phase == "start"),
+        goal._bbk.phase)
+      info.trees = 0
+      BB.update(state, world, info, goal, PMX, PMY, 1031)
+    end
     check(ph .. " + no trees: no payload", BB.tx_payload(state) == nil, BB.tx_payload(state))
     check(ph .. " + no trees: no GO hold", BB.go_hold(state, world, info, goal, PMX, PMY, 1002) == false)
   end
@@ -553,7 +569,7 @@ do
   C.BLITZ_BLOCKER_PILL = false
   local state, goal, info = setup_take()
   comms.process_message(1, "/info bbk 5 96 103 b", 1000, state)
-  check("knob off: bbk not stored", AS.get_key(1, "bbk") == "", AS.get_key(1, "bbk"))
+  check("knob off: bbk not stored", AS.get_key(1, "bbk") == "" and BB.rx_get(1) == nil, BB.rx_get(1))
   C.BLITZ_BLOCKER_PILL = k0
   -- Every call into blitz_blocker sits behind the knob.
   local function gated(path)
@@ -574,7 +590,7 @@ do
     return n, bad
   end
   local n, bad = gated("attack.lua")
-  check("attack.lua: 4 calls, all gated", n == 4 and bad == 0, n .. "/" .. bad)
+  check("attack.lua: 8 calls, all gated", n == 8 and bad == 0, n .. "/" .. bad)
   n, bad = gated("init.lua")
   check("init.lua: 3 calls, all gated", n == 3 and bad == 0, n .. "/" .. bad)
 end
@@ -651,7 +667,7 @@ do
   goal._pillbox_blockers_used = 1
   local wsd0 = { tick = 900 }
   state._wall_shield_dispatch = wsd0
-  BB.pre_decide(state, 1000)
+  BB.pre_decide(state, world, info, 1000)
   -- builder.decide counts a wall_shield PBOX:
   goal._pillbox_blockers_used = 2
   state._wall_shield_dispatch = { tick = 1000, wx = 90, wy = 90, action = "PBOX" }
@@ -675,7 +691,7 @@ do
   goal._bbk = { pn = 0, mx = 103, my = 104, phase = "built", pid = PID }
   goal._bbk_cover = true
   A._reset_to_plan_position(state, goal)
-  check("built blocker: cancelled, cover off", goal._bbk.phase == "cancel" and goal._bbk_cover == nil)
+  check("built blocker: record cleared, cover off", goal._bbk == nil and goal._bbk_cover == nil)
   local k0 = C.BLITZ_BLOCKER_PILL
   C.BLITZ_BLOCKER_PILL = false
   goal._bbk = { phase = "plan" }
@@ -772,11 +788,179 @@ do
   check("own plan: held at first GO", BB.go_hold(s2, world, i2, g2, PMX, PMY, 1000) == true)
   check("own plan: held at +50 (50 left)", BB.go_hold(s2, world, i2, g2, PMX, PMY, 1050) == true)
   check("own plan: released at +51 (49 left)", BB.go_hold(s2, world, i2, g2, PMX, PMY, 1051) == false)
-  -- Our own start: holds to the timeout.
+  -- Our own start with the order out: holds to the timeout.
   local s3, g3, i3 = setup_take()
-  g3._bbk = { pn = 0, mx = 103, my = 104, phase = "start", pid = PID, eta_last = 500, man = 10 }
-  check("own start: held at first GO", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1000) == true)
-  check("own start: held at +99", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1099) == true)
+  g3._bbk = { pn = 0, mx = 103, my = 104, phase = "start", pid = PID, eta_last = 500, man = 10,
+              sent_tick = 999 }
+  check("own start, order out: held at first GO", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1000) == true)
+  check("own start, order out: held at +99", BB.go_hold(s3, world, i3, g3, PMX, PMY, 1099) == true)
+  -- Arena fix (bug 3): our own start, no order out: man 10 + build 20 <= left.
+  local s4, g4, i4 = setup_take()
+  g4._bbk = { pn = 0, mx = 103, my = 104, phase = "start", pid = PID, eta_last = 500, man = 10 }
+  check("own start: held at first GO", BB.go_hold(s4, world, i4, g4, PMX, PMY, 1000) == true)
+  check("own start: held at +70 (30 left)", BB.go_hold(s4, world, i4, g4, PMX, PMY, 1070) == true)
+  check("own start: released at +71 (29 left)", BB.go_hold(s4, world, i4, g4, PMX, PMY, 1071) == false)
+  check("own start: cancelled no_time", g4._bbk.phase == "cancel", g4._bbk.phase)
+  -- A start on arrival with man 124 cannot fit a 100-tick hold at all.
+  local s5, g5, i5 = setup_take()
+  g5._bbk = { pn = 0, mx = 103, my = 104, phase = "start", pid = PID, eta_last = 0, man = 124 }
+  check("start man 124: no hold", BB.go_hold(s5, world, i5, g5, PMX, PMY, 1000) == false)
+  check("start man 124: cancelled", g5._bbk.phase == "cancel", g5._bbk.phase)
+end
+
+print("10. arena fixes and review round 3 (2026-12-08)")
+do
+  -- Bug 2: a blocker going up is followed in any substate, after GO too.
+  local function up_world()
+    local w = new_world()
+    local p = { id = 9, mx = 103, my = 104, owner = "friendly", health = 15 }
+    w.pills[9] = p
+    w.pill_at[104 * 256 + 103] = { { id = 9, pill = p } }
+    return w
+  end
+  local state, goal, info = setup_take()
+  goal.substate = "in_range_position"
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "build", pid = PID, sent_tick = 990, out_tick = 991 }
+  info.man_status = C.LGM_MOVING
+  BB.pre_decide(state, up_world(), info, 1000)
+  check("bug 2: built logged in another substate", goal._bbk.phase == "built"
+        and goal._bbk.last_log == "built|pill_up", goal._bbk.last_log)
+  check("bug 2: cover set before GO", goal._bbk_cover == true)
+  local s2, g2, i2 = setup_take()
+  g2._blitz_committed = true
+  g2._bbk = { pn = 0, mx = 103, my = 104, phase = "build", pid = PID, sent_tick = 990, out_tick = 991 }
+  i2.man_status = C.LGM_MOVING
+  BB.pre_decide(s2, up_world(), i2, 1000)
+  check("bug 2: built after GO, no cover", g2._bbk.phase == "built" and g2._bbk_cover == nil)
+  local s3, g3, i3 = setup_take()
+  g3._bbk = { pn = 0, mx = 103, my = 104, phase = "build", pid = PID, sent_tick = 990, out_tick = 991 }
+  i3.man_status = C.LGM_DEAD
+  BB.pre_decide(s3, new_world(), i3, 1000)
+  check("bug 2: man dead = cancel", g3._bbk.phase == "cancel")
+
+  -- Bug 1: own square key for start / build, built only as cover.
+  local g = { _bbk = { mx = 103, my = 104, phase = "start" } }
+  check("bug 1: start square left out", BB.own_square_key(g) == 104 * 256 + 103)
+  g._bbk.phase = "build"
+  check("bug 1: build square left out", BB.own_square_key(g) == 104 * 256 + 103)
+  g._bbk.phase = "built"
+  check("bug 1: built, no cover: counts", BB.own_square_key(g) == nil)
+  g._bbk_cover = true
+  check("bug 1: built cover left out", BB.own_square_key(g) == 104 * 256 + 103)
+  g._bbk.phase = "plan"
+  check("bug 1: plan counts", BB.own_square_key(g) == nil)
+
+  -- Bug 7: a soldier's own square from its bbk.
+  BB.rx(1, "5 96 103 b")
+  check("bug 7: soldier square", BB.ally_square_key(1, 5) == 103 * 256 + 96)
+  check("bug 7: other pill: none", BB.ally_square_key(1, 6) == nil)
+  BB.rx(1, "5 96 103 c")
+  check("bug 7: cancelled: none", BB.ally_square_key(1, 5) == nil)
+  BB.rx(1, nil)
+
+  -- R1 (Andrew 2026-12-08): several blockers per take; the old record is
+  -- cleared on replan, the GO-hold budget is kept.
+  local s4, g4 = setup_take()
+  g4._bbk = { pn = 0, mx = 103, my = 104, phase = "built", pid = PID, sent_tick = 990 }
+  g4._bbk_cover = true
+  g4._bbk_hold_since, g4._bbk_hold_over = 900, true
+  A._reset_to_plan_position(s4, g4)
+  check("R1: built record cleared, cover off", g4._bbk == nil and g4._bbk_cover == nil)
+  check("R1: hold budget kept", g4._bbk_hold_since == 900 and g4._bbk_hold_over == true)
+  g4._bbk = { pn = 0, mx = 103, my = 104, phase = "cancel", pid = PID, sent_tick = 990 }
+  A._reset_to_plan_position(s4, g4)
+  check("R1: cancel record cleared", g4._bbk == nil)
+  -- A fresh blocker after the hold is over: no hold, and a start that
+  -- needs hold time is cancelled (left = 0).
+  local w4, i4 = new_world(), select(3, setup_take())
+  g4._bbk = { pn = 0, mx = 103, my = 104, phase = "start", pid = PID, man = 10 }
+  check("R1: second blocker adds no hold", BB.go_hold(s4, w4, i4, g4, PMX, PMY, 1100) == false)
+  -- Hold still running at the replan (since set, not over): the new plan
+  -- reads the time already held (budget per take).
+  local s5r, g5r, i5r = setup_take()
+  g5r._bbk_hold_since = 1000
+  g5r._bbk = { pn = 0, mx = 103, my = 104, phase = "plan", pid = PID, eta_last = 50, man = 10 }
+  check("R1: running hold: plan inside budget holds", BB.go_hold(s5r, w4, i5r, g5r, PMX, PMY, 1040) == true)
+  check("R1: running hold: ends at budget", BB.go_hold(s5r, w4, i5r, g5r, PMX, PMY, 1051) == false)
+
+  -- R2: our own pill on the square in start = cancel.
+  local s5, g5, i5 = setup_take()
+  i5.carried_pills = 1
+  g5._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+  check("R2: own pill on start square: no order", BB.build_cmd(s5, up_world(), i5, 1000, nil) == nil)
+  check("R2: own pill on start square: cancel", g5._bbk.phase == "cancel", g5._bbk.phase)
+
+  -- R3: yield to a member past plan even with a higher pn.
+  local function run(st)
+    local st0, gl, inf = setup_take()
+    local w = new_world()
+    inf.player_number = 0
+    inf.carried_pills = 1
+    AS.set_info(1, 1000, { goal = "attack_pill", target = tostring(PID), role = "s",
+                           cmdr = "0", sqst = "y", sub = "approach", bd = "6",
+                           bes = string.format("%.4f,%.4f", ASX, ASY) })
+    BB.update(st0, w, inf, gl, PMX, PMY, 1000)
+    local bk = gl._bbk
+    local mx, my = bk.mx, bk.my
+    comms.process_message(1, string.format("/info bbk 5 %d %d %s", mx, my, st), 1001, st0)
+    bk.pick_tick = -1000
+    bk.phase = "plan"
+    BB.update(st0, w, inf, gl, PMX, PMY, 1030)
+    return mx, my, gl._bbk
+  end
+  local mx, my, bk = run("b")
+  check("R3: pn 0 vs ally pn 1 building: picks another square",
+        bk.mx == nil or not (bk.mx == mx and bk.my == my),
+        string.format("(%d,%d)->(%s,%s)", mx, my, tostring(bk.mx), tostring(bk.my)))
+
+  -- R5 and the trip name.
+  local DG, BK, FV = require("danger"), require("builder_keepout"), require("focus_vote")
+  local cd0, lcd0, sd0, dn0, ko0, mp0 = DG.lgm_certain_death, DG.log_certain_death,
+    C.BUILDER_SEND_CERTAIN_DEATH_ONLY, BK.deny, C.BUILDER_ENEMY_TANK_KEEPOUT, FV.may_place
+  FV.may_place = function() return true end
+  C.BUILDER_ENEMY_TANK_KEEPOUT = false
+  C.BUILDER_SEND_CERTAIN_DEATH_ONLY = true
+  DG.lgm_certain_death = function() return { shooter = 1 } end
+  DG.log_certain_death = function() end
+  local s6, g6, i6 = setup_take()
+  i6.carried_pills = 1
+  g6._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+  check("R5: certain death: no order", BB.build_cmd(s6, new_world(), i6, 1000, nil) == nil)
+  check("R5: certain death: wait, no cancel", g6._bbk.phase == "start" and g6._bbk.sent_tick == nil
+        and g6._bbk.last_log == "wait|certain_death", g6._bbk.last_log)
+  DG.lgm_certain_death = function() return nil end
+  check("R5: safe: order goes out", BB.build_cmd(s6, new_world(), i6, 1001, nil) ~= nil)
+  C.BUILDER_SEND_CERTAIN_DEATH_ONLY = false
+  C.BUILDER_ENEMY_TANK_KEEPOUT = true
+  BK.deny = function() return true, { trip = true, refuse = true } end
+  local s7, g7, i7 = setup_take()
+  i7.carried_pills = 1
+  g7._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+  BB.build_cmd(s7, new_world(), i7, 1000, nil)
+  check("nit: trip limit logged why=trip", g7._bbk.last_log == "cancel|trip", g7._bbk.last_log)
+  BK.deny = function() return true, { mx = 1 } end
+  g7._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 1000, pid = PID }
+  BB.build_cmd(s7, new_world(), i7, 1000, nil)
+  check("nit: keep-out logged why=keepout", g7._bbk.last_log == "cancel|keepout", g7._bbk.last_log)
+  DG.lgm_certain_death, DG.log_certain_death, C.BUILDER_SEND_CERTAIN_DEATH_ONLY = cd0, lcd0, sd0
+  BK.deny, C.BUILDER_ENEMY_TANK_KEEPOUT, FV.may_place = dn0, ko0, mp0
+
+  -- Nit: the GO release names its reason.
+  local s8, g8, i8 = setup_take()
+  local w8 = new_world()
+  comms.process_message(1, "/info bbk 5 96 103 p", 1000, s8)
+  g8._bbk = { pn = 0, phase = "none" }
+  BB.go_hold(s8, w8, i8, g8, PMX, PMY, 1000)
+  BB.go_hold(s8, w8, i8, g8, PMX, PMY, 1081)
+  check("nit: release not logged as built", g8._bbk.last_log:find("^release|") ~= nil, g8._bbk.last_log)
+
+  -- Nit: on_commit cancels plan / start only.
+  local g9 = { _bbk = { phase = "plan" } }
+  BB.on_commit(g9, { player_number = 0 }, 1000)
+  check("on_commit: plan cancelled", g9._bbk.phase == "cancel")
+  g9._bbk.phase = "build"
+  BB.on_commit(g9, { player_number = 0 }, 1000)
+  check("on_commit: build kept", g9._bbk.phase == "build")
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

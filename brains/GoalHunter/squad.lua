@@ -875,14 +875,22 @@ local _ARB_AIM_Y = { 128, 1, 1, 254, 254 }
 -- aim set shield.AIM_OFFSETS_TILE_FIRE, shell test aim_line_trees, plus the
 -- tapering line margin. Blocked unless one aim point passes both. 0 (KEEL) =
 -- this function's own copy below, unchanged.
-local function blitz_spot_shot_blocked(world, sfx, sfy, pmx, pmy, now, pn, quiet)
+-- own_k (C.BLITZ_BLOCKER_PILL, arena fix 2026-12-08): the packed square of
+-- that soldier's own blocker pill, left out of the LOS margin (as the GO
+-- gate leaves out our own); nil = every blocker counts, as before.
+local function blitz_spot_shot_blocked(world, sfx, sfy, pmx, pmy, now, pn, quiet, own_k)
   local ox = math.floor(sfx * 256 + 0.5)
   local oy = math.floor(sfy * 256 + 0.5)
   local omx, omy = bit.rshift(ox, 8), bit.rshift(oy, 8)  -- spot tile: boat or land shot
   local margin = C.BLITZ_SPOT_LOS_MARGIN or 0
   if margin > 0 then
+    local ctx = nil
+    if own_k then
+      ctx = SM.new_ctx(world, pmx, pmy)
+      ctx.memo[own_k] = false
+    end
     local idx = SM.clear_aim_margin(ox, oy, pmx, pmy, world, margin,
-      { site = "arb_p" .. tostring(pn), tick = now, spot_fx = sfx, spot_fy = sfy, quiet = quiet })
+      { site = "arb_p" .. tostring(pn), tick = now, spot_fx = sfx, spot_fy = sfy, quiet = quiet, ctx = ctx })
     return idx == nil
   end
   -- Clear if ANY aim point (pill center or a corner) has an unobstructed shell
@@ -1225,9 +1233,16 @@ function M.blitz_arbitrate(state, info, now, self_pn)
   local gmx = state.goal and state.goal.mx
   local gmy = state.goal and state.goal.my
   if gmx then
+    -- C.BLITZ_BLOCKER_PILL (arena fix 2026-12-08, smoke4_C t=3064): a
+    -- soldier's own blocker square (its bbk) sits on its centre line by
+    -- design; it is left out of the margin, or we reject its spot every
+    -- tick while its man builds.
+    local BBK = C.BLITZ_BLOCKER_PILL and require("blitz_blocker")
+    local tpid = state.goal and state.goal.target_id
     for _, p in ipairs(parts) do
       if p.fx and p.pn ~= self_pn and not reject[p.pn]
-         and blitz_spot_shot_blocked(state.world, p.fx, p.fy, gmx, gmy, now, p.pn) then
+         and blitz_spot_shot_blocked(state.world, p.fx, p.fy, gmx, gmy, now, p.pn, nil,
+                                     BBK and BBK.ally_square_key(p.pn, tpid) or nil) then
         reject[p.pn] = true
         if BRAIN_DEBUG_MODE then print2(string.format("BLITZ_ARB_REJECT t=%d loser=p%s reason=shot_blocked spot=(%.2f,%.2f) pill=(%d,%d) margin=%.2f (our shield walls / a pill block the soldier's line%s)", now, tostring(p.pn), p.fx, p.fy, gmx, gmy, C.BLITZ_SPOT_LOS_MARGIN or 0, (C.BLITZ_SPOT_LOS_MARGIN or 0) > 0 and ", or fail the LOS margin: see BLITZ_SPOT_MARGIN_REJECT" or "")) end
       end
