@@ -83,8 +83,8 @@ void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx);
 void imguiSettingsRenderSkinTab(SettingsRenderCtx *ctx);
 
 #if defined(WINBOLO_SCENE3D)
-/* Render the shared 3D Renderer tab: the 3D view's quality and a plain
- * list of the skins by name at the top, then the rest of the 3D view's
+/* Render the shared 3D Renderer tab: the Enable 3D Renderer switch, then
+ * the 3D view's quality and a plain list of the skins by name at the top, then the rest of the 3D view's
  * settings under headings.  Each setting applies and is saved as it is
  * changed; a skin pick is returned via ctx->wantSkinReload, as the Skin
  * tab's is.  Shown where the Display tab showed the 3D view's settings: not

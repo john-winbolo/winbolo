@@ -2167,18 +2167,17 @@ static void view3dSkinPicker(SettingsRenderCtx *ctx) {
     }
 }
 
-/* Turning the 3D view on, and how the ground and the corner map look in it.
-   The game reads the view's setting each frame, so a tick in a game changes
-   the view at once where the GPU renderer is running; where it is not, the
-   renderer is chosen at the next start. */
-static void view3dViewSection() {
-    settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_VIEW));
+/* The switch that turns the 3D view on, the first thing on the tab. The game
+   reads the view's setting each frame, so a tick in a game changes the view
+   at once where the GPU renderer is running; where it is not, the renderer
+   is chosen at the next start. */
+static void view3dEnableSwitch() {
     bool view3d = (bool)gameFrontView3d;
     /* Tried at this start and it cannot be drawn here: the control is
        shown but cannot be changed, with the reason under it. */
     bool never = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
     ImGui::BeginDisabled(never);
-    if (settingsRowCheckbox("3D view (prototype)", &view3d,
+    if (settingsRowCheckbox("Enable 3D Renderer", &view3d,
                             "Shows the game in 3D with a camera that follows "
                             "your tank. F3 switches it, on the menu and in the "
                             "lobby as in a game; Page Up and Page Down "
@@ -2211,6 +2210,11 @@ static void view3dViewSection() {
         note = "Restart WinBolo to use the 3D view.";
     }
     if (note != nullptr) settingsRowNote(note);
+}
+
+/* How the ground and the corner map look in the 3D view. */
+static void view3dViewSection() {
+    settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_VIEW));
     bool tiles = (bool)gameFrontView3dTiles;
     if (settingsRowCheckbox("Classic tiles on the 3D ground", &tiles,
                             "Off, the 3D ground is painted. On, each square wears the "
@@ -2442,6 +2446,7 @@ static void view3dSkySection() {
 }
 
 extern "C" void imguiSettingsRender3dTab(SettingsRenderCtx *ctx) {
+    view3dEnableSwitch();
     view3dQuality(ctx);
     view3dQualityDetails();
     view3dSkinPicker(ctx);
