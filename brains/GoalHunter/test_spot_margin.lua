@@ -202,5 +202,73 @@ do
         "ok=" .. tostring(ok2))
 end
 
+-- ── 7. skip_key (C.BLITZ_BLOCKER_PILL waste fix 2026-12-08): a soldier's
+--      own blocker square, left out of the margin (ctx.memo) and now of the
+--      shell walk too. Pill (123,137), origin (131.0,137.5) due east; the
+--      soldier's pending pill (126,137) sits on all 5 shell lines. ───────────
+do
+  print("\n-- 7. skip_key: own square left out of the shell walk")
+  local cpf = package.loaded["cpathfinder"]
+  local saved = cpf.simulate_shot
+  cpf.simulate_shot = function(ox, oy, awx, awy)   -- straight line walk
+    local x0, y0, x1, y1 = ox / 256, oy / 256, awx / 256, awy / 256
+    local n = math.ceil(math.max(math.abs(x1 - x0), math.abs(y1 - y0)) * 16) + 1
+    local out, last = {}, nil
+    for i = 0, n do
+      local t = i / n
+      local mx, my = math.floor(x0 + (x1 - x0) * t), math.floor(y0 + (y1 - y0) * t)
+      local k = my * 256 + mx
+      if k ~= last then out[#out + 1] = { mx = mx, my = my }; last = k end
+    end
+    return out
+  end
+  local K = 137 * 256 + 126
+  local OX, OY = 131 * 256, math.floor(137.5 * 256)
+  local world = { pending_pill_at = { [K] = true } }
+  local function ctx_own()
+    local c = SM.new_ctx(world, 123, 137)
+    c.memo[K] = false
+    return c
+  end
+  -- Before the fix: margin skipped, shell not -> every aim fails the shell
+  -- test, margin_fail=0, and (log_shell) one shell-only reject line.
+  printed = {}
+  local i0 = SM.clear_aim_margin(OX, OY, 123, 137, world, MARGIN,
+    { ctx = ctx_own(), site = "arb_p1", tick = 334, log_shell = true })
+  check("7a memo only: rejected on the shell test", i0 == nil, "idx=" .. tostring(i0))
+  local src = debug.getinfo(SM.clear_aim_margin, "S").source:gsub("^@", "")
+  local sf = io.open(src, "rb")
+  local prints = sf and sf:read("*a"):find("BLITZ_SPOT_SHELL_REJECT t=", 1, true) ~= nil
+  if sf then sf:close() end
+  if prints then
+    check("7b one BLITZ_SPOT_SHELL_REJECT line", #printed == 1
+          and printed[1]:find("BLITZ_SPOT_SHELL_REJECT t=334 site=arb_p1", 1, true)
+          and printed[1]:find("shell_fail=5", 1, true) ~= nil, printed[1])
+  else
+    print("  skip 7b: stripped copy, no print2 (" .. src .. ")")
+  end
+  printed = {}
+  SM.clear_aim_margin(OX, OY, 123, 137, world, MARGIN, { ctx = ctx_own(), site = "x", tick = 1 })
+  check("7c no log_shell: no line (as before)", #printed == 0)
+  -- The fix: skip_key -> the own pending square is no block; centre passes.
+  local i1 = SM.clear_aim_margin(OX, OY, 123, 137, world, MARGIN,
+    { ctx = ctx_own(), skip_key = K, site = "arb_p1", tick = 335, log_shell = true })
+  check("7d skip_key: pending own square no block (centre)", i1 == 1, "idx=" .. tostring(i1))
+  -- A live pill on the square is skipped the same way.
+  local wl = { pills = { [9] = { mx = 126, my = 137, health = 8 } }, pill_at = { [K] = { { id = 9 } } } }
+  local cl = SM.new_ctx(wl, 123, 137); cl.memo[K] = false
+  check("7e skip_key: live own pill no block",
+        SM.clear_aim_margin(OX, OY, 123, 137, wl, MARGIN, { ctx = cl, skip_key = K, quiet = true }) == 1)
+  local cl2 = SM.new_ctx(wl, 123, 137); cl2.memo[K] = false
+  check("7f no skip_key: live pill blocks (as before)",
+        SM.clear_aim_margin(OX, OY, 123, 137, wl, MARGIN, { ctx = cl2, quiet = true }) == nil)
+  -- Another pending square is still a block with skip_key set.
+  local w2 = { pending_pill_at = { [K] = true, [137 * 256 + 128] = true } }
+  local c2 = SM.new_ctx(w2, 123, 137); c2.memo[K] = false; c2.memo[137 * 256 + 128] = false
+  check("7g skip_key: other pending square still blocks",
+        SM.clear_aim_margin(OX, OY, 123, 137, w2, MARGIN, { ctx = c2, skip_key = K, quiet = true }) == nil)
+  cpf.simulate_shot = saved
+end
+
 print(string.format("\n%d passed, %d failed", passes, fails))
 os.exit(fails == 0 and 0 or 1)

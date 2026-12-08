@@ -255,16 +255,20 @@ end
 -- `wallset` (optional, packed my*256+mx) adds a commander's broadcast shield
 -- walls as blockers; nil = exactly the old behaviour.
 --
+-- `skip_key` (optional, packed): a square left out of the walk, its pending
+-- or live pill not a block (C.BLITZ_BLOCKER_PILL: a soldier's own blocker
+-- square in the commander's arbitration). nil = exactly the old behaviour.
+--
 -- The walk over the shell's squares is line_trees (below), shared with
 -- M.angle_line_trees, which fires at a gun angle instead of an aim point.
 local line_trees
-function M.aim_line_trees(ox, oy, omx, omy, pmx, pmy, world, i, wallset)
+function M.aim_line_trees(ox, oy, omx, omy, pmx, pmy, world, i, wallset, skip_key)
   local off = shield.fire_aim(i)
   local awx = bit.lshift(pmx, 8) + math.floor(off[1] * 256)
   local awy = bit.lshift(pmy, 8) + math.floor(off[2] * 256)
   local tiles = cpf.simulate_shot(ox, oy, awx, awy, cpf.SHOT_TANK, 0)
   if not tiles then return nil end
-  local trees = line_trees(tiles, omx, omy, pmx, pmy, world, wallset)
+  local trees = line_trees(tiles, omx, omy, pmx, pmy, world, wallset, skip_key)
   if trees then return trees, awx, awy end
   return nil
 end
@@ -304,7 +308,7 @@ function M.angle_line_trees(ox, oy, omx, omy, pmx, pmy, world, a, wallset)
   return line_trees(tiles, omx, omy, pmx, pmy, world, wallset)
 end
 
-line_trees = function(tiles, omx, omy, pmx, pmy, world, wallset)
+line_trees = function(tiles, omx, omy, pmx, pmy, world, wallset, skip_key)
   local pill_at = world and world.pill_at
   local base_at = world and world.base_at
   local pills   = world and world.pills
@@ -332,8 +336,8 @@ line_trees = function(tiles, omx, omy, pmx, pmy, world, wallset)
          and U.base_stops_tank_shell(world, be.base, U.tank_shell_on_boat(world, omx, omy)) then
         blocked = true; break
       end
-      if pending and pending[key] then blocked = true; break end
-      local plist = pill_at and pill_at[key]
+      if pending and pending[key] and key ~= skip_key then blocked = true; break end
+      local plist = key ~= skip_key and pill_at and pill_at[key]
       if plist then
         for _, e in ipairs(plist) do
           -- Live-table check (see shot_path_obstacle_count): a pill_at entry
@@ -367,6 +371,12 @@ end
 --     site, tick   for the reject log line
 --     spot_fx/fy   spot float coords to print (defaults to the origin)
 --     quiet        no reject line (a probe, not a real spot test)
+--     skip_key     packed square left out of the shell walk (pending or live
+--                  pill not a block); pair it with ctx.memo[key] = false to
+--                  leave it out of the margin too. nil = as before.
+--     log_shell    print BLITZ_SPOT_SHELL_REJECT when every aim that passed
+--                  the margin failed the shell test and none failed the
+--                  margin (that case printed nothing).
 --   Returns idx, awx, awy, trees when an aim passes both tests, else nil.
 --   Aim preference matches clear_aim_from_world: prefer_idx if it passes, else
 --   a clear centre, else a clear corner, else the fewest trees.
@@ -397,7 +407,7 @@ function M.clear_aim_margin(ox, oy, pmx, pmy, world, margin, opts)
         if opts.trusted_idx and i == opts.trusted_idx then
           trees = opts.trusted_trees or 0
         else
-          trees = M.aim_line_trees(ox, oy, omx, omy, pmx, pmy, world, i, opts.wallset)
+          trees = M.aim_line_trees(ox, oy, omx, omy, pmx, pmy, world, i, opts.wallset, opts.skip_key)
         end
         if not trees then
           n_shell = n_shell + 1
@@ -413,6 +423,13 @@ function M.clear_aim_margin(ox, oy, pmx, pmy, world, margin, opts)
     end
   end
   if best_i then return best_i, best_wx, best_wy, best_trees end
+  if not first_fail and n_shell > 0 and opts.log_shell and not opts.quiet then
+    print2(string.format(
+      "BLITZ_SPOT_SHELL_REJECT t=%d site=%s spot=(%.2f,%.2f) pill=(%d,%d) skip=%s aims: margin_fail=0 shell_fail=%d of 5",
+      opts.tick or 0, tostring(opts.site or "?"), opts.spot_fx or ofx, opts.spot_fy or ofy,
+      pmx, pmy, opts.skip_key and string.format("(%d,%d)", opts.skip_key % 256, math.floor(opts.skip_key / 256)) or "-",
+      n_shell))
+  end
   if first_fail and not opts.quiet then
     local f = first_fail
     local off_i = offs[first_fail_i]

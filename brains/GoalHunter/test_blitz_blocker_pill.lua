@@ -1163,5 +1163,24 @@ do
   C.BLITZ_SPOT_LOS_MARGIN = saved
 end
 
+print("12b. arbitration: own square left out of the margin AND the shell walk")
+do
+  local SQ = require("squad")
+  -- Soldier spot due east of the pill; its pending blocker (103,100) sits
+  -- on all 5 shell lines (the arena t=334-336 case: margin skipped it,
+  -- the shell walk did not, every aim failed, no reject line).
+  local K = 100 * 256 + 103
+  local w = new_world()
+  w.pending_pill_at = { [K] = true }
+  check("own_k: spot accepted",
+        SQ._blitz_spot_shot_blocked(w, 108.0, 100.5, PMX, PMY, 334, 1, true, K) == false)
+  check("no own_k: rejected (as before)",
+        SQ._blitz_spot_shot_blocked(w, 108.0, 100.5, PMX, PMY, 334, 1, true, nil) == true)
+  -- Another member's pending square on the line still blocks.
+  w.pending_pill_at[100 * 256 + 105] = true
+  check("own_k: another pending square still rejects",
+        SQ._blitz_spot_shot_blocked(w, 108.0, 100.5, PMX, PMY, 334, 1, true, K) == true)
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
