@@ -216,7 +216,7 @@ set_target_properties(plum PROPERTIES POSITION_INDEPENDENT_CODE ON)
 FetchContent_Declare(
     opus
     GIT_REPOSITORY https://github.com/xiph/opus.git
-    GIT_TAG        v1.5.2
+    GIT_TAG        v1.6.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL

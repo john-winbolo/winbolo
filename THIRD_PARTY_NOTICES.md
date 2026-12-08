@@ -100,7 +100,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - https://github.com/DaveGamble/cJSON
 
 ### libopus
-- Version: 1.5.2
+- Version: 1.6.1
 - License: BSD 3-Clause, with the royalty-free patent licenses listed in its COPYING
 - https://github.com/xiph/opus
 - The voice chat codec, in the desktop and wasm clients. The dedicated server forwards encoded frames without decoding them and does not link it.
