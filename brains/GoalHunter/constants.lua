@@ -166,6 +166,13 @@ M.PILL_DANGER_MULT  = 1.0  -- keel 1.0
 -- still priced as deep sea (x5.3), so every grass standoff cost about 4x the
 -- road band's and Alpha drove east round the pill in job 3 (tie5).
 M.PILL_DANGER_LIVE_TERRAIN = true  -- 2026-12-08
+-- CHARGE_SHOT_PILL_STOP (2026-12-08, bug fix, HELM): the charge (steering
+-- attack_pill_steer) fires, and picks its aim point, only on a shell line
+-- with no live pill before the target. Its shell test is a plain tile walk
+-- that stops at nothing, so a line through our own blocker pill passed:
+-- arena A job 2 (tie6), 13 shots into our blocker (136,123) until it died.
+-- Off (MAST, KEEL): the target on the walk is enough, as before.
+M.CHARGE_SHOT_PILL_STOP = true  -- 2026-12-08
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -10052,6 +10059,8 @@ M.PRESETS = {
     QUICK_REPAIR_OWN_SHELL_EXACT = false,
     -- 2026-12-08: the cached terrain factor (PILL_DANGER_LIVE_TERRAIN comment).
     PILL_DANGER_LIVE_TERRAIN = false,
+    -- 2026-12-08: the charge shot test (CHARGE_SHOT_PILL_STOP comment).
+    CHARGE_SHOT_PILL_STOP = false,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
@@ -11384,6 +11393,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): 2.2.1 stamped with the cached terrain
   -- factor (PILL_DANGER_LIVE_TERRAIN comment).
   PILL_DANGER_LIVE_TERRAIN          = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1's charge fired through its own
+  -- pills (CHARGE_SHOT_PILL_STOP comment).
+  CHARGE_SHOT_PILL_STOP             = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,
