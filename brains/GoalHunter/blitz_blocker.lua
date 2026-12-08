@@ -202,6 +202,15 @@ local function cmdr_go_origins(m)
   return pts
 end
 
+-- C.BLITZ_BLOCKER_SPOT_NO_MOVE (Andrew 2026-12-08, HELM): the commander
+-- member m is parked when it is in a ready substate (blitz_wait: it runs its
+-- GO gate from there) and we see its tank stopped. Then its GO gate origin
+-- is its live position, and it will not move before GO.
+local function cmdr_parked(m)
+  return m.ready == true and m.pos_fx ~= nil and (m.speed or 0) <= STOP_SPEED
+end
+M._cmdr_parked = cmdr_parked   -- unit tests
+
 local function copy_set(s)
   local t = {}
   if s then for k, v in pairs(s) do t[k] = v end end
@@ -265,11 +274,36 @@ function M.pick_square(ctx)
   -- without any new square, once. Only an origin that passes now can be
   -- spoiled by a square.
   local cmdr_go = nil
+  -- C.BLITZ_BLOCKER_SPOT_NO_MOVE (Andrew 2026-12-08, arena A take 1): a
+  -- soldier picks only with its commander's spot in view. At t=537 our view
+  -- of the commander was stale (goal=explore, heard at t=51; we were dead
+  -- while it sent its take), so the member list was empty, every member
+  -- test was skipped, and (139,125) went up on the commander's GO line.
+  -- With the commander parked, its GO gate is tested from its live
+  -- position only (where it runs the gate, with no move before GO);
+  -- before that from its run-up ray as before, and the pick is marked
+  -- unverified (M.update does not start it).
+  local no_move = C.BLITZ_BLOCKER_SPOT_NO_MOVE and ctx.arb
+  local unverified = nil
+  if no_move then
+    local cm = nil
+    for _, m in ipairs(ctx.members or {}) do
+      if m.cmdr and m.spot_fx then cm = m; break end
+    end
+    if not cm then return nil, "no_cmdr_view", {} end
+    if not cmdr_parked(cm) then unverified = true end
+  end
   if ctx.arb then
     for _, m in ipairs(ctx.members or {}) do
       if m.cmdr then
         cmdr_go = { m = m, pts = {} }
-        for _, pt in ipairs(cmdr_go_origins(m)) do
+        local origins
+        if no_move and cmdr_parked(m) then
+          origins = { { m.pos_fx, m.pos_fy } }
+        else
+          origins = cmdr_go_origins(m)
+        end
+        for _, pt in ipairs(origins) do
           if go_test(pt[1], pt[2], pmx, pmy, base, world, nil) then
             cmdr_go.pts[#cmdr_go.pts + 1] = pt
           end
@@ -345,7 +379,10 @@ function M.pick_square(ctx)
         end
       end
     end
-    if not why then return c, nil, rejects end
+    if not why then
+      if no_move then c.cmdr_unverified = unverified end
+      return c, nil, rejects
+    end
     rejects[#rejects + 1] = { mx = c.mx, my = c.my, why = why }
   end
   return nil, (#list == 0) and "no_slot" or "all_rejected", rejects
@@ -637,6 +674,12 @@ function M.update(state, world, info, goal, pmx, pmy, now)
     mkey[#mkey + 1] = string.format("%d@%s,%s", m.pn,
       m.spot_fx and string.format("%.2f", m.spot_fx) or "-",
       m.spot_fy and string.format("%.2f", m.spot_fy) or "-")
+    -- C.BLITZ_BLOCKER_SPOT_NO_MOVE: the commander parking (or moving off)
+    -- re-picks, so its GO gate is tested from where it stands.
+    if C.BLITZ_BLOCKER_SPOT_NO_MOVE and m.cmdr then
+      mkey[#mkey] = mkey[#mkey] .. (cmdr_parked(m)
+        and string.format("P%.2f,%.2f", m.pos_fx, m.pos_fy) or "M")
+    end
   end
   local bwl = bwl_set(state, info)
   local bwl_keys = {}
@@ -654,7 +697,10 @@ function M.update(state, world, info, goal, pmx, pmy, now)
   local moved = bk and bk.pick_fx and (bk.phase == "plan" or bk.phase == "none")
                 and (tank_fx - bk.pick_fx) ^ 2 + (tank_fy - bk.pick_fy) ^ 2 > 1
   if (not bk or bk.key ~= key or stale or moved) and (not bk or bk.phase ~= "start")
-     and (not bk or now - (bk.pick_tick or -1000) >= 25 or stale) then
+     and (not bk or now - (bk.pick_tick or -1000) >= 25 or stale
+          -- C.BLITZ_BLOCKER_SPOT_NO_MOVE: an unverified pick re-picks at
+          -- once when the commander parks (no 25-tick pause on the start).
+          or (bk.cmdr_unverified and bk.key ~= key)) then
     if (info.carried_pills or 0) < 1 then
       if bk then bk.phase = "cancel"; log(state, bk, now, "cancel", "no_pill") end
       return
@@ -683,11 +729,15 @@ function M.update(state, world, info, goal, pmx, pmy, now)
     bk.pick_fx, bk.pick_fy = tank_fx, tank_fy
     if not sq then
       bk.mx, bk.my, bk.phase = nil, nil, "none"
+      -- C.BLITZ_BLOCKER_SPOT_NO_MOVE: no commander in view yet is a wait,
+      -- not a 25-tick pick pause: pick as soon as its state arrives.
+      if why == "no_cmdr_view" then bk.pick_tick = nil end
       log(state, bk, now, "cancel", why)
       return
     end
     if bk.mx ~= sq.mx or bk.my ~= sq.my then bk.last_log = nil end
     bk.mx, bk.my, bk.phase = sq.mx, sq.my, "plan"
+    bk.cmdr_unverified = sq.cmdr_unverified
     set_aim(goal, sq.aim_fx, sq.aim_fy)
   end
   if not bk or bk.phase ~= "plan" then return end
@@ -716,6 +766,14 @@ function M.update(state, world, info, goal, pmx, pmy, now)
       log(state, bk, now, "cancel", string.format("no_time need=%d left=%d", need, hold_left(goal, now)))
       return
     end
+  end
+  -- C.BLITZ_BLOCKER_SPOT_NO_MOVE: a square picked while the commander was
+  -- still driving in was tested from its run-up ray only; the order goes
+  -- out once it is parked and the square passed its GO gate from there
+  -- (the park re-picks, see the key above).
+  if verdict == "start" and bk.cmdr_unverified then
+    log(state, bk, now, "wait", "cmdr_moving")
+    return
   end
   if verdict == "start" then
     bk.phase = "start"
@@ -896,6 +954,16 @@ end
 function M.tx_payload(state)
   local g = state.goal
   local bk = g and g.kind == "attack_pill" and g._blitz and not g._blitz_committed and g._bbk
+  -- C.BLITZ_BLOCKER_SPOT_NO_MOVE (arena A take 1, t=787): after GO a
+  -- blocker being built or built stays on the air. Cleared, the
+  -- commander's arbitration lost our own square (ally_square_key), failed
+  -- our standoff on it every tick (BLITZ_ARB_REJECT shot_blocked) and we
+  -- re-picked a spot instead of firing from cover.
+  if C.BLITZ_BLOCKER_SPOT_NO_MOVE and not bk and g and g.kind == "attack_pill" and g._blitz
+     and g._blitz_committed and g._bbk
+     and (g._bbk.phase == "build" or g._bbk.phase == "built") then
+    bk = g._bbk
+  end
   if not bk or not bk.mx or not g.target_id then return nil end
   local st = (bk.phase == "plan" or bk.phase == "start") and "p"
              or bk.phase == "build" and "b"
