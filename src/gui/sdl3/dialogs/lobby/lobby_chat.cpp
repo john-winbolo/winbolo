@@ -46,6 +46,7 @@ extern "C" {
 #include "../../../../server/threads.h"  /* threadsWaitForMutex / Release — the in-process read runs on the render thread */
 #include "server_sim.h"   /* serverSimGetBrainDocs — the in-process read */
 #include "brain_list.h"   /* BRAIN_DOCS_Z_MAX */
+#include "word_filter.h"  /* the chat history is drawn filtered */
 }
 
 /* Chat state shared between the chat panel and the map chooser.
@@ -490,6 +491,60 @@ static void lobbyRenderChatTimeLine(const char *begin, const char *end,
  * vertical item spacing is what makes the two kinds of line stack at the pitch
  * a single text block would. With no reel to seek there is nothing to link, so
  * every line takes the plain path. */
+/* The chat history as it is shown: with the offensive word filter applied.
+ * The sim's history keeps the words, because the lobby's bot-announce poll
+ * searches it for the exact line it appended, and because the setting should
+ * take effect on the lines already there. So the filter runs on a copy, and
+ * the copy is kept until the history, the setting or the language changes:
+ * the history is drawn every frame and changes a few times a minute. Two
+ * copies, one each for the general and the team history. Returns blob itself
+ * when the filter is off or the history is too long to copy (it never is:
+ * the sim's buffers are 4096 bytes). */
+static const char *lobbyChatHistoryShown(const char *blob) {
+    struct Shown {
+        const char  *source;
+        size_t       length;
+        Uint32       hash;
+        unsigned int generation;
+        char         text[4096];
+    };
+    static Shown s_shown[2];
+    static int   s_next = 0;
+
+    if (blob == NULL || !wordFilterIsEnabled()) {
+        return blob;
+    }
+    size_t length = SDL_strlen(blob);
+    if (length >= sizeof(s_shown[0].text)) {
+        return blob;
+    }
+    Uint32 hash = 2166136261u;                      /* FNV-1a */
+    for (size_t i = 0; i < length; i++) {
+        hash = (hash ^ (Uint8)blob[i]) * 16777619u;
+    }
+    unsigned int generation = wordFilterGeneration();
+    Shown *slot = NULL;
+    for (int i = 0; i < 2; i++) {
+        if (s_shown[i].source == blob) {
+            slot = &s_shown[i];
+        }
+    }
+    if (slot == NULL) {
+        slot = &s_shown[s_next];
+        s_next = (s_next + 1) % 2;
+        slot->source = NULL;
+    }
+    if (slot->source != blob || slot->length != length || slot->hash != hash ||
+        slot->generation != generation) {
+        wordFilterApply(blob, slot->text, sizeof(slot->text));
+        slot->source = blob;
+        slot->length = length;
+        slot->hash = hash;
+        slot->generation = generation;
+    }
+    return slot->text;
+}
+
 void lobbyRenderChatHistory(const char *blob) {
     /* Two things can make a line more than text: a reel timestamp to seek
      * (desktop only, and only while the reel is embedded) and a bot's
@@ -504,6 +559,7 @@ void lobbyRenderChatHistory(const char *blob) {
     if (blob == NULL) {
         return;
     }
+    blob = lobbyChatHistoryShown(blob);
 
     if (perLine) {
         const ImGuiStyle &style     = ImGui::GetStyle();

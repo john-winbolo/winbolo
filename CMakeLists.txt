@@ -3043,6 +3043,10 @@ add_executable(LogViewer
     # parser compile in directly. Both call nothing but libc.
     src/bolo/sim_rules.c
     src/bolo/scenario_panel.c
+    # The offensive word filter the chat panel, the message window and the
+    # tank labels call, and lang.c tells the language to. libc only; the
+    # standalone links no bolo_static, so it compiles in directly.
+    src/bolo/word_filter.c
     # The panel square's drawer, the game's own. It needs ImGui, the public
     # scenario_panel.h and sprite_positions.c below, and nothing else.
     src/gui/sdl3/scenario_panel_draw.cpp
@@ -5692,6 +5696,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # (lv_chat_view.h, header only), and the chat parts of a line of the
     # events list (lv_event_list.c).
     tests/unit/test_lv_chat_view.c
+    # The offensive word filter (src/bolo/word_filter.c, in bolo_static): the
+    # matching rules, the languages, the generated table, the game's own
+    # text in every translation, and the message window.
+    tests/unit/test_word_filter.c
     # The viewer's playback times as text, to the hundredth of a second, and
     # the ring flashed on the map round an event's place (lv_time_fmt.h,
     # lv_event_flash.h, header only).
@@ -7880,6 +7888,11 @@ set(_unit_test_names
     autoclose_closes_after_last_player_leaves
     autoclose_lobby_boot_waits_for_a_joiner
     autoclose_failed_bot_add_leaves_check_armed
+    autoclose_human_leaves_bots_stay_closes
+    autoclose_bots_only_never_closes
+    autoclose_lobby_round_human_leaves_closes
+    autoclose_lobby_round_ticks_to_lobby_closes
+    autoclose_lobby_all_quit_in_hold_closes
     game_vote_state_codec_surrender_passed
     game_vote_state_codec_back_to_lobby
     game_vote_state_decoder_rejects_short
@@ -7983,6 +7996,13 @@ set(_unit_test_names
     sim_pause_when_empty_check_off
     pause_when_empty_new_game
     pause_when_empty_new_game_maprotate
+    autoclose_bots_quits_when_last_human_leaves
+    autoclose_bots_only_never_quits
+    pause_when_empty_autoclose_waits
+    pause_when_empty_autoclose_rejoin_cancels
+    pause_when_empty_autoclose_noemptyreset_quits
+    pause_when_empty_maprotate_autoclose_rotates
+    pause_when_empty_maprotate_noemptyreset_pauses
     sim_pause_determinism
     loopback_join_waiting_server
     loopback_spectator_does_not_start_waiting_game
@@ -9027,6 +9047,13 @@ set(_unit_test_names
     lv_chat_view_fade
     lv_chat_view_visible
     lv_chat_view_parts
+    word_filter_whole_words
+    word_filter_languages
+    word_filter_unspaced
+    word_filter_setting
+    word_filter_table_sorted_and_folded
+    word_filter_game_text_unchanged
+    word_filter_message_window
     lv_event_kinds_filter
     lv_event_kinds_prefs
     lv_event_marker

@@ -3706,6 +3706,14 @@ static bool meSaveAndPackForm(MapEditorState *ed, const char *path) {
     return true;
 }
 
+/* Adds ".map" to a path that does not already end in it (any case), when it fits. */
+static void meAppendMapExtension(char *path, size_t cap) {
+    size_t len = strlen(path);
+    if (len >= 4 && SDL_strcasecmp(path + len - 4, ".map") == 0) return;
+    if (len + 4 + 1 > cap) return;
+    memcpy(path + len, ".map", 5);
+}
+
 /* Process a completed file dialog result. */
 static void meHandleFileDialogResult(MapEditorState *ed) {
     ed->fileDialogGotResult = false;
@@ -3716,6 +3724,10 @@ static void meHandleFileDialogResult(MapEditorState *ed) {
     if (path[0] == '\0') {
         /* User cancelled the dialog */
         return;
+    }
+
+    if (op != FILE_OP_OPEN && op != FILE_OP_SAVE_SCENARIO_MOD) {
+        meAppendMapExtension(ed->fileDialogResult, ME_PATH_MAX);
     }
 
     switch (op) {

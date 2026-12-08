@@ -14,6 +14,7 @@ binaries (`WinBolo`, `WinBoloDS`, `LogViewer`, `MapEditor`, `WinBoloHeadless`,
 | [`tools/validate_lang.py`](#toolsvalidate_langpy) | Checks a translation against the English source |
 | [`tools/test_lang_roundtrip.py`](#toolstest_lang_roundtrippy) | Proves `en.txt` round-trips against `langTable[]` |
 | [`tools/gen_countries.py`](#toolsgen_countriespy) | One-shot generator for the country-name strings |
+| [`tools/gen_word_filter.py`](#toolsgen_word_filterpy) | Regenerates the offensive word filter's table |
 | [`scripts/analyze_optimize_log.py`](#scriptsanalyze_optimize_logpy) | Summarises GoalHunter brain timings from `optimize.log` |
 | [Fixture capture entries](#fixture-capture-entries) | Regenerate committed test fixtures on demand |
 | [Headless test harness](#headless-test-harness) | Scripted server + bot scenario tests |
@@ -195,6 +196,36 @@ python3 tools/gen_countries.py
 
 Only needed when the flag set changes. It edits inside marked regions, so keep
 those markers intact.
+
+## tools/gen_word_filter.py
+
+Generates `src/bolo/word_filter_data.inc`, the table of words the Hide
+Offensive Words setting hides (`src/bolo/word_filter.c`). The table is
+committed and compiled in; the build does not generate it. Its inputs are:
+
+- `src/third_party/ldnoobw/` — the upstream word lists, one file per language,
+  unmodified. `SOURCE.txt` there names the commit and says how to update them.
+- `tools/word_filter_remove.txt` — false positives. A bare term is taken out
+  of the table; `code: term` keeps the term but leaves it shown while the
+  interface language is `code`.
+- `tools/word_filter_add.txt` — terms of our own, hidden in every language.
+
+```bash
+python3 tools/gen_word_filter.py            # regenerate
+python3 tools/gen_word_filter.py --check    # verify without writing
+```
+
+Run it after changing any input. A term is hidden only while a language whose
+list it is on is in use, which is English plus the interface language; the
+header of the script says which lists are used and why. A new translation in
+`data/lang/` needs a row in `LANGUAGES` there and its code in
+`word_filter_game_text_unchanged` (`tests/unit/test_word_filter.c`).
+
+That test runs every translation's text and every bot name through the filter
+and fails on any line the filter changes. When it fails, the changed lines it
+prints are the entries to add to `tools/word_filter_remove.txt`. The
+`word_filter_table_sorted_and_folded` test fails if the script's case folding
+and `wordFilterFoldCp` in `word_filter.c` no longer agree.
 
 ## scripts/analyze_optimize_log.py
 

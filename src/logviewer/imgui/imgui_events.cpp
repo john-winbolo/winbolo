@@ -21,6 +21,7 @@
 #include "../lv_builder_status.h"
 #include "../../gui/lang.h"
 #include "../../gui/sdl3/dialogs/imgui_dialog_utils.h"
+#include "../../bolo/public/word_filter.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -296,9 +297,29 @@ int lv_imgui_events_get_count(void) {
     return lvEventListCount();
 }
 
+/* The longest line compose_line writes whole; a longer one is cut. */
+#define EVENT_LINE_MAX 1024
+
+/* A line's text as it is shown: with the offensive word filter applied.
+ * The list keeps the text as recorded, so the setting takes effect on the
+ * lines already listed and a line posted again after a seek back still
+ * matches the one the list has. The filter runs when a line is read to be
+ * drawn. A line it leaves alone, which is nearly every line, is returned
+ * as it is; a changed one is returned in one of a few buffers used in turn,
+ * so the pointer is good for the draw it was read for and no longer. */
+const char *lv_imgui_events_shown(const char *text) {
+    static char s_shown[4][EVENT_LINE_MAX];
+    static int  s_next = 0;
+    if (text == nullptr || !wordFilterIsEnabled()) return text;
+    char *buf = s_shown[s_next];
+    if (!wordFilterApply(text, buf, EVENT_LINE_MAX)) return text;
+    s_next = (s_next + 1) % 4;
+    return buf;
+}
+
 const char *lv_imgui_events_get_text(int i) {
     const LvEvent *e = lvEventListAt(i);
-    return e != nullptr ? e->text : "";
+    return e != nullptr ? lv_imgui_events_shown(e->text) : "";
 }
 
 uint32_t lv_imgui_events_get_time(int i) {
@@ -334,7 +355,7 @@ bool lv_imgui_events_get_info(int i, LvEventInfo *out) {
     out->team      = e->team;
     out->otherTeam = e->otherTeam;
     out->ping      = e->ping;
-    out->text      = e->text;
+    out->text      = lv_imgui_events_shown(e->text);
     return true;
 }
 
@@ -342,9 +363,6 @@ bool lv_imgui_events_get_info(int i, LvEventInfo *out) {
 static void copy_to_clipboard(const char* text) {
     ImGui::SetClipboardText(text);
 }
-
-/* The longest line compose_line writes whole; a longer one is cut. */
-#define EVENT_LINE_MAX 1024
 
 /* Build the line as displayed, into buf, and return it. Highlight clips read
  * their stamp from the seek target; ordinary timestamped lines from their own
@@ -354,17 +372,19 @@ static void copy_to_clipboard(const char* text) {
  * every frame. */
 static const char *compose_line(const LvEvent &e, char *buf, size_t bufSize) {
     char stamp[16];
+    /* With the offensive word filter applied (lv_imgui_events_shown). */
+    const char *text = lv_imgui_events_shown(e.text);
     if (e.seekable) {
         lv_screenFormatTime(e.seekMs, stamp, sizeof(stamp));
-        snprintf(buf, bufSize, "Highlight %s \xe2\x80\x94 %s", stamp, e.text);
+        snprintf(buf, bufSize, "Highlight %s \xe2\x80\x94 %s", stamp, text);
         return buf;
     }
     if (e.showTime) {
         lv_screenFormatTime(e.timeMs, stamp, sizeof(stamp));
-        snprintf(buf, bufSize, "%s - %s", stamp, e.text);
+        snprintf(buf, bufSize, "%s - %s", stamp, text);
         return buf;
     }
-    return e.text;
+    return text;
 }
 
 /* Lobby-period lines stay in the list (un-ticking Hide Lobby brings them

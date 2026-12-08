@@ -1254,14 +1254,18 @@ void serverInstanceTick(ServerSim *sim) {
 
   /* Auto-close / empty-rotation check — works in any state but game over.
    * The shared serverSimCheckAutoClose latches hadPlayersEver and fires once
-   * the server empties after having had players. In map-rotation mode an empty
+   * the server has no human player after having had one; bots and
+   * spectators do not count. In map-rotation mode an empty
    * server rotates to a fresh round instead of shutting down; otherwise
    * -autoclose forces a no-lobby shutdown (no players to return to a lobby
    * for). Skipped in game over because the shutdown this triggers is already
    * under way: the console loop only notices serverSimIsTerminalGameOver on
    * its next poll, and without the skip every tick until then re-enters
-   * serverSimEnterGameOver and repeats its message. */
+   * serverSimEnterGameOver and repeats its message. Skipped with
+   * -pausewhenempty too: there the last human player leaving starts the
+   * empty time below, and the quit or the rotation happens when it is up. */
   if (sim->state != serverStateGameOver &&
+      !serverSimPauseWhenEmptyIsOn(sim) &&
       (sim->autoCloseOnEmpty || serverSimIsMapRotateEnabled(sim)) &&
       serverSimCheckAutoClose(sim)) {
     if (serverSimIsMapRotateEnabled(sim)) {
@@ -1277,22 +1281,29 @@ void serverInstanceTick(ServerSim *sim) {
   }
 
   /* -pausewhenempty on a no-lobby server: the empty time after the last
-   * human player left a game that had one. When it is up, a new game
-   * starts the way the empty-server rotation above starts one: the next
-   * -mapdir map with -maprotate, the same map loaded again without it. The
-   * new game is at tick 0 with no human player, so the next frame's
-   * serverSimPauseFrame makes it wait. With -noemptyreset the check pauses
-   * the game where it stands and returns false. Empty here means no human
-   * player, so bots playing on do not stop the count. The rotation above is
-   * not delayed by this: with -maprotate and no bots it still starts a new
-   * game as soon as the last player leaves (with bots it never fires, as
-   * it counts bots as players). The lobby empty reset below needs a lobby
-   * and this needs none, so the two never both run. */
+   * human player left a game that had one. The check above does not run
+   * with it on, so this is where -autoclose and -maprotate act. When the
+   * time is up, -autoclose (without -maprotate) quits the server the way
+   * the check above does. Otherwise a new game starts the way the
+   * empty-server rotation above starts one: the next -mapdir map with
+   * -maprotate, the same map loaded again without it. The new game is at
+   * tick 0 with no human player, so the next frame's serverSimPauseFrame
+   * makes it wait. With -noemptyreset and no quit, the check pauses the
+   * game where it stands and returns false. Empty here means no human
+   * player, so bots playing on do not stop the count. The lobby empty
+   * reset below needs a lobby and this needs none, so the two never both
+   * run. */
   if (serverSimPauseWhenEmptyCheck(sim)) {
-    serverSimConsoleMessage("No human players. Starting a new game.");
-    /* As for the rotation above: no game-over hook on this path. */
-    lifecycleCloseBraindbgBlock();
-    serverLifecycleRotateRound(sim);
+    if (serverSimPauseWhenEmptyQuits(sim)) {
+      serverSimConsoleMessage("No human players. Closing the server.");
+      sim->lobbyEnabled = FALSE;
+      serverSimEnterGameOver(sim);
+    } else {
+      serverSimConsoleMessage("No human players. Starting a new game.");
+      /* As for the rotation above: no game-over hook on this path. */
+      lifecycleCloseBraindbgBlock();
+      serverLifecycleRotateRound(sim);
+    }
   }
 
   /* Empty reset check — when enabled and no players are connected,

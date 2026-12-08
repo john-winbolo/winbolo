@@ -386,6 +386,8 @@
 #define STR_MENU_AI_MSGS                    573
 #define STR_MENU_NETSTATUS_MSGS             574
 #define STR_MENU_NETDEBUG_MSGS              575
+/* Settings, Messages, and the Log Viewer's Options menu: the offensive word filter */
+#define STR_MENU_FILTER_WORDS               4060
 #define STR_MENU_SETTINGS                   576
 #define STR_MENU_PLAYERS                    577
 #define STR_MENU_SEND_MESSAGE               578
@@ -2296,6 +2298,8 @@
 #define STR_DLGWBN_LINK_HINT                1457
 #define STR_DLGWBN_ERR_STEAM_NOT_LINKED     1458
 #define STR_DLGWBN_CREATE_BROWSER           1459
+/* My Stats dialog: link that opens the account deletion page on the website */
+#define STR_DLGWBN_DELETE_ACCOUNT           4050
 #define STR_DLGWBN_EMAIL                    1460
 #define STR_DLGWBN_OR                       1461
 #define STR_DLGWBN_ERR_STEAM_TICKET         1462
@@ -3912,7 +3916,7 @@
 #define STR_MAPPREVIEW_RESET                     4294
 #define STR_MAPPREVIEW_RESET_TIP                 4295
 #define STR_MAPPREVIEW_3D_NEXT_START             4296
-#define STR_MAPPREVIEW_3D_NEVER                  4050
+#define STR_MAPPREVIEW_3D_NEVER                  4308
 #define STR_DLGSETTINGS_3D_TANK_FLAGS            4051
 #define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4052
 #define STR_DLGSETTINGS_3D_WIND                  4305
@@ -3932,7 +3936,7 @@
  * why a run has no figures. */
 #define STR_BENCH3D_HEADING                      4058
 #define STR_BENCH3D_INTRO                        4059
-#define STR_BENCH3D_RESOLUTION                   4060
+#define STR_BENCH3D_RESOLUTION                   4309
 #define STR_BENCH3D_SKIN                         4061
 #define STR_BENCH3D_QUALITY                      4062
 #define STR_BENCH3D_RES_WINDOW                   4063

@@ -20,6 +20,7 @@
 
 #include "../lang.h"
 #include "../../common/wb_log.h"
+#include "../../bolo/public/word_filter.h"
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -301,6 +302,7 @@ static const LangEntry langTable[] = {
     {573,  "AI Brain Messages"},
     {574,  "Network Status Messages"},
     {575,  "Network Debug Messages"},
+    {4060, "Hide Offensive Words"},
     {576,  "Settings..."},
     {577,  "Players"},
     {578,  "Send Message"},
@@ -1937,6 +1939,7 @@ static const LangEntry langTable[] = {
     {1457, "Have a password account? Link your Steam account at [winbolo.net](https://www.winbolo.net/playermodify)."},
     {1458, "No WinBolo.net account is linked to this Steam yet. Create one below."},
     {1459, "Create a standalone account in your browser"},
+    {4050, "Delete your account on winbolo.net"},
     {1460, "Email:"},
     {1461, "or"},
     {1462, "Steam couldn't verify your account. Please try again."},
@@ -3156,7 +3159,7 @@ static const LangEntry langTable[] = {
     {4294, "Reset"},
     {4295, "Back to the whole map. Right-drag to turn and tilt, drag to move, wheel to zoom."},
     {4296, "The 3D map needs the GPU renderer, which WinBolo was started without."},
-    {4050, "The 3D view cannot be drawn with this graphics driver."},
+    {4308, "The 3D view cannot be drawn with this graphics driver."},
     {4051, "Flags on tanks"},
     {4052, "Each tank flies its player's country flag on its aerial, or the bot chip for a bot. Off, or for a player whose country is not known, the tank flies a pennant in its team colour."},
     {4305, "Wind in the trees and grass"},
@@ -3169,7 +3172,7 @@ static const LangEntry langTable[] = {
     {4057, "Sky and effects"},
     {4058, "Benchmark"},
     {4059, "Draws the same 3D scene of {string1} with each combination you tick, one after another, and measures how fast it is drawn. Nothing you have set is changed: your skin, quality and VSync are put back afterwards."},
-    {4060, "Resolution"},
+    {4309, "Resolution"},
     {4061, "Skin"},
     {4062, "Quality"},
     {4063, "Window ({string1})"},
@@ -3464,6 +3467,8 @@ static void clearOverrides(void) {
     }
     memset(&loadedMeta, 0, sizeof(loadedMeta));
     loadedMetaValid = FALSE;
+    /* No translation loaded is English: see the end of langLoadFile. */
+    wordFilterSetLanguage("en");
 }
 
 static bool ensureOverrideSlot(unsigned int id) {
@@ -3624,6 +3629,19 @@ bool langLoadFile(const char *path) {
     if (n >= sizeof(langFileName)) n = sizeof(langFileName) - 1;
     memcpy(langFileName, path, n);
     langFileName[n] = '\0';
+
+    /* The offensive word filter uses the word list of the language in use,
+     * which is the file's name: ".../lang/pt-BR.txt" is "pt-BR". Every way
+     * the language changes comes through here or through clearOverrides,
+     * which puts the filter back to English. */
+    {
+        const char *name = path;
+        const char *p;
+        for (p = path; *p != '\0'; p++) {
+            if (*p == '/' || *p == '\\') name = p + 1;
+        }
+        wordFilterSetLanguage(name);
+    }
 
     return TRUE;
 }
