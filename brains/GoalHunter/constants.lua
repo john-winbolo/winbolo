@@ -9613,7 +9613,9 @@ M.ORDER_GOAL_KIND_FIX = true         -- keel false
 M.HUMAN_DECOY_AWARE         = true   -- keel false
 M.HUMAN_DECOY_MIN_BLOCK     = 0.5    -- keel 0.5 (moot; master off)
 M.HUMAN_DECOY_HOLD_TICKS    = 150    -- keel 150 (moot)
-M.HUMAN_DECOY_MIN_TILES     = 2      -- keel 5 (moot)
+-- Andrew Dec 8 2026: 1.5 tiles (was 2; g06 bot1 t=3930 re-picked off a
+-- good spot when ally p0 passed 1.78 tiles from it).  MAST keeps 2.
+M.HUMAN_DECOY_MIN_TILES     = 1.5    -- keel 5 (moot); mast 2
 M.HUMAN_DECOY_SPACING_COST  = 10     -- keel 10 (moot)
 M.HUMAN_DECOY_BEHIND_COST   = 20     -- keel 20 (moot)
 M.HUMAN_DECOY_BEHIND_MARGIN = 0.5    -- keel 0.5 (moot)
@@ -11597,6 +11599,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 re-picked at any
   -- distance (HUMAN_DECOY_REPICK_SELF_GATE comment).
   HUMAN_DECOY_REPICK_SELF_GATE      = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 spaced 2 tiles from
+  -- a human or ally (HUMAN_DECOY_MIN_TILES comment).
+  HUMAN_DECOY_MIN_TILES             = 2,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,

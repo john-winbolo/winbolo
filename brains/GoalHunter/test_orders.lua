@@ -8120,8 +8120,8 @@ do
         and C.PRESETS.keel.HUMAN_DECOY_BEHIND_COST == 20 and C.PRESETS.keel.HUMAN_DECOY_BEHIND_MARGIN == 0.5
         and C.PRESETS.keel.HUMAN_DECOY_REPICK_TICKS == 50, "?")
   -- 2026-10-14 (PR #510 review item 3).
-  check("item 3 knobs live: projected, MIN_TILES 2, one re-pick, ally rule on",
-        C.HUMAN_DECOY_PROJECTED == true and C.HUMAN_DECOY_MIN_TILES == 2
+  check("item 3 knobs live: projected, MIN_TILES 1.5, one re-pick, ally rule on",
+        C.HUMAN_DECOY_PROJECTED == true and C.HUMAN_DECOY_MIN_TILES == 1.5 and C.PRESETS.mast.HUMAN_DECOY_MIN_TILES == 2
         and C.HUMAN_DECOY_REPICK_MAX == 1 and C.STANDOFF_AVOID_HUMAN_TILES == 1
         and C.STANDOFF_AVOID_ALLY_BOT == true and C.HUMAN_DECOY_SPACING_COST == 10, "?")
   check("item 3 knobs keel: straight distance, no limit, no ally rule",
@@ -8372,6 +8372,10 @@ do
   -- do block: the locals limit.
   ;(function()
     local P = ATTACK.hd_proj_dist
+    -- These cases were written for 2 tiles (HUMAN_DECOY_MIN_TILES is 1.5
+    -- since Dec 8 2026); pin 2 here, restore at the end.
+    local sv_min_tiles = C.HUMAN_DECOY_MIN_TILES
+    C.HUMAN_DECOY_MIN_TILES = 2
     -- Pill (20,20), centre (20.5,20.5), R = PILL_FIRE_RANGE = 8.
     check("proj: same angle, different radius: 0",
           math.abs(P(20, 20, 23.5, 20.5, 27.5, 20.5)) < 1e-9, tostring(P(20, 20, 23.5, 20.5, 27.5, 20.5)))
@@ -8653,6 +8657,7 @@ do
     for _ = 1, 5 do ATTACK._ally_spot_repick(a.st, ag, a.inf) end
     check("ally re-pick: keel (0): never", ag.substate == "approach", tostring(ag.substate))
     C.STANDOFF_AVOID_HUMAN_TILES = 1
+    C.HUMAN_DECOY_MIN_TILES = sv_min_tiles
   end)()
 
   -- KEEL: master off, nothing is touched and nothing is read.
