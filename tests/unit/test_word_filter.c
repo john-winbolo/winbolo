@@ -240,6 +240,26 @@ int run_word_filter_setting(void) {
     UT_ASSERT_MSG(wordFilterMaskInPlace(bad) == 1, "malformed text is still filtered");
     UT_ASSERT_MSG(memcmp(bad, "*** \x80 *** \xE3", 12) == 0, "its odd bytes kept");
 
+    /* Overlong forms of U+0000, in two, three and four bytes, straight after
+     * a term. Each is malformed: the term is hidden, the bytes are kept, and
+     * the search does not take one for the end of a term (a read past the
+     * table's string, which only an AddressSanitizer build reports). */
+    memcpy(bad, "ass\xC0\x80", 6);
+    UT_ASSERT_MSG(wordFilterMaskInPlace(bad) == 1 && memcmp(bad, "***\xC0\x80", 6) == 0,
+                  "a two-byte overlong zero after a term");
+    memcpy(bad, "shit\xE0\x80\x80xyz", 11);
+    UT_ASSERT_MSG(wordFilterMaskInPlace(bad) == 1 &&
+                  memcmp(bad, "****\xE0\x80\x80xyz", 11) == 0,
+                  "a three-byte overlong zero after a term");
+    memcpy(bad, "ass\xF0\x80\x80\x80 ass", 12);
+    UT_ASSERT_MSG(wordFilterMaskInPlace(bad) == 1 &&
+                  memcmp(bad, "***\xF0\x80\x80\x80 ***", 12) == 0,
+                  "a four-byte overlong zero after a term");
+    /* An overlong letter is not that letter. */
+    memcpy(bad, "\xC1\xA1ss", 5);
+    UT_ASSERT_MSG(wordFilterMaskInPlace(bad) == 0 && memcmp(bad, "\xC1\xA1ss", 5) == 0,
+                  "an overlong letter is left as it is");
+
     /* Longer than the stack buffers: the heap path. */
     for (i = 0; i + 8 < sizeof(big); i += 8) {
         memcpy(big + i, "ass and ", 8);

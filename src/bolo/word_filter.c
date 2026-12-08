@@ -181,7 +181,8 @@ static int wfEdgeOk(uint32_t inside, int hasOutside, uint32_t outside) {
 }
 
 /* Decodes one codepoint of at most `left` bytes at s. Sets *used to the
- * bytes consumed (at least 1). A malformed sequence is one byte of U+FFFD. */
+ * bytes consumed (at least 1). A malformed sequence is one byte of U+FFFD,
+ * so the result is never 0. */
 static uint32_t wfDecode(const unsigned char *s, size_t left, size_t *used) {
   uint32_t cp;
   size_t extra;
@@ -213,6 +214,15 @@ static uint32_t wfDecode(const unsigned char *s, size_t left, size_t *used) {
       return 0xFFFD;
     }
     cp = (cp << 6) | (s[i] & 0x3F);
+  }
+  /* An overlong form: more bytes than the codepoint needs. It is malformed,
+   * and the two-byte form of U+0000 (C0 80) would put a zero byte in the
+   * folded text, which wfNarrow takes for the end of a term and then reads
+   * past it. */
+  if ((extra == 1 && cp < 0x80) || (extra == 2 && cp < 0x800) ||
+      (extra == 3 && cp < 0x10000)) {
+    *used = 1;
+    return 0xFFFD;
   }
   *used = extra + 1;
   return cp;
