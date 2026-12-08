@@ -48,7 +48,7 @@ FetchContent_Declare(
 )
 FetchContent_Declare(
     libmaxminddb
-    URL      https://github.com/maxmind/libmaxminddb/archive/refs/tags/1.12.2.tar.gz
+    URL      https://github.com/maxmind/libmaxminddb/archive/refs/tags/1.14.1.tar.gz
     SYSTEM
 )
 # cJSON, for the scenario manifest. scenario_static links it PRIVATE, which

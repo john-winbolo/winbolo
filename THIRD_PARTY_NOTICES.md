@@ -117,7 +117,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - https://github.com/curl/curl
 
 ### libmaxminddb (optional, for GeoIP)
-- Version: 1.12.2
+- Version: 1.14.1
 - License: Apache 2.0
 - https://github.com/maxmind/libmaxminddb
 

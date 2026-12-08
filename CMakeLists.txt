@@ -165,7 +165,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     libmaxminddb
     GIT_REPOSITORY https://github.com/maxmind/libmaxminddb.git
-    GIT_TAG        1.12.2
+    GIT_TAG        1.14.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
