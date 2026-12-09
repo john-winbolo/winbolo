@@ -1788,7 +1788,7 @@ void scene3dSkinDestroy(Scene3dSkin *s) {
   providerRelease(s);
   scene3dMeshFree(&s->read);
   scene3dMeshFree(&s->part);
-  for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
+  for (i = 0; i < SCENE3D_TREE_SLOTS; i++) {
     int k;
     for (k = 0; k < FORMS; k++) scene3dMeshFree(&s->tree[i].form[k]);
   }
