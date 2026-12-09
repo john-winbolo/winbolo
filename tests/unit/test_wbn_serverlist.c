@@ -42,6 +42,7 @@ static int parse_full_entry(void) {
         "\"has_lobby\":true,"
         "\"allow_new_players\":true,"
         "\"auto_lock\":false,"
+        "\"allow_guests\":true,"
         "\"time_limit\":true,"
         "\"time_minutes\":30,"
         "\"free_bases\":4,"
@@ -85,6 +86,7 @@ static int parse_full_entry(void) {
     UT_ASSERT_MSG(s->randomMap && s->ranked && s->inLobby && s->hasLobby,
                   "flags should be true");
     UT_ASSERT_MSG(s->allowNewPlayers && !s->autoLock, "new-players/auto-lock");
+    UT_ASSERT_MSG(s->allowGuests, "allowGuests should be true");
     UT_ASSERT_MSG(s->timeLimit && s->timeMinutes == 30, "time limit/minutes");
     UT_ASSERT_MSG(s->freeBases == 4 && s->freePills == 8, "free bases/pills");
     UT_ASSERT_MSG(s->numBases == 16 && s->numPills == 12, "total bases/pills");
@@ -140,6 +142,9 @@ static int parse_defaults(void) {
     const WbnServerListEntry *s = &list.servers[0];
     UT_ASSERT_MSG(!s->hasLobby && !s->ranked && !s->allowSpectators,
                   "missing bools default false");
+    /* Absent "allow_guests" is false: a server or tracker that predates the
+     * key never offered guest play. */
+    UT_ASSERT_MSG(!s->allowGuests, "absent allow_guests should be false");
     UT_ASSERT_MSG(s->country[0] == '\0', "country default empty, got \"%s\"", s->country);
     UT_ASSERT_MSG(s->map[0] == '\0', "map default empty");
     UT_ASSERT_MSG(s->port == 0 && s->numPlayers == 0 && s->spectatorCount == 0,
@@ -201,12 +206,30 @@ static int parse_view_out_of_range(void) {
     return 0;
 }
 
+static int parse_allow_guests(void) {
+    /* An explicit false and a string read as no guests; a true reads as
+     * guests allowed. */
+    const char *body =
+        "{\"servers\":[{\"address\":\"a\",\"allow_guests\":false},"
+        "{\"address\":\"b\",\"allow_guests\":\"yes\"},"
+        "{\"address\":\"c\",\"allow_guests\":true}]}";
+    WbnServerList list;
+    UT_ASSERT(wbnServerListParse(body, &list));
+    UT_ASSERT_MSG(list.count == 3, "count=%d", list.count);
+    UT_ASSERT_MSG(!list.servers[0].allowGuests, "false allow_guests read true");
+    UT_ASSERT_MSG(!list.servers[1].allowGuests, "string allow_guests read true");
+    UT_ASSERT_MSG(list.servers[2].allowGuests, "true allow_guests read false");
+    wbnServerListFree(&list);
+    return 0;
+}
+
 int run_wbn_serverlist_parse(void) {
     int rc;
     rc = parse_full_entry();            if (rc) return rc;
     rc = parse_forward_compat_version(); if (rc) return rc;
     rc = parse_defaults();              if (rc) return rc;
     rc = parse_view_out_of_range();     if (rc) return rc;
+    rc = parse_allow_guests();          if (rc) return rc;
     return 0;
 }
 

@@ -1311,7 +1311,7 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
 
     [playersMenu addItem:[NSMenuItem separatorItem]];
 
-    /* The ImGui menu uses ImGuiSelectableFlags_DontClosePopups to allow
+    /* The ImGui menu uses ImGuiSelectableFlags_NoAutoClosePopups to allow
      * chaining several Select actions in one open; NSMenu has no
      * equivalent, so clicking dismisses the menu. Users can re-open it. */
     NSMenuItem *selectAllItem = [[NSMenuItem alloc]

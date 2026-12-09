@@ -327,11 +327,7 @@ void serverDisconnectClient(ServerSim *sim, int idx, bool graceful) {
     udpServerClearReauthPending((BYTE)idx);
     /* Slot is free; a fresh occupant re-establishes WBN status at its join. */
     udpServer.clients[idx].wbnWasVerified = false;
-    udpServer.clients[idx].wbnWebIdentityCached = false;
-    udpServer.clients[idx].wbnWebIsLoggedIn = false;
-    udpServer.clients[idx].wbnWebName[0] = '\0';
-    udpServer.clients[idx].wbnWebCountry[0] = '\0';
-    udpServer.clients[idx].wbnWebUserId = -1;
+    udpServerClearWebIdentity(idx);
 
     /* Clear the high-ping enforcement tally. These count consecutive breaches
      * by ONE occupant, so leaving them set hands the next occupant of this slot

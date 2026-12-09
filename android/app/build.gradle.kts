@@ -47,7 +47,7 @@ val winboloVersionCode: Int = try {
 // ---------------------------------------------------------------------------
 // Download SDL3 Java sources (SDLActivity etc.) for the Android build
 // ---------------------------------------------------------------------------
-val sdlVersion = "release-3.4.14"
+val sdlVersion = "release-3.4.22"
 val sdlJavaExtractDir = layout.buildDirectory.dir("sdl3-java")
 
 tasks.register("downloadSdlJava") {

@@ -121,7 +121,7 @@ FetchContent_Declare(
     # stale run could free the device while its audio thread was still
     # converting stream data -> EXCEPTION_ACCESS_VIOLATION_READ in
     # SDL_Convert_S16_to_F32_SSE2 (Sentry crash on Windows, WinBolo 2.02).
-    GIT_TAG        release-3.4.14
+    GIT_TAG        release-3.4.22
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -129,7 +129,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     sdl3_ttf
     GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-    GIT_TAG        release-3.2.0
+    GIT_TAG        release-3.2.2
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -143,7 +143,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.92.9b-docking
+    GIT_TAG        v1.93.1-docking
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -159,7 +159,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     zlib
     GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG        v1.3.1
+    GIT_TAG        v1.4
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -167,7 +167,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     libmaxminddb
     GIT_REPOSITORY https://github.com/maxmind/libmaxminddb.git
-    GIT_TAG        1.12.2
+    GIT_TAG        1.14.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -175,7 +175,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
-    GIT_TAG        v1.7.18
+    GIT_TAG        v1.7.19
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -183,7 +183,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     opus
     GIT_REPOSITORY https://github.com/xiph/opus.git
-    GIT_TAG        v1.5.2
+    GIT_TAG        v1.6.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -204,7 +204,7 @@ if(WIN32)
     FetchContent_Declare(
         curl
         GIT_REPOSITORY https://github.com/curl/curl.git
-        GIT_TAG        curl-8_12_1
+        GIT_TAG        curl-8_23_0
         GIT_SHALLOW    TRUE
         SYSTEM
         EXCLUDE_FROM_ALL
@@ -611,7 +611,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # to look for SDL3::SDL3-shared.  Force it OFF so it uses the static SDL3.
     set(_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    # zlib 1.4 builds a shared library, its tests (which join ctest) and
+    # install rules unless told not to; only zlibstatic is linked.
+    set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(sdl3_ttf imgui zlib)
     set(BUILD_SHARED_LIBS "${_saved_build_shared_libs}" CACHE BOOL "" FORCE)
     # Restore try_compile mode now that all probing dependencies are fetched
@@ -624,9 +628,15 @@ else()
         set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
         set(SDLTTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
     endif()
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    # zlib 1.4 builds a shared library, its tests (which join ctest) and
+    # install rules unless told not to; only zlibstatic is linked.
+    set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(sdl3_ttf imgui zlib)
 endif()
+include(cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 # MinGW debug builds: HarfBuzz's single-file amalgamation overflows COFF debug
 # section limits. Use -Wa,-mbig-obj so the assembler emits PE-COFF bigobj format.
@@ -942,7 +952,7 @@ set(HAVE_SENTRY_IOS FALSE)
 if(ENABLE_SENTRY AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
     FetchContent_Declare(
         sentry_cocoa
-        URL https://github.com/getsentry/sentry-cocoa/releases/download/9.8.0/Sentry.xcframework.zip
+        URL https://github.com/getsentry/sentry-cocoa/releases/download/9.36.1/Sentry.xcframework.zip
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/Sentry.xcframework"
     )
@@ -975,7 +985,7 @@ macro(bolo_fetch_libplum)
         FetchContent_Declare(
             libplum
             GIT_REPOSITORY https://github.com/paullouisageneau/libplum.git
-            GIT_TAG        v0.5.3
+            GIT_TAG        v0.6.0
             GIT_SHALLOW    TRUE
             SYSTEM
             EXCLUDE_FROM_ALL
@@ -2014,7 +2024,7 @@ if(ENABLE_SENTRY AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT EMSCRIPTEN)
     FetchContent_Declare(
         sentry
         GIT_REPOSITORY https://github.com/getsentry/sentry-native.git
-        GIT_TAG        0.14.2
+        GIT_TAG        0.17.7
         GIT_SHALLOW    TRUE
         SYSTEM
         EXCLUDE_FROM_ALL
@@ -6939,6 +6949,7 @@ set(_unit_test_names
     team_sides_rejoin_signed_in_outlives_same_name_join
     team_sides_rejoin_signed_in_outlives_same_name_rejoin
     team_sides_rejoin_signed_in_keeps_address
+    team_sides_rejoin_web_record_marked
     team_sides_rejoin_signed_in_name_taken_restored
     team_sides_rejoin_no_record_confirm_changes_nothing
     team_sides_joiner_slot_before_join
@@ -7598,6 +7609,7 @@ set(_unit_test_names
     join_locked_rejoin_wbn_timeout_rejects
     join_locked_rejoin_ask_gets_question
     join_locked_rejoin_unlocked_unchanged
+    join_locked_rejoin_web_record_no_address
     join_rate_limit
     join_rate_limit_v6_same_prefix
     join_rate_limit_v6_other_prefix
@@ -7882,7 +7894,18 @@ set(_unit_test_names
     reauth_result_lost_still_announces
     reauth_web_code_verified_off_tick
     reauth_web_code_after_slot_reuse_discarded
-    reauth_web_code_guest_stays_anonymous
+    reauth_web_code_guest_stamped
+    reauth_web_code_key_stored_and_left
+    reauth_web_guest_name_taken_suffixed
+    reauth_web_guest_refused_name_keeps_join_name
+    reauth_web_first_verify_failure_retries_soon
+    reauth_web_account_renames_unverified_holder
+    reauth_web_account_beside_verified_keyless
+    reauth_web_code_clears_claim
+    reauth_web_rename_refused
+    reauth_web_keepalive_reverifies
+    reauth_web_rotation_reverify_keys_join
+    reauth_web_rotation_reverify_failure_unkeyed
     maprotate_restarts_round_and_rearms
     maprotate_boot_does_not_rotate_while_empty
     maprotate_gameover_is_not_terminal
@@ -9909,6 +9932,7 @@ add_executable(WinBoloWbnTests
     tests/wbn/test_wbn_queue_cap.c
     tests/wbn/test_wbn_forced_update_full_queue.c
     tests/wbn/test_wbn_scenario_fields.c
+    tests/wbn/test_wbn_join_code_reply.c
     tests/wbn/test_wbn_announce.c
     tests/wbn/test_wbn_map_lookup_restarts_http.c
     tests/wbn/test_wbn_stop_during_lookup.c
@@ -9994,6 +10018,12 @@ set_tests_properties(wbn.forced_update_full_queue PROPERTIES TIMEOUT 120)
 add_test(NAME wbn.scenario_fields
          COMMAND $<TARGET_FILE:WinBoloWbnTests> scenario_fields)
 set_tests_properties(wbn.scenario_fields PROPERTIES TIMEOUT 60)
+
+# What the server reads out of a client/verify_join_code reply: the key, a
+# key too long for a slot, and a name cut at a whole character. No network.
+add_test(NAME wbn.join_code_reply
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> join_code_reply)
+set_tests_properties(wbn.join_code_reply PROPERTIES TIMEOUT 60)
 
 # server/announce: the host rule and the per-request URL, which touch no
 # network, then a hosted job against two listeners and a register followed by

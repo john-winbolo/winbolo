@@ -2952,6 +2952,12 @@ bool        serverSimGetAutoLockOnGameStart(const ServerSim *sim);
  * internal/server_sim_lifecycle.h — applied by serverInstanceStartup
  * and by the shared serverSimApplyLobbySetting helper. */
 
+/* allowGuests — the host lets logged-out web players join. Set once at
+ * startup (serverSimSetAllowGuests in internal/server_sim_lifecycle.h)
+ * and sent to WinBolo.net with the lobby info; WinBolo.net refuses guest
+ * join codes when it is false. */
+bool        serverSimGetAllowGuests(const ServerSim *sim);
+
 /* Ranked-game flag. Setting it true also flips ai=none. The server's
  * LST_GAME_TYPE handler refuses to switch to gameOpen while ranked,
  * and the LST_AI_POLICY handler refuses anything but aiNone. Existing

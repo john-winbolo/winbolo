@@ -4222,11 +4222,11 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
         memcpy(c->wbnServerKey, newKey, sizeof(c->wbnServerKey));
         if (keyChanged) {
 #ifdef __EMSCRIPTEN__
-            /* Web slot: reauth re-presents the single-use join_code, so only do
-             * it for the initial key (the one delivery that verifies the code).
-             * On later return-to-lobby rotations the server re-stamps the web
-             * identity itself, so we just adopt the new key and hand it to JS to
-             * refresh the shareable URL — no reauth, no re-mint. */
+            /* Web slot: reauth presents the join_code, so only do it for the
+             * initial key (the one delivery that hands the server the code).
+             * The server keeps the code and verifies it again itself on later
+             * return-to-lobby rotations, so we just adopt the new key and hand
+             * it to JS to refresh the shareable URL — no reauth, no re-mint. */
             if (wasEmpty) {
                 udpClientSendWbnReauth(c);
             }

@@ -66,6 +66,10 @@ typedef struct {
   bool hasLobby;                             /* "has_lobby" */
   bool allowNewPlayers;                      /* "allow_new_players" */
   bool autoLock;                             /* "auto_lock" */
+  bool allowGuests;                          /* "allow_guests": logged-out web
+                                              * players may join; absent = false.
+                                              * WinBolo.net reports false for
+                                              * ranked games. */
   bool allowSpectators;                      /* "allow_spectators" (deferred; parsed, default false) */
   int  spectatorCount;                       /* "spectator_count" (deferred; default 0) */
   bool timeLimit;                            /* "time_limit" */

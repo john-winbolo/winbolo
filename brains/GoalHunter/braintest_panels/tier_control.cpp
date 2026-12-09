@@ -257,7 +257,7 @@ static void renderTimeBar(cJSON *sections, float bar_w, float bar_h,
                 ImU32 trunk_col = shadeColor(col, -70);
                 dl->AddLine(ImVec2(kTrunkX, subAreaY0),
                             ImVec2(kTrunkX, subAreaY1),
-                            trunk_col, 1.5f);
+                            trunk_col, 1.5f, ImDrawFlags_StrokeLegacy);
 
                 /* Track the running offset within the tick so the
                  * double-click clipboard summary can include start/end
@@ -283,7 +283,7 @@ static void renderTimeBar(cJSON *sections, float bar_w, float bar_h,
                     float midY = subYCursor + sh * 0.5f;
                     dl->AddLine(ImVec2(kTrunkX,             midY),
                                 ImVec2(p0.x + kSubIndent - 2, midY),
-                                trunk_col, 1.5f);
+                                trunk_col, 1.5f, ImDrawFlags_StrokeLegacy);
                     /* Sub block, deeply indented. */
                     ImVec2 bp0(p0.x + kSubIndent, subYCursor);
                     ImVec2 bp1(p1.x - 4,           subYCursor + sh);
@@ -340,7 +340,7 @@ static void renderTimeBar(cJSON *sections, float bar_w, float bar_h,
                             ImU32 ss_trunk_col = shadeColor(sub_col, -70);
                             dl->AddLine(ImVec2(kSSTrunkX, ssAreaY0),
                                         ImVec2(kSSTrunkX, ssAreaY1),
-                                        ss_trunk_col, 1.0f);
+                                        ss_trunk_col, 1.0f, ImDrawFlags_StrokeLegacy);
                             for (int ssi = 0; ssi < ssn; ssi++) {
                                 cJSON *ssb = cJSON_GetArrayItem(ssubs, ssi);
                                 if (!ssb) continue;
@@ -359,7 +359,7 @@ static void renderTimeBar(cJSON *sections, float bar_w, float bar_h,
                                 float ssMidY = ssYCursor + ssh * 0.5f;
                                 dl->AddLine(ImVec2(kSSTrunkX, ssMidY),
                                             ImVec2(bp0.x + kSubSubIndent - 1, ssMidY),
-                                            ss_trunk_col, 1.0f);
+                                            ss_trunk_col, 1.0f, ImDrawFlags_StrokeLegacy);
                                 ImVec2 ssp0(bp0.x + kSubSubIndent, ssYCursor);
                                 ImVec2 ssp1(bp1.x - 2,             ssYCursor + ssh);
                                 bool ss_hit = mouse_pos.x >= ssp0.x && mouse_pos.x <= ssp1.x &&
@@ -503,7 +503,7 @@ static void renderTimeBar(cJSON *sections, float bar_w, float bar_h,
             for (float xx = xstart; xx < xend; xx += dash + gap) {
                 float xx2 = xx + dash;
                 if (xx2 > xend) xx2 = xend;
-                dl->AddLine(ImVec2(xx, ly), ImVec2(xx2, ly), line_col, 1.5f);
+                dl->AddLine(ImVec2(xx, ly), ImVec2(xx2, ly), line_col, 1.5f, ImDrawFlags_StrokeLegacy);
             }
             /* Label "target" floating just above the line. */
             char tlbl[32];
@@ -645,7 +645,7 @@ void renderTierControl(int registry_idx, const char *body) {
                           "tier together.");
     }
 
-    ImGui::PushButtonRepeat(true);
+    ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
     if (ImGui::ArrowButton("##tier_up", ImGuiDir_Up)) {
         int next = controlTier + 1;
         if (next > 10) next = 10;
@@ -657,7 +657,7 @@ void renderTierControl(int registry_idx, const char *body) {
         if (next < 1) next = 1;
         pushTierOverride(registry_idx, next, s_apply_to_all);
     }
-    ImGui::PopButtonRepeat();
+    ImGui::PopItemFlag();
     ImGui::SameLine();
     ImGui::Text("set tier");
     ImGui::SameLine(0.0f, 24.0f);

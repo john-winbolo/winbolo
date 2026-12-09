@@ -2000,6 +2000,8 @@
 #define STR_DLGSETTINGS_TAB_HOSTING             1906
 #define STR_DLGSETTINGS_HOSTING_PORT            1907
 #define STR_DLGSETTINGS_HOSTING_ALLOWSPEC       1908
+#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS     4061
+#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP 4062
 #define STR_DLGSETTINGS_HOSTING_MAXSPEC         1909
 #define STR_DLGSETTINGS_HOSTING_MAPUPLOADS      1910
 #define STR_DLGSETTINGS_HOSTING_UPLOAD_OFF      1911
@@ -2583,6 +2585,15 @@
 #define STR_WEB_JOIN_CODE_UNREACHABLE       1871
 #define STR_WEB_CONNECT_FAILED              1872
 #define STR_WEB_JOIN_NO_RESPONSE            1873
+#define STR_WEB_GUEST_PROMPT                4063
+#define STR_WEB_GUEST_NAME                  4064
+#define STR_WEB_GUEST_PLAY                  4065
+#define STR_WEB_GUEST_NAME_INVALID          4066
+#define STR_WEB_GUEST_NAME_TAKEN            4067
+#define STR_WEB_GUEST_NOT_ALLOWED           4068
+#define STR_WEB_GUEST_TRY_LATER             4069
+#define STR_WEB_GUEST_NAME_TOO_LONG         4070
+#define STR_WEB_JOIN_CANCELLED              4071
 
 /* Players menu — open the players panel */
 #define STR_MENU_PLAYERS_PANEL                  2058
@@ -3944,17 +3955,17 @@
 #define STR_BENCH3D_HEADING                      4058
 #define STR_BENCH3D_INTRO                        4059
 #define STR_BENCH3D_RESOLUTION                   4309
-#define STR_BENCH3D_SKIN                         4061
-#define STR_BENCH3D_QUALITY                      4062
-#define STR_BENCH3D_RES_WINDOW                   4063
-#define STR_BENCH3D_Q_LOW                        4064
-#define STR_BENCH3D_Q_MEDIUM                     4065
-#define STR_BENCH3D_Q_HIGH                       4066
-#define STR_BENCH3D_Q_ULTRA                      4067
-#define STR_BENCH3D_QUICK                        4068
-#define STR_BENCH3D_FULL                         4069
-#define STR_BENCH3D_COUNT_ONE                    4070
-#define STR_BENCH3D_COUNT_MANY                   4071
+#define STR_BENCH3D_SKIN                         4310
+#define STR_BENCH3D_QUALITY                      4311
+#define STR_BENCH3D_RES_WINDOW                   4312
+#define STR_BENCH3D_Q_LOW                        4313
+#define STR_BENCH3D_Q_MEDIUM                     4314
+#define STR_BENCH3D_Q_HIGH                       4315
+#define STR_BENCH3D_Q_ULTRA                      4316
+#define STR_BENCH3D_QUICK                        4317
+#define STR_BENCH3D_FULL                         4318
+#define STR_BENCH3D_COUNT_ONE                    4319
+#define STR_BENCH3D_COUNT_MANY                   4320
 #define STR_BENCH3D_MINUTE_ONE                   4072
 #define STR_BENCH3D_MINUTES                      4073
 #define STR_BENCH3D_RUN                          4074

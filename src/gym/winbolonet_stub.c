@@ -69,8 +69,9 @@ bool winboloNetVerifyClientKey(const char *playerKey, const char *playerName, BY
   return FALSE;
 }
 
-bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut, bool *isLoggedInOut, char *countryOut, int *userIdOut, char *errorMsg) {
+bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut, bool *isLoggedInOut, char *countryOut, int *userIdOut, char *playerKeyOut, char *errorMsg) {
   (void)joinCode;
+  if (playerKeyOut)  playerKeyOut[0]  = '\0';
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';
@@ -115,8 +116,10 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
                                          char *playerNameOut,
                                          bool *isLoggedInOut,
                                          char *countryOut, int *userIdOut,
+                                         char *playerKeyOut,
                                          char *errorMsg) {
   (void)status; (void)response;
+  if (playerKeyOut)  playerKeyOut[0]  = '\0';
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';

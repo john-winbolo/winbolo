@@ -235,6 +235,13 @@ M.PILL_ANGER_DECAY = 3000
 -- Per-hit anger increment. 1/3 means three hits saturate to fully angry.
 M.PILL_ANGER_BUMP  = 0.3333
 
+-- How many thinks running a pill square that an ally reported may sit in the
+-- tank's view, with the engine listing no pill on it, before the record is
+-- dropped (world.lua, forget_pills_missing_from_view). The server sends a bot
+-- the pills in its view every FULL_SYNC_INTERVAL (250) engine ticks, which is
+-- 125 thinks; this is that plus a margin.
+M.PILL_ALLY_VIEW_GRACE = 150
+
 -- Wall shielding: how much protection walls give against pill fire
 M.WALL_HP_FULL     = 5    -- shots to destroy a full wall (T_BUILDING)
 M.WALL_HP_HALF     = 2    -- shots to destroy a half wall (T_HALFBUILD)

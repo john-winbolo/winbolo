@@ -131,6 +131,10 @@ void serverSimSetLobbyEnabled(ServerSim *sim, bool enabled);
 void serverSimSetBotAiType(ServerSim *sim, aiType ai);
 void serverSimSetAutoLockOnGameStart(ServerSim *sim, bool v);
 void serverSimSetRanked(ServerSim *sim, bool v);
+/* Whether the host lets logged-out web players (guests) join. Startup
+ * only: no lobby setting changes it. The server only reports it to
+ * WinBolo.net, which applies it when it issues join codes. */
+void serverSimSetAllowGuests(ServerSim *sim, bool v);
 
 /* Apply ServerInstanceConfig's cfg-driven setter cluster onto sim.
  * Called by serverInstanceStartup (production) and

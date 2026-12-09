@@ -478,6 +478,8 @@ int main(int argc, char **argv) {
     ok = wbnTestForcedUpdateFullQueue();
   } else if (strcmp(name, "scenario_fields") == 0) {
     ok = wbnTestScenarioFields();
+  } else if (strcmp(name, "join_code_reply") == 0) {
+    ok = wbnTestJoinCodeReply();
   } else if (strcmp(name, "announce_hosts_rule") == 0) {
     ok = wbnTestAnnounceHostsRule();
   } else if (strcmp(name, "api_url_for_host") == 0) {
@@ -495,7 +497,8 @@ int main(int argc, char **argv) {
             "usage: %s posts_share_connection|leave_returns_at_once|"
             "worker_outlives_session|job_result_returns|log_upload_runs|"
             "key_stamped_at_fire_time|queue_cap_refuses_posts|"
-            "forced_update_full_queue|scenario_fields|announce_hosts_rule|"
+            "forced_update_full_queue|scenario_fields|join_code_reply|"
+            "announce_hosts_rule|"
             "api_url_for_host|hosted_job_host|announce_posts|"
             "map_lookup_restarts_http|stop_during_lookup\n",
             argv[0]);

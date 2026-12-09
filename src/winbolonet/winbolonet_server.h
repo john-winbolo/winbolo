@@ -74,6 +74,7 @@ typedef struct {
   bool     allowNewPlayers;          /* Lobby join gate */
   bool     allowSpectators;          /* Spectating enabled (maxSpectators > 0) */
   bool     autoLock;                 /* Auto-lock on game start */
+  bool     allowGuests;              /* Logged-out web players may join */
   bool     hasLobby;                 /* Server has a lobby (false for -nolobby/-maprotate) */
   bool     timeLimit;               /* Time limit enabled (false=unlimited) */
   uint16_t timeMinutes;              /* Time limit in minutes */
@@ -248,9 +249,12 @@ bool winbolonetApplyVerifyResult(int status, const char *response,
 *                 >= 3 (2 chars + NUL); set to "" on entry
 * userIdOut     - Output: WBN user id, or -1 when the response
 *                 user_id is null/absent/non-numeric; may be NULL
+* playerKeyOut  - Output: the code's player_key for this game,
+*                 buffer >= WINBOLONET_KEY_LEN; "" when the reply
+*                 has none; may be NULL
 * errorMsg      - Buffer (>= 256) for error message on failure
 *********************************************************/
-bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut, bool *isLoggedInOut, char *countryOut, int *userIdOut, char *errorMsg);
+bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut, bool *isLoggedInOut, char *countryOut, int *userIdOut, char *playerKeyOut, char *errorMsg);
 
 /*********************************************************
 *NAME:          winbolonetQueueVerifyJoinCode
@@ -287,12 +291,16 @@ uint32_t winbolonetQueueVerifyJoinCode(const char *joinCode);
 *                 logged-in account; FALSE on entry; may be NULL
 * countryOut    - Output: ISO-2 country code, buffer >= 3
 * userIdOut     - Output: WBN user id, or -1; may be NULL
+* playerKeyOut  - Output: the code's player_key for this game,
+*                 buffer >= WINBOLONET_KEY_LEN; "" when the reply
+*                 has none; may be NULL
 * errorMsg      - Buffer (>= 256) for error message on failure
 *********************************************************/
 bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
                                          char *playerNameOut,
                                          bool *isLoggedInOut,
                                          char *countryOut, int *userIdOut,
+                                         char *playerKeyOut,
                                          char *errorMsg);
 
 /*********************************************************

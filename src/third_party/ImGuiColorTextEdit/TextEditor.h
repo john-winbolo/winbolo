@@ -36,7 +36,7 @@
  *    other way in that does not go through the clipboard.
  *
  * Nothing else was changed. Every ImGui symbol these sources call
- * resolves in the imgui the tree pins (v1.92.9b-docking). The one
+ * resolves in the imgui the tree pins (v1.93.1-docking). The one
  * reference to a call imgui has since removed,
  * ImGui::CaptureKeyboardFromApp, is a commented-out line upstream and
  * was left as it is.

@@ -62,18 +62,18 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 ## FetchContent Dependencies (downloaded at build time)
 
 ### SDL3 (Simple DirectMedia Layer)
-- Version: 3.4.14
+- Version: 3.4.22
 - License: Zlib
 - https://github.com/libsdl-org/SDL
 
 ### SDL3_ttf
-- Version: 3.2.0
+- Version: 3.2.2
 - License: Zlib
 - https://github.com/libsdl-org/SDL_ttf
 - Pulls in FreeType (FreeType License) and HarfBuzz (MIT)
 
 ### Dear ImGui
-- Version: v1.92.9b-docking (the wasm client and log viewer track the docking branch)
+- Version: v1.93.1-docking (the wasm client and log viewer track the docking branch)
 - License: MIT
 - https://github.com/ocornut/imgui
 
@@ -90,17 +90,17 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - Runs the bot brains. Not available on wasm or iOS.
 
 ### zlib (includes minizip)
-- Version: 1.3.1
+- Version: 1.4
 - License: Zlib
 - https://github.com/madler/zlib
 
 ### cJSON
-- Version: 1.7.18
+- Version: 1.7.19
 - License: MIT
 - https://github.com/DaveGamble/cJSON
 
 ### libopus
-- Version: 1.5.2
+- Version: 1.6.1
 - License: BSD 3-Clause, with the royalty-free patent licenses listed in its COPYING
 - https://github.com/xiph/opus
 - The voice chat codec, in the desktop and wasm clients. The dedicated server forwards encoded frames without decoding them and does not link it.
@@ -112,12 +112,12 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - Echo cancellation, noise suppression and automatic gain control on captured voice. Desktop client only — the browser gets these from getUserMedia.
 
 ### curl (Windows only; Linux/macOS use system libcurl)
-- Version: 8.12.1
+- Version: 8.23.0
 - License: MIT
 - https://github.com/curl/curl
 
 ### libmaxminddb (optional, for GeoIP)
-- Version: 1.12.2
+- Version: 1.14.1
 - License: Apache 2.0
 - https://github.com/maxmind/libmaxminddb
 
@@ -133,13 +133,13 @@ that can be combined with it, except the Steamworks SDK, which is covered by
   `THIRD_PARTY_NOTICES-onnxruntime.txt`, beside this file.
 
 ### libplum (optional, BOLO_PORTMAP; not built on iOS or wasm)
-- Version: 0.5.3
+- Version: 0.6.0
 - License: Mozilla Public License 2.0
 - https://github.com/paullouisageneau/libplum
 - UPnP / NAT-PMP / PCP port mapping for hosted servers
 
 ### sentry-native (optional, ENABLE_SENTRY; desktop)
-- Version: 0.14.2
+- Version: 0.17.7
 - License: MIT
 - https://github.com/getsentry/sentry-native
 - On Windows (MSVC) and Linux, sentry-native is built with its crashpad
@@ -155,7 +155,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - https://github.com/getsentry/mini_chromium
 
 ### sentry-cocoa (optional, ENABLE_SENTRY; iOS)
-- Version: 9.8.0
+- Version: 9.36.1
 - License: MIT
 - https://github.com/getsentry/sentry-cocoa
 
