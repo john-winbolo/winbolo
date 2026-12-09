@@ -2572,6 +2572,12 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
       v->tag[0] = floatAt(&tag, i, 0);
       v->tag[1] = floatAt(&tag, i, 1);
       if (!isFiniteVec(v->tag, 2)) return fail(r, "a tag is not finite");
+      /* tag[0] is taken apart as a whole number of SCENE3D_LEAF_ANCHOR_STEP
+         and a material, which holds only for values a float keeps whole;
+         one past that is refused with the others that cannot be read. */
+      if (!(fabsf(v->tag[0]) < 16777216.0f)) {
+        return fail(r, "a tag is too large");
+      }
     } else if (mat->noNormal || movedMaterial(mat->material)) {
       v->tag[0] = (float)mat->material;
       v->tag[1] = 0.0f;

@@ -1231,6 +1231,21 @@ int run_scene3d_gltf_read_refuse(void) {
         memcpy(p + 4, &nan, 4);
         UT_CHECK(refused(&bad, bad.size, "not finite", "infinite position") == 0);
     }
+    /* A tag a float cannot keep whole, or not a number at all. */
+    {
+        static const float kTags[] = { 16777216.0f, -16777216.0f, 1e30f,
+                                       NAN, INFINITY };
+        uint8_t *tag;
+        UT_CHECK(bufCopy(&bad, &b));
+        tag = accessorBytes(&bad, "_TAG");
+        UT_CHECK(tag != NULL);
+        for (i = 0; i < (int)(sizeof(kTags) / sizeof(kTags[0])); i++) {
+            memcpy(bad.data, b.data, b.size);
+            memcpy(tag, &kTags[i], 4);
+            UT_CHECK_MSG(refused(&bad, bad.size, "tag", "a tag out of reach") == 0,
+                         "tag %d", i);
+        }
+    }
 
     /* Outside the file, loops, extensions and numbers too big for a float. */
     UT_CHECK(glbEdit(&bad, &b, editUri, (void *)"model.bin"));
