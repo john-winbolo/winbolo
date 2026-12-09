@@ -1423,6 +1423,10 @@ struct Scene3dEntityState {
   uint8_t  kind[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
   /* The tile each square had at the last look, read with kind. */
   uint8_t  lookTile[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+  /* Whether any square of each column (kind[x]) was in sight at the last
+     look: a column with none then, none that may be now and no tile changed
+     is passed over, since nothing in it can have changed. */
+  bool     kindColumnLive[MAP_ARRAY_SIZE];
   /* The colour the host gave (its record's itemColour) to each square with
      a pillbox on it at the last look, kept while the pillbox stands there:
      the host's list may drop the square before the look that finds the
@@ -7263,6 +7267,16 @@ static void fxDrawSmoulders(Scene3dEntityState *es, const OverviewMap *om,
   }
 }
 
+/* Whether any square in column mx of the map memory is marked live, which
+ * every square in sight is (fxInSight). */
+static bool fxColumnMayBeLive(const OverviewMap *om, int mx) {
+  const uint8_t *flags = om->flags[mx];
+  uint8_t any = 0;
+  int my;
+  for (my = 0; my < MAP_ARRAY_SIZE; my++) any |= flags[my];
+  return (any & OVERVIEW_F_LIVE) != 0;
+}
+
 static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
                           const uint8_t *heights, const screenTanks *tanks) {
   struct {
@@ -7296,6 +7310,14 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
   if (counted) es->kindLookAt = es->clock;
   es->haveKinds = true;
   for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+    bool columnLive = false;
+    /* A column out of sight at the last look and now, with the same tiles:
+       every square in it would be left as it is. */
+    if (!first && !es->kindColumnLive[x] &&
+        memcmp(es->lookTile[x], om->tile[x], MAP_ARRAY_SIZE) == 0 &&
+        !fxColumnMayBeLive(om, x)) {
+      continue;
+    }
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
       uint8_t before = es->kind[x][y];
       uint8_t was = (uint8_t)(before & FX_KIND_MASK);
@@ -7306,6 +7328,7 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
       bool watched = !first && (before & FX_KIND_LIVE) != 0 &&
                      looks >= FX_LOOKS_SEEN;
 
+      if (live) columnLive = true;
       if (!live || first || !(before & FX_KIND_LIVE)) {
         looks = 0;
       } else if (counted && looks < 3) {
@@ -7437,6 +7460,7 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
       }
       events++;
     }
+    es->kindColumnLive[x] = columnLive;
   }
   fxNotePillColours(es, om, first);
   if (floods > 0) {
