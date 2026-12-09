@@ -35,6 +35,11 @@
 
 #include "test_harness.h"
 #include "gui/sdl3/frame_graph.h"
+/* The game claims the graph's key in the builds that have the graph, which
+   is the build these tests stand for. */
+#ifndef WINBOLO_FRAME_GRAPH
+#define WINBOLO_FRAME_GRAPH 1
+#endif
 #include "gui/sdl3/key_claims.h"
 
 #ifndef _WIN32

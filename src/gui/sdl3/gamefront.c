@@ -74,6 +74,7 @@
 #include "../../scenario/scenario_host.h"
 #include "../../server/threads.h"
 #include "../input.h"
+#include "key_claims.h"  /* keyDefaultGiveWay */
 #include "../lang.h"
 #include "../sound.h"
 #include "../ui_mode.h"
@@ -4778,6 +4779,60 @@ bool gameFrontSetupServer(void) {
   return TRUE;
 }
 
+#if defined(WINBOLO_SCENE3D)
+/* The 3D view's keys came after the others, so a player's preferences may
+   already give one of their defaults to another action. Such a key, when the
+   player's file does not name it, is left unbound for this run, and it is not
+   written back while it stays unbound: the file keeps no entry for it, so the
+   default is offered again on a later run if the key is free by then. The
+   player's own binding is untouched, and Key Setup binds the 3D key as any
+   other. */
+#define VIEW3D_KEY_COUNT 5
+static bool gameFrontView3dKeyHeld[VIEW3D_KEY_COUNT];
+
+/* The field of the i'th of those keys and its name in [KEYS]; NULL past the
+   last or for the frame graph's key in a build without the graph. */
+static int *gameFrontView3dKey(keyItems *keys, int i, const char **name) {
+  switch (i) {
+    case 0: *name = "3D View";            return &keys->kiView3d;
+    case 1: *name = "3D View Slide Up";   return &keys->kiView3dSlideUp;
+    case 2: *name = "3D View Slide Down"; return &keys->kiView3dSlideDown;
+    case 3: *name = "Photo Mode";         return &keys->kiPhotoMode;
+#if defined(WINBOLO_FRAME_GRAPH)
+    case 4: *name = "Frame Graph";        return &keys->kiFrameGraph;
+#endif
+    default: *name = NULL;                return NULL;
+  }
+}
+
+static void gameFrontView3dKeysGiveWay(keyItems *keys) {
+  int i;
+  for (i = 0; i < VIEW3D_KEY_COUNT; i++) {
+    const char *name;
+    char buff[32];
+    int *field = gameFrontView3dKey(keys, i, &name);
+    gameFrontView3dKeyHeld[i] = false;
+    if (field == NULL) continue;
+    prefsGetString("KEYS", name, "", buff, sizeof(buff));
+    if (keyDefaultGiveWay(keys, field, buff[0] != '\0')) {
+      gameFrontView3dKeyHeld[i] = true;
+      WB_LOG_INFO(WB_LOG_CAT_GUI,
+                  "Key \"%s\" left unbound: its default key is already bound "
+                  "to another action", name);
+    }
+  }
+}
+
+/* True when the i'th key is one left unbound above and still is, so it is
+   not written. Once the player has bound it, it is written from then on as
+   any other key, unbound again included. */
+static bool gameFrontView3dKeyLeftOut(int i, int code) {
+  if (i < 0 || i >= VIEW3D_KEY_COUNT) return false;
+  if (code != 0) gameFrontView3dKeyHeld[i] = false;
+  return gameFrontView3dKeyHeld[i];
+}
+#endif
+
 /* -------------------------------------------------------
  * gameFrontGetPrefs — read preferences from INI file
  * ------------------------------------------------------- */
@@ -5066,6 +5121,7 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   intToStr(DEFAULT_OVERVIEW_FOLLOW, def, sizeof(def));
   prefsGetString("KEYS", "Overview Follow", def, buff, FILENAME_MAX);
   keys->kiOverviewFollow = atoi(buff);
+#if defined(WINBOLO_SCENE3D)
   intToStr(DEFAULT_VIEW3D, def, sizeof(def));
   prefsGetString("KEYS", "3D View", def, buff, FILENAME_MAX);
   keys->kiView3d = atoi(buff);
@@ -5075,14 +5131,24 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   intToStr(DEFAULT_VIEW3D_SLIDE_DOWN, def, sizeof(def));
   prefsGetString("KEYS", "3D View Slide Down", def, buff, FILENAME_MAX);
   keys->kiView3dSlideDown = atoi(buff);
+#else
+  /* No 3D view in this build, so nothing is bound to its keys. */
+  keys->kiView3d = 0;
+  keys->kiView3dSlideUp = 0;
+  keys->kiView3dSlideDown = 0;
+#endif
 #if defined(WINBOLO_FRAME_GRAPH)
   keys->kiFrameGraph = frameGraphKeyRead();
 #else
   keys->kiFrameGraph = 0;
 #endif
+#if defined(WINBOLO_SCENE3D)
   intToStr(DEFAULT_PHOTO_MODE, def, sizeof(def));
   prefsGetString("KEYS", "Photo Mode", def, buff, FILENAME_MAX);
   keys->kiPhotoMode = atoi(buff);
+#else
+  keys->kiPhotoMode = 0;
+#endif
   intToStr(DEFAULT_OVERVIEW_ZOOMIN, def, sizeof(def));
   prefsGetString("KEYS", "Overview Zoom In", def, buff, FILENAME_MAX);
   keys->kiOverviewZoomIn = atoi(buff);
@@ -5182,6 +5248,9 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
       keys->kiPingDirect[pi] = atoi(buff);
     }
   }
+#if defined(WINBOLO_SCENE3D)
+  gameFrontView3dKeysGiveWay(keys);
+#endif
   /* Gamepad — right-stick scroll sensitivity multiplier (0.25..4.0). */
   prefsGetString("SETTINGS", "Gamepad Scroll Sens", "1.00", buff, FILENAME_MAX);
   {
@@ -6129,17 +6198,30 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("KEYS", "Overview Zoom", buff);
   intToStr(keys->kiOverviewFollow, buff, sizeof(buff));
   prefsSetString("KEYS", "Overview Follow", buff);
+#if defined(WINBOLO_SCENE3D)
+  /* A 3D key left unbound on loading, because its default was another
+     action's key, is written only once the player binds it. */
   intToStr(keys->kiView3d, buff, sizeof(buff));
-  prefsSetString("KEYS", "3D View", buff);
+  if (!gameFrontView3dKeyLeftOut(0, keys->kiView3d))
+    prefsSetString("KEYS", "3D View", buff);
   intToStr(keys->kiView3dSlideUp, buff, sizeof(buff));
-  prefsSetString("KEYS", "3D View Slide Up", buff);
+  if (!gameFrontView3dKeyLeftOut(1, keys->kiView3dSlideUp))
+    prefsSetString("KEYS", "3D View Slide Up", buff);
   intToStr(keys->kiView3dSlideDown, buff, sizeof(buff));
-  prefsSetString("KEYS", "3D View Slide Down", buff);
-#if defined(WINBOLO_FRAME_GRAPH)
-  frameGraphKeyWrite(keys->kiFrameGraph);
+  if (!gameFrontView3dKeyLeftOut(2, keys->kiView3dSlideDown))
+    prefsSetString("KEYS", "3D View Slide Down", buff);
 #endif
+#if defined(WINBOLO_FRAME_GRAPH)
+#if defined(WINBOLO_SCENE3D)
+  if (!gameFrontView3dKeyLeftOut(4, keys->kiFrameGraph))
+#endif
+    frameGraphKeyWrite(keys->kiFrameGraph);
+#endif
+#if defined(WINBOLO_SCENE3D)
   intToStr(keys->kiPhotoMode, buff, sizeof(buff));
-  prefsSetString("KEYS", "Photo Mode", buff);
+  if (!gameFrontView3dKeyLeftOut(3, keys->kiPhotoMode))
+    prefsSetString("KEYS", "Photo Mode", buff);
+#endif
   intToStr(keys->kiOverviewZoomIn, buff, sizeof(buff));
   prefsSetString("KEYS", "Overview Zoom In", buff);
   intToStr(keys->kiOverviewZoomOut, buff, sizeof(buff));

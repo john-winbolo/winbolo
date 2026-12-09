@@ -71,12 +71,15 @@
 #define DEFAULT_OVERVIEW_ZOOMIN   46  /* SDL_SCANCODE_EQUALS */
 #define DEFAULT_OVERVIEW_ZOOMOUT  45  /* SDL_SCANCODE_MINUS */
 
-/* The 3D view's switch and its camera's slide. */
+/* The 3D view's switch and its camera's slide. Only builds with the 3D view
+   bind them. */
+#if defined(WINBOLO_SCENE3D)
 #define DEFAULT_VIEW3D            60  /* SDL_SCANCODE_F3 */
 #define DEFAULT_VIEW3D_SLIDE_UP   75  /* SDL_SCANCODE_PAGEUP */
 #define DEFAULT_VIEW3D_SLIDE_DOWN 78  /* SDL_SCANCODE_PAGEDOWN */
 /* The 3D view's photo mode, on the key the Log Viewer's has. */
 #define DEFAULT_PHOTO_MODE        65  /* SDL_SCANCODE_F8 */
+#endif
 
 /* Quick-build keys — number row 1-5 */
 #define DEFAULT_QUICKTREE    30   /* SDL_SCANCODE_1 */
