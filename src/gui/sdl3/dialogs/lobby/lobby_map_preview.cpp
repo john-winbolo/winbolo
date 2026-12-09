@@ -67,6 +67,20 @@ static MapPreviewView *s_preview3d = nullptr;
 static Uint32          s_preview3dCrc = 0;
 static int             s_preview3dLen = 0;
 
+/* The CRC of the stashed map bytes, worked out once when they are set
+ * (lobbyRebuildStartCompassCache) rather than every frame, with the buffer
+ * and length it was worked out for. */
+static const BYTE     *s_mapBytesData = nullptr;
+static int             s_mapBytesLen = 0;
+static Uint32          s_mapBytesCrc = 0;
+
+static void lobbyMapBytesNote(const BYTE *data, int len) {
+    s_mapBytesData = data;
+    s_mapBytesLen  = len;
+    s_mapBytesCrc  = (data != nullptr && len > 0)
+                         ? SDL_crc32(0, data, (size_t)len) : 0;
+}
+
 static void lobbyPreview3dDrop(void) {
     if (s_preview3d) {
         mapPreviewViewDestroy(s_preview3d);
@@ -101,6 +115,7 @@ void lobbyMapPreviewReset(void) {
     if (s_mapPreview.popupCompressedData) {
         SDL_free(s_mapPreview.popupCompressedData);
     }
+    lobbyMapBytesNote(nullptr, 0);
     s_mapPreview = LobbyMapPreviewState{};
 }
 
@@ -128,6 +143,7 @@ static int lobbyStartCompassStr(int sx, int sy, int minX, int minY,
  * computes the bounding box over all starts, then fills one compass id per start.
  * Clears the cache on failure or an empty start list. */
 void lobbyRebuildStartCompassCache(const BYTE *data, int len) {
+    lobbyMapBytesNote(data, len);
     memset(s_mapPreview.startCompassId, 0, sizeof(s_mapPreview.startCompassId));
     memset(s_mapPreview.startMapX, 0, sizeof(s_mapPreview.startMapX));
     memset(s_mapPreview.startMapY, 0, sizeof(s_mapPreview.startMapY));
@@ -899,7 +915,12 @@ bool lobbyPreview3dDraw(ClientSim *cs, int myPlayerNum, bool effHostMap,
         /* A start is picked here by clicking its ring. */
         mapPreviewViewSetStartRings(s_preview3d, true);
     }
-    Uint32 crc = SDL_crc32(0, data, (size_t)len);
+    /* Bytes stashed some other way than with the compass cache are hashed
+     * here, once. */
+    if (data != s_mapBytesData || len != s_mapBytesLen) {
+        lobbyMapBytesNote(data, len);
+    }
+    Uint32 crc = s_mapBytesCrc;
     if (crc != s_preview3dCrc || len != s_preview3dLen) {
         mapPreviewViewLoadCompressed(s_preview3d, data, len);
         s_preview3dCrc = crc;
