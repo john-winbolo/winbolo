@@ -16828,7 +16828,6 @@ bool scene3dGroundCapturePiece(Scene3dMesh *out, const OverviewMap *om,
   GroundBuild build;
   bool ok, lies;
   float across;
-  (void)heights;
   uint32_t i;
 
   if (out == NULL) return false;

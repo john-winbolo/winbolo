@@ -3120,7 +3120,7 @@ static void frameSetClouds(Scene3dGpuFrame *frame, const Options *o,
   memcpy(at.eye, frame->cameraPos, sizeof at.eye);
   frame->clouds = scene3dCameraClouds(&at);
   frame->cloudLevel = scene3dCameraCloudLevel(&at);
-  frame->cloudSize = scene3dCameraCloudSize(&at, o->zoom);
+  frame->cloudSize = scene3dCameraCloudSize();
   frame->cloudsOverhead =
       o->noOverhead ? 0.0f : scene3dCameraCloudsOverhead(&at);
   if (o->noClouds) {

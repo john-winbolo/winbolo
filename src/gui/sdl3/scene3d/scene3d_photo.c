@@ -49,9 +49,6 @@ Scene3dPhotoKind scene3dPhotoKindFor(const Scene3dPhotoPlace *place,
     because = SCENE3D_PHOTO_WHY_NO_TANK;
   } else if (place->network) {
     kind = SCENE3D_PHOTO_IN_NETWORK_GAME;
-    /* Never a paused world with a free camera in a shared game. */
-    if (kind == SCENE3D_PHOTO_FULL) kind = SCENE3D_PHOTO_STILL;
-    if (kind == SCENE3D_PHOTO_NONE) because = SCENE3D_PHOTO_WHY_NETWORK;
   } else {
     kind = place->soloPauseAllowed ? SCENE3D_PHOTO_FULL : SCENE3D_PHOTO_STILL;
   }

@@ -3214,7 +3214,7 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
     frame->cloudsOverhead =
         v->cloudsOverhead ? scene3dCameraCloudsOverhead(cam) : 0.0f;
     frame->cloudLevel = scene3dCameraCloudLevel(cam);
-    frame->cloudSize = scene3dCameraCloudSize(cam, v->zoom);
+    frame->cloudSize = scene3dCameraCloudSize();
     if (v->topDown > 0.0f) {
       float keep = v->topDown < 1.0f ? 1.0f - v->topDown : 0.0f;
       frame->clouds *= keep;

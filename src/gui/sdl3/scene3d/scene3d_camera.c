@@ -630,9 +630,7 @@ float scene3dCameraCloudsOverhead(const Scene3dCamera *cam) {
   return t * t * (3.0f - 2.0f * t);
 }
 
-float scene3dCameraCloudSize(const Scene3dCamera *cam, float zoom) {
-  (void)cam;
-  (void)zoom;
+float scene3dCameraCloudSize(void) {
   return SCENE3D_CAM_CLOUDS_SIZE;
 }
 
