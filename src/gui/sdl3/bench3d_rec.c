@@ -78,20 +78,17 @@ static struct {
   int         draws;
 } s_rec;
 
-/* A file of the game's own: from the folder the program is in, else from
- * the folder it was started in. NULL when neither has it. */
+/* A file of the game's own, from the folder the program is in, as the
+ * client's other data files are found (tileloader.c): never from the folder
+ * it was started in, unless SDL cannot say where the program is. NULL when it
+ * is not there. */
 static void *loadData(const char *path, size_t *len) {
   const char *base = SDL_GetBasePath();
-  void *bytes = NULL;
+  char full[1024];
+  void *bytes;
   *len = 0;
-  if (base != NULL) {
-    char full[1024];
-    SDL_snprintf(full, sizeof full, "%s%s", base, path);
-    bytes = SDL_LoadFile(full, len);
-  }
-  if (bytes == NULL) {
-    bytes = SDL_LoadFile(path, len);
-  }
+  SDL_snprintf(full, sizeof full, "%s%s", base != NULL ? base : "", path);
+  bytes = SDL_LoadFile(full, len);
   if (bytes == NULL) {
     *len = 0;
   }
@@ -159,11 +156,14 @@ int bench3dRecOpen(SDL_Renderer *renderer) {
   }
 
   s_rec.savedQuality = lv_view3dQuality();
+  const bool wasOn = lv_view3dIsOn();
   lv_view3dSetOn(true);
   Bench3dSpan span;
   if (!lv_view3dIsOn() ||
       !bench3dPlaySpan(&s_rec.play, BENCH3D_QUICK, total, &span)) {
-    /* No 3D view to draw it with, or too short to play a run from. */
+    /* No 3D view to draw it with, or too short to play a run from: the
+       view is left as it was found. */
+    lv_view3dSetOn(wasOn);
     lv_view3dSetQuality(s_rec.savedQuality);
     lvEmbedEnd();
     lv_windowSetHostRunsTicks(false);
