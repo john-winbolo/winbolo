@@ -1201,12 +1201,14 @@ float scene3dSkinTreeCover(const Scene3dMesh *m) {
     for (z = z0; z <= z1; z++) {
       for (x = x0; x <= x1; x++) {
         /* The middle of the cell, inside the triangle whichever way it is
-           wound. */
-        float px = lo[0] + ((float)x + 0.5f) * SCENE3D_SKIN_COVER_CELL;
-        float pz = lo[1] + ((float)z + 0.5f) * SCENE3D_SKIN_COVER_CELL;
-        float e0 = (bx - ax) * (pz - az) - (bz - az) * (px - ax);
-        float e1 = (cx - bx) * (pz - bz) - (cz - bz) * (px - bx);
-        float e2 = (ax - cx) * (pz - cz) - (az - cz) * (px - cx);
+           wound. A cell already covered is not tested again. */
+        float px, pz, e0, e1, e2;
+        if (cell[(size_t)z * (size_t)across + (size_t)x] != 0) continue;
+        px = lo[0] + ((float)x + 0.5f) * SCENE3D_SKIN_COVER_CELL;
+        pz = lo[1] + ((float)z + 0.5f) * SCENE3D_SKIN_COVER_CELL;
+        e0 = (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+        e1 = (cx - bx) * (pz - bz) - (cz - bz) * (px - bx);
+        e2 = (ax - cx) * (pz - cz) - (az - cz) * (px - cx);
         if (twice < 0.0f) {
           e0 = -e0;
           e1 = -e1;
@@ -2208,8 +2210,16 @@ static void groundSpread(uint8_t *dst, int to, const uint8_t *src, int from) {
   }
 }
 
+/* The bytes groundResize needs in spare for an image `from` pixels across:
+ * a quarter of the image for the first halving, and a sixteenth for the
+ * second. */
+static size_t groundSpareBytes(int from) {
+  size_t quarter = (size_t)from * (size_t)from;
+  return quarter + quarter / 4u;
+}
+
 /* An image `from` pixels across brought to `to` into dst, through spare,
- * room for a quarter of the image, where it is halved more than once. */
+ * groundSpareBytes(from) bytes, where it is halved more than once. */
 static void groundResize(uint8_t *dst, int to, const uint8_t *src, int from,
                          uint8_t *spare) {
   if (from == to) {
@@ -2217,15 +2227,21 @@ static void groundResize(uint8_t *dst, int to, const uint8_t *src, int from,
   } else if (from < to) {
     groundSpread(dst, to, src, from);
   } else {
-    /* Each halving into whichever buffer leaves the last one in dst. */
-    int halvings = 0, side, k;
+    /* Every halving but the last into one of the two parts of spare in
+     * turn, each part large enough for the first halving it takes; the
+     * last into dst, which holds only the final size. */
+    uint8_t *part[2];
     const uint8_t *at = src;
-    for (side = from; side > to; side /= 2) halvings++;
-    for (k = 0, side = from; side > to; k++, side /= 2) {
-      uint8_t *into = ((halvings - 1 - k) % 2 == 0) ? dst : spare;
-      groundHalve(into, at, side);
-      at = into;
+    int side = from, k = 0;
+    part[0] = spare;
+    part[1] = spare + (size_t)from * (size_t)from;
+    while (side / 2 > to) {
+      groundHalve(part[k], at, side);
+      at = part[k];
+      k ^= 1;
+      side /= 2;
     }
+    groundHalve(dst, at, side);
   }
 }
 
@@ -2258,7 +2274,7 @@ bool scene3dSkinGroundFit(const uint8_t *const images[SCENE3D_SURFACE_COUNT],
   if ((size_t)count * each > cap) return true;
   out->rgba = (uint8_t *)malloc((size_t)count * each);
   if (most > target) {
-    spare = (uint8_t *)malloc((size_t)most * (size_t)most);
+    spare = (uint8_t *)malloc(groundSpareBytes(most));
   }
   if (out->rgba == NULL || (most > target && spare == NULL)) {
     free(spare);

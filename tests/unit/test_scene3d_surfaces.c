@@ -729,6 +729,53 @@ int run_scene3d_skin_ground_fit(void) {
         free(huge);
     }
 
+    /* A cap that holds one only at the least size halves a larger image
+     * three and four times, each pixel the mean of the block it covers. */
+    {
+        static const int kSides[2] = { 128, 256 };
+        int s;
+        for (s = 0; s < 2; s++) {
+            int big = kSides[s];
+            int block = big / SCENE3D_SKIN_GROUND_SIDE_LEAST;
+            uint8_t *blocks = (uint8_t *)malloc((size_t)big * (size_t)big * 4u);
+            const uint8_t *one[SCENE3D_SURFACE_COUNT];
+            int oneSide[SCENE3D_SURFACE_COUNT];
+            UT_ASSERT(blocks != NULL);
+            for (y = 0; y < big; y++) {
+                for (x = 0; x < big; x++) {
+                    uint8_t *p = &blocks[((size_t)y * (size_t)big + (size_t)x) * 4u];
+                    p[0] = (uint8_t)(x / block);
+                    p[1] = (uint8_t)(y / block);
+                    p[2] = (uint8_t)((x / block) * 16 + (y / block));
+                    p[3] = 255;
+                }
+            }
+            for (i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
+                one[i] = NULL;
+                oneSide[i] = 0;
+            }
+            one[SCENE3D_SURFACE_GRASS] = blocks;
+            oneSide[SCENE3D_SURFACE_GRASS] = big;
+            UT_ASSERT(scene3dSkinGroundFit(
+                one, oneSide,
+                (size_t)SCENE3D_SKIN_GROUND_SIDE_LEAST *
+                    SCENE3D_SKIN_GROUND_SIDE_LEAST * 4u,
+                &g));
+            UT_ASSERT(g.count == 1 && g.side == SCENE3D_SKIN_GROUND_SIDE_LEAST);
+            for (y = 0; y < SCENE3D_SKIN_GROUND_SIDE_LEAST; y++) {
+                for (x = 0; x < SCENE3D_SKIN_GROUND_SIDE_LEAST; x++) {
+                    const uint8_t *p =
+                        &g.rgba[((size_t)y * SCENE3D_SKIN_GROUND_SIDE_LEAST +
+                                 (size_t)x) * 4u];
+                    UT_ASSERT(p[0] == x && p[1] == y &&
+                              p[2] == (uint8_t)(x * 16 + y) && p[3] == 255);
+                }
+            }
+            scene3dSkinGroundFree(&g);
+            free(blocks);
+        }
+    }
+
     /* Every surface at the largest size there may be is over the cap, and
      * drawn at half that. */
     UT_ASSERT((size_t)SCENE3D_SURFACE_COUNT * SCENE3D_SKIN_GROUND_SIDE_MAX *
