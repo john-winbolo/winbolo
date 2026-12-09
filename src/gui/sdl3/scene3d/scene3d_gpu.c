@@ -291,6 +291,15 @@ typedef char scene3dGpuBlastWallsAreFour[SCENE3D_BLAST_WALLS == 4 ? 1 : -1];
 typedef char scene3dGpuSurfaceRowsAreFive[SCENE3D_GPU_SURFACE_ROWS == 5 ? 1
                                                                        : -1];
 
+/* The arrays the shaders' cbuffers are written with: scene3d.vert.hlsl has
+ * uPush[8], uPushTail[8], uFlag[24] and uGrow[8], and scene3d.frag.hlsl and
+ * scene3d_contact.frag.hlsl have uFadeAt[16]. A change to any of these
+ * numbers needs the shaders changed with it. */
+typedef char scene3dGpuPushesAreEight[SCENE3D_GPU_PUSHES == 8 ? 1 : -1];
+typedef char scene3dGpuFlagsDownAre24[SCENE3D_FLAGS_DOWN == 24 ? 1 : -1];
+typedef char scene3dGpuGrowingAreEight[SCENE3D_GROWING_MAX == 8 ? 1 : -1];
+typedef char scene3dGpuClearingsAre16[SCENE3D_CLEARINGS_MAX == 16 ? 1 : -1];
+
 /* The cbuffers of the sky, glow and final shaders, byte for byte. */
 /* How much more an ultra quality frame is exposed than the others. */
 #define SCENE3D_ULTRA_EXPOSURE 1.15f
@@ -840,6 +849,9 @@ static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
  * transfer buffer of its own that is released as soon as its copy is
  * recorded. */
 #define SCENE3D_TRANSFER_KEEP (512u * 1024u)
+/* The most pixels a side an image handed to the drawer may have: four times
+ * a 4096 image's bytes, still well inside a 32-bit count. */
+#define SCENE3D_IMAGE_SIDE_MOST 8192
 /* The least the batch's buffer is made at: a busy fight at ultra quality. */
 #define SCENE3D_BATCH_BYTES_LEAST (2u * 1024u * 1024u)
 
@@ -2565,6 +2577,13 @@ static Scene3dGpuTexture *scene3dTextureCreateLevels(Scene3dGpu *gpu,
   if (gpu == NULL || rgba == NULL || width <= 0 || height <= 0) {
     return NULL;
   }
+  /* Bigger than any skin's image, and its bytes would not fit the count. */
+  if (width > SCENE3D_IMAGE_SIDE_MOST || height > SCENE3D_IMAGE_SIDE_MOST) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: texture %dx%d is bigger than %d a side", width,
+                 height, SCENE3D_IMAGE_SIDE_MOST);
+    return NULL;
+  }
   Scene3dGpuTexture *texture = SDL_calloc(1, sizeof *texture);
   if (texture == NULL) {
     return NULL;
@@ -2713,6 +2732,24 @@ bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
   for (int s = side; s > 1; s /= 2) {
     levels++;
   }
+  /* Every size of every layer, one after another, through one transfer
+   * buffer of their own released as soon as the copy is recorded: the
+   * drawer's kept one, cycled for each, would leave a buffer behind for
+   * every copy on Direct3D 12 (SCENE3D_TRANSFER_KEEP). All of it must fit a
+   * 32-bit count, checked before anything is made. */
+  size_t total = 0;
+  if (side <= SCENE3D_IMAGE_SIDE_MOST) {
+    for (int s = side; s >= 1; s /= 2) {
+      total += (size_t)s * (size_t)s * 4u;
+    }
+  }
+  if (total == 0 || total > (size_t)0xFFFFFFFFu / (size_t)count) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: ground images, %d of %dx%d, are too big", count,
+                 side, side);
+    return false;
+  }
+  total *= (size_t)count;
   SDL_GPUTextureCreateInfo info;
   SDL_zero(info);
   info.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
@@ -2725,21 +2762,11 @@ bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
   SDL_GPUTexture *texture = scene3dVramCreateTexture(gpu->device, &info,
                                                     SCENE3D_VRAM_GROUND);
   const size_t each = (size_t)side * (size_t)side * 4u;
-  /* Every size of every layer, one after another, through one transfer
-   * buffer of their own released as soon as the copy is recorded: the
-   * drawer's kept one, cycled for each, would leave a buffer behind for
-   * every copy on Direct3D 12 (SCENE3D_TRANSFER_KEEP). */
-  size_t total = 0;
-  for (int s = side; s >= 1; s /= 2) {
-    total += (size_t)s * (size_t)s * 4u;
-  }
-  total *= (size_t)count;
   SDL_GPUTransferBuffer *transfer = NULL;
   uint8_t *mapped = NULL;
   uint8_t *a = SDL_malloc(each / 4u > 0 ? each / 4u : 4u);
   uint8_t *b = SDL_malloc(each / 16u > 0 ? each / 16u : 4u);
-  bool ok = texture != NULL && a != NULL && b != NULL &&
-            total <= 0xFFFFFFFFu;
+  bool ok = texture != NULL && a != NULL && b != NULL;
   if (ok) {
     SDL_GPUTransferBufferCreateInfo tbInfo;
     SDL_zero(tbInfo);
