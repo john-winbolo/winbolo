@@ -3575,12 +3575,11 @@ if(TARGET WinBolo)
     target_compile_definitions(WinBolo PRIVATE LV_SCENE3D=1)
     # The map editor opened from the welcome screen has the standalone
     # editor's 3D preview (src/mapeditor/mapeditor_view3d.c), drawn on the
-    # game's own renderer. It reads the map through bolo's map headers, as
-    # mapeditor.c does.
+    # game's own renderer. mapeditor.c hands it the pillboxes and bases as
+    # plain lists, so it sees public headers only.
     target_sources(WinBolo PRIVATE src/mapeditor/mapeditor_view3d.c
                    src/mapeditor/mapeditor_cam3d.c)
     target_compile_definitions(WinBolo PRIVATE MAPEDITOR_VIEW3D=1)
-    bolo_grant_internal_source_access(WinBolo src/mapeditor/mapeditor_view3d.c)
 endif()
 # The standalone Log Viewer draws a recording through the same view
 # (src/logviewer/game_view3d.c). LV_SCENE3D marks the viewer code that calls

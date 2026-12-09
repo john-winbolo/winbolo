@@ -6229,8 +6229,29 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 startCount++;
             }
             meView3dSetStarts(startList, startCount);
-            meView3dDraw(renderer, &ed->mp, &ed->pb, &ed->bs, 0, 0, screenW, screenH,
-                         meView3dShare());
+            /* The pillboxes and bases standing on the map, with each
+               pillbox's armour, as the 2D view finds them by square. */
+            MeView3dPiece pillList[MAX_PILLS];
+            MeView3dPiece baseList[MAX_BASES];
+            int pillCount = 0, baseCount = 0;
+            for (int i = 0; i < ed->pb->numPills && i < MAX_PILLS; i++) {
+                BYTE px = ed->pb->item[i].x, py = ed->pb->item[i].y;
+                if (!pillsExistPos(&ed->pb, px, py)) continue;
+                pillList[pillCount].x = px;
+                pillList[pillCount].y = py;
+                pillList[pillCount].armour = pillsGetArmourPos(&ed->pb, px, py);
+                pillCount++;
+            }
+            for (int i = 0; i < ed->bs->numBases && i < MAX_BASES; i++) {
+                BYTE bx = ed->bs->item[i].x, by = ed->bs->item[i].y;
+                if (!basesExistPos(&ed->bs, bx, by)) continue;
+                baseList[baseCount].x = bx;
+                baseList[baseCount].y = by;
+                baseList[baseCount].armour = 0;
+                baseCount++;
+            }
+            meView3dDraw(renderer, &ed->mp, pillList, pillCount, baseList, baseCount,
+                         0, 0, screenW, screenH, meView3dShare());
             meRenderScenarioRegions3d(ed, meView3dShare());
         }
         mapEditorImguiSetView3d(ed->showView3d,

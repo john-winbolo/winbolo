@@ -84,12 +84,23 @@ void meView3dFocusSquare(int *tileX, int *tileY);
  * starting slide and distance. */
 void meView3dResetCamera(int tileX, int tileY);
 
-/* Draws the whole map at (x, y, w, h) of the render output. mp, pb and bs
- * are the editor's own (the caller passes &ed->mp and so on). share is the
- * scene's share of the picture: 1 over all of it, less through the fade to
- * the 2D canvas drawn under it. Draws nothing when the view is not
- * available or could not be made. */
-void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
+/* A pillbox or a base standing on the map: its square, and for a pillbox its
+ * armour, 0 to 15. */
+typedef struct MeView3dPiece {
+    uint8_t x, y;
+    uint8_t armour;
+} MeView3dPiece;
+
+/* Draws the whole map at (x, y, w, h) of the render output. mp is the
+ * editor's own (the caller passes &ed->mp). pills and bases are the
+ * pillboxes and bases on the map, pillCount and baseCount of them, at most
+ * MAX_PILLS and MAX_BASES (more are left out); copied. share is the scene's
+ * share of the picture: 1 over all of it, less through the fade to the 2D
+ * canvas drawn under it. Draws nothing when the view is not available or
+ * could not be made. */
+void meView3dDraw(SDL_Renderer *renderer, map *mp,
+                  const MeView3dPiece *pills, int pillCount,
+                  const MeView3dPiece *bases, int baseCount,
                   int x, int y, int w, int h, float share);
 
 /* The quality the view draws at, SCENE3D_VIEW_QUALITY_LOW to
