@@ -215,6 +215,9 @@ add_executable(logviewer
     ${SRC_ROOT}/gui/sdl3/skin_source.c
     ${SRC_ROOT}/gui/sdl3/skin_scene3d.c
     ${SRC_ROOT}/gui/sdl3/gfx_settings.c
+    # The status column's colours, which the tank panel's bars are drawn
+    # in. Plain SDL and skin_source.c.
+    ${SRC_ROOT}/gui/sdl3/window_colours.c
     # The zoomed-out ground colours, which draw.c fills a square with below
     # 1x, and the shapes it draws on top of them. Plain SDL, the tile numbers
     # and ring_band.c, which is here for the disc a pillbox marker is built
