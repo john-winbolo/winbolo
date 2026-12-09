@@ -511,10 +511,10 @@ do
   local px, py, _, _, ptier, ph = aim(false, 4)
   check("blend off: pure pursuit point", ptier == "return_pursuit"
         and near(px, ph.pursuit.ex) and near(py, ph.pursuit.ey) and ph.pursuit.blend_w == nil)
-  local nx, ny, _, _, _, nh = aim(true, 1)   -- at the limit, not above
+  local nx, ny, _, _, _, nh = aim(true, 2)   -- at the limit, not above
   check("blend on, rate = limit: not turning, pursuit point",
         near(nx, px) and near(ny, py) and nh.pursuit.turning == false)
-  local bx, by, bsl, bft, btier, bh, blgm = aim(true, 2)
+  local bx, by, bsl, bft, btier, bh, blgm = aim(true, 4)
   local ps = bh.pursuit
   check("blend on, turning: tier stays return_pursuit", btier == "return_pursuit", btier)
   check("turning flag + weight on ps", ps.turning == true and ps.blend_w == 0.5
@@ -524,7 +524,7 @@ do
         string.format("%.1f,%.1f", bx, by))
   -- The straight point = what predict_aim gives with pursuit off.
   C.LGM_AIM_RETURN_PURSUIT = false
-  local lx, ly = aim(false, 2)
+  local lx, ly = aim(false, 4)
   C.LGM_AIM_RETURN_PURSUIT = true
   check("straight point = the aim with pursuit off", near(ps.sx, lx) and near(ps.sy, ly))
   check("blend: aim between the two (y)", by > math.min(ps.ey, ps.sy) - 1e-6
@@ -532,16 +532,16 @@ do
   check("flight = flight_ticks(sight)", bft == K.flight_ticks(bsl))
   -- Weight 1 = pursuit, weight 0 = straight.
   C.LGM_AIM_PURSUIT_TURN_WEIGHT = 1
-  local w1x, w1y = aim(true, 2)
+  local w1x, w1y = aim(true, 4)
   check("weight 1: pursuit point", near(w1x, px) and near(w1y, py))
   C.LGM_AIM_PURSUIT_TURN_WEIGHT = 0
-  local w0x, w0y = aim(true, 2)
+  local w0x, w0y = aim(true, 4)
   check("weight 0: straight point", near(w0x, lx) and near(w0y, ly))
   C.LGM_AIM_PURSUIT_TURN_WEIGHT = 0.5
   -- dest_lock: the straight point is the dest_lock tier's.
-  local _, _, _, _, _, dh = aim(true, 2, true)
+  local _, _, _, _, _, dh = aim(true, 4, true)
   C.LGM_AIM_RETURN_PURSUIT = false
-  local slx, sly, _, _, stier = aim(false, 2, true)
+  local slx, sly, _, _, stier = aim(false, 4, true)
   C.LGM_AIM_RETURN_PURSUIT = true
   check("dest_lock: straight tier dest_lock", dh.pursuit.straight_tier == "dest_lock"
         and stier == "dest_lock" and near(dh.pursuit.sx, slx) and near(dh.pursuit.sy, sly))

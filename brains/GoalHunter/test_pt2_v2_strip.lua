@@ -1716,6 +1716,47 @@ do
   local r3, L3 = V.sfb(inp2, res2, 0)
   check("no square: why none, the first point stays", L3.why == "none" and r3 == res2 and #L3.tried == 5,
         L3.why .. " " .. table.concat(L3.tried, " "))
+  -- Review round 4 (finding 10): the point's real bearing (after any aim
+  -- nudge) stays within 2 degrees of the pick
+  local function brg(cx, cy)
+    return math.deg(math.atan2(cx - (T.mx + 0.5), -(cy - (T.my + 0.5)))) % 360
+  end
+  local db = math.abs(((brg(b.cx, b.cy) - b0.deg + 180) % 360) - 180)
+  check("its real bearing is within 2 degrees of the pick", db <= 2 + 0.05, db)
+  check("the 2-degree cap is the last offset", V._SFB_MAX_DEG == 2, V._SFB_MAX_DEG)
+  -- the nudge guard: A's centre at (0, 0) wu, the pick at 90 degrees
+  local okf = V._sfb_nudge_ok
+  local function at(deg, d) return math.sin(math.rad(deg)) * d, -math.cos(math.rad(deg)) * d end
+  local x, y = at(92, 1792)
+  check("nudge guard: 2 degrees off passes", okf(0, 0, x, y, 90))
+  x, y = at(88, 1792)
+  check("nudge guard: -2 degrees off passes", okf(0, 0, x, y, 90))
+  x, y = at(92.5, 1792)
+  check("nudge guard: 2.5 degrees off fails", not okf(0, 0, x, y, 90))
+  x, y = at(87.5, 1792)
+  check("nudge guard: -2.5 degrees off fails", not okf(0, 0, x, y, 90))
+  -- v1's nudge (toward A's centre, up to 32 x 8 wu, rounded to a wu) from
+  -- the +-2 degree points never leaves the cap
+  local worst = true
+  for _, d0 in ipairs({ 88, 92 }) do
+    local px, py = at(d0, 1792)
+    px, py = math.floor(px), math.floor(py)
+    for step = 1, 32 do
+      local dd = math.sqrt(px * px + py * py)
+      local fr = step * 8 / dd
+      local nx, ny = math.floor(px - px * fr + 0.5), math.floor(py - py * fr + 0.5)
+      if not okf(0, 0, nx, ny, 90) then worst = false end
+    end
+  end
+  check("nudge guard: the radial nudge from +-2 degrees always passes", worst)
+  -- no safe point with no carried pill: sfb says no_safe and leaves res
+  -- (pt2_attack then runs the take as with the knob off: test_pt2_split)
+  local inp4, res4 = first()
+  local saved = res4.best
+  res4.best = { safe = false, deg = saved.deg, radius = saved.radius }
+  local r4, L4 = V.sfb(inp4, res4, 0)
+  check("no safe point: why no_safe, res unchanged, nothing tried", L4.why == "no_safe" and r4 == res4 and #L4.tried == 0,
+        L4.why)
   check("PT2_STANDOFF_FIRST_BLOCKER in pool_render C_NAMES", (function()
     for _, n in ipairs(require("pool_render").C_NAMES) do if n == "PT2_STANDOFF_FIRST_BLOCKER" then return true end end
   end)() == true)

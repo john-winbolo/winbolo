@@ -134,9 +134,10 @@ end
 local INFO = { tankx = 128 * 256, tanky = 134 * 256, armour = 40 }
 local KEY = "k1"
 
+local ARGS_NPB = 0   -- the PT2_STANDOFF_FIRST_BLOCKER section sets 1
 local function args(goal, world, pill, sscan, now, state)
   return { state = state or {}, goal = goal, info = INFO, world = world, pill = pill, sscan = sscan,
-           no_builder = false, npb = 0, radius = C.PPT_STANDOFF or 7.0, now = now }
+           no_builder = false, npb = ARGS_NPB, radius = C.PPT_STANDOFF or 7.0, now = now }
 end
 
 -- Deep equality; functions count as equal (closures are new each run).
@@ -927,6 +928,72 @@ do
   C.PT2_SLICE_BY_TIME = false
   C.PT2_EVALUATOR = "old"
   _G.brain = { targetMs = 0 }
+end
+
+-- ── PT2_STANDOFF_FIRST_BLOCKER: no safe point with no carried pill ──────
+-- Review round 4 (finding 10), Andrew 2026-12-08 "Yes it should do it
+-- without the blocker": no safe point in the evaluate with no carried pill
+-- (sfb why=no_safe) = no blocker search, and the take's evaluate runs again
+-- as with the knob off. Stand-ins: the old evaluator with an sfb (counted),
+-- and its evaluate gives no safe point while the carried pill is out.
+print("== PT2_STANDOFF_FIRST_BLOCKER: no safe point -> the take as with the knob off")
+do
+  local knob0 = C.PT2_STANDOFF_FIRST_BLOCKER
+  ARGS_NPB = 1
+  local real_eval, real_sfb = V2.evaluate, V2.sfb
+  local n_sfb, calls, no_safe = 0, {}, true
+  V2.sfb = function(inp, res) n_sfb = n_sfb + 1; return res, { tried = {}, why = "stub" } end
+  V2.evaluate = function(inp, ...)
+    local r = real_eval(inp, ...)
+    calls[#calls + 1] = { npb = inp.num_pill_blockers, sfb = inp.sfb_npb ~= nil }
+    if inp.sfb_npb and no_safe and r then r.best = nil end
+    return r
+  end
+  local function reset() calls = {}; n_sfb = 0 end
+  local function all(f) for _, c in ipairs(calls) do if not f(c) then return false end end return #calls > 0 end
+  local function some(f) for _, c in ipairs(calls) do if f(c) then return true end end return false end
+  -- the knob-off references (one go)
+  C.PT2_STANDOFF_FIRST_BLOCKER = false
+  local REF_OFF = one_go(3, 101)
+  reset()
+  local REF_OFF2 = one_go(3, 102)
+  check("knob off: every evaluate with the carried pill, no sfb", all(function(c) return c.npb == 1 and not c.sfb end)
+        and n_sfb == 0, #calls)
+  check("knob off: a v2 take", REF_OFF and REF_OFF.pt2 == true, REF_OFF and REF_OFF.pt2)
+  C.PT2_STANDOFF_FIRST_BLOCKER = true
+  -- one go: the second evaluate with the carried pill gives the knob-off take
+  reset()
+  local out1, g1 = one_go(3, 101)
+  check("one go: first evaluate with no carried pill", calls[1] and calls[1].npb == 0 and calls[1].sfb, nil)
+  check("one go: then the evaluate as with the knob off", some(function(c) return c.npb == 1 and not c.sfb end), #calls)
+  check("one go: no blocker search (sfb not run)", n_sfb == 0, n_sfb)
+  check("one go: the take goes ahead, the knob-off answer", out1 and out1.pt2 == true and deep_eq(out1, REF_OFF), out1)
+  -- split: the run starts again from part 0 with no sfb_prep
+  reset()
+  local env = new_env(3, 100)
+  local res = run(env)
+  local out = env.goal._shield_scan
+  check("split: plan set", res[#res] == "set", table.concat(res, ","))
+  check("split: then the evaluate as with the knob off", some(function(c) return c.npb == 1 and not c.sfb end), #calls)
+  check("split: no blocker search (sfb not run)", n_sfb == 0, n_sfb)
+  local ref = (env.now - 1 == 102) and REF_OFF2 or one_go(3, env.now - 1)
+  check("split: the take goes ahead, the knob-off answer", out and out.pt2 == true and deep_eq(out, ref), env.now)
+  check("split: the fallback mark cleared with the run", env.goal._pt2_sfb_off == nil, env.goal._pt2_sfb_off)
+  -- a safe point with no carried pill: no fallback, the blocker search runs
+  no_safe = false
+  reset()
+  local out2 = one_go(3, 101)
+  check("safe point: no second evaluate", all(function(c) return c.npb == 0 and c.sfb end), #calls)
+  check("safe point: the blocker search ran once", n_sfb == 1, n_sfb)
+  check("safe point: a v2 take", out2 and out2.pt2 == true, nil)
+  reset()
+  local env2 = new_env(3, 100)
+  run(env2)
+  check("split, safe point: no restart, sfb once", all(function(c) return c.npb == 0 and c.sfb end) and n_sfb == 1,
+        n_sfb)
+  V2.evaluate, V2.sfb = real_eval, real_sfb
+  ARGS_NPB = 0
+  C.PT2_STANDOFF_FIRST_BLOCKER = knob0
 end
 
 -- ── knob off: split_get finds nothing, after_scan unchanged ──────────────

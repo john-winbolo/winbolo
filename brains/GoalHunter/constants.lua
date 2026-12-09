@@ -3632,7 +3632,7 @@ M.LGM_PACE_ONLY_CHASING = true
 -- the gap is below it (as before): a tank faster than the man then sped
 -- up again at once and he trailed. Only read with LGM_PACE_ONLY_CHASING
 -- (false in MAST and KEEL). PENDING Andrew's yes on the value.
-M.LGM_PACE_CHASE_MARGIN_WU = 128   -- 0.5 tile; proposed, not approved
+M.LGM_PACE_CHASE_MARGIN_WU = 128   -- Andrew Dec 8 2026: 0.5 tile
 -- 2026-12-08 (Andrew): capture trips run at full speed. true => a
 -- capture_pill or capture_base goal is never paced for the builder
 -- (steering.lgm_pace_cap), not even while he walks back and the gap grows,
@@ -5541,7 +5541,7 @@ M.LGM_PURSUIT_ENTER_MOVING_TICKS = 10
 M.LGM_AIM_PURSUIT_TURN_BLEND  = false
 -- Proposed 2026-12-08, awaiting Andrew (both numbers below). Read only with
 -- LGM_AIM_PURSUIT_TURN_BLEND.
-M.LGM_AIM_PURSUIT_TURN_BRADS  = 1    -- brads per brain tick: "turning" above this
+M.LGM_AIM_PURSUIT_TURN_BRADS  = 2    -- Andrew Dec 8 2026: 2 (was 1, below the 2-brad smallest measurable rate); brads per brain tick: "turning" above this
 M.LGM_AIM_PURSUIT_TURN_WEIGHT = 0.5  -- weight of the pursuit point while turning
 -- 2026-11-22: the same shell model (kill_lgm.shell_travel / sight_for, from
 -- info.rules: classic 128 * sight + 32 wu) for every other site that needs
