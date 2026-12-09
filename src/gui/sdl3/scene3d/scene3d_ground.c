@@ -920,6 +920,12 @@ static GROUND_THREAD const OverviewMap *gShoreMap = NULL;
  * the drawer can move the one to the other. NULL at any other time. */
 static GROUND_THREAD const OverviewMap *gFloodNow = NULL;
 static GROUND_THREAD const uint8_t *gFloodNowHeights = NULL;
+/* While gFloodNow is set, the chunk's room for the map as it was round a
+ * crater filling with water and the group it was last made for
+ * (floodWasMap), shared by everything that square's build reads it for;
+ * NULL when there is none. */
+static GROUND_THREAD OverviewMap *gFloodWas = NULL;
+static GROUND_THREAD int *gFloodWasMade = NULL;
 /* The triangles of the surface of the square built last on this thread by
  * the painted ground's builder (buildSquareSoftOwn), as indices into its
  * mesh: the ground itself, without anything standing on it. */
@@ -13758,13 +13764,14 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
        was, which the drawer moves between, so that neither ever leaves a
        gap under it. */
     float low = corner[0];
-    OverviewMap *was = NULL;
+    const OverviewMap *was = NULL;
     SoftCtx wasCtx;
-    if (gFloodNow != NULL && gBuild != NULL && gBuild->floodCount > 0) {
-      int f = floodOwnerOf(gBuild, gFloodNow, mx, my, NULL), made = -1;
-      if (f >= 0) was = (OverviewMap *)malloc(sizeof(*was));
-      if (was != NULL) {
-        floodWasMap(gBuild, gFloodNow, f, was, &made);
+    if (gFloodNow != NULL && gBuild != NULL && gBuild->floodCount > 0 &&
+        gFloodWas != NULL) {
+      int f = floodOwnerOf(gBuild, gFloodNow, mx, my, NULL);
+      if (f >= 0) {
+        floodWasMap(gBuild, gFloodNow, f, gFloodWas, gFloodWasMade);
+        was = gFloodWas;
         wasCtx = ctx;
         wasCtx.om = was;
         wasCtx.kept = NULL;
@@ -13783,7 +13790,6 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
         }
       }
     }
-    free(was);
     for (i = 0; i < 4; i++) mine.corner[i] = low;
     if (gMiniature) {
       if (mine.kind == SCENE3D_GROUND_BUILDING) {
@@ -15015,11 +15021,17 @@ static bool floodMarkNow(Scene3dMesh *out, GroundScratch *scratch,
     }
   }
   if (ok && was != NULL) {
-    uint8_t *ground = (uint8_t *)malloc(span > 0 ? span : 1);
+    /* Which of the build's vertices, and of the copies made after them,
+       are marked as the ground: a copy is when it was made for a triangle
+       marked as the ground, which every copy is unless only the surface is
+       built again. */
+    uint32_t all = out->vertCount - b->vert;
+    uint8_t *ground = (uint8_t *)malloc(all > 0 ? all : 1);
     if (ground == NULL) {
       ok = false;
     } else {
       for (v = 0; v < span; v++) ground[v] = kind[v] == 1;
+      for (v = span; v < all; v++) ground[v] = !surfaceOnly;
       floodWasMap(build, om, f, was, made);
       floodLifts(out, b->vert, om, was, heights, ground);
       free(ground);
@@ -15032,6 +15044,39 @@ static bool floodMarkNow(Scene3dMesh *out, GroundScratch *scratch,
   }
   free(copy);
   free(kind);
+  return ok;
+}
+
+bool scene3dGroundFloodMarkForTest(Scene3dMesh *out, const OverviewMap *om,
+                                   int floodX, int floodY, int x, int y,
+                                   uint32_t vertFrom, uint32_t indexFrom,
+                                   uint32_t surfaceFrom, uint32_t surfaceTo) {
+  uint8_t flood[1][2];
+  GroundBuild build;
+  GroundScratch scratch;
+  FloodBefore b;
+  OverviewMap *was;
+  int made = -1;
+  bool ok;
+  if (out == NULL || om == NULL || !inMap(floodX, floodY) ||
+      vertFrom > out->vertCount || indexFrom > out->indexCount) {
+    return false;
+  }
+  was = (OverviewMap *)malloc(sizeof(*was));
+  if (was == NULL) return false;
+  flood[0][0] = (uint8_t)floodX;
+  flood[0][1] = (uint8_t)floodY;
+  memset(&build, 0, sizeof(build));
+  build.flood = (const uint8_t (*)[2])flood;
+  build.floodCount = 1;
+  floodGroupsFill(&build);
+  memset(&scratch, 0, sizeof(scratch));
+  floodBefore(out, &scratch, &b);
+  b.vert = vertFrom;
+  b.index = indexFrom;
+  ok = floodMarkNow(out, &scratch, om, NULL, &build, x, y, &b, was, &made,
+                    surfaceFrom, surfaceTo);
+  free(was);
   return ok;
 }
 
@@ -15097,11 +15142,15 @@ static bool addFloodGround(Scene3dMesh *out, GroundScratch *scratch,
     gShoreMap = om;
     gFloodNow = om;
     gFloodNowHeights = heights;
+    gFloodWas = was;
+    gFloodWasMade = &made;
     scene3dMeshClear(&square);
     floodBefore(&square, scratch, &b);
     ok = buildSquareSoft(&square, scratch, was, heights, NULL, NULL, 0, 0, x,
                          y, NULL);
     gFloodNow = NULL;
+    gFloodWas = NULL;
+    gFloodWasMade = NULL;
     gShoreMap = om;
     if (ok) {
       /* No water: the ground as it is now has all there is, drawn always
@@ -15264,6 +15313,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
           if (floodWas == NULL) {
             floodWas = (OverviewMap *)malloc(sizeof(*floodWas));
           }
+          gFloodWas = floodWas;
+          gFloodWasMade = &floodMade;
         }
         ok = atlas != NULL
                  ? buildSquare(out, &scratch, om, atlas, heights, x, y)
@@ -15276,6 +15327,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
                                    (y - chunkY * SCENE3D_CHUNK_SQUARES)]
                            : NULL);
         gFloodNow = NULL;
+        gFloodWas = NULL;
+        gFloodWasMade = NULL;
         if (ok && byFlood) {
           ok = floodMarkNow(out, &scratch, om, heights, build, x, y, &before,
                             floodWas, &floodMade, gSurfaceFrom, gSurfaceTo);
@@ -15556,9 +15609,12 @@ static void floodFreshPrune(Scene3dGroundSeen *seen) {
 /* Notes square (x, y), whose tile the record last saw is changing to om's,
  * where a crater in sight has become river beside water in sight, the
  * entity builder's own test (scene3d_entities.c) less how long the square
- * has been in sight. */
+ * has been in sight. Each square beside it is read as it was before this
+ * sync, whichever order the sync goes through them in: those of column
+ * x - 1 from wasLeft, and those of column x above y from wasHere, which
+ * the sync has already changed in the record. */
 static void floodNote(Scene3dGroundSeen *seen, const OverviewMap *om, int x,
-                      int y) {
+                      int y, const uint8_t *wasLeft, const uint8_t *wasHere) {
   int dx, dy, i;
   bool beside = false;
   if (scene3dGroundKindOfTile(seen->tile[x][y]) != SCENE3D_GROUND_CRATER ||
@@ -15568,9 +15624,14 @@ static void floodNote(Scene3dGroundSeen *seen, const OverviewMap *om, int x,
   }
   for (dx = -1; dx <= 1 && !beside; dx++) {
     for (dy = -1; dy <= 1 && !beside; dy++) {
-      if ((dx != 0 || dy != 0) && floodWaterInSight(om, x + dx, y + dy) &&
-          scene3dGroundKindOfTile(seen->tile[x + dx][y + dy]) !=
-              SCENE3D_GROUND_CRATER) {
+      uint8_t was;
+      if ((dx == 0 && dy == 0) || !floodWaterInSight(om, x + dx, y + dy)) {
+        continue;
+      }
+      was = dx < 0               ? wasLeft[y + dy]
+            : dx == 0 && dy < 0 ? wasHere[y + dy]
+                                : seen->tile[x + dx][y + dy];
+      if (scene3dGroundKindOfTile(was) != SCENE3D_GROUND_CRATER) {
         beside = true;
       }
     }
@@ -15709,6 +15770,9 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
      what they had before. */
   uint8_t followers[FLOOD_FOLLOWERS][3];
   int followerCount = 0;
+  /* The tiles the record had before this sync in the column before the one
+     being read and in that one, for floodNote. */
+  uint8_t wasCol[2][MAP_ARRAY_SIZE];
 
   for (x = 0; x < MAP_ARRAY_SIZE; x++) {
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
@@ -15720,6 +15784,7 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
                           ? om->under[x][y]
                           : OVERVIEW_UNSEEN;
       uint8_t look = 0;
+      wasCol[x & 1][y] = seen->tile[x][y];
       if (tile != OVERVIEW_UNSEEN) {
         if (!seen->litByDrawer && scene3dGroundIsRemembered(flags)) {
           look |= LOOK_REMEMBERED;
@@ -15735,7 +15800,7 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
       }
       if (seen->floodsOn == 1 && seen->synced &&
           seen->tile[x][y] != tile) {
-        floodNote(seen, om, x, y);
+        floodNote(seen, om, x, y, wasCol[(x + 1) & 1], wasCol[x & 1]);
         if (followerCount < FLOOD_FOLLOWERS) {
           followers[followerCount][0] = (uint8_t)x;
           followers[followerCount][1] = (uint8_t)y;

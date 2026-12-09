@@ -1008,6 +1008,171 @@ int run_scene3d_ground_flood_lifts(void) {
     return 0;
 }
 
+/* Adds a vertex at (x, z) to mesh: of water, its material in its normal's
+ * length, or of the painted ground, its material in its tag. */
+static void floodCopyVertex(Scene3dMesh *mesh, float x, float z, bool water) {
+    Scene3dVertex *v = &mesh->verts[mesh->vertCount++];
+    memset(v, 0, sizeof(*v));
+    v->pos[0] = x;
+    v->pos[2] = z;
+    v->normal[1] = water ? SCENE3D_MATERIAL_WATER : 1.0f;
+    v->tag[0] = water ? SCENE3D_TAG_NONE : SCENE3D_MATERIAL_GROUND;
+    v->rgba[3] = 255;
+}
+
+static void floodCopyTri(Scene3dMesh *mesh, uint32_t a, uint32_t b,
+                         uint32_t c) {
+    mesh->indices[mesh->indexCount++] = a;
+    mesh->indices[mesh->indexCount++] = b;
+    mesh->indices[mesh->indexCount++] = c;
+}
+
+/* Whether vertex v carries a lift (Craters filling with water in
+ * scene3d_ground.h). */
+static bool floodCopyLifted(const Scene3dVertex *v) {
+    return v->tag[1] >= SCENE3D_GROUND_FLOOD_LIFT_STEP * 0.5f;
+}
+
+/* A vertex of a square's build round a crater filling with water that two
+ * triangles marked differently share is copied for one of them, and the
+ * copy is lifted from the ground as it was to the ground as it is now when
+ * it is marked as the ground, and not otherwise, exactly as a vertex of its
+ * own at the same point would be: a vertex of the crater's own water that
+ * a triangle of ground shares is copied for the ground, lifted; a vertex of
+ * the surface of a forest beside it that something standing on the surface
+ * shares is copied for that, not lifted. */
+int run_scene3d_ground_flood_copies(void) {
+    OverviewMap *om = floodGroundMap();
+    Scene3dMesh mesh;
+    const float px = 24.1f, pz = 24.5f;   /* a point on the crater's bank */
+    const float fx = 25.05f, fz = 24.5f;  /* the forest's, by the crater */
+    int x, y;
+    UT_ASSERT(om != NULL);
+    for (x = 18; x < 32; x++) {
+        for (y = 18; y < 32; y++) {
+            om->tile[x][y] = GRASS;
+            om->flags[x][y] &= (uint8_t)~OVERVIEW_F_MINE;
+        }
+    }
+    om->tile[24][24] = RIVER; /* the crater, filled */
+    om->tile[23][24] = RIVER; /* the water it filled from */
+    om->tile[25][24] = FOREST;
+    scene3dGroundSetMiniature(false);
+    scene3dMeshInit(&mesh);
+
+    /* The crater's own square: water sharing its vertex 1 with ground, and
+       a triangle of ground with a vertex of its own at the same point. */
+    UT_ASSERT(scene3dMeshReserve(&mesh, 8, 9));
+    floodCopyVertex(&mesh, 24.5f, 24.2f, true);  /* 0 */
+    floodCopyVertex(&mesh, px, pz, false);       /* 1 */
+    floodCopyVertex(&mesh, 24.5f, 24.8f, true);  /* 2 */
+    floodCopyVertex(&mesh, 24.0f, 24.2f, false); /* 3 */
+    floodCopyVertex(&mesh, 24.0f, 24.8f, false); /* 4 */
+    floodCopyVertex(&mesh, px, pz, false);       /* 5 */
+    floodCopyVertex(&mesh, 24.0f, 24.1f, false); /* 6 */
+    floodCopyVertex(&mesh, 24.0f, 24.9f, false); /* 7 */
+    floodCopyTri(&mesh, 0, 1, 2);
+    floodCopyTri(&mesh, 1, 3, 4);
+    floodCopyTri(&mesh, 5, 6, 7);
+    UT_ASSERT(scene3dGroundFloodMarkForTest(&mesh, om, 24, 24, 24, 24, 0, 0,
+                                            0, 0));
+    /* The ground's triangle has a copy of its own, past the build. */
+    UT_ASSERT(mesh.vertCount == 9);
+    UT_ASSERT(mesh.indices[0] == 0 && mesh.indices[1] == 1);
+    UT_ASSERT(mesh.indices[3] == 8);
+    UT_ASSERT(mesh.verts[8].pos[0] == px && mesh.verts[8].pos[2] == pz);
+    /* The point moves, and the copy moves with the ground beside it. */
+    UT_ASSERT(floodCopyLifted(&mesh.verts[5]));
+    UT_ASSERT(mesh.verts[8].tag[1] == mesh.verts[5].tag[1]);
+    UT_ASSERT(!floodCopyLifted(&mesh.verts[1]));
+
+    /* A forest beside it, whose surface alone is built again: something
+       standing on the surface shares its vertex 1. */
+    scene3dMeshClear(&mesh);
+    UT_ASSERT(scene3dMeshReserve(&mesh, 8, 9));
+    floodCopyVertex(&mesh, fx, 24.2f, false);    /* 0 */
+    floodCopyVertex(&mesh, fx, fz, false);       /* 1 */
+    floodCopyVertex(&mesh, 25.5f, 24.5f, false); /* 2 */
+    floodCopyVertex(&mesh, fx, fz, false);       /* 3 */
+    floodCopyVertex(&mesh, 25.5f, 24.2f, false); /* 4 */
+    floodCopyVertex(&mesh, 25.5f, 24.8f, false); /* 5 */
+    floodCopyVertex(&mesh, 25.3f, 24.4f, false); /* 6 */
+    floodCopyVertex(&mesh, 25.3f, 24.6f, false); /* 7 */
+    floodCopyTri(&mesh, 0, 1, 2);
+    floodCopyTri(&mesh, 3, 4, 5);
+    floodCopyTri(&mesh, 1, 6, 7);
+    UT_ASSERT(scene3dGroundFloodMarkForTest(&mesh, om, 24, 24, 25, 24, 0, 0,
+                                            0, 6));
+    UT_ASSERT(mesh.vertCount == 9);
+    UT_ASSERT(mesh.indices[6] == 8);
+    UT_ASSERT(mesh.verts[8].pos[0] == fx && mesh.verts[8].pos[2] == fz);
+    /* The surface moves; what stands on it, and so the copy, does not. */
+    UT_ASSERT(floodCopyLifted(&mesh.verts[1]) && floodCopyLifted(&mesh.verts[3]));
+    UT_ASSERT(mesh.verts[1].tag[1] == mesh.verts[3].tag[1]);
+    UT_ASSERT(mesh.verts[8].tag[1] == 0.0f);
+
+    scene3dMeshFree(&mesh);
+    free(om);
+    return 0;
+}
+
+/* Syncs a view's record to a map of grass with water at (wx, wy) and
+ * craters at (ax, ay) and (bx, by), then to the same map with both craters
+ * become river at once, and says which of the two the record notes as
+ * filling with water: 1 for the first, 2 for the second, 3 for both. */
+static int floodNoteBoth(int wx, int wy, int ax, int ay, int bx, int by) {
+    OverviewMap *om = floodGroundMap();
+    Scene3dGroundSeen *seen = calloc(1, sizeof(*seen));
+    uint8_t dirty[SCENE3D_CHUNK_COUNT];
+    int x, y, i, got = 0;
+    if (om == NULL || seen == NULL) {
+        free(om);
+        free(seen);
+        return -1;
+    }
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            om->tile[x][y] = GRASS;
+            om->flags[x][y] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+        }
+    }
+    om->tile[wx][wy] = RIVER;
+    om->tile[ax][ay] = CRATER;
+    om->tile[bx][by] = CRATER;
+    scene3dGroundSeenReset(seen);
+    scene3dGroundSeenSetFloods(seen, true);
+    memset(dirty, 0, sizeof(dirty));
+    scene3dGroundSync(seen, om, dirty);
+    om->tile[ax][ay] = RIVER;
+    om->tile[bx][by] = RIVER;
+    scene3dGroundSync(seen, om, dirty);
+    for (i = 0; i < seen->floodCount; i++) {
+        if (seen->flood[i][0] == ax && seen->flood[i][1] == ay) got |= 1;
+        if (seen->flood[i][0] == bx && seen->flood[i][1] == by) got |= 2;
+    }
+    free(seen);
+    free(om);
+    return got;
+}
+
+/* Two craters side by side become river in one sync, one of them beside
+ * water that was there before: the record notes that one as filling and
+ * not the other, which had only a crater beside it before, whichever order
+ * the sync reads the two in, so a layout and its mirror image give the
+ * mirrored answer, across the map and down it and at a corner. */
+int run_scene3d_ground_flood_note_order(void) {
+    /* Water to the west, read before the craters, and to the east, after. */
+    UT_ASSERT(floodNoteBoth(29, 40, 30, 40, 31, 40) == 1);
+    UT_ASSERT(floodNoteBoth(32, 40, 31, 40, 30, 40) == 1);
+    /* The same to the north and south. */
+    UT_ASSERT(floodNoteBoth(40, 29, 40, 30, 40, 31) == 1);
+    UT_ASSERT(floodNoteBoth(40, 32, 40, 31, 40, 30) == 1);
+    /* And at a corner. */
+    UT_ASSERT(floodNoteBoth(29, 29, 30, 30, 31, 31) == 1);
+    UT_ASSERT(floodNoteBoth(32, 32, 31, 31, 30, 30) == 1);
+    return 0;
+}
+
 /* The water surfaces of a mesh lying over the point (x, z), the lowest. */
 static float floodMeshWater(const Scene3dMesh *mesh, float x, float z) {
     uint32_t i;

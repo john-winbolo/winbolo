@@ -3725,6 +3725,8 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_ground_flood_threads",          run_scene3d_ground_flood_threads            },
     { "scene3d_ground_flood_owns",             run_scene3d_ground_flood_owns               },
     { "scene3d_ground_flood_lifts",            run_scene3d_ground_flood_lifts              },
+    { "scene3d_ground_flood_copies",           run_scene3d_ground_flood_copies             },
+    { "scene3d_ground_flood_note_order",       run_scene3d_ground_flood_note_order         },
     { "scene3d_ground_crater_joins",           run_scene3d_ground_crater_joins             },
     { "scene3d_ground_flood_fresh",            run_scene3d_ground_flood_fresh              },
     { "scene3d_ground_last_threads",           run_scene3d_ground_last_threads             },
