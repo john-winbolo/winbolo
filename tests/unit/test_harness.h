@@ -1695,6 +1695,35 @@ int run_byte_order_pathfinder_blob(void);
  * dispatch-only, never run under CTest. */
 int run_wbv_fixture_summaries(void);
 int run_wbv_summary_capture(void);
+/* wbvsummary's JSON (test_wbv_summary_json.c): the committed goldens beside
+ * each fixture, two runs alike, no address in the output, the map hash, the
+ * inflate limit, a cut-off recording and files that are not recordings.
+ * wbvsummary_capture rewrites the goldens and is dispatch-only. */
+int run_wbvsummary_goldens(void);
+int run_wbvsummary_capture(void);
+int run_wbvsummary_determinism(void);
+int run_wbvsummary_privacy(void);
+int run_wbvsummary_map_hash(void);
+int run_wbvsummary_limits(void);
+int run_wbvsummary_truncated(void);
+int run_wbvsummary_rejects(void);
+/* wbvsummary on hand-built recordings, and its parts on their own
+ * (test_wbv_summary_cases.c). */
+int run_wbvsummary_track_round(void);
+int run_wbvsummary_seat_stays(void);
+int run_wbvsummary_account(void);
+int run_wbvsummary_seat_change_v1(void);
+int run_wbvsummary_map_scan(void);
+int run_wbvsummary_many_stays(void);
+int run_wbvsummary_scenario_winner(void);
+int run_wbvsummary_surrender_team(void);
+int run_wbvsummary_award_seats(void);
+int run_wbvsummary_clock_clamp(void);
+int run_wbvsummary_event_budget(void);
+int run_wbvsummary_time_limit(void);
+int run_wbvsummary_out_files(void);
+int run_wbvsummary_doc_size(void);
+int run_wbvsummary_time_capped(void);
 
 /* Highlight clip-time calibration anchors (test_lv_calibration.c): builds
  * synthetic v2 .wbv logs and asserts lv_walkFindBaseOwnerTimes resolves

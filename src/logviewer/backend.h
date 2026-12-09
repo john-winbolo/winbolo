@@ -677,6 +677,26 @@ typedef struct {
 } LvDecodeObserver;
 void lv_screenSetObserver(const LvDecodeObserver *observer);
 
+/* How playback of the open log ended: not yet, at its LOG_QUIT, when its
+ * bytes ran out with no LOG_QUIT, or at a record of a kind an unframed (v0
+ * or v1) log cannot skip. A recording read to LOG_QUIT is whole; the other
+ * two stopped part way. */
+#define LV_PLAY_END_NONE  0
+#define LV_PLAY_END_QUIT  1
+#define LV_PLAY_END_SHORT 2
+#define LV_PLAY_END_BAD   3
+int lv_screenPlayEnd(void);
+
+/* Whether the load read the log through to its LOG_QUIT, which says the
+ * file is whole even where playback stops short of it (at the
+ * LV_TOTAL_TIME_MAX_MS cap). */
+bool lv_screenLogEndsWithQuit(void);
+
+/* How many snapshots playback has read since the log was loaded, the one
+ * the load consumes not counted. A round's world arrives as a snapshot, so a
+ * reader that steps through the log sees one start from this. */
+uint32_t lv_screenSnapshotsRead(void);
+
 bool lv_screenCloseLog();
 void lv_screenFastForward();
 void lv_screenRewind();

@@ -3149,6 +3149,18 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# wbvsummary: a recording described as JSON, for WinBolo.net
+# (docs/TOOLS.md). The log viewer's decoder with no window; links minizip
+# and cJSON and nothing else. src/tools/wbvsummary/CMakeLists.txt builds the
+# same target on its own.
+# ---------------------------------------------------------------------------
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    include(src/tools/wbvsummary/wbvsummary.cmake)
+    wbvsummary_add_target("${CMAKE_SOURCE_DIR}" "${WINBOLO_GIT_HASH}")
+endif()
+
+# ---------------------------------------------------------------------------
 # WinBoloHeadless (headless client for automated testing)
 # ---------------------------------------------------------------------------
 
@@ -5259,6 +5271,13 @@ set(WINBOLO_UNITTESTS_SOURCES
     # the viewer and its summary compared with <name>.summary; the same
     # file holds the on-demand capture that rewrites those summaries.
     tests/unit/test_wbv_fixture_summaries.c
+    # wbvsummary's summary.json and tracks.json against the committed goldens,
+    # with the privacy, map hash, limit and truncation checks.
+    tests/unit/test_wbv_summary_json.c
+    # wbvsummary on hand-built recordings; it includes lv_summary.c to reach
+    # its static functions, so lv_summary.c is not listed on its own.
+    tests/unit/test_wbv_summary_cases.c
+    src/tools/wbvsummary/write_outputs.c
     tests/unit/test_attribution_reader.c
     # The formats' little-endian fields (byte_order.h), pinned through their
     # writers and readers.
@@ -5522,6 +5541,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/logviewer/game_settings_blob.c
     # The text dump "Log Viewer.exe -dump" writes, for test_lv_dump.c.
     src/logviewer/lv_dump.c
+    # The SHA-256 wbvsummary's map hash uses (lv_summary.c is compiled by
+    # test_wbv_summary_cases.c, which includes it).
+    src/third_party/sha256/sha256.c
     src/logviewer/lv_spmap.c
     # The events panel's line list. Plain C with no ImGui headers, split out
     # of imgui_events.cpp so test_lv_event_list.c drives the code the panel
@@ -7603,6 +7625,28 @@ set(_unit_test_names
     console_read_reports_eof
     console_read_timeout_then_eof
     wbv_fixture_summaries
+    wbvsummary_goldens
+    wbvsummary_determinism
+    wbvsummary_privacy
+    wbvsummary_map_hash
+    wbvsummary_limits
+    wbvsummary_truncated
+    wbvsummary_rejects
+    wbvsummary_track_round
+    wbvsummary_seat_stays
+    wbvsummary_account
+    wbvsummary_seat_change_v1
+    wbvsummary_map_scan
+    wbvsummary_many_stays
+    wbvsummary_scenario_winner
+    wbvsummary_surrender_team
+    wbvsummary_award_seats
+    wbvsummary_clock_clamp
+    wbvsummary_event_budget
+    wbvsummary_time_limit
+    wbvsummary_out_files
+    wbvsummary_doc_size
+    wbvsummary_time_capped
     tank_diagonal_steps_both_axes
     tank_mod_speed_caps_on_road
     tank_mod_speed_river_still_moves
@@ -8697,6 +8741,9 @@ set(_unit_test_names
 # wbv_summary_capture is omitted for the same reason: it (re)writes the
 # committed tests/fixtures/wbv/*.summary files that wbv_fixture_summaries
 # compares against, via `WinBoloUnitTests --test wbv_summary_capture`.
+# wbvsummary_capture is omitted for the same reason: it (re)writes the
+# committed tests/fixtures/wbv/*.summary.json and *.tracks.json files that
+# wbvsummary_goldens compares against.
 
 # unit_test_names_match: every test registered in tests/unit/test_main.c
 # must be in _unit_test_names, so CTest runs it. Left out on purpose: the
@@ -8709,6 +8756,7 @@ set(_unit_test_on_demand
     spectator_seed_capture
     wbv_v2_capture
     wbv_summary_capture
+    wbvsummary_capture
 )
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_main.c")
@@ -9123,6 +9171,20 @@ if(WB_FUZZ)
              COMMAND $<TARGET_FILE:fuzz_replay> -runs=0
                      ${WB_FUZZ_CORPUS_DIR}/replay ${WB_FUZZ_CRASH_DIR})
     set_tests_properties(fuzz.replay PROPERTIES TIMEOUT 120)
+
+    # wbvsummary describing a .wbv (lvSummaryRun). The same input as
+    # fuzz_replay, and seeded from its corpus. Built from the tool's own
+    # source list (wbvsummary.cmake), so it links what the tool links and
+    # nothing more: no SDL, no bolo_static, no stubs.
+    add_executable(fuzz_summary tests/fuzz/fuzz_summary.c)
+    wbvsummary_add_sources(fuzz_summary "${CMAKE_SOURCE_DIR}")
+    target_compile_options(fuzz_summary PRIVATE -fcommon)
+    target_link_options(fuzz_summary PRIVATE -fsanitize=fuzzer)
+    set_flat_output(fuzz_summary "${CMAKE_BINARY_DIR}")
+    add_test(NAME fuzz.summary
+             COMMAND $<TARGET_FILE:fuzz_summary> -runs=0
+                     ${WB_FUZZ_CORPUS_DIR}/replay ${WB_FUZZ_CRASH_DIR})
+    set_tests_properties(fuzz.summary PROPERTIES TIMEOUT 120)
 
     # Tier 1 — the channel-mux frame parser (channelRecvFrame), the single
     # bounds-checked decode site the reliability rework collapsed every reliable
