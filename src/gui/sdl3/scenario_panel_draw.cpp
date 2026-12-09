@@ -390,9 +390,11 @@ static void drawNeedleAt(ImDrawList *dl, const ScnPanelDrawEnv *env,
                   &rx, &ry);
     scnArrowPoint(backX, backY, head * 0.5f, screenAngle - SCN_ARROW_PI * 0.5f,
                   &lx, &ly);
-    dl->AddLine(mid, ImVec2(tipX, tipY), col, t);
-    dl->AddLine(ImVec2(tipX, tipY), ImVec2(rx, ry), col, t);
-    dl->AddLine(ImVec2(tipX, tipY), ImVec2(lx, ly), col, t);
+    dl->AddLine(mid, ImVec2(tipX, tipY), col, t, ImDrawFlags_StrokeLegacy);
+    dl->AddLine(ImVec2(tipX, tipY), ImVec2(rx, ry), col, t,
+                ImDrawFlags_StrokeLegacy);
+    dl->AddLine(ImVec2(tipX, tipY), ImVec2(lx, ly), col, t,
+                ImDrawFlags_StrokeLegacy);
 }
 
 static void drawRose(ImDrawList *dl, const ScnPanelDrawEnv *env,
@@ -405,7 +407,8 @@ static void drawRose(ImDrawList *dl, const ScnPanelDrawEnv *env,
 
     if (r <= 0.0f) return;
     if (panelColourDraws(ring)) {
-        dl->AddCircle(mid, r, ring, 0, strokeWidth(env));
+        dl->AddCircle(mid, r, ring, 0, strokeWidth(env),
+                      ImDrawFlags_StrokeLegacy);
     }
     /* The N stands just inside the ring on its north side, its middle half
        a small letter and two units in from the rim, so the rose draws

@@ -3221,7 +3221,8 @@ static void view3dInsetDraw(ImDrawList *dl, float left, float top, float size,
         float d = (float)i * 3.0f;
         dl->AddLine(ImVec2(hi.x - d - 1.0f, lo.y + 2.0f),
                     ImVec2(hi.x - 2.0f, lo.y + d + 1.0f),
-                    IM_COL32(220, 225, 230, 200), 1.0f);
+                    IM_COL32(220, 225, 230, 200), 1.0f,
+                    ImDrawFlags_StrokeLegacy);
     }
 }
 
@@ -3318,7 +3319,8 @@ static void view3dEdgeArrow(ImDrawList *dl, const Scene3dView *view, float rx,
     ImVec2 a(at.x - dy * half, at.y + dx * half);
     ImVec2 b(at.x + dy * half, at.y - dx * half);
     dl->AddTriangleFilled(tip, a, b, colour);
-    dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f);
+    dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f,
+                    ImDrawFlags_StrokeLegacy);
     /* The words are left off an arrow that sits beside one drawn already
        this frame, where they would lie over each other. */
     bool crowded = false;
@@ -3668,7 +3670,8 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
             ImVec2 tip(rx + sx, ry + sy - 4.0f + bob);
             ImVec2 a(tip.x - 7.0f, tip.y - 12.0f), b(tip.x + 7.0f, tip.y - 12.0f);
             dl->AddTriangleFilled(tip, a, b, IM_COL32(255, 236, 120, 255));
-            dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f);
+            dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f,
+                            ImDrawFlags_StrokeLegacy);
         } else if (gameFrontView3dHudArrows) {
             view3dEdgeArrow(dl, view, rx, ry, rw, rh, clear, builderX, builderY,
                             IM_COL32(255, 236, 120, 240), "Builder");
@@ -3837,7 +3840,11 @@ static void view3dBuildStrip(const OverviewHudLayout *hud, float rx, float ry,
         ImU32 line = on   ? faded(255, 236, 120, 240)
                    : over ? faded(235, 240, 245, 220)
                           : faded(200, 210, 220, 110);
-        dl->AddRect(lo, hi, line, rounding, 0, on || over ? edge : 1.0f);
+        /* Thickness then flags, the order since ImGui 1.92.8; the old
+         * stroke position, since 1.93 would draw a thick outline wholly
+         * inside the rectangle. */
+        dl->AddRect(lo, hi, line, rounding, on || over ? edge : 1.0f,
+                    ImDrawFlags_StrokeLegacy);
         if (on) {
             /* In the strip's margin left of the item, where the classic
                strip lights its dot. */
@@ -4833,7 +4840,8 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
             for (int i = 0; i < 4; i++) {
                 dl->AddLine(ImVec2(rx + arms[i * 4], ry + arms[i * 4 + 1]),
                             ImVec2(rx + arms[i * 4 + 2], ry + arms[i * 4 + 3]),
-                            IM_COL32(255, 255, 255, 120), 1.5f);
+                            IM_COL32(255, 255, 255, 120), 1.5f,
+                            ImDrawFlags_StrokeLegacy);
             }
         }
     }
@@ -4872,10 +4880,12 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
             continue;
         }
         ImVec2 a(rx + l->lineX0, ry + l->lineY0), b(rx + l->lineX1, ry + l->lineY1);
-        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f);
+        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f,
+                    ImDrawFlags_StrokeLegacy);
         dl->AddLine(a, b, (l->kind == SCENE3D_LABEL_TANK)
                               ? IM_COL32(255, 255, 255, 200)
-                              : IM_COL32(255, 240, 150, 200), 1.0f);
+                              : IM_COL32(255, 240, 150, 200), 1.0f,
+                    ImDrawFlags_StrokeLegacy);
     }
     for (int i = 0; i < count; i++) {
         const Scene3dViewLabel *l = &labels[i];

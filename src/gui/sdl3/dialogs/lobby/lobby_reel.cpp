@@ -810,8 +810,10 @@ static void lobbyReelDrawScene3dLabels(ImVec2 imgMin, ImVec2 imgSize) {
         if (l->kind != SCENE3D_LABEL_TANK || !l->moved) continue;
         ImVec2 a(imgMin.x + l->lineX0 / fb, imgMin.y + l->lineY0 / fb);
         ImVec2 b(imgMin.x + l->lineX1 / fb, imgMin.y + l->lineY1 / fb);
-        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f);
-        dl->AddLine(a, b, IM_COL32(230, 230, 230, 200), 1.0f);
+        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f,
+                    ImDrawFlags_StrokeLegacy);
+        dl->AddLine(a, b, IM_COL32(230, 230, 230, 200), 1.0f,
+                    ImDrawFlags_StrokeLegacy);
     }
     for (int i = 0; i < count; i++) {
         const Scene3dViewLabel *l = &labels[i];

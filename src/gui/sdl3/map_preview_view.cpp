@@ -2372,10 +2372,11 @@ static void viewDrawStarts3d(MapPreviewView *v, ImDrawList *dl, float x,
             }
         }
         dl->AddCircleFilled(c, r + 1.5f, IM_COL32(0, 0, 0, 140));
-        dl->AddCircle(c, r, fg, 0, 2.5f);
+        dl->AddCircle(c, r, fg, 0, 2.5f, ImDrawFlags_StrokeLegacy);
         if ((int)i == v->ringPointer || (int)i == v->ringFocus) {
             /* In focus: outlined in white, as the flat picture's dot. */
-            dl->AddCircle(c, r + 3.0f, IM_COL32(255, 255, 255, 255), 0, 1.5f);
+            dl->AddCircle(c, r + 3.0f, IM_COL32(255, 255, 255, 255), 0, 1.5f,
+                          ImDrawFlags_StrokeLegacy);
         }
         drawn[i] = true;
         ringX[i] = c.x;

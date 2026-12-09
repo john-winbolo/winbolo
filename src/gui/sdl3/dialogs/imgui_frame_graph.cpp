@@ -91,7 +91,8 @@ static void guide(ImDrawList *dl, ImVec2 at, float w, float h, float scale,
                   float ms, const char *label, ImU32 colour) {
     if (ms <= 0.0f || ms > scale) return;
     float y = SDL_floorf(at.y + h - h * ms / scale) + 0.5f;
-    dl->AddLine(ImVec2(at.x, y), ImVec2(at.x + w, y), colour, 1.0f);
+    dl->AddLine(ImVec2(at.x, y), ImVec2(at.x + w, y), colour, 1.0f,
+                ImDrawFlags_StrokeLegacy);
     float size = smallFont();
     ImVec2 text = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, label);
     float ty = y - text.y - 1.0f;

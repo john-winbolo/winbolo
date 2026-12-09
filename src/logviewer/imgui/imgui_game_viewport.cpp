@@ -396,8 +396,10 @@ static void view3d_draw_labels(void) {
         if (!l->moved) continue;
         const ImVec2 a((rx + l->lineX0) / scale, (ry + l->lineY0) / scale);
         const ImVec2 b((rx + l->lineX1) / scale, (ry + l->lineY1) / scale);
-        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f);
-        dl->AddLine(a, b, IM_COL32(255, 255, 255, 200), 1.0f);
+        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f,
+                    ImDrawFlags_StrokeLegacy);
+        dl->AddLine(a, b, IM_COL32(255, 255, 255, 200), 1.0f,
+                    ImDrawFlags_StrokeLegacy);
     }
     for (int i = 0; i < count; i++) {
         const Scene3dViewLabel *l = &labels[i];
