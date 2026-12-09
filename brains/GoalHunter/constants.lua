@@ -9578,6 +9578,12 @@ M.HUMAN_DECOY_REPICK_SELF_RANGE = 5
 -- safe candidate: the pick is as before.  Not after GO.  Log lines
 -- BLITZ_SPOT_UNSAFE and BLITZ_REJECT_NO_SAFE_SPOT.  false = as before.
 -- MAST and KEEL false.
+-- This knob OR BLITZ_SPOT_RECHECK turns on two more commander tests (one
+-- gate, attack.lua M.blitz_cmdr_spot_safety_on): the first-pick safe filter
+-- (the first pick keeps only the safe candidates, same ranking, log line
+-- BLITZ_SAFE_FIRST_PICK; none safe = the give-up above) and the moved-spot
+-- test (PPT pull, shield winner, approach skip: an unsafe move is dropped,
+-- log lines BLITZ_PPT_PULL_UNSAFE / BLITZ_MOVED_SPOT_UNSAFE).
 M.BLITZ_REJECT_NO_SAFE_SPOT     = true
 M.BLITZ_REJECT_ENEMY_TANK_RANGE = 8   -- Andrew Dec 8 2026: 8 tiles
 -- Part A only with a direct shot (Andrew Dec 8 2026): a pill in
@@ -9600,6 +9606,8 @@ M.BLITZ_STANDOFF_SAFETY_LOS     = true
 --   soldier: pick a new safe spot from the scan, or leave the blitz
 --     (BLITZ_SOLDIER_LEAVE_UNSAFE; the pill is held off for PP_BLACKLIST_TICKS).
 -- Log line BLITZ_SPOT_RECHECK.  false = as before.  MAST and KEEL false.
+-- This knob OR BLITZ_REJECT_NO_SAFE_SPOT also turns on the commander's
+-- first-pick safe filter and moved-spot test (see BLITZ_REJECT_NO_SAFE_SPOT).
 M.BLITZ_SPOT_RECHECK        = true
 M.BLITZ_SPOT_RECHECK_TICKS  = 25   -- Andrew Dec 8 2026: 0.5 s = 25 brain ticks
 -- Soldiers test their own standoff too (Andrew Dec 8 2026): the blitz spot
