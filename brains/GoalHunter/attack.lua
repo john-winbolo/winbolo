@@ -6614,6 +6614,66 @@ function M.blitz_spot_unsafe_at(state, world, tid, mx, my, fx, fy)
   return bad, why, apid, ad, eid, ed, adj, ptxt
 end
 
+-- Andrew Dec 8 2026 ("just test the moved spot too"): a blitz standoff that
+-- passed the unsafe test at the pick can still be moved afterwards (the PPT
+-- pull to the PPT_STANDOFF circle, the shield scan's winner, approach_skip's
+-- run-up skip).  Test the moved spot (nfx,nfy) the same way; true = unsafe,
+-- the caller drops the move and keeps the original spot (ofx,ofy).
+-- Gate: C.BLITZ_REJECT_NO_SAFE_SPOT for the commander,
+-- C.BLITZ_SOLDIER_SPOT_SAFETY for a soldier; knob off, not a blitz, solo
+-- fall-back or after GO = false (old behaviour).  Log line `tag`
+-- (BLITZ_PPT_PULL_UNSAFE for the pull, BLITZ_MOVED_SPOT_UNSAFE otherwise).
+function M.blitz_moved_spot_unsafe(state, world, goal, tag, src, ofx, ofy, nfx, nfy)
+  if not (goal and goal._blitz) or goal._blitz_solo or goal._blitz_committed then return false end
+  local cmdr = goal._blitz_cmdr and true or false
+  if cmdr then
+    if not C.BLITZ_REJECT_NO_SAFE_SPOT then return false end
+  elseif not C.BLITZ_SOLDIER_SPOT_SAFETY then
+    return false
+  end
+  local nmx, nmy = U.mclamp(math.floor(nfx)), U.mclamp(math.floor(nfy))
+  local bad, why, apid, ad, eid, ed, adj, ptxt =
+    M.blitz_spot_unsafe_at(state, world, goal.target_id, nmx, nmy, nfx, nfy)
+  if not bad then return false end
+  if _G._PRINT2_ENABLED then
+    print2(string.format("%s t=%d role=%s pill=#%s src=%s orig=(%.2f,%.2f) moved=(%.2f,%.2f) unsafe %s -> keep orig",
+      tag, (state and state.tick) or 0, cmdr and "c" or "s", tostring(goal.target_id), tostring(src),
+      ofx or -1, ofy or -1, nfx, nfy, M.blitz_unsafe_txt(why, adj, apid, ad, eid, ed, ptxt)))
+  end
+  return true
+end
+
+-- For PPT, pull the chosen standoff in from 7.4 to 7.0 (scan_radius) along
+-- the same angle the planner picked. evaluate_pill_difficulty already laid
+-- the standoff on the 7.4 circle; rescaling keeps the angle and just trims
+-- the radius.  Skipped when the pulled square is water (C.STANDOFF_NO_WATER)
+-- or, on a blitz, unsafe (M.blitz_moved_spot_unsafe).  Returns true when it
+-- moved the standoff.
+function M.ppt_pull_standoff(state, world, goal, pill, pmx, pmy, scan_radius)
+  if not (goal._is_ppt and goal.standoff_fx and goal.standoff_fy) then return false end
+  local cdx = goal.standoff_fx - (pmx + 0.5)
+  local cdy = goal.standoff_fy - (pmy + 0.5)
+  local clen = math.sqrt(cdx * cdx + cdy * cdy)
+  if clen <= 0.01 then return false end
+  local scale = scan_radius / clen
+  local nfx = (pmx + 0.5) + cdx * scale
+  local nfy = (pmy + 0.5) + cdy * scale
+  -- C.STANDOFF_NO_WATER: a pull that lands on a boat / water square
+  -- keeps the sweep's own (land) spot.
+  if ST.skip(state, "ppt_pull", U.mclamp(math.floor(nfx)), U.mclamp(math.floor(nfy)), pill, goal.target_id) then
+    return false
+  end
+  if M.blitz_moved_spot_unsafe(state, world, goal, "BLITZ_PPT_PULL_UNSAFE", "ppt_pull",
+                               goal.standoff_fx, goal.standoff_fy, nfx, nfy) then
+    return false
+  end
+  goal.standoff_fx = nfx
+  goal.standoff_fy = nfy
+  goal.standoff_mx = U.mclamp(math.floor(goal.standoff_fx))
+  goal.standoff_my = U.mclamp(math.floor(goal.standoff_fy))
+  return true
+end
+
 -- C.BLITZ_UNSAFE_PENALTY (Andrew Dec 8 2026: 2x for 20 s): after a blitz on
 -- pill pid is given up as unsafe (commander: no safe spot; soldier: leaves
 -- for an unsafe spot), this bot's pool-6 cost for the pill is multiplied by
@@ -8435,28 +8495,9 @@ local function update_attack_substate_body(goal, state, world, info)
         M.hd_ppt_skip(state, goal, pmx, pmy, pill_hp)
         local scan_radius = goal._is_ppt and C.PPT_STANDOFF
                             or C.ATTACK_PILL_STANDOFF
-        -- For PPT, pull the chosen standoff in from 7.4 to 7.0 along
-        -- the same angle the planner picked. evaluate_pill_difficulty
-        -- already laid the standoff on the 7.4 circle; rescaling keeps
-        -- the angle and just trims the radius.
-        if goal._is_ppt and goal.standoff_fx and goal.standoff_fy then
-          local cdx = goal.standoff_fx - (pmx + 0.5)
-          local cdy = goal.standoff_fy - (pmy + 0.5)
-          local clen = math.sqrt(cdx * cdx + cdy * cdy)
-          if clen > 0.01 then
-            local scale = scan_radius / clen
-            local nfx = (pmx + 0.5) + cdx * scale
-            local nfy = (pmy + 0.5) + cdy * scale
-            -- C.STANDOFF_NO_WATER: a pull that lands on a boat / water square
-            -- keeps the sweep's own (land) spot.
-            if not ST.skip(state, "ppt_pull", U.mclamp(math.floor(nfx)), U.mclamp(math.floor(nfy)), pill, goal.target_id) then
-              goal.standoff_fx = nfx
-              goal.standoff_fy = nfy
-              goal.standoff_mx = U.mclamp(math.floor(goal.standoff_fx))
-              goal.standoff_my = U.mclamp(math.floor(goal.standoff_fy))
-            end
-          end
-        end
+        -- For PPT, pull the chosen standoff in from 7.4 to 7.0 along the
+        -- planner's angle (M.ppt_pull_standoff; a blitz tests the pulled spot).
+        M.ppt_pull_standoff(state, world, goal, pill, pmx, pmy, scan_radius)
 
         -- Defer shield.scan to NEXT tick. The chunk-completion frame
         -- has already paid for the final pill_eval chunk + influence
@@ -8901,6 +8942,12 @@ local function update_attack_substate_body(goal, state, world, info)
         -- filters (shield.scan, its C path, pill take v2's standable): never
         -- adopt a winner on a boat / water square; keep the sweep standoff.
         if w and w.mx and ST.skip(state, "shield_adopt", w.mx, w.my, pill, goal.target_id) then
+          w = nil
+        end
+        -- A blitz tests the shield winner too (Andrew Dec 8 2026, "just test
+        -- the moved spot too"): unsafe = keep the sweep standoff.
+        if w and w.cx and M.blitz_moved_spot_unsafe(state, world, goal, "BLITZ_MOVED_SPOT_UNSAFE",
+             "shield_adopt", goal.standoff_fx, goal.standoff_fy, w.cx, w.cy) then
           w = nil
         end
         if w then
