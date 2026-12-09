@@ -9402,6 +9402,7 @@ set(_unit_test_names
     scene3d_shared_table_dropped
     scene3d_shared_table_failed
     scene3d_shared_table_kept
+    scene3d_shared_table_lost
     scene3d_freecam
     scene3d_window
     map_preview_cam_fit

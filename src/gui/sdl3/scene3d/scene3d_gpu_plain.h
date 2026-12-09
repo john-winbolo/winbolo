@@ -99,12 +99,19 @@ int scene3dDetailShadowMap(int shadows);
  *
  * A GPU device that has been lost (its driver reset, the card taken out)
  * takes no more work: every command buffer fails to be had or handed over.
- * The drawer counts its frames: this many running that fail and it reports
- * the device lost and stops trying. */
+ * SDL's GPU API does not say why a command buffer could not be had or
+ * handed over, so a lost device cannot be told from a device short of
+ * memory for a while; only how long the failures go on tells them apart.
+ * The drawer counts its frames: at least SCENE3D_LOST_RUN running that
+ * fail, over at least SCENE3D_LOST_MS from the first of them, and it reports
+ * the device lost and stops trying. A frame handed over in between starts
+ * the count again. */
 #define SCENE3D_LOST_RUN 3
+#define SCENE3D_LOST_MS  5000u
 
 typedef struct Scene3dLossCount {
   int      run;       /* failed frames running */
+  uint64_t firstMs;   /* when the first of them failed */
   uint32_t good;      /* frames handed over */
   int32_t  loseAfter; /* for trying it out: after this many good frames every
                          later one is taken as failed; -1 for never */
@@ -119,10 +126,11 @@ void scene3dLossInit(Scene3dLossCount *count, int32_t loseAfter);
  * no value or anything else. */
 int32_t scene3dLossAfterFromText(const char *text);
 
-/* One frame's end: whether it was handed over. Returns whether it counts as
- * handed over (false once loseAfter is reached), and marks the count lost
- * after SCENE3D_LOST_RUN failed frames running. */
-bool scene3dLossFrame(Scene3dLossCount *count, bool ok);
+/* One frame's end at nowMs (any clock in milliseconds that does not go
+ * back): whether it was handed over. Returns whether it counts as handed
+ * over (false once loseAfter is reached), and marks the count lost once
+ * SCENE3D_LOST_RUN or more failed frames running span SCENE3D_LOST_MS. */
+bool scene3dLossFrame(Scene3dLossCount *count, bool ok, uint64_t nowMs);
 
 #ifdef __cplusplus
 }

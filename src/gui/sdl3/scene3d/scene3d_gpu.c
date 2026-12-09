@@ -2023,19 +2023,25 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
 }
 
 bool scene3dGpuLost(const Scene3dGpu *gpu) {
-  return gpu != NULL && gpu->loss.lost;
+  return gpu != NULL &&
+         (gpu->loss.lost || scene3dSharedEntryLost(gpu->shared));
 }
 
 /* Counts the end of a frame, handed over or not; once the device is taken as
- * lost it is said once in the log. Returns whether it counts as handed over. */
+ * lost it is said once in the log, and marked so in what the drawers on the
+ * device share, so that the others stop at once too. Returns whether it
+ * counts as handed over. */
 static bool scene3dGpuCountFrame(Scene3dGpu *gpu, bool ok) {
   bool wasLost = gpu->loss.lost;
-  ok = scene3dLossFrame(&gpu->loss, ok);
+  ok = scene3dLossFrame(&gpu->loss, ok, SDL_GetTicks());
   if (gpu->loss.lost && !wasLost) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER,
-                 "scene3d: the GPU device looks lost: %d frames running could "
-                 "not be handed to it; the 3D view stops drawing",
-                 SCENE3D_LOST_RUN);
+                 "scene3d: the GPU device looks lost: %d frames running over "
+                 "%.1f s could not be handed to it; the 3D views on it stop "
+                 "drawing",
+                 gpu->loss.run,
+                 (double)(SDL_GetTicks() - gpu->loss.firstMs) / 1000.0);
+    scene3dSharedTableMarkLost(&gShared, gpu->device);
   }
   return ok;
 }
@@ -3843,7 +3849,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     return false;
   }
   /* A lost device is not asked again. */
-  if (gpu->loss.lost) {
+  if (scene3dGpuLost(gpu)) {
     return false;
   }
   gpu->cmd = SDL_AcquireGPUCommandBuffer(gpu->device);

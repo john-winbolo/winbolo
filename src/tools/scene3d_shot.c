@@ -5695,11 +5695,12 @@ static SDL_Texture *shotViewFrame(ShotView *sv, const Scene3dViewParts *parts,
   SDL_Texture *tex =
       scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, dt);
   /* A frame the GPU would not take is drawn again, the world standing still,
-   * as a host draws its next frame: as many times as it takes the drawer to
-   * say whether its device is lost, which is said and ends the run. */
-  for (int again = 1; tex == NULL && again < SCENE3D_LOST_RUN &&
-                      !scene3dViewLost(sv->view);
-       again++) {
+   * as a host draws its next frame: for as long as it takes the drawer to
+   * say whether its device is lost (SCENE3D_LOST_MS, and a second more),
+   * which is said and ends the run. */
+  Uint64 began = SDL_GetTicks();
+  while (tex == NULL && !scene3dViewLost(sv->view) &&
+         SDL_GetTicks() - began < SCENE3D_LOST_MS + 1000u) {
     scene3dViewSetWorldStep(sv->view, 0.0f);
     tex = scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, 0.0f);
   }

@@ -6192,6 +6192,7 @@ int run_scene3d_shared_table_claim_first(void);
 int run_scene3d_shared_table_dropped(void);
 int run_scene3d_shared_table_failed(void);
 int run_scene3d_shared_table_kept(void);
+int run_scene3d_shared_table_lost(void);
 /* What the mouse and the keys do to the 3D view's free camera, by each
  * host's rules (test_scene3d_freecam.c). */
 int run_scene3d_freecam(void);

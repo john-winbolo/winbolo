@@ -221,6 +221,21 @@ bool scene3dSharedTableBuilding(Scene3dSharedTable *t, const void *key,
   return building;
 }
 
+void scene3dSharedTableMarkLost(Scene3dSharedTable *t, const void *key) {
+  SDL_Mutex *lock = scene3dSharedTableLock(t);
+  SDL_LockMutex(lock);
+  for (Scene3dSharedEntry *e = t->list; e != NULL; e = e->next) {
+    if (e->key == key) {
+      SDL_SetAtomicInt(&e->lost, 1);
+    }
+  }
+  SDL_UnlockMutex(lock);
+}
+
+bool scene3dSharedEntryLost(Scene3dSharedEntry *e) {
+  return e != NULL && SDL_GetAtomicInt(&e->lost) != 0;
+}
+
 int scene3dSharedTableKeep(Scene3dSharedTable *t, const void *key, bool keep,
                            Scene3dSharedEntry **idle, int max) {
   SDL_Mutex *lock = scene3dSharedTableLock(t);

@@ -52,6 +52,9 @@ typedef struct Scene3dSharedEntry {
                                           where it was not made */
   SDL_AtomicInt              made;     /* how far its making has got, in
                                           thousandths, for those waiting */
+  SDL_AtomicInt              lost;     /* 1 once a drawer on the device has
+                                          found the device lost
+                                          (scene3dSharedTableMarkLost) */
   struct Scene3dSharedEntry *next;
 } Scene3dSharedEntry;
 
@@ -121,6 +124,15 @@ Scene3dSharedEntry *scene3dSharedTableLetGo(Scene3dSharedTable *t,
 bool scene3dSharedTableMade(Scene3dSharedTable *t, const void *key, int asked);
 bool scene3dSharedTableBuilding(Scene3dSharedTable *t, const void *key,
                                 int asked);
+
+/* Marks every entry of key as on a lost device, so that every drawer
+ * holding one, and every drawer made on one later, finds it lost at once
+ * (scene3dSharedEntryLost). */
+void scene3dSharedTableMarkLost(Scene3dSharedTable *t, const void *key);
+
+/* Whether e has been marked as on a lost device; false for NULL. Needs no
+ * lock. */
+bool scene3dSharedEntryLost(Scene3dSharedEntry *e);
 
 /* Keeps key's entries while nothing holds them, or stops keeping them;
  * stopped, those held by nothing are taken out and put in idle (at most

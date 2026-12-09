@@ -123,38 +123,73 @@ int run_scene3d_gpu_quality_needs(void) {
 
 int run_scene3d_gpu_lost_count(void) {
     Scene3dLossCount c;
+    uint64_t ms = 1000;
 
-    /* A failure or two between good frames is not a lost device. */
+    /* A failure or two between good frames is not a lost device, however
+     * long it goes on. */
     scene3dLossInit(&c, -1);
     for (int i = 0; i < 50; i++) {
         bool ok = (i % 3) != 0;
-        UT_ASSERT(scene3dLossFrame(&c, ok) == ok);
+        UT_ASSERT(scene3dLossFrame(&c, ok, ms) == ok);
+        UT_ASSERT(!c.lost);
+        ms += 500;
+    }
+    /* Failed frames running inside SCENE3D_LOST_MS are not, however many:
+     * a device short of memory for a moment fails the same way. */
+    uint64_t first = ms;
+    for (int i = 0; i < 100; i++) {
+        UT_ASSERT(!scene3dLossFrame(&c, false, first + (uint64_t)i));
         UT_ASSERT(!c.lost);
     }
-    /* SCENE3D_LOST_RUN failures running are. */
-    for (int i = 0; i < SCENE3D_LOST_RUN - 1; i++) {
-        UT_ASSERT(!scene3dLossFrame(&c, false));
-        UT_ASSERT(!c.lost);
-    }
-    UT_ASSERT(!scene3dLossFrame(&c, false));
+    /* A frame handed over starts the count again. */
+    UT_ASSERT(scene3dLossFrame(&c, true, first + SCENE3D_LOST_MS));
+    ms = first + SCENE3D_LOST_MS + 16;
+    UT_ASSERT(!scene3dLossFrame(&c, false, ms));
+    UT_ASSERT(!c.lost);
+    /* Failures running for SCENE3D_LOST_MS are lost. */
+    UT_ASSERT(!scene3dLossFrame(&c, false, ms + SCENE3D_LOST_MS - 1));
+    UT_ASSERT(!c.lost);
+    UT_ASSERT(!scene3dLossFrame(&c, false, ms + SCENE3D_LOST_MS));
     UT_ASSERT(c.lost);
     /* And it stays lost. */
-    scene3dLossFrame(&c, true);
+    scene3dLossFrame(&c, true, ms + SCENE3D_LOST_MS + 16);
     UT_ASSERT(c.lost);
 
-    /* The switch for trying it: good frames up to its value, then every
-     * frame failed, so the device is lost SCENE3D_LOST_RUN frames later. */
-    scene3dLossInit(&c, 5);
-    for (int i = 0; i < 5; i++) {
-        UT_ASSERT(scene3dLossFrame(&c, true));
-    }
-    for (int i = 0; i < SCENE3D_LOST_RUN; i++) {
+    /* But not with fewer than SCENE3D_LOST_RUN of them, however far apart. */
+    scene3dLossInit(&c, -1);
+    for (int i = 0; i < SCENE3D_LOST_RUN - 1; i++) {
+        UT_ASSERT(!scene3dLossFrame(&c, false,
+                                    1000 + (uint64_t)i * 4 * SCENE3D_LOST_MS));
         UT_ASSERT(!c.lost);
-        UT_ASSERT(!scene3dLossFrame(&c, true));
     }
+    UT_ASSERT(!scene3dLossFrame(&c, false, 1000 + 8 * (uint64_t)SCENE3D_LOST_MS));
+    UT_ASSERT(c.lost);
+
+    /* A clock that went back is never taken as the span gone by. */
+    scene3dLossInit(&c, -1);
+    for (int i = 0; i < 10; i++) {
+        UT_ASSERT(!scene3dLossFrame(&c, false, 50000 - (uint64_t)i * 1000));
+    }
+    UT_ASSERT(!c.lost);
+
+    /* The switch for trying it: good frames up to its value, then every
+     * frame failed, so the device is lost SCENE3D_LOST_MS later. */
+    scene3dLossInit(&c, 5);
+    ms = 1000;
+    for (int i = 0; i < 5; i++) {
+        UT_ASSERT(scene3dLossFrame(&c, true, ms));
+        ms += 16;
+    }
+    first = ms;
+    while (ms - first < SCENE3D_LOST_MS) {
+        UT_ASSERT(!c.lost);
+        UT_ASSERT(!scene3dLossFrame(&c, true, ms));
+        ms += 16;
+    }
+    UT_ASSERT(!scene3dLossFrame(&c, true, ms));
     UT_ASSERT(c.lost);
     scene3dLossInit(&c, 0);
-    UT_ASSERT(!scene3dLossFrame(&c, true));
+    UT_ASSERT(!scene3dLossFrame(&c, true, 1000));
 
     /* The switch's text. */
     UT_ASSERT(scene3dLossAfterFromText(NULL) == -1);

@@ -2945,14 +2945,18 @@ static void scene3dPrepEnded(const char *how) {
   gPrepReadyNs = now;
 }
 
-/* The view cannot be drawn here: the making ends, and the screen goes. */
-static void scene3dPrepCannot(void) {
+/* The view cannot be drawn here: the making ends, and the screen goes.
+   lost: because its GPU device was lost, which the caller has said in the
+   log already; otherwise it is said here. */
+static void scene3dPrepCannot(bool lost) {
   gScene3dTried = TRUE;
   gScene3dWorks = FALSE;
-  WB_LOG_WARN(WB_LOG_CAT_GUI,
-              "the 3D view cannot be drawn on the %s GPU driver; the "
-              "classic view is used",
-              SDL_GetGPUDeviceDriver(gGpuDevice));
+  if (!lost) {
+    WB_LOG_WARN(WB_LOG_CAT_GUI,
+                "the 3D view cannot be drawn on the %s GPU driver; the "
+                "classic view is used",
+                SDL_GetGPUDeviceDriver(gGpuDevice));
+  }
   scene3dPrepFail(&gPrep);
   gPrepFailed = TRUE;
   gPrepPressNs = 0;
@@ -2987,7 +2991,7 @@ static bool scene3dPrepMakeView(void) {
   scene3dSkinHostForget(&gScene3dSkin);
   gScene3dLastNs = 0;
   if (!gScene3dWorks) {
-    scene3dPrepCannot();
+    scene3dPrepCannot(false);
     return false;
   }
   return true;
@@ -3025,7 +3029,7 @@ static void scene3dPrepPipelines(Uint64 sinceMs) {
   }
   if (!done) return;
   if (!made) {
-    scene3dPrepCannot();
+    scene3dPrepCannot(false);
     return;
   }
   if (scene3dPrepMakeView()) scene3dPrepNext(&gPrep);
@@ -3609,7 +3613,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
     WB_LOG_WARN(WB_LOG_CAT_GUI, "the 3D view's GPU device was lost; the "
                 "classic view is used");
     scene3dDestroyView();
-    if (scene3dPrepRunning(&gPrep)) scene3dPrepCannot();
+    if (scene3dPrepRunning(&gPrep)) scene3dPrepCannot(true);
     gScene3dTried = TRUE;
     gScene3dWorks = FALSE;
     gScene3dOn = FALSE;

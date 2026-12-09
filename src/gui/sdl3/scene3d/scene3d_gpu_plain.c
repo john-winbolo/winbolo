@@ -85,6 +85,7 @@ int scene3dDetailShadowMap(int shadows) {
 void scene3dLossInit(Scene3dLossCount *count, int32_t loseAfter) {
   if (count != NULL) {
     count->run = 0;
+    count->firstMs = 0;
     count->good = 0;
     count->loseAfter = loseAfter;
     count->lost = false;
@@ -105,7 +106,7 @@ int32_t scene3dLossAfterFromText(const char *text) {
   return value;
 }
 
-bool scene3dLossFrame(Scene3dLossCount *count, bool ok) {
+bool scene3dLossFrame(Scene3dLossCount *count, bool ok, uint64_t nowMs) {
   if (count == NULL) {
     return ok;
   }
@@ -115,7 +116,13 @@ bool scene3dLossFrame(Scene3dLossCount *count, bool ok) {
   if (ok) {
     count->good++;
     count->run = 0;
-  } else if (++count->run >= SCENE3D_LOST_RUN) {
+    return ok;
+  }
+  if (count->run++ == 0) {
+    count->firstMs = nowMs;
+  }
+  if (count->run >= SCENE3D_LOST_RUN && nowMs >= count->firstMs &&
+      nowMs - count->firstMs >= SCENE3D_LOST_MS) {
     count->lost = true;
   }
   return ok;
