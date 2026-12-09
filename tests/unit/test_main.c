@@ -1910,7 +1910,6 @@ static const UnitTestEntry s_tests[] = {
     { "voice_jitter_decoder_reset_on_unprime",   run_voice_jitter_decoder_reset_on_unprime   },
     { "voice_jitter_under_loss",                 run_voice_jitter_under_loss                 },
     { "voice_flood_cap_enforced",                run_voice_flood_cap_enforced                },
-    { "voice_web_unverified_dropped", run_voice_web_unverified_dropped },
     { "voice_map_change_talker_kept",            run_voice_map_change_talker_kept            },
     { "voice_map_change_during_redownload",      run_voice_map_change_during_redownload      },
     { "voice_map_change_listener_kept",          run_voice_map_change_listener_kept          },

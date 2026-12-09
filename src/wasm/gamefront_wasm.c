@@ -897,14 +897,9 @@ bool gameFrontWasmStart(const char *cmdLine, keyItems *keys,
       }
       free(mintErr);
       if (isGuest) {
-        /* The server drops a guest's voice, so a guest starts muted and the
-         * others see the muted microphone; their voices still play. The
-         * mute, unlike the voice mode, is not saved with the settings, so
-         * it does not follow the player into a later signed-in game. The
-         * JOIN keeps the web<n> name chosen above; the server renames the
-         * slot to the guest name once it has checked the code. */
+        /* The JOIN keeps the web<n> name chosen above; the server renames
+         * the slot to the guest name once it has checked the code. */
         mintedAsGuest = TRUE;
-        voiceSetSelfMuted(true);
         printf("[WASM] network play: joining as a guest\n");
       }
     }

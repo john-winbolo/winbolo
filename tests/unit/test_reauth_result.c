@@ -1250,7 +1250,7 @@ int run_reauth_web_guest_refused_name_keeps_join_name(void) {
 }
 
 /* The first verify of a web slot's code fails with something other than a
- * 404. Nothing has named the slot yet, so it has no badge and no voice, and
+ * 404. Nothing has named the slot yet, so it has no name and no badge, and
  * the next verify is due in WBN_WEB_RETRY_TICKS, not at the 10 minute
  * keep-alive. After WBN_WEB_RETRY_LIMIT failures in a row the slot goes back
  * to the keep-alive interval. A verify that succeeds is stamped as usual. */

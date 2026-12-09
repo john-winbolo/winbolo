@@ -3689,7 +3689,6 @@ int run_voice_jitter_under_loss(void);
  * while a steady one-frame-per-tick talker loses nothing and the separate
  * concurrent-talker cap never fires on them. */
 int run_voice_flood_cap_enforced(void);
-int run_voice_web_unverified_dropped(void);
 
 /* Voice across a lobby map change and a return to the lobby
  * (test_voice_map_change.c): over the loopback transport, a talker and a

@@ -34,10 +34,6 @@
                                             * serverSimVoiceSidesAllow,
                                             * serverSimPublishControl */
 #include "control_event.h"                 /* ControlEvent, CTRL_VOICE_TALKING */
-#include "game_sim.h"                      /* GameSim — serverSimGetGameSim(sim)->plyrs */
-#include "players.h"                       /* playersGetClientFlags,
-                                            * PLAYER_FLAG_WBN_VERIFIED,
-                                            * CLIENT_TYPE_WEB */
 
 void transportUdpServerSetVoiceMute(BYTE clientSlot, BYTE targetPlayer,
                                     bool muted) {
@@ -105,7 +101,7 @@ static void voiceStatsWrite(void) {
         fp = fopen("voicestats-server.csv", "w");
         if (fp != NULL) {
             fprintf(fp, "tick,slot,name,pingMs,accepted,dropVoiceOff,"
-                        "dropUnverifiedWeb,dropPerTickCap,dropUnpack,dropRepack,"
+                        "dropPerTickCap,dropUnpack,dropRepack,"
                         "forwarded,capped,sent,ringDropped,budgetSkipped\n");
         }
     }
@@ -119,12 +115,11 @@ static void voiceStatsWrite(void) {
         if (!udpServer.clients[i].connected) continue;
         channelGetBestEffortStats(&udpServer.channelMux[i], CHANNEL_VOICE,
                                   &sent, &ringDropped, &budgetSkipped);
-        fprintf(fp, "%u,%d,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        fprintf(fp, "%u,%d,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
                 udpServer.tickCount, i, udpServer.clients[i].playerName,
                 (unsigned)udpServer.clients[i].pingMs,
                 udpServer.voiceSlot[i].accepted,
                 udpServer.voiceSlot[i].dropVoiceOff,
-                udpServer.voiceSlot[i].dropUnverifiedWeb,
                 udpServer.voiceSlot[i].dropPerTickCap,
                 udpServer.voiceSlot[i].dropUnpack,
                 udpServer.voiceSlot[i].dropRepack,
@@ -216,21 +211,10 @@ void serverPumpVoice(ServerSim *sim) {
         bool onsetDone = false;
         bool anyStaged = false;
         uint8_t newestSeq = 0;
-        bool webUnverified;
 
         /* A slot with no live remote client behind it — an empty slot or a
          * bot — has no voice to forward. */
         if (!udpServer.clients[from].connected) continue;
-
-        /* A web slot speaks only once WinBolo.net has verified an account
-         * for it: a guest, a web slot seated without its badge, and one
-         * whose join code has not answered yet are all heard by nobody.
-         * Read every tick, since the badge can arrive mid-connection. Such
-         * a slot still hears everyone else. */
-        webUnverified =
-            udpServer.clients[from].clientType == CLIENT_TYPE_WEB &&
-            (playersGetClientFlags(&serverSimGetGameSim(sim)->plyrs,
-                                   (BYTE)from) & PLAYER_FLAG_WBN_VERIFIED) == 0;
 
         /* One tick's worth of credit, banked up to the burst depth. Pass 1
          * runs exactly once per tick in every server state, so this is the
@@ -259,14 +243,6 @@ void serverPumpVoice(ServerSim *sim) {
             if (!voiceOn) {
                 udpServer.voiceSegsDropped++;
                 udpServer.voiceSlot[from].dropVoiceOff++;
-                continue;
-            }
-
-            /* An unverified web sender: drained and dropped the same way, so
-             * its ring cannot fill, and spending no credit. */
-            if (webUnverified) {
-                udpServer.voiceSegsDropped++;
-                udpServer.voiceSlot[from].dropUnverifiedWeb++;
                 continue;
             }
 

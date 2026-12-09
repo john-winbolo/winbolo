@@ -7454,7 +7454,6 @@ set(_unit_test_names
     voice_jitter_decoder_reset_on_unprime
     voice_jitter_under_loss
     voice_flood_cap_enforced
-    voice_web_unverified_dropped
     voice_map_change_talker_kept
     voice_map_change_during_redownload
     voice_map_change_listener_kept

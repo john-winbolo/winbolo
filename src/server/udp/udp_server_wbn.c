@@ -895,9 +895,9 @@ void udpServerApplyReauthResult(ServerSim *sim, uint32_t id, int status,
                 WB_LOG_WARN(WB_LOG_CAT_NET,
                             "[WBN] Player %d web join code verify failed: %s",
                             (int)rc.slot, errorMsg);
-                /* No verify has succeeded yet, so the slot has no name, no
-                 * verified flag and no voice: try again soon, a few times,
-                 * and not at the 10 minute keep-alive. */
+                /* No verify has succeeded yet, so the slot has no name from
+                 * WinBolo.net and no verified flag: try again soon, a few
+                 * times, and not at the 10 minute keep-alive. */
                 if (!c->wbnWebIdentityCached &&
                     c->wbnWebRetries < WBN_WEB_RETRY_LIMIT) {
                     c->wbnWebRetries++;
