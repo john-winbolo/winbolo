@@ -1837,6 +1837,12 @@ int run_lv_snapshot_index_ten_days(void);
  * fixture, pinned together. */
 int run_lv_load_walk_fixtures(void);
 
+/* The Log Viewer's 3D view feed (test_lv_scene_feed.c): its squares are not
+ * worked out again while nothing changes, and a tick, a seek or a changed
+ * square, pillbox or base shows in the next feed. */
+int run_lv_scene_feed_still(void);
+int run_lv_scene_feed_changes(void);
+
 /* Load-time slot-name walk (test_lv_calibration.c): a player who joins after
  * the lobby marker is absent from the live roster at game start, where the
  * round summary is built, so lv_screenGetLoggedPlayerName reads the name from

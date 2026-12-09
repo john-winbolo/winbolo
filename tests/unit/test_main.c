@@ -916,6 +916,8 @@ static const UnitTestEntry s_tests[] = {
     { "lv_snapshot_index_lookup",                run_lv_snapshot_index_lookup                },
     { "lv_snapshot_index_ten_days",              run_lv_snapshot_index_ten_days              },
     { "lv_load_walk_fixtures",                   run_lv_load_walk_fixtures                   },
+    { "lv_scene_feed_still",                     run_lv_scene_feed_still                     },
+    { "lv_scene_feed_changes",                   run_lv_scene_feed_changes                   },
     { "lv_logged_name_from_join_event",          run_lv_logged_name_from_join_event          },
     { "lv_game_settings_from_walk",              run_lv_game_settings_from_walk              },
     { "lv_game_settings_absent",                 run_lv_game_settings_absent                 },

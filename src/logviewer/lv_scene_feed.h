@@ -113,7 +113,11 @@ typedef struct LvSceneFeed {
  * when that is on, as the 2D map draws them. false, with out untouched, when
  * no log is loaded. Call with the client mutex held. whole says every square's
  * tile is to be worked out; otherwise only the squares in and beside the land
- * box are, and the rest of tile and mine are left as the caller has them. */
+ * box are, and the rest of tile and mine are left as the caller has them.
+ * A call that is not whole also leaves the squares by the land as they are
+ * when nothing they are made from has moved since the last call with the
+ * same out (no tick, seek, load or edit): the caller keeps out between
+ * calls, and asks for whole after changing it or handing in another. */
 bool lv_screenSceneFeed(LvSceneFeed *out, bool whole);
 
 #ifdef __cplusplus

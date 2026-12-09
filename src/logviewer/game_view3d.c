@@ -254,6 +254,10 @@ void lv_view3dSetOn(bool on) {
     s_haveRect = false;
   }
   s_lastNs = 0;
+  if (s_on && !was) {
+    /* The squares may have changed anywhere on the map while it was off. */
+    s_feedWhole = true;
+  }
   if (s_on != was || !s_on) {
     handoverForget();
   }

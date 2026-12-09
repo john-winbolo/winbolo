@@ -5584,6 +5584,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Log viewer load results pinned on the committed .wbv fixtures
     # (test_lv_load_walk.c).
     tests/unit/test_lv_load_walk.c
+    # The Log Viewer's 3D view feed works its squares out again only when
+    # they change (test_lv_scene_feed.c).
+    tests/unit/test_lv_scene_feed.c
     # Log viewer events panel list: replays after a seek back and pinned
     # lines (test_lv_event_list.c).
     tests/unit/test_lv_event_list.c
@@ -6832,6 +6835,8 @@ set(_unit_test_names
     lv_snapshot_index_lookup
     lv_snapshot_index_ten_days
     lv_load_walk_fixtures
+    lv_scene_feed_still
+    lv_scene_feed_changes
     lv_logged_name_from_join_event
     lv_game_settings_from_walk
     lv_game_settings_absent
