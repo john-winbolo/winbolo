@@ -183,6 +183,16 @@ M.CHARGE_SHOT_PILL_STOP = true  -- 2026-12-08
 -- (centre 1681); he stepped onto (136,123) at 1674 and the target's last
 -- shot (fired 1643, landed 1675) killed him. Off (MAST, KEEL) = centre.
 M.QUICK_REPAIR_LIVE_ENTRY = true  -- 2026-12-08
+-- QUICK_REPAIR_SHELL_TILE_EXIT (2026-12-08, bug fix, HELM): the quick
+-- repair of a DEAD blocker waits for every hostile shell on its tile to
+-- LEAVE the tile (or end its life there), not only to enter it. A dead pill
+-- does not stop a shell; it flies on over the square for about 8 ticks, and
+-- the pill rebuilt in that time stops it at once: the blast kills the
+-- builder on the square. Before: lenovo_watch_oil 20261208_222708 bot0, send
+-- at t=4458 with T_safe=4472 (a neutral shell entered (134,133) at 4472);
+-- he rebuilt the pill at 4479 while that shell was still over the tile, and
+-- died. Off (MAST, KEEL) = the entry tick, as before.
+M.QUICK_REPAIR_SHELL_TILE_EXIT = true  -- 2026-12-08
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -10259,6 +10269,8 @@ M.PRESETS = {
     CHARGE_SHOT_PILL_STOP = false,
     -- 2026-12-08: arrival at the centre (QUICK_REPAIR_LIVE_ENTRY comment).
     QUICK_REPAIR_LIVE_ENTRY = false,
+    -- 2026-12-08: the entry tick (QUICK_REPAIR_SHELL_TILE_EXIT comment).
+    QUICK_REPAIR_SHELL_TILE_EXIT = false,
     -- 2026-12-08 (Andrew): the lgm_imminent hold and no pill penalty on
     -- wait_for_lgm (WAIT_LGM_NO_IMMINENT_HOLD comment).
     WAIT_LGM_NO_IMMINENT_HOLD = false,
@@ -11628,6 +11640,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
   -- (QUICK_REPAIR_LIVE_ENTRY comment).
   QUICK_REPAIR_LIVE_ENTRY           = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
+  -- (QUICK_REPAIR_SHELL_TILE_EXIT comment).
+  QUICK_REPAIR_SHELL_TILE_EXIT      = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 held on lgm_imminent and
   -- had no pill penalty on wait_for_lgm (WAIT_LGM_NO_IMMINENT_HOLD comment).
   WAIT_LGM_NO_IMMINENT_HOLD         = false,
