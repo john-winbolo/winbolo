@@ -5926,10 +5926,29 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   if (!(gameFrontView3dInsetSize > 0.0f)) gameFrontView3dInsetSize = 160.0f;
   prefsGetString("WINDOW", "3D View Corner Map Zoom", "0.5", buff, FILENAME_MAX);
   gameFrontView3dInsetZoom = (float)atof(buff);
+  /* Held to the ends of the map's zoom steps (overview_camera.h: 0.5x to
+     4x), which is all the wheel gives; one that is not a number reads as the
+     default. */
+  if (!(gameFrontView3dInsetZoom >= 0.5f)) {
+    gameFrontView3dInsetZoom = 0.5f;
+  } else if (gameFrontView3dInsetZoom > 4.0f) {
+    gameFrontView3dInsetZoom = 4.0f;
+  }
   prefsGetString("WINDOW", "3D View Corner Map X", "-1", buff, FILENAME_MAX);
   gameFrontView3dInsetX = (float)atof(buff);
   prefsGetString("WINDOW", "3D View Corner Map Y", "-1", buff, FILENAME_MAX);
   gameFrontView3dInsetY = (float)atof(buff);
+  /* A place is a whole pixel from the scene's corner, kept inside the scene
+     when drawn, or -1 for the corner it starts in until dragged. Anything
+     else, a part of a pair included, reads as not placed. */
+  if (!(gameFrontView3dInsetX >= 0.0f && gameFrontView3dInsetX <= 65535.0f &&
+        gameFrontView3dInsetY >= 0.0f && gameFrontView3dInsetY <= 65535.0f)) {
+    gameFrontView3dInsetX = -1.0f;
+    gameFrontView3dInsetY = -1.0f;
+  } else {
+    gameFrontView3dInsetX = SDL_floorf(gameFrontView3dInsetX);
+    gameFrontView3dInsetY = SDL_floorf(gameFrontView3dInsetY);
+  }
   prefsGetString("WINDOW", "3D View Hint Shown", "No", buff, FILENAME_MAX);
   gameFrontView3dHintShown = YESNO_TO_TRUEFALSE(buff[0]);
 
