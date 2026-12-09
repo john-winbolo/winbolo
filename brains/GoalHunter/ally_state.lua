@@ -36,10 +36,21 @@ local MAX_TANKS = 16
 -- that does not carry it, counted from the key's last set. Sized from each
 -- sender's resend: brj/bac go out every tick while pending and have no
 -- clear message (a stopped reject/accept leaves only by this age-out);
--- pblk/bwl have a clear message and a 300-tick heartbeat (two beats +
--- slack). A key not listed here evicts as before.
+-- pblk/bwl have a clear message and a HS_HEARTBEAT_TICKS heartbeat (two
+-- beats + slack). A key not listed here evicts as before.
 -- Andrew approved 2026-12-08
-local HS_KEEP_TICKS = { brj = 25, bac = 25, pblk = 650, bwl = 650 }
+-- The /info handshake heartbeat (review round 5, finding 7): a live pblk,
+-- bwl, bbk or pch payload is resent every HS_HEARTBEAT_TICKS (init.lua,
+-- blitz_blocker.tx, pt2_claim.tx). A receiver keeps it for two beats + 50
+-- ticks of slack (HS_HEARTBEAT_KEEP_TICKS = 650): here for pblk/bwl, and
+-- blitz_blocker's bbk store (RX_MAX_AGE). One place, so a new heartbeat
+-- moves the keep with it.
+local HS_HEARTBEAT_TICKS = 300
+local HS_HEARTBEAT_KEEP_TICKS = 2 * HS_HEARTBEAT_TICKS + 50
+M.HS_HEARTBEAT_TICKS = HS_HEARTBEAT_TICKS
+M.HS_HEARTBEAT_KEEP_TICKS = HS_HEARTBEAT_KEEP_TICKS
+local HS_KEEP_TICKS = { brj = 25, bac = 25,
+                        pblk = HS_HEARTBEAT_KEEP_TICKS, bwl = HS_HEARTBEAT_KEEP_TICKS }
 M.HS_KEEP_TICKS = HS_KEEP_TICKS   -- unit tests
 M.MAX_TANKS = MAX_TANKS
 

@@ -405,11 +405,12 @@ end
 -- pt2_claim's "/info pch".
 -- Review round 4 (finding 12): each entry keeps its receive tick. A reader
 -- with `now` ignores an entry older than RX_MAX_AGE (or from a later tick:
--- a new round restarts the clock). A live payload is resent every 300
--- ticks (M.tx heartbeat), so 650 = two beats + margin, the same keep as
--- ally_state HS_KEEP_TICKS pblk/bwl. rx_clear runs with ally_state.init /
+-- a new round restarts the clock). A live payload is resent every
+-- ally_state.HS_HEARTBEAT_TICKS (300, M.tx heartbeat), so the keep is
+-- ally_state.HS_HEARTBEAT_KEEP_TICKS (650 = two beats + margin), the same
+-- keep as HS_KEEP_TICKS pblk/bwl. rx_clear runs with ally_state.init /
 -- ally_state.clear and on an ally's death or leave (world.lua).
-local RX_MAX_AGE = 650
+local RX_MAX_AGE = ally_state.HS_HEARTBEAT_KEEP_TICKS
 local rx = {}
 local rx_t = {}
 function M.rx(pn, payload, tick)
@@ -1006,6 +1007,12 @@ end
 function M.tx_payload(state)
   local g = state.goal
   local bk = g and g.kind == "attack_pill" and g._blitz and not g._blitz_committed and g._bbk
+  -- Review round 5 (finding 6): before GO an off_spot record (kept over a
+  -- replan, picked for the old standoff) is not on the air. As "p" / "b"
+  -- the commander's shot test left its square out though it is not by our
+  -- line by design. After GO (the NO_MOVE path below) a "b" / "d" stays on
+  -- the air, so its placer keeps the quick repair (no second man sent).
+  if bk and bk.off_spot then bk = nil end
   -- C.BLITZ_BLOCKER_SPOT_NO_MOVE (arena A take 1, t=787): after GO a
   -- blocker being built or built stays on the air. Cleared, the
   -- commander's arbitration lost our own square (ally_square_key), failed
@@ -1068,7 +1075,7 @@ function M.tx(state, now, joined, try_send)
   if _bbk ~= state._last_bbk_sent then
     msg = _bbk and ("/info bbk " .. _bbk) or (state._last_bbk_sent and "/info bbk")
   elseif join
-      or (_bbk and (now - (state._last_bbk_tick or -100000)) >= 300)
+      or (_bbk and (now - (state._last_bbk_tick or -100000)) >= ally_state.HS_HEARTBEAT_TICKS)
       or ((state._bbk_resend or 0) > 0 and now - (state._last_bbk_tick or 0) >= 5) then
     msg = _bbk and ("/info bbk " .. _bbk) or "/info bbk"
   end
@@ -1117,9 +1124,11 @@ end
 -- is out (build, or start with sent_tick) is KEPT. The brain cannot recall
 -- the man, so the pill goes up anyway; dropped, it went up unknown to us
 -- (no bbk broadcast, no cover, our new spot rejected on it). Kept, it is
--- followed to built (pre_decide / follow_build) and stays our cover and our
--- own square for the GO margin and the commander's test. A start not yet
--- sent (no pill coming) is dropped as before.
+-- followed to built (pre_decide / follow_build). Since review round 4
+-- (finding 11) and round 5 (finding 6) it is off_spot: not our cover, not
+-- our own square for the GO margin and not on bbk before GO (after GO a
+-- "b" / "d" stays on the air for the quick repair). A start not yet sent
+-- (no pill coming) is dropped as before.
 function M.on_replan(goal, now)
   local bk = goal._bbk
   if bk and bk.mx and (bk.phase == "build" or (bk.phase == "start" and bk.sent_tick)) then
@@ -1171,6 +1180,10 @@ end
 -- kind=pill_pending off=0.000 -> plan_position, 318 ticks lost).
 function M.own_square_key(goal)
   local bk = goal._bbk
+  -- Review round 5 (finding 6): an off_spot record (kept over a replan) was
+  -- picked for the old standoff; it is not by our line, so the margin
+  -- test counts it like any other square.
+  if bk and bk.off_spot then return nil end
   if bk and bk.mx and (bk.phase == "start" or bk.phase == "build"
                        or (bk.phase == "built" and goal._bbk_cover)) then
     return bk.my * 256 + bk.mx
