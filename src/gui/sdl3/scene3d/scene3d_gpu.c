@@ -66,6 +66,7 @@
 #include "scene3d_flags.h"
 #include "scene3d_flood.h"
 #include "scene3d_ground.h"
+#include "scene3d_gpu_plain.h"
 #include "scene3d_look.h"
 #include "scene3d_shared_table.h"
 #include "scene3d_palette.h"
@@ -657,9 +658,16 @@ struct Scene3dGpu {
    * uploads into, one command buffer for all of them, handed to the GPU
    * before the frame's own. NULL until one is wanted. */
   SDL_GPUCommandBuffer   *uploadCmd;
-  /* What every upload goes through. */
+  /* What every small upload goes through, SCENE3D_TRANSFER_KEEP bytes, and
+   * where in it the next one goes (scene3dStagePlace). */
   SDL_GPUTransferBuffer  *transfer;
-  Uint32                  transferBytes;
+  Scene3dStage            stage;
+#if defined(WINBOLO_DEBUG_SWITCHES)
+  /* For the log as the drawer goes: how often the kept transfer buffer was
+   * given fresh storage, and how many small uploads went through one of
+   * their own because the frame's had already had fresh storage. */
+  uint32_t                stageCycles, stageOwn;
+#endif
   /* What uploads made as a frame ends are recorded into: handed to the GPU
    * before the frame itself. The shadow map's command buffer when the frame
    * has one, since that goes first anyway. NULL until one is wanted. */
@@ -827,21 +835,44 @@ static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
 /* The least the batch's buffer is made at: a busy fight at ultra quality. */
 #define SCENE3D_BATCH_BYTES_LEAST (2u * 1024u * 1024u)
 
-/* Copies bytes into a GPU buffer or texture. A small upload, which is what
- * a frame makes many of, goes through the drawer's one kept transfer buffer:
- * making one for each cost a third of a millisecond a frame on Direct3D 12.
- * Mapping it with cycling gives fresh storage while an earlier copy is still
- * waiting. A big upload, a ground chunk or a texture, is made once and has a
- * transfer buffer of its own (SCENE3D_TRANSFER_KEEP). The copy is recorded
- * into `into`, which the caller hands to the GPU before anything that reads
- * the result, or with NULL into a command buffer of its own that is handed
- * over here. Exactly one of buffer and texture is set. */
-static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
-                          SDL_GPUBuffer *buffer, SDL_GPUTexture *texture,
-                          Uint32 width, Uint32 height, Uint32 mipLevel,
-                          SDL_GPUCommandBuffer *into) {
-  const bool ownTransfer = size > SCENE3D_TRANSFER_KEEP;
-  SDL_GPUTransferBuffer *transfer = NULL;
+/* Copies bytes into a GPU buffer or texture. Small uploads, which is what a
+ * frame makes many of, go one after another into the drawer's one kept
+ * transfer buffer: making one for each cost a third of a millisecond a frame
+ * on Direct3D 12. It is given fresh storage (mapped with cycling) only when
+ * the next upload does not fit, and at most once for the frame's command
+ * buffer; past that, and for a big upload (a ground chunk or a texture, made
+ * once), the upload has a transfer buffer of its own (SCENE3D_TRANSFER_KEEP,
+ * scene3dStagePlace). The copy is recorded into `into`, which is the frame's
+ * upload command buffer (scene3dUploadInto) and is handed to the GPU before
+ * anything that reads the result, or with NULL into a command buffer of its
+ * own that is handed over here. Exactly one of buffer and texture is set;
+ * cycleTexture gives the texture fresh storage when a frame already handed
+ * over still reads the old one. */
+static bool scene3dUploadCycling(Scene3dGpu *gpu, const void *bytes,
+                                 Uint32 size, SDL_GPUBuffer *buffer,
+                                 SDL_GPUTexture *texture, Uint32 width,
+                                 Uint32 height, Uint32 mipLevel,
+                                 SDL_GPUCommandBuffer *into,
+                                 bool cycleTexture) {
+  if (gpu->transfer == NULL && size <= SCENE3D_TRANSFER_KEEP) {
+    SDL_GPUTransferBufferCreateInfo tbInfo;
+    SDL_zero(tbInfo);
+    tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbInfo.size = SCENE3D_TRANSFER_KEEP;
+    gpu->transfer = scene3dVramCreateTransfer(gpu->device, &tbInfo);
+    if (gpu->transfer == NULL) {
+      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: transfer buffer: %s",
+                   SDL_GetError());
+      return false;
+    }
+    gpu->transfersMade++;
+    SDL_zero(gpu->stage);
+  }
+  Uint32 offset = 0;
+  Scene3dStageWay way = scene3dStagePlace(&gpu->stage, SCENE3D_TRANSFER_KEEP,
+                                          size, into != NULL, &offset);
+  const bool ownTransfer = way == SCENE3D_STAGE_OWN;
+  SDL_GPUTransferBuffer *transfer = gpu->transfer;
   if (ownTransfer) {
     SDL_GPUTransferBufferCreateInfo tbInfo;
     SDL_zero(tbInfo);
@@ -854,35 +885,30 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
       return false;
     }
     gpu->transfersMade++;
-  } else if (gpu->transfer == NULL || gpu->transferBytes < size) {
-    SDL_GPUTransferBufferCreateInfo tbInfo;
-    SDL_zero(tbInfo);
-    tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    tbInfo.size = size + size / 2;
-    if (tbInfo.size < 65536u) tbInfo.size = 65536u;
-    if (tbInfo.size > SCENE3D_TRANSFER_KEEP) tbInfo.size = SCENE3D_TRANSFER_KEEP;
-    SDL_GPUTransferBuffer *grown =
-        scene3dVramCreateTransfer(gpu->device, &tbInfo);
-    if (grown == NULL) {
-      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: transfer buffer: %s",
-                   SDL_GetError());
-      return false;
-    }
-    gpu->transfersMade++;
-    /* A copy already recorded keeps the old one alive until it is done. */
-    scene3dVramReleaseTransfer(gpu->device, gpu->transfer);
-    gpu->transfer = grown;
-    gpu->transferBytes = tbInfo.size;
+#if defined(WINBOLO_DEBUG_SWITCHES)
+    if (size <= SCENE3D_TRANSFER_KEEP) gpu->stageOwn++;
+#endif
   }
-  if (!ownTransfer) transfer = gpu->transfer;
-  void *mapped = SDL_MapGPUTransferBuffer(gpu->device, transfer, !ownTransfer);
+#if defined(WINBOLO_DEBUG_SWITCHES)
+  if (way == SCENE3D_STAGE_CYCLE) gpu->stageCycles++;
+#endif
+  /* Packed, the storage in use is mapped as it is: what earlier copies still
+   * waiting read lies before offset, and nothing there is written. */
+  Uint8 *mapped = SDL_MapGPUTransferBuffer(gpu->device, transfer,
+                                           way == SCENE3D_STAGE_CYCLE);
   if (mapped == NULL) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: map transfer buffer: %s",
                  SDL_GetError());
-    if (ownTransfer) scene3dVramReleaseTransfer(gpu->device, transfer);
+    if (ownTransfer) {
+      scene3dVramReleaseTransfer(gpu->device, transfer);
+    } else {
+      /* The room was taken and nothing written, and fresh storage asked
+       * for may not have been had: the next upload asks for it again. */
+      gpu->stage.used = SCENE3D_TRANSFER_KEEP;
+    }
     return false;
   }
-  SDL_memcpy(mapped, bytes, size);
+  SDL_memcpy(mapped + offset, bytes, size);
   SDL_UnmapGPUTransferBuffer(gpu->device, transfer);
 
   bool ok = false;
@@ -896,6 +922,7 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
       SDL_zero(src);
       SDL_zero(dst);
       src.transfer_buffer = transfer;
+      src.offset = offset;
       dst.buffer = buffer;
       dst.size = size;
       /* Cycling gives the buffer fresh storage when a frame already
@@ -907,12 +934,13 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
       SDL_zero(src);
       SDL_zero(dst);
       src.transfer_buffer = transfer;
+      src.offset = offset;
       dst.texture = texture;
       dst.mip_level = mipLevel;
       dst.w = width;
       dst.h = height;
       dst.d = 1;
-      SDL_UploadToGPUTexture(copy, &src, &dst, false);
+      SDL_UploadToGPUTexture(copy, &src, &dst, cycleTexture);
     }
     SDL_EndGPUCopyPass(copy);
     ok = into != NULL ? true : SDL_SubmitGPUCommandBuffer(cmd);
@@ -925,6 +953,16 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
   /* The copy recorded keeps it alive until the GPU has run it. */
   if (ownTransfer) scene3dVramReleaseTransfer(gpu->device, transfer);
   return ok;
+}
+
+/* scene3dUploadCycling for a texture that no frame handed over reads yet, or
+ * a buffer. */
+static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
+                          SDL_GPUBuffer *buffer, SDL_GPUTexture *texture,
+                          Uint32 width, Uint32 height, Uint32 mipLevel,
+                          SDL_GPUCommandBuffer *into) {
+  return scene3dUploadCycling(gpu, bytes, size, buffer, texture, width, height,
+                              mipLevel, into, false);
 }
 
 /* The command buffer a model or a texture made now records its uploads
@@ -1654,6 +1692,12 @@ static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples,
 
 /* What a drawer made for itself: its frames' images, buffers and lists. */
 static void scene3dGpuReleaseOwn(Scene3dGpu *gpu) {
+#if defined(WINBOLO_DEBUG_SWITCHES)
+  SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+               "scene3d: the kept transfer buffer was given fresh storage %u "
+               "times; %u small uploads had a transfer buffer of their own",
+               (unsigned)gpu->stageCycles, (unsigned)gpu->stageOwn);
+#endif
   scene3dVramReleaseTexture(gpu->device, gpu->groundImages);
   scene3dVramReleaseTexture(gpu->device, gpu->floodMap);
   gpu->floodMap = NULL;
@@ -2614,33 +2658,8 @@ bool scene3dGpuSetLitMap(Scene3dGpu *gpu, const uint8_t *rgba, bool squares) {
    * gives the texture fresh storage while a frame already handed over still
    * reads the old one. */
   const Uint32 size = side * side * 4;
-  if (gpu->transfer == NULL || gpu->transferBytes < size) {
-    return scene3dUpload(gpu, rgba, size, NULL, gpu->litMap->texture, side,
-                         side, 0, NULL);
-  }
-  void *mapped = SDL_MapGPUTransferBuffer(gpu->device, gpu->transfer, true);
-  if (mapped == NULL) {
-    return false;
-  }
-  SDL_memcpy(mapped, rgba, size);
-  SDL_UnmapGPUTransferBuffer(gpu->device, gpu->transfer);
-  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu->device);
-  if (cmd == NULL) {
-    return false;
-  }
-  SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
-  SDL_GPUTextureTransferInfo src;
-  SDL_GPUTextureRegion dst;
-  SDL_zero(src);
-  SDL_zero(dst);
-  src.transfer_buffer = gpu->transfer;
-  dst.texture = gpu->litMap->texture;
-  dst.w = side;
-  dst.h = side;
-  dst.d = 1;
-  SDL_UploadToGPUTexture(copy, &src, &dst, true);
-  SDL_EndGPUCopyPass(copy);
-  return SDL_SubmitGPUCommandBuffer(cmd);
+  return scene3dUploadCycling(gpu, rgba, size, NULL, gpu->litMap->texture,
+                              side, side, 0, NULL, true);
 }
 
 bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
@@ -5667,6 +5686,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     }
     gpu->uploadCmd = NULL;
   }
+  scene3dStageOpenDone(&gpu->stage);
   if (gpu->shadowCmd != NULL) {
     if (gpu->shadowPass != NULL) {
       SDL_EndGPURenderPass(gpu->shadowPass);

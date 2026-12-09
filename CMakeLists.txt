@@ -3502,6 +3502,9 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_prep.c
     src/gui/sdl3/scene3d/scene3d_shared_table.c
     src/gui/sdl3/scene3d/scene3d_detail.c
+    # The drawer's choices that need no GPU: where its small uploads go, the
+    # images a quality needs and when its device is lost.
+    src/gui/sdl3/scene3d/scene3d_gpu_plain.c
     # The count of the video memory the 3D view asks for; its make and
     # release calls go to SDL, the rest is plain arithmetic.
     src/gui/sdl3/scene3d/scene3d_vram.c
@@ -5954,6 +5957,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_lean.c
     tests/unit/test_scene3d_settle.c
     tests/unit/test_scene3d_vram.c
+    tests/unit/test_scene3d_gpu_plain.c
 )
 
 if(WB_NETDEBUG)
@@ -9339,6 +9343,9 @@ set(_unit_test_names
     scene3d_vram_formats
     scene3d_vram_balance
     scene3d_vram_targets
+    scene3d_gpu_upload_stage
+    scene3d_gpu_quality_needs
+    scene3d_gpu_lost_count
     scene3d_piece_parts
     scene3d_ground_capture
     skin_scene3d_cover
