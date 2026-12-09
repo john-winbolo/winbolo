@@ -57,10 +57,18 @@ local n_active = 0
 -- empty case yields nothing without allocating a fresh closure per call.
 local function iter_none() return nil end
 
+-- Review round 4 (finding 12): the blitz blocker's "/info bbk" store lives
+-- outside the slots; clear it with them (only when that module is loaded).
+local function bbk_rx_clear(pn)
+  local BB = package.loaded["blitz_blocker"]
+  if type(BB) == "table" and BB.rx_clear then BB.rx_clear(pn) end
+end
+
 -- Initialization
 -- Allocates the 16 slots up-front.  Idempotent: a second call resets every
 -- slot to empty without re-allocating the slot or info table.
 function M.init()
+  bbk_rx_clear(nil)
   for pn = 0, MAX_TANKS - 1 do
     local slot = M.slots[pn]
     if not slot then
@@ -211,6 +219,7 @@ function M.set_handshake(player_num, now, key, value)
 end
 
 function M.clear(player_num)
+  bbk_rx_clear(player_num)
   local slot = M.slots[player_num]
   if slot == nil then return end
   for k in pairs(slot.info) do slot.info[k] = nil end

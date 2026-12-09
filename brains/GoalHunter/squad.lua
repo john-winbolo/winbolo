@@ -1265,7 +1265,7 @@ function M.blitz_arbitrate(state, info, now, self_pn)
     for _, p in ipairs(parts) do
       if p.fx and p.pn ~= self_pn and not reject[p.pn]
          and blitz_spot_shot_blocked(state.world, p.fx, p.fy, gmx, gmy, now, p.pn, nil,
-                                     BBK and BBK.ally_square_key(p.pn, tpid) or nil) then
+                                     BBK and BBK.ally_square_key(p.pn, tpid, now) or nil) then
         reject[p.pn] = true
         if BRAIN_DEBUG_MODE then print2(string.format("BLITZ_ARB_REJECT t=%d loser=p%s reason=shot_blocked spot=(%.2f,%.2f) pill=(%d,%d) margin=%.2f (our shield walls / a pill block the soldier's line%s)", now, tostring(p.pn), p.fx, p.fy, gmx, gmy, C.BLITZ_SPOT_LOS_MARGIN or 0, (C.BLITZ_SPOT_LOS_MARGIN or 0) > 0 and ", or fail the LOS margin: see BLITZ_SPOT_MARGIN_REJECT" or "")) end
       end

@@ -925,12 +925,19 @@ function M.process_events(world, info, state)
       if pn ~= nil then
         state.tank_dead_at = state.tank_dead_at or {}
         state.tank_dead_at[pn] = tick or 0
+        -- Review round 4 (finding 12): the dead tank's blitz blocker
+        -- broadcast ("/info bbk") is gone with its take.
+        local BBK = package.loaded["blitz_blocker"]
+        if type(BBK) == "table" and BBK.rx_clear then BBK.rx_clear(pn) end
         if BRAIN_DEBUG_MODE then print2(string.format("TANK_KILLED_EVENT t=%d killed_pn=%d killer=%s", tick or 0, pn, tostring(d[1]))) end
       end
 
     elseif ev.type == EVENT_PLAYER_LEAVE and d then
       -- data: [playerNum]
       -- Player left; downstream systems will notice missing objects.
+      -- Review round 4 (finding 12): drop its blitz blocker broadcast.
+      local BBK = package.loaded["blitz_blocker"]
+      if type(BBK) == "table" and BBK.rx_clear and d[1] ~= nil then BBK.rx_clear(d[1]) end
 
     elseif ev.type == (EVENT_SOUND_SHOOT or 16) and d and d[4] == 255 then
       -- data: [soundId, pan, band, firingPlayer]. A shot with firing player
