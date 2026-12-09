@@ -726,8 +726,10 @@ local function sfb_fallback_log(a, inp)
     tostring(a.now), tostring(a.info and a.info.player_number), inp.A.mx, inp.A.my, inp.sfb_carried or 0))
 end
 -- the search and its PT2_SFB line; src: the first square of the travel
--- path to the first point (cpf slate trace, log only) and the tank square
-local function sfb_run(a, inp, res)
+-- path to the first point (cpf slate trace, log only) and the tank square.
+-- tag (BLITZ_COMMANDER_JOIN_BLOCKER): the line says why=<tag> res=<the
+-- search's why>. Returns the res (or the new one) and the log facts L.
+local function sfb_run(a, inp, res, tag)
   local ev = inp._pt2_ev
   local r2, L = ev.sfb(inp, res, a.now)
   -- Review round 4 (finding 4): the line and its path trace only when
@@ -748,7 +750,8 @@ local function sfb_run(a, inp, res)
       tostring(a.now), tostring(a.info and a.info.player_number), inp.A.mx, inp.A.my, f2(L.std_deg),
       L.std_cx or -1, L.std_cy or -1, f2(L.tb), math.floor((inp.tank_wx or 0) / 256),
       math.floor((inp.tank_wy or 0) / 256), inp.sfb_carried or 0, table.concat(L.tried, " "),
-      f2(L.pick), L.blk and string.format("(%d,%d)", L.blk.mx, L.blk.my) or "none", tostring(L.why), src))
+      f2(L.pick), L.blk and string.format("(%d,%d)", L.blk.mx, L.blk.my) or "none",
+      tag and (tag .. " res=" .. tostring(L.why)) or tostring(L.why), src))
   end
   -- Review round 4 (finding 10, log nit): the carried counts back in, so
   -- the PT2_CMP and PT2_DRIVE lines print what the tank carries (after
@@ -790,7 +793,7 @@ local function sfb_run(a, inp, res)
     local rd = math.rad(L.tb)
     dump("tankside", L.tb, acx + math.sin(rd) * R, acy - math.cos(rd) * R)
   end
-  return r2
+  return r2, L
 end
 
 -- The part of after_scan after the evaluate: inp/res from build_inp and
@@ -842,6 +845,13 @@ local function finish(a, inp, res, cost)
   goal._pt2.tick = a.now
   -- PT2_MIRROR_SAFE_TIE: this plan's point, kept by the next replan's tie
   goal._pt2.pt = b and b.px and { px = b.px, py = b.py } or nil
+  -- BLITZ_COMMANDER_JOIN_BLOCKER: what the blocker search needs later (this
+  -- plan's point on its ring), and whether this plan was a 2+ tank take
+  -- (then it had its blocker search already)
+  goal._pt2.sfb_src = b and {
+    radius = a.radius, blitz2 = inp.blitz2 and true or false,
+    best = { safe = b.safe, deg = b.deg, radius = b.radius, cx = b.cx, cy = b.cy,
+             kills = b.kills, chain_mode = b.chain_mode, finish = b.finish } } or nil
   -- id: blocked_line_replan gives a retargeted take back its goal pill
   goal._pt2.goal_target = { mx = pill.mx, my = pill.my, id = goal.target_id }
   if A ~= pill then
@@ -931,6 +941,59 @@ local function finish(a, inp, res, cost)
     h and string.format("(%.2f,%.2f)%s", h.fx, h.fy, h.safe and "" or ":UNSAFE:" .. tostring(h.why)) or "-",
     inp.pen_n or 0, inp.pen_skip_n or 0, noA_n > 0 and 1 or 0, noA_n))
   return out
+end
+
+-- ── BLITZ_COMMANDER_JOIN_BLOCKER (Andrew 2026-12-08) ─────────────────────
+-- A blitz commander plans its standoff as a solo take (no 2+ tank take
+-- yet, so no blocker search). When the first soldier joins, the commander
+-- does not plan its standoff again, "but it can nudge the same amount as
+-- soldiers do to get a better blocker if it wants". So: only the blocker
+-- search (pilltake_v2.sfb), at the commander's standoff now and up to 2
+-- degrees each side on the same ring, with its carried pills. attack.lua
+-- (M.blitz_cmdr_join_blocker) owns the gate, the once-only mark and the
+-- moved-spot test.
+-- Returns a job for M.cmdr_join_commit when the search found a blocker
+-- point, else nil and why (the plan stays as it is). One PT2_SFB line
+-- (print2) with why=commander_join res=<the search's why>.
+function M.cmdr_join_search(state, goal, info, world, pill, now)
+  local src = goal and goal._pt2 and goal._pt2.sfb_src
+  if not (src and src.best) then return nil, "no_plan" end
+  if src.blitz2 then return nil, "planned_blitz2" end
+  local b0 = src.best
+  if not (b0.safe and b0.deg and b0.radius) then return nil, "no_safe" end
+  local npb = math.min(info.carried_pills or 0, C.PPT_PILL_BLOCKERS_MAX or 2)
+  if npb <= 0 then return nil, "no_pills" end
+  local no_builder = (info.man_status == C.LGM_DEAD)
+  local a = { state = state, goal = goal, info = info, world = world, pill = pill, sscan = nil,
+              no_builder = no_builder, npb = npb, radius = src.radius, now = now }
+  local t0 = clock_us()
+  local inp = M.build_inp(state, goal, info, world, pill, no_builder, npb, src.radius, now)
+  if not inp then return nil, "no_inp" end
+  sfb_prep(inp, a)
+  if not inp.sfb_npb then return nil, "off" end
+  -- the standoff now: the plan's point on its ring, or (moved since the
+  -- plan) its own bearing and distance round A
+  local best = {}
+  for k, v in pairs(b0) do best[k] = v end
+  local sx, sy = goal.standoff_fx, goal.standoff_fy
+  if sx and sy and (math.abs(sx - (b0.cx or sx)) > 0.01 or math.abs(sy - (b0.cy or sy)) > 0.01) then
+    local dx, dy = sx - (inp.A.mx + 0.5), sy - (inp.A.my + 0.5)
+    local d = sqrt(dx * dx + dy * dy)
+    if d < 0.5 then return nil, "on_pill" end
+    best.deg, best.radius, best.cx, best.cy = math.deg(math.atan2(dx, -dy)) % 360, d, sx, sy
+  end
+  local res = { best = best, A = inp.A, inp = inp }
+  local r2, L = sfb_run(a, inp, res, "commander_join")
+  if r2 == res or not (r2 and r2.best and r2.best.safe) then return nil, (L and L.why) or "none" end
+  -- finish() must not search again
+  inp.sfb_npb = nil
+  return { a = a, inp = inp, res = r2, fin = r2.best, L = L, cost = clock_us() - t0 }
+end
+
+-- The job's plan becomes the take's plan (goal._pt2 and the rest, as a
+-- plan's finish() does). Returns the scan result for goal._shield_scan.
+function M.cmdr_join_commit(job)
+  return finish(job.a, job.inp, job.res, job.cost)
 end
 
 -- ── PT2_START_WHILE_BUILDING (E4): the hold point check ─────────────────

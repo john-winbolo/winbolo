@@ -643,7 +643,7 @@ do
     return n, bad
   end
   local n, bad = gated("attack.lua")
-  check("attack.lua: 12 calls, all gated", n == 12 and bad == 0, n .. "/" .. bad)
+  check("attack.lua: 13 calls, all gated", n == 13 and bad == 0, n .. "/" .. bad)
   n, bad = gated("init.lua")
   check("init.lua: 4 calls, all gated", n == 4 and bad == 0, n .. "/" .. bad)
 end
