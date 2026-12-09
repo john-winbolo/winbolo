@@ -3442,6 +3442,9 @@ function Brain.think(info)
     -- died (last_tick = death tick); after respawn it sits there firing at the
     -- empty tile. Wiping the track means ghosts rebuild from fresh sightings.
     state._tank_track = nil
+    -- PT2_DBL_CAN_WIN_FACTORS: the pool-6 factor cache is from the dead life
+    -- (review round 4, finding 17); the next pick rebuilds it.
+    state._p6_pf = nil
     -- Blank ALL dijkstra slates to all-INF while we're dead, so we don't respawn
     -- serving stale PRE-DEATH path costs. The normal respawn reroot only fires
     -- the tick AFTER respawn-detect, leaving the first live tick with death-

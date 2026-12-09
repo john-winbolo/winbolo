@@ -132,11 +132,36 @@ check("target #11 at raw 5000 looked at", gate(st, w, inf, 11) == true)
 st.goal = nil
 check("same pill, not the target: skipped", gate(st, w, inf, 11) == false)
 
-print("POOL6_PICK_WITH_FACTORS off = old raw gate")
+print("POOL6_PICK_WITH_FACTORS off and neutral factor 1.0 = old raw gate")
 st, w, inf = scene({ { id = 11, cost = 405 }, { id = 5, cost = 86 } })
 C.POOL6_PICK_WITH_FACTORS = false
+local nf0 = C.NEUTRAL_PILL_OWN_GROUND_FACTOR
+C.NEUTRAL_PILL_OWN_GROUND_FACTOR = 1.0
 check("pick factors off: #11 skipped (raw 243 >= 86)", gate(st, w, inf, 11) == false)
+
+print("round 4 finding 17: only NEUTRAL_PILL_OWN_GROUND_FACTOR on = factored gate")
+-- #11 raw 405 x 0.6 = 243; x neutral 0.75 = 182.25. #5 raw 200 (factor 1).
+C.NEUTRAL_PILL_OWN_GROUND_FACTOR = 1.0
+st, w, inf = scene({ { id = 11, cost = 405 }, { id = 5, cost = 200 } })
+check("neutral factor 1.0: raw 243 >= 200 -> skipped", gate(st, w, inf, 11) == false)
+C.NEUTRAL_PILL_OWN_GROUND_FACTOR = 0.75
+st, w, inf = scene({ { id = 11, cost = 405 }, { id = 5, cost = 200 } })
+check("neutral factor 0.75: 182.25 < 200 -> looked at (as the pick)", gate(st, w, inf, 11) == true)
+C.NEUTRAL_PILL_OWN_GROUND_FACTOR = nf0
 C.POOL6_PICK_WITH_FACTORS = true
+
+print("round 4 finding 17: factor written for every candidate, rebuilt each pick")
+st, w, inf = scene({ { id = 11, cost = 405 }, { id = 5, cost = 86 } })
+st.cost_cache["6:11"]._reject = "armour_too_low"
+st._p6_pf = { [11] = 1.0, [99] = 3.0 }   -- old opening-phase row, gone row
+st.pool_partial = { [6] = { candidates = {
+  { id = 11, mx = 100, my = 100, cost = 405, obj = w.pills[11] },
+  { id = 5,  mx = 140, my = 140, cost = 86,  obj = w.pills[5] },
+}, best_cost = 86, best_id = 5 } }
+G.repick_pool6_with_factors(st, inf)
+check("rejected #11: factor rewritten (0.225)", math.abs((st._p6_pf[11] or 0) - 0.225) < 1e-9, st._p6_pf[11])
+check("row not in the pick: dropped", st._p6_pf[99] == nil)
+check("rejected #11 not picked", st.pool_partial[6].best_id == 5)
 
 print("discounted last cost: the gate divides the old discount out")
 st, w, inf = scene({ { id = 11, cost = 405 * 0.6 }, { id = 5, cost = 86 } })
