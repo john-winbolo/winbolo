@@ -1325,6 +1325,18 @@ has happened since the round began; it is paid the differences by the sweep as
 its viewports cover the ground. A lobby or countdown joiner keeps the current
 map, which nothing has changed yet.
 
+**Building the blob also writes the copy, in one case.** The blob puts each
+pillbox on the square the slot holds for it, and `mapLoadCompressedMap` turns a
+wall, half-wall, river or deep sea under a pillbox on the map into road and
+takes the mine off a mined square. When the pillbox has left that square out of
+the slot's sight, the terrain there is real and the client loses it, while
+`mapCalcChecksum` treats the square as road on both ends, so the checksums
+agree. `serverSimGetCompressedMapFor` therefore writes the loader's result into
+the slot's copy for every such pillbox, so the copy says what the client holds
+after the load and the sweep sends the live terrain once the square is in view.
+A pillbox in a tank and a pillbox still on its square are left alone, and the
+copy is put back if no blob is produced.
+
 ## Adding a new server event
 
 A server event is anything authoritative the server decides happens
