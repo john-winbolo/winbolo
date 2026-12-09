@@ -7133,7 +7133,10 @@ M.SQUAD_BLITZ_WAIT_TIMEOUT  = 1500 -- ticks (~30s) hard backstop: a soldier hold
 M.SQUAD_BLITZ_PROGRESS_CHECK = 250  -- ticks (~5s): commander re-checks soldier approach this often in blitz_wait; if the closest still-coming soldier got closer since last check, the ready-timeout is extended by another PROGRESS_CHECK (keep waiting on a tank that's still closing; stop extending once it stalls). Also the size of the grace a near-deadline "where are you?" query (SQUAD_BLITZ_QUERY_LEAD) buys an unseen-but-closing soldier.
 M.SQUAD_BLITZ_BD_REFRESH_TICKS = 500  -- ticks (~10s): how often a COMMITTED, still-approaching soldier recomputes its broadcast walk distance (bd) as a FALLBACK signal. The commander measures visible soldiers' progress itself every tick from their live tank positions, so this slow, >=1-tile-quantized broadcast only matters when a soldier is out of the commander's perception ??? kept coarse to avoid /info spam. A direct commander query (bwq) force-refreshes it immediately when it's about to matter (see SQUAD_BLITZ_QUERY_LEAD).
 M.SQUAD_BLITZ_QUERY_LEAD = 50  -- ticks (~1s): when the blitz_wait GO timeout is this close to firing AND a still-pending soldier is out of the commander's sight (so it's relying on that soldier's coarse broadcast bd), the commander broadcasts a "where are you now?" query (bwq). The soldier answers by force-refreshing bd this tick; if the fresh answer shows it's still closing, the commander grants one more PROGRESS_CHECK window instead of giving up.
-M.SQUAD_BLITZ_CLASH_TILES = 2   -- two standoffs within this EUCLIDEAN distance (tiles) conflict; the commander makes the nearer/junior soldier repick so spots stay >= this far apart
+-- Andrew Dec 8 2026: 1.5 tiles (was 2; g06 session 2 bot1 t=23953: its
+-- spots north of pill #5 were 0.65, 1.29 and 1.93 tiles from the commander's,
+-- so the re-pick went south into enemy ground).  MAST keeps 2.
+M.SQUAD_BLITZ_CLASH_TILES = 1.5 -- two standoffs within this EUCLIDEAN distance (tiles) conflict; the commander makes the nearer/junior soldier repick so spots stay >= this far apart
 M.SQUAD_BLITZ_PREEMPT_TANK_TILES = 10  -- a committed blitz only yields to attack_tank when the hostile tank is within this many tiles of us (close enough to actually threaten); farther tanks don't break the blitz
 M.BLITZ_MIN_SUICIDERS = 0  -- at GO the commander designates random SOLDIERS as temporary pill_suiciders until at least this many members of the blitz are suiciders, counting those already suiciders by token or slate (and counting the commander itself); never a bot that already is one, and the commander designates ITSELF only when the soldiers cannot cover the minimum. 0 = never designate = today's behaviour. DEFAULT ONLY: a per-bot "blitzsuiciders=N" BRAIN_INIT_ARG token replaces it, so read squad.blitz_min_suiciders()
 M.BLITZ_SUICIDER_MAX_TICKS = 1600  -- ticks (~32s) hard backstop on a blitz-designated suicider: 2 x SQUAD_BLITZ_READY_TIMEOUT (550) plus a ~500-tick charge window. The designation normally ends when the blitz does (pill dead/taken, take abandoned, commander gone, death); this is the "nothing ever told us" floor so a bot can't stay a suicider for the rest of the game
@@ -11625,6 +11628,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 spaced 2 tiles from
   -- a human or ally (HUMAN_DECOY_MIN_TILES comment).
   HUMAN_DECOY_MIN_TILES             = 2,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 kept blitz spots 2
+  -- tiles apart (SQUAD_BLITZ_CLASH_TILES comment).
+  SQUAD_BLITZ_CLASH_TILES           = 2,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,
