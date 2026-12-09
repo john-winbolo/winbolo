@@ -8593,6 +8593,7 @@ local function update_attack_substate_body(goal, state, world, info)
         -- PT2_AFTER_SCAN_SPLIT: a new plan starts a new v2 run
         goal._pt2_split = nil
         goal._pt2_v1_need = nil
+        goal._pt2_sfb_off = nil
       else
         if BRAIN_DEBUG_MODE and not goal._plan_logged then
           print(string.format(TAG .. " PLAN: no candidates for pill@(%d,%d), falling back", pmx, pmy))

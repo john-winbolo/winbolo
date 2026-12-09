@@ -692,6 +692,21 @@ local function sfb_prep(inp, a)
   inp.num_pill_blockers, inp.carried_pills = 0, 0
   inp.favor_blocker_place = false
 end
+-- Review round 4 (finding 10), Andrew 2026-12-08 "Yes it should do it
+-- without the blocker": when no point is safe with no carried pill, the
+-- blocker search has nothing to start from (sfb why=no_safe). That means
+-- no blocker search, not no take: the take's evaluate runs again as with
+-- the knob off (the carried pills in, no sfb_prep).
+local function sfb_no_safe(inp, res)
+  if not (inp and inp.sfb_npb) then return false end
+  local b = res and res.best
+  return not (b and b.safe)
+end
+local function sfb_fallback_log(a, inp)
+  if not _G._PRINT2_ENABLED then return end
+  print2(string.format("PT2_SFB t=%s p=%s A=(%d,%d) carried=%d why=no_safe fallback=knob_off",
+    tostring(a.now), tostring(a.info and a.info.player_number), inp.A.mx, inp.A.my, inp.sfb_carried or 0))
+end
 -- the search and its PT2_SFB line; src: the first square of the travel
 -- path to the first point (cpf slate trace, log only) and the tank square
 local function sfb_run(a, inp, res)
@@ -717,6 +732,10 @@ local function sfb_run(a, inp, res)
       math.floor((inp.tank_wy or 0) / 256), inp.sfb_carried or 0, table.concat(L.tried, " "),
       f2(L.pick), L.blk and string.format("(%d,%d)", L.blk.mx, L.blk.my) or "none", tostring(L.why), src))
   end
+  -- Review round 4 (finding 10, log nit): the carried counts back in, so
+  -- the PT2_CMP and PT2_DRIVE lines print what the tank carries (after
+  -- sfb_run nothing reads them but the logs)
+  inp.num_pill_blockers, inp.carried_pills = inp.sfb_npb, inp.sfb_carried
   -- PT2_SFB_PATH (log only, with PT2_RANK_DUMP on): the Dijkstra path from
   -- the tank to the standoff square and to the same ring's square at the
   -- tank's bearing, each square as x,y:cumulative cost:A's danger there
@@ -1529,7 +1548,15 @@ function M.after_scan(a)
     if not i then return nil, nil end
     sfb_prep(i, a)
     if viz_on then i.keep_all = true end
-    return i, V2.evaluate_group(i)
+    local r = V2.evaluate_group(i)
+    if sfb_no_safe(i, r) then
+      sfb_fallback_log(a, i)
+      i = M.build_inp(a.state, a.goal, a.info, a.world, a.pill, a.no_builder, a.npb, a.radius, a.now)
+      if not i then return nil, nil end
+      if viz_on then i.keep_all = true end
+      r = V2.evaluate_group(i)
+    end
+    return i, r
   end)
   if not ok then
     local msg = tostring(inp)
@@ -1847,7 +1874,7 @@ local function run_part(sp, a)
       if i and BRAIN_DEBUG_MODE and PV.any_on() and (C.PT2_SPLIT_FULL_VIZ or not C.PT2_SLICE_BY_TIME) then
         i.keep_all = true
       end
-      sfb_prep(i, a)
+      if not sp.sfb_off then sfb_prep(i, a) end
       if i then sp.g, sp.snap = V2.group_begin(i), snap_pills(i) end
       sp.inp, sp.a = i or false, a
       return not i
@@ -1917,7 +1944,10 @@ function M.split_step(sp, a, key)
     -- the plan tick: v1 only (with PT2_V2_FIRST, nothing: v1_later, v1's
     -- scan runs only if v2 has no plan of its own)
     goal._pt2_split = { key = key, t0 = now, target_id = goal.target_id, owner = a.pill.owner,
-                        sscan = a.sscan, v1_later = a.v1_later or nil, n = 0, ms = {}, us = 0, kills = {}, n_kill = 0, work = 0 }
+                        sscan = a.sscan, v1_later = a.v1_later or nil, n = 0, ms = {}, us = 0, kills = {}, n_kill = 0, work = 0,
+                        -- finding 10: a run that fell back to the knob-off evaluate
+                        -- stays so over its drops (cleared with a new plan)
+                        sfb_off = (goal._pt2_sfb_off ~= nil and goal._pt2_sfb_off == goal.target_id) or nil }
     return nil, false
   end
   local tries = C.SHIELD_SCAN_BLACKLIST_TRIES or 2
@@ -2024,6 +2054,17 @@ function M.split_step(sp, a, key)
     if not done then return nil, false end
     sp.done = true
   end
+  -- Review round 4 (finding 10): no safe point with no carried pill: the
+  -- run starts again as with the knob off (sfb_no_safe). It goes on from
+  -- part 0 next tick; its time and drop rules are those of any run.
+  if not sp.sfb_off and sfb_no_safe(sp.inp, sp.g and sp.g.res) then
+    sfb_fallback_log(sp.a, sp.inp)
+    if sp.g then V2.group_abort(sp.g) end
+    goal._pt2_sfb_off = goal.target_id
+    sp.sfb_off = true
+    sp.n, sp.done, sp.g, sp.inp, sp.snap, sp.save, sp.work = 0, nil, nil, nil, nil, nil, 0
+    return nil, false
+  end
   -- PT2_SLICE_BY_TIME: finish is a part of its own. It runs only with its
   -- estimate (est_fin_ms, the running mean of its real us) plus
   -- PT2_SLICE_MIN_FREE_MS free to the "split" deadline; else the run
@@ -2082,6 +2123,7 @@ end
 -- attack.lua: the plan is set (goal._shield_scan), the run is over.
 function M.split_done(goal)
   goal._pt2_split = nil
+  goal._pt2_sfb_off = nil
 end
 
 -- ── HOLD chains ──────────────────────────────────────────────────────────

@@ -4214,6 +4214,23 @@ end
 -- Returns res (or a copy with the new best) and the log facts
 -- { std_deg, std_cx, std_cy, tb, tried, pick, blk, why }.
 local SFB_OFFS = { 1, 2 }
+local SFB_MAX_DEG = SFB_OFFS[#SFB_OFFS]
+-- Review round 4 (finding 10): the aim nudge (eval_point, nudge = true)
+-- moves the point toward A's centre, so its bearing round A stays the
+-- ring's but for the rounding to a world unit. The guard keeps the point
+-- within SFB_MAX_DEG of the pick (deg0) all the same, with that rounding
+-- (1 wu at the point's distance) as the only slack. pc*: A's centre, p*:
+-- the point, both in world units.
+local function sfb_nudge_ok(pcx, pcy, px, py, deg0)
+  local dx, dy = px - pcx, py - pcy
+  local d = sqrt(dx * dx + dy * dy)
+  if d < 1 then return false end
+  local b = math.deg(bearing(dx, dy)) % 360
+  local off = math.abs(((b - deg0 + 180) % 360) - 180)
+  return off <= SFB_MAX_DEG + math.deg(1 / d) + 1e-9
+end
+M._sfb_nudge_ok = sfb_nudge_ok
+M._SFB_MAX_DEG = SFB_MAX_DEG
 local function sfb_pill(plan)
   for _, q in ipairs(plan or {}) do if q.kind == "pill" then return q end end
   return nil
@@ -4289,6 +4306,9 @@ function M.sfb(inp, res, now)
         why = "banned"
       else
         local rec, w = eval_point(ctx, floor(cx * 256), floor(cy * 256), nil, nil, true, false)
+        if rec and rec.nudge_wu > 0 and not sfb_nudge_ok(pcx * 256, pcy * 256, rec.px, rec.py, b.deg) then
+          rec, w = nil, "nudge_deg"
+        end
         if not rec then
           why = w or "point"
         else
