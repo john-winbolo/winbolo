@@ -1609,8 +1609,11 @@ function M.bp_row_formula(row)
       or string.format("Fires only if score >= BUILDER_POOL_MIN_SCORE(%d) and no"
                        .. " gate rejects.", MIN),
     row.trees_need or 0, row.f_trees or 0, row.f_reserve or 0,
-    row.r_drop and string.format(" (base TREE_RESERVE %d dropped: dead pill,"
-                                 .. " BUILDER_DEAD_REBUILD_NO_BASE_RESERVE)", row.r_drop) or "",
+    row.r_drop and (row.r_drop_all
+      and string.format(" (tree reserve %d dropped: pill repair,"
+                        .. " BUILDER_PILL_REPAIR_NO_TREE_RESERVE)", row.r_drop)
+      or string.format(" (base TREE_RESERVE %d dropped: dead pill,"
+                       .. " BUILDER_DEAD_REBUILD_NO_BASE_RESERVE)", row.r_drop)) or "",
     row.leash or C.BUILDER_POOL_LEASH or 8, row.dist and fmt_ld(row.dist) or "-1", fd,
     reject and (" REJECTED: " .. reject) or " ACCEPTED.")
   local segs
@@ -3178,6 +3181,7 @@ M.C_NAMES = {
   "BLITZ_CANCEL_CLEARS_ACCEPT",     -- 2026-12-08 Andrew
   "PT2_TIE_TANK_ANGLE",             -- 2026-12-08 Andrew
   "BUILDER_DEAD_REBUILD_NO_BASE_RESERVE",
+  "BUILDER_PILL_REPAIR_NO_TREE_RESERVE",  -- 2026-12-08 Andrew
   "BUILDER_ENEMY_BOT_KEEPOUT_TILES",
   "BUILDER_ENEMY_HUMAN_KEEPOUT_TILES",
   "BUILDER_ENEMY_TANK_KEEPOUT",

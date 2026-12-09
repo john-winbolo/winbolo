@@ -2042,7 +2042,21 @@ function M.gate_row(state, world, info, now, row, ctx)
     r_drop = math.min(ctx.r_base, reserve)
     reserve = reserve - r_drop
   end
+  -- C.BUILDER_PILL_REPAIR_NO_TREE_RESERVE: a job that restores one of our
+  -- pills (rebuild or top-up of a friendly/allied pill) is what the tree
+  -- reserve keeps wood FOR, so no part of the reserve may refuse it. The
+  -- row still needs its own trees_need (have >= need).
+  local r_all = false
+  if C.BUILDER_PILL_REPAIR_NO_TREE_RESERVE
+     and (row.type == "rebuild" or row.type == "topup")
+     and (row.own == "friendly" or row.own == "allied")
+     and reserve > 0 then
+    r_drop = r_drop + reserve
+    reserve = 0
+    r_all = true
+  end
   row.r_drop = r_drop > 0 and r_drop or nil
+  row.r_drop_all = r_all or nil
   if not reject then
     local have = info.trees or 0
     local need = row.trees_need or 0
