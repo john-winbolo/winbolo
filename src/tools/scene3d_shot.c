@@ -1491,6 +1491,10 @@ typedef struct Options {
   bool        allLive;    /* no remembered ground */
   float       time;       /* the frame's clock, seconds */
   uint32_t    quality;    /* SCENE3D_QUALITY_*; 0 leaves it to the drawer */
+  /* --quality-before: the qualities a still is drawn at first, in turn, by
+   * the same view, before the one asked for. */
+  uint32_t    qualityBefore[4];
+  int         qualityBeforeCount;
   /* The values the picture is drawn with: the quality's, with --detail's
      changes when it was given, when the frame carries them itself. */
   Scene3dDetail detail;
@@ -1784,6 +1788,8 @@ static int usage(void) {
           "       what the map has there, as --scene pills does, and not\n"
           "       as grass\n"
           "       --quality low|medium|high|ultra; --frames N times N frames;\n"
+          "       --quality-before q[,q...] draws a still first at each of\n"
+          "       those qualities (up to four) with the same view;\n"
           "       --wind-frames N draws the still N times more, the clock\n"
           "       moving on by --step each time and nothing else, to\n"
           "       out-000.png and on, to watch the wind and the water\n"
@@ -2472,6 +2478,22 @@ static bool parseOptions(int argc, char **argv, Options *o) {
                    : strcmp(value, "high") == 0   ? SCENE3D_QUALITY_HIGH
                    : strcmp(value, "ultra") == 0  ? SCENE3D_QUALITY_ULTRA
                                                   : SCENE3D_QUALITY_DEFAULT;
+    } else if (strcmp(arg, "--quality-before") == 0) {
+      /* low, medium, high or ultra, up to four, comma separated. */
+      o->qualityBeforeCount = 0;
+      for (const char *q = value; *q != '\0' && o->qualityBeforeCount < 4;) {
+        char name[8] = {0};
+        size_t n = strcspn(q, ",");
+        memcpy(name, q, n < sizeof name - 1 ? n : sizeof name - 1);
+        o->qualityBefore[o->qualityBeforeCount++] =
+            strcmp(name, "low") == 0      ? SCENE3D_QUALITY_LOW
+            : strcmp(name, "medium") == 0 ? SCENE3D_QUALITY_MEDIUM
+            : strcmp(name, "high") == 0   ? SCENE3D_QUALITY_HIGH
+            : strcmp(name, "ultra") == 0  ? SCENE3D_QUALITY_ULTRA
+                                          : SCENE3D_QUALITY_DEFAULT;
+        q += n;
+        if (*q == ',') q++;
+      }
     } else if (strcmp(arg, "--flags") == 0) {
       shotNoLonger(arg);
     } else if (strcmp(arg, "--play") == 0) {
@@ -5806,6 +5828,16 @@ static void shotViewPrintStats(ShotView *sv, const Options *o) {
 static bool shotViewStill(ShotView *sv, const Options *o,
                           const Scene3dViewParts *parts, const ShotMap *map,
                           uint8_t *rgbaOut) {
+  /* --quality-before: the picture drawn first at those qualities, then at
+   * the one asked for, as a player changing it would. */
+  for (int i = 0; i < o->qualityBeforeCount; i++) {
+    scene3dViewSetQuality(sv->view, shotViewQuality(o->qualityBefore[i]));
+    if (shotViewSettle(sv, parts) == NULL) return false;
+  }
+  if (o->qualityBeforeCount > 0) {
+    scene3dViewSetQuality(sv->view, shotViewQuality(o->quality));
+    if (o->detailGiven) scene3dViewSetDetail(sv->view, &o->detail);
+  }
   SDL_Texture *tex = shotViewSettle(sv, parts);
   bool ok = tex != NULL;
   if (ok && o->frames > 0) {

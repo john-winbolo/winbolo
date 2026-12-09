@@ -812,6 +812,9 @@ struct Scene3dGpuTarget {
    * frame wants them. */
   SDL_GPUTexture *sightSoft[2];
   SDL_GPUTexture *focusSoft[2];
+  /* Which of those its frames' detail values last needed
+   * (scene3dDetailTargetNeeds): the rest is let go of when that changes. */
+  uint32_t        needs;
 };
 
 static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
@@ -3733,6 +3736,53 @@ static void scene3dFloodBinding(const Scene3dGpu *gpu,
   binding->sampler = gpu->samplerNearest;
 }
 
+/* Lets go of the images of a target that frames drawn with the detail values
+ * in use no longer draw into, once, when what they need changes: a drop from
+ * ultra quality gives back the distances and the blurs' images. They are
+ * made again the first time a frame wants them. A frame already handed over
+ * keeps what it reads until the GPU is done with it. */
+static void scene3dTargetKeepNeeded(Scene3dGpu *gpu, Scene3dGpuTarget *target,
+                                    uint32_t needs) {
+  if (needs == target->needs) {
+    return;
+  }
+  target->needs = needs;
+  if (!(needs & SCENE3D_NEEDS_SOLID)) {
+    scene3dVramReleaseTexture(gpu->device, target->solid);
+    target->solid = NULL;
+  }
+  if (!(needs & SCENE3D_NEEDS_DISTANCE)) {
+    scene3dVramReleaseTexture(gpu->device, target->distance);
+    scene3dVramReleaseTexture(gpu->device, target->msaaDistance);
+    target->distance = NULL;
+    target->msaaDistance = NULL;
+  }
+  if (!(needs & SCENE3D_NEEDS_BLURS)) {
+    for (int i = 0; i < 2; i++) {
+      scene3dVramReleaseTexture(gpu->device, target->sightSoft[i]);
+      scene3dVramReleaseTexture(gpu->device, target->focusSoft[i]);
+      target->sightSoft[i] = NULL;
+      target->focusSoft[i] = NULL;
+    }
+  }
+}
+
+/* Lets go of the shadow maps the detail values in use do not draw into, once
+ * the one they do is there (until then a frame may fall back on another), or
+ * of all of them with shadows off. */
+static void scene3dShadowMapsKeepNeeded(Scene3dGpu *gpu, int shadows) {
+  int keep = scene3dDetailShadowMap(shadows);
+  if (keep >= 0 && gpu->shadowMaps[keep] == NULL) {
+    return;
+  }
+  for (int i = 0; i < SCENE3D_SHADOW_SIZES; i++) {
+    if (i != keep && gpu->shadowMaps[i] != NULL) {
+      scene3dVramReleaseTexture(gpu->device, gpu->shadowMaps[i]);
+      gpu->shadowMaps[i] = NULL;
+    }
+  }
+}
+
 bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                           const Scene3dGpuFrame *frame) {
   if (gpu == NULL || target == NULL || frame == NULL || gpu->cmd != NULL) {
@@ -3793,6 +3843,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   /* With the full effects, whose puffs are soft, the solid picture is a pass
    * of its own (softPass), and the image its distances are kept in is made
    * the first time. */
+  scene3dTargetKeepNeeded(gpu, target, scene3dDetailTargetNeeds(detail));
   gpu->softOn = false;
   gpu->softPass = detail->effects >= SCENE3D_EFFECTS_FULL && gpu->finish;
   if (gpu->softPass && target->solid == NULL) {
@@ -4449,6 +4500,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       scene3dShadowBegin(gpu, strength, centre, radius);
     }
   }
+  scene3dShadowMapsKeepNeeded(gpu, detail->shadows);
   return true;
 }
 
