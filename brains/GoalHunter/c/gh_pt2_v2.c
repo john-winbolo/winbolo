@@ -1105,7 +1105,7 @@ struct St {
     int    fbp_on; double carried_pills;
     int    qsf;                    /* PT2_QUICK_SIDE_FIRST */
     int    mtie, has_tank; double tank_wx, tank_wy;   /* PT2_MIRROR_SAFE_TIE */
-    int    tta;                    /* PT2_TIE_TANK_ANGLE */
+    int    tta;                    /* PT2_TIE_TANK_ANGLE; inp.tie_tank_angle is false on a take that is no blitz (pt2_attack.build_inp) */
     int    has_prev; double prev_px, prev_py;          /* the last plan's point */
     /* PT2_QUICK_SIDE_FIRST: the lowest score per M.qsf_key over the rings
      * (qsf_floor), and the floor of the compare now (has_cmpf) */

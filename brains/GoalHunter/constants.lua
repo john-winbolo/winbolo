@@ -1391,6 +1391,10 @@ M.PT2_FAVOR_BLOCKER_PLACE = true
 -- none = no blocker pill for this take, the first point stays.
 -- pilltake_v2.sfb, pt2_attack.lua. Log: PT2_SFB. Off (MAST, KEEL) = the
 -- pill drop planned at every ring point, as before.
+-- Blitz takes only (Andrew 2026-12-08: "I had actually meant ONLY for
+-- blitz, I did not intend anything to touch the solo takes v2"): a take of
+-- 2+ tanks (attack.lua blitz_2plus, pt2_attack.is_blitz2). Any other take
+-- runs as with this knob off.
 M.PT2_STANDOFF_FIRST_BLOCKER = true  -- Andrew 2026-12-08
 -- PT2_TIE_TANK_ANGLE (Andrew 2026-12-08, HELM): "All standoff points are
 -- considered, but a scoring should pick the one closest to the tank's
@@ -1400,6 +1404,10 @@ M.PT2_STANDOFF_FIRST_BLOCKER = true  -- Andrew 2026-12-08
 -- nearer the tank's bearing from that pill wins, before the ring radius
 -- (PT2_FARTHEST_RING) and every later key. M.better, gh_pt2_v2.c better().
 -- Off (MAST, KEEL) = the old order (radius first).
+-- Blitz takes only (Andrew 2026-12-08, as PT2_STANDOFF_FIRST_BLOCKER):
+-- pt2_attack.build_inp sets inp.tie_tank_angle false on any take that is
+-- not a blitz of 2+ tanks, so Lua and C (gh_pt2_v2.c reads the inp) both
+-- rank such a take in the old order.
 M.PT2_TIE_TANK_ANGLE = true  -- Andrew 2026-12-08
 -- PT2_START_WHILE_BUILDING (Nov 23, Andrew's yes, E4): v2 and its caller.
 -- The take may start while the builder still builds the planned walls when
