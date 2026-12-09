@@ -123,6 +123,7 @@ void screenLgmAddItem(screenLgm *value, BYTE mx, BYTE my, BYTE px, BYTE py, BYTE
   q->wy = wy;
   q->frame = frame;
   q->slot = 0;
+  q->own = FALSE;
   q->next = (*value);
   (*value) = q;
 }
@@ -212,6 +213,42 @@ void screenLgmSetLastSlot(screenLgm *value, BYTE slot) {
   if (NonEmpty(*value)) {
     (*value)->slot = slot;
   }
+}
+
+/*********************************************************
+*NAME:          screenLgmSetLastOwn
+*PURPOSE:
+*  Marks the builder added last (the head of the list) as
+*  this player's own. See screenlgm.h.
+*
+*ARGUMENTS:
+*  value - Pointer to the screenLgm data structure
+*********************************************************/
+void screenLgmSetLastOwn(screenLgm *value) {
+  if (NonEmpty(*value)) {
+    (*value)->own = TRUE;
+  }
+}
+
+/*********************************************************
+*NAME:          screenLgmIsOwn
+*PURPOSE:
+*  Returns whether a builder is this player's own, FALSE
+*  for an item number off the list.
+*
+*ARGUMENTS:
+*  value   - Pointer to the screenLgm data structure
+*  itemNum - The item number to get
+*********************************************************/
+BYTE screenLgmIsOwn(const screenLgm *value, BYTE itemNum) {
+  BYTE count = 1;  /* Looping variable */
+  screenLgm q = *value;
+
+  while (count < itemNum && NonEmpty(q)) {
+    count++;
+    q = ScreenLgmsTail(q);
+  }
+  return (q != NULL && count == itemNum) ? q->own : FALSE;
 }
 
 /*********************************************************

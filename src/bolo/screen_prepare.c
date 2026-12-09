@@ -149,6 +149,7 @@ void screenLgmPrepare(ClientSim *cs, screenLgm *value, BYTE leftPos, BYTE rightP
   if (lgmOnScreen(&MY_LGM(cs), leftPos, rightPos, top, bottom) == TRUE) {
     lgmGetScreenCoords(&MY_LGM(cs), leftPos, top, &mx, &my, &px, &py, &frame);
     screenLgmAddItem(value, mx, my, px ,py, frame, (BYTE) (px << TANK_SHIFT_RIGHT2), (BYTE) (py << TANK_SHIFT_RIGHT2));
+    screenLgmSetLastOwn(value);
   }
   playersMakeScreenLgm(cs, &clientSimGetGameSim(cs)->plyrs, value, leftPos, rightPos, top, bottom);
 }

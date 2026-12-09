@@ -3599,7 +3599,8 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   viewSmoothPlacements(v, total, dt, still);
   const Scene3dPlacement *self = NULL;
   for (int i = 0; i < total; i++) {
-    if (v->placements[i].flags & SCENE3D_ENT_SELF) {
+    if ((v->placements[i].flags & SCENE3D_ENT_SELF) &&
+        viewKindIsTank(v->placements[i].kind)) {
       self = &v->placements[i];
       break;
     }
@@ -3824,6 +3825,27 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       if (p->kind == SCENE3D_MODEL_EXPLOSION ||
           (p->flags & SCENE3D_ENT_EFFECT)) {
         draw.flags |= SCENE3D_DRAW_NO_SHADOW;
+      }
+      /* The boarding a builder works inside hides him as a wall does. */
+      if (p->kind == SCENE3D_MODEL_SCAFFOLD) {
+        draw.flags |= SCENE3D_DRAW_WALL;
+      }
+      /* The trees are cut away where they hide a tank or a builder, the
+       * ones the entity builder clears them for. */
+      if (!(p->flags & SCENE3D_ENT_EFFECT)) {
+        if (p->kind == SCENE3D_MODEL_TANK ||
+            p->kind == SCENE3D_MODEL_TANK_BOAT) {
+          draw.cut = (p->flags & SCENE3D_ENT_ENEMY)  ? SCENE3D_CUT_ENEMY
+                     : (p->flags & SCENE3D_ENT_ALLY) ? SCENE3D_CUT_ALLY
+                                                     : SCENE3D_CUT_SELF;
+        } else if (p->kind == SCENE3D_MODEL_BUILDER ||
+                   p->kind == SCENE3D_MODEL_BUILDER_CHUTE) {
+          /* The player's own builder yellow like his tank, and every
+           * other builder white, an ally's or an enemy's alike: the 2D
+           * view does not show whose a builder is either. */
+          draw.cut = (p->flags & SCENE3D_ENT_SELF) ? SCENE3D_CUT_SELF
+                                                   : SCENE3D_CUT_BUILDER;
+        }
       }
       scene3dGpuFrameDraw(v->gpu, &draw);
       v->statModels++;

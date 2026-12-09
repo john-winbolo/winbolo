@@ -77,6 +77,7 @@ SHADERS = [
     ("scene3d_bloom.frag.hlsl", "frag", "ps_6_0", "kScene3dBloomFrag"),
     ("scene3d_final.frag.hlsl", "frag", "ps_6_0", "kScene3dFinalFrag"),
     ("scene3d_contact.frag.hlsl", "frag", "ps_6_0", "kScene3dContactFrag"),
+    ("scene3d_outline.frag.hlsl", "frag", "ps_6_0", "kScene3dOutlineFrag"),
     # The scene's fragment shader again, also writing the distance into a
     # second image, for ultra quality's pipelines (scene3d_gpu.c).
     ("scene3d.frag.hlsl", "frag", "ps_6_0", "kScene3dFragDistance",

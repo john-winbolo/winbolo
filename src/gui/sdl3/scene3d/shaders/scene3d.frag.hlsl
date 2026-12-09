@@ -37,13 +37,18 @@
  * last pass folds it back; a frame drawn straight to the picture loses it at
  * white.
  *
- * Trees (leaves, leaves from far off and a forest's middle) are thinned
- * round the places uFadeAt names, where tanks and builders stand: the solid
- * picture leaves out every pixel of a tree that is thinned at all, and the
- * drawer draws those pixels again once the picture is done, see-through,
- * the nearest of them alone (uFade.y). How thinned a pixel is comes from
- * where it is and nothing else, so a tree needs nothing in its vertices for
- * it.
+ * Trees (leaves, leaves from far off and a forest's middle) are cut away
+ * where they hide a tank or a builder at the places uFadeAt names: the solid
+ * picture leaves out every pixel of a tree that could stand between the eye
+ * and one (cutAt), and the drawer draws those pixels again once the picture
+ * is done: solid where the cut mask holds no tank's silhouette, and inside
+ * one see-through, the nearest of them alone (uFade.y). Where a pixel is
+ * cut comes from where it is and nothing else, so a tree needs nothing in
+ * its vertices for it.
+ *
+ * Walls and the ground that hide one are marked in the cut mask too
+ * (uFade.y -5, wallAt), and once the sky is drawn the tank or the builder is
+ * drawn again there, through them, as much as through a cut tree (-6).
  *
  * A draw of ground built with every square live (SCENE3D_DRAW_LIT) is
  * coloured here as the ground builder would have coloured remembered ground,
@@ -153,13 +158,17 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             0 leaves them out, 1 draws them alone,
                             see-through, and leaves out everything else, 2
                             (into the shadow map) leaves out those more than
-                            a fifth thinned; z: how much of a tree shows where
-                            it is thinned all the way; w: how far past its
-                            reach the thinning dies away */
-  float4   uFadeAt[16];  /* x and z: where a tank or a builder stands, in
-                            world space; w: how far round it trees are
-                            thinned all the way; the first one's y: how much
-                            of its colour a tree thinned all the way loses */
+                            a fifth thinned. With the cut mask (uSolid holds
+                            it then, CUT_* below): -1 draws them solid where
+                            the mask has no tank, -2 see-through where it
+                            has one, -3 writes a tank's silhouette into the
+                            mask, z its colour, -4 writes where they are
+                            into it. z: how much of a tree shows where it is
+                            thinned all the way; w: how far past its reach
+                            the thinning dies away (in the shadow map) */
+  float4   uFadeAt[16];  /* xyz: where a tank or a builder stands, in
+                            world space, at its middle's height; w: how far
+                            round it trees are thinned all the way */
   float4   uFoam;        /* rgb: what multiplies white water's colour, white
                             unless a skin gives another */
   float4   uGroundLayer[5]; /* for each of painted ground's surfaces, four
@@ -472,6 +481,62 @@ float3 markSquares(float3 rgb, float3 at, float2 across, float hatch,
     rgb = lerp(rgb, float3(SCENE3D_PAL_MINE_CROSS) / 255.0, 0.85 * edge);
   }
   return rgb;
+}
+
+/* How much of its colour a tree thinned all the way loses. */
+#define THIN_GREY 1.0
+/* The trees that may stand between the eye and a tank: those within its
+ * reach (uFadeAt[i].w) and CUT_MARGIN more of the line from its middle
+ * towards the eye, as far as CUT_RISE above its middle, where no tree's top
+ * reaches, and no further than CUT_LONGEST squares along it. scene3d_gpu.c
+ * picks the draws to leave out of the solid picture by the same rule
+ * (scene3dThinsTrees). */
+#define CUT_MARGIN  0.25
+#define CUT_RISE    3.0
+#define CUT_LONGEST 8.0
+
+/* A surface in front of a tank or a builder hides it only where it stands
+ * higher than CUT_WALL_FOOT below its middle: the ground it stands on does
+ * not. */
+#define CUT_WALL_FOOT 0.05
+
+/* How far point p is from the line that runs from a tank or a builder at
+ * `at` towards the eye, as far as a tree could hide it from there. */
+float cutAway(float3 p, float3 at) {
+  float3 toEye = uCameraPos.xyz - at;
+  float most = length(toEye);
+  if (most < 1e-4) {
+    return length(p - at);
+  }
+  float3 way = toEye / most;
+  most = min(most, min(CUT_LONGEST, CUT_RISE / max(way.y, 0.05)));
+  float along = clamp(dot(p - at, way), 0.0, most);
+  return length(p - (at + way * along));
+}
+
+/* 1 where a tree's pixel at p may stand between the eye and a place
+ * uFadeAt names, 0 elsewhere. */
+float cutAt(float3 p) {
+  int count = int(uFade.x + 0.5);
+  for (int i = 0; i < count && i < 16; i++) {
+    if (cutAway(p, uFadeAt[i].xyz) < uFadeAt[i].w + CUT_MARGIN) {
+      return 1.0;
+    }
+  }
+  return 0.0;
+}
+
+/* 1 where a pixel of a wall or the ground at p may stand between the eye
+ * and a place uFadeAt names, high enough to hide it, 0 elsewhere. */
+float wallAt(float3 p) {
+  int count = int(uFade.x + 0.5);
+  for (int i = 0; i < count && i < 16; i++) {
+    if (p.y > uFadeAt[i].y - CUT_WALL_FOOT &&
+        cutAway(p, uFadeAt[i].xyz) < uFadeAt[i].w + CUT_MARGIN) {
+      return 1.0;
+    }
+  }
+  return 0.0;
 }
 
 /* How thinned a tree is at a point on the ground's plane: 1 within the reach
@@ -3155,16 +3220,63 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
    * is held to what a corner can have. */
   input.colour = saturate(input.colour);
 
-  /* A tree's pixel thinned round a tank or a builder, as uFade.y says. */
+  /* A tree's pixel thinned round a tank or a builder, as uFade.y says: in
+   * the shadow map round where it stands, in the picture along the line
+   * from it to the eye. */
   float thin = 0.0;
   if (uFade.x > 0.5 && input.tag.x > -0.5) {
     float named = floor(input.tag.x + 0.5);
     if ((named > 8.5 && named < 9.5) || (named > 12.5 && named < 13.5) ||
         (named > 14.5 && named < 15.5)) {
-      thin = thinnedAt(input.worldPos.xz);
+      thin = uFade.y > 1.5 ? thinnedAt(input.worldPos.xz)
+                           : cutAt(input.worldPos);
     }
   }
-  if (uFade.y < 0.5) {
+  /* What a pass into the cut mask writes, once the pixel has passed the
+   * same tests of its image's alpha as the solid picture's: a pixel the
+   * picture leaves out writes nothing there either. */
+  bool toMask = false;
+  float4 maskOut = float4(0.0, 0.0, 0.0, 0.0);
+  if (uFade.y < -4.5) {
+    if (uFade.y > -5.5) {
+      /* Into the cut mask: a pixel of a wall or the ground, never of a tree
+       * or the small things on the ground, in front of a silhouette. */
+      float named = input.tag.x > -0.5 ? floor(input.tag.x + 0.5) : -1.0;
+      if ((named > 8.5 && named < 9.5) || (named > 12.5 && named < 13.5) ||
+          named > 14.5 || wallAt(input.worldPos) <= 0.0) {
+        discard;
+      }
+      toMask = true;
+      maskOut = float4(0.0, 1.0, 0.0, 1.0);
+    } else {
+      /* A tank or a builder drawn again where a wall hides it. */
+      float4 cut = uSolid.Load(int3(int2(input.pixelPos.xy), 0));
+      if (cut.r < 0.5 || cut.a < 0.5) {
+        discard;
+      }
+      thin = 0.0;
+    }
+  } else if (uFade.y < -2.5) {
+    /* The cut mask: r a tank's or a builder's silhouette, g a cut tree's or
+     * a wall's pixel in front of it, b which colour its line is, and a 1
+     * where that pixel in front is a wall's. */
+    toMask = true;
+    if (uFade.y > -3.5) {
+      maskOut = float4(1.0, 0.0, uFade.z, 0.0);
+    } else {
+      if (thin <= 0.0) {
+        discard;
+      }
+      maskOut = float4(0.0, 1.0, 0.0, 0.0);
+    }
+  } else if (uFade.y < -0.5) {
+    bool tank = uSolid.Load(int3(int2(input.pixelPos.xy), 0)).r > 0.5;
+    if (thin <= 0.0 || tank != (uFade.y < -1.5)) {
+      discard;
+    }
+    /* Solid outside a silhouette, see-through all the way inside one. */
+    thin = tank ? 1.0 : 0.0;
+  } else if (uFade.y < 0.5) {
     if (thin > 0.0) {
       discard;
     }
@@ -3194,7 +3306,7 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
    * the miniature look, which tones down its detail there. */
   float forgotten = 0.0;
 
-  if (uLit.x > 0.5) {
+  if (uLit.x > 0.5 && !toMask) {
     /* Remembered ground: the vertex colour loses some of its colour and is
      * darkened, a little towards blue, before any texture, so a tile sheet's
      * own colours are only darkened. Changed where it comes in, as the
@@ -3248,6 +3360,9 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
   }
   if (colour.a < uParams.z) {
     discard;
+  }
+  if (toMask) {
+    return maskOut;
   }
   if (input.floodLayer.z > 0.5 && input.floodLayer.z < 2.5) {
     /* Round a crater filling with water, the ground as it was or the ground
@@ -4455,13 +4570,17 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
      * A thinned tree's is written as less than nothing, which tells that
      * pass what it is. */
     colour.a = thin > 0.0 ? -input.distance : input.distance;
-  } else if (uFade.y > 0.5 && uFade.y < 1.5) {
+  } else if (uFade.y < -5.5) {
+    /* Through a wall as much as through a cut tree: the wall keeps what a
+     * tree keeps. */
+    colour.a = 1.0 - uFade.z;
+  } else if ((uFade.y > 0.5 && uFade.y < 1.5) ||
+             (uFade.y < -1.5 && uFade.y > -2.5)) {
     colour.a = lerp(1.0, uFade.z, thin);
-    /* A thinned tree may lose its colour as well, by as much as the first
-     * of uFadeAt says in its y. */
+    /* A thinned tree loses its colour as well, by THIN_GREY. */
     float grey = dot(colour.rgb, float3(0.299, 0.587, 0.114));
     colour.rgb = lerp(colour.rgb, float3(grey, grey, grey),
-                      saturate(thin * uFadeAt[0].y));
+                      saturate(thin * THIN_GREY));
   }
   /* Nothing is darker than black. A colour below nothing in any part would
    * be spread by the glow, and the final pass's grade, which keeps a

@@ -290,9 +290,11 @@ bool scene3dPaletteIsBuiltIn(const Scene3dPalette *p);
                                        SCENE3D_MATERIAL_PLAIN or _GLOW
                                        (scene3dSkinPoseBird) */
 /* Trees, SCENE3D_MATERIAL_LEAVES, _LEAVES_FAR and _CANOPY, are drawn
- * see-through round where a tank or a builder stands
- * (scene3dEntitiesClearings), from nothing but where each pixel of them is:
- * a tree needs nothing in its vertices for it. */
+ * see-through where they stand in front of a tank or a builder
+ * (scene3dEntitiesClearings), over its silhouette alone and solid round it,
+ * and thinned round where it stands in the shadow map. Which of their
+ * pixels may be is worked out from nothing but where each pixel is: a tree
+ * needs nothing in its vertices for it. */
 /* Added to what a SCENE3D_MATERIAL_LEAVES or _LEAVES_FAR vertex carries, this
  * marks a spare tree: one a frame at low quality leaves out. */
 #define SCENE3D_CARRY_SPARE 2.0f
@@ -451,11 +453,21 @@ typedef struct Scene3dAtlas {
  * thin the trees round it and whatever the lists name is never hidden by a
  * forest. Only what the lists name and the build placed is here, so the
  * trees never give away anything the player could not otherwise see. For
- * each: x, 0, z, and how far out from it the trees are thinned all the way;
- * past that they thicken again over a short way (the drawer's own). Returns
- * how many were written, at most `max`. */
+ * each: x, the height of its middle, z, and how far out from it the trees
+ * are thinned all the way: round it in the shadow map, past that thickening
+ * again over a short way (the drawer's own), and in the picture along the
+ * line from it to the eye, where only the trees in front of its silhouette
+ * are see-through. Returns how many were written, at most `max`.
+ *
+ * There are never more than SCENE3D_CLEARINGS_MAX, the size of the fragment
+ * shader's uFadeAt. The player's own tank and builder come first and always
+ * have theirs; then the other tanks and then the other builders, in the
+ * order the lists give them, until there is no more room. One left out has
+ * no trees cut away and no wall seen through for it. */
 #define SCENE3D_CLEARING_TANK    0.75f /* how far out round a tank */
 #define SCENE3D_CLEARING_BUILDER 0.30f /* and round a builder */
+#define SCENE3D_CLEARING_TANK_MIDDLE    0.25f /* how high a tank's middle is */
+#define SCENE3D_CLEARING_BUILDER_MIDDLE 0.10f /* and a builder's */
 int scene3dEntitiesClearings(float (*clear)[4], int max);
 const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision);
 /* The white water boats and wading tanks leave behind them, as one mesh in

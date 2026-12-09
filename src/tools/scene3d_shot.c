@@ -1594,6 +1594,10 @@ typedef struct Options {
                                firing all the while at enemies ahead */
   bool        holdFire;   /* and with it not firing */
   bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
+  bool        allyGiven;  /* an ally's tank stands at allyX, allyZ */
+  float       allyX, allyZ;
+  int         allyAngle;
+  bool        forestAlone; /* --forest with no enemy in the trees */
   bool        enemyBoat;  /* on a boat */
   float       enemyX, enemyZ;
   int         enemyAngle;
@@ -1840,7 +1844,8 @@ static int usage(void) {
           "       boat and puts the camera there; --build wall|half|\n"
           "       pill|repair|road|trees plays a builder making that\n"
           "       on a square ahead of the tank instead (mine: laying a\n"
-          "       mine the map memory shows), and --build land\n"
+          "       mine the map memory shows; past: walking to a wall\n"
+          "       that is there all along), and --build land\n"
           "       the builder landing from his parachute (or the skin's\n"
           "       craft) by the tank and walking back to it; --drive plays\n"
           "       an enemy tank setting off, turning, stopping and being\n"
@@ -1856,7 +1861,9 @@ static int usage(void) {
           "       --sail a boat sailing east and turning north in the\n"
           "       lake, and a shell bursting in the water beside it;\n"
           "       --forest a tank driving west into and through the big\n"
-          "       forest, past an enemy standing in it; --fight a busy\n"
+          "       forest, past an enemy standing in it (--forest-alone:\n"
+          "       with no enemy, as the game leaves out one the trees\n"
+          "       hide); --fight a busy\n"
           "       fight round the player's tank, with dozens of shells\n"
           "       in the air and bursting at every stage at once;\n"
           "       --tracks a tank driving east off rubble over grass,\n"
@@ -1948,7 +1955,9 @@ static int usage(void) {
           "       and rubble,z drive along z instead; each frame prints\n"
           "       how the tank sits\n"
           "       --enemy x,z,angle stands one more enemy tank there,\n"
-          "       and with --enemy-boat on its boat\n"
+          "       in a still or a play, and in a still with --enemy-boat\n"
+          "       on its boat\n"
+          "       --ally x,z,angle stands an ally's tank there in a play\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
           "       D (0 whole .. 1 no armour left) in a play: the player's\n"
           "       own is 0, the enemy 1 and the ally on its boat 2\n"
@@ -2073,6 +2082,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->lean = NULL;
   o->settle = NULL;
   o->enemyGiven = false;
+  o->allyGiven = false;
+  o->forestAlone = false;
   o->enemyBoat = false;
   o->enemyX = o->enemyZ = 0.0f;
   o->enemyAngle = 0;
@@ -2278,6 +2289,11 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--forest") == 0) {
       o->playForest = true;
+      continue;
+    }
+    if (strcmp(arg, "--forest-alone") == 0) {
+      o->playForest = true;
+      o->forestAlone = true;
       continue;
     }
     if (strcmp(arg, "--fight") == 0) {
@@ -2503,7 +2519,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       if (strcmp(value, "wall") != 0 && strcmp(value, "half") != 0 &&
           strcmp(value, "pill") != 0 && strcmp(value, "repair") != 0 &&
           strcmp(value, "road") != 0 && strcmp(value, "trees") != 0 &&
-          strcmp(value, "land") != 0 && strcmp(value, "mine") != 0) {
+          strcmp(value, "land") != 0 && strcmp(value, "mine") != 0 &&
+          strcmp(value, "past") != 0) {
         return false;
       }
       o->build = value;
@@ -2519,6 +2536,12 @@ static bool parseOptions(int argc, char **argv, Options *o) {
         return false;
       }
       o->enemyGiven = true;
+    } else if (strcmp(arg, "--ally") == 0) {
+      if (sscanf(value, "%f,%f,%d", &o->allyX, &o->allyZ, &o->allyAngle) !=
+          3) {
+        return false;
+      }
+      o->allyGiven = true;
     } else if (strcmp(arg, "--damage") == 0) {
       const char *at = value;
       while (*at != '\0') {
@@ -3516,7 +3539,8 @@ static void birdsLists(float t, screenTanks *tanks,
  * big forest, drives west into it at a tank's speed on grass and on through
  * it, and passes an enemy standing in the trees a little south of its way.
  * Its place moves once a game tick, as the lists do. self is the tank. */
-static void forestLists(float t, screenTanks *tanks, float self[3]) {
+static void forestLists(float t, bool alone, screenTanks *tanks,
+                        float self[3]) {
   const float from = 36.2f, z = 47.6f, speed = 1.4f, setOff = 0.2f;
   float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
   float x = from - speed * (k - setOff);
@@ -3536,7 +3560,7 @@ static void forestLists(float t, screenTanks *tanks, float self[3]) {
   tanks->pos[1].angle = 0;
   tanks->pos[1].frame = TANK_EVIL_0;
   tanks->pos[1].playerNum = 1;
-  tanks->numTanksScreen = 2;
+  tanks->numTanksScreen = alone ? 1 : 2;
 }
 
 /* The --fight play: the player's tank stands still facing north while
@@ -4601,6 +4625,7 @@ static bool hitsLists(float t, float step, float x, float z, ShotMap *map,
  * changed to match: he walks north from in front of the tank to the square,
  * the square becomes what --build names the moment he reaches its middle, as
  * it does in the game, he stands there BUILD_STAND seconds and then walks
+ * back. With "past" the square is a wall all along and he walks onto it and
  * back. Returns true when the map changed at this step. */
 /* --build land: the player's builder comes in under his parachute from the
  * north west at the game's speed (lgm_helicopter_speed, 3 world units a
@@ -4682,6 +4707,7 @@ static bool buildLists(float t, float step, const char *what, ShotMap *map,
     playPlace(&lgm[0].mx, &lgm[0].my, &lgm[0].wx, &lgm[0].wy, 41.5f - 1.0f / 32.0f,
               z - 1.0f / 32.0f);
     lgm[0].frame = (BYTE)((int)(t * 50.0f) % 3);
+    lgm[0].own = TRUE; /* the player's own: outlined yellow */
   } else {
     /* Back in the tank: off the list. */
     lgm[0].mx = 0;
@@ -4694,11 +4720,12 @@ static bool buildLists(float t, float step, const char *what, ShotMap *map,
     *item = 0;
     if (strcmp(what, "half") == 0) *terrain = HALFBUILDING;
     if (strcmp(what, "trees") == 0) *terrain = FOREST;
+    if (strcmp(what, "past") == 0) *terrain = BUILDING;
     if (strcmp(what, "repair") == 0) *item = PILL_GOOD_15 + 9; /* armour 6 */
     map->mine[BUILD_SQUARE_X][BUILD_SQUARE_Y] = 0;
     changed = true;
   }
-  if (t >= arrive && t - step < arrive) {
+  if (t >= arrive && t - step < arrive && strcmp(what, "past") != 0) {
     if (strcmp(what, "wall") == 0 || strcmp(what, "half") == 0) {
       *terrain = BUILDING;
     } else if (strcmp(what, "pill") == 0) {
@@ -5090,7 +5117,7 @@ static bool playListsAt(PlayLists *p, const Options *o, float t,
     sailLists(t, &p->tanks, p->shot, &p->bullets, p->self);
     p->lgms = NULL;
   } else if (o->playForest) {
-    forestLists(t, &p->tanks, p->self);
+    forestLists(t, o->forestAlone, &p->tanks, p->self);
     p->lgms = NULL;
   } else if (o->playFight) {
     fightLists(t, &p->tanks, p->fight, &p->bullets, p->self);
@@ -5163,6 +5190,21 @@ static bool playListsAt(PlayLists *p, const Options *o, float t,
                         &p->tanks, p->lgm, p->shot, &p->bullets, p->self);
   }
   if (o->build != NULL && p->lgm[0].mx == 0) p->lgms = NULL;
+  /* --enemy and --ally: one more tank each, standing still. */
+  for (int k = 0; k < 2; k++) {
+    bool given = k == 0 ? o->enemyGiven : o->allyGiven;
+    int n = p->tanks.numTanksScreen;
+    if (!given || n >= (int)SDL_arraysize(p->tanks.pos)) continue;
+    int angle = (k == 0 ? o->enemyAngle : o->allyAngle) & 255;
+    playPlace(&p->tanks.pos[n].mx, &p->tanks.pos[n].my, &p->tanks.pos[n].wx,
+              &p->tanks.pos[n].wy, (k == 0 ? o->enemyX : o->allyX) - 0.5f,
+              (k == 0 ? o->enemyZ : o->allyZ) - 0.5f);
+    p->tanks.pos[n].angle = (BYTE)angle;
+    p->tanks.pos[n].frame =
+        (BYTE)((k == 0 ? TANK_EVIL_0 : TANK_GOOD_0) + ((angle + 8) / 16) % 16);
+    p->tanks.pos[n].playerNum = (BYTE)(8 + k);
+    p->tanks.numTanksScreen = n + 1;
+  }
   return changed;
 }
 

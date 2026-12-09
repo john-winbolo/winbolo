@@ -130,6 +130,15 @@ int run_screen_lists_lgm_slot(void) {
     UT_ASSERT(screenLgmGetSlot(&lgms, 3) == NEUTRAL);
     UT_ASSERT(screenLgmGetSlot(&lgms, 0) == NEUTRAL);
 
+    /* Neither is the player's own until marked, and the mark lands on the
+       entry added last alone. Off the list reads FALSE. */
+    UT_ASSERT(screenLgmIsOwn(&lgms, 1) == FALSE);
+    UT_ASSERT(screenLgmIsOwn(&lgms, 2) == FALSE);
+    screenLgmSetLastOwn(&lgms);
+    UT_ASSERT(screenLgmIsOwn(&lgms, 1) == TRUE);
+    UT_ASSERT(screenLgmIsOwn(&lgms, 2) == FALSE);
+    UT_ASSERT(screenLgmIsOwn(&lgms, 3) == FALSE);
+
     screenLgmDestroy(&lgms);
     UT_ASSERT(screenLgmGetNumEntries(&lgms) == 0);
     return 0;

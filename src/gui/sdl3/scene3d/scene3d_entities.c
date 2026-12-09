@@ -1455,6 +1455,7 @@ struct Scene3dEntityState {
      them are drawn thinned. */
   float    clear[SCENE3D_CLEARINGS_MAX][4];
   int      clearCount;
+  int      clearOwn; /* how many of them, first, are the player's own */
   /* For the camera. */
   float    shake;
   bool     selfSeen;
@@ -3723,13 +3724,23 @@ int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
   return count;
 }
 
-static void fxClearing(Scene3dEntityState *es, float x, float z,
-                       float reach) {
+/* y is the height of the middle of what stands there. The player's own tank
+   and builder (own) go before every other, so they keep theirs when there
+   are more than SCENE3D_CLEARINGS_MAX: one of them takes the place of the
+   last other one in the list when it is full. */
+static void fxClearing(Scene3dEntityState *es, float x, float y, float z,
+                       float reach, bool own) {
   float *c;
-  if (es->clearCount >= SCENE3D_CLEARINGS_MAX) return;
-  c = es->clear[es->clearCount++];
+  int at = own ? es->clearOwn : es->clearCount;
+  if (at >= SCENE3D_CLEARINGS_MAX) return;
+  if (es->clearCount >= SCENE3D_CLEARINGS_MAX) es->clearCount--;
+  memmove(es->clear[at + 1], es->clear[at],
+          (size_t)(es->clearCount - at) * sizeof(es->clear[0]));
+  es->clearCount++;
+  if (own) es->clearOwn++;
+  c = es->clear[at];
   c[0] = x;
-  c[1] = 0.0f;
+  c[1] = y;
   c[2] = z;
   c[3] = reach;
 }
@@ -7969,19 +7980,14 @@ static void fxCheckSites(Scene3dEntityState *es, const OverviewMap *om,
 }
 
 /* A builder at work on a site: up and down with his hammer, and at each blow
- * sparks off it, or chips of wood off a tree, or grit off a road. Stood on a
- * boarded square he stands on its boards. */
-static void fxAtWork(Scene3dEntityState *es, Scene3dPlacement *p, FxSite *s,
-                     const uint8_t *heights) {
+ * sparks off it, or chips of wood off a tree, or grit off a road. He works
+ * on the ground, inside the boarding of a wall or a pillbox. */
+static void fxAtWork(Scene3dEntityState *es, Scene3dPlacement *p,
+                     FxSite *s) {
   float swing = (es->clock - s->born) * FX_HAMMER_RATE;
   float due = floorf(swing + 0.5f);
   float ahead = 0.12f;
 
-  if (fxIsBoarded(s->make)) {
-    float low, top;
-    fxBoardedSpan(es, heights, s, &low, &top);
-    p->pos[1] = top + SCENE3D_SCAFFOLD_DECK;
-  }
   p->param = (uint8_t)(swing - floorf(swing) < 0.5f ? SCENE3D_BUILDER_WORK_A
                                                     : SCENE3D_BUILDER_WORK_B);
   if (due <= s->blow) return;
@@ -8029,7 +8035,7 @@ static int puffStage(float part) {
 /* The boarding round a wall or a pillbox being built, from its top down to
  * where the work has reached: whole at first, and then a course at a time
  * off its foot, as if what it hides were going up inside it, with dust where
- * the boards come away. The builder stands on its boarded top. */
+ * the boards come away. The builder works inside it, on the ground. */
 static void fxDrawSite(Scene3dEntityState *es, FxSite *s,
                        Scene3dPlacement *out, int maxOut, int *count,
                        Scene3dPlacement *spare, const uint8_t *heights) {
@@ -9377,6 +9383,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   for (i = 0; i < MAX_TANKS; i++) es->trail[i].live = false;
   es->selfSeen = false;
   es->clearCount = 0;
+  es->clearOwn = 0;
   if (effects && om != NULL) fxWatchGround(es, om, heights, tanks);
 
   if (tanks != NULL) {
@@ -9448,7 +9455,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       memcpy(p->name, t->playerName, sizeof(p->name));
       p->name[sizeof(p->name) - 1] = '\0';
 
-      fxClearing(es, x, z, SCENE3D_CLEARING_TANK);
+      fxClearing(es, x, p->pos[1] + SCENE3D_CLEARING_TANK_MIDDLE, z,
+                 SCENE3D_CLEARING_TANK, (flags & SCENE3D_ENT_SELF) != 0);
       if (flags & SCENE3D_ENT_SELF) {
         es->selfSeen = true;
         es->selfSank = false;
@@ -9584,17 +9592,16 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       p = nextSlot(out, maxOut, count, &spare);
       count++;
       setColour(p, kScene3dColourPlain);
+      /* The player's own builder, where the list marks him so: his
+         outline's colour. No other builder says whose he is. */
+      p->flags = q->own ? SCENE3D_ENT_SELF : 0;
       if (onFoot) {
-        Scene3dGroundKind under = kindAt(om, x, z);
+        /* Where the 2D view draws him, on the ground, even inside a wall or
+           a pillbox he builds: what stands round him is drawn see-through
+           over him, with his outline (scene3d_gpu.c,
+           scene3dWallsSeeThrough). */
         p->kind = SCENE3D_MODEL_BUILDER;
         p->pos[1] = fxHeightAt(es, heights, x, z);
-        /* On a wall or a pillbox, which is where he is once he has built
-           one, he stands on top of it and not inside it out of sight. */
-        if (under == SCENE3D_GROUND_BUILDING) {
-          p->pos[1] = fxWallTop(heights, (int)x, (int)z);
-        } else if (under == SCENE3D_GROUND_PILL) {
-          p->pos[1] += SCENE3D_PILL_HEIGHT + 0.10f;
-        }
       } else {
         /* A whole-square sprite drawn from its corner. */
         x += 0.5f;
@@ -9604,7 +9611,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       }
       p->pos[0] = x;
       p->pos[2] = z;
-      fxClearing(es, x, z, SCENE3D_CLEARING_BUILDER);
+      fxClearing(es, x, p->pos[1] + SCENE3D_CLEARING_BUILDER_MIDDLE, z,
+                 SCENE3D_CLEARING_BUILDER, q->own != 0);
       if (!effects) continue;
       slot = fxBuilder(es, p, dt);
       if (slot < 0) continue;
@@ -9682,11 +9690,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         if (site != NULL &&
             fabsf(x - ((float)mx + 0.5f)) < FX_WORK_REACH &&
             fabsf(z - ((float)my + 0.5f)) < FX_WORK_REACH) {
-          fxAtWork(es, p, site, heights);
-        } else if (site != NULL && fxIsBoarded(site->make)) {
-          float low, top;
-          fxBoardedSpan(es, heights, site, &low, &top);
-          p->pos[1] = top + SCENE3D_SCAFFOLD_DECK;
+          fxAtWork(es, p, site);
         }
       } else {
         es->builder[slot].knowsTile = false;

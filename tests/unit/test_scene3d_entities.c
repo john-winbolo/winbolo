@@ -243,6 +243,74 @@ int run_scene3d_entities_lists(void) {
     UT_ASSERT(fabsf(out[1].pos[0] - (8.5f + 0.5f / 16.0f)) < 1e-5f);
     UT_ASSERT(fabsf(out[1].pos[2] - (10.0f + 0.5f / 16.0f)) < 1e-5f);
     UT_ASSERT(out[1].pos[1] == SCENE3D_CHUTE_HEIGHT);
+    /* Neither is marked as the player's own, and nothing says whose side
+     * either is on. */
+    UT_ASSERT(out[0].flags == 0 && out[1].flags == 0);
+    /* The list marks the player's own: he alone is the player's, on foot
+     * or under his parachute, and still never an ally's or an enemy's. */
+    walker.own = TRUE;
+    count = scene3dEntitiesBuild(out, 16, NULL, &lgms, NULL, om, NULL);
+    UT_ASSERT(count == 2);
+    UT_ASSERT(out[0].flags == SCENE3D_ENT_SELF && out[1].flags == 0);
+    walker.own = FALSE;
+    chute.own = TRUE;
+    count = scene3dEntitiesBuild(out, 16, NULL, &lgms, NULL, om, NULL);
+    UT_ASSERT(count == 2);
+    UT_ASSERT(out[0].flags == 0 && out[1].flags == SCENE3D_ENT_SELF);
+    chute.own = FALSE;
+
+    /* More tanks and builders in view than there are clearings: the
+     * player's own tank and builder keep theirs, though each comes last in
+     * its list, and the other tanks take the rest in the lists' order. */
+    {
+        Scene3dEntityState *es = scene3dEntityStateCreate();
+        screenTanks crowd;
+        struct screenLgmObj men[3];
+        Scene3dPlacement placed[MAX_TANKS + 3];
+        float clear[SCENE3D_CLEARINGS_MAX][4];
+        screenLgm many = &men[0];
+        int k, ownTank = 0, ownMan = 0, others = 0;
+
+        UT_ASSERT(es != NULL);
+        memset(&crowd, 0, sizeof(crowd));
+        crowd.numTanksScreen = MAX_TANKS;
+        for (k = 0; k < MAX_TANKS; k++) {
+            crowd.pos[k].mx = (BYTE)(100 + k);
+            crowd.pos[k].my = 100;
+            crowd.pos[k].frame =
+                k == MAX_TANKS - 1 ? TANK_SELF_0 : TANK_EVIL_0;
+            crowd.pos[k].playerNum = (BYTE)k;
+        }
+        memset(men, 0, sizeof(men));
+        for (k = 0; k < 3; k++) {
+            men[k].mx = (BYTE)(100 + k);
+            men[k].my = 110;
+            men[k].frame = LGM0;
+            men[k].own = k == 2 ? TRUE : FALSE;
+            men[k].next = k < 2 ? &men[k + 1] : NULL;
+        }
+        UT_ASSERT(scene3dEntitiesBuildIn(es, placed, MAX_TANKS + 3, &crowd,
+                                         &many, NULL, om, NULL) >=
+                  MAX_TANKS + 3);
+        UT_ASSERT(scene3dEntitiesClearingsIn(es, clear,
+                                             SCENE3D_CLEARINGS_MAX) ==
+                  SCENE3D_CLEARINGS_MAX);
+        for (k = 0; k < SCENE3D_CLEARINGS_MAX; k++) {
+            if (clear[k][3] == SCENE3D_CLEARING_TANK && clear[k][0] > 115.0f &&
+                clear[k][0] < 116.0f) {
+                ownTank++;
+            } else if (clear[k][3] == SCENE3D_CLEARING_BUILDER &&
+                       clear[k][0] > 102.0f && clear[k][0] < 103.0f) {
+                ownMan++;
+            } else if (clear[k][3] == SCENE3D_CLEARING_TANK &&
+                       clear[k][0] < (float)(100 + SCENE3D_CLEARINGS_MAX - 2)) {
+                others++;
+            }
+        }
+        UT_ASSERT(ownTank == 1 && ownMan == 1);
+        UT_ASSERT(others == SCENE3D_CLEARINGS_MAX - 2);
+        scene3dEntityStateDestroy(es);
+    }
 
     /* Shells and explosions share a list. A shell is at exactly its listed
      * point, facing a sixteenth of a turn for each frame; explosion frames
@@ -2063,6 +2131,16 @@ static const Scene3dPlacement *builderOf(const Scene3dPlacement *out,
     return NULL;
 }
 
+/* Whether a builder is drawn where the list puts him, inside square
+ * (60, 60), on the ground: never on top of what stands on it. */
+static bool insideIt(const Scene3dPlacement *b, const uint8_t *heights) {
+    bool in = b->pos[0] > 60.0f && b->pos[0] < 61.0f && b->pos[2] > 60.0f &&
+              b->pos[2] < 61.0f;
+    return in &&
+           fabsf(b->pos[1] - scene3dGroundHeightAt(heights, b->pos[0],
+                                                   b->pos[2])) < 1e-4f;
+}
+
 /* The lowest course of boarding placed, or 100 for none. */
 static float lowestCourse(const Scene3dPlacement *out, int count) {
     float low = 100.0f;
@@ -2129,11 +2207,11 @@ int run_scene3d_entities_building(void) {
     count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
     b = builderOf(out, count);
-    /* He stands on its top, not inside it. */
-    UT_ASSERT(b != NULL && fabsf(b->pos[1] - SCENE3D_WALL_HEIGHT) < 1e-4f);
+    /* He stands inside it, on the ground, as the 2D view has him. */
+    UT_ASSERT(b != NULL && insideIt(b, NULL));
 
     /* The square becomes a wall under him: it stands boarded up from the
-     * ground to just over its top, with him on the boards at work. */
+     * ground to just over its top, with him inside it at work. */
     om->tile[60][60] = GRASS;
     om->generation++;
     scene3dEntitiesReset();
@@ -2156,7 +2234,7 @@ int run_scene3d_entities_building(void) {
     }
     b = builderOf(out, count);
     UT_ASSERT(b != NULL);
-    UT_ASSERT(fabsf(b->pos[1] - (1.005f + SCENE3D_SCAFFOLD_DECK)) < 1e-4f);
+    UT_ASSERT(insideIt(b, NULL));
     UT_ASSERT(b->param == SCENE3D_BUILDER_WORK_A);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_PUFF) == 4);
     /* The boards come off from the foot up while he hammers, with sparks
@@ -2172,17 +2250,17 @@ int run_scene3d_entities_building(void) {
         b = builderOf(out, count);
         UT_ASSERT(b != NULL && (b->param == SCENE3D_BUILDER_WORK_A ||
                                 b->param == SCENE3D_BUILDER_WORK_B));
-        UT_ASSERT(b->pos[1] > 1.0f);
+        UT_ASSERT(insideIt(b, NULL));
     }
     UT_ASSERT(sparks);
     UT_ASSERT(lastLow > 0.5f);
     /* Done: the boards are gone, with a last puff of dust and bits of
-     * timber, and he stands on the wall itself. */
+     * timber, and he stands inside the wall itself. */
     for (i = 0; i < 3; i++) count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_DEBRIS) == 1);
     b = builderOf(out, count);
-    UT_ASSERT(b != NULL && fabsf(b->pos[1] - SCENE3D_WALL_HEIGHT) < 1e-4f);
+    UT_ASSERT(b != NULL && insideIt(b, NULL));
     /* And nothing is left once the dust has settled. */
     for (i = 0; i < 30; i++) count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
     UT_ASSERT(count == 1);
@@ -2222,7 +2300,7 @@ int run_scene3d_entities_building(void) {
         UT_ASSERT(out[i].kind != SCENE3D_MODEL_DEBRIS || out[i].rgba[0] == 150);
     }
     b = builderOf(out, count);
-    UT_ASSERT(b != NULL && fabsf(b->pos[1]) < 1e-4f);
+    UT_ASSERT(b != NULL && insideIt(b, NULL));
     /* Mending that half wall is building a wall again. */
     for (i = 0; i < 4; i++) buildAfter(out, 160, &lgms, om, NULL, 0.05f);
     om->tile[60][60] = BUILD_SINGLE;
@@ -2236,7 +2314,7 @@ int run_scene3d_entities_building(void) {
     count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
     b = builderOf(out, count);
-    UT_ASSERT(b != NULL && fabsf(b->pos[1] - SCENE3D_WALL_HEIGHT) < 1e-4f);
+    UT_ASSERT(b != NULL && insideIt(b, NULL));
     scene3dEntitiesSetEffects(true);
     count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
@@ -2297,8 +2375,7 @@ int run_scene3d_entities_building(void) {
     for (i = 0; i < 14; i++) count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
     b = builderOf(out, count);
-    UT_ASSERT(b != NULL &&
-              fabsf(b->pos[1] - (SCENE3D_PILL_HEIGHT + 0.10f)) < 1e-4f);
+    UT_ASSERT(b != NULL && insideIt(b, NULL));
     om->tile[60][60] = PILL_GOOD_15 + 4; /* armour 11 */
     om->generation++;
     count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
@@ -2369,9 +2446,7 @@ int run_scene3d_entities_building(void) {
     om->generation++;
     count = buildAfter(out, 160, &lgms, om, heights, 0.05f);
     {
-        float corner[4], low, top;
-        top = (float)SCENE3D_HEIGHT_AT(heights, 60, 60) * SCENE3D_HEIGHT_STEP +
-              SCENE3D_WALL_HEIGHT;
+        float corner[4], low;
         scene3dGroundCornerHeights(heights, 60, 60, corner);
         low = corner[0];
         for (i = 1; i < 4; i++) {
@@ -2379,15 +2454,13 @@ int run_scene3d_entities_building(void) {
         }
         UT_ASSERT(lowestCourse(out, count) <= low);
         b = builderOf(out, count);
-        UT_ASSERT(b != NULL &&
-                  fabsf(b->pos[1] - (top + 0.005f + SCENE3D_SCAFFOLD_DECK)) <
-                      1e-4f);
+        UT_ASSERT(b != NULL && insideIt(b, heights));
         for (i = 0; i < 16; i++) {
             count = buildAfter(out, 160, &lgms, om, heights, 0.05f);
         }
         UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
         b = builderOf(out, count);
-        UT_ASSERT(b != NULL && fabsf(b->pos[1] - top) < 1e-4f);
+        UT_ASSERT(b != NULL && insideIt(b, heights));
     }
 
     scene3dEntitiesSetWallClock(true);

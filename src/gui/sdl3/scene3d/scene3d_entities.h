@@ -229,7 +229,7 @@
  *             with sparks, chips or grit at each blow; a
  *             wall or a pillbox stands boarded up, and the
  *             boards come off from the foot up over 0.55 s
- *             with dust, the builder standing on top. It
+ *             with dust, the builder inside on the ground. It
  *             ends at once when the square changes again,
  *             and early, with the boards' dust, when no man
  *             on foot is within 0.9 of it (he was shot).
@@ -332,9 +332,9 @@
 extern "C" {
 #endif
 
-#define SCENE3D_ENT_SELF     0x01 /* the player's own tank */
-#define SCENE3D_ENT_ALLY     0x02
-#define SCENE3D_ENT_ENEMY    0x04
+#define SCENE3D_ENT_SELF     0x01 /* the player's own tank or builder */
+#define SCENE3D_ENT_ALLY     0x02 /* never set on a builder */
+#define SCENE3D_ENT_ENEMY    0x04 /* never set on a builder */
 #define SCENE3D_ENT_ON_BOAT  0x08
 #define SCENE3D_ENT_IN_TREES 0x10 /* its centre is on a forest square */
 

@@ -4698,6 +4698,7 @@ static void overviewViewFilterEntities(const OverviewMap *om, BYTE me,
     if (!overviewSquareIsLive(om, mx, my)) continue;
     screenLgmGetSubPixel(allLgms, count, &wx, &wy);
     screenLgmAddItem(outLgms, mx, my, px, py, frame, wx, wy);
+    if (screenLgmIsOwn(allLgms, count)) screenLgmSetLastOwn(outLgms);
   }
 
   /* Shells, shell explosions and tank explosions share one list and one
