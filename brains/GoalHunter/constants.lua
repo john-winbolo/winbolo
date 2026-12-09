@@ -7206,6 +7206,18 @@ M.BLITZ_SOLDIER_SKIP_SOLO_BUILD = true  -- Andrew 2026-12-08
 -- (ally_state HS_KEEP_TICKS: brj/bac 25 ticks, pblk/bwl 650 ticks).
 -- Off (MAST, KEEL) = the old eviction.
 M.INFO_EXTRA_KEEP_HANDSHAKE = true     -- Andrew 2026-12-08
+-- BLITZ_CANCEL_CLEARS_ACCEPT (bug found in blitz_safety_S2 Dec 8 2026,
+-- HELM): a soldier stays committed after its commander cancels the take.
+-- The commander's last accept (bac) stays in the soldier's ally slot: its
+-- 25-tick age limit (ally_state HS_KEEP_TICKS.bac) is checked only when an
+-- /info extra arrives, and bcc cleared only the call. squad.update still
+-- sees the accept, so the soldier drives on (S2: p0 t=484..1207, lost
+-- armour, died). On: (a) bcc also clears the sender's bac; (b) squad.update
+-- ignores a bac older than HS_KEEP_TICKS.bac; (c) in plan_position /
+-- approach a committed soldier drops the take when the commander is not on
+-- it (attack.blitz_cmdr_on_take, the blitz_wait test) and has no open call
+-- on the pill. Log: BLITZ_CMDR_OFF_TAKE. Off (MAST, KEEL) = as before.
+M.BLITZ_CANCEL_CLEARS_ACCEPT = true    -- Andrew 2026-12-08
 -- ── DIFFICULTY (Stage 3 Pass A) control-flow knobs ───────────────────────
 -- All default to the NO-OP value so Hard (MODE_LEVELS.default.hard = {}) stays
 -- bit-for-bit today's brain; Easy/Medium set them in MODE_LEVELS below. Read on
@@ -10282,6 +10294,9 @@ M.PRESETS = {
     -- 2026-12-08 (Andrew): an ally's /info extra evicts its handshake keys,
     -- as before (INFO_EXTRA_KEEP_HANDSHAKE comment).
     INFO_EXTRA_KEEP_HANDSHAKE = false,
+    -- 2026-12-08: a soldier stays committed after bcc, as before
+    -- (BLITZ_CANCEL_CLEARS_ACCEPT comment).
+    BLITZ_CANCEL_CLEARS_ACCEPT = false,
     -- 2026-12-07: no forward bias on farm rows and the slow-terrain road
     -- (BUILDER_FORWARD_BIAS comment).
     BUILDER_FORWARD_BIAS = false,
@@ -11656,6 +11671,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 an ally's /info extra
   -- evicted its handshake keys (INFO_EXTRA_KEEP_HANDSHAKE comment).
   INFO_EXTRA_KEEP_HANDSHAKE         = false,
+  -- Added after 2.2.1 (2026-12-08): in 2.2.1 a soldier stayed committed
+  -- after bcc (BLITZ_CANCEL_CLEARS_ACCEPT comment).
+  BLITZ_CANCEL_CLEARS_ACCEPT        = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_NO_CROSS_INFLUENCE comment).
   PT2_DBL_NO_CROSS_INFLUENCE        = false,

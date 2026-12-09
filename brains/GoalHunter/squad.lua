@@ -2096,6 +2096,14 @@ update_body = function(state, info, now, world)
       local call       = state.blitz_calls and state.blitz_calls[acc]
       local accepts_us = false
       local bac        = cslot and cslot.info and cslot.info.bac
+      -- C.BLITZ_CANCEL_CLEARS_ACCEPT (bug found in blitz_safety_S2 Dec 8
+      -- 2026): an accept older than its keep window (HS_KEEP_TICKS.bac) is
+      -- stale. merge_info drops it only when an /info extra arrives, so a
+      -- commander that sends none would keep us committed for ever.
+      if bac and C.BLITZ_CANCEL_CLEARS_ACCEPT then
+        local bt = cslot.hs and cslot.hs.bac
+        if bt and now - bt > ally_state.HS_KEEP_TICKS.bac then bac = nil end
+      end
       if bac then for s in tostring(bac):gmatch("%d+") do if tonumber(s) == self_pn then accepts_us = true break end end end
       local goal_ok = cslot and cslot.info
                       and (cslot.info.goal == "attack_pill" or cslot.info.goal == "capture_pill")
