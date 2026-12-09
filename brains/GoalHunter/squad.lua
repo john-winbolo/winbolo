@@ -596,6 +596,13 @@ function M.reset_blitz_state(state)
   state._blitz_new_call         = nil
   state._blitz_offer_pill       = nil
   state._blitz_pill_reject      = nil
+  -- Review round 4 (finding 19): the quick-spot fallback offer, the
+  -- soldier's wait-for-scan record (an old `since` skipped the wait), the
+  -- commander's pending-arbitration stamps, and the spot re-check clock.
+  state._blitz_offer_fallback   = nil
+  state._blitz_spot_pending     = nil
+  state._blitz_arb_pending      = nil
+  state._bsr_tick               = nil
   -- Blitz-designated suicider is per-take and per-life: a respawn must not come
   -- back still suiciding for a blitz that ended while it was dead. The pending
   -- send queue goes too — those designations were for the previous life's take.
