@@ -163,6 +163,24 @@ put a `scenario` table of its own over the script's (a mod may not end the
 round, and the verdict does) and take over the script's hooks, which take no
 `game` argument, so the tail does not wrap them a second time.
 
+An arena about a brain decision can check the brain's own lines, which a
+scenario cannot see:
+
+```
+-- GATE: print2=BLITZ_SPOT_UNSAFE,BLITZ_REJECT_NO_SAFE_SPOT
+-- GATE: print2_not=BLITZ_GO\s
+-- GATE: brainrec=_unsafe_rej_mult
+```
+
+Each item is a regular expression with no spaces. The runner then adds
+`-brain-debug`, labels the debug session (`WINBOLO_BRAINDBG_LABEL`, or
+`g_<arena>`), and after the round reads the session's `print2_bot*.log`.
+A `print2=` item in no line, a `print2_not=` item in any line, or a
+`brainrec=` item missing from `brainrec.btr` turns a PASS into a FAIL.
+The matches are written into the arena's log. The `blitz_safety_*` arenas
+use this. Note: the server writes no session below 30 GiB free on the drive
+of `debug_sessions`, and the check then fails.
+
 ## Traps, all of them paid for once already
 
 **`io` is not in the sandbox**, and neither is `os.getenv`. Every arena that
