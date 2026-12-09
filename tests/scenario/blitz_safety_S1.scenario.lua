@@ -151,6 +151,15 @@ end
 
 local function watch(g)
   local f = frame - job.f0
+  -- a pill that turns ours (T or a cover pill) is logged once
+  job.ours = job.ours or {}
+  for n = 1, npills do
+    local p = g.pill(n)
+    if p and not job.ours[n] and (p.owner == P0 or p.owner == P1) then
+      job.ours[n] = true
+      g.log(string.format("BSAFE job 1 captured f+%d tick %d map pill %d by p%d", f, g.tick(), n, p.owner))
+    end
+  end
   for i, p in ipairs(US) do
     local t = g.tank(p)
     if t then
