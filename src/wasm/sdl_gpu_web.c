@@ -113,6 +113,8 @@
 #define WEBSDL_UNIFORM_BLOCK (1u << 20)
 #define WEBSDL_GROUP_CACHE 1024   /* bind groups kept, a power of two */
 #define WEBSDL_MAX_TARGETS 8
+#define WEBSDL_VERTEX_BUFFERS 16 /* vertex buffer bindings, as SDL's own
+                                   MAX_VERTEX_BUFFERS */
 
 /* ------------------------------------------------------------------ */
 /* Objects                                                              */
@@ -1176,6 +1178,11 @@ SDL_GPUBuffer *SDL_CreateGPUBuffer(SDL_GPUDevice *device,
     failLost();
     return NULL;
   }
+  /* As SDL's own front end: no buffer under 4 bytes. */
+  if (createinfo->size < 4) {
+    SDL_SetError("Cannot create a buffer with size less than 4 bytes");
+    return NULL;
+  }
   if (createinfo->usage & (SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ |
                            SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
                            SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE)) {
@@ -1260,6 +1267,11 @@ SDL_GPUTransferBuffer *SDL_CreateGPUTransferBuffer(
   }
   if (deviceLost(device)) {
     failLost();
+    return NULL;
+  }
+  /* As SDL's own front end: no transfer buffer under 4 bytes. */
+  if (createinfo->size < 4) {
+    SDL_SetError("Cannot create a transfer buffer with size less than 4 bytes");
     return NULL;
   }
   SDL_GPUTransferBuffer *t = SDL_calloc(1, sizeof *t);
@@ -3139,6 +3151,11 @@ void SDL_SetGPUStencilReference(SDL_GPURenderPass *render_pass, Uint8 reference)
 void SDL_BindGPUVertexBuffers(SDL_GPURenderPass *render_pass, Uint32 first_slot,
                               const SDL_GPUBufferBinding *bindings, Uint32 num_bindings) {
   if (render_pass == NULL || bindings == NULL || render_pass->cmd->pass == NULL) return;
+  /* SDL's own front end takes no binding past its sixteenth vertex buffer. */
+  if ((Uint64)first_slot + num_bindings > WEBSDL_VERTEX_BUFFERS) {
+    SDL_SetError("first_binding + num_bindings exceeds MAX_VERTEX_BUFFERS");
+    return;
+  }
   for (Uint32 i = 0; i < num_bindings; i++) {
     SDL_GPUBuffer *b = bindings[i].buffer;
     if (b == NULL) continue;
@@ -3682,13 +3699,20 @@ static bool waitAMoment(double since) {
 
 bool SDL_WaitForGPUFences(SDL_GPUDevice *device, bool wait_all,
                           SDL_GPUFence *const *fences, Uint32 num_fences) {
-  if (device == NULL || fences == NULL) return SDL_InvalidParamError("fences");
+  if (device == NULL) return SDL_InvalidParamError("device");
+  /* As SDL's own front end: no fences is done at once, and a NULL fence in
+     the list is refused. */
+  if (num_fences == 0) return true;
+  if (fences == NULL) return SDL_InvalidParamError("fences");
+  for (Uint32 i = 0; i < num_fences; i++) {
+    if (fences[i] == NULL) return SDL_InvalidParamError("fences");
+  }
   double since = emscripten_get_now();
   for (;;) {
     if (deviceLost(device)) return failLost();
     Uint32 done = 0;
     for (Uint32 i = 0; i < num_fences; i++) {
-      if (fences[i] != NULL && fences[i]->outstanding == 0) done++;
+      if (fences[i]->outstanding == 0) done++;
     }
     if ((wait_all && done == num_fences) || (!wait_all && done > 0)) return true;
     if (!waitAMoment(since)) break;
