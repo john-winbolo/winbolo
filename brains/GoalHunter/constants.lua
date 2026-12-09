@@ -9655,6 +9655,44 @@ M.HUMAN_DECOY_REPICK_SELF_RANGE = 5
 -- MAST and KEEL false.
 M.BLITZ_REJECT_NO_SAFE_SPOT     = true
 M.BLITZ_REJECT_ENEMY_TANK_RANGE = 8   -- Andrew Dec 8 2026: 8 tiles
+-- Part A only with a direct shot (Andrew Dec 8 2026): a pill in
+-- PILL_FIRE_RANGE of the spot counts for A only when its shell reaches the
+-- spot (the C shell simulation, pill shot, pill tile to spot tile; a wall or
+-- a live pill in between stops it, a base never stops a pill shell).
+-- Used by every caller of the unsafe test (the commander pick, the soldier
+-- pick, the re-check on the way).  false = range only.  MAST and KEEL false.
+M.BLITZ_STANDOFF_SAFETY_LOS     = true
+-- Re-check the blitz standoff on the way (Andrew Dec 8 2026; g06 session 1
+-- bot1 t=4460: commander spot (135.9,113.5), enemy tank #3 seen at
+-- (143,115); g06 session 2 bot1 t=24250: soldier spot (137.37,134.21),
+-- enemy tank #2 at (129,134)).  The test is the BLITZ_REJECT_NO_SAFE_SPOT
+-- one (M.blitz_spot_unsafe: (A or C) and B), with B read again at the spot.
+-- true => before GO, while a blitz commander or committed soldier drives
+-- to its spot (approach) or waits there (blitz_wait), the spot is tested
+-- once every BLITZ_SPOT_RECHECK_TICKS.  Unsafe:
+--   commander: plan a new spot among the SAFE candidates (same ranking);
+--     none safe => give the blitz up as BLITZ_REJECT_NO_SAFE_SPOT does;
+--   soldier: pick a new safe spot from the scan, or leave the blitz
+--     (BLITZ_SOLDIER_LEAVE_UNSAFE; the pill is held off for PP_BLACKLIST_TICKS).
+-- Log line BLITZ_SPOT_RECHECK.  false = as before.  MAST and KEEL false.
+M.BLITZ_SPOT_RECHECK        = true
+M.BLITZ_SPOT_RECHECK_TICKS  = 50   -- proposed 50 (0.5 s), pending Andrew's yes
+-- Soldiers test their own standoff too (Andrew Dec 8 2026): the blitz spot
+-- pick (negotiation, the quick pick_standoff spot, the scan reposition)
+-- skips unsafe spots; no safe spot => the soldier leaves the blitz
+-- (BLITZ_SOLDIER_LEAVE_UNSAFE) and the pill is held off for
+-- PP_BLACKLIST_TICKS.  false = as before.  MAST and KEEL false.
+M.BLITZ_SOLDIER_SPOT_SAFETY = true
+-- After a blitz is given up as unsafe (the commander finds no safe spot, at
+-- the pick or in the re-check; a soldier leaves because its spot is unsafe),
+-- this bot's pool-6 cost for that pill is multiplied by
+-- BLITZ_UNSAFE_PENALTY_MULT for BLITZ_UNSAFE_PENALTY_TICKS from the reject
+-- tick ("unsafe_rej" term in the pool row), so it does not rejoin at once.
+-- The PP_BLACKLIST_TICKS hard skip still runs too.  false = as before.
+-- MAST and KEEL false.
+M.BLITZ_UNSAFE_PENALTY       = true
+M.BLITZ_UNSAFE_PENALTY_MULT  = 2      -- Andrew Dec 8 2026: 2x for 20 s
+M.BLITZ_UNSAFE_PENALTY_TICKS = 2000   -- Andrew Dec 8 2026: 2x for 20 s
 -- 2026-10-14 (Andrew, PR #510 review item 3): THE STANDOFF IS NEVER ON AN
 -- ALLY.  Every standoff pick (pill takes: pick_standoff, the blitz spot pick,
 -- plan_position; tank attacks: evaluate_tank_standoff), decoy or not:
@@ -10264,6 +10302,12 @@ M.PRESETS = {
     -- 2026-12-08 (Andrew): blitz with any spot
     -- (BLITZ_REJECT_NO_SAFE_SPOT comment).
     BLITZ_REJECT_NO_SAFE_SPOT = false,
+    -- 2026-12-08 (Andrew): no spot re-check, soldiers blitz from any spot
+    -- (BLITZ_SPOT_RECHECK, BLITZ_SOLDIER_SPOT_SAFETY comments).
+    BLITZ_SPOT_RECHECK = false,
+    BLITZ_SOLDIER_SPOT_SAFETY = false,
+    BLITZ_STANDOFF_SAFETY_LOS = false,
+    BLITZ_UNSAFE_PENALTY = false,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
@@ -11625,6 +11669,17 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 blitzed from any spot
   -- (BLITZ_REJECT_NO_SAFE_SPOT comment).
   BLITZ_REJECT_NO_SAFE_SPOT         = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 never re-checked the
+  -- spot on the way and soldiers blitzed from any spot
+  -- (BLITZ_SPOT_RECHECK, BLITZ_SOLDIER_SPOT_SAFETY comments).
+  BLITZ_SPOT_RECHECK                = false,
+  BLITZ_SOLDIER_SPOT_SAFETY         = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): range only for part A
+  -- (BLITZ_STANDOFF_SAFETY_LOS comment).
+  BLITZ_STANDOFF_SAFETY_LOS         = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): no cost penalty after an unsafe
+  -- blitz reject (BLITZ_UNSAFE_PENALTY comment).
+  BLITZ_UNSAFE_PENALTY              = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 spaced 2 tiles from
   -- a human or ally (HUMAN_DECOY_MIN_TILES comment).
   HUMAN_DECOY_MIN_TILES             = 2,

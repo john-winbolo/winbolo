@@ -2469,6 +2469,20 @@ local function attack_pill_adjustments(pill, pcost, state, world)
   return final, antic_desc
 end
 
+-- C.BLITZ_UNSAFE_PENALTY (Andrew Dec 8 2026: 2x for 20 s): the pool-6
+-- multiplier for pill id after this bot gave up a blitz on it as unsafe
+-- (attack.blitz_unsafe_penalty_mark).  Returns mult, ticks left (1, 0 when
+-- none); an expired entry is dropped.
+function M.blitz_unsafe_pen(state, id, now)
+  if not C.BLITZ_UNSAFE_PENALTY then return 1.0, 0 end
+  local pen = state and state._blitz_unsafe_pen
+  local until_tick = pen and pen[id]
+  if not until_tick then return 1.0, 0 end
+  if until_tick > now then return C.BLITZ_UNSAFE_PENALTY_MULT or 2, until_tick - now end
+  pen[id] = nil
+  return 1.0, 0
+end
+
 local function eval_attack_pill(state, world, info, tmx, tmy, boat, ammo)
   local has_hostile = not state.perc or (state.perc.attackable_pill_count > 0)
   if not (has_hostile and info.shells > U.attack_shells_low()) then return nil end
@@ -16467,6 +16481,17 @@ function M.step_eval_queue(state, world, info)
           c = c * _danger_nearby_mult
         end
       end
+      -- C.BLITZ_UNSAFE_PENALTY (Andrew Dec 8 2026: 2x for 20 s): this bot gave
+      -- up a blitz on this pill as unsafe (attack.blitz_unsafe_penalty_mark):
+      -- the whole pill row x BLITZ_UNSAFE_PENALTY_MULT until the expiry tick.
+      -- The row is the one price for the pill (the blitz join discount
+      -- multiplies this same row later), so a solo take and joining another
+      -- bot's blitz on the pill both pay it.
+      local _unsafe_rej_mult, _unsafe_rej_left = 1.0, 0
+      if pool_idx == 6 and C.BLITZ_UNSAFE_PENALTY and state._blitz_unsafe_pen then
+        _unsafe_rej_mult, _unsafe_rej_left = M.blitz_unsafe_pen(state, id, now)
+        if _unsafe_rej_mult ~= 1.0 then c = c * _unsafe_rej_mult end
+      end
       -- IMMINENT BASE STEAL (pool 7): the per-replan steal pick gets a snap cost
       -- floor so "one shell, then the existing armour-0 IMMINENT capture" wins
       -- the pool outright instead of losing to routine errands. refresh_base_steal
@@ -16893,6 +16918,8 @@ function M.step_eval_queue(state, world, info)
         entry._spike_ex_my = _spike_ex_my
         entry._danger_mult = (_danger_nearby_mult ~= 1.0) and _danger_nearby_mult or nil
         entry._danger_left = (_danger_nearby_left > 0) and _danger_nearby_left or nil
+        entry._unsafe_rej_mult = (_unsafe_rej_mult ~= 1.0) and _unsafe_rej_mult or nil
+        entry._unsafe_rej_left = (_unsafe_rej_left > 0) and _unsafe_rej_left or nil
         entry._dbl_block = _dbl_block
         entry._dbl = _dbl and { mult = _dbl.mult, ids = _dbl.e.ids, kills = _dbl.e.kills,
                                 have = _dbl.e.have, need = _dbl.e.need, walls = _dbl.e.walls,

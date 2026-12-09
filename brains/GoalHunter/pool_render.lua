@@ -627,6 +627,13 @@ local function get_formula_inner(e)
       and string.format("recent abort due to enemy LGM near pill — %.2fx multiplier, %dt (~%.1fs) remaining",
             e._danger_mult, e._danger_left or 0, (e._danger_left or 0) / 50.0)
       or "no recent LGM-near-pill abort on this target"
+    -- C.BLITZ_UNSAFE_PENALTY: whole-cost multiplier after an unsafe blitz reject.
+    if e._unsafe_rej_mult then
+      _danger_term = _danger_term .. string.format(" * unsafe_rej{x%g %dt left}",
+        e._unsafe_rej_mult, e._unsafe_rej_left or 0)
+      _d_danger = _d_danger .. string.format("; unsafe_rej: we gave up a blitz on this pill as unsafe — x%g (BLITZ_UNSAFE_PENALTY_MULT) for %dt more (BLITZ_UNSAFE_PENALTY_TICKS=%d)",
+        e._unsafe_rej_mult, e._unsafe_rej_left or 0, C.BLITZ_UNSAFE_PENALTY_TICKS or 2000)
+    end
     local _atk_tank_term = e._atk_tank_pen and string.format(" + atk_tank{%d}", e._atk_tank_pen) or ""
     local _d_atk_tank = e._atk_tank_pen
       and string.format("a non-rejected enemy tank is present this eval → flat +%d on every attack_pill (prefer fighting the tank over chipping pills)", e._atk_tank_pen)
@@ -3152,6 +3159,13 @@ M.C_NAMES = {
   "HUMAN_DECOY_REPICK_SELF_RANGE", -- 2026-12-08 Andrew
   "BLITZ_REJECT_NO_SAFE_SPOT",     -- 2026-12-08 Andrew
   "BLITZ_REJECT_ENEMY_TANK_RANGE", -- 2026-12-08 Andrew
+  "BLITZ_SPOT_RECHECK",            -- 2026-12-08 Andrew
+  "BLITZ_SPOT_RECHECK_TICKS",      -- 2026-12-08 proposed
+  "BLITZ_SOLDIER_SPOT_SAFETY",     -- 2026-12-08 Andrew
+  "BLITZ_STANDOFF_SAFETY_LOS",     -- 2026-12-08 Andrew
+  "BLITZ_UNSAFE_PENALTY",          -- 2026-12-08 Andrew
+  "BLITZ_UNSAFE_PENALTY_MULT",     -- 2026-12-08 Andrew
+  "BLITZ_UNSAFE_PENALTY_TICKS",    -- 2026-12-08 Andrew
   "QUICK_REPAIR_OWN_SHELL_EXACT",  -- 2026-12-08
   "PILL_DANGER_LIVE_TERRAIN",  -- 2026-12-08
   "CHARGE_SHOT_PILL_STOP",  -- 2026-12-08
