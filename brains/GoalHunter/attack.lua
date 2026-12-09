@@ -6820,7 +6820,8 @@ end
 --   soldier: pick a safe spot from the scan and re-commit to it (the
 --     commander's arbiter checks the new bes as usual), else leave
 --     (M.blitz_soldier_leave_unsafe) and clear the take.
--- Returns "none" (not checked), "keep", "repick", "leave".
+-- Returns "none" (not checked), "keep", "repick", "leave", "wait" (soldier:
+-- unsafe, its scan is still running; tested again next tick).
 local BSR_SUBS = { approach = true, blitz_wait = true }
 function M.blitz_spot_recheck(state, world, info, goal, now)
   if not C.BLITZ_SPOT_RECHECK then return "none" end
@@ -6839,6 +6840,7 @@ function M.blitz_spot_recheck(state, world, info, goal, now)
     M.blitz_spot_unsafe_at(state, world, pid, goal.standoff_mx, goal.standoff_my, fx, fy)
   local role = cmdr and "c" or "s"
   if not bad then
+    goal._bsr_scan_since = nil
     if BRAIN_DEBUG_MODE and _G._PRINT2_ENABLED then
       print2(string.format("BLITZ_SPOT_RECHECK t=%d role=%s pill=#%s sub=%s spot=(%.2f,%.2f) safe infl %d -> keep",
         now, role, tostring(pid), tostring(goal.substate), fx, fy, adj or 0))
@@ -6864,15 +6866,36 @@ function M.blitz_spot_recheck(state, world, info, goal, now)
     return "repick"
   end
   -- Soldier: a safe spot from the scan, or leave.
+  -- Review round 4 (finding 16): only a scan inside its TTL is used. With
+  -- none (a quick-spot soldier, or an old one), the soldier keeps its spot
+  -- and the scan runs (one chunk per tick); the re-check runs again next
+  -- tick, up to BLITZ_SPOT_PENDING_MAX_TICKS (the same longest wait for a
+  -- scan as the offer); then, or with the scan blacklisted, it leaves.
   local pill = world and world.pills and pid and world.pills[pid]
   local smx, smy, aim_fx, aim_fy, spot_fx, spot_fy, spot_deg
   if pill and info and info.tankx then
     local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
-    local cached = state._pill_eval_cache and state._pill_eval_cache[pid]
-    if not (cached and cached.spots) then
-      M.advance_pill_eval_chunk(state, world, info, tmx, tmy, pid, pill)
-      cached = state._pill_eval_cache and state._pill_eval_cache[pid]
+    local function fresh()
+      local c = state._pill_eval_cache and state._pill_eval_cache[pid]
+      if c and c.spots and (c.tick == nil or now - c.tick <= _PILL_EVAL_CACHE_TTL) then return c end
+      return nil
     end
+    local cached = fresh()
+    if not cached then
+      local res = M.advance_pill_eval_chunk(state, world, info, tmx, tmy, pid, pill)
+      cached = fresh()
+      if not cached and res ~= "blacklisted" then
+        goal._bsr_scan_since = goal._bsr_scan_since or now
+        if now - goal._bsr_scan_since < (C.BLITZ_SPOT_PENDING_MAX_TICKS or 30) then
+          state._bsr_tick = nil   -- test again next tick, while the scan runs
+          if _G._PRINT2_ENABLED then
+            print2(string.format("%s -> wait for scan (%s, %dt)", head, tostring(res), now - goal._bsr_scan_since))
+          end
+          return "wait"
+        end
+      end
+    end
+    goal._bsr_scan_since = nil
     if cached and cached.spots then
       local wallset
       local bwl = ally_state.get_key(state.squad_blitz_accepted, "bwl")
@@ -6912,7 +6935,13 @@ function M.blitz_spot_recheck(state, world, info, goal, now)
   if C.BLITZ_BLOCKER_PILL then
     require("blitz_blocker").on_replan(goal, now)
   end
-  blitz_commit_negotiated(goal, state, world, info, pill.mx, pill.my)
+  -- Review round 4 (finding 16): a failed commit (no engage spot) leaves.
+  if not blitz_commit_negotiated(goal, state, world, info, pill.mx, pill.my) then
+    print2(head .. " -> leave (commit failed)")
+    M.blitz_soldier_leave_unsafe(state, pid, now, "recheck", "commit failed")
+    clear_attack_goal(state, "blitz: soldier spot unsafe, re-commit failed (leave)")
+    return "leave"
+  end
   return "repick"
 end
 

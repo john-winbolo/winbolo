@@ -372,6 +372,50 @@ do
   g, st = soldier(); st.squad_blitz_accepted = nil
   st.perc.enemy_tanks = { tank(3, 142, 113) }
   check("not committed -> no re-check", A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24300) == "none")
+
+  -- Round 4 finding 16: no scan (quick-spot soldier) -> wait for it; an old
+  -- scan (past its TTL) is not used; the scan's result is used once done.
+  local SCAN, calls = nil, 0
+  A.advance_pill_eval_chunk = function(state, _, _, _, _, pid)
+    calls = calls + 1
+    if SCAN and calls >= 3 then
+      state._pill_eval_cache = state._pill_eval_cache or {}
+      state._pill_eval_cache[pid] = { tick = state.tick, spots = SCAN }
+      return "done"
+    end
+    return "in_progress"
+  end
+  g, st = soldier()
+  st.perc.enemy_tanks = { tank(3, 142, 113) }
+  SCAN = { sspot(135, 113), sspot(121, 110) }
+  st.tick = 24300
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24300)
+  check("no scan -> wait (spot kept)", r == "wait" and st.squad_blitz_accepted == 4
+        and g.standoff_mx == 135 and st._last_attack_clear == nil, r)
+  st.tick = 24301
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24301)
+  check("next tick tested again, scan running -> wait", r == "wait", r)
+  st.tick = 24302
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24302)
+  check("scan done -> repick to its safe spot", r == "repick" and g.standoff_mx == 121, tostring(r) .. " " .. tostring(g.standoff_mx))
+  -- old scan: past the TTL, a new one runs (wait), not the old spots
+  calls = 0; SCAN = nil
+  g, st = soldier()
+  st.perc.enemy_tanks = { tank(3, 142, 113) }
+  st._pill_eval_cache = { [2] = { tick = 20000, spots = { sspot(121, 110) } } }
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24300)
+  check("scan past its TTL -> not used, wait", r == "wait" and g.standoff_mx == 135, r)
+  -- the scan never comes: leave after BLITZ_SPOT_PENDING_MAX_TICKS
+  local t = 24300 + (C.BLITZ_SPOT_PENDING_MAX_TICKS or 30)
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, t)
+  check("scan wait over -> leave", r == "leave" and st._last_attack_clear ~= nil, r)
+  -- blacklisted scan: leave at once
+  A.advance_pill_eval_chunk = function() return "blacklisted" end
+  g, st = soldier()
+  st.perc.enemy_tanks = { tank(3, 142, 113) }
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24300)
+  check("scan blacklisted -> leave", r == "leave", r)
+  A.advance_pill_eval_chunk = function() return "cached" end
 end
 
 print("8. pool-6 penalty (BLITZ_UNSAFE_PENALTY)")
