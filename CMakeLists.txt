@@ -119,7 +119,7 @@ FetchContent_Declare(
     # stale run could free the device while its audio thread was still
     # converting stream data -> EXCEPTION_ACCESS_VIOLATION_READ in
     # SDL_Convert_S16_to_F32_SSE2 (Sentry crash on Windows, WinBolo 2.02).
-    GIT_TAG        release-3.4.14
+    GIT_TAG        release-3.4.22
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -127,7 +127,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     sdl3_ttf
     GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-    GIT_TAG        release-3.2.0
+    GIT_TAG        release-3.2.2
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -141,7 +141,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.92.9b-docking
+    GIT_TAG        v1.93.1-docking
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -157,7 +157,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     zlib
     GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG        v1.3.1
+    GIT_TAG        v1.4
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -165,7 +165,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     libmaxminddb
     GIT_REPOSITORY https://github.com/maxmind/libmaxminddb.git
-    GIT_TAG        1.12.2
+    GIT_TAG        1.14.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -173,7 +173,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
-    GIT_TAG        v1.7.18
+    GIT_TAG        v1.7.19
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -181,7 +181,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     opus
     GIT_REPOSITORY https://github.com/xiph/opus.git
-    GIT_TAG        v1.5.2
+    GIT_TAG        v1.6.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -202,7 +202,7 @@ if(WIN32)
     FetchContent_Declare(
         curl
         GIT_REPOSITORY https://github.com/curl/curl.git
-        GIT_TAG        curl-8_12_1
+        GIT_TAG        curl-8_23_0
         GIT_SHALLOW    TRUE
         SYSTEM
         EXCLUDE_FROM_ALL
@@ -609,7 +609,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # to look for SDL3::SDL3-shared.  Force it OFF so it uses the static SDL3.
     set(_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    # zlib 1.4 builds a shared library, its tests (which join ctest) and
+    # install rules unless told not to; only zlibstatic is linked.
+    set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(sdl3_ttf imgui zlib)
     set(BUILD_SHARED_LIBS "${_saved_build_shared_libs}" CACHE BOOL "" FORCE)
     # Restore try_compile mode now that all probing dependencies are fetched
@@ -622,9 +626,15 @@ else()
         set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
         set(SDLTTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
     endif()
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    # zlib 1.4 builds a shared library, its tests (which join ctest) and
+    # install rules unless told not to; only zlibstatic is linked.
+    set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(sdl3_ttf imgui zlib)
 endif()
+include(cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 # MinGW debug builds: HarfBuzz's single-file amalgamation overflows COFF debug
 # section limits. Use -Wa,-mbig-obj so the assembler emits PE-COFF bigobj format.
@@ -940,7 +950,7 @@ set(HAVE_SENTRY_IOS FALSE)
 if(ENABLE_SENTRY AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
     FetchContent_Declare(
         sentry_cocoa
-        URL https://github.com/getsentry/sentry-cocoa/releases/download/9.8.0/Sentry.xcframework.zip
+        URL https://github.com/getsentry/sentry-cocoa/releases/download/9.36.1/Sentry.xcframework.zip
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/Sentry.xcframework"
     )
@@ -973,7 +983,7 @@ macro(bolo_fetch_libplum)
         FetchContent_Declare(
             libplum
             GIT_REPOSITORY https://github.com/paullouisageneau/libplum.git
-            GIT_TAG        v0.5.3
+            GIT_TAG        v0.6.0
             GIT_SHALLOW    TRUE
             SYSTEM
             EXCLUDE_FROM_ALL
@@ -1981,7 +1991,7 @@ if(ENABLE_SENTRY AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT EMSCRIPTEN)
     FetchContent_Declare(
         sentry
         GIT_REPOSITORY https://github.com/getsentry/sentry-native.git
-        GIT_TAG        0.14.2
+        GIT_TAG        0.17.7
         GIT_SHALLOW    TRUE
         SYSTEM
         EXCLUDE_FROM_ALL

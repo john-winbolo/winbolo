@@ -96,9 +96,17 @@ static void plumMappingCb(int id, plum_state_t state,
     SDL_strlcpy(out->externalIp, mapping->external_host,
                 sizeof(out->externalIp));
     out->externalPort = mapping->external_port;
-    /* libplum 0.5.x doesn't expose which protocol family negotiated the
-     * mapping (UPnP / NAT-PMP / PCP), so use a generic marker. */
-    SDL_strlcpy(out->method, "Plum", sizeof(out->method));
+    /* libplum 0.6.0 reports which protocol made the mapping; "Plum" is
+     * kept for a mapping it reports as unknown. */
+    const char *method = "Plum";
+    switch (mapping->mapping_protocol) {
+    case PLUM_MAPPING_PROTOCOL_UPNP:   method = "UPnP";    break;
+    case PLUM_MAPPING_PROTOCOL_NATPMP: method = "NAT-PMP"; break;
+    case PLUM_MAPPING_PROTOCOL_PCP:    method = "PCP";     break;
+    case PLUM_MAPPING_PROTOCOL_DIRECT: method = "Direct";  break;
+    default:                                               break;
+    }
+    SDL_strlcpy(out->method, method, sizeof(out->method));
     out->mapped = true;
   } else if (state == PLUM_STATE_FAILURE || state == PLUM_STATE_DESTROYED) {
     out->mapped     = false;

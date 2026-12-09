@@ -1081,9 +1081,9 @@ static void tank_lag_graph(const LvPlayerLag &lag, float w, float graphH) {
             /* A record holds until the next one, so the line steps. */
             const float xa = sampleX(i), xb = sampleX(i + 1);
             const float ya = sampleY(i), yb = sampleY(i + 1);
-            dl->AddLine(ImVec2(xa, ya), ImVec2(xb, ya), lineCol, 1.0f);
+            dl->AddLine(ImVec2(xa, ya), ImVec2(xb, ya), lineCol, 1.0f, ImDrawFlags_StrokeLegacy);
             if (yb != ya) {
-                dl->AddLine(ImVec2(xb, ya), ImVec2(xb, yb), lineCol, 1.0f);
+                dl->AddLine(ImVec2(xb, ya), ImVec2(xb, yb), lineCol, 1.0f, ImDrawFlags_StrokeLegacy);
             }
         }
     }
@@ -1092,7 +1092,7 @@ static void tank_lag_graph(const LvPlayerLag &lag, float w, float graphH) {
      * both themes show it, and the value there beside it. */
     const ImU32 textCol = ImGui::GetColorU32(ImGuiCol_Text);
     const float mx = floorf(sampleX(LV_LAG_GRAPH_MID)) + 0.5f;
-    dl->AddLine(ImVec2(mx, g0.y + 1.0f), ImVec2(mx, g1.y - 1.0f), textCol, 2.0f);
+    dl->AddLine(ImVec2(mx, g0.y + 1.0f), ImVec2(mx, g1.y - 1.0f), textCol, 2.0f, ImDrawFlags_StrokeLegacy);
     if (lag.graphHas[LV_LAG_GRAPH_MID]) {
         MessageArgs args = {};
         args.number = (int)lag.graph[LV_LAG_GRAPH_MID];
@@ -1113,7 +1113,7 @@ static void tank_lag_graph(const LvPlayerLag &lag, float w, float graphH) {
     const int at = lv_lagGraphSampleAt(frac);
     const int64_t atMs = lv_lagGraphSampleMs(lag.graphStartMs, at);
     const float hx = floorf(sampleX(at)) + 0.5f;
-    dl->AddLine(ImVec2(hx, y0), ImVec2(hx, y1), ImGui::GetColorU32(ImGuiCol_Text, 0.4f), 1.0f);
+    dl->AddLine(ImVec2(hx, y0), ImVec2(hx, y1), ImGui::GetColorU32(ImGuiCol_Text, 0.4f), 1.0f, ImDrawFlags_StrokeLegacy);
 
     char when[LANG_MSGARG_STRING_LEN * 2];
     when[0] = '\0';

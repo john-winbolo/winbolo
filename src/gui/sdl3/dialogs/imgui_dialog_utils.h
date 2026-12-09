@@ -477,14 +477,13 @@ static inline void imguiHelpTooltip(const char *text) {
 
 /* ── Per-image texture sampling ─────────────────────────────────────
  * SDL_SetTextureScaleMode() on a texture is IGNORED for anything drawn
- * through ImGui::Image: the SDL_Renderer backend overwrites the scale
- * mode of every texture it binds, every draw command, from its own
- * per-frame state —
- *
- *     SDL_SetTextureScaleMode(tex, bd->CurrentScaleMode);
- *
- * (imgui_impl_sdlrenderer3.cpp) — and that state is reset to
- * SDL_SCALEMODE_LINEAR at the top of every render pass. The supported
+ * through ImGui::Image: the SDL_Renderer backend sets the scale mode of
+ * every texture it binds, every draw command, from its own per-frame
+ * state (render_state.CurrentScaleMode in imgui_impl_sdlrenderer3.cpp),
+ * and that state is reset to SDL_SCALEMODE_LINEAR at the top of every
+ * render pass. Since ImGui 1.93 it puts each texture's own mode back
+ * when the render pass ends, but that does not change what ImGui itself
+ * draws with. The supported
  * way to get point sampling is the backend's standard sampler draw
  * callbacks, which it publishes in the platform IO.
  *

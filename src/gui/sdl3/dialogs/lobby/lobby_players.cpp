@@ -699,7 +699,7 @@ static void lobbyNameJumpToPlayer(ClientSim *cs, int slot) {
         ImVec2 rmx = ImGui::GetItemRectMax();
         ImGui::GetWindowDrawList()->AddLine(
             ImVec2(rmn.x, rmx.y - 1.0f), ImVec2(rmx.x, rmx.y - 1.0f),
-            ImGui::GetColorU32(ImGuiCol_Text), 1.0f);
+            ImGui::GetColorU32(ImGuiCol_Text), 1.0f, ImDrawFlags_StrokeLegacy);
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             lvEmbedFocusPlayerByName(ls->playerName);
         }
@@ -717,7 +717,7 @@ static void lobbyNameJumpToPlayer(ClientSim *cs, int slot) {
     ImVec2 mx = ImGui::GetItemRectMax();
     ImGui::GetWindowDrawList()->AddLine(
         ImVec2(mn.x, mx.y - 1.0f), ImVec2(mx.x, mx.y - 1.0f),
-        ImGui::GetColorU32(ImGuiCol_Text), 1.0f);
+        ImGui::GetColorU32(ImGuiCol_Text), 1.0f, ImDrawFlags_StrokeLegacy);
 
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         int sqX = (int)lobbyMapPreview()->startMapX[start1];
@@ -1533,26 +1533,26 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                     float th = 1.2f;
                     /* Crossbars. */
                     dl->AddLine(ImVec2(cx - a, cy), ImVec2(cx + a, cy),
-                                lineCol, th);
+                                lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx, cy - a), ImVec2(cx, cy + a),
-                                lineCol, th);
+                                lineCol, th, ImDrawFlags_StrokeLegacy);
                     /* Four arrowheads, one per crossbar tip. */
                     dl->AddLine(ImVec2(cx - a, cy),
-                                ImVec2(cx - a + h, cy - h), lineCol, th);
+                                ImVec2(cx - a + h, cy - h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx - a, cy),
-                                ImVec2(cx - a + h, cy + h), lineCol, th);
+                                ImVec2(cx - a + h, cy + h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx + a, cy),
-                                ImVec2(cx + a - h, cy - h), lineCol, th);
+                                ImVec2(cx + a - h, cy - h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx + a, cy),
-                                ImVec2(cx + a - h, cy + h), lineCol, th);
+                                ImVec2(cx + a - h, cy + h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx, cy - a),
-                                ImVec2(cx - h, cy - a + h), lineCol, th);
+                                ImVec2(cx - h, cy - a + h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx, cy - a),
-                                ImVec2(cx + h, cy - a + h), lineCol, th);
+                                ImVec2(cx + h, cy - a + h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx, cy + a),
-                                ImVec2(cx - h, cy + a - h), lineCol, th);
+                                ImVec2(cx - h, cy + a - h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx, cy + a),
-                                ImVec2(cx + h, cy + a - h), lineCol, th);
+                                ImVec2(cx + h, cy + a - h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     if (ImGui::BeginDragDropSource(
                             ImGuiDragDropFlags_SourceAllowNullID)) {
                         uint8_t slot = (uint8_t)i;
@@ -3322,7 +3322,7 @@ static void renderOwnVoiceConfig(ClientSim *cs, float s, float contentW) {
         if (ruleEnd > ruleX) {
             ImGui::GetWindowDrawList()->AddLine(
                 ImVec2(ruleX, ruleY), ImVec2(ruleEnd, ruleY),
-                ImGui::GetColorU32(ImGuiCol_Separator), 1.0f * s);
+                ImGui::GetColorU32(ImGuiCol_Separator), 1.0f * s, ImDrawFlags_StrokeLegacy);
         }
     }
 

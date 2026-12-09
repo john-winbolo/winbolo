@@ -718,10 +718,10 @@ static bool lobbyVisibilityRowPick(const char *name, bool sel, bool disabled,
      * SetItemDefaultFocus on its Close button. */
     ImGui::PushItemFlag(ImGuiItemFlags_NoNavDefaultFocus, true);
     /* Never drawn as selected: the radio is what says which row is on, and
-     * a filled cell behind a checked radio says it twice. DontClosePopups so
+     * a filled cell behind a checked radio says it twice. NoAutoClosePopups so
      * clicking a preset row keeps the dialog open until Close or Esc. */
     if (ImGui::Selectable("##row", false,
-                          ImGuiSelectableFlags_DontClosePopups,
+                          ImGuiSelectableFlags_NoAutoClosePopups,
                           ImVec2(cellW, rowH))
         && !sel) {
         clicked = true;

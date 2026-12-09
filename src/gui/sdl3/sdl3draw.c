@@ -929,8 +929,10 @@ void sdl3DrawSetTilesScaleMode(SDL_ScaleMode mode) {
 /* Put the player's Texture Filter back on the sheet at the top of a frame.
  *
  * The sampler is texture state, and ImGui's SDL3 renderer backend sets it on
- * every texture it binds - to LINEAR unless a draw callback says otherwise -
- * without restoring what was there.  Several dialogs draw map sprites
+ * every texture it binds - to LINEAR unless a draw callback says otherwise.
+ * Before ImGui 1.93 it did not restore what was there; 1.93 puts each
+ * texture's own mode back at the end of its render pass, and this stays so
+ * the game's drawing does not depend on that.  Several dialogs draw map sprites
  * straight out of this atlas (the Skins tab's preview strip, the lobby
  * recap), so one visit to any of them leaves the game's own drawing on a
  * filter the player did not choose for the rest of the session, and no

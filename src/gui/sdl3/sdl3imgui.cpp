@@ -3647,7 +3647,7 @@ static void renderPlayersContent(ClientSim *cs) {
          * drawn over it — the checkbox, the two icon buttons, the volume
          * slider — hoverable and clickable in their own right; coming after
          * it in draw order is the other half of that, so nothing that takes
-         * a click may be moved in front of it. DontClosePopups because this
+         * a click may be moved in front of it. NoAutoClosePopups because this
          * panel is also rendered inside a popup, which would close on every
          * click without it.
          *
@@ -3682,7 +3682,7 @@ static void renderPlayersContent(ClientSim *cs) {
             ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ImVec4(0, 0, 0, 0));
             if (ImGui::Selectable(selectLabel, s_playerChecked[i],
                                   ImGuiSelectableFlags_AllowOverlap |
-                                  ImGuiSelectableFlags_DontClosePopups,
+                                  ImGuiSelectableFlags_NoAutoClosePopups,
                                   ImVec2(rowWidth, rowH))) {
                 clientSimTogglePlayerCheckState(cs, (BYTE)i);
             }
@@ -4213,7 +4213,7 @@ static void renderPlayersContent(ClientSim *cs) {
                 listSplit.SetCurrentChannel(listDL, 1);
                 listDL->AddLine(ImVec2(rowBandMin.x, rowBandMax.y - 1.0f),
                                 ImVec2(rowBandMax.x, rowBandMax.y - 1.0f),
-                                kRowDivider, 1.0f);
+                                kRowDivider, 1.0f, ImDrawFlags_StrokeLegacy);
                 listSplit.SetCurrentChannel(listDL, 2);
             }
         }
@@ -5367,9 +5367,9 @@ static void scnPanelDrawButtons(ImDrawList *dl, ImVec2 pos, float side,
         const float in = btn * 0.3f;
         const float th = ImMax(1.5f, btn * 0.08f);
         dl->AddLine(ImVec2(closeX0 + in, pos.y + in),
-                    ImVec2(x1 - in, pos.y + btn - in), xCol, th);
+                    ImVec2(x1 - in, pos.y + btn - in), xCol, th, ImDrawFlags_StrokeLegacy);
         dl->AddLine(ImVec2(x1 - in, pos.y + in),
-                    ImVec2(closeX0 + in, pos.y + btn - in), xCol, th);
+                    ImVec2(closeX0 + in, pos.y + btn - in), xCol, th, ImDrawFlags_StrokeLegacy);
     }
 }
 
@@ -5890,7 +5890,7 @@ static void scnFloatEnd(const ScnFloatWin &s, const ScnFloatFrame &f) {
                               barCol);
             dl->AddLine(ImVec2(pos.x, pos.y + btn - 1.0f),
                         ImVec2(pos.x + f.w - 1.0f, pos.y + btn - 1.0f),
-                        IM_COL32(0, 0, 0, 90));
+                        IM_COL32(0, 0, 0, 90), 1.0f, ImDrawFlags_StrokeLegacy);
 
             scnPanelDrawButtons(dl, pos, f.w, btn, f.withClose,
                                 s_iconScnPanelGear[activeIconSlot()], f.b,
@@ -5908,7 +5908,7 @@ static void scnFloatEnd(const ScnFloatWin &s, const ScnFloatFrame &f) {
                 for (int i = 1; i <= 3; i++) {
                     const float off = f.handle * (float)i / 3.5f;
                     dl->AddLine(ImVec2(brX - off, brY),
-                                ImVec2(brX, brY - off), resizeCol);
+                                ImVec2(brX, brY - off), resizeCol, 1.0f, ImDrawFlags_StrokeLegacy);
                 }
             }
         }
@@ -8798,10 +8798,10 @@ static void renderMenuBar(ClientSim *cs) {
         }
 #endif
         ImGui::Separator();
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALL),    false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAllNonePlayers(cs, true);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NONE),   false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAllNonePlayers(cs, false);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALLIES), false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAlliedPlayers(cs);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NEARBY), false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckNearbyPlayers(cs);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALL),    false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAllNonePlayers(cs, true);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NONE),   false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAllNonePlayers(cs, false);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALLIES), false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAlliedPlayers(cs);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NEARBY), false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckNearbyPlayers(cs);
         /* Who we are allied with, for the coloured indicator and the bot chip
          * on each roster row below. The Request / Leave items further down ask
          * allianceActionState instead, so this loop decides nothing. */
@@ -8887,7 +8887,7 @@ static void renderMenuBar(ClientSim *cs) {
                     ImGui::PushStyleVar(ImGuiStyleVar_Alpha,
                                         ImGui::GetStyle().Alpha * 0.45f);
                 }
-                if (ImGui::Selectable(selectLabel, false, ImGuiSelectableFlags_DontClosePopups,
+                if (ImGui::Selectable(selectLabel, false, ImGuiSelectableFlags_NoAutoClosePopups,
                                       ImVec2(nameWidth, 0))) {
                     clientSimTogglePlayerCheckState(cs, (BYTE)i);
                 }

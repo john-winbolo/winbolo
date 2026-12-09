@@ -41,18 +41,18 @@ set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
 include(FetchContent)
 FetchContent_Declare(sdl3
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-    GIT_TAG        release-3.4.14
+    GIT_TAG        release-3.4.22
 )
 FetchContent_Declare(sdl3_ttf
     GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-    GIT_TAG        release-3.2.0
+    GIT_TAG        release-3.2.2
 )
 # The same release the desktop and iOS builds pin (CMakeLists.txt). The
 # docking branch head moves, and a reconfigure that fetched a newer one
 # dropped names the shared ImGui code still uses.
 FetchContent_Declare(imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.92.9b-docking
+    GIT_TAG        v1.93.1-docking
     GIT_SHALLOW    TRUE
 )
 FetchContent_Declare(lua
@@ -61,25 +61,29 @@ FetchContent_Declare(lua
 )
 FetchContent_Declare(zlib
     GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG        v1.3.1
+    GIT_TAG        v1.4
 )
 FetchContent_Declare(cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
-    GIT_TAG        v1.7.18
+    GIT_TAG        v1.7.19
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
 )
 FetchContent_Declare(opus
     GIT_REPOSITORY https://github.com/xiph/opus.git
-    GIT_TAG        v1.5.2
+    GIT_TAG        v1.6.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
 )
 
 # Disable all test/example targets from dependencies
-set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+# zlib 1.4 builds a shared library, its tests (which join ctest) and
+# install rules unless told not to; only zlibstatic is linked.
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
@@ -117,6 +121,8 @@ add_compile_options(-pthread)
 add_link_options(-pthread)
 
 FetchContent_MakeAvailable(sdl3 sdl3_ttf imgui lua zlib cjson opus)
+include(${REPO_ROOT}/cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 ###
 # nanosvg — header-only SVG parser/rasterizer (vendored)

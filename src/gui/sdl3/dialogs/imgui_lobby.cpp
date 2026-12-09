@@ -2158,7 +2158,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                     ImVec2(splitPos.x + kSplitterW * 0.5f, splitPos.y + leftFillH),
                     ImGui::GetColorU32(splitActive ? ImGuiCol_SeparatorActive
                                                    : ImGuiCol_SeparatorHovered),
-                    ImMax(2.0f, 2.0f * s));
+                    ImMax(2.0f, 2.0f * s), ImDrawFlags_StrokeLegacy);
             }
             if (splitActive) {
                 /* Mouse delta is real pixels; the offset is logical. Moves

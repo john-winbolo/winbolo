@@ -4964,7 +4964,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
            current sampler (LINEAR by default), and the terrain palette draws
            tile icons straight out of this atlas. Re-assert NEAREST each frame
            or the zoomed canvas samples across atlas cell borders and shows a
-           dark grid between tiles. */
+           dark grid between tiles. ImGui 1.93 puts each texture's own mode
+           back after its render pass; this stays so the canvas does not
+           depend on that. */
         SDL_SetTextureScaleMode(ed->tilesTex, SDL_SCALEMODE_NEAREST);
 
         meRenderTiles(ed, renderW, renderH);

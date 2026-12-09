@@ -25,12 +25,12 @@ include(FetchContent)
 
 FetchContent_Declare(
     sdl3
-    URL      https://github.com/libsdl-org/SDL/archive/refs/tags/release-3.4.14.tar.gz
+    URL      https://github.com/libsdl-org/SDL/archive/refs/tags/release-3.4.22.tar.gz
     SYSTEM
 )
 FetchContent_Declare(
     sdl3_ttf
-    URL      https://github.com/libsdl-org/SDL_ttf/archive/refs/tags/release-3.2.0.tar.gz
+    URL      https://github.com/libsdl-org/SDL_ttf/archive/refs/tags/release-3.2.2.tar.gz
     SYSTEM
 )
 # The same release the desktop, iOS and web builds pin. The docking branch
@@ -38,17 +38,17 @@ FetchContent_Declare(
 # still uses.
 FetchContent_Declare(
     imgui
-    URL      https://github.com/ocornut/imgui/archive/refs/tags/v1.92.9b-docking.tar.gz
+    URL      https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1-docking.tar.gz
     SYSTEM
 )
 FetchContent_Declare(
     zlib
-    URL      https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz
+    URL      https://github.com/madler/zlib/archive/refs/tags/v1.4.tar.gz
     SYSTEM
 )
 FetchContent_Declare(
     libmaxminddb
-    URL      https://github.com/maxmind/libmaxminddb/archive/refs/tags/1.12.2.tar.gz
+    URL      https://github.com/maxmind/libmaxminddb/archive/refs/tags/1.14.1.tar.gz
     SYSTEM
 )
 # cJSON, for the scenario manifest. scenario_static links it PRIVATE, which
@@ -59,7 +59,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
-    GIT_TAG        v1.7.18
+    GIT_TAG        v1.7.19
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -81,9 +81,13 @@ set(SDLTTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
 # Fetch freetype and make it available before SDL3_ttf configures
 FetchContent_Declare(
     freetype
-    URL      https://github.com/freetype/freetype/archive/refs/tags/VER-2-13-3.tar.gz
+    URL      https://github.com/freetype/freetype/archive/refs/tags/VER-2-15-0.tar.gz
     SYSTEM
 )
+# FreeType 2.14 added FT_DYNAMIC_HARFBUZZ, on by default, which builds in a
+# dlopen() of libharfbuzz at run time. The APK ships no HarfBuzz, so turn
+# HarfBuzz off as the build had it before (none was found on the NDK).
+set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(freetype)
 
 # Set Freetype variables so SDL3_ttf's find_package(Freetype) succeeds
@@ -114,7 +118,15 @@ set(ENABLE_CJSON_TEST OFF CACHE BOOL "" FORCE)
 set(ENABLE_CJSON_INSTALL OFF CACHE BOOL "" FORCE)
 set(ENABLE_CJSON_UNINSTALL OFF CACHE BOOL "" FORCE)
 
+# zlib 1.4 builds a shared library, its tests (which join ctest) and
+# install rules unless told not to; only zlibstatic is linked.
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
+
 FetchContent_MakeAvailable(sdl3 sdl3_ttf imgui zlib libmaxminddb cjson)
+include(${PROJ_ROOT}/cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 # ---------------------------------------------------------------------------
 # LuaJIT, for the bot brains, as the desktop builds run them: the commit the
@@ -188,7 +200,7 @@ target_compile_options(lua_static INTERFACE
 FetchContent_Declare(
     libplum
     GIT_REPOSITORY https://github.com/paullouisageneau/libplum.git
-    GIT_TAG        v0.5.3
+    GIT_TAG        v0.6.0
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -208,7 +220,7 @@ set_target_properties(plum PROPERTIES POSITION_INDEPENDENT_CODE ON)
 FetchContent_Declare(
     opus
     GIT_REPOSITORY https://github.com/xiph/opus.git
-    GIT_TAG        v1.5.2
+    GIT_TAG        v1.6.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL

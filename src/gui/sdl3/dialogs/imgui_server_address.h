@@ -176,7 +176,7 @@ static inline void guiServerAddressLink(ClientSim *cs, const char *dispIp,
     ImVec2 mx = ImGui::GetItemRectMax();
     ImGui::GetWindowDrawList()->AddLine(ImVec2(mn.x, mx.y - 1.0f),
                                         ImVec2(mx.x, mx.y - 1.0f),
-                                        ImGui::GetColorU32(ImGuiCol_Text));
+                                        ImGui::GetColorU32(ImGuiCol_Text), 1.0f, ImDrawFlags_StrokeLegacy);
     imguiHandOnHover();
     ImGui::SetTooltip("Click to copy join link");
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
