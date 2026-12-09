@@ -139,6 +139,33 @@ do
   check("back, gap won back below its smallest: cap off", released)
 end
 
+print("knob on: chase cap hysteresis (round 4 finding 14)")
+do
+  check("LGM_PACE_CHASE_MARGIN_WU = 128", C.LGM_PACE_CHASE_MARGIN_WU == 128, C.LGM_PACE_CHASE_MARGIN_WU)
+  local st = out_and_back(new_state({ x = 40, y = 40, tick = 90 }))
+  local my = W(40)
+  local mx = W(40) - 64 - 16
+  local tx = W(30) - 48
+  step(st, inf(mx, my, tx))                        -- smallest gap set
+  local dmin = st._lgm_chase.dmin
+  tx = tx - 48
+  check("gap grows: chase", step(st, inf(mx, my, tx)) == GRASS)
+  -- Gap 10 wu below the smallest: old rule released, now still capped.
+  check("10 wu below smallest: still capped", step(st, inf(tx + dmin - 10, my, tx)) == GRASS)
+  check("127 wu below smallest: still capped", step(st, inf(tx + dmin - 127, my, tx)) == GRASS)
+  check("129 wu below smallest: cap off", step(st, inf(tx + dmin - 129, my, tx)) == nil)
+  check("chasing latch cleared", st._lgm_chase.chasing == nil)
+  local saved = C.LGM_PACE_CHASE_MARGIN_WU
+  C.LGM_PACE_CHASE_MARGIN_WU = 0
+  st = out_and_back(new_state({ x = 40, y = 40, tick = 90 }))
+  mx = W(40) - 64 - 16; tx = W(30) - 48
+  step(st, inf(mx, my, tx)); dmin = st._lgm_chase.dmin
+  tx = tx - 48
+  step(st, inf(mx, my, tx))
+  check("margin 0: 1 wu below smallest = cap off (old)", step(st, inf(tx + dmin - 1, my, tx)) == nil)
+  C.LGM_PACE_CHASE_MARGIN_WU = saved
+end
+
 print("knob on: other cases")
 do
   -- He turned back before reaching the square, tank driving away.

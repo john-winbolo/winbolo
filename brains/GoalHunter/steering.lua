@@ -7690,10 +7690,14 @@ function M.lgm_pace_cap(state, info, goal)
   local pace_now
   if C.LGM_PACE_ONLY_CHASING then
     if not lgm_out then state._lgm_chase = nil end
+    -- Review round 4 (finding 14): run the tracker on every tick he is out,
+    -- so tr.arrive / the walk back are seen on escape_water, rescue_lgm and
+    -- walled ticks too; the goal tests apply after.
+    local chase = lgm_out and M.lgm_chase_pace(state, info)
     pace_now = lgm_out and goal.kind ~= "escape_water"
                and not lgm_walled
                and goal.kind ~= "rescue_lgm"
-               and M.lgm_chase_pace(state, info)
+               and chase
                and not capture_free
   else
     pace_now = lgm_out and goal.kind ~= "escape_water"
@@ -7809,7 +7813,7 @@ function M.lgm_chase_pace(state, info)
   if not tr then tr = {}; state._lgm_chase = tr end
   local disp = state._lgm_dispatch
   local key = disp and disp.tick or -1
-  if tr.key ~= key then tr.dmin = nil end
+  if tr.key ~= key then tr.dmin = nil; tr.chasing = nil end
   local track = require("danger").fb_track
   if disp then
     track(tr, key, mx, my, disp.x * 256 + 128, disp.y * 256 + 128, state.tick or 0, 0)
@@ -7819,6 +7823,7 @@ function M.lgm_chase_pace(state, info)
   end
   if not tr.back then
     tr.dmin = nil
+    tr.chasing = nil
     if disp and U.ttype(disp.x, disp.y) == C.T_RIVER then
       local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
       local pf = state.pf
@@ -7831,11 +7836,24 @@ function M.lgm_chase_pace(state, info)
   end
   local dx, dy = mx - info.tankx, my - info.tanky
   local d = math.sqrt(dx * dx + dy * dy)
+  -- Review round 4 (finding 14): a chase keeps the cap until the gap is
+  -- C.LGM_PACE_CHASE_MARGIN_WU below the smallest gap (tr.chasing).
+  if tr.chasing and tr.dmin then
+    if d < tr.dmin - (C.LGM_PACE_CHASE_MARGIN_WU or 0) then
+      tr.chasing = nil
+      tr.dmin = d
+      return false, "closing"
+    end
+    return true, "chase"
+  end
   if not tr.dmin or d < tr.dmin then
     tr.dmin = d
     return false, "closing"
   end
-  if d > tr.dmin then return true, "chase" end
+  if d > tr.dmin then
+    tr.chasing = true
+    return true, "chase"
+  end
   return false, "closing"
 end
 
