@@ -35,10 +35,14 @@
  * the end of the log.
  *
  * The attribution track, when the zip has one, is read once playback is
- * done and applied to the main round (the one with the most play time): its
- * ticks are put on the playback clock, each record is given to the player in
- * that seat at that moment, and the round_stats_derive code gives the awards
- * and highlights, as lv_stats.c does for the viewer.
+ * done and applied to the last round, and only when that round was still
+ * going at the end of the log (the server starts the track again at each
+ * round start): its ticks are put on the playback clock, each record is
+ * given to the player in that seat at that moment, and the
+ * round_stats_derive code gives the awards and highlights, as lv_stats.c
+ * does for the viewer. The main round (the one with the most play time) is
+ * the one written in full and the one tracks.json is for; in a file a
+ * server wrote the two are the same round.
  *
  * Every number taken from the file is checked before it is used as an index.
  * Nothing here uses floating point.
@@ -61,6 +65,7 @@
 #include "lv_presentation.h"
 #include "lv_scripts.h"
 #include "blocks.h"
+#include "game_settings_blob.h"
 #include "pause_record.h"
 #include "attribution_track.h"
 #include "round_stats.h"
@@ -455,16 +460,11 @@ static bool mapWriteBmap(const SumMap *m, SumBuf *out) {
 
   mo = (struct mapObj *)malloc(sizeof(struct mapObj));
   if (mo == NULL) return false;
+  /* A damaged recording's map may have a row with no deep sea or a square
+     that is not a terrain kind; the run builder writes both as deep sea
+     (lv_mapRunPos, bolo_map.c). */
   for (i = 0; i < 256; i++) {
-    int y;
     memcpy(mo->mapItem[i], m->terrain + i * 256, 256);
-    /* The run builder takes a row to end in deep sea and every square to
-       fit a nibble, as a map the game loaded does. A damaged recording's
-       map need not: a square that is not a terrain kind becomes deep sea,
-       and so does the last column, which on any real map already is. */
-    for (y = 0; y < 256; y++) {
-      if (i == 255 || mo->mapItem[i][y] > 0x0F) mo->mapItem[i][y] = DEEP_SEA;
-    }
   }
   mv = mo;
   memcpy(head, "BMAPBOLO", 8);
@@ -905,6 +905,20 @@ typedef struct {
   uint8_t b[LV_GAME_SETTINGS_MAX];
   int     len;
 } SumSettings;
+
+/* Bits of LvGameSettings.flags (the blob's byte 9) the summary reads, as the
+   viewer's game information panel reads them. */
+#define SUM_SETTINGS_HIDDEN_MINES 0x01u
+#define SUM_SETTINGS_TIME_LIMIT   0x02u
+#define SUM_SETTINGS_RANKED       0x08u
+#define SUM_SETTINGS_PASSWORD     0x10u
+
+/* The settings record's fields, by the viewer's own decoder, so the blob's
+   layout is known in one place. False with no record, or one too short to
+   be a settings record. */
+static bool settingsDecode(const SumSettings *s, LvGameSettings *out) {
+  return s->have && lvGameSettingsDecode(s->b, s->len, out);
+}
 
 typedef struct {
   int        n;
@@ -2433,6 +2447,83 @@ typedef struct {
   uint8_t  attacker, x, y;
 } SumTrkPillKill;
 
+/* The track's destroyed-pillbox records grouped by the square they name,
+   each square's in track order, with how far that square's have been read.
+   An event looks only at its own square's records and never goes back over
+   one, so giving every pill_destroyed event its record costs the number of
+   events plus the number of records. Both come off the file (a million
+   events, several million records in a track at its size cap); looking
+   through every record for every event would let one upload hold the tool
+   for hours. */
+#define SUM_SQUARES 65536u
+
+typedef struct {
+  SumTrkPillKill *rec;    /* by square, track order within a square */
+  uint32_t       *next;   /* per square: its first record not yet passed */
+  uint32_t       *end;    /* per square: one past its last record */
+  uint64_t        passed; /* records passed or taken so far, for the tests */
+} SumPillKills;
+
+static void pillKillsFree(SumPillKills *ix) {
+  free(ix->rec);
+  free(ix->next);
+  free(ix->end);
+  memset(ix, 0, sizeof(*ix));
+}
+
+static bool pillKillsBuild(SumPillKills *ix, const SumTrkPillKill *pk, size_t npk) {
+  uint32_t *fill;
+  uint32_t  k, at = 0;
+  size_t    q;
+
+  memset(ix, 0, sizeof(*ix));
+  if (npk > UINT32_MAX) return false;
+  ix->rec = (SumTrkPillKill *)malloc((npk > 0 ? npk : 1) * sizeof(SumTrkPillKill));
+  ix->next = (uint32_t *)calloc(SUM_SQUARES, sizeof(uint32_t));
+  ix->end = (uint32_t *)calloc(SUM_SQUARES, sizeof(uint32_t));
+  fill = (uint32_t *)calloc(SUM_SQUARES, sizeof(uint32_t));
+  if (ix->rec == NULL || ix->next == NULL || ix->end == NULL || fill == NULL) {
+    free(fill);
+    pillKillsFree(ix);
+    return false;
+  }
+  for (q = 0; q < npk; q++) ix->end[(uint32_t)pk[q].x * 256u + pk[q].y]++;
+  for (k = 0; k < SUM_SQUARES; k++) {
+    uint32_t n = ix->end[k];
+    ix->next[k] = at;
+    fill[k] = at;
+    at += n;
+    ix->end[k] = at;
+  }
+  for (q = 0; q < npk; q++) ix->rec[fill[(uint32_t)pk[q].x * 256u + pk[q].y]++] = pk[q];
+  free(fill);
+  return true;
+}
+
+/* The record for a pillbox destroyed on (x, y) at ms: the first of that
+   square's not yet used, within SUM_MATCH_MS of ms. Records older than that
+   are passed for good; the events come in time order, so no later event
+   could use them. True with the attacker's seat when there is one. A record
+   is used once. */
+static bool pillKillsTake(SumPillKills *ix, uint8_t x, uint8_t y, uint32_t ms,
+                          uint8_t *attacker) {
+  uint32_t k = (uint32_t)x * 256u + y;
+  if (ix->rec == NULL) return false;
+  while (ix->next[k] < ix->end[k] &&
+         (int64_t)ix->rec[ix->next[k]].ms < (int64_t)ms - SUM_MATCH_MS) {
+    ix->next[k]++;
+    ix->passed++;
+  }
+  if (ix->next[k] < ix->end[k] &&
+      (int64_t)ix->rec[ix->next[k]].ms <= (int64_t)ms + SUM_MATCH_MS) {
+    *attacker = ix->rec[ix->next[k]].attacker;
+    ix->next[k]++;
+    ix->passed++;
+    return true;
+  }
+  return false;
+}
+
 static void trackApply(SumRound *r, SumTrackOut *out, const char **clockName,
                        bool *approx) {
   const AttrTrackHeader *h = lvAttributionGetHeader();
@@ -2455,6 +2546,7 @@ static void trackApply(SumRound *r, SumTrackOut *out, const char **clockName,
   SumTrkLgm *lgms[MAX_TANKS];
   int nl[MAX_TANKS], cl[MAX_TANKS], ul[MAX_TANKS];
   SumTrkPillKill *pk = NULL;
+  SumPillKills pillKills;
   size_t npk = 0, cpk = 0;
   size_t cpairs = 0;
   int i;
@@ -2668,7 +2760,9 @@ static void trackApply(SumRound *r, SumTrackOut *out, const char **clockName,
   if (out->npairs > 0) qsort(out->pairs, out->npairs, sizeof(out->pairs[0]), cmpPair);
 
   /* The events, given what the track says of them. Records and events are
-     both in time order, so each list is walked once. */
+     both in time order, so each list is walked once. Without the memory for
+     the pillbox records' index, pill_destroyed events keep "a": -1. */
+  pillKillsBuild(&pillKills, pk, npk);
   for (e = 0; e < r->nev; e++) {
     SumEvent *ev = &r->ev[e];
     if (ev->type == EV_KILL && ev->slot < MAX_TANKS) {
@@ -2688,20 +2782,13 @@ static void trackApply(SumRound *r, SumTrackOut *out, const char **clockName,
         ul[s]++;
       }
     } else if (ev->type == EV_PILL_DESTROYED) {
-      size_t q;
-      /* Few pillboxes die in a round; a plain search is enough. */
-      for (q = 0; q < npk; q++) {
-        if (pk[q].x == ev->x && pk[q].y == ev->y && pk[q].attacker != 0xFE &&
-            (int64_t)pk[q].ms >= (int64_t)ev->ms - SUM_MATCH_MS &&
-            (int64_t)pk[q].ms <= (int64_t)ev->ms + SUM_MATCH_MS) {
-          ev->a = pk[q].attacker < MAX_TANKS
-                      ? (int16_t)seatPid(r, &seats, pk[q].attacker, ev->ms) : -1;
-          pk[q].attacker = 0xFE;   /* used */
-          break;
-        }
+      uint8_t attacker = NEUTRAL;
+      if (pillKillsTake(&pillKills, ev->x, ev->y, ev->ms, &attacker)) {
+        ev->a = attacker < MAX_TANKS ? (int16_t)seatPid(r, &seats, attacker, ev->ms) : -1;
       }
     }
   }
+  pillKillsFree(&pillKills);
 
   for (i = 0; i < MAX_TANKS; i++) {
     free(kills[i]);
@@ -2719,6 +2806,7 @@ static void trackApply(SumRound *r, SumTrackOut *out, const char **clockName,
 /* The result, by the rules in docs/summary-format.md. */
 static void roundResult(SumRound *r) {
   uint32_t teamsInRound = r->teamsSeen;
+  LvGameSettings gs;
   int nTeams = 0, i;
   for (i = 0; i < SUM_TEAMS; i++) if (teamsInRound & (1u << i)) nTeams++;
 
@@ -2737,8 +2825,8 @@ static void roundResult(SumRound *r) {
     r->decidedMs = r->allSince;
     return;
   }
-  if (r->settings.have && r->settings.len >= 12 && (r->settings.b[9] & 2)) {
-    uint32_t mins = ((uint32_t)r->settings.b[10] << 8) | r->settings.b[11];
+  if (settingsDecode(&r->settings, &gs) && (gs.flags & SUM_SETTINGS_TIME_LIMIT)) {
+    uint32_t mins = (uint32_t)gs.timeMinutes;
     uint64_t limit = (uint64_t)mins * 60000u;
     uint64_t length = (uint64_t)(r->endMs - r->startMs);
     /* Ended by the limit: it lasted the limit, to within 2 s short of it
@@ -3285,20 +3373,19 @@ static void writeSettings(Js *j, const SumSettings *s) {
   int gt = lv->gt, ai = lv->ai;
   bool mines = lv->allowHiddenMines != 0, pw = lv->usePassword != 0;
   bool haveLimit = false, haveRanked = false, ranked = false;
+  LvGameSettings gs;
   int limit = 0, i;
 
-  if (s->have) {
-    if (s->len > 7) gt = s->b[7];
-    if (s->len > 8) ai = s->b[8];
-    if (s->len > 9) {
-      mines = (s->b[9] & 1) != 0;
-      pw = (s->b[9] & 16) != 0;
-      haveRanked = true;
-      ranked = (s->b[9] & 8) != 0;
-      if (s->b[9] & 2) {
-        haveLimit = true;
-        if (s->len > 11) limit = ((int)s->b[10] << 8) | s->b[11];
-      }
+  if (settingsDecode(s, &gs)) {
+    gt = gs.gameType;
+    ai = gs.aiType;
+    mines = (gs.flags & SUM_SETTINGS_HIDDEN_MINES) != 0;
+    pw = (gs.flags & SUM_SETTINGS_PASSWORD) != 0;
+    haveRanked = true;
+    ranked = (gs.flags & SUM_SETTINGS_RANKED) != 0;
+    if (gs.flags & SUM_SETTINGS_TIME_LIMIT) {
+      haveLimit = true;
+      limit = gs.timeMinutes;
     }
   }
   if (sc != NULL && sc->present) {

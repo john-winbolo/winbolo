@@ -180,7 +180,11 @@ int main(int argc, char **argv) {
     } else if (strcmp(a, "--pretty") == 0) {
       pretty = 1;
     } else if (strcmp(a, "--max-inflated-mb") == 0 && i + 1 < argc) {
-      if (!parseCount(argv[++i], 1, 65536, &v)) return usage();
+      /* No more megabytes than a size_t counts in bytes, which on a 32-bit
+         build is fewer than 65536. */
+      const unsigned long mbMax = (SIZE_MAX / (1024u * 1024u)) < 65536u
+                                      ? (unsigned long)(SIZE_MAX / (1024u * 1024u)) : 65536ul;
+      if (!parseCount(argv[++i], 1, mbMax, &v)) return usage();
       opt.maxInflated = (size_t)v * 1024u * 1024u;
     } else if (strcmp(a, "--max-events") == 0 && i + 1 < argc) {
       if (!parseCount(argv[++i], 1, 1000000, &v)) return usage();

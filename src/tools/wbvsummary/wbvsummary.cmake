@@ -59,14 +59,15 @@ function(wbvsummary_add_sources target repo_root)
         ${_src}/tools/wbvsummary/shim
         ${_src}
         ${_src}/logviewer
-        ${_src}/bolo/public
         ${cjson_SOURCE_DIR}
     )
-    # sim_rules.c spells the classic values in the sim's own constants.
-    set_source_files_properties(${_src}/bolo/sim_rules.c
-        TARGET_DIRECTORY ${target}
-        PROPERTIES INCLUDE_DIRECTORIES
-        "${_src}/bolo/public;${_src}/bolo/internal;${_src}/bolo;${_src}/bolo/scenario_api")
+    # The same include rules as the LogViewer (cmake/bolo_lib.cmake): the
+    # sim's public headers for every file, and its internal ones for
+    # sim_rules.c alone, which spells the classic values in the sim's own
+    # constants (docs/ARCHITECTURE.md, "Per-file T2 grants").
+    bolo_apply_include_rules(${target} runtime_only)
+    bolo_grant_internal_source_access(${target}
+        ${_src}/bolo/sim_rules.c)
     target_compile_definitions(${target} PRIVATE
         WB_LOG_LEVEL=6
         WINBOLO_VERSION="${WINBOLO_VERSION}"

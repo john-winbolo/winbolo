@@ -43,7 +43,14 @@
  *   wbvsummary_doc_size         a file at every collection cap still gives a
  *                               summary.json under 8 MB;
  *   wbvsummary_time_capped      a whole log that playback stops short of at
- *                               the decoder's time cap is not "truncated".
+ *                               the decoder's time cap is not "truncated";
+ *   wbvsummary_pill_kills       each pill_destroyed event gets its own
+ *                               track record, and finding them costs the
+ *                               events plus the records, not one times the
+ *                               other;
+ *   wbvsummary_map_run_bounds   a map with no deep sea in a row, or a square
+ *                               that is not a terrain kind, is written as
+ *                               runs that fit their buffer.
  */
 #include "lv_summary.c"
 #include "tools/wbvsummary/write_outputs.h"
@@ -289,17 +296,21 @@ static void tcTrackShot(TcTrack *t, uint32_t tick, uint8_t player) {
 
 /* --- Running one ------------------------------------------------------------ */
 
-static const char *kTcZip = "wbvsummary_cases.wbv";
-
-/* The recording as a .wbv in memory: log.dat, and the track when given. */
+/* The recording as a .wbv in memory: log.dat, and the track when given.
+   The zip is written to the test's own scratch directory on the way, so two
+   tests of this file running at once (ctest -j) each have a file of their
+   own. They used to share one name in the build directory and failed when
+   run together. */
 static uint8_t *tcZip(const TcLog *b, const TcTrack *t, size_t *zlen) {
+    char zipPath[1024];
     zipFile zf;
     zip_fileinfo zi;
     bool ok;
     char *bytes;
 
-    remove(kTcZip);
-    zf = zipOpen(kTcZip, APPEND_STATUS_CREATE);
+    if (!utScratchPath(zipPath, sizeof(zipPath), "cases.wbv")) return NULL;
+    remove(zipPath);
+    zf = zipOpen(zipPath, APPEND_STATUS_CREATE);
     if (zf == NULL) return NULL;
     memset(&zi, 0, sizeof(zi));
     ok = zipOpenNewFileInZip(zf, "log.dat", &zi, NULL, 0, NULL, 0, NULL, Z_DEFLATED, 6) == ZIP_OK &&
@@ -321,11 +332,11 @@ static uint8_t *tcZip(const TcLog *b, const TcTrack *t, size_t *zlen) {
     }
     ok = (zipClose(zf, NULL) == ZIP_OK) && ok;
     if (!ok) {
-        remove(kTcZip);
+        remove(zipPath);
         return NULL;
     }
     {
-        FILE *f = fopen(kTcZip, "rb");
+        FILE *f = fopen(zipPath, "rb");
         long sz;
         if (f == NULL) return NULL;
         fseek(f, 0, SEEK_END);
@@ -339,7 +350,7 @@ static uint8_t *tcZip(const TcLog *b, const TcTrack *t, size_t *zlen) {
         fclose(f);
         *zlen = (size_t) sz;
     }
-    remove(kTcZip);
+    remove(zipPath);
     return (uint8_t *) bytes;
 }
 
@@ -917,10 +928,18 @@ int run_wbvsummary_time_limit(void) {
     /* A one minute limit. */
     memset(&r, 0, sizeof(r));
     r.settings.have = true;
-    r.settings.len = 12;
+    r.settings.len = LV_GAME_SETTINGS_MIN_LEN;
     r.settings.b[9] = 2;
     r.settings.b[11] = 1;
     r.startMs = 20;
+
+    /* A record shorter than any server wrote is not a settings record: it
+       is read by the viewer's decoder, which takes none of it. */
+    r.settings.len = LV_GAME_SETTINGS_MIN_LEN - 1;
+    r.endMs = 20 + 60040;
+    roundResult(&r);
+    UT_ASSERT_MSG(r.reasonCode != 3, "a settings record cut short still gave a time limit");
+    r.settings.len = LV_GAME_SETTINGS_MIN_LEN;
 
     /* Ten minutes: the server was left running past the end, and the round
        was not ended by its time. */
@@ -939,28 +958,29 @@ int run_wbvsummary_time_limit(void) {
 
 /* --- The tool's files -------------------------------------------------------- */
 
-static const char *kTcDir = "wbvsummary_out_test";
+/* The directory the tool writes into, under the test's scratch directory. */
+static char kTcDir[1024];
 
 static void tcPath(char *out, size_t n, const char *name) {
     snprintf(out, n, "%s/%s", kTcDir, name);
 }
 
 static bool tcIsFile(const char *name) {
-    char p[256];
+    char p[1200];
     struct stat st;
     tcPath(p, sizeof(p), name);
     return stat(p, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG;
 }
 
 static bool tcExists(const char *name) {
-    char p[256];
+    char p[1200];
     struct stat st;
     tcPath(p, sizeof(p), name);
     return stat(p, &st) == 0;
 }
 
 static void tcPutFile(const char *name, const char *text) {
-    char p[256];
+    char p[1200];
     FILE *f;
     tcPath(p, sizeof(p), name);
     f = fopen(p, "wb");
@@ -971,7 +991,7 @@ static void tcPutFile(const char *name, const char *text) {
 }
 
 static void tcMkdirIn(const char *name) {
-    char p[256];
+    char p[1200];
     tcPath(p, sizeof(p), name);
     tcMkdir(p);
 }
@@ -982,7 +1002,7 @@ static void tcClean(void) {
         "summary.json/x", "summary.json", "tracks.json", ".summary.json.part",
         ".tracks.json.part",
     };
-    char p[256];
+    char p[1200];
     size_t i;
     for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         tcPath(p, sizeof(p), names[i]);
@@ -991,7 +1011,7 @@ static void tcClean(void) {
 #ifndef _WIN32
     {
         /* And any temporary file a failed case left. */
-        char cmd[300];
+        char cmd[1200];
         snprintf(cmd, sizeof(cmd), "rm -rf '%s'", kTcDir);
         if (system(cmd) != 0) {
             /* nothing more to do */
@@ -1005,7 +1025,7 @@ static void tcClean(void) {
 /* Names in the directory other than the two outputs and the case's own. */
 static int tcStrays(void) {
 #ifndef _WIN32
-    char cmd[300];
+    char cmd[1200];
     FILE *f;
     int n = 0;
     char line[256];
@@ -1038,6 +1058,7 @@ int run_wbvsummary_out_files(void) {
     out.summaryLen = strlen(doc);
     out.tracks = trk;
     out.tracksLen = strlen(trk);
+    UT_ASSERT(utScratchPath(kTcDir, sizeof(kTcDir), "out"));
 
     /* Another run is writing in the same directory, or left its parts. */
     tcClean();
@@ -1235,5 +1256,167 @@ int run_wbvsummary_time_capped(void) {
 
     /* Stopped at the cap in a log with no LOG_QUIT: truncated, and capped. */
     UT_ASSERT(sumEndTruncated(LV_PLAY_END_NONE, true, stop, cap, false, &capped) && capped);
+    return 0;
+}
+
+/* --- Who destroyed a pillbox -------------------------------------------- */
+
+static SumTrkPillKill tcPillKill(uint8_t x, uint8_t y, uint32_t ms, uint8_t attacker) {
+    SumTrkPillKill k;
+    k.ms = ms;
+    k.attacker = attacker;
+    k.x = x;
+    k.y = y;
+    return k;
+}
+
+int run_wbvsummary_pill_kills(void) {
+    SumTrkPillKill few[7];
+    SumTrkPillKill *many;
+    SumPillKills ix;
+    uint8_t who;
+    const uint32_t n = 300000;
+    uint32_t i, found;
+
+    /* The track's records, in its order. */
+    few[0] = tcPillKill(40, 40, 100, 9);
+    few[1] = tcPillKill(10, 10, 1000, 1);
+    few[2] = tcPillKill(10, 10, 5000, 2);
+    few[3] = tcPillKill(20, 20, 1000, 3);
+    few[4] = tcPillKill(10, 10, 5100, 4);
+    few[5] = tcPillKill(40, 40, 9000, 8);
+    few[6] = tcPillKill(10, 10, 60000, 5);
+    UT_ASSERT(pillKillsBuild(&ix, few, 7));
+
+    /* Each event takes its own square's record nearest in time, in order. */
+    who = 0xEE;
+    UT_ASSERT(pillKillsTake(&ix, 10, 10, 1500, &who) && who == 1);
+    UT_ASSERT_MSG(pillKillsTake(&ix, 20, 20, 1200, &who) && who == 3,
+                  "a record on another square was not found after one was used");
+    /* Two pillboxes destroyed on one square 100 ms apart: a record each. */
+    UT_ASSERT(pillKillsTake(&ix, 10, 10, 5050, &who) && who == 2);
+    UT_ASSERT_MSG(pillKillsTake(&ix, 10, 10, 5060, &who) && who == 4, "a record was used twice");
+    /* Nothing within two seconds: no record, and the later one is kept. */
+    UT_ASSERT(!pillKillsTake(&ix, 10, 10, 20000, &who));
+    UT_ASSERT(pillKillsTake(&ix, 10, 10, 59000, &who) && who == 5);
+    /* A record long before the event is passed over for the one in time. */
+    UT_ASSERT(pillKillsTake(&ix, 40, 40, 9500, &who) && who == 8);
+    /* A square with no record, and a square whose records are all used. */
+    UT_ASSERT(!pillKillsTake(&ix, 30, 30, 1000, &who));
+    UT_ASSERT(!pillKillsTake(&ix, 10, 10, 60000, &who));
+    UT_ASSERT_MSG(ix.passed == 7, "%llu records passed, of 7", (unsigned long long) ix.passed);
+    pillKillsFree(&ix);
+
+    /* Cost. 300,000 records on one square and 300,000 events on it that none
+       of them is in time for: the records are each passed once, however many
+       events ask. Looking through every record for every event, as this once
+       did, is 90,000,000,000 looks here and far more for a track at its size
+       cap; one crafted upload could hold the tool for hours. */
+    many = (SumTrkPillKill *) malloc((size_t) n * sizeof(SumTrkPillKill));
+    UT_ASSERT(many != NULL);
+    for (i = 0; i < n; i++) many[i] = tcPillKill(1, 1, 1000 + i % 500, 2);
+    UT_ASSERT(pillKillsBuild(&ix, many, n));
+    found = 0;
+    for (i = 0; i < n; i++) {
+        if (pillKillsTake(&ix, 1, 1, 3600000 + i * 20, &who)) found++;
+    }
+    UT_ASSERT(found == 0);
+    UT_ASSERT_MSG(ix.passed == n, "%llu looks at %u records", (unsigned long long) ix.passed, n);
+    pillKillsFree(&ix);
+
+    /* Records that are all still to come when the events ask: none is
+       passed, and every event looks at one. */
+    for (i = 0; i < n; i++) many[i].ms = 3600000 + i % 500;
+    UT_ASSERT(pillKillsBuild(&ix, many, n));
+    for (i = 0; i < n; i++) {
+        if (pillKillsTake(&ix, 1, 1, 0, &who)) found++;
+    }
+    UT_ASSERT(found == 0 && ix.passed == 0);
+    pillKillsFree(&ix);
+    free(many);
+
+    /* No records at all. */
+    UT_ASSERT(pillKillsBuild(&ix, NULL, 0));
+    UT_ASSERT(!pillKillsTake(&ix, 1, 1, 0, &who));
+    pillKillsFree(&ix);
+    /* An index that could not be built answers "no record". */
+    UT_ASSERT(!pillKillsTake(&ix, 1, 1, 0, &who));
+    return 0;
+}
+
+/* --- A map with no deep sea in a row ------------------------------------- */
+
+int run_wbvsummary_map_run_bounds(void) {
+    struct {
+        bmapRun run;
+        uint8_t after[64];
+    } guarded;
+    struct mapObj *mo;
+    map mv;
+    BYTE xPos = 0, yPos = 0;
+    SumMap m, back;
+    SumBuf out;
+    int calls = 0, x, y, i;
+    bool same = true;
+
+    /* Every square grass, the last column and row too, and two squares that
+       are not a terrain kind: what a damaged recording's map can hold and a
+       map the game loaded never does. */
+    mo = (struct mapObj *) malloc(sizeof(struct mapObj));
+    UT_ASSERT(mo != NULL);
+    memset(mo->mapItem, GRASS, sizeof(mo->mapItem));
+    mo->mapItem[50][50] = 0x40;
+    mo->mapItem[0][60] = 0xF0;
+    mv = mo;
+
+    /* The viewer's run builder, which Save Map uses as well: every run fits
+       its buffer and the rows are all reached. It used to carry on past
+       column 255 to column 0 and write past the end of the run. */
+    memset(&guarded, 0xA5, sizeof(guarded));
+    while (yPos < 0xFF && calls < 100000) {
+        int32_t len = lv_mapPrepareRun(&mv, &guarded.run, &xPos, &yPos);
+        calls++;
+        UT_ASSERT_MSG(len >= 4 && len <= (int32_t) sizeof(guarded.run),
+                      "a run of %d bytes at row %d", (int) len, (int) yPos);
+        for (i = 0; i < (int) sizeof(guarded.after); i++) {
+            UT_ASSERT_MSG(guarded.after[i] == 0xA5, "a run was written past its buffer");
+        }
+    }
+    UT_ASSERT_MSG(yPos == 0xFF, "the runs stopped at row %d", (int) yPos);
+    /* The last is the run that ends a map file, land in the last row or not. */
+    UT_ASSERT_MSG(guarded.run.datalen == 4 && guarded.run.startx == 0xFF &&
+                      guarded.run.endx == 0xFF,
+                  "the last run is %d/%d/%d/%d", (int) guarded.run.datalen, (int) guarded.run.y,
+                  (int) guarded.run.startx, (int) guarded.run.endx);
+
+    /* And through wbvsummary: the map tracks.json carries reads back as the
+       same squares, with the last column and the two odd squares deep sea.
+       The last row is never written. */
+    memset(&m, 0, sizeof(m));
+    memset(&back, 0, sizeof(back));
+    memset(&out, 0, sizeof(out));
+    m.terrain = (uint8_t *) malloc(65536);
+    back.terrain = (uint8_t *) malloc(65536);
+    UT_ASSERT(m.terrain != NULL && back.terrain != NULL);
+    for (x = 0; x < 256; x++) memcpy(m.terrain + x * 256, mo->mapItem[x], 256);
+    UT_ASSERT(mapWriteBmap(&m, &out));
+    UT_ASSERT_MSG(mapParseBmap((const uint8_t *) out.p, out.len, &back),
+                  "the map written does not read back");
+    for (x = 0; x < 256 && same; x++) {
+        for (y = 0; y < 256 && same; y++) {
+            uint8_t want = (x == 255 || y == 255 || (x == 50 && y == 50) || (x == 0 && y == 60))
+                               ? DEEP_SEA : GRASS;
+            if (back.terrain[x * 256 + y] != want) {
+                fprintf(stderr, "square %d,%d reads back %d, not %d\n", x, y,
+                        (int) back.terrain[x * 256 + y], (int) want);
+                same = false;
+            }
+        }
+    }
+    free(out.p);
+    free(m.terrain);
+    free(back.terrain);
+    free(mo);
+    UT_ASSERT(same);
     return 0;
 }

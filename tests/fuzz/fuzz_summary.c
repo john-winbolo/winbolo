@@ -14,6 +14,20 @@
  * zip to lvSummaryRun with tracks on and a small event cap, so the cut that
  * keeps the listed events under it runs too. The fuzz_replay corpus seeds it.
  *
+ * Two more things the tool reads are the sender's as well, and a fuzz_replay
+ * input never holds either. Both are told apart by how a section starts, so
+ * every fuzz_replay seed still means what it did:
+ *
+ *   - the first section starting "WBAT" is stored as attribution.trk in
+ *     place of scripts.json. The track is parsed, its ticks are put on the
+ *     playback clock, and each record is given to the player in its seat
+ *     (trackApply), with the awards and highlights worked out from it;
+ *   - the second section starting "BMAPBOLO" is a map file, given to
+ *     lvSummaryMapFile (the tool's --map) and not to lvSummaryRun.
+ *
+ * corpus/summary/ holds seeds of both kinds; tests/fuzz/seed_summary.sh
+ * writes them from the committed recordings and maps.
+ *
  * The documents must be NUL-terminated at their stated lengths; a result
  * that is not one of the LV_SUMMARY_* codes, or a document without its
  * terminator, aborts, which libFuzzer reports with the input.
@@ -140,9 +154,10 @@ static int fzAddMember(zipFile zf, const char *name, const uint8_t *bytes,
     return ok;
 }
 
-/* The zip holding log.dat and, when scriptsLen is not 0, scripts.json. The
- * caller owns *out on success. */
+/* The zip holding log.dat and, when scriptsLen is not 0, the first section
+ * as the member named second. The caller owns *out on success. */
 static int fzBuildZip(const uint8_t *log, size_t logLen,
+                      const char *second,
                       const uint8_t *scripts, size_t scriptsLen,
                       uint8_t **out, size_t *outLen) {
     zlib_filefunc_def ff;
@@ -167,7 +182,7 @@ static int fzBuildZip(const uint8_t *log, size_t logLen,
     }
     ok = fzAddMember(zf, "log.dat", log, logLen);
     if (ok && scriptsLen > 0) {
-        ok = fzAddMember(zf, "scripts.json", scripts, scriptsLen);
+        ok = fzAddMember(zf, second, scripts, scriptsLen);
     }
     if (zipClose(zf, NULL) != ZIP_OK || w.oom) ok = 0;
     if (!ok) {
@@ -195,6 +210,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     LvSummaryOptions opt;
     LvSummaryOutput  out;
     int              rc;
+    int              track;
 
     if (size < 2 || size > FUZZ_SUMMARY_MAX_INPUT) {
         return 0;
@@ -207,7 +223,27 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     log     = scripts + scriptsLen;
     logLen  = size - 2 - scriptsLen;
 
-    if (!fzBuildZip(log, logLen, scripts, scriptsLen, &zipData, &zipLen)) {
+    /* A map file: the tool's --map. */
+    if (logLen >= 8 && memcmp(log, "BMAPBOLO", 8) == 0) {
+        char  *json = NULL;
+        size_t jsonLen = 0;
+        rc = lvSummaryMapFile(log, logLen, (scriptsLen & 1) != 0, &json, &jsonLen);
+        if (rc == LV_SUMMARY_OK) {
+            if (json == NULL) abort();
+            fzCheckDoc(json, jsonLen);
+        } else if ((rc != LV_SUMMARY_ERR_OPEN && rc != LV_SUMMARY_ERR_DECODE) ||
+                   json != NULL) {
+            /* Not a map, or out of memory; anything else is a bug. */
+            abort();
+        }
+        free(json);
+        return 0;
+    }
+
+    /* A first section that starts with the track's magic is the track. */
+    track = scriptsLen >= 4 && memcmp(scripts, "WBAT", 4) == 0;
+    if (!fzBuildZip(log, logLen, track ? "attribution.trk" : "scripts.json",
+                    scripts, scriptsLen, &zipData, &zipLen)) {
         return 0;
     }
 

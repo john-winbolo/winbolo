@@ -279,6 +279,13 @@ cannot be read or is not a recording (or a map the game would refuse), 3 a
 all, 5 over a limit (the input file or `log.dat` larger than
 `--max-inflated-mb`, default 768), 6 the output cannot be written.
 
+Memory: the tool holds the input file, a copy of it for the decoder, and
+`log.dat` inflated, each of them at most `--max-inflated-mb`. A recording a
+server wrote is a few megabytes and inflates to a few tens. The most a
+crafted file can make the tool hold is about three times the limit (2.3 GB
+at the default), so a host that runs it on uploads sets the limit to what it
+can spare.
+
 Two ways to build it:
 
 ```bash

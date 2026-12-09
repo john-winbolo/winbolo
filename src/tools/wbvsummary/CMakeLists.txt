@@ -31,6 +31,9 @@ set(CMAKE_C_EXTENSIONS ON)
 get_filename_component(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 
 include(${REPO_ROOT}/cmake/bolo_version.cmake)
+# bolo_apply_include_rules and bolo_grant_internal_source_access, which
+# wbvsummary.cmake calls: variables and functions only, no targets.
+include(${REPO_ROOT}/cmake/bolo_lib.cmake)
 
 option(WBVSUMMARY_FUZZ "Also build the fuzz_summary libFuzzer target (Clang)" OFF)
 if(WBVSUMMARY_FUZZ)

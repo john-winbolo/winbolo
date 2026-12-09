@@ -296,7 +296,13 @@ the recording holds, by these limits on what it lists:
 | `events` | `--max-events` (20,000) | 32, or `--max-events` if lower |
 | `ownership` changes | 10,000 among all its pillboxes and bases, the same number each | 8 for each pillbox and base |
 | `held` rows | 2,000 in each series | 32 in each series |
-| `kills_of` entries | 20,000 among all its players | (no track) |
+| `kills_of` entries | 20,000 among all its players | the same, for the track's round |
+
+The track's round is the last round, and the main round is the one with the
+most `play_ms`. A server writes one round to a file, so they are the same
+round there. In a file put together by hand they can differ: the track's
+round then has its track statistics, awards and highlights but is listed to
+the "every other round" limits.
 
 Before that, what is held while the log plays is limited over the whole
 file: 1,000,000 events, 1,000,000 ownership changes (20,000 for one pillbox

@@ -500,7 +500,7 @@ static bool outputHasIp(const LvSummaryOutput *out) {
 
 int run_wbvsummary_privacy(void) {
     const char *dir = fixtureDir();
-    const char *v0Path = "wbvsummary_privacy_v0.wbv";
+    char v0Path[1024];
     char v1Path[512];
     size_t logLen = 0, i;
     uint8_t *log;
@@ -508,6 +508,8 @@ int run_wbvsummary_privacy(void) {
     int rc, j;
     cJSON *doc, *round, *pl;
     int joiners = 0;
+
+    UT_ASSERT(utScratchPath(v0Path, sizeof(v0Path), "privacy_v0.wbv"));
 
     /* Version 0 is version 1 with the four bytes after the seat in each
        join record holding the player's address in place of the country,
@@ -658,7 +660,7 @@ static void zipForgeSize(uint8_t *zip, size_t len, uint32_t size) {
 }
 
 int run_wbvsummary_limits(void) {
-    const char *path = "wbvsummary_limits.wbv";
+    char path[1024];
     const size_t big = 4u * 1024u * 1024u;
     const size_t limit = 1024u * 1024u;
     uint8_t *log = (uint8_t *) calloc(big, 1);
@@ -668,6 +670,7 @@ int run_wbvsummary_limits(void) {
     int rc;
 
     UT_ASSERT(log != NULL);
+    UT_ASSERT(utScratchPath(path, sizeof(path), "limits.wbv"));
     memcpy(log, "WBOLOMOV\x03", 9);
 
     /* Declared past the limit: refused before anything is inflated. */
@@ -696,7 +699,7 @@ int run_wbvsummary_limits(void) {
 
 int run_wbvsummary_truncated(void) {
     const char *dir = fixtureDir();
-    const char *path = "wbvsummary_truncated.wbv";
+    char path[1024];
     char src[512];
     size_t logLen = 0;
     uint8_t *log;
@@ -704,6 +707,7 @@ int run_wbvsummary_truncated(void) {
     cJSON *doc, *decode;
     int rc;
 
+    UT_ASSERT(utScratchPath(path, sizeof(path), "truncated.wbv"));
     snprintf(src, sizeof(src), "%s/road_spit_shell_open.wbv", dir);
     log = unzipMember(src, "log.dat", &logLen);
     UT_ASSERT(log != NULL && logLen > 4000);
@@ -725,11 +729,13 @@ int run_wbvsummary_truncated(void) {
 }
 
 int run_wbvsummary_rejects(void) {
-    const char *path = "wbvsummary_rejects.wbv";
+    char path[1024];
     static const uint8_t notZip[] = "this is not a zip file at all";
     uint8_t log[64];
     LvSummaryOutput out;
     int rc;
+
+    UT_ASSERT(utScratchPath(path, sizeof(path), "rejects.wbv"));
 
     rc = runBytes(notZip, sizeof(notZip), 0, &out);
     UT_ASSERT_MSG(rc == LV_SUMMARY_ERR_OPEN, "not a zip: gave %d", rc);

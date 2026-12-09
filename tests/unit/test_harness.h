@@ -1724,6 +1724,12 @@ int run_wbvsummary_time_limit(void);
 int run_wbvsummary_out_files(void);
 int run_wbvsummary_doc_size(void);
 int run_wbvsummary_time_capped(void);
+int run_wbvsummary_pill_kills(void);
+int run_wbvsummary_map_run_bounds(void);
+/* wbvsummary --map against the game's own map loader
+ * (test_wbv_summary_map_loader.c): a map file far from the middle, with
+ * items the loader moves and takes off, hashes as the game's loaded map. */
+int run_wbvsummary_map_as_game_loads(void);
 
 /* Highlight clip-time calibration anchors (test_lv_calibration.c): builds
  * synthetic v2 .wbv logs and asserts lv_walkFindBaseOwnerTimes resolves

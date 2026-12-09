@@ -2891,6 +2891,10 @@ list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/game_view_stubs\\.c$")
 # lv_fullscreen_game.c is client-only: it calls the game's full screen
 # command. The standalone has no game; its body of the function is in main.c.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_fullscreen_game\\.c$")
+# lv_summary.c is wbvsummary's (src/tools/wbvsummary/wbvsummary.cmake): the
+# viewer calls none of it, and it needs the SHA-256 source the viewer does
+# not compile, so with it in the glob the viewer does not link.
+list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_summary\\.c$")
 # spectator_drain_stub.c is added explicitly to the LogViewer target below;
 # drop it from the glob so it is listed once. It stubs the spectator_drain.h
 # seam for the standalone (which carries spectatorRun but links no bolo sim).
@@ -5277,6 +5281,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # wbvsummary on hand-built recordings; it includes lv_summary.c to reach
     # its static functions, so lv_summary.c is not listed on its own.
     tests/unit/test_wbv_summary_cases.c
+    # wbvsummary --map against the game's own map loader: a map file the
+    # loader moves and takes items off must hash as the game's loaded map.
+    tests/unit/test_wbv_summary_map_loader.c
     src/tools/wbvsummary/write_outputs.c
     tests/unit/test_attribution_reader.c
     # The formats' little-endian fields (byte_order.h), pinned through their
@@ -7647,6 +7654,9 @@ set(_unit_test_names
     wbvsummary_out_files
     wbvsummary_doc_size
     wbvsummary_time_capped
+    wbvsummary_pill_kills
+    wbvsummary_map_run_bounds
+    wbvsummary_map_as_game_loads
     tank_diagonal_steps_both_axes
     tank_mod_speed_caps_on_road
     tank_mod_speed_river_still_moves
@@ -9173,9 +9183,11 @@ if(WB_FUZZ)
     set_tests_properties(fuzz.replay PROPERTIES TIMEOUT 120)
 
     # wbvsummary describing a .wbv (lvSummaryRun). The same input as
-    # fuzz_replay, and seeded from its corpus. Built from the tool's own
-    # source list (wbvsummary.cmake), so it links what the tool links and
-    # nothing more: no SDL, no bolo_static, no stubs.
+    # fuzz_replay, and seeded from its corpus, plus corpus/summary: inputs
+    # that carry an attribution.trk, and map files for the tool's --map
+    # (lvSummaryMapFile). Built from the tool's own source list
+    # (wbvsummary.cmake), so it links what the tool links and nothing more:
+    # no SDL, no bolo_static, no stubs.
     add_executable(fuzz_summary tests/fuzz/fuzz_summary.c)
     wbvsummary_add_sources(fuzz_summary "${CMAKE_SOURCE_DIR}")
     target_compile_options(fuzz_summary PRIVATE -fcommon)
@@ -9183,7 +9195,8 @@ if(WB_FUZZ)
     set_flat_output(fuzz_summary "${CMAKE_BINARY_DIR}")
     add_test(NAME fuzz.summary
              COMMAND $<TARGET_FILE:fuzz_summary> -runs=0
-                     ${WB_FUZZ_CORPUS_DIR}/replay ${WB_FUZZ_CRASH_DIR})
+                     ${WB_FUZZ_CORPUS_DIR}/replay ${WB_FUZZ_CORPUS_DIR}/summary
+                     ${WB_FUZZ_CRASH_DIR})
     set_tests_properties(fuzz.summary PROPERTIES TIMEOUT 120)
 
     # Tier 1 — the channel-mux frame parser (channelRecvFrame), the single
