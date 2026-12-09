@@ -7838,8 +7838,14 @@ function M.lgm_chase_pace(state, info)
   local d = math.sqrt(dx * dx + dy * dy)
   -- Review round 4 (finding 14): a chase keeps the cap until the gap is
   -- C.LGM_PACE_CHASE_MARGIN_WU below the smallest gap (tr.chasing).
+  -- Review round 5 (finding 5): or until he is within the margin of the
+  -- tank, so a smallest gap below the margin still has an exit. Margin 0 =
+  -- the old rule: the cap ends when the gap is at or below the smallest.
   if tr.chasing and tr.dmin then
-    if d < tr.dmin - (C.LGM_PACE_CHASE_MARGIN_WU or 0) then
+    local m = C.LGM_PACE_CHASE_MARGIN_WU or 0
+    local exit
+    if m > 0 then exit = d < tr.dmin - m or d <= m else exit = d <= tr.dmin end
+    if exit then
       tr.chasing = nil
       tr.dmin = d
       return false, "closing"
