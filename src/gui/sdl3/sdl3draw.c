@@ -299,8 +299,10 @@ static Uint64            gPrepReadyNs   = 0;
 /* When the loading screen was last drawn: the presses are dropped only while
    that is recent, so a screen of the game that does not draw it is not left
    deaf. */
-static Uint64            gPrepSeenNs   = 0;
-#define SCENE3D_PREP_DEAF_NS (500u * 1000000u)
+/* In milliseconds and atomic, because the event filter that reads it runs
+   on whichever thread adds an event. */
+static SDL_AtomicU32     gPrepSeenMs;
+#define SCENE3D_PREP_DEAF_MS 500u
 /* It ended this run because the view cannot be drawn here, not yet taken
    (sdl3DrawScene3dPrepareTakeFailed). */
 static bool              gPrepFailed   = FALSE;
@@ -334,6 +336,10 @@ static bool          gScene3dShotWanted = FALSE;
 static struct Scene3dViewShot *gScene3dShot = NULL;
 static SDL_AtomicInt gScene3dShotResult;
 static SDL_AtomicInt gScene3dShotWriting;
+/* The thread writing the last picture, kept so that it can be waited for:
+   before the next one starts and when the program ends, so that a picture
+   is not left half written. */
+static SDL_Thread   *gScene3dShotThread = NULL;
 static unsigned int  gScene3dTilesGen   = 0;
 static Uint64        gScene3dLastNs     = 0;
 /* Whether the game is paused, as the client last said
@@ -2768,7 +2774,8 @@ static void scene3dMakeView(void) {
    pass, and so do the releases, so that nothing is left held. */
 static bool SDLCALL scene3dPrepFilter(void *data, SDL_Event *ev) {
   (void)data;
-  bool shown = SDL_GetTicksNS() - gPrepSeenNs < SCENE3D_PREP_DEAF_NS;
+  bool shown = (Uint32)SDL_GetTicks() - SDL_GetAtomicU32(&gPrepSeenMs) <
+               SCENE3D_PREP_DEAF_MS;
   switch (shown ? ev->type : 0u) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_TEXT_INPUT:
@@ -3180,7 +3187,7 @@ void sdl3DrawScene3dPrepareShown(void) {
   /* Only the loading screen holds the presses back: under the bar the game
      is played as ever. */
   if (gPrep.show == SCENE3D_PREP_SHOW_SCREEN) {
-    gPrepSeenNs = SDL_GetTicksNS();
+    SDL_SetAtomicU32(&gPrepSeenMs, (Uint32)SDL_GetTicks());
     scene3dPrepFilterOn();
   }
 #endif
@@ -3690,6 +3697,14 @@ static int SDLCALL scene3dShotWriteThread(void *data) {
   return 0;
 }
 
+/* Waits for the thread writing a picture, if there is one, to end. */
+static void scene3dPhotoShotWaitWritten(void) {
+  if (gScene3dShotThread != NULL) {
+    SDL_WaitThread(gScene3dShotThread, NULL);
+    gScene3dShotThread = NULL;
+  }
+}
+
 /* Starts the picture asked for from the scene just drawn, and moves one
    already on its way along: once the GPU has copied it out, it is handed to
    a thread to be written. Called once a frame. */
@@ -3720,14 +3735,15 @@ static void scene3dPhotoShotStep(bool drawn) {
   job->w = w;
   job->h = h;
   SDL_strlcpy(job->path, gScene3dShotPath, sizeof(job->path));
+  /* The last picture's thread has finished its writing by now (no new
+     picture is taken while one is being written), so this does not wait. */
+  scene3dPhotoShotWaitWritten();
   SDL_SetAtomicInt(&gScene3dShotWriting, 1);
-  SDL_Thread *thread =
+  gScene3dShotThread =
       SDL_CreateThread(scene3dShotWriteThread, "photo-write", job);
-  if (thread == NULL) {
+  if (gScene3dShotThread == NULL) {
     /* No thread to be had: written here, once. */
     scene3dShotWriteThread(job);
-  } else {
-    SDL_DetachThread(thread);
   }
 }
 
@@ -4706,6 +4722,9 @@ void sdl3DrawCleanup(void) {
     gPrepSplash = NULL;
   }
   gPrepSplashTried = FALSE;
+  /* A picture still being written is finished before the program goes on
+     to end. */
+  scene3dPhotoShotWaitWritten();
   scene3dDestroyView();
   gScene3dOn = FALSE;
   gScene3dTried = FALSE;
