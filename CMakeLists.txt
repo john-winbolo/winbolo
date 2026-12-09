@@ -9388,6 +9388,7 @@ set(_unit_test_names
     scene3d_entities_birds
     scene3d_entities_ambient
     scene3d_entities_water_birds_hidden
+    scene3d_entities_palette_per_state
     scene3d_swamp_pool_values
     scene3d_swamp_bubbles
     scene3d_swamp_bubbles_any_square

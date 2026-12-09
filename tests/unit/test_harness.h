@@ -6112,6 +6112,7 @@ int run_scene3d_entities_points(void);
 int run_scene3d_entities_birds(void);
 int run_scene3d_entities_ambient(void);
 int run_scene3d_entities_water_birds_hidden(void);
+int run_scene3d_entities_palette_per_state(void);
 int run_scene3d_swamp_pool_values(void);
 int run_scene3d_swamp_bubbles(void);
 int run_scene3d_swamp_bubbles_any_square(void);
