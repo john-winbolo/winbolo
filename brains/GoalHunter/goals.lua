@@ -9841,10 +9841,10 @@ end
 
 -- TAKE_COVER_PATH_DANGER_W: the travel to a cover tile, split into the
 -- terrain part and the pill-danger part the path search added on the way.
--- Knob off (false) = the old single smart_cost number, pd = nil.
+-- TAKE_COVER_PATH_DANGER off = the old single smart_cost number, pd = nil.
 -- Helpers live on M: goals.lua is at the 200 top-level local cap.
 function M.tc_travel(tmx, tmy, cx, cy, info, boat_flag)
-  if not C.TAKE_COVER_PATH_DANGER_W then
+  if not C.TAKE_COVER_PATH_DANGER then
     return smart_cost(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
                       info.shells or 32, info.trees or 0,
                       info.mines or 0, info.armour or 40), nil
@@ -9859,7 +9859,7 @@ end
 --   knob on:  W_TRAVEL * (travel - pd) + TAKE_COVER_PATH_DANGER_W * pd
 function M.tc_travel_cost(travel, pd)
   local wt = C.TAKE_COVER_W_TRAVEL or 0.6
-  local wd = C.TAKE_COVER_PATH_DANGER_W
+  local wd = C.TAKE_COVER_PATH_DANGER and C.TAKE_COVER_PATH_DANGER_W
   if not wd or not pd then return wt * travel end
   return wt * (travel - pd) + wd * pd
 end
@@ -9883,7 +9883,7 @@ end
 
 local function tc_formula(t, travel, adj)
   local trav_part = ""
-  if travel and t.path_danger and C.TAKE_COVER_PATH_DANGER_W then
+  if travel and t.path_danger and C.TAKE_COVER_PATH_DANGER then
     trav_part = string.format(
       " - terrain{%.0f}*%.2f - path_danger{%.0f}*%.2f = adj{%.1f}",
       travel - t.path_danger, C.TAKE_COVER_W_TRAVEL or 0.6,

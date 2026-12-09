@@ -12,6 +12,6 @@
 
 -- All three take_cover knobs at their MAST values (Dec 9: the path-danger
 -- weight and the out-of-range rule came after this twin).
-TC_TOKENS = "cfg=TAKE_COVER_NEED_SAFER_PICK=false;cfg=TAKE_COVER_PATH_DANGER_W=false;"
+TC_TOKENS = "cfg=TAKE_COVER_NEED_SAFER_PICK=false;cfg=TAKE_COVER_PATH_DANGER=false;"
          .. "cfg=TAKE_COVER_OUT_OF_RANGE=false"
 TC_EXPECT_LEAVE = false

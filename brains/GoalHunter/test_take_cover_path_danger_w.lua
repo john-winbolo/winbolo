@@ -80,12 +80,27 @@ local function near(a, b) return a and math.abs(a - b) < 1e-6 end
 -- ── 0. knob ──────────────────────────────────────────────────────────────
 print("0. knob")
 check("TAKE_COVER_PATH_DANGER_W default 0.05", C.TAKE_COVER_PATH_DANGER_W == 0.05)
-check("keel = false", C.PRESETS.keel.TAKE_COVER_PATH_DANGER_W == false)
-check("mast = false", C.PRESETS.mast.TAKE_COVER_PATH_DANGER_W == false)
+check("TAKE_COVER_PATH_DANGER default true", C.TAKE_COVER_PATH_DANGER == true)
+check("keel: switch false", C.PRESETS.keel.TAKE_COVER_PATH_DANGER == false)
+check("mast: switch false", C.PRESETS.mast.TAKE_COVER_PATH_DANGER == false)
+-- Every preset value must have its constant's type: init.lua _cfg_set
+-- refuses a type change, so a false on a number knob would be IGNORED.
+do
+  local bad = {}
+  for pn, t in pairs(C.PRESETS) do
+    for k, v in pairs(t) do
+      if k ~= "by_difficulty" and C[k] ~= nil and type(C[k]) ~= type(v) then
+        bad[#bad + 1] = pn .. "." .. k
+      end
+    end
+  end
+  check("no preset value with the wrong type", #bad == 0, table.concat(bad, " "))
+end
 do
   local seen = {}
   for _, n in ipairs(require("pool_render").C_NAMES) do seen[n] = true end
   check("C_NAMES has TAKE_COVER_PATH_DANGER_W", seen.TAKE_COVER_PATH_DANGER_W)
+  check("C_NAMES has TAKE_COVER_PATH_DANGER", seen.TAKE_COVER_PATH_DANGER)
 end
 
 -- ── 1. the travel price, game numbers ────────────────────────────────────
@@ -100,7 +115,7 @@ do
   check("knob on: pick adj -24.101", near(pa, -24.101), pa)
   check("knob on: safe adj -17.850", near(sa, -17.85), sa)
   check("knob on: safe wins by 6.251", near(sa - pa, 6.251), sa - pa)
-  C.TAKE_COVER_PATH_DANGER_W = false
+  C.TAKE_COVER_PATH_DANGER = false
   pa = PICK.safety - G.tc_travel_cost(PICK.travel, PICK.pd)
   sa = SAFE.safety - G.tc_travel_cost(SAFE.travel, SAFE.pd)
   print(string.format("     knob off: pick adj %.3f, safe adj %.3f, margin %+.3f",
@@ -108,7 +123,7 @@ do
   check("knob off: pick adj -178.2", near(pa, -178.2), pa)
   check("knob off: safe adj -304.4", near(sa, -304.4), sa)
   check("knob off: pick wins by 126.2", near(pa - sa, 126.2), pa - sa)
-  C.TAKE_COVER_PATH_DANGER_W = 0.05
+  C.TAKE_COVER_PATH_DANGER = true
 end
 
 -- ── 2. smart_cost_split ──────────────────────────────────────────────────
@@ -168,7 +183,7 @@ do
   check("knob on: pick adj -24.101", near(pick.adj, -24.101), pick.adj)
   check("knob on: path_danger kept on the row", near(best.path_danger, 521), best.path_danger)
 
-  C.TAKE_COVER_PATH_DANGER_W = false
+  C.TAKE_COVER_PATH_DANGER = false
   here, best, _, cands = scan()
   for _, c in ipairs(cands) do
     if not c.reject and c.mx == 125 and c.my == 124 then pick = c end
@@ -181,7 +196,7 @@ do
   check("knob off: pick adj -178.2", near(pick.adj, -178.2), pick.adj)
   check("knob off: safe adj -304.4", near(safe.adj, -304.4), safe.adj)
   check("knob off: no path_danger", best.path_danger == nil, best.path_danger)
-  C.TAKE_COVER_PATH_DANGER_W = 0.05
+  C.TAKE_COVER_PATH_DANGER = true
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

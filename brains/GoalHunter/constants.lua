@@ -214,8 +214,12 @@ M.TAKE_COVER_NEED_SAFER_PICK = true  -- 2026-12-09
 -- beat a safe tile further off. lenovo_watch_oil 20261208_222708 bot1
 -- t=89847 (brain tick, 29:57): pick (125,124) beside #9, safety -8.4,
 -- travel 283; safe (126,134), safety 19.0, travel 539; old adj -178.2 vs
--- -304.4. Break-even weight is about 0.07. Off (false: MAST, KEEL) = the
--- whole travel at 0.6, as before.
+-- -304.4. Break-even weight is about 0.07.
+-- TAKE_COVER_PATH_DANGER is the on/off switch; the weight stays a number,
+-- because a preset or cfg= token cannot put false into a number constant
+-- (init.lua _cfg_set refuses a type change). Off (MAST, KEEL) = the whole
+-- travel at 0.6, as before.
+M.TAKE_COVER_PATH_DANGER = true    -- 2026-12-09
 M.TAKE_COVER_PATH_DANGER_W = 0.05  -- 2026-12-09 Andrew
 -- TAKE_COVER_OUT_OF_RANGE (2026-12-09, Andrew via coordinator, HELM): a
 -- take_cover tile inside any enemy (hostile or neutral, alive) pill's
@@ -10328,7 +10332,7 @@ M.PRESETS = {
     -- 2026-12-09: the old take_cover bids (TAKE_COVER_NEED_SAFER_PICK comment).
     TAKE_COVER_NEED_SAFER_PICK = false,
     -- 2026-12-09: the whole travel at 0.6 (TAKE_COVER_PATH_DANGER_W comment).
-    TAKE_COVER_PATH_DANGER_W = false,
+    TAKE_COVER_PATH_DANGER = false,
     -- 2026-12-09: the old ranking (TAKE_COVER_OUT_OF_RANGE comment).
     TAKE_COVER_OUT_OF_RANGE = false,
     -- 2026-12-08 (Andrew): Manhattan repair-dead distance
@@ -11713,7 +11717,7 @@ M.PRESETS.mast = {
   TAKE_COVER_NEED_SAFER_PICK        = false,
   -- Added after 2.2.1 (2026-12-09, Andrew): 2.2.1 priced the danger on the
   -- way at 0.6 (TAKE_COVER_PATH_DANGER_W comment).
-  TAKE_COVER_PATH_DANGER_W          = false,
+  TAKE_COVER_PATH_DANGER            = false,
   -- Added after 2.2.1 (2026-12-09): 2.2.1 let a tile in a pill's range win
   -- (TAKE_COVER_OUT_OF_RANGE comment).
   TAKE_COVER_OUT_OF_RANGE           = false,
