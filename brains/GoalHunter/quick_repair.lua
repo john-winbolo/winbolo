@@ -367,21 +367,26 @@ function M.fired_shell_hits(state, now, ob, tmx, tmy)
   local SR = require("kill_lgm").SHELL_RULES
   -- The fire tick is the tick of the spawn or the one before it (the
   -- brain sees the shell after its first move, life = spawn life - 1).
-  for back = 0, 2 do
-    for _, rec in pairs(ring) do
+  -- Review round 4 (finding 20): one numeric pass over the ring (it was
+  -- three pairs() passes), the smallest `back` (0..2) wins as before. The
+  -- row's own gun range sets its spawn life, so the row cannot be found by
+  -- index alone. One gun-range default for the life and the walk.
+  local best, best_back = nil, 3
+  for i = 0, FIRE_POSE_TICKS - 1 do
+    local rec = ring[i]
+    if rec and rec.t and math.floor(rec.a) % 256 == ob.angle then
       local L0 = 1 + math.floor(SR.life * (rec.g or SR.sight_max) / 2) - SR.start_add
-      if rec.t == now - (L0 - ob.life) - back
-         and math.floor(rec.a) % 256 == ob.angle then
-        local path = cpf.simulate_shot_angle(rec.x, rec.y, rec.a, cpf.SHOT_TANK, rec.g or 0)
-        if not path then return nil end
-        for _, t in ipairs(path) do
-          if t.mx == tmx and t.my == tmy then return true end
-        end
-        return false
-      end
+      local back = now - (L0 - ob.life) - rec.t
+      if back >= 0 and back < best_back then best, best_back = rec, back end
     end
   end
-  return nil
+  if not best then return nil end
+  local path = cpf.simulate_shot_angle(best.x, best.y, best.a, cpf.SHOT_TANK, best.g or SR.sight_max)
+  if not path then return nil end
+  for _, t in ipairs(path) do
+    if t.mx == tmx and t.my == tmy then return true end
+  end
+  return false
 end
 
 -- A pill's next fire tick (tank_clear (b) below, and
