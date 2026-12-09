@@ -3585,7 +3585,7 @@ M.LGM_PACE_ONLY_CHASING = true
 -- the gap is below it (as before): a tank faster than the man then sped
 -- up again at once and he trailed. Only read with LGM_PACE_ONLY_CHASING
 -- (false in MAST and KEEL). PENDING Andrew's yes on the value.
-M.LGM_PACE_CHASE_MARGIN_WU = 128   -- 0.5 tile; proposed, not approved
+M.LGM_PACE_CHASE_MARGIN_WU = 128   -- Andrew Dec 8 2026: 0.5 tile
 -- 2026-12-08 (Andrew): capture trips run at full speed. true => a
 -- capture_pill or capture_base goal is never paced for the builder
 -- (steering.lgm_pace_cap), not even while he walks back and the gap grows,
