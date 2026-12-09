@@ -134,6 +134,15 @@ function M.low_arm_cover(state, goal, info, pill, blitz2)
   return true
 end
 
+-- Is this take a blitz of 2+ tanks? attack.lua's blitz_2plus (the notion
+-- low_arm_begin gets as blitz2), kept on the goal as _pt2_blitz2 each tick
+-- (update_attack_substate_body). goal._blitz too: a take that fell back to
+-- solo (_blitz_solo, goal._blitz false) is no blitz. goal nil or {} (the
+-- pt2_dbl shadow run): no blitz.
+function M.is_blitz2(goal)
+  return (goal and goal._blitz and goal._pt2_blitz2) and true or false
+end
+
 -- attack.lua plan_position, before each v2 run on the take: the rule for
 -- this plan (with the blitz count only attack.lua knows), and no result yet.
 function M.low_arm_begin(state, goal, info, pill, blitz2)
@@ -290,6 +299,12 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
   inp.armour = info.armour or 0
   -- PT2_MIRROR_SAFE_TIE: the tank's place for S0 (nearer the tank wins)
   inp.tank_wx, inp.tank_wy = info.tankx, info.tanky
+  -- Blitz takes only (Andrew 2026-12-08: "I had actually meant ONLY for
+  -- blitz"): a take of 2+ tanks (attack.lua blitz_2plus, set on the goal as
+  -- _pt2_blitz2 each tick). Any other take runs as with PT2_TIE_TANK_ANGLE
+  -- and PT2_STANDOFF_FIRST_BLOCKER off (sfb_prep reads inp.blitz2).
+  inp.blitz2 = M.is_blitz2(goal) or nil
+  if not inp.blitz2 then inp.tie_tank_angle = false end
   -- and the point of the last plan: a replan in the same tie keeps it
   local lp = goal and goal._pt2 and goal._pt2.pt
   if lp then inp.prev_px, inp.prev_py = lp.px, lp.py end
@@ -678,13 +693,16 @@ function M.v1_needed(sscan)
   return not (sscan and sscan.pt2)
 end
 
--- PT2_STANDOFF_FIRST_BLOCKER (Andrew 2026-12-08): the take's evaluate
--- picks the standoff with no carried pill (no pill drop in its plans, no
--- PT2_FAVOR_BLOCKER_PLACE keys); finish() then looks for the blocker pill
--- at that point and up to 2 degrees each side (pilltake_v2.sfb). The
--- pill take's two after_scan paths only (not pt2_dbl, not approach_skip).
+-- PT2_STANDOFF_FIRST_BLOCKER (Andrew 2026-12-08), blitz takes only: the
+-- take's evaluate picks the standoff with no carried pill (no pill drop in
+-- its plans, no PT2_FAVOR_BLOCKER_PLACE keys); finish() then looks for the
+-- blocker pill at that point and up to 2 degrees each side
+-- (pilltake_v2.sfb). The pill take's two after_scan paths only (not
+-- pt2_dbl, not approach_skip), and only when inp.blitz2 (build_inp: a take
+-- of 2+ tanks). A solo take runs as with the knob off: no sfb_prep, so no
+-- sfb_run, no no_safe fallback and no PT2_SFB lines.
 local function sfb_prep(inp, a)
-  if not inp or not C.PT2_STANDOFF_FIRST_BLOCKER then return end
+  if not inp or not C.PT2_STANDOFF_FIRST_BLOCKER or not inp.blitz2 then return end
   local ev = inp._pt2_ev
   if not (ev and ev.sfb) then return end
   if (inp.num_pill_blockers or 0) <= 0 then return end

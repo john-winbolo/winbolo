@@ -7363,6 +7363,10 @@ local function update_attack_substate_body(goal, state, world, info)
   -- True multi-tank blitz? (commander + >= 1 committed soldier, or we're a
   -- soldier joining one.) Lets the take skip solo-only caution below.
   local blitz_2plus = goal._blitz and blitz_tank_count(goal, state, info) >= 2 or false
+  -- PT2_STANDOFF_FIRST_BLOCKER / PT2_TIE_TANK_ANGLE (Andrew 2026-12-08: "I
+  -- had actually meant ONLY for blitz"): pt2_attack.build_inp reads this
+  -- mark; with it unset the take's v2 run is the same as with both knobs off.
+  goal._pt2_blitz2 = blitz_2plus or nil
 
   -- Blitz "in position / aimed" status is a CURRENT-TICK fact, true only while
   -- actually sitting in blitz_wait (in position, facing the pill). Default-clear

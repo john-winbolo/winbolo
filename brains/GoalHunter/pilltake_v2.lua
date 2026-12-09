@@ -108,7 +108,8 @@ function M.knob_inp(C, inp)
   -- (inp.tank_wx, inp.tank_wy: build_inp)
   inp.mirror_tie = C.PT2_MIRROR_SAFE_TIE ~= false
   -- PT2_TIE_TANK_ANGLE (Dec 8): in the band, the point nearer the tank's
-  -- bearing from the pill before the ring radius (M.better)
+  -- bearing from the pill before the ring radius (M.better). Blitz takes
+  -- only: pt2_attack.build_inp sets it false when the take is no blitz.
   inp.tie_tank_angle = C.PT2_TIE_TANK_ANGLE ~= false
   -- PT2_CHAINS_ONLY (S10): the runs that only a safe chain can use (a
   -- non-goal A in group_step, the pt2_dbl shadow runs) plan no single take
@@ -268,7 +269,7 @@ M.AIMS9[9] = { 24, 128 }
 --     moves (many ring points share one travel score per square);
 --   * after py, the smaller min(deg, 360 - deg) (the same for a point
 --     and its east-west mirror), and only then the smaller deg.
--- PT2_TIE_TANK_ANGLE (Andrew 2026-12-08: "All standoff points are
+-- PT2_TIE_TANK_ANGLE, blitz takes only (Andrew 2026-12-08: "All standoff points are
 -- considered, but a scoring should pick the one closest to the tank's
 -- current angle, all things being equal."): opt.tie_tank_angle on, two
 -- points of the same safe and kills, both in the travel band (the
@@ -4194,6 +4195,8 @@ function M.leeway_at(inp, px, py, extra)
 end
 
 -- ── PT2_STANDOFF_FIRST_BLOCKER (Andrew 2026-12-08) ────────────────────────
+-- Blitz takes only: pt2_attack calls this only for a take of 2+ tanks
+-- (inp.blitz2, pt2_attack.is_blitz2); a solo take never gets here.
 -- "The pill drop calculated only AFTER the existing, unmodified 'choose
 -- standoff point' and only THEN can it vary the standoff slightly like max
 -- 2 degrees each side to try to find a block that blocks the pill but
