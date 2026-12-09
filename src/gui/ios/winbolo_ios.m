@@ -355,6 +355,13 @@ int main(int argc, char *argv[]) {
     /* Which network the device is on, so the host is warned before hosting
        an Internet game on mobile data. */
     iosNetPathInstall();
+    /* The App Store's Supporter purchases (ios_store.swift): listens for
+       transactions from launch, as StoreKit asks, so an Ask to Buy approval
+       or a refund that arrives while the game runs is not missed. */
+    {
+        extern void winbolo_store_start(void);
+        winbolo_store_start();
+    }
     /* The move to and from the background reaches the game only through an
        event watch (see iosLifecycleWatch). */
     s_resumeEventType = SDL_RegisterEvents(1);

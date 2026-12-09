@@ -165,6 +165,20 @@ void wbnJoinClear(WbnJoinState *s);
  * un-keyed for the new round. */
 bool wbnRekeyTargetSelected(bool connected, bool wbnWasVerified);
 
+/* The clientFlags a connection's seat is given: the client's hint bits
+ * (PLAYER_CLIENT_HINT_MASK) merged with what the server decided from
+ * WinBolo.net.  Every place the server builds a connection's flags goes
+ * through here so the Supporter rule lives in one place:
+ *   - wbnVerified: PLAYER_FLAG_WBN_VERIFIED is set, PLAYER_FLAG_SUPPORTER
+ *     comes from wbnSupporter alone and the client's hint for it is dropped,
+ *     and PLAYER_FLAG_WBN_STEAM_LINKED follows wbnSteamLinked.
+ *   - otherwise: PLAYER_FLAG_SUPPORTER is the client's hint, and
+ *     wbnSteamLinked and wbnSupporter are ignored.
+ * PLAYER_FLAG_STEAM_BUILD is the client's hint either way.  The mic bits
+ * are not part of this; callers carry them across themselves. */
+uint8_t playerClientFlagsMerge(uint8_t clientHints, bool wbnVerified,
+                               bool wbnSteamLinked, bool wbnSupporter);
+
 /* JOIN name-collision verdict.  Pure value core so the policy is
  * unit-testable without sockets or the WBN layer.  The will-auth flag is
  * client-asserted and only ever downgrades a reject to a provisional
@@ -620,6 +634,7 @@ typedef struct UdpServerClient {
      * on disconnect/slot-clear. */
     bool wbnWebIdentityCached;                  /* first WEB verify has succeeded */
     bool wbnWebIsLoggedIn;                      /* cached is_logged_in */
+    bool wbnWebSupporter;                       /* cached supporter */
     char wbnWebName[PACKET_MAX_PLAYER_NAME];    /* cached WBN player_name */
     char wbnWebCountry[3];                      /* cached ISO-2 + NUL */
     int  wbnWebUserId;                          /* cached user_id, -1 when null */

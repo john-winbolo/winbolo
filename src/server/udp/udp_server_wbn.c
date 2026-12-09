@@ -40,14 +40,15 @@
 #include "transport_udp.h"   /* RoundLogSource, UdpServerClient,
                               * WBN_JOIN_KEY_WIRE_LEN, wbnRekeyTargetSelected,
                               * wbnJoinArm, wbnJoinOnReauth,
-                              * ClaimResolveAction, claimResolveDecide */
+                              * ClaimResolveAction, claimResolveDecide,
+                              * playerClientFlagsMerge */
 #include "wbn_key_codec.h"   /* wbnKeyEncode */
 #include "netpacks.h"        /* PACKET_WBN_REKEY, PACKET_ROUND_LOG_ERR,
                               * PACKET_MAX_PLAYER_NAME */
 #include "global.h"          /* BYTE, MAX_TANKS, TRUE, FALSE */
 #include "players.h"         /* playersGetClientFlags, playersSetClientFlags,
                               * playersSetClientType, PLAYER_FLAG_*,
-                              * PLAYER_CLIENT_HINT_MASK, PLAYER_VOICE_FLAG_MASK,
+                              * PLAYER_VOICE_FLAG_MASK,
                               * CLIENT_TYPE_WEB */
 #include "game_sim.h"        /* GameSim — serverSimGetGameSim(sim)->plyrs */
 #include "server_sim.h"      /* ServerSim, ServerState, serverSimGetState,
@@ -187,8 +188,12 @@ void transportUdpServerBroadcastWbnRekey(ServerSim *sim) {
  * publish CTRL_PLAYER_NAME / PLAYER_JOIN so the change fans out to every client.
  * Caller must hold a cached, logged-in identity. */
 static void udpServerApplyWebIdentity(ServerSim *sim, BYTE slot) {
-    uint8_t flags = udpServer.clients[slot].clientHints & PLAYER_CLIENT_HINT_MASK;
-    flags |= PLAYER_FLAG_WBN_VERIFIED;  /* WEB joiners carry no Steam/supporter */
+    /* A web joiner is never Steam-linked. Its Supporter bit is the cached
+     * join-code answer, since a verified player's hint does not count. */
+    uint8_t flags = playerClientFlagsMerge(udpServer.clients[slot].clientHints,
+                                           /*wbnVerified*/ true,
+                                           /*wbnSteamLinked*/ false,
+                                           udpServer.clients[slot].wbnWebSupporter);
     /* Carry the mic bits across the rebuild. The client sends them once when
      * they change, so anything dropped here is gone for the rest of the
      * connection rather than re-reported on the next tick. */
@@ -538,11 +543,9 @@ static void udpServerStampReauth(ServerSim *sim, const WbnReauthCtx *rc,
             /* Re-merge using the clientHints captured at JOIN_REQUEST (the
              * client doesn't re-send them on REAUTH; we re-verify against
              * WBN, not the network). */
-            uint8_t storedHints = udpServer.clients[slot].clientHints;
-            uint8_t flags = storedHints & PLAYER_CLIENT_HINT_MASK;
-            flags |= PLAYER_FLAG_WBN_VERIFIED;
-            if (hasSteam) flags |= PLAYER_FLAG_WBN_STEAM_LINKED;
-            if (wbnIsSupporter) flags |= PLAYER_FLAG_SUPPORTER;
+            uint8_t flags = playerClientFlagsMerge(
+                udpServer.clients[slot].clientHints, /*wbnVerified*/ true,
+                hasSteam, wbnIsSupporter);
             /* Carry the mic bits across the rebuild. The client sends them
              * once when they change, so anything dropped here is gone for
              * the rest of the connection rather than re-reported on the
@@ -710,14 +713,18 @@ void udpServerApplyReauthResult(ServerSim *sim, uint32_t id, int status,
         char nameBuf[PACKET_MAX_PLAYER_NAME];
         char countryBuf[3];
         bool isLoggedIn = FALSE;
+        bool isSupporter = FALSE;
         int  userId = -1;
         nameBuf[0]    = '\0';
         countryBuf[0] = '\0';
         if (winbolonetApplyVerifyJoinCodeResult(status, response, nameBuf,
                                                 &isLoggedIn, countryBuf,
-                                                &userId, errorMsg)) {
+                                                &userId, &isSupporter,
+                                                errorMsg)) {
             udpServer.clients[rc.slot].wbnWebIdentityCached = true;
             udpServer.clients[rc.slot].wbnWebIsLoggedIn = isLoggedIn;
+            /* A guest code names no account, so it holds no Supporter. */
+            udpServer.clients[rc.slot].wbnWebSupporter = isLoggedIn && isSupporter;
             snprintf(udpServer.clients[rc.slot].wbnWebName,
                      PACKET_MAX_PLAYER_NAME, "%s", nameBuf);
             udpServer.clients[rc.slot].wbnWebCountry[0] = countryBuf[0];

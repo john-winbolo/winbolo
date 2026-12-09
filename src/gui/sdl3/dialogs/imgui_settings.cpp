@@ -68,6 +68,7 @@ extern "C" {
 #include "imgui_keyboard.h"
 #include "imgui_keysetup.h"
 #include "imgui_winbolonet.h"
+#include "imgui_supporter.h"
 #include "imgui_news.h"
 #if defined(WINBOLO_VOICE)
 #include "../../voice.h"
@@ -324,6 +325,10 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
 
     ImGui::Spacing();
     imguiWinbolonetDrawSection(ctx->inGame);
+#if !defined(__EMSCRIPTEN__)
+    /* The web build sells through no store and links no store layer. */
+    imguiSupporterDrawSection();
+#endif
 }
 
 /* -------------------------------------------------------

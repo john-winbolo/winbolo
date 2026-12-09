@@ -780,12 +780,13 @@ bool gameFrontGetWbnSignedOut(void);
 bool gameFrontGetSteamTicketHex(char *outHex, size_t outSize);
 
 /* Apply a successful WinBolo.net Steam-auth response: store the token
- * (auth method "steam"), rank and stats; seed the player name from the
- * Steam persona only when no name is set yet (an existing name is kept);
- * and trigger the once-per-session cloud prefs sync. */
+ * (auth method "steam"), rank, stats and Supporter answer; seed the player
+ * name from the Steam persona only when no name is set yet (an existing
+ * name is kept); and trigger the once-per-session cloud prefs sync. */
 void gameFrontApplySteamAuthResult(const char *token, const char *expiry,
                                    const char *playerName, int rank,
-                                   int rankTotal, const WbnStats *stats);
+                                   int rankTotal, const WbnStats *stats,
+                                   const WbnSupporterInfo *supporter);
 
 /*********************************************************
 *NAME:          gameFrontGetWinbolonetUse
@@ -828,11 +829,58 @@ void gameFrontSetWinbolonetStats(const WbnStats *s);
 void gameFrontGetWinbolonetStats(WbnStats *out);
 
 /*********************************************************
+*NAME:          gameFrontSetWinbolonetSupporter
+*PURPOSE:
+* Stores the signed-in account's Supporter answer from the
+* last sign-in or token validation. Cleared on sign-out.
+* Each call also has the client look, on a later frame,
+* whether this device's store holds a purchase the account
+* does not list yet, and claim it with WinBolo.net if so.
+*********************************************************/
+void gameFrontSetWinbolonetSupporter(const WbnSupporterInfo *s);
+
+/*********************************************************
+*NAME:          gameFrontGetWinbolonetSupporter
+*PURPOSE:
+* Returns the stored account Supporter answer: not a
+* supporter with no platforms when signed out or not yet
+* answered.
+*********************************************************/
+void gameFrontGetWinbolonetSupporter(WbnSupporterInfo *out);
+
+/*********************************************************
+*NAME:          gameFrontClaimSupporter
+*PURPOSE:
+* Asks for the same claim a sign-in makes: on a later frame,
+* if signed in and the store reports the Supporter item owned
+* on a platform the account does not list, its proof is sent
+* to WinBolo.net off the UI thread. The frame pump calls it
+* itself when a purchase or restore succeeds or the store
+* starts reporting the item owned. It also lifts the hold
+* a final answer (claimed_by_other, invalid, revoked,
+* not_configured) put on claims for the rest of the run, as
+* the purchase may be a new one.
+*********************************************************/
+void gameFrontClaimSupporter(void);
+
+/*********************************************************
+*NAME:          gameFrontGetSupporterClaimResult
+*PURPOSE:
+* The result of the last claim answered this run, or
+* WBN_CLAIM_NONE. *inFlight (may be NULL) is TRUE while a
+* claim is waiting on its proof or on WinBolo.net.
+*********************************************************/
+WbnClaimResult gameFrontGetSupporterClaimResult(bool *inFlight);
+
+/*********************************************************
 *NAME:          gameFrontIsSupporter
 *PURPOSE:
-* Returns TRUE when the local player has Supporter status —
-* the same signal applied to the in-game self badge. Used to
-* gold-tint the WinBolo.net shield on the welcome screen.
+* Returns TRUE when the local player has Supporter status:
+* while signed in to WinBolo.net, the account's answer; when
+* signed out, whether this device's store reports the
+* Supporter item owned. Used to gold-tint the WinBolo.net
+* shield on the welcome screen and for the self flag in
+* single player.
 *********************************************************/
 bool gameFrontIsSupporter(void);
 

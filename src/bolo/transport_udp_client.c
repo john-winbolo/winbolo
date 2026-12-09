@@ -4661,7 +4661,9 @@ static bool udpClientTick(void *ctx) {
 #ifdef HAVE_STEAM
                     clientHints |= PLAYER_FLAG_STEAM_BUILD;
 #endif
-                    if (bolo_steam_has_supporter_dlc()) clientHints |= PLAYER_FLAG_SUPPORTER;
+                    /* The frontend's store answer, set before the connect. */
+                    if (clientSimGetSupporterHint(c->clientSim))
+                        clientHints |= PLAYER_FLAG_SUPPORTER;
                     jbuf[joffset++] = clientHints;
                 }
                 /* fallbackCountry (2 bytes). Set at create time from

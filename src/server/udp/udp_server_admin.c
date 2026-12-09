@@ -329,6 +329,7 @@ void serverDisconnectClient(ServerSim *sim, int idx, bool graceful) {
     udpServer.clients[idx].wbnWasVerified = false;
     udpServer.clients[idx].wbnWebIdentityCached = false;
     udpServer.clients[idx].wbnWebIsLoggedIn = false;
+    udpServer.clients[idx].wbnWebSupporter = false;
     udpServer.clients[idx].wbnWebName[0] = '\0';
     udpServer.clients[idx].wbnWebCountry[0] = '\0';
     udpServer.clients[idx].wbnWebUserId = -1;

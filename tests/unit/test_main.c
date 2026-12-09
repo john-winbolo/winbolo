@@ -472,6 +472,8 @@ static const UnitTestEntry s_tests[] = {
     { "script_list_client_apply",                run_script_list_client_apply                },
     { "wbn_bearer_state",                        run_wbn_bearer_state                        },
     { "wbn_rekey_codec",                         run_wbn_rekey_codec                         },
+    { "wbn_supporter",                           run_wbn_supporter                           },
+    { "player_client_flags_merge",               run_player_client_flags_merge               },
     { "wbn_news_parse",                          run_wbn_news_parse                          },
     { "wbn_news_markdown",                       run_wbn_news_markdown                       },
     { "news_image_budget",                       run_news_image_budget                       },

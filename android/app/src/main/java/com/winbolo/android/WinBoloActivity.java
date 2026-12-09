@@ -199,6 +199,16 @@ public class WinBoloActivity extends SDLActivity {
         });
     }
 
+    /* Back in front, from another app or from Play's purchase screen: the
+       store reads the player's purchases again, which is how one made,
+       approved or refunded meanwhile is seen. Does nothing until native
+       code has started the store. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        WinBoloBilling.onForeground();
+    }
+
     @Override
     protected void onDestroy() {
         synchronized (WinBoloActivity.class) {

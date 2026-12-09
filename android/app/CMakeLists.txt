@@ -365,6 +365,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/winbolonet/wbn_prefs_sync.c
     ${PROJ_ROOT}/src/winbolonet/wbn_serverlist.c
     ${PROJ_ROOT}/src/winbolonet/wbn_map.c
+    ${PROJ_ROOT}/src/winbolonet/wbn_supporter.c
     ${PROJ_ROOT}/src/winbolonet/winbolonet_client.c
     ${PROJ_ROOT}/src/winbolonet/winbolonet_server.c
     ${PROJ_ROOT}/src/winbolonet/wbn_comments.cpp
@@ -386,6 +387,9 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/local_map_index.c
     ${PROJ_ROOT}/src/gui/sdl3/wbn_map_source.cpp
     ${PROJ_ROOT}/src/steam/steam_wrapper_stub.c
+    # The Supporter item through Google Play (WinBoloBilling.java over the
+    # Play Billing Library, called through JNI).
+    ${PROJ_ROOT}/src/store/store_google.c
 
     # Per-target bolo source (HAVE_STEAM-divergent).
     ${PROJ_ROOT}/src/bolo/transport_udp_client.c
@@ -454,6 +458,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_settings.cpp
+    ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_supporter.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_keysetup.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_deck_pause.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_keyboard.cpp

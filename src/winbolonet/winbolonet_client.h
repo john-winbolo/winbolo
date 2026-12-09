@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "global.h"
+#include "wbn_supporter.h"
 
 /*********************************************************
 * Per-mode WinBolo.net play stats, parsed from the auth/login,
@@ -71,9 +72,11 @@ typedef struct {
 * playerNameOut - Buffer for player name (must be >= PLAYER_NAME_LEN)
 * rankOut       - 1v1 ladder position; -1 when unranked. May be NULL.
 * rankTotalOut  - Total ranked players; 0 when absent. May be NULL.
+* supporterOut  - The account's "supporter" and "supporter_platforms";
+*                 not a supporter when absent. May be NULL.
 * errorMsg      - Buffer for error message on failure
 *********************************************************/
-bool winbolonetAuthLogin(const char *username, const char *password, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg);
+bool winbolonetAuthLogin(const char *username, const char *password, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, WbnSupporterInfo *supporterOut, char *errorMsg);
 
 /*********************************************************
 *NAME:          winbolonetAuthSteam
@@ -90,9 +93,10 @@ bool winbolonetAuthLogin(const char *username, const char *password, char *token
 * playerNameOut   - Buffer for player name (must be >= PLAYER_NAME_LEN)
 * rankOut         - 1v1 ladder position; -1 when unranked. May be NULL.
 * rankTotalOut    - Total ranked players; 0 when absent. May be NULL.
+* supporterOut    - As winbolonetAuthLogin. May be NULL.
 * errorMsg        - Buffer for error message on failure
 *********************************************************/
-bool winbolonetAuthSteam(const char *steamTicketHex, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg);
+bool winbolonetAuthSteam(const char *steamTicketHex, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, WbnSupporterInfo *supporterOut, char *errorMsg);
 
 /*********************************************************
 *NAME:          winbolonetAuthSteamRegister
@@ -112,12 +116,13 @@ bool winbolonetAuthSteam(const char *steamTicketHex, char *tokenOut, char *expir
 * playerNameOut   - Buffer for player name (must be >= PLAYER_NAME_LEN)
 * rankOut         - 1v1 ladder position; -1 when unranked. May be NULL.
 * rankTotalOut    - Total ranked players; 0 when absent. May be NULL.
+* supporterOut    - As winbolonetAuthLogin. May be NULL.
 * errorMsg        - Buffer for the server's human error message on failure
 * errorCodeOut    - Buffer for the server's machine error code (e.g.
 *                   "steam_already_linked") on failure; empty when absent.
 *                   May be NULL.
 *********************************************************/
-bool winbolonetAuthSteamRegister(const char *steamTicketHex, const char *username, const char *email, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg, char *errorCodeOut);
+bool winbolonetAuthSteamRegister(const char *steamTicketHex, const char *username, const char *email, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, WbnSupporterInfo *supporterOut, char *errorMsg, char *errorCodeOut);
 
 /*********************************************************
 *NAME:          winbolonetAuthValidate
@@ -144,9 +149,34 @@ bool winbolonetAuthValidate(const char *token, char *playerNameOut, int *rankOut
 * and said the token is not valid (HTTP 200 with valid
 * false, or 401 / 403); a caller clears the stored token
 * only then, so a dropped connection does not sign the
-* player out. May be NULL.
+* player out. May be NULL. supporterOut is as
+* winbolonetAuthLogin's and may be NULL.
 *********************************************************/
-bool winbolonetAuthValidateEx(const char *token, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg, bool *tokenRejectedOut);
+bool winbolonetAuthValidateEx(const char *token, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, WbnSupporterInfo *supporterOut, char *errorMsg, bool *tokenRejectedOut);
+
+/*********************************************************
+*NAME:          winbolonetSupporterClaim
+*PURPOSE:
+* Asks WinBolo.net to record a store purchase of the
+* Supporter item against the signed-in account
+* (POST /api/v1/supporter/claim, the token as the bearer).
+* The first account to claim a purchase keeps it. Blocks for
+* the round trip: run it off the UI thread.
+*
+* Returns the reply's result, or WBN_CLAIM_NO_ANSWER when no
+* reply with a known result came back (errorMsg says why).
+* With a result, *supporterOut is the account's state after
+* the call, whatever the result.
+*
+*ARGUMENTS:
+* token        - User WBN token
+* platform     - "steam", "apple" or "google"
+* proof        - The store's proof string (for Steam, the hex
+*                auth ticket)
+* supporterOut - Account state after the call
+* errorMsg     - Buffer (>= 512) for the reason there was no result
+*********************************************************/
+WbnClaimResult winbolonetSupporterClaim(const char *token, const char *platform, const char *proof, WbnSupporterInfo *supporterOut, char *errorMsg);
 
 /*********************************************************
 *NAME:          winbolonetClientJoinSession

@@ -26,7 +26,8 @@
 *Last Modified: 30/03/26
 *Purpose:
 *  Client-side WinBolo.net auth: login (username/password),
-*  Steam ticket exchange, and token validate.
+*  Steam ticket exchange, and token validate; and the
+*  Supporter claim.
 *********************************************************/
 
 #include <stdlib.h>
@@ -35,6 +36,7 @@
 #include "winbolonet_core.h"
 #include "http.h"
 #include "../bolo/public/util.h"  /* bolo_detect_client_type / bolo_client_type_name */
+#include "wbn_supporter.h"         /* wbnSupporterReadInfo, wbnSupporterParseClaimReply */
 
 /* Defined in winbolonet_core.c; consulted before httpDestroy() so the
  * one-shot auth calls below don't tear down a shared HTTP handle that
@@ -120,7 +122,7 @@ static void wbnParseStats(cJSON *resp, WbnStats *out) {
 * Authenticates via POST /api/v1/auth/login and returns
 * the token and expiry on success.
 *********************************************************/
-bool winbolonetAuthLogin(const char *username, const char *password, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg) {
+bool winbolonetAuthLogin(const char *username, const char *password, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, WbnSupporterInfo *supporterOut, char *errorMsg) {
   cJSON *body = NULL;
   cJSON *resp = NULL;
   int status;
@@ -129,6 +131,7 @@ bool winbolonetAuthLogin(const char *username, const char *password, char *token
   if (rankOut) *rankOut = -1;
   if (rankTotalOut) *rankTotalOut = 0;
   if (statsOut) statsOut->valid = FALSE;
+  if (supporterOut) wbnSupporterReadInfo(NULL, supporterOut);
 
   if (httpCreate() != TRUE) {
     strcpy(errorMsg, "Could not initialise HTTP");
@@ -160,6 +163,7 @@ bool winbolonetAuthLogin(const char *username, const char *password, char *token
         }
         wbnParseRank(resp, rankOut, rankTotalOut);
         if (statsOut) wbnParseStats(resp, statsOut);
+        if (supporterOut) wbnSupporterReadInfo(resp, supporterOut);
         ok = TRUE;
       } else {
         strcpy(errorMsg, "Invalid response from WinBolo.net");
@@ -190,7 +194,7 @@ bool winbolonetAuthLogin(const char *username, const char *password, char *token
 * hex-encoded Steam auth ticket. Returns token and expiry
 * on success, just like winbolonetAuthLogin.
 *********************************************************/
-bool winbolonetAuthSteam(const char *steamTicketHex, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg) {
+bool winbolonetAuthSteam(const char *steamTicketHex, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, WbnSupporterInfo *supporterOut, char *errorMsg) {
   cJSON *body = NULL;
   cJSON *resp = NULL;
   int status;
@@ -199,6 +203,7 @@ bool winbolonetAuthSteam(const char *steamTicketHex, char *tokenOut, char *expir
   if (rankOut) *rankOut = -1;
   if (rankTotalOut) *rankTotalOut = 0;
   if (statsOut) statsOut->valid = FALSE;
+  if (supporterOut) wbnSupporterReadInfo(NULL, supporterOut);
 
   if (httpCreate() != TRUE) {
     strcpy(errorMsg, "Could not initialise HTTP");
@@ -229,6 +234,7 @@ bool winbolonetAuthSteam(const char *steamTicketHex, char *tokenOut, char *expir
         }
         wbnParseRank(resp, rankOut, rankTotalOut);
         if (statsOut) wbnParseStats(resp, statsOut);
+        if (supporterOut) wbnSupporterReadInfo(resp, supporterOut);
         ok = TRUE;
       } else {
         strcpy(errorMsg, "Invalid response from WinBolo.net");
@@ -261,7 +267,7 @@ bool winbolonetAuthSteam(const char *steamTicketHex, char *tokenOut, char *expir
 * email). Returns token and expiry on success, just like
 * winbolonetAuthSteam.
 *********************************************************/
-bool winbolonetAuthSteamRegister(const char *steamTicketHex, const char *username, const char *email, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg, char *errorCodeOut) {
+bool winbolonetAuthSteamRegister(const char *steamTicketHex, const char *username, const char *email, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, WbnSupporterInfo *supporterOut, char *errorMsg, char *errorCodeOut) {
   cJSON *body = NULL;
   cJSON *resp = NULL;
   int status;
@@ -270,6 +276,7 @@ bool winbolonetAuthSteamRegister(const char *steamTicketHex, const char *usernam
   if (rankOut) *rankOut = -1;
   if (rankTotalOut) *rankTotalOut = 0;
   if (statsOut) statsOut->valid = FALSE;
+  if (supporterOut) wbnSupporterReadInfo(NULL, supporterOut);
   if (errorCodeOut) errorCodeOut[0] = '\0';
 
   if (httpCreate() != TRUE) {
@@ -315,6 +322,7 @@ bool winbolonetAuthSteamRegister(const char *steamTicketHex, const char *usernam
         }
         wbnParseRank(resp, rankOut, rankTotalOut);
         if (statsOut) wbnParseStats(resp, statsOut);
+        if (supporterOut) wbnSupporterReadInfo(resp, supporterOut);
         ok = TRUE;
       } else {
         strcpy(errorMsg, "Invalid response from WinBolo.net");
@@ -346,10 +354,10 @@ bool winbolonetAuthSteamRegister(const char *steamTicketHex, const char *usernam
 *********************************************************/
 bool winbolonetAuthValidate(const char *token, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg) {
   return winbolonetAuthValidateEx(token, playerNameOut, rankOut, rankTotalOut,
-                                  statsOut, errorMsg, NULL);
+                                  statsOut, NULL, errorMsg, NULL);
 }
 
-bool winbolonetAuthValidateEx(const char *token, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg, bool *tokenRejectedOut) {
+bool winbolonetAuthValidateEx(const char *token, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, WbnSupporterInfo *supporterOut, char *errorMsg, bool *tokenRejectedOut) {
   cJSON *body = NULL;
   cJSON *resp = NULL;
   int status;
@@ -359,6 +367,7 @@ bool winbolonetAuthValidateEx(const char *token, char *playerNameOut, int *rankO
   if (rankOut) *rankOut = -1;
   if (rankTotalOut) *rankTotalOut = 0;
   if (statsOut) statsOut->valid = FALSE;
+  if (supporterOut) wbnSupporterReadInfo(NULL, supporterOut);
 
   if (httpCreate() != TRUE) {
     strcpy(errorMsg, "Could not initialise HTTP");
@@ -384,6 +393,7 @@ bool winbolonetAuthValidateEx(const char *token, char *playerNameOut, int *rankO
       }
       wbnParseRank(resp, rankOut, rankTotalOut);
       if (statsOut) wbnParseStats(resp, statsOut);
+      if (supporterOut) wbnSupporterReadInfo(resp, supporterOut);
       ok = TRUE;
     } else {
       cJSON *errObj = cJSON_GetObjectItem(resp, "error");
@@ -548,6 +558,68 @@ bool winbolonetClientJoinSpectatorSession(const char *apiToken, const char *serv
     httpDestroy();
   }
   return ok;
+}
+
+/*********************************************************
+*NAME:          winbolonetSupporterClaim
+*PURPOSE:
+* Asks WinBolo.net to record a store purchase of the
+* Supporter item against the signed-in account, via
+* POST /api/v1/supporter/claim with the user's token as the
+* bearer. Blocks for the round trip, so callers run it off
+* the UI thread.
+*
+* Returns the reply's result. When the reply names one,
+* *supporterOut is the account's state after the call
+* whatever the result; otherwise (no reply, or one without a
+* known result) it is left alone and WBN_CLAIM_NO_ANSWER is
+* returned with errorMsg filled.
+*********************************************************/
+WbnClaimResult winbolonetSupporterClaim(const char *token, const char *platform,
+                                        const char *proof,
+                                        WbnSupporterInfo *supporterOut,
+                                        char *errorMsg) {
+  cJSON *body = NULL;
+  cJSON *resp = NULL;
+  int status;
+  WbnClaimResult result;
+
+  errorMsg[0] = '\0';
+  if (token == NULL || token[0] == '\0' || platform == NULL ||
+      proof == NULL || proof[0] == '\0') {
+    strcpy(errorMsg, "Nothing to claim");
+    return WBN_CLAIM_NO_ANSWER;
+  }
+
+  if (httpCreate() != TRUE) {
+    strcpy(errorMsg, "Could not initialise HTTP");
+    return WBN_CLAIM_NO_ANSWER;
+  }
+
+  body = cJSON_CreateObject();
+  cJSON_AddStringToObject(body, "platform", platform);
+  cJSON_AddStringToObject(body, "proof", proof);
+
+  status = wbn_api_call_bearer("supporter/claim", body, token, &resp);
+  cJSON_Delete(body);
+
+  result = wbnSupporterParseClaimReply(status, resp, supporterOut);
+  if (result == WBN_CLAIM_NO_ANSWER) {
+    cJSON *errObj = resp ? cJSON_GetObjectItem(resp, "error") : NULL;
+    if (errObj && cJSON_IsString(errObj)) {
+      snprintf(errorMsg, 512, "%s", errObj->valuestring);
+    } else if (resp) {
+      snprintf(errorMsg, 512, "Unreadable claim reply (HTTP %d)", status);
+    } else {
+      strcpy(errorMsg, "No response from WinBolo.net");
+    }
+  }
+
+  cJSON_Delete(resp);
+  if (winboloNetRunning != TRUE) {
+    httpDestroy();
+  }
+  return result;
 }
 
 /*********************************************************
