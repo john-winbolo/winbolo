@@ -310,10 +310,15 @@ static int view3d_process_input(ImGuiIO &io) {
         }
         if (s_v3d_dragging &&
             (io.MousePos.x != s_v3d_last.x || io.MousePos.y != s_v3d_last.y)) {
-            float fx, fy, tx, ty;
-            view3d_local(s_v3d_last, &fx, &fy);
-            view3d_local(io.MousePos, &tx, &ty);
-            lv_view3dPan(fx, fy, tx, ty);
+            /* Places outside the view still pan, while the drag runs on past
+               its edge; with no view rectangle there is nothing to pan. */
+            float fx = 0.0f, fy = 0.0f, tx = 0.0f, ty = 0.0f;
+            float rx, ry, rw, rh;
+            if (lv_view3dRect(&rx, &ry, &rw, &rh)) {
+                view3d_local(s_v3d_last, &fx, &fy);
+                view3d_local(io.MousePos, &tx, &ty);
+                lv_view3dPan(fx, fy, tx, ty);
+            }
             s_v3d_last = io.MousePos;
             processed = 1;
         }
