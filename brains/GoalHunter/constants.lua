@@ -3451,6 +3451,17 @@ M.REPAIR_DEAD_BASE_COST          = 40    -- flat floor; keeps capture (???5 when
 M.REPAIR_DEAD_MIN_TREES          = 4     -- 0-HP rebuild needs LGM_COST_PILLREPAIR??4 wood; don't commit with less (engine would only partial-repair)
 -- distance curve on TILE distance (mdist): flat in the sweet zone, gentle to
 -- the knee, exponential beyond (cross-map repairs self-reject).
+-- REPAIR_DEAD_COST_EUCLID (2026-12-08, bug fix, HELM; Andrew's Dec 8 2026
+-- report: a dead pill's repair cost was "overly expensive"): the tile
+-- distance in compute_repair_dead_cost is the straight-line distance
+-- (U.edist), not Manhattan. The builder walks a straight line, and util.lua
+-- says reach distances use the straight line. Manhattan inflates diagonal
+-- trips, and past the knee every 2 tiles doubles the cost. Before: watch_oil
+-- 20261208_222708 bot1 t=13429, pill (126,140) from (143,115): Manhattan 42
+-- tiles, dist term 491,622; straight line 30.2 tiles. The same distance sets
+-- the all-grass walk baseline of the terrain surcharge. Off (MAST, KEEL) =
+-- Manhattan, as before.
+M.REPAIR_DEAD_COST_EUCLID        = true  -- 2026-12-08
 M.REPAIR_DEAD_SWEET_TILES        = 8     -- ~shooting distance: flat & attractive within
 M.REPAIR_DEAD_KNEE_TILES         = 14    -- gentle rise sweet..knee; exponential past
 M.REPAIR_DEAD_NEAR_W             = 4.8   -- cost per tile inside the sweet zone
@@ -10280,6 +10291,9 @@ M.PRESETS = {
     QUICK_REPAIR_LIVE_ENTRY = false,
     -- 2026-12-08: the entry tick (QUICK_REPAIR_SHELL_TILE_EXIT comment).
     QUICK_REPAIR_SHELL_TILE_EXIT = false,
+    -- 2026-12-08 (Andrew): Manhattan repair-dead distance
+    -- (REPAIR_DEAD_COST_EUCLID comment).
+    REPAIR_DEAD_COST_EUCLID = false,
     -- 2026-12-08 (Andrew): the lgm_imminent hold and no pill penalty on
     -- wait_for_lgm (WAIT_LGM_NO_IMMINENT_HOLD comment).
     WAIT_LGM_NO_IMMINENT_HOLD = false,
@@ -11654,6 +11668,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
   -- (QUICK_REPAIR_SHELL_TILE_EXIT comment).
   QUICK_REPAIR_SHELL_TILE_EXIT      = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 priced a dead pill's
+  -- repair on Manhattan distance (REPAIR_DEAD_COST_EUCLID comment).
+  REPAIR_DEAD_COST_EUCLID           = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 held on lgm_imminent and
   -- had no pill penalty on wait_for_lgm (WAIT_LGM_NO_IMMINENT_HOLD comment).
   WAIT_LGM_NO_IMMINENT_HOLD         = false,

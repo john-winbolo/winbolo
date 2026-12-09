@@ -1534,7 +1534,14 @@ local function compute_repair_dead_cost(state, world, info, pill, tmx, tmy)
 
   -- Distance curve on TILE distance: flat in the sweet zone, gentle to the
   -- knee, exponential beyond (cross-map repairs self-reject).
-  local tiles  = U.mdist(tmx, tmy, pill.mx, pill.my)
+  -- C.REPAIR_DEAD_COST_EUCLID: straight-line tiles (the builder walks a
+  -- straight line); off = Manhattan, which inflates diagonal trips.
+  local tiles
+  if C.REPAIR_DEAD_COST_EUCLID then
+    tiles = U.edist(tmx, tmy, pill.mx, pill.my)
+  else
+    tiles = U.mdist(tmx, tmy, pill.mx, pill.my)
+  end
   local sweet  = C.REPAIR_DEAD_SWEET_TILES or 8
   local knee   = C.REPAIR_DEAD_KNEE_TILES or 14
   local near_w = C.REPAIR_DEAD_NEAR_W or 4.8
@@ -1577,9 +1584,10 @@ local function compute_repair_dead_cost(state, world, info, pill, tmx, tmy)
   end
 
   local total = (C.REPAIR_DEAD_BASE_COST or 40) + dist_term + terrain_pen + snipe
-  print2(string.format("REPAIR_DEAD t=%d pill@(%d,%d) cost=%.0f = base%.0f + dist%.0f(tiles=%d) + terr%.0f(ticks=%d) + snipe%.0f(n=%d adv=%.0f f=%.2f)", state.tick or 0, pill.mx, pill.my, total, C.REPAIR_DEAD_BASE_COST or 40, dist_term, tiles, terrain_pen, walk_ticks, snipe, snipe_n, math.max(0, (state.perc and state.perc.team_advantage) or 0), snipe_adv))
+  print2(string.format("REPAIR_DEAD t=%d pill@(%d,%d) cost=%.0f = base%.0f + dist%.0f(tiles=%.1f %s) + terr%.0f(ticks=%d) + snipe%.0f(n=%d adv=%.0f f=%.2f)", state.tick or 0, pill.mx, pill.my, total, C.REPAIR_DEAD_BASE_COST or 40, dist_term, tiles, C.REPAIR_DEAD_COST_EUCLID and "line" or "manh", terrain_pen, walk_ticks, snipe, snipe_n, math.max(0, (state.perc and state.perc.team_advantage) or 0), snipe_adv))
   return total
 end
+M._compute_repair_dead_cost = compute_repair_dead_cost  -- test hook (test_repair_dead_cost_euclid)
 
 -- LOW-DAMAGE MARKUP on the repair_pill cost (live pills only, 2026-11-04).
 -- base + path - dmg*REPAIR_DAMAGE_BONUS prices a pill missing 1 HP almost the
