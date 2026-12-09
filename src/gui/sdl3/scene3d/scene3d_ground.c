@@ -4448,11 +4448,18 @@ static bool pieceTake(Scene3dMesh *out, GroundScratch *scratch, int piece,
   return true;
 }
 
+/* Past any flags or class and weathering code the read of a piece gives a
+ * vertex, and past any choice mask (a uint32_t): pieceRefOf reads nothing
+ * from a number this big or bigger. */
+#define PIECE_REF_MOST  16777216.0f
+#define PIECE_REF_MASKS 4294967296.0f
+
 /* What the read of a piece for its shades says of its vertex i
  * (scene3dGltfReadRims): its flags (1 rim, 2 parapet), its colour class
  * (SCENE3D_PIECE_CLASSES for none), its weathering word and whether it shows
  * where `choices` hold. With no such read, none, the piece's own class, no
- * word, and it shows. */
+ * word, and it shows. A number that is not finite or is out of range is
+ * read as none. */
 static void pieceRefOf(const Scene3dMesh *r, bool shades, uint32_t i,
                        uint32_t choices, int *flags, int *cls, int *weather,
                        bool *shows) {
@@ -4463,8 +4470,12 @@ static void pieceRefOf(const Scene3dMesh *r, bool shades, uint32_t i,
   *shows = true;
   if (!shades) return;
   v = &r->verts[i];
-  if (v->uv[0] > 0.5f) *flags = (int)(v->uv[0] + 0.5f);
-  if (v->uv[1] > 0.5f) {
+  /* Both tests fail for NaN, and the upper one for infinity, so each number
+     converted fits the type it is converted to. */
+  if (v->uv[0] > 0.5f && v->uv[0] < PIECE_REF_MOST) {
+    *flags = (int)(v->uv[0] + 0.5f);
+  }
+  if (v->uv[1] > 0.5f && v->uv[1] < PIECE_REF_MOST) {
     int code = (int)(v->uv[1] + 0.5f);
     *cls = code % 32;
     *weather = code / 32;
@@ -4473,7 +4484,8 @@ static void pieceRefOf(const Scene3dMesh *r, bool shades, uint32_t i,
       *weather = SCENE3D_PIECE_WEATHER_UNNAMED;
     }
   }
-  if (v->tag[0] >= 0.0f) {
+  if (v->tag[0] >= 0.0f && v->tag[0] < PIECE_REF_MASKS && v->tag[1] >= 0.0f &&
+      v->tag[1] < PIECE_REF_MASKS) {
     *shows = scene3dPieceShows((uint32_t)v->tag[0], (uint32_t)v->tag[1],
                                choices);
   }
