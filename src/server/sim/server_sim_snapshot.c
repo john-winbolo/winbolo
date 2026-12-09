@@ -731,11 +731,19 @@ bool serverSimGetPillsForSlot(ServerSim *sim, BYTE slot, struct pillsObj *out) {
  * in a tank is not folded by the loader, and one still on the held square
  * really stands there, so both are left alone. The mine taken off here is one
  * the record holds, so it is in the blob this slot is being sent: the sweep
- * putting it back tells the slot nothing it was not given. */
+ * putting it back tells the slot nothing it was not given.
+ *
+ * before[p] takes the terrain the record held for pillbox p's square and
+ * changed[p] says whether it was rewritten, so slotRecordUnfoldPillSquares can
+ * put the record back when no blob comes out of the call. */
 static void slotRecordFoldLeftPillSquares(ServerSim *sim, BYTE slot,
-                                          const struct pillsObj *slotPills) {
+                                          const struct pillsObj *slotPills,
+                                          BYTE *before, bool *changed) {
     BYTE p;
 
+    for (p = 0; p < MAX_PILLS; p++) {
+        changed[p] = false;
+    }
     for (p = 0; p < slotPills->numPills && p < MAX_PILLS; p++) {
         bool inTank = (slotPills->item[p].inTank != FALSE);
         BYTE *t;
@@ -743,12 +751,33 @@ static void slotRecordFoldLeftPillSquares(ServerSim *sim, BYTE slot,
         if (inTank || !pillHeldSquareLeft(sim, slot, p, inTank)) continue;
         t = &sim->clientKnownMapObj[slot]
                  .mapItem[slotPills->item[p].x][slotPills->item[p].y];
+        before[p] = *t;
         if (*t == BUILDING || *t == HALFBUILDING || *t == RIVER ||
             *t == DEEP_SEA) {
             *t = ROAD;
+            changed[p] = true;
         } else if (*t >= MINE_START && *t <= MINE_END) {
             *t = (BYTE)(*t - MINE_SUBTRACT);
+            changed[p] = true;
         }
+    }
+}
+
+/* Puts back what slotRecordFoldLeftPillSquares rewrote. The client loads
+ * nothing when no blob is produced, so it still holds the terrain the record
+ * held before. Last pillbox first, so two pillboxes held on one square end on
+ * the terrain the first of them found there. */
+static void slotRecordUnfoldPillSquares(ServerSim *sim, BYTE slot,
+                                        const struct pillsObj *slotPills,
+                                        const BYTE *before,
+                                        const bool *changed) {
+    BYTE p = MAX_PILLS;
+
+    while (p > 0) {
+        p--;
+        if (!changed[p]) continue;
+        sim->clientKnownMapObj[slot]
+            .mapItem[slotPills->item[p].x][slotPills->item[p].y] = before[p];
     }
 }
 
@@ -759,13 +788,20 @@ int serverSimGetCompressedMapFor(ServerSim *sim, BYTE slot, BYTE *output,
     }
     struct pillsObj slotPills;
     pillboxes slotPb = &slotPills;
+    BYTE before[MAX_PILLS];
+    bool changed[MAX_PILLS];
+    int len;
     bool useSlotPills = serverSimGetPillsForSlot(sim, slot, &slotPills);
     if (useSlotPills) {
-        slotRecordFoldLeftPillSquares(sim, slot, &slotPills);
+        slotRecordFoldLeftPillSquares(sim, slot, &slotPills, before, changed);
     }
-    return mapSaveCompressedMap(&sim->clientKnownMap[slot],
-                                useSlotPills ? &slotPb : &sim->sim.pb,
-                                &sim->sim.bs, &sim->sim.ss, output, outputCap);
+    len = mapSaveCompressedMap(&sim->clientKnownMap[slot],
+                               useSlotPills ? &slotPb : &sim->sim.pb,
+                               &sim->sim.bs, &sim->sim.ss, output, outputCap);
+    if (len <= 0 && useSlotPills) {
+        slotRecordUnfoldPillSquares(sim, slot, &slotPills, before, changed);
+    }
+    return len;
 }
 
 int serverSimShadowSweep(ServerSim *sim, BYTE slot, const ViewportRect *vps,

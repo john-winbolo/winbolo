@@ -1579,7 +1579,7 @@ int run_pill_shadow_withheld_crc_matches(void) {
     return 0;
 }
 
-/* 16-19. A pillbox moved out of a recipient's sight leaves that recipient's
+/* 16-20. A pillbox moved out of a recipient's sight leaves that recipient's
  *     record holding the square the pillbox was last shown on. A join or resync
  *     blob carries that square with the pillbox standing on it, and
  *     mapLoadCompressedMap turns a wall, half-wall, river or deep sea under a
@@ -1596,10 +1596,12 @@ int run_pill_shadow_withheld_crc_matches(void) {
  *     loader, and a pillbox still on the held square really is standing there,
  *     so the record is left as it was in both. 19 shows the pillbox later being
  *     shown to the slot on its new square: the square the slot holds then moves
- *     off the old one, and the slot ends up holding the live terrain there,
- *     whether by a second resync or by the sweep. */
+ *     off the old one, the checksums still agree, and the sweep gives the slot
+ *     the live terrain there. 20 is a blob that does not fit its buffer: the
+ *     client loads nothing, so the record is left as it was. */
 typedef enum {
     MS_FOLD_MOVED,     /* moved off the held square, out of the slot's sight */
+    MS_FOLD_NO_BLOB,   /* moved the same way, and the blob does not fit */
     MS_FOLD_IN_TANK,   /* moved the same way, then lifted into a tank */
     MS_FOLD_ON_SQUARE  /* never moved: still on the held square */
 } MsFoldMode;
@@ -1695,10 +1697,10 @@ static int ms_sweep_into_client(ServerSim *sim, BYTE slot, MsClient *c, BYTE x,
  * moved to a square B far outside slot 0's view, so the record keeps A. The
  * terrain on A is then set on the live map and in slot 0's record, as if the
  * change had been sent. With reveal set, the pillbox is then shown to slot 0 on
- * B before the sweep runs (MS_FOLD_MOVED only). */
-static int ms_fold_case(BYTE terrain, MsFoldMode mode, bool reveal) {
-    ServerSim *sim = ut_make_running_sim("P0");
-    UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim returned NULL");
+ * B before the sweep runs (MS_FOLD_MOVED only). *loaded is set once c holds a
+ * loaded map, so ms_fold_case knows whether to free it. */
+static int ms_fold_case_run(ServerSim *sim, MsClient *c, bool *loaded,
+                            BYTE terrain, MsFoldMode mode, bool reveal) {
     GameSim *gs = serverSimGetGameSim(sim);
     UT_ASSERT_MSG(pillsGetNumPills(&gs->pb) >= 1, "the map carries no pills");
 
@@ -1744,6 +1746,19 @@ static int ms_fold_case(BYTE terrain, MsFoldMode mode, bool reveal) {
     (*gs->mp).mapItem[ax][ay] = terrain;
     serverSimShadowApplySlot(sim, 0, ax, ay, terrain);
 
+    if (mode == MS_FOLD_NO_BLOB) {
+        /* One byte holds no blob, so the client loads nothing and still holds
+         * the terrain the record held: the record has to be left as it was. */
+        int none = serverSimGetCompressedMapFor(sim, 0, msFoldBlob, 1);
+        UT_ASSERT_MSG(none == 0, "a one-byte buffer took a blob of %d", none);
+        UT_ASSERT_MSG(ms_known(sim, 0, ax, ay) == terrain,
+                      "terrain %u: a blob that did not fit left slot 0's "
+                      "record on %u,%u holding %u", (unsigned)terrain,
+                      (unsigned)ax, (unsigned)ay,
+                      (unsigned)ms_known(sim, 0, ax, ay));
+        return 0;
+    }
+
     int len = serverSimGetCompressedMapFor(sim, 0, msFoldBlob,
                                            (int)sizeof(msFoldBlob));
     UT_ASSERT_MSG(len > 0, "slot 0's blob is empty (%d)", len);
@@ -1757,12 +1772,12 @@ static int ms_fold_case(BYTE terrain, MsFoldMode mode, bool reveal) {
                       (unsigned)ms_known(sim, 0, ax, ay));
     }
 
-    MsClient c;
-    UT_ASSERT_MSG(ms_client_load(&c, msFoldBlob, len),
+    *loaded = true;
+    UT_ASSERT_MSG(ms_client_load(c, msFoldBlob, len),
                   "mapLoadCompressedMap rejected slot 0's blob");
 
     uint16_t serverSum = ms_slot_sum(sim, 0);
-    uint16_t clientSum = mapCalcChecksum(&c.mp, &c.bs, &c.pb);
+    uint16_t clientSum = mapCalcChecksum(&c->mp, &c->bs, &c->pb);
     UT_ASSERT_MSG(serverSum == clientSum,
                   "after the load the client checksums %04x, slot 0's header "
                   "carries %04x", clientSum, serverSum);
@@ -1779,33 +1794,23 @@ static int ms_fold_case(BYTE terrain, MsFoldMode mode, bool reveal) {
                       (unsigned)sim->clientKnownPillX[0][0],
                       (unsigned)sim->clientKnownPillY[0][0], (unsigned)bx,
                       (unsigned)by);
-        (*c.pb).item[0].x = bx;
-        (*c.pb).item[0].y = by;
+        (*c->pb).item[0].x = bx;
+        (*c->pb).item[0].y = by;
 
+        /* The record already holds what the loader left on A, so moving the
+         * pillbox off A in both lists leaves the checksums equal and the
+         * client asks for no second resync. */
         serverSum = ms_slot_sum(sim, 0);
-        clientSum = mapCalcChecksum(&c.mp, &c.bs, &c.pb);
-        if (serverSum != clientSum) {
-            /* The client asks for a resync and loads a second blob. */
-            fprintf(stderr, "  reveal on %u,%u: checksums differ (client %04x, "
-                    "header %04x), a second resync repairs %u,%u\n",
-                    (unsigned)bx, (unsigned)by, clientSum, serverSum,
-                    (unsigned)ax, (unsigned)ay);
-            ms_client_free(&c);
-            len = serverSimGetCompressedMapFor(sim, 0, msFoldBlob,
-                                               (int)sizeof(msFoldBlob));
-            UT_ASSERT_MSG(len > 0, "slot 0's second blob is empty (%d)", len);
-            UT_ASSERT_MSG(ms_client_load(&c, msFoldBlob, len),
-                          "mapLoadCompressedMap rejected the second blob");
-        } else {
-            fprintf(stderr, "  reveal on %u,%u: checksums agree (%04x), the "
-                    "sweep repairs %u,%u\n", (unsigned)bx, (unsigned)by,
-                    serverSum, (unsigned)ax, (unsigned)ay);
-        }
+        clientSum = mapCalcChecksum(&c->mp, &c->bs, &c->pb);
+        UT_ASSERT_MSG(serverSum == clientSum,
+                      "after the reveal on %u,%u the client checksums %04x, "
+                      "slot 0's header carries %04x", (unsigned)bx,
+                      (unsigned)by, clientSum, serverSum);
     }
 
     /* A comes into slot 0's view. */
-    int sent = ms_sweep_into_client(sim, 0, &c, ax, ay);
-    BYTE clientA = (*c.mp).mapItem[ax][ay];
+    int sent = ms_sweep_into_client(sim, 0, c, ax, ay);
+    BYTE clientA = (*c->mp).mapItem[ax][ay];
 
     if (mode == MS_FOLD_ON_SQUARE) {
         /* The pillbox stands on A, where the loader's road is what the client
@@ -1822,14 +1827,27 @@ static int ms_fold_case(BYTE terrain, MsFoldMode mode, bool reveal) {
     }
 
     serverSum = ms_slot_sum(sim, 0);
-    clientSum = mapCalcChecksum(&c.mp, &c.bs, &c.pb);
+    clientSum = mapCalcChecksum(&c->mp, &c->bs, &c->pb);
     UT_ASSERT_MSG(serverSum == clientSum,
                   "after the sweep the client checksums %04x, slot 0's header "
                   "carries %04x", clientSum, serverSum);
 
-    ms_client_free(&c);
-    serverSimDestroy(sim);
     return 0;
+}
+
+/* Runs one case and frees the sim and the client's map whether or not it
+ * passed. */
+static int ms_fold_case(BYTE terrain, MsFoldMode mode, bool reveal) {
+    ServerSim *sim = ut_make_running_sim("P0");
+    MsClient c;
+    bool loaded = false;
+    int rc;
+
+    UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim returned NULL");
+    rc = ms_fold_case_run(sim, &c, &loaded, terrain, mode, reveal);
+    if (loaded) ms_client_free(&c);
+    serverSimDestroy(sim);
+    return rc;
 }
 
 /* 16. Each folded terrain, and a mined square, comes back to the client once
@@ -1861,9 +1879,16 @@ int run_pill_shadow_on_square_terrain_kept(void) {
     return ms_fold_case(BUILDING, MS_FOLD_ON_SQUARE, false);
 }
 
+/* 20. A blob that does not fit the buffer is not sent, so the client loads
+ *     nothing and the record keeps the wall and the mine it held. */
+int run_pill_shadow_moved_no_blob_terrain_kept(void) {
+    if (ms_fold_case(BUILDING, MS_FOLD_NO_BLOB, false) != 0) return 1;
+    return ms_fold_case(MINE_GRASS, MS_FOLD_NO_BLOB, false);
+}
+
 /* 19. The pillbox is later shown to the slot on its new square before the held
- *     square comes into view; the client still ends up holding the live
- *     terrain on the old square once it does. */
+ *     square comes into view; the checksums still agree, and the client
+ *     ends up holding the live terrain on the old square once it does. */
 int run_pill_shadow_moved_revealed_converges(void) {
     return ms_fold_case(BUILDING, MS_FOLD_MOVED, true);
 }

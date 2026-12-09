@@ -3203,6 +3203,7 @@ int run_pill_shadow_moved_terrain_resent(void);
 int run_pill_shadow_in_tank_terrain_kept(void);
 int run_pill_shadow_on_square_terrain_kept(void);
 int run_pill_shadow_moved_revealed_converges(void);
+int run_pill_shadow_moved_no_blob_terrain_kept(void);
 
 /* Map-event culling over the loopback transport (test_loopback_map_cull.c): a
  * change a wire client cannot see is neither queued to it nor written into its

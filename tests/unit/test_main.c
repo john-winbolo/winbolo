@@ -1693,6 +1693,7 @@ static const UnitTestEntry s_tests[] = {
     { "pill_shadow_in_tank_terrain_kept",        run_pill_shadow_in_tank_terrain_kept        },
     { "pill_shadow_on_square_terrain_kept",      run_pill_shadow_on_square_terrain_kept      },
     { "pill_shadow_moved_revealed_converges",    run_pill_shadow_moved_revealed_converges    },
+    { "pill_shadow_moved_no_blob_terrain_kept",  run_pill_shadow_moved_no_blob_terrain_kept  },
     { "loopback_map_cull",                       run_loopback_map_cull                       },
     { "loopback_map_cull_resync",                run_loopback_map_cull_resync                },
     { "sound_delivery_wire_cull",                run_sound_delivery_wire_cull                },
