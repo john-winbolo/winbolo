@@ -60,6 +60,7 @@
 #include "../gui/voice.h"
 #include "../common/prefs.h"
 #include "cJSON.h"
+#include "playername_validate.h"  /* playerNameValidate — the guest dialog's name check */
 #include "gamefront_wasm.h"
 
 /* Forward declaration */
@@ -73,14 +74,34 @@ extern void wbPrefsPumpUpload(uint64_t nowMs);  /* prefs_bridge_wasm.c */
  * on HTTP 200; on any other outcome writes a malloc'd reason string through
  * *errOut (caller frees) when the backend supplied one. On a 401,
  * navigateOn401 non-zero sends the page to the WinBolo.net login and back;
- * zero marks the page signed out and leaves it where it is. Returns the HTTP
- * status, or -1 on a transport error. */
+ * zero marks the page signed out and leaves it where it is.
+ *
+ * Guest play: guestMode is WASM_MINT_GUEST_* below. textJson holds the
+ * translated text of the page's guest dialog (wasmGuestDialogText); NULL
+ * leaves the dialog out, and a 401 then behaves as it did before guests. The
+ * dialog runs inside the same awaited call, so this returns once, with the
+ * outcome: *guestOut is set to 1 when the code was minted for a guest.
+ * Returns the HTTP status, WASM_MINT_CANCELLED when the player closed the
+ * dialog with Cancel, or -1 on a transport error. */
 EM_ASYNC_JS(int, wasmMintJoinCode,
             (const char *gameKey, char *out, int outSize, char **errOut,
-             int navigateOn401), {
+             int navigateOn401, int guestMode, const char *textJson,
+             int *guestOut), {
     try {
+        let text = null;
+        if (textJson) {
+            try { text = JSON.parse(UTF8ToString(textJson)); }
+            catch (e) { text = null; }
+        }
         const r = await Module.wbMintJoinCode(UTF8ToString(gameKey),
-                                              navigateOn401 !== 0);
+                                              navigateOn401 !== 0,
+                                              { guest: guestMode, text: text });
+        if (r && r.guest === true) {
+            setValue(guestOut, 1, 'i32');
+        }
+        if (r && r.cancelled === true) {
+            return -2;
+        }
         if (r && r.status === 200 && typeof r.code === 'string') {
             stringToUTF8(r.code, out, outSize);
         } else if (r && typeof r.error === 'string') {
@@ -96,10 +117,112 @@ EM_ASYNC_JS(int, wasmMintJoinCode,
     }
 });
 
+/* guestMode for wasmMintJoinCode. NONE asks without a name and offers the
+ * guest dialog only when WinBolo.net answers 401 with guest_allowed true.
+ * ASK opens the dialog straight away: the player chose Play as guest in the
+ * finder. AGAIN asks again under the name WinBolo.net gave the last guest
+ * code of this join (a password retry), opening the dialog only if that
+ * fails. */
+#define WASM_MINT_GUEST_NONE  0
+#define WASM_MINT_GUEST_ASK   1
+#define WASM_MINT_GUEST_AGAIN 2
+
+/* What wasmMintJoinCode returns when the player cancelled the guest dialog. */
+#define WASM_MINT_CANCELLED   (-2)
+
+/* WinBolo.net's longest guest name, in characters. */
+#define WASM_GUEST_NAME_MAX_CHARS 32
+
+/* The guest dialog's text, as the JSON object shell.html's wbMintJoinCode
+ * reads. Returns a malloc'd string (caller frees), or NULL when it cannot be
+ * built, which leaves guest play out of the mint. */
+static char *wasmGuestDialogText(void) {
+  static const struct {
+    const char *key;
+    int         id;
+  } kText[] = {
+    { "prompt",      STR_WEB_GUEST_PROMPT },
+    { "nameLabel",   STR_WEB_GUEST_NAME },
+    { "play",        STR_WEB_GUEST_PLAY },
+    { "signIn",      STR_DLGWBN_SIGNIN_OK },
+    { "cancel",      STR_CANCEL },
+    { "invalid",     STR_WEB_GUEST_NAME_INVALID },
+    { "taken",       STR_WEB_GUEST_NAME_TAKEN },
+    { "notAllowed",  STR_WEB_GUEST_NOT_ALLOWED },
+    { "tryLater",    STR_WEB_GUEST_TRY_LATER },
+    { "tooLong",     STR_WEB_GUEST_NAME_TOO_LONG },
+    { "unreachable", STR_WEB_JOIN_CODE_UNREACHABLE },
+  };
+  cJSON *obj = cJSON_CreateObject();
+  char *json;
+  size_t i;
+  if (obj == NULL) return NULL;
+  /* langGetText hands back a shared buffer; cJSON copies each string
+   * before the next call overwrites it. */
+  for (i = 0; i < sizeof(kText) / sizeof(kText[0]); i++) {
+    cJSON_AddStringToObject(obj, kText[i].key, langGetText(kText[i].id));
+  }
+  json = cJSON_PrintUnformatted(obj);
+  cJSON_Delete(obj);
+  return json;
+}
+
+/* The translated reason a guest name is refused, for a validation failure. */
+static const char *wasmGuestNameErrorText(PlayerNameValidationError err) {
+  switch (err) {
+    case PLAYER_NAME_ERR_EMPTY:           return langGetText(STR_DLGSETNAME_BLANK_ERR);
+    case PLAYER_NAME_ERR_RESERVED_PREFIX: return langGetText(STR_DLGSETNAME_STAR_ERR);
+    case PLAYER_NAME_ERR_RESERVED_SUFFIX: return langGetText(STR_NAME_INVALID_RESERVED_SUFFIX);
+    case PLAYER_NAME_ERR_MIXED_SCRIPTS:   return langGetText(STR_NAME_INVALID_MIXED_SCRIPTS);
+    case PLAYER_NAME_ERR_INVALID_UTF8:
+    case PLAYER_NAME_ERR_DISALLOWED_CHAR:
+    case PLAYER_NAME_ERR_TOO_LONG:
+    default:                              return langGetText(STR_NAME_INVALID_CHARS);
+  }
+}
+
+/* The guest dialog's name check, called from shell.html (Module.ccall) when
+ * the player submits a name, before anything is sent. The page is waiting
+ * inside wasmMintJoinCode then, so this must never suspend: it only reads
+ * the string and the language table. Returns "N" and the name to send
+ * (whitespace stripped and normalised, as playerNameValidate leaves it), or
+ * "E" and the translated reason it was refused. The reply lives in a static
+ * buffer that the next call overwrites; ccall copies it out at once. */
+EMSCRIPTEN_KEEPALIVE
+const char *wbWasmGuestNameCheck(const char *name) {
+  static char reply[512];
+  char stripped[256];
+  char validated[PLAYER_NAME_LEN];
+  PlayerNameValidationError err = PLAYER_NAME_OK;
+  const unsigned char *p;
+  size_t chars = 0;
+
+  SDL_strlcpy(stripped, name ? name : "", sizeof(stripped));
+  playerNameStripWhitespace(stripped);
+  /* Characters, not bytes: count every byte that does not continue a UTF-8
+   * sequence. A name cut short by the copy above is far past the limit
+   * already. */
+  for (p = (const unsigned char *)stripped; *p != '\0'; p++) {
+    if ((*p & 0xC0) != 0x80) chars++;
+  }
+  if (chars > WASM_GUEST_NAME_MAX_CHARS) {
+    snprintf(reply, sizeof(reply), "E%s",
+             langGetText(STR_WEB_GUEST_NAME_TOO_LONG));
+    return reply;
+  }
+  if (!playerNameValidate(stripped, validated, sizeof(validated), &err)) {
+    snprintf(reply, sizeof(reply), "E%s", wasmGuestNameErrorText(err));
+    return reply;
+  }
+  snprintf(reply, sizeof(reply), "N%s", validated);
+  return reply;
+}
+
 /* Default user-facing message for a mint failure when the backend gave no
  * error body of its own. */
 static const char *gameFrontMintFailReason(int status) {
   switch (status) {
+    case WASM_MINT_CANCELLED: return langGetText(STR_WEB_JOIN_CANCELLED);
     case 401: return langGetText(STR_WEB_JOIN_NEED_SIGNIN);
     case 403: return langGetText(STR_WEB_JOIN_NOT_ACCEPTING);
     case 404: return langGetText(STR_WEB_JOIN_LINK_INVALID);
@@ -249,6 +372,7 @@ bool gameFrontUseNatTraversal = FALSE;
  * the desktop build would. */
 unsigned short gameFrontHostingPort             = 27500;
 bool           gameFrontHostingAllowSpec        = TRUE;
+bool           gameFrontHostingAllowGuests      = TRUE;
 bool           gameFrontHostingScripts          = TRUE;
 int            gameFrontHostingMaxSpec          = 16;
 int            gameFrontHostingSpecDelay        = HOSTING_SPEC_DELAY_DEFAULT_SECS;
@@ -736,21 +860,32 @@ bool gameFrontWasmStart(const char *cmdLine, keyItems *keys,
       strncpy(password, launch->password, sizeof(password) - 1);
       password[sizeof(password) - 1] = '\0';
     }
+    /* Whether an earlier mint of this join was a guest's. A password retry
+     * mints again, and asks again under the same guest name. */
+    bool mintedAsGuest = FALSE;
     for (;;) {
-    /* Mint the single-use join code from the game_key just before connecting.
+    /* Mint the join code from the game_key just before connecting.
      * A fresh code is minted on every (re)connect: a page refresh or relay
-     * failover re-runs this path and mints again, so a consumed code is never
-     * reused. The mint blocks here via ASYNCIFY; on failure we surface the
+     * failover re-runs this path and mints again, so a code from an earlier
+     * connection is never reused. The mint blocks here via ASYNCIFY; on failure we surface the
      * reason and bail into the error dialog rather than connecting anonymously. */
     char joinCode[128] = "";
     if (haveGameKey) {
       char *mintErr = NULL;
+      char *guestText = wasmGuestDialogText();
+      int guestMode = mintedAsGuest ? WASM_MINT_GUEST_AGAIN
+                    : launch->guest ? WASM_MINT_GUEST_ASK
+                                    : WASM_MINT_GUEST_NONE;
+      int isGuest = 0;
       /* A page opened from a /join/ link goes to the login on a 401 and
        * comes back to the same link. A join from the page's finder stays
        * in the page: the error below says to sign in, and the finder then
-       * offers it. */
+       * offers it. When WinBolo.net says the game takes guests, either one
+       * offers the guest dialog first, which also holds Sign in. */
       int mintStatus = wasmMintJoinCode(gameKey, joinCode, sizeof(joinCode),
-                                        &mintErr, launch->inPage ? 0 : 1);
+                                        &mintErr, launch->inPage ? 0 : 1,
+                                        guestMode, guestText, &isGuest);
+      free(guestText);
       if (mintStatus != 200 || joinCode[0] == '\0') {
         const char *reason = (mintErr && mintErr[0] != '\0')
                            ? mintErr : gameFrontMintFailReason(mintStatus);
@@ -761,6 +896,12 @@ bool gameFrontWasmStart(const char *cmdLine, keyItems *keys,
         return FALSE;
       }
       free(mintErr);
+      if (isGuest) {
+        /* The JOIN keeps the web<n> name chosen above; the server renames
+         * the slot to the guest name once it has checked the code. */
+        mintedAsGuest = TRUE;
+        printf("[WASM] network play: joining as a guest\n");
+      }
     }
 
     const char *wbnArg = haveGameKey ? joinCode
@@ -1381,6 +1522,7 @@ uint8_t gameFrontSpBotLevel(const char *brainPath, uint8_t mode) {
  * script, and the map chooser's scripted tag reads it too. */
 void gameFrontSetHostingPort(unsigned short port)    { gameFrontHostingPort = port; }
 void gameFrontSetHostingAllowSpec(bool allow)        { gameFrontHostingAllowSpec = allow; }
+void gameFrontSetHostingAllowGuests(bool allow)      { gameFrontHostingAllowGuests = allow; }
 
 void gameFrontSetHostingScripts(bool allow) {
   gameFrontHostingScripts = allow;

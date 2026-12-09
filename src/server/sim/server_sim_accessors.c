@@ -823,6 +823,14 @@ void serverSimSetAutoLockOnGameStart(ServerSim *sim, bool v) {
     if (sim) sim->autoLockOnGameStart = v;
 }
 
+bool serverSimGetAllowGuests(const ServerSim *sim) {
+    return sim ? sim->allowGuests : false;
+}
+
+void serverSimSetAllowGuests(ServerSim *sim, bool v) {
+    if (sim) sim->allowGuests = v;
+}
+
 bool serverSimGetOpenHost(const ServerSim *sim) {
     return sim ? sim->openHost : false;
 }

@@ -53,6 +53,12 @@
  *     once. This is the case that stops the fix turning a duplicate join into
  *     a missing one.
  *
+ * The web cases at the end are the join-code route: its player_key stored
+ * for guest and account alike, the guest stamp, a WinBolo.net name another
+ * slot already holds, the refused rename, the keep-alive that verifies the
+ * kept code again, and the verify each session rotation queues for the new
+ * game's key.
+ *
  * Keyed versus un-keyed is read off wbnStubLastJoinKey, which the stub's
  * event spy fills from the slot's key at publish time the way the real
  * winbolonetAddEvent does.
@@ -88,6 +94,7 @@
 #include "everard_map.h"
 #include "../../src/winbolonet/winbolonet_core.h"   /* WINBOLONET_KEY_LEN */
 #include "../../src/common/wb_log.h"
+#include "playername_validate.h"  /* playerNameCompare */
 #include "test_harness.h"
 #include "loopback_harness.h"
 
@@ -112,10 +119,17 @@ extern char     wbnStubVerifyLastName[];
 extern bool     wbnStubVerifyResultReady;
 extern int      wbnStubApplyVerifyCalls;
 extern bool     wbnStubVerifyOk;
+extern int      wbnStubVerifyResultStatus;
+extern char     wbnStubJoinCodePlayerKey[];
+extern int      wbnStubLeaveCalls;
+extern char     wbnStubLastLeaveKey[];
 
 /* A session key for the stub to hold. The queue path checks nothing here, but
  * a server with no key is not a server anyone re-auths against. */
 #define RR_SERVER_KEY "0123456789abcdef0123456789abcdef"
+
+/* The key the server holds after a session rotation. */
+#define RR_SERVER_KEY_NEXT "abcdef0123456789abcdef0123456789"
 
 /* The token the client presents. Its only job is to be non-empty and to come
  * back out of the stub unchanged, which is how the capture is observed. */
@@ -157,6 +171,10 @@ static void rrResetStub(void) {
     wbnStubJoinCodeLast[0]    = '\0';
     wbnStubJoinCodeName[0]    = '\0';
     wbnStubJoinCodeCountry[0] = '\0';
+    wbnStubJoinCodePlayerKey[0] = '\0';
+    wbnStubVerifyResultStatus = 200;
+    wbnStubLeaveCalls         = 0;
+    wbnStubLastLeaveKey[0]    = '\0';
     wbnStubVerifyLastKey[0]  = '\0';
     wbnStubVerifyLastName[0] = '\0';
     for (i = 0; i < MAX_TANKS; i++) {
@@ -719,6 +737,15 @@ int run_reauth_result_lost_still_announces(void) {
 #define RR_WEB_NAME "Webby"
 #define RR_WEB_COUNTRY "NZ"
 
+/* A guest's name and country, as WinBolo.net gives them. */
+#define RR_GUEST_NAME "Guest4821"
+#define RR_GUEST_COUNTRY "AU"
+
+/* The player_key a verify_join_code reply carries, before and after a
+ * session rotation: 32 hex characters, the native key's format. */
+#define RR_WEB_KEY      "fedcba9876543210fedcba9876543210"
+#define RR_WEB_KEY_NEXT "00112233445566778899aabbccddeeff"
+
 static bool rrJoinCodeQueued(LoopbackHarness *h, void *user) {
     (void)h; (void)user;
     return wbnStubJoinCodeQueueCalls > 0;
@@ -921,10 +948,13 @@ int run_reauth_web_code_after_slot_reuse_discarded(void) {
     return 0;
 }
 
-/* A code that resolves to a guest verified fine — it just names nobody. The
- * slot caches that (so a later reauth does not re-ask) and stays unverified,
- * and the join is announced the way an unidentified one always was. */
-int run_reauth_web_code_guest_stays_anonymous(void) {
+/* A code that resolves to a guest verified fine: it names a guest, not an
+ * account. The slot takes the guest name and country WinBolo.net gave it, but
+ * no badge, and none of the Steam or supporter bits the client claimed. The
+ * reply's player_key is stored all the same — the backend records a guest as
+ * a non-participant under it — so the join goes out keyed when the result
+ * lands, and the guest's leave and team lists carry it too. */
+int run_reauth_web_code_guest_stamped(void) {
     LoopbackHarness h;
     BYTE slot = MAX_TANKS;
     uint8_t flags;
@@ -935,9 +965,15 @@ int run_reauth_web_code_guest_stays_anonymous(void) {
                                    NULL, /*seed*/ 6303));
     UT_ASSERT(rrSetupWebReauth(&h, &slot) == 0);
 
-    /* Put the anonymous deadline on this tick so the fallback is free to fire
-     * the moment the hold lifts. */
+    /* The client claimed to be a supporter on a Steam build, and has a mic:
+     * the claims go, the mic stays. */
     threadsWaitForMutex();
+    udpServer.clients[slot].clientHints =
+        PLAYER_FLAG_SUPPORTER | PLAYER_FLAG_STEAM_BUILD;
+    playersSetClientFlags(&serverSimGetGameSim(h.sim)->plyrs, slot,
+                          PLAYER_FLAG_SUPPORTER | PLAYER_FLAG_STEAM_BUILD |
+                          PLAYER_FLAG_WBN_STEAM_LINKED | PLAYER_FLAG_HAS_MIC);
+    /* The anonymous deadline on this tick: only the hold keeps it back. */
     wbnJoinArm(&udpServer.clients[slot].wbnJoin, udpServer.tickCount, 0);
     threadsReleaseMutex();
 
@@ -946,18 +982,21 @@ int run_reauth_web_code_guest_stays_anonymous(void) {
                   "the fallback published %d joins while the join code was "
                   "still outstanding, expected none", wbnStubJoinEventCalls);
 
-    /* Resolved, but to a guest. */
+    /* Resolved, to a guest. */
     wbnStubJoinCodeOk       = TRUE;
     wbnStubJoinCodeLoggedIn = FALSE;
+    SDL_strlcpy(wbnStubJoinCodeName, RR_GUEST_NAME, PACKET_MAX_PLAYER_NAME);
+    SDL_strlcpy(wbnStubJoinCodeCountry, RR_GUEST_COUNTRY, 3);
+    SDL_strlcpy(wbnStubJoinCodePlayerKey, RR_WEB_KEY, WINBOLONET_KEY_LEN);
     wbnStubVerifyResultReady = TRUE;
-    for (i = 0; i < 3; i++) loopbackHarnessPump(&h);
+    loopbackHarnessPump(&h);
+    loopbackHarnessPump(&h);
 
     UT_ASSERT_MSG(wbnStubApplyJoinCodeCalls == 1,
                   "the join-code reply was read %d times, expected once",
                   wbnStubApplyJoinCodeCalls);
     UT_ASSERT_MSG(udpServer.clients[slot].wbnWebIdentityCached == true,
-                  "slot %d must cache a guest resolve too - a later reauth "
-                  "must not re-ask", (int)slot);
+                  "slot %d must cache a guest resolve too", (int)slot);
     UT_ASSERT_MSG(udpServer.clients[slot].wbnWebIsLoggedIn == false,
                   "slot %d was recorded as logged in for a guest code",
                   (int)slot);
@@ -965,15 +1004,37 @@ int run_reauth_web_code_guest_stays_anonymous(void) {
     threadsWaitForMutex();
     flags = playersGetClientFlags(&serverSimGetGameSim(h.sim)->plyrs, slot);
     threadsReleaseMutex();
-    UT_ASSERT_MSG((flags & PLAYER_FLAG_WBN_VERIFIED) == 0,
-                  "slot %d was stamped verified by a guest code (flags 0x%02x)",
+    UT_ASSERT_MSG((flags & (PLAYER_FLAG_WBN_VERIFIED |
+                            PLAYER_FLAG_WBN_STEAM_LINKED |
+                            PLAYER_FLAG_SUPPORTER |
+                            PLAYER_FLAG_STEAM_BUILD)) == 0,
+                  "slot %d is a guest but carries flags 0x%02x - no badge, "
+                  "Steam or supporter bit may survive", (int)slot,
+                  (unsigned)flags);
+    UT_ASSERT_MSG((flags & PLAYER_FLAG_HAS_MIC) != 0,
+                  "slot %d lost its mic bit to the stamp (flags 0x%02x)",
                   (int)slot, (unsigned)flags);
+    UT_ASSERT_MSG(udpServer.clients[slot].wbnWasVerified == false,
+                  "slot %d gained the durable verified bit as a guest",
+                  (int)slot);
+    UT_ASSERT_MSG(strcmp(udpServer.clients[slot].playerName,
+                         RR_GUEST_NAME) == 0,
+                  "slot %d is named '%s', expected the guest name '%s'",
+                  (int)slot, udpServer.clients[slot].playerName,
+                  RR_GUEST_NAME);
+    UT_ASSERT_MSG(strcmp(udpServer.clients[slot].countryCode,
+                         RR_GUEST_COUNTRY) == 0,
+                  "slot %d has country '%s', expected '%s'", (int)slot,
+                  udpServer.clients[slot].countryCode, RR_GUEST_COUNTRY);
+    UT_ASSERT_MSG(strcmp(wbnStubPlayerKey[slot], RR_WEB_KEY) == 0,
+                  "slot %d holds key '%s', expected the guest's '%s'",
+                  (int)slot, wbnStubPlayerKey[slot], RR_WEB_KEY);
     UT_ASSERT_MSG(wbnStubJoinEventCalls == 1,
-                  "the fallback published %d joins after the guest resolve, "
-                  "expected once", wbnStubJoinEventCalls);
-    UT_ASSERT_MSG(wbnStubLastJoinKey[0] == '\0',
-                  "the join went out under key '%s', expected none - a guest "
-                  "names no account", wbnStubLastJoinKey);
+                  "the join was published %d times when the guest resolve "
+                  "landed, expected once", wbnStubJoinEventCalls);
+    UT_ASSERT_MSG(strcmp(wbnStubLastJoinKey, RR_WEB_KEY) == 0,
+                  "the join went out under key '%s', expected the guest's "
+                  "'%s'", wbnStubLastJoinKey, RR_WEB_KEY);
 
     for (i = 0; i < 10; i++) loopbackHarnessPump(&h);
     UT_ASSERT_MSG(wbnStubJoinEventCalls == 1,
@@ -984,6 +1045,714 @@ int run_reauth_web_code_guest_stays_anonymous(void) {
     wbnStubServerKey[0] = '\0';
     rrResetStub();
     loopbackHarnessStop(&h);
+    return 0;
+}
+
+/* A logged-in code: its player_key is stored for the slot, the deferred
+ * PLAYER_JOIN goes out under it, and the leave the disconnect posts names the
+ * account under the same key. Before the key was read off the reply a web
+ * slot was a participant nowhere: an un-keyed join and no leave at all. */
+int run_reauth_web_code_key_stored_and_left(void) {
+    LoopbackHarness h;
+    BYTE slot = MAX_TANKS;
+
+    memset(&h, 0, sizeof(h));
+    UT_ASSERT(loopbackHarnessStart(&h, RR_JOIN_NAME, /*lobbyMode*/ true,
+                                   NULL, /*seed*/ 6304));
+    UT_ASSERT(rrSetupWebReauth(&h, &slot) == 0);
+
+    wbnStubJoinCodeOk       = TRUE;
+    wbnStubJoinCodeLoggedIn = TRUE;
+    SDL_strlcpy(wbnStubJoinCodeName, RR_WEB_NAME, PACKET_MAX_PLAYER_NAME);
+    SDL_strlcpy(wbnStubJoinCodeCountry, RR_WEB_COUNTRY, 3);
+    SDL_strlcpy(wbnStubJoinCodePlayerKey, RR_WEB_KEY, WINBOLONET_KEY_LEN);
+    wbnStubVerifyResultReady = TRUE;
+    loopbackHarnessPump(&h);
+    loopbackHarnessPump(&h);
+
+    UT_ASSERT_MSG(strcmp(wbnStubPlayerKey[slot], RR_WEB_KEY) == 0,
+                  "slot %d holds key '%s', expected the reply's '%s'",
+                  (int)slot, wbnStubPlayerKey[slot], RR_WEB_KEY);
+    UT_ASSERT_MSG(wbnStubJoinEventCalls == 1,
+                  "the deferred PLAYER_JOIN fired %d times, expected once",
+                  wbnStubJoinEventCalls);
+    UT_ASSERT_MSG(strcmp(wbnStubLastJoinKey, RR_WEB_KEY) == 0,
+                  "the join went out under key '%s', expected '%s'",
+                  wbnStubLastJoinKey, RR_WEB_KEY);
+
+    /* The player leaves. */
+    threadsWaitForMutex();
+    serverDisconnectClient(h.sim, slot, FALSE);
+    serverSimRemovePlayer(h.sim, slot);
+    threadsReleaseMutex();
+
+    UT_ASSERT_MSG(wbnStubLeaveCalls == 1,
+                  "%d keyed leaves were posted for slot %d, expected one",
+                  wbnStubLeaveCalls, (int)slot);
+    UT_ASSERT_MSG(strcmp(wbnStubLastLeaveKey, RR_WEB_KEY) == 0,
+                  "the leave went out under key '%s', expected '%s'",
+                  wbnStubLastLeaveKey, RR_WEB_KEY);
+
+    wbnStubRunning = FALSE;
+    wbnStubServerKey[0] = '\0';
+    rrResetStub();
+    loopbackHarnessStop(&h);
+    return 0;
+}
+
+/* ================================================================ */
+/* A web name another slot already holds                             */
+/* ================================================================ */
+
+/* These run against a bare sim with the client table seeded by hand, as the
+ * discard case does: the case is the stamp's choice of names, and a second
+ * real connection under a chosen name is not something the harness makes. */
+
+/* A slot seated under name, connected, with clientType given. verified puts
+ * PLAYER_FLAG_WBN_VERIFIED on it. */
+static void rrBareSeat(ServerSim *sim, BYTE slot, const char *name,
+                       uint8_t clientType, bool verified) {
+    serverSimAddPlayer(sim, slot, name, false);
+    memset(&udpServer.clients[slot], 0, sizeof(udpServer.clients[slot]));
+    udpServer.clients[slot].connected  = true;
+    udpServer.clients[slot].connId     = 0x1000u + slot;
+    udpServer.clients[slot].clientType = clientType;
+    udpServer.clients[slot].wbnWebUserId = -1;
+    SDL_strlcpy(udpServer.clients[slot].playerName, name,
+                PACKET_MAX_PLAYER_NAME);
+    playersSetClientFlags(&serverSimGetGameSim(sim)->plyrs, slot,
+                          verified ? PLAYER_FLAG_WBN_VERIFIED : 0);
+}
+
+/* A bare lobby sim with WinBolo.net running in the stub. */
+static ServerSim *rrBareSim(void) {
+    BYTE emap[6000] = E_MAP;
+    ServerSim *sim = serverSimCreateCompressed(emap, E_MAP_LEN,
+                                               "Everard Island", gameOpen,
+                                               false, 0, -1);
+    if (sim == NULL) return NULL;
+    serverSimSetLobbyEnabled(sim, true);
+    rrResetStub();
+    wbnStubRunning = TRUE;
+    SDL_strlcpy(wbnStubServerKey, RR_SERVER_KEY, WINBOLONET_KEY_LEN);
+    return sim;
+}
+
+static void rrBareEnd(ServerSim *sim) {
+    int i;
+    for (i = 0; i < MAX_TANKS; i++) {
+        udpServerClearReauthPending((BYTE)i);
+        memset(&udpServer.clients[i], 0, sizeof(udpServer.clients[i]));
+    }
+    wbnStubRunning = FALSE;
+    wbnStubServerKey[0] = '\0';
+    rrResetStub();
+    serverSimDestroy(sim);
+}
+
+/* Seat a web slot under joinName, send its reauth, and give the join-code
+ * verify the answer: an account or a guest named wbnName, with RR_WEB_KEY.
+ * Returns 0, or 1 with the failure reported. Holds the mutex. */
+static int rrBareWebVerify(ServerSim *sim, BYTE slot, const char *joinName,
+                           bool loggedIn, const char *wbnName) {
+    uint32_t jobId;
+    rrBareSeat(sim, slot, joinName, CLIENT_TYPE_WEB, false);
+    transportUdpServerHandleWbnReauth(sim, slot, RR_JOIN_CODE);
+    UT_ASSERT_MSG(wbnStubJoinCodeQueueCalls == 1,
+                  "the web reauth queued %d join-code verifies, expected one",
+                  wbnStubJoinCodeQueueCalls);
+    jobId = wbnStubVerifyJobId;
+    wbnStubJoinCodeOk       = TRUE;
+    wbnStubJoinCodeLoggedIn = loggedIn;
+    SDL_strlcpy(wbnStubJoinCodeName, wbnName, PACKET_MAX_PLAYER_NAME);
+    SDL_strlcpy(wbnStubJoinCodeCountry, RR_WEB_COUNTRY, 3);
+    SDL_strlcpy(wbnStubJoinCodePlayerKey, RR_WEB_KEY, WINBOLONET_KEY_LEN);
+    udpServerApplyReauthResult(sim, jobId, 200, "{}");
+    return 0;
+}
+
+static uint8_t rrBareFlags(ServerSim *sim, BYTE slot) {
+    return playersGetClientFlags(&serverSimGetGameSim(sim)->plyrs, slot);
+}
+
+/* A guest whose WinBolo.net name a connected slot already holds takes the
+ * name with the server's own -unverified suffix. The holder is not moved:
+ * only an account may claim a name off someone. */
+int run_reauth_web_guest_name_taken_suffixed(void) {
+    ServerSim *sim = rrBareSim();
+    const BYTE holder = 1;
+    const BYTE web = 2;
+    char want[PACKET_MAX_PLAYER_NAME];
+
+    UT_ASSERT(sim != NULL);
+    snprintf(want, sizeof(want), "%s-unverified", RR_WEB_NAME);
+    threadsWaitForMutex();
+    rrBareSeat(sim, holder, RR_WEB_NAME, CLIENT_TYPE_WINDOWS, false);
+    if (rrBareWebVerify(sim, web, "web1234", /*loggedIn*/ false,
+                        RR_WEB_NAME) != 0) {
+        threadsReleaseMutex();
+        rrBareEnd(sim);
+        return 1;
+    }
+    threadsReleaseMutex();
+
+    UT_ASSERT_MSG(strcmp(udpServer.clients[holder].playerName,
+                         RR_WEB_NAME) == 0,
+                  "the holder was renamed to '%s' by a guest",
+                  udpServer.clients[holder].playerName);
+    UT_ASSERT_MSG(strcmp(udpServer.clients[web].playerName, want) == 0,
+                  "the guest is named '%s', expected '%s'",
+                  udpServer.clients[web].playerName, want);
+    UT_ASSERT_MSG((rrBareFlags(sim, web) & PLAYER_FLAG_WBN_VERIFIED) == 0,
+                  "the guest carries the badge (flags 0x%02x)",
+                  (unsigned)rrBareFlags(sim, web));
+    UT_ASSERT_MSG(strcmp(wbnStubPlayerKey[web], RR_WEB_KEY) == 0,
+                  "the suffixed guest holds key '%s', expected '%s'",
+                  wbnStubPlayerKey[web], RR_WEB_KEY);
+    UT_ASSERT_MSG(udpServer.clients[web].claimPending == false,
+                  "the guest's provisional claim is still pending");
+    rrBareEnd(sim);
+    return 0;
+}
+
+/* A guest name the game's own name rules refuse is not put on the slot: the
+ * slot keeps the name it joined under. The name is the guest's own text and
+ * goes to every client, so the server checks it itself. The rest of the
+ * stamp is as for any guest: the key is stored and there is no badge. */
+int run_reauth_web_guest_refused_name_keeps_join_name(void) {
+    ServerSim *sim = rrBareSim();
+    const BYTE web = 2;
+
+    UT_ASSERT(sim != NULL);
+    threadsWaitForMutex();
+    /* A leading '*' is reserved. */
+    if (rrBareWebVerify(sim, web, "web1234", /*loggedIn*/ false,
+                        "*Admin") != 0) {
+        threadsReleaseMutex();
+        rrBareEnd(sim);
+        return 1;
+    }
+    threadsReleaseMutex();
+
+    UT_ASSERT_MSG(strcmp(udpServer.clients[web].playerName, "web1234") == 0,
+                  "the guest is named '%s', expected the join name 'web1234'",
+                  udpServer.clients[web].playerName);
+    UT_ASSERT_MSG(udpServer.clients[web].wbnWebIdentityCached == true,
+                  "a refused name left the code's identity uncached");
+    UT_ASSERT_MSG((rrBareFlags(sim, web) & PLAYER_FLAG_WBN_VERIFIED) == 0,
+                  "the guest carries the badge (flags 0x%02x)",
+                  (unsigned)rrBareFlags(sim, web));
+    UT_ASSERT_MSG(strcmp(wbnStubPlayerKey[web], RR_WEB_KEY) == 0,
+                  "the guest holds key '%s', expected '%s'",
+                  wbnStubPlayerKey[web], RR_WEB_KEY);
+    rrBareEnd(sim);
+    return 0;
+}
+
+/* The first verify of a web slot's code fails with something other than a
+ * 404. Nothing has named the slot yet, so it has no name and no badge, and
+ * the next verify is due in WBN_WEB_RETRY_TICKS, not at the 10 minute
+ * keep-alive. After WBN_WEB_RETRY_LIMIT failures in a row the slot goes back
+ * to the keep-alive interval. A verify that succeeds is stamped as usual. */
+int run_reauth_web_first_verify_failure_retries_soon(void) {
+    ServerSim *sim = rrBareSim();
+    const BYTE web = 2;
+    int32_t wait;
+    int i;
+
+    UT_ASSERT(sim != NULL);
+    threadsWaitForMutex();
+    rrBareSeat(sim, web, "web1234", CLIENT_TYPE_WEB, false);
+    transportUdpServerHandleWbnReauth(sim, web, RR_JOIN_CODE);
+    for (i = 1; i <= WBN_WEB_RETRY_LIMIT + 1; i++) {
+        if (wbnStubJoinCodeQueueCalls != i) {
+            threadsReleaseMutex();
+            rrBareEnd(sim);
+            UT_FAIL("%d join-code verifies queued, expected %d",
+                    wbnStubJoinCodeQueueCalls, i);
+        }
+        wbnStubJoinCodeOk = FALSE;
+        udpServerApplyReauthResult(sim, wbnStubVerifyJobId, 503, "");
+        wait = (int32_t)(udpServer.clients[web].wbnWebNextVerifyTick -
+                         udpServer.tickCount);
+        if (udpServer.clients[web].wbnWebCodeDead) {
+            threadsReleaseMutex();
+            rrBareEnd(sim);
+            UT_FAIL("a 503 marked the code dead");
+        }
+        if (i <= WBN_WEB_RETRY_LIMIT && wait != WBN_WEB_RETRY_TICKS) {
+            threadsReleaseMutex();
+            rrBareEnd(sim);
+            UT_FAIL("after failure %d the next verify is due in %d ticks, "
+                    "expected %d", i, (int)wait, WBN_WEB_RETRY_TICKS);
+        }
+        if (i > WBN_WEB_RETRY_LIMIT && wait != WBN_WEB_REVERIFY_TICKS) {
+            threadsReleaseMutex();
+            rrBareEnd(sim);
+            UT_FAIL("after failure %d the next verify is due in %d ticks, "
+                    "expected the keep-alive's %d", i, (int)wait,
+                    WBN_WEB_REVERIFY_TICKS);
+        }
+        /* The retry falls due. */
+        transportUdpServerDueWebReverifyForTest(web);
+        udpServerWebKeepAlive(web);
+    }
+
+    /* The retry that is out now succeeds. */
+    wbnStubJoinCodeOk       = TRUE;
+    wbnStubJoinCodeLoggedIn = TRUE;
+    SDL_strlcpy(wbnStubJoinCodeName, RR_WEB_NAME, PACKET_MAX_PLAYER_NAME);
+    SDL_strlcpy(wbnStubJoinCodePlayerKey, RR_WEB_KEY, WINBOLONET_KEY_LEN);
+    udpServerApplyReauthResult(sim, wbnStubVerifyJobId, 200, "{}");
+    threadsReleaseMutex();
+
+    UT_ASSERT_MSG(strcmp(udpServer.clients[web].playerName, RR_WEB_NAME) == 0,
+                  "the slot is named '%s' after the retry succeeded, "
+                  "expected '%s'", udpServer.clients[web].playerName,
+                  RR_WEB_NAME);
+    UT_ASSERT_MSG((rrBareFlags(sim, web) & PLAYER_FLAG_WBN_VERIFIED) != 0,
+                  "the retry that succeeded gave no badge (flags 0x%02x)",
+                  (unsigned)rrBareFlags(sim, web));
+    UT_ASSERT_MSG(udpServer.clients[web].wbnWebRetries == 0,
+                  "the failure count was not cleared by a verify that "
+                  "succeeded");
+    rrBareEnd(sim);
+    return 0;
+}
+
+/* An account whose name an unverified slot holds claims it, as a verified
+ * native joiner does: the holder is renamed off to -unverified and the web
+ * slot takes the bare name. Before this the web stamp set the name without
+ * looking, and two slots ended up sharing it. */
+int run_reauth_web_account_renames_unverified_holder(void) {
+    ServerSim *sim = rrBareSim();
+    const BYTE holder = 1;
+    const BYTE web = 2;
+    char holderWant[PACKET_MAX_PLAYER_NAME];
+
+    UT_ASSERT(sim != NULL);
+    snprintf(holderWant, sizeof(holderWant), "%s-unverified", RR_WEB_NAME);
+    threadsWaitForMutex();
+    rrBareSeat(sim, holder, RR_WEB_NAME, CLIENT_TYPE_WINDOWS, false);
+    if (rrBareWebVerify(sim, web, "web1234", /*loggedIn*/ true,
+                        RR_WEB_NAME) != 0) {
+        threadsReleaseMutex();
+        rrBareEnd(sim);
+        return 1;
+    }
+    threadsReleaseMutex();
+
+    UT_ASSERT_MSG(playerNameCompare(udpServer.clients[holder].playerName,
+                                    udpServer.clients[web].playerName) != 0,
+                  "slots %d and %d both answer to '%s'", (int)holder,
+                  (int)web, udpServer.clients[web].playerName);
+    UT_ASSERT_MSG(strcmp(udpServer.clients[web].playerName, RR_WEB_NAME) == 0,
+                  "the account is named '%s', expected the bare '%s'",
+                  udpServer.clients[web].playerName, RR_WEB_NAME);
+    UT_ASSERT_MSG(strcmp(udpServer.clients[holder].playerName,
+                         holderWant) == 0,
+                  "the unverified holder is named '%s', expected '%s'",
+                  udpServer.clients[holder].playerName, holderWant);
+    UT_ASSERT_MSG((rrBareFlags(sim, web) & PLAYER_FLAG_WBN_VERIFIED) != 0,
+                  "the account lost its badge (flags 0x%02x)",
+                  (unsigned)rrBareFlags(sim, web));
+    UT_ASSERT_MSG(strcmp(wbnStubPlayerKey[web], RR_WEB_KEY) == 0,
+                  "the account holds key '%s', expected '%s'",
+                  wbnStubPlayerKey[web], RR_WEB_KEY);
+    rrBareEnd(sim);
+    return 0;
+}
+
+/* The same account is already seated verified, from the desktop. Both
+ * sessions share one backend row and one key, so the web slot is seated
+ * unverified beside it: suffixed, no badge, no key, and nothing re-verifies
+ * it later — the keep-alive passes it by even when it falls due. */
+int run_reauth_web_account_beside_verified_keyless(void) {
+    ServerSim *sim = rrBareSim();
+    const BYTE holder = 1;
+    const BYTE web = 2;
+    char want[PACKET_MAX_PLAYER_NAME];
+    int queued;
+
+    UT_ASSERT(sim != NULL);
+    snprintf(want, sizeof(want), "%s-unverified", RR_WEB_NAME);
+    threadsWaitForMutex();
+    rrBareSeat(sim, holder, RR_WEB_NAME, CLIENT_TYPE_WINDOWS, true);
+    if (rrBareWebVerify(sim, web, "web1234", /*loggedIn*/ true,
+                        RR_WEB_NAME) != 0) {
+        threadsReleaseMutex();
+        rrBareEnd(sim);
+        return 1;
+    }
+    queued = wbnStubJoinCodeQueueCalls;
+    transportUdpServerDueWebReverifyForTest(web);
+    udpServerWebKeepAlive(web);
+    threadsReleaseMutex();
+
+    UT_ASSERT_MSG(strcmp(udpServer.clients[holder].playerName,
+                         RR_WEB_NAME) == 0,
+                  "the verified holder was renamed to '%s'",
+                  udpServer.clients[holder].playerName);
+    UT_ASSERT_MSG(strcmp(udpServer.clients[web].playerName, want) == 0,
+                  "the second session is named '%s', expected '%s'",
+                  udpServer.clients[web].playerName, want);
+    UT_ASSERT_MSG((rrBareFlags(sim, web) & PLAYER_FLAG_WBN_VERIFIED) == 0,
+                  "the second session carries the badge (flags 0x%02x)",
+                  (unsigned)rrBareFlags(sim, web));
+    UT_ASSERT_MSG(udpServer.clients[web].wbnWasVerified == false,
+                  "the second session gained the durable verified bit");
+    UT_ASSERT_MSG(wbnStubPlayerKey[web][0] == '\0',
+                  "the second session holds key '%s', expected none",
+                  wbnStubPlayerKey[web]);
+    UT_ASSERT_MSG(udpServer.clients[web].wbnWebKeyless == true,
+                  "the second session is not marked keyless");
+    UT_ASSERT_MSG(wbnStubJoinCodeQueueCalls == queued,
+                  "a keyless slot's keep-alive queued %d verifies, expected "
+                  "none", wbnStubJoinCodeQueueCalls - queued);
+    rrBareEnd(sim);
+    return 0;
+}
+
+/* A web JOIN sets JOIN_FLAG_WILL_AUTHENTICATE, so its seat may be a
+ * provisional claim. The stamp settles the name itself, and the claim must
+ * not be left pending behind it. */
+int run_reauth_web_code_clears_claim(void) {
+    ServerSim *sim = rrBareSim();
+    const BYTE web = 2;
+    int pass;
+
+    UT_ASSERT(sim != NULL);
+    for (pass = 0; pass < 2; pass++) {
+        bool loggedIn = pass == 0;
+        uint32_t jobId;
+        threadsWaitForMutex();
+        rrBareSeat(sim, web, "web1234", CLIENT_TYPE_WEB, false);
+        udpServer.clients[web].claimPending = true;
+        SDL_strlcpy(udpServer.clients[web].claimDesiredName, RR_WEB_NAME,
+                    PACKET_MAX_PLAYER_NAME);
+        wbnStubJoinCodeQueueCalls = 0;
+        transportUdpServerHandleWbnReauth(sim, web, RR_JOIN_CODE);
+        jobId = wbnStubVerifyJobId;
+        wbnStubJoinCodeOk       = TRUE;
+        wbnStubJoinCodeLoggedIn = loggedIn;
+        SDL_strlcpy(wbnStubJoinCodeName, RR_WEB_NAME, PACKET_MAX_PLAYER_NAME);
+        udpServerApplyReauthResult(sim, jobId, 200, "{}");
+        threadsReleaseMutex();
+
+        UT_ASSERT_MSG(wbnStubJoinCodeQueueCalls == 1,
+                      "%s pass: %d join-code verifies queued, expected one",
+                      loggedIn ? "account" : "guest",
+                      wbnStubJoinCodeQueueCalls);
+        UT_ASSERT_MSG(udpServer.clients[web].claimPending == false,
+                      "%s pass: the claim is still pending after the stamp",
+                      loggedIn ? "account" : "guest");
+        UT_ASSERT_MSG(udpServer.clients[web].claimDesiredName[0] == '\0',
+                      "%s pass: the claim still names '%s'",
+                      loggedIn ? "account" : "guest",
+                      udpServer.clients[web].claimDesiredName);
+        serverSimRemovePlayer(sim, web);
+    }
+    rrBareEnd(sim);
+    return 0;
+}
+
+/* A web slot's name is WinBolo.net's, so CMD_NAME_CHANGE is refused for it
+ * whether it is a guest or an account. A native slot without a key is still
+ * free to rename, which shows the refusal is the web one. */
+int run_reauth_web_rename_refused(void) {
+    ServerSim *sim = rrBareSim();
+    const BYTE web = 2;
+    ClientCommand cmd;
+    CmdResult r;
+    int pass;
+
+    UT_ASSERT(sim != NULL);
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = CMD_NAME_CHANGE;
+    SDL_strlcpy(cmd.u.nameChange.newName, "Renamed",
+                sizeof(cmd.u.nameChange.newName));
+
+    for (pass = 0; pass < 2; pass++) {
+        bool loggedIn = pass == 0;
+        threadsWaitForMutex();
+        wbnStubJoinCodeQueueCalls = 0;
+        if (rrBareWebVerify(sim, web, "web1234", loggedIn,
+                            RR_WEB_NAME) != 0) {
+            threadsReleaseMutex();
+            rrBareEnd(sim);
+            return 1;
+        }
+        r = serverSimApplyCommand(sim, web, &cmd);
+        threadsReleaseMutex();
+        UT_ASSERT_MSG(r == CMD_REJECT_BAD_STATE,
+                      "%s web slot: rename answered %d, expected "
+                      "CMD_REJECT_BAD_STATE", loggedIn ? "account" : "guest",
+                      (int)r);
+        UT_ASSERT_MSG(strcmp(udpServer.clients[web].playerName,
+                             RR_WEB_NAME) == 0,
+                      "%s web slot was renamed to '%s'",
+                      loggedIn ? "account" : "guest",
+                      udpServer.clients[web].playerName);
+        threadsWaitForMutex();
+        serverDisconnectClient(sim, web, FALSE);
+        serverSimRemovePlayer(sim, web);
+        threadsReleaseMutex();
+    }
+
+    /* The same seat, native and unkeyed, may rename. */
+    threadsWaitForMutex();
+    rrBareSeat(sim, web, "Native", CLIENT_TYPE_WINDOWS, false);
+    wbnStubPlayerKey[web][0] = '\0';
+    r = serverSimApplyCommand(sim, web, &cmd);
+    threadsReleaseMutex();
+    UT_ASSERT_MSG(r == CMD_OK,
+                  "a native unkeyed slot's rename answered %d, expected "
+                  "CMD_OK", (int)r);
+    rrBareEnd(sim);
+    return 0;
+}
+
+/* ================================================================ */
+/* Verifying the code again                                          */
+/* ================================================================ */
+
+/* Bring a harness client up as a logged-in web slot whose code has verified
+ * with RR_WEB_KEY. Returns 0 with *outSlot set, or 1 with the failure
+ * reported. */
+static int rrSetupWebStamped(LoopbackHarness *h, BYTE *outSlot,
+                             bool loggedIn) {
+    BYTE slot = MAX_TANKS;
+    UT_ASSERT(rrSetupWebReauth(h, &slot) == 0);
+    wbnStubJoinCodeOk       = TRUE;
+    wbnStubJoinCodeLoggedIn = loggedIn;
+    SDL_strlcpy(wbnStubJoinCodeName, loggedIn ? RR_WEB_NAME : RR_GUEST_NAME,
+                PACKET_MAX_PLAYER_NAME);
+    SDL_strlcpy(wbnStubJoinCodeCountry, RR_WEB_COUNTRY, 3);
+    SDL_strlcpy(wbnStubJoinCodePlayerKey, RR_WEB_KEY, WINBOLONET_KEY_LEN);
+    wbnStubVerifyResultReady = TRUE;
+    loopbackHarnessPump(h);
+    loopbackHarnessPump(h);
+    UT_ASSERT_MSG(udpServer.clients[slot].wbnWebIdentityCached == true,
+                  "slot %d's join code did not verify", (int)slot);
+    UT_ASSERT_MSG(strcmp(wbnStubPlayerKey[slot], RR_WEB_KEY) == 0,
+                  "slot %d holds key '%s', expected '%s'", (int)slot,
+                  wbnStubPlayerKey[slot], RR_WEB_KEY);
+    *outSlot = slot;
+    return 0;
+}
+
+/* The keep-alive. A connected web slot's code is verified again every
+ * WBN_WEB_REVERIFY_TICKS, or WinBolo.net lets it expire. A failure that is
+ * not a 404 changes nothing — name, badge and key stay — and the next one
+ * tries again. A 404 means the code is gone, and it is never sent again. */
+int run_reauth_web_keepalive_reverifies(void) {
+    LoopbackHarness h;
+    BYTE slot = MAX_TANKS;
+    uint8_t flags;
+    int i;
+
+    memset(&h, 0, sizeof(h));
+    UT_ASSERT(loopbackHarnessStart(&h, RR_JOIN_NAME, /*lobbyMode*/ true,
+                                   NULL, /*seed*/ 6305));
+    UT_ASSERT(rrSetupWebStamped(&h, &slot, /*loggedIn*/ true) == 0);
+
+    /* Not due yet: nothing goes out. */
+    for (i = 0; i < 10; i++) loopbackHarnessPump(&h);
+    UT_ASSERT_MSG(wbnStubJoinCodeQueueCalls == 1,
+                  "%d join-code verifies queued before the keep-alive fell "
+                  "due, expected only the first", wbnStubJoinCodeQueueCalls);
+
+    /* Due: the kept code goes out again. */
+    threadsWaitForMutex();
+    transportUdpServerDueWebReverifyForTest(slot);
+    threadsReleaseMutex();
+    loopbackHarnessPump(&h);
+    UT_ASSERT_MSG(wbnStubJoinCodeQueueCalls == 2,
+                  "%d join-code verifies queued once the keep-alive fell due, "
+                  "expected 2", wbnStubJoinCodeQueueCalls);
+    UT_ASSERT_MSG(strcmp(wbnStubJoinCodeLast, RR_JOIN_CODE) == 0,
+                  "the keep-alive verified '%s', expected the kept '%s'",
+                  wbnStubJoinCodeLast, RR_JOIN_CODE);
+
+    /* A 5xx: nothing changes. */
+    wbnStubJoinCodeOk         = FALSE;
+    wbnStubVerifyResultStatus = 503;
+    wbnStubVerifyResultReady  = TRUE;
+    loopbackHarnessPump(&h);
+    loopbackHarnessPump(&h);
+    threadsWaitForMutex();
+    flags = playersGetClientFlags(&serverSimGetGameSim(h.sim)->plyrs, slot);
+    threadsReleaseMutex();
+    UT_ASSERT_MSG(wbnStubApplyJoinCodeCalls == 2,
+                  "the keep-alive reply was not read (%d replies read)",
+                  wbnStubApplyJoinCodeCalls);
+    UT_ASSERT_MSG((flags & PLAYER_FLAG_WBN_VERIFIED) != 0,
+                  "a failed keep-alive took the badge (flags 0x%02x)",
+                  (unsigned)flags);
+    UT_ASSERT_MSG(strcmp(udpServer.clients[slot].playerName,
+                         RR_WEB_NAME) == 0,
+                  "a failed keep-alive left the name '%s', expected '%s'",
+                  udpServer.clients[slot].playerName, RR_WEB_NAME);
+    UT_ASSERT_MSG(strcmp(wbnStubPlayerKey[slot], RR_WEB_KEY) == 0,
+                  "a failed keep-alive left key '%s', expected '%s'",
+                  wbnStubPlayerKey[slot], RR_WEB_KEY);
+    UT_ASSERT_MSG(udpServer.clients[slot].wbnWebCodeDead == false,
+                  "a 503 marked the code dead");
+
+    /* It tries again at the next interval. */
+    threadsWaitForMutex();
+    transportUdpServerDueWebReverifyForTest(slot);
+    threadsReleaseMutex();
+    loopbackHarnessPump(&h);
+    UT_ASSERT_MSG(wbnStubJoinCodeQueueCalls == 3,
+                  "%d join-code verifies queued after a 503 and the next "
+                  "interval, expected 3", wbnStubJoinCodeQueueCalls);
+
+    /* A 404: the code is gone for good. */
+    wbnStubVerifyResultStatus = 404;
+    wbnStubVerifyResultReady  = TRUE;
+    loopbackHarnessPump(&h);
+    loopbackHarnessPump(&h);
+    UT_ASSERT_MSG(udpServer.clients[slot].wbnWebCodeDead == true,
+                  "a 404 did not mark the code dead");
+    threadsWaitForMutex();
+    flags = playersGetClientFlags(&serverSimGetGameSim(h.sim)->plyrs, slot);
+    transportUdpServerDueWebReverifyForTest(slot);
+    threadsReleaseMutex();
+    UT_ASSERT_MSG((flags & PLAYER_FLAG_WBN_VERIFIED) != 0,
+                  "a 404 took the badge (flags 0x%02x)", (unsigned)flags);
+    for (i = 0; i < 5; i++) loopbackHarnessPump(&h);
+    UT_ASSERT_MSG(wbnStubJoinCodeQueueCalls == 3,
+                  "a dead code was verified again (%d verifies queued, "
+                  "expected 3)", wbnStubJoinCodeQueueCalls);
+
+    wbnStubRunning = FALSE;
+    wbnStubServerKey[0] = '\0';
+    rrResetStub();
+    loopbackHarnessStop(&h);
+    return 0;
+}
+
+/* What a session rotation does to the slot before the rekey broadcast: the
+ * old session's keys are gone, the sim has cleared every badge, and the
+ * server holds a new key. */
+static void rrRotate(LoopbackHarness *h, BYTE slot) {
+    uint8_t flags;
+    threadsWaitForMutex();
+    wbnStubPlayerKey[slot][0] = '\0';
+    flags = playersGetClientFlags(&serverSimGetGameSim(h->sim)->plyrs, slot);
+    playersSetClientFlags(&serverSimGetGameSim(h->sim)->plyrs, slot,
+                          (uint8_t)(flags & ~PLAYER_FLAG_WBN_VERIFIED));
+    SDL_strlcpy(wbnStubServerKey, RR_SERVER_KEY_NEXT, WINBOLONET_KEY_LEN);
+    wbnStubJoinEventCalls = 0;
+    wbnStubJoinEventMask  = 0;
+    wbnStubLastJoinKey[0] = '\0';
+    transportUdpServerBroadcastWbnRekey(h->sim);
+    threadsReleaseMutex();
+}
+
+/* One rotation for a web slot, account or guest. The broadcast queues a
+ * verify of the kept code under the new server key; an account has its badge
+ * back at once. The verify's reply carries the new game's player_key, and the
+ * new game's join goes out once, under it. With failVerify the verify fails
+ * instead: the grace sweep then announces the join un-keyed, once, and the
+ * name and badge stay. */
+static int rrRotationCase(bool loggedIn, bool failVerify, uint32_t seed) {
+    LoopbackHarness h;
+    BYTE slot = MAX_TANKS;
+    const char *name = loggedIn ? RR_WEB_NAME : RR_GUEST_NAME;
+    uint8_t flags;
+    int queued;
+    int i;
+
+    memset(&h, 0, sizeof(h));
+    UT_ASSERT(loopbackHarnessStart(&h, RR_JOIN_NAME, /*lobbyMode*/ true,
+                                   NULL, seed));
+    UT_ASSERT(rrSetupWebStamped(&h, &slot, loggedIn) == 0);
+    queued = wbnStubJoinCodeQueueCalls;
+
+    SDL_strlcpy(wbnStubJoinCodePlayerKey, RR_WEB_KEY_NEXT, WINBOLONET_KEY_LEN);
+    rrRotate(&h, slot);
+
+    UT_ASSERT_MSG(wbnStubJoinCodeQueueCalls == queued + 1,
+                  "the rotation queued %d join-code verifies for the %s, "
+                  "expected one", wbnStubJoinCodeQueueCalls - queued,
+                  loggedIn ? "account" : "guest");
+    threadsWaitForMutex();
+    flags = playersGetClientFlags(&serverSimGetGameSim(h.sim)->plyrs, slot);
+    if (failVerify) {
+        /* The anonymous deadline on this tick: only the verify holds it. */
+        wbnJoinArm(&udpServer.clients[slot].wbnJoin, udpServer.tickCount, 0);
+    }
+    threadsReleaseMutex();
+    UT_ASSERT_MSG(((flags & PLAYER_FLAG_WBN_VERIFIED) != 0) == loggedIn,
+                  "after the rotation the %s's flags are 0x%02x",
+                  loggedIn ? "account" : "guest", (unsigned)flags);
+    for (i = 0; i < 10; i++) loopbackHarnessPump(&h);
+    UT_ASSERT_MSG(wbnStubJoinEventCalls == 0,
+                  "the new game's join went out %d times before the verify "
+                  "answered, expected none", wbnStubJoinEventCalls);
+
+    if (failVerify) {
+        wbnStubJoinCodeOk         = FALSE;
+        wbnStubVerifyResultStatus = 503;
+    }
+    wbnStubVerifyResultReady = TRUE;
+    for (i = 0; i < 3; i++) loopbackHarnessPump(&h);
+
+    UT_ASSERT_MSG(wbnStubJoinEventCalls == 1,
+                  "the new game's join went out %d times, expected once",
+                  wbnStubJoinEventCalls);
+    if (failVerify) {
+        UT_ASSERT_MSG(wbnStubLastJoinKey[0] == '\0',
+                      "the join went out under key '%s' after a failed "
+                      "verify, expected none", wbnStubLastJoinKey);
+        UT_ASSERT_MSG(wbnStubPlayerKey[slot][0] == '\0',
+                      "slot %d holds key '%s' after a failed verify",
+                      (int)slot, wbnStubPlayerKey[slot]);
+    } else {
+        UT_ASSERT_MSG(strcmp(wbnStubLastJoinKey, RR_WEB_KEY_NEXT) == 0,
+                      "the join went out under key '%s', expected the new "
+                      "game's '%s'", wbnStubLastJoinKey, RR_WEB_KEY_NEXT);
+        UT_ASSERT_MSG(strcmp(wbnStubPlayerKey[slot], RR_WEB_KEY_NEXT) == 0,
+                      "slot %d holds key '%s', expected the new game's '%s'",
+                      (int)slot, wbnStubPlayerKey[slot], RR_WEB_KEY_NEXT);
+    }
+    threadsWaitForMutex();
+    flags = playersGetClientFlags(&serverSimGetGameSim(h.sim)->plyrs, slot);
+    threadsReleaseMutex();
+    UT_ASSERT_MSG(((flags & PLAYER_FLAG_WBN_VERIFIED) != 0) == loggedIn,
+                  "the %s's flags are 0x%02x once the verify answered",
+                  loggedIn ? "account" : "guest", (unsigned)flags);
+    UT_ASSERT_MSG(strcmp(udpServer.clients[slot].playerName, name) == 0,
+                  "the slot is named '%s' after the rotation, expected '%s'",
+                  udpServer.clients[slot].playerName, name);
+
+    for (i = 0; i < 10; i++) loopbackHarnessPump(&h);
+    UT_ASSERT_MSG(wbnStubJoinEventCalls == 1,
+                  "the new game's join went out %d times in total, expected "
+                  "once", wbnStubJoinEventCalls);
+
+    wbnStubRunning = FALSE;
+    wbnStubServerKey[0] = '\0';
+    rrResetStub();
+    loopbackHarnessStop(&h);
+    return 0;
+}
+
+int run_reauth_web_rotation_reverify_keys_join(void) {
+    UT_ASSERT(rrRotationCase(/*loggedIn*/ true, /*failVerify*/ false,
+                             6306) == 0);
+    UT_ASSERT(rrRotationCase(/*loggedIn*/ false, /*failVerify*/ false,
+                             6307) == 0);
+    return 0;
+}
+
+int run_reauth_web_rotation_reverify_failure_unkeyed(void) {
+    UT_ASSERT(rrRotationCase(/*loggedIn*/ true, /*failVerify*/ true,
+                             6308) == 0);
+    UT_ASSERT(rrRotationCase(/*loggedIn*/ false, /*failVerify*/ true,
+                             6309) == 0);
     return 0;
 }
 

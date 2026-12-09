@@ -238,10 +238,20 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
         /* Refresh the buffer from gameFront in case WBN login just set it */
         gameFrontGetPlayerName(s_playerNameBuf);
     }
+    /* Locked as when signed in, and for the same reason the name cannot be
+     * changed: on the web, a network game's server refuses a name change
+     * from a web player. A game the page runs itself (practice, the
+     * tutorial) has a local server and keeps the control. */
+    bool nameLocked = wbnActive;
+#ifdef __EMSCRIPTEN__
+    if (ctx->cs != nullptr && gameFrontGetServerSim() == nullptr) {
+        nameLocked = true;
+    }
+#endif
     ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_PLAYERNAME));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(dialogFontW(200.0f));
-    if (wbnActive) ImGui::BeginDisabled();
+    if (nameLocked) ImGui::BeginDisabled();
     if (ImGui::InputText("##playerName", s_playerNameBuf, PLAYER_NAME_LEN,
                          ImGuiInputTextFlags_EnterReturnsTrue)) {
         s_playerNameBuf[PLAYER_NAME_LAST] = '\0';
@@ -313,7 +323,7 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
         }
         imguiHandOnHover();
     }
-    if (wbnActive) ImGui::EndDisabled();
+    if (nameLocked) ImGui::EndDisabled();
     if (wbnActive) {
         ImGui::TextUnformatted(langGetText(STR_DLGSETNAME_WBN_LOCKED));
     }
@@ -2073,6 +2083,21 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
                               langGetText(STR_DLGSETTINGS_HOSTING_SPECDELAY_TIP));
         }
         ImGui::EndDisabled();
+    }
+
+    /* ---- Guests ---- */
+    {
+        /* Logged-out web players. The hosted server only tells WinBolo.net,
+         * which decides whether such a player gets a join code. */
+        bool allowGuests = gameFrontHostingAllowGuests;
+        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_HOSTING_ALLOWGUESTS),
+                            &allowGuests)) {
+            gameFrontSetHostingAllowGuests(allowGuests);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s",
+                              langGetText(STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP));
+        }
     }
 
     /* ---- Map scripts ---- */

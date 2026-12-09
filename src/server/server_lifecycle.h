@@ -162,6 +162,9 @@ typedef struct {
   bool           ranked;              /* serverSimSetRanked. ranked forces
                                        * autoLockOnGameStart inside startup. */
   bool           openHost;            /* serverSimSetOpenHost */
+  bool           allowGuests;         /* serverSimSetAllowGuests: logged-out
+                                       * web players may join. Reported to
+                                       * WinBolo.net only. */
   uint32_t       serverLocks;         /* serverSimSetServerLocks bitmask */
   BYTE           viewPlayer;          /* sim->sim.viewPlayer at startup —
                                        * SP/host/headless designate which

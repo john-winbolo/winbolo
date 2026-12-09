@@ -613,16 +613,34 @@ typedef struct UdpServerClient {
                                   * serverSimReturnToLobby clears that flag
                                   * just before the rekey broadcast runs.
                                   * Cleared on disconnect/slot-reset. */
-    /* WEB (CLIENT_TYPE_WEB) join-code identity, verified ONCE per connection
-     * and re-stamped from here on later reauths.  The join_code expires at TTL
-     * (~300s, shorter than a round) and the server_key rotates between rounds,
-     * so re-verifying would fail; caching sidesteps both.  Zeroed at JOIN and
+    /* WEB (CLIENT_TYPE_WEB) join-code identity, cached from the first verify
+     * that succeeds.  WinBolo.net never consumes a join code and binds it to
+     * this server's address and port, so the code verifies again under every
+     * new server key: the server keeps it and re-verifies it to keep the code
+     * alive (it expires after 30 minutes without a verify) and to fetch the
+     * player_key each new game gives it.  player_name and is_logged_in never
+     * change for a code, so the identity is cached once.  Zeroed at JOIN and
      * on disconnect/slot-clear. */
     bool wbnWebIdentityCached;                  /* first WEB verify has succeeded */
     bool wbnWebIsLoggedIn;                      /* cached is_logged_in */
     char wbnWebName[PACKET_MAX_PLAYER_NAME];    /* cached WBN player_name */
     char wbnWebCountry[3];                      /* cached ISO-2 + NUL */
     int  wbnWebUserId;                          /* cached user_id, -1 when null */
+    char wbnWebJoinCode[WBN_JOIN_KEY_WIRE_LEN]; /* the code the REAUTH carried,
+                                                 * "" until one arrives */
+    bool wbnWebCodeDead;                        /* WinBolo.net answered 404:
+                                                 * the code is gone for good */
+    bool wbnWebKeyless;                         /* seated unverified because its
+                                                 * account was already seated
+                                                 * verified: no key, no
+                                                 * re-verify, no keyed events
+                                                 * for the rest of the
+                                                 * connection */
+    uint32_t wbnWebNextVerifyTick;              /* tick the keep-alive verify
+                                                 * is next due */
+    uint8_t  wbnWebRetries;                     /* verifies that failed in a
+                                                 * row before any succeeded;
+                                                 * see WBN_WEB_RETRY_LIMIT */
     /* Bit N set = this client has muted player N's voice. Only the voice
      * fan-out consults it; chat is never muted. Slots are recycled, so it is
      * cleared on disconnect. */
@@ -731,6 +749,11 @@ void transportUdpServerSetClientPingForTest(BYTE playerNum, uint16_t pingMs);
  * this tick, so the sweep stops deferring to it. Lets a case reach the
  * lapsed-hold path without running WBN_REAUTH_HOLD_TICKS ticks of clock. */
 void transportUdpServerExpireReauthHoldForTest(BYTE playerNum);
+
+/* Test seam: makes a web slot's join-code keep-alive verify due on this
+ * tick, so a case reaches it without running WBN_WEB_REVERIFY_TICKS ticks
+ * of clock. */
+void transportUdpServerDueWebReverifyForTest(BYTE playerNum);
 
 /* Test seam: makes the WinBolo.net check of a rejoin into a locked game
  * run as if WinBolo.net runs: a fake server key, and verify jobs that only

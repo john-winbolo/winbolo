@@ -1829,6 +1829,8 @@ STR_DLGSETTINGS_TAB_SESSION=Session
 STR_DLGSETTINGS_TAB_HOSTING=Hosting
 STR_DLGSETTINGS_HOSTING_PORT=Port
 STR_DLGSETTINGS_HOSTING_ALLOWSPEC=Allow Spectators
+STR_DLGSETTINGS_HOSTING_ALLOWGUESTS=Allow guests from the web client
+STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP=Players who are not signed in to WinBolo.net may join your Internet games from the web client. WinBolo.net applies this when they join.
 STR_DLGSETTINGS_HOSTING_MAXSPEC=Max Spectators
 STR_DLGSETTINGS_HOSTING_MAPUPLOADS=Map Uploads
 STR_DLGSETTINGS_HOSTING_UPLOAD_OFF=Off
@@ -2346,6 +2348,15 @@ STR_WEB_JOIN_GAME_FULL=This game is full.
 STR_WEB_JOIN_CODE_UNREACHABLE=Could not reach the server to get a join code.
 STR_WEB_CONNECT_FAILED=Could not connect to the server.
 STR_WEB_JOIN_NO_RESPONSE=Could not join the game (the server did not respond, or your invite link has already been used or expired).
+STR_WEB_GUEST_PROMPT=You are not signed in to WinBolo.net. Sign in, or choose a name and play as a guest.
+STR_WEB_GUEST_NAME=Guest name
+STR_WEB_GUEST_PLAY=Play as guest
+STR_WEB_GUEST_NAME_INVALID=That name cannot be used. Choose another.
+STR_WEB_GUEST_NAME_TAKEN=That name is taken or reserved. Choose another.
+STR_WEB_GUEST_NOT_ALLOWED=This game does not allow guests. Sign in to WinBolo.net to join it.
+STR_WEB_GUEST_TRY_LATER=Guest play is busy right now. Try again shortly.
+STR_WEB_GUEST_NAME_TOO_LONG=Guest names can be at most 32 characters.
+STR_WEB_JOIN_CANCELLED=Join cancelled.
 
 # Players menu — open the players panel
 STR_MENU_PLAYERS_PANEL=Players Panel

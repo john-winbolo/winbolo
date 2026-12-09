@@ -408,6 +408,11 @@ void serverSimSetRejoinAddress(ServerSim *sim, BYTE playerNum, const BoloAddr *a
     }
 }
 
+void serverSimSetRejoinWeb(ServerSim *sim, BYTE playerNum, bool web) {
+    if (sim == NULL || playerNum >= MAX_TANKS) return;
+    sim->rejoinWeb[playerNum] = web;
+}
+
 void serverSimAddPlayer(ServerSim *sim, BYTE playerNum, const char *playerName, bool wantRejoin) {
     addPlayerInternal(sim, playerNum, playerName, NULL, wantRejoin);
     serverSimPlaceJoiner(sim, playerNum);
@@ -751,6 +756,12 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
             bool signedIn =
                 (playersGetClientFlags(&sim->sim.plyrs, playerNum) &
                  PLAYER_FLAG_WBN_VERIFIED) != 0;
+            /* A web player's address is its relay's, so the record must
+               never be matched by address. */
+            bool wasWeb =
+                playersGetClientType(&sim->sim.plyrs, playerNum) ==
+                    CLIENT_TYPE_WEB ||
+                sim->rejoinWeb[playerNum];
             if (!wasBot && sim->state == serverStateRunning) {
                 team = sim->lobbyPlayers[playerNum].teamNumber;
             }
@@ -759,7 +770,7 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
                 playersRejoinAddPlayer(pName, pillBits, baseBits, team,
                                        signedIn);
                 playersRejoinSetAddress(pName, signedIn,
-                                        &sim->rejoinAddr[playerNum]);
+                                        &sim->rejoinAddr[playerNum], wasWeb);
             }
         }
     }
@@ -768,6 +779,7 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
     sim->rejoinAwaitSignIn[playerNum] = false;
     sim->rejoinJoinTeam[playerNum] = 0;
     boloAddrClear(&sim->rejoinAddr[playerNum]);
+    sim->rejoinWeb[playerNum] = false;
 
     /* Migrate or neutralize pillboxes owned by the leaving player */
     {

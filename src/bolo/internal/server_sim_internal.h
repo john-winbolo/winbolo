@@ -409,6 +409,10 @@ struct ServerSim {
     bool     allowNewPlayers;      /* live state — drives PACKET_LOCK_TOGGLE */
     bool     autoLockOnGameStart;  /* if true, set allowNewPlayers=false on game start */
     bool     savedAllowNewPlayers; /* what allowNewPlayers was before autoLockOnGameStart fired */
+    bool     allowGuests;          /* host lets logged-out web players join. Set at
+                                    * startup only (-noguests / the host setting);
+                                    * reported to WinBolo.net, which enforces it when
+                                    * it issues join codes. Not a lobby setting. */
     bool     ranked;               /* LST_RANKED — server enforces bots-off and
                                     * rejects gameType=Open while true. Toggle-on
                                     * also removes existing bots from teams. */
@@ -1060,6 +1064,12 @@ struct ServerSim {
      * address (host only, never port). Empty when not known, and for bots.
      * Cleared when the seat leaves. */
     BoloAddr     rejoinAddr[MAX_TANKS];
+
+    /* The person in each seat verified a web join code
+     * (serverSimSetRejoinWeb). With the seat's client type, it marks the
+     * rejoin record made when the seat leaves as a web player's, whose
+     * address is never matched. Cleared when the seat leaves. */
+    bool         rejoinWeb[MAX_TANKS];
 
     /* Bot configuration — cached from CLI args for lobby bot creation */
     char         botBrainPath[260];       /* Brain path for lobby bot creation */

@@ -187,6 +187,7 @@ void playersRejoinAddPlayer(char *playerName, PlayerBitMap pills, PlayerBitMap b
   rejoin.item[best].team = team;
   rejoin.item[best].signedIn = signedIn;
   boloAddrClear(&rejoin.item[best].addr);
+  rejoin.item[best].wasWeb = FALSE;
   rejoin.item[best].timeOut = 0;
 }
 
@@ -194,15 +195,17 @@ void playersRejoinAddPlayer(char *playerName, PlayerBitMap pills, PlayerBitMap b
 *NAME:          playersRejoinSetAddress
 *PURPOSE:
 * Puts the address the player had when leaving in the record
-* for that name and signed-in state. Does nothing when there
-* is no such record.
+* for that name and signed-in state, and whether the player
+* was a web client. Does nothing when there is no such
+* record.
 *
 *ARGUMENTS:
 *  playerName - The player name
 *  signedIn   - The signed-in state the record was added with
 *  addr       - The address, NULL or empty for none
+*  wasWeb     - The player was a web client
 *********************************************************/
-void playersRejoinSetAddress(const char *playerName, bool signedIn, const BoloAddr *addr) {
+void playersRejoinSetAddress(const char *playerName, bool signedIn, const BoloAddr *addr, bool wasWeb) {
   BYTE count; /* Looping variable */
 
   if (playerName == NULL) {
@@ -217,6 +220,7 @@ void playersRejoinSetAddress(const char *playerName, bool signedIn, const BoloAd
       } else {
         boloAddrClear(&rejoin.item[count].addr);
       }
+      rejoin.item[count].wasWeb = wasWeb;
       return;
     }
     count++;
@@ -243,6 +247,24 @@ bool playersRejoinGetAddress(const char *playerName, BoloAddr *out) {
   }
   *out = rejoin.item[num].addr;
   return true;
+}
+
+/*********************************************************
+*NAME:          playersRejoinWasWeb
+*PURPOSE:
+* Returns TRUE when the record for that name was left by a
+* web client, FALSE when it was not or there is no record.
+*
+*ARGUMENTS:
+*  playerName - The player name
+*********************************************************/
+bool playersRejoinWasWeb(const char *playerName) {
+  int num = rejoinFindRecord(playerName);
+
+  if (num < 0) {
+    return FALSE;
+  }
+  return rejoin.item[num].wasWeb;
 }
 
 /*********************************************************

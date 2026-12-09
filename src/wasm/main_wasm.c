@@ -664,13 +664,17 @@ bool wasmFinderTakeBack(void) {
 /* The server key of the game the finder's Join picked; empty when the
  * finder closed any other way. */
 static char s_finderJoinKey[128] = "";
+/* Set when the pick was the finder's Play as guest rather than its Join. */
+static bool s_finderJoinGuest = FALSE;
 
-/* Called by the game finder's Join, which then closes the finder: record
- * the game to join. wasmShowFinder hands it to main, which starts it in this
- * page. */
-void wasmFinderJoin(const char *serverKey) {
+/* Called by the game finder's Join and Play as guest, either of which then
+ * closes the finder: record the game to join, and whether the player chose
+ * to play it as a guest. wasmShowFinder hands it to main, which starts it in
+ * this page. */
+void wasmFinderJoin(const char *serverKey, bool asGuest) {
   SDL_strlcpy(s_finderJoinKey, serverKey ? serverKey : "",
               sizeof(s_finderJoinKey));
+  s_finderJoinGuest = asGuest;
 }
 
 /* Run the current game until it ends: a game over or quit (finishedLoop) or
@@ -821,6 +825,7 @@ static bool wasmShowFinder(bool launched) {
   wasmRelayProbeStart();
   s_finderLeftByHistory = FALSE;
   s_finderJoinKey[0] = '\0';
+  s_finderJoinGuest = FALSE;
   if (launched) {
     wasmHistoryMarkFinder();
   } else {
@@ -851,14 +856,16 @@ static bool wasmShowFinder(bool launched) {
   return joined;
 }
 
-/* Set next up to join the game the finder's Join picked: a network game
- * with the finder's server key and no dev proxy or password. */
+/* Set next up to join the game the finder's Join or Play as guest picked: a
+ * network game with the finder's server key and no dev proxy or password,
+ * played as a guest when that was the button. */
 static void wasmUseFinderJoin(WasmLaunch *next) {
   next->mode = WASM_GAME_JOIN;
   SDL_strlcpy(next->gameKey, s_finderJoinKey, sizeof(next->gameKey));
   next->devProxy[0] = '\0';
   next->password[0] = '\0';
   next->inPage = TRUE;
+  next->guest = s_finderJoinGuest;
 }
 
 /* End a game, network or single player, so the menu, and then another game,
@@ -1102,6 +1109,7 @@ int main(int argc, char *argv[]) {
           next.devProxy[0] = '\0';
           next.password[0] = '\0';
           next.inPage = FALSE;
+          next.guest = FALSE;
           wasmHistoryPushGame(next.mode);
           s_gameEntryPushed = TRUE;
         } else if (r == openInternet) {

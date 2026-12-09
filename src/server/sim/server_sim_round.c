@@ -825,6 +825,7 @@ void serverSimRefreshWbnLobbyInfo(ServerSim *sim) {
     info.allowNewPlayers = sim->allowNewPlayers ? true : false;
     info.allowSpectators = serverSimGetMaxSpectators(sim) > 0 ? true : false;
     info.autoLock        = sim->autoLockOnGameStart ? true : false;
+    info.allowGuests     = sim->allowGuests ? true : false;
     info.hasLobby        = serverSimIsLobbyEnabled(sim);
     info.timeLimit       = serverSimGetTimeLimit(sim) ? true : false;
     info.timeMinutes     = serverSimGetTimeMinutes(sim);

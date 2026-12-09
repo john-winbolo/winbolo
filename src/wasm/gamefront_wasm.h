@@ -36,6 +36,10 @@ typedef struct {
                                      game finder; false for a page opened from
                                      a /join/ link or a dev proxy, and for
                                      every other game */
+  bool guest;                     /* true for a finder join the player chose
+                                     to play as a guest: the join code mint
+                                     opens the guest dialog without first
+                                     asking WinBolo.net without a name */
 } WasmLaunch;
 
 /* Set up what lasts for the life of the page, once, before any game: seed the

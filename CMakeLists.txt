@@ -6478,6 +6478,7 @@ set(_unit_test_names
     team_sides_rejoin_signed_in_outlives_same_name_join
     team_sides_rejoin_signed_in_outlives_same_name_rejoin
     team_sides_rejoin_signed_in_keeps_address
+    team_sides_rejoin_web_record_marked
     team_sides_rejoin_signed_in_name_taken_restored
     team_sides_rejoin_no_record_confirm_changes_nothing
     team_sides_joiner_slot_before_join
@@ -7120,6 +7121,7 @@ set(_unit_test_names
     join_locked_rejoin_wbn_timeout_rejects
     join_locked_rejoin_ask_gets_question
     join_locked_rejoin_unlocked_unchanged
+    join_locked_rejoin_web_record_no_address
     join_rate_limit
     join_rate_limit_v6_same_prefix
     join_rate_limit_v6_other_prefix
@@ -7398,7 +7400,18 @@ set(_unit_test_names
     reauth_result_lost_still_announces
     reauth_web_code_verified_off_tick
     reauth_web_code_after_slot_reuse_discarded
-    reauth_web_code_guest_stays_anonymous
+    reauth_web_code_guest_stamped
+    reauth_web_code_key_stored_and_left
+    reauth_web_guest_name_taken_suffixed
+    reauth_web_guest_refused_name_keeps_join_name
+    reauth_web_first_verify_failure_retries_soon
+    reauth_web_account_renames_unverified_holder
+    reauth_web_account_beside_verified_keyless
+    reauth_web_code_clears_claim
+    reauth_web_rename_refused
+    reauth_web_keepalive_reverifies
+    reauth_web_rotation_reverify_keys_join
+    reauth_web_rotation_reverify_failure_unkeyed
     maprotate_restarts_round_and_rearms
     maprotate_boot_does_not_rotate_while_empty
     maprotate_gameover_is_not_terminal
@@ -8789,6 +8802,7 @@ add_executable(WinBoloWbnTests
     tests/wbn/test_wbn_queue_cap.c
     tests/wbn/test_wbn_forced_update_full_queue.c
     tests/wbn/test_wbn_scenario_fields.c
+    tests/wbn/test_wbn_join_code_reply.c
     tests/wbn/test_wbn_announce.c
     tests/wbn/test_wbn_map_lookup_restarts_http.c
     tests/wbn/test_wbn_stop_during_lookup.c
@@ -8874,6 +8888,12 @@ set_tests_properties(wbn.forced_update_full_queue PROPERTIES TIMEOUT 120)
 add_test(NAME wbn.scenario_fields
          COMMAND $<TARGET_FILE:WinBoloWbnTests> scenario_fields)
 set_tests_properties(wbn.scenario_fields PROPERTIES TIMEOUT 60)
+
+# What the server reads out of a client/verify_join_code reply: the key, a
+# key too long for a slot, and a name cut at a whole character. No network.
+add_test(NAME wbn.join_code_reply
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> join_code_reply)
+set_tests_properties(wbn.join_code_reply PROPERTIES TIMEOUT 60)
 
 # server/announce: the host rule and the per-request URL, which touch no
 # network, then a hosted job against two listeners and a register followed by
