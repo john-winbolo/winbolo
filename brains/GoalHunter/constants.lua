@@ -3628,10 +3628,12 @@ M.LGM_PACE_WITH_PILLS = true
 M.LGM_PACE_ONLY_CHASING = true
 -- Review round 4 (finding 14): once the chase cap is on, it stays on until
 -- the tank-man gap is this many world units (256 = 1 tile) below the
--- smallest gap seen on the walk back. 0 = the cap ends on the first tick
--- the gap is below it (as before): a tank faster than the man then sped
--- up again at once and he trailed. Only read with LGM_PACE_ONLY_CHASING
--- (false in MAST and KEEL). PENDING Andrew's yes on the value.
+-- smallest gap seen on the walk back, or the man is within this many world
+-- units of the tank (review round 5 finding 5: an exit also when the
+-- smallest gap is below the margin). 0 = the cap ends on the first tick
+-- the gap is at or below the smallest (as before): a tank faster than the
+-- man then sped up again at once and he trailed. Only read with
+-- LGM_PACE_ONLY_CHASING (false in MAST and KEEL).
 M.LGM_PACE_CHASE_MARGIN_WU = 128   -- Andrew Dec 8 2026: 0.5 tile
 -- 2026-12-08 (Andrew): capture trips run at full speed. true => a
 -- capture_pill or capture_base goal is never paced for the builder
@@ -9668,6 +9670,12 @@ M.HUMAN_DECOY_REPICK_SELF_RANGE = 5
 -- safe candidate: the pick is as before.  Not after GO.  Log lines
 -- BLITZ_SPOT_UNSAFE and BLITZ_REJECT_NO_SAFE_SPOT.  false = as before.
 -- MAST and KEEL false.
+-- This knob OR BLITZ_SPOT_RECHECK turns on two more commander tests (one
+-- gate, attack.lua M.blitz_cmdr_spot_safety_on): the first-pick safe filter
+-- (the first pick keeps only the safe candidates, same ranking, log line
+-- BLITZ_SAFE_FIRST_PICK; none safe = the give-up above) and the moved-spot
+-- test (PPT pull, shield winner, approach skip: an unsafe move is dropped,
+-- log lines BLITZ_PPT_PULL_UNSAFE / BLITZ_MOVED_SPOT_UNSAFE).
 M.BLITZ_REJECT_NO_SAFE_SPOT     = true
 M.BLITZ_REJECT_ENEMY_TANK_RANGE = 8   -- Andrew Dec 8 2026: 8 tiles
 -- Part A only with a direct shot (Andrew Dec 8 2026): a pill in
@@ -9690,6 +9698,8 @@ M.BLITZ_STANDOFF_SAFETY_LOS     = true
 --   soldier: pick a new safe spot from the scan, or leave the blitz
 --     (BLITZ_SOLDIER_LEAVE_UNSAFE; the pill is held off for PP_BLACKLIST_TICKS).
 -- Log line BLITZ_SPOT_RECHECK.  false = as before.  MAST and KEEL false.
+-- This knob OR BLITZ_REJECT_NO_SAFE_SPOT also turns on the commander's
+-- first-pick safe filter and moved-spot test (see BLITZ_REJECT_NO_SAFE_SPOT).
 M.BLITZ_SPOT_RECHECK        = true
 M.BLITZ_SPOT_RECHECK_TICKS  = 25   -- Andrew Dec 8 2026: 0.5 s = 25 brain ticks
 -- Soldiers test their own standoff too (Andrew Dec 8 2026): the blitz spot

@@ -71,12 +71,18 @@ is about a brain decision may name the print2 lines it expects:
 
 Each item is a regular expression with no spaces (`\s` stands in for one),
 items separated by commas. The server is then started with -brain-debug (added when the
-command line does not have it) and a debug-session label (the caller's
-WINBOLO_BRAINDBG_LABEL, or g_<name>). After the round the runner reads
-print2_bot*.log (or .zst) in every new debug_sessions/<...>_<label> folder
-under the build directory. A PASS turns into a FAIL when a print2= item is
-in no line, or a print2_not= item is in one. The first line each item
-matched is written into the arena's log as "[gate] print2 ...".
+command line does not have it) and a debug-session label of its own:
+g_<name>, or <caller's WINBOLO_BRAINDBG_LABEL>_<name> when the caller set
+one, so arenas run in parallel never share a label. The server keeps 23
+characters of a label; a longer one is cut and ends in a short hash of the
+whole label, so two long names that start the same still differ. After the
+round the runner reads print2_bot*.log (or .zst) in every new
+debug_sessions/<time>_<block>_<label> folder under the build directory. A
+PASS turns into a FAIL when a print2= item is in no line, or a print2_not=
+item is in one. It is also a FAIL when the round wrote no debug session
+(for one, below the 30 GiB free-disk floor the server records none), and
+when a log is .zst and the zstandard module is not installed. The first
+line each item matched is written into the arena's log as "[gate] print2 ...".
 
     -- GATE: brainrec=_unsafe_rej_mult
 
@@ -96,6 +102,7 @@ Exit 0 when every arena that was meant to pass passed, 1 otherwise.
 
 import argparse
 import atexit
+import hashlib
 import os
 import re
 import shutil
@@ -163,6 +170,22 @@ EXTRA_DS_ARGS = []
 # the loader error does.
 TOP_LEVEL_LOCALS_MAX = 195
 TOP_LOCAL_RE = re.compile(r"^local\s+(function\s+)?([^=]*)")
+
+
+# The server's debug-session label buffer holds 23 characters
+# (s_braindbgLabel[24] in src/server/server_lifecycle.c) and keeps only
+# [A-Za-z0-9_-].
+LABEL_MAX = 23
+
+
+def session_label(name, caller=None):
+    """The debug-session label of arena `name`: always names the arena."""
+    full = ((caller + "_") if caller else "g_") + name
+    full = re.sub(r"[^A-Za-z0-9_-]", "", full)
+    if len(full) <= LABEL_MAX:
+        return full
+    tag = hashlib.sha1(full.encode("utf-8")).hexdigest()[:6]
+    return full[:LABEL_MAX - len(tag) - 1] + "_" + tag
 
 
 def top_level_locals(text):
@@ -464,7 +487,7 @@ class Job(object):
             if "-brain-debug" not in cmd:
                 cmd += ["-brain-debug"]
             env = dict(os.environ)
-            self.label = env.get("WINBOLO_BRAINDBG_LABEL") or ("g_" + self.name)[:23]
+            self.label = session_label(self.name, env.get("WINBOLO_BRAINDBG_LABEL"))
             env["WINBOLO_BRAINDBG_LABEL"] = self.label
             self.sessions_before = set(self.session_dirs())
         self.log.write("[gate] " + " ".join(cmd) + "\n")
@@ -485,8 +508,11 @@ class Job(object):
             return []
 
     def new_sessions(self):
+        # <YYYYMMDD>_<HHMMSS>_<block>_<label>: the whole label, not a suffix
+        # of another arena's label.
+        pat = re.compile(r"^\d{8}_\d{6}_\d+_" + re.escape(self.label) + "$")
         return sorted(n for n in self.session_dirs()
-                      if n not in self.sessions_before and n.endswith("_" + self.label))
+                      if n not in self.sessions_before and pat.match(n))
 
     def brainrec_has(self, items):
         """The items found in the round's brainrec.btr files."""
@@ -507,8 +533,10 @@ class Job(object):
         return found
 
     def print2_lines(self):
-        """(session file, line number, text) of every print2 line of the round."""
+        """(session file, line number, text) of every print2 line of the round.
+        A file that cannot be read goes into self.read_errors."""
         base = os.path.join(self.build_dir, "debug_sessions")
+        self.read_errors = []
         for n in self.new_sessions():
             for f in sorted(os.listdir(os.path.join(base, n))):
                 if not f.startswith("print2_bot"):
@@ -518,7 +546,13 @@ class Job(object):
                     with open(path, encoding="utf-8", errors="replace") as fh:
                         text = fh.read()
                 elif f.endswith(".zst"):
-                    import zstandard
+                    try:
+                        import zstandard
+                    except ImportError:
+                        self.read_errors.append(
+                            "cannot read %s: Python module zstandard is not "
+                            "installed (pip install zstandard)" % os.path.join(n, f))
+                        continue
                     with open(path, "rb") as fh:
                         text = zstandard.ZstdDecompressor().stream_reader(fh).read() \
                             .decode("utf-8", "replace")
@@ -537,7 +571,17 @@ class Job(object):
                 if w not in found and re.search(w, ln):
                     found[w] = (where, i, ln.strip()[:300])
         bad = []
+        sessions = self.new_sessions()
         with open(self.log_path, "a", encoding="utf-8", errors="replace") as log:
+            # No session = nothing was checked: a print2_not= item would
+            # pass on no lines at all.
+            if not sessions:
+                log.write("[gate] print2 NO SESSION: no new debug_sessions/*_%s"
+                          " folder (below the 30 GiB disk floor?)\n" % self.label)
+                bad.append("no debug session with label " + self.label)
+            for e in self.read_errors:
+                log.write("[gate] print2 READ ERROR %s\n" % e)
+                bad.append(e)
             for w in want:
                 if w in found:
                     log.write("[gate] print2 ok %s: %s:%d %s\n" % ((w,) + found[w]))

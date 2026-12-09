@@ -7,8 +7,8 @@
 --     safe => the soldier leaves;
 --   C.BLITZ_STANDOFF_SAFETY_LOS: part A counts only when the pill's shell
 --     reaches the spot (shell sim, pill shot);
---   C.BLITZ_UNSAFE_PENALTY (+ _MULT, _TICKS): pool-6 cost x2 for 2,000
---     ticks after an unsafe reject.
+--   C.BLITZ_UNSAFE_PENALTY (+ _MULT, _TICKS): pool-6 cost x2 for 1,000
+--     ticks (20 s) after an unsafe reject.
 -- Reference cases: g06 session 1 bot1 t=4460 (commander spot (135.9,113.5),
 -- enemy tank #3 at (143,115)) and g06 session 2 bot1 t=24250 (soldier spot
 -- (137.37,134.21), enemy tank #2 at (129,134)).
@@ -415,6 +415,47 @@ do
   st.perc.enemy_tanks = { tank(3, 142, 113) }
   r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24300)
   check("scan blacklisted -> leave", r == "leave", r)
+
+  -- Round 5 finding 4: leaving approach / blitz_wait ends the scan wait;
+  -- back in approach, still unsafe, the wait starts again (no instant leave).
+  A.advance_pill_eval_chunk = function() return "in_progress" end
+  g, st = soldier()
+  st.perc.enemy_tanks = { tank(3, 142, 113) }
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24300)
+  check("R5-4: unsafe, no scan -> wait, wait clock set", r == "wait" and g._bsr_scan_since == 24300, r)
+  g.substate = "plan_position"
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24310)
+  check("R5-4: substate left -> none, wait clock cleared", r == "none" and g._bsr_scan_since == nil,
+        tostring(r) .. " " .. tostring(g._bsr_scan_since))
+  g.substate = "approach"
+  local t2 = 24310 + (C.BLITZ_SPOT_PENDING_MAX_TICKS or 30) + 10
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, t2)
+  check("R5-4: back in approach, still unsafe -> wait again (no instant leave)",
+        r == "wait" and g._bsr_scan_since == t2 and st._last_attack_clear == nil, r)
+  g._blitz_committed = true
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, t2 + 1)
+  check("R5-4: charge started -> none, wait clock cleared", r == "none" and g._bsr_scan_since == nil, r)
+
+  -- Round 5 finding 3: one scan chunk per tick per pill, shared by the
+  -- re-check and blitz_spot_reposition (a quick-spot soldier runs both).
+  local chunks = 0
+  A.advance_pill_eval_chunk = function() chunks = chunks + 1; return "in_progress" end
+  g, st = soldier()
+  st.perc.enemy_tanks = { tank(3, 142, 113) }
+  st._blitz_offer_fallback = { pid = 2, mx = 135, my = 113 }
+  st.tick = 24400
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24400)
+  local rp = A.blitz_spot_reposition(st, w, info_at(120, 113), 24400)
+  check("R5-3: re-check then reposition, same tick -> 1 chunk",
+        r == "wait" and rp == "wait" and chunks == 1, tostring(r) .. " " .. tostring(rp) .. " chunks=" .. chunks)
+  st.tick = 24401
+  rp = A.blitz_spot_reposition(st, w, info_at(120, 113), 24401)
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24401)
+  check("R5-3: reposition then re-check, next tick -> 1 more chunk",
+        r == "wait" and rp == "wait" and chunks == 2, tostring(r) .. " " .. tostring(rp) .. " chunks=" .. chunks)
+  check("R5-3: another pill in the same tick gets its own chunk",
+        A._blitz_scan_chunk_once(st, w, info_at(120, 113), 120, 113, 5, {}, 24401) == "in_progress" and chunks == 3,
+        chunks)
   A.advance_pill_eval_chunk = function() return "cached" end
 end
 
@@ -486,12 +527,19 @@ do
         moved == true and math.abs(g.standoff_fx - 135.5) < 1e-9 and g.standoff_mx == 135, g.standoff_fx)
   check("  no unsafe log", #lines == n0, #lines)
 
+  -- Round 5 finding 8: one gate with the first-pick filter (either knob).
   C.BLITZ_REJECT_NO_SAFE_SPOT = false
   st = { tick = 5002, perc = { enemy_tanks = { tank(4, 127, 113) } } }
   g = ppt_goal(true)
   moved = A.ppt_pull_standoff(st, w, g, pill, 128, 113, 7.0)
-  check("commander knob off: pull kept untested",
+  check("commander, only BLITZ_SPOT_RECHECK on: pulled spot unsafe -> pull dropped",
+        moved == false and math.abs(g.standoff_fx - 135.9) < 1e-9, g.standoff_fx)
+  C.BLITZ_SPOT_RECHECK = false
+  g = ppt_goal(true)
+  moved = A.ppt_pull_standoff(st, w, g, pill, 128, 113, 7.0)
+  check("commander, both knobs off: pull kept untested",
         moved == true and math.abs(g.standoff_fx - 135.5) < 1e-9, g.standoff_fx)
+  C.BLITZ_SPOT_RECHECK = true
   C.BLITZ_REJECT_NO_SAFE_SPOT = true
 
   -- Not a blitz, or after GO: pull as before.

@@ -12189,7 +12189,7 @@ function Brain.think(info)
       local _pblk = (state._blocker_tiles and #state._blocker_tiles > 0)
         and table.concat(state._blocker_tiles, ",") or nil
       if _pblk ~= state._last_pblk_sent
-         or (_pblk and (now - (state._last_pblk_tick or -100000)) >= 300) then
+         or (_pblk and (now - (state._last_pblk_tick or -100000)) >= ally_state.HS_HEARTBEAT_TICKS) then
         local msg = _pblk and ("/info pblk " .. _pblk)
                     or (state._last_pblk_sent and "/info pblk")   -- now empty → clear
         if msg and try_send(msg, 0) then
@@ -12217,7 +12217,7 @@ function Brain.think(info)
       if _bjoin and _bwl then state._bwl_join_send = _bjoin end
       if not _bwl then state._bwl_join_send = nil end
       if _bwl ~= state._last_bwl_sent or (_bwl and state._bwl_join_send)
-         or (_bwl and (now - (state._last_bwl_tick or -100000)) >= 300) then
+         or (_bwl and (now - (state._last_bwl_tick or -100000)) >= ally_state.HS_HEARTBEAT_TICKS) then
         local msg = _bwl and ("/info bwl " .. _bwl)
                     or (state._last_bwl_sent and "/info bwl")   -- now empty → clear
         if msg and try_send(msg, 0) then

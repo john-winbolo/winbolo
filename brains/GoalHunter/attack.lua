@@ -6614,20 +6614,28 @@ function M.blitz_spot_unsafe_at(state, world, tid, mx, my, fx, fy)
   return bad, why, apid, ad, eid, ed, adj, ptxt
 end
 
+-- The commander's spot-safety gate (review round 5, finding 8): one gate for
+-- the first-pick safe filter in plan_position and the moved-spot test below.
+-- Either knob turns both on.
+function M.blitz_cmdr_spot_safety_on()
+  return (C.BLITZ_SPOT_RECHECK or C.BLITZ_REJECT_NO_SAFE_SPOT) and true or false
+end
+
 -- Andrew Dec 8 2026 ("just test the moved spot too"): a blitz standoff that
 -- passed the unsafe test at the pick can still be moved afterwards (the PPT
 -- pull to the PPT_STANDOFF circle, the shield scan's winner, approach_skip's
 -- run-up skip).  Test the moved spot (nfx,nfy) the same way; true = unsafe,
 -- the caller drops the move and keeps the original spot (ofx,ofy).
--- Gate: C.BLITZ_REJECT_NO_SAFE_SPOT for the commander,
--- C.BLITZ_SOLDIER_SPOT_SAFETY for a soldier; knob off, not a blitz, solo
+-- Gate: M.blitz_cmdr_spot_safety_on() (C.BLITZ_SPOT_RECHECK or
+-- C.BLITZ_REJECT_NO_SAFE_SPOT) for the commander, the same gate as the
+-- first-pick safe filter; C.BLITZ_SOLDIER_SPOT_SAFETY for a soldier; knob off, not a blitz, solo
 -- fall-back or after GO = false (old behaviour).  Log line `tag`
 -- (BLITZ_PPT_PULL_UNSAFE for the pull, BLITZ_MOVED_SPOT_UNSAFE otherwise).
 function M.blitz_moved_spot_unsafe(state, world, goal, tag, src, ofx, ofy, nfx, nfy)
   if not (goal and goal._blitz) or goal._blitz_solo or goal._blitz_committed then return false end
   local cmdr = goal._blitz_cmdr and true or false
   if cmdr then
-    if not C.BLITZ_REJECT_NO_SAFE_SPOT then return false end
+    if not M.blitz_cmdr_spot_safety_on() then return false end
   elseif not C.BLITZ_SOLDIER_SPOT_SAFETY then
     return false
   end
@@ -6735,6 +6743,18 @@ end
 -- state._blitz_offer_fallback = { pid, mx, my } marks the quick spot (set in
 -- blitz_negotiate). Not once the charge started (goal._blitz_committed), and
 -- only from approach or blitz_wait. Returns "wait", "keep", "moved" or nil.
+-- Review round 5 (finding 3): one blitz scan chunk per tick per pill. The
+-- soldier's re-check (M.blitz_spot_recheck) and this reposition can both
+-- want the scan in the same tick; the second caller gets the first one's
+-- result and runs no chunk.
+local function blitz_scan_chunk_once(state, world, info, tmx, tmy, pid, pill, now)
+  if state._bsc_tick == now and state._bsc_pid == pid then return state._bsc_res end
+  local res = M.advance_pill_eval_chunk(state, world, info, tmx, tmy, pid, pill)
+  state._bsc_tick, state._bsc_pid, state._bsc_res = now, pid, res
+  return res
+end
+M._blitz_scan_chunk_once = blitz_scan_chunk_once  -- for tests
+
 function M.blitz_spot_reposition(state, world, info, now)
   local fb = state._blitz_offer_fallback
   if not fb then return nil end
@@ -6757,7 +6777,7 @@ function M.blitz_spot_reposition(state, world, info, now)
   local pill = world and world.pills and world.pills[fb.pid]
   if not pill then return drop("pill gone") end
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
-  local status = M.advance_pill_eval_chunk(state, world, info, tmx, tmy, fb.pid, pill)
+  local status = blitz_scan_chunk_once(state, world, info, tmx, tmy, fb.pid, pill, now)
   if status == "blacklisted" then return drop("scan blacklisted") end
   local cached = state._pill_eval_cache and state._pill_eval_cache[fb.pid]
   if not (cached and cached.spots) then return "wait" end
@@ -6825,9 +6845,14 @@ end
 local BSR_SUBS = { approach = true, blitz_wait = true }
 function M.blitz_spot_recheck(state, world, info, goal, now)
   if not C.BLITZ_SPOT_RECHECK then return "none" end
-  if not (goal and goal.kind == "attack_pill" and goal._blitz)
-     or goal._blitz_solo or goal._blitz_committed then return "none" end
-  if not BSR_SUBS[goal.substate] then return "none" end
+  if not (goal and goal.kind == "attack_pill" and goal._blitz) then return "none" end
+  -- Review round 5 (finding 4): out of the test (charge started, or the
+  -- substate left approach / blitz_wait) ends a soldier's wait for its scan,
+  -- so a later unsafe test starts a new full wait.
+  if goal._blitz_solo or goal._blitz_committed or not BSR_SUBS[goal.substate] then
+    goal._bsr_scan_since = nil
+    return "none"
+  end
   local cmdr = goal._blitz_cmdr and true or false
   if not cmdr and not (goal._blitz_started and state.squad_blitz_accepted) then return "none" end
   if not (goal.standoff_mx and goal.standoff_my) then return "none" end
@@ -6882,7 +6907,7 @@ function M.blitz_spot_recheck(state, world, info, goal, now)
     end
     local cached = fresh()
     if not cached then
-      local res = M.advance_pill_eval_chunk(state, world, info, tmx, tmy, pid, pill)
+      local res = blitz_scan_chunk_once(state, world, info, tmx, tmy, pid, pill, now)
       cached = fresh()
       if not cached and res ~= "blacklisted" then
         goal._bsr_scan_since = goal._bsr_scan_since or now
@@ -6935,13 +6960,9 @@ function M.blitz_spot_recheck(state, world, info, goal, now)
   if C.BLITZ_BLOCKER_PILL then
     require("blitz_blocker").on_replan(goal, now)
   end
-  -- Review round 4 (finding 16): a failed commit (no engage spot) leaves.
-  if not blitz_commit_negotiated(goal, state, world, info, pill.mx, pill.my) then
-    print2(head .. " -> leave (commit failed)")
-    M.blitz_soldier_leave_unsafe(state, pid, now, "recheck", "commit failed")
-    clear_attack_goal(state, "blitz: soldier spot unsafe, re-commit failed (leave)")
-    return "leave"
-  end
+  -- squad_blitz_engage_mx = smx was set above, so this commit always takes
+  -- (it fails only with no engage spot). Review round 5 (finding 4).
+  blitz_commit_negotiated(goal, state, world, info, pill.mx, pill.my)
   return "repick"
 end
 
@@ -8367,12 +8388,13 @@ local function update_attack_substate_body(goal, state, world, info)
           greens = safe
           best = safe[1]
           bsr_filtered = true
-        elseif best and not bsr_only and (C.BLITZ_SPOT_RECHECK or C.BLITZ_REJECT_NO_SAFE_SPOT)
+        elseif best and not bsr_only and M.blitz_cmdr_spot_safety_on()
            and goal._blitz and goal._blitz_cmdr
            and not goal._blitz_solo and not goal._blitz_committed then
           -- Fable round 4 finding 2: the first pick keeps only the safe
           -- candidates too (same ranking), so the first re-check does not
-          -- force a re-plan.  None safe = the BLITZ_REJECT_NO_SAFE_SPOT
+          -- force a re-plan.  Same gate as the moved-spot test
+          -- (M.blitz_cmdr_spot_safety_on, round 5 finding 8).  None safe = the BLITZ_REJECT_NO_SAFE_SPOT
           -- give-up below (it runs on the full list and logs each spot).
           local safe = {}
           for _, s in ipairs(greens) do

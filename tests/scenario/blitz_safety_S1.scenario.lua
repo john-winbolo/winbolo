@@ -10,9 +10,9 @@
 --       B  the spot is enemy ground (influence term > 0);
 --       C  an enemy tank we see is within BLITZ_REJECT_ENEMY_TANK_RANGE (8).
 --   C.BLITZ_UNSAFE_PENALTY        after the give-up the pill's pool-6 cost is
---     x2 for 2000 brain ticks (the "unsafe_rej{x2 ...}" term).
+--     x2 for 1000 brain ticks (20 s) (the "unsafe_rej{x2 ...}" term).
 --   C.BLITZ_SPOT_RECHECK          commander and committed soldier test the
---     spot again every BLITZ_SPOT_RECHECK_TICKS (50) on the way and while
+--     spot again every BLITZ_SPOT_RECHECK_TICKS (25 = 0.5 s) on the way and while
 --     waiting, before GO (BLITZ_SPOT_RECHECK ... -> repick / cancel / leave).
 --   C.BLITZ_SOLDIER_SPOT_SAFETY   the soldier's scan pick skips unsafe spots
 --     (BLITZ_PICK_SAFETY); none safe = it leaves (BLITZ_SOLDIER_LEAVE_UNSAFE).

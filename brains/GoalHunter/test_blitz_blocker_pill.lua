@@ -1386,8 +1386,18 @@ do
   BB.on_replan(goal, 1000)
   check("build: record kept", goal._bbk and goal._bbk.phase == "build")
   check("build: ally re-aim key reset", goal._bbk_ally_key == nil)
-  check("build: still broadcast 'b'", BB.tx_payload(state) == "5 103 104 b", BB.tx_payload(state))
-  check("build: own square for the GO margin", BB.own_square_key(goal) == K)
+  -- Round 5 finding 6: off_spot is not our square and not on the air.
+  check("build off_spot: not broadcast before GO (R5-6)", BB.tx_payload(state) == nil, BB.tx_payload(state))
+  check("build off_spot: not our own square (R5-6)", BB.own_square_key(goal) == nil, BB.own_square_key(goal))
+  do
+    local k_nm = C.BLITZ_BLOCKER_SPOT_NO_MOVE
+    C.BLITZ_BLOCKER_SPOT_NO_MOVE = true
+    goal._blitz_committed = true
+    check("build off_spot after GO: still 'b' (placer keeps quick repair)",
+          BB.tx_payload(state) == "5 103 104 b", BB.tx_payload(state))
+    goal._blitz_committed = nil
+    C.BLITZ_BLOCKER_SPOT_NO_MOVE = k_nm
+  end
   goal.substate = "plan_position"
   local p = { id = 9, mx = 103, my = 104, owner = "friendly", health = 15 }
   world.pills[9] = p
@@ -1410,6 +1420,8 @@ do
   g2._bbk = { pn = 0, mx = 103, my = 104, phase = "start", sent_tick = 999, pid = PID }
   BB.on_replan(g2, 1000)
   check("start, order out: kept", g2._bbk and g2._bbk.phase == "start")
+  check("start off_spot: not our own square (R5-6)", BB.own_square_key(g2) == nil)
+  check("start off_spot: not broadcast (R5-6)", BB.tx_payload(s2) == nil, BB.tx_payload(s2))
   g2.substate = "plan_position"
   i2.man_status = C.LGM_MOVING
   BB.pre_decide(s2, new_world(), i2, 1001)
@@ -1624,6 +1636,29 @@ do
   check("leave event: no error", ok, err)
   check("ally leave clears its entry", BB.rx_get(2) == nil)
   BB.rx_clear()
+end
+
+print("21. one handshake heartbeat (round 5 finding 7)")
+do
+  check("heartbeat 300 ticks", AS.HS_HEARTBEAT_TICKS == 300, AS.HS_HEARTBEAT_TICKS)
+  check("keep = 2 beats + 50 = 650", AS.HS_HEARTBEAT_KEEP_TICKS == 2 * AS.HS_HEARTBEAT_TICKS + 50
+        and AS.HS_HEARTBEAT_KEEP_TICKS == 650, AS.HS_HEARTBEAT_KEEP_TICKS)
+  check("bbk RX_MAX_AGE = the keep", BB.RX_MAX_AGE == AS.HS_HEARTBEAT_KEEP_TICKS, BB.RX_MAX_AGE)
+  check("pblk / bwl keep = the keep", AS.HS_KEEP_TICKS.pblk == AS.HS_HEARTBEAT_KEEP_TICKS
+        and AS.HS_KEEP_TICKS.bwl == AS.HS_HEARTBEAT_KEEP_TICKS)
+  -- bbk heartbeat: quiet at beat - 1, resent at the beat.
+  local state, goal = setup_take()
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "build", sent_tick = 990, out_tick = 991, pid = PID }
+  local sent = {}
+  local function try_send(msg) sent[#sent + 1] = msg; return true end
+  BB.tx(state, 2000, nil, try_send)
+  for t = 2001, 2020 do BB.tx(state, t, nil, try_send) end
+  local n = #sent
+  local last = state._last_bbk_tick
+  BB.tx(state, last + AS.HS_HEARTBEAT_TICKS - 1, nil, try_send)
+  check("bbk: no send one tick before the beat", #sent == n, #sent)
+  BB.tx(state, last + AS.HS_HEARTBEAT_TICKS, nil, try_send)
+  check("bbk: resent at the beat", #sent == n + 1 and sent[#sent] == "/info bbk 5 103 104 b", sent[#sent])
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

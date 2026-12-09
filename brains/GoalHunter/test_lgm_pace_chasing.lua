@@ -163,7 +163,28 @@ do
   tx = tx - 48
   step(st, inf(mx, my, tx))
   check("margin 0: 1 wu below smallest = cap off (old)", step(st, inf(tx + dmin - 1, my, tx)) == nil)
+  -- Round 5 finding 5: margin 0 at exactly the smallest gap = cap off
+  -- ("closing"), as the old rule.
+  st = out_and_back(new_state({ x = 40, y = 40, tick = 90 }))
+  mx = W(40) - 64 - 16; tx = W(30) - 48
+  step(st, inf(mx, my, tx)); dmin = st._lgm_chase.dmin
+  tx = tx - 48
+  step(st, inf(mx, my, tx))
+  check("margin 0: gap = smallest -> closing, cap off (old)",
+        phase(st, inf(tx + dmin, my, tx)) == "closing" and st._lgm_chase.chasing == nil)
   C.LGM_PACE_CHASE_MARGIN_WU = saved
+
+  -- Round 5 finding 5: smallest gap below the margin (0.4 tile = 102 wu).
+  -- dmin - margin < 0, so the old exit could never pass; now the cap ends
+  -- when he is within the margin of the tank.
+  st = out_and_back(new_state({ x = 40, y = 40, tick = 90 }))
+  tx = W(30) - 48
+  step(st, inf(tx + 102, my, tx))                   -- smallest gap 102 wu
+  check("small dmin: smallest gap 102", math.abs(st._lgm_chase.dmin - 102) < 1e-9, st._lgm_chase.dmin)
+  check("small dmin: gap 300 -> chase", step(st, inf(tx + 300, my, tx)) == GRASS)
+  check("small dmin: gap 129 -> still capped", step(st, inf(tx + 129, my, tx)) == GRASS)
+  check("small dmin: gap 128 (= margin) -> cap off", step(st, inf(tx + 128, my, tx)) == nil)
+  check("small dmin: chasing latch cleared", st._lgm_chase.chasing == nil)
 end
 
 print("knob on: other cases")
