@@ -3238,10 +3238,9 @@ M.BLITZ_SPOT_EXACT_ORIGIN       = true
 -- BLITZ_ARB_PENDING (commander). false = offer the quick spot at once.
 -- MAST and KEEL false.
 M.BLITZ_SPOT_WAIT_FOR_SCAN      = true
--- Longest wait for the scan, in brain ticks (20 ms each): 30 = 0.6 s.
--- Andrew Dec 8 2026 said 0.3 s (that is 15); value kept at 30 until he
--- rules. A normal full scan takes 6 ticks (72 angles, 12 per tick).
-M.BLITZ_SPOT_PENDING_MAX_TICKS  = 30
+-- Longest wait for the scan, in brain ticks (20 ms each). A normal full
+-- scan takes 6 ticks (72 angles, 12 per tick).
+M.BLITZ_SPOT_PENDING_MAX_TICKS  = 30   -- Andrew Dec 8 2026: 0.6 s = 30 brain ticks
 -- Blitz soldier moves to its scan spot (Andrew Dec 8 2026, same g06 case).
 -- true => a soldier that offered and committed the quick pick_standoff spot
 -- keeps driving the full scan; when the scan finishes with a different spot

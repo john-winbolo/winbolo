@@ -232,9 +232,27 @@ do
         g.standoff_mx == 121 and g.standoff_my == 113 and st._last_attack_clear == nil,
         tostring(g.standoff_mx) .. "," .. tostring(g.standoff_my))
   check("  flag consumed", g._bsr_safe_only == nil)
+  -- Finding 2 (Fable round 4): the FIRST pick keeps only safe spots too.
   local _, _, g0 = run({ s(135, 113), s(121, 113) }, nil)
-  check("no flag: pick as before (135,113)", g0.standoff_mx == 135 and g0.standoff_my == 113,
-        tostring(g0.standoff_mx))
+  check("first pick, knobs on: safe (121,113), no re-plan needed",
+        g0.standoff_mx == 121 and g0.standoff_my == 113, tostring(g0.standoff_mx))
+  check("  next re-check keeps it", (function()
+          local st0 = { tick = 4600, perc = { enemy_tanks = { tank(3, 142, 113) } }, goal = g0 }
+          g0.substate = "approach"; g0.standoff_fx = 121.5; g0.standoff_fy = 113.5
+          return A.blitz_spot_recheck(st0, mk_world(), info_at(113, 128), g0, 4600) end)() == "keep")
+  C.BLITZ_REJECT_NO_SAFE_SPOT = false
+  local _, _, g0r = run({ s(135, 113), s(121, 113) }, nil)
+  check("first pick, only BLITZ_SPOT_RECHECK on: safe (121,113)", g0r.standoff_mx == 121, tostring(g0r.standoff_mx))
+  local _, _, _, st0n = run({ s(135, 113), s(136, 115) }, nil)
+  check("first pick, only BLITZ_SPOT_RECHECK on, none safe: given up",
+        st0n._last_attack_clear ~= nil and st0n._last_attack_clear.reason:find("no safe standoff") ~= nil,
+        st0n._last_attack_clear and st0n._last_attack_clear.reason)
+  C.BLITZ_SPOT_RECHECK = false
+  local _, _, g0x = run({ s(135, 113), s(121, 113) }, nil)
+  check("both knobs off: pick as before (135,113)", g0x.standoff_mx == 135 and g0x.standoff_my == 113,
+        tostring(g0x.standoff_mx))
+  C.BLITZ_SPOT_RECHECK = true
+  C.BLITZ_REJECT_NO_SAFE_SPOT = true
   -- all unsafe: give up, pill held, penalty marked
   C.BLITZ_REJECT_NO_SAFE_SPOT = false   -- the cancel comes from the re-check path itself
   local ok2, err2, g2, st2 = run({ s(135, 113), s(136, 115) }, true)

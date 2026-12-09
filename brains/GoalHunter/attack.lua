@@ -8301,6 +8301,7 @@ local function update_attack_substate_body(goal, state, world, info)
       -- unsafe on the way (M.blitz_spot_recheck).  Keep only the safe
       -- candidates, same ranking; none safe = give the blitz up the same way
       -- as BLITZ_REJECT_NO_SAFE_SPOT below.
+      local bsr_filtered, bsr_none_safe = false, false
       do
         local bsr_only = goal._bsr_safe_only
         goal._bsr_safe_only = nil
@@ -8327,6 +8328,29 @@ local function update_attack_substate_body(goal, state, world, info)
           end
           greens = safe
           best = safe[1]
+          bsr_filtered = true
+        elseif best and not bsr_only and (C.BLITZ_SPOT_RECHECK or C.BLITZ_REJECT_NO_SAFE_SPOT)
+           and goal._blitz and goal._blitz_cmdr
+           and not goal._blitz_solo and not goal._blitz_committed then
+          -- Fable round 4 finding 2: the first pick keeps only the safe
+          -- candidates too (same ranking), so the first re-check does not
+          -- force a re-plan.  None safe = the BLITZ_REJECT_NO_SAFE_SPOT
+          -- give-up below (it runs on the full list and logs each spot).
+          local safe = {}
+          for _, s in ipairs(greens) do
+            if not M.blitz_spot_unsafe(state, world, pid, s) then safe[#safe + 1] = s end
+          end
+          if #safe > 0 then
+            if safe[1] ~= best and _G._PRINT2_ENABLED then
+              print2(string.format("BLITZ_SAFE_FIRST_PICK t=%d pill=#%s (%d,%d) unsafe -> (%d,%d) safe=%d of %d",
+                state.tick or 0, tostring(pid), best.mx, best.my, safe[1].mx, safe[1].my, #safe, #greens))
+            end
+            greens = safe
+            best = safe[1]
+            bsr_filtered = true
+          else
+            bsr_none_safe = true
+          end
         end
       end
       -- C.BLITZ_REJECT_NO_SAFE_SPOT (Andrew Dec 8 2026, g06 bot1 t=3930): a
@@ -8335,7 +8359,9 @@ local function update_attack_substate_body(goal, state, world, info)
       -- drop out ("blitz ended: commander gone"), and pick_goal re-plans.
       -- The pill stays out of the pool for PP_BLACKLIST_TICKS (the same
       -- hold as BLITZ_GO_ABANDON) so the next pick does not re-adopt it.
-      if best and M.blitz_reject_no_safe_spot(state, world, goal, greens) then
+      if best and not bsr_filtered
+         and (M.blitz_reject_no_safe_spot(state, world, goal, greens)
+              or (bsr_none_safe and C.BLITZ_SPOT_RECHECK)) then
         print2(string.format("BLITZ_REJECT_NO_SAFE_SPOT t=%d pill=#%s (%d,%d) cands=%d hold=%dt",
           state.tick or 0, tostring(pid), pmx, pmy, #greens, C.PP_BLACKLIST_TICKS or 500))
         if pid ~= nil then

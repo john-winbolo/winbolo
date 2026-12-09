@@ -14,7 +14,8 @@
 --      cancel; not a commander / solo / after GO => no cancel; knob off =>
 --      no cancel;
 --   4. plan_position (update_attack_substate): all unsafe => goal cleared,
---      pill held off; one safe => the same pick as with the knob off.
+--      pill held off; one safe => that safe spot is picked (knob off: the
+--      old pick).
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build/_deps/luajit_src-src/src/luajit.exe test_blitz_reject_unsafe.lua
@@ -156,6 +157,7 @@ do
   local function run(spots, knob)
     SPOTS = spots
     C.BLITZ_REJECT_NO_SAFE_SPOT = knob
+    C.BLITZ_SPOT_RECHECK = knob   -- either knob turns on the first-pick safe filter
     local g = { kind = "attack_pill", target_id = 2, mx = 128, my = 113, substate = "plan_position",
                 _blitz = true, _blitz_cmdr = true, _blitz_started = true }
     local world = mk_world()
@@ -168,6 +170,7 @@ do
                  perc = { enemy_tanks = { tank(3, 142, 113) } } }
     local ok, err = pcall(A.update_attack_substate, g, st, world, info)
     C.BLITZ_REJECT_NO_SAFE_SPOT = true
+    C.BLITZ_SPOT_RECHECK = true
     return ok, err, g, st
   end
   local function s(mx, my) return { has_los = true, mx = mx, my = my, cx = mx + 0.5, cy = my + 0.5,
@@ -186,13 +189,15 @@ do
         g0.standoff_mx ~= nil and g0.standoff_mx >= 135 and st0._last_attack_clear == nil,
         tostring(g0.standoff_mx) .. "," .. tostring(g0.standoff_my))
   -- One safe spot (own ground, far west) while the unsafe east spot still
-  -- ranks first: the pick is unchanged (the east spot), as with the knob off.
+  -- ranks first.  Fable round 4 finding 2: knobs on => the safe spot is
+  -- picked at once (no re-plan at the first re-check); knobs off => the
+  -- east spot, as before.
   local spots = { s(135, 113), s(100, 100) }
   local _, _, g1, st1 = run(spots, true)
   local _, _, g2 = run(spots, false)
-  check("one safe: same pick as knob off, goal kept",
-        g1.standoff_mx == 135 and g1.standoff_my == 113 and st1._last_attack_clear == nil
-        and g1.standoff_mx == g2.standoff_mx and g1.standoff_my == g2.standoff_my,
+  check("one safe: knobs on pick a west (safe) spot, knobs off the east spot, goal kept",
+        g1.standoff_mx ~= nil and g1.standoff_mx < 130 and st1._last_attack_clear == nil
+        and g2.standoff_mx == 135 and g2.standoff_my == 113,
         string.format("on=(%s,%s) off=(%s,%s)", tostring(g1.standoff_mx), tostring(g1.standoff_my),
                       tostring(g2.standoff_mx), tostring(g2.standoff_my)))
 end
