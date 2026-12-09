@@ -10291,9 +10291,56 @@ local function tc_terms_str(t)
     t.enemy or 0, t.n_enemy or 0, t.ally or 0, t.n_ally or 0, t.safety or 0)
 end
 
+-- TAKE_COVER_PATH_DANGER_W: the travel to a cover tile, split into the
+-- terrain part and the pill-danger part the path search added on the way.
+-- TAKE_COVER_PATH_DANGER off = the old single smart_cost number, pd = nil.
+-- Helpers live on M: goals.lua is at the 200 top-level local cap.
+function M.tc_travel(tmx, tmy, cx, cy, info, boat_flag)
+  if not C.TAKE_COVER_PATH_DANGER then
+    return smart_cost(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
+                      info.shells or 32, info.trees or 0,
+                      info.mines or 0, info.armour or 40), nil
+  end
+  local tv, pd = cpf.smart_cost_split(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
+                                      info.shells or 32, info.trees or 0,
+                                      info.mines or 0, info.armour or 40)
+  return tv, pd
+end
+-- The travel price in safety points:
+--   knob off: W_TRAVEL * travel
+--   knob on:  W_TRAVEL * (travel - pd) + TAKE_COVER_PATH_DANGER_W * pd
+function M.tc_travel_cost(travel, pd)
+  local wt = C.TAKE_COVER_W_TRAVEL or 0.6
+  local wd = C.TAKE_COVER_PATH_DANGER and C.TAKE_COVER_PATH_DANGER_W
+  if not wd or not pd then return wt * travel end
+  return wt * (travel - pd) + wd * pd
+end
+
+-- TAKE_COVER_OUT_OF_RANGE: is (mx,my) inside an enemy pill's range? Enemy =
+-- hostile or neutral, alive, deployed (the same filter as the pill threat
+-- checks above). Range = PILL_RANGE_MAP (9), euclidean, inclusive.
+-- Returns true plus the first pill id found, or false.
+function M.tc_in_pill_range(world, mx, my)
+  local r = C.PILL_RANGE_MAP or 9
+  for id, p in pairs(world.pills or {}) do
+    if (p.owner == "hostile" or p.owner == "neutral")
+       and (p.health or 0) > 0
+       and not (p.in_tank or p.carrier or p._synth_carry)
+       and U.edist(mx, my, p.mx, p.my) <= r then
+      return true, id
+    end
+  end
+  return false
+end
+
 local function tc_formula(t, travel, adj)
   local trav_part = ""
-  if travel then
+  if travel and t.path_danger and C.TAKE_COVER_PATH_DANGER then
+    trav_part = string.format(
+      " - terrain{%.0f}*%.2f - path_danger{%.0f}*%.2f = adj{%.1f}",
+      travel - t.path_danger, C.TAKE_COVER_W_TRAVEL or 0.6,
+      t.path_danger, C.TAKE_COVER_PATH_DANGER_W, adj or 0)
+  elseif travel then
     trav_part = string.format(" - travel{%.0f}*%.2f = adj{%.1f}",
                               travel, C.TAKE_COVER_W_TRAVEL or 0.6, adj or 0)
   end
@@ -10484,9 +10531,7 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
       cands[#cands + 1] = { mx = cx, my = cy, src = src, reject = why }
       return
     end
-    local trav = smart_cost(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
-                            info.shells or 32, info.trees or 0,
-                            info.mines or 0, info.armour or 40)
+    local trav, pd = M.tc_travel(tmx, tmy, cx, cy, info, boat_flag)
     if not trav or trav >= 1e8 then
       n_rej = n_rej + 1
       cands[#cands + 1] = { mx = cx, my = cy, src = src, reject = "unreachable" }
@@ -10494,8 +10539,12 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
     end
     local s, t = tc_safety_ctx(ctx, cx, cy)
     t.travel = trav
+    t.path_danger = pd
     t.src = src
-    t.adj = s - (C.TAKE_COVER_W_TRAVEL or 0.6) * trav
+    t.adj = s - M.tc_travel_cost(trav, pd)
+    if C.TAKE_COVER_OUT_OF_RANGE then
+      t.in_range, t.in_range_pill = M.tc_in_pill_range(world, cx, cy)
+    end
     if t.closer then
       n_rej = n_rej + 1
       t.reject = "toward_enemy"
@@ -10542,12 +10591,23 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
     consider(b.mx, b.my, "base" .. tostring(bids[i]))
   end
 
+  -- TAKE_COVER_OUT_OF_RANGE: when any survivor is outside every enemy
+  -- pill's range, only those survivors can be the pick; a tile inside a
+  -- pill's range is never "safe enough" while an out-of-range tile exists.
+  -- No out-of-range survivor = every survivor competes, as before.
+  local need_out = false
+  if C.TAKE_COVER_OUT_OF_RANGE then
+    for i = 1, #cands do
+      local c = cands[i]
+      if not c.reject and not c.in_range then need_out = true; break end
+    end
+  end
   -- Pick: highest safety-minus-travel among the survivors. Deterministic
   -- tie-break: lower travel first, then lower my*256+mx.
   local best = nil
   for i = 1, #cands do
     local c = cands[i]
-    if not c.reject then
+    if not c.reject and not (need_out and c.in_range) then
       local better = false
       if best == nil then
         better = true
@@ -10570,7 +10630,7 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
   state._cover_scan = {
     tick = now, tmx = tmx, tmy = tmy, boat = boat, ids = ids,
     here = here, best = best, best_travel = best and best.travel or nil,
-    cands = cands, reject = reject, n_rej = n_rej,
+    cands = cands, reject = reject, n_rej = n_rej, need_out = need_out,
   }
   return here, best, best and best.travel or nil, cands, reject
 end
@@ -10734,14 +10794,18 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
      and tc_standable(cs.mx, cs.my, false)
      and not (cs.mx == best.mx and cs.my == best.my) then
     local s, t = tc_safety(state, world, info, cs.mx, cs.my, tmx, tmy)
-    if not t.closer
+    -- TAKE_COVER_OUT_OF_RANGE: do not hold a tile inside a pill's range
+    -- when the scan found one outside every pill's range.
+    local held_in_range = C.TAKE_COVER_OUT_OF_RANGE and best.in_range == false
+                          and M.tc_in_pill_range(world, cs.mx, cs.my)
+    if not t.closer and not held_in_range
        and s >= (best.safety or 0) - (C.TAKE_COVER_HOLD_RELEASE_MARGIN or 4) then
-      local tv = smart_cost(KIND_NORMAL, tmx, tmy, cs.mx, cs.my,
-                            info.inboat and 1 or 0, info.shells or 32,
-                            info.trees or 0, info.mines or 0, info.armour or 40)
+      local tv, pd = M.tc_travel(tmx, tmy, cs.mx, cs.my, info,
+                                 info.inboat and 1 or 0)
       if tv and tv < 1e8 then
         t.travel = tv
-        t.adj = s - (C.TAKE_COVER_W_TRAVEL or 0.6) * tv
+        t.path_danger = pd
+        t.adj = s - M.tc_travel_cost(tv, pd)
         t.pick = true
         t.sticky = true
         best = t
@@ -10977,7 +11041,7 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
         -- this line up to rej= (tests/take_cover_test.py TC_RE).
         "TAKE_COVER t=%d at=(%d,%d) pick=(%d,%d) trig=%s cost=%s here=%.1f best=%.1f margin=%.1f"
         .. " travel=%.0f here_pill_at=%.0f best_pill_at=%.0f n=%d rej=%d"
-        .. " danger=%.1f comfort=%.1f min_danger=%.0f%s",
+        .. " danger=%.1f comfort=%.1f min_danger=%.0f%s%s%s",
         now, tmx, tmy, best.mx, best.my, trig,
         cost and string.format("%.0f", cost) or "REJECT",
         here.safety or 0, best.safety or 0, margin, travel or 0,
@@ -10985,7 +11049,13 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
         #cands, state._cover_scan.n_rej or 0,
         danger_margin, comfort_margin,
         C.TAKE_COVER_MIN_DANGER_MARGIN or C.TAKE_COVER_MIN_MARGIN or 8,
-        calm.why and (" " .. calm.why) or ""))
+        calm.why and (" " .. calm.why) or "",
+        best.path_danger and string.format(
+          " path_danger=%.0f adj=%.1f (TAKE_COVER_PATH_DANGER_W %.2f)",
+          best.path_danger, best.adj or 0, C.TAKE_COVER_PATH_DANGER_W or 0) or "",
+        C.TAKE_COVER_OUT_OF_RANGE and string.format(
+          " out_of_range: need=%s pick_in_range=%s (TAKE_COVER_OUT_OF_RANGE)",
+          tostring(state._cover_scan.need_out), tostring(best.in_range)) or ""))
     end
     if (not cost) and (now - (state._tc_rej_log_tick or -1e9)) >= 25 then
       state._tc_rej_log_tick = now

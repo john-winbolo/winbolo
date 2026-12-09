@@ -251,6 +251,33 @@ M.QUICK_REPAIR_SHELL_TILE_EXIT = true  -- 2026-12-08
 -- flee / refuel without reaching a safe place. Standing on the pick keeps
 -- the old hold rules. Off (MAST, KEEL) = the old bids. No new numbers.
 M.TAKE_COVER_NEED_SAFER_PICK = true  -- 2026-12-09
+-- TAKE_COVER_PATH_DANGER_W (2026-12-09, Andrew approved 0.05, HELM): the
+-- take_cover pick prices the pill-danger part of the travel at this weight;
+-- the terrain part keeps TAKE_COVER_W_TRAVEL (0.6).
+--   adj = safety - 0.6 * (travel - path_danger) - 0.05 * path_danger
+-- path_danger = what the path search added for pill danger on the way
+-- (cpathfinder.smart_cost_split). Before, the danger on the way counted at
+-- 0.6, 4x the exposure at the spot (W_EXPO 0.15), so a tile beside the pill
+-- beat a safe tile further off. lenovo_watch_oil 20261208_222708 bot1
+-- t=89847 (brain tick, 29:57): pick (125,124) beside #9, safety -8.4,
+-- travel 283; safe (126,134), safety 19.0, travel 539; old adj -178.2 vs
+-- -304.4. Break-even weight is about 0.07.
+-- TAKE_COVER_PATH_DANGER is the on/off switch; the weight stays a number,
+-- because a preset or cfg= token cannot put false into a number constant
+-- (init.lua _cfg_set refuses a type change). Off (MAST, KEEL) = the whole
+-- travel at 0.6, as before.
+M.TAKE_COVER_PATH_DANGER = true    -- 2026-12-09
+M.TAKE_COVER_PATH_DANGER_W = 0.05  -- 2026-12-09 Andrew
+-- TAKE_COVER_OUT_OF_RANGE (2026-12-09, Andrew via coordinator, HELM): a
+-- take_cover tile inside any enemy (hostile or neutral, alive) pill's
+-- range (PILL_RANGE_MAP, 9 squares) never wins over a tile outside every
+-- pill's range, and the sticky pick does not hold such a tile when the scan
+-- found an out-of-range one. No out-of-range tile = the old ranking.
+-- Why: with TAKE_COVER_PATH_DANGER_W alone, take_cover_safer_pick (ROOST)
+-- picked (126,128) beside #9 at t=97 (margin +7.9, path_danger 342) and
+-- held it to t=247; out of #9's range at f+401 (limit 300). Off (MAST,
+-- KEEL) = the old ranking. No new numbers.
+M.TAKE_COVER_OUT_OF_RANGE = true  -- 2026-12-09
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -10394,6 +10421,10 @@ M.PRESETS = {
     QUICK_REPAIR_SHELL_TILE_EXIT = false,
     -- 2026-12-09: the old take_cover bids (TAKE_COVER_NEED_SAFER_PICK comment).
     TAKE_COVER_NEED_SAFER_PICK = false,
+    -- 2026-12-09: the whole travel at 0.6 (TAKE_COVER_PATH_DANGER_W comment).
+    TAKE_COVER_PATH_DANGER = false,
+    -- 2026-12-09: the old ranking (TAKE_COVER_OUT_OF_RANGE comment).
+    TAKE_COVER_OUT_OF_RANGE = false,
     -- 2026-12-08 (Andrew): Manhattan repair-dead distance
     -- (REPAIR_DEAD_COST_EUCLID comment).
     REPAIR_DEAD_COST_EUCLID = false,
@@ -11782,6 +11813,12 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-09): 2.2.1 bid the take_cover floor for a
   -- pick that was not safer (TAKE_COVER_NEED_SAFER_PICK comment).
   TAKE_COVER_NEED_SAFER_PICK        = false,
+  -- Added after 2.2.1 (2026-12-09, Andrew): 2.2.1 priced the danger on the
+  -- way at 0.6 (TAKE_COVER_PATH_DANGER_W comment).
+  TAKE_COVER_PATH_DANGER            = false,
+  -- Added after 2.2.1 (2026-12-09): 2.2.1 let a tile in a pill's range win
+  -- (TAKE_COVER_OUT_OF_RANGE comment).
+  TAKE_COVER_OUT_OF_RANGE           = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 priced a dead pill's
   -- repair on Manhattan distance (REPAIR_DEAD_COST_EUCLID comment).
   REPAIR_DEAD_COST_EUCLID           = false,
