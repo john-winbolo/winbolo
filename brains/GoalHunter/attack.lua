@@ -924,7 +924,7 @@ function M.gpb_base(state, world, info, now, fx, fy, tx, ty, need_sh)
         end
       end
       if not r then
-        local c = cpf.smart_cost_dij_only(cpf.KIND_NORMAL, b.mx, b.my, info.inboat and true or false)
+        local c = cpf.smart_cost_dij_only(cpf.KIND_NORMAL, b.mx, b.my, (info.inboat and 1) or 0)
         if not c or c >= 1e29 then r = "base_path" end
       end
       if r then
