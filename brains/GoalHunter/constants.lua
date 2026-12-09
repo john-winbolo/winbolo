@@ -1396,6 +1396,21 @@ M.PT2_FAVOR_BLOCKER_PLACE = true
 -- 2+ tanks (attack.lua blitz_2plus, pt2_attack.is_blitz2). Any other take
 -- runs as with this knob off.
 M.PT2_STANDOFF_FIRST_BLOCKER = true  -- Andrew 2026-12-08
+-- BLITZ_COMMANDER_JOIN_BLOCKER (Andrew 2026-12-08, HELM): a blitz
+-- commander plans its standoff as a solo take, so its plan had no blocker
+-- search (PT2_STANDOFF_FIRST_BLOCKER above runs on 2+ tank takes only).
+-- Andrew: the commander does not replan its standoff when the first
+-- soldier joins, "but it can nudge the same amount as soldiers do to get a
+-- better blocker if it wants". On: once per blitz, when the take becomes
+-- 2+ tanks while the commander is in approach or blitz_wait before GO,
+-- only the blocker search (pilltake_v2.sfb) at its standoff now, up to 2
+-- degrees each side on the same ring, with its carried pills. Found = that
+-- point and its pill-drop plan (a moved point passes the moved-spot test
+-- first); none = the standoff and plan stay. Needs
+-- PT2_STANDOFF_FIRST_BLOCKER. attack.lua M.blitz_cmdr_join_blocker,
+-- pt2_attack.cmdr_join_search. Log: PT2_SFB why=commander_join.
+-- Off (MAST, KEEL) = the commander keeps its solo plan.
+M.BLITZ_COMMANDER_JOIN_BLOCKER = true  -- Andrew 2026-12-08
 -- PT2_TIE_TANK_ANGLE (Andrew 2026-12-08, HELM): "All standoff points are
 -- considered, but a scoring should pick the one closest to the tank's
 -- current angle, all things being equal." Two points of the same safe and
@@ -10345,6 +10360,9 @@ M.PRESETS = {
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
+    -- 2026-12-08 (Andrew): the commander keeps its solo plan when a
+    -- soldier joins (BLITZ_COMMANDER_JOIN_BLOCKER comment).
+    BLITZ_COMMANDER_JOIN_BLOCKER = false,
     -- 2026-12-08 (Andrew): the ring radius before the tank's angle
     -- (PT2_TIE_TANK_ANGLE comment).
     PT2_TIE_TANK_ANGLE = false,
@@ -11724,6 +11742,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_STANDOFF_FIRST_BLOCKER comment).
   PT2_STANDOFF_FIRST_BLOCKER        = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
+  -- (BLITZ_COMMANDER_JOIN_BLOCKER comment).
+  BLITZ_COMMANDER_JOIN_BLOCKER      = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
   -- (PT2_TIE_TANK_ANGLE comment).
   PT2_TIE_TANK_ANGLE                = false,

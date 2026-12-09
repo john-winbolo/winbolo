@@ -6966,6 +6966,139 @@ function M.blitz_spot_recheck(state, world, info, goal, now)
   return "repick"
 end
 
+-- C.BLITZ_COMMANDER_JOIN_BLOCKER (Andrew Dec 8 2026): a blitz commander
+-- plans its standoff as a solo take, before any soldier commits, so its
+-- plan had no blocker search (PT2_STANDOFF_FIRST_BLOCKER runs only on a
+-- take of 2+ tanks). Andrew: the commander does not plan its standoff
+-- again when the first soldier joins, "but it can nudge the same amount as
+-- soldiers do to get a better blocker if it wants".
+-- So, once per blitz, when the take becomes 2+ tanks (goal._pt2_blitz2)
+-- while the commander drives to its standoff (approach) or waits there
+-- (blitz_wait), before GO: only the blocker search (pt2_attack
+-- .cmdr_join_search), at the standoff now and up to 2 degrees each side on
+-- the same ring, with the carried pills. Found: that point and its plan
+-- with the pill drop are the take's (a moved point first passes the
+-- moved-spot test, M.blitz_moved_spot_unsafe; unsafe = keep). None: the
+-- standoff and plan stay as they are (no new take, no fallback replan).
+-- Returns "none" (not run), "keep" or "adopt".
+local CJ_SUBS = { approach = true, blitz_wait = true }
+function M.blitz_cmdr_join_blocker(state, world, info, goal, now)
+  if not (C.BLITZ_COMMANDER_JOIN_BLOCKER and C.PT2_STANDOFF_FIRST_BLOCKER
+          and C.PILLTAKE_V2_EVALUATOR) then return "none" end
+  if not (goal and goal.kind == "attack_pill" and goal._blitz and goal._blitz_cmdr) then return "none" end
+  if goal._blitz_solo or goal._blitz_committed or not CJ_SUBS[goal.substate] then return "none" end
+  if not goal._pt2_blitz2 then return "none" end
+  if goal._cj_sfb_done ~= nil and goal._cj_sfb_done == goal.target_id then return "none" end
+  if not (goal._is_ppt and goal._pt2 and goal._shield_scan and goal._shield_scan.pt2)
+     or goal._shield_scan_pending then return "none" end
+  local pill = world and world.pills and goal.target_id and world.pills[goal.target_id]
+  if not pill then return "none" end
+  -- once per blitz, also when the search below is cut by the tick budget
+  goal._cj_sfb_done = goal.target_id
+  local pn = info and info.player_number
+  local function line(what)
+    if _G._PRINT2_ENABLED then
+      print2(string.format("PT2_SFB t=%d p=%s why=commander_join pill=#%s sub=%s so=(%.2f,%.2f) %s",
+        now, tostring(pn), tostring(goal.target_id), tostring(goal.substate),
+        goal.standoff_fx or -1, goal.standoff_fy or -1, what))
+    end
+  end
+  local _pa = require("pt2_attack")
+  local ok, job, why = pcall(_pa.cmdr_join_search, state, goal, info, world, pill, now)
+  if not ok then
+    local msg = tostring(job)
+    if msg:find("tick_budget_exceeded", 1, true) then error(job, 0) end
+    print("[pt2] commander join blocker search error, plan kept: " .. msg)
+    line("res=error -> keep")
+    return "keep"
+  end
+  if not job then
+    line("res=" .. tostring(why) .. " -> keep")
+    return "keep"
+  end
+  local fin = job.fin
+  local pmx, pmy = pill.mx, pill.my
+  local ofx = goal.standoff_fx or (goal.standoff_mx + 0.5)
+  local ofy = goal.standoff_fy or (goal.standoff_my + 0.5)
+  local moved = math.abs(fin.cx - ofx) > 0.01 or math.abs(fin.cy - ofy) > 0.01
+  -- the moved point gets the same test as the PPT pull and the shield winner
+  if moved and M.blitz_moved_spot_unsafe(state, world, goal, "BLITZ_MOVED_SPOT_UNSAFE",
+       "commander_join", ofx, ofy, fin.cx, fin.cy) then
+    line(string.format("res=ok new=(%.2f,%.2f) unsafe -> keep", fin.cx, fin.cy))
+    return "keep"
+  end
+  -- the trees for the new plan's walls and pill drop: short = keep the plan
+  -- (at the standoff a short take builds nothing at all)
+  local pots = {}
+  for i, q in ipairs(fin.plan or {}) do pots[i] = { pt2_kind = q.kind } end
+  local trees_needed = _pa.plan_trees(pots)
+  if (info.trees or 0) < trees_needed then
+    line(string.format("res=ok trees=%d/%d -> keep", info.trees or 0, trees_needed))
+    return "keep"
+  end
+  -- C.BLOCKER_MIN_LANE_BRAD, as for the shield winner: a narrow lane = keep
+  local off = shield.fire_aim(fin.aim_idx or 1)
+  local awx = bit.lshift(pmx, 8) + math.floor(off[1] * 256)
+  local awy = bit.lshift(pmy, 8) + math.floor(off[2] * 256)
+  local mlb = C.BLOCKER_MIN_LANE_BRAD or 0
+  if mlb > 0 then
+    local lok = M.aim_lane_wide(math.floor(fin.cx * 256 + 0.5), math.floor(fin.cy * 256 + 0.5),
+                                pmx, pmy, world, awx, awy, mlb)
+    if not lok then
+      line(string.format("res=ok new=(%.2f,%.2f) lane narrow -> keep", fin.cx, fin.cy))
+      return "keep"
+    end
+  end
+  local sscan = _pa.cmdr_join_commit(job)
+  if not (sscan and sscan.best) then
+    line("res=ok commit=none -> keep")
+    return "keep"
+  end
+  local w = sscan.best
+  sscan.created_tick = now
+  if sscan.num_pill_blockers == nil then sscan.num_pill_blockers = job.a.npb end
+  goal._shield_scan = sscan
+  line(string.format("res=ok new=(%.2f,%.2f) deg=%.1f moved=%s plan=%d -> adopt",
+    w.cx, w.cy, w.deg or -1, tostring(moved), #(fin.plan or {})))
+  goal.standoff_mx, goal.standoff_my = w.mx, w.my
+  goal.standoff_fx, goal.standoff_fy = w.cx, w.cy
+  goal._chosen_deg = w.deg
+  goal._scan_tick = now
+  goal.aim_mx, goal.aim_my = pmx + off[1], pmy + off[2]
+  goal.aim_wx, goal.aim_wy = awx, awy
+  goal.aim_idx = fin.aim_idx or 1
+  if moved then
+    -- the approach point on the new bearing, or v2's hold point (as the
+    -- shield winner's adopt in plan_position)
+    local dxn, dyn = w.cx - (pmx + 0.5), w.cy - (pmy + 0.5)
+    local dn = math.sqrt(dxn * dxn + dyn * dyn)
+    if dn > 0.01 then
+      goal.approach_fx = w.cx + dxn / dn * C.ATTACK_APPROACH_OFFSET
+      goal.approach_fy = w.cy + dyn / dn * C.ATTACK_APPROACH_OFFSET
+    end
+    if sscan.hold and sscan.hold.safe then
+      goal.approach_fx, goal.approach_fy = sscan.hold.fx, sscan.hold.fy
+    end
+    goal.approach_mx = U.mclamp(math.floor(goal.approach_fx))
+    goal.approach_my = U.mclamp(math.floor(goal.approach_fy))
+    if C.BLITZ_BLOCKER_PILL then
+      require("blitz_blocker").on_replan(goal, now)
+    end
+  end
+  -- parked at the old plan: back to approach, so the arrival builds the new
+  -- plan (its pill drop); the wait/ready handshake starts again
+  if goal.substate == "blitz_wait" then
+    goal.substate = "approach"
+    goal._blitz_ready_since       = nil
+    goal._blitz_wait_since        = nil
+    goal._blitz_wait_entry        = nil
+    goal._blitz_follow_logged     = nil
+    state.squad_blitz_in_position = nil
+    state.squad_blitz_aimed       = nil
+  end
+  return "adopt"
+end
+
 function M.blitz_negotiate(state, world, info, now)
   local cmdr = state.squad_negotiate_cmdr
   if not cmdr or state.squad_blitz_accepted then
@@ -7754,6 +7887,10 @@ local function update_attack_substate_body(goal, state, world, info)
   if C.BLITZ_SPOT_RECHECK and M.blitz_spot_recheck(state, world, info, goal, now) == "leave" then
     return
   end
+  -- C.BLITZ_COMMANDER_JOIN_BLOCKER (Andrew Dec 8 2026): the first soldier
+  -- joined: the commander's blocker search at its standoff, once
+  -- (M.blitz_cmdr_join_blocker).
+  if C.BLITZ_COMMANDER_JOIN_BLOCKER then M.blitz_cmdr_join_blocker(state, world, info, goal, now) end
 
   -- BLITZ-ONLY GATE ("blitzonly" flag / C.BLITZ_ONLY_PILL_ATTACKS, see
   -- squad.blitz_only). A take may sit in the pre-GO substates (the ones a
