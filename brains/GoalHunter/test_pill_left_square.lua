@@ -18,6 +18,11 @@
 --   * an event with bit 0x40 drops the record and never creates one;
 --   * an ally's report from before the record was dropped does not bring the
 --     old square back, and a later one is taken;
+--   * an ally's report of a different square is taken whatever its tick;
+--   * an event with bit 0x40 leaves alone a record an ally has since put on
+--     another square;
+--   * a record on a square an ally reported is kept while that square is in
+--     view and unlisted, until C.PILL_ALLY_VIEW_GRACE thinks have passed;
 --   * the pill is seen again on its new square.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -194,6 +199,79 @@ do
         world.pills[0] and world.pills[0].mx == 70 and world.pills[0].my == 70)
   check("tile index on the new square", W.pill_at(world, 70, 70) ~= nil)
   check("no tile index on the old square", W.pill_at(world, 40, 40) == nil)
+end
+
+print("an ally's report of a different square is taken whatever its tick")
+do
+  local world = seeded()
+  W.update(world, info_view({}, 30, 30), 200)
+  check("pill 0 dropped on tick 200", world.pills[0] == nil)
+  W.sync_ally_world(world, {
+    { kind = "p", id = 0, cls = "h", tick = 150, mx = 90, my = 95, hp = 15, intank = 0, from = 2 },
+  }, 201, 0)
+  check("report from tick 150 of another square taken",
+        world.pills[0] and world.pills[0].mx == 90 and world.pills[0].my == 95)
+  check("tile index on the reported square", W.pill_at(world, 90, 95) ~= nil)
+end
+
+print("an event about the old square leaves an ally's newer square alone")
+do
+  local world = seeded()
+  W.sync_ally_world(world, {
+    { kind = "p", id = 0, cls = "h", tick = 50, mx = 70, my = 70, hp = 15, intank = 0, from = 2 },
+  }, 51, 0)
+  check("record moved to the ally's square",
+        world.pills[0] and world.pills[0].mx == 70 and world.pills[0].my == 70)
+  -- The pill is hit out of view: the server sends the square this bot was
+  -- last given, (40,40), with the bit that says the pill has left it.
+  pill_event(world, 60, 0, 40, 40, PILL_POS_LEFT, 14)
+  check("record still on the ally's square",
+        world.pills[0] and world.pills[0].mx == 70 and world.pills[0].my == 70)
+  check("tile index still on the ally's square", W.pill_at(world, 70, 70) ~= nil)
+  check("no tile index on the old square", W.pill_at(world, 40, 40) == nil)
+  -- The same event about the square the record is on drops it.
+  pill_event(world, 61, 0, 70, 70, PILL_POS_LEFT, 14)
+  check("an event about the record's own square drops it", world.pills[0] == nil, world.pills[0])
+end
+
+print("a square an ally reported is given time to be listed")
+do
+  local grace = require("constants").PILL_ALLY_VIEW_GRACE
+  local world = new_world()
+  W.update(world, info_no_view({}), 9)
+  W.sync_ally_world(world, {
+    { kind = "p", id = 0, cls = "h", tick = 10, mx = 40, my = 40, hp = 15, intank = 0, from = 2 },
+  }, 11, 0)
+  -- In view from tick 12 and not listed: the bot's own game state has not
+  -- been sent the square yet.
+  W.update(world, info_view({}, 30, 30), 12)
+  check("kept on the first think in view", world.pills[0] ~= nil)
+  W.update(world, info_view({}, 30, 30), 12 + grace - 1)
+  check("kept one think short of the wait", world.pills[0] ~= nil)
+  W.update(world, info_view({}, 30, 30), 12 + grace)
+  check("dropped when the wait is over", world.pills[0] == nil, world.pills[0])
+
+  -- The wait starts again when the square leaves the view.
+  world = new_world()
+  W.sync_ally_world(world, {
+    { kind = "p", id = 0, cls = "h", tick = 10, mx = 40, my = 40, hp = 15, intank = 0, from = 2 },
+  }, 11, 0)
+  W.update(world, info_view({}, 30, 30), 12)
+  W.update(world, info_view({}, 100, 100), 20)
+  W.update(world, info_view({}, 30, 30), 12 + grace)
+  check("kept when the square left the view in between", world.pills[0] ~= nil)
+
+  -- Listed inside the wait: the record becomes a first-hand one, and is
+  -- dropped on the first think it is missing after that.
+  world = new_world()
+  W.sync_ally_world(world, {
+    { kind = "p", id = 0, cls = "h", tick = 10, mx = 40, my = 40, hp = 15, intank = 0, from = 2 },
+  }, 11, 0)
+  W.update(world, info_view({}, 30, 30), 12)
+  W.update(world, info_view({ obj(OBJECT_PILLBOX, 0, 40, 40, 15) }, 30, 30), 13)
+  check("kept once listed", world.pills[0] ~= nil)
+  W.update(world, info_view({}, 30, 30), 14)
+  check("dropped the think after it stops being listed", world.pills[0] == nil, world.pills[0])
 end
 
 print("the pill is seen again on its new square")

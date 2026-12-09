@@ -187,21 +187,31 @@ end
 -- at the start of a game, and it gets a record again when the bot or an ally
 -- next sees it.
 --
--- The tick is kept so an ally's older report of the old square is not taken
--- up again (sync_ally_world).
-local function forget_pill(world, id, tick, why)
+-- The square the pill left and the tick are kept, so an ally's older report
+-- of that same square is not taken up again (sync_ally_world).  A report of
+-- any other square is news and is taken whatever its tick.
+local function forget_pill(world, id, tick, mx, my, why)
   pill_unindex(world, id)
   world.pills[id] = nil
-  world._pill_left_tick = world._pill_left_tick or {}
-  world._pill_left_tick[id] = tick
+  world._pill_left = world._pill_left or {}
+  world._pill_left[id] = { tick = tick, mx = mx, my = my }
   print2(string.format("WORLD_FORGOT t=%d pill#%d %s", tick or 0, id, why))
 end
 
 -- Drop every pill record whose square the bot can see this think and which
--- the engine did not list.  The engine lists every pill on the map inside the
--- view (pillsGetBrainPillsInRect), so a pill missing from a square in view is
--- not on that square.  This catches a pill lifted while the bot was looking
--- elsewhere, for which no event ever reached it.
+-- the engine did not list.  The engine lists every pill whose square, as the
+-- bot's own game state holds it, is inside the view (pillsGetBrainPillsInRect).
+-- A record made from the bot's own sightings and events holds that same
+-- square, so one missing from a square in view is not on that square.  This
+-- catches a pill lifted while the bot was looking elsewhere, for which no
+-- event ever reached it.
+--
+-- A record whose square came from an ally's report (_kw_ally) can be ahead of
+-- the bot's own game state: the ally has seen the pill on its new square and
+-- the bot's game state still holds the old one until the server next sends it
+-- the pills in its view.  Such a record is dropped only after its square has
+-- been in view and unlisted for C.PILL_ALLY_VIEW_GRACE thinks running, which
+-- is longer than the wait for that send.
 --
 -- Only the tank's own view is used, and one column and one row less than the
 -- engine scans, so this can only ever claim to see less than the engine does:
@@ -216,12 +226,23 @@ local function forget_pills_missing_from_view(world, info, tick)
   if not (l and t and w and h) or w < 1 or h < 1 then return end
   local r, b = l + w - 1, t + h - 1
   if l < 0 or t < 0 or r > 255 or b > 255 then return end
+  local grace = C.PILL_ALLY_VIEW_GRACE or 150
   for id, p in pairs(world.pills) do
     if p._obj_tick ~= tick
-       and not (p.in_tank or p.carrier or p._synth_carry)
-       and p.mx >= l and p.mx <= r and p.my >= t and p.my <= b then
-      forget_pill(world, id, tick, string.format(
-        "not on (%d,%d), which is in view", p.mx, p.my))
+       and not (p.in_tank or p.carrier or p._synth_carry) then
+      if not (p.mx >= l and p.mx <= r and p.my >= t and p.my <= b) then
+        p._view_miss_tick = nil
+      elseif p._kw_ally then
+        p._view_miss_tick = p._view_miss_tick or tick
+        if tick - p._view_miss_tick >= grace then
+          forget_pill(world, id, tick, p.mx, p.my, string.format(
+            "not on (%d,%d), an ally's square in view for %d thinks",
+            p.mx, p.my, grace))
+        end
+      else
+        forget_pill(world, id, tick, p.mx, p.my, string.format(
+          "not on (%d,%d), which is in view", p.mx, p.my))
+      end
     end
   end
 end
@@ -491,6 +512,7 @@ function M.update(world, info, tick)
       pill_reindex(world, obj.idnum, p)
       -- Listed by the engine this think; see forget_pills_missing_from_view.
       p._obj_tick = tick
+      p._view_miss_tick = nil
     end
   end
   forget_pills_missing_from_view(world, info, tick)
@@ -554,12 +576,20 @@ function M.process_events(world, info, state)
       -- A pill that is off the map gets no record here; M.update drops any
       -- record it still has.
       if idx and not id_on_map(world._pills_on_map, idx) then idx = nil end
-      -- A pill that has left the square sent with it gets no record either,
-      -- and loses the one it has: the square is the only one this event
-      -- carries, and taking it as a sighting would put the pill back where it
-      -- no longer is. See forget_pill.
+      -- A pill that has left the square sent with it gets no record either:
+      -- the square is the only one this event carries, and taking it as a
+      -- sighting would put the pill back where it no longer is. A record on
+      -- that square, or one that still has the pill carried, is dropped (see
+      -- forget_pill). A record on any other square is one an ally reported
+      -- after the pill moved; the event says nothing about that square, so the
+      -- record is left as it is.
       if idx and bit.band(d[5] or 0, 0x40) ~= 0 then
-        forget_pill(world, idx, tick, "reported as having left its square")
+        local held = world.pills[idx]
+        if held == nil or held.in_tank
+           or (held.mx == d[2] and held.my == d[3]) then
+          forget_pill(world, idx, tick, d[2], d[3],
+                      "reported as having left its square")
+        end
         idx = nil
       end
       if idx then
@@ -780,7 +810,7 @@ function M.reset(world)
   world.pill_at = {}
   world.base_at = {}
   world._pill_ikey = {}
-  world._pill_left_tick = nil
+  world._pill_left = nil
 end
 
 -- Lookup: return the pill entry at (mx, my) with health > 0, or nil.
@@ -1031,6 +1061,7 @@ function M.sync_ally_world(world, recs, now, my_pn)
       elseif r.kind == "p" then
         local intank = (r.intank == 1 or r.intank == "1")
         local p = world.pills[r.id]
+        local left = world._pill_left and world._pill_left[r.id]
         if p and p.in_tank and my_pn and p.owner_player == my_pn then
           -- We are PERSONALLY carrying this pill (first-hand, engine-confirmed via
           -- info.carried_pills). An ally's relayed KW can't know our own tank's
@@ -1040,12 +1071,13 @@ function M.sync_ally_world(world, recs, now, my_pn)
           -- pill, so our carry= broadcast dropped it and the whole team lost track
           -- of a pill we were still holding. Never let KW override own-carried.
           print2(string.format("KW_MERGE t=%d p%d SKIP own-carried (in_tank owner=self) from p%s", now, r.id, tostring(from)))
-        elseif not intank and world._pill_left_tick
-               and r.tick <= (world._pill_left_tick[r.id] or -1) then
-          -- We dropped this pill's record because it was no longer on its
-          -- square (forget_pill). A report of it on the map from that tick or
-          -- before is the ally's memory of the same old square.
-          print2(string.format("KW_MERGE t=%d p%d SKIP in@%d <= forgotten@%d from p%s", now, r.id, r.tick, world._pill_left_tick[r.id], tostring(from)))
+        elseif not intank and left and r.tick <= left.tick
+               and r.mx == left.mx and r.my == left.my then
+          -- We dropped this pill's record because it was no longer on this
+          -- square (forget_pill). A report of it there from that tick or
+          -- before is the ally's memory of the same old square. A report of
+          -- another square falls through and is taken.
+          print2(string.format("KW_MERGE t=%d p%d SKIP in@%d <= forgotten@%d on (%d,%d) from p%s", now, r.id, r.tick, left.tick, left.mx, left.my, tostring(from)))
         elseif p == nil then
           -- Use the ally's shared health (KW now carries it). Fallback to a
           -- class guess only if an older record somehow lacks it.
@@ -1061,6 +1093,7 @@ function M.sync_ally_world(world, recs, now, my_pn)
           local oc = KW_CLS_CHAR[p.owner] or "?"
           if p.mx ~= r.mx or p.my ~= r.my then
             p.mx, p.my = r.mx, r.my
+            p._view_miss_tick = nil   -- a new square starts its own wait (forget_pills_missing_from_view)
           end
           print2(string.format("KW_MERGE t=%d p%d ADOPT %s@%d->%s%s@%d from p%s", now, r.id, oc, p.last_seen or -1, r.cls, intank and "T" or "", r.tick, tostring(from)))
           p.owner, p.in_tank, p.last_seen, p._kw_ally = owner, intank, r.tick, now
