@@ -15903,23 +15903,12 @@ function M.step_eval_queue(state, world, info)
       -- beat the best pool-6 pill at the double-take price: its last cost
       -- without the discount x PT2_DOUBLE_TAKE_MULT under the best other
       -- pool-6 cost in cost_cache. Our attack_pill target is always looked at.
+      -- PT2_DBL_CAN_WIN_FACTORS (with POOL6_PICK_WITH_FACTORS): both sides x
+      -- their pool-6 pick factors (M.gate_dbl_can_win).
       local _dbl_can_win = true
       if pool_idx == 6 and C.PT2_DOUBLE_TAKE_DISCOUNT and C.PT2_DBL_CAN_WIN then
         local _zt = BRAIN_PROFILE and clock_us()
-        local _cc = state.cost_cache
-        local _prev = _cc and _cc["6:" .. id]
-        local _g = state.goal
-        local _mine = _g and _g.kind == "attack_pill" and _g.target_id == id
-        if _prev and not _mine and (_prev.cost or math.huge) < 1e29 then
-          local _full = _prev.cost / ((_prev._dbl and _prev._dbl.mult) or 1)
-          local _best = math.huge
-          for _, ce in pairs(_cc) do
-            if ce._p == 6 and ce._id ~= id and not ce._reject and (ce.cost or math.huge) < _best then
-              _best = ce.cost
-            end
-          end
-          if _full * (C.PT2_DOUBLE_TAKE_MULT or 0.6) >= _best then _dbl_can_win = false end
-        end
+        _dbl_can_win = M.gate_dbl_can_win(state, world, info, id, obj, now)
         if _zt then M._sqz_add("p6/can_win", clock_us() - _zt) end
       end
       if pool_idx == 6 and C.PT2_DOUBLE_TAKE_DISCOUNT and _dbl_can_win then
@@ -18213,6 +18202,91 @@ function M.neutral_own_ground_mult(pill, inf)
   return 1.0
 end
 
+-- The pool-6 pick factors for one attack_pill row at (mx,my), pill = its
+-- pill record: phase weight, influence scale, neutral-own-ground and the
+-- influence read. Only the factors repick_pool6_with_factors uses are set
+-- (phase weight and influence only with POOL6_PICK_WITH_FACTORS; influence
+-- and neutral-own-ground 1.0 in the opening phase). The pick and the
+-- PT2_DBL_CAN_WIN_FACTORS gate both call this, so both use the same numbers.
+function M.pool6_pick_factors(state, info, mx, my, pill, phase_weights)
+  local with_f = C.POOL6_PICK_WITH_FACTORS
+  local pw, im, nm, inf = 1.0, 1.0, 1.0, 0
+  if with_f then
+    pw = M.phase_weight_at(phase_weights or C.PHASE_WEIGHTS[state.phase],
+                           "attack_pill", mx, my, info)
+  end
+  if state.phase ~= "opening" then
+    local m
+    m, inf = M.influence_mult_at(mx, my)
+    if with_f then im = m end
+    nm = M.neutral_own_ground_mult(pill, inf)
+  end
+  return pw, im, nm, inf
+end
+
+-- PT2_DBL_CAN_WIN gate for pool-6 pill id (obj = its pill record): false
+-- when the pill cannot beat the best other pool-6 row even at the double
+-- take price, so step_eval_queue skips the double-take lookup. Our
+-- attack_pill target is always looked at (true).
+--   old (raw):  full x PT2_DOUBLE_TAKE_MULT >= best other cost -> false
+--   PT2_DBL_CAN_WIN_FACTORS + POOL6_PICK_WITH_FACTORS: the same compare on
+--   the factored costs the pool-6 pick (repick_pool6_with_factors) uses:
+--   this pill x M.pool6_pick_factors now, the other rows x the factor
+--   product the last pick cached (state._p6_pf), else computed now.
+-- full = the pill's last cost_cache cost without the discount.
+function M.gate_dbl_can_win(state, world, info, id, obj, now)
+  local cc = state.cost_cache
+  local prev = cc and cc["6:" .. id]
+  local g = state.goal
+  local mine = g and g.kind == "attack_pill" and g.target_id == id
+  if not prev or mine or (prev.cost or math.huge) >= 1e29 then return true end
+  local full = prev.cost / ((prev._dbl and prev._dbl.mult) or 1)
+  local mult = C.PT2_DOUBLE_TAKE_MULT or 0.6
+  if not (C.PT2_DBL_CAN_WIN_FACTORS and C.POOL6_PICK_WITH_FACTORS) then
+    local best = math.huge
+    for _, ce in pairs(cc) do
+      if ce._p == 6 and ce._id ~= id and not ce._reject and (ce.cost or math.huge) < best then
+        best = ce.cost
+      end
+    end
+    return full * mult < best
+  end
+  -- factored: same "eff = raw x factors when raw > 0" as the pick
+  local phase_weights = C.PHASE_WEIGHTS[state.phase]
+  local pw, im, nm = M.pool6_pick_factors(state, info, obj.mx, obj.my, obj, phase_weights)
+  local f_self = pw * im * nm
+  local mine_eff = full * mult
+  if mine_eff > 0 then mine_eff = mine_eff * f_self end
+  local pf = state._p6_pf
+  local pills = world and world.pills
+  local best, best_id, best_f = math.huge, nil, 1.0
+  for _, ce in pairs(cc) do
+    local c = ce.cost or math.huge
+    if ce._p == 6 and ce._id ~= id and not ce._reject and c < 1e29 then
+      local f = pf and pf[ce._id]
+      if not f then
+        local a, b, d = M.pool6_pick_factors(state, info, ce._mx, ce._my,
+                                             pills and pills[ce._id], phase_weights)
+        f = a * b * d
+      end
+      local eff = (c > 0) and c * f or c
+      if eff < best then best, best_id, best_f = eff, ce._id, f end
+    end
+  end
+  if mine_eff < best then return true end
+  if BRAIN_DEBUG_MODE then
+    local lg = state._dbl_cw_log
+    if not lg then lg = {}; state._dbl_cw_log = lg end
+    local last = lg[id]
+    if not last or now - last >= 250 or now < last then
+      lg[id] = now
+      print2(string.format("PT2_DBL_CAN_WIN_SKIP t=%d pid=%d raw=%.1f pw=%.3f inf=%.2f neu=%.2f f=%.3f factored_x_mult=%.1f (x%.2f) best_pid=%s best_f=%.3f best_factored=%.1f",
+        now, id, full, pw, im, nm, f_self, mine_eff, mult, tostring(best_id), best_f, best))
+    end
+  end
+  return false
+end
+
 -- The attack_base follow-through bonus the CURRENT attack_base goal gives
 -- in the hysteresis commitment. nil = no bonus at all (not attack_base, or
 -- no shells left). Else ATTACK_BASE_COMMITMENT_BONUS, or 0 under
@@ -18296,23 +18370,19 @@ function M.repick_pool6_with_factors(state, info)
   local cache = state.cost_cache
   if not pr or not pr.candidates or not cache or not info then return end
   local phase_weights = C.PHASE_WEIGHTS[state.phase]
-  local opening = (state.phase == "opening")
   local best_eff, best_raw, best_cand = math.huge, nil, nil
   local parts = BRAIN_DEBUG_MODE and {} or nil
+  -- PT2_DBL_CAN_WIN_FACTORS: each row's factor product, by pill id, for the
+  -- double-take gate in step_eval_queue (no second influence read there).
+  local pf_cache = state._p6_pf
+  if not pf_cache then pf_cache = {}; state._p6_pf = pf_cache end
   for _, cand in ipairs(pr.candidates) do
     local ce = cache["6:" .. cand.id]
     local raw = (ce and ce.cost) or cand.cost or math.huge
     if ce and not ce._reject and raw < 1e29 then
-      local pw, im, nm, inf = 1.0, 1.0, 1.0, 0
-      if with_f then
-        pw = M.phase_weight_at(phase_weights, "attack_pill", cand.mx, cand.my, info)
-      end
-      if not opening then
-        local m
-        m, inf = M.influence_mult_at(cand.mx, cand.my)
-        if with_f then im = m end
-        nm = M.neutral_own_ground_mult(cand.obj, inf)
-      end
+      local pw, im, nm, inf = M.pool6_pick_factors(state, info, cand.mx, cand.my,
+                                                   cand.obj, phase_weights)
+      pf_cache[cand.id] = pw * im * nm
       local eff = raw
       if eff > 0 then eff = eff * pw * im * nm end
       if parts then

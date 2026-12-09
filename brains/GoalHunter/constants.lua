@@ -2416,6 +2416,14 @@ M.PT2_DBL_EVENT_FILE = ""
 -- discount: they cannot win at the discount price. false = every pill.
 -- KEEL / MAST: false.
 M.PT2_DBL_CAN_WIN = true
+-- PT2_DBL_CAN_WIN_FACTORS (bug fix Dec 8 2026: gate compares the same
+-- factored costs the pool-6 pick uses): with POOL6_PICK_WITH_FACTORS on,
+-- the PT2_DBL_CAN_WIN gate compares this pill's cost without the discount
+-- x PT2_DOUBLE_TAKE_MULT x its pick factors (phase weight x influence x
+-- neutral own ground) against the best other pool-6 cost x its pick
+-- factors (goals.pool6_pick_factors). false = raw costs, as before.
+-- KEEL / MAST: false.
+M.PT2_DBL_CAN_WIN_FACTORS = true
 -- PT2_DBL_NO_CROSS_INFLUENCE (Dec 5, Andrew's bug report: a double take
 -- 0 and 2 across an influence barrier, Oil Rig Corners shakedown): a pill
 -- take v2 chain may not hold a pill whose square is in enemy influence
@@ -11250,6 +11258,7 @@ M.PRESETS = {
     PT2_DBL_SPLIT = false,
     PT2_DBL_PART_LEAVE_REST = false,
     PT2_DBL_CAN_WIN = false,
+    PT2_DBL_CAN_WIN_FACTORS = false,
     PT2_DBL_NO_CROSS_INFLUENCE = false,
     PT2_LIVE_SHELL = false,
     SHOT_SIM_ENGINE_EXACT = false,
@@ -11819,6 +11828,7 @@ M.PRESETS.mast = {
   PT2_TIER_STRIDE                   = false,  -- 2.2.1 had no pill take v2
   PLACE_R_FLAT                      = false,  -- 2.2.1 place_r: 12 at tier 10, down to 2 at tier 1
   PT2_DBL_CAN_WIN                   = false,  -- 2.2.1 had no pill take v2
+  PT2_DBL_CAN_WIN_FACTORS           = false,  -- 2.2.1 had no pill take v2
   PT2_LIVE_SHELL                    = false,  -- 2.2.1 had no pill take v2
   SHOT_SIM_ENGINE_EXACT             = false,  -- 2.2.1 shot sim: atan2 pill angle, 128 box
   PT2_TANKSHOT_BLOCKERS             = false,  -- 2.2.1 had no pill take v2
