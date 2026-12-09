@@ -28,14 +28,18 @@ BOLO_STATIC_ASSERT(sizeof(kBuiltIn) / sizeof(kBuiltIn[0]) ==
 /* The built-ins with the active skin's entries laid over them, and the skin
    that was read to build it. Pulled by the skin source's serial, as
    map_colours.c pulls its table, and under the same lock, so a skin changed
-   or closed on another thread is never read half way. */
-static Uint32   s_colour[WINDOW_COLOUR_COUNT];
-static uint64_t s_serial;
-static bool     s_haveColours;
+   or closed on another thread is never read half way. The colours are read
+   back without the lock while the active skin has not changed since they
+   were built: s_builtAt is the skin source's change count then, plus one so
+   that zero means not built. */
+static SDL_AtomicU32 s_colour[WINDOW_COLOUR_COUNT];
+static uint64_t      s_serial;
+static bool          s_haveColours;
+static SDL_AtomicInt s_builtAt;
 
 static void colourApply(WindowColour which, int32_t rgb) {
     if (rgb != SKIN_COLOUR_NONE) {
-        s_colour[which] = (Uint32)rgb & 0xffffffu;
+        SDL_SetAtomicU32(&s_colour[which], (Uint32)rgb & 0xffffffu);
     }
 }
 
@@ -66,12 +70,22 @@ SDL_Color windowColour(WindowColour which) {
     int         i;
 
     which = clampWhich(which);
+    /* Called several times a frame: the lock, which a skin being read on
+       another thread can hold for a while, is taken only when the active
+       skin may have changed. */
+    if (SDL_GetAtomicInt(&s_builtAt) == skinActiveChangeCount() + 1) {
+        return colourFrom(SDL_GetAtomicU32(&s_colour[which]));
+    }
     skinSourceLock();
     src    = skinGetActiveSource();
     serial = (src != NULL) ? skinSourceSerial(src) : 0;
 
     if (!s_haveColours || serial != s_serial) {
-        for (i = 0; i < WINDOW_COLOUR_COUNT; i++) s_colour[i] = kBuiltIn[i];
+        /* Not current while it is being rebuilt. */
+        SDL_SetAtomicInt(&s_builtAt, 0);
+        for (i = 0; i < WINDOW_COLOUR_COUNT; i++) {
+            SDL_SetAtomicU32(&s_colour[i], kBuiltIn[i]);
+        }
 
         /* No skin is the built-in assets, and a skin with no ini or no
            [WindowPalette] reads back every entry absent: both keep the
@@ -88,7 +102,9 @@ SDL_Color windowColour(WindowColour which) {
         s_serial      = serial;
         s_haveColours = true;
     }
-    rgb = s_colour[which];
+    /* The count cannot move here: it only moves with the lock held. */
+    SDL_SetAtomicInt(&s_builtAt, skinActiveChangeCount() + 1);
+    rgb = SDL_GetAtomicU32(&s_colour[which]);
     skinSourceUnlock();
     return colourFrom(rgb);
 }
