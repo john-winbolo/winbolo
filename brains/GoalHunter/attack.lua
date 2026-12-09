@@ -6682,7 +6682,7 @@ end
 function M.blitz_unsafe_penalty_mark(state, pid, now)
   if not C.BLITZ_UNSAFE_PENALTY or pid == nil then return end
   state._blitz_unsafe_pen = state._blitz_unsafe_pen or {}
-  state._blitz_unsafe_pen[pid] = now + (C.BLITZ_UNSAFE_PENALTY_TICKS or 2000)
+  state._blitz_unsafe_pen[pid] = now + (C.BLITZ_UNSAFE_PENALTY_TICKS or 1000)
 end
 
 -- "A+B infl 5 pill=7/5.0 tank=-/- in_range=[7/5.0/clear=yes]" for the logs.
@@ -6830,7 +6830,7 @@ function M.blitz_spot_recheck(state, world, info, goal, now)
   local cmdr = goal._blitz_cmdr and true or false
   if not cmdr and not (goal._blitz_started and state.squad_blitz_accepted) then return "none" end
   if not (goal.standoff_mx and goal.standoff_my) then return "none" end
-  if now - (state._bsr_tick or -1e9) < (C.BLITZ_SPOT_RECHECK_TICKS or 50) then return "none" end
+  if now - (state._bsr_tick or -1e9) < (C.BLITZ_SPOT_RECHECK_TICKS or 25) then return "none" end
   state._bsr_tick = now
   local pid = goal.target_id
   local fx = goal.standoff_fx or (goal.standoff_mx + 0.5)

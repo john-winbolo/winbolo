@@ -3238,8 +3238,9 @@ M.BLITZ_SPOT_EXACT_ORIGIN       = true
 -- BLITZ_ARB_PENDING (commander). false = offer the quick spot at once.
 -- MAST and KEEL false.
 M.BLITZ_SPOT_WAIT_FOR_SCAN      = true
--- Longest wait for the scan, in ticks (Andrew Dec 8 2026: 0.3 s). A normal
--- full scan takes 6 ticks (72 angles, 12 per tick).
+-- Longest wait for the scan, in brain ticks (20 ms each): 30 = 0.6 s.
+-- Andrew Dec 8 2026 said 0.3 s (that is 15); value kept at 30 until he
+-- rules. A normal full scan takes 6 ticks (72 angles, 12 per tick).
 M.BLITZ_SPOT_PENDING_MAX_TICKS  = 30
 -- Blitz soldier moves to its scan spot (Andrew Dec 8 2026, same g06 case).
 -- true => a soldier that offered and committed the quick pick_standoff spot
@@ -9594,7 +9595,7 @@ M.BLITZ_STANDOFF_SAFETY_LOS     = true
 --     (BLITZ_SOLDIER_LEAVE_UNSAFE; the pill is held off for PP_BLACKLIST_TICKS).
 -- Log line BLITZ_SPOT_RECHECK.  false = as before.  MAST and KEEL false.
 M.BLITZ_SPOT_RECHECK        = true
-M.BLITZ_SPOT_RECHECK_TICKS  = 50   -- Andrew Dec 8 2026: 50 (0.5 s)
+M.BLITZ_SPOT_RECHECK_TICKS  = 25   -- Andrew Dec 8 2026: 0.5 s = 25 brain ticks
 -- Soldiers test their own standoff too (Andrew Dec 8 2026): the blitz spot
 -- pick (negotiation, the quick pick_standoff spot, the scan reposition)
 -- skips unsafe spots; no safe spot => the soldier leaves the blitz
@@ -9610,7 +9611,7 @@ M.BLITZ_SOLDIER_SPOT_SAFETY = true
 -- MAST and KEEL false.
 M.BLITZ_UNSAFE_PENALTY       = true
 M.BLITZ_UNSAFE_PENALTY_MULT  = 2      -- Andrew Dec 8 2026: 2x for 20 s
-M.BLITZ_UNSAFE_PENALTY_TICKS = 2000   -- Andrew Dec 8 2026: 2x for 20 s
+M.BLITZ_UNSAFE_PENALTY_TICKS = 1000   -- Andrew Dec 8 2026: 20 s = 1000 brain ticks
 -- 2026-10-14 (Andrew, PR #510 review item 3): THE STANDOFF IS NEVER ON AN
 -- ALLY.  Every standoff pick (pill takes: pick_standoff, the blitz spot pick,
 -- plan_position; tank attacks: evaluate_tank_standoff), decoy or not:
@@ -10226,6 +10227,9 @@ M.PRESETS = {
     BLITZ_SOLDIER_SPOT_SAFETY = false,
     BLITZ_STANDOFF_SAFETY_LOS = false,
     BLITZ_UNSAFE_PENALTY = false,
+    -- 2026-12-08: blitz standoffs stay 2 tiles apart, as before the 1.5
+    -- change (SQUAD_BLITZ_CLASH_TILES comment).
+    SQUAD_BLITZ_CLASH_TILES = 2,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,
