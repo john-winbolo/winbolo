@@ -134,8 +134,9 @@ typedef struct Scene3dGpuFrame {
                            only in a finished frame that does not turn
                            clouds off (SCENE3D_FRAME_NO_CLOUDS, low
                            quality). scene3dCameraClouds and
-                           scene3dCameraCloudLevel and
-                           scene3dCameraCloudSize give these for a camera */
+                           scene3dCameraCloudLevel give these for a camera,
+                           and scene3dCameraCloudSize the one size every
+                           camera has */
   float cloudLevel;     /* the height of their sheet */
   float cloudSize;      /* how wide a cloud is, in squares; 0 is 16 */
   float cloudsOverhead; /* how thick the same clouds are seen from below,

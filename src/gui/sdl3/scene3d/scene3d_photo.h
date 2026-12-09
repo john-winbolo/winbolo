@@ -71,9 +71,10 @@ typedef enum {
   SCENE3D_PHOTO_FULL      /* that, with the game paused and the camera free */
 } Scene3dPhotoKind;
 
-/* What photo mode is in a game other players share. SCENE3D_PHOTO_NONE
- * offers none there; SCENE3D_PHOTO_FULL is not allowed, as the game cannot be
- * paused for them. */
+/* What photo mode is in a game other players share, handed out as it is
+ * by scene3dPhotoKindFor. It must not be SCENE3D_PHOTO_FULL, as the game
+ * cannot be paused for them, and nothing changes it if it is; nor
+ * SCENE3D_PHOTO_NONE, which would come with no reason given. */
 #define SCENE3D_PHOTO_IN_NETWORK_GAME SCENE3D_PHOTO_STILL
 
 /* Why it is not offered, for the one line that says so. */
@@ -82,7 +83,10 @@ typedef enum {
   SCENE3D_PHOTO_WHY_NO_GAME,   /* no game is under way */
   SCENE3D_PHOTO_WHY_NO_3D,     /* the 3D view does not have the picture */
   SCENE3D_PHOTO_WHY_NO_TANK,   /* the player has no tank on the map */
-  SCENE3D_PHOTO_WHY_NETWORK    /* a network game, with none offered there */
+  SCENE3D_PHOTO_WHY_NETWORK    /* a network game, with none offered there:
+                                  not given while
+                                  SCENE3D_PHOTO_IN_NETWORK_GAME offers the
+                                  still kind */
 } Scene3dPhotoWhy;
 
 typedef struct Scene3dPhotoPlace {
