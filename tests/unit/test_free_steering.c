@@ -509,11 +509,12 @@ int run_free_steering_reaches_client(void) {
     CTRL_SIM_RULES_ALL_FIELDS(FS_FILL)
 #undef FS_FILL
     UT_ASSERT(enc(&evt, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    /* The last rule in the tail, so the whole tail goes. */
-    UT_ASSERT_MSG(len == CTRL_SIM_RULES_EXT4_BODY_LEN,
+    /* The tail stops at it: the three ground height bytes, after it, are
+       left off. */
+    UT_ASSERT_MSG(len == CTRL_SIM_RULES_EXT4_BODY_LEN - 3,
                   "a rules event with tank_free_steering on is %lu bytes, "
-                  "not the whole %lu", (unsigned long) len,
-                  (unsigned long) CTRL_SIM_RULES_EXT4_BODY_LEN);
+                  "not %lu", (unsigned long) len,
+                  (unsigned long) (CTRL_SIM_RULES_EXT4_BODY_LEN - 3));
     UT_ASSERT(dec(buf, len, &back));
     UT_ASSERT(back.u.simRules.tank_free_steering == 1);
     UT_ASSERT(back.u.simRules.height_sight == 0);

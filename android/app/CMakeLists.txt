@@ -15,6 +15,7 @@ set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size
 set(PROJ_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 include(${PROJ_ROOT}/cmake/bolo_lib.cmake)
+include(${PROJ_ROOT}/cmake/bolo_heights.cmake)
 include(${PROJ_ROOT}/cmake/bolo_luajit.cmake)
 
 # ---------------------------------------------------------------------------

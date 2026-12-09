@@ -732,15 +732,28 @@ typedef struct LobbyScriptEntry {
 #define CTRL_SIM_RULES_EXT3_U8_FIELDS(F) F(lgm_blast_shape)
 #define CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC 2
 /* The fourth list, after lgm_blast_shape on the wire: classic at zero
- * again. The client predicts its own tank, and height_slope_speed and
- * height_step_block change where a tank may drive and how fast, so the
- * client has to hold the server's values. height_sight is read only by the
- * client: it is the client that works out which squares its player can
- * see. tank_free_steering changes which way a tank drives, so the client
- * predicts its own tank with it too. */
+ * again, and in the order of the rule list. tank_free_steering changes
+ * which way a tank drives, and the client predicts its own tank, so the
+ * client has to hold the server's value. height_slope_speed and
+ * height_step_block change where a tank may drive and how fast, so it holds
+ * those too. height_sight is read only by the client: it is the client that
+ * works out which squares its player can see. */
+#define CTRL_SIM_RULES_HEIGHT_U8_FIELDS(F)                                   \
+    F(height_slope_speed) F(height_step_block) F(height_sight)
 #define CTRL_SIM_RULES_EXT4_U8_FIELDS(F)                                     \
-    F(height_slope_speed) F(height_step_block) F(height_sight)               \
-    F(tank_free_steering)
+    F(tank_free_steering)                                                    \
+    CTRL_SIM_RULES_HEIGHT_U8_FIELDS(F)
+/* The three height bytes are the end of the tail, and members of the event,
+ * in every build. A build without WINBOLO_HEIGHTS has no rule behind them:
+ * it leaves them at zero, their classic value, so its tail stops before
+ * them, and it reads past the ones a build with heights sent.
+ * CTRL_SIM_RULES_ALL_FIELDS, which is the rules the event and the rule table
+ * share, leaves them out there. */
+#ifdef WINBOLO_HEIGHTS
+#define CTRL_SIM_RULES_EXT4_RULE_FIELDS(F) CTRL_SIM_RULES_EXT4_U8_FIELDS(F)
+#else
+#define CTRL_SIM_RULES_EXT4_RULE_FIELDS(F) F(tank_free_steering)
+#endif
 
 /* Every carried rule, whatever its width, for the callers that do not care
  * how wide one goes — the check for whether a changed rule is one this
@@ -753,7 +766,7 @@ typedef struct LobbyScriptEntry {
     CTRL_SIM_RULES_EXT_U8_FIELDS(F)                                          \
     CTRL_SIM_RULES_EXT2_U8_FIELDS(F)                                         \
     CTRL_SIM_RULES_EXT3_U8_FIELDS(F)                                         \
-    CTRL_SIM_RULES_EXT4_U8_FIELDS(F)
+    CTRL_SIM_RULES_EXT4_RULE_FIELDS(F)
 
 /* The member each list entry becomes. Integer rules keep the int32_t
  * SimRules declares them as whatever width they travel in, so reading one

@@ -3193,7 +3193,7 @@
  * at the end of the file after that. lgm_blast_shape took 3478. The Log
  * Viewer's strings took 3470, 3471 and 3480 to 3484 since, and the lobby's
  * IPv6 reachability text took 3429, so 3430 to 3469, 3472 to 3477 and 3479
- * are left free. The three height rules and tank_free_steering came after
+ * are left free. tank_free_steering and the three height rules came after
  * those and took 3954 to 3957, the next free numbers at the end, and
  * pill_start_from_map took 4004, the next free one at the end after that. The
  * order of the block is SIM_RULE_LIST's throughout, which is the order that
@@ -3356,12 +3356,19 @@
 #define STR_RULE_DESC_tank_deep_sea_safe         2760
 #define STR_RULE_DESC_tank_hit_sets_off_mines    3042
 #define STR_RULE_DESC_man_dead_pill_terrain_speed 3428
-#define STR_RULE_DESC_height_slope_speed         3954
-#define STR_RULE_DESC_height_step_block          3955
-#define STR_RULE_DESC_height_sight               3956
-#define STR_RULE_DESC_tank_free_steering         3957
 #define STR_RULE_DESC_lgm_blast_shape            3478
 #define STR_RULE_DESC_pill_start_from_map        4004
+#define STR_RULE_DESC_tank_free_steering         3954
+/* The three ground height rules, which only a build with WINBOLO_HEIGHTS
+ * has. Their English text is the row each has in lang.c, under the same
+ * switch. tools/dump_lang_en.py leaves what is under the switch out of
+ * data/lang/en.txt and lang_names.inc, so no language file names them and a
+ * build without the rules is never handed a name it does not know. */
+#ifdef WINBOLO_HEIGHTS
+#define STR_RULE_DESC_height_slope_speed         3955
+#define STR_RULE_DESC_height_step_block          3956
+#define STR_RULE_DESC_height_sight               3957
+#endif
 
 /* Rule range wording */
 

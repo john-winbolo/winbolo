@@ -395,9 +395,9 @@ int run_height_rule_reaches_client(void) {
     CTRL_SIM_RULES_ALL_FIELDS(HR_FILL)
 #undef HR_FILL
     UT_ASSERT(enc(&evt, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    /* The tail stops at the last rule that is not classic: height_sight
-       and tank_free_steering, after these two, are left off. */
-    UT_ASSERT(len == CTRL_SIM_RULES_EXT4_BODY_LEN - 2);
+    /* The tail stops at the last rule that is not classic: height_sight,
+       after these two, is left off. */
+    UT_ASSERT(len == CTRL_SIM_RULES_EXT4_BODY_LEN - 1);
     UT_ASSERT(dec(buf, len, &back));
     UT_ASSERT(back.u.simRules.height_sight == 0);
     UT_ASSERT_MSG(back.u.simRules.height_slope_speed == 10 &&

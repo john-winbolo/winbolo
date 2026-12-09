@@ -5459,6 +5459,15 @@ static const HeroShot kHeroShots[HERO_SHOTS] = {
  * ones or --heights' file, and none (flat ground) without either. False
  * where the file is not a map's heights. */
 static bool shotHeights(const Options *o) {
+#ifndef WINBOLO_HEIGHTS
+  /* The game this build makes never gives the view a map's heights, so the
+   * map scenes here are not given any either. */
+  if (o->hills || o->heights != NULL) {
+    fprintf(stderr, "Scene3dShot: --hills and --heights are not in this "
+                    "build, which has no ground heights\n");
+    return false;
+  }
+#endif
   if (o->hills && o->heights == NULL) {
     /* Rolling ground, level along the river, with a block of high ground
      * north east of the tank to make cliffs. */

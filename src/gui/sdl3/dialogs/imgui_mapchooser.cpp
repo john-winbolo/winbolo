@@ -2960,6 +2960,7 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
     ImGui::BeginChild("##MapPreview", ImVec2(previewPanelW, height),
                       ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
 
+#ifdef WINBOLO_HEIGHTS
     if (state->randomMapSelected && state->genConfig.hills > 0) {
         /* A generated map's name is its generator and seed; the hills it was
            made with go beside it, since two maps of one name differ by them. */
@@ -2967,6 +2968,9 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
     } else {
         ImGui::Text("%s", state->selectedName);
     }
+#else
+    ImGui::Text("%s", state->selectedName);
+#endif
     ImGui::Separator();
 
     /* Interactive preview — same widget as the lobby's inline view.

@@ -26,7 +26,9 @@
 #include "global.h"  /* MAP_MINE_EDGE_*, MINE_START/END/SUBTRACT, terrain constants */
 #include "types.h"   /* struct mapObj/pillsObj/basesObj/startsObj layouts */
 #include "map_colours.h"
+#ifdef WINBOLO_HEIGHTS
 #include "height_shade.h" /* the shading a map with hills is drawn with */
+#endif
 
 #include <string.h>
 #include <stdlib.h>
@@ -63,8 +65,10 @@ void minimapRenderPixels(const MapPreview *view,
     const struct pillsObj  *pb = clientMapPreviewPills(view);
     const struct basesObj  *bs = clientMapPreviewBases(view);
     const struct startsObj *ss = clientMapPreviewStarts(view);
+#ifdef WINBOLO_HEIGHTS
     /* [x][y] in the map, which is the one layout height_shade.h reads. */
     const uint8_t *heights = &mp->height[0][0];
+#endif
 
     for (y = 0; y < MINIMAP_SIZE; y++) {
         for (x = 0; x < MINIMAP_SIZE; x++) {
@@ -94,10 +98,12 @@ void minimapRenderPixels(const MapPreview *view,
             }
             pixels[idx+3] = 255;
 
+#ifdef WINBOLO_HEIGHTS
             /* Hill shading, contours and the foot of a cliff. Leaves a
                square of level ground, and so a whole flat map, as it was. */
             heightShadePixel(heights, 0, x, y, &pixels[idx], &pixels[idx+1],
                              &pixels[idx+2]);
+#endif
 
             /* Darken mined tiles */
             if ((flags & MINIMAP_DARKEN_MINES) && isMined) {

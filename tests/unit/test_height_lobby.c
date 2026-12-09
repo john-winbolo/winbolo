@@ -15,8 +15,9 @@
  *   height_lobby_map_file    - a map file with hills picked in the lobby has
  *     them, and a flat file after it has none.
  *   height_lobby_map_upload  - the same file uploaded by a client over UDP.
- *   height_rules_mod_round   - the shipped Height Rules mod, picked for a
- *     round, turns the three height rules on at its own defaults.
+ *   height_rules_mod_round   - the Height Rules mod (tests/fixtures/mods),
+ *     picked for a round, turns the three height rules on at its own
+ *     defaults.
  */
 
 #include <stdbool.h>
@@ -316,7 +317,7 @@ int run_height_rules_mod_round(void) {
     char                 err[512];
 
     UT_ASSERT_MSG(base != NULL, "SDL cannot say where the executable is");
-    snprintf(dir, sizeof(dir), "%sdata/mods", base);
+    snprintf(dir, sizeof(dir), "%s", WB_MODS_FIXTURE_DIR);
 
     sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island",
                                     gameOpen, false, 0, -1);

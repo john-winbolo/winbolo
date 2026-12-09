@@ -3551,6 +3551,7 @@ int run_man_dead_pill_walk_ticks(void);
 int run_man_dead_pill_walk_across_water(void);
 int run_man_dead_pill_lifted_waits_for_tank(void);
 int run_man_dead_pill_brain_walk(void);
+#ifdef WINBOLO_HEIGHTS
 /* Ground heights: the file chunk, the compressed map, and what a joining
  * client holds (test_map_height.c). */
 int run_map_height_chunk_round_trip(void);
@@ -3595,6 +3596,7 @@ int run_height_sight_flat(void);
 int run_height_sight_ridge(void);
 int run_height_sight_valley(void);
 int run_height_sight_plateau(void);
+#endif /* WINBOLO_HEIGHTS */
 
 /* tank_free_steering: driving along the exact facing (test_free_steering.c). */
 int run_free_steering_classic_drive(void);
@@ -3605,6 +3607,7 @@ int run_free_steering_boat(void);
 int run_free_steering_reaches_client(void);
 int run_free_steering_mod_round(void);
 int run_prediction_free_steering_no_corrections(void);
+#ifdef WINBOLO_HEIGHTS
 /* Ground heights in a recording (test_height_recording.c). */
 int run_height_recording_hilly(void);
 int run_height_recording_flat(void);
@@ -3620,6 +3623,15 @@ int run_mapedit_height_mirror(void);
 int run_mapedit_height_rotate(void);
 int run_mapedit_height_brushes(void);
 int run_mapedit_height_regenerate(void);
+#else
+/* A build without WINBOLO_HEIGHTS and a map, a compressed map and a seed
+ * that have heights, and what the Map Editor's read and save keep
+ * (test_heights_off.c). */
+int run_heights_off_map_reads_flat(void);
+int run_heights_off_wire_reads_flat(void);
+int run_heights_off_seed_reads_flat(void);
+int run_heights_off_editor_keeps_heights(void);
+#endif /* WINBOLO_HEIGHTS */
 /* The map editor's brush stamp, the tools its 3D preview takes clicks for,
  * and the selection and waiting squares it marks (test_mapeditor_brush.c). */
 int run_mapedit_brush_footprint(void);

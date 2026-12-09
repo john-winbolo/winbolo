@@ -533,7 +533,13 @@ static void mapToView(map *mp, int x0, int y0, int x1, int y1) {
         s_map->under[x][y] = under;
         changed = true;
       }
+#ifdef WINBOLO_HEIGHTS
       uint8_t height = (*mp)->height[x][y];
+#else
+      /* The view draws flat ground: heights the editor carries for a map
+         are kept for the file and not shown. */
+      uint8_t height = 0;
+#endif
       if (s_heights[x * MAP_ARRAY_SIZE + y] != height) {
         s_heights[x * MAP_ARRAY_SIZE + y] = height;
         changed = true;
@@ -565,7 +571,11 @@ static void pendingToView(map *mp) {
     s_pendTerrain[p->x][p->y] = p->terrain;
     s_pendObject[p->x][p->y] = p->object;
     s_pendArmour[p->x][p->y] = p->armour;
+#ifdef WINBOLO_HEIGHTS
     s_pendHeight[p->x][p->y] = p->height;
+#else
+    s_pendHeight[p->x][p->y] = 0;
+#endif
   }
   s_subCount = 0;
   s_lookPending = true;

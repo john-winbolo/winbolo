@@ -19,6 +19,7 @@ endif()
 project(winbolo C)
 
 include(${CMAKE_SOURCE_DIR}/cmake/bolo_lib.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/bolo_heights.cmake)
 
 # Enable Objective-C for macOS pinch-to-zoom support (not iOS)
 if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -1071,11 +1072,6 @@ file(GLOB IOS_DATA_MAPS_TUTORIALS
     "${CMAKE_SOURCE_DIR}/data/maps/tutorials/*.map"
     "${CMAKE_SOURCE_DIR}/data/maps/tutorials/*.lua"
 )
-# The maps with ground heights have a folder of their own too, so that no
-# random pick from data/maps, which does not look into folders, plays one.
-file(GLOB IOS_DATA_MAPS_HILLS
-    "${CMAKE_SOURCE_DIR}/data/maps/hills/*.map"
-)
 file(GLOB IOS_DATA_SOUNDS "${CMAKE_SOURCE_DIR}/data/sounds/*.wav")
 file(GLOB IOS_DATA_SVG "${CMAKE_SOURCE_DIR}/data/svg/*.png" "${CMAKE_SOURCE_DIR}/data/svg/*.svg")
 file(GLOB IOS_DATA_UI "${CMAKE_SOURCE_DIR}/data/ui/*.svg")
@@ -1266,7 +1262,6 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     ${IOS_DATA_ROOT_MAPS}
     ${IOS_DATA_MAPS}
     ${IOS_DATA_MAPS_TUTORIALS}
-    ${IOS_DATA_MAPS_HILLS}
     ${IOS_DATA_MODS}
     ${IOS_DATA_FLAGS}
     ${IOS_DATA_FONT}
@@ -1297,9 +1292,6 @@ set_source_files_properties(${IOS_DATA_MAPS} PROPERTIES
 )
 set_source_files_properties(${IOS_DATA_MAPS_TUTORIALS} PROPERTIES
     MACOSX_PACKAGE_LOCATION "data/maps/tutorials"
-)
-set_source_files_properties(${IOS_DATA_MAPS_HILLS} PROPERTIES
-    MACOSX_PACKAGE_LOCATION "data/maps/hills"
 )
 set_source_files_properties(${IOS_DATA_MODS} PROPERTIES
     MACOSX_PACKAGE_LOCATION "data/mods"
@@ -1339,7 +1331,7 @@ set_source_files_properties(${IOS_ASSET_CATALOG} PROPERTIES
 )
 
 # Organize in Xcode sidebar
-source_group("Resources" FILES ${IOS_INFO_PLIST} ${IOS_DATA_BMP} ${IOS_DATA_FONT} ${IOS_DATA_MAPS} ${IOS_DATA_MAPS_TUTORIALS} ${IOS_DATA_MAPS_HILLS} ${IOS_DATA_MODS} ${IOS_DATA_FLAGS} ${IOS_DATA_SOUNDS} ${IOS_DATA_SVG} ${IOS_DATA_UI} ${IOS_DATA_UI_PING})
+source_group("Resources" FILES ${IOS_INFO_PLIST} ${IOS_DATA_BMP} ${IOS_DATA_FONT} ${IOS_DATA_MAPS} ${IOS_DATA_MAPS_TUTORIALS} ${IOS_DATA_MODS} ${IOS_DATA_FLAGS} ${IOS_DATA_SOUNDS} ${IOS_DATA_SVG} ${IOS_DATA_UI} ${IOS_DATA_UI_PING})
 source_group("Brains" FILES ${IOS_BRAIN_SCRIPTS})
 source_group("Bolo Engine" FILES ${IOS_BOLO_SOURCES})
 source_group("Server" FILES ${IOS_SERVER_SOURCES})
@@ -5325,33 +5317,15 @@ set(WINBOLO_UNITTESTS_SOURCES
     # man_dead_pill_terrain_speed: the builder's speed on the square of a
     # dead pillbox.
     tests/unit/test_man_dead_pill_speed.c
-    # Ground heights: the map array, the file chunk, the compressed map and
-    # the readers (test_map_height.c).
-    tests/unit/test_map_height.c
     # status_base_pick: the base whose stock the status panel and the 3D
     # view's stock bars show (test_status_base.c).
     tests/unit/test_status_base.c
-    # height_slope_speed and height_step_block (test_height_rules.c).
-    tests/unit/test_height_rules.c
-    # Heights from the lobby: the seed string and the lobby's map changes.
-    tests/unit/test_height_lobby.c
-    # The shading, contours and cliff marks of src/gui/sdl3/height_shade.h.
-    tests/unit/test_height_shade.c
-    # height_sight: line of sight over the ground.
-    tests/unit/test_height_sight.c
     # tank_free_steering: driving along the exact facing.
     tests/unit/test_free_steering.c
-    # The heights member of a recording, written and read back.
-    tests/unit/test_height_recording.c
-    # The generator's hills: ramps off every hilltop, and symmetry.
-    tests/unit/test_height_mapgen.c
-    # Heights too close to noise to send, and the bytes that tell two maps apart.
-    tests/unit/test_height_limits.c
-    tests/unit/test_height_net.c
-    # Ground heights in the map editor's undo, mirror and rotate. The undo
-    # stack and the symmetry operations are plain C over the map struct, so
-    # they compile in here as they stand.
-    tests/unit/test_mapeditor_height.c
+    # The map editor's undo stack and symmetry operations, plain C over the
+    # map struct, so they compile in here as they stand. The ground heights
+    # cases (test_mapeditor_height.c, with WINBOLO_HEIGHTS) and the case for a
+    # build without them (test_heights_off.c) both use them.
     src/mapeditor/mapeditor_undo.c
     src/mapeditor/mapeditor_symmetry.c
     # The brush stamp, the tools the 3D preview takes clicks for and what it
@@ -5964,6 +5938,39 @@ if(WB_NETDEBUG)
     list(APPEND WINBOLO_UNITTESTS_SOURCES tests/unit/test_netdebug_rig.c)
 endif()
 
+# The ground heights cases build only with WINBOLO_HEIGHTS; a build without
+# it has one file of its own, for what it does with a map that has heights.
+if(WINBOLO_HEIGHTS)
+    list(APPEND WINBOLO_UNITTESTS_SOURCES
+        # Ground heights: the map array, the file chunk, the compressed map
+        # and the readers.
+        tests/unit/test_map_height.c
+        # height_slope_speed and height_step_block.
+        tests/unit/test_height_rules.c
+        # Heights from the lobby: the seed string and the lobby's map changes.
+        tests/unit/test_height_lobby.c
+        # The shading, contours and cliff marks of src/gui/sdl3/height_shade.h.
+        tests/unit/test_height_shade.c
+        # height_sight: line of sight over the ground.
+        tests/unit/test_height_sight.c
+        # The heights member of a recording, written and read back.
+        tests/unit/test_height_recording.c
+        # The generator's hills: ramps off every hilltop, and symmetry.
+        tests/unit/test_height_mapgen.c
+        # Heights too close to noise to send, and the bytes that tell two
+        # maps apart.
+        tests/unit/test_height_limits.c
+        tests/unit/test_height_net.c
+        # Ground heights in the map editor's undo, mirror and rotate.
+        tests/unit/test_mapeditor_height.c
+    )
+else()
+    list(APPEND WINBOLO_UNITTESTS_SOURCES
+        # A map with heights read as flat, and kept whole by the Map Editor.
+        tests/unit/test_heights_off.c
+    )
+endif()
+
 add_executable(WinBoloUnitTests ${WINBOLO_UNITTESTS_SOURCES})
 # struct in6_pktinfo needs _GNU_SOURCE before the forced luajit_compat.h
 # include; see the same setting in src/bolo/CMakeLists.txt.
@@ -6025,6 +6032,9 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     WB_WBV_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/wbv"
     # Committed map fixtures: old copies of shipped maps with bad data.
     WB_MAP_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/maps"
+    # Committed mod fixtures: the Height Rules mod the ground height cases
+    # attach, which is not one of the mods that ship in data/mods.
+    WB_MODS_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/mods"
     # Committed skin fixture directory: the parity test opens
     # <dir>/basic and zips it into the working directory at run time.
     WB_SKINS_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/skins"
@@ -7430,36 +7440,6 @@ set(_unit_test_names
     man_dead_pill_walk_across_water
     man_dead_pill_lifted_waits_for_tank
     man_dead_pill_brain_walk
-    map_height_chunk_round_trip
-    map_height_chunk_beside_scenario
-    map_height_absent_reads_flat
-    map_height_blob_round_trip
-    map_height_local_join
-    map_height_udp_join
-    map_height_mapgen
-    map_height_fixture
-    height_rules_classic_inert
-    height_rule_slope_speed
-    height_rule_step_block
-    height_rule_builder
-    height_rule_pathfinder
-    height_rule_reaches_client
-    height_seed_round_trip
-    height_lobby_random_map
-    height_lobby_map_file
-    height_lobby_map_upload
-    height_rules_mod_round
-    height_map_unsendable_refused
-    height_map_identity
-    height_lobby_file_then_flat_random
-    height_shade_light
-    height_shade_edges
-    height_shade_pixel
-    height_sight_rules
-    height_sight_flat
-    height_sight_ridge
-    height_sight_valley
-    height_sight_plateau
     free_steering_classic_drive
     free_steering_follows_facing
     free_steering_wall_slide
@@ -7468,19 +7448,6 @@ set(_unit_test_names
     free_steering_reaches_client
     free_steering_mod_round
     prediction_free_steering_no_corrections
-    height_round_change_udp
-    height_round_change_udp_lossy
-    height_hill_prediction_udp
-    height_recording_hilly
-    height_recording_flat
-    height_mapgen_no_shut_in
-    height_mapgen_symmetric
-    mapedit_height_undo
-    mapedit_height_flat
-    mapedit_height_mirror
-    mapedit_height_rotate
-    mapedit_height_brushes
-    mapedit_height_regenerate
     mapedit_brush_footprint
     mapedit_brush_3d_tools
     mapedit_view3d_selection
@@ -9566,6 +9533,66 @@ set(_unit_test_names
     scene3d_sky_blackout
     status_base_pick
 )
+# The ground heights cases, which only a build with WINBOLO_HEIGHTS has, and
+# the cases only a build without it has. Both lists are named here whichever
+# the build is, so unit_test_names_match below knows every name test_main.c
+# spells; only the list this build compiles goes to CTest.
+set(_unit_test_names_heights
+    map_height_chunk_round_trip
+    map_height_chunk_beside_scenario
+    map_height_absent_reads_flat
+    map_height_blob_round_trip
+    map_height_local_join
+    map_height_udp_join
+    map_height_mapgen
+    map_height_fixture
+    height_rules_classic_inert
+    height_rule_slope_speed
+    height_rule_step_block
+    height_rule_builder
+    height_rule_pathfinder
+    height_rule_reaches_client
+    height_seed_round_trip
+    height_lobby_random_map
+    height_lobby_map_file
+    height_lobby_map_upload
+    height_rules_mod_round
+    height_map_unsendable_refused
+    height_map_identity
+    height_lobby_file_then_flat_random
+    height_shade_light
+    height_shade_edges
+    height_shade_pixel
+    height_sight_rules
+    height_sight_flat
+    height_sight_ridge
+    height_sight_valley
+    height_sight_plateau
+    height_round_change_udp
+    height_round_change_udp_lossy
+    height_hill_prediction_udp
+    height_recording_hilly
+    height_recording_flat
+    height_mapgen_no_shut_in
+    height_mapgen_symmetric
+    mapedit_height_undo
+    mapedit_height_flat
+    mapedit_height_mirror
+    mapedit_height_rotate
+    mapedit_height_brushes
+    mapedit_height_regenerate
+)
+set(_unit_test_names_no_heights
+    heights_off_map_reads_flat
+    heights_off_wire_reads_flat
+    heights_off_seed_reads_flat
+    heights_off_editor_keeps_heights
+)
+if(WINBOLO_HEIGHTS)
+    list(APPEND _unit_test_names ${_unit_test_names_heights})
+else()
+    list(APPEND _unit_test_names ${_unit_test_names_no_heights})
+endif()
 # wire_corpus_capture is intentionally omitted: it runs a loopback session to
 # regenerate fixtures and is invoked on demand via
 # `WinBoloUnitTests --test wire_corpus_capture`, not under CTest.
@@ -9777,7 +9804,8 @@ endif()
 # unit_test_names_match: every test registered in tests/unit/test_main.c
 # must be in _unit_test_names, so CTest runs it. Left out on purpose: the
 # fixture writers above (test_main.c s_fixtureWriters) and the netdebug_*
-# tests, which the WB_NETDEBUG block further down registers. A test that is
+# tests, which the WB_NETDEBUG block further down registers, and whichever of
+# the two ground heights lists this build does not compile. A test that is
 # missing stops the configure with its name. The match ends at the comma
 # after the name, so a registration wrapped onto two lines is read too.
 set(_unit_test_on_demand
@@ -9797,6 +9825,8 @@ foreach(_line IN LISTS _unit_test_main_lines)
            _unit_test_main_name "${_line}")
     if(NOT _unit_test_main_name IN_LIST _unit_test_names
        AND NOT _unit_test_main_name IN_LIST _unit_test_on_demand
+       AND NOT _unit_test_main_name IN_LIST _unit_test_names_heights
+       AND NOT _unit_test_main_name IN_LIST _unit_test_names_no_heights
        AND NOT _unit_test_main_name MATCHES "^netdebug_")
         list(APPEND _unit_test_missing ${_unit_test_main_name})
     endif()

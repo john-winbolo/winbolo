@@ -1845,6 +1845,7 @@ static const UnitTestEntry s_tests[] = {
     { "man_dead_pill_walk_across_water",         run_man_dead_pill_walk_across_water         },
     { "man_dead_pill_lifted_waits_for_tank",     run_man_dead_pill_lifted_waits_for_tank     },
     { "man_dead_pill_brain_walk",                run_man_dead_pill_brain_walk                },
+#ifdef WINBOLO_HEIGHTS
     { "map_height_chunk_round_trip", run_map_height_chunk_round_trip },
     { "map_height_chunk_beside_scenario", run_map_height_chunk_beside_scenario },
     { "map_height_absent_reads_flat", run_map_height_absent_reads_flat },
@@ -1875,6 +1876,7 @@ static const UnitTestEntry s_tests[] = {
     { "height_sight_ridge", run_height_sight_ridge },
     { "height_sight_valley", run_height_sight_valley },
     { "height_sight_plateau", run_height_sight_plateau },
+#endif
     { "free_steering_classic_drive", run_free_steering_classic_drive },
     { "free_steering_follows_facing", run_free_steering_follows_facing },
     { "free_steering_wall_slide", run_free_steering_wall_slide },
@@ -1883,6 +1885,7 @@ static const UnitTestEntry s_tests[] = {
     { "free_steering_reaches_client", run_free_steering_reaches_client },
     { "free_steering_mod_round", run_free_steering_mod_round },
     { "prediction_free_steering_no_corrections", run_prediction_free_steering_no_corrections },
+#ifdef WINBOLO_HEIGHTS
     { "height_round_change_udp", run_height_round_change_udp },
     { "height_round_change_udp_lossy", run_height_round_change_udp_lossy },
     { "height_hill_prediction_udp", run_height_hill_prediction_udp },
@@ -1896,6 +1899,12 @@ static const UnitTestEntry s_tests[] = {
     { "mapedit_height_rotate", run_mapedit_height_rotate },
     { "mapedit_height_brushes", run_mapedit_height_brushes },
     { "mapedit_height_regenerate", run_mapedit_height_regenerate },
+#else
+    { "heights_off_map_reads_flat", run_heights_off_map_reads_flat },
+    { "heights_off_wire_reads_flat", run_heights_off_wire_reads_flat },
+    { "heights_off_seed_reads_flat", run_heights_off_seed_reads_flat },
+    { "heights_off_editor_keeps_heights", run_heights_off_editor_keeps_heights },
+#endif
     { "mapedit_brush_footprint", run_mapedit_brush_footprint },
     { "mapedit_brush_3d_tools", run_mapedit_brush_3d_tools },
     { "mapedit_view3d_selection", run_mapedit_view3d_selection },

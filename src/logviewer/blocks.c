@@ -227,6 +227,15 @@ static void lv_blocksLoadHeights(unzFile zf) {
   bool   ok = TRUE;
 
   lv_blocksDropHeights();
+#ifndef WINBOLO_HEIGHTS
+  /* This build draws every recording flat: the member is left unread, so
+     lv_blocksGetHeights answers NULL as it does for a flat map. */
+  (void)zf;
+  (void)buf;
+  (void)size;
+  (void)extra;
+  (void)ok;
+#else
   if (zf == NULL) return;
   if (unzLocateFile(zf, LOG_HEIGHTS_MEMBER, 0) != UNZ_OK) return;  /* flat map */
   if (unzOpenCurrentFile(zf) != UNZ_OK) return;
@@ -245,6 +254,7 @@ static void lv_blocksLoadHeights(unzFile zf) {
     return;
   }
   free(buf);
+#endif
 }
 
 const uint8_t *lv_blocksGetHeights(void) {

@@ -4810,6 +4810,10 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
   /* The heights. One compare of 64 KB a fill, and a copy and a scan only on
    * the fill after a map with different heights went in. */
   s->heightStepBlock = clientSimGetHeightStepBlock(cs);
+#ifndef WINBOLO_HEIGHTS
+  /* Every map is flat in this build: there is nothing to compare or copy. */
+  s->hasHeights = false;
+#else
   {
     const uint8_t *live = clientSimGetMapHeights(cs);
 
@@ -4820,6 +4824,7 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
       s->hasHeights = clientSimMapHasHeights(cs);
     }
   }
+#endif
 
   /* The pings, on the clock the drawer ages them against. Sampled here rather
    * than in the render so the ring — written from the network thread — is
@@ -5468,9 +5473,15 @@ BYTE clientSimGetMapHeight(const ClientSim *cs, BYTE x, BYTE y) {
 }
 
 bool clientSimMapHasHeights(const ClientSim *cs) {
+#ifdef WINBOLO_HEIGHTS
   map *mp = clientSimHeightMap(cs);
 
   return mp != NULL && mapHasHeights(mp) == TRUE;
+#else
+  /* Every map is flat in this build. */
+  (void)cs;
+  return false;
+#endif
 }
 
 const uint8_t *clientSimGetMapHeights(const ClientSim *cs) {
@@ -5481,17 +5492,17 @@ const uint8_t *clientSimGetMapHeights(const ClientSim *cs) {
 
 int clientSimGetHeightSlopeSpeed(const ClientSim *cs) {
   if (cs == NULL) return 0;
-  return (int) clientSimGetGameSim((ClientSim *)cs)->rules.height_slope_speed;
+  return (int) SIM_RULES_HEIGHT_SLOPE_SPEED(&clientSimGetGameSim((ClientSim *)cs)->rules);
 }
 
 int clientSimGetHeightStepBlock(const ClientSim *cs) {
   if (cs == NULL) return 0;
-  return (int) clientSimGetGameSim((ClientSim *)cs)->rules.height_step_block;
+  return (int) SIM_RULES_HEIGHT_STEP_BLOCK(&clientSimGetGameSim((ClientSim *)cs)->rules);
 }
 
 bool clientSimGetHeightSight(const ClientSim *cs) {
   if (cs == NULL) return false;
-  return clientSimGetGameSim((ClientSim *)cs)->rules.height_sight != 0;
+  return SIM_RULES_HEIGHT_SIGHT(&clientSimGetGameSim((ClientSim *)cs)->rules) != 0;
 }
 
 bool clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out, size_t cap) {

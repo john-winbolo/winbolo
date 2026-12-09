@@ -269,6 +269,21 @@ bool mapHasHeights(map *value);
 void mapClearHeights(map *value);
 void mapCopyHeights(map *dest, map *src);
 
+#ifndef WINBOLO_HEIGHTS
+/* A build without WINBOLO_HEIGHTS reads every map as flat: mapRead and
+ * mapReadFromMemory step over the height chunk of a map file, the heights of
+ * a map from the network are dropped, and nothing else fills the array, so
+ * every reader above answers for flat ground.
+ *
+ * These two are mapRead and mapReadFromMemory for the Map Editor alone,
+ * which must not lose the heights of a map it opens and saves. They read the
+ * height chunk into the array, where it moves with the terrain as the map is
+ * edited, and mapWrite writes it back. The editor shows and changes none of
+ * it. The game, the server and the viewers never call them. */
+bool mapReadCarryHeights(char *fileName, map *value, pillboxes *pb, bases *bs, starts *ss);
+bool mapReadFromMemoryCarryHeights(const BYTE *data, int len, map *value, pillboxes *pb, bases *bs, starts *ss);
+#endif
+
 /* The most a map with heights may come to as the compressed map a client is
  * sent. It is under the 65,536 bytes a map download carries by enough for
  * the terrain to change during a round - craters, roads, buildings - and
@@ -298,8 +313,15 @@ bool mapHeightsCanBeSent(map *value, pillboxes *pb, bases *bs, starts *ss);
  * mapHeightStepBlocks - whether the step is taller than height_step_block
  *   allows, so that nothing drives or walks across it either way. FALSE
  *   with the rule at 0. */
+#ifdef WINBOLO_HEIGHTS
 int mapHeightSlopePct(struct GameSim *sim, map *value, BYTE fromX, BYTE fromY, BYTE toX, BYTE toY);
 bool mapHeightStepBlocks(struct GameSim *sim, map *value, BYTE fromX, BYTE fromY, BYTE toX, BYTE toY);
+#else
+/* No height rules in this build: every slope is level ground and no step
+ * blocks, which is what both answer with the rules at 0. */
+#define mapHeightSlopePct(sim, value, fromX, fromY, toX, toY) (100)
+#define mapHeightStepBlocks(sim, value, fromX, fromY, toX, toY) (FALSE)
+#endif
 
 /*********************************************************
 *NAME:          mapGetSpeed

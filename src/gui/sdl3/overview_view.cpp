@@ -68,7 +68,9 @@ extern "C" {
 #include "tilenum.h"
 #include "mapview.h"         /* MapViewCtx */
 #include "mapview_overlay.h" /* mapViewDrawOverlay — the whole entity layer */
+#ifdef WINBOLO_HEIGHTS
 #include "height_shade.h"    /* hill shading, contours and cliff edges */
+#endif
 #include "item_labels.h"     /* mapViewPickItemLabels — which numbers are drawn */
 #include "gfx_settings.h"    /* gfxGetFogStyle — the player's fog of war look */
 #include "../ping_kinds.h"   /* pingDisplayAlpha */
@@ -1163,6 +1165,7 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
                                        &left, &top, &right, &bottom)) {
             overviewViewDrawTerrain(r, tiles, sheetScale, &v->cam, w, h, om,
                                     left, top, right, bottom, simple);
+#ifdef WINBOLO_HEIGHTS
             /* The hills, over the ground and under the fog, so remembered
              * ground keeps its shape and is dimmed with the rest. Squares
              * the player has never seen stay black. Nothing on a flat map. */
@@ -1180,6 +1183,7 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
                                     zeroX, zeroY, tilePx, tilePx);
                 }
             }
+#endif
             overviewViewDrawFog(v, r, &v->cam, w, h, om,
                                 left, top, right, bottom);
         }

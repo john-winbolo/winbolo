@@ -23,7 +23,9 @@ and record counts, each record's tick and a damage record's amount — are
 little-endian.
 
 A round played on a map with ground heights also carries `heights.dat`,
-described below.
+described below. Ground heights are a build option (CMake `WINBOLO_HEIGHTS`,
+off by default): a build without it writes no `heights.dat` and plays a
+recording that has one flat.
 
 Files are named `<timestamp>_<mapname>.wbv`, e.g.
 `20260609t015459_DH-Oil_Rig.wbv`.

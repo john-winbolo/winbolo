@@ -63,7 +63,8 @@ static const langid srdDescIds[] = {
  * free one after those, tank_hit_sets_off_mines took the next free one at
  * the end of the file after that, man_dead_pill_terrain_speed took the
  * next free one at the end of the file after that, and lgm_blast_shape took
- * 3478, the three height rules and tank_free_steering took 3954 to 3957
+ * 3478, tank_free_steering took 3954 and the three height rules, which
+ * only a build with WINBOLO_HEIGHTS has, 3955 to 3957
  * at the end of the file after everything else, and pill_start_from_map
  * took 4004, the next free one at the end of the file after that. See the
  * block comment in lang.h. */
@@ -84,7 +85,11 @@ static const langid srdDescIds[] = {
 #define SRD_FIRST_ID8 3478u
 #define SRD_LAST_ID8  3478u
 #define SRD_FIRST_ID9 3954u
+#ifdef WINBOLO_HEIGHTS
 #define SRD_LAST_ID9  3957u
+#else
+#define SRD_LAST_ID9  3954u
+#endif
 #define SRD_FIRST_ID10 4004u
 #define SRD_LAST_ID10  4004u
 

@@ -802,6 +802,7 @@ void sightBuildMask(map *mp, pillboxes *pb, BYTE originX, BYTE originY,
   }
 }
 
+#ifdef WINBOLO_HEIGHTS
 /* What the ground does to one line, from the middle of the eye's square to
  * the middle of another. The walk is the one sightLineReaches makes, so the
  * squares a line crosses are the same squares under both rules.
@@ -895,6 +896,7 @@ static bool sightHeightLine(map *mp, pillboxes *pb, int x0, int y0, int x1,
   }
   return TRUE;
 }
+#endif /* WINBOLO_HEIGHTS */
 
 unsigned sightRulesFor(const struct GameSim *sim, BYTE lineOfSight) {
   unsigned rules = 0;
@@ -902,9 +904,13 @@ unsigned sightRulesFor(const struct GameSim *sim, BYTE lineOfSight) {
   if (lineOfSight != (BYTE)lineOfSightOff) {
     rules |= SIGHT_RULE_WALLS;
   }
+#ifdef WINBOLO_HEIGHTS
   if (sim != NULL && sim->rules.height_sight != 0) {
     rules |= SIGHT_RULE_HEIGHTS;
   }
+#else
+  (void)sim;
+#endif
   return rules;
 }
 
@@ -943,6 +949,7 @@ void sightBuildMaskRules(map *mp, pillboxes *pb, BYTE originX, BYTE originY,
       }
     }
   }
+#ifdef WINBOLO_HEIGHTS
   if ((rules & SIGHT_RULE_HEIGHTS) == 0) {
     return;
   }
@@ -970,4 +977,11 @@ void sightBuildMaskRules(map *mp, pillboxes *pb, BYTE originX, BYTE originY,
       }
     }
   }
+#else
+  /* No ground rule in this build: the mask is what the walls made it. */
+  (void)ox;
+  (void)oy;
+  (void)walls;
+  (void)over;
+#endif
 }

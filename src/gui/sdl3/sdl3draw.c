@@ -53,7 +53,9 @@
 #endif
 #include "cursor.h"
 #include "mapview.h"
+#ifdef WINBOLO_HEIGHTS
 #include "height_shade.h"
+#endif
 #include "mapview_overlay.h"
 #include "item_labels.h"     /* mapViewItemLabelNumber — no number when the lookup finds none */
 #include "newswire_slide.h"
@@ -6148,6 +6150,7 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                            (float)gZoomFactor, gSpritesTex, gSpriteAtlas };
       mapViewDrawTiles(&mvCtx, value, mineView, clientSimGetHiddenView(cs),
                        originX, originY, tileW, tileH, edgeX, edgeY);
+#ifdef WINBOLO_HEIGHTS
       /* Hill shading, contours and cliff edges over the ground. Draws
          nothing on a flat map. */
       {
@@ -6158,6 +6161,7 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                               MAIN_BACK_BUFFER_SIZE_Y, originX, originY, tileW,
                               tileH, edgeX, edgeY);
       }
+#endif
 
       /* Smart pings, on the ground: after the terrain and before every
          sprite pass, so the tanks, shells and builders a ping points at stay

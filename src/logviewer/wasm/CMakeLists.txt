@@ -29,6 +29,7 @@ set(LV_ROOT  "${SRC_ROOT}/logviewer")
 set(DATA_DIR "${REPO_ROOT}/data")
 
 include(${REPO_ROOT}/cmake/bolo_lib.cmake)
+include(${REPO_ROOT}/cmake/bolo_heights.cmake)
 include(${REPO_ROOT}/cmake/bolo_version.cmake)
 
 ###
