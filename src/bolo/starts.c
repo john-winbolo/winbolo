@@ -400,7 +400,7 @@ static bool startsHasWayOff(GameSim *sim, BYTE mx, BYTE my) {
   static const int kDy[4] = { 0, 0, -1, 1 };
   int n; /* Looping variable */
 
-  if (sim->rules.height_step_block == 0) {
+  if (SIM_RULES_HEIGHT_STEP_BLOCK(&sim->rules) == 0) {
     return TRUE;
   }
   for (n = 0; n < 4; n++) {

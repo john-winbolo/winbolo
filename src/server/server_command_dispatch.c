@@ -47,7 +47,8 @@
 #include "transport_udp.h"            /* transportUdpServerGetPlayerName,
                                          transportUdpServerSetBotName,
                                          transportUdpServerKickPlayer,
-                                         transportUdpServerSetVoiceMute */
+                                         transportUdpServerSetVoiceMute,
+                                         transportUdpServerGetClientType */
 #include "../winbolonet/winbolonet_server.h" /* winboloNetIsPlayerParticipant */
 #include "../winbolonet/winbolonet_core.h"   /* winbolonetIsRunning */
 
@@ -782,6 +783,13 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
     case CMD_NAME_CHANGE: {
         const CmdNameChange *p = &cmd->u.nameChange;
         if (winboloNetIsPlayerParticipant((BYTE)senderSlot)) {
+            return CMD_REJECT_BAD_STATE;
+        }
+        /* A web slot's name is the one WinBolo.net gave its join code, guest
+         * or account, verified or not, so it is never the player's to change
+         * here. */
+        if (transportUdpServerGetClientType((BYTE)senderSlot) ==
+            CLIENT_TYPE_WEB) {
             return CMD_REJECT_BAD_STATE;
         }
         char validated[PACKET_MAX_PLAYER_NAME];

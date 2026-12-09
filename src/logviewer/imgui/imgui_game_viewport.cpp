@@ -310,10 +310,15 @@ static int view3d_process_input(ImGuiIO &io) {
         }
         if (s_v3d_dragging &&
             (io.MousePos.x != s_v3d_last.x || io.MousePos.y != s_v3d_last.y)) {
-            float fx, fy, tx, ty;
-            view3d_local(s_v3d_last, &fx, &fy);
-            view3d_local(io.MousePos, &tx, &ty);
-            lv_view3dPan(fx, fy, tx, ty);
+            /* Places outside the view still pan, while the drag runs on past
+               its edge; with no view rectangle there is nothing to pan. */
+            float fx = 0.0f, fy = 0.0f, tx = 0.0f, ty = 0.0f;
+            float rx, ry, rw, rh;
+            if (lv_view3dRect(&rx, &ry, &rw, &rh)) {
+                view3d_local(s_v3d_last, &fx, &fy);
+                view3d_local(io.MousePos, &tx, &ty);
+                lv_view3dPan(fx, fy, tx, ty);
+            }
             s_v3d_last = io.MousePos;
             processed = 1;
         }
@@ -391,8 +396,10 @@ static void view3d_draw_labels(void) {
         if (!l->moved) continue;
         const ImVec2 a((rx + l->lineX0) / scale, (ry + l->lineY0) / scale);
         const ImVec2 b((rx + l->lineX1) / scale, (ry + l->lineY1) / scale);
-        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f);
-        dl->AddLine(a, b, IM_COL32(255, 255, 255, 200), 1.0f);
+        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f,
+                    ImDrawFlags_StrokeLegacy);
+        dl->AddLine(a, b, IM_COL32(255, 255, 255, 200), 1.0f,
+                    ImDrawFlags_StrokeLegacy);
     }
     for (int i = 0; i < count; i++) {
         const Scene3dViewLabel *l = &labels[i];

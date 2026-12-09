@@ -15,8 +15,9 @@
  *   height_lobby_map_file    - a map file with hills picked in the lobby has
  *     them, and a flat file after it has none.
  *   height_lobby_map_upload  - the same file uploaded by a client over UDP.
- *   height_rules_mod_round   - the shipped Height Rules mod, picked for a
- *     round, turns the three height rules on at its own defaults.
+ *   height_rules_mod_round   - the Height Rules mod (tests/fixtures/mods),
+ *     picked for a round, turns the three height rules on at its own
+ *     defaults.
  */
 
 #include <stdbool.h>
@@ -244,6 +245,7 @@ static bool hlClientHasHeights(LoopbackHarness *h, void *user) {
 int run_height_lobby_map_upload(void) {
     LoopbackHarness h;
     char            path[1024];
+    char            mapRoot[1024];
     FILE           *f;
     static uint8_t  bytes[65536];
     size_t          len;
@@ -255,6 +257,12 @@ int run_height_lobby_map_upload(void) {
     len = fread(bytes, 1, sizeof(bytes), f);
     fclose(f);
     UT_ASSERT(len > 0 && len < sizeof(bytes));
+    /* The server writes an uploaded map to a file under its map folder
+     * before it reads it; give it a folder of the test's own, so the test
+     * runs from any working folder and leaves nothing in it. */
+    UT_ASSERT(utScratchPath(mapRoot, sizeof(mapRoot), "maps"));
+    UT_ASSERT_MSG(SDL_CreateDirectory(mapRoot), "%s could not be made",
+                  mapRoot);
 
     UT_ASSERT_MSG(loopbackHarnessStart(&h, "Uploader", true, NULL, 0xB111u),
                   "the loopback harness did not start");
@@ -264,6 +272,8 @@ int run_height_lobby_map_upload(void) {
     }
     threadsWaitForMutex();
     serverSimSetOpenHost(h.sim, true);
+    serverSimInstallMapDirList(h.sim, h.sim->mapDirFiles, h.sim->mapDirCount,
+                               mapRoot);
     threadsReleaseMutex();
 
     if (!transportUdpClientStartLobbyMapUploadFromBytes(&h.cs->transport, bytes,
@@ -307,7 +317,7 @@ int run_height_rules_mod_round(void) {
     char                 err[512];
 
     UT_ASSERT_MSG(base != NULL, "SDL cannot say where the executable is");
-    snprintf(dir, sizeof(dir), "%sdata/mods", base);
+    snprintf(dir, sizeof(dir), "%s", WB_MODS_FIXTURE_DIR);
 
     sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island",
                                     gameOpen, false, 0, -1);

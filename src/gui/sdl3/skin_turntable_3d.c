@@ -355,6 +355,12 @@ static bool viewDraw(TurntableView *tv, int side, float heading) {
   parts.tanks = &s.tanks;
   SDL_Texture *tex = scene3dViewRenderParts(tv->view, &parts, side, side, dt);
   if (tex == NULL) {
+    if (scene3dViewLost(tv->view)) {
+      /* Its GPU device is lost: the view is let go of, and the device is
+         not drawn on again, as one a view could not be made on. */
+      s.failedDevice = sdl3DrawGetGpuDevice();
+      viewDrop(tv);
+    }
     return false;
   }
   SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);

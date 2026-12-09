@@ -117,7 +117,8 @@ bool gpuUsageEngineMatch(const char *name, unsigned long pid, bool haveLuid,
  * or NULL; on Windows it picks the adapter whose memory is read. */
 void gpuUsageWanted(const char *deviceName);
 
-/* The last figures read. False, with nothing set, before the first. */
+/* The last figures read. False, with nothing set, before the first, and
+ * once the reading thread has stopped. */
 bool gpuUsageGet(GpuUsageFigures *out);
 
 /* Stops the reading thread and waits for it: call before SDL_Quit, or when

@@ -900,6 +900,10 @@ void scene3dViewKeepDevice(SDL_GPUDevice *device, bool keep) {
   scene3dGpuKeepShared(device, keep);
 }
 
+bool scene3dViewLost(const Scene3dView *v) {
+  return v != NULL && scene3dGpuLost(v->gpu);
+}
+
 bool scene3dViewDeviceReady(SDL_GPUDevice *device) {
   return scene3dGpuSharedMade(device, VIEW_MSAA);
 }
@@ -1815,9 +1819,11 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   }
   /* And in the effects: the entity builder colours its dust, smoke and
    * marks from it as it builds, and the effects' models are built in it,
-   * so those built so far are built again. */
+   * so those built so far are built again. The list built ahead holds the
+   * effects' colours too, so it is worked out again in the new ones. */
   scene3dEntitiesSetPaletteIn(v->entities, scene3dLookPalette(&v->look));
   viewDropModels(v);
+  v->aheadCount = 0;
   /* And in the skin's trees' colour classes, which are read again. */
   scene3dSkinSetPalette(v->skin, scene3dLookPalette(&v->look));
   /* And the rules its buildings are laid out by. */
@@ -3210,7 +3216,7 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
     frame->cloudsOverhead =
         v->cloudsOverhead ? scene3dCameraCloudsOverhead(cam) : 0.0f;
     frame->cloudLevel = scene3dCameraCloudLevel(cam);
-    frame->cloudSize = scene3dCameraCloudSize(cam, v->zoom);
+    frame->cloudSize = scene3dCameraCloudSize();
     if (v->topDown > 0.0f) {
       float keep = v->topDown < 1.0f ? 1.0f - v->topDown : 0.0f;
       frame->clouds *= keep;
@@ -3411,6 +3417,10 @@ static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
 SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
                                     int width, int height, float dt) {
   if (v == NULL || in == NULL || width < 1 || height < 1) {
+    return NULL;
+  }
+  /* Nothing is built or drawn for a lost device. */
+  if (scene3dGpuLost(v->gpu)) {
     return NULL;
   }
   Uint64 startNs = SDL_GetTicksNS();

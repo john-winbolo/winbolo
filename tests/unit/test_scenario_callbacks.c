@@ -814,7 +814,7 @@ int run_scenario_details_fetch_respawn_loadout(void) {
 static int scFetchModsBody(LoopbackHarness *h, ScenarioHost **slot, bool *up) {
     static const char *const kMods[] = {
         "BaseRestockingRate", "FasterTreeGrowth", "FreeSteering",
-        "HeightRules",        "MacBoloRules",     "PillboxTag",
+        "MacBoloRules",       "PillboxTag",
         "RuleRoulette",       "Virus",
     };
     enum { MODS = (int)(sizeof(kMods) / sizeof(kMods[0])) };

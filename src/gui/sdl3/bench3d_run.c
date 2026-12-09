@@ -42,6 +42,7 @@
 #include "scene3d/scene3d_view.h"
 #include "../lang.h"
 #include "scene3d/scene3d_vram.h"
+#include "../../common/debug_switches.h"
 
 /* Where a run is. */
 #define RUN_IDLE     0
@@ -843,7 +844,7 @@ static void debugFrameShot(void) {
   static bool read = false;
   if (!read) {
     read = true;
-    prefix = SDL_getenv("WINBOLO_DEBUG_BENCH_SHOTS");
+    prefix = debugSwitchGet("WINBOLO_DEBUG_BENCH_SHOTS");
     if (prefix != NULL && prefix[0] == '\0') prefix = NULL;
     const char *comma = prefix != NULL ? SDL_strrchr(prefix, ',') : NULL;
     if (comma != NULL && SDL_atoi(comma + 1) > 0) every = SDL_atoi(comma + 1);

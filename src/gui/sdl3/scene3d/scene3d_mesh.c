@@ -26,6 +26,7 @@
 #include "scene3d_mesh.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,15 +48,28 @@ void scene3dMeshClear(Scene3dMesh *m) {
   m->indexCount = 0;
 }
 
+/* The most vertices or indices a mesh may hold: a room under it doubles
+ * without passing what a uint32_t holds. */
+#define MESH_COUNT_MAX 0x80000000u
+
 bool scene3dMeshReserve(Scene3dMesh *m, uint32_t extraVerts,
                         uint32_t extraIndices) {
-  uint32_t needVerts = m->vertCount + extraVerts;
-  uint32_t needIndices = m->indexCount + extraIndices;
+  uint32_t needVerts, needIndices;
+
+  if (m->vertCount > MESH_COUNT_MAX ||
+      extraVerts > MESH_COUNT_MAX - m->vertCount ||
+      m->indexCount > MESH_COUNT_MAX ||
+      extraIndices > MESH_COUNT_MAX - m->indexCount) {
+    return false;
+  }
+  needVerts = m->vertCount + extraVerts;
+  needIndices = m->indexCount + extraIndices;
 
   if (needVerts > m->vertCap) {
     uint32_t cap = m->vertCap < 64 ? 64 : m->vertCap;
     Scene3dVertex *grown;
     while (cap < needVerts) cap *= 2;
+    if ((double)cap * (double)sizeof(*grown) > (double)SIZE_MAX) return false;
     grown = (Scene3dVertex *)realloc(m->verts, (size_t)cap * sizeof(*grown));
     if (grown == NULL) return false;
     m->verts = grown;
@@ -65,6 +79,7 @@ bool scene3dMeshReserve(Scene3dMesh *m, uint32_t extraVerts,
     uint32_t cap = m->indexCap < 96 ? 96 : m->indexCap;
     uint32_t *grown;
     while (cap < needIndices) cap *= 2;
+    if ((double)cap * (double)sizeof(*grown) > (double)SIZE_MAX) return false;
     grown = (uint32_t *)realloc(m->indices, (size_t)cap * sizeof(*grown));
     if (grown == NULL) return false;
     m->indices = grown;
@@ -563,11 +578,19 @@ typedef struct MeshEdge {
   MeshPoint from, to, lo, hi;
 } MeshEdge;
 
+/* The furthest a MeshPoint is kept from 0, in welds, well within an int32_t
+ * and a long; a place past it, or not a number, is held at it. */
+#define MESH_POINT_MOST 1.0e9f
+
 static MeshPoint meshPointOf(const float pos[3]) {
   MeshPoint p;
   int c;
   for (c = 0; c < 3; c++) {
-    p.at[c] = (int32_t)lroundf(pos[c] / SCENE3D_MESH_WELD);
+    float q = pos[c] / SCENE3D_MESH_WELD;
+    if (!(q >= -MESH_POINT_MOST && q <= MESH_POINT_MOST)) {
+      q = q > 0.0f ? MESH_POINT_MOST : -MESH_POINT_MOST;
+    }
+    p.at[c] = (int32_t)lroundf(q);
   }
   return p;
 }

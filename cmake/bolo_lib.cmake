@@ -79,7 +79,12 @@
 #   gui          - the desktop game GUI and any platform-specific GUI binary.
 #                  Sees public/ only. Reaching into bolo internals from a
 #                  GUI translation unit is the asymmetric-runtime bug class
-#                  this rule protects against.
+#                  this rule protects against. Also the 3D view's library
+#                  (scene3d), the tools built from the 3D view's or the
+#                  skin code's sources (Scene3dShot, Scene3dDump,
+#                  Scene3dExport, SkinCheck, fuzz_gltf_read) and the skin
+#                  generators in tools/skin-gen: drawing code that needs no
+#                  more of the sim than the game's own drawing does.
 #   runtime_only - headless / server-only / logviewer runtime binaries that
 #                  ship parts of the sim but no desktop GUI, and
 #                  scenario_io_static, the file half of a scenario — the

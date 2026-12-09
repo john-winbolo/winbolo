@@ -48,6 +48,7 @@
 #include <cstring>  /* strcmp — bsearch comparator */
 
 #include "../../common/wb_log.h"
+#include "../../common/debug_switches.h"
 
 /* ImGui */
 #include "imgui.h"
@@ -3267,7 +3268,8 @@ static void view3dInsetDraw(ImDrawList *dl, float left, float top, float size,
         float d = (float)i * 3.0f;
         dl->AddLine(ImVec2(hi.x - d - 1.0f, lo.y + 2.0f),
                     ImVec2(hi.x - 2.0f, lo.y + d + 1.0f),
-                    IM_COL32(220, 225, 230, 200), 1.0f);
+                    IM_COL32(220, 225, 230, 200), 1.0f,
+                    ImDrawFlags_StrokeLegacy);
     }
 }
 
@@ -3418,7 +3420,8 @@ static void view3dEdgeArrow(ImDrawList *dl, const Scene3dView *view, float rx,
     ImVec2 a(at.x - dy * half, at.y + dx * half);
     ImVec2 b(at.x + dy * half, at.y - dx * half);
     dl->AddTriangleFilled(tip, a, b, colour);
-    dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f);
+    dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f,
+                    ImDrawFlags_StrokeLegacy);
     /* The words are left off an arrow that sits beside one drawn already
        this frame, where they would lie over each other. */
     bool crowded = false;
@@ -3768,7 +3771,8 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
             ImVec2 tip(rx + sx, ry + sy - 4.0f + bob);
             ImVec2 a(tip.x - 7.0f, tip.y - 12.0f), b(tip.x + 7.0f, tip.y - 12.0f);
             dl->AddTriangleFilled(tip, a, b, IM_COL32(255, 236, 120, 255));
-            dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f);
+            dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f,
+                            ImDrawFlags_StrokeLegacy);
         } else if (gameFrontView3dHudArrows) {
             view3dEdgeArrow(dl, view, rx, ry, rw, rh, clear, builderX, builderY,
                             IM_COL32(255, 236, 120, 240), "Builder");
@@ -3965,7 +3969,11 @@ static void view3dBuildStrip(const OverviewHudLayout *hud, float rx, float ry,
         ImU32 line = on   ? faded(255, 236, 120, 240)
                    : over ? faded(235, 240, 245, 220)
                           : faded(200, 210, 220, 110);
-        dl->AddRect(lo, hi, line, rounding, 0, on || over ? edge : 1.0f);
+        /* Thickness then flags, the order since ImGui 1.92.8; the old
+         * stroke position, since 1.93 would draw a thick outline wholly
+         * inside the rectangle. */
+        dl->AddRect(lo, hi, line, rounding, on || over ? edge : 1.0f,
+                    ImDrawFlags_StrokeLegacy);
         if (on) {
             /* In the strip's margin left of the item, where the classic
                strip lights its dot. */
@@ -4932,7 +4940,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         buildCursorSetTile((BYTE)mx, (BYTE)my);
         /* With a WINBOLO_DEBUG_UI script running, the square its click sent
            the builder to is printed, to be checked against the map. */
-        if (SDL_getenv("WINBOLO_DEBUG_UI") != nullptr) {
+        if (debugSwitchGet("WINBOLO_DEBUG_UI") != nullptr) {
             fprintf(stderr, "debug click: builder sent to %d,%d\n", mx, my);
         }
     }
@@ -4961,7 +4969,8 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
             for (int i = 0; i < 4; i++) {
                 dl->AddLine(ImVec2(rx + arms[i * 4], ry + arms[i * 4 + 1]),
                             ImVec2(rx + arms[i * 4 + 2], ry + arms[i * 4 + 3]),
-                            IM_COL32(255, 255, 255, 120), 1.5f);
+                            IM_COL32(255, 255, 255, 120), 1.5f,
+                            ImDrawFlags_StrokeLegacy);
             }
         }
     }
@@ -5000,10 +5009,12 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
             continue;
         }
         ImVec2 a(rx + l->lineX0, ry + l->lineY0), b(rx + l->lineX1, ry + l->lineY1);
-        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f);
+        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f,
+                    ImDrawFlags_StrokeLegacy);
         dl->AddLine(a, b, (l->kind == SCENE3D_LABEL_TANK)
                               ? IM_COL32(255, 255, 255, 200)
-                              : IM_COL32(255, 240, 150, 200), 1.0f);
+                              : IM_COL32(255, 240, 150, 200), 1.0f,
+                    ImDrawFlags_StrokeLegacy);
     }
     for (int i = 0; i < count; i++) {
         const Scene3dViewLabel *l = &labels[i];
@@ -7937,7 +7948,7 @@ static void renderPlayersContent(ClientSim *cs) {
          * drawn over it — the checkbox, the two icon buttons, the volume
          * slider — hoverable and clickable in their own right; coming after
          * it in draw order is the other half of that, so nothing that takes
-         * a click may be moved in front of it. DontClosePopups because this
+         * a click may be moved in front of it. NoAutoClosePopups because this
          * panel is also rendered inside a popup, which would close on every
          * click without it.
          *
@@ -7972,7 +7983,7 @@ static void renderPlayersContent(ClientSim *cs) {
             ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ImVec4(0, 0, 0, 0));
             if (ImGui::Selectable(selectLabel, s_playerChecked[i],
                                   ImGuiSelectableFlags_AllowOverlap |
-                                  ImGuiSelectableFlags_DontClosePopups,
+                                  ImGuiSelectableFlags_NoAutoClosePopups,
                                   ImVec2(rowWidth, rowH))) {
                 clientSimTogglePlayerCheckState(cs, (BYTE)i);
             }
@@ -8503,7 +8514,7 @@ static void renderPlayersContent(ClientSim *cs) {
                 listSplit.SetCurrentChannel(listDL, 1);
                 listDL->AddLine(ImVec2(rowBandMin.x, rowBandMax.y - 1.0f),
                                 ImVec2(rowBandMax.x, rowBandMax.y - 1.0f),
-                                kRowDivider, 1.0f);
+                                kRowDivider, 1.0f, ImDrawFlags_StrokeLegacy);
                 listSplit.SetCurrentChannel(listDL, 2);
             }
         }
@@ -9699,9 +9710,9 @@ static void scnPanelDrawButtons(ImDrawList *dl, ImVec2 pos, float side,
         const float in = btn * 0.3f;
         const float th = ImMax(1.5f, btn * 0.08f);
         dl->AddLine(ImVec2(closeX0 + in, pos.y + in),
-                    ImVec2(x1 - in, pos.y + btn - in), xCol, th);
+                    ImVec2(x1 - in, pos.y + btn - in), xCol, th, ImDrawFlags_StrokeLegacy);
         dl->AddLine(ImVec2(x1 - in, pos.y + in),
-                    ImVec2(closeX0 + in, pos.y + btn - in), xCol, th);
+                    ImVec2(closeX0 + in, pos.y + btn - in), xCol, th, ImDrawFlags_StrokeLegacy);
     }
 }
 
@@ -10222,7 +10233,7 @@ static void scnFloatEnd(const ScnFloatWin &s, const ScnFloatFrame &f) {
                               barCol);
             dl->AddLine(ImVec2(pos.x, pos.y + btn - 1.0f),
                         ImVec2(pos.x + f.w - 1.0f, pos.y + btn - 1.0f),
-                        IM_COL32(0, 0, 0, 90));
+                        IM_COL32(0, 0, 0, 90), 1.0f, ImDrawFlags_StrokeLegacy);
 
             scnPanelDrawButtons(dl, pos, f.w, btn, f.withClose,
                                 s_iconScnPanelGear[activeIconSlot()], f.b,
@@ -10240,7 +10251,7 @@ static void scnFloatEnd(const ScnFloatWin &s, const ScnFloatFrame &f) {
                 for (int i = 1; i <= 3; i++) {
                     const float off = f.handle * (float)i / 3.5f;
                     dl->AddLine(ImVec2(brX - off, brY),
-                                ImVec2(brX, brY - off), resizeCol);
+                                ImVec2(brX, brY - off), resizeCol, 1.0f, ImDrawFlags_StrokeLegacy);
                 }
             }
         }
@@ -13093,7 +13104,17 @@ static void renderMenuBar(ClientSim *cs) {
     if (ImGui::BeginMenu(langGetText(STR_MENU_WINBOLO))) {
         if (ImGui::MenuItem(langGetText(STR_ALLOW_NEW_PLAYERS),    nullptr, (bool)allowNewPlayers))           windowMenuAllowNewPlayers_toggle(cs);
         if (ImGui::MenuItem(langGetText(STR_MENU_SETKEYS),         KMOD_PRIMARY_LABEL "K"))                                 sdl3ImguiShowKeySetup();
-        if (ImGui::MenuItem(langGetText(STR_DLGCHANGENAME_TITLE)))                                            s_showChangeName = true;
+        {
+#ifdef __EMSCRIPTEN__
+            /* The server refuses a name change from a web player, so the web
+             * offers it only in a game this page runs itself: practice and
+             * the tutorial, which have a local server. */
+            const bool canChangeName = (gameFrontGetServerSim() != nullptr);
+#else
+            const bool canChangeName = true;
+#endif
+            if (ImGui::MenuItem(langGetText(STR_DLGCHANGENAME_TITLE), nullptr, false, canChangeName)) s_showChangeName = true;
+        }
         ImGui::Separator();
         if (ImGui::MenuItem(langGetText(STR_MENU_SOUND_EFFECTS),   nullptr, (bool)soundEffects))              windowSoundEffects_toggle();
         if (ImGui::MenuItem(langGetText(STR_MENU_BACKGROUND_SOUND),nullptr, (bool)backgroundSound))           windowBackgroundSoundChange_toggle();
@@ -13220,10 +13241,10 @@ static void renderMenuBar(ClientSim *cs) {
         }
 #endif
         ImGui::Separator();
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALL),    false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAllNonePlayers(cs, true);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NONE),   false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAllNonePlayers(cs, false);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALLIES), false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAlliedPlayers(cs);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NEARBY), false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckNearbyPlayers(cs);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALL),    false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAllNonePlayers(cs, true);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NONE),   false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAllNonePlayers(cs, false);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALLIES), false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAlliedPlayers(cs);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NEARBY), false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckNearbyPlayers(cs);
         /* Who we are allied with, for the coloured indicator and the bot chip
          * on each roster row below. The Request / Leave items further down ask
          * allianceActionState instead, so this loop decides nothing. */
@@ -13309,7 +13330,7 @@ static void renderMenuBar(ClientSim *cs) {
                     ImGui::PushStyleVar(ImGuiStyleVar_Alpha,
                                         ImGui::GetStyle().Alpha * 0.45f);
                 }
-                if (ImGui::Selectable(selectLabel, false, ImGuiSelectableFlags_DontClosePopups,
+                if (ImGui::Selectable(selectLabel, false, ImGuiSelectableFlags_NoAutoClosePopups,
                                       ImVec2(nameWidth, 0))) {
                     clientSimTogglePlayerCheckState(cs, (BYTE)i);
                 }
@@ -16068,7 +16089,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         static Uint64 debugSince = 0;
         static int debugOpen = -1;  /* -1 not looked, 0 no or done, 1 waiting */
         if (debugOpen < 0) {
-            debugOpen = SDL_getenv("WINBOLO_DEBUG_SETTINGS3D") != nullptr ? 1 : 0;
+            debugOpen = debugSwitchGet("WINBOLO_DEBUG_SETTINGS3D") != nullptr ? 1 : 0;
         }
         if (debugOpen == 1 && clientSimIsRunning(cs)) {
             if (debugSince == 0) debugSince = SDL_GetTicks();
@@ -17603,9 +17624,9 @@ static void debugPopOutsStep(ClientSim *cs) {
     static Uint64 nextAt = 0, secondAt = 0, holdMs = 30000;
     static int frames = 0, step = 0, framesIn = 0;
     if (state == -2) {
-        prefix = SDL_getenv("WINBOLO_DEBUG_POPOUTS");
+        prefix = debugSwitchGet("WINBOLO_DEBUG_POPOUTS");
         if (prefix == nullptr || prefix[0] == '\0') { state = -1; return; }
-        const char *hold = SDL_getenv("WINBOLO_DEBUG_POPOUTS_HOLD");
+        const char *hold = debugSwitchGet("WINBOLO_DEBUG_POPOUTS_HOLD");
         if (hold != nullptr && SDL_atof(hold) > 0.0) {
             holdMs = (Uint64)(SDL_atof(hold) * 1000.0);
         }
@@ -17614,7 +17635,7 @@ static void debugPopOutsStep(ClientSim *cs) {
     if (state == -1 || cs == nullptr || !clientSimIsRunning(cs)) return;
     Uint64 now = SDL_GetTicks();
     if (state == 0) {
-        const char *at = SDL_getenv("WINBOLO_DEBUG_SHOTS_AT");
+        const char *at = debugSwitchGet("WINBOLO_DEBUG_SHOTS_AT");
         nextAt = now + (Uint64)(((at != nullptr) ? SDL_atof(at) : 6.0) * 1000.0);
         secondAt = now + 1000;
         state = 1;
@@ -17684,9 +17705,39 @@ static void debugPopOutsStep(ClientSim *cs) {
  * taken, 6 when unset. Called just before the frame is presented. */
 static bool s_debugShotsGameGone = false;
 
+#if defined(WINBOLO_SCENE3D) && defined(WINBOLO_DEBUG_SWITCHES)
+/* The 3D view setting and the camera's slide as the pictures below found
+   them. They change both as they go; while they do, the settings file is
+   given these (sdl3ImguiDebugViewHeld), and they are put back at the end. */
+static bool  s_debugViewHeld       = false;
+static bool  s_debugViewSaved3d    = false;
+static float s_debugViewSavedSlide = 0.0f;
+
+static void debugViewHold(void) {
+    if (s_debugViewHeld) return;
+    s_debugViewHeld       = true;
+    s_debugViewSaved3d    = gameFrontView3d;
+    s_debugViewSavedSlide = gameFrontView3dSlide;
+}
+
+static void debugViewRestore(void) {
+    if (!s_debugViewHeld) return;
+    s_debugViewHeld      = false;
+    gameFrontView3d      = s_debugViewSaved3d;
+    gameFrontView3dSlide = s_debugViewSavedSlide;
+}
+
+bool sdl3ImguiDebugViewHeld(bool *view3d, float *slide) {
+    if (!s_debugViewHeld) return false;
+    *view3d = s_debugViewSaved3d;
+    *slide  = s_debugViewSavedSlide;
+    return true;
+}
+#endif
+
 void sdl3ImguiDebugShots(struct ClientSim *cs) {
     debugPopOutsStep(cs);
-#if defined(WINBOLO_SCENE3D)
+#if defined(WINBOLO_SCENE3D) && defined(WINBOLO_DEBUG_SWITCHES)
     struct Step { const char *name; bool view3d; float slide; };
     static const Step stepsClassicFirst[] = {
         { "classic", false, 0.0f },
@@ -17708,8 +17759,8 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     static Uint64 gapMs = 1500;
     const int stepCount = 4;
     if (steps == nullptr) {
-        const char *last = SDL_getenv("WINBOLO_DEBUG_SHOTS_CLASSIC_LAST");
-        const char *gap  = SDL_getenv("WINBOLO_DEBUG_SHOTS_GAP");
+        const char *last = debugSwitchGet("WINBOLO_DEBUG_SHOTS_CLASSIC_LAST");
+        const char *gap  = debugSwitchGet("WINBOLO_DEBUG_SHOTS_GAP");
         steps = (last != nullptr && SDL_strcmp(last, "1") == 0) ? stepsClassicLast
                                                                  : stepsClassicFirst;
         if (gap != nullptr && SDL_atoi(gap) > 0) gapMs = (Uint64)SDL_atoi(gap);
@@ -17718,8 +17769,6 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     static Uint64 nextAt   = 0;
     static int    framesIn = 0;
     static const char *prefix = nullptr;
-    static bool   savedView3d = false;
-    static float  savedSlide  = 0.0f;
     /* WINBOLO_DEBUG_LIFE=1 puts two whole rounds in front of the pictures,
        all with the 3D view on: the first game is left by the vote to go back
        to the lobby, whose game starts again by itself; the second is left for
@@ -17742,10 +17791,10 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
         static Uint64 stripGap = 250, stripNext = 0;
         static int stripWait = 0, stripFrames = 3;
         if (stripAt == -2) {
-            const char *frames = SDL_getenv("WINBOLO_DEBUG_STRIP_FRAMES");
+            const char *frames = debugSwitchGet("WINBOLO_DEBUG_STRIP_FRAMES");
             if (frames != nullptr && SDL_atoi(frames) > 0) stripFrames = SDL_atoi(frames);
-            strip  = SDL_getenv("WINBOLO_DEBUG_STRIP");
-            prefix = SDL_getenv("WINBOLO_DEBUG_SHOTS");
+            strip  = debugSwitchGet("WINBOLO_DEBUG_STRIP");
+            prefix = debugSwitchGet("WINBOLO_DEBUG_SHOTS");
             stripView = (strip != nullptr) ? SDL_strchr(strip, ':') : nullptr;
             if (stripView == nullptr || prefix == nullptr || prefix[0] == '\0') {
                 stripAt = -1;
@@ -17759,14 +17808,15 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
             if (cs == nullptr || !clientSimIsRunning(cs)) return;
             Uint64 stripNow = SDL_GetTicks();
             bool classic = (stripView[0] == 'c');
+            debugViewHold();
             gameFrontView3d = !classic;
             if (!classic) gameFrontView3dSlide = (float)SDL_atof(stripView);
             if (stripAt == -3) {
-                const char *at = SDL_getenv("WINBOLO_DEBUG_SHOTS_AT");
+                const char *at = debugSwitchGet("WINBOLO_DEBUG_SHOTS_AT");
                 stripNext = stripNow + (Uint64)(((at != nullptr) ? SDL_atof(at) : 6.0) * 1000.0);
                 /* WINBOLO_DEBUG_RESIZE=WxH gives the window that size for
                    the whole run. */
-                const char *resize = SDL_getenv("WINBOLO_DEBUG_RESIZE");
+                const char *resize = debugSwitchGet("WINBOLO_DEBUG_RESIZE");
                 int rw = 0, rh = 0;
                 if (resize != nullptr && SDL_sscanf(resize, "%dx%d", &rw, &rh) == 2 &&
                     rw > 0 && rh > 0) {
@@ -17789,6 +17839,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
             stripView = SDL_strchr(stripView, ',');
             if (stripView == nullptr) {
                 stripAt = -1;
+                debugViewRestore();
                 windowSetQuitting();
             } else {
                 stripView++;
@@ -17822,17 +17873,20 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
         return;
     }
     if (step == -2) {
-        prefix = SDL_getenv("WINBOLO_DEBUG_SHOTS");
+        prefix = debugSwitchGet("WINBOLO_DEBUG_SHOTS");
         if (prefix == nullptr || prefix[0] == '\0') { step = -1; return; }
-        const char *at = SDL_getenv("WINBOLO_DEBUG_SHOTS_AT");
+        const char *at = debugSwitchGet("WINBOLO_DEBUG_SHOTS_AT");
         double secs = (at != nullptr) ? SDL_atof(at) : 6.0;
         if (secs < 0.5) secs = 0.5;
         if (lifeStage == -1) {
-            const char *life = SDL_getenv("WINBOLO_DEBUG_LIFE");
-            lifeStage = (life != nullptr && SDL_strcmp(life, "1") == 0) ? 0 : 2;
+            /* Not in a network game, where the vote would be a real one. */
+            const char *life = debugSwitchGet("WINBOLO_DEBUG_LIFE");
+            lifeStage = (life != nullptr && SDL_strcmp(life, "1") == 0 &&
+                         clientSimIsSinglePlayer(cs)) ? 0 : 2;
         }
         if (lifeStage < 2) {
             fprintf(stderr, "debug life: game %d running\n", lifeStage + 1);
+            debugViewHold();
             gameFrontView3d      = true;
             gameFrontView3dSlide = 0.3f;
             nextAt = now + (Uint64)(secs * 1000.0);
@@ -17842,8 +17896,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
         nextAt   = now + (Uint64)(secs * 1000.0);
         step     = 0;
         framesIn = 0;
-        savedView3d = gameFrontView3d;
-        savedSlide  = gameFrontView3dSlide;
+        debugViewHold();
         gameFrontView3d      = steps[0].view3d;
         gameFrontView3dSlide = steps[0].slide;
         return;
@@ -17853,7 +17906,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     /* WINBOLO_DEBUG_PICTURE=1 saves the scene as the menu's Save Picture
        does, early in each 3D picture's wait. */
     if (steps[step].view3d && framesIn == 4) {
-        const char *picture = SDL_getenv("WINBOLO_DEBUG_PICTURE");
+        const char *picture = debugSwitchGet("WINBOLO_DEBUG_PICTURE");
         if (picture != nullptr && SDL_strcmp(picture, "1") == 0) view3dSavePicture();
     }
     /* WINBOLO_DEBUG_CLICK=x,y puts the pointer at that fraction of the window
@@ -17864,10 +17917,11 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
         static bool  clickRead = false;
         if (!clickRead) {
             clickRead = true;
-            const char *click = SDL_getenv("WINBOLO_DEBUG_CLICK");
+            const char *click = debugSwitchGet("WINBOLO_DEBUG_CLICK");
             if (click != nullptr) SDL_sscanf(click, "%f,%f", &clickX, &clickY);
         }
-        if (clickX >= 0.0f && clickY >= 0.0f) {
+        /* The click sends the builder, so not in a network game. */
+        if (clickX >= 0.0f && clickY >= 0.0f && clientSimIsSinglePlayer(cs)) {
             ImGuiIO &io = ImGui::GetIO();
             /* Every frame: with no real pointer in the window the platform
                layer keeps reporting it as outside. */
@@ -17904,8 +17958,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
         step = -1;
         /* The setting goes back to what it was, so the run leaves the
            player's file as it found it. */
-        gameFrontView3d      = savedView3d;
-        gameFrontView3dSlide = savedSlide;
+        debugViewRestore();
         windowSetQuitting();
         return;
     }
@@ -17915,7 +17968,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
        3D picture and presses the full screen key before the third, so the
        two show the 3D view after each. */
     {
-        const char *resize = SDL_getenv("WINBOLO_DEBUG_RESIZE");
+        const char *resize = debugSwitchGet("WINBOLO_DEBUG_RESIZE");
         int rw = 0, rh = 0;
         if (resize != nullptr && SDL_sscanf(resize, "%dx%d", &rw, &rh) == 2 &&
             rw > 0 && rh > 0) {
@@ -17938,6 +17991,8 @@ void sdl3ImguiCleanup(void) {
     /* The System Info window's reading thread: started again when the
        window next asks. */
     gpuUsageShutdown();
+    /* Made on the window's renderer, so let go of before it is. */
+    lobbyReelDropFade();
     if (!s_window) return;
     /* Runs on return-to-lobby, end-of-game and process exit, so it is the last
        chance to drop the in-window map view: neither the lobby nor the next

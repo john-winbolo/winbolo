@@ -450,6 +450,19 @@ void         skinSourceUnlock(void);
 uint64_t     skinSourceSerial(const SkinSource *src);
 
 /*********************************************************
+ * NAME:          skinActiveChangeCount
+ * PURPOSE:
+ *   A count that moves every time the active source is
+ *   closed or replaced. It is read without the module's
+ *   lock, and it moves before the old source is closed,
+ *   with the lock held until the new one is in place. So
+ *   a cache built from the active source under the lock
+ *   may be used without the lock for as long as the count
+ *   it was built at still stands.
+ *********************************************************/
+int          skinActiveChangeCount(void);
+
+/*********************************************************
  * NAME:          skinScanCount
  * PURPOSE:
  *   How many skins the scan locations hold, so a caller

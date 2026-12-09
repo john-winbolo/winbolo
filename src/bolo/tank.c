@@ -237,7 +237,7 @@ static bool tankSolidFrom(GameSim *sim, tank *value, WORLD fromX, WORLD fromY,
   if (tankBuildingCollision(sim, value, x, y, bumptype, isFirstBump)) {
     return TRUE;
   }
-  if (sim->rules.height_step_block != 0 &&
+  if (SIM_RULES_HEIGHT_STEP_BLOCK(&sim->rules) != 0 &&
       mapHeightStepBlocks(sim, &sim->mp,
                           (BYTE) (fromX >> TANK_SHIFT_MAPSIZE),
                           (BYTE) (fromY >> TANK_SHIFT_MAPSIZE),
@@ -2622,7 +2622,7 @@ void tankAccel(GameSim *sim, tank *value, BYTE bmx, BYTE bmy, tankButton tb) {
      square's length ahead of it the way it is facing. A boat is on water,
      which is level. Skipped altogether with the rule at 0, so the classic
      cap is the number it always was. */
-  if (sim->rules.height_slope_speed != 0 && (*value)->onBoat == FALSE && rawCap > 0) {
+  if (SIM_RULES_HEIGHT_SLOPE_SPEED(&sim->rules) != 0 && (*value)->onBoat == FALSE && rawCap > 0) {
     int aheadX;
     int aheadY;
     int scaled;

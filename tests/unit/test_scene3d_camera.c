@@ -888,8 +888,7 @@ int run_scene3d_camera_rig(void) {
             }
             last = w;
         }
-        UT_ASSERT(scene3dCameraCloudSize(&cam, 1.0f) ==
-                  scene3dCameraCloudSize(&cam, 6.0f));
+        UT_ASSERT(scene3dCameraCloudSize() == SCENE3D_CAM_CLOUDS_SIZE);
     }
 
     /* ---- a look kept ---- */

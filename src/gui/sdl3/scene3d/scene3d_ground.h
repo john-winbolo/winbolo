@@ -718,6 +718,17 @@ bool scene3dGroundSetFloods(const uint8_t (*squares)[2], int count);
  * here changes. */
 void scene3dGroundSetFloodsWere(const uint8_t *tiles);
 
+/* For the unit tests: marks a hand-made build of square (x, y) in out, its
+ * vertices from vertFrom and triangles from indexFrom on, as a chunk's
+ * build marks it round the one crater filling with water at (floodX,
+ * floodY), with no heights, the surface of a square whose surface alone is
+ * built again being the triangles from surfaceFrom up to surfaceTo (index
+ * counts). False on a bad argument or without the memory. */
+bool scene3dGroundFloodMarkForTest(Scene3dMesh *out, const OverviewMap *om,
+                                   int floodX, int floodY, int x, int y,
+                                   uint32_t vertFrom, uint32_t indexFrom,
+                                   uint32_t surfaceFrom, uint32_t surfaceTo);
+
 /* The same for the squares seen filling (SCENE3D_GROUND_FRESH): count of
  * them, past SCENE3D_GROUND_FRESH left out. True when the list is not what
  * it was; the caller builds again the chunks round every square added or

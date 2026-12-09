@@ -181,8 +181,8 @@ void lv_icon_draw(ImDrawList *dl, int icon, ImVec2 p0, ImVec2 p1, ImU32 col) {
     }
     case LV_ICON_CLOSE: {
         const float thick = (h >= 12.0f) ? 2.0f : 1.5f;
-        dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, thick);
-        dl->AddLine(ImVec2(x0, y1), ImVec2(x1, y0), col, thick);
+        dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, thick, ImDrawFlags_StrokeLegacy);
+        dl->AddLine(ImVec2(x0, y1), ImVec2(x1, y0), col, thick, ImDrawFlags_StrokeLegacy);
         break;
     }
     case LV_ICON_SQUARE:

@@ -35,10 +35,13 @@ float scene3dWorldClockGlide(float rate, float dt, bool still) {
   return still ? 0.0f : 1.0f - expf(-rate * dt);
 }
 
-/* t brought under a period, at or above 0. */
+/* t brought under a period, at or above 0; 0 for a t that is not finite. */
 static float wrapPeriod(float t) {
-  while (t < 0.0f) t += SCENE3D_WORLD_CLOCK_PERIOD;
-  while (t >= SCENE3D_WORLD_CLOCK_PERIOD) t -= SCENE3D_WORLD_CLOCK_PERIOD;
+  if (!isfinite(t)) return 0.0f;
+  t = fmodf(t, SCENE3D_WORLD_CLOCK_PERIOD);
+  if (t < 0.0f) t += SCENE3D_WORLD_CLOCK_PERIOD;
+  /* A small negative t comes to the period itself once added to. */
+  if (t >= SCENE3D_WORLD_CLOCK_PERIOD) t -= SCENE3D_WORLD_CLOCK_PERIOD;
   return t;
 }
 

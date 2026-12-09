@@ -54,6 +54,7 @@
 #if defined(WINBOLO_VOICE)
 #include "../voice.h"
 #endif
+#include "../../common/debug_switches.h"
 
 extern bool smoothScrollingEnabled;
 
@@ -650,6 +651,7 @@ static void buildCursorEnd(ClientSim *cs, bool execute, bool momentary) {
   buildCursorExit();
 }
 
+#if defined(WINBOLO_DEBUG_SWITCHES)
 /* A check for machines with nobody at them. WINBOLO_DEBUG_KEYS is a list of
  * "from-to:letters" items separated by commas, the times in seconds since
  * the game took its first key sample: A accelerate, D decelerate, L left,
@@ -663,15 +665,36 @@ static const char *debugKeysText(void) {
   static bool read = false;
   if (!read) {
     read = true;
-    text = SDL_getenv("WINBOLO_DEBUG_KEYS");
+    text = debugSwitchGet("WINBOLO_DEBUG_KEYS");
     if (text != NULL && text[0] == '\0') text = NULL;
   }
   return text;
 }
 
-static bool debugKeysOn(void) {
-  return debugKeysText() != NULL || SDL_getenv("WINBOLO_DEBUG_DO") != NULL;
+/* WINBOLO_DEBUG_DO's text (see debugKeysActions), read once. */
+static const char *debugDoText(void) {
+  static const char *text = NULL;
+  static bool read = false;
+  if (!read) {
+    read = true;
+    text = debugSwitchGet("WINBOLO_DEBUG_DO");
+  }
+  return text;
 }
+
+static bool debugKeysOn(void) {
+  return debugKeysText() != NULL || debugDoText() != NULL;
+}
+
+/* The scripted keys and actions drive the tank only in a single player
+   game: in a network game they do nothing and the keyboard drives it. */
+static bool debugKeysAllowed(const ClientSim *cs) {
+  return cs != NULL && clientSimIsSinglePlayer(cs);
+}
+
+/* The player's game, for the fire and mine keys, which are not handed it
+   (gamefront.c). */
+extern ClientSim *humanSim;
 
 static double debugKeysSeconds(void) {
   if (s_debugKeysStart == 0) s_debugKeysStart = SDL_GetTicks();
@@ -708,15 +731,10 @@ static bool debugKeysHeld(char letter) {
  * second it also prints where the tank is, which is how the squares for a
  * script are found. */
 static void debugKeysActions(ClientSim *cs) {
-  static const char *text = NULL;
-  static bool read = false;
+  const char *text = debugDoText();
   static double lastDone = -1.0, lastPrint = -10.0;
   double now = debugKeysSeconds();
   const char *p;
-  if (!read) {
-    read = true;
-    text = SDL_getenv("WINBOLO_DEBUG_DO");
-  }
   if (now - lastPrint >= 1.0) {
     BYTE tx = 0, ty = 0;
     lastPrint = now;
@@ -780,6 +798,7 @@ static void debugKeysActions(ClientSim *cs) {
   }
   lastDone = now;
 }
+#endif /* WINBOLO_DEBUG_SWITCHES */
 
 /*********************************************************
 *NAME:          inputGetKeys
@@ -799,17 +818,18 @@ tankButton inputGetKeys(ClientSim *cs, keyItems *setKeys, bool isMenu) {
   /* A check for machines with nobody at them: WINBOLO_DEBUG_DRIVE=1 holds
      the accelerator down, so the pictures WINBOLO_DEBUG_SHOTS writes show a
      tank that is moving. WINBOLO_DEBUG_KEYS holds keys down by the clock
-     instead (see debugKeysHeld). */
+     instead (see debugKeysHeld). Neither acts in a network game. */
+#if defined(WINBOLO_DEBUG_SWITCHES)
   {
     static int debugDrive = -1;
     if (debugDrive < 0) {
-      const char *drive = SDL_getenv("WINBOLO_DEBUG_DRIVE");
+      const char *drive = debugSwitchGet("WINBOLO_DEBUG_DRIVE");
       debugDrive = (drive != NULL && SDL_strcmp(drive, "1") == 0) ? 1 : 0;
     }
-    if (debugDrive == 1 && isMenu != TRUE) {
+    if (debugDrive == 1 && isMenu != TRUE && debugKeysAllowed(cs)) {
       return TACCEL;
     }
-    if (isMenu != TRUE && debugKeysOn()) {
+    if (isMenu != TRUE && debugKeysOn() && debugKeysAllowed(cs)) {
       bool fwd = debugKeysHeld('A'), back = debugKeysHeld('D');
       bool left = debugKeysHeld('L'), right = debugKeysHeld('R');
       debugKeysActions(cs);
@@ -840,6 +860,7 @@ tankButton inputGetKeys(ClientSim *cs, keyItems *setKeys, bool isMenu) {
       return TNONE;
     }
   }
+#endif
 
   if (isMenu == TRUE || sdl3ImguiWantsKeyboard() || !appHasFocus()) {
     turnTapReset(&leftTurnTap);
@@ -1191,7 +1212,11 @@ void inputScroll(ClientSim *cs, keyItems *setKeys, bool isMenu) {
 *  isMenu  - TRUE if we are in a menu
 *********************************************************/
 bool inputIsFireKeyPressed(keyItems *setKeys, bool isMenu) {
-  if (isMenu != TRUE && debugKeysHeld('F')) return TRUE;
+#if defined(WINBOLO_DEBUG_SWITCHES)
+  if (isMenu != TRUE && debugKeysAllowed(humanSim) && debugKeysHeld('F')) {
+    return TRUE;
+  }
+#endif
   if (isMenu == TRUE || sdl3ImguiWantsKeyboard() || !appHasFocus()) {
     return inputTouchControlsShown() ? inputTouchIsFirePressed() : FALSE;
   }
@@ -1213,7 +1238,11 @@ bool inputIsFireKeyPressed(keyItems *setKeys, bool isMenu) {
 *  isMenu  - TRUE if we are in a menu
 *********************************************************/
 bool inputIsMineKeyPressed(keyItems *setKeys, bool isMenu) {
-  if (isMenu != TRUE && debugKeysHeld('M')) return TRUE;
+#if defined(WINBOLO_DEBUG_SWITCHES)
+  if (isMenu != TRUE && debugKeysAllowed(humanSim) && debugKeysHeld('M')) {
+    return TRUE;
+  }
+#endif
   if (isMenu == TRUE || sdl3ImguiWantsKeyboard() || !appHasFocus()) {
     return inputTouchControlsShown() ? inputTouchIsMinePressed() : FALSE;
   }

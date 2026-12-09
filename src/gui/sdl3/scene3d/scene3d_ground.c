@@ -920,6 +920,12 @@ static GROUND_THREAD const OverviewMap *gShoreMap = NULL;
  * the drawer can move the one to the other. NULL at any other time. */
 static GROUND_THREAD const OverviewMap *gFloodNow = NULL;
 static GROUND_THREAD const uint8_t *gFloodNowHeights = NULL;
+/* While gFloodNow is set, the chunk's room for the map as it was round a
+ * crater filling with water and the group it was last made for
+ * (floodWasMap), shared by everything that square's build reads it for;
+ * NULL when there is none. */
+static GROUND_THREAD OverviewMap *gFloodWas = NULL;
+static GROUND_THREAD int *gFloodWasMade = NULL;
 /* The triangles of the surface of the square built last on this thread by
  * the painted ground's builder (buildSquareSoftOwn), as indices into its
  * mesh: the ground itself, without anything standing on it. */
@@ -4442,11 +4448,18 @@ static bool pieceTake(Scene3dMesh *out, GroundScratch *scratch, int piece,
   return true;
 }
 
+/* Past any flags or class and weathering code the read of a piece gives a
+ * vertex, and past any choice mask (a uint32_t): pieceRefOf reads nothing
+ * from a number this big or bigger. */
+#define PIECE_REF_MOST  16777216.0f
+#define PIECE_REF_MASKS 4294967296.0f
+
 /* What the read of a piece for its shades says of its vertex i
  * (scene3dGltfReadRims): its flags (1 rim, 2 parapet), its colour class
  * (SCENE3D_PIECE_CLASSES for none), its weathering word and whether it shows
  * where `choices` hold. With no such read, none, the piece's own class, no
- * word, and it shows. */
+ * word, and it shows. A number that is not finite or is out of range is
+ * read as none. */
 static void pieceRefOf(const Scene3dMesh *r, bool shades, uint32_t i,
                        uint32_t choices, int *flags, int *cls, int *weather,
                        bool *shows) {
@@ -4457,8 +4470,12 @@ static void pieceRefOf(const Scene3dMesh *r, bool shades, uint32_t i,
   *shows = true;
   if (!shades) return;
   v = &r->verts[i];
-  if (v->uv[0] > 0.5f) *flags = (int)(v->uv[0] + 0.5f);
-  if (v->uv[1] > 0.5f) {
+  /* Both tests fail for NaN, and the upper one for infinity, so each number
+     converted fits the type it is converted to. */
+  if (v->uv[0] > 0.5f && v->uv[0] < PIECE_REF_MOST) {
+    *flags = (int)(v->uv[0] + 0.5f);
+  }
+  if (v->uv[1] > 0.5f && v->uv[1] < PIECE_REF_MOST) {
     int code = (int)(v->uv[1] + 0.5f);
     *cls = code % 32;
     *weather = code / 32;
@@ -4467,7 +4484,8 @@ static void pieceRefOf(const Scene3dMesh *r, bool shades, uint32_t i,
       *weather = SCENE3D_PIECE_WEATHER_UNNAMED;
     }
   }
-  if (v->tag[0] >= 0.0f) {
+  if (v->tag[0] >= 0.0f && v->tag[0] < PIECE_REF_MASKS && v->tag[1] >= 0.0f &&
+      v->tag[1] < PIECE_REF_MASKS) {
     *shows = scene3dPieceShows((uint32_t)v->tag[0], (uint32_t)v->tag[1],
                                choices);
   }
@@ -13758,13 +13776,14 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
        was, which the drawer moves between, so that neither ever leaves a
        gap under it. */
     float low = corner[0];
-    OverviewMap *was = NULL;
+    const OverviewMap *was = NULL;
     SoftCtx wasCtx;
-    if (gFloodNow != NULL && gBuild != NULL && gBuild->floodCount > 0) {
-      int f = floodOwnerOf(gBuild, gFloodNow, mx, my, NULL), made = -1;
-      if (f >= 0) was = (OverviewMap *)malloc(sizeof(*was));
-      if (was != NULL) {
-        floodWasMap(gBuild, gFloodNow, f, was, &made);
+    if (gFloodNow != NULL && gBuild != NULL && gBuild->floodCount > 0 &&
+        gFloodWas != NULL) {
+      int f = floodOwnerOf(gBuild, gFloodNow, mx, my, NULL);
+      if (f >= 0) {
+        floodWasMap(gBuild, gFloodNow, f, gFloodWas, gFloodWasMade);
+        was = gFloodWas;
         wasCtx = ctx;
         wasCtx.om = was;
         wasCtx.kept = NULL;
@@ -13783,7 +13802,6 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
         }
       }
     }
-    free(was);
     for (i = 0; i < 4; i++) mine.corner[i] = low;
     if (gMiniature) {
       if (mine.kind == SCENE3D_GROUND_BUILDING) {
@@ -15015,11 +15033,17 @@ static bool floodMarkNow(Scene3dMesh *out, GroundScratch *scratch,
     }
   }
   if (ok && was != NULL) {
-    uint8_t *ground = (uint8_t *)malloc(span > 0 ? span : 1);
+    /* Which of the build's vertices, and of the copies made after them,
+       are marked as the ground: a copy is when it was made for a triangle
+       marked as the ground, which every copy is unless only the surface is
+       built again. */
+    uint32_t all = out->vertCount - b->vert;
+    uint8_t *ground = (uint8_t *)malloc(all > 0 ? all : 1);
     if (ground == NULL) {
       ok = false;
     } else {
       for (v = 0; v < span; v++) ground[v] = kind[v] == 1;
+      for (v = span; v < all; v++) ground[v] = !surfaceOnly;
       floodWasMap(build, om, f, was, made);
       floodLifts(out, b->vert, om, was, heights, ground);
       free(ground);
@@ -15032,6 +15056,39 @@ static bool floodMarkNow(Scene3dMesh *out, GroundScratch *scratch,
   }
   free(copy);
   free(kind);
+  return ok;
+}
+
+bool scene3dGroundFloodMarkForTest(Scene3dMesh *out, const OverviewMap *om,
+                                   int floodX, int floodY, int x, int y,
+                                   uint32_t vertFrom, uint32_t indexFrom,
+                                   uint32_t surfaceFrom, uint32_t surfaceTo) {
+  uint8_t flood[1][2];
+  GroundBuild build;
+  GroundScratch scratch;
+  FloodBefore b;
+  OverviewMap *was;
+  int made = -1;
+  bool ok;
+  if (out == NULL || om == NULL || !inMap(floodX, floodY) ||
+      vertFrom > out->vertCount || indexFrom > out->indexCount) {
+    return false;
+  }
+  was = (OverviewMap *)malloc(sizeof(*was));
+  if (was == NULL) return false;
+  flood[0][0] = (uint8_t)floodX;
+  flood[0][1] = (uint8_t)floodY;
+  memset(&build, 0, sizeof(build));
+  build.flood = (const uint8_t (*)[2])flood;
+  build.floodCount = 1;
+  floodGroupsFill(&build);
+  memset(&scratch, 0, sizeof(scratch));
+  floodBefore(out, &scratch, &b);
+  b.vert = vertFrom;
+  b.index = indexFrom;
+  ok = floodMarkNow(out, &scratch, om, NULL, &build, x, y, &b, was, &made,
+                    surfaceFrom, surfaceTo);
+  free(was);
   return ok;
 }
 
@@ -15097,11 +15154,15 @@ static bool addFloodGround(Scene3dMesh *out, GroundScratch *scratch,
     gShoreMap = om;
     gFloodNow = om;
     gFloodNowHeights = heights;
+    gFloodWas = was;
+    gFloodWasMade = &made;
     scene3dMeshClear(&square);
     floodBefore(&square, scratch, &b);
     ok = buildSquareSoft(&square, scratch, was, heights, NULL, NULL, 0, 0, x,
                          y, NULL);
     gFloodNow = NULL;
+    gFloodWas = NULL;
+    gFloodWasMade = NULL;
     gShoreMap = om;
     if (ok) {
       /* No water: the ground as it is now has all there is, drawn always
@@ -15264,6 +15325,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
           if (floodWas == NULL) {
             floodWas = (OverviewMap *)malloc(sizeof(*floodWas));
           }
+          gFloodWas = floodWas;
+          gFloodWasMade = &floodMade;
         }
         ok = atlas != NULL
                  ? buildSquare(out, &scratch, om, atlas, heights, x, y)
@@ -15276,6 +15339,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
                                    (y - chunkY * SCENE3D_CHUNK_SQUARES)]
                            : NULL);
         gFloodNow = NULL;
+        gFloodWas = NULL;
+        gFloodWasMade = NULL;
         if (ok && byFlood) {
           ok = floodMarkNow(out, &scratch, om, heights, build, x, y, &before,
                             floodWas, &floodMade, gSurfaceFrom, gSurfaceTo);
@@ -16763,7 +16828,6 @@ bool scene3dGroundCapturePiece(Scene3dMesh *out, const OverviewMap *om,
   GroundBuild build;
   bool ok, lies;
   float across;
-  (void)heights;
   uint32_t i;
 
   if (out == NULL) return false;

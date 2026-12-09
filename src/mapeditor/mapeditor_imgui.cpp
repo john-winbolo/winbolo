@@ -431,10 +431,12 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
             if (ImGui::MenuItem(langGetText(STR_MAPEDIT_MENU_SHOWPILLRANGES), NULL, &pillRanges)) {
                 action->togglePillRanges = true;
             }
+#ifdef WINBOLO_HEIGHTS
             bool heightsOnly = s_heightsOnly;
             if (ImGui::MenuItem("Show Heights Only", "H", &heightsOnly)) {
                 action->toggleHeightsOnly = true;
             }
+#endif
             if (s_view3dOffered) {
                 bool view3d = s_view3dShown;
 #ifdef MAPEDITOR_VIEW3D
@@ -1017,6 +1019,7 @@ bool mapEditorImguiToolbar(int *activeTool,
     ImGui::SameLine();
     ImGui::RadioButton(langGetText(STR_MAPEDIT_BRUSH_CIRCLE), brushShape, ME_BRUSH_CIRCLE);
 
+#ifdef WINBOLO_HEIGHTS
     /* Ground height brushes — use the brush size and shape above */
     ImGui::Separator();
     ImGui::TextUnformatted("Height");
@@ -1054,6 +1057,7 @@ bool mapEditorImguiToolbar(int *activeTool,
             if (i % 2 == 0) ImGui::SameLine();
         }
     }
+#endif /* WINBOLO_HEIGHTS */
 
     /* Object placement tools — icon buttons from tile atlas */
     ImGui::Separator();

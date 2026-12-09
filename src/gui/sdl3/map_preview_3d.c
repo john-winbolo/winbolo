@@ -702,6 +702,14 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   SDL_Texture *tex = scene3dViewRenderParts(p->view, &parts, w, h, dt);
   float frameMs = (float)(SDL_GetTicksNS() - began) / 1.0e6f;
   if (tex == NULL) {
+    if (scene3dViewLost(p->view)) {
+      /* Its GPU device is lost: let go of the view, and the device is not
+         tried again, as one the view could not be made on. */
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                  "map preview: the 3D view's GPU device was lost");
+      s_failedDevice = sdl3DrawGetGpuDevice();
+      mapPreview3dRelease(p);
+    }
     return NULL;
   }
   p->havePicture = true;

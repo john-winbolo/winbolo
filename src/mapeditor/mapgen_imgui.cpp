@@ -802,6 +802,7 @@ bool mapGenImguiControls(MapGenConfig *cfg) {
     ImGui::SliderInt(langGetText(STR_TABLET_PILLBOXES), &cfg->pills, 0, 16);
     ImGui::SliderInt(langGetText(STR_MAPEDIT_STATS_STARTS), &cfg->starts, 0, 16);
 
+#ifdef WINBOLO_HEIGHTS
     /* Hills, for every generator type: 0 leaves the ground flat. They are
      * raised after the terrain is made, so the squares stay the same. */
     {
@@ -815,6 +816,7 @@ bool mapGenImguiControls(MapGenConfig *cfg) {
                                     "the hill rules are on.");
         }
     }
+#endif
 
     /* Matched with the pushControlWidth above. */
     ImGui::PopItemWidth();

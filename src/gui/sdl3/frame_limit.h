@@ -76,16 +76,15 @@ bool frameLimitIsEntered(void);
 
 /* Called by code outside this module straight after it has turned vsync off
  * on renderer to draw frames as fast as they come (the 3D benchmark). When
- * renderer is SDL's GPU renderer on the direct3d12 driver, sets the
- * swapchain to the immediate present mode, as the choice Unlimited does:
- * the mailbox mode that renderer uses for vsync off waits for the display's
- * refresh in full screen on Direct3D 12. Does nothing for any other renderer
- * or driver. */
+ * renderer is SDL's GPU renderer, sets the swapchain's present mode as the
+ * choice Unlimited does: immediate on the direct3d12 driver, where the
+ * mailbox mode waits for the display's refresh in full screen, and mailbox
+ * on any other driver. Does nothing for any other renderer. */
 void frameLimitPresentUncapped(struct SDL_Renderer *renderer);
 
 /* Called by that code straight after it has put vsync back as it was. When
  * entered with vsync off for the choice, sets the present mode the choice
- * uses on Direct3D 12 again (immediate for Unlimited, mailbox for a wait),
+ * uses again (immediate for Unlimited on Direct3D 12, mailbox otherwise),
  * since the renderer skips a vsync off that matches what it set last. With
  * vsync on, or when not entered, does nothing: the renderer applies vsync
  * on itself. */

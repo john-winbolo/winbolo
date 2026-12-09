@@ -29,6 +29,7 @@ set(LV_ROOT  "${SRC_ROOT}/logviewer")
 set(DATA_DIR "${REPO_ROOT}/data")
 
 include(${REPO_ROOT}/cmake/bolo_lib.cmake)
+include(${REPO_ROOT}/cmake/bolo_heights.cmake)
 include(${REPO_ROOT}/cmake/bolo_version.cmake)
 
 ###
@@ -42,27 +43,27 @@ set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
 include(FetchContent)
 FetchContent_Declare(sdl3
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-    GIT_TAG        release-3.4.14
+    GIT_TAG        release-3.4.22
 )
 FetchContent_Declare(sdl3_ttf
     GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-    GIT_TAG        release-3.2.0
+    GIT_TAG        release-3.2.2
 )
 # The same release every other build pins (CMakeLists.txt). The docking
 # branch head moves, so a fresh configure would otherwise compile the shared
 # ImGui code against a different ImGui from the game's.
 FetchContent_Declare(imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.92.9b-docking
+    GIT_TAG        v1.93.1-docking
     GIT_SHALLOW    TRUE
 )
 FetchContent_Declare(zlib
     GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG        v1.3.1
+    GIT_TAG        v1.4
 )
 FetchContent_Declare(cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
-    GIT_TAG        v1.7.18
+    GIT_TAG        v1.7.19
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -74,7 +75,15 @@ set(ENABLE_CJSON_TEST OFF CACHE BOOL "" FORCE)
 set(ENABLE_CJSON_INSTALL OFF CACHE BOOL "" FORCE)
 set(ENABLE_CJSON_UNINSTALL OFF CACHE BOOL "" FORCE)
 
+# zlib 1.4 builds a shared library, its tests (which join ctest) and
+# install rules unless told not to; only zlibstatic is linked.
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
+
 FetchContent_MakeAvailable(sdl3 sdl3_ttf imgui zlib cjson)
+include(${REPO_ROOT}/cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 ###
 # minizip (from zlib contrib)
@@ -206,6 +215,9 @@ add_executable(logviewer
     ${SRC_ROOT}/gui/sdl3/skin_source.c
     ${SRC_ROOT}/gui/sdl3/skin_scene3d.c
     ${SRC_ROOT}/gui/sdl3/gfx_settings.c
+    # The status column's colours, which the tank panel's bars are drawn
+    # in. Plain SDL and skin_source.c.
+    ${SRC_ROOT}/gui/sdl3/window_colours.c
     # The zoomed-out ground colours, which draw.c fills a square with below
     # 1x, and the shapes it draws on top of them. Plain SDL, the tile numbers
     # and ring_band.c, which is here for the disc a pillbox marker is built

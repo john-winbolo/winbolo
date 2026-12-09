@@ -277,7 +277,17 @@ typedef struct SimRules {
                                         speed the map file holds; 0 starts
                                         every one at pill_attack_ticks */
 
-    /* ---- Ground height ---- appended to preserve rule indices.
+    /* ---- Steering ---- appended to preserve rule indices.
+     * It stands ahead of the ground height rules so that its index is the
+     * same in a build without them. */
+    int32_t tank_free_steering;  /* whether a tank drives along the exact
+                                    way it faces rather than the nearest of
+                                    the 16 compass directions; 0 in the
+                                    classic table */
+
+#ifdef WINBOLO_HEIGHTS
+    /* ---- Ground height ---- last, so that a build without them has
+     * every other rule at the index it has in a build with them.
      * Both are 0 in the classic table, where a height does nothing; on a
      * flat map they do nothing at any value. Heights are in
      * MAP_HEIGHT_PER_WALL units (types.h). */
@@ -290,14 +300,22 @@ typedef struct SimRules {
     int32_t height_sight;        /* whether ground standing between a player
                                     and a square hides it, and high ground
                                     sees over buildings (sight.h) */
-
-    /* ---- Steering ---- appended to preserve rule indices. */
-    int32_t tank_free_steering;  /* whether a tank drives along the exact
-                                    way it faces rather than the nearest of
-                                    the 16 compass directions; 0 in the
-                                    classic table */
+#endif /* WINBOLO_HEIGHTS */
 
 } SimRules;
+
+/* The three ground-height rules as the movement and sight code reads them.
+ * A build without WINBOLO_HEIGHTS has no such rules: each reads as 0, its
+ * classic value, and the compiler drops the code behind the test. */
+#ifdef WINBOLO_HEIGHTS
+#define SIM_RULES_HEIGHT_SLOPE_SPEED(rules) ((rules)->height_slope_speed)
+#define SIM_RULES_HEIGHT_STEP_BLOCK(rules)  ((rules)->height_step_block)
+#define SIM_RULES_HEIGHT_SIGHT(rules)       ((rules)->height_sight)
+#else
+#define SIM_RULES_HEIGHT_SLOPE_SPEED(rules) ((void)(rules), 0)
+#define SIM_RULES_HEIGHT_STEP_BLOCK(rules)  ((void)(rules), 0)
+#define SIM_RULES_HEIGHT_SIGHT(rules)       ((void)(rules), 0)
+#endif
 
 /*********************************************************
  *NAME:          simRulesClassic

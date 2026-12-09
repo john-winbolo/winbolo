@@ -747,12 +747,11 @@ void printArgs() {
   fprintf(stderr, "-randommapsize <N> - Side in tiles of the square of land a random map\n");
   fprintf(stderr, "                uses, from 24 to 215, or 0 for the whole map (the default).\n");
   fprintf(stderr, "                Only with -randommap.\n");
+#ifdef WINBOLO_HEIGHTS
   fprintf(stderr, "-randommaphills <N> - Raise hills on a random map: 0 for flat ground (the\n");
   fprintf(stderr, "                default), 1 to 10 for lower or taller hills. Only with\n");
   fprintf(stderr, "                -randommap.\n");
-  fprintf(stderr, "-writemap <File> - Save the map the server starts with to File, with its\n");
-  fprintf(stderr, "                heights, and exit. With -randommap this turns a generated\n");
-  fprintf(stderr, "                map into a file.\n");
+#endif
   fprintf(stderr, "-moddir <Dir> - Directory of mods and scenarios this server offers on their\n");
   fprintf(stderr, "                own, independently of any map: .scenario packages and loose\n");
   fprintf(stderr, "                .lua scripts. Read on top of the mods that ship with the\n");
@@ -844,6 +843,10 @@ void printArgs() {
   fprintf(stderr, "-autolock     - Start with auto-lock-on-game-start enabled\n");
   fprintf(stderr, "-ranked       - Start with the lobby flagged Ranked (also forces auto-lock-on-game-start)\n");
   fprintf(stderr, "-openhost     - Start with Open Host on so any connected player can edit lobby settings\n");
+  fprintf(stderr, "-noguests     - Do not let players who are not signed in to WinBolo.net join\n");
+  fprintf(stderr, "                from the web client as guests (they may by default).\n");
+  fprintf(stderr, "                WinBolo.net enforces it when it hands out join codes; it\n");
+  fprintf(stderr, "                cannot be changed from the lobby.\n");
   fprintf(stderr, "-firstjoinhost- On an empty dedicated server, promote the next joiner to host;\n");
   fprintf(stderr, "                slot re-opens when the host leaves\n");
   fprintf(stderr, "-playerpauses <N> - The number of times each human player may pause the\n");
@@ -2022,6 +2025,16 @@ int main(int argc, char **argv) {
     exit(1);
   }
 
+#ifndef WINBOLO_HEIGHTS
+  /* This build has no ground heights, so it has no hills to raise. Said
+     here rather than left unread, which would start a flat map without a
+     word. */
+  if (argExist(argc, argv, "randommaphills") == TRUE) {
+    fprintf(stderr, "Error: -randommaphills is not in this build, which has no ground heights\n");
+    exit(1);
+  }
+#endif
+
   /* Copy tracker settings to file-scope globals for the timer */
   sTrackerUse = trackerUse;
   if (trackerUse) {
@@ -2200,6 +2213,7 @@ int main(int argc, char **argv) {
       mapGenClampConfig(&cfg);
     }
 
+#ifdef WINBOLO_HEIGHTS
     /* -randommaphills raises hills on the generated map */
     if (argExist(argc, argv, "randommaphills") == TRUE) {
       int hillsArg = findArg(argc, argv, "randommaphills");
@@ -2216,6 +2230,7 @@ int main(int argc, char **argv) {
       }
       cfg.hills = (int)v;
     }
+#endif
 
     /* Generate a random seed if none was provided */
     if (!hasFixedSeed) {
@@ -2306,24 +2321,6 @@ int main(int argc, char **argv) {
 #endif
       return 0;
     }
-  }
-
-  /* -writemap <File> saves the map the server was started with, heights
-     included, and exits without opening a port. It is how a generated map
-     is turned into a file. */
-  if (argExist(argc, argv, "writemap") == TRUE) {
-    int writeArg = findArg(argc, argv, "writemap");
-    bool wrote = writeArg != ARG_NOT_FOUND &&
-                 serverSimSaveMap(serverSim, (char *) argv[writeArg]) == TRUE;
-    if (wrote) {
-      fprintf(stderr, "Wrote %s\n", (char *) argv[writeArg]);
-    } else {
-      fprintf(stderr, "Error: the map could not be written\n");
-    }
-#ifdef USING_SDL
-    SDL_Quit();
-#endif
-    return wrote ? 0 : 1;
   }
 
   /* sim now exists — perform the init that used to happen before
@@ -2634,6 +2631,10 @@ int main(int argc, char **argv) {
   bool autoLockOnGameStart = (argExist(argc, argv, "autolock") == TRUE);
   bool ranked              = (argExist(argc, argv, "ranked") == TRUE);
   bool openHost            = (argExist(argc, argv, "openhost") == TRUE);
+  /* Guests are allowed unless -noguests is given. It is not a lobby
+   * setting: it is only reported to WinBolo.net, which decides whether a
+   * logged-out web player may have a join code for this server. */
+  bool allowGuests         = (argExist(argc, argv, "noguests") == FALSE);
   if (argExist(argc, argv, "firstjoinhost") == TRUE) {
     serverSimSetFirstJoinerBecomesHost(serverSim, true);
   }
@@ -3213,6 +3214,7 @@ int main(int argc, char **argv) {
     instCfg.autoLockOnGameStart = autoLockOnGameStart;
     instCfg.ranked              = ranked;
     instCfg.openHost            = openHost;
+    instCfg.allowGuests         = allowGuests;
     instCfg.serverLocks         = serverLocks;
     {
       bool natPunchOptOut = (argExist(argc, argv, "no-natpunch") == TRUE);

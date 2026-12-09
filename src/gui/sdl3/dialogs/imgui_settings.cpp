@@ -95,6 +95,7 @@ extern "C" {
 #include "../../voice.h"
 #include "voice_core.h"  /* VOICE_DEVICE_NAME_MAX — the device name buffers */
 #endif
+#include "../../../common/debug_switches.h"
 }
 
 /* Zoom constants (mirrors winbolo.h values) */
@@ -260,9 +261,19 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
         /* Refresh the buffer from gameFront in case WBN login just set it */
         gameFrontGetPlayerName(s_playerNameBuf);
     }
+    /* Locked as when signed in, and for the same reason the name cannot be
+     * changed: on the web, a network game's server refuses a name change
+     * from a web player. A game the page runs itself (practice, the
+     * tutorial) has a local server and keeps the control. */
+    bool nameLocked = wbnActive;
+#ifdef __EMSCRIPTEN__
+    if (ctx->cs != nullptr && gameFrontGetServerSim() == nullptr) {
+        nameLocked = true;
+    }
+#endif
     char applyBuf[64];
     snprintf(applyBuf, sizeof(applyBuf), "%s##name", langGetText(STR_DLGSETTINGS_APPLY));
-    if (wbnActive) ImGui::BeginDisabled();
+    if (nameLocked) ImGui::BeginDisabled();
     /* The name and its Apply button share the control column. */
     settingsRowLabel(langGetText(STR_DLGSETTINGS_PLAYERNAME));
     settingsRowSplitForButton(applyBuf);
@@ -335,7 +346,7 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
         }
         imguiHandOnHover();
     }
-    if (wbnActive) ImGui::EndDisabled();
+    if (nameLocked) ImGui::EndDisabled();
     if (wbnActive) {
         settingsRowNote(langGetText(STR_DLGSETNAME_WBN_LOCKED));
     }
@@ -2960,6 +2971,21 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         ImGui::EndDisabled();
     }
 
+    /* ---- Guests ---- */
+    {
+        /* Logged-out web players. The hosted server only tells WinBolo.net,
+         * which decides whether such a player gets a join code. */
+        bool allowGuests = gameFrontHostingAllowGuests;
+        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_HOSTING_ALLOWGUESTS),
+                            &allowGuests)) {
+            gameFrontSetHostingAllowGuests(allowGuests);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s",
+                              langGetText(STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP));
+        }
+    }
+
     /* ---- Map scripts ---- */
     {
         bool runScripts = gameFrontHostingScripts;
@@ -3680,7 +3706,7 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
             static bool debugTab = false;
             if (!debugTab) {
                 debugTab = true;
-                if (SDL_getenv("WINBOLO_DEBUG_SETTINGS3D") != nullptr &&
+                if (debugSwitchGet("WINBOLO_DEBUG_SETTINGS3D") != nullptr &&
                     present[STAB_3D]) {
                     s_pgForceTab = STAB_3D;
                 }

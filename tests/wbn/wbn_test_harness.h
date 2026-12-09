@@ -108,6 +108,7 @@ bool wbnTestKeyStampedAtFireTime(void);
 bool wbnTestQueueCapRefusesPosts(void);
 bool wbnTestForcedUpdateFullQueue(void);
 bool wbnTestScenarioFields(void);
+bool wbnTestJoinCodeReply(void);
 bool wbnTestAnnounceHostsRule(void);
 bool wbnTestApiUrlForHost(void);
 bool wbnTestHostedJobHost(void);

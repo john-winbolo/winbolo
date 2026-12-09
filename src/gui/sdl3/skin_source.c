@@ -74,6 +74,9 @@ static char        s_activeId[SKIN_ID_MAX];
 static char        s_requestedId[SKIN_ID_MAX];
 static SkinSource *s_activeSource;
 static uint64_t    s_nextSerial = 1;   /* 0 is reserved for "no source" */
+/* Counts every close or replacement of the active source (written with the
+   lock held, read without it by skinActiveChangeCount). */
+static SDL_AtomicInt s_activeChanges;
 
 /* This module used to be the render thread's alone. It is not any more: the
  * map chooser's preview worker rasterises a thumbnail with minimapRenderPixels,
@@ -385,6 +388,10 @@ static SkinSource *sourceAlloc(bool isZip, const char *path) {
         SDL_UnlockSpinlock(&serialLock);
     }
     return src;
+}
+
+int skinActiveChangeCount(void) {
+    return SDL_GetAtomicInt(&s_activeChanges);
 }
 
 uint64_t skinSourceSerial(const SkinSource *src) {
@@ -750,7 +757,13 @@ bool skinSourceReadHead(SkinSource *src, const char *relName,
          * stays compressed. */
         while (n < max) {
             int r = unzReadCurrentFile(src->zip, p + n, (unsigned int)(max - n));
-            if (r <= 0) break;
+            if (r < 0) {
+                /* An entry that does not inflate is a read failure, not a
+                 * shorter file. */
+                unzCloseCurrentFile(src->zip);
+                return false;
+            }
+            if (r == 0) break;
             n += (size_t)r;
         }
         unzCloseCurrentFile(src->zip);
@@ -1551,6 +1564,7 @@ static bool rewriteArchiveKeepingActive(const char *archive, uint64_t id,
                 SDL_strcmp(s_activeSource->path, archive) == 0;
 
     if (wasActive) {
+        SDL_AddAtomicInt(&s_activeChanges, 1);
         skinSourceClose(s_activeSource);
         s_activeSource = NULL;
     }
@@ -1815,6 +1829,7 @@ bool skinSetActive(const char *id) {
        it - it asked skinGetActiveSource for the pointer under this same
        lock, so it either finishes before the close or sees the new source. */
     skinSourceLock();
+    SDL_AddAtomicInt(&s_activeChanges, 1);
 
     if (s_activeSource) {
         skinSourceClose(s_activeSource);
@@ -1874,6 +1889,7 @@ bool skinSetActiveFromPath(const char *id, const char *path) {
 
     /* Held until the replacement is open, as in skinSetActive. */
     skinSourceLock();
+    SDL_AddAtomicInt(&s_activeChanges, 1);
     if (s_activeSource) {
         skinSourceClose(s_activeSource);
         s_activeSource = NULL;

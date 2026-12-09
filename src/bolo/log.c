@@ -670,6 +670,7 @@ void logStop() {
        * on, for the viewer to shade the replay with. Heights do not change
        * during a round, so the ones the sim holds now are the ones it
        * started with. A flat map writes none. */
+#ifdef WINBOLO_HEIGHTS
       if (serverSimMapHasHeights(logSsim)) {
         BYTE *heights = (BYTE *)malloc(LOG_HEIGHTS_MEMBER_LEN);
         zip_fileinfo hi;
@@ -684,6 +685,7 @@ void logStop() {
         }
         free(heights);
       }
+#endif
     }
     zipClose(logFile, "WinBolo Log File");
   }

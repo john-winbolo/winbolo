@@ -91,10 +91,6 @@ extern "C" {
  * or above, it looks north. Passing it either way, the camera turns to the
  * new direction in its own time (SCENE3D_CAM_YAW_RATE). */
 #define SCENE3D_CAM_FOLLOW_UNTIL      0.60f
-/* The ends of the fade there used to be between the two. Nothing reads them
- * now; they stay for anything that was written against them. */
-#define SCENE3D_CAM_FOLLOW_FADE_START 0.55f
-#define SCENE3D_CAM_FOLLOW_FADE_END   0.95f
 /* The low end of the slide round a thing that stands still (Scene3dCamera's
  * item): higher and further off than behind a tank, and looking straight at
  * it. */
@@ -454,7 +450,7 @@ float scene3dCameraZoomStep(float zoom, int steps, float slide);
 float scene3dCameraClouds(const Scene3dCamera *cam);
 float scene3dCameraCloudsOverhead(const Scene3dCamera *cam);
 float scene3dCameraCloudLevel(const Scene3dCamera *cam);
-float scene3dCameraCloudSize(const Scene3dCamera *cam, float zoom);
+float scene3dCameraCloudSize(void);
 
 /* The ray through view pixel (px, py), measured from the view's top left:
  * it starts on the near plane and dir is unit length. Both are worked out

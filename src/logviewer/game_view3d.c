@@ -29,10 +29,11 @@
  *  plain bytes in an LvSceneFeed.
  *********************************************************/
 
-/* A build without the 3D view (LV_SCENE3D unset: the client's embedded copy
- * of the viewer, and the web viewer, whose source list takes every .c file
- * here) compiles nothing below: game_view3d.h gives those builds calls that
- * do nothing. */
+/* The standalone LogViewer and the desktop WinBolo (its "Watch a Log" and its
+ * lobby reel) are built with LV_SCENE3D. The web viewer, whose source list
+ * takes every .c file here, is built without it and compiles nothing below;
+ * game_view3d.h gives it, and the reel in the iOS, Android and web clients,
+ * calls that do nothing. */
 #if defined(LV_SCENE3D)
 
 #include <SDL3/SDL.h>
@@ -254,6 +255,10 @@ void lv_view3dSetOn(bool on) {
     s_haveRect = false;
   }
   s_lastNs = 0;
+  if (s_on && !was) {
+    /* The squares may have changed anywhere on the map while it was off. */
+    s_feedWhole = true;
+  }
   if (s_on != was || !s_on) {
     handoverForget();
   }
@@ -1151,6 +1156,19 @@ static SDL_Texture *renderScene(int width, int height, float dt, float world) {
   parts.heights = lv_blocksGetHeights();
   Uint64 began = SDL_GetTicksNS();
   SDL_Texture *tex = scene3dViewRenderParts(s_view, &parts, width, height, dt);
+  if (tex == NULL && scene3dViewLost(s_view)) {
+    /* Its GPU device is lost: the view is let go of and the 3D view goes
+       off, as on a device the view could not be made on. */
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "log viewer: the 3D view's GPU device was lost");
+    s_failedDevice = lv_drawGetGpuDevice();
+    scene3dViewDestroy(s_view);
+    s_view = NULL;
+    s_ready = false;
+    s_haveTiles = false;
+    lv_view3dSetOn(false);
+    return NULL;
+  }
   if (tex != NULL && !s_ready) {
     float frameMs = (float)(SDL_GetTicksNS() - began) / 1.0e6f;
     if (frameMs > s_readyLongestMs) s_readyLongestMs = frameMs;

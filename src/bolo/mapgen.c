@@ -474,6 +474,7 @@ void mapGenConfigToSeed(const MapGenConfig *cfg, char *out, size_t outLen) {
     out[0] = '\0';
     if (!cfg) return;
     configToSeedFlat(cfg, out, outLen);
+#ifdef WINBOLO_HEIGHTS
     /* Hills. A flat map keeps the seed it had before hills existed, and a
      * hilly one still fits the 30 characters a "rand_" map name has room
      * for, which is how a seed reaches the players in a game:
@@ -503,6 +504,7 @@ void mapGenConfigToSeed(const MapGenConfig *cfg, char *out, size_t outLen) {
             out[0] = '\0'; /* the hills do not fit: write nothing */
         }
     }
+#endif /* WINBOLO_HEIGHTS: a build without it writes flat seeds only */
 }
 
 static void configToSeedFlat(const MapGenConfig *cfg, char *out, size_t outLen) {
@@ -797,6 +799,11 @@ bool mapGenSeedToConfig(const char *seedStr, MapGenConfig *cfg) {
     /* A plain number only sets the seed, so with no "Y" it keeps the hills
      * it had, and with one it takes them, as it takes a Size from a "Z". A
      * full seed names the whole map, so one with no "Y" is a flat map. */
+#ifndef WINBOLO_HEIGHTS
+    /* This build makes no hills: a seed that asks for them is read as the
+     * flat map the same seed makes. */
+    hills = 0;
+#endif
     if (!plainNumber || hasHills) cfg->hills = hills;
     return true;
 }
@@ -4255,6 +4262,7 @@ static void mapGenFractal(struct mapObj *mp, struct basesObj *bs,
 }
 
 
+#ifdef WINBOLO_HEIGHTS
 /* ── Ground heights ──────────────────────────────────────────────────────
  *
  * Hills for a map a generator has just made, when the config asks for them.
@@ -4773,6 +4781,7 @@ static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
     free(raw);
     free(limit);
 }
+#endif /* WINBOLO_HEIGHTS */
 
 void mapGenRun(struct mapObj *mp, struct basesObj *bs,
                struct pillsObj *pb, struct startsObj *ss,
@@ -4892,10 +4901,12 @@ void mapGenRun(struct mapObj *mp, struct basesObj *bs,
     for (int i = 0; i < pb->numPills;  i++) pb->active[i] = TRUE;
     for (int i = 0; i < ss->numStarts; i++) ss->active[i] = TRUE;
 
+#ifdef WINBOLO_HEIGHTS
     /* Last, so the hills are shaped round the roads and items now in
      * place. Does nothing for a config that asks for none. */
     mapGenHeights(mp, bs, pb, ss, cfgIn, cfgIn->x1, cfgIn->y1, cfgIn->x2,
                   cfgIn->y2);
+#endif
 }
 
 MapGenConfig mapGenDefaultConfig(int genType) {

@@ -766,9 +766,11 @@ static float tankOnGround(const Scene3dEntityState *es,
 
 
 /* The effects' colours, the palette's (scene3d_palette.h): those of the
- * palette this build's state was given (scene3dEntitiesSetPaletteIn), filled
- * in as each build starts and as time moves on (fxUsePalette), each with the
- * alpha it is drawn with. X(name, palette entry, alpha). */
+ * palette a state was given (scene3dEntitiesSetPaletteIn), kept in the state
+ * (FxColours) and filled in as each build starts and as time moves on
+ * (fxUsePalette), each with the alpha it is drawn with. Each state has its
+ * own, so views of different skins never colour each other's effects.
+ * X(name, palette entry, alpha). */
 #define FX_COLOUR_LIST(X)                       \
   X(kDust, FX_DUST, 255) \
   X(kMud, FX_MUD, 255) \
@@ -812,10 +814,11 @@ static float tankOnGround(const Scene3dEntityState *es,
   X(kPillGunSmoke, FX_PILL_GUN_SMOKE, 255) \
   X(kCraterSmoke, FX_CRATER_SMOKE, 255)
 
-#define FX_COLOUR_DEFINE(name, key, alpha) \
-  static uint8_t name[4] = { SCENE3D_PAL_##key, alpha };
-FX_COLOUR_LIST(FX_COLOUR_DEFINE)
-#undef FX_COLOUR_DEFINE
+typedef struct FxColours {
+#define FX_COLOUR_MEMBER(name, key, alpha) uint8_t name[4];
+  FX_COLOUR_LIST(FX_COLOUR_MEMBER)
+#undef FX_COLOUR_MEMBER
+} FxColours;
 
 /* ---- ultra quality ----
  *
@@ -1420,6 +1423,10 @@ struct Scene3dEntityState {
   uint8_t  kind[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
   /* The tile each square had at the last look, read with kind. */
   uint8_t  lookTile[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+  /* Whether any square of each column (kind[x]) was in sight at the last
+     look: a column with none then, none that may be now and no tile changed
+     is passed over, since nothing in it can have changed. */
+  bool     kindColumnLive[MAP_ARRAY_SIZE];
   /* The colour the host gave (its record's itemColour) to each square with
      a pillbox on it at the last look, kept while the pillbox stands there:
      the host's list may drop the square before the look that finds the
@@ -1477,6 +1484,8 @@ struct Scene3dEntityState {
      until it does. */
   bool               havePalette;
   Scene3dPalette     palette;
+  /* The effects' colours from that palette (fxUsePalette). */
+  FxColours          colours;
   /* The light the last build's explosions, gunfire and fires give at high
      and ultra quality (scene3dEntitiesLightsIn). */
   Scene3dBlastLight  light[SCENE3D_BLAST_LIGHTS_MAX];
@@ -1534,25 +1543,32 @@ void scene3dEntitiesSetPoints(const Scene3dFixedPoints *points) {
   scene3dEntitiesSetPointsIn(NULL, points);
 }
 
+/* The effects' colours from this state's palette. */
+static void fxColoursOf(const Scene3dEntityState *es, FxColours *out) {
+  const Scene3dPalette *p =
+      es->havePalette ? &es->palette : &kScene3dPaletteBuiltIn;
+#define FX_COLOUR_FILL(name, key, alpha)                \
+  memcpy(out->name, p->colour[SCENE3D_PALI_##key], 3); \
+  out->name[3] = alpha;
+  FX_COLOUR_LIST(FX_COLOUR_FILL)
+#undef FX_COLOUR_FILL
+}
+
+/* Fills in the effects' colours this state's builds use. */
+static void fxUsePalette(Scene3dEntityState *es) {
+  fxColoursOf(es, &es->colours);
+}
+
 void scene3dEntitiesSetPaletteIn(Scene3dEntityState *state,
                                  const Scene3dPalette *palette) {
   Scene3dEntityState *es = fxOf(state);
   es->havePalette = palette != NULL;
   if (palette != NULL) es->palette = *palette;
+  fxUsePalette(es);
 }
 
 void scene3dEntitiesSetPalette(const Scene3dPalette *palette) {
   scene3dEntitiesSetPaletteIn(NULL, palette);
-}
-
-/* Fills in the effects' colours from this state's palette. */
-static void fxUsePalette(const Scene3dEntityState *es) {
-  const Scene3dPalette *p =
-      es->havePalette ? &es->palette : &kScene3dPaletteBuiltIn;
-#define FX_COLOUR_FILL(name, key, alpha) \
-  memcpy(name, p->colour[SCENE3D_PALI_##key], 3);
-  FX_COLOUR_LIST(FX_COLOUR_FILL)
-#undef FX_COLOUR_FILL
 }
 
 /* The ground's height as this state's view draws it. */
@@ -1567,7 +1583,10 @@ static float fxHeightAt(const Scene3dEntityState *es, const uint8_t *heights,
 #define FX_KIND_MASK  0x0F
 
 Scene3dEntityState *scene3dEntityStateCreate(void) {
-  return (Scene3dEntityState *)calloc(1, sizeof(Scene3dEntityState));
+  Scene3dEntityState *es =
+      (Scene3dEntityState *)calloc(1, sizeof(Scene3dEntityState));
+  if (es != NULL) fxUsePalette(es);
+  return es;
 }
 
 void scene3dEntityStateDestroy(Scene3dEntityState *state) {
@@ -1754,14 +1773,18 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
 int scene3dEntitiesEffectModelsForIn(const Scene3dEntityState *state,
                                      const Scene3dDetail *detail,
                                      Scene3dModelKey *out, int max) {
-  /* Every colour a puff is made in, and every colour bits are thrown in. */
-  static const uint8_t *const kPuffColours[] = {
-      kHurtPale, kHurtGrey, kHurtBlack, kExhaust, kWake, kMud, kGrit,
-      kDust, kBlastSmoke, kHangSmoke, kPillSmoke, kPillSmokeDead,
-      kBlastSoot, kGunSmoke, kCraterSmoke};
-  static const uint8_t *const kDebrisColours[] = {kBrick, kTimber, kGrit,
-                                                  kChips, kEarth};
   const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  /* This state's colours, as its next build makes them. */
+  FxColours col;
+  fxColoursOf(es, &col);
+  /* Every colour a puff is made in, and every colour bits are thrown in. */
+  const uint8_t *const kPuffColours[] = {
+      col.kHurtPale,  col.kHurtGrey,   col.kHurtBlack, col.kExhaust,
+      col.kWake,      col.kMud,        col.kGrit,      col.kDust,
+      col.kBlastSmoke, col.kHangSmoke, col.kPillSmoke, col.kPillSmokeDead,
+      col.kBlastSoot, col.kGunSmoke,   col.kCraterSmoke};
+  const uint8_t *const kDebrisColours[] = {col.kBrick, col.kTimber, col.kGrit,
+                                           col.kChips, col.kEarth};
   const uint8_t *plain = kScene3dColourPlain;
   /* The full effects' models, and the billows of a pillbox's column. */
   bool full = detail != NULL && detail->effects >= SCENE3D_EFFECTS_FULL;
@@ -1773,7 +1796,7 @@ int scene3dEntitiesEffectModelsForIn(const Scene3dEntityState *state,
   /* What a tank leaves first: with a skin its file and its image are the
      slowest to have. */
   at = fxKeys(out, max, at, SCENE3D_MODEL_WRECK, 0, SCENE3D_WRECK_TOP + 1,
-              kChar);
+              col.kChar);
   if (full && !es->skinBursts) {
     at = fxKeys(out, max, at, SCENE3D_MODEL_EXPLOSION,
                 SCENE3D_EXPLOSION_STAGES,
@@ -1807,19 +1830,19 @@ int scene3dEntitiesEffectModelsForIn(const Scene3dEntityState *state,
        tank's (fxDrawBlasts). */
     at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS,
                 SCENE3D_THROWN_PARAM(SCENE3D_THROWN_SOFT, 0),
-                SCENE3D_EXPLOSION_STAGES, kEarth);
+                SCENE3D_EXPLOSION_STAGES, col.kEarth);
     at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS,
                 SCENE3D_THROWN_PARAM(SCENE3D_THROWN_SOFT, 0),
-                SCENE3D_EXPLOSION_STAGES, kGrit);
+                SCENE3D_EXPLOSION_STAGES, col.kGrit);
     at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS,
                 SCENE3D_THROWN_PARAM(SCENE3D_THROWN_HARD, 0),
-                SCENE3D_EXPLOSION_STAGES, kBrick);
+                SCENE3D_EXPLOSION_STAGES, col.kBrick);
     at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS,
                 SCENE3D_THROWN_PARAM(SCENE3D_THROWN_HARD, 0),
-                SCENE3D_EXPLOSION_STAGES, kConcrete);
+                SCENE3D_EXPLOSION_STAGES, col.kConcrete);
     at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS,
                 SCENE3D_THROWN_PARAM(SCENE3D_THROWN_BIG, 0),
-                SCENE3D_EXPLOSION_STAGES, kMetal);
+                SCENE3D_EXPLOSION_STAGES, col.kMetal);
   }
   for (c = 0; c < sizeof kPuffColours / sizeof kPuffColours[0]; c++) {
     at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF,
@@ -1840,9 +1863,9 @@ int scene3dEntitiesEffectModelsForIn(const Scene3dEntityState *state,
                 SCENE3D_CANOPY_STAGES, plain);
   }
   at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_PILL_CHUNK, 1,
-              kConcrete);
+              col.kConcrete);
   at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, 0, SCENE3D_DEBRIS_STAGES,
-              kConcrete);
+              col.kConcrete);
   at = fxKeys(out, max, at, SCENE3D_MODEL_RIPPLE, 0, SCENE3D_RIPPLE_PARAMS,
               plain);
   if (full) {
@@ -1850,9 +1873,9 @@ int scene3dEntitiesEffectModelsForIn(const Scene3dEntityState *state,
        tanks, and a gun's smoke; and with the built-in explosion, blasts
        burning on (FxBurn): their fire, their smoke, their hearts and a big
        one's streamers. And the flash a gun throws on the ground. */
-    static const uint8_t *const kBillowColours[] = {kBlastSoot, kPillSmoke,
-                                                    kGunSmoke, kPillGunSmoke};
-    static const uint8_t *const kBurnColours[] = {kBlastSmoke, kBurnSmoke};
+    const uint8_t *const kBillowColours[] = {col.kBlastSoot, col.kPillSmoke,
+                                             col.kGunSmoke, col.kPillGunSmoke};
+    const uint8_t *const kBurnColours[] = {col.kBlastSmoke, col.kBurnSmoke};
     for (c = 0; c < sizeof kBillowColours / sizeof kBillowColours[0]; c++) {
       at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_BILLOW,
                   SCENE3D_BILLOW_STAGES, kBillowColours[c]);
@@ -1874,23 +1897,24 @@ int scene3dEntitiesEffectModelsForIn(const Scene3dEntityState *state,
     at = fxKeys(out, max, at, SCENE3D_MODEL_MUZZLE_FLASH, SCENE3D_FLASH_GROUND,
                 SCENE3D_FLASH_GROUND_STAGES, plain);
     /* Tracks' dust and clods, felled trees and the leaves they leave. */
-    static const uint8_t *const kUltraDust[] = {kRoadDust, kRoadPuff,
-                                                kEarthDust, kFloorDust, kMud};
+    const uint8_t *const kUltraDust[] = {col.kRoadDust, col.kRoadPuff,
+                                         col.kEarthDust, col.kFloorDust,
+                                         col.kMud};
     for (c = 0; c < sizeof kUltraDust / sizeof kUltraDust[0]; c++) {
       at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_DUST,
                   SCENE3D_PUFF_STAGES, kUltraDust[c]);
     }
     at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, 0, SCENE3D_DEBRIS_STAGES,
-                kMud);
+                col.kMud);
     at = fxKeys(out, max, at, SCENE3D_MODEL_TREE, SCENE3D_TREE_FELLED,
                 SCENE3D_FELLED_COUNT, plain);
     at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_LEAVES,
-                SCENE3D_LEAF_PHASES, kLeafGreen);
+                SCENE3D_LEAF_PHASES, col.kLeafGreen);
     at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_LEAVES,
-                SCENE3D_LEAF_PHASES, kLeafAutumn);
+                SCENE3D_LEAF_PHASES, col.kLeafAutumn);
   } else if (column) {
     /* A pillbox's column without the full effects: its billows alone. */
-    static const uint8_t *const kColumnColours[] = {kBlastSoot, kPillSmoke};
+    const uint8_t *const kColumnColours[] = {col.kBlastSoot, col.kPillSmoke};
     for (c = 0; c < sizeof kColumnColours / sizeof kColumnColours[0]; c++) {
       at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_BILLOW,
                   SCENE3D_BILLOW_STAGES, kColumnColours[c]);
@@ -2318,6 +2342,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->treeTold = treeTold;
   es->havePalette = havePalette;
   es->palette = palette;
+  fxUsePalette(es);
   es->ground = ground;
   es->marksMesh = mesh;
   scene3dMeshClear(&es->marksMesh);
@@ -2600,9 +2625,9 @@ static void fxHurtSmoke(Scene3dEntityState *es, FxTank *t,
   if (fresh) t->hurtIn = 0.0f;
   t->hurtIn -= dt;
   if (t->hurtIn > 0.0f) return;
-  shade = share >= FX_HURT_BLACK ? kHurtBlack
-        : share >= FX_HURT_GREY  ? kHurtGrey
-                                 : kHurtPale;
+  shade = share >= FX_HURT_BLACK ? es->colours.kHurtBlack
+        : share >= FX_HURT_GREY  ? es->colours.kHurtGrey
+                                 : es->colours.kHurtPale;
   sideways = (fxRandom(es) - 0.5f) * 0.12f;
   life = fxMix(FX_HURT_LIFE_0, FX_HURT_LIFE_1, share);
   s = fxAddPuff(es, p->pos[0] - fx * fxPoints(es)->smokeZ - fz * sideways,
@@ -2630,7 +2655,10 @@ static void fxHurtSmoke(Scene3dEntityState *es, FxTank *t,
          at its foot and paling as it goes: fewer, bigger and longer lived
          puffs. */
       s->billow = true;
-      memcpy(s->rgba, share >= FX_HURT_BLACK ? kBlastSoot : kPillSmoke, 4);
+      memcpy(s->rgba,
+             share >= FX_HURT_BLACK ? es->colours.kBlastSoot
+                                    : es->colours.kPillSmoke,
+             4);
       s->life *= 2.4f;
       s->drift[1] *= 1.3f;
       s->drift[0] += FX_WIND_X * 0.15f;
@@ -2899,10 +2927,12 @@ static void fxTrackMark(Scene3dEntityState *es, const uint8_t *heights,
   m->az = az;
   m->bx = bx;
   m->bz = bz;
-  memcpy(m->rgba, kind == SCENE3D_GROUND_SWAMP ? kOnSwamp
-                  : kind == SCENE3D_GROUND_ROAD ? kPressedGrit
+  memcpy(m->rgba, kind == SCENE3D_GROUND_SWAMP ? es->colours.kOnSwamp
+                  : kind == SCENE3D_GROUND_ROAD ? es->colours.kPressedGrit
                   : (kind == SCENE3D_GROUND_RUBBLE ||
-                     kind == SCENE3D_GROUND_CRATER) ? kOnRubble : kOnGrass, 4);
+                     kind == SCENE3D_GROUND_CRATER) ? es->colours.kOnRubble
+                                                    : es->colours.kOnGrass,
+         4);
   fxTrackCorners(m, xz);
   for (i = 0; i < 8; i++) {
     m->y[i] = fxHeightAt(es, heights, xz[i][0], xz[i][1]) + FX_MARK_LIFT;
@@ -2960,12 +2990,12 @@ static void fxTreadMark(Scene3dEntityState *es, const uint8_t *heights,
     m->runA[i] = runA[i];
     m->runB[i] = runB[i];
   }
-  memcpy(m->rgba, m->wet ? kWet
-                  : kind == SCENE3D_GROUND_FOREST ? kPressedFloor
+  memcpy(m->rgba, m->wet ? es->colours.kWet
+                  : kind == SCENE3D_GROUND_FOREST ? es->colours.kPressedFloor
                   : (kind == SCENE3D_GROUND_RUBBLE ||
                      kind == SCENE3D_GROUND_CRATER ||
-                     kind == SCENE3D_GROUND_ROAD) ? kPressedGrit
-                                                  : kPressed, 4);
+                     kind == SCENE3D_GROUND_ROAD) ? es->colours.kPressedGrit
+                                                  : es->colours.kPressed, 4);
   fxTreadCorners(m, xz);
   for (i = 0; i < 8; i++) {
     m->y[i] = fxHeightAt(es, heights, xz[i][0], xz[i][1]) + FX_MARK_LIFT;
@@ -2999,12 +3029,12 @@ static void fxScorchMark(Scene3dEntityState *es, const uint8_t *heights,
   m->ax = x;
   m->az = z;
   m->bx = 0.20f + 0.07f * fxRandom(es);
-  memcpy(m->rgba, kScorch, 4);
+  memcpy(m->rgba, es->colours.kScorch, 4);
   if (fxFull(es)) {
     /* Wider, and darker in its middle: built with a ring between. */
     m->bx *= 1.5f;
     m->rich = true;
-    memcpy(m->rgba, kScorchRich, 4);
+    memcpy(m->rgba, es->colours.kScorchRich, 4);
   }
   fxScorchRim(m, xz);
   for (i = 0; i < 8; i++) {
@@ -3042,7 +3072,7 @@ static void fxFreshRoadMark(Scene3dEntityState *es, const uint8_t *heights,
   m->ax = cx;
   m->az = cz;
   m->bx = FX_FRESH_HALF;
-  memcpy(m->rgba, kRoadFresh, 4);
+  memcpy(m->rgba, es->colours.kRoadFresh, 4);
   fxScorchRim(m, xz);
   for (i = 0; i < 8; i++) {
     m->y[i] = fxHeightAt(es, heights, xz[i][0], xz[i][1]) + FX_MARK_LIFT * 2.0f;
@@ -3636,9 +3666,9 @@ static void fxWakeTrail(Scene3dEntityState *es, FxTrail *w, Scene3dMesh *mesh) {
       v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
       v->tag[0] = SCENE3D_MATERIAL_FOAM;
       v->tag[1] = broken[j];
-      v->rgba[0] = kFoam[0];
-      v->rgba[1] = kFoam[1];
-      v->rgba[2] = kFoam[2];
+      v->rgba[0] = es->colours.kFoam[0];
+      v->rgba[1] = es->colours.kFoam[1];
+      v->rgba[2] = es->colours.kFoam[2];
       v->rgba[3] = (uint8_t)(alpha > 254 ? 254 : alpha < 0 ? 0 : alpha);
     }
   }
@@ -3858,28 +3888,28 @@ static void fxTrackDust(Scene3dEntityState *es, FxTank *t,
   switch (kind) {
     case SCENE3D_GROUND_ROAD:
       /* The road's dust colour, drawn a third fainter than the others. */
-      colour = kRoadPuff;
+      colour = es->colours.kRoadPuff;
       much = 0.45f;
       break;
     case SCENE3D_GROUND_SWAMP:
-      colour = kMud;
-      clod = kMud;
+      colour = es->colours.kMud;
+      clod = es->colours.kMud;
       much = 0.70f;
       break;
     case SCENE3D_GROUND_CRATER:
     case SCENE3D_GROUND_RUBBLE:
-      colour = kRoadDust;
-      clod = kGrit;
+      colour = es->colours.kRoadDust;
+      clod = es->colours.kGrit;
       much = 0.95f;
       break;
     case SCENE3D_GROUND_FOREST:
-      colour = kFloorDust;
-      clod = kEarth;
+      colour = es->colours.kFloorDust;
+      clod = es->colours.kEarth;
       much = 0.55f;
       break;
     case SCENE3D_GROUND_GRASS:
-      colour = kEarthDust;
-      clod = kEarth;
+      colour = es->colours.kEarthDust;
+      clod = es->colours.kEarth;
       much = 0.70f;
       break;
     default:
@@ -4078,7 +4108,7 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
                             p->pos[1] + pts->exhaustHeight,
                             p->pos[2] - fz * pts->exhaustZ + fx * sideways,
                             going ? 0.38f : 0.26f, 0.10f, going ? 0.55f : 0.75f,
-                            kExhaust);
+                            es->colours.kExhaust);
       e->scale = going ? 0.42f : 0.32f;
       e->drift[0] -= fx * 0.25f;
       e->drift[2] -= fz * 0.25f;
@@ -4185,7 +4215,7 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
       FxPuff *s = fxAddPuff(es, p->pos[0] + fx * ahead - fz * sideways,
                             p->pos[1] + SCENE3D_WADE_DEPTH + 0.03f,
                             p->pos[2] + fz * ahead + fx * sideways, 0.55f,
-                            0.35f, 0.45f, kWake);
+                            0.35f, 0.45f, es->colours.kWake);
       s->scale = 0.55f;
       t->owed -= FX_DUST_EVERY * 0.6f;
       made++;
@@ -4205,14 +4235,14 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
         t->owed = 0.0f;
         return;
       case SCENE3D_GROUND_SWAMP:
-        colour = kMud;
+        colour = es->colours.kMud;
         break;
       case SCENE3D_GROUND_CRATER:
       case SCENE3D_GROUND_RUBBLE:
-        colour = kGrit;
+        colour = es->colours.kGrit;
         break;
       default:
-        colour = kDust;
+        colour = es->colours.kDust;
         break;
     }
     life = FX_DUST_LIFE;
@@ -4381,7 +4411,7 @@ static void fxPillFired(Scene3dEntityState *es, const uint8_t *heights,
     FxPuff *f = fxAddPuff(es, slit[0] + fx * along - fz * aside,
                           slit[1] + 0.01f * (float)k,
                           slit[2] + fz * along + fx * aside, 0.10f, 0.08f,
-                          FX_PILL_SMOKE_LIFE, kPillGunSmoke);
+                          FX_PILL_SMOKE_LIFE, es->colours.kPillGunSmoke);
     f->billow = true;
     f->drift[0] += fx * speed - fz * spread;
     f->drift[2] += fz * speed + fx * spread;
@@ -5679,7 +5709,8 @@ static void fxSprayRound(Scene3dEntityState *es, float x, float y, float z,
   for (k = 0; k < count; k++) {
     float turn = (float)k * (TWO_PI_F / (float)count) + fxRandom(es) * 0.5f;
     FxPuff *f = fxAddPuff(es, x + sinf(turn) * reach, y + 0.05f,
-                          z - cosf(turn) * reach, 0.60f, 0.25f, 0.60f, kWake);
+                          z - cosf(turn) * reach, 0.60f, 0.25f, 0.60f,
+                          es->colours.kWake);
     f->scale = size;
     f->drift[0] += sinf(turn) * 0.40f;
     f->drift[2] -= cosf(turn) * 0.40f;
@@ -5775,7 +5806,8 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
                      (uint32_t)(es->clock * 100.0f));
     /* And burns on, towering over where it was. */
     if (!b->water && !es->skinBursts) {
-      fxStartBurn(es, t->x, t->y, t->z, true, true, 0.0f, kBurnSmoke);
+      fxStartBurn(es, t->x, t->y, t->z, true, true, 0.0f,
+                  es->colours.kBurnSmoke);
     }
   }
   /* On the water there is nothing for it to lie on: the hull goes down by
@@ -5798,7 +5830,7 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
       float turn = (float)k * (TWO_PI_F / 8.0f) + fxRandom(es) * 0.5f;
       FxPuff *s = fxAddPuff(es, t->x + sinf(turn) * 0.26f, t->y + 0.05f,
                             t->z - cosf(turn) * 0.26f, 0.95f, 0.30f, 0.80f,
-                            kWake);
+                            es->colours.kWake);
       s->scale = 0.70f;
       s->drift[0] += sinf(turn) * 0.45f;
       s->drift[2] -= cosf(turn) * 0.45f;
@@ -5920,10 +5952,10 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
     es->bang[i].smoked = true;
     /* Two small pale wisps that climb away and thin out. */
     FxPuff *wisp = fxAddPuff(es, x, y + 0.10f, z, 0.75f, 0.16f, FX_HANG_LIFE,
-                             kHangSmoke);
+                             es->colours.kHangSmoke);
     wisp->scale = 0.62f;
     wisp = fxAddPuff(es, x + 0.08f, y + 0.22f, z - 0.05f, 0.90f, 0.16f,
-                     FX_HANG_LIFE, kHangSmoke);
+                     FX_HANG_LIFE, es->colours.kHangSmoke);
     wisp->scale = 0.50f;
   }
   if (found >= 0) return false;
@@ -6421,7 +6453,8 @@ static void fxTopsFollow(Scene3dEntityState *es, const float (*fires)[2],
         int k2;
         for (k2 = 0; k2 < 3; k2++) {
           FxPuff *f = fxAddPuff(es, t->half.pos[0], ground + 0.03f,
-                                t->half.pos[2], 0.20f, 0.22f, 0.7f, kDust);
+                                t->half.pos[2], 0.20f, 0.22f, 0.7f,
+                                es->colours.kDust);
           if (f != NULL) f->scale = 0.55f;
         }
       }
@@ -6458,7 +6491,7 @@ static void fxLeaves(Scene3dEntityState *es, float x, float y, float z,
   l->heading = fxRandom(es) * TWO_PI_F;
   l->scale = 1.0f + 0.4f * fxRandom(es);
   l->param = (uint8_t)(fxRandom(es) * 255.0f);
-  memcpy(l->rgba, autumn ? kLeafAutumn : kLeafGreen, 4);
+  memcpy(l->rgba, autumn ? es->colours.kLeafAutumn : es->colours.kLeafGreen, 4);
 }
 
 /* The miniature look's own trees that stood on the square, each of its own
@@ -6573,11 +6606,12 @@ static void fxBreakWall(Scene3dEntityState *es, int mx, int my,
   float y = fxHeightAt(es, heights, x, z);
   FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, x, y + (whole ? 0.45f : 0.20f), z);
   int i;
-  memcpy(d->rgba, kBrick, 4);
+  memcpy(d->rgba, es->colours.kBrick, 4);
   d->heading = fxRandom(es) * TWO_PI_F;
   for (i = 0; i < 3; i++) {
     fxAddPuff(es, x + (fxRandom(es) - 0.5f) * 0.5f, y + 0.25f + 0.2f * fxRandom(es),
-              z + (fxRandom(es) - 0.5f) * 0.5f, 0.30f, 0.30f, 1.1f, kGrit);
+              z + (fxRandom(es) - 0.5f) * 0.5f, 0.30f, 0.30f, 1.1f,
+              es->colours.kGrit);
   }
 }
 
@@ -6610,20 +6644,20 @@ static void fxKnockPill(Scene3dEntityState *es, int mx, int my,
     if (c->scale < 0.5f) c->scale = 0.5f;
     c->born = es->clock + 0.06f * (float)falls;
     c->param = (uint8_t)(fxRandom(es) * 255.0f);
-    memcpy(c->rgba, kConcrete, 4);
+    memcpy(c->rgba, es->colours.kConcrete, 4);
     {
       /* Chips off it and dust where it broke. */
       FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, cx + ox * r,
                          base + now + 0.04f, cz + oz * r);
       int k, puffs = fxFewEffects(es) ? 1 : fxFull(es) ? 3 : 2;
-      memcpy(d->rgba, kConcrete, 4);
+      memcpy(d->rgba, es->colours.kConcrete, 4);
       d->heading = fxRandom(es) * TWO_PI_F;
       d->scale = 0.6f;
       for (k = 0; k < puffs; k++) {
         FxPuff *f = fxAddPuff(es, cx + ox * (r + 0.08f * (float)k),
                               base + now + 0.06f,
                               cz + oz * (r + 0.08f * (float)k), 0.22f, 0.25f,
-                              0.8f, kDust);
+                              0.8f, es->colours.kDust);
         f->scale = 0.7f;
       }
     }
@@ -7115,13 +7149,13 @@ static void fxFreshCrater(Scene3dEntityState *es, const OverviewMap *om,
   s->squares++;
   if (es->clock - s->kicked >= FX_SMOULDER_KICK) {
     FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, cx, y + 0.02f, cz);
-    memcpy(d->rgba, kEarth, 4);
+    memcpy(d->rgba, es->colours.kEarth, 4);
     d->heading = fxRandom(es) * TWO_PI_F;
     d->scale = 0.5f;
     for (i = 0; i < 2; i++) {
       FxPuff *f = fxAddPuff(es, cx + (fxRandom(es) - 0.5f) * 0.4f, y + 0.08f,
                             cz + (fxRandom(es) - 0.5f) * 0.4f, 0.30f, 0.45f,
-                            0.7f, kDust);
+                            0.7f, es->colours.kDust);
       f->scale = 0.6f;
       f->thin = 0.2f;
     }
@@ -7199,7 +7233,7 @@ static void fxDrawSmoulders(Scene3dEntityState *es, const OverviewMap *om,
       p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_PUFF,
                   puffStage(thin + (0.60f - thin) * part * part) +
                       (fxFull(es) ? SCENE3D_PUFF_SOFT : 0),
-                  kCraterSmoke);
+                  es->colours.kCraterSmoke);
       p->pos[0] = s->pos[0] + (fxHashUnit(h, 0) - 0.5f) * 0.24f +
                   FX_WIND_X * 0.30f * part * part +
                   0.04f * sinf(part * 5.0f + (float)k);
@@ -7223,7 +7257,7 @@ static void fxDrawSmoulders(Scene3dEntityState *es, const OverviewMap *om,
           fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_PUFF,
                   puffStage(0.20f + 0.80f * part) +
                       (fxFull(es) ? SCENE3D_PUFF_SOFT : 0),
-                  kDust);
+                  es->colours.kDust);
       p->pos[0] = s->pos[0] + sinf(turn) * reach;
       p->pos[1] = s->pos[1] + 0.07f + 0.05f * part;
       p->pos[2] = s->pos[2] - cosf(turn) * reach;
@@ -7231,6 +7265,16 @@ static void fxDrawSmoulders(Scene3dEntityState *es, const OverviewMap *om,
       p->scale = 1.6f + 1.4f * part;
     }
   }
+}
+
+/* Whether any square in column mx of the map memory is marked live, which
+ * every square in sight is (fxInSight). */
+static bool fxColumnMayBeLive(const OverviewMap *om, int mx) {
+  const uint8_t *flags = om->flags[mx];
+  uint8_t any = 0;
+  int my;
+  for (my = 0; my < MAP_ARRAY_SIZE; my++) any |= flags[my];
+  return (any & OVERVIEW_F_LIVE) != 0;
 }
 
 static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
@@ -7266,6 +7310,14 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
   if (counted) es->kindLookAt = es->clock;
   es->haveKinds = true;
   for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+    bool columnLive = false;
+    /* A column out of sight at the last look and now, with the same tiles:
+       every square in it would be left as it is. */
+    if (!first && !es->kindColumnLive[x] &&
+        memcmp(es->lookTile[x], om->tile[x], MAP_ARRAY_SIZE) == 0 &&
+        !fxColumnMayBeLive(om, x)) {
+      continue;
+    }
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
       uint8_t before = es->kind[x][y];
       uint8_t was = (uint8_t)(before & FX_KIND_MASK);
@@ -7276,6 +7328,7 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
       bool watched = !first && (before & FX_KIND_LIVE) != 0 &&
                      looks >= FX_LOOKS_SEEN;
 
+      if (live) columnLive = true;
       if (!live || first || !(before & FX_KIND_LIVE)) {
         looks = 0;
       } else if (counted && looks < 3) {
@@ -7407,6 +7460,7 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
       }
       events++;
     }
+    es->kindColumnLive[x] = columnLive;
   }
   fxNotePillColours(es, om, first);
   if (floods > 0) {
@@ -7554,15 +7608,15 @@ static void fxBuilderDust(Scene3dEntityState *es, const float *walked,
   *dustAt = *walked;
   switch (kind) {
     case SCENE3D_GROUND_GRASS:
-      colour = kEarthDust;
+      colour = es->colours.kEarthDust;
       break;
     case SCENE3D_GROUND_FOREST:
-      colour = kFloorDust;
+      colour = es->colours.kFloorDust;
       break;
     case SCENE3D_GROUND_ROAD:
     case SCENE3D_GROUND_RUBBLE:
     case SCENE3D_GROUND_CRATER:
-      colour = kRoadDust;
+      colour = es->colours.kRoadDust;
       break;
     default:
       return;
@@ -7589,21 +7643,21 @@ static void fxGroundPuffs(Scene3dEntityState *es, float x, float y, float z,
       fxSpot(es, es->ripple, FX_RIPPLES, x, y + SCENE3D_RIVER_LEVEL, z);
       return;
     case SCENE3D_GROUND_GRASS:
-      colour = kEarthDust;
+      colour = es->colours.kEarthDust;
       break;
     case SCENE3D_GROUND_FOREST:
-      colour = kFloorDust;
+      colour = es->colours.kFloorDust;
       break;
     case SCENE3D_GROUND_SWAMP:
-      colour = kMud;
+      colour = es->colours.kMud;
       break;
     case SCENE3D_GROUND_ROAD:
     case SCENE3D_GROUND_RUBBLE:
     case SCENE3D_GROUND_CRATER:
-      colour = kRoadDust;
+      colour = es->colours.kRoadDust;
       break;
     default:
-      colour = kDust;
+      colour = es->colours.kDust;
       break;
   }
   if (fxFewEffects(es) && count > 1) count--;
@@ -7611,7 +7665,8 @@ static void fxGroundPuffs(Scene3dEntityState *es, float x, float y, float z,
     float turn = ((float)i + 0.3f * fxRandom(es)) * TWO_PI_F / (float)count;
     FxPuff *d = fxAddPuff(es, x + sinf(turn) * reach, y + 0.05f,
                           z - cosf(turn) * reach, 0.12f, 0.30f, 0.8f,
-                          kind == SCENE3D_GROUND_SWAMP ? kMud : kDust);
+                          kind == SCENE3D_GROUND_SWAMP ? es->colours.kMud
+                                                       : es->colours.kDust);
     d->scale = 0.6f;
   }
   for (i = 0; fxFull(es) && i < count; i++) {
@@ -7826,23 +7881,24 @@ static void fxStartSite(Scene3dEntityState *es, const uint8_t *heights,
     /* Dust kicked up round the foot as the boards go up. */
     for (i = 0; i < 4; i++) {
       float ox = (i & 1) ? 0.45f : -0.45f, oz = (i & 2) ? 0.45f : -0.45f;
-      fxAddPuff(es, cx + ox, low + 0.12f, cz + oz, 0.25f, 0.35f, 0.9f, kDust);
+      fxAddPuff(es, cx + ox, low + 0.12f, cz + oz, 0.25f, 0.35f, 0.9f,
+                es->colours.kDust);
     }
   } else if (make == FX_MAKE_MINE) {
     /* Soil thrown up as he digs it in. */
     FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, cx, y + 0.02f, cz);
-    memcpy(d->rgba, kEarth, 4);
+    memcpy(d->rgba, es->colours.kEarth, 4);
     d->heading = fxRandom(es) * TWO_PI_F;
     d->scale = 0.45f;
     fxGroundPuffs(es, cx, y, cz, scene3dGroundKindOfTile(after), 2, 0.10f);
   } else if (make == FX_MAKE_BOAT || make == FX_MAKE_BRIDGE) {
     fxSpot(es, es->ripple, FX_RIPPLES, cx, y + SCENE3D_RIVER_LEVEL, cz);
-    fxAddPuff(es, cx, y + 0.05f, cz, 0.20f, 0.40f, 0.6f, kWake);
+    fxAddPuff(es, cx, y + 0.05f, cz, 0.20f, 0.40f, 0.6f, es->colours.kWake);
   } else {
     for (i = 0; i < 3; i++) {
       fxAddPuff(es, cx + (fxRandom(es) - 0.5f) * 0.6f, y + 0.06f,
                 cz + (fxRandom(es) - 0.5f) * 0.6f, 0.18f, 0.35f, 0.8f,
-                make == FX_MAKE_ROAD ? kGrit : kDust);
+                make == FX_MAKE_ROAD ? es->colours.kGrit : es->colours.kDust);
     }
     if (make == FX_MAKE_ROAD && fxRoadSettleOn(es)) {
       /* The new surface dark, and grit rolling out low from its edges. */
@@ -7851,7 +7907,7 @@ static void fxStartSite(Scene3dEntityState *es, const uint8_t *heights,
         float turn = (float)i * (TWO_PI_F / 6.0f) + fxRandom(es) * 0.4f;
         FxPuff *f = fxAddPuff(es, cx + sinf(turn) * 0.42f, y + 0.05f,
                               cz - cosf(turn) * 0.42f, 0.06f, 0.10f, 1.1f,
-                              kGrit);
+                              es->colours.kGrit);
         f->scale = 1.5f;
         f->drift[0] += sinf(turn) * 0.32f;
         f->drift[2] -= cosf(turn) * 0.32f;
@@ -7872,11 +7928,11 @@ static void fxFinishSite(Scene3dEntityState *es, const uint8_t *heights,
     for (i = 0; i < (fxFewEffects(es) ? 2 : 4); i++) {
       float turn = (float)i * (TWO_PI_F / 4.0f) + 0.6f;
       fxAddPuff(es, cx + sinf(turn) * 0.38f, top + 0.05f,
-                cz - cosf(turn) * 0.38f, 0.30f, 0.30f, 0.8f, kDust);
+                cz - cosf(turn) * 0.38f, 0.30f, 0.30f, 0.8f, es->colours.kDust);
     }
     {
       FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, cx, top, cz);
-      memcpy(d->rgba, kTimber, 4);
+      memcpy(d->rgba, es->colours.kTimber, 4);
       d->heading = fxRandom(es) * TWO_PI_F;
       d->scale = 0.7f;
     }
@@ -7938,10 +7994,10 @@ static void fxAtWork(Scene3dEntityState *es, Scene3dPlacement *p, FxSite *s,
         s->make == FX_MAKE_BOAT || s->make == FX_MAKE_BRIDGE ||
         s->make == FX_MAKE_MINE) {
       FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, x, y, z);
-      memcpy(d->rgba, s->make == FX_MAKE_ROAD   ? kGrit
-                      : s->make == FX_MAKE_FARM ? kChips
-                      : s->make == FX_MAKE_MINE ? kEarth
-                                                : kTimber, 4);
+      memcpy(d->rgba, s->make == FX_MAKE_ROAD   ? es->colours.kGrit
+                      : s->make == FX_MAKE_FARM ? es->colours.kChips
+                      : s->make == FX_MAKE_MINE ? es->colours.kEarth
+                                                : es->colours.kTimber, 4);
       d->heading = fxRandom(es) * TWO_PI_F;
       d->scale = 0.35f;
     } else {
@@ -8011,7 +8067,8 @@ static void fxDrawSite(Scene3dEntityState *es, FxSite *s,
     int face = (int)(fxRandom(es) * 4.0f) & 3;
     float x = cx + (face == 0 ? side : face == 1 ? -side : along);
     float z = cz + (face == 2 ? side : face == 3 ? -side : along);
-    FxPuff *f = fxAddPuff(es, x, reached + 0.04f, z, 0.20f, 0.30f, 0.7f, kDust);
+    FxPuff *f = fxAddPuff(es, x, reached + 0.04f, z, 0.20f, 0.30f, 0.7f,
+                          es->colours.kDust);
     f->scale = 0.7f;
     s->puffAt = es->clock;
   }
@@ -8067,7 +8124,7 @@ static void fxUltraWreckFire(Scene3dEntityState *es, FxSpot *w, int which,
                   1.0f, FX_WRECK_BILLOWS,
                   fxHash((uint32_t)(w->pos[0] * 64.0f),
                          (uint32_t)(w->pos[2] * 64.0f), (uint32_t)which),
-                  kBlastSoot, out, maxOut, count, spare);
+                  es->colours.kBlastSoot, out, maxOut, count, spare);
   }
   (void)dt;
 }
@@ -8127,7 +8184,8 @@ static void fxBurnFromBang(Scene3dEntityState *es, float x, float ground,
     }
   }
   fxStartBurn(es, x, ground, z, big, big, (float)stage * 0.05f,
-              big || fireball ? kBurnSmoke : kBlastSmoke);
+              big || fireball ? es->colours.kBurnSmoke
+                              : es->colours.kBlastSmoke);
 }
 
 /* One billow of a burning blast as it is now: where it is, how big, which
@@ -8533,7 +8591,7 @@ static void fxUltraGun(Scene3dEntityState *es, Scene3dPlacement *p,
     FxPuff *f = fxAddPuff(es, muzzle[0] + fx * along - fz * aside,
                           muzzle[1] + 0.01f * (float)k,
                           muzzle[2] + fz * along + fx * aside, 0.12f, 0.10f,
-                          FX_GUN_SMOKE_LIFE, kGunSmoke);
+                          FX_GUN_SMOKE_LIFE, es->colours.kGunSmoke);
     f->billow = true;
     f->ownGun = own;
     f->drift[0] += fx * speed - fz * spread;
@@ -8549,10 +8607,11 @@ static void fxUltraGun(Scene3dEntityState *es, Scene3dPlacement *p,
                                   kind == SCENE3D_GROUND_CRATER ||
                                   kind == SCENE3D_GROUND_BASE ||
                                   kind == SCENE3D_GROUND_BRIDGE
-                              ? kRoadDust
-                          : kind == SCENE3D_GROUND_SWAMP  ? kMud
-                          : kind == SCENE3D_GROUND_FOREST ? kFloorDust
-                                                          : kEarthDust;
+                              ? es->colours.kRoadDust
+                          : kind == SCENE3D_GROUND_SWAMP  ? es->colours.kMud
+                          : kind == SCENE3D_GROUND_FOREST
+                              ? es->colours.kFloorDust
+                              : es->colours.kEarthDust;
     for (k = 0; k < 3; k++) {
       float side = (float)(k - 1) * 0.22f;
       FxPuff *d = fxAddDust(es, gx - fz * side, ground + 0.05f,
@@ -8597,7 +8656,7 @@ static void fxDrawBlasts(Scene3dEntityState *es, Scene3dPlacement *out,
                               b->pos[1] + 0.35f + 0.15f * (float)(k & 1),
                               b->pos[2] + 0.05f * (float)(k - 2),
                               0.70f + 0.1f * (float)(k & 1), 0.25f, 2.6f,
-                              kBlastSoot);
+                              es->colours.kBlastSoot);
         f->scale = 1.1f + 0.08f * (float)k;
         f->drift[0] += FX_WIND_X * 0.3f;
         f->drift[2] += FX_WIND_Z * 0.3f;
@@ -8614,7 +8673,8 @@ static void fxDrawBlasts(Scene3dEntityState *es, Scene3dPlacement *out,
     p->heading = (fxHashUnit(b->seed, 8) - 0.5f) * 0.5f;
     p->scale = FX_BLAST_SCALE;
     p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_DEBRIS,
-                SCENE3D_THROWN_PARAM(SCENE3D_THROWN_BIG, stage), kMetal);
+                SCENE3D_THROWN_PARAM(SCENE3D_THROWN_BIG, stage),
+                es->colours.kMetal);
     memcpy(p->pos, b->pos, sizeof(p->pos));
     p->pos[1] += SCENE3D_EXPLOSION_HEIGHT * 1.3f;
     p->heading = fxHashUnit(b->seed, 16) * TWO_PI_F;
@@ -8633,12 +8693,12 @@ typedef struct FxThrow {
 
 /* What an explosion at (x, z) throws, by what it went off on or beside:
  * brick by a wall, concrete on a pillbox, earth or grit on the ground. */
-static int fxThrownLook(const OverviewMap *om, float x, float z,
-                        uint8_t rgba[4]) {
+static int fxThrownLook(const Scene3dEntityState *es, const OverviewMap *om,
+                        float x, float z, uint8_t rgba[4]) {
   Scene3dGroundKind kind = kindAt(om, x, z);
   int k;
   if (kind == SCENE3D_GROUND_PILL) {
-    memcpy(rgba, kConcrete, 4);
+    memcpy(rgba, es->colours.kConcrete, 4);
     return SCENE3D_THROWN_HARD;
   }
   for (k = 0; k < 5; k++) {
@@ -8647,15 +8707,15 @@ static int fxThrownLook(const OverviewMap *om, float x, float z,
     Scene3dGroundKind beside = kindAt(om, x + dx, z + dz);
     if (beside == SCENE3D_GROUND_BUILDING ||
         beside == SCENE3D_GROUND_HALF_BUILDING) {
-      memcpy(rgba, kBrick, 4);
+      memcpy(rgba, es->colours.kBrick, 4);
       return SCENE3D_THROWN_HARD;
     }
   }
   /* Few colours, since a drawer keeps a model of each. */
   memcpy(rgba, kind == SCENE3D_GROUND_ROAD || kind == SCENE3D_GROUND_RUBBLE ||
                        kind == SCENE3D_GROUND_CRATER
-                   ? kGrit
-                   : kEarth,
+                   ? es->colours.kGrit
+                   : es->colours.kEarth,
          4);
   return SCENE3D_THROWN_SOFT;
 }
@@ -8691,10 +8751,10 @@ static void fxUltraBang(Scene3dEntityState *es, Scene3dPlacement *p, float x,
   p->scale = (big ? 1.3f : 1.0f) + 0.25f * fxHashUnit(seed, 16);
   if (*throwCount >= FX_THROWS) return;
   th = &throws[(*throwCount)++];
-  form = fxThrownLook(om, x, z, th->rgba);
+  form = fxThrownLook(es, om, x, z, th->rgba);
   if (fireball) {
     form = SCENE3D_THROWN_BIG;
-    memcpy(th->rgba, kMetal, 4);
+    memcpy(th->rgba, es->colours.kMetal, 4);
   }
   th->param = (uint8_t)SCENE3D_THROWN_PARAM(form, stage);
   th->pos[0] = x;
@@ -9939,7 +9999,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     Scene3dPlacement *p;
     if (!t->used || t->half.scale <= 0.0f) continue;
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_WRECK,
-                SCENE3D_WRECK_TOP, kChar);
+                SCENE3D_WRECK_TOP, es->colours.kChar);
     memcpy(p->pos, t->half.pos, sizeof(p->pos));
     p->heading = t->half.heading;
     p->pitch = t->half.pitch;
@@ -9999,7 +10059,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       continue;
     }
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_WRECK,
-                es->wreckBroken[i] ? SCENE3D_WRECK_HULL : 0, kChar);
+                es->wreckBroken[i] ? SCENE3D_WRECK_HULL : 0, es->colours.kChar);
     memcpy(p->pos, w->pos, sizeof(p->pos));
     p->heading = w->heading;
     if (w->param != 0) {
@@ -10026,7 +10086,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         float turn = fxRandom(es) * TWO_PI_F;
         FxPuff *s = fxAddPuff(es, w->pos[0] + sinf(turn) * 0.22f,
                               w->pos[1] + 0.04f, w->pos[2] - cosf(turn) * 0.22f,
-                              0.45f, 0.30f, 0.55f, kWake);
+                              0.45f, 0.30f, 0.55f, es->colours.kWake);
         s->scale = 0.55f;
         w->scale = 0.12f;
       }
@@ -10054,7 +10114,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     w->scale -= dt; /* here: seconds until its next puff of smoke */
     if (w->scale <= 0.0f && age < FX_WRECK_LIFE - 1.0f) {
       FxPuff *s = fxAddPuff(es, w->pos[0], w->pos[1] + 0.40f, w->pos[2], 0.60f,
-                            0.20f, 1.5f, kPillSmokeDead);
+                            0.20f, 1.5f, es->colours.kPillSmokeDead);
       s->scale = 0.85f;
       w->scale = 0.22f;
     }
@@ -10419,7 +10479,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                       burning ? 12 : 6,
                       fxHash((uint32_t)es->pill[i].mx,
                              (uint32_t)es->pill[i].my, 77u),
-                      burning || dead ? kBlastSoot : kPillSmoke, out, maxOut,
+                      burning || dead ? es->colours.kBlastSoot
+                                      : es->colours.kPillSmoke,
+                      out, maxOut,
                       &count, &spare);
         puffs = 0;
       }
@@ -10432,7 +10494,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         part -= floorf(part);
         p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
                     puffStage(part) + (fxFull(es) ? SCENE3D_PUFF_SOFT : 0),
-                    dead ? kPillSmokeDead : kPillSmoke);
+                    dead ? es->colours.kPillSmokeDead : es->colours.kPillSmoke);
         p->pos[0] = cx + 0.10f * sinf(part * 5.0f + (float)k) + 0.25f * part;
         p->pos[1] = base + 1.25f * part;
         p->pos[2] = cz + 0.08f * cosf(part * 4.0f + (float)k * 2.0f);

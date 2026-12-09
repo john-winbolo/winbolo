@@ -208,24 +208,23 @@ static void drawRect(ImDrawList *dl, const ScnPanelDrawEnv *env,
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), col);
         return;
     }
-    /* Outlined. ImGui strokes centred on the path, so the rect is pulled in
-       by half the stroke and the outline covers the same box a filled one
-       would — a script drawing an outline and a fill at the same operands
-       gets two shapes the same size. */
+    /* Outlined. Since ImGui 1.93 AddRect strokes inside the rectangle, so
+       the outline covers the same box a filled one would — a script
+       drawing an outline and a fill at the same operands gets two shapes
+       the same size. */
     {
         float t = strokeWidth(env);
-        float h = t * 0.5f;
         if (x1 - x0 <= t || y1 - y0 <= t) {
-            /* Too thin to inset without turning inside out: a rect this
-               small is a line, and is drawn as the solid it looks like. */
+            /* Too thin for an outline that does not overlap itself: a rect
+               this small is a line, and is drawn as the solid it looks
+               like. */
             dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), col);
             return;
         }
         /* rounding then thickness: ImGui swapped thickness and flags in
            1.92.8, and the old order still compiles against the shim while
            meaning something else. */
-        dl->AddRect(ImVec2(x0 + h, y0 + h), ImVec2(x1 - h, y1 - h), col,
-                    0.0f, t);
+        dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), col, 0.0f, t);
     }
 }
 
@@ -241,7 +240,7 @@ static void drawLine(ImDrawList *dl, const ScnPanelDrawEnv *env,
                        unitY(env, originY, (float)it->u.line.y0 + 0.5f)),
                 ImVec2(unitX(env, originX, (float)it->u.line.x1 + 0.5f),
                        unitY(env, originY, (float)it->u.line.y1 + 0.5f)),
-                col, strokeWidth(env));
+                col, strokeWidth(env), ImDrawFlags_StrokeLegacy);
 }
 
 static void drawText(ImDrawList *dl, const ScnPanelDrawEnv *env,
@@ -391,9 +390,11 @@ static void drawNeedleAt(ImDrawList *dl, const ScnPanelDrawEnv *env,
                   &rx, &ry);
     scnArrowPoint(backX, backY, head * 0.5f, screenAngle - SCN_ARROW_PI * 0.5f,
                   &lx, &ly);
-    dl->AddLine(mid, ImVec2(tipX, tipY), col, t);
-    dl->AddLine(ImVec2(tipX, tipY), ImVec2(rx, ry), col, t);
-    dl->AddLine(ImVec2(tipX, tipY), ImVec2(lx, ly), col, t);
+    dl->AddLine(mid, ImVec2(tipX, tipY), col, t, ImDrawFlags_StrokeLegacy);
+    dl->AddLine(ImVec2(tipX, tipY), ImVec2(rx, ry), col, t,
+                ImDrawFlags_StrokeLegacy);
+    dl->AddLine(ImVec2(tipX, tipY), ImVec2(lx, ly), col, t,
+                ImDrawFlags_StrokeLegacy);
 }
 
 static void drawRose(ImDrawList *dl, const ScnPanelDrawEnv *env,
@@ -406,7 +407,8 @@ static void drawRose(ImDrawList *dl, const ScnPanelDrawEnv *env,
 
     if (r <= 0.0f) return;
     if (panelColourDraws(ring)) {
-        dl->AddCircle(mid, r, ring, 0, strokeWidth(env));
+        dl->AddCircle(mid, r, ring, 0, strokeWidth(env),
+                      ImDrawFlags_StrokeLegacy);
     }
     /* The N stands just inside the ring on its north side, its middle half
        a small letter and two units in from the rim, so the rose draws

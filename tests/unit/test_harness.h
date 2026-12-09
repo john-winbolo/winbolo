@@ -1060,10 +1060,24 @@ int run_reauth_result_failure_releases_anonymous_join(void);
 int run_reauth_result_lost_still_announces(void);
 /* And the web slot's join code, the last WinBolo.net call that ran on the
  * tick: resolved off it, cached and stamped when the reply lands, dropped
- * when the slot was reused meanwhile. */
+ * when the slot was reused meanwhile. Its player_key is stored for guest and
+ * account alike, a name another slot holds is settled at the stamp, the code
+ * is verified again on a keep-alive and after each session rotation, and a
+ * web slot may not rename itself. */
 int run_reauth_web_code_verified_off_tick(void);
 int run_reauth_web_code_after_slot_reuse_discarded(void);
-int run_reauth_web_code_guest_stays_anonymous(void);
+int run_reauth_web_code_guest_stamped(void);
+int run_reauth_web_code_key_stored_and_left(void);
+int run_reauth_web_guest_name_taken_suffixed(void);
+int run_reauth_web_guest_refused_name_keeps_join_name(void);
+int run_reauth_web_first_verify_failure_retries_soon(void);
+int run_reauth_web_account_renames_unverified_holder(void);
+int run_reauth_web_account_beside_verified_keyless(void);
+int run_reauth_web_code_clears_claim(void);
+int run_reauth_web_rename_refused(void);
+int run_reauth_web_keepalive_reverifies(void);
+int run_reauth_web_rotation_reverify_keys_join(void);
+int run_reauth_web_rotation_reverify_failure_unkeyed(void);
 
 /* Deferred WBN PLAYER_JOIN core (test_wbn_deferred_join.c). The join
  * event is held until the slot's identity is known for the session —
@@ -1445,6 +1459,7 @@ int run_team_sides_rejoin_signed_in_leave_clears(void);
 int run_team_sides_rejoin_signed_in_outlives_same_name_join(void);
 int run_team_sides_rejoin_signed_in_outlives_same_name_rejoin(void);
 int run_team_sides_rejoin_signed_in_keeps_address(void);
+int run_team_sides_rejoin_web_record_marked(void);
 int run_team_sides_rejoin_signed_in_name_taken_restored(void);
 int run_team_sides_rejoin_no_record_confirm_changes_nothing(void);
 int run_team_sides_joiner_slot_before_join(void);
@@ -1836,6 +1851,12 @@ int run_lv_snapshot_index_ten_days(void);
  * names, rule changes, server ticks and teams for each committed .wbv
  * fixture, pinned together. */
 int run_lv_load_walk_fixtures(void);
+
+/* The Log Viewer's 3D view feed (test_lv_scene_feed.c): its squares are not
+ * worked out again while nothing changes, and a tick, a seek or a changed
+ * square, pillbox or base shows in the next feed. */
+int run_lv_scene_feed_still(void);
+int run_lv_scene_feed_changes(void);
 
 /* Load-time slot-name walk (test_lv_calibration.c): a player who joins after
  * the lobby marker is absent from the live roster at game start, where the
@@ -2351,6 +2372,7 @@ int run_overview_pill_capture(void);
  * exactly where it was. */
 int run_overview_reset(void);
 int run_overview_pill_under(void);
+int run_overview_pill_under_cleared(void);
 
 /* Overview decay clocks (test_overview_map.c): a display tick stamps the items
  * the local tank is beside, for the categories on viewPolicyDecay and no
@@ -3112,6 +3134,7 @@ int run_join_locked_rejoin_wbn_other_name_rejects(void);
 int run_join_locked_rejoin_wbn_timeout_rejects(void);
 int run_join_locked_rejoin_ask_gets_question(void);
 int run_join_locked_rejoin_unlocked_unchanged(void);
+int run_join_locked_rejoin_web_record_no_address(void);
 
 /* Per-source-IP JOIN rate limit (test_join_rate_limit.c): a burst of valid
  * JOINs from distinct loopback ephemeral ports (one source IP) draws at most
@@ -3544,6 +3567,7 @@ int run_man_dead_pill_walk_ticks(void);
 int run_man_dead_pill_walk_across_water(void);
 int run_man_dead_pill_lifted_waits_for_tank(void);
 int run_man_dead_pill_brain_walk(void);
+#ifdef WINBOLO_HEIGHTS
 /* Ground heights: the file chunk, the compressed map, and what a joining
  * client holds (test_map_height.c). */
 int run_map_height_chunk_round_trip(void);
@@ -3588,6 +3612,7 @@ int run_height_sight_flat(void);
 int run_height_sight_ridge(void);
 int run_height_sight_valley(void);
 int run_height_sight_plateau(void);
+#endif /* WINBOLO_HEIGHTS */
 
 /* tank_free_steering: driving along the exact facing (test_free_steering.c). */
 int run_free_steering_classic_drive(void);
@@ -3598,6 +3623,7 @@ int run_free_steering_boat(void);
 int run_free_steering_reaches_client(void);
 int run_free_steering_mod_round(void);
 int run_prediction_free_steering_no_corrections(void);
+#ifdef WINBOLO_HEIGHTS
 /* Ground heights in a recording (test_height_recording.c). */
 int run_height_recording_hilly(void);
 int run_height_recording_flat(void);
@@ -3613,6 +3639,15 @@ int run_mapedit_height_mirror(void);
 int run_mapedit_height_rotate(void);
 int run_mapedit_height_brushes(void);
 int run_mapedit_height_regenerate(void);
+#else
+/* A build without WINBOLO_HEIGHTS and a map, a compressed map and a seed
+ * that have heights, and what the Map Editor's read and save keep
+ * (test_heights_off.c). */
+int run_heights_off_map_reads_flat(void);
+int run_heights_off_wire_reads_flat(void);
+int run_heights_off_seed_reads_flat(void);
+int run_heights_off_editor_keeps_heights(void);
+#endif /* WINBOLO_HEIGHTS */
 /* The map editor's brush stamp, the tools its 3D preview takes clicks for,
  * and the selection and waiting squares it marks (test_mapeditor_brush.c). */
 int run_mapedit_brush_footprint(void);
@@ -5894,6 +5929,7 @@ const char *ut_messages_last_bottom(void);
  * hand-made map memory builds, the camera rig and its picking, and where the
  * entity lists put things. */
 int run_scene3d_mesh_primitives(void);
+int run_scene3d_mesh_limits(void);
 int run_scene3d_models(void);
 /* A model written as a glTF binary file (test_scene3d_gltf.c). */
 int run_scene3d_gltf_write(void);
@@ -6002,6 +6038,7 @@ int run_scene3d_shore_band_ground(void);
  * replay's pace (test_scene3d_pause.c). */
 int run_scene3d_world_clock_pause(void);
 int run_scene3d_world_clock_replay(void);
+int run_scene3d_world_clock_wrap(void);
 /* The 3D view's photo mode: where it may be had, its pause, its camera and
  * limits, the camera put back, the pictures' names, the events it keeps
  * from the game and the still world (test_scene3d_photo.c). */
@@ -6047,6 +6084,12 @@ int run_scene3d_vram_texture_bytes(void);
 int run_scene3d_vram_formats(void);
 int run_scene3d_vram_balance(void);
 int run_scene3d_vram_targets(void);
+/* The 3D view's drawer's choices that need no GPU: where small uploads go
+ * in its kept transfer buffer, the images a quality needs, and the count of
+ * failed frames that reports its device lost (test_scene3d_gpu_plain.c). */
+int run_scene3d_gpu_upload_stage(void);
+int run_scene3d_gpu_quality_needs(void);
+int run_scene3d_gpu_lost_count(void);
 /* A piece's part names: its colour classes, rims, parapet and choices, read
  * from its file and taken by the ground (test_scene3d_pieces.c). */
 int run_scene3d_piece_parts(void);
@@ -6099,6 +6142,7 @@ int run_scene3d_entities_points(void);
 int run_scene3d_entities_birds(void);
 int run_scene3d_entities_ambient(void);
 int run_scene3d_entities_water_birds_hidden(void);
+int run_scene3d_entities_palette_per_state(void);
 int run_scene3d_swamp_pool_values(void);
 int run_scene3d_swamp_bubbles(void);
 int run_scene3d_swamp_bubbles_any_square(void);
@@ -6164,6 +6208,7 @@ int run_scene3d_shared_table_claim_first(void);
 int run_scene3d_shared_table_dropped(void);
 int run_scene3d_shared_table_failed(void);
 int run_scene3d_shared_table_kept(void);
+int run_scene3d_shared_table_lost(void);
 /* What the mouse and the keys do to the 3D view's free camera, by each
  * host's rules (test_scene3d_freecam.c). */
 int run_scene3d_freecam(void);
@@ -6315,6 +6360,7 @@ int run_scene3d_ground_flood_chunks(void);
 int run_scene3d_ground_flood_threads(void);
 int run_scene3d_ground_flood_owns(void);
 int run_scene3d_ground_flood_lifts(void);
+int run_scene3d_ground_flood_copies(void);
 int run_scene3d_ground_crater_joins(void);
 int run_scene3d_ground_flood_fresh(void);
 /* Two threads' ground records read with no record named, and a chunk

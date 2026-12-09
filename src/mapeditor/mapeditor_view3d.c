@@ -28,8 +28,6 @@
 
 #include "global.h"
 #include "overview_types.h"
-#include "pillbox.h"
-#include "bases.h"
 #include "screencalc.h"
 #include "tilenum.h"
 #include "mapeditor_cam3d.h"
@@ -111,6 +109,12 @@ static int           s_subCount = 0;
 
 /* The player starts as the tank list the view draws (meView3dSetStarts). */
 static screenTanks   s_startTanks;
+
+/* The pillboxes and bases on the map, as the last meView3dDraw gave them. */
+static MeView3dPiece s_pills[MAX_PILLS];
+static int           s_pillCount = 0;
+static MeView3dPiece s_bases[MAX_BASES];
+static int           s_baseCount = 0;
 
 /* SCENE3D_VIEW_QUALITY_*, set on the view as each picture is drawn. */
 static int   s_quality = SCENE3D_VIEW_QUALITY_MEDIUM;
@@ -393,11 +397,30 @@ bool meView3dProject(float mapX, float mapY, float *px, float *py) {
   return scene3dViewProject(s_view, mapX, mapY, 0.0f, px, py);
 }
 
+/* Whether a base stands on the square. */
+static bool baseAt(BYTE x, BYTE y) {
+  for (int i = 0; i < s_baseCount; i++) {
+    if (s_bases[i].x == x && s_bases[i].y == y) return true;
+  }
+  return false;
+}
+
+/* Whether a pillbox stands on the square, and its armour if so. */
+static bool pillAt(BYTE x, BYTE y, BYTE *armour) {
+  for (int i = 0; i < s_pillCount; i++) {
+    if (s_pills[i].x == x && s_pills[i].y == y) {
+      *armour = s_pills[i].armour;
+      return true;
+    }
+  }
+  return false;
+}
+
 /* A neighbour's terrain for the shape of a square: a base is road and a mine
  * is the ground under it. With s_lookPending set, a square waiting to be
  * placed counts as placed. */
-static BYTE neighbourTerrain(map *mp, bases *bs, BYTE nx, BYTE ny) {
-  if (basesExistPos(bs, nx, ny)) return ROAD;
+static BYTE neighbourTerrain(map *mp, BYTE nx, BYTE ny) {
+  if (baseAt(nx, ny)) return ROAD;
   if (s_lookPending && s_pendSet[nx][ny] &&
       s_pendObject[nx][ny] == ME_VIEW3D_PENDING_BASE) {
     return ROAD;
@@ -408,18 +431,18 @@ static BYTE neighbourTerrain(map *mp, bases *bs, BYTE nx, BYTE ny) {
   return t;
 }
 
-static BYTE squareGround(map *mp, bases *bs, BYTE x, BYTE y);
+static BYTE squareGround(map *mp, BYTE x, BYTE y);
 
 /* The tile a square shows, worked out from its neighbours as the editor's 2D
  * view does. A pillbox shows by its armour and a base as a neutral one. */
-static BYTE squareTile(map *mp, pillboxes *pb, bases *bs, BYTE x, BYTE y) {
-  if (pb != NULL && pillsExistPos(pb, x, y)) {
-    BYTE armour = pillsGetArmourPos(pb, x, y);
+static BYTE squareTile(map *mp, BYTE x, BYTE y) {
+  BYTE pillArmour;
+  if (pillAt(x, y, &pillArmour)) {
     /* PILL_EVIL_0 down to PILL_EVIL_14 run in order; PILL_EVIL_15 does not. */
-    if (armour >= 15) return PILL_EVIL_15;
-    return (BYTE)(PILL_EVIL_0 - armour);
+    if (pillArmour >= 15) return PILL_EVIL_15;
+    return (BYTE)(PILL_EVIL_0 - pillArmour);
   }
-  if (basesExistPos(bs, x, y)) {
+  if (baseAt(x, y)) {
     return BASE_NEUTRAL;
   }
   bool pending = s_lookPending && s_pendSet[x][y];
@@ -431,32 +454,32 @@ static BYTE squareTile(map *mp, pillboxes *pb, bases *bs, BYTE x, BYTE y) {
   if (pending && s_pendObject[x][y] == ME_VIEW3D_PENDING_BASE) {
     return BASE_NEUTRAL;
   }
-  return squareGround(mp, bs, x, y);
+  return squareGround(mp, x, y);
 }
 
 /* What the map has under the pillbox a square shows as tile, as squareGround
  * gives it, or OVERVIEW_UNSEEN for a tile that is no pillbox. */
-static BYTE squareUnder(map *mp, bases *bs, BYTE x, BYTE y, BYTE tile) {
+static BYTE squareUnder(map *mp, BYTE x, BYTE y, BYTE tile) {
   if (!scene3dGroundPillOfTile(tile, NULL, NULL)) return OVERVIEW_UNSEEN;
-  return squareGround(mp, bs, x, y);
+  return squareGround(mp, x, y);
 }
 
 /* The tile the ground of a square shows, worked out from its neighbours as
  * the editor's 2D view does, with any pillbox or base on it left out. */
-static BYTE squareGround(map *mp, bases *bs, BYTE x, BYTE y) {
+static BYTE squareGround(map *mp, BYTE x, BYTE y) {
   bool pending = s_lookPending && s_pendSet[x][y];
   BYTE terrain = pending ? s_pendTerrain[x][y] : (*mp)->mapItem[x][y];
   if (terrain >= MINE_START && terrain <= MINE_END) {
     terrain = (BYTE)(terrain - MINE_SUBTRACT);
   }
-  BYTE aboveLeft  = neighbourTerrain(mp, bs, (BYTE)(x - 1), (BYTE)(y - 1));
-  BYTE above      = neighbourTerrain(mp, bs, x, (BYTE)(y - 1));
-  BYTE aboveRight = neighbourTerrain(mp, bs, (BYTE)(x + 1), (BYTE)(y - 1));
-  BYTE leftPos    = neighbourTerrain(mp, bs, (BYTE)(x - 1), y);
-  BYTE rightPos   = neighbourTerrain(mp, bs, (BYTE)(x + 1), y);
-  BYTE belowLeft  = neighbourTerrain(mp, bs, (BYTE)(x - 1), (BYTE)(y + 1));
-  BYTE below      = neighbourTerrain(mp, bs, x, (BYTE)(y + 1));
-  BYTE belowRight = neighbourTerrain(mp, bs, (BYTE)(x + 1), (BYTE)(y + 1));
+  BYTE aboveLeft  = neighbourTerrain(mp, (BYTE)(x - 1), (BYTE)(y - 1));
+  BYTE above      = neighbourTerrain(mp, x, (BYTE)(y - 1));
+  BYTE aboveRight = neighbourTerrain(mp, (BYTE)(x + 1), (BYTE)(y - 1));
+  BYTE leftPos    = neighbourTerrain(mp, (BYTE)(x - 1), y);
+  BYTE rightPos   = neighbourTerrain(mp, (BYTE)(x + 1), y);
+  BYTE belowLeft  = neighbourTerrain(mp, (BYTE)(x - 1), (BYTE)(y + 1));
+  BYTE below      = neighbourTerrain(mp, x, (BYTE)(y + 1));
+  BYTE belowRight = neighbourTerrain(mp, (BYTE)(x + 1), (BYTE)(y + 1));
   switch (terrain) {
   case ROAD:
     return screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos,
@@ -488,8 +511,7 @@ static BYTE squareGround(map *mp, bases *bs, BYTE x, BYTE y) {
  * map, into the memory and heights the view reads. The view is told of the
  * squares whose heights changed, so that it builds the ground there and
  * keeps the rest; changed tiles it finds by itself. */
-static void mapToView(map *mp, pillboxes *pb, bases *bs, int x0, int y0,
-                      int x1, int y1) {
+static void mapToView(map *mp, int x0, int y0, int x1, int y1) {
   bool changed = false;
   int hx0 = MAP_ARRAY_SIZE, hy0 = MAP_ARRAY_SIZE, hx1 = -1, hy1 = -1;
   if (x0 < 0) x0 = 0;
@@ -499,8 +521,8 @@ static void mapToView(map *mp, pillboxes *pb, bases *bs, int x0, int y0,
   for (int x = x0; x <= x1; x++) {
     for (int y = y0; y <= y1; y++) {
       BYTE raw = (*mp)->mapItem[x][y];
-      BYTE tile = squareTile(mp, pb, bs, (BYTE)x, (BYTE)y);
-      BYTE under = squareUnder(mp, bs, (BYTE)x, (BYTE)y, tile);
+      BYTE tile = squareTile(mp, (BYTE)x, (BYTE)y);
+      BYTE under = squareUnder(mp, (BYTE)x, (BYTE)y, tile);
       BYTE flags = (BYTE)(OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
                           ((raw >= MINE_START && raw <= MINE_END)
                                ? OVERVIEW_F_MINE : 0));
@@ -511,7 +533,13 @@ static void mapToView(map *mp, pillboxes *pb, bases *bs, int x0, int y0,
         s_map->under[x][y] = under;
         changed = true;
       }
+#ifdef WINBOLO_HEIGHTS
       uint8_t height = (*mp)->height[x][y];
+#else
+      /* The view draws flat ground: heights the editor carries for a map
+         are kept for the file and not shown. */
+      uint8_t height = 0;
+#endif
       if (s_heights[x * MAP_ARRAY_SIZE + y] != height) {
         s_heights[x * MAP_ARRAY_SIZE + y] = height;
         changed = true;
@@ -534,7 +562,7 @@ static void mapToView(map *mp, pillboxes *pb, bases *bs, int x0, int y0,
  * and each square beside one whose tile they would change, worked out from
  * the map with them placed. The view reads the map memory as mapToView last
  * left it. */
-static void pendingToView(map *mp, pillboxes *pb, bases *bs) {
+static void pendingToView(map *mp) {
   memset(s_pendSet, 0, sizeof s_pendSet);
   memset(s_subDone, 0, sizeof s_subDone);
   for (int i = 0; i < s_pendingCount; i++) {
@@ -543,7 +571,11 @@ static void pendingToView(map *mp, pillboxes *pb, bases *bs) {
     s_pendTerrain[p->x][p->y] = p->terrain;
     s_pendObject[p->x][p->y] = p->object;
     s_pendArmour[p->x][p->y] = p->armour;
+#ifdef WINBOLO_HEIGHTS
     s_pendHeight[p->x][p->y] = p->height;
+#else
+    s_pendHeight[p->x][p->y] = 0;
+#endif
   }
   s_subCount = 0;
   s_lookPending = true;
@@ -556,8 +588,8 @@ static void pendingToView(map *mp, pillboxes *pb, bases *bs) {
           continue;
         }
         s_subDone[x][y] = 1;
-        BYTE tile = squareTile(mp, pb, bs, (BYTE)x, (BYTE)y);
-        BYTE under = squareUnder(mp, bs, (BYTE)x, (BYTE)y, tile);
+        BYTE tile = squareTile(mp, (BYTE)x, (BYTE)y);
+        BYTE under = squareUnder(mp, (BYTE)x, (BYTE)y, tile);
         Scene3dSubstitute *sub = &s_subs[s_subCount];
         memset(sub, 0, sizeof *sub);
         sub->x = (uint8_t)x;
@@ -699,11 +731,23 @@ void meView3dSetQuality(int level) {
                                                   : level;
 }
 
-void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
+void meView3dDraw(SDL_Renderer *renderer, map *mp,
+                  const MeView3dPiece *pills, int pillCount,
+                  const MeView3dPiece *bases, int baseCount,
                   int x, int y, int w, int h, float share) {
-  if (renderer == NULL || mp == NULL || *mp == NULL || bs == NULL ||
+  if (renderer == NULL || mp == NULL || *mp == NULL ||
       w < 1 || h < 1 || !makeView(renderer)) {
     return;
+  }
+  s_pillCount = (pills == NULL || pillCount < 0) ? 0
+              : (pillCount > MAX_PILLS) ? MAX_PILLS : pillCount;
+  if (s_pillCount > 0) {
+    memcpy(s_pills, pills, (size_t)s_pillCount * sizeof *s_pills);
+  }
+  s_baseCount = (bases == NULL || baseCount < 0) ? 0
+              : (baseCount > MAX_BASES) ? MAX_BASES : baseCount;
+  if (s_baseCount > 0) {
+    memcpy(s_bases, bases, (size_t)s_baseCount * sizeof *s_bases);
   }
   if (s_map == NULL) {
     s_map = calloc(1, sizeof *s_map);
@@ -729,19 +773,19 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
   }
   bool readMap = s_mapDirty || s_haveChanged;
   if (s_mapDirty) {
-    mapToView(mp, pb, bs, 0, 0, MAP_ARRAY_SIZE - 1, MAP_ARRAY_SIZE - 1);
+    mapToView(mp, 0, 0, MAP_ARRAY_SIZE - 1, MAP_ARRAY_SIZE - 1);
     s_mapDirty = false;
   } else if (s_haveChanged) {
     /* A square's tile is worked out from the squares round it, so those
        are read again too. */
-    mapToView(mp, pb, bs, s_changedX0 - 1, s_changedY0 - 1, s_changedX1 + 1,
+    mapToView(mp, s_changedX0 - 1, s_changedY0 - 1, s_changedX1 + 1,
               s_changedY1 + 1);
   }
   /* The squares beside those waiting to be placed are worked out from the
      map, so a change to it works them out again. */
   if (s_pendingStale || (readMap && s_pendingCount > 0)) {
     Uint64 start = SDL_GetTicksNS();
-    pendingToView(mp, pb, bs);
+    pendingToView(mp);
     s_pendingMs = (float)(SDL_GetTicksNS() - start) / 1.0e6f;
     s_pendingStale = false;
   }
@@ -788,6 +832,13 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
     s_pendingMs = 0.0f;
   }
   if (tex == NULL) {
+    if (scene3dViewLost(s_view)) {
+      /* Its GPU device is lost: the view is let go of and not made again
+         on that device, as where it could not be started. */
+      s_failedDevice = SDL_GetGPURendererDevice(renderer);
+      s_reason = "The 3D view could not be started on this graphics device.";
+      meView3dShutdown();
+    }
     return;
   }
   SDL_FRect dest = { (float)x, (float)y, (float)w, (float)h };

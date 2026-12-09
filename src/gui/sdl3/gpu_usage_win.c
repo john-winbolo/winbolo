@@ -103,7 +103,8 @@ static void adapterName(const DXGI_ADAPTER_DESC1 *desc, char *out,
 }
 
 /* Keeps adapter as the source's card, with its name and LUID; adapter's
- * reference is taken over. */
+ * reference is taken over. An adapter that cannot be kept leaves the source
+ * as it was, so the name and LUID are always those of the card kept. */
 static void useAdapter(GpuUsageSource *src, IDXGIAdapter1 *adapter,
                        bool isGames) {
   DXGI_ADAPTER_DESC1 desc;
@@ -112,10 +113,13 @@ static void useAdapter(GpuUsageSource *src, IDXGIAdapter1 *adapter,
     IDXGIAdapter1_Release(adapter);
     return;
   }
-  if (SUCCEEDED(IDXGIAdapter1_QueryInterface(adapter, &kIidAdapter3,
-                                             (void **)&three))) {
-    src->adapter = three;
+  if (FAILED(IDXGIAdapter1_QueryInterface(adapter, &kIidAdapter3,
+                                          (void **)&three)) ||
+      three == NULL) {
+    IDXGIAdapter1_Release(adapter);
+    return;
   }
+  src->adapter = three;
   IDXGIAdapter1_Release(adapter);
   adapterName(&desc, src->card, sizeof src->card);
   src->cardIsGames = isGames;

@@ -711,7 +711,7 @@ static BYTE lgmSlopeSpeed(GameSim *sim, lgm *lgman, TURNTYPE angle, BYTE speed) 
   int aheadY;
   int scaled;
 
-  if (sim->rules.height_slope_speed == 0 || speed == 0) {
+  if (SIM_RULES_HEIGHT_SLOPE_SPEED(&sim->rules) == 0 || speed == 0) {
     return speed;
   }
   utilCalcDistance(&aheadX, &aheadY, angle, 1 << TANK_SHIFT_MAPSIZE);

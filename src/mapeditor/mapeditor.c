@@ -13,6 +13,7 @@
 
 #include "mapeditor.h"
 #include "../common/wb_log.h"
+#include "../common/debug_switches.h"
 #include "../common/frame_fallback.h"
 #include "../common/prefs.h"
 #include "mapeditor_imgui.h"
@@ -63,8 +64,10 @@
 #include "../gui/tiles.h"
 #include "../gui/lang.h"
 #include "../gui/sdl3/minimap_render.h"
+#ifdef WINBOLO_HEIGHTS
 #include "../gui/sdl3/height_shade.h"
 #include "mapeditor_height.h"
+#endif
 #include "mapeditor_brush.h"
 #include "mapeditor_keys.h"
 #ifdef MAPEDITOR_VIEW3D
@@ -76,6 +79,19 @@
 #include "../gui/sdl3/view3d_setting.h"  /* the game's 3D View setting and its key */
 #endif
 #include "../gui/sdl3/sprite_positions.h"
+
+/* The editor's own map reads. A build without WINBOLO_HEIGHTS has no ground
+ * heights to show or change, but the editor must not lose the heights of a
+ * map it opens and saves: its reads carry the file's heights in the map
+ * (bolo_map.h), where they follow the terrain through moves, mirrors,
+ * pastes and undo, and mapWrite puts them back. */
+#ifdef WINBOLO_HEIGHTS
+#define meMapRead           mapRead
+#define meMapReadFromMemory mapReadFromMemory
+#else
+#define meMapRead           mapReadCarryHeights
+#define meMapReadFromMemory mapReadFromMemoryCarryHeights
+#endif
 
 /* From tileloader.h */
 extern SDL_Surface *tileLoaderBuildSheet(int tileSize);
@@ -668,6 +684,16 @@ static void meSetStatus(MapEditorState *ed, const char *fmt, ...) {
     ed->statusMessageTime = SDL_GetTicks();
 }
 
+#ifndef WINBOLO_HEIGHTS
+/* Tells the map maker that the map just opened has ground heights, which
+ * this build keeps with the map and neither shows nor changes. */
+static void meNoteCarriedHeights(MapEditorState *ed) {
+    if (mapHasHeights(&ed->mp) == TRUE) {
+        meSetStatus(ed, "This map has ground heights. They are not shown here and are saved with the map.");
+    }
+}
+#endif
+
 /* -------------------------------------------------------
  * Minimap rebuild — 256x256 pixel overview of the map
  * ------------------------------------------------------- */
@@ -822,6 +848,7 @@ static bool meSetTile(MapEditorState *ed, int x, int y, BYTE terrain) {
     return meSetTileHeight(ed, x, y, terrain, height);
 }
 
+#ifdef WINBOLO_HEIGHTS
 /* Set a square's ground height, with undo recording. Squares outside the
  * editable area and water squares are left as they are. Returns true if the
  * height changed. */
@@ -844,12 +871,21 @@ static bool meStepHeight(MapEditorState *ed, int x, int y, int delta) {
     return meSetHeight(ed, x, y, meHeightStepped(ed->mp->height[x][y], delta));
 }
 
-/* True for the brushes that change the ground height. */
+#endif /* WINBOLO_HEIGHTS */
+
+/* True for the brushes that change the ground height. A build without
+ * WINBOLO_HEIGHTS has none. */
 static bool meIsHeightTool(int tool) {
+#ifdef WINBOLO_HEIGHTS
     return tool == ME_TOOL_RAISE || tool == ME_TOOL_LOWER ||
            tool == ME_TOOL_SMOOTH || tool == ME_TOOL_FLATTEN;
+#else
+    (void)tool;
+    return false;
+#endif
 }
 
+#ifdef WINBOLO_HEIGHTS
 /* Copy the ground for the Smooth brush to read while one stamp of it
  * writes. */
 static void meSmoothBegin(MapEditorState *ed) {
@@ -857,6 +893,7 @@ static void meSmoothBegin(MapEditorState *ed) {
         memcpy(ed->smoothFrom, ed->mp->height, sizeof(ed->smoothFrom));
     }
 }
+#endif
 
 /* -------------------------------------------------------
  * Bresenham's line algorithm — calls callback for each tile
@@ -883,6 +920,7 @@ static void meBresenhamLine(int x0, int y0, int x1, int y1,
  * to the height the stroke began on, the pencil paints it with the active
  * terrain. */
 static void meBrushApply(MapEditorState *ed, int x, int y) {
+#ifdef WINBOLO_HEIGHTS
     if (ed->activeTool == ME_TOOL_RAISE) {
         meStepHeight(ed, x, y, 1);
     } else if (ed->activeTool == ME_TOOL_LOWER) {
@@ -894,6 +932,9 @@ static void meBrushApply(MapEditorState *ed, int x, int y) {
     } else {
         meSetTile(ed, x, y, meEffectiveTerrainAt(ed, x, y));
     }
+#else
+    meSetTile(ed, x, y, meEffectiveTerrainAt(ed, x, y));
+#endif
 }
 
 /* True for the tools that paint with the brush as the mouse is dragged. */
@@ -904,7 +945,9 @@ static bool meIsBrushTool(int tool) {
 /* Paint a brush-sized stamp centered on (cx, cy). */
 static void meBrushStamp(MapEditorState *ed, int cx, int cy) {
     int size = ME_BRUSH_SIZES[ed->brushSize];
+#ifdef WINBOLO_HEIGHTS
     meSmoothBegin(ed);
+#endif
     if (size == 1) {
         meBrushApply(ed, cx, cy);
         return;
@@ -935,6 +978,7 @@ static void meBrushPaintCallback(int x, int y, void *ud) {
     }
 }
 
+#ifdef WINBOLO_HEIGHTS
 /* Callback for a Raise or Lower drag: the brush at each point of the line
  * except the square it last stepped, which took its unit then. */
 static void meHeightDragCallback(int x, int y, void *ud) {
@@ -942,6 +986,7 @@ static void meHeightDragCallback(int x, int y, void *ud) {
     if (x == ed->paintLastX && y == ed->paintLastY) return;
     meBrushPaintCallback(x, y, ud);
 }
+#endif
 
 /* Callback: add tile to preview buffer */
 static void mePreviewTileCallback(int x, int y, void *ud) {
@@ -2782,7 +2827,7 @@ static bool meLoadFromPath(MapEditorState *ed, const char *path) {
     basesCreate(&newBs);
     startsCreate(&newSs);
 
-    if (!mapRead((char *)path, &newMp, &newPb, &newBs, &newSs)) {
+    if (!meMapRead((char *)path, &newMp, &newPb, &newBs, &newSs)) {
         mapDestroy(&newMp);
         pillsDestroy(&newPb);
         basesDestroy(&newBs);
@@ -2823,6 +2868,9 @@ static bool meLoadFromPath(MapEditorState *ed, const char *path) {
      * waiting for. */
     meLoadPackedScenario(ed, path);
     meUpdateWindowTitle(ed);
+#ifndef WINBOLO_HEIGHTS
+    meNoteCarriedHeights(ed);
+#endif
     return true;
 }
 
@@ -2845,7 +2893,7 @@ static bool meLoadFromMemory(MapEditorState *ed, const unsigned char *bytes,
     basesCreate(&newBs);
     startsCreate(&newSs);
 
-    if (!mapReadFromMemory((const BYTE *)bytes, len, &newMp, &newPb, &newBs, &newSs)) {
+    if (!meMapReadFromMemory((const BYTE *)bytes, len, &newMp, &newPb, &newBs, &newSs)) {
         mapDestroy(&newMp);
         pillsDestroy(&newPb);
         basesDestroy(&newBs);
@@ -2881,6 +2929,9 @@ static bool meLoadFromMemory(MapEditorState *ed, const unsigned char *bytes,
      * no container leaves this empty, so its save writes none. */
     meScenarioPackedClear(&ed->scnPacked);
     meUpdateWindowTitle(ed);
+#ifndef WINBOLO_HEIGHTS
+    meNoteCarriedHeights(ed);
+#endif
     return true;
 }
 #endif /* MAPEDITOR_WBN_OPEN */
@@ -3067,6 +3118,7 @@ static void meRenderTiles(MapEditorState *ed, int screenW, int screenH) {
     }
 }
 
+#ifdef WINBOLO_HEIGHTS
 /* Shade the ground heights over the tiles: slopes, contours and cliffs.
  * Draws nothing on a flat map. */
 static void meRenderHeights(MapEditorState *ed, int screenW, int screenH) {
@@ -3131,6 +3183,7 @@ static void meRenderHeightsOnly(MapEditorState *ed, int screenW, int screenH) {
         }
     }
 }
+#endif /* WINBOLO_HEIGHTS */
 
 /* Render grid lines between tiles. */
 static void meRenderGrid(MapEditorState *ed, int screenW, int screenH) {
@@ -4433,7 +4486,7 @@ static bool meSaveToPath(MapEditorState *ed, const char *path);
 static void meScriptStep(MapEditorState *ed) {
     if (!s_meScript.read) {
         s_meScript.read = true;
-        s_meScript.text = SDL_getenv("WINBOLO_EDITOR_SCRIPT");
+        s_meScript.text = debugSwitchGet("WINBOLO_EDITOR_SCRIPT");
         if (s_meScript.text != NULL && s_meScript.text[0] == '\0') s_meScript.text = NULL;
     }
     if (s_meScript.text == NULL) return;
@@ -4492,6 +4545,7 @@ static void meScriptStep(MapEditorState *ed) {
                     ed->activeTerrainIdx = idx;
                     ed->mineMode = false;
                 }
+#ifdef WINBOLO_HEIGHTS
             } else if (SDL_strncmp(op, "hills=", 6) == 0) {
                 /* The generator's Hills setting, as its panel's slider. A
                    config with no seed yet is the defaults, made as the panel
@@ -4503,6 +4557,7 @@ static void meScriptStep(MapEditorState *ed) {
                 }
                 int hills = SDL_atoi(op + 6);
                 if (hills >= 0 && hills <= MAPGEN_HILLS_MAX) ed->genConfig.hills = hills;
+#endif
             } else if (SDL_strncmp(op, "text=", 5) == 0 && rest - 5 < sizeof(ed->textConfig.text)) {
                 /* The text tool's Place with the built-in font: the letters
                    become a paste waiting to be placed. */
@@ -5001,7 +5056,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         pillsCreate(&ed->pb);
         basesCreate(&ed->bs);
         startsCreate(&ed->ss);
-        if (!mapRead((char *)mapPath, &ed->mp, &ed->pb, &ed->bs, &ed->ss)) {
+        if (!meMapRead((char *)mapPath, &ed->mp, &ed->pb, &ed->bs, &ed->ss)) {
             WB_LOG_WARN(WB_LOG_CAT_MAP, "mapEditorRun: failed to load map '%s', creating blank", mapPath);
             mapDestroy(&ed->mp);
             pillsDestroy(&ed->pb);
@@ -5012,6 +5067,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             meKeepFileItems(&ed->pb, &ed->bs, &ed->ss);
             SDL_strlcpy(ed->currentFilePath, mapPath, ME_PATH_MAX);
             meAddRecentFile(ed, mapPath);
+#ifndef WINBOLO_HEIGHTS
+            meNoteCarriedHeights(ed);
+#endif
         }
     } else {
         meCreateBlankMap(ed);
@@ -5295,7 +5353,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     }
                     break;
                 case SDLK_N: ed->mineMode = !ed->mineMode; break;
+#ifdef WINBOLO_HEIGHTS
                 case SDLK_H: ed->showHeightsOnly = !ed->showHeightsOnly; break;
+#endif
                 /* Terrain tool shortcuts */
                 case SDLK_P: ed->activeTool = ME_TOOL_PENCIL; break;
                 case SDLK_L: ed->activeTool = ME_TOOL_LINE; break;
@@ -5409,6 +5469,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                             ed->paintLastX = mx;
                             ed->paintLastY = my;
                         }
+#ifdef WINBOLO_HEIGHTS
                         /* Raise and Lower: a unit each time the brush reaches
                            a new square, none for a move within one */
                         if (ed->isPainting && meIsHeightTool(ed->activeTool) &&
@@ -5421,6 +5482,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                             ed->paintLastY = my;
                             ed->heightRepeatTime = SDL_GetTicks() + ME_HEIGHT_REPEAT_DELAY_MS;
                         }
+#endif
                         /* Shape tools: update preview */
                         if (ed->isDrawing) {
                             ed->drawCurX = mx;
@@ -5651,10 +5713,12 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
                     switch (ed->activeTool) {
                     case ME_TOOL_PENCIL:
+#ifdef WINBOLO_HEIGHTS
                     case ME_TOOL_RAISE:
                     case ME_TOOL_LOWER:
                     case ME_TOOL_SMOOTH:
                     case ME_TOOL_FLATTEN:
+#endif
                         if (meIsInMap(mx, my)) ed->flattenHeight = ed->mp->height[mx][my];
                         undoBeginCommand(&ed->undoStack);
                         meBrushStamp(ed, mx, my);
@@ -6038,15 +6102,21 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
            current sampler (LINEAR by default), and the terrain palette draws
            tile icons straight out of this atlas. Re-assert NEAREST each frame
            or the zoomed canvas samples across atlas cell borders and shows a
-           dark grid between tiles. */
+           dark grid between tiles. ImGui 1.93 puts each texture's own mode
+           back after its render pass; this stays so the canvas does not
+           depend on that. */
         SDL_SetTextureScaleMode(ed->tilesTex, SDL_SCALEMODE_NEAREST);
 
+#ifdef WINBOLO_HEIGHTS
         if (ed->showHeightsOnly) {
             meRenderHeightsOnly(ed, renderW, renderH);
         } else {
             meRenderTiles(ed, renderW, renderH);
             meRenderHeights(ed, renderW, renderH);
         }
+#else
+        meRenderTiles(ed, renderW, renderH);
+#endif
         if (ed->showGrid) meRenderGrid(ed, renderW, renderH);
         meRenderStarts(ed, renderW, renderH);
         meRenderPillRanges(ed, renderW, renderH);
@@ -6228,8 +6298,29 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 startCount++;
             }
             meView3dSetStarts(startList, startCount);
-            meView3dDraw(renderer, &ed->mp, &ed->pb, &ed->bs, 0, 0, screenW, screenH,
-                         meView3dShare());
+            /* The pillboxes and bases standing on the map, with each
+               pillbox's armour, as the 2D view finds them by square. */
+            MeView3dPiece pillList[MAX_PILLS];
+            MeView3dPiece baseList[MAX_BASES];
+            int pillCount = 0, baseCount = 0;
+            for (int i = 0; i < ed->pb->numPills && i < MAX_PILLS; i++) {
+                BYTE px = ed->pb->item[i].x, py = ed->pb->item[i].y;
+                if (!pillsExistPos(&ed->pb, px, py)) continue;
+                pillList[pillCount].x = px;
+                pillList[pillCount].y = py;
+                pillList[pillCount].armour = pillsGetArmourPos(&ed->pb, px, py);
+                pillCount++;
+            }
+            for (int i = 0; i < ed->bs->numBases && i < MAX_BASES; i++) {
+                BYTE bx = ed->bs->item[i].x, by = ed->bs->item[i].y;
+                if (!basesExistPos(&ed->bs, bx, by)) continue;
+                baseList[baseCount].x = bx;
+                baseList[baseCount].y = by;
+                baseList[baseCount].armour = 0;
+                baseCount++;
+            }
+            meView3dDraw(renderer, &ed->mp, pillList, pillCount, baseList, baseCount,
+                         0, 0, screenW, screenH, meView3dShare());
             meRenderScenarioRegions3d(ed, meView3dShare());
         }
         mapEditorImguiSetView3d(ed->showView3d,
@@ -6377,9 +6468,11 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             meSaveView3dQuality();
         }
 #endif
+#ifdef WINBOLO_HEIGHTS
         if (menuAction.toggleHeightsOnly) {
             ed->showHeightsOnly = !ed->showHeightsOnly;
         }
+#endif
         if (menuAction.toggleGrid) {
             ed->showGrid = !ed->showGrid;
         }
@@ -7042,8 +7135,10 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             if (startInfoPtr != ed->statusMessage) startInfoPtr = ME_VIEW3D_FLAT_ONLY;
         }
 #endif
+#ifdef WINBOLO_HEIGHTS
         mapEditorImguiSetHoverHeight(meIsInMap(hoverMX, hoverMY)
                                          ? (int)ed->mp->height[hoverMX][hoverMY] : -1);
+#endif
         mapEditorImguiStatusBar(hoverMX, hoverMY, ed->zoomLevel, ed->dirty, startInfoPtr);
 
 #if defined(__IPHONEOS__) || defined(__ANDROID__)

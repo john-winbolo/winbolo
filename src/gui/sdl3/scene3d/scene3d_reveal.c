@@ -76,12 +76,21 @@ void scene3dRevealReset(Scene3dReveal *r) {
   r->aimed = false;
 }
 
+/* Dark ground past which a square waits the longest and has the strongest
+ * front, with room for rounding: how much more there is changes nothing. */
+#define REVEAL_DARK_ENOUGH                                                \
+  ((SCENE3D_REVEAL_WAIT_SECS * SCENE3D_REVEAL_SPREAD >                    \
+            SCENE3D_REVEAL_FRONT_SQUARES                                  \
+        ? SCENE3D_REVEAL_WAIT_SECS * SCENE3D_REVEAL_SPREAD                \
+        : SCENE3D_REVEAL_FRONT_SQUARES) * 1.01f + 1.0f)
+
 /* How far, in squares, the light crosses ground that is not lit on the
  * straight line from the middle of (fromX, fromY) to the middle of (x, y):
  * the ground it must cross at SCENE3D_REVEAL_SPREAD. The square it starts
- * from gives the light and is not counted. */
+ * from gives the light and is not counted. The walk stops once the dark
+ * reaches `enough`, giving what it has counted so far, at or above it. */
 static float darkBetween(const Scene3dReveal *r, int fromX, int fromY, int x,
-                         int y) {
+                         int y, float enough) {
   float dx = (float)(x - fromX), dy = (float)(y - fromY);
   float length = sqrtf(dx * dx + dy * dy);
   float dark = 0.0f;
@@ -91,7 +100,10 @@ static float darkBetween(const Scene3dReveal *r, int fromX, int fromY, int x,
     int sx = (int)floorf((float)fromX + 0.5f + dx * along);
     int sy = (int)floorf((float)fromY + 0.5f + dy * along);
     if ((sx == fromX && sy == fromY) || !inMap(sx, sy)) continue;
-    if (r->lit[sx][sy] < REVEAL_LIT_ENOUGH) dark += length / (float)steps;
+    if (r->lit[sx][sy] < REVEAL_LIT_ENOUGH) {
+      dark += length / (float)steps;
+      if (dark >= enough) break;
+    }
   }
   return dark;
 }
@@ -103,9 +115,15 @@ static void startWaiting(Scene3dReveal *r, int x, int y) {
   float dark = 0.0f, wait;
   int i;
   if ((r->state[x][y] & REVEAL_SEED) == 0 && r->seedCount > 0) {
+    /* A block's walk stops once it is no nearer than the best so far, or
+     * past the dark that changes nothing more, and none is walked once one
+     * has crossed none: the least found is the same. */
     dark = -1.0f;
-    for (i = 0; i < r->seedCount; i++) {
-      float d = darkBetween(r, r->seedX[i], r->seedY[i], x, y);
+    for (i = 0; i < r->seedCount && dark != 0.0f; i++) {
+      float enough = dark < 0.0f || dark > REVEAL_DARK_ENOUGH
+                         ? REVEAL_DARK_ENOUGH
+                         : dark;
+      float d = darkBetween(r, r->seedX[i], r->seedY[i], x, y, enough);
       if (dark < 0.0f || d < dark) dark = d;
     }
   }

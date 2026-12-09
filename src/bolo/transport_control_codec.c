@@ -1811,8 +1811,8 @@ static bool decodeEntitySyncBody(const uint8_t *buf, size_t len,
  * CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC, and its zero is a real value that
  * is sent. So a classic game sends exactly the base body, and a game that
  * changes only building_life sends the first two lists with the first-list
- * rules at zero. The fourth list holds the three ground height rules and
- * tank_free_steering, classic at zero like the first; a game with any of
+ * rules at zero. The fourth list holds tank_free_steering and the three
+ * ground height rules, classic at zero like the first; a game with any of
  * them on sends the tail as far as it, with building_life and
  * lgm_blast_shape at whatever they hold.
  *

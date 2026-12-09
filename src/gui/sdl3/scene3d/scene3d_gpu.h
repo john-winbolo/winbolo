@@ -134,8 +134,9 @@ typedef struct Scene3dGpuFrame {
                            only in a finished frame that does not turn
                            clouds off (SCENE3D_FRAME_NO_CLOUDS, low
                            quality). scene3dCameraClouds and
-                           scene3dCameraCloudLevel and
-                           scene3dCameraCloudSize give these for a camera */
+                           scene3dCameraCloudLevel give these for a camera,
+                           and scene3dCameraCloudSize the one size every
+                           camera has */
   float cloudLevel;     /* the height of their sheet */
   float cloudSize;      /* how wide a cloud is, in squares; 0 is 16 */
   float cloudsOverhead; /* how thick the same clouds are seen from below,
@@ -764,6 +765,13 @@ void scene3dGpuSetEntities(Scene3dGpu *gpu, Scene3dEntityState *state);
 
 /* The frame in progress so far, or the last one once it has ended. */
 void scene3dGpuFrameStats(const Scene3dGpu *gpu, Scene3dGpuStats *out);
+
+/* Whether the drawer takes its GPU device as lost: frames running could not
+ * be had or handed over for SCENE3D_LOST_MS (scene3d_gpu_plain.h), by this
+ * drawer or another on the same device, which marks it for all. From then
+ * on scene3dGpuFrameBegin returns false at once without asking the device;
+ * the host lets go of the drawer and draws without it. */
+bool scene3dGpuLost(const Scene3dGpu *gpu);
 
 #ifdef __cplusplus
 }

@@ -199,7 +199,7 @@ static int hnRoundChange(const char *impairSpec) {
     int             failed;
 
     UT_ASSERT_MSG(base != NULL, "SDL cannot say where the executable is");
-    snprintf(modDir, sizeof(modDir), "%sdata/mods", base);
+    snprintf(modDir, sizeof(modDir), "%s", WB_MODS_FIXTURE_DIR);
     snprintf(hilly, sizeof(hilly), "%s/%s", WB_MAP_FIXTURE_DIR, "hills_small.map");
 
     UT_ASSERT_MSG(loopbackHarnessStart(&h, "Rounds", /*lobbyMode*/ true,

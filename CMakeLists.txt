@@ -19,6 +19,7 @@ endif()
 project(winbolo C)
 
 include(${CMAKE_SOURCE_DIR}/cmake/bolo_lib.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/bolo_heights.cmake)
 
 # Enable Objective-C for macOS pinch-to-zoom support (not iOS)
 if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -120,7 +121,7 @@ FetchContent_Declare(
     # stale run could free the device while its audio thread was still
     # converting stream data -> EXCEPTION_ACCESS_VIOLATION_READ in
     # SDL_Convert_S16_to_F32_SSE2 (Sentry crash on Windows, WinBolo 2.02).
-    GIT_TAG        release-3.4.14
+    GIT_TAG        release-3.4.22
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -128,7 +129,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     sdl3_ttf
     GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-    GIT_TAG        release-3.2.0
+    GIT_TAG        release-3.2.2
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -142,7 +143,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.92.9b-docking
+    GIT_TAG        v1.93.1-docking
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -158,7 +159,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     zlib
     GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG        v1.3.1
+    GIT_TAG        v1.4
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -166,7 +167,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     libmaxminddb
     GIT_REPOSITORY https://github.com/maxmind/libmaxminddb.git
-    GIT_TAG        1.12.2
+    GIT_TAG        1.14.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -174,7 +175,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
-    GIT_TAG        v1.7.18
+    GIT_TAG        v1.7.19
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -182,7 +183,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     opus
     GIT_REPOSITORY https://github.com/xiph/opus.git
-    GIT_TAG        v1.5.2
+    GIT_TAG        v1.6.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -203,7 +204,7 @@ if(WIN32)
     FetchContent_Declare(
         curl
         GIT_REPOSITORY https://github.com/curl/curl.git
-        GIT_TAG        curl-8_12_1
+        GIT_TAG        curl-8_23_0
         GIT_SHALLOW    TRUE
         SYSTEM
         EXCLUDE_FROM_ALL
@@ -610,7 +611,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # to look for SDL3::SDL3-shared.  Force it OFF so it uses the static SDL3.
     set(_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    # zlib 1.4 builds a shared library, its tests (which join ctest) and
+    # install rules unless told not to; only zlibstatic is linked.
+    set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(sdl3_ttf imgui zlib)
     set(BUILD_SHARED_LIBS "${_saved_build_shared_libs}" CACHE BOOL "" FORCE)
     # Restore try_compile mode now that all probing dependencies are fetched
@@ -623,9 +628,15 @@ else()
         set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
         set(SDLTTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
     endif()
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    # zlib 1.4 builds a shared library, its tests (which join ctest) and
+    # install rules unless told not to; only zlibstatic is linked.
+    set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(sdl3_ttf imgui zlib)
 endif()
+include(cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 # MinGW debug builds: HarfBuzz's single-file amalgamation overflows COFF debug
 # section limits. Use -Wa,-mbig-obj so the assembler emits PE-COFF bigobj format.
@@ -941,7 +952,7 @@ set(HAVE_SENTRY_IOS FALSE)
 if(ENABLE_SENTRY AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
     FetchContent_Declare(
         sentry_cocoa
-        URL https://github.com/getsentry/sentry-cocoa/releases/download/9.8.0/Sentry.xcframework.zip
+        URL https://github.com/getsentry/sentry-cocoa/releases/download/9.36.1/Sentry.xcframework.zip
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/Sentry.xcframework"
     )
@@ -974,7 +985,7 @@ macro(bolo_fetch_libplum)
         FetchContent_Declare(
             libplum
             GIT_REPOSITORY https://github.com/paullouisageneau/libplum.git
-            GIT_TAG        v0.5.3
+            GIT_TAG        v0.6.0
             GIT_SHALLOW    TRUE
             SYSTEM
             EXCLUDE_FROM_ALL
@@ -1070,11 +1081,6 @@ file(GLOB IOS_DATA_MAPS
 file(GLOB IOS_DATA_MAPS_TUTORIALS
     "${CMAKE_SOURCE_DIR}/data/maps/tutorials/*.map"
     "${CMAKE_SOURCE_DIR}/data/maps/tutorials/*.lua"
-)
-# The maps with ground heights have a folder of their own too, so that no
-# random pick from data/maps, which does not look into folders, plays one.
-file(GLOB IOS_DATA_MAPS_HILLS
-    "${CMAKE_SOURCE_DIR}/data/maps/hills/*.map"
 )
 file(GLOB IOS_DATA_SOUNDS "${CMAKE_SOURCE_DIR}/data/sounds/*.wav")
 file(GLOB IOS_DATA_SVG "${CMAKE_SOURCE_DIR}/data/svg/*.png" "${CMAKE_SOURCE_DIR}/data/svg/*.svg")
@@ -1266,7 +1272,6 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     ${IOS_DATA_ROOT_MAPS}
     ${IOS_DATA_MAPS}
     ${IOS_DATA_MAPS_TUTORIALS}
-    ${IOS_DATA_MAPS_HILLS}
     ${IOS_DATA_MODS}
     ${IOS_DATA_FLAGS}
     ${IOS_DATA_FONT}
@@ -1297,9 +1302,6 @@ set_source_files_properties(${IOS_DATA_MAPS} PROPERTIES
 )
 set_source_files_properties(${IOS_DATA_MAPS_TUTORIALS} PROPERTIES
     MACOSX_PACKAGE_LOCATION "data/maps/tutorials"
-)
-set_source_files_properties(${IOS_DATA_MAPS_HILLS} PROPERTIES
-    MACOSX_PACKAGE_LOCATION "data/maps/hills"
 )
 set_source_files_properties(${IOS_DATA_MODS} PROPERTIES
     MACOSX_PACKAGE_LOCATION "data/mods"
@@ -1339,7 +1341,7 @@ set_source_files_properties(${IOS_ASSET_CATALOG} PROPERTIES
 )
 
 # Organize in Xcode sidebar
-source_group("Resources" FILES ${IOS_INFO_PLIST} ${IOS_DATA_BMP} ${IOS_DATA_FONT} ${IOS_DATA_MAPS} ${IOS_DATA_MAPS_TUTORIALS} ${IOS_DATA_MAPS_HILLS} ${IOS_DATA_MODS} ${IOS_DATA_FLAGS} ${IOS_DATA_SOUNDS} ${IOS_DATA_SVG} ${IOS_DATA_UI} ${IOS_DATA_UI_PING})
+source_group("Resources" FILES ${IOS_INFO_PLIST} ${IOS_DATA_BMP} ${IOS_DATA_FONT} ${IOS_DATA_MAPS} ${IOS_DATA_MAPS_TUTORIALS} ${IOS_DATA_MODS} ${IOS_DATA_FLAGS} ${IOS_DATA_SOUNDS} ${IOS_DATA_SVG} ${IOS_DATA_UI} ${IOS_DATA_UI_PING})
 source_group("Brains" FILES ${IOS_BRAIN_SCRIPTS})
 source_group("Bolo Engine" FILES ${IOS_BOLO_SOURCES})
 source_group("Server" FILES ${IOS_SERVER_SOURCES})
@@ -1807,6 +1809,33 @@ if(WB_VOICEDEBUG)
     add_compile_definitions(WB_VOICEDEBUG=1)
 endif()
 
+# Debug and automation environment switches (WINBOLO_DEBUG_* except
+# WINBOLO_DEBUG_SKIN3D, which is for skin authors and is always read;
+# WINBOLO_EDITOR_SCRIPT, WINBOLO_FRAME_DUMP), read through
+# src/common/debug_switches.h. Left empty, Debug and RelWithDebInfo builds
+# have them and Release and MinSizeRel builds do not; with a multi-config
+# generator that is decided per configuration. ON or OFF sets it for every
+# configuration.
+set(WINBOLO_DEBUG_SWITCHES "" CACHE STRING
+    "Read the debug environment switches: ON, OFF, or empty for Debug and RelWithDebInfo only")
+set_property(CACHE WINBOLO_DEBUG_SWITCHES PROPERTY STRINGS "" "ON" "OFF")
+if(WINBOLO_DEBUG_SWITCHES STREQUAL "")
+    add_compile_definitions(
+        $<$<CONFIG:Debug,RelWithDebInfo>:WINBOLO_DEBUG_SWITCHES>)
+    if(CMAKE_CONFIGURATION_TYPES)
+        message(STATUS "Debug switches: in the Debug and RelWithDebInfo configurations")
+    elseif(CMAKE_BUILD_TYPE MATCHES "^(Debug|RelWithDebInfo)$")
+        message(STATUS "Debug switches: ON (${CMAKE_BUILD_TYPE})")
+    else()
+        message(STATUS "Debug switches: OFF (${CMAKE_BUILD_TYPE})")
+    endif()
+elseif(WINBOLO_DEBUG_SWITCHES)
+    add_compile_definitions(WINBOLO_DEBUG_SWITCHES)
+    message(STATUS "Debug switches: ON")
+else()
+    message(STATUS "Debug switches: OFF")
+endif()
+
 # Fuzzing: libFuzzer targets over the wire parsers and the server packet
 # dispatcher (hardening plan §1.2). Linux + Clang only. This is a DEDICATED
 # build config, not mixed with a normal build: when ON, the whole build is
@@ -1995,7 +2024,7 @@ if(ENABLE_SENTRY AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT EMSCRIPTEN)
     FetchContent_Declare(
         sentry
         GIT_REPOSITORY https://github.com/getsentry/sentry-native.git
-        GIT_TAG        0.14.2
+        GIT_TAG        0.17.7
         GIT_SHALLOW    TRUE
         SYSTEM
         EXCLUDE_FROM_ALL
@@ -3475,6 +3504,9 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_prep.c
     src/gui/sdl3/scene3d/scene3d_shared_table.c
     src/gui/sdl3/scene3d/scene3d_detail.c
+    # The drawer's choices that need no GPU: where its small uploads go, the
+    # images a quality needs and when its device is lost.
+    src/gui/sdl3/scene3d/scene3d_gpu_plain.c
     # The count of the video memory the 3D view asks for; its make and
     # release calls go to SDL, the rest is plain arithmetic.
     src/gui/sdl3/scene3d/scene3d_vram.c
@@ -3499,7 +3531,8 @@ add_library(scene3d STATIC ${SCENE3D_SOURCES})
 # stb_image_write, whose impl TU each client adds for itself.
 target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d
                            ${cjson_SOURCE_DIR}
-                           PRIVATE src/bolo/public src/gui/sdl3)
+                           PRIVATE src/gui/sdl3)
+bolo_apply_include_rules(scene3d gui)
 target_link_libraries(scene3d PUBLIC SDL3::SDL3 cjson stb_image)
 if(TARGET WinBolo)
     target_link_libraries(WinBolo PRIVATE scene3d)
@@ -3548,12 +3581,11 @@ if(TARGET WinBolo)
     target_compile_definitions(WinBolo PRIVATE LV_SCENE3D=1)
     # The map editor opened from the welcome screen has the standalone
     # editor's 3D preview (src/mapeditor/mapeditor_view3d.c), drawn on the
-    # game's own renderer. It reads the map through bolo's map headers, as
-    # mapeditor.c does.
+    # game's own renderer. mapeditor.c hands it the pillboxes and bases as
+    # plain lists, so it sees public headers only.
     target_sources(WinBolo PRIVATE src/mapeditor/mapeditor_view3d.c
                    src/mapeditor/mapeditor_cam3d.c)
     target_compile_definitions(WinBolo PRIVATE MAPEDITOR_VIEW3D=1)
-    bolo_grant_internal_source_access(WinBolo src/mapeditor/mapeditor_view3d.c)
 endif()
 # The standalone Log Viewer draws a recording through the same view
 # (src/logviewer/game_view3d.c). LV_SCENE3D marks the viewer code that calls
@@ -5295,33 +5327,15 @@ set(WINBOLO_UNITTESTS_SOURCES
     # man_dead_pill_terrain_speed: the builder's speed on the square of a
     # dead pillbox.
     tests/unit/test_man_dead_pill_speed.c
-    # Ground heights: the map array, the file chunk, the compressed map and
-    # the readers (test_map_height.c).
-    tests/unit/test_map_height.c
     # status_base_pick: the base whose stock the status panel and the 3D
     # view's stock bars show (test_status_base.c).
     tests/unit/test_status_base.c
-    # height_slope_speed and height_step_block (test_height_rules.c).
-    tests/unit/test_height_rules.c
-    # Heights from the lobby: the seed string and the lobby's map changes.
-    tests/unit/test_height_lobby.c
-    # The shading, contours and cliff marks of src/gui/sdl3/height_shade.h.
-    tests/unit/test_height_shade.c
-    # height_sight: line of sight over the ground.
-    tests/unit/test_height_sight.c
     # tank_free_steering: driving along the exact facing.
     tests/unit/test_free_steering.c
-    # The heights member of a recording, written and read back.
-    tests/unit/test_height_recording.c
-    # The generator's hills: ramps off every hilltop, and symmetry.
-    tests/unit/test_height_mapgen.c
-    # Heights too close to noise to send, and the bytes that tell two maps apart.
-    tests/unit/test_height_limits.c
-    tests/unit/test_height_net.c
-    # Ground heights in the map editor's undo, mirror and rotate. The undo
-    # stack and the symmetry operations are plain C over the map struct, so
-    # they compile in here as they stand.
-    tests/unit/test_mapeditor_height.c
+    # The map editor's undo stack and symmetry operations, plain C over the
+    # map struct, so they compile in here as they stand. The ground heights
+    # cases (test_mapeditor_height.c, with WINBOLO_HEIGHTS) and the case for a
+    # build without them (test_heights_off.c) both use them.
     src/mapeditor/mapeditor_undo.c
     src/mapeditor/mapeditor_symmetry.c
     # The brush stamp, the tools the 3D preview takes clicks for and what it
@@ -5557,6 +5571,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Log viewer load results pinned on the committed .wbv fixtures
     # (test_lv_load_walk.c).
     tests/unit/test_lv_load_walk.c
+    # The Log Viewer's 3D view feed works its squares out again only when
+    # they change (test_lv_scene_feed.c).
+    tests/unit/test_lv_scene_feed.c
     # Log viewer events panel list: replays after a seek back and pinned
     # lines (test_lv_event_list.c).
     tests/unit/test_lv_event_list.c
@@ -5924,10 +5941,44 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_lean.c
     tests/unit/test_scene3d_settle.c
     tests/unit/test_scene3d_vram.c
+    tests/unit/test_scene3d_gpu_plain.c
 )
 
 if(WB_NETDEBUG)
     list(APPEND WINBOLO_UNITTESTS_SOURCES tests/unit/test_netdebug_rig.c)
+endif()
+
+# The ground heights cases build only with WINBOLO_HEIGHTS; a build without
+# it has one file of its own, for what it does with a map that has heights.
+if(WINBOLO_HEIGHTS)
+    list(APPEND WINBOLO_UNITTESTS_SOURCES
+        # Ground heights: the map array, the file chunk, the compressed map
+        # and the readers.
+        tests/unit/test_map_height.c
+        # height_slope_speed and height_step_block.
+        tests/unit/test_height_rules.c
+        # Heights from the lobby: the seed string and the lobby's map changes.
+        tests/unit/test_height_lobby.c
+        # The shading, contours and cliff marks of src/gui/sdl3/height_shade.h.
+        tests/unit/test_height_shade.c
+        # height_sight: line of sight over the ground.
+        tests/unit/test_height_sight.c
+        # The heights member of a recording, written and read back.
+        tests/unit/test_height_recording.c
+        # The generator's hills: ramps off every hilltop, and symmetry.
+        tests/unit/test_height_mapgen.c
+        # Heights too close to noise to send, and the bytes that tell two
+        # maps apart.
+        tests/unit/test_height_limits.c
+        tests/unit/test_height_net.c
+        # Ground heights in the map editor's undo, mirror and rotate.
+        tests/unit/test_mapeditor_height.c
+    )
+else()
+    list(APPEND WINBOLO_UNITTESTS_SOURCES
+        # A map with heights read as flat, and kept whole by the Map Editor.
+        tests/unit/test_heights_off.c
+    )
 endif()
 
 add_executable(WinBoloUnitTests ${WINBOLO_UNITTESTS_SOURCES})
@@ -5991,6 +6042,9 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     WB_WBV_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/wbv"
     # Committed map fixtures: old copies of shipped maps with bad data.
     WB_MAP_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/maps"
+    # Committed mod fixtures: the Height Rules mod the ground height cases
+    # attach, which is not one of the mods that ship in data/mods.
+    WB_MODS_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/mods"
     # Committed skin fixture directory: the parity test opens
     # <dir>/basic and zips it into the working directory at run time.
     WB_SKINS_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/skins"
@@ -6805,6 +6859,8 @@ set(_unit_test_names
     lv_snapshot_index_lookup
     lv_snapshot_index_ten_days
     lv_load_walk_fixtures
+    lv_scene_feed_still
+    lv_scene_feed_changes
     lv_logged_name_from_join_event
     lv_game_settings_from_walk
     lv_game_settings_absent
@@ -6893,6 +6949,7 @@ set(_unit_test_names
     team_sides_rejoin_signed_in_outlives_same_name_join
     team_sides_rejoin_signed_in_outlives_same_name_rejoin
     team_sides_rejoin_signed_in_keeps_address
+    team_sides_rejoin_web_record_marked
     team_sides_rejoin_signed_in_name_taken_restored
     team_sides_rejoin_no_record_confirm_changes_nothing
     team_sides_joiner_slot_before_join
@@ -7168,6 +7225,7 @@ set(_unit_test_names
     overview_pill_capture
     overview_reset
     overview_pill_under
+    overview_pill_under_cleared
     overview_decay_mirror
     overview_decay_view_exit
     overview_policy_baseline
@@ -7393,36 +7451,6 @@ set(_unit_test_names
     man_dead_pill_walk_across_water
     man_dead_pill_lifted_waits_for_tank
     man_dead_pill_brain_walk
-    map_height_chunk_round_trip
-    map_height_chunk_beside_scenario
-    map_height_absent_reads_flat
-    map_height_blob_round_trip
-    map_height_local_join
-    map_height_udp_join
-    map_height_mapgen
-    map_height_fixture
-    height_rules_classic_inert
-    height_rule_slope_speed
-    height_rule_step_block
-    height_rule_builder
-    height_rule_pathfinder
-    height_rule_reaches_client
-    height_seed_round_trip
-    height_lobby_random_map
-    height_lobby_map_file
-    height_lobby_map_upload
-    height_rules_mod_round
-    height_map_unsendable_refused
-    height_map_identity
-    height_lobby_file_then_flat_random
-    height_shade_light
-    height_shade_edges
-    height_shade_pixel
-    height_sight_rules
-    height_sight_flat
-    height_sight_ridge
-    height_sight_valley
-    height_sight_plateau
     free_steering_classic_drive
     free_steering_follows_facing
     free_steering_wall_slide
@@ -7431,19 +7459,6 @@ set(_unit_test_names
     free_steering_reaches_client
     free_steering_mod_round
     prediction_free_steering_no_corrections
-    height_round_change_udp
-    height_round_change_udp_lossy
-    height_hill_prediction_udp
-    height_recording_hilly
-    height_recording_flat
-    height_mapgen_no_shut_in
-    height_mapgen_symmetric
-    mapedit_height_undo
-    mapedit_height_flat
-    mapedit_height_mirror
-    mapedit_height_rotate
-    mapedit_height_brushes
-    mapedit_height_regenerate
     mapedit_brush_footprint
     mapedit_brush_3d_tools
     mapedit_view3d_selection
@@ -7594,6 +7609,7 @@ set(_unit_test_names
     join_locked_rejoin_wbn_timeout_rejects
     join_locked_rejoin_ask_gets_question
     join_locked_rejoin_unlocked_unchanged
+    join_locked_rejoin_web_record_no_address
     join_rate_limit
     join_rate_limit_v6_same_prefix
     join_rate_limit_v6_other_prefix
@@ -7878,7 +7894,18 @@ set(_unit_test_names
     reauth_result_lost_still_announces
     reauth_web_code_verified_off_tick
     reauth_web_code_after_slot_reuse_discarded
-    reauth_web_code_guest_stays_anonymous
+    reauth_web_code_guest_stamped
+    reauth_web_code_key_stored_and_left
+    reauth_web_guest_name_taken_suffixed
+    reauth_web_guest_refused_name_keeps_join_name
+    reauth_web_first_verify_failure_retries_soon
+    reauth_web_account_renames_unverified_holder
+    reauth_web_account_beside_verified_keyless
+    reauth_web_code_clears_claim
+    reauth_web_rename_refused
+    reauth_web_keepalive_reverifies
+    reauth_web_rotation_reverify_keys_join
+    reauth_web_rotation_reverify_failure_unkeyed
     maprotate_restarts_round_and_rearms
     maprotate_boot_does_not_rotate_while_empty
     maprotate_gameover_is_not_terminal
@@ -9192,6 +9219,7 @@ set(_unit_test_names
     workshop_use_local
     # The 3D view's files with no GPU in them.
     scene3d_mesh_primitives
+    scene3d_mesh_limits
     scene3d_models
     scene3d_gltf_write
     scene3d_gltf_read_round_trip
@@ -9273,6 +9301,7 @@ set(_unit_test_names
     scene3d_shore_band_ground
     scene3d_world_clock_pause
     scene3d_world_clock_replay
+    scene3d_world_clock_wrap
     scene3d_photo_kind
     scene3d_photo_pause
     scene3d_photo_limits
@@ -9307,6 +9336,9 @@ set(_unit_test_names
     scene3d_vram_formats
     scene3d_vram_balance
     scene3d_vram_targets
+    scene3d_gpu_upload_stage
+    scene3d_gpu_quality_needs
+    scene3d_gpu_lost_count
     scene3d_piece_parts
     scene3d_ground_capture
     skin_scene3d_cover
@@ -9348,6 +9380,7 @@ set(_unit_test_names
     scene3d_entities_birds
     scene3d_entities_ambient
     scene3d_entities_water_birds_hidden
+    scene3d_entities_palette_per_state
     scene3d_swamp_pool_values
     scene3d_swamp_bubbles
     scene3d_swamp_bubbles_any_square
@@ -9392,6 +9425,7 @@ set(_unit_test_names
     scene3d_shared_table_dropped
     scene3d_shared_table_failed
     scene3d_shared_table_kept
+    scene3d_shared_table_lost
     scene3d_freecam
     scene3d_window
     map_preview_cam_fit
@@ -9491,6 +9525,7 @@ set(_unit_test_names
     scene3d_ground_flood_threads
     scene3d_ground_flood_owns
     scene3d_ground_flood_lifts
+    scene3d_ground_flood_copies
     scene3d_ground_crater_joins
     scene3d_ground_flood_fresh
     scene3d_ground_last_threads
@@ -9522,6 +9557,66 @@ set(_unit_test_names
     scene3d_sky_blackout
     status_base_pick
 )
+# The ground heights cases, which only a build with WINBOLO_HEIGHTS has, and
+# the cases only a build without it has. Both lists are named here whichever
+# the build is, so unit_test_names_match below knows every name test_main.c
+# spells; only the list this build compiles goes to CTest.
+set(_unit_test_names_heights
+    map_height_chunk_round_trip
+    map_height_chunk_beside_scenario
+    map_height_absent_reads_flat
+    map_height_blob_round_trip
+    map_height_local_join
+    map_height_udp_join
+    map_height_mapgen
+    map_height_fixture
+    height_rules_classic_inert
+    height_rule_slope_speed
+    height_rule_step_block
+    height_rule_builder
+    height_rule_pathfinder
+    height_rule_reaches_client
+    height_seed_round_trip
+    height_lobby_random_map
+    height_lobby_map_file
+    height_lobby_map_upload
+    height_rules_mod_round
+    height_map_unsendable_refused
+    height_map_identity
+    height_lobby_file_then_flat_random
+    height_shade_light
+    height_shade_edges
+    height_shade_pixel
+    height_sight_rules
+    height_sight_flat
+    height_sight_ridge
+    height_sight_valley
+    height_sight_plateau
+    height_round_change_udp
+    height_round_change_udp_lossy
+    height_hill_prediction_udp
+    height_recording_hilly
+    height_recording_flat
+    height_mapgen_no_shut_in
+    height_mapgen_symmetric
+    mapedit_height_undo
+    mapedit_height_flat
+    mapedit_height_mirror
+    mapedit_height_rotate
+    mapedit_height_brushes
+    mapedit_height_regenerate
+)
+set(_unit_test_names_no_heights
+    heights_off_map_reads_flat
+    heights_off_wire_reads_flat
+    heights_off_seed_reads_flat
+    heights_off_editor_keeps_heights
+)
+if(WINBOLO_HEIGHTS)
+    list(APPEND _unit_test_names ${_unit_test_names_heights})
+else()
+    list(APPEND _unit_test_names ${_unit_test_names_no_heights})
+endif()
 # wire_corpus_capture is intentionally omitted: it runs a loopback session to
 # regenerate fixtures and is invoked on demand via
 # `WinBoloUnitTests --test wire_corpus_capture`, not under CTest.
@@ -9539,8 +9634,9 @@ set(_unit_test_names
 add_executable(Scene3dDump EXCLUDE_FROM_ALL
     tools/scene3d_dump.c ${WINBOLO_SCENE3D_SOURCES}
     src/third_party/stb/stb_image_write_impl.c)
-target_include_directories(Scene3dDump PRIVATE src/bolo/public src/gui/sdl3
+target_include_directories(Scene3dDump PRIVATE src/gui/sdl3
                            ${cjson_SOURCE_DIR})
+bolo_apply_include_rules(Scene3dDump gui)
 target_link_libraries(Scene3dDump PRIVATE cjson stb_image SDL3::SDL3)
 if(UNIX)
     target_link_libraries(Scene3dDump PRIVATE m)
@@ -9555,8 +9651,9 @@ endif()
 add_executable(Scene3dExport EXCLUDE_FROM_ALL
     src/tools/scene3d_export.c ${WINBOLO_SCENE3D_SOURCES}
     src/third_party/stb/stb_image_write_impl.c)
-target_include_directories(Scene3dExport PRIVATE src/bolo/public src/gui/sdl3
+target_include_directories(Scene3dExport PRIVATE src/gui/sdl3
                            ${cjson_SOURCE_DIR})
+bolo_apply_include_rules(Scene3dExport gui)
 # The ground builder in the 3D view's sources uses SDL's threads.
 target_link_libraries(Scene3dExport PRIVATE cjson stb_image SDL3::SDL3)
 if(UNIX)
@@ -9580,8 +9677,9 @@ add_executable(SkinCheck EXCLUDE_FROM_ALL
     tools/skin_check.c ${WINBOLO_SKIN_CHECK_SOURCES}
     ${WINBOLO_SCENE3D_SOURCES}
     src/third_party/stb/stb_image_write_impl.c)
-target_include_directories(SkinCheck PRIVATE src/bolo/public src/gui/sdl3
+target_include_directories(SkinCheck PRIVATE src/gui/sdl3
                            tools ${cjson_SOURCE_DIR})
+bolo_apply_include_rules(SkinCheck gui)
 target_link_libraries(SkinCheck PRIVATE cjson stb_image nanosvg minizip
                       SDL3::SDL3)
 if(UNIX)
@@ -9626,7 +9724,8 @@ target_sources(Scene3dShot PRIVATE
     src/gui/sdl3/scene3d_skin_host.c
     src/steam/steam_wrapper_stub.c)
 target_link_libraries(Scene3dShot PRIVATE minizip)
-target_include_directories(Scene3dShot PRIVATE src/bolo/public src/gui/sdl3)
+target_include_directories(Scene3dShot PRIVATE src/gui/sdl3)
+bolo_apply_include_rules(Scene3dShot gui)
 
 # The skin generators in tools/skin-gen (tools/skin-gen/README.md says what
 # each makes and how to run it). Off unless configured with
@@ -9646,7 +9745,7 @@ if(WINBOLO_BUILD_SKIN_GEN AND WIN32)
 elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     set(_skin_gen_dir ${CMAKE_BINARY_DIR}/skin-gen)
     set(_skin_gen_includes src/third_party/stb src/gui/sdl3/scene3d
-        src/gui/sdl3 src src/bolo/public src/bolo)
+        src/gui/sdl3)
     # A copy of Scene3dShot from when it drew its own ground and models,
     # with four more options for pictures taken straight down
     # (tools/skin-gen/miniature/mini_shot.c).
@@ -9658,7 +9757,7 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
         src/gui/sdl3/sprite_positions.c
         src/gui/sdl3/skin_scene3d.c)
     target_include_directories(SkinGenMiniShot PRIVATE src/tools
-                               src/bolo/public src/gui/sdl3)
+                               src/gui/sdl3)
     target_link_libraries(SkinGenMiniShot PRIVATE scene3d nanosvg ${MATH_LIB})
     # mini_shot reads data/tile.bmp from the folder it runs in.
     add_custom_command(TARGET SkinGenMiniShot POST_BUILD
@@ -9667,7 +9766,6 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     add_executable(SkinGenHoods
         tools/skin-gen/miniature/hoods.c
         src/bolo/screencalc.c)
-    target_include_directories(SkinGenHoods PRIVATE src/bolo/public src/bolo)
     add_executable(SkinGenDiorama
         tools/skin-gen/diorama/builtin_2d.c
         src/third_party/stb/stb_image_write_impl.c
@@ -9695,10 +9793,12 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
         src/bolo/screencalc.c)
     target_include_directories(SkinGenTileTest PRIVATE ${_skin_gen_includes})
     target_link_libraries(SkinGenTileTest PRIVATE stb_image ${MATH_LIB})
-    # The build tree's own RPATH, so they find SDL3 where it was built.
+    # The build tree's own RPATH, so they find SDL3 where it was built. The
+    # sim's public headers only, as for the game's own drawing code.
     foreach(_t SkinGenMiniShot SkinGenHoods SkinGenDiorama
             SkinGenClassicBlocky2 SkinGenClassicSmooth SkinGenAlien
             SkinGenTileTest)
+        bolo_apply_include_rules(${_t} gui)
         set_target_properties(${_t} PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY ${_skin_gen_dir}
             BUILD_WITH_INSTALL_RPATH FALSE)
@@ -9728,7 +9828,8 @@ endif()
 # unit_test_names_match: every test registered in tests/unit/test_main.c
 # must be in _unit_test_names, so CTest runs it. Left out on purpose: the
 # fixture writers above (test_main.c s_fixtureWriters) and the netdebug_*
-# tests, which the WB_NETDEBUG block further down registers. A test that is
+# tests, which the WB_NETDEBUG block further down registers, and whichever of
+# the two ground heights lists this build does not compile. A test that is
 # missing stops the configure with its name. The match ends at the comma
 # after the name, so a registration wrapped onto two lines is read too.
 set(_unit_test_on_demand
@@ -9748,6 +9849,8 @@ foreach(_line IN LISTS _unit_test_main_lines)
            _unit_test_main_name "${_line}")
     if(NOT _unit_test_main_name IN_LIST _unit_test_names
        AND NOT _unit_test_main_name IN_LIST _unit_test_on_demand
+       AND NOT _unit_test_main_name IN_LIST _unit_test_names_heights
+       AND NOT _unit_test_main_name IN_LIST _unit_test_names_no_heights
        AND NOT _unit_test_main_name MATCHES "^netdebug_")
         list(APPEND _unit_test_missing ${_unit_test_main_name})
     endif()
@@ -9829,6 +9932,7 @@ add_executable(WinBoloWbnTests
     tests/wbn/test_wbn_queue_cap.c
     tests/wbn/test_wbn_forced_update_full_queue.c
     tests/wbn/test_wbn_scenario_fields.c
+    tests/wbn/test_wbn_join_code_reply.c
     tests/wbn/test_wbn_announce.c
     tests/wbn/test_wbn_map_lookup_restarts_http.c
     tests/wbn/test_wbn_stop_during_lookup.c
@@ -9914,6 +10018,12 @@ set_tests_properties(wbn.forced_update_full_queue PROPERTIES TIMEOUT 120)
 add_test(NAME wbn.scenario_fields
          COMMAND $<TARGET_FILE:WinBoloWbnTests> scenario_fields)
 set_tests_properties(wbn.scenario_fields PROPERTIES TIMEOUT 60)
+
+# What the server reads out of a client/verify_join_code reply: the key, a
+# key too long for a slot, and a name cut at a whole character. No network.
+add_test(NAME wbn.join_code_reply
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> join_code_reply)
+set_tests_properties(wbn.join_code_reply PROPERTIES TIMEOUT 60)
 
 # server/announce: the host rule and the per-request URL, which touch no
 # network, then a hosted job against two listeners and a register followed by
@@ -10198,7 +10308,8 @@ if(WB_FUZZ)
         ${WINBOLO_SCENE3D_SOURCES}
         src/third_party/stb/stb_image_write_impl.c)
     target_include_directories(fuzz_gltf_read PRIVATE
-        src/bolo/public src/gui/sdl3 ${cjson_SOURCE_DIR})
+        src/gui/sdl3 ${cjson_SOURCE_DIR})
+    bolo_apply_include_rules(fuzz_gltf_read gui)
     target_link_libraries(fuzz_gltf_read PRIVATE cjson stb_image SDL3::SDL3
                           ${MATH_LIB})
     target_link_options(fuzz_gltf_read PRIVATE -fsanitize=fuzzer)

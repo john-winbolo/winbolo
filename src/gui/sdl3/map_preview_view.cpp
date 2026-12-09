@@ -51,7 +51,9 @@ extern "C" {
 #include "map_colours.h"
 #include "map_markers.h"
 #include "types.h"        /* struct mapObj: the preview's own heights */
+#ifdef WINBOLO_HEIGHTS
 #include "height_shade.h" /* hill shading, contours and cliff edges */
+#endif
 #include "../lang.h"      /* the 2D/3D switch's captions */
 #if defined(WINBOLO_SCENE3D)
 #include "overview_types.h"  /* OverviewMap: the squares the 3D picture reads */
@@ -617,7 +619,9 @@ static void viewRenderMapColoursToOffscreen(MapPreviewView *v,
     if (lastMX > 255) lastMX = 255;
     if (lastMY > 255) lastMY = 255;
 
+#ifdef WINBOLO_HEIGHTS
     const struct mapObj *mapObj = clientMapPreviewMap(v->preview);
+#endif
 
     for (int my = firstMY; my <= lastMY; my++) {
         for (int mx = firstMX; mx <= lastMX; mx++) {
@@ -649,8 +653,10 @@ static void viewRenderMapColoursToOffscreen(MapPreviewView *v,
                 cb = (uint8_t)((float)cb * 0.5f);
             }
 
+#ifdef WINBOLO_HEIGHTS
             /* The hills, a square at a time as the thumbnails shade them. */
             heightShadePixel(&mapObj->height[0][0], 0, mx, my, &cr, &cg, &cb);
+#endif
 
             float dx = (float)mx * tilePxF - camPxF;
             float dy = (float)my * tilePxF - camPyF;
@@ -1164,6 +1170,7 @@ static void viewEnsureMapAtlas(MapPreviewView *v, SDL_Renderer *renderer) {
                     0, 0, tilesPerSide - 1, tilesPerSide - 1,
                     0.0f, 0.0f, (float)tilePx);
 
+#ifdef WINBOLO_HEIGHTS
     /* The hills, baked in over the terrain and the mines: the heights are
      * part of the map this atlas is a picture of. Nothing on a flat map. */
     {
@@ -1172,6 +1179,7 @@ static void viewEnsureMapAtlas(MapPreviewView *v, SDL_Renderer *renderer) {
         heightShadeDraw(renderer, &hs, 0, 0, tilesPerSide - 1, tilesPerSide - 1,
                         0.0f, 0.0f, (float)tilePx, (float)tilePx);
     }
+#endif
 
     SDL_SetRenderTarget(renderer, NULL);
 }
@@ -2364,10 +2372,11 @@ static void viewDrawStarts3d(MapPreviewView *v, ImDrawList *dl, float x,
             }
         }
         dl->AddCircleFilled(c, r + 1.5f, IM_COL32(0, 0, 0, 140));
-        dl->AddCircle(c, r, fg, 0, 2.5f);
+        dl->AddCircle(c, r, fg, 0, 2.5f, ImDrawFlags_StrokeLegacy);
         if ((int)i == v->ringPointer || (int)i == v->ringFocus) {
             /* In focus: outlined in white, as the flat picture's dot. */
-            dl->AddCircle(c, r + 3.0f, IM_COL32(255, 255, 255, 255), 0, 1.5f);
+            dl->AddCircle(c, r + 3.0f, IM_COL32(255, 255, 255, 255), 0, 1.5f,
+                          ImDrawFlags_StrokeLegacy);
         }
         drawn[i] = true;
         ringX[i] = c.x;

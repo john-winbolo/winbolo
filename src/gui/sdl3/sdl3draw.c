@@ -41,6 +41,7 @@
 #include <string.h>
 
 #include "../../common/wb_log.h"
+#include "../../common/debug_switches.h"
 #include "native_dialog.h"   /* nativeDialogWatchWindows */
 
 #include "stb_image.h"
@@ -52,7 +53,9 @@
 #endif
 #include "cursor.h"
 #include "mapview.h"
+#ifdef WINBOLO_HEIGHTS
 #include "height_shade.h"
+#endif
 #include "mapview_overlay.h"
 #include "item_labels.h"     /* mapViewItemLabelNumber — no number when the lookup finds none */
 #include "newswire_slide.h"
@@ -286,7 +289,9 @@ static bool              gPrepMakerHere = FALSE;
 static int               gPrepStepSeen   = 0;
 static Uint64            gPrepStepSinceMs = 0;
 static Uint32            gPrepSlowMs    = 0;
+#if defined(WINBOLO_DEBUG_SWITCHES)
 static bool              gPrepSlowRead  = FALSE;
+#endif
 /* For the debug lines on what the preparation cost the window: the frames
    drawn while it was under way and the longest of them, when the last
    frame's slice ran, and the press, kept until the first 3D frame after
@@ -299,8 +304,10 @@ static Uint64            gPrepReadyNs   = 0;
 /* When the loading screen was last drawn: the presses are dropped only while
    that is recent, so a screen of the game that does not draw it is not left
    deaf. */
-static Uint64            gPrepSeenNs   = 0;
-#define SCENE3D_PREP_DEAF_NS (500u * 1000000u)
+/* In milliseconds and atomic, because the event filter that reads it runs
+   on whichever thread adds an event. */
+static SDL_AtomicU32     gPrepSeenMs;
+#define SCENE3D_PREP_DEAF_MS 500u
 /* It ended this run because the view cannot be drawn here, not yet taken
    (sdl3DrawScene3dPrepareTakeFailed). */
 static bool              gPrepFailed   = FALSE;
@@ -334,6 +341,10 @@ static bool          gScene3dShotWanted = FALSE;
 static struct Scene3dViewShot *gScene3dShot = NULL;
 static SDL_AtomicInt gScene3dShotResult;
 static SDL_AtomicInt gScene3dShotWriting;
+/* The thread writing the last picture, kept so that it can be waited for:
+   before the next one starts and when the program ends, so that a picture
+   is not left half written. */
+static SDL_Thread   *gScene3dShotThread = NULL;
 static unsigned int  gScene3dTilesGen   = 0;
 static Uint64        gScene3dLastNs     = 0;
 /* Whether the game is paused, as the client last said
@@ -1129,8 +1140,10 @@ void sdl3DrawSetTilesScaleMode(SDL_ScaleMode mode) {
 /* Put the player's Texture Filter back on the sheet at the top of a frame.
  *
  * The sampler is texture state, and ImGui's SDL3 renderer backend sets it on
- * every texture it binds - to LINEAR unless a draw callback says otherwise -
- * without restoring what was there.  Several dialogs draw map sprites
+ * every texture it binds - to LINEAR unless a draw callback says otherwise.
+ * Before ImGui 1.93 it did not restore what was there; 1.93 puts each
+ * texture's own mode back at the end of its render pass, and this stays so
+ * the game's drawing does not depend on that.  Several dialogs draw map sprites
  * straight out of this atlas (the Skins tab's preview strip, the lobby
  * recap), so one visit to any of them leaves the game's own drawing on a
  * filter the player did not choose for the rest of the session, and no
@@ -2768,7 +2781,8 @@ static void scene3dMakeView(void) {
    pass, and so do the releases, so that nothing is left held. */
 static bool SDLCALL scene3dPrepFilter(void *data, SDL_Event *ev) {
   (void)data;
-  bool shown = SDL_GetTicksNS() - gPrepSeenNs < SCENE3D_PREP_DEAF_NS;
+  bool shown = (Uint32)SDL_GetTicks() - SDL_GetAtomicU32(&gPrepSeenMs) <
+               SCENE3D_PREP_DEAF_MS;
   switch (shown ? ev->type : 0u) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_TEXT_INPUT:
@@ -2875,12 +2889,13 @@ static bool scene3dPrepBegin(bool pressed) {
   if (show == SCENE3D_PREP_SHOW_NONE) {
     return false;
   }
+#if defined(WINBOLO_DEBUG_SWITCHES)
   if (!gPrepSlowRead) {
     /* A check for a computer too fast to see the preparation:
        WINBOLO_DEBUG_3D_PREP_SLOW=<milliseconds> makes each of its steps
        last at least that long (scene3dPrepSlowParse). No effect unset. */
     gPrepSlowRead = TRUE;
-    gPrepSlowMs = scene3dPrepSlowParse(SDL_getenv("WINBOLO_DEBUG_3D_PREP_SLOW"));
+    gPrepSlowMs = scene3dPrepSlowParse(debugSwitchGet("WINBOLO_DEBUG_3D_PREP_SLOW"));
     if (gPrepSlowMs > 0) {
       SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
                    "3D view: each step of the preparation lasts at least "
@@ -2888,6 +2903,7 @@ static bool scene3dPrepBegin(bool pressed) {
                    (unsigned)gPrepSlowMs);
     }
   }
+#endif
   scene3dPrepStart(&gPrep, show, pipelines, models);
   gPrepMaking = NULL;
   gPrepMakerHere = FALSE;
@@ -2934,14 +2950,18 @@ static void scene3dPrepEnded(const char *how) {
   gPrepReadyNs = now;
 }
 
-/* The view cannot be drawn here: the making ends, and the screen goes. */
-static void scene3dPrepCannot(void) {
+/* The view cannot be drawn here: the making ends, and the screen goes.
+   lost: because its GPU device was lost, which the caller has said in the
+   log already; otherwise it is said here. */
+static void scene3dPrepCannot(bool lost) {
   gScene3dTried = TRUE;
   gScene3dWorks = FALSE;
-  WB_LOG_WARN(WB_LOG_CAT_GUI,
-              "the 3D view cannot be drawn on the %s GPU driver; the "
-              "classic view is used",
-              SDL_GetGPUDeviceDriver(gGpuDevice));
+  if (!lost) {
+    WB_LOG_WARN(WB_LOG_CAT_GUI,
+                "the 3D view cannot be drawn on the %s GPU driver; the "
+                "classic view is used",
+                SDL_GetGPUDeviceDriver(gGpuDevice));
+  }
   scene3dPrepFail(&gPrep);
   gPrepFailed = TRUE;
   gPrepPressNs = 0;
@@ -2976,7 +2996,7 @@ static bool scene3dPrepMakeView(void) {
   scene3dSkinHostForget(&gScene3dSkin);
   gScene3dLastNs = 0;
   if (!gScene3dWorks) {
-    scene3dPrepCannot();
+    scene3dPrepCannot(false);
     return false;
   }
   return true;
@@ -3014,7 +3034,7 @@ static void scene3dPrepPipelines(Uint64 sinceMs) {
   }
   if (!done) return;
   if (!made) {
-    scene3dPrepCannot();
+    scene3dPrepCannot(false);
     return;
   }
   if (scene3dPrepMakeView()) scene3dPrepNext(&gPrep);
@@ -3178,7 +3198,7 @@ void sdl3DrawScene3dPrepareShown(void) {
   /* Only the loading screen holds the presses back: under the bar the game
      is played as ever. */
   if (gPrep.show == SCENE3D_PREP_SHOW_SCREEN) {
-    gPrepSeenNs = SDL_GetTicksNS();
+    SDL_SetAtomicU32(&gPrepSeenMs, (Uint32)SDL_GetTicks());
     scene3dPrepFilterOn();
   }
 #endif
@@ -3592,6 +3612,18 @@ static SDL_Texture *scene3dFrame(int w, int h) {
       scene3dViewRender(gScene3dView, gOverviewSnapshot,
                         gScene3dDeathHold.shown || gScene3dDeathHold.fading,
                         w, h, dt);
+  if (scene == NULL && scene3dViewLost(gScene3dView)) {
+    /* The GPU device is lost: the view goes as one that cannot be made
+       here, and the classic view takes over with the same notice. */
+    WB_LOG_WARN(WB_LOG_CAT_GUI, "the 3D view's GPU device was lost; the "
+                "classic view is used");
+    scene3dDestroyView();
+    if (scene3dPrepRunning(&gPrep)) scene3dPrepCannot(true);
+    gScene3dTried = TRUE;
+    gScene3dWorks = FALSE;
+    gScene3dOn = FALSE;
+    return NULL;
+  }
   /* The loading screen waits for the view's first ground. */
   sdl3DrawScene3dPrepareGroundDrawn(gScene3dView);
   if (gPrepPressNs != 0 && !scene3dPrepRunning(&gPrep)) {
@@ -3676,6 +3708,14 @@ static int SDLCALL scene3dShotWriteThread(void *data) {
   return 0;
 }
 
+/* Waits for the thread writing a picture, if there is one, to end. */
+static void scene3dPhotoShotWaitWritten(void) {
+  if (gScene3dShotThread != NULL) {
+    SDL_WaitThread(gScene3dShotThread, NULL);
+    gScene3dShotThread = NULL;
+  }
+}
+
 /* Starts the picture asked for from the scene just drawn, and moves one
    already on its way along: once the GPU has copied it out, it is handed to
    a thread to be written. Called once a frame. */
@@ -3706,14 +3746,15 @@ static void scene3dPhotoShotStep(bool drawn) {
   job->w = w;
   job->h = h;
   SDL_strlcpy(job->path, gScene3dShotPath, sizeof(job->path));
+  /* The last picture's thread has finished its writing by now (no new
+     picture is taken while one is being written), so this does not wait. */
+  scene3dPhotoShotWaitWritten();
   SDL_SetAtomicInt(&gScene3dShotWriting, 1);
-  SDL_Thread *thread =
+  gScene3dShotThread =
       SDL_CreateThread(scene3dShotWriteThread, "photo-write", job);
-  if (thread == NULL) {
+  if (gScene3dShotThread == NULL) {
     /* No thread to be had: written here, once. */
     scene3dShotWriteThread(job);
-  } else {
-    SDL_DetachThread(thread);
   }
 }
 
@@ -4200,6 +4241,16 @@ bool sdl3DrawDebugUiButtonHeld(int button) {
   return button > 0 && button == gDebugUiButton;
 }
 
+#if defined(WINBOLO_DEBUG_SWITCHES)
+/* The player's game, if one is open (gamefront.c). */
+extern ClientSim *humanSim;
+
+/* The pointer, wheel and key steps act for the player, so they are done
+   only where no network game is open; pictures are taken everywhere. */
+static bool debugUiInputAllowed(void) {
+  return humanSim == NULL || clientSimIsSinglePlayer(humanSim);
+}
+
 static void debugUiPushMotion(SDL_WindowID win, float x, float y) {
   SDL_Event ev;
   SDL_zero(ev);
@@ -4236,7 +4287,7 @@ static void debugUiStep(void) {
   static int releaseIn = 0;
   if (!read) {
     read = true;
-    script = SDL_getenv("WINBOLO_DEBUG_UI");
+    script = debugSwitchGet("WINBOLO_DEBUG_UI");
     if (script != NULL && script[0] == '\0') script = NULL;
   }
   if (script == NULL || gRenderer == NULL) {
@@ -4247,6 +4298,7 @@ static void debugUiStep(void) {
   if (releaseIn > 0 && --releaseIn == 0) {
     debugUiPushButton(win, pointerX, pointerY, false);
   }
+  bool input = debugUiInputAllowed();
   int index = 0;
   for (const char *p = script; p != NULL && *p != '\0'; index++) {
     const char *end = SDL_strchr(p, ';');
@@ -4256,7 +4308,9 @@ static void debugUiStep(void) {
         (end == NULL || op < end) && SDL_atof(p) <= now) {
       done[index] = true;
       op++;
-      if (SDL_strncmp(op, "click=", 6) == 0 &&
+      if (!input && SDL_strncmp(op, "shot=", 5) != 0) {
+        /* Not in a network game. */
+      } else if (SDL_strncmp(op, "click=", 6) == 0 &&
           SDL_sscanf(op + 6, "%f,%f", &x, &y) == 2) {
         pointerX = x; pointerY = y; havePointer = true;
         debugUiPushMotion(win, x, y);
@@ -4321,15 +4375,18 @@ static void debugUiStep(void) {
   }
   (void)havePointer;
 }
+#endif /* WINBOLO_DEBUG_SWITCHES */
 
 void sdl3DrawDebugFrameDump(void) {
   static int frames = 0;
   static bool done = false;
+#if defined(WINBOLO_DEBUG_SWITCHES)
   debugUiStep();
+#endif
   if (done || gRenderer == NULL) {
     return;
   }
-  const char *path = SDL_getenv("WINBOLO_FRAME_DUMP");
+  const char *path = debugSwitchGet("WINBOLO_FRAME_DUMP");
   if (path == NULL || path[0] == '\0') {
     done = true;
     return;
@@ -4676,6 +4733,9 @@ void sdl3DrawCleanup(void) {
     gPrepSplash = NULL;
   }
   gPrepSplashTried = FALSE;
+  /* A picture still being written is finished before the program goes on
+     to end. */
+  scene3dPhotoShotWaitWritten();
   scene3dDestroyView();
   gScene3dOn = FALSE;
   gScene3dTried = FALSE;
@@ -6116,6 +6176,7 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                            (float)gZoomFactor, gSpritesTex, gSpriteAtlas };
       mapViewDrawTiles(&mvCtx, value, mineView, clientSimGetHiddenView(cs),
                        originX, originY, tileW, tileH, edgeX, edgeY);
+#ifdef WINBOLO_HEIGHTS
       /* Hill shading, contours and cliff edges over the ground. Draws
          nothing on a flat map. */
       {
@@ -6126,6 +6187,7 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                               MAIN_BACK_BUFFER_SIZE_Y, originX, originY, tileW,
                               tileH, edgeX, edgeY);
       }
+#endif
 
       /* Smart pings, on the ground: after the terrain and before every
          sprite pass, so the tanks, shells and builders a ping points at stay

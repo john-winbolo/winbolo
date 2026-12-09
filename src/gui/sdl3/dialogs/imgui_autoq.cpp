@@ -36,6 +36,7 @@
 #include "../view3d_detail.h"
 #include "../scene3d/scene3d_view.h"  /* SCENE3D_VIEW_QUALITY_* */
 #include "../../lang.h"
+#include "../../../common/debug_switches.h"
 
 extern "C" void gameFrontSaveCurrentPrefs(void);
 extern "C" int prefsFlush(void);
@@ -110,7 +111,7 @@ static bool debugAnswers(int box, char letter, Uint64 upSince) {
     static bool read = false;
     if (!read) {
         read = true;
-        text = SDL_getenv("WINBOLO_DEBUG_AUTOQ");
+        text = debugSwitchGet("WINBOLO_DEBUG_AUTOQ");
     }
     if (text == nullptr || (int)SDL_strlen(text) <= box) return false;
     return text[box] == letter && SDL_GetTicks() - upSince >= 3000;

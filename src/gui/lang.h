@@ -2000,6 +2000,8 @@
 #define STR_DLGSETTINGS_TAB_HOSTING             1906
 #define STR_DLGSETTINGS_HOSTING_PORT            1907
 #define STR_DLGSETTINGS_HOSTING_ALLOWSPEC       1908
+#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS     4061
+#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP 4062
 #define STR_DLGSETTINGS_HOSTING_MAXSPEC         1909
 #define STR_DLGSETTINGS_HOSTING_MAPUPLOADS      1910
 #define STR_DLGSETTINGS_HOSTING_UPLOAD_OFF      1911
@@ -2583,6 +2585,15 @@
 #define STR_WEB_JOIN_CODE_UNREACHABLE       1871
 #define STR_WEB_CONNECT_FAILED              1872
 #define STR_WEB_JOIN_NO_RESPONSE            1873
+#define STR_WEB_GUEST_PROMPT                4063
+#define STR_WEB_GUEST_NAME                  4064
+#define STR_WEB_GUEST_PLAY                  4065
+#define STR_WEB_GUEST_NAME_INVALID          4066
+#define STR_WEB_GUEST_NAME_TAKEN            4067
+#define STR_WEB_GUEST_NOT_ALLOWED           4068
+#define STR_WEB_GUEST_TRY_LATER             4069
+#define STR_WEB_GUEST_NAME_TOO_LONG         4070
+#define STR_WEB_JOIN_CANCELLED              4071
 
 /* Players menu — open the players panel */
 #define STR_MENU_PLAYERS_PANEL                  2058
@@ -3193,7 +3204,7 @@
  * at the end of the file after that. lgm_blast_shape took 3478. The Log
  * Viewer's strings took 3470, 3471 and 3480 to 3484 since, and the lobby's
  * IPv6 reachability text took 3429, so 3430 to 3469, 3472 to 3477 and 3479
- * are left free. The three height rules and tank_free_steering came after
+ * are left free. tank_free_steering and the three height rules came after
  * those and took 3954 to 3957, the next free numbers at the end, and
  * pill_start_from_map took 4004, the next free one at the end after that. The
  * order of the block is SIM_RULE_LIST's throughout, which is the order that
@@ -3356,12 +3367,19 @@
 #define STR_RULE_DESC_tank_deep_sea_safe         2760
 #define STR_RULE_DESC_tank_hit_sets_off_mines    3042
 #define STR_RULE_DESC_man_dead_pill_terrain_speed 3428
-#define STR_RULE_DESC_height_slope_speed         3954
-#define STR_RULE_DESC_height_step_block          3955
-#define STR_RULE_DESC_height_sight               3956
-#define STR_RULE_DESC_tank_free_steering         3957
 #define STR_RULE_DESC_lgm_blast_shape            3478
 #define STR_RULE_DESC_pill_start_from_map        4004
+#define STR_RULE_DESC_tank_free_steering         3954
+/* The three ground height rules, which only a build with WINBOLO_HEIGHTS
+ * has. Their English text is the row each has in lang.c, under the same
+ * switch. tools/dump_lang_en.py leaves what is under the switch out of
+ * data/lang/en.txt and lang_names.inc, so no language file names them and a
+ * build without the rules is never handed a name it does not know. */
+#ifdef WINBOLO_HEIGHTS
+#define STR_RULE_DESC_height_slope_speed         3955
+#define STR_RULE_DESC_height_step_block          3956
+#define STR_RULE_DESC_height_sight               3957
+#endif
 
 /* Rule range wording */
 
@@ -3937,17 +3955,17 @@
 #define STR_BENCH3D_HEADING                      4058
 #define STR_BENCH3D_INTRO                        4059
 #define STR_BENCH3D_RESOLUTION                   4309
-#define STR_BENCH3D_SKIN                         4061
-#define STR_BENCH3D_QUALITY                      4062
-#define STR_BENCH3D_RES_WINDOW                   4063
-#define STR_BENCH3D_Q_LOW                        4064
-#define STR_BENCH3D_Q_MEDIUM                     4065
-#define STR_BENCH3D_Q_HIGH                       4066
-#define STR_BENCH3D_Q_ULTRA                      4067
-#define STR_BENCH3D_QUICK                        4068
-#define STR_BENCH3D_FULL                         4069
-#define STR_BENCH3D_COUNT_ONE                    4070
-#define STR_BENCH3D_COUNT_MANY                   4071
+#define STR_BENCH3D_SKIN                         4310
+#define STR_BENCH3D_QUALITY                      4311
+#define STR_BENCH3D_RES_WINDOW                   4312
+#define STR_BENCH3D_Q_LOW                        4313
+#define STR_BENCH3D_Q_MEDIUM                     4314
+#define STR_BENCH3D_Q_HIGH                       4315
+#define STR_BENCH3D_Q_ULTRA                      4316
+#define STR_BENCH3D_QUICK                        4317
+#define STR_BENCH3D_FULL                         4318
+#define STR_BENCH3D_COUNT_ONE                    4319
+#define STR_BENCH3D_COUNT_MANY                   4320
 #define STR_BENCH3D_MINUTE_ONE                   4072
 #define STR_BENCH3D_MINUTES                      4073
 #define STR_BENCH3D_RUN                          4074

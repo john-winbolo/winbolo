@@ -269,8 +269,9 @@ void lvHostSavePicture(int scale);
 
 #else
 
-/* A build without the 3D view (the client's embedded copy of the viewer):
- * the same calls, doing nothing. */
+/* A build without the 3D view (the web viewer, and the lobby reel and
+ * lv_embed.c in the iOS, Android and web clients): the same calls, doing
+ * nothing. */
 static inline bool lv_view3dAvailable(void) { return false; }
 static inline void lvHostSetView3d(bool on) { (void)on; }
 static inline void lvHostSwitchView3d(void) {}

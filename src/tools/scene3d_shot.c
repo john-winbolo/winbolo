@@ -135,6 +135,7 @@
 #include "../gui/sdl3/scene3d/scene3d_flags.h"
 #include "../gui/sdl3/scene3d/scene3d_flood.h"
 #include "../gui/sdl3/scene3d/scene3d_gpu.h"
+#include "../gui/sdl3/scene3d/scene3d_gpu_plain.h"
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
 #include "../gui/sdl3/scene3d/scene3d_reveal.h"
 #include "../gui/sdl3/scene3d/scene3d_mesh.h"
@@ -854,7 +855,6 @@ static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive,
 /* The height layer the map scenes are built on: heights[mx * 256 + my], or
  * NULL for flat ground. */
 static uint8_t *gHeights = NULL;
-/* --chunks: print what every ground chunk is made of and costs. */
 
 /* The models of --skin's folder, or NULL for the built-in ones. */
 static Scene3dSkin *gSkin = NULL;
@@ -1491,6 +1491,10 @@ typedef struct Options {
   bool        allLive;    /* no remembered ground */
   float       time;       /* the frame's clock, seconds */
   uint32_t    quality;    /* SCENE3D_QUALITY_*; 0 leaves it to the drawer */
+  /* --quality-before: the qualities a still is drawn at first, in turn, by
+   * the same view, before the one asked for. */
+  uint32_t    qualityBefore[4];
+  int         qualityBeforeCount;
   /* The values the picture is drawn with: the quality's, with --detail's
      changes when it was given, when the frame carries them itself. */
   Scene3dDetail detail;
@@ -1784,6 +1788,8 @@ static int usage(void) {
           "       what the map has there, as --scene pills does, and not\n"
           "       as grass\n"
           "       --quality low|medium|high|ultra; --frames N times N frames;\n"
+          "       --quality-before q[,q...] draws a still first at each of\n"
+          "       those qualities (up to four) with the same view;\n"
           "       --wind-frames N draws the still N times more, the clock\n"
           "       moving on by --step each time and nothing else, to\n"
           "       out-000.png and on, to watch the wind and the water\n"
@@ -1911,10 +1917,11 @@ static int usage(void) {
           "       each hit\n"
           "       --ground-threads N gives the view's ground builder N\n"
           "       threads\n"
-          "       --plain, --chunks, --flags, --as-game, --game-own-colour,\n"
-          "       --worst, --no-ahead, --fireball-no-top, --blackout,\n"
-          "       --sync-chunks and --drawers are still accepted and do\n"
-          "       nothing: the drawing they changed is the game's view's\n"
+          "       --plain, --flags, --as-game, --worst and --blackout\n"
+          "       are still accepted and do nothing: the drawing they\n"
+          "       changed is the game's view's\n"
+          "       --fireball-no-top plays --fireball as it is: the thrown\n"
+          "       top halves it left out are drawn now\n"
           "       --aim the player's tank on the road facing --heading,\n"
           "       which need not be one of the sixteen frames, firing\n"
           "       twice along it; --aim-boat x,z puts it on a boat\n"
@@ -2142,9 +2149,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->noBeams = true;
       continue;
     }
-    if (strcmp(arg, "--as-game") == 0 ||
-        strcmp(arg, "--game-own-colour") == 0) {
-      /* What these asked for is how every picture is drawn now. */
+    if (strcmp(arg, "--as-game") == 0) {
+      /* What this asked for is how every picture is drawn now. */
       continue;
     }
     if (strcmp(arg, "--no-ring") == 0) {
@@ -2210,7 +2216,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--fireball-no-top") == 0) {
       o->playFireball = true;
-      shotNoLonger(arg);
+      printf("Scene3dShot: %s plays --fireball: the thrown top halves are "
+             "no longer left out\n", arg);
       continue;
     }
     if (strcmp(arg, "--capture") == 0) {
@@ -2327,14 +2334,6 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->markDry = true;
       continue;
     }
-    if (strcmp(arg, "--sync-chunks") == 0) {
-      shotNoLonger(arg);
-      continue;
-    }
-    if (strcmp(arg, "--no-ahead") == 0) {
-      shotNoLonger(arg);
-      continue;
-    }
     if (strcmp(arg, "--aim") == 0) {
       o->playAim = true;
       continue;
@@ -2345,10 +2344,6 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--hold-fire") == 0) {
       o->holdFire = true;
-      continue;
-    }
-    if (strcmp(arg, "--chunks") == 0) {
-      shotNoLonger(arg);
       continue;
     }
     if (value == NULL) {
@@ -2472,6 +2467,22 @@ static bool parseOptions(int argc, char **argv, Options *o) {
                    : strcmp(value, "high") == 0   ? SCENE3D_QUALITY_HIGH
                    : strcmp(value, "ultra") == 0  ? SCENE3D_QUALITY_ULTRA
                                                   : SCENE3D_QUALITY_DEFAULT;
+    } else if (strcmp(arg, "--quality-before") == 0) {
+      /* low, medium, high or ultra, up to four, comma separated. */
+      o->qualityBeforeCount = 0;
+      for (const char *q = value; *q != '\0' && o->qualityBeforeCount < 4;) {
+        char name[8] = {0};
+        size_t n = strcspn(q, ",");
+        memcpy(name, q, n < sizeof name - 1 ? n : sizeof name - 1);
+        o->qualityBefore[o->qualityBeforeCount++] =
+            strcmp(name, "low") == 0      ? SCENE3D_QUALITY_LOW
+            : strcmp(name, "medium") == 0 ? SCENE3D_QUALITY_MEDIUM
+            : strcmp(name, "high") == 0   ? SCENE3D_QUALITY_HIGH
+            : strcmp(name, "ultra") == 0  ? SCENE3D_QUALITY_ULTRA
+                                          : SCENE3D_QUALITY_DEFAULT;
+        q += n;
+        if (*q == ',') q++;
+      }
     } else if (strcmp(arg, "--flags") == 0) {
       shotNoLonger(arg);
     } else if (strcmp(arg, "--play") == 0) {
@@ -2537,8 +2548,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->windFrames = atoi(value) > 0 ? atoi(value) : 0;
     } else if (strcmp(arg, "--ground-threads") == 0) {
       o->groundThreads = atoi(value);
-    } else if (strcmp(arg, "--drawers") == 0 ||
-               strcmp(arg, "--worst") == 0) {
+    } else if (strcmp(arg, "--worst") == 0) {
       shotNoLonger(arg);
     } else if (strcmp(arg, "--focus") == 0) {
       if (sscanf(value, "%d,%d", &o->focusX, &o->focusY) != 2 ||
@@ -2698,7 +2708,7 @@ static void frameSetClouds(Scene3dGpuFrame *frame, const Options *o,
   memcpy(at.eye, frame->cameraPos, sizeof at.eye);
   frame->clouds = scene3dCameraClouds(&at);
   frame->cloudLevel = scene3dCameraCloudLevel(&at);
-  frame->cloudSize = scene3dCameraCloudSize(&at, o->zoom);
+  frame->cloudSize = scene3dCameraCloudSize();
   frame->cloudsOverhead =
       o->noOverhead ? 0.0f : scene3dCameraCloudsOverhead(&at);
   if (o->noClouds) {
@@ -5452,6 +5462,15 @@ static const HeroShot kHeroShots[HERO_SHOTS] = {
  * ones or --heights' file, and none (flat ground) without either. False
  * where the file is not a map's heights. */
 static bool shotHeights(const Options *o) {
+#ifndef WINBOLO_HEIGHTS
+  /* The game this build makes never gives the view a map's heights, so the
+   * map scenes here are not given any either. */
+  if (o->hills || o->heights != NULL) {
+    fprintf(stderr, "Scene3dShot: --hills and --heights are not in this "
+                    "build, which has no ground heights\n");
+    return false;
+  }
+#endif
   if (o->hills && o->heights == NULL) {
     /* Rolling ground, level along the river, with a block of high ground
      * north east of the tank to make cliffs. */
@@ -5676,7 +5695,22 @@ static void shotViewClose(ShotView *sv) {
 static SDL_Texture *shotViewFrame(ShotView *sv, const Scene3dViewParts *parts,
                                   float step, float dt) {
   scene3dViewSetWorldStep(sv->view, step);
-  return scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, dt);
+  SDL_Texture *tex =
+      scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, dt);
+  /* A frame the GPU would not take is drawn again, the world standing still,
+   * as a host draws its next frame: for as long as it takes the drawer to
+   * say whether its device is lost (SCENE3D_LOST_MS, and a second more),
+   * which is said and ends the run. */
+  Uint64 began = SDL_GetTicks();
+  while (tex == NULL && !scene3dViewLost(sv->view) &&
+         SDL_GetTicks() - began < SCENE3D_LOST_MS + 1000u) {
+    scene3dViewSetWorldStep(sv->view, 0.0f);
+    tex = scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, 0.0f);
+  }
+  if (tex == NULL && scene3dViewLost(sv->view)) {
+    fprintf(stderr, "Scene3dShot: the 3D view's GPU device was lost\n");
+  }
+  return tex;
 }
 
 /* The most frames a picture waits for the ground in it to be built, and
@@ -5806,6 +5840,16 @@ static void shotViewPrintStats(ShotView *sv, const Options *o) {
 static bool shotViewStill(ShotView *sv, const Options *o,
                           const Scene3dViewParts *parts, const ShotMap *map,
                           uint8_t *rgbaOut) {
+  /* --quality-before: the picture drawn first at those qualities, then at
+   * the one asked for, as a player changing it would. */
+  for (int i = 0; i < o->qualityBeforeCount; i++) {
+    scene3dViewSetQuality(sv->view, shotViewQuality(o->qualityBefore[i]));
+    if (shotViewSettle(sv, parts) == NULL) return false;
+  }
+  if (o->qualityBeforeCount > 0) {
+    scene3dViewSetQuality(sv->view, shotViewQuality(o->quality));
+    if (o->detailGiven) scene3dViewSetDetail(sv->view, &o->detail);
+  }
   SDL_Texture *tex = shotViewSettle(sv, parts);
   bool ok = tex != NULL;
   if (ok && o->frames > 0) {
@@ -6114,7 +6158,9 @@ static bool runViewScene(SDL_GPUDevice *device, const Options *o,
   static ShotMap map;
   static SampleLists lists;
   static screenTanks one;
-  ShotView sv;
+  /* Zeroed, so the close at the end has nothing to free when the overview
+   * could not be allocated and the view was never opened. */
+  ShotView sv = {0};
   OverviewMap *om = calloc(1, sizeof *om);
   Options given = *o;
   const bool hero = o->scene == SCENE_HERO;

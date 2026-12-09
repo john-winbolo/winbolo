@@ -58,6 +58,8 @@
 
 #include <stddef.h>
 
+#include "../../../common/debug_switches.h"
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
 
@@ -66,6 +68,7 @@
 #include "scene3d_flags.h"
 #include "scene3d_flood.h"
 #include "scene3d_ground.h"
+#include "scene3d_gpu_plain.h"
 #include "scene3d_look.h"
 #include "scene3d_shared_table.h"
 #include "scene3d_palette.h"
@@ -292,6 +295,15 @@ typedef char scene3dGpuBlastWallsAreFour[SCENE3D_BLAST_WALLS == 4 ? 1 : -1];
 /* scene3d.frag.hlsl has five rows of each. */
 typedef char scene3dGpuSurfaceRowsAreFive[SCENE3D_GPU_SURFACE_ROWS == 5 ? 1
                                                                        : -1];
+
+/* The arrays the shaders' cbuffers are written with: scene3d.vert.hlsl has
+ * uPush[8], uPushTail[8], uFlag[24] and uGrow[8], and scene3d.frag.hlsl and
+ * scene3d_contact.frag.hlsl have uFadeAt[16]. A change to any of these
+ * numbers needs the shaders changed with it. */
+typedef char scene3dGpuPushesAreEight[SCENE3D_GPU_PUSHES == 8 ? 1 : -1];
+typedef char scene3dGpuFlagsDownAre24[SCENE3D_FLAGS_DOWN == 24 ? 1 : -1];
+typedef char scene3dGpuGrowingAreEight[SCENE3D_GROWING_MAX == 8 ? 1 : -1];
+typedef char scene3dGpuClearingsAre16[SCENE3D_CLEARINGS_MAX == 16 ? 1 : -1];
 
 /* The cbuffers of the sky, glow and final shaders, byte for byte. */
 /* How much more an ultra quality frame is exposed than the others. */
@@ -538,6 +550,9 @@ struct Scene3dGpu {
   SDL_GPUTextureFormat     shadowFormat;
   SDL_GPUTextureFormat     depthFormat;
   SDL_GPUSampleCount       sampleCount;
+  /* Frames the GPU would not take, which once enough of them run says the
+   * device is lost (scene3dGpuLost). */
+  Scene3dLossCount         loss;
 
   /* The frame in progress, between FrameBegin and FrameEnd. */
   SDL_GPUCommandBuffer   *cmd;
@@ -662,9 +677,16 @@ struct Scene3dGpu {
    * uploads into, one command buffer for all of them, handed to the GPU
    * before the frame's own. NULL until one is wanted. */
   SDL_GPUCommandBuffer   *uploadCmd;
-  /* What every upload goes through. */
+  /* What every small upload goes through, SCENE3D_TRANSFER_KEEP bytes, and
+   * where in it the next one goes (scene3dStagePlace). */
   SDL_GPUTransferBuffer  *transfer;
-  Uint32                  transferBytes;
+  Scene3dStage            stage;
+#if defined(WINBOLO_DEBUG_SWITCHES)
+  /* For the log as the drawer goes: how often the kept transfer buffer was
+   * given fresh storage, and how many small uploads went through one of
+   * their own because the frame's had already had fresh storage. */
+  uint32_t                stageCycles, stageOwn;
+#endif
   /* What uploads made as a frame ends are recorded into: handed to the GPU
    * before the frame itself. The shadow map's command buffer when the frame
    * has one, since that goes first anyway. NULL until one is wanted. */
@@ -809,6 +831,9 @@ struct Scene3dGpuTarget {
    * frame wants them. */
   SDL_GPUTexture *sightSoft[2];
   SDL_GPUTexture *focusSoft[2];
+  /* Which of those its frames' detail values last needed
+   * (scene3dDetailTargetNeeds): the rest is let go of when that changes. */
+  uint32_t        needs;
 };
 
 static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
@@ -829,24 +854,50 @@ static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
  * transfer buffer of its own that is released as soon as its copy is
  * recorded. */
 #define SCENE3D_TRANSFER_KEEP (512u * 1024u)
+/* The most pixels a side an image handed to the drawer may have: four times
+ * a 4096 image's bytes, still well inside a 32-bit count. */
+#define SCENE3D_IMAGE_SIDE_MOST 8192
 /* The least the batch's buffer is made at: a busy fight at ultra quality. */
 #define SCENE3D_BATCH_BYTES_LEAST (2u * 1024u * 1024u)
 
-/* Copies bytes into a GPU buffer or texture. A small upload, which is what
- * a frame makes many of, goes through the drawer's one kept transfer buffer:
- * making one for each cost a third of a millisecond a frame on Direct3D 12.
- * Mapping it with cycling gives fresh storage while an earlier copy is still
- * waiting. A big upload, a ground chunk or a texture, is made once and has a
- * transfer buffer of its own (SCENE3D_TRANSFER_KEEP). The copy is recorded
- * into `into`, which the caller hands to the GPU before anything that reads
- * the result, or with NULL into a command buffer of its own that is handed
- * over here. Exactly one of buffer and texture is set. */
-static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
-                          SDL_GPUBuffer *buffer, SDL_GPUTexture *texture,
-                          Uint32 width, Uint32 height, Uint32 mipLevel,
-                          SDL_GPUCommandBuffer *into) {
-  const bool ownTransfer = size > SCENE3D_TRANSFER_KEEP;
-  SDL_GPUTransferBuffer *transfer = NULL;
+/* Copies bytes into a GPU buffer or texture. Small uploads, which is what a
+ * frame makes many of, go one after another into the drawer's one kept
+ * transfer buffer: making one for each cost a third of a millisecond a frame
+ * on Direct3D 12. It is given fresh storage (mapped with cycling) only when
+ * the next upload does not fit, and at most once for the frame's command
+ * buffer; past that, and for a big upload (a ground chunk or a texture, made
+ * once), the upload has a transfer buffer of its own (SCENE3D_TRANSFER_KEEP,
+ * scene3dStagePlace). The copy is recorded into `into`, which is the frame's
+ * upload command buffer (scene3dUploadInto) and is handed to the GPU before
+ * anything that reads the result, or with NULL into a command buffer of its
+ * own that is handed over here. Exactly one of buffer and texture is set;
+ * cycleTexture gives the texture fresh storage when a frame already handed
+ * over still reads the old one. */
+static bool scene3dUploadCycling(Scene3dGpu *gpu, const void *bytes,
+                                 Uint32 size, SDL_GPUBuffer *buffer,
+                                 SDL_GPUTexture *texture, Uint32 width,
+                                 Uint32 height, Uint32 mipLevel,
+                                 SDL_GPUCommandBuffer *into,
+                                 bool cycleTexture) {
+  if (gpu->transfer == NULL && size <= SCENE3D_TRANSFER_KEEP) {
+    SDL_GPUTransferBufferCreateInfo tbInfo;
+    SDL_zero(tbInfo);
+    tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbInfo.size = SCENE3D_TRANSFER_KEEP;
+    gpu->transfer = scene3dVramCreateTransfer(gpu->device, &tbInfo);
+    if (gpu->transfer == NULL) {
+      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: transfer buffer: %s",
+                   SDL_GetError());
+      return false;
+    }
+    gpu->transfersMade++;
+    SDL_zero(gpu->stage);
+  }
+  Uint32 offset = 0;
+  Scene3dStageWay way = scene3dStagePlace(&gpu->stage, SCENE3D_TRANSFER_KEEP,
+                                          size, into != NULL, &offset);
+  const bool ownTransfer = way == SCENE3D_STAGE_OWN;
+  SDL_GPUTransferBuffer *transfer = gpu->transfer;
   if (ownTransfer) {
     SDL_GPUTransferBufferCreateInfo tbInfo;
     SDL_zero(tbInfo);
@@ -859,35 +910,30 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
       return false;
     }
     gpu->transfersMade++;
-  } else if (gpu->transfer == NULL || gpu->transferBytes < size) {
-    SDL_GPUTransferBufferCreateInfo tbInfo;
-    SDL_zero(tbInfo);
-    tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    tbInfo.size = size + size / 2;
-    if (tbInfo.size < 65536u) tbInfo.size = 65536u;
-    if (tbInfo.size > SCENE3D_TRANSFER_KEEP) tbInfo.size = SCENE3D_TRANSFER_KEEP;
-    SDL_GPUTransferBuffer *grown =
-        scene3dVramCreateTransfer(gpu->device, &tbInfo);
-    if (grown == NULL) {
-      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: transfer buffer: %s",
-                   SDL_GetError());
-      return false;
-    }
-    gpu->transfersMade++;
-    /* A copy already recorded keeps the old one alive until it is done. */
-    scene3dVramReleaseTransfer(gpu->device, gpu->transfer);
-    gpu->transfer = grown;
-    gpu->transferBytes = tbInfo.size;
+#if defined(WINBOLO_DEBUG_SWITCHES)
+    if (size <= SCENE3D_TRANSFER_KEEP) gpu->stageOwn++;
+#endif
   }
-  if (!ownTransfer) transfer = gpu->transfer;
-  void *mapped = SDL_MapGPUTransferBuffer(gpu->device, transfer, !ownTransfer);
+#if defined(WINBOLO_DEBUG_SWITCHES)
+  if (way == SCENE3D_STAGE_CYCLE) gpu->stageCycles++;
+#endif
+  /* Packed, the storage in use is mapped as it is: what earlier copies still
+   * waiting read lies before offset, and nothing there is written. */
+  Uint8 *mapped = SDL_MapGPUTransferBuffer(gpu->device, transfer,
+                                           way == SCENE3D_STAGE_CYCLE);
   if (mapped == NULL) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: map transfer buffer: %s",
                  SDL_GetError());
-    if (ownTransfer) scene3dVramReleaseTransfer(gpu->device, transfer);
+    if (ownTransfer) {
+      scene3dVramReleaseTransfer(gpu->device, transfer);
+    } else {
+      /* The room was taken and nothing written, and fresh storage asked
+       * for may not have been had: the next upload asks for it again. */
+      gpu->stage.used = SCENE3D_TRANSFER_KEEP;
+    }
     return false;
   }
-  SDL_memcpy(mapped, bytes, size);
+  SDL_memcpy(mapped + offset, bytes, size);
   SDL_UnmapGPUTransferBuffer(gpu->device, transfer);
 
   bool ok = false;
@@ -901,6 +947,7 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
       SDL_zero(src);
       SDL_zero(dst);
       src.transfer_buffer = transfer;
+      src.offset = offset;
       dst.buffer = buffer;
       dst.size = size;
       /* Cycling gives the buffer fresh storage when a frame already
@@ -912,12 +959,13 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
       SDL_zero(src);
       SDL_zero(dst);
       src.transfer_buffer = transfer;
+      src.offset = offset;
       dst.texture = texture;
       dst.mip_level = mipLevel;
       dst.w = width;
       dst.h = height;
       dst.d = 1;
-      SDL_UploadToGPUTexture(copy, &src, &dst, false);
+      SDL_UploadToGPUTexture(copy, &src, &dst, cycleTexture);
     }
     SDL_EndGPUCopyPass(copy);
     ok = into != NULL ? true : SDL_SubmitGPUCommandBuffer(cmd);
@@ -930,6 +978,16 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
   /* The copy recorded keeps it alive until the GPU has run it. */
   if (ownTransfer) scene3dVramReleaseTransfer(gpu->device, transfer);
   return ok;
+}
+
+/* scene3dUploadCycling for a texture that no frame handed over reads yet, or
+ * a buffer. */
+static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
+                          SDL_GPUBuffer *buffer, SDL_GPUTexture *texture,
+                          Uint32 width, Uint32 height, Uint32 mipLevel,
+                          SDL_GPUCommandBuffer *into) {
+  return scene3dUploadCycling(gpu, bytes, size, buffer, texture, width, height,
+                              mipLevel, into, false);
 }
 
 /* The command buffer a model or a texture made now records its uploads
@@ -1686,6 +1744,12 @@ static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples,
 
 /* What a drawer made for itself: its frames' images, buffers and lists. */
 static void scene3dGpuReleaseOwn(Scene3dGpu *gpu) {
+#if defined(WINBOLO_DEBUG_SWITCHES)
+  SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+               "scene3d: the kept transfer buffer was given fresh storage %u "
+               "times; %u small uploads had a transfer buffer of their own",
+               (unsigned)gpu->stageCycles, (unsigned)gpu->stageOwn);
+#endif
   scene3dVramReleaseTexture(gpu->device, gpu->groundImages);
   scene3dVramReleaseTexture(gpu->device, gpu->floodMap);
   gpu->floodMap = NULL;
@@ -1983,7 +2047,35 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   for (int i = 0; i < SCENE3D_GPU_SURFACE_ROWS * 4; i++) {
     gpu->groundLayer[i / 4][i % 4] = -1.0f;
   }
+  /* WINBOLO_DEBUG_GPU_LOSE=n, in a build with debug switches: after n frames
+   * handed over, every later one is taken as failed, as on a lost device. */
+  const char *lose = debugSwitchGet("WINBOLO_DEBUG_GPU_LOSE");
+  scene3dLossInit(&gpu->loss, scene3dLossAfterFromText(lose));
   return gpu;
+}
+
+bool scene3dGpuLost(const Scene3dGpu *gpu) {
+  return gpu != NULL &&
+         (gpu->loss.lost || scene3dSharedEntryLost(gpu->shared));
+}
+
+/* Counts the end of a frame, handed over or not; once the device is taken as
+ * lost it is said once in the log, and marked so in what the drawers on the
+ * device share, so that the others stop at once too. Returns whether it
+ * counts as handed over. */
+static bool scene3dGpuCountFrame(Scene3dGpu *gpu, bool ok) {
+  bool wasLost = gpu->loss.lost;
+  ok = scene3dLossFrame(&gpu->loss, ok, SDL_GetTicks());
+  if (gpu->loss.lost && !wasLost) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: the GPU device looks lost: %d frames running over "
+                 "%.1f s could not be handed to it; the 3D views on it stop "
+                 "drawing",
+                 gpu->loss.run,
+                 (double)(SDL_GetTicks() - gpu->loss.firstMs) / 1000.0);
+    scene3dSharedTableMarkLost(&gShared, gpu->device);
+  }
+  return ok;
 }
 
 void scene3dGpuDestroy(Scene3dGpu *gpu) {
@@ -2523,6 +2615,13 @@ static Scene3dGpuTexture *scene3dTextureCreateLevels(Scene3dGpu *gpu,
   if (gpu == NULL || rgba == NULL || width <= 0 || height <= 0) {
     return NULL;
   }
+  /* Bigger than any skin's image, and its bytes would not fit the count. */
+  if (width > SCENE3D_IMAGE_SIDE_MOST || height > SCENE3D_IMAGE_SIDE_MOST) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: texture %dx%d is bigger than %d a side", width,
+                 height, SCENE3D_IMAGE_SIDE_MOST);
+    return NULL;
+  }
   Scene3dGpuTexture *texture = SDL_calloc(1, sizeof *texture);
   if (texture == NULL) {
     return NULL;
@@ -2646,33 +2745,8 @@ bool scene3dGpuSetLitMap(Scene3dGpu *gpu, const uint8_t *rgba, bool squares) {
    * gives the texture fresh storage while a frame already handed over still
    * reads the old one. */
   const Uint32 size = side * side * 4;
-  if (gpu->transfer == NULL || gpu->transferBytes < size) {
-    return scene3dUpload(gpu, rgba, size, NULL, gpu->litMap->texture, side,
-                         side, 0, NULL);
-  }
-  void *mapped = SDL_MapGPUTransferBuffer(gpu->device, gpu->transfer, true);
-  if (mapped == NULL) {
-    return false;
-  }
-  SDL_memcpy(mapped, rgba, size);
-  SDL_UnmapGPUTransferBuffer(gpu->device, gpu->transfer);
-  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu->device);
-  if (cmd == NULL) {
-    return false;
-  }
-  SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
-  SDL_GPUTextureTransferInfo src;
-  SDL_GPUTextureRegion dst;
-  SDL_zero(src);
-  SDL_zero(dst);
-  src.transfer_buffer = gpu->transfer;
-  dst.texture = gpu->litMap->texture;
-  dst.w = side;
-  dst.h = side;
-  dst.d = 1;
-  SDL_UploadToGPUTexture(copy, &src, &dst, true);
-  SDL_EndGPUCopyPass(copy);
-  return SDL_SubmitGPUCommandBuffer(cmd);
+  return scene3dUploadCycling(gpu, rgba, size, NULL, gpu->litMap->texture,
+                              side, side, 0, NULL, true);
 }
 
 bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
@@ -2696,6 +2770,24 @@ bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
   for (int s = side; s > 1; s /= 2) {
     levels++;
   }
+  /* Every size of every layer, one after another, through one transfer
+   * buffer of their own released as soon as the copy is recorded: the
+   * drawer's kept one, cycled for each, would leave a buffer behind for
+   * every copy on Direct3D 12 (SCENE3D_TRANSFER_KEEP). All of it must fit a
+   * 32-bit count, checked before anything is made. */
+  size_t total = 0;
+  if (side <= SCENE3D_IMAGE_SIDE_MOST) {
+    for (int s = side; s >= 1; s /= 2) {
+      total += (size_t)s * (size_t)s * 4u;
+    }
+  }
+  if (total == 0 || total > (size_t)0xFFFFFFFFu / (size_t)count) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: ground images, %d of %dx%d, are too big", count,
+                 side, side);
+    return false;
+  }
+  total *= (size_t)count;
   SDL_GPUTextureCreateInfo info;
   SDL_zero(info);
   info.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
@@ -2708,21 +2800,11 @@ bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
   SDL_GPUTexture *texture = scene3dVramCreateTexture(gpu->device, &info,
                                                     SCENE3D_VRAM_GROUND);
   const size_t each = (size_t)side * (size_t)side * 4u;
-  /* Every size of every layer, one after another, through one transfer
-   * buffer of their own released as soon as the copy is recorded: the
-   * drawer's kept one, cycled for each, would leave a buffer behind for
-   * every copy on Direct3D 12 (SCENE3D_TRANSFER_KEEP). */
-  size_t total = 0;
-  for (int s = side; s >= 1; s /= 2) {
-    total += (size_t)s * (size_t)s * 4u;
-  }
-  total *= (size_t)count;
   SDL_GPUTransferBuffer *transfer = NULL;
   uint8_t *mapped = NULL;
   uint8_t *a = SDL_malloc(each / 4u > 0 ? each / 4u : 4u);
   uint8_t *b = SDL_malloc(each / 16u > 0 ? each / 16u : 4u);
-  bool ok = texture != NULL && a != NULL && b != NULL &&
-            total <= 0xFFFFFFFFu;
+  bool ok = texture != NULL && a != NULL && b != NULL;
   if (ok) {
     SDL_GPUTransferBufferCreateInfo tbInfo;
     SDL_zero(tbInfo);
@@ -3746,15 +3828,67 @@ static void scene3dFloodBinding(const Scene3dGpu *gpu,
   binding->sampler = gpu->samplerNearest;
 }
 
+/* Lets go of the images of a target that frames drawn with the detail values
+ * in use no longer draw into, once, when what they need changes: a drop from
+ * ultra quality gives back the distances and the blurs' images. They are
+ * made again the first time a frame wants them. A frame already handed over
+ * keeps what it reads until the GPU is done with it. */
+static void scene3dTargetKeepNeeded(Scene3dGpu *gpu, Scene3dGpuTarget *target,
+                                    uint32_t needs) {
+  if (needs == target->needs) {
+    return;
+  }
+  target->needs = needs;
+  if (!(needs & SCENE3D_NEEDS_SOLID)) {
+    scene3dVramReleaseTexture(gpu->device, target->solid);
+    target->solid = NULL;
+  }
+  if (!(needs & SCENE3D_NEEDS_DISTANCE)) {
+    scene3dVramReleaseTexture(gpu->device, target->distance);
+    scene3dVramReleaseTexture(gpu->device, target->msaaDistance);
+    target->distance = NULL;
+    target->msaaDistance = NULL;
+  }
+  if (!(needs & SCENE3D_NEEDS_BLURS)) {
+    for (int i = 0; i < 2; i++) {
+      scene3dVramReleaseTexture(gpu->device, target->sightSoft[i]);
+      scene3dVramReleaseTexture(gpu->device, target->focusSoft[i]);
+      target->sightSoft[i] = NULL;
+      target->focusSoft[i] = NULL;
+    }
+  }
+}
+
+/* Lets go of the shadow maps the detail values in use do not draw into, once
+ * the one they do is there (until then a frame may fall back on another), or
+ * of all of them with shadows off. */
+static void scene3dShadowMapsKeepNeeded(Scene3dGpu *gpu, int shadows) {
+  int keep = scene3dDetailShadowMap(shadows);
+  if (keep >= 0 && gpu->shadowMaps[keep] == NULL) {
+    return;
+  }
+  for (int i = 0; i < SCENE3D_SHADOW_SIZES; i++) {
+    if (i != keep && gpu->shadowMaps[i] != NULL) {
+      scene3dVramReleaseTexture(gpu->device, gpu->shadowMaps[i]);
+      gpu->shadowMaps[i] = NULL;
+    }
+  }
+}
+
 bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                           const Scene3dGpuFrame *frame) {
   if (gpu == NULL || target == NULL || frame == NULL || gpu->cmd != NULL) {
+    return false;
+  }
+  /* A lost device is not asked again. */
+  if (scene3dGpuLost(gpu)) {
     return false;
   }
   gpu->cmd = SDL_AcquireGPUCommandBuffer(gpu->device);
   if (gpu->cmd == NULL) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: command buffer: %s",
                  SDL_GetError());
+    scene3dGpuCountFrame(gpu, false);
     return false;
   }
 
@@ -3806,6 +3940,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   /* With the full effects, whose puffs are soft, the solid picture is a pass
    * of its own (softPass), and the image its distances are kept in is made
    * the first time. */
+  scene3dTargetKeepNeeded(gpu, target, scene3dDetailTargetNeeds(detail));
   gpu->softOn = false;
   gpu->softPass = detail->effects >= SCENE3D_EFFECTS_FULL && gpu->finish;
   if (gpu->softPass && target->solid == NULL) {
@@ -4462,6 +4597,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       scene3dShadowBegin(gpu, strength, centre, radius);
     }
   }
+  scene3dShadowMapsKeepNeeded(gpu, detail->shadows);
   return true;
 }
 
@@ -5699,6 +5835,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     }
     gpu->uploadCmd = NULL;
   }
+  scene3dStageOpenDone(&gpu->stage);
   if (gpu->shadowCmd != NULL) {
     if (gpu->shadowPass != NULL) {
       SDL_EndGPURenderPass(gpu->shadowPass);
@@ -5730,7 +5867,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: submit: %s",
                  SDL_GetError());
   }
-  return ok;
+  return scene3dGpuCountFrame(gpu, ok);
 }
 
 void scene3dGpuSetEntities(Scene3dGpu *gpu, Scene3dEntityState *state) {

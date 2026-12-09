@@ -134,6 +134,7 @@ void mapCopyHeights(map *dest, map *src) {
   memcpy((*dest)->height, (*src)->height, sizeof((*dest)->height));
 }
 
+#ifdef WINBOLO_HEIGHTS
 int mapHeightSlopePct(GameSim *sim, map *value, BYTE fromX, BYTE fromY, BYTE toX, BYTE toY) {
   int rule = (int) sim->rules.height_slope_speed;
   int rise;
@@ -170,6 +171,8 @@ bool mapHeightStepBlocks(GameSim *sim, map *value, BYTE fromX, BYTE fromY, BYTE 
   }
   return step > limit;
 }
+
+#endif /* WINBOLO_HEIGHTS */
 
 /* The height array as it is stored in a file and sent to a client: each byte
  * less the one before it, wrapping. Hills are smooth, so the differences are
@@ -261,6 +264,7 @@ static bool mapHeightChunkApply(map *value, const BYTE *payload, size_t len) {
 int mapSaveCompressedMap(map *value, pillboxes *pb, bases *bs, starts *ss, BYTE *output, int outputCap);
 
 bool mapHeightsCanBeSent(map *value, pillboxes *pb, bases *bs, starts *ss) {
+#ifdef WINBOLO_HEIGHTS
   BYTE *blob;
   int len;
 
@@ -274,6 +278,16 @@ bool mapHeightsCanBeSent(map *value, pillboxes *pb, bases *bs, starts *ss) {
   len = mapSaveCompressedMap(value, pb, bs, ss, blob, MAP_COMPRESSED_MAX_SIZE);
   free(blob);
   return (len > 0 && len <= MAP_HEIGHT_BLOB_MAX) ? TRUE : FALSE;
+#else
+  /* This build sends every map as a flat one, so there is nothing to
+     measure. Heights the Map Editor carries are written back as they were
+     read. */
+  (void)value;
+  (void)pb;
+  (void)bs;
+  (void)ss;
+  return TRUE;
+#endif
 }
 
 /*********************************************************
@@ -311,16 +325,27 @@ typedef struct {
   size_t      pos;       /* memory: read cursor */
   int         pushback;  /* memory: one-byte ungetc slot, -1 if empty */
   bool        eof;       /* memory: a read ran past the buffer end */
+#ifndef WINBOLO_HEIGHTS
+  bool        carryHeights; /* the height chunk is read into the map, for
+                               the Map Editor (mapReadCarryHeights); FALSE
+                               reads the map as flat */
+#endif
 } MapReader;
 
 static void mrInitFile(MapReader *r, FILE *fp) {
   r->fp = fp; r->buf = NULL; r->len = 0; r->pos = 0;
   r->pushback = -1; r->eof = false;
+#ifndef WINBOLO_HEIGHTS
+  r->carryHeights = FALSE;
+#endif
 }
 
 static void mrInitMem(MapReader *r, const BYTE *buf, size_t len) {
   r->fp = NULL; r->buf = buf; r->len = len; r->pos = 0;
   r->pushback = -1; r->eof = false;
+#ifndef WINBOLO_HEIGHTS
+  r->carryHeights = FALSE;
+#endif
 }
 
 /* Mirrors fgetc: returns the next byte (0..255) or EOF. */
@@ -738,9 +763,17 @@ static void mapReadChunks(MapReader *r, map *value) {
       if (payload == NULL) {
         return;
       }
+#ifdef WINBOLO_HEIGHTS
       if (mrRead(r, payload, 1, len) == len) {
         mapHeightChunkApply(value, payload, len);
       }
+#else
+      /* The map reads as flat unless this is the Map Editor's read, which
+         carries the heights (mapReadCarryHeights). */
+      if (r->carryHeights == TRUE && mrRead(r, payload, 1, len) == len) {
+        mapHeightChunkApply(value, payload, len);
+      }
+#endif
       free(payload);
       return;
     }
@@ -917,6 +950,37 @@ bool mapReadFromMemory(const BYTE *data, int len, map *value, pillboxes *pb, bas
   mrInitMem(&r, data, (size_t)len);
   return mapReadStream(&r, value, pb, bs, ss);
 }
+
+#ifndef WINBOLO_HEIGHTS
+/* mapRead and mapReadFromMemory for the Map Editor, with the file's heights
+   read into the map (bolo_map.h). */
+bool mapReadCarryHeights(char *fileName, map *value, pillboxes *pb, bases *bs, starts *ss) {
+  FILE *fp;           /* File pointer */
+  MapReader r;        /* File-backed reader */
+  bool returnValue;   /* Value to return */
+
+  fp = fopen(fileName,"rb");
+  if (!fp) {
+    return FALSE;
+  }
+  mrInitFile(&r, fp);
+  r.carryHeights = TRUE;
+  returnValue = mapReadStream(&r, value, pb, bs, ss);
+  fclose(fp);
+  return returnValue;
+}
+
+bool mapReadFromMemoryCarryHeights(const BYTE *data, int len, map *value, pillboxes *pb, bases *bs, starts *ss) {
+  MapReader r;        /* Memory-backed reader */
+
+  if (data == NULL || len <= 0) {
+    return FALSE;
+  }
+  mrInitMem(&r, data, (size_t)len);
+  r.carryHeights = TRUE;
+  return mapReadStream(&r, value, pb, bs, ss);
+}
+#endif
 
 
 /*********************************************************
@@ -1869,6 +1933,7 @@ int mapSaveCompressedMap(map *value, pillboxes *pb, bases *bs, starts *ss, BYTE 
   if (ret == Z_OK) {
     z.next_in = (Bytef *) (*value)->mapItem;
     z.avail_in = (uInt) sizeof((*value)->mapItem);
+#ifdef WINBOLO_HEIGHTS
     if (mapHasHeights(value) == TRUE) {
       /* The heights follow the terrain in the same stream, as deltas. A flat
          map has none to send and ends its stream at the terrain. */
@@ -1887,6 +1952,10 @@ int mapSaveCompressedMap(map *value, pillboxes *pb, bases *bs, starts *ss, BYTE 
     } else {
       ret = deflate(&z, Z_FINISH);
     }
+#else
+    /* Every map is sent as a flat one. */
+    ret = deflate(&z, Z_FINISH);
+#endif
   }
   returnValue = (ret == Z_STREAM_END) ? (int) z.total_out : 0;
   deflateEnd(&z);
@@ -2046,9 +2115,14 @@ bool mapLoadCompressedMap(map *value, pillboxes *pb, bases *bs, starts *ss, BYTE
             ret = Z_DATA_ERROR;
           }
         }
+#ifdef WINBOLO_HEIGHTS
         if (ret == Z_STREAM_END) {
           mapHeightsFromDeltas(deltas, &(*value)->height[0][0]);
         }
+#endif
+        /* A build without WINBOLO_HEIGHTS reads the heights a server sent
+           to the end, so a stream that is wrong is still refused, and keeps
+           none of them: the map plays as flat. */
         free(deltas);
       }
     } else if (ret == Z_OK || ret == Z_BUF_ERROR) {
@@ -2492,11 +2566,17 @@ bool boloMapIdentityBytes(const unsigned char *data, size_t len,
   }
   /* Only a whole chunk counts: one the buffer cuts short is left out, and
      the two ends of a comparison then differ unless both were cut. */
+#ifdef WINBOLO_HEIGHTS
   hasHeights = boloMapFindChunk(data, len, BOLO_MAP_HEIGHT_CHUNK_MAGIC, &at,
                                 &chunkLen) &&
                chunkLen >= BOLO_MAP_CHUNK_HEADER_LEN &&
                chunkLen == BOLO_MAP_CHUNK_HEADER_LEN +
                                (size_t) byteOrderGetLe32(data + at + 6);
+#else
+  /* This build plays every map as flat, so a map is its body alone and a
+     hilly file is the same map as its flat copy. */
+  hasHeights = false;
+#endif
   if (!hasHeights) {
     chunkLen = 0;
   }

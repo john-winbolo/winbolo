@@ -428,8 +428,14 @@ BYTE serverSimGetMapHeight(const ServerSim *sim, BYTE x, BYTE y) {
 }
 
 bool serverSimMapHasHeights(const ServerSim *sim) {
+#ifdef WINBOLO_HEIGHTS
     if (sim == NULL || sim->sim.mp == NULL) return false;
     return mapHasHeights(&((ServerSim *)sim)->sim.mp) == TRUE;
+#else
+    /* Every map is flat in this build. */
+    (void)sim;
+    return false;
+#endif
 }
 
 bool serverSimCopyMapHeights(const ServerSim *sim, BYTE *out, size_t cap) {
@@ -839,6 +845,14 @@ bool serverSimGetAutoLockOnGameStart(const ServerSim *sim) {
 
 void serverSimSetAutoLockOnGameStart(ServerSim *sim, bool v) {
     if (sim) sim->autoLockOnGameStart = v;
+}
+
+bool serverSimGetAllowGuests(const ServerSim *sim) {
+    return sim ? sim->allowGuests : false;
+}
+
+void serverSimSetAllowGuests(ServerSim *sim, bool v) {
+    if (sim) sim->allowGuests = v;
 }
 
 bool serverSimGetOpenHost(const ServerSim *sim) {

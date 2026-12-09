@@ -156,6 +156,42 @@ int run_scene3d_world_clock_pause(void) {
     return 0;
 }
 
+/* Times that are not finite, or far past the period, come back at once with
+ * a time the drawer can use, and a world behind the drawer's clock goes on
+ * smoothly as that clock comes round. */
+int run_scene3d_world_clock_wrap(void) {
+    Scene3dWorldClock c;
+    const float dt = 1.0f / 60.0f;
+    float t, before;
+
+    scene3dWorldClockReset(&c);
+    UT_ASSERT(scene3dWorldClockFrame(&c, 100.0f, dt, 0.0f, true) == 100.0f);
+    /* Let go by a step of no finite size: at the period, 101 s behind. */
+    t = scene3dWorldClockFrame(&c, 101.0f, dt, INFINITY, false);
+    UT_ASSERT(t == SCENE3D_WORLD_CLOCK_PERIOD);
+    /* The drawer's clock coming round: no jump in the world's. */
+    before = scene3dWorldClockFrame(&c, SCENE3D_WORLD_CLOCK_PERIOD - 0.01f, dt,
+                                    dt, false);
+    t = scene3dWorldClockFrame(&c, 0.01f, dt, dt, false);
+    UT_ASSERT_MSG(fabsf(t - before - 0.02f) < 1e-3f, "%f after %f", (double)t,
+                  (double)before);
+    /* A clock far past the period, and none that is finite. */
+    t = scene3dWorldClockFrame(&c, 1e30f, dt, dt, false);
+    UT_ASSERT(isfinite(t) && t > 0.0f && t <= SCENE3D_WORLD_CLOCK_PERIOD);
+    t = scene3dWorldClockFrame(&c, -1e30f, dt, dt, false);
+    UT_ASSERT(isfinite(t) && t > 0.0f && t <= SCENE3D_WORLD_CLOCK_PERIOD);
+    t = scene3dWorldClockFrame(&c, -INFINITY, dt, dt, false);
+    UT_ASSERT(t == SCENE3D_WORLD_CLOCK_PERIOD);
+    t = scene3dWorldClockFrame(&c, NAN, dt, dt, false);
+    UT_ASSERT(t == SCENE3D_WORLD_CLOCK_PERIOD);
+    /* A step of no finite size puts the world back on the drawer's clock. */
+    t = scene3dWorldClockFrame(&c, 50.0f, INFINITY, dt, false);
+    UT_ASSERT(t == 50.0f);
+    t = scene3dWorldClockFrame(&c, 60.0f, NAN, 0.0f, false);
+    UT_ASSERT(t == 60.0f);
+    return 0;
+}
+
 /* A replay's pace: still while paused, the time stepped for a step, dt times
  * the rate while it plays, and still again once a playing replay stops
  * moving. A jump other than a short step forward is forgotten. */

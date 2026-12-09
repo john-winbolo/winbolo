@@ -4247,3 +4247,64 @@ int run_scene3d_entities_water_birds_hidden(void) {
     free(om);
     return 0;
 }
+
+/* Counts the puff models among keys made in the colour rgb. */
+static int puffKeysIn(const Scene3dModelKey *keys, int n,
+                      const uint8_t rgb[3]) {
+    int i, found = 0;
+    for (i = 0; i < n; i++) {
+        if (keys[i].kind == SCENE3D_MODEL_PUFF &&
+            memcmp(keys[i].rgba, rgb, 3) == 0) {
+            found++;
+        }
+    }
+    return found;
+}
+
+/* Two states given different palettes, as a game's view and a preview of
+ * another skin are, and moved on one after the other: each keeps its own
+ * dust and smoke colours, whichever moved last. */
+int run_scene3d_entities_palette_per_state(void) {
+    static Scene3dModelKey keys[SCENE3D_EFFECT_MODELS_MAX];
+    static const uint8_t dustA[3] = { 10, 20, 30 };
+    static const uint8_t dustB[3] = { 200, 100, 50 };
+    static const uint8_t smokeA[3] = { 11, 21, 31 };
+    static const uint8_t smokeB[3] = { 201, 101, 51 };
+    Scene3dPalette pa, pb;
+    Scene3dEntityState *a = scene3dEntityStateCreate();
+    Scene3dEntityState *b = scene3dEntityStateCreate();
+    int round, n;
+
+    UT_ASSERT(a != NULL && b != NULL);
+    scene3dPaletteBuiltIn(&pa);
+    scene3dPaletteBuiltIn(&pb);
+    memcpy(pa.colour[SCENE3D_PALI_FX_DUST], dustA, 3);
+    memcpy(pb.colour[SCENE3D_PALI_FX_DUST], dustB, 3);
+    memcpy(pa.colour[SCENE3D_PALI_FX_SMOKE_PILL], smokeA, 3);
+    memcpy(pb.colour[SCENE3D_PALI_FX_SMOKE_PILL], smokeB, 3);
+    scene3dEntitiesSetPaletteIn(a, &pa);
+    scene3dEntitiesSetPaletteIn(b, &pb);
+    for (round = 0; round < 4; round++) {
+        Scene3dEntityState *last = (round & 1) ? a : b;
+        Scene3dEntityState *other = (round & 1) ? b : a;
+        scene3dEntitiesAdvanceIn(other, 0.05f);
+        scene3dEntitiesAdvanceIn(last, 0.05f);
+        n = scene3dEntitiesEffectModelsIn(a, SCENE3D_QUALITY_DEFAULT, keys,
+                                          SCENE3D_EFFECT_MODELS_MAX);
+        UT_ASSERT_MSG(puffKeysIn(keys, n, dustA) > 0 &&
+                          puffKeysIn(keys, n, smokeA) > 0,
+                      "round %d: first state's dust %d smoke %d", round,
+                      puffKeysIn(keys, n, dustA), puffKeysIn(keys, n, smokeA));
+        UT_ASSERT(puffKeysIn(keys, n, dustB) == 0);
+        n = scene3dEntitiesEffectModelsIn(b, SCENE3D_QUALITY_DEFAULT, keys,
+                                          SCENE3D_EFFECT_MODELS_MAX);
+        UT_ASSERT_MSG(puffKeysIn(keys, n, dustB) > 0 &&
+                          puffKeysIn(keys, n, smokeB) > 0,
+                      "round %d: second state's dust %d smoke %d", round,
+                      puffKeysIn(keys, n, dustB), puffKeysIn(keys, n, smokeB));
+        UT_ASSERT(puffKeysIn(keys, n, dustA) == 0);
+    }
+    scene3dEntityStateDestroy(a);
+    scene3dEntityStateDestroy(b);
+    return 0;
+}

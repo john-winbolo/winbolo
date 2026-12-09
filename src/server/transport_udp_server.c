@@ -326,6 +326,7 @@ bool transportUdpServerCreate(unsigned short port,
         udpServer.clients[i].claimDesiredName[0] = '\0';
         udpServer.clients[i].inboundCmdSeq = 0;
         udpServer.clients[i].controlSub = SUBSCRIBER_HANDLE_INVALID;
+        udpServerClearWebIdentity(i);
         memset(&udpServer.mapDownload[i], 0, sizeof(ClientMapDownload));
         udpServer.controlSyncInProgress[i] = false;
         /* No slot is this transport's until someone joins it. The sim can
@@ -409,6 +410,7 @@ void transportUdpServerDestroy(void) {
             udpServer.clients[i].nameStickySuffix = false;
             udpServer.clients[i].claimPending = false;
             udpServer.clients[i].claimDesiredName[0] = '\0';
+            udpServerClearWebIdentity(i);
             /* The sim can be ticked on without this transport (a host that
              * drops back to single player), so give every copy back to the
              * tick as the server goes down. */
@@ -1100,7 +1102,16 @@ void transportUdpServerCheckTimeouts(ServerSim *sim) {
                 (serverSimGetState(sim) == serverStateLobby || serverSimGetState(sim) == serverStateCountdown)) {
                 serverSimPublishLobbySlot(sim, (BYTE)i);
             }
+            continue;
         }
+
+        /* Keep a web slot's join code alive, and pick up the key a game
+         * gives it if its first verify did not answer. After the timeout
+         * check, so a slot that has just gone is never verified: each verify
+         * tells WinBolo.net the player is still in the game. This sweep runs
+         * in every server state, so the code is verified in the lobby as
+         * well as in a game. */
+        udpServerWebKeepAlive((BYTE)i);
     }
 
     /* Seed connected spectators outside running too (lobby / countdown /

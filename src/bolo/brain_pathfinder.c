@@ -81,6 +81,14 @@ static const int DY8[8] = {-1, -1,  0,  1,  1,  1,  0, -1 };
  * blocks one. Never blocked while the rule is off or no heights were given,
  * which is every game on a flat map. */
 static inline int step_blocked(const BrainPathfinder *pf, int cx, int cy, int d) {
+#ifndef WINBOLO_HEIGHTS
+  /* No height rules in this build: no step blocks an edge. */
+  (void)pf;
+  (void)cx;
+  (void)cy;
+  (void)d;
+  return 0;
+#else
   int nx, ny, here, limit;
 
   if (pf->step_block <= 0 || pf->heights == NULL) return 0;
@@ -96,6 +104,7 @@ static inline int step_blocked(const BrainPathfinder *pf, int cx, int cy, int d)
     if (abs((int)pf->heights[(cx * MAP_SIZE) + ny] - here) > limit) return 1;
   }
   return 0;
+#endif
 }
 /* Cost multiplier: 1.0 for cardinal, ~1.41 for diagonal */
 static const float DMUL8[8] = { 1.0f, 1.41f, 1.0f, 1.41f, 1.0f, 1.41f, 1.0f, 1.41f };
@@ -691,6 +700,12 @@ void brainPathfinderSetBoatCost(BrainPathfinder *pf, int type, float cost) {
 
 void brainPathfinderSetHeights(BrainPathfinder *pf, const BYTE *heights,
                                int stepBlock) {
+#ifndef WINBOLO_HEIGHTS
+  /* No height rules in this build: the pathfinder keeps no heights. */
+  (void)pf;
+  (void)heights;
+  (void)stepBlock;
+#else
   int fresh = 0;
 
   if (!pf) return;
@@ -718,6 +733,7 @@ void brainPathfinderSetHeights(BrainPathfinder *pf, const BYTE *heights,
     pf->edge_cost_valid = 0;
     pf->cache_dirty = 1;
   }
+#endif
 }
 
 void brainPathfinderSetTerrainSpeed(BrainPathfinder *pf, int type, float speed) {

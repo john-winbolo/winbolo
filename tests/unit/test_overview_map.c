@@ -3006,3 +3006,77 @@ int run_overview_pill_under(void) {
     serverSimDestroy(sim);
     return 0;
 }
+
+/* The ground under a pillbox is let go of when the pillbox is taken off a
+ * square the player cannot see: lifted into a tank, or its record moving to
+ * another square. The square goes back to the ground last seen there, and the
+ * 3D view's note of what a pillbox stands on goes with it, so nothing on that
+ * square still reads as ground under a pillbox. */
+int run_overview_pill_under_cleared(void) {
+    OverviewFixture f;
+    const char *err = overviewFixtureStart(&f, "Pills");
+    UT_ASSERT_MSG(err == NULL, "%s", err);
+
+    /* One pill a hundred squares off the tank, off any base square, so only
+     * its own block and the clear ever write its square. */
+    BYTE pillX = (BYTE)((int)f.tankMX + overviewAwayFromEdge(f.tankMX) * 100);
+    BYTE pillY = f.tankMY;
+    int step;
+    for (step = 0; step < 16 && basesExistPos(&f.gs->bs, pillX, pillY) == TRUE;
+         step++) {
+        pillY = (BYTE)(pillY + 1);
+    }
+    UT_ASSERT_MSG(basesExistPos(&f.gs->bs, pillX, pillY) != TRUE,
+                  "no base-free square near %u,%u for the pill",
+                  (unsigned)pillX, (unsigned)f.tankMY);
+    BYTE elseY = (BYTE)(pillY < 128 ? pillY + 20 : pillY - 20);
+
+    pillsSetNumPills(&f.gs->pb, 1);
+    f.gs->pb->item[0].x = pillX;
+    f.gs->pb->item[0].y = pillY;
+    f.gs->pb->item[0].inTank = FALSE;
+    f.gs->pb->item[0].armour = PILLBOX_15;
+    f.gs->pb->item[0].owner = f.me;
+
+    BYTE hostile = (BYTE)((f.me == 0) ? 1 : 0);
+    UT_ASSERT_MSG(playersIsAllie(&f.gs->plyrs, f.me, hostile) != TRUE,
+                  "slots %u and %u are allied", (unsigned)f.me,
+                  (unsigned)hostile);
+
+    const OverviewMap *om = clientSimGetOverviewMap(f.cs);
+    UT_ASSERT_MSG(om != NULL, "clientSimGetOverviewMap returned NULL");
+
+    /* Twice round: once lifted into a tank, once with its record moved. */
+    int round;
+    for (round = 0; round < 2; round++) {
+        /* Seen as the player's own, then hostile, so the memory holds it on
+         * its square with no block of its own over it. */
+        f.gs->pb->item[0].y = pillY;
+        f.gs->pb->item[0].inTank = FALSE;
+        f.gs->pb->item[0].owner = f.me;
+        clientSimDisplayTick(f.cs, false);
+        f.gs->pb->item[0].owner = hostile;
+        clientSimDisplayTick(f.cs, false);
+        UT_ASSERT_MSG(pillsIsPillTile(om->tile[pillX][pillY]) == TRUE,
+                      "round %d: the memory does not hold the pill (tile %u)",
+                      round, (unsigned)om->tile[pillX][pillY]);
+        UT_ASSERT_MSG(om->under[pillX][pillY] != OVERVIEW_UNSEEN,
+                      "round %d: nothing noted under the pill", round);
+
+        if (round == 0) {
+            f.gs->pb->item[0].inTank = TRUE;
+        } else {
+            f.gs->pb->item[0].y = elseY;
+        }
+        clientSimDisplayTick(f.cs, false);
+        UT_ASSERT_MSG(pillsIsPillTile(om->tile[pillX][pillY]) != TRUE,
+                      "round %d: the square the pill left still shows it "
+                      "(tile %u)", round, (unsigned)om->tile[pillX][pillY]);
+        UT_ASSERT_MSG(om->under[pillX][pillY] == OVERVIEW_UNSEEN,
+                      "round %d: the square the pill left still holds %u "
+                      "under it", round, (unsigned)om->under[pillX][pillY]);
+    }
+
+    overviewFixtureStop(&f);
+    return 0;
+}

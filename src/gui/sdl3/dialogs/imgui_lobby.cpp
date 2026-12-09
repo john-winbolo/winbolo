@@ -69,6 +69,7 @@ extern "C" {
 #include "../../voice.h"
 #include "../input.h"  /* inputPushToTalkPoll — the lobby reads the key itself */
 #endif
+#include "../../../common/debug_switches.h"
 
 }
 
@@ -2187,7 +2188,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                     ImVec2(splitPos.x + kSplitterW * 0.5f, splitPos.y + leftFillH),
                     ImGui::GetColorU32(splitActive ? ImGuiCol_SeparatorActive
                                                    : ImGuiCol_SeparatorHovered),
-                    ImMax(2.0f, 2.0f * s));
+                    ImMax(2.0f, 2.0f * s), ImDrawFlags_StrokeLegacy);
             }
             if (splitActive) {
                 /* Mouse delta is real pixels; the offset is logical. Moves
@@ -2986,6 +2987,9 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
     int debugScriptFrame = 0;
     static int debugLobbyVisit = 0;
     debugLobbyVisit++;
+    /* The two scripts below, read once for this lobby. */
+    const char *debugScript = debugSwitchGet("WINBOLO_DEBUG_LOBBY");
+    const char *debugAutoStart = debugSwitchGet("WINBOLO_DEBUG_AUTOSTART");
     while (running) {
         Uint64 frameCapStart = dialogFrameCapBegin();
         /* WINBOLO_DEBUG_LOBBY works the lobby with nobody at it. It is a
@@ -3006,8 +3010,8 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
            A click is the button down on its frame and up on the next.
            "frame@n:step" is done only in the n-th lobby of the run, counted
            from 1, so a script can start a game from the first lobby and take
-           its pictures in the one the round comes back to. */
-        const char *debugScript = SDL_getenv("WINBOLO_DEBUG_LOBBY");
+           its pictures in the one the round comes back to. "start" is not
+           done in a network game. */
         const char *debugShotPath = nullptr;
         size_t debugShotLen = 0;
         if (debugScript != nullptr && debugScript[0] != '\0') {
@@ -3057,7 +3061,7 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
                         } else if (SDL_strncmp(op, "wheel=", 6) == 0) {
                             dio.AddMouseWheelEvent(0.0f, (float)SDL_atof(op + 6));
                         } else if (SDL_strncmp(op, "start", 5) == 0) {
-                            lobbySendReadyToggle(cs, true);
+                            if (clientSimIsSinglePlayer(cs)) lobbySendReadyToggle(cs, true);
                         } else if (SDL_strncmp(op, "shot=", 5) == 0) {
                             debugShotPath = op + 5;
                             debugShotLen = opLen - 5;
@@ -3070,7 +3074,7 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
         /* WINBOLO_DEBUG_AUTOSTART (winbolo.c): a single-player lobby starts
            its game a moment after it opens, with nobody to click Start. */
         if (debugAutoStartFrames >= 0 && clientSimIsSinglePlayer(cs)) {
-            const char *autoStart = SDL_getenv("WINBOLO_DEBUG_AUTOSTART");
+            const char *autoStart = debugAutoStart;
             if (autoStart == nullptr || autoStart[0] == '\0') {
                 debugAutoStartFrames = -1;
             } else if (++debugAutoStartFrames == 45) {

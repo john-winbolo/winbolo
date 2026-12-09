@@ -23,7 +23,7 @@
  * preparation is making it waits for that making; a making
  * given up is made by the drawer waiting for it; a failed
  * one wakes its waiters with nothing; a kept key keeps its
- * entry.
+ * entry; a device found lost is lost for all its entries.
  *********************************************************/
 
 #include <SDL3/SDL.h>
@@ -259,6 +259,42 @@ int run_scene3d_shared_table_kept(void) {
     UT_ASSERT(idle[0] == mine);
     UT_ASSERT(!scene3dSharedTableMade(&t, &s_device, 4));
     SDL_free(idle[0]);
+    tableFree(&t);
+    return 0;
+}
+
+/* A device found lost by one drawer is lost for every entry of its device,
+ * whatever their sample count, and for no other device. */
+int run_scene3d_shared_table_lost(void) {
+    static int s_other;
+    Scene3dSharedTable t = {0};
+    Scene3dSharedEntry *four = NULL, *one = NULL, *other = NULL;
+    bool build = false;
+    four = scene3dSharedTableHold(&t, &s_device, 4, &build);
+    UT_ASSERT(four != NULL && build);
+    scene3dSharedTablePublish(&t, four, &s_setA, true);
+    one = scene3dSharedTableHold(&t, &s_device, 1, &build);
+    UT_ASSERT(one != NULL && build);
+    scene3dSharedTablePublish(&t, one, &s_setB, true);
+    other = scene3dSharedTableHold(&t, &s_other, 4, &build);
+    UT_ASSERT(other != NULL && build);
+    scene3dSharedTablePublish(&t, other, &s_setA, true);
+    UT_ASSERT(!scene3dSharedEntryLost(four));
+    UT_ASSERT(!scene3dSharedEntryLost(one));
+    UT_ASSERT(!scene3dSharedEntryLost(NULL));
+
+    scene3dSharedTableMarkLost(&t, &s_device);
+    UT_ASSERT(scene3dSharedEntryLost(four));
+    UT_ASSERT(scene3dSharedEntryLost(one));
+    UT_ASSERT(!scene3dSharedEntryLost(other));
+    /* A drawer made after on the same device holds the same entry, lost. */
+    Scene3dSharedEntry *again = scene3dSharedTableHold(&t, &s_device, 4, &build);
+    UT_ASSERT(again == four && !build && scene3dSharedEntryLost(again));
+    UT_ASSERT(scene3dSharedTableLetGo(&t, again) == NULL);
+
+    SDL_free(scene3dSharedTableLetGo(&t, four));
+    SDL_free(scene3dSharedTableLetGo(&t, one));
+    SDL_free(scene3dSharedTableLetGo(&t, other));
     tableFree(&t);
     return 0;
 }

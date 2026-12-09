@@ -62,6 +62,7 @@ void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cf
       cfg->autoLockOnGameStart || cfg->ranked);
   serverSimSetRanked(sim, cfg->ranked);
   serverSimSetOpenHost(sim, cfg->openHost);
+  serverSimSetAllowGuests(sim, cfg->allowGuests);
   serverSimSetServerLocks(sim, cfg->serverLocks);
   serverSimSetVoiceMode(sim, cfg->voiceMode);
   serverSimSetServerName(sim, cfg->serverName);

@@ -2163,6 +2163,11 @@ void lv_windowEventsRewound(void);
 static map       *s_viewMp = NULL;
 static pillboxes *s_viewPb = NULL;
 
+/* Moved on by a load and by every change to the squares, the pillboxes or the
+   bases made other than by playback or a seek, so the 3D view's feed works its
+   squares out again (lv_screenSceneFeed). */
+static uint32_t s_sceneLandEdits = 0;
+
 /*********************************************************
 *NAME:          lv_screenCalcSquare
 *AUTHOR:        John Morrison
@@ -2478,6 +2483,7 @@ void lv_screenSetup() {
    * 127 the view would open past column 255 and wrap, so the default is
    * pulled down to the widest the grid allows. */
   lv_screenClampOffsets();
+  s_sceneLandEdits++;
   lv_mapCreate(&g_lv->mp);
   lv_pillsCreate(&g_lv->pb);
   lv_startsCreate(&g_lv->ss);
@@ -2782,6 +2788,31 @@ void lv_screenUpdate(updateType value) {
 static void lvSceneItems(LvSceneFeed *out);
 static void lvSceneDeadBases(LvSceneFeed *out);
 
+/* What the squares lv_screenSceneFeed last worked out were worked out from.
+ * Playback changes the map, the pillboxes, the bases and the alliances their
+ * colours follow only in a tick, which moves timeRunning; a seek moves the
+ * seek serial; a load and the square setters (lv_screenSetPos and the rest)
+ * move s_sceneLandEdits. While none of it has moved, the squares the last
+ * feed gave are still right and are not worked out again. */
+typedef struct {
+  bool               valid;
+  const void        *lv;      /* the decoder, g_lv */
+  const LvSceneFeed *out;
+  uint32_t           timeMs;
+  uint32_t           seek;
+  uint32_t           edits;
+  BYTE               self;
+  int                pillMax;
+  int                lagSlot;
+  const LvLagFrame  *lagFrame;
+  bool               lagMap, lagPills;
+  int                x0, y0, x1, y1;
+} LvSceneLandKey;
+static LvSceneLandKey s_sceneLandKey;
+static unsigned       s_sceneLandBuilds = 0;
+
+unsigned lv_screenSceneLandBuilds(void) { return s_sceneLandBuilds; }
+
 /* The 3D view's feed (lv_scene_feed.h): the lists lv_screenUpdate builds for
  * the part of the map the 2D view shows, built for the whole map, and every
  * square's tile. */
@@ -2823,6 +2854,38 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
      draws: one round trip back (lv_lagViewMapFrame). */
   s_viewPb = lv_lagViewPills(&lagPills) ? &lagPb : NULL;
   s_viewMp = lv_lagViewMap() ? &lagMp : NULL;
+  {
+    LvSceneLandKey key;
+    memset(&key, 0, sizeof key);
+    key.valid = TRUE;
+    key.lv = g_lv;
+    key.out = out;
+    key.timeMs = g_lv->timeRunning;
+    key.seek = lv_screenSeekSerial();
+    key.edits = s_sceneLandEdits;
+    key.self = lv_playersGetSelf();
+    key.pillMax = g_lv->rules.pillMaxArmour;
+    key.lagSlot = s_lagViewSlot;
+    key.lagFrame = lv_lagViewMapFrame();
+    key.lagMap = (s_viewMp != NULL);
+    key.lagPills = (s_viewPb != NULL);
+    key.x0 = x0; key.y0 = y0; key.x1 = x1; key.y1 = y1;
+    if (!whole && s_sceneLandKey.valid &&
+        ((s_sceneLandKey.x0 <= x0 && s_sceneLandKey.y0 <= y0 &&
+          s_sceneLandKey.x1 >= x1 && s_sceneLandKey.y1 >= y1) || x1 < x0)) {
+      /* The last feed worked out these squares, and maybe more. */
+      key.x0 = s_sceneLandKey.x0; key.y0 = s_sceneLandKey.y0;
+      key.x1 = s_sceneLandKey.x1; key.y1 = s_sceneLandKey.y1;
+    }
+    if (!whole && memcmp(&key, &s_sceneLandKey, sizeof key) == 0) {
+      /* Nothing the squares are made from has moved: out still holds them. */
+      x1 = x0 - 1;
+    } else {
+      key.x0 = x0; key.y0 = y0; key.x1 = x1; key.y1 = y1;
+      memcpy(&s_sceneLandKey, &key, sizeof key); /* padding too, for memcmp */
+      s_sceneLandBuilds++;
+    }
+  }
   for (x = x0; x <= x1; x++) {
     for (y = y0; y <= y1; y++) {
       bool mine = FALSE;
@@ -2951,6 +3014,7 @@ int lv_screenScene3dFollowSlot(void) {
 *  terrain - Terraint to set to
 *********************************************************/
 void lv_screenSetPos(BYTE xValue, BYTE yValue, BYTE terrain) {
+  s_sceneLandEdits++;
   lv_mapSetPos(&g_lv->mp, xValue, yValue, terrain);
   lv_basesDeleteBase(&g_lv->bs, xValue, yValue);
   lv_startsDeleteStart(&g_lv->ss, xValue, yValue);
@@ -7834,6 +7898,7 @@ bool lv_screenSetStart(BYTE x, BYTE y) {
   if (num >= MAX_STARTS) {
     return FALSE;
   }
+  s_sceneLandEdits++;
   lv_basesDeleteBase(&g_lv->bs, x, y);
   lv_startsDeleteStart(&g_lv->ss, x, y);
   lv_pillsDeletePill(&g_lv->pb, x, y);
@@ -7855,6 +7920,7 @@ bool lv_screenSetPill(BYTE x, BYTE y) {
   if (num >= MAX_PILLS) {
     return FALSE;
   }
+  s_sceneLandEdits++;
   lv_basesDeleteBase(&g_lv->bs, x, y);
   lv_startsDeleteStart(&g_lv->ss, x, y);
   lv_pillsDeletePill(&g_lv->pb, x, y);
@@ -7881,6 +7947,7 @@ bool lv_screenSetBase(BYTE x, BYTE y) {
   if (num >= MAX_BASES) {
     return FALSE;
   }
+  s_sceneLandEdits++;
   lv_basesDeleteBase(&g_lv->bs, x, y);
   lv_startsDeleteStart(&g_lv->ss, x, y);
   lv_pillsDeletePill(&g_lv->pb, x, y);

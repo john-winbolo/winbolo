@@ -140,6 +140,11 @@ void sdl3ImguiCleanup(void);
 /* Writes the WINBOLO_DEBUG_SHOTS pictures; does nothing without the
    variable. Called just before the in-game frame is presented. */
 void sdl3ImguiDebugShots(struct ClientSim *cs);
+#if defined(WINBOLO_SCENE3D) && defined(WINBOLO_DEBUG_SWITCHES)
+/* While those pictures have the 3D view setting and the camera's slide
+   changed: true, with the values they found, which are the ones to save. */
+bool sdl3ImguiDebugViewHeld(bool *view3d, float *slide);
+#endif
 /* True while a running game is about to open in the 3D view and has not yet:
    the frame loop leaves the classic picture out of that frame. */
 bool sdl3ImguiView3dAboutToOpen(struct ClientSim *cs);

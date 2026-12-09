@@ -403,6 +403,8 @@ void lobbyReelEnd(void) {
     if (s_reel.active) {
         lvEmbedEnd();
     }
+    /* The picture the 3D reel fades through is made again when next wanted. */
+    lobbyReelDropFade();
 #if BOLO_REEL_SPAWN_VIEWER
     /* The log copy the spawn button writes out is this round's, not the next. */
     SDL_free(s_reel.spawnBytes);
@@ -728,8 +730,23 @@ static SDL_Texture *lobbyReelScene3d(ImVec2 rect, bool wanted) {
  * the 2D reel would show, drawn as it would be into a picture the size of
  * the scene's, and the scene over it by its share. NULL when the picture
  * cannot be made, and the scene is shown alone. */
-static SDL_Texture *s_reelFadeTex = NULL;
-static int          s_reelFadeW = 0, s_reelFadeH = 0;
+static SDL_Texture  *s_reelFadeTex = NULL;
+static SDL_Renderer *s_reelFadeRenderer = NULL;  /* the renderer that made it */
+static int           s_reelFadeW = 0, s_reelFadeH = 0;
+
+/* Lets go of the fade picture. Destroyed only while the renderer that made it
+ * is still the window's: once that renderer has gone, SDL has freed the
+ * picture with it, and the pointer is just forgotten. */
+void lobbyReelDropFade(void) {
+    if (s_reelFadeTex != NULL && s_reelFadeRenderer != NULL &&
+        s_reelFadeRenderer == sdl3DrawGetRenderer()) {
+        SDL_DestroyTexture(s_reelFadeTex);
+    }
+    s_reelFadeTex = NULL;
+    s_reelFadeRenderer = NULL;
+    s_reelFadeW = 0;
+    s_reelFadeH = 0;
+}
 
 static SDL_Texture *lobbyReelFadeFrame(SDL_Texture *scene, void *tex, int srcX,
                                        int srcY, int srcW, int srcH,
@@ -739,13 +756,15 @@ static SDL_Texture *lobbyReelFadeFrame(SDL_Texture *scene, void *tex, int srcX,
     if (fb <= 0.0f) fb = 1.0f;
     const int w = (int)(rect.x * fb), h = (int)(rect.y * fb);
     if (renderer == NULL || tex == NULL || w < 1 || h < 1) return NULL;
-    if (s_reelFadeTex == NULL || s_reelFadeW != w || s_reelFadeH != h) {
-        if (s_reelFadeTex != NULL) SDL_DestroyTexture(s_reelFadeTex);
+    if (s_reelFadeTex == NULL || s_reelFadeRenderer != renderer ||
+        s_reelFadeW != w || s_reelFadeH != h) {
+        lobbyReelDropFade();
         s_reelFadeTex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
                                           SDL_TEXTUREACCESS_TARGET, w, h);
+        if (s_reelFadeTex == NULL) return NULL;
+        s_reelFadeRenderer = renderer;
         s_reelFadeW = w;
         s_reelFadeH = h;
-        if (s_reelFadeTex == NULL) return NULL;
     }
     SDL_Texture *before = SDL_GetRenderTarget(renderer);
     if (!SDL_SetRenderTarget(renderer, s_reelFadeTex)) return NULL;
@@ -791,8 +810,10 @@ static void lobbyReelDrawScene3dLabels(ImVec2 imgMin, ImVec2 imgSize) {
         if (l->kind != SCENE3D_LABEL_TANK || !l->moved) continue;
         ImVec2 a(imgMin.x + l->lineX0 / fb, imgMin.y + l->lineY0 / fb);
         ImVec2 b(imgMin.x + l->lineX1 / fb, imgMin.y + l->lineY1 / fb);
-        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f);
-        dl->AddLine(a, b, IM_COL32(230, 230, 230, 200), 1.0f);
+        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f,
+                    ImDrawFlags_StrokeLegacy);
+        dl->AddLine(a, b, IM_COL32(230, 230, 230, 200), 1.0f,
+                    ImDrawFlags_StrokeLegacy);
     }
     for (int i = 0; i < count; i++) {
         const Scene3dViewLabel *l = &labels[i];
