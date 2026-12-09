@@ -68,49 +68,57 @@ static void hostFilesDrop(void *ctx) {
   free(files);
 }
 
-/* The skin's file `name`, copied into a malloc'd block for the shared skin,
- * read under skin_source's lock so the source cannot be closed under it. The
+/* The skin's file `name`, read into a malloc'd block for the shared skin,
+ * under skin_source's lock so the source cannot be closed under it (and, for
+ * an archive, because its one read cursor is only safe under that lock). The
  * active skin's only while it is still the one the views were told of: a
  * skin changed since gives nothing, and the next sync of each view tells it
- * of the new one. */
+ * of the new one.
+ *
+ * The reader refuses a file over SCENE3D_GLTF_READ_FILE_MAX, so no more than
+ * one byte past that is read: a larger file is found to be too large without
+ * reading, or inflating, the rest of it while the lock is held. */
 static bool hostFetch(void *ctx, const char *name, uint8_t **data,
                       size_t *size) {
   const HostFiles *files = (const HostFiles *)ctx;
   SkinSource *src;
-  void *buf = NULL;
+  uint8_t *buf;
+  uint8_t *fit;
   size_t len = 0;
   bool ok = false;
 
   if (files == NULL) {
     return false;
   }
+  buf = (uint8_t *)malloc((size_t)SCENE3D_GLTF_READ_FILE_MAX + 1);
+  if (buf == NULL) {
+    return false;
+  }
   skinSourceLock();
   src = files->debug != NULL ? files->debug : skinGetActiveSource();
   if (src != NULL &&
       (files->debug != NULL || skinSourceSerial(src) == files->serial)) {
-    ok = skinSourceRead(src, name, &buf, &len);
+    ok = skinSourceReadHead(src, name, buf,
+                            (size_t)SCENE3D_GLTF_READ_FILE_MAX + 1, &len);
   }
   skinSourceUnlock();
   if (!ok) {
+    free(buf);
     return false;
   }
   if (len > SCENE3D_GLTF_READ_FILE_MAX) {
-    /* The reader would refuse it by its length; it is not copied to be. */
+    /* The reader would refuse it by its length; it is not read further. */
     WB_LOG_WARN(WB_LOG_CAT_GUI,
                 FILES_WHO ": skin file %s refused: the file is over the "
                 "size limit",
                 name);
-    SDL_free(buf);
+    free(buf);
     return false;
   }
-  *data = (uint8_t *)malloc(len > 0 ? len : 1);
-  if (*data == NULL) {
-    SDL_free(buf);
-    return false;
-  }
-  memcpy(*data, buf, len);
+  /* Down to the file's own size. */
+  fit = (uint8_t *)realloc(buf, len > 0 ? len : 1);
+  *data = fit != NULL ? fit : buf;
   *size = len;
-  SDL_free(buf);
   return true;
 }
 

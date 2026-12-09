@@ -750,7 +750,13 @@ bool skinSourceReadHead(SkinSource *src, const char *relName,
          * stays compressed. */
         while (n < max) {
             int r = unzReadCurrentFile(src->zip, p + n, (unsigned int)(max - n));
-            if (r <= 0) break;
+            if (r < 0) {
+                /* An entry that does not inflate is a read failure, not a
+                 * shorter file. */
+                unzCloseCurrentFile(src->zip);
+                return false;
+            }
+            if (r == 0) break;
             n += (size_t)r;
         }
         unzCloseCurrentFile(src->zip);
