@@ -615,7 +615,7 @@ function M.gate(state, world, info, S, w, kind, now, x)
     -- start for the first fire, then time from it (c_far Dec 6: the man
     -- walked out before the first shot and died on the wall square).
     if (kind == "build" or kind == "rebuild") and v and not v.f1 and v.t0 and now - v.t0 < I
-       and not M.land_square(S.pill.mx, S.pill.my, info.tankx, info.tanky) then
+       and not (S.pill and M.land_square(S.pill.mx, S.pill.my, info.tankx, info.tanky)) then
       return false, string.format("first_fire wait=%d iv=%d", I - (now - v.t0), I)
     end
     return true
@@ -636,7 +636,7 @@ function M.gate(state, world, info, S, w, kind, now, x)
   -- build / rebuild: when the tank is exposed, go the tick after a landing
   -- on it, clear of the burst before the next, and off the new wall square
   -- before the next shell lands on it.
-  local lk = M.land_square(S.pill.mx, S.pill.my, info.tankx, info.tanky)
+  local lk = S.pill and M.land_square(S.pill.mx, S.pill.my, info.tankx, info.tanky)
   if lk then return true end
   -- The wall square has no wall, so the pill's shells land on the tank (or
   -- on the square): the latest landing by now opens the window, whichever
