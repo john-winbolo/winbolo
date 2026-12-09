@@ -1014,6 +1014,36 @@ do
   g9._bbk.phase = "build"
   BB.on_commit(g9, { player_number = 0 }, 1000)
   check("on_commit: build kept", g9._bbk.phase == "build")
+  -- Round 4 finding 3: a start whose order is out is a build, not cancelled.
+  g9._bbk = { phase = "start" }
+  BB.on_commit(g9, { player_number = 0 }, 1000)
+  check("on_commit: start not sent -> cancelled", g9._bbk.phase == "cancel")
+  local s10, g10, i10 = setup_take()
+  g10._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 998, sent_tick = 999, pid = PID }
+  BB.on_commit(g10, i10, 1000)
+  check("on_commit: start with sent_tick kept", g10._bbk.phase == "start", g10._bbk.phase)
+  g10._blitz_committed = true
+  i10.man_status = C.LGM_MOVING
+  BB.pre_decide(s10, new_world(), i10, 1001)
+  check("  pre_decide after GO turns it to build", g10._bbk.phase == "build", g10._bbk.phase)
+end
+
+print("7b. GO hold timeout keeps a start whose order is out (round 4 finding 3)")
+do
+  local t0 = C.BLITZ_BLOCKER_TIMEOUT_TICKS
+  C.BLITZ_BLOCKER_TIMEOUT_TICKS = 100
+  local state, goal, info = setup_take()
+  local world = new_world()
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 999, sent_tick = 1099, pid = PID }
+  check("held at first GO (own start)", BB.go_hold(state, world, info, goal, PMX, PMY, 1000) == true)
+  check("timeout at +100 releases GO", BB.go_hold(state, world, info, goal, PMX, PMY, 1100) == false)
+  check("  sent start not cancelled", goal._bbk.phase == "start", goal._bbk.phase)
+  local s2, g2, i2 = setup_take()
+  g2._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 999, pid = PID, man = 1 }
+  BB.go_hold(s2, world, i2, g2, PMX, PMY, 1000)
+  BB.go_hold(s2, world, i2, g2, PMX, PMY, 1100)
+  check("  unsent start at timeout: cancelled", g2._bbk.phase == "cancel", g2._bbk.phase)
+  C.BLITZ_BLOCKER_TIMEOUT_TICKS = t0
 end
 
 print("5b. option A: the man leaves while our tank still drives in")

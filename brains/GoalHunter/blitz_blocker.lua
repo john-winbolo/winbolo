@@ -1056,10 +1056,13 @@ end
 -- attack.lua, at every GO commit (commit_fire and the early GO en route):
 -- a blocker whose order has not gone out (plan, start) is cancelled.
 -- Review round 3: the early GO en route skipped this; one helper for both.
+-- Review round 4 (finding 3): a start whose order went out (sent_tick) is
+-- a build: the man reads as in the tank for 1-2 ticks after the order, but
+-- the pill goes up anyway. It is kept, and pre_decide turns it to build.
 function M.on_commit(goal, info, now)
   local bk = goal._bbk
   if bk and bk.phase ~= "build" and bk.phase ~= "built" and bk.phase ~= "cancel"
-     and bk.phase ~= "none" then
+     and bk.phase ~= "none" and not (bk.phase == "start" and bk.sent_tick) then
     bk.phase = "cancel"
     print2(string.format("BLITZ_BLOCKER t=%d pn=%s sq=(%s,%s) cancel why=go_commit",
       now, tostring(info.player_number), tostring(bk.mx or "-"), tostring(bk.my or "-")))
@@ -1232,7 +1235,12 @@ function M.go_hold(state, world, info, goal, pmx, pmy, now)
   end
   if now - goal._bbk_hold_since >= timeout then
     goal._bbk_hold_over = true
-    if bk and bk.phase ~= "build" and bk.phase ~= "built" then bk.phase = "cancel" end
+    -- Review round 4 (finding 3): a start with sent_tick is a build (the
+    -- order is out), so it is not cancelled.
+    if bk and bk.phase ~= "build" and bk.phase ~= "built"
+       and not (bk.phase == "start" and bk.sent_tick) then
+      bk.phase = "cancel"
+    end
     log(state, bk, now, "timeout", string.format("held=%d %s", now - goal._bbk_hold_since,
       table.concat(holders, ",")))
     return false
