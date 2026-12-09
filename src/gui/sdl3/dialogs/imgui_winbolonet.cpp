@@ -600,7 +600,9 @@ static void wbnRenderSignInColumn(bool onSteam) {
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text,
                               ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+        ImGui::GetWindowDrawList()->PushDrawFlag(ImDrawFlags_StrokeLegacy, true);
         ImGui::Markdown(hint, SDL_strlen(hint), wbnMarkdownConfig());
+        ImGui::GetWindowDrawList()->PopDrawFlag();
         ImGui::PopStyleColor();
     }
 }

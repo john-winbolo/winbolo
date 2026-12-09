@@ -4213,7 +4213,7 @@ static void renderPlayersContent(ClientSim *cs) {
                 listSplit.SetCurrentChannel(listDL, 1);
                 listDL->AddLine(ImVec2(rowBandMin.x, rowBandMax.y - 1.0f),
                                 ImVec2(rowBandMax.x, rowBandMax.y - 1.0f),
-                                kRowDivider, 1.0f);
+                                kRowDivider, 1.0f, ImDrawFlags_StrokeLegacy);
                 listSplit.SetCurrentChannel(listDL, 2);
             }
         }
@@ -5367,9 +5367,9 @@ static void scnPanelDrawButtons(ImDrawList *dl, ImVec2 pos, float side,
         const float in = btn * 0.3f;
         const float th = ImMax(1.5f, btn * 0.08f);
         dl->AddLine(ImVec2(closeX0 + in, pos.y + in),
-                    ImVec2(x1 - in, pos.y + btn - in), xCol, th);
+                    ImVec2(x1 - in, pos.y + btn - in), xCol, th, ImDrawFlags_StrokeLegacy);
         dl->AddLine(ImVec2(x1 - in, pos.y + in),
-                    ImVec2(closeX0 + in, pos.y + btn - in), xCol, th);
+                    ImVec2(closeX0 + in, pos.y + btn - in), xCol, th, ImDrawFlags_StrokeLegacy);
     }
 }
 
@@ -5890,7 +5890,7 @@ static void scnFloatEnd(const ScnFloatWin &s, const ScnFloatFrame &f) {
                               barCol);
             dl->AddLine(ImVec2(pos.x, pos.y + btn - 1.0f),
                         ImVec2(pos.x + f.w - 1.0f, pos.y + btn - 1.0f),
-                        IM_COL32(0, 0, 0, 90));
+                        IM_COL32(0, 0, 0, 90), 1.0f, ImDrawFlags_StrokeLegacy);
 
             scnPanelDrawButtons(dl, pos, f.w, btn, f.withClose,
                                 s_iconScnPanelGear[activeIconSlot()], f.b,
@@ -5908,7 +5908,7 @@ static void scnFloatEnd(const ScnFloatWin &s, const ScnFloatFrame &f) {
                 for (int i = 1; i <= 3; i++) {
                     const float off = f.handle * (float)i / 3.5f;
                     dl->AddLine(ImVec2(brX - off, brY),
-                                ImVec2(brX, brY - off), resizeCol);
+                                ImVec2(brX, brY - off), resizeCol, 1.0f, ImDrawFlags_StrokeLegacy);
                 }
             }
         }

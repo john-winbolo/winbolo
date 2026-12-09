@@ -400,7 +400,7 @@ void lv_event_marker_draw(ImDrawList *dl, int eventKind, int eventTeam, int even
         const float r = lvMarkerNoSignRadius(side, lineW);
         const float d = r * 0.70710678f;
         dl->AddCircle(mid, r, yellow, 0, lineW);
-        dl->AddLine(ImVec2(mid.x - d, mid.y - d), ImVec2(mid.x + d, mid.y + d), yellow, lineW);
+        dl->AddLine(ImVec2(mid.x - d, mid.y - d), ImVec2(mid.x + d, mid.y + d), yellow, lineW, ImDrawFlags_StrokeLegacy);
         return;
     }
     /* A plain icon, with the colour of the team as a line round it. */

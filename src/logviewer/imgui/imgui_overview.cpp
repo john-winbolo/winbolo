@@ -427,7 +427,7 @@ static void overview_table(const LvOverview &ov, float width) {
         ImVec2 p = ImGui::GetCursorScreenPos();
         float y = floorf(p.y - style.CellPadding.y) + 0.5f;
         dl->AddLine(ImVec2(left, y), ImVec2(left + width, y),
-                    ImGui::GetColorU32(ImGuiCol_Separator));
+                    ImGui::GetColorU32(ImGuiCol_Separator), 1.0f, ImDrawFlags_StrokeLegacy);
     }
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + OVERVIEW_STRIPE_W + style.ItemInnerSpacing.x);
     ImGui::TextUnformatted(langGetText(STR_LV_OVERVIEW_TOTAL));

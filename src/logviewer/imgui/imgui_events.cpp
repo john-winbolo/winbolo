@@ -557,10 +557,10 @@ static void draw_now_divider(uint32_t nowMs) {
     float textX   = x0 + lead + style.ItemInnerSpacing.x;
     float afterX  = textX + textSz.x + style.ItemInnerSpacing.x;
 
-    dl->AddLine(ImVec2(x0, midY), ImVec2(x0 + lead, midY), col, 1.0f);
+    dl->AddLine(ImVec2(x0, midY), ImVec2(x0 + lead, midY), col, 1.0f, ImDrawFlags_StrokeLegacy);
     dl->AddText(ImVec2(textX, y), col, label);
     if (afterX < x1) {
-        dl->AddLine(ImVec2(afterX, midY), ImVec2(x1, midY), col, 1.0f);
+        dl->AddLine(ImVec2(afterX, midY), ImVec2(x1, midY), col, 1.0f, ImDrawFlags_StrokeLegacy);
     }
     ImGui::Dummy(ImVec2(1.0f, rowH));
 }

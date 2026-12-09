@@ -239,7 +239,7 @@ static void drawLine(ImDrawList *dl, const ScnPanelDrawEnv *env,
                        unitY(env, originY, (float)it->u.line.y0 + 0.5f)),
                 ImVec2(unitX(env, originX, (float)it->u.line.x1 + 0.5f),
                        unitY(env, originY, (float)it->u.line.y1 + 0.5f)),
-                col, strokeWidth(env));
+                col, strokeWidth(env), ImDrawFlags_StrokeLegacy);
 }
 
 static void drawText(ImDrawList *dl, const ScnPanelDrawEnv *env,

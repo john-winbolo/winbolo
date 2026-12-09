@@ -429,7 +429,13 @@ static void renderItem(const WbnNewsItem &item, const NewsBody &body) {
     cfg.tooltipCallback = &newsTooltipCallback;
     cfg.formatCallback  = &newsMarkdownFormatCallback;
     cfg.userData        = const_cast<NewsBody *>(&body);
+    /* imgui_markdown underlines links with AddLine and was written for
+     * ImGui before 1.93. From 1.93 the same call draws the line half a
+     * pixel up and left, across two pixel rows. The vendored file is left
+     * as published, so the old line position is asked for here. */
+    ImGui::GetWindowDrawList()->PushDrawFlag(ImDrawFlags_StrokeLegacy, true);
     ImGui::Markdown(body.md.c_str(), body.md.size(), cfg);
+    ImGui::GetWindowDrawList()->PopDrawFlag();
 
     /* Comments link — TextLink renders without auto-opening so we can
      * route the click through our scheme-filtered helper rather than

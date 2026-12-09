@@ -522,9 +522,11 @@ extern "C" void dialogDrawNavOutline(void) {
     const float rounding = ImGui::GetStyle().FrameRounding + 1.5f;
     /* ImGui before 1.93 drew this 3px line from a baked atlas bitmap
        unless the draw list's AntiAliasedLinesUseTex flag was cleared,
-       which smeared it at 1:1.  1.93 builds every stroke from triangles
-       and made that flag a name for AALines, so clearing it now turns
-       anti-aliasing off; the draw list's flags are left as they are. */
+       which smeared it at 1:1.  1.93 has one way to draw a stroke, which
+       always takes its anti-aliased edge from the atlas, and made that
+       flag a name for AALines, so clearing it now turns anti-aliasing
+       off; the draw list's flags are left as they are.  Not yet looked
+       at on a 1:1 screen under 1.93. */
     dl->AddRect(a, b, col, rounding, 3.0f);
 }
 

@@ -90,8 +90,8 @@ bool DrawPanelCloseX() {
     ImVec2 b = ImVec2(btnPos.x + sz - inset,   btnPos.y + sz - inset);
     ImVec2 c = ImVec2(btnPos.x + sz - inset,   btnPos.y + inset);
     ImVec2 d = ImVec2(btnPos.x + inset,        btnPos.y + sz - inset);
-    dl->AddLine(a, b, col, 1.5f);
-    dl->AddLine(c, d, col, 1.5f);
+    dl->AddLine(a, b, col, 1.5f, ImDrawFlags_StrokeLegacy);
+    dl->AddLine(c, d, col, 1.5f, ImDrawFlags_StrokeLegacy);
 
     ImGui::SetCursorPos(savedCursor);
     return clicked;

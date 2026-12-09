@@ -533,7 +533,7 @@ static void drawMenu(void) {
         float sx = sinf(a), sy = -cosf(a);
         dl->AddLine(ImVec2(s_anchorX + sx * dead, s_anchorY + sy * dead),
                     ImVec2(s_anchorX + sx * radius, s_anchorY + sy * radius),
-                    IM_COL32(255, 255, 255, 50), 1.0f * scale);
+                    IM_COL32(255, 255, 255, 50), 1.0f * scale, ImDrawFlags_StrokeLegacy);
     }
 
     for (int i = 0; i < PING_PIE_SLICES; i++) {
@@ -903,9 +903,9 @@ void pingOverlayDraw(struct ClientSim *cs) {
             if (m.side == PING_EDGE_TOP)    { m.y0 += thick * 0.5f; m.y1 += thick * 0.5f; m.cy += thick * 0.5f; }
             if (m.side == PING_EDGE_BOTTOM) { m.y0 -= thick * 0.5f; m.y1 -= thick * 0.5f; m.cy -= thick * 0.5f; }
             dl->AddLine(ImVec2(m.x0, m.y0), ImVec2(m.x1, m.y1),
-                        IM_COL32(0, 0, 0, (int)(140 * alpha)), thick + 2.0f);
+                        IM_COL32(0, 0, 0, (int)(140 * alpha)), thick + 2.0f, ImDrawFlags_StrokeLegacy);
             dl->AddLine(ImVec2(m.x0, m.y0), ImVec2(m.x1, m.y1),
-                        kindColour(pings[i].kind, alpha), thick);
+                        kindColour(pings[i].kind, alpha), thick, ImDrawFlags_StrokeLegacy);
 
             /* The kind's icon just inside the bar, so the colour alone does
                not have to carry which ping it is. It shrinks with the bar,

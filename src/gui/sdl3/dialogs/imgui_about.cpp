@@ -674,7 +674,9 @@ static void renderMarkdownPopupBody(const char *titleLabel,
     if (ImGui::BeginChild("##body", ImVec2(0.0f, -footerH), false,
                           ImGuiWindowFlags_HorizontalScrollbar)) {
         if (!md.empty()) {
+            ImGui::GetWindowDrawList()->PushDrawFlag(ImDrawFlags_StrokeLegacy, true);
             ImGui::Markdown(md.c_str(), md.size(), markdownConfig());
+            ImGui::GetWindowDrawList()->PopDrawFlag();
         }
     }
     ImGui::EndChild();
