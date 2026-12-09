@@ -100,30 +100,35 @@ static bool frameLimitWindowCovered(void) {
 }
 
 /* Sets the swapchain's present mode after vsync has been turned off on
- * renderer, when renderer is SDL's GPU renderer on the direct3d12 driver.
- * That renderer turns vsync off with the mailbox mode, and on Direct3D 12 a
- * mailbox present waits for the display's refresh in full screen, so frames
- * that should not wait are held to the refresh rate there. With uncapped the
- * immediate mode is set in its place: Direct3D 12 then presents with tearing
- * allowed and does not wait. Without it the mailbox mode is set, the mode the
- * renderer itself chose, for vsync off with the pacer's waits. Any other
- * renderer or driver is left as SDL set it: on Vulkan and Metal the mailbox
- * mode does not wait.
+ * renderer, when renderer is SDL's GPU renderer. Up to SDL 3.4.14 that
+ * renderer turned vsync off with the mailbox mode where the window has it;
+ * SDL 3.4.22 asks for the immediate mode first, which lets frames tear.
+ * The mailbox mode is set here again, so that a frame rate held by the
+ * pacer's waits is still shown without tearing: on Vulkan and Metal the
+ * mailbox mode does not wait.
  *
- * The renderer remembers only the mode it set itself (mailbox), so a later
- * vsync off is skipped by it and keeps whichever mode this left, which is
- * why every vsync off is followed by this; a later vsync on differs from
- * what it remembers and is applied as before. Direct3D 12 keeps the mode
- * when the window is resized or goes in or out of full screen. */
+ * On the direct3d12 driver a mailbox present waits for the display's refresh
+ * in full screen, so frames that should not wait are held to the refresh
+ * rate there. With uncapped the immediate mode is set there in its place:
+ * Direct3D 12 then presents with tearing allowed and does not wait. On any
+ * other driver uncapped sets the mailbox mode as well. A window with no
+ * mailbox mode is left as SDL set it, and a renderer that is not the GPU
+ * renderer is left alone.
+ *
+ * The renderer remembers only the mode it set itself, so a later vsync off
+ * is skipped by it and keeps whichever mode this left, which is why every
+ * vsync off is followed by this; a later vsync on differs from what it
+ * remembers and is applied as before. Direct3D 12 keeps the mode when the
+ * window is resized or goes in or out of full screen. */
 static void frameLimitGpuPresentMode(SDL_Renderer *renderer, bool uncapped) {
   SDL_PropertiesID props;
   SDL_GPUDevice *device;
   SDL_Window *window;
   const char *driver;
   SDL_GPUSwapchainComposition composition;
-  SDL_GPUPresentMode mode =
-      uncapped ? SDL_GPU_PRESENTMODE_IMMEDIATE : SDL_GPU_PRESENTMODE_MAILBOX;
-  const char *modeName = uncapped ? "immediate" : "mailbox";
+  SDL_GPUPresentMode mode;
+  const char *modeName;
+  bool d3d12;
 
   if (renderer == NULL) {
     return;
@@ -133,14 +138,23 @@ static void frameLimitGpuPresentMode(SDL_Renderer *renderer, bool uncapped) {
       props, SDL_PROP_RENDERER_GPU_DEVICE_POINTER, NULL);
   window = SDL_GetRenderWindow(renderer);
   driver = device != NULL ? SDL_GetGPUDeviceDriver(device) : NULL;
-  if (window == NULL || driver == NULL ||
-      SDL_strcmp(driver, "direct3d12") != 0) {
+  if (window == NULL || driver == NULL) {
     return;
   }
+  d3d12 = SDL_strcmp(driver, "direct3d12") == 0;
+  if (uncapped && d3d12) {
+    mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
+    modeName = "immediate";
+  } else {
+    mode = SDL_GPU_PRESENTMODE_MAILBOX;
+    modeName = "mailbox";
+  }
   if (!SDL_WindowSupportsGPUPresentMode(device, window, mode)) {
-    WB_LOG_WARN(WB_LOG_CAT_GUI,
-                "frame rate: the window has no %s present mode on "
-                "Direct3D 12; the swapchain is left as it was", modeName);
+    if (d3d12) {
+      WB_LOG_WARN(WB_LOG_CAT_GUI,
+                  "frame rate: the window has no %s present mode on "
+                  "Direct3D 12; the swapchain is left as it was", modeName);
+    }
     return;
   }
   /* The composition the renderer made the swapchain with, which it takes
@@ -160,12 +174,14 @@ static void frameLimitGpuPresentMode(SDL_Renderer *renderer, bool uncapped) {
   }
   if (SDL_SetGPUSwapchainParameters(device, window, composition, mode)) {
     WB_LOG_INFO(WB_LOG_CAT_GUI,
-                "frame rate: Direct3D 12 swapchain on the %s present mode%s",
-                modeName, uncapped ? ", tearing allowed" : "");
+                "frame rate: %s swapchain on the %s present mode%s", driver,
+                modeName,
+                mode == SDL_GPU_PRESENTMODE_IMMEDIATE ? ", tearing allowed"
+                                                      : "");
   } else {
     WB_LOG_WARN(WB_LOG_CAT_GUI,
-                "frame rate: the %s present mode could not be set on "
-                "Direct3D 12: %s", modeName, SDL_GetError());
+                "frame rate: the %s present mode could not be set on %s: %s",
+                modeName, driver, SDL_GetError());
   }
 }
 
