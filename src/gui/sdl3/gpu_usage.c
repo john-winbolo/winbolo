@@ -118,7 +118,12 @@ static int SDLCALL gpuUsageMain(void *unused) {
     }
     bool idle = SDL_GetTicks() - s_lastAsk > GPU_USAGE_IDLE_MS;
     bool end = s_stop || idle;
-    if (end) s_running = false;
+    if (end) {
+      s_running = false;
+      /* Nothing reads them from here on, so they are not given out as the
+       * figures of now; the next thread's first read brings them back. */
+      s_haveFigures = false;
+    }
     SDL_UnlockMutex(s_lock);
     if (end) break;
   }
