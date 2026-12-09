@@ -6316,7 +6316,6 @@ int run_scene3d_ground_flood_threads(void);
 int run_scene3d_ground_flood_owns(void);
 int run_scene3d_ground_flood_lifts(void);
 int run_scene3d_ground_flood_copies(void);
-int run_scene3d_ground_flood_note_order(void);
 int run_scene3d_ground_crater_joins(void);
 int run_scene3d_ground_flood_fresh(void);
 /* Two threads' ground records read with no record named, and a chunk

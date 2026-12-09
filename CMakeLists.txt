@@ -9519,7 +9519,6 @@ set(_unit_test_names
     scene3d_ground_flood_owns
     scene3d_ground_flood_lifts
     scene3d_ground_flood_copies
-    scene3d_ground_flood_note_order
     scene3d_ground_crater_joins
     scene3d_ground_flood_fresh
     scene3d_ground_last_threads

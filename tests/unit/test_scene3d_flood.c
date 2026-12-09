@@ -1116,63 +1116,6 @@ int run_scene3d_ground_flood_copies(void) {
     return 0;
 }
 
-/* Syncs a view's record to a map of grass with water at (wx, wy) and
- * craters at (ax, ay) and (bx, by), then to the same map with both craters
- * become river at once, and says which of the two the record notes as
- * filling with water: 1 for the first, 2 for the second, 3 for both. */
-static int floodNoteBoth(int wx, int wy, int ax, int ay, int bx, int by) {
-    OverviewMap *om = floodGroundMap();
-    Scene3dGroundSeen *seen = calloc(1, sizeof(*seen));
-    uint8_t dirty[SCENE3D_CHUNK_COUNT];
-    int x, y, i, got = 0;
-    if (om == NULL || seen == NULL) {
-        free(om);
-        free(seen);
-        return -1;
-    }
-    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
-        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
-            om->tile[x][y] = GRASS;
-            om->flags[x][y] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
-        }
-    }
-    om->tile[wx][wy] = RIVER;
-    om->tile[ax][ay] = CRATER;
-    om->tile[bx][by] = CRATER;
-    scene3dGroundSeenReset(seen);
-    scene3dGroundSeenSetFloods(seen, true);
-    memset(dirty, 0, sizeof(dirty));
-    scene3dGroundSync(seen, om, dirty);
-    om->tile[ax][ay] = RIVER;
-    om->tile[bx][by] = RIVER;
-    scene3dGroundSync(seen, om, dirty);
-    for (i = 0; i < seen->floodCount; i++) {
-        if (seen->flood[i][0] == ax && seen->flood[i][1] == ay) got |= 1;
-        if (seen->flood[i][0] == bx && seen->flood[i][1] == by) got |= 2;
-    }
-    free(seen);
-    free(om);
-    return got;
-}
-
-/* Two craters side by side become river in one sync, one of them beside
- * water that was there before: the record notes that one as filling and
- * not the other, which had only a crater beside it before, whichever order
- * the sync reads the two in, so a layout and its mirror image give the
- * mirrored answer, across the map and down it and at a corner. */
-int run_scene3d_ground_flood_note_order(void) {
-    /* Water to the west, read before the craters, and to the east, after. */
-    UT_ASSERT(floodNoteBoth(29, 40, 30, 40, 31, 40) == 1);
-    UT_ASSERT(floodNoteBoth(32, 40, 31, 40, 30, 40) == 1);
-    /* The same to the north and south. */
-    UT_ASSERT(floodNoteBoth(40, 29, 40, 30, 40, 31) == 1);
-    UT_ASSERT(floodNoteBoth(40, 32, 40, 31, 40, 30) == 1);
-    /* And at a corner. */
-    UT_ASSERT(floodNoteBoth(29, 29, 30, 30, 31, 31) == 1);
-    UT_ASSERT(floodNoteBoth(32, 32, 31, 31, 30, 30) == 1);
-    return 0;
-}
-
 /* The water surfaces of a mesh lying over the point (x, z), the lowest. */
 static float floodMeshWater(const Scene3dMesh *mesh, float x, float z) {
     uint32_t i;

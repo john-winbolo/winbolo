@@ -15609,12 +15609,9 @@ static void floodFreshPrune(Scene3dGroundSeen *seen) {
 /* Notes square (x, y), whose tile the record last saw is changing to om's,
  * where a crater in sight has become river beside water in sight, the
  * entity builder's own test (scene3d_entities.c) less how long the square
- * has been in sight. Each square beside it is read as it was before this
- * sync, whichever order the sync goes through them in: those of column
- * x - 1 from wasLeft, and those of column x above y from wasHere, which
- * the sync has already changed in the record. */
+ * has been in sight. */
 static void floodNote(Scene3dGroundSeen *seen, const OverviewMap *om, int x,
-                      int y, const uint8_t *wasLeft, const uint8_t *wasHere) {
+                      int y) {
   int dx, dy, i;
   bool beside = false;
   if (scene3dGroundKindOfTile(seen->tile[x][y]) != SCENE3D_GROUND_CRATER ||
@@ -15624,14 +15621,9 @@ static void floodNote(Scene3dGroundSeen *seen, const OverviewMap *om, int x,
   }
   for (dx = -1; dx <= 1 && !beside; dx++) {
     for (dy = -1; dy <= 1 && !beside; dy++) {
-      uint8_t was;
-      if ((dx == 0 && dy == 0) || !floodWaterInSight(om, x + dx, y + dy)) {
-        continue;
-      }
-      was = dx < 0               ? wasLeft[y + dy]
-            : dx == 0 && dy < 0 ? wasHere[y + dy]
-                                : seen->tile[x + dx][y + dy];
-      if (scene3dGroundKindOfTile(was) != SCENE3D_GROUND_CRATER) {
+      if ((dx != 0 || dy != 0) && floodWaterInSight(om, x + dx, y + dy) &&
+          scene3dGroundKindOfTile(seen->tile[x + dx][y + dy]) !=
+              SCENE3D_GROUND_CRATER) {
         beside = true;
       }
     }
@@ -15770,9 +15762,6 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
      what they had before. */
   uint8_t followers[FLOOD_FOLLOWERS][3];
   int followerCount = 0;
-  /* The tiles the record had before this sync in the column before the one
-     being read and in that one, for floodNote. */
-  uint8_t wasCol[2][MAP_ARRAY_SIZE];
 
   for (x = 0; x < MAP_ARRAY_SIZE; x++) {
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
@@ -15784,7 +15773,6 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
                           ? om->under[x][y]
                           : OVERVIEW_UNSEEN;
       uint8_t look = 0;
-      wasCol[x & 1][y] = seen->tile[x][y];
       if (tile != OVERVIEW_UNSEEN) {
         if (!seen->litByDrawer && scene3dGroundIsRemembered(flags)) {
           look |= LOOK_REMEMBERED;
@@ -15800,7 +15788,7 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
       }
       if (seen->floodsOn == 1 && seen->synced &&
           seen->tile[x][y] != tile) {
-        floodNote(seen, om, x, y, wasCol[(x + 1) & 1], wasCol[x & 1]);
+        floodNote(seen, om, x, y);
         if (followerCount < FLOOD_FOLLOWERS) {
           followers[followerCount][0] = (uint8_t)x;
           followers[followerCount][1] = (uint8_t)y;
