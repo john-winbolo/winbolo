@@ -105,6 +105,7 @@ extern bool     wbnStubJoinCodeOk;
 extern bool     wbnStubJoinCodeLoggedIn;
 extern char     wbnStubJoinCodeName[];
 extern char     wbnStubJoinCodeCountry[];
+extern bool     wbnStubJoinCodeSupporter;
 extern int      wbnStubVerifyQueueCalls;
 extern uint32_t wbnStubVerifyJobId;
 extern char     wbnStubVerifyLastKey[];
@@ -157,6 +158,7 @@ static void rrResetStub(void) {
     wbnStubJoinCodeLast[0]    = '\0';
     wbnStubJoinCodeName[0]    = '\0';
     wbnStubJoinCodeCountry[0] = '\0';
+    wbnStubJoinCodeSupporter  = FALSE;
     wbnStubVerifyLastKey[0]  = '\0';
     wbnStubVerifyLastName[0] = '\0';
     for (i = 0; i < MAX_TANKS; i++) {
@@ -804,9 +806,10 @@ int run_reauth_web_code_verified_off_tick(void) {
                   "the deferred join fired %d times before the reply came back",
                   wbnStubJoinEventCalls);
 
-    /* WinBolo.net resolves the code to a logged-in account. */
+    /* WinBolo.net resolves the code to a logged-in account, a supporter. */
     wbnStubJoinCodeOk       = TRUE;
     wbnStubJoinCodeLoggedIn = TRUE;
+    wbnStubJoinCodeSupporter = TRUE;
     SDL_strlcpy(wbnStubJoinCodeName, RR_WEB_NAME, PACKET_MAX_PLAYER_NAME);
     SDL_strlcpy(wbnStubJoinCodeCountry, RR_WEB_COUNTRY, 3);
     wbnStubVerifyResultReady = TRUE;
@@ -830,6 +833,14 @@ int run_reauth_web_code_verified_off_tick(void) {
     UT_ASSERT_MSG((flags & PLAYER_FLAG_WBN_VERIFIED) != 0,
                   "slot %d did not gain PLAYER_FLAG_WBN_VERIFIED within two "
                   "pumps of the reply (flags 0x%02x)",
+                  (int)slot, (unsigned)flags);
+    /* A verified player's Supporter bit is WinBolo.net's answer. */
+    UT_ASSERT_MSG(udpServer.clients[slot].wbnWebSupporter == true,
+                  "slot %d did not cache the account's supporter answer",
+                  (int)slot);
+    UT_ASSERT_MSG((flags & PLAYER_FLAG_SUPPORTER) != 0,
+                  "slot %d is verified and WinBolo.net says supporter, but "
+                  "PLAYER_FLAG_SUPPORTER is clear (flags 0x%02x)",
                   (int)slot, (unsigned)flags);
     UT_ASSERT_MSG(strcmp(nameAfter, RR_WEB_NAME) == 0,
                   "slot %d is named '%s', expected the WBN-resolved '%s' - the "
@@ -946,9 +957,11 @@ int run_reauth_web_code_guest_stays_anonymous(void) {
                   "the fallback published %d joins while the join code was "
                   "still outstanding, expected none", wbnStubJoinEventCalls);
 
-    /* Resolved, but to a guest. */
+    /* Resolved, but to a guest. A supporter answer on a guest code names
+     * no account, so it must not stick. */
     wbnStubJoinCodeOk       = TRUE;
     wbnStubJoinCodeLoggedIn = FALSE;
+    wbnStubJoinCodeSupporter = TRUE;
     wbnStubVerifyResultReady = TRUE;
     for (i = 0; i < 3; i++) loopbackHarnessPump(&h);
 
@@ -960,6 +973,9 @@ int run_reauth_web_code_guest_stays_anonymous(void) {
                   "must not re-ask", (int)slot);
     UT_ASSERT_MSG(udpServer.clients[slot].wbnWebIsLoggedIn == false,
                   "slot %d was recorded as logged in for a guest code",
+                  (int)slot);
+    UT_ASSERT_MSG(udpServer.clients[slot].wbnWebSupporter == false,
+                  "slot %d cached a supporter answer for a guest code",
                   (int)slot);
 
     threadsWaitForMutex();

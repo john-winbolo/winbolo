@@ -43,7 +43,7 @@
                               * PACKET_MAX_PLAYER_NAME, MAP_DOWNLOAD_MAX_SIZE */
 #include "global.h"          /* BYTE, MAX_TANKS, and BOLO_STATIC_ASSERT via
                               * platform_types.h */
-#include "player_flags.h"    /* PLAYER_CLIENT_HINT_MASK */
+#include "player_flags.h"    /* PLAYER_FLAG_WBN_VERIFIED */
 #include "game_sim.h"        /* via lang.h, STR_REJECT_SERVER_FULL */
 #include "server_sim.h"      /* ServerSim, ServerState, serverSimGetState/GetTick,
                               * serverSimGetCompressedMap, serverSimGetMaxSpectators,
@@ -413,7 +413,8 @@ static void serverSendSpectatorBacklog(int s, ServerSim *sim) {
 /* Fill a CTRL_SPECTATOR_SLOT event from spectator slot s. A disconnected slot
  * emits a connected==false roster row carrying only specIdx; the decoder leaves
  * the rest zeroed. clientFlags merges the client-supplied hint bits with the
- * server-determined WBN trust bit (mirrors the player badge derivation). */
+ * server-determined WBN trust bit through playerClientFlagsMerge, the same
+ * rule a player's badge follows. */
 static void serverFillSpectatorSlotEvent(int s, ControlEvent *evt) {
     memset(evt, 0, sizeof(*evt));
     evt->type = CTRL_SPECTATOR_SLOT;
@@ -427,9 +428,12 @@ static void serverFillSpectatorSlotEvent(int s, ControlEvent *evt) {
         slot->countryCode[1] = udpServer.spectators[s].countryCode[1];
         slot->countryCode[2] = '\0';
         slot->clientType  = udpServer.spectators[s].clientType;
-        slot->clientFlags = (uint8_t)((udpServer.spectators[s].clientHints
-                                       & PLAYER_CLIENT_HINT_MASK)
-                                      | udpServer.spectators[s].wbnFlags);
+        /* verify_spectator gives no Supporter answer, so a verified viewer
+         * shows none; an unverified one keeps its hint, as a player does. */
+        slot->clientFlags = playerClientFlagsMerge(
+            udpServer.spectators[s].clientHints,
+            (udpServer.spectators[s].wbnFlags & PLAYER_FLAG_WBN_VERIFIED) != 0,
+            /*wbnSteamLinked*/ false, /*wbnSupporter*/ false);
     }
 }
 

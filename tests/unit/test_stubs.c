@@ -625,8 +625,10 @@ bool winboloNetVerifyClientKey(const char *playerKey, const char *playerName,
 }
 bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut,
                               bool *isLoggedInOut, char *countryOut,
-                              int *userIdOut, char *errorMsg) {
+                              int *userIdOut, bool *isSupporterOut,
+                              char *errorMsg) {
   (void)joinCode;
+  if (isSupporterOut) *isSupporterOut = FALSE;
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';
@@ -868,6 +870,7 @@ bool     wbnStubJoinCodeOk = FALSE;
 bool     wbnStubJoinCodeLoggedIn = FALSE;
 char     wbnStubJoinCodeName[PACKET_MAX_PLAYER_NAME] = "";
 char     wbnStubJoinCodeCountry[3] = "";
+bool     wbnStubJoinCodeSupporter = FALSE;
 
 uint32_t winbolonetQueueVerifyJoinCode(const char *joinCode) {
   wbnStubJoinCodeQueueCalls++;
@@ -881,9 +884,11 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
                                          char *playerNameOut,
                                          bool *isLoggedInOut,
                                          char *countryOut, int *userIdOut,
+                                         bool *isSupporterOut,
                                          char *errorMsg) {
   (void)status; (void)response;
   wbnStubApplyJoinCodeCalls++;
+  if (isSupporterOut) *isSupporterOut = FALSE;
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';
@@ -899,6 +904,7 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
   if (isLoggedInOut) *isLoggedInOut = wbnStubJoinCodeLoggedIn;
   if (countryOut)    SDL_strlcpy(countryOut, wbnStubJoinCodeCountry, 3);
   if (userIdOut)    *userIdOut = 4242;
+  if (isSupporterOut) *isSupporterOut = wbnStubJoinCodeSupporter;
   return TRUE;
 }
 

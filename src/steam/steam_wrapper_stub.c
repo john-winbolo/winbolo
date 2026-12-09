@@ -52,6 +52,8 @@ void steam_set_join_callback(SteamJoinCallback cb) {
 
 bool steam_owns_dlc(uint32_t dlc_app_id) { (void)dlc_app_id; return false; }
 
+bool steam_open_store_page(uint32_t app_id) { (void)app_id; return false; }
+
 bool steam_is_steam_deck(void) { return false; }
 
 bool steam_is_big_picture(void) { return false; }

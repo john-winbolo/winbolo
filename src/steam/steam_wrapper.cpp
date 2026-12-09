@@ -403,6 +403,16 @@ extern "C" bool steam_owns_dlc(uint32_t dlc_app_id) {
   return apps && apps->BIsSubscribedApp((AppId_t)dlc_app_id);
 }
 
+extern "C" bool steam_open_store_page(uint32_t app_id) {
+  if (!s_initialized) return false;
+  ISteamUtils *utils = SteamUtils();
+  ISteamFriends *friends = SteamFriends();
+  if (!utils || !friends || !utils->IsOverlayEnabled()) return false;
+  friends->ActivateGameOverlayToStore((AppId_t)app_id,
+                                      k_EOverlayToStoreFlag_None);
+  return true;
+}
+
 extern "C" bool steam_is_steam_deck(void) {
   if (!s_initialized) return false;
   ISteamUtils *utils = SteamUtils();
