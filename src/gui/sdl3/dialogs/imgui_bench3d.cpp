@@ -50,6 +50,7 @@
 #include "imgui_settings.h"           /* the names of their levels */
 #include "../../ui_mode.h"
 #include "../../lang.h"
+#include "../../../common/debug_switches.h"
 
 /* The player's 3D quality (gamefront.h), the box ticked to begin with. */
 extern "C" int gameFrontView3dQuality;
@@ -684,7 +685,7 @@ static bool debugPress(int which) {
     static Uint64 since[2] = { 0, 0 };
     if (!read) {
         read = true;
-        on = SDL_getenv("WINBOLO_DEBUG_BENCH3D");
+        on = debugSwitchGet("WINBOLO_DEBUG_BENCH3D");
     }
     if (on == nullptr || done[which]) return false;
     if (since[which] == 0) since[which] = SDL_GetTicks();

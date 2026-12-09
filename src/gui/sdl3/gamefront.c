@@ -51,6 +51,7 @@
 
 #include "../../common/wb_log.h"
 #include "../../common/prefs.h"
+#include "../../common/debug_switches.h"
 #if !defined(__EMSCRIPTEN__) && !defined(__IPHONEOS__) && !defined(__ANDROID__)
 #include "display_mode_window.h"  /* the kind of full screen set at start */
 #endif
@@ -1138,7 +1139,7 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
         char mapPath[512];
         /* A check for machines with nobody at them: WINBOLO_DEBUG_BG_MAP
          * names the map the menu's game is played on. */
-        const char *debugMap = SDL_getenv("WINBOLO_DEBUG_BG_MAP");
+        const char *debugMap = debugSwitchGet("WINBOLO_DEBUG_BG_MAP");
         bool picked = pickRandomMap(mapPath, sizeof(mapPath));
         if (debugMap != NULL && debugMap[0] != '\0') {
           SDL_strlcpy(mapPath, debugMap, sizeof(mapPath));
@@ -1605,7 +1606,7 @@ static bool gameFrontDialogs(void) {
        * no list of WinBolo.net's games before it. WinBolo quits when the
        * viewer closes. */
       {
-        const char *watch = SDL_getenv("WINBOLO_DEBUG_WATCH_LOG");
+        const char *watch = debugSwitchGet("WINBOLO_DEBUG_WATCH_LOG");
         if (watch != NULL && watch[0] != '\0') {
           char watchPath[FILENAME_MAX];
           SDL_strlcpy(watchPath, watch, sizeof(watchPath));
@@ -1627,7 +1628,7 @@ static bool gameFrontDialogs(void) {
        * the editor's own WINBOLO_EDITOR_SCRIPT can drive it. WinBolo quits
        * when the editor closes. */
       {
-        const char *editor = SDL_getenv("WINBOLO_DEBUG_EDITOR");
+        const char *editor = debugSwitchGet("WINBOLO_DEBUG_EDITOR");
         if (!done && editor != NULL && SDL_strcmp(editor, "1") == 0) {
           mapEditorSetSettingsHandler(imguiSettingsShowInTool);
           /* Shown first, as for the viewer above. */
@@ -2765,13 +2766,13 @@ bool gameFrontSetDlgState(openingStates newState) {
           /* WINBOLO_DEBUG_AUTOSTART (winbolo.c) seats a second one, so the
            * pictures it is for have more than one tank to show. */
           {
-            const char *autoStart = SDL_getenv("WINBOLO_DEBUG_AUTOSTART");
+            const char *autoStart = debugSwitchGet("WINBOLO_DEBUG_AUTOSTART");
             if (autoStart != NULL && autoStart[0] != '\0') {
               gameFrontBotSetupData.count              = 2;
               gameFrontBotSetupData.bots[1].teamNumber = 2;
               /* WINBOLO_DEBUG_ALLY=1 puts both on the player's team, so
                * the pictures have allies in them. */
-              const char *ally = SDL_getenv("WINBOLO_DEBUG_ALLY");
+              const char *ally = debugSwitchGet("WINBOLO_DEBUG_ALLY");
               if (ally != NULL && SDL_strcmp(ally, "1") == 0) {
                 gameFrontBotSetupData.bots[0].teamNumber = 1;
                 gameFrontBotSetupData.bots[1].teamNumber = 1;
@@ -6465,9 +6466,17 @@ void gameFrontFlushWindowSettings(void) {
   prefsSetString("WINDOW", "Overview Zoom", buff);
   prefsSetString("WINDOW", "Overview Follow",
                  TRUEFALSE_TO_STR(gameFrontOverviewFollow));
-  prefsSetString("WINDOW", "3D View", TRUEFALSE_TO_STR(gameFrontView3d));
-  SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dSlide);
-  prefsSetString("WINDOW", "3D View Slide", buff);
+  {
+    bool view3d = gameFrontView3d;
+    float slide = gameFrontView3dSlide;
+#if defined(WINBOLO_SCENE3D) && defined(WINBOLO_DEBUG_SWITCHES)
+    /* Debug pictures that changed the view save what they found. */
+    sdl3ImguiDebugViewHeld(&view3d, &slide);
+#endif
+    prefsSetString("WINDOW", "3D View", TRUEFALSE_TO_STR(view3d));
+    SDL_snprintf(buff, sizeof(buff), "%.2f", (double)slide);
+    prefsSetString("WINDOW", "3D View Slide", buff);
+  }
   SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dZoom);
   prefsSetString("WINDOW", "3D View Zoom", buff);
   intToStr(gameFrontView3dOpen, buff, sizeof(buff));

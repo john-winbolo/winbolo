@@ -50,6 +50,7 @@
 #endif
 
 #include "../../common/wb_log.h"
+#include "../../common/debug_switches.h"
 #include "../../winbolonet/winbolonet_core.h"
 #include "native_dialog.h"
 #include "bolo_rand.h"
@@ -508,7 +509,7 @@ int main(int argc, char *argv[]) {
    * itself. Its value is a map file, or 1 for the map single player would
    * open on anyway. */
   {
-    const char *autoStart = SDL_getenv("WINBOLO_DEBUG_AUTOSTART");
+    const char *autoStart = debugSwitchGet("WINBOLO_DEBUG_AUTOSTART");
     if (autoStart != NULL && autoStart[0] != '\0') {
       if (SDL_strcmp(autoStart, "1") != 0) {
         cmdLine = autoStart;
@@ -632,7 +633,7 @@ int main(int argc, char *argv[]) {
   }
   /* WINBOLO_DEBUG_SETTINGS3D, for machines with nobody at them: the same way
      to the Settings dialog, which then opens on its 3D tab. */
-  if (SDL_getenv("WINBOLO_DEBUG_SETTINGS3D") != NULL) {
+  if (debugSwitchGet("WINBOLO_DEBUG_SETTINGS3D") != NULL) {
     gameFrontRequestTransition(openSettings);
   }
 

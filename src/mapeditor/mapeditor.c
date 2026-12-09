@@ -13,6 +13,7 @@
 
 #include "mapeditor.h"
 #include "../common/wb_log.h"
+#include "../common/debug_switches.h"
 #include "../common/frame_fallback.h"
 #include "../common/prefs.h"
 #include "mapeditor_imgui.h"
@@ -4433,7 +4434,7 @@ static bool meSaveToPath(MapEditorState *ed, const char *path);
 static void meScriptStep(MapEditorState *ed) {
     if (!s_meScript.read) {
         s_meScript.read = true;
-        s_meScript.text = SDL_getenv("WINBOLO_EDITOR_SCRIPT");
+        s_meScript.text = debugSwitchGet("WINBOLO_EDITOR_SCRIPT");
         if (s_meScript.text != NULL && s_meScript.text[0] == '\0') s_meScript.text = NULL;
     }
     if (s_meScript.text == NULL) return;

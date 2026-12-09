@@ -1807,6 +1807,33 @@ if(WB_VOICEDEBUG)
     add_compile_definitions(WB_VOICEDEBUG=1)
 endif()
 
+# Debug and automation environment switches (WINBOLO_DEBUG_* except
+# WINBOLO_DEBUG_SKIN3D, which is for skin authors and is always read;
+# WINBOLO_EDITOR_SCRIPT, WINBOLO_FRAME_DUMP), read through
+# src/common/debug_switches.h. Left empty, Debug and RelWithDebInfo builds
+# have them and Release and MinSizeRel builds do not; with a multi-config
+# generator that is decided per configuration. ON or OFF sets it for every
+# configuration.
+set(WINBOLO_DEBUG_SWITCHES "" CACHE STRING
+    "Read the debug environment switches: ON, OFF, or empty for Debug and RelWithDebInfo only")
+set_property(CACHE WINBOLO_DEBUG_SWITCHES PROPERTY STRINGS "" "ON" "OFF")
+if(WINBOLO_DEBUG_SWITCHES STREQUAL "")
+    add_compile_definitions(
+        $<$<CONFIG:Debug,RelWithDebInfo>:WINBOLO_DEBUG_SWITCHES>)
+    if(CMAKE_CONFIGURATION_TYPES)
+        message(STATUS "Debug switches: in the Debug and RelWithDebInfo configurations")
+    elseif(CMAKE_BUILD_TYPE MATCHES "^(Debug|RelWithDebInfo)$")
+        message(STATUS "Debug switches: ON (${CMAKE_BUILD_TYPE})")
+    else()
+        message(STATUS "Debug switches: OFF (${CMAKE_BUILD_TYPE})")
+    endif()
+elseif(WINBOLO_DEBUG_SWITCHES)
+    add_compile_definitions(WINBOLO_DEBUG_SWITCHES)
+    message(STATUS "Debug switches: ON")
+else()
+    message(STATUS "Debug switches: OFF")
+endif()
+
 # Fuzzing: libFuzzer targets over the wire parsers and the server packet
 # dispatcher (hardening plan §1.2). Linux + Clang only. This is a DEDICATED
 # build config, not mixed with a normal build: when ON, the whole build is

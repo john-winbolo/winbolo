@@ -90,6 +90,7 @@ extern "C" {
 #include "../../voice.h"
 #include "voice_core.h"  /* VOICE_DEVICE_NAME_MAX — the device name buffers */
 #endif
+#include "../../../common/debug_switches.h"
 }
 
 /* Zoom constants (mirrors winbolo.h values) */
@@ -3640,7 +3641,7 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
             static bool debugTab = false;
             if (!debugTab) {
                 debugTab = true;
-                if (SDL_getenv("WINBOLO_DEBUG_SETTINGS3D") != nullptr &&
+                if (debugSwitchGet("WINBOLO_DEBUG_SETTINGS3D") != nullptr &&
                     present[STAB_3D]) {
                     s_pgForceTab = STAB_3D;
                 }

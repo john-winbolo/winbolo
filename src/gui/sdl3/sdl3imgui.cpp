@@ -48,6 +48,7 @@
 #include <cstring>  /* strcmp — bsearch comparator */
 
 #include "../../common/wb_log.h"
+#include "../../common/debug_switches.h"
 
 /* ImGui */
 #include "imgui.h"
@@ -4803,7 +4804,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         buildCursorSetTile((BYTE)mx, (BYTE)my);
         /* With a WINBOLO_DEBUG_UI script running, the square its click sent
            the builder to is printed, to be checked against the map. */
-        if (SDL_getenv("WINBOLO_DEBUG_UI") != nullptr) {
+        if (debugSwitchGet("WINBOLO_DEBUG_UI") != nullptr) {
             fprintf(stderr, "debug click: builder sent to %d,%d\n", mx, my);
         }
     }
@@ -15918,7 +15919,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         static Uint64 debugSince = 0;
         static int debugOpen = -1;  /* -1 not looked, 0 no or done, 1 waiting */
         if (debugOpen < 0) {
-            debugOpen = SDL_getenv("WINBOLO_DEBUG_SETTINGS3D") != nullptr ? 1 : 0;
+            debugOpen = debugSwitchGet("WINBOLO_DEBUG_SETTINGS3D") != nullptr ? 1 : 0;
         }
         if (debugOpen == 1 && clientSimIsRunning(cs)) {
             if (debugSince == 0) debugSince = SDL_GetTicks();
@@ -17453,9 +17454,9 @@ static void debugPopOutsStep(ClientSim *cs) {
     static Uint64 nextAt = 0, secondAt = 0, holdMs = 30000;
     static int frames = 0, step = 0, framesIn = 0;
     if (state == -2) {
-        prefix = SDL_getenv("WINBOLO_DEBUG_POPOUTS");
+        prefix = debugSwitchGet("WINBOLO_DEBUG_POPOUTS");
         if (prefix == nullptr || prefix[0] == '\0') { state = -1; return; }
-        const char *hold = SDL_getenv("WINBOLO_DEBUG_POPOUTS_HOLD");
+        const char *hold = debugSwitchGet("WINBOLO_DEBUG_POPOUTS_HOLD");
         if (hold != nullptr && SDL_atof(hold) > 0.0) {
             holdMs = (Uint64)(SDL_atof(hold) * 1000.0);
         }
@@ -17464,7 +17465,7 @@ static void debugPopOutsStep(ClientSim *cs) {
     if (state == -1 || cs == nullptr || !clientSimIsRunning(cs)) return;
     Uint64 now = SDL_GetTicks();
     if (state == 0) {
-        const char *at = SDL_getenv("WINBOLO_DEBUG_SHOTS_AT");
+        const char *at = debugSwitchGet("WINBOLO_DEBUG_SHOTS_AT");
         nextAt = now + (Uint64)(((at != nullptr) ? SDL_atof(at) : 6.0) * 1000.0);
         secondAt = now + 1000;
         state = 1;
@@ -17534,9 +17535,39 @@ static void debugPopOutsStep(ClientSim *cs) {
  * taken, 6 when unset. Called just before the frame is presented. */
 static bool s_debugShotsGameGone = false;
 
+#if defined(WINBOLO_SCENE3D) && defined(WINBOLO_DEBUG_SWITCHES)
+/* The 3D view setting and the camera's slide as the pictures below found
+   them. They change both as they go; while they do, the settings file is
+   given these (sdl3ImguiDebugViewHeld), and they are put back at the end. */
+static bool  s_debugViewHeld       = false;
+static bool  s_debugViewSaved3d    = false;
+static float s_debugViewSavedSlide = 0.0f;
+
+static void debugViewHold(void) {
+    if (s_debugViewHeld) return;
+    s_debugViewHeld       = true;
+    s_debugViewSaved3d    = gameFrontView3d;
+    s_debugViewSavedSlide = gameFrontView3dSlide;
+}
+
+static void debugViewRestore(void) {
+    if (!s_debugViewHeld) return;
+    s_debugViewHeld      = false;
+    gameFrontView3d      = s_debugViewSaved3d;
+    gameFrontView3dSlide = s_debugViewSavedSlide;
+}
+
+bool sdl3ImguiDebugViewHeld(bool *view3d, float *slide) {
+    if (!s_debugViewHeld) return false;
+    *view3d = s_debugViewSaved3d;
+    *slide  = s_debugViewSavedSlide;
+    return true;
+}
+#endif
+
 void sdl3ImguiDebugShots(struct ClientSim *cs) {
     debugPopOutsStep(cs);
-#if defined(WINBOLO_SCENE3D)
+#if defined(WINBOLO_SCENE3D) && defined(WINBOLO_DEBUG_SWITCHES)
     struct Step { const char *name; bool view3d; float slide; };
     static const Step stepsClassicFirst[] = {
         { "classic", false, 0.0f },
@@ -17558,8 +17589,8 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     static Uint64 gapMs = 1500;
     const int stepCount = 4;
     if (steps == nullptr) {
-        const char *last = SDL_getenv("WINBOLO_DEBUG_SHOTS_CLASSIC_LAST");
-        const char *gap  = SDL_getenv("WINBOLO_DEBUG_SHOTS_GAP");
+        const char *last = debugSwitchGet("WINBOLO_DEBUG_SHOTS_CLASSIC_LAST");
+        const char *gap  = debugSwitchGet("WINBOLO_DEBUG_SHOTS_GAP");
         steps = (last != nullptr && SDL_strcmp(last, "1") == 0) ? stepsClassicLast
                                                                  : stepsClassicFirst;
         if (gap != nullptr && SDL_atoi(gap) > 0) gapMs = (Uint64)SDL_atoi(gap);
@@ -17568,8 +17599,6 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     static Uint64 nextAt   = 0;
     static int    framesIn = 0;
     static const char *prefix = nullptr;
-    static bool   savedView3d = false;
-    static float  savedSlide  = 0.0f;
     /* WINBOLO_DEBUG_LIFE=1 puts two whole rounds in front of the pictures,
        all with the 3D view on: the first game is left by the vote to go back
        to the lobby, whose game starts again by itself; the second is left for
@@ -17592,10 +17621,10 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
         static Uint64 stripGap = 250, stripNext = 0;
         static int stripWait = 0, stripFrames = 3;
         if (stripAt == -2) {
-            const char *frames = SDL_getenv("WINBOLO_DEBUG_STRIP_FRAMES");
+            const char *frames = debugSwitchGet("WINBOLO_DEBUG_STRIP_FRAMES");
             if (frames != nullptr && SDL_atoi(frames) > 0) stripFrames = SDL_atoi(frames);
-            strip  = SDL_getenv("WINBOLO_DEBUG_STRIP");
-            prefix = SDL_getenv("WINBOLO_DEBUG_SHOTS");
+            strip  = debugSwitchGet("WINBOLO_DEBUG_STRIP");
+            prefix = debugSwitchGet("WINBOLO_DEBUG_SHOTS");
             stripView = (strip != nullptr) ? SDL_strchr(strip, ':') : nullptr;
             if (stripView == nullptr || prefix == nullptr || prefix[0] == '\0') {
                 stripAt = -1;
@@ -17609,14 +17638,15 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
             if (cs == nullptr || !clientSimIsRunning(cs)) return;
             Uint64 stripNow = SDL_GetTicks();
             bool classic = (stripView[0] == 'c');
+            debugViewHold();
             gameFrontView3d = !classic;
             if (!classic) gameFrontView3dSlide = (float)SDL_atof(stripView);
             if (stripAt == -3) {
-                const char *at = SDL_getenv("WINBOLO_DEBUG_SHOTS_AT");
+                const char *at = debugSwitchGet("WINBOLO_DEBUG_SHOTS_AT");
                 stripNext = stripNow + (Uint64)(((at != nullptr) ? SDL_atof(at) : 6.0) * 1000.0);
                 /* WINBOLO_DEBUG_RESIZE=WxH gives the window that size for
                    the whole run. */
-                const char *resize = SDL_getenv("WINBOLO_DEBUG_RESIZE");
+                const char *resize = debugSwitchGet("WINBOLO_DEBUG_RESIZE");
                 int rw = 0, rh = 0;
                 if (resize != nullptr && SDL_sscanf(resize, "%dx%d", &rw, &rh) == 2 &&
                     rw > 0 && rh > 0) {
@@ -17639,6 +17669,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
             stripView = SDL_strchr(stripView, ',');
             if (stripView == nullptr) {
                 stripAt = -1;
+                debugViewRestore();
                 windowSetQuitting();
             } else {
                 stripView++;
@@ -17672,17 +17703,20 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
         return;
     }
     if (step == -2) {
-        prefix = SDL_getenv("WINBOLO_DEBUG_SHOTS");
+        prefix = debugSwitchGet("WINBOLO_DEBUG_SHOTS");
         if (prefix == nullptr || prefix[0] == '\0') { step = -1; return; }
-        const char *at = SDL_getenv("WINBOLO_DEBUG_SHOTS_AT");
+        const char *at = debugSwitchGet("WINBOLO_DEBUG_SHOTS_AT");
         double secs = (at != nullptr) ? SDL_atof(at) : 6.0;
         if (secs < 0.5) secs = 0.5;
         if (lifeStage == -1) {
-            const char *life = SDL_getenv("WINBOLO_DEBUG_LIFE");
-            lifeStage = (life != nullptr && SDL_strcmp(life, "1") == 0) ? 0 : 2;
+            /* Not in a network game, where the vote would be a real one. */
+            const char *life = debugSwitchGet("WINBOLO_DEBUG_LIFE");
+            lifeStage = (life != nullptr && SDL_strcmp(life, "1") == 0 &&
+                         clientSimIsSinglePlayer(cs)) ? 0 : 2;
         }
         if (lifeStage < 2) {
             fprintf(stderr, "debug life: game %d running\n", lifeStage + 1);
+            debugViewHold();
             gameFrontView3d      = true;
             gameFrontView3dSlide = 0.3f;
             nextAt = now + (Uint64)(secs * 1000.0);
@@ -17692,8 +17726,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
         nextAt   = now + (Uint64)(secs * 1000.0);
         step     = 0;
         framesIn = 0;
-        savedView3d = gameFrontView3d;
-        savedSlide  = gameFrontView3dSlide;
+        debugViewHold();
         gameFrontView3d      = steps[0].view3d;
         gameFrontView3dSlide = steps[0].slide;
         return;
@@ -17703,7 +17736,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     /* WINBOLO_DEBUG_PICTURE=1 saves the scene as the menu's Save Picture
        does, early in each 3D picture's wait. */
     if (steps[step].view3d && framesIn == 4) {
-        const char *picture = SDL_getenv("WINBOLO_DEBUG_PICTURE");
+        const char *picture = debugSwitchGet("WINBOLO_DEBUG_PICTURE");
         if (picture != nullptr && SDL_strcmp(picture, "1") == 0) view3dSavePicture();
     }
     /* WINBOLO_DEBUG_CLICK=x,y puts the pointer at that fraction of the window
@@ -17714,10 +17747,11 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
         static bool  clickRead = false;
         if (!clickRead) {
             clickRead = true;
-            const char *click = SDL_getenv("WINBOLO_DEBUG_CLICK");
+            const char *click = debugSwitchGet("WINBOLO_DEBUG_CLICK");
             if (click != nullptr) SDL_sscanf(click, "%f,%f", &clickX, &clickY);
         }
-        if (clickX >= 0.0f && clickY >= 0.0f) {
+        /* The click sends the builder, so not in a network game. */
+        if (clickX >= 0.0f && clickY >= 0.0f && clientSimIsSinglePlayer(cs)) {
             ImGuiIO &io = ImGui::GetIO();
             /* Every frame: with no real pointer in the window the platform
                layer keeps reporting it as outside. */
@@ -17754,8 +17788,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
         step = -1;
         /* The setting goes back to what it was, so the run leaves the
            player's file as it found it. */
-        gameFrontView3d      = savedView3d;
-        gameFrontView3dSlide = savedSlide;
+        debugViewRestore();
         windowSetQuitting();
         return;
     }
@@ -17765,7 +17798,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
        3D picture and presses the full screen key before the third, so the
        two show the 3D view after each. */
     {
-        const char *resize = SDL_getenv("WINBOLO_DEBUG_RESIZE");
+        const char *resize = debugSwitchGet("WINBOLO_DEBUG_RESIZE");
         int rw = 0, rh = 0;
         if (resize != nullptr && SDL_sscanf(resize, "%dx%d", &rw, &rh) == 2 &&
             rw > 0 && rh > 0) {

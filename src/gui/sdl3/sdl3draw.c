@@ -41,6 +41,7 @@
 #include <string.h>
 
 #include "../../common/wb_log.h"
+#include "../../common/debug_switches.h"
 #include "native_dialog.h"   /* nativeDialogWatchWindows */
 
 #include "stb_image.h"
@@ -283,7 +284,9 @@ static bool              gPrepMakerHere = FALSE;
 static int               gPrepStepSeen   = 0;
 static Uint64            gPrepStepSinceMs = 0;
 static Uint32            gPrepSlowMs    = 0;
+#if defined(WINBOLO_DEBUG_SWITCHES)
 static bool              gPrepSlowRead  = FALSE;
+#endif
 /* For the debug lines on what the preparation cost the window: the frames
    drawn while it was under way and the longest of them, when the last
    frame's slice ran, and the press, kept until the first 3D frame after
@@ -2872,12 +2875,13 @@ static bool scene3dPrepBegin(bool pressed) {
   if (show == SCENE3D_PREP_SHOW_NONE) {
     return false;
   }
+#if defined(WINBOLO_DEBUG_SWITCHES)
   if (!gPrepSlowRead) {
     /* A check for a computer too fast to see the preparation:
        WINBOLO_DEBUG_3D_PREP_SLOW=<milliseconds> makes each of its steps
        last at least that long (scene3dPrepSlowParse). No effect unset. */
     gPrepSlowRead = TRUE;
-    gPrepSlowMs = scene3dPrepSlowParse(SDL_getenv("WINBOLO_DEBUG_3D_PREP_SLOW"));
+    gPrepSlowMs = scene3dPrepSlowParse(debugSwitchGet("WINBOLO_DEBUG_3D_PREP_SLOW"));
     if (gPrepSlowMs > 0) {
       SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
                    "3D view: each step of the preparation lasts at least "
@@ -2885,6 +2889,7 @@ static bool scene3dPrepBegin(bool pressed) {
                    (unsigned)gPrepSlowMs);
     }
   }
+#endif
   scene3dPrepStart(&gPrep, show, pipelines, models);
   gPrepMaking = NULL;
   gPrepMakerHere = FALSE;
@@ -4197,6 +4202,16 @@ bool sdl3DrawDebugUiButtonHeld(int button) {
   return button > 0 && button == gDebugUiButton;
 }
 
+#if defined(WINBOLO_DEBUG_SWITCHES)
+/* The player's game, if one is open (gamefront.c). */
+extern ClientSim *humanSim;
+
+/* The pointer, wheel and key steps act for the player, so they are done
+   only where no network game is open; pictures are taken everywhere. */
+static bool debugUiInputAllowed(void) {
+  return humanSim == NULL || clientSimIsSinglePlayer(humanSim);
+}
+
 static void debugUiPushMotion(SDL_WindowID win, float x, float y) {
   SDL_Event ev;
   SDL_zero(ev);
@@ -4233,7 +4248,7 @@ static void debugUiStep(void) {
   static int releaseIn = 0;
   if (!read) {
     read = true;
-    script = SDL_getenv("WINBOLO_DEBUG_UI");
+    script = debugSwitchGet("WINBOLO_DEBUG_UI");
     if (script != NULL && script[0] == '\0') script = NULL;
   }
   if (script == NULL || gRenderer == NULL) {
@@ -4244,6 +4259,7 @@ static void debugUiStep(void) {
   if (releaseIn > 0 && --releaseIn == 0) {
     debugUiPushButton(win, pointerX, pointerY, false);
   }
+  bool input = debugUiInputAllowed();
   int index = 0;
   for (const char *p = script; p != NULL && *p != '\0'; index++) {
     const char *end = SDL_strchr(p, ';');
@@ -4253,7 +4269,9 @@ static void debugUiStep(void) {
         (end == NULL || op < end) && SDL_atof(p) <= now) {
       done[index] = true;
       op++;
-      if (SDL_strncmp(op, "click=", 6) == 0 &&
+      if (!input && SDL_strncmp(op, "shot=", 5) != 0) {
+        /* Not in a network game. */
+      } else if (SDL_strncmp(op, "click=", 6) == 0 &&
           SDL_sscanf(op + 6, "%f,%f", &x, &y) == 2) {
         pointerX = x; pointerY = y; havePointer = true;
         debugUiPushMotion(win, x, y);
@@ -4318,15 +4336,18 @@ static void debugUiStep(void) {
   }
   (void)havePointer;
 }
+#endif /* WINBOLO_DEBUG_SWITCHES */
 
 void sdl3DrawDebugFrameDump(void) {
   static int frames = 0;
   static bool done = false;
+#if defined(WINBOLO_DEBUG_SWITCHES)
   debugUiStep();
+#endif
   if (done || gRenderer == NULL) {
     return;
   }
-  const char *path = SDL_getenv("WINBOLO_FRAME_DUMP");
+  const char *path = debugSwitchGet("WINBOLO_FRAME_DUMP");
   if (path == NULL || path[0] == '\0') {
     done = true;
     return;

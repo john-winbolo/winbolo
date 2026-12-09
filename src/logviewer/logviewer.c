@@ -81,6 +81,7 @@
 #include "lv_fullscreen_game.h"
 #include "lv_window_size.h" /* -size: a window of a fixed size in pixels */
 #include "../common/wb_log.h"
+#include "../common/debug_switches.h"
 #include "../common/frame_fallback.h"
 #include "imgui/imgui_game_view.h"
 #include "imgui/imgui_logviewer_menu.h"
@@ -2275,10 +2276,10 @@ static void lvHostDebugShots(void) {
 
     if (step == -1 || g_lv == NULL) return;
     if (step == -2) {
-        prefix = SDL_getenv("WINBOLO_DEBUG_LV_SHOTS");
+        prefix = debugSwitchGet("WINBOLO_DEBUG_LV_SHOTS");
         if (prefix == NULL || prefix[0] == '\0') { step = -1; return; }
         {
-            const char *ho = SDL_getenv("WINBOLO_DEBUG_LV_HANDOVER");
+            const char *ho = debugSwitchGet("WINBOLO_DEBUG_LV_HANDOVER");
             if (ho != NULL && SDL_strcmp(ho, "1") == 0) {
                 steps = handoverSteps;
                 stepCount = (int)(sizeof(handoverSteps) / sizeof(handoverSteps[0]));
@@ -2288,8 +2289,8 @@ static void lvHostDebugShots(void) {
     }
     if (!g_lv->isLoaded || s_loading) return;
     if (step == -3) {
-        const char *at = SDL_getenv("WINBOLO_DEBUG_LV_SEEK");
-        const char *who = SDL_getenv("WINBOLO_DEBUG_LV_FOLLOW");
+        const char *at = debugSwitchGet("WINBOLO_DEBUG_LV_SEEK");
+        const char *who = debugSwitchGet("WINBOLO_DEBUG_LV_FOLLOW");
         double secs = (at != NULL) ? SDL_atof(at) : 5.0;
         if (secs < 0.0) secs = 0.0;
         lv_windowPause();
@@ -2301,7 +2302,7 @@ static void lvHostDebugShots(void) {
             /* WINBOLO_DEBUG_LV_BARS=1 turns on the tanks' bars and the
              * builders' markers, which are off unless the viewer's menu
              * turned them on. */
-            const char *bars = SDL_getenv("WINBOLO_DEBUG_LV_BARS");
+            const char *bars = debugSwitchGet("WINBOLO_DEBUG_LV_BARS");
             if (bars != NULL && SDL_strcmp(bars, "1") == 0) {
                 lv_drawSetTankBars(TRUE);
                 lv_drawSetBuilderStatus(TRUE);
@@ -2325,7 +2326,7 @@ static void lvHostDebugShots(void) {
     {
         static int gifStage = -1;   /* -1 not looked, 0 off, 1 to start, 2 making */
         if (gifStage == -1) {
-            const char *gif = SDL_getenv("WINBOLO_DEBUG_LV_GIF");
+            const char *gif = debugSwitchGet("WINBOLO_DEBUG_LV_GIF");
             gifStage = (gif != NULL && SDL_strcmp(gif, "1") == 0) ? 1 : 0;
         }
         if (gifStage == 1 && SDL_strcmp(steps[step].name, "3d-050") == 0 &&
@@ -2350,7 +2351,7 @@ static void lvHostDebugShots(void) {
     if (framesIn == 6) {
         /* WINBOLO_DEBUG_LV_FLASH=x,y starts the ring of an event at that
          * map square in every picture. */
-        const char *flash = SDL_getenv("WINBOLO_DEBUG_LV_FLASH");
+        const char *flash = debugSwitchGet("WINBOLO_DEBUG_LV_FLASH");
         int fx = 0, fy = 0;
         if (flash != NULL && SDL_strcmp(flash, "tank") == 0) {
             /* Three squares east of the selected tank. */
@@ -2390,8 +2391,13 @@ static void lvHostDebugShots(void) {
         /* WINBOLO_DEBUG_LV_FRAMES=N draws N frames before each picture in
          * place of 14, for what builds up over time in the 3D view, such as
          * the smoke from a damaged tank. */
-        const char *frames = SDL_getenv("WINBOLO_DEBUG_LV_FRAMES");
-        int wait = (frames != NULL && SDL_atoi(frames) > 14) ? SDL_atoi(frames) : 14;
+        static int framesWait = -1;
+        int wait;
+        if (framesWait < 0) {
+            const char *frames = debugSwitchGet("WINBOLO_DEBUG_LV_FRAMES");
+            framesWait = (frames != NULL && SDL_atoi(frames) > 14) ? SDL_atoi(frames) : 14;
+        }
+        wait = framesWait;
         if (steps[step].wait > 0) wait = steps[step].wait;
         if (++framesIn < wait) return;
     }
