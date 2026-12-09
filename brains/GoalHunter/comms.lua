@@ -129,6 +129,15 @@ function M.process_message(sender, text, tick, state)
   end
   if text == "/info bcc" then
     if state and state.blitz_calls then state.blitz_calls[sender] = nil end
+    -- C.BLITZ_CANCEL_CLEARS_ACCEPT (bug found in blitz_safety_S2 Dec 8
+    -- 2026): the take is off, so the sender's accept (bac) goes too. Else
+    -- it stays in its slot and squad.update keeps the soldier committed.
+    if state and require("constants").BLITZ_CANCEL_CLEARS_ACCEPT then
+      local cs = ally_state.get(sender)
+      if cs and cs.info and cs.info.bac ~= nil then
+        ally_state.set_handshake(sender, tick, "bac", nil)
+      end
+    end
     print2(string.format("BLITZ_RX bcc from p%s t=%d", tostring(sender), tick))
     return
   end

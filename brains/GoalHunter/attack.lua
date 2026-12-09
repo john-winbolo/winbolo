@@ -844,6 +844,22 @@ function M.gpb_blitz_n(state, info, tid, now)
   return blitz_party_count(state, now, info.player_number or -1, tid)
 end
 
+-- A soldier's "is my commander still on this take?" test: it has a
+-- commander (squad_cmdr), the commander's tank is not dead since its last
+-- message, and its broadcast goal is attack_pill on our pill. blitz_wait
+-- uses it; with C.BLITZ_CANCEL_CLEARS_ACCEPT the plan_position / approach
+-- drop check uses it too (bug found in blitz_safety_S2 Dec 8 2026).
+function M.blitz_cmdr_on_take(state, target_id)
+  local cmdr  = state.squad_cmdr
+  local cslot = cmdr and ally_state.get(cmdr) or nil
+  local cdead = cmdr and state.tank_dead_at and state.tank_dead_at[cmdr]
+                and cslot and state.tank_dead_at[cmdr] > (cslot.last_tick or 0)
+  local con_take = cslot and cslot.active and cslot.info
+                   and cslot.info.goal == "attack_pill"
+                   and tonumber(cslot.info.target or "") == target_id
+  return (cmdr and not cdead and con_take) and true or false
+end
+
 -- plan_position's blitz adopt test, shared with the fetch's blitz check
 -- (M.gpb_tick): this take's target is the squad's blitz target.
 function M.blitz_adopt_ready(state, target_id, blitz_solo)
@@ -7777,6 +7793,29 @@ local function update_attack_substate_body(goal, state, world, info)
     clear_attack_goal(state, "blitz ended: commander gone / squad retargeted")
     return
   end
+  -- C.BLITZ_CANCEL_CLEARS_ACCEPT (bug found in blitz_safety_S2 Dec 8 2026):
+  -- a committed soldier still planning or driving to its spot runs the same
+  -- "commander on this take" test as blitz_wait, so a commander that went
+  -- to another goal or pill drops us now, not at blitz_wait. An open bco
+  -- call on our pill (blitz_calls, cleared by bcc) also counts as "on the
+  -- take": the commander's /info state goal can be stale.
+  if C.BLITZ_CANCEL_CLEARS_ACCEPT and goal._blitz and not goal._blitz_committed
+     and not goal._blitz_cmdr and state.squad_blitz_accepted
+     and (goal.substate == "plan_position" or goal.substate == "approach")
+     and not M.blitz_cmdr_on_take(state, goal.target_id) then
+    local _call = state.blitz_calls and state.squad_cmdr
+                  and state.blitz_calls[state.squad_cmdr]
+    if not (_call and _call.pill == goal.target_id) then
+      print2(string.format("BLITZ_CMDR_OFF_TAKE t=%d C%s pill=#%s sub=%s -- commander not on this take, drop",
+        now, tostring(state.squad_cmdr), tostring(goal.target_id), tostring(goal.substate)))
+      state.squad_blitz_engage_mx, state.squad_blitz_engage_my = nil, nil
+      state.squad_blitz_engage_fx, state.squad_blitz_engage_fy = nil, nil
+      state.squad_blitz_engage_deg = nil
+      state.squad_blitz_in_position = nil
+      clear_attack_goal(state, "blitz ended: commander not on this take")
+      return
+    end
+  end
   -- _blitz_solo latches when a blitz falls back to a solo protected take (nobody
   -- joined by the time we were in position) so the blitz transition can't grab
   -- us again — we finish the take solo with the normal blocker/wall-shield plan.
@@ -10080,12 +10119,7 @@ local function update_attack_substate_body(goal, state, world, info)
       --     guarantee we don't stand frozen.
       local cmdr  = state.squad_cmdr
       local cslot = cmdr and ally_state.get(cmdr) or nil
-      local cdead = cmdr and state.tank_dead_at and state.tank_dead_at[cmdr]
-                    and cslot and state.tank_dead_at[cmdr] > (cslot.last_tick or 0)
-      local con_take = cslot and cslot.active and cslot.info
-                       and cslot.info.goal == "attack_pill"
-                       and tonumber(cslot.info.target or "") == goal.target_id
-      if not cmdr or cdead or not con_take then
+      if not M.blitz_cmdr_on_take(state, goal.target_id) then
         clear_attack_goal(state, "blitz_wait: commander gone/retargeted/dead")
         return
       end
