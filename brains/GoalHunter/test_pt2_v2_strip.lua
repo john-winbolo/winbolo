@@ -1530,10 +1530,9 @@ do
     local west_t1 = ring(289, 7.20, 42); west_t1.bp_tier = 1
     check("tie on: the blocker tier still ranks first",
       V.better(east, west_t1, 8, 6.25, true, true, false, true, o) == true)
-    -- Blitz takes only (Andrew 2026-12-08): a solo take's inp has
-    -- tie_tank_angle false (pt2_attack.build_inp), so with the knob on it
-    -- ranks as with the knob off: east on the larger ring, both ways round,
-    -- and better_key's reason is the radius.
+    -- An inp with tie_tank_angle false (the knob off, MAST / KEEL) ranks
+    -- in the old order: east on the larger ring, both ways round, and
+    -- better_key's reason is the radius.
     local solo = { quick_side_first = true, mirror_tie = true, tie_tank_angle = false,
                    tank_wx = o.tank_wx, tank_wy = o.tank_wy }
     local knob_off = { quick_side_first = true, mirror_tie = true, tie_tank_angle = false,

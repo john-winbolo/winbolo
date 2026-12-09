@@ -269,7 +269,7 @@ M.AIMS9[9] = { 24, 128 }
 --     moves (many ring points share one travel score per square);
 --   * after py, the smaller min(deg, 360 - deg) (the same for a point
 --     and its east-west mirror), and only then the smaller deg.
--- PT2_TIE_TANK_ANGLE, blitz takes only (Andrew 2026-12-08: "All standoff points are
+-- PT2_TIE_TANK_ANGLE, every take (Andrew 2026-12-08: "All standoff points are
 -- considered, but a scoring should pick the one closest to the tank's
 -- current angle, all things being equal."): opt.tie_tank_angle on, two
 -- points of the same safe and kills, both in the travel band (the
