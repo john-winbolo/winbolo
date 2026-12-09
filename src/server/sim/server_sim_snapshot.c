@@ -719,6 +719,39 @@ bool serverSimGetPillsForSlot(ServerSim *sim, BYTE slot, struct pillsObj *out) {
     return true;
 }
 
+/* The blob puts each pillbox on the square this slot holds for it, and
+ * mapLoadCompressedMap turns a wall, half-wall, river or deep sea under a
+ * pillbox that is not in a tank into road, and takes the mine off a mined
+ * square. When the pillbox has left that square out of this slot's sight, the
+ * terrain there is real and the client loses it, and mapCalcChecksum folds the
+ * square to road on both ends, so the checksums agree and no second resync is
+ * asked for. Writing the loader's result into the slot's record makes the
+ * record say what the client will hold, so the catch-up sweep finds the square
+ * behind the live map and sends the live terrain once it is in view. A pillbox
+ * in a tank is not folded by the loader, and one still on the held square
+ * really stands there, so both are left alone. The mine taken off here is one
+ * the record holds, so it is in the blob this slot is being sent: the sweep
+ * putting it back tells the slot nothing it was not given. */
+static void slotRecordFoldLeftPillSquares(ServerSim *sim, BYTE slot,
+                                          const struct pillsObj *slotPills) {
+    BYTE p;
+
+    for (p = 0; p < slotPills->numPills && p < MAX_PILLS; p++) {
+        bool inTank = (slotPills->item[p].inTank != FALSE);
+        BYTE *t;
+
+        if (inTank || !pillHeldSquareLeft(sim, slot, p, inTank)) continue;
+        t = &sim->clientKnownMapObj[slot]
+                 .mapItem[slotPills->item[p].x][slotPills->item[p].y];
+        if (*t == BUILDING || *t == HALFBUILDING || *t == RIVER ||
+            *t == DEEP_SEA) {
+            *t = ROAD;
+        } else if (*t >= MINE_START && *t <= MINE_END) {
+            *t = (BYTE)(*t - MINE_SUBTRACT);
+        }
+    }
+}
+
 int serverSimGetCompressedMapFor(ServerSim *sim, BYTE slot, BYTE *output,
                                  int outputCap) {
     if (sim == NULL || slot >= MAX_TANKS || sim->clientKnownMap[slot] == NULL) {
@@ -727,6 +760,9 @@ int serverSimGetCompressedMapFor(ServerSim *sim, BYTE slot, BYTE *output,
     struct pillsObj slotPills;
     pillboxes slotPb = &slotPills;
     bool useSlotPills = serverSimGetPillsForSlot(sim, slot, &slotPills);
+    if (useSlotPills) {
+        slotRecordFoldLeftPillSquares(sim, slot, &slotPills);
+    }
     return mapSaveCompressedMap(&sim->clientKnownMap[slot],
                                 useSlotPills ? &slotPb : &sim->sim.pb,
                                 &sim->sim.bs, &sim->sim.ss, output, outputCap);
