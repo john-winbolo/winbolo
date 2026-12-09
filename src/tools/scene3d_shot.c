@@ -1917,9 +1917,11 @@ static int usage(void) {
           "       each hit\n"
           "       --ground-threads N gives the view's ground builder N\n"
           "       threads\n"
-          "       --plain, --flags, --as-game, --worst, --fireball-no-top\n"
-          "       and --blackout are still accepted and do nothing: the\n"
-          "       drawing they changed is the game's view's\n"
+          "       --plain, --flags, --as-game, --worst and --blackout\n"
+          "       are still accepted and do nothing: the drawing they\n"
+          "       changed is the game's view's\n"
+          "       --fireball-no-top plays --fireball as it is: the thrown\n"
+          "       top halves it left out are drawn now\n"
           "       --aim the player's tank on the road facing --heading,\n"
           "       which need not be one of the sixteen frames, firing\n"
           "       twice along it; --aim-boat x,z puts it on a boat\n"
@@ -2214,7 +2216,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--fireball-no-top") == 0) {
       o->playFireball = true;
-      shotNoLonger(arg);
+      printf("Scene3dShot: %s plays --fireball: the thrown top halves are "
+             "no longer left out\n", arg);
       continue;
     }
     if (strcmp(arg, "--capture") == 0) {
