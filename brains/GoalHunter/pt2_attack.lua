@@ -299,12 +299,12 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
   inp.armour = info.armour or 0
   -- PT2_MIRROR_SAFE_TIE: the tank's place for S0 (nearer the tank wins)
   inp.tank_wx, inp.tank_wy = info.tankx, info.tanky
-  -- Blitz takes only (Andrew 2026-12-08: "I had actually meant ONLY for
-  -- blitz"): a take of 2+ tanks (attack.lua blitz_2plus, set on the goal as
-  -- _pt2_blitz2 each tick). Any other take runs as with PT2_TIE_TANK_ANGLE
-  -- and PT2_STANDOFF_FIRST_BLOCKER off (sfb_prep reads inp.blitz2).
+  -- PT2_STANDOFF_FIRST_BLOCKER is for blitz takes only (Andrew 2026-12-08:
+  -- "I had actually meant ONLY for blitz"): a take of 2+ tanks (attack.lua
+  -- blitz_2plus, set on the goal as _pt2_blitz2 each tick). sfb_prep reads
+  -- inp.blitz2. PT2_TIE_TANK_ANGLE applies to every take (Andrew
+  -- 2026-12-08: "bigger radius is not more important than position").
   inp.blitz2 = M.is_blitz2(goal) or nil
-  if not inp.blitz2 then inp.tie_tank_angle = false end
   -- and the point of the last plan: a replan in the same tie keeps it
   local lp = goal and goal._pt2 and goal._pt2.pt
   if lp then inp.prev_px, inp.prev_py = lp.px, lp.py end

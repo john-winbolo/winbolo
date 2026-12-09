@@ -1084,8 +1084,8 @@ do
   C.PT2_EVALUATOR = "v2"
   local world, pill = make_world(0)
   local function tie_of(goal) return PA.build_inp({}, goal, INFO, world, pill, false, 1, 7.0, 100).tie_tank_angle end
-  check("build_inp: tie off on a solo take", tie_of({}) == false and tie_of({ _blitz = true }) == false
-        and tie_of({ _pt2_blitz2 = true }) == false, nil)
+  check("build_inp: tie on on a solo take", tie_of({}) == true and tie_of({ _blitz = true }) == true
+        and tie_of({ _pt2_blitz2 = true }) == true, nil)
   check("build_inp: tie on on a 2+ tank blitz", tie_of({ _blitz = true, _pt2_blitz2 = true }) == true, nil)
   C.PT2_TIE_TANK_ANGLE = false
   check("build_inp: tie off with the knob off, blitz too", tie_of({ _blitz = true, _pt2_blitz2 = true }) == false, nil)
@@ -1097,7 +1097,7 @@ do
   local okr, ref_v2 = pcall(one_go, 3, 101)
   C.PT2_TIE_TANK_ANGLE = true
   local oko, out_v2 = pcall(one_go, 3, 101)
-  check("v2 evaluator, solo: PT2_TIE_TANK_ANGLE on = off", okr and oko and ref_v2 and ref_v2.pt2 == true
+  check("v2 evaluator, solo, no tied points: PT2_TIE_TANK_ANGLE on = off", okr and oko and ref_v2 and ref_v2.pt2 == true
         and deep_eq(out_v2, ref_v2), okr and oko and "differ" or tostring(ref_v2))
   C.PT2_EVALUATOR = ev0
   INFO.carried_pills = nil
