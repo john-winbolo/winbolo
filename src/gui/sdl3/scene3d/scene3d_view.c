@@ -1819,9 +1819,11 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   }
   /* And in the effects: the entity builder colours its dust, smoke and
    * marks from it as it builds, and the effects' models are built in it,
-   * so those built so far are built again. */
+   * so those built so far are built again. The list built ahead holds the
+   * effects' colours too, so it is worked out again in the new ones. */
   scene3dEntitiesSetPaletteIn(v->entities, scene3dLookPalette(&v->look));
   viewDropModels(v);
+  v->aheadCount = 0;
   /* And in the skin's trees' colour classes, which are read again. */
   scene3dSkinSetPalette(v->skin, scene3dLookPalette(&v->look));
   /* And the rules its buildings are laid out by. */
