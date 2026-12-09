@@ -175,13 +175,6 @@ static void overviewTankBlock(const OverviewViewInputs *in, BYTE tankMX,
   overviewRectTrimToMap(out);
 }
 
-/* TRUE for a tile that is a pillbox's, any armour, friend or foe. */
-static bool overviewTileIsPill(BYTE tile) {
-  return (bool)(tile == PILL_EVIL_15 ||
-                (tile >= PILL_EVIL_14 && tile <= PILL_EVIL_0) ||
-                (tile >= PILL_GOOD_15 && tile <= PILL_GOOD_0));
-}
-
 /* Rewrites every square of an inclusive rect from the current sim state.
  * This and overviewClearPillSquare below are the only writers of
  * OverviewMap::tile in the codebase - nothing else may touch it, or the
@@ -206,7 +199,14 @@ static bool overviewTileIsPill(BYTE tile) {
  * A square written as a pillbox also has the ground under it noted, in
  * OverviewMap::ground. The pillbox covers that ground, so the tile alone
  * would leave nothing to go back to when the pillbox leaves; see
- * overviewClearPillSquare. */
+ * overviewClearPillSquare.
+ *
+ * The two notes are taken together and are not the same thing. ground is the
+ * tile the square shows to this player without the pillbox, so a base there
+ * comes out as the base in its owner's colour, and it is left alone on squares
+ * with no pillbox. under is the terrain alone, base or no base, which is what
+ * the 3D view stands a pillbox on, and it is the same thing every frontend that
+ * fills a map memory of its own writes there. */
 static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
                               const OverviewRect *r, bool setLive,
                               const BYTE *vis) {
@@ -247,7 +247,7 @@ static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
          There are only ever a few pillbox squares, so the extra working out
          costs next to nothing. */
       underNum = OVERVIEW_UNSEEN;
-      if (overviewTileIsPill(tileNum) == TRUE) {
+      if (pillsIsPillTile(tileNum) == TRUE) {
         underNum = viewportCalcGroundPure(sim, (BYTE)x, (BYTE)y, &underMine);
       }
       if (om->under[x][y] != underNum) {
@@ -301,7 +301,10 @@ static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
  * The square comes out with no live, sight or hidden bit, as a stamp outside
  * every block leaves it; one inside a block gets them back from that same
  * pass. It comes out with no mine either: a square showing a pillbox carries
- * none, and one laid since is no more the player's to see than the ground. */
+ * none, and one laid since is no more the player's to see than the ground.
+ *
+ * The note of the ground under the pillbox kept for the 3D view goes as well,
+ * the same as a stamp leaves it on a square with no pillbox. */
 static bool overviewClearPillSquare(OverviewMap *om, BYTE x, BYTE y) {
   bool changed; /* Did any byte move */
 
@@ -313,6 +316,10 @@ static bool overviewClearPillSquare(OverviewMap *om, BYTE x, BYTE y) {
   changed = FALSE;
   if (om->tile[x][y] != om->ground[x][y]) {
     om->tile[x][y] = om->ground[x][y];
+    changed = TRUE;
+  }
+  if (om->under[x][y] != OVERVIEW_UNSEEN) {
+    om->under[x][y] = OVERVIEW_UNSEEN;
     changed = TRUE;
   }
   if (om->flags[x][y] != 0) {

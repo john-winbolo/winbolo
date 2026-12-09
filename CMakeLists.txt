@@ -7204,6 +7204,7 @@ set(_unit_test_names
     overview_pill_capture
     overview_reset
     overview_pill_under
+    overview_pill_under_cleared
     overview_decay_mirror
     overview_decay_view_exit
     overview_policy_baseline

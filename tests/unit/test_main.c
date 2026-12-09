@@ -1377,6 +1377,7 @@ static const UnitTestEntry s_tests[] = {
     { "overview_pill_capture",                   run_overview_pill_capture                   },
     { "overview_reset",                          run_overview_reset                          },
     { "overview_pill_under",                     run_overview_pill_under                     },
+    { "overview_pill_under_cleared",             run_overview_pill_under_cleared             },
     { "overview_decay_mirror",                   run_overview_decay_mirror                   },
     { "overview_decay_view_exit",                run_overview_decay_view_exit                },
     { "overview_policy_baseline",                run_overview_policy_baseline                },

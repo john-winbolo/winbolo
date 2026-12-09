@@ -2357,6 +2357,7 @@ int run_overview_pill_capture(void);
  * exactly where it was. */
 int run_overview_reset(void);
 int run_overview_pill_under(void);
+int run_overview_pill_under_cleared(void);
 
 /* Overview decay clocks (test_overview_map.c): a display tick stamps the items
  * the local tank is beside, for the categories on viewPolicyDecay and no

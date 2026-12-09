@@ -99,7 +99,9 @@ typedef struct OverviewMap {
     /* [x][y] the tile the ground under a pillbox shows, as the square would
      * show it with the pillbox gone, for a square whose tile is a pillbox's;
      * OVERVIEW_UNSEEN on every other square and where nothing is known. Only
-     * the 3D view reads it, to draw the pillbox on what it stands on. */
+     * the 3D view reads it, to draw the pillbox on what it stands on. It is
+     * the terrain alone and never a base, which is what sets it apart from
+     * ground below. */
     BYTE         under[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
     /* For a square whose tile is a pillbox: the base or ground tile it would
      * have shown without one, taken at the same moment the pillbox was written.
