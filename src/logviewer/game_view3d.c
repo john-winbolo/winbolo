@@ -29,10 +29,11 @@
  *  plain bytes in an LvSceneFeed.
  *********************************************************/
 
-/* A build without the 3D view (LV_SCENE3D unset: the client's embedded copy
- * of the viewer, and the web viewer, whose source list takes every .c file
- * here) compiles nothing below: game_view3d.h gives those builds calls that
- * do nothing. */
+/* The standalone LogViewer and the desktop WinBolo (its "Watch a Log" and its
+ * lobby reel) are built with LV_SCENE3D. The web viewer, whose source list
+ * takes every .c file here, is built without it and compiles nothing below;
+ * game_view3d.h gives it, and the reel in the iOS, Android and web clients,
+ * calls that do nothing. */
 #if defined(LV_SCENE3D)
 
 #include <SDL3/SDL.h>

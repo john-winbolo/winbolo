@@ -2515,12 +2515,14 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
             lvHostSavePicture((sdlEvent.key.mod & SDL_KMOD_SHIFT) ? 2 : 1);
             return TRUE;
         }
+#if defined(LV_SCENE3D)
         /* H hides photo mode's help line and brings it back. */
         if (sdlEvent.key.key == SDLK_H && lvHostPhotoMode() &&
             !lv_imgui_want_text_input()) {
             s_photoHelpHidden = !s_photoHelpHidden;
             return TRUE;
         }
+#endif
     }
 
     /* Tab cycles cameraSlot to the next in-use player. Run BEFORE
