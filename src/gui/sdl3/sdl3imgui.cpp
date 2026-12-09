@@ -17821,6 +17821,8 @@ void sdl3ImguiCleanup(void) {
     /* The System Info window's reading thread: started again when the
        window next asks. */
     gpuUsageShutdown();
+    /* Made on the window's renderer, so let go of before it is. */
+    lobbyReelDropFade();
     if (!s_window) return;
     /* Runs on return-to-lobby, end-of-game and process exit, so it is the last
        chance to drop the in-window map view: neither the lobby nor the next
