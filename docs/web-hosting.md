@@ -56,7 +56,7 @@ the WinBolo.net backend (so there is no CORS to configure):
 |------|--------|---------|-----------|---------|
 | `/api/v1/me` | GET | main app (8080) | game shell (`winbolo.html`) | Logged-in state for this browser |
 | `/api/v1/games` | GET | wbn backend (8081) | game (finder) | Active game list |
-| `/api/join` | POST | main app (8080) | game shell (`winbolo.html`) | Mint a single-use join code for a game key; minted per connect. Signed in, or as a guest with `player_name` unless the host turned guests off (`-noguests`) |
+| `/api/join` | POST | main app (8080) | game shell (`winbolo.html`) | Mint a join code for a game key; minted per connect. The game server verifies the code when the player joins, and verifies the same code again about every 10 minutes and after each new game's server key, for as long as the player stays connected. Signed in, or as a guest with `player_name` unless the host turned guests off (`-noguests`) |
 | `/api/v1/prefs` | GET / PUT | main app (8080) | game shell (`winbolo.html`) | Caller's full client-prefs document (cookie-authed, CAS on `updatedAt`) |
 | `/logdownload` | GET | main app (8080) | game shell (`winbolo.html`) | Round log for the lobby's recap reel (see `wbRoundLogFetch` in `shell.html`) |
 
@@ -102,7 +102,7 @@ resolve from the root.
 | `/?finder=1` | `winbolo.html` (the game finder; the sign-in return link) |
 | `/tutorial` | `winbolo.html` (shell sets `tutorial=1`) |
 | `/practise` | `winbolo.html` (single-player practice) |
-| `/join/<game_key>` | `winbolo.html` (shell reads `game_key` from the path, mints its own single-use join code, and picks the closest relay) |
+| `/join/<game_key>` | `winbolo.html` (shell reads `game_key` from the path, mints its own join code, and picks the closest relay) |
 
 `/?finder=1` needs no rewrite of its own: it is `/` with a query string.
 

@@ -138,7 +138,7 @@ returns to the lobby.
 | Option | Value | Default | What it does |
 |---|---|---|---|
 | `-nolobby` | none | off | No lobby: the game starts as soon as the server is up. Turns off the empty-server reset to the lobby. With `-pausewhenempty`, `-emptyresetmins` and `-noemptyreset` still say what happens after the last human player leaves (see `-pausewhenempty`). |
-| `-autolock` | none | off | The lobby starts with "lock the game when it starts" turned on. |
+| `-autolock` | none | off | The lobby starts with "lock the game when it starts" turned on. A player who joined from the web client and leaves a locked game cannot rejoin it. |
 | `-ranked` | none | off | The lobby starts flagged Ranked. Also turns on `-autolock`. A ranked game allows no scripts, so with `-mod`, `-mod-required` or `-mod-locked` the server prints a warning and the lobby is not ranked. A ranked game has no bots: `-bots` is ignored, with a warning. |
 | `-openhost` | none | off | The lobby starts with Open Host on, so any connected player can change lobby settings. |
 | `-noguests` | none | off | Stops players who are not signed in to WinBolo.net joining from the web client as guests; they may by default. The server only tells WinBolo.net; WinBolo.net refuses guest join codes for a server that does not allow guests, and a ranked game never takes guests. Needs WinBolo.net. It is not a lobby setting and cannot be changed while the server runs. |

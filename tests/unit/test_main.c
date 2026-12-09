@@ -672,6 +672,8 @@ static const UnitTestEntry s_tests[] = {
     { "reauth_web_code_guest_stamped", run_reauth_web_code_guest_stamped },
     { "reauth_web_code_key_stored_and_left", run_reauth_web_code_key_stored_and_left },
     { "reauth_web_guest_name_taken_suffixed", run_reauth_web_guest_name_taken_suffixed },
+    { "reauth_web_guest_refused_name_keeps_join_name", run_reauth_web_guest_refused_name_keeps_join_name },
+    { "reauth_web_first_verify_failure_retries_soon", run_reauth_web_first_verify_failure_retries_soon },
     { "reauth_web_account_renames_unverified_holder", run_reauth_web_account_renames_unverified_holder },
     { "reauth_web_account_beside_verified_keyless", run_reauth_web_account_beside_verified_keyless },
     { "reauth_web_code_clears_claim", run_reauth_web_code_clears_claim },

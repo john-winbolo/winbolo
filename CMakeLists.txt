@@ -7393,6 +7393,8 @@ set(_unit_test_names
     reauth_web_code_guest_stamped
     reauth_web_code_key_stored_and_left
     reauth_web_guest_name_taken_suffixed
+    reauth_web_guest_refused_name_keeps_join_name
+    reauth_web_first_verify_failure_retries_soon
     reauth_web_account_renames_unverified_holder
     reauth_web_account_beside_verified_keyless
     reauth_web_code_clears_claim
@@ -8791,6 +8793,7 @@ add_executable(WinBoloWbnTests
     tests/wbn/test_wbn_queue_cap.c
     tests/wbn/test_wbn_forced_update_full_queue.c
     tests/wbn/test_wbn_scenario_fields.c
+    tests/wbn/test_wbn_join_code_reply.c
     tests/wbn/test_wbn_announce.c
     tests/wbn/test_wbn_map_lookup_restarts_http.c
     tests/wbn/test_wbn_stop_during_lookup.c
@@ -8876,6 +8879,12 @@ set_tests_properties(wbn.forced_update_full_queue PROPERTIES TIMEOUT 120)
 add_test(NAME wbn.scenario_fields
          COMMAND $<TARGET_FILE:WinBoloWbnTests> scenario_fields)
 set_tests_properties(wbn.scenario_fields PROPERTIES TIMEOUT 60)
+
+# What the server reads out of a client/verify_join_code reply: the key, a
+# key too long for a slot, and a name cut at a whole character. No network.
+add_test(NAME wbn.join_code_reply
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> join_code_reply)
+set_tests_properties(wbn.join_code_reply PROPERTIES TIMEOUT 60)
 
 # server/announce: the host rule and the per-request URL, which touch no
 # network, then a hosted job against two listeners and a register followed by

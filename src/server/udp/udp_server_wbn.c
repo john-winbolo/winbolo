@@ -58,7 +58,7 @@
                               * serverSimGetGameSim, serverSimPublishLobbySlot,
                               * serverSimSetPlayerName,
                               * serverSimSetPlayerCountry */
-#include "playername_validate.h" /* playerNameCompare */
+#include "playername_validate.h" /* playerNameCompare, playerNameValidate */
 #include "server_sim_join.h" /* serverSimRejoinSignedIn */
 #include "../../common/wb_log.h" /* WB_LOG_INFO, WB_LOG_WARN, WB_LOG_CAT_NET */
 #include "../../winbolonet/winbolonet_core.h"   /* winbolonetIsRunning,
@@ -895,6 +895,15 @@ void udpServerApplyReauthResult(ServerSim *sim, uint32_t id, int status,
                 WB_LOG_WARN(WB_LOG_CAT_NET,
                             "[WBN] Player %d web join code verify failed: %s",
                             (int)rc.slot, errorMsg);
+                /* No verify has succeeded yet, so the slot has no name, no
+                 * verified flag and no voice: try again soon, a few times,
+                 * and not at the 10 minute keep-alive. */
+                if (!c->wbnWebIdentityCached &&
+                    c->wbnWebRetries < WBN_WEB_RETRY_LIMIT) {
+                    c->wbnWebRetries++;
+                    c->wbnWebNextVerifyTick = udpServer.tickCount +
+                                              WBN_WEB_RETRY_TICKS;
+                }
             }
             return;
         }
@@ -902,7 +911,33 @@ void udpServerApplyReauthResult(ServerSim *sim, uint32_t id, int status,
             udpServerApplyWebReverify(rc.slot, wasParticipant, keyBuf);
             return;
         }
+        /* The name is a player's own text, a guest's above all, and it goes
+         * to every client: it must pass the rules a name sent in a JOIN
+         * passes.  An account may hold a name with the -unverified suffix; a
+         * guest may not.  A refused name is dropped, and the stamp then
+         * leaves the slot the name it joined under. */
+        {
+            char validated[PACKET_MAX_PLAYER_NAME];
+            PlayerNameValidationError nameErr = PLAYER_NAME_OK;
+            bool nameOk = isLoggedIn
+                ? playerNameValidateForVerified(nameBuf, validated,
+                                                sizeof(validated), &nameErr)
+                : playerNameValidate(nameBuf, validated, sizeof(validated),
+                                     &nameErr);
+            if (nameOk) {
+                snprintf(nameBuf, sizeof(nameBuf), "%s", validated);
+            } else {
+                if (nameBuf[0] != '\0') {
+                    WB_LOG_WARN(WB_LOG_CAT_NET,
+                                "[WBN] Player %d web join code name refused "
+                                "(reason %d); the slot keeps its name",
+                                (int)rc.slot, (int)nameErr);
+                }
+                nameBuf[0] = '\0';
+            }
+        }
         c->wbnWebIdentityCached = true;
+        c->wbnWebRetries = 0;
         c->wbnWebIsLoggedIn = isLoggedIn;
         snprintf(c->wbnWebName, PACKET_MAX_PLAYER_NAME, "%s", nameBuf);
         c->wbnWebCountry[0] = countryBuf[0];
@@ -998,6 +1033,7 @@ void udpServerClearWebIdentity(int idx) {
     c->wbnWebCodeDead = false;
     c->wbnWebKeyless = false;
     c->wbnWebNextVerifyTick = 0;
+    c->wbnWebRetries = 0;
 }
 
 void transportUdpServerDueWebReverifyForTest(BYTE slot) {

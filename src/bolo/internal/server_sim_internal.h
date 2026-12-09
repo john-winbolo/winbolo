@@ -413,7 +413,7 @@ struct ServerSim {
                                     * startup only (-noguests / the host setting);
                                     * reported to WinBolo.net, which enforces it when
                                     * it issues join codes. Not a lobby setting. */
-    bool     ranked;              /* LST_RANKED — server enforces bots-off and
+    bool     ranked;               /* LST_RANKED — server enforces bots-off and
                                     * rejects gameType=Open while true. Toggle-on
                                     * also removes existing bots from teams. */
     bool     firstJoinerBecomesHost; /* dedicated-server promotion mode. Set

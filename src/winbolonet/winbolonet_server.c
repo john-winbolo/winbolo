@@ -910,6 +910,26 @@ static cJSON *winbolonetBuildVerifyJoinCodeBody(const char *joinCode) {
 *                 (>= WINBOLONET_KEY_LEN)
 * errorMsg      - Filled on refusal (>= 256)
 *********************************************************/
+/* Copies a UTF-8 name into out (outSize bytes with the NUL). A name too long
+ * to fit is cut at the end of its last whole character, never inside one: a
+ * guest name may be 32 characters, which can be more bytes than a player
+ * name holds. */
+static void copyNameWholeChars(char *out, const char *in, size_t outSize) {
+  size_t len = strlen(in);
+
+  if (len >= outSize) {
+    len = outSize - 1;
+    /* in[len] is the first byte left out. While it continues a character,
+     * that character is cut, so step back to its lead byte and leave the
+     * whole character out. */
+    while (len > 0 && ((unsigned char)in[len] & 0xC0) == 0x80) {
+      len--;
+    }
+  }
+  memcpy(out, in, len);
+  out[len] = '\0';
+}
+
 static bool applyVerifyJoinCodeResponse(int status, cJSON *resp,
                                         char *playerNameOut,
                                         bool *isLoggedInOut,
@@ -940,8 +960,8 @@ static bool applyVerifyJoinCodeResponse(int status, cJSON *resp,
         *isLoggedInOut = cJSON_IsTrue(liObj) ? TRUE : FALSE;
       }
       if (playerNameOut && nameObj && cJSON_IsString(nameObj)) {
-        strncpy(playerNameOut, nameObj->valuestring, PACKET_MAX_PLAYER_NAME - 1);
-        playerNameOut[PACKET_MAX_PLAYER_NAME - 1] = '\0';
+        copyNameWholeChars(playerNameOut, nameObj->valuestring,
+                           PACKET_MAX_PLAYER_NAME);
       }
       if (countryOut && ccObj && cJSON_IsString(ccObj)) {
         strncpy(countryOut, ccObj->valuestring, 2);

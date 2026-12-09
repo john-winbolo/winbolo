@@ -1058,6 +1058,8 @@ int run_reauth_web_code_after_slot_reuse_discarded(void);
 int run_reauth_web_code_guest_stamped(void);
 int run_reauth_web_code_key_stored_and_left(void);
 int run_reauth_web_guest_name_taken_suffixed(void);
+int run_reauth_web_guest_refused_name_keeps_join_name(void);
+int run_reauth_web_first_verify_failure_retries_soon(void);
 int run_reauth_web_account_renames_unverified_holder(void);
 int run_reauth_web_account_beside_verified_keyless(void);
 int run_reauth_web_code_clears_claim(void);

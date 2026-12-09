@@ -864,10 +864,10 @@ bool gameFrontWasmStart(const char *cmdLine, keyItems *keys,
      * mints again, and asks again under the same guest name. */
     bool mintedAsGuest = FALSE;
     for (;;) {
-    /* Mint the single-use join code from the game_key just before connecting.
+    /* Mint the join code from the game_key just before connecting.
      * A fresh code is minted on every (re)connect: a page refresh or relay
-     * failover re-runs this path and mints again, so a consumed code is never
-     * reused. The mint blocks here via ASYNCIFY; on failure we surface the
+     * failover re-runs this path and mints again, so a code from an earlier
+     * connection is never reused. The mint blocks here via ASYNCIFY; on failure we surface the
      * reason and bail into the error dialog rather than connecting anonymously. */
     char joinCode[128] = "";
     if (haveGameKey) {

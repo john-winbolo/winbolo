@@ -1215,6 +1215,111 @@ int run_reauth_web_guest_name_taken_suffixed(void) {
     return 0;
 }
 
+/* A guest name the game's own name rules refuse is not put on the slot: the
+ * slot keeps the name it joined under. The name is the guest's own text and
+ * goes to every client, so the server checks it itself. The rest of the
+ * stamp is as for any guest: the key is stored and there is no badge. */
+int run_reauth_web_guest_refused_name_keeps_join_name(void) {
+    ServerSim *sim = rrBareSim();
+    const BYTE web = 2;
+
+    UT_ASSERT(sim != NULL);
+    threadsWaitForMutex();
+    /* A leading '*' is reserved. */
+    if (rrBareWebVerify(sim, web, "web1234", /*loggedIn*/ false,
+                        "*Admin") != 0) {
+        threadsReleaseMutex();
+        rrBareEnd(sim);
+        return 1;
+    }
+    threadsReleaseMutex();
+
+    UT_ASSERT_MSG(strcmp(udpServer.clients[web].playerName, "web1234") == 0,
+                  "the guest is named '%s', expected the join name 'web1234'",
+                  udpServer.clients[web].playerName);
+    UT_ASSERT_MSG(udpServer.clients[web].wbnWebIdentityCached == true,
+                  "a refused name left the code's identity uncached");
+    UT_ASSERT_MSG((rrBareFlags(sim, web) & PLAYER_FLAG_WBN_VERIFIED) == 0,
+                  "the guest carries the badge (flags 0x%02x)",
+                  (unsigned)rrBareFlags(sim, web));
+    UT_ASSERT_MSG(strcmp(wbnStubPlayerKey[web], RR_WEB_KEY) == 0,
+                  "the guest holds key '%s', expected '%s'",
+                  wbnStubPlayerKey[web], RR_WEB_KEY);
+    rrBareEnd(sim);
+    return 0;
+}
+
+/* The first verify of a web slot's code fails with something other than a
+ * 404. Nothing has named the slot yet, so it has no badge and no voice, and
+ * the next verify is due in WBN_WEB_RETRY_TICKS, not at the 10 minute
+ * keep-alive. After WBN_WEB_RETRY_LIMIT failures in a row the slot goes back
+ * to the keep-alive interval. A verify that succeeds is stamped as usual. */
+int run_reauth_web_first_verify_failure_retries_soon(void) {
+    ServerSim *sim = rrBareSim();
+    const BYTE web = 2;
+    int32_t wait;
+    int i;
+
+    UT_ASSERT(sim != NULL);
+    threadsWaitForMutex();
+    rrBareSeat(sim, web, "web1234", CLIENT_TYPE_WEB, false);
+    transportUdpServerHandleWbnReauth(sim, web, RR_JOIN_CODE);
+    for (i = 1; i <= WBN_WEB_RETRY_LIMIT + 1; i++) {
+        if (wbnStubJoinCodeQueueCalls != i) {
+            threadsReleaseMutex();
+            rrBareEnd(sim);
+            UT_FAIL("%d join-code verifies queued, expected %d",
+                    wbnStubJoinCodeQueueCalls, i);
+        }
+        wbnStubJoinCodeOk = FALSE;
+        udpServerApplyReauthResult(sim, wbnStubVerifyJobId, 503, "");
+        wait = (int32_t)(udpServer.clients[web].wbnWebNextVerifyTick -
+                         udpServer.tickCount);
+        if (udpServer.clients[web].wbnWebCodeDead) {
+            threadsReleaseMutex();
+            rrBareEnd(sim);
+            UT_FAIL("a 503 marked the code dead");
+        }
+        if (i <= WBN_WEB_RETRY_LIMIT && wait != WBN_WEB_RETRY_TICKS) {
+            threadsReleaseMutex();
+            rrBareEnd(sim);
+            UT_FAIL("after failure %d the next verify is due in %d ticks, "
+                    "expected %d", i, (int)wait, WBN_WEB_RETRY_TICKS);
+        }
+        if (i > WBN_WEB_RETRY_LIMIT && wait != WBN_WEB_REVERIFY_TICKS) {
+            threadsReleaseMutex();
+            rrBareEnd(sim);
+            UT_FAIL("after failure %d the next verify is due in %d ticks, "
+                    "expected the keep-alive's %d", i, (int)wait,
+                    WBN_WEB_REVERIFY_TICKS);
+        }
+        /* The retry falls due. */
+        transportUdpServerDueWebReverifyForTest(web);
+        udpServerWebKeepAlive(web);
+    }
+
+    /* The retry that is out now succeeds. */
+    wbnStubJoinCodeOk       = TRUE;
+    wbnStubJoinCodeLoggedIn = TRUE;
+    SDL_strlcpy(wbnStubJoinCodeName, RR_WEB_NAME, PACKET_MAX_PLAYER_NAME);
+    SDL_strlcpy(wbnStubJoinCodePlayerKey, RR_WEB_KEY, WINBOLONET_KEY_LEN);
+    udpServerApplyReauthResult(sim, wbnStubVerifyJobId, 200, "{}");
+    threadsReleaseMutex();
+
+    UT_ASSERT_MSG(strcmp(udpServer.clients[web].playerName, RR_WEB_NAME) == 0,
+                  "the slot is named '%s' after the retry succeeded, "
+                  "expected '%s'", udpServer.clients[web].playerName,
+                  RR_WEB_NAME);
+    UT_ASSERT_MSG((rrBareFlags(sim, web) & PLAYER_FLAG_WBN_VERIFIED) != 0,
+                  "the retry that succeeded gave no badge (flags 0x%02x)",
+                  (unsigned)rrBareFlags(sim, web));
+    UT_ASSERT_MSG(udpServer.clients[web].wbnWebRetries == 0,
+                  "the failure count was not cleared by a verify that "
+                  "succeeded");
+    rrBareEnd(sim);
+    return 0;
+}
+
 /* An account whose name an unverified slot holds claims it, as a verified
  * native joiner does: the holder is renamed off to -unverified and the web
  * slot takes the bare name. Before this the web stamp set the name without

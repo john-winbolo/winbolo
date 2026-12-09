@@ -2626,6 +2626,23 @@ it ever riding the JOIN wire — JOIN starts anonymous (empty
 snapshot tick. Both call sites are gated on
 `winbolonetIsRunning()` so non-WBN servers pay nothing.
 
+A web client is the exception to the re-auth half. It cannot mint a
+`player_key`; it presents the join code WinBolo.net gave it, once, in
+the `PACKET_WBN_REAUTH` that follows its first `PACKET_WBN_REKEY`.
+The server keeps that code and verifies it itself
+(`client/verify_join_code`, on the WinBolo.net worker): when the code
+arrives, every `WBN_WEB_REVERIFY_TICKS` (10 minutes) so the code does
+not expire, and after each session rotation. The first reply that
+succeeds gives the slot its name, country and, for an account, the
+verified flag; every reply that succeeds gives the slot's
+`player_key` for the current game. The rotation broadcast sends
+`PACKET_WBN_REKEY` to every connected web client, guest or account,
+so the page can keep its `/join/<key>` address current, and the web
+client does not re-auth on it. A reply of 404 ends the verifies for
+that connection; any other failure changes nothing on the slot and
+is tried again at the next interval. The code is in
+`src/server/udp/udp_server_wbn.c`.
+
 `PACKET_WBN_REKEY` sits alongside the existing wire-only
 exceptions (JOIN_ACCEPT, PONG):
 per-client reliability with no in-process audience. Routing through

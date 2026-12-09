@@ -72,6 +72,16 @@
  * ticks is 10 minutes @ 50 Hz. */
 #define WBN_WEB_REVERIFY_TICKS 30000
 
+/* How soon a web slot's join code is verified again after a verify failed
+ * and no verify has succeeded yet on the connection.  Until one succeeds the
+ * slot has no name from WinBolo.net, no verified flag and no voice, so it
+ * does not wait the 10 minutes above.  1500 ticks is 30 seconds @ 50 Hz.
+ * After WBN_WEB_RETRY_LIMIT such tries in a row the slot goes back to the
+ * 10 minute interval, so a code WinBolo.net keeps refusing is not sent
+ * twice a minute for the rest of the connection. */
+#define WBN_WEB_RETRY_TICKS 1500
+#define WBN_WEB_RETRY_LIMIT 4
+
 /* Standalone PACKET_CHANNEL frames a downloading client gets per tick while
  * snapshots are gated (no snapshot trailer to carry the bulk stream). One
  * frame carries ~5 segments under the datagram budget, so this clears a full

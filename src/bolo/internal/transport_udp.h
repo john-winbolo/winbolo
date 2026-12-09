@@ -638,6 +638,9 @@ typedef struct UdpServerClient {
                                                  * connection */
     uint32_t wbnWebNextVerifyTick;              /* tick the keep-alive verify
                                                  * is next due */
+    uint8_t  wbnWebRetries;                     /* verifies that failed in a
+                                                 * row before any succeeded;
+                                                 * see WBN_WEB_RETRY_LIMIT */
     /* Bit N set = this client has muted player N's voice. Only the voice
      * fan-out consults it; chat is never muted. Slots are recycled, so it is
      * cleared on disconnect. */
