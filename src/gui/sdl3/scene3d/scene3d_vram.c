@@ -262,17 +262,24 @@ static VramEntry *vramFind(const void *handle, bool *found) {
   }
 }
 
-/* Room for one more entry, with the table under half full of live and
- * removed entries together. False when it could not be made (the entry is
- * then not counted). */
-static bool vramRoom(void) {
-  if (s_slots != 0 && (s_used + s_marked + 1u) * 2u <= s_slots) return true;
-  /* Made again with the removed entries left out, at a size the live ones
-   * fill no more than a quarter of. */
+/* Whether the table has room for one more entry and stays under half full
+ * of live and removed entries together. The caller holds the lock. */
+static bool vramHasRoom(void) {
+  return s_slots != 0 && (s_used + s_marked + 1u) * 2u <= s_slots;
+}
+
+/* The size the table is made again at when it has no room: one the live
+ * entries fill no more than a quarter of. The caller holds the lock. */
+static uint32_t vramWantSlots(void) {
   uint32_t slots = VRAM_FIRST_SLOTS;
   while ((s_used + 1u) * 4u > slots) slots *= 2u;
-  VramEntry *table = calloc(slots, sizeof *table);
-  if (table == NULL) return false;
+  return slots;
+}
+
+/* Moves the live entries into table, a zeroed one of slots entries, leaving
+ * the removed ones out, and hands back the old table for the caller to free
+ * once it has let go of the lock. The caller holds the lock. */
+static VramEntry *vramRehash(VramEntry *table, uint32_t slots) {
   VramEntry *old = s_table;
   uint32_t oldSlots = s_slots;
   s_table = table;
@@ -284,8 +291,7 @@ static bool vramRoom(void) {
       *vramFind(old[i].handle, &found) = old[i];
     }
   }
-  free(old);
-  return true;
+  return old;
 }
 
 static void vramTake(const VramEntry *e) {
@@ -297,8 +303,37 @@ static void vramTake(const VramEntry *e) {
 void scene3dVramAdd(const void *handle, Scene3dVramKind kind, uint64_t bytes) {
   if (handle == NULL || handle == VRAM_GONE) return;
   if ((int)kind < 0 || kind >= SCENE3D_VRAM_KINDS) kind = SCENE3D_VRAM_OTHER;
+  /* A bigger table is allocated with the lock let go, and the lock taken
+   * again to see whether it is still needed: another thread may have grown
+   * the table, or added entries enough that this one is now too small. A
+   * table that is not used is freed after the lock is let go. */
+  VramEntry *spare = NULL;
+  uint32_t spareSlots = 0;
+  VramEntry *old = NULL;
+  bool room;
   SDL_LockSpinlock(&s_lock);
-  if (vramRoom()) {
+  for (;;) {
+    room = vramHasRoom();
+    if (room) break;
+    uint32_t want = vramWantSlots();
+    if (spare != NULL && spareSlots >= want) {
+      old = vramRehash(spare, spareSlots);
+      spare = NULL;
+      room = true;
+      break;
+    }
+    SDL_UnlockSpinlock(&s_lock);
+    free(spare);
+    spare = calloc(want, sizeof *spare);
+    spareSlots = want;
+    SDL_LockSpinlock(&s_lock);
+    if (spare == NULL) {
+      /* The entry goes uncounted, unless another thread made room. */
+      room = vramHasRoom();
+      break;
+    }
+  }
+  if (room) {
     bool found;
     VramEntry *e = vramFind(handle, &found);
     if (found) {
@@ -319,6 +354,8 @@ void scene3dVramAdd(const void *handle, Scene3dVramKind kind, uint64_t bytes) {
     }
   }
   SDL_UnlockSpinlock(&s_lock);
+  free(spare);
+  free(old);
 }
 
 void scene3dVramRemove(const void *handle) {
@@ -356,12 +393,14 @@ void scene3dVramMark(void) {
 }
 
 void scene3dVramClear(void) {
+  VramEntry *old;
   SDL_LockSpinlock(&s_lock);
-  free(s_table);
+  old = s_table;
   s_table = NULL;
   s_slots = s_used = s_marked = 0;
   memset(&s_figures, 0, sizeof s_figures);
   SDL_UnlockSpinlock(&s_lock);
+  free(old);
 }
 
 const char *scene3dVramKindName(Scene3dVramKind kind) {
