@@ -177,6 +177,52 @@ local function purge_removed(world)
   end
 end
 
+-- MOVED PILLS.  A pill can be picked up and put down again where this bot
+-- cannot see it.  The record here then still holds the square it was lifted
+-- from, and every goal goes on planning around a pill that is not there.  The
+-- bot is not told where the pill went, so the record is dropped: the pill is
+-- then one the bot has not seen, which is what every goal already copes with
+-- at the start of a game, and it gets a record again when the bot or an ally
+-- next sees it.
+--
+-- The tick is kept so an ally's older report of the old square is not taken
+-- up again (sync_ally_world).
+local function forget_pill(world, id, tick, why)
+  pill_unindex(world, id)
+  world.pills[id] = nil
+  world._pill_left_tick = world._pill_left_tick or {}
+  world._pill_left_tick[id] = tick
+end
+
+-- Drop every pill record whose square the bot can see this think and which
+-- the engine did not list.  The engine lists every pill on the map inside the
+-- view (pillsGetBrainPillsInRect), so a pill missing from a square in view is
+-- not on that square.  This catches a pill lifted while the bot was looking
+-- elsewhere, for which no event ever reached it.
+--
+-- Only the tank's own view is used, and one column and one row less than the
+-- engine scans, so this can only ever claim to see less than the engine does:
+-- a pill on the edge is kept, never dropped by mistake.  The views round the
+-- team's pills are left out for the same reason.  A carried pill holds no
+-- square and is left alone.  With no view in the info (an older engine, a
+-- test) nothing is dropped.
+local function forget_pills_missing_from_view(world, info, tick)
+  if info.dead then return end
+  local l, t = info.view_left, info.view_top
+  local w, h = info.view_width, info.view_height
+  if not (l and t and w and h) or w < 1 or h < 1 then return end
+  local r, b = l + w - 1, t + h - 1
+  if l < 0 or t < 0 or r > 255 or b > 255 then return end
+  for id, p in pairs(world.pills) do
+    if p._obj_tick ~= tick
+       and not (p.in_tank or p.carrier or p._synth_carry)
+       and p.mx >= l and p.mx <= r and p.my >= t and p.my <= b then
+      forget_pill(world, id, tick, string.format(
+        "not on (%d,%d), which is in view", p.mx, p.my))
+    end
+  end
+end
+
 -- Fold allies' advertised carried-pill ids (comms `carry=` field) into the
 -- pill table as allied/in-tank entries. In-tank pills are dropped by the C
 -- per-tick pill scan (pillsGetBrainPillsInRect requires inTank==FALSE) and the
@@ -436,8 +482,11 @@ function M.update(world, info, tick)
       -- is always deployed here, so it lands at its current tile and any stale
       -- (e.g. just-uncarried) entry elsewhere is pulled.
       pill_reindex(world, obj.idnum, p)
+      -- Listed by the engine this think; see forget_pills_missing_from_view.
+      p._obj_tick = tick
     end
   end
+  forget_pills_missing_from_view(world, info, tick)
 
   -- Fold the engine's per-tick nearby-base STOCK into the RIGHT base record.
   -- info.base is the single closest neutral/allied base within BASE_STATUS_RANGE,
@@ -491,12 +540,21 @@ function M.process_events(world, info, state)
       -- data: [pillIndex, x, y, owner, pillFlags, armour] — six fields (see
       -- input_packet.h). d[5] is the flags byte (pillbox.h): inTank is bit
       -- 0x10, and bit 0x20 says the square in d[2]/d[3] is where the pill is
-      -- now rather than the last one we were given. d[6] is the armour, in a
-      -- byte of its own.
+      -- now rather than the last one we were given. Bit 0x40 says the pill is
+      -- on the map and has left that square, with where it went withheld.
+      -- d[6] is the armour, in a byte of its own.
       local idx = d[1]
       -- A pill that is off the map gets no record here; M.update drops any
       -- record it still has.
       if idx and not id_on_map(world._pills_on_map, idx) then idx = nil end
+      -- A pill that has left the square sent with it gets no record either,
+      -- and loses the one it has: the square is the only one this event
+      -- carries, and taking it as a sighting would put the pill back where it
+      -- no longer is. See forget_pill.
+      if idx and bit.band(d[5] or 0, 0x40) ~= 0 then
+        forget_pill(world, idx, tick, "reported as having left its square")
+        idx = nil
+      end
       if idx then
         local flags      = d[5] or 0
         local new_health = d[6] or 0
@@ -705,6 +763,7 @@ function M.reset(world)
   world.pill_at = {}
   world.base_at = {}
   world._pill_ikey = {}
+  world._pill_left_tick = nil
 end
 
 -- Lookup: return the pill entry at (mx, my) with health > 0, or nil.
@@ -958,6 +1017,11 @@ function M.sync_ally_world(world, recs, now, my_pn)
           -- guard a newer KW tick ("neutral/deployed") silently UN-carried our own
           -- pill, so our carry= broadcast dropped it and the whole team lost track
           -- of a pill we were still holding. Never let KW override own-carried.
+        elseif not intank and world._pill_left_tick
+               and r.tick <= (world._pill_left_tick[r.id] or -1) then
+          -- We dropped this pill's record because it was no longer on its
+          -- square (forget_pill). A report of it on the map from that tick or
+          -- before is the ally's memory of the same old square.
         elseif p == nil then
           -- Use the ally's shared health (KW now carries it). Fallback to a
           -- class guess only if an older record somehow lacks it.
