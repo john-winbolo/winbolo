@@ -10321,6 +10321,14 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   -- TAKE_COVER_CALM_LEVELS: the calm branch's own margin and need (see
   -- M.take_cover_calm_gate). Knob off = danger_margin vs MIN_DANGER_MARGIN.
   local calm = M.take_cover_calm_gate(state, info, here, best, danger_margin)
+  -- TAKE_COVER_NEED_SAFER_PICK: a pick that is NOT safer than where we stand
+  -- is not cover. Without this the haul / panic_no_build floor (cost 10) and
+  -- the bad_ground bid (60 - margin, so MORE than 60 when margin < 0) both
+  -- sent the tank to a worse tile. The scan ranks by safety - travel, and the
+  -- sticky pick may hold a tile up to HOLD_RELEASE_MARGIN worse than the scan
+  -- best, so `best` can be worse than `here`. Standing on the pick (holding)
+  -- keeps the old hold rules.
+  local no_gain = C.TAKE_COVER_NEED_SAFER_PICK and (not holding) and margin <= 0
 
   -- ── Triggers: they set the COST, never whether the row exists ──────
   local haul = haul_flee_eval(state, info, tmx, tmy, world)
@@ -10346,7 +10354,16 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   local bad_ground = bad_pill or bad_score
 
   local trig, cost, cost_str
-  if haul_fires then
+  if no_gain then
+    trig = "no_gain"
+    cost = nil
+    cost_str = string.format(
+      "REJECT no_gain: pick safety{%.1f} <= here{%.1f} (margin %.1f <= 0);"
+      .. " moving there is not cover (TAKE_COVER_NEED_SAFER_PICK)."
+      .. " Triggers ignored: haul %s, panic_no_build %s, bad_ground %s",
+      best.safety or 0, here.safety or 0, margin,
+      tostring(haul_fires), tostring(panic_no_build), tostring(bad_ground))
+  elseif haul_fires then
     trig = "haul"
     cost = C.TAKE_COVER_HAUL_FLOOR or 10
     cost_str = string.format(
@@ -10524,7 +10541,7 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
         "TAKE_COVER_REJECT t=%d reason=%s here=%.1f best=%.1f margin=%.1f min_margin=%.0f"
         .. " danger=%.1f comfort=%.1f min_danger=%.0f"
         .. " -- no_safer_tile now means \"danger margin %.1f < MIN\"",
-        now, (trig == "released") and "released" or "no_safer_tile",
+        now, (trig == "released" or trig == "no_gain") and trig or "no_safer_tile",
         here.safety or 0, best.safety or 0, margin, C.TAKE_COVER_MIN_MARGIN or 8,
         danger_margin, comfort_margin,
         C.TAKE_COVER_MIN_DANGER_MARGIN or C.TAKE_COVER_MIN_MARGIN or 8,
@@ -10578,12 +10595,14 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   if not cost then
     return {
       cost = TAKE_COVER_REJECT_COST,
-      _reject = (trig == "released") and "released" or "no_safer_tile",
+      _reject = (trig == "released" or trig == "no_gain") and trig or "no_safer_tile",
       goal = goal, desc = desc, cands = rows,
     }
   end
   return { cost = cost, goal = goal, desc = desc, cands = rows }
 end
+-- Test hook (test_take_cover_need_safer_pick.lua): pool 14 on its own.
+M._eval_take_cover = eval_take_cover
 
 -- =========================================================================
 -- "KILL ME" — handing a stack off a builder-less tank

@@ -193,6 +193,17 @@ M.QUICK_REPAIR_LIVE_ENTRY = true  -- 2026-12-08
 -- he rebuilt the pill at 4479 while that shell was still over the tile, and
 -- died. Off (MAST, KEEL) = the entry tick, as before.
 M.QUICK_REPAIR_SHELL_TILE_EXIT = true  -- 2026-12-08
+-- TAKE_COVER_NEED_SAFER_PICK (2026-12-09, bug fix, HELM): take_cover bids
+-- only when its pick is safer than where the tank stands (margin > 0). The
+-- haul / panic_no_build floor (cost 10) and the bad_ground bid (60 - margin)
+-- did not look at the margin, so they sent the tank to a WORSE tile.
+-- Before: lenovo_watch_oil 20261208_222708 bot1 t=89847 (brain tick, 29:57):
+-- at (126,125) beside enemy pill #9 (125,125), panic_no_build bid 10 for the
+-- sticky pick (125,124): safety -8.4 vs here -8.1 (margin -0.4), also
+-- beside #9. It beat flee_to_base (95.0), and the bot flipped take_cover /
+-- flee / refuel without reaching a safe place. Standing on the pick keeps
+-- the old hold rules. Off (MAST, KEEL) = the old bids. No new numbers.
+M.TAKE_COVER_NEED_SAFER_PICK = true  -- 2026-12-09
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -10291,6 +10302,8 @@ M.PRESETS = {
     QUICK_REPAIR_LIVE_ENTRY = false,
     -- 2026-12-08: the entry tick (QUICK_REPAIR_SHELL_TILE_EXIT comment).
     QUICK_REPAIR_SHELL_TILE_EXIT = false,
+    -- 2026-12-09: the old take_cover bids (TAKE_COVER_NEED_SAFER_PICK comment).
+    TAKE_COVER_NEED_SAFER_PICK = false,
     -- 2026-12-08 (Andrew): Manhattan repair-dead distance
     -- (REPAIR_DEAD_COST_EUCLID comment).
     REPAIR_DEAD_COST_EUCLID = false,
@@ -11668,6 +11681,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
   -- (QUICK_REPAIR_SHELL_TILE_EXIT comment).
   QUICK_REPAIR_SHELL_TILE_EXIT      = false,
+  -- Added after 2.2.1 (2026-12-09): 2.2.1 bid the take_cover floor for a
+  -- pick that was not safer (TAKE_COVER_NEED_SAFER_PICK comment).
+  TAKE_COVER_NEED_SAFER_PICK        = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 priced a dead pill's
   -- repair on Manhattan distance (REPAIR_DEAD_COST_EUCLID comment).
   REPAIR_DEAD_COST_EUCLID           = false,
