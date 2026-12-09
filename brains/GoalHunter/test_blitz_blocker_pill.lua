@@ -1014,6 +1014,36 @@ do
   g9._bbk.phase = "build"
   BB.on_commit(g9, { player_number = 0 }, 1000)
   check("on_commit: build kept", g9._bbk.phase == "build")
+  -- Round 4 finding 3: a start whose order is out is a build, not cancelled.
+  g9._bbk = { phase = "start" }
+  BB.on_commit(g9, { player_number = 0 }, 1000)
+  check("on_commit: start not sent -> cancelled", g9._bbk.phase == "cancel")
+  local s10, g10, i10 = setup_take()
+  g10._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 998, sent_tick = 999, pid = PID }
+  BB.on_commit(g10, i10, 1000)
+  check("on_commit: start with sent_tick kept", g10._bbk.phase == "start", g10._bbk.phase)
+  g10._blitz_committed = true
+  i10.man_status = C.LGM_MOVING
+  BB.pre_decide(s10, new_world(), i10, 1001)
+  check("  pre_decide after GO turns it to build", g10._bbk.phase == "build", g10._bbk.phase)
+end
+
+print("7b. GO hold timeout keeps a start whose order is out (round 4 finding 3)")
+do
+  local t0 = C.BLITZ_BLOCKER_TIMEOUT_TICKS
+  C.BLITZ_BLOCKER_TIMEOUT_TICKS = 100
+  local state, goal, info = setup_take()
+  local world = new_world()
+  goal._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 999, sent_tick = 1099, pid = PID }
+  check("held at first GO (own start)", BB.go_hold(state, world, info, goal, PMX, PMY, 1000) == true)
+  check("timeout at +100 releases GO", BB.go_hold(state, world, info, goal, PMX, PMY, 1100) == false)
+  check("  sent start not cancelled", goal._bbk.phase == "start", goal._bbk.phase)
+  local s2, g2, i2 = setup_take()
+  g2._bbk = { pn = 0, mx = 103, my = 104, phase = "start", start_tick = 999, pid = PID, man = 1 }
+  BB.go_hold(s2, world, i2, g2, PMX, PMY, 1000)
+  BB.go_hold(s2, world, i2, g2, PMX, PMY, 1100)
+  check("  unsent start at timeout: cancelled", g2._bbk.phase == "cancel", g2._bbk.phase)
+  C.BLITZ_BLOCKER_TIMEOUT_TICKS = t0
 end
 
 print("5b. option A: the man leaves while our tank still drives in")
@@ -1362,10 +1392,19 @@ do
   local p = { id = 9, mx = 103, my = 104, owner = "friendly", health = 15 }
   world.pills[9] = p
   world.pill_at[K] = { { id = 9, pill = p } }
+  check("build: marked off_spot (round 4 finding 11)", goal._bbk.off_spot == true)
+  check("build: off_spot does not hold GO", BB.go_hold(state, world, info, goal, PMX, PMY, 1001) == false)
   BB.pre_decide(state, world, info, 1010)
   check("build: built in plan_position", goal._bbk.phase == "built", goal._bbk.phase)
-  check("build: our cover", goal._bbk_cover == true)
-  check("built: own square", BB.own_square_key(goal) == K)
+  check("build: NOT our cover at the new standoff", goal._bbk_cover == nil)
+  check("built off_spot: not our own square", BB.own_square_key(goal) == nil)
+  check("built off_spot: quick repair still ours", BB.own_built_square(goal, 103, 104) == true)
+  goal.substate = "approach"
+  goal._blitz_committed = nil
+  BB.update(state, world, info, goal, PMX, PMY, 1011)
+  check("built off_spot: M.update drops it (fresh plan possible)",
+        goal._bbk == nil or goal._bbk.mx ~= 103 or goal._bbk.my ~= 104,
+        goal._bbk and goal._bbk.phase)
   -- start with the order out: kept, turns to build once the man is out.
   local s2, g2, i2 = setup_take()
   g2._bbk = { pn = 0, mx = 103, my = 104, phase = "start", sent_tick = 999, pid = PID }
@@ -1548,6 +1587,43 @@ do
     end
     C.BLITZ_BLOCKER_SPOT_NO_MOVE = k0
   end
+end
+
+print("20. bbk rx: receive tick, age limit, cleared on init / clear / death / leave (round 4 finding 12)")
+do
+  local W = require("world")
+  _G.EVENT_TANK_KILLED = _G.EVENT_TANK_KILLED or 6
+  _G.EVENT_PLAYER_LEAVE = _G.EVENT_PLAYER_LEAVE or 8
+  local state, goal, info = setup_take()
+  comms.process_message(1, "/info bbk 5 96 103 b", 1000, state)
+  check("fresh: read", BB.rx_get(1, 1000) == "5 96 103 b")
+  check("no now: read (old callers)", BB.rx_get(1) == "5 96 103 b")
+  check("at the age limit: read", BB.rx_get(1, 1000 + BB.RX_MAX_AGE) == "5 96 103 b")
+  check("older than two heartbeats: ignored", BB.rx_get(1, 1001 + BB.RX_MAX_AGE) == nil)
+  check("from a later tick (new round): ignored", BB.rx_get(1, 10) == nil)
+  check("ally_square_key: fresh", BB.ally_square_key(1, PID, 1100) == 103 * 256 + 96)
+  check("ally_square_key: old", BB.ally_square_key(1, PID, 2000) == nil)
+  check("ally_built_square: fresh", BB.ally_built_square(goal, info, 96, 103, 1100) == true)
+  check("ally_built_square: old", BB.ally_built_square(goal, info, 96, 103, 2000) == false)
+  check("go_hold: old entry does not hold", BB.go_hold(state, new_world(), info, goal, PMX, PMY, 2000) == false)
+  AS.clear(1)
+  check("ally_state.clear clears it", BB.rx_get(1) == nil)
+  comms.process_message(1, "/info bbk 5 96 103 b", 1000, state)
+  AS.init()
+  check("ally_state.init clears it", BB.rx_get(1) == nil)
+  comms.process_message(1, "/info bbk 5 96 103 b", 1000, state)
+  comms.process_message(2, "/info bbk 5 97 103 p", 1000, state)
+  state.tick = 1001
+  local ok, err = pcall(W.process_events, new_world(),
+    { events = { { type = EVENT_TANK_KILLED, data = { 255, 1, 0, 0 } } } }, state)
+  check("death event: no error", ok, err)
+  check("ally death clears its entry", BB.rx_get(1) == nil)
+  check("  other ally kept", BB.rx_get(2) == "5 97 103 p")
+  ok, err = pcall(W.process_events, new_world(),
+    { events = { { type = EVENT_PLAYER_LEAVE, data = { 2 } } } }, state)
+  check("leave event: no error", ok, err)
+  check("ally leave clears its entry", BB.rx_get(2) == nil)
+  BB.rx_clear()
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

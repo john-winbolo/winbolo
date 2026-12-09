@@ -171,5 +171,17 @@ do
   C.BLITZ_SPOT_SCAN_REPOSITION = true
 end
 
+print("reset_blitz_state clears the pending / fallback / arbitration fields (round 4 finding 19)")
+do
+  local SQ = require("squad")
+  local st = { _blitz_offer_fallback = { pid = 2 }, _blitz_spot_pending = { pid = 2, cmdr = 4, since = 100 },
+               _blitz_arb_pending = { [3] = 100 }, _bsr_tick = 100 }
+  SQ.reset_blitz_state(st)
+  check("_blitz_offer_fallback cleared", st._blitz_offer_fallback == nil)
+  check("_blitz_spot_pending cleared", st._blitz_spot_pending == nil)
+  check("_blitz_arb_pending cleared", st._blitz_arb_pending == nil)
+  check("_bsr_tick cleared", st._bsr_tick == nil)
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end

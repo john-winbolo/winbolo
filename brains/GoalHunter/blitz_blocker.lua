@@ -403,13 +403,39 @@ end
 -- slot.extra key it does not carry, bbk included, so the commander read
 -- h.bbk = nil and never held GO for a soldier's blocker. Same store as
 -- pt2_claim's "/info pch".
+-- Review round 4 (finding 12): each entry keeps its receive tick. A reader
+-- with `now` ignores an entry older than RX_MAX_AGE (or from a later tick:
+-- a new round restarts the clock). A live payload is resent every 300
+-- ticks (M.tx heartbeat), so 650 = two beats + margin, the same keep as
+-- ally_state HS_KEEP_TICKS pblk/bwl. rx_clear runs with ally_state.init /
+-- ally_state.clear and on an ally's death or leave (world.lua).
+local RX_MAX_AGE = 650
 local rx = {}
-function M.rx(pn, payload)
+local rx_t = {}
+function M.rx(pn, payload, tick)
   if pn == nil then return end
   if payload == "" then payload = nil end
   rx[pn] = payload
+  rx_t[pn] = payload and tick or nil
 end
-function M.rx_get(pn) return pn ~= nil and rx[pn] or nil end
+local function rx_live(pn, now)
+  local p = rx[pn]
+  if p == nil or now == nil then return p end
+  local t = rx_t[pn]
+  if t and (now - t > RX_MAX_AGE or now < t) then return nil end
+  return p
+end
+function M.rx_get(pn, now) return pn ~= nil and rx_live(pn, now) or nil end
+-- pn = nil clears every entry.
+function M.rx_clear(pn)
+  if pn == nil then
+    for k in pairs(rx) do rx[k] = nil end
+    for k in pairs(rx_t) do rx_t[k] = nil end
+  else
+    rx[pn], rx_t[pn] = nil, nil
+  end
+end
+M.RX_MAX_AGE = RX_MAX_AGE   -- unit tests
 
 -- The other members of our take, with what our view knows of them.
 -- Commander: soldiers answering us. Soldier: our commander plus the other
@@ -436,7 +462,7 @@ function M.members(state, info, now, pid, pmx, pmy)
       local member = (pn == cmdr) or (h.role == "s" and tonumber(h.cmdr or "") == cmdr
                                       and h.sqst ~= "nego")
       if not is_dead and on_take and member then
-        local m = { pn = pn, bd = tonumber(h.bd or ""), bbk = rx[pn], cmdr = (pn == cmdr) or nil }
+        local m = { pn = pn, bd = tonumber(h.bd or ""), bbk = rx_live(pn, now), cmdr = (pn == cmdr) or nil }
         local sfx, sfy = squad.parse_bes(h.bes, pmx, pmy)
         if sfx then
           m.spot_fx, m.spot_fy = sfx, sfy
@@ -560,7 +586,7 @@ function M.follow_build(state, world, info, goal, now)
   if not (bk and bk.phase == "build" and bk.mx) then return false end
   if built_on(world, bk.mx, bk.my) then
     bk.phase = "built"
-    if not goal._blitz_committed then goal._bbk_cover = true end
+    if not goal._blitz_committed and not bk.off_spot then goal._bbk_cover = true end
     -- C.BLITZ_BLOCKER_QUICK_REPAIR: our man built it, so its quick repair
     -- is ours (own_built_square). Kept on the goal, not the record, so a
     -- replan (on_replan clears _bbk) does not lose it.
@@ -624,6 +650,15 @@ function M.update(state, world, info, goal, pmx, pmy, now)
   end
 
   local bk = goal._bbk
+  if bk and bk.phase == "built" and bk.off_spot then
+    -- Review round 4 (finding 11): built for the old standoff (kept over a
+    -- replan). Not our cover here; drop it so a fresh blocker can be
+    -- planned, the same as on_replan does with a built record.
+    log(state, bk, now, "cancel", "off_spot_built")
+    goal._bbk = nil
+    goal._bbk_cover = nil
+    bk = nil
+  end
   if bk and (bk.phase == "built" or bk.phase == "cancel") then
     if bk.phase == "built" and not built_on(world, bk.mx, bk.my) then
       bk.phase = "cancel"
@@ -1056,10 +1091,13 @@ end
 -- attack.lua, at every GO commit (commit_fire and the early GO en route):
 -- a blocker whose order has not gone out (plan, start) is cancelled.
 -- Review round 3: the early GO en route skipped this; one helper for both.
+-- Review round 4 (finding 3): a start whose order went out (sent_tick) is
+-- a build: the man reads as in the tank for 1-2 ticks after the order, but
+-- the pill goes up anyway. It is kept, and pre_decide turns it to build.
 function M.on_commit(goal, info, now)
   local bk = goal._bbk
   if bk and bk.phase ~= "build" and bk.phase ~= "built" and bk.phase ~= "cancel"
-     and bk.phase ~= "none" then
+     and bk.phase ~= "none" and not (bk.phase == "start" and bk.sent_tick) then
     bk.phase = "cancel"
     print2(string.format("BLITZ_BLOCKER t=%d pn=%s sq=(%s,%s) cancel why=go_commit",
       now, tostring(info.player_number), tostring(bk.mx or "-"), tostring(bk.my or "-")))
@@ -1085,6 +1123,12 @@ end
 function M.on_replan(goal, now)
   local bk = goal._bbk
   if bk and bk.mx and (bk.phase == "build" or (bk.phase == "start" and bk.sent_tick)) then
+    -- Review round 4 (finding 11): the square was picked for the OLD
+    -- standoff, so it is not our cover at the new one. off_spot: it does
+    -- not set goal._bbk_cover when built, does not hold GO, and once built
+    -- M.update drops it so a fresh blocker can be planned.
+    bk.off_spot = true
+    goal._bbk_cover = nil
     log({ _bbk_pn = bk.pn }, bk, now or 0, "wait", "replan keep " .. bk.phase)
     goal._bbk_ally_key = nil
     return
@@ -1144,12 +1188,13 @@ end
 -- C.BLITZ_BLOCKER_QUICK_REPAIR: true when an ally's bbk broadcast names
 -- (mx, my) as its blocker on this take's target, being built ("b") or
 -- built ("d"). That ally's man built it, so the quick repair is its own.
-function M.ally_built_square(goal, info, mx, my)
+function M.ally_built_square(goal, info, mx, my, now)
   local tid = goal and goal.target_id
   if not tid then return false end
   local me = info and info.player_number
-  for pn, pay in pairs(rx) do
-    if pn ~= me then
+  for pn in pairs(rx) do
+    local pay = rx_live(pn, now)
+    if pn ~= me and pay then
       local pid, bmx, bmy, st = M.parse(pay)
       if pid == tid and bmx == mx and bmy == my and (st == "b" or st == "d") then
         return true
@@ -1164,8 +1209,8 @@ end
 -- (arena smoke4_C t=3064): the commander rejected the soldier's spot every
 -- tick for the soldier's own pending blocker, which by design sits on the
 -- soldier's centre line (its aim is a corner off the square).
-function M.ally_square_key(pn, pid)
-  local bpid, mx, my, st = M.parse(rx[pn])
+function M.ally_square_key(pn, pid, now)
+  local bpid, mx, my, st = M.parse(rx_live(pn, now))
   if bpid and bpid == pid and st ~= "c" then return my * 256 + mx end
   return nil
 end
@@ -1197,7 +1242,7 @@ function M.go_hold(state, world, info, goal, pmx, pmy, now)
     bk.phase = "cancel"
     log(state, bk, now, "cancel", string.format("no_time need=%d left=%d", (bk.man or 0) + build, left))
   end
-  if bk and bk.mx and (bk.phase == "start" or bk.phase == "build") then
+  if bk and bk.mx and (bk.phase == "start" or bk.phase == "build") and not bk.off_spot then
     holders[#holders + 1] = "self"
   elseif bk and bk.mx and bk.phase == "plan" then
     local man = bk.man or (info.tankx and M.man_ticks(info.tankx / 256.0, info.tanky / 256.0, bk.mx, bk.my)) or 0
@@ -1232,7 +1277,12 @@ function M.go_hold(state, world, info, goal, pmx, pmy, now)
   end
   if now - goal._bbk_hold_since >= timeout then
     goal._bbk_hold_over = true
-    if bk and bk.phase ~= "build" and bk.phase ~= "built" then bk.phase = "cancel" end
+    -- Review round 4 (finding 3): a start with sent_tick is a build (the
+    -- order is out), so it is not cancelled.
+    if bk and bk.phase ~= "build" and bk.phase ~= "built"
+       and not (bk.phase == "start" and bk.sent_tick) then
+      bk.phase = "cancel"
+    end
     log(state, bk, now, "timeout", string.format("held=%d %s", now - goal._bbk_hold_since,
       table.concat(holders, ",")))
     return false

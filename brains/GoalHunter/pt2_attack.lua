@@ -697,22 +697,26 @@ end
 local function sfb_run(a, inp, res)
   local ev = inp._pt2_ev
   local r2, L = ev.sfb(inp, res, a.now)
-  local function f2(v) return v and string.format("%.0f", v) or "-" end
-  local src = "-"
-  if L.std_cx then
-    local okp, path = pcall(cpf.dijkstra_trace_path_by_kind, cpf.KIND_NORMAL, math.floor(L.std_cx),
-                            math.floor(L.std_cy), 2048)
-    if okp and type(path) == "table" and path[1] then
-      src = string.format("(%d,%d)->(%d,%d)n=%d", path[1], path[2], path[#path - 1], path[#path], #path / 2)
+  -- Review round 4 (finding 4): the line and its path trace only when
+  -- print2 writes (a path trace per finish() cost CPU for nothing).
+  if _G._PRINT2_ENABLED then
+    local function f2(v) return v and string.format("%.0f", v) or "-" end
+    local src = "-"
+    if L.std_cx then
+      local okp, path = pcall(cpf.dijkstra_trace_path_by_kind, cpf.KIND_NORMAL, math.floor(L.std_cx),
+                              math.floor(L.std_cy), 2048)
+      if okp and type(path) == "table" and path[1] then
+        src = string.format("(%d,%d)->(%d,%d)n=%d", path[1], path[2], path[#path - 1], path[#path], #path / 2)
+      end
     end
+    print2(string.format(
+      "PT2_SFB t=%s p=%s A=(%d,%d) std=(%s,so=(%.2f,%.2f)) tb=%s tank_sq=(%d,%d) carried=%d"
+      .. " tried=[%s] pick=%s blocker=%s why=%s src=%s",
+      tostring(a.now), tostring(a.info and a.info.player_number), inp.A.mx, inp.A.my, f2(L.std_deg),
+      L.std_cx or -1, L.std_cy or -1, f2(L.tb), math.floor((inp.tank_wx or 0) / 256),
+      math.floor((inp.tank_wy or 0) / 256), inp.sfb_carried or 0, table.concat(L.tried, " "),
+      f2(L.pick), L.blk and string.format("(%d,%d)", L.blk.mx, L.blk.my) or "none", tostring(L.why), src))
   end
-  print2(string.format(
-    "PT2_SFB t=%s p=%s A=(%d,%d) std=(%s,so=(%.2f,%.2f)) tb=%s tank_sq=(%d,%d) carried=%d"
-    .. " tried=[%s] pick=%s blocker=%s why=%s src=%s",
-    tostring(a.now), tostring(a.info and a.info.player_number), inp.A.mx, inp.A.my, f2(L.std_deg),
-    L.std_cx or -1, L.std_cy or -1, f2(L.tb), math.floor((inp.tank_wx or 0) / 256),
-    math.floor((inp.tank_wy or 0) / 256), inp.sfb_carried or 0, table.concat(L.tried, " "),
-    f2(L.pick), L.blk and string.format("(%d,%d)", L.blk.mx, L.blk.my) or "none", tostring(L.why), src))
   -- PT2_SFB_PATH (log only, with PT2_RANK_DUMP on): the Dijkstra path from
   -- the tank to the standoff square and to the same ring's square at the
   -- tank's bearing, each square as x,y:cumulative cost:A's danger there

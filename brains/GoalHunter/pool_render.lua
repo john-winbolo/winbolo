@@ -632,7 +632,7 @@ local function get_formula_inner(e)
       _danger_term = _danger_term .. string.format(" * unsafe_rej{x%g %dt left}",
         e._unsafe_rej_mult, e._unsafe_rej_left or 0)
       _d_danger = _d_danger .. string.format("; unsafe_rej: we gave up a blitz on this pill as unsafe — x%g (BLITZ_UNSAFE_PENALTY_MULT) for %dt more (BLITZ_UNSAFE_PENALTY_TICKS=%d)",
-        e._unsafe_rej_mult, e._unsafe_rej_left or 0, C.BLITZ_UNSAFE_PENALTY_TICKS or 2000)
+        e._unsafe_rej_mult, e._unsafe_rej_left or 0, C.BLITZ_UNSAFE_PENALTY_TICKS or 1000)
     end
     local _atk_tank_term = e._atk_tank_pen and string.format(" + atk_tank{%d}", e._atk_tank_pen) or ""
     local _d_atk_tank = e._atk_tank_pen
@@ -3157,6 +3157,8 @@ M.C_NAMES = {
   "BLITZ_SPOT_SCAN_REPOSITION",    -- 2026-12-08 Andrew
   "HUMAN_DECOY_REPICK_SELF_GATE",  -- 2026-12-08 Andrew
   "HUMAN_DECOY_REPICK_SELF_RANGE", -- 2026-12-08 Andrew
+  "HUMAN_DECOY_MIN_TILES",        -- 2026-12-08 Andrew
+  "SQUAD_BLITZ_CLASH_TILES",      -- 2026-12-08 Andrew
   "BLITZ_REJECT_NO_SAFE_SPOT",     -- 2026-12-08 Andrew
   "BLITZ_REJECT_ENEMY_TANK_RANGE", -- 2026-12-08 Andrew
   "BLITZ_SPOT_RECHECK",            -- 2026-12-08 Andrew
@@ -3260,6 +3262,7 @@ M.C_NAMES = {
   "BLAST_TERRAIN_SQUARE_HIT",
   "LGM_PACE_WITH_PILLS",
   "LGM_PACE_ONLY_CHASING",
+  "LGM_PACE_CHASE_MARGIN_WU",   -- 2026-12-08 proposed
   "CAPTURE_FULL_SPEED",
   "CAPTURE_PICKUP_FIRST",
   "CAPTURE_PICKUP_TILES",

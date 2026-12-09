@@ -242,7 +242,7 @@ function M.process_message(sender, text, tick, state)
     -- Stored in blitz_blocker, not slot.info: the ally's next /info extra
     -- (merge_info) would evict it (arena fix 2026-12-08).
     local pl = text:match("^/info bbk (.+)$")
-    if state then require("blitz_blocker").rx(sender, pl or "") end
+    if state then require("blitz_blocker").rx(sender, pl or "", tick) end
     print2(string.format("BLITZ_RX bbk from p%s payload=%s t=%d", tostring(sender), tostring(pl), tick))
     return
   end

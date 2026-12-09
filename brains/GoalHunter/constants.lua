@@ -3285,9 +3285,9 @@ M.BLITZ_SPOT_EXACT_ORIGIN       = true
 -- BLITZ_ARB_PENDING (commander). false = offer the quick spot at once.
 -- MAST and KEEL false.
 M.BLITZ_SPOT_WAIT_FOR_SCAN      = true
--- Longest wait for the scan, in ticks (Andrew Dec 8 2026: 0.3 s). A normal
--- full scan takes 6 ticks (72 angles, 12 per tick).
-M.BLITZ_SPOT_PENDING_MAX_TICKS  = 30
+-- Longest wait for the scan, in brain ticks (20 ms each). A normal full
+-- scan takes 6 ticks (72 angles, 12 per tick).
+M.BLITZ_SPOT_PENDING_MAX_TICKS  = 30   -- Andrew Dec 8 2026: 0.6 s = 30 brain ticks
 -- Blitz soldier moves to its scan spot (Andrew Dec 8 2026, same g06 case).
 -- true => a soldier that offered and committed the quick pick_standoff spot
 -- keeps driving the full scan; when the scan finishes with a different spot
@@ -3626,6 +3626,13 @@ M.LGM_PACE_WITH_PILLS = true
 -- false => the old pacing decision. Log effect: steer_why reads lgm_pacing
 -- on fewer ticks. PRESETS.mast and PRESETS.keel = false.
 M.LGM_PACE_ONLY_CHASING = true
+-- Review round 4 (finding 14): once the chase cap is on, it stays on until
+-- the tank-man gap is this many world units (256 = 1 tile) below the
+-- smallest gap seen on the walk back. 0 = the cap ends on the first tick
+-- the gap is below it (as before): a tank faster than the man then sped
+-- up again at once and he trailed. Only read with LGM_PACE_ONLY_CHASING
+-- (false in MAST and KEEL). PENDING Andrew's yes on the value.
+M.LGM_PACE_CHASE_MARGIN_WU = 128   -- 0.5 tile; proposed, not approved
 -- 2026-12-08 (Andrew): capture trips run at full speed. true => a
 -- capture_pill or capture_base goal is never paced for the builder
 -- (steering.lgm_pace_cap), not even while he walks back and the gap grows,
@@ -9684,7 +9691,7 @@ M.BLITZ_STANDOFF_SAFETY_LOS     = true
 --     (BLITZ_SOLDIER_LEAVE_UNSAFE; the pill is held off for PP_BLACKLIST_TICKS).
 -- Log line BLITZ_SPOT_RECHECK.  false = as before.  MAST and KEEL false.
 M.BLITZ_SPOT_RECHECK        = true
-M.BLITZ_SPOT_RECHECK_TICKS  = 50   -- Andrew Dec 8 2026: 50 (0.5 s)
+M.BLITZ_SPOT_RECHECK_TICKS  = 25   -- Andrew Dec 8 2026: 0.5 s = 25 brain ticks
 -- Soldiers test their own standoff too (Andrew Dec 8 2026): the blitz spot
 -- pick (negotiation, the quick pick_standoff spot, the scan reposition)
 -- skips unsafe spots; no safe spot => the soldier leaves the blitz
@@ -9700,7 +9707,7 @@ M.BLITZ_SOLDIER_SPOT_SAFETY = true
 -- MAST and KEEL false.
 M.BLITZ_UNSAFE_PENALTY       = true
 M.BLITZ_UNSAFE_PENALTY_MULT  = 2      -- Andrew Dec 8 2026: 2x for 20 s
-M.BLITZ_UNSAFE_PENALTY_TICKS = 2000   -- Andrew Dec 8 2026: 2x for 20 s
+M.BLITZ_UNSAFE_PENALTY_TICKS = 1000   -- Andrew Dec 8 2026: 20 s = 1000 brain ticks
 -- 2026-10-14 (Andrew, PR #510 review item 3): THE STANDOFF IS NEVER ON AN
 -- ALLY.  Every standoff pick (pill takes: pick_standoff, the blitz spot pick,
 -- plan_position; tank attacks: evaluate_tank_standoff), decoy or not:
@@ -10316,6 +10323,9 @@ M.PRESETS = {
     BLITZ_SOLDIER_SPOT_SAFETY = false,
     BLITZ_STANDOFF_SAFETY_LOS = false,
     BLITZ_UNSAFE_PENALTY = false,
+    -- 2026-12-08: blitz standoffs stay 2 tiles apart, as before the 1.5
+    -- change (SQUAD_BLITZ_CLASH_TILES comment).
+    SQUAD_BLITZ_CLASH_TILES = 2,
     -- 2026-12-08 (Andrew): the pill drop planned at every ring point
     -- (PT2_STANDOFF_FIRST_BLOCKER comment).
     PT2_STANDOFF_FIRST_BLOCKER = false,

@@ -75,12 +75,12 @@ end
 
 print("1. knobs")
 check("BLITZ_SPOT_RECHECK default true", C.BLITZ_SPOT_RECHECK == true)
-check("BLITZ_SPOT_RECHECK_TICKS = 50", C.BLITZ_SPOT_RECHECK_TICKS == 50)
+check("BLITZ_SPOT_RECHECK_TICKS = 25 (0.5 s)", C.BLITZ_SPOT_RECHECK_TICKS == 25)
 check("BLITZ_SOLDIER_SPOT_SAFETY default true", C.BLITZ_SOLDIER_SPOT_SAFETY == true)
 check("BLITZ_STANDOFF_SAFETY_LOS default true", C.BLITZ_STANDOFF_SAFETY_LOS == true)
 check("BLITZ_UNSAFE_PENALTY default true", C.BLITZ_UNSAFE_PENALTY == true)
 check("BLITZ_UNSAFE_PENALTY_MULT = 2", C.BLITZ_UNSAFE_PENALTY_MULT == 2)
-check("BLITZ_UNSAFE_PENALTY_TICKS = 2000", C.BLITZ_UNSAFE_PENALTY_TICKS == 2000)
+check("BLITZ_UNSAFE_PENALTY_TICKS = 1000 (20 s)", C.BLITZ_UNSAFE_PENALTY_TICKS == 1000)
 for _, p in ipairs({ "mast", "keel" }) do
   for _, k in ipairs({ "BLITZ_SPOT_RECHECK", "BLITZ_SOLDIER_SPOT_SAFETY",
                        "BLITZ_STANDOFF_SAFETY_LOS", "BLITZ_UNSAFE_PENALTY" }) do
@@ -178,14 +178,35 @@ do
   local st = { tick = 4460, perc = { enemy_tanks = {} } }
   local g = cmdr_goal(); st.goal = g
   check("safe spot -> keep", A.blitz_spot_recheck(st, w, info_at(120, 113), g, 4460) == "keep")
-  -- interval: next check only 50 ticks later
+  -- interval: next check only 25 ticks (0.5 s) later
   st.perc.enemy_tanks = { tank(3, 143, 115) }
   check("10 ticks later -> not checked", A.blitz_spot_recheck(st, w, info_at(120, 113), g, 4470) == "none")
-  check("49 ticks later -> not checked", A.blitz_spot_recheck(st, w, info_at(120, 113), g, 4509) == "none")
-  local r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 4510)
-  check("50 ticks later, tank #3 within 8 on enemy ground -> repick", r == "repick", r)
+  check("24 ticks later -> not checked", A.blitz_spot_recheck(st, w, info_at(120, 113), g, 4484) == "none")
+  local r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 4485)
+  check("25 ticks later, tank #3 within 8 on enemy ground -> repick", r == "repick", r)
   check("  back to plan_position, safe-only flag set",
         g.substate == "plan_position" and g._bsr_safe_only == true, g.substate)
+  -- Round 4 finding 9: a PPT take in blitz_wait (walls built) keeps its spot;
+  -- in approach it re-picks; a ping-suicide take never re-picks.
+  do
+    local gp = cmdr_goal(); gp._is_ppt = true; gp.substate = "blitz_wait"
+    local sp = { tick = 4600, perc = { enemy_tanks = { tank(3, 143, 115) } }, goal = gp }
+    check("PPT blitz_wait, unsafe -> keep (walls)",
+          A.blitz_spot_recheck(sp, w, info_at(120, 113), gp, 4600) == "keep"
+          and gp.substate == "blitz_wait" and gp._bsr_safe_only == nil, gp.substate)
+    gp = cmdr_goal(); gp._is_ppt = true
+    sp = { tick = 4600, perc = { enemy_tanks = { tank(3, 143, 115) } }, goal = gp }
+    check("PPT approach, unsafe -> repick",
+          A.blitz_spot_recheck(sp, w, info_at(120, 113), gp, 4600) == "repick")
+    gp = cmdr_goal(); gp.substate = "blitz_wait"
+    sp = { tick = 4600, perc = { enemy_tanks = { tank(3, 143, 115) } }, goal = gp }
+    check("non-PPT blitz_wait, unsafe -> repick (as before)",
+          A.blitz_spot_recheck(sp, w, info_at(120, 113), gp, 4600) == "repick")
+    gp = cmdr_goal(); gp._ping_suicide = true
+    sp = { tick = 4600, perc = { enemy_tanks = { tank(3, 143, 115) } }, goal = gp }
+    check("ping-suicide take, unsafe -> keep",
+          A.blitz_spot_recheck(sp, w, info_at(120, 113), gp, 4600) == "keep")
+  end
   -- after GO / knob off / not a blitz: nothing
   local g2 = cmdr_goal(); g2._blitz_committed = true
   st._bsr_tick = nil
@@ -232,9 +253,27 @@ do
         g.standoff_mx == 121 and g.standoff_my == 113 and st._last_attack_clear == nil,
         tostring(g.standoff_mx) .. "," .. tostring(g.standoff_my))
   check("  flag consumed", g._bsr_safe_only == nil)
+  -- Finding 2 (Fable round 4): the FIRST pick keeps only safe spots too.
   local _, _, g0 = run({ s(135, 113), s(121, 113) }, nil)
-  check("no flag: pick as before (135,113)", g0.standoff_mx == 135 and g0.standoff_my == 113,
-        tostring(g0.standoff_mx))
+  check("first pick, knobs on: safe (121,113), no re-plan needed",
+        g0.standoff_mx == 121 and g0.standoff_my == 113, tostring(g0.standoff_mx))
+  check("  next re-check keeps it", (function()
+          local st0 = { tick = 4600, perc = { enemy_tanks = { tank(3, 142, 113) } }, goal = g0 }
+          g0.substate = "approach"; g0.standoff_fx = 121.5; g0.standoff_fy = 113.5
+          return A.blitz_spot_recheck(st0, mk_world(), info_at(113, 128), g0, 4600) end)() == "keep")
+  C.BLITZ_REJECT_NO_SAFE_SPOT = false
+  local _, _, g0r = run({ s(135, 113), s(121, 113) }, nil)
+  check("first pick, only BLITZ_SPOT_RECHECK on: safe (121,113)", g0r.standoff_mx == 121, tostring(g0r.standoff_mx))
+  local _, _, _, st0n = run({ s(135, 113), s(136, 115) }, nil)
+  check("first pick, only BLITZ_SPOT_RECHECK on, none safe: given up",
+        st0n._last_attack_clear ~= nil and st0n._last_attack_clear.reason:find("no safe standoff") ~= nil,
+        st0n._last_attack_clear and st0n._last_attack_clear.reason)
+  C.BLITZ_SPOT_RECHECK = false
+  local _, _, g0x = run({ s(135, 113), s(121, 113) }, nil)
+  check("both knobs off: pick as before (135,113)", g0x.standoff_mx == 135 and g0x.standoff_my == 113,
+        tostring(g0x.standoff_mx))
+  C.BLITZ_SPOT_RECHECK = true
+  C.BLITZ_REJECT_NO_SAFE_SPOT = true
   -- all unsafe: give up, pill held, penalty marked
   C.BLITZ_REJECT_NO_SAFE_SPOT = false   -- the cancel comes from the re-check path itself
   local ok2, err2, g2, st2 = run({ s(135, 113), s(136, 115) }, true)
@@ -244,12 +283,12 @@ do
         st2._last_attack_clear ~= nil and st2._last_attack_clear.reason:find("spot turned unsafe") ~= nil,
         st2._last_attack_clear and st2._last_attack_clear.reason)
   check("  pill held off the pool", A.pp_blacklisted(st2, 2, 4511) == true)
-  check("  unsafe penalty marked to t+2000", st2._blitz_unsafe_pen and st2._blitz_unsafe_pen[2] == 4510 + 2000,
+  check("  unsafe penalty marked to t+1000", st2._blitz_unsafe_pen and st2._blitz_unsafe_pen[2] == 4510 + 1000,
         st2._blitz_unsafe_pen and st2._blitz_unsafe_pen[2])
   -- 56de264ed path marks the penalty too
   local _, _, _, st3 = run({ s(135, 113), s(136, 115) }, nil)
   check("first-pick reject (BLITZ_REJECT_NO_SAFE_SPOT) also marks the penalty",
-        st3._blitz_unsafe_pen and st3._blitz_unsafe_pen[2] == 4510 + 2000)
+        st3._blitz_unsafe_pen and st3._blitz_unsafe_pen[2] == 4510 + 1000)
   C.BLITZ_UNSAFE_PENALTY = false
   local _, _, _, st4 = run({ s(135, 113), s(136, 115) }, nil)
   check("penalty knob off: nothing marked", st4._blitz_unsafe_pen == nil)
@@ -285,7 +324,7 @@ do
         ns.squad_negotiate_cmdr == nil and ns.squad_blitz_engage_mx == nil, ns.squad_negotiate_cmdr)
   check("  pill held off (pool + call list) and penalty marked",
         A.pp_blacklisted(ns, 2, 24251) and ns._blitz_pill_reject[2] >= 24250 + (C.PP_BLACKLIST_TICKS or 500)
-        and ns._blitz_unsafe_pen[2] == 24250 + 2000)
+        and ns._blitz_unsafe_pen[2] == 24250 + 1000)
   C.BLITZ_SOLDIER_SPOT_SAFETY = false
   ns = nego_state()
   A.blitz_negotiate(ns, w, info_at(120, 113), 24250)
@@ -314,7 +353,7 @@ do
   check("turns unsafe, no safe scan spot -> leave", r == "leave", r)
   check("  accept dropped, goal cleared, pill held, penalty marked",
         st.squad_blitz_accepted == nil and st._last_attack_clear ~= nil
-        and A.pp_blacklisted(st, 2, 24301) and st._blitz_unsafe_pen[2] == 24300 + 2000,
+        and A.pp_blacklisted(st, 2, 24301) and st._blitz_unsafe_pen[2] == 24300 + 1000,
         st._last_attack_clear and st._last_attack_clear.reason)
   -- with a safe scan spot: re-commit there
   g, st = soldier()
@@ -333,17 +372,61 @@ do
   g, st = soldier(); st.squad_blitz_accepted = nil
   st.perc.enemy_tanks = { tank(3, 142, 113) }
   check("not committed -> no re-check", A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24300) == "none")
+
+  -- Round 4 finding 16: no scan (quick-spot soldier) -> wait for it; an old
+  -- scan (past its TTL) is not used; the scan's result is used once done.
+  local SCAN, calls = nil, 0
+  A.advance_pill_eval_chunk = function(state, _, _, _, _, pid)
+    calls = calls + 1
+    if SCAN and calls >= 3 then
+      state._pill_eval_cache = state._pill_eval_cache or {}
+      state._pill_eval_cache[pid] = { tick = state.tick, spots = SCAN }
+      return "done"
+    end
+    return "in_progress"
+  end
+  g, st = soldier()
+  st.perc.enemy_tanks = { tank(3, 142, 113) }
+  SCAN = { sspot(135, 113), sspot(121, 110) }
+  st.tick = 24300
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24300)
+  check("no scan -> wait (spot kept)", r == "wait" and st.squad_blitz_accepted == 4
+        and g.standoff_mx == 135 and st._last_attack_clear == nil, r)
+  st.tick = 24301
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24301)
+  check("next tick tested again, scan running -> wait", r == "wait", r)
+  st.tick = 24302
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24302)
+  check("scan done -> repick to its safe spot", r == "repick" and g.standoff_mx == 121, tostring(r) .. " " .. tostring(g.standoff_mx))
+  -- old scan: past the TTL, a new one runs (wait), not the old spots
+  calls = 0; SCAN = nil
+  g, st = soldier()
+  st.perc.enemy_tanks = { tank(3, 142, 113) }
+  st._pill_eval_cache = { [2] = { tick = 20000, spots = { sspot(121, 110) } } }
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24300)
+  check("scan past its TTL -> not used, wait", r == "wait" and g.standoff_mx == 135, r)
+  -- the scan never comes: leave after BLITZ_SPOT_PENDING_MAX_TICKS
+  local t = 24300 + (C.BLITZ_SPOT_PENDING_MAX_TICKS or 30)
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, t)
+  check("scan wait over -> leave", r == "leave" and st._last_attack_clear ~= nil, r)
+  -- blacklisted scan: leave at once
+  A.advance_pill_eval_chunk = function() return "blacklisted" end
+  g, st = soldier()
+  st.perc.enemy_tanks = { tank(3, 142, 113) }
+  r = A.blitz_spot_recheck(st, w, info_at(120, 113), g, 24300)
+  check("scan blacklisted -> leave", r == "leave", r)
+  A.advance_pill_eval_chunk = function() return "cached" end
 end
 
 print("8. pool-6 penalty (BLITZ_UNSAFE_PENALTY)")
 do
   local G = require("goals")
-  local st = { _blitz_unsafe_pen = { [2] = 4510 + 2000 } }
+  local st = { _blitz_unsafe_pen = { [2] = 4510 + 1000 } }
   local m, left = G.blitz_unsafe_pen(st, 2, 4600)
-  check("inside the window: x2, ticks left", m == 2 and left == 1910, tostring(m) .. "/" .. tostring(left))
+  check("inside the window: x2, ticks left", m == 2 and left == 910, tostring(m) .. "/" .. tostring(left))
   check("other pill: x1", (G.blitz_unsafe_pen(st, 7, 4600)) == 1.0)
-  m = G.blitz_unsafe_pen(st, 2, 6510)
-  check("after 2,000 ticks: x1 and dropped", m == 1.0 and st._blitz_unsafe_pen[2] == nil, m)
+  m = G.blitz_unsafe_pen(st, 2, 5510)
+  check("after 1,000 ticks (20 s): x1 and dropped", m == 1.0 and st._blitz_unsafe_pen[2] == nil, m)
   C.BLITZ_UNSAFE_PENALTY = false
   st._blitz_unsafe_pen[2] = 9999
   check("knob off: x1", (G.blitz_unsafe_pen(st, 2, 5000)) == 1.0)

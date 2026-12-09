@@ -367,21 +367,26 @@ function M.fired_shell_hits(state, now, ob, tmx, tmy)
   local SR = require("kill_lgm").SHELL_RULES
   -- The fire tick is the tick of the spawn or the one before it (the
   -- brain sees the shell after its first move, life = spawn life - 1).
-  for back = 0, 2 do
-    for _, rec in pairs(ring) do
+  -- Review round 4 (finding 20): one numeric pass over the ring (it was
+  -- three pairs() passes), the smallest `back` (0..2) wins as before. The
+  -- row's own gun range sets its spawn life, so the row cannot be found by
+  -- index alone. One gun-range default for the life and the walk.
+  local best, best_back = nil, 3
+  for i = 0, FIRE_POSE_TICKS - 1 do
+    local rec = ring[i]
+    if rec and rec.t and math.floor(rec.a) % 256 == ob.angle then
       local L0 = 1 + math.floor(SR.life * (rec.g or SR.sight_max) / 2) - SR.start_add
-      if rec.t == now - (L0 - ob.life) - back
-         and math.floor(rec.a) % 256 == ob.angle then
-        local path = cpf.simulate_shot_angle(rec.x, rec.y, rec.a, cpf.SHOT_TANK, rec.g or 0)
-        if not path then return nil end
-        for _, t in ipairs(path) do
-          if t.mx == tmx and t.my == tmy then return true end
-        end
-        return false
-      end
+      local back = now - (L0 - ob.life) - rec.t
+      if back >= 0 and back < best_back then best, best_back = rec, back end
     end
   end
-  return nil
+  if not best then return nil end
+  local path = cpf.simulate_shot_angle(best.x, best.y, best.a, cpf.SHOT_TANK, best.g or SR.sight_max)
+  if not path then return nil end
+  for _, t in ipairs(path) do
+    if t.mx == tmx and t.my == tmy then return true end
+  end
+  return false
 end
 
 -- A pill's next fire tick (tank_clear (b) below, and
@@ -682,7 +687,7 @@ function M.repair_blocker(state, world, info)
     end
     return rb
   end
-  local p = M.pick_blocker(world, info, state.goal)
+  local p = M.pick_blocker(world, info, state.goal, state.tick)
   if p then
     return { mx = p.mx, my = p.my, why = (p.health or 0) <= 0 and "dead" or "damaged" }
   end
@@ -1359,24 +1364,25 @@ end
 -- job 3 sent no repair while it went 15 -> 5). A pill on an ally's blitz
 -- blocker square of this take ("b" or "d" on bbk) is never ours to repair,
 -- so two men are never sent to it. Off (MAST, KEEL) = _in_use only.
-local function blocker_ok(p, goal, info)
+local function blocker_ok(p, goal, info, now)
   if not C.BLITZ_BLOCKER_QUICK_REPAIR or not goal then return p._in_use end
   local BBK = require("blitz_blocker")
   if BBK.own_built_square(goal, p.mx, p.my) then return true end
   if not p._in_use then return false end
-  return not BBK.ally_built_square(goal, info, p.mx, p.my)
+  return not BBK.ally_built_square(goal, info, p.mx, p.my, now)
 end
 
 -- The blocker to repair (see CHOICE OF BLOCKER), or nil. goal (optional):
--- the take, for C.BLITZ_BLOCKER_QUICK_REPAIR.
-function M.pick_blocker(world, info, goal)
+-- the take, for C.BLITZ_BLOCKER_QUICK_REPAIR. now (optional): ignores old
+-- ally bbk entries (blitz_blocker RX_MAX_AGE).
+function M.pick_blocker(world, info, goal, now)
   local maxhp = C.PILLS_MAX_HEALTH or 15
   local tx, ty = info.tankx / 256.0, info.tanky / 256.0
   local best, best_d, best_id
   for pid, p in pairs(world.pills or {}) do
     if (p.owner == "friendly" or p.owner == "allied")
        and not p.in_tank and not p.carrier and (p.health or 0) < maxhp
-       and blocker_ok(p, goal, info) then
+       and blocker_ok(p, goal, info, now) then
       local dx, dy = p.mx + 0.5 - tx, p.my + 0.5 - ty
       local d = dx * dx + dy * dy
       local better = false
@@ -1770,7 +1776,7 @@ function M.evaluate(state, world, info, now)
   if first then
     p, pid = M.pick_first_blocker(state, world, info)
   else
-    p, pid = M.pick_blocker(world, info, goal)
+    p, pid = M.pick_blocker(world, info, goal, state.tick)
   end
   if not p then state._qr_log_key = nil; return nil end
 

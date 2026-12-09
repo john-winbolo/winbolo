@@ -18229,7 +18229,8 @@ end
 -- take price, so step_eval_queue skips the double-take lookup. Our
 -- attack_pill target is always looked at (true).
 --   old (raw):  full x PT2_DOUBLE_TAKE_MULT >= best other cost -> false
---   PT2_DBL_CAN_WIN_FACTORS + POOL6_PICK_WITH_FACTORS: the same compare on
+--   PT2_DBL_CAN_WIN_FACTORS + POOL6_PICK_WITH_FACTORS (or a
+--   NEUTRAL_PILL_OWN_GROUND_FACTOR other than 1.0): the same compare on
 --   the factored costs the pool-6 pick (repick_pool6_with_factors) uses:
 --   this pill x M.pool6_pick_factors now, the other rows x the factor
 --   product the last pick cached (state._p6_pf), else computed now.
@@ -18242,7 +18243,12 @@ function M.gate_dbl_can_win(state, world, info, id, obj, now)
   if not prev or mine or (prev.cost or math.huge) >= 1e29 then return true end
   local full = prev.cost / ((prev._dbl and prev._dbl.mult) or 1)
   local mult = C.PT2_DOUBLE_TAKE_MULT or 0.6
-  if not (C.PT2_DBL_CAN_WIN_FACTORS and C.POOL6_PICK_WITH_FACTORS) then
+  -- Review round 4 (finding 17): the factored compare also runs when only
+  -- NEUTRAL_PILL_OWN_GROUND_FACTOR is active, as the pick does then
+  -- (M.pool6_pick_factors gives 1.0 for the factors the pick leaves out).
+  local pick_f = C.POOL6_PICK_WITH_FACTORS
+                 or (C.NEUTRAL_PILL_OWN_GROUND_FACTOR or 1.0) ~= 1.0
+  if not (C.PT2_DBL_CAN_WIN_FACTORS and pick_f) then
     local best = math.huge
     for _, ce in pairs(cc) do
       if ce._p == 6 and ce._id ~= id and not ce._reject and (ce.cost or math.huge) < best then
@@ -18374,15 +18380,19 @@ function M.repick_pool6_with_factors(state, info)
   local parts = BRAIN_DEBUG_MODE and {} or nil
   -- PT2_DBL_CAN_WIN_FACTORS: each row's factor product, by pill id, for the
   -- double-take gate in step_eval_queue (no second influence read there).
+  -- Review round 4 (finding 17): written for EVERY candidate (a row
+  -- rejected now can be back in the gate later) and rebuilt each pick, so
+  -- no row keeps a factor from an older phase. Cleared on death (init.lua).
   local pf_cache = state._p6_pf
-  if not pf_cache then pf_cache = {}; state._p6_pf = pf_cache end
+  if not pf_cache then pf_cache = {}; state._p6_pf = pf_cache
+  else for k in pairs(pf_cache) do pf_cache[k] = nil end end
   for _, cand in ipairs(pr.candidates) do
     local ce = cache["6:" .. cand.id]
     local raw = (ce and ce.cost) or cand.cost or math.huge
+    local pw, im, nm, inf = M.pool6_pick_factors(state, info, cand.mx, cand.my,
+                                                 cand.obj, phase_weights)
+    pf_cache[cand.id] = pw * im * nm
     if ce and not ce._reject and raw < 1e29 then
-      local pw, im, nm, inf = M.pool6_pick_factors(state, info, cand.mx, cand.my,
-                                                   cand.obj, phase_weights)
-      pf_cache[cand.id] = pw * im * nm
       local eff = raw
       if eff > 0 then eff = eff * pw * im * nm end
       if parts then
