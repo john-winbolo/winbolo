@@ -3514,6 +3514,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_shore_band_ground",             run_scene3d_shore_band_ground               },
     { "scene3d_world_clock_pause",             run_scene3d_world_clock_pause               },
     { "scene3d_world_clock_replay",            run_scene3d_world_clock_replay              },
+    { "scene3d_world_clock_wrap",              run_scene3d_world_clock_wrap                },
     { "scene3d_photo_kind",                    run_scene3d_photo_kind                      },
     { "scene3d_photo_pause",                   run_scene3d_photo_pause                     },
     { "scene3d_photo_limits",                  run_scene3d_photo_limits                    },

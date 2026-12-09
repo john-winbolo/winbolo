@@ -6010,6 +6010,7 @@ int run_scene3d_shore_band_ground(void);
  * replay's pace (test_scene3d_pause.c). */
 int run_scene3d_world_clock_pause(void);
 int run_scene3d_world_clock_replay(void);
+int run_scene3d_world_clock_wrap(void);
 /* The 3D view's photo mode: where it may be had, its pause, its camera and
  * limits, the camera put back, the pictures' names, the events it keeps
  * from the game and the still world (test_scene3d_photo.c). */

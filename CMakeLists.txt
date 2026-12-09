@@ -9311,6 +9311,7 @@ set(_unit_test_names
     scene3d_shore_band_ground
     scene3d_world_clock_pause
     scene3d_world_clock_replay
+    scene3d_world_clock_wrap
     scene3d_photo_kind
     scene3d_photo_pause
     scene3d_photo_limits
