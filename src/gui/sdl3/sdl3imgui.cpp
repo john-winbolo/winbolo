@@ -1548,6 +1548,10 @@ static bool overviewSuppressed(void) { return s_noOverview; }
  * layout as it does anywhere else: the full screen map itself stays
  * withheld. */
 static bool view3dIsApplied(void);
+#if !defined(WINBOLO_SCENE3D)
+/* Without the desktop's 3D view nothing here puts it up. */
+static bool view3dIsApplied(void) { return false; }
+#endif
 
 /* The overview is the one pop-out whose geometry is remembered, so every
  * place that opens it comes through here rather than calling popOutCreate
