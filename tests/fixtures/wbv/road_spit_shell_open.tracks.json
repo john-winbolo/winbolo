@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "wbn_key": "",
+  "round": 1,
+  "start_ms": 20,
+  "sample_ms": 1000,
+  "samples": 31,
+  "map": {
+    "bmap_b64": "Qk1BUEJPTE8BAQQBg3n/D2SIgf9aWlqJgf9aWlqIg/9aWlqJg/9aWlp0fAAFeYOEBwZ8eIr09Ad9eH2KAooFfYCH1wV+eH26BX6Ah9cFf3h9ugV/gIfXBYCAh9cFgYCH1wWBiIqEBoKAiMeFB4OGihXYQAT///8=",
+    "bounds": [116, 121, 137, 131]
+  },
+  "tanks": [
+    {"pid": 0, "xy_b64": "dHx1fHd8enx9fIB8gnyCfIJ8gn2CfYJ9gn2CfoJ+gn6CfoJ/gn+Bf4F/gX+BgIGAAAAAAAAAAAAAAHR8dHw="}
+  ],
+  "terrain": [],
+  "terrain_truncated": false
+}

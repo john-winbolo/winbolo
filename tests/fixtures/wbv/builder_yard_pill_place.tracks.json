@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "wbn_key": "",
+  "round": 1,
+  "start_ms": 20,
+  "sample_ms": 1000,
+  "samples": 7,
+  "map": {
+    "bmap_b64": "Qk1BUEJPTE8BAgABfn3/CGR8fv8AZHR+AAh9eImXhfeXBn54ifTkCX94iYciePeXBP///w==",
+    "bounds": [116, 125, 136, 127]
+  },
+  "tanks": [
+    {"pid": 0, "xy_b64": "dH51fnd+en59fn5+fn4="}
+  ],
+  "terrain": [],
+  "terrain_truncated": false
+}

@@ -3964,6 +3964,19 @@ static void lv_rosterTakePlayers(void) {
  * event line in place of the events panel. */
 static const LvDecodeObserver *s_observer = NULL;
 
+/* How playback of the open log ended (LV_PLAY_END_*, backend.h), and how
+ * many snapshots playback has read. Both start again at each load. */
+static int      s_playEnd       = LV_PLAY_END_NONE;
+static uint32_t s_snapshotsRead = 0;
+/* Whether the load's walk read the log through to its LOG_QUIT. */
+static bool     s_logEndsWithQuit = FALSE;
+
+int lv_screenPlayEnd(void) { return s_playEnd; }
+
+bool lv_screenLogEndsWithQuit(void) { return s_logEndsWithQuit; }
+
+uint32_t lv_screenSnapshotsRead(void) { return s_snapshotsRead; }
+
 void lv_screenSetObserver(const LvDecodeObserver *observer) {
   s_observer  = observer;
   s_eventScan = (observer != NULL) ? TRUE : FALSE;
@@ -5068,8 +5081,10 @@ void lv_screenProcessLog(unsigned short numEvents) {
            leave the report, and the closing of the log, to the playback
            that reaches this byte for real. */
         g_lv->isPlaying = FALSE;
+        s_playEnd = LV_PLAY_END_BAD;
         count = numEvents;
       } else {
+        s_playEnd = LV_PLAY_END_BAD;
         lv_windowStop(TRUE);
         count = numEvents;
       }
@@ -5167,6 +5182,7 @@ bool lv_screenLogTick() {
            switch on a byte it never read on every tick from now on. */
         if (lv_screenSpecIsLiveMode() == FALSE) {
           g_lv->isPlaying = FALSE;
+          s_playEnd = LV_PLAY_END_SHORT;
           lv_messageAdd(LV_EVK_GAME, networkStatus, MESSAGE_NETSERVER, STR_LV_END_OF_LOG, NULL);
           if (s_eventScan == FALSE && s_scanGathers == FALSE) {
             lv_finished();
@@ -5180,6 +5196,7 @@ bool lv_screenLogTick() {
       switch (code) {
       case LOG_QUIT:
         g_lv->isPlaying = FALSE;
+        s_playEnd = LV_PLAY_END_QUIT;
         lv_messageAdd(LV_EVK_GAME, networkStatus, MESSAGE_NETSERVER, STR_LV_END_OF_LOG, NULL);
         /* The text dump and the load read to the end without playback
            having got there, so the host is not told it finished. */
@@ -5195,6 +5212,7 @@ bool lv_screenLogTick() {
           lv_wtCountTick(g_lv->timeRunning, FALSE);
         }
         snapshotTick = TRUE;
+        s_snapshotsRead++;
         lv_processSnapshot();
         returnValue = TRUE;
         break;
@@ -6307,6 +6325,7 @@ static struct {
   BYTE       savedKey;
   uint64_t   ticks;
   bool       done;
+  bool       sawQuit;
   bool       wantStart;
   uint32_t   startMs;
   LvLoadWalk w;
@@ -6355,6 +6374,7 @@ static bool lv_walkLoadStep(size_t maxBytes) {
       case LOG_QUIT:
         s_walk.ticks++;
         s_walk.done = TRUE;
+        s_walk.sawQuit = TRUE;
         break;
       case LOG_SNAPSHOT: {
         int numRuns = 0;
@@ -6419,6 +6439,7 @@ static void lv_walkLoadEnd(void) {
                                                          : (uint32_t)totalMs;
   }
   s_gameStartMs = s_walk.startMs;
+  s_logEndsWithQuit = s_walk.sawQuit;
   if (s_walk.w.framed) {
     lv_presIndexByKey();
   }
@@ -6951,6 +6972,9 @@ static void lv_screenHoverBaseReset(void);
 /* Drop the previous log and everything that belongs to it. */
 static void lv_screenLoadPrepare(void) {
   s_loadActive = FALSE;
+  s_playEnd = LV_PLAY_END_NONE;
+  s_snapshotsRead = 0;
+  s_logEndsWithQuit = FALSE;
   /* The old recording's base hover, so its selection cannot come back. */
   lv_screenHoverBaseReset();
   lv_blocksDestroy();

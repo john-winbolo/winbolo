@@ -1,0 +1,7 @@
+sha256.c and sha256.h: SHA-256 as FIPS 180-4 describes it.
+
+Written for WinBolo and dedicated to the public domain. Anyone may use, copy,
+change and distribute these two files for any purpose, commercial or not,
+with or without this notice. They come with no warranty of any kind.
+
+Used by the wbvsummary tool (src/tools/wbvsummary) for a map's canon_hash.
