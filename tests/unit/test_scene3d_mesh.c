@@ -208,6 +208,55 @@ int run_scene3d_mesh_primitives(void) {
     return 0;
 }
 
+/* Room past what a mesh may hold is refused at once, leaving the mesh as it
+ * was, and a corner at no finite place still finds its edges. */
+int run_scene3d_mesh_limits(void) {
+    Scene3dMesh m;
+    scene3dMeshInit(&m);
+
+    UT_ASSERT(scene3dMeshReserve(&m, 10, 30));
+    UT_ASSERT(m.vertCap >= 10 && m.indexCap >= 30);
+    UT_ASSERT(!scene3dMeshReserve(&m, 0x80000001u, 0));
+    UT_ASSERT(!scene3dMeshReserve(&m, 0, 0x80000001u));
+    UT_ASSERT(!scene3dMeshReserve(&m, 0xFFFFFFFFu, 0));
+    UT_ASSERT(!scene3dMeshReserve(&m, 0, 0xFFFFFFFFu));
+    UT_ASSERT(m.vertCap >= 10 && m.vertCap < 0x80000000u);
+    {
+        /* Counts near the most, as a mesh that has grown far would have. */
+        uint32_t verts = m.vertCount, indices = m.indexCount;
+        m.vertCount = 0x7FFFFFFFu;
+        UT_ASSERT(!scene3dMeshReserve(&m, 2, 0));
+        m.vertCount = 0xFFFFFFF0u;
+        UT_ASSERT(!scene3dMeshReserve(&m, 0x20u, 0));
+        m.vertCount = verts;
+        m.indexCount = 0xFFFFFFF0u;
+        UT_ASSERT(!scene3dMeshReserve(&m, 0, 0x20u));
+        m.indexCount = indices;
+    }
+
+    /* One triangle with a corner at infinity and one not a number: three
+     * open edges, each corner at a place of its own. */
+    {
+        static const float kCorner[3][3] = {
+            { 0.0f, 0.0f, 0.0f }, { INFINITY, 0.0f, 0.0f }, { NAN, 0.0f, 0.0f }
+        };
+        int i;
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dMeshReserve(&m, 3, 3));
+        memset(m.verts, 0, 3 * sizeof(m.verts[0]));
+        for (i = 0; i < 3; i++) {
+            memcpy(m.verts[i].pos, kCorner[i], sizeof(kCorner[i]));
+            m.indices[i] = (uint32_t)i;
+        }
+        m.vertCount = 3;
+        m.indexCount = 3;
+        UT_ASSERT(scene3dMeshOpenEdges(&m, 0) == 3);
+    }
+
+    scene3dMeshFree(&m);
+    return 0;
+}
+
 int run_scene3d_models(void) {
     static const uint8_t team[4] = { 40, 90, 200, 255 };
     Scene3dMesh m;

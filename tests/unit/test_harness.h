@@ -5901,6 +5901,7 @@ const char *ut_messages_last_bottom(void);
  * hand-made map memory builds, the camera rig and its picking, and where the
  * entity lists put things. */
 int run_scene3d_mesh_primitives(void);
+int run_scene3d_mesh_limits(void);
 int run_scene3d_models(void);
 /* A model written as a glTF binary file (test_scene3d_gltf.c). */
 int run_scene3d_gltf_write(void);

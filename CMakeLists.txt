@@ -9229,6 +9229,7 @@ set(_unit_test_names
     workshop_use_local
     # The 3D view's files with no GPU in them.
     scene3d_mesh_primitives
+    scene3d_mesh_limits
     scene3d_models
     scene3d_gltf_write
     scene3d_gltf_read_round_trip

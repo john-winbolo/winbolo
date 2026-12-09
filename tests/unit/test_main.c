@@ -3432,6 +3432,7 @@ static const UnitTestEntry s_tests[] = {
     { "workshop_use_local_rel_path",             run_workshop_use_local_rel_path             },
     { "workshop_use_local",                      run_workshop_use_local                      },
     { "scene3d_mesh_primitives",               run_scene3d_mesh_primitives                 },
+    { "scene3d_mesh_limits",                   run_scene3d_mesh_limits                     },
     { "scene3d_models",                        run_scene3d_models                          },
     { "scene3d_gltf_write",                    run_scene3d_gltf_write                      },
     { "scene3d_gltf_read_round_trip",          run_scene3d_gltf_read_round_trip            },
