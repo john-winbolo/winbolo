@@ -9594,7 +9594,7 @@ M.BLITZ_STANDOFF_SAFETY_LOS     = true
 --     (BLITZ_SOLDIER_LEAVE_UNSAFE; the pill is held off for PP_BLACKLIST_TICKS).
 -- Log line BLITZ_SPOT_RECHECK.  false = as before.  MAST and KEEL false.
 M.BLITZ_SPOT_RECHECK        = true
-M.BLITZ_SPOT_RECHECK_TICKS  = 50   -- proposed 50 (0.5 s), pending Andrew's yes
+M.BLITZ_SPOT_RECHECK_TICKS  = 50   -- Andrew Dec 8 2026: 50 (0.5 s)
 -- Soldiers test their own standoff too (Andrew Dec 8 2026): the blitz spot
 -- pick (negotiation, the quick pick_standoff spot, the scan reposition)
 -- skips unsafe spots; no safe spot => the soldier leaves the blitz

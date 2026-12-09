@@ -361,5 +361,90 @@ do
   check("no penalty: no term", f:find("unsafe_rej", 1, true) == nil, f)
 end
 
+print("9. moved spot is tested too (PPT pull, shield adopt, approach_skip)")
+do
+  -- Commander PPT take on pill #2 (128,113): sweep spot on the 7.4 circle
+  -- (135.9,113.5), the pull moves it to the 7.0 circle (135.5,113.5).  Both
+  -- are on enemy ground (x >= 130).  Enemy tank #4 at (127,113), centre
+  -- 127.5: 8.4 tiles from the sweep spot (safe), 8.0 from the pulled one
+  -- (C: unsafe).
+  local function ppt_goal(cmdr)
+    local g = cmdr_goal()
+    g._is_ppt = true
+    if not cmdr then g._blitz_cmdr = nil end
+    return g
+  end
+  local w = mk_world()
+  local pill = w.pills[2]
+  local lines = {}
+  local p2mt = getmetatable(require("print2"))
+  local old_call = p2mt.__call
+  p2mt.__call = function(_, s) lines[#lines + 1] = s end
+  _G._PRINT2_ENABLED = true
+
+  local st = { tick = 5000, perc = { enemy_tanks = { tank(4, 127, 113) } } }
+  local g = ppt_goal(true)
+  local moved = A.ppt_pull_standoff(st, w, g, pill, 128, 113, 7.0)
+  check("commander: pulled spot unsafe -> pull dropped", moved == false, moved)
+  check("  original spot kept (135.9,113.5) tile (135,113)",
+        math.abs(g.standoff_fx - 135.9) < 1e-9 and g.standoff_fy == 113.5
+        and g.standoff_mx == 135 and g.standoff_my == 113, g.standoff_fx)
+  local ln = lines[#lines] or ""
+  check("  log BLITZ_PPT_PULL_UNSAFE with orig, moved and parts",
+        ln:find("BLITZ_PPT_PULL_UNSAFE", 1, true) and ln:find("orig=(135.90,113.50)", 1, true)
+        and ln:find("moved=(135.50,113.50)", 1, true) and ln:find("C+B infl 5", 1, true)
+        and ln:find("tank=4/8.00", 1, true) and ln:find("-> keep orig", 1, true), ln)
+
+  st = { tick = 5001, perc = { enemy_tanks = {} } }
+  g = ppt_goal(true)
+  local n0 = #lines
+  moved = A.ppt_pull_standoff(st, w, g, pill, 128, 113, 7.0)
+  check("commander: pulled spot safe -> pull kept (135.5,113.5)",
+        moved == true and math.abs(g.standoff_fx - 135.5) < 1e-9 and g.standoff_mx == 135, g.standoff_fx)
+  check("  no unsafe log", #lines == n0, #lines)
+
+  C.BLITZ_REJECT_NO_SAFE_SPOT = false
+  st = { tick = 5002, perc = { enemy_tanks = { tank(4, 127, 113) } } }
+  g = ppt_goal(true)
+  moved = A.ppt_pull_standoff(st, w, g, pill, 128, 113, 7.0)
+  check("commander knob off: pull kept untested",
+        moved == true and math.abs(g.standoff_fx - 135.5) < 1e-9, g.standoff_fx)
+  C.BLITZ_REJECT_NO_SAFE_SPOT = true
+
+  -- Not a blitz, or after GO: pull as before.
+  g = ppt_goal(true); g._blitz = nil
+  check("not a blitz: pull kept", A.ppt_pull_standoff(st, w, g, pill, 128, 113, 7.0) == true)
+  g = ppt_goal(true); g._blitz_committed = true
+  check("after GO: pull kept", A.ppt_pull_standoff(st, w, g, pill, 128, 113, 7.0) == true)
+
+  -- Soldier: gated by BLITZ_SOLDIER_SPOT_SAFETY.
+  g = ppt_goal(false)
+  check("soldier: pulled spot unsafe -> pull dropped",
+        A.ppt_pull_standoff(st, w, g, pill, 128, 113, 7.0) == false
+        and math.abs(g.standoff_fx - 135.9) < 1e-9, g.standoff_fx)
+  check("  log role=s", (lines[#lines] or ""):find("role=s", 1, true) ~= nil, lines[#lines])
+  C.BLITZ_SOLDIER_SPOT_SAFETY = false
+  g = ppt_goal(false)
+  check("soldier knob off: pull kept untested",
+        A.ppt_pull_standoff(st, w, g, pill, 128, 113, 7.0) == true
+        and math.abs(g.standoff_fx - 135.5) < 1e-9, g.standoff_fx)
+  C.BLITZ_SOLDIER_SPOT_SAFETY = true
+
+  -- The shared test, as the shield adopt and approach_skip call it.
+  g = cmdr_goal()
+  check("shield_adopt: unsafe winner -> drop",
+        A.blitz_moved_spot_unsafe(st, w, g, "BLITZ_MOVED_SPOT_UNSAFE", "shield_adopt",
+                                  135.9, 113.5, 135.5, 113.5) == true)
+  check("  log BLITZ_MOVED_SPOT_UNSAFE src=shield_adopt",
+        (lines[#lines] or ""):find("BLITZ_MOVED_SPOT_UNSAFE t=5002 role=c pill=#2 src=shield_adopt", 1, true) ~= nil,
+        lines[#lines])
+  check("approach_skip: own ground spot -> keep move",
+        A.blitz_moved_spot_unsafe(st, w, g, "BLITZ_MOVED_SPOT_UNSAFE", "approach_skip",
+                                  135.9, 113.5, 125.5, 113.5) == false)
+
+  _G._PRINT2_ENABLED = nil
+  p2mt.__call = old_call
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
