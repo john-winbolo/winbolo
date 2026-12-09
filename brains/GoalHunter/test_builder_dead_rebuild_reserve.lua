@@ -64,6 +64,8 @@ C.PILL_PLACE_TREE_COST = 4
 C.BUILDER_POOL_TREE_RESERVE_EXTRA = 0
 C.BUILDER_POOL_MIN_SCORE = 20
 C.BUILDER_SEND_CERTAIN_DEATH_ONLY = true
+-- This file tests the base-only rule; the whole-reserve rule has its own test.
+C.BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false
 
 -- Tank at (114,125), dead pill #13 at (111,126) as in the session.
 local function mk(trees, carried, goal_need)

@@ -8607,6 +8607,15 @@ M.BUILDER_POOL_TREES_FARM    = 0  -- a farm trip SPENDS nothing, it brings wood 
 -- reserve. Log BP_DEAD_REBUILD_RESERVE. false = the old rule.
 -- PRESETS.mast and PRESETS.keel = false.
 M.BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = true   -- Andrew, 2026-12-05
+-- BUILDER_PILL_REPAIR_NO_TREE_RESERVE (bug fix, Andrew, 2026-12-08; debug
+-- session 20261208_222708_1_lenovo_watch_oil bot0): "Trees reserve should
+-- never be a reason not to repair a pillbox." A builder-pool rebuild or
+-- top-up row for a friendly/allied pill ignores the WHOLE tree reserve
+-- (base, pills, goal and sea parts). It still needs its own trees_need.
+-- Seen: BP_DENY job=topup (126,140) tree_reserve(8,11,4) at t=12250 and
+-- job=rebuild tree_reserve(46,11,4) at t=12542, with 11 trees in the tank.
+-- false = the old rule. PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_PILL_REPAIR_NO_TREE_RESERVE = true   -- Andrew, 2026-12-08
 
 -- ── Substate classes ─────────────────────────────────────────────────────
 -- ONE table, keyed by substate name (they are unique enough across goals that
@@ -11171,6 +11180,8 @@ M.PRESETS = {
     BUILDER_TRIP_ALL_ENEMIES = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
+    -- 2026-12-08: the tree reserve could refuse a pill rebuild / top-up row.
+    BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,
     -- 2026-12-05: blockers do not cut the anger cool-down wait (old 0.65 gate).
     PT2_AIM_COOL_BY_BLOCKERS = false,
     -- 2026-12-05: a base square can be a shield slot; own blitz line stops a pill blocker (old rules).
@@ -11955,6 +11966,7 @@ M.PRESETS.mast = {
   BUILDER_TRIP_LIMIT                = false,  -- 2026-12-07 Andrew: 2.2.1 had no trip limit near an enemy tank
   BUILDER_TRIP_ALL_ENEMIES          = false,  -- 2026-12-08 Andrew: the trip limit used only the enemy nearest the walk
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
+  BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
   SHIELD_SLOT_FIXES                 = false,  -- 2.2.1: a base square could be a shield slot
   BASE_SHIELD_REFUEL_KIND_FIX       = false,  -- 2.2.1 never built the proactive base shield wall
