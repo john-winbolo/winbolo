@@ -3526,7 +3526,8 @@ add_library(scene3d STATIC ${SCENE3D_SOURCES})
 # stb_image_write, whose impl TU each client adds for itself.
 target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d
                            ${cjson_SOURCE_DIR}
-                           PRIVATE src/bolo/public src/gui/sdl3)
+                           PRIVATE src/gui/sdl3)
+bolo_apply_include_rules(scene3d gui)
 target_link_libraries(scene3d PUBLIC SDL3::SDL3 cjson stb_image)
 if(TARGET WinBolo)
     target_link_libraries(WinBolo PRIVATE scene3d)
@@ -9566,8 +9567,9 @@ set(_unit_test_names
 add_executable(Scene3dDump EXCLUDE_FROM_ALL
     tools/scene3d_dump.c ${WINBOLO_SCENE3D_SOURCES}
     src/third_party/stb/stb_image_write_impl.c)
-target_include_directories(Scene3dDump PRIVATE src/bolo/public src/gui/sdl3
+target_include_directories(Scene3dDump PRIVATE src/gui/sdl3
                            ${cjson_SOURCE_DIR})
+bolo_apply_include_rules(Scene3dDump gui)
 target_link_libraries(Scene3dDump PRIVATE cjson stb_image SDL3::SDL3)
 if(UNIX)
     target_link_libraries(Scene3dDump PRIVATE m)
@@ -9582,8 +9584,9 @@ endif()
 add_executable(Scene3dExport EXCLUDE_FROM_ALL
     src/tools/scene3d_export.c ${WINBOLO_SCENE3D_SOURCES}
     src/third_party/stb/stb_image_write_impl.c)
-target_include_directories(Scene3dExport PRIVATE src/bolo/public src/gui/sdl3
+target_include_directories(Scene3dExport PRIVATE src/gui/sdl3
                            ${cjson_SOURCE_DIR})
+bolo_apply_include_rules(Scene3dExport gui)
 # The ground builder in the 3D view's sources uses SDL's threads.
 target_link_libraries(Scene3dExport PRIVATE cjson stb_image SDL3::SDL3)
 if(UNIX)
@@ -9607,8 +9610,9 @@ add_executable(SkinCheck EXCLUDE_FROM_ALL
     tools/skin_check.c ${WINBOLO_SKIN_CHECK_SOURCES}
     ${WINBOLO_SCENE3D_SOURCES}
     src/third_party/stb/stb_image_write_impl.c)
-target_include_directories(SkinCheck PRIVATE src/bolo/public src/gui/sdl3
+target_include_directories(SkinCheck PRIVATE src/gui/sdl3
                            tools ${cjson_SOURCE_DIR})
+bolo_apply_include_rules(SkinCheck gui)
 target_link_libraries(SkinCheck PRIVATE cjson stb_image nanosvg minizip
                       SDL3::SDL3)
 if(UNIX)
@@ -9653,7 +9657,8 @@ target_sources(Scene3dShot PRIVATE
     src/gui/sdl3/scene3d_skin_host.c
     src/steam/steam_wrapper_stub.c)
 target_link_libraries(Scene3dShot PRIVATE minizip)
-target_include_directories(Scene3dShot PRIVATE src/bolo/public src/gui/sdl3)
+target_include_directories(Scene3dShot PRIVATE src/gui/sdl3)
+bolo_apply_include_rules(Scene3dShot gui)
 
 # The skin generators in tools/skin-gen (tools/skin-gen/README.md says what
 # each makes and how to run it). Off unless configured with
@@ -9673,7 +9678,7 @@ if(WINBOLO_BUILD_SKIN_GEN AND WIN32)
 elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     set(_skin_gen_dir ${CMAKE_BINARY_DIR}/skin-gen)
     set(_skin_gen_includes src/third_party/stb src/gui/sdl3/scene3d
-        src/gui/sdl3 src src/bolo/public src/bolo)
+        src/gui/sdl3)
     # A copy of Scene3dShot from when it drew its own ground and models,
     # with four more options for pictures taken straight down
     # (tools/skin-gen/miniature/mini_shot.c).
@@ -9685,7 +9690,7 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
         src/gui/sdl3/sprite_positions.c
         src/gui/sdl3/skin_scene3d.c)
     target_include_directories(SkinGenMiniShot PRIVATE src/tools
-                               src/bolo/public src/gui/sdl3)
+                               src/gui/sdl3)
     target_link_libraries(SkinGenMiniShot PRIVATE scene3d nanosvg ${MATH_LIB})
     # mini_shot reads data/tile.bmp from the folder it runs in.
     add_custom_command(TARGET SkinGenMiniShot POST_BUILD
@@ -9694,7 +9699,6 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     add_executable(SkinGenHoods
         tools/skin-gen/miniature/hoods.c
         src/bolo/screencalc.c)
-    target_include_directories(SkinGenHoods PRIVATE src/bolo/public src/bolo)
     add_executable(SkinGenDiorama
         tools/skin-gen/diorama/builtin_2d.c
         src/third_party/stb/stb_image_write_impl.c
@@ -9722,10 +9726,12 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
         src/bolo/screencalc.c)
     target_include_directories(SkinGenTileTest PRIVATE ${_skin_gen_includes})
     target_link_libraries(SkinGenTileTest PRIVATE stb_image ${MATH_LIB})
-    # The build tree's own RPATH, so they find SDL3 where it was built.
+    # The build tree's own RPATH, so they find SDL3 where it was built. The
+    # sim's public headers only, as for the game's own drawing code.
     foreach(_t SkinGenMiniShot SkinGenHoods SkinGenDiorama
             SkinGenClassicBlocky2 SkinGenClassicSmooth SkinGenAlien
             SkinGenTileTest)
+        bolo_apply_include_rules(${_t} gui)
         set_target_properties(${_t} PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY ${_skin_gen_dir}
             BUILD_WITH_INSTALL_RPATH FALSE)
@@ -10225,7 +10231,8 @@ if(WB_FUZZ)
         ${WINBOLO_SCENE3D_SOURCES}
         src/third_party/stb/stb_image_write_impl.c)
     target_include_directories(fuzz_gltf_read PRIVATE
-        src/bolo/public src/gui/sdl3 ${cjson_SOURCE_DIR})
+        src/gui/sdl3 ${cjson_SOURCE_DIR})
+    bolo_apply_include_rules(fuzz_gltf_read gui)
     target_link_libraries(fuzz_gltf_read PRIVATE cjson stb_image SDL3::SDL3
                           ${MATH_LIB})
     target_link_options(fuzz_gltf_read PRIVATE -fsanitize=fuzzer)
