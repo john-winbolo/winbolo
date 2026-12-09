@@ -6849,6 +6849,15 @@ function M.blitz_spot_recheck(state, world, info, goal, now)
     now, role, tostring(pid), tostring(goal.substate), fx, fy,
     M.blitz_unsafe_txt(why, adj, apid, ad, eid, ed, ptxt))
   if cmdr then
+    -- Review round 4 (finding 9): the same rule as the human-decoy re-pick
+    -- (repick_allowed): a PPT take re-picks in approach only, so a
+    -- commander waiting for GO by its built shield walls (blitz_wait) does
+    -- not leave them; a ping-suicide take never re-picks. It keeps its spot.
+    if not repick_allowed(goal) then
+      print2(head .. string.format(" -> keep (no re-pick: %s)",
+        goal._ping_suicide and "ping_suicide" or "ppt_walls"))
+      return "keep"
+    end
     print2(head .. " -> repick")
     reset_to_plan_position(state, goal)
     goal._bsr_safe_only = true

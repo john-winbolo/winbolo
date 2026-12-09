@@ -186,6 +186,27 @@ do
   check("25 ticks later, tank #3 within 8 on enemy ground -> repick", r == "repick", r)
   check("  back to plan_position, safe-only flag set",
         g.substate == "plan_position" and g._bsr_safe_only == true, g.substate)
+  -- Round 4 finding 9: a PPT take in blitz_wait (walls built) keeps its spot;
+  -- in approach it re-picks; a ping-suicide take never re-picks.
+  do
+    local gp = cmdr_goal(); gp._is_ppt = true; gp.substate = "blitz_wait"
+    local sp = { tick = 4600, perc = { enemy_tanks = { tank(3, 143, 115) } }, goal = gp }
+    check("PPT blitz_wait, unsafe -> keep (walls)",
+          A.blitz_spot_recheck(sp, w, info_at(120, 113), gp, 4600) == "keep"
+          and gp.substate == "blitz_wait" and gp._bsr_safe_only == nil, gp.substate)
+    gp = cmdr_goal(); gp._is_ppt = true
+    sp = { tick = 4600, perc = { enemy_tanks = { tank(3, 143, 115) } }, goal = gp }
+    check("PPT approach, unsafe -> repick",
+          A.blitz_spot_recheck(sp, w, info_at(120, 113), gp, 4600) == "repick")
+    gp = cmdr_goal(); gp.substate = "blitz_wait"
+    sp = { tick = 4600, perc = { enemy_tanks = { tank(3, 143, 115) } }, goal = gp }
+    check("non-PPT blitz_wait, unsafe -> repick (as before)",
+          A.blitz_spot_recheck(sp, w, info_at(120, 113), gp, 4600) == "repick")
+    gp = cmdr_goal(); gp._ping_suicide = true
+    sp = { tick = 4600, perc = { enemy_tanks = { tank(3, 143, 115) } }, goal = gp }
+    check("ping-suicide take, unsafe -> keep",
+          A.blitz_spot_recheck(sp, w, info_at(120, 113), gp, 4600) == "keep")
+  end
   -- after GO / knob off / not a blitz: nothing
   local g2 = cmdr_goal(); g2._blitz_committed = true
   st._bsr_tick = nil
