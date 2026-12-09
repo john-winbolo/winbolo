@@ -855,7 +855,6 @@ static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive,
 /* The height layer the map scenes are built on: heights[mx * 256 + my], or
  * NULL for flat ground. */
 static uint8_t *gHeights = NULL;
-/* --chunks: print what every ground chunk is made of and costs. */
 
 /* The models of --skin's folder, or NULL for the built-in ones. */
 static Scene3dSkin *gSkin = NULL;
@@ -1918,10 +1917,9 @@ static int usage(void) {
           "       each hit\n"
           "       --ground-threads N gives the view's ground builder N\n"
           "       threads\n"
-          "       --plain, --chunks, --flags, --as-game, --game-own-colour,\n"
-          "       --worst, --no-ahead, --fireball-no-top, --blackout,\n"
-          "       --sync-chunks and --drawers are still accepted and do\n"
-          "       nothing: the drawing they changed is the game's view's\n"
+          "       --plain, --flags, --as-game, --worst, --fireball-no-top\n"
+          "       and --blackout are still accepted and do nothing: the\n"
+          "       drawing they changed is the game's view's\n"
           "       --aim the player's tank on the road facing --heading,\n"
           "       which need not be one of the sixteen frames, firing\n"
           "       twice along it; --aim-boat x,z puts it on a boat\n"
@@ -2149,9 +2147,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->noBeams = true;
       continue;
     }
-    if (strcmp(arg, "--as-game") == 0 ||
-        strcmp(arg, "--game-own-colour") == 0) {
-      /* What these asked for is how every picture is drawn now. */
+    if (strcmp(arg, "--as-game") == 0) {
+      /* What this asked for is how every picture is drawn now. */
       continue;
     }
     if (strcmp(arg, "--no-ring") == 0) {
@@ -2334,14 +2331,6 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->markDry = true;
       continue;
     }
-    if (strcmp(arg, "--sync-chunks") == 0) {
-      shotNoLonger(arg);
-      continue;
-    }
-    if (strcmp(arg, "--no-ahead") == 0) {
-      shotNoLonger(arg);
-      continue;
-    }
     if (strcmp(arg, "--aim") == 0) {
       o->playAim = true;
       continue;
@@ -2352,10 +2341,6 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--hold-fire") == 0) {
       o->holdFire = true;
-      continue;
-    }
-    if (strcmp(arg, "--chunks") == 0) {
-      shotNoLonger(arg);
       continue;
     }
     if (value == NULL) {
@@ -2560,8 +2545,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->windFrames = atoi(value) > 0 ? atoi(value) : 0;
     } else if (strcmp(arg, "--ground-threads") == 0) {
       o->groundThreads = atoi(value);
-    } else if (strcmp(arg, "--drawers") == 0 ||
-               strcmp(arg, "--worst") == 0) {
+    } else if (strcmp(arg, "--worst") == 0) {
       shotNoLonger(arg);
     } else if (strcmp(arg, "--focus") == 0) {
       if (sscanf(value, "%d,%d", &o->focusX, &o->focusY) != 2 ||
@@ -6161,7 +6145,9 @@ static bool runViewScene(SDL_GPUDevice *device, const Options *o,
   static ShotMap map;
   static SampleLists lists;
   static screenTanks one;
-  ShotView sv;
+  /* Zeroed, so the close at the end has nothing to free when the overview
+   * could not be allocated and the view was never opened. */
+  ShotView sv = {0};
   OverviewMap *om = calloc(1, sizeof *om);
   Options given = *o;
   const bool hero = o->scene == SCENE_HERO;
