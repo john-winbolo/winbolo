@@ -139,6 +139,10 @@ Scene3dView *scene3dViewCreateSamples(struct SDL_GPUDevice *device,
 int scene3dViewSamplesAsked(const Scene3dView *v);
 int scene3dViewSamples(const Scene3dView *v);
 void scene3dViewDestroy(Scene3dView *v);
+/* Whether the view's GPU device has been lost (scene3dGpuLost): it draws
+ * nothing more, every render returning NULL at once, and the host lets go of
+ * it as of a view that could not be made. */
+bool scene3dViewLost(const Scene3dView *v);
 
 /* For a host that gets a first view ready over several frames behind a
  * loading screen. DeviceReady: the device's pipelines for a view are made,

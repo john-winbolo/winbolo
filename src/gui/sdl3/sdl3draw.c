@@ -3594,6 +3594,18 @@ static SDL_Texture *scene3dFrame(int w, int h) {
       scene3dViewRender(gScene3dView, gOverviewSnapshot,
                         gScene3dDeathHold.shown || gScene3dDeathHold.fading,
                         w, h, dt);
+  if (scene == NULL && scene3dViewLost(gScene3dView)) {
+    /* The GPU device is lost: the view goes as one that cannot be made
+       here, and the classic view takes over with the same notice. */
+    WB_LOG_WARN(WB_LOG_CAT_GUI, "the 3D view's GPU device was lost; the "
+                "classic view is used");
+    scene3dDestroyView();
+    if (scene3dPrepRunning(&gPrep)) scene3dPrepCannot();
+    gScene3dTried = TRUE;
+    gScene3dWorks = FALSE;
+    gScene3dOn = FALSE;
+    return NULL;
+  }
   /* The loading screen waits for the view's first ground. */
   sdl3DrawScene3dPrepareGroundDrawn(gScene3dView);
   if (gPrepPressNs != 0 && !scene3dPrepRunning(&gPrep)) {

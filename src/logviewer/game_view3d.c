@@ -1155,6 +1155,19 @@ static SDL_Texture *renderScene(int width, int height, float dt, float world) {
   parts.heights = lv_blocksGetHeights();
   Uint64 began = SDL_GetTicksNS();
   SDL_Texture *tex = scene3dViewRenderParts(s_view, &parts, width, height, dt);
+  if (tex == NULL && scene3dViewLost(s_view)) {
+    /* Its GPU device is lost: the view is let go of and the 3D view goes
+       off, as on a device the view could not be made on. */
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "log viewer: the 3D view's GPU device was lost");
+    s_failedDevice = lv_drawGetGpuDevice();
+    scene3dViewDestroy(s_view);
+    s_view = NULL;
+    s_ready = false;
+    s_haveTiles = false;
+    lv_view3dSetOn(false);
+    return NULL;
+  }
   if (tex != NULL && !s_ready) {
     float frameMs = (float)(SDL_GetTicksNS() - began) / 1.0e6f;
     if (frameMs > s_readyLongestMs) s_readyLongestMs = frameMs;

@@ -70,6 +70,9 @@ static bool         s_haveTiles = false;
 static Scene3dSkinHost s_skin;
 static unsigned int s_tilesGen = 0;
 static Uint64       s_lastNs = 0;
+/* A device the view could not be made on, so it is not tried on every
+   frame. */
+static SDL_GPUDevice *s_failedDevice = NULL;
 
 static OverviewMap *s_map = NULL;
 static uint8_t     *s_heights = NULL;
@@ -386,17 +389,19 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
   }
   if (s_view == NULL) {
     /* Whether a view can be made on this device is found out once, by the
-       game's own check, and a failure here is remembered too. */
-    static bool failed = false;
-    if (failed || !sdl3DrawScene3dAvailable()) {
+       game's own check, and a failure here is remembered too, for that
+       device: a window made again on another device tries again. */
+    SDL_GPUDevice *device = sdl3DrawGetGpuDevice();
+    if (device == NULL || device == s_failedDevice ||
+        !sdl3DrawScene3dAvailable()) {
       return false;
     }
-    s_view = scene3dViewCreate(sdl3DrawGetGpuDevice(), renderer);
+    s_view = scene3dViewCreate(device, renderer);
     s_haveTiles = false;
     scene3dSkinHostForget(&s_skin);
     s_lastNs = 0;
     if (s_view == NULL) {
-      failed = true;
+      s_failedDevice = device;
       return false;
     }
     scene3dViewSetFocusFirst(s_view, true);
@@ -472,6 +477,13 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
   /* The loading screen waits for the view's first ground. */
   sdl3DrawScene3dPrepareGroundDrawn(s_view);
   if (tex == NULL) {
+    if (scene3dViewLost(s_view)) {
+      /* Its GPU device is lost: let go of the view, and the menu goes back
+         to its flat picture. */
+      SDL_GPUDevice *lostOn = sdl3DrawGetGpuDevice();
+      bgGame3dRelease();
+      s_failedDevice = lostOn;
+    }
     return false;
   }
   SDL_FRect dest = { 0.0f, 0.0f, (float)width, (float)height };

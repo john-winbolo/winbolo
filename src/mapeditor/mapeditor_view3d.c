@@ -822,6 +822,13 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp,
     s_pendingMs = 0.0f;
   }
   if (tex == NULL) {
+    if (scene3dViewLost(s_view)) {
+      /* Its GPU device is lost: the view is let go of and not made again
+         on that device, as where it could not be started. */
+      s_failedDevice = SDL_GetGPURendererDevice(renderer);
+      s_reason = "The 3D view could not be started on this graphics device.";
+      meView3dShutdown();
+    }
     return;
   }
   SDL_FRect dest = { (float)x, (float)y, (float)w, (float)h };

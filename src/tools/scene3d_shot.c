@@ -135,6 +135,7 @@
 #include "../gui/sdl3/scene3d/scene3d_flags.h"
 #include "../gui/sdl3/scene3d/scene3d_flood.h"
 #include "../gui/sdl3/scene3d/scene3d_gpu.h"
+#include "../gui/sdl3/scene3d/scene3d_gpu_plain.h"
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
 #include "../gui/sdl3/scene3d/scene3d_reveal.h"
 #include "../gui/sdl3/scene3d/scene3d_mesh.h"
@@ -5698,7 +5699,21 @@ static void shotViewClose(ShotView *sv) {
 static SDL_Texture *shotViewFrame(ShotView *sv, const Scene3dViewParts *parts,
                                   float step, float dt) {
   scene3dViewSetWorldStep(sv->view, step);
-  return scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, dt);
+  SDL_Texture *tex =
+      scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, dt);
+  /* A frame the GPU would not take is drawn again, the world standing still,
+   * as a host draws its next frame: as many times as it takes the drawer to
+   * say whether its device is lost, which is said and ends the run. */
+  for (int again = 1; tex == NULL && again < SCENE3D_LOST_RUN &&
+                      !scene3dViewLost(sv->view);
+       again++) {
+    scene3dViewSetWorldStep(sv->view, 0.0f);
+    tex = scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, 0.0f);
+  }
+  if (tex == NULL && scene3dViewLost(sv->view)) {
+    fprintf(stderr, "Scene3dShot: the 3D view's GPU device was lost\n");
+  }
+  return tex;
 }
 
 /* The most frames a picture waits for the ground in it to be built, and

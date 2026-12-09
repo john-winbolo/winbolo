@@ -765,6 +765,12 @@ void scene3dGpuSetEntities(Scene3dGpu *gpu, Scene3dEntityState *state);
 /* The frame in progress so far, or the last one once it has ended. */
 void scene3dGpuFrameStats(const Scene3dGpu *gpu, Scene3dGpuStats *out);
 
+/* Whether the drawer takes its GPU device as lost: SCENE3D_LOST_RUN frames
+ * running could not be had or handed over (scene3d_gpu_plain.h). From then
+ * on scene3dGpuFrameBegin returns false at once without asking the device;
+ * the host lets go of the drawer and draws without it. */
+bool scene3dGpuLost(const Scene3dGpu *gpu);
+
 #ifdef __cplusplus
 }
 #endif

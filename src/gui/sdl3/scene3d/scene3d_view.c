@@ -900,6 +900,10 @@ void scene3dViewKeepDevice(SDL_GPUDevice *device, bool keep) {
   scene3dGpuKeepShared(device, keep);
 }
 
+bool scene3dViewLost(const Scene3dView *v) {
+  return v != NULL && scene3dGpuLost(v->gpu);
+}
+
 bool scene3dViewDeviceReady(SDL_GPUDevice *device) {
   return scene3dGpuSharedMade(device, VIEW_MSAA);
 }
@@ -3411,6 +3415,10 @@ static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
 SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
                                     int width, int height, float dt) {
   if (v == NULL || in == NULL || width < 1 || height < 1) {
+    return NULL;
+  }
+  /* Nothing is built or drawn for a lost device. */
+  if (scene3dGpuLost(v->gpu)) {
     return NULL;
   }
   Uint64 startNs = SDL_GetTicksNS();

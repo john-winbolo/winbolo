@@ -58,6 +58,8 @@
 
 #include <stddef.h>
 
+#include "../../../common/debug_switches.h"
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
 
@@ -534,6 +536,9 @@ struct Scene3dGpu {
   SDL_GPUTextureFormat     shadowFormat;
   SDL_GPUTextureFormat     depthFormat;
   SDL_GPUSampleCount       sampleCount;
+  /* Frames the GPU would not take, which once enough of them run says the
+   * device is lost (scene3dGpuLost). */
+  Scene3dLossCount         loss;
 
   /* The frame in progress, between FrameBegin and FrameEnd. */
   SDL_GPUCommandBuffer   *cmd;
@@ -1998,7 +2003,29 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   for (int i = 0; i < SCENE3D_GPU_SURFACE_ROWS * 4; i++) {
     gpu->groundLayer[i / 4][i % 4] = -1.0f;
   }
+  /* WINBOLO_DEBUG_GPU_LOSE=n, in a build with debug switches: after n frames
+   * handed over, every later one is taken as failed, as on a lost device. */
+  const char *lose = debugSwitchGet("WINBOLO_DEBUG_GPU_LOSE");
+  scene3dLossInit(&gpu->loss, scene3dLossAfterFromText(lose));
   return gpu;
+}
+
+bool scene3dGpuLost(const Scene3dGpu *gpu) {
+  return gpu != NULL && gpu->loss.lost;
+}
+
+/* Counts the end of a frame, handed over or not; once the device is taken as
+ * lost it is said once in the log. Returns whether it counts as handed over. */
+static bool scene3dGpuCountFrame(Scene3dGpu *gpu, bool ok) {
+  bool wasLost = gpu->loss.lost;
+  ok = scene3dLossFrame(&gpu->loss, ok);
+  if (gpu->loss.lost && !wasLost) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: the GPU device looks lost: %d frames running could "
+                 "not be handed to it; the 3D view stops drawing",
+                 SCENE3D_LOST_RUN);
+  }
+  return ok;
 }
 
 void scene3dGpuDestroy(Scene3dGpu *gpu) {
@@ -3788,10 +3815,15 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (gpu == NULL || target == NULL || frame == NULL || gpu->cmd != NULL) {
     return false;
   }
+  /* A lost device is not asked again. */
+  if (gpu->loss.lost) {
+    return false;
+  }
   gpu->cmd = SDL_AcquireGPUCommandBuffer(gpu->device);
   if (gpu->cmd == NULL) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: command buffer: %s",
                  SDL_GetError());
+    scene3dGpuCountFrame(gpu, false);
     return false;
   }
 
@@ -5770,7 +5802,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: submit: %s",
                  SDL_GetError());
   }
-  return ok;
+  return scene3dGpuCountFrame(gpu, ok);
 }
 
 void scene3dGpuSetEntities(Scene3dGpu *gpu, Scene3dEntityState *state) {
