@@ -9839,9 +9839,39 @@ local function tc_terms_str(t)
     t.enemy or 0, t.n_enemy or 0, t.ally or 0, t.n_ally or 0, t.safety or 0)
 end
 
+-- TAKE_COVER_PATH_DANGER_W: the travel to a cover tile, split into the
+-- terrain part and the pill-danger part the path search added on the way.
+-- Knob off (false) = the old single smart_cost number, pd = nil.
+-- Helpers live on M: goals.lua is at the 200 top-level local cap.
+function M.tc_travel(tmx, tmy, cx, cy, info, boat_flag)
+  if not C.TAKE_COVER_PATH_DANGER_W then
+    return smart_cost(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
+                      info.shells or 32, info.trees or 0,
+                      info.mines or 0, info.armour or 40), nil
+  end
+  local tv, pd = cpf.smart_cost_split(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
+                                      info.shells or 32, info.trees or 0,
+                                      info.mines or 0, info.armour or 40)
+  return tv, pd
+end
+-- The travel price in safety points:
+--   knob off: W_TRAVEL * travel
+--   knob on:  W_TRAVEL * (travel - pd) + TAKE_COVER_PATH_DANGER_W * pd
+function M.tc_travel_cost(travel, pd)
+  local wt = C.TAKE_COVER_W_TRAVEL or 0.6
+  local wd = C.TAKE_COVER_PATH_DANGER_W
+  if not wd or not pd then return wt * travel end
+  return wt * (travel - pd) + wd * pd
+end
+
 local function tc_formula(t, travel, adj)
   local trav_part = ""
-  if travel then
+  if travel and t.path_danger and C.TAKE_COVER_PATH_DANGER_W then
+    trav_part = string.format(
+      " - terrain{%.0f}*%.2f - path_danger{%.0f}*%.2f = adj{%.1f}",
+      travel - t.path_danger, C.TAKE_COVER_W_TRAVEL or 0.6,
+      t.path_danger, C.TAKE_COVER_PATH_DANGER_W, adj or 0)
+  elseif travel then
     trav_part = string.format(" - travel{%.0f}*%.2f = adj{%.1f}",
                               travel, C.TAKE_COVER_W_TRAVEL or 0.6, adj or 0)
   end
@@ -10032,9 +10062,7 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
       cands[#cands + 1] = { mx = cx, my = cy, src = src, reject = why }
       return
     end
-    local trav = smart_cost(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
-                            info.shells or 32, info.trees or 0,
-                            info.mines or 0, info.armour or 40)
+    local trav, pd = M.tc_travel(tmx, tmy, cx, cy, info, boat_flag)
     if not trav or trav >= 1e8 then
       n_rej = n_rej + 1
       cands[#cands + 1] = { mx = cx, my = cy, src = src, reject = "unreachable" }
@@ -10042,8 +10070,9 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
     end
     local s, t = tc_safety_ctx(ctx, cx, cy)
     t.travel = trav
+    t.path_danger = pd
     t.src = src
-    t.adj = s - (C.TAKE_COVER_W_TRAVEL or 0.6) * trav
+    t.adj = s - M.tc_travel_cost(trav, pd)
     if t.closer then
       n_rej = n_rej + 1
       t.reject = "toward_enemy"
@@ -10284,12 +10313,12 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
     local s, t = tc_safety(state, world, info, cs.mx, cs.my, tmx, tmy)
     if not t.closer
        and s >= (best.safety or 0) - (C.TAKE_COVER_HOLD_RELEASE_MARGIN or 4) then
-      local tv = smart_cost(KIND_NORMAL, tmx, tmy, cs.mx, cs.my,
-                            info.inboat and 1 or 0, info.shells or 32,
-                            info.trees or 0, info.mines or 0, info.armour or 40)
+      local tv, pd = M.tc_travel(tmx, tmy, cs.mx, cs.my, info,
+                                 info.inboat and 1 or 0)
       if tv and tv < 1e8 then
         t.travel = tv
-        t.adj = s - (C.TAKE_COVER_W_TRAVEL or 0.6) * tv
+        t.path_danger = pd
+        t.adj = s - M.tc_travel_cost(tv, pd)
         t.pick = true
         t.sticky = true
         best = t
@@ -10525,7 +10554,7 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
         -- this line up to rej= (tests/take_cover_test.py TC_RE).
         "TAKE_COVER t=%d at=(%d,%d) pick=(%d,%d) trig=%s cost=%s here=%.1f best=%.1f margin=%.1f"
         .. " travel=%.0f here_pill_at=%.0f best_pill_at=%.0f n=%d rej=%d"
-        .. " danger=%.1f comfort=%.1f min_danger=%.0f%s",
+        .. " danger=%.1f comfort=%.1f min_danger=%.0f%s%s",
         now, tmx, tmy, best.mx, best.my, trig,
         cost and string.format("%.0f", cost) or "REJECT",
         here.safety or 0, best.safety or 0, margin, travel or 0,
@@ -10533,7 +10562,10 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
         #cands, state._cover_scan.n_rej or 0,
         danger_margin, comfort_margin,
         C.TAKE_COVER_MIN_DANGER_MARGIN or C.TAKE_COVER_MIN_MARGIN or 8,
-        calm.why and (" " .. calm.why) or ""))
+        calm.why and (" " .. calm.why) or "",
+        best.path_danger and string.format(
+          " path_danger=%.0f adj=%.1f (TAKE_COVER_PATH_DANGER_W %.2f)",
+          best.path_danger, best.adj or 0, C.TAKE_COVER_PATH_DANGER_W or 0) or ""))
     end
     if (not cost) and (now - (state._tc_rej_log_tick or -1e9)) >= 25 then
       state._tc_rej_log_tick = now
