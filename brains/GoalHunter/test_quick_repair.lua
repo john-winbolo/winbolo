@@ -295,9 +295,13 @@ do
   -- neutral pill shell comes south down column 101 from 4 tiles up: it
   -- reaches row 100 after (25600 - 24704) / 32 = 28 ticks. T_safe +28.
   reset(true, true)
+  -- The entry tick (QUICK_REPAIR_SHELL_TILE_EXIT off; 3b has it on).
+  local tile_exit = C.QUICK_REPAIR_SHELL_TILE_EXIT
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = false
   local st, w, inf = mk({ bx = 101, land = { NOW + 3, NOW + 5 },
                           objects = { shell_south(101, 4, 40) } })
   local qr = QR.evaluate(st, w, inf, NOW)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = tile_exit
   check("hostile: one hit on the blocker", qr and #qr.hits == 1, qr and #qr.hits)
   check("hostile: lands at +28", qr and qr.hits[1] and qr.hits[1].t == 28,
         qr and qr.hits[1] and qr.hits[1].t)
@@ -335,6 +339,59 @@ do
   st, w, inf = mk({ bx = 101, land = { NOW + 3, NOW + 5 } })
   qr = QR.evaluate(st, w, inf, NOW)
   check("after it lands: send", qr and qr.result == "send", qr and qr.result)
+end
+
+-- ── 3b. QUICK_REPAIR_SHELL_TILE_EXIT ────────────────────────────────────
+-- lenovo_watch_oil 20261208_222708 bot0 t=4458: a neutral shell entered the
+-- dead blocker's tile at 4472 (= T_safe), flew on over it, and met the pill
+-- rebuilt at 4479. The same shell as 3: it enters row 100 at +28 (y 25600)
+-- and leaves it at y >= 25856, (25856 - 24704) / 32 = +36, so its last move
+-- on the tile is +35.
+print("3b. shell tile exit")
+do
+  local saved = C.QUICK_REPAIR_SHELL_TILE_EXIT
+  -- Knob on, dead blocker: T_safe is the last move on the tile.
+  reset(true, true)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = true
+  local st, w, inf = mk({ bx = 101, land = { NOW + 3, NOW + 5 },
+                          objects = { shell_south(101, 4, 40) } })
+  local qr = QR.evaluate(st, w, inf, NOW)
+  check("exit: enters at +28", qr and qr.hits[1] and qr.hits[1].t == 28,
+        qr and qr.hits[1] and qr.hits[1].t)
+  check("exit: last move on the tile +35", qr and qr.hits[1] and qr.hits[1].t_last == 35,
+        qr and qr.hits[1] and qr.hits[1].t_last)
+  check("exit: dead blocker T_safe = +35", qr and qr.t_safe == NOW + 35, qr and qr.t_safe)
+  check("exit: wait:early, opens in 37 - 17 = 20", qr and qr.result == "wait:early"
+        and qr.open_in == 20, qr and (qr.result .. "/" .. tostring(qr.open_in)))
+
+  -- Its life ends on the tile (life 31): the last move is its last, +31.
+  reset(true, true)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = true
+  st, w, inf = mk({ bx = 101, land = { NOW + 3, NOW + 5 },
+                    objects = { shell_south(101, 4, 31) } })
+  qr = QR.evaluate(st, w, inf, NOW)
+  check("exit: life ends on the tile -> +31", qr and qr.t_safe == NOW + 31, qr and qr.t_safe)
+
+  -- Knob on, LIVE blocker: the pill stops the shell on entry, +28.
+  reset(true, true)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = true
+  st, w, inf = mk({ bx = 101, blocker_hp = 5, land = { NOW + 3, NOW + 5 },
+                    objects = { shell_south(101, 4, 40) } })
+  qr = QR.evaluate(st, w, inf, NOW)
+  check("exit: live blocker T_safe = entry +28", qr and qr.t_safe == NOW + 28, qr and qr.t_safe)
+
+  -- Knob off (MAST, KEEL): the entry tick, as before.
+  reset(true, true)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = false
+  st, w, inf = mk({ bx = 101, land = { NOW + 3, NOW + 5 },
+                    objects = { shell_south(101, 4, 40) } })
+  qr = QR.evaluate(st, w, inf, NOW)
+  check("exit off: T_safe = entry +28", qr and qr.t_safe == NOW + 28, qr and qr.t_safe)
+
+  check("presets: mast and keel off, HELM on",
+        C.PRESETS.mast.QUICK_REPAIR_SHELL_TILE_EXIT == false
+        and C.PRESETS.keel.QUICK_REPAIR_SHELL_TILE_EXIT == false and saved == true)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = saved
 end
 
 -- ── 4. Predicted shots ───────────────────────────────────────────────────

@@ -223,7 +223,17 @@ function M.shells_on_blocker(world, info, bmx, bmy)
         local smx = bit.rshift(math.floor(sx), 8)
         local smy = bit.rshift(math.floor(sy), 8)
         if smx == bmx and smy == bmy then
-          out[#out + 1] = { t = t, x = ob.x, y = ob.y,
+          -- t_last: the last move it is still over the tile (it leaves at
+          -- t_last + 1, or its life ends there). C.QUICK_REPAIR_SHELL_TILE_EXIT.
+          local t_last = t
+          local qx, qy = sx, sy
+          for u = t + 1, moves do
+            qx, qy = qx + vx, qy + vy
+            if bit.rshift(math.floor(qx), 8) ~= bmx
+               or bit.rshift(math.floor(qy), 8) ~= bmy then break end
+            t_last = u
+          end
+          out[#out + 1] = { t = t, t_last = t_last, x = ob.x, y = ob.y,
                             src = ((ob.owner or 255) == 255) and "pill"
                                   or ("p" .. tostring(ob.owner)) }
           break
@@ -1798,9 +1808,15 @@ function M.evaluate(state, world, info, now)
   qr.hits = M.shells_on_blocker(world, info, p.mx, p.my)
   local t_safe = k.t
   if first then t_safe = now end
+  -- C.QUICK_REPAIR_SHELL_TILE_EXIT: a shell crossing a DEAD blocker flies on
+  -- over it, so it is a hit from its first move on the tile to its last
+  -- (t_last): the pill rebuilt on any of those moves stops it there and the
+  -- blast kills the builder. A live blocker stops it on entry (t).
+  local tile_exit = C.QUICK_REPAIR_SHELL_TILE_EXIT and (p.health or 0) <= 0
   if t_safe then
     for i = 1, #qr.hits do
-      local lt = now + qr.hits[i].t
+      local h = qr.hits[i]
+      local lt = now + ((tile_exit and h.t_last) or h.t)
       if lt > t_safe then t_safe = lt end
     end
   end
