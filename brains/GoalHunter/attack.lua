@@ -11769,6 +11769,21 @@ local function update_attack_substate_body(goal, state, world, info)
     if goal._fs and require("fast_setup").attack_tick(state, goal, info, world, now,
                                                       shot_path_obstacle_count) then
       -- handled
+    elseif goal._fs_blocked then
+      -- PT2_FAST_SETUP_BLOCKED_REPLAN: the run stopped off its standoff and
+      -- the shot from there misses (fast_setup.attack_tick): the standoff
+      -- is out of reach, so ban this angle and plan again.
+      local fb = goal._fs_blocked
+      goal._fs_blocked = nil
+      local sofx, sofy = goal.standoff_fx or -1, goal.standoff_fy or -1
+      local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+      print2(string.format("PT2_FAST_SETUP_BLOCKED t=%d pill=(%d,%d) so=(%.2f,%.2f) err_wu=%d tank=(%d,%d) ban=%s replans=%d -> %s",
+        now, pmx, pmy, sofx, sofy, fb.err, info.tankx, info.tanky,
+        tostring(bucket), tries, abandon and "give up" or "plan again"))
+      if abandon then
+        clear_attack_goal(state, "fast setup: standoff out of reach")
+      end
+      return
     elseif not goal.standoff_mx then
       goal.substate = "plan_position"
       goal.scan_spots = nil

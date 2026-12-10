@@ -41,6 +41,18 @@ print("knob")
 check("on by default", C.PT2_FAST_SETUP == true, C.PT2_FAST_SETUP)
 check("keel off", C.PRESETS.keel.PT2_FAST_SETUP == false, C.PRESETS.keel.PT2_FAST_SETUP)
 check("mast off", C.PRESETS.mast.PT2_FAST_SETUP == false, C.PRESETS.mast.PT2_FAST_SETUP)
+-- PT2_FAST_SETUP_BLOCKED_REPLAN (2026-12-10, g066 bot1): on in HELM, off
+-- in KEEL and MAST
+check("blocked replan on by default", C.PT2_FAST_SETUP_BLOCKED_REPLAN == true)
+check("blocked replan keel off", C.PRESETS.keel.PT2_FAST_SETUP_BLOCKED_REPLAN == false)
+check("blocked replan mast off", C.PRESETS.mast.PT2_FAST_SETUP_BLOCKED_REPLAN == false)
+do
+  local in_names = false
+  for _, n in ipairs(require("pool_render").C_NAMES or {}) do
+    if n == "PT2_FAST_SETUP_BLOCKED_REPLAN" then in_names = true end
+  end
+  check("blocked replan in pool_render C_NAMES", in_names)
+end
 
 -- ── dir16 / unit ──────────────────────────────────────────────────────────
 print("dir16")
