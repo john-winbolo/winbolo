@@ -7688,11 +7688,86 @@ end
 -- line.  A pill that allies already cover (a.wd_held, counted by the raw test
 -- on every call) is never held, whatever its off reason (d2ef43cb9).
 -- Knob 0 (MAST / KEEL): the raw test exactly.
+-- THREAT HOLD (C.DEFEND_ALARM_THREAT_TILES, Andrew 2026-12-10).  Game g08
+-- 2026-12-10, defend_pill t=60390-60422: "REJECT alarm_off:arrive_hold ...
+-- enemy=#2@9.9t trigger=(dmg 0 in 250t, build (138,128) wall 31t lgm=2t)".
+-- The bot arrived, and after the minimum hold the arrive hold turned the
+-- alarm off with an enemy tank 9.9 tiles from the pill and an enemy builder
+-- 31 ticks from a wall beside it.  Now an ARRIVED off reason (arrive_hold,
+-- or too_close arrived) keeps the alarm on while a clear threat is near the
+-- pill, within DEFEND_ALARM_THREAT_TILES euclidean tiles (the
+-- DEFEND_WELL_DEFENDED_RADIUS metric):
+--   * an enemy tank seen this tick (state.perc.enemy_tanks), or
+--   * an enemy builder seen this tick (state.perc.enemy_lgms), or
+--   * an enemy build inside the alarm window (p._alarm_build) with the
+--     builder seen inside the window (a.lgm_fresh).
+-- Never when allies already cover the pill (a.wd_held, d2ef43cb9), or when
+-- the current goal already defends this pill (defend_close_by_state:
+-- kill_lgm on that builder, attack_tank on that tank, ...): the alarm keeps
+-- defend_pill in the pool at its normal price, it does not take a goal that
+-- counts as defending.  Returns a label for the log, or nil.  0 = off.
+function M.defend_threat_hold(state, world, p, a, key, now)
+  local tt = C.DEFEND_ALARM_THREAT_TILES or 0
+  if tt <= 0 then return nil end
+  if not (key == M.ALARM_R_ARRIVE_HOLD
+          or (key == ALARM_R_TOO_CLOSE and a and a.close_why == "arrived")) then
+    return nil
+  end
+  if not ((p.health or 0) > 0 and (p.owner == "friendly" or p.owner == "allied")) then return nil end
+  if a.wd_held then return nil end
+  local r2 = tt * tt
+  local lbl, best = nil, nil
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    local dx, dy = (et.mx or 0) - p.mx, (et.my or 0) - p.my
+    local d2 = dx * dx + dy * dy
+    if d2 <= r2 and (best == nil or d2 < best) then
+      best = d2
+      lbl = string.format("tank#%s@%.1ft", tostring(et.id), math.sqrt(d2))
+    end
+  end
+  if not lbl then
+    for _, e in ipairs((state.perc and state.perc.enemy_lgms) or {}) do
+      local dx, dy = (e.mx or 0) - p.mx, (e.my or 0) - p.my
+      local d2 = dx * dx + dy * dy
+      if d2 <= r2 and (best == nil or d2 < best) then
+        best = d2
+        lbl = string.format("lgm@%.1ft", math.sqrt(d2))
+      end
+    end
+  end
+  if not lbl and a.build and a.lgm_fresh and a.build.mx and a.build.my then
+    local d = U.edist(a.build.mx, a.build.my, p.mx, p.my)
+    if d <= tt then
+      lbl = string.format("build(%d,%d)@%.1ft lgm=%dt", a.build.mx, a.build.my, d, a.lgm_age or -1)
+    end
+  end
+  if not lbl then return nil end
+  if C.DEFEND_ALARM_CLOSE_BY_STATE and M.defend_close_by_state(state, world, p, a) then
+    return nil
+  end
+  -- One line per pill when the threat changes, else at most once a second
+  -- (50 brain ticks): a log throttle, not a rule.
+  local kind = lbl:match("^%a+")
+  if p._threat_log_kind ~= kind or (now - (p._threat_log_tick or -1e9)) >= 50 then
+    p._threat_log_kind, p._threat_log_tick = kind, now
+    print2(string.format("DEFEND_ALARM_THREAT_HOLD t=%d pill=(%d,%d) threat=%s raw=alarm_off:%s (DEFEND_ALARM_THREAT_TILES %d)",
+      now, p.mx, p.my, lbl, tostring(key), tt))
+  end
+  return lbl
+end
+
 function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
   local on, why, key, a = M._defend_alarm_status_raw(state, world, info, p, now, tmx, tmy)
   local hold = C.DEFEND_ALARM_MIN_HOLD or 0
   if hold <= 0 then
     p._alarm_on_tick = nil
+    if not on and (C.DEFEND_ALARM_THREAT_TILES or 0) > 0 then
+      local th = M.defend_threat_hold(state, world, p, a, key, now)
+      if th then
+        a.threat_hold, a.threat_hold_why = th, why
+        return true, nil, nil, a
+      end
+    end
     return on, why, key, a
   end
   if on then
@@ -7711,6 +7786,15 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
     return true, nil, nil, a
   end
   p._alarm_on_tick = nil
+  -- C.DEFEND_ALARM_THREAT_TILES: after the minimum hold, an arrived off
+  -- reason with a clear threat near the pill keeps the alarm on.
+  if not on and (C.DEFEND_ALARM_THREAT_TILES or 0) > 0 then
+    local th = M.defend_threat_hold(state, world, p, a, key, now)
+    if th then
+      a.threat_hold, a.threat_hold_why = th, why
+      return true, nil, nil, a
+    end
+  end
   return on, why, key, a
 end
 
@@ -8164,7 +8248,10 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
                   a.aim_n or 0, a.v2_add or 0) or "")
             -- C.DEFEND_ALARM_MIN_HOLD: the raw test said off, the hold keeps it on.
             .. (a.min_hold and string.format(" min_hold(%d left) raw=alarm_off:%s",
-                  a.min_hold, tostring(a.min_hold_why)) or ""))
+                  a.min_hold, tostring(a.min_hold_why)) or "")
+            -- C.DEFEND_ALARM_THREAT_TILES: an arrived off reason, a threat near the pill.
+            .. (a.threat_hold and string.format(" threat_hold(%s) raw=alarm_off:%s",
+                  a.threat_hold, tostring(a.threat_hold_why)) or ""))
         end
       end
       -- Every REJECTED row says so out loud, once per replan per pill, with

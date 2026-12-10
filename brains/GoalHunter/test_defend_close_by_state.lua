@@ -203,6 +203,11 @@ end
 -- ── c. plain defend_pill arrives: off + hold ─────────────────────────────
 print("c. plain defend_pill arrives, then the hold")
 do
+  -- 2026-12-10: this section pins the arrive-hold mechanics. Enemy tank
+  -- #2 sits 6 tiles from P, so DEFEND_ALARM_THREAT_TILES would keep the
+  -- alarm on; it has its own test (test_defend_threat_hold.lua).
+  local tt0 = C.DEFEND_ALARM_THREAT_TILES
+  C.DEFEND_ALARM_THREAT_TILES = 0
   local w = world()
   local on, why, key = status(state(defend_goal()), w, 100, 108)
   check("plain defend_pill on P, 8 tiles: OFF", on == false, why)
@@ -251,6 +256,7 @@ do
   on = status(state(defend_goal()), w4, 100, 112)
   check("plain defend_pill 12 tiles off: alarm ON, no stamp",
         on == true and w4.pills[PID]._alarm_hold_until == nil)
+  C.DEFEND_ALARM_THREAT_TILES = tt0
 end
 
 -- ── d. knob off: the old rule ────────────────────────────────────────────
