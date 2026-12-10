@@ -6548,8 +6548,10 @@ M.DEFEND_ALARM_ARRIVE_HOLD_TICKS = 50   -- brain ticks (100 game ticks = 1 s). A
 -- MINIMUM HOLD (Andrew, 2026-12-09).  Once the alarm turns ON for a pill, it
 -- stays on for at least this many brain ticks while the pill is alive and
 -- still ours, whatever the alarm test says in that time (no enemy in range,
--- too close, arrive hold, well defended).  The pill dying or changing owner
--- ends the hold at once.  Game 20261209_185641_3_helm10b_g08 bot0: the
+-- too close, arrive hold).  The pill dying or changing owner ends the hold
+-- at once.  A pill that allies already cover (the alarm test counts it
+-- well defended, a.wd_held) is never held: the alarm goes off as without
+-- the hold (Dec 9 2026, d2ef43cb9).  Game 20261209_185641_3_helm10b_g08 bot0: the
 -- alarm went off 32 ticks after it turned on, with an enemy tank 9.9 tiles
 -- away and an enemy builder about to wall beside the pill.
 -- 250 brain ticks = 5 s (3,000 brain ticks = 1 min).  KEEL / MAST: 0 (no hold).

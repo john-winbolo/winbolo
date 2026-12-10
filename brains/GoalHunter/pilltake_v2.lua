@@ -108,8 +108,8 @@ function M.knob_inp(C, inp)
   -- (inp.tank_wx, inp.tank_wy: build_inp)
   inp.mirror_tie = C.PT2_MIRROR_SAFE_TIE ~= false
   -- PT2_TIE_TANK_ANGLE (Dec 8): in the band, the point nearer the tank's
-  -- bearing from the pill before the ring radius (M.better). Blitz takes
-  -- only: pt2_attack.build_inp sets it false when the take is no blitz.
+  -- bearing from the pill before the ring radius (M.better). Every take,
+  -- blitz or not (since b61c26ff5; pt2_attack.build_inp does not change it).
   inp.tie_tank_angle = C.PT2_TIE_TANK_ANGLE ~= false
   -- PT2_CHAINS_ONLY (S10): the runs that only a safe chain can use (a
   -- non-goal A in group_step, the pt2_dbl shadow runs) plan no single take
