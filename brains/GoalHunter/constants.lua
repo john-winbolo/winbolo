@@ -231,6 +231,44 @@ M.TAKE_COVER_PATH_DANGER_W = 0.05  -- 2026-12-09 Andrew
 -- held it to t=247; out of #9's range at f+401 (limit 300). Off (MAST,
 -- KEEL) = the old ranking. No new numbers.
 M.TAKE_COVER_OUT_OF_RANGE = true  -- 2026-12-09
+-- TAKE_COVER_LETHAL_PATH (2026-12-10, bug fix, HELM; needs
+-- TAKE_COVER_PATH_DANGER): take_cover never picks a tile whose path the
+-- tank cannot live through, and the danger on the way weighs more as the
+-- armour runs down. Engine facts only, no new numbers:
+--   ticks  = per path tile (the start tile left out) 256 / TERRAIN_SPEED,
+--            x1.41 on a diagonal step (the path search's own price)
+--   shots  = per enemy pill (hostile or neutral, alive, deployed):
+--            floor(ticks on tiles within its range (live pill_range,
+--            2048 wu = 8 squares) / its reload at its anger now)
+--            (pt2_start.pill_interval: 100 50 25 12 6, as PT2 finish lock)
+--   damage = sum of shots x the armour one shell takes (live hit_taken, 5)
+--   lethal = damage >= armour: the tile is rejected (lethal_path). Every
+--            tile lethal = no take_cover bid (reject lethal_path), so the
+--            other goals (refuel, the take, the fight) decide.
+--   weight = TAKE_COVER_PATH_DANGER_W x full armour / armour (0.05 at
+--            40, 0.10 at 20, 0.20 at 10); the sticky pick obeys both.
+-- Why: lenovo bench HELM vs MAST, DH-Oil Rig Corners (brain ticks):
+--   20261209_235434_2_helm100c_g016 bot1 t=29210: armour 20 beside angry
+--   enemy pill #14 (137,109); pick (128,110), travel 1079, path_danger
+--   1058 (98%), adj -70.4 at 0.05; dead at t=29261 on the way.
+--   20261209_235434_3_helm100c_g016 bot1 t=44697: armour 25 refuelling at
+--   base #10; pick (108,123), travel 1197, path_danger 1142 (95%); dead
+--   at t=44941, never left (110,114).
+-- Off (MAST, KEEL) = the old pick and the flat 0.05.
+M.TAKE_COVER_LETHAL_PATH = true  -- 2026-12-10
+-- TAKE_COVER_PRETEND_HAUL_MARGIN (2026-12-10, bug fix, HELM): the haul
+-- floor (TAKE_COVER_HAUL_FLOOR) for a HAUL_SHELL_SPLIT pretend carry (no
+-- pill aboard, a pill take in an earlier step, a shell coming) needs the
+-- pick to clear the calm danger margin TAKE_COVER_MIN_DANGER_MARGIN (8),
+-- as an untriggered move does. A pretend carry has no pill to save; the
+-- take is what is at stake. Below the margin the row falls through to the
+-- other triggers (bad_ground, calm, reject) as if haul had not fired.
+-- Why: 20261209_223606_4_helm100c_g010 bot0 t=71563 (brain tick, 23:52):
+-- armour 30, attack_pill #10 plan_position; HAUL_SHELL no_blocker pill#11
+-- pretend=true; take_cover bid 10 (hysteresis skipped) for (125,123),
+-- danger margin 0.7, and beat the take (184.2). The take was dropped.
+-- Off (MAST, KEEL) = the floor at any margin > 0.
+M.TAKE_COVER_PRETEND_HAUL_MARGIN = true  -- 2026-12-10
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -10439,6 +10477,11 @@ M.PRESETS = {
     TAKE_COVER_PATH_DANGER = false,
     -- 2026-12-09: the old ranking (TAKE_COVER_OUT_OF_RANGE comment).
     TAKE_COVER_OUT_OF_RANGE = false,
+    -- 2026-12-10: no lethal path test (TAKE_COVER_LETHAL_PATH comment).
+    TAKE_COVER_LETHAL_PATH = false,
+    -- 2026-12-10: the pretend haul floor at any margin
+    -- (TAKE_COVER_PRETEND_HAUL_MARGIN comment).
+    TAKE_COVER_PRETEND_HAUL_MARGIN = false,
     -- 2026-12-08 (Andrew): Manhattan repair-dead distance
     -- (REPAIR_DEAD_COST_EUCLID comment).
     REPAIR_DEAD_COST_EUCLID = false,
@@ -11842,6 +11885,12 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-09): 2.2.1 let a tile in a pill's range win
   -- (TAKE_COVER_OUT_OF_RANGE comment).
   TAKE_COVER_OUT_OF_RANGE           = false,
+  -- Added after 2.2.1 (2026-12-10): 2.2.1 picked a cover tile through
+  -- lethal pill fire (TAKE_COVER_LETHAL_PATH comment).
+  TAKE_COVER_LETHAL_PATH            = false,
+  -- Added after 2.2.1 (2026-12-10): 2.2.1 bid the pretend haul floor at any
+  -- margin (TAKE_COVER_PRETEND_HAUL_MARGIN comment).
+  TAKE_COVER_PRETEND_HAUL_MARGIN    = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 priced a dead pill's
   -- repair on Manhattan distance (REPAIR_DEAD_COST_EUCLID comment).
   REPAIR_DEAD_COST_EUCLID           = false,

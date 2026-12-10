@@ -739,7 +739,9 @@ end
 ---   A* fallback (src "astar"): the traced A* path is walked here with the
 ---     normal-tile formula (danger_scale 1.0; walls at speed 3).
 --- danger_part is clamped to [0, total]. Used by take_cover
---- (C.TAKE_COVER_PATH_DANGER_W).
+--- (C.TAKE_COVER_PATH_DANGER_W). 4th value: the traced path (flat x,y
+--- list; nil when none) for take_cover's lethal path test
+--- (C.TAKE_COVER_LETHAL_PATH).
 function M.smart_cost_split(kind, sx, sy, dx, dy, in_boat, shells, trees, mines, armour)
   local boat = in_boat or 0
   local total, path, src
@@ -758,7 +760,7 @@ function M.smart_cost_split(kind, sx, sy, dx, dy, in_boat, shells, trees, mines,
       local rest = cpf_dijkstra_lookup_subtract_by_kind(kind, dx, dy, boat, tbl)
       local dp = total - (rest or total)
       if dp < 0 then dp = 0 elseif dp > total then dp = total end
-      return total, dp, src
+      return total, dp, src, path
     end
   end
   total = cpf_cost_to(sx, sy, dx, dy, in_boat, shells, trees, mines, armour, 4000, 1)
@@ -779,7 +781,7 @@ function M.smart_cost_split(kind, sx, sy, dx, dy, in_boat, shells, trees, mines,
     end
   end
   if dp > total then dp = total end
-  return total, dp, "astar"
+  return total, dp, "astar", path
 end
 
 --- Same as smart_cost but NO A* fallback. Returns math.huge when no

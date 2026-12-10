@@ -10046,19 +10046,101 @@ function M.tc_travel(tmx, tmy, cx, cy, info, boat_flag)
                       info.shells or 32, info.trees or 0,
                       info.mines or 0, info.armour or 40), nil
   end
-  local tv, pd = cpf.smart_cost_split(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
+  local tv, pd, _, path = cpf.smart_cost_split(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
                                       info.shells or 32, info.trees or 0,
                                       info.mines or 0, info.armour or 40)
-  return tv, pd
+  return tv, pd, path
 end
 -- The travel price in safety points:
 --   knob off: W_TRAVEL * travel
 --   knob on:  W_TRAVEL * (travel - pd) + TAKE_COVER_PATH_DANGER_W * pd
-function M.tc_travel_cost(travel, pd)
+--   TAKE_COVER_LETHAL_PATH (info given): the danger weight x full armour /
+--   armour (armour floored at 1).
+function M.tc_travel_cost(travel, pd, info)
   local wt = C.TAKE_COVER_W_TRAVEL or 0.6
   local wd = C.TAKE_COVER_PATH_DANGER and C.TAKE_COVER_PATH_DANGER_W
   if not wd or not pd then return wt * travel end
+  if info and C.TAKE_COVER_LETHAL_PATH then
+    local x = require("live_physics").context(info, M._tc_lpx)
+    M._tc_lpx = x
+    local full = x.tank_full_armour or C.TANK_FULL_ARMOUR or 40
+    wd = wd * full / math.max(info.armour or full, 1)
+  end
   return wt * (travel - pd) + wd * pd
+end
+
+-- TAKE_COVER_LETHAL_PATH: the armour the tank is expected to lose to enemy
+-- pill fire driving `path` (flat x,y list from smart_cost_split) from
+-- (tmx,tmy). Per enemy pill (hostile or neutral, alive, deployed): the
+-- drive ticks on path tiles within its range (the start tile left out;
+-- 256 / TERRAIN_SPEED per tile, x1.41 on a diagonal step), floor(ticks /
+-- its reload at its anger now) shots, each the armour one shell takes.
+-- Returns damage, worst pill id (most damage), its shots.
+function M.tc_path_damage(state, world, info, tmx, tmy, path)
+  if not path or #path < 2 then return 0 end
+  local x = require("live_physics").context(info, M._tc_lpx)
+  M._tc_lpx = x
+  local r = (x.pill_range or 2048) / 256
+  local r2 = r * r
+  local hit = x.hit_taken or 5
+  local now = state.tick or 0
+  local ts = C.TERRAIN_SPEED or {}
+  local ids = {}
+  for id, p in pairs(world.pills or {}) do
+    if (p.owner == "hostile" or p.owner == "neutral")
+       and (p.health or 0) > 0
+       and not (p.in_tank or p.carrier or p._synth_carry) then
+      ids[#ids + 1] = id
+    end
+  end
+  if #ids == 0 then return 0 end
+  table.sort(ids)
+  -- Ticks per path tile, once.
+  local tk = {}
+  local n = #path
+  for i = 1, n - 1, 2 do
+    local px, py = path[i], path[i + 1]
+    if px == tmx and py == tmy then
+      tk[i] = 0
+    else
+      local tt = bit.band(get_terrain(px, py), 0x0F)
+      local spd = (tt == C.T_BUILDING or tt == C.T_HALFBUILD) and 3 or (ts[tt] or 16)
+      if spd < 0.1 then spd = 0.1 end
+      local diag = 1.0
+      if i > 1 and px ~= path[i - 2] and py ~= path[i - 1] then diag = 1.41 end
+      tk[i] = 256 / spd * diag
+    end
+  end
+  local pi = require("pt2_start").pill_interval
+  local bump = C.PILL_ANGER_BUMP or 0.3333
+  local decay = C.PILL_ANGER_DECAY or 3000
+  local dmg, worst, worst_d, worst_s = 0, nil, -1, 0
+  for k = 1, #ids do
+    local id = ids[k]
+    local p = world.pills[id]
+    local ticks = 0
+    for i = 1, n - 1, 2 do
+      local dx, dy = path[i] - p.mx, path[i + 1] - p.my
+      if dx * dx + dy * dy <= r2 then ticks = ticks + tk[i] end
+    end
+    if ticks > 0 then
+      -- pt2_attack.anger_now: the anger proxy decayed to now.
+      local a = p.anger or 0
+      if a > 0 then
+        local dt = now - (p.anger_tick or now)
+        if dt > 0 then a = a - dt / decay end
+        if a < 0 then a = 0 end
+      else
+        a = 0
+      end
+      local shots = math.floor(ticks / pi(a, bump, x.pill_attack_ticks,
+                                           x.pill_attack_min_ticks, x.pill_angry_divisor))
+      local d = shots * hit
+      dmg = dmg + d
+      if d > worst_d then worst, worst_d, worst_s = id, d, shots end
+    end
+  end
+  return dmg, worst, worst_s
 end
 
 -- TAKE_COVER_OUT_OF_RANGE: is (mx,my) inside an enemy pill's range? Enemy =
@@ -10264,6 +10346,9 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
   local seen  = {}
   local cands = {}
   local n_rej = 0
+  -- TAKE_COVER_LETHAL_PATH (needs the path split of TAKE_COVER_PATH_DANGER).
+  local lethal_on = C.TAKE_COVER_LETHAL_PATH and C.TAKE_COVER_PATH_DANGER
+  local n_lethal = 0
   local function consider(cx, cy, src)
     cx, cy = U.mclamp(cx), U.mclamp(cy)
     if cx == tmx and cy == tmy then return end
@@ -10276,7 +10361,7 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
       cands[#cands + 1] = { mx = cx, my = cy, src = src, reject = why }
       return
     end
-    local trav, pd = M.tc_travel(tmx, tmy, cx, cy, info, boat_flag)
+    local trav, pd, path = M.tc_travel(tmx, tmy, cx, cy, info, boat_flag)
     if not trav or trav >= 1e8 then
       n_rej = n_rej + 1
       cands[#cands + 1] = { mx = cx, my = cy, src = src, reject = "unreachable" }
@@ -10286,13 +10371,21 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
     t.travel = trav
     t.path_danger = pd
     t.src = src
-    t.adj = s - M.tc_travel_cost(trav, pd)
+    t.adj = s - M.tc_travel_cost(trav, pd, info)
     if C.TAKE_COVER_OUT_OF_RANGE then
       t.in_range, t.in_range_pill = M.tc_in_pill_range(world, cx, cy)
     end
     if t.closer then
       n_rej = n_rej + 1
       t.reject = "toward_enemy"
+    elseif lethal_on and pd and pd > 0 then
+      t.path_dmg, t.path_dmg_pill, t.path_dmg_shots =
+        M.tc_path_damage(state, world, info, tmx, tmy, path)
+      if t.path_dmg >= (info.armour or 0) then
+        n_rej = n_rej + 1
+        n_lethal = n_lethal + 1
+        t.reject = "lethal_path"
+      end
     end
     cands[#cands + 1] = t
   end
@@ -10370,12 +10463,14 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
     end
   end
   local reject = (best == nil) and "unreachable" or nil
+  if reject and n_lethal > 0 then reject = "lethal_path" end
   if best then best.pick = true end
 
   state._cover_scan = {
     tick = now, tmx = tmx, tmy = tmy, boat = boat, ids = ids,
     here = here, best = best, best_travel = best and best.travel or nil,
     cands = cands, reject = reject, n_rej = n_rej, need_out = need_out,
+    n_lethal = lethal_on and n_lethal or nil,
   }
   return here, best, best and best.travel or nil, cands, reject
 end
@@ -10505,8 +10600,38 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   local here, best, travel, cands, scan_reject =
     M.find_cover_tile(state, world, info, tmx, tmy)
   if scan_reject or not best then
-    local row = dead_row("unreachable",
-      "no reachable, standable tile that is not closer to a visible enemy")
+    local row
+    if scan_reject == "lethal_path" then
+      -- TAKE_COVER_LETHAL_PATH: every tile left costs the tank its armour
+      -- on the way. Rate-limited as TAKE_COVER_REJECT.
+      row = dead_row("lethal_path",
+        "every reachable cover tile's path takes at least the armour left")
+      if BRAIN_DEBUG_MODE then
+        if (now - (state._tc_rej_log_tick or -1e9)) >= 25 then
+          state._tc_rej_log_tick = now
+          local wd, wp, ws = -1, nil, 0
+          for i = 1, #cands do
+            local c = cands[i]
+            if c.reject == "lethal_path" and (c.path_dmg or 0) > wd then
+              wd, wp, ws = c.path_dmg, c.path_dmg_pill, c.path_dmg_shots
+            end
+          end
+          local ld = math.huge
+          for i = 1, #cands do
+            local c = cands[i]
+            if c.reject == "lethal_path" and c.path_dmg < ld then ld = c.path_dmg end
+          end
+          print2(string.format(
+            "TAKE_COVER_REJECT t=%d reason=lethal_path at=(%d,%d) armour=%d lethal=%d n=%d"
+            .. " least_dmg=%d most_dmg=%d (pill #%s %d shots) (TAKE_COVER_LETHAL_PATH)",
+            now, tmx, tmy, info.armour or 0, state._cover_scan.n_lethal or 0, #cands,
+            ld, wd, tostring(wp), ws))
+        end
+      end
+    else
+      row = dead_row("unreachable",
+        "no reachable, standable tile that is not closer to a visible enemy")
+    end
     if BRAIN_POOL_VIZ then
       row.cands = {}
       row.cands[#row.cands + 1] = {
@@ -10545,12 +10670,19 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
                           and M.tc_in_pill_range(world, cs.mx, cs.my)
     if not t.closer and not held_in_range
        and s >= (best.safety or 0) - (C.TAKE_COVER_HOLD_RELEASE_MARGIN or 4) then
-      local tv, pd = M.tc_travel(tmx, tmy, cs.mx, cs.my, info,
-                                 info.inboat and 1 or 0)
+      local tv, pd, path = M.tc_travel(tmx, tmy, cs.mx, cs.my, info,
+                                       info.inboat and 1 or 0)
+      -- TAKE_COVER_LETHAL_PATH: never hold a tile whose path is lethal.
+      if tv and tv < 1e8 and C.TAKE_COVER_LETHAL_PATH and C.TAKE_COVER_PATH_DANGER
+         and pd and pd > 0 then
+        t.path_dmg, t.path_dmg_pill, t.path_dmg_shots =
+          M.tc_path_damage(state, world, info, tmx, tmy, path)
+        if t.path_dmg >= (info.armour or 0) then tv = nil end
+      end
       if tv and tv < 1e8 then
         t.travel = tv
         t.path_danger = pd
-        t.adj = s - M.tc_travel_cost(tv, pd)
+        t.adj = s - M.tc_travel_cost(tv, pd, info)
         t.pick = true
         t.sticky = true
         best = t
@@ -10599,6 +10731,14 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   local need_resupply = (info.armour or 99) <= (C.ARMOUR_LOW or 15)
                         or (info.shells or 99) <= (C.SHELLS_LOW or 20)
   local haul_fires = (haul.level > 0) and haul.triggered and not need_resupply
+  -- TAKE_COVER_PRETEND_HAUL_MARGIN: a pretend carry (no pill aboard) bids
+  -- the haul floor only when the pick clears the calm danger margin.
+  local pretend_skip = false
+  if haul_fires and haul.pretend and C.TAKE_COVER_PRETEND_HAUL_MARGIN
+     and danger_margin < (C.TAKE_COVER_MIN_DANGER_MARGIN or C.TAKE_COVER_MIN_MARGIN or 8) then
+    haul_fires = false
+    pretend_skip = true
+  end
 
   local panic_ok, panic_thresh, _panic_why = danger.panic_scores(state)
   -- The hole incident A fell into: the SCORES say panic, but the panic
@@ -10800,7 +10940,13 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
           best.path_danger, best.adj or 0, C.TAKE_COVER_PATH_DANGER_W or 0) or "",
         C.TAKE_COVER_OUT_OF_RANGE and string.format(
           " out_of_range: need=%s pick_in_range=%s (TAKE_COVER_OUT_OF_RANGE)",
-          tostring(state._cover_scan.need_out), tostring(best.in_range)) or ""))
+          tostring(state._cover_scan.need_out), tostring(best.in_range)) or "")
+        .. ((C.TAKE_COVER_LETHAL_PATH and C.TAKE_COVER_PATH_DANGER) and string.format(
+          " path_dmg=%d armour=%d lethal=%d (TAKE_COVER_LETHAL_PATH)",
+          best.path_dmg or 0, info.armour or 0, state._cover_scan.n_lethal or 0) or "")
+        .. (pretend_skip and string.format(
+          " pretend_haul: danger margin %.1f < %.0f, no floor (TAKE_COVER_PRETEND_HAUL_MARGIN)",
+          danger_margin, C.TAKE_COVER_MIN_DANGER_MARGIN or C.TAKE_COVER_MIN_MARGIN or 8) or ""))
     end
     if (not cost) and (now - (state._tc_rej_log_tick or -1e9)) >= 25 then
       state._tc_rej_log_tick = now

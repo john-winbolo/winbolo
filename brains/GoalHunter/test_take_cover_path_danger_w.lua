@@ -152,6 +152,10 @@ end
 
 -- ── 3. the scan picks the safe spot (knob on) / the pick (knob off) ─────
 print("3. find_cover_tile")
+-- This section prices TAKE_COVER_PATH_DANGER_W alone (armour 10 here):
+-- TAKE_COVER_LETHAL_PATH (armour-scaled weight, lethal path reject) has
+-- its own test (test_take_cover_lethal_path.lua).
+C.TAKE_COVER_LETHAL_PATH = false
 -- Own pill at (124,123): (125,124) is one of its neighbours. Cover 3 on
 -- every tile (cover_weight 3 = the cap), no tanks; threat.pill_at sets
 -- each safety: 24 - 0.15*expo.
@@ -198,6 +202,8 @@ do
   check("knob off: no path_danger", best.path_danger == nil, best.path_danger)
   C.TAKE_COVER_PATH_DANGER = true
 end
+
+C.TAKE_COVER_LETHAL_PATH = true
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
