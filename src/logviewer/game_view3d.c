@@ -153,7 +153,7 @@ static bool  s_baseBeams = true;
 static bool  s_clouds = true;
 static bool  s_cloudsOverhead = true;
 static bool  s_wind = true;
-static bool  s_hullFollows = false;
+static bool  s_hullFollows = true;
 static bool  s_tankSmoke = true;
 /* The camera: where it looks, the followed tank while there is one and the
  * place the viewer left it otherwise, the way it faces, its slide and its
