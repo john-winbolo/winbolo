@@ -2938,6 +2938,43 @@ bool clientSimIsPingMuted(const ClientSim *cs, uint8_t player) {
   return (cs->pingMutedByMe & ((PlayerBitMap)1u << player)) != 0;
 }
 
+void clientSimSetChatMuted(ClientSim *cs, uint8_t player, bool muted) {
+  if (cs == NULL || player >= MAX_TANKS) {
+    return;
+  }
+  if (muted) {
+    cs->chatMutedByMe |= (PlayerBitMap)1u << player;
+  } else {
+    cs->chatMutedByMe &= ~((PlayerBitMap)1u << player);
+  }
+}
+
+bool clientSimIsChatMuted(const ClientSim *cs, uint8_t player) {
+  if (cs == NULL || player >= MAX_TANKS) {
+    return false;
+  }
+  return (cs->chatMutedByMe & ((PlayerBitMap)1u << player)) != 0;
+}
+
+void clientSimSetSpectatorChatMuted(ClientSim *cs, uint8_t specIdx,
+                                    bool muted) {
+  if (cs == NULL || specIdx >= MAX_SPECTATORS || specIdx >= 32) {
+    return;
+  }
+  if (muted) {
+    cs->specChatMutedByMe |= (uint32_t)1u << specIdx;
+  } else {
+    cs->specChatMutedByMe &= ~((uint32_t)1u << specIdx);
+  }
+}
+
+bool clientSimIsSpectatorChatMuted(const ClientSim *cs, uint8_t specIdx) {
+  if (cs == NULL || specIdx >= MAX_SPECTATORS || specIdx >= 32) {
+    return false;
+  }
+  return (cs->specChatMutedByMe & ((uint32_t)1u << specIdx)) != 0;
+}
+
 const OverviewMap *clientSimGetOverviewMap(const ClientSim *cs) {
   if (cs == NULL) {
     return NULL;

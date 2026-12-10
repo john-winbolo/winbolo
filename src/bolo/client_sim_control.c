@@ -424,7 +424,11 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         /* A spectator's lobby chat line. Resolve the sender's name from the
          * mirrored spectator roster and render it [Spectator]-tagged in the
          * shared lobby chat log. No self-skip: the sending spectator owns no
-         * slot to echo locally, so seeing its own round-trip line is intended. */
+         * slot to echo locally, so seeing its own round-trip line is intended.
+         * A spectator this client has muted is dropped here, line and sound. */
+        if (clientSimIsSpectatorChatMuted(cs, evt->u.spectatorChat.specIdx)) {
+            break;
+        }
         const ClientSpectatorSlot *sp =
             clientSimGetSpectatorSlot(cs, evt->u.spectatorChat.specIdx);
         const char *senderName =
@@ -1297,8 +1301,12 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
             : ((destPlayer == 0xFF) || (destPlayer == myPN)
                || (CHAT_DEST_IS_TEAM(destPlayer) && myTeam != 0
                    && CHAT_DEST_TEAM_OF(destPlayer) == myTeam));
+        /* A player this client has muted is dropped here, line and sound,
+         * in the lobby and in a game alike. The server is not told and goes
+         * on sending, so the mute is this client's alone. */
         if (for_me && fromPlayer < MAX_TANKS && bodyLen > 0
-            && (cs->isSpectator || fromPlayer != myPN)) {
+            && (cs->isSpectator || fromPlayer != myPN)
+            && !clientSimIsChatMuted(cs, fromPlayer)) {
             char msg[PACKET_MAX_CHAT_MESSAGE + 1];
             uint16_t copyLen = bodyLen;
             if (copyLen > PACKET_MAX_CHAT_MESSAGE) copyLen = PACKET_MAX_CHAT_MESSAGE;
@@ -1360,6 +1368,9 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
          * spammer would otherwise start the next occupant off already over
          * the cap. Same argument as voiceForgetPlayer on the voice mute. */
         clientSimSetPingMuted(cs, pNum, false);
+        /* The chat mute is on the player too. mute_session.c sets it again
+         * from the saved list if the same player comes back. */
+        clientSimSetChatMuted(cs, pNum, false);
         memset(cs->pingRenderMs[pNum], 0, sizeof(cs->pingRenderMs[pNum]));
         cs->pingRenderIdx[pNum] = 0;
         if (cs->inLobby && evt->u.playerLeave.quiet == 0) {

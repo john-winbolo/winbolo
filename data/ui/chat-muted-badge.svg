@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Chat muted by you: chat.svg's bubble in white on a red rounded badge with
+     a dark rim, struck through by a dark bar. Drawn in its own colours, not
+     tinted, so it reads the same on a dark row and on the blue of a selected
+     one: the filled badge against the bare grey bubble of an unmuted player
+     says which is which by shape as well as by colour. Rasterised at the
+     pixel size it is drawn at, which keeps the bar sharp at a font height.
+     voice-muted-badge.svg and pings-muted-badge.svg are the same badge. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <rect x="0.75" y="0.75" width="22.5" height="22.5" rx="5" ry="5" fill="#D32F2F" stroke="#2B0707" stroke-width="1.5"/>
+  <path fill="#FFFFFF" transform="translate(12 12.3) scale(0.78) translate(-12 -12)"
+        d="M4 3.5H20A1.5 1.5 0 0 1 21.5 5V15A1.5 1.5 0 0 1 20 16.5H11L6 20.5V16.5H4A1.5 1.5 0 0 1 2.5 15V5A1.5 1.5 0 0 1 4 3.5z"/>
+  <path d="M5 5L19 19" stroke="#2B0707" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+</svg>

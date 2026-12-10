@@ -2358,6 +2358,48 @@ STR_WEB_GUEST_TRY_LATER=Guest play is busy right now. Try again shortly.
 STR_WEB_GUEST_NAME_TOO_LONG=Guest names can be at most 32 characters.
 STR_WEB_JOIN_CANCELLED=Join cancelled.
 
+# Blocked players: the Settings tab and the players panel's row actions
+STR_DLGSETTINGS_TAB_BLOCKED=Blocked players
+STR_BLOCKED_HELP=A blocked player's chat, voice and pings never reach you, in any game. Switch one off to let it through again. A WinBolo.net name follows the account; an unverified name is matched by the name alone.
+STR_BLOCKED_COL_CHAT=Chat
+STR_BLOCKED_COL_VOICE=Voice
+STR_BLOCKED_COL_PINGS=Pings
+STR_BLOCKED_STATE_BLOCKED=Blocked
+STR_BLOCKED_STATE_ALLOWED=Allowed
+STR_BLOCKED_REMOVE=Remove
+STR_BLOCKED_TAG_WBN=WinBolo.net
+STR_BLOCKED_TAG_UNVERIFIED=unverified name
+STR_BLOCKED_EMPTY=You have not blocked anyone.
+STR_BLOCKED_ADD_LABEL=Add by WinBolo.net name
+STR_BLOCKED_ADD_HINT=Player name
+STR_BLOCKED_ADD=Add
+STR_BLOCKED_ADD_BAD_NAME=That is not a name a player can have.
+STR_BLOCKED_LIST_FULL=The list is full. Remove someone to add another.
+STR_BLOCKED_RECENT=Recently played with
+STR_BLOCKED_RECENT_EMPTY=Players you see in a game are listed here until you quit, so you can block someone after they leave.
+STR_BLOCKED_BLOCK=Block
+STR_BLOCKED_UNBLOCK=Unblock
+STR_BLOCKED_LOAD_PROBLEM=Your saved list of blocked players could not be read in full. The old file is kept as MuteList.json.bad when you next change this list.
+STR_BLOCKED_TIP_UNVERIFIED=Not signed in to WinBolo.net: matched by this name alone, and never by a verified account with the same name.
+STR_DLGPLAYERS_SCORES=Scores
+STR_DLGPLAYERS_YOU=(you)
+STR_DLGPLAYERS_HIDE_PINGS=Hide pings
+STR_DLGPLAYERS_SHOW_PINGS=Show pings
+STR_DLGPLAYERS_VOLUME=Volume
+STR_DLGPLAYERS_MORE=More
+STR_DLGPLAYERS_TIP_ALLIED=Allied with you
+STR_DLGPLAYERS_TIP_NOT_ALLIED=Not allied with you
+STR_DLGPLAYERS_TIP_BLOCK=Mutes this player's chat, voice and pings, and keeps them muted in every game.
+STR_DLGPLAYERS_HINT_OPEN=Open / press
+STR_DLGPLAYERS_HINT_CLOSE_ROW=Close row
+STR_DLGPLAYERS_HINT_SELECT=Select for alliance
+STR_DLGPLAYERS_COL_PING=Ping
+
+# The chat toggle on a player row, and the lobby's Block toggle beside it
+STR_PLAYER_TIP_CHAT_SHOWN=Chat shown — click to mute this player's chat
+STR_PLAYER_TIP_CHAT_MUTED=Chat muted — click to unmute this player's chat
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Block or unblock this player
+
 # Players menu — open the players panel
 STR_MENU_PLAYERS_PANEL=Players Panel
 

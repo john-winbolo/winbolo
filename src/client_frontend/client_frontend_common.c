@@ -20,6 +20,7 @@
 #include "client_frontend_common.h"
 #include "build_cursor.h"
 #include "sdl3imgui.h"      /* sdl3ImguiClearPlayer */
+#include "mute_session.h"   /* muteSessionReset */
 #include "lang.h"
 #include "tutorial_text.h"  /* tutorialInputNow */
 #include "clientmutex.h"
@@ -95,6 +96,10 @@ void frontEndSetActiveClientSim(struct ClientSim *cs) {
        that set it, so without this the first build of the next game is
        dispatched to a tile chosen in the last one. */
     buildCursorReset();
+    /* The saved mutes were applied to the last sim's players. The next sim
+       can be allocated where the last one was, so the mute code is told
+       here that it is a different one. */
+    muteSessionReset();
   }
   s_activeUiCs = cs;
 }

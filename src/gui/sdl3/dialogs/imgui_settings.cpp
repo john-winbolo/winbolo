@@ -73,7 +73,11 @@ extern "C" {
 #include "../../voice.h"
 #include "voice_core.h"  /* VOICE_DEVICE_NAME_MAX — the device name buffers */
 #endif
+#include "mute_session.h"  /* the Blocked players tab */
+#include "../sdl3imgui.h"  /* drawCountryFlagWithTip, sdl3ImguiFlagSize */
 }
+#include <time.h>
+#include "imgui_mute_widgets.h"
 
 /* Zoom constants (mirrors winbolo.h values) */
 #ifndef ZOOM_FACTOR_NORMAL
@@ -2750,7 +2754,7 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
         /* Controller tab cycling: shoulder buttons (or the Steam menu-tab
            actions where the pad is hidden from SDL) step through the visible
            tabs, skipping any that aren't present and wrapping at the ends. */
-        enum { STAB_GENERAL, STAB_DISPLAY, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
+        enum { STAB_GENERAL, STAB_DISPLAY, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_BLOCKED, STAB_COUNT };
         static int s_pgActiveTab = STAB_GENERAL;
         static int s_pgForceTab  = -1;
         bool present[STAB_COUNT];
@@ -2758,6 +2762,9 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
         present[STAB_DISPLAY] = true;
         present[STAB_SOUND]   = true;
         present[STAB_GAMEHUD] = true;
+        /* The blocked-players list is local on every platform, the web
+           included (localStorage there). */
+        present[STAB_BLOCKED] = true;
         /* Mobile can host too; a browser tab can't listen for connections. */
 #if defined(__EMSCRIPTEN__)
         present[STAB_HOSTING] = false;
@@ -2925,6 +2932,14 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                 ImGui::EndTabItem();
             }
 #endif
+            if (ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_BLOCKED), nullptr,
+                    s_pgForceTab == STAB_BLOCKED ? ImGuiTabItemFlags_SetSelected : 0)) {
+                s_pgActiveTab = STAB_BLOCKED;
+                ImGui::BeginChild("##blockedPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                imguiSettingsRenderBlockedTab(&ctx);
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
             ImGui::EndTabBar();
         }
         s_pgForceTab = -1;
@@ -3151,4 +3166,233 @@ extern "C" void imguiSettingsShow(void) {
 extern "C" void imguiSettingsShowInTool(SDL_Texture *backdrop,
                                         SettingsBackdropRedrawFn redraw) {
     settingsShowLoop(true, backdrop, redraw);
+}
+
+/* ---- Blocked players ------------------------------------------------------
+ * The saved mute list (client_frontend/mute_session.h) as a table: who is in
+ * it, which of their chat, voice and pings are kept out, and a way to take
+ * them off it. Below that, an add-by-name field for a WinBolo.net account, and
+ * the players seen this session, so someone can be blocked after they have
+ * left the game. Shown in both settings shells and on every platform: the
+ * list is local, kept beside WinBolo.json or, in the browser, in
+ * localStorage. */
+
+/* The verified shield and the "WinBolo.net" word after a name, or the amber
+ * "unverified name" tag. */
+static void blockedDrawKindTag(bool verified) {
+    ImGui::SameLine();
+    if (verified) {
+        const float px = ImGui::GetFontSize();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
+                             (ImGui::GetTextLineHeight() - px) * 0.5f);
+        imguiShieldBadge(px, IM_COL32(90, 160, 240, 255));
+        imguiHelpTooltip(langGetText(STR_PLAYER_TIP_WBN_VERIFIED));
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.40f, 0.65f, 0.95f, 1.0f));
+        ImGui::SetWindowFontScale(0.85f);
+        ImGui::TextUnformatted(langGetText(STR_BLOCKED_TAG_WBN));
+        ImGui::SetWindowFontScale(1.0f);
+        ImGui::PopStyleColor();
+    } else {
+        ImGui::SetWindowFontScale(0.85f);
+        imguiUnverifiedTag(langGetText(STR_BLOCKED_TAG_UNVERIFIED));
+        ImGui::SetWindowFontScale(1.0f);
+        imguiHelpTooltip(langGetText(STR_BLOCKED_TIP_UNVERIFIED));
+    }
+}
+
+/* One switch cell: the switch and the word for its state beside it. */
+static bool blockedSwitchCell(const char *id, bool *on) {
+    bool changed = imguiSwitch(id, on);
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", langGetText(*on ? STR_BLOCKED_STATE_BLOCKED
+                                              : STR_BLOCKED_STATE_ALLOWED));
+    return changed;
+}
+
+extern "C" void imguiSettingsRenderBlockedTab(SettingsRenderCtx *ctx) {
+    (void)ctx;
+    MuteList *list = muteSessionList();
+    const float em = ImGui::GetFontSize();
+
+    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_TAB_BLOCKED));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", langGetText(STR_BLOCKED_HELP));
+    ImGui::PopStyleColor();
+    if (muteSessionLoadHadProblem()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.30f, 1.0f));
+        ImGui::TextWrapped("%s", langGetText(STR_BLOCKED_LOAD_PROBLEM));
+        ImGui::PopStyleColor();
+    }
+    ImGui::Spacing();
+
+    /* ---- The list ---- */
+    int removeIdx = -1;
+    bool changed = false;
+    if (list->count == 0) {
+        ImGui::TextDisabled("%s", langGetText(STR_BLOCKED_EMPTY));
+    } else if (ImGui::BeginTable("##blockedList", 5,
+                                 ImGuiTableFlags_RowBg |
+                                 ImGuiTableFlags_BordersInnerH |
+                                 ImGuiTableFlags_PadOuterX)) {
+        const float switchColW = ImGui::GetFrameHeight() * 1.8f +
+            ImGui::GetStyle().ItemSpacing.x +
+            SDL_max(ImGui::CalcTextSize(langGetText(STR_BLOCKED_STATE_BLOCKED)).x,
+                  ImGui::CalcTextSize(langGetText(STR_BLOCKED_STATE_ALLOWED)).x);
+        ImGui::TableSetupColumn(langGetText(STR_DLGLOBBY_LASTROUND_COL_NAME),
+                                ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(langGetText(STR_BLOCKED_COL_CHAT),
+                                ImGuiTableColumnFlags_WidthFixed, switchColW);
+        ImGui::TableSetupColumn(langGetText(STR_BLOCKED_COL_VOICE),
+                                ImGuiTableColumnFlags_WidthFixed, switchColW);
+        ImGui::TableSetupColumn(langGetText(STR_BLOCKED_COL_PINGS),
+                                ImGuiTableColumnFlags_WidthFixed, switchColW);
+        ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed,
+                                ImGui::CalcTextSize(langGetText(STR_BLOCKED_REMOVE)).x +
+                                ImGui::GetStyle().FramePadding.x * 4.0f);
+        ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+        ImGui::TableHeadersRow();
+        ImGui::PopStyleColor();
+        for (int i = 0; i < list->count; i++) {
+            MuteEntry *e = &list->entries[i];
+            ImGui::PushID(i);
+            ImGui::TableNextRow(0, ImGui::GetFrameHeightWithSpacing());
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(e->name);
+            blockedDrawKindTag(e->kind == MUTE_KIND_WBN);
+            ImGui::TableNextColumn();
+            changed |= blockedSwitchCell("##chat", &e->chat);
+            ImGui::TableNextColumn();
+            changed |= blockedSwitchCell("##voice", &e->voice);
+            ImGui::TableNextColumn();
+            changed |= blockedSwitchCell("##pings", &e->pings);
+            ImGui::TableNextColumn();
+            if (ImGui::Button(langGetText(STR_BLOCKED_REMOVE), ImVec2(-FLT_MIN, 0))) {
+                removeIdx = i;
+            }
+            imguiHandOnHover();
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    /* A switch writes straight into the entry, so the list's version has not
+     * moved: bump it here so the game in progress applies the change. An
+     * entry switched all off stays in the list until it is removed, so the
+     * row does not vanish under the pointer. */
+    if (changed) {
+        list->version++;
+        muteSessionCommit();
+    }
+    if (removeIdx >= 0 && muteListRemove(list, removeIdx)) {
+        muteSessionCommit();
+    }
+
+    /* ---- Add by WinBolo.net name ---- */
+    ImGui::Spacing();
+    static char s_addName[MUTE_NAME_MAX] = "";
+    static langid s_addError = 0;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(langGetText(STR_BLOCKED_ADD_LABEL));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(em * 16.0f);
+    bool submit = ImGui::InputTextWithHint("##blockedAdd",
+                                           langGetText(STR_BLOCKED_ADD_HINT),
+                                           s_addName, sizeof(s_addName),
+                                           ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    if (ImGui::Button(langGetText(STR_BLOCKED_ADD), ImVec2(em * 5.0f, 0))) submit = true;
+    imguiHandOnHover();
+    if (submit && s_addName[0] != '\0') {
+        char clean[MUTE_NAME_MAX];
+        if (!playerNameValidateForVerified(s_addName, clean, sizeof(clean), NULL)) {
+            s_addError = STR_BLOCKED_ADD_BAD_NAME;
+        } else if (!muteSessionSetPlayer(clean, true, true, true, true)) {
+            s_addError = STR_BLOCKED_LIST_FULL;
+        } else {
+            s_addError = 0;
+            s_addName[0] = '\0';
+        }
+    }
+    if (s_addError != 0) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+        ImGui::TextWrapped("%s", langGetText(s_addError));
+        ImGui::PopStyleColor();
+    }
+
+    /* ---- Recently played with ---- */
+    ImGui::Spacing();
+    ImGui::SeparatorText(langGetText(STR_BLOCKED_RECENT));
+    const int recentCount = muteSessionRecentCount();
+    if (recentCount == 0) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", langGetText(STR_BLOCKED_RECENT_EMPTY));
+        ImGui::PopStyleColor();
+    } else if (ImGui::BeginTable("##blockedRecent", 3,
+                                 ImGuiTableFlags_RowBg |
+                                 ImGuiTableFlags_BordersInnerH |
+                                 ImGuiTableFlags_PadOuterX)) {
+        const float btnW = SDL_max(ImGui::CalcTextSize(langGetText(STR_BLOCKED_BLOCK)).x,
+                                 ImGui::CalcTextSize(langGetText(STR_BLOCKED_UNBLOCK)).x) +
+                           ImGui::GetStyle().FramePadding.x * 4.0f;
+        ImGui::TableSetupColumn("##who", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("##when", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, btnW);
+        for (int i = 0; i < recentCount; i++) {
+            const MuteRecentPlayer *p = muteSessionRecent(i);
+            if (!p) continue;
+            ImGui::PushID(1000 + i);
+            ImGui::TableNextRow(0, ImGui::GetFrameHeightWithSpacing());
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            if (p->country[0] != '\0') {
+                float flagH = 0.0f;
+                sdl3ImguiFlagSize(NULL, &flagH);
+                const float y = ImGui::GetCursorPosY();
+                ImGui::SetCursorPosY(y + (ImGui::GetFrameHeight() - flagH) * 0.5f);
+                if (drawCountryFlagWithTip(p->country)) ImGui::SameLine();
+                ImGui::SetCursorPosY(y);
+                ImGui::AlignTextToFramePadding();
+            }
+            ImGui::TextUnformatted(p->name);
+            blockedDrawKindTag(p->verified);
+            ImGui::TableNextColumn();
+            {
+                char when[128];
+                time_t t = (time_t)p->lastSeen;
+                struct tm tmv;
+#if defined(_WIN32)
+                localtime_s(&tmv, &t);
+#else
+                localtime_r(&t, &tmv);
+#endif
+                if (p->mapName[0] != '\0') {
+                    snprintf(when, sizeof(when), "%02d:%02d \xC2\xB7 %s",
+                             tmv.tm_hour, tmv.tm_min, p->mapName);
+                } else {
+                    snprintf(when, sizeof(when), "%02d:%02d",
+                             tmv.tm_hour, tmv.tm_min);
+                }
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("%s", when);
+            }
+            ImGui::TableNextColumn();
+            const MuteEntry *e = muteListMatch(list, p->name, p->verified);
+            const bool blocked = e && e->chat && e->voice && e->pings;
+            if (!blocked) imguiPushDangerButton();
+            if (ImGui::Button(langGetText(blocked ? STR_BLOCKED_UNBLOCK
+                                                  : STR_BLOCKED_BLOCK),
+                              ImVec2(-FLT_MIN, 0))) {
+                if (!muteSessionSetPlayer(p->name, p->verified, !blocked,
+                                          !blocked, !blocked)) {
+                    s_addError = STR_BLOCKED_LIST_FULL;
+                }
+            }
+            if (!blocked) imguiPopButtonColours();
+            imguiHandOnHover();
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
 }
