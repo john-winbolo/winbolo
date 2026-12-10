@@ -29,6 +29,7 @@
 --                                 places the pill). If the pill turns hostile
 --                                 again the attack resumes.
 -- No C mirror: goal selection is Lua only (c/ has no pick_goal).
+local bit = require("bitcompat")
 local C = require("constants")
 local U = require("util")
 local print2 = require("print2")
@@ -111,6 +112,38 @@ function M.lock(state, world, info, now)
   print2(string.format("TEST_FORCE_GOAL t=%d lock %s pill=%s (%d,%d) replaced=%s",
          now or -1, w.kind, tostring(w.target_id), w.mx, w.my, was))
   return true
+end
+
+-- C.TEST_GOAL_SAY (test only, default false): tell the arena each goal
+-- change in chat, so a scenario can order a goal against its own events
+-- (a scenario cannot read a bot's goal). Each change of kind or target is
+-- queued as "<tick>:<kind>:<target>"; the queue goes out in one line,
+--   "goalsay <item> <item> ...",
+-- to the players in the C.TEST_GOAL_SAY mask less our own (a line to our
+-- own player only is a local echo and never reaches the server), when the
+-- think has no message of its own.
+-- It only reports: it never changes a goal. Returns send_msg, msg_dest.
+local GOAL_SAY_MAX_LEN = 120
+function M.say_goal(state, now, send_msg, msg_dest)
+  local mask = bit.band(C.TEST_GOAL_SAY or 0, bit.bnot(bit.lshift(1, state.player_number or 0)))
+  if mask == 0 then return send_msg, msg_dest end
+  local s = state._tgs
+  if not s then s = { q = {} }; state._tgs = s end
+  local g = state.goal
+  local key = g and string.format("%s:%s", g.kind or "none", tostring(g.target_id or -1))
+              or "none:-1"
+  if key ~= s.last then
+    s.last = key
+    s.q[#s.q + 1] = string.format("%d:%s", now or 0, key)
+  end
+  if send_msg or #s.q == 0 then return send_msg, msg_dest end
+  local parts, len = {}, 8
+  while #s.q > 0 and len + #s.q[1] + 1 <= GOAL_SAY_MAX_LEN do
+    len = len + #s.q[1] + 1
+    parts[#parts + 1] = table.remove(s.q, 1)
+  end
+  if #parts == 0 then table.remove(s.q, 1); return send_msg, msg_dest end
+  return "goalsay " .. table.concat(parts, " "), mask
 end
 
 return M

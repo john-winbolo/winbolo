@@ -5702,6 +5702,13 @@ M.TEST_SHOT_SOURCE_SAY    = false
 -- cfg=TEST_FORCE_GOAL=attack_pill:122:131 (':' not ',' --
 -- the token parser splits on ',').  "" = off, in every preset.
 M.TEST_FORCE_GOAL         = ""
+-- TEST_GOAL_SAY (test only, 2026-12-10): the brain tells the arena in chat
+-- each goal change ("goalsay <tick>:<kind>:<target> ...",
+-- test_force_goal.say_goal). It reports only and changes no goal. The value
+-- is the chat's player mask (bit N = player N; the arena names an ally, so
+-- the enemy hears nothing); our own bit is dropped. Only the g066_defend_13
+-- arena turns it on (cfg token). 0 = off, no message.
+M.TEST_GOAL_SAY           = 0
 -- ── LGM destination aim (2026-09-25) ──────────────────────────────────────
 -- An enemy builder walks a straight line from where his tank stood to the
 -- CENTRE of the tile he was sent to (lgm.c lgmNewPrimaryRequest sets destX/Y

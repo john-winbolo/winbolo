@@ -12661,6 +12661,10 @@ function Brain.think(info)
     -- C.TEST_SHOT_SOURCE_SAY (test only): which code pressed fire, told to
     -- the arena in chat. Before note_sent: these are the think's own keys.
     send_msg, msg_dest = LA.note_shot_source(state, info, keys, taps, now, send_msg, msg_dest)
+    -- C.TEST_GOAL_SAY (test only): goal changes, told to the arena in chat.
+    if C.TEST_GOAL_SAY ~= 0 then
+      send_msg, msg_dest = require("test_force_goal").say_goal(state, now, send_msg, msg_dest)
+    end
     keys, taps = LA.note_sent(state, info, keys, taps, now)
   end
 
