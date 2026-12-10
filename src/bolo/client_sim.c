@@ -3324,6 +3324,10 @@ bool clientSimIsLanOnly(const ClientSim *cs)                    { return cs->isL
 void clientSimSetIsSinglePlayer(ClientSim *cs, bool v)          { cs->isSinglePlayer = v; }
 void clientSimSetIsLanOnly(ClientSim *cs, bool v)               { cs->isLanOnly = v; }
 
+bool clientSimWantsLobbyStartCue(const ClientSim *cs) {
+    return cs != NULL && cs->netStat == netRunning && !cs->isSinglePlayer;
+}
+
 bool     clientSimGetLobbyOpenHost(const ClientSim *cs)              { return cs->lobbyOpenHost; }
 BYTE     clientSimGetLobbyHostSlot(const ClientSim *cs)             { return cs ? cs->lobbyHostSlot : 0; }
 bool     clientSimGetLobbyAutoLockOnGameStart(const ClientSim *cs)   { return cs->lobbyAutoLockOnGameStart; }

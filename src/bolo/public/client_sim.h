@@ -1225,6 +1225,13 @@ bool clientSimIsLanOnly(const ClientSim *cs);
 void clientSimSetIsSinglePlayer(ClientSim *cs, bool v);
 void clientSimSetIsLanOnly(ClientSim *cs, bool v);
 
+/* True when the lobby should play the game-start sound (lobbyGameStart):
+ * the round is running and this is not a single player game. Single
+ * player starts silently, as it plays no countdown sound and shows no
+ * countdown either. The desktop lobby and the browser lobby both ask
+ * this on the way out of the lobby. */
+bool clientSimWantsLobbyStartCue(const ClientSim *cs);
+
 /* ────────────────────────────────────────────────────────────────
  * Layout A lobby accessors (client-side mirror of server state).
  * Indexed accessors return 0 / "" / NULL for out-of-range indices.

@@ -10107,9 +10107,10 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
             /* Lobby → running edge: play the game-start jingle, mirroring
                the desktop blocking loop's netRunning break. A Leave or a
                dropped connection exits the lobby too, but not into
-               netRunning, so those stay silent. (Desktop never takes this
+               netRunning, so those stay silent, and so does single player,
+               as in the desktop lobby. (Desktop never takes this
                edge — the blocking lobby owns the frame while inLobby.) */
-            if (cs && clientSimGetNetStatus(cs) == netRunning) {
+            if (cs && clientSimWantsLobbyStartCue(cs)) {
                 soundPlayEffect(lobbyGameStart);
             }
         }

@@ -3047,7 +3047,11 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
 
         /* Check for game start */
         if (clientSimGetNetStatus(cs) == netRunning) {
-            soundPlayEffect(lobbyGameStart);
+            /* Not in single player: it starts silently, as it has no
+             * countdown sound either. */
+            if (clientSimWantsLobbyStartCue(cs)) {
+                soundPlayEffect(lobbyGameStart);
+            }
             result = 1;
             running = false;
             break;
