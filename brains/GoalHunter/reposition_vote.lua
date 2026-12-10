@@ -282,7 +282,7 @@ local function dbl_tick(state, world, info, now)
 end
 
 -- C.REPOSITION_DOUBLE: the 2nd pill for a vote on cand (our won bid), own
--- view only. Checks in order: pair-wide back surplus >= 2 ("surplus"),
+-- view only. Checks in order: pair-wide back surplus >= 2 ("low_surplus"),
 -- front missing not exactly 1 ("front": >= 2 fills two front slots, <= 0
 -- is the single's rule, which has no front test, applied for 2), 0 carried
 -- ("carry"); then each other candidate of the cached scan (eligible as the
@@ -309,7 +309,10 @@ function M.double_pick(state, world, info, now, cand)
   end
   if not sc then return nil, "no_scan", r end
   if veto and veto.p1 == cand.pid then return nil, "vote", r end
-  if r.back_s < 2 then return nil, "surplus", r end
+  if r.back_s < 2 then return nil, "low_surplus", r end
+  -- C.REPOSITION_FRONT_ISOLATED: a pair is two BACK pills; an isolated front
+  -- pick goes alone.
+  if cand.front_iso then return nil, "front_iso", r end
   if r.front_m == 1 then return nil, "front", r end
   if r.carried ~= 0 then return nil, "carry", r end
   local p1 = world.pills[cand.pid]
@@ -320,7 +323,7 @@ function M.double_pick(state, world, info, now, cand)
   local why   = "none"
   for _, c in ipairs(sc.cands or {}) do
     local lp = world.pills[c.pid]
-    if c.pid ~= cand.pid and c.eligible and lp and (lp.health or 0) > 0 and not lp.in_tank
+    if c.pid ~= cand.pid and c.eligible and not c.front_iso and lp and (lp.health or 0) > 0 and not lp.in_tank
        and not lp._in_use and not lp._take_pend then
       local cwhy, pick
       local d = tdist(p1.mx, p1.my, lp.mx, lp.my)
@@ -1385,6 +1388,7 @@ function M.draw(state, world, info, now)
     for _, c in ipairs(state._repo_topN) do
       local px, py = c.mx + 0.5, c.my + 0.5
       local is_winner = c.eligible and not shown_winner
+                          and not (state._repo_surplus_block and not c.front_iso)  -- C.REPOSITION_REQUIRE_BACK_SURPLUS
       if is_winner then shown_winner = true end
       local r, g, b
       if not c.eligible   then r, g, b = 110, 110, 120
@@ -1469,6 +1473,7 @@ function M.draw(state, world, info, now)
         local c = tn[i]
         y = y + dy
         local is_winner = c.eligible and not shown_winner
+                          and not (state._repo_surplus_block and not c.front_iso)  -- C.REPOSITION_REQUIRE_BACK_SURPLUS
         if is_winner then shown_winner = true end
         local r, g, b
         if not c.eligible then r, g, b = 140, 140, 150
