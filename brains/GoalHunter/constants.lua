@@ -2005,6 +2005,25 @@ M.BUILDER_TRIP_ALL_ENEMIES = true      -- Andrew 2026-12-08
 -- a dead pill, walls, farming or placements. Under BUILDER_TRIP_LIMIT (no
 -- knob of its own). Log: bonus= on the BUILDER_TRIP_LIMIT line.
 M.BUILDER_TRIP_REPAIR_BONUS_TILES = 3  -- Andrew 2026-12-08
+-- BUILDER_TRIP_RACE (Andrew, 2026-12-10, HELM): replaces the d_min / d_eff
+-- formula above (and the repair bonus) under BUILDER_TRIP_LIMIT; the 6-tile
+-- keep-out and the 11-tile leash stay. The builder's trip (walk out at the
+-- engine man speeds, lgm_build_ticks on the target, walk back) is raced
+-- against each visible enemy tank driving its A* path to the target at the
+-- engine tank speeds. A trip tile is danger when, at the builder's tick
+-- there, the enemy is within BUILDER_TRIP_GUN_TILES with a clear shot
+-- (steering.shot_path_clear). danger = danger tiles / trip tiles, worst
+-- enemy; send when danger <= MAX_DANGER. Push-back: our shells in flight
+-- (our / allied tanks', our / allied pills') passing within PUSH_NEAR_TILES
+-- of an enemy tank's centre push it along their averaged direction by
+-- min(PUSH_MAX, PUSH_PER_SHELL x shells) tiles before its A*. Case g066
+-- (20261210_051927_4_helm100d_g066) bot1 t=42891, pill #13 top-up refused.
+-- Module builder_keepout.lua. Log: BUILDER_TRIP_RACE. KEEL / MAST: false.
+M.BUILDER_TRIP_RACE = true                -- Andrew 2026-12-10
+M.BUILDER_TRIP_RACE_MAX_DANGER = 0.50     -- Andrew 2026-12-10: knob, may be tuned
+M.BUILDER_TRIP_PUSH_NEAR_TILES = 1        -- Andrew 2026-12-10: shell path within this of the enemy's centre
+M.BUILDER_TRIP_PUSH_MAX = 2               -- Andrew 2026-12-10: tiles (4+ shells)
+M.BUILDER_TRIP_PUSH_PER_SHELL = 0.5       -- Andrew 2026-12-10: tiles per shell
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -11502,6 +11521,8 @@ M.PRESETS = {
     BUILDER_TRIP_LIMIT = false,
     -- 2026-12-08 (Andrew): the trip limit used only the enemy nearest the walk.
     BUILDER_TRIP_ALL_ENEMIES = false,
+    -- 2026-12-10 (Andrew): the trip limit was the d_min / d_eff formula, no enemy race.
+    BUILDER_TRIP_RACE = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-08: the tree reserve could refuse a pill rebuild / top-up row.
@@ -12332,6 +12353,7 @@ M.PRESETS.mast = {
   BUILDER_ENEMY_TANK_KEEPOUT        = false,  -- 2.2.1 sent the builder with an enemy tank by his target
   BUILDER_TRIP_LIMIT                = false,  -- 2026-12-07 Andrew: 2.2.1 had no trip limit near an enemy tank
   BUILDER_TRIP_ALL_ENEMIES          = false,  -- 2026-12-08 Andrew: the trip limit used only the enemy nearest the walk
+  BUILDER_TRIP_RACE                 = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait

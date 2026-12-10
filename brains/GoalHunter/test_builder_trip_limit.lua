@@ -49,6 +49,9 @@ _G.OBJECT_HOSTILE = _G.OBJECT_HOSTILE or 1
 local C       = require("constants")
 local builder = require("builder")
 local BKO     = require("builder_keepout")
+-- These cases are the d_min / d_eff formula: BUILDER_TRIP_RACE (2026-12-10,
+-- test_builder_trip_race.lua) replaces it when on.
+C.BUILDER_TRIP_RACE = false
 
 local pass, fail = 0, 0
 local function check(name, cond, got)
