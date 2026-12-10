@@ -1244,6 +1244,7 @@ function M.bsv2_sustain(state, world, info, b, S, now, x)
       act = "farm"
     else
       M.bss_log(state, "give_up", string.format("why=no_forest trees=%d need=%d", trees, reserve), true)
+      M.bss_no_forest_reject(state, S)
       return
     end
   elseif trees < C.BSV2_TREE_TARGET and #M.bss_forests(S.bmx, S.bmy) > 0 then
@@ -1349,7 +1350,30 @@ function M.base_shield_sustain(state, world, info, goal, b)
     end
   end
   -- The shield pill is gone (dead, ours, or out of range): done.
-  if S.pill then
+  -- C.BASE_SHIELD_PILL_AT_PAD (2026-12-10, debug session
+  -- 20261209_235434_3_helm100c_g016 bot0 15.5-15.8 min, base #10): judge
+  -- the pill from the world pill table and its range to the PAD (the
+  -- PILL_RANGE_MAP test the pick used, from the pad), not the tank-range
+  -- perception list. Each pill hit pushed the tank 1 tile west off the
+  -- pad; at 10 steps from the tank the pill left pill_threats and the
+  -- shield ended pill_gone and restarted on every hit.
+  if S.pill and C.BASE_SHIELD_PILL_AT_PAD then
+    local live = false
+    for _, p in pairs(world and world.pills or {}) do
+      if p.mx == S.pill.mx and p.my == S.pill.my then
+        live = (p.health or 0) > 0 and not p.in_tank
+               and (p.owner == "hostile" or p.owner == "neutral")
+               and U.mdist(S.bmx, S.bmy, p.mx, p.my) <= C.PILL_RANGE_MAP
+        break
+      end
+    end
+    if not live then
+      M.bss_log(state, "end", string.format("why=pill_gone pill=(%d,%d) (BASE_SHIELD_PILL_AT_PAD)",
+        S.pill.mx, S.pill.my))
+      state._bss = nil
+      return
+    end
+  elseif S.pill then
     local live = false
     for _, pt in ipairs(state.perc and state.perc.pill_threats or {}) do
       if pt.pill.mx == S.pill.mx and pt.pill.my == S.pill.my then live = true; break end
@@ -1408,6 +1432,7 @@ function M.base_shield_sustain(state, world, info, goal, b)
       act = "farm"
     else
       M.bss_log(state, "give_up", string.format("why=no_forest trees=%d need=%d", trees, need), true)
+      M.bss_no_forest_reject(state, S)
     end
   end
   if not act then return end
@@ -2287,6 +2312,25 @@ end
 -- C.BASE_SHIELD_SUSTAIN choice: the forests the builder may harvest for
 -- the shield, nearest first: within LGM_DEPLOY_DIST_REFUEL of the tank
 -- square, and not next to it (those squares can shield the pad).
+-- C.BASE_SHIELD_NOFOREST_REJECT_TICKS (2026-12-10, debug session
+-- 20261209_223606_9_helm100c_g010 bot0 t=185060, 61.7 min): the shield gave
+-- up with no_forest on pad (137,130) (trees 0, no forest near) and the
+-- refuel pick went straight back to that pad 50 ticks later. Block the pad
+-- for refuel for that many brain ticks (U.set_blocked: both refuel picks,
+-- nearest_resupply_base and the pool 1 filter, reject a blocked base, and
+-- REFUEL_BASE_STICK_MARGIN does not keep it). 0 = off. A block already
+-- running is not extended (the give_up repeats while the tank stays).
+function M.bss_no_forest_reject(state, S)
+  local n = C.BASE_SHIELD_NOFOREST_REJECT_TICKS or 0
+  if n <= 0 or not S or not S.bmx then return end
+  local now = state.tick or 0
+  local key = U.mkey(S.bmx, S.bmy)
+  if state.blocked and state.blocked[key] and state.blocked[key] > now then return end
+  U.set_blocked(state, key, now + n, "base_shield_no_forest")
+  print2(string.format("BASE_SHIELD_NOFOREST_REJECT t=%d pad=(%d,%d) until=%d (BASE_SHIELD_NOFOREST_REJECT_TICKS %d)",
+    now, S.bmx, S.bmy, now + n, n))
+end
+
 function M.bss_forests(tmx, tmy)
   local deploy = C.LGM_DEPLOY_DIST_REFUEL or 5
   local out = {}
@@ -2429,6 +2473,7 @@ function M.base_shield_sustain_decide(state, world, info, now, refuse)
   end
   if r.forests == 0 then
     M.bss_log(state, "give_up", string.format("why=no_forest trees=%d need=%d", trees, s.need), true)
+    M.bss_no_forest_reject(state, state._bss)
   elseif r.tried == 0 then
     M.bss_log(state, "give_up", string.format("why=no_safe_forest forests=%d on_fire_line=%d unreachable=%d trees=%d need=%d",
       r.forests, r.line, r.far, trees, s.need), true)

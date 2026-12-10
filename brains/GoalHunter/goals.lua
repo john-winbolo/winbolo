@@ -700,6 +700,12 @@ function M.refuel_stick(state, site, cur_id, cur_cost, best_id, best_cost)
   return true
 end
 
+-- true = refuel to (mx, my) is blocked now (state.blocked, U.set_blocked).
+function M.refuel_pad_blocked(state, mx, my)
+  local u = state and state.blocked and state.blocked[U.mkey(mx, my)]
+  return u ~= nil and (state.tick or 0) < u
+end
+
 local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info,
                                      danger_weight, cur_mx, cur_my, danger_reject)
   danger_weight = danger_weight or C.REFUEL_DANGER_WEIGHT
@@ -18904,11 +18910,34 @@ function M.finalize_pools(state, world, info)
   -- keep the current refuel / flee target base unless the pool's cheapest
   -- base beats it by more than the margin. The kept base keeps its real
   -- cost. Before the REFUEL_FINALIZE line, so that line names the kept base.
+  -- C.BASE_SHIELD_NOFOREST_REJECT_TICKS (builder.lua M.bss_no_forest_reject):
+  -- the pool filter rejects a blocked base when it scores it, but a base
+  -- priced earlier this cycle still holds its cost. Drop it here (winner
+  -- and stick), so the pad the shield gave up on is not picked again.
+  local nf_blocked = (C.BASE_SHIELD_NOFOREST_REJECT_TICKS or 0) > 0 and M.refuel_pad_blocked or nil
+  if nf_blocked and pr1 and pr1.best_obj and pr1.candidates
+     and nf_blocked(state, pr1.best_obj.mx, pr1.best_obj.my) then
+    local bid, bc, bo = nil, math.huge, nil
+    for _, cand in ipairs(pr1.candidates) do
+      local o = cand.obj or (world.bases and world.bases[cand.id])
+      local ce = state.cost_cache and state.cost_cache["1:" .. tostring(cand.id)]
+      if o and type(cand.cost) == "number" and cand.cost < bc and not (ce and ce._reject)
+         and not nf_blocked(state, o.mx, o.my) then
+        bid, bc, bo = cand.id, cand.cost, o
+      end
+    end
+    print2(string.format("REFUEL_BLOCKED_DROP t=%d base#%s @(%d,%d) blocked until=%d next=#%s cost=%s",
+      state.tick or 0, tostring(pr1.best_id), pr1.best_obj.mx, pr1.best_obj.my,
+      state.blocked[U.mkey(pr1.best_obj.mx, pr1.best_obj.my)], tostring(bid),
+      bid and string.format("%.1f", bc) or "-"))
+    pr1.best_id, pr1.best_cost, pr1.best_obj = bid, bid and bc or math.huge, bo
+  end
   do
     local g = state.goal
     if pr1 and pr1.best_id and pr1.candidates and g
        and (g.kind == "refuel_at_base" or g.kind == "flee_to_base")
-       and (C.REFUEL_BASE_STICK_MARGIN or 0) > 0 then
+       and (C.REFUEL_BASE_STICK_MARGIN or 0) > 0
+       and not (nf_blocked and nf_blocked(state, g.mx, g.my)) then
       local ck, cc = nil, math.huge
       for _, cand in ipairs(pr1.candidates) do
         if cand.mx == g.mx and cand.my == g.my and type(cand.cost) == "number" then

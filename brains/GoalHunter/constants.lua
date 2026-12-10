@@ -2126,6 +2126,22 @@ M.BASE_SHIELD_V2_SCHED = true
 -- Log BASE_SHIELD_V2_LEAVE, BASE_SHIELD_V2_HOLD_FIRE. false = the old rules.
 -- KEEL / MAST: false.
 M.BASE_SHIELD_V2_STAY = true
+-- BASE_SHIELD_PILL_AT_PAD (2026-12-10, debug session
+-- 20261209_235434_3_helm100c_g016 bot0 15.5-15.8 min, base #10): the
+-- shield ends pill_gone only when its pill is dead, not hostile/neutral, in
+-- a tank, or out of PILL_RANGE_MAP of the PAD (world pill table). Before,
+-- it read the tank-range perception list: each hit pushed the tank 1 tile
+-- west, the pill dropped off at 10 steps, and the shield restarted on
+-- every hit. false = the old test. KEEL / MAST: false.
+M.BASE_SHIELD_PILL_AT_PAD = true
+-- BASE_SHIELD_NOFOREST_REJECT_TICKS (2026-12-10, Andrew approved 7 s; debug
+-- session 20261209_223606_9_helm100c_g010 bot0 t=185060, pad (137,130)):
+-- when the base shield gives up with no_forest, block that pad for refuel
+-- for this many brain ticks (builder.lua M.bss_no_forest_reject,
+-- U.set_blocked). Both refuel picks reject it and REFUEL_BASE_STICK_MARGIN
+-- does not keep it. Log BASE_SHIELD_NOFOREST_REJECT, BLOCK set,
+-- REFUEL_BLOCKED_DROP. 0 = off. KEEL / MAST: 0.
+M.BASE_SHIELD_NOFOREST_REJECT_TICKS = 350  -- 7 s
 M.AIM_COOL_WALL_POINTS = 5
 M.AIM_COOL_PILL_POINTS = 15
 M.AIM_COOL_FULL_POINTS = 15
@@ -11419,6 +11435,10 @@ M.PRESETS = {
     BASE_SHIELD_V2_SCHED = false,
     -- 2026-12-06: base shield v2 off: no stay/leave verdict, no hold fire (old rule).
     BASE_SHIELD_V2_STAY = false,
+    -- 2026-12-10: the shield pill test reads the tank-range perception list (old rule).
+    BASE_SHIELD_PILL_AT_PAD = false,
+    -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
+    BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
     WSIM_PILL_COOLDOWN_STEP = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
@@ -12226,6 +12246,8 @@ M.PRESETS.mast = {
   BASE_SHIELD_V2_PLAN               = false,  -- 2026-12-06: 2.2.1 had no park-first one-wall plan
   BASE_SHIELD_V2_SCHED              = false,  -- 2026-12-06: 2.2.1 had no builder shell-gap schedule
   BASE_SHIELD_V2_STAY               = false,  -- 2026-12-06: 2.2.1 had no stay/leave verdict or hold fire
+  BASE_SHIELD_PILL_AT_PAD           = false,  -- 2026-12-10: 2.2.1 read the shield pill from the tank-range list
+  BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot

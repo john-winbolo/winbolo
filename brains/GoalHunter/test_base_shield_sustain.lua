@@ -127,6 +127,12 @@ local C      = require("constants")
 -- 2026-12-06: these checks pin the rules before BASE_SHIELD_V2_* (the v2
 -- rules have their own tests, test_base_shield_v2*.lua).
 C.BASE_SHIELD_V2_PLAN, C.BASE_SHIELD_V2_SCHED, C.BASE_SHIELD_V2_STAY = false, false, false
+-- 2026-12-10: the fixture lists the shield pill in perception only (no
+-- world pill unless opts.guns), and the last-line checks read the give_up
+-- line: BASE_SHIELD_PILL_AT_PAD and BASE_SHIELD_NOFOREST_REJECT_TICKS have
+-- their own tests (test_base_shield_pill_at_pad.lua,
+-- test_base_shield_noforest_reject.lua).
+C.BASE_SHIELD_PILL_AT_PAD, C.BASE_SHIELD_NOFOREST_REJECT_TICKS = false, 0
 local cpf    = require("cpathfinder")
 local danger = require("danger")
 local B      = require("builder")
