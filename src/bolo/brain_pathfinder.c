@@ -511,6 +511,9 @@ BrainPathfinder *brainPathfinderCreate(void) {
 void brainPathfinderDestroy(BrainPathfinder *pf) {
   if (!pf) return;
   free(pf->cap_g);
+  free(pf->reach_sq);
+  free(pf->reach_t);
+  free(pf->reach_seen);
   free(pf->heap);
   free(pf->edge_cost);
   for (int i = 0; i < DIJKSTRA_NUM_SLATES; i++) {
@@ -1933,7 +1936,7 @@ int brainPathfinderLastSearchBest(const BrainPathfinder *pf,
 
 void brainPathfinderLoadEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
                                           int size, const float *vals) {
-  int wx, wy;
+  int wx, wy, k;
   if (!pf) return;
   for (wy = 0; wy < pf->enemy_win_size; wy++) {
     for (wx = 0; wx < pf->enemy_win_size; wx++) {
@@ -1943,6 +1946,20 @@ void brainPathfinderLoadEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
     }
   }
   pf->enemy_win_size = 0;
+  if (pf->enemy_more_n > ENEMY_WIN_MORE_MAX) {
+    memset(pf->enemy_danger_grid, 0, sizeof(pf->enemy_danger_grid));
+  } else {
+    for (k = 0; k < pf->enemy_more_n; k++) {
+      for (wy = 0; wy < pf->enemy_more_size[k]; wy++) {
+        for (wx = 0; wx < pf->enemy_more_size[k]; wx++) {
+          int x = pf->enemy_more_x0[k] + wx, y = pf->enemy_more_y0[k] + wy;
+          if (x >= 0 && x < MAP_SIZE && y >= 0 && y < MAP_SIZE)
+            pf->enemy_danger_grid[y * MAP_SIZE + x] = 0;
+        }
+      }
+    }
+  }
+  pf->enemy_more_n = 0;
   if (!vals || size <= 0) return;
   pf->enemy_win_x0 = x0;
   pf->enemy_win_y0 = y0;
@@ -1957,6 +1974,130 @@ void brainPathfinderLoadEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
       pf->enemy_danger_grid[y * MAP_SIZE + x] = (uint16_t)v;
     }
   }
+}
+
+void brainPathfinderAddEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
+                                         int size, const float *vals) {
+  int wx, wy, k;
+  if (!pf || !vals || size <= 0) return;
+  if (pf->enemy_win_size == 0 && pf->enemy_more_n == 0) {
+    brainPathfinderLoadEnemyDangerWindow(pf, x0, y0, size, vals);
+    return;
+  }
+  k = pf->enemy_more_n++;
+  if (k < ENEMY_WIN_MORE_MAX) {
+    pf->enemy_more_x0[k] = x0;
+    pf->enemy_more_y0[k] = y0;
+    pf->enemy_more_size[k] = size;
+  } else {
+    pf->enemy_more_n = ENEMY_WIN_MORE_MAX + 1;   /* clear = whole grid */
+  }
+  for (wy = 0; wy < size; wy++) {
+    for (wx = 0; wx < size; wx++) {
+      int x = x0 + wx, y = y0 + wy;
+      int v = (int)(vals[wy * size + wx] + 0.5f);
+      if (x < 0 || x >= MAP_SIZE || y < 0 || y >= MAP_SIZE) continue;
+      if (v < 0) v = 0;
+      if (v > 65535) v = 65535;
+      pf->enemy_danger_grid[y * MAP_SIZE + x] = (uint16_t)v;
+    }
+  }
+}
+
+int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
+                              const float speed[16], float t_cap) {
+  int src_ni, n = 0;
+  float *tm;
+  if (!pf || !pf->map || !speed) return 0;
+  if (sx < 0 || sx > 255 || sy < 0 || sy > 255) return 0;
+  if (!pf->cap_g) {
+    pf->cap_g = (float *)malloc(sizeof(float) * NODE_COUNT);
+    if (!pf->cap_g) return 0;
+  }
+  if (!pf->reach_sq) pf->reach_sq = (int32_t *)malloc(sizeof(int32_t) * MAP_SIZE * MAP_SIZE);
+  if (!pf->reach_t) pf->reach_t = (float *)malloc(sizeof(float) * MAP_SIZE * MAP_SIZE);
+  if (!pf->reach_seen) pf->reach_seen = (uint8_t *)calloc(MAP_SIZE * MAP_SIZE, 1);
+  if (!pf->reach_sq || !pf->reach_t || !pf->reach_seen) return 0;
+  tm = pf->cap_g;           /* drive time per node (the capped search's scratch) */
+  pf->reach_n = 0;
+  pf->last_best_x = -1;
+
+  epoch_bump(pf);
+  src_ni = node_idx(sx, sy, 0);
+  stamp_node(pf, src_ni);
+  pf->g_cost[src_ni] = 0.0f;
+  tm[src_ni] = 0.0f;
+  heap_clear(pf);
+  heap_push(pf, 0.0f, (uint16_t)sx, (uint16_t)sy, 0);
+
+  /* A square is listed once, on its first close (foot or boat layer):
+   * reach_seen marks it, and is cleared again for the listed squares. */
+  {
+    uint8_t *seen = pf->reach_seen;
+    int k;
+    while (pf->open_count > 0) {
+      BrainPFHeapEntry entry = heap_pop(pf);
+      int cx = entry.x, cy = entry.y, cur_boat = entry.boat;
+      int ci = node_idx(cx, cy, cur_boat);
+      int cur_type, d;
+      float sp_c;
+      if (BRAIN_PF_ABORTED(pf)) break;
+      if (get_closed(pf, ci)) continue;
+      closed_set(pf->closed, ci);
+      if (!seen[map_idx(ci)]) {
+        seen[map_idx(ci)] = 1;
+        pf->reach_sq[n] = map_idx(ci);
+        pf->reach_t[n] = tm[ci];
+        n++;
+      }
+      cur_type = pf->map[cy * MAP_SIZE + cx] & 0x0F;
+      sp_c = (cur_boat && is_water_tile(cur_type)) ? speed[TT_BOAT] : speed[cur_type];
+      if (sp_c <= 0.0f) continue;
+      for (d = 0; d < 8; d++) {
+        int nx = cx + DX8[d], ny = cy + DY8[d];
+        int ni, su, tu, mu, au, onBoat, ntype;
+        float tc, sp_n, nt, ng;
+        if (nx < 0 || nx > 255 || ny < 0 || ny > 255) continue;
+        if (DX8[d] != 0 && DY8[d] != 0) {
+          int ax = pf->map[(cy * MAP_SIZE) + (cx + DX8[d])] & 0x0F;
+          int ay = pf->map[((cy + DY8[d]) * MAP_SIZE) + cx] & 0x0F;
+          float spx = pf->terrain_speed_table[ax];
+          float spy = pf->terrain_speed_table[ay];
+          if (!cur_boat) {
+            if (spx == 0.0f || spy == 0.0f) continue;
+            if (ax == TT_DEEPSEA || ay == TT_DEEPSEA) continue;
+          } else {
+            if (spx == 0.0f && spy == 0.0f) continue;
+            if (!is_water_tile(ax) && ax != TT_BOAT) continue;
+            if (!is_water_tile(ay) && ay != TT_BOAT) continue;
+          }
+        }
+        tc = compute_cost_view(pf, nx, ny, cur_boat, 0, 0, 0, 32767,
+                               &su, &tu, &mu, &au, &onBoat, 1);
+        if (tc >= COST_INF) continue;
+        ntype = pf->map[ny * MAP_SIZE + nx] & 0x0F;
+        sp_n = (onBoat && is_water_tile(ntype)) ? speed[TT_BOAT] : speed[ntype];
+        if (sp_n <= 0.0f) continue;
+        nt = tm[ci] + DMUL8[d] * 256.0f * 0.5f * (1.0f / sp_c + 1.0f / sp_n);
+        if (nt > t_cap) continue;
+        ni = node_idx(nx, ny, onBoat);
+        if (get_closed(pf, ni)) continue;
+        ng = pf->g_cost[ci] + tc * DMUL8[d];
+        if (ng >= get_g_cost(pf, ni)) continue;
+        stamp_node(pf, ni);
+        pf->g_cost[ni] = ng;
+        tm[ni] = nt;
+        heap_push(pf, ng, (uint16_t)nx, (uint16_t)ny, (uint8_t)onBoat);
+      }
+    }
+    for (k = 0; k < n; k++) seen[pf->reach_sq[k]] = 0;
+  }
+  pf->reach_n = n;
+  /* Invalidate main search so next path_to() starts fresh */
+  pf->status = -1;
+  pf->dest_x = -1;
+  pf->dest_y = -1;
+  return n;
 }
 
 float brainPathfinderCostToView(BrainPathfinder *pf,

@@ -6137,6 +6137,8 @@ set(_unit_test_names
     pf_costto_no_solid_corner_cut
     pf_cost_to_cap_best_node
     pf_cost_to_enemy_view
+    pf_reach_flood
+    pf_enemy_danger_union
     pf_foot_next_step_goes_to_boat
     pf_foot_stale_boat_root_keeps_route
     pf_start_heading_first_step_goes_ahead

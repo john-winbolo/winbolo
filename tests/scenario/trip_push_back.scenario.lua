@@ -27,12 +27,14 @@
 -- Clock: game.tick() counts 100 a second (README, "The clock doubled").
 -- WATCH = 4000 ticks = 40 s of game time after the setup.
 --
--- THIS ARENA. No walls. The enemy is 10 tiles below the target. Our pill
--- F at (132,132), armour 15, shoots it (set to its fastest interval, 6
--- ticks). Without push-back the race reads 11/21 = 0.52 and refuses. Each
--- of F's shells in flight toward the enemy pushes its start 0.5 tiles back
--- along their direction (2 at 4+ shells). Measured: brain t=151 refuse
--- (0 shells yet), t=189 push=1.5 (3 shells) 10/21 = 0.48 ok.
+-- THIS ARENA. No walls. The enemy is 14 tiles below the target. Our pill
+-- F at (132,137), armour 15, shoots it (set to its fastest interval, 6
+-- ticks). Each of F's shells in flight toward the enemy pushes its start
+-- 0.5 tiles back along their direction (2 at 4+ shells). Measured with
+-- the reach race (BUILDER_TRIP_RACE_REACH, 2026-12-10): brain t=151
+-- refuse 4/7 = 0.57 (0 shells yet), t=201 push=2.0 (5 shells) 2/7 = 0.29
+-- ok. (The enemy was 10 tiles below with F at (132,132) for the A* race;
+-- there the reach race reads 6/7 and 5/7, so the push could not flip it.)
 --
 -- PASS: the pill is repaired in the window, and the brain printed a
 -- BUILDER_TRIP_RACE ok line with a push. The _off twin (no push) refuses.
@@ -62,8 +64,8 @@ local LAYOUT = opt("BTR_LAYOUT", "walls")     -- walls | open | push
 local WANT   = opt("BTR_WANT", "send")        -- send | refuse
 -- The enemy: 8 tiles below the target (walls, open); 10 in push, where
 -- our pill F shoots it from the north-east.
-local FOE_AT = (LAYOUT == "push") and { x = T.x, y = T.y + 10 } or { x = T.x, y = T.y + 8 }
-local F_AT   = { x = T.x + 2, y = T.y + 4 }   -- push: our firing pill
+local FOE_AT = (LAYOUT == "push") and { x = T.x, y = T.y + 14 } or { x = T.x, y = T.y + 8 }
+local F_AT   = { x = T.x + 2, y = T.y + 9 }   -- push: our firing pill
 
 local frame = 0
 local spawned = {}

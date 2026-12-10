@@ -700,6 +700,11 @@ int run_pf_costto_no_solid_corner_cut(void);
  * BUILDER_TRIP_RACE_FAST; test_pf_cost_cap_enemy_view.c). */
 int run_pf_cost_to_cap_best_node(void);
 int run_pf_cost_to_enemy_view(void);
+/* The reach flood (GoalHunter BUILDER_TRIP_RACE_REACH): arrival ticks by
+ * drive time, the time cap, round a wall end, danger never closes a
+ * square; enemy-view windows added as a union and cleared together. */
+int run_pf_reach_flood(void);
+int run_pf_enemy_danger_union(void);
 /* A tank on foot on a land -> boat -> sea route steps toward the boat, not
  * along the sea part (test_pf_foot_boat_route.c, 20261103_095144_1 bot0). */
 int run_pf_foot_next_step_goes_to_boat(void);

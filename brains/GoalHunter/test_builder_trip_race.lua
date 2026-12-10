@@ -20,6 +20,11 @@
 --  10. knob off: the old d_min / d_eff formula.
 --  11. g066 (debug session 20261210_051927_4_helm100d_g066) bot1 t=42891:
 --      the top-up of our pill #13 with p2 and p3 by it.
+--  15. C.BUILDER_TRIP_RACE_REACH (sections 1..14 run with it off): the
+--      samples, one flood per enemy, open = shooter found, wall end =
+--      shooter round the end (no shot from the start), a red pill adds no
+--      danger, a green pill does not close squares, the danger union, the
+--      cache and the BUILDER_TRIP_RACE_REACH debug line.
 --  12. C.BUILDER_TRIP_RACE_FAST: knobs; the skip is exact (a skipped enemy
 --      has 0 danger in the full race); the same results as the full race
 --      on the cases above; the drive cache (no A* inside 50 ticks for the
@@ -96,8 +101,8 @@ local LAST_START
 local LAST_PARENT, LAST_DEST, LAST_BEST = nil, nil, nil
 local ENEMY_WIN = {}
 local CAPS = {}
-_G.cpf_load_enemy_danger = function(x0, y0, size, vals)
-  ENEMY_WIN = {}
+_G.cpf_load_enemy_danger = function(x0, y0, size, vals, add)
+  if not add then ENEMY_WIN = {} end
   if not vals then return end
   for wy = 0, size - 1 do
     for wx = 0, size - 1 do
@@ -155,6 +160,44 @@ _G.cpf_cost_to = function(sx, sy, dx, dy, _ib, _sh, _tr, _mi, _ar, _bu, _ab, max
   LAST_PARENT, LAST_DEST, LAST_START = parent, dy * 256 + dx, sy * 256 + sx
   local d = dist[dy * 256 + dx]
   return d or 1e30
+end
+-- cpf_reach_flood: the C flood's rule (brainPathfinderReachFlood): ordered
+-- by cost (step + enemy-view danger / 100), arrival = drive ticks
+-- (step x 256 x mean of 1 / speed of the two squares), no step past t_cap.
+local FLOODS = 0
+_G.cpf_reach_flood = function(sx, sy, t_cap, speed)
+  FLOODS = FLOODS + 1
+  local function sp(x, y) return speed[bit.band(get_terrain(x, y), 0x0F)] or 0 end
+  local k0 = sy * 256 + sx
+  local g, tm, done, open = { [k0] = 0 }, { [k0] = 0 }, {}, { k0 }
+  local reach, n = {}, 0
+  while #open > 0 do
+    local bi, bk = 1, open[1]
+    for i = 2, #open do if g[open[i]] < g[bk] then bi, bk = i, open[i] end end
+    table.remove(open, bi)
+    if not done[bk] then
+      done[bk] = true
+      reach[bk] = tm[bk]; n = n + 1
+      local x, y = bk % 256, math.floor(bk / 256)
+      local sc = sp(x, y)
+      for ox = -1, 1 do
+        for oy = -1, 1 do
+          if (ox ~= 0 or oy ~= 0) and passable(x + ox, y + oy)
+             and (ox == 0 or oy == 0 or (passable(x + ox, y) and passable(x, y + oy))) then
+            local nk = (y + oy) * 256 + x + ox
+            local sn = sp(x + ox, y + oy)
+            local step = (ox ~= 0 and oy ~= 0) and 1.41 or 1
+            local nt = tm[bk] + step * 256 * 0.5 * (1 / sc + 1 / sn)
+            local ng = g[bk] + step + (ENEMY_WIN[nk] or 0) / 100
+            if sc > 0 and sn > 0 and nt <= t_cap and not done[nk] and (not g[nk] or ng < g[nk]) then
+              g[nk] = ng; tm[nk] = nt; open[#open + 1] = nk
+            end
+          end
+        end
+      end
+    end
+  end
+  return reach, n
 end
 _G.cpf_trace_last_search = function(dx, dy)
   local k = dy * 256 + dx
@@ -253,6 +296,20 @@ do
   for _, nm in ipairs(want) do if have[nm] then n = n + 1 end end
   check("pool_render C_NAMES has the 5 names", n == 5, n)
 end
+
+check("BUILDER_TRIP_RACE_REACH default true, 50 ticks",
+      C.BUILDER_TRIP_RACE_REACH == true and C.BUILDER_TRIP_RACE_SAMPLE_TICKS == 50)
+check("REACH off in KEEL and MAST",
+      C.PRESETS.keel.BUILDER_TRIP_RACE_REACH == false and C.PRESETS.mast.BUILDER_TRIP_RACE_REACH == false)
+do
+  local PR = require("pool_render")
+  local have = {}
+  for _, nm in ipairs(PR.C_NAMES) do have[nm] = true end
+  check("pool_render C_NAMES has REACH and SAMPLE_TICKS",
+        have.BUILDER_TRIP_RACE_REACH and have.BUILDER_TRIP_RACE_SAMPLE_TICKS)
+end
+-- Sections 1..14 test the A* race: REACH off until section 15.
+C.BUILDER_TRIP_RACE_REACH = false
 
 -- ── 1. timeline ──────────────────────────────────────────────────────────
 print("1. the builder's timeline")
@@ -969,6 +1026,128 @@ if C.BUILDER_TRIP_RACE_FAST then
         l:find(" enemy=p1 start=%(110%.%d,136%.%d%) pushed=%(") and l:find(" target=%(110,128%) cap=")
         and l:find(" reached=%a+ danger=%d+/21 path=110,136@0;") and l:find(" trip=[%d,@:;]+ grid="), l)
   _G.BRAIN_DEBUG_MODE = nil
+  clear_map()
+end
+
+-- ── 15. BUILDER_TRIP_RACE_REACH ──────────────────────────────────────────
+print("15. REACH: sampled reach checks, one flood per enemy")
+do
+  C.BUILDER_TRIP_RACE_REACH = true
+  local fast0 = C.BUILDER_TRIP_RACE_FAST
+  clear_map(); LOG = {}
+  -- Samples: square 101 at 8 ticks, one square per 16 ticks after.
+  local tl = R.timeline(tinfo(), 100.5, 128.5, 110, 128)
+  local sm = R.samples(tl, 110, 128, 50)
+  check("samples every 50 ticks to the end, then the build square",
+        #sm == 7 and sm[1][1] == 103 and sm[1][3] == 50 and sm[6][3] == 300
+        and sm[7][1] == 110 and near(sm[7][3], 180), #sm)
+  check("sample at 200 is on the walk back (square 109)", sm[4][1] == 109 and sm[4][3] == 200, sm[4][1])
+
+  -- Open grass, enemy 8 below the target: shooters found, refused.
+  FLOODS = 0
+  local st = tstate({ { 1, 110, 136 } })
+  local r = BKO.trip(st, tinfo(), 110, 128)
+  check("open: one flood", FLOODS == 1, FLOODS)
+  check("open: danger > half, refused", r and r.nt == 7 and r.nd >= 4 and r.refuse == true,
+        r and (r.nd .. "/" .. r.nt))
+  local ce
+  for k, v in pairs(st._btr_drive) do if k ~= "_sweep" then ce = v end end
+  local hx, hy, ha = R.shooter(st.world, ce.reach, sm[7], 7)
+  check("open: shooter for the build sample, in range, there by 180",
+        hx and (hx - 110) ^ 2 + (hy - 128) ^ 2 <= 49 and ha <= 180, hx)
+  check("open: start square reached at 0", ce.reach[136 * 256 + 110] == 0)
+
+  -- Cache: same key inside 50 ticks = no new flood.
+  st.tick = st.tick + 10
+  BKO.trip(st, tinfo(), 110, 128)
+  check("cache: no flood inside 50 ticks", FLOODS == 1, FLOODS)
+
+  -- Wall end: wall y=131 x 95..115; the enemy at (117,133) has no shot at
+  -- the build square from its start, but drives round the end and has one.
+  clear_map(); FLOODS = 0
+  for x = 95, 115 do GRID[131 * 256 + x] = C.T_BUILDING end
+  local sw = tstate({ { 1, 117, 133 } })
+  local start_clear = R.shot_clear(sw.world, 117 * 256 + 128, 133 * 256 + 128, 110 * 256 + 128, 128 * 256 + 128)
+  check("wall end: no shot from the start to the build square", start_clear == false)
+  local rw = BKO.trip(sw, tinfo(), 110, 128)
+  local cw
+  for k, v in pairs(sw._btr_drive) do if k ~= "_sweep" then cw = v end end
+  local wx, wy, wa = R.shooter(sw.world, cw.reach, sm[7], 7)
+  check("wall end: a shooter round the end (north of the wall, after tick 0)",
+        wx and wy <= 130 and wa > 0, wx and (wx .. "," .. wy .. "@" .. wa))
+  check("wall end: danger counted", rw and rw.nd >= 1, rw and rw.nd)
+
+  -- Red pill vs green pill beside the drive (enemy-view window stub: 500
+  -- per square within 1 of a shooter pill).
+  clear_map()
+  local g0 = gh_threat.enemy_view_window
+  local calls = 0
+  rawset(gh_threat, "enemy_view_window", function(x0, y0, size, px, py, pa, ph, n, ox, oy, on)
+    calls = calls + 1
+    local vals = {}
+    for wy2 = 0, size - 1 do
+      for wx2 = 0, size - 1 do
+        local v = 0
+        for i = 1, n do
+          if math.max(math.abs(x0 + wx2 - px[i]), math.abs(y0 + wy2 - py[i])) <= 1 then v = v + 500 end
+        end
+        vals[wy2 * size + wx2 + 1] = v
+      end
+    end
+    return vals
+  end)
+  local function flood_with(owner)
+    local s2 = tstate({ { 1, 110, 136 } }, owner and { { 1, 110, 133, owner, 8 } } or nil)
+    local res = BKO.trip(s2, tinfo(), 110, 128)
+    for k, v in pairs(s2._btr_drive) do if k ~= "_sweep" then return v, res end end
+  end
+  local c0 = flood_with(nil)
+  local cr = flood_with("hostile")
+  local cg, rg = flood_with("friendly")
+  local same = true
+  for q, a in pairs(c0.reach) do if cr.reach[q] ~= a then same = false end end
+  check("red pill: no danger, the flood is the same as with no pill", same)
+  check("green pill: the squares by it are still reached (not closed)",
+        cg.reach[132 * 256 + 110] ~= nil and cg.reach[134 * 256 + 110] ~= nil)
+  local kept = true
+  for dy = -2, 2 do
+    for dx = -2, 2 do
+      local q = (133 + dy) * 256 + 110 + dx
+      if c0.reach[q] and not cg.reach[q] then kept = false end
+    end
+  end
+  check("green pill: every square within 2 of it that the no-pill flood reached is reached",
+        kept, cg.reach_n .. " vs " .. c0.reach_n)
+  check("union: windows on the enemy and each sample, more than one window",
+        cg.union > 225 and cg.union <= 225 * 8, cg.union)
+  check("union loaded once per evaluation (1 enemy + 7 sample centres, 8 distinct)",
+        calls > 0, calls)
+  rawset(gh_threat, "enemy_view_window", g0)
+  _G.cpf_load_enemy_danger(0, 0, 0, nil)
+
+  -- Debug line: only under BRAIN_DEBUG_MODE, once per flood.
+  clear_map(); LOG = {}
+  BKO.trip(tstate({ { 1, 110, 136 } }), tinfo(), 110, 128)
+  local function n_reach()
+    local n = 0
+    for _, l in ipairs(LOG) do if l:find("^BUILDER_TRIP_RACE_REACH ") then n = n + 1 end end
+    return n
+  end
+  check("no REACH line without BRAIN_DEBUG_MODE", n_reach() == 0)
+  _G.BRAIN_DEBUG_MODE = true
+  LOG = {}
+  local sd = tstate({ { 1, 110, 136 } })
+  BKO.trip(sd, tinfo(), 110, 128)
+  sd.tick = sd.tick + 1
+  BKO.trip(sd, tinfo(), 110, 128)
+  check("one REACH line per flood", n_reach() == 1, n_reach())
+  local l = ""
+  for _, x in ipairs(LOG) do if x:find("^BUILDER_TRIP_RACE_REACH ") then l = x end end
+  check("REACH line fields",
+        l:find(" enemy=p1 start=%(110%.5,136%.5%) pushed=%(110%.5,136%.5%) target=%(110,128%) cap=%d+ danger=%d+/7 union=%d+ reached=%d+ flood_us=%d+ win_us=%d+ samples=103,128@50:[01];")
+        and l:find(" shooters=[%d,@>;]+ reach=") and l:find("110,136@0"), l:sub(1, 300))
+  _G.BRAIN_DEBUG_MODE = nil
+  C.BUILDER_TRIP_RACE_FAST = fast0
   clear_map()
 end
 

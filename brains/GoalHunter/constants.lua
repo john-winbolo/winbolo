@@ -2040,6 +2040,22 @@ M.BUILDER_TRIP_PUSH_PER_SHELL = 0.5       -- Andrew 2026-12-10: tiles per shell
 M.BUILDER_TRIP_RACE_FAST = true           -- Andrew 2026-12-10
 M.BUILDER_TRIP_RACE_CACHE_TICKS = 50      -- Andrew 2026-12-10: 1 s (brain 3,000 = 1 min)
 M.BUILDER_TRIP_RACE_ENEMY_GRID = 15       -- Andrew 2026-12-10: squares per side
+-- BUILDER_TRIP_RACE_REACH (Andrew, 2026-12-10, HELM): the race's worst case
+-- (the enemy drives only to shoot the builder) in place of one A* path to
+-- the target. The builder's square every SAMPLE_TICKS brain ticks along
+-- the trip, plus the build square; per enemy ONE C flood (cpf_reach_flood)
+-- from its pushed start: every square it reaches by the trip's last tick,
+-- with the arrival tick (enemy view; danger adds cost, never closes a
+-- square). A sample is danger when a square reached by the sample's tick
+-- is within BUILDER_TRIP_GUN_TILES of it with a clear shot. danger =
+-- danger samples / samples, worst enemy; send when <= MAX_DANGER. The
+-- enemy-view danger is the union of ENEMY_GRID windows centred on each
+-- enemy start and each sample square (0 outside; still searched). Kept
+-- in the CACHE_TICKS drive cache. Module builder_keepout.lua
+-- (race.eval_reach). Log: BUILDER_TRIP_RACE_REACH (debug). Off = the A*
+-- race (FAST or the full one). KEEL / MAST: false.
+M.BUILDER_TRIP_RACE_REACH = true          -- Andrew 2026-12-10
+M.BUILDER_TRIP_RACE_SAMPLE_TICKS = 50     -- Andrew 2026-12-10: 1 s (brain 3,000 = 1 min)
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -11596,6 +11612,7 @@ M.PRESETS = {
     -- 2026-12-10 (Andrew): the trip limit was the d_min / d_eff formula, no enemy race.
     BUILDER_TRIP_RACE = false,
     BUILDER_TRIP_RACE_FAST = false,
+    BUILDER_TRIP_RACE_REACH = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-08: the tree reserve could refuse a pill rebuild / top-up row.
@@ -12431,6 +12448,7 @@ M.PRESETS.mast = {
   BUILDER_TRIP_ALL_ENEMIES          = false,  -- 2026-12-08 Andrew: the trip limit used only the enemy nearest the walk
   BUILDER_TRIP_RACE                 = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   BUILDER_TRIP_RACE_FAST            = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
+  BUILDER_TRIP_RACE_REACH           = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait

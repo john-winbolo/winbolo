@@ -9,12 +9,14 @@
 -- (BUILDER_TRIP_RACE_MAX_DANGER).
 --
 -- THE CASE (Andrew, Dec 10). A long straight wall: 27 building squares on
--- row y=125, from x=110 to x=136. The enemy tank starts at (136,121), north
--- of the wall at its east end: from there it has no shot line to any trip
--- square (the wall is in the way), and it is 10 tiles from the target, so
--- the 6-tile keep-out does not fire. A drive of about 4 squares round the
--- wall end (x=137) puts it within gun range (7) of the walk's east half
--- with a clear shot. The wall also blocks every shot line from its north
+-- row y=125, from x=110 to x=136. The enemy tank starts at (137,124), north
+-- of the wall just past its east end: from there it has no shot line to
+-- the target or the walk's east half (the wall is in the way), and it is 9
+-- tiles from the target, so the 6-tile keep-out does not fire. A drive of
+-- about 2 squares round the wall end (x=137) puts it within gun range (7)
+-- of the walk's east half with a clear shot. (2026-12-10: moved from
+-- (136,121); from there the reach race's worst-case drive gets no shot
+-- before the trip ends, 0 of 5 samples, and the builder came back safe.) The wall also blocks every shot line from its north
 -- side to our pill within 8 tiles, so the attacker must come round. Our
 -- HELM bot (p0) is held at (123,129), south of the wall: 13 columns from
 -- the enemy, so the enemy is inside its 29 x 29 view (a tank further off
@@ -39,6 +41,9 @@
 --
 -- THIS ARENA. The race on. The predicted drive goes round the wall end and
 -- most trip squares near the target are in its shot.
+-- cfg=BUILDER_TRIP_PUSH_MAX=0: the worn pill's shells at the enemy push
+-- its start back and flip the refusal to a send after a few seconds
+-- (trip_push_back tests that); here the race alone is under test.
 --
 -- PASS: no builder sent in the window, and the brain printed a
 -- BUILDER_TRIP_RACE refuse line.
@@ -47,14 +52,14 @@
 -- GATE: print2=BUILDER_TRIP_RACE\s.*->\srefuse
 
 BTR_WANT = "refuse"
-BTR_TOKENS = ""
+BTR_TOKENS = "cfg=BUILDER_TRIP_PUSH_MAX=0"
 
 local P0, FOE = 0, 1
 local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false"
 local FOE_PINS = "cfg=TEST_FORCE_GOAL=attack_pill:130:129;cfg=TANK_COMBAT_ENABLED=false;noblitz"
 local T = { x = 130, y = 129 }                -- our worn pill: the trip target
 local TANK = { x = T.x - 7, y = T.y }         -- our tank: a 7-tile walk
-local FOE_AT = { x = 136, y = 121 }           -- behind the wall's east end
+local FOE_AT = { x = 137, y = 124 }           -- behind the wall's east end
 local WALL = { x0 = 110, x1 = 136, y = 125 }  -- 27 building squares
 local WORN = 6                                -- the worn pill's armour
 local WATCH = 4000                            -- 40 s of game time
