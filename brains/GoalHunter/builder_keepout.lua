@@ -1029,7 +1029,7 @@ function race.eval_reach(state, world, info, list, mx, my)
     union = race.load_union(world, centres)
     win_us = w0 and (clock() - w0) or 0
   end
-  local best
+  local best, block
   for i = 1, #rows do
     local r = rows[i]
     local e, ce = r.e, r.ce
@@ -1039,7 +1039,14 @@ function race.eval_reach(state, world, info, list, mx, my)
     elseif can_flood then
       if r.fresh then
         local f0 = clock and clock()
-        ce.reach, ce.reach_n = cpf_reach_flood(math.floor(ce.px), math.floor(ce.py), T, speed)
+        if not block then
+          -- Live pills (any owner): no tank drives onto a pill square.
+          block = {}
+          for _, pm in pairs((world and world.pills) or {}) do
+            if (pm.health or 0) > 0 and pm.mx then block[#block + 1] = pm.my * 256 + pm.mx end
+          end
+        end
+        ce.reach, ce.reach_n = cpf_reach_flood(math.floor(ce.px), math.floor(ce.py), T, speed, block)
         ce.flood_us = f0 and (clock() - f0) or 0
         ce.win_us, ce.union, ce.t_flood = win_us, union, T
         n_flood = n_flood + 1

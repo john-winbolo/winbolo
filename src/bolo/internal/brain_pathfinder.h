@@ -779,11 +779,15 @@ void brainPathfinderAddEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
  * its cheapest path that arrives by t_cap: per step DMUL8 x 256 x the mean
  * of 1 / speed of the two squares (speed[16]: wu per tick by terrain type,
  * the boat's speed (speed[TT_BOAT]) on water in a boat); a step onto a
- * square of speed 0 is not taken. Not bounded by area: only by t_cap.
+ * square of speed 0 is not taken. block (nblock map indices y * 256 + x,
+ * may be NULL): squares a tank cannot drive onto (live pills: the pf map
+ * has them as their pedestal terrain); shut like a speed-0 square, corners
+ * too. Not bounded by area: only by t_cap.
  * Returns the reached square count (start included, tick 0); the squares
  * are in pf->reach_sq / pf->reach_t in arrival order of the search. */
 int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
-                              const float speed[16], float t_cap);
+                              const float speed[16], float t_cap,
+                              const int32_t *block, int nblock);
 
 /* Cost estimation (straight-line sample) */
 float brainPathfinderEstimateCost(BrainPathfinder *pf,

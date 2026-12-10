@@ -2005,7 +2005,8 @@ void brainPathfinderAddEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
 }
 
 int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
-                              const float speed[16], float t_cap) {
+                              const float speed[16], float t_cap,
+                              const int32_t *block, int nblock) {
   int src_ni, n = 0;
   float *tm;
   if (!pf || !pf->map || !speed) return 0;
@@ -2031,10 +2032,15 @@ int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
   heap_push(pf, 0.0f, (uint16_t)sx, (uint16_t)sy, 0);
 
   /* A square is listed once, on its first close (foot or boat layer):
-   * reach_seen marks it, and is cleared again for the listed squares. */
+   * reach_seen marks it (1), and is cleared again for the listed squares.
+   * Blocked squares are marked 2 for the flood and cleared after it. */
   {
     uint8_t *seen = pf->reach_seen;
     int k;
+    for (k = 0; block && k < nblock; k++) {
+      if (block[k] >= 0 && block[k] < MAP_SIZE * MAP_SIZE && block[k] != sy * MAP_SIZE + sx)
+        seen[block[k]] = 2;
+    }
     while (pf->open_count > 0) {
       BrainPFHeapEntry entry = heap_pop(pf);
       int cx = entry.x, cy = entry.y, cur_boat = entry.boat;
@@ -2058,11 +2064,14 @@ int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
         int ni, su, tu, mu, au, onBoat, ntype;
         float tc, sp_n, nt, ng;
         if (nx < 0 || nx > 255 || ny < 0 || ny > 255) continue;
+        if (seen[ny * MAP_SIZE + nx] == 2) continue;
         if (DX8[d] != 0 && DY8[d] != 0) {
           int ax = pf->map[(cy * MAP_SIZE) + (cx + DX8[d])] & 0x0F;
           int ay = pf->map[((cy + DY8[d]) * MAP_SIZE) + cx] & 0x0F;
           float spx = pf->terrain_speed_table[ax];
           float spy = pf->terrain_speed_table[ay];
+          if (seen[cy * MAP_SIZE + cx + DX8[d]] == 2) spx = 0.0f;
+          if (seen[(cy + DY8[d]) * MAP_SIZE + cx] == 2) spy = 0.0f;
           if (!cur_boat) {
             if (spx == 0.0f || spy == 0.0f) continue;
             if (ax == TT_DEEPSEA || ay == TT_DEEPSEA) continue;
@@ -2091,6 +2100,9 @@ int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
       }
     }
     for (k = 0; k < n; k++) seen[pf->reach_sq[k]] = 0;
+    for (k = 0; block && k < nblock; k++) {
+      if (block[k] >= 0 && block[k] < MAP_SIZE * MAP_SIZE) seen[block[k]] = 0;
+    }
   }
   pf->reach_n = n;
   /* Invalidate main search so next path_to() starts fresh */
