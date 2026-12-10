@@ -8908,6 +8908,9 @@ M.LGM_SHELL_HULL_TRACK_NEAR_WU = 768
 -- road, wall or pill order on a forest is a farm (lgmCheckNewRequest).
 -- Every job stands rules.lgm_build_ticks (the engine has one time). No job
 -- named: as above. danger.lgm_shell_gate walks him the same way (EW.begin).
+-- Callers that name the job: the builder pool (row.type), the quick repair,
+-- the blitz blocker, and builder.lua's send_refused (each send site's job,
+-- builder.lua SEND_SITE_JOB; 2026-12-10, PR #664 review round 6).
 -- Log effect: BUILDER_CERTAIN_DEATH ends walk_home=track or walk_home=still,
 -- then job=<kind> when the job is named.
 -- PRESETS.mast and PRESETS.keel = false.

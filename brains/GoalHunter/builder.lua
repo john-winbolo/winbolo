@@ -2161,8 +2161,25 @@ end
 -- will kill the builder on this errand (danger.lgm_certain_death): it logs
 -- one BUILDER_CERTAIN_DEATH line and records the bail "shell_will_hit". With
 -- the knob off, always false (the old fire checks run instead).
+--
+-- job: the danger.JOB_KIND name of the send (C.BUILDER_CERTAIN_DEATH_ENGINE_WALK
+-- reads it). nil: the site's job from SEND_SITE_JOB. A site that sends more
+-- than one kind of job (the wall-shield slot: a pillbox or a wall; the base
+-- shield wall: a wall or a forest clear) passes its job. A wall or pill order
+-- on a forest is a farm and a wall on a river a boat: lgm_certain_death makes
+-- those changes itself (lgmCheckNewRequest). Not in the table: nil (the
+-- legacy walk).
 -- -------------------------------------------------------------------------
-local function send_refused(state, world, info, now, site, x, y)
+local SEND_SITE_JOB = {
+  road_ahead = "road", water_build = "road", slow_build = "road",
+  trepair = "road",
+  gather = "farm", onpath_farm = "farm", base_shield_sustain_farm = "farm",
+  sea_mine = "mine",
+  sea_boat = "wall",              -- BUILDMODE_BUILD on a river: a boat
+  place_pill = "pill", trail_drop = "pill",  -- a pill on a pill: a repair
+}
+M._SEND_SITE_JOB = SEND_SITE_JOB
+local function send_refused(state, world, info, now, site, x, y, job)
   -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): a visible enemy tank
   -- within the keep-out radius of the target or the walk = no send. Asked
   -- whatever BUILDER_SEND_CERTAIN_DEATH_ONLY says. Exempt: a player's own
@@ -2180,7 +2197,8 @@ local function send_refused(state, world, info, now, site, x, y)
     return true
   end
   if not C.BUILDER_SEND_CERTAIN_DEATH_ONLY then return false end
-  local hit = danger.lgm_certain_death(world, info, x, y)
+  local hit = danger.lgm_certain_death(world, info, x, y,
+                                      job or SEND_SITE_JOB[site])
   if not hit then return false end
   danger.log_certain_death(now, site, x, y, hit)
   state._builder_no_dispatch = { tick = now, why = "shell_will_hit",
@@ -2359,7 +2377,8 @@ function M.base_shield_sustain_decide(state, world, info, now, refuse)
       M.bss_log(state, "hold", string.format("%s wall=(%d,%d) why=no_reach", s.kind, w.mx, w.my), true)
       return nil
     end
-    if refuse("base_shield_sustain", w.mx, w.my) then
+    if refuse("base_shield_sustain", w.mx, w.my,
+              s.kind == "clear" and "farm" or "wall") then
       M.bss_log(state, "hold", string.format("%s wall=(%d,%d) why=refused(%s)", s.kind, w.mx, w.my,
         tostring(state._builder_no_dispatch and state._builder_no_dispatch.why)), true)
       return nil
@@ -2501,8 +2520,8 @@ M._decide_inner = function(state, world, info, now)
   -- is about fire (angry pills, lgm_path_safe_enhanced, threat_at_tank), and
   -- refuse() is asked before each send instead (see send_refused).
   local fire_free = C.BUILDER_SEND_CERTAIN_DEATH_ONLY == true
-  local function refuse(site, x, y)
-    return send_refused(state, world, info, now, site, x, y)
+  local function refuse(site, x, y, job)
+    return send_refused(state, world, info, now, site, x, y, job)
   end
 
   -- Compute LGM ETA when out on a mission (for base departure timing)
@@ -3160,7 +3179,7 @@ M._decide_inner = function(state, world, info, now)
       end
       -- Certain death on the slot: no pillbox, no farm, no wall this tick.
       if (can_pbox or (has_trees and can_reach and safety_ok))
-         and refuse(b.mode, wx, wy) then
+         and refuse(b.mode, wx, wy, can_pbox and "pill" or "wall") then
         return nil
       end
       if can_pbox then
