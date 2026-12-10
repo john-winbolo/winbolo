@@ -70,6 +70,20 @@ int run_mute_list_roundtrip(void) {
     UT_ASSERT(back.count == 1 && back.entries[0].voice &&
               !back.entries[0].chat);
 
+    /* An addedAt no time can be reads as 0 and the entry is kept. */
+    UT_ASSERT(writeText(path,
+        "{\"version\":1,\"entries\":["
+        "{\"kind\":\"wbn\",\"name\":\"Huge\",\"chat\":true,\"addedAt\":1e300},"
+        "{\"kind\":\"wbn\",\"name\":\"Neg\",\"chat\":true,\"addedAt\":-5},"
+        "{\"kind\":\"wbn\",\"name\":\"Text\",\"chat\":true,\"addedAt\":\"x\"}]}"));
+    r = muteListLoadFile(&back, path);
+    UT_ASSERT_MSG(r == MUTE_LOAD_OK, "odd addedAt result %d", (int)r);
+    UT_ASSERT_MSG(back.count == 3, "odd addedAt kept %d", back.count);
+    for (int i = 0; i < 3; i++) {
+        UT_ASSERT_MSG(back.entries[i].addedAt == 0, "entry %d addedAt %lld",
+                      i, (long long)back.entries[i].addedAt);
+    }
+
     muteListFree(&list);
     muteListFree(&back);
     return 0;

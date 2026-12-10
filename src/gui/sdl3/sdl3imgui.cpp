@@ -427,15 +427,7 @@ static unsigned char s_selfPlayerNum = PLAYER_SELF_UNKNOWN;
  * back so a panel full of idle rows is not a wall of colour. */
 static const ImVec4 MIC_TINT_NORMAL  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
 static const ImVec4 MIC_TINT_TALKING = ImVec4(0.30f, 1.00f, 0.40f, 1.00f);
-static const ImVec4 MIC_TINT_MUTED   = ImVec4(1.00f, 0.35f, 0.35f, 1.00f);
 static const ImVec4 MIC_TINT_DIM     = ImVec4(1.00f, 1.00f, 1.00f, 0.40f);
-/* The resting shape only while a player muted here is talking: the same red
- * held back so the pulsing fill drawn over it has something to show against,
- * the way the talking speaker's green wells up inside a dim glyph. A muted
- * player who is silent keeps the flat MIC_TINT_MUTED. Not MIC_TINT_DIM —
- * that is white, and a red row washing out to white and back as someone
- * speaks reads as a change of state rather than as an animation. */
-static const ImVec4 MIC_TINT_MUTED_DIM = ImVec4(1.00f, 0.35f, 0.35f, 0.40f);
 /* The two dials for that pulse, if it reads wrong on screen. The period is a
  * second and a bit, slow enough to carry the rhythm of speech rather than
  * blink like a warning light. The floor is how empty the glyph gets at the
@@ -11271,8 +11263,14 @@ const char *sdl3ImguiGetPlayerName(unsigned char playerNum) {
     return s_playerName[playerNum];
 }
 
+/* The slot whose player has a mute on for this game only, because the saved
+ * list had no room for it, or -1. Its muted toggles say so in their tooltip.
+ * Cleared when a mute on that player is saved or the player leaves. */
+static int s_muteNotSavedSlot = -1;
+
 void sdl3ImguiClearPlayer(unsigned char playerNum) {
     if (playerNum >= MAX_PLAYERS) return;
+    if (s_muteNotSavedSlot == (int)playerNum) s_muteNotSavedSlot = -1;
 #if defined(WINBOLO_VOICE)
     /* The slot is empty, so nothing of the last occupant's may be carried
      * into it: slots are recycled, and a voice mute left behind would
@@ -11378,14 +11376,19 @@ bool sdl3ImguiPlayersPanelShown(void) {
     return playersPanelShown();
 }
 
+/* sdl3imgui.h's SAVED_MUTE_* are mute_session.h's MUTE_PART_* under the
+ * names the GUI uses, so the two can be passed to each other. */
+static_assert(SAVED_MUTE_CHAT == MUTE_PART_CHAT &&
+              SAVED_MUTE_VOICE == MUTE_PART_VOICE &&
+              SAVED_MUTE_PINGS == MUTE_PART_PINGS,
+              "SAVED_MUTE_* and MUTE_PART_* must be the same bits");
+
 unsigned sdl3ImguiPlayerSavedMutes(unsigned char playerNum) {
     if (playerNum >= MAX_PLAYERS || !s_playerEnabled[playerNum]) return 0;
-    const MuteEntry *e =
-        muteSessionMatch(s_playerName[playerNum], s_playerFlags[playerNum]);
-    if (!e) return 0;
-    return (e->chat ? SAVED_MUTE_CHAT : 0u) |
-           (e->voice ? SAVED_MUTE_VOICE : 0u) |
-           (e->pings ? SAVED_MUTE_PINGS : 0u);
+    /* What muteSessionSync found for this slot's player when it last applied
+     * the slot. The rows ask every frame, and a search of the list compares
+     * names with two allocations each, so it is not repeated here. */
+    return muteSessionSlotSaved((int)playerNum);
 }
 
 bool sdl3ImguiSetPlayerSavedMute(ClientSim *cs, unsigned char playerNum,
@@ -11405,9 +11408,39 @@ bool sdl3ImguiSetPlayerSavedMute(ClientSim *cs, unsigned char playerNum,
                               chat, voice, pings)) {
         return false;
     }
+    /* The saved list now says what these parts are, so a mute set on them
+     * for this game only is dropped. */
+    muteSessionSetSlotGameMute((int)playerNum, parts, false);
+    if (s_muteNotSavedSlot == (int)playerNum) s_muteNotSavedSlot = -1;
     /* In force this frame rather than the next pump's. */
     sdl3ImguiSyncMutes(cs);
     return true;
+}
+
+void sdl3ImguiSetPlayerGameMute(ClientSim *cs, unsigned char playerNum,
+                                unsigned parts, bool on) {
+    if (playerNum >= MAX_PLAYERS || !s_playerEnabled[playerNum]) return;
+    if (s_playerFlags[playerNum] & PLAYER_FLAG_BOT) {
+        /* A bot is never matched against the saved list, and only its pings
+         * can be muted. Both legs: here at once, and the server, which is
+         * what stops delivering them. */
+        if (parts & SAVED_MUTE_PINGS) {
+            clientSimSetPingMuted(cs, playerNum, on);
+            clientSimNetSendPlayerPingMute(cs, (BYTE)playerNum, on);
+        }
+        return;
+    }
+    muteSessionSetSlotGameMute((int)playerNum, parts, on);
+    if (on) s_muteNotSavedSlot = (int)playerNum;
+    /* In force this frame rather than the next pump's. */
+    sdl3ImguiSyncMutes(cs);
+}
+
+/* A player-row toggle's tooltip: `tip`, or the list-is-full message while
+ * the toggle shows a mute that is on for this game only. */
+static void rowToggleTooltip(int playerNum, bool muted, langid tip) {
+    imguiHelpTooltip(langGetText(muted && playerNum == s_muteNotSavedSlot
+                                     ? STR_BLOCKED_LIST_FULL : tip));
 }
 
 void sdl3ImguiUpdatePlayerMeta(unsigned char playerNum, uint16_t ping,
@@ -11852,7 +11885,7 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
                          voiceIsTransmitting() ? MIC_TINT_TALKING
                                                : MIC_TINT_NORMAL);
     }
-    imguiHelpTooltip(langGetText(micTip));
+    rowToggleTooltip(playerNum, mutedByMe, micTip);
     if (clickable) imguiHandOnHover();
     if (clicked) {
         if (isSelf) {
@@ -11866,10 +11899,14 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
              * covers the round trip while the server is being told, and the
              * server is the authority — and keeps the mute for the next time
              * this player is seen. Voice only: that player's chat still
-             * shows. */
-            sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)playerNum,
-                                        SAVED_MUTE_VOICE,
-                                        !voiceIsPlayerMuted(playerNum));
+             * shows. With no room left in the list, the mute is set for this
+             * game only. */
+            const bool nowMuted = !voiceIsPlayerMuted(playerNum);
+            if (!sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)playerNum,
+                                             SAVED_MUTE_VOICE, nowMuted)) {
+                sdl3ImguiSetPlayerGameMute(cs, (unsigned char)playerNum,
+                                           SAVED_MUTE_VOICE, nowMuted);
+            }
         }
     }
     if (isBot) ImGui::EndDisabled();
@@ -11899,14 +11936,18 @@ void renderPlayerChatMuteCell(struct ClientSim *cs, int playerNum,
         drawSizedIcon("data/ui/chat.svg", false, centre, size,
                       ImGui::GetColorU32(ROW_TOGGLE_TINT_OFF));
     }
-    imguiHelpTooltip(langGetText(muted ? STR_PLAYER_TIP_CHAT_MUTED
-                                       : STR_PLAYER_TIP_CHAT_SHOWN));
+    rowToggleTooltip(playerNum, muted, muted ? STR_PLAYER_TIP_CHAT_MUTED
+                                             : STR_PLAYER_TIP_CHAT_SHOWN);
     imguiHandOnHover();
     if (clicked) {
         /* Into the saved list, which keeps it for the next time this player
-         * is seen and applies it at once. */
-        sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)playerNum,
-                                    SAVED_MUTE_CHAT, !muted);
+         * is seen and applies it at once. With no room left in the list, the
+         * mute is set for this game only. */
+        if (!sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)playerNum,
+                                         SAVED_MUTE_CHAT, !muted)) {
+            sdl3ImguiSetPlayerGameMute(cs, (unsigned char)playerNum,
+                                       SAVED_MUTE_CHAT, !muted);
+        }
     }
 }
 
@@ -11941,21 +11982,21 @@ void renderPlayerPingMuteCell(struct ClientSim *cs, int playerNum, bool isSelf,
         drawSizedIcon("data/ui/ping/standard.svg", false, centre, size,
                       ImGui::GetColorU32(ROW_TOGGLE_TINT_OFF));
     }
-    imguiHelpTooltip(langGetText(muted ? STR_PLAYER_TIP_PING_MUTED
-                                       : STR_PLAYER_TIP_PING_SHOWN));
+    rowToggleTooltip(playerNum, muted, muted ? STR_PLAYER_TIP_PING_MUTED
+                                             : STR_PLAYER_TIP_PING_SHOWN);
     imguiHandOnHover();
     if (clicked) {
         bool nowMuted = !muted;
         /* A player goes into the saved list, which sets both legs and keeps
          * the mute for the next time they are seen. A bot has no name worth
-         * saving, so its pings are hidden for this game only. Both legs
-         * either way: the local one reflects the toggle at once while the
-         * server is told, and the server is the authority that stops
-         * delivering that player's pings. */
+         * saving, and a full list has no room, so those pings are hidden for
+         * this game only. Both legs either way: the local one reflects the
+         * toggle at once while the server is told, and the server is the
+         * authority that stops delivering that player's pings. */
         if (!sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)playerNum,
                                          SAVED_MUTE_PINGS, nowMuted)) {
-            clientSimSetPingMuted(cs, playerNum, nowMuted);
-            clientSimNetSendPlayerPingMute(cs, (BYTE)playerNum, nowMuted);
+            sdl3ImguiSetPlayerGameMute(cs, (unsigned char)playerNum,
+                                       SAVED_MUTE_PINGS, nowMuted);
         }
     }
 }

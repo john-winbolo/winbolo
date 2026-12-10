@@ -207,7 +207,14 @@ MuteLoadResult muteListFromJson(MuteList *list, const char *json) {
         e->chat = muteJsonBool(o, "chat");
         e->voice = muteJsonBool(o, "voice");
         e->pings = muteJsonBool(o, "pings");
-        e->addedAt = cJSON_IsNumber(added) ? (int64_t)added->valuedouble : 0;
+        /* A number outside what a time can be (a hand-edited file) reads as
+         * 0: converting it to an integer is undefined. Not-a-number fails
+         * both comparisons. */
+        e->addedAt = 0;
+        if (cJSON_IsNumber(added) && added->valuedouble >= 0.0 &&
+            added->valuedouble < 9.0e15) {
+            e->addedAt = (int64_t)added->valuedouble;
+        }
     }
     cJSON_Delete(root);
     list->version++;

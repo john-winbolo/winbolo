@@ -256,6 +256,15 @@ static unsigned          s_syncVersion = 0;
 static int               s_syncNetStatus = -1;
 static MuteSlotKey       s_slotKey[MAX_TANKS];
 static MuteSlotKey       s_specKey[MUTE_SPECTATOR_SLOTS];
+/* The MUTE_PART_* bits the saved list holds for each slot's player, as of
+ * the last time the slot was applied, so the player rows can ask every frame
+ * without searching the list. */
+static unsigned          s_slotSaved[MAX_TANKS];
+/* The MUTE_PART_* bits muted on each slot for this game only, because the
+ * saved list had no room for them. Cleared when the slot's player changes. */
+static unsigned          s_slotGame[MAX_TANKS];
+/* A game-only mute changed since the last sync: apply the slots again. */
+static bool              s_gameMuteChanged = false;
 
 static void muteKeyMake(MuteSlotKey *k, bool valid, const char *name,
                         uint8_t flags) {
@@ -281,8 +290,13 @@ static void muteApplySlot(struct ClientSim *cs, int slot,
                           const MuteSlotKey *k, bool announce) {
     const MuteEntry *e = k->valid
         ? muteListMatch(&s_list, k->name, k->verified) : NULL;
-    const bool chat  = e && e->chat;
-    const bool pings = e && e->pings;
+    const unsigned game = k->valid ? s_slotGame[slot] : 0u;
+    const bool chat  = (e && e->chat) || (game & MUTE_PART_CHAT);
+    const bool pings = (e && e->pings) || (game & MUTE_PART_PINGS);
+    s_slotSaved[slot] = e ? ((e->chat ? MUTE_PART_CHAT : 0u) |
+                             (e->voice ? MUTE_PART_VOICE : 0u) |
+                             (e->pings ? MUTE_PART_PINGS : 0u))
+                          : 0u;
     clientSimSetChatMuted(cs, (uint8_t)slot, chat);
     if (!k->valid) {
         /* Nobody there, a bot or this client: the voice and ping mutes of
@@ -292,7 +306,7 @@ static void muteApplySlot(struct ClientSim *cs, int slot,
     }
 #if defined(WINBOLO_VOICE)
     {
-        const bool voice = e && e->voice;
+        const bool voice = (e && e->voice) || (game & MUTE_PART_VOICE);
         const bool cur = voiceIsPlayerMuted(slot);
         if (voice != cur || (voice && announce)) {
             voiceSetPlayerMuted(slot, voice);
@@ -309,19 +323,43 @@ static void muteApplySlot(struct ClientSim *cs, int slot,
     }
 }
 
+void muteSessionReset(void) {
+    s_syncCs = NULL;
+    memset(s_slotKey, 0, sizeof(s_slotKey));
+    memset(s_specKey, 0, sizeof(s_specKey));
+    memset(s_slotSaved, 0, sizeof(s_slotSaved));
+    memset(s_slotGame, 0, sizeof(s_slotGame));
+    s_gameMuteChanged = false;
+}
+
+unsigned muteSessionSlotSaved(int slot) {
+    if (slot < 0 || slot >= MAX_TANKS) return 0u;
+    return s_slotSaved[slot];
+}
+
+void muteSessionSetSlotGameMute(int slot, unsigned parts, bool on) {
+    if (slot < 0 || slot >= MAX_TANKS) return;
+    const unsigned before = s_slotGame[slot];
+    if (on) s_slotGame[slot] |= (parts & MUTE_PART_ALL);
+    else    s_slotGame[slot] &= ~parts;
+    if (s_slotGame[slot] != before) s_gameMuteChanged = true;
+}
+
 void muteSessionSync(struct ClientSim *cs, const MuteSlotView *slots,
                      int slotCount) {
     MuteList *list = muteSessionList();
     if (cs == NULL) {
-        s_syncCs = NULL;
+        muteSessionReset();
         return;
     }
     bool resend = false;
     if (cs != s_syncCs) {
         /* A new connection: nothing this client set on the last one counts,
-         * and the server it is talking to knows none of it. */
-        memset(s_slotKey, 0, sizeof(s_slotKey));
-        memset(s_specKey, 0, sizeof(s_specKey));
+         * and the server it is talking to knows none of it. The pointer
+         * alone does not say so - a sim freed at the end of one game and one
+         * allocated for the next can have the same address - so the frontend
+         * also calls muteSessionReset when the active sim changes. */
+        muteSessionReset();
         s_syncCs = cs;
         s_syncNetStatus = -1;
         resend = true;
@@ -334,8 +372,10 @@ void muteSessionSync(struct ClientSim *cs, const MuteSlotView *slots,
         s_syncNetStatus = net;
         resend = true;
     }
-    const bool listChanged = list->version != s_syncVersion;
+    const bool listChanged = list->version != s_syncVersion ||
+                             s_gameMuteChanged;
     s_syncVersion = list->version;
+    s_gameMuteChanged = false;
 
     const bool spectator = clientSimIsSpectator(cs);
     const int  self = spectator ? -1 : (int)clientSimGetMyPlayerNum(cs);
@@ -348,6 +388,8 @@ void muteSessionSync(struct ClientSim *cs, const MuteSlotView *slots,
                     slots[i].flags);
         const bool keyChanged = !muteKeySame(&k, &s_slotKey[i]);
         if (!keyChanged && !listChanged && !resend) continue;
+        /* A game-only mute was on the player who held the slot. */
+        if (keyChanged) s_slotGame[i] = 0u;
         muteApplySlot(cs, i, &k, keyChanged || resend);
         if (keyChanged && k.valid) {
             muteRecentNote(k.name, k.verified, slots[i].country, mapName);

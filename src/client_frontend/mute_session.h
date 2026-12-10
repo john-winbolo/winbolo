@@ -28,7 +28,9 @@
  *   pings  clientSimSetPingMuted here and CMD_PLAYER_PING_MUTE to the server
  * so a saved mute is in force from the moment the player appears and comes
  * back with them when they leave and rejoin. Spectators get the chat mute.
- * Bots and this client's own slot are never matched.
+ * Bots and this client's own slot are never matched. A mute the list has no
+ * room for (it is full) can be set on a slot for the game in progress alone,
+ * with muteSessionSetSlotGameMute.
  *
  * It also keeps the players seen this session, newest first, for the
  * "Recently played with" list in Settings. That list is memory only.
@@ -93,6 +95,30 @@ bool muteSessionLoadHadProblem(void);
 /* Apply the list to the players of a game. slots has MAX_TANKS entries. */
 void muteSessionSync(struct ClientSim *cs, const MuteSlotView *slots,
                      int slotCount);
+
+/* Forget which players the mutes were last applied to, so the next
+ * muteSessionSync applies every slot again and tells the server again. The
+ * frontend calls it whenever the active ClientSim changes: a new sim can be
+ * allocated at the address of the one just freed, so muteSessionSync cannot
+ * tell a new connection from the old one by the pointer alone. */
+void muteSessionReset(void);
+
+/* The three parts of a player that can be muted, as bits. */
+#define MUTE_PART_CHAT  0x1u
+#define MUTE_PART_VOICE 0x2u
+#define MUTE_PART_PINGS 0x4u
+#define MUTE_PART_ALL   (MUTE_PART_CHAT | MUTE_PART_VOICE | MUTE_PART_PINGS)
+
+/* The MUTE_PART_* bits the saved list holds for the player in `slot`, as of
+ * the last muteSessionSync. 0 for an empty slot, a bot and this client's own
+ * slot. Kept per slot so a player row can ask every frame without a search
+ * of the list. */
+unsigned muteSessionSlotSaved(int slot);
+
+/* Mute or unmute the named parts of the player in `slot` for this game only,
+ * for a mute the saved list has no room for. Applied by the next
+ * muteSessionSync, and dropped when the slot's player changes. */
+void muteSessionSetSlotGameMute(int slot, unsigned parts, bool on);
 
 /* The players seen this session, newest first. */
 int muteSessionRecentCount(void);

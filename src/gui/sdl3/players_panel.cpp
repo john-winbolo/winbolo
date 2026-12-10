@@ -58,6 +58,12 @@ extern "C" bool allowNewPlayers;
 
 /* The open row's slot, or -1. One at a time. */
 static int  s_openRow = -1;
+/* Who was in that slot when the row was opened: the name, and the bits that
+ * say which saved entry is theirs. The row's buttons act on the slot, so the
+ * row closes when somebody else is in it. */
+static char    s_openName[PLAYER_NAME_LEN] = "";
+static uint8_t s_openFlags = 0;
+#define OPEN_ROW_WHO_FLAGS (PLAYER_FLAG_BOT | PLAYER_FLAG_WBN_VERIFIED)
 /* Put the keyboard / controller focus on the open row's first button on the
  * next frame (the row was opened from the keyboard or a controller), or back
  * on this row's line (-1: nowhere). */
@@ -92,12 +98,14 @@ bool playersPanelCloseOpenRow(void) {
     return true;
 }
 
-static void openRowToggle(int slot, bool fromNav) {
+static void openRowToggle(int slot, const PlayersPanelSlot *who, bool fromNav) {
     if (s_openRow == slot) {
         playersPanelCloseOpenRow();
         return;
     }
     s_openRow = slot;
+    snprintf(s_openName, sizeof(s_openName), "%s", who->name ? who->name : "");
+    s_openFlags = (uint8_t)(who->flags & OPEN_ROW_WHO_FLAGS);
     s_focusStrip = fromNav;
     s_scrollToStrip = 3;
     s_blockFailed = false;
@@ -463,7 +471,7 @@ static void drawRow(PanelLayout *L, int slot, int stripe) {
                               ImVec2(L->right - L->left, L->rowH))) {
             const bool fromNav = ImGui::GetIO().NavVisible ||
                                  !ImGui::IsMouseReleased(ImGuiMouseButton_Left);
-            openRowToggle(slot, fromNav);
+            openRowToggle(slot, s, fromNav);
         }
         ImGui::PopStyleColor(3);
         if (ImGui::IsItemFocused()) s_focusedRow = slot;
@@ -809,11 +817,12 @@ static void drawOpenStrip(PanelLayout *L, int slot) {
         if (!pressed) continue;
         const bool want = !mutes[i].isOn;
         /* A player goes into the saved list; a bot has no name worth
-         * keeping, so its pings are hidden for this game only. */
+         * keeping and a full list has no room, so those pings are hidden for
+         * this game only. */
         if (!sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)slot,
                                          mutes[i].bit, want)) {
-            clientSimSetPingMuted(cs, (uint8_t)slot, want);
-            clientSimNetSendPlayerPingMute(cs, (BYTE)slot, want);
+            sdl3ImguiSetPlayerGameMute(cs, (unsigned char)slot,
+                                       mutes[i].bit, want);
         }
     }
 
@@ -1290,9 +1299,19 @@ static void renderContent(struct ClientSim *cs, bool *open) {
     L.scores = s_scoresView;
 
     /* A row that left, or a view that changed, takes its open strip with
-     * it. */
-    if (s_openRow >= 0 && (!L.slots[s_openRow].enabled || s_scoresView)) {
-        s_openRow = -1;
+     * it. So does a slot that now holds somebody else: the strip's buttons
+     * act on the slot, and Block must not land on a player who took the
+     * place of the one the row was opened for. */
+    if (s_openRow >= 0) {
+        const PlayersPanelSlot *o = &L.slots[s_openRow];
+        const bool sameWho = o->enabled &&
+            strcmp(o->name ? o->name : "", s_openName) == 0 &&
+            (uint8_t)(o->flags & OPEN_ROW_WHO_FLAGS) == s_openFlags;
+        if (!sameWho || s_scoresView) {
+            s_openRow = -1;
+            s_focusStrip = false;
+            s_blockFailed = false;
+        }
     }
 
     /* Rows: every player, and a blank for a slot whose player left this

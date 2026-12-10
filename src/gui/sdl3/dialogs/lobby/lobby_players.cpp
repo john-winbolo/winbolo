@@ -95,6 +95,10 @@ typedef struct LobbyPlayersState {
      * had no room for, shown in that sub-row until it closes. */
     int  expandedPlayerSlot = -1;
     bool blockFailed        = false;
+    /* Who was in that slot when the sub-row was opened. Block acts on the
+     * slot, so the sub-row closes when somebody else is in it. */
+    char    expandedPlayerName[PACKET_MAX_PLAYER_NAME] = "";
+    uint8_t expandedPlayerFlags = 0;
 
     /* Tab the trigger/shoulder tab-cycle wants selected next frame in the
      * tabbed lobby layout, or -1 for "no forced selection". Set from the
@@ -2050,6 +2054,11 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                             if (clicked) {
                                 s_players.expandedPlayerSlot = open ? -1 : i;
                                 s_players.blockFailed = false;
+                                SDL_snprintf(s_players.expandedPlayerName,
+                                             sizeof(s_players.expandedPlayerName), "%s",
+                                             clientSimGetLobbySlot(cs, (BYTE)(i))->playerName);
+                                s_players.expandedPlayerFlags =
+                                    (uint8_t)(slotFlags & PLAYER_FLAG_WBN_VERIFIED);
                             }
                         }
 #if defined(WINBOLO_VOICE)
@@ -2699,6 +2708,19 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                 /* Another player's Block sub-row, opened from the toggle
                  * after their mute cells. Built the same way as the two
                  * above. */
+                if (s_players.expandedPlayerSlot == i) {
+                    /* The slot holds somebody else now (the player left and
+                     * another took the place): close the sub-row, so Block
+                     * cannot land on the newcomer. */
+                    const ClientLobbySlot *who = clientSimGetLobbySlot(cs, (BYTE)(i));
+                    if (isBot || SDL_strcmp(who->playerName,
+                                            s_players.expandedPlayerName) != 0 ||
+                        (uint8_t)(who->clientFlags & PLAYER_FLAG_WBN_VERIFIED) !=
+                            s_players.expandedPlayerFlags) {
+                        s_players.expandedPlayerSlot = -1;
+                        s_players.blockFailed = false;
+                    }
+                }
                 if (!isSelf && !isBot && showIconsCol &&
                     s_players.expandedPlayerSlot == i) {
                     ImGui::TableNextRow();

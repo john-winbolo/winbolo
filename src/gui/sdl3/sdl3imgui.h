@@ -188,7 +188,10 @@ void sdl3ImguiShowPlayersPanel(bool open);
  * or it holds a bot. sdl3ImguiSetPlayerSavedMute turns the named parts of
  * that player's entry on or off, saves the list and applies it at once;
  * false for an empty slot, a bot, or a list that could not take the
- * change. */
+ * change. sdl3ImguiSetPlayerGameMute is what a caller does then: it turns
+ * the named parts on or off for the player in that slot for this game only
+ * (a bot's pings, or a player the full list has no room for), and the
+ * player's muted toggles say in their tooltip that the list is full. */
 #define SAVED_MUTE_CHAT  0x1u
 #define SAVED_MUTE_VOICE 0x2u
 #define SAVED_MUTE_PINGS 0x4u
@@ -199,6 +202,9 @@ unsigned sdl3ImguiPlayerSavedMutes(unsigned char playerNum);
 bool     sdl3ImguiSetPlayerSavedMute(struct ClientSim *cs,
                                      unsigned char playerNum,
                                      unsigned parts, bool on);
+void     sdl3ImguiSetPlayerGameMute(struct ClientSim *cs,
+                                    unsigned char playerNum,
+                                    unsigned parts, bool on);
 void sdl3ImguiTogglePlayersPanel(void);
 /* Whether the players panel is showing, docked or popped out. */
 bool sdl3ImguiPlayersPanelShown(void);
