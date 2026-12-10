@@ -43,7 +43,9 @@
 -- most trip squares near the target are in its shot.
 -- cfg=BUILDER_TRIP_PUSH_MAX=0: the worn pill's shells at the enemy push
 -- its start back and flip the refusal to a send after a few seconds
--- (trip_push_back tests that); here the race alone is under test.
+-- (trip_push_back tests that); here the race alone is under test. The
+-- enemy is held on its start square for the whole watch (it drifts out of
+-- our tank's 29 x 29 view otherwise, and an unseen enemy is not raced).
 --
 -- PASS: no builder sent in the window, and the brain printed a
 -- BUILDER_TRIP_RACE refuse line.
@@ -93,7 +95,10 @@ function can_die(g, kind, n, killer, cause, pill)
 end
 
 -- Our tank stays on its square (speed modifier 1, put back if it leaves).
--- The enemy is put back on its square until the start only.
+-- The enemy is put back on its square until the start, and here for the
+-- whole watch too (HOLD_FOE): a drift east puts it out of our tank's view,
+-- the race then has no enemy and sends.
+local HOLD_FOE = true
 local function hold(g, foe_too)
   local t0, tf = g.tank(P0), g.tank(FOE)
   if t0 and not t0.dead and (t0.mx ~= TANK.x or t0.my ~= TANK.y) then
@@ -163,7 +168,7 @@ function on_tick(g, tick)
     return
   end
 
-  hold(g, false)
+  hold(g, HOLD_FOE)
   local q = A.pill and g.pill(A.pill)
   local hp = q and q.armour or -1
   if hp ~= A.hp then
