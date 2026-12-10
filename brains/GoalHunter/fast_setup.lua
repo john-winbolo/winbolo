@@ -599,6 +599,12 @@ function M.attack_tick(state, goal, info, world, now, obs_fn)
       to_shoot_pill(goal, info, now)
       return true
     end
+    -- PT2_FAST_SETUP_BLOCKED_REPLAN: stopped off F and the shot misses: F is
+    -- out of the tank's reach (a solid square beside it), so the old path
+    -- would drive at it for ever. attack.lua bans the angle and plans again.
+    if C.PT2_FAST_SETUP_BLOCKED_REPLAN and err > DIST_TOL then
+      goal._fs_blocked = { err = err, t = now }
+    end
     return false
   end
   return true
