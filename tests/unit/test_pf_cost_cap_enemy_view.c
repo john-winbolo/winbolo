@@ -167,7 +167,7 @@ int run_pf_reach_flood(void) {
     grass_speed(sp);
 
     /* Open grass: 10 squares east = 10 x 256 / 12 ticks; start at 0. */
-    n = brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f);
+    n = brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0);
     UT_ASSERT(n > 100 && n == pf->reach_n);
     UT_ASSERT(reach_at(pf, 100, 100) == 0.0f);
     t = reach_at(pf, 110, 100);
@@ -176,7 +176,7 @@ int run_pf_reach_flood(void) {
     UT_ASSERT_MSG(fabsf(t - 5.0f * 1.41f * 256.0f / 12.0f) < 0.01f, "5 diagonal at %g", t);
 
     /* The cap: nothing past it. 150 ticks = 7.03 squares east. */
-    n = brainPathfinderReachFlood(pf, 100, 100, sp, 150.0f);
+    n = brainPathfinderReachFlood(pf, 100, 100, sp, 150.0f, NULL, 0);
     UT_ASSERT(reach_at(pf, 107, 100) > 0.0f && reach_at(pf, 108, 100) < 0.0f);
     for (x = 0; x < n; x++) UT_ASSERT(pf->reach_t[x] <= 150.0f);
 
@@ -184,15 +184,31 @@ int run_pf_reach_flood(void) {
      * square (100,102) north is reached round the east end, later than a
      * straight drive would be; (100,105) (wall) never. */
     for (x = 80; x <= 110; x++) g_map[105 * MAPSZ + x] = TT_BUILDING_T;
-    brainPathfinderReachFlood(pf, 100, 108, sp, 1000.0f);
+    brainPathfinderReachFlood(pf, 100, 108, sp, 1000.0f, NULL, 0);
     t_wall = reach_at(pf, 100, 102);
     UT_ASSERT_MSG(t_wall > 20.0f * 256.0f / 12.0f, "round the end at %g", t_wall);
     UT_ASSERT(reach_at(pf, 100, 105) < 0.0f);
     UT_ASSERT(reach_at(pf, 111, 105) > 0.0f);
     /* Too short a cap for the way round: not reached. */
-    brainPathfinderReachFlood(pf, 100, 108, sp, 6.0f * 256.0f / 12.0f);
+    brainPathfinderReachFlood(pf, 100, 108, sp, 6.0f * 256.0f / 12.0f, NULL, 0);
     UT_ASSERT(reach_at(pf, 100, 102) < 0.0f);
     for (x = 80; x <= 110; x++) g_map[105 * MAPSZ + x] = TT_GRASS;
+
+    /* A live pill square (block list) is never driven onto, and its
+     * corners are shut: a column of 3 blocked squares at x=103. */
+    {
+        int32_t blk[3] = { 99 * MAPSZ + 103, 100 * MAPSZ + 103, 101 * MAPSZ + 103 };
+        float t_open;
+        brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0);
+        t_open = reach_at(pf, 106, 100);
+        brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, blk, 3);
+        UT_ASSERT(reach_at(pf, 103, 100) < 0.0f && reach_at(pf, 103, 99) < 0.0f);
+        UT_ASSERT_MSG(reach_at(pf, 106, 100) > t_open + 1.0f, "round the pills: %g vs %g",
+                      reach_at(pf, 106, 100), t_open);
+        /* The block marks are cleared: the next flood without it is open. */
+        brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0);
+        UT_ASSERT(reach_at(pf, 103, 100) > 0.0f);
+    }
 
     /* Danger never closes a square: a window of very high enemy-view
      * danger (its armour drain would shut every square for cost_to with
@@ -200,7 +216,7 @@ int run_pf_reach_flood(void) {
     for (x = 0; x < 64 * 64; x++) win[x] = 60000.0f;
     brainPathfinderLoadEnemyDangerWindow(pf, 70, 70, 64, win);
     UT_ASSERT(view_cost(pf, 100, 100, 110, 100, -1.0f, 1) >= 1e29f);
-    brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f);
+    brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0);
     t = reach_at(pf, 110, 100);
     UT_ASSERT_MSG(fabsf(t - 10.0f * 256.0f / 12.0f) < 0.01f, "danger: 10 east at %g", t);
     brainPathfinderLoadEnemyDangerWindow(pf, 0, 0, 0, NULL);
@@ -209,7 +225,7 @@ int run_pf_reach_flood(void) {
      * cheapest way to (110,100) goes through the gap, so it arrives later. */
     for (x = 0; x < 64 * 64; x++) win[x] = ((x % 64) == 105 - 70 && (x / 64) != 110 - 70) ? 2000.0f : 0.0f;
     brainPathfinderLoadEnemyDangerWindow(pf, 70, 70, 64, win);
-    brainPathfinderReachFlood(pf, 100, 100, sp, 1000.0f);
+    brainPathfinderReachFlood(pf, 100, 100, sp, 1000.0f, NULL, 0);
     t = reach_at(pf, 110, 100);
     UT_ASSERT_MSG(t > 10.0f * 256.0f / 12.0f + 1.0f, "steered round the band: %g", t);
     UT_ASSERT(reach_at(pf, 105, 100) > 0.0f);
