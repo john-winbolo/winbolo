@@ -36,11 +36,14 @@ local print2 = require("print2")
 
 local M = {}
 
--- Answers kind, mx, my or nil for a spec string. Only attack_pill is taken.
+-- Answers kind, mx, my or nil for a spec string. attack_pill and
+-- capture_pill are taken and mean the same order (the pill's state picks the
+-- goal, below); capture_pill:<mx>:<my> reads better for a dead pill (g066
+-- capture #11 arena, Dec 10).
 function M.parse(spec)
   if type(spec) ~= "string" then return nil end
-  local kind, mx, my = spec:match("^(attack_pill):(%d+)[,:](%d+)$")
-  if not kind then return nil end
+  local kind, mx, my = spec:match("^(%a+_pill):(%d+)[,:](%d+)$")
+  if kind ~= "attack_pill" and kind ~= "capture_pill" then return nil end
   return kind, tonumber(mx), tonumber(my)
 end
 
@@ -51,7 +54,7 @@ local function S(state)
     s = { spec = C.TEST_FORCE_GOAL, kind = kind, mx = mx, my = my }
     state._tfg = s
     if not kind then
-      print2(string.format("TEST_FORCE_GOAL bad spec '%s' -- want attack_pill:<mx>:<my>; IGNORED",
+      print2(string.format("TEST_FORCE_GOAL bad spec '%s' -- want attack_pill:<mx>:<my> or capture_pill:<mx>:<my>; IGNORED",
              tostring(C.TEST_FORCE_GOAL)))
     end
   end
