@@ -331,6 +331,21 @@ bool scene3dPaletteIsBuiltIn(const Scene3dPalette *p);
 #define SCENE3D_VERTEX_MATERIAL(v)                                   \
   ((v) - SCENE3D_LEAF_ANCHOR_STEP *                                  \
              (float)(int)((v) / SCENE3D_LEAF_ANCHOR_STEP))
+/* A tank's turret: a vertex of any material that turns with it carries, in
+ * place of a leaf anchor, SCENE3D_TURRET_MARK or more of
+ * SCENE3D_LEAF_ANCHOR_STEP beside its material. The rest says the point the
+ * turret turns about, x and z in the model's own space, each in
+ * SCENE3D_TURRET_STEPS-ths of a square from half a square one way to just
+ * under half the other; and, SCENE3D_TURRET_STEPS squared more, that the
+ * vertex had its material in its normal's length, which it keeps. tag[0]
+ * stays under 2^21. The drawer turns these vertices, and a model's
+ * SCENE3D_MATERIAL_GUN ones with them, about the model's up axis through
+ * that point (Scene3dGpuDraw.turret); they keep their own material's look.
+ * scene3dVertexMarkTurret puts the mark on, scene3dVertexUnmarked gives the
+ * vertex as it was without it, and SCENE3D_VERTEX_MATERIAL still gives the
+ * material. */
+#define SCENE3D_TURRET_MARK  16384.0f
+#define SCENE3D_TURRET_STEPS 128.0f /* of the pivot, to a square */
 
 /* What a vertex's tag[1] says of its image's alpha (Image alpha, above). */
 #define SCENE3D_IMAGE_ALPHA_BLEND    1.0f
@@ -404,6 +419,21 @@ float scene3dVertexImageAlpha(const Scene3dVertex *v);
 /* Whether a triangle with v at a corner is see-through: v's alpha is under
  * 255, or its image's alpha is blended. */
 bool scene3dVertexSeeThrough(const Scene3dVertex *v);
+
+/* Marks v as a turret's that turns about (pivotX, pivotZ) (SCENE3D_TURRET_MARK),
+ * the pivot held to the nearest 128th of a square and to within half a
+ * square of the origin. Its normal is left as it is; any leaf anchor it
+ * carried is taken off. A vertex already marked is marked afresh. */
+void scene3dVertexMarkTurret(Scene3dVertex *v, float pivotX, float pivotZ);
+
+/* Whether v turns with a turret, and if so the point it turns about, in
+ * *pivotX and *pivotZ where they are not NULL. */
+bool scene3dVertexTurretOf(const Scene3dVertex *v, float *pivotX,
+                           float *pivotZ);
+
+/* v as it was before scene3dVertexMarkTurret, into *out (which may be v): v
+ * itself where it has no mark. */
+void scene3dVertexUnmarked(const Scene3dVertex *v, Scene3dVertex *out);
 
 /* A growable triangle list. The builders append; the drawer uploads. Owned by
  * whoever made it. */

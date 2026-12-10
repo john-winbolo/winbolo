@@ -206,6 +206,9 @@ typedef struct Scene3dVertexUniforms {
   /* The draw's barrel raised (Scene3dGpuDraw.gun): how far, and the height
    * and z it turns about; 0 turns nothing. */
   float gun[4];
+  /* The draw's turret turned (Scene3dGpuDraw.turret): how far, and the x
+   * and z it turns about; 0 turns nothing. */
+  float turret[4];
 } Scene3dVertexUniforms;
 
 /* Rows of four that hold a number for each of painted ground's surfaces. */
@@ -2454,6 +2457,10 @@ static bool scene3dMeshOrderFill(Scene3dGpuMeshOrder *o,
     }
     const Scene3dVertex *v0 = &mesh->verts[t[0]], *v1 = &mesh->verts[t[1]],
                         *v2 = &mesh->verts[t[2]];
+    /* Its first corner as it would be if it did not turn with a turret:
+       a turret's level parts are kept with the rest as they were built. */
+    Scene3dVertex plain;
+    scene3dVertexUnmarked(v0, &plain);
     if (scene3dVertexSeeThrough(v0) || scene3dVertexSeeThrough(v1) ||
         scene3dVertexSeeThrough(v2)) {
       kind = MESH_KIND_SOFT;
@@ -2490,9 +2497,9 @@ static bool scene3dMeshOrderFill(Scene3dGpuMeshOrder *o,
                    SCENE3D_MATERIAL_LEAVES_FAR) {
       kind = v0->tag[1] >= SCENE3D_CARRY_SPARE - 0.5f ? MESH_KIND_SPARE
                                                       : MESH_KIND_SIMPLE;
-    } else if (SCENE3D_VERTEX_NAMED(v0) &&
-               ((v0->tag[1] == 0.0f && v0->tag[0] < SCENE3D_MATERIAL_GLOW) ||
-                scene3dVertexShore(v0))) {
+    } else if (SCENE3D_VERTEX_NAMED(&plain) &&
+               ((plain.tag[1] == 0.0f && plain.tag[0] < SCENE3D_MATERIAL_GLOW) ||
+                scene3dVertexShore(&plain))) {
       float e1[3], e2[3];
       for (int k = 0; k < 3; k++) {
         e1[k] = v1->pos[k] - v0->pos[k];
@@ -4882,6 +4889,10 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
              sizeof gpu->vertexUniforms.swell);
   SDL_memcpy(gpu->vertexUniforms.gun, draw->gun,
              sizeof gpu->vertexUniforms.gun);
+  gpu->vertexUniforms.turret[0] = draw->turret[0];
+  gpu->vertexUniforms.turret[1] = draw->turret[1];
+  gpu->vertexUniforms.turret[2] = draw->turret[2];
+  gpu->vertexUniforms.turret[3] = 0.0f;
   gpu->vertexUniforms.more[1] =
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
   gpu->vertexUniforms.more[3] =
@@ -5205,7 +5216,7 @@ static bool scene3dBatches(const Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   return anim[0] == 0.0f && anim[1] == 0.0f && anim[2] == 0.0f &&
          anim[3] == 0.0f && draw->swell[0] == 0.0f &&
          draw->swell[1] == 0.0f && draw->swell[2] == 0.0f &&
-         draw->gun[0] == 0.0f;
+         draw->gun[0] == 0.0f && draw->turret[0] == 0.0f;
 }
 
 /* Puts a kept draw's see-through triangles into the batch where the draw
@@ -5388,6 +5399,17 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     if (len > grow) grow = len;
   }
   float radius = mesh->radius * grow;
+  if (draw->turret[0] != 0.0f) {
+    /* A turned turret's parts may leave the ball: each stays as far from
+     * the point it turns about as it was, and moves no further than a chord
+     * of the turn at that distance. */
+    float px = draw->turret[1] - mesh->centre[0];
+    float pz = draw->turret[2] - mesh->centre[2];
+    float off = SDL_sqrtf(px * px + pz * pz);
+    float turn = SDL_min(SDL_fabsf(draw->turret[0]), SDL_PI_F);
+    float chord = 2.0f * SDL_sinf(turn * 0.5f) * (mesh->radius + off);
+    radius += SDL_min(chord, 2.0f * off) * grow;
+  }
   bool inView = true;
   for (int side = 0; side < 6 && inView; side++) {
     const float *plane = gpu->planes[side];
@@ -5563,6 +5585,10 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
              sizeof gpu->shadowVertexUniforms.swell);
   SDL_memcpy(gpu->shadowVertexUniforms.gun, draw->gun,
              sizeof gpu->shadowVertexUniforms.gun);
+  gpu->shadowVertexUniforms.turret[0] = draw->turret[0];
+  gpu->shadowVertexUniforms.turret[1] = draw->turret[1];
+  gpu->shadowVertexUniforms.turret[2] = draw->turret[2];
+  gpu->shadowVertexUniforms.turret[3] = 0.0f;
   gpu->shadowVertexUniforms.more[1] =
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
   gpu->shadowVertexUniforms.more[3] =

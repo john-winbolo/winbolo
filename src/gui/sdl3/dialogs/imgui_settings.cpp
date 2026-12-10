@@ -2241,6 +2241,17 @@ static void view3dViewSection() {
         gameFrontView3dGrid = grid;
         gameFrontSaveCurrentPrefs();
     }
+    bool hull = (bool)gameFrontView3dHullFollows;
+    if (settingsRowCheckbox("Hull follows travel direction", &hull,
+                            "Each tank's hull and tracks face the way it "
+                            "really moves, one of 16 directions, and its "
+                            "turret and gun turn to the exact aim. When the "
+                            "tank steps to a new direction the hull swings "
+                            "round quickly to it. A tank whose 3D model has "
+                            "no turret is drawn as before.")) {
+        gameFrontView3dHullFollows = hull;
+        gameFrontSaveCurrentPrefs();
+    }
     /* The same size the grip on the corner map's top right corner sets,
        shown as whichever of the three it is nearest. */
     const char *sizes[] = { "Small", "Medium", "Large" };

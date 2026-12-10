@@ -34,6 +34,7 @@
 #include "zip.h"
 #include "replay_harness.h"
 #include "lv_scripts_fixture.h"
+#include "lv_scene_feed.h"
 #include "test_harness.h"
 
 /* ── What a decode saw ─────────────────────────────────────────────── */
@@ -735,5 +736,103 @@ int run_lv_rule_changes_lgm_blast_shape_outside(void) {
         UT_ASSERT_MSG(seen[i] == want[i], "shape %d was %d (want %d)", i, seen[i],
                       want[i]);
     }
+    return 0;
+}
+
+/* ── tank_free_steering reaches the 3D view's feed ─────────────────── */
+
+/* The 3D view keeps each tank's hull and turret together while the
+ * recording's tank_free_steering rule is on, as the game does: LvRules and
+ * the scene feed carry the rule as it stands at the playhead. A stream that
+ * turns it on some way in and off again before it ends. 1.0 is
+ * 0x3FF0000000000000. */
+int run_lv_rule_changes_free_steering(void) {
+    const uint8_t on[3 + 8] = {
+        (uint8_t)(SIM_RULE_tank_free_steering >> 8),
+        (uint8_t)(SIM_RULE_tank_free_steering & 0xFF), 8,
+        0x3F, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    const uint8_t off[3 + 8] = {
+        (uint8_t)(SIM_RULE_tank_free_steering >> 8),
+        (uint8_t)(SIM_RULE_tank_free_steering & 0xFF), 8,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    const char     *path = "lv_rule_changes_free_steering.wbv";
+    LvrcLog         b;
+    LogViewerState *lv;
+    LvSceneFeed    *feed;
+    uint8_t        *zipData;
+    size_t          zipLen = 0;
+    bool            loaded;
+    int             count = 0;
+    uint32_t        onMs = 0;
+    double          value = 0.0;
+    bool            fedBefore = false, fedOn = false, fedOff = false;
+    bool            ruleBefore = true, ruleOn = false, ruleOff = true;
+    bool            feedBefore = true, feedOn = false, feedOff = true;
+
+    b.len = 0;
+    lvrcPutHeader(&b);
+    lvrcPutSnapshot(&b);
+    lvrcPutNoEvents(&b, 14);
+    lvrcPutRuleSet(&b, on, sizeof(on));
+    lvrcPutNoEvents(&b, 4);
+    lvrcPutRuleSet(&b, off, sizeof(off));
+    lvrcPutNoEvents(&b, 3);
+    lvrcPutU8(&b, LOG_QUIT);
+    zipData = lvrcZipToMemory(&b, path, &zipLen);
+    UT_ASSERT_MSG(zipData != NULL, "the hand-built log could not be zipped");
+
+    feed = (LvSceneFeed *)calloc(1, sizeof(*feed));
+    lv = lv_decoderCreate(false);
+    if (feed == NULL || lv == NULL) {
+        if (lv != NULL) lv_decoderDestroy(lv);
+        free(feed);
+        free(zipData);
+        remove(path);
+        UT_FAIL("no memory for the scene feed or the decoder");
+    }
+    lv_screenSetSizeX(30);
+    lv_screenSetSizeY(30);
+
+    /* The file's load walk lists both records before playback starts. */
+    loaded = lv_screenLoadMapFromMemory(zipData, zipLen) == TRUE;
+    if (loaded) {
+        ruleBefore = lv->rules.tankFreeSteering;
+        fedBefore  = lv_screenSceneFeed(feed, true);
+        feedBefore = feed->freeSteering;
+        /* Onto the tick of the record that turns it on, then to the end. */
+        count = lvrcCountFor(SIM_RULE_tank_free_steering, &onMs, &value);
+        while (lv_screenIsPlaying() == TRUE &&
+               lv_screenGetTimeRunning() < onMs) {
+            lv_screenLogTick();
+        }
+        ruleOn = lv->rules.tankFreeSteering;
+        fedOn  = lv_screenSceneFeed(feed, true);
+        feedOn = feed->freeSteering;
+        lvrcPlayToEnd();
+        ruleOff = lv->rules.tankFreeSteering;
+        fedOff  = lv_screenSceneFeed(feed, true);
+        feedOff = feed->freeSteering;
+    }
+    lv_decoderDestroy(lv);
+    free(feed);
+    remove(path);
+
+    UT_ASSERT_MSG(loaded, "the hand-built log failed to load");
+    UT_ASSERT_MSG(count == 2 && onMs > 0 && value == 1.0,
+                  "the load walk collected %d changes, first at %u ms of %g "
+                  "(want two, the first after 0 ms, of 1)", count,
+                  (unsigned)onMs, value);
+    UT_ASSERT_MSG(fedBefore && fedOn && fedOff,
+                  "the scene feed was not filled (%d %d %d)", fedBefore, fedOn,
+                  fedOff);
+    UT_ASSERT_MSG(!ruleBefore && !feedBefore,
+                  "free steering on before the rule record (rules %d, feed %d)",
+                  ruleBefore, feedBefore);
+    UT_ASSERT_MSG(ruleOn && feedOn,
+                  "free steering off on the record that turns it on "
+                  "(rules %d, feed %d)", ruleOn, feedOn);
+    UT_ASSERT_MSG(!ruleOff && !feedOff,
+                  "free steering still on after the record that turns it off "
+                  "(rules %d, feed %d)", ruleOff, feedOff);
     return 0;
 }

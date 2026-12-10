@@ -394,6 +394,10 @@ static void check(const char *name, int what, int param, int tree) {
          m.indexCount / 3, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], im.width ? " textured" : "",
          ok ? "" : "  REFUSED: ");
   if (!ok) { printf("%s", why ? why : "?"); gFailures++; }
+  {
+    float pivot[2];
+    if (ok && scene3dMeshTurret(&m, pivot)) printf("  turret at %.3f %.3f", pivot[0], pivot[1]);
+  }
   if (ok && tree) {
     Scene3dMesh b;
     scene3dMeshInit(&b);
@@ -626,6 +630,7 @@ static void sTurnY(uint32_t first, float ang, float px, float pz) {
 
 #define TANK_TURRET_TOP 0.300f
 #define TANK_GUN_Y 0.255f
+#define TANK_TURRET_Z -0.02f /* the middle of the turret, front to back */
 
 /* TANK_SELF_0 as solids: white tracks, grey hull, dark turret with the
  * side's colour in it, white gun (classic_smooth.c's tankBody). */
@@ -644,6 +649,7 @@ static void tankBody(const uint8_t team[4]) {
   sPc(P_GREY);
   sBlk(-0.19f, 0.03f, -0.30f, 0.19f, 0.19f, 0.36f);
   /* turret, and the side's colour let into its top */
+  uint32_t turret = M->vertCount;
   sPc(P_BLACK);
   sBlk(-0.145f, 0.19f, -0.17f, 0.145f, TANK_TURRET_TOP, 0.13f);
   sTeamCol(team, 0, 0);
@@ -653,6 +659,11 @@ static void tankBody(const uint8_t team[4]) {
   uint32_t g = M->vertCount;
   sBlk(-0.032f, TANK_GUN_Y - 0.03f, -0.56f, 0.032f, TANK_GUN_Y + 0.03f, -0.14f);
   sSetMat(g, SCENE3D_MATERIAL_GUN, 1.0f);
+  /* The turret and its gun turn together, about the middle of the
+     turret's block: the writer puts them in a node named "turret" there. */
+  for (uint32_t i = turret; i < M->vertCount; i++) {
+    scene3dVertexMarkTurret(&M->verts[i], 0.0f, TANK_TURRET_Z);
+  }
 }
 
 static bool buildTank(Scene3dMesh *out, const uint8_t team[4], void *ctx) {

@@ -112,10 +112,10 @@ static int checkModel(const Scene3dMesh *m, const Scene3dGltfTeam *team,
     Scene3dGltfBuffer b;
     Scene3dMesh grouped;
     cJSON *root = NULL;
-    const cJSON *prims, *prim;
+    const cJSON *mesh, *prims, *prim;
     const uint8_t *bin;
     uint32_t jsonLength, binLength, vertsSeen = 0, indicesSeen = 0;
-    int rc = 0, i;
+    int rc = 0, i, meshes = 0;
 
     scene3dGltfBufferInit(&b);
     scene3dMeshInit(&grouped);
@@ -154,74 +154,83 @@ static int checkModel(const Scene3dMesh *m, const Scene3dGltfTeam *team,
         UT_CHECK_MSG(hasMaterial(root, names[i]), "no part %s", names[i]);
     }
 
-    prims = cJSON_GetObjectItemCaseSensitive(
-        cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(root, "meshes"), 0),
-        "primitives");
-    UT_CHECK(cJSON_GetArraySize(prims) > 0);
-    cJSON_ArrayForEach(prim, prims) {
-        const cJSON *attrs = cJSON_GetObjectItemCaseSensitive(prim, "attributes");
-        const cJSON *accs = cJSON_GetObjectItemCaseSensitive(root, "accessors");
-        const cJSON *posAcc, *lo, *hi, *tagAttr;
-        const uint8_t *pos, *nor, *col, *idx, *tag = NULL;
-        uint32_t n, nNor, nCol, nIdx, nTag = 0, v;
-        float mn[3] = { 0.0f, 0.0f, 0.0f }, mx[3] = { 0.0f, 0.0f, 0.0f };
-        int c;
+    /* The meshes in order: the model's, then any of the parts that turn
+       with a turret, which the node named "turret" holds. */
+    cJSON_ArrayForEach(mesh, cJSON_GetObjectItemCaseSensitive(root, "meshes")) {
+        prims = cJSON_GetObjectItemCaseSensitive(mesh, "primitives");
+        UT_CHECK(cJSON_GetArraySize(prims) > 0);
+        meshes++;
+        cJSON_ArrayForEach(prim, prims) {
+            const cJSON *attrs = cJSON_GetObjectItemCaseSensitive(prim, "attributes");
+            const cJSON *accs = cJSON_GetObjectItemCaseSensitive(root, "accessors");
+            const cJSON *posAcc, *lo, *hi, *tagAttr;
+            const uint8_t *pos, *nor, *col, *idx, *tag = NULL;
+            uint32_t n, nNor, nCol, nIdx, nTag = 0, v;
+            float mn[3] = { 0.0f, 0.0f, 0.0f }, mx[3] = { 0.0f, 0.0f, 0.0f };
+            int c;
 
-        UT_CHECK(intOf(prim, "mode", 4) == 4);
-        pos = accessorData(root, bin, binLength, intOf(attrs, "POSITION", -1), &n, 12);
-        nor = accessorData(root, bin, binLength, intOf(attrs, "NORMAL", -1), &nNor, 12);
-        col = accessorData(root, bin, binLength, intOf(attrs, "COLOR_0", -1), &nCol, 4);
-        idx = accessorData(root, bin, binLength, intOf(prim, "indices", -1), &nIdx, 4);
-        UT_CHECK(pos != NULL && nor != NULL && col != NULL && idx != NULL);
-        UT_CHECK(n > 0 && nNor == n && nCol == n && nIdx % 3 == 0);
-        UT_CHECK(intOf(cJSON_GetArrayItem(accs, intOf(attrs, "COLOR_0", -1)),
-                       "componentType", 0) == 5121);
-        tagAttr = cJSON_GetObjectItemCaseSensitive(attrs, "_TAG");
-        if (tagAttr != NULL) {
-            tag = accessorData(root, bin, binLength, tagAttr->valueint, &nTag, 8);
-            UT_CHECK(tag != NULL && nTag == n);
-        }
-        UT_CHECK(cJSON_GetObjectItemCaseSensitive(attrs, "TEXCOORD_0") == NULL);
-        UT_CHECK(vertsSeen + n <= grouped.vertCount);
-
-        /* Every vertex as the grouped mesh has it, and min and max. */
-        for (v = 0; v < n; v++) {
-            const Scene3dVertex *g = &grouped.verts[vertsSeen + v];
-            float p[3], q[3], len;
-            memcpy(p, pos + v * 12, 12);
-            memcpy(q, nor + v * 12, 12);
-            UT_CHECK(memcmp(p, g->pos, 12) == 0);
-            UT_CHECK(memcmp(col + v * 4, g->rgba, 4) == 0);
-            len = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
-            UT_CHECK_MSG(fabsf(len - 1.0f) < 1e-4f, "normal length %f", (double)len);
-            if (tag != NULL) {
-                UT_CHECK(memcmp(tag + v * 8, g->tag, 8) == 0);
-            } else {
-                UT_CHECK(g->tag[0] == SCENE3D_TAG_NONE && g->tag[1] == 0.0f);
+            UT_CHECK(intOf(prim, "mode", 4) == 4);
+            pos = accessorData(root, bin, binLength, intOf(attrs, "POSITION", -1), &n, 12);
+            nor = accessorData(root, bin, binLength, intOf(attrs, "NORMAL", -1), &nNor, 12);
+            col = accessorData(root, bin, binLength, intOf(attrs, "COLOR_0", -1), &nCol, 4);
+            idx = accessorData(root, bin, binLength, intOf(prim, "indices", -1), &nIdx, 4);
+            UT_CHECK(pos != NULL && nor != NULL && col != NULL && idx != NULL);
+            UT_CHECK(n > 0 && nNor == n && nCol == n && nIdx % 3 == 0);
+            UT_CHECK(intOf(cJSON_GetArrayItem(accs, intOf(attrs, "COLOR_0", -1)),
+                           "componentType", 0) == 5121);
+            tagAttr = cJSON_GetObjectItemCaseSensitive(attrs, "_TAG");
+            if (tagAttr != NULL) {
+                tag = accessorData(root, bin, binLength, tagAttr->valueint, &nTag, 8);
+                UT_CHECK(tag != NULL && nTag == n);
             }
+            UT_CHECK(cJSON_GetObjectItemCaseSensitive(attrs, "TEXCOORD_0") == NULL);
+            UT_CHECK(vertsSeen + n <= grouped.vertCount);
+
+            /* Every vertex as the grouped mesh has it, and min and max. */
+            for (v = 0; v < n; v++) {
+                const Scene3dVertex *g = &grouped.verts[vertsSeen + v];
+                Scene3dVertex plain;
+                float p[3], q[3], len;
+                memcpy(p, pos + v * 12, 12);
+                memcpy(q, nor + v * 12, 12);
+                UT_CHECK(memcmp(p, g->pos, 12) == 0);
+                UT_CHECK(memcmp(col + v * 4, g->rgba, 4) == 0);
+                len = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+                UT_CHECK_MSG(fabsf(len - 1.0f) < 1e-4f, "normal length %f", (double)len);
+                /* A turret's part is written as it was before it was
+                   marked: the node says it turns. */
+                scene3dVertexUnmarked(g, &plain);
+                if (tag != NULL) {
+                    UT_CHECK(memcmp(tag + v * 8, plain.tag, 8) == 0);
+                } else {
+                    UT_CHECK(plain.tag[0] == SCENE3D_TAG_NONE &&
+                             plain.tag[1] == 0.0f);
+                }
+                for (c = 0; c < 3; c++) {
+                    if (v == 0 || p[c] < mn[c]) mn[c] = p[c];
+                    if (v == 0 || p[c] > mx[c]) mx[c] = p[c];
+                }
+            }
+            posAcc = cJSON_GetArrayItem(accs, intOf(attrs, "POSITION", -1));
+            lo = cJSON_GetObjectItemCaseSensitive(posAcc, "min");
+            hi = cJSON_GetObjectItemCaseSensitive(posAcc, "max");
+            UT_CHECK(cJSON_GetArraySize(lo) == 3 && cJSON_GetArraySize(hi) == 3);
             for (c = 0; c < 3; c++) {
-                if (v == 0 || p[c] < mn[c]) mn[c] = p[c];
-                if (v == 0 || p[c] > mx[c]) mx[c] = p[c];
+                UT_CHECK((float)cJSON_GetArrayItem(lo, c)->valuedouble == mn[c]);
+                UT_CHECK((float)cJSON_GetArrayItem(hi, c)->valuedouble == mx[c]);
             }
+            /* The indices, local to the part, as the grouped mesh's. */
+            UT_CHECK(indicesSeen + nIdx <= grouped.indexCount);
+            for (v = 0; v < nIdx; v++) {
+                uint32_t k = readU32(idx + v * 4);
+                UT_CHECK(k < n);
+                UT_CHECK(k + vertsSeen == grouped.indices[indicesSeen + v]);
+            }
+            vertsSeen += n;
+            indicesSeen += nIdx;
         }
-        posAcc = cJSON_GetArrayItem(accs, intOf(attrs, "POSITION", -1));
-        lo = cJSON_GetObjectItemCaseSensitive(posAcc, "min");
-        hi = cJSON_GetObjectItemCaseSensitive(posAcc, "max");
-        UT_CHECK(cJSON_GetArraySize(lo) == 3 && cJSON_GetArraySize(hi) == 3);
-        for (c = 0; c < 3; c++) {
-            UT_CHECK((float)cJSON_GetArrayItem(lo, c)->valuedouble == mn[c]);
-            UT_CHECK((float)cJSON_GetArrayItem(hi, c)->valuedouble == mx[c]);
-        }
-        /* The indices, local to the part, as the grouped mesh's. */
-        UT_CHECK(indicesSeen + nIdx <= grouped.indexCount);
-        for (v = 0; v < nIdx; v++) {
-            uint32_t k = readU32(idx + v * 4);
-            UT_CHECK(k < n);
-            UT_CHECK(k + vertsSeen == grouped.indices[indicesSeen + v]);
-        }
-        vertsSeen += n;
-        indicesSeen += nIdx;
     }
+    UT_CHECK(meshes == (scene3dMeshTurret(m, NULL) ? 2 : 1));
     UT_CHECK(vertsSeen == m->vertCount);
     UT_CHECK(indicesSeen == m->indexCount);
 
@@ -504,12 +513,14 @@ static cJSON *arrayItem(cJSON *root, const char *key, int index) {
 /* Takes _TAG out of every primitive, as Blender does without custom
  * attributes. */
 static void dropTags(cJSON *root, void *ctx) {
-    cJSON *prim;
+    cJSON *mesh, *prim;
     (void)ctx;
-    cJSON_ArrayForEach(prim, cJSON_GetObjectItemCaseSensitive(
-                                 arrayItem(root, "meshes", 0), "primitives")) {
-        cJSON_DeleteItemFromObjectCaseSensitive(
-            cJSON_GetObjectItemCaseSensitive(prim, "attributes"), "_TAG");
+    cJSON_ArrayForEach(mesh, cJSON_GetObjectItemCaseSensitive(root, "meshes")) {
+        cJSON_ArrayForEach(prim,
+                           cJSON_GetObjectItemCaseSensitive(mesh, "primitives")) {
+            cJSON_DeleteItemFromObjectCaseSensitive(
+                cJSON_GetObjectItemCaseSensitive(prim, "attributes"), "_TAG");
+        }
     }
 }
 
@@ -581,10 +592,15 @@ int run_scene3d_gltf_read_no_tag(void) {
             Scene3dVertex got = read.verts[v];
             const Scene3dVertex *want = &grouped.verts[v];
             float off = fabsf(got.tag[1] - want->tag[1]);
+            /* A part that turns with the turret is of its material all the
+               same. */
+            float material = scene3dVertexTurretOf(want, NULL, NULL)
+                                 ? SCENE3D_VERTEX_MATERIAL(want->tag[0])
+                                 : want->tag[0];
             UT_CHECK_MSG(got.tag[0] == want->tag[0], "model %d vertex %u: tag %g, want %g",
                          i, v, (double)got.tag[0], (double)want->tag[0]);
             for (c = 0; c < carryCount; c++) {
-                if (want->tag[0] != kCarry[c].material) continue;
+                if (material != kCarry[c].material) continue;
                 seen[c]++;
                 if (off > worst[c]) worst[c] = off;
                 break;
@@ -2867,6 +2883,339 @@ done:
     scene3dGltfTeamFree(&team);
     scene3dGltfBufferFree(&b);
     scene3dGltfBufferFree(&bad);
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&read);
+    return rc;
+}
+
+/* ---- turrets ---- */
+
+/* A triangle's positions and normals in the BIN, for meshes made below. */
+static void turretBin(Bin *bin, uint32_t *pos, uint32_t *nor) {
+    static const float kTri[9] = { 0, 0, 0, 0.25f, 0, 0, 0, 0, -0.25f };
+    static const float kUp3[9] = { 0, 1, 0, 0, 1, 0, 0, 1, 0 };
+    bin->size = 0;
+    *pos = binFloats(bin, kTri, 9);
+    *nor = binFloats(bin, kUp3, 9);
+}
+
+/* The accessors, views and buffer of turretBin's triangle, closing a file
+ * whose meshes all use accessors 0 and 1. */
+static int turretTail(char *json, size_t size, uint32_t pos, uint32_t nor,
+                      const Bin *bin) {
+    return snprintf(json, size,
+                    "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,"
+                    "\"count\":3,\"type\":\"VEC3\"},"
+                    "{\"bufferView\":1,\"componentType\":5126,\"count\":3,"
+                    "\"type\":\"VEC3\"}],"
+                    "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":%u,"
+                    "\"byteLength\":36},"
+                    "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":36}],"
+                    "\"buffers\":[{\"byteLength\":%u}]}",
+                    pos, nor, (unsigned)bin->size);
+}
+
+/* How many of a mesh's vertices turn with a turret, and how many of those
+ * are of the gun. */
+static uint32_t turretCount(const Scene3dMesh *m, uint32_t *guns) {
+    uint32_t i, n = 0;
+    *guns = 0;
+    for (i = 0; i < m->vertCount; i++) {
+        const Scene3dVertex *v = &m->verts[i];
+        if (!scene3dVertexTurretOf(v, NULL, NULL)) continue;
+        n++;
+        if (SCENE3D_VERTEX_MATERIAL(floorf(v->tag[0] + 0.5f)) ==
+            SCENE3D_MATERIAL_GUN) {
+            (*guns)++;
+        }
+    }
+    return n;
+}
+
+/* A node named "Turret.001", as Blender names a copy, under the model's
+ * root node, which is moved: everything in it and under it turns, the gun
+ * with it, keeping each its own material, about the node's own place in
+ * the model; the hull beside it stays. */
+int run_scene3d_gltf_turret_node(void) {
+    Scene3dMesh m;
+    Bin bin;
+    char json[4096];
+    const char *why = NULL;
+    uint32_t pos, nor, guns, i;
+    float pivot[2];
+    int at, rc = 0;
+
+    scene3dMeshInit(&m);
+    turretBin(&bin, &pos, &nor);
+    at = snprintf(json, sizeof(json),
+                  "{\"asset\":{\"version\":\"2.0\"},"
+                  "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+                  "\"nodes\":[{\"name\":\"Tank\",\"translation\":[0.125,0,0],"
+                  "\"mesh\":0,\"children\":[1]},"
+                  "{\"name\":\"Turret.001\",\"translation\":[0.125,0.1,-0.25],"
+                  "\"mesh\":1,\"children\":[2]},"
+                  "{\"name\":\"Barrel\",\"translation\":[0,0,-0.125],"
+                  "\"mesh\":2}],"
+                  "\"meshes\":["
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":0}]},"
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":1}]},"
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":2}]}],"
+                  "\"materials\":[{\"name\":\"plain\"},{\"name\":\"team\"},"
+                  "{\"name\":\"gun\"}],");
+    turretTail(json + at, sizeof(json) - (size_t)at, pos, nor, &bin);
+    UT_CHECK_MSG(readMade(&m, json, &bin, kScene3dGltfTeamColour, &why), "%s",
+                 why);
+    UT_CHECK(m.vertCount == 9);
+    UT_CHECK(scene3dMeshTurret(&m, pivot));
+    UT_CHECK_MSG(pivot[0] == 0.25f && pivot[1] == -0.25f, "pivot %f %f",
+                 (double)pivot[0], (double)pivot[1]);
+    UT_CHECK(turretCount(&m, &guns) == 6);
+    UT_CHECK(guns == 3);
+    for (i = 0; i < m.vertCount; i++) {
+        float x, z;
+        bool turns = scene3dVertexTurretOf(&m.verts[i], &x, &z);
+        /* The hull is the only part at the height of the root. */
+        UT_CHECK_MSG(turns == (m.verts[i].pos[1] > 0.05f),
+                     "vertex %u at %f turns %d", i,
+                     (double)m.verts[i].pos[1], (int)turns);
+        if (turns) UT_CHECK(x == 0.25f && z == -0.25f);
+    }
+
+done:
+    scene3dMeshFree(&m);
+    return rc;
+}
+
+/* With no turret node, the material "turret": its vertices turn, drawn
+ * plain, about the middle of their spread across the ground; the rest
+ * stays. */
+int run_scene3d_gltf_turret_material(void) {
+    Scene3dMesh m;
+    Bin bin;
+    char json[4096];
+    const char *why = NULL;
+    uint32_t pos, nor, guns, i, plainTurret = 0;
+    float pivot[2];
+    int at, rc = 0;
+
+    scene3dMeshInit(&m);
+    turretBin(&bin, &pos, &nor);
+    at = snprintf(json, sizeof(json),
+                  "{\"asset\":{\"version\":\"2.0\"},"
+                  "\"scene\":0,\"scenes\":[{\"nodes\":[0,1,2]}],"
+                  "\"nodes\":[{\"name\":\"Hull\",\"mesh\":0},"
+                  "{\"name\":\"Top\",\"translation\":[0.25,0.1,0],\"mesh\":1},"
+                  "{\"name\":\"Barrel\",\"translation\":[0.5,0.1,0],"
+                  "\"mesh\":2}],"
+                  "\"meshes\":["
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":0}]},"
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":1}]},"
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":2}]}],"
+                  "\"materials\":[{\"name\":\"plain\"},"
+                  "{\"name\":\"Turret.002\"},{\"name\":\"gun\"}],");
+    turretTail(json + at, sizeof(json) - (size_t)at, pos, nor, &bin);
+    UT_CHECK_MSG(readMade(&m, json, &bin, kScene3dGltfTeamColour, &why), "%s",
+                 why);
+    UT_CHECK(m.vertCount == 9);
+    UT_CHECK(scene3dMeshTurret(&m, pivot));
+    /* The turret's triangle runs 0.25 to 0.5 east and 0 to 0.25 north. */
+    UT_CHECK_MSG(pivot[0] == 0.375f && pivot[1] == -0.125f, "pivot %f %f",
+                 (double)pivot[0], (double)pivot[1]);
+    /* Only the turret's own vertices carry the mark. The gun, in neither
+       the node nor the material here, is turned with them by the drawer
+       all the same, as every gun of a model with a turret is. */
+    UT_CHECK(turretCount(&m, &guns) == 3);
+    UT_CHECK(guns == 0);
+    for (i = 0; i < m.vertCount; i++) {
+        const Scene3dVertex *v = &m.verts[i];
+        if (!scene3dVertexTurretOf(v, NULL, NULL)) {
+            /* The hull at the ground, and the gun beside the turret. */
+            UT_CHECK(v->pos[1] == 0.0f || v->pos[0] >= 0.5f);
+            continue;
+        }
+        if (SCENE3D_VERTEX_MATERIAL(floorf(v->tag[0] + 0.5f)) ==
+            SCENE3D_MATERIAL_PLAIN) {
+            plainTurret++;
+        }
+    }
+    UT_CHECK(plainTurret == 3);
+
+    /* With a node named turret as well, the node decides: only what is in
+       it turns, about its origin, and the part named turret outside it
+       stays. */
+    scene3dMeshClear(&m);
+    at = snprintf(json, sizeof(json),
+                  "{\"asset\":{\"version\":\"2.0\"},"
+                  "\"scene\":0,\"scenes\":[{\"nodes\":[0,1,2]}],"
+                  "\"nodes\":[{\"name\":\"Hull\",\"mesh\":0},"
+                  "{\"name\":\"Top\",\"translation\":[0.25,0.1,0],\"mesh\":1},"
+                  "{\"name\":\"turret\",\"translation\":[0.375,0.2,0.125],"
+                  "\"mesh\":2}],"
+                  "\"meshes\":["
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":0}]},"
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":1}]},"
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":0}]}],"
+                  "\"materials\":[{\"name\":\"plain\"},"
+                  "{\"name\":\"turret\"}],");
+    turretTail(json + at, sizeof(json) - (size_t)at, pos, nor, &bin);
+    UT_CHECK_MSG(readMade(&m, json, &bin, kScene3dGltfTeamColour, &why), "%s",
+                 why);
+    UT_CHECK(m.vertCount == 9);
+    UT_CHECK(scene3dMeshTurret(&m, pivot));
+    UT_CHECK_MSG(pivot[0] == 0.375f && pivot[1] == 0.125f, "pivot %f %f",
+                 (double)pivot[0], (double)pivot[1]);
+    UT_CHECK(turretCount(&m, &guns) == 3);
+    for (i = 0; i < m.vertCount; i++) {
+        /* The node's part is the only one at its height. */
+        UT_CHECK_MSG(scene3dVertexTurretOf(&m.verts[i], NULL, NULL) ==
+                         (m.verts[i].pos[1] > 0.15f),
+                     "vertex %u at height %f", i, (double)m.verts[i].pos[1]);
+    }
+
+    /* A node named turret with nothing in it gives the point the parts
+       named turret turn about. */
+    scene3dMeshClear(&m);
+    at = snprintf(json, sizeof(json),
+                  "{\"asset\":{\"version\":\"2.0\"},"
+                  "\"scene\":0,\"scenes\":[{\"nodes\":[0,1,2]}],"
+                  "\"nodes\":[{\"name\":\"Hull\",\"mesh\":0},"
+                  "{\"name\":\"Top\",\"translation\":[0.25,0.1,0],\"mesh\":1},"
+                  "{\"name\":\"turret\",\"translation\":[0.125,0.2,-0.125]}],"
+                  "\"meshes\":["
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":0}]},"
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":1}]}],"
+                  "\"materials\":[{\"name\":\"plain\"},"
+                  "{\"name\":\"turret\"}],");
+    turretTail(json + at, sizeof(json) - (size_t)at, pos, nor, &bin);
+    UT_CHECK_MSG(readMade(&m, json, &bin, kScene3dGltfTeamColour, &why), "%s",
+                 why);
+    UT_CHECK(m.vertCount == 6);
+    UT_CHECK(scene3dMeshTurret(&m, pivot));
+    UT_CHECK_MSG(pivot[0] == 0.125f && pivot[1] == -0.125f, "pivot %f %f",
+                 (double)pivot[0], (double)pivot[1]);
+    UT_CHECK(turretCount(&m, &guns) == 3);
+
+    /* A node put far outside the model is held to the edge of what a mark
+       keeps: half a square from the origin. */
+    scene3dMeshClear(&m);
+    at = snprintf(json, sizeof(json),
+                  "{\"asset\":{\"version\":\"2.0\"},"
+                  "\"scene\":0,\"scenes\":[{\"nodes\":[0,1,2]}],"
+                  "\"nodes\":[{\"name\":\"Hull\",\"mesh\":0},"
+                  "{\"name\":\"Top\",\"translation\":[0.25,0.1,0],\"mesh\":1},"
+                  "{\"name\":\"turret\",\"translation\":[1e300,0,-1e300]}],"
+                  "\"meshes\":["
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":0}]},"
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":1}]}],"
+                  "\"materials\":[{\"name\":\"plain\"},"
+                  "{\"name\":\"turret\"}],");
+    turretTail(json + at, sizeof(json) - (size_t)at, pos, nor, &bin);
+    UT_CHECK_MSG(readMade(&m, json, &bin, kScene3dGltfTeamColour, &why), "%s",
+                 why);
+    UT_CHECK(scene3dMeshTurret(&m, pivot));
+    UT_CHECK_MSG(pivot[0] == 0.5f - 1.0f / 128.0f && pivot[1] == -0.5f,
+                 "pivot %f %f", (double)pivot[0], (double)pivot[1]);
+
+done:
+    scene3dMeshFree(&m);
+    return rc;
+}
+
+/* A model with neither a turret node nor the turret material has no turret,
+ * and a node whose name only begins with "turret" is not one. */
+int run_scene3d_gltf_turret_none(void) {
+    Scene3dMesh m;
+    Bin bin;
+    char json[4096];
+    const char *why = NULL;
+    uint32_t pos, nor;
+    int at, rc = 0;
+
+    scene3dMeshInit(&m);
+    turretBin(&bin, &pos, &nor);
+    at = snprintf(json, sizeof(json),
+                  "{\"asset\":{\"version\":\"2.0\"},"
+                  "\"scene\":0,\"scenes\":[{\"nodes\":[0,1]}],"
+                  "\"nodes\":[{\"name\":\"Hull\",\"mesh\":0},"
+                  "{\"name\":\"Turrets\",\"translation\":[0.25,0.1,0],"
+                  "\"mesh\":1}],"
+                  "\"meshes\":["
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":0}]},"
+                  "{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                  "\"NORMAL\":1},\"material\":1}]}],"
+                  "\"materials\":[{\"name\":\"plain\"},{\"name\":\"gun\"}],");
+    turretTail(json + at, sizeof(json) - (size_t)at, pos, nor, &bin);
+    UT_CHECK_MSG(readMade(&m, json, &bin, kScene3dGltfTeamColour, &why), "%s",
+                 why);
+    UT_CHECK(m.vertCount == 6);
+    UT_CHECK(!scene3dMeshTurret(&m, NULL));
+
+done:
+    scene3dMeshFree(&m);
+    return rc;
+}
+
+/* The built-in tank written and read back: the parts that turn come back in
+ * the node named "turret", at the same place, turning about the same
+ * point. */
+int run_scene3d_gltf_turret_round_trip(void) {
+    Scene3dMesh built, read;
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b;
+    const char *why = NULL;
+    float want[2], got[2];
+    uint32_t i, guns;
+    int rc = 0;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    memset(&team, 0, sizeof(team));
+    UT_CHECK(scene3dGltfFindTeamOfModel(&team, &built, SCENE3D_MODEL_TANK, 0,
+                                        kScene3dGltfTeamColour));
+    UT_CHECK(scene3dMeshTurret(&built, want));
+    UT_CHECK(scene3dGltfWrite(&b, &built, &team, "tank"));
+    {
+        const uint8_t *bin;
+        uint32_t binLength;
+        cJSON *root = glbJson(&b, &bin, &binLength);
+        const cJSON *node;
+        bool named = false;
+        UT_CHECK(root != NULL);
+        cJSON_ArrayForEach(node, cJSON_GetObjectItemCaseSensitive(root, "nodes")) {
+            const cJSON *n = cJSON_GetObjectItemCaseSensitive(node, "name");
+            if (cJSON_IsString(n) && strcmp(n->valuestring, "turret") == 0) {
+                named = true;
+            }
+        }
+        cJSON_Delete(root);
+        UT_CHECK(named);
+    }
+    UT_CHECK_MSG(scene3dGltfRead(&read, b.data, b.size, kScene3dGltfTeamColour,
+                                 &why),
+                 "%s", why != NULL ? why : "");
+    UT_CHECK(scene3dMeshTurret(&read, got));
+    UT_CHECK(got[0] == want[0] && got[1] == want[1]);
+    UT_CHECK(turretCount(&read, &guns) == turretCount(&built, &i));
+    UT_CHECK(guns == i && guns > 0);
+
+done:
+    scene3dGltfTeamFree(&team);
+    scene3dGltfBufferFree(&b);
     scene3dMeshFree(&built);
     scene3dMeshFree(&read);
     return rc;

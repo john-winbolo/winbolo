@@ -607,6 +607,12 @@ static const Scene3dMesh *fileMesh(Scene3dSkin *s, SkinFile *f,
     refuse(s, f, why);
     return NULL;
   }
+  /* A turret turns on a tank alone: in any other model a node or a part
+     named "turret" is a name like any the game does not know. */
+  if (f->what != (int)SCENE3D_MODEL_TANK &&
+      f->what != (int)SCENE3D_MODEL_TANK_BOAT) {
+    scene3dMeshTurretOff(&s->read, 0);
+  }
   kept = meshKeep(s, f, colour, &s->read);
   settle(s, f);
   /* Under a cap with no room for it the model is not kept, and the one just

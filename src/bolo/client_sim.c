@@ -5506,6 +5506,11 @@ bool clientSimGetHeightSight(const ClientSim *cs) {
   return SIM_RULES_HEIGHT_SIGHT(&clientSimGetGameSim((ClientSim *)cs)->rules) != 0;
 }
 
+bool clientSimGetFreeSteering(const ClientSim *cs) {
+  if (cs == NULL) return false;
+  return clientSimGetGameSim((ClientSim *)cs)->rules.tank_free_steering != 0;
+}
+
 bool clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out, size_t cap) {
   map *mp = clientSimHeightMap(cs);
 

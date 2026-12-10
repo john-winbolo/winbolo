@@ -5401,6 +5401,7 @@ int run_lv_rule_changes_live_feed(void);
 int run_lv_rule_changes_armour_levels(void);
 int run_lv_rule_changes_live_same_tick(void);
 int run_lv_rule_changes_lgm_blast_shape_outside(void);
+int run_lv_rule_changes_free_steering(void);
 /* The log viewer's scenario panels, scores, announcement and markers at the
  * playhead (test_lv_presentation.c, with the presentation round recorded by
  * lv_scripts_fixture.c): a hand-written log played through and seeked both
@@ -5937,6 +5938,10 @@ int run_scene3d_gltf_write(void);
 int run_scene3d_gltf_read_round_trip(void);
 int run_scene3d_gltf_read_team_colour(void);
 int run_scene3d_gltf_read_no_tag(void);
+int run_scene3d_gltf_turret_node(void);
+int run_scene3d_gltf_turret_material(void);
+int run_scene3d_gltf_turret_none(void);
+int run_scene3d_gltf_turret_round_trip(void);
 int run_scene3d_gltf_read_blender(void);
 int run_scene3d_gltf_read_refuse(void);
 int run_scene3d_gltf_size_check(void);
@@ -5958,6 +5963,7 @@ int run_scene3d_skin_refused(void);
 int run_scene3d_skin_pill_stages(void);
 int run_scene3d_skin_lean(void);
 int run_scene3d_skin_tank_boat(void);
+int run_scene3d_skin_turret_tank_only(void);
 int run_scene3d_skin_boat_deck(void);
 int run_scene3d_skin_drop(void);
 int run_scene3d_skin_byte_cap(void);
@@ -6038,6 +6044,12 @@ int run_scene3d_shore_band_ground(void);
  * replay's pace (test_scene3d_pause.c). */
 int run_scene3d_world_clock_pause(void);
 int run_scene3d_world_clock_replay(void);
+int run_scene3d_hull_follows_travel(void);
+int run_scene3d_hull_per_model(void);
+int run_scene3d_hull_builtin_turrets(void);
+int run_scene3d_hull_turret_mark(void);
+int run_scene3d_hull_steady_turn(void);
+int run_scene3d_hull_tap(void);
 int run_scene3d_world_clock_wrap(void);
 /* The 3D view's photo mode: where it may be had, its pause, its camera and
  * limits, the camera put back, the pictures' names, the events it keeps

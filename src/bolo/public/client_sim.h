@@ -2074,6 +2074,10 @@ int            clientSimGetHeightSlopeSpeed(const ClientSim *cs);
 int            clientSimGetHeightStepBlock(const ClientSim *cs);
 /* Whether the height_sight rule is on in this client's game. */
 bool           clientSimGetHeightSight(const ClientSim *cs);
+/* Whether the tank_free_steering rule is on in this client's game: a tank
+ * then travels along its exact facing, not the nearest sixteenth of a turn.
+ * False for a NULL sim. */
+bool           clientSimGetFreeSteering(const ClientSim *cs);
 bool         clientSimMapIsMine(const ClientSim *cs, BYTE x, BYTE y);
 bool         clientSimPillExistsAt(const ClientSim *cs, BYTE x, BYTE y);
 BYTE         clientSimPillGetScreenHealthAt(ClientSim *cs, BYTE x, BYTE y);

@@ -210,9 +210,13 @@ unsigned scene3dSettleRings(Scene3dSettleRings *r,
   return rings;
 }
 
-bool scene3dSettleSolid(const Scene3dVertex *v) {
+bool scene3dSettleSolid(const Scene3dVertex *in) {
+  Scene3dVertex plain;
+  const Scene3dVertex *v = &plain;
   float m;
   int material;
+  /* A turret's part as it would be if it did not turn. */
+  scene3dVertexUnmarked(in, &plain);
   if (v->rgba[3] < 255) return false;
   if (SCENE3D_VERTEX_NAMED(v)) {
     m = v->tag[0];

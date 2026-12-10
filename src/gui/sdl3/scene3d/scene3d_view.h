@@ -407,6 +407,11 @@ void scene3dViewSetBirds(Scene3dView *v, bool on);
  * On unless set; off, they stand still. Flags fly either way. */
 void scene3dViewSetWind(Scene3dView *v, bool on);
 
+/* Whether each tank's hull keeps to the way it travels while its turret
+ * and gun turn to where it aims (scene3dEntitiesSetHullFollowsIn), for a
+ * tank whose model has a turret. Off unless set. */
+void scene3dViewSetHullFollows(Scene3dView *v, bool on);
+
 /* Whether a damaged tank gives off smoke and fire. On unless set; off, the
  * damage it is given still shows the tank being hit. */
 void scene3dViewSetHurtSmoke(Scene3dView *v, bool on);

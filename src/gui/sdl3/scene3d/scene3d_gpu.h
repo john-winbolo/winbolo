@@ -466,6 +466,13 @@ typedef struct Scene3dGpuDraw {
    * barrel as it fires. A first number of 0 turns nothing, and a draw with
    * one that is not 0 never goes into the frame's batch. */
   float                    gun[4];
+  /* A tank's turret turned apart from its hull, to where the tank aims
+   * (Scene3dPlacement.turret): how far, radians clockwise seen from above,
+   * and the x and z in the model's own space it turns about. Its turret's
+   * parts (SCENE3D_TURRET_MARK) and its gun parts turn about the model's up
+   * axis through that point. A first number of 0 turns nothing, and a draw
+   * with one that is not 0 never goes into the frame's batch. */
+  float                    turret[3];
   /* A tank or a builder the trees are cut away for where they hide it, its
    * silhouette see-through trees and a line round it, in the colour this
    * names: SCENE3D_CUT_SELF, _ALLY, _ENEMY or _BUILDER. 0 for anything

@@ -216,6 +216,17 @@ static void setCarry(Scene3dMesh *m, uint32_t firstVert, float material,
   }
 }
 
+/* Marks every vertex from firstVert on as the turret's, turning about
+ * (pivotX, pivotZ) to where the tank aims, with the gun parts
+ * (SCENE3D_TURRET_MARK). Each keeps its own material and colour. */
+static void setTurretFrom(Scene3dMesh *m, uint32_t firstVert, float pivotX,
+                          float pivotZ) {
+  uint32_t i;
+  for (i = firstVert; i < m->vertCount; i++) {
+    scene3dVertexMarkTurret(&m->verts[i], pivotX, pivotZ);
+  }
+}
+
 /* A vertex of white water lying on the surface, facing up: `amount` (0..1)
  * is how much of the place foam covers, in `material` (SCENE3D_MATERIAL_FOAM
  * or _BOW_WAVE), carrying how broken it is. Room must have been made. */
@@ -412,7 +423,9 @@ static bool tankAt(Scene3dMesh *out, const uint8_t team[4], float baseY) {
   uint8_t trackCol[4], wheelCol[4], gunCol[4], turretCol[4], guardCol[4];
   uint8_t deckCol[4], hatchCol[4], grilleCol[4];
   const float muzzle = baseY + SCENE3D_TANK_MUZZLE_HEIGHT;
-  uint32_t first;
+  /* The turret turns about the middle of its foot, front to back. */
+  const float turretMiddle = (turret[0][0] + turret[3][0]) * 0.5f;
+  uint32_t first, turretFirst;
   bool ok = true;
   int i, side;
 
@@ -465,6 +478,9 @@ static bool tankAt(Scene3dMesh *out, const uint8_t team[4], float baseY) {
                     0.37f, deckCol);
   ok = ok && addBox(out, -0.11f, baseY + 0.295f, 0.25f, 0.11f, baseY + 0.305f,
                     0.34f, grilleCol);
+  /* The turret, its hatch, the mantlet and the barrel turn to where the tank
+     aims. */
+  turretFirst = out->vertCount;
   ok = ok && addProfileX(out, (const float (*)[2])turretAt, 6, -0.15f, 0.15f,
                          turretCol);
   ok = ok && scene3dMeshAddFrustum(out, 0.045f, 0.06f, baseY + 0.385f,
@@ -481,6 +497,7 @@ static bool tankAt(Scene3dMesh *out, const uint8_t team[4], float baseY) {
                     muzzle + 0.032f, -0.49f, gunCol);
   /* The barrel slides back when the gun fires. */
   if (ok) setCarry(out, first, SCENE3D_MATERIAL_GUN, 1.0f);
+  if (ok) setTurretFrom(out, turretFirst, 0.0f, turretMiddle);
   /* Two exhaust pipes at the back of the engine deck. */
   ok = ok && addBox(out, -0.13f, baseY + 0.24f, 0.37f, -0.09f, baseY + 0.33f,
                     0.40f, grilleCol);
@@ -2227,12 +2244,19 @@ static void ftPaintBurnt(TankPaint *p) {
 static bool tankFullAt(Scene3dMesh *out, const uint8_t team[4], float baseY,
                        bool camo) {
   TankPaint paint;
+  uint32_t turretFirst;
+  bool ok;
   ftPaint(&paint, team, baseY);
   paint.hull.camo = paint.guard.camo = camo;
-  return ftRunningGear(out, -1.0f, baseY, &paint, false) &&
-         ftRunningGear(out, 1.0f, baseY, &paint, false) &&
-         ftHull(out, baseY, &paint) && ftTurret(out, baseY, &paint) &&
-         ftGun(out, baseY, &paint, true);
+  ok = ftRunningGear(out, -1.0f, baseY, &paint, false) &&
+       ftRunningGear(out, 1.0f, baseY, &paint, false) &&
+       ftHull(out, baseY, &paint);
+  /* The whole turret and the gun turn to where the tank aims, about the
+     ring the turret sits on. */
+  turretFirst = out->vertCount;
+  ok = ok && ftTurret(out, baseY, &paint) && ftGun(out, baseY, &paint, true);
+  if (ok) setTurretFrom(out, turretFirst, 0.0f, FT_TURRET_Z);
+  return ok;
 }
 
 bool scene3dModelTankFull(Scene3dMesh *out, const uint8_t team[4]) {
@@ -4942,6 +4966,29 @@ bool scene3dMeshGunPivot(const Scene3dMesh *mesh, float *height,
   if (height != NULL) *height = (lo + hi) * 0.5f;
   if (ahead != NULL) *ahead = -back;
   return true;
+}
+
+bool scene3dMeshTurret(const Scene3dMesh *mesh, float pivot[2]) {
+  uint32_t i;
+  if (mesh == NULL) return false;
+  for (i = 0; i < mesh->vertCount; i++) {
+    float x, z;
+    if (scene3dVertexTurretOf(&mesh->verts[i], &x, &z)) {
+      if (pivot != NULL) {
+        pivot[0] = x;
+        pivot[1] = z;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+void scene3dMeshTurretOff(Scene3dMesh *mesh, uint32_t firstVert) {
+  uint32_t i;
+  for (i = firstVert; i < mesh->vertCount; i++) {
+    scene3dVertexUnmarked(&mesh->verts[i], &mesh->verts[i]);
+  }
 }
 
 /* The aerial of the miniature look (scene3dModelAerial with SCENE3D_MODEL_FULL

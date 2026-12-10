@@ -820,6 +820,73 @@ bool scene3dVertexSeeThrough(const Scene3dVertex *v) {
   return said > 0.5f && said < SCENE3D_IMAGE_ALPHA_CUT - 0.5f;
 }
 
+/* A pivot's x or z as its step, 0 to SCENE3D_TURRET_STEPS - 1, from half a
+ * square one way to just under half the other. */
+static int turretStep(float at) {
+  const float half = SCENE3D_TURRET_STEPS * 0.5f;
+  float q = at * SCENE3D_TURRET_STEPS;
+  if (!(q > -half)) return 0;
+  if (q >= half - 1.0f) return (int)SCENE3D_TURRET_STEPS - 1;
+  return (int)floorf(q + 0.5f) + (int)half;
+}
+
+void scene3dVertexMarkTurret(Scene3dVertex *v, float pivotX, float pivotZ) {
+  const int steps = (int)SCENE3D_TURRET_STEPS;
+  float material;
+  int mark;
+  scene3dVertexUnmarked(v, v);
+  if (SCENE3D_VERTEX_NAMED(v)) {
+    material = SCENE3D_VERTEX_MATERIAL(floorf(v->tag[0] + 0.5f));
+    mark = 0;
+  } else {
+    /* The material is in the normal's length, which stays as it is; the
+       mark says so, and the tag names it too. */
+    float len = sqrtf(v->normal[0] * v->normal[0] +
+                      v->normal[1] * v->normal[1] +
+                      v->normal[2] * v->normal[2]);
+    material = floorf(len + 0.5f);
+    mark = steps * steps;
+  }
+  mark += turretStep(pivotX) * steps + turretStep(pivotZ);
+  v->tag[0] = material + SCENE3D_LEAF_ANCHOR_STEP *
+                             (SCENE3D_TURRET_MARK + (float)mark);
+}
+
+/* The number a marked vertex carries after SCENE3D_TURRET_MARK, or -1 for a
+ * vertex with no mark. */
+static int turretMarkOf(const Scene3dVertex *v) {
+  float named, anchor;
+  if (!SCENE3D_VERTEX_NAMED(v)) return -1;
+  named = floorf(v->tag[0] + 0.5f);
+  anchor = floorf(named / SCENE3D_LEAF_ANCHOR_STEP);
+  if (anchor < SCENE3D_TURRET_MARK) return -1;
+  return (int)(anchor - SCENE3D_TURRET_MARK);
+}
+
+bool scene3dVertexTurretOf(const Scene3dVertex *v, float *pivotX,
+                           float *pivotZ) {
+  const int steps = (int)SCENE3D_TURRET_STEPS;
+  int mark = turretMarkOf(v);
+  if (mark < 0) return false;
+  mark %= steps * steps;
+  if (pivotX != NULL) {
+    *pivotX = (float)(mark / steps) / SCENE3D_TURRET_STEPS - 0.5f;
+  }
+  if (pivotZ != NULL) {
+    *pivotZ = (float)(mark % steps) / SCENE3D_TURRET_STEPS - 0.5f;
+  }
+  return true;
+}
+
+void scene3dVertexUnmarked(const Scene3dVertex *v, Scene3dVertex *out) {
+  int mark = turretMarkOf(v);
+  if (out != v) *out = *v;
+  if (mark < 0) return;
+  out->tag[0] = mark >= (int)(SCENE3D_TURRET_STEPS * SCENE3D_TURRET_STEPS)
+                    ? SCENE3D_TAG_NONE
+                    : SCENE3D_VERTEX_MATERIAL(floorf(v->tag[0] + 0.5f));
+}
+
 bool scene3dMeshWriteObj(const Scene3dMesh *m, const char *path) {
   FILE *f = fopen(path, "w");
   uint32_t i;
