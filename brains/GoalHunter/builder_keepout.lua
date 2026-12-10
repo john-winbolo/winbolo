@@ -519,7 +519,9 @@ function race.drive_path(ex, ey, mx, my, t_cap, win)
     end
     local cost = cpf_cost_to(smx, smy, mx, my, 0, 0, 0, 0, C.TANK_FULL_ARMOUR or 40,
                              nil, 1, cap, true)
+    race.last_reached = "target"
     if cost and cost < 1e29 then return cpf_trace_last_search(mx, my), true end
+    race.last_reached = "nb"
     for gi = 2, #goals do
       local gx, gy = goals[gi][1], goals[gi][2]
       local dup = (gx == mx and gy == my)
@@ -532,11 +534,13 @@ function race.drive_path(ex, ey, mx, my, t_cap, win)
       end
     end
     -- Nothing near the target closed: cut by the cap (or no way there).
+    race.last_reached = "best"
     local bx, by = cpf_last_search_best()
     if bx and not (bx == smx and by == smy) then
       path = cpf_trace_last_search(bx, by)
       if path and #path < 4 then path = nil end
     end
+    if not path then race.last_reached = "none" end
     return path, cap == nil
   end
   if type(cpf_cost_to) == "function" then
@@ -734,6 +738,44 @@ end
 
 -- The race for a send from our tank to (mx, my). Returns { refuse, danger,
 -- nd, nt, e, push, shells, us } for the worst enemy, or nil (no enemy).
+-- Debug log (BRAIN_DEBUG_MODE only), once per new A*:
+-- BUILDER_TRIP_RACE_PATH t= enemy=pN start=(x,y) pushed=(x,y) target=(x,y)
+--   cap= reached=target|nb|best|none danger=nd/nt
+--   path=x,y@tick;...   (the drive's squares, tick of arrival)
+--   trip=x,y@tick:0|1;... (the builder's squares; 1 = in the enemy's shot)
+--   grid=x0,y0,size:v,v,... (the enemy-view danger window, row-major)
+function race.log_path(world, now, e, ce, px, py, mx, my, T, tiles, gun2, nd, nt)
+  local full = race.drive_nodes(px, py, ce.path or nil, nil)
+  local nodes = ce.nodes or full
+  local ps = {}
+  for k = 1, #full do
+    local n = full[k]
+    ps[#ps + 1] = string.format("%d,%d@%d", math.floor(n[1]), math.floor(n[2]), math.floor(n[3] + 0.5))
+  end
+  local ts = {}
+  for k = 1, #tiles do
+    local tl = tiles[k]
+    local ex, ey = drive_at(nodes, tl[3])
+    local dx, dy = tl[1] + 0.5 - ex, tl[2] + 0.5 - ey
+    local hit = dx * dx + dy * dy <= gun2
+                and race.shot_clear(world, math.floor(ex * 256), math.floor(ey * 256),
+                                    tl[1] * 256 + 128, tl[2] * 256 + 128)
+    ts[#ts + 1] = string.format("%d,%d@%d:%d", tl[1], tl[2], math.floor(tl[3] + 0.5), hit and 1 or 0)
+  end
+  local gs = "none"
+  local w = ce.win
+  if w then
+    local v = {}
+    for k = 1, w[3] * w[3] do v[k] = tostring(math.floor((w[4][k] or 0) + 0.5)) end
+    gs = string.format("%d,%d,%d:%s", w[1], w[2], w[3], table.concat(v, ","))
+  end
+  local cap = race.cost_cap(T)
+  print2(string.format(
+    "BUILDER_TRIP_RACE_PATH t=%d enemy=p%s start=(%.1f,%.1f) pushed=(%.1f,%.1f) target=(%d,%d) cap=%s reached=%s danger=%d/%d path=%s trip=%s grid=%s",
+    now or 0, tostring(e.pn), e.wx or px, e.wy or py, px, py, mx, my, cap and string.format("%.0f", cap) or "nil",
+    tostring(ce.reached), nd, nt, table.concat(ps, ";"), table.concat(ts, ";"), gs))
+end
+
 function race.eval(state, world, info, list, mx, my)
   local t0 = _G.clock_us and _G.clock_us()
   world = world or {}
@@ -758,12 +800,13 @@ function race.eval(state, world, info, list, mx, my)
   local best
   for i = 1, #list do
     local e = list[i]
-    local px, py, pushd, pn, nodes
+    local px, py, pushd, pn, nodes, ce
+    local fresh = false
     if fast then
       -- One entry per (enemy, target, our square) for CACHE_TICKS: the
       -- pushed start and its drive. The danger count reruns every call.
       local key = (tonumber(e.pn) or 0) * 4294967296 + kbase
-      local ce = cache[key]
+      ce = cache[key]
       if ce and now >= ce.tick and now - ce.tick < (C.BUILDER_TRIP_RACE_CACHE_TICKS or 50) then
         n_reuse = n_reuse + 1
       else
@@ -785,6 +828,8 @@ function race.eval(state, world, info, list, mx, my)
           local p, complete = race.drive_path(px, py, mx, my, T, win or nil)
           ce.path, ce.complete, ce.t_search = p or false, complete, T
           ce.nodes = nil
+          ce.reached = race.last_reached
+          fresh = true
           n_astar = n_astar + 1
         end
         if not ce.nodes or ce.t_cap < T then
@@ -812,6 +857,9 @@ function race.eval(state, world, info, list, mx, my)
       end
     end
     local danger = nt > 0 and nd / nt or 0
+    if BRAIN_DEBUG_MODE then
+      if fresh then race.log_path(world, now, e, ce, px, py, mx, my, T, tiles, gun2, nd, nt) end
+    end
     if not best or danger > best.danger then
       best = { danger = danger, nd = nd, nt = nt, e = e, push = pushd, shells = pn }
     end

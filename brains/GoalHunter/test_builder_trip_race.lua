@@ -926,5 +926,34 @@ do
   clear_map()
 end
 
+-- ── 14. BUILDER_TRIP_RACE_PATH debug line ────────────────────────────────
+print("14. path debug line: once per new A*, only under BRAIN_DEBUG_MODE")
+if C.BUILDER_TRIP_RACE_FAST then
+  clear_map(); LOG = {}
+  local function n_path()
+    local n = 0
+    for _, l in ipairs(LOG) do if l:find("^BUILDER_TRIP_RACE_PATH ") then n = n + 1 end end
+    return n
+  end
+  BKO.trip(tstate({ { 1, 110, 136 } }), tinfo(), 110, 128)
+  check("no path line without BRAIN_DEBUG_MODE", n_path() == 0, LOG[1])
+  _G.BRAIN_DEBUG_MODE = true
+  clear_map(); LOG = {}
+  local st = tstate({ { 1, 110, 136 } })
+  local inf = tinfo()
+  BKO.trip(st, inf, 110, 128)
+  BKO.trip(st, inf, 110, 128)
+  st.tick = st.tick + 1
+  BKO.trip(st, tinfo(), 110, 128)
+  check("one path line for one A* (cache reuse logs none)", n_path() == 1, n_path())
+  local l = ""
+  for _, x in ipairs(LOG) do if x:find("^BUILDER_TRIP_RACE_PATH ") then l = x end end
+  check("path line fields",
+        l:find(" enemy=p1 start=%(110%.%d,136%.%d%) pushed=%(") and l:find(" target=%(110,128%) cap=")
+        and l:find(" reached=%a+ danger=%d+/21 path=110,136@0;") and l:find(" trip=[%d,@:;]+ grid="), l)
+  _G.BRAIN_DEBUG_MODE = nil
+  clear_map()
+end
+
 print(string.format("%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end
