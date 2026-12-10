@@ -1189,9 +1189,9 @@ M.PPT_PILL_BLOCKERS_MAX = 2    -- cap on how many carried pillboxes the shield p
 -- Once per take; ends on the pickup(s), on GET_PILL_BLOCKERS_TIMEOUT_TICKS per
 -- pill, on a lost pill, on preemption, or when the take's target becomes the
 -- blitz target (checked every GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS).
--- attack.lua M.gpb_*. Off = no change. HELM on since 2026-12-05 (Andrew);
--- PRESETS.mast and PRESETS.keel = false.
-M.GET_PILL_BLOCKERS = true                     -- Andrew, 2026-12-05: on in HELM (was false, 2026-12-04 experiment)
+-- attack.lua M.gpb_*. Off = no change. HELM on 2026-12-05, off again
+-- 2026-12-10 (Andrew); PRESETS.mast and PRESETS.keel = false.
+M.GET_PILL_BLOCKERS = false                    -- Andrew, 2026-12-10: off in HELM (fetched a blocker the take did not need; g066 bot1 t=42256)
 M.GET_PILL_BLOCKERS_RANGE = 10                 -- tiles (euclidean) from the tank (or the target, GPB_RANGE_TANK_OR_TARGET); Andrew, 2026-12-04, experiment
 M.GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES = 3  -- tiles (euclidean); Andrew, 2026-12-04, experiment
 M.GET_PILL_BLOCKERS_TIMEOUT_TICKS = 750        -- brain ticks per pill (15 s at 50/s); Andrew, 2026-12-04, experiment
@@ -4374,6 +4374,28 @@ M.PP_DEFAULT_BACK  = 0.20
 M.PP_DEFAULT_FRONT = 0.50
 M.PP_DEFAULT_AGGRO = 0.30
 M.PP_DEFAULT_UTIL  = 0
+-- PP_UTIL_PER_PILLS (Andrew, 2026-12-10, HELM): a number N > 0 makes the
+-- utility target ceil(total / N) pills (capped at total) in place of the
+-- utility share; the rest of the pills split over front / aggro / back by
+-- their shares (pill_portfolio.lua targets_for). 8 pills -> 1, 9 -> 2.
+-- Utility to aggro (M.u2a_on) still gives utility 0. 0 = off: the share
+-- rule above (PRESETS.mast and PRESETS.keel).
+M.PP_UTIL_PER_PILLS = 8  -- Andrew, 2026-12-10: utility target = ceil(total / 8)
+-- UTIL_RESERVE_TEAM_VIEW (bug fix 2026-12-10, scenario util_reserve_place,
+-- debug session 20261210_120846_1_final_util_reser_602c6c): two allies, 12
+-- team pills, utility target 2, p0 carried 2 and p1 carried 1. Each bot saw
+-- team utility 3 > 2 on its own; p1 placed at t=1447 and p0 (its 2-carry
+-- bypass) at t=1450, and the team ended at utility 1. true = the utility
+-- reserve tests count the pills that allies are about to put down as
+-- already placed (place_pending.team_util): an ally's pending placement
+-- (lgmd "P" builder trip; a place_pill_strategic goal from a lower player
+-- number), and every pill past the first in an ally's tank (the 2-carry
+-- bypass will place it). Read by the PLACE_HOLD_UTIL guard (goals.lua), the
+-- spare pill panic (builder.lua: placed only while team utility > target;
+-- before, it ran only when the target was 0, so never with
+-- PP_UTIL_PER_PILLS) and the pill line lone-pill skip (place_line.lua).
+-- false = each bot counts team utility alone (PRESETS.mast and keel).
+M.UTIL_RESERVE_TEAM_VIEW = true               -- bug fix 2026-12-10
 -- Win shares (FOCUS_SPIKE_WIN_SHARES, 2026-11-01 night, Andrew: "up the
 -- proportion of aggressive pills in those 'we could win if we spiked'
 -- situations"). While the base lead rule and the pill rule both pass (a rule
@@ -11589,6 +11611,9 @@ M.PRESETS = {
     PP_DEFAULT_FRONT = 0.45,
     PP_DEFAULT_AGGRO = 0.20,
     PP_DEFAULT_UTIL = 0.15,
+    -- 2026-12-10: keep the 15% share rule (no ceil(total / 8) utility target).
+    PP_UTIL_PER_PILLS = 0,
+    UTIL_RESERVE_TEAM_VIEW = false,
     PT2_DOUBLE_TAKE_DISCOUNT = false,
     PT2_DBL_SPLIT = false,
     PT2_DBL_PART_LEAVE_REST = false,
@@ -12390,6 +12415,8 @@ M.PRESETS.mast = {
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks
+  PP_UTIL_PER_PILLS                 = 0,      -- 2.2.1 kept the share rule (no ceil(total / 8) utility target)
+  UTIL_RESERVE_TEAM_VIEW            = false,  -- 2.2.1 counted team utility per bot, alone
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

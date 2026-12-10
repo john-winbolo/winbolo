@@ -4344,8 +4344,13 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- and the displayed target always agree. (Was floor(pf_total*0.15) which
   -- EXCLUDED utility from the total and could disagree with the viz.)
   local pf_all       = pf_total + (pf_counts.utility or 0)
+  -- C.UTIL_RESERVE_TEAM_VIEW: allies' pending placements and their pills
+  -- past the first count as placed (place_pending.team_util); off: as is.
+  local util_have, util_going
+  util_have, pf_all, util_going = require("place_pending").team_util(
+    state, world, info, pf_counts.utility or 0, pf_all, state.tick)
   local util_reserve = PP.targets(pf_all).utility
-  local util_surplus = (pf_counts.utility or 0) - util_reserve
+  local util_surplus = util_have - util_reserve
   -- Multi-carry bypass: the reserve argument only justifies holding ONE pill
   -- in this tank — a bot carrying 2+ places its extras even while team util
   -- is at/below reserve (concentrated in one tank the reserve is fragile:
@@ -4355,8 +4360,10 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   if not only and util_surplus <= 0 and (info.carried_pills or 0) < 2
      and not (ad and ad.role == "second") then
     state._place_need_cat = "util_reserve"   -- viz hint
-    print2(string.format("PLACE_HOLD_UTIL t=%d util=%d <= reserve=%d [%s] — hold carried pill as utility reserve",
-      state.tick or 0, pf_counts.utility or 0, util_reserve, PP.targets_label()))
+    print2(string.format("PLACE_HOLD_UTIL t=%d util=%d <= reserve=%d [%s] — hold carried pill as utility reserve%s",
+      state.tick or 0, util_have, util_reserve, PP.targets_label(pf_all),
+      C.UTIL_RESERVE_TEAM_VIEW and string.format(" (team view: in tanks %d, allies placing %d, total %d)",
+        pf_counts.utility or 0, util_going, pf_all) or ""))
     return nil
   end
 
@@ -5300,7 +5307,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- blocker for a take). Once we have enough utility pills, don't hoard — place
   -- the spare normally.
   local last_pill_mult = 1.0
-  if (info.carried_pills or 0) == 1 and (pf_counts.utility or 0) < util_reserve then
+  if (info.carried_pills or 0) == 1 and util_have < util_reserve then
     -- (Reuses the same util_reserve as the gate above so all three util numbers
     -- agree. In practice the gate already guarantees utility > util_reserve here,
     -- so this hoard branch is a belt-and-braces guard.)

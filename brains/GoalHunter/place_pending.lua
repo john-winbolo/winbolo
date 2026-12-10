@@ -253,6 +253,56 @@ function M.inject(state, world, info)
   return n
 end
 
+-- C.UTIL_RESERVE_TEAM_VIEW: the team utility the reserve tests compare
+-- with the target, counting the pills allies are about to put down as
+-- already placed. util = pills in tanks (ours and allies'), total = all
+-- team pills, as the caller counted them (PP.counts or a world.pills walk).
+-- Per ally (fresh slot, tank not dead): carry n (broadcast carry=), and
+-- going = min(n, max(pend, n - 1)): pend = 1 for a pending placement (a
+-- builder trip, lgmd "P" without "D"; or a place_pill_strategic goal with no
+-- substate from a LOWER player number, the place_pending claim rule, so two
+-- bots that commit on the same tick do not both stand down), and n - 1 for
+-- the pills past the first, which the 2-carry bypass places anyway.
+-- total loses the pending pills injected into world.pills for this scan
+-- (world._ppv): each is also still in the ally's tank, counted in util.
+-- Returns util - going (not below our own carry, nor above util: our pills
+-- are ours, and an ally's carry may be broadcast before world.pills lists
+-- it), total - injected, going, injected.
+-- Knob off: util, total, 0, 0.
+function M.team_util(state, world, info, util, total, now)
+  if not C.UTIL_RESERVE_TEAM_VIEW then return util, total, 0, 0 end
+  local virt = (world and world._ppv) and #world._ppv or 0
+  local self_pn = info and info.player_number
+  local dead = state and state.tank_dead_at
+  local going = 0
+  for pn, slot in ally_state.iter_active(now or 0, C.SQUAD_ALLY_MAX_AGE or 1750) do
+    if pn ~= self_pn then
+      local h = slot.info
+      local n = ally_carry(h)
+      local is_dead = dead and dead[pn] and dead[pn] > (slot.last_tick or 0)
+      if n >= 1 and not is_dead then
+        local al = h and h.lgmd
+        local pend = 0
+        if al and #al >= 9 and string.sub(al, 9, 9) == "P" then
+          if string.sub(al, 10, 10) ~= "D" then pend = 1 end
+        elseif (al == nil or al == "-") and h.goal == "place_pill_strategic"
+               and (h.sub == nil or h.sub == "") and self_pn and pn < self_pn then
+          pend = 1
+        end
+        local g = math.max(pend, n - 1)
+        if g > n then g = n end
+        going = going + g
+      end
+    end
+  end
+  local u = util - going
+  local own = math.min(util, (info and info.carried_pills) or 0)
+  if u < own then u = own end
+  local t = total - virt
+  if t < 0 then t = 0 end
+  return u, t, going, virt
+end
+
 -- The list the last scan injected, or nil (knob off, none, or older than
 -- max_age ticks). For the overlays: they draw exactly what was counted.
 function M.last(state, max_age)

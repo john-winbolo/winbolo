@@ -28,6 +28,7 @@ package.loaded["print2"] = setmetatable({ set_tick = function() end },
   { __call = function(_, s) LOG[#LOG + 1] = tostring(s) end })
 
 local C      = require("constants")
+C.PP_UTIL_PER_PILLS = 0   -- 2026-12-10: this file needs no utility reserve (ceil(total / 8): test_pp_util_per_pills.lua)
 local U      = require("util")
 local cpf    = require("cpathfinder")
 local threat = require("threat")

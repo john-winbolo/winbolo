@@ -22,6 +22,7 @@
 package.path = "./?.lua;" .. package.path
 
 local C      = require("constants")
+C.PP_UTIL_PER_PILLS = 0   -- 2026-12-10: this file tests the utility share rule (ceil(total / 8): test_pp_util_per_pills.lua)
 C.PLACE_STRATEGIC_V2 = false   -- 2026-12-06: this file tests the old placement scan (knob on: test_place_strategic_v2.lua)
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
 local U      = require("util")

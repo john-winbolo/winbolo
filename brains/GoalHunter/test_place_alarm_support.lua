@@ -37,6 +37,7 @@ _G.cpf_lgm_travel_ticks_map = function() return 10 end
 _G.KIND_NORMAL = 0
 
 local C       = require("constants")
+C.PP_UTIL_PER_PILLS = 0   -- 2026-12-10: this file needs no utility reserve (ceil(total / 8): test_pp_util_per_pills.lua)
 C.DEFEND_ALARM_V2 = false   -- 2026-12-06: this file tests the old alarm (knob on: test_defend_alarm_v2.lua)
 C.PLACE_STRATEGIC_V2 = false   -- 2026-12-06: this file tests the old placement scan (knob on: test_place_strategic_v2.lua)
 local U       = require("util")

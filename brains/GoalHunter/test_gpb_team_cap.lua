@@ -349,7 +349,9 @@ end
 -- ── 9. presets ───────────────────────────────────────────────────────────
 print("9. presets")
 for _, k in ipairs(KNOBS) do
-  check("HELM default " .. k .. " = true", saved[k] == true, saved[k])
+  -- GET_PILL_BLOCKERS: off in HELM again since 2026-12-10 (Andrew).
+  local want = (k ~= "GET_PILL_BLOCKERS")
+  check("HELM default " .. k .. " = " .. tostring(want), saved[k] == want, saved[k])
   check("PRESETS.mast." .. k .. " = false", C.PRESETS.mast[k] == false, C.PRESETS.mast[k])
   check("PRESETS.keel." .. k .. " = false", C.PRESETS.keel[k] == false, C.PRESETS.keel[k])
 end
