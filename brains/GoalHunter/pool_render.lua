@@ -2282,6 +2282,23 @@ local function render_state(state, K)
         blitz = (pname == "attack_pill") and is_blitz_pill(r.id) or false,
       }
     end
+    -- A pool the last replan left out of the competition (refuel already at
+    -- target, blocked destination, blacklisted shape, cooldown) still keeps
+    -- its scored rows. Draw them rejected so a cheap row never looks like a
+    -- contender it never was. The full reason goes on the formula popup.
+    local excl = state._pool_excluded and state._pool_excluded[idx]
+    if excl then
+      local tag = excl:match("^refuel at target") and "refuel_at_target"
+                  or "not_competing"
+      for _, rr in ipairs(rows) do
+        if not rr.reject then
+          rr.reject = tag
+          local f = rr.formula or ""
+          rr.formula = f .. (f:find("||", 1, true) and "|" or " ||")
+                       .. "excluded:" .. excl
+        end
+      end
+    end
     -- Winner = the pool's ACTUAL selected candidate, not merely the raw-cheapest
     -- rolling row — otherwise a sibling that's raw-cheaper but loses on
     -- penalties / current-goal commitment takes the WINNERS slot and the real
