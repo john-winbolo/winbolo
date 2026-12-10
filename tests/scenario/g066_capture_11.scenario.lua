@@ -44,6 +44,7 @@
 -- Clock: game.tick() counts 100 a second.
 --
 -- GATE: ticks=9000 bots=0 ai=yesfull gametype=open
+-- GATE: print2=ENGINE_DUMP\st=
 
 CAP_MODE = rawget(_G, "CAP_MODE") or "forced"
 CAP_TOKENS = rawget(_G, "CAP_TOKENS") or ""
@@ -302,22 +303,26 @@ function on_tick(g, tick)
   end
 end
 
+-- g.log keeps about 120 characters of a line, so the result is in parts.
 VERDICT_CHECK = function(g)
   local by = {}
   for k, v in pairs(A.by) do by[#by + 1] = k .. "x" .. v end
   table.sort(by)
-  local s = string.format("mode=%s hits=%d (pills) tank_hits=%d armour_lost=%d arrive=%s armour_on_arrival=%s died=%s shot_by=%s nearest=%.1f",
-    CAP_MODE, A.hits, A.tank_hits, A.lost, rel(A.arrive), tostring(A.arrive_a), rel(A.died),
-    #by > 0 and table.concat(by, ",") or "none", A.sq_min)
+  local shot = #by > 0 and table.concat(by, ",") or "none"
+  g.log(string.format("CAP11_RESULT mode=%s hits=%d tank_hits=%d lost=%d arrive=%s arrive_armour=%s died=%s",
+    CAP_MODE, A.hits, A.tank_hits, A.lost, rel(A.arrive), tostring(A.arrive_a), rel(A.died)))
+  g.log(string.format("CAP11_RESULT shot_by=%s nearest=%.1f", shot, A.sq_min))
+  local s = string.format("hits=%d lost=%d arr=%s arr_a=%s died=%s by=%s", A.hits, A.lost,
+    rel(A.arrive), tostring(A.arrive_a), rel(A.died), shot)
   if CAP_MODE ~= "forced" then
-    s = s .. string.format(" first_goal=%s capture11=%s goals15s=%s", tostring(A.first), rel(A.cap11),
-      table.concat(A.goals, ","))
+    g.log(string.format("CAP11_RESULT first_goal=%s capture11=%s", tostring(A.first), rel(A.cap11)))
+    g.log("CAP11_RESULT goals15s=" .. table.concat(A.goals, ","))
+    s = string.format("first=%s cap11=%s ", tostring(A.first), rel(A.cap11)) .. s
   end
-  g.log("CAP11_RESULT " .. s)
   if CAP_MODE == "forced" then
-    if not (A.arrive or A.died) then return false, "p0 neither reached #11 nor died in 60 s; " .. s end
+    if not (A.arrive or A.died) then return false, "no arrival, no death; " .. s end
     return true, s
   end
-  if not A.first then return false, "p0 said no goal in 15 s; " .. s end
+  if not A.first then return false, "no goal said in 15 s; " .. s end
   return true, s
 end

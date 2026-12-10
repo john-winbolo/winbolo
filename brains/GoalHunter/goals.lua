@@ -11998,7 +11998,11 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
   -- range get probed the same tick it crosses (capture_route_stale(nil) is true,
   -- so the probe runs immediately instead of honouring a cached refusal).
   local gate_dist = U.mdist(tmx, tmy, pill.mx, pill.my)
-  if gate_dist > (C.CAPTURE_ROUTE_MAX_TILES or 10) then
+  -- CAPTURE_ROUTE_LONG_PRICE (Andrew, Dec 10, g066 capture #11): a pill past
+  -- the range is probed too, the same way. Its verdict is "long" and only a
+  -- COMPLETE direct run can keep the direct cost (M.capture_route_long_refuse).
+  local long = gate_dist > (C.CAPTURE_ROUTE_MAX_TILES or 10)
+  if long and not C.CAPTURE_ROUTE_LONG_PRICE then
     if state.capture_route[key] then
       print2(string.format("CAPTURE_ROUTE t=%d pill#%s NOT PROBED — %d tiles away (> %d), dropping stale verdict",
         now, tostring(pid), gate_dist, C.CAPTURE_ROUTE_MAX_TILES or 10))
@@ -12052,6 +12056,7 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
 
   local killed, damage = false, 0
   local exit_n, exit_dmg, exit_ticks = 0, 0, 0
+  local truncated, shots = false, nil
   if C.WSIM_ENABLED and path and #path >= 2 then
     -- WSIM_CAPTURE_EXIT_MAX: the sim drives on to the pill square (the A*
     -- goes to the square next to it) and then the exit leg, the same
@@ -12067,6 +12072,8 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
     local r = wsim.run(C.WSIM_MAX_TICKS)
     killed = r.killed and true or false
     damage = r.damage or 0
+    truncated = r.truncated and true or false
+    if long then shots = M.capture_route_shots(r.pills) end
     if exit_n > 0 then
       exit_dmg = r.exit_damage or 0
       exit_ticks = r.exit_ticks or 0
@@ -12084,6 +12091,20 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
   local _strict = state.loaded_no_lgm and C.CAPTURE_NO_LGM_ROUTE_STRICT or false
   local _refuse = _strict and (killed or damage > 0) or killed
   ent.strict = _strict or nil
+  local _lwhy
+  if long then
+    -- A long route: the sim and the traced path must both reach the pill,
+    -- or the direct verdict is not proven and the danger A* prices it.
+    local _partial = not M.capture_route_reaches(path, dx, dy)
+    local _ref2
+    _ref2, _lwhy = M.capture_route_long_refuse(killed, truncated, _partial, _refuse)
+    _refuse = _ref2
+    ent.long = gate_dist
+    ent.trunc = truncated or nil
+    ent.partial = _partial or nil
+    ent.near = M.capture_route_pills_near(world, path, pid)
+    ent.shots = shots
+  end
   if _refuse then
     -- Lethal direct run: hand the decision to the danger-weighted A* next tick.
     ent.mode = "pending_danger"
@@ -12100,8 +12121,61 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
     print2(string.format("CAPTURE_ROUTE_EXIT t=%d pill#%s onto=(%d,%d) exit=%dsq/%dt/%ddmg",
       now, tostring(pid), pill.mx, pill.my, exit_n, exit_ticks, exit_dmg))
   end
+  if long then
+    print2(string.format("CAPTURE_ROUTE_LONG t=%d pill#%s tiles=%d path=%d trunc=%s partial=%s near=%d shots=[%s] why=%s -> %s",
+      now, tostring(pid), gate_dist, ent.npath, tostring(truncated), tostring(ent.partial or false),
+      ent.near, ent.shots or "", _lwhy, ent.mode))
+  end
 end
-M._capture_route_probe = capture_route_probe   -- test hook (test_bench_row_override)
+M._capture_route_probe = capture_route_probe
+
+-- Long-route helpers (CAPTURE_ROUTE_LONG_PRICE). On M: goals.lua is at the
+-- top-level local cap.
+-- True when the traced path ends on the A* destination (dx,dy). The trace
+-- hands back a capped waypoint count, so a long route can stop short.
+function M.capture_route_reaches(path, dx, dy)
+  if not path or #path < 2 then return false end
+  return path[#path - 1] == dx and path[#path] == dy
+end
+
+-- The refusal rule for a long route. killed or refuse (the short-route rule)
+-- refuse as before. A sim that ran out of ticks, or a path that stops short,
+-- did not drive the whole route: wsim calls that UNKNOWN, not safe, so the
+-- danger A* prices it. Returns refuse, why.
+function M.capture_route_long_refuse(killed, truncated, partial, refuse)
+  if refuse then return true, killed and "killed" or "damage" end
+  if truncated then return true, "sim_truncated" end
+  if partial then return true, "path_short" end
+  return false, "complete"
+end
+
+-- Live enemy pills within PILL_FIRE_RANGE (Euclidean, tiles) of any square
+-- of the path, the target pill left out.
+function M.capture_route_pills_near(world, path, pid)
+  local pills = world and world.pills
+  if not pills or not path then return 0 end
+  local r2 = (C.PILL_FIRE_RANGE or 8) ^ 2
+  local n = 0
+  for id, p in pairs(pills) do
+    if id ~= pid and p.owner == "hostile" and (p.health or 0) > 0 and not p.in_tank then
+      for i = 1, #path - 1, 2 do
+        local ddx, ddy = path[i] - p.mx, path[i + 1] - p.my
+        if ddx * ddx + ddy * ddy <= r2 then n = n + 1; break end
+      end
+    end
+  end
+  return n
+end
+
+-- "id:shots,..." for the sim's pills that fired, or nil.
+function M.capture_route_shots(pills)
+  if not pills then return nil end
+  local t = {}
+  for _, ps in ipairs(pills) do
+    if (ps.shots or 0) > 0 then t[#t + 1] = string.format("%d:%d", ps.id, ps.shots) end
+  end
+  return #t > 0 and table.concat(t, ",") or nil
+end   -- test hook (test_bench_row_override)
 
 -- Public: the probe's LETHAL verdict for the fresh-kill claim (Override 3b,
 -- KILL_PICKUP_LETHAL_EXIT). Returns the capture_route entry when the probe's
@@ -12487,7 +12561,7 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
     dist_raw     = _rent.cost
     dist_method  = (_rent.mode == "direct") and "astar_direct" or "astar_danger"
     _route_dmg   = _rent.damage or 0
-  elseif our_dist > (C.CAPTURE_ROUTE_MAX_TILES or 10) then
+  elseif our_dist > (C.CAPTURE_ROUTE_MAX_TILES or 10) and not C.CAPTURE_ROUTE_LONG_PRICE then
     _route_far = our_dist
   end
   local dist_score = (dist_raw ^ 1.5) * C.CAPTURE_PILL_DIST_SCALE
@@ -12594,6 +12668,16 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
       tostring(_lgm_mult), tostring(_lgm_mult_src), tostring(_free_mult),
       tostring(not _cl_off), tostring(C.CAPTURE_NO_LGM_ROUTE_STRICT and true or false),
       c, danger_val, free_bonus, _cl_n, _cl_div, _cl_guard_m))
+  end
+  -- CAPTURE_ROUTE_LONG_PRICE: the terms of a long-route price, once per
+  -- verdict (the entry's probe tick and mode).
+  if _rent and _rent.long and _rent._plog ~= tostring(_rent.tick) .. tostring(_rent.mode) then
+    _rent._plog = tostring(_rent.tick) .. tostring(_rent.mode)
+    print2(string.format(
+      "CAPTURE_PRICE t=%d pill@(%d,%d) tiles=%d route=%s dist_raw=%.1f(%s) dist=%.1f danger=%.1f(x%.2f) intercept=%.1f free=%.1f route_dmg=%d near=%d total=%.1f",
+      state.tick or 0, obj.mx or -1, obj.my or -1, _rent.long, tostring(_rent.mode), dist_raw,
+      tostring(dist_method), dist_score, danger_val * C.CAPTURE_PILL_DANGER_SCALE * _lgm_mult, _lgm_mult,
+      intercept, free_bonus, _route_dmg, _rent.near or -1, c))
   end
   return c, dist_raw, dist_score, danger_val, intercept, _lgm_mult, dist_method, free_bonus, _route_dmg, _route_far,
          _cl_n, _cl_div, _cl_guard_n, _cl_guard_m, _cl_ids,
