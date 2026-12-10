@@ -150,6 +150,21 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
     end
   end
 
+  -- C.WSIM_PLACE_SEND_POINT (g066 bot1 t=42797): a drop square a hostile
+  -- pill covers is never driven onto. builder.set_mode sends the builder from
+  -- PLACE_COVERAGE_SEND_DIST, or from the first covered square, so the path
+  -- ends there and the dwell below is served there (cworldsim.place_send_path).
+  -- Not a focused spike row: wsim_goal already ends it at the stand place.
+  local send_i = nil
+  if goal.kind == "place_pill_strategic" and C.WSIM_PLACE_SEND_POINT
+     and not goal._focus_spike and (threat.coverage_at(gmx, gmy) or 0) > 0 then
+    path, send_i = wsim.place_send_path(path, tmx, tmy, gmx, gmy,
+      function(x, y) return (threat.coverage_at(x, y) or 0) > 0 end, U.leash_dist,
+      C.PLACE_COVERAGE_DRIVE_CLOSER and (C.PLACE_COVERAGE_SEND_DIST or 5)
+        or C.PLACE_DISPATCH_MAX_DIST,
+      C.PLACE_DISPATCH_MAX_DIST)
+  end
+
   -- Don't set attack_target — wsim evaluates travel survivability only,
   -- not prolonged combat. Setting it makes the bot shoot at the pill
   -- during travel, angering it and unrealistically accelerating fire rate.
@@ -232,6 +247,12 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
     sim_desc = sim_desc .. string.format(" dwell:%dt/%ddmg",
       dwell, r.dwell_damage or 0)
   end
+  if send_i then
+    -- C.WSIM_PLACE_SEND_POINT: where the path ended (the send point).
+    local np = __idiv(#path, 2)
+    sim_desc = sim_desc .. string.format(" send@(%d,%d)%s",
+      path[2 * np - 1], path[2 * np], send_i == 0 and "here" or "")
+  end
   if r.truncated then
     -- Ran out of sim ticks instead of reaching a natural end, so the damage
     -- number above only covers a PREFIX of the trip. Price the unknown as a
@@ -287,10 +308,21 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
     exit_squares = exit_n > 0 and exit_n or nil,
     exit_damage = exit_n > 0 and exit_dmg or nil,
     exit_ticks = exit_n > 0 and (r.exit_ticks or 0) or nil,
+    send_point = send_i,
   })
+  -- C.WSIM_PLACE_SEND_POINT: one line per covered place sim (debug only).
+  if BRAIN_DEBUG_MODE and goal.kind == "place_pill_strategic" and not goal._focus_spike
+     and (threat.coverage_at(gmx, gmy) or 0) > 0 then
+    local np = __idiv(#path, 2)
+    print2(string.format("WSIM_PLACE_COVERED t=%d drop=(%d,%d) end=(%s,%s) send=%s dmg=%d dwell=%d killed=%s",
+      _G._BRAIN_TICK or 0, gmx, gmy, tostring(path[2 * np - 1]), tostring(path[2 * np]),
+      send_i and (send_i == 0 and "here" or tostring(send_i)) or "off",
+      r.damage or 0, dwell or 0, tostring(r.killed)))
+  end
 
   return extra_cost, r.killed, sim_desc, path, r
 end
+M._wsim_evaluate_goal = wsim_evaluate_goal   -- unit tests (test_wsim_place_send_point.lua)
 
 -- Helper: find the cheapest-to-reach object matching a filter.
 -- Uses smart_cost (dijkstra fast-path with cost_to fallback).
@@ -24356,6 +24388,12 @@ M._pick_goal_inner = function(state, world, info, quiet)
     player_names = info.player_names,
     armour = info.armour, shells = info.shells,
   }
+  -- TEST_FORCE_GOAL (test only, test_force_goal.lua): a scenario's order
+  -- pins this bot to one goal. "" in every preset = never taken.
+  if C.TEST_FORCE_GOAL ~= "" then
+    local fg = require("test_force_goal").pick(state, world, info, quiet)
+    if fg then return fg end
+  end
   -- PING SUICIDE RUN (orders.lua). A human's bot-command + attack ping pair
   -- sent this tank at one pill until it or the pill dies. Nothing else is
   -- scored: no refuel, no flee, no shell or armour gate. The run's own end

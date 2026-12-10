@@ -2052,6 +2052,25 @@ M.BUILDER_TRIP_ALL_ENEMIES = true      -- Andrew 2026-12-08
 -- a dead pill, walls, farming or placements. Under BUILDER_TRIP_LIMIT (no
 -- knob of its own). Log: bonus= on the BUILDER_TRIP_LIMIT line.
 M.BUILDER_TRIP_REPAIR_BONUS_TILES = 3  -- Andrew 2026-12-08
+-- BUILDER_TRIP_RACE (Andrew, 2026-12-10, HELM): replaces the d_min / d_eff
+-- formula above (and the repair bonus) under BUILDER_TRIP_LIMIT; the 6-tile
+-- keep-out and the 11-tile leash stay. The builder's trip (walk out at the
+-- engine man speeds, lgm_build_ticks on the target, walk back) is raced
+-- against each visible enemy tank driving its A* path to the target at the
+-- engine tank speeds. A trip tile is danger when, at the builder's tick
+-- there, the enemy is within BUILDER_TRIP_GUN_TILES with a clear shot
+-- (steering.shot_path_clear). danger = danger tiles / trip tiles, worst
+-- enemy; send when danger <= MAX_DANGER. Push-back: our shells in flight
+-- (our / allied tanks', our / allied pills') passing within PUSH_NEAR_TILES
+-- of an enemy tank's centre push it along their averaged direction by
+-- min(PUSH_MAX, PUSH_PER_SHELL x shells) tiles before its A*. Case g066
+-- (20261210_051927_4_helm100d_g066) bot1 t=42891, pill #13 top-up refused.
+-- Module builder_keepout.lua. Log: BUILDER_TRIP_RACE. KEEL / MAST: false.
+M.BUILDER_TRIP_RACE = true                -- Andrew 2026-12-10
+M.BUILDER_TRIP_RACE_MAX_DANGER = 0.50     -- Andrew 2026-12-10: knob, may be tuned
+M.BUILDER_TRIP_PUSH_NEAR_TILES = 1        -- Andrew 2026-12-10: shell path within this of the enemy's centre
+M.BUILDER_TRIP_PUSH_MAX = 2               -- Andrew 2026-12-10: tiles (4+ shells)
+M.BUILDER_TRIP_PUSH_PER_SHELL = 0.5       -- Andrew 2026-12-10: tiles per shell
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -5766,6 +5785,13 @@ M.TEST_KEY_DELAY_THINKS   = 0
 -- chat which code pressed fire (lgm_aim.note_shot_source). Only the
 -- lgm_kill_lag arenas turn it on (cfg token). Off = no message.
 M.TEST_SHOT_SOURCE_SAY    = false
+-- TEST_FORCE_GOAL (test only, 2026-12-10): pins this bot to one goal for a
+-- scenario. "attack_pill:<mx>:<my>" = attack that pill (capture it when it
+-- dies) and let nothing else replace the goal: not refuel, flee, stuck or
+-- an attack abort (test_force_goal.lua). Set per bot with the init token
+-- cfg=TEST_FORCE_GOAL=attack_pill:122:131 (':' not ',' --
+-- the token parser splits on ',').  "" = off, in every preset.
+M.TEST_FORCE_GOAL         = ""
 -- ── LGM destination aim (2026-09-25) ──────────────────────────────────────
 -- An enemy builder walks a straight line from where his tank stood to the
 -- CENTRE of the tile he was sent to (lgm.c lgmNewPrimaryRequest sets destX/Y
@@ -7920,6 +7946,22 @@ M.PLACE_REFUSE_GIVEUP_TICKS = 100  -- ~2s of CONSECUTIVE gate refusals of one
 M.PLACE_GIVEUP_BLOCK_TICKS  = 600  -- 12s the abandoned tile stays blocked.
                                    -- lgm_can_reach measures from the tank's
                                    -- CURRENT position, so unreachable is not a
+-- WSIM_PLACE_SEND_POINT (Andrew, 2026-12-10; debug session
+-- 20261210_051927_4_helm100d_g066 bot1 t=42707-42847): the world sim of a
+-- place_pill_strategic row drove the tank ONTO the drop square (124,132),
+-- 3 tiles from enemy pill #10, and parked it there for the dwell. It said
+-- KILL (+100,000) and the support pill for our pill #13 lost every replan.
+-- The real dispatch (builder.set_mode) never drives onto a covered square.
+-- With this on, when the drop square is covered by a hostile pill (the
+-- "coverage" test of builder.dispatch_trigger), the sim path ends at the
+-- builder's send point: the first square (the tank's own square first) whose
+-- leash distance to the drop square is <= PLACE_COVERAGE_SEND_DIST, or that
+-- a hostile pill covers too, within PLACE_DISPATCH_MAX_DIST. The dwell (the
+-- builder's walk out, the build and the walk back) is then served there.
+-- PLACE_COVERAGE_DRIVE_CLOSER off: the send point is the first square within
+-- PLACE_DISPATCH_MAX_DIST, as that dispatch sends. No new number.
+-- false = the sim drives onto the drop square. KEEL / MAST: false.
+M.WSIM_PLACE_SEND_POINT = true                 -- Andrew, 2026-12-10
                                    -- property of the tile -- from six tiles east
                                    -- the answer may flip. Hence a timed block.
 -- PLACE_UNREACH_DRIVE_UP (bug fix 2026-12-05, 20261205_131558 bcb bot1
@@ -10970,6 +11012,8 @@ M.PRESETS = {
     -- snapshot or restore.
     SQUAD_KILL_RECOVER            = false,
     -- 2026-09-24: blitz spots (soldier pick + replan, commander arbiter, GO
+    --   2026-12-10: place row wsim ends at the builder send point. KEEL: drove onto the spot.
+    WSIM_PLACE_SEND_POINT         = false,
     -- gate) must keep a tapering distance (0.5 * d / L) from walls, pills and
     -- bases on the shot line. KEEL had no margin: shell test only.
     BLITZ_SPOT_LOS_MARGIN         = 0,
@@ -11575,6 +11619,8 @@ M.PRESETS = {
     BUILDER_TRIP_LIMIT = false,
     -- 2026-12-08 (Andrew): the trip limit used only the enemy nearest the walk.
     BUILDER_TRIP_ALL_ENEMIES = false,
+    -- 2026-12-10 (Andrew): the trip limit was the d_min / d_eff formula, no enemy race.
+    BUILDER_TRIP_RACE = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-08: the tree reserve could refuse a pill rebuild / top-up row.
@@ -12386,6 +12432,7 @@ M.PRESETS.mast = {
   LGM_BLAST_SHAPE                   = 0,      -- 2.2.1 had no blast shape rule (#691)
   PP_FRONT_C                        = false,  -- 2.2.1 ran the front tests in Lua
   RESCUE_WAIT_NEAR_CAPTURE_TILES    = 0,      -- 2.2.1: a near capture never held off the builder rescue
+  WSIM_PLACE_SEND_POINT             = false,  -- 2026-12-10: 2.2.1's place wsim drove onto the drop square
   HAUL_ONE_PILL_BRAVE               = false,  -- 2.2.1: 1 pill aboard hauled on any pill stamp
   HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
@@ -12404,6 +12451,7 @@ M.PRESETS.mast = {
   BUILDER_ENEMY_TANK_KEEPOUT        = false,  -- 2.2.1 sent the builder with an enemy tank by his target
   BUILDER_TRIP_LIMIT                = false,  -- 2026-12-07 Andrew: 2.2.1 had no trip limit near an enemy tank
   BUILDER_TRIP_ALL_ENEMIES          = false,  -- 2026-12-08 Andrew: the trip limit used only the enemy nearest the walk
+  BUILDER_TRIP_RACE                 = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait

@@ -306,15 +306,344 @@ local function trip_eval(list, pills, tx, ty, dx, dy)
   return L > L_max, L, d_min, n, d_eff, L_max, best
 end
 
+-- ── C.BUILDER_TRIP_RACE (Andrew, 2026-12-10) ─────────────────────────────
+-- Replaces the d_min / d_eff formula above (and its repair bonus) when on;
+-- the keep-out (M.check) and the leash stay. Case: debug session
+-- 20261210_051927_4_helm100d_g066 bot1 t=42891: the top-up of our pill #13
+-- was refused (L 10.6 > L_max 5.2) with enemy p2 by the pill: the straight-
+-- line formula ignores walls and the enemy's travel time.
+--
+--   * Builder timeline: he walks the straight line from our tank to the
+--     target square's centre (the engine's man does not pathfind), each step
+--     at the man speed of the square he is on (C.MAN_SPEED, the engine's
+--     mapGetManSpeed table: grass / road 16 wu/tick, forest 8, swamp /
+--     crater / rubble 4; a 0 square = MAN_SPEED_BLESSED), builds for
+--     rules.lgm_build_ticks (C.LGM_BUILD_TIME), and walks the same way back
+--     to our tank (assumed to wait where it is). Trip tiles = each square of
+--     the walk out, the target square once (tested at the END of the build),
+--     each square of the walk back; tick = when he steps onto it.
+--   * Each visible enemy: A* (cpf_cost_to, the brain's pathfinder with the
+--     engine terrain costs; the binding's own node budget; 0 shells so a
+--     wall is not a door) from its square to the target square, traced with
+--     cpf_trace_last_search. It drives along that path at C.MAP_SPEED
+--     (the rules' tank speeds) for the builder's ticks, and stops at the
+--     path's end or on a square it cannot drive (speed 0). No path to the
+--     target (a pill's square): to the target's neighbour toward the enemy.
+--     No path at all: it stays put.
+--   * A trip tile is a danger tile when, at the builder's tick there, the
+--     enemy is within C.BUILDER_TRIP_GUN_TILES (7) of the tile's centre and
+--     steering.shot_path_clear says its shell reaches the tile (walls, live
+--     pills and bases block, as for our own shots).
+--   * danger = danger tiles / trip tiles, the worst enemy. Send when
+--     danger <= C.BUILDER_TRIP_RACE_MAX_DANGER.
+--   * Push-back: each of our shells in flight (labelled FRIENDLY: ours or an
+--     ally's tank; or NEUTRAL with a friendly / allied pill as its nearest
+--     muzzle on the back-ray, as perception.shell_source_class finds it)
+--     whose forward path passes within BUILDER_TRIP_PUSH_NEAR_TILES of an
+--     enemy tank's centre pushes that enemy along the averaged shell
+--     direction by min(PUSH_MAX, PUSH_PER_SHELL x shells) tiles. Its A*
+--     starts from the pushed spot; a spot it cannot drive on is moved back
+--     toward the tank PUSH_PER_SHELL at a time.
+-- Cache: per tick, the pushes once and one result per (target, our square).
+-- Log: BUILDER_TRIP_RACE t= job= dest=(x,y) danger= (nd/nt) max= enemy=pN
+--   push= us= -> refuse|ok   (ok only under BRAIN_DEBUG_MODE). Pool row
+--   reject: trip_race(...).
+local race = {}
+M._race = race
+
+-- Overridable in unit tests (C bindings).
+race.shot_clear = function(world, ox, oy, tx, ty)
+  local S = require("steering")
+  return S.shot_path_clear({ objects = {} }, world, tx, ty,
+                           bit.rshift(tx, 8), bit.rshift(ty, 8), 0, ox, oy)
+end
+
+local function ttype(mx, my)
+  if mx < 0 or mx > 255 or my < 0 or my > 255 then return nil end
+  return bit.band(get_terrain(mx, my), 0x0F)
+end
+
+local function man_speed(mx, my)
+  local tt = ttype(mx, my)
+  local s = tt and C.MAN_SPEED and C.MAN_SPEED[tt]
+  if not s or s <= 0 then return C.MAN_SPEED_BLESSED or 16 end
+  return s
+end
+
+-- An ENEMY tank's top speed: C.MAP_SPEED, the rules only (live_physics
+-- scales it; we cannot see the enemy's own speed modifier). Not
+-- C.TERRAIN_SPEED, which is our own tank's speed x our own modifier.
+local function tank_speed(mx, my)
+  local tt = ttype(mx, my)
+  local ts = C.MAP_SPEED or C.TERRAIN_SPEED
+  return (tt and ts and ts[tt]) or 0
+end
+
+-- The man's straight walk (x0, y0) -> (x1, y1) (tiles, floats) from tick t0:
+-- appends { mx, my, t } for each square he steps onto (the first square
+-- included) to out. Returns the arrival tick.
+local function walk(out, x0, y0, x1, y1, t0)
+  local dx, dy = x1 - x0, y1 - y0
+  local len = math.sqrt(dx * dx + dy * dy)
+  local x, y, t = x0, y0, t0
+  local cmx, cmy = math.floor(x), math.floor(y)
+  out[#out + 1] = { cmx, cmy, t }
+  if len <= 0 then return t end
+  local ux, uy = dx / len, dy / len
+  local left = len
+  while left > 0 do
+    local step = man_speed(cmx, cmy) / 256
+    if step > left then
+      t = t + left / step
+      step = left
+    else
+      t = t + 1
+    end
+    x, y = x + ux * step, y + uy * step
+    left = left - step
+    local nmx, nmy = math.floor(x), math.floor(y)
+    if nmx ~= cmx or nmy ~= cmy then
+      cmx, cmy = nmx, nmy
+      out[#out + 1] = { cmx, cmy, t }
+    end
+  end
+  return t
+end
+
+-- The trip tiles { {mx, my, tick}, ... } for a send from (sx, sy) (tiles,
+-- floats: our tank) to square (mx, my). The target square appears once, at
+-- the end of the build.
+function race.timeline(info, sx, sy, mx, my)
+  local tx, ty = mx + 0.5, my + 0.5
+  local out = {}
+  local t_arr = walk(out, sx, sy, tx, ty, 0)
+  -- The walk out's last entry is the target square (unless he starts on it).
+  local last = out[#out]
+  if last[1] == mx and last[2] == my then out[#out] = nil end
+  local rules = info and info.rules
+  local dwell = (rules and rules.lgm_build_ticks) or C.LGM_BUILD_TIME or 20
+  local t_done = t_arr + dwell
+  out[#out + 1] = { mx, my, t_done }
+  local back = {}
+  walk(back, tx, ty, sx, sy, t_done)
+  for i = 2, #back do out[#out + 1] = back[i] end   -- back[1] = the target
+  return out
+end
+
+-- The enemy's drive as a list of nodes { x, y, t } (tiles, square centres
+-- after the start; t = arrival tick), from (ex, ey) along the A* path to
+-- square (mx, my). Stops on a square it cannot drive. A target the A*
+-- cannot end on (a pill's square, a wall) is not reached: then the drive
+-- ends on the target's neighbour toward the enemy (diagonal first, then
+-- the two straight ones), so at most 4 A* per enemy.
+local function sgn(v) return v > 0 and 1 or (v < 0 and -1 or 0) end
+function race.enemy_drive(ex, ey, mx, my)
+  local nodes = { { ex, ey, 0 } }
+  local smx, smy = math.floor(ex), math.floor(ey)
+  if smx == mx and smy == my then return nodes end
+  local path
+  if type(cpf_cost_to) == "function" then
+    local sx, sy = sgn(smx - mx), sgn(smy - my)
+    local goals = { { mx, my }, { mx + sx, my + sy }, { mx + sx, my }, { mx, my + sy } }
+    for gi = 1, #goals do
+      local gx, gy = goals[gi][1], goals[gi][2]
+      local dup = gi > 1 and ((gx == mx and gy == my)
+                              or (gi > 2 and gx == goals[2][1] and gy == goals[2][2])
+                              or tank_speed(gx, gy) <= 0)
+      if not dup then
+        if gx == smx and gy == smy then return nodes end
+        local cost = cpf_cost_to(smx, smy, gx, gy, 0, 0, 0, 0, C.TANK_FULL_ARMOUR or 40, nil, 1)
+        if cost and cost < 1e29 then path = cpf_trace_last_search(gx, gy); break end
+      end
+    end
+  end
+  if not path or #path < 4 then return nodes end
+  local x, y, t = ex, ey, 0
+  local cmx, cmy = smx, smy
+  for i = 3, #path, 2 do
+    local spd = tank_speed(cmx, cmy)
+    if spd <= 0 then break end
+    local nx, ny = path[i] + 0.5, path[i + 1] + 0.5
+    if tank_speed(path[i], path[i + 1]) <= 0 then break end
+    local ddx, ddy = nx - x, ny - y
+    t = t + math.sqrt(ddx * ddx + ddy * ddy) * 256 / spd
+    x, y, cmx, cmy = nx, ny, path[i], path[i + 1]
+    nodes[#nodes + 1] = { x, y, t }
+  end
+  return nodes
+end
+
+-- The enemy's place at tick t on its drive.
+local function drive_at(nodes, t)
+  local n = #nodes
+  if t <= 0 or n == 1 then return nodes[1][1], nodes[1][2] end
+  for i = 2, n do
+    local b = nodes[i]
+    if t <= b[3] then
+      local a = nodes[i - 1]
+      local f = (b[3] > a[3]) and (t - a[3]) / (b[3] - a[3]) or 1
+      return a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f
+    end
+  end
+  return nodes[n][1], nodes[n][2]
+end
+race.drive_at = drive_at
+
+-- Our shells in flight this tick as { x, y, ux, uy } (wu, unit direction).
+-- FRIENDLY-labelled shells, and NEUTRAL-labelled ones whose nearest muzzle
+-- on the back-ray is a live friendly / allied pill (the engine labels every
+-- pill's shell NEUTRAL; geometry as perception.shell_source_class).
+function race.our_shells(world, info)
+  local list = {}
+  local OS = _G.OBJECT_SHOT or 1
+  local maxr = (C.SHELL_MAX_STEPS or 64) * (C.SHELL_SPEED or 32)
+  local slop = C.PILL_SRC_ORIGIN_SLOP_WU or 384
+  local slop2 = slop * slop
+  local U = require("util")
+  for _, ob in ipairs(info and info.objects or {}) do
+    if ob.type == OS and (ob.info == 0 or ob.info == 2) then
+      local ux = U.bsin(ob.direction or 0) / 128
+      local uy = -U.bcos(ob.direction or 0) / 128
+      local ours = ob.info == 0
+      if not ours then
+        -- The muzzle is the live pill closest to the back-ray (smallest
+        -- miss), then the nearer one, then the lower id. Not perception's
+        -- nearest-first: two pills side by side (g066 #13 and #10) can be the
+        -- same distance back, and the one on the line fired.
+        local best_m, best_t, best_id, best_owner
+        for pid, p in pairs(world and world.pills or {}) do
+          if (p.health or 0) > 0 and not p.in_tank and p.mx and p.my then
+            local dx = p.mx * 256 + 128 - ob.x
+            local dy = p.my * 256 + 128 - ob.y
+            local t = -(dx * ux + dy * uy)
+            if t >= 0 and t <= maxr then
+              local px, py = dx + t * ux, dy + t * uy
+              local m = px * px + py * py
+              if m <= slop2
+                 and (not best_m or m < best_m
+                      or (m == best_m and (t < best_t or (t == best_t and pid < best_id)))) then
+                best_m, best_t, best_id, best_owner = m, t, pid, p.owner
+              end
+            end
+          end
+        end
+        ours = best_owner == "friendly" or best_owner == "allied"
+      end
+      if ours then list[#list + 1] = { ob.x, ob.y, ux, uy } end
+    end
+  end
+  return list
+end
+
+-- The push for enemy e (list entry): pushed spot (tiles), push length, shell
+-- count.
+function race.push(e, shells)
+  local near = (C.BUILDER_TRIP_PUSH_NEAR_TILES or 1) * 256
+  local near2 = near * near
+  local maxr = (C.SHELL_MAX_STEPS or 64) * (C.SHELL_SPEED or 32)
+  local ewx, ewy = e.wx * 256, e.wy * 256
+  local n, sx, sy = 0, 0, 0
+  for i = 1, #shells do
+    local s = shells[i]
+    local dx, dy = ewx - s[1], ewy - s[2]
+    local t = dx * s[3] + dy * s[4]               -- ahead of the shell
+    if t >= 0 and t <= maxr then
+      local px, py = dx - t * s[3], dy - t * s[4]
+      if px * px + py * py <= near2 then
+        n = n + 1
+        sx, sy = sx + s[3], sy + s[4]
+      end
+    end
+  end
+  if n == 0 then return e.wx, e.wy, 0, 0 end
+  local m = math.sqrt(sx * sx + sy * sy)
+  if m < 1e-9 then return e.wx, e.wy, 0, n end
+  local per = C.BUILDER_TRIP_PUSH_PER_SHELL or 0.5
+  local dist = math.min(C.BUILDER_TRIP_PUSH_MAX or 2, per * n)
+  local ux, uy = sx / m, sy / m
+  -- A spot it cannot drive on: back toward the tank, PUSH_PER_SHELL a time.
+  local d = dist
+  while d > 0 do
+    local x, y = e.wx + ux * d, e.wy + uy * d
+    if tank_speed(math.floor(x), math.floor(y)) > 0 then return x, y, d, n end
+    d = d - per
+    if d < 1e-9 then break end
+  end
+  return e.wx, e.wy, 0, n
+end
+
+-- The race for a send from our tank to (mx, my). Returns { refuse, danger,
+-- nd, nt, e, push, shells, us } for the worst enemy, or nil (no enemy).
+function race.eval(state, world, info, list, mx, my)
+  local t0 = _G.clock_us and _G.clock_us()
+  world = world or {}
+  local sx, sy = info.tankx / 256, info.tanky / 256
+  local tiles = race.timeline(info, sx, sy, mx, my)
+  local nt = #tiles
+  local shells = race.our_shells(world, info)
+  local gun = C.BUILDER_TRIP_GUN_TILES or 7
+  local gun2 = gun * gun
+  local best
+  for i = 1, #list do
+    local e = list[i]
+    local px, py, pushd, pn = race.push(e, shells)
+    local nodes = race.enemy_drive(px, py, mx, my)
+    local nd = 0
+    for k = 1, nt do
+      local tl = tiles[k]
+      local bx, by = tl[1] + 0.5, tl[2] + 0.5
+      local ex, ey = drive_at(nodes, tl[3])
+      local dx, dy = bx - ex, by - ey
+      if dx * dx + dy * dy <= gun2
+         and race.shot_clear(world, math.floor(ex * 256), math.floor(ey * 256),
+                             tl[1] * 256 + 128, tl[2] * 256 + 128) then
+        nd = nd + 1
+      end
+    end
+    local danger = nt > 0 and nd / nt or 0
+    if not best or danger > best.danger then
+      best = { danger = danger, nd = nd, nt = nt, e = e, push = pushd, shells = pn }
+    end
+  end
+  if not best then return nil end
+  best.refuse = best.danger > (C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5)
+  best.us = t0 and (_G.clock_us() - t0) or nil
+  return best
+end
+
+-- M.trip's race branch, cached per tick and (target, our square).
+local function trip_race(state, info, list, mx, my)
+  local now = state and state.tick or 0
+  local memo = state and state._btr_memo
+  if not (memo and memo.tick == now and memo.info == info) then
+    memo = { tick = now, info = info }
+    if state then state._btr_memo = memo end
+  end
+  local key = (my * 256 + mx) * 65536
+              + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
+  local r = memo[key]
+  if r == nil then
+    local res = race.eval(state, state and state.world, info, list, mx, my)
+    r = res and { trip = true, race = true, refuse = res.refuse, danger = res.danger,
+                  nd = res.nd, nt = res.nt, e = res.e, push = res.push,
+                  shells = res.shells, us = res.us } or false
+    memo[key] = r
+  end
+  return r or nil
+end
+
 -- The trip test for a send to square (mx, my). nil = knob off, no tank
 -- position or no enemy seen; else { trip = true, refuse, L, d_min, n,
 -- d_eff, L_max, e, bonus }. bonus (tiles, optional) is added to L_max (the
--- repair bonus; see M.job_bonus).
+-- repair bonus; see M.job_bonus). C.BUILDER_TRIP_RACE: { trip = true,
+-- race = true, refuse, danger, nd, nt, e, push, shells, us } instead (no
+-- bonus).
 function M.trip(state, info, mx, my, bonus)
   if not C.BUILDER_TRIP_LIMIT or not mx or not my then return nil end
   if not (info and info.tankx and info.tanky) then return nil end
   local list = M.enemies(state, info)
   if not list then return nil end
+  if C.BUILDER_TRIP_RACE then return trip_race(state, info, list, mx, my) end
   local refuse, L, d_min, n, d_eff, L_max, e =
     trip_eval(list, cover_pills(state), info.tankx / 256, info.tanky / 256, mx + 0.5, my + 0.5)
   if not e then return nil end
@@ -343,6 +672,15 @@ function M.trip_log(state, now, job, mx, my, th, extra, key_ov)
   local site = tostring(job)
   local sub = key_ov and "*" or (my * 256 + mx)
   if not edge(state, "_btl_log", site, sub, key, now) then return end
+  if th.race then
+    print2(string.format(
+      "BUILDER_TRIP_RACE t=%d job=%s dest=(%d,%d) danger=%.2f (%d/%d) max=%.2f enemy=p%s push=%.1f shells=%d%s -> %s%s",
+      now or 0, site, mx, my, th.danger, th.nd, th.nt, C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5,
+      tostring(th.e.pn), th.push or 0, th.shells or 0,
+      th.us and string.format(" us=%d", math.floor(th.us + 0.5)) or "",
+      verdict, extra and (" " .. extra) or ""))
+    return
+  end
   print2(string.format(
     "BUILDER_TRIP_LIMIT t=%d job=%s dest=(%d,%d) L=%.1f d_min=%.1f n=%d d_eff=%.1f L_max=%.1f%s enemy=p%s -> %s%s",
     now or 0, site, mx, my, th.L, th.d_min, th.n, th.d_eff, th.L_max,
@@ -391,6 +729,13 @@ end
 function M.pool_deny(state, info, now, row)
   local no, hit = M.deny(state, info, now, "pool:" .. tostring(row.type), row.mx, row.my)
   if not no then return false end
+  if hit.race then
+    row.reject = string.format("trip_race(p%s danger=%.2f %d/%d max=%.2f push=%.1f)",
+                               tostring(hit.e.pn), hit.danger, hit.nd, hit.nt,
+                               C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5, hit.push or 0)
+    row.reject_key = "trip_race:p" .. tostring(hit.e.pn)
+    return true
+  end
   if hit.trip then
     row.reject = string.format("trip_limit(p%s L=%.1f L_max=%.1f d_min=%.1f n=%d%s)",
                                tostring(hit.e.pn), hit.L, hit.L_max, hit.d_min, hit.n,

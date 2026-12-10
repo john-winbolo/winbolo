@@ -8563,6 +8563,8 @@ function Brain.think(info)
   if state._suicide then ORD.suicide_lock(state, world, info, now) end
   ORD.human_shooting_charge(state, world, info, now)
   ORD.charge_now_check(state, world, info, now)
+  -- TEST_FORCE_GOAL (test only): put a replaced forced goal back.
+  if C.TEST_FORCE_GOAL ~= "" then require("test_force_goal").lock(state, world, info, now) end
   attack.update_attack_substate(state.goal, state, world, info)
   local t_as1 = BRAIN_PROFILE and clock_us() or 0
   if BRAIN_PROFILE then

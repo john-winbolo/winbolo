@@ -1,0 +1,558 @@
+-- =========================================================================
+-- test_builder_trip_race.lua -- standalone unit tests (Andrew, 2026-12-10)
+-- for C.BUILDER_TRIP_RACE (builder_keepout.lua: race.timeline,
+-- race.enemy_drive, race.our_shells, race.push, race.eval, M.trip, M.deny,
+-- M.pool_deny).
+--   0. knobs: on by default, off in KEEL and MAST; values; C_NAMES.
+--   1. the builder's timeline: 16 wu/tick on grass, 8 in forest, build
+--      tile once at the end of the build, walk back.
+--   2. enemy far: danger 0, send.
+--   3. enemy 8 tiles out in the open: danger 13/21, refused.
+--   4. the same with a wall line between: danger 0, send (old rule refuses).
+--   5. push-back: 1 shell = 0.5, 4+ shells = 2, averaged direction, a pushed
+--      spot on a wall moves back, a shell going away or wide does not push.
+--   6. our shells: FRIENDLY label, NEUTRAL from our pill; not a NEUTRAL from
+--      an enemy pill, not HOSTILE.
+--   7. push-back flips a refusal to a send.
+--   8. the worst enemy counts; the log line, the pool reject, ok lines only
+--      under BRAIN_DEBUG_MODE; the keep-out still wins first.
+--   9. cache: one A* per enemy per (tick, target).
+--  10. knob off: the old d_min / d_eff formula.
+--  11. g066 (debug session 20261210_051927_4_helm100d_g066) bot1 t=42891:
+--      the top-up of our pill #13 with p2 and p3 by it.
+--
+-- The C bindings are stubbed in Lua: get_terrain (a grid), cpf_cost_to /
+-- cpf_trace_last_search (an 8-way Dijkstra over squares a tank can drive,
+-- walls closed as with 0 shells) and cpf_simulate_shot (the squares along
+-- the line); steering.shot_path_clear itself is the real one.
+--
+-- Run from this directory with the LuaJIT built beside the game:
+--   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_trip_race.lua
+-- =========================================================================
+
+package.path = "./?.lua;" .. package.path
+
+local LOG = {}
+local function cap(...)
+  local t = {}
+  for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end
+  LOG[#LOG + 1] = table.concat(t, "")
+end
+package.loaded["print2"] = cap
+_G.print2 = cap
+_G.gh_threat = _G.gh_threat or setmetatable({}, { __index = function()
+  return function() return 0 end
+end })
+_G.clock_us = _G.clock_us or function() return os.clock() * 1e6 end
+_G.cpf_dijkstra_lookup_by_kind = function() return 10 end
+_G.cpf_dijkstra_trace_path_by_kind = function() return nil end
+_G.cpf_estimate_tank_travel_ticks = function() return 50 end
+_G.cpf_lgm_travel_ticks_map = function() return 10 end
+_G.KIND_NORMAL = 0
+_G.TERRAIN_MASK = _G.TERRAIN_MASK or 0x0F
+_G.OBJECT_TANK, _G.OBJECT_SHOT = _G.OBJECT_TANK or 0, _G.OBJECT_SHOT or 1
+_G.OBJECT_HOSTILE = _G.OBJECT_HOSTILE or 1
+
+-- ── the map stub ─────────────────────────────────────────────────────────
+local GRID = {}
+local GRID_DEFAULT = 7                       -- grass
+_G.get_terrain = function(mx, my)
+  return GRID[my * 256 + mx] or GRID_DEFAULT
+end
+local function clear_map() GRID = {}; GRID_DEFAULT = 7 end
+
+local C       = require("constants")
+local builder = require("builder")
+local BKO     = require("builder_keepout")
+local R       = BKO._race
+
+local function passable(x, y)
+  if x < 0 or x > 255 or y < 0 or y > 255 then return false end
+  local tt = bit.band(get_terrain(x, y), 0x0F)
+  return (C.TERRAIN_SPEED[tt] or 0) > 0
+end
+
+-- 8-way Dijkstra (diagonal 1.41, no corner cutting past a closed square).
+local ASTAR_CALLS = 0
+local LAST_PARENT, LAST_DEST = nil, nil
+_G.cpf_cost_to = function(sx, sy, dx, dy)
+  ASTAR_CALLS = ASTAR_CALLS + 1
+  local dist, parent, open = { [sy * 256 + sx] = 0 }, {}, { sy * 256 + sx }
+  local done = {}
+  while #open > 0 do
+    local bi, bk = 1, open[1]
+    for i = 2, #open do if dist[open[i]] < dist[bk] then bi, bk = i, open[i] end end
+    table.remove(open, bi)
+    if not done[bk] then
+      done[bk] = true
+      if bk == dy * 256 + dx then break end
+      local x, y = bk % 256, math.floor(bk / 256)
+      for ox = -1, 1 do
+        for oy = -1, 1 do
+          if (ox ~= 0 or oy ~= 0) and passable(x + ox, y + oy)
+             and (ox == 0 or oy == 0 or (passable(x + ox, y) and passable(x, y + oy))) then
+            local nk = (y + oy) * 256 + x + ox
+            local nd = dist[bk] + ((ox ~= 0 and oy ~= 0) and 1.41 or 1)
+            if math.abs(x + ox - sx) < 60 and math.abs(y + oy - sy) < 60
+               and (not dist[nk] or nd < dist[nk]) then
+              dist[nk] = nd; parent[nk] = bk; open[#open + 1] = nk
+            end
+          end
+        end
+      end
+    end
+  end
+  LAST_PARENT, LAST_DEST = parent, dy * 256 + dx
+  local d = dist[dy * 256 + dx]
+  return d or 1e30
+end
+_G.cpf_trace_last_search = function(dx, dy)
+  local k = dy * 256 + dx
+  local rev = { k }
+  while LAST_PARENT[k] do k = LAST_PARENT[k]; rev[#rev + 1] = k end
+  local out = {}
+  for i = #rev, 1, -1 do
+    out[#out + 1] = rev[i] % 256; out[#out + 1] = math.floor(rev[i] / 256)
+  end
+  return out
+end
+-- The squares along the shell line, first the origin's.
+_G.cpf_simulate_shot = function(ox, oy, tx, ty)
+  local dx, dy = tx - ox, ty - oy
+  local len = math.sqrt(dx * dx + dy * dy)
+  local n = math.max(1, math.ceil(len / 16))
+  local out, lk = {}, nil
+  for i = 0, n do
+    local x = math.floor((ox + dx * i / n) / 256)
+    local y = math.floor((oy + dy * i / n) / 256)
+    local k = y * 256 + x
+    if k ~= lk then out[#out + 1] = { mx = x, my = y }; lk = k end
+  end
+  return out
+end
+
+local pass, fail = 0, 0
+local function check(name, cond, got)
+  if cond then
+    pass = pass + 1
+    print(string.format("  ok   %s", name))
+  else
+    fail = fail + 1
+    print(string.format("  FAIL %s   (got %s)", name, tostring(got)))
+  end
+end
+local function logged(pat)
+  for _, s in ipairs(LOG) do if s:find(pat) then return s end end
+  return nil
+end
+local function near(a, b, eps) return a and math.abs(a - b) < (eps or 1e-6) end
+
+-- ── fixtures ─────────────────────────────────────────────────────────────
+-- We are p0. Tank centre (100.5, 128.5). Target (110, 128): a 10-tile walk.
+local NOW = 5000
+local TMX, TMY = 100, 128
+local function tinfo(objects)
+  return { tankx = TMX * 256 + 128, tanky = TMY * 256 + 128,
+           carried_pills = 1, man_status = C.LGM_INTANK, inboat = false,
+           armour = 40, shells = 40, trees = 40, mines = 0, player_number = 0,
+           allies = 0x1, player_bots = 0x7, objects = objects or {},
+           rules = { lgm_build_ticks = 20 } }
+end
+-- enemies { {pn, mx, my}, ... } (centre of the square); pills { {id, mx,
+-- my, owner, health} }.
+local tick_n = NOW
+local function tstate(enemies, pills)
+  tick_n = tick_n + 10
+  local et = {}
+  for i, e in ipairs(enemies) do
+    et[i] = { id = e[1], mx = e[2], my = e[3],
+              wx = e.wx or (e[2] * 256 + 128), wy = e.wy or (e[3] * 256 + 128) }
+  end
+  local wp = {}
+  for _, p in ipairs(pills or {}) do
+    wp[p[1]] = { mx = p[2], my = p[3], owner = p[4] or "friendly", health = p[5] or 8 }
+  end
+  return { tick = tick_n, perc = { enemy_tanks = et }, builder = { mode = "farm" },
+           world = { pills = wp } }
+end
+-- A shell object at square-centre (x, y) (tiles, floats ok) flying dir.
+local function shell(x, y, dir, label)
+  return { type = OBJECT_SHOT, x = math.floor(x * 256), y = math.floor(y * 256),
+           direction = dir, info = label or 0 }
+end
+local DIR_N, DIR_E, DIR_S, DIR_W = 0, 64, 128, 192
+
+-- ── 0. knobs ─────────────────────────────────────────────────────────────
+print("0. knobs")
+check("BUILDER_TRIP_RACE default true", C.BUILDER_TRIP_RACE == true)
+check("PRESETS.keel off", C.PRESETS.keel.BUILDER_TRIP_RACE == false)
+check("PRESETS.mast off", C.PRESETS.mast.BUILDER_TRIP_RACE == false)
+check("values 0.50 / 1 / 2 / 0.5",
+      C.BUILDER_TRIP_RACE_MAX_DANGER == 0.50 and C.BUILDER_TRIP_PUSH_NEAR_TILES == 1
+      and C.BUILDER_TRIP_PUSH_MAX == 2 and C.BUILDER_TRIP_PUSH_PER_SHELL == 0.5)
+check("trip limit + keep-out on (the race runs under them)",
+      C.BUILDER_TRIP_LIMIT == true and C.BUILDER_ENEMY_TANK_KEEPOUT == true)
+do
+  local PR = require("pool_render")
+  local want = { "BUILDER_TRIP_RACE", "BUILDER_TRIP_RACE_MAX_DANGER", "BUILDER_TRIP_PUSH_NEAR_TILES",
+                 "BUILDER_TRIP_PUSH_MAX", "BUILDER_TRIP_PUSH_PER_SHELL" }
+  local have = {}
+  for _, nm in ipairs(PR.C_NAMES) do have[nm] = true end
+  local n = 0
+  for _, nm in ipairs(want) do if have[nm] then n = n + 1 end end
+  check("pool_render C_NAMES has the 5 names", n == 5, n)
+end
+
+-- ── 1. timeline ──────────────────────────────────────────────────────────
+print("1. the builder's timeline")
+do
+  clear_map()
+  local tl = R.timeline(tinfo(), 100.5, 128.5, 110, 128)
+  check("21 trip tiles (10 out, target, 10 back)", #tl == 21, #tl)
+  check("out starts on our square at tick 0", tl[1][1] == 100 and tl[1][3] == 0)
+  -- square 105 starts 4.5 tiles out: 4.5 * 256 / 16 = 72 ticks
+  check("square 105 entered at tick 72", tl[6][1] == 105 and near(tl[6][3], 72), tl[6][3])
+  check("target once at the end of the build (160 + 20)",
+        tl[11][1] == 110 and near(tl[11][3], 180), tl[11][3])
+  -- back: half a tile (8 ticks) from the target centre to square 109
+  check("back: square 109 at 188, square 100 last",
+        tl[12][1] == 109 and near(tl[12][3], 188, 1.01) and tl[21][1] == 100, tl[12][3])
+  local n110 = 0
+  for _, t in ipairs(tl) do if t[1] == 110 then n110 = n110 + 1 end end
+  check("target counted once", n110 == 1, n110)
+  -- Forest squares 103..104: 8 wu/tick there.
+  GRID[128 * 256 + 103] = C.T_FOREST; GRID[128 * 256 + 104] = C.T_FOREST
+  local tf = R.timeline(tinfo(), 100.5, 128.5, 110, 128)
+  -- 2.5 tiles at 16 (40 ticks) to x = 103, then 2 forest tiles at 8 (64):
+  -- square 105 at 104
+  check("forest walks at 8: square 105 at tick 104", near(tf[6][3], 104, 1.01), tf[6][3])
+  clear_map()
+end
+
+-- ── 2. enemy far ─────────────────────────────────────────────────────────
+print("2. enemy far")
+do
+  clear_map(); LOG = {}
+  local st = tstate({ { 1, 110, 160 } })
+  local r = BKO.trip(st, tinfo(), 110, 128)
+  check("race result", r and r.race == true, r and r.race)
+  check("danger 0", r and r.danger == 0 and r.nd == 0 and r.nt == 21, r and r.nd)
+  check("send", BKO.deny(st, tinfo(), NOW, "farm", 110, 128) == false)
+end
+
+-- ── 3. enemy near, open ──────────────────────────────────────────────────
+print("3. enemy 8 tiles below the target, open grass")
+do
+  clear_map(); LOG = {}
+  local st = tstate({ { 1, 110, 136 } })
+  local r = BKO.trip(st, tinfo(), 110, 128)
+  -- out squares 105..109 (5), the target, back 109..103 (7): 13 of 21
+  check("danger 13/21", r and r.nd == 13 and r.nt == 21, r and (r.nd .. "/" .. r.nt))
+  check("refused (0.62 > 0.50)", r and r.refuse == true)
+  check("deny true", BKO.deny(st, tinfo(), NOW, "farm", 110, 128) == true)
+  check("log line",
+        logged("^BUILDER_TRIP_RACE t=%d+ job=farm dest=%(110,128%) danger=0.62 %(13/21%) max=0.50 enemy=p1 push=0.0 shells=0 us=%d+ %-> refuse$"),
+        LOG[1])
+end
+
+-- ── 4. walls ─────────────────────────────────────────────────────────────
+print("4. a wall line between the enemy and the walk")
+do
+  clear_map(); LOG = {}
+  for x = 85, 125 do GRID[131 * 256 + x] = C.T_BUILDING end
+  local st = tstate({ { 1, 110, 136 } })
+  local r = BKO.trip(st, tinfo(), 110, 128)
+  check("danger 0/21 (no shot through the wall; the drive round is long)",
+        r and r.nd == 0 and r.nt == 21, r and r.nd)
+  check("send", BKO.deny(st, tinfo(), NOW, "farm", 110, 128) == false)
+  -- A shorter wall: the enemy drives round its end and gets a shot.
+  clear_map()
+  for x = 106, 114 do GRID[131 * 256 + x] = C.T_BUILDING end
+  local r2 = BKO.trip(tstate({ { 1, 110, 136 } }), tinfo(), 110, 128)
+  check("short wall: some danger, less than open (13)",
+        r2 and r2.nd > 0 and r2.nd < 13, r2 and r2.nd)
+  -- The old rule refuses the long-wall case.
+  clear_map()
+  for x = 85, 125 do GRID[131 * 256 + x] = C.T_BUILDING end
+  C.BUILDER_TRIP_RACE = false
+  local o = BKO.trip(tstate({ { 1, 110, 136 } }), tinfo(), 110, 128)
+  check("old rule refuses (L 10 > L_max 2)", o and o.race == nil and o.refuse == true, o and o.L_max)
+  C.BUILDER_TRIP_RACE = true
+  clear_map()
+end
+
+-- ── 4b. a target the A* cannot end on ─────────────────────────────────────
+print("4b. the target square closed (a pill's square): the drive ends beside it")
+do
+  clear_map()
+  local real = _G.cpf_cost_to
+  _G.cpf_cost_to = function(sx, sy, dx, dy, ...)
+    if dx == 110 and dy == 128 then ASTAR_CALLS = ASTAR_CALLS + 1; return 1e30 end
+    return real(sx, sy, dx, dy, ...)
+  end
+  ASTAR_CALLS = 0
+  local nodes = R.enemy_drive(110.5, 136.5, 110, 128)
+  local last = nodes[#nodes]
+  check("ends on (110,129), 2 A*", last[1] == 110.5 and last[2] == 129.5 and ASTAR_CALLS == 2,
+        string.format("%.1f,%.1f n=%d", last[1], last[2], ASTAR_CALLS))
+  ASTAR_CALLS = 0
+  nodes = R.enemy_drive(114.5, 133.5, 110, 128)
+  last = nodes[#nodes]
+  check("from the south-east: ends on (111,129)", last[1] == 111.5 and last[2] == 129.5,
+        string.format("%.1f,%.1f", last[1], last[2]))
+  local r = BKO.trip(tstate({ { 1, 110, 136 } }), tinfo(), 110, 128)
+  check("open, target closed: still refused (12/21: it stops one short)", r and r.refuse and r.nd == 12,
+        r and string.format("%d/%d", r.nd, r.nt))
+  _G.cpf_cost_to = real
+end
+
+-- ── 5. push-back ─────────────────────────────────────────────────────────
+print("5. push-back")
+do
+  clear_map()
+  local e = { wx = 110.5, wy = 136.5, pn = 1 }
+  -- Shells flying south (dir 128), 2 tiles north of the enemy, on its line.
+  local function sh(n, dx)
+    local t = {}
+    for i = 1, n do t[i] = { (110.5 + (dx or 0)) * 256, 134.5 * 256, 0, 1 } end
+    return t
+  end
+  local x, y, d, n = R.push(e, sh(1))
+  check("1 shell: 0.5 south", near(d, 0.5) and n == 1 and near(y, 137.0) and near(x, 110.5), d)
+  x, y, d, n = R.push(e, sh(2))
+  check("2 shells: 1.0", near(d, 1.0) and n == 2, d)
+  x, y, d, n = R.push(e, sh(4))
+  check("4 shells: 2 (max)", near(d, 2) and near(y, 138.5), d)
+  x, y, d, n = R.push(e, sh(7))
+  check("7 shells: still 2", near(d, 2) and n == 7, d)
+  -- 1 tile off the line still counts, 1.2 tiles does not.
+  x, y, d, n = R.push(e, sh(1, 1.0))
+  check("passing 1.0 tile off the centre counts", n == 1, n)
+  x, y, d, n = R.push(e, sh(1, 1.2))
+  check("passing 1.2 tiles off does not", n == 0 and d == 0, n)
+  -- A shell already past the enemy (flying away from it) does not push.
+  x, y, d, n = R.push(e, { { 110.5 * 256, 138.5 * 256, 0, 1 } })
+  check("a shell past the enemy does not", n == 0, n)
+  -- Averaged direction: one south, one east -> push along (1,1)/sqrt2, 1 tile.
+  x, y, d, n = R.push(e, { { 110.5 * 256, 134.5 * 256, 0, 1 },
+                           { 108.5 * 256, 136.5 * 256, 1, 0 } })
+  check("south + east: 1 tile along the diagonal",
+        near(d, 1) and near(x - 110.5, math.sqrt(0.5)) and near(y - 136.5, math.sqrt(0.5)),
+        string.format("%.3f,%.3f", x, y))
+  -- Opposite shells cancel: no push.
+  x, y, d, n = R.push(e, { { 110.5 * 256, 134.5 * 256, 0, 1 },
+                           { 110.5 * 256, 138.5 * 256, 0, -1 } })
+  check("opposite shells: no push", d == 0 and n == 2, d)
+  -- The pushed spot is a wall: back by 0.5 to the first square it can drive.
+  GRID[138 * 256 + 110] = C.T_BUILDING
+  x, y, d, n = R.push(e, sh(4))
+  check("2 tiles lands on a wall (138): back to 1.0 (137.5)", near(d, 1.0) and near(y, 137.5), d)
+  clear_map()
+end
+
+-- ── 6. which shells are ours ─────────────────────────────────────────────
+print("6. our shells")
+do
+  clear_map()
+  local world = { pills = {
+    [3] = { mx = 110, my = 128, owner = "friendly", health = 8 },
+    [4] = { mx = 120, my = 136, owner = "hostile", health = 8 } } }
+  -- FRIENDLY label: ours.
+  local s = R.our_shells(world, { objects = { shell(110.5, 132.5, DIR_S, 0) } })
+  check("FRIENDLY label counts", #s == 1 and near(s[1][4], 1), #s)
+  -- NEUTRAL from our pill #3 (north of it, flying south): ours.
+  s = R.our_shells(world, { objects = { shell(110.5, 131.5, DIR_S, 2) } })
+  check("NEUTRAL from our pill counts", #s == 1, #s)
+  -- NEUTRAL from the enemy pill #4 (east of it, flying west): not ours.
+  s = R.our_shells(world, { objects = { shell(116.5, 136.5, DIR_W, 2) } })
+  check("NEUTRAL from an enemy pill does not", #s == 0, #s)
+  -- HOSTILE label: never.
+  s = R.our_shells(world, { objects = { shell(110.5, 132.5, DIR_S, 1) } })
+  check("HOSTILE label does not", #s == 0, #s)
+  -- A tank object is not a shell.
+  s = R.our_shells(world, { objects = { { type = OBJECT_TANK, x = 0, y = 0, info = 0 } } })
+  check("a tank object is not a shell", #s == 0, #s)
+end
+
+-- ── 7. push-back flips the verdict ───────────────────────────────────────
+print("7. push-back flips a refusal")
+do
+  clear_map(); LOG = {}
+  -- Enemy 10 below the target (11/21 = 0.52); our pill #3 at (110,131) shoots it (south).
+  local enemies = { { 1, 110, 138 } }
+  local pills = { { 3, 110, 131, "friendly", 8 } }
+  local r0 = BKO.trip(tstate(enemies, pills), tinfo(), 110, 128)
+  check("no shells: refused", r0 and r0.refuse == true and r0.push == 0,
+        r0 and string.format("%d/%d", r0.nd, r0.nt))
+  local objs = {}
+  for i = 1, 4 do objs[i] = shell(110.5, 131.5 + i * 0.5, DIR_S, 2) end
+  local r4 = BKO.trip(tstate(enemies, pills), tinfo(objs), 110, 128)
+  check("4 pill shells: pushed 2, danger <= 0.50, send",
+        r4 and r4.push == 2 and r4.shells == 4 and r4.refuse == false,
+        r4 and string.format("push=%s %d/%d", tostring(r4.push), r4.nd, r4.nt))
+  check("danger fell", r4 and r0 and r4.danger < r0.danger,
+        r4 and r0 and string.format("%.2f -> %.2f", r0.danger, r4.danger))
+  print(string.format("       (danger %d/%d = %.2f -> %d/%d = %.2f)",
+        r0.nd, r0.nt, r0.danger, r4.nd, r4.nt, r4.danger))
+end
+
+-- ── 8. worst enemy, log, pool, debug ok lines, keep-out first ────────────
+print("8. worst enemy, log and pool reject")
+do
+  clear_map(); LOG = {}
+  local st = tstate({ { 2, 110, 160 }, { 1, 110, 136 } })
+  local r = BKO.trip(st, tinfo(), 110, 128)
+  check("worst enemy p1 counts", r and r.e.pn == 1 and r.nd == 13, r and r.e.pn)
+  local row = { type = "topup", mx = 110, my = 128 }
+  check("pool_deny true", BKO.pool_deny(st, tinfo(), NOW, row) == true)
+  check("reject trip_race(...)",
+        row.reject == "trip_race(p1 danger=0.62 13/21 max=0.50 push=0.0)", row.reject)
+  check("reject_key", row.reject_key == "trip_race:p1", row.reject_key)
+  -- No repair bonus under the race.
+  local rb = BKO.trip(st, tinfo(), 110, 128, 3)
+  check("repair bonus ignored", rb and rb.refuse == true and rb.bonus == nil)
+  -- ok lines only under BRAIN_DEBUG_MODE.
+  LOG = {}
+  local stf = tstate({ { 1, 110, 160 } })
+  BKO.deny(stf, tinfo(), NOW, "farm", 110, 128)
+  check("no ok line without BRAIN_DEBUG_MODE", #LOG == 0, LOG[1])
+  _G.BRAIN_DEBUG_MODE = true
+  BKO.deny(tstate({ { 1, 110, 160 } }), tinfo(), NOW, "farm", 110, 128)
+  check("ok line under BRAIN_DEBUG_MODE", logged("danger=0.00 %(0/21%).*%-> ok$"), LOG[1])
+  _G.BRAIN_DEBUG_MODE = nil
+  -- The keep-out (6) still wins first: enemy 5 from the target.
+  LOG = {}
+  local no, hit = BKO.deny(tstate({ { 1, 110, 133 } }), tinfo(), NOW, "farm", 110, 128)
+  check("keep-out first", no == true and hit.trip == nil and hit.on == "target", hit and hit.on)
+end
+
+-- ── 9. cache ─────────────────────────────────────────────────────────────
+print("9. cache: one A* per enemy per (tick, target)")
+do
+  clear_map()
+  local st = tstate({ { 1, 110, 136 }, { 2, 100, 140 } })
+  local inf = tinfo()                 -- the game passes one info per tick
+  ASTAR_CALLS = 0
+  BKO.trip(st, inf, 110, 128)
+  check("2 enemies: 2 A*", ASTAR_CALLS == 2, ASTAR_CALLS)
+  BKO.trip(st, inf, 110, 128)
+  BKO.refused(st, inf, 110, 128)
+  check("same tick + target: none more", ASTAR_CALLS == 2, ASTAR_CALLS)
+  BKO.trip(st, inf, 108, 128)
+  check("another target: 2 more", ASTAR_CALLS == 4, ASTAR_CALLS)
+  st.tick = st.tick + 1
+  BKO.trip(st, inf, 110, 128)
+  check("next tick: 2 more", ASTAR_CALLS == 6, ASTAR_CALLS)
+  -- Cost of one decision with these Lua stubs (the C A* is faster).
+  local t0 = os.clock()
+  for i = 1, 50 do st.tick = st.tick + 1; BKO.trip(st, inf, 110, 128) end
+  print(string.format("       (Lua-stub cost: %.0f us per decision, 2 enemies)",
+        (os.clock() - t0) / 50 * 1e6))
+end
+
+-- ── 10. knob off ─────────────────────────────────────────────────────────
+print("10. knob off: the old formula")
+do
+  clear_map(); LOG = {}
+  C.BUILDER_TRIP_RACE = false
+  local st = tstate({ { 1, 110, 160 } })
+  local r = BKO.trip(st, tinfo(), 110, 128)
+  check("old result (L_max, no race)", r and r.race == nil and r.L_max == math.huge, r and r.L_max)
+  local st2 = tstate({ { 1, 101, 136 } })
+  local r2 = BKO.trip(st2, tinfo(), 103, 128)
+  check("d_min 8: L_max 2, 3-tile walk refused", r2 and near(r2.L_max, 2) and r2.refuse == true)
+  ASTAR_CALLS = 0
+  BKO.deny(st2, tinfo(), NOW, "farm", 103, 128)
+  check("no A* with the knob off", ASTAR_CALLS == 0, ASTAR_CALLS)
+  check("BUILDER_TRIP_LIMIT line, not RACE",
+        logged("^BUILDER_TRIP_LIMIT") and not logged("^BUILDER_TRIP_RACE"), LOG[1])
+  C.BUILDER_TRIP_RACE = true
+end
+
+-- ── 11. g066 ─────────────────────────────────────────────────────────────
+-- Debug session 20261210_051927_4_helm100d_g066, bot1 (p1) t=42891
+-- (ENGINE_DUMP): our tank (120,141); top-up of our pill #13 (122,131, hp 3);
+-- enemy tanks p2 (117,127) and p3 (115,125); enemy pill #10 (121,132); six
+-- NEUTRAL shells flying dir 224 (north-west) at (118..121, 128..130): #13
+-- firing at p2. Old rule: refuse (L 10.6 > L_max 5.2, d_min 7.0, n 1,
+-- bonus 3). Terrain: brainrec_map.bin (the map when the recording opened,
+-- engine tick 74448 = brain 37224), x 105..139, y 118..145; grass outside.
+-- The dump has squares only: tanks at square centres, the shells on #13's
+-- line (#13's centre + k x 0.71 tiles north-west, k = 1..6).
+print("11. g066 bot1 t=42891: top-up of #13 with p2 by it")
+do
+  clear_map(); LOG = {}
+  local ROWS = {
+    [118] = "!!fffg==============ffg===.=.======",
+    [119] = "!!ffff==============gfg==.=.=======",
+    [120] = "!!fffg==============ggg====#=======",
+    [121] = "!!fffg=======c======ggg============",
+    [122] = "!!fgfg=======cc=====ggg============",
+    [123] = "!!fffg==============ggg==========h=",
+    [124] = "!!fffg=============.===h=========.=",
+    [125] = "!!fffg===gffggggggg=====gfggggfgg.=",
+    [126] = "!!###g===gf#ggggggg=====gggggffggg=",
+    [127] = "!!ffff===gg#gfggggg=====gggggggggg=",
+    [128] = "!!fffg=============h===h===========",
+    [129] = "!!fffg==============ggg===========.",
+    [130] = "!!ffff========h=====ggg============",
+    [131] = "!!ffff==============ggg============",
+    [132] = "!!ffff==#===========ggg============",
+    [133] = "!!ffff==#===========ggg============",
+    [134] = "!!fffg==.===========ggg============",
+    [135] = "!!ffgg==============ggg============",
+    [136] = "!!ffg===============ggg============",
+    [137] = "!!fg================ggg====c=======",
+    [138] = "!!ffg===============ggg===c========",
+    [139] = "!!fgg========================h=====",
+    [140] = "!!!!!!=============================",
+    [141] = "!!!!!!!============================",
+    [142] = "!!!!!!!!====gggfffggfffffffffgg====",
+    [143] = "!!!!!!!!gg=gffffffgff#fffffffffg=ff",
+    [144] = "!!!!!!!!fgggfffffffff#ffffffffffgff",
+    [145] = "!!!!!!!!ffgffffffffff#fffffffffffff",
+  }
+  local CH = { ["#"] = C.T_BUILDING, ["="] = C.T_ROAD, f = C.T_FOREST, g = C.T_GRASS,
+               ["."] = C.T_RUBBLE, c = C.T_CRATER, h = C.T_HALFBUILD, ["!"] = C.T_DEEPSEA }
+  for y, row in pairs(ROWS) do
+    for i = 1, #row do GRID[y * 256 + 104 + i] = CH[row:sub(i, i)] end
+  end
+  local info = tinfo()
+  info.tankx, info.tanky = 120 * 256 + 128, 141 * 256 + 128
+  info.player_number, info.allies, info.player_bots = 1, 0x3, 0xF
+  local objs = {}
+  for k = 1, 6 do
+    objs[k] = shell(122.5 - k * 0.71, 131.5 - k * 0.71, 224, 2)
+  end
+  info.objects = objs
+  local pills = { { 13, 122, 131, "friendly", 3 }, { 10, 121, 132, "hostile", 8 } }
+  local st = tstate({ { 2, 117, 127 }, { 3, 115, 125 } }, pills)
+  local r = BKO.trip(st, info, 122, 131)
+  check("race result", r and r.race == true)
+  if r then
+    print(string.format("       worst p%s danger %d/%d = %.2f push=%.1f shells=%d -> %s",
+          tostring(r.e.pn), r.nd, r.nt, r.danger, r.push or 0, r.shells or 0,
+          r.refuse and "refuse" or "send"))
+  end
+  local m = st._btr_memo
+  -- p2 is pushed by the six shells: 2 tiles north-west.
+  local px, py, pd, pn = R.push({ wx = 117.5, wy = 127.5 }, R.our_shells(st.world, info))
+  -- 2 tiles north-west lands on the wall (116,126); 1.5 and 1.0 too; back
+  -- to 0.5 (square 117,127).
+  check("p2: 6 shells, 2 tiles is a wall, pushed 0.5", near(pd, 0.5) and pn == 6,
+        string.format("%s/%s", tostring(pd), tostring(pn)))
+  check("p2 pushed north-west", px < 117.5 and py < 127.5, string.format("%.2f,%.2f", px, py))
+  -- Without the shells (for the record).
+  info.objects = {}
+  local r0 = BKO.trip(tstate({ { 2, 117, 127 }, { 3, 115, 125 } }, pills), info, 122, 131)
+  if r0 then
+    print(string.format("       no shells: worst p%s danger %d/%d = %.2f -> %s",
+          tostring(r0.e.pn), r0.nd, r0.nt, r0.danger, r0.refuse and "refuse" or "send"))
+  end
+  check("g066: still refused (11/21 = 0.52 with push 0.5; 12/21 without)",
+        r and r.refuse and r.nd == 11 and r.nt == 21 and r0 and r0.nd == 12)
+  clear_map()
+end
+
+print(string.format("%d passed, %d failed", pass, fail))
+if fail > 0 then os.exit(1) end
