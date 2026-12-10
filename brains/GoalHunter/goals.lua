@@ -15796,7 +15796,15 @@ function M.step_eval_queue(state, world, info)
     -- Only a real, takeable body is worth an A*: alive pills belong to
     -- attack_pill and a carried one has no meaningful (mx,my).
     if _fp and (_fp.health or 0) == 0 and not _fp.in_tank and not _fp.carrier then
+      -- Debug only: the probe's own cost per call (CAPTURE_PROBE_COST). No
+      -- decision reads it. long = past CAPTURE_ROUTE_MAX_TILES.
+      local _pt = BRAIN_DEBUG_MODE and clock_us()
       capture_route_probe(state, world, info, _fp, _fid, tmx, tmy)
+      if _pt then
+        print2(string.format("CAPTURE_PROBE_COST t=%d pill#%s us=%d long=%s",
+          state.tick or 0, tostring(_fid), clock_us() - _pt,
+          tostring(U.mdist(tmx, tmy, _fp.mx, _fp.my) > (C.CAPTURE_ROUTE_MAX_TILES or 10))))
+      end
     end
     if _zt then M._sqz_add("focus_probe", clock_us() - _zt) end
   end
