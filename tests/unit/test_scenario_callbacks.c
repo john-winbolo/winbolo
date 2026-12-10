@@ -105,6 +105,12 @@
 #define WB_DATA_MAPS_DIR "data/maps"
 #endif
 
+/* Where the test-only maps that are not shipped live, each beside its
+   script. */
+#ifndef WB_SCENARIO_TEST_MAPS_DIR
+#define WB_SCENARIO_TEST_MAPS_DIR "tests/scenario/maps"
+#endif
+
 /* ── The directory and the console ────────────────────────────────── */
 
 static char scDir[256];
@@ -685,11 +691,12 @@ static int scFetchEnd(int rc, LoopbackHarness *h, ScenarioHost **slot,
 /* The committed map's own script, through the whole path the dialog takes:
  * the server resolves the map's script by the name the lobby gives it, the
  * answer crosses the wire, and the client's lookup by that name finds it.
- * *up is set once the harness is running; scFetchMapScript stops it and
+ * *up is set once the harness is running; scFetchMapScriptIn stops it and
  * removes the directory. */
 static int scFetchMapScriptBody(LoopbackHarness *h, ScenarioHost **slot,
-                                bool *up, const char *tag, const char *map,
-                                int wantRows, const char *wantMethod) {
+                                bool *up, const char *tag, const char *dir,
+                                const char *map, int wantRows,
+                                const char *wantMethod) {
     char               mapPath[512];
     char               luaPath[512];
     char               file[SCN_DIR_FILE_LEN];
@@ -708,10 +715,9 @@ static int scFetchMapScriptBody(LoopbackHarness *h, ScenarioHost **slot,
 
     /* What the file itself declares, before anything is started: a script
        that is not there, or has no callbacks block, is said by name. */
-    snprintf(luaPath, sizeof(luaPath), "%s/%s.scenario.lua", WB_DATA_MAPS_DIR,
-             map);
+    snprintf(luaPath, sizeof(luaPath), "%s/%s.scenario.lua", dir, map);
     declared = scDeclaredCallbacks(luaPath);
-    UT_ASSERT_MSG(declared != -1, "the shipped script %s could not be opened",
+    UT_ASSERT_MSG(declared != -1, "the map's script %s could not be opened",
                   luaPath);
     UT_ASSERT_MSG(declared >= 0, "no callbacks block was found in %s", luaPath);
 
@@ -721,7 +727,7 @@ static int scFetchMapScriptBody(LoopbackHarness *h, ScenarioHost **slot,
     *up = true;
 
     /* The host commits the map, the way the lobby's map chooser does. */
-    snprintf(mapPath, sizeof(mapPath), "%s/%s.map", WB_DATA_MAPS_DIR, map);
+    snprintf(mapPath, sizeof(mapPath), "%s/%s.map", dir, map);
     file[0] = '\0';
     threadsWaitForMutex();
     committed = serverSimReloadMap(h->sim, mapPath);
@@ -772,16 +778,25 @@ static int scFetchMapScriptBody(LoopbackHarness *h, ScenarioHost **slot,
     return 0;
 }
 
-static int scFetchMapScript(const char *tag, const char *map, int wantRows,
-                            const char *wantMethod) {
+static int scFetchMapScriptIn(const char *tag, const char *dir,
+                              const char *map, int wantRows,
+                              const char *wantMethod) {
     LoopbackHarness h;
     ScenarioHost   *slot = NULL;
     bool            up   = false;
     int             rc;
 
     scDir[0] = '\0';
-    rc = scFetchMapScriptBody(&h, &slot, &up, tag, map, wantRows, wantMethod);
+    rc = scFetchMapScriptBody(&h, &slot, &up, tag, dir, map, wantRows,
+                              wantMethod);
     return scFetchEnd(rc, &h, &slot, up);
+}
+
+/* A shipped map, from data/maps. */
+static int scFetchMapScript(const char *tag, const char *map, int wantRows,
+                            const char *wantMethod) {
+    return scFetchMapScriptIn(tag, WB_DATA_MAPS_DIR, map, wantRows,
+                              wantMethod);
 }
 
 int run_scenario_details_fetch_survival(void) {
@@ -802,8 +817,9 @@ int run_scenario_details_fetch_joust(void) {
 }
 
 int run_scenario_details_fetch_respawn_loadout(void) {
-    return scFetchMapScript("fetch_respawn_loadout", "RespawnLoadoutTest", 4,
-                            "allow_base_win/");
+    return scFetchMapScriptIn("fetch_respawn_loadout",
+                              WB_SCENARIO_TEST_MAPS_DIR, "RespawnLoadoutTest",
+                              4, "allow_base_win/");
 }
 
 /* The shipped mods (data/mods), which no map brings: each is copied into the
