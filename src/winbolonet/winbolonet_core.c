@@ -92,6 +92,11 @@ void winbolonetGoodbye(void) {
   /* Send off final data */
   winbolonetServerUpdate(0, 0, 0, TRUE);
 
+  /* The result of a round that ended with the server, ahead of the quit:
+     WinBolo.net works the game out at the quit and refuses a result that
+     arrives after it. */
+  winbolonetServerPostHeldGameOver();
+
   /* Shutdown */
   body = cJSON_CreateObject();
   cJSON_AddStringToObject(body, "server_key", winboloNetServerKey);

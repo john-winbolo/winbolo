@@ -92,8 +92,12 @@ void winbolonetServerUpdate(BYTE numPlayers, BYTE numFreeBases,
   (void)numPlayers; (void)numFreeBases; (void)numFreePills; (void)sendNow;
 }
 
-void winbolonetServerSendTeams(BYTE *array, BYTE length, BYTE numTeams) {
-  (void)array; (void)length; (void)numTeams;
+/* The round's result (server/game_over): nothing to hold and no key to
+ * read with no WinBolo.net behind this build. */
+void winbolonetServerSetGameOver(const WbnGameResult *result) { (void)result; }
+void winboloNetGetPlayerKey(BYTE playerNum, char *keyBuff) {
+  (void)playerNum;
+  if (keyBuff) keyBuff[0] = '\0';
 }
 
 void winbolonetAddEvent(BYTE eventType, bool isServer,

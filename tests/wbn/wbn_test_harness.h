@@ -80,6 +80,12 @@ typedef struct {
      * a non-empty value. Only that fact is kept, never the token. */
     bool          bearer[WBN_TEST_MAX_PATHS];
     SDL_AtomicInt stop;         /* set by the main thread to end the loop */
+    /* Requests to answer with an error instead of a 200: the next failLeft
+     * requests whose path contains failPath get failStatus. Set by
+     * wbnTestListenerFailNext; failLeft 0 answers everything with a 200. */
+    char          failPath[WBN_TEST_PATH_LEN];
+    int           failStatus;
+    SDL_AtomicInt failLeft;
 } WbnTestListener;
 
 /* Bind a listener on an OS-chosen 127.0.0.1 port, read the port back into
@@ -93,6 +99,13 @@ bool wbnTestListenerStart(WbnTestListener *ln, unsigned short *port,
  * loop polls the stop flag between non-blocking calls, so nothing is left
  * parked in accept or recv. Safe on a listener that never started. */
 void wbnTestListenerStop(WbnTestListener *ln);
+
+/* Answer the next `count` requests whose path contains `path` with `status`
+ * and an error body, then go back to answering 200. Call it after
+ * wbnTestListenerStart, which clears it, and before the post it is for is
+ * made. A failed request is recorded and counted like any other. */
+void wbnTestListenerFailNext(WbnTestListener *ln, const char *path,
+                             int status, int count);
 
 /* Poll until the listener has answered `want` requests or timeoutMs has
  * passed. Returns the count it reached. */
@@ -115,5 +128,11 @@ bool wbnTestHostedJobHost(void);
 bool wbnTestAnnouncePosts(void);
 bool wbnTestMapLookupRestartsHttp(void);
 bool wbnTestStopDuringLookup(void);
+bool wbnTestGameOverJson(void);
+bool wbnTestGameOverBeforeQuitQueued(void);
+bool wbnTestGameOverBeforeQuitOnCaller(void);
+bool wbnTestGameOverBeforeQuitGoodbye(void);
+bool wbnTestGameOverDeferredRotation(void);
+bool wbnTestGameOverRefusedNotRepeated(void);
 
 #endif /* WINBOLO_TEST_WBN_HARNESS_H */

@@ -2429,7 +2429,8 @@ queue already holds `WBN_WAITING_NONE_MAX` fire-and-forget posts, and
 the caller sends the post itself or drops it.
 
 The cap counts and refuses `WBN_JOB_NONE` posts alone. A register, a
-verify and an upload carry a kind and are never refused, and neither
+verify, an upload and a round's result carry a kind and are never
+refused, and neither
 are the two posts queued through `winbolonetThreadAddSessionRequest`:
 the round transition's `server/quit` and the forced `server/update`
 flush the tick sends just before it. Both of those have a caller that
@@ -2446,12 +2447,50 @@ a post that named the old session was refused.
 The round transition is three jobs in one order —
 `server/quit`, the round-log upload, `server/register` — queued by
 `serverLifecycleQueueRotation` at each of the three sites that end a
-round. Everything that needs the new key (the lobby update held dirty,
+round, with the round's result ahead of them when there is one (see
+"The round's result" below). Everything that needs the new key (the lobby update held dirty,
 the rekey broadcast to every participating client, the lock re-send)
 waits for the register's completion handler, not for the tick that
 queued it. Only one register may be outstanding: a round that ends
 while one is out marks the rotation deferred, and the handler runs it
 against the key it has just installed.
+
+#### The round's result: `server/game_over`
+
+When a round ends the server tells WinBolo.net how: why it ended, which
+teams won, what each team held, and every stay of every player who was
+in the round, the ones who left before the end included. WinBolo.net
+works a game's result out when the session's `server/quit` arrives and
+refuses a result after it, so the result has to go first.
+
+The sim builds it and the WinBolo.net module sends it:
+
+- `server/sim/server_sim_result.c` keeps the round's list of stays
+  (`ServerSim.roundStays`, at most `ROUND_STAYS_MAX`): a row is opened
+  for each connected seat when the round starts and for each join
+  during it, and closed when the seat is cleared. The key WinBolo.net
+  issued a leaver is copied into the row by `serverSimRoundStayKeepKey`
+  just before `winboloNetClientLeaveGame` empties it.
+  `serverSimBuildGameResult` fills a `WbnGameResult` and
+  `serverSimReportGameOver` hands it over, once a round.
+- The reason is `returnToLobbyReason`, which every ending now sets:
+  the time limit and the two limits of ticks have reasons of their own,
+  and the endings that pass no game-over edge — an empty server
+  resetting or rotating, and the server closing
+  (`serverInstanceReportClosingRound`) — report with
+  `RETURN_REASON_SERVER_EMPTY` and `RETURN_REASON_SHUTDOWN`.
+- `winbolonetServerSetGameOver` turns the result into JSON and holds
+  it. Nothing is posted there. The three functions that post
+  `server/quit` send the held body first: `winbolonetQueueEndSession`
+  queues a `WBN_JOB_GAME_OVER` job ahead of the quit,
+  `winbolonetEndSession` and `winbolonetGoodbye` post it on their own
+  thread. A rotation deferred behind an outstanding register leaves the
+  body held until its quit is queued.
+- The post is tried once more, at once, when it gets no reply or a 5xx
+  status, and never after a 4xx. Its failure does not hold the quit
+  back.
+
+The `WIN` events of `server/update` are still sent.
 
 One verify per slot: the re-auth handler refuses a second
 `client/verify` for a slot while its first is outstanding. The packet

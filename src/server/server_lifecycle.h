@@ -198,6 +198,14 @@ void serverInstanceTick(ServerSim *sim);
  * botManagerDestroy(sim). Does NOT destroy or free sim — caller owns. */
 void serverInstanceShutdown(ServerSim *sim);
 
+/* Hands WinBolo.net the result of the round the server is closing with, when
+ * it has one that was not reported as the round ended. serverInstanceShutdown
+ * calls it before its WinBolo.net quit. A caller that quits the WinBolo.net
+ * session itself before the shutdown (the game host uploading its last round
+ * log) calls it before that quit: a result that reaches WinBolo.net after
+ * the quit is refused. Safe to call twice. */
+void serverInstanceReportClosingRound(ServerSim *sim);
+
 /* Live delayed-stream spectator ring for this instance. The full type lives in
  * internal/spectator_ring.h (T2 sim-internal); only a pointer is exposed here
  * so this header's wider consumers need not pull that header in. */

@@ -4646,6 +4646,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_maprotate_rotation.c
     tests/unit/test_autoclose_empty_server.c
     tests/unit/test_round_transition_tick.c
+    # The result of a round, as WinBolo.net is told it in server/game_over:
+    # the reason and the winning teams for every way a round ends, and the
+    # list of every player's stays in the round, leavers included.
+    tests/unit/test_game_result.c
     tests/unit/test_reauth_result.c
     tests/unit/test_wbn_deferred_join.c
     tests/unit/test_join_collision.c
@@ -7442,6 +7446,31 @@ set(_unit_test_names
     round_transition_during_rotation_deferred
     round_transition_worker_down_sends_inline
     round_transition_failed_register_no_announce
+    round_transition_game_over_ahead_of_quit
+    round_transition_worker_down_game_over_first
+    round_transition_deferred_keeps_game_over
+    round_transition_empty_reset_reports
+    round_transition_empty_rotation_reports
+    round_transition_closing_reports
+    game_result_all_bases_alliance
+    game_result_team_win
+    game_result_surrender
+    game_result_time_limit
+    game_result_tick_limit
+    game_result_vote_lobby
+    game_result_limit_keeps_vote_reason
+    game_result_abandoned
+    game_result_scenario_winner
+    game_result_scenario_no_winner
+    game_result_bots_only
+    game_result_no_lobby_reports
+    game_result_server_empty_and_shutdown
+    game_result_lobby_reports_nothing
+    game_result_winner_on_no_team
+    game_result_leave_and_rejoin_two_rows
+    game_result_bot_removed_and_added
+    game_result_stays_capped
+    game_result_leave_after_end_not_a_leaver
     reauth_result_after_slot_reuse_discarded
     reauth_result_stamps_slot
     reauth_repeat_while_verify_out_refused
@@ -8885,6 +8914,7 @@ add_executable(WinBoloWbnTests
     tests/wbn/test_wbn_announce.c
     tests/wbn/test_wbn_map_lookup_restarts_http.c
     tests/wbn/test_wbn_stop_during_lookup.c
+    tests/wbn/test_wbn_game_over.c
     src/bolo/global.c
     src/common/prefs.c
     src/common/prefs_doc.c
@@ -9001,6 +9031,32 @@ set_tests_properties(wbn.map_lookup_restarts_http PROPERTIES TIMEOUT 60)
 add_test(NAME wbn.stop_during_lookup
          COMMAND $<TARGET_FILE:WinBoloWbnTests> stop_during_lookup)
 set_tests_properties(wbn.stop_during_lookup PROPERTIES TIMEOUT 60)
+
+# server/game_over. The first builds request bodies and reads them back with
+# no network. The rest post a round's result and the session quit against one
+# listener and read the order they arrived in: on the worker, on the calling
+# thread with the worker gone, at shutdown, and across a rotation that waited
+# for a register. Three of them have the listener answer the first
+# server/game_over with a 500 and the last one with a 400. Nothing is held
+# but one register for 300 ms.
+add_test(NAME wbn.game_over_json
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_json)
+set_tests_properties(wbn.game_over_json PROPERTIES TIMEOUT 30)
+add_test(NAME wbn.game_over_before_quit_queued
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_before_quit_queued)
+set_tests_properties(wbn.game_over_before_quit_queued PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_before_quit_on_caller
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_before_quit_on_caller)
+set_tests_properties(wbn.game_over_before_quit_on_caller PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_before_quit_goodbye
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_before_quit_goodbye)
+set_tests_properties(wbn.game_over_before_quit_goodbye PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_deferred_rotation
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_deferred_rotation)
+set_tests_properties(wbn.game_over_deferred_rotation PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_refused_not_repeated
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_refused_not_repeated)
+set_tests_properties(wbn.game_over_refused_not_repeated PROPERTIES TIMEOUT 60)
 
 # ---- Include-rule check: the scenario surface is invisible to a frontend --
 # src/bolo/scenario_api/ is on the include path of scenario_host, sim_owner

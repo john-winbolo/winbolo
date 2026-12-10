@@ -724,6 +724,11 @@ static void simRunHalfStep(ServerSim *sim) {
         if (sim->gameLength == 0) {
             mapSetChangeCallback(NULL);
             serverSimConsoleMessage("Game time limit reached.");
+            /* Only when nothing else is already ending the round: a passed
+             * vote's countdown keeps its own reason and its lobby line. */
+            if (sim->returnToLobbyReason == RETURN_REASON_NONE) {
+                sim->returnToLobbyReason = RETURN_REASON_TIME_LIMIT;
+            }
             serverSimEnterGameOver(sim);
             sim->tick++;
             return;
@@ -740,6 +745,9 @@ static void simRunHalfStep(ServerSim *sim) {
             sim->tickLimit = 0;
             mapSetChangeCallback(NULL);
             serverSimConsoleMessage(ticksMsg);
+            if (sim->returnToLobbyReason == RETURN_REASON_NONE) {
+                sim->returnToLobbyReason = RETURN_REASON_TICK_LIMIT;
+            }
             serverSimEnterGameOver(sim);
             sim->tick++;
             return;
@@ -757,6 +765,9 @@ static void simRunHalfStep(ServerSim *sim) {
             sim->gameTicksRun = 0;
             mapSetChangeCallback(NULL);
             serverSimConsoleMessage(gameTicksMsg);
+            if (sim->returnToLobbyReason == RETURN_REASON_NONE) {
+                sim->returnToLobbyReason = RETURN_REASON_TICK_LIMIT;
+            }
             serverSimEnterGameOver(sim);
             sim->tick++;
             return;
@@ -1279,6 +1290,8 @@ static void simRunHalfStep(ServerSim *sim) {
     } else if (sim->quitOnWin && serverSimCheckGameWin(sim, TRUE)) {
         mapSetChangeCallback(NULL);
         serverSimConsoleMessage("Game won!");
+        /* No lobby reads the reason; the round's result does. */
+        sim->returnToLobbyReason = RETURN_REASON_BASE_WIN;
         serverSimEnterGameOver(sim);
         sim->tick++;
         return;

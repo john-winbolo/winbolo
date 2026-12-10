@@ -26,7 +26,8 @@
 *Last Modified: 30/03/26
 *Purpose:
 *  Server-side WinBolo.net tracker calls: register, per-tick
-*  update, lobby/map/teams/balance, and client verify/leave.
+*  update, lobby/map/balance, the round's result, and client
+*  verify/leave.
 *********************************************************/
 
 #include <time.h>
@@ -42,7 +43,6 @@
 #include "../common/wb_log.h"
 
 #define WINBOLO_NET_MAX_NOSEND 60 /* Maximum non transmission time in seconds */
-#define WINBOLO_NET_TEAM_MARKER (254)
 
 /* Storage owned by winbolonet_core */
 extern bool winboloNetRunning;
@@ -322,61 +322,6 @@ bool winbolonetCreateServer(char *mapName, unsigned short port, BYTE gameType, B
 }
 
 /*********************************************************
-*NAME:          winbolonetServerSendTeams
-*PURPOSE:
-* Sends the list of teams via POST /api/v1/server/teams.
-*
-* Converts the flat BYTE array (with WINBOLO_NET_TEAM_MARKER
-* separators) into the JSON teams object format:
-* {"server_key": "...", "teams": {"0": ["pk1", "pk2"], ...}}
-*********************************************************/
-void winbolonetServerSendTeams(BYTE *array, BYTE length, BYTE numTeams) {
-  cJSON *body = NULL;
-  char *json_str = NULL;
-  cJSON *teams = NULL;
-  cJSON *currentTeam = NULL;
-  BYTE arrayPos;
-  int teamIndex = 0;
-  char teamId[16];
-
-  body = cJSON_CreateObject();
-
-  teams = cJSON_CreateObject();
-  snprintf(teamId, sizeof(teamId), "%d", teamIndex);
-  currentTeam = cJSON_CreateArray();
-
-  arrayPos = 1;
-  while (arrayPos <= length) {
-    if (array[arrayPos] == WINBOLO_NET_TEAM_MARKER) {
-      /* End current team, start a new one */
-      cJSON_AddItemToObject(teams, teamId, currentTeam);
-      teamIndex++;
-      snprintf(teamId, sizeof(teamId), "%d", teamIndex);
-      currentTeam = cJSON_CreateArray();
-    } else {
-      /* Team member */
-      if (winboloNetPlayerKey[array[arrayPos]][0] != '\0') {
-        cJSON_AddItemToArray(currentTeam, cJSON_CreateString(winboloNetPlayerKey[array[arrayPos]]));
-      } else {
-        cJSON_AddItemToArray(currentTeam, cJSON_CreateNull());
-      }
-    }
-    arrayPos++;
-  }
-  /* Add final team */
-  cJSON_AddItemToObject(teams, teamId, currentTeam);
-
-  cJSON_AddItemToObject(body, "teams", teams);
-
-  json_str = cJSON_PrintUnformatted(body);
-  if (json_str) {
-    winbolonetThreadAddServerKeyedRequest("server/teams", json_str);
-    free(json_str);
-  }
-  cJSON_Delete(body);
-}
-
-/*********************************************************
 *NAME:          winbolonetServerRequestBalance
 *PURPOSE:
 * Calls the WBN API to get skill-based team assignments
@@ -644,6 +589,23 @@ bool winboloNetIsPlayerParticipant(BYTE playerNum) {
     return TRUE;
   }
   return FALSE;
+}
+
+/*********************************************************
+*NAME:          winboloNetGetPlayerKey
+*PURPOSE:
+* Copies the key held for a player's slot, "" for none.
+*********************************************************/
+void winboloNetGetPlayerKey(BYTE playerNum, char *keyBuff) {
+  if (keyBuff == NULL) {
+    return;
+  }
+  keyBuff[0] = '\0';
+  if (winboloNetRunning != TRUE || playerNum >= MAX_TANKS) {
+    return;
+  }
+  strncpy(keyBuff, winboloNetPlayerKey[playerNum], WINBOLONET_KEY_LEN - 1);
+  keyBuff[WINBOLONET_KEY_LEN - 1] = '\0';
 }
 
 /*********************************************************
@@ -1293,6 +1255,237 @@ void winboloNetSendLock(bool isLocked) {
   cJSON_Delete(body);
 }
 
+/* The finished round's server/game_over body, without "server_key", held
+ * from the moment the round ends until its session is quit. NULL when no
+ * round has ended since the last quit. Set and taken on the server's own
+ * thread: the worker only ever sees the copy a queued job was given. */
+static char *s_gameOverBody = NULL;
+
+/*********************************************************
+*NAME:          winbolonetGameOverReasonName
+*PURPOSE:
+* The "reason" word server/game_over sends for a reason.
+*********************************************************/
+const char *winbolonetGameOverReasonName(WbnGameOverReason reason) {
+  switch (reason) {
+  case wbnGameOverAllBases:    return "all_bases";
+  case wbnGameOverSurrender:   return "surrender";
+  case wbnGameOverTimeLimit:   return "time_limit";
+  case wbnGameOverScenario:    return "scenario";
+  case wbnGameOverVoteLobby:   return "vote_lobby";
+  case wbnGameOverAbandoned:   return "abandoned";
+  case wbnGameOverTickLimit:   return "tick_limit";
+  case wbnGameOverServerEmpty: return "server_empty";
+  case wbnGameOverShutdown:    return "shutdown";
+  }
+  return "shutdown";
+}
+
+/*********************************************************
+*NAME:          winbolonetGameOverBuildJson
+*PURPOSE:
+* Builds the server/game_over request body for a result,
+* without "server_key". Every field WinBolo.net requires is
+* always written, as null where it has no value; "text",
+* "brain" and "score" are written only when they have one.
+*********************************************************/
+char *winbolonetGameOverBuildJson(const WbnGameResult *result) {
+  cJSON *body;
+  cJSON *list;
+  cJSON *row;
+  char *json_str;
+  int numWinners;
+  int numTeams;
+  int numStays;
+  int i;
+
+  if (result == NULL) {
+    return NULL;
+  }
+  numWinners = result->numWinnerTeams;
+  if (numWinners > WBN_GAME_RESULT_TEAMS_MAX) {
+    numWinners = WBN_GAME_RESULT_TEAMS_MAX;
+  }
+  numTeams = result->numTeams;
+  if (numTeams > WBN_GAME_RESULT_TEAMS_MAX) {
+    numTeams = WBN_GAME_RESULT_TEAMS_MAX;
+  }
+  numStays = result->numStays;
+  if (numStays > WBN_GAME_RESULT_STAYS_MAX) {
+    numStays = WBN_GAME_RESULT_STAYS_MAX;
+  }
+
+  body = cJSON_CreateObject();
+  if (body == NULL) {
+    return NULL;
+  }
+  cJSON_AddNumberToObject(body, "format", WBN_GAME_RESULT_FORMAT);
+  cJSON_AddStringToObject(body, "reason",
+                          winbolonetGameOverReasonName(result->reason));
+
+  list = cJSON_AddArrayToObject(body, "winner_teams");
+  for (i = 0; i < numWinners; i++) {
+    cJSON_AddItemToArray(list, cJSON_CreateNumber(result->winnerTeams[i]));
+  }
+  if (result->reason == wbnGameOverSurrender && result->surrenderedTeam != 0) {
+    cJSON_AddNumberToObject(body, "surrendered_team", result->surrenderedTeam);
+  } else {
+    cJSON_AddNullToObject(body, "surrendered_team");
+  }
+  cJSON_AddNumberToObject(body, "duration_s", (double)result->durationS);
+  cJSON_AddNumberToObject(body, "end_tick", (double)result->endTick);
+  if (result->reason == wbnGameOverScenario && result->text[0] != '\0') {
+    cJSON_AddStringToObject(body, "text", result->text);
+  }
+
+  list = cJSON_AddArrayToObject(body, "teams");
+  for (i = 0; i < numTeams; i++) {
+    const WbnGameResultTeam *t = &result->teams[i];
+    row = cJSON_CreateObject();
+    cJSON_AddNumberToObject(row, "team", t->team);
+    cJSON_AddStringToObject(row, "name", t->name);
+    if (t->result == WBN_TEAM_RESULT_WIN) {
+      cJSON_AddStringToObject(row, "result", "win");
+    } else if (t->result == WBN_TEAM_RESULT_LOSS) {
+      cJSON_AddStringToObject(row, "result", "loss");
+    } else {
+      cJSON_AddNullToObject(row, "result");
+    }
+    cJSON_AddNumberToObject(row, "bases", t->bases);
+    cJSON_AddNumberToObject(row, "pills", t->pills);
+    if (t->hasScore) {
+      cJSON_AddNumberToObject(row, "score", (double)t->score);
+    }
+    cJSON_AddItemToArray(list, row);
+  }
+
+  list = cJSON_AddArrayToObject(body, "players");
+  for (i = 0; i < numStays; i++) {
+    const WbnGameResultStay *p = &result->stays[i];
+    row = cJSON_CreateObject();
+    cJSON_AddNumberToObject(row, "slot", p->slot);
+    cJSON_AddStringToObject(row, "name", p->name);
+    /* A bot holds no key. The key goes in as it was issued: WinBolo.net
+       matches it as text and issues lower-case hex only. */
+    if (p->bot != TRUE && p->playerKey[0] != '\0') {
+      cJSON_AddStringToObject(row, "player_key", p->playerKey);
+    } else {
+      cJSON_AddNullToObject(row, "player_key");
+    }
+    cJSON_AddBoolToObject(row, "bot", p->bot == TRUE);
+    if (p->bot == TRUE && p->brain[0] != '\0') {
+      cJSON_AddStringToObject(row, "brain", p->brain);
+    }
+    cJSON_AddNumberToObject(row, "team", p->team);
+    cJSON_AddNumberToObject(row, "joined_s", (double)p->joinedS);
+    if (p->left == TRUE) {
+      cJSON_AddNumberToObject(row, "left_s", (double)p->leftS);
+    } else {
+      cJSON_AddNullToObject(row, "left_s");
+    }
+    if (p->hasScore) {
+      cJSON_AddNumberToObject(row, "score", (double)p->score);
+    }
+    cJSON_AddItemToArray(list, row);
+  }
+  cJSON_AddBoolToObject(body, "players_truncated",
+                        result->staysTruncated == TRUE);
+
+  json_str = cJSON_PrintUnformatted(body);
+  cJSON_Delete(body);
+  return json_str;
+}
+
+/*********************************************************
+*NAME:          winbolonetServerSetGameOver
+*PURPOSE:
+* Holds a round's result until its session is quit.
+*********************************************************/
+void winbolonetServerSetGameOver(const WbnGameResult *result) {
+  char *json_str;
+
+  if (winboloNetRunning != TRUE || result == NULL) {
+    return;
+  }
+  json_str = winbolonetGameOverBuildJson(result);
+  if (json_str == NULL) {
+    return;
+  }
+  free(s_gameOverBody);
+  s_gameOverBody = json_str;
+}
+
+/*********************************************************
+*NAME:          winbolonetServerGameOverHeld
+*PURPOSE:
+* Returns whether a result is held for the next quit.
+*********************************************************/
+bool winbolonetServerGameOverHeld(void) {
+  return s_gameOverBody != NULL ? TRUE : FALSE;
+}
+
+/*********************************************************
+*NAME:          winbolonetServerPostHeldGameOver
+*PURPOSE:
+* Posts the held result on the calling thread, once more
+* when the first post gets no reply or a 5xx, and drops it.
+* A 4xx is not posted again: the answer would be the same.
+*********************************************************/
+void winbolonetServerPostHeldGameOver(void) {
+  cJSON *body;
+  cJSON *resp;
+  int status = -1;
+  int attempt;
+
+  if (s_gameOverBody == NULL) {
+    return;
+  }
+  body = (winboloNetRunning == TRUE) ? cJSON_Parse(s_gameOverBody) : NULL;
+  free(s_gameOverBody);
+  s_gameOverBody = NULL;
+  if (body == NULL) {
+    return;
+  }
+  cJSON_AddStringToObject(body, "server_key", winboloNetServerKey);
+  for (attempt = 0; attempt < 2; attempt++) {
+    resp = NULL;
+    status = wbn_api_call_server("server/game_over", body, &resp);
+    cJSON_Delete(resp);
+    if (status >= 0 && status < 500) {
+      break;
+    }
+  }
+  cJSON_Delete(body);
+  if (status < 200 || status > 299) {
+    WB_LOG_WARN(WB_LOG_CAT_NET,
+                "WinBolo.net server/game_over failed: HTTP %d; the round's "
+                "result was not recorded", status);
+  }
+}
+
+/*********************************************************
+*NAME:          winbolonetQueueHeldGameOver
+*PURPOSE:
+* Queues the held result for the worker and drops it.
+* Called with the session's quit about to be queued behind
+* it: the worker posts one job at a time, oldest first, and
+* this job's retry runs inside the job, so the quit is not
+* taken until the result has been answered or given up on.
+* Returns FALSE when the worker is not running, with the
+* result still held for the caller's own post.
+*********************************************************/
+static bool winbolonetQueueHeldGameOver(void) {
+  if (s_gameOverBody == NULL) {
+    return TRUE;
+  }
+  if (winbolonetThreadAddGameOver(s_gameOverBody) != TRUE) {
+    return FALSE;
+  }
+  free(s_gameOverBody);
+  s_gameOverBody = NULL;
+  return TRUE;
+}
+
 /*********************************************************
 *NAME:          winbolonetEndSession
 *PURPOSE:
@@ -1326,6 +1519,10 @@ void winbolonetEndSession(uint32_t drainMaxMs) {
    * what is still queued when it passes is posted against the next
    * session, which is the cost of not holding the caller. */
   winbolonetThreadDrainFor(drainMaxMs);
+
+  /* The round's result before the quit: WinBolo.net works the game out at
+   * the quit and refuses a result that arrives after it. */
+  winbolonetServerPostHeldGameOver();
 
   /* server/quit carries the still-valid bearer for this POST. */
   body = cJSON_CreateObject();
@@ -1431,10 +1628,14 @@ bool winbolonetQueueEndSession(void) {
    * down the synchronous path. */
   body = cJSON_CreateObject();
   json_str = cJSON_PrintUnformatted(body);
-  if (json_str) {
+  /* The round's result goes on the queue ahead of the quit: WinBolo.net
+   * works the game out at the quit and refuses a result that arrives after
+   * it. When the worker will not take it, it will not take the quit either,
+   * and the result stays held for winbolonetEndSession to post. */
+  if (json_str && winbolonetQueueHeldGameOver()) {
     queued = winbolonetThreadAddSessionRequest("server/quit", json_str);
-    free(json_str);
   }
+  free(json_str);
   cJSON_Delete(body);
   /* Only once the quit is on the queue: a refusal sends the caller to
      winbolonetEndSession, which announces the same session's end itself. */
