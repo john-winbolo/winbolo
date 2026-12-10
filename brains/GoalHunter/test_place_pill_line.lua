@@ -25,6 +25,7 @@ package.loaded["print2"] = cap
 _G.print2 = cap
 
 local C       = require("constants")
+C.PP_UTIL_PER_PILLS = 0   -- 2026-12-10: this file needs no utility reserve (ceil(total / 8): test_pp_util_per_pills.lua)
 C.PLACE_STRATEGIC_V2 = false   -- 2026-12-06: this file tests the old placement scan (knob on: test_place_strategic_v2.lua)
 local U       = require("util")
 local cpf     = require("cpathfinder")

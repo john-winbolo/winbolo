@@ -388,8 +388,42 @@ M.FILL_PRIORITY = { "utility", "front", "aggro", "back" }
 -- the lowest priority; the base-guardian bonus handles must-cover bases.)
 -- A role whose share is exactly 0 gets no leftover slot (utility-to-aggro sets
 -- utility to 0: no pill is held back for it). Shares above 0 are unchanged.
-local function targets_for(total, back, front, aggro, util)
+--
+-- per_n (C.PP_UTIL_PER_PILLS, Andrew, 2026-12-10): a number > 0 makes the
+-- utility target ceil(total / per_n), capped at total, in place of the
+-- utility share. The rest (total - utility) splits over front / aggro / back:
+-- the floor of rest * share / (front + aggro + back) each, then the leftover
+-- slots in M.FILL_PRIORITY order, utility getting none (a 0-share role gets
+-- none either, unless all three shares are 0: then the rest is utility).
+-- nil or 0 = the share rule below, unchanged.
+local function targets_per_n(total, back, front, aggro, per_n)
+  local u = math.ceil(total / per_n)
+  if u > total then u = total end
+  local rest = total - u
+  local sum = back + front + aggro
+  if sum <= 0 then return { back = 0, front = 0, aggro = 0, utility = total } end
+  local t = {
+    front = math.floor(rest * front / sum),
+    aggro = math.floor(rest * aggro / sum),
+    back  = math.floor(rest * back / sum),
+  }
+  local share = { utility = 0, front = front, aggro = aggro, back = back }
+  local assigned = t.front + t.aggro + t.back
+  local i = 0
+  while assigned < rest do
+    local cat = M.FILL_PRIORITY[(i % #M.FILL_PRIORITY) + 1]
+    if cat ~= "utility" and share[cat] > 0 then
+      t[cat] = t[cat] + 1
+      assigned = assigned + 1
+    end
+    i = i + 1
+  end
+  return { back = t.back, front = t.front, aggro = t.aggro, utility = u }
+end
+
+local function targets_for(total, back, front, aggro, util, per_n)
   if total <= 0 then return { back = 0, front = 0, aggro = 0, utility = 0 } end
+  if per_n then return targets_per_n(total, back, front, aggro, per_n) end
   local t = {
     utility = math.floor(total * util),
     front   = math.floor(total * front),
@@ -411,15 +445,27 @@ local function targets_for(total, back, front, aggro, util)
   return { back = t.back, front = t.front, aggro = t.aggro, utility = t.utility }
 end
 
+-- The C.PP_UTIL_PER_PILLS divisor, or nil when the knob is off (nil, 0, not
+-- a number) or utility to aggro is on (M.u2a_on: the deep spike utility is 0,
+-- as it was before the knob). Read live, so a runtime preset=/cfg= counts.
+local function util_per_n(u2a)
+  local n = C.PP_UTIL_PER_PILLS
+  if u2a or type(n) ~= "number" or n <= 0 then return nil end
+  return n
+end
+
 function M.targets(total)
-  return targets_for(total, M.TARGET_BACK, M.TARGET_FRONT, M.TARGET_AGGRO, M.TARGET_UTIL)
+  return targets_for(total, M.TARGET_BACK, M.TARGET_FRONT, M.TARGET_AGGRO, M.TARGET_UTIL,
+                     util_per_n(M.u2a_on))
 end
 
 -- Target counts from the NORMAL shares (M.normal), whatever is live. The deep
 -- spike pill rule reads these, so the win shares cannot switch themselves off.
+-- Utility to aggro is never part of the normal shares, so PP_UTIL_PER_PILLS
+-- applies here whenever the knob is on.
 function M.normal_targets(total)
   local n = M.normal
-  return targets_for(total, n.back, n.front, n.aggro, n.util)
+  return targets_for(total, n.back, n.front, n.aggro, n.util, util_per_n(false))
 end
 
 -- ── Visualizers (R1 / brainstorm batch) ───────────────────────────────────

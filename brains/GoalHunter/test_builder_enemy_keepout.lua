@@ -45,6 +45,7 @@ _G.OBJECT_TANK, _G.OBJECT_SHOT = _G.OBJECT_TANK or 0, _G.OBJECT_SHOT or 1
 _G.OBJECT_HOSTILE = _G.OBJECT_HOSTILE or 1
 
 local C       = require("constants")
+C.PP_UTIL_PER_PILLS = 0   -- 2026-12-10: this file needs no utility reserve (ceil(total / 8): test_pp_util_per_pills.lua)
 local U       = require("util")
 local cpf     = require("cpathfinder")
 local threat  = require("threat")

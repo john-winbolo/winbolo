@@ -24,6 +24,7 @@
 package.path = "./?.lua;" .. package.path
 
 local C      = require("constants")
+C.PP_UTIL_PER_PILLS = 0   -- 2026-12-10: this file tests the utility share rule (ceil(total / 8): test_pp_util_per_pills.lua)
 -- REPAIR_BOOST and REPAIR_SMALL_TOPUP (Nov 19) change the numbers this
 -- file checks; test_repair_boost.lua covers them, so they are off here.
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
