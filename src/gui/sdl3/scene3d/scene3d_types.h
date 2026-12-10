@@ -290,9 +290,11 @@ bool scene3dPaletteIsBuiltIn(const Scene3dPalette *p);
                                        SCENE3D_MATERIAL_PLAIN or _GLOW
                                        (scene3dSkinPoseBird) */
 /* Trees, SCENE3D_MATERIAL_LEAVES, _LEAVES_FAR and _CANOPY, are drawn
- * see-through round where a tank or a builder stands
- * (scene3dEntitiesClearings), from nothing but where each pixel of them is:
- * a tree needs nothing in its vertices for it. */
+ * see-through where they stand in front of a tank or a builder
+ * (scene3dEntitiesClearings), over its silhouette alone and solid round it,
+ * and thinned round where it stands in the shadow map. Which of their
+ * pixels may be is worked out from nothing but where each pixel is: a tree
+ * needs nothing in its vertices for it. */
 /* Added to what a SCENE3D_MATERIAL_LEAVES or _LEAVES_FAR vertex carries, this
  * marks a spare tree: one a frame at low quality leaves out. */
 #define SCENE3D_CARRY_SPARE 2.0f
@@ -329,6 +331,21 @@ bool scene3dPaletteIsBuiltIn(const Scene3dPalette *p);
 #define SCENE3D_VERTEX_MATERIAL(v)                                   \
   ((v) - SCENE3D_LEAF_ANCHOR_STEP *                                  \
              (float)(int)((v) / SCENE3D_LEAF_ANCHOR_STEP))
+/* A tank's turret: a vertex of any material that turns with it carries, in
+ * place of a leaf anchor, SCENE3D_TURRET_MARK or more of
+ * SCENE3D_LEAF_ANCHOR_STEP beside its material. The rest says the point the
+ * turret turns about, x and z in the model's own space, each in
+ * SCENE3D_TURRET_STEPS-ths of a square from half a square one way to just
+ * under half the other; and, SCENE3D_TURRET_STEPS squared more, that the
+ * vertex had its material in its normal's length, which it keeps. tag[0]
+ * stays under 2^21. The drawer turns these vertices, and a model's
+ * SCENE3D_MATERIAL_GUN ones with them, about the model's up axis through
+ * that point (Scene3dGpuDraw.turret); they keep their own material's look.
+ * scene3dVertexMarkTurret puts the mark on, scene3dVertexUnmarked gives the
+ * vertex as it was without it, and SCENE3D_VERTEX_MATERIAL still gives the
+ * material. */
+#define SCENE3D_TURRET_MARK  16384.0f
+#define SCENE3D_TURRET_STEPS 128.0f /* of the pivot, to a square */
 
 /* What a vertex's tag[1] says of its image's alpha (Image alpha, above). */
 #define SCENE3D_IMAGE_ALPHA_BLEND    1.0f
@@ -403,6 +420,21 @@ float scene3dVertexImageAlpha(const Scene3dVertex *v);
  * 255, or its image's alpha is blended. */
 bool scene3dVertexSeeThrough(const Scene3dVertex *v);
 
+/* Marks v as a turret's that turns about (pivotX, pivotZ) (SCENE3D_TURRET_MARK),
+ * the pivot held to the nearest 128th of a square and to within half a
+ * square of the origin. Its normal is left as it is; any leaf anchor it
+ * carried is taken off. A vertex already marked is marked afresh. */
+void scene3dVertexMarkTurret(Scene3dVertex *v, float pivotX, float pivotZ);
+
+/* Whether v turns with a turret, and if so the point it turns about, in
+ * *pivotX and *pivotZ where they are not NULL. */
+bool scene3dVertexTurretOf(const Scene3dVertex *v, float *pivotX,
+                           float *pivotZ);
+
+/* v as it was before scene3dVertexMarkTurret, into *out (which may be v): v
+ * itself where it has no mark. */
+void scene3dVertexUnmarked(const Scene3dVertex *v, Scene3dVertex *out);
+
 /* A growable triangle list. The builders append; the drawer uploads. Owned by
  * whoever made it. */
 typedef struct Scene3dMesh {
@@ -451,11 +483,21 @@ typedef struct Scene3dAtlas {
  * thin the trees round it and whatever the lists name is never hidden by a
  * forest. Only what the lists name and the build placed is here, so the
  * trees never give away anything the player could not otherwise see. For
- * each: x, 0, z, and how far out from it the trees are thinned all the way;
- * past that they thicken again over a short way (the drawer's own). Returns
- * how many were written, at most `max`. */
+ * each: x, the height of its middle, z, and how far out from it the trees
+ * are thinned all the way: round it in the shadow map, past that thickening
+ * again over a short way (the drawer's own), and in the picture along the
+ * line from it to the eye, where only the trees in front of its silhouette
+ * are see-through. Returns how many were written, at most `max`.
+ *
+ * There are never more than SCENE3D_CLEARINGS_MAX, the size of the fragment
+ * shader's uFadeAt. The player's own tank and builder come first and always
+ * have theirs; then the other tanks and then the other builders, in the
+ * order the lists give them, until there is no more room. One left out has
+ * no trees cut away and no wall seen through for it. */
 #define SCENE3D_CLEARING_TANK    0.75f /* how far out round a tank */
 #define SCENE3D_CLEARING_BUILDER 0.30f /* and round a builder */
+#define SCENE3D_CLEARING_TANK_MIDDLE    0.25f /* how high a tank's middle is */
+#define SCENE3D_CLEARING_BUILDER_MIDDLE 0.10f /* and a builder's */
 int scene3dEntitiesClearings(float (*clear)[4], int max);
 const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision);
 /* The white water boats and wading tanks leave behind them, as one mesh in

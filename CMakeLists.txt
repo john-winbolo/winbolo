@@ -5938,6 +5938,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_sky.c
     tests/unit/test_scene3d_chimney.c
     tests/unit/test_scene3d_pause.c
+    tests/unit/test_scene3d_hull.c
     tests/unit/test_scene3d_lean.c
     tests/unit/test_scene3d_settle.c
     tests/unit/test_scene3d_vram.c
@@ -8992,6 +8993,7 @@ set(_unit_test_names
     lv_rule_changes_armour_levels
     lv_rule_changes_live_same_tick
     lv_rule_changes_lgm_blast_shape_outside
+    lv_rule_changes_free_steering
     lv_presentation_seek
     lv_presentation_hostile
     lv_presentation_scripted_round
@@ -9244,6 +9246,7 @@ set(_unit_test_names
     scene3d_skin_pill_stages
     scene3d_skin_lean
     scene3d_skin_tank_boat
+    scene3d_skin_turret_tank_only
     scene3d_skin_boat_deck
     scene3d_skin_drop
     scene3d_skin_byte_cap
@@ -9301,6 +9304,16 @@ set(_unit_test_names
     scene3d_shore_band_ground
     scene3d_world_clock_pause
     scene3d_world_clock_replay
+    scene3d_hull_follows_travel
+    scene3d_hull_per_model
+    scene3d_hull_builtin_turrets
+    scene3d_hull_turret_mark
+    scene3d_hull_steady_turn
+    scene3d_hull_tap
+    scene3d_gltf_turret_node
+    scene3d_gltf_turret_material
+    scene3d_gltf_turret_none
+    scene3d_gltf_turret_round_trip
     scene3d_world_clock_wrap
     scene3d_photo_kind
     scene3d_photo_pause

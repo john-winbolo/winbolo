@@ -67,7 +67,10 @@
  *  overhead, and --no-overhead only those overhead, as the
  *  view's two cloud settings do. --no-wind stands the trees
  *  and ground cover still, as the view's wind setting off
- *  does; flags fly either way. --heading
+ *  does; flags fly either way. --hull-follows draws each
+ *  tank's hull facing its sixteenth of a turn and its turret
+ *  and gun the exact facing, as the view's Hull Follows
+ *  Travel setting does, for a tank model with a turret. --heading
  *  turns the tank the camera follows (0..255, 0 is north).
  *  --scene pills stands pillboxes on each ground a pillbox
  *  can be put down on, drawn as that ground, round a tank
@@ -1588,12 +1591,22 @@ typedef struct Options {
   bool        playAim;    /* in place of the play: the player's tank on the
                              road facing --heading, firing along it */
   bool        aimBoat;    /* and with it on a boat at aimAt, not firing */
+  bool        aimTurn;    /* or turning on the spot on the road, firing
+                             four times */
+  bool        aimLand;    /* --aim's and --aim-turn's tank stands at aimAt,
+                             on whatever ground is there, not on the road */
+  float       aimTurnRate; /* --aim-turn's rate of turn, 256ths of a turn a
+                              second */
   float       aimAt[2];
   bool        playSmokeRun; /* in place of the play: the player's tank
                                standing, driving, turning west and stopping,
                                firing all the while at enemies ahead */
   bool        holdFire;   /* and with it not firing */
   bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
+  bool        allyGiven;  /* an ally's tank stands at allyX, allyZ */
+  float       allyX, allyZ;
+  int         allyAngle;
+  bool        forestAlone; /* --forest with no enemy in the trees */
   bool        enemyBoat;  /* on a boat */
   float       enemyX, enemyZ;
   int         enemyAngle;
@@ -1607,6 +1620,9 @@ typedef struct Options {
                              setting off */
   bool        noWind;     /* trees and ground cover stand still, as the
                              view's wind setting off */
+  bool        hullFollows; /* each tank's hull faces its sixteenth of a
+                              turn and its turret the exact aim, as the
+                              view's Hull Follows Travel setting */
   float       lightBearing; /* where the map scenes' light comes from, in
                                degrees clockwise from north */
   bool        noOverhead; /* none overhead, as the view's overhead clouds
@@ -1769,7 +1785,7 @@ static int usage(void) {
           "                   [--heading 0..255] [--time seconds]\n"
           "                   [--all-live] [--tiles] [--no-ring] [--no-labels]\n"
           "                   [--no-beams] [--no-clouds] [--no-overhead]\n"
-          "                   [--no-wind]\n"
+          "                   [--no-wind] [--hull-follows]\n"
           "                   [--light-bearing degrees]\n"
           "                   [--out file.png]\n"
           "                   [--size WxH]\n"
@@ -1840,7 +1856,8 @@ static int usage(void) {
           "       boat and puts the camera there; --build wall|half|\n"
           "       pill|repair|road|trees plays a builder making that\n"
           "       on a square ahead of the tank instead (mine: laying a\n"
-          "       mine the map memory shows), and --build land\n"
+          "       mine the map memory shows; past: walking to a wall\n"
+          "       that is there all along), and --build land\n"
           "       the builder landing from his parachute (or the skin's\n"
           "       craft) by the tank and walking back to it; --drive plays\n"
           "       an enemy tank setting off, turning, stopping and being\n"
@@ -1856,7 +1873,9 @@ static int usage(void) {
           "       --sail a boat sailing east and turning north in the\n"
           "       lake, and a shell bursting in the water beside it;\n"
           "       --forest a tank driving west into and through the big\n"
-          "       forest, past an enemy standing in it; --fight a busy\n"
+          "       forest, past an enemy standing in it (--forest-alone:\n"
+          "       with no enemy, as the game leaves out one the trees\n"
+          "       hide); --fight a busy\n"
           "       fight round the player's tank, with dozens of shells\n"
           "       in the air and bursting at every stage at once;\n"
           "       --tracks a tank driving east off rubble over grass,\n"
@@ -1925,7 +1944,14 @@ static int usage(void) {
           "       --aim the player's tank on the road facing --heading,\n"
           "       which need not be one of the sixteen frames, firing\n"
           "       twice along it; --aim-boat x,z puts it on a boat\n"
-          "       at x,z instead, turning on the spot, not firing\n"
+          "       at x,z instead, turning on the spot, not firing;\n"
+          "       --aim-turn turns it on the spot on the road from\n"
+          "       --heading, clockwise, firing four times as it turns;\n"
+          "       --aim-turn-rate N turns it N 256ths of a turn a second\n"
+          "       (48; the game turns a tank 100 on grass and road, 50 in\n"
+          "       forest and 25 on rubble, swamp, craters and river);\n"
+          "       --aim-at x,z stands --aim's or --aim-turn's tank at\n"
+          "       x,z in place of the road\n"
           "       --smoke-run the player's tank on open grass standing,\n"
           "       driving north, turning west on the move, driving on and\n"
           "       stopping, firing all the while at an enemy standing\n"
@@ -1948,7 +1974,9 @@ static int usage(void) {
           "       and rubble,z drive along z instead; each frame prints\n"
           "       how the tank sits\n"
           "       --enemy x,z,angle stands one more enemy tank there,\n"
-          "       and with --enemy-boat on its boat\n"
+          "       in a still or a play, and in a still with --enemy-boat\n"
+          "       on its boat\n"
+          "       --ally x,z,angle stands an ally's tank there in a play\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
           "       D (0 whole .. 1 no armour left) in a play: the player's\n"
           "       own is 0, the enemy 1 and the ally on its boat 2\n"
@@ -1976,6 +2004,10 @@ static void shotNoLonger(const char *arg) {
   printf("Scene3dShot: %s no longer does anything: pictures are drawn by "
          "the game's 3D view\n", arg);
 }
+
+/* --aim-turn's rate of turn unless --aim-turn-rate says, in 256ths of a turn
+   a second. */
+#define AIM_TURN_RATE 48.0f
 
 static bool parseOptions(int argc, char **argv, Options *o) {
   o->out = "scene3d_shot.png";
@@ -2067,12 +2099,17 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->groundThreads = -1;
   o->playAim = false;
   o->aimBoat = false;
+  o->aimTurn = false;
+  o->aimLand = false;
+  o->aimTurnRate = AIM_TURN_RATE;
   o->playSmokeRun = false;
   o->holdFire = false;
   o->craters = NULL;
   o->lean = NULL;
   o->settle = NULL;
   o->enemyGiven = false;
+  o->allyGiven = false;
+  o->forestAlone = false;
   o->enemyBoat = false;
   o->enemyX = o->enemyZ = 0.0f;
   o->enemyAngle = 0;
@@ -2135,6 +2172,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--no-wind") == 0) {
       o->noWind = true;
+      continue;
+    }
+    if (strcmp(arg, "--hull-follows") == 0) {
+      o->hullFollows = true;
       continue;
     }
     if (strcmp(arg, "--no-overhead") == 0) {
@@ -2280,6 +2321,11 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->playForest = true;
       continue;
     }
+    if (strcmp(arg, "--forest-alone") == 0) {
+      o->playForest = true;
+      o->forestAlone = true;
+      continue;
+    }
     if (strcmp(arg, "--fight") == 0) {
       o->playFight = true;
       continue;
@@ -2336,6 +2382,11 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--aim") == 0) {
       o->playAim = true;
+      continue;
+    }
+    if (strcmp(arg, "--aim-turn") == 0) {
+      o->playAim = true;
+      o->aimTurn = true;
       continue;
     }
     if (strcmp(arg, "--smoke-run") == 0) {
@@ -2503,7 +2554,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       if (strcmp(value, "wall") != 0 && strcmp(value, "half") != 0 &&
           strcmp(value, "pill") != 0 && strcmp(value, "repair") != 0 &&
           strcmp(value, "road") != 0 && strcmp(value, "trees") != 0 &&
-          strcmp(value, "land") != 0 && strcmp(value, "mine") != 0) {
+          strcmp(value, "land") != 0 && strcmp(value, "mine") != 0 &&
+          strcmp(value, "past") != 0) {
         return false;
       }
       o->build = value;
@@ -2513,12 +2565,28 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       }
       o->playAim = true;
       o->aimBoat = true;
+      o->aimLand = false;
+    } else if (strcmp(arg, "--aim-turn-rate") == 0) {
+      o->aimTurnRate = (float)atof(value);
+      if (!(o->aimTurnRate > 0.0f && o->aimTurnRate <= 1000.0f)) return false;
+    } else if (strcmp(arg, "--aim-at") == 0) {
+      if (sscanf(value, "%f,%f", &o->aimAt[0], &o->aimAt[1]) != 2) {
+        return false;
+      }
+      o->aimLand = true;
+      o->aimBoat = false;
     } else if (strcmp(arg, "--enemy") == 0) {
       if (sscanf(value, "%f,%f,%d", &o->enemyX, &o->enemyZ, &o->enemyAngle) !=
           3) {
         return false;
       }
       o->enemyGiven = true;
+    } else if (strcmp(arg, "--ally") == 0) {
+      if (sscanf(value, "%f,%f,%d", &o->allyX, &o->allyZ, &o->allyAngle) !=
+          3) {
+        return false;
+      }
+      o->allyGiven = true;
     } else if (strcmp(arg, "--damage") == 0) {
       const char *at = value;
       while (*at != '\0') {
@@ -3516,7 +3584,8 @@ static void birdsLists(float t, screenTanks *tanks,
  * big forest, drives west into it at a tank's speed on grass and on through
  * it, and passes an enemy standing in the trees a little south of its way.
  * Its place moves once a game tick, as the lists do. self is the tank. */
-static void forestLists(float t, screenTanks *tanks, float self[3]) {
+static void forestLists(float t, bool alone, screenTanks *tanks,
+                        float self[3]) {
   const float from = 36.2f, z = 47.6f, speed = 1.4f, setOff = 0.2f;
   float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
   float x = from - speed * (k - setOff);
@@ -3536,7 +3605,7 @@ static void forestLists(float t, screenTanks *tanks, float self[3]) {
   tanks->pos[1].angle = 0;
   tanks->pos[1].frame = TANK_EVIL_0;
   tanks->pos[1].playerNum = 1;
-  tanks->numTanksScreen = 2;
+  tanks->numTanksScreen = alone ? 1 : 2;
 }
 
 /* The --fight play: the player's tank stands still facing north while
@@ -3584,41 +3653,56 @@ static void fightLists(float t, screenTanks *tanks,
  * (0..255, clockwise from north), which need not be one of the sixteen
  * frames, and fires at 0.2 s and again at 0.9 s along that angle at 7
  * squares a second. A shell is listed as the game lists one: its frame the
- * nearest of the sixteen, its angle the full one. self is the tank. */
+ * nearest of the sixteen, its angle the full one. The tank too is listed
+ * with the frame nearest its angle. With `turn` it turns on the spot from
+ * `angle` at `turnRate`, 256ths of a turn a second, and fires twice more, at 1.6 s and 2.3 s, each
+ * shell along the angle it was fired at. With landAt it stands there in
+ * place of the road. self is the tank. */
 static void aimLists(float t, int angle, const float *boatAt,
-                     screenTanks *tanks, struct screenBulletsObj shot[6],
+                     const float *landAt, bool turn, float turnRate,
+                     screenTanks *tanks,
+                     struct screenBulletsObj shot[6],
                      screenBullets *bullets, float self[3]) {
-  const float fireAt[2] = {0.2f, 0.9f};
+  const float fireAt[4] = {0.2f, 0.9f, 1.6f, 2.3f};
+  const int fires = turn ? 4 : 2;
+  const int start = angle;
   float heading;
   /* On a boat it turns on the spot, a sixteenth of the way round each half
      second, a frame at a time, as a tank turning in the game is listed. */
   if (boatAt != NULL) angle = (angle + 16 * (int)(t / 0.5f)) & 255;
+  /* Turning on the spot on the road: steadily clockwise, its angle listed
+     as a whole number and its frame the sixteenth nearest. */
+  if (turn && boatAt == NULL && t > 0.0f) {
+    angle = (start + (int)(turnRate * t)) & 255;
+  }
   heading = (float)angle * 6.2831853f / 256.0f;
-  float fx = sinf(heading), fz = -cosf(heading);
   int b = 0;
 
   memset(tanks, 0, sizeof *tanks);
   memset(shot, 0, 6 * sizeof shot[0]);
   *bullets = NULL;
-  self[0] = boatAt != NULL ? boatAt[0] : 41.5f;
-  self[1] = boatAt != NULL ? boatAt[1] : 41.2f;
+  self[0] = boatAt != NULL ? boatAt[0] : landAt != NULL ? landAt[0] : 41.5f;
+  self[1] = boatAt != NULL ? boatAt[1] : landAt != NULL ? landAt[1] : 41.2f;
   self[2] = heading;
   playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
             &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
   tanks->pos[0].angle = (BYTE)angle;
   tanks->pos[0].frame =
-      boatAt != NULL ? (BYTE)(TANK_SELFBOAT_0 + (((angle + 8) / 16) & 15))
-                     : TANK_SELF_2;
+      (BYTE)((boatAt != NULL ? TANK_SELFBOAT_0 : TANK_SELF_0) +
+             (((angle + 8) / 16) & 15));
   if (boatAt != NULL) t = -1.0f; /* standing, never firing */
   tanks->pos[0].playerNum = 0;
   tanks->numTanksScreen = 1;
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < fires; i++) {
     float run = 0.55f + 7.0f * (t - fireAt[i]);
+    /* Each shell goes the way the tank aimed as it fired. */
+    int at = turn ? (start + (int)(turnRate * fireAt[i])) & 255 : angle;
+    float h = (float)at * 6.2831853f / 256.0f;
     if (t < fireAt[i] || t >= fireAt[i] + 0.5f) continue;
     playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
-              self[0] + fx * run, self[1] + fz * run);
-    shot[b].frame = (BYTE)(SHELL_DIR0 + (((angle + 7) / 16) & 15));
-    shot[b].angle = (BYTE)angle;
+              self[0] + sinf(h) * run, self[1] - cosf(h) * run);
+    shot[b].frame = (BYTE)(SHELL_DIR0 + (((at + 7) / 16) & 15));
+    shot[b].angle = (BYTE)at;
     b++;
   }
   for (int i = 0; i < b; i++) {
@@ -4601,6 +4685,7 @@ static bool hitsLists(float t, float step, float x, float z, ShotMap *map,
  * changed to match: he walks north from in front of the tank to the square,
  * the square becomes what --build names the moment he reaches its middle, as
  * it does in the game, he stands there BUILD_STAND seconds and then walks
+ * back. With "past" the square is a wall all along and he walks onto it and
  * back. Returns true when the map changed at this step. */
 /* --build land: the player's builder comes in under his parachute from the
  * north west at the game's speed (lgm_helicopter_speed, 3 world units a
@@ -4682,6 +4767,7 @@ static bool buildLists(float t, float step, const char *what, ShotMap *map,
     playPlace(&lgm[0].mx, &lgm[0].my, &lgm[0].wx, &lgm[0].wy, 41.5f - 1.0f / 32.0f,
               z - 1.0f / 32.0f);
     lgm[0].frame = (BYTE)((int)(t * 50.0f) % 3);
+    lgm[0].own = TRUE; /* the player's own: outlined yellow */
   } else {
     /* Back in the tank: off the list. */
     lgm[0].mx = 0;
@@ -4694,11 +4780,12 @@ static bool buildLists(float t, float step, const char *what, ShotMap *map,
     *item = 0;
     if (strcmp(what, "half") == 0) *terrain = HALFBUILDING;
     if (strcmp(what, "trees") == 0) *terrain = FOREST;
+    if (strcmp(what, "past") == 0) *terrain = BUILDING;
     if (strcmp(what, "repair") == 0) *item = PILL_GOOD_15 + 9; /* armour 6 */
     map->mine[BUILD_SQUARE_X][BUILD_SQUARE_Y] = 0;
     changed = true;
   }
-  if (t >= arrive && t - step < arrive) {
+  if (t >= arrive && t - step < arrive && strcmp(what, "past") != 0) {
     if (strcmp(what, "wall") == 0 || strcmp(what, "half") == 0) {
       *terrain = BUILDING;
     } else if (strcmp(what, "pill") == 0) {
@@ -5090,7 +5177,7 @@ static bool playListsAt(PlayLists *p, const Options *o, float t,
     sailLists(t, &p->tanks, p->shot, &p->bullets, p->self);
     p->lgms = NULL;
   } else if (o->playForest) {
-    forestLists(t, &p->tanks, p->self);
+    forestLists(t, o->forestAlone, &p->tanks, p->self);
     p->lgms = NULL;
   } else if (o->playFight) {
     fightLists(t, &p->tanks, p->fight, &p->bullets, p->self);
@@ -5120,7 +5207,9 @@ static bool playListsAt(PlayLists *p, const Options *o, float t,
                         &p->bullets, p->self);
     p->lgms = NULL;
   } else if (o->playAim) {
-    aimLists(t, o->heading, o->aimBoat ? o->aimAt : NULL, &p->tanks, p->shot,
+    aimLists(t, o->heading, o->aimBoat ? o->aimAt : NULL,
+             o->aimLand ? o->aimAt : NULL, o->aimTurn, o->aimTurnRate,
+             &p->tanks, p->shot,
              &p->bullets, p->self);
     p->lgms = NULL;
   } else if (o->playSmokeRun) {
@@ -5163,6 +5252,21 @@ static bool playListsAt(PlayLists *p, const Options *o, float t,
                         &p->tanks, p->lgm, p->shot, &p->bullets, p->self);
   }
   if (o->build != NULL && p->lgm[0].mx == 0) p->lgms = NULL;
+  /* --enemy and --ally: one more tank each, standing still. */
+  for (int k = 0; k < 2; k++) {
+    bool given = k == 0 ? o->enemyGiven : o->allyGiven;
+    int n = p->tanks.numTanksScreen;
+    if (!given || n >= (int)SDL_arraysize(p->tanks.pos)) continue;
+    int angle = (k == 0 ? o->enemyAngle : o->allyAngle) & 255;
+    playPlace(&p->tanks.pos[n].mx, &p->tanks.pos[n].my, &p->tanks.pos[n].wx,
+              &p->tanks.pos[n].wy, (k == 0 ? o->enemyX : o->allyX) - 0.5f,
+              (k == 0 ? o->enemyZ : o->allyZ) - 0.5f);
+    p->tanks.pos[n].angle = (BYTE)angle;
+    p->tanks.pos[n].frame =
+        (BYTE)((k == 0 ? TANK_EVIL_0 : TANK_GOOD_0) + ((angle + 8) / 16) % 16);
+    p->tanks.pos[n].playerNum = (BYTE)(8 + k);
+    p->tanks.numTanksScreen = n + 1;
+  }
   return changed;
 }
 
@@ -5662,6 +5766,7 @@ static bool shotViewOpen(ShotView *sv, SDL_GPUDevice *device, const Options *o,
   scene3dViewSetClouds(v, !o->noClouds);
   scene3dViewSetCloudsOverhead(v, !o->noOverhead);
   scene3dViewSetWind(v, !o->noWind);
+  scene3dViewSetHullFollows(v, o->hullFollows);
   scene3dViewSetBaseBeams(v, !o->noBeams);
   scene3dViewSetGrid(v, !o->noGrid);
   scene3dViewSetBlurs(v, &o->blurs);

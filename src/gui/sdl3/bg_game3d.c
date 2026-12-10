@@ -461,6 +461,7 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
     scene3dViewSetDetail(s_view, &detail);
   }
   scene3dViewSetWind(s_view, gameFrontView3dWind);
+  scene3dViewSetHullFollows(s_view, gameFrontView3dHullFollows);
   scene3dViewSetBaseBeams(s_view, gameFrontView3dHudBaseBeams);
   scene3dViewSetSlide(s_view, BG3D_SLIDE);
   scene3dViewSetZoom(s_view, BG3D_ZOOM);

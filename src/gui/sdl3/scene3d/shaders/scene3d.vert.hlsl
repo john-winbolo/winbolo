@@ -78,6 +78,10 @@ cbuffer VertexUniforms : register(b0, space1) {
      the height and z in the model's own space its gun parts turn about. x
      0 turns nothing. */
   float4   uGun;
+  /* A tank's turret turned apart from its hull, to where the tank aims: x
+     how far, radians clockwise seen from above; y and z the x and z in the
+     model's own space it turns about. x 0 turns nothing. */
+  float4   uTurret;
 };
 
 /* The flood map (scene3dFloodMapFill in scene3d_flood.h): for each point
@@ -336,11 +340,24 @@ VertexOutput main(VertexInput input) {
    * (SCENE3D_LEAF_ANCHOR): 32 times a whole number, read back here by a
    * division by a power of two, which is exact on any hardware. */
   float anchor = 0.0;
+  /* A part of a tank's turret carries 16384 or more there in place of an
+   * anchor (SCENE3D_TURRET_MARK), and nothing of a tree; 16384 more again
+   * says its material is its normal's length, and it is drawn as a vertex
+   * that names nothing is. */
+  bool turret = false;
   if (input.tag.x > -0.5) {
     float named = floor(input.tag.x + 0.5);
     anchor = floor(named / 32.0);
     material = named - anchor * 32.0;
     carried = tagY;
+    if (anchor > 16383.5) {
+      turret = true;
+      if (anchor > 32767.5) {
+        material = -1.0;
+        carried = 0.0;
+      }
+      anchor = 0.0;
+    }
   }
   output.extra = float2(0.0, 0.0);
   float2 uv = input.uv;
@@ -373,6 +390,20 @@ VertexOutput main(VertexInput input) {
     colour.a *= saturate(uAnim.w);
     pos.x *= 0.55 + 0.45 * saturate(uAnim.w);
   }
+  /* A turret and the gun turned apart from the hull, to where the tank
+   * aims: about the model's up axis through the turret's pivot, clockwise
+   * seen from above as the model's own heading turns it (forward is -z).
+   * Each part keeps its own material's look. */
+  bool turned = uTurret.x != 0.0 &&
+                (turret || (material > 10.5 && material < 11.5));
+  float turretCos = 1.0, turretSin = 0.0;
+  if (turned) {
+    turretCos = cos(uTurret.x);
+    turretSin = sin(uTurret.x);
+    float dx = pos.x - uTurret.y, dz = pos.z - uTurret.z;
+    pos.x = uTurret.y + dx * turretCos - dz * turretSin;
+    pos.z = uTurret.z + dx * turretSin + dz * turretCos;
+  }
   output.local = pos;
   /* A gun going off rocks the whole model back on its tracks. */
   pos.y -= pos.z * uAnim.z * 0.05;
@@ -383,6 +414,12 @@ VertexOutput main(VertexInput input) {
     float c = cos(uGun.x), s = sin(uGun.x);
     modelNormal = float3(modelNormal.x, modelNormal.y * c - modelNormal.z * s,
                          modelNormal.y * s + modelNormal.z * c);
+  }
+  if (turned) {
+    /* And a turned turret's and gun's faces turn with them. */
+    modelNormal = float3(modelNormal.x * turretCos - modelNormal.z * turretSin,
+                         modelNormal.y,
+                         modelNormal.x * turretSin + modelNormal.z * turretCos);
   }
   /* A boat riding the swell is lifted and leaned about its origin, at the
    * waterline, by what the draw says; the white water round it, its bow

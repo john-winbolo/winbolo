@@ -184,6 +184,12 @@ void  lv_view3dSetClouds(bool on, bool overhead);
  * game's own setting, which the viewer reads and does not change. On unless
  * set. */
 void  lv_view3dSetWind(bool on);
+/* Whether each tank's hull keeps to the sixteenth of a turn it travels along
+ * while its turret takes the aim (scene3dViewSetHullFollows). The game's own
+ * setting, which the viewer reads and does not change. Not applied while the
+ * recording's tank_free_steering rule is on at the playhead
+ * (LvSceneFeed::freeSteering), as the game does. Off unless set. */
+void  lv_view3dSetHullFollows(bool on);
 /* Whether damaged tanks trail smoke, each by its armour as the recording
  * states it (scene3dViewSetPlayerDamage). Every tank may: a recording is
  * watched after the fact, and the Tank panel shows any tank's armour. On
@@ -335,6 +341,7 @@ static inline void  lv_view3dSetClouds(bool on, bool overhead) {
   (void)on; (void)overhead;
 }
 static inline void  lv_view3dSetWind(bool on) { (void)on; }
+static inline void  lv_view3dSetHullFollows(bool on) { (void)on; }
 static inline bool  lv_view3dTankSmoke(void) { return false; }
 static inline void  lv_view3dSetTankSmoke(bool on) { (void)on; }
 static inline void lv_view3dPan(float fromX, float fromY, float toX, float toY) {

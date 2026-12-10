@@ -297,6 +297,8 @@ typedef struct PartKey {
                       its material carries something else there */
   bool wingGlow;   /* a wing that is drawn glowing */
   int  word;       /* a piece's words (Scene3dGltfTeam), or -1 */
+  bool turret;     /* it turns with a tank's turret (SCENE3D_TURRET_MARK),
+                      written in the node named "turret" */
 } PartKey;
 
 typedef struct Part {
@@ -338,7 +340,13 @@ static float normalLength(const Scene3dVertex *v) {
                v->normal[2] * v->normal[2]);
 }
 
-static void keyOf(PartKey *k, const Scene3dVertex *v, int shade, int word) {
+static void keyOf(PartKey *k, const Scene3dVertex *marked, int shade,
+                  int word) {
+  /* A part that turns with a turret is written as it was before it was
+     marked, in the node that says it turns. */
+  Scene3dVertex plain;
+  const Scene3dVertex *v = &plain;
+  scene3dVertexUnmarked(marked, &plain);
   memset(k, 0, sizeof(*k));
   k->word = word;
   k->byTag = SCENE3D_VERTEX_NAMED(v);
@@ -368,6 +376,7 @@ static void keyOf(PartKey *k, const Scene3dVertex *v, int shade, int word) {
   }
   k->wingGlow = k->byTag && k->material == (int)SCENE3D_MATERIAL_WING &&
                 v->tag[1] >= SCENE3D_MATERIAL_GLOW - 0.5f;
+  k->turret = scene3dVertexTurretOf(marked, NULL, NULL);
 }
 
 static bool keySame(const PartKey *a, const PartKey *b) {
@@ -375,7 +384,8 @@ static bool keySame(const PartKey *a, const PartKey *b) {
          a->shade == b->shade && a->byTag == b->byTag &&
          a->hasTag == b->hasTag && a->noNormal == b->noNormal &&
          a->textured == b->textured && sameBits(a->said, b->said) &&
-         a->wingGlow == b->wingGlow && a->word == b->word;
+         a->wingGlow == b->wingGlow && a->word == b->word &&
+         a->turret == b->turret;
 }
 
 /* Whether a part is a facing one that glows, and what its image's alpha
@@ -484,11 +494,15 @@ static bool cutMesh(Cut *c, const Scene3dMesh *m, const Scene3dGltfTeam *team,
     return false;
   }
 
-  for (i = 0; i < m->vertCount; i++) {
-    const Scene3dVertex *v = &m->verts[i];
+  /* The parts that turn with a turret after all the others, as the reader
+     reads them from the node named "turret". */
+  for (i = 0; i < 2u * m->vertCount; i++) {
+    uint32_t at = i % m->vertCount;
+    const Scene3dVertex *v = &m->verts[at];
     PartKey k;
-    keyOf(&k, v, team != NULL ? team->vertShade[i] : -1,
-          team != NULL && team->vertWord != NULL ? team->vertWord[i] : -1);
+    keyOf(&k, v, team != NULL ? team->vertShade[at] : -1,
+          team != NULL && team->vertWord != NULL ? team->vertWord[at] : -1);
+    if (k.turret != (i >= m->vertCount)) continue;
     for (p = 0; p < c->partCount; p++) {
       if (keySame(&c->part[p].key, &k)) break;
     }
@@ -506,8 +520,8 @@ static bool cutMesh(Cut *c, const Scene3dMesh *m, const Scene3dGltfTeam *team,
       c->part[p].key = k;
       c->partCount++;
     }
-    c->partOf[i] = p;
-    c->localOf[i] = c->part[p].vertCount++;
+    c->partOf[at] = p;
+    c->localOf[at] = c->part[p].vertCount++;
     if (v->rgba[3] < 255) c->part[p].seeThrough = true;
   }
 
@@ -779,7 +793,7 @@ static bool writeGlb(Scene3dGltfBuffer *out, const Scene3dMesh *m,
   Text json;
   View *view = NULL;
   float *normals = NULL;
-  uint32_t viewCount = 0, p, i, n;
+  uint32_t viewCount = 0, p, i, n, turretFrom;
   uint32_t imageOffset[PNG_COUNT] = { 0 }, imageLength[PNG_COUNT] = { 0 };
   /* Each PNG's number among the file's images and textures, -1 for none. */
   int imageIndex[PNG_COUNT] = { -1, -1, -1 }, imageCount = 0, k;
@@ -842,7 +856,14 @@ static bool writeGlb(Scene3dGltfBuffer *out, const Scene3dMesh *m,
             ok = bufferAdd(&bin, v->uv, sizeof(v->uv));
             break;
           default:
-            ok = bufferAdd(&bin, v->tag, sizeof(v->tag));
+            if (part->key.turret) {
+              /* The node says it turns; the tag is as it was before. */
+              Scene3dVertex plain;
+              scene3dVertexUnmarked(v, &plain);
+              ok = bufferAdd(&bin, plain.tag, sizeof(plain.tag));
+            } else {
+              ok = bufferAdd(&bin, v->tag, sizeof(v->tag));
+            }
             break;
         }
       }
@@ -890,17 +911,42 @@ static bool writeGlb(Scene3dGltfBuffer *out, const Scene3dMesh *m,
       break;
     }
   }
+  /* The parts that turn with a turret, which cutMesh put last, go in a mesh
+     of their own under a node named "turret" whose origin is the point they
+     turn about; a child of it moves them back by as much, so that every
+     point is read back where it was. */
+  for (turretFrom = 0; turretFrom < c.partCount; turretFrom++) {
+    if (c.part[turretFrom].key.turret) break;
+  }
   textf(&json, ",\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":");
   stringText(&json, name);
-  textf(&json, ",\"mesh\":0}],\"meshes\":[{\"name\":");
-  stringText(&json, name);
-  textf(&json, ",\"primitives\":[");
+  if (turretFrom > 0) textf(&json, ",\"mesh\":0");
+  if (turretFrom < c.partCount) {
+    float pivot[2] = { 0.0f, 0.0f };
+    scene3dMeshTurret(m, pivot);
+    textf(&json, ",\"children\":[1]},{\"name\":\"turret\",\"translation\":[");
+    floatText(&json, pivot[0]);
+    textf(&json, ",0,");
+    floatText(&json, pivot[1]);
+    textf(&json, "],\"children\":[2]},{\"name\":\"turret_parts\","
+                 "\"translation\":[");
+    floatText(&json, -pivot[0]);
+    textf(&json, ",0,");
+    floatText(&json, -pivot[1]);
+    textf(&json, "],\"mesh\":%d", turretFrom > 0 ? 1 : 0);
+  }
+  textf(&json, "}],\"meshes\":[");
   for (p = 0, i = 0; p < c.partCount; p++) {
     const Part *part = &c.part[p];
     uint32_t a = i;
+    if (p == 0 || p == turretFrom) {
+      textf(&json, "%s{\"name\":", p == 0 ? "" : "]},");
+      stringText(&json, p == turretFrom ? "turret" : name);
+      textf(&json, ",\"primitives\":[");
+    }
     textf(&json, "%s{\"attributes\":{\"POSITION\":%u,\"NORMAL\":%u,"
                  "\"COLOR_0\":%u",
-          p == 0 ? "" : ",", a, a + 1, a + 2);
+          p == 0 || p == turretFrom ? "" : ",", a, a + 1, a + 2);
     a += 3;
     if (part->key.textured) textf(&json, ",\"TEXCOORD_0\":%u", a++);
     if (part->key.hasTag) textf(&json, ",\"_TAG\":%u", a++);
@@ -1378,6 +1424,10 @@ int scene3dGltfModels(Scene3dGltfModel *out, int max) {
 #define TRACK_LINKS_PER_SQUARE 12.0f
 /* What a vertex's tag is worked out as: none, or its material. */
 #define WORK_NONE 0xFFu
+/* How a vertex was said to turn with a tank's turret (Reader.turret): by its
+ * material's name, or, which counts for more, by the node it is in. */
+#define READ_TURRET_NAMED 1u
+#define READ_TURRET_NODE  2u
 
 static const uint8_t kReadGrey[4] = { 128, 128, 128, 255 };
 
@@ -1396,6 +1446,7 @@ typedef struct ReadMat {
   bool             team;      /* coloured by shade of the team colour */
   Scene3dGltfShade shade;
   bool             glow;      /* "facing_glow": a facing part that glows */
+  bool             turret;    /* "turret": plain, and turns with the turret */
   /* What a building piece's part names (scene3d_pieces.h): its colour class,
      SCENE3D_PIECE_CLASS_TEAM for "team" or none, whose shade multiplies the
      vertex colour where it is a class; and its rim and the rest. */
@@ -1452,6 +1503,15 @@ typedef struct Reader {
   uint8_t       *work;    /* by vertex: the material to work its tag out for,
                              or WORK_NONE */
   uint8_t       *side;    /* by vertex: its material's side */
+  /* By vertex: READ_TURRET_NODE where it is in a node named "turret" or one
+     of its children, READ_TURRET_NAMED where it is only of a material named
+     so, 0 for the rest (markTurret). How many turret nodes the node being
+     read is in, and the first such node's place in the model, x and z, the
+     point the turret turns about. */
+  uint8_t       *turret;
+  uint32_t       inTurret;
+  bool           turretNode;
+  double         turretAt[2];
   ReadPieceVert *pieceVert; /* by vertex: what its part names of a piece,
                                read for scene3dGltfReadRims alone; NULL
                                otherwise */
@@ -1813,6 +1873,7 @@ static void parseName(ReadMat *m, const char *name) {
   m->noNormal = false;
   m->team = false;
   m->glow = false;
+  m->turret = false;
   m->cls = SCENE3D_PIECE_CLASS_TEAM;
   memset(&m->piece, 0, sizeof(m->piece));
   n = strlen(name);
@@ -1867,6 +1928,11 @@ static void parseName(ReadMat *m, const char *name) {
     material = (int)SCENE3D_MATERIAL_WING;
     side = 0;
     m->glow = true;
+  } else if (colour != s && strcmp(s, "turret") == 0) {
+    /* A tank's turret, plain, that turns to where the tank aims. */
+    material = (int)SCENE3D_MATERIAL_PLAIN;
+    side = 0;
+    m->turret = true;
   } else {
     material = materialOfName(colour == s ? "" : s, &side);
   }
@@ -2656,9 +2722,13 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
     }
   }
   /* The material in the normal's length, or the normal left free where
-     the tag names it. */
+     the tag names it. Whether it turns with the turret is noted, for the
+     mark it is given once the model is read (markTurret). */
   for (i = first; i < first + n; i++) {
     Scene3dVertex *v = &out->verts[i];
+    r->turret[i] = (uint8_t)(r->inTurret > 0 ? READ_TURRET_NODE
+                             : mat->turret   ? READ_TURRET_NAMED
+                                             : 0);
     if (SCENE3D_VERTEX_NAMED(v)) {
       if (mat->noNormal) v->normal[0] = v->normal[1] = v->normal[2] = 0.0f;
     } else {
@@ -2686,11 +2756,33 @@ static bool readMeshOf(Reader *r, uint32_t index, const double m[16]) {
   return true;
 }
 
+/* Whether a node's name is "turret", read as a material's name is: in any
+ * case, and with Blender's ".001" on a name it has seen twice. */
+static bool isTurretName(const cJSON *name) {
+  static const char kTurret[] = "turret";
+  const char *s;
+  size_t i;
+  if (!cJSON_IsString(name)) return false;
+  s = name->valuestring;
+  for (i = 0; kTurret[i] != '\0'; i++) {
+    char c = s[i];
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    if (c != kTurret[i]) return false;
+  }
+  if (s[i] == '\0') return true;
+  if (s[i] != '.' || s[i + 1] == '\0') return false;
+  for (i++; s[i] != '\0'; i++) {
+    if (s[i] < '0' || s[i] > '9') return false;
+  }
+  return true;
+}
+
 static bool visitNode(Reader *r, uint32_t index, const double parent[16],
                       uint32_t depth) {
   const cJSON *node, *children, *child;
   double local[16], world[16];
   uint32_t meshIndex, childIndex;
+  bool turret;
 
   if (index >= r->nodeCount) return fail(r, "a node that is not there");
   if (depth >= SCENE3D_GLTF_READ_DEPTH_MAX) {
@@ -2704,6 +2796,16 @@ static bool visitNode(Reader *r, uint32_t index, const double parent[16],
   if (!cJSON_IsObject(node)) return fail(r, "a node is not an object");
   if (!nodeMatrix(r, node, local)) return false;
   matMul(world, parent, local);
+  turret = isTurretName(member(node, "name"));
+  if (turret) {
+    /* The first turret node's origin is the point the turret turns about. */
+    if (!r->turretNode) {
+      r->turretNode = true;
+      r->turretAt[0] = world[12];
+      r->turretAt[1] = world[14];
+    }
+    r->inTurret++;
+  }
   if (member(node, "mesh") != NULL) {
     if (!wholeOf(r, node, "mesh", 0xFFFFFFFFu, true, 0, &meshIndex,
                  "a node's mesh is not a whole number") ||
@@ -2724,6 +2826,7 @@ static bool visitNode(Reader *r, uint32_t index, const double parent[16],
     childIndex = (uint32_t)v;
     if (!visitNode(r, childIndex, world, depth + 1u)) return false;
   }
+  if (turret) r->inTurret--;
   return true;
 }
 
@@ -3163,6 +3266,61 @@ static bool workTags(Reader *r) {
   return true;
 }
 
+/* A double as a pivot's x or z: held to a square either way of the origin,
+ * which is past what a mark keeps (scene3dVertexMarkTurret), so that a node
+ * put anywhere at all is a number a float holds. */
+static float turretPivot(double at) {
+  if (!(at > -1.0)) return -1.0f;
+  if (at > 1.0) return 1.0f;
+  return (float)at;
+}
+
+/* Marks the vertices that turn with the turret (SCENE3D_TURRET_MARK). Where
+ * any vertex is in a turret node, those turn and no others, about the first
+ * turret node's origin. Otherwise the parts named "turret" turn: about the
+ * first turret node's origin where the model has such a node with nothing
+ * in it, and with no turret node about the middle of those parts, x and z
+ * each halfway between the furthest of them either way. A mark the file's
+ * own tags gave any other vertex is taken off. */
+static void markTurret(Reader *r) {
+  Scene3dMesh *m = r->out;
+  float lo[2] = { 0.0f, 0.0f }, hi[2] = { 0.0f, 0.0f }, at[2];
+  uint8_t least = READ_TURRET_NAMED;
+  bool any = false;
+  uint32_t i;
+  for (i = 0; i < m->vertCount; i++) {
+    if (r->turret[i] == READ_TURRET_NODE) {
+      least = READ_TURRET_NODE;
+      break;
+    }
+  }
+  for (i = 0; i < m->vertCount; i++) {
+    const float *p = m->verts[i].pos;
+    if (r->turret[i] < least) {
+      scene3dVertexUnmarked(&m->verts[i], &m->verts[i]);
+      continue;
+    }
+    if (!any || p[0] < lo[0]) lo[0] = p[0];
+    if (!any || p[0] > hi[0]) hi[0] = p[0];
+    if (!any || p[2] < lo[1]) lo[1] = p[2];
+    if (!any || p[2] > hi[1]) hi[1] = p[2];
+    any = true;
+  }
+  if (!any) return;
+  if (r->turretNode) {
+    at[0] = turretPivot(r->turretAt[0]);
+    at[1] = turretPivot(r->turretAt[1]);
+  } else {
+    at[0] = (lo[0] + hi[0]) * 0.5f;
+    at[1] = (lo[1] + hi[1]) * 0.5f;
+  }
+  for (i = 0; i < m->vertCount; i++) {
+    if (r->turret[i] >= least) {
+      scene3dVertexMarkTurret(&m->verts[i], at[0], at[1]);
+    }
+  }
+}
+
 /* ---- the image ---- */
 
 static const uint8_t kPngSignature[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A,
@@ -3492,12 +3650,15 @@ static bool readRoot(Reader *r, const cJSON *root) {
   r->visited = (uint8_t *)calloc(r->nodeCount + 1u, 1);
   r->work = (uint8_t *)malloc(SCENE3D_GLTF_READ_VERTS_MAX);
   r->side = (uint8_t *)malloc(SCENE3D_GLTF_READ_VERTS_MAX);
-  if (r->visited == NULL || r->work == NULL || r->side == NULL) {
+  r->turret = (uint8_t *)malloc(SCENE3D_GLTF_READ_VERTS_MAX);
+  if (r->visited == NULL || r->work == NULL || r->side == NULL ||
+      r->turret == NULL) {
     return fail(r, "out of memory");
   }
   if (!readScene(r, root)) return false;
   if (r->out->indexCount == 0) return fail(r, "the scene draws no triangles");
   if (!workTags(r)) return false;
+  markTurret(r);
   return readImages(r);
 }
 
@@ -3614,6 +3775,7 @@ static bool readGlb(Scene3dMesh *out, const uint8_t *data, size_t size,
   free(r.visited);
   free(r.work);
   free(r.side);
+  free(r.turret);
   free((void *)r.tex);
   free((void *)r.img);
   if (!ok) {

@@ -69,7 +69,7 @@ typedef enum Scene3dVramKind {
                              pictures */
   SCENE3D_VRAM_SHADOW,    /* shadow maps */
   SCENE3D_VRAM_TARGETS,   /* colour, depth and distance targets, the
-                             multisampled ones included */
+                             multisampled ones and the cut mask included */
   SCENE3D_VRAM_EFFECTS,   /* glow and soft-focus images */
   SCENE3D_VRAM_UPLOADS,   /* transfer buffers: what a copy goes through */
   SCENE3D_VRAM_KINDS

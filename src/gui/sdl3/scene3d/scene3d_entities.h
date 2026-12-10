@@ -229,7 +229,7 @@
  *             with sparks, chips or grit at each blow; a
  *             wall or a pillbox stands boarded up, and the
  *             boards come off from the foot up over 0.55 s
- *             with dust, the builder standing on top. It
+ *             with dust, the builder inside on the ground. It
  *             ends at once when the square changes again,
  *             and early, with the boards' dust, when no man
  *             on foot is within 0.9 of it (he was shot).
@@ -332,9 +332,9 @@
 extern "C" {
 #endif
 
-#define SCENE3D_ENT_SELF     0x01 /* the player's own tank */
-#define SCENE3D_ENT_ALLY     0x02
-#define SCENE3D_ENT_ENEMY    0x04
+#define SCENE3D_ENT_SELF     0x01 /* the player's own tank or builder */
+#define SCENE3D_ENT_ALLY     0x02 /* never set on a builder */
+#define SCENE3D_ENT_ENEMY    0x04 /* never set on a builder */
 #define SCENE3D_ENT_ON_BOAT  0x08
 #define SCENE3D_ENT_IN_TREES 0x10 /* its centre is on a forest square */
 
@@ -390,6 +390,12 @@ typedef struct Scene3dPlacement {
                         turn about (Scene3dFixedPoints.gunPivotHeight and
                         gunPivotAhead), as the drawer is to draw it
                         (Scene3dGpuDraw.gun). See Raising the barrel above.
+                        Zero for anything else */
+  float   turret;    /* a tank whose hull keeps to the way it travels
+                        (scene3dEntitiesSetHullFollowsIn): how far its
+                        turret and gun are turned from its hull to where it
+                        aims, radians clockwise seen from above, so that
+                        heading + turret is its aim (Scene3dGpuDraw.turret).
                         Zero for anything else */
 } Scene3dPlacement;
 
@@ -1012,6 +1018,24 @@ float scene3dEntitiesClockIn(const Scene3dEntityState *state);
 /* Whether a damaged tank gives off smoke, and at ultra quality fire. On at
  * the start, and kept across a reset. Off, the damage still shows hits. */
 void scene3dEntitiesSetHurtSmokeIn(Scene3dEntityState *state, bool on);
+/* Whether a tank's hull keeps to the way it travels, the sixteenth of a turn
+ * its listed frame says, while its turret and gun turn to where it aims
+ * (Scene3dPlacement.turret): for a tank whose model has a turret
+ * (scene3dEntitiesSetTurretsIn). The hull turns the shortest way round,
+ * never past the sixteenth it is turning to. While the tank's aim keeps
+ * turning, the hull turns with it at the aim's own rate, a little more than
+ * half a sixteenth behind, so it moves without stopping through a long
+ * turn; otherwise, as when the aim stops or jumps, it swings one sixteenth
+ * in SCENE3D_HULL_EASE seconds, so a tank that stops ends on its sixteenth.
+ * Off at the start and kept across a reset; off, or for a model with no
+ * turret, a tank faces where it aims, as it always has. */
+#define SCENE3D_HULL_EASE 0.12f
+void scene3dEntitiesSetHullFollowsIn(Scene3dEntityState *state, bool on);
+/* Which of the tank's models has a turret (scene3dMeshTurret): the one on
+ * land, and the one on a boat. Each tank is placed by the model it is drawn
+ * with. Neither at the start, and kept across a reset. */
+void scene3dEntitiesSetTurretsIn(Scene3dEntityState *state, bool land,
+                                 bool boat);
 void scene3dEntitiesAdvanceIn(Scene3dEntityState *state, float dt);
 float scene3dEntitiesTakeShakeIn(Scene3dEntityState *state);
 bool scene3dEntitiesSelfWreckIn(const Scene3dEntityState *state, float pos[3],

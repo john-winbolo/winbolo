@@ -1176,6 +1176,8 @@ struct Scene3dEntityState {
   bool     gullsHidden, ducksHidden; /* the skin has none of its own
                                         (scene3dEntitiesSetWaterBirdsIn) */
   bool     hurtSmokeOff; /* damaged tanks give off no smoke or fire */
+  bool     hullFollows;  /* scene3dEntitiesSetHullFollowsIn */
+  bool     turretLand, turretBoat; /* scene3dEntitiesSetTurretsIn */
   uint32_t aliveOff; /* SCENE3D_ALIVE_* the skin turns off
                         (scene3dEntitiesSetAliveOffIn) */
   bool     haveDt;
@@ -1216,6 +1218,20 @@ struct Scene3dEntityState {
     bool  known;
     float lift;
   } gunLift[MAX_TANKS];
+  /* Each tank's hull while it keeps to the way it travels (fxHull): which
+     way it faces, radians, and whether that was worked out in the last
+     build; and how its aim is turning: where it aimed in the last build,
+     how fast the aim turns, radians a second clockwise (0 while it is not
+     known to be turning), how long the aim has gone unchanged, and whether
+     it changed since it last stood still, so that time is a turn's. */
+  struct {
+    bool  known;
+    float heading;
+    float aim;
+    float rate;
+    float still;
+    bool  turning;
+  } hull[MAX_TANKS];
   int      shellCount;
   /* Where the last build's explosions were listed, 256 to a square. */
   struct {
@@ -1455,6 +1471,7 @@ struct Scene3dEntityState {
      them are drawn thinned. */
   float    clear[SCENE3D_CLEARINGS_MAX][4];
   int      clearCount;
+  int      clearOwn; /* how many of them, first, are the player's own */
   /* For the camera. */
   float    shake;
   bool     selfSeen;
@@ -1638,6 +1655,17 @@ float scene3dEntitiesClockIn(const Scene3dEntityState *state) {
 
 void scene3dEntitiesSetHurtSmokeIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->hurtSmokeOff = !on;
+}
+
+void scene3dEntitiesSetHullFollowsIn(Scene3dEntityState *state, bool on) {
+  fxOf(state)->hullFollows = on;
+}
+
+void scene3dEntitiesSetTurretsIn(Scene3dEntityState *state, bool land,
+                                 bool boat) {
+  Scene3dEntityState *es = fxOf(state);
+  es->turretLand = land;
+  es->turretBoat = boat;
 }
 
 void scene3dEntitiesSetAliveOffIn(Scene3dEntityState *state, uint32_t off) {
@@ -2293,7 +2321,8 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   bool lean = es->leanInMatrix, off = es->effectsOff, wallOff = es->wallOff;
   bool birdsOff = es->birdsOff, havePoints = es->havePoints;
   bool gullsHidden = es->gullsHidden, ducksHidden = es->ducksHidden;
-  bool hurtSmokeOff = es->hurtSmokeOff;
+  bool hurtSmokeOff = es->hurtSmokeOff, hullFollows = es->hullFollows;
+  bool turretLand = es->turretLand, turretBoat = es->turretBoat;
   uint32_t aliveOff = es->aliveOff;
   Scene3dFixedPoints points = es->points;
   uint32_t revision = es->marksRevision;
@@ -2328,6 +2357,9 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->gullsHidden = gullsHidden;
   es->ducksHidden = ducksHidden;
   es->hurtSmokeOff = hurtSmokeOff;
+  es->hullFollows = hullFollows;
+  es->turretLand = turretLand;
+  es->turretBoat = turretBoat;
   es->aliveOff = aliveOff;
   es->wallOff = wallOff;
   es->detailSet = detailSet;
@@ -3723,13 +3755,23 @@ int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
   return count;
 }
 
-static void fxClearing(Scene3dEntityState *es, float x, float z,
-                       float reach) {
+/* y is the height of the middle of what stands there. The player's own tank
+   and builder (own) go before every other, so they keep theirs when there
+   are more than SCENE3D_CLEARINGS_MAX: one of them takes the place of the
+   last other one in the list when it is full. */
+static void fxClearing(Scene3dEntityState *es, float x, float y, float z,
+                       float reach, bool own) {
   float *c;
-  if (es->clearCount >= SCENE3D_CLEARINGS_MAX) return;
-  c = es->clear[es->clearCount++];
+  int at = own ? es->clearOwn : es->clearCount;
+  if (at >= SCENE3D_CLEARINGS_MAX) return;
+  if (es->clearCount >= SCENE3D_CLEARINGS_MAX) es->clearCount--;
+  memmove(es->clear[at + 1], es->clear[at],
+          (size_t)(es->clearCount - at) * sizeof(es->clear[0]));
+  es->clearCount++;
+  if (own) es->clearOwn++;
+  c = es->clear[at];
   c[0] = x;
-  c[1] = 0.0f;
+  c[1] = y;
   c[2] = z;
   c[3] = reach;
 }
@@ -7969,19 +8011,14 @@ static void fxCheckSites(Scene3dEntityState *es, const OverviewMap *om,
 }
 
 /* A builder at work on a site: up and down with his hammer, and at each blow
- * sparks off it, or chips of wood off a tree, or grit off a road. Stood on a
- * boarded square he stands on its boards. */
-static void fxAtWork(Scene3dEntityState *es, Scene3dPlacement *p, FxSite *s,
-                     const uint8_t *heights) {
+ * sparks off it, or chips of wood off a tree, or grit off a road. He works
+ * on the ground, inside the boarding of a wall or a pillbox. */
+static void fxAtWork(Scene3dEntityState *es, Scene3dPlacement *p,
+                     FxSite *s) {
   float swing = (es->clock - s->born) * FX_HAMMER_RATE;
   float due = floorf(swing + 0.5f);
   float ahead = 0.12f;
 
-  if (fxIsBoarded(s->make)) {
-    float low, top;
-    fxBoardedSpan(es, heights, s, &low, &top);
-    p->pos[1] = top + SCENE3D_SCAFFOLD_DECK;
-  }
   p->param = (uint8_t)(swing - floorf(swing) < 0.5f ? SCENE3D_BUILDER_WORK_A
                                                     : SCENE3D_BUILDER_WORK_B);
   if (due <= s->blow) return;
@@ -8029,7 +8066,7 @@ static int puffStage(float part) {
 /* The boarding round a wall or a pillbox being built, from its top down to
  * where the work has reached: whole at first, and then a course at a time
  * off its foot, as if what it hides were going up inside it, with dust where
- * the boards come away. The builder stands on its boarded top. */
+ * the boards come away. The builder works inside it, on the ground. */
 static void fxDrawSite(Scene3dEntityState *es, FxSite *s,
                        Scene3dPlacement *out, int maxOut, int *count,
                        Scene3dPlacement *spare, const uint8_t *heights) {
@@ -9239,12 +9276,12 @@ static float fxGunTip(const Scene3dEntityState *es, const float pos[3],
 static float fxGunAim(const Scene3dEntityState *es, const uint8_t *heights,
                       const Scene3dPlacement *p) {
   const Scene3dFixedPoints *pts = fxPoints(es);
-  float fx = sinf(p->heading), fz = -cosf(p->heading);
+  float aim = p->heading + p->turret;
+  float fx = sinf(aim), fz = -cosf(aim);
   float tip[3], best = 0.0f, lift;
   size_t k;
   if (!pts->gunTurns) return 0.0f;
-  lift = atanf(fxGunTip(es, p->pos, p->heading, p->pitch, p->roll, 0.0f,
-                        tip));
+  lift = atanf(fxGunTip(es, p->pos, aim, p->pitch, p->roll, 0.0f, tip));
   for (k = 0; k < sizeof(kGunAimAt) / sizeof(kGunAimAt[0]); k++) {
     float d = kGunAimAt[k];
     float want = fxHeightAt(es, heights, tip[0] + fx * d, tip[2] + fz * d) +
@@ -9292,6 +9329,157 @@ static float fxShellFromGun(const float tip[3], float slope, float heading,
   return line + (path - line) * t;
 }
 
+/* How a hull follows a turning aim (fxHull). The game turns a tank 1, 0.5
+   or 0.25 256ths of a turn every 10 ms tick, by its ground (grass and road,
+   forest, rubble and other rough ground), an eighth of that for the first
+   six ticks a key is held: 100, 50 or 25 256ths a second, one sixteenth in
+   0.16, 0.32 or 0.64 s.
+   The aim's turn rate is measured from each change of the listed angle
+   over the time since the one before, and smoothed over
+   FX_HULL_RATE_EASE seconds: at 60 frames a second a tank on rough ground
+   changes its angle every second or third frame, at grass speed by one or
+   two 256ths a frame. */
+#define FX_HULL_RATE_EASE 0.15f
+/* The aim has stopped turning once it has gone unchanged for
+   FX_HULL_STILL_STEPS times the time one 256th takes at the rate measured,
+   but no less than FX_HULL_STILL_LEAST seconds (three frames at 60, and
+   more than one at 20) and no more than FX_HULL_STILL_MOST: on rough
+   ground that is 0.12 s, in forest 0.06 s and on grass 0.05 s. An aim that
+   has changed only once since it stood still is taken to have stopped
+   after FX_HULL_STILL_MOST. */
+#define FX_HULL_STILL_STEPS 3.0f
+#define FX_HULL_STILL_LEAST 0.05f
+#define FX_HULL_STILL_MOST  0.3f
+/* While the aim turns, the hull trails it by FX_HULL_TRAIL sixteenths and
+   turns at the aim's own rate, a tenth faster for each tenth of a sixteenth
+   it is further behind than that (FX_HULL_PULL), slower for each it is
+   nearer, between FX_HULL_SLOWEST and FX_HULL_FASTEST times the aim's rate.
+   The sixteenth the frame gives is the nearest to the aim, at most half a
+   sixteenth ahead of it, and the listed angle is cut to a whole 256th, a
+   sixteenth of a sixteenth: trailing by more than the two together, the
+   hull never reaches the sixteenth asked for before the next one is, so it
+   never stands still in a long turn. */
+#define FX_HULL_TRAIL   0.65f
+#define FX_HULL_PULL    1.0f
+#define FX_HULL_SLOWEST 0.5f
+#define FX_HULL_FASTEST 2.0f
+/* A hull more than FX_HULL_CATCH of a sixteenth further behind than its
+   trail, as when the aim turns faster all at once on coming off rough
+   ground before the rate measured has caught up, turns at least one
+   sixteenth in SCENE3D_HULL_EASE seconds for each sixteenth past that: a
+   steady turn stays within a tenth of a sixteenth of its trail, so this
+   never moves it. */
+#define FX_HULL_CATCH   0.25f
+
+/* A tank whose hull keeps to the way it travels
+   (scene3dEntitiesSetHullFollowsIn), placed facing where it aims (p->heading,
+   from its listed angle): its hull turned toward the sixteenth of a turn its
+   listed frame says, `dir`, the shortest way round, never past it; and its
+   turret's turn from the hull to the aim in p->turret.
+   While the aim turns steadily the way the hull has to go, the hull turns
+   with it at the aim's own rate, measured over the last builds, trailing
+   it by FX_HULL_TRAIL of a sixteenth, so it reaches each sixteenth about
+   when the next is asked for and moves without stopping through a long
+   turn. Otherwise (the aim standing, or turning the other way, or a single
+   jump) it turns one sixteenth in SCENE3D_HULL_EASE seconds, so a tank
+   that stops ends exactly on its sixteenth. Either way it goes faster when
+   it has fallen well behind: past a sixteenth from where it is going, or
+   past FX_HULL_CATCH from its trail.
+   Taken as it is for a tank not worked out in the last build or after a
+   gap, and held while no time passes. False, p left alone, with the
+   setting off or for a tank whose model, on land or on a boat as `boat`
+   says, has no turret. The frame, not the angle, gives the sixteenth: the
+   listed angle is cut to a whole number while the frame comes from the
+   angle with its fraction, so near the edge of a sixteenth the two can
+   differ by one. */
+static bool fxHull(Scene3dEntityState *es, Scene3dPlacement *p, int dir,
+                   bool boat, float dt) {
+  const float step = TWO_PI_F / 16.0f;
+  const float unit = TWO_PI_F / 256.0f;
+  float aim = p->heading, want, *hull;
+  if (!es->hullFollows || !(boat ? es->turretBoat : es->turretLand) ||
+      p->playerNum >= MAX_TANKS) {
+    return false;
+  }
+  want = (float)(dir & 15) * step;
+  hull = &es->hull[p->playerNum].heading;
+  if (!es->hull[p->playerNum].known || es->gap) {
+    es->hull[p->playerNum].known = true;
+    *hull = want;
+    es->hull[p->playerNum].aim = aim;
+    es->hull[p->playerNum].rate = 0.0f;
+    es->hull[p->playerNum].still = 0.0f;
+    es->hull[p->playerNum].turning = false;
+  } else if (dt > 0.0f) {
+    float *rate = &es->hull[p->playerNum].rate;
+    float *still = &es->hull[p->playerNum].still;
+    bool *turning = &es->hull[p->playerNum].turning;
+    float moved = remainderf(aim - es->hull[p->playerNum].aim, TWO_PI_F);
+    float gap = remainderf(want - *hull, TWO_PI_F);
+    float speed = step / SCENE3D_HULL_EASE, most;
+
+    /* How fast the aim turns. */
+    es->hull[p->playerNum].aim = aim;
+    if (moved != 0.0f) {
+      if (*turning) {
+        float took = *still + dt;
+        float now = moved / took;
+        if (*rate == 0.0f || (now > 0.0f) != (*rate > 0.0f)) {
+          *rate = now;
+        } else {
+          *rate += (now - *rate) * (1.0f - expf(-took / FX_HULL_RATE_EASE));
+        }
+      }
+      *turning = true;
+      *still = 0.0f;
+    } else if (*turning) {
+      float wait = FX_HULL_STILL_MOST;
+      *still += dt;
+      if (*rate != 0.0f) {
+        wait = FX_HULL_STILL_STEPS * unit / fabsf(*rate);
+        if (wait < FX_HULL_STILL_LEAST) wait = FX_HULL_STILL_LEAST;
+        if (wait > FX_HULL_STILL_MOST) wait = FX_HULL_STILL_MOST;
+      }
+      if (*still > wait) {
+        *turning = false;
+        *rate = 0.0f;
+        *still = 0.0f;
+      }
+    }
+
+    if (*rate != 0.0f && (gap > 0.0f) == (*rate > 0.0f)) {
+      /* Turning with the aim: how far behind its trail it would be drawn
+         if it turned at the aim's rate, sixteenths. */
+      float behind =
+          ((*rate > 0.0f ? remainderf(aim - *hull, TWO_PI_F)
+                         : remainderf(*hull - aim, TWO_PI_F)) -
+           fabsf(*rate) * dt) / step -
+          FX_HULL_TRAIL;
+      float pace = 1.0f + FX_HULL_PULL * behind;
+      if (pace < FX_HULL_SLOWEST) pace = FX_HULL_SLOWEST;
+      if (pace > FX_HULL_FASTEST) pace = FX_HULL_FASTEST;
+      most = fabsf(*rate) * pace * dt;
+      if (behind > FX_HULL_CATCH &&
+          most < speed * (behind - FX_HULL_CATCH) * dt) {
+        most = speed * (behind - FX_HULL_CATCH) * dt;
+      }
+    } else {
+      most = speed * dt;
+      if (fabsf(gap) > step) most *= fabsf(gap) / step;
+    }
+    if (fabsf(gap) <= most) {
+      *hull = want;
+    } else {
+      *hull += gap > 0.0f ? most : -most;
+      if (*hull < 0.0f) *hull += TWO_PI_F;
+      if (*hull >= TWO_PI_F) *hull -= TWO_PI_F;
+    }
+  }
+  p->heading = *hull;
+  p->turret = remainderf(aim - *hull, TWO_PI_F);
+  return true;
+}
+
 int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                            int maxOut, const screenTanks *tanks,
                            const screenLgm *lgms, const screenBullets *bullets,
@@ -9313,6 +9501,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   } gun[MAX_TANKS];
   bool present[MAX_TANKS];
   bool listed[MAX_TANKS]; /* each player's tank is in this build on land */
+  bool hulled[MAX_TANKS]; /* its hull was worked out in this build (fxHull) */
   /* The shells in flight in this build, for the next to compare with. */
   struct {
     float   x, z;
@@ -9372,11 +9561,13 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   if (effects) es->clock += dt;
   memset(present, 0, sizeof(present));
   memset(listed, 0, sizeof(listed));
+  memset(hulled, 0, sizeof(hulled));
   /* A wake starts at its tank's stern only while the tank is in the build
      and on the water. */
   for (i = 0; i < MAX_TANKS; i++) es->trail[i].live = false;
   es->selfSeen = false;
   es->clearCount = 0;
+  es->clearOwn = 0;
   if (effects && om != NULL) fxWatchGround(es, om, heights, tanks);
 
   if (tanks != NULL) {
@@ -9384,9 +9575,10 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       const screenPosTank *t = &tanks->pos[i];
       Scene3dPlacement *p;
       uint8_t flags = 0;
+      int dir = 0;
       float x, z;
 
-      if (!scene3dEntityTankFrame(t->frame, NULL, &flags)) {
+      if (!scene3dEntityTankFrame(t->frame, &dir, &flags)) {
         /* The player's own tank is listed while it is dead, with a frame
            that draws nothing: that it was whole in the last build and is
            this now is the one death the lists do tell. */
@@ -9417,6 +9609,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       p->flags = flags;
       p->playerNum = t->playerNum;
       p->heading = scene3dEntityHeadingFromAngle(t->angle);
+      if (fxHull(es, p, dir, (flags & SCENE3D_ENT_ON_BOAT) != 0, dt)) {
+        hulled[p->playerNum] = true;
+      }
       p->pos[0] = x;
       p->pos[2] = z;
       if (flags & SCENE3D_ENT_ON_BOAT) {
@@ -9448,12 +9643,13 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       memcpy(p->name, t->playerName, sizeof(p->name));
       p->name[sizeof(p->name) - 1] = '\0';
 
-      fxClearing(es, x, z, SCENE3D_CLEARING_TANK);
+      fxClearing(es, x, p->pos[1] + SCENE3D_CLEARING_TANK_MIDDLE, z,
+                 SCENE3D_CLEARING_TANK, (flags & SCENE3D_ENT_SELF) != 0);
       if (flags & SCENE3D_ENT_SELF) {
         es->selfSeen = true;
         es->selfSank = false;
         memcpy(es->selfPos, p->pos, sizeof(es->selfPos));
-        es->selfHeading = p->heading;
+        es->selfHeading = p->heading + p->turret; /* where it aims */
       }
       if (effects) {
         fxTankMoved(es, p, om, heights, dt);
@@ -9467,7 +9663,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       if (flags & SCENE3D_ENT_ON_BOAT) {
         gun[guns].pos[1] += fxPoints(es)->boatDeck + p->swell[0];
       }
-      gun[guns].heading = p->heading;
+      /* The gun points where the tank aims, whichever way its hull is. */
+      gun[guns].heading = p->heading + p->turret;
       gun[guns].pitch = p->pitch + p->swell[1];
       gun[guns].flash = -1;
       gun[guns].fired = false;
@@ -9476,8 +9673,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       gun[guns].roll = p->roll;
       gun[guns].lift = p->gun;
       if (gun[guns].land) {
-        gun[guns].slope = fxGunTip(es, p->pos, p->heading, p->pitch, p->roll,
-                                   p->gun, gun[guns].tip);
+        gun[guns].slope = fxGunTip(es, p->pos, gun[guns].heading, p->pitch,
+                                   p->roll, p->gun, gun[guns].tip);
       }
       guns++;
     }
@@ -9486,6 +9683,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
      it finds it. */
   for (i = 0; i < MAX_TANKS; i++) {
     if (!listed[i]) es->gunLift[i].known = false;
+    if (!hulled[i]) es->hull[i].known = false;
   }
   /* A tank that was in the last build and is not in this one has gone. Most
      that go have driven out of sight, into trees or out of the ground the
@@ -9584,17 +9782,16 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       p = nextSlot(out, maxOut, count, &spare);
       count++;
       setColour(p, kScene3dColourPlain);
+      /* The player's own builder, where the list marks him so: his
+         outline's colour. No other builder says whose he is. */
+      p->flags = q->own ? SCENE3D_ENT_SELF : 0;
       if (onFoot) {
-        Scene3dGroundKind under = kindAt(om, x, z);
+        /* Where the 2D view draws him, on the ground, even inside a wall or
+           a pillbox he builds: what stands round him is drawn see-through
+           over him, with his outline (scene3d_gpu.c,
+           scene3dWallsSeeThrough). */
         p->kind = SCENE3D_MODEL_BUILDER;
         p->pos[1] = fxHeightAt(es, heights, x, z);
-        /* On a wall or a pillbox, which is where he is once he has built
-           one, he stands on top of it and not inside it out of sight. */
-        if (under == SCENE3D_GROUND_BUILDING) {
-          p->pos[1] = fxWallTop(heights, (int)x, (int)z);
-        } else if (under == SCENE3D_GROUND_PILL) {
-          p->pos[1] += SCENE3D_PILL_HEIGHT + 0.10f;
-        }
       } else {
         /* A whole-square sprite drawn from its corner. */
         x += 0.5f;
@@ -9604,7 +9801,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       }
       p->pos[0] = x;
       p->pos[2] = z;
-      fxClearing(es, x, z, SCENE3D_CLEARING_BUILDER);
+      fxClearing(es, x, p->pos[1] + SCENE3D_CLEARING_BUILDER_MIDDLE, z,
+                 SCENE3D_CLEARING_BUILDER, q->own != 0);
       if (!effects) continue;
       slot = fxBuilder(es, p, dt);
       if (slot < 0) continue;
@@ -9682,11 +9880,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         if (site != NULL &&
             fabsf(x - ((float)mx + 0.5f)) < FX_WORK_REACH &&
             fabsf(z - ((float)my + 0.5f)) < FX_WORK_REACH) {
-          fxAtWork(es, p, site, heights);
-        } else if (site != NULL && fxIsBoarded(site->make)) {
-          float low, top;
-          fxBoardedSpan(es, heights, site, &low, &top);
-          p->pos[1] = top + SCENE3D_SCAFFOLD_DECK;
+          fxAtWork(es, p, site);
         }
       } else {
         es->builder[slot].knowsTile = false;

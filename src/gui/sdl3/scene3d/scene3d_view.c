@@ -137,6 +137,8 @@ typedef struct ViewTrack {
   bool    taken;
   float   pos[3];
   float   heading;
+  float   aim;   /* a tank's: where it aims, its heading plus its turret's
+                    turn (Scene3dPlacement.turret) */
   float   pitch, roll;
 } ViewTrack;
 
@@ -164,6 +166,10 @@ typedef struct ViewModel {
      model with no gun part. */
   bool               gun;
   float              gunPivot[2];
+  /* It has a turret (scene3dMeshTurret), which a draw turns with its gun
+     parts to where the tank aims, about this x and z of its own space. */
+  bool               turret;
+  float              turretPivot[2];
 } ViewModel;
 
 /* A skin file's image on the GPU, shared by every model from that file in
@@ -1612,6 +1618,7 @@ static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
     scene3dGltfTrackAdvance(&v->scratch, m->advance);
   }
   m->gun = scene3dMeshGunPivot(&v->scratch, &m->gunPivot[0], &m->gunPivot[1]);
+  m->turret = scene3dMeshTurret(&v->scratch, m->turretPivot);
   return m;
 }
 
@@ -1629,6 +1636,15 @@ static void viewTellPoints(Scene3dView *v) {
       points.gunPivotHeight = tank->gunPivot[0];
       points.gunPivotAhead = tank->gunPivot[1];
     }
+  }
+  /* Which of the tank's models, on land and on a boat, has a turret: a tank
+     drawn with one may keep its hull to the way it travels
+     (scene3dEntitiesSetTurretsIn). */
+  {
+    const ViewModel *boat =
+        viewModel(v, SCENE3D_MODEL_TANK_BOAT, 0, kScene3dColourSelf);
+    scene3dEntitiesSetTurretsIn(v->entities, tank != NULL && tank->turret,
+                                boat != NULL && boat->turret);
   }
   /* And how high a wreck's top half lies once it has come down: measured
      once for the skin and look. */
@@ -2408,14 +2424,15 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
           fabsf(p->pos[0] - x) < 3.0f && fabsf(p->pos[2] - z) < 3.0f) {
         x = p->pos[0];
         z = p->pos[2];
-        heading = p->heading;
+        heading = p->heading + p->turret; /* where it aims */
         break;
       }
     }
   } else if (self != NULL) {
     x = self->pos[0];
     z = self->pos[2];
-    heading = self->heading;
+    /* Where it aims, which its hull may not face (Hull Follows Travel). */
+    heading = self->heading + self->turret;
     v->camera.fireFollowed = false;
   } else if (in->haveOwnFire) {
     /* The player's own tank has blown up: the camera goes with its fireball
@@ -2610,10 +2627,23 @@ static void viewSmoothPlacements(Scene3dView *v, int total, float dt,
       for (int c = 0; c < 3; c++) {
         p->pos[c] = t->pos[c] + (p->pos[c] - t->pos[c]) * a;
       }
+      float aim = p->heading + p->turret;
       float gap = p->heading - t->heading;
       while (gap > pi) gap -= 2.0f * pi;
       while (gap < -pi) gap += 2.0f * pi;
       p->heading = t->heading + gap * (p->kind == SCENE3D_MODEL_SHELL ? 1.0f : turn);
+      if (p->turret != 0.0f || t->aim != t->heading) {
+        /* A turret turned apart from its hull: its aim eased the same way,
+           and the turret's turn what is left of it past the hull. */
+        gap = aim - t->aim;
+        while (gap > pi) gap -= 2.0f * pi;
+        while (gap < -pi) gap += 2.0f * pi;
+        aim = t->aim + gap * turn;
+        gap = aim - p->heading;
+        while (gap > pi) gap -= 2.0f * pi;
+        while (gap < -pi) gap += 2.0f * pi;
+        p->turret = gap;
+      }
       /* The lean follows the ground under the listed place; it is eased the
          same way so a tank does not snap as it crosses a ridge. */
       p->pitch = t->pitch + (p->pitch - t->pitch) * turn;
@@ -2625,6 +2655,7 @@ static void viewSmoothPlacements(Scene3dView *v, int total, float dt,
     n->taken = false;
     memcpy(n->pos, p->pos, sizeof n->pos);
     n->heading = p->heading;
+    n->aim = p->heading + p->turret;
     n->pitch = p->pitch;
     n->roll = p->roll;
   }
@@ -3599,7 +3630,8 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   viewSmoothPlacements(v, total, dt, still);
   const Scene3dPlacement *self = NULL;
   for (int i = 0; i < total; i++) {
-    if (v->placements[i].flags & SCENE3D_ENT_SELF) {
+    if ((v->placements[i].flags & SCENE3D_ENT_SELF) &&
+        viewKindIsTank(v->placements[i].kind)) {
       self = &v->placements[i];
       break;
     }
@@ -3794,8 +3826,16 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     for (int i = 0; i < total; i++) {
       const Scene3dPlacement *p = &v->placements[i];
       const ViewModel *model = viewModel(v, p->kind, p->param, p->rgba);
+      Scene3dPlacement whole;
       if (model == NULL) {
         continue;
+      }
+      if (p->turret != 0.0f && !model->turret) {
+        /* A model with no turret is drawn whole, facing where it aims. */
+        whole = *p;
+        whole.heading += whole.turret;
+        whole.turret = 0.0f;
+        p = &whole;
       }
       memset(&draw, 0, sizeof draw);
       draw.mesh = model->mesh;
@@ -3820,10 +3860,37 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
         draw.gun[1] = model->gunPivot[0];
         draw.gun[2] = -model->gunPivot[1];
       }
+      if (p->turret != 0.0f) {
+        /* The turret and gun turned apart from the hull, to the aim. */
+        draw.turret[0] = p->turret;
+        draw.turret[1] = model->turretPivot[0];
+        draw.turret[2] = model->turretPivot[1];
+      }
       draw.flags |= SCENE3D_DRAW_ANIM;
       if (p->kind == SCENE3D_MODEL_EXPLOSION ||
           (p->flags & SCENE3D_ENT_EFFECT)) {
         draw.flags |= SCENE3D_DRAW_NO_SHADOW;
+      }
+      /* The boarding a builder works inside hides him as a wall does. */
+      if (p->kind == SCENE3D_MODEL_SCAFFOLD) {
+        draw.flags |= SCENE3D_DRAW_WALL;
+      }
+      /* The trees are cut away where they hide a tank or a builder, the
+       * ones the entity builder clears them for. */
+      if (!(p->flags & SCENE3D_ENT_EFFECT)) {
+        if (p->kind == SCENE3D_MODEL_TANK ||
+            p->kind == SCENE3D_MODEL_TANK_BOAT) {
+          draw.cut = (p->flags & SCENE3D_ENT_ENEMY)  ? SCENE3D_CUT_ENEMY
+                     : (p->flags & SCENE3D_ENT_ALLY) ? SCENE3D_CUT_ALLY
+                                                     : SCENE3D_CUT_SELF;
+        } else if (p->kind == SCENE3D_MODEL_BUILDER ||
+                   p->kind == SCENE3D_MODEL_BUILDER_CHUTE) {
+          /* The player's own builder yellow like his tank, and every
+           * other builder white, an ally's or an enemy's alike: the 2D
+           * view does not show whose a builder is either. */
+          draw.cut = (p->flags & SCENE3D_ENT_SELF) ? SCENE3D_CUT_SELF
+                                                   : SCENE3D_CUT_BUILDER;
+        }
       }
       scene3dGpuFrameDraw(v->gpu, &draw);
       v->statModels++;
@@ -4401,6 +4468,12 @@ void scene3dViewSetBirds(Scene3dView *v, bool on) {
 void scene3dViewSetWind(Scene3dView *v, bool on) {
   if (v != NULL) {
     scene3dGpuSetWind(v->gpu, on);
+  }
+}
+
+void scene3dViewSetHullFollows(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    scene3dEntitiesSetHullFollowsIn(v->entities, on);
   }
 }
 

@@ -352,6 +352,14 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_DRAW_GROUND    0x20u /* a mesh of the ground's chunks, whose
                                        bases' flags are lowered as
                                        scene3dGpuSetFlagsDown says */
+#define SCENE3D_DRAW_WALL      0x40u /* a model, not part of the ground,
+                                       that hides a tank or a builder as
+                                       the ground's walls do, so he is
+                                       drawn through it with his line round
+                                       him: the boarding round a wall or a
+                                       pillbox being built. Walls, pillboxes
+                                       and boats are in the ground's chunks
+                                       and need no flag */
 
 /* One mesh drawn once.
  *
@@ -458,7 +466,26 @@ typedef struct Scene3dGpuDraw {
    * barrel as it fires. A first number of 0 turns nothing, and a draw with
    * one that is not 0 never goes into the frame's batch. */
   float                    gun[4];
+  /* A tank's turret turned apart from its hull, to where the tank aims
+   * (Scene3dPlacement.turret): how far, radians clockwise seen from above,
+   * and the x and z in the model's own space it turns about. Its turret's
+   * parts (SCENE3D_TURRET_MARK) and its gun parts turn about the model's up
+   * axis through that point. A first number of 0 turns nothing, and a draw
+   * with one that is not 0 never goes into the frame's batch. */
+  float                    turret[3];
+  /* A tank or a builder the trees are cut away for where they hide it, its
+   * silhouette see-through trees and a line round it, in the colour this
+   * names: SCENE3D_CUT_SELF, _ALLY, _ENEMY or _BUILDER. 0 for anything
+   * else. */
+  uint8_t                  cut;
 } Scene3dGpuDraw;
+
+/* Scene3dGpuDraw.cut */
+#define SCENE3D_CUT_SELF    1 /* the player's own tank or builder */
+#define SCENE3D_CUT_ALLY    2 /* an ally's tank */
+#define SCENE3D_CUT_ENEMY   3 /* an enemy's tank */
+#define SCENE3D_CUT_BUILDER 4 /* any builder not the player's own, whoever's
+                                 he is */
 
 /* The time a frame whose Scene3dGpuFrame.time is frameTime is drawn at,
  * in seconds: frameTime, or for 0 the drawer's own clock, which comes round
@@ -724,9 +751,11 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu);
 typedef struct Scene3dGpuStats {
   int      draws;        /* draw calls into the picture, blended ones too */
   int      blendedDraws; /* how many of them were blended at the end */
-  int      thinnedDraws; /* solid draws whose trees round a tank or a
-                            builder were drawn again, see-through, at the
-                            end: each twice more, depth and then colour */
+  int      thinnedDraws; /* solid draws whose trees that may hide a tank or
+                            a builder were drawn again at the end: into the
+                            cut mask, solid outside its silhouettes, and
+                            inside them depth and then see-through colour */
+  int      cutDraws;     /* tanks and builders drawn into the cut mask */
   int      shadowDraws;  /* draw calls into the shadow map */
   uint32_t triangles;    /* triangles sent to the picture */
   uint32_t shadowTriangles; /* triangles sent to the shadow map */

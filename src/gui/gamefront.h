@@ -1239,6 +1239,11 @@ extern bool  gameFrontView3dNorthUp;
    (scene3dCameraSetTopDown); Keep north up, the turn time and the top angle
    do nothing while it is on. */
 extern bool  gameFrontView3dTopDown;
+/* Each tank's hull keeps to the way it travels, the sixteenth of a turn the
+   game moves it along, and its turret and gun turn to where it aims (Hull
+   Follows Travel), for a tank whose 3D model has a turret. Off, a tank faces
+   where it aims, as the 3D view has always drawn it. */
+extern bool  gameFrontView3dHullFollows;
 extern float gameFrontView3dTopAngle;
 extern float gameFrontView3dTurnTime;
 /* The 3D view's little drifting clouds: whether there are any, and whether

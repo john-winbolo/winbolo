@@ -407,6 +407,11 @@ void scene3dViewSetBirds(Scene3dView *v, bool on);
  * On unless set; off, they stand still. Flags fly either way. */
 void scene3dViewSetWind(Scene3dView *v, bool on);
 
+/* Whether each tank's hull keeps to the way it travels while its turret
+ * and gun turn to where it aims (scene3dEntitiesSetHullFollowsIn), for a
+ * tank whose model has a turret. Off unless set. */
+void scene3dViewSetHullFollows(Scene3dView *v, bool on);
+
 /* Whether a damaged tank gives off smoke and fire. On unless set; off, the
  * damage it is given still shows the tank being hit. */
 void scene3dViewSetHurtSmoke(Scene3dView *v, bool on);
@@ -767,9 +772,9 @@ int                    scene3dViewTankCount(const Scene3dView *v);
 const Scene3dViewTank *scene3dViewTanks(const Scene3dView *v);
 
 /* How far above the ground under him the builder on foot nearest (mapX,
- * mapY), within half a square, stood in the last render: on a wall or a
- * pillbox, or on the boards round one being built. 0 for none there or one
- * on the ground. */
+ * mapY), within half a square, stood in the last render. He stands on the
+ * ground everywhere, inside a wall or a pillbox and the boards round one
+ * being built as well, so this is 0 or close to it; 0 for none there. */
 float scene3dViewBuilderLift(const Scene3dView *v, float mapX, float mapY);
 
 /* Where the point `lift` squares above the ground at (mapX, mapY) is in the

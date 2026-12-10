@@ -127,6 +127,10 @@ typedef struct {
   /* The tank's hit zone, LV_HITBOX_TANK_* (lv_hitbox.h): the circle, the
      square of games before it, or none when the file cannot tell. */
   int  tankHitZone;
+  /* tank_free_steering: a tank travels along its exact facing rather than
+     its sixteenth of a turn, so the 3D view keeps hull and turret together
+     (lv_view3dSetHullFollows). */
+  bool tankFreeSteering;
 } LvRules;
 
 /* Speed values. 1 is real time and 2 to 9 are faster, up to as fast as the

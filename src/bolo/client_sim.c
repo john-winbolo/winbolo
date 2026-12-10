@@ -4698,6 +4698,7 @@ static void overviewViewFilterEntities(const OverviewMap *om, BYTE me,
     if (!overviewSquareIsLive(om, mx, my)) continue;
     screenLgmGetSubPixel(allLgms, count, &wx, &wy);
     screenLgmAddItem(outLgms, mx, my, px, py, frame, wx, wy);
+    if (screenLgmIsOwn(allLgms, count)) screenLgmSetLastOwn(outLgms);
   }
 
   /* Shells, shell explosions and tank explosions share one list and one
@@ -5503,6 +5504,11 @@ int clientSimGetHeightStepBlock(const ClientSim *cs) {
 bool clientSimGetHeightSight(const ClientSim *cs) {
   if (cs == NULL) return false;
   return SIM_RULES_HEIGHT_SIGHT(&clientSimGetGameSim((ClientSim *)cs)->rules) != 0;
+}
+
+bool clientSimGetFreeSteering(const ClientSim *cs) {
+  if (cs == NULL) return false;
+  return clientSimGetGameSim((ClientSim *)cs)->rules.tank_free_steering != 0;
 }
 
 bool clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out, size_t cap) {

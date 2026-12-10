@@ -339,6 +339,9 @@ static bool s_filtering;
    full, plus 1; 0 until the game has said. */
 static int s_ownArmour;
 static bool s_alive, s_black;
+/* Whether the game steers by free steering, where a tank's hull and aim
+   agree, so Hull Follows Travel has nothing to separate. */
+static bool s_freeSteering;
 static Scene3dDeathHold s_deathHold;
 static unsigned int s_tilesGen;
 static bool s_haveTiles;
@@ -872,6 +875,9 @@ static void applySettings(void) {
     scene3dViewSetDetail(s_view, &detail);
   }
   scene3dViewSetWind(s_view, gameFrontView3dWind);
+  /* Hull Follows Travel: a tank travels along its sixteenth of a turn, but
+     along its exact facing under free steering, where hull and aim agree. */
+  scene3dViewSetHullFollows(s_view, gameFrontView3dHullFollows && !s_freeSteering);
   scene3dViewSetBaseBeams(s_view, gameFrontView3dHudBaseBeams);
   scene3dViewSetGrid(s_view, gameFrontView3dGrid);
   scene3dViewSetGunsightShown(s_view, true);
@@ -1058,6 +1064,7 @@ void web3dGameTake(ClientSim *cs) {
   clientSimGetTankFullStats(cs, &fullShells, &fullMines, &fullArmour, &fullTrees);
   s_ownArmour = ((int)armour << 8 | (int)fullArmour) + 1;
   s_alive = clientSimIsMyTankAlive(cs);
+  s_freeSteering = clientSimGetFreeSteering(cs);
   s_black = black;
   s_snapFilled = true;
 }

@@ -698,6 +698,102 @@ done:
     return rc;
 }
 
+/* How many of a mesh's vertices turn with a turret. */
+static uint32_t turretVerts(const Scene3dMesh *m) {
+    uint32_t i, n = 0;
+    for (i = 0; i < m->vertCount; i++) {
+        if (scene3dVertexTurretOf(&m->verts[i], NULL, NULL)) n++;
+    }
+    return n;
+}
+
+/* Puts the model's file in the provider as serve does, with all of it in a
+ * node named "turret". */
+static bool serveTurning(Fake *f, const Scene3dGltfModel *model) {
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b;
+    Scene3dMesh built;
+    char name[80];
+    FakeFile *file;
+    uint32_t i;
+    bool ok;
+
+    memset(&team, 0, sizeof(team));
+    scene3dGltfBufferInit(&b);
+    scene3dMeshInit(&built);
+    ok = model != NULL &&
+         scene3dGltfFindTeam(&team, &built, scene3dGltfModelBuilder,
+                             (void *)model, kScene3dGltfTeamColour);
+    for (i = 0; ok && i < built.vertCount; i++) {
+        scene3dVertexMarkTurret(&built.verts[i], 0.125f, -0.125f);
+    }
+    ok = ok && scene3dMeshTurret(&built, NULL) &&
+         scene3dGltfWrite(&b, &built, &team, model->name);
+    if (ok) {
+        snprintf(name, sizeof(name), "3d/%s.glb", model->name);
+        file = fakeFind(f, name, true);
+        ok = file != NULL;
+        if (ok) {
+            free(file->data);
+            file->data = b.data;
+            file->size = b.size;
+            b.data = NULL;
+        }
+    }
+    scene3dGltfBufferFree(&b);
+    scene3dGltfTeamFree(&team);
+    scene3dMeshFree(&built);
+    return ok;
+}
+
+/* A turret is a tank's alone. A skin's tank.glb with a turret node gives a
+ * tank with a turret, in either colour and read again from what the skin
+ * keeps; a boat.glb with a turret node gives a boat with none; and the
+ * tank on a boat put together from the two has the tank's turret and no
+ * more, turning about the same point. */
+int run_scene3d_skin_turret_tank_only(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dMesh got;
+    float tankAt[2], boatAt[2];
+    uint32_t tankTurns;
+    int rc = 0, pass;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    UT_CHECK(serveTurning(&fake, modelOf(SCENE3D_MODEL_BOAT, 0)));
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TANK, 0), 1.0f));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    for (pass = 0; pass < 2; pass++) {
+        UT_CHECK(build(s, &got, SCENE3D_MODEL_TANK, 0,
+                       pass == 0 ? kOther : kScene3dGltfTeamColour) ==
+                 SCENE3D_SKIN_SKIN);
+        UT_CHECK(scene3dMeshTurret(&got, tankAt));
+        tankTurns = turretVerts(&got);
+        UT_CHECK(tankTurns > 0 && tankTurns < got.vertCount);
+
+        UT_CHECK(build(s, &got, SCENE3D_MODEL_BOAT, 0, kOther) ==
+                 SCENE3D_SKIN_SKIN);
+        UT_CHECK(got.vertCount > 0);
+        UT_CHECK_MSG(!scene3dMeshTurret(&got, NULL), "pass %d: %u of the "
+                     "boat's vertices turn", pass, turretVerts(&got));
+
+        UT_CHECK(build(s, &got, SCENE3D_MODEL_TANK_BOAT, 0, kOther) ==
+                 SCENE3D_SKIN_SKIN);
+        UT_CHECK(scene3dMeshTurret(&got, boatAt));
+        UT_CHECK(boatAt[0] == tankAt[0] && boatAt[1] == tankAt[1]);
+        UT_CHECK_MSG(turretVerts(&got) == tankTurns,
+                     "pass %d: %u turn on the boat, %u on land", pass,
+                     turretVerts(&got), tankTurns);
+    }
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    return rc;
+}
+
 /* Dropping what is held, and a provider given again, ask for every file
  * again. */
 int run_scene3d_skin_drop(void) {

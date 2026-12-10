@@ -755,7 +755,7 @@ the file are ignored.
 
 | File | Replaces | Rules |
 | --- | --- | --- |
-| `tank.glb` | A tank on land. The game leans it on slopes and in craters itself, and raises its gun. | Name the barrel's parts `gun` for it to be raised (see [The gun](#the-gun)). |
+| `tank.glb` | A tank on land. The game leans it on slopes and in craters itself, and raises its gun. | Name the barrel's parts `gun` for it to be raised (see [The gun](#the-gun)). Put the turret in a node named `turret` for it to turn (see [The turret](#the-turret)). |
 | `tank_boat.glb` | A tank on a boat, with the boat. | Without it, the game puts `tank.glb` on `boat.glb` where the skin has both, `BoatDeckHeight` up (see [Where things go on your models](#where-things-go-on-your-models)), with the built-in white water at the bow; that tank is drawn with `tank.glb`'s image and the boat in its vertex colours. With neither, it is built in. |
 | `boat.glb` | An empty boat. | |
 | `builder_stand.glb`, `builder_walk_a.glb`, `builder_walk_b.glb`, `builder_work_a.glb`, `builder_work_b.glb` | The builder standing, walking (left foot, then right foot forward) and at work (hammer up, then down). | Each pose is its own file: one you leave out is the built-in pose. Give all five, or none. |
@@ -788,6 +788,7 @@ shade of the team colour. A name the game does not know is `plain`.
 | `glow` | Drawn brighter than its colour whatever the light, with a glow round it, as fire is. |
 | `track_left`, `track_right` | A tank's left (-x) or right (+x) track. Its links run round as the tank drives. A part named just `track` is split into the two by which side of x = 0 each point is on. |
 | `gun` | Slides back when the gun fires, and is raised to point over the ground ahead: see [The gun](#the-gun). |
+| `turret` | A tank's turret, drawn as `plain`, where the model has no node named `turret`: see [The turret](#the-turret). `turret_team` and its shades are the same in the team colour. |
 | `flag` | Waves as cloth, more the further a point is from the pole it hangs on, which the game finds from the rest of the model: the base's flag. |
 | `bow_wave` | White water that shows only while a boat is under way. |
 | `foam` | White water lying on the surface, broken into drifting patches. |
@@ -817,6 +818,39 @@ the shell eases onto its usual height a square past it.
 
 A tank with no `gun` part is not raised: its flash and shell start at the
 muzzle point, leaned with the tank. A tank on a boat never raises its gun.
+
+### The turret
+
+With the player's 3D setting **Hull follows travel direction** on, a tank's
+hull faces the way it moves, one of 16 directions, and its turret turns on
+the hull to the exact way it aims. Only a tank whose model has a turret is
+drawn this way.
+
+- **A node named `turret`.** Everything in the node and under it turns,
+  each part keeping its own material. It turns about the model's up axis
+  through the node's own origin, so put the node's origin at the middle of
+  the turret ring. The name is read as part names are: any case, with
+  Blender's `.001` and the like left off. The exported files of a tank with
+  a turret have this node. Give a model one such node: with more than one,
+  everything in any of them turns about the first one's origin.
+- **Or parts named `turret`.** Where nothing is in a node named `turret`,
+  the parts named `turret` (or `turret_team` and its shades) turn instead,
+  about the middle of their spread across the ground. A node named `turret`
+  with nothing in it gives the point they turn about in place of that
+  middle. Where a node named `turret` has parts in it, a part named `turret`
+  outside it does not turn.
+- **The gun turns with it** wherever its `gun` parts are, inside the node
+  or not, since the shell leaves the way the tank aims.
+- **No turret.** A model with neither is drawn as before, facing the way the
+  tank aims, with the setting on or off.
+
+`tank.glb` and `tank_boat.glb` are each read for their own turret: a skin
+whose `tank_boat.glb` has none draws its tank on a boat facing the aim, and
+its tank on land with a turning turret. Where the game puts `tank.glb` on
+`boat.glb`, the turret is `tank.glb`'s and the boat does not turn with it.
+The middle a turret turns about is kept in 128ths of a square, within half
+a square of the model's origin; one put further out is moved in to that. In
+any model but these two a node or a part named `turret` turns nothing.
 
 ### Team colour
 

@@ -727,6 +727,16 @@ void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out);
  * gun part. */
 bool scene3dMeshGunPivot(const Scene3dMesh *mesh, float *height, float *ahead);
 
+/* Whether a model has a turret (SCENE3D_TURRET_MARK): parts that turn, with
+ * its gun parts, apart from its hull to where the tank aims. If so, the point
+ * they turn about, x and z in the model's own space, in pivot[0] and
+ * pivot[1] where pivot is not NULL: the first turret vertex's. */
+bool scene3dMeshTurret(const Scene3dMesh *mesh, float pivot[2]);
+
+/* Takes the turret mark off every vertex from firstVert on, which keeps its
+ * material: for a model other than a tank. */
+void scene3dMeshTurretOff(Scene3dMesh *mesh, uint32_t firstVert);
+
 /* A small dark bird flying north: a body and two wings, about a quarter of a
  * square from wing tip to wing tip. param is the wing beat (0 ..
  * SCENE3D_BIRD_FLAPS - 1) plus SCENE3D_BIRD_FLAPS times how far it has
