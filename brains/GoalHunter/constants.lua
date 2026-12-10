@@ -2078,8 +2078,15 @@ M.BUILDER_TRIP_PUSH_PER_SHELL = 0.5       -- Andrew 2026-12-10: tiles per shell
 -- (enemy, target, our square) pushed start and drive for CACHE_TICKS brain
 -- ticks (50 = 1 s), the danger count reruns each call. Off = the race as
 -- before. KEEL / MAST: false.
+-- FAST also runs the enemy's drive as ONE C A* (cpf_cost_to with a cost cap
+-- from the trip's last tick and the enemy view: our green pills and live
+-- neutral pills give danger, pills we see as red give none, no mine penalty,
+-- no overlay). The enemy-view danger is a local ENEMY_GRID x ENEMY_GRID
+-- window centred on the trip target (0 outside it), built once per race
+-- evaluation and kept with the drive cache.
 M.BUILDER_TRIP_RACE_FAST = true           -- Andrew 2026-12-10
 M.BUILDER_TRIP_RACE_CACHE_TICKS = 50      -- Andrew 2026-12-10: 1 s (brain 3,000 = 1 min)
+M.BUILDER_TRIP_RACE_ENEMY_GRID = 15       -- Andrew 2026-12-10: squares per side
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -6828,6 +6835,15 @@ M.DEFEND_ALARM_MIN_HOLD = 250
 -- pill.  Log DEFEND_ALARM_THREAT_HOLD, threat_hold(...) on DEFEND_ALARM_ON.
 -- goals.lua M.defend_threat_hold.  KEEL / MAST: 0 (off).
 M.DEFEND_ALARM_THREAT_TILES = 10
+-- STAY SPOT (Andrew 2026-12-10).  While a hold (DEFEND_ALARM_MIN_HOLD or
+-- DEFEND_ALARM_THREAT_TILES) keeps a defend_pill alarm on and our tank is
+-- inside DEFEND_ARRIVE_RADIUS of the pill, the nav target is a stay spot,
+-- not the pill square: our own square when no enemy pill reaches it, else
+-- the nearest reachable square within DEFEND_ARRIVE_RADIUS of the pill that
+-- no enemy pill reaches.  None: the old target.  Game g066_defend_13_final
+-- p1 drove onto the pill square beside enemy pill #10 and died in its fire.
+-- Log DEFEND_HOLD_STAY.  goals.lua M.defend_hold_stay_spot.  KEEL / MAST: false.
+M.DEFEND_HOLD_STAY_SPOT = true
 -- ALARM HEAT (Andrew, Nov 18).  While we hold an alarm-mode defend_pill goal
 -- for pill D and enemy tank E is at D, heat a friendly pill with the
 -- attack_tank heat volley (attack.lua defend_heat_steer; same rules as
@@ -10971,6 +10987,8 @@ M.PRESETS = {
     DEFEND_ALARM_MIN_HOLD          = 0,
     --   2026-12-10: a threat near the pill keeps an arrived alarm on. KEEL: off.
     DEFEND_ALARM_THREAT_TILES      = 0,
+    --   2026-12-10: a held alarm stays out of enemy pill fire. KEEL: off.
+    DEFEND_HOLD_STAY_SPOT          = false,
     --   2026-11-18: alarm defend heats D or a neighbour pill. KEEL: no heat.
     --   (DEFEND_HEAT_NEAR_ENEMY_* need no entry: unread with this off.)
     DEFEND_ALARM_HEAT             = false,
@@ -12422,6 +12440,7 @@ M.PRESETS.mast = {
   DEFEND_ALARM_ARRIVE_HOLD_TICKS    = 0,      -- 2.2.1 had no arrive hold
   DEFEND_ALARM_MIN_HOLD             = 0,      -- 2.2.1: the alarm went off the tick a condition failed
   DEFEND_ALARM_THREAT_TILES         = 0,      -- 2026-12-10: 2.2.1 had no threat hold on an arrived alarm
+  DEFEND_HOLD_STAY_SPOT             = false,  -- 2026-12-10: 2.2.1 had no hold
   DEFEND_ALARM_HEAT                 = false,
   DEFEND_ALARM_MIN_DIST             = 9,      -- 2.2.1 dropped the alarm inside 9 tiles
   DEFEND_ALARM_LGM                  = false,  -- 2.2.1: only a hostile tank raises the alarm

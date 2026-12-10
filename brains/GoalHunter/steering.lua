@@ -5461,6 +5461,15 @@ local function steer_core(state, world, info, goal)
       nav_wx = info.man_x
       nav_wy = info.man_y
     end
+    -- C.DEFEND_HOLD_STAY_SPOT: a held defend_pill alarm inside the arrive
+    -- radius drives to (or stays on) the stay spot picked this tick by the
+    -- goal validity check (init.lua, goals.defend_hold_stay_spot), not onto
+    -- the pill square.
+    if goal.kind == "defend_pill" and C.DEFEND_HOLD_STAY_SPOT
+       and goal._stay_tick == state.tick and goal._stay_mx then
+      nav_mx, nav_my = goal._stay_mx, goal._stay_my
+      nav_wx, nav_wy = U.m2w(nav_mx), U.m2w(nav_my)
+    end
     -- Focused spike spot, "cluster" rule: drive to the safest stand place
     -- (goals.lua plan tile block, focus_vote.best_stand); builder.lua sends
     -- the builder from there.

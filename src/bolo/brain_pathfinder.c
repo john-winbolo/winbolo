@@ -386,6 +386,7 @@ static void lgmSeedManSpeed(BrainPathfinder *pf);
 BrainPathfinder *brainPathfinderCreate(void) {
   BrainPathfinder *pf = (BrainPathfinder *)calloc(1, sizeof(BrainPathfinder));
   if (!pf) return NULL;
+  pf->last_best_x = -1;
 
   pf->heap = (BrainPFHeapEntry *)malloc(sizeof(BrainPFHeapEntry) * HEAP_INITIAL_CAPACITY);
   if (!pf->heap) {
@@ -509,6 +510,7 @@ BrainPathfinder *brainPathfinderCreate(void) {
 
 void brainPathfinderDestroy(BrainPathfinder *pf) {
   if (!pf) return;
+  free(pf->cap_g);
   free(pf->heap);
   free(pf->edge_cost);
   for (int i = 0; i < DIJKSTRA_NUM_SLATES; i++) {
@@ -1386,13 +1388,13 @@ static float wall_escalation_mult(const BrainPathfinder *pf, int walls_so_far) {
 /* Compute the cost to enter tile (nx, ny) given the current boat state.
  * Returns the movement cost, fills resource usage outputs and new_boat.
  * Returns COST_INF for impassable tiles or resource-constrained tiles. */
-static float compute_cost(BrainPathfinder *pf, int nx, int ny,
+static inline float compute_cost_view(BrainPathfinder *pf, int nx, int ny,
                            int cur_boat,
                            int shells_left, int trees_left,
                            int mines_left, int armour_left,
                            int *shells_used, int *trees_used,
                            int *mines_used, int *armour_used,
-                           int *new_boat) {
+                           int *new_boat, const int enemy_view) {
   int midx = ny * MAP_SIZE + nx;
   uint8_t raw = pf->map[midx];
   uint8_t type = raw & 0x0F;
@@ -1420,8 +1422,9 @@ static float compute_cost(BrainPathfinder *pf, int nx, int ny,
           && pf->wall_shoot_cost < WALL_NO_SHOOT_COST) {
         /* Add danger at the wall tile — you take pill fire while shooting it.
          * Use speed=3 (stopped/slow while shooting). */
-        float wall_danger = (float)pf->danger_grid[midx] * pf->danger_scale
-                          * (16.0f / 3.0f);
+        float wall_danger = (float)(enemy_view ? pf->enemy_danger_grid[midx]
+                                               : pf->danger_grid[midx])
+                          * pf->danger_scale * (16.0f / 3.0f);
         *shells_used = wall_shoot_shells;
         return pf->wall_shoot_cost + wall_danger;
       }
@@ -1430,20 +1433,24 @@ static float compute_cost(BrainPathfinder *pf, int nx, int ny,
   }
 
   /* Mine penalty */
-  if (raw & 0x80) { /* TERRAIN_MINE bit */
+  if ((raw & 0x80) && !enemy_view) { /* TERRAIN_MINE bit (our knowledge) */
     base += pf->mine_penalty;
   }
 
   /* Danger scaling by terrain speed.
    * In a boat on water, we move at the boat's speed, so danger exposure
    * time is much lower than the base terrain speed suggests. */
-  danger = (float)pf->danger_grid[midx] + (float)pf->danger_offset_grid[midx];
+  if (enemy_view) {
+    danger = (float)pf->enemy_danger_grid[midx];
+  } else {
+    danger = (float)pf->danger_grid[midx] + (float)pf->danger_offset_grid[midx];
+  }
   if (danger < 0.0f) danger = 0.0f;
   speed = pf->terrain_speed_table[type];
   if (onBoat && is_water_tile(type)) {
     speed = pf->terrain_speed_table[TT_BOAT];
   }
-  overlay = (float)pf->overlay_grid[midx];
+  overlay = enemy_view ? 0.0f : (float)pf->overlay_grid[midx];
 
   cost = base + danger * pf->danger_scale * (16.0f / fmaxf(speed, 0.1f)) + overlay;
 
@@ -1504,6 +1511,19 @@ static float compute_cost(BrainPathfinder *pf, int nx, int ny,
   }
 
   return cost;
+}
+
+/* Our own view (every search but an enemy-view cost_to). */
+static float compute_cost(BrainPathfinder *pf, int nx, int ny,
+                           int cur_boat,
+                           int shells_left, int trees_left,
+                           int mines_left, int armour_left,
+                           int *shells_used, int *trees_used,
+                           int *mines_used, int *armour_used,
+                           int *new_boat) {
+  return compute_cost_view(pf, nx, ny, cur_boat, shells_left, trees_left,
+                           mines_left, armour_left, shells_used, trees_used,
+                           mines_used, armour_used, new_boat, 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1963,7 +1983,56 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
                                int in_boat, int shells, int trees,
                                int mines, int armour, int budget,
                                int allow_boat) {
+  return brainPathfinderCostToView(pf, sx, sy, dx, dy, in_boat, shells, trees,
+                                   mines, armour, budget, allow_boat, -1.0f, 0);
+}
+
+int brainPathfinderLastSearchBest(const BrainPathfinder *pf,
+                                  int *x, int *y, float *g) {
+  if (!pf || pf->last_best_x < 0) return 0;
+  if (x) *x = pf->last_best_x;
+  if (y) *y = pf->last_best_y;
+  if (g) *g = pf->last_best_g;
+  return 1;
+}
+
+void brainPathfinderLoadEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
+                                          int size, const float *vals) {
+  int wx, wy;
+  if (!pf) return;
+  for (wy = 0; wy < pf->enemy_win_size; wy++) {
+    for (wx = 0; wx < pf->enemy_win_size; wx++) {
+      int x = pf->enemy_win_x0 + wx, y = pf->enemy_win_y0 + wy;
+      if (x >= 0 && x < MAP_SIZE && y >= 0 && y < MAP_SIZE)
+        pf->enemy_danger_grid[y * MAP_SIZE + x] = 0;
+    }
+  }
+  pf->enemy_win_size = 0;
+  if (!vals || size <= 0) return;
+  pf->enemy_win_x0 = x0;
+  pf->enemy_win_y0 = y0;
+  pf->enemy_win_size = size;
+  for (wy = 0; wy < size; wy++) {
+    for (wx = 0; wx < size; wx++) {
+      int x = x0 + wx, y = y0 + wy;
+      int v = (int)(vals[wy * size + wx] + 0.5f);
+      if (x < 0 || x >= MAP_SIZE || y < 0 || y >= MAP_SIZE) continue;
+      if (v < 0) v = 0;
+      if (v > 65535) v = 65535;
+      pf->enemy_danger_grid[y * MAP_SIZE + x] = (uint16_t)v;
+    }
+  }
+}
+
+float brainPathfinderCostToView(BrainPathfinder *pf,
+                                 int sx, int sy, int dx, int dy,
+                                 int in_boat, int shells, int trees,
+                                 int mines, int armour, int budget,
+                                 int allow_boat, float max_cost,
+                                 int enemy_view) {
   int src_ni, dest_tile, expanded;
+  int capped = max_cost >= 0.0f;
+  float best_h = 0.0f, tc_turn, cap_step = 0.0f;
   float result;
   FILE *alog = astar_log;
 
@@ -1987,6 +2056,7 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
                       sx,sy,dx,dy,(void*)pf,pf?(void*)pf->map:NULL);
     return COST_INF;
   }
+  pf->last_best_x = -1;
 
   if (alog) {
     int src_type = pf->map[sy * MAP_SIZE + sx] & 0x0F;
@@ -2044,6 +2114,19 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
   t1 = bp_now_us();
   t_init_us = t1 - t0;
 
+  pf->last_best_x = -1;
+  if (capped && !pf->cap_g) {
+    pf->cap_g = (float *)malloc(sizeof(float) * NODE_COUNT);
+    if (!pf->cap_g) capped = 0;   /* no memory: search uncapped */
+  }
+  if (capped) {
+    pf->cap_g[src_ni] = 0.0f;
+    pf->last_best_x = sx;
+    pf->last_best_y = sy;
+    pf->last_best_g = 0.0f;
+    best_h = heuristic(sx, sy, dx, dy);
+  }
+
   expanded = 0;
   result = COST_INF;
 
@@ -2065,6 +2148,16 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
     if (get_closed(pf, ci)) { n_stale_pops++; continue; }
     closed_set(pf->closed, ci);
     expanded++;
+
+    if (capped) {
+      float h = heuristic(cx, cy, dx, dy);
+      if (h < best_h || (h == best_h && pf->g_cost[ci] < pf->last_best_g)) {
+        best_h = h;
+        pf->last_best_x = cx;
+        pf->last_best_y = cy;
+        pf->last_best_g = pf->g_cost[ci];
+      }
+    }
 
     if (alog) {
       int tile_type = pf->map[cy * MAP_SIZE + cx] & 0x0F;
@@ -2116,10 +2209,15 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
         if (cur_boat && (!is_water_tile(adj_y_type) && adj_y_type != TT_BOAT)) { n_neigh_diag++; continue; }
       }
 
-      tc = compute_cost(pf, nx, ny, cur_boat,
-                         cur_shells, cur_trees, cur_mines, cur_armour,
-                         &shells_used, &trees_used, &mines_used, &armour_used,
-                         &onBoat);
+      tc = enemy_view
+           ? compute_cost_view(pf, nx, ny, cur_boat,
+                               cur_shells, cur_trees, cur_mines, cur_armour,
+                               &shells_used, &trees_used, &mines_used, &armour_used,
+                               &onBoat, 1)
+           : compute_cost(pf, nx, ny, cur_boat,
+                          cur_shells, cur_trees, cur_mines, cur_armour,
+                          &shells_used, &trees_used, &mines_used, &armour_used,
+                          &onBoat);
       if (alog) {
         int n_type = pf->map[ny * MAP_SIZE + nx] & 0x0F;
         uint16_t n_ov = pf->overlay_grid[ny * MAP_SIZE + nx];
@@ -2135,18 +2233,32 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
       if (get_closed(pf, ni)) { n_neigh_closed++; continue; }
 
       /* Turn penalty */
+      tc_turn = 0.0f;
       if (cur_dir != 0xFF && cur_dir != d) {
         int tsteps = dir_steps(cur_dir, d);
         if (tsteps > 0) {
-          tc += (float)tsteps * pf->turn_cost;
+          tc_turn = (float)tsteps * pf->turn_cost;
+          tc += tc_turn;
         }
       }
 
       new_g = pf->g_cost[ci] + tc * DMUL8[d];
+      if (capped) {
+        /* Drive part of the step: the terrain cost (a wall shot at its
+         * shoot cost) plus the turn, without danger, mines or overlay. */
+        uint8_t ttype = pf->map[ny * MAP_SIZE + nx] & 0x0F;
+        float tb = onBoat ? pf->terrain_cost_boat_table[ttype]
+                          : pf->terrain_cost_table[ttype];
+        if (tb >= WALL_THRESHOLD) tb = pf->wall_shoot_cost;
+        tb += tc_turn;
+        cap_step = pf->cap_g[ci] + tb * DMUL8[d];
+        if (cap_step > max_cost) { n_neigh_worse++; continue; }
+      }
       if (new_g >= get_g_cost(pf, ni)) { n_neigh_worse++; continue; }
 
       stamp_node(pf, ni);
       pf->g_cost[ni] = new_g;
+      if (capped) pf->cap_g[ni] = cap_step;
       pf->shells_at[ni] = (int16_t)(cur_shells - shells_used);
       pf->trees_at[ni] = (int16_t)(cur_trees - trees_used);
       pf->mines_at[ni] = (int16_t)(cur_mines - mines_used);

@@ -6784,9 +6784,35 @@ function Brain.think(info)
       -- plain defend_pill inside MIN_DIST has ARRIVED, the status says off
       -- here, and it stamps the pill's arrive hold (p._alarm_hold_until).
       if goal_valid and C.DEFEND_ALARM_MODE and p then
-        local _al_on, _al_why = goals.defend_alarm_status(
+        local _al_on, _al_why, _, _al_a = goals.defend_alarm_status(
           state, world, info, p, now,
           bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8))
+        -- C.DEFEND_HOLD_STAY_SPOT: a hold keeps the alarm on (minimum hold
+        -- or threat hold) and we are inside DEFEND_ARRIVE_RADIUS: the nav
+        -- target this tick is a stay spot out of enemy pill fire, not the
+        -- pill square (steering.lua reads goal._stay_tick / _stay_mx/my).
+        if _al_on and C.DEFEND_HOLD_STAY_SPOT and _al_a
+           and (_al_a.min_hold or _al_a.threat_hold) then
+          local smx, smy, swhy = goals.defend_hold_stay_spot(
+            state, world, info, state.goal, p, now)
+          local g = state.goal
+          if smx then
+            g._stay_mx, g._stay_my, g._stay_tick = smx, smy, now
+          end
+          if swhy ~= "outside_radius" then
+            local key = string.format("%s,%s,%s", tostring(smx), tostring(smy), swhy)
+            if g._stay_log ~= key or (now - (g._stay_log_tick or -1e9)) >= 50 then
+              g._stay_log, g._stay_log_tick = key, now
+              print2(string.format(
+                "DEFEND_HOLD_STAY t=%d pill#%s at=(%d,%d) spot=%s why=%s hold=%s",
+                now, tostring(state.goal.target_id), bit.rshift(info.tankx, 8),
+                bit.rshift(info.tanky, 8),
+                smx and string.format("(%d,%d)", smx, smy) or "none(old target)",
+                swhy, _al_a.min_hold and string.format("min_hold(%d left)", _al_a.min_hold)
+                      or ("threat:" .. tostring(_al_a.threat_hold))))
+            end
+          end
+        end
         if not _al_on then
           goal_valid = false
           print2(string.format(

@@ -797,6 +797,167 @@ static int l_naThreatForEachPillDanger(lua_State *L) {
     return 0;
 }
 
+/* gh_threat.enemy_view_window(x0, y0, size,
+ *                              px, py, anger, hp, n,
+ *                              oc_mx, oc_my, oc_n,
+ *                              mult, live, crossfire) -> { v1, v2, ... }
+ *
+ * GoalHunter BUILDER_TRIP_RACE_FAST: the pill danger an ENEMY tank most
+ * likely has on the size x size window whose top-left square is (x0, y0).
+ * px/py/anger/hp (arrays of n): the pills that shoot it (ours and live
+ * neutrals); oc_mx/oc_my (arrays of oc_n): the pills on its side (the ones
+ * we see as hostile), which shield it as our friendly pills shield us.
+ * The same per-pill stamp (stamp_pill), occlusion (apply_occlusion_all)
+ * and crossfire (apply_crossfire) as our own grid, computed for the window
+ * squares only (a pill outside the window still reaches squares inside
+ * it). Does not touch pill_grid_c / cov_grid_c. Returns size * size
+ * values, row-major from (x0, y0). */
+#define ENEMY_WIN_MAX 64
+static int l_naThreatEnemyViewWindow(lua_State *L) {
+    NaThreatCtx *ctx = requireConfigured(L);
+    int x0   = (int)luaL_checkinteger(L, 1);
+    int y0   = (int)luaL_checkinteger(L, 2);
+    int size = (int)luaL_checkinteger(L, 3);
+    luaL_checktype(L, 4, LUA_TTABLE);
+    luaL_checktype(L, 5, LUA_TTABLE);
+    luaL_checktype(L, 6, LUA_TTABLE);
+    luaL_checktype(L, 7, LUA_TTABLE);
+    int n = (int)luaL_checkinteger(L, 8);
+    luaL_checktype(L, 9, LUA_TTABLE);
+    luaL_checktype(L, 10, LUA_TTABLE);
+    int oc_n = (int)luaL_checkinteger(L, 11);
+    float mult = (float)luaL_optnumber(L, 12, 1.0);
+    int live = lua_toboolean(L, 13) && ctx->world_ptr_ptr && *ctx->world_ptr_ptr;
+    int crossfire = lua_toboolean(L, 14);
+    float win[ENEMY_WIN_MAX * ENEMY_WIN_MAX];
+    float cov[ENEMY_WIN_MAX * ENEMY_WIN_MAX];
+
+    if (size < 1) size = 1;
+    if (size > ENEMY_WIN_MAX) size = ENEMY_WIN_MAX;
+    memset(win, 0, sizeof(float) * (size_t)(size * size));
+    memset(cov, 0, sizeof(float) * (size_t)(size * size));
+    if (!ctx->disk_built) build_disk(ctx);
+
+    /* Pass 1: stamp (l_naThreatStampPill's maths, window squares only). */
+    for (int pi = 1; pi <= n; pi++) {
+        lua_rawgeti(L, 4, pi); int px = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+        lua_rawgeti(L, 5, pi); int py = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+        lua_rawgeti(L, 6, pi); float anger = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+        lua_rawgeti(L, 7, pi); int hp = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+        if (px + MAX_DISK_R < x0 || py + MAX_DISK_R < y0
+            || px - MAX_DISK_R >= x0 + size || py - MAX_DISK_R >= y0 + size) continue;
+        float base = (ctx->pill_danger_base + ctx->pill_danger_anger * anger) * mult;
+        if (hp >= ctx->pills_max_health) {
+            base *= (ctx->hp_damage_floor + ctx->hp_damage_scale);
+        } else if (hp <= 0) {
+            base *= ctx->hp_damage_floor;
+        } else {
+            float frac = (float)hp / (float)ctx->pills_max_health;
+            float curve = powf(frac, ctx->hp_damage_exp);
+            base *= (ctx->hp_damage_floor + ctx->hp_damage_scale * curve);
+        }
+        for (int i = 0; i < ctx->disk_len; i++) {
+            int nx = px + ctx->disk_dx[i];
+            int ny = py + ctx->disk_dy[i];
+            if (!in_map(nx, ny)) continue;
+            int wx = nx - x0, wy = ny - y0;
+            if (wx < 0 || wy < 0 || wx >= size || wy >= size) continue;
+            int k = ny * MAP_W + nx;
+            int off = ctx->disk_off[i];
+            int w = wy * size + wx;
+            cov[w] += 1.0f;
+            if (live) compute_terrain_factor_at_c(ctx, nx, ny);
+            float penalty = base * ctx->prox_cache[off];
+            if (ctx->terrain_in_trees[k]) {
+                penalty *= ctx->fullhide_cache[off]
+                           ? ctx->tree_full_hide_mult
+                           : ctx->tree_partial_hide_mult;
+            }
+            penalty *= ctx->terrain_mult[k];
+            if (penalty > 0.0f) win[w] += penalty;
+        }
+    }
+
+    /* Pass 2: occlusion (l_naThreatApplyOcclusionAll's sweep; the
+     * enemy's own pills play our friendly pills' part). */
+    {
+        int R    = ctx->pill_range_map;
+        int dsz  = 2 * R + 1;
+        for (int i = 1; i <= oc_n; i++) {
+            lua_rawgeti(L, 9, i);  int fx = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+            lua_rawgeti(L, 10, i); int fy = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+            if (in_map(fx, fy)) ctx->friendly_set[fy * MAP_W + fx] = 1;
+        }
+        for (int pi = 1; pi <= n; pi++) {
+            lua_rawgeti(L, 4, pi); int px = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+            lua_rawgeti(L, 5, pi); int py = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+            if (px + R < x0 || py + R < y0 || px - R >= x0 + size || py - R >= y0 + size) continue;
+            for (int oi = 0; oi < ctx->pred_len; oi++) {
+                int slot = (int)ctx->pred_order[oi];
+                int dx = slot / dsz - R;
+                int dy = slot % dsz - R;
+                int w_total, t_total, f_total;
+                if (dx == 0 && dy == 0) {
+                    w_total = t_total = f_total = 0;
+                } else {
+                    int pdx = (int)ctx->pred_off_dx[slot];
+                    int pdy = (int)ctx->pred_off_dy[slot];
+                    int pred_slot = (pdx + R) * dsz + (pdy + R);
+                    int pnx = px + pdx, pny = py + pdy;
+                    int add_w = 0, add_t = 0, add_f = 0;
+                    if (in_map(pnx, pny)) {
+                        int tt = raw_tt(ctx, pnx, pny);
+                        if (tt == ctx->t_building || tt == ctx->t_halfbuild) { add_w = 1; }
+                        else if (tt == ctx->t_forest)                         { add_t = 1; }
+                        if (!(pdx == 0 && pdy == 0)) {
+                            if (ctx->friendly_set[pny * MAP_W + pnx]) add_f = 1;
+                        }
+                    }
+                    w_total = (int)ctx->occ_walls [pred_slot] + add_w;
+                    t_total = (int)ctx->occ_trees [pred_slot] + add_t;
+                    f_total = (int)ctx->occ_fpills[pred_slot] + add_f;
+                }
+                ctx->occ_walls [slot] = (int16_t)w_total;
+                ctx->occ_trees [slot] = (int16_t)t_total;
+                ctx->occ_fpills[slot] = (int16_t)f_total;
+
+                if (dx * dx + dy * dy < 4) continue;
+                int nx = px + dx, ny = py + dy;
+                if (!in_map(nx, ny)) continue;
+                int wx = nx - x0, wy = ny - y0;
+                if (wx < 0 || wy < 0 || wx >= size || wy >= size) continue;
+                int w = wy * size + wx;
+                double cur = (double)win[w];
+                if (cur <= 0.0) continue;
+                int eff_walls = w_total;
+                if (w_total == 0) {
+                    int tt = raw_tt(ctx, nx, ny);
+                    if (tt == ctx->t_building || tt == ctx->t_halfbuild) eff_walls = 0;
+                }
+                double reduction = eff_walls * 0.20 + t_total * 0.10 + f_total * 0.40;
+                if (reduction > 0.80) reduction = 0.80;
+                if (reduction <= 0.0) continue;
+                win[w] = (float)(cur * (1.0 - reduction));
+            }
+        }
+        for (int i = 1; i <= oc_n; i++) {
+            lua_rawgeti(L, 9, i);  int fx = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+            lua_rawgeti(L, 10, i); int fy = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+            if (in_map(fx, fy)) ctx->friendly_set[fy * MAP_W + fx] = 0;
+        }
+    }
+
+    /* Pass 3: crossfire. */
+    lua_createtable(L, size * size, 0);
+    for (int w = 0; w < size * size; w++) {
+        float v = win[w];
+        if (crossfire && v > 0.0f && cov[w] > 1.0f) v *= cov[w];
+        lua_pushnumber(L, (double)v);
+        lua_rawseti(L, -2, w + 1);
+    }
+    return 1;
+}
+
 /* C accessors used by gh_attack.c and braincore.c. Take lua_State *L
  * so they can locate the per-state ctx. Return NULL before configure()
  * has run, matching the pre-refactor "no grid available" path callers
@@ -840,6 +1001,7 @@ static const luaL_Reg gh_threat_lib[] = {
     { "for_each_pill_danger",  l_naThreatForEachPillDanger },
     { "is_terrain_built",      l_naThreatIsTerrainBuilt },
     { "sync_grids",            l_naThreatSyncGrids },
+    { "enemy_view_window",     l_naThreatEnemyViewWindow },
     { NULL, NULL }
 };
 
