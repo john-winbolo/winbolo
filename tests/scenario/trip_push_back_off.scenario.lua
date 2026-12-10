@@ -59,8 +59,8 @@ local LAYOUT = opt("BTR_LAYOUT", "walls")     -- walls | open | push
 local WANT   = opt("BTR_WANT", "send")        -- send | refuse
 -- The enemy: 8 tiles below the target (walls, open); 10 in push, where
 -- our pill F shoots it from the north-east.
-local FOE_AT = (LAYOUT == "push") and { x = T.x, y = T.y + 10 } or { x = T.x, y = T.y + 8 }
-local F_AT   = { x = T.x + 2, y = T.y + 4 }   -- push: our firing pill
+local FOE_AT = (LAYOUT == "push") and { x = T.x, y = T.y + 14 } or { x = T.x, y = T.y + 8 }
+local F_AT   = { x = T.x + 2, y = T.y + 9 }   -- push: our firing pill
 
 local frame = 0
 local spawned = {}

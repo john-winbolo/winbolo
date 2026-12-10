@@ -10792,35 +10792,134 @@ function M.tc_in_pill_range(world, mx, my)
   return false
 end
 
--- DEFEND_HOLD_STAY_SPOT (Andrew 2026-12-10).  While a hold keeps a
--- defend_pill alarm on (the minimum hold or the threat hold) and our tank is
--- inside DEFEND_ARRIVE_RADIUS of the pill, the bot has ARRIVED and stays.
--- Without a stay spot the nav still drove to the pill's own square.  Game
--- g066_defend_13_final p1: nav dij (122,133)->(122,131) beside enemy pill #10
--- at (121,132); the bot sat in its fire and died.  The stay spot is:
---   * our own square when no enemy pill reaches it (M.tc_in_pill_range:
---     hostile or neutral, alive, deployed, PILL_RANGE_MAP euclidean), else
---   * the nearest square to us within DEFEND_ARRIVE_RADIUS of the pill that
---     a tank can stand on, that no enemy pill reaches, and that the travel
---     search reaches (M.tc_travel < 1e8; at most 8 searches per pick).
--- No such square: nil, the nav keeps the old target.  The pick is kept on
--- goal._stay while it stays valid, so the target does not churn.
--- Returns spot_mx, spot_my, why (or nil, nil, why).
-function M.defend_hold_stay_spot(state, world, info, goal, p, now)
+-- DEFEND_STAY_SPOT (Andrew 2026-12-10).  The nav target of a defend_pill
+-- goal is a safe square near the defended pill, never the pill square
+-- itself.  It depends on the goal, the distance and our own hits only: the
+-- alarm and its holds (minimum hold, threat hold) decide whether
+-- defend_pill stays a goal and never change the nav.  Game
+-- g066_defend_13_final p1: nav dij (122,133)->(122,131) beside enemy pill
+-- #10 at (121,132); the bot sat in its fire and died.  Safe square = a tank
+-- can stand on it and no enemy pill reaches it (M.tc_in_pill_range: hostile
+-- or neutral, alive, deployed, PILL_RANGE_MAP euclidean).  R =
+-- DEFEND_ARRIVE_RADIUS, ROAM = DEFEND_STAY_ROAM_RADIUS (euclidean from the
+-- pill).
+--   * from=in (inside R): our own square when it is safe, else the nearest
+--     safe square to us within R.  Reaching R sets goal._stay_reached (it
+--     ends with the goal object).
+--   * from=roam (reached, R < distance <= ROAM): the same rule as "in", so a
+--     drift past R is no pull-back and no target change.
+--   * from=out (not reached yet, or beyond ROAM): the nearest safe square to
+--     us within R, so a drift past ROAM is a short nudge back in.
+--   * why=under_fire: perception says we are under fire (perc.under_fire)
+--     while we stand on the current spot (or have none).  The spot is no
+--     longer valid: re-pick the safest square within ROAM with the
+--     take_cover scorer (tc_safety: friendly pill cover, enemy pill
+--     exposure, enemy and allied tanks), never one that is closer to a
+--     visible enemy tank than we are (the take_cover hard rule).  At most
+--     one re-pick per TAKE_COVER_SCAN_TICKS; the pick is held until we
+--     reach it.
+-- "Nearest" = euclidean from our tank; the first candidates that the
+-- travel search reaches (M.tc_travel < 1e8, at most 8 searches per pick).
+-- The pick is kept on goal._stay while it stays safe and inside its radius,
+-- so the target does not churn.  No safe square: nil, the nav keeps the
+-- pill square, and the scan is not repeated until our tank moves to another
+-- square.  The goal's mx/my, cost and alarm logic do not change; only
+-- steering.lua's nav target does.
+-- Returns spot_mx, spot_my, why, from ("in" / "roam" / "out"), or
+-- nil, nil, why, from.
+function M.defend_stay_spot(state, world, info, goal, p, now)
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
   local R = C.DEFEND_ARRIVE_RADIUS or 10
-  if U.edist(tmx, tmy, p.mx, p.my) > R then return nil, nil, "outside_radius" end
-  local here_red, here_id = M.tc_in_pill_range(world, tmx, tmy)
-  if not here_red then
+  local ROAM = C.DEFEND_STAY_ROAM_RADIUS or 12
+  local dist = U.edist(tmx, tmy, p.mx, p.my)
+  if dist <= R then goal._stay_reached = true end
+  local from = (dist <= R) and "in"
+               or ((goal._stay_reached and dist <= ROAM) and "roam" or "out")
+  local function spot_ok(st)
+    return st and st.pmx == p.mx and st.pmy == p.my
+       and U.edist(st.mx, st.my, p.mx, p.my) <= st.lim
+       and tc_standable(st.mx, st.my, false)
+       and not M.tc_in_pill_range(world, st.mx, st.my)
+  end
+  local function pick(cands, why, lim)
+    for i = 1, math.min(#cands, 8) do
+      local c = cands[i]
+      local tv = M.tc_travel(tmx, tmy, c.mx, c.my, info, 0)
+      if tv and tv < 1e8 then
+        goal._stay = { mx = c.mx, my = c.my, pmx = p.mx, pmy = p.my, why = why,
+                       lim = lim, fire = (why == "under_fire") or nil }
+        goal._stay_none = nil
+        return c
+      end
+    end
+    return nil
+  end
+
+  -- Under fire on the current spot: re-pick with the take_cover scorer.
+  local cur = goal._stay
+  if state.perc and state.perc.under_fire
+     and (cur == nil or (tmx == cur.mx and tmy == cur.my))
+     and (now - (goal._stay_fire_tick or -1e9)) >= (C.TAKE_COVER_SCAN_TICKS or 10) then
+    goal._stay_fire_tick = now
+    local ids = {}
+    for id, wp in pairs(world.pills or {}) do
+      if (wp.owner == "friendly" or wp.owner == "allied")
+         and not (wp.in_tank or wp.carrier or wp._synth_carry)
+         and (wp.health or 0) > 0 then
+        ids[#ids + 1] = id
+      end
+    end
+    table.sort(ids)
+    state._tc_pill_ids = ids
+    local cands = {}
+    for dy = -ROAM, ROAM do
+      for dx = -ROAM, ROAM do
+        local mx, my = p.mx + dx, p.my + dy
+        if dx * dx + dy * dy <= ROAM * ROAM
+           and not (mx == tmx and my == tmy)
+           and tc_standable(mx, my, false)
+           and not M.tc_in_pill_range(world, mx, my) then
+          local sf, t = tc_safety(state, world, info, mx, my, tmx, tmy)
+          if not t.closer then
+            cands[#cands + 1] = { mx = mx, my = my, sf = sf,
+                                  d = U.edist(tmx, tmy, mx, my) }
+          end
+        end
+      end
+    end
+    table.sort(cands, function(a, b)
+      if a.sf ~= b.sf then return a.sf > b.sf end
+      if a.d ~= b.d then return a.d < b.d end
+      if a.my ~= b.my then return a.my < b.my end
+      return a.mx < b.mx
+    end)
+    local c = pick(cands, "under_fire", ROAM)
+    if c then return c.mx, c.my, "under_fire", from end
+  end
+  -- A spot picked under fire is held until we reach it.
+  cur = goal._stay
+  if cur and cur.fire then
+    if spot_ok(cur) and not (tmx == cur.mx and tmy == cur.my) then
+      return cur.mx, cur.my, "under_fire", from
+    end
     goal._stay = nil
-    return tmx, tmy, "here_safe"
+  end
+
+  local here_red, here_id = false, nil
+  if from ~= "out" then
+    here_red, here_id = M.tc_in_pill_range(world, tmx, tmy)
+    if not here_red then
+      goal._stay, goal._stay_none = nil, nil
+      return tmx, tmy, "here_safe", from
+    end
   end
   local st = goal._stay
-  if st and st.pmx == p.mx and st.pmy == p.my
-     and U.edist(st.mx, st.my, p.mx, p.my) <= R
-     and tc_standable(st.mx, st.my, false)
-     and not M.tc_in_pill_range(world, st.mx, st.my) then
-    return st.mx, st.my, st.why
+  if spot_ok(st) and (from ~= "out" or st.lim <= R) then
+    return st.mx, st.my, st.why, from
+  end
+  local nn = goal._stay_none
+  if nn and nn.tmx == tmx and nn.tmy == tmy and nn.pmx == p.mx and nn.pmy == p.my then
+    return nil, nil, nn.why, from
   end
   local cands = {}
   for dy = -R, R do
@@ -10837,17 +10936,15 @@ function M.defend_hold_stay_spot(state, world, info, goal, p, now)
     if a.my ~= b.my then return a.my < b.my end
     return a.mx < b.mx
   end)
-  for i = 1, math.min(#cands, 8) do
-    local c = cands[i]
-    local tv = M.tc_travel(tmx, tmy, c.mx, c.my, info, 0)
-    if tv and tv < 1e8 then
-      local why = string.format("here_in_range(#%s)", tostring(here_id))
-      goal._stay = { mx = c.mx, my = c.my, pmx = p.mx, pmy = p.my, why = why }
-      return c.mx, c.my, why
-    end
-  end
+  local why = (from ~= "out") and string.format("here_in_range(#%s)", tostring(here_id))
+              or "outside_radius"
+  local c = pick(cands, why, R)
+  if c then return c.mx, c.my, why, from end
+  why = string.format("no_spot(%s%d cands)",
+                      here_id and ("#" .. tostring(here_id) .. ",") or "", #cands)
   goal._stay = nil
-  return nil, nil, string.format("no_spot(#%s,%d cands)", tostring(here_id), #cands)
+  goal._stay_none = { tmx = tmx, tmy = tmy, pmx = p.mx, pmy = p.my, why = why }
+  return nil, nil, why, from
 end
 
 local function tc_formula(t, travel, adj)

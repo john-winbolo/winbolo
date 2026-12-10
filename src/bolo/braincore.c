@@ -2278,10 +2278,13 @@ static int l_cpf_last_search_best(lua_State *L) {
   return 3;
 }
 
-/* cpf_load_enemy_danger(x0, y0, size, vals) -- vals nil = clear only
+/* cpf_load_enemy_danger(x0, y0, size, vals[, add]) -- vals nil = clear only
  * Loads the enemy-view danger window (row-major size x size from
- * (x0, y0)) used by cpf_cost_to(..., enemy_view = true); every square
- * outside the window has 0 enemy-view danger. size is capped at 64. */
+ * (x0, y0)) used by cpf_cost_to(..., enemy_view = true) and
+ * cpf_reach_flood; every square outside the window(s) has 0 enemy-view
+ * danger. size is capped at 64. add truthy (BUILDER_TRIP_RACE_REACH): put
+ * this window on top of the loaded ones (a union) instead of clearing
+ * them first. */
 static int l_cpf_load_enemy_danger(lua_State *L) {
   CPF_GET(L);
   int x0 = (int)luaL_checkinteger(L, 1);
@@ -2298,8 +2301,40 @@ static int l_cpf_load_enemy_danger(lua_State *L) {
     vals[i] = (float)lua_tonumber(L, -1);
     lua_pop(L, 1);
   }
-  brainPathfinderLoadEnemyDangerWindow(pf, x0, y0, size, vals);
+  if (lua_toboolean(L, 5))
+    brainPathfinderAddEnemyDangerWindow(pf, x0, y0, size, vals);
+  else
+    brainPathfinderLoadEnemyDangerWindow(pf, x0, y0, size, vals);
   return 0;
+}
+
+/* cpf_reach_flood(sx, sy, t_cap, speed) -> { [y * 256 + x] = tick }, n
+ * GoalHunter BUILDER_TRIP_RACE_REACH: every square an enemy tank on
+ * square (sx, sy) can drive to by tick t_cap, with its arrival tick
+ * (brainPathfinderReachFlood; enemy-view cost from the loaded windows,
+ * the armour drain never closes a square). speed: table by terrain type
+ * 0..15, wu per tick (C.MAP_SPEED). */
+static int l_cpf_reach_flood(lua_State *L) {
+  CPF_GET(L);
+  int sx = (int)luaL_checkinteger(L, 1);
+  int sy = (int)luaL_checkinteger(L, 2);
+  float t_cap = (float)luaL_checknumber(L, 3);
+  float speed[16];
+  int n, i;
+  luaL_checktype(L, 4, LUA_TTABLE);
+  for (i = 0; i < 16; i++) {
+    lua_rawgeti(L, 4, i);
+    speed[i] = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f;
+    lua_pop(L, 1);
+  }
+  n = brainPathfinderReachFlood(pf, sx, sy, speed, t_cap);
+  lua_createtable(L, 0, n);
+  for (i = 0; i < n; i++) {
+    lua_pushnumber(L, (double)pf->reach_t[i]);
+    lua_rawseti(L, -2, pf->reach_sq[i]);
+  }
+  lua_pushinteger(L, n);
+  return 2;
 }
 
 static int l_cpf_cost_to_reset(lua_State *L) {
@@ -3318,6 +3353,7 @@ void brainCoreRegisterPathfinder(lua_State *L, BrainPathfinder **pfPtr) {
     { "cpf_cost_to",           l_cpf_cost_to },
     { "cpf_last_search_best",  l_cpf_last_search_best },
     { "cpf_load_enemy_danger", l_cpf_load_enemy_danger },
+    { "cpf_reach_flood",       l_cpf_reach_flood },
     { "cpf_cost_to_reset",     l_cpf_cost_to_reset },
     { "cpf_cost_to_incremental", l_cpf_cost_to_incremental },
     { "cpf_dijkstra_from",     l_cpf_dijkstra_from },

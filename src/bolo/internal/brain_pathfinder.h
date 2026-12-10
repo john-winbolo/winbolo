@@ -133,6 +133,20 @@ struct BrainPathfinder {
    * by a search run with enemy_view = 1; danger_grid stays our own view. */
   uint16_t enemy_danger_grid[65536];
   int enemy_win_x0, enemy_win_y0, enemy_win_size; /* size 0 = none loaded */
+  /* BUILDER_TRIP_RACE_REACH: more windows added on top of the first one
+   * (brainPathfinderAddEnemyDangerWindow), cleared with it. n_more past
+   * ENEMY_WIN_MORE_MAX = the whole grid is cleared. */
+#define ENEMY_WIN_MORE_MAX 64
+  int enemy_more_x0[ENEMY_WIN_MORE_MAX], enemy_more_y0[ENEMY_WIN_MORE_MAX];
+  int enemy_more_size[ENEMY_WIN_MORE_MAX];
+  int enemy_more_n;
+  /* BUILDER_TRIP_RACE_REACH flood result (brainPathfinderReachFlood):
+   * reach_n squares (map index y * 256 + x) with their arrival tick.
+   * Allocated on the first flood (65536 each). */
+  int32_t *reach_sq;
+  float *reach_t;
+  uint8_t *reach_seen;      /* scratch, all 0 between floods */
+  int reach_n;
   /* The last capped search (brainPathfinderCostToView with max_cost >= 0):
    * the closed node nearest the destination by the search heuristic (ties:
    * the lower cost). last_best_x = -1 after an uncapped search. */
@@ -765,6 +779,27 @@ int brainPathfinderLastSearchBest(const BrainPathfinder *pf,
  * brainPathfinderSetDanger. vals NULL or size 0 = clear only. */
 void brainPathfinderLoadEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
                                           int size, const float *vals);
+
+/* Add one more size x size enemy-view window on top of the loaded ones
+ * (no clear first; a square in two windows takes the later value). The
+ * next brainPathfinderLoadEnemyDangerWindow clears all of them. */
+void brainPathfinderAddEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
+                                         int size, const float *vals);
+
+/* GoalHunter BUILDER_TRIP_RACE_REACH: every square an ENEMY tank starting
+ * on foot at (sx, sy) can reach by drive tick t_cap, with its arrival tick.
+ * One Dijkstra ordered by the enemy-view cost (compute_cost_view: terrain,
+ * the enemy-view danger window, no mine penalty, no overlay, 0 shells so a
+ * wall stays shut, no turn cost); the armour drain never closes a square
+ * (danger only adds cost). A square's arrival tick is the drive time along
+ * its cheapest path that arrives by t_cap: per step DMUL8 x 256 x the mean
+ * of 1 / speed of the two squares (speed[16]: wu per tick by terrain type,
+ * the boat's speed (speed[TT_BOAT]) on water in a boat); a step onto a
+ * square of speed 0 is not taken. Not bounded by area: only by t_cap.
+ * Returns the reached square count (start included, tick 0); the squares
+ * are in pf->reach_sq / pf->reach_t in arrival order of the search. */
+int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
+                              const float speed[16], float t_cap);
 
 /* Cost estimation (straight-line sample) */
 float brainPathfinderEstimateCost(BrainPathfinder *pf,

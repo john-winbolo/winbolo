@@ -2087,6 +2087,22 @@ M.BUILDER_TRIP_PUSH_PER_SHELL = 0.5       -- Andrew 2026-12-10: tiles per shell
 M.BUILDER_TRIP_RACE_FAST = true           -- Andrew 2026-12-10
 M.BUILDER_TRIP_RACE_CACHE_TICKS = 50      -- Andrew 2026-12-10: 1 s (brain 3,000 = 1 min)
 M.BUILDER_TRIP_RACE_ENEMY_GRID = 15       -- Andrew 2026-12-10: squares per side
+-- BUILDER_TRIP_RACE_REACH (Andrew, 2026-12-10, HELM): the race's worst case
+-- (the enemy drives only to shoot the builder) in place of one A* path to
+-- the target. The builder's square every SAMPLE_TICKS brain ticks along
+-- the trip, plus the build square; per enemy ONE C flood (cpf_reach_flood)
+-- from its pushed start: every square it reaches by the trip's last tick,
+-- with the arrival tick (enemy view; danger adds cost, never closes a
+-- square). A sample is danger when a square reached by the sample's tick
+-- is within BUILDER_TRIP_GUN_TILES of it with a clear shot. danger =
+-- danger samples / samples, worst enemy; send when <= MAX_DANGER. The
+-- enemy-view danger is the union of ENEMY_GRID windows centred on each
+-- enemy start and each sample square (0 outside; still searched). Kept
+-- in the CACHE_TICKS drive cache. Module builder_keepout.lua
+-- (race.eval_reach). Log: BUILDER_TRIP_RACE_REACH (debug). Off = the A*
+-- race (FAST or the full one). KEEL / MAST: false.
+M.BUILDER_TRIP_RACE_REACH = true          -- Andrew 2026-12-10
+M.BUILDER_TRIP_RACE_SAMPLE_TICKS = 50     -- Andrew 2026-12-10: 1 s (brain 3,000 = 1 min)
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -6835,15 +6851,16 @@ M.DEFEND_ALARM_MIN_HOLD = 250
 -- pill.  Log DEFEND_ALARM_THREAT_HOLD, threat_hold(...) on DEFEND_ALARM_ON.
 -- goals.lua M.defend_threat_hold.  KEEL / MAST: 0 (off).
 M.DEFEND_ALARM_THREAT_TILES = 10
--- STAY SPOT (Andrew 2026-12-10).  While a hold (DEFEND_ALARM_MIN_HOLD or
--- DEFEND_ALARM_THREAT_TILES) keeps a defend_pill alarm on and our tank is
--- inside DEFEND_ARRIVE_RADIUS of the pill, the nav target is a stay spot,
--- not the pill square: our own square when no enemy pill reaches it, else
--- the nearest reachable square within DEFEND_ARRIVE_RADIUS of the pill that
--- no enemy pill reaches.  None: the old target.  Game g066_defend_13_final
+-- STAY SPOT (Andrew 2026-12-10).  The nav target of a defend_pill goal is
+-- always a safe square inside DEFEND_ARRIVE_RADIUS (euclidean) of the pill,
+-- not the pill square: inside the radius, our own square when no enemy pill
+-- reaches it, else the nearest reachable safe square in the radius; outside
+-- the radius, the nearest reachable safe square in the radius.  None: the
+-- pill square.  The goal itself (mx/my, cost, alarm) does not change, and
+-- the alarm and its holds never change the nav.  Game g066_defend_13_final
 -- p1 drove onto the pill square beside enemy pill #10 and died in its fire.
--- Log DEFEND_HOLD_STAY.  goals.lua M.defend_hold_stay_spot.  KEEL / MAST: false.
-M.DEFEND_HOLD_STAY_SPOT = true
+-- Log DEFEND_STAY.  goals.lua M.defend_stay_spot.  KEEL / MAST: false.
+M.DEFEND_STAY_SPOT = true
 -- ALARM HEAT (Andrew, Nov 18).  While we hold an alarm-mode defend_pill goal
 -- for pill D and enemy tank E is at D, heat a friendly pill with the
 -- attack_tank heat volley (attack.lua defend_heat_steer; same rules as
@@ -6860,6 +6877,14 @@ M.DEFEND_HOLD_STAY_SPOT = true
 -- count as alarm hits (perception.lua, HEAT_SELF_STAMP_TICKS).
 -- KEEL / MAST: false.  The two numeric knobs need no keel / mast entry: the
 -- master is off there, so they are never read.
+-- Hysteresis for the stay spot (Andrew 2026-12-10).  Once a defend_pill
+-- goal has been inside DEFEND_ARRIVE_RADIUS of its pill, the tank may roam
+-- out to this euclidean distance with no pull-back (from=roam).  Beyond it,
+-- the nav target is again the nearest safe square inside
+-- DEFEND_ARRIVE_RADIUS (from=out).  Also the search radius for a new spot
+-- when we are hit on the current one (why=under_fire).  Unused when
+-- DEFEND_STAY_SPOT is off (KEEL / MAST).
+M.DEFEND_STAY_ROAM_RADIUS = 12
 -- ALARM LGM (Andrew, 2026-12-04).  A hostile LGM seen THIS TICK within
 -- DEFEND_ALARM_LGM_TILES of the pill satisfies condition 1 when no hostile
 -- tank is visible inside DEFEND_ALARM_ENEMY_TILES.  Real game: the enemy tank
@@ -10987,8 +11012,8 @@ M.PRESETS = {
     DEFEND_ALARM_MIN_HOLD          = 0,
     --   2026-12-10: a threat near the pill keeps an arrived alarm on. KEEL: off.
     DEFEND_ALARM_THREAT_TILES      = 0,
-    --   2026-12-10: a held alarm stays out of enemy pill fire. KEEL: off.
-    DEFEND_HOLD_STAY_SPOT          = false,
+    --   2026-12-10: defend_pill stays out of enemy pill fire. KEEL: off.
+    DEFEND_STAY_SPOT               = false,
     --   2026-11-18: alarm defend heats D or a neighbour pill. KEEL: no heat.
     --   (DEFEND_HEAT_NEAR_ENEMY_* need no entry: unread with this off.)
     DEFEND_ALARM_HEAT             = false,
@@ -11005,6 +11030,7 @@ M.PRESETS = {
     GPB_REFUEL_FIRST              = false,
     GPB_TWO_WITH_REFUEL           = false,
     REPOS_NO_INTERRUPT_REFUEL     = false,
+    DEFEND_STAY_ROAM_RADIUS        = 12,     -- unused: DEFEND_STAY_SPOT off
     --   2026-12-05: 0 shells dropped a reposition with the kill shell in flight.
     REPOS_DEAD_PILL_PICKUP        = false,
     --   2026-12-06: an approved reposition beat a defend alarm; lock had no travel.
@@ -11684,6 +11710,7 @@ M.PRESETS = {
     -- 2026-12-10 (Andrew): the trip limit was the d_min / d_eff formula, no enemy race.
     BUILDER_TRIP_RACE = false,
     BUILDER_TRIP_RACE_FAST = false,
+    BUILDER_TRIP_RACE_REACH = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-08: the tree reserve could refuse a pill rebuild / top-up row.
@@ -12440,7 +12467,7 @@ M.PRESETS.mast = {
   DEFEND_ALARM_ARRIVE_HOLD_TICKS    = 0,      -- 2.2.1 had no arrive hold
   DEFEND_ALARM_MIN_HOLD             = 0,      -- 2.2.1: the alarm went off the tick a condition failed
   DEFEND_ALARM_THREAT_TILES         = 0,      -- 2026-12-10: 2.2.1 had no threat hold on an arrived alarm
-  DEFEND_HOLD_STAY_SPOT             = false,  -- 2026-12-10: 2.2.1 had no hold
+  DEFEND_STAY_SPOT                  = false,  -- 2026-12-10: 2.2.1 drove to the pill square
   DEFEND_ALARM_HEAT                 = false,
   DEFEND_ALARM_MIN_DIST             = 9,      -- 2.2.1 dropped the alarm inside 9 tiles
   DEFEND_ALARM_LGM                  = false,  -- 2.2.1: only a hostile tank raises the alarm
@@ -12458,6 +12485,7 @@ M.PRESETS.mast = {
   PLACE_DEFENSE_NEED_RADIUS         = 8,      -- 2.2.1: sc2 counted friendly pills within 8 (STRATEGIC_PLACE_DEFENSE_RADIUS)
   PILL_WAR_NEAR_TANK                = false,  -- 2.2.1: the war zone pick ignored the distance to our tank
   PILL_WAR_SUPPORT_RADIUS           = 8,      -- 2.2.1: war zone support counted friendly pills within PILL_FIRE_RANGE 8
+  DEFEND_STAY_ROAM_RADIUS           = 12,     -- 2026-12-10: unused, DEFEND_STAY_SPOT off
   REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
   REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
@@ -12518,6 +12546,7 @@ M.PRESETS.mast = {
   BUILDER_TRIP_ALL_ENEMIES          = false,  -- 2026-12-08 Andrew: the trip limit used only the enemy nearest the walk
   BUILDER_TRIP_RACE                 = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   BUILDER_TRIP_RACE_FAST            = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
+  BUILDER_TRIP_RACE_REACH           = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait

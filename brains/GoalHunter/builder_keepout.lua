@@ -496,6 +496,14 @@ function race.enemy_window(world, mx, my)
   return { x0, y0, size, vals }
 end
 
+-- true = a live pill stands on square (mx, my): the tank cannot drive there.
+function race.pill_on(world, mx, my)
+  for _, pm in pairs((world and world.pills) or {}) do
+    if pm.mx == mx and pm.my == my and (pm.health or 0) > 0 then return true end
+  end
+  return false
+end
+
 -- race.drive_path: the A* part, the traced path { x1, y1, ... } or nil
 -- (stays put). race.drive_nodes: the drive along it, traced up to t_cap
 -- (nil = to the end).
@@ -504,8 +512,13 @@ end
 -- first) in place of up to 4 full ones: the target if reached, else the
 -- first of its 3 neighbours below that the search closed, else the closed
 -- square nearest the target (where the enemy is when the trip ends).
+-- A target the tank cannot drive onto (blocked = a live pill there, or a
+-- square of speed 0) is not searched for: the A* aims at the first
+-- drivable neighbour of the 3 instead, so the search ends there. (A search
+-- for a square it can never reach runs until the cap or the node budget,
+-- and the budget can run out far from the target.)
 -- Returns path, complete (true = not cut by the cap, good for any t_cap).
-function race.drive_path(ex, ey, mx, my, t_cap, win)
+function race.drive_path(ex, ey, mx, my, t_cap, win, blocked)
   local smx, smy = math.floor(ex), math.floor(ey)
   if smx == mx and smy == my then return nil, true end
   local path
@@ -517,10 +530,22 @@ function race.drive_path(ex, ey, mx, my, t_cap, win)
       if win then cpf_load_enemy_danger(win[1], win[2], win[3], win[4])
       else cpf_load_enemy_danger(0, 0, 0, nil) end
     end
-    local cost = cpf_cost_to(smx, smy, mx, my, 0, 0, 0, 0, C.TANK_FULL_ARMOUR or 40,
-                             nil, 1, cap, true)
-    race.last_reached = "target"
-    if cost and cost < 1e29 then return cpf_trace_last_search(mx, my), true end
+    local gx, gy, kind = mx, my, "target"
+    if blocked or tank_speed(mx, my) <= 0 then
+      gx, gy, kind = nil, nil, "nb"
+      for gi = 2, #goals do
+        local qx, qy = goals[gi][1], goals[gi][2]
+        if not (qx == mx and qy == my) and tank_speed(qx, qy) > 0 then
+          gx, gy = qx, qy
+          break
+        end
+      end
+      if gx == smx and gy == smy then race.last_reached = "nb"; return nil, true end
+    end
+    local cost = gx and cpf_cost_to(smx, smy, gx, gy, 0, 0, 0, 0, C.TANK_FULL_ARMOUR or 40,
+                                    nil, 1, cap, true)
+    race.last_reached = kind
+    if cost and cost < 1e29 then return cpf_trace_last_search(gx, gy), true end
     race.last_reached = "nb"
     for gi = 2, #goals do
       local gx, gy = goals[gi][1], goals[gi][2]
@@ -776,7 +801,274 @@ function race.log_path(world, now, e, ce, px, py, mx, my, T, tiles, gun2, nd, nt
     tostring(ce.reached), nd, nt, table.concat(ps, ";"), table.concat(ts, ";"), gs))
 end
 
+-- ── C.BUILDER_TRIP_RACE_REACH (Andrew, 2026-12-10) ───────────────────────
+-- Worst case: each enemy drives only to shoot the builder. In place of one
+-- A* path to the target:
+--   * Samples: the builder's square at +SAMPLE_TICKS, +2 x SAMPLE_TICKS ...
+--     brain ticks along the trip (walk out, build, walk back; the square he
+--     is on at that tick), plus the build square at the end of the build.
+--   * Per enemy ONE flood (cpf_reach_flood) from its pushed start square:
+--     every square it can drive to by the trip's last tick, with its
+--     arrival tick. Enemy view: danger from our green and live neutral
+--     pills, none from pills we see as red, no mines, no overlay; danger
+--     only adds cost (the cheapest way wins), it never closes a square.
+--     The danger grid is the union of ENEMY_GRID x ENEMY_GRID windows, one
+--     centred on each enemy start and one on each sample square; squares
+--     outside the union have 0 danger and are still searched.
+--   * A sample is danger when a reached square with arrival tick <= the
+--     sample's tick lies within C.BUILDER_TRIP_GUN_TILES of the sample
+--     square (centres) and race.shot_clear says its shell reaches it. The
+--     shooter is the earliest such square (then the nearer one).
+--   * danger = danger samples / samples, the worst enemy; send when
+--     danger <= C.BUILDER_TRIP_RACE_MAX_DANGER.
+-- The push-back, the far skip (on the samples) and the 1 s drive cache
+-- (key: enemy, target, our square) are as for FAST.
+-- Debug log (BRAIN_DEBUG_MODE), once per new flood:
+-- BUILDER_TRIP_RACE_REACH t= enemy=pN start=(x,y) pushed=(x,y)
+--   target=(x,y) cap= danger=nd/ns union= reached= flood_us= win_us=
+--   samples=x,y@tick:0|1;...  shooters=sx,sy@tick>x,y@arrival;...
+--   reach=x,y@arrival;...  (every reached square)
+
+-- The samples { {mx, my, tick}, ... } of a trip timeline (race.timeline):
+-- the square at each multiple of step up to the last tile's tick, then
+-- the build square at the end of the build.
+function race.samples(tiles, mx, my, step)
+  local out = {}
+  local n = #tiles
+  if n == 0 then return out end
+  local T = tiles[n][3]
+  local t_build
+  for k = 1, n do
+    if tiles[k][1] == mx and tiles[k][2] == my then t_build = tiles[k][3] end
+  end
+  step = (step and step > 0) and step or 50
+  local k = 1
+  local s = step
+  while s <= T do
+    while k < n and tiles[k + 1][3] <= s do k = k + 1 end
+    local tl = tiles[k]
+    out[#out + 1] = { tl[1], tl[2], s }
+    s = s + step
+  end
+  if t_build then out[#out + 1] = { mx, my, t_build } end
+  return out
+end
+
+-- Our green and live neutral pills (they shoot the enemy) and the pills we
+-- see as red (they shield it), as gh_threat.enemy_view_window takes them.
+function race.pill_lists(world)
+  local L = { px = {}, py = {}, pa = {}, ph = {}, n = 0, ox = {}, oy = {}, on = 0 }
+  for _, pm in pairs((world and world.pills) or {}) do
+    local hp = pm.health or 0
+    if hp > 0 then
+      if pm.owner == "friendly" or pm.owner == "neutral" then
+        L.n = L.n + 1
+        L.px[L.n], L.py[L.n], L.pa[L.n], L.ph[L.n] = pm.mx, pm.my, pm.anger or 0, hp
+      elseif pm.owner == "hostile" then
+        L.on = L.on + 1
+        L.ox[L.on], L.oy[L.on] = pm.mx, pm.my
+      end
+    end
+  end
+  return L
+end
+
+-- Load the union of ENEMY_GRID windows centred on the squares in centres
+-- ({ {x, y}, ... }) into the C enemy-view grid. Returns the union's square
+-- count (0 = no gh_threat / no binding: no danger loaded).
+function race.load_union(world, centres)
+  local size = C.BUILDER_TRIP_RACE_ENEMY_GRID or 15
+  local half = math.floor(size / 2)
+  local g = rawget(_G, "gh_threat")
+  if type(cpf_load_enemy_danger) ~= "function" then return 0 end
+  cpf_load_enemy_danger(0, 0, 0, nil)
+  if type(g) ~= "table" or type(g.enemy_view_window) ~= "function" then return 0 end
+  local L = race.pill_lists(world)
+  local seen, cover, added = {}, {}, 0
+  local nu = 0
+  for i = 1, #centres do
+    local cx, cy = centres[i][1], centres[i][2]
+    local ck = cy * 256 + cx
+    if not seen[ck] then
+      seen[ck] = true
+      local x0, y0 = cx - half, cy - half
+      local ok, vals = pcall(g.enemy_view_window, x0, y0, size, L.px, L.py, L.pa, L.ph, L.n,
+                             L.ox, L.oy, L.on, C.PILL_DANGER_MULT or 1.0,
+                             C.PILL_DANGER_LIVE_TERRAIN == true,
+                             C.CROSSFIRE_MULTIPLIER_ENABLED == true)
+      if ok and type(vals) == "table" then
+        cpf_load_enemy_danger(x0, y0, size, vals, added > 0)
+        added = added + 1
+        for wy = y0, y0 + size - 1 do
+          for wx = x0, x0 + size - 1 do
+            if wx >= 0 and wx <= 255 and wy >= 0 and wy <= 255 then
+              local q = wy * 256 + wx
+              if not cover[q] then cover[q] = true; nu = nu + 1 end
+            end
+          end
+        end
+      end
+    end
+  end
+  return nu
+end
+
+-- The shooter for sample sm ({x, y, tick}) from flood reach ({[y*256+x] =
+-- arrival}): x, y, arrival of the earliest reached square (then the
+-- nearer) within gun range with a clear shot; nil = none.
+function race.shooter(world, reach, sm, gun)
+  local sx, sy, st = sm[1], sm[2], sm[3]
+  local g = math.floor(gun)
+  local gun2 = gun * gun
+  local cand = {}
+  for dy = -g, g do
+    for dx = -g, g do
+      local d2 = dx * dx + dy * dy
+      if d2 <= gun2 then
+        local x, y = sx + dx, sy + dy
+        if x >= 0 and x <= 255 and y >= 0 and y <= 255 then
+          local a = reach[y * 256 + x]
+          if a and a <= st then cand[#cand + 1] = { x, y, a, d2 } end
+        end
+      end
+    end
+  end
+  table.sort(cand, function(p, q)
+    if p[3] ~= q[3] then return p[3] < q[3] end
+    if p[4] ~= q[4] then return p[4] < q[4] end
+    if p[2] ~= q[2] then return p[2] < q[2] end
+    return p[1] < q[1]
+  end)
+  for i = 1, #cand do
+    local c = cand[i]
+    if race.shot_clear(world, c[1] * 256 + 128, c[2] * 256 + 128,
+                       sx * 256 + 128, sy * 256 + 128) then
+      return c[1], c[2], c[3]
+    end
+  end
+  return nil
+end
+
+function race.log_reach(now, e, ce, mx, my, T, samples, hits, nd)
+  local ss, hs = {}, {}
+  for k = 1, #samples do
+    local sm = samples[k]
+    local h = hits[k]
+    ss[#ss + 1] = string.format("%d,%d@%d:%d", sm[1], sm[2], math.floor(sm[3] + 0.5), h and 1 or 0)
+    if h then
+      hs[#hs + 1] = string.format("%d,%d@%d>%d,%d@%d", sm[1], sm[2], math.floor(sm[3] + 0.5),
+                                  h[1], h[2], math.floor(h[3] + 0.5))
+    end
+  end
+  local rs = {}
+  local keys = {}
+  for q in pairs(ce.reach or {}) do keys[#keys + 1] = q end
+  table.sort(keys)
+  for i = 1, #keys do
+    local q = keys[i]
+    rs[#rs + 1] = string.format("%d,%d@%d", q % 256, math.floor(q / 256), math.floor(ce.reach[q] + 0.5))
+  end
+  print2(string.format(
+    "BUILDER_TRIP_RACE_REACH t=%d enemy=p%s start=(%.1f,%.1f) pushed=(%.1f,%.1f) target=(%d,%d) cap=%d danger=%d/%d union=%d reached=%d flood_us=%d win_us=%d samples=%s shooters=%s reach=%s",
+    now or 0, tostring(e.pn), e.wx or ce.px, e.wy or ce.py, ce.px, ce.py, mx, my, math.floor(T + 0.5),
+    nd, #samples, ce.union or 0, ce.reach_n or 0, math.floor((ce.flood_us or 0) + 0.5),
+    math.floor((ce.win_us or 0) + 0.5), table.concat(ss, ";"),
+    #hs > 0 and table.concat(hs, ";") or "none", table.concat(rs, ";")))
+end
+
+function race.eval_reach(state, world, info, list, mx, my)
+  local clock = _G.clock_us
+  local t0 = clock and clock()
+  world = world or {}
+  local sx, sy = info.tankx / 256, info.tanky / 256
+  local tiles = race.timeline(info, sx, sy, mx, my)
+  local samples = race.samples(tiles, mx, my, C.BUILDER_TRIP_RACE_SAMPLE_TICKS or 50)
+  local ns = #samples
+  local T = 0
+  for k = 1, ns do if samples[k][3] > T then T = samples[k][3] end end
+  local shells = race.our_shells(world, info)
+  local gun = C.BUILDER_TRIP_GUN_TILES or 7
+  local vmax = race.vmax()
+  local now = state and state.tick or 0
+  local cache = race.drive_cache(state, now)
+  local win_ticks = C.BUILDER_TRIP_RACE_CACHE_TICKS or 50
+  local kbase = (my * 256 + mx) * 65536
+                + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
+  local can_flood = type(cpf_reach_flood) == "function"
+  local speed = C.MAP_SPEED or C.TERRAIN_SPEED or {}
+  local n_skip, n_reuse, n_flood = 0, 0, 0
+  -- Pass 1: pushed starts (cached), the far skip, which enemies need a flood.
+  local rows, need = {}, false
+  for i = 1, #list do
+    local e = list[i]
+    local key = (tonumber(e.pn) or 0) * 4294967296 + kbase
+    local ce = cache[key]
+    if ce and now >= ce.tick and now - ce.tick < win_ticks then
+      n_reuse = n_reuse + 1
+    else
+      local qx, qy, qd, qn = race.push(e, shells)
+      ce = { tick = now, px = qx, py = qy, pushd = qd, pn = qn }
+      cache[key] = ce
+    end
+    local far = race.far(ce.px, ce.py, samples, gun, vmax)
+    local fresh = not far and can_flood and (ce.reach == nil or (ce.t_flood or -1) < T)
+    if fresh then need = true end
+    rows[i] = { e = e, ce = ce, far = far, fresh = fresh }
+  end
+  -- The danger union: once per evaluation, only when a flood runs.
+  local union, win_us = 0, 0
+  if need then
+    local w0 = clock and clock()
+    local centres = {}
+    for i = 1, #rows do
+      if not rows[i].far then
+        centres[#centres + 1] = { math.floor(rows[i].ce.px), math.floor(rows[i].ce.py) }
+      end
+    end
+    for k = 1, ns do centres[#centres + 1] = { samples[k][1], samples[k][2] } end
+    union = race.load_union(world, centres)
+    win_us = w0 and (clock() - w0) or 0
+  end
+  local best
+  for i = 1, #rows do
+    local r = rows[i]
+    local e, ce = r.e, r.ce
+    local nd, hits = 0, {}
+    if r.far then
+      n_skip = n_skip + 1
+    elseif can_flood then
+      if r.fresh then
+        local f0 = clock and clock()
+        ce.reach, ce.reach_n = cpf_reach_flood(math.floor(ce.px), math.floor(ce.py), T, speed)
+        ce.flood_us = f0 and (clock() - f0) or 0
+        ce.win_us, ce.union, ce.t_flood = win_us, union, T
+        n_flood = n_flood + 1
+      end
+      for k = 1, ns do
+        local hx, hy, ha = race.shooter(world, ce.reach, samples[k], gun)
+        if hx then
+          nd = nd + 1
+          hits[k] = { hx, hy, ha }
+        end
+      end
+      if BRAIN_DEBUG_MODE then
+        if r.fresh then race.log_reach(now, e, ce, mx, my, T, samples, hits, nd) end
+      end
+    end
+    local danger = ns > 0 and nd / ns or 0
+    if not best or danger > best.danger then
+      best = { danger = danger, nd = nd, nt = ns, e = e, push = ce.pushd, shells = ce.pn }
+    end
+  end
+  if not best then return nil end
+  best.skip, best.reuse, best.astar = n_skip, n_reuse, n_flood
+  best.refuse = best.danger > (C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5)
+  best.us = t0 and (clock() - t0) or nil
+  return best
+end
+
 function race.eval(state, world, info, list, mx, my)
+  if C.BUILDER_TRIP_RACE_REACH then return race.eval_reach(state, world, info, list, mx, my) end
   local t0 = _G.clock_us and _G.clock_us()
   world = world or {}
   local sx, sy = info.tankx / 256, info.tanky / 256
@@ -786,7 +1078,7 @@ function race.eval(state, world, info, list, mx, my)
   local gun = C.BUILDER_TRIP_GUN_TILES or 7
   local gun2 = gun * gun
   local fast = C.BUILDER_TRIP_RACE_FAST
-  local T, vmax, cache, now, kbase, win
+  local T, vmax, cache, now, kbase, win, blocked
   local n_skip, n_reuse, n_astar = 0, 0, 0
   if fast then
     T = 0
@@ -824,8 +1116,9 @@ function race.eval(state, world, info, list, mx, my)
         if ce.path == nil or (not ce.complete and ce.t_search < T) then
           -- The enemy-view window: once per evaluation, kept with the entry.
           if win == nil then win = race.enemy_window(world, mx, my) end
+          if blocked == nil then blocked = race.pill_on(world, mx, my) end
           ce.win = win
-          local p, complete = race.drive_path(px, py, mx, my, T, win or nil)
+          local p, complete = race.drive_path(px, py, mx, my, T, win or nil, blocked)
           ce.path, ce.complete, ce.t_search = p or false, complete, T
           ce.nodes = nil
           ce.reached = race.last_reached

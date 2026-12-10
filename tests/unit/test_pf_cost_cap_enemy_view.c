@@ -139,3 +139,106 @@ int run_pf_cost_to_enemy_view(void) {
     brainPathfinderDestroy(pf);
     return 0;
 }
+
+/* ---- BUILDER_TRIP_RACE_REACH: brainPathfinderReachFlood ---------------- */
+
+#define TT_BUILDING_T 0
+
+static float reach_at(const BrainPathfinder *pf, int x, int y) {
+    int i;
+    for (i = 0; i < pf->reach_n; i++) {
+        if (pf->reach_sq[i] == y * MAPSZ + x) return pf->reach_t[i];
+    }
+    return -1.0f;
+}
+
+static void grass_speed(float sp[16]) {
+    int i;
+    for (i = 0; i < 16; i++) sp[i] = 0.0f;
+    sp[TT_GRASS] = 12.0f;
+}
+
+int run_pf_reach_flood(void) {
+    BrainPathfinder *pf = open_grass();
+    float sp[16], t, t_wall;
+    int n, x;
+    static float win[64 * 64];
+    UT_ASSERT(pf != NULL);
+    grass_speed(sp);
+
+    /* Open grass: 10 squares east = 10 x 256 / 12 ticks; start at 0. */
+    n = brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f);
+    UT_ASSERT(n > 100 && n == pf->reach_n);
+    UT_ASSERT(reach_at(pf, 100, 100) == 0.0f);
+    t = reach_at(pf, 110, 100);
+    UT_ASSERT_MSG(fabsf(t - 10.0f * 256.0f / 12.0f) < 0.01f, "10 east at %g", t);
+    t = reach_at(pf, 105, 105);
+    UT_ASSERT_MSG(fabsf(t - 5.0f * 1.41f * 256.0f / 12.0f) < 0.01f, "5 diagonal at %g", t);
+
+    /* The cap: nothing past it. 150 ticks = 7.03 squares east. */
+    n = brainPathfinderReachFlood(pf, 100, 100, sp, 150.0f);
+    UT_ASSERT(reach_at(pf, 107, 100) > 0.0f && reach_at(pf, 108, 100) < 0.0f);
+    for (x = 0; x < n; x++) UT_ASSERT(pf->reach_t[x] <= 150.0f);
+
+    /* Wall end: wall y=105, x 80..110; start (100,108) south of it. The
+     * square (100,102) north is reached round the east end, later than a
+     * straight drive would be; (100,105) (wall) never. */
+    for (x = 80; x <= 110; x++) g_map[105 * MAPSZ + x] = TT_BUILDING_T;
+    brainPathfinderReachFlood(pf, 100, 108, sp, 1000.0f);
+    t_wall = reach_at(pf, 100, 102);
+    UT_ASSERT_MSG(t_wall > 20.0f * 256.0f / 12.0f, "round the end at %g", t_wall);
+    UT_ASSERT(reach_at(pf, 100, 105) < 0.0f);
+    UT_ASSERT(reach_at(pf, 111, 105) > 0.0f);
+    /* Too short a cap for the way round: not reached. */
+    brainPathfinderReachFlood(pf, 100, 108, sp, 6.0f * 256.0f / 12.0f);
+    UT_ASSERT(reach_at(pf, 100, 102) < 0.0f);
+    for (x = 80; x <= 110; x++) g_map[105 * MAPSZ + x] = TT_GRASS;
+
+    /* Danger never closes a square: a window of very high enemy-view
+     * danger (its armour drain would shut every square for cost_to with
+     * 40 armour) leaves the reach and the arrival ticks as they were. */
+    for (x = 0; x < 64 * 64; x++) win[x] = 60000.0f;
+    brainPathfinderLoadEnemyDangerWindow(pf, 70, 70, 64, win);
+    UT_ASSERT(view_cost(pf, 100, 100, 110, 100, -1.0f, 1) >= 1e29f);
+    brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f);
+    t = reach_at(pf, 110, 100);
+    UT_ASSERT_MSG(fabsf(t - 10.0f * 256.0f / 12.0f) < 0.01f, "danger: 10 east at %g", t);
+    brainPathfinderLoadEnemyDangerWindow(pf, 0, 0, 0, NULL);
+
+    /* Danger steers: a danger band on x=105 except a gap at y=110; the
+     * cheapest way to (110,100) goes through the gap, so it arrives later. */
+    for (x = 0; x < 64 * 64; x++) win[x] = ((x % 64) == 105 - 70 && (x / 64) != 110 - 70) ? 2000.0f : 0.0f;
+    brainPathfinderLoadEnemyDangerWindow(pf, 70, 70, 64, win);
+    brainPathfinderReachFlood(pf, 100, 100, sp, 1000.0f);
+    t = reach_at(pf, 110, 100);
+    UT_ASSERT_MSG(t > 10.0f * 256.0f / 12.0f + 1.0f, "steered round the band: %g", t);
+    UT_ASSERT(reach_at(pf, 105, 100) > 0.0f);
+    brainPathfinderLoadEnemyDangerWindow(pf, 0, 0, 0, NULL);
+    brainPathfinderDestroy(pf);
+    return 0;
+}
+
+int run_pf_enemy_danger_union(void) {
+    BrainPathfinder *pf = open_grass();
+    float a[15 * 15], b[15 * 15];
+    int k;
+    UT_ASSERT(pf != NULL);
+    for (k = 0; k < 15 * 15; k++) { a[k] = 10.0f; b[k] = 20.0f; }
+    brainPathfinderLoadEnemyDangerWindow(pf, 100, 100, 15, a);
+    brainPathfinderAddEnemyDangerWindow(pf, 110, 100, 15, b);
+    UT_ASSERT(pf->enemy_danger_grid[100 * MAPSZ + 100] == 10);
+    UT_ASSERT(pf->enemy_danger_grid[100 * MAPSZ + 112] == 20);   /* later wins */
+    UT_ASSERT(pf->enemy_danger_grid[100 * MAPSZ + 124] == 20);
+    UT_ASSERT(pf->enemy_danger_grid[100 * MAPSZ + 125] == 0);
+    /* A new load clears both. */
+    brainPathfinderLoadEnemyDangerWindow(pf, 0, 0, 0, NULL);
+    UT_ASSERT(pf->enemy_danger_grid[100 * MAPSZ + 100] == 0);
+    UT_ASSERT(pf->enemy_danger_grid[100 * MAPSZ + 124] == 0);
+    /* Add with nothing loaded = a load. */
+    brainPathfinderAddEnemyDangerWindow(pf, 50, 50, 15, a);
+    UT_ASSERT(pf->enemy_danger_grid[50 * MAPSZ + 50] == 10);
+    brainPathfinderLoadEnemyDangerWindow(pf, 0, 0, 0, NULL);
+    UT_ASSERT(pf->enemy_danger_grid[50 * MAPSZ + 50] == 0);
+    brainPathfinderDestroy(pf);
+    return 0;
+}
