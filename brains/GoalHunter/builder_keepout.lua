@@ -496,6 +496,14 @@ function race.enemy_window(world, mx, my)
   return { x0, y0, size, vals }
 end
 
+-- true = a live pill stands on square (mx, my): the tank cannot drive there.
+function race.pill_on(world, mx, my)
+  for _, pm in pairs((world and world.pills) or {}) do
+    if pm.mx == mx and pm.my == my and (pm.health or 0) > 0 then return true end
+  end
+  return false
+end
+
 -- race.drive_path: the A* part, the traced path { x1, y1, ... } or nil
 -- (stays put). race.drive_nodes: the drive along it, traced up to t_cap
 -- (nil = to the end).
@@ -504,8 +512,13 @@ end
 -- first) in place of up to 4 full ones: the target if reached, else the
 -- first of its 3 neighbours below that the search closed, else the closed
 -- square nearest the target (where the enemy is when the trip ends).
+-- A target the tank cannot drive onto (blocked = a live pill there, or a
+-- square of speed 0) is not searched for: the A* aims at the first
+-- drivable neighbour of the 3 instead, so the search ends there. (A search
+-- for a square it can never reach runs until the cap or the node budget,
+-- and the budget can run out far from the target.)
 -- Returns path, complete (true = not cut by the cap, good for any t_cap).
-function race.drive_path(ex, ey, mx, my, t_cap, win)
+function race.drive_path(ex, ey, mx, my, t_cap, win, blocked)
   local smx, smy = math.floor(ex), math.floor(ey)
   if smx == mx and smy == my then return nil, true end
   local path
@@ -517,10 +530,22 @@ function race.drive_path(ex, ey, mx, my, t_cap, win)
       if win then cpf_load_enemy_danger(win[1], win[2], win[3], win[4])
       else cpf_load_enemy_danger(0, 0, 0, nil) end
     end
-    local cost = cpf_cost_to(smx, smy, mx, my, 0, 0, 0, 0, C.TANK_FULL_ARMOUR or 40,
-                             nil, 1, cap, true)
-    race.last_reached = "target"
-    if cost and cost < 1e29 then return cpf_trace_last_search(mx, my), true end
+    local gx, gy, kind = mx, my, "target"
+    if blocked or tank_speed(mx, my) <= 0 then
+      gx, gy, kind = nil, nil, "nb"
+      for gi = 2, #goals do
+        local qx, qy = goals[gi][1], goals[gi][2]
+        if not (qx == mx and qy == my) and tank_speed(qx, qy) > 0 then
+          gx, gy = qx, qy
+          break
+        end
+      end
+      if gx == smx and gy == smy then race.last_reached = "nb"; return nil, true end
+    end
+    local cost = gx and cpf_cost_to(smx, smy, gx, gy, 0, 0, 0, 0, C.TANK_FULL_ARMOUR or 40,
+                                    nil, 1, cap, true)
+    race.last_reached = kind
+    if cost and cost < 1e29 then return cpf_trace_last_search(gx, gy), true end
     race.last_reached = "nb"
     for gi = 2, #goals do
       local gx, gy = goals[gi][1], goals[gi][2]
@@ -786,7 +811,7 @@ function race.eval(state, world, info, list, mx, my)
   local gun = C.BUILDER_TRIP_GUN_TILES or 7
   local gun2 = gun * gun
   local fast = C.BUILDER_TRIP_RACE_FAST
-  local T, vmax, cache, now, kbase, win
+  local T, vmax, cache, now, kbase, win, blocked
   local n_skip, n_reuse, n_astar = 0, 0, 0
   if fast then
     T = 0
@@ -824,8 +849,9 @@ function race.eval(state, world, info, list, mx, my)
         if ce.path == nil or (not ce.complete and ce.t_search < T) then
           -- The enemy-view window: once per evaluation, kept with the entry.
           if win == nil then win = race.enemy_window(world, mx, my) end
+          if blocked == nil then blocked = race.pill_on(world, mx, my) end
           ce.win = win
-          local p, complete = race.drive_path(px, py, mx, my, T, win or nil)
+          local p, complete = race.drive_path(px, py, mx, my, T, win or nil, blocked)
           ce.path, ce.complete, ce.t_search = p or false, complete, T
           ce.nodes = nil
           ce.reached = race.last_reached

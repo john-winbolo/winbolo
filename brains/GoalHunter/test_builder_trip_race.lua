@@ -851,6 +851,23 @@ do
         and complete and p and p[#p - 1] == 110 and p[#p] == 129,
         ASTAR_CALLS .. " " .. tostring(p and p[#p]))
 
+  -- A live pill on the target: the one A* aims at the neighbour (110,129)
+  -- itself, so the search ends there.
+  ASTAR_CALLS = 0
+  local dests = {}
+  _G.cpf_cost_to = function(sx, sy, dx, dy, ...)
+    dests[#dests + 1] = dy * 256 + dx
+    return real(sx, sy, dx, dy, ...)
+  end
+  p, complete = R.drive_path(110.5, 136.5, 110, 128, 400, false, true)
+  _G.cpf_cost_to = real
+  check("pill on the target: ONE A* to (110,129), reached=nb",
+        ASTAR_CALLS == 1 and dests[1] == 129 * 256 + 110 and R.last_reached == "nb"
+        and complete and p and p[#p - 1] == 110 and p[#p] == 129, tostring(dests[1]))
+  check("pill_on: live pill only",
+        R.pill_on({ pills = { { mx = 110, my = 128, health = 3 } } }, 110, 128) == true
+        and R.pill_on({ pills = { { mx = 110, my = 128, health = 0 } } }, 110, 128) == false)
+
   -- Cut by the cap: the drive ends on the closed square nearest the target
   -- and is not complete.
   ASTAR_CALLS = 0
