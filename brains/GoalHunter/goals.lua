@@ -311,8 +311,7 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
     send_point = send_i,
   })
   -- C.WSIM_PLACE_SEND_POINT: one line per covered place sim (debug only).
-  if BRAIN_DEBUG_MODE and goal.kind == "place_pill_strategic" and not goal._focus_spike
-     and (threat.coverage_at(gmx, gmy) or 0) > 0 then
+  if BRAIN_DEBUG_MODE and goal.kind == "place_pill_strategic" and not goal._focus_spike and (threat.coverage_at(gmx, gmy) or 0) > 0 then
     local np = __idiv(#path, 2)
     print2(string.format("WSIM_PLACE_COVERED t=%d drop=(%d,%d) end=(%s,%s) send=%s dmg=%d dwell=%d killed=%s",
       _G._BRAIN_TICK or 0, gmx, gmy, tostring(path[2 * np - 1]), tostring(path[2 * np]),

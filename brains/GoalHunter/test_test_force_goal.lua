@@ -96,5 +96,27 @@ st = mkstate()
 check("bad spec = no lock", TFG.lock(st, mkworld("hostile", 15), {}, 206) == false)
 C.TEST_FORCE_GOAL = ""
 
+-- TEST_GOAL_SAY: off = nothing; on = each goal change queued and said.
+st = { player_number = 1, goal = { kind = "attack_pill", target_id = 13 } }
+local m, d = TFG.say_goal(st, 300, nil, 0)
+check("goal say off: no line", m == nil and st._tgs == nil)
+C.TEST_GOAL_SAY = 0x0D        -- p0, p2, p3; we are p1
+m, d = TFG.say_goal(st, 301, nil, 0)
+check("goal say: first goal told", m == "goalsay 301:attack_pill:13", m)
+check("goal say: to the mask less our own bit", d == 0x0D, d)
+m = TFG.say_goal(st, 302, nil, 0)
+check("goal say: same goal not told again", m == nil, m)
+st.goal = { kind = "defend_pill", target_id = 13 }
+m = TFG.say_goal(st, 303, "busy", 7)
+check("goal say: waits while the think has a message", m == "busy")
+st.goal = nil
+m = TFG.say_goal(st, 304, nil, 0)
+check("goal say: queued changes in one line", m == "goalsay 303:defend_pill:13 304:none:-1", m)
+check("goal say: goal untouched", st.goal == nil)
+C.TEST_GOAL_SAY = 0x02        -- only our own bit: off
+st.goal = { kind = "flee_to_base", target_id = 3 }
+check("goal say: own bit only = off", TFG.say_goal(st, 305, nil, 0) == nil)
+C.TEST_GOAL_SAY = 0
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end
