@@ -27,6 +27,15 @@
 --
 -- The fallback tile is a separate pick: it is not part of score_cell, so the
 -- strategic heatmap mirror (hm_cell) does not change.
+--
+-- C.PLACE_DEEP_SEA_REJECT (bug fix 2026-12-10, debug session
+-- 20261209_235434_1_helm100c_g016 bot1 t=6247): the pick and the cached-pick
+-- re-check skip a tile that sea_penalty.lua SP.rej rejects (deep sea within
+-- PLACE_DEEP_SEA_PENALTY_RADIUS, no base / start within PLACE_DEEP_SEA_
+-- EXEMPT_RADIUS), the same test score_cell makes in the strategic scan.
+-- Before this, the fallback put a pill at (145,124) with deep sea 1 tile
+-- off. dsp = the scan's sea context (goals.lua fnt.dsp), passed only when
+-- the reject knob is on; nil (knob off, turtle) = the old pick.
 -- =========================================================================
 
 local C      = require("constants")
@@ -218,7 +227,8 @@ end
 local function bufs(state)
   local b = state._pfb
   if not b then
-    b = { x = {}, y = {}, d = {}, t = {}, c = {}, p = {}, pills = {}, own = {} }
+    b = { x = {}, y = {}, d = {}, t = {}, c = {}, p = {}, pills = {}, own = {},
+          sea = { n = 0 } }
     state._pfb = b
   end
   return b
@@ -239,7 +249,10 @@ end
 -- (more near_front calls) is found only for safe tiles, and only up to the
 -- depth of the current 8th best (PP.near_front grows with the radius, so a
 -- tile not near the front at that radius cannot enter the list).
-function M.pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl, blitz_lines, tchk_on)
+-- dsp (C.PLACE_DEEP_SEA_REJECT on, else nil): a band tile SP.rej rejects is
+-- skipped before the safety test; b.sea counts the skips for the log (n,
+-- first x / y / d), reset on every full pick.
+function M.pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl, blitz_lines, tchk_on, dsp)
   local builder = require("builder")
   local squad   = require("squad")
   local now     = state.tick or 0
@@ -250,6 +263,9 @@ function M.pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl, bl
   local pills   = danger_pills(world, b.pills)
   local kx, ky, kd, kt, kc, kp = b.x, b.y, b.d, b.t, b.c, b.p
   local nc, n_band, n_unsafe = 0, 0, 0
+  local sea = b.sea
+  sea.n, sea.x, sea.y, sea.d = 0, nil, nil, nil
+  local SP = dsp and require("sea_penalty")
   local own, gap
   if C.PLACE_FALLBACK_SPACING then
     own = own_pills(world, b.own)
@@ -272,7 +288,9 @@ function M.pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl, bl
           end
           if inb then
             n_band = n_band + 1
-            if M.unsafe(cx, cy, ets, pills) then
+            if dsp and SP.rej(dsp, cx, cy, sea) then
+              -- C.PLACE_DEEP_SEA_REJECT: deep sea too close (counted in sea).
+            elseif M.unsafe(cx, cy, ets, pills) then
               n_unsafe = n_unsafe + 1
             elseif not (blitz_lines and squad.tile_on_blitz_line(world, blitz_lines, cx, cy, now))
                    and not (tchk_on and builder.place_tile_check(state, world, info, cx, cy, now, true)) then
@@ -357,12 +375,15 @@ M.PICK_CACHE_MOVE_TILES = PICK_CACHE_MOVE_TILES   -- test_place_front_fallback.l
 -- pill made unspaced, or a class 1 tile whose nearest own pill came closer,
 -- fails too (the full pick runs again). Returns ok, nearest own pill
 -- distance, class (the last two only with the knob on).
-local function still_ok(state, world, info, k, band, excl, blitz_lines, tchk_on, now)
+-- dsp (C.PLACE_DEEP_SEA_REJECT on): a tile SP.rej rejects fails too, so the
+-- full pick runs again (and counts it in its PLACE_DEEP_SEA_REJECT line).
+local function still_ok(state, world, info, k, band, excl, blitz_lines, tchk_on, now, dsp)
   local mx, my = k.mx, k.my
   local blocked = state.blocked
   local bu = blocked and blocked[my * C.MAP_W + mx]
   if (bu and now < bu) or excl(mx, my) then return false end
   if M.depth(mx, my, band) ~= k.d then return false end
+  if dsp and require("sea_penalty").rej(dsp, mx, my) then return false end
   local ets = (state.perc and state.perc.enemy_tanks) or NO_TANKS
   if M.unsafe(mx, my, ets, danger_pills(world, bufs(state).pills)) then return false end
   if blitz_lines and require("squad").tile_on_blitz_line(world, blitz_lines, mx, my, now) then
@@ -382,7 +403,7 @@ local function still_ok(state, world, info, k, band, excl, blitz_lines, tchk_on,
   return true
 end
 
-function M.pick_cached(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl, blitz_lines, tchk_on)
+function M.pick_cached(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, excl, blitz_lines, tchk_on, dsp)
   local s = state._pff
   local now = state.tick or 0
   local carry = info.carried_pills or 0
@@ -395,7 +416,7 @@ function M.pick_cached(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, e
       if not k.mx then
         return nil, nil, nil, nil, k.nb, k.nu
       end
-      local ok, pd, pc = still_ok(state, world, info, k, band, excl, blitz_lines, tchk_on, now)
+      local ok, pd, pc = still_ok(state, world, info, k, band, excl, blitz_lines, tchk_on, now, dsp)
       if ok then
         local fx, fy = k.mx - tmx, k.my - tmy
         return k.mx, k.my, k.d, math.sqrt(fx * fx + fy * fy), k.nb, k.nu, pd, pc
@@ -403,7 +424,7 @@ function M.pick_cached(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, band, e
     end
   end
   local mx, my, d, td, nb, nu, pd, pc = M.pick(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r,
-                                               band, excl, blitz_lines, tchk_on)
+                                               band, excl, blitz_lines, tchk_on, dsp)
   if s then
     if not k then k = {}; s.pick = k end
     k.tick, k.band, k.carry = now, band, carry
@@ -466,8 +487,10 @@ end
 
 -- After the strategic scan. usable = the scan has a spot the normal row can
 -- offer (passes the score floor). vote = focus_vote (M.spike.vote).
+-- dsp = the scan's deep-sea context when C.PLACE_DEEP_SEA_REJECT is on
+-- (goals.lua: fnt.dsr and fnt.dsp), else nil.
 function M.decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, usable,
-                  excl, blitz_lines, tchk_on, vote)
+                  excl, blitz_lines, tchk_on, vote, dsp)
   local s = state._pff
   if not s or s.front then return nil end
   local now = state.tick or 0
@@ -501,7 +524,17 @@ function M.decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, usable,
     if step == 0 then return nil end
   end
   local mx, my, d, td, nb, nu, pd, pc = M.pick_cached(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r,
-                                       band, excl, blitz_lines, tchk_on)
+                                       band, excl, blitz_lines, tchk_on, dsp)
+  -- C.PLACE_DEEP_SEA_REJECT: band tiles the last full pick skipped for deep
+  -- sea. One PLACE_DEEP_SEA_REJECT site=front_fallback line (edge-triggered)
+  -- and " deep_sea=N" on the PLACE_FALLBACK reason. "" with the knob off or
+  -- no tile skipped (the old text).
+  local dsx = ""
+  if dsp then
+    local sea = bufs(state).sea
+    if sea.n > 0 then dsx = string.format(" deep_sea=%d", sea.n) end
+    require("sea_penalty").log_rej(state, sea, now, mx, my, "front_fallback")
+  end
   if mx then
     -- C.PLACE_FALLBACK_SPACING on: nearest own pill distance (Manhattan,
     -- "none" = no own pill) and the spacing class, appended at the end.
@@ -511,12 +544,12 @@ function M.decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, usable,
         pd == math.huge and "none" or tostring(pd), M.spacing(), pc)
     end
     log_line(state, 1, band, carry, ft, mx, my,
-      string.format("closest_to_front depth=%d tank_d=%.1f band_tiles=%d unsafe=%d%s%s",
-        d, td, nb, nu, usable and " (front spot never won)" or "", sp))
+      string.format("closest_to_front depth=%d tank_d=%.1f band_tiles=%d unsafe=%d%s%s%s",
+        d, td, nb, nu, dsx, usable and " (front spot never won)" or "", sp))
     return { mx = mx, my = my, depth = d, band = band, ft = ft, td = td }
   end
   if band >= C.PLACE_FRONT_FALLBACK_MAX_TILES then
-    local why = string.format("band %d max, no safe tile (band_tiles=%d unsafe=%d)", band, nb, nu)
+    local why = string.format("band %d max, no safe tile (band_tiles=%d unsafe=%d%s)", band, nb, nu, dsx)
     local row = panic_row(state, world, info, tmx, tmy, "band_max", band, ft)
     if row then
       log_line(state, 2, band, carry, ft, row.goal.mx, row.goal.my, why)
@@ -526,7 +559,7 @@ function M.decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, usable,
     return nil
   end
   log_line(state, 1, band, carry, ft, nil, nil,
-    string.format("no safe tile in band (band_tiles=%d unsafe=%d)", nb, nu))
+    string.format("no safe tile in band (band_tiles=%d unsafe=%d%s)", nb, nu, dsx))
   return nil
 end
 
