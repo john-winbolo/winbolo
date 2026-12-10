@@ -165,15 +165,18 @@ end
 
 -- After the scan: one PLACE_DEEP_SEA_REJECT line naming the first rejected
 -- square, how many were rejected and the pick. Edge-triggered on that text
--- (the pool runs this scan often).
-function SP.log_rej(state, cnt, now, bx, by)
+-- (the pool runs this scan often). site: nil = "strategic_scan" (the scan,
+-- state._place_dsr_log), "front_fallback" (place_fallback.lua's pick,
+-- state._pff_dsr_log).
+function SP.log_rej(state, cnt, now, bx, by, site)
   if not cnt or cnt.n == 0 then return end
   local key = string.format("%d,%d,%d,%s,%s", cnt.n, cnt.x, cnt.y, tostring(bx), tostring(by))
-  if state._place_dsr_log == key then return end
-  state._place_dsr_log = key
+  local f = site and "_pff_dsr_log" or "_place_dsr_log"
+  if state[f] == key then return end
+  state[f] = key
   require("print2")(string.format(
-    "PLACE_DEEP_SEA_REJECT t=%d site=strategic_scan rejected=%d first=(%d,%d) d=%.2f radius=%d -> best=%s",
-    now or 0, cnt.n, cnt.x, cnt.y, cnt.d, C.PLACE_DEEP_SEA_PENALTY_RADIUS or 6,
+    "PLACE_DEEP_SEA_REJECT t=%d site=%s rejected=%d first=(%d,%d) d=%.2f radius=%d -> best=%s",
+    now or 0, site or "strategic_scan", cnt.n, cnt.x, cnt.y, cnt.d, C.PLACE_DEEP_SEA_PENALTY_RADIUS or 6,
     bx and string.format("(%d,%d)", bx, by) or "none"))
 end
 

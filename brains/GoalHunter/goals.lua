@@ -4707,7 +4707,10 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
      and not fnt.als then
     pffr = require("place_fallback").decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r,
              best_mx ~= nil and (place_urgent or best_score >= eff_min),
-             near_repos_origin, blitz_lines, tchk_on, M.spike.vote)
+             near_repos_origin, blitz_lines, tchk_on, M.spike.vote,
+             -- C.PLACE_DEEP_SEA_REJECT: the fallback skips the squares
+             -- score_cell rejects (nil with the knob off: the old pick).
+             fnt.dsr and fnt.dsp or nil)
     if pffr and pffr.row then return pffr.row end
     if pffr then
       best_mx, best_my, best_row = pffr.mx, pffr.my, nil
