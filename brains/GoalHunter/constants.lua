@@ -6585,6 +6585,15 @@ M.DEFEND_ALARM_CLOSE_TOTAL_MULT = 0.5  -- Andrew, 2026-11-18
 -- rules as before).
 M.DEFEND_ALARM_CLOSE_BY_STATE    = true
 M.DEFEND_ALARM_ARRIVE_HOLD_TICKS = 50   -- brain ticks (100 game ticks = 1 s). Andrew, 2026-12-07. KEEL / MAST: 0
+-- MINIMUM HOLD (Andrew, 2026-12-09).  Once the alarm turns ON for a pill, it
+-- stays on for at least this many brain ticks while the pill is alive and
+-- still ours, whatever the alarm test says in that time (no enemy in range,
+-- too close, arrive hold, well defended).  The pill dying or changing owner
+-- ends the hold at once.  Game 20261209_185641_3_helm10b_g08 bot0: the
+-- alarm went off 32 ticks after it turned on, with an enemy tank 9.9 tiles
+-- away and an enemy builder about to wall beside the pill.
+-- 250 brain ticks = 5 s (3,000 brain ticks = 1 min).  KEEL / MAST: 0 (no hold).
+M.DEFEND_ALARM_MIN_HOLD = 250
 -- ALARM HEAT (Andrew, Nov 18).  While we hold an alarm-mode defend_pill goal
 -- for pill D and enemy tank E is at D, heat a friendly pill with the
 -- attack_tank heat volley (attack.lua defend_heat_steer; same rules as
@@ -10660,6 +10669,8 @@ M.PRESETS = {
     --   goal defends the pill; arrive hold 1 s. KEEL: too_close always rejects.
     DEFEND_ALARM_CLOSE_BY_STATE    = false,
     DEFEND_ALARM_ARRIVE_HOLD_TICKS = 0,
+    --   2026-12-09: alarm stays on 5 s once on. KEEL: no hold.
+    DEFEND_ALARM_MIN_HOLD          = 0,
     --   2026-11-18: alarm defend heats D or a neighbour pill. KEEL: no heat.
     --   (DEFEND_HEAT_NEAR_ENEMY_* need no entry: unread with this off.)
     DEFEND_ALARM_HEAT             = false,
@@ -12065,6 +12076,7 @@ M.PRESETS.mast = {
   DEFEND_ALARM_CLOSE_TOTAL_MULT     = 1.0,
   DEFEND_ALARM_CLOSE_BY_STATE       = false,  -- 2.2.1: too_close at MIN_DIST whatever the goal
   DEFEND_ALARM_ARRIVE_HOLD_TICKS    = 0,      -- 2.2.1 had no arrive hold
+  DEFEND_ALARM_MIN_HOLD             = 0,      -- 2.2.1: the alarm went off the tick a condition failed
   DEFEND_ALARM_HEAT                 = false,
   DEFEND_ALARM_MIN_DIST             = 9,      -- 2.2.1 dropped the alarm inside 9 tiles
   DEFEND_ALARM_LGM                  = false,  -- 2.2.1: only a hostile tank raises the alarm
