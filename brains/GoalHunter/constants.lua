@@ -5263,6 +5263,16 @@ M.CAPTURE_ROUTE_MIN_TIER     = 6     -- skip the probe below this capacity tier 
 -- that the whole route. Beyond this the cheap Dijkstra slate cost stands, exactly
 -- as it did before the probe existed.
 M.CAPTURE_ROUTE_MAX_TILES    = 10    -- tank???pill Manhattan tiles; farther pills are never probed
+-- LONG ROUTES (Andrew, Dec 10, Dispatch #1515; g066 capture #11). true = a
+-- focus pill past CAPTURE_ROUTE_MAX_TILES is probed too: the same direct A*
+-- and wsim, the danger A* when the direct run is refused. A long route keeps
+-- the direct cost only when the sim and the traced path both reach the pill;
+-- a sim out of ticks (WSIM_MAX_TICKS) or a path that stops short is not
+-- proven safe, so the danger A* prices it. No new cap: the A* budget is
+-- CAPTURE_ROUTE_ASTAR_BUDGET and the sim is WSIM_MAX_TICKS. Logs
+-- CAPTURE_ROUTE_LONG and CAPTURE_PRICE. KEEL / MAST: false (the slate cost
+-- stands past the range, "NOT PROBED").
+M.CAPTURE_ROUTE_LONG_PRICE   = true
 
 -- Imminent-capture priority. A capturable (health==0) pill/base a few steps
 -- away is essentially a free pickup. Collapse its cost to a small positive
@@ -11119,6 +11129,8 @@ M.PRESETS = {
     -- 2026-11-03: the fresh-kill claim ends when capture_pill's direct-route
     -- probe says the grab is LETHAL. KEEL kept the claim through it.
     KILL_PICKUP_LETHAL_EXIT       = false,
+    --   2026-12-10: the capture route probe prices long routes. KEEL: not probed.
+    CAPTURE_ROUTE_LONG_PRICE      = false,
     -- 2026-11-03: a LETHAL verdict on the claimed body forces a replan at
     -- once. KEEL waited for the next replan.
     KILL_PICKUP_LETHAL_REPLAN     = false,
@@ -12311,6 +12323,7 @@ M.PRESETS.mast = {
   FOCUS_SPIKE_ENABLED               = false,
   GC_MODE                           = "auto",
   KILL_PICKUP_LETHAL_EXIT           = false,
+  CAPTURE_ROUTE_LONG_PRICE          = false,  -- 2026-12-10: 2.2.1 never probed past CAPTURE_ROUTE_MAX_TILES
   KILL_PICKUP_CLAIM_CHAIN           = false,  -- 2.2.1 claimed one pill only
   KILL_HARDLINE_RECHECK             = false,
   KILL_PICKUP_LETHAL_REPLAN         = false,
@@ -12485,7 +12498,6 @@ M.PRESETS.mast = {
   PLACE_DEFENSE_NEED_RADIUS         = 8,      -- 2.2.1: sc2 counted friendly pills within 8 (STRATEGIC_PLACE_DEFENSE_RADIUS)
   PILL_WAR_NEAR_TANK                = false,  -- 2.2.1: the war zone pick ignored the distance to our tank
   PILL_WAR_SUPPORT_RADIUS           = 8,      -- 2.2.1: war zone support counted friendly pills within PILL_FIRE_RANGE 8
-  DEFEND_STAY_ROAM_RADIUS           = 12,     -- 2026-12-10: unused, DEFEND_STAY_SPOT off
   REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
   REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms

@@ -2,7 +2,8 @@
 -- test_test_force_goal.lua -- standalone unit tests (2026-12-10) for
 -- test_force_goal.lua (C.TEST_FORCE_GOAL, the scenario-only goal pin):
 --   * the knob is "" by default and no preset sets it
---   * parse takes attack_pill:<mx>:<my> and <mx>,<my>, nothing else
+--   * parse takes attack_pill:<mx>:<my> and <mx>,<my>, and capture_pill the
+--     same way, nothing else
 --   * pick: off = nil; hostile or neutral alive = attack_pill; dead =
 --     capture_pill; ours or gone = nil; the live goal table is kept
 --   * lock: puts a replaced goal back as attack_pill / plan_position, keeps
@@ -37,6 +38,8 @@ local k, x, y = TFG.parse("attack_pill:122:131")
 check("colon form", k == "attack_pill" and x == 122 and y == 131)
 k, x, y = TFG.parse("attack_pill:122,131")
 check("comma form", k == "attack_pill" and x == 122 and y == 131)
+k, x, y = TFG.parse("capture_pill:118:131")
+check("capture_pill taken", k == "capture_pill" and x == 118 and y == 131)
 check("other kind refused", TFG.parse("defend_pill:1:2") == nil)
 check("junk refused", TFG.parse("attack_pill:a:2") == nil)
 check("non-string refused", TFG.parse(nil) == nil)
