@@ -126,6 +126,10 @@ PILL9.owner = "hostile"
 
 -- ── 2. the scan pick ─────────────────────────────────────────────────────
 print("2. find_cover_tile")
+-- The scan sections test the OUT_OF_RANGE ranking alone (armour 10 beside
+-- an angry pill): TAKE_COVER_LETHAL_PATH has its own test
+-- (test_take_cover_lethal_path.lua).
+C.TAKE_COVER_LETHAL_PATH = false
 reset_dij()
 do
   local _, best, _, cands = scan()
@@ -185,6 +189,8 @@ do
   check("knob on: out-of-range sticky (135,127) held",
         cs.mx == 135 and cs.my == 127, cs.mx .. "," .. cs.my)
 end
+
+C.TAKE_COVER_LETHAL_PATH = true
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
