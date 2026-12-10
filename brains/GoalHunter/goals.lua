@@ -7675,11 +7675,12 @@ end
 -- with an enemy tank 9.9 tiles away and an enemy builder 2 ticks from a wall
 -- beside the pill.  Now, once the alarm turns ON for a pill, it stays on for
 -- at least DEFEND_ALARM_MIN_HOLD brain ticks while the pill is alive and
--- ours, whatever the raw test says.  p._alarm_on_tick = the tick the alarm
--- last turned on (nil = off).  The pill dying or changing owner ends the hold
--- at once.  While a hold keeps the alarm on, a.min_hold = ticks left and
--- a.min_hold_why = the raw off reason, for the DEFEND_ALARM_ON line.
--- A well_defended pill is never held.
+-- ours, whatever the raw test says, except well defended.  p._alarm_on_tick =
+-- the tick the alarm last turned on (nil = off).  The pill dying or changing
+-- owner ends the hold at once.  While a hold keeps the alarm on, a.min_hold =
+-- ticks left and a.min_hold_why = the raw off reason, for the DEFEND_ALARM_ON
+-- line.  A pill that allies already cover (a.wd_held, counted by the raw test
+-- on every call) is never held, whatever its off reason (d2ef43cb9).
 -- Knob 0 (MAST / KEEL): the raw test exactly.
 function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
   local on, why, key, a = M._defend_alarm_status_raw(state, world, info, p, now, tmx, tmy)

@@ -172,6 +172,34 @@ do
   step(st, inf(mx, my, tx))
   check("margin 0: gap = smallest -> closing, cap off (old)",
         phase(st, inf(tx + dmin, my, tx)) == "closing" and st._lgm_chase.chasing == nil)
+  -- Review round 6 finding 6: margin 0 = the rule before round 4
+  -- (a0448ec8e^), tick for tick. That rule had no latch: d < dmin -> dmin = d,
+  -- no cap; d > dmin -> cap; d == dmin -> no cap. 2,000 random gap walks with
+  -- many equal gaps (integer steps of 0 or +-16 wu).
+  local function old_rule(o, d)
+    if not o.dmin or d < o.dmin then o.dmin = d; return "closing" end
+    if d > o.dmin then return "chase" end
+    return "closing"
+  end
+  local seed, diff, ties = 12345, 0, 0
+  local function rnd(n) seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n end
+  for run = 1, 2000 do
+    st = out_and_back(new_state({ x = 40, y = 40, tick = 90 }))
+    st._lgm_chase.dmin, st._lgm_chase.chasing = nil, nil
+    local o = {}
+    tx = W(30) - 48
+    local gap = 200 + rnd(400)
+    for _ = 1, 30 do
+      local r = rnd(5)
+      if r == 1 then gap = gap + 16 elseif r == 2 then gap = math.max(0, gap - 16) end
+      if o.dmin and gap == o.dmin then ties = ties + 1 end
+      local want = old_rule(o, gap)
+      local got = phase(st, inf(tx + gap, my, tx))
+      if got ~= want then diff = diff + 1 end
+    end
+  end
+  check("margin 0 = rule before round 4, 2,000 walks x 30 ticks", diff == 0, diff)
+  check("the walks had equal gaps", ties > 1000, ties)
   C.LGM_PACE_CHASE_MARGIN_WU = saved
 
   -- Round 5 finding 5: smallest gap below the margin (0.4 tile = 102 wu).

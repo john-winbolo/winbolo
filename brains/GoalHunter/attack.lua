@@ -860,6 +860,30 @@ function M.blitz_cmdr_on_take(state, target_id)
   return (cmdr and not cdead and con_take) and true or false
 end
 
+-- C.BLITZ_CANCEL_CLEARS_ACCEPT (PR #664 review round 6, finding 2): the
+-- commander's bac accept list names self_pn and is fresh (no older than
+-- ally_state.HS_KEEP_TICKS.bac), the live signal squad.update trusts when
+-- the /info state goal is stale. The commander sends bac each tick only
+-- while its goal is a take (squad.update, commander branch). A goal that
+-- names a different pill wins: the commander moved to that take.
+function M.blitz_cmdr_accepts_us(state, target_id, self_pn, now)
+  local cmdr  = state.squad_cmdr
+  local cslot = cmdr and ally_state.get(cmdr) or nil
+  if not (cslot and cslot.active and cslot.info and self_pn and now) then return false end
+  if state.tank_dead_at and state.tank_dead_at[cmdr]
+     and state.tank_dead_at[cmdr] > (cslot.last_tick or 0) then return false end
+  local bac = cslot.info.bac
+  local bt  = cslot.hs and cslot.hs.bac
+  if not bac or not bt or now - bt > ally_state.HS_KEEP_TICKS.bac then return false end
+  local g = cslot.info.goal
+  if (g == "attack_pill" or g == "capture_pill")
+     and tonumber(cslot.info.target or "") ~= target_id then return false end
+  for s in tostring(bac):gmatch("%d+") do
+    if tonumber(s) == self_pn then return true end
+  end
+  return false
+end
+
 -- plan_position's blitz adopt test, shared with the fetch's blitz check
 -- (M.gpb_tick): this take's target is the squad's blitz target.
 function M.blitz_adopt_ready(state, target_id, blitz_solo)
@@ -7798,11 +7822,14 @@ local function update_attack_substate_body(goal, state, world, info)
   -- "commander on this take" test as blitz_wait, so a commander that went
   -- to another goal or pill drops us now, not at blitz_wait. An open bco
   -- call on our pill (blitz_calls, cleared by bcc) also counts as "on the
-  -- take": the commander's /info state goal can be stale.
+  -- take": the commander's /info state goal can be stale. So does a fresh
+  -- bac that names us (M.blitz_cmdr_accepts_us, as squad.update reads it).
   if C.BLITZ_CANCEL_CLEARS_ACCEPT and goal._blitz and not goal._blitz_committed
      and not goal._blitz_cmdr and state.squad_blitz_accepted
      and (goal.substate == "plan_position" or goal.substate == "approach")
-     and not M.blitz_cmdr_on_take(state, goal.target_id) then
+     and not M.blitz_cmdr_on_take(state, goal.target_id)
+     and not M.blitz_cmdr_accepts_us(state, goal.target_id,
+                                     info and info.player_number, now) then
     local _call = state.blitz_calls and state.squad_cmdr
                   and state.blitz_calls[state.squad_cmdr]
     if not (_call and _call.pill == goal.target_id) then

@@ -6638,8 +6638,10 @@ M.DEFEND_ALARM_ARRIVE_HOLD_TICKS = 50   -- brain ticks (100 game ticks = 1 s). A
 -- MINIMUM HOLD (Andrew, 2026-12-09).  Once the alarm turns ON for a pill, it
 -- stays on for at least this many brain ticks while the pill is alive and
 -- still ours, whatever the alarm test says in that time (no enemy in range,
--- too close, arrive hold, well defended).  The pill dying or changing owner
--- ends the hold at once.  Game 20261209_185641_3_helm10b_g08 bot0: the
+-- too close, arrive hold).  The pill dying or changing owner ends the hold
+-- at once.  A pill that allies already cover (the alarm test counts it
+-- well defended, a.wd_held) is never held: the alarm goes off as without
+-- the hold (Dec 9 2026, d2ef43cb9).  Game 20261209_185641_3_helm10b_g08 bot0: the
 -- alarm went off 32 ticks after it turned on, with an enemy tank 9.9 tiles
 -- away and an enemy builder about to wall beside the pill.
 -- 250 brain ticks = 5 s (3,000 brain ticks = 1 min).  KEEL / MAST: 0 (no hold).
@@ -8998,6 +9000,9 @@ M.LGM_SHELL_HULL_TRACK_NEAR_WU = 768
 -- road, wall or pill order on a forest is a farm (lgmCheckNewRequest).
 -- Every job stands rules.lgm_build_ticks (the engine has one time). No job
 -- named: as above. danger.lgm_shell_gate walks him the same way (EW.begin).
+-- Callers that name the job: the builder pool (row.type), the quick repair,
+-- the blitz blocker, and builder.lua's send_refused (each send site's job,
+-- builder.lua SEND_SITE_JOB; 2026-12-10, PR #664 review round 6).
 -- Log effect: BUILDER_CERTAIN_DEATH ends walk_home=track or walk_home=still,
 -- then job=<kind> when the job is named.
 -- PRESETS.mast and PRESETS.keel = false.
