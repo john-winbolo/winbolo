@@ -2071,6 +2071,15 @@ M.BUILDER_TRIP_RACE_MAX_DANGER = 0.50     -- Andrew 2026-12-10: knob, may be tun
 M.BUILDER_TRIP_PUSH_NEAR_TILES = 1        -- Andrew 2026-12-10: shell path within this of the enemy's centre
 M.BUILDER_TRIP_PUSH_MAX = 2               -- Andrew 2026-12-10: tiles (4+ shells)
 M.BUILDER_TRIP_PUSH_PER_SHELL = 0.5       -- Andrew 2026-12-10: tiles per shell
+-- BUILDER_TRIP_RACE_FAST (Andrew, 2026-12-10, HELM): CPU cuts for the race,
+-- see builder_keepout.lua race.far / race.drive_cache. Skip an enemy that
+-- cannot reach gun range of any trip tile in time at the top C.MAP_SPEED
+-- (exact); trace its drive only to the trip's last tick; keep each
+-- (enemy, target, our square) pushed start and drive for CACHE_TICKS brain
+-- ticks (50 = 1 s), the danger count reruns each call. Off = the race as
+-- before. KEEL / MAST: false.
+M.BUILDER_TRIP_RACE_FAST = true           -- Andrew 2026-12-10
+M.BUILDER_TRIP_RACE_CACHE_TICKS = 50      -- Andrew 2026-12-10: 1 s (brain 3,000 = 1 min)
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -11656,6 +11665,7 @@ M.PRESETS = {
     BUILDER_TRIP_ALL_ENEMIES = false,
     -- 2026-12-10 (Andrew): the trip limit was the d_min / d_eff formula, no enemy race.
     BUILDER_TRIP_RACE = false,
+    BUILDER_TRIP_RACE_FAST = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-08: the tree reserve could refuse a pill rebuild / top-up row.
@@ -12488,6 +12498,7 @@ M.PRESETS.mast = {
   BUILDER_TRIP_LIMIT                = false,  -- 2026-12-07 Andrew: 2.2.1 had no trip limit near an enemy tank
   BUILDER_TRIP_ALL_ENEMIES          = false,  -- 2026-12-08 Andrew: the trip limit used only the enemy nearest the walk
   BUILDER_TRIP_RACE                 = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
+  BUILDER_TRIP_RACE_FAST            = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
