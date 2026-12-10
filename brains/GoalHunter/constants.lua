@@ -2504,6 +2504,17 @@ M.PT2_DBL_CAN_WIN_FACTORS = true
 -- No new number. pt2_dbl.lua (cross_bar, cross_inp); log PT2_DBL_SKIP.
 -- false = the old rule. PRESETS.mast and PRESETS.keel = false.
 M.PT2_DBL_NO_CROSS_INFLUENCE = true
+-- PT2_DBL_NEED_BUILDER (Dec 9, Andrew's bug report: a bot went for double
+-- takes with no builder): when our builder is dead (man_status = LGM_DEAD,
+-- the same test pt2_attack.build_inp uses for no_builder), a double take
+-- whose plan must build a blocker (a wall, or a carried pill to place) gets
+-- no PT2_DOUBLE_TAKE_DISCOUNT and gives no BLITZ_NO_DOUBLE_TAKE "shadow"
+-- sign. A double take that uses blockers already standing keeps its
+-- discount. The live take plans with no_builder already, so it plans no
+-- build then. No new number. pt2_dbl.lua (M.qualifies, why
+-- no_builder_build_needed); log PT2_DBL_NOBUILD. false = the old rule.
+-- PRESETS.mast and PRESETS.keel = false.
+M.PT2_DBL_NEED_BUILDER = true
 -- PT2_LIVE_SHELL (Nov 18, Andrew: rays must follow the engine's shell
 -- exactly): the v2 shadow's shell walks (shadow.lua cast / tank_shot and
 -- gh_pt2_old.c) use the live rules from info.rules (shell_speed,
@@ -11411,6 +11422,8 @@ M.PRESETS = {
     PT2_DBL_CAN_WIN = false,
     PT2_DBL_CAN_WIN_FACTORS = false,
     PT2_DBL_NO_CROSS_INFLUENCE = false,
+    --   2026-12-09: no discount on a double take that must build with the builder dead.
+    PT2_DBL_NEED_BUILDER = false,
     PT2_LIVE_SHELL = false,
     SHOT_SIM_ENGINE_EXACT = false,
     PT2_TANKSHOT_BLOCKERS = false,
@@ -11882,6 +11895,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_NO_CROSS_INFLUENCE comment).
   PT2_DBL_NO_CROSS_INFLUENCE        = false,
+  -- Added after 2.2.1 (2026-12-09): 2.2.1 gave the double-take discount
+  -- with the builder dead (PT2_DBL_NEED_BUILDER comment).
+  PT2_DBL_NEED_BUILDER              = false,
   -- Added after 2.2.1 (2026-12-07): 2.2.1 had no forward bias on farm rows
   -- or the slow-terrain road (BUILDER_FORWARD_BIAS comment).
   BUILDER_FORWARD_BIAS              = false,
