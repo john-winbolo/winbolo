@@ -3551,6 +3551,7 @@ M.sp = require("sea_penalty")   -- C.PLACE_DEEP_SEA_PENALTY (Andrew, 2026-12-06)
 -- locals, for the same reason.
 M.DAV2 = require("defend_alarm_v2")
 M.PSV2 = require("place_strategic_v2")
+M.AS = require("alarm_support")   -- C.ALARM_SUPPORT_PLACE (Andrew, 2026-12-10)
 function M.enemy_reach(world, cx, cy, with_bases)
   local r = (C.PILLBOX_RANGE_WU or 2048) / 256
   local r2 = r * r
@@ -4514,6 +4515,18 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
     end
   end
 
+  -- C.ALARM_SUPPORT_PLACE (Andrew, 2026-12-10, alarm_support.lua): fnt.asp
+  -- = our pills with a defend alarm and no support; score_cell term 21
+  -- adds the tile bonus within ALARM_SUPPORT_RADIUS. Not on a harvest
+  -- re-score (only) or a spike pair. state._asp_pick (the background
+  -- placement pick) is set again below when this scan's winner has the
+  -- bonus. On fnt: score_cell is at its upvalue cap. Knob off: nil.
+  if actionable then state._asp_pick = nil end
+  if C.ALARM_SUPPORT_PLACE and not only
+     and not (ad and (ad.role == "first" or ad.role == "second")) then
+    fnt.asp = M.AS.ctx(state, world)
+  end
+
   -- C.PLACE_YIELD_TO_CLOSER_ALLY (Andrew, 2026-12-05): fnt.cal = the allies
   -- with a pill whose tank is in view (place_pending.closer_allies), tank
   -- tile tx/ty, pen. score_cell term 19 gives a tile -pen when one of them
@@ -4904,6 +4917,15 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           score = score + sc_psv2
         end
 
+        -- 21. C.ALARM_SUPPORT_PLACE: + TILE_BONUS_FULL / _LOW within
+        --     ALARM_SUPPORT_RADIUS of our alarmed pill with no support
+        --     (alarm_support.lua). The largest one, not one per pill.
+        local sc_asp, asp_id = nil, nil
+        if fnt.asp then
+          sc_asp, asp_id = M.AS.bonus(fnt.asp, cx, cy)
+          score = score + sc_asp
+        end
+
         local row = {
           mx = cx, my = cy, score = score,
           inf = cell_inf,
@@ -4921,6 +4943,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         all_cands[#all_cands + 1] = row
         if als then row.sc_als = sc_als; als.n = als.n + 1 end
         if cal then row.sc_ally = sc_ally; row.ally_pn = ally_pn end
+        if asp_id then row.sc_asp, row.asp_id = sc_asp, asp_id end
         if psv then
           row.sc_psv2, row.psv2_n, row.psv2_sc4, row.psv2_f = sc_psv2, psv_n, psv.sc4p, psv.f
         end
@@ -5569,7 +5592,24 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
     state._focus_spike_log = dkey
   end
 
-  return {
+  -- C.ALARM_SUPPORT_PLACE: this scan's winner has the alarm support bonus
+  -- (it passed the min-score floor above): the background placement pick
+  -- (builder.alarm_support_bg). One line per new pick.
+  if best_row and best_row.asp_id and not pffr then
+    state._asp_pick = { tick = state.tick or 0, mx = best_mx, my = best_my,
+                        id = best_row.asp_id, bonus = best_row.sc_asp }
+    local k = string.format("%d,%d|%s", best_mx, best_my, tostring(best_row.asp_id))
+    if state._asp_pick_log ~= k then
+      state._asp_pick_log = k
+      print2(string.format("ALARM_SUPPORT_PICK t=%d tile=(%d,%d) pill=#%s level=%s bonus=+%d score=%.0f d_pill=%.1f d_tank=%.1f",
+        state.tick or 0, best_mx, best_my, tostring(best_row.asp_id),
+        tostring(fnt.asp.by_id[best_row.asp_id].level), best_row.sc_asp, best_score,
+        U.edist(best_mx, best_my, fnt.asp.by_id[best_row.asp_id].mx, fnt.asp.by_id[best_row.asp_id].my),
+        U.leash_dist(tmx, tmy, best_mx, best_my)))
+    end
+  end
+
+  return M.AS.chip({
     cost = cost,
     goal = { kind = "place_pill_strategic", mx = best_mx, my = best_my,
              wx = U.m2w(best_mx), wy = U.m2w(best_my),
@@ -5583,7 +5623,9 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
              -- has no alarm context, so it never adds it).
              -- C.PLACE_STRATEGIC_V2: less the support term, with the
              -- clustering penalty put back (the re-score has no focus).
+             -- C.ALARM_SUPPORT_PLACE: less the alarm support bonus too.
              _spot_score = (not pffr) and (best_score - (best_row and best_row.sc_als or 0)
+                                           - (best_row and best_row.sc_asp or 0)
                                            - (best_row and best_row.sc_psv2 or 0)
                                            + (best_row and best_row.psv2_sc4 or 0)) or nil,
              -- C.PLACE_STRATEGIC_V2: the focus the spot was picked in (nil
@@ -5597,6 +5639,13 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
              -- around; eval_defend_pill_alarm keeps it in the stash while
              -- the goal holds, even inside DEFEND_ALARM_MIN_DIST (too_close).
              _als_id     = fnt.als and fnt.als.p.id or nil,
+             -- C.ALARM_SUPPORT_PLACE: the alarmed pill this spot supports
+             -- (its tile has the bonus), the bonus and the alarm level. Read
+             -- by the goal pick (alarm_support.skip_hyst). nil = no bonus.
+             _asp_id     = (not pffr) and best_row and best_row.asp_id or nil,
+             _asp_bonus  = (not pffr) and best_row and best_row.sc_asp or nil,
+             _asp_level  = (not pffr) and best_row and best_row.asp_id
+                           and fnt.asp.by_id[best_row.asp_id].level or nil,
              _spot_sc7   = -U.mdist(tmx, tmy, best_mx, best_my)
                            * (deep_win and C.FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT or 0.5),
              -- C.LONG_BUILD_TERMS on: the scan's long-build gate (1 / 0), pinned
@@ -5640,7 +5689,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
            pffr and string.format(" | front_fallback{step 1 band=%d depth=%d tank_d=%.1f front_fail=%dt; score n/a; no type switch / commitment, no wsim}",
              pffr.band, pffr.depth, pffr.td, pffr.ft) or "") or "",
     cands = cands,
-  }
+  })
 end
 
 -- C.PLACE_ALLY_PENDING_AS_PILL: the scan body runs in pcall so the pending
@@ -23175,6 +23224,26 @@ local function goal_selection(state, world, info, quiet)
             " uncovered{no ally answers pill#%s: sw %.1f + cmt %.1f waived}",
             tostring(c.goal.target_id), _sw, effective_commit)
           end
+        end
+      elseif _hy == "type" and c.goal.kind == "place_pill_strategic" and c.goal._asp_id
+             and M.AS.skip_hyst(state.goal, c.goal, M.AS.alarmed(state, world)) then
+        -- C.ALARM_SUPPORT_PLACE (Andrew, 2026-12-10): the place row supports
+        -- our alarmed pill with no support and the trigger holds: no type
+        -- switch and no commitment (ALARM_SUPPORT_SKIP_HYST_SCOPE: "defend"
+        -- = only away from defend_pill, "any" = any current goal).
+        c.hysteresis  = "none:alarm_support"
+        c.switch_flat = 0
+        c.commit_val  = 0
+        if not quiet and BRAIN_DEBUG_MODE then
+          print2(string.format(
+            "ALARM_SUPPORT_HYST t=%d place@%d,%d pill#%s %s cur=%s@%d,%d sw_was=%.1f cmt_was=%.1f scope=%s -> sw 0 + cmt 0",
+            state.tick or 0, c.goal.mx, c.goal.my, tostring(c.goal._asp_id), tostring(c.goal._asp_level),
+            tostring(state.goal.kind), state.goal.mx or -1, state.goal.my or -1,
+            _sw, effective_commit, tostring(C.ALARM_SUPPORT_SKIP_HYST_SCOPE)))
+        end
+        if c.desc and c.desc ~= "" then
+          c.desc = c.desc .. string.format(" alarm_support_hyst{pill#%s: sw %.1f + cmt %.1f waived}",
+            tostring(c.goal._asp_id), _sw, effective_commit)
         end
       elseif _sw then
         c.cost = c.cost + _sw + effective_commit
