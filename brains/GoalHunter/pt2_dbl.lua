@@ -1359,12 +1359,20 @@ end
 -- uses now: the carried pills it drops and the trees for its walls.
 -- A's standing cover (have/need) is not checked: the plan's blockers are
 -- what make the take real. Returns true, or false and the reason.
-function M.qualifies(e)
+-- PT2_DBL_NEED_BUILDER: info (optional) is this tick's info. With our
+-- builder dead (LGM_DEAD) a plan that builds a blocker (walls > 0, or a
+-- carried pill to place: pills > 0) does not qualify: the build cannot
+-- happen. A plan on blockers already standing still qualifies.
+function M.qualifies(e, info)
   if not e then return false, "none" end
   if not e.safe then return false, "unsafe" end
   if e.kills < 2 or #e.ids < 2 then return false, "kills" end
   if e.pills > e.carried then return false, "pills" end
   if e.trees < e.trees_need then return false, "trees" end
+  if C.PT2_DBL_NEED_BUILDER and info and info.man_status == C.LGM_DEAD
+     and ((e.walls or 0) > 0 or (e.pills or 0) > 0) then
+    return false, "no_builder_build_needed"
+  end
   return true
 end
 
@@ -1395,7 +1403,7 @@ function M.no_blitz(state, g, world, info, now)
     local s = state and state._pt2_dbl
     local e = s and s.by_id[g.target_id]
     if e and world and info and not stale_why(e, world, info, now or 0, state)
-       and M.qualifies(e)
+       and M.qualifies(e, info)
        -- PT2_DBL_NO_CROSS_INFLUENCE: a chain pill across the front, no sign
        and not entry_cross(world, e)
        -- the pool's PT2_CHAIN_CLAIM rule: a chain pill an ally claims

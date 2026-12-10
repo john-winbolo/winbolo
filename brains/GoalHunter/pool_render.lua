@@ -682,6 +682,11 @@ local function get_formula_inner(e)
       _db_term = string.format(" x dbl{blocked: #%d across the front}", e._dbl_block.pid or -1)
       _d_dbl = string.format("PT2_DBL_NO_CROSS_INFLUENCE=%s: chain pill #%d is in enemy influence (%.1f) with none of our pills within PILL_FIRE_RANGE=%d of it → no double take, x1.0",
         tostring(C.PT2_DBL_NO_CROSS_INFLUENCE), e._dbl_block.pid or -1, e._dbl_block.inf or 0, C.PILL_FIRE_RANGE or 8)
+    elseif not db and e._dbl_block and e._dbl_block.why == "no_builder_build_needed" then
+      -- PT2_DBL_NEED_BUILDER: builder dead and the plan must build a blocker
+      _db_term = " x dbl{blocked: no builder, build needed}"
+      _d_dbl = string.format("PT2_DBL_NEED_BUILDER=%s: pill take v2 has a safe double take here, but it must build %d wall(s) and place %d pill(s) and our builder is dead → no discount, x1.0",
+        tostring(C.PT2_DBL_NEED_BUILDER), e._dbl_block.walls or 0, e._dbl_block.pills or 0)
     elseif not db and e._dbl_block then
       -- PT2_CHAIN_CLAIM: a safe double take exists but an ally claims a chain pill
       _db_term = string.format(" x dbl{blocked: #%d claimed by p%d}", e._dbl_block.pid, e._dbl_block.by)
@@ -3320,6 +3325,7 @@ M.C_NAMES = {
   "PLACE_YIELD_TO_CLOSER_ALLY",
   "PT2_DBL_CACHE_TICKS",
   "PT2_DBL_CAN_WIN_FACTORS",
+  "PT2_DBL_NEED_BUILDER",
   "PT2_DBL_NO_CROSS_INFLUENCE",
   "PT2_FAST_SETUP_BUILDER_SAFE",
   "PT2_LOW_ARMOUR_COVER",

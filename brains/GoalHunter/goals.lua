@@ -15598,7 +15598,17 @@ function M.step_eval_queue(state, world, info)
         local D = require("pt2_dbl")
         local t0 = clock_us()
         local de = D.get(state, world, info, id, obj, now)
-        local _q, _qwhy = D.qualifies(de)
+        local _q, _qwhy = D.qualifies(de, info)
+        -- PT2_DBL_NEED_BUILDER: builder dead and the plan must build a
+        -- blocker: no discount. One line per cache entry; the row text names it.
+        if _qwhy == "no_builder_build_needed" then
+          _dbl_block = { why = _qwhy, walls = de.walls or 0, pills = de.pills or 0 }
+          if not de._nob_log then
+            de._nob_log = true
+            print2(string.format("PT2_DBL_NOBUILD t=%d pill#%s chain=%s why=no_builder_build_needed walls=%d pills=%d -> no discount",
+              now, tostring(id), table.concat(de.ids, "-"), de.walls or 0, de.pills or 0))
+          end
+        end
         -- PT2_CHAIN_CLAIM: no discount on a chain with a pill an ally claims
         if _q and C.PT2_CHAIN_CLAIM then
           local _bp, _bby = require("pt2_claim").chain_ally_claimed(state, de.ids, now, info.player_number or -1)
