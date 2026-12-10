@@ -144,13 +144,26 @@ end
 -- One canonical "tgt b/f/a/u (source)" string for EVERY place that displays the
 -- targets (BrainTest panels, print2 lines, pool-grid term breakdowns, the
 -- portfolio viz). Percent integers, so "tgt 0/25/75/0 (init_arg)".
-function M.targets_label()
-  return string.format("tgt %d/%d/%d/%d (%s)",
+-- C.PP_UTIL_PER_PILLS on (and utility to aggro off): the utility share is
+-- not the target, so the 4th field is the real one. With total (the team
+-- pill count): "u=N", N = PP.targets(total).utility; without:
+-- "u=n/8" (ceil of the team pill count / PP_UTIL_PER_PILLS). Knob off: the
+-- share, as before.
+function M.targets_label(total)
+  local u = string.format("%d", math.floor(M.TARGET_UTIL * 100 + 0.5))
+  local per_n = M.util_per_n()
+  if per_n then
+    if total then
+      u = string.format("u=%d", M.targets(total).utility)
+    else
+      u = string.format("u=n/%g", per_n)
+    end
+  end
+  return string.format("tgt %d/%d/%d/%s (%s)",
     math.floor(M.TARGET_BACK  * 100 + 0.5),
     math.floor(M.TARGET_FRONT * 100 + 0.5),
     math.floor(M.TARGET_AGGRO * 100 + 0.5),
-    math.floor(M.TARGET_UTIL  * 100 + 0.5),
-    M.targets_source)
+    u, M.targets_source)
 end
 
 -- PP_FRONT_C: the C copies of on_front_line, near_front and the
@@ -453,6 +466,10 @@ local function util_per_n(u2a)
   if u2a or type(n) ~= "number" or n <= 0 then return nil end
   return n
 end
+
+-- The live divisor (util_per_n with the live utility to aggro), for
+-- targets_label.
+function M.util_per_n() return util_per_n(M.u2a_on) end
 
 function M.targets(total)
   return targets_for(total, M.TARGET_BACK, M.TARGET_FRONT, M.TARGET_AGGRO, M.TARGET_UTIL,

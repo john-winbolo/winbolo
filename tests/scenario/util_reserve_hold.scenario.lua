@@ -10,8 +10,11 @@
 -- THE CASE. One team, two HELM bots (p0, p1). The team has 12 pills: 10
 -- placed in a ring on open grass, and 1 in each tank. Target =
 -- ceil(12 / 8) = 2 and team utility = 2, so 2 <= 2 and both bots hold.
--- No enemy pill, no base, full stocks and 40 trees, so nothing else stops a
--- placement: in the _off twin the same bots place their pills.
+-- Two foe pills 26 tiles east of the ring give a front line and front
+-- targets (see util_reserve_place, FRONT TARGET), the tanks start on the
+-- east side of the ring, armour 40, 40 trees and 0 shells (no take of the
+-- foe pills), so nothing else stops a placement: in the _off twin the same
+-- bots place their pills on strategic front spots.
 --
 -- WHAT IS SCRIPTED. The enemy: one tank on tests/brains/idle.lua, parked
 -- far away (it cannot die). Pins in both twins: TANK_COMBAT_ENABLED=false
@@ -40,10 +43,16 @@ local FOE_BRAIN = "../tests/brains/idle.lua"
 local P0, P1, FOE = 0, 1, 2
 local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false"
 local C0 = { x = 140, y = 127 }            -- the middle of the field
-local TANKS = { [0] = { -3, 0 }, [1] = { 3, 0 } }
+local TANKS = { [0] = { 12, -2 }, [1] = { 12, 2 } }   -- east side of the ring, facing the foe pills
 local RING = { { 0, -9 }, { 7, -6 }, { 10, 1 }, { 7, 8 }, { 0, 10 },
                { -7, 8 }, { -10, 1 }, { -7, -6 }, { -4, -13 }, { 4, -13 } }
 local WATCH = 6000
+-- The foe's pills, east of the ring (see the FRONT TARGET note in
+-- util_reserve_place): they stamp enemy influence, so a front line forms
+-- between them and the ring, and they are the front targets the placement
+-- scan needs. The bots get 0 shells (STOCKS) so they cannot take them.
+local FOE_PILLS = { { 26, -3 }, { 26, 4 } }
+local STOCKS = { armour = 40, shells = 0, trees = 40, mines = 0 }
 
 local function opt(name, dflt)
   local v = rawget(_G, name)
@@ -142,6 +151,10 @@ function on_tick(g, tick)
         local n, e = g.add_pill(C0.x + d[1], C0.y + d[2], (i % 2 == 0) and P1 or P0, 15)
         if not n then g.log("URH add_pill ring " .. i .. " refused: " .. tostring(e)) end
       end
+      for _, d in ipairs(FOE_PILLS) do
+        local fn, fe = g.add_pill(C0.x + d[1], C0.y + d[2], FOE, 15)
+        g.log("URH foe pill " .. tostring(fn) .. " " .. tostring(fe))
+      end
       -- the carried pills start as placed pills far off, then go aboard
       A.give = {}
       local k = 0
@@ -160,7 +173,7 @@ function on_tick(g, tick)
         if not ok then g.log("URH give_pill p" .. gv.p .. " #" .. tostring(gv.n) .. " failed: " .. tostring(e)) end
       end
       for p = 0, 1 do
-        g.set_stocks(p, { armour = 40, shells = 40, trees = 40, mines = 0 })
+        g.set_stocks(p, STOCKS)
         g.teleport(p, C0.x + TANKS[p][1], C0.y + TANKS[p][2], 64); g.set_speed(p, 0)
       end
       A.start = g.tick()

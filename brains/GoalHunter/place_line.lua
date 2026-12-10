@@ -157,6 +157,9 @@ function M.prep(state, world, info, tmx, tmy, R, wz_mx, wz_my, tgts)
   local carry = info.carried_pills or 0
   -- Team utility rule: the last needed blocker stays close.
   local tu, total = M.team_counts(world, carry)
+  -- C.UTIL_RESERVE_TEAM_VIEW: allies' pills about to go down count as
+  -- placed, as the PLACE_HOLD_UTIL guard counts them. Knob off: as is.
+  tu, total = require("place_pending").team_util(state, world, info, tu, total, state.tick)
   local ut = PP.targets(total).utility
   if tu <= ut and carry == 1 then
     return skip(state, "team_util", string.format(" team_util=%d target=%d carry=%d", tu, ut, carry))

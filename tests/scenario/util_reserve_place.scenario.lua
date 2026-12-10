@@ -12,14 +12,29 @@
 --
 -- WHAT IS SCRIPTED, WHAT IS MEASURED: as util_reserve_hold.
 --
--- PASS: at least one pill placed in the WATCH window (1 min after the
+-- PASS: exactly one pill placed in the WATCH window (1 min after the
 -- setup), and the brain printed PLACE_HOLD_UTIL (the hold after it).
 --
--- NOTE. The count is logged (URH_RESULT placed=N) but not held to 1. In
--- run r1 (2026-12-10) both bots placed 16 ticks apart: each saw utility
--- 3 > 2 on its own, so both spent the one surplus pill and the team ended
--- at utility 1, under its target of 2. That is a bot problem, reported to
--- Andrew; when it is fixed, change WANT "some" to "one" here.
+-- THE SPARE PILL RACE (fixed). In run r1 (2026-12-10, before the fix) both
+-- bots placed 16 ticks apart: each saw utility 3 > 2 on its own, so both
+-- spent the one surplus pill and the team ended at utility 1, under its
+-- target of 2. C.UTIL_RESERVE_TEAM_VIEW (place_pending.team_util): p1
+-- counts p0's 2nd carried pill (and any ally's pending placement) as
+-- placed, so p1 holds and p0 (2 aboard) places the one pill.
+--
+-- FRONT TARGET. The first layout had no enemy pill and no base (the map has
+-- 0 pills and 0 bases; bases would not stamp influence here anyway with
+-- more than C.INF_BASES_MAX_LIVE_PILLS = 4 live pills). With
+-- C.PLACE_FRONT_NEED_TARGET a front tile needs a hostile / neutral pill or
+-- hostile base within 8 tiles, so every front tile lost its credit
+-- (PLACE_FRONT_NOTARGET nearest=none), back was over target, and the scan
+-- found nothing (PLACE_NO_SPOT). Every placement was the forced
+-- PLACE_FALLBACK at front_fail_ticks=1291. Now two foe pills stand 26 tiles
+-- east, the bots have 0 shells (no take), and the tanks start on the east
+-- side of the ring: HELM's scan is the tank square only (PLACE_STRATEGIC_V2
+-- turns off the pill-line square), and from the old start west of centre
+-- the front band was out of reach. The placement is now a strategic pick
+-- (PSV2 focus on the foe pill, origin=strategic), no PLACE_FALLBACK.
 --
 -- No _off twin. With PP_UTIL_PER_PILLS=0 the reserve is 0 and all three
 -- pills go down, which util_reserve_hold_off already shows for this layout
@@ -30,7 +45,7 @@
 -- GATE: ticks=7000 bots=0 ai=yesfull gametype=open
 -- GATE: print2=PLACE_HOLD_UTIL
 
-URH_WANT = "some"
+URH_WANT = "one"
 URH_RING_N = 9
 URH_CARRY = { [0] = 2, [1] = 1 }
 
@@ -38,10 +53,16 @@ local FOE_BRAIN = "../tests/brains/idle.lua"
 local P0, P1, FOE = 0, 1, 2
 local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false"
 local C0 = { x = 140, y = 127 }            -- the middle of the field
-local TANKS = { [0] = { -3, 0 }, [1] = { 3, 0 } }
+local TANKS = { [0] = { 12, -2 }, [1] = { 12, 2 } }   -- east side of the ring, facing the foe pills
 local RING = { { 0, -9 }, { 7, -6 }, { 10, 1 }, { 7, 8 }, { 0, 10 },
                { -7, 8 }, { -10, 1 }, { -7, -6 }, { -4, -13 }, { 4, -13 } }
 local WATCH = 6000
+-- The foe's pills, east of the ring (see the FRONT TARGET note in
+-- util_reserve_place): they stamp enemy influence, so a front line forms
+-- between them and the ring, and they are the front targets the placement
+-- scan needs. The bots get 0 shells (STOCKS) so they cannot take them.
+local FOE_PILLS = { { 26, -3 }, { 26, 4 } }
+local STOCKS = { armour = 40, shells = 0, trees = 40, mines = 0 }
 
 local function opt(name, dflt)
   local v = rawget(_G, name)
@@ -140,6 +161,10 @@ function on_tick(g, tick)
         local n, e = g.add_pill(C0.x + d[1], C0.y + d[2], (i % 2 == 0) and P1 or P0, 15)
         if not n then g.log("URH add_pill ring " .. i .. " refused: " .. tostring(e)) end
       end
+      for _, d in ipairs(FOE_PILLS) do
+        local fn, fe = g.add_pill(C0.x + d[1], C0.y + d[2], FOE, 15)
+        g.log("URH foe pill " .. tostring(fn) .. " " .. tostring(fe))
+      end
       -- the carried pills start as placed pills far off, then go aboard
       A.give = {}
       local k = 0
@@ -158,7 +183,7 @@ function on_tick(g, tick)
         if not ok then g.log("URH give_pill p" .. gv.p .. " #" .. tostring(gv.n) .. " failed: " .. tostring(e)) end
       end
       for p = 0, 1 do
-        g.set_stocks(p, { armour = 40, shells = 40, trees = 40, mines = 0 })
+        g.set_stocks(p, STOCKS)
         g.teleport(p, C0.x + TANKS[p][1], C0.y + TANKS[p][2], 64); g.set_speed(p, 0)
       end
       A.start = g.tick()

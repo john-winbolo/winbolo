@@ -512,8 +512,19 @@ function M.spare_pill_panic(state, world, info, goal, b)
     end
     -- Our own carried pills, also when world.pills does not list them yet.
     if total < carry then total = carry end
-    ut = require("pill_portfolio").targets(total).utility
-    if ut ~= 0 then why = nil end
+    if C.UTIL_RESERVE_TEAM_VIEW then
+      -- Team utility (allies' pills about to go down count as placed) over
+      -- the target: the spare is surplus. At or under it: keep it. (The old
+      -- test below never let the panic run with PP_UTIL_PER_PILLS on: the
+      -- target is at least 1 whenever the team has a pill.)
+      local tu = require("place_line").team_counts(world, carry)
+      tu, total = require("place_pending").team_util(state, world, info, tu, total, state.tick)
+      ut = require("pill_portfolio").targets(total).utility
+      if tu <= ut then why = nil end
+    else
+      ut = require("pill_portfolio").targets(total).utility
+      if ut ~= 0 then why = nil end
+    end
   end
   if not why then b._spare_key = nil; return end
   local now = state.tick or 0
