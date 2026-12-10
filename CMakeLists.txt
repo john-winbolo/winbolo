@@ -5642,6 +5642,9 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     # The shipped maps and their scripts: the Survival lobby-round case
     # starts a round on data/maps/Survival.map with the script beside it.
     WB_DATA_MAPS_DIR="${CMAKE_SOURCE_DIR}/data/maps"
+    # Test-only maps that are not shipped: RespawnLoadoutTest keeps its
+    # script beside it here, where the map finds it as a shipped map does.
+    WB_SCENARIO_TEST_MAPS_DIR="${CMAKE_SOURCE_DIR}/tests/scenario/maps"
     # The scenario runtime's own sources. The trigger router is a .lua file
     # embedded in the binary by tools/embed_lua.py, which is run by hand, so
     # scenario_hooks_router_matches_source reads the .lua from here and holds
