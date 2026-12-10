@@ -5772,6 +5772,7 @@ set(_unit_test_names
     sp_frame_queue_repairs_after_drop
     sp_frame_queue_resets_on_lobby
     sp_lobby_first_start_matches_second
+    sp_lobby_start_is_silent
     sp_frame_queue_resets_on_map_change
     sp_frame_queue_keeps_departed_player_gone
     prefs_document_roundtrip
