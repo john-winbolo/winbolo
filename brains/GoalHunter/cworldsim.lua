@@ -147,6 +147,43 @@ function M.capture_exit_path(path, smx, smy, pmx, pmy, max_exit, cap)
   return out, incoming, added
 end
 
+--- WSIM_PLACE_SEND_POINT: the place sim path, cut at the builder's send
+--- point. Mirrors builder.set_mode (place_pill_strategic, "coverage"
+--- trigger): a square sends when its leash distance to the drop square is
+--- <= max_dist and either <= send_dist or the square itself is covered.
+--- The tank's own square is asked first, then the path in order; the path
+--- ends on the first square that sends. Pure: the caller passes the tests.
+---
+--- @param path      table    flat {x1,y1,x2,y2,...}, after the tank square
+--- @param smx       number   tank square
+--- @param smy       number
+--- @param gmx       number   drop square
+--- @param gmy       number
+--- @param covered   function (mx, my) -> true when a hostile pill covers it
+--- @param ldist     function (x1, y1, x2, y2) -> leash distance
+--- @param send_dist number   PLACE_COVERAGE_SEND_DIST
+--- @param max_dist  number   PLACE_DISPATCH_MAX_DIST
+--- @return table the path (cut, or the same table when no square sends),
+---   number|nil the waypoint it ends on (0 = the tank square, nil = no cut)
+function M.place_send_path(path, smx, smy, gmx, gmy, covered, ldist, send_dist, max_dist)
+  local function sends(x, y)
+    local d = ldist(x, y, gmx, gmy)
+    if d > max_dist then return false end
+    return d <= send_dist or covered(x, y)
+  end
+  if sends(smx, smy) then return { smx, smy }, 0 end
+  local np = math.floor(#(path or {}) / 2)
+  for i = 1, np do
+    if sends(path[2 * i - 1], path[2 * i]) then
+      if i == np then return path, i end
+      local out = {}
+      for k = 1, 2 * i do out[k] = path[k] end
+      return out, i
+    end
+  end
+  return path, nil
+end
+
 --- The goal pool damage cost with an exit leg:
 --- (damage - exit_damage) x weight + exit_damage x weight x exit_weight.
 --- exit_damage 0 gives damage x weight, the old cost.

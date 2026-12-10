@@ -7837,6 +7837,22 @@ M.PLACE_REFUSE_GIVEUP_TICKS = 100  -- ~2s of CONSECUTIVE gate refusals of one
 M.PLACE_GIVEUP_BLOCK_TICKS  = 600  -- 12s the abandoned tile stays blocked.
                                    -- lgm_can_reach measures from the tank's
                                    -- CURRENT position, so unreachable is not a
+-- WSIM_PLACE_SEND_POINT (Andrew, 2026-12-10; debug session
+-- 20261210_051927_4_helm100d_g066 bot1 t=42707-42847): the world sim of a
+-- place_pill_strategic row drove the tank ONTO the drop square (124,132),
+-- 3 tiles from enemy pill #10, and parked it there for the dwell. It said
+-- KILL (+100,000) and the support pill for our pill #13 lost every replan.
+-- The real dispatch (builder.set_mode) never drives onto a covered square.
+-- With this on, when the drop square is covered by a hostile pill (the
+-- "coverage" test of builder.dispatch_trigger), the sim path ends at the
+-- builder's send point: the first square (the tank's own square first) whose
+-- leash distance to the drop square is <= PLACE_COVERAGE_SEND_DIST, or that
+-- a hostile pill covers too, within PLACE_DISPATCH_MAX_DIST. The dwell (the
+-- builder's walk out, the build and the walk back) is then served there.
+-- PLACE_COVERAGE_DRIVE_CLOSER off: the send point is the first square within
+-- PLACE_DISPATCH_MAX_DIST, as that dispatch sends. No new number.
+-- false = the sim drives onto the drop square. KEEL / MAST: false.
+M.WSIM_PLACE_SEND_POINT = true                 -- Andrew, 2026-12-10
                                    -- property of the tile -- from six tiles east
                                    -- the answer may flip. Hence a timed block.
 -- PLACE_UNREACH_DRIVE_UP (bug fix 2026-12-05, 20261205_131558 bcb bot1
@@ -10879,6 +10895,8 @@ M.PRESETS = {
     -- snapshot or restore.
     SQUAD_KILL_RECOVER            = false,
     -- 2026-09-24: blitz spots (soldier pick + replan, commander arbiter, GO
+    --   2026-12-10: place row wsim ends at the builder send point. KEEL: drove onto the spot.
+    WSIM_PLACE_SEND_POINT         = false,
     -- gate) must keep a tapering distance (0.5 * d / L) from walls, pills and
     -- bases on the shot line. KEEL had no margin: shell test only.
     BLITZ_SPOT_LOS_MARGIN         = 0,
@@ -12295,6 +12313,7 @@ M.PRESETS.mast = {
   LGM_BLAST_SHAPE                   = 0,      -- 2.2.1 had no blast shape rule (#691)
   PP_FRONT_C                        = false,  -- 2.2.1 ran the front tests in Lua
   RESCUE_WAIT_NEAR_CAPTURE_TILES    = 0,      -- 2.2.1: a near capture never held off the builder rescue
+  WSIM_PLACE_SEND_POINT             = false,  -- 2026-12-10: 2.2.1's place wsim drove onto the drop square
   HAUL_ONE_PILL_BRAVE               = false,  -- 2.2.1: 1 pill aboard hauled on any pill stamp
   HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
