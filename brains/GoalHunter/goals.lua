@@ -7646,6 +7646,7 @@ end
 -- last turned on (nil = off).  The pill dying or changing owner ends the hold
 -- at once.  While a hold keeps the alarm on, a.min_hold = ticks left and
 -- a.min_hold_why = the raw off reason, for the DEFEND_ALARM_ON line.
+-- A well_defended pill is never held.
 -- Knob 0 (MAST / KEEL): the raw test exactly.
 function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
   local on, why, key, a = M._defend_alarm_status_raw(state, world, info, p, now, tmx, tmy)
@@ -7659,8 +7660,12 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
     return on, why, key, a
   end
   local t0 = p._alarm_on_tick
+  -- A pill allies already cover (well_defended) is never held: the alarm is
+  -- somebody else's, as it is without the hold.  a.wd_held is counted on every
+  -- call, before any early return, so it is valid here whatever the off reason.
   if t0 and now >= t0 and (now - t0) < hold and (p.health or 0) > 0
-     and (p.owner == "friendly" or p.owner == "allied") then
+     and (p.owner == "friendly" or p.owner == "allied")
+     and not a.wd_held then
     a.min_hold = hold - (now - t0)
     a.min_hold_why = why
     return true, nil, nil, a
