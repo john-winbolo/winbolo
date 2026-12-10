@@ -1668,6 +1668,17 @@ M.PT2_FAST_SETUP_UNDO_FRESH = true
 -- and limit as the other blocked-line replans). A stop on F that misses
 -- still goes the old way. false = the old way (KEEL / MAST).
 M.PT2_FAST_SETUP_BLOCKED_REPLAN = true
+-- PT2_FAST_SETUP_BODY_FIT (2026-12-10, Andrew: approved follow-up to
+-- PT2_FAST_SETUP_BLOCKED_REPLAN). The fast setup plan checks that the
+-- tank's body fits at the standoff F (and at the setup point S) before it
+-- drives there: the engine's own circle-vs-square test (tank.c
+-- tankNudgeBuildings: radius = the tank_hit_radius rule, 112 wu) against
+-- buildings, half buildings, live pills and hostile bases. Engine
+-- geometry, not a tuning number. F that does not fit: the angle is banned
+-- and the take plans again before the drive (PT2_FAST_SETUP_BODY_FIT_REPLAN);
+-- S that does not fit: the old way. PT2_FAST_SETUP_BLOCKED_REPLAN stays as
+-- the backup. false = no body check (KEEL / MAST).
+M.PT2_FAST_SETUP_BODY_FIT = true
 -- PT2_FAST_SETUP_BUILDER_SAFE (Andrew, 2026-12-06: "bot kills its own
 -- builder from a pill take, sloppy"). 20261205_233341_1_shakedown_oil bot0
 -- t=9427: during the fast setup run (substate in_range_position) a pill take
@@ -11423,6 +11434,8 @@ M.PRESETS = {
     PT2_FAST_SETUP_UNDO_FRESH = false,
     --   2026-12-10: a fast setup run stopped off an unreachable standoff goes the old way (old rule).
     PT2_FAST_SETUP_BLOCKED_REPLAN = false,
+    --   2026-12-10: no tank body check at the fast setup standoff (old rule).
+    PT2_FAST_SETUP_BODY_FIT = false,
     --   2026-12-06: fast setup's run fire and background walls skip the builder check (old rule).
     PT2_FAST_SETUP_BUILDER_SAFE = false,
     --   2026-11-18: a neutral pill's shell can keep our shell in flight (old rule).
@@ -12108,6 +12121,7 @@ M.PRESETS.mast = {
   PT2_FAST_SETUP                    = false,
   PT2_FAST_SETUP_UNDO_FRESH         = false,  -- 2.2.1 had no fast setup
   PT2_FAST_SETUP_BLOCKED_REPLAN     = false,  -- 2.2.1 had no fast setup
+  PT2_FAST_SETUP_BODY_FIT           = false,  -- 2.2.1 had no fast setup
   PT2_FAST_SETUP_BUILDER_SAFE       = false,  -- 2.2.1 had no fast setup
   SHOT_TRACK_OWN_SHELLS_ONLY        = false,
   PF_DANGER_INITIAL_LOAD            = false,  -- 2.2.1 copied danger only on rebuild

@@ -53,6 +53,17 @@ do
   end
   check("blocked replan in pool_render C_NAMES", in_names)
 end
+-- PT2_FAST_SETUP_BODY_FIT (2026-12-10): on in HELM, off in KEEL and MAST
+check("body fit on by default", C.PT2_FAST_SETUP_BODY_FIT == true)
+check("body fit keel off", C.PRESETS.keel.PT2_FAST_SETUP_BODY_FIT == false)
+check("body fit mast off", C.PRESETS.mast.PT2_FAST_SETUP_BODY_FIT == false)
+do
+  local in_names = false
+  for _, n in ipairs(require("pool_render").C_NAMES or {}) do
+    if n == "PT2_FAST_SETUP_BODY_FIT" then in_names = true end
+  end
+  check("body fit in pool_render C_NAMES", in_names)
+end
 
 -- ── dir16 / unit ──────────────────────────────────────────────────────────
 print("dir16")
@@ -243,6 +254,46 @@ do
 end
 
 -- ── live fire test (lag points) ───────────────────────────────────────────
+-- ── body fit (PT2_FAST_SETUP_BODY_FIT) ───────────────────────────────────
+-- The engine's circle-vs-square test (tank.c tankNudgeBuildings), R = 112.
+print("body fit")
+do
+  -- g066 / take_blocked_standoff: our cover pill on square (144,131), the
+  -- standoff F = (37134,33621), 14 wu east of the square's east edge 37120
+  local solid = function(mx, my) return mx == 144 and my == 131 end
+  local ok, bmx, bmy = FS.body_fit(37134, 33621, 112, solid)
+  check("F beside a pill square: no fit", ok == false and bmx == 144 and bmy == 131, bmx)
+  -- the engine pins the tank at x = 37232 (edge + R): there it fits, one
+  -- wu nearer it does not (d2 < R*R)
+  check("edge + R fits", FS.body_fit(37232, 33621, 112, solid) == true)
+  check("edge + R - 1 does not fit", FS.body_fit(37231, 33621, 112, solid) == false)
+  -- a corner: the closest point is the square's corner (37120, 33792)
+  local solid2 = function(mx, my) return mx == 144 and my == 132 end
+  check("corner 79,79 wu away (d 111.7): no fit", FS.body_fit(37199, 33713, 112, solid2) == false)
+  check("corner 80,80 wu away fits", FS.body_fit(37200, 33712, 112, solid2) == true)
+  check("open field fits", FS.body_fit(37134, 33621, 112, function() return false end) == true)
+  -- the plan: F that does not fit is refused first, with the square
+  local env = make_env(10, 10, {}, 2048)
+  local p, why, rec = FS.plan(env, base_inp({ body_fit = function() return false, 7, 9 end }))
+  check("plan: F no fit refused", p == nil and why == "body_fit", why)
+  check("plan: the solid square logged", rec.bf_mx == 7 and rec.bf_my == 9)
+  -- F fits, S does not: the old way, "setup_body_fit"
+  local inp = base_inp()
+  inp.body_fit = function(x, y)
+    if x == inp.fx and y == inp.fy then return true end
+    return false, 1, 2
+  end
+  p, why = FS.plan(env, inp)
+  check("plan: S no fit refused", p == nil and why == "setup_body_fit", why)
+  -- room at F and S: the same plan as with no check
+  local p1 = FS.plan(env, base_inp({ body_fit = function() return true end }))
+  local p0 = FS.plan(env, base_inp())
+  check("plan: room accepted, same plan", p1 and p0 and p1.sx == p0.sx and p1.ang == p0.ang)
+  -- knob off: plan_from_world passes no body_fit; the plan is unchanged
+  -- (the no-check plan above qualifies with F next to anything)
+  check("plan: no check, qualifies", p0 ~= nil)
+end
+
 print("live fire")
 do
   -- A stub env: the shell always crosses the pill square; the obstacle
