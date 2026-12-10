@@ -8256,6 +8256,11 @@ local REPOSITION_REJECT_COST = 1e8
 -- pick the worst placed pill to carry as a take blocker. Pure: reads only.
 --   pos = PILL_REPOSITION_BASE_COST + base_pen + act_pen + tank_pen
 --         - surp_disc - card_disc
+-- Extra returns (for the BID log): bases_cov (bases base_pen counted), bases_all
+-- (every friendly base in range), card (neighbour pills card_disc counted).
+-- C.REPOSITION_UNIQUE_COVER: base_pen counts only bases no other pill covers;
+-- the neighbour count adds the 4 diagonals. Coverage cached per tick
+-- (M.repo_base_cover).
 -- cat = the pill's portfolio role; counts / targets = PP.counts / PP.targets;
 -- enemy_tanks = state.perc.enemy_tanks; tank_radius = PILL_FIRE_RANGE + pad;
 -- enemy_act = state._repo_enemy_activity (pid -> last seen tick).
@@ -8265,11 +8270,15 @@ function M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
   local surplus   = math.max(0, (counts[cat] or 0) - (targets[cat] or 0))
   local surp_disc = surplus * (C.PILL_REPOSITION_SURPLUS_W or 100)
 
-  -- cardinal-adjacency discount: a FRIENDLY pill 1 tile N/S/E/W (redundant
-  -- clustering worth thinning). Cardinal only — diagonals don't count.
+  -- adjacency discount: a FRIENDLY pill 1 tile N/S/E/W (redundant
+  -- clustering worth thinning). C.REPOSITION_UNIQUE_COVER also counts the 4
+  -- diagonals (g016 bot0 t=18050: pills 2 and 12 one tile apart diagonally
+  -- got no discount). Off: cardinal only.
+  local uniq = C.REPOSITION_UNIQUE_COVER == true
   local card = 0
   if world.pill_at then
-    local COFF = { -256, 256, -1, 1 }   -- N, S, W, E in my*256+mx keyspace
+    local COFF = uniq and { -256, 256, -1, 1, -257, -255, 255, 257 }
+                 or { -256, 256, -1, 1 }   -- N, S, W, E (+ NW, NE, SW, SE) in my*256+mx keyspace
     for _, off in ipairs(COFF) do
       local entries = world.pill_at[p.my * 256 + p.mx + off]
       if entries then
@@ -8285,7 +8294,12 @@ function M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
 
   -- base-protection penalty: friendly bases the pill covers (x W). A pill
   -- guarding bases has a real job — more bases = more penalty to move it.
-  local bases_cov = count_friendly_bases_near(world, p.mx, p.my, C.PILL_FIRE_RANGE)
+  -- C.REPOSITION_UNIQUE_COVER: only bases NO other live friendly/allied pill
+  -- covers count (g016 bot0 t=18050: pill 13 alone guarded 4 bases; pills 2
+  -- and 12 both guarded base 10, so neither one's guard is unique).
+  local bases_all = count_friendly_bases_near(world, p.mx, p.my, C.PILL_FIRE_RANGE)
+  local bases_cov = bases_all
+  if uniq then bases_cov = M.repo_unique_bases(state, world, pid, p) end
   local base_pen  = bases_cov * (C.PILL_REPOSITION_BASE_PROTECT_W or 80)
 
   -- enemy-activity penalty (decaying): stamped per-tick by reposition_vote
@@ -8308,7 +8322,85 @@ function M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
 
   local pos = (C.PILL_REPOSITION_BASE_COST or 500)
               + base_pen + act_pen + tank_pen - surp_disc - card_disc
-  return pos, surp_disc, card_disc, base_pen, act_pen, tank_pen
+  return pos, surp_disc, card_disc, base_pen, act_pen, tank_pen, bases_cov, bases_all, card
+end
+
+-- C.REPOSITION_UNIQUE_COVER: per friendly base, the live friendly/allied
+-- pills (not carried) within PILL_FIRE_RANGE (U.mdist, as
+-- count_friendly_bases_near). Built once per tick and world, so a scan of N
+-- pills costs bases x pills once, not per pill.
+function M.repo_base_cover(state, world)
+  local t = state and (state.tick or 0) or 0
+  local ca = state and state._repo_bcov
+  if ca and ca.tick == t and ca.world == world then return ca.cov end
+  local R = C.PILL_FIRE_RANGE
+  local cov = {}
+  for bid, b in pairs(world.bases or {}) do
+    if b.owner == "friendly" and b.mx and b.my then
+      local list = {}
+      for qid, q in pairs(world.pills or {}) do
+        if (q.owner == "friendly" or q.owner == "allied") and (q.health or 0) > 0
+           and not q.in_tank and not q.carrier and q.mx and q.my
+           and U.mdist(q.mx, q.my, b.mx, b.my) <= R then
+          list[#list + 1] = qid
+        end
+      end
+      cov[bid] = list
+    end
+  end
+  if state then state._repo_bcov = { tick = t, world = world, cov = cov } end
+  return cov
+end
+
+-- C.REPOSITION_FRONT_ISOLATED (Andrew, Dec 10 2026): may front pill p be
+-- the reposition pick? "ok" when all hold, else the first failed test:
+--   not_isolated  another live friendly/allied pill within PILL_FIRE_RANGE
+--   covers_base   a friendly base within PILL_FIRE_RANGE
+--   enemy_pill    a live hostile pill within
+--                 PILL_REPOSITION_ENEMY_ACTIVITY_PILL_RANGE (the
+--                 reposition_vote activity-stamp test)
+--   enemy_near    an enemy tank within tank_radius (tank_pen > 0) or the
+--                 enemy-activity stamp not decayed (act_pen > 0)
+-- Ranges use U.mdist as count_friendly_bases_near; enemy_pill uses
+-- straight-line distance as the stamp does.
+function M.repo_front_iso_why(world, pid, p, act_pen, tank_pen)
+  local R = C.PILL_FIRE_RANGE
+  for qid, q in pairs(world.pills or {}) do
+    if qid ~= pid and (q.owner == "friendly" or q.owner == "allied")
+       and (q.health or 0) > 0 and not q.in_tank and not q.carrier and q.mx and q.my
+       and U.mdist(p.mx, p.my, q.mx, q.my) <= R then
+      return "not_isolated"
+    end
+  end
+  if count_friendly_bases_near(world, p.mx, p.my, R) > 0 then return "covers_base" end
+  local PR = C.PILL_REPOSITION_ENEMY_ACTIVITY_PILL_RANGE or 10
+  for _, q in pairs(world.pills or {}) do
+    if q.owner == "hostile" and (q.health or 0) > 0 and q.mx and q.my
+       and U.edist(p.mx, p.my, q.mx, q.my) <= PR then
+      return "enemy_pill"
+    end
+  end
+  if (tank_pen or 0) > 0 or (act_pen or 0) > 0 then return "enemy_near" end
+  return "ok"
+end
+
+-- The friendly bases within PILL_FIRE_RANGE of pill p that no other covering
+-- pill (M.repo_base_cover) guards.
+function M.repo_unique_bases(state, world, pid, p)
+  local cov = M.repo_base_cover(state, world)
+  local R = C.PILL_FIRE_RANGE
+  local n = 0
+  for bid, list in pairs(cov) do
+    local b = world.bases[bid]
+    if b and U.mdist(p.mx, p.my, b.mx, b.my) <= R then
+      local other = false
+      for _, qid in ipairs(list) do
+        if qid ~= pid then other = true; break end
+      end
+      if not other then n = n + 1 end
+    end
+  end
+  return n
 end
 
 -- C.REPOSITION_HANDOFF_ON_DEFEND (bug fix, Andrew, 2026-12-06; debug session
@@ -8516,14 +8608,34 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
                                 or ally_repos["t:" .. p.mx .. "," .. p.my]))
 
       -- Position score and its terms (M.reposition_pos_terms, above).
-      local pos, surp_disc, card_disc, base_pen, act_pen, tank_pen =
+      local pos, surp_disc, card_disc, base_pen, act_pen, tank_pen, nb_cov, nb_all, n_adj =
         M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
                                enemy_tanks, tank_radius, enemy_act)
 
+      -- C.REPOSITION_FRONT_ISOLATED: an isolated, idle front pill is
+      -- eligible too (M.repo_front_iso_why). No back-surplus gate on it.
+      local front_iso = false
+      if not eligible and C.REPOSITION_FRONT_ISOLATED == true and cat == "front"
+         and not _fresh
+         and not (ally_repos and (ally_repos[pid] or ally_repos["t:" .. p.mx .. "," .. p.my])) then
+        local why = (PP.role_of(p, state.tick, true) == "front")
+                    and M.repo_front_iso_why(world, pid, p, act_pen, tank_pen) or "not_front"
+        front_iso = (why == "ok")
+        eligible = front_iso
+        local fl = state._repo_front_log or {}
+        state._repo_front_log = fl
+        if fl[pid] ~= why then   -- throttle: log only when the verdict changes
+          fl[pid] = why
+          print2(string.format("REPO_FRONT_ISO t=%d pill#%s @(%d,%d) %s",
+                 state.tick or 0, tostring(pid), p.mx, p.my, why))
+        end
+      end
+
       cands[#cands + 1] = { pid = pid, mx = p.mx, my = p.my, pos = pos,
-                            cat = cat, eligible = eligible,
+                            cat = cat, eligible = eligible, front_iso = front_iso,
                             surp = surp_disc, card = card_disc, base = base_pen,
-                            act = act_pen, tank = tank_pen }
+                            act = act_pen, tank = tank_pen,
+                            nb_cov = nb_cov, nb_all = nb_all, n_adj = n_adj }
     end
   end
 
@@ -8543,6 +8655,12 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
   local sc = state._repo_score
   local counts, targets = sc.counts, sc.targets
   local back_surplus = sc.back_surplus
+  -- C.REPOSITION_REQUIRE_BACK_SURPLUS: the R1 rule above, enforced. No back
+  -- pill is the pick while the back line is at/under target; the row shows
+  -- "no_back_surplus". A committed move (lock / pair / handoff / dead pickup,
+  -- below) still forces its pill.
+  local surplus_block = C.REPOSITION_REQUIRE_BACK_SURPLUS == true and (back_surplus or 0) <= 0
+  state._repo_surplus_block = surplus_block   -- reposition_vote.draw: no gold BID on a blocked back pill
   local now_tick = state.tick or 0
   local DIST_W = C.PILL_REPOSITION_DISTANCE_W or 1.0
 
@@ -8560,7 +8678,7 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     -- starves it (dt_demo d1 beside_sw, Nov 24: our take's blocker came back
     -- each tick from t=16 to t=103, BLOCKER_YIELD 86 times, and our own
     -- reposition shells took it from 9 to 5 hp). Check the marks here too.
-    if c.eligible and lp and (lp.health or 0) > 0
+    if c.eligible and not (surplus_block and not c.front_iso) and lp and (lp.health or 0) > 0
        and not lp._in_use and not lp._take_pend
        and (not best_total or c.score < best_total) then
       best_total = c.score; best_pid = c.pid; best_pill = lp; best_cand = c
@@ -8578,6 +8696,7 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     local cand = state._repo_candidate or {}
     cand.pid = best_pid; cand.mx = best_pill.mx; cand.my = best_pill.my
     cand.score = best_total or 0; cand.tick = now_tick
+    cand.front_iso = (best_cand and best_cand.front_iso) or nil   -- C.REPOSITION_FRONT_ISOLATED: no pair
     state._repo_candidate = cand   -- can_carry refreshed each tick by reposition_vote
   else
     state._repo_candidate = nil
@@ -8797,12 +8916,13 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
              -- goal_selection skips the influence mult on an "unlock" row.
              _repo_yield_unlock = (ho_act == "unlock") or nil },
     desc = BRAIN_POOL_VIZ and string.format(
-           "%s{%.0f} reposition pill#%d@(%d,%d) cat=%s | base%.0f -surp%.0f -card%.0f +basep%.0f +act%.0f +tank%.0f +trav%.0f"..
-           "||list EVERY friendly pill, only BACK eligible; lower=more worth moving. if this BID wins the pool a team vote opens; the shoot is gated on approval. surp comes from balance back %d/%d front %d/%d aggro %d/%d util %d/%d @ %s",
+           "%s{%.0f} reposition pill#%d@(%d,%d) cat=%s | base%.0f -surp%.0f -card%.0f +basep%.0f(bases %s/%s) +act%.0f +tank%.0f +trav%.0f adj=%s"..
+           "||list EVERY friendly pill, only BACK eligible (+ isolated FRONT: REPOSITION_FRONT_ISOLATED); lower=more worth moving. if this BID wins the pool a team vote opens; the shoot is gated on approval. surp comes from balance back %d/%d front %d/%d aggro %d/%d util %d/%d @ %s",
            (ho_act == "unlock" and "YIELD" or (repos_locked and "LOCK" or (approved and "APPROVED" or "BID"))),
            cost, best_pid, best_pill.mx, best_pill.my, tostring(bc.cat),
            C.PILL_REPOSITION_BASE_COST or 500, -(bc.surp or 0), -(bc.card or 0),
-           (bc.base or 0), (bc.act or 0), (bc.tank or 0), (bc.travel or 0),
+           (bc.base or 0), tostring(bc.nb_cov or "-"), tostring(bc.nb_all or "-"),
+           (bc.act or 0), (bc.tank or 0), (bc.travel or 0), tostring(bc.n_adj or "-"),
            counts.back, targets.back, counts.front, targets.front, counts.aggro, targets.aggro,
            counts.utility or 0, targets.utility or 0, PP.targets_label()) or "",
   }

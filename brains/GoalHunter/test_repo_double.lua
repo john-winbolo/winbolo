@@ -152,7 +152,7 @@ do
   C.REPOSITION_DOUBLE_RANGE = 10
 
   pk, why = RV.double_pick(state({ back = 4 }), world(), info(40), NOW, cand())
-  check("back surplus 1: single, why=surplus", pk == nil and why == "surplus", why)
+  check("back surplus 1: single, why=low_surplus", pk == nil and why == "low_surplus", why)
   pk, why = RV.double_pick(state({ back = 5 }), world(), info(40), NOW, cand())
   check("back surplus 2: pair", pk ~= nil, why)
   pk, why = RV.double_pick(state({ front = 2 }), world(), info(40), NOW, cand())

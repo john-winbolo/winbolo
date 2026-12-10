@@ -6140,6 +6140,30 @@ M.PILL_REPOSITION_UNPROTECTED_PENALTY = 100 -- extra cost when enemy tanks are n
 M.PILL_REPOSITION_DISTANCE_W          = 1.0  -- weight on Dijkstra travel cost tank->pill (closer = cheaper)
 M.PILL_REPOSITION_CARDINAL_ADJ_W      = 40   -- discount per FRIENDLY pill 1 tile away in a cardinal dir (N/S/E/W) ??? thin redundant clusters
 M.PILL_REPOSITION_BASE_PROTECT_W      = 120  -- penalty per friendly base the pill covers (within PILL_FIRE_RANGE) ??? a base-guard has a real job; more bases = more penalty (strong: one base pushes it out of winning range)
+-- REPOSITION_REQUIRE_BACK_SURPLUS (Andrew, Dec 10 2026; debug session
+-- 20261209_235434_1_helm100c_g016 bot0 t=18050: pill 13 was the only cover
+-- for 4 friendly bases, back 1/1, and the bot still moved it). On: no back pill
+-- can be the reposition pick while the back line is at or under its target
+-- (back_surplus <= 0). The R1 rule in eval_reposition_pill said this, but the
+-- pick loop never checked it. A committed move (lock, pair, handoff, dead-pill
+-- pickup) still finishes. Off: any back pill can be picked (old rule).
+M.REPOSITION_REQUIRE_BACK_SURPLUS = true
+-- REPOSITION_UNIQUE_COVER (Andrew, Dec 10 2026; same session, pills 2 and 12
+-- both guard base 10 and sit 1 tile apart on the diagonal). On, in
+-- reposition_pos_terms: base_pen counts only the friendly bases within
+-- PILL_FIRE_RANGE that no other live friendly/allied pill covers (unique
+-- bases) x PILL_REPOSITION_BASE_PROTECT_W; a shared base counts 0. The
+-- adjacency discount (PILL_REPOSITION_CARDINAL_ADJ_W) also counts the 4
+-- diagonal neighbours. Off: every covered base counts; N/S/E/W only (old rule).
+M.REPOSITION_UNIQUE_COVER = true
+-- REPOSITION_FRONT_ISOLATED (Andrew, Dec 10 2026): a FRONT pill may be the
+-- reposition pick too, but only when it is isolated (no other live
+-- friendly/allied pill within PILL_FIRE_RANGE), covers no friendly base
+-- within PILL_FIRE_RANGE, has no live hostile pill within
+-- PILL_REPOSITION_ENEMY_ACTIVITY_PILL_RANGE, no enemy tank within the
+-- reposition tank radius, and a fully decayed enemy-activity stamp. No
+-- back-surplus gate on it. Off: only back pills (old rule).
+M.REPOSITION_FRONT_ISOLATED = true
 -- Enemy-activity penalty: decays over DECAY_TICKS. Stamped per-tick whenever a
 -- hostile pill is within PILL_RANGE or a hostile LGM within LGM_RANGE of the
 -- pill (state._repo_enemy_activity[pid] = tick). Repositioning kills the pill
@@ -11294,6 +11318,12 @@ M.PRESETS = {
     REPAIR_SPLIT_TOPUP_MIN_ALWAYS = false,
     -- 2026-12-10: the refuel base choice kept no current base; the cheapest base won (old rule).
     REFUEL_BASE_STICK_MARGIN = 0,
+    -- 2026-12-10: any back pill could be the reposition pick with no back surplus (old rule).
+    REPOSITION_REQUIRE_BACK_SURPLUS = false,
+    -- 2026-12-10: the reposition base guard counted every covered base; N/S/E/W neighbours only (old rule).
+    REPOSITION_UNIQUE_COVER = false,
+    -- 2026-12-10: no front pill could be the reposition pick (old rule).
+    REPOSITION_FRONT_ISOLATED = false,
     -- 2026-12-06: a pill aboard with too few trees for a panic place could still engage a close tank (old rule).
     HAUL_LOW_TREES_NO_ENGAGE = false,
     -- 2026-12-07: the haul flee was injected only while its trigger held (old rule).
@@ -12110,6 +12140,9 @@ M.PRESETS.mast = {
   HAUL_FLEE_REFUEL_STICKY           = false,  -- 2.2.1: the haul flee did not keep the refuel base
   REPAIR_SPLIT_TOPUP_MIN_ALWAYS     = false,  -- 2.2.1: the repair split handed small topups to a pool with no row
   REFUEL_BASE_STICK_MARGIN          = 0,      -- 2.2.1: the refuel base choice kept no current base; the cheapest won
+  REPOSITION_REQUIRE_BACK_SURPLUS   = false,  -- 2.2.1: any back pill could be the reposition pick with no back surplus
+  REPOSITION_UNIQUE_COVER           = false,  -- 2.2.1: reposition base guard counted every covered base; N/S/E/W only
+  REPOSITION_FRONT_ISOLATED         = false,  -- 2.2.1: no front pill could be the reposition pick
   HAUL_LOW_TREES_NO_ENGAGE          = false,  -- 2.2.1: carry with < 4 trees could engage a close tank
   HAUL_FLEE_HOLD_TICKS              = 0,      -- 2.2.1: the haul flee was injected only while its trigger held
   KILL_LGM_STUCK                    = false,  -- 2.2.1: kill_lgm had no stuck drop
