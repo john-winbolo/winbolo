@@ -8900,7 +8900,16 @@ M.LGM_SHELL_HULL_TRACK_NEAR_WU = 768
 -- of life is tested on its last move tick too (the server's builder check
 -- in that game tested him there). The forest he farms stops no shell after
 -- his stand (it is grass then). false => the old walk.
--- Log effect: BUILDER_CERTAIN_DEATH ends walk_home=track or walk_home=still.
+-- 2026-12-10 (later): the caller names the job (farm, road, wall, boat,
+-- mine, pill, repair). The target square is as the job leaves it from his
+-- arrival tick (lgm.c lgmDoWork runs on arrival, before the stand): a farm
+-- is grass, a road a road, a wall a building, a pill or a repair a live
+-- pill, a boat a boat; a mine leaves the forest, and it stops shells. A
+-- road, wall or pill order on a forest is a farm (lgmCheckNewRequest).
+-- Every job stands rules.lgm_build_ticks (the engine has one time). No job
+-- named: as above. danger.lgm_shell_gate walks him the same way (EW.begin).
+-- Log effect: BUILDER_CERTAIN_DEATH ends walk_home=track or walk_home=still,
+-- then job=<kind> when the job is named.
 -- PRESETS.mast and PRESETS.keel = false.
 M.BUILDER_CERTAIN_DEATH_ENGINE_WALK = true
 -- 2026-12-07 (shakedown Oil, 20261207_020756_1 bot0, tick 2790): a pill's

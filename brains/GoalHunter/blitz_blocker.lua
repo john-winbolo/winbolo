@@ -971,7 +971,7 @@ function M.build_cmd(state, world, info, now, build_cmd)
       -- the man on this errand = no order this tick (wait, no cancel).
       if C.BUILDER_SEND_CERTAIN_DEATH_ONLY then
         local danger = require("danger")
-        local hit = danger.lgm_certain_death(world, info, bk.mx, bk.my)
+        local hit = danger.lgm_certain_death(world, info, bk.mx, bk.my, "pill")
         if hit then
           danger.log_certain_death(now, "blitz_blocker", bk.mx, bk.my, hit)
           log(state, bk, now, "wait", "certain_death")

@@ -35,10 +35,18 @@ _G.OBJECT_HOSTILE, _G.OBJECT_NEUTRAL = 1, 2
 _G.TERRAIN_MASK, _G.TERRAIN_MINE_FLAG = 0x0F, 0x40
 _G.KIND_NORMAL = 0
 
--- Grass everywhere but the forest the builder farms.
+-- Grass everywhere but the forest the builder farms. TERR (sections 8+)
+-- sets other squares: key my * 256 + mx -> { terrain, man speed }.
 local FMX, FMY = 142, 120
-_G.get_terrain = function(mx, my) return (mx == FMX and my == FMY) and 5 or 7 end
+local TERR = {}
+_G.get_terrain = function(mx, my)
+  local e = TERR[my * 256 + mx]
+  if e then return e[1] end
+  return (mx == FMX and my == FMY) and 5 or 7
+end
 _G.cpf_lgm_man_speed = function(mx, my)
+  local e = TERR[my * 256 + mx]
+  if e then return e[2] end
   return (mx == FMX and my == FMY) and 8 or 16
 end
 
@@ -99,6 +107,12 @@ local MOVING = {
   36343, 29927, 36351, 29919, 36359, 29911, 36367, 29903,
 }
 
+-- The old gate's walk sim call: from the tank square's centre.
+_G.cpf_lgm_walk_path = function(tmx, tmy, dmx, dmy, bx, by, maxt, stuck, out)
+  return cpf_lgm_walk_path_wu(tmx * 256 + 128, tmy * 256 + 128, dmx, dmy,
+                              bx, by, maxt, stuck, out)
+end
+
 local FAKE = MOVING
 _G.wsim_clear = function() end
 _G.wsim_add_pill = function() end
@@ -137,13 +151,23 @@ local info = { tankx = TANK_X, tanky = TANK_Y, player_number = 0, inboat = false
                              owner = 255, life = 50, idnum = 3583,
                              info = OBJECT_NEUTRAL } } }
 
-local function run(knob, chain)
+local function run(knob, chain, job)
   C.BUILDER_CERTAIN_DEATH_ENGINE_WALK = knob
   state.pf.path_chain = chain
   danger.reset_track()
   danger.set_track_state(state)
   for i = #LOG, 1, -1 do LOG[i] = nil end
-  return danger.lgm_certain_death(world, info, FMX, FMY)
+  return danger.lgm_certain_death(world, info, FMX, FMY, job)
+end
+
+-- The same send through lgm_shell_gate.
+local function run_gate(knob, chain, job)
+  C.BUILDER_CERTAIN_DEATH_ENGINE_WALK = knob
+  C.BUILDER_POOL_SHELL_GATE = true
+  state.pf.path_chain = chain
+  danger.reset_track()
+  danger.set_track_state(state)
+  return danger.lgm_shell_gate(world, info, FMX, FMY, job)
 end
 
 print("1. knob values")
@@ -182,6 +206,143 @@ print("4. knob on, no nav path: the tank stands still")
 h = run(true, {})
 -- Walking home to a still tank he is in within 128 by about +46: no kill.
 check("not refused (he reaches the still tank first)", h == nil, h and h.how)
+
+-- -------------------------------------------------------------------------
+-- Sections 5+ (2026-12-10, later): the job kind, the job's change to the
+-- target square from his arrival tick (lgm.c lgmMoveAway calls lgmDoWork on
+-- arrival, before the stand; lgmCheckNewRequest makes a road, wall or pill
+-- order on a forest a farm), the one stand time for every job
+-- (rules.lgm_build_ticks), and lgm_shell_gate with the same walk.
+-- -------------------------------------------------------------------------
+local G016_OBJ = info.objects
+local KEY = FMY * 256 + FMX
+local CX, CY = FMX * 256 + 128, FMY * 256 + 128
+
+-- A pill shell flying south down the target column that is inside the
+-- target square first on tick T, and runs out `life` ticks from now (far
+-- past the square: 193 or more south of its middle, outside the circle).
+local function shell_south(T, life)
+  info.objects = { { type = OBJECT_SHOT, x = CX, y = CY - 128 + 1 - T * 32,
+                     angle = 128, owner = 255, life = life, idnum = 9,
+                     info = OBJECT_NEUTRAL } }
+end
+
+local function hit_str(hh)
+  if not hh then return "nil" end
+  return string.format("%s +%d job=%s", tostring(hh.how), hh.t or -1, tostring(hh.job))
+end
+
+print("5. helm100c_g016 tick 3253, knob on, the job named")
+info.objects = G016_OBJ
+h = run(true, CHAIN, "farm")
+check("farm: refused as with no job named (expiry, +50)",
+      h and h.how == "expiry" and h.t == 50 and h.job == "farm", hit_str(h))
+danger.log_certain_death(3253, "pool:farm", FMX, FMY, h or {})
+check("  log line names job=farm",
+      LOG[#LOG] and LOG[#LOG]:find("job=farm", 1, true) ~= nil, LOG[#LOG])
+h = run(true, CHAIN, "wall")
+check("wall on a forest is a farm (lgmCheckNewRequest): same refusal",
+      h and h.how == "expiry" and h.t == 50 and h.job == "farm", hit_str(h))
+h = run(true, CHAIN, "road")
+check("road on a forest is a farm too", h and h.job == "farm", hit_str(h))
+
+print("6. forest target, a shell crosses it on tick 26 (he arrives on 20, stands to 40)")
+shell_south(26, 36)
+h = run(true, {}, "farm")
+check("farm: the forest is grass from his arrival, the shell flies over",
+      h == nil, hit_str(h))
+h = run(true, {}, "wall")
+check("wall (a farm on a forest): flies over", h == nil, hit_str(h))
+h = run(true, {}, "mine")
+check("mine: the tree stays and stops the shell on his square",
+      h and h.how == "terrain" and h.t == 26 and h.job == "mine", hit_str(h))
+h = run(true, {}, nil)
+check("no job named: the old engine walk (forest until the stand ends)",
+      h and h.how == "terrain" and h.t == 26, hit_str(h))
+h = run(false, {}, "farm")
+check("knob off: the old walk, the forest stops it", h and h.how == "terrain", hit_str(h))
+
+print("7. the farm's tree goes on his arrival tick, not before")
+shell_south(19, 29)
+h = run(true, {}, "farm")
+check("shell in the square on +19 (before arrival): the tree stops it",
+      h and h.how == "terrain" and h.t == 19, hit_str(h))
+shell_south(20, 30)
+h = run(true, {}, "farm")
+check("shell in the square on +20 (the arrival tick): flies over", h == nil, hit_str(h))
+
+print("8. grass target: a wall is a building from his arrival")
+TERR[KEY] = { 7, 16 }
+shell_south(20, 30)
+h = run(true, {}, "wall")
+check("wall: the new building stops the shell on his square",
+      h and h.how == "wall" and h.job == "wall", hit_str(h))
+h = run(true, {}, "farm")
+check("farm on grass: nothing to farm, the shell flies over", h == nil, hit_str(h))
+h = run(true, {}, nil)
+check("no job named: grass, flies over", h == nil, hit_str(h))
+
+print("9. a dead pill on grass: a repair makes it live from his arrival")
+world.pill_at[KEY] = { { pill = { health = 0, mx = FMX, my = FMY } } }
+h = run(true, {}, "repair")
+check("repair: the live pill stops the shell on his square",
+      h and h.how == "pill" and h.job == "repair", hit_str(h))
+h = run(true, {}, "rebuild")
+check("rebuild (the pool's name) is a repair", h and h.job == "repair", hit_str(h))
+h = run(true, {}, "pill")
+check("pill on a pill is a repair", h and h.job == "repair", hit_str(h))
+h = run(true, {}, nil)
+check("no job named: the dead pill stops nothing", h == nil, hit_str(h))
+world.pill_at[KEY] = nil
+
+print("10. one stand time for every job: rules.lgm_build_ticks")
+-- Mine on the forest: he arrives on 20. The shell is in the square on +60.
+TERR[KEY] = nil
+shell_south(60, 63)
+info.rules.lgm_build_ticks = 20
+h = run(true, {}, "mine")
+check("mine, stand 20: he left the square before +60", h == nil, hit_str(h))
+info.rules.lgm_build_ticks = 45
+h = run(true, {}, "mine")
+check("mine, stand 45: he stands on it at +60", h and h.how == "terrain" and h.t == 60, hit_str(h))
+-- A repair on a dead pill on grass: he arrives sooner (grass).
+TERR[KEY] = { 7, 16 }
+world.pill_at[KEY] = { { pill = { health = 0, mx = FMX, my = FMY } } }
+shell_south(45, 48)
+info.rules.lgm_build_ticks = 20
+h = run(true, {}, "repair")
+check("repair, stand 20: he left the square before +45", h == nil, hit_str(h))
+info.rules.lgm_build_ticks = 45
+h = run(true, {}, "repair")
+check("repair, stand 45: he stands on it at +45", h and h.how == "pill" and h.t == 45, hit_str(h))
+world.pill_at[KEY] = nil
+TERR[KEY] = nil
+info.rules.lgm_build_ticks = 20
+
+print("11. lgm_shell_gate agrees (knob on), and keeps its old answer (knob off)")
+info.objects = G016_OBJ
+local cd = run(true, CHAIN, "farm")
+local gh = run_gate(true, CHAIN, "farm")
+check("g016 farm: the gate refuses too", gh ~= nil, hit_str(gh))
+check("  on the same tick, the same ending",
+      gh and cd and gh.t == cd.t and gh.how == cd.how,
+      gh and string.format("%s +%d", gh.how, gh.t))
+check("  with him in the same place",
+      gh and cd and gh.lx == cd.lx and gh.ly == cd.ly,
+      gh and string.format("(%s,%s)", tostring(gh.lx), tostring(gh.ly)))
+check("  walk home at the tank's track", gh and gh.home == "track", gh and gh.home)
+gh = run_gate(false, CHAIN, "farm")
+check("g016 knob off: the old gate lets him go", gh == nil, hit_str(gh))
+shell_south(26, 36)
+for _, job in ipairs({ "farm", "mine" }) do
+  local a = run(true, {}, job)
+  local b = run_gate(true, {}, job)
+  check(string.format("forest crossed on +26, %s: gate and certain death agree", job),
+        (a == nil) == (b == nil), hit_str(a) .. " / " .. hit_str(b))
+end
+gh = run_gate(false, {}, "farm")
+check("knob off: the old gate refuses (tree, walk sim's stand)", gh and gh.how == "wall", hit_str(gh))
+info.objects = G016_OBJ
 
 C.BUILDER_CERTAIN_DEATH_ENGINE_WALK = true
 print(string.format("\n%d passed, %d failed", pass, fail))
