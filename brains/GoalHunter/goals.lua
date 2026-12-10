@@ -683,6 +683,23 @@ local function contested_penalty(state, bmx, bmy, info, now)
 end
 
 -- Returns best, best_id, best_score, candidates
+-- C.REFUEL_BASE_STICK_MARGIN (Andrew, Dec 10 2026; see constants.lua): true
+-- = keep the current refuel / flee target base (cur) over the cheapest base
+-- (best), because best is not cheaper by MORE than the margin. Logs one
+-- REFUEL_STICK line on a keep. Margin 0 (mast, keel) = never keep: the old
+-- pick. A module field, not a local: the goals main chunk is at Lua's
+-- 200-local cap. Used by both refuel paths (nearest_resupply_base below and
+-- finalize_pools pool 1).
+function M.refuel_stick(state, site, cur_id, cur_cost, best_id, best_cost)
+  local m = C.REFUEL_BASE_STICK_MARGIN or 0
+  if m <= 0 or cur_id == nil or best_id == nil or cur_id == best_id then return false end
+  if type(cur_cost) ~= "number" or cur_cost < 0 or cur_cost >= 1e29 then return false end
+  if type(best_cost) ~= "number" or best_cost < cur_cost - m then return false end
+  print2(string.format("REFUEL_STICK t=%d site=%s keep=#%s cost=%.1f best=#%s cost=%.1f margin=%g",
+    state and state.tick or 0, site, tostring(cur_id), cur_cost, tostring(best_id), best_cost, m))
+  return true
+end
+
 local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info,
                                      danger_weight, cur_mx, cur_my, danger_reject)
   danger_weight = danger_weight or C.REFUEL_DANGER_WEIGHT
@@ -855,13 +872,12 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
            and (now - (state._refuel_yield_tick or -1e9)) > 25 then
           score = score + (C.REFUEL_BASE_HOP_PENALTY or 500)
         end
-        -- Self-base hysteresis REMOVED: goal_selection already applies a
-        -- GOAL_TARGET_SWITCH_PENALTY + commitment to any refuel base that isn't
-        -- our current refuel goal (goals.lua ~6761), so giving the base under our
-        -- tile a -REFUEL_SWITCH_THRESHOLD here was double-damping the same switch.
-        -- Let base choice be driven purely by travel/danger; the goal layer keeps
-        -- us from flip-flopping between bases.
-        local hysteresis = false
+        -- Self-base hysteresis REMOVED from the score: the goal layer's switch
+        -- penalty was meant to stop flip-flops, but it only ever sees ONE refuel
+        -- row (this function's winner), so it cannot. The current target is now
+        -- kept after the loop instead (C.REFUEL_BASE_STICK_MARGIN, Dec 10 2026).
+        local hysteresis = cur_mx ~= nil and b.mx == cur_mx and b.my == cur_my
+                           and (C.REFUEL_BASE_STICK_MARGIN or 0) > 0
         -- Oscillation penalty: if this base has appeared recently in the
         -- goal history, penalize it exponentially to break flee cycles.
         -- Same formula as goal_selection's oscillation detection.
@@ -921,6 +937,20 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         end
       end
       ::skip::
+    end
+  end
+  -- C.REFUEL_BASE_STICK_MARGIN (Dec 10 2026, g016 bot1 #6/#14 flip-flop):
+  -- keep the current target (cur_mx, cur_my) unless the cheapest base beats
+  -- it by more than the margin. The kept base keeps its real score.
+  if cur_mx and best_id then
+    for _, cd in ipairs(candidates) do
+      if cd.mx == cur_mx and cd.my == cur_my and not cd.reject then
+        if M.refuel_stick(state, "eval_refuel", cd.id, cd.score, best_id, best_score)
+           and world.bases[cd.id] then
+          best_score = cd.score; best_id = cd.id; best = world.bases[cd.id]
+        end
+        break
+      end
     end
   end
   print2(string.format("REFUEL_WINNER base#%s @(%s,%s) score=%.1f (from %d candidates, arm=%d/%d sh=%d/%d)", tostring(best_id), best and tostring(best.mx) or "-", best and tostring(best.my) or "-", best_score, #candidates, info.armour or 0, state and state.armour_target or 0, info.shells or 0, state and state.shell_target or 0))
@@ -15348,12 +15378,11 @@ function M.step_eval_queue(state, world, info)
           break
         end
       end
-      -- Self-base hysteresis REMOVED: goal_selection already applies a
-      -- GOAL_TARGET_SWITCH_PENALTY + commitment to any refuel base that isn't
-      -- our current refuel goal, so a within-pool -REFUEL_SWITCH_THRESHOLD here
-      -- double-damped the same switch. Let base choice be driven by
-      -- travel/danger/stale/contest/depletion; the goal layer keeps us from
-      -- flip-flopping between bases.
+      -- Self-base hysteresis is not in the score (it would also change the
+      -- refuel price against other goals). The current target is kept where
+      -- the pool winner is chosen, in finalize_pools (C.REFUEL_BASE_STICK_
+      -- MARGIN, Dec 10 2026): the goal layer sees only one refuel row, so its
+      -- switch penalty cannot stop a flip-flop between two bases.
       local hysteresis_cost = 0
       -- Floor the TOTAL at REFUEL_BASE_COST so no discount can drive refuel
       -- negative and dominate cheap cross-pool goals (dead pills etc).
@@ -18604,6 +18633,28 @@ function M.finalize_pools(state, world, info)
   -- Combat look-ahead: if best non-refuel goal is attack_pill, factor in
   -- how much armour/shells we'll need for the fight
   local pr1 = partial[1]
+  -- C.REFUEL_BASE_STICK_MARGIN (Dec 10 2026, g016 bot1 #6/#14 flip-flop):
+  -- keep the current refuel / flee target base unless the pool's cheapest
+  -- base beats it by more than the margin. The kept base keeps its real
+  -- cost. Before the REFUEL_FINALIZE line, so that line names the kept base.
+  do
+    local g = state.goal
+    if pr1 and pr1.best_id and pr1.candidates and g
+       and (g.kind == "refuel_at_base" or g.kind == "flee_to_base")
+       and (C.REFUEL_BASE_STICK_MARGIN or 0) > 0 then
+      local ck, cc = nil, math.huge
+      for _, cand in ipairs(pr1.candidates) do
+        if cand.mx == g.mx and cand.my == g.my and type(cand.cost) == "number" then
+          local ce = state.cost_cache and state.cost_cache["1:" .. cand.id]
+          if not (ce and ce._reject) and cand.cost < cc then ck, cc = cand, cand.cost end
+        end
+      end
+      local kobj = ck and (ck.obj or (world.bases and world.bases[ck.id]))
+      if kobj and M.refuel_stick(state, "pool1", ck.id, cc, pr1.best_id, pr1.best_cost) then
+        pr1.best_id, pr1.best_cost, pr1.best_obj = ck.id, cc, kobj
+      end
+    end
+  end
   -- Decisive refuel diagnostic: distinguishes the three "no refuel winner"
   -- causes — (a) no partial at all (build_eval_queue didn't queue refuel this
   -- cycle, e.g. needs_refuel was false), (b) candidates existed but ALL got

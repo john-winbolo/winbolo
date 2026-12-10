@@ -753,6 +753,21 @@ M.FLEE_DANGER_WEIGHT    = 80
 -- it at the real switch penalty (30) makes that label reflect the hysteresis
 -- refuel actually pays via goal_selection, instead of overstating it at 100.
 M.REFUEL_SWITCH_THRESHOLD = 30
+-- REFUEL_BASE_STICK_MARGIN (Andrew, Dec 10 2026): the refuel base choice
+-- keeps the current refuel / flee target unless another base is cheaper by
+-- MORE than this many cost points. Case: debug session
+-- 20261209_235434_1_helm100c_g016 bot1, brain ticks 10247-10797 (3.4-3.6
+-- min): the winner flipped between base #6 and base #14 at every replan (cost
+-- gaps 2-8). The tank stood on base #6's pad at 10397 and drove off; it
+-- refuelled at #14 about 600 ticks (12 s) later. The goal layer's switch
+-- penalty could not stop it: each refuel path hands goal selection only ONE
+-- refuel row (its cheapest base), so the current base was never a row there.
+-- Applied where the base is chosen, in both refuel paths (goals.lua
+-- nearest_resupply_base and finalize_pools pool 1). The kept base keeps its
+-- real cost (no discount), so refuel prices against other goals as before.
+-- Log: REFUEL_STICK keep=#cur cost=.. best=#other cost=.. margin=N.
+-- 0 = off (the old pick: cheapest base). PRESETS.mast and PRESETS.keel = 0.
+M.REFUEL_BASE_STICK_MARGIN = 15
 -- When fleeing at critical armour, reject any base with pill danger above this.
 -- A calm pill at 2 tiles produces danger ~12; two pills ~24.  Sitting at such a
 -- base with near-zero armour means death before the refuel completes.
@@ -11262,6 +11277,8 @@ M.PRESETS = {
     HAUL_AVOID_COVER = false,
     -- 2026-12-06: the haul flee re-chose its base with the builder out on a job (old rule).
     HAUL_FLEE_REFUEL_STICKY = false,
+    -- 2026-12-10: the refuel base choice kept no current base; the cheapest base won (old rule).
+    REFUEL_BASE_STICK_MARGIN = 0,
     -- 2026-12-06: a pill aboard with too few trees for a panic place could still engage a close tank (old rule).
     HAUL_LOW_TREES_NO_ENGAGE = false,
     -- 2026-12-07: the haul flee was injected only while its trigger held (old rule).
@@ -12076,6 +12093,7 @@ M.PRESETS.mast = {
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
   HAUL_AVOID_COVER                  = false,  -- 2.2.1: hauling with no builder took any goal; flee to the cheapest base
   HAUL_FLEE_REFUEL_STICKY           = false,  -- 2.2.1: the haul flee did not keep the refuel base
+  REFUEL_BASE_STICK_MARGIN          = 0,      -- 2.2.1: the refuel base choice kept no current base; the cheapest won
   HAUL_LOW_TREES_NO_ENGAGE          = false,  -- 2.2.1: carry with < 4 trees could engage a close tank
   HAUL_FLEE_HOLD_TICKS              = 0,      -- 2.2.1: the haul flee was injected only while its trigger held
   KILL_LGM_STUCK                    = false,  -- 2.2.1: kill_lgm had no stuck drop
