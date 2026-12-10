@@ -696,6 +696,10 @@ int run_bolo_rand_golden_sequence(void);
 int run_pf_dijkstra_no_solid_corner_cut(void);
 int run_pf_astar_no_solid_corner_cut(void);
 int run_pf_costto_no_solid_corner_cut(void);
+/* cost_to's per-search cap (best node kept) and enemy view (GoalHunter
+ * BUILDER_TRIP_RACE_FAST; test_pf_cost_cap_enemy_view.c). */
+int run_pf_cost_to_cap_best_node(void);
+int run_pf_cost_to_enemy_view(void);
 /* A tank on foot on a land -> boat -> sea route steps toward the boat, not
  * along the sea part (test_pf_foot_boat_route.c, 20261103_095144_1 bot0). */
 int run_pf_foot_next_step_goes_to_boat(void);

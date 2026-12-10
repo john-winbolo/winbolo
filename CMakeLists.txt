@@ -4607,6 +4607,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_pf_offchain_root.c
     tests/unit/test_pf_edge_cost_sync.c
     tests/unit/test_pf_influence_tail.c
+    tests/unit/test_pf_cost_cap_enemy_view.c
     # Bench (does nothing unless WB_BENCH=1): the decoy-square blocker step.
     tests/unit/test_bench_decoy_step.c
     # GoalHunter shield scan: a pill on our own shell path blocks the aim.
@@ -6134,6 +6135,8 @@ set(_unit_test_names
     pf_dijkstra_no_solid_corner_cut
     pf_astar_no_solid_corner_cut
     pf_costto_no_solid_corner_cut
+    pf_cost_to_cap_best_node
+    pf_cost_to_enemy_view
     pf_foot_next_step_goes_to_boat
     pf_foot_stale_boat_root_keeps_route
     pf_start_heading_first_step_goes_ahead

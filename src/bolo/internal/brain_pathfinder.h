@@ -120,6 +120,23 @@ struct BrainPathfinder {
    * rebuild only runs on a stamp-set change or every EXPAND_REFRESH_TICKS). */
   uint8_t  deep_margin_mask[65536];
   int16_t  danger_offset_grid[65536]; /* per-search danger adjustment (negative = subtract) */
+  /* Enemy-view pill danger (GoalHunter BUILDER_TRIP_RACE_FAST): the danger
+   * an ENEMY tank takes from the pills that shoot it (ours and live
+   * neutrals), on one local window loaded by
+   * brainPathfinderLoadEnemyDangerWindow; 0 outside the window. Read only
+   * by a search run with enemy_view = 1; danger_grid stays our own view. */
+  uint16_t enemy_danger_grid[65536];
+  int enemy_win_x0, enemy_win_y0, enemy_win_size; /* size 0 = none loaded */
+  /* The last capped search (brainPathfinderCostToView with max_cost >= 0):
+   * the closed node nearest the destination by the search heuristic (ties:
+   * the lower cost). last_best_x = -1 after an uncapped search. */
+  int last_best_x, last_best_y;
+  float last_best_g;
+  /* Capped search scratch (NODE_COUNT floats, allocated on the first capped
+   * search): the drive cost to each node along its best path with the
+   * terrain cost and turns only (no danger, mines, overlay or water drain),
+   * the part of the cost that measures drive time. The cap is on this. */
+  float *cap_g;
   /* Coastal boat band: 1 where a water/boat tile lies within
    * BRAINPF_COASTAL_BAND euclidean tiles of land. Lets the land-only SHORT
    * Dijkstra slate take near-shore boat shortcuts without expanding the open
@@ -707,6 +724,31 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
                                int in_boat, int shells, int trees,
                                int mines, int armour, int budget,
                                int allow_boat);
+
+/* CostToEx with two per-search options (GoalHunter trip race):
+ *   max_cost >= 0: a node whose cost would exceed it is not opened; the
+ *     closed node nearest the destination is kept for
+ *     brainPathfinderLastSearchBest. max_cost < 0 = no cap.
+ *   enemy_view = 1: price tiles as an enemy tank sees them: pill danger
+ *     from enemy_danger_grid (no danger_grid, no danger_offset_grid), no
+ *     overlay, no mine penalty. Terrain, walls and water stay.
+ * max_cost < 0 and enemy_view = 0 is exactly CostToEx. */
+float brainPathfinderCostToView(BrainPathfinder *pf,
+                                 int sx, int sy, int dx, int dy,
+                                 int in_boat, int shells, int trees,
+                                 int mines, int armour, int budget,
+                                 int allow_boat, float max_cost,
+                                 int enemy_view);
+
+/* The last capped search's nearest closed node; returns 0 when none. */
+int brainPathfinderLastSearchBest(const BrainPathfinder *pf,
+                                  int *x, int *y, float *g);
+
+/* Clear the last enemy-view window and load a new size x size one with its
+ * top-left square at (x0, y0): vals row-major, same rounding as
+ * brainPathfinderSetDanger. vals NULL or size 0 = clear only. */
+void brainPathfinderLoadEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
+                                          int size, const float *vals);
 
 /* Cost estimation (straight-line sample) */
 float brainPathfinderEstimateCost(BrainPathfinder *pf,

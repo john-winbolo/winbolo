@@ -76,25 +76,62 @@ if arg and arg[1] == "slow" then C.BUILDER_TRIP_RACE_FAST = false end
 local FAST = C.BUILDER_TRIP_RACE_FAST
 print(FAST and "(BUILDER_TRIP_RACE_FAST on)" or "(BUILDER_TRIP_RACE_FAST off)")
 
+-- BLOCKED: squares the stub search may not enter (a target the A* cannot
+-- end on), set only around one call.
+local BLOCKED = {}
 local function passable(x, y)
   if x < 0 or x > 255 or y < 0 or y > 255 then return false end
+  if BLOCKED[y * 256 + x] then return false end
   local tt = bit.band(get_terrain(x, y), 0x0F)
   return (C.TERRAIN_SPEED[tt] or 0) > 0
 end
 
 -- 8-way Dijkstra (diagonal 1.41, no corner cutting past a closed square).
+-- Args 12 / 13 as the C binding: max_cost (no square past it is opened;
+-- the closed square nearest the target is kept for cpf_last_search_best)
+-- and enemy_view (the enemy-view window's danger / 100 is added per square
+-- entered; without it the window is not read).
 local ASTAR_CALLS = 0
-local LAST_PARENT, LAST_DEST = nil, nil
-_G.cpf_cost_to = function(sx, sy, dx, dy)
+local LAST_START
+local LAST_PARENT, LAST_DEST, LAST_BEST = nil, nil, nil
+local ENEMY_WIN = {}
+local CAPS = {}
+_G.cpf_load_enemy_danger = function(x0, y0, size, vals)
+  ENEMY_WIN = {}
+  if not vals then return end
+  for wy = 0, size - 1 do
+    for wx = 0, size - 1 do
+      local v = vals[wy * size + wx + 1] or 0
+      if v > 0 then ENEMY_WIN[(y0 + wy) * 256 + x0 + wx] = v end
+    end
+  end
+end
+_G.cpf_last_search_best = function()
+  if not LAST_BEST then return nil end
+  return LAST_BEST[1], LAST_BEST[2], LAST_BEST[3]
+end
+_G.cpf_cost_to = function(sx, sy, dx, dy, _ib, _sh, _tr, _mi, _ar, _bu, _ab, max_cost, enemy_view)
   ASTAR_CALLS = ASTAR_CALLS + 1
+  CAPS[#CAPS + 1] = { max_cost, enemy_view }
   local dist, parent, open = { [sy * 256 + sx] = 0 }, {}, { sy * 256 + sx }
+  local tdist = { [sy * 256 + sx] = 0 }   -- drive cost only (the cap's)
   local done = {}
+  local bh
+  LAST_BEST = nil
   while #open > 0 do
     local bi, bk = 1, open[1]
     for i = 2, #open do if dist[open[i]] < dist[bk] then bi, bk = i, open[i] end end
     table.remove(open, bi)
     if not done[bk] then
       done[bk] = true
+      if max_cost then
+        local x, y = bk % 256, math.floor(bk / 256)
+        local ax, ay = math.abs(x - dx), math.abs(y - dy)
+        local h = math.max(ax, ay) + 0.41 * math.min(ax, ay)
+        if not bh or h < bh or (h == bh and dist[bk] < LAST_BEST[3]) then
+          bh = h; LAST_BEST = { x, y, dist[bk] }
+        end
+      end
       if bk == dy * 256 + dx then break end
       local x, y = bk % 256, math.floor(bk / 256)
       for ox = -1, 1 do
@@ -102,22 +139,26 @@ _G.cpf_cost_to = function(sx, sy, dx, dy)
           if (ox ~= 0 or oy ~= 0) and passable(x + ox, y + oy)
              and (ox == 0 or oy == 0 or (passable(x + ox, y) and passable(x, y + oy))) then
             local nk = (y + oy) * 256 + x + ox
-            local nd = dist[bk] + ((ox ~= 0 and oy ~= 0) and 1.41 or 1)
+            local step = (ox ~= 0 and oy ~= 0) and 1.41 or 1
+            local nd, td = dist[bk] + step, tdist[bk] + step
+            if enemy_view then nd = nd + (ENEMY_WIN[nk] or 0) / 100 end
             if math.abs(x + ox - sx) < 60 and math.abs(y + oy - sy) < 60
+               and (not max_cost or td <= max_cost)
                and (not dist[nk] or nd < dist[nk]) then
-              dist[nk] = nd; parent[nk] = bk; open[#open + 1] = nk
+              dist[nk] = nd; tdist[nk] = td; parent[nk] = bk; open[#open + 1] = nk
             end
           end
         end
       end
     end
   end
-  LAST_PARENT, LAST_DEST = parent, dy * 256 + dx
+  LAST_PARENT, LAST_DEST, LAST_START = parent, dy * 256 + dx, sy * 256 + sx
   local d = dist[dy * 256 + dx]
   return d or 1e30
 end
 _G.cpf_trace_last_search = function(dx, dy)
   local k = dy * 256 + dx
+  if k ~= LAST_START and not LAST_PARENT[k] then return {} end
   local rev = { k }
   while LAST_PARENT[k] do k = LAST_PARENT[k]; rev[#rev + 1] = k end
   local out = {}
@@ -298,7 +339,12 @@ do
   clear_map()
   local real = _G.cpf_cost_to
   _G.cpf_cost_to = function(sx, sy, dx, dy, ...)
-    if dx == 110 and dy == 128 then ASTAR_CALLS = ASTAR_CALLS + 1; return 1e30 end
+    if dx == 110 and dy == 128 then
+      BLOCKED[128 * 256 + 110] = true
+      local c = real(sx, sy, dx, dy, ...)
+      BLOCKED = {}
+      return c
+    end
     return real(sx, sy, dx, dy, ...)
   end
   ASTAR_CALLS = 0
@@ -673,7 +719,12 @@ do
     clear_map()
     local real = _G.cpf_cost_to
     _G.cpf_cost_to = function(sx, sy, dx, dy, ...)
-      if dx == 110 and dy == 128 then return 1e30 end
+      if dx == 110 and dy == 128 then
+        BLOCKED[128 * 256 + 110] = true
+        local c = real(sx, sy, dx, dy, ...)
+        BLOCKED = {}
+        return c
+      end
       return real(sx, sy, dx, dy, ...)
     end
     local a = run(false, { { 1, 110, 136 } }, nil, nil, 110, 128)
@@ -758,6 +809,119 @@ do
   for dt = 0, 2 do so.tick = so.tick + 1; ro = BKO.trip(so, tinfo(), 110, 128) end
   check("knob off: one A* per tick, no skip / reuse fields",
         ASTAR_CALLS == 3 and ro.skip == nil and ro.reuse == nil, ASTAR_CALLS)
+  C.BUILDER_TRIP_RACE_FAST = fast0
+  clear_map()
+end
+
+-- ── 13. FAST: one capped enemy-view C A* ─────────────────────────────────
+print("13. FAST: one capped enemy-view A*, the enemy-view window")
+do
+  local fast0 = C.BUILDER_TRIP_RACE_FAST
+  C.BUILDER_TRIP_RACE_FAST = true
+  if not package.loaded["cpathfinder"] then pcall(require, "cpathfinder") end
+  check("ENEMY_GRID 15, in C_NAMES", C.BUILDER_TRIP_RACE_ENEMY_GRID == 15
+        and (function()
+          for _, nm in ipairs(require("pool_render").C_NAMES) do
+            if nm == "BUILDER_TRIP_RACE_ENEMY_GRID" then return true end
+          end
+        end)())
+  -- The cap: t x max(cost x speed) / 256 + 2 diagonal steps of the dearest
+  -- drivable square (classic: unknown 3 x 12 = 36, dearest 8).
+  local cc = R.cost_cap(1000)
+  check("cost cap 1000 ticks = 1000 x 36 / 256 + 2 x 1.41 x 8",
+        near(cc, 1000 * 36 / 256 + 2 * 1.41 * 8, 1e-6), cc)
+
+  -- One search, capped, enemy view, where the old drive ran up to 4.
+  clear_map()
+  local real = _G.cpf_cost_to
+  _G.cpf_cost_to = function(sx, sy, dx, dy, ...)
+    if dx == 110 and dy == 128 then
+      BLOCKED[128 * 256 + 110] = true
+      local c = real(sx, sy, dx, dy, ...)
+      BLOCKED = {}
+      return c
+    end
+    return real(sx, sy, dx, dy, ...)
+  end
+  ASTAR_CALLS = 0; CAPS = {}
+  local p, complete = R.drive_path(110.5, 136.5, 110, 128, 400, false)
+  _G.cpf_cost_to = real
+  check("closed target: ONE A*, capped, enemy view, ends on (110,129)",
+        ASTAR_CALLS == 1 and CAPS[1][1] == R.cost_cap(400) and CAPS[1][2] == true
+        and complete and p and p[#p - 1] == 110 and p[#p] == 129,
+        ASTAR_CALLS .. " " .. tostring(p and p[#p]))
+
+  -- Cut by the cap: the drive ends on the closed square nearest the target
+  -- and is not complete.
+  ASTAR_CALLS = 0
+  local cap50 = R.cost_cap(50)
+  p, complete = R.drive_path(110.5, 165.5, 110, 128, 50, false)
+  local ey = p and p[#p]
+  check(string.format("cap cut (cap %.1f tiles): ends at y=%s, not complete", cap50, tostring(ey)),
+        ASTAR_CALLS == 1 and complete == false and p and p[#p - 1] == 110
+        and ey and math.abs((165 - ey) - cap50) <= 1)
+  -- A longer trip than the cut search: a new A* (an entry for a complete
+  -- drive is reused, section 12).
+  local st = tstate({ { 1, 110, 145 } })
+  local real_cap = R.cost_cap
+  R.cost_cap = function() return 5 end
+  ASTAR_CALLS = 0
+  BKO.trip(st, tinfo(), 110, 128)
+  local a1 = ASTAR_CALLS
+  st.tick = st.tick + 1
+  local far = tinfo(); far.tankx = TMX * 256 + 10
+  BKO.trip(st, far, 110, 128)
+  R.cost_cap = real_cap
+  check("cut drive: a longer trip in the same square runs the A* again",
+        a1 == 1 and ASTAR_CALLS == 2, a1 .. "," .. ASTAR_CALLS)
+
+  -- The window: shooters = our pills + live neutrals, shields = red pills.
+  local got
+  local g0 = gh_threat.enemy_view_window
+  rawset(gh_threat, "enemy_view_window", function(x0, y0, size, px, py, pa, ph, n, ox, oy, on)
+    got = { x0 = x0, y0 = y0, size = size, n = n, on = on, px = px, py = py }
+    local vals = {}
+    for wy = 0, size - 1 do
+      for wx = 0, size - 1 do
+        local v = 0
+        for i = 1, n do
+          if math.max(math.abs(x0 + wx - px[i]), math.abs(y0 + wy - py[i])) <= 1 then v = v + 500 end
+        end
+        vals[wy * size + wx + 1] = v
+      end
+    end
+    return vals
+  end)
+  local w = R.enemy_window({ pills = {
+    { mx = 112, my = 130, owner = "friendly", health = 8 },
+    { mx = 100, my = 120, owner = "neutral", health = 3 },
+    { mx = 101, my = 121, owner = "neutral", health = 0 },
+    { mx = 105, my = 125, owner = "hostile", health = 8 },
+    { mx = 106, my = 126, owner = "hostile", health = 0 },
+  } }, 110, 128)
+  check("window 15 x 15 centred on the target, 2 shooters, 1 shield",
+        w and w[1] == 103 and w[2] == 121 and w[3] == 15
+        and got.n == 2 and got.on == 1, got and (got.n .. "/" .. got.on))
+
+  -- Red pill beside the drive: no detour. Our green pill: a detour.
+  clear_map()
+  local function drive_x(owner)
+    local s2 = tstate({ { 1, 110, 136 } }, { { 1, 110, 132, owner, 8 } })
+    BKO.trip(s2, tinfo(), 110, 128)
+    local c = s2._btr_drive
+    for k, v in pairs(c) do
+      if k ~= "_sweep" and v.path then
+        local off = 0
+        for i = 1, #v.path, 2 do if v.path[i] ~= 110 then off = off + 1 end end
+        return off
+      end
+    end
+  end
+  local red, green = drive_x("hostile"), drive_x("friendly")
+  check("red pill on the drive: straight (0 squares off x=110)", red == 0, red)
+  check("our green pill on the drive: the enemy detours", green and green > 0, green)
+  rawset(gh_threat, "enemy_view_window", g0)
+  _G.cpf_load_enemy_danger(0, 0, 0, nil)
   C.BUILDER_TRIP_RACE_FAST = fast0
   clear_map()
 end

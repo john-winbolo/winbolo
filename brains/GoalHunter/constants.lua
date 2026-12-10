@@ -2031,8 +2031,15 @@ M.BUILDER_TRIP_PUSH_PER_SHELL = 0.5       -- Andrew 2026-12-10: tiles per shell
 -- (enemy, target, our square) pushed start and drive for CACHE_TICKS brain
 -- ticks (50 = 1 s), the danger count reruns each call. Off = the race as
 -- before. KEEL / MAST: false.
+-- FAST also runs the enemy's drive as ONE C A* (cpf_cost_to with a cost cap
+-- from the trip's last tick and the enemy view: our green pills and live
+-- neutral pills give danger, pills we see as red give none, no mine penalty,
+-- no overlay). The enemy-view danger is a local ENEMY_GRID x ENEMY_GRID
+-- window centred on the trip target (0 outside it), built once per race
+-- evaluation and kept with the drive cache.
 M.BUILDER_TRIP_RACE_FAST = true           -- Andrew 2026-12-10
 M.BUILDER_TRIP_RACE_CACHE_TICKS = 50      -- Andrew 2026-12-10: 1 s (brain 3,000 = 1 min)
+M.BUILDER_TRIP_RACE_ENEMY_GRID = 15       -- Andrew 2026-12-10: squares per side
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per

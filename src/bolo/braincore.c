@@ -2195,6 +2195,11 @@ static int l_cpf_cost_to(lua_State *L) {
   int armour = (int)luaL_checkinteger(L, 9);
   int budget = (int)luaL_optinteger(L, 10, 4000);
   int allow_boat = (int)luaL_optinteger(L, 11, 1);
+  /* Optional 12/13 (GoalHunter trip race): max_cost (nil = no cap) and
+   * enemy_view (truthy = price tiles as an enemy tank sees them). Both
+   * absent = the CostToEx search exactly. */
+  float max_cost = lua_isnoneornil(L, 12) ? -1.0f : (float)luaL_checknumber(L, 12);
+  int enemy_view = lua_toboolean(L, 13);
 
   /* Capture Lua traceback so the astar log shows who called this.
    * Only when logging is actually enabled — building a traceback string
@@ -2218,11 +2223,57 @@ static int l_cpf_cost_to(lua_State *L) {
     lua_pop(L, 1);  /* debug table */
   }
 
-  float cost = brainPathfinderCostToEx(pf, sx, sy, dx, dy, in_boat,
-                                        shells, trees, mines, armour,
-                                        budget, allow_boat);
+  float cost = (max_cost < 0.0f && !enemy_view)
+    ? brainPathfinderCostToEx(pf, sx, sy, dx, dy, in_boat,
+                              shells, trees, mines, armour,
+                              budget, allow_boat)
+    : brainPathfinderCostToView(pf, sx, sy, dx, dy, in_boat,
+                                shells, trees, mines, armour,
+                                budget, allow_boat, max_cost, enemy_view);
   lua_pushnumber(L, (double)cost);
   return 1;
+}
+
+/* cpf_last_search_best() -> x, y, g | nil
+ * The last capped cpf_cost_to's closed node nearest its destination (by
+ * the search heuristic; ties: the lower cost). nil after an uncapped
+ * search. Trace to it with cpf_trace_last_search(x, y). */
+static int l_cpf_last_search_best(lua_State *L) {
+  CPF_GET(L);
+  int x, y;
+  float g;
+  if (!brainPathfinderLastSearchBest(pf, &x, &y, &g)) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_pushinteger(L, x);
+  lua_pushinteger(L, y);
+  lua_pushnumber(L, (double)g);
+  return 3;
+}
+
+/* cpf_load_enemy_danger(x0, y0, size, vals) -- vals nil = clear only
+ * Loads the enemy-view danger window (row-major size x size from
+ * (x0, y0)) used by cpf_cost_to(..., enemy_view = true); every square
+ * outside the window has 0 enemy-view danger. size is capped at 64. */
+static int l_cpf_load_enemy_danger(lua_State *L) {
+  CPF_GET(L);
+  int x0 = (int)luaL_checkinteger(L, 1);
+  int y0 = (int)luaL_checkinteger(L, 2);
+  int size = (int)luaL_checkinteger(L, 3);
+  float vals[64 * 64];
+  if (size > 64) size = 64;
+  if (size <= 0 || !lua_istable(L, 4)) {
+    brainPathfinderLoadEnemyDangerWindow(pf, 0, 0, 0, NULL);
+    return 0;
+  }
+  for (int i = 0; i < size * size; i++) {
+    lua_rawgeti(L, 4, i + 1);
+    vals[i] = (float)lua_tonumber(L, -1);
+    lua_pop(L, 1);
+  }
+  brainPathfinderLoadEnemyDangerWindow(pf, x0, y0, size, vals);
+  return 0;
 }
 
 static int l_cpf_cost_to_reset(lua_State *L) {
@@ -3237,6 +3288,8 @@ void brainCoreRegisterPathfinder(lua_State *L, BrainPathfinder **pfPtr) {
     { "cpf_influence_tail_stats",   l_cpf_influence_tail_stats },
     { "cpf_path_to",           l_cpf_path_to },
     { "cpf_cost_to",           l_cpf_cost_to },
+    { "cpf_last_search_best",  l_cpf_last_search_best },
+    { "cpf_load_enemy_danger", l_cpf_load_enemy_danger },
     { "cpf_cost_to_reset",     l_cpf_cost_to_reset },
     { "cpf_cost_to_incremental", l_cpf_cost_to_incremental },
     { "cpf_dijkstra_from",     l_cpf_dijkstra_from },
