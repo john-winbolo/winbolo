@@ -718,9 +718,9 @@ do
   end
   local s = src("builder_pool.lua")
   check("pool winner asks lgm_certain_death with the knob on",
-        s:find("hit = danger.lgm_certain_death(world, info, row.mx, row.my)", 1, true) ~= nil)
+        s:find("hit = danger.lgm_certain_death(world, info, row.mx, row.my, row.type)", 1, true) ~= nil)
   check("pool winner keeps lgm_shell_gate with the knob off",
-        s:find("hit = danger.lgm_shell_gate(world, info, row.mx, row.my)", 1, true) ~= nil)
+        s:find("hit = danger.lgm_shell_gate(world, info, row.mx, row.my, row.type)", 1, true) ~= nil)
 
   -- eligibility: a fire-class substate and the under-fire clock.
   reset(); set_knobs(true, true, true)

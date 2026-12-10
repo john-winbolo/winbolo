@@ -413,6 +413,13 @@ end
 -- every tick a dispatch is possible allocates nothing.
 local WALK = {}
 
+-- C.BUILDER_CERTAIN_DEATH_ENGINE_WALK: the engine's errand (walk out, stand,
+-- the job's change to the target square, walk home), shared by
+-- lgm_shell_gate and lgm_certain_death so the two checks agree. Its
+-- functions are filled in below, after the walk-home helpers (EW.begin,
+-- EW.man_at, EW.dest_tt, EW.dest_pill, EW.dest_solid).
+local EW = {}
+
 -- Where the man is at engine tick `t` of the errand, from the walk WALK holds.
 --
 -- THE WHOLE ERRAND, not just the walk out. A short trip fits inside the
@@ -611,7 +618,16 @@ end
 --                life), or the should-not-happen "unknown_life"
 --        solid   true when it was the same-tile rule that fired ("wall")
 --        walk_n  how many walk steps were simulated
-function M.lgm_shell_gate(world, info, dest_mx, dest_my)
+--
+-- C.BUILDER_CERTAIN_DEATH_ENGINE_WALK (2026-12-10): the man walks as
+-- lgm_certain_death walks him (EW.begin / EW.man_at): put down where the
+-- engine puts him, the target walked at its own speed, the rules' stand,
+-- his job's change to the target from his arrival tick (job, a JOB_KIND
+-- name; nil = not known), and the walk home at the moving tank; he is not
+-- tested while he is in the tank. An end of life is tested on the last move
+-- tick and the tick after, as there. Off: the walk sim's walk out and back,
+-- as before.
+function M.lgm_shell_gate(world, info, dest_mx, dest_my, job)
   if not C.BUILDER_POOL_SHELL_GATE then return nil end
   local objs = info.objects
   if not objs then return nil end
@@ -631,14 +647,21 @@ function M.lgm_shell_gate(world, info, dest_mx, dest_my)
   local tmx = bit.rshift(info.tankx, 8)
   local tmy = bit.rshift(info.tanky, 8)
 
-  -- The man's walk, same sim and same blessed destination as M.lgm_trip.
-  local nw = cpf_lgm_walk_path(tmx, tmy, dest_mx, dest_my, dest_mx, dest_my,
-                               N, C.BUILDER_POOL_LGM_STUCK_TICKS or 150, WALK)
-  local dwell = C.LGM_BUILD_TIME or 20
-  -- No step at all (adjacent target, blocked first tile): he is still a man
-  -- standing on the tank's tile, which is a position worth testing.
-  local home_x = tmx * 256 + 128
-  local home_y = tmy * 256 + 128
+  local ew = C.BUILDER_CERTAIN_DEATH_ENGINE_WALK
+             and type(cpf_lgm_walk_path_wu) == "function"
+  local nw, dwell, home_x, home_y
+  if ew then
+    nw, home_x, home_y, dwell = EW.begin(world, info, dest_mx, dest_my, N, job)
+  else
+    -- The man's walk, same sim and same blessed destination as M.lgm_trip.
+    nw = cpf_lgm_walk_path(tmx, tmy, dest_mx, dest_my, dest_mx, dest_my,
+                           N, C.BUILDER_POOL_LGM_STUCK_TICKS or 150, WALK)
+    dwell = C.LGM_BUILD_TIME or 20
+    -- No step at all (adjacent target, blocked first tile): he is still a man
+    -- standing on the tank's tile, which is a position worth testing.
+    home_x = tmx * 256 + 128
+    home_y = tmy * 256 + 128
+  end
 
   for _, ob in ipairs(objs) do
     if ob.type == OBJECT_SHOT then
@@ -659,13 +682,25 @@ function M.lgm_shell_gate(world, info, dest_mx, dest_my)
       local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
       local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
       local sx, sy = ob.x + 0.0, ob.y + 0.0
+      -- stopped: the shell ended on a pill, the hull or the terrain (or
+      -- left the map) before its life ran out.
+      local stopped = false
       for t = 1, life do
         sx = sx + vx
         sy = sy + vy
-        if sx < 0x100 or sx > 0xFEFF or sy < 0x100 or sy > 0xFEFF then break end
+        if sx < 0x100 or sx > 0xFEFF or sy < 0x100 or sy > 0xFEFF then
+          stopped = true
+          break
+        end
         local smx = bit.rshift(math.floor(sx), 8)
         local smy = bit.rshift(math.floor(sy), 8)
-        local lx, ly = man_at(nw, dwell, t, home_x, home_y)
+        -- With the engine walk he is nil while he is in the tank: no test.
+        local lx, ly
+        if ew then
+          lx, ly = EW.man_at(t)
+        else
+          lx, ly = man_at(nw, dwell, t, home_x, home_y)
+        end
         -- The engine's order (shells.c shellsCalcCollision): a live pill,
         -- then the tanks, then a base, then the terrain. So a shell that
         -- reaches our hull over a forest or a boat hits the tank, and that
@@ -674,20 +709,20 @@ function M.lgm_shell_gate(world, info, dest_mx, dest_my)
         -- (1) a live pill, and (3) below a wall, a forest or a boat: the
         -- engine recentres the explosion on that tile and counts it a hit
         -- on the square, so only a man standing ON it dies.
-        local on_sq = bit.rshift(lx, 8) == smx and bit.rshift(ly, 8) == smy
-        if live_pill_stops(world, smx, smy) then
+        local on_sq = lx and bit.rshift(lx, 8) == smx and bit.rshift(ly, 8) == smy
+        if live_pill_stops(world, smx, smy)
+           or (ew and EW.dest_pill(t, smx, smy)) then
           if on_sq then
             return { t = t, sx = smx * 256 + 128, sy = smy * 256 + 128,
                      lx = lx, ly = ly, src = shell_src(ob), how = "wall",
-                     solid = true, walk_n = nw }
+                     solid = true, walk_n = nw, home = ew and EW.how or nil }
           end
+          stopped = true
           break
         end
-        local dx = sx - lx
-        local dy = sy - ly
         -- The lgm_blast_shape rule's area (0: within
         -- LGM_SHELL_KILL_RADIUS_WU, 128).
-        local near_man = U.lgm_open_blast_catches(dx, dy)
+        local near_man = lx and U.lgm_open_blast_catches(sx - lx, sy - ly)
         -- (2) our own hull. A shell never hits the tank that fired it, so our
         -- own rounds fly straight through.
         if not ours then
@@ -697,25 +732,48 @@ function M.lgm_shell_gate(world, info, dest_mx, dest_my)
             if near_man then
               return { t = t, sx = sx, sy = sy, lx = lx, ly = ly,
                        src = shell_src(ob), how = "tank", solid = false,
-                       walk_n = nw }
+                       walk_n = nw, home = ew and EW.how or nil }
             end
+            stopped = true
             break
           end
         end
-        -- (3) a wall, a forest or a boat.
-        if terrain_stops(smx, smy) then
+        -- (3) a wall, a forest or a boat. With the engine walk, the target
+        -- square as his job leaves it (EW.dest_tt).
+        local stops
+        if ew then
+          local tt = EW.dest_tt(t, smx, smy, U.ttype(smx, smy))
+          stops = tt == C.T_BUILDING or tt == C.T_HALFBUILD
+                  or forest_or_boat_stops(tt) or false
+        else
+          stops = terrain_stops(smx, smy)
+        end
+        if stops then
           if on_sq then
             return { t = t, sx = smx * 256 + 128, sy = smy * 256 + 128,
                      lx = lx, ly = ly, src = shell_src(ob), how = "wall",
-                     solid = true, walk_n = nw }
+                     solid = true, walk_n = nw, home = ew and EW.how or nil }
           end
+          stopped = true
           break
         end
         -- (4) end of life, over open ground.
         if near_man and (not known_life or t == expires_at) then
           return { t = t, sx = sx, sy = sy, lx = lx, ly = ly,
                    src = shell_src(ob), how = known_life and "expiry" or "unknown_life",
-                   solid = false, walk_n = nw }
+                   solid = false, walk_n = nw, home = ew and EW.how or nil }
+        end
+      end
+      -- (4b) With the engine walk, the end of life is tested on the tick
+      -- after the last move too, where the shell stands (lgm_certain_death
+      -- tests both ticks).
+      if ew and not stopped and expires_at and expires_at < N + 1 then
+        local t = expires_at + 1
+        local lx, ly = EW.man_at(t)
+        if lx and U.lgm_open_blast_catches(sx - lx, sy - ly) then
+          return { t = t, sx = sx, sy = sy, lx = lx, ly = ly,
+                   src = shell_src(ob), how = "expiry", solid = false,
+                   walk_n = nw, home = EW.how }
         end
       end
     end
@@ -879,12 +937,11 @@ local function eng_step(a, speed)
   return eng_round(speed * math.cos(r)), eng_round(speed * math.sin(r))
 end
 
--- The builder's man speed on (mx, my) on his way home. The target square
--- walks at the refuel base speed: a farm leaves grass and a road leaves
--- road (both 16), and a building or a pill is his blessed square
--- (lgmReturn gives it man_speed_refuel_base). No walk sim: 16.
-local function home_man_speed(mx, my, dmx, dmy, refuel)
-  if mx == dmx and my == dmy then return refuel end
+-- The builder's man speed on (mx, my) on his way home. On the target square
+-- it is dest_speed (EW.begin: the refuel base speed on his blessed square,
+-- else the square's speed after the job). No walk sim: 16.
+local function home_man_speed(mx, my, dmx, dmy, dest_speed)
+  if mx == dmx and my == dmy then return dest_speed end
   if type(cpf_lgm_man_speed) ~= "function" then return 16 end
   return cpf_lgm_man_speed(mx, my) or 16
 end
@@ -895,7 +952,7 @@ end
 -- Returns the number of places written, and the step he is back in the
 -- tank on (nil: not inside the window).
 local function walk_home(x, y, t0, steps, dmx, dmy, trk_n, trk, still_x,
-                         still_y, onboat, refuel)
+                         still_y, onboat, refuel, dest_speed)
   local n = 0
   for k = 1, steps do
     local tx, ty = still_x, still_y
@@ -907,16 +964,16 @@ local function walk_home(x, y, t0, steps, dmx, dmy, trk_n, trk, still_x,
     if x == tx and y == ty then return n, k end
     local a = eng_angle(x, y, tx, ty)
     local bmx, bmy = bit.rshift(x, 8), bit.rshift(y, 8)
-    local speed = onboat and refuel or home_man_speed(bmx, bmy, dmx, dmy, refuel)
+    local speed = onboat and refuel or home_man_speed(bmx, bmy, dmx, dmy, dest_speed)
     local xa, ya = eng_step(a, speed)
     local nbmx = bit.rshift(x + xa, 8)
     local nbmy = bit.rshift(y + ya, 8)
-    if onboat or home_man_speed(bmx, nbmy, dmx, dmy, refuel) > 0 then
+    if onboat or home_man_speed(bmx, nbmy, dmx, dmy, dest_speed) > 0 then
       y = y + ya
     else
       nbmy = bmy
     end
-    if onboat or home_man_speed(nbmx, nbmy, dmx, dmy, refuel) > 0 then
+    if onboat or home_man_speed(nbmx, nbmy, dmx, dmy, dest_speed) > 0 then
       x = x + xa
     end
     if math.abs(x - tx) <= LGM_RETURN_MAX_GOAL
@@ -941,6 +998,192 @@ local function man_at_ew(nw, dwell, t, home_x, home_y, ret_n, home_k)
   if k > ret_n then k = ret_n end
   if k < 1 then return WALK[nw * 2 - 1], WALK[nw * 2] end
   return RET[2 * k - 1], RET[2 * k]
+end
+
+-- -------------------------------------------------------------------------
+-- The job he goes to do (C.BUILDER_CERTAIN_DEATH_ENGINE_WALK).
+--
+-- Callers name it: "farm", "road", "wall", "boat", "mine", "pill" (put a
+-- carried pill down) or "repair" (a pill; the builder pool's "rebuild" and
+-- "topup" are repairs). nil or any other name: the job is not known, and
+-- the model keeps its first engine-walk answer (a forest target is farmed,
+-- and a shell flies over it after his stand).
+--
+-- The engine, all of it facts:
+--   * every job stands the same time: lgmMoveAway sets waitTime =
+--     rules.lgm_build_ticks on arrival (lgm.c:1005; LGM_BUILD_TIME 20,
+--     lgm.h:104, sim_rules.c:148). There is no time per job.
+--   * the work is done on the arrival tick, before the stand: lgmMoveAway
+--     calls lgmDoWork right after it sets waitTime (lgm.c:1007), and the
+--     server runs lgmUpdate before shellsUpdate in a game tick
+--     (server_sim_tick.c:1017, :1120). So from his arrival tick on, a shell
+--     sees the square as the job left it.
+--   * lgmCheckNewRequest changes the order first: a road, a wall or a pill
+--     on a forest square with no pill or base is a farm (lgm.c:393, :415,
+--     :461); a wall on a river is a boat (:425); a pill on a pill is a
+--     repair (:465).
+--   * lgmDoWork (lgm.c:1286): a farm turns the forest to grass (:1324); a
+--     road turns the square to road (:1342); a wall to a building (:1358);
+--     a boat turns the river to a boat (:1376); a mine leaves the terrain
+--     (:1390, the mine flag only); a new pill is a live pill (:1441), and a
+--     repair gives the pill armour (:1413).
+--   * his walk home (lgmReturn, lgm.c:1120): his blessed square walks at
+--     man_speed_refuel_base. A road on a river, a boat, a wall and a pill
+--     bless the target (lgm.c:803-817); a farm, a mine and a road on land
+--     do not, so he leaves it at its own speed after the job (grass, road,
+--     or the mined square's own).
+-- -------------------------------------------------------------------------
+local JOB_KIND = {
+  farm = "farm", road = "road", wall = "wall", boat = "boat", mine = "mine",
+  pill = "pill", repair = "repair", rebuild = "repair", topup = "repair",
+}
+M.JOB_KIND = JOB_KIND
+
+-- Any pill on the ground on (mx, my), dead or alive (pillsExistPos).
+local function pill_on_ground(world, mx, my)
+  local lst = world and world.pill_at and world.pill_at[my * 256 + mx]
+  if lst then
+    for i = 1, #lst do
+      local p = lst[i].pill
+      if p and not p.in_tank then return true end
+    end
+  end
+  return false
+end
+
+-- EW.begin(world, info, dest_mx, dest_my, N, job) -> nw, home_x, home_y, dwell
+-- Walks him out into WALK (as lgm_certain_death's engine walk does) and
+-- sets up the stand, the job's change to the target and the walk home.
+function EW.begin(world, info, dest_mx, dest_my, N, job)
+  local home_x, home_y = M.lgm_start_pos(info, dest_mx, dest_my)
+  -- lgmMoveAway walks the blessed square at the refuel base speed only
+  -- when its own man speed is 0. Else he walks it at its own speed (a
+  -- forest to farm: 8). The walk sim always gives the blessed square 16,
+  -- so it is blessed here only when he cannot walk it.
+  local bx, by = dest_mx, dest_my
+  if type(cpf_lgm_man_speed) == "function" then
+    local sp = cpf_lgm_man_speed(dest_mx, dest_my)
+    if sp and sp > 0 then bx, by = 0, 0 end
+  end
+  local nw = cpf_lgm_walk_path_wu(home_x, home_y, dest_mx, dest_my, bx, by,
+                                  N, C.BUILDER_POOL_LGM_STUCK_TICKS or 150, WALK)
+  local rules = info.rules
+  local dwell = (rules and rules.lgm_build_ticks) or C.LGM_BUILD_TIME or 20
+  local refuel = (rules and rules.man_speed_refuel_base) or C.MAN_SPEED_BLESSED or 16
+  EW.world, EW.info, EW.N = world, info, N
+  EW.home_x, EW.home_y = home_x, home_y
+  EW.dmx, EW.dmy, EW.nw, EW.dwell, EW.refuel = dest_mx, dest_my, nw, dwell, refuel
+  EW.made, EW.ret_n, EW.home_k, EW.how = false, 0, nil, nil
+  EW.after_tt, EW.after_pill, EW.legacy = nil, false, false
+  EW.dest_speed = refuel
+  local kind = job and JOB_KIND[job]
+  EW.job = kind
+  if not kind then
+    EW.legacy = true
+    return nw, home_x, home_y, dwell
+  end
+  local tt = U.ttype(dest_mx, dest_my)
+  local pill = pill_on_ground(world, dest_mx, dest_my)
+  local base = world and world.base_at and world.base_at[dest_my * 256 + dest_mx] and true or false
+  -- lgmCheckNewRequest's changes to the order.
+  if (kind == "road" or kind == "wall" or kind == "pill")
+     and tt == C.T_FOREST and not pill and not base then
+    kind = "farm"
+  elseif kind == "wall" and tt == C.T_RIVER then
+    kind = "boat"
+  elseif kind == "pill" and pill then
+    kind = "repair"
+  end
+  EW.job = kind
+  -- lgmDoWork's change to the square, and his speed on it going home.
+  if kind == "farm" then
+    if tt == C.T_FOREST and not pill and not base then EW.after_tt = C.T_GRASS end
+    EW.dest_speed = (rules and rules.man_speed_grass) or refuel
+  elseif kind == "road" then
+    if tt ~= C.T_BUILDING and tt ~= C.T_HALFBUILD and tt ~= C.T_BOAT
+       and tt ~= C.T_DEEPSEA and not pill and not base then
+      EW.after_tt = C.T_ROAD
+    end
+    if tt ~= C.T_RIVER then
+      EW.dest_speed = (rules and rules.man_speed_road) or refuel
+    end
+  elseif kind == "wall" then
+    if tt ~= C.T_BUILDING and tt ~= C.T_RIVER and tt ~= C.T_BOAT
+       and tt ~= C.T_DEEPSEA and not pill and not base then
+      EW.after_tt = C.T_BUILDING
+    end
+  elseif kind == "boat" then
+    if tt == C.T_RIVER then EW.after_tt = C.T_BOAT end
+  elseif kind == "mine" then
+    if type(cpf_lgm_man_speed) == "function" then
+      EW.dest_speed = cpf_lgm_man_speed(dest_mx, dest_my) or refuel
+    end
+  elseif kind == "pill" then
+    if not pill and not base and tt ~= C.T_BUILDING and tt ~= C.T_HALFBUILD
+       and tt ~= C.T_RIVER and tt ~= C.T_BOAT and tt ~= C.T_DEEPSEA then
+      EW.after_pill = true
+    end
+  elseif kind == "repair" then
+    if pill then EW.after_pill = true end
+  end
+  return nw, home_x, home_y, dwell
+end
+
+-- Where he is on errand tick t, or nil when he is in the tank. His walk
+-- home is made the first time a tick after the stand is asked, so a shell
+-- that ends sooner runs no c-sim. Its tank is where the tank will be: its
+-- nav path (M.our_track) when it has one ("track"), else where it stands
+-- now ("still").
+function EW.man_at(t)
+  local nw, dwell = EW.nw, EW.dwell
+  if not EW.made and nw >= 1 and t > nw + dwell then
+    EW.made = true
+    local info = EW.info
+    local hn, trk = M.our_track(EW.world, info)
+    EW.how = (hn > 0) and "track" or "still"
+    -- The last tick a test asks about is N + 1 (an end of life).
+    EW.ret_n, EW.home_k = walk_home(WALK[nw * 2 - 1], WALK[nw * 2], nw + dwell,
+                                    math.max(0, EW.N + 1 - nw - dwell),
+                                    EW.dmx, EW.dmy, hn, trk, info.tankx,
+                                    info.tanky, info.inboat, EW.refuel,
+                                    EW.dest_speed)
+  end
+  return man_at_ew(nw, dwell, t, EW.home_x, EW.home_y, EW.ret_n, EW.home_k)
+end
+
+-- The terrain a shell meets on (mx, my) at errand tick t, given tt there
+-- now. The target square is as the job left it from his arrival tick on.
+-- A job not known: the forest he farms is grass once his stand ends.
+function EW.dest_tt(t, mx, my, tt)
+  local nw = EW.nw
+  if mx ~= EW.dmx or my ~= EW.dmy or nw < 1 then return tt end
+  if EW.legacy then
+    if tt == C.T_FOREST and t > nw + EW.dwell then return C.T_GRASS end
+    return tt
+  end
+  if EW.after_tt and t >= nw then return EW.after_tt end
+  return tt
+end
+
+-- A live pill on (mx, my) at errand tick t that the job made (a new pill,
+-- or a repaired one).
+function EW.dest_pill(t, mx, my)
+  return EW.after_pill and mx == EW.dmx and my == EW.dmy
+         and EW.nw >= 1 and t >= EW.nw
+end
+
+-- man_at_cd's shape for EW.man_at.
+local function ew_man_at_cd(_, _, t) return EW.man_at(t) end
+
+-- lgmBlastCatches's "solid" for a blast at world (ex, ey) on tick t, when
+-- the job made the target square solid (a building or a live pill). nil:
+-- ask the square as it is now.
+function EW.dest_solid(t, ex, ey)
+  local mx = bit.rshift(math.floor(ex), 8)
+  local my = bit.rshift(math.floor(ey), 8)
+  if mx ~= EW.dmx or my ~= EW.dmy or EW.nw < 1 or t < EW.nw then return nil end
+  if EW.after_pill or EW.after_tt == C.T_BUILDING then return true end
+  return nil
 end
 
 -- lgmBlastCatches's "solid" square: a building, a half building, a live pill
@@ -970,10 +1213,12 @@ end
 -- square. That is the square rule whatever the hit leaves there, the shot
 -- that kills the pill or turns the wall to rubble included (lgm.c
 -- lgmBlastCatches, squareHit).
-local function blast_catches(world, lx, ly, ex, ey, kill2, pill_hit)
+-- solid: true = the square rule whatever the square is now (the job made
+-- it solid, EW.dest_solid); nil = ask the square.
+local function blast_catches(world, lx, ly, ex, ey, kill2, pill_hit, solid)
   local emx = bit.rshift(math.floor(ex), 8)
   local emy = bit.rshift(math.floor(ey), 8)
-  if pill_hit or blast_square_solid(world, emx, emy) then
+  if pill_hit or solid or blast_square_solid(world, emx, emy) then
     return bit.rshift(math.floor(lx), 8) == emx
        and bit.rshift(math.floor(ly), 8) == emy
   end
@@ -1163,7 +1408,10 @@ local function shell_path_near(ob, px, py, moves, near)
   return ex * ex + ey * ey <= near * near
 end
 
-function M.lgm_certain_death(world, info, dest_mx, dest_my)
+-- job (C.BUILDER_CERTAIN_DEATH_ENGINE_WALK): the job he goes to do, a
+-- JOB_KIND name ("farm", "road", "wall", "boat", "mine", "pill", "repair",
+-- "rebuild", "topup"). nil: not known (see JOB_KIND).
+function M.lgm_certain_death(world, info, dest_mx, dest_my, job)
   local objs = info.objects
   if not objs then return nil end
   local any = false
@@ -1185,52 +1433,23 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my)
   -- C.BUILDER_CERTAIN_DEATH_ENGINE_WALK: the engine's walk (see the knob).
   local ew = C.BUILDER_CERTAIN_DEATH_ENGINE_WALK
              and type(cpf_lgm_walk_path_wu) == "function"
-  if type(cpf_lgm_walk_path_wu) == "function" then
+  local dwell = C.LGM_BUILD_TIME or 20
+  if ew then
+    -- The walk out, the stand, the job and the walk home: EW.begin.
+    nw, home_x, home_y, dwell = EW.begin(world, info, dest_mx, dest_my, N, job)
+  elseif type(cpf_lgm_walk_path_wu) == "function" then
     home_x, home_y = M.lgm_start_pos(info, dest_mx, dest_my)
-    -- lgmMoveAway walks the blessed square at the refuel base speed only
-    -- when its own man speed is 0. Else he walks it at its own speed (a
-    -- forest to farm: 8). The walk sim always gives the blessed square 16,
-    -- so it is blessed here only when he cannot walk it.
-    local bx, by = dest_mx, dest_my
-    if ew and type(cpf_lgm_man_speed) == "function" then
-      local sp = cpf_lgm_man_speed(dest_mx, dest_my)
-      if sp and sp > 0 then bx, by = 0, 0 end
-    end
-    nw = cpf_lgm_walk_path_wu(home_x, home_y, dest_mx, dest_my, bx, by,
+    nw = cpf_lgm_walk_path_wu(home_x, home_y, dest_mx, dest_my, dest_mx, dest_my,
                               N, C.BUILDER_POOL_LGM_STUCK_TICKS or 150, WALK)
   else
     nw = cpf_lgm_walk_path(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
                            dest_mx, dest_my, dest_mx, dest_my,
                            N, C.BUILDER_POOL_LGM_STUCK_TICKS or 150, WALK)
   end
-  local dwell = C.LGM_BUILD_TIME or 20
   local rewind_max = math.max(1, math.floor(C.BUILDER_CERTAIN_DEATH_REWIND_MAX or 1))
-  -- The engine's stand and walk home. lgmMoveAway gives every job the same
-  -- stand: rules.lgm_build_ticks. The walk home goes to where the tank will
-  -- be: its nav path (M.our_track) when it has one ("track"), else where it
-  -- stands now ("still"). It is made the first time a test asks for a tick
-  -- after the stand, so a shell that ends sooner runs no c-sim.
-  local man_at = man_at_cd
-  local ret_n, home_k, home_how = 0, nil, nil
-  if ew then
-    local rules = info.rules
-    dwell = (rules and rules.lgm_build_ticks) or dwell
-    local refuel = (rules and rules.man_speed_refuel_base) or C.MAN_SPEED_BLESSED or 16
-    local made = false
-    man_at = function(nw_, dwell_, t, hx, hy)
-      if not made and nw_ >= 1 and t > nw_ + dwell_ then
-        made = true
-        local hn, trk = M.our_track(world, info)
-        home_how = (hn > 0) and "track" or "still"
-        -- The last tick a test asks about is N + 1 (an end of life).
-        ret_n, home_k = walk_home(WALK[nw_ * 2 - 1], WALK[nw_ * 2], nw_ + dwell_,
-                                  math.max(0, N + 1 - nw_ - dwell_),
-                                  dest_mx, dest_my, hn, trk, info.tankx,
-                                  info.tanky, info.inboat, refuel)
-      end
-      return man_at_ew(nw_, dwell_, t, hx, hy, ret_n, home_k)
-    end
-  end
+  -- The engine's stand and walk home (EW.man_at): every job stands
+  -- rules.lgm_build_ticks, and he walks home at where the tank will be.
+  local man_at = ew and ew_man_at_cd or man_at_cd
 
   -- C.LGM_SHELL_HULL_TRACK: our tank moves on its nav path, when a shell
   -- not ours flies near it. trk_n = 0 keeps it where it is.
@@ -1278,11 +1497,13 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my)
           local lx, ly = man_at(nw, dwell, t - r, home_x, home_y)
           if lx and blast_catches(world, lx, ly, ex, ey, KILL2,
                                   how == "pill" or how == "wall"
-                                  or how == "terrain") then
+                                  or how == "terrain",
+                                  ew and EW.dest_solid(t, ex, ey)) then
             local h = { t = t, sx = ex, sy = ey, lx = lx, ly = ly, src = src,
                      how = how, solid = (how == "wall" or how == "pill"
                                          or how == "base" or how == "terrain"),
-                     walk_n = nw, home = home_how,
+                     walk_n = nw, home = ew and EW.how or nil,
+                     job = ew and EW.job or nil,
                      rewind = (r_lo == r_hi) and tostring(r)
                               or string.format("%d of %d..%d", r, r_lo, r_hi) }
             if trk_n > 0 then
@@ -1321,6 +1542,10 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my)
               break
             end
           end
+        end
+        -- With the engine walk: the pill his job puts down or repairs.
+        if not hit and ew and EW.dest_pill(t, smx, smy) then
+          hit, how = true, "pill"
         end
         if hit then
           local h = test(t, cx, cy, how)
@@ -1364,18 +1589,16 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my)
         end
         if not on_base then
           local tt = U.ttype(smx, smy)
+          -- With the engine walk: the target square as his job leaves it
+          -- (EW.dest_tt; a farmed forest is grass, and a shell flies over).
+          if ew then tt = EW.dest_tt(t, smx, smy, tt) end
           if tt == C.T_BUILDING or tt == C.T_HALFBUILD then
             local h = test(t, cx, cy, "wall")
             if h then return h end
             ended = true
             break
           end
-          -- With the engine walk: the forest he farms is grass once his
-          -- stand ends (lgmDoWork), and a shell flies over it after that.
-          local farmed = ew and tt == C.T_FOREST and smx == dest_mx
-                         and smy == dest_my and nw >= 1 and t > nw + dwell
-          if (tt == C.T_FOREST or tt == C.T_BOAT) and C.BLAST_TERRAIN_SQUARE_HIT
-             and not farmed then
+          if (tt == C.T_FOREST or tt == C.T_BOAT) and C.BLAST_TERRAIN_SQUARE_HIT then
             local h = test(t, cx, cy, "terrain")
             if h then return h end
             ended = true
@@ -1406,10 +1629,11 @@ end
 -- lands, which ending it is, and the rewind that kills (rewind=3 of 1..13).
 function M.log_certain_death(now, site, mx, my, hit)
   print2(string.format(
-    "BUILDER_CERTAIN_DEATH t=%d site=%s dest=(%d,%d) shell_will_hit (shell from %s at +%dt, %s, rewind=%s)%s",
+    "BUILDER_CERTAIN_DEATH t=%d site=%s dest=(%d,%d) shell_will_hit (shell from %s at +%dt, %s, rewind=%s)%s%s",
     now or 0, tostring(site), mx or -1, my or -1, tostring(hit.src), hit.t or -1,
     tostring(hit.how), tostring(hit.rewind),
-    hit.home and (" walk_home=" .. hit.home) or ""))
+    hit.home and (" walk_home=" .. hit.home) or "",
+    hit.job and (" job=" .. hit.job) or ""))
 end
 
 -- -------------------------------------------------------------------------

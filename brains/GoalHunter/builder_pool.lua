@@ -3125,13 +3125,13 @@ function M.update(state, world, info, now)
         local cd = C.BUILDER_SEND_CERTAIN_DEATH_ONLY or row.quick
         local hit
         if cd then
-          hit = danger.lgm_certain_death(world, info, row.mx, row.my)
+          hit = danger.lgm_certain_death(world, info, row.mx, row.my, row.type)
           if hit then
             danger.log_certain_death(now, "pool:" .. tostring(row.type),
                                      row.mx, row.my, hit)
           end
         else
-          hit = danger.lgm_shell_gate(world, info, row.mx, row.my)
+          hit = danger.lgm_shell_gate(world, info, row.mx, row.my, row.type)
         end
         if hit then
           row.shell_hit = hit

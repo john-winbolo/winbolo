@@ -1506,7 +1506,7 @@ end
 -- call this one function. Fills qr.death / qr.tank / qr.fire / qr.window.
 -- dry: commit no swerve side. Returns "send" or the wait result.
 function M.send_checks(state, world, info, now, goal, k, p, qr, dry)
-  local hit = danger.lgm_certain_death(world, info, p.mx, p.my)
+  local hit = danger.lgm_certain_death(world, info, p.mx, p.my, "repair")
   if hit then
     qr.death = hit
     return "wait:death"
