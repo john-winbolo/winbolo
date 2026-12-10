@@ -4498,6 +4498,26 @@ local function blocked_line_replan(state, goal, pmx, pmy, now)
   return false, bucket, tries
 end
 M._reset_to_plan_position = reset_to_plan_position   -- unit tests
+
+-- PT2_FAST_SETUP_BODY_FIT: fast setup found the standoff out of the
+-- tank's reach (fast_setup.lua plan_from_world sets goal._fs_body_fit).
+-- The old path would drive at it for ever, so ban this angle and plan the
+-- take again, as for a blocked line. Returns true when it did.
+local function fs_body_fit_replan(state, goal, pmx, pmy, now)
+  local bf = goal._fs_body_fit
+  if not bf then return false end
+  goal._fs_body_fit = nil
+  goal._fs = nil
+  local sofx, sofy = goal.standoff_fx or -1, goal.standoff_fy or -1
+  local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+  print2(string.format("PT2_FAST_SETUP_BODY_FIT_REPLAN t=%d stage=%s pill=(%d,%d) so=(%.2f,%.2f) solid=(%s,%s) ban=%s replans=%d -> %s",
+    now, tostring(bf.stage), pmx, pmy, sofx, sofy, tostring(bf.mx), tostring(bf.my),
+    tostring(bucket), tries, abandon and "give up" or "plan again"))
+  if abandon then
+    clear_attack_goal(state, "fast setup: standoff out of the tank's reach")
+  end
+  return true
+end
 M._blocked_line_replan    = blocked_line_replan      -- unit tests
 
 -- Blitz GO gate origin, world units (C.BLITZ_GO_GATE_FROM_STANDOFF, fix C,
@@ -10305,6 +10325,7 @@ local function update_attack_substate_body(goal, state, world, info)
         if C.PT2_FAST_SETUP and goal._is_ppt and goal._pt2 then
           require("fast_setup").approach_for_goal(state, goal, info, world, now,
                                                   shot_path_obstacle_count)
+          if fs_body_fit_replan(state, goal, pmx, pmy, now) then return end
         end
       end
       -- C.APPROACH_SKIP_RUNUP_ON_LANE (approach_skip.lua): the tank already
@@ -11668,6 +11689,7 @@ local function update_attack_substate_body(goal, state, world, info)
         if C.PT2_FAST_SETUP then
           goal._fs = require("fast_setup").plan_for_goal(state, goal, info, world, now,
                                                          shot_path_obstacle_count)
+          if fs_body_fit_replan(state, goal, pmx, pmy, now) then return end
         end
         print(TAG .. " ATTACK: shielded aimed, moving into firing range")
       else

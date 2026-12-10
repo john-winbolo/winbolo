@@ -1,8 +1,9 @@
--- take_blocked_standoff_off -- take_blocked_standoff with
--- PT2_FAST_SETUP_BLOCKED_REPLAN=false: the stall.
+-- take_blocked_standoff_off -- take_blocked_standoff with both knobs off
+-- (PT2_FAST_SETUP_BODY_FIT=false, PT2_FAST_SETUP_BLOCKED_REPLAN=false): the
+-- stall.
 --
 -- The twin of take_blocked_standoff (same map, layout and pins). Only the
--- knob, the WANT and the GATE print2 lines differ.
+-- knobs, the WANT and the GATE print2 lines differ.
 --
 -- THE BUG (problem 1 of Andrew's "fix all 3 problems", 2026-12-10). In game
 -- g066 (helm100d) bot1 t=42253 pill take v2 chose the standoff
@@ -16,10 +17,15 @@
 -- then the target shot the tank from 40 to 10 armour (take_no_fetch run r1,
 -- 2026-12-10, the same layout as this one).
 --
--- THE FIX: C.PT2_FAST_SETUP_BLOCKED_REPLAN (fast_setup.lua, attack.lua).
--- A run that stops off its standoff (err_wu > the run's 12 wu stop
--- tolerance) with a shot that misses counts as a blocked line: the angle
--- is banned and the take plans again (PT2_FAST_SETUP_BLOCKED).
+-- THE FIX, two knobs (fast_setup.lua, attack.lua):
+-- C.PT2_FAST_SETUP_BODY_FIT (28788aac1's follow-up): the plan checks that
+-- the tank's body fits at the standoff with the engine's own test (tank.c
+-- tankNudgeBuildings: a circle of the tank_hit_radius rule, 112 wu, against
+-- each solid square). It does not here, so the angle is banned and the take
+-- plans again before the drive (PT2_FAST_SETUP_BODY_FIT_REPLAN).
+-- C.PT2_FAST_SETUP_BLOCKED_REPLAN (28788aac1), the backup: a run that stops
+-- off its standoff (err_wu > the run's 12 wu stop tolerance) with a shot
+-- that misses counts as a blocked line (PT2_FAST_SETUP_BLOCKED).
 --
 -- THE CASE: take_no_fetch's layout (g066 bot1 t=42247, offsets from the
 -- target) with the cover pill at its g066 offset T + (4, 6) instead of
@@ -37,9 +43,16 @@
 -- field and units at t=42247 a fresh brain never chose to take #10 (its
 -- cost was 232 there against 72 in g066, which had its history).
 --
--- PASS (this arena, HELM): T captured by our tank within the round, and the
--- brain printed PT2_FAST_SETUP_BLOCKED (the replan).
--- PASS (take_blocked_standoff_off, cfg=PT2_FAST_SETUP_BLOCKED_REPLAN=false):
+-- PASS (take_blocked_standoff, HELM): T hit and captured by our tank within the
+-- round; the plan log shows a body_fit refusal (PT2_FAST_SETUP_PLAN ...
+-- -> OLD:body_fit) and PT2_FAST_SETUP_BODY_FIT_REPLAN; no blocked stop: no
+-- PT2_FAST_SETUP_BLOCKED t=... line and no PT2_FAST_SETUP_STOP off F by
+-- more than the run's 12 wu stop tolerance that went the old way. (A stop
+-- past F with the shot clear, "err_wu=27 rem=-24 -> shoot_pill", is a
+-- good stop and passes.)
+-- PASS (take_body_fit_only, cfg=PT2_FAST_SETUP_BLOCKED_REPLAN=false): the
+-- same as this arena: the body check alone fixes it.
+-- PASS (take_blocked_standoff_off, both knobs false, this arena):
 -- T not captured within the round, the brain printed the stall line
 -- PT2_FAST_SETUP_STOP ... -> OLD:miss and no PT2_FAST_SETUP_BLOCKED.
 --
@@ -47,10 +60,10 @@
 --
 -- GATE: ticks=12000 bots=0 ai=yesfull gametype=open
 -- GATE: print2=PT2_FAST_SETUP_STOP.*OLD:miss
--- GATE: print2_not=PT2_FAST_SETUP_BLOCKED\st=
+-- GATE: print2_not=PT2_FAST_SETUP_BLOCKED\st=,PT2_FAST_SETUP_BODY_FIT_REPLAN\st=
 
 TBS_WANT = "stall"
-TBS_TOKENS = "cfg=PT2_FAST_SETUP_BLOCKED_REPLAN=false"
+TBS_TOKENS = "cfg=PT2_FAST_SETUP_BODY_FIT=false;cfg=PT2_FAST_SETUP_BLOCKED_REPLAN=false"
 
 local FOE_BRAIN = "../tests/brains/idle.lua"
 local P0, FOE = 0, 2
@@ -96,6 +109,11 @@ function on_pill_picked_up(g, n, p, scripted)
     g.tick(), n, OURS[n] or (n == T and "T" or (n == K and "K" or "?")), p,
     tostring(t and t.mx), tostring(t and t.my), tostring(A.cap ~= nil)))
   if OURS[n] and not A.cap then A.picks[#A.picks + 1] = { n = n, tick = g.tick(), what = OURS[n] } end
+end
+
+function on_tank_killed(g, victim, killer, cause, scripted)
+  if victim ~= P0 then return end
+  g.log(string.format("TBS p0 killed tick %d by %s cause %s", g.tick(), tostring(killer), tostring(cause)))
 end
 
 function on_pill_placed(g, n, p, armour, scripted)
@@ -200,6 +218,7 @@ VERDICT_CHECK = function(g)
     A.hit and tostring(A.hit - A.start) or "-", #A.picks)
   g.log("TBS_RESULT " .. want .. " " .. s)
   if want == "take" then
+    if not A.hit then return false, "T never hit (the tank did not fire); " .. s end
     if not A.cap then return false, "T not captured; " .. s end
     return true, s
   else
