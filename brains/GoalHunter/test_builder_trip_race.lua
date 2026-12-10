@@ -20,6 +20,13 @@
 --  10. knob off: the old d_min / d_eff formula.
 --  11. g066 (debug session 20261210_051927_4_helm100d_g066) bot1 t=42891:
 --      the top-up of our pill #13 with p2 and p3 by it.
+--  12. C.BUILDER_TRIP_RACE_FAST: knobs; the skip is exact (a skipped enemy
+--      has 0 danger in the full race); the same results as the full race
+--      on the cases above; the drive cache (no A* inside 50 ticks for the
+--      same key, a new A* at +50, a new key = a new A*).
+--
+-- Sections 1..11 run with the knob as set: "slow" as the first argument
+-- runs them with BUILDER_TRIP_RACE_FAST off (the race as before).
 --
 -- The C bindings are stubbed in Lua: get_terrain (a grid), cpf_cost_to /
 -- cpf_trace_last_search (an 8-way Dijkstra over squares a tank can drive,
@@ -27,7 +34,7 @@
 -- the line); steering.shot_path_clear itself is the real one.
 --
 -- Run from this directory with the LuaJIT built beside the game:
---   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_trip_race.lua
+--   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_trip_race.lua [slow]
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
@@ -65,6 +72,9 @@ local C       = require("constants")
 local builder = require("builder")
 local BKO     = require("builder_keepout")
 local R       = BKO._race
+if arg and arg[1] == "slow" then C.BUILDER_TRIP_RACE_FAST = false end
+local FAST = C.BUILDER_TRIP_RACE_FAST
+print(FAST and "(BUILDER_TRIP_RACE_FAST on)" or "(BUILDER_TRIP_RACE_FAST off)")
 
 local function passable(x, y)
   if x < 0 or x > 255 or y < 0 or y > 255 then return false end
@@ -251,7 +261,8 @@ do
   check("refused (0.62 > 0.50)", r and r.refuse == true)
   check("deny true", BKO.deny(st, tinfo(), NOW, "farm", 110, 128) == true)
   check("log line",
-        logged("^BUILDER_TRIP_RACE t=%d+ job=farm dest=%(110,128%) danger=0.62 %(13/21%) max=0.50 enemy=p1 push=0.0 shells=0 us=%d+ %-> refuse$"),
+        logged("^BUILDER_TRIP_RACE t=%d+ job=farm dest=%(110,128%) danger=0.62 %(13/21%) max=0.50 enemy=p1 push=0.0 shells=0"
+               .. (FAST and " skip=0 reuse=%d astar=%d" or "") .. " us=%d+ %-> refuse$"),
         LOG[1])
 end
 
@@ -442,7 +453,11 @@ do
   check("another target: 2 more", ASTAR_CALLS == 4, ASTAR_CALLS)
   st.tick = st.tick + 1
   BKO.trip(st, inf, 110, 128)
-  check("next tick: 2 more", ASTAR_CALLS == 6, ASTAR_CALLS)
+  if FAST then
+    check("next tick: none more (drive cache)", ASTAR_CALLS == 4, ASTAR_CALLS)
+  else
+    check("next tick: 2 more", ASTAR_CALLS == 6, ASTAR_CALLS)
+  end
   -- Cost of one decision with these Lua stubs (the C A* is faster).
   local t0 = os.clock()
   for i = 1, 50 do st.tick = st.tick + 1; BKO.trip(st, inf, 110, 128) end
@@ -551,6 +566,199 @@ do
   end
   check("g066: still refused (11/21 = 0.52 with push 0.5; 12/21 without)",
         r and r.refuse and r.nd == 11 and r.nt == 21 and r0 and r0.nd == 12)
+  clear_map()
+end
+
+-- ── 12. BUILDER_TRIP_RACE_FAST ───────────────────────────────────────────
+print("12. BUILDER_TRIP_RACE_FAST")
+do
+  local fast0 = C.BUILDER_TRIP_RACE_FAST
+  check("FAST: knob on in the file, off in KEEL and MAST",
+        C.PRESETS.keel.BUILDER_TRIP_RACE_FAST == false
+        and C.PRESETS.mast.BUILDER_TRIP_RACE_FAST == false)
+  check("CACHE_TICKS 50 (1 s)", C.BUILDER_TRIP_RACE_CACHE_TICKS == 50)
+  local PR = require("pool_render")
+  local have = {}
+  for _, nm in ipairs(PR.C_NAMES) do have[nm] = true end
+  check("C_NAMES has FAST + CACHE_TICKS",
+        have.BUILDER_TRIP_RACE_FAST and have.BUILDER_TRIP_RACE_CACHE_TICKS)
+  check("v_max = 16 (road, top of MAP_SPEED)", R.vmax() == 16, R.vmax())
+
+  -- One race on a fresh state (no cache): { nd, nt, refuse, pn, push, skip }.
+  local function run(fast, enemies, pills, info, mx, my)
+    local was = C.BUILDER_TRIP_RACE_FAST
+    C.BUILDER_TRIP_RACE_FAST = fast
+    local st = tstate(enemies, pills)
+    local r = BKO.trip(st, info or tinfo(), mx, my)
+    C.BUILDER_TRIP_RACE_FAST = was
+    return r
+  end
+  local function same(a, b)
+    if not a or not b then return a == b end
+    return a.nd == b.nd and a.nt == b.nt and a.refuse == b.refuse
+           and a.e.pn == b.e.pn and a.push == b.push and a.shells == b.shells
+  end
+
+  -- Skip exactness: every enemy square in a 60 x 60 box round the target,
+  -- open grass and with the long wall; each one the skip drops has 0
+  -- danger in the full race.
+  for _, walls in ipairs({ false, true }) do
+    clear_map()
+    if walls then for x = 85, 125 do GRID[131 * 256 + x] = C.T_BUILDING end end
+    local info = tinfo()
+    local tiles = R.timeline(info, info.tankx / 256, info.tanky / 256, 110, 128)
+    local T = tiles[#tiles][3]
+    local n_skip, n_bad, n_kept = 0, 0, 0
+    for ey = 98, 158, 3 do
+      for ex = 80, 140, 3 do
+        local wx, wy = ex + 0.5, ey + 0.5
+        if R.far(wx, wy, tiles, C.BUILDER_TRIP_GUN_TILES, R.vmax()) then
+          n_skip = n_skip + 1
+          local r = run(false, { { 1, ex, ey } }, nil, info, 110, 128)
+          if not r or r.nd ~= 0 then n_bad = n_bad + 1 end
+        else
+          n_kept = n_kept + 1
+        end
+      end
+    end
+    check(string.format("skip exact (%s): %d skipped, all 0 danger in the full race (%d kept)",
+          walls and "wall" or "open", n_skip, n_kept), n_skip > 0 and n_bad == 0, n_bad)
+    -- The brief's bound (nearest tile - gun > v_max x T) never skips one
+    -- that race.far keeps.
+    local loose = 0
+    for ey = 98, 158, 3 do
+      for ex = 80, 140, 3 do
+        local wx, wy, dmin = ex + 0.5, ey + 0.5, math.huge
+        for k = 1, #tiles do
+          local dx, dy = tiles[k][1] + 0.5 - wx, tiles[k][2] + 0.5 - wy
+          dmin = math.min(dmin, math.sqrt(dx * dx + dy * dy))
+        end
+        if dmin - C.BUILDER_TRIP_GUN_TILES > R.vmax() * T / 256
+           and not R.far(wx, wy, tiles, C.BUILDER_TRIP_GUN_TILES, R.vmax()) then
+          loose = loose + 1
+        end
+      end
+    end
+    check("per-tile bound skips at least what the T bound skips", loose == 0, loose)
+  end
+  clear_map()
+
+  -- Same verdicts, FAST on (skip + cap, fresh state) vs off, on the cases.
+  local cases = {
+    { "2 far",        {}, { { 1, 110, 160 } } },
+    { "3 open",       {}, { { 1, 110, 136 } } },
+    { "4 long wall",  { { 85, 125 } }, { { 1, 110, 136 } } },
+    { "4 short wall", { { 106, 114 } }, { { 1, 110, 136 } } },
+    { "8 two enemies", {}, { { 2, 110, 160 }, { 1, 110, 136 } } },
+    { "flip 10 below", {}, { { 1, 110, 138 } } },
+  }
+  for _, cs in ipairs(cases) do
+    clear_map()
+    for _, w in ipairs(cs[2]) do for x = w[1], w[2] do GRID[131 * 256 + x] = C.T_BUILDING end end
+    local a = run(false, cs[3], nil, nil, 110, 128)
+    local b = run(true, cs[3], nil, nil, 110, 128)
+    check("same result FAST on / off: " .. cs[1], same(a, b),
+          a and b and string.format("%d/%d vs %d/%d", a.nd, a.nt, b.nd, b.nt))
+  end
+  do  -- 7: four pill shells push the enemy
+    clear_map()
+    local objs = {}
+    for i = 1, 4 do objs[i] = shell(110.5, 131.5 + i * 0.5, DIR_S, 2) end
+    local pills = { { 3, 110, 131, "friendly", 8 } }
+    local a = run(false, { { 1, 110, 138 } }, pills, tinfo(objs), 110, 128)
+    local b = run(true, { { 1, 110, 138 } }, pills, tinfo(objs), 110, 128)
+    check("same result FAST on / off: 7 push 2", same(a, b) and a.push == 2)
+  end
+  do  -- 4b: closed target, the cap keeps the end beside it
+    clear_map()
+    local real = _G.cpf_cost_to
+    _G.cpf_cost_to = function(sx, sy, dx, dy, ...)
+      if dx == 110 and dy == 128 then return 1e30 end
+      return real(sx, sy, dx, dy, ...)
+    end
+    local a = run(false, { { 1, 110, 136 } }, nil, nil, 110, 128)
+    local b = run(true, { { 1, 110, 136 } }, nil, nil, 110, 128)
+    _G.cpf_cost_to = real
+    check("same result FAST on / off: 4b closed target", same(a, b),
+          a and b and string.format("%d vs %d", a.nd, b.nd))
+  end
+  do  -- the cap: the traced drive stops at the first node at or after T
+    clear_map()
+    local full = R.enemy_drive(110.5, 160.5, 110, 128)
+    local capd = R.enemy_drive(110.5, 160.5, 110, 128, 100)
+    local ok = capd[#capd][3] >= 100 and #capd < #full
+    for t = 0, 100, 5 do
+      local ax, ay = R.drive_at(full, t)
+      local bx, by = R.drive_at(capd, t)
+      if not (near(ax, bx) and near(ay, by)) then ok = false end
+    end
+    check("cap: drive stops past T, same places up to T", ok, #capd .. "/" .. #full)
+  end
+
+  -- The drive cache.
+  C.BUILDER_TRIP_RACE_FAST = true
+  clear_map(); LOG = {}
+  local st = tstate({ { 1, 110, 136 } })
+  local inf = tinfo()
+  local t0 = st.tick
+  ASTAR_CALLS = 0
+  local r1 = BKO.trip(st, inf, 110, 128)
+  check("cache: first call, 1 A*", ASTAR_CALLS == 1 and r1.astar == 1 and r1.reuse == 0, ASTAR_CALLS)
+  local n_ok = true
+  for dt = 1, 49 do
+    st.tick = t0 + dt
+    local r = BKO.trip(st, tinfo(), 110, 128)
+    if ASTAR_CALLS ~= 1 or r.reuse ~= 1 or r.nd ~= r1.nd then n_ok = false end
+  end
+  check("cache: no A* for ticks +1..+49, same danger", n_ok, ASTAR_CALLS)
+  -- The enemy moves inside the window: the cached drive stays (1 s rule).
+  st.perc.enemy_tanks[1].my, st.perc.enemy_tanks[1].wy = 140, 140 * 256 + 128
+  st.tick = t0 + 49
+  st._btr_memo = nil
+  BKO.trip(st, tinfo(), 110, 128)
+  check("cache: an enemy move inside 50 ticks, no A*", ASTAR_CALLS == 1, ASTAR_CALLS)
+  st.tick = t0 + 50
+  local r50 = BKO.trip(st, tinfo(), 110, 128)
+  check("cache: new A* at +50 (sees the move)", ASTAR_CALLS == 2 and r50.nd < r1.nd,
+        ASTAR_CALLS .. " nd " .. tostring(r50 and r50.nd))
+  st.tick = t0 + 51
+  BKO.trip(st, tinfo(), 108, 128)
+  check("cache: another target, new A*", ASTAR_CALLS == 3, ASTAR_CALLS)
+  local moved = tinfo(); moved.tankx = (TMX - 1) * 256 + 128
+  BKO.trip(st, moved, 110, 128)
+  check("cache: our tank on another square, new A*", ASTAR_CALLS == 4, ASTAR_CALLS)
+  local moved2 = tinfo(); moved2.tankx = TMX * 256 + 200
+  st.tick = t0 + 52
+  BKO.trip(st, moved2, 110, 128)
+  check("cache: our tank inside the same square, no A*", ASTAR_CALLS == 4, ASTAR_CALLS)
+  -- Further from the target inside the square: a longer trip, the kept
+  -- path is traced again, no new A*.
+  local moved3 = tinfo(); moved3.tankx = TMX * 256 + 10
+  st.tick = t0 + 53
+  local rl = BKO.trip(st, moved3, 110, 128)
+  check("cache: longer trip in the same square, no A*, same danger as full",
+        ASTAR_CALLS == 4 and rl.nd == run(false, { { 1, 110, 140 } }, nil, moved3, 110, 128).nd,
+        ASTAR_CALLS)
+  -- A skipped enemy: no A*, counted in skip.
+  local sf = tstate({ { 1, 110, 170 } })
+  ASTAR_CALLS = 0
+  local rs = BKO.trip(sf, tinfo(), 110, 128)
+  check("skip: far enemy, no A*, skip=1, danger 0",
+        ASTAR_CALLS == 0 and rs.skip == 1 and rs.nd == 0, ASTAR_CALLS)
+  -- Log line carries the counts.
+  _G.BRAIN_DEBUG_MODE = true; LOG = {}
+  BKO.deny(tstate({ { 1, 110, 170 } }), tinfo(), NOW, "farm", 110, 128)
+  _G.BRAIN_DEBUG_MODE = nil
+  check("log: skip=1 reuse=0 astar=0", logged(" skip=1 reuse=0 astar=0 us=%d+ %-> ok$"), LOG[1])
+  -- Knob off: an A* every tick, no counts in the result.
+  C.BUILDER_TRIP_RACE_FAST = false
+  local so = tstate({ { 1, 110, 136 } })
+  ASTAR_CALLS = 0
+  local ro
+  for dt = 0, 2 do so.tick = so.tick + 1; ro = BKO.trip(so, tinfo(), 110, 128) end
+  check("knob off: one A* per tick, no skip / reuse fields",
+        ASTAR_CALLS == 3 and ro.skip == nil and ro.reuse == nil, ASTAR_CALLS)
+  C.BUILDER_TRIP_RACE_FAST = fast0
   clear_map()
 end
 

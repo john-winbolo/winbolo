@@ -437,10 +437,12 @@ end
 -- ends on the target's neighbour toward the enemy (diagonal first, then
 -- the two straight ones), so at most 4 A* per enemy.
 local function sgn(v) return v > 0 and 1 or (v < 0 and -1 or 0) end
-function race.enemy_drive(ex, ey, mx, my)
-  local nodes = { { ex, ey, 0 } }
+-- race.drive_path: the A* part, the traced path { x1, y1, ... } or nil
+-- (stays put). race.drive_nodes: the drive along it, traced up to t_cap
+-- (nil = to the end).
+function race.drive_path(ex, ey, mx, my)
   local smx, smy = math.floor(ex), math.floor(ey)
-  if smx == mx and smy == my then return nodes end
+  if smx == mx and smy == my then return nil end
   local path
   if type(cpf_cost_to) == "function" then
     local sx, sy = sgn(smx - mx), sgn(smy - my)
@@ -451,13 +453,19 @@ function race.enemy_drive(ex, ey, mx, my)
                               or (gi > 2 and gx == goals[2][1] and gy == goals[2][2])
                               or tank_speed(gx, gy) <= 0)
       if not dup then
-        if gx == smx and gy == smy then return nodes end
+        if gx == smx and gy == smy then return nil end
         local cost = cpf_cost_to(smx, smy, gx, gy, 0, 0, 0, 0, C.TANK_FULL_ARMOUR or 40, nil, 1)
         if cost and cost < 1e29 then path = cpf_trace_last_search(gx, gy); break end
       end
     end
   end
+  return path
+end
+
+function race.drive_nodes(ex, ey, path, t_cap)
+  local nodes = { { ex, ey, 0 } }
   if not path or #path < 4 then return nodes end
+  local smx, smy = math.floor(ex), math.floor(ey)
   local x, y, t = ex, ey, 0
   local cmx, cmy = smx, smy
   for i = 3, #path, 2 do
@@ -469,8 +477,15 @@ function race.enemy_drive(ex, ey, mx, my)
     t = t + math.sqrt(ddx * ddx + ddy * ddy) * 256 / spd
     x, y, cmx, cmy = nx, ny, path[i], path[i + 1]
     nodes[#nodes + 1] = { x, y, t }
+    -- t_cap (BUILDER_TRIP_RACE_FAST): the trip ends by then; drive_at
+    -- never looks past the first node at or after it.
+    if t_cap and t >= t_cap then break end
   end
   return nodes
+end
+
+function race.enemy_drive(ex, ey, mx, my, t_cap)
+  return race.drive_nodes(ex, ey, race.drive_path(ex, ey, mx, my), t_cap)
 end
 
 -- The enemy's place at tick t on its drive.
@@ -572,6 +587,58 @@ function race.push(e, shells)
   return e.wx, e.wy, 0, n
 end
 
+-- C.BUILDER_TRIP_RACE_FAST (Andrew, 2026-12-10): three CPU cuts, no
+-- verdict change by design.
+--   * Skip: an enemy whose (pushed) start is, for every trip tile, more
+--     than gun range + v_max x tick away from the tile's centre cannot be
+--     in range of any tile at its tick (it drives at most v_max, the top
+--     of C.MAP_SPEED, on any square): 0 danger, no A*. Exact.
+--   * Cap: the drive is traced only up to the trip's last tick T.
+--     cpf_cost_to has a node budget only (no cost or time cut-off, one goal
+--     square), so the A* itself is not cut: that needs a C change.
+--   * Cache: each (enemy, target, our square) keeps its pushed start and
+--     A* path for C.BUILDER_TRIP_RACE_CACHE_TICKS brain ticks; the enemy's
+--     moves and new shells inside that window are not seen. A later call
+--     with a longer trip (T past the traced cap) traces the kept path
+--     again (no new A*).
+function race.vmax()
+  local v = 0
+  for _, s in pairs(C.MAP_SPEED or C.TERRAIN_SPEED or {}) do
+    if type(s) == "number" and s > v then v = s end
+  end
+  return v
+end
+
+-- true = the enemy at (px, py) (tiles) cannot reach gun range of any trip
+-- tile by that tile's tick at speed vmax (wu/tick).
+function race.far(px, py, tiles, gun, vmax)
+  for k = 1, #tiles do
+    local tl = tiles[k]
+    local dx, dy = tl[1] + 0.5 - px, tl[2] + 0.5 - py
+    if math.sqrt(dx * dx + dy * dy) - gun <= vmax * tl[3] / 256 then return false end
+  end
+  return true
+end
+
+-- The drive cache table; entries older than CACHE_TICKS are dropped once
+-- per window.
+function race.drive_cache(state, now)
+  if not state then return {} end
+  local c = state._btr_drive
+  local win = C.BUILDER_TRIP_RACE_CACHE_TICKS or 50
+  if not c or now < c._sweep or now - c._sweep >= win then
+    local old = c
+    c = { _sweep = now }
+    if old then
+      for k, v in pairs(old) do
+        if k ~= "_sweep" and now >= v.tick and now - v.tick < win then c[k] = v end
+      end
+    end
+    state._btr_drive = c
+  end
+  return c
+end
+
 -- The race for a send from our tank to (mx, my). Returns { refuse, danger,
 -- nd, nt, e, push, shells, us } for the worst enemy, or nil (no enemy).
 function race.eval(state, world, info, list, mx, my)
@@ -583,13 +650,57 @@ function race.eval(state, world, info, list, mx, my)
   local shells = race.our_shells(world, info)
   local gun = C.BUILDER_TRIP_GUN_TILES or 7
   local gun2 = gun * gun
+  local fast = C.BUILDER_TRIP_RACE_FAST
+  local T, vmax, cache, now, kbase
+  local n_skip, n_reuse, n_astar = 0, 0, 0
+  if fast then
+    T = 0
+    for k = 1, nt do if tiles[k][3] > T then T = tiles[k][3] end end
+    vmax = race.vmax()
+    now = state and state.tick or 0
+    cache = race.drive_cache(state, now)
+    kbase = (my * 256 + mx) * 65536
+            + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
+  end
   local best
   for i = 1, #list do
     local e = list[i]
-    local px, py, pushd, pn = race.push(e, shells)
-    local nodes = race.enemy_drive(px, py, mx, my)
+    local px, py, pushd, pn, nodes
+    if fast then
+      -- One entry per (enemy, target, our square) for CACHE_TICKS: the
+      -- pushed start and its drive. The danger count reruns every call.
+      local key = (tonumber(e.pn) or 0) * 4294967296 + kbase
+      local ce = cache[key]
+      if ce and now >= ce.tick and now - ce.tick < (C.BUILDER_TRIP_RACE_CACHE_TICKS or 50) then
+        n_reuse = n_reuse + 1
+      else
+        local qx, qy, qd, qn = race.push(e, shells)
+        ce = { tick = now, px = qx, py = qy, pushd = qd, pn = qn }
+        cache[key] = ce
+      end
+      px, py, pushd, pn = ce.px, ce.py, ce.pushd, ce.pn
+      if race.far(px, py, tiles, gun, vmax) then
+        n_skip = n_skip + 1
+        nodes = false
+      else
+        if ce.path == nil then
+          ce.path = race.drive_path(px, py, mx, my) or false
+          n_astar = n_astar + 1
+        end
+        if not ce.nodes or ce.t_cap < T then
+          -- A longer trip (our tank moved inside its square): trace the
+          -- kept path again, no new A*.
+          ce.nodes = race.drive_nodes(px, py, ce.path or nil, T)
+          ce.t_cap = T
+        end
+        nodes = ce.nodes
+      end
+    else
+      px, py, pushd, pn = race.push(e, shells)
+      nodes = race.enemy_drive(px, py, mx, my)
+    end
     local nd = 0
-    for k = 1, nt do
+    for k = 1, nodes and nt or 0 do
       local tl = tiles[k]
       local bx, by = tl[1] + 0.5, tl[2] + 0.5
       local ex, ey = drive_at(nodes, tl[3])
@@ -606,6 +717,7 @@ function race.eval(state, world, info, list, mx, my)
     end
   end
   if not best then return nil end
+  if fast then best.skip, best.reuse, best.astar = n_skip, n_reuse, n_astar end
   best.refuse = best.danger > (C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5)
   best.us = t0 and (_G.clock_us() - t0) or nil
   return best
@@ -626,7 +738,8 @@ local function trip_race(state, info, list, mx, my)
     local res = race.eval(state, state and state.world, info, list, mx, my)
     r = res and { trip = true, race = true, refuse = res.refuse, danger = res.danger,
                   nd = res.nd, nt = res.nt, e = res.e, push = res.push,
-                  shells = res.shells, us = res.us } or false
+                  shells = res.shells, us = res.us, skip = res.skip,
+                  reuse = res.reuse, astar = res.astar } or false
     memo[key] = r
   end
   return r or nil
@@ -674,9 +787,10 @@ function M.trip_log(state, now, job, mx, my, th, extra, key_ov)
   if not edge(state, "_btl_log", site, sub, key, now) then return end
   if th.race then
     print2(string.format(
-      "BUILDER_TRIP_RACE t=%d job=%s dest=(%d,%d) danger=%.2f (%d/%d) max=%.2f enemy=p%s push=%.1f shells=%d%s -> %s%s",
+      "BUILDER_TRIP_RACE t=%d job=%s dest=(%d,%d) danger=%.2f (%d/%d) max=%.2f enemy=p%s push=%.1f shells=%d%s%s -> %s%s",
       now or 0, site, mx, my, th.danger, th.nd, th.nt, C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5,
       tostring(th.e.pn), th.push or 0, th.shells or 0,
+      th.skip and string.format(" skip=%d reuse=%d astar=%d", th.skip, th.reuse, th.astar) or "",
       th.us and string.format(" us=%d", math.floor(th.us + 0.5)) or "",
       verdict, extra and (" " .. extra) or ""))
     return
