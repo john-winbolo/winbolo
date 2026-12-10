@@ -6745,15 +6745,15 @@ M.DEFEND_ALARM_MIN_HOLD = 250
 -- pill.  Log DEFEND_ALARM_THREAT_HOLD, threat_hold(...) on DEFEND_ALARM_ON.
 -- goals.lua M.defend_threat_hold.  KEEL / MAST: 0 (off).
 M.DEFEND_ALARM_THREAT_TILES = 10
--- STAY SPOT (Andrew 2026-12-10).  Goal + distance only: while the goal is
--- defend_pill and our tank is inside DEFEND_ARRIVE_RADIUS (euclidean) of the
--- pill, the nav target is a stay spot, not the pill square: our own square
--- when no enemy pill reaches it, else the nearest reachable square within
--- DEFEND_ARRIVE_RADIUS of the pill that no enemy pill reaches.  None: the
--- old target.  The alarm and its holds never change the nav.  Game
--- g066_defend_13_final p1 drove onto the pill square beside enemy pill #10
--- and died in its fire.  Log DEFEND_STAY.  goals.lua M.defend_stay_spot.
--- KEEL / MAST: false.
+-- STAY SPOT (Andrew 2026-12-10).  The nav target of a defend_pill goal is
+-- always a safe square inside DEFEND_ARRIVE_RADIUS (euclidean) of the pill,
+-- not the pill square: inside the radius, our own square when no enemy pill
+-- reaches it, else the nearest reachable safe square in the radius; outside
+-- the radius, the nearest reachable safe square in the radius.  None: the
+-- pill square.  The goal itself (mx/my, cost, alarm) does not change, and
+-- the alarm and its holds never change the nav.  Game g066_defend_13_final
+-- p1 drove onto the pill square beside enemy pill #10 and died in its fire.
+-- Log DEFEND_STAY.  goals.lua M.defend_stay_spot.  KEEL / MAST: false.
 M.DEFEND_STAY_SPOT = true
 -- ALARM HEAT (Andrew, Nov 18).  While we hold an alarm-mode defend_pill goal
 -- for pill D and enemy tank E is at D, heat a friendly pill with the
@@ -6771,6 +6771,14 @@ M.DEFEND_STAY_SPOT = true
 -- count as alarm hits (perception.lua, HEAT_SELF_STAMP_TICKS).
 -- KEEL / MAST: false.  The two numeric knobs need no keel / mast entry: the
 -- master is off there, so they are never read.
+-- Hysteresis for the stay spot (Andrew 2026-12-10).  Once a defend_pill
+-- goal has been inside DEFEND_ARRIVE_RADIUS of its pill, the tank may roam
+-- out to this euclidean distance with no pull-back (from=roam).  Beyond it,
+-- the nav target is again the nearest safe square inside
+-- DEFEND_ARRIVE_RADIUS (from=out).  Also the search radius for a new spot
+-- when we are hit on the current one (why=under_fire).  Unused when
+-- DEFEND_STAY_SPOT is off (KEEL / MAST).
+M.DEFEND_STAY_ROAM_RADIUS = 12
 -- ALARM LGM (Andrew, 2026-12-04).  A hostile LGM seen THIS TICK within
 -- DEFEND_ALARM_LGM_TILES of the pill satisfies condition 1 when no hostile
 -- tank is visible inside DEFEND_ALARM_ENEMY_TILES.  Real game: the enemy tank
@@ -10908,6 +10916,7 @@ M.PRESETS = {
     GPB_REFUEL_FIRST              = false,
     GPB_TWO_WITH_REFUEL           = false,
     REPOS_NO_INTERRUPT_REFUEL     = false,
+    DEFEND_STAY_ROAM_RADIUS        = 12,     -- unused: DEFEND_STAY_SPOT off
     --   2026-12-05: 0 shells dropped a reposition with the kill shell in flight.
     REPOS_DEAD_PILL_PICKUP        = false,
     --   2026-12-06: an approved reposition beat a defend alarm; lock had no travel.
@@ -12361,6 +12370,7 @@ M.PRESETS.mast = {
   PLACE_DEFENSE_NEED_RADIUS         = 8,      -- 2.2.1: sc2 counted friendly pills within 8 (STRATEGIC_PLACE_DEFENSE_RADIUS)
   PILL_WAR_NEAR_TANK                = false,  -- 2.2.1: the war zone pick ignored the distance to our tank
   PILL_WAR_SUPPORT_RADIUS           = 8,      -- 2.2.1: war zone support counted friendly pills within PILL_FIRE_RANGE 8
+  DEFEND_STAY_ROAM_RADIUS           = 12,     -- 2026-12-10: unused, DEFEND_STAY_SPOT off
   REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
   REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms

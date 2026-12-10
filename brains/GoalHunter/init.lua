@@ -6768,29 +6768,27 @@ function Brain.think(info)
             now, pmx, pmy, tostring(_al_why)))
         end
       end
-      -- C.DEFEND_STAY_SPOT (Andrew 2026-12-10): goal + distance only.  A
-      -- defend_pill goal with the tank inside DEFEND_ARRIVE_RADIUS of the
-      -- pill drives to a stay spot out of enemy pill fire, not onto the
-      -- pill square (steering.lua reads goal._stay_tick / _stay_mx/my).
-      -- The alarm and its holds never touch the nav: they only decide
-      -- whether defend_pill stays a goal (the check above).
+      -- C.DEFEND_STAY_SPOT (Andrew 2026-12-10): the nav target of a
+      -- defend_pill goal is always a safe square inside
+      -- DEFEND_ARRIVE_RADIUS of the pill (goals.defend_stay_spot), never the
+      -- pill square; none -> the pill square as before.  steering.lua reads
+      -- goal._stay_tick / _stay_mx/my.  Goal + distance only: the alarm and
+      -- its holds only decide whether defend_pill stays a goal (above).
       if goal_valid and C.DEFEND_STAY_SPOT and p then
         local g = state.goal
         local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
-        local smx, smy, swhy = goals.defend_stay_spot(state, world, info, g, p, now)
+        local smx, smy, swhy, sfrom = goals.defend_stay_spot(state, world, info, g, p, now)
         if smx then
           g._stay_mx, g._stay_my, g._stay_tick = smx, smy, now
         end
-        if swhy ~= "outside_radius" then
-          local key = string.format("%s,%s,%s", tostring(smx), tostring(smy), swhy)
-          if g._stay_log ~= key or (now - (g._stay_log_tick or -1e9)) >= 50 then
-            g._stay_log, g._stay_log_tick = key, now
-            print2(string.format(
-              "DEFEND_STAY t=%d pill#%s at=(%d,%d) spot=%s why=%s dist=%.1f",
-              now, tostring(g.target_id), tmx, tmy,
-              smx and string.format("(%d,%d)", smx, smy) or "none(old target)",
-              swhy, U.edist(tmx, tmy, p.mx, p.my)))
-          end
+        local key = string.format("%s,%s,%s,%s", tostring(smx), tostring(smy), swhy, sfrom)
+        if g._stay_log ~= key or (now - (g._stay_log_tick or -1e9)) >= 50 then
+          g._stay_log, g._stay_log_tick = key, now
+          print2(string.format(
+            "DEFEND_STAY t=%d pill#%s at=(%d,%d) spot=%s why=%s dist=%.1f from=%s",
+            now, tostring(g.target_id), tmx, tmy,
+            smx and string.format("(%d,%d)", smx, smy) or "none(pill square)",
+            swhy, U.edist(tmx, tmy, p.mx, p.my), sfrom))
         end
       end
     elseif gk == "repair_pill" then

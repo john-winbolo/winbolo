@@ -89,7 +89,11 @@ do
   local seen = {}
   for _, n in ipairs(require("pool_render").C_NAMES) do seen[n] = true end
   check("C_NAMES has DEFEND_STAY_SPOT", seen.DEFEND_STAY_SPOT)
+  check("C_NAMES has DEFEND_STAY_ROAM_RADIUS", seen.DEFEND_STAY_ROAM_RADIUS)
 end
+check("HELM DEFEND_STAY_ROAM_RADIUS = 12", C.DEFEND_STAY_ROAM_RADIUS == 12)
+check("mast/keel DEFEND_STAY_ROAM_RADIUS set",
+      C.PRESETS.mast.DEFEND_STAY_ROAM_RADIUS == 12 and C.PRESETS.keel.DEFEND_STAY_ROAM_RADIUS == 12)
 
 print("a. no enemy pill reaches our square: stay here")
 do
@@ -161,13 +165,89 @@ do
   check("  why no_spot", why and why:find("no_spot", 1, true) ~= nil, why)
 end
 
-print("e. outside DEFEND_ARRIVE_RADIUS: nil (still travelling)")
+print("e. outside DEFEND_ARRIVE_RADIUS, not reached yet: a safe square inside the radius")
 do
   local goal = { kind = "defend_pill", target_id = 13 }
   local w = world(true)
-  local mx, _, why = G.defend_stay_spot({}, w, info(140, 131), goal, w.pills[13], 100)
-  check("no spot", mx == nil, mx)
-  check("  why outside_radius", why == "outside_radius", why)
+  local mx, my, why, from = G.defend_stay_spot({}, w, info(140, 131), goal, w.pills[13], 100)
+  check("spot given", mx ~= nil, why)
+  check("  not the pill square", mx and not (mx == PMX and my == PMY))
+  check("  inside the radius", mx and U.edist(mx, my, PMX, PMY) <= C.DEFEND_ARRIVE_RADIUS,
+        mx and U.edist(mx, my, PMX, PMY))
+  check("  no enemy pill reaches it", mx and not red_reaches(mx, my))
+  check("  nearest to us: on our side of the pill", mx and mx >= PMX + 9, mx)
+  check("  from=out why=outside_radius", from == "out" and why == "outside_radius", tostring(from) .. " " .. tostring(why))
+  check("  goal not marked reached", goal._stay_reached == nil)
+end
+
+print("e2. drift to 10.05 squares before reaching: a nudge back to a safe square <= 10")
+do
+  local goal = { kind = "defend_pill", target_id = 13 }
+  local w = world(true)
+  local mx, my, why, from = G.defend_stay_spot({}, w, info(123, 141), goal, w.pills[13], 100)
+  check("spot given", mx ~= nil, why)
+  check("  inside the radius", mx and U.edist(mx, my, PMX, PMY) <= 10, mx and U.edist(mx, my, PMX, PMY))
+  check("  no enemy pill reaches it (not toward #10)", mx and not red_reaches(mx, my))
+  check("  a short nudge (<= 1.5 squares)", mx and U.edist(mx, my, 123, 141) <= 1.5,
+        mx and U.edist(mx, my, 123, 141))
+  check("  from=out", from == "out", from)
+end
+
+print("e3. hysteresis: reached, drift to 11.5 = no change; past 12.2 = back inside 10")
+do
+  local goal = { kind = "defend_pill", target_id = 13 }
+  local w = world(true)
+  -- Reach: (122,141) is 10.0 from #13 and out of #10's reach.
+  local mx, my, why, from = G.defend_stay_spot({}, w, info(122, 141), goal, w.pills[13], 100)
+  check("reached at 10.0: here_safe, from=in", why == "here_safe" and from == "in", why)
+  check("  goal marked reached", goal._stay_reached == true)
+  -- Drift to (125,142): 11.40 squares.  No pull-back: own square kept.
+  local m2, y2, why2, from2 = G.defend_stay_spot({}, w, info(125, 142), goal, w.pills[13], 110)
+  check("11.4: from=roam", from2 == "roam", from2)
+  check("  target is our own square (no pull-back)", m2 == 125 and y2 == 142, tostring(m2) .. "," .. tostring(y2))
+  -- Sticky spot case: a red pill reaches our roam square; the kept spot holds.
+  local g2 = { kind = "defend_pill", target_id = 13,
+               _stay_reached = true,
+               _stay = { mx = 122, my = 141, pmx = PMX, pmy = PMY, why = "x", lim = 10 } }
+  local w2 = world(true)
+  w2.pills[30] = { owner = "hostile", mx = 131, my = 146, health = 15 }
+  local m3, y3, _, from3 = G.defend_stay_spot({}, w2, info(125, 142), g2, w2.pills[13], 110)
+  check("11.4 in red, kept spot: no target change", m3 == 122 and y3 == 141 and from3 == "roam",
+        tostring(m3) .. "," .. tostring(y3))
+  -- Drift to (126,143): 12.65 squares.  Past ROAM: nearest safe square <= 10.
+  local m4, y4, why4, from4 = G.defend_stay_spot({}, w, info(126, 143), goal, w.pills[13], 120)
+  check("12.65: from=out", from4 == "out", from4)
+  check("  target inside 10", m4 and U.edist(m4, y4, PMX, PMY) <= 10, m4 and U.edist(m4, y4, PMX, PMY))
+  check("  target safe", m4 and not red_reaches(m4, y4))
+  check("  why outside_radius", why4 == "outside_radius", why4)
+  -- (124,143) is 12.17 squares: also past ROAM.
+  local g3 = { kind = "defend_pill", target_id = 13, _stay_reached = true }
+  local m5, y5, _, from5 = G.defend_stay_spot({}, w, info(124, 143), g3, w.pills[13], 120)
+  check("12.17: from=out, target <= 10", from5 == "out" and m5 and U.edist(m5, y5, PMX, PMY) <= 10, from5)
+end
+
+print("e4. under fire from an enemy tank at the current spot: re-pick away from it")
+do
+  local w = world(false)
+  local ET = { id = 2, mx = 124, my = 141, dist = 2 }
+  local st = { tick = 200, perc = { under_fire = true, enemy_tanks = { ET } } }
+  local goal = { kind = "defend_pill", target_id = 13, _stay_reached = true }
+  local inf = info(122, 141)
+  inf.objects = {}
+  local mx, my, why, from = G.defend_stay_spot(st, w, inf, goal, w.pills[13], 200)
+  check("new spot", mx ~= nil and not (mx == 122 and my == 141), tostring(mx) .. "," .. tostring(my))
+  check("  why=under_fire", why == "under_fire", why)
+  check("  within ROAM of the pill", mx and U.edist(mx, my, PMX, PMY) <= 12)
+  check("  out of the tank's near range (> IMD_ODDS_NEAR_TILES)",
+        mx and U.edist(mx, my, ET.mx, ET.my) > C.IMD_ODDS_NEAR_TILES, mx and U.edist(mx, my, ET.mx, ET.my))
+  check("  not closer to the tank than we are", mx and U.edist(mx, my, ET.mx, ET.my) >= 2)
+  -- Held while we travel (still under fire, not on it), no re-pick churn.
+  local m2, y2, why2 = G.defend_stay_spot(st, w, info(122, 140), goal, w.pills[13], 201)
+  check("  held on the way", m2 == mx and y2 == my and why2 == "under_fire", why2)
+  -- Not under fire on the spot: the normal rule (own square safe).
+  st.perc.under_fire = false
+  local m3, y3, why3 = G.defend_stay_spot(st, w, info(mx, my), goal, w.pills[13], 230)
+  check("  reached, calm: here_safe", m3 == mx and y3 == my and why3 == "here_safe", why3)
 end
 
 print("f. a dead or carried enemy pill does not count")
