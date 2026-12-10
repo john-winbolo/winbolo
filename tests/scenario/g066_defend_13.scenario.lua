@@ -74,10 +74,14 @@
 --   (b) #13 is repaired (its armour goes up while ours) or rebuilt (ours
 --       again with armour after it died), or
 --   (c) one of our tanks puts a support pill down within 6 squares of #13.
+--       Only a builder's placement counts: armour above 0 and the tank not
+--       killed on that tick. The pills a tank drops when it dies land with
+--       armour 0 at its death tick and are not support.
 -- PASS = (a) and ((b) or (c)). On b38f3d116's brain it fails like g066:
 -- p1 defends at +160, its top-up trip is refused (trip_limit, as g066
 -- t=42784) and #13 dies at +386. Commit 50b0a0212 (the builder trip race)
--- passes it: p1's builder tops #13 up (+396) and p1 sets 2 pills beside it.
+-- passes it: p1's builder tops #13 up (+396). The 2 pills p1 drops at its
+-- death (+860) are not support.
 --
 -- Clock: game.tick() counts 100 a second (README, "The clock doubled").
 --
@@ -131,7 +135,7 @@ local spawned = {}
 local phase = "setup"
 local A = { start = nil, last_a = nil, last_o = nil, low = nil, died = nil, lost = nil,
             repair = nil, rebuilt = nil, support = nil, near = {}, kills = 0,
-            hit = nil, defend = nil }
+            hit = nil, defend = nil, cands = {}, deaths = {} }
 
 function on_choose_start(g, p) return (p % 4) + 1 end
 
@@ -142,6 +146,22 @@ function on_tank_killed(g, p, killer, cause)
   g.log(string.format("D13 tank killed tick %d (+%s) p%d killer=%s cause=%s",
     g.tick(), rel(g.tick()), p, tostring(killer), tostring(cause)))
   if (p == 2 or p == 3) and OUR[killer] then A.kills = A.kills + 1 end
+  A.deaths[p .. ":" .. g.tick()] = true
+end
+
+-- A support candidate is confirmed once its tick has passed: the kill
+-- callback for a tank that dies while its pills drop can come after the
+-- placement callbacks of that same tick.
+local function resolve_support(now)
+  for i = #A.cands, 1, -1 do
+    local c = A.cands[i]
+    if not now or now > c.tick then
+      table.remove(A.cands, i)
+      if not A.deaths[c.p .. ":" .. c.tick] and (not A.support or c.tick < A.support) then
+        A.support = c.tick
+      end
+    end
+  end
 end
 
 -- Our bots run cfg=TEST_GOAL_SAY=<the ally's bit> (report only, no pin): each goal
@@ -175,8 +195,8 @@ function on_pill_placed(g, n, p, armour, scripted)
   if OUR[p] and d <= SUPPORT_R and A.start and g.tick() - A.start <= WINDOW then
     if n == D13.n then
       if not A.rebuilt then A.rebuilt = g.tick() end
-    elseif not A.support then
-      A.support = g.tick()
+    elseif armour > 0 and not A.support then
+      A.cands[#A.cands + 1] = { p = p, tick = g.tick() }
     end
   end
 end
@@ -334,6 +354,7 @@ function on_tick(g, tick)
       t2.mx, t2.my, t2.armour, t3.mx, t3.my, t3.armour,
       tostring(tp and tp.armour), tostring(tp and tp.owner)))
   end
+  resolve_support(tick)
   if rt >= WINDOW then
     local ok, why = VERDICT_CHECK(g)
     verdict(ok, why)
@@ -341,6 +362,7 @@ function on_tick(g, tick)
 end
 
 VERDICT_CHECK = function(g)
+  resolve_support(nil)
   local s = string.format("hit=%s defend=%s died=%s lost=%s repair=%s rebuilt=%s support=%s near0=%.1f near1=%.1f kills=%d",
     rel(A.hit), rel(A.defend), rel(A.died), rel(A.lost), rel(A.repair), rel(A.rebuilt), rel(A.support),
     A.near[0] or 99, A.near[1] or 99, A.kills)
