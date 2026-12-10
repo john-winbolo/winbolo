@@ -257,6 +257,9 @@ end
 print("d. knob off")
 do
   C.DEFEND_ALARM_CLOSE_BY_STATE = false
+  -- MAST turns the minimum hold off too; this section reuses one pill.
+  local old_min_hold = C.DEFEND_ALARM_MIN_HOLD
+  C.DEFEND_ALARM_MIN_HOLD = 0
   local w = world()
   local on, why, key, a = status(state(cap_goal()), w, 105, 107)
   check("capture_base 8.6: OFF too_close(8.6<=9)", on == false and why == "too_close(8.6<=9)"
@@ -287,6 +290,7 @@ do
   check("pool: close interrupt goal carries close_interrupt",
         ok and d and d.goal.close_interrupt == true, ok and d or d)
   C.DEFEND_ALARM_CLOSE_BY_STATE = true
+  C.DEFEND_ALARM_MIN_HOLD = old_min_hold
 end
 
 -- ── e. place_pill_strategic ──────────────────────────────────────────────

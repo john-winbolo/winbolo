@@ -7019,7 +7019,9 @@ end
 --   reason_key  the bare condition name for the reject chip (<= 24 chars once
 --               prefixed "alarm_off:", which is the pool grid's chip cap)
 --   a           the evidence table every chip and print2 below reads
-function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
+-- (This is the RAW test.  Callers use M.defend_alarm_status below, which adds
+-- the C.DEFEND_ALARM_MIN_HOLD minimum on-time.)
+function M._defend_alarm_status_raw(state, world, info, p, now, tmx, tmy)
   local win = C.DEFEND_ALARM_WINDOW_TICKS or 250
   local a = { win = win }
   -- Distance is computed UP FRONT even though it is condition 3: every row,
@@ -7180,6 +7182,39 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
            ALARM_R_WELL_DEF, a
   end
   return true, nil, nil, a
+end
+
+-- MINIMUM HOLD (C.DEFEND_ALARM_MIN_HOLD, Andrew 2026-12-09).  Game
+-- 20261209_185641_3_helm10b_g08 bot0: the alarm for pill #4 turned on, the
+-- bot took defend_pill, and 32 ticks later the alarm went off (arrive_hold)
+-- with an enemy tank 9.9 tiles away and an enemy builder 2 ticks from a wall
+-- beside the pill.  Now, once the alarm turns ON for a pill, it stays on for
+-- at least DEFEND_ALARM_MIN_HOLD brain ticks while the pill is alive and
+-- ours, whatever the raw test says.  p._alarm_on_tick = the tick the alarm
+-- last turned on (nil = off).  The pill dying or changing owner ends the hold
+-- at once.  While a hold keeps the alarm on, a.min_hold = ticks left and
+-- a.min_hold_why = the raw off reason, for the DEFEND_ALARM_ON line.
+-- Knob 0 (MAST / KEEL): the raw test exactly.
+function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
+  local on, why, key, a = M._defend_alarm_status_raw(state, world, info, p, now, tmx, tmy)
+  local hold = C.DEFEND_ALARM_MIN_HOLD or 0
+  if hold <= 0 then
+    p._alarm_on_tick = nil
+    return on, why, key, a
+  end
+  if on then
+    if p._alarm_on_tick == nil or now < p._alarm_on_tick then p._alarm_on_tick = now end
+    return on, why, key, a
+  end
+  local t0 = p._alarm_on_tick
+  if t0 and now >= t0 and (now - t0) < hold and (p.health or 0) > 0
+     and (p.owner == "friendly" or p.owner == "allied") then
+    a.min_hold = hold - (now - t0)
+    a.min_hold_why = why
+    return true, nil, nil, a
+  end
+  p._alarm_on_tick = nil
+  return on, why, key, a
 end
 
 -- Cheapest reachable tile inside the stop disc — the FALLBACK for the partial
@@ -7629,7 +7664,10 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
             .. (C.DEFEND_ALARM_V2 and string.format(" level=%s aim=%s n_aim=%d low_add=%d",
                   (a.level == "low") and "LOW" or "FULL",
                   a.aim and string.format("p%s/%dt/off%dt", tostring(a.aim.id), a.aim.held or 0, a.aim.off_age or 0) or "none",
-                  a.aim_n or 0, a.v2_add or 0) or ""))
+                  a.aim_n or 0, a.v2_add or 0) or "")
+            -- C.DEFEND_ALARM_MIN_HOLD: the raw test said off, the hold keeps it on.
+            .. (a.min_hold and string.format(" min_hold(%d left) raw=alarm_off:%s",
+                  a.min_hold, tostring(a.min_hold_why)) or ""))
         end
       end
       -- Every REJECTED row says so out loud, once per replan per pill, with
