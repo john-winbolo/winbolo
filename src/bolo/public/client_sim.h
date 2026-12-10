@@ -1073,6 +1073,16 @@ int clientSimGetPings(const ClientSim *cs, uint32_t nowMs,
 void clientSimSetPingMuted(ClientSim *cs, uint8_t player, bool muted);
 bool clientSimIsPingMuted(const ClientSim *cs, uint8_t player);
 
+/* This client's chat mute on one player, or on one spectator by roster index.
+ * A muted player's chat lines (CTRL_CHAT) and a muted spectator's lobby lines
+ * (CTRL_SPECTATOR_CHAT) are dropped on arrival, with no sound. Client-only:
+ * nothing is sent to the server. The mute goes with the slot: clear it when
+ * the slot's player changes, which mute_session.c does from the saved list. */
+void clientSimSetChatMuted(ClientSim *cs, uint8_t player, bool muted);
+bool clientSimIsChatMuted(const ClientSim *cs, uint8_t player);
+void clientSimSetSpectatorChatMuted(ClientSim *cs, uint8_t specIdx, bool muted);
+bool clientSimIsSpectatorChatMuted(const ClientSim *cs, uint8_t specIdx);
+
 /* The overview's fog memory: the tile every square carried the last time the
  * player could see it, plus the regions they can see right now. Maintained
  * every display tick. NULL when cs is NULL. */

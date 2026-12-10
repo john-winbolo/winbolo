@@ -231,6 +231,11 @@ static int prefsDocWriteAtomic(const char *path, const char *data) {
 }
 #endif
 
+int prefsDocWriteTextFile(const char *path, const char *text) {
+    if (!path || !text) return 0;
+    return prefsDocWriteAtomic(path, text);
+}
+
 int prefsDocSave(PrefsDoc *doc, const char *path) {
     if (!doc || !path) return 0;
     char *json = prefsDocSerialize(doc);

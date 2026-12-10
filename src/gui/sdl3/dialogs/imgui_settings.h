@@ -111,6 +111,12 @@ void imguiSettingsRenderLanguagePicker(LangFileEntry *entries, int count,
  * frame in its own way.  In-game-only controls stay inline in that shell. */
 void imguiSettingsRenderControlsTab(SettingsRenderCtx *ctx);
 
+/* Render the shared Blocked players tab: the saved mute list with a switch
+ * each for chat, voice and pings, Remove, an add-by-WinBolo.net-name field,
+ * and the players seen this session with a Block button each. Every change
+ * is saved and applied to a game in progress as it is made. */
+void imguiSettingsRenderBlockedTab(SettingsRenderCtx *ctx);
+
 #if defined(WINBOLO_VOICE)
 /* Render the shared voice mode combo (off, push to talk, open mic).  The pick
  * applies through windowSetVoiceMode as it is made. */

@@ -219,6 +219,7 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/visibility_presets.c
     ${SRC_ROOT}/gui/scn_panel_prefs.c
     ${SRC_ROOT}/gui/sdl3/sdl3imgui.cpp
+    ${SRC_ROOT}/gui/sdl3/players_panel.cpp
     ${SRC_ROOT}/gui/sdl3/imgui_steam_nav.cpp
     ${SRC_ROOT}/gui/sdl3/sdl3imgui_tablet.cpp
     # The scenario panel's display list and a scenario's map markers.
@@ -430,6 +431,10 @@ set(WASM_SOURCES
     # The single-player lobby seeding the practice start shares with the
     # desktop's single-player start.
     ${SRC_ROOT}/client_frontend/client_frontend_sp.c
+    # The saved mute list, kept in localStorage here, and its application
+    # to a game's players.
+    ${SRC_ROOT}/client_frontend/mute_list.c
+    ${SRC_ROOT}/client_frontend/mute_session.c
     # Voice: the Opus wrappers and the client voice runtime, shared with the
     # desktop build. voice_wasm.c is this platform's half of voice_backend.h,
     # standing in for gui/sdl3/voice.c.

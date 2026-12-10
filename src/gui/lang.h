@@ -2577,6 +2577,47 @@
 #define STR_WEB_GUEST_NAME_TOO_LONG         4070
 #define STR_WEB_JOIN_CANCELLED              4071
 
+/* Blocked players: the Settings tab and the players panel's row actions */
+#define STR_DLGSETTINGS_TAB_BLOCKED             4072
+#define STR_BLOCKED_HELP                        4073
+#define STR_BLOCKED_COL_CHAT                    4074
+#define STR_BLOCKED_COL_VOICE                   4075
+#define STR_BLOCKED_COL_PINGS                   4076
+#define STR_BLOCKED_STATE_BLOCKED               4077
+#define STR_BLOCKED_STATE_ALLOWED               4078
+#define STR_BLOCKED_REMOVE                      4079
+#define STR_BLOCKED_TAG_WBN                     4080
+#define STR_BLOCKED_TAG_UNVERIFIED              4081
+#define STR_BLOCKED_EMPTY                       4082
+#define STR_BLOCKED_ADD_LABEL                   4083
+#define STR_BLOCKED_ADD_HINT                    4084
+#define STR_BLOCKED_ADD                         4085
+#define STR_BLOCKED_ADD_BAD_NAME                4086
+#define STR_BLOCKED_LIST_FULL                   4087
+#define STR_BLOCKED_RECENT                      4088
+#define STR_BLOCKED_RECENT_EMPTY                4089
+#define STR_BLOCKED_BLOCK                       4090
+#define STR_BLOCKED_UNBLOCK                     4091
+#define STR_BLOCKED_LOAD_PROBLEM                4092
+#define STR_BLOCKED_TIP_UNVERIFIED              4093
+#define STR_DLGPLAYERS_SCORES                   4094
+#define STR_DLGPLAYERS_YOU                      4095
+#define STR_DLGPLAYERS_HIDE_PINGS               4100
+#define STR_DLGPLAYERS_SHOW_PINGS               4101
+#define STR_DLGPLAYERS_VOLUME                   4102
+#define STR_DLGPLAYERS_MORE                     4103
+#define STR_DLGPLAYERS_TIP_ALLIED               4107
+#define STR_DLGPLAYERS_TIP_NOT_ALLIED           4108
+#define STR_DLGPLAYERS_TIP_BLOCK                4109
+#define STR_DLGPLAYERS_HINT_OPEN                4110
+#define STR_DLGPLAYERS_HINT_CLOSE_ROW           4111
+#define STR_DLGPLAYERS_HINT_SELECT              4112
+#define STR_DLGPLAYERS_COL_PING                 4113
+/* The chat toggle on a player row, and the lobby's Block toggle beside it */
+#define STR_PLAYER_TIP_CHAT_SHOWN               4117
+#define STR_PLAYER_TIP_CHAT_MUTED               4118
+#define STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS     4119
+
 /* Players menu — open the players panel */
 #define STR_MENU_PLAYERS_PANEL                  2058
 

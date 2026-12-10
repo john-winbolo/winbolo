@@ -12,7 +12,7 @@
  */
 
 #include "touch_input.h"
-#include "players_panel.h"
+#include "../sdl3/sdl3imgui.h"  /* the players panel the PLRS button opens */
 #include <math.h>
 
 #ifndef M_PI
@@ -217,7 +217,7 @@ static void pressButton(int btn, SDL_FingerID fid) {
       sGsDecHeldTicks = 0;
       break;
     case BTN_PLAYERS:
-      playersPanelToggle();
+      sdl3ImguiTogglePlayersPanel();
       break;
   }
 }
@@ -449,7 +449,7 @@ void touchInputRender(SDL_Renderer *renderer) {
 
     {
       Uint8 pr = 100, pg = 200, pb = 100;
-      if (playersPanelIsOpen()) { pr = 60; pg = 220; pb = 60; }
+      if (sdl3ImguiPlayersPanelShown()) { pr = 60; pg = 220; pb = 60; }
       renderButton(renderer, BTN_PLAYERS, "PLRS", pr, pg, pb, btnFade);
     }
   }
