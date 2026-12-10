@@ -527,6 +527,7 @@ function race.drive_path(ex, ey, mx, my, t_cap, win, blocked)
   if t_cap and type(cpf_cost_to) == "function" and type(cpf_last_search_best) == "function" then
     local cap = race.cost_cap(t_cap)
     if type(cpf_load_enemy_danger) == "function" then
+      race._union = nil   -- the REACH union copy is gone
       if win then cpf_load_enemy_danger(win[1], win[2], win[3], win[4])
       else cpf_load_enemy_danger(0, 0, 0, nil) end
     end
@@ -823,6 +824,14 @@ end
 --     danger <= C.BUILDER_TRIP_RACE_MAX_DANGER.
 -- The push-back, the far skip (on the samples) and the 1 s drive cache
 -- (key: enemy, target, our square) are as for FAST.
+-- Two more 1 s caches (CACHE_TICKS, Andrew 2026-12-10), both rebuilt only
+-- when a check asks and the copy is stale; no rebuild on a timer:
+--   * Shooters: per drive-cache entry (one enemy's flood), keyed by sample
+--     square and tick. A new flood of that entry empties it.
+--   * Danger windows (race._union): the loaded union and its centres. A
+--     check that needs a flood reloads only when the centres differ, the
+--     copy is 1 s old, or another load (race.drive_path) replaced it.
+-- race.nocache = true (tests) turns both off.
 -- Debug log (BRAIN_DEBUG_MODE), once per new flood:
 -- BUILDER_TRIP_RACE_REACH t= enemy=pN start=(x,y) pushed=(x,y)
 --   target=(x,y) cap= danger=nd/ns union= reached= flood_us= win_us=
@@ -1026,7 +1035,17 @@ function race.eval_reach(state, world, info, list, mx, my)
       end
     end
     for k = 1, ns do centres[#centres + 1] = { samples[k][1], samples[k][2] } end
-    union = race.load_union(world, centres)
+    local ck = {}
+    for i = 1, #centres do ck[i] = centres[i][2] * 256 + centres[i][1] end
+    ck = table.concat(ck, ",")
+    local u = race._union
+    if not race.nocache and u and u.state == state and u.key == ck
+       and now >= u.tick and now - u.tick < win_ticks then
+      union = u.n
+    else
+      union = race.load_union(world, centres)
+      race._union = { state = state, key = ck, tick = now, n = union }
+    end
     win_us = w0 and (clock() - w0) or 0
   end
   local best, block
@@ -1048,11 +1067,23 @@ function race.eval_reach(state, world, info, list, mx, my)
         end
         ce.reach, ce.reach_n = cpf_reach_flood(math.floor(ce.px), math.floor(ce.py), T, speed, block)
         ce.flood_us = f0 and (clock() - f0) or 0
+        ce.shoot = nil   -- a new flood: its shooters are stale
         ce.win_us, ce.union, ce.t_flood = win_us, union, T
         n_flood = n_flood + 1
       end
+      local sc = ce.shoot
+      if not sc then sc = {}; ce.shoot = sc end
       for k = 1, ns do
-        local hx, hy, ha = race.shooter(world, ce.reach, samples[k], gun)
+        local sm = samples[k]
+        local key = (math.floor(sm[3] + 0.5) * 256 + sm[2]) * 256 + sm[1]
+        local c = not race.nocache and sc[key]
+        local hx, hy, ha
+        if c and now >= c.tick and now - c.tick < win_ticks then
+          hx, hy, ha = c[1], c[2], c[3]
+        else
+          hx, hy, ha = race.shooter(world, ce.reach, sm, gun)
+          sc[key] = { hx or false, hy, ha, tick = now }
+        end
         if hx then
           nd = nd + 1
           hits[k] = { hx, hy, ha }
@@ -1064,7 +1095,7 @@ function race.eval_reach(state, world, info, list, mx, my)
     end
     local danger = ns > 0 and nd / ns or 0
     if not best or danger > best.danger then
-      best = { danger = danger, nd = nd, nt = ns, e = e, push = ce.pushd, shells = ce.pn }
+      best = { danger = danger, nd = nd, nt = ns, e = e, push = ce.pushd, shells = ce.pn, hits = hits }
     end
   end
   if not best then return nil end

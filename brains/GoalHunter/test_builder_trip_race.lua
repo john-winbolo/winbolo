@@ -1151,5 +1151,101 @@ do
   clear_map()
 end
 
+-- ── 16. REACH caches: shooters and the danger union ─────────────────────
+print("16. REACH caches: same verdict and shooters, lazy rebuild")
+do
+  C.BUILDER_TRIP_RACE_REACH = true
+  clear_map(); LOG = {}
+  for x = 95, 115 do GRID[131 * 256 + x] = C.T_BUILDING end
+  local g0, sh0 = gh_threat.enemy_view_window, R.shooter
+  local wcalls, scalls = 0, 0
+  rawset(gh_threat, "enemy_view_window", function(x0, y0, size, px, py, pa, ph, n)
+    wcalls = wcalls + 1
+    local vals = {}
+    for wy2 = 0, size - 1 do
+      for wx2 = 0, size - 1 do
+        local v = 0
+        for i = 1, n do
+          if math.max(math.abs(x0 + wx2 - px[i]), math.abs(y0 + wy2 - py[i])) <= 1 then v = v + 500 end
+        end
+        vals[wy2 * size + wx2 + 1] = v
+      end
+    end
+    return vals
+  end)
+  R.shooter = function(...) scalls = scalls + 1; return sh0(...) end
+  local pills = { { 1, 112, 133, "friendly", 8 } }
+  local info = tinfo()
+  local function run(st)
+    return R.eval_reach(st, st.world, info, BKO.enemies(st, info), 110, 128)
+  end
+  local function entry(st)
+    for k, v in pairs(st._btr_drive) do if k ~= "_sweep" then return v end end
+  end
+  local function same(a, b)
+    if not (a and b) or a.danger ~= b.danger or a.nd ~= b.nd or a.nt ~= b.nt
+       or a.refuse ~= b.refuse or a.e.pn ~= b.e.pn then return false end
+    for k = 1, a.nt do
+      local p, q = a.hits[k], b.hits[k]
+      if (p == nil) ~= (q == nil) then return false end
+      if p and (p[1] ~= q[1] or p[2] ~= q[2] or p[3] ~= q[3]) then return false end
+    end
+    return true
+  end
+  -- Uncached reference, then the cached path on a new state.
+  R.nocache = true
+  local ref = run(tstate({ { 1, 117, 133 } }, pills))
+  R.nocache = nil
+  FLOODS, wcalls, scalls = 0, 0, 0
+  local st = tstate({ { 1, 117, 133 } }, pills)
+  local a = run(st)
+  check("cached path: same verdict and shooters as uncached", same(a, ref),
+        a and (a.nd .. "/" .. a.nt) .. " vs " .. (ref and (ref.nd .. "/" .. ref.nt) or "nil"))
+  check("cached path: some danger found (the test means something)", ref and ref.nd >= 1, ref and ref.nd)
+  check("first check: one flood, windows loaded, a shooter search per sample",
+        FLOODS == 1 and wcalls > 0 and scalls == a.nt, FLOODS .. " " .. wcalls .. " " .. scalls)
+  -- Inside 1 s: nothing rebuilt, same answer.
+  st.tick = st.tick + 10
+  FLOODS, wcalls, scalls = 0, 0, 0
+  local b = run(st)
+  check("inside 1 s: no flood, no window load, no shooter search",
+        FLOODS == 0 and wcalls == 0 and scalls == 0, FLOODS .. " " .. wcalls .. " " .. scalls)
+  check("inside 1 s: same verdict and shooters", same(b, ref))
+  -- Stale shooter copies (1 s old), flood still cached: shooters recomputed only.
+  local ce = entry(st)
+  for _, c in pairs(ce.shoot) do c.tick = st.tick - 50 end
+  FLOODS, wcalls, scalls = 0, 0, 0
+  local c2 = run(st)
+  check("stale shooters: recomputed, no flood, no window load",
+        FLOODS == 0 and wcalls == 0 and scalls == c2.nt, FLOODS .. " " .. wcalls .. " " .. scalls)
+  check("stale shooters: same verdict and shooters", same(c2, ref))
+  -- A new flood of that enemy drops its shooters; the union (same centres,
+  -- under 1 s old) is reused.
+  ce.t_flood = -1
+  FLOODS, wcalls, scalls = 0, 0, 0
+  local d = run(st)
+  check("new flood: shooters recomputed, union reused",
+        FLOODS == 1 and wcalls == 0 and scalls == d.nt, FLOODS .. " " .. wcalls .. " " .. scalls)
+  check("new flood: same verdict and shooters", same(d, ref))
+  -- A stale union (1 s old) is reloaded when a flood needs it.
+  R._union.tick = st.tick - 50
+  ce.t_flood = -1
+  FLOODS, wcalls = 0, 0
+  local e = run(st)
+  check("stale union: reloaded with the flood", FLOODS == 1 and wcalls > 0, FLOODS .. " " .. wcalls)
+  check("stale union: same verdict and shooters", same(e, ref))
+  -- Another state (another bot's check) never takes this union copy.
+  FLOODS, wcalls = 0, 0
+  run(tstate({ { 1, 117, 133 } }, pills))
+  check("other state: union reloaded", wcalls > 0, wcalls)
+  -- Another load of the danger grid (the A* race) drops the copy.
+  R.drive_path(117, 133, 110, 128, 300, nil)
+  check("drive_path load: union copy dropped", R._union == nil)
+  R.shooter = sh0
+  rawset(gh_threat, "enemy_view_window", g0)
+  _G.cpf_load_enemy_danger(0, 0, 0, nil)
+  clear_map()
+end
+
 print(string.format("%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end
