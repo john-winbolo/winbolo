@@ -139,6 +139,35 @@ do
   check("pill now hostile at t0+10: OFF", (status(w, NOW + 10, false)) == false)
 end
 
+-- ── b2. allies cover the pill (well_defended): released at once ──────────
+print("b2. well_defended ends the hold")
+do
+  local w = world()
+  local p = w.pills[PID]
+  status(w, NOW, true)
+  local real = G._defend_alarm_status_raw
+  G._defend_alarm_status_raw = function()
+    return false, "well_defended(foes 1 <= allies 2 x 1)", "well_defended",
+           { wd_held = true }
+  end
+  local on, why, key, a = status(w, NOW + 10, false)
+  G._defend_alarm_status_raw = real
+  check("well_defended at t0+10: OFF", on == false, why)
+  check("  key well_defended", key == "well_defended", key)
+  check("  no min_hold", a and a.min_hold == nil)
+  check("  on tick cleared", p._alarm_on_tick == nil)
+  -- arrive_hold with allies covering: also released (wd_held is counted
+  -- before any early return, so it rides on every off reason).
+  w = world(); p = w.pills[PID]
+  status(w, NOW, true)
+  G._defend_alarm_status_raw = function()
+    return false, "arrive_hold(40 left)", "arrive_hold", { wd_held = true }
+  end
+  local on2 = status(w, NOW + 10, false)
+  G._defend_alarm_status_raw = real
+  check("arrive_hold + well_defended: OFF", on2 == false)
+end
+
 -- ── c. the pool line logs the hold ───────────────────────────────────────
 print("c. DEFEND_ALARM_ON line says min_hold")
 do
