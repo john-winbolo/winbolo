@@ -7841,6 +7841,10 @@ function M.lgm_chase_pace(state, info)
   -- Review round 5 (finding 5): or until he is within the margin of the
   -- tank, so a smallest gap below the margin still has an exit. Margin 0 =
   -- the old rule: the cap ends when the gap is at or below the smallest.
+  -- The old rule is the one before round 4 (a0448ec8e^): it capped only
+  -- while d > dmin, so d == dmin is no cap. Round 4's d < dmin kept the cap
+  -- at d == dmin (a tank and builder both still stay capped); round 6
+  -- finding 6 test: margin 0 = the pre-round-4 rule on every tick.
   if tr.chasing and tr.dmin then
     local m = C.LGM_PACE_CHASE_MARGIN_WU or 0
     local exit
