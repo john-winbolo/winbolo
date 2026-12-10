@@ -4899,6 +4899,32 @@ M.PLACE_DEEP_SEA_REJECT = true                 -- Andrew, 2026-12-06
 M.PLACE_ALARM_SUPPORT = true                   -- Andrew, 2026-12-05
 M.PLACE_ALARM_SUPPORT_RADIUS = 6              -- tiles, Euclidean; Andrew, 2026-12-05
 M.PLACE_ALARM_SUPPORT_ATTACKER_BONUS = 60     -- Andrew, 2026-12-05
+-- ALARM_SUPPORT_PLACE (Andrew, 2026-12-10; debug session
+-- 20261210_051927_4_helm100d_g066 bot1 t=42897): our pill #13 had a full
+-- defend alarm and no support pill. bot1 sat at the 9-tile defend ring with
+-- 2 pills and placed nothing; #13 was lost. Trigger: a friendly pill with a
+-- defend alarm (low or full) and PSV2 support 0 (no other live pill of ours
+-- within PSV2_SUPPORT_R). Module alarm_support.lua.
+--   1. Placement-scan tiles within ALARM_SUPPORT_RADIUS (Euclidean) of that
+--      pill get + TILE_BONUS_FULL (full alarm) or + TILE_BONUS_LOW (low).
+--      The scan area does not change.
+--   2. A place_pill_strategic row picked with that bonus pays no type switch
+--      and no commitment while the trigger holds. SKIP_HYST_SCOPE "defend":
+--      only when the current goal is defend_pill; "any": any current goal.
+--   3. ALARM_SUPPORT_BG_PLACE: the tank keeps its goal and nav. The builder
+--      alone places a carried pill on the support pick when the pick is
+--      within ALARM_SUPPORT_BG_LEASH (leash distance) of the tank now. Builder
+--      in the tank, not in a boat, trees aboard, keep-out and trip limit
+--      (builder_keepout.refused), builder can reach, path danger check
+--      (place_tile_check). Never across the map. Log: ALARM_SUPPORT_BG.
+-- Logs: ALARM_SUPPORT_HYST, ALARM_SUPPORT_PICK. KEEL / MAST: false.
+M.ALARM_SUPPORT_PLACE = true                   -- Andrew, 2026-12-10
+M.ALARM_SUPPORT_TILE_BONUS_FULL = 120          -- Andrew, 2026-12-10: score, full alarm
+M.ALARM_SUPPORT_TILE_BONUS_LOW = 60            -- Andrew, 2026-12-10: score, low alarm
+M.ALARM_SUPPORT_RADIUS = 6                     -- Andrew, 2026-12-10: tiles, Euclidean, pill to tile
+M.ALARM_SUPPORT_SKIP_HYST_SCOPE = "defend"     -- Andrew, 2026-12-10: "defend" / "any"
+M.ALARM_SUPPORT_BG_PLACE = true                -- Andrew, 2026-12-10
+M.ALARM_SUPPORT_BG_LEASH = 11                  -- Andrew, 2026-12-10: tiles, leash distance
 -- PLACE_STRATEGIC_V2 (Andrew, 2026-12-06; Chew Toy 3 Corners bot0 t=30826):
 -- "place_pill_strategic v2" (place_strategic_v2.lua). Only how the scan
 -- picks a square for a front / aggro placement. "Our pills" = friendly and
@@ -10904,6 +10930,8 @@ M.PRESETS = {
     PLACE_COVERAGE_DRIVE_CLOSER   = false,
     --   2026-12-10: place row wsim ends at the builder send point. KEEL: drove onto the spot.
     WSIM_PLACE_SEND_POINT         = false,
+    --   2026-12-10: alarm support placement (bonus, no hysteresis, background). KEEL: none.
+    ALARM_SUPPORT_PLACE           = false,
     --   2026-12-07: close enemy tank, no low-shells reject. KEEL: none.
     ATTACK_TANK_CLOSE_ANY_SHELLS  = false,
     --   2026-12-05: refuel commitment released when not low. KEEL: none.
@@ -12321,6 +12349,7 @@ M.PRESETS.mast = {
   CHARGE_BLOCKED_REPLAN             = false,  -- 2.2.1: a charge stuck on a blocker waited for STUCK_FLEE
   PLACE_COVERAGE_DRIVE_CLOSER       = false,  -- 2.2.1 sent the builder up to 15 tiles to a covered spot
   WSIM_PLACE_SEND_POINT             = false,  -- 2026-12-10: 2.2.1's place wsim drove onto the drop square
+  ALARM_SUPPORT_PLACE               = false,  -- 2026-12-10: 2.2.1 had no alarm support placement
   ATTACK_TANK_CLOSE_ANY_SHELLS      = false,  -- 2.2.1 rejected attack_tank below 10 shells at any range
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,

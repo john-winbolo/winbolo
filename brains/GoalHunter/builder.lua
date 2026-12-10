@@ -1462,6 +1462,7 @@ function M.set_mode(state, world, info, goal)
   b.mode           = goal_mode(kind, goal)
   b.bg_wall        = nil
   b.spare_panic    = nil
+  b.alarm_support  = nil   -- C.ALARM_SUPPORT_PLACE (M.alarm_support_bg)
   b.target         = nil
   b.need_trees     = 0
   b.defensive_debug = nil
@@ -1843,6 +1844,10 @@ function M.set_mode(state, world, info, goal)
   -- same background drop (M.spare_pill_panic above).
   M.spare_pill_panic(state, world, info, goal, b)
 
+  -- C.ALARM_SUPPORT_PLACE: a carried pill goes on the alarm support pick
+  -- near the tank, the tank keeps its goal (M.alarm_support_bg below).
+  M.alarm_support_bg(state, world, info, goal, b)
+
   if kind == "repair_pill" then
     -- Find the pill at this destination to calculate how many trees we need.
     -- Engine: 1 tree restores PILL_REPAIR_AMOUNT(4) armour; the LGM takes
@@ -2080,6 +2085,73 @@ local function lgm_can_reach(info, dmx, dmy)
   return ticks ~= -1
 end
 M._lgm_can_reach = lgm_can_reach   -- unit tests (test_bp_lgm_trip_start.lua)
+
+-- -------------------------------------------------------------------------
+-- alarm_support_bg (C.ALARM_SUPPORT_PLACE + C.ALARM_SUPPORT_BG_PLACE,
+-- Andrew 2026-12-10; alarm_support.lua): the tank keeps its goal and nav,
+-- and the builder alone places a carried pill on the alarm support pick
+-- (state._asp_pick, the last placement scan's winner with the alarm
+-- support bonus). Called by set_mode after spare_pill_panic, before the
+-- harvest resume and the new-pill net (place_tile_check, the path danger
+-- check, still runs on this tile). Sends only when all hold:
+--   * the goal is not a placement (place_pill_strategic / pill_place: they
+--     dispatch themselves) and no other drop has b.mode "place_pill";
+--   * the trigger still holds for the pick's pill (alarm, no support);
+--   * a pill and trees aboard (or a forest tile), builder in the tank, not
+--     in a boat; the tile is still placeable and focus_vote.may_place;
+--   * leash distance tank -> tile <= ALARM_SUPPORT_BG_LEASH (never a long
+--     send);
+--   * builder_keepout.refused is false (enemy tank keep-out, trip limit);
+--   * the builder can walk there (lgm_can_reach; one walk sim per tank
+--     square and pick).
+-- Print2 ALARM_SUPPORT_BG on change only. Knob off: returns at once.
+-- -------------------------------------------------------------------------
+function M.alarm_support_bg(state, world, info, goal, b)
+  if not (C.ALARM_SUPPORT_PLACE and C.ALARM_SUPPORT_BG_PLACE) then return end
+  local pk = state._asp_pick
+  if not pk then b._asp_bg_key = nil; return end
+  local kind = goal and goal.kind
+  if kind == "place_pill_strategic" or kind == "pill_place" then return end
+  local now = state.tick or 0
+  local tmx = bit.rshift(info.tankx, 8)
+  local tmy = bit.rshift(info.tanky, 8)
+  local ld = U.leash_dist(tmx, tmy, pk.mx, pk.my)
+  local hold
+  local asp = require("alarm_support").alarmed(state, world)
+  if not (asp and asp.by_id[pk.id]) then hold = "trigger_off"
+  elseif b.mode == "place_pill" then hold = "builder_placing"
+  elseif (info.carried_pills or 0) < 1 then hold = "no_pill"
+  elseif info.man_status ~= C.LGM_INTANK then hold = "builder_out"
+  elseif info.inboat then hold = "inboat"
+  elseif U.ttype(pk.mx, pk.my) ~= C.T_FOREST
+         and (info.trees or 0) < (C.PILL_PLACE_TREE_COST or 4) then
+    hold = string.format("trees %d<%d", info.trees or 0, C.PILL_PLACE_TREE_COST or 4)
+  elseif ld > (C.ALARM_SUPPORT_BG_LEASH or 11) then
+    hold = string.format("leash %.1f>%d", ld, C.ALARM_SUPPORT_BG_LEASH or 11)
+  elseif not U.is_placeable(pk.mx, pk.my, world) then hold = "not_placeable"
+  elseif not require("focus_vote").may_place(state, world, pk.mx, pk.my) then hold = "spike_reserve"
+  elseif require("builder_keepout").refused(state, info, pk.mx, pk.my) then hold = "keepout"
+  else
+    local rc = b._asp_reach
+    if not (rc and rc.tmx == tmx and rc.tmy == tmy and rc.mx == pk.mx and rc.my == pk.my) then
+      rc = { tmx = tmx, tmy = tmy, mx = pk.mx, my = pk.my, ok = lgm_can_reach(info, pk.mx, pk.my) }
+      b._asp_reach = rc
+    end
+    if not rc.ok then hold = "unreachable" end
+  end
+  local key = string.format("%d,%d|%s|%s", pk.mx, pk.my, tostring(kind),
+                            hold and hold:match("^%S+") or "send")
+  if b._asp_bg_key ~= key then
+    b._asp_bg_key = key
+    print2(string.format("ALARM_SUPPORT_BG t=%d goal=%s tile=(%d,%d) pill=#%s tank=(%d,%d) leash=%.1f carry=%d -> %s",
+      now, tostring(kind), pk.mx, pk.my, tostring(pk.id), tmx, tmy, ld,
+      info.carried_pills or 0, hold and ("hold (" .. hold .. ")") or "builder places, tank keeps its goal"))
+  end
+  if hold then return end
+  b.mode          = "place_pill"
+  b.pill_target   = { mx = pk.mx, my = pk.my }
+  b.alarm_support = true
+end
 
 -- C.TREPAIR_REACH_CHECK: can the builder still walk to the terrain-repair
 -- job tile? Asked by the trepair dispatch in _decide_inner only when every
