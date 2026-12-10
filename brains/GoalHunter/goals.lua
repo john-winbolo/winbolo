@@ -21812,6 +21812,10 @@ local function goal_selection(state, world, info, quiet)
       -- curve would be non-monotonic (armour=5 more expensive than
       -- armour=6). _critical_flee skips normal pool-1 shaping so
       -- BASE_COST/DEFICIT/LGM_WAIT don't layer on top.
+      -- pool_cache can be nil here: init.lua wipes it on respawn and on
+      -- boat loss, and this tick can reach goal_selection before a rebuild.
+      -- Start an empty table so the flee injection below can write pool 1.
+      if not state.pool_cache then state.pool_cache = {} end
       local _prev_cost = (state.pool_cache[1] and state.pool_cache[1].cost) or math.huge
       local _crit_cost = math.min(40, _prev_cost)
       local flee_desc = BRAIN_POOL_VIZ and (string.format("CRITICAL flee_to_base#%d arm=%.0f<%d dist=%.0f cost=%.0f",
