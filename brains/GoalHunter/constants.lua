@@ -5676,6 +5676,13 @@ M.TEST_KEY_DELAY_THINKS   = 0
 -- chat which code pressed fire (lgm_aim.note_shot_source). Only the
 -- lgm_kill_lag arenas turn it on (cfg token). Off = no message.
 M.TEST_SHOT_SOURCE_SAY    = false
+-- TEST_FORCE_GOAL (test only, 2026-12-10): pins this bot to one goal for a
+-- scenario. "attack_pill:<mx>:<my>" = attack that pill (capture it when it
+-- dies) and let nothing else replace the goal: not refuel, flee, stuck or
+-- an attack abort (test_force_goal.lua). Set per bot with the init token
+-- cfg=TEST_FORCE_GOAL=attack_pill:122:131 (':' not ',' --
+-- the token parser splits on ',').  "" = off, in every preset.
+M.TEST_FORCE_GOAL         = ""
 -- ── LGM destination aim (2026-09-25) ──────────────────────────────────────
 -- An enemy builder walks a straight line from where his tank stood to the
 -- CENTRE of the tile he was sent to (lgm.c lgmNewPrimaryRequest sets destX/Y
