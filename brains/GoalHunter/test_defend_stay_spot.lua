@@ -1,18 +1,18 @@
 -- =========================================================================
--- test_defend_hold_stay.lua -- standalone unit tests (2026-12-10) for
--- C.DEFEND_HOLD_STAY_SPOT (goals.lua M.defend_hold_stay_spot).
+-- test_defend_stay_spot.lua -- standalone unit tests (2026-12-10) for
+-- C.DEFEND_STAY_SPOT (goals.lua M.defend_stay_spot).
 --
--- Game g066_defend_13_final p1: the minimum hold kept the defend_pill alarm
--- for pill #13 on after arrival (correct: the bot stays a while), but the
--- nav drove onto the pill's own square, beside enemy pill #10, and the bot
--- died in its fire.  New rule (HELM): while a hold keeps the alarm on and we
--- are inside DEFEND_ARRIVE_RADIUS, the nav target is a stay spot: our own
--- square when no enemy pill reaches it, else the nearest reachable square
--- within the radius that no enemy pill reaches.  None: the old target.
+-- Game g066_defend_13_final p1: the defend_pill nav drove onto the pill's
+-- own square, beside enemy pill #10, and the bot died in its fire.  New rule
+-- (HELM), goal + distance only: while the goal is defend_pill and we are
+-- inside DEFEND_ARRIVE_RADIUS of the pill, the nav target is a stay spot:
+-- our own square when no enemy pill reaches it, else the nearest reachable
+-- square within the radius that no enemy pill reaches.  None: the old
+-- target.  The alarm and its holds never change the nav (part g).
 -- No engine.
 --
 -- Run from this directory with the LuaJIT built beside the game:
---   ../../build/_deps/luajit_src-src/src/luajit.exe test_defend_hold_stay.lua
+--   ../../build/_deps/luajit_src-src/src/luajit.exe test_defend_stay_spot.lua
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
@@ -82,20 +82,20 @@ local R9 = C.PILL_RANGE_MAP or 9
 local function red_reaches(mx, my) return U.edist(mx, my, 121, 132) <= R9 end
 
 print("0. knobs")
-check("HELM DEFEND_HOLD_STAY_SPOT = true", C.DEFEND_HOLD_STAY_SPOT == true)
-check("mast DEFEND_HOLD_STAY_SPOT = false", C.PRESETS.mast.DEFEND_HOLD_STAY_SPOT == false)
-check("keel DEFEND_HOLD_STAY_SPOT = false", C.PRESETS.keel.DEFEND_HOLD_STAY_SPOT == false)
+check("HELM DEFEND_STAY_SPOT = true", C.DEFEND_STAY_SPOT == true)
+check("mast DEFEND_STAY_SPOT = false", C.PRESETS.mast.DEFEND_STAY_SPOT == false)
+check("keel DEFEND_STAY_SPOT = false", C.PRESETS.keel.DEFEND_STAY_SPOT == false)
 do
   local seen = {}
   for _, n in ipairs(require("pool_render").C_NAMES) do seen[n] = true end
-  check("C_NAMES has DEFEND_HOLD_STAY_SPOT", seen.DEFEND_HOLD_STAY_SPOT)
+  check("C_NAMES has DEFEND_STAY_SPOT", seen.DEFEND_STAY_SPOT)
 end
 
 print("a. no enemy pill reaches our square: stay here")
 do
   local goal = { kind = "defend_pill", target_id = 13 }
   local w = world(false)
-  local mx, my, why = G.defend_hold_stay_spot({}, w, info(123, 132), goal, w.pills[13], 100)
+  local mx, my, why = G.defend_stay_spot({}, w, info(123, 132), goal, w.pills[13], 100)
   check("spot = our square (123,132)", mx == 123 and my == 132, tostring(mx) .. "," .. tostring(my))
   check("  why here_safe", why == "here_safe", why)
 end
@@ -105,7 +105,7 @@ do
   local goal = { kind = "defend_pill", target_id = 13 }
   local w = world(true)
   n_travel = 0
-  local mx, my, why = G.defend_hold_stay_spot({}, w, info(123, 132), goal, w.pills[13], 100)
+  local mx, my, why = G.defend_stay_spot({}, w, info(123, 132), goal, w.pills[13], 100)
   check("a spot is found", mx ~= nil, why)
   check("  not the pill square", not (mx == PMX and my == PMY))
   check("  no enemy pill reaches it", mx and not red_reaches(mx, my), mx and U.edist(mx, my, 121, 132))
@@ -124,12 +124,12 @@ do
   check("  one travel search", n_travel == 1, n_travel)
   -- Sticky: the next tick keeps the same spot, no new search.
   n_travel = 0
-  local mx2, my2 = G.defend_hold_stay_spot({}, w, info(124, 132), goal, w.pills[13], 101)
+  local mx2, my2 = G.defend_stay_spot({}, w, info(124, 132), goal, w.pills[13], 101)
   check("  kept next tick", mx2 == mx and my2 == my)
   check("  no new search", n_travel == 0, n_travel)
   -- A wall on the kept spot: picked again.
   WALLS[mx .. "," .. my] = true
-  local mx3, my3 = G.defend_hold_stay_spot({}, w, info(124, 132), goal, w.pills[13], 102)
+  local mx3, my3 = G.defend_stay_spot({}, w, info(124, 132), goal, w.pills[13], 102)
   check("  wall on kept spot: new spot", mx3 and not (mx3 == mx and my3 == my))
   WALLS = {}
 end
@@ -138,9 +138,9 @@ print("c. unreachable squares are skipped")
 do
   local goal = { kind = "defend_pill", target_id = 13 }
   local w = world(true)
-  local mx0, my0 = G.defend_hold_stay_spot({}, w, info(123, 132), { }, w.pills[13], 100)
+  local mx0, my0 = G.defend_stay_spot({}, w, info(123, 132), { }, w.pills[13], 100)
   UNREACH[mx0 .. "," .. my0] = true
-  local mx, my = G.defend_hold_stay_spot({}, w, info(123, 132), goal, w.pills[13], 100)
+  local mx, my = G.defend_stay_spot({}, w, info(123, 132), goal, w.pills[13], 100)
   check("first choice unreachable: another spot", mx and not (mx == mx0 and my == my0))
   UNREACH = {}
 end
@@ -156,7 +156,7 @@ do
     w.pills[id] = { owner = "hostile", mx = PMX + o[1], my = PMY + o[2] + 1, health = 15 }
     id = id + 1
   end
-  local mx, _, why = G.defend_hold_stay_spot({}, w, info(123, 132), goal, w.pills[13], 100)
+  local mx, _, why = G.defend_stay_spot({}, w, info(123, 132), goal, w.pills[13], 100)
   check("no spot", mx == nil, mx)
   check("  why no_spot", why and why:find("no_spot", 1, true) ~= nil, why)
 end
@@ -165,7 +165,7 @@ print("e. outside DEFEND_ARRIVE_RADIUS: nil (still travelling)")
 do
   local goal = { kind = "defend_pill", target_id = 13 }
   local w = world(true)
-  local mx, _, why = G.defend_hold_stay_spot({}, w, info(140, 131), goal, w.pills[13], 100)
+  local mx, _, why = G.defend_stay_spot({}, w, info(140, 131), goal, w.pills[13], 100)
   check("no spot", mx == nil, mx)
   check("  why outside_radius", why == "outside_radius", why)
 end
@@ -175,8 +175,41 @@ do
   local goal = { kind = "defend_pill", target_id = 13 }
   local w = world(true)
   w.pills[10].health = 0
-  local mx, my, why = G.defend_hold_stay_spot({}, w, info(123, 132), goal, w.pills[13], 100)
+  local mx, my, why = G.defend_stay_spot({}, w, info(123, 132), goal, w.pills[13], 100)
   check("dead #10: stay here", mx == 123 and my == 132 and why == "here_safe", why)
+end
+
+print("g. 9.1 squares, raw alarm ON: still the stay spot (no flip at the 9 ring)")
+do
+  local AS = require("ally_state")
+  AS.init()
+  C.DEFEND_ALARM_MODE = true
+  C.DEFEND_ALARM_V2 = false
+  local NOW = 40000
+  local w = world(true)
+  local p = w.pills[13]
+  p.last_seen = NOW
+  p._alarm_hits = { { t = NOW - 10, src = "tank" } }
+  -- Our tank at (121,140): 9.06 squares from #13, outside MIN_DIST 9.
+  local inf = info(121, 140)
+  inf.player_number, inf.allies, inf.num_players = 0, 0x1, 2
+  inf.objects, inf.carried_pills, inf.man_status = {}, 0, C.LGM_INTANK
+  local st = { tick = NOW, goal = { kind = "defend_pill", target_id = 13,
+                                    mx = PMX, my = PMY }, phase = "middle", cost_cache = {},
+               perc = { enemy_tanks = { { id = 2, mx = 126, my = 131, dist = 4 } } } }
+  local on, why = G._defend_alarm_status_raw(st, w, inf, p, NOW, 121, 140)
+  check("raw alarm ON at 9.06 squares", on == true, why)
+  local mx, my, swhy = G.defend_stay_spot(st, w, inf, st.goal, p, NOW)
+  check("  stay spot given anyway", mx ~= nil, swhy)
+  check("  not the pill square", mx and not (mx == PMX and my == PMY))
+  check("  no enemy pill reaches it", mx and not red_reaches(mx, my))
+  -- The helper never reads the alarm: same answer with the alarm OFF.
+  p._alarm_hits = {}
+  st.perc.enemy_tanks = {}
+  st.goal._stay = nil
+  local on2 = G._defend_alarm_status_raw(st, w, inf, p, NOW, 121, 140)
+  local mx2, my2 = G.defend_stay_spot(st, w, inf, st.goal, p, NOW)
+  check("raw alarm OFF: same spot", on2 == false and mx2 == mx and my2 == my)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

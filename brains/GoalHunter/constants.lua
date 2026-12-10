@@ -6745,15 +6745,16 @@ M.DEFEND_ALARM_MIN_HOLD = 250
 -- pill.  Log DEFEND_ALARM_THREAT_HOLD, threat_hold(...) on DEFEND_ALARM_ON.
 -- goals.lua M.defend_threat_hold.  KEEL / MAST: 0 (off).
 M.DEFEND_ALARM_THREAT_TILES = 10
--- STAY SPOT (Andrew 2026-12-10).  While a hold (DEFEND_ALARM_MIN_HOLD or
--- DEFEND_ALARM_THREAT_TILES) keeps a defend_pill alarm on and our tank is
--- inside DEFEND_ARRIVE_RADIUS of the pill, the nav target is a stay spot,
--- not the pill square: our own square when no enemy pill reaches it, else
--- the nearest reachable square within DEFEND_ARRIVE_RADIUS of the pill that
--- no enemy pill reaches.  None: the old target.  Game g066_defend_13_final
--- p1 drove onto the pill square beside enemy pill #10 and died in its fire.
--- Log DEFEND_HOLD_STAY.  goals.lua M.defend_hold_stay_spot.  KEEL / MAST: false.
-M.DEFEND_HOLD_STAY_SPOT = true
+-- STAY SPOT (Andrew 2026-12-10).  Goal + distance only: while the goal is
+-- defend_pill and our tank is inside DEFEND_ARRIVE_RADIUS (euclidean) of the
+-- pill, the nav target is a stay spot, not the pill square: our own square
+-- when no enemy pill reaches it, else the nearest reachable square within
+-- DEFEND_ARRIVE_RADIUS of the pill that no enemy pill reaches.  None: the
+-- old target.  The alarm and its holds never change the nav.  Game
+-- g066_defend_13_final p1 drove onto the pill square beside enemy pill #10
+-- and died in its fire.  Log DEFEND_STAY.  goals.lua M.defend_stay_spot.
+-- KEEL / MAST: false.
+M.DEFEND_STAY_SPOT = true
 -- ALARM HEAT (Andrew, Nov 18).  While we hold an alarm-mode defend_pill goal
 -- for pill D and enemy tank E is at D, heat a friendly pill with the
 -- attack_tank heat volley (attack.lua defend_heat_steer; same rules as
@@ -10889,8 +10890,8 @@ M.PRESETS = {
     DEFEND_ALARM_MIN_HOLD          = 0,
     --   2026-12-10: a threat near the pill keeps an arrived alarm on. KEEL: off.
     DEFEND_ALARM_THREAT_TILES      = 0,
-    --   2026-12-10: a held alarm stays out of enemy pill fire. KEEL: off.
-    DEFEND_HOLD_STAY_SPOT          = false,
+    --   2026-12-10: defend_pill stays out of enemy pill fire. KEEL: off.
+    DEFEND_STAY_SPOT               = false,
     --   2026-11-18: alarm defend heats D or a neighbour pill. KEEL: no heat.
     --   (DEFEND_HEAT_NEAR_ENEMY_* need no entry: unread with this off.)
     DEFEND_ALARM_HEAT             = false,
@@ -12342,7 +12343,7 @@ M.PRESETS.mast = {
   DEFEND_ALARM_ARRIVE_HOLD_TICKS    = 0,      -- 2.2.1 had no arrive hold
   DEFEND_ALARM_MIN_HOLD             = 0,      -- 2.2.1: the alarm went off the tick a condition failed
   DEFEND_ALARM_THREAT_TILES         = 0,      -- 2026-12-10: 2.2.1 had no threat hold on an arrived alarm
-  DEFEND_HOLD_STAY_SPOT             = false,  -- 2026-12-10: 2.2.1 had no hold
+  DEFEND_STAY_SPOT                  = false,  -- 2026-12-10: 2.2.1 drove to the pill square
   DEFEND_ALARM_HEAT                 = false,
   DEFEND_ALARM_MIN_DIST             = 9,      -- 2.2.1 dropped the alarm inside 9 tiles
   DEFEND_ALARM_LGM                  = false,  -- 2.2.1: only a hostile tank raises the alarm

@@ -10340,12 +10340,14 @@ function M.tc_in_pill_range(world, mx, my)
   return false
 end
 
--- DEFEND_HOLD_STAY_SPOT (Andrew 2026-12-10).  While a hold keeps a
--- defend_pill alarm on (the minimum hold or the threat hold) and our tank is
--- inside DEFEND_ARRIVE_RADIUS of the pill, the bot has ARRIVED and stays.
--- Without a stay spot the nav still drove to the pill's own square.  Game
--- g066_defend_13_final p1: nav dij (122,133)->(122,131) beside enemy pill #10
--- at (121,132); the bot sat in its fire and died.  The stay spot is:
+-- DEFEND_STAY_SPOT (Andrew 2026-12-10).  Goal + distance only: the current
+-- goal is defend_pill and our tank is inside DEFEND_ARRIVE_RADIUS
+-- (euclidean) of the defended pill.  The alarm and its holds (minimum hold,
+-- threat hold) only decide whether defend_pill stays a goal; they never
+-- change the nav.  Without a stay spot the nav drove to the pill's own
+-- square.  Game g066_defend_13_final p1: nav dij (122,133)->(122,131) beside
+-- enemy pill #10 at (121,132); the bot sat in its fire and died.  The stay
+-- spot is:
 --   * our own square when no enemy pill reaches it (M.tc_in_pill_range:
 --     hostile or neutral, alive, deployed, PILL_RANGE_MAP euclidean), else
 --   * the nearest square to us within DEFEND_ARRIVE_RADIUS of the pill that
@@ -10353,8 +10355,9 @@ end
 --     search reaches (M.tc_travel < 1e8; at most 8 searches per pick).
 -- No such square: nil, the nav keeps the old target.  The pick is kept on
 -- goal._stay while it stays valid, so the target does not churn.
+-- Outside the radius: nil ("outside_radius"), the nav drives to the pill.
 -- Returns spot_mx, spot_my, why (or nil, nil, why).
-function M.defend_hold_stay_spot(state, world, info, goal, p, now)
+function M.defend_stay_spot(state, world, info, goal, p, now)
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
   local R = C.DEFEND_ARRIVE_RADIUS or 10
   if U.edist(tmx, tmy, p.mx, p.my) > R then return nil, nil, "outside_radius" end
