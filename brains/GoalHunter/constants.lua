@@ -8393,6 +8393,19 @@ M.BUILDER_POOL_TOPUP_MIN_MISSING = 4  -- don't walk out for less than one tree's
 -- alone 7.3% (+83%). The target was about +20%, so only REPAIR_BOOST is on.
 M.REPAIR_SMALL_TOPUP                   = false
 M.BUILDER_POOL_TOPUP_MIN_MISSING_SMALL = 2
+-- REPAIR_SPLIT_TOPUP_MIN_ALWAYS (Andrew, Dec 10 2026): builder_can_repair
+-- (the repair_pill split) applies the pool's topup minimum for EVERY bot,
+-- not only one with a human ally under REPAIR_SMALL_TOPUP. A live pill
+-- missing less than BUILDER_POOL_TOPUP_MIN_MISSING gets no pool row, so the
+-- split must not take the tank goal's row to INF for it: the repair_pill goal
+-- keeps it, drives to the standoff point and sends the builder from there.
+-- Case: debug session 20261209_235434_1_helm100c_g016 bot1, pill #3 at 12/15
+-- (missing 3) from brain tick 10280 to 17643 (3.4-5.9 min). The goal won,
+-- the split took the row to INF before the tank reached the standoff point,
+-- and the pool had cands=0. The loop repeated about 25 times; never repaired.
+-- Log: REPAIR_SPLIT ... KEEP small_topup missing=N min=M.
+-- false = the old hand-off. PRESETS.mast and PRESETS.keel = false.
+M.REPAIR_SPLIT_TOPUP_MIN_ALWAYS = true
 
 -- ── Trip and danger: what the job COSTS ──────────────────────────────────
 --   cost = TRIP_W * round_trip_ticks + DANGER_W * threat_at_target
@@ -11277,6 +11290,8 @@ M.PRESETS = {
     HAUL_AVOID_COVER = false,
     -- 2026-12-06: the haul flee re-chose its base with the builder out on a job (old rule).
     HAUL_FLEE_REFUEL_STICKY = false,
+    -- 2026-12-10: the repair split handed a pill missing < 4 hp to a pool with no row for it (old rule).
+    REPAIR_SPLIT_TOPUP_MIN_ALWAYS = false,
     -- 2026-12-10: the refuel base choice kept no current base; the cheapest base won (old rule).
     REFUEL_BASE_STICK_MARGIN = 0,
     -- 2026-12-06: a pill aboard with too few trees for a panic place could still engage a close tank (old rule).
@@ -12093,6 +12108,7 @@ M.PRESETS.mast = {
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
   HAUL_AVOID_COVER                  = false,  -- 2.2.1: hauling with no builder took any goal; flee to the cheapest base
   HAUL_FLEE_REFUEL_STICKY           = false,  -- 2.2.1: the haul flee did not keep the refuel base
+  REPAIR_SPLIT_TOPUP_MIN_ALWAYS     = false,  -- 2.2.1: the repair split handed small topups to a pool with no row
   REFUEL_BASE_STICK_MARGIN          = 0,      -- 2.2.1: the refuel base choice kept no current base; the cheapest won
   HAUL_LOW_TREES_NO_ENGAGE          = false,  -- 2.2.1: carry with < 4 trees could engage a close tank
   HAUL_FLEE_HOLD_TICKS              = 0,      -- 2.2.1: the haul flee was injected only while its trigger held
