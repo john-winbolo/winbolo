@@ -7,7 +7,8 @@
 --   2. (a) bcc clears the sender's bac; the soldier uncommits next tick;
 --   3. (b) a bac older than HS_KEEP_TICKS.bac (no new info) is not counted;
 --   4. (c) commander goal changed during plan_position / approach: the
---      soldier drops the take; an open call on our pill keeps it;
+--      soldier drops the take; an open call on our pill keeps it; so does
+--      a fresh bac that names us (review round 6: stale goal, call closed);
 --   knob off = old behaviour (stays committed) in 2, 3 and 4.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -133,12 +134,13 @@ end
 
 -- ── 4. (c) commander off the take during plan_position / approach ───────
 print("4. commander changed goal during the approach")
-local function run_off(knob, sub, cinfo, call)
+-- bac_age: ticks since the commander's bac named us (nil: no bac at all).
+local function run_off(knob, sub, cinfo, call, bac_age)
   C.BLITZ_CANCEL_CLEARS_ACCEPT = knob
   AS.init()
   local now = 2000
   AS.set_info(CMDR, now - 1, cinfo)
-  AS.set_handshake(CMDR, now - 1, "bac", tostring(ME))
+  if bac_age then AS.set_handshake(CMDR, now - bac_age, "bac", tostring(ME)) end
   local st = soldier(now, take_goal(sub))
   st.blitz_calls = call and { [CMDR] = call } or {}
   local ok, err = pcall(A.update_attack_substate, st.goal, st, new_world(), INFO)
@@ -149,17 +151,30 @@ do
   local same  = { goal = "attack_pill", target = "0", role = "c", sqst = "blitz" }
   local stale = { goal = "refuel", role = "c" }
   for _, sub in ipairs({ "approach", "plan_position" }) do
-    local st, ok, err = run_off(true, sub, other, { pill = 2, tick = 1990 })
+    local st, ok, err = run_off(true, sub, other, { pill = 2, tick = 1990 }, 1)
     check("on/" .. sub .. ": runs", ok, err)
     check("on/" .. sub .. ": commander on pill 2 -> drop", st.goal.kind == "none", desc(st))
-    local st2 = run_off(true, sub, { goal = "explore", role = "c" }, nil)
-    check("on/" .. sub .. ": commander exploring, no call -> drop", st2.goal.kind == "none", desc(st2))
-    local st3 = run_off(true, sub, same, { pill = 0, tick = 1990 })
+    local K = AS.HS_KEEP_TICKS.bac
+    local st2 = run_off(true, sub, { goal = "explore", role = "c" }, nil, K + 1)
+    check("on/" .. sub .. ": commander exploring, no call, stale bac -> drop", st2.goal.kind == "none", desc(st2))
+    local st2b = run_off(true, sub, { goal = "explore", role = "c" }, nil, nil)
+    check("on/" .. sub .. ": commander exploring, no call, no bac -> drop", st2b.goal.kind == "none", desc(st2b))
+    -- Review round 6 finding 2: stale goal, call closed, fresh bac naming us.
+    local st5 = run_off(true, sub, stale, nil, 1)
+    check("on/" .. sub .. ": stale goal, no call, fresh bac names us -> keep",
+          st5.goal.kind == "attack_pill", desc(st5))
+    local st5k = run_off(true, sub, stale, nil, K)
+    check("on/" .. sub .. ": stale goal, no call, bac " .. K .. " ticks old -> keep",
+          st5k.goal.kind == "attack_pill", desc(st5k))
+    local st6 = run_off(true, sub, other, nil, 1)
+    check("on/" .. sub .. ": fresh bac but commander on pill 2 -> drop",
+          st6.goal.kind == "none", desc(st6))
+    local st3 = run_off(true, sub, same, { pill = 0, tick = 1990 }, 1)
     check("on/" .. sub .. ": commander on our pill -> keep", st3.goal.kind == "attack_pill", desc(st3))
-    local st4 = run_off(true, sub, stale, { pill = 0, tick = 1990 })
+    local st4 = run_off(true, sub, stale, { pill = 0, tick = 1990 }, 1)
     check("on/" .. sub .. ": stale goal but open call on our pill -> keep",
           st4.goal.kind == "attack_pill", desc(st4))
-    local st0 = run_off(false, sub, other, { pill = 2, tick = 1990 })
+    local st0 = run_off(false, sub, other, { pill = 2, tick = 1990 }, 1)
     check("off/" .. sub .. ": stays on the take (as before)", st0.goal.kind == "attack_pill", desc(st0))
   end
   -- the commander's own take is never dropped by this check
