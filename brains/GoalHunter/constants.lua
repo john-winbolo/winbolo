@@ -8833,6 +8833,24 @@ M.LGM_SHELL_HULL_TRACK = true
 -- How near (world units) a shell's straight path must come to our tank
 -- before LGM_SHELL_HULL_TRACK runs the c-sim. 768 = 3 squares.
 M.LGM_SHELL_HULL_TRACK_NEAR_WU = 768
+-- 2026-12-10 (helm100c_g016 bot0, tick 3253): the builder went to farm the
+-- forest (142,120) while the tank fled north. A pill shell ran out beside
+-- him at 3304 and killed him; the certain-death check let him go. Its walk
+-- was not the engine's: it walked the forest at 16 (the engine: 8), it
+-- walked him home the same steps in reverse to where the tank stood, and
+-- it had him in the tank 5 ticks before the shell ended. The engine walks
+-- him straight at the moving tank and takes him in only within 128 of it.
+-- true => danger.lgm_certain_death walks him as lgm.c does: the target
+-- square is blessed only when its man speed is 0, he stands
+-- rules.lgm_build_ticks for every job, then walks home at the tank's place
+-- each tick (its nav path, M.our_track, or where it stands when it has no
+-- path), and he is out until within 128 of it on each axis. A shell's end
+-- of life is tested on its last move tick too (the server's builder check
+-- in that game tested him there). The forest he farms stops no shell after
+-- his stand (it is grass then). false => the old walk.
+-- Log effect: BUILDER_CERTAIN_DEATH ends walk_home=track or walk_home=still.
+-- PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_CERTAIN_DEATH_ENGINE_WALK = true
 -- 2026-12-07 (shakedown Oil, 20261207_020756_1 bot0, tick 2790): a pill's
 -- shell flew into the forest square the builder stood on and killed him. The
 -- engine counts a shell's hit on a forest or a boat as a hit on that square
@@ -11441,6 +11459,9 @@ M.PRESETS = {
     --   2026-12-05: the certain-death check drives our tank along its nav
     --   path for the hull test. KEEL held the tank still.
     LGM_SHELL_HULL_TRACK          = false,
+    --   2026-12-10: the certain-death check walks the builder as the
+    --   engine does. KEEL walked the walk sim's path out and back.
+    BUILDER_CERTAIN_DEATH_ENGINE_WALK = false,
     --   2026-12-07: a shell stops on a forest or boat square in the
     --   certain-death test. KEEL let it fly through.
     BLAST_TERRAIN_SQUARE_HIT      = false,
@@ -12092,6 +12113,7 @@ M.PRESETS.mast = {
   PLACE_FALLBACK_SPACING            = false,  -- 2.2.1 had no fallback pick (PLACE_FRONT_FALLBACK); old pick had no pill spacing
   HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
+  BUILDER_CERTAIN_DEATH_ENGINE_WALK = false,  -- 2.2.1: the certain-death walk was the walk sim's, out and back
   BLAST_TERRAIN_SQUARE_HIT          = false,  -- 2.2.1: certain-death shells flew through forest and boats
   LGM_PACE_WITH_PILLS               = false,  -- 2.2.1: no builder pacing while farming or capturing, pills or not
   LGM_PACE_ONLY_CHASING             = false,  -- 2.2.1: paced for the whole builder errand, not only his chase back
