@@ -2714,9 +2714,29 @@ function M.builder_can_repair(state, world, info, p)
   -- REPAIR_SMALL_TOPUP: the pool's own topup minimum (discover). A live pill
   -- missing less than it gets no pool row, so handing it to the builder would
   -- leave it with nobody; it stays a repair_pill tank goal row instead.
-  if C.REPAIR_SMALL_TOPUP and hp > 0 and U.human_ally_boost(info) then
+  -- REPAIR_SPLIT_TOPUP_MIN_ALWAYS (Dec 10 2026): the same check for every
+  -- bot, not only one with a human ally under REPAIR_SMALL_TOPUP. Without it,
+  -- a bots-only team handed a pill missing 1-3 hp to a pool that has no row
+  -- for it (BUILDER_POOL_TOPUP_MIN_MISSING = 4), so nobody repaired it. Case:
+  -- debug session 20261209_235434_1_helm100c_g016 bot1, pill #3 at 12/15 from
+  -- brain tick 10280 to 17643 (3.4-5.9 min), never repaired.
+  if hp > 0 and ((C.REPAIR_SMALL_TOPUP and U.human_ally_boost(info))
+                 or C.REPAIR_SPLIT_TOPUP_MIN_ALWAYS) then
     local tmin = spk and C.SPIKE_REPAIR_MIN_MISSING or M.topup_min_missing(info)
-    if (maxhp - hp) < tmin then return nil end
+    local missing = maxhp - hp
+    if missing < tmin then
+      -- Edge-triggered on the pill: one line when the keep starts.
+      local key = p.my * 256 + p.mx
+      state._rsplit_keep = state._rsplit_keep or {}
+      if state._rsplit_keep[key] ~= missing then
+        state._rsplit_keep[key] = missing
+        print2(string.format(
+          "REPAIR_SPLIT t=%d pill@(%d,%d) hp=%d KEEP small_topup missing=%d min=%d"
+          .. " -- the pool has no row this small, so the tank goal keeps it",
+          state.tick or 0, p.mx, p.my, hp, missing, tmin))
+      end
+      return nil
+    end
   end
   local need = (hp <= 0) and (C.BUILDER_POOL_TREES_REBUILD or 4)
                or math.ceil((maxhp - hp) / (C.PILL_REPAIR_AMOUNT or 4))
