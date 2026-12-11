@@ -639,14 +639,6 @@ function M.refuel_pad_safe(world, mx, my)
   return (R.cls == "partial" and R.safe) or false
 end
 
--- A refuel path cost (travel) in drive tiles: path cost / one grass tile's
--- path cost (C.TERRAIN_COST_LAND). The path cost also carries the route's
--- terrain and danger weights, as the refuel cost does.
-function M.refuel_drive_tiles(travel)
-  if type(travel) ~= "number" or travel >= 1e29 then return math.huge end
-  return travel / ((C.TERRAIN_COST_LAND and C.TERRAIN_COST_LAND[C.T_GRASS]) or 2)
-end
-
 -- The builder's job spot while he is out (man_status LGM_MOVING): the tile
 -- he was sent to (state._lgm_dispatch, init.lua), where his walk back to
 -- the tank starts; else his own tile now. nil when he is in the tank (or
@@ -665,27 +657,34 @@ end
 -- bases, each { id, b (the base: mx, my, owner), travel (path cost),
 -- pad_safe }. old: today's pick (an entry of list, or nil). better(a, b):
 -- true when a ranks before b in today's cost order. Returns the entry to
--- take and the log chip, or nil = keep today's pick.
---   C. no entry within MAX_EXTRA drive tiles: friendly entries only, the
---      eligible padsafe ones first, then cost (no drive limit).
+-- take and the log chip, or nil = keep today's pick. dist = U.edist from
+-- the tank tile (straight line); a base has a path when travel is finite.
+--   C. no entry with a path within MAX_EXTRA dist: friendly entries only,
+--      the eligible padsafe ones first, then cost (no distance limit).
 --   A. builder out: eligible padsafe = within BUILDER_POOL_LEASH
---      (U.leash_dist) of his job spot; no drive limit.
---   B. builder in: eligible padsafe = drive <= old drive + MAX_EXTRA.
+--      (U.leash_dist) of his job spot; no distance limit.
+--   B. builder in (or dead): eligible padsafe = dist <= MAX_EXTRA and a
+--      path. The cheapest eligible one wins.
 function M.refuel_carry_choose(state, info, list, old, better)
-  if not M.refuel_carry_safe_on(info) or not list or #list == 0 then return nil end
+  if not M.refuel_carry_safe_on(info) or not list or #list == 0
+     or not info.tankx or not info.tanky then
+    return nil
+  end
   local extra = C.REFUEL_CARRY_SAFE_MAX_EXTRA or 15
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local function dist(e) return U.edist(tmx, tmy, e.b.mx, e.b.my) end
+  local function has_path(e) return type(e.travel) == "number" and e.travel < 1e29 end
   local far = true
   for _, e in ipairs(list) do
-    if M.refuel_drive_tiles(e.travel) <= extra then far = false; break end
+    if has_path(e) and dist(e) <= extra then far = false; break end
   end
   local jx, jy, jwhy = M.refuel_carry_job_spot(state, info)
   local leash = C.BUILDER_POOL_LEASH or 8
-  local old_drive = old and M.refuel_drive_tiles(old.travel) or math.huge
   local function eligible(e)
     if not e.pad_safe then return false end
     if jx then return U.leash_dist(jx, jy, e.b.mx, e.b.my) <= leash end
     if far then return true end
-    return M.refuel_drive_tiles(e.travel) <= old_drive + extra
+    return has_path(e) and dist(e) <= extra
   end
   local best, best_ok, mode
   if far then
@@ -700,17 +699,17 @@ function M.refuel_carry_choose(state, info, list, old, better)
     end
   else
     if not old or old.pad_safe then return nil end
-    mode = jx and "builder" or "extra"
+    mode = jx and "builder" or "near"
     for _, e in ipairs(list) do
       if eligible(e) and (not best or better(e, best)) then best = e end
     end
   end
   if not best or best == old then return nil end
-  local chip = string.format(" carrysafe{carry=%d %s pick #%s%s drive=%.1f over #%s%s drive=%s%s}",
+  local chip = string.format(" carrysafe{carry=%d %s pick #%s%s dist=%.1f over #%s%s dist=%s%s}",
     info.carried_pills or 0, mode, tostring(best.id), best.pad_safe and " padsafe" or " padhit",
-    M.refuel_drive_tiles(best.travel), old and tostring(old.id) or "-",
+    dist(best), old and tostring(old.id) or "-",
     old and (old.pad_safe and " padsafe" or " padhit") or "",
-    (old_drive < math.huge) and string.format("%.1f", old_drive) or "-",
+    old and string.format("%.1f", dist(old)) or "-",
     jx and string.format(" %s=(%d,%d)", jwhy, jx, jy) or "")
   return best, chip
 end

@@ -4,18 +4,18 @@
 --
 -- While our tank carries 1+ pills, after today's pick:
 --   A. builder out: a padsafe base within BUILDER_POOL_LEASH of his job
---      spot wins, no drive limit; none that close = today's pick.
---   B. builder in: a padsafe base wins if its drive is at most 15 tiles
---      longer than today's pick's drive (drive tiles = path cost / 2).
---   C. no usable base within 15 drive tiles: own (friendly) bases only,
+--      spot wins, no distance limit; none that close = today's pick.
+--   B. builder in: a padsafe base wins if it is within 15 straight-line
+--      tiles (U.edist) of the tank and has a path; the cheapest one wins.
+--   C. no usable base within 15 straight-line tiles: own bases only,
 --      padsafe first, then cost.
 -- Not carrying / knob off = the old pick. Checked in all three picks:
 -- pool 1 (finalize_pools), nearest_resupply_base (fill_pool_cache) and
 -- haul_avoid.lua M.flee_pick.
--- Layout: tank (146,121); base #6 at (140,121); base #14 at (152,121); each
--- has a fixed path cost (COST). Hostile pill #1 at (140,126) reaches #6's
--- pad (5 tiles), not #14's (13). Pill #2 at (152,126), when present,
--- reaches #14's pad too. No pill is beside a pad (no padadj reject).
+-- Layout: tank (146,121); base #6 at (B6X,121); base #14 at (B14X,121);
+-- each has a fixed path cost (COST; 1e30 = no path). Hostile pill #1 at
+-- (B6X,126) reaches #6's pad (5 tiles). Pill #2 at (B14X,126), when
+-- present, reaches #14's pad too. No pill is beside a pad.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   D:/Development/winbolo-combined/build/_deps/luajit_src-src/src/luajit.exe test_refuel_carry_safe_base.lua
@@ -82,10 +82,10 @@ end
 local OWN = { [6] = "friendly", [14] = "friendly" }
 local function mkworld(two_pills)
   local pills = {
-    [1] = { mx = 140, my = 126, owner = "hostile", health = 15, armour = 15 },
+    [1] = { mx = B6X, my = 126, owner = "hostile", health = 15, armour = 15 },
   }
   if two_pills then
-    pills[2] = { mx = 152, my = 126, owner = "hostile", health = 15, armour = 15 }
+    pills[2] = { mx = B14X, my = 126, owner = "hostile", health = 15, armour = 15 }
   end
   return { tanks = {}, pills = pills, bases = {
     [6]  = { mx = B6X, my = BY, owner = OWN[6], health = 90,
@@ -142,7 +142,10 @@ local function pick(state)
   return pc1 and pc1.goal and pc1.goal.target_id or nil
 end
 
-local function setup(c6, c14, o6, o14, job)
+-- x6, x14: base columns (the tank is at x 146, so |x - 146| = straight-line
+-- distance); c6, c14: path costs; o6, o14: owners; job: builder job spot.
+local function setup(x6, x14, c6, c14, o6, o14, job)
+  B6X, B14X = x6, x14
   COST[6], COST[14] = c6, c14
   OWN[6], OWN[14] = o6 or "friendly", o14 or "friendly"
   JOB = job
@@ -165,7 +168,6 @@ check("#14 padhit with pill #2", G.refuel_pad_safe(mkworld(true), B14X, BY) == f
 check("rule on: knob on, carry 1", G.refuel_carry_safe_on(mkinfo(1)) == true)
 check("rule off: carry 0", G.refuel_carry_safe_on(mkinfo(0)) == false)
 check("rule off: carry nil", G.refuel_carry_safe_on(mkinfo(nil)) == false)
-check("drive tiles = cost / grass cost 2", G.refuel_drive_tiles(30) == 15, G.refuel_drive_tiles(30))
 
 local KNOB = C.REFUEL_CARRY_SAFE_BASE
 for _, path in ipairs({ { "pool1", run_finalize, "^REFUEL_FINALIZE" },
@@ -175,57 +177,68 @@ for _, path in ipairs({ { "pool1", run_finalize, "^REFUEL_FINALIZE" },
   C.REFUEL_CARRY_SAFE_BASE = KNOB
   local st, err, l
 
-  -- B. Builder in. #6 drive 10 (cost 20), padhit; #14 padsafe.
-  setup(20, 48)              -- #14 drive 24 = 14 more
+  -- B. Builder in. #6 at 6 tiles, padhit, cheap; #14 padsafe.
+  setup(140, 160, 20, 48)    -- #14 at 14 tiles
   st, err = run(1, false, nil)
-  check(pname .. " B extra 14: runs", st ~= nil, err)
-  check(pname .. " B extra 14: padsafe #14", pick(st) == 14, pick(st))
+  check(pname .. " B 14 tiles: runs", st ~= nil, err)
+  check(pname .. " B 14 tiles: padsafe #14", pick(st) == 14, pick(st))
   l = log_has(line)
-  check(pname .. " B extra 14: chip", l and l:find("carrysafe{carry=1 extra pick #14 padsafe drive=24.0 over #6 padhit drive=10.0}", 1, true), l)
-  setup(20, 52)              -- #14 drive 26 = 16 more
+  check(pname .. " B 14 tiles: chip", l and l:find("carrysafe{carry=1 near pick #14 padsafe dist=14.0 over #6 padhit dist=6.0}", 1, true), l)
+  setup(140, 162, 20, 48)    -- #14 at 16 tiles
   st = run(1, false, nil)
-  check(pname .. " B extra 16: today's #6", pick(st) == 6, pick(st))
-  check(pname .. " B extra 16: no carrysafe", not log_has("carrysafe"), log_has("carrysafe"))
-  setup(20, 48)
+  check(pname .. " B 16 tiles: today's #6", pick(st) == 6, pick(st))
+  check(pname .. " B 16 tiles: no carrysafe", not log_has("carrysafe"), log_has("carrysafe"))
+  setup(140, 160, 20, 600)   -- 14 tiles, long path (cost 600): still counts
+  st = run(1, false, nil)
+  check(pname .. " B 14 tiles, long path: padsafe #14", pick(st) == 14, pick(st))
+  setup(140, 160, 20, 1e30)  -- 14 tiles, no path: not taken
+  st = run(1, false, nil)
+  check(pname .. " B 14 tiles, no path: today's #6", pick(st) == 6, pick(st))
+  setup(140, 160, 20, 48)
   st = run(2, false, nil)    -- 2 pills: pool_cache drops refuel (other rule); read the line
   l = log_has(line)
-  check(pname .. " B carry 2: chip #14", l and l:find("carrysafe{carry=2 extra pick #14", 1, true), l)
+  check(pname .. " B carry 2: chip #14", l and l:find("carrysafe{carry=2 near pick #14", 1, true), l)
   st = run(1, false, 6)
   check(pname .. " B current #6: #14 over the stick", pick(st) == 14, pick(st))
 
-  -- A. Builder out. #14 far by drive (cost 300 = 150 tiles) but near the job.
-  setup(20, 300, nil, nil, { 150, 121 })     -- job 2 tiles from #14
+  -- A. Builder out. #14 at 30 tiles, near the job: no distance limit.
+  setup(140, 176, 20, 300, nil, nil, { 174, 121 })   -- job 2 tiles from #14
   st, err = run(1, false, nil)
   check(pname .. " A near job: runs", st ~= nil, err)
-  check(pname .. " A near job: padsafe #14, no drive limit", pick(st) == 14, pick(st))
+  check(pname .. " A near job: padsafe #14 at 30 tiles", pick(st) == 14, pick(st))
   l = log_has(line)
   check(pname .. " A near job: chip", l and l:find("carrysafe{carry=1 builder pick #14", 1, true)
-        and l:find("job=(150,121)", 1, true), l)
-  setup(20, 48, nil, nil, { 130, 121 })      -- job 22 tiles from #14
+        and l:find("job=(174,121)", 1, true), l)
+  setup(140, 160, 20, 48, nil, nil, { 130, 121 })    -- job 30 tiles from #14
   st = run(1, false, nil)
-  check(pname .. " A far from job: today's #6", pick(st) == 6, pick(st))
+  check(pname .. " A far from job: today's #6 (B would take #14)", pick(st) == 6, pick(st))
   check(pname .. " A far from job: no carrysafe", not log_has("carrysafe"), log_has("carrysafe"))
 
-  -- C. No base within 15 drive tiles (#6 50, #14 150).
-  setup(100, 300, "neutral", "friendly")
+  -- C. No base within 15 straight-line tiles (#6 at 20, #14 at 30).
+  setup(126, 176, 40, 60, "neutral", "friendly")
   st, err = run(1, false, nil)
   check(pname .. " C: runs", st ~= nil, err)
   check(pname .. " C: far own padsafe #14 over neutral #6", pick(st) == 14, pick(st))
   l = log_has(line)
-  check(pname .. " C: chip far", l and l:find("carrysafe{carry=1 far pick #14 padsafe", 1, true), l)
-  setup(100, 300, "neutral", "friendly")
+  check(pname .. " C: chip far", l and l:find("carrysafe{carry=1 far pick #14 padsafe dist=30.0", 1, true), l)
   st = run(1, true, nil)     -- no padsafe base: own #14 still beats neutral #6
   check(pname .. " C no padsafe: own #14", pick(st) == 14, pick(st))
-  setup(100, 300, "friendly", "neutral")
+  setup(126, 176, 40, 60, "friendly", "neutral")
   st = run(1, false, nil)    -- the padsafe base is neutral: not taken
   check(pname .. " C: neutral padsafe #14 not taken, own #6", pick(st) == 6, pick(st))
   check(pname .. " C: neutral, no carrysafe", not log_has("carrysafe"), log_has("carrysafe"))
-  setup(20, 300, "friendly", "friendly")
-  st = run(1, false, nil)    -- #6 within 15: not C; #14 is 140 more: B says no
+  setup(140, 176, 20, 60)    -- #6 within 15: not C; #14 at 30: B says no
+  st = run(1, false, nil)
   check(pname .. " not C (#6 near), B too far: #6", pick(st) == 6, pick(st))
+  -- Straight line, not path: neutral #6 at 6 tiles with a long path (cost
+  -- 100) is "near", so C does not run and own #14 (30 tiles) is not taken.
+  setup(140, 176, 100, 200, "neutral", "friendly")
+  st = run(1, false, nil)
+  check(pname .. " C uses straight line: near #6 (long path) keeps today's pick", pick(st) == 6, pick(st))
+  check(pname .. " C uses straight line: no carrysafe", not log_has("carrysafe"), log_has("carrysafe"))
 
   -- Old pick: carry 0, no padsafe base, knob off.
-  setup(20, 48)
+  setup(140, 160, 20, 48)
   st, err = run(0, false, nil)
   check(pname .. " carry 0: runs", st ~= nil, err)
   check(pname .. " carry 0: old pick #6", pick(st) == 6, pick(st))
@@ -237,7 +250,7 @@ for _, path in ipairs({ { "pool1", run_finalize, "^REFUEL_FINALIZE" },
   st = run(1, false, nil)
   check(pname .. " knob off: old pick #6", pick(st) == 6, pick(st))
   check(pname .. " knob off: no carrysafe", not log_has("carrysafe"), log_has("carrysafe"))
-  setup(100, 300, "neutral", "friendly")
+  setup(126, 176, 40, 60, "neutral", "friendly")
   st = run(1, false, nil)
   check(pname .. " knob off, C layout: old pick #6", pick(st) == 6, pick(st))
   C.REFUEL_CARRY_SAFE_BASE = KNOB
@@ -245,26 +258,28 @@ end
 
 -- haul_avoid.lua M.flee_pick (the base given: nearest_resupply_base's #6).
 print("flee_pick")
-local function flee(carry, two_pills, t14)
+local function flee(carry, two_pills, x14)
   for i = #LOG, 1, -1 do LOG[i] = nil end
+  setup(140, x14, 20, 48)
   local world = mkworld(two_pills)
-  local cands = { { id = 6, score = 40, travel = 20 }, { id = 14, score = 2 * t14, travel = t14 } }
+  local cands = { { id = 6, score = 40, travel = 20 }, { id = 14, score = 96, travel = 48 } }
   local ok, b, id = pcall(HA.flee_pick, mkstate(nil), world, mkinfo(carry), TMX, TMY, false,
                           world.bases[6], 6, 40, cands, nil, nil)
   if not ok then return nil, b end
   return id
 end
-setup(20, 48)
-C.REFUEL_CARRY_SAFE_BASE = false
-local old48, ferr = flee(1, false, 48)
-local old52 = flee(1, false, 52)
-check("flee knob off: runs", old48 ~= nil, ferr)
-C.REFUEL_CARRY_SAFE_BASE = KNOB
-check("flee B extra 14: #14", flee(1, false, 48) == 14, flee(1, false, 48))
-check("flee B extra 16: old pick", flee(1, false, 52) == old52, flee(1, false, 52))
-check("flee carry 0: old pick", flee(0, false, 48) == old48, flee(0, false, 48))
-check("flee no padsafe base: old pick", flee(1, true, 48) == (function()
-  C.REFUEL_CARRY_SAFE_BASE = false; local r = flee(1, true, 48); C.REFUEL_CARRY_SAFE_BASE = KNOB; return r end)())
+local function flee_off(carry, two_pills, x14)
+  C.REFUEL_CARRY_SAFE_BASE = false
+  local r = flee(carry, two_pills, x14)
+  C.REFUEL_CARRY_SAFE_BASE = KNOB
+  return r
+end
+local old160, ferr = flee_off(1, false, 160)
+check("flee knob off: runs", old160 ~= nil, ferr)
+check("flee B 14 tiles: #14", flee(1, false, 160) == 14, flee(1, false, 160))
+check("flee B 16 tiles: old pick", flee(1, false, 162) == flee_off(1, false, 162), flee(1, false, 162))
+check("flee carry 0: old pick", flee(0, false, 160) == old160, flee(0, false, 160))
+check("flee no padsafe base: old pick", flee(1, true, 160) == flee_off(1, true, 160), flee(1, true, 160))
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

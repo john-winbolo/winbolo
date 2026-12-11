@@ -2302,23 +2302,22 @@ M.REFUEL_FIRE_FALLBACK = true
 -- park point). Today's pick is made first; then:
 --   A. builder out on a job: a padsafe base counts only within
 --      BUILDER_POOL_LEASH (U.leash_dist) of his job spot; it wins with no
---      drive limit. None that close = today's pick.
---   B. builder in the tank: a padsafe base wins only if its drive is at
---      most REFUEL_CARRY_SAFE_MAX_EXTRA tiles longer than the drive to
---      today's pick. Else today's pick.
---   C. no usable base within REFUEL_CARRY_SAFE_MAX_EXTRA drive tiles of
---      the tank: the whole map's friendly bases, padsafe first, then cost.
+--      distance limit. None that close = today's pick.
+--   B. builder in the tank (or dead): a padsafe base counts only within
+--      REFUEL_CARRY_SAFE_MAX_EXTRA straight-line tiles (U.edist) of the
+--      tank and with a path; the cheapest one wins. None = today's pick.
+--   C. no usable base (with a path) within REFUEL_CARRY_SAFE_MAX_EXTRA
+--      straight-line tiles of the tank: the whole map's friendly bases,
+--      padsafe first, then cost.
 -- Cost decides inside each group. Not carrying = no change. Both refuel
 -- picks (goals.lua nearest_resupply_base and finalize_pools pool 1) and
 -- the haul flee pick (haul_avoid.lua M.flee_pick). Log chip:
 -- carrysafe{...}. KEEL / MAST: false.
 M.REFUEL_CARRY_SAFE_BASE = true
--- How much longer (in drive tiles) the drive to a padsafe base may be than
--- the drive to today's pick, when the builder is in the tank; also the
--- "no base near" distance of rule C. Drive tiles = the refuel path cost
--- divided by one grass tile's path cost (TERRAIN_COST_LAND). Andrew
--- 2026-12-11.
-M.REFUEL_CARRY_SAFE_MAX_EXTRA = 15  -- tiles; Andrew 2026-12-11
+-- Rules B and C of REFUEL_CARRY_SAFE_BASE: how far a padsafe base may be
+-- (rule B), and the "no base near" distance (rule C). Tiles, straight
+-- line from the tank (U.edist). Andrew 2026-12-11.
+M.REFUEL_CARRY_SAFE_MAX_EXTRA = 15  -- tiles, straight line from the tank; Andrew 2026-12-11
 -- BASE_SHIELD_NOFOREST_REJECT_TICKS (2026-12-10, Andrew approved 7 s; debug
 -- session 20261209_223606_9_helm100c_g010 bot0 t=185060, pad (137,130)):
 -- when the base shield gives up with no_forest, block that pad for refuel
