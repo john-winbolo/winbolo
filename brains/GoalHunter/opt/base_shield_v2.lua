@@ -601,6 +601,8 @@ function M.watch_other_shells(state, world, info, S, v, now)
         else
           if v.ot1 and p.T - v.ot1 >= (C.BSV2_IV_MIN or 6) then v.ot_iv = p.T - v.ot1 end
           if not v.ot1 or p.T > v.ot1 + same then v.ot1 = p.T end
+          -- the last landing, with whether an armour drop was put on it
+          v.otl = { T = p.T, used = p.used }
           tank_hit = p.T
           M.log(state, "other_tank", string.format("from=p%s at=%d iv=%s",
             tostring(p.owner), p.T, tostring(v.ot_iv)))
@@ -613,13 +615,16 @@ end
 
 -- Is a non-pill shell landing on the tank now (counted, or still seen with
 -- its end) within BSV2_FIRE_SAME_GT? An armour drop then is its hit.
+-- Returns that landing's record (nil: none). One landing explains one
+-- drop only (its `used` flag): a pill shell landing a tick or two after an
+-- ally's (ex14_harvs_on t=3065/3068) is still the pill's landing.
 function M.other_tank_landing_near(v, now)
   local same = C.BSV2_FIRE_SAME_GT or 3
-  if v.ot1 and abs(now - v.ot1) <= same then return true end
+  if v.otl and not v.otl.used and abs(now - v.otl.T) <= same then return v.otl end
   for _, p in ipairs(v.oth_pend or {}) do
-    if p.kind == "tank" and abs(p.T - now) <= same then return true end
+    if p.kind == "tank" and not p.used and abs(p.T - now) <= same then return p end
   end
-  return false
+  return nil
 end
 
 -- The interval (gt) of the non-pill shells landing on the tank (kind
@@ -648,7 +653,7 @@ function M.track(state, world, info, S, now, x)
   if not v then v = { land = {}, farm_trips = 0 }; S.v2 = v end
   v.t0 = v.t0 or now
   -- C.BSV2_OTHER_SHELLS: non-pill shells on the ring wall and the tank.
-  local oth = false
+  local oth = nil
   if C.BSV2_OTHER_SHELLS then
     M.watch_other_shells(state, world, info, S, v, now)
     oth = M.other_tank_landing_near(v, now)
@@ -660,6 +665,7 @@ function M.track(state, world, info, S, now, x)
   -- the pill's landing.
   local arm = info.armour
   if oth and arm and v.arm_prev and arm < v.arm_prev then
+    oth.used = true
     M.log(state, "hit_other", string.format("armour=%d->%d", v.arm_prev, arm))
   elseif arm and v.arm_prev and arm < v.arm_prev and v.f1
      and now - v.f1 <= (x.pill_attack_ticks or 100) then
@@ -1084,7 +1090,7 @@ function M.verdict(state, world, info, S, barm, now, x)
     nofit = why
     if v and v.nofit ~= why then
       v.nofit = why
-      M.log(state, "no_rebuild_fit", string.format("iv=%d %s (unshielded rule decides)", I, tostring(why)))
+      M.log(state, "no_rebuild_fit", string.format("iv=%d why=%s (unshielded rule decides)", I, tostring(why)))
     end
   end
   local r = M.unshielded(state, world, info, S, barm, now, x, I, full)
