@@ -1,5 +1,5 @@
--- ex5_shooter.lua -- probe brain for tests/scenario/ex5_firefight_build_demo
--- (also panic_drop_tank_shell). Stand still, turn to face the nearest tank that is not
+-- ex5_shooter.lua -- probe brain for tests/scenario/panic_drop_tank_shell.
+-- Stand still, turn to face the nearest tank that is not
 -- ours, and fire one shell every EVERY think calls (1 think = 2 game ticks); 7 = 14 game ticks.
 -- Bolo angle: 0 N, 64 E.
 local brain = {}

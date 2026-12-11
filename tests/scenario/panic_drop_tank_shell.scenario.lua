@@ -23,8 +23,7 @@
 -- ticks, so a shell of its is nearly always in the air. Only the shells
 -- already in the air at the send can kill him: p2 has no shells while
 -- p0's builder is out (its stocks are put back when he is home). So no
--- shot fired after the send (ex5_firefight_build_demo, the enemy-tank
--- next-shot case) is in this test.
+-- shot fired after the send (the enemy-tank next-shot case) is in this test.
 --
 -- Map: copy of bsv2_shield_e_angry.map (open grass 92..160).
 --   p0 HELM (team 0) at (126,120), 30 armour, 15 shells, 18 trees, 1 pill.
