@@ -525,6 +525,8 @@ int main(int argc, char **argv) {
     ok = wbnTestGameOverDeferredRotation();
   } else if (strcmp(name, "game_over_refused_not_repeated") == 0) {
     ok = wbnTestGameOverRefusedNotRepeated();
+  } else if (strcmp(name, "game_over_dropped_when_switched_off") == 0) {
+    ok = wbnTestGameOverDroppedWhenSwitchedOff();
   } else {
     fprintf(stderr,
             "usage: %s posts_share_connection|leave_returns_at_once|"
@@ -536,7 +538,8 @@ int main(int argc, char **argv) {
             "map_lookup_restarts_http|stop_during_lookup|game_over_json|"
             "game_over_before_quit_queued|game_over_before_quit_on_caller|"
             "game_over_before_quit_goodbye|game_over_deferred_rotation|"
-            "game_over_refused_not_repeated\n",
+            "game_over_refused_not_repeated|"
+            "game_over_dropped_when_switched_off\n",
             argv[0]);
     SDL_Quit();
     bolo_net_cleanup();

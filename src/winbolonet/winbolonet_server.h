@@ -415,8 +415,10 @@ const char *winbolonetGameOverReasonName(WbnGameOverReason reason);
 * Builds the server/game_over request body for a result,
 * without "server_key": that is added when the body is
 * sent, so it names the session being quit. Player keys go
-* in exactly as WinBolo.net issued them. Returns a heap
-* string the caller frees, or NULL.
+* in exactly as WinBolo.net issued them. In a name, a
+* brain's name or a scenario's line, a byte that is not
+* well-formed UTF-8 goes in as '?'. Returns a heap string
+* the caller frees, or NULL.
 *
 *ARGUMENTS:
 * result - The round's result
@@ -433,7 +435,10 @@ char *winbolonetGameOverBuildJson(const WbnGameResult *result);
 * its one retry: WinBolo.net works a game's result out at
 * the quit and refuses one that arrives after it. A second
 * call before the quit replaces the first. Does nothing
-* when WinBolo.net is not running.
+* when WinBolo.net is not running. A result still held when
+* WinBolo.net is switched off (a register that failed, or
+* winbolonetDestroy) is dropped: no quit is coming for its
+* session.
 *
 *ARGUMENTS:
 * result - The round's result
@@ -451,12 +456,26 @@ bool winbolonetServerGameOverHeld(void);
 *NAME:          winbolonetServerPostHeldGameOver
 *PURPOSE:
 * Posts the held result to server/game_over on the calling
-* thread, once more when the first post gets no reply or a
-* 5xx, and drops it. For the two quits that are posted on
-* the calling thread; the caller posts its quit after this
-* returns. Does nothing when no result is held.
+* thread, once more when the first post is answered with a
+* 5xx, and drops it. A post that got no reply is not made
+* again here, as it is on the worker: the caller is the
+* host leaving a game or the server's tick, and each try at
+* an unreachable WinBolo.net holds it for the connect time.
+* For the two quits that are posted on the calling thread;
+* the caller posts its quit after this returns. Does
+* nothing when no result is held.
 *********************************************************/
 void winbolonetServerPostHeldGameOver(void);
+
+/*********************************************************
+*NAME:          winbolonetServerDropGameOver
+*PURPOSE:
+* Drops the held result without posting it. Called where
+* WinBolo.net is switched off with no quit to post it
+* ahead of, so the result is not posted at the quit of a
+* later game hosted in the same process.
+*********************************************************/
+void winbolonetServerDropGameOver(void);
 
 /*********************************************************
 *NAME:          winbolonetServerUpdate

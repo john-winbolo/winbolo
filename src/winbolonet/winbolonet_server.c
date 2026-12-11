@@ -1282,6 +1282,78 @@ const char *winbolonetGameOverReasonName(WbnGameOverReason reason) {
 }
 
 /*********************************************************
+*NAME:          winbolonetGameOverAddText
+*PURPOSE:
+* Adds a string to a server/game_over object with every
+* byte that is not part of a well-formed UTF-8 sequence
+* replaced by '?'. A body that is not UTF-8 may be refused
+* whole, and a 4xx is not posted again, so one bad name
+* would lose the game's result. Player names are checked
+* when a player joins or renames; a team's name, a brain's
+* name and a scenario's line are not.
+*
+*ARGUMENTS:
+* obj  - The object to add to
+* key  - The field's name
+* text - The text; cut short past about 250 bytes
+*********************************************************/
+static void winbolonetGameOverAddText(cJSON *obj, const char *key,
+                                      const char *text) {
+  char clean[256];
+  const unsigned char *s = (const unsigned char *)text;
+  size_t out = 0;
+
+  while (*s != '\0' && out < sizeof(clean) - 4) {
+    unsigned char c = s[0];
+    int len = 0;
+
+    if (c < 0x80) {
+      len = 1;
+    } else if (c >= 0xC2 && c <= 0xDF) {
+      len = 2;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+      len = 3;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      len = 4;
+    }
+    /* The bytes that follow the first. Each is read only when the one
+       before it was in range, and the text's closing 0 is never in range,
+       so the end of the text is not passed. */
+    if (len >= 2) {
+      unsigned char lo = 0x80;
+      unsigned char hi = 0xBF;
+      int i;
+
+      /* The second byte's range is narrower after four of the first
+         bytes: no sequence longer than its character needs, no surrogate,
+         nothing past U+10FFFF. */
+      if (c == 0xE0) lo = 0xA0;
+      if (c == 0xED) hi = 0x9F;
+      if (c == 0xF0) lo = 0x90;
+      if (c == 0xF4) hi = 0x8F;
+      if (s[1] < lo || s[1] > hi) {
+        len = 0;
+      }
+      for (i = 2; len != 0 && i < len; i++) {
+        if (s[i] < 0x80 || s[i] > 0xBF) {
+          len = 0;
+        }
+      }
+    }
+    if (len == 0) {
+      clean[out++] = '?';
+      s++;
+    } else {
+      memcpy(&clean[out], s, (size_t)len);
+      out += (size_t)len;
+      s += len;
+    }
+  }
+  clean[out] = '\0';
+  cJSON_AddStringToObject(obj, key, clean);
+}
+
+/*********************************************************
 *NAME:          winbolonetGameOverBuildJson
 *PURPOSE:
 * Builds the server/game_over request body for a result,
@@ -1335,7 +1407,7 @@ char *winbolonetGameOverBuildJson(const WbnGameResult *result) {
   cJSON_AddNumberToObject(body, "duration_s", (double)result->durationS);
   cJSON_AddNumberToObject(body, "end_tick", (double)result->endTick);
   if (result->reason == wbnGameOverScenario && result->text[0] != '\0') {
-    cJSON_AddStringToObject(body, "text", result->text);
+    winbolonetGameOverAddText(body, "text", result->text);
   }
 
   list = cJSON_AddArrayToObject(body, "teams");
@@ -1343,7 +1415,7 @@ char *winbolonetGameOverBuildJson(const WbnGameResult *result) {
     const WbnGameResultTeam *t = &result->teams[i];
     row = cJSON_CreateObject();
     cJSON_AddNumberToObject(row, "team", t->team);
-    cJSON_AddStringToObject(row, "name", t->name);
+    winbolonetGameOverAddText(row, "name", t->name);
     if (t->result == WBN_TEAM_RESULT_WIN) {
       cJSON_AddStringToObject(row, "result", "win");
     } else if (t->result == WBN_TEAM_RESULT_LOSS) {
@@ -1364,7 +1436,7 @@ char *winbolonetGameOverBuildJson(const WbnGameResult *result) {
     const WbnGameResultStay *p = &result->stays[i];
     row = cJSON_CreateObject();
     cJSON_AddNumberToObject(row, "slot", p->slot);
-    cJSON_AddStringToObject(row, "name", p->name);
+    winbolonetGameOverAddText(row, "name", p->name);
     /* A bot holds no key. The key goes in as it was issued: WinBolo.net
        matches it as text and issues lower-case hex only. */
     if (p->bot != TRUE && p->playerKey[0] != '\0') {
@@ -1374,7 +1446,7 @@ char *winbolonetGameOverBuildJson(const WbnGameResult *result) {
     }
     cJSON_AddBoolToObject(row, "bot", p->bot == TRUE);
     if (p->bot == TRUE && p->brain[0] != '\0') {
-      cJSON_AddStringToObject(row, "brain", p->brain);
+      winbolonetGameOverAddText(row, "brain", p->brain);
     }
     cJSON_AddNumberToObject(row, "team", p->team);
     cJSON_AddNumberToObject(row, "joined_s", (double)p->joinedS);
@@ -1425,11 +1497,24 @@ bool winbolonetServerGameOverHeld(void) {
 }
 
 /*********************************************************
+*NAME:          winbolonetServerDropGameOver
+*PURPOSE:
+* Drops the held result without posting it.
+*********************************************************/
+void winbolonetServerDropGameOver(void) {
+  free(s_gameOverBody);
+  s_gameOverBody = NULL;
+}
+
+/*********************************************************
 *NAME:          winbolonetServerPostHeldGameOver
 *PURPOSE:
 * Posts the held result on the calling thread, once more
-* when the first post gets no reply or a 5xx, and drops it.
+* when the first post is answered with a 5xx, and drops it.
 * A 4xx is not posted again: the answer would be the same.
+* Nor is a post that got no reply: the caller is the host
+* leaving a game or the server's tick, and each try at an
+* unreachable WinBolo.net holds it for the connect time.
 *********************************************************/
 void winbolonetServerPostHeldGameOver(void) {
   cJSON *body;
@@ -1451,7 +1536,7 @@ void winbolonetServerPostHeldGameOver(void) {
     resp = NULL;
     status = wbn_api_call_server("server/game_over", body, &resp);
     cJSON_Delete(resp);
-    if (status >= 0 && status < 500) {
+    if (status < 500) {
       break;
     }
   }
@@ -1578,6 +1663,7 @@ bool winbolonetBeginSession(char *mapName, unsigned short port, BYTE gameType, B
                                        "Error: WinBolo.net re-registration failed - WBN disabled")) {
     cJSON_Delete(resp);
     winboloNetRunning = FALSE;
+    winbolonetServerDropGameOver();
     return FALSE;
   }
 
@@ -1729,6 +1815,10 @@ bool winbolonetApplyRegisterResult(int status, const char *response) {
   if (ok != TRUE) {
     httpClearServerBearerToken();
     winboloNetRunning = FALSE;
+    /* A result held for a rotation that was waiting on this register has
+     * no quit coming to post it. Kept, it would be posted at the quit of
+     * the next game hosted in this process, under that game's key. */
+    winbolonetServerDropGameOver();
     return FALSE;
   }
 

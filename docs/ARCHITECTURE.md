@@ -2448,8 +2448,9 @@ The round transition is three jobs in one order —
 `server/quit`, the round-log upload, `server/register` — queued by
 `serverLifecycleQueueRotation` at each of the three sites that end a
 round, with the round's result ahead of them when there is one (see
-"The round's result" below). Everything that needs the new key (the lobby update held dirty,
-the rekey broadcast to every participating client, the lock re-send)
+"The round's result" below). Everything that needs the new key (the
+lobby update held dirty, the rekey broadcast to every participating
+client, the lock re-send)
 waits for the register's completion handler, not for the tick that
 queued it. Only one register may be outstanding: a round that ends
 while one is out marks the rotation deferred, and the handler runs it
@@ -2485,10 +2486,26 @@ The sim builds it and the WinBolo.net module sends it:
   queues a `WBN_JOB_GAME_OVER` job ahead of the quit,
   `winbolonetEndSession` and `winbolonetGoodbye` post it on their own
   thread. A rotation deferred behind an outstanding register leaves the
-  body held until its quit is queued.
-- The post is tried once more, at once, when it gets no reply or a 5xx
-  status, and never after a 4xx. Its failure does not hold the quit
-  back.
+  body held until its quit is queued. If that register fails,
+  WinBolo.net is switched off and the held body is dropped
+  (`winbolonetServerDropGameOver`), as it is in `winbolonetDestroy`: a
+  body kept past that point would be posted at the quit of the next
+  game hosted in the same process, under that game's key.
+- On the worker the post is tried once more, at once, when it gets no
+  reply or a 5xx status. On the calling thread it is tried once more
+  after a 5xx only: that caller is the host leaving a game or the
+  server's tick, and each try at an unreachable WinBolo.net holds it
+  for the connect time. Neither tries again after a 4xx. The post's
+  failure does not hold the quit back.
+- In a name, a brain's name and a scenario's line, a byte that is not
+  well-formed UTF-8 is sent as `?`, so one bad name cannot have the
+  whole body refused.
+
+Two limits. A round that ends before the register queued by the round
+before it has answered reports every `player_key` as null: the quit
+before it emptied the keys, and the new ones are issued when that
+register answers. And a scenario can name a winning team nobody had a
+stay on; that team is in `winner_teams` with no row in `teams`.
 
 The `WIN` events of `server/update` are still sent.
 

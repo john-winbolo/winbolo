@@ -75,6 +75,10 @@ void winbolonetDestroy(bool isServer) {
     }
     httpDestroy();
   }
+  /* A round's result that was never posted: winbolonetGoodbye above posts
+   * and drops one, so this is a result held when WinBolo.net was already
+   * off, or with no session to quit. */
+  winbolonetServerDropGameOver();
   winbolonetEventsDestroy();
   winboloNetRunning = FALSE;
 }

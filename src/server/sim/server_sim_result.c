@@ -41,6 +41,7 @@
 #include "players.h"                /* playersGetPlayerName, playersIsAllie */
 #include "playersrejoin.h"          /* playersRejoinHeldTeams — the teams waiting for a player to come back */
 #include "bot_manager.h"            /* botManagerSeatBrainName */
+#include "scenario_defs.h"          /* SCN_TEXT_MAX — the length of a scenario's line */
 #include "../../winbolonet/winbolonet_core.h"     /* winbolonetIsRunning */
 #include "../../winbolonet/winbolonet_server.h"   /* WbnGameResult, winbolonetServerSetGameOver, winboloNetGetPlayerKey */
 #include "../../common/wb_log.h"
@@ -50,6 +51,7 @@ SDL_COMPILE_TIME_ASSERT(roundStaysMax, ROUND_STAYS_MAX == WBN_GAME_RESULT_STAYS_
 SDL_COMPILE_TIME_ASSERT(roundStayKeyLen, ROUND_STAY_KEY_LEN == WINBOLONET_KEY_LEN);
 SDL_COMPILE_TIME_ASSERT(roundStayBrainLen, ROUND_STAY_BRAIN_LEN == WBN_GAME_RESULT_BRAIN_LEN);
 SDL_COMPILE_TIME_ASSERT(roundResultTeamName, WBN_GAME_RESULT_TEAM_NAME_LEN == LOBBY_TEAM_NAME_LEN);
+SDL_COMPILE_TIME_ASSERT(roundResultText, WBN_GAME_RESULT_TEXT_LEN == SCN_TEXT_MAX);
 
 /* sim->tick counts half-steps, and a 20 ms frame of a running round runs
  * two. A paused frame runs none, so a time measured in ticks leaves the

@@ -134,5 +134,6 @@ bool wbnTestGameOverBeforeQuitOnCaller(void);
 bool wbnTestGameOverBeforeQuitGoodbye(void);
 bool wbnTestGameOverDeferredRotation(void);
 bool wbnTestGameOverRefusedNotRepeated(void);
+bool wbnTestGameOverDroppedWhenSwitchedOff(void);
 
 #endif /* WINBOLO_TEST_WBN_HARNESS_H */

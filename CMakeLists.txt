@@ -9057,6 +9057,12 @@ set_tests_properties(wbn.game_over_deferred_rotation PROPERTIES TIMEOUT 60)
 add_test(NAME wbn.game_over_refused_not_repeated
          COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_refused_not_repeated)
 set_tests_properties(wbn.game_over_refused_not_repeated PROPERTIES TIMEOUT 60)
+# A result still held when WinBolo.net is switched off (a register that got
+# no reply, or a teardown with it already off) is dropped, and the quit of
+# the next game registered in the same process carries no result.
+add_test(NAME wbn.game_over_dropped_when_switched_off
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_dropped_when_switched_off)
+set_tests_properties(wbn.game_over_dropped_when_switched_off PROPERTIES TIMEOUT 60)
 
 # ---- Include-rule check: the scenario surface is invisible to a frontend --
 # src/bolo/scenario_api/ is on the include path of scenario_host, sim_owner

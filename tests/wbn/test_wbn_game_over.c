@@ -627,6 +627,49 @@ bool wbnTestGameOverJson(void) {
     cJSON_Delete(body);
   }
 
+  /* Bytes that are not UTF-8 go in as '?', one for each, and text that is
+   * UTF-8 goes in as it is: a body that is not UTF-8 may be refused whole.
+   * The cases are a byte no sequence starts with, a sequence cut short by
+   * the end of the text, one longer than its character needs, and a
+   * surrogate. */
+  memset(r, 0, sizeof(*r));
+  r->reason = wbnGameOverAbandoned;
+  goStay(r, 0, "Zo\xC3\xAB \xE6\x97\xA5 \xF0\x9F\x98\x80", "", FALSE, "", 1, 0,
+         FALSE, 0);
+  goStay(r, 1, "Bad\xFFName", "", FALSE, "", 1, 0, FALSE, 0);
+  goStay(r, 2, "Cut\xE6\x97", "", TRUE, "Br\xC0\xAF" "ain", 1, 0, FALSE, 0);
+  goTeam(r, 1, "Red\xED\xA0\x80", WBN_TEAM_RESULT_NONE, 0, 0);
+  if (!goBuildAndCheck("bytes that are not UTF-8", r, &body)) {
+    ok = FALSE;
+  } else {
+    item = cJSON_GetObjectItemCaseSensitive(goPlayer(body, 0), "name");
+    if (!cJSON_IsString(item) ||
+        strcmp(item->valuestring,
+               "Zo\xC3\xAB \xE6\x97\xA5 \xF0\x9F\x98\x80") != 0) {
+      ok = goFail("bytes that are not UTF-8", "a UTF-8 name was changed");
+    }
+    item = cJSON_GetObjectItemCaseSensitive(goPlayer(body, 1), "name");
+    if (!cJSON_IsString(item) || strcmp(item->valuestring, "Bad?Name") != 0) {
+      ok = goFail("bytes that are not UTF-8",
+                  "a byte no sequence starts with was not sent as ?");
+    }
+    item = cJSON_GetObjectItemCaseSensitive(goPlayer(body, 2), "name");
+    if (!cJSON_IsString(item) || strcmp(item->valuestring, "Cut??") != 0) {
+      ok = goFail("bytes that are not UTF-8",
+                  "a sequence cut short was not sent as ?");
+    }
+    item = cJSON_GetObjectItemCaseSensitive(goPlayer(body, 2), "brain");
+    if (!cJSON_IsString(item) || strcmp(item->valuestring, "Br??ain") != 0) {
+      ok = goFail("bytes that are not UTF-8",
+                  "a sequence longer than it needs to be was not sent as ?");
+    }
+    item = cJSON_GetObjectItemCaseSensitive(goTeamRow(body, 0), "name");
+    if (!cJSON_IsString(item) || strcmp(item->valuestring, "Red???") != 0) {
+      ok = goFail("bytes that are not UTF-8", "a surrogate was not sent as ?");
+    }
+    cJSON_Delete(body);
+  }
+
   /* Nothing is held with WinBolo.net off. */
   winboloNetRunning = FALSE;
   goBaseResult(r, wbnGameOverShutdown);
@@ -1074,6 +1117,86 @@ bool wbnTestGameOverRefusedNotRepeated(void) {
   if (!goCheckPaths(kName, &ln, kExpected, count)) {
     ok = FALSE;
   } else if (!goCheckPosted(kName, &ln, 1, "time_limit")) {
+    ok = FALSE;
+  }
+  return ok;
+}
+
+bool wbnTestGameOverDroppedWhenSwitchedOff(void) {
+  static const char *kName = "gameOverDroppedWhenSwitchedOff";
+  static const char *kExpected[] = {
+    GO_PATH_REGISTER,   /* the first game's */
+    GO_PATH_REGISTER,   /* the second game's */
+    GO_PATH_QUIT,       /* the second game's, with no result ahead of it */
+  };
+  const int count = (int)(sizeof(kExpected) / sizeof(kExpected[0]));
+  WbnTestListener ln;
+  bool heldBefore;
+  bool applied;
+  bool heldAfterRegister;
+  bool heldAfterDestroy;
+  bool ok = TRUE;
+
+  if (!goStart(kName, &ln)) {
+    return FALSE;
+  }
+
+  /* A game ends while the register for its session is still out, so its
+   * rotation is deferred and the result waits in the module. That register
+   * then gets no reply: WinBolo.net is switched off, and no quit will ever
+   * be queued for the result to go ahead of. */
+  goSetResult(wbnGameOverAllBases);
+  heldBefore = winbolonetServerGameOverHeld();
+  applied = winbolonetApplyRegisterResult(/*status*/ -1, /*response*/ NULL);
+  heldAfterRegister = winbolonetServerGameOverHeld();
+
+  /* The same for a result that is held when the module is torn down with
+   * WinBolo.net already off, which posts no quit. */
+  winboloNetRunning = TRUE;
+  goSetResult(wbnGameOverTimeLimit);
+  winboloNetRunning = FALSE;
+  winbolonetDestroy(/*isServer*/ TRUE);
+  heldAfterDestroy = winbolonetServerGameOverHeld();
+  winbolonetThreadDestroy();
+  httpDestroy();
+  httpClearServerBearerToken();
+  winboloNetServerKey[0] = '\0';
+
+  /* The host starts another game in the same process and leaves it from
+   * the lobby. Its quit must not carry the earlier game's result. */
+  if (!goRegister()) {
+    fprintf(stderr, "%s: the second winbolonetCreateServer failed\n", kName);
+    ok = FALSE;
+  }
+  winbolonetDestroy(/*isServer*/ TRUE);
+
+  wbnTestWaitForRequests(&ln, count, GO_DRAIN_MS);
+  /* Room for a post that should not come. */
+  SDL_Delay(300);
+  httpClearServerBearerToken();
+  winboloNetRunning = FALSE;
+  winboloNetServerKey[0] = '\0';
+  wbnTestListenerStop(&ln);
+
+  if (heldBefore != TRUE) {
+    fprintf(stderr, "%s: no result was held after it was handed over\n", kName);
+    ok = FALSE;
+  }
+  if (applied != FALSE) {
+    fprintf(stderr, "%s: a register with no reply was applied\n", kName);
+    ok = FALSE;
+  }
+  if (heldAfterRegister != FALSE) {
+    fprintf(stderr, "%s: the result was still held after the register "
+                    "failed\n", kName);
+    ok = FALSE;
+  }
+  if (heldAfterDestroy != FALSE) {
+    fprintf(stderr, "%s: the result was still held after "
+                    "winbolonetDestroy\n", kName);
+    ok = FALSE;
+  }
+  if (!goCheckPaths(kName, &ln, kExpected, count)) {
     ok = FALSE;
   }
   return ok;
