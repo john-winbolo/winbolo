@@ -2747,6 +2747,10 @@ static void hostThinkJob(int index, void *userData) {
     if (MY_TANK(hs->cs) != NULL) {
         tankGetModifiers(MY_TANK(hs->cs), &mods);
     }
+    /* The brain plans with this connection's measured round trip
+     * (info.ping_ms): the smoothed ping the client's ping display shows.
+     * 0 until the first PONG, and a 0 leaves info.ping_ms unset. */
+    hs->cs->brainPingMs = clientSimGetNetPing(hs->cs);
     botRunnerPrepareThink(&hs->bot, gs, &mods);
     botRunnerThink(&hs->job, lastTargetMs, hs->inputTick);
 

@@ -5104,6 +5104,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_brain_binding_bounds.c
     tests/unit/test_brain_sandbox_hostile.c
     tests/unit/test_brain_push_rules.c
+    tests/unit/test_bot_host_brain_ping.c
     tests/unit/test_brain_inbox.c
     tests/unit/test_brain_list_scan.c
     tests/unit/test_brain_list_texts.c
@@ -6656,6 +6657,8 @@ set(_unit_test_names
     brain_crash_log_writes_file
     brain_crash_log_falls_back_to_luaptr
     brain_push_rules_written_on_change
+    bot_host_brain_ping_push
+    bot_host_brain_ping_measured
     brain_bounds_tail_bad_steps
     brain_bounds_tail_bad_neutral
     brain_bounds_think_errors
