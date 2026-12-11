@@ -2305,7 +2305,8 @@ function M.pill_shot_steer(state, world, info, now, mx, my, job)
   if not (res and res.hit) then return res end
   local n = math.floor(C.BUILDER_SEND_STEER_PATHS or 0)
   if n < 1 or info.inboat then return res end
-  local ticks = math.floor((C.BUILDER_SEND_STEER_SECONDS or 5) * BRAIN_TICKS_PER_SEC)
+  -- The window in engine ticks (2 a brain tick), as the c-sim counts.
+  local ticks = math.floor((C.BUILDER_SEND_STEER_SECONDS or 5) * BRAIN_TICKS_PER_SEC * 2)
   -- The pill whose shot kills him; a shell in the air: the nearest live
   -- hostile pill.
   local pill = type(res.hit.pill) == "number" and world.pills[res.hit.pill] or nil
@@ -2350,9 +2351,10 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
   if res and t0 then res.us_all = cus() - t0 end
   if res and res.steer then
     local c = res.steer
+    -- win: engine ticks (the trip and lag too); until_t: brain ticks.
     local win = math.min(res.steer_ticks or 0, (res.trip or 0) + (res.lag or 0))
-    state._send_steer = { mx = c.mx, my = c.my, until_t = now + win, path = c.path,
-                          t0 = now, lag = res.lag or 0,
+    state._send_steer = { mx = c.mx, my = c.my, until_t = now + math.ceil(win / 2),
+                          path = c.path, t0 = now, lag = math.ceil((res.lag or 0) / 2),
                           goal = { kind = "goto_tile", mx = c.mx, my = c.my,
                                    wx = U.m2w(c.mx), wy = U.m2w(c.my), target_id = -1,
                                    _send_steer = true } }
@@ -2361,8 +2363,8 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
     -- A send on the nav path with pill shots predicted: the prediction is
     -- safe only if the tank drives that path, so it does, for the steer
     -- window or the trip: to the square the track has it on at that tick.
-    local S = math.floor((C.BUILDER_SEND_STEER_SECONDS or 5) * BRAIN_TICKS_PER_SEC)
-    local win = math.min(S, (res.trip or 0) + (res.lag or 0))
+    local S = math.floor((C.BUILDER_SEND_STEER_SECONDS or 5) * BRAIN_TICKS_PER_SEC * 2)
+    local win = math.min(S, (res.trip or 0) + (res.lag or 0))   -- engine ticks
     local k = math.min(win, res.trk_n)
     if k >= 1 then
       local tmx, tmy = bit.rshift(res.trk[2 * k - 1], 8), bit.rshift(res.trk[2 * k], 8)
@@ -2376,8 +2378,8 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
           lmx, lmy = smx, smy
         end
       end
-      state._send_steer = { mx = tmx, my = tmy, until_t = now + win, nav = true, path = path,
-                            t0 = now, lag = res.lag or 0,
+      state._send_steer = { mx = tmx, my = tmy, until_t = now + math.ceil(win / 2), nav = true,
+                            path = path, t0 = now, lag = math.ceil((res.lag or 0) / 2),
                             goal = { kind = "goto_tile", mx = tmx, my = tmy,
                                      wx = U.m2w(tmx), wy = U.m2w(tmy), target_id = -1,
                                      _send_steer = true } }
