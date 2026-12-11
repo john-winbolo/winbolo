@@ -1457,6 +1457,7 @@ bolo_apply_include_rules(winbolonet_core runtime_only)
 
 add_library(winbolonet_client STATIC
     src/winbolonet/winbolonet_client.c
+    src/winbolonet/wbn_game_search.c
     src/winbolonet/wbn_comments.cpp
     src/winbolonet/wbn_news.cpp
     src/winbolonet/wbn_news_parser.cpp
@@ -1667,7 +1668,6 @@ target_link_libraries(WinBoloIOS PRIVATE server_round_log_static)
 # is already in the news and ratings block above.
 target_sources(WinBoloIOS PRIVATE
     src/gui/sdl3/dialogs/imgui_wbn_browser.cpp
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
     src/gui/mobile/mobile_log_player.cpp
     # The live spectator feed in the reel, in place of the modal viewer's
     # spectatorRun.
@@ -2112,6 +2112,7 @@ bolo_apply_include_rules(winbolonet_server runtime_only)
 
 add_library(winbolonet_client STATIC
     src/winbolonet/winbolonet_client.c
+    src/winbolonet/wbn_game_search.c
     src/winbolonet/wbn_comments.cpp
     src/winbolonet/wbn_news.cpp
     src/winbolonet/wbn_news_parser.cpp
@@ -2160,7 +2161,6 @@ set(CLIENT_SOURCES
     src/client_frontend/mute_session.c
     src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp
     src/gui/sdl3/dialogs/imgui_star_rating.cpp
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
     src/gui/sdl3/map_preview_popup.cpp
     src/gui/sdl3/lobby_start_list.cpp
     src/gui/sdl3/map_preview_view.cpp
@@ -2952,7 +2952,6 @@ set(LOGVIEWER_IMGUI_SOURCES
 # LOGVIEWER_LIB_SOURCES because the WinBolo client already links its own copy.
 set(LOGVIEWER_WBN_BROWSER_SOURCES
     src/gui/sdl3/dialogs/imgui_wbn_browser.cpp
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
     src/gui/sdl3/dialogs/imgui_star_rating.cpp
     src/gui/sdl3/dialogs/dialog_footer.cpp
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
@@ -5316,8 +5315,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Log viewer events panel list: replays after a seek back and pinned
     # lines (test_lv_event_list.c).
     tests/unit/test_lv_event_list.c
-    # WinBolo.net log browser table sort rule (test_wbn_browser_sort.c).
-    tests/unit/test_wbn_browser_sort.c
+    # The WinBolo.net game search's conditions, addresses and answers
+    # (test_wbn_game_search.c).
+    tests/unit/test_wbn_game_search.c
     # The focus outline's key rule: the first Enter, Space or arrow with the
     # outline hidden only shows it (test_nav_outline.cpp).
     tests/unit/test_nav_outline.cpp
@@ -5563,8 +5563,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # of imgui_events.cpp so test_lv_event_list.c drives the code the panel
     # runs.
     src/logviewer/lv_event_list.c
-    # The WinBolo.net log browser's sort rule, for test_wbn_browser_sort.c.
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
+    # The WinBolo.net game search, for test_wbn_game_search.c.
+    src/winbolonet/wbn_game_search.c
     # The focus outline, for test_nav_outline.cpp (needs imgui_backends).
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
     # The Controller Disconnected box and the tutorial message, for
@@ -6384,7 +6384,22 @@ set(_unit_test_names
     lv_same_map_runs
     lv_event_list_replay
     lv_event_list_pinned
-    wbn_browser_sort
+    wbn_game_search_query_params
+    wbn_game_search_query_comma_names
+    wbn_game_search_address_round_trip
+    wbn_game_search_accounts
+    wbn_game_search_parse_page
+    wbn_game_search_parse_counts
+    wbn_game_search_parse_empty_page
+    wbn_game_search_parse_capped
+    wbn_game_search_parse_400
+    wbn_game_search_parse_429
+    wbn_game_search_parse_503
+    wbn_game_search_dates
+    wbn_game_search_chips
+    wbn_game_search_layout
+    wbn_game_search_query_longest
+    wbn_game_search_parse_untrusted
     nav_outline_first_enter_shows
     nav_outline_first_space_shows
     nav_outline_first_arrow_shows

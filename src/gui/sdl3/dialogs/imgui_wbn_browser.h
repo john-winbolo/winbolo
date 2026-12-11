@@ -17,9 +17,10 @@
 
 /*********************************************************
  * Name:          imgui_wbn_browser.h
- * Purpose:       WinBolo.net log browser dialog.
- *                Browse, search, download, and comment on
- *                archived game logs from WinBolo.net.
+ * Purpose:       The Game Logs dialog: find finished games on
+ *                WinBolo.net by conditions, list the player's
+ *                own and the recordings on this device, and
+ *                watch, save, link or comment on one.
  *********************************************************/
 
 #ifndef IMGUI_WBN_BROWSER_H

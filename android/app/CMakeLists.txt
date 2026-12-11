@@ -377,6 +377,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/winbolonet/wbn_serverlist.c
     ${PROJ_ROOT}/src/winbolonet/wbn_map.c
     ${PROJ_ROOT}/src/winbolonet/winbolonet_client.c
+    ${PROJ_ROOT}/src/winbolonet/wbn_game_search.c
     ${PROJ_ROOT}/src/winbolonet/winbolonet_server.c
     ${PROJ_ROOT}/src/winbolonet/wbn_comments.cpp
     ${PROJ_ROOT}/src/winbolonet/wbn_news.cpp
@@ -392,7 +393,6 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_star_rating.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_rating.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_wbn_browser.cpp
-    ${PROJ_ROOT}/src/gui/sdl3/dialogs/wbn_browser_sort.c
     ${PROJ_ROOT}/src/gui/sdl3/map_preview_fetch.cpp
     ${PROJ_ROOT}/src/gui/sdl3/local_map_index.c
     ${PROJ_ROOT}/src/gui/sdl3/wbn_map_source.cpp

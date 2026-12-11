@@ -1302,6 +1302,15 @@ int wbn_api_get_public(const char *path, char **response_out) {
   return wbn_api_get_impl(path, response_out, NULL, false, NULL, 0L, 0L);
 }
 
+/* The Retry-After header is not read on this transport: -1, and the
+ * caller waits its own default. */
+int wbn_api_get_public_cancellable(const char *path, char **response_out,
+                                   volatile int *cancel_flag,
+                                   int *retry_after_out) {
+  if (retry_after_out) *retry_after_out = -1;
+  return wbn_api_get_impl(path, response_out, cancel_flag, false, NULL, 0L, 0L);
+}
+
 int wbn_api_get_bearer_cancellable(const char *path, const char *bearerToken,
                                    char **response_out, volatile int *cancel_flag) {
   if (response_out) *response_out = NULL;

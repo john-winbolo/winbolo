@@ -1774,9 +1774,28 @@ int run_lv_same_map_runs(void);
 int run_lv_event_list_replay(void);
 int run_lv_event_list_pinned(void);
 
-/* WinBolo.net log browser table sort (test_wbn_browser_sort.c): each column's
- * key in both directions, ties and no sort in the server's order. */
-int run_wbn_browser_sort(void);
+/* WinBolo.net game search (test_wbn_game_search.c): the query string of every
+ * parameter, names with a comma, website addresses read back, the documented
+ * answers (a page, past the end, capped, 400, 429, 503), the two player
+ * counts, dates, chips and the Game Logs dialog's layout rule. */
+int run_wbn_game_search_query_params(void);
+int run_wbn_game_search_query_comma_names(void);
+int run_wbn_game_search_address_round_trip(void);
+int run_wbn_game_search_accounts(void);
+int run_wbn_game_search_parse_page(void);
+int run_wbn_game_search_parse_counts(void);
+int run_wbn_game_search_parse_empty_page(void);
+int run_wbn_game_search_parse_capped(void);
+int run_wbn_game_search_parse_400(void);
+int run_wbn_game_search_parse_429(void);
+int run_wbn_game_search_parse_503(void);
+int run_wbn_game_search_dates(void);
+int run_wbn_game_search_chips(void);
+int run_wbn_game_search_layout(void);
+/* The longest search fits its buffers, and an answer's numbers and array
+ * length are kept inside what the fields and a page can hold. */
+int run_wbn_game_search_query_longest(void);
+int run_wbn_game_search_parse_untrusted(void);
 int run_nav_outline_first_enter_shows(void);
 int run_nav_outline_first_space_shows(void);
 int run_nav_outline_first_arrow_shows(void);
