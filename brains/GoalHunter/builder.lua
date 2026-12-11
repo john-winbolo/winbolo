@@ -2309,19 +2309,6 @@ function M.pill_fire_exempt(state, site)
   return false
 end
 
--- The danger limit each site's old threat check used (with
--- BUILDER_SEND_CERTAIN_DEATH_ONLY off): gather LGM_GATHER_MAX_DANGER, the
--- slow-terrain road LGM_DANGER_MED, the drowning road and the shield walls
--- LGM_DANGER_HIGH, every other send LGM_DANGER_LOW.
-local PILL_FIRE_THR_SITE = {
-  gather = "LGM_GATHER_MAX_DANGER", slow_build = "LGM_DANGER_MED",
-  water_build = "LGM_DANGER_HIGH", base_shield = "LGM_DANGER_HIGH",
-  wall_shield = "LGM_DANGER_HIGH",
-}
-function M.pill_fire_thr(state, site)
-  return C[PILL_FIRE_THR_SITE[site] or "LGM_DANGER_LOW"] or 0
-end
-
 local function send_refused(state, world, info, now, site, x, y, job)
   -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): a visible enemy tank
   -- within the keep-out radius of the target or the walk = no send. Asked
@@ -2339,13 +2326,15 @@ local function send_refused(state, world, info, now, site, x, y, job)
                                    mode = state.builder and state.builder.mode }
     return true
   end
-  -- C.BUILDER_HOLD_UNDER_PILL_FIRE: a hostile pill firing at the tank keeps
-  -- the builder in (danger.pill_fire_hold, the site's old danger limit).
+  -- C.BUILDER_HOLD_UNDER_PILL_FIRE: no send when a pill shot (one in the
+  -- air, or one a pill is predicted to fire at the tank) kills him on his
+  -- trip (danger.pill_shot_predict). Otherwise he goes, even under fire.
   if C.BUILDER_HOLD_UNDER_PILL_FIRE and not M.pill_fire_exempt(state, site) then
-    local h = danger.pill_fire_hold(state, world, info, M.pill_fire_thr(state, site))
-    if h then
-      danger.log_pill_fire_hold(state, now, site, job or SEND_SITE_JOB[site], x, y, h)
-      state._builder_no_dispatch = { tick = now, why = "pill_fire", site = site,
+    local j = job or SEND_SITE_JOB[site]
+    local res = danger.pill_shot_predict(state, world, info, now, x, y, j)
+    danger.log_pill_shot_pred(state, now, site, j, x, y, res)
+    if res and res.hit then
+      state._builder_no_dispatch = { tick = now, why = "pill_shot", site = site,
                                      mode = state.builder and state.builder.mode }
       return true
     end
