@@ -673,6 +673,10 @@ do
         and logged(" chosen$") ~= nil, LOG[2])
   -- Death 2: the shot fired 1 tick after the send hits the pill he
   -- rebuilds beside him; no tank path changes that: refused.
+  -- C.BUILDER_STEER_NO_DEST_SQUARE off here: the candidates are tried
+  -- (test_builder_steer_dest_square.lua has the knob on).
+  local nods0 = C.BUILDER_STEER_NO_DEST_SQUARE
+  C.BUILDER_STEER_NO_DEST_SQUARE = false
   LOG = {}
   st = tstate(nil, 2287)
   st._pts = FIX2.track
@@ -688,6 +692,20 @@ do
   check("death 2: candidates tried", r and r.cands and #r.cands >= 1, r and r.cands and #r.cands)
   check("death 2: every candidate hits: refused", r and r.hit and r.hit.f == 1 and not r.steer, desc(r))
   check("death 2: no steer orders", st._send_steer == nil)
+  -- Knob on: the hit is a pill square hit on his job square (104,133):
+  -- refused without a candidate.
+  C.BUILDER_STEER_NO_DEST_SQUARE = true
+  LOG = {}
+  st = tstate(nil, 2287)
+  st._pts = FIX2.track
+  WALK_FIX = FIX2.walk
+  track(st, st._pts)
+  r = danger.pill_send_check(st, tworld(nil, true), i2, 2287, "trepair", "rebuild", 104, 133)
+  check("death 2, dest square knob: refused, no candidate", r and r.hit and r.dest_sq
+        and not r.cands and not r.steer and st._send_steer == nil, desc(r))
+  check("death 2, dest square knob: log", logged("^BUILDER_PILL_SHOT_PRED t=2287 refuse site=trepair job=rebuild dest=%(104,133%) .* nosteer=dest_square$") ~= nil,
+        LOG[1])
+  C.BUILDER_STEER_NO_DEST_SQUARE = false
   -- The margin (BUILDER_SEND_STEER_MARGIN_WU 128): a near miss is a hit.
   -- Death 1 is hit sooner on the nav path and still steered; death 2 is
   -- still refused.
@@ -706,6 +724,7 @@ do
   r = danger.pill_send_check(st, tworld(nil, true), i2, 2287, "trepair", "rebuild", 104, 133)
   check("margin: death 2 refused", r and r.hit and not r.steer and st._send_steer == nil, desc(r))
   C.BUILDER_SEND_STEER_MARGIN_WU = margin
+  C.BUILDER_STEER_NO_DEST_SQUARE = nods0
   -- Paths 0: the prediction alone (no candidate).
   C.BUILDER_SEND_STEER_PATHS = 0
   st = tstate(nil, 609)

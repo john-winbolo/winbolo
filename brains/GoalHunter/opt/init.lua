@@ -5654,6 +5654,15 @@ function Brain.think(info)
           end
         end
       end
+      -- C.BSV2_LEAVE_DROP_GOAL: the base shield loop left this pad
+      -- (BASE_SHIELD_V2_LEAVE): drop the refuel goal now, not when a later
+      -- refuel pass marks the base blocked.
+      if state._bsv2_leave then
+        local lv = require("base_shield_v2").leave_drops_goal(state, state.goal, now)
+        if lv and goal_valid then
+          goal_valid = false
+        end
+      end
     end
     if not goal_valid then
       log.event("goal_invalid", string.format("%s@%d,%d", gk, gmx, gmy))
