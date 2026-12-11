@@ -2343,6 +2343,21 @@ end
 -- state._send_steer = { mx, my, until_t, goal } (steering.lua drives to
 -- the candidate's last square until until_t: the steer window or the
 -- trip, whichever is shorter). Returns res; res.hit = refused.
+-- The squares of track trk (x1, y1, ...) over ticks 1..k, each once in
+-- order: the path steering follows (steering.lua M.steer).
+local function trk_squares(trk, k)
+  local path, lmx, lmy = {}, -1, -1
+  for t = 1, k do
+    local smx, smy = bit.rshift(trk[2 * t - 1], 8), bit.rshift(trk[2 * t], 8)
+    if smx ~= lmx or smy ~= lmy then
+      path[#path + 1] = smx
+      path[#path + 1] = smy
+      lmx, lmy = smx, smy
+    end
+  end
+  return path
+end
+
 function M.pill_send_check(state, world, info, now, site, job, mx, my)
   local cus = rawget(_G, "clock_us")
   local t0 = cus and cus() or nil
@@ -2351,8 +2366,13 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
   if res and res.steer then
     local c = res.steer
     local win = math.min(res.steer_ticks or 0, (res.trip or 0) + (res.lag or 0))
+    -- Follow the candidate's simulated track (its squares), not its
+    -- waypoints: a nav route between far waypoints can leave the track.
+    local path = c.path
+    local k = math.min(win, c.n or 0)
+    if c.trk and k >= 1 then path = trk_squares(c.trk, k) end
     state._send_steer = { mx = c.mx, my = c.my, until_t = now + win,
-                          path = c.path, t0 = now, lag = res.lag or 0,
+                          path = path, t0 = now, lag = res.lag or 0,
                           goal = { kind = "goto_tile", mx = c.mx, my = c.my,
                                    wx = U.m2w(c.mx), wy = U.m2w(c.my), target_id = -1,
                                    _send_steer = true } }
@@ -2367,15 +2387,7 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
     if k >= 1 then
       local tmx, tmy = bit.rshift(res.trk[2 * k - 1], 8), bit.rshift(res.trk[2 * k], 8)
       -- The track's squares to the window end, for steering to follow.
-      local path, lmx, lmy = {}, -1, -1
-      for t = 1, k do
-        local smx, smy = bit.rshift(res.trk[2 * t - 1], 8), bit.rshift(res.trk[2 * t], 8)
-        if smx ~= lmx or smy ~= lmy then
-          path[#path + 1] = smx
-          path[#path + 1] = smy
-          lmx, lmy = smx, smy
-        end
-      end
+      local path = trk_squares(res.trk, k)
       state._send_steer = { mx = tmx, my = tmy, until_t = now + win, nav = true,
                             path = path, t0 = now, lag = res.lag or 0,
                             goal = { kind = "goto_tile", mx = tmx, my = tmy,

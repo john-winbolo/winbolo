@@ -53,6 +53,9 @@ typedef struct BrainWorldSim BrainWorldSim;
  * adds the lag shift at 250 ms RTT (13 ticks) and one tick. Only that
  * reader asks for more than WSIM_TRACK_MAX; the run itself is unchanged. */
 #define WSIM_TRACK_LONG_MAX 288
+/* Shell speed, WU a sim tick (the classic rule): the real turn model's
+ * push delay (a shell pushes our tank when it lands). */
+#define WSIM_SHELL_WU_PER_TICK 32
 
 typedef struct {
   uint8_t  mx, my;
