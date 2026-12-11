@@ -16760,13 +16760,17 @@ end
 
 -- steal_tie_accept -- the holder's side of C.ALLY_CLAIM_TIE_ETA on an stq.
 -- true (+ reason) when the costs are inside the ALLY_CLAIMED_STEAL_FRAC band
--- and the challenger's path wins pt2_claim.tie_keep. Both paths must be
--- known. The caller has already granted a meaningfully cheaper challenger.
+-- and the challenger's path is strictly shorter (pt2_claim.tie_keep).
+-- Both paths must be known; equal paths keep the pill with the holder.
+-- The caller has already granted a meaningfully cheaper challenger.
 function M.steal_tie_accept(my_cost, my_eta, rq_cost, rq_eta, self_pn, from_pn)
   if not C.ALLY_CLAIM_TIE_ETA or not (my_cost and rq_cost and my_eta and rq_eta) then
     return false
   end
   if my_cost < rq_cost * (1 - (C.ALLY_CLAIMED_STEAL_FRAC or 0.10)) then return false end
+  -- Only a strictly shorter path wins the pill: on equal paths the holder
+  -- keeps it, whatever the player numbers.
+  if rq_eta >= my_eta then return false end
   local keep, why = require("pt2_claim").tie_keep(my_eta, rq_eta, self_pn, from_pn)
   return not keep, why
 end

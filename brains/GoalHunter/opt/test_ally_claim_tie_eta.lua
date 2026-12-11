@@ -187,7 +187,8 @@ C.ALLY_CLAIM_TIE_ETA = true
 print("holder reply")
 check("band, challenger shorter: accept", G.steal_tie_accept(120, 80, 120, 15, 2, 3) == true)
 check("band, challenger longer: refuse", G.steal_tie_accept(120, 15, 120, 80, 3, 2) == false)
-check("band, equal path, challenger lower pn: accept", G.steal_tie_accept(120, 15, 120, 15, 3, 2) == true)
+check("band, equal path, challenger lower pn: refuse", G.steal_tie_accept(120, 15, 120, 15, 3, 2) == false)
+check("band, equal path, challenger higher pn: refuse", G.steal_tie_accept(120, 15, 120, 15, 2, 3) == false)
 check("we meaningfully cheaper: refuse", G.steal_tie_accept(100, 80, 120, 15, 2, 3) == false)
 check("no challenger path: refuse", G.steal_tie_accept(120, 80, 120, nil, 2, 3) == false)
 C.ALLY_CLAIM_TIE_ETA = false
