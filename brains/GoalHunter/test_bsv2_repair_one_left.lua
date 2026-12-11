@@ -5,9 +5,9 @@
 --   1. on: repair after hit 4 at every interval; off: hit 3 under iv 50.
 --   2. on: the repair gate opens at STEP_ON_HI + ONSQUARE_GT + FIRE_SAME_GT
 --      + lag (40 with no lag); off: the fixed 45. Intervals 40..100.
---   3. lag: lgm_aim's measured key delay D (thinks) adds D - 1; heavy lag
---      past the interval means no repair; the lag is ignored with the knob
---      off or with LGM_AIM_DELAY_EST off (D fixed at 1).
+--   3. lag: info.ping_ms adds (ping + 10) / 20 gt (the engine's split);
+--      heavy lag past the interval means no repair; the lag is ignored
+--      with the knob off; no ping (a bot inside the server) = no lag.
 --   4. presets: KEEL / MAST off.
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build/_deps/luajit_src-src/src/luajit.exe test_bsv2_repair_one_left.lua
@@ -171,13 +171,13 @@ print(string.format("setup: pad (%d,%d) pill (%d,%d) wall (%d,%d) park (%d,%d) m
 check("setup: one new wall", #w0 == 1)
 
 local KNOB0 = C.BSV2_REPAIR_ONE_LEFT
-local EST0 = C.LGM_AIM_DELAY_EST
 
 check("default on", C.BSV2_REPAIR_ONE_LEFT == true)
 check("keel off", C.PRESETS.keel.BSV2_REPAIR_ONE_LEFT == false)
 check("mast off", C.PRESETS.mast.BSV2_REPAIR_ONE_LEFT == false)
 
-local function set_lag(st, lag) st._lgm_aim = { recs = {}, D = 1 + lag, out_q = {} } end
+-- a round trip that the engine splits into exactly `lag` ticks
+local function lag_info(lag) return { ping_ms = 20 * lag } end
 
 print("1. repair_at_hits")
 C.BSV2_REPAIR_ONE_LEFT = true
@@ -205,23 +205,21 @@ do
 end
 
 print("2. repair_min_iv, no lag")
-C.LGM_AIM_DELAY_EST = true
 do
-  local st = {}
-  set_lag(st, 0)
+  local inf = {}
   C.BSV2_REPAIR_ONE_LEFT = true
   local need = C.BSV2_STEP_ON_HI + C.BSV2_ONSQUARE_GT + C.BSV2_FIRE_SAME_GT
-  check("on: need = 2 + 35 + 3 = 40", V2.repair_min_iv(st) == need and need == 40, V2.repair_min_iv(st))
-  check("on: nil state = no lag", V2.repair_min_iv(nil) == 40)
+  check("on: need = 2 + 35 + 3 = 40", V2.repair_min_iv(inf) == need and need == 40, V2.repair_min_iv(inf))
+  check("on: nil info = no lag", V2.repair_min_iv(nil) == 40)
   C.BSV2_REPAIR_ONE_LEFT = false
-  check("off: 45", V2.repair_min_iv(st) == 45)
+  check("off: 45", V2.repair_min_iv(inf) == 45)
 end
 
 -- the gate over 40..100: does a repair send ever pass in 2 intervals?
 local function gate_opens(I, lag)
   reset()
   local st, w, info, S = mk()
-  set_lag(st, lag)
+  info.ping_ms = 20 * lag
   TER[WK] = C.T_HALFBUILD
   S.v2 = { land = { [WK] = 1003 }, f1 = 1000, iv = I }
   local any, why0 = false, nil
@@ -251,11 +249,15 @@ end
 
 print("3. lag")
 C.BSV2_REPAIR_ONE_LEFT = true
+check("ping split: nil 0, 0 0, 9 0, 10 1, 29 1, 100 5, 200 10, 600 30",
+      V2.lag_gt({}) == 0 and V2.lag_gt({ ping_ms = 0 }) == 0 and V2.lag_gt({ ping_ms = 9 }) == 0
+      and V2.lag_gt({ ping_ms = 10 }) == 1 and V2.lag_gt({ ping_ms = 29 }) == 1
+      and V2.lag_gt({ ping_ms = 100 }) == 5 and V2.lag_gt({ ping_ms = 200 }) == 10
+      and V2.lag_gt({ ping_ms = 600 }) == 30)
 for _, lag in ipairs({ 0, 1, 3, 5, 10, 13 }) do
-  local st = {}
-  set_lag(st, lag)
-  check(string.format("lag %d: need %d", lag, 40 + lag), V2.lag_gt(st) == lag and V2.repair_min_iv(st) == 40 + lag,
-        V2.repair_min_iv(st))
+  local inf = lag_info(lag)
+  check(string.format("lag %d: need %d", lag, 40 + lag), V2.lag_gt(inf) == lag and V2.repair_min_iv(inf) == 40 + lag,
+        V2.repair_min_iv(inf))
   local bad = {}
   for _, I in ipairs({ 40, 43, 45, 49, 50, 53, 60 }) do
     if gate_opens(I, lag) ~= (I >= 40 + lag) then bad[#bad + 1] = I end
@@ -265,30 +267,22 @@ end
 do
   local any, why = gate_opens(50, 13)
   check("heavy lag 13, iv 50: no repair", not any and why == "iv=50<53 lag=13", why)
-  local st = {}
-  set_lag(st, 13)
   C.BSV2_REPAIR_ONE_LEFT = false
-  check("off: lag ignored (45)", V2.repair_min_iv(st) == 45)
+  check("off: lag ignored (45)", V2.repair_min_iv(lag_info(13)) == 45)
   C.BSV2_REPAIR_ONE_LEFT = true
-  C.LGM_AIM_DELAY_EST = false
-  check("LGM_AIM_DELAY_EST off: D fixed, lag 0", V2.lag_gt(st) == 0 and V2.repair_min_iv(st) == 40)
-  C.LGM_AIM_DELAY_EST = true
 end
 
 print("4. sustainable / stay")
 do
-  local st = {}
-  set_lag(st, 0)
   C.BSV2_REPAIR_ONE_LEFT = true
-  check("on: iv 42 sustainable", V2.sustainable(42, 10000, nil, st))
-  check("on: iv 39 not (5 x 39 < 10000)", not V2.sustainable(39, 10000, nil, st))
-  set_lag(st, 5)
-  check("on, lag 5: iv 42 not", not V2.sustainable(42, 10000, nil, st))
+  check("on: iv 42 sustainable", V2.sustainable(42, 10000, nil, lag_info(0)))
+  check("on: iv 39 not (5 x 39 < 10000)", not V2.sustainable(39, 10000, nil, lag_info(0)))
+  check("on, lag 5: iv 42 not", not V2.sustainable(42, 10000, nil, lag_info(5)))
   C.BSV2_REPAIR_ONE_LEFT = false
-  check("off: iv 42 not, iv 45 yes", not V2.sustainable(42, 10000, nil, st) and V2.sustainable(45, 10000, nil, st))
+  check("off: iv 42 not, iv 45 yes", not V2.sustainable(42, 10000, nil, lag_info(5))
+        and V2.sustainable(45, 10000, nil, lag_info(5)))
 end
 
 C.BSV2_REPAIR_ONE_LEFT = KNOB0
-C.LGM_AIM_DELAY_EST = EST0
 print(string.format("%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

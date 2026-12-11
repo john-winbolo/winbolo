@@ -3169,8 +3169,9 @@ M.BSV2_REPAIR_MIN_IV     = 45   -- spec: repair only with this interval or more 
 -- builder needs only one gap between landings long enough for his trip,
 -- and repairing every 3 hits means 1/3 more trips, so more builder
 -- exposure. Faster pills too: the fixed BSV2_REPAIR_MIN_IV gate becomes
--- the trip's need, STEP_ON_HI + ONSQUARE_GT + FIRE_SAME_GT + our measured
--- order delay (base_shield_v2 M.repair_min_iv; 40 gt with no lag). No new
+-- the trip's need, STEP_ON_HI + ONSQUARE_GT + FIRE_SAME_GT + our order
+-- delay from info.ping_ms, (ping + 10) / 20 gt as the engine splits it
+-- (base_shield_v2 M.repair_min_iv; 40 gt with no lag). No new
 -- numbers. false = the old rule (hit 3 under BSV2_REPAIR_LATE_MIN_IV, gate
 -- 45). KEEL / MAST: false.
 M.BSV2_REPAIR_ONE_LEFT   = true
