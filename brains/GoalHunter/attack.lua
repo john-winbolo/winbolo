@@ -8153,9 +8153,30 @@ local function update_attack_substate_body(goal, state, world, info)
           _now - goal._pp_hold_since))
       end
     end
+    -- C.ATTACK_PP_HOLD_SAFE_SPOT: wait on the wait_for_lgm spot, not in
+    -- place (steering.lua drives there). nil = brake where we are.
+    if C.ATTACK_PP_HOLD_SAFE_SPOT then
+      local tmx = bit.rshift(info.tankx, 8)
+      local tmy = bit.rshift(info.tanky, 8)
+      local wmx, wmy, why = require("goals").pick_wait_spot(state, info, tmx, tmy)
+      local sp = goal._pp_hold_spot
+      if why == "moved" or why == "sticky" then
+        if not sp or sp.mx ~= wmx or sp.my ~= wmy then
+          goal._pp_hold_spot = { mx = wmx, my = wmy }
+          print2(string.format("PP_HOLD_SPOT t=%d pill=(%d,%d) tank=(%d,%d) spot=(%d,%d) why=%s armour=%d",
+            state.tick or 0, pmx, pmy, tmx, tmy, wmx, wmy, why, info.armour or -1))
+        end
+      elseif sp and not (sp.mx == tmx and sp.my == tmy) then
+        -- Here is safe (or no safe tile): stop where we are.
+        goal._pp_hold_spot = nil
+        print2(string.format("PP_HOLD_SPOT t=%d pill=(%d,%d) tank=(%d,%d) spot=none why=%s",
+          state.tick or 0, pmx, pmy, tmx, tmy, why))
+      end
+    end
     return  -- hold, don't advance plan_position until LGM is back
   end
   goal._pp_hold_since = nil
+  goal._pp_hold_spot = nil
   goal._pp_hold_print = nil
 
   -- Only log on substate transitions (avoid spamming every tick)

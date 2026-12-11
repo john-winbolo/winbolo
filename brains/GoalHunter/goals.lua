@@ -9322,6 +9322,7 @@ local function pick_wait_spot(state, info, tmx, tmy)
   end
   return tmx, tmy, "no_alternative"
 end
+M.pick_wait_spot = pick_wait_spot   -- attack.lua PP_HOLD_LGM (C.ATTACK_PP_HOLD_SAFE_SPOT)
 
 -- WAIT_LGM_DANGER_PENALTY (Andrew Dec 8 2026, g06 case): extra wait_for_lgm
 -- cost for the pills that have the TANK's current position in range. Uses

@@ -3075,6 +3075,16 @@ M.ATTACK_RUSH_STANDOFF    = 1.5   -- tiles from pill center to park the point-bl
 -- is genuinely walking home is still worth waiting for, and every observed
 -- freeze had the stranded flag set.
 M.ATTACK_PP_HOLD_SKIP_STRANDED = true  -- false = hold even on a stranded man (pre-2026-09-07)
+-- ATTACK_PP_HOLD_SAFE_SPOT (2026-12-11, g06 bot2 brain t=11215-11660): the
+-- plan_position hold for a man out of the tank (attack.lua PP_HOLD_LGM) braked
+-- the tank wherever it stood. In g06 that was (136,122), 3.6 squares from the
+-- target pill #3, while a new builder walked back from his respawn: the tank
+-- stood about 380 ticks and the pill hit it four times (40 -> 20 armour).
+-- On: while it holds, the tank waits on the wait_for_lgm spot
+-- (goals.pick_wait_spot: its own tile when that is safe and not under fire,
+-- else the best safe tile toward the man). Logs PP_HOLD_SPOT. No new numbers:
+-- the spot uses the WAIT_LGM_* values. Off: brake in place (KEEL, MAST).
+M.ATTACK_PP_HOLD_SAFE_SPOT = true
 M.HARDLINE_ENGAGE_RANGE   = 10    -- only switch to kill_hardline within this many tiles of the pill (PILL_FIRE_RANGE 8 + 2). Farther away, use the normal approach (which handles boats / disembark); the hardline land-rush only kicks in once we're near firing range.
 -- On: the kill_hardline gate (1-HP pill, ATTACK_RUSH_MIN_ARMOUR,
 -- ATTACK_RUSH_MAX_ANGER, blitz-only, HARDLINE_ENGAGE_RANGE) is tested again
@@ -11258,6 +11268,8 @@ M.PRESETS = {
     -- LGM the brain has already flagged state.lgm_stranded. KEEL holds for
     -- him regardless, which is the other half of the Everard deadlock.
     ATTACK_PP_HOLD_SKIP_STRANDED = false,
+    -- 2026-12-11: the plan_position hold brakes in place, even in pill fire.
+    ATTACK_PP_HOLD_SAFE_SPOT = false,
     -- 2026-09-06: SHELLS_LOW 20 -> 19 (Andrew: "SHELLS_LOW=19 is really what I
     -- want"). KEEL treats exactly 20 shells as low; the new default does not.
     SHELLS_LOW = 20,
@@ -12314,6 +12326,7 @@ M.PRESETS.mast = {
   BUILDER_HOLD_UNDER_PILL_FIRE      = false,
   BUILDER_SEND_STEER_PATHS          = 0,
   BUILDER_SEND_NAV_LOCK_GUARD       = false,
+  ATTACK_PP_HOLD_SAFE_SPOT          = false,
   BUILDER_LEASH_EUCLID              = false,  -- Manhattan leash, as in 2.2.1
   BUILDER_NO_IDLE_FARM_UNDER_FIRE   = false,
   BUILDER_REPAIR_CLAIM_SHARE        = false,
