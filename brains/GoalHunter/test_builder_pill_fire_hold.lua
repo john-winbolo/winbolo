@@ -17,6 +17,8 @@
 --   6. lag: ping_ms shifts the trip and widens each fire tick.
 --   7. exempt sends, the builder pool row, the quick repair row.
 --   8. knob off: no prediction, no log.
+--   9. the pill's reload as we see it (danger.note_pill_fire): a calm
+--      pill seen firing every 6 ticks is predicted at 6, not 100.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_pill_fire_hold.lua
@@ -468,6 +470,34 @@ do
   check("no log", logged("BUILDER_PILL_SHOT_PRED") == nil, LOG[1])
   danger.pill_shot_predict = real
   C.BUILDER_HOLD_UNDER_PILL_FIRE = true
+end
+
+
+-- ── 9. the pill's reload as we see it ────────────────────────────────────
+print("9. seen reload (note_pill_fire)")
+do
+  LOG = {}
+  -- A calm pill (no anger): the anger model says pill_attack_ticks (100).
+  -- Its shots seen 6 ticks apart give the real reload.
+  local function calm()
+    local w = tworld()
+    w.pills[0].anger, w.pills[0].anger_tick = nil, nil
+    return w
+  end
+  local new_shell = { { 99 * 256 + 128 + 6 * 32, 131 * 256 + 128, 64, 255, 56 } }
+  local old_shell = { { 99 * 256 + 128 + 7 * 32, 131 * 256 + 128, 64, 255, 55 } }
+  local w = calm()
+  danger.note_pill_fire(w, tinfo(TX, TY, old_shell), NOW - 12)
+  check("a shell 7 steps out is not a new shot", w.pills[0]._pf_last == nil, w.pills[0]._pf_last)
+  danger.note_pill_fire(w, tinfo(TX, TY, new_shell), NOW - 12)
+  check("a shell 6 steps out is a shot this tick", w.pills[0]._pf_last == NOW - 12, w.pills[0]._pf_last)
+  danger.note_pill_fire(w, tinfo(TX, TY, new_shell), NOW - 6)
+  check("two shots: gap 6", w.pills[0]._pf_gap == 6 and w.pills[0]._pf_last == NOW - 6, w.pills[0]._pf_gap)
+  local st = tstate()
+  local a = predict(st, calm(), tinfo(TX, TY), 103, 132, "wall")
+  local b = predict(st, w, tinfo(TX, TY), 103, 132, "wall")
+  check("calm pill, nothing seen: few shots", a and a.n <= 3, desc(a))
+  check("seen reload 6: refused", b and b.hit and b.hit.pill == 0 and b.n > a.n, desc(b))
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

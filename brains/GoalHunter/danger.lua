@@ -1850,11 +1850,45 @@ local function tank_at(info, trk_n, e)
 end
 M._tank_at = tank_at
 
+-- C.BUILDER_HOLD_UNDER_PILL_FIRE: each hostile pill's shots as we see
+-- them, once a tick (init.lua, after M.update). A pill's shell is first in
+-- view QR.shell_lead steps out (shell_start_add plus its fire-tick move),
+-- so a shell of ours to see that near its pill was fired this tick. The
+-- gap between two such shots is the pill's reload then (pillsUpdate:
+-- reload counts up to speed, then it fires). p._pf_last: the last shot
+-- seen; p._pf_gap: the gap before it. A shot that hit something before we
+-- saw it makes one gap twice as long; the next shot puts it right.
+function M.note_pill_fire(world, info, now)
+  if not (world and world.pills and info and info.objects) then return end
+  local QR = require("quick_repair")
+  local lead = QR.shell_lead(info)
+  local near = (lead + 0.5) * C.SHELL_SPEED
+  for _, ob in ipairs(info.objects) do
+    if ob.type == OBJECT_SHOT and (ob.owner or 255) == 255 and (ob.info or 0) ~= 0 then
+      for _, p in pairs(world.pills) do
+        if (p.health or 0) > 0 and not p.in_tank and p.mx and p._pf_last ~= now then
+          local ddx, ddy = ob.x - (p.mx * 256 + 128), ob.y - (p.my * 256 + 128)
+          if ddx * ddx + ddy * ddy <= near * near then
+            local k = math.floor(math.sqrt(ddx * ddx + ddy * ddy) / C.SHELL_SPEED + 0.5)
+            local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
+            local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
+            if k <= lead and QR.ticks_to_tile(ob.x + 0.0, ob.y + 0.0, -vx, -vy, p.mx, p.my, lead + 1) then
+              if p._pf_last and now > p._pf_last then p._pf_gap = now - p._pf_last end
+              p._pf_last = now
+              break
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
 -- The fire ticks (errand ticks 1 .. h_end) of pill p, as pillsUpdate.
 local FIRE = {}
 local function pill_fire_ticks(p, info, now, x, h_end, trk_n, range2)
   local QR = require("quick_repair")
-  local nxt, reload = QR.pill_next_fire(p, info, now, x)
+  local _, reload, last = QR.pill_next_fire(p, info, now, x)
   local pcx, pcy = p.mx * 256 + 128, p.my * 256 + 128
   -- The spacing of its shells in view.
   local lead = QR.shell_lead(info)
@@ -1882,7 +1916,12 @@ local function pill_fire_ticks(p, info, now, x, h_end, trk_n, range2)
     end
     if best then R = best end
   end
+  -- The gap between its last two shots we saw (M.note_pill_fire).
+  if p._pf_gap and (not R or p._pf_gap < R) then R = p._pf_gap end
   if not R or R < 1 then R = 1 end
+  if p._pf_last and p._pf_last <= now and (not last or p._pf_last > last) then last = p._pf_last end
+  local nxt = now + 1
+  if last and last + R > nxt then nxt = last + R end
   local function in_range(e)
     local tx, ty = tank_at(info, trk_n, e)
     local dx, dy = tx - pcx, ty - pcy
