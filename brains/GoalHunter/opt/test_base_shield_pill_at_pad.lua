@@ -227,11 +227,29 @@ for _, c in ipairs({
         has("why=pill_gone pill=%(116,113%) %(BASE_SHIELD_PILL_AT_PAD%)"), LOG[#LOG])
 end
 do
-  local saved = PILLX
-  PILLX = 117    -- 10 steps from the pad
+  local saved, savedy = PILLX, PILLY
+  -- C.PILL_THREATS_EUCLID (2026-12-11): the pad range is straight-line.
+  -- (117,113) is (8,2) from the pad: Manhattan 10 (out), straight 8.25 (in).
+  PILLX = 117
+  C.PILL_THREATS_EUCLID = false
   local st = run(109, 115, pill())
-  check("out of PILL_RANGE_MAP of the pad: ends", st._bss == nil, st._bss)
-  PILLX = saved
+  check("(8,2), knob off: Manhattan 10 is out of range, ends", st._bss == nil, st._bss)
+  C.PILL_THREATS_EUCLID = true
+  st = run(109, 115, pill())
+  check("(8,2), knob on: straight 8.25 is in range, shield goes on", st._bss ~= nil)
+  PILLX = 119    -- (10,2): 10.2 straight, out both ways
+  st = run(109, 115, pill())
+  check("(10,2), knob on: out of PILL_RANGE_MAP of the pad: ends", st._bss == nil, st._bss)
+  -- g08 geometry: pill (5,5) from the pad, 7.07 straight, Manhattan 10.
+  PILLX, PILLY = 114, 120
+  st = run(109, 115, pill())
+  check("(5,5) g08, knob on: shield goes on", st._bss ~= nil)
+  C.PILL_THREATS_EUCLID = false
+  st = run(109, 115, pill())
+  check("(5,5) g08, knob off: ends pill_gone (old)",
+        st._bss == nil and has("why=pill_gone pill=%(114,120%)"), LOG[#LOG])
+  C.PILL_THREATS_EUCLID = true
+  PILLX, PILLY = saved, savedy
   st = run(109, 115, pill({ owner = "neutral" }))
   check("neutral pill in range: shield goes on", st._bss ~= nil)
 end
