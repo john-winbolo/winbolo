@@ -613,33 +613,8 @@
 
 /* WBN Log Browser dialog */
 #define STR_DLGWBN_WINTITLE                 708
-#define STR_DLGWBN_TITLE                    709
-#define STR_DLGWBN_TAB_RECENT               710
-#define STR_DLGWBN_TAB_TOPRATED             711
-#define STR_DLGWBN_TAB_MOSTDOWNLOADED       712
-#define STR_DLGWBN_TAB_SEARCH               713
-#define STR_DLGWBN_LOADING                  714
-#define STR_DLGWBN_NOCONNECT                715
-#define STR_DLGWBN_MINPLAYERS               716
-#define STR_DLGWBN_SEARCHFILTERS            717
-#define STR_DLGWBN_HINT_PLAYER              718
-#define STR_DLGWBN_HINT_MAP                 719
-#define STR_DLGWBN_SEARCH_BTN               720
-#define STR_DLGWBN_ERROR                    721
-#define STR_DLGWBN_COL_MAP                  722
-#define STR_DLGWBN_COL_TYPE                 723
-#define STR_DLGWBN_COL_PLAYERS              724
 #define STR_DLGWBN_COL_RATING               725
-#define STR_DLGWBN_COL_SIZE                 726
-#define STR_DLGWBN_COL_DATE                 727
-#define STR_DLGWBN_PLAYERS_LBL              728
-#define STR_DLGWBN_NUMPLAYERS_FMT           729
-#define STR_DLGWBN_PLAYERS_OTHERS_FMT       2860
-#define STR_DLGWBN_PLAYERS_OTHER_ONE        2861
-#define STR_DLGWBN_DURATION                 730
 #define STR_DLGWBN_RATING                   731
-#define STR_DLGWBN_DOWNLOADS_FMT            732
-#define STR_DLGWBN_SIZE                     733
 #define STR_DLGWBN_COMMENTS_FMT             734
 #define STR_DLGWBN_NOCOMMENTS               735
 #define STR_DLGWBN_ADDCOMMENT               736
@@ -648,24 +623,207 @@
 #define STR_DLGWBN_POSTED                   739
 #define STR_DLGWBN_LOADINGDETAIL            740
 #define STR_DLGWBN_DOWNLOADING              741
-#define STR_DLGWBN_VIEWLOG                  742
 #define STR_DLGWBN_NOLOG                    743
-#define STR_DLGWBN_PREV                     744
-#define STR_DLGWBN_NEXT                     745
-#define STR_DLGWBN_PAGE                     746
 #define STR_DLGWBN_OPENFILE                 747
-#define STR_DLGWBN_PARSERR                  748
 #define STR_DLGWBN_NETERR                   749
-#define STR_DLGWBN_LOADERR                  750
-#define STR_DLGWBN_DOWNLOAD_FAILED          751
-#define STR_DLGWBN_NOSAVEPATH               752
 #define STR_DLGWBN_SELECTPROMPT             753
-#define STR_DLGWBN_FETCHERR                 754
-#define STR_DLGWBN_UNKNOWN_ERR              755
 #define STR_DLGWBN_FILEFILTER               756
 #define STR_DLGWBN_TAB_MYGAMES              1863
-#define STR_DLGWBN_MYGAMES_SIGNIN           1864
 #define STR_DLGWBN_MYGAMES_NONE             1865
+
+/* Game Logs: Find a game, My games and On this device (imgui_wbn_browser.cpp).
+ * Placeholders: {number}, {number2} counts; {string1} a name or value. */
+#define STR_DLGWBN_GAMELOGS                      4120
+#define STR_DLGWBN_VIEW_FIND                     4121
+#define STR_DLGWBN_VIEW_MINE                     4122
+#define STR_DLGWBN_VIEW_DEVICE                   4123
+#define STR_DLGWBN_GAMES_WHERE                   4124
+#define STR_DLGWBN_ADD_CONDITION                 4125
+#define STR_DLGWBN_ADD_SHORT                     4126
+#define STR_DLGWBN_CLEAR_ALL                     4127
+#define STR_DLGWBN_MAX_CONDITIONS                4128
+#define STR_DLGWBN_CHIP_REMOVE_TIP               4129
+#define STR_DLGWBN_SORT                          4130
+#define STR_DLGWBN_SORT_FMT                      4131
+#define STR_DLGWBN_SORT_NEWEST                   4132
+#define STR_DLGWBN_SORT_OLDEST                   4133
+#define STR_DLGWBN_SORT_LONGEST                  4134
+#define STR_DLGWBN_SORT_RATED                    4135
+#define STR_DLGWBN_GAMES_FMT                     4136
+#define STR_DLGWBN_GAMES_ONE                     4137
+#define STR_DLGWBN_SHOWN_FMT                     4138
+#define STR_DLGWBN_TIMES_UTC                     4139
+#define STR_DLGWBN_FIRST                         4140
+#define STR_DLGWBN_PREVIOUS                      4141
+#define STR_DLGWBN_NEXTPAGE                      4142
+#define STR_DLGWBN_LAST                          4143
+#define STR_DLGWBN_PAGE_OF                       4144
+#define STR_DLGWBN_CAPPED_FMT                    4145
+#define STR_DLGWBN_PAST_END                      4146
+#define STR_DLGWBN_SEARCHING                     4147
+#define STR_DLGWBN_NONE_MATCH                    4148
+#define STR_DLGWBN_NONE_AT_ALL                   4149
+#define STR_DLGWBN_RATED_ONLY                    4150
+#define STR_DLGWBN_REMOVE_FMT                    4151
+#define STR_DLGWBN_ERR_NOREACH                   4152
+#define STR_DLGWBN_ERR_KEPT                      4153
+#define STR_DLGWBN_ERR_HTTP_FMT                  4154
+#define STR_DLGWBN_ERR_BAD                       4155
+#define STR_DLGWBN_ERR_BUSY                      4156
+#define STR_DLGWBN_ERR_WAIT_FMT                  4157
+#define STR_DLGWBN_ERR_UNAVAILABLE               4158
+#define STR_DLGWBN_TRY_AGAIN                     4159
+#define STR_DLGWBN_DEVICE_GAMES                  4160
+#define STR_DLGWBN_MINE_SIGNIN                   4161
+#define STR_DLGWBN_MINE_NOTE                     4162
+#define STR_DLGWBN_GUESTS_FMT                    4163
+#define STR_DLGWBN_AND_GUESTS_FMT                4164
+#define STR_DLGWBN_NOT_RATED                     4165
+#define STR_DLGWBN_PLAYERS_FMT                   4166
+#define STR_DLGWBN_PLAYERS_ONE                   4167
+#define STR_DLGWBN_LEN_MIN                       4168
+#define STR_DLGWBN_LEN_HMIN                      4169
+#define STR_DLGWBN_LEN_SERVER_TIP                4170
+#define STR_DLGWBN_THIS_GAME                     4171
+#define STR_DLGWBN_WHO_ELSE                      4172
+#define STR_DLGWBN_WHO_ON_PAGE                   4173
+#define STR_DLGWBN_WHO_NONE                      4174
+#define STR_DLGWBN_WHO_ADD_TIP                   4175
+#define STR_DLGWBN_GAME_TYPE_FMT                 4176
+#define STR_DLGWBN_OUT_OF_10                     4177
+#define STR_DLGWBN_RATINGS_FMT                   4178
+#define STR_DLGWBN_RATINGS_ONE                   4179
+#define STR_DLGWBN_DOWNLOADS_N                   4180
+#define STR_DLGWBN_DOWNLOADS_ONE                 4181
+#define STR_DLGWBN_PLAYERS_HEAD                  4182
+#define STR_DLGWBN_COMMENTS_N                    4183
+#define STR_DLGWBN_COMMENT_FAILED                4184
+#define STR_DLGWBN_WATCH                         4185
+#define STR_DLGWBN_SAVE_COPY                     4186
+#define STR_DLGWBN_WEBSITE                       4187
+#define STR_DLGWBN_COPY_LINK                     4188
+#define STR_DLGWBN_ADD_COMMENT                   4189
+#define STR_DLGWBN_LINK_COPIED                   4190
+#define STR_DLGWBN_SAVED                         4191
+#define STR_DLGWBN_SAVE_FAILED                   4192
+#define STR_DLGWBN_DL_FAILED                     4193
+#define STR_DLGWBN_GAME_N_OF                     4194
+#define STR_DLGWBN_COPY_SEARCH                   4195
+#define STR_DLGWBN_OPEN_SEARCH                   4196
+#define STR_DLGWBN_PASTE_SEARCH                  4197
+#define STR_DLGWBN_PASTE_NONE                    4198
+#define STR_DLGWBN_PASTE_DONE                    4199
+#define STR_DLGWBN_PASTE_SKIPPED                 4200
+#define STR_DLGWBN_EDIT_TITLE                    4201
+#define STR_DLGWBN_EDIT_TITLE_CHANGE             4202
+#define STR_DLGWBN_TICK_NOTE                     4203
+#define STR_DLGWBN_REMOVE_CONDITION              4204
+#define STR_DLGWBN_APPLY                         4205
+#define STR_DLGWBN_F_MAP                         4206
+#define STR_DLGWBN_F_PLAYERS                     4207
+#define STR_DLGWBN_F_COUNT                       4208
+#define STR_DLGWBN_F_DATE                        4209
+#define STR_DLGWBN_F_TYPE                        4210
+#define STR_DLGWBN_F_REPLAY                      4211
+#define STR_DLGWBN_F_LENGTH                      4212
+#define STR_DLGWBN_F_RATING                      4213
+#define STR_DLGWBN_OP_MAP_IS                     4214
+#define STR_DLGWBN_OP_MAP_LIKE                   4215
+#define STR_DLGWBN_OP_PLAYERS_ALL                4216
+#define STR_DLGWBN_OP_PLAYERS_ANY                4217
+#define STR_DLGWBN_OP_PLAYERS_NOT                4218
+#define STR_DLGWBN_OP_EXACTLY                    4219
+#define STR_DLGWBN_OP_AT_LEAST                   4220
+#define STR_DLGWBN_OP_AT_MOST                    4221
+#define STR_DLGWBN_OP_ON                         4222
+#define STR_DLGWBN_OP_ON_AFTER                   4223
+#define STR_DLGWBN_OP_ON_BEFORE                  4224
+#define STR_DLGWBN_OP_IS                         4225
+#define STR_DLGWBN_OP_IS_NOT                     4226
+#define STR_DLGWBN_CHIP_MAP                      4227
+#define STR_DLGWBN_CHIP_MAP_LIKE                 4228
+#define STR_DLGWBN_CHIP_PLAYERS                  4229
+#define STR_DLGWBN_CHIP_PLAYERS_ANY              4230
+#define STR_DLGWBN_CHIP_PLAYERS_NOT              4231
+#define STR_DLGWBN_CHIP_COUNT                    4232
+#define STR_DLGWBN_CHIP_COUNT_MIN                4233
+#define STR_DLGWBN_CHIP_COUNT_MAX                4234
+#define STR_DLGWBN_CHIP_DATE                     4235
+#define STR_DLGWBN_CHIP_DATE_FROM                4236
+#define STR_DLGWBN_CHIP_DATE_TO                  4237
+#define STR_DLGWBN_CHIP_TYPE                     4238
+#define STR_DLGWBN_CHIP_TYPE_NOT                 4239
+#define STR_DLGWBN_CHIP_REPLAY                   4240
+#define STR_DLGWBN_CHIP_LENGTH_MIN               4241
+#define STR_DLGWBN_CHIP_LENGTH_MAX               4242
+#define STR_DLGWBN_CHIP_RATING                   4243
+#define STR_DLGWBN_YES_LOWER                     4244
+#define STR_DLGWBN_NO_LOWER                      4245
+#define STR_DLGWBN_TYPE_OPEN                     4246
+#define STR_DLGWBN_TYPE_TOURNAMENT               4247
+#define STR_DLGWBN_TYPE_STRICT                   4248
+#define STR_DLGWBN_TYPE_SCRIPTED                 4249
+#define STR_DLGWBN_MAP_NAME                      4250
+#define STR_DLGWBN_PLAYER_NAME                   4251
+#define STR_DLGWBN_ADD_NAME                      4252
+#define STR_DLGWBN_UNIT_PLAYERS                  4253
+#define STR_DLGWBN_UNIT_MINUTES                  4254
+#define STR_DLGWBN_UNIT_RATING                   4255
+#define STR_DLGWBN_YEAR                          4256
+#define STR_DLGWBN_MONTH                         4257
+#define STR_DLGWBN_DAY                           4258
+#define STR_DLGWBN_TODAY                         4259
+#define STR_DLGWBN_7DAYS                         4260
+#define STR_DLGWBN_30DAYS                        4261
+#define STR_DLGWBN_NOTE_MAP_IS                   4262
+#define STR_DLGWBN_NOTE_MAP_LIKE                 4263
+#define STR_DLGWBN_NOTE_PLAYERS                  4264
+#define STR_DLGWBN_NOTE_COUNT                    4265
+#define STR_DLGWBN_NOTE_DATE                     4266
+#define STR_DLGWBN_NOTE_LENGTH                   4267
+#define STR_DLGWBN_NOTE_RATING                   4268
+#define STR_DLGWBN_NOTE_TYPE_NOT                 4269
+#define STR_DLGWBN_HINT_OPEN                     4270
+#define STR_DLGWBN_HINT_ADD                      4271
+#define STR_DLGWBN_HINT_SORT                     4272
+#define STR_DLGWBN_HINT_PAGE                     4273
+#define STR_DLGWBN_HINT_CLOSE                    4274
+#define STR_DLGWBN_HINT_PRESS                    4275
+#define STR_DLGWBN_HINT_PREVNEXT                 4276
+#define STR_DLGWBN_HINT_BACKLIST                 4277
+#define STR_DLGWBN_NAME_CONTAINS                 4278
+#define STR_DLGWBN_REFRESH                       4279
+#define STR_DLGWBN_DELETE                        4280
+#define STR_DLGWBN_DELETE_TITLE                  4281
+#define STR_DLGWBN_DELETE_BODY                   4282
+#define STR_DLGWBN_DEV_GAME                      4283
+#define STR_DLGWBN_DEV_DOWNLOADED                4284
+#define STR_DLGWBN_DEV_RECORDED                  4285
+#define STR_DLGWBN_DEV_NONE                      4286
+#define STR_DLGWBN_DEV_NONE_MATCH                4287
+#define STR_DLGWBN_MON_1                         4288
+#define STR_DLGWBN_MON_2                         4289
+#define STR_DLGWBN_MON_3                         4290
+#define STR_DLGWBN_MON_4                         4291
+#define STR_DLGWBN_MON_5                         4292
+#define STR_DLGWBN_MON_6                         4293
+#define STR_DLGWBN_MON_7                         4294
+#define STR_DLGWBN_MON_8                         4295
+#define STR_DLGWBN_MON_9                         4296
+#define STR_DLGWBN_MON_10                        4297
+#define STR_DLGWBN_MON_11                        4298
+#define STR_DLGWBN_MON_12                        4299
+#define STR_DLGWBN_F_ACCOUNTS                    4300
+#define STR_DLGWBN_CHIP_ACCOUNTS                 4301
+#define STR_DLGWBN_CHIP_ACCOUNTS_MIN             4302
+#define STR_DLGWBN_CHIP_ACCOUNTS_MAX             4303
+#define STR_DLGWBN_NOTE_ACCOUNTS                 4304
+#define STR_DLGWBN_DELETE_ALL_FMT                4305
+#define STR_DLGWBN_DELETE_SHOWN_FMT              4306
+#define STR_DLGWBN_DELETE_ALL_TITLE              4307
+#define STR_DLGWBN_DELETE_ALL_BODY               4308
+#define STR_DLGWBN_DELETE_SHOWN_BODY             4309
+#define STR_DLGWBN_HINT_DELETE_ALL               4310
 
 /* Lobby "Last round" panel — between-rounds scoreboard + awards.
  * 1866 reserved for STR_DLGLOBBY_SPECTATOR_TAG (merges from main). */
@@ -1546,8 +1704,8 @@
 #define STR_DLGSETTINGS_USE_NATTRAV         1208
 /* Settings window — the short names of the two above for the name column;
    the full sentences above are their tooltips */
-#define STR_DLGSETTINGS_USE_UPNP_SHORT      4243
-#define STR_DLGSETTINGS_USE_NATTRAV_SHORT   4244
+#define STR_DLGSETTINGS_USE_UPNP_SHORT      4492
+#define STR_DLGSETTINGS_USE_NATTRAV_SHORT   4493
 
 /* Player-name validation (Phase 2). */
 #define STR_NAME_INVALID_EMPTY              1209
@@ -1635,7 +1793,7 @@
 #define STR_DLGSETTINGS_NEWS_AUTOSHOW       1261
 /* Its short name for the Settings window's name column; the sentence above
    is its tooltip */
-#define STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT 4245
+#define STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT 4494
 
 /* News popup + welcome News button strings. */
 #define STR_DLGWELCOME_NEWS                 1262
@@ -2046,7 +2204,7 @@
 #define STR_DLGSETTINGS_VOICE_TANKICONS         2052
 /* Its short name for the Settings window's name column; the sentence above
    is its tooltip */
-#define STR_DLGSETTINGS_VOICE_TANKICONS_SHORT   4246
+#define STR_DLGSETTINGS_VOICE_TANKICONS_SHORT   4495
 #define STR_DLGSETTINGS_VOICE_ECHOCANCEL        2053
 #define STR_DLGSETTINGS_VOICE_MICTEST_RECORDING 2054
 #define STR_DLGSETTINGS_VOICE_MICTEST_PLAYING   2055
@@ -2901,7 +3059,7 @@
 #define STR_DLGSETTINGS_SIMPLEZOOM_TIP      2229
 /* The short name of the first for the Settings window's name column; the
    sentence is the start of its tooltip */
-#define STR_DLGSETTINGS_SIMPLEZOOM_SHORT    4247
+#define STR_DLGSETTINGS_SIMPLEZOOM_SHORT    4496
 #define STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW 2230
 #define STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP 2231
 
@@ -3550,7 +3708,7 @@
 #define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP 2653
 /* Its short name for the Settings window's name column; the sentence is the
  * start of its tooltip */
-#define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT 4248
+#define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT 4497
 
 /* The Mods chooser's Save a copy arrow on a row only the server holds: its
  * tooltip, the three reasons it is greyed (a spectator, a server that does
@@ -3668,44 +3826,44 @@
 /* System Info panel — the Graphics card block. Bare nouns as the Memory
  * block's are. The 3D view's own count of the video memory it asked for,
  * its tooltip, and the kinds it is made of. */
-#define STR_DLGSYSINFO_GPU                       4249
-#define STR_DLGSYSINFO_VRAM3D                    4250
-#define STR_DLGSYSINFO_VRAM3D_TIP                4251
-#define STR_DLGSYSINFO_VRAM_GROUND               4252
-#define STR_DLGSYSINFO_VRAM_MODELS               4253
-#define STR_DLGSYSINFO_VRAM_SKIN                 4254
-#define STR_DLGSYSINFO_VRAM_SHADOW               4255
-#define STR_DLGSYSINFO_VRAM_TARGETS              4256
-#define STR_DLGSYSINFO_VRAM_EFFECTS              4257
-#define STR_DLGSYSINFO_VRAM_UPLOADS              4258
-#define STR_DLGSYSINFO_VRAM_OTHER                4259
+#define STR_DLGSYSINFO_GPU                       4498
+#define STR_DLGSYSINFO_VRAM3D                    4499
+#define STR_DLGSYSINFO_VRAM3D_TIP                4500
+#define STR_DLGSYSINFO_VRAM_GROUND               4501
+#define STR_DLGSYSINFO_VRAM_MODELS               4502
+#define STR_DLGSYSINFO_VRAM_SKIN                 4503
+#define STR_DLGSYSINFO_VRAM_SHADOW               4504
+#define STR_DLGSYSINFO_VRAM_TARGETS              4505
+#define STR_DLGSYSINFO_VRAM_EFFECTS              4506
+#define STR_DLGSYSINFO_VRAM_UPLOADS              4507
+#define STR_DLGSYSINFO_VRAM_OTHER                4508
 /* The 3D benchmark's column of the most video memory the 3D view asked for
  * during a run. */
-#define STR_BENCH3D_COL_VRAM                     4260
+#define STR_BENCH3D_COL_VRAM                     4509
 /* The CPU Usage block's row of the time spent drawing a frame, and the
  * Graphics card block's time spent waiting on the card, with their
  * tooltips. STR_DLGSYSINFO_DRAWING takes the place of the older
  * STR_DLGSYSINFO_GRAPHICS label. */
-#define STR_DLGSYSINFO_DRAWING                   4261
-#define STR_DLGSYSINFO_DRAWING_TIP               4262
-#define STR_DLGSYSINFO_GPU_WAIT                  4263
-#define STR_DLGSYSINFO_GPU_WAIT_TIP              4264
+#define STR_DLGSYSINFO_DRAWING                   4510
+#define STR_DLGSYSINFO_DRAWING_TIP               4511
+#define STR_DLGSYSINFO_GPU_WAIT                  4512
+#define STR_DLGSYSINFO_GPU_WAIT_TIP              4513
 /* The Graphics card block's figures from the operating system
  * (gpu_usage.h), each with its tooltip, and the card they are for. */
-#define STR_DLGSYSINFO_GPU_USE                   4265
-#define STR_DLGSYSINFO_GPU_USE_TIP               4266
-#define STR_DLGSYSINFO_GPU_BUSY                  4267
-#define STR_DLGSYSINFO_GPU_BUSY_TIP              4268
-#define STR_DLGSYSINFO_GPU_LOCAL                 4269
-#define STR_DLGSYSINFO_GPU_LOCAL_TIP             4270
-#define STR_DLGSYSINFO_GPU_SHARED                4271
-#define STR_DLGSYSINFO_GPU_SHARED_TIP            4272
-#define STR_DLGSYSINFO_GPU_BUDGET                4273
-#define STR_DLGSYSINFO_GPU_CARDMEM               4274
-#define STR_DLGSYSINFO_GPU_CARDMEM_TIP           4275
-#define STR_DLGSYSINFO_GPU_CARD                  4276
-#define STR_DLGSYSINFO_GPU_CARD_TIP              4277
-#define STR_DLGSYSINFO_GPU_CARD_GUESS            4278
+#define STR_DLGSYSINFO_GPU_USE                   4514
+#define STR_DLGSYSINFO_GPU_USE_TIP               4515
+#define STR_DLGSYSINFO_GPU_BUSY                  4516
+#define STR_DLGSYSINFO_GPU_BUSY_TIP              4517
+#define STR_DLGSYSINFO_GPU_LOCAL                 4518
+#define STR_DLGSYSINFO_GPU_LOCAL_TIP             4519
+#define STR_DLGSYSINFO_GPU_SHARED                4520
+#define STR_DLGSYSINFO_GPU_SHARED_TIP            4521
+#define STR_DLGSYSINFO_GPU_BUDGET                4522
+#define STR_DLGSYSINFO_GPU_CARDMEM               4523
+#define STR_DLGSYSINFO_GPU_CARDMEM_TIP           4524
+#define STR_DLGSYSINFO_GPU_CARD                  4525
+#define STR_DLGSYSINFO_GPU_CARD_TIP              4526
+#define STR_DLGSYSINFO_GPU_CARD_GUESS            4527
 
 /* The Scenario Text window: the status line and the announcement a
  * scenario or mod shows, in a window the player moves and resizes. 2905 to
@@ -3967,8 +4125,8 @@
 /* The switch in the corner of a map preview between the flat map and the
  * map in 3D, its tooltips, the reset button shown in 3D, and why the switch
  * cannot be used. */
-#define STR_MAPPREVIEW_TO_3D_TIP                 4189
-#define STR_MAPPREVIEW_TO_2D_TIP                 4190
+#define STR_MAPPREVIEW_TO_3D_TIP                 4438
+#define STR_MAPPREVIEW_TO_2D_TIP                 4439
 /* The Settings window's 3D preview of a skin (settings_skin_turntable.cpp). */
 #define STR_DLGSKIN_TURNTABLE_TIP                4345
 #define STR_DLGSKIN_TURNTABLE_2D_NOTE            4346
@@ -4007,84 +4165,84 @@
 #define STR_BENCH3D_FULL                         4366
 #define STR_BENCH3D_COUNT_ONE                    4367
 #define STR_BENCH3D_COUNT_MANY                   4368
-#define STR_BENCH3D_MINUTE_ONE                   4120
-#define STR_BENCH3D_MINUTES                      4121
-#define STR_BENCH3D_RUN                          4122
-#define STR_BENCH3D_WHY_IN_GAME                  4123
-#define STR_BENCH3D_WHY_NO_3D                    4124
-#define STR_BENCH3D_WHY_RESTART                  4125
-#define STR_BENCH3D_WHY_NOTHING                  4126
-#define STR_BENCH3D_WHY_TOO_MANY                 4127
-#define STR_BENCH3D_RUN_LINE                     4128
-#define STR_BENCH3D_SECONDS_LEFT                 4129
-#define STR_BENCH3D_GETTING_READY                4130
-#define STR_BENCH3D_STOP_HINT                    4131
-#define STR_BENCH3D_COL_AVG                      4132
-#define STR_BENCH3D_COL_LOW                      4133
-#define STR_BENCH3D_COL_MIN                      4134
-#define STR_BENCH3D_COL_MAX                      4135
-#define STR_BENCH3D_COL_MEDIAN                   4136
-#define STR_BENCH3D_COL_CPU                      4137
-#define STR_BENCH3D_COL_WAIT                     4138
-#define STR_BENCH3D_COL_TRIANGLES                4139
-#define STR_BENCH3D_COL_DRAWS                    4140
-#define STR_BENCH3D_COL_READY                    4141
-#define STR_BENCH3D_COL_ERROR                    4142
-#define STR_BENCH3D_TABLE_TIP                    4143
-#define STR_BENCH3D_COPY                         4144
-#define STR_BENCH3D_SAVE                         4145
-#define STR_BENCH3D_COPIED                       4146
-#define STR_BENCH3D_SAVED                        4147
-#define STR_BENCH3D_SAVE_FAILED                  4148
-#define STR_BENCH3D_STOPPED_NOTE                 4149
-#define STR_BENCH3D_TITLE                        4150
-#define STR_BENCH3D_H_GPU                        4151
-#define STR_BENCH3D_H_OS                         4152
-#define STR_BENCH3D_H_BUILD                      4153
-#define STR_BENCH3D_H_SCENE                      4154
-#define STR_BENCH3D_H_LENGTH                     4155
-#define STR_BENCH3D_H_DATE                       4156
-#define STR_BENCH3D_STATIC_SCENE                 4157
-#define STR_BENCH3D_LENGTH_TEXT                  4158
-#define STR_BENCH3D_ERR_STOPPED                  4159
-#define STR_BENCH3D_ERR_SKIN                     4160
-#define STR_BENCH3D_ERR_MAP                      4161
-#define STR_BENCH3D_ERR_VIEW                     4162
-#define STR_BENCH3D_ERR_NOT_READY                4163
-#define STR_BENCH3D_ERR_NO_PICTURE               4164
+#define STR_BENCH3D_MINUTE_ONE                   4369
+#define STR_BENCH3D_MINUTES                      4370
+#define STR_BENCH3D_RUN                          4371
+#define STR_BENCH3D_WHY_IN_GAME                  4372
+#define STR_BENCH3D_WHY_NO_3D                    4373
+#define STR_BENCH3D_WHY_RESTART                  4374
+#define STR_BENCH3D_WHY_NOTHING                  4375
+#define STR_BENCH3D_WHY_TOO_MANY                 4376
+#define STR_BENCH3D_RUN_LINE                     4377
+#define STR_BENCH3D_SECONDS_LEFT                 4378
+#define STR_BENCH3D_GETTING_READY                4379
+#define STR_BENCH3D_STOP_HINT                    4380
+#define STR_BENCH3D_COL_AVG                      4381
+#define STR_BENCH3D_COL_LOW                      4382
+#define STR_BENCH3D_COL_MIN                      4383
+#define STR_BENCH3D_COL_MAX                      4384
+#define STR_BENCH3D_COL_MEDIAN                   4385
+#define STR_BENCH3D_COL_CPU                      4386
+#define STR_BENCH3D_COL_WAIT                     4387
+#define STR_BENCH3D_COL_TRIANGLES                4388
+#define STR_BENCH3D_COL_DRAWS                    4389
+#define STR_BENCH3D_COL_READY                    4390
+#define STR_BENCH3D_COL_ERROR                    4391
+#define STR_BENCH3D_TABLE_TIP                    4392
+#define STR_BENCH3D_COPY                         4393
+#define STR_BENCH3D_SAVE                         4394
+#define STR_BENCH3D_COPIED                       4395
+#define STR_BENCH3D_SAVED                        4396
+#define STR_BENCH3D_SAVE_FAILED                  4397
+#define STR_BENCH3D_STOPPED_NOTE                 4398
+#define STR_BENCH3D_TITLE                        4399
+#define STR_BENCH3D_H_GPU                        4400
+#define STR_BENCH3D_H_OS                         4401
+#define STR_BENCH3D_H_BUILD                      4402
+#define STR_BENCH3D_H_SCENE                      4403
+#define STR_BENCH3D_H_LENGTH                     4404
+#define STR_BENCH3D_H_DATE                       4405
+#define STR_BENCH3D_STATIC_SCENE                 4406
+#define STR_BENCH3D_LENGTH_TEXT                  4407
+#define STR_BENCH3D_ERR_STOPPED                  4408
+#define STR_BENCH3D_ERR_SKIN                     4409
+#define STR_BENCH3D_ERR_MAP                      4410
+#define STR_BENCH3D_ERR_VIEW                     4411
+#define STR_BENCH3D_ERR_NOT_READY                4412
+#define STR_BENCH3D_ERR_NO_PICTURE               4413
 /* The Display tab's Window group: windowed or full screen, which kind of full
  * screen, the resolution for the kind that has one, why it cannot be chosen
  * where it cannot, the Apply button, and the box that asks whether to keep a
  * new display mode. */
-#define STR_DISPLAYMODE_HEADING                  4165
-#define STR_DISPLAYMODE_MODE                     4166
-#define STR_DISPLAYMODE_WINDOWED                 4167
-#define STR_DISPLAYMODE_DESKTOP                  4168
-#define STR_DISPLAYMODE_RESOLUTION               4169
-#define STR_DISPLAYMODE_MODE_TIP                 4170
-#define STR_DISPLAYMODE_RES_LABEL                4171
-#define STR_DISPLAYMODE_DESKTOP_MARK             4172
-#define STR_DISPLAYMODE_APPLY                    4173
-#define STR_DISPLAYMODE_NOTE_WINDOWED            4174
-#define STR_DISPLAYMODE_NOTE_DESKTOP             4175
-#define STR_DISPLAYMODE_NOTE_MONITOR             4176
-#define STR_DISPLAYMODE_NOTE_SCALED              4177
-#define STR_DISPLAYMODE_WHY_NO_MODES             4178
-#define STR_DISPLAYMODE_WHY_FIXED                4179
-#define STR_DISPLAYMODE_WHY_GAMESCOPE            4180
-#define STR_DISPLAYMODE_WHY_MAC                  4181
-#define STR_DISPLAYMODE_KEEP_TITLE               4182
-#define STR_DISPLAYMODE_KEEP_TEXT                4183
-#define STR_DISPLAYMODE_KEEP                     4184
-#define STR_DISPLAYMODE_REVERT                   4185
+#define STR_DISPLAYMODE_HEADING                  4414
+#define STR_DISPLAYMODE_MODE                     4415
+#define STR_DISPLAYMODE_WINDOWED                 4416
+#define STR_DISPLAYMODE_DESKTOP                  4417
+#define STR_DISPLAYMODE_RESOLUTION               4418
+#define STR_DISPLAYMODE_MODE_TIP                 4419
+#define STR_DISPLAYMODE_RES_LABEL                4420
+#define STR_DISPLAYMODE_DESKTOP_MARK             4421
+#define STR_DISPLAYMODE_APPLY                    4422
+#define STR_DISPLAYMODE_NOTE_WINDOWED            4423
+#define STR_DISPLAYMODE_NOTE_DESKTOP             4424
+#define STR_DISPLAYMODE_NOTE_MONITOR             4425
+#define STR_DISPLAYMODE_NOTE_SCALED              4426
+#define STR_DISPLAYMODE_WHY_NO_MODES             4427
+#define STR_DISPLAYMODE_WHY_FIXED                4428
+#define STR_DISPLAYMODE_WHY_GAMESCOPE            4429
+#define STR_DISPLAYMODE_WHY_MAC                  4430
+#define STR_DISPLAYMODE_KEEP_TITLE               4431
+#define STR_DISPLAYMODE_KEEP_TEXT                4432
+#define STR_DISPLAYMODE_KEEP                     4433
+#define STR_DISPLAYMODE_REVERT                   4434
 /* The 3D Renderer tab's Benchmark row: the button that opens the
  * benchmark's window, and the line beside it saying what it does. */
-#define STR_BENCH3D_OPEN                         4186
-#define STR_BENCH3D_OPEN_NOTE                    4187
+#define STR_BENCH3D_OPEN                         4435
+#define STR_BENCH3D_OPEN_NOTE                    4436
 /* The Benchmark window's line over its results: the last run with figures,
  * {number}x{number2} its size, {string1}, {string2} and {string3} its
  * average, min and max frame rates as the table shows them. */
-#define STR_BENCH3D_LAST_RUN                     4188
+#define STR_BENCH3D_LAST_RUN                     4437
 /* The 3D view's loading screen, shown while the view is made for the first
  * time in a run: its heading, and the step under way under it. */
 #define STR_VIEW3D_PREP_TITLE                    4323
@@ -4099,58 +4257,58 @@
  * run's quality with the samples a pixel it drew with ({string1} the
  * quality, {number} the samples), and why the anti-aliasing in use is less
  * than asked ({number} asked, {number2} in use). */
-#define STR_DLG3D_Q_CUSTOM                       4191
-#define STR_DLG3D_QUALITY_TIP                    4192
-#define STR_DLG3D_DETAILS                        4193
-#define STR_DLG3D_DETAILS_NOTE                   4194
-#define STR_DLG3D_D_AA                           4195
-#define STR_DLG3D_D_POST                         4196
-#define STR_DLG3D_D_SHADOWS                      4197
-#define STR_DLG3D_D_BLOOM                        4198
-#define STR_DLG3D_D_CORNERS                      4199
-#define STR_DLG3D_D_TREES                        4200
-#define STR_DLG3D_D_WATER                        4201
-#define STR_DLG3D_D_LIGHTING                     4202
-#define STR_DLG3D_D_EFFECTS                      4203
-#define STR_DLG3D_D_PILL_SMOKE                   4204
-#define STR_DLG3D_D_AMBIENT                      4205
-#define STR_DLG3D_D_AA_TIP                       4206
-#define STR_DLG3D_D_POST_TIP                     4207
-#define STR_DLG3D_D_SHADOWS_TIP                  4208
-#define STR_DLG3D_D_BLOOM_TIP                    4209
-#define STR_DLG3D_D_CORNERS_TIP                  4210
-#define STR_DLG3D_D_TREES_TIP                    4211
-#define STR_DLG3D_D_WATER_TIP                    4212
-#define STR_DLG3D_D_LIGHTING_TIP                 4213
-#define STR_DLG3D_D_EFFECTS_TIP                  4214
-#define STR_DLG3D_D_PILL_SMOKE_TIP               4215
-#define STR_DLG3D_D_AMBIENT_TIP                  4216
-#define STR_DLG3D_LEVEL_OFF                      4217
-#define STR_DLG3D_LEVEL_ON                       4218
-#define STR_DLG3D_LEVEL_LOW                      4219
-#define STR_DLG3D_LEVEL_MEDIUM                   4220
-#define STR_DLG3D_LEVEL_HIGH                     4221
-#define STR_DLG3D_LEVEL_BASIC                    4222
-#define STR_DLG3D_LEVEL_DETAILED                 4223
-#define STR_DLG3D_LEVEL_FLAT                     4224
-#define STR_DLG3D_LEVEL_SWELL                    4225
-#define STR_DLG3D_LEVEL_FULL                     4226
-#define STR_DLG3D_LEVEL_NONE                     4227
-#define STR_DLG3D_LEVEL_PUFFS                    4228
-#define STR_DLG3D_LEVEL_COLUMN                   4229
-#define STR_DLG3D_LEVEL_SAMPLES                  4230
-#define STR_DLG3D_AA_UNSUPPORTED                 4231
-#define STR_DLG3D_AA_REMAKE_NOTE                 4232
-#define STR_DLG3D_NEEDS_POST                     4233
-#define STR_DLG3D_TANK_MOTION                    4234
-#define STR_DLG3D_TANK_MOTION_TIP                4235
-#define STR_DLG3D_SHAKE_TIP                      4236
-#define STR_DLG3D_NEEDS_EFFECTS                  4237
-#define STR_DLG3D_FOCUS_NEEDS                    4238
-#define STR_BENCH3D_Q_CUSTOM_TIP                 4239
-#define STR_BENCH3D_CUSTOM_VALUES                4240
-#define STR_BENCH3D_Q_SAMPLES                    4241
-#define STR_DLG3D_AA_FALLS                       4242
+#define STR_DLG3D_Q_CUSTOM                       4440
+#define STR_DLG3D_QUALITY_TIP                    4441
+#define STR_DLG3D_DETAILS                        4442
+#define STR_DLG3D_DETAILS_NOTE                   4443
+#define STR_DLG3D_D_AA                           4444
+#define STR_DLG3D_D_POST                         4445
+#define STR_DLG3D_D_SHADOWS                      4446
+#define STR_DLG3D_D_BLOOM                        4447
+#define STR_DLG3D_D_CORNERS                      4448
+#define STR_DLG3D_D_TREES                        4449
+#define STR_DLG3D_D_WATER                        4450
+#define STR_DLG3D_D_LIGHTING                     4451
+#define STR_DLG3D_D_EFFECTS                      4452
+#define STR_DLG3D_D_PILL_SMOKE                   4453
+#define STR_DLG3D_D_AMBIENT                      4454
+#define STR_DLG3D_D_AA_TIP                       4455
+#define STR_DLG3D_D_POST_TIP                     4456
+#define STR_DLG3D_D_SHADOWS_TIP                  4457
+#define STR_DLG3D_D_BLOOM_TIP                    4458
+#define STR_DLG3D_D_CORNERS_TIP                  4459
+#define STR_DLG3D_D_TREES_TIP                    4460
+#define STR_DLG3D_D_WATER_TIP                    4461
+#define STR_DLG3D_D_LIGHTING_TIP                 4462
+#define STR_DLG3D_D_EFFECTS_TIP                  4463
+#define STR_DLG3D_D_PILL_SMOKE_TIP               4464
+#define STR_DLG3D_D_AMBIENT_TIP                  4465
+#define STR_DLG3D_LEVEL_OFF                      4466
+#define STR_DLG3D_LEVEL_ON                       4467
+#define STR_DLG3D_LEVEL_LOW                      4468
+#define STR_DLG3D_LEVEL_MEDIUM                   4469
+#define STR_DLG3D_LEVEL_HIGH                     4470
+#define STR_DLG3D_LEVEL_BASIC                    4471
+#define STR_DLG3D_LEVEL_DETAILED                 4472
+#define STR_DLG3D_LEVEL_FLAT                     4473
+#define STR_DLG3D_LEVEL_SWELL                    4474
+#define STR_DLG3D_LEVEL_FULL                     4475
+#define STR_DLG3D_LEVEL_NONE                     4476
+#define STR_DLG3D_LEVEL_PUFFS                    4477
+#define STR_DLG3D_LEVEL_COLUMN                   4478
+#define STR_DLG3D_LEVEL_SAMPLES                  4479
+#define STR_DLG3D_AA_UNSUPPORTED                 4480
+#define STR_DLG3D_AA_REMAKE_NOTE                 4481
+#define STR_DLG3D_NEEDS_POST                     4482
+#define STR_DLG3D_TANK_MOTION                    4483
+#define STR_DLG3D_TANK_MOTION_TIP                4484
+#define STR_DLG3D_SHAKE_TIP                      4485
+#define STR_DLG3D_NEEDS_EFFECTS                  4486
+#define STR_DLG3D_FOCUS_NEEDS                    4487
+#define STR_BENCH3D_Q_CUSTOM_TIP                 4488
+#define STR_BENCH3D_CUSTOM_VALUES                4489
+#define STR_BENCH3D_Q_SAMPLES                    4490
+#define STR_DLG3D_AA_FALLS                       4491
 
 /* The automatic 3D quality check (auto_quality.h): the button beside the
  * quality on the 3D tab and its tooltips; the question asked before every
@@ -4164,24 +4322,24 @@
  * the bodies for stopped and failed with {string1} the quality kept, and
  * the Put it back button); and the last check's lines. {string1} is a
  * quality's name unless said otherwise. */
-#define STR_AUTOQ_BUTTON                         4279
-#define STR_AUTOQ_BUTTON_TIP                     4280
-#define STR_AUTOQ_WHY_NETWORK                    4281
-#define STR_AUTOQ_CUSTOM_WARN                    4283
-#define STR_AUTOQ_RUN                            4284
-#define STR_AUTOQ_NOT_NOW                        4285
-#define STR_AUTOQ_PROMPT_TITLE                   4286
-#define STR_AUTOQ_PROMPT                         4287
-#define STR_AUTOQ_PROMPT_LATER                   4288
-#define STR_AUTOQ_RUN_LINE                       4289
-#define STR_AUTOQ_SET                            4290
-#define STR_AUTOQ_STOPPED                        4293
-#define STR_AUTOQ_FAILED                         4294
-#define STR_AUTOQ_LAST                           4295
-#define STR_AUTOQ_SYSINFO                        4297
-#define STR_AUTOQ_SYSINFO_VALUE                  4298
-#define STR_AUTOQ_SYSINFO_NONE                   4299
-#define STR_AUTOQ_WHY_NO_3D                      4300
+#define STR_AUTOQ_BUTTON                         4528
+#define STR_AUTOQ_BUTTON_TIP                     4529
+#define STR_AUTOQ_WHY_NETWORK                    4530
+#define STR_AUTOQ_CUSTOM_WARN                    4531
+#define STR_AUTOQ_RUN                            4532
+#define STR_AUTOQ_NOT_NOW                        4533
+#define STR_AUTOQ_PROMPT_TITLE                   4534
+#define STR_AUTOQ_PROMPT                         4535
+#define STR_AUTOQ_PROMPT_LATER                   4536
+#define STR_AUTOQ_RUN_LINE                       4537
+#define STR_AUTOQ_SET                            4538
+#define STR_AUTOQ_STOPPED                        4539
+#define STR_AUTOQ_FAILED                         4540
+#define STR_AUTOQ_LAST                           4541
+#define STR_AUTOQ_SYSINFO                        4542
+#define STR_AUTOQ_SYSINFO_VALUE                  4543
+#define STR_AUTOQ_SYSINFO_NONE                   4544
+#define STR_AUTOQ_WHY_NO_3D                      4545
 #define STR_AUTOQ_PAUSE_LINE                     4347
 #define STR_AUTOQ_CHANGE_LINE                    4348
 #define STR_AUTOQ_RUN_COUNT                      4349
@@ -4198,14 +4356,14 @@
  * a bar; COLUMN heads the small graph in a row of the benchmark's results
  * and COLUMN_TIP is its tooltip ({string1} the run's slowest frame in
  * milliseconds). */
-#define STR_FRAMEGRAPH_SHOW                      4301
-#define STR_FRAMEGRAPH_SHOW_TIP                  4302
-#define STR_FRAMEGRAPH_KEY                       4303
-#define STR_FRAMEGRAPH_FIGURES                   4304
-#define STR_FRAMEGRAPH_DRAWING                   4305
-#define STR_FRAMEGRAPH_WAITING                   4306
-#define STR_FRAMEGRAPH_COLUMN                    4307
-#define STR_FRAMEGRAPH_COLUMN_TIP                4308
+#define STR_FRAMEGRAPH_SHOW                      4546
+#define STR_FRAMEGRAPH_SHOW_TIP                  4547
+#define STR_FRAMEGRAPH_KEY                       4548
+#define STR_FRAMEGRAPH_FIGURES                   4549
+#define STR_FRAMEGRAPH_DRAWING                   4550
+#define STR_FRAMEGRAPH_WAITING                   4551
+#define STR_FRAMEGRAPH_COLUMN                    4552
+#define STR_FRAMEGRAPH_COLUMN_TIP                4553
 /* The 3D view's photo mode: its name in the View menu and the pause menu,
  * its Key Setup row, the help line along the bottom of the picture (with
  * the keyboard, {string1} and {string2} the tilt keys and {string3} the key
@@ -4213,8 +4371,8 @@
  * camera with the tank), the line after a picture is saved or could not be
  * ({string1} the file), the line while one is still being saved, why it
  * cannot be had now, and the Log Viewer's help line. */
-#define STR_PHOTO_MODE                           4309
-#define STR_PHOTO_KEYSETUP                       4310
+#define STR_PHOTO_MODE                           4554
+#define STR_PHOTO_KEYSETUP                       4555
 #define STR_PHOTO_HELP_KEYS                      4311
 #define STR_PHOTO_HELP_PAD                       4312
 #define STR_PHOTO_HELP_STILL                     4313

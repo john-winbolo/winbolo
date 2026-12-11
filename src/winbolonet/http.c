@@ -1233,15 +1233,17 @@ static int wbnXferInfoProgress(void *userPtr,
 static int wbn_api_get_run(const char *baseUrl, const char *path,
                            char **response_out, volatile int *cancel_flag,
                            bool sign, const char *bearerToken,
-                           long timeout_ms, long connect_timeout_ms);
+                           long timeout_ms, long connect_timeout_ms,
+                           int *retry_after_out);
 
 static int wbn_api_get_impl(const char *path, char **response_out,
                             volatile int *cancel_flag, bool sign,
                             const char *bearerToken, long timeout_ms,
-                            long connect_timeout_ms) {
+                            long connect_timeout_ms, int *retry_after_out) {
   char baseUrl[FILENAME_MAX];
   int  rc;
   if (response_out) *response_out = NULL;
+  if (retry_after_out) *retry_after_out = -1;
   /* Starts the module when it is stopped: the WBN map browser uses this
    * API even when the client isn't logged in / WBN subsystem isn't
    * otherwise active. */
@@ -1253,7 +1255,8 @@ static int wbn_api_get_impl(const char *path, char **response_out,
     return -1;
   }
   rc = wbn_api_get_run(baseUrl, path, response_out, cancel_flag, sign,
-                       bearerToken, timeout_ms, connect_timeout_ms);
+                       bearerToken, timeout_ms, connect_timeout_ms,
+                       retry_after_out);
   httpTransferEnd();
   return rc;
 }
@@ -1262,7 +1265,8 @@ static int wbn_api_get_impl(const char *path, char **response_out,
 static int wbn_api_get_run(const char *baseUrl, const char *path,
                            char **response_out, volatile int *cancel_flag,
                            bool sign, const char *bearerToken,
-                           long timeout_ms, long connect_timeout_ms) {
+                           long timeout_ms, long connect_timeout_ms,
+                           int *retry_after_out) {
   if (cancel_flag && *cancel_flag) return -2;
 
   CURL *curl = curl_easy_init();
@@ -1343,6 +1347,14 @@ static int wbn_api_get_run(const char *baseUrl, const char *path,
 
   long http_code = 0;
   curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+  if (retry_after_out && res == CURLE_OK) {
+    /* Seconds, whether the header gave seconds or a date; 0 without one. */
+    curl_off_t retryAfter = 0;
+    if (curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retryAfter) == CURLE_OK &&
+        retryAfter > 0) {
+      *retry_after_out = retryAfter > 86400 ? 86400 : (int)retryAfter;
+    }
+  }
 
   curl_slist_free_all(headers);
   curl_easy_cleanup(curl);
@@ -1368,22 +1380,29 @@ static int wbn_api_get_run(const char *baseUrl, const char *path,
 }
 
 int wbn_api_get(const char *path, char **response_out) {
-  return wbn_api_get_impl(path, response_out, NULL, true, NULL, 0L, 0L);
+  return wbn_api_get_impl(path, response_out, NULL, true, NULL, 0L, 0L, NULL);
 }
 
 int wbn_api_get_timeout(const char *path, char **response_out,
                         long timeout_ms, long connect_timeout_ms) {
   return wbn_api_get_impl(path, response_out, NULL, true, NULL, timeout_ms,
-                          connect_timeout_ms);
+                          connect_timeout_ms, NULL);
 }
 
 int wbn_api_get_cancellable(const char *path, char **response_out,
                             volatile int *cancel_flag) {
-  return wbn_api_get_impl(path, response_out, cancel_flag, true, NULL, 0L, 0L);
+  return wbn_api_get_impl(path, response_out, cancel_flag, true, NULL, 0L, 0L, NULL);
 }
 
 int wbn_api_get_public(const char *path, char **response_out) {
-  return wbn_api_get_impl(path, response_out, NULL, false, NULL, 0L, 0L);
+  return wbn_api_get_impl(path, response_out, NULL, false, NULL, 0L, 0L, NULL);
+}
+
+int wbn_api_get_public_cancellable(const char *path, char **response_out,
+                                   volatile int *cancel_flag,
+                                   int *retry_after_out) {
+  return wbn_api_get_impl(path, response_out, cancel_flag, false, NULL, 0L, 0L,
+                          retry_after_out);
 }
 
 int wbn_api_get_bearer_cancellable(const char *path, const char *bearerToken,
@@ -1391,7 +1410,7 @@ int wbn_api_get_bearer_cancellable(const char *path, const char *bearerToken,
   if (response_out) *response_out = NULL;
   if (bearerToken == NULL || bearerToken[0] == '\0') return -1;
   return wbn_api_get_impl(path, response_out, cancel_flag, true, bearerToken,
-                          0L, 0L);
+                          0L, 0L, NULL);
 }
 
 /*********************************************************

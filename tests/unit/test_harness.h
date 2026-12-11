@@ -1051,6 +1051,39 @@ int run_round_transition_tick_does_not_block(void);
 int run_round_transition_during_rotation_deferred(void);
 int run_round_transition_worker_down_sends_inline(void);
 int run_round_transition_failed_register_no_announce(void);
+/* The round's result ahead of the quit (also test_round_transition_tick.c).
+ * Every path that ends a round has handed WinBolo.net the round's result by
+ * the time the lifecycle asks for the session's quit: the game-over edge,
+ * the worker-down rotation, a rotation deferred behind a register, an empty
+ * server resetting or rotating, and the server closing. */
+int run_round_transition_game_over_ahead_of_quit(void);
+int run_round_transition_worker_down_game_over_first(void);
+int run_round_transition_deferred_keeps_game_over(void);
+int run_round_transition_empty_reset_reports(void);
+int run_round_transition_empty_rotation_reports(void);
+int run_round_transition_closing_reports(void);
+/* The result of a round, as WinBolo.net is told it (test_game_result.c):
+ * the reason and the winning teams for every way a round ends, and the list
+ * of every player's stays, leavers included. */
+int run_game_result_all_bases_alliance(void);
+int run_game_result_team_win(void);
+int run_game_result_surrender(void);
+int run_game_result_time_limit(void);
+int run_game_result_tick_limit(void);
+int run_game_result_vote_lobby(void);
+int run_game_result_limit_keeps_vote_reason(void);
+int run_game_result_abandoned(void);
+int run_game_result_scenario_winner(void);
+int run_game_result_scenario_no_winner(void);
+int run_game_result_bots_only(void);
+int run_game_result_no_lobby_reports(void);
+int run_game_result_server_empty_and_shutdown(void);
+int run_game_result_lobby_reports_nothing(void);
+int run_game_result_winner_on_no_team(void);
+int run_game_result_leave_and_rejoin_two_rows(void);
+int run_game_result_bot_removed_and_added(void);
+int run_game_result_stays_capped(void);
+int run_game_result_leave_after_end_not_a_leaver(void);
 
 /* Re-authentication off the tick thread (test_reauth_result.c). The reauth
  * captures the slot and queues client/verify; the reply stamps the slot on a
@@ -1794,9 +1827,28 @@ int run_lv_same_map_runs(void);
 int run_lv_event_list_replay(void);
 int run_lv_event_list_pinned(void);
 
-/* WinBolo.net log browser table sort (test_wbn_browser_sort.c): each column's
- * key in both directions, ties and no sort in the server's order. */
-int run_wbn_browser_sort(void);
+/* WinBolo.net game search (test_wbn_game_search.c): the query string of every
+ * parameter, names with a comma, website addresses read back, the documented
+ * answers (a page, past the end, capped, 400, 429, 503), the two player
+ * counts, dates, chips and the Game Logs dialog's layout rule. */
+int run_wbn_game_search_query_params(void);
+int run_wbn_game_search_query_comma_names(void);
+int run_wbn_game_search_address_round_trip(void);
+int run_wbn_game_search_accounts(void);
+int run_wbn_game_search_parse_page(void);
+int run_wbn_game_search_parse_counts(void);
+int run_wbn_game_search_parse_empty_page(void);
+int run_wbn_game_search_parse_capped(void);
+int run_wbn_game_search_parse_400(void);
+int run_wbn_game_search_parse_429(void);
+int run_wbn_game_search_parse_503(void);
+int run_wbn_game_search_dates(void);
+int run_wbn_game_search_chips(void);
+int run_wbn_game_search_layout(void);
+/* The longest search fits its buffers, and an answer's numbers and array
+ * length are kept inside what the fields and a page can hold. */
+int run_wbn_game_search_query_longest(void);
+int run_wbn_game_search_parse_untrusted(void);
 int run_nav_outline_first_enter_shows(void);
 int run_nav_outline_first_space_shows(void);
 int run_nav_outline_first_arrow_shows(void);

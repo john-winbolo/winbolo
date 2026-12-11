@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "global.h"
+#include "winbolonet_core.h"     /* WINBOLONET_KEY_LEN, the key in a stay */
 #include "server_voice_mode.h"  /* ServerVoiceMode — the voiceMode field below */
 #include "server_text.h"        /* SERVER_NAME_LEN / SERVER_DESC_LEN */
 
@@ -325,16 +326,156 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
 bool winboloNetVerifySpectatorKey(const char *spectatorKey, const char *playerName, char *errorMsg, bool *isLoggedIn);
 
 /*********************************************************
-*NAME:          winbolonetServerSendTeams
+* The result of one round, as POST /api/v1/server/game_over
+* reports it. The server fills this where the round ends
+* and hands it to winbolonetServerSetGameOver; this module
+* turns it into the request body.
+*
+* A stay is one unbroken spell of one player in one seat: a
+* player who leaves and comes back has two.
+*********************************************************/
+#define WBN_GAME_RESULT_FORMAT 1
+/* Team numbers run 1 to MAX_TANKS - 1; 0 is no team. */
+#define WBN_GAME_RESULT_TEAMS_MAX (MAX_TANKS - 1)
+#define WBN_GAME_RESULT_STAYS_MAX 64
+#define WBN_GAME_RESULT_TEAM_NAME_LEN 32   /* LOBBY_TEAM_NAME_LEN */
+#define WBN_GAME_RESULT_BRAIN_LEN 64
+#define WBN_GAME_RESULT_TEXT_LEN 129       /* SCN_TEXT_MAX */
+
+/* Why the round ended. The order is the order of the "reason" words
+ * winbolonetGameOverReasonName returns. */
+typedef enum {
+  wbnGameOverAllBases = 0,  /* one alliance held every live base */
+  wbnGameOverSurrender,     /* a surrender vote passed */
+  wbnGameOverTimeLimit,     /* the game time limit ran out */
+  wbnGameOverScenario,      /* a scenario ended the round */
+  wbnGameOverVoteLobby,     /* a back-to-lobby vote passed */
+  wbnGameOverAbandoned,     /* the last human left a round that had one */
+  wbnGameOverTickLimit,     /* -ticklimit or the game tick limit */
+  wbnGameOverServerEmpty,   /* empty reset, empty rotation or -autoclose */
+  wbnGameOverShutdown       /* the server was closed during the round */
+} WbnGameOverReason;
+
+#define WBN_TEAM_RESULT_NONE 0   /* nobody won: sent as null */
+#define WBN_TEAM_RESULT_WIN  1
+#define WBN_TEAM_RESULT_LOSS 2
+
+typedef struct {
+  BYTE    team;                                /* 1..WBN_GAME_RESULT_TEAMS_MAX */
+  char    name[WBN_GAME_RESULT_TEAM_NAME_LEN]; /* "" for none */
+  BYTE    result;                              /* WBN_TEAM_RESULT_* */
+  BYTE    bases;                               /* held by its members at the end */
+  BYTE    pills;
+  bool    hasScore;                            /* a scenario wrote one */
+  int32_t score;
+} WbnGameResultTeam;
+
+typedef struct {
+  BYTE     slot;                               /* seat, 0..MAX_TANKS-1 */
+  char     name[PLAYER_NAME_LEN];              /* at the end of the stay */
+  char     playerKey[WINBOLONET_KEY_LEN];      /* "" when the seat had none */
+  bool     bot;
+  char     brain[WBN_GAME_RESULT_BRAIN_LEN];   /* bots only; "" for none */
+  BYTE     team;                               /* at the end of the stay; 0 for none */
+  uint32_t joinedS;                            /* seconds from the round's start */
+  bool     left;                               /* FALSE: present at the end */
+  uint32_t leftS;                              /* read only when left */
+  bool     hasScore;                           /* a scenario wrote one */
+  int32_t  score;
+} WbnGameResultStay;
+
+typedef struct WbnGameResult {
+  WbnGameOverReason reason;
+  BYTE     numWinnerTeams;
+  BYTE     winnerTeams[WBN_GAME_RESULT_TEAMS_MAX];
+  BYTE     surrenderedTeam;                    /* 0 unless reason is surrender */
+  uint32_t durationS;                          /* seconds played, pauses excluded */
+  uint32_t endTick;                            /* the server tick at the end */
+  char     text[WBN_GAME_RESULT_TEXT_LEN];     /* a scenario's line; "" for none */
+  BYTE     numTeams;
+  WbnGameResultTeam teams[WBN_GAME_RESULT_TEAMS_MAX];
+  BYTE     numStays;
+  WbnGameResultStay stays[WBN_GAME_RESULT_STAYS_MAX];
+  bool     staysTruncated;                     /* the round had more stays than fit */
+} WbnGameResult;
+
+/*********************************************************
+*NAME:          winbolonetGameOverReasonName
 *PURPOSE:
-* Sends the list of teams at the end of the game.
+* The "reason" word server/game_over sends for a reason.
 *
 *ARGUMENTS:
-* array    - BYTE array containing team memberships
-* length   - Length of the array
-* numTeams - Number of teams in the array
+* reason - The reason to name
 *********************************************************/
-void winbolonetServerSendTeams(BYTE *array, BYTE length, BYTE numTeams);
+const char *winbolonetGameOverReasonName(WbnGameOverReason reason);
+
+/*********************************************************
+*NAME:          winbolonetGameOverBuildJson
+*PURPOSE:
+* Builds the server/game_over request body for a result,
+* without "server_key": that is added when the body is
+* sent, so it names the session being quit. Player keys go
+* in exactly as WinBolo.net issued them. In a name, a
+* brain's name or a scenario's line, a byte that is not
+* well-formed UTF-8 goes in as '?'. Returns a heap string
+* the caller frees, or NULL.
+*
+*ARGUMENTS:
+* result - The round's result
+*********************************************************/
+char *winbolonetGameOverBuildJson(const WbnGameResult *result);
+
+/*********************************************************
+*NAME:          winbolonetServerSetGameOver
+*PURPOSE:
+* Holds a round's result until its session is quit. Each
+* place that posts server/quit (winbolonetQueueEndSession,
+* winbolonetEndSession, winbolonetGoodbye) posts the held
+* result to server/game_over first, and waits for it and
+* its one retry: WinBolo.net works a game's result out at
+* the quit and refuses one that arrives after it. A second
+* call before the quit replaces the first. Does nothing
+* when WinBolo.net is not running. A result still held when
+* WinBolo.net is switched off (a register that failed, or
+* winbolonetDestroy) is dropped: no quit is coming for its
+* session.
+*
+*ARGUMENTS:
+* result - The round's result
+*********************************************************/
+void winbolonetServerSetGameOver(const WbnGameResult *result);
+
+/*********************************************************
+*NAME:          winbolonetServerGameOverHeld
+*PURPOSE:
+* Returns whether a result is held for the next quit.
+*********************************************************/
+bool winbolonetServerGameOverHeld(void);
+
+/*********************************************************
+*NAME:          winbolonetServerPostHeldGameOver
+*PURPOSE:
+* Posts the held result to server/game_over on the calling
+* thread, once more when the first post is answered with a
+* 5xx, and drops it. A post that got no reply is not made
+* again here, as it is on the worker: the caller is the
+* host leaving a game or the server's tick, and each try at
+* an unreachable WinBolo.net holds it for the connect time.
+* For the two quits that are posted on the calling thread;
+* the caller posts its quit after this returns. Does
+* nothing when no result is held.
+*********************************************************/
+void winbolonetServerPostHeldGameOver(void);
+
+/*********************************************************
+*NAME:          winbolonetServerDropGameOver
+*PURPOSE:
+* Drops the held result without posting it. Called where
+* WinBolo.net is switched off with no quit to post it
+* ahead of, so the result is not posted at the quit of a
+* later game hosted in the same process.
+*********************************************************/
+void winbolonetServerDropGameOver(void);
 
 /*********************************************************
 *NAME:          winbolonetServerUpdate
@@ -401,6 +542,21 @@ void winbolonetSetPlayerKey(BYTE playerNum, const char *playerKey);
 * playerNum - Player number to check
 *********************************************************/
 bool winboloNetIsPlayerParticipant(BYTE playerNum);
+
+/*********************************************************
+*NAME:          winboloNetGetPlayerKey
+*PURPOSE:
+* Copies the WinBolo.net key held for a player's slot into
+* keyBuff, "" when the slot has none or WinBolo.net is not
+* running. winboloNetClientLeaveGame empties the slot's
+* key, so a caller that wants a leaver's key reads it
+* before that call.
+*
+*ARGUMENTS:
+* playerNum - Player slot number
+* keyBuff   - Receives the key; WINBOLONET_KEY_LEN bytes
+*********************************************************/
+void winboloNetGetPlayerKey(BYTE playerNum, char *keyBuff);
 
 /*********************************************************
 *NAME:          winboloNetSendLock

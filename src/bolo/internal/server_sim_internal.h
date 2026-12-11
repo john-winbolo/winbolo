@@ -65,6 +65,39 @@
 /* A scenario op ended the round: it brings its own lobby line and credits
  * nobody, so the base sweep neither speaks for it nor wins for it. */
 #define RETURN_REASON_SCENARIO    5
+/* Endings with no countdown behind them. The returning lobby is told what it
+ * is told for NONE; what they add is the reason WinBolo.net is given for the
+ * round (serverSimBuildGameResult). A limit sets its reason only when no
+ * other is set, so a round a passed vote was already ending stays the
+ * vote's. SHUTDOWN is never stored: the server passes it when it closes
+ * with a round running. */
+#define RETURN_REASON_TIME_LIMIT   6
+#define RETURN_REASON_TICK_LIMIT   7
+#define RETURN_REASON_SERVER_EMPTY 8
+#define RETURN_REASON_SHUTDOWN     9
+
+/* One unbroken spell of one player in one seat during a round. A player who
+ * leaves and comes back has two. The round's result names every one, so a
+ * player who left before the end is still in it. */
+#define ROUND_STAYS_MAX 64       /* WBN_GAME_RESULT_STAYS_MAX */
+#define ROUND_STAY_KEY_LEN 33    /* WINBOLONET_KEY_LEN */
+#define ROUND_STAY_BRAIN_LEN 64  /* WBN_GAME_RESULT_BRAIN_LEN */
+typedef struct {
+    bool     open;        /* the player is still in the seat: name, team and
+                           * the rest are read from the seat, not from here */
+    bool     left;        /* left while the round was running */
+    bool     bot;
+    bool     hasScore;    /* a scenario had written the seat a score */
+    uint8_t  slot;
+    uint8_t  team;        /* 0 for none */
+    int32_t  score;
+    uint32_t joinedTick;  /* sim->tick when the stay began */
+    uint32_t leftTick;    /* sim->tick when it ended; read only when left */
+    char     name[PLAYER_NAME_LEN];
+    char     brain[ROUND_STAY_BRAIN_LEN];     /* bots only */
+    char     playerKey[ROUND_STAY_KEY_LEN];   /* the WinBolo.net key the seat
+                                               * held when the player left */
+} RoundStay;
 
 /* roundLogStartTick before the round's first log entry has been written. Not a
  * plausible tick, so it doubles as the "not latched yet" flag. */
@@ -1119,8 +1152,9 @@ struct ServerSim {
      * N" indicator off the value. */
     int32_t  returnToLobbyTicks;
     /* Why the current countdown is running, or why the round just ended —
-     * see RETURN_REASON_*. Decides the message the returning lobby gets and
-     * whether WinBolo.net win events are credited. Reset by
+     * see RETURN_REASON_*. Decides the message the returning lobby gets,
+     * whether WinBolo.net win events are credited and the reason in the
+     * round's result. Reset by
      * serverSimGameVoteResetAll. */
     uint8_t  returnToLobbyReason;
     /* The team that gave up, when returnToLobbyReason is SURRENDER. The
@@ -1305,6 +1339,16 @@ struct ServerSim {
     uint32_t         trackRecordCount; /* records appended this round */
     bool             trackTruncated;   /* set once ATTRIBUTION_TRACK_CAP_BYTES is hit */
     AttrSlotIdentity trackIdentity[MAX_TANKS]; /* snapshot at game-over freeze */
+    /* Who was in the running round and when, oldest stay first. Begun by
+     * each round start, added to by a join and closed by a leave. When a
+     * round has more stays than fit, the oldest finished one is dropped and
+     * roundStaysTruncated says so. */
+    RoundStay        roundStays[ROUND_STAYS_MAX];
+    uint8_t          roundStayCount;
+    bool             roundStaysTruncated;
+    uint32_t         roundStartTick;      /* sim->tick when the round began */
+    bool             roundResultReported; /* this round's result has been
+                                             handed to WinBolo.net */
     uint8_t          trackTeam[MAX_TANKS];     /* each seat's last ATTR_REC_TEAM
                                                   team; 0xFF before the first */
     bool             sidesMismatchLogged;      /* the running tick's sides

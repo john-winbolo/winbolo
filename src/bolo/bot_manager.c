@@ -2342,6 +2342,51 @@ void botManagerSyncClientAlliances(ServerSim *sim) {
     (void)synced;
 }
 
+/* A brain's identity from its script path: the file's basename with .lua
+ * taken off, and for an init.lua the brain folder's name instead. */
+static void botBrainIdentityFromPath(const char *brainPath, char *out,
+                                     size_t outCap) {
+    const char *fwd  = strrchr(brainPath, '/');
+    const char *bwd  = strrchr(brainPath, '\\');
+    const char *sep  = fwd;
+    const char *base;
+    size_t blen;
+    if (bwd != NULL && (sep == NULL || bwd > sep)) {
+        sep = bwd;
+    }
+    base = (sep != NULL) ? sep + 1 : brainPath;
+    SDL_strlcpy(out, base, outCap);
+    blen = SDL_strlen(out);
+    if (blen >= 4 && SDL_strcasecmp(out + blen - 4, ".lua") == 0) {
+        out[blen - 4] = '\0';
+    }
+    /* Brains in this repo are conventionally laid out as
+     * brains/<Name>/init.lua. The bare basename in that case is
+     * "init", which is unhelpful — walk up to the parent directory
+     * for the actual brain identity. */
+    if (sep != NULL && SDL_strcmp(out, "init") == 0) {
+        /* brainListNameFromPath also names a stripped opt/ copy for the
+         * brain above it, so the [BOT] line reads GoalHunter, not opt. */
+        char parent[64];
+        if (brainListNameFromPath(brainPath, parent, sizeof(parent)) &&
+            parent[0] != '\0') {
+            SDL_strlcpy(out, parent, outCap);
+        }
+        /* If the parent-dir lookup fails (e.g. just "init.lua" with
+         * no parent), leave the name as "init" — still better than
+         * blank. */
+    }
+}
+
+void botManagerSeatBrainName(const ServerSim *sim, BYTE playerNum, char *out,
+                             size_t outCap) {
+    if (out == NULL || outCap == 0) return;
+    out[0] = '\0';
+    if (sim == NULL || playerNum >= MAX_TANKS) return;
+    if (sim->botMgr.bots[playerNum].brainPath[0] == '\0') return;
+    botBrainIdentityFromPath(sim->botMgr.bots[playerNum].brainPath, out, outCap);
+}
+
 bool botManagerGetBotInfo(const ServerSim *sim, BYTE playerNum, BotInfo *out) {
     if (out == NULL) return false;
     if (sim == NULL || playerNum >= MAX_TANKS ||
@@ -2377,35 +2422,8 @@ bool botManagerGetBotInfo(const ServerSim *sim, BYTE playerNum, BotInfo *out) {
      * commonly share one brain, so the player display name is the wrong
      * source — bot->brainPath was captured at botManagerAddBot time). */
     if (out->hasBrain && bot->brainPath[0] != '\0') {
-        const char *fwd  = strrchr(bot->brainPath, '/');
-        const char *bwd  = strrchr(bot->brainPath, '\\');
-        const char *sep  = fwd;
-        if (bwd != NULL && (sep == NULL || bwd > sep)) {
-            sep = bwd;
-        }
-        const char *base = (sep != NULL) ? sep + 1 : bot->brainPath;
-        SDL_strlcpy(out->brainName, base, sizeof(out->brainName));
-        size_t blen = SDL_strlen(out->brainName);
-        if (blen >= 4 &&
-            SDL_strcasecmp(out->brainName + blen - 4, ".lua") == 0) {
-            out->brainName[blen - 4] = '\0';
-        }
-        /* Brains in this repo are conventionally laid out as
-         * brains/<Name>/init.lua. The bare basename in that case is
-         * "init", which is unhelpful — walk up to the parent directory
-         * for the actual brain identity. */
-        if (sep != NULL && SDL_strcmp(out->brainName, "init") == 0) {
-            /* brainListNameFromPath also names a stripped opt/ copy for the
-             * brain above it, so the [BOT] line reads GoalHunter, not opt. */
-            char parent[sizeof(out->brainName)];
-            if (brainListNameFromPath(bot->brainPath, parent, sizeof(parent)) &&
-                parent[0] != '\0') {
-                SDL_strlcpy(out->brainName, parent, sizeof(out->brainName));
-            }
-            /* If the parent-dir lookup fails (e.g. just "init.lua" with
-             * no parent), leave brainName as "init" — still better than
-             * blank. */
-        }
+        botBrainIdentityFromPath(bot->brainPath, out->brainName,
+                                 sizeof(out->brainName));
     } else {
         SDL_strlcpy(out->brainName, "(none)", sizeof(out->brainName));
     }

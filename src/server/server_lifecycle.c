@@ -826,6 +826,12 @@ bool serverInstanceStartup(ServerSim *sim, const ServerInstanceConfig *cfg) {
  * for us. serverDedicatedLogStashCurrentRound is idempotent (no-ops once the
  * log is stopped), so an extra call is harmless. */
 static void serverLifecycleRotateRound(ServerSim *sim) {
+  /* An empty server's rotation leaves a running round without the game-over
+   * edge, so the round's result for WinBolo.net is built here, before the
+   * world it reads is reset. After a win the edge has reported it already
+   * and this does nothing. */
+  serverSimReportGameOver(sim, RETURN_REASON_SERVER_EMPTY);
+
   /* Boot everyone first — the round is over and nobody carries forward. */
   if (instanceAcceptRemoteClients) {
     transportUdpServerDisconnectAll(sim);
@@ -1276,6 +1282,7 @@ void serverInstanceTick(ServerSim *sim) {
       serverLifecycleRotateRound(sim);
     } else {
       sim->lobbyEnabled = FALSE;
+      sim->returnToLobbyReason = RETURN_REASON_SERVER_EMPTY;
       serverSimEnterGameOver(sim);
     }
   }
@@ -1297,6 +1304,7 @@ void serverInstanceTick(ServerSim *sim) {
     if (serverSimPauseWhenEmptyQuits(sim)) {
       serverSimConsoleMessage("No human players. Closing the server.");
       sim->lobbyEnabled = FALSE;
+      sim->returnToLobbyReason = RETURN_REASON_SERVER_EMPTY;
       serverSimEnterGameOver(sim);
     } else {
       serverSimConsoleMessage("No human players. Starting a new game.");
@@ -1331,6 +1339,9 @@ void serverInstanceTick(ServerSim *sim) {
     botManagerReleaseParkedRunners(sim);
     /* The same for the recording block: no game-over hook on this path. */
     lifecycleCloseBraindbgBlock();
+    /* And for the round's result for WinBolo.net, before the reset clears
+     * what it reads. The rotation below posts it ahead of the quit. */
+    serverSimReportGameOver(sim, RETURN_REASON_SERVER_EMPTY);
     serverSimResetGameWorld(sim);
     sim->state = serverStateLobby;
     sim->gameLength = sim->originalGameLength;
@@ -1521,6 +1532,20 @@ void serverInstanceTick(ServerSim *sim) {
   }
 }
 
+void serverInstanceReportClosingRound(ServerSim *sim) {
+  if (sim == NULL) {
+    return;
+  }
+  /* A round still running when the server closes has a result for
+   * WinBolo.net too, and so has one the server ended outside the tick (an
+   * emptied server with -autoclose), which never passed the game-over edge.
+   * A round whose result was reported at the edge is not reported again,
+   * and with no round running or just ended there is nothing to report. */
+  serverSimReportGameOver(sim, sim->state == serverStateGameOver
+                                 ? sim->returnToLobbyReason
+                                 : RETURN_REASON_SHUTDOWN);
+}
+
 void serverInstanceShutdown(ServerSim *sim) {
   /* A second game hosted in this process must not see this game's last
    * frame as its frame before. */
@@ -1535,6 +1560,8 @@ void serverInstanceShutdown(ServerSim *sim) {
     natPortMapRelease(&instancePortMap);
   }
   if (instanceUseWbn) {
+    /* winbolonetDestroy posts the result ahead of the session's quit. */
+    serverInstanceReportClosingRound(sim);
     winbolonetDestroy(TRUE);
   }
   if (instanceAcceptRemoteClients) {

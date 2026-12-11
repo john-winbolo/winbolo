@@ -1840,6 +1840,7 @@ void serverSimStartGameInPlace(ServerSim *sim) {
 
     sim->state = serverStateRunning;
     serverSimTrackStartTeams(sim);
+    serverSimRoundStaysBegin(sim);
 
     serverSimApplyAutoLockOnGameStart(sim);
 
@@ -2024,6 +2025,7 @@ void serverSimStartGame(ServerSim *sim) {
 
     sim->state = serverStateRunning;
     serverSimTrackStartTeams(sim);
+    serverSimRoundStaysBegin(sim);
     serverSimApplyAutoLockOnGameStart(sim);
     serverSimConsoleMessage("Game started!");
 
@@ -2333,6 +2335,13 @@ void serverSimResolveGameOver(ServerSim *sim) {
      * game over — dedicated server and in-process SP/host alike — runs the
      * identical branch. Lobby-less sims (e.g. background game) have no lobby
      * to return a message to. */
+
+    /* The round's result for WinBolo.net, first: a server with no lobby has
+     * one to report as well, and everything it reads (alliances, teams, who
+     * owns what, a scenario's line) is as the round left it here and reset
+     * by the return to the lobby. */
+    serverSimReportGameOver(sim, sim->returnToLobbyReason);
+
     if (!sim->lobbyEnabled) return;
 
     switch (sim->returnToLobbyReason) {
@@ -2369,6 +2378,10 @@ void serverSimResolveGameOver(ServerSim *sim) {
         break;
 
     case RETURN_REASON_BASE_WIN:
+    case RETURN_REASON_TIME_LIMIT:
+    case RETURN_REASON_TICK_LIMIT:
+    case RETURN_REASON_SERVER_EMPTY:
+    case RETURN_REASON_SHUTDOWN:
     case RETURN_REASON_NONE:
     default:
         /* An all-bases sweep, or a game-over with no countdown behind it
