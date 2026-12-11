@@ -1179,6 +1179,18 @@ end
 -- man_at_cd's shape for EW.man_at.
 local function ew_man_at_cd(_, _, t) return EW.man_at(t) end
 
+-- C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND: the engine puts him down on the send
+-- tick, so on errand tick 0 he stands at his start place (home_x, home_y),
+-- not in the tank. Errand ticks before 0 stay in the tank.
+local function man_at_cd_out(nw, dwell, t, home_x, home_y)
+  if t == 0 then return home_x, home_y end
+  return man_at_cd(nw, dwell, t, home_x, home_y)
+end
+local function ew_man_at_cd_out(_, _, t, home_x, home_y)
+  if t == 0 then return home_x, home_y end
+  return EW.man_at(t)
+end
+
 -- lgmBlastCatches's "solid" for a blast at world (ex, ey) on tick t, when
 -- the job made the target square solid (a building or a live pill). nil:
 -- ask the square as it is now.
@@ -1729,6 +1741,11 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my, job)
   -- The engine's stand and walk home (EW.man_at): every job stands
   -- rules.lgm_build_ticks, and he walks home at where the tank will be.
   local man_at = ew and ew_man_at_cd or man_at_cd
+  -- C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND: out at his start place on errand
+  -- tick 0, so a tank's shell that lands on tick 1 (r = 1) is tested on him.
+  if C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND then
+    man_at = ew and ew_man_at_cd_out or man_at_cd_out
+  end
 
   -- C.LGM_SHELL_HULL_TRACK: our tank moves on its nav path, when a shell
   -- not ours flies near it. trk_n = 0 keeps it where it is.

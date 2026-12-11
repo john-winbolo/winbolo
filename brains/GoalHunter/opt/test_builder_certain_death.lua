@@ -9,7 +9,9 @@
 --     builder.decide send site refuses on certain death, sends under fire
 --     without it, and keeps the old fire checks with the knob off; the
 --     walk starts where the engine puts the builder down (section 2c,
---     danger.lgm_start_pos, with the s206 t=1909 case);
+--     danger.lgm_start_pos, with the s206 t=1909 case); he is out at his
+--     start place on the send tick (section 2d,
+--     C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND, the hvm1211 g06 t4455 case);
 --   * C.BUILDER_NO_IDLE_FARM_UNDER_FIRE: the on-path farm and the pool's
 --     farm rows wait while under fire with trees at or above the minimum;
 --     a needed harvest and a building job still go;
@@ -625,6 +627,42 @@ do
   check("s206 with the square-centre start: not refused (the old bug)",
         REAL(w, inf, 141, 130) == nil)
   _G.cpf_lgm_walk_path = map_walk
+
+  -- ── 2d. out at the send (C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND) ──────────
+  -- hvm1211 g06 bot3 (player 3), brain tick 4455: the forced drop sent him
+  -- to (122,112) from our tank at (31680, 29050). Player 0's shell (angle
+  -- 68, about east) at (31542, 29052) ends on our tank on tick 1, about 106
+  -- from the hull. The engine puts him down on the send tick, about 15 from
+  -- the tank: inside 128 of that blast, and he died. A tank's shell is
+  -- tested at r = 1 .. 13 ticks before the blast: r = 1 is errand tick 0.
+  print("2d. out at the send")
+  local OUT_DEFAULT = C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND
+  check("BUILDER_CERTAIN_DEATH_OUT_AT_SEND default on", OUT_DEFAULT == true, OUT_DEFAULT)
+  check("  PRESETS.mast off", C.PRESETS.mast.BUILDER_CERTAIN_DEATH_OUT_AT_SEND == false)
+  check("  PRESETS.keel off", C.PRESETS.keel.BUILDER_CERTAIN_DEATH_OUT_AT_SEND == false)
+  local function g06(out)
+    reset()
+    st, w, inf = mk()
+    inf.tankx, inf.tanky, inf.player_number = 31680, 29050, 3
+    inf.objects = { shot(31542, 29052, 68, 0, 27, true),
+                    { type = OBJECT_TANK, x = 30569, y = 28931, idnum = 0,
+                      info = OBJECT_HOSTILE } }
+    C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND = out
+    local r = REAL(w, inf, 122, 112, "pill")
+    C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND = OUT_DEFAULT
+    return r
+  end
+  h = g06(true)
+  check("g06 t4455: send to (122,112) refused (certain death)", h ~= nil, h and h.how)
+  check("  ends on our tank on tick 1", h and h.how == "tank" and h.t == 1,
+        h and (tostring(h.how) .. "@" .. tostring(h.t)))
+  check("  from p0, r = 1 (errand tick 0)", h and h.src == "p0" and h.rewind == "1 of 1..13",
+        h and (tostring(h.src) .. "/" .. tostring(h.rewind)))
+  d = h and math.sqrt((h.lx - h.sx) ^ 2 + (h.ly - h.sy) ^ 2)
+  check("  he stands at his start place, inside 128 of the blast",
+        h and math.abs(h.lx - 31680) <= 16 and math.abs(h.ly - 29050) <= 16
+        and d and d < 128, h and string.format("%d,%d d=%.0f", h.lx, h.ly, d or -1))
+  check("g06 t4455 knob off: not refused (the old bug)", g06(false) == nil)
 
   -- Leave the next sections as they were: no world-unit walk, no speed.
   _G.cpf_lgm_walk_path_wu, _G.cpf_lgm_man_speed = nil, nil

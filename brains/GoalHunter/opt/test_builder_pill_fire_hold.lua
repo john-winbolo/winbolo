@@ -497,8 +497,9 @@ do
     return refused(st, tworld(), tinfo(TX, TY), site, 103, 132, "wall")
   end
   check("goal pill_place", hits(tstate({ kind = "pill_place" }), "place_pill") == false)
-  check("forced place beside the tank", hits(tstate({ kind = "attack_tank", _place_forced = true }), "place_pill") == false)
-  check("forced only exempts place_pill", hits(tstate({ kind = "attack_tank", _place_forced = true }), "trepair") == true)
+  -- hvm1211 g06 bot3 t4455: the forced drop beside the tank is checked too.
+  check("forced place beside the tank refused", hits(tstate({ kind = "attack_tank", _place_forced = true }), "place_pill") == true)
+  check("forced goal, other site refused", hits(tstate({ kind = "attack_tank", _place_forced = true }), "trepair") == true)
   LOG = {}
   for _, site in ipairs({ "sea_mine", "sea_boat" }) do
     check(site .. " sends", hits(tstate(), site) == false)
