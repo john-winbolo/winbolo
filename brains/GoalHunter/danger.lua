@@ -1637,6 +1637,47 @@ function M.log_certain_death(now, site, mx, my, hit)
 end
 
 -- -------------------------------------------------------------------------
+-- C.BUILDER_HOLD_UNDER_PILL_FIRE (Andrew 2026-12-10, proposal P1): keep the
+-- builder in the tank while a hostile pill is firing at the tank. The test
+-- is the old quick reject that BUILDER_SEND_CERTAIN_DEATH_ONLY switched off
+-- (perc.threat_at_tank above the site's existing danger limit), asked only
+-- when a live non-friendly pill has the tank in its fire range
+-- (C.PILL_FIRE_RANGE): the danger then comes from a pill. Returns
+-- { id, mx, my, threat, thr } for the nearest such pill, or nil.
+-- Knob off: always nil.
+-- -------------------------------------------------------------------------
+function M.pill_fire_hold(state, world, info, thr)
+  if not C.BUILDER_HOLD_UNDER_PILL_FIRE then return nil end
+  local t = state and state.perc and state.perc.threat_at_tank
+  if not t or t <= (thr or 0) then return nil end
+  if not (info and info.tankx and world) then return nil end
+  local tx, ty = info.tankx / 256.0, info.tanky / 256.0
+  local guns = require("quick_repair").guns_at(world, tx, ty, C.PILL_FIRE_RANGE or 8)
+  local best, bd
+  for _, g in ipairs(guns) do
+    local dx, dy = g.gx - tx, g.gy - ty
+    local d = dx * dx + dy * dy
+    if not bd or d < bd then best, bd = g, d end
+  end
+  if not best then return nil end
+  return { id = best.id, mx = best.p.mx, my = best.p.my, threat = t, thr = thr or 0 }
+end
+
+-- One BUILDER_HOLD_PILL_FIRE line per hold: a hold of the same site, job and
+-- pill on consecutive ticks prints once.
+function M.log_pill_fire_hold(state, now, site, job, mx, my, h)
+  local k = string.format("%s|%s|%s", tostring(site), tostring(job), tostring(h.id))
+  state._bhpf = state._bhpf or {}
+  local last = state._bhpf[k]
+  state._bhpf[k] = now
+  if last and now - last <= 1 then return end
+  print2(string.format(
+    "BUILDER_HOLD_PILL_FIRE t=%d site=%s job=%s dest=(%d,%d) pill=#%s(%d,%d) threat_at_tank=%.1f > %d",
+    now or 0, tostring(site), tostring(job), mx or -1, my or -1, tostring(h.id),
+    h.mx or -1, h.my or -1, h.threat or 0, h.thr or 0))
+end
+
+-- -------------------------------------------------------------------------
 -- Public: call once per tick (after world.update, before build decisions)
 -- -------------------------------------------------------------------------
 function M.update(info, tick, state)
