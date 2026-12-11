@@ -978,6 +978,18 @@ function M.build_cmd(state, world, info, now, build_cmd)
           return build_cmd
         end
       end
+      -- C.BUILDER_HOLD_UNDER_PILL_FIRE (Andrew 2026-12-11: the blocker is not
+      -- exempt): a predicted pill shot that kills the man on this errand =
+      -- no order this tick (wait, no cancel); a steer sends him and drives
+      -- the tank on the safe path (danger.pill_send_check).
+      if C.BUILDER_HOLD_UNDER_PILL_FIRE then
+        local res = require("danger").pill_send_check(state, world, info, now,
+                                                      "blitz_blocker", "pill", bk.mx, bk.my)
+        if res and res.hit then
+          log(state, bk, now, "wait", "pill_shot")
+          return build_cmd
+        end
+      end
       bk.sent_tick = now
       g._bbk_job_out = now   -- M.man_on_job; kept over a replan
       return { x = bk.mx, y = bk.my, action = BUILDMODE_PBOX }

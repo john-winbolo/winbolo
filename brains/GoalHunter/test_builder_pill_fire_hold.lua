@@ -500,13 +500,17 @@ do
   check("forced place beside the tank", hits(tstate({ kind = "attack_tank", _place_forced = true }), "place_pill") == false)
   check("forced only exempts place_pill", hits(tstate({ kind = "attack_tank", _place_forced = true }), "trepair") == true)
   LOG = {}
-  for _, site in ipairs({ "sea_mine", "sea_boat", "base_shield_sustain", "base_shield_sustain_farm" }) do
+  for _, site in ipairs({ "sea_mine", "sea_boat" }) do
     check(site .. " sends", hits(tstate(), site) == false)
+  end
+  check("no log for exempt sends", logged("BUILDER_PILL_SHOT_PRED") == nil, LOG[1])
+  -- Andrew 2026-12-11: the tactic sends are checked too.
+  for _, site in ipairs({ "base_shield_sustain", "base_shield_sustain_farm" }) do
+    check(site .. " refused", hits(tstate(), site) == true)
   end
   local st = tstate()
   st.builder.mode = "wall_shield"
-  check("forced wall_shield slot sends", hits(st, "wall_shield") == false)
-  check("no log for exempt sends", logged("BUILDER_PILL_SHOT_PRED") == nil, LOG[1])
+  check("forced wall_shield slot refused", hits(st, "wall_shield") == true)
   st.builder.bg_wall = true
   check("background wall_shield wall refused", hits(st, "wall_shield") == true)
 
@@ -520,7 +524,7 @@ do
   check("pool log line", logged("^BUILDER_PILL_SHOT_PRED t=609 refuse site=pool:wall job=wall dest=%(103,132%) pill=#0") ~= nil,
         LOG[1])
   local q = { type = "wall", mx = 103, my = 132, quick = true }
-  check("quick repair row not rejected", BP.pill_fire_reject(tstate(), tworld(), tinfo(TX, TY), NOW, q) == false and q.reject == nil)
+  check("quick repair row rejected", BP.pill_fire_reject(tstate(), tworld(), tinfo(TX, TY), NOW, q) == true and q.reject ~= nil)
   local far = { type = "wall", mx = 103, my = 132 }
   check("tank out of range: row kept",
         BP.pill_fire_reject(tstate(), tworld({ 99, 120 }), tinfo(TX, TY), NOW, far) == false and far.reject == nil)
