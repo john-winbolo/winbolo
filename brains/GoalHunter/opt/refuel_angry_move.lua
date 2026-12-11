@@ -67,13 +67,16 @@ end
 
 -- The safer base for the tank on pad (S.bmx, S.bmy). Returns entry
 -- { id, b, travel, dist } or nil, then the why (no_safe_base, ally_claimed,
--- low_stock) and a count chip.
-function M.find(state, world, info, S, now)
+-- low_stock) and a count chip. tank_reach: use rule B even while the
+-- builder is out (the STAY log only; the decision always uses the rule of
+-- the builder's state).
+function M.find(state, world, info, S, now, tank_reach)
   local G = require("goals")
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
   local extra = C.REFUEL_CARRY_SAFE_MAX_EXTRA or 15
   local leash = C.BUILDER_POOL_LEASH or 8
-  local jx, jy = G.refuel_carry_job_spot(state, info)
+  local jx, jy
+  if not tank_reach then jx, jy = G.refuel_carry_job_spot(state, info) end
   local need_a = (info.armour or 0) < (state.armour_target or 0)
   local need_s = (info.shells or 0) < (state.shell_target or 0)
   local n = { padhit = 0, far = 0, blocked = 0, low = 0, ally = 0, nopath = 0 }
@@ -119,6 +122,22 @@ local function changed(S, key)
   S.angry_log = key
   return true
 end
+-- The STAY log key: the outcome and the set of our other bases. The why
+-- is left out on purpose: find uses one reach rule while the builder is out
+-- (leash of his job spot) and another while he is in (straight line from
+-- the tank), so for one unchanged situation the why flipped between
+-- ally_claimed and no_safe_base on each builder trip (ex10_ally_on: 21
+-- STAY lines in one game). The decision rule is unchanged; only the log.
+local function stay_key(world, S)
+  local ids = {}
+  for id, b in pairs(world.bases or {}) do
+    if b.owner == "friendly" and not (b.mx == S.bmx and b.my == S.bmy) then
+      ids[#ids + 1] = tostring(id)
+    end
+  end
+  table.sort(ids)
+  return "stay|" .. table.concat(ids, ",")
+end
 local function head(now, S, I, calm)
   return string.format("t=%d pad=(%d,%d) pill=(%d,%d) iv=%d<%d",
     now, S.bmx, S.bmy, S.pill.mx, S.pill.my, I, calm)
@@ -135,7 +154,7 @@ function M.step(state, world, info, S, now, x)
   end
   local angry, I, calm = M.angry(state, S, x, now)
   if not angry then
-    S.angry_ck, S.angry_pick, S.angry_why, S.angry_log = nil, nil, nil, nil
+    S.angry_ck, S.angry_pick, S.angry_why, S.angry_log, S.angry_lwhy = nil, nil, nil, nil, nil
     if C.PAD_LEAVE_SURVIVE_TURN then require("base_shield_v2").leave_hold_reset(state, "angry_move") end
     return false
   end
@@ -146,11 +165,19 @@ function M.step(state, world, info, S, now, x)
   if ck ~= S.angry_ck then
     S.angry_ck = ck
     S.angry_pick, S.angry_why, S.angry_chip = M.find(state, world, info, S, now)
+    -- The STAY log names one reason for both reach rules: while the builder
+    -- is out (rule A) the rule B why is found too, and the more specific
+    -- of the two is logged (ally_claimed, then low_stock, then
+    -- no_safe_base, the order find uses). Log only; debug builds only.
+    S.angry_lwhy = S.angry_why
+       and require("goals").refuel_carry_job_spot(state, info) then
+      local _, wb = M.find(state, world, info, S, now, true)
+      local rank = { ally_claimed = 3, low_stock = 2, no_safe_base = 1 }
+      if wb and (rank[wb] or 0) > (rank[S.angry_why] or 0) then S.angry_lwhy = wb .. "(tank_reach)" end
+    end
   end
   local e = S.angry_pick
   if not e then
-    if changed(S, S.angry_why) and BRAIN_DEBUG_MODE then
-    end
     return false
   end
   -- C.PAD_LEAVE_SURVIVE_TURN: stay on the pad (the sustain loop keeps
