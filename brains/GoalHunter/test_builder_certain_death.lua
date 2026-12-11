@@ -12,6 +12,8 @@
 --     danger.lgm_start_pos, with the s206 t=1909 case); he is out at his
 --     start place on the send tick (section 2d,
 --     C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND, the hvm1211 g06 t4455 case);
+--     the hull track turns (section 2e, C.BUILDER_CERTAIN_DEATH_TURN_TRACK,
+--     the hvm1211 g06 bot2 t9307 case);
 --   * C.BUILDER_NO_IDLE_FARM_UNDER_FIRE: the on-path farm and the pool's
 --     farm rows wait while under fire with trees at or above the minimum;
 --     a needed harvest and a building job still go;
@@ -663,6 +665,101 @@ do
         h and math.abs(h.lx - 31680) <= 16 and math.abs(h.ly - 29050) <= 16
         and d and d < 128, h and string.format("%d,%d d=%.0f", h.lx, h.ly, d or -1))
   check("g06 t4455 knob off: not refused (the old bug)", g06(false) == nil)
+
+  -- ── 2e. the hull track turns (C.BUILDER_CERTAIN_DEATH_TURN_TRACK) ──────
+  -- hvm1211 g06 bot2 (player 2), brain tick 9307: a quick repair sent the
+  -- builder to (114,117) from our tank at (30390, 29039), stuck on the
+  -- rubble square (118,113) facing south, its path north-east to
+  -- (119,111). A pill shell (angle 39, life 52) at (29473, 29787) flies at
+  -- the tank. The real tank stayed put; the shell ended on it beside the
+  -- builder (still on the rubble, 4 wu a tick) and killed him. The hull
+  -- track with no turn drove the tank straight up the path, the shell
+  -- missed that hull, and the check let him go. The c-sim is a stub here:
+  -- with real turn on the tank creeps south at 3 wu a tick (what the game
+  -- did); with it off it drives north-east up the path.
+  print("2e. the hull track turns")
+  local TURN_DEFAULT = C.BUILDER_CERTAIN_DEATH_TURN_TRACK
+  check("BUILDER_CERTAIN_DEATH_TURN_TRACK default on", TURN_DEFAULT == true, TURN_DEFAULT)
+  check("  PRESETS.mast off", C.PRESETS.mast.BUILDER_CERTAIN_DEATH_TURN_TRACK == false)
+  check("  PRESETS.keel off", C.PRESETS.keel.BUILDER_CERTAIN_DEATH_TURN_TRACK == false)
+  local RUBBLE = { [113 * 256 + 118] = true, [113 * 256 + 119] = true }
+  local function man_speed(mx, my) return RUBBLE[my * 256 + mx] and 4 or 16 end
+  _G.cpf_lgm_man_speed = man_speed
+  _G.cpf_lgm_walk_path_wu = function(x, y, dmx, dmy, bx, by, maxt, stuck, out)
+    local tx, ty = dmx * 256 + 128, dmy * 256 + 128
+    local n = 0
+    while n < maxt do
+      local sp = man_speed(bit.rshift(x, 8), bit.rshift(y, 8))
+      local ax, ay = calc_dist(calc_angle(x, y, tx, ty), sp)
+      x, y = x + ax, y + ay
+      n = n + 1
+      out[n * 2 - 1], out[n * 2] = x, y
+      if math.abs(x - tx) <= 16 and math.abs(y - ty) <= 16 then break end
+    end
+    return n
+  end
+  local ws = require("cworldsim")
+  local saved = { snapshot = ws.snapshot, set_real_speed = ws.set_real_speed,
+                  set_real_turn = ws.set_real_turn, run = ws.run,
+                  our_track = ws.our_track }
+  local had_track = rawget(_G, "wsim_our_track")
+  -- run() keeps whether real turn was on for the run; our_track reads it
+  -- after the caller has turned it off again.
+  local turned, turn_on, ran_turn = false, false, false
+  ws.snapshot = function() turn_on = false end
+  ws.set_real_speed = function() return true end
+  ws.set_real_turn = function(on) turn_on = on and true or false
+    if on then turned = true end
+    return true end
+  ws.run = function() ran_turn = turn_on; return {} end
+  ws.our_track = function(n, out)
+    local x, y = 30390, 29039
+    for t = 1, n do
+      if ran_turn then
+        y = y + 3
+      else
+        local v = math.min(16, 3 + t * 0.25)
+        x, y = x + v * 0.38, y - v * 0.92
+      end
+      out[2 * t - 1], out[2 * t] = math.floor(x), math.floor(y)
+    end
+    return n
+  end
+  _G.wsim_our_track = function() return 0 end
+  local function g06b2(on)
+    reset()
+    st, w, inf = mk()
+    inf.tankx, inf.tanky, inf.player_number = 30390, 29039, 2
+    inf.objects = { shot(29473, 29787, 39, 255, 52),
+                    { type = OBJECT_TANK, x = 28766, y = 33068, idnum = 1,
+                      info = OBJECT_HOSTILE } }
+    st.tick = 9307
+    st.pf.path_chain = { 118, 113, 119, 112, 119, 111, 120, 111 }
+    danger.set_track_state(st)
+    danger.reset_track()
+    turned = false
+    C.BUILDER_CERTAIN_DEATH_TURN_TRACK = on
+    local r = REAL(w, inf, 114, 117, "rebuild")
+    C.BUILDER_CERTAIN_DEATH_TURN_TRACK = TURN_DEFAULT
+    return r, turned
+  end
+  local tr
+  h, tr = g06b2(true)
+  check("g06 t9307: send to (114,117) refused (certain death)", h ~= nil, h and h.how)
+  check("  the track ran with real turn", tr == true, tr)
+  -- The game: the shell ended on the hull 32 ticks after the send.
+  check("  ends on our tank on tick 26 .. 32, from the pill",
+        h and h.how == "tank" and h.t >= 26 and h.t <= 32 and h.src == "pill",
+        h and (tostring(h.how) .. "@" .. tostring(h.t) .. "/" .. tostring(h.src)))
+  d = h and math.sqrt((h.lx - h.sx) ^ 2 + (h.ly - h.sy) ^ 2)
+  check("  builder inside 128 of the blast", d and d < 128, d)
+  h, tr = g06b2(false)
+  check("g06 t9307 knob off: no real turn", tr == false, tr)
+  check("g06 t9307 knob off: not refused (the old bug)", h == nil, h and h.how)
+  for k, f in pairs(saved) do ws[k] = f end
+  _G.wsim_our_track = had_track
+  danger.set_track_state(nil)
+  danger.reset_track()
 
   -- Leave the next sections as they were: no world-unit walk, no speed.
   _G.cpf_lgm_walk_path_wu, _G.cpf_lgm_man_speed = nil, nil

@@ -1430,7 +1430,13 @@ function M.our_track(world, info)
   -- speed from tick 1. The snapshot's clear turned it off; turn it off
   -- again after the run so no later wsim caller sees it.
   wsim.set_real_speed(true, info)
+  -- C.BUILDER_CERTAIN_DEATH_TURN_TRACK: the tank turns from its heading
+  -- at the terrain's turn rate (and the turn speed cap), as in
+  -- M.our_track_long. Off: it heads straight down the path.
+  local turn = C.BUILDER_CERTAIN_DEATH_TURN_TRACK
+  if turn then wsim.set_real_turn(true, info) end
   wsim.run(TRACK_TICKS)
+  if turn then wsim.set_real_turn(false) end
   wsim.set_real_speed(false)
   local n = wsim.our_track(TRACK_TICKS, TRACK)
   m.n = n or 0
