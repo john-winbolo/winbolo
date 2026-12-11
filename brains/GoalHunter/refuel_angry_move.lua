@@ -31,6 +31,7 @@ local U   = require("util")
 local bit = require("bit")
 local cpf = require("cpathfinder")
 local ally_state = require("ally_state")
+local print2 = require("print2")
 
 local M = {}
 

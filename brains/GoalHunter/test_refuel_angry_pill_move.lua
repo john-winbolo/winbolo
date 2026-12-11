@@ -27,7 +27,6 @@ package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
     for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end
     LOG[#LOG + 1] = table.concat(t)
   end })
-_G.print2 = function(s) LOG[#LOG + 1] = tostring(s) end
 
 _G.gh_threat = _G.gh_threat or setmetatable({}, { __index = function()
   return function() return 0 end
