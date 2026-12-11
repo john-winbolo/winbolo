@@ -536,6 +536,8 @@ end
 --       reload = pt2_kill_lock.pill_reload (the engine's halving ladder at
 --         the pill's anger);
 --       land = next fire + the flight from the pill tile to the tank tile.
+-- C.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL: with no such pill, (a) still runs
+-- for pill shells (owner neutral): a dead pill's last shell still flies.
 -- Returns nil when clear (or W <= 0, or no pill can shoot the tank), else
 -- { why = "shell" | "next", t = ticks from now, src / pill, ... }.
 function M.tank_clear(world, info, now)
@@ -558,7 +560,20 @@ function M.tank_clear(world, info, now)
       end
     end
   end
-  if not guns then return nil end
+  if not guns then
+    -- C.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL: no live pill can shoot the tank,
+    -- but a pill's shell still in the air (its pill just died, as in g06
+    -- t9303, or it is out of range now) lands on the tank all the same.
+    if C.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL then
+      local hits = M.shells_on_blocker(world, info, tmx, tmy)
+      for i = 1, #hits do
+        if hits[i].src == "pill" and hits[i].t <= W then
+          return { why = "shell", t = hits[i].t, src = hits[i].src, dead = true }
+        end
+      end
+    end
+    return nil
+  end
   local hits = M.shells_on_blocker(world, info, tmx, tmy)
   for i = 1, #hits do
     if hits[i].t <= W then

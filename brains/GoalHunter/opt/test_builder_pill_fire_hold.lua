@@ -21,6 +21,8 @@
 --      pill seen firing every 6 ticks is predicted at 6, not 100.
 --  10. steer (C.BUILDER_SEND_STEER_PATHS): death 1 is sent with the tank
 --      on a candidate path; death 2 is refused (no candidate helps).
+--  11. the steer margin on our tank (C.BUILDER_SEND_STEER_MARGIN_TANK):
+--      the panic-drop arena death, an enemy shell 118 wu off the track.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_pill_fire_hold.lua
@@ -699,6 +701,65 @@ do
   r = danger.pill_send_check(st, tworld(), tinfo(FIX1.tankx, FIX1.tanky, FIX1.shells), 609,
                              "onpath_farm", "farm", 106, 129)
   check("paths 0: refused, no candidate", r and r.hit and not r.cands, desc(r))
+  WALK_FIX = nil
+end
+
+-- ── 11. the steer margin on our tank (C.BUILDER_SEND_STEER_MARGIN_TANK) ──
+-- Arena panic_drop_tank_shell (brain t=10621): enemy tank p2's shell in
+-- the air passed 118 wu from our tank's c-sim track (hit radius 112). The
+-- real tank drove 11 wu off that track, the shell hit it 12 ticks later
+-- and the blast killed him on his way to put a pill on (125,119).
+-- Fixture: our tank and p2's two shells on the send tick, the c-sim track
+-- (logged every 4th tick, filled in between) and his predicted walk.
+print("11. steer margin on our tank (BUILDER_SEND_STEER_MARGIN_TANK)")
+do
+  check("BUILDER_SEND_STEER_MARGIN_TANK default on", C.BUILDER_SEND_STEER_MARGIN_TANK == true)
+  check("  PRESETS.mast off", C.PRESETS.mast.BUILDER_SEND_STEER_MARGIN_TANK == false)
+  check("  PRESETS.keel off", C.PRESETS.keel.BUILDER_SEND_STEER_MARGIN_TANK == false)
+  local TRK = {
+    32084, 30831, 32080, 30830, 32075, 30828, 32070, 30826, 32066, 30825,
+    32062, 30823, 32057, 30821, 32052, 30819, 32048, 30817, 32045, 30814,
+    32042, 30811, 32039, 30808, 32036, 30805, 32034, 30803, 32032, 30801,
+    32030, 30799, 32028, 30797, 32028, 30796, 32027, 30794, 32026, 30792,
+    32026, 30791, 32026, 30788, 32025, 30785, 32024, 30782, 32024, 30779,
+    32024, 30778, 32024, 30776, 32024, 30774, 32024, 30773, 32024, 30772,
+    32024, 30770, 32024, 30768, 32024, 30767, 32025, 30764, 32026, 30761,
+    32027, 30758, 32028, 30755, 32029, 30752, 32030, 30748, 32032, 30745,
+    32033, 30742, 32036, 30739, 32040, 30736, 32043, 30732, 32046, 30729,
+    32051, 30725, 32056, 30720, 32062, 30716, 32067, 30712, 32073, 30709,
+    32079, 30706, 32085, 30704, 32091, 30701, 32098, 30699, 32105, 30696,
+    32112, 30694, 32119, 30692, 32128, 30692, 32136, 30692, 32145, 30692,
+    32154, 30692, 32164, 30693, 32173, 30694, 32182, 30695, 32192, 30696,
+    32202, 30700, 32211, 30704, 32220, 30708, 32230, 30712,
+  }
+  local WALK = {
+    32095, 30802, 32098, 30786, 32100, 30770, 32102, 30754, 32105, 30738,
+    32108, 30722, 32110, 30706, 32112, 30690, 32115, 30674, 32118, 30658,
+    32120, 30642, 32122, 30626, 32125, 30610, 32128, 30594,
+  }
+  local paths, margin, mt = C.BUILDER_SEND_STEER_PATHS, C.BUILDER_SEND_STEER_MARGIN_WU,
+                            C.BUILDER_SEND_STEER_MARGIN_TANK
+  C.BUILDER_SEND_STEER_PATHS, C.BUILDER_SEND_STEER_MARGIN_WU = 2, 128
+  local function run(on)
+    LOG = {}
+    C.BUILDER_SEND_STEER_MARGIN_TANK = on
+    local st = tstate(nil, 10621)
+    st._pts = TRK
+    WALK_FIX = WALK
+    local info = tinfo(32090, 30833, { { 31736, 30524, 83, 2, 26 }, { 32136, 30725, 83, 2, 12 } })
+    info.direction, info.speed = 210, 28
+    return predict(st, { pills = {}, pill_at = {} }, info, 125, 119, "pill", 10621)
+  end
+  local r = run(false)
+  check("knob off: the shell passes the track, send (the arena death)", r and not r.hit, desc(r))
+  r = run(true)
+  check("knob on: a blast near our tank's track kills him: refused",
+        r and r.hit and r.hit.how == "tank_near" and r.hit.f == nil and r.hit.t <= 12, desc(r))
+  C.BUILDER_SEND_STEER_PATHS = 0
+  r = run(true)
+  check("steer paths 0: no margin, send", r and not r.hit, desc(r))
+  C.BUILDER_SEND_STEER_PATHS, C.BUILDER_SEND_STEER_MARGIN_WU = paths, margin
+  C.BUILDER_SEND_STEER_MARGIN_TANK = mt
   WALK_FIX = nil
 end
 

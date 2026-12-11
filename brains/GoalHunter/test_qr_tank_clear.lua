@@ -12,6 +12,8 @@
 --   5. the same pill fired 3 ticks ago, angry (reload from the ladder):
 --      wait:tank (next).
 --   6. a dead pill, a friendly pill: they do not count.
+--  6b. a dead pill's shell still in the air at the tank counts
+--      (C.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL).
 --   7. knob 0: the shell of case 2 does not stop the send.
 --   8. the builder pool does not send on wait:tank.
 --   9. presets: KEEL and MAST 0, default 16.
@@ -220,6 +222,41 @@ do
   local own = north_pill(0); own.owner = "friendly"
   qr = eval({ extra = { [5] = own } })
   check("friendly pill 2 tiles out: send", res(qr) == "send", res(qr))
+end
+
+-- ── 6b. a dead pill's shell still in the air ────────────────────────────
+-- C.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL (g06 t9303-9340): the take target
+-- dies with its last shell flying at our tank; no live pill is in range.
+print("6b. a dead pill's shell (QUICK_REPAIR_TANK_CLEAR_DEAD_PILL)")
+do
+  reset(16)
+  local keep = C.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL
+  local function dead_world(objs)
+    local st, w, inf = mk({ objects = objs })
+    w.pills[3].health = 0
+    return st, w, inf
+  end
+  local sh = pshell(101 * 256 + 128, 100 * 256 + 128, 192)
+  C.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL = true
+  local _, w, inf = dead_world({ sh })
+  local tc = QR.tank_clear(w, inf, NOW)
+  check("dead target, its shell lands at +5: not clear",
+        tc and tc.why == "shell" and tc.t == 5 and tc.src == "pill" and tc.dead == true,
+        tc and (tostring(tc.why) .. "/" .. tostring(tc.t)))
+  _, w, inf = dead_world({ pshell(101 * 256 + 128, 100 * 256 + 128, 0) })
+  check("dead target, shell flying away: clear", QR.tank_clear(w, inf, NOW) == nil)
+  local tsh = pshell(101 * 256 + 128, 100 * 256 + 128, 192); tsh.owner = 2
+  _, w, inf = dead_world({ tsh })
+  check("dead target, an enemy tank's shell: not this rule (clear)",
+        QR.tank_clear(w, inf, NOW) == nil)
+  C.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL = false
+  _, w, inf = dead_world({ sh })
+  check("knob off: no live pill in range, clear (the g06 hole)", QR.tank_clear(w, inf, NOW) == nil)
+  local D = dofile((SRC and (SRC .. "/") or "") .. "constants.lua")
+  check("default on", D.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL == true)
+  check("keel off", D.PRESETS.keel.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL == false)
+  check("mast off", D.PRESETS.mast.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL == false)
+  C.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL = keep
 end
 
 -- ── 7. knob off ──────────────────────────────────────────────────────────

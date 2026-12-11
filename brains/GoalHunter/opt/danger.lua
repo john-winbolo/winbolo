@@ -1550,7 +1550,7 @@ local function fly_shell(cx, ob, off, hp)
   local ew, trk_n, nt, lag = cx.ew, cx.trk_n, cx.nt, cx.lag or 0
   local TRACK = cx.trk or TRACK
   local KILL2, TANK_HIT2 = cx.KILL2, cx.TANK_HIT2
-  local MARGIN2 = cx.MARGIN2
+  local MARGIN2, TMARGIN2 = cx.MARGIN2, cx.TMARGIN2
   local life = ob.life
   local known_life = type(life) == "number" and life >= 0
   local moves = (known_life and life <= N) and life or N
@@ -1656,10 +1656,17 @@ local function fly_shell(cx, ob, off, hp)
         end
         local hx = sx - tx
         local hy = sy - ty
-        if hx * hx + hy * hy < TANK_HIT2 then
+        local d2 = hx * hx + hy * hy
+        if d2 < TANK_HIT2 then
           hit = true
           how = (i == 0) and "tank" or ("tank_p" .. tostring(TANKS[i * 3 + 3]))
           break
+        end
+        -- C.BUILDER_SEND_STEER_MARGIN_TANK: near our tank's track the real
+        -- tank may be in its way: a blast here too, and the shell flies on.
+        if i == 0 and TMARGIN2 and d2 < TMARGIN2 then
+          local h = test(t, sx, sy, "tank_near")
+          if h then return h end
         end
       end
     end
@@ -2168,6 +2175,12 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1
      and (C.BUILDER_SEND_STEER_MARGIN_WU or 0) > 0 then
     cx.MARGIN2 = (KILL + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
+  end
+  -- C.BUILDER_SEND_STEER_MARGIN_TANK: the same margin around our tank's
+  -- track for an enemy shell's tank hit (fly_shell, "tank_near").
+  cx.TMARGIN2 = nil
+  if cx.MARGIN2 and C.BUILDER_SEND_STEER_MARGIN_TANK then
+    cx.TMARGIN2 = ((C.TANK_HIT_RADIUS_WU or 112) + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
   end
   cx.world, cx.info, cx.N = world, info, C.LGM_SHELL_PREDICT_TICKS or 63
   cx.KILL2, cx.TANK_HIT2 = KILL * KILL, (C.TANK_HIT_RADIUS_WU or 112) ^ 2

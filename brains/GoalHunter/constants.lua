@@ -9212,6 +9212,18 @@ M.BUILDER_SEND_STEER_SECONDS = 5
 -- predicted 0.87 squares from him killed him), so a near miss steers or
 -- refuses. 0 = the kill radius only.
 M.BUILDER_SEND_STEER_MARGIN_WU = 128
+-- The steer margin on our tank too (Lead 2026-12-11, panic-drop arena,
+-- brain t=10621): the prediction ends an enemy shell on our tank only
+-- inside the tank hit radius of the c-sim track. The real tank drove 11
+-- wu off that track in 12 ticks; the shell passed 118 wu from the track
+-- (radius 112), hit the real tank and the blast killed him.
+-- true => with BUILDER_SEND_STEER_PATHS >= 1 and the margin above > 0, a
+-- shell that passes within the tank hit radius plus BUILDER_SEND_STEER_
+-- MARGIN_WU of our tank's track is also tested as a blast there (it may
+-- hit the real tank); it flies on, so its later ends are tested too.
+-- false => only a shell inside the hit radius ends on our tank.
+-- PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_SEND_STEER_MARGIN_TANK = true
 -- Send-steer lock guard (Andrew/Lead 2026-12-11; g06 bot2 brain t=7278-7515).
 -- A safe send with pill shots on the nav path locks the tank onto the
 -- c-sim track (danger.lua pill_send_check) for the trip. In g06 the track
@@ -9409,6 +9421,16 @@ M.QUICK_REPAIR_SKIP_OWN_FIRE = true
 -- pill's next shot (its last fire + its reload, the flight to the tank) can
 -- land within it (quick_repair.tank_clear). 0 = off. KEEL / MAST: 0.
 M.QUICK_REPAIR_TANK_CLEAR_TICKS = 16
+-- Tank clear counts a dead pill's shells (Lead 2026-12-11; g06 t9303-9340:
+-- the shooter pill #7 was dead with its last shell in flight at our tank,
+-- QUICK_REPAIR logged "T_kill src=dead", and tank_clear saw no live pill
+-- in range, so it never looked at the shell; the builder died).
+-- true => with no live non-friendly pill in range of our tank, tank_clear
+-- still refuses on a pill shell (owner neutral) that lands on the tank
+-- square within QUICK_REPAIR_TANK_CLEAR_TICKS.
+-- false => no live pill in range: clear, shells not looked at.
+-- PRESETS.mast and PRESETS.keel = false.
+M.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL = true
 -- SWERVE_AVOID_REPAIR_SIDE (Nov 24, Andrew). In a double take the builder
 -- died on 6 of 12 quick repairs: the swerve picked the side with the most
 -- cover, and a friendly pill in fire range is +3 cover, so it chose the
@@ -11685,6 +11707,8 @@ M.PRESETS = {
     BUILDER_HOLD_UNDER_PILL_FIRE  = false,
     --   2026-12-10: a refused send tries other tank paths (steer).
     BUILDER_SEND_STEER_PATHS      = 0,
+    --   2026-12-11: a shell near our tank's c-sim track may hit it.
+    BUILDER_SEND_STEER_MARGIN_TANK = false,
     --   2026-12-11: the send-steer lock ends on a goal change or a hit,
     --   and a stale nav chain makes no track. KEEL held it to the end.
     BUILDER_SEND_NAV_LOCK_GUARD   = false,
@@ -11938,6 +11962,7 @@ M.PRESETS = {
     QUICK_REPAIR_SKIP_OWN_FIRE = false,
     --   2026-11-22: the quick repair does not wait for the tank to be clear.
     QUICK_REPAIR_TANK_CLEAR_TICKS = 0,
+    QUICK_REPAIR_TANK_CLEAR_DEAD_PILL = false,
     --   2026-11-24: the swerve side is the cover pick; the quick repair
     --   does not wait for other pills' predicted shots.
     SWERVE_AVOID_REPAIR_SIDE = false,
@@ -12381,6 +12406,7 @@ M.PRESETS.mast = {
   BUILDER_FREE_COMBAT_GOALS         = false,
   BUILDER_HOLD_UNDER_PILL_FIRE      = false,
   BUILDER_SEND_STEER_PATHS          = 0,
+  BUILDER_SEND_STEER_MARGIN_TANK    = false,  -- 2.2.1 had no send steer or its margin
   BUILDER_SEND_NAV_LOCK_GUARD       = false,
   ATTACK_PP_HOLD_SAFE_SPOT          = false,
   BUILDER_LEASH_EUCLID              = false,  -- Manhattan leash, as in 2.2.1
@@ -12539,6 +12565,7 @@ M.PRESETS.mast = {
   BLITZ_NO_DOUBLE_TAKE              = false,  -- 2.2.1 had no double takes
   QUICK_REPAIR_SKIP_OWN_FIRE        = false,  -- 2.2.1 had no quick repair
   QUICK_REPAIR_TANK_CLEAR_TICKS     = 0,      -- 2.2.1 had no quick repair
+  QUICK_REPAIR_TANK_CLEAR_DEAD_PILL = false,  -- 2.2.1 had no quick repair
   SWERVE_AVOID_REPAIR_SIDE          = false,  -- 2.2.1: the cover pick always
   QUICK_REPAIR_WAIT_ALL_PILLS       = false,  -- 2.2.1 had no quick repair
   QUICK_REPAIR_DEATH_TICK_SHOT      = false,  -- 2.2.1 had no quick repair
