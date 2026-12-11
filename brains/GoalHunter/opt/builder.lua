@@ -374,14 +374,18 @@ end
 -- firefight_spot_order: every square around the tank from
 -- DEFENSIVE_BUILD_MIN_DIST to DEFENSIVE_BUILD_MAX_DIST (euclid, rounded),
 -- ordered by how far its bearing is from BUILDER_FIREFIGHT_SPOT_ANGLE_DEG off
--- "behind" (the bearing enemy -> our tank, carried on past the tank): the two
--- squares at behind +-30 first, then outwards in angle on both sides, the
--- side toward the enemy last. Ties: nearer first, then by position (the
--- order is fixed run to run). Pure: no world reads.
+-- "behind" (the bearing enemy -> our tank, carried on past the tank), in
+-- BUILDER_FIREFIGHT_SPOT_BAND_DEG bands (Andrew 2026-12-11): band =
+-- floor(|angle - 30| / 15), so band 0 is 15..45 degrees off behind, then
+-- outwards on both sides, the side toward the enemy last. Inside a band the
+-- nearer square comes first (2 away at 27 degrees beats 5 away at 31), then
+-- the angle, then the position (the order is fixed run to run). Band width
+-- 0: the old pure angle order. Pure: no world reads.
 function M.firefight_spot_order(tmx, tmy, emx, emy)
   local behind = U.aim_at_f(emx, emy, tmx, tmy)
   local want = C.BUILDER_FIREFIGHT_SPOT_ANGLE_DEG or 30
   local lo, hi = C.DEFENSIVE_BUILD_MIN_DIST or 1, C.DEFENSIVE_BUILD_MAX_DIST or 5
+  local band_w = C.BUILDER_FIREFIGHT_SPOT_BAND_DEG or 0
   local list = {}
   for dy = -hi, hi do
     for dx = -hi, hi do
@@ -392,13 +396,16 @@ function M.firefight_spot_order(tmx, tmy, emx, emy)
         if off >= 128 then off = off - 256 end
         local deg = math.abs(off) * 360 / 256
         list[#list + 1] = { mx = U.mclamp(tmx + dx), my = U.mclamp(tmy + dy), dist = d,
-                            deg = deg, key = math.abs(deg - want) }
+                            deg = deg, key = math.abs(deg - want),
+                            band = band_w > 0 and math.floor(math.abs(deg - want) / band_w + 1e-9)
+                                   or math.abs(deg - want) }
       end
     end
   end
   table.sort(list, function(a, b)
-    if math.abs(a.key - b.key) > 1e-6 then return a.key < b.key end
+    if a.band ~= b.band then return a.band < b.band end
     if a.dist ~= b.dist then return a.dist < b.dist end
+    if math.abs(a.key - b.key) > 1e-6 then return a.key < b.key end
     if a.my ~= b.my then return a.my < b.my end
     return a.mx < b.mx
   end)
@@ -421,7 +428,24 @@ end
 -- the map-edge band, not on a blitz line, the builder can walk there) AND
 -- that the send checks pass (refuse(site, x, y) false: the enemy-tank
 -- keep-out, the pill shot hold, the certain-death check). skip_mx/skip_my:
--- the spot just refused. Returns mx, my, deg, n_tried or nil, n_tried.
+-- a square not to send (nil: none). Returns mx, my, deg, n_tried, rej or
+-- nil, nil, nil, n_tried, rej. rej.checked / rej.from / rej.of: the squares
+-- looked at this tick, the sweep cursor they started at, the sweep length.
+--
+-- Per-tick cap (Andrew 2026-12-11): at most BUILDER_FIREFIGHT_SPOT_MAX_PER_TICK
+-- squares a tick. The first BUILDER_FIREFIGHT_SPOT_TOP_EVERY_TICK squares of
+-- the order (both 30-degree lines, nearest) are looked at EVERY tick. The
+-- rest of the cap walks the other squares in a shuffled order, each square
+-- once per sweep; a cursor (state._ff_cur) carries on next tick. A fixed
+-- order aliased with a pill's fire period (a 96-square list at 12 a tick =
+-- an 8-tick sweep = a pill's 16-game-tick shot gap): the one square that
+-- cleared between shots was never looked at on the tick it cleared. The
+-- cursor resets (new shuffle) when our tank or the enemy tank changes
+-- square and after a square is sent; a new sweep also gets a new shuffle.
+-- The shuffle is a private Park-Miller stream (state._ff_rng) seeded from
+-- state.replan_draw (the Brain.open draw from the brain's seeded
+-- math.random, -brain-lua-seed) and the player number: the same seed replays
+-- the same, and no extra math.random draw happens on this per-tick path.
 -- `extra`: an optional extra test fn(mx, my) -> reason or nil, the plug-in
 -- point for a predictor of the enemy tank's next shots (not built here).
 function M.firefight_spot(state, world, info, now, refuse, emx, emy, skip_mx, skip_my, extra)
@@ -433,7 +457,31 @@ function M.firefight_spot(state, world, info, now, refuse, emx, emy, skip_mx, sk
   local tried = 0
   local rej = {}
   local function no(why) rej[why] = (rej[why] or 0) + 1 end
-  for _, c in ipairs(M.firefight_spot_order(tmx, tmy, emx, emy)) do
+  local cur = state and state._ff_cur
+  if not cur or cur.tmx ~= tmx or cur.tmy ~= tmy or cur.emx ~= emx or cur.emy ~= emy then
+    local list = M.firefight_spot_order(tmx, tmy, emx, emy)
+    local top = math.min(C.BUILDER_FIREFIGHT_SPOT_TOP_EVERY_TICK or #list, #list)
+    cur = { tmx = tmx, tmy = tmy, emx = emx, emy = emy, list = list, top = top }
+    M.firefight_reshuffle(state, info, cur)
+    if state then state._ff_cur = cur end
+  end
+  local list, top, perm = cur.list, cur.top, cur.perm
+  local cap = C.BUILDER_FIREFIGHT_SPOT_MAX_PER_TICK or #list
+  rej.from, rej.of, rej.checked = cur.i, #perm, 0
+  -- The top squares, then this tick's share of the shuffled sweep.
+  local k, i = 0, cur.i
+  while rej.checked < cap do
+    local c
+    if k < top then
+      k = k + 1
+      c = list[k]
+    elseif i <= #perm then
+      c = list[perm[i]]
+      i = i + 1
+    else
+      break
+    end
+    rej.checked = rej.checked + 1
     local cx, cy = c.mx, c.my
     local blk_until = blocked and blocked[cy * C.MAP_W + cx] or nil
     local tt = U.ttype(cx, cy)
@@ -456,6 +504,7 @@ function M.firefight_spot(state, world, info, now, refuse, emx, emy, skip_mx, sk
       -- square we send keeps one: a refused square's steer is undone.
       local steer = state and state._send_steer
       if not refuse("place_pill", cx, cy) then
+        if state then state._ff_cur = nil end   -- sent: the cursor resets
         return cx, cy, c.deg, tried, rej
       end
       if state then state._send_steer = steer end
@@ -471,18 +520,47 @@ function M.firefight_spot(state, world, info, now, refuse, emx, emy, skip_mx, sk
       end
     end
   end
+  -- Next tick goes on from here; a finished sweep starts a new shuffle.
+  cur.i = i
+  if i > #perm then M.firefight_reshuffle(state, info, cur) end
   return nil, nil, nil, tried, rej
+end
+
+-- A new sweep for the firefight cursor: cur.perm = the indexes after the top
+-- squares (cur.top + 1 .. #cur.list) in a fresh Fisher-Yates order, cur.i = 1.
+-- The draws come from state._ff_rng, a Park-Miller stream (x * 48271 mod
+-- 2^31 - 1; every product is exact in a double) seeded once per bot.
+function M.firefight_reshuffle(state, info, cur)
+  local perm = {}
+  for j = cur.top + 1, #cur.list do perm[#perm + 1] = j end
+  local x = state and state._ff_rng
+  if not x then
+    x = ((state and state.replan_draw or 0) * 7919
+         + (info and info.player_number or 0) * 104729) % 2147483646 + 1
+  end
+  for j = #perm, 2, -1 do
+    x = (x * 48271) % 2147483647
+    local r = x % j + 1
+    perm[j], perm[r] = perm[r], perm[j]
+  end
+  if state then state._ff_rng = x end
+  cur.perm, cur.i = perm, 1
 end
 
 -- "why=n ..." of a firefight_spot reject tally, in a fixed order, for the log.
 function M.firefight_rej_str(rej)
   if not rej then return "" end
   local keys = {}
-  for k in pairs(rej) do if k ~= "first" then keys[#keys + 1] = k end end
+  for k in pairs(rej) do
+    if k ~= "first" and k ~= "from" and k ~= "of" and k ~= "checked" then keys[#keys + 1] = k end
+  end
   table.sort(keys)
   local out = {}
   for _, k in ipairs(keys) do out[#out + 1] = k .. "=" .. rej[k] end
   if rej.first then out[#out + 1] = "first=" .. rej.first end
+  if rej.checked then
+    out[#out + 1] = string.format("looked=%d from=%d of=%d", rej.checked, rej.from or 0, rej.of or 0)
+  end
   return table.concat(out, " ")
 end
 
@@ -3166,31 +3244,35 @@ M._decide_inner = function(state, world, info, now)
 
 
     if gate_ok then
-      if refuse("place_pill", px, py) then
-        -- C.BUILDER_FIREFIGHT_SPOT: the emergency drop beside our tank under
-        -- enemy tank fire. The spot was refused; try the other squares round
-        -- the tank, behind +-BUILDER_FIREFIGHT_SPOT_ANGLE_DEG from the enemy
-        -- first, and send the first one the same checks pass.
-        local et = C.BUILDER_FIREFIGHT_SPOT and g and g._place_forced
-                   and M.firefight_enemy(state, info) or nil
-        if not et then return nil end
+      -- C.BUILDER_FIREFIGHT_SPOT: the emergency drop beside our tank
+      -- (goal._place_forced: offensive / panic build) with an enemy tank in
+      -- view. The firefight squares come FIRST (Andrew 2026-12-11), ahead
+      -- of the guard spot the goal named (guard_build_spot, toward the
+      -- enemy): behind +-BUILDER_FIREFIGHT_SPOT_ANGLE_DEG from the enemy
+      -- first, the first square the same checks pass gets the pill, at most
+      -- BUILDER_FIREFIGHT_SPOT_MAX_PER_TICK squares a tick (the top
+      -- BUILDER_FIREFIGHT_SPOT_TOP_EVERY_TICK every tick, the rest shuffled). When none of this
+      -- tick's squares passes, the guard spot is the fallback.
+      local et = C.BUILDER_FIREFIGHT_SPOT and g and g._place_forced
+                 and M.firefight_enemy(state, info) or nil
+      if et then
         local saved = state._builder_no_dispatch
         local function quiet(site, x, y, job)
           return send_refused(state, world, info, now, site, x, y, job, true)
         end
         local fx, fy, deg, n, rej = M.firefight_spot(state, world, info, now, quiet,
-                                                     et.mx, et.my, px, py)
-        if not fx then
-          state._builder_no_dispatch = saved
-          return nil
+                                                     et.mx, et.my)
+        if fx then
+          state._builder_no_dispatch = nil
+          b.pill_target = { mx = fx, my = fy }
+          g.mx, g.my = fx, fy
+          log.reason("build", { mode = "place_pill", why = "firefight spot",
+                                 pill_mx = fx, pill_my = fy })
+          return { x = fx, y = fy, action = BUILDMODE_PBOX }
         end
-        state._builder_no_dispatch = nil
-        b.pill_target = { mx = fx, my = fy }
-        g.mx, g.my = fx, fy
-        log.reason("build", { mode = "place_pill", why = "firefight spot",
-                               pill_mx = fx, pill_my = fy })
-        return { x = fx, y = fy, action = BUILDMODE_PBOX }
+        state._builder_no_dispatch = saved
       end
+      if refuse("place_pill", px, py) then return nil end
       log.reason("build", { mode = "place_pill", why = "placing pill",
                              pill_mx = px, pill_my = py })
       return { x = px, y = py, action = BUILDMODE_PBOX }

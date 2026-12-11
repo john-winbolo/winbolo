@@ -1176,6 +1176,9 @@ function Brain.open(info)
   -- different player slots never replan on the same tick. The draw is made
   -- in both modes, so every later math.random value is the same as before.
   local replan_draw = math.random(0, C.GOAL_REPLAN_INTERVAL - 1)
+  -- Kept for builder.firefight_reshuffle: a value from the brain's seeded
+  -- math.random (-brain-lua-seed) without a second draw on the stream.
+  state.replan_draw = replan_draw
   if C.REPLAN_OFFSET_MODE == "slot" then
     local slot = info.player_number or 0
     state.replan_offset = math.floor(slot * C.GOAL_REPLAN_INTERVAL / 16 + 0.5)
