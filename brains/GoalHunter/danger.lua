@@ -1519,6 +1519,7 @@ local function fly_shell(cx, ob, off, hp)
   local ew, trk_n, nt, lag = cx.ew, cx.trk_n, cx.nt, cx.lag or 0
   local TRACK = cx.trk or TRACK
   local KILL2, TANK_HIT2 = cx.KILL2, cx.TANK_HIT2
+  local MARGIN2 = cx.MARGIN2
   local life = ob.life
   local known_life = type(life) == "number" and life >= 0
   local moves = (known_life and life <= N) and life or N
@@ -1540,10 +1541,11 @@ local function fly_shell(cx, ob, off, hp)
     cx.end_x, cx.end_y, cx.end_t = ex, ey, e
     for r = r_lo, r_hi do
       local lx, ly = man_at(nw, dwell, e - r - lag, home_x, home_y)
-      if lx and blast_catches(world, lx, ly, ex, ey, KILL2,
-                              how == "pill" or how == "wall"
-                              or how == "terrain",
-                              ew and EW.dest_solid(e - lag, ex, ey)) then
+      if lx and (blast_catches(world, lx, ly, ex, ey, KILL2,
+                               how == "pill" or how == "wall"
+                               or how == "terrain",
+                               ew and EW.dest_solid(e - lag, ex, ey))
+                 or (MARGIN2 and (lx - ex) ^ 2 + (ly - ey) ^ 2 <= MARGIN2)) then
         local h = { t = e, sx = ex, sy = ey, lx = lx, ly = ly, src = src,
                  how = how, solid = (how == "wall" or how == "pill"
                                      or how == "base" or how == "terrain"),
@@ -2129,10 +2131,13 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   end
   local cx = PRED_CX
   local KILL = C.LGM_SHELL_KILL_RADIUS_WU or 128
-  -- C.BUILDER_SEND_STEER_MARGIN_WU: with steering on, a near miss is a hit
-  -- (the real tank is up to a square off the c-sim track).
-  if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1 then
-    KILL = KILL + (C.BUILDER_SEND_STEER_MARGIN_WU or 0)
+  -- C.BUILDER_SEND_STEER_MARGIN_WU: with steering on, a blast within the
+  -- kill radius plus the margin of him is a hit too (the real tank is up
+  -- to a square off the c-sim track).
+  cx.MARGIN2 = nil
+  if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1
+     and (C.BUILDER_SEND_STEER_MARGIN_WU or 0) > 0 then
+    cx.MARGIN2 = (KILL + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
   end
   cx.world, cx.info, cx.N = world, info, C.LGM_SHELL_PREDICT_TICKS or 63
   cx.KILL2, cx.TANK_HIT2 = KILL * KILL, (C.TANK_HIT_RADIUS_WU or 112) ^ 2

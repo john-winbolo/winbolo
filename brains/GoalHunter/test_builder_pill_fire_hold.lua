@@ -573,6 +573,9 @@ print("10. steer (BUILDER_SEND_STEER_PATHS)")
 do
   LOG = {}
   C.BUILDER_SEND_STEER_PATHS, C.BUILDER_SEND_STEER_SECONDS = 2, 5
+  -- The kill radius only first (the shots exactly); the margin after.
+  local margin = C.BUILDER_SEND_STEER_MARGIN_WU
+  C.BUILDER_SEND_STEER_MARGIN_WU = 0
   -- Death 1: on its nav path the shot fired 37 ticks after the send kills
   -- him; a candidate path moves the tank, the pill aims there, and the
   -- shot misses: sent, and the tank steers.
@@ -617,6 +620,24 @@ do
   check("death 2: candidates tried", r and r.cands and #r.cands >= 1, r and r.cands and #r.cands)
   check("death 2: every candidate hits: refused", r and r.hit and r.hit.f == 1 and not r.steer, desc(r))
   check("death 2: no steer orders", st._send_steer == nil)
+  -- The margin (BUILDER_SEND_STEER_MARGIN_WU 128): a near miss is a hit.
+  -- Death 1 is hit sooner on the nav path and still steered; death 2 is
+  -- still refused.
+  C.BUILDER_SEND_STEER_MARGIN_WU = 128
+  st = tstate(nil, 609)
+  st._pts = FIX1.track
+  WALK_FIX = FIX1.walk
+  track(st, st._pts)
+  r = danger.pill_send_check(st, tworld(), i1, 609, "onpath_farm", "farm", 106, 129)
+  check("margin: death 1 steered, sent", r and not r.hit and r.steer ~= nil
+        and r.nav_hit and r.nav_hit.f <= 37, r and r.nav_hit and r.nav_hit.f)
+  st = tstate(nil, 2287)
+  st._pts = FIX2.track
+  WALK_FIX = FIX2.walk
+  track(st, st._pts)
+  r = danger.pill_send_check(st, tworld(nil, true), i2, 2287, "trepair", "rebuild", 104, 133)
+  check("margin: death 2 refused", r and r.hit and not r.steer and st._send_steer == nil, desc(r))
+  C.BUILDER_SEND_STEER_MARGIN_WU = margin
   -- Paths 0: the prediction alone (no candidate).
   C.BUILDER_SEND_STEER_PATHS = 0
   st = tstate(nil, 609)
