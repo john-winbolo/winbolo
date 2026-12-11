@@ -2319,6 +2319,19 @@ M.PILL_THREATS_EUCLID = true
 -- radius (orders are off), the kill-LGM standoff diamond (spot layout, not
 -- a range), place_line's square-scan test (exact for a square box).
 M.RANGE_EUCLID = true
+-- BASE_SHIELD_PICK_ORDER (2026-12-11, Andrew approved): the base shield's
+-- fallback rules (used when the v2 plan has none) pick their walls in the
+-- v2 order. Both the far-pill side wall and the close-pill plan rank the
+-- wall choices: a safe park spot first (all its pad neighbours covered),
+-- then more covered pad points, then no forest square, then the shorter
+-- builder walk (engine speeds: road and grass the same). So a 45 degree
+-- pill gets the diagonal wall when it covers more, and a side wall wins
+-- a tie. Both rules also give the tank a park spot on the covered part of
+-- the pad (the BASE_SHIELD_CLOSE_PARK park point). Two walls only when no
+-- single wall gives a safe spot. builder.lua bsc_order_plan. No new
+-- numbers. false = the old picks (side square; first full-cover wall).
+-- KEEL / MAST: false.
+M.BASE_SHIELD_PICK_ORDER = true
 -- BASE_SHIELD_NOFOREST_REJECT_TICKS (2026-12-10, Andrew approved 7 s; debug
 -- session 20261209_223606_9_helm100c_g010 bot0 t=185060, pad (137,130)):
 -- when the base shield gives up with no_forest, block that pad for refuel
@@ -12086,6 +12099,8 @@ M.PRESETS = {
     -- 2026-12-11: pill_threats measured with Manhattan distance (old rule).
     PILL_THREATS_EUCLID = false,
     RANGE_EUCLID = false,
+    -- 2026-12-11: base shield fallback walls: side square, first full-cover wall (old rule).
+    BASE_SHIELD_PICK_ORDER = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -12936,6 +12951,7 @@ M.PRESETS.mast = {
   BASE_SHIELD_PILL_AT_PAD           = false,  -- 2026-12-10: 2.2.1 read the shield pill from the tank-range list
   PILL_THREATS_EUCLID               = false,  -- 2026-12-11: 2.2.1 measured pill_threats with Manhattan distance
   RANGE_EUCLID                      = false,  -- 2026-12-11: 2.2.1 measured ranges with Manhattan distance
+  BASE_SHIELD_PICK_ORDER            = false,  -- 2026-12-11: 2.2.1 had no ranked fallback base shield wall
   BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction

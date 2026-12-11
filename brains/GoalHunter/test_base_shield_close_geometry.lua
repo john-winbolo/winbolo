@@ -134,6 +134,9 @@ local C      = require("constants")
 -- 2026-12-06: these checks pin the rules before BASE_SHIELD_V2_* (the v2
 -- rules have their own tests, test_base_shield_v2*.lua).
 C.BASE_SHIELD_V2_PLAN, C.BASE_SHIELD_V2_SCHED, C.BASE_SHIELD_V2_STAY = false, false, false
+-- 2026-12-11: and the old fallback wall picks (test_base_shield_pick_order.lua
+-- has the BASE_SHIELD_PICK_ORDER checks).
+C.BASE_SHIELD_PICK_ORDER = false
 local U      = require("util")
 local cpf    = require("cpathfinder")
 local danger = require("danger")
