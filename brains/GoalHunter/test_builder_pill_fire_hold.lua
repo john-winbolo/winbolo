@@ -28,6 +28,11 @@
 --      half wall between the pill and the tank stops the shell.
 --  13. the send margins as the engine kills (C.BUILDER_SEND_MARGIN_EXACT):
 --      the ex2 wall send, a front hit with a back exit and a front exit.
+--  14. knockback in the send sim (C.BUILDER_SIM_TANK_MOVE): a hit pushes
+--      our tank's track; a later shell misses it and kills him.
+--  15. our own move while he is out (C.BUILDER_SIM_TANK_MOVE): a goal
+--      change whose plan kills him keeps the old path; runs on a goal
+--      change and every BUILDER_OUT_RESIM_EVERY ticks only.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_pill_fire_hold.lua
@@ -889,6 +894,164 @@ do
   C.BUILDER_SEND_MARGIN_EXACT, C.BUILDER_SEND_STEER_PATHS = ex0, paths
   C.BUILDER_SEND_STEER_MARGIN_WU, C.BUILDER_SEND_STEER_MARGIN_TANK = mwu, mt
 end
+
+-- ── 14. knockback in the send sim (BUILDER_SIM_TANK_MOVE, part 1) ────────
+-- Arena panic_drop_tank_shell (no walk-home rule, deaths 1-3): an enemy
+-- shell hit our tank after the send and pushed it off its track; the next
+-- shell then missed the tank and ended on the builder's way home.
+print("14. knockback in the send sim (BUILDER_SIM_TANK_MOVE)")
+-- tank.c tankBumpStep / tankBumpDecay with the classic rules (step 32,
+-- shift 2): the whole push one hit gives.
+local function push_total()
+  local b, tot = 32 * 512, 0
+  while b > 0 do
+    tot = tot + bit.rshift(b, 9)
+    b = b - (bit.rshift(b, 2) + 1)
+    if b < 0 then b = 0 end
+  end
+  return tot
+end
+-- Sections 14 and 15: grass all round (no forest square stops a shell).
+local FOREST0 = {}
+for k, v in pairs(FOREST) do FOREST0[k] = v; FOREST[k] = nil end
+do
+  check("BUILDER_SIM_TANK_MOVE default true", C.BUILDER_SIM_TANK_MOVE == true)
+  check("PRESETS.keel off", C.PRESETS.keel.BUILDER_SIM_TANK_MOVE == false)
+  check("PRESETS.mast off", C.PRESETS.mast.BUILDER_SIM_TANK_MOVE == false)
+  check("BUILDER_OUT_RESIM_HORIZON 250", C.BUILDER_OUT_RESIM_HORIZON == 250)
+  check("BUILDER_OUT_RESIM_EVERY 50", C.BUILDER_OUT_RESIM_EVERY == 50)
+  local all50 = true
+  for lv = 1, 10 do
+    if C.BRAIN_CAPACITY_LEVELS[lv].bo_resim_iv ~= 50 then all50 = false end
+  end
+  check("every tier row: bo_resim_iv 50", all50)
+  local W = { pills = {}, pill_at = {} }
+  -- One shell of p2 flying west (192) hits the still tank's east edge on
+  -- tick 20; the push moves it west from tick 21.
+  local A = { TX + 96 + 32 * 20, TY, 192, 2, 50 }
+  local out = {}
+  local n, trk, nh = danger._knock_test(W, tinfo(TX, TY, { A }), 0, {}, 20, out)
+  check("one hit", nh == 1, nh)
+  check("still on the hit tick", trk[2 * 20 - 1] == TX and trk[2 * 20] == TY, trk[2 * 20 - 1])
+  check("tick 21 moves 32 wu west", trk[2 * 21 - 1] == TX - 32 and trk[2 * 21] == TY, trk[2 * 21 - 1])
+  check("the whole push is the engine's (" .. push_total() .. " wu)",
+        trk[2 * n - 1] == TX - push_total() and trk[2 * n] == TY, trk[2 * n - 1])
+  -- A second shell flying south 60 wu east of the tank's centre: it hits
+  -- the still tank, but misses the pushed one.
+  -- It reaches the tank on tick 35 and ends (life 54) on his target.
+  local B = { TX + 60, TY - 80 - 32 * 35, 128, 2, 54 }
+  n, trk, nh = danger._knock_test(W, tinfo(TX, TY, { B }), 0, {}, 20, out)
+  check("shell B alone hits the still tank", nh == 1, nh)
+  n, trk, nh = danger._knock_test(W, tinfo(TX, TY, { A, B }), 0, {}, 20, out)
+  check("A then B: A's push takes the tank out of B's way", nh == 1, nh)
+  n, trk, nh = danger._knock_test(W, tinfo(TX, TY, {}), 0, {}, 20, out)
+  check("no shell: no hit, the track unchanged", nh == 0 and n == 0, nh)
+  -- The send: he goes to (106,134) south of the tank. Shell B ends at its
+  -- end of life on his target square (106,134) while he stands there.
+  -- Without the push B ends on our tank, far from him: sent. With it, B
+  -- misses the pushed tank and kills him: refused.
+  local on0 = C.BUILDER_SIM_TANK_MOVE
+  local function run(on)
+    LOG = {}
+    C.BUILDER_SIM_TANK_MOVE = on
+    return predict(tstate(), W, tinfo(TX, TY, { A, B }), 106, 134, "road")
+  end
+  local r = run(false)
+  check("knob off: B ends on the tank: sent", r and not r.hit, desc(r))
+  r = run(true)
+  check("knob on: B misses the pushed tank and kills him: refused",
+        r and r.hit and r.hit.how == "expiry", desc(r) .. " how=" .. tostring(r and r.hit and r.hit.how))
+  C.BUILDER_SIM_TANK_MOVE = on0
+end
+
+-- ── 15. our own move while he is out (BUILDER_SIM_TANK_MOVE, part 2) ──────
+-- Our builder walks home from (106,134) to the tank; p2's shell C flies
+-- south 20 wu east of the tank. The tank standing still (the shield): C
+-- ends on the tank, far from him. The new plan (flee west): C misses the
+-- tank and ends on him. The sim runs on a goal change and every
+-- BUILDER_OUT_RESIM_EVERY ticks (the tier row's bo_resim_iv), not every tick.
+print("15. own move while he is out (BUILDER_SIM_TANK_MOVE)")
+do
+  local W = { pills = {}, pill_at = {} }
+  local CS = { TX + 20, TY - 112 - 32 * 10, 128, 2, 20 }
+  local WEST = {}
+  for t = 1, 250 do WEST[2 * t - 1], WEST[2 * t] = TX - 10 * t, TY end
+  local function out_info()
+    local info = tinfo(TX, TY, { CS })
+    info.man_status, info.man_x, info.man_y = C.LGM_MOVING, TX, TY + 512
+    return info
+  end
+  local st = tstate({ kind = "defend", target_id = 3 }, 1000)
+  st._lgm_dispatch = { tick = 900, x = 106, y = 134 }
+  track(st, nil)
+  local h = danger.builder_out_plan_hit(st, W, out_info(), 1000)
+  check("the shield (still tank): C ends on the tank: safe", h == nil,
+        h and (h.how .. " +" .. h.t))
+  track(st, WEST)
+  h = danger.builder_out_plan_hit(st, W, out_info(), 1000)
+  check("the tank drives west: C misses it and kills him", h ~= nil and h.how == "expiry",
+        h and (h.how .. " +" .. h.t))
+  -- The veto, as steering calls it.
+  LOG = {}
+  track(st, nil)
+  local kept = danger.builder_move_veto(st, W, out_info(), st.goal, 1000, nil)
+  check("first tick out: the plan is noted, no run", not kept and st._bo_plan
+        and count("^BUILDER_RESIM") == 0 and st._send_steer == nil)
+  danger.builder_move_veto(st, W, out_info(), st.goal, 1001, nil)
+  check("same goal, not due: no run", count("^BUILDER_RESIM") == 0)
+  st.tick = 1002
+  st.goal = { kind = "flee_to_base", target_id = 1 }
+  track(st, WEST)
+  danger.builder_move_veto(st, W, out_info(), st.goal, 1002, nil)
+  check("goal change: one run", count("^BUILDER_RESIM") == 1, count("^BUILDER_RESIM"))
+  check("the new plan kills him: veto logged", logged("^BUILDER_MOVE_VETO t=1002 why=plan goal=flee_to_base") ~= nil,
+        LOG[#LOG])
+  local ss = st._send_steer
+  check("the tank keeps the old path (its own square) until the next run",
+        ss and ss.veto and ss.mx == 106 and ss.my == 132 and ss.until_t == 1002 + 50,
+        ss and string.format("(%s,%s)@%s", ss.mx, ss.my, ss.until_t))
+  -- The lock holds: no run on the next ticks.
+  danger.builder_move_veto(st, W, out_info(), st.goal, 1003, nil)
+  check("the lock holds: no run", count("^BUILDER_RESIM") == 1, count("^BUILDER_RESIM"))
+  -- A send-steer lock ending on a goal change: kept when the new plan kills him.
+  st._send_steer = { mx = 106, my = 132, until_t = 1010, path = { 106, 132, 106, 132 },
+                     goal = { kind = "goto_tile", mx = 106, my = 132 } }
+  st.tick = 1004
+  st.goal = { kind = "attack_pill", target_id = 5 }
+  track(st, WEST)
+  kept = danger.builder_move_veto(st, W, out_info(), st.goal, 1004, "goal")
+  check("lock ending on a goal change, the new plan kills him: kept",
+        kept == true and st._send_steer.until_t == 1004 + 50, st._send_steer and st._send_steer.until_t)
+  -- Ending on a goal change with a safe plan: not kept.
+  st.tick = 1005
+  st.goal = { kind = "defend", target_id = 3 }
+  track(st, nil)
+  kept = danger.builder_move_veto(st, W, out_info(), st.goal, 1005, "goal")
+  check("lock ending on a goal change, the new plan is safe: dropped", kept == false)
+  -- Every BUILDER_OUT_RESIM_EVERY ticks with no lock.
+  st._send_steer = nil
+  local n0 = count("^BUILDER_RESIM")
+  danger.builder_move_veto(st, W, out_info(), st.goal, 1030, nil)
+  check("not due yet: no run", count("^BUILDER_RESIM") == n0)
+  danger.builder_move_veto(st, W, out_info(), st.goal, 1005 + 50, nil)
+  check("due: one run", count("^BUILDER_RESIM") == n0 + 1)
+  -- The capacity tier row's bo_resim_iv wins over the knob: the run at
+  -- +50 sets the next one +100 on.
+  st._capacity = { bo_resim_iv = 100 }
+  danger.builder_move_veto(st, W, out_info(), st.goal, 1105, nil)
+  check("tier row bo_resim_iv 100: due at the old +50", count("^BUILDER_RESIM") == n0 + 2)
+  danger.builder_move_veto(st, W, out_info(), st.goal, 1155, nil)
+  check("tier row bo_resim_iv 100: not due at +50", count("^BUILDER_RESIM") == n0 + 2)
+  danger.builder_move_veto(st, W, out_info(), st.goal, 1205, nil)
+  check("tier row bo_resim_iv 100: due at +100", count("^BUILDER_RESIM") == n0 + 3)
+  st._capacity = nil
+  -- Builder home: the plan record clears.
+  local info = out_info()
+  info.man_status = C.LGM_INTANK
+  danger.builder_move_veto(st, W, info, st.goal, 1300, nil)
+  check("home: plan record cleared", st._bo_plan == nil)
+end
+for k, v in pairs(FOREST0) do FOREST[k] = v end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

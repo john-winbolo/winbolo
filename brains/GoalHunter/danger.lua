@@ -1583,6 +1583,7 @@ local function fly_shell(cx, ob, off, hp)
   -- point on that tick (C.BUILDER_SEND_MARGIN_EXACT).
   local exact = MARGIN2 and C.BUILDER_SEND_MARGIN_EXACT
   local function test(t, ex, ey, how, tcx, tcy)
+    if cx.probe then return nil end
     local e = off + t
     cx.end_x, cx.end_y, cx.end_t = ex, ey, e
     local sq_hit = how == "pill" or how == "wall" or how == "terrain"
@@ -1724,6 +1725,11 @@ local function fly_shell(cx, ob, off, hp)
       end
     end
     if hit then
+      -- C.BUILDER_SIM_TANK_MOVE (knock_track): the tick it hits our tank.
+      if cx.probe then
+        if how == "tank" then return { t = e, knock = true } end
+        return nil
+      end
       local h = test(t, sx, sy, how, htx, hty)
       if h then return h end
       ended = true
@@ -1772,6 +1778,117 @@ local function fly_shell(cx, ob, off, hp)
     if h then return h end
   end
   return nil
+end
+
+-- -------------------------------------------------------------------------
+-- C.BUILDER_SIM_TANK_MOVE (1): the push a shell in the air gives our tank
+-- when it hits it (tank.c tankShellKnockback, WinBolo push: tank_slide_mac
+-- off). The hit sets bump = utilCalcDistance(shell angle, tank_slide_step)
+-- * 512 (a new hit replaces the push); each tick after it the tank moves
+-- bump >> 9 (sign kept, tankBumpStep) and the magnitude loses
+-- (m >> tank_bump_decay_shift) + 1 (tankBumpDecay). The brain is not sent
+-- these two rules: their classic values (tank.h), as brain_worldsim.c's.
+-- -------------------------------------------------------------------------
+local TANK_SLIDE_STEP = 32        -- tank.h TANK_SLIDE
+local TANK_BUMP_DECAY_SHIFT = 2   -- tank.h TANK_BUMP_DECAY_SHIFT
+local KN_CX = {}
+local KN_T, KN_A = {}, {}
+local KTRK_CD, KTRK_P, KTRK_BO = {}, {}, {}
+
+local function bump_move(b)
+  if b >= 0 then return bit.rshift(b, 9) end
+  return -bit.rshift(-b, 9)
+end
+
+local function bump_decay(b)
+  local m = (b >= 0) and b or -b
+  m = m - (bit.rshift(m, TANK_BUMP_DECAY_SHIFT) + 1)
+  if m <= 0 then return 0 end
+  return (b >= 0) and m or -m
+end
+
+-- out = track trk (trk_n points; still at (sx, sy) with none, at its last
+-- point after it) plus the pushes of the nh hits KN_T / KN_A (tick, shell
+-- angle). A hit on tick t moves the tank from tick t + 1. The track runs
+-- to tick lmin at least, and on until the push has died out. Returns its
+-- length.
+local function knock_fill(trk_n, trk, sx, sy, nh, lmin, out)
+  local ox, oy, bx, by = 0, 0, 0, 0
+  -- Past the last hit's push too.
+  for i = 1, nh do
+    if KN_T[i] + 1 > lmin then lmin = KN_T[i] + 1 end
+  end
+  local t = 0
+  while true do
+    t = t + 1
+    for i = 1, nh do
+      if KN_T[i] == t - 1 then
+        local dx, dy = eng_step(KN_A[i], TANK_SLIDE_STEP)
+        bx, by = dx * 512, dy * 512
+      end
+    end
+    ox, oy = ox + bump_move(bx), oy + bump_move(by)
+    bx, by = bump_decay(bx), bump_decay(by)
+    local x, y = sx, sy
+    if trk_n > 0 then
+      local k = (t <= trk_n) and t or trk_n
+      x, y = trk[2 * k - 1], trk[2 * k]
+    end
+    out[2 * t - 1], out[2 * t] = x + ox, y + oy
+    if t >= lmin and t >= trk_n and bx == 0 and by == 0 then return t end
+  end
+end
+
+-- knock_track(world, info, nt, trk_n, trk, lmin, out, ew) -> n, out, nh:
+-- the shells in the air flown at our tank's track (fly_shell, every end it
+-- has; TANKS[1 .. nt] filled): the one that hits it first pushes the track,
+-- then the rest fly at the pushed track, until no shell hits it. nh = 0:
+-- no hit, and trk_n, trk come back unchanged.
+local function knock_track(world, info, nt, trk_n, trk, lmin, out, ew)
+  local objs = info.objects
+  if not objs then return trk_n, trk, 0 end
+  local cx = KN_CX
+  cx.world, cx.info, cx.N = world, info, C.LGM_SHELL_PREDICT_TICKS or 63
+  cx.TANK_HIT2 = (C.TANK_HIT_RADIUS_WU or 112) ^ 2
+  cx.KILL2, cx.MARGIN2, cx.TMARGIN2 = 0, nil, nil
+  cx.nt, cx.ew, cx.lag, cx.quiet, cx.miss, cx.rewind_max = nt, ew, 0, true, nil, 1
+  cx.probe = true
+  local sx, sy = info.tankx, info.tanky
+  local nh, n = 0, nil
+  local used = nil
+  while true do
+    if nh == 0 then
+      cx.trk, cx.trk_n = trk, trk_n
+      if trk_n <= 0 then
+        n = knock_fill(0, trk, sx, sy, 0, 1, out)
+        cx.trk, cx.trk_n = out, n
+      end
+    else
+      cx.trk, cx.trk_n = out, n
+    end
+    local best, bi = nil, nil
+    for i, ob in ipairs(objs) do
+      if ob.type == OBJECT_SHOT and not (used and used[i]) then
+        local h = fly_shell(cx, ob, 0, nil)
+        if h and (not best or h.t < best) then best, bi = h.t, i end
+      end
+    end
+    if not best then break end
+    used = used or {}
+    used[bi] = true
+    nh = nh + 1
+    KN_T[nh], KN_A[nh] = best, objs[bi].angle or 0
+    n = knock_fill(trk_n, trk, sx, sy, nh, lmin, out)
+  end
+  cx.probe = nil
+  cx.trk = nil
+  if nh == 0 then return trk_n, trk, 0 end
+  return n, out, nh
+end
+-- Tests: knock_track with our tank (and no other) in TANKS.
+function M._knock_test(world, info, trk_n, trk, lmin, out)
+  TANKS[1], TANKS[2], TANKS[3] = info.tankx, info.tanky, info.player_number
+  return knock_track(world, info, 1, trk_n, trk, lmin, out, nil)
 end
 
 -- job (C.BUILDER_CERTAIN_DEATH_ENGINE_WALK): the job he goes to do, a
@@ -1848,7 +1965,18 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my, job)
     end
   end
 
+  -- C.BUILDER_SIM_TANK_MOVE: a shell that hits our tank pushes its track.
+  local ktrk = nil
+  if C.BUILDER_SIM_TANK_MOVE then
+    local kn, kt, nh = knock_track(world, info, nt, trk_n, TRACK, N + 1, KTRK_CD, ew)
+    if nh > 0 then
+      trk_n, ktrk = kn, kt
+      if ew then EW.trk_n, EW.trk = kn, kt end
+    end
+  end
+
   local cx = CD_CX
+  cx.trk = ktrk
   cx.world, cx.info, cx.N, cx.KILL2, cx.TANK_HIT2 = world, info, N, KILL2, TANK_HIT2
   cx.man_at, cx.nw, cx.dwell, cx.home_x, cx.home_y = man_at, nw, dwell, home_x, home_y
   cx.ew, cx.trk_n, cx.nt, cx.rewind_max = ew, trk_n, nt, rewind_max
@@ -2200,6 +2328,21 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
       trk_n, trk = cn, ctrk
     end
   end
+  local nt = 1
+  TANKS[1], TANKS[2], TANKS[3] = info.tankx, info.tanky, info.player_number
+  for _, ob in ipairs(info.objects or {}) do
+    if ob.type == OBJECT_TANK and ob.x and ob.y then
+      TANKS[nt * 3 + 1], TANKS[nt * 3 + 2], TANKS[nt * 3 + 3] = ob.x, ob.y, ob.idnum
+      nt = nt + 1
+    end
+  end
+  -- C.BUILDER_SIM_TANK_MOVE: a shell in the air that hits our tank pushes
+  -- its track; the shells, his walk home and the pills' aim use the pushed
+  -- track. The steer lock follows the planned one (res.trk).
+  local plan_n, plan_trk = trk_n, trk
+  if C.BUILDER_SIM_TANK_MOVE then
+    trk_n, trk = knock_track(world, info, nt, trk_n, trk, need, KTRK_P, true)
+  end
   EW.trk_n, EW.trk = trk_n, trk
   local trip
   if nw < 1 then
@@ -2217,14 +2360,6 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
     return EW.man_at(t)
   end
 
-  local nt = 1
-  TANKS[1], TANKS[2], TANKS[3] = info.tankx, info.tanky, info.player_number
-  for _, ob in ipairs(info.objects or {}) do
-    if ob.type == OBJECT_TANK and ob.x and ob.y then
-      TANKS[nt * 3 + 1], TANKS[nt * 3 + 2], TANKS[nt * 3 + 3] = ob.x, ob.y, ob.idnum
-      nt = nt + 1
-    end
-  end
   local cx = PRED_CX
   local KILL = C.LGM_SHELL_KILL_RADIUS_WU or 128
   -- C.BUILDER_SEND_STEER_MARGIN_WU: with steering on, a blast within the
@@ -2252,7 +2387,7 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   cx.miss = miss
   local dbg = BRAIN_DEBUG_MODE and {} or nil
   local res = { lag = total, jit = down, trip = trip, n = 0, shots = dbg,
-                tank_dmg = tdmg, trk_n = trk_n, trk = trk }
+                tank_dmg = tdmg, trk_n = plan_n, trk = plan_trk }
 
   -- The shells in the air.
   for _, ob in ipairs(info.objects or {}) do
@@ -3175,10 +3310,11 @@ local function fb_timeline(last, x, y, phase, dmx, dmy, dwell, home_mx, home_my)
     t = fb_hold(t, math.min(last, t + math.max(0, dwell) - 1), x, y)
     phase = "back"
   end
-  if t > last then return "dwell" end
+  -- t: the tick his walk home starts (the second result).
+  if t > last then return "dwell", t end
   if home_mx == nil then
     fb_hold(t, last, x, y)
-    return "back_nohome"
+    return "back_nohome", t
   end
   local home
   t, x, y, home = fb_walk(t, last, x, y, home_mx, home_my)
@@ -3375,6 +3511,235 @@ function M.own_builder_timeline(state, info, now, last)
     out[t] = x and { x / 256, y / 256 } or false
   end
   return out, model
+end
+
+-- -------------------------------------------------------------------------
+-- C.BUILDER_SIM_TANK_MOVE (2): the tank's own moves while our builder is
+-- out. M.builder_out_plan_hit(state, world, info, now) -> hit or nil: the
+-- send check's sim from now: our tank on the track of the plan it has now
+-- (M.our_track_long along the nav chain; none: it stands), pushed by the
+-- shells in the air that hit it (knock_track); our builder as
+-- own_builder_timeline sees him (to his spot, his stand) and then the
+-- engine's walk home (walk_home) to that track; each shell in the air
+-- flown at them (fly_shell, the send check's margins). hit: the first
+-- shell that kills him (fly_shell's h).
+-- -------------------------------------------------------------------------
+local BO_CX = {}
+local BO = { t_back = nil, made = false, n = 0, trk_n = 0, trk = nil }
+
+local function bo_man_at(_, _, t)
+  if t < 0 then t = 0 end
+  local tb = BO.t_back
+  if tb and t >= tb then
+    if not BO.made then
+      BO.made = true
+      local k0 = math.max(0, tb - 1)
+      local x, y = TL[k0 * 2 + 1], TL[k0 * 2 + 2]
+      BO.ret_n, BO.home_k = 0, 0
+      if x then
+        local info = BO.info
+        local rules = info.rules or {}
+        local refuel = rules.man_speed_refuel_base or C.MAN_SPEED_BLESSED or 16
+        BO.ret_n, BO.home_k = walk_home(x, y, k0, math.max(0, BO.n - k0), BO.dmx, BO.dmy,
+                                        BO.trk_n, BO.trk, info.tankx, info.tanky,
+                                        info.inboat, refuel, refuel)
+      end
+    end
+    local k = t - (tb - 1)
+    if BO.home_k and k >= BO.home_k then return nil end
+    if BO.ret_n < 1 then
+      local k0 = math.max(0, tb - 1)
+      return TL[k0 * 2 + 1] or nil, TL[k0 * 2 + 2] or nil
+    end
+    if k > BO.ret_n then k = BO.ret_n end
+    return RET[2 * k - 1], RET[2 * k]
+  end
+  if t > BO.n then t = BO.n end
+  local x, y = TL[t * 2 + 1], TL[t * 2 + 2]
+  if not x then return nil end
+  return x, y
+end
+
+function M.builder_out_plan_hit(state, world, info, now)
+  if info.man_status ~= C.LGM_MOVING or not info.man_x or not info.man_y then return nil end
+  if type(cpf_lgm_walk_path_wu) ~= "function" then return nil end
+  local objs = info.objects
+  if not objs then return nil end
+  local any = false
+  for _, ob in ipairs(objs) do
+    if ob.type == OBJECT_SHOT then any = true; break end
+  end
+  if not any then return nil end
+  local N = C.LGM_SHELL_PREDICT_TICKS or 63
+  -- His place from now (own_builder_timeline's model), with no walk home.
+  -- C.BUILDER_OUT_RESIM_HORIZON ticks ahead: his whole return and the
+  -- tank's plan.
+  local fb = state and state._fire_block
+  local own = fb and fb.own
+  local disp = state._lgm_dispatch
+  local rules = info.rules or {}
+  local dwell_full = rules.lgm_build_ticks or C.LGM_BUILD_TIME or 20
+  local last = math.max(N + 1, math.floor(C.BUILDER_OUT_RESIM_HORIZON or 250))
+  local model, t_back
+  if own and own.hist_tick and now - own.hist_tick <= 1 and disp
+     and not own.back and own.key == disp.tick then
+    if own.arrive then
+      model, t_back = fb_timeline(last, info.man_x, info.man_y, "dwell", disp.x, disp.y,
+                                  dwell_full - (now - own.arrive), nil, nil)
+    else
+      model, t_back = fb_timeline(last, info.man_x, info.man_y, "go", disp.x, disp.y,
+                                  dwell_full, nil, nil)
+    end
+  else
+    model, t_back = fb_timeline(last, info.man_x, info.man_y, "back", nil, nil, 0, nil, nil)
+  end
+  BO.t_back, BO.made, BO.n, BO.info = t_back, false, last, info
+  BO.dmx, BO.dmy = disp and disp.x or -1, disp and disp.y or -1
+  -- Our tank on its plan now, pushed by the shells that hit it.
+  local trk_n, trk = M.our_track_long(world, info, last)
+  local nt = 1
+  TANKS[1], TANKS[2], TANKS[3] = info.tankx, info.tanky, info.player_number
+  for _, ob in ipairs(objs) do
+    if ob.type == OBJECT_TANK and ob.x and ob.y then
+      TANKS[nt * 3 + 1], TANKS[nt * 3 + 2], TANKS[nt * 3 + 3] = ob.x, ob.y, ob.idnum
+      nt = nt + 1
+    end
+  end
+  trk_n, trk = knock_track(world, info, nt, trk_n, trk, last, KTRK_BO, nil)
+  BO.trk_n, BO.trk = trk_n, trk
+  local cx = BO_CX
+  local KILL = C.LGM_SHELL_KILL_RADIUS_WU or 128
+  cx.MARGIN2, cx.TMARGIN2 = nil, nil
+  if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1
+     and (C.BUILDER_SEND_STEER_MARGIN_WU or 0) > 0 then
+    cx.MARGIN2 = (KILL + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
+    if C.BUILDER_SEND_STEER_MARGIN_TANK then
+      cx.TMARGIN2 = ((C.TANK_HIT_RADIUS_WU or 112) + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
+    end
+  end
+  cx.world, cx.info, cx.N = world, info, N
+  cx.KILL2, cx.TANK_HIT2 = KILL * KILL, (C.TANK_HIT_RADIUS_WU or 112) ^ 2
+  cx.man_at, cx.nw, cx.dwell, cx.home_x, cx.home_y = bo_man_at, 0, 0, info.man_x, info.man_y
+  cx.ew, cx.trk_n, cx.nt, cx.trk = nil, trk_n, nt, trk
+  cx.rewind_max = math.max(1, math.floor(C.BUILDER_CERTAIN_DEATH_REWIND_MAX or 1))
+  cx.dest_mx, cx.dest_my, cx.lag, cx.quiet, cx.miss = BO.dmx, BO.dmy, 0, true, nil
+  for _, ob in ipairs(objs) do
+    if ob.type == OBJECT_SHOT then
+      local h = fly_shell(cx, ob, 0, nil)
+      if h then
+        h.model = model
+        return h
+      end
+    end
+  end
+  return nil
+end
+
+-- The lock that keeps the old path: the send-steer lock's shape
+-- (steering.lua follows ss.path) until the next run.
+local function bo_lock(state, info, now, path, every)
+  local n = #path
+  local mx, my = path[n - 1], path[n]
+  return { mx = mx, my = my, until_t = now + every, nav = true, veto = true,
+           path = path, t0 = now, lag = 0,
+           goal = { kind = "goto_tile", mx = mx, my = my,
+                    wx = U.m2w(mx), wy = U.m2w(my), target_id = -1,
+                    _send_steer = true } }
+end
+
+local function bo_log(now, why, h, goal)
+  print2(string.format(
+    "BUILDER_MOVE_VETO t=%d why=%s goal=%s#%s shell=%s end=+%dt how=%s at (%.0f,%.0f) builder=(%.0f,%.0f) model=%s",
+    now or 0, tostring(why), tostring(goal and goal.kind), tostring(goal and goal.target_id),
+    tostring(h.src), h.t or -1, tostring(h.how), h.sx or 0, h.sy or 0,
+    h.lx or 0, h.ly or 0, tostring(h.model)))
+end
+
+-- The goal's key: a new key is a goal change.
+local function bo_key(goal)
+  return string.format("%s|%s", tostring(goal and goal.kind),
+                       tostring(goal and goal.target_id))
+end
+
+-- The track's squares from now (the plan steering follows), or nil.
+local function bo_plan_path(world, info)
+  local n, trk = M.our_track_long(world, info,
+                                  math.floor(C.BUILDER_OUT_RESIM_HORIZON or 250))
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  -- No track: the tank stands on its square.
+  if n < 1 then return { tmx, tmy, tmx, tmy } end
+  local path = trk_squares(trk, n)
+  if #path < 4 then
+    if #path < 2 then path = { tmx, tmy } end
+    path[#path + 1], path[#path + 2] = path[#path - 1], path[#path]
+  end
+  return path
+end
+
+-- steering.lua, each tick before it drives (C.BUILDER_SIM_TANK_MOVE).
+-- While our builder is out the sim runs every bo_resim_iv ticks (the
+-- capacity tier row, else C.BUILDER_OUT_RESIM_EVERY), and once when the goal steering drives changes (an event, not
+-- each tick). When it kills him, the tank keeps the old (shield) path: the
+-- send-steer lock is kept, or a lock on the old plan's path is made, until
+-- the next run. ss_why: the send-steer lock's end this tick
+-- (M.send_steer_end), or nil (no lock, or it holds). Returns true when a
+-- lock that was ending is kept.
+local function bo_run(state, world, info, goal, now, why)
+  local cus = rawget(_G, "clock_us")
+  local t0 = cus and cus() or nil
+  local h = M.builder_out_plan_hit(state, world, info, now)
+  local us = t0 and (cus() - t0) or -1
+  print2(string.format("BUILDER_RESIM t=%d why=%s goal=%s#%s us=%.0f %s",
+         now or 0, why, tostring(goal and goal.kind), tostring(goal and goal.target_id),
+         us, h and ("hit how=" .. tostring(h.how) .. " end=+" .. tostring(h.t)) or "safe"))
+  return h
+end
+
+function M.builder_move_veto(state, world, info, goal, now, ss_why)
+  if info.man_status ~= C.LGM_MOVING then
+    state._bo_plan = nil
+    return false
+  end
+  local cap = state._capacity
+  local every = math.max(1, math.floor(cap and cap.bo_resim_iv
+                                       or C.BUILDER_OUT_RESIM_EVERY or 50))
+  local key = bo_key(goal)
+  local bp = state._bo_plan
+  local disp = state._lgm_dispatch
+  local errand = disp and disp.tick or -1
+  if not bp or bp.errand ~= errand then
+    -- His errand's first tick out: the plan the send check cleared.
+    bp = { errand = errand, key = key, next_t = now + every,
+           path = bo_plan_path(world, info) }
+    state._bo_plan = bp
+    return false
+  end
+  local changed = bp.key ~= key
+  local due = now >= bp.next_t
+  local ss = state._send_steer
+  if ss and not ss_why then
+    -- The lock holds: the tank already drives the cleared path.
+    if due then bp.next_t = now + every end
+    return false
+  end
+  if ss and (ss_why == "home" or ss_why == "none") then return false end
+  if not (changed or due) then return false end
+  bp.key, bp.next_t = key, now + every
+  local h = bo_run(state, world, info, goal, now, changed and "goal" or "every")
+  if h then
+    if ss then
+      ss.until_t = now + every
+      bo_log(now, "lock_" .. tostring(ss_why), h, goal)
+      return true
+    end
+    if bp.path then
+      state._send_steer = bo_lock(state, info, now, bp.path, every)
+      bo_log(now, "plan", h, goal)
+    end
+    return false
+  end
+  if not ss then bp.path = bo_plan_path(world, info) or bp.path end
+  return false
 end
 
 local metrics_mod = nil

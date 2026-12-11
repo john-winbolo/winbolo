@@ -6850,9 +6850,20 @@ function M.steer(state, world, info, goal)
   -- go, or he is home).
   -- C.BUILDER_SEND_NAV_LOCK_GUARD: it also ends when the goal changes kind
   -- or target, and when our armour falls (danger.send_steer_end).
+  -- C.BUILDER_SIM_TANK_MOVE: while our builder is out, a re-run of the
+  -- send sim on the tank's plan (every BUILDER_OUT_RESIM_EVERY ticks, and
+  -- on a goal change) keeps the old path when the new one kills him
+  -- (danger.builder_move_veto).
   local ss = state._send_steer
+  local ss_why = ss and require("danger").send_steer_end(state, info, state.tick or 0) or nil
+  if C.BUILDER_SIM_TANK_MOVE then
+    if require("danger").builder_move_veto(state, world, info, goal, state.tick or 0, ss_why) then
+      ss_why = nil
+    end
+    ss = state._send_steer
+  end
   if ss then
-    if require("danger").send_steer_end(state, info, state.tick or 0) then
+    if ss_why then
       state._send_steer = nil
     else
       -- Follow the predicted path, not a nav route to its end: drive to

@@ -7302,18 +7302,22 @@ M.WSIM_TRUNCATED_COST       = 25
 --                legacy 28 ?? 0.5?? (~??7??) sweep. Lower tiers drop to
 --                fewer positions across a proportionally wider step so
 --                coverage stays similar but per-scan cost drops.
+--   bo_resim_iv : ticks between the builder-out re-sims for this tier
+--                (BUILDER_SIM_TANK_MOVE; else BUILDER_OUT_RESIM_EVERY).
+--                Andrew Dec 11: 50 (1 s) at tier 10. Lower tiers are 50
+--                until Andrew sets them.
 -- =========================================================================
 M.BRAIN_CAPACITY_LEVELS = {
-  [10] = { dij_short=500, dij_long=560, scan_step=5,  pp_spread=1,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=12, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=5, dbl_split=10, pt2_eval="v2", pt2_angle_step=1 },
-  [9]  = { dij_short=500, dij_long=450, scan_step=5,  pp_spread=6,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=12, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=6, dbl_split=12, pt2_eval="v2", pt2_angle_step=2 },
-  [8]  = { dij_short=450, dij_long=350, scan_step=10, pp_spread=12, ttl_mult=1.1, eval_iv=1, wsim=5,     place_r=12, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=7, dbl_split=14, pt2_eval="v2", pt2_angle_step=2 },
-  [7]  = { dij_short=400, dij_long=275, scan_step=10, pp_spread=17, ttl_mult=1.3, eval_iv=1, wsim=5,     place_r=12, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=8, dbl_split=16, pt2_eval="v2", pt2_angle_step=2 },
-  [6]  = { dij_short=400, dij_long=200, scan_step=20, pp_spread=22, ttl_mult=1.5, eval_iv=2, wsim=3,     place_r=12, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=10, dbl_split=20, pt2_eval="old", pt2_angle_step=2 },
-  [5]  = { dij_short=400, dij_long=150, scan_step=20, pp_spread=28, ttl_mult=1.7, eval_iv=2, wsim=3,     place_r=12, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=12, dbl_split=24, pt2_eval="old", pt2_angle_step=2 },
-  [4]  = { dij_short=400, dij_long=100, scan_step=20, pp_spread=33, ttl_mult=2.0, eval_iv=3, wsim=1,     place_r=12, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=14, dbl_split=28, pt2_eval="old", pt2_angle_step=2 },
-  [3]  = { dij_short=400, dij_long=75,  scan_step=45, pp_spread=39, ttl_mult=2.5, eval_iv=3, wsim=1,     place_r=12, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=16, dbl_split=32, pt2_eval="old", pt2_angle_step=2 },
-  [2]  = { dij_short=400, dij_long=50,  scan_step=45, pp_spread=44, ttl_mult=3.0, eval_iv=4, wsim=false, place_r=12, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=20, dbl_split=40, pt2_eval="old", pt2_angle_step=2 },
-  [1]  = { dij_short=400, dij_long=25,  scan_step=45, pp_spread=50, ttl_mult=4.0, eval_iv=5, wsim=false, place_r=12, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=25, dbl_split=50, pt2_eval="old", pt2_angle_step=2 },
+  [10] = { dij_short=500, dij_long=560, scan_step=5,  pp_spread=1,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=12, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=5, dbl_split=10, pt2_eval="v2", pt2_angle_step=1, bo_resim_iv=50 },
+  [9]  = { dij_short=500, dij_long=450, scan_step=5,  pp_spread=6,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=12, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=6, dbl_split=12, pt2_eval="v2", pt2_angle_step=2, bo_resim_iv=50 },
+  [8]  = { dij_short=450, dij_long=350, scan_step=10, pp_spread=12, ttl_mult=1.1, eval_iv=1, wsim=5,     place_r=12, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=7, dbl_split=14, pt2_eval="v2", pt2_angle_step=2, bo_resim_iv=50 },
+  [7]  = { dij_short=400, dij_long=275, scan_step=10, pp_spread=17, ttl_mult=1.3, eval_iv=1, wsim=5,     place_r=12, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=8, dbl_split=16, pt2_eval="v2", pt2_angle_step=2, bo_resim_iv=50 },
+  [6]  = { dij_short=400, dij_long=200, scan_step=20, pp_spread=22, ttl_mult=1.5, eval_iv=2, wsim=3,     place_r=12, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=10, dbl_split=20, pt2_eval="old", pt2_angle_step=2, bo_resim_iv=50 },
+  [5]  = { dij_short=400, dij_long=150, scan_step=20, pp_spread=28, ttl_mult=1.7, eval_iv=2, wsim=3,     place_r=12, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=12, dbl_split=24, pt2_eval="old", pt2_angle_step=2, bo_resim_iv=50 },
+  [4]  = { dij_short=400, dij_long=100, scan_step=20, pp_spread=33, ttl_mult=2.0, eval_iv=3, wsim=1,     place_r=12, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=14, dbl_split=28, pt2_eval="old", pt2_angle_step=2, bo_resim_iv=50 },
+  [3]  = { dij_short=400, dij_long=75,  scan_step=45, pp_spread=39, ttl_mult=2.5, eval_iv=3, wsim=1,     place_r=12, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=16, dbl_split=32, pt2_eval="old", pt2_angle_step=2, bo_resim_iv=50 },
+  [2]  = { dij_short=400, dij_long=50,  scan_step=45, pp_spread=44, ttl_mult=3.0, eval_iv=4, wsim=false, place_r=12, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=20, dbl_split=40, pt2_eval="old", pt2_angle_step=2, bo_resim_iv=50 },
+  [1]  = { dij_short=400, dij_long=25,  scan_step=45, pp_spread=50, ttl_mult=4.0, eval_iv=5, wsim=false, place_r=12, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=25, dbl_split=50, pt2_eval="old", pt2_angle_step=2, bo_resim_iv=50 },
 }
 
 -- PLACE_R_FLAT (Dec 4, Andrew's yes): the pool-8 placement scan radius is
@@ -9399,6 +9403,35 @@ M.PILL_SHOT_PRED_FIRE_SQUARE = true
 -- false => the margin counts round every blast. PRESETS.mast and
 -- PRESETS.keel = false.
 M.BUILDER_SEND_MARGIN_EXACT = true
+-- Builder sim with our tank's own moves (Andrew/Lead 2026-12-11; the
+-- panic_drop_tank_shell deaths: an enemy shell hit our tank after the send
+-- and pushed it off its track, the tank then drove off (flee_to_base), and
+-- the next shell missed the tank and landed on the builder's way home).
+-- true =>
+--   1. knockback: the send check (danger.lua pill_shot_predict and
+--      lgm_certain_death) flies each shell in the air at our tank's track;
+--      a predicted hit pushes the track from the next tick on with the
+--      engine's WinBolo push (tank.c tankShellKnockback: tank_slide_step
+--      along the shell angle, the magnitude losing (m >> tank_bump_decay_
+--      shift) + 1 each tick; a new hit replaces the push). Then the other
+--      shells fly at the pushed track, and his walk home follows it.
+--   2. own move: while our builder is out, the same sim runs every
+--      BUILDER_OUT_RESIM_EVERY ticks and once when the tank's goal changes,
+--      with his walk from where he is now and the track of the tank's plan
+--      then. If a shell in the air kills him, the tank keeps the old
+--      (shield) path until the next run (BUILDER_MOVE_VETO).
+-- false => the track has no push and the tank takes any new plan.
+-- PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_SIM_TANK_MOVE = true
+-- BUILDER_OUT_RESIM_HORIZON / BUILDER_OUT_RESIM_EVERY (Andrew 2026-12-11,
+-- BUILDER_SIM_TANK_MOVE part 2): while our builder is out, the sim looks
+-- HORIZON ticks ahead (his whole return and the tank's plan) and runs every
+-- EVERY ticks, plus once when the tank's goal changes. Brain ticks, as the
+-- send-steer window (BUILDER_SEND_STEER_SECONDS x 50). The capacity tier
+-- row's bo_resim_iv (BRAIN_CAPACITY_LEVELS) wins over EVERY: 50 at every
+-- tier for now (Andrew sets the lower tiers).
+M.BUILDER_OUT_RESIM_HORIZON = 250   -- 5 s
+M.BUILDER_OUT_RESIM_EVERY   = 50    -- 1 s
 -- Send-steer lock guard (Andrew/Lead 2026-12-11; g06 bot2 brain t=7278-7515).
 -- A safe send with pill shots on the nav path locks the tank onto the
 -- c-sim track (danger.lua pill_send_check) for the trip. In g06 the track
@@ -11900,6 +11933,8 @@ M.PRESETS = {
     PILL_SHOT_PRED_FIRE_SQUARE = false,
     --   2026-12-11: the send margin only where the engine can kill him.
     BUILDER_SEND_MARGIN_EXACT = false,
+    --   2026-12-11: knockback and own moves in the builder send sim.
+    BUILDER_SIM_TANK_MOVE = false,
     --   2026-12-11: the send-steer lock ends on a goal change or a hit,
     --   and a stale nav chain makes no track. KEEL held it to the end.
     BUILDER_SEND_NAV_LOCK_GUARD   = false,
@@ -12603,6 +12638,7 @@ M.PRESETS.mast = {
   BUILDER_SEND_STEER_MARGIN_TANK    = false,  -- 2.2.1 had no send steer or its margin
   PILL_SHOT_PRED_FIRE_SQUARE        = false,  -- 2.2.1 had no pill shot prediction
   BUILDER_SEND_MARGIN_EXACT         = false,  -- 2.2.1 had no send margin
+  BUILDER_SIM_TANK_MOVE             = false,  -- 2.2.1 had no send sim
   BUILDER_SEND_NAV_LOCK_GUARD       = false,
   ATTACK_PP_HOLD_SAFE_SPOT          = false,
   BUILDER_LEASH_EUCLID              = false,  -- Manhattan leash, as in 2.2.1
