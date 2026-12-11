@@ -2285,6 +2285,17 @@ M.RANGE_EUCLID = true
 -- numbers. false = the old picks (side square; first full-cover wall).
 -- KEEL / MAST: false.
 M.BASE_SHIELD_PICK_ORDER = true
+-- REFUEL_FIRE_FALLBACK (2026-12-11, Andrew approved): pill fire during a
+-- refuel. On the pad, when a pill hits the tank (or reaches the pad as the
+-- tank arrives), the refuel waits for the base shield; it leaves the pad
+-- (blocks that base and picks again) only when no shield is possible: the
+-- builder is dead, there are no trees for the wall and no forest to cut,
+-- or a pill hit us and the shield finds no wall to build. On the way, when
+-- a pill hits the tank, or the new route runs through a pill's fire range
+-- (PILL_FIRE_RANGE), the refuel picks again if another base has a route
+-- with fewer pills on it. No new numbers. refuel_fire_fallback.lua.
+-- false = the old refuel (no abort, no re-pick). KEEL / MAST: false.
+M.REFUEL_FIRE_FALLBACK = true
 -- BASE_SHIELD_NOFOREST_REJECT_TICKS (2026-12-10, Andrew approved 7 s; debug
 -- session 20261209_223606_9_helm100c_g010 bot0 t=185060, pad (137,130)):
 -- when the base shield gives up with no_forest, block that pad for refuel
@@ -12003,6 +12014,8 @@ M.PRESETS = {
     RANGE_EUCLID = false,
     -- 2026-12-11: base shield fallback walls: side square, first full-cover wall (old rule).
     BASE_SHIELD_PICK_ORDER = false,
+    -- 2026-12-11: no refuel abort or re-pick under pill fire (old rule).
+    REFUEL_FIRE_FALLBACK = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -12854,6 +12867,7 @@ M.PRESETS.mast = {
   PILL_THREATS_EUCLID               = false,  -- 2026-12-11: 2.2.1 measured pill_threats with Manhattan distance
   RANGE_EUCLID                      = false,  -- 2026-12-11: 2.2.1 measured ranges with Manhattan distance
   BASE_SHIELD_PICK_ORDER            = false,  -- 2026-12-11: 2.2.1 had no ranked fallback base shield wall
+  REFUEL_FIRE_FALLBACK              = false,  -- 2026-12-11: 2.2.1 had no refuel abort or re-pick under pill fire
   BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction

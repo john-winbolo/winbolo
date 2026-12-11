@@ -9294,6 +9294,10 @@ end
 -- 200-local limit.
 M.HA = require("haul_avoid")
 
+-- C.REFUEL_FIRE_FALLBACK (refuel_fire_fallback.lua): pill fire on the
+-- refuel pad or on the way there. On M, not a local (200-local limit).
+M.RFF = require("refuel_fire_fallback")
+
 -- The haul ladder without the HAUL_LOW_TREES_NO_ENGAGE trigger; on M, not a
 -- local (main chunk at the 200-local limit). Callers use haul_flee_eval.
 function M.haul_flee_core(state, info, tmx, tmy, world)
