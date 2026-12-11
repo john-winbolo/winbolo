@@ -1519,7 +1519,7 @@ end
 -- b.mode = "base_shield" so no other builder job takes the man; that is the
 -- recall (no player-brain recall exists, builder_keepout.lua:33). Recall
 -- triggers hold every send: an enemy tank in keep-out
--- (the send's refuse), interval below BSV2_REPAIR_MIN_IV (gate), the tank
+-- (the send's refuse), interval below BSV2.repair_min_iv (gate), the tank
 -- knocked off its park point.
 -- Trees: reserve BSV2_TREE_RESERVE; under BSV2_TREE_TARGET the builder
 -- harvests in the gap between wall jobs, BSV2_FARM_TRIPS trips a gap, when

@@ -3117,6 +3117,16 @@ M.BSV2_REPAIR_AT_HITS_SHORT = 3 -- fallback under BSV2_REPAIR_LATE_MIN_IV: repai
 -- + the fire-detect lag BSV2_FIRE_SAME_GT (3) + 10 gt spare = 50.
 M.BSV2_REPAIR_LATE_MIN_IV = 50
 M.BSV2_REPAIR_MIN_IV     = 45   -- spec: repair only with this interval or more (gt)
+-- BSV2_REPAIR_ONE_LEFT (2026-12-11, Andrew): drop the hit-3 repair. A half
+-- wall is always repaired after hit BSV2_REPAIR_AT_HITS (1 hit left): the
+-- builder needs only one gap between landings long enough for his trip,
+-- and repairing every 3 hits means 1/3 more trips, so more builder
+-- exposure. Faster pills too: the fixed BSV2_REPAIR_MIN_IV gate becomes
+-- the trip's need, STEP_ON_HI + ONSQUARE_GT + FIRE_SAME_GT + our measured
+-- order delay (base_shield_v2 M.repair_min_iv; 40 gt with no lag). No new
+-- numbers. false = the old rule (hit 3 under BSV2_REPAIR_LATE_MIN_IV, gate
+-- 45). KEEL / MAST: false.
+M.BSV2_REPAIR_ONE_LEFT   = true
 M.BSV2_ONSQUARE_GT       = 35   -- spec: builder time on the wall square (lgm_build_ticks 20, lgm.c:1005, plus the step on and off)
 M.BSV2_STEP_ON_LO        = 1    -- spec: step onto the square 1..2 gt after a landing
 M.BSV2_STEP_ON_HI        = 2
@@ -12040,6 +12050,8 @@ M.PRESETS = {
     REFUEL_FIRE_FALLBACK = false,
     -- 2026-12-11: carrying pills, the refuel base pick ignores pad safety (old rule).
     REFUEL_CARRY_SAFE_BASE = false,
+    -- 2026-12-11: base shield repair after hit 3 under iv 50, no repair under iv 45 (old rule).
+    BSV2_REPAIR_ONE_LEFT = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -12893,6 +12905,7 @@ M.PRESETS.mast = {
   BASE_SHIELD_PICK_ORDER            = false,  -- 2026-12-11: 2.2.1 had no ranked fallback base shield wall
   REFUEL_FIRE_FALLBACK              = false,  -- 2026-12-11: 2.2.1 had no refuel abort or re-pick under pill fire
   REFUEL_CARRY_SAFE_BASE            = false,  -- 2026-12-11: 2.2.1 picked a carrying refuel base on cost alone
+  BSV2_REPAIR_ONE_LEFT              = false,  -- 2026-12-11: 2.2.1 had no base shield repair (v2 off)
   BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction

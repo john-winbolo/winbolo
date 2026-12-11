@@ -592,9 +592,40 @@ end
 -- I >= BSV2_REPAIR_LATE_MIN_IV leaves time for the repair before the next
 -- landing; else BSV2_REPAIR_AT_HITS_SHORT (3: one spare hit). I nil: the
 -- short rule.
+-- C.BSV2_REPAIR_ONE_LEFT on: always BSV2_REPAIR_AT_HITS (the builder needs
+-- only one gap between landings long enough for his trip, and repairing
+-- every 3 hits costs 1/3 more trips out on the wall square).
 function M.repair_at_hits(I)
+  if C.BSV2_REPAIR_ONE_LEFT then return C.BSV2_REPAIR_AT_HITS end
   if I and I >= C.BSV2_REPAIR_LATE_MIN_IV then return C.BSV2_REPAIR_AT_HITS end
   return C.BSV2_REPAIR_AT_HITS_SHORT
+end
+
+-- Our own order-to-response delay in gt beyond that of a bot inside the
+-- server: lgm_aim's measured key delay D (thinks = gt; D = 1 inside the
+-- server) less 1. It is measured from our own keys echoed back in info,
+-- which is what a human player sees too. With LGM_AIM_DELAY_EST off (KEEL /
+-- MAST) D is the fixed LGM_AIM_DELAY_DEFAULT (1): no lag.
+-- TODO: D is measured from tank keys (sight, turn). Builder orders travel
+-- the same input path, so we take the same delay for them.
+function M.lag_gt(state)
+  if not state then return 0 end
+  local D = require("lgm_aim").delay(state) or 1
+  return math.max(0, D - 1)
+end
+
+-- The shortest pill interval (gt) at which a half wall is repaired in
+-- place. C.BSV2_REPAIR_ONE_LEFT on: the trip's need on the wall square,
+-- from the gate's own numbers: step on up to BSV2_STEP_ON_HI after a
+-- landing, BSV2_ONSQUARE_GT on the square (build time plus the step on and
+-- off), the fire-detect lag BSV2_FIRE_SAME_GT, plus our order delay
+-- M.lag_gt (the man steps on that much later than the gate planned). With
+-- lag 0: 2 + 35 + 3 = 40. Heavy lag makes the need larger than the
+-- interval, and then there is no repair (as under the old fixed gate).
+-- Off: the fixed BSV2_REPAIR_MIN_IV (45).
+function M.repair_min_iv(state)
+  if not C.BSV2_REPAIR_ONE_LEFT then return C.BSV2_REPAIR_MIN_IV end
+  return C.BSV2_STEP_ON_HI + C.BSV2_ONSQUARE_GT + C.BSV2_FIRE_SAME_GT + M.lag_gt(state)
 end
 
 -- Repair needed on a half wall (hit repair_at_hits(I)+, or unknown).
@@ -624,7 +655,8 @@ function M.gate(state, world, info, S, w, kind, now, x)
   local walk = M.walk_gt(tx, ty, w.mx, w.my)
   local k = w.my * 256 + w.mx
   if kind == "repair" or kind == "clear" then
-    if I < C.BSV2_REPAIR_MIN_IV then return false, string.format("iv=%d<%d", I, C.BSV2_REPAIR_MIN_IV) end
+    local min_iv = M.repair_min_iv(state)
+    if I < min_iv then return false, string.format("iv=%d<%d lag=%d", I, min_iv, M.lag_gt(state)) end
     local L = v.land[k]
     if not L then return false, "no_landing_seen" end
     local r = (now + walk - L) % I
@@ -784,7 +816,7 @@ function M.verdict(state, world, info, S, barm, now, x)
   local left, front = M.shield_left(state, S, info)
   if front and info.man_status ~= C.LGM_DEAD then
     if not firing(S, I, now) then return nil end
-    if I < C.BSV2_REPAIR_MIN_IV then
+    if I < M.repair_min_iv(state) then
       -- No repair in place at this interval. Stay while the hits left
       -- outlast the rest of the refuel (no entry give: already on the pad);
       -- else leave before the last hit (I < BSV2_LEAVE_IV: at once).
@@ -866,10 +898,11 @@ function M.refuel_need_gt(state, info, x)
 end
 
 -- The start test for one pill at interval I: true when the shield holds
--- for the whole refuel: I >= BSV2_REPAIR_MIN_IV (repair in place works), or
+-- for the whole refuel: I >= M.repair_min_iv (repair in place works), or
 -- the wall's hits (a new wall: BSV2_WALL_LIFE) x I covers the refuel.
-function M.sustainable(I, need, life)
-  if I >= C.BSV2_REPAIR_MIN_IV then return true end
+-- state: for the order delay in repair_min_iv (nil: no lag).
+function M.sustainable(I, need, life, state)
+  if I >= M.repair_min_iv(state) then return true end
   return (life or C.BSV2_WALL_LIFE) * I >= need
 end
 
@@ -893,7 +926,7 @@ function M.start_skip(state, world, info, b, tmx, tmy, now)
   for _, g in ipairs(guns) do
     local p = g.p
     local I, src = M.est_interval(state, p, now, x)
-    if not M.sustainable(I, need) then
+    if not M.sustainable(I, need, nil, state) then
       if not arrive then
         arrive = 0
         if tmx and not (tmx == b.mx and tmy == b.my) then
@@ -902,11 +935,11 @@ function M.start_skip(state, world, info, b, tmx, tmy, now)
         end
       end
       local Ia, srca = M.est_interval(state, p, now + arrive, x)
-      if not M.sustainable(Ia, need) then
+      if not M.sustainable(Ia, need, nil, state) then
         -- a park point with no wall (out of range or missed) needs no trick
         local _, pk = M.plan(state, world, p, b.mx, b.my, nil)
         if not (pk and pk.out) then
-          local target = math.min(C.BSV2_REPAIR_MIN_IV, math.ceil(need / C.BSV2_WALL_LIFE))
+          local target = math.min(M.repair_min_iv(state), math.ceil(need / C.BSV2_WALL_LIFE))
           local calm = math.max(0, target - Ia) * (x.pill_cooldown_ticks or 32)
           local until_t = now + arrive + math.max(calm, C.BSV2_ANGRY_RECHECK_GT)
           U.set_blocked(state, U.mkey(b.mx, b.my), until_t, "base_shield_angry_skip")
