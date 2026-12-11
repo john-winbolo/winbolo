@@ -17503,7 +17503,12 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
               local our_eta = C.ALLY_CLAIM_TIE_ETA and M.claim_eta(e) or nil
               local tie_why
               -- Both paths must be known: with no path the holder keeps.
-              if not we_cheaper and our_eta and match_eta and match_cost ~= nil
+              -- Only a strictly shorter path asks: equal paths leave the
+              -- pill with the holder, so a bot that yielded never asks back
+              -- on the lower player number alone (ally_claim_tie_eta arena,
+              -- t=201: eta 30 = 30 asked back on lower_id_keeps).
+              if not we_cheaper and our_eta and match_eta and our_eta ~= match_eta
+                 and match_cost ~= nil
                  and not (match_cost < our_cost * (1 - pool_steal_frac)) then
                 local k, why = require("pt2_claim").tie_keep(our_eta, match_eta, self_pn, match_pn)
                 if k then tie_why = why end

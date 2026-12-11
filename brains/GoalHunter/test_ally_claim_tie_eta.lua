@@ -119,6 +119,28 @@ do
   check("band, ally path unknown: they_hold", st._steal_req_pending == nil
         and row._steal_reason == "they_hold (not meaningfully cheaper)", row._steal_reason)
 end
+print("ally_claim_tie_eta arena t=201: yielded lower pn, equal paths")
+do
+  -- p0 gave the pill to p1 (shorter path) at t=23. At t=201 both paths
+  -- were 30 and p0 asked back on lower_id_keeps. Equal paths: no ask.
+  local st, row = run_sync({ tick = 201, pn = 0, apn = 1, asub = "approach", acost = 52, aeta = 30,
+                             cost = 48.5, spot = 30 })
+  check("equal paths, lower pn: they_hold, no ask", st._steal_req_pending == nil
+        and row._steal_reason == "they_hold (not meaningfully cheaper)", row._steal_reason)
+  check("no lower_id_keeps re-ask", not (row._steal_reason or ""):find("lower_id", 1, true), row._steal_reason)
+end
+do
+  local st, row = run_sync({ tick = 201, pn = 0, apn = 1, asub = "approach", acost = 52, aeta = 30,
+                             cost = 48.5 })
+  check("our path unknown, lower pn: they_hold, no ask", st._steal_req_pending == nil
+        and row._steal_reason == "they_hold (not meaningfully cheaper)", row._steal_reason)
+end
+do
+  local st, row = run_sync({ tick = 201, pn = 0, apn = 1, asub = "approach", acost = 52, aeta = 30,
+                             cost = 48.5, spot = 26 })
+  local q = st._steal_req_pending and st._steal_req_pending[1]
+  check("shorter path, lower pn: still asks", q ~= nil and q.eta == 26, row._steal_reason)
+end
 C.ALLY_CLAIM_TIE_ETA = false
 do
   local st, row = run_sync({ tick = 5081, pn = 3, apn = 2, asub = "approach", acost = 120, aeta = 80,
