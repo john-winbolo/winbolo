@@ -813,6 +813,10 @@ end
 -- nearest-pill distance wins. Step 2 panic builds do not change.
 print("10. pick: friendly pill spacing")
 do
+  -- The fixed-tile checks below use Manhattan distances: C.RANGE_EUCLID
+  -- off for them. The knob-on (straight line) picks are checked after them.
+  local sv_range_euclid = C.RANGE_EUCLID
+  C.RANGE_EUCLID = false
   local NOEX = function() return false end
   local function pk(w, o)
     o = o or {}
@@ -920,6 +924,22 @@ do
         n_pick == 2 and not (cx == 150 and cy == 124), n_pick .. " " .. xy(cx, cy))
   PF.pick = real_pick
 
+  -- C.RANGE_EUCLID on: the spacing distance is the straight line.
+  -- Pill at (151,128): (150,124) is sqrt(17) = 4.12 < 5 (not spaced);
+  -- (150,123) / (150,133) are sqrt(26) = 5.10 (spaced), lower row wins.
+  C.RANGE_EUCLID = true
+  px, py, pd, ptd, nb, nu, sd, sc = pk(world(fp))
+  check("RANGE_EUCLID on: spaced tile (150,123) wins", px == 150 and py == 123, xy(px, py))
+  check("  depth 0, own pill distance sqrt(26), class 0",
+        pd == 0 and math.abs(sd - math.sqrt(26)) < 1e-9 and sc == 0,
+        tostring(pd) .. " " .. tostring(sd) .. " " .. tostring(sc))
+  C.PILL_PLACE_TURTLE = true
+  px, py = pk(world(fp))
+  check("RANGE_EUCLID on, turtle: spacing 2, (150,126) wins (sqrt(5) >= 2)",
+        PF.spacing() == 2 and px == 150 and py == 126, xy(px, py))
+  C.PILL_PLACE_TURTLE = false
+  C.RANGE_EUCLID = sv_range_euclid
+
   -- Random inputs: the running best 8 (with the spacing key) = a full sort
   -- on (class, -distance for class 1, depth, tank distance, row, column);
   -- knob off with own pills = knob on with those pills removed.
@@ -940,7 +960,7 @@ do
           local d = PF.depth(cx2, cy2, band)
           if d and not PF.unsafe(cx2, cy2, state.perc.enemy_tanks, pills) then
             local pd2 = math.huge
-            for _, p in ipairs(own) do pd2 = math.min(pd2, U.mdist(cx2, cy2, p.mx, p.my)) end
+            for _, p in ipairs(own) do pd2 = math.min(pd2, U.rdist(cx2, cy2, p.mx, p.my)) end
             local c, k = 0, 0
             if pd2 < gap then c, k = 1, -pd2 end
             local ex, ey = cx2 - tmx, cy2 - tmy

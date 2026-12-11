@@ -44,6 +44,7 @@
 -- state._place_pend = { tick, list } is the list the last scan injected
 -- (with each entry's role), for the pill_portfolio / pill_roles overlays.
 local C          = require("constants")
+local U          = require("util")
 local PP         = require("pill_portfolio")
 local ally_state = require("ally_state")
 local print2     = require("print2")
@@ -179,16 +180,16 @@ function M.claims(world, info, now, state)
         x, y = tonumber(h.mx), tonumber(h.my)
         src = "goal"
         if x and y and keep_x
-           and math.abs(x - keep_x) + math.abs(y - keep_y) <= (C.STRATEGIC_PLACE_PILL_SPACING or 5) then
+           and U.rdist(x, y, keep_x, keep_y) <= (C.STRATEGIC_PLACE_PILL_SPACING or 5) then
           local ax, ay = M.ally_tank_pos(info, pn)
-          local our_d = math.abs(x - tmx) + math.abs(y - tmy)
-          local al_d  = ax and (math.abs(x - ax) + math.abs(y - ay)) or nil
+          local our_d = U.rdist(x, y, tmx, tmy)
+          local al_d  = ax and U.rdist(x, y, ax, ay) or nil
           -- pn < self_pn here, so a tie keeps the ally's claim.
           if al_d and our_d < al_d then
             if state._claim_keep_log ~= string.format("%d,%d,%d", x, y, pn) then
               state._claim_keep_log = string.format("%d,%d,%d", x, y, pn)
-              print2(string.format("PLACE_CLAIM_KEEP t=%d ours=(%d,%d) ally=p%d claim=(%d,%d) our_d=%d ally_d=%d -> we are closer, ally claim not counted",
-                now, keep_x, keep_y, pn, x, y, our_d, al_d))
+              print2(string.format("PLACE_CLAIM_KEEP t=%d ours=(%d,%d) ally=p%d claim=(%d,%d) our_d=%s ally_d=%s -> we are closer, ally claim not counted",
+                now, keep_x, keep_y, pn, x, y, tostring(our_d), tostring(al_d)))
             end
             x, y = nil, nil
           end

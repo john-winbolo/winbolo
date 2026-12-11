@@ -310,7 +310,7 @@ function M.update(state, world, info)
     local timeout    = (now - (job.start or now)) > (C.TREPAIR_MAX_TICKS or 400)
     local threatened = repair_threatened(state, info)
     local left_behind = info.man_status == C.LGM_INTANK
-      and U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), job.mx, job.my)
+      and U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), job.mx, job.my)
           > (C.TREPAIR_ABANDON_DIST or 6)
     if paved or timeout or threatened or left_behind then
       if not paved then

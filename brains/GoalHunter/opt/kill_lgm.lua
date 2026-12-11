@@ -1156,7 +1156,7 @@ end
 -- playersGetBrainTanksInRect both call brainDataAddObject with the player
 -- index `count`; perception's enemy_tanks[].id = that idnum). So his tank
 -- is the enemy tank with id == ob.idnum, seen now or not.
--- Off: prev_id, else the nearest enemy tank within 4 tiles (Manhattan wu)
+-- Off: prev_id, else the nearest enemy tank within 4 tiles (U.rdist, wu)
 -- on first sighting, else nil.
 function M.owner_tank_id(ob, prev_id, enemy_tanks)
   if C.LGM_OWNER_BY_IDNUM and ob.idnum ~= nil then return ob.idnum end
@@ -1164,7 +1164,7 @@ function M.owner_tank_id(ob, prev_id, enemy_tanks)
   local id
   local best_t_d = 4 * 256  -- 4 tile tolerance
   for _, et in ipairs(enemy_tanks) do
-    local md = math.abs(et.wx - ob.x) + math.abs(et.wy - ob.y)
+    local md = U.rdist(et.wx, et.wy, ob.x, ob.y)   -- world units
     if md < best_t_d then best_t_d = md; id = et.id end
   end
   return id

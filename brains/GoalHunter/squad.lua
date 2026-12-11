@@ -2047,7 +2047,7 @@ update_body = function(state, info, now, world)
       local rej = pill_rej and pill_rej[call.pill]
       if pp and not (rej and now < rej) then
         cmd_info[cmdr] = { target = call.pill,
-                           dist = math.abs(pp.mx - tmx) + math.abs(pp.my - tmy) }
+                           dist = U.rdist(pp.mx, pp.my, tmx, tmy) }
       end
     end
     -- pill_attackers[pill] = total tanks already committed to attacking/
@@ -2510,16 +2510,22 @@ function M.draw_roster(state, info, now)
 end
 
 -- help_range: the call-out range for a commander's pill take — the region in
--- which a soldier will answer (join the blitz). The join gate is MANHATTAN
--- distance from the soldier's tank to the commander's PILL <= SQUAD_HELP_RANGE,
--- so this draws a diamond (not a circle) of that radius around each blitzing
--- commander's pill: self (from state.goal) + allied commanders (from broadcast).
+-- which a soldier will answer (join the blitz). The join gate is U.rdist
+-- from the soldier's tank to the commander's PILL <= SQUAD_HELP_RANGE: a
+-- circle with C.RANGE_EUCLID, a diamond (Manhattan) with it off. This draws
+-- that shape around each blitzing commander's pill: self (from state.goal)
+-- + allied commanders (from broadcast).
 function M.draw_help_range(state, info, now, world)
   if not viz.is_on("help_range") or not viz.line then return end
   local rng = C.SQUAD_HELP_RANGE or 30
   local function diamond(pmx, pmy, label, cr, cg, cb)
     local n, e, s, w = pmy - rng, pmx + rng, pmy + rng, pmx - rng
     local cx, cy = pmx + 0.5, pmy + 0.5
+    if C.RANGE_EUCLID and viz.circle then
+      viz.circle("help_range", cx, cy, rng, cr, cg, cb, 170)
+      if viz.text then viz.text("help_range", cx, n + 0.2, label, "center", cr, cg, cb, 220) end
+      return
+    end
     viz.line("help_range", cx, n + 0.5, e + 0.5, cy, cr, cg, cb, 170)
     viz.line("help_range", e + 0.5, cy, cx, s + 0.5, cr, cg, cb, 170)
     viz.line("help_range", cx, s + 0.5, w + 0.5, cy, cr, cg, cb, 170)
@@ -2602,7 +2608,7 @@ function M.blitz_ready_status(state, now, self_pn, info)
           local p = pos_by_pn and pos_by_pn[pn]
           if p and h.bes then
             local bx, by = M.parse_bes(h.bes)   -- 2026-09-26: nil-safe
-            if bx then bd = U.mdist(p.mx, p.my, bx, by); seen = true end
+            if bx then bd = U.rdist(p.mx, p.my, bx, by); seen = true end
           end
           if not bd then bd = tonumber(h.bd or "") end
           if not seen then any_unseen = true end
@@ -2853,7 +2859,7 @@ function M.draw_blitz_call(state, info, now)
 end
 
 -- True if we're leading an OPEN blitz call and at least one allied soldier is
--- positioned to answer it: in help range (Manhattan tank->our pill) of our
+-- positioned to answer it: in help range (U.rdist tank->our pill) of our
 -- pill, a free slot in our squad, and not already committed to another
 -- commander. Drives the roster panel's "Waiting..." vs idle text.
 function M.blitz_has_joiner(state, info, now)
@@ -2896,7 +2902,7 @@ function M.blitz_has_joiner(state, info, now)
       local committed_elsewhere = h.cmdr and tonumber(h.cmdr) ~= self_pn
       if h.role == "s" and not committed_elsewhere then
         local p = pos[pn]
-        if p and (math.abs(p.mx - pmx) + math.abs(p.my - pmy)) <= rng then
+        if p and U.rdist(p.mx, p.my, pmx, pmy) <= rng then
           return true
         end
       end
@@ -3162,7 +3168,8 @@ function M.draw_blitz_joinable(state, info, world, now)
     -- longer exists, and FULL/busy stay as status TEXT (still green).
     local dist, disc, r, g2, b = "-", "-", 120, 230, 120
     if pp then
-      dist = tostring(math.abs(pp.mx - tmx) + math.abs(pp.my - tmy))
+      local cd = U.rdist(pp.mx, pp.my, tmx, tmy)
+      dist = C.RANGE_EUCLID and string.format("%.1f", cd) or tostring(cd)
       -- Join-discount multiplier the goal pool would apply to this call (mirror
       -- of goals.blitz_join_factor — keep in sync): exponential on the dijkstra
       -- path cost to the pill, MIN at 0 → 1.00 (no discount) at FULL_TILES.
@@ -3227,7 +3234,7 @@ function M.draw_blitz_comm(state, info, world, now)
     for s in string.gmatch(state.squad_blitz_accept or "", "%d+") do accepted[tonumber(s)] = true end
     for _, e in ipairs(state.squad_blitz_roster or {}) do rostered[e.pn] = e end
     for pn, p in pairs(pos) do
-      if pn ~= self_pn and (math.abs(p[1] - g.mx) + math.abs(p[2] - g.my)) <= rng then
+      if pn ~= self_pn and U.rdist(p[1], p[2], g.mx, g.my) <= rng then
         local e = rostered[pn]
         local r, gn, b = 230, 230, 60                   -- yellow: call out, no answer
         if e and e.rejected then r, gn, b = 230, 60, 60 -- red: declined (No) — shown, not hidden
