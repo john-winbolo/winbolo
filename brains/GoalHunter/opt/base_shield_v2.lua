@@ -985,6 +985,134 @@ function M.leave_drops_goal(state, goal, now)
   return lv
 end
 
+-- ── C.PAD_LEAVE_SURVIVE_TURN (2026-12-11, Andrew: option A, "leave only if
+-- the tank can survive the turn") ──
+-- The hits that land on the tank between a pad leave now and the tank out
+-- of the shield pill's range. dest: the square the tank drives to (the
+-- angry-pill move's safer base), nil = straight away from the pill (the
+-- base shield leave: the next goal is not known yet). Inputs:
+--   turn_gt:  the heading error to the exit bearing, turned at the engine
+--             rate (steering.turn_rate_brads on the tank's square, brads
+--             per think) with the engine's ramp (lgm_aim TURN_RAMP_CALLS
+--             calls at 1 / TURN_RAMP_DIV of the rate, 2 calls a think);
+--   drive_gt: the straight line along the exit bearing to the first point
+--             past the pill's range (M.range_wu), cpf.estimate_tank_travel_
+--             ticks to that square; blocked: that distance at x.speed_road;
+--   fires:    the pill's fires in (now, now + turn_gt + drive_gt], one per
+--             M.interval from its last fire S.v2.f1 (no fire seen: one now);
+--   absorbed: the fires of the turn (the tank still on the pad) that land
+--             on the front wall, up to its hits left (M.shield_left);
+--   hits = fires - absorbed, x.hit_taken armour each.
+-- Turning and driving are added (the engine turns while it drives, but the
+-- tank also starts from 0 speed: the estimator has no acceleration).
+function M.exit_estimate(state, info, S, now, x, dest)
+  local tx, ty = info.tankx, info.tanky
+  local pcx, pcy = S.pill.mx * 256 + 128, S.pill.my * 256 + 128
+  local hx, hy
+  if dest then
+    hx, hy = dest.mx * 256 + 128 - tx, dest.my * 256 + 128 - ty
+  else
+    hx, hy = tx - pcx, ty - pcy
+  end
+  local len = sqrt(hx * hx + hy * hy)
+  if len < 1 then hx, hy, len = 0, -1, 1 end
+  hx, hy = hx / len, hy / len
+  local want = math.atan2(hx, -hy) * 256 / C.TWO_PI   -- U.aim_at_f, without the init.lua atan shim
+  local d = abs(((info.tank_angle or info.direction or 0) - want) % 256)
+  if d > 128 then d = 256 - d end
+  -- turn
+  local tmx, tmy = floor(tx / 256), floor(ty / 256)
+  local rate = require("steering").turn_rate_brads(info, U.ttype(tmx, tmy))
+  local LA = require("lgm_aim")
+  local calls, div = LA.TURN_RAMP_CALLS, LA.TURN_RAMP_DIV
+  local slow = rate / 2 / div                 -- brads per call in the ramp
+  local turn_gt = 0
+  if rate > 0 and d > 0 then
+    if d <= calls * slow then
+      turn_gt = math.ceil(d / slow / 2)
+    else
+      turn_gt = calls / 2 + math.ceil((d - calls * slow) / rate)
+    end
+  end
+  -- drive out of range along the exit bearing
+  local R = M.range_wu()
+  local rx, ry = tx - pcx, ty - pcy
+  local b = rx * hx + ry * hy
+  local c = rx * rx + ry * ry - R * R
+  local dout = 0
+  if c <= 0 then dout = -b + sqrt(b * b - c) end
+  if dest and dout > len then dout = len end
+  local drive_gt = 0
+  if dout > 0 then
+    local emx, emy = floor((tx + hx * dout) / 256), floor((ty + hy * dout) / 256)
+    local t = cpf.estimate_tank_travel_ticks(tmx, tmy, emx, emy, info.inboat and 1 or 0)
+    if type(t) == "number" and t >= 0 then
+      drive_gt = t
+    else
+      drive_gt = math.ceil(dout / math.max(1, (x and x.speed_road) or 16))
+    end
+  end
+  local exit_gt = turn_gt + drive_gt
+  -- the pill's fires in the exit
+  local I = math.max(1, (M.interval(state, S, x, now)))
+  local f1 = S.v2 and S.v2.f1
+  local nextf = now
+  if f1 then
+    nextf = f1 + I * (floor((now - f1) / I) + 1)
+    if f1 > now then nextf = f1 end
+  end
+  local function fires_by(t)
+    if nextf > t then return 0 end
+    return 1 + floor((t - nextf) / I)
+  end
+  local fires = fires_by(now + exit_gt)
+  local left, front = M.shield_left(state, S, info)
+  local absorbed = front and math.min(left, fires_by(now + turn_gt)) or 0
+  local hits = math.max(0, fires - absorbed)
+  return {
+    hits = hits, dmg = (x and x.hit_taken) or (x and x.shell_damage) or 5,
+    exit_gt = exit_gt, turn_gt = turn_gt, drive_gt = drive_gt, turn_brads = d,
+    dout = dout, iv = I, fires = fires, absorbed = absorbed, left = left, front = front,
+  }
+end
+
+-- true when the pad leave must wait (C.PAD_LEAVE_SURVIVE_TURN): the exit
+-- hits (M.exit_estimate) take more than the tank's armour (the engine kills
+-- a tank when a hit's damage is over its armour, tank.c tankApplyDamage),
+-- and staying still gains armour: the front wall stands (hits left) and the
+-- base can give (base armour BSV2_BASE_GIVE_MIN or more, or unknown), the
+-- tank under full armour. Staying with no gain only loses more, so then
+-- the leave goes. site: "bsv2" (the leave verdict, why = its reason) or
+-- "angry_move" (dest = the safer base). barm: M.base_armour(info).
+-- Logs PAD_LEAVE_HOLD / PAD_LEAVE_GO on change. Knob off: false.
+function M.leave_hold(state, info, S, barm, now, x, site, why, dest)
+  if not (C.PAD_LEAVE_SURVIVE_TURN and S and S.pill and info.tankx) then return false end
+  local e = M.exit_estimate(state, info, S, now, x, dest)
+  local arm = info.armour or 0
+  local need = e.hits * e.dmg
+  local full = (x and x.tank_full_armour) or C.TANK_FULL_ARMOUR or 40
+  local survive = need <= arm
+  local gain = e.front ~= nil and e.left >= 1 and arm < full
+               and (barm == nil or barm >= C.BSV2_BASE_GIVE_MIN)
+  local hold = (not survive) and gain
+  local go_why = survive and "survive" or "no_gain"
+  local key = string.format("%s|%s|%d|%d", site, tostring(hold), e.hits, arm)
+  local L = state._pad_leave_log
+  if not L then L = {}; state._pad_leave_log = L end
+  if L[site] ~= key then
+    L[site] = key
+    local mx, my = floor(info.tankx / 256), floor(info.tanky / 256)
+  end
+  return hold
+end
+
+-- Forget the log key of a site (its leave reason went away), so the next
+-- leave logs its first verdict again.
+function M.leave_hold_reset(state, site)
+  local L = state._pad_leave_log
+  if L then L[site] = nil end
+end
+
 -- Do not fire at the shield pill while the loop runs: the shell would land
 -- on our own wall. Clears KEY_SHOOT (keys and taps) when the gun points
 -- within BSV2_HOLD_FIRE_BRADS of the pill.

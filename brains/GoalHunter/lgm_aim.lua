@@ -70,6 +70,7 @@ local M = {}
 -- turn key turn 1 / TURN_RAMP_DIV of the full rate.
 local TURN_RAMP_CALLS = 6
 local TURN_RAMP_DIV   = 8
+M.TURN_RAMP_CALLS, M.TURN_RAMP_DIV = TURN_RAMP_CALLS, TURN_RAMP_DIV  -- base_shield_v2 M.exit_estimate
 
 local function st_of(state)
   local s = state._lgm_aim
