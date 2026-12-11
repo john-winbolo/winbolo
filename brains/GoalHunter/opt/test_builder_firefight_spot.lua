@@ -158,6 +158,9 @@ end
 print("1. knobs")
 check("BUILDER_FIREFIGHT_SPOT default on", C.BUILDER_FIREFIGHT_SPOT == true)
 check("BUILDER_FIREFIGHT_SPOT_ANGLE_DEG = 30", C.BUILDER_FIREFIGHT_SPOT_ANGLE_DEG == 30)
+check("BUILDER_FIREFIGHT_SPOT_MAX_PER_TICK = 12", C.BUILDER_FIREFIGHT_SPOT_MAX_PER_TICK == 12)
+check("BUILDER_FIREFIGHT_SPOT_TOP_EVERY_TICK = 4", C.BUILDER_FIREFIGHT_SPOT_TOP_EVERY_TICK == 4)
+check("BUILDER_FIREFIGHT_SPOT_BAND_DEG = 15", C.BUILDER_FIREFIGHT_SPOT_BAND_DEG == 15)
 check("  PRESETS.mast off", C.PRESETS.mast.BUILDER_FIREFIGHT_SPOT == false)
 check("  PRESETS.keel off", C.PRESETS.keel.BUILDER_FIREFIGHT_SPOT == false)
 
@@ -171,10 +174,41 @@ do
         and (a.mx - TX) * (b.mx - TX) < 0,
         string.format("(%d,%d) %.1f / (%d,%d) %.1f", a.mx, a.my, a.deg, b.mx, b.my, b.deg))
   check("  both north of the tank (away from the enemy)", a.my < TY and b.my < TY)
-  check("  the nearer of equal angles first", a.dist <= L[3].dist or math.abs(L[3].key - a.key) > 1e-6)
-  local mono = true
-  for i = 2, #L do if L[i].key + 1e-6 < L[i - 1].key then mono = false end end
-  check("  keys never fall (outwards in angle)", mono)
+  local mono, near = true, true
+  for i = 2, #L do
+    if L[i].band < L[i - 1].band then mono = false end
+    if L[i].band == L[i - 1].band and L[i].dist < L[i - 1].dist then near = false end
+  end
+  check("  bands never fall (15-deg steps of |angle - 30|)", mono)
+  check("  inside a band: nearer first", near)
+  check("  band 0 = 15..45 deg off behind", L[1].band == 0 and L[1].key < 15)
+  -- 2 away at ~27 deg beats 5 away at ~31 deg (the pure angle order had
+  -- them the other way round).
+  -- Find an enemy bearing that puts a 2-away square near 27 deg and a
+  -- 5-away square near 31 deg off behind.
+  local i27, i31, geo
+  for ex = TX - 9, TX + 9 do
+    for ey = TY + 5, TY + 9 do
+      if not i27 then
+        local G = B.firefight_spot_order(TX, TY, ex, ey)
+        local a2, a5
+        for i, c in ipairs(G) do
+          if c.dist == 2 and c.deg > 26 and c.deg < 28.5 and not a2 then a2 = i end
+          if c.dist == 5 and c.deg > 30.2 and c.deg < 32 and not a5 then a5 = i end
+        end
+        if a2 and a5 then i27, i31, geo = a2, a5, string.format("enemy (%d,%d)", ex, ey) end
+      end
+    end
+  end
+  check("  2 away at 27 deg before 5 away at 31 deg", i27 and i31 and i27 < i31,
+        string.format("%s / %s %s", tostring(i27), tostring(i31), tostring(geo)))
+  local ob = C.BUILDER_FIREFIGHT_SPOT_BAND_DEG
+  C.BUILDER_FIREFIGHT_SPOT_BAND_DEG = 0
+  local L0 = B.firefight_spot_order(TX, TY, EX, EY)
+  C.BUILDER_FIREFIGHT_SPOT_BAND_DEG = ob
+  local keys_ok = true
+  for i = 2, #L0 do if L0[i].key + 1e-6 < L0[i - 1].key then keys_ok = false end end
+  check("  band knob 0: pure angle order", keys_ok)
   local last = L[#L]
   check("  last: toward the enemy (> 150 deg off behind)", last.deg > 150, last.deg)
   local inring = true
@@ -197,7 +231,7 @@ do
   local st, w, inf = mk(true)
   DEATH = enemy_side
   local cmd = B.decide(st, w, inf, st.tick)
-  check("forced drop refused at (100,102) -> sends another spot",
+  check("forced drop, guard spot (100,102) refused -> sends a firefight square",
         cmd and cmd.action == BUILDMODE_PBOX and cmd.y < TY, cmdstr(cmd))
   check("  about 30 deg off behind", cmd and math.abs(off_north(cmd.x, cmd.y) - 30) < 8,
         cmd and off_north(cmd.x, cmd.y))
@@ -206,12 +240,12 @@ do
         and st.goal.mx == cmd.x and st.goal.my == cmd.y)
   check("  no bail left", st._builder_no_dispatch == nil)
   check("  one BUILDER_FIREFIGHT_SPOT line, send",
-        log_has("^BUILDER_FIREFIGHT_SPOT t=1000 refused=%(100,102%) enemy=%(100,106%) tried=%d+ %-> send") ~= nil,
+        log_has("^BUILDER_FIREFIGHT_SPOT t=1000 guard=%(100,102%) enemy=%(100,106%) tried=%d+ %-> send") ~= nil,
         LOG[#LOG])
   if HAS_LOGS then
     local n = 0
     for i = 1, #LOG do if LOG[i]:find("^BUILDER_CERTAIN_DEATH") then n = n + 1 end end
-    check("  one BUILDER_CERTAIN_DEATH line (the first spot; the search is quiet)", n == 1, n)
+    check("  no BUILDER_CERTAIN_DEATH line (the search comes first and is quiet)", n == 0, n)
   end
 
   -- Knob off: the old wait.
@@ -245,15 +279,39 @@ do
   DEATH = always
   cmd = B.decide(st, w, inf, st.tick)
   check("every square refused: no send", cmd == nil, cmdstr(cmd))
-  check("  bail shell_will_hit kept",
+  check("  bail shell_will_hit (the guard spot fallback)",
         st._builder_no_dispatch and st._builder_no_dispatch.why == "shell_will_hit")
-  check("  log -> none", log_has("^BUILDER_FIREFIGHT_SPOT .*%-> none") ~= nil, LOG[#LOG])
+  check("  log -> guard spot, 12 looked at",
+        log_has("^BUILDER_FIREFIGHT_SPOT .*%-> guard spot .*looked=12 from=1 ") ~= nil, LOG[#LOG])
+  check("  the shuffled cursor goes on at 9 (4 top + 8 walked)",
+        st._ff_cur and st._ff_cur.i == 9, st._ff_cur and st._ff_cur.i)
 
-  -- The spot itself not refused: sent as before, no search.
+  -- This tick's 12 squares refused, the guard spot fine: the guard spot.
   reset()
   st, w, inf = mk(true)
+  DEATH = function(mx, my) return not (mx == 100 and my == 102) end
   cmd = B.decide(st, w, inf, st.tick)
-  check("first spot fine: sent there", cmd and cmd.x == 100 and cmd.y == 102, cmdstr(cmd))
+  check("only the guard spot clear: the guard spot",
+        cmd and cmd.x == 100 and cmd.y == 102, cmdstr(cmd))
+
+  -- First choice: nothing refused, the firefight square still beats the
+  -- guard spot toward the enemy.
+  reset()
+  st, w, inf = mk(true)
+  local L1 = B.firefight_spot_order(TX, TY, EX, EY)
+  cmd = B.decide(st, w, inf, st.tick)
+  check("first choice: the 30-deg square, not the guard spot",
+        cmd and cmd.x == L1[1].mx and cmd.y == L1[1].my, cmdstr(cmd))
+  check("  log -> send", log_has("^BUILDER_FIREFIGHT_SPOT .*%-> send") ~= nil, LOG[#LOG])
+  check("  cursor reset after a send", st._ff_cur == nil)
+
+  -- Knob off, nothing refused: the guard spot, no search.
+  reset()
+  st, w, inf = mk(true)
+  C.BUILDER_FIREFIGHT_SPOT = false
+  cmd = B.decide(st, w, inf, st.tick)
+  C.BUILDER_FIREFIGHT_SPOT = true
+  check("knob off: guard spot", cmd and cmd.x == 100 and cmd.y == 102, cmdstr(cmd))
   check("  no search", log_has("^BUILDER_FIREFIGHT_SPOT") == nil)
 
   -- A forest or wall square is not a candidate: block the two 30-degree squares.
@@ -284,7 +342,8 @@ do
   check("extra rejects the first: the second", x2 == L[2].mx and y2 == L[2].my,
         string.format("%s,%s", tostring(x2), tostring(y2)))
   local x3, _, _, n = B.firefight_spot(st, w, inf, 1000, function() return true end, EX, EY)
-  check("all refused: nil, every candidate asked", x3 == nil and n and n > 20, n)
+  check("all refused: nil, 12 asked (the cap)", x3 == nil and n == 12, n)
+  st._ff_cur = nil
   -- A refused square's steer (danger.pill_send_check side effect) is undone;
   -- the sent square's stays.
   st._send_steer = nil
@@ -302,6 +361,87 @@ do
     st._send_steer = { mx = mx, my = my }; return true end, EX, EY)
   check("all refused: the steer from before the search stays",
         st._send_steer and st._send_steer.mx == x4 and st._send_steer.my == y4)
+end
+
+-- 5. the per-tick cap, the top squares, the shuffled sweep
+print("5. cap, top 4, shuffled sweep")
+do
+  reset()
+  local st, w, inf = mk(true)
+  st.replan_draw = 37
+  local L = B.firefight_spot_order(TX, TY, EX, EY)
+  local N = #L
+  local idx = {}
+  for i, c in ipairs(L) do idx[c.my * 256 + c.mx] = i end
+  local ticks = {}
+  local function no_all(site, mx, my)
+    local t = ticks[#ticks]; t[#t + 1] = idx[my * 256 + mx]; return true
+  end
+  local function tick(t, ex, ey)
+    ticks[#ticks + 1] = {}
+    local _, _, _, n, r = B.firefight_spot(st, w, inf, t, no_all, ex or EX, ey or EY)
+    return n, r
+  end
+  local n1, r1 = tick(1000)
+  check("tick 1: 12 looked at", n1 == 12 and r1.checked == 12, n1)
+  local nsweep = math.ceil((N - 4) / 8)
+  for t = 2, nsweep do tick(999 + t) end
+  local top_ok = true
+  for _, t in ipairs(ticks) do
+    for j = 1, 4 do if t[j] ~= j then top_ok = false end end
+  end
+  check("top 4 looked at every tick, first", top_ok)
+  local seen, dup, cnt = {}, false, 0
+  for _, t in ipairs(ticks) do
+    for j = 5, #t do
+      if seen[t[j]] then dup = true end
+      seen[t[j]] = true; cnt = cnt + 1
+    end
+  end
+  local all = true
+  for j = 5, N do if not seen[j] then all = false end end
+  check("one sweep: every other square once", all and not dup and cnt == N - 4,
+        string.format("%d of %d", cnt, N - 4))
+  local inorder = true
+  for j = 6, #ticks[1] do if ticks[1][j] < ticks[1][j - 1] then inorder = false end end
+  check("  the walk is shuffled (not the list order)", not inorder)
+  local s1 = {}
+  for j = 5, #ticks[1] do s1[#s1 + 1] = ticks[1][j] end
+  local _, r2 = tick(1100)
+  check("  after a full sweep: a new sweep from 1", r2.from == 1, r2.from)
+  local same = true
+  for j = 5, #ticks[#ticks] do if ticks[#ticks][j] ~= s1[j - 4] then same = false end end
+  check("  the new sweep has a new shuffle", not same)
+  tick(1101)
+  check("  (cursor at 17 before the move)", st._ff_cur.i == 17, st._ff_cur.i)
+  inf.tankx = (TX + 1) * 256 + 128
+  local _, r4 = tick(1102)
+  check("our tank changes square: from 1", r4.from == 1, r4.from)
+  tick(1103)
+  local _, r5 = tick(1104, EX + 1, EY)
+  check("enemy tank changes square: from 1", r5.from == 1, r5.from)
+  local _, r6 = tick(1105, EX + 1, EY)
+  check("same squares: carries on at 9", r6.from == 9, r6.from)
+
+  -- Same seed (replan_draw, player) = same walk; another seed = another.
+  local function walk(ro)
+    reset()
+    local s2, w2, i2 = mk(true)
+    s2.replan_draw = ro
+    local out = {}
+    for t = 1, 3 do
+      B.firefight_spot(s2, w2, i2, 1000 + t, function(site, mx, my)
+        out[#out + 1] = my * 256 + mx; return true end, EX, EY)
+    end
+    return table.concat(out, ",")
+  end
+  check("same seed: same walk", walk(37) == walk(37))
+  check("another seed: another walk", walk(37) ~= walk(38))
+  local mr, drawn = math.random, false
+  math.random = function(...) drawn = true; return mr(...) end
+  walk(5)
+  math.random = mr
+  check("no math.random draw on this path", not drawn)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

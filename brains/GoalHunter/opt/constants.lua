@@ -5174,6 +5174,24 @@ M.BUILDER_FIREFIGHT_SPOT = true
 -- Andrew 2026-12-11: "at ~30 degrees off from directly behind the line from
 -- enemy tank to our tank is usually pretty safe".
 M.BUILDER_FIREFIGHT_SPOT_ANGLE_DEG = 30
+-- BUILDER_FIREFIGHT_SPOT_MAX_PER_TICK (Andrew 2026-12-11): the firefight
+-- search looks at most this many squares a tick (a refused tick cost 5 to
+-- 13 ms when it looked at all ~95). A cursor carries on next tick; it goes
+-- back to the start when our tank or the enemy tank changes square, after
+-- a full sweep, and after a square is sent.
+M.BUILDER_FIREFIGHT_SPOT_MAX_PER_TICK = 12
+-- BUILDER_FIREFIGHT_SPOT_TOP_EVERY_TICK (Andrew 2026-12-11): of those 12,
+-- the first 4 squares of the order (both 30-degree lines, nearest) are
+-- looked at every tick; the other 8 walk the rest in a shuffled order, a
+-- fresh shuffle each sweep. A fixed walk aliased with a pill's fire period
+-- (96 squares / 12 = an 8-tick sweep = one pill shot gap) and never saw the
+-- one square that cleared between shots.
+M.BUILDER_FIREFIGHT_SPOT_TOP_EVERY_TICK = 4
+-- BUILDER_FIREFIGHT_SPOT_BAND_DEG (Andrew 2026-12-11): the firefight order
+-- sorts squares into bands of this many degrees by |angle - 30| (band 0 =
+-- 15..45 off behind), nearest square first inside a band. 0 = the old pure
+-- angle order.
+M.BUILDER_FIREFIGHT_SPOT_BAND_DEG = 15
 -- Support-pill veto: a healthy friendly/allied pill within this radius IS the
 -- guard an offensive build would drop ??? skip building another beside it. A pill
 -- at or below MIN_HP is nearly dead and doesn't count (build the replacement
