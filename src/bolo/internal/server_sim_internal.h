@@ -2108,7 +2108,15 @@ void serverSimResetPingState(ServerSim *sim);
  * downloads on join or resync comes from here, so it carries the terrain and
  * the pill list that client's snapshot checksum is computed over. Returns the
  * compressed length, or 0 if the blob does not fit outputCap bytes — nothing is
- * written past that capacity. */
+ * written past that capacity.
+ *
+ * It also writes the slot's terrain record. For each pillbox that has left the
+ * square the slot holds for it, the record takes what the client's map loader
+ * will leave on that square (road for a wall, half-wall, river or deep sea, and
+ * no mine), so the catch-up sweep sends the live terrain there once the square
+ * is in the slot's view. The record is left as it was when 0 is returned. A
+ * caller must send the blob it is given, or the record no longer says what the
+ * client holds. */
 int  serverSimGetCompressedMapFor(ServerSim *sim, BYTE slot, BYTE *output,
                                   int outputCap);
 

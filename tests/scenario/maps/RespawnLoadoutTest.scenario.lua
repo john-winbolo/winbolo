@@ -1,6 +1,9 @@
 -- =========================================================================
 -- RespawnLoadoutTest — an automated regression round on
--- data/maps/RespawnLoadoutTest.map.
+-- tests/scenario/maps/RespawnLoadoutTest.map. The script sits beside its
+-- map, not in tests/scenario/, because it is not a run_gate.py arena: a map
+-- finds its script by the file next to it, and the unit test
+-- scenario_details_fetch_respawn_loadout loads the pair from here.
 --
 -- Proves the invariant Survival depends on: a bot spawned with the open
 -- loadout is handed the FULL open loadout on EVERY life, not only its

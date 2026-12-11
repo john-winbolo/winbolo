@@ -1073,6 +1073,16 @@ int clientSimGetPings(const ClientSim *cs, uint32_t nowMs,
 void clientSimSetPingMuted(ClientSim *cs, uint8_t player, bool muted);
 bool clientSimIsPingMuted(const ClientSim *cs, uint8_t player);
 
+/* This client's chat mute on one player, or on one spectator by roster index.
+ * A muted player's chat lines (CTRL_CHAT) and a muted spectator's lobby lines
+ * (CTRL_SPECTATOR_CHAT) are dropped on arrival, with no sound. Client-only:
+ * nothing is sent to the server. The mute goes with the slot: clear it when
+ * the slot's player changes, which mute_session.c does from the saved list. */
+void clientSimSetChatMuted(ClientSim *cs, uint8_t player, bool muted);
+bool clientSimIsChatMuted(const ClientSim *cs, uint8_t player);
+void clientSimSetSpectatorChatMuted(ClientSim *cs, uint8_t specIdx, bool muted);
+bool clientSimIsSpectatorChatMuted(const ClientSim *cs, uint8_t specIdx);
+
 /* The overview's fog memory: the tile every square carried the last time the
  * player could see it, plus the regions they can see right now. Maintained
  * every display tick. NULL when cs is NULL. */
@@ -1214,6 +1224,13 @@ bool clientSimTransportTicksServer(const ClientSim *cs);
 bool clientSimIsLanOnly(const ClientSim *cs);
 void clientSimSetIsSinglePlayer(ClientSim *cs, bool v);
 void clientSimSetIsLanOnly(ClientSim *cs, bool v);
+
+/* True when the lobby should play the game-start sound (lobbyGameStart):
+ * the round is running and this is not a single player game. Single
+ * player starts silently, as it plays no countdown sound and shows no
+ * countdown either. The desktop lobby and the browser lobby both ask
+ * this on the way out of the lobby. */
+bool clientSimWantsLobbyStartCue(const ClientSim *cs);
 
 /* ────────────────────────────────────────────────────────────────
  * Layout A lobby accessors (client-side mirror of server state).

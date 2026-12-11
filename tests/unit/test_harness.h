@@ -134,6 +134,7 @@ int run_sp_local_map_repair(void);
 int run_sp_frame_queue_repairs_after_drop(void);
 int run_sp_frame_queue_resets_on_lobby(void);
 int run_sp_lobby_first_start_matches_second(void);
+int run_sp_lobby_start_is_silent(void);
 int run_sp_frame_queue_resets_on_map_change(void);
 int run_sp_frame_queue_keeps_departed_player_gone(void);
 int run_prefs_document_roundtrip(void);
@@ -144,6 +145,11 @@ int run_prefs_doc_defaults(void);
 int run_prefs_doc_special_chars(void);
 int run_prefs_doc_unknown_preserved(void);
 int run_prefs_doc_save_atomic(void);
+int run_mute_list_roundtrip(void);
+int run_mute_list_corrupt_file(void);
+int run_mute_list_cap(void);
+int run_mute_list_match_kinds(void);
+int run_mute_list_name_case(void);
 int run_prefs_api_roundtrip(void);
 int run_prefs_api_defaults(void);
 int run_prefs_api_corrupt_backup(void);
@@ -1715,6 +1721,41 @@ int run_byte_order_pathfinder_blob(void);
  * dispatch-only, never run under CTest. */
 int run_wbv_fixture_summaries(void);
 int run_wbv_summary_capture(void);
+/* wbvsummary's JSON (test_wbv_summary_json.c): the committed goldens beside
+ * each fixture, two runs alike, no address in the output, the map hash, the
+ * inflate limit, a cut-off recording and files that are not recordings.
+ * wbvsummary_capture rewrites the goldens and is dispatch-only. */
+int run_wbvsummary_goldens(void);
+int run_wbvsummary_capture(void);
+int run_wbvsummary_determinism(void);
+int run_wbvsummary_privacy(void);
+int run_wbvsummary_map_hash(void);
+int run_wbvsummary_limits(void);
+int run_wbvsummary_truncated(void);
+int run_wbvsummary_rejects(void);
+/* wbvsummary on hand-built recordings, and its parts on their own
+ * (test_wbv_summary_cases.c). */
+int run_wbvsummary_track_round(void);
+int run_wbvsummary_seat_stays(void);
+int run_wbvsummary_account(void);
+int run_wbvsummary_seat_change_v1(void);
+int run_wbvsummary_map_scan(void);
+int run_wbvsummary_many_stays(void);
+int run_wbvsummary_scenario_winner(void);
+int run_wbvsummary_surrender_team(void);
+int run_wbvsummary_award_seats(void);
+int run_wbvsummary_clock_clamp(void);
+int run_wbvsummary_event_budget(void);
+int run_wbvsummary_time_limit(void);
+int run_wbvsummary_out_files(void);
+int run_wbvsummary_doc_size(void);
+int run_wbvsummary_time_capped(void);
+int run_wbvsummary_pill_kills(void);
+int run_wbvsummary_map_run_bounds(void);
+/* wbvsummary --map against the game's own map loader
+ * (test_wbv_summary_map_loader.c): a map file far from the middle, with
+ * items the loader moves and takes off, hashes as the game's loaded map. */
+int run_wbvsummary_map_as_game_loads(void);
 
 /* Highlight clip-time calibration anchors (test_lv_calibration.c): builds
  * synthetic v2 .wbv logs and asserts lv_walkFindBaseOwnerTimes resolves
@@ -3238,6 +3279,15 @@ int run_pill_shadow_crc_matches(void);
 int run_pill_shadow_blob_identical(void);
 int run_pill_shadow_fullsync_move_matches(void);
 int run_pill_shadow_withheld_crc_matches(void);
+/* A pillbox moved out of a recipient's sight: the terrain the resync blob's
+ * loader turns to road on the square the recipient holds for it comes back
+ * through the catch-up sweep, and the controls (in a tank, still on the
+ * square) leave the record alone. */
+int run_pill_shadow_moved_terrain_resent(void);
+int run_pill_shadow_in_tank_terrain_kept(void);
+int run_pill_shadow_on_square_terrain_kept(void);
+int run_pill_shadow_moved_revealed_converges(void);
+int run_pill_shadow_moved_no_blob_terrain_kept(void);
 
 /* Map-event culling over the loopback transport (test_loopback_map_cull.c): a
  * change a wire client cannot see is neither queued to it nor written into its
