@@ -9201,6 +9201,41 @@ M.CAPTURE_PILL_BUILDER_FREE = true
 -- false = the old checks, and the pool's shell check is lgm_shell_gate.
 -- KEEL false.
 M.BUILDER_SEND_CERTAIN_DEATH_ONLY = true
+-- Proposal P1 (Andrew 2026-12-10): no builder send into a pill's predicted
+-- shots. With BUILDER_SEND_CERTAIN_DEATH_ONLY the only fire check left on a
+-- send was certain death (a shell already in the air), so the bot sent its
+-- builder out between a pill's shots and lost it (turns_report g066; arena
+-- p1_builder_out_under_pill_fire). On: every send (builder.lua send_refused,
+-- the builder pool's winner gate) runs danger.pill_shot_predict over the
+-- builder's trip (out, build, back): each live non-friendly pill's coming
+-- shots at our tank (pillsUpdate fire cycle and range, pillsTargetTankMove
+-- aim, our c-sim track or a still tank), plus the shells in the air, flown
+-- by the certain-death shell model. A predicted blast that kills him =
+-- refused; else sent, even under fire. Lag: info.ping_ms starts the trip
+-- (ping + 10) / 20 ticks late and tries each fire tick +- half of that.
+-- No tuning numbers: engine constants and rules only (see danger.lua).
+-- Exempt: goal pill_place, the forced place beside the tank
+-- (goal._place_forced), the deep-sea pill harvest (sea_mine / sea_boat),
+-- the forced wall-shield slot of a pill take, the base shield sustain loop,
+-- a quick repair of a take blocker (pool row.quick) and the blitz blocker
+-- (blitz_blocker.build_cmd).
+-- Log: BUILDER_PILL_SHOT_PRED t= refuse|close site= job= dest= pill=#id
+-- shot_tick= hit_tick= miss_dist= how= lag= jit= trip= shells=, once per
+-- refusal or close call; pool rows read BP_DENY reason pill_shot(...).
+-- false = today's sends. KEEL / MAST false.
+M.BUILDER_HOLD_UNDER_PILL_FIRE = true
+-- Steer instead of refuse (Andrew 2026-12-10), with BUILDER_HOLD_UNDER_PILL_FIRE
+-- only: when the prediction refuses a send with our tank on its nav path,
+-- try this many other tank paths over the steer window (danger.lua
+-- pill_shot_steer: away from the pill, then 90 degrees left and right, ...).
+-- Each is the same c-sim + shot prediction. One with no predicted hit
+-- (least tank damage first) sends him, and the tank drives that path for
+-- the window or the trip, whichever is shorter; then its nav again. None:
+-- refused. 0 = refuse only (the prediction alone). KEEL / MAST: the knob
+-- above is off, so none.
+M.BUILDER_SEND_STEER_PATHS = 2
+-- The steer window in seconds (50 brain ticks a second).
+M.BUILDER_SEND_STEER_SECONDS = 5
 -- The rewinds the certain-death check tries for a tank's shell: r = 1 .. this.
 -- The engine rewinds a human's shell by his measured view age (up to
 -- LAG_COMP_MAX_TICKS 14), minus SHELL_LGM_REWIND_LESS 1 against builders; the
@@ -11627,6 +11662,11 @@ M.PRESETS = {
     --   KEEL refused on the under-fire clock, fire_exchange substates, angry
     --   pills, path danger samples, and (pool) lgm_shell_gate.
     BUILDER_SEND_CERTAIN_DEATH_ONLY = false,
+    --   2026-12-10: the builder stays in while a hostile pill fires at the
+    --   tank (P1). KEEL sent it on its old fire checks.
+    BUILDER_HOLD_UNDER_PILL_FIRE  = false,
+    --   2026-12-10: a refused send tries other tank paths (steer).
+    BUILDER_SEND_STEER_PATHS      = 0,
     --   2026-11-14: fire is held when our shell would for sure kill our
     --   own or an ally's builder. KEEL fired anyway.
     FIRE_BLOCK_FRIENDLY_BUILDER = false,
@@ -12306,6 +12346,8 @@ M.PRESETS.mast = {
   BLOCKER_MIN_LANE_BRAD             = 0,
   BUILDER_CERTAIN_DEATH_REWIND_MAX  = 1,
   BUILDER_FREE_COMBAT_GOALS         = false,
+  BUILDER_HOLD_UNDER_PILL_FIRE      = false,
+  BUILDER_SEND_STEER_PATHS          = 0,
   BUILDER_LEASH_EUCLID              = false,  -- Manhattan leash, as in 2.2.1
   BUILDER_NO_IDLE_FARM_UNDER_FIRE   = false,
   BUILDER_REPAIR_CLAIM_SHARE        = false,

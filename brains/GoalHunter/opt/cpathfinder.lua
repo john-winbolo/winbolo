@@ -310,13 +310,29 @@ function M.merge_influence_tail() cpf_merge_influence_tail() end
 --- = the same list: the same stamps in the same order and the same tail
 --- signature, so the grid from the last think is already the grid this think
 --- would make. Two buffers in state are swapped, so no table per think.
+-- C.INF_BASES_MAX_LIVE_PILLS: bases stamp only while the live friendly +
+-- hostile pills (not carried) number this many or fewer (nil = always).
+function M.inf_use_bases(world)
+  local cap = C.INF_BASES_MAX_LIVE_PILLS
+  if not cap then return true, -1 end
+  local live = 0
+  for _, pm in pairs(world.pills) do
+    if pm.health > 0 and not pm.in_tank
+       and (pm.owner == "friendly" or pm.owner == "hostile") then
+      live = live + 1
+    end
+  end
+  return live <= cap, live
+end
+
 function M.inf_stamps_same(state, world)
   local cur = state._inf_keys_b or {}
   local prev = state._inf_keys
   cur[1] = C.BASE_INFLUENCE_RADIUS; cur[2] = C.BASE_INFLUENCE_STRENGTH
   cur[3] = C.PILL_INFLUENCE_RADIUS; cur[4] = C.PILL_INFLUENCE_STRENGTH
   cur[5] = C.EXPAND_ENABLED and 1 or 0
-  local n = 5
+  cur[6] = C.INF_BASES_MAX_LIVE_PILLS or 1e9
+  local n = 6
   for id, b in pairs(world.bases) do
     local o = b.owner
     if o == "friendly" or o == "hostile" then
@@ -706,6 +722,62 @@ function M.smart_cost(kind, sx, sy, dx, dy, in_boat, shells, trees, mines, armou
   return cpf_cost_to(sx, sy, dx, dy, in_boat, shells, trees, mines, armour,
                      budget or 4000,
                      allow_boat == nil and 1 or (allow_boat and 1 or 0))
+end
+
+--- smart_cost split in two: (total, danger_part, src).
+--- danger_part is the share of `total` that the pill danger field added
+--- along the path (danger * danger_scale * 16/speed per tile, x1.41 on a
+--- diagonal step); total - danger_part is the terrain/turn/overlay part.
+---   Dijkstra (src "dij"): exact. The slate path is traced, each path tile
+---     gets its live danger, and cpf_dijkstra_lookup_subtract_by_kind
+---     removes that from the slate cost with the slate's own formula
+---     (wall, road-build and diagonal branches included).
+---   A* fallback (src "astar"): the traced A* path is walked here with the
+---     normal-tile formula (danger_scale 1.0; walls at speed 3).
+--- danger_part is clamped to [0, total]. Used by take_cover
+--- (C.TAKE_COVER_PATH_DANGER_W). 4th value: the traced path (flat x,y
+--- list; nil when none) for take_cover's lethal path test
+--- (C.TAKE_COVER_LETHAL_PATH).
+function M.smart_cost_split(kind, sx, sy, dx, dy, in_boat, shells, trees, mines, armour)
+  local boat = in_boat or 0
+  local total, path, src
+  if C.DIJKSTRA_USE_FOR_GOALS then
+    local c = cpf_dijkstra_lookup_by_kind(kind, dx, dy, boat)
+    if c < 1e29 then
+      total, src = c, "dij"
+      path = cpf_dijkstra_trace_path_by_kind(kind, dx, dy, 2048)
+      if not path or #path == 0 then return total, 0, src end
+      local tbl = {}
+      for i = 1, #path, 2 do
+        local x, y = path[i], path[i + 1]
+        local d = cpf_danger_at(x, y) or 0
+        if d > 0 then tbl[y * 256 + x] = d end
+      end
+      local rest = cpf_dijkstra_lookup_subtract_by_kind(kind, dx, dy, boat, tbl)
+      local dp = total - (rest or total)
+      if dp < 0 then dp = 0 elseif dp > total then dp = total end
+      return total, dp, src, path
+    end
+  end
+  total = cpf_cost_to(sx, sy, dx, dy, in_boat, shells, trees, mines, armour, 4000, 1)
+  if not total or total >= 1e29 then return total, 0, "astar" end
+  path = cpf_trace_last_search(dx, dy)
+  if not path or #path < 4 then return total, 0, "astar" end
+  local ts = C.TERRAIN_SPEED or {}
+  local dp = 0
+  for i = 3, #path, 2 do
+    local x, y = path[i], path[i + 1]
+    local d = cpf_danger_at(x, y) or 0
+    if d > 0 then
+      local tt = bit.band(get_terrain(x, y), 0x0F)
+      local spd = (tt == C.T_BUILDING or tt == C.T_HALFBUILD) and 3 or (ts[tt] or 16)
+      if spd < 0.1 then spd = 0.1 end
+      local diag = (x ~= path[i - 2] and y ~= path[i - 1]) and 1.41 or 1.0
+      dp = dp + d * (16 / spd) * diag
+    end
+  end
+  if dp > total then dp = total end
+  return total, dp, "astar", path
 end
 
 --- Same as smart_cost but NO A* fallback. Returns math.huge when no

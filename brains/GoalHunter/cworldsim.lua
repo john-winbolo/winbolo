@@ -273,6 +273,19 @@ function M.our_track(max_ticks, out)
   return f(max_ticks or 64, out)
 end
 
+--- The same track, up to the whole builder trip (the C sim keeps
+--- WSIM_TRACK_LONG_MAX, 288, src/bolo/internal/brain_worldsim.h): for the
+--- builder pill shot prediction (C.BUILDER_HOLD_UNDER_PILL_FIRE) only.
+--- An older exe without wsim_our_track_long gives 0.
+--- @param max_ticks number  most ticks wanted
+--- @param out table|nil  reused output table
+--- @return number n, table out
+function M.our_track_long(max_ticks, out)
+  local f = rawget(_G, "wsim_our_track_long")
+  if type(f) ~= "function" then return 0, out or {} end
+  return f(max_ticks, out)
+end
+
 --- Real speed for our tank in the next run (C.LGM_SHELL_HULL_TRACK): it
 --- starts at info.speed and speeds up or slows down at the engine's rates
 --- (tank.c tankAccel + the tankMoveUnified residual move) instead of
@@ -293,6 +306,33 @@ function M.set_real_speed(on, info)
   local acc = (r and r.tank_accel_rate or 0) * pct / 100
   local dec = (r and r.tank_decel_rate or 0) * pct / 100
   set(true, acc, dec, r and r.tank_min_move or 0)
+  return true
+end
+
+-- Real turn (wsim_set_real_turn, the builder send steer): with real speed
+-- on, our tank turns toward each waypoint at the terrain's turn rate (the
+-- live rules, the tank's turn modifier) and moves on its 16-way heading.
+-- false = the old straight model. Returns false without the C function.
+local TURN_RULE = {
+  [C.T_RIVER] = "turn_river", [C.T_SWAMP] = "turn_swamp", [C.T_CRATER] = "turn_crater",
+  [C.T_ROAD] = "turn_road", [C.T_FOREST] = "turn_forest", [C.T_RUBBLE] = "turn_rubble",
+  [C.T_GRASS] = "turn_grass", [C.T_BOAT] = "turn_boat", [C.T_DEEPSEA] = "turn_deep_sea",
+  [C.T_REFBASE] = "turn_refuel_base",
+}
+local turn_rates = {}
+function M.set_real_turn(on, info)
+  local set = rawget(_G, "wsim_set_real_turn")
+  if type(set) ~= "function" then return false end
+  if not on then set(false); return true end
+  local r = info and info.rules
+  local m = info and info.mods
+  local pct = (m and type(m.turn) == "number" and m.turn > 0) and m.turn or 100
+  if r and r.turn_grass then
+    for i = 0, 15 do turn_rates[i] = TURN_RULE[i] and r[TURN_RULE[i]] or 0 end
+    set(true, pct, turn_rates)
+  else
+    set(true, pct)
+  end
   return true
 end
 

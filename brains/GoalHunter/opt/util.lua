@@ -446,6 +446,7 @@ end
 -- ("function too long for return fixup"), and a call per site does not fit.
 function M.note_info(world, info)
   info.gun_angle = M.gun_angle(info)
+  M.note_base_give_rules(info)   -- usable base stock (C.REFUEL_BASE_USABLE_STOCK)
   return M.note_shell_rules(world, info)
 end
 
@@ -512,6 +513,46 @@ end
 -- visited tile via viz.rect. When viz_color is set, viz_id MUST also
 -- be supplied (the V-dialog checkbox the rect is gated by); calling
 -- with viz_color and no viz_id raises a Lua error from viz.rect.
+-- Every tile the segment (fx0,fy0)-(fx1,fy1) touches, in order (grid
+-- traversal, Amanatides-Woo). line_walk samples every 0.5 tile and can skip a
+-- tile the line only clips at a corner; this one cannot. A line through an
+-- exact tile corner visits both side tiles. fn(mx, my) returning a truthy
+-- value stops the walk and that value is returned.
+function M.line_walk_tiles(fx0, fy0, fx1, fy1, fn)
+  local mx, my = math.floor(fx0), math.floor(fy0)
+  local ex, ey = math.floor(fx1), math.floor(fy1)
+  local dx, dy = fx1 - fx0, fy1 - fy0
+  local sx = dx > 0 and 1 or (dx < 0 and -1 or 0)
+  local sy = dy > 0 and 1 or (dy < 0 and -1 or 0)
+  local tdx = sx ~= 0 and math.abs(1 / dx) or math.huge
+  local tdy = sy ~= 0 and math.abs(1 / dy) or math.huge
+  local tmx = sx > 0 and (mx + 1 - fx0) * tdx or (sx < 0 and (fx0 - mx) * tdx or math.huge)
+  local tmy = sy > 0 and (my + 1 - fy0) * tdy or (sy < 0 and (fy0 - my) * tdy or math.huge)
+  local r = fn(mx, my)
+  if r then return r end
+  local n = math.abs(ex - mx) + math.abs(ey - my)
+  for _ = 1, n + 2 do
+    if mx == ex and my == ey then return nil end
+    if math.abs(tmx - tmy) < 1e-9 then
+      -- Exact corner: visit both side tiles, then the diagonal one.
+      r = fn(mx + sx, my); if r then return r end
+      r = fn(mx, my + sy); if r then return r end
+      mx, my = mx + sx, my + sy
+      tmx, tmy = tmx + tdx, tmy + tdy
+    elseif tmx < tmy then
+      mx = mx + sx; tmx = tmx + tdx
+    else
+      my = my + sy; tmy = tmy + tdy
+    end
+    if tmx > 1 + 1e-9 and tmy > 1 + 1e-9 and not (mx == ex and my == ey) then
+      -- Float drift past the end: stop on the end tile.
+      mx, my = ex, ey
+    end
+    r = fn(mx, my); if r then return r end
+  end
+  return nil
+end
+
 function M.line_walk(fx0, fy0, fx1, fy1, fn, viz_color, viz_id)
   local ddx = fx1 - fx0
   local ddy = fy1 - fy0
@@ -1047,11 +1088,80 @@ function M.base_armour_raw_from_info(steps, prev_raw)
   return steps * BASE_ARMOUR_STEP
 end
 
+-- ---- USABLE BASE STOCK (C.REFUEL_BASE_USABLE_STOCK) ---------------------
+-- A base does not hand out all it holds.  bases.c basesRefueling gives one
+-- stock to a tank only while
+--     base_stock - base_<stock>_give >= base_min_<stock>
+-- and then moves at most base_<stock>_give of it.  Classic rules
+-- (internal/bases.h): armour min 10, give 5; shells min 0, give 1.  So a
+-- base holding 10-14 armour gives NO armour at all, and one holding 20
+-- gives 10 (20 -> 15 -> 10, then 10 - 5 < 10 stops it).  Usable stock is
+--     give * floor((raw - min) / give)   for raw >= min, else 0
+-- (a full give each refuel; a tank a little short of full takes less, which
+-- only leaves the base more).  Shells under classic rules: usable = raw.
+--
+-- Bug (2026-12-05, debug session 20261205_115959_4_shakedown_bcb, player 1,
+-- brain tick 77439): HELM parked on its own base #15 holding 12-13 armour,
+-- read it as 13 armour to give, gained nothing, and died at 0 armour to a
+-- pill.  28 deaths over two Bob's Country Bunker games.
+--
+-- info.rules has no base_min_* / base_*_give today (braincore.c rule list);
+-- when it does, note_base_give_rules reads them, else the classic numbers.
+-- false = the old rule: every unit the base holds counts (raw stock).
+local BASE_GIVE = { min_arm = 10, give_arm = 5, min_sh = 0, give_sh = 1 }
+M._BASE_GIVE = BASE_GIVE   -- unit tests
+
+function M.note_base_give_rules(info)
+  local r = info and info.rules
+  local function num(v, dflt, lo)
+    if type(v) == "number" and v >= lo then return v end
+    return dflt
+  end
+  BASE_GIVE.min_arm  = num(r and r.base_min_armour,  10, 0)
+  BASE_GIVE.give_arm = num(r and r.base_armour_give,  5, 1)
+  BASE_GIVE.min_sh   = num(r and r.base_min_shells,   0, 0)
+  BASE_GIVE.give_sh  = num(r and r.base_shells_give,  1, 1)
+end
+
+local function usable_stock(raw, min, give)
+  raw = raw or 0
+  if raw - give < min then return 0 end
+  return give * math.floor((raw - min) / give)
+end
+
+-- Raw base armour -> the raw armour the engine will hand out.  Knob off:
+-- the raw number, as before.
+function M.base_usable_armour(raw)
+  if not C.REFUEL_BASE_USABLE_STOCK then return raw or 0 end
+  return usable_stock(raw, BASE_GIVE.min_arm, BASE_GIVE.give_arm)
+end
+
+-- Raw base shells -> the shells the engine will hand out.
+function M.base_usable_shells(raw)
+  if not C.REFUEL_BASE_USABLE_STOCK then return raw or 0 end
+  return usable_stock(raw, BASE_GIVE.min_sh, BASE_GIVE.give_sh)
+end
+
+-- info.base.armour (steps of five) -> usable armour in the same steps.
+-- The steps are turned back to raw as steps * 5, the lowest raw for that
+-- reading; under classic rules (min and give both multiples of five) every
+-- raw with that reading has the same usable stock, so this is exact there.
+function M.base_info_usable_armour_steps(steps)
+  if not C.REFUEL_BASE_USABLE_STOCK then return steps or 0 end
+  return M.base_armour_steps(M.base_usable_armour(M.base_armour_raw_from_info(steps)))
+end
+
+-- Usable armour of a world.bases entry, in steps of five (the unit
+-- REFUEL_MIN_STOCK counts armour in).
+local function obs_usable_arm_steps(b)
+  return M.base_armour_steps(M.base_usable_armour(b.obs_armour))
+end
+
 -- Rule 1.  True when the base is seen holding 0 of everything we need.
 function M.refuel_base_empty(b, need_a, need_s)
   if not b.obs_tick then return false end
-  local has_a = M.base_armour_steps(b.obs_armour) > 0
-  local has_s = (b.obs_shells or 0) > 0
+  local has_a = obs_usable_arm_steps(b) > 0
+  local has_s = M.base_usable_shells(b.obs_shells) > 0
   return not ((need_a and has_a) or (need_s and has_s))
 end
 
@@ -1061,8 +1171,27 @@ function M.refuel_base_low_stock(b, need_a, need_s, now)
   if not (b.obs_tick and now > 0 and (now - b.obs_tick) < C.REFUEL_OBS_STALE) then
     return false
   end
-  if need_a and M.base_armour_steps(b.obs_armour) >= C.REFUEL_MIN_STOCK then return false end
-  if need_s and (b.obs_shells or 0) >= C.REFUEL_MIN_STOCK then return false end
+  if need_a and obs_usable_arm_steps(b) >= C.REFUEL_MIN_STOCK then return false end
+  if need_s and M.base_usable_shells(b.obs_shells) >= C.REFUEL_MIN_STOCK then return false end
+  return true
+end
+
+-- Rule 2b (C.REFUEL_BASE_USABLE_STOCK).  True when we need armour, a fresh
+-- observation shows the base can give none (usable armour 0, see
+-- base_usable_armour), and it cannot give us shells we also need.  Rule 2
+-- passes such a base whenever any one needed stock is high, so a base with
+-- 13 armour and 70 shells won the refuel for a tank short of armour only
+-- and the tank sat on it gaining nothing.  A base we need for shells too
+-- still passes (it is scored on what it can give); one we need only for
+-- shells is never rejected here.  need_a / need_s should be the refuel
+-- reasons (below the armour / shell targets), not "below full".
+function M.refuel_base_no_usable_armour(b, need_a, need_s, now)
+  if not C.REFUEL_BASE_USABLE_STOCK or not need_a then return false end
+  if not (b.obs_tick and now > 0 and (now - b.obs_tick) < C.REFUEL_OBS_STALE) then
+    return false
+  end
+  if M.base_usable_armour(b.obs_armour) > 0 then return false end
+  if need_s and M.base_usable_shells(b.obs_shells) > 0 then return false end
   return true
 end
 
@@ -1086,11 +1215,11 @@ function M.refuel_base_low_mult(b, need_a, need_s, now)
   d.need_arm = need_a and true or false
   d.need_sh  = need_s and true or false
   local mult = 1.0
-  if d.need_arm and M.base_armour_steps(b.obs_armour) < C.REFUEL_MIN_STOCK then
+  if d.need_arm and obs_usable_arm_steps(b) < C.REFUEL_MIN_STOCK then
     d.low_arm = true
     mult = mult * (C.REFUEL_LOW_ARMOUR_MULT or 1.0)
   end
-  if d.need_sh and (b.obs_shells or 0) < C.REFUEL_MIN_STOCK then
+  if d.need_sh and M.base_usable_shells(b.obs_shells) < C.REFUEL_MIN_STOCK then
     d.low_sh = true
     mult = mult * (C.REFUEL_LOW_SHELLS_MULT or 1.0)
   end
@@ -1102,8 +1231,139 @@ end
 function M.refuel_base_verdict(b, need_a, need_s, now)
   if M.refuel_base_empty(b, need_a, need_s) then return "empty" end
   if M.refuel_base_low_stock(b, need_a, need_s, now) then return "low_stock" end
+  if M.refuel_base_no_usable_armour(b, need_a, need_s, now) then return "low_stock" end
   local mult, d = M.refuel_base_low_mult(b, need_a, need_s, now)
   return nil, mult, d
+end
+
+-- =========================================================================
+-- REFUEL PAD PARK (C.REFUEL_PAD_PARK, Andrew 2026-12-05).  Chew Toy 3 bot0
+-- t=5400: bases #11 and #12 sat 8.5 / 8.6 tiles from a neutral pill, so the
+-- pad-reach test called them hit (one corner of each tile was in range) and
+-- the tank drove 28 tiles to base #10.  The engine fires when the euclidean
+-- distance from the PILL tile centre to the TANK world position is <= 8.0
+-- tiles, and the engine refuels anywhere on the base tile, so a tank that
+-- parks in the far part of the tile is not shot at all.
+--
+-- Per live hostile/neutral pill (the refuel_pad_pill_reach filter), with
+-- d = tile-centre distance in tiles:
+--   d >  PILL_FIRE_RANGE + REFUEL_PAD_TANK_OFFSET  -- cannot reach the tile
+--   d <= PILL_FIRE_RANGE - REFUEL_PAD_TANK_OFFSET  -- covers the whole tile
+--   otherwise                                      -- partial
+-- Only a base whose reaching pills are ALL partial gets the detail pass: a
+-- 5x5 grid of park points, REFUEL_PARK_EDGE_MARGIN tiles in from the tile
+-- edges.  A point is safe when every partial pill is more than
+-- PILL_FIRE_RANGE + REFUEL_PARK_MARGIN tiles from it.  The pick is the point
+-- whose NEAREST partial pill is farthest away (first in scan order on a tie).
+--
+-- Returns ONE reused result table (no allocation per call); read it before
+-- the next call.  Fields:
+--   cls     "none" | "partial" | "full"
+--   safe    true when cls == "partial" and a safe point exists
+--   tx, ty  the park point in tiles (absolute, fractional); wx, wy in wu
+--   margin  best point's nearest-pill distance - PILL_FIRE_RANGE (tiles),
+--           for the best point whether or not it is safe (nil if not run)
+--   n, ids[], ds[], pmx[], pmy[]  the partial pills, sorted by id
+--   full_id, full_d  the nearest full-cover pill (cls "full"), else nil
+-- =========================================================================
+local PARK_R = { cls = "none", safe = false, n = 0,
+                 ids = {}, ds = {}, pmx = {}, pmy = {} }
+function M.refuel_pad_park(world, mx, my)
+  local R = PARK_R
+  R.cls, R.safe, R.n = "none", false, 0
+  R.tx, R.ty, R.wx, R.wy, R.margin = nil, nil, nil, nil, nil
+  R.full_id, R.full_d = nil, nil
+  local fire = C.PILL_FIRE_RANGE or 8
+  local off  = C.REFUEL_PAD_TANK_OFFSET or 0.7071
+  local hi, lo = fire + off, fire - off
+  local ids, ds, pmx, pmy = R.ids, R.ds, R.pmx, R.pmy
+  local n = 0
+  local pills = world and world.pills
+  if pills then
+    for id, p in pairs(pills) do
+      if (p.owner == "hostile" or p.owner == "neutral")
+         and (p.health or 0) > 0
+         and not p.in_tank and not p.carrier and not p._synth_carry then
+        local d = M.edist(p.mx, p.my, mx, my)
+        if d <= lo then
+          if R.full_id == nil or d < R.full_d
+             or (d == R.full_d and id < R.full_id) then
+            R.full_id, R.full_d = id, d
+          end
+        elseif d <= hi then
+          -- insertion by id, so logs and sums are the same in every replay
+          n = n + 1
+          local i = n
+          while i > 1 and ids[i - 1] > id do
+            ids[i], ds[i], pmx[i], pmy[i] = ids[i - 1], ds[i - 1], pmx[i - 1], pmy[i - 1]
+            i = i - 1
+          end
+          ids[i], ds[i], pmx[i], pmy[i] = id, d, p.mx, p.my
+        end
+      end
+    end
+  end
+  R.n = n
+  if R.full_id ~= nil then R.cls = "full"; return R end
+  if n == 0 then return R end
+  R.cls = "partial"
+  local e    = C.REFUEL_PARK_EDGE_MARGIN or 0.15
+  local need = fire + (C.REFUEL_PARK_MARGIN or 0.15)
+  local step = (1 - 2 * e) / 4
+  local best_m, bx, by = -math.huge, nil, nil
+  for j = 0, 4 do
+    local py = my + e + step * j
+    for i = 0, 4 do
+      local px = mx + e + step * i
+      local m = math.huge
+      for k = 1, n do
+        local dx, dy = px - (pmx[k] + 0.5), py - (pmy[k] + 0.5)
+        local dd = math.sqrt(dx * dx + dy * dy)
+        if dd < m then m = dd end
+      end
+      if m > best_m then best_m, bx, by = m, px, py end
+    end
+  end
+  R.tx, R.ty, R.margin = bx, by, best_m - fire
+  R.wx = math.floor(bx * 256 + 0.5)
+  R.wy = math.floor(by * 256 + 0.5)
+  R.safe = best_m > need
+  return R
+end
+
+-- Debug text for one refuel_pad_park result (debug logs only).
+function M.refuel_park_desc(R)
+  local parts = {}
+  if R.full_id ~= nil then
+    parts[#parts + 1] = string.format("#%s full %.2f", tostring(R.full_id), R.full_d)
+  end
+  for k = 1, R.n do
+    parts[#parts + 1] = string.format("#%s %.2f", tostring(R.ids[k]), R.ds[k])
+  end
+  local s = R.cls .. "{" .. table.concat(parts, ", ") .. "}"
+  if R.cls == "partial" then
+    if R.safe then
+      s = s .. string.format(" park (%.2f,%.2f) margin %.2f > %.2f",
+        R.tx, R.ty, R.margin, C.REFUEL_PARK_MARGIN or 0.15)
+    else
+      s = s .. string.format(" no safe point (best (%.2f,%.2f) margin %.2f <= %.2f)",
+        R.tx, R.ty, R.margin, C.REFUEL_PARK_MARGIN or 0.15)
+    end
+  end
+  return s
+end
+
+-- Is world point (wx, wy) out of fire range + REFUEL_PARK_MARGIN of every
+-- pill in the flat list pills = { mx1, my1, mx2, my2, ... }?  Steering's
+-- "parked in the safe part of the base" test.
+function M.refuel_park_clear(pills, wx, wy)
+  local need = ((C.PILL_FIRE_RANGE or 8) + (C.REFUEL_PARK_MARGIN or 0.15)) * 256
+  for k = 1, #pills, 2 do
+    local dx = wx - (pills[k] * 256 + 128)
+    local dy = wy - (pills[k + 1] * 256 + 128)
+    if dx * dx + dy * dy <= need * need then return false end
+  end
+  return true
 end
 
 -- Live game rules -> physics constants (see live_physics.lua). Reached

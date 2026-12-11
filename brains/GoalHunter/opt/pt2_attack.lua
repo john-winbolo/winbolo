@@ -92,6 +92,142 @@ local function lgm_ticks(ox, oy, mx, my, bmx, bmy)
   return t
 end
 
+-- ── PT2_LOW_ARMOUR_COVER (Andrew, 2026-12-07) ────────────────────────────
+-- Our armour at or under PT2_LOW_ARMOUR_COVER_ARM (20) and the goal pill at
+-- ATTACK_PILL_UNSAFE_HP_THRESHOLD (13) health or more: each pill of the
+-- take needs PT2_LOW_ARMOUR_COVER_SHOTS (15, three walls) of cover. The
+-- single bar (PPT_COVER_TARGET_SHOTS) and the chain bar
+-- (PT2_CHAIN_BLOCKER_MIN_SHOTS) rise to it in inp (build_inp); the C
+-- copies (gh_pt2_v2.c, gh_pt2_old.c) read the same inp.bar_single and
+-- inp.bar_chain, so they need no change. The bystander bar (bar_other) and
+-- a finish (bar 0 on A) do not change. The rule applies only before the
+-- fight (M.LAC_PRE substates): a replan in aim / charge / finish keeps the
+-- old bars. No plan that reaches the bar: attack.lua drops the take
+-- (M.low_arm_fail) and pool 6 rejects the pill (M.low_arm_pool) until we
+-- refuel or the pill changes, so the bot refuels instead.
+-- Not applied (the same as armour_unsafe_for_pill_take and the pool-6
+-- armour_too_low reject): a blitz of 2+ tanks, CHARGE NOW, a forced
+-- order, a pill suicider, an ammoless helper.
+M.LAC_PRE = { plan_position = true, select_pill = true, gather_trees = true,
+              approach = true, build_walls = true, blitz_wait = true }
+
+-- Does the rule apply to a take of pill now? goal nil or {} (the pt2_dbl
+-- shadow run): only the armour, the pill and the state.
+function M.low_arm_cover(state, goal, info, pill, blitz2)
+  if not C.PT2_LOW_ARMOUR_COVER or not pill then return false end
+  if blitz2 then return false end
+  if (pill.health or 0) < (C.ATTACK_PILL_UNSAFE_HP_THRESHOLD or 13) then return false end
+  if ((info and info.armour) or 0) > (C.PT2_LOW_ARMOUR_COVER_ARM or 20) then return false end
+  if state and (state.is_pill_suicider or state.ammo_deprived) then return false end
+  if info and info.shells == 0 then return false end
+  if goal then
+    if goal._order_forced then return false end
+    if goal._charge_now and C.CHARGE_NOW_IGNORE_SAFETY then return false end
+    if goal.substate ~= nil and not M.LAC_PRE[goal.substate] then return false end
+  end
+  return true
+end
+
+-- Is this take a blitz of 2+ tanks? attack.lua's blitz_2plus (the notion
+-- low_arm_begin gets as blitz2), kept on the goal as _pt2_blitz2 each tick
+-- (update_attack_substate_body). goal._blitz too: a take that fell back to
+-- solo (_blitz_solo, goal._blitz false) is no blitz. goal nil or {} (the
+-- pt2_dbl shadow run): no blitz.
+function M.is_blitz2(goal)
+  return (goal and goal._blitz and goal._pt2_blitz2) and true or false
+end
+
+-- attack.lua plan_position, before each v2 run on the take: the rule for
+-- this plan (with the blitz count only attack.lua knows), and no result yet.
+function M.low_arm_begin(state, goal, info, pill, blitz2)
+  goal._pt2_lac = M.low_arm_cover(state, goal, info, pill, blitz2)
+  goal._pt2_lac_res = nil
+  return goal._pt2_lac
+end
+
+-- build_inp: raise the bars when the rule applies. A goal that went
+-- through low_arm_begin keeps its answer (false: a 2+ tank blitz), asked
+-- again for the armour and substate now.
+function M.low_arm_inp(state, goal, info, inp)
+  if goal and goal._pt2_lac == false then return inp end
+  if not M.low_arm_cover(state, goal, info, inp.A, false) then return inp end
+  local s = C.PT2_LOW_ARMOUR_COVER_SHOTS or 15
+  inp.low_arm_cover = true
+  if (inp.bar_single or 0) < s then inp.bar_single = s end
+  if (inp.bar_chain or 0) < s then inp.bar_chain = s end
+  return inp
+end
+
+-- attack.lua: the take cannot be made at low armour. Stamps the pill for
+-- pool 6 (state._pt2_lac_rej[id]) and returns the clear reason.
+-- why: "no_plan" (v2 found no point that reaches the bar, or no answer),
+-- "trees" (the walls need trees we cannot gather).
+function M.low_arm_fail(state, goal, info, pill, now, why)
+  local arm = (info and info.armour) or 0
+  local hp = (pill and pill.health) or 0
+  local r = goal and goal._pt2_lac_res
+  local id = goal and goal.target_id
+  local trees = (info and info.trees) or 0
+  if id then
+    state._pt2_lac_rej = state._pt2_lac_rej or {}
+    state._pt2_lac_rej[id] = { arm = arm, hp = hp, carried = (info and info.carried_pills) or 0,
+                               trees = trees, tick = now or 0, why = why,
+                               have = r and r.have, need = r and r.need, kills = r and r.kills }
+  end
+  local detail
+  if why == "trees" then
+    detail = string.format("walls need %d trees, have %d, gather failed",
+      goal and goal._trees_for_walls or 0, trees)
+  elseif r and r.need then
+    detail = string.format("best point have=%s need=%s kills=%s", tostring(r.have), tostring(r.need), tostring(r.kills))
+  else
+    detail = r and r.what or "no v2 answer"
+  end
+  local s = string.format("pt2_low_armour_cover: arm=%d (<= %d) vs pillHP=%d (>= %d), no take plan reaches %d blocker shots per pill (%s)",
+    arm, C.PT2_LOW_ARMOUR_COVER_ARM or 20, hp, C.ATTACK_PILL_UNSAFE_HP_THRESHOLD or 13,
+    C.PT2_LOW_ARMOUR_COVER_SHOTS or 15, detail)
+  return s
+end
+
+-- goals.lua pool 6: the stamp of M.low_arm_fail on this pill holds the
+-- reject "pt2_low_armour_cover" until our armour rises (a refuel), the
+-- pill's health changes, our carried pills change, or (a "trees" stamp)
+-- we carry more trees. exempt: an ammoless helper or a pill suicider (the
+-- stamp stays). A forced order on the pill drops the stamp. Returns true
+-- while the pill is rejected.
+function M.low_arm_pool(state, e, info, arm, exempt)
+  local t = state._pt2_lac_rej
+  local r = t and e._id and t[e._id]
+  if r then
+    local o = state._order
+    local forced = o and o.force and o.kind == "attack_pill" and o.tid == e._id
+    if not C.PT2_LOW_ARMOUR_COVER or forced or (arm or 0) > r.arm or (e._hpv or 0) ~= r.hp
+       or ((info and info.carried_pills) or 0) ~= r.carried
+       or (r.why == "trees" and ((info and info.trees) or 0) > r.trees) then
+      t[e._id] = nil
+      r = nil
+    end
+  end
+  if r and not exempt then
+    if e._reject ~= "pt2_low_armour_cover" then
+      e._reject = "pt2_low_armour_cover"
+      e._reject_remaining = 0
+      e.formula = nil  -- re-render with REJECT text
+    end
+    e._lac = r
+    e._armour_at_reject = arm or 0
+    return true
+  end
+  if e._reject == "pt2_low_armour_cover" then
+    e._reject = nil
+    e._reject_remaining = 0
+    e._lac = nil
+    e._armour_at_reject = nil
+    e.formula = nil
+  end
+  return false
+end
+
 local build_inp_body
 function M.build_inp(state, goal, info, world, pill, no_builder, npb, radius, now)
   -- PT2_C_PROF (C.PT2_PROF_LOG, log only): build_inp's time goes into
@@ -156,6 +292,12 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
   inp.armour = info.armour or 0
   -- PT2_MIRROR_SAFE_TIE: the tank's place for S0 (nearer the tank wins)
   inp.tank_wx, inp.tank_wy = info.tankx, info.tanky
+  -- PT2_STANDOFF_FIRST_BLOCKER is for blitz takes only (Andrew 2026-12-08:
+  -- "I had actually meant ONLY for blitz"): a take of 2+ tanks (attack.lua
+  -- blitz_2plus, set on the goal as _pt2_blitz2 each tick). sfb_prep reads
+  -- inp.blitz2. PT2_TIE_TANK_ANGLE applies to every take (Andrew
+  -- 2026-12-08: "bigger radius is not more important than position").
+  inp.blitz2 = M.is_blitz2(goal) or nil
   -- and the point of the last plan: a replan in the same tie keeps it
   local lp = goal and goal._pt2 and goal._pt2.pt
   if lp then inp.prev_px, inp.prev_py = lp.px, lp.py end
@@ -241,15 +383,53 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
       if dij >= 1e29 then dij = cpf.estimate_cost(tmx, tmy, mx, my, boat) end
       return dij + ((s and s._hd_cost) or 0)
     end
+    -- PT2_RANK_DUMP (log only, pt2_rankdump): score_fn's parts for one
+    -- point, read the same way but with no count. green: the nearest scan
+    -- spot is green (nil: no spot); pen: the 10000+ non-green price;
+    -- dij: the Dijkstra cost from the tank to (mx, my) (noA: less A's own
+    -- danger); est: the estimate used when the square is off the map; hd:
+    -- the spot's _hd_cost. dij_at: the plain Dijkstra cost to a square.
+    if _G._rk_dump_on then
+      inp.score_parts = function(deg, mx, my)
+        local s = nil
+        if curA == goalA then
+          s = spot_of[deg]
+          if s == nil then s = nearest_spot(spots, deg) or false; spot_of[deg] = s end
+          s = s or nil
+        end
+        if fin_A ~= curA then fin_A, fin_v = curA, V2.finish_ok(inp, curA) or false end
+        local p = { green = s and (greens[s] and true or false) or nil, fin = fin_v and true or false,
+                    hd = (s and s._hd_cost) or 0 }
+        if s and not greens[s] and not fin_v then p.pen = 10000 + (s._adj_score or 1000) end
+        local dij
+        if fin_v then
+          local cA = th and th.pill_contrib and th.pill_contrib[curA.my * 256 + curA.mx] or nil
+          if cA then dij = cpf.dijkstra_lookup_subtract_by_kind(cpf.KIND_NORMAL, mx, my, boat, cA); p.noA = true end
+        end
+        if not dij then dij = cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, mx, my, boat) end
+        p.dij = dij
+        if dij >= 1e29 then p.est = cpf.estimate_cost(tmx, tmy, mx, my, boat) end
+        return p
+      end
+      inp.dij_at = function(mx, my) return cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, mx, my, boat) end
+      inp._rk_tank = { tmx, tmy, boat }
+    end
   end
   bind(inp)
-  if _G._dg_shadow_on or _G._rs_shadow_on or _G._ow_shadow_on then inp._dg_rebind = bind end
-  -- PT2_RING_SHADOW, PT2_ONE_RING_WALK_SHADOW (log only): the line's tick and player
-  if _G._rs_shadow_on or _G._ow_shadow_on then inp._rs_now, inp._rs_pn = now, info and info.player_number end
+  if _G._dg_shadow_on or _G._rs_shadow_on or _G._ow_shadow_on or _G._rk_dump_on then inp._dg_rebind = bind end
+  -- PT2_RING_SHADOW, PT2_ONE_RING_WALK_SHADOW, PT2_RANK_DUMP (log only): the line's tick and player
+  if _G._rs_shadow_on or _G._ow_shadow_on or _G._rk_dump_on then inp._rs_now, inp._rs_pn = now, info and info.player_number end
   -- PT2_CHAIN_CLAIM: chain pills an ally holds against us (pt2_claim.keep)
   if C.PT2_CHAIN_CLAIM then
     inp.chain_skip = require("pt2_claim").chain_skip(state, inp, now, (info and info.player_number) or -1)
   end
+  -- PT2_DBL_NO_CROSS_INFLUENCE: no chain with a pill across the front
+  -- (enemy influence, none of our pills in fire range of it): a barred
+  -- target gets no chains, a barred other pill joins chain_skip. The real
+  -- take and the double-take shadow run both come through here.
+  if C.PT2_DBL_NO_CROSS_INFLUENCE then require("pt2_dbl").cross_inp(state, world, inp, now) end
+  -- PT2_LOW_ARMOUR_COVER: low armour and a healthy goal pill raise the bars
+  if C.PT2_LOW_ARMOUR_COVER then M.low_arm_inp(state, goal, info, inp) end
   -- PT2_V2_CACHE: the tick (the store's age) and the log head of the check
   if C.PT2_V2_CACHE then
     inp._v2_pc_now = now
@@ -367,6 +547,113 @@ local function cmp_line(now, pill, inp, res, v1, cost_us, drive, do_print)
   return line
 end
 
+-- PT2_EXIST_LANE (log only, with PT2_CMP): for each standing friendly pill
+-- near the target, the best lane whose cover on A's ray comes from that
+-- pill with no blocker built or dropped (judge with no extra squares).
+-- The sweep is the planner's rings at twice the planner's angle step
+-- (every other planner bearing: half the judge calls, peer review PR #664),
+-- every aim the evaluator uses (inp.aim_points, 5 or 9 on v2; 5 on the old
+-- evaluator), over the bearings near the pill's bearing from A, only the
+-- points whose line to A passes near the pill. n_pass counts points (first
+-- passing aim).
+-- score is the score_fn price of the point (>= 10000: the nearest v1 spot
+-- is not green). With no passing lane, each point's first reject reason
+-- and their counts.
+local EXIST_LANE_SPAN_DEG = 30
+local function exist_lane_lines(now, inp, res)
+  local A = inp and inp.A
+  local env = inp and inp.env
+  if not (A and env and env.is_ally and inp.score_fn and V2.judge) then return end
+  local rings = {}
+  if inp.farthest_ring and inp.ring_radii and #inp.ring_radii > 0 then
+    for i, r in ipairs(inp.ring_radii) do rings[i] = r end
+  elseif inp.radius then
+    for i, roff in ipairs(inp.radii_offsets or { 0 }) do rings[i] = inp.radius + roff end
+  end
+  if #rings == 0 then return end
+  local rmax = 0
+  for _, r in ipairs(rings) do if r > rmax then rmax = r end end
+  local step = 2 * (inp.angle_step or 1)
+  -- The evaluator's own aim count: #V2.FIRE_AIMS is 9 on v2 even with
+  -- PT2_AIM_POINTS 5, and judge(aim 6) then indexes a nil aim.
+  local naims = inp.aim_points or 5
+  local pcx, pcy = A.mx + 0.5, A.my + 0.5
+  local b = res and res.best
+  -- the score_fn counts belong to the planner's run (PT2_DRIVE prints them)
+  local pen_n, pen_skip_n, noA_n = inp.pen_n, inp.pen_skip_n, inp.noA_n
+  for _, p in ipairs(inp.pills or {}) do
+    if p ~= A and not p.in_tank and (p.health or 0) > 0 and env.is_ally(p) then
+      local dx, dy = p.mx - A.mx, p.my - A.my
+      local dist = sqrt(dx * dx + dy * dy)
+      if dist <= rmax + 1 then
+        local brg = math.deg(math.atan2(dx, -dy)) % 360
+        local sq = p.mx + p.my * 256
+        local best, n_pass, rej = nil, 0, {}
+        local s0 = floor((brg - EXIST_LANE_SPAN_DEG) / step + 0.5)
+        local s1 = floor((brg + EXIST_LANE_SPAN_DEG) / step + 0.5)
+        for _, R in ipairs(rings) do
+          for s = s0, s1 do
+            local deg = (s * step) % 360
+            local cx = pcx + math.sin(math.rad(deg)) * R
+            local cy = pcy - math.cos(math.rad(deg)) * R
+            local mx, my = floor(cx), floor(cy)
+            -- only points whose line to A passes near the pill: the
+            -- pill's centre within 1 square of the segment, between them
+            local ux, uy = pcx - cx, pcy - cy
+            local qx, qy = p.mx + 0.5 - cx, p.my + 0.5 - cy
+            local t = (qx * ux + qy * uy) / (ux * ux + uy * uy)
+            local ex, ey = qx - t * ux, qy - t * uy
+            local near = t > 0 and t < 1 and ex * ex + ey * ey <= 1
+            if near and inp.in_map(mx, my) and inp.stay_in(mx, my) and inp.standable(mx, my) then
+              local px, py = floor(cx * 256), floor(cy * 256)
+              local first_why = nil
+              -- the score does not depend on the aim: the first aim that
+              -- passes is the point's lane
+              for ai = 1, naims do
+                local why, rec = V2.judge(inp, px, py, nil, ai)
+                local uses = false
+                if why == "-" and rec and rec.rays and rec.ri then
+                  local r = rec.rays[rec.ri[A]]
+                  for k = 1, (r and r.n_block or 0) do
+                    local e = r.block[k]
+                    if e.kind == "ally_pill" and e.sq == sq then uses = true end
+                  end
+                end
+                if uses then
+                  n_pass = n_pass + 1
+                  first_why = nil
+                  local sc = inp.score_fn(deg, mx, my, cx, cy) or 0
+                  if not best or sc < best.score or (sc == best.score and R > best.R) then
+                    best = { deg = deg, R = R, aim = ai, cx = cx, cy = cy, score = sc,
+                             have = rec.have, need = rec.need }
+                  end
+                  break
+                end
+                first_why = first_why or ((why == "-") and "OTHER_COVER" or tostring(why):match("^[^ ]+"))
+              end
+              if first_why then rej[first_why] = (rej[first_why] or 0) + 1 end
+            end
+          end
+        end
+        local id = inp.ids and inp.ids[p]
+        local head = string.format("PT2_EXIST_LANE t=%d A=(%d,%d) pill=#%s (%d,%d) hp=%d brg=%.1f dist=%.2f",
+          now, A.mx, A.my, tostring(id or "?"), p.mx, p.my, p.health or 0, brg, dist)
+        local v2 = b and string.format(" | v2 deg=%.1f R=%.2f score=%.1f", b.deg, b.radius or 0, b.score or 0) or " | v2 -"
+        if best then
+        else
+          local r = {}
+          for k, n in pairs(rej) do r[#r + 1] = { k, n } end
+          table.sort(r, function(x, y) if x[2] ~= y[2] then return x[2] > y[2] end return x[1] < y[1] end)
+          local t = {}
+          for i = 1, math.min(#r, 4) do t[i] = r[i][1] .. ":" .. r[i][2] end
+        end
+      end
+    end
+  end
+  inp.pen_n, inp.pen_skip_n, inp.noA_n = pen_n, pen_skip_n, noA_n
+end
+M._exist_lane_lines = exist_lane_lines
+
 -- Called with v1's sscan; returns the sscan to use. See the file header.
 -- a = { state, goal, info, world, pill, sscan, no_builder, npb, radius, now }
 -- Does v2 run for this take? false: after_scan hands v1's sscan back as is.
@@ -394,6 +681,96 @@ function M.v1_needed(sscan)
   return not (sscan and sscan.pt2)
 end
 
+-- PT2_STANDOFF_FIRST_BLOCKER (Andrew 2026-12-08), blitz takes only: the
+-- take's evaluate picks the standoff with no carried pill (no pill drop in
+-- its plans, no PT2_FAVOR_BLOCKER_PLACE keys); finish() then looks for the
+-- blocker pill at that point and up to 2 degrees each side
+-- (pilltake_v2.sfb). The pill take's two after_scan paths only (not
+-- pt2_dbl, not approach_skip), and only when inp.blitz2 (build_inp: a take
+-- of 2+ tanks). A solo take runs as with the knob off: no sfb_prep, so no
+-- sfb_run, no no_safe fallback and no PT2_SFB lines.
+local function sfb_prep(inp, a)
+  if not inp or not C.PT2_STANDOFF_FIRST_BLOCKER or not inp.blitz2 then return end
+  local ev = inp._pt2_ev
+  if not (ev and ev.sfb) then return end
+  if (inp.num_pill_blockers or 0) <= 0 then return end
+  inp.sfb_npb, inp.sfb_carried = inp.num_pill_blockers, inp.carried_pills or 0
+  inp.num_pill_blockers, inp.carried_pills = 0, 0
+  inp.favor_blocker_place = false
+end
+-- Review round 4 (finding 10), Andrew 2026-12-08 "Yes it should do it
+-- without the blocker": when no point is safe with no carried pill, the
+-- blocker search has nothing to start from (sfb why=no_safe). That means
+-- no blocker search, not no take: the take's evaluate runs again as with
+-- the knob off (the carried pills in, no sfb_prep).
+local function sfb_no_safe(inp, res)
+  if not (inp and inp.sfb_npb) then return false end
+  local b = res and res.best
+  return not (b and b.safe)
+end
+local function sfb_fallback_log(a, inp)
+  if not _G._PRINT2_ENABLED then return end
+end
+-- the search and its PT2_SFB line; src: the first square of the travel
+-- path to the first point (cpf slate trace, log only) and the tank square.
+-- tag (BLITZ_COMMANDER_JOIN_BLOCKER): the line says why=<tag> res=<the
+-- search's why>. Returns the res (or the new one) and the log facts L.
+local function sfb_run(a, inp, res, tag)
+  local ev = inp._pt2_ev
+  local r2, L = ev.sfb(inp, res, a.now)
+  -- Review round 4 (finding 4): the line and its path trace only when
+  -- print2 writes (a path trace per finish() cost CPU for nothing).
+  if _G._PRINT2_ENABLED then
+    local function f2(v) return v and string.format("%.0f", v) or "-" end
+    local src = "-"
+    if L.std_cx then
+      local okp, path = pcall(cpf.dijkstra_trace_path_by_kind, cpf.KIND_NORMAL, math.floor(L.std_cx),
+                              math.floor(L.std_cy), 2048)
+      if okp and type(path) == "table" and path[1] then
+        src = string.format("(%d,%d)->(%d,%d)n=%d", path[1], path[2], path[#path - 1], path[#path], #path / 2)
+      end
+    end
+  end
+  -- Review round 4 (finding 10, log nit): the carried counts back in, so
+  -- the PT2_CMP and PT2_DRIVE lines print what the tank carries (after
+  -- sfb_run nothing reads them but the logs)
+  inp.num_pill_blockers, inp.carried_pills = inp.sfb_npb, inp.sfb_carried
+  -- PT2_SFB_PATH (log only, with PT2_RANK_DUMP on): the Dijkstra path from
+  -- the tank to the standoff square and to the same ring's square at the
+  -- tank's bearing, each square as x,y:cumulative cost:A's danger there
+  -- (threat.pill_contrib[A], the stamp the path's cost carries):tm<the
+-- threat terrain multiplier there>, T when the square counts as in trees.
+  if _G._rk_dump_on and L.std_cx and L.tb then
+    local A = inp.A
+    local acx, acy = A.mx + 0.5, A.my + 0.5
+    local R = math.sqrt((L.std_cx - acx) ^ 2 + (L.std_cy - acy) ^ 2)
+    local th = package.loaded["threat"]
+    local cA = th and th.pill_contrib and th.pill_contrib[A.my * 256 + A.mx] or nil
+    local function dump(tag, deg, cx, cy)
+      local gx, gy = math.floor(cx), math.floor(cy)
+      local okp, path = pcall(cpf.dijkstra_trace_path_by_kind, cpf.KIND_NORMAL, gx, gy, 2048)
+      local parts, dsum = {}, 0
+      if okp and type(path) == "table" then
+        for i = 1, #path - 1, 2 do
+          local x, y = path[i], path[i + 1]
+          local c = cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, x, y, 0)
+          local d = cA and cA[y * 256 + x] or 0
+          dsum = dsum + d
+          local gt = rawget(_G, "gh_threat")
+          local okt, tm, intr = false, nil, nil
+          if gt and gt.terrain_factor_at then okt, tm, intr = pcall(gt.terrain_factor_at, x, y) end
+          parts[#parts + 1] = string.format("%d,%d:%.1f:%.1f:tm%s%s", x, y, c, d,
+            okt and string.format("%.2f", tm) or "-", (okt and intr) and "T" or "")
+        end
+      end
+    end
+    dump("std", L.std_deg, L.std_cx, L.std_cy)
+    local rd = math.rad(L.tb)
+    dump("tankside", L.tb, acx + math.sin(rd) * R, acy - math.cos(rd) * R)
+  end
+  return r2, L
+end
+
 -- The part of after_scan after the evaluate: inp/res from build_inp and
 -- evaluate_group, cost their time in us. The split run (PT2_AFTER_SCAN_SPLIT)
 -- ends here too, so both give the same answer for the same inp and res.
@@ -403,6 +780,7 @@ local function finish(a, inp, res, cost)
   local goal, pill = a.goal, a.pill
   local viz_on = BRAIN_DEBUG_MODE and PV.any_on()
   if not inp or not res then return a.sscan end
+  if inp.sfb_npb then res = sfb_run(a, inp, res) end
   -- PT2_DOUBLE_TAKE_DISCOUNT: pt2_dbl's first shadow run uses this as its cost
   if C.PT2_DOUBLE_TAKE_DISCOUNT and a.state then a.state._pt2_v2_last_us = cost end
   -- before cmp_line: its v1 price adds to the counts
@@ -410,6 +788,7 @@ local function finish(a, inp, res, cost)
   local drive = master and goal._is_ppt and res.best and res.best.safe
   local v1 = (log or viz_on) and v1_view(a.world, a.sscan, a.npb) or nil
   local line = (log or viz_on) and cmp_line(a.now, pill, inp, res, v1, cost, drive, log) or nil
+  if log then exist_lane_lines(a.now, inp, res) end
   -- BrainTest layers: goal._pt2_viz is read only by pt2_viz.draw.
   -- PT2_SPLIT_FULL_VIZ: with time slices, no shadow cells (a ray per
   -- cell) unless asked: the finish must fit in one tick
@@ -418,6 +797,12 @@ local function finish(a, inp, res, cost)
   end
   if not drive then
     if master then goal._pt2 = nil end
+    -- PT2_LOW_ARMOUR_COVER: what v2 found, for attack.lua's reject text
+    if inp.low_arm_cover then
+      local bb = res.best
+      goal._pt2_lac_res = bb and { have = bb.have, need = bb.need, kills = bb.kills }
+        or { what = "no point" }
+    end
     return a.sscan
   end
   local b = res.best
@@ -435,6 +820,13 @@ local function finish(a, inp, res, cost)
   goal._pt2.tick = a.now
   -- PT2_MIRROR_SAFE_TIE: this plan's point, kept by the next replan's tie
   goal._pt2.pt = b and b.px and { px = b.px, py = b.py } or nil
+  -- BLITZ_COMMANDER_JOIN_BLOCKER: what the blocker search needs later (this
+  -- plan's point on its ring), and whether this plan was a 2+ tank take
+  -- (then it had its blocker search already)
+  goal._pt2.sfb_src = b and {
+    radius = a.radius, blitz2 = inp.blitz2 and true or false,
+    best = { safe = b.safe, deg = b.deg, radius = b.radius, cx = b.cx, cy = b.cy,
+             kills = b.kills, chain_mode = b.chain_mode, finish = b.finish } } or nil
   -- id: blocked_line_replan gives a retargeted take back its goal pill
   goal._pt2.goal_target = { mx = pill.mx, my = pill.my, id = goal.target_id }
   if A ~= pill then
@@ -497,6 +889,10 @@ local function finish(a, inp, res, cost)
       for _, w in ipairs(kept) do bg.walls[#bg.walls + 1] = w end
     end
   end
+  -- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): the pick builds nothing, so
+  -- its cover stands now and every plan that builds ranked below it
+  if inp.reuse_blockers and #(b.plan or {}) == 0 and _G._PRINT2_ENABLED then
+  end
   -- hold point: the tank waits here until every planned wall stands
   local h = b.hold
   if h then
@@ -504,6 +900,59 @@ local function finish(a, inp, res, cost)
     goal._pt2.hold = out.hold
   end
   return out
+end
+
+-- ── BLITZ_COMMANDER_JOIN_BLOCKER (Andrew 2026-12-08) ─────────────────────
+-- A blitz commander plans its standoff as a solo take (no 2+ tank take
+-- yet, so no blocker search). When the first soldier joins, the commander
+-- does not plan its standoff again, "but it can nudge the same amount as
+-- soldiers do to get a better blocker if it wants". So: only the blocker
+-- search (pilltake_v2.sfb), at the commander's standoff now and up to 2
+-- degrees each side on the same ring, with its carried pills. attack.lua
+-- (M.blitz_cmdr_join_blocker) owns the gate, the once-only mark and the
+-- moved-spot test.
+-- Returns a job for M.cmdr_join_commit when the search found a blocker
+-- point, else nil and why (the plan stays as it is). One PT2_SFB line
+-- (print2) with why=commander_join res=<the search's why>.
+function M.cmdr_join_search(state, goal, info, world, pill, now)
+  local src = goal and goal._pt2 and goal._pt2.sfb_src
+  if not (src and src.best) then return nil, "no_plan" end
+  if src.blitz2 then return nil, "planned_blitz2" end
+  local b0 = src.best
+  if not (b0.safe and b0.deg and b0.radius) then return nil, "no_safe" end
+  local npb = math.min(info.carried_pills or 0, C.PPT_PILL_BLOCKERS_MAX or 2)
+  if npb <= 0 then return nil, "no_pills" end
+  local no_builder = (info.man_status == C.LGM_DEAD)
+  local a = { state = state, goal = goal, info = info, world = world, pill = pill, sscan = nil,
+              no_builder = no_builder, npb = npb, radius = src.radius, now = now }
+  local t0 = clock_us()
+  local inp = M.build_inp(state, goal, info, world, pill, no_builder, npb, src.radius, now)
+  if not inp then return nil, "no_inp" end
+  sfb_prep(inp, a)
+  if not inp.sfb_npb then return nil, "off" end
+  -- the standoff now: the plan's point on its ring, or (moved since the
+  -- plan) its own bearing and distance round A
+  local best = {}
+  for k, v in pairs(b0) do best[k] = v end
+  local sx, sy = goal.standoff_fx, goal.standoff_fy
+  if sx and sy and (math.abs(sx - (b0.cx or sx)) > 0.01 or math.abs(sy - (b0.cy or sy)) > 0.01) then
+    local dx, dy = sx - (inp.A.mx + 0.5), sy - (inp.A.my + 0.5)
+    local d = sqrt(dx * dx + dy * dy)
+    if d < 0.5 then return nil, "on_pill" end
+    best.deg, best.radius, best.cx, best.cy = math.deg(math.atan2(dx, -dy)) % 360, d, sx, sy
+  end
+  local res = { best = best, A = inp.A, inp = inp }
+  local r2, L = sfb_run(a, inp, res, "commander_join")
+  if r2 == res or not (r2 and r2.best and r2.best.safe) then return nil, (L and L.why) or "none" end
+  -- finish() must not search again
+  inp.sfb_npb = nil
+  return { a = a, inp = inp, res = r2, fin = r2.best, L = L, cost = clock_us() - t0 }
+end
+
+-- The job's plan becomes the take's plan (goal._pt2 and the rest, as a
+-- plan's finish() does). Returns the scan result for goal._shield_scan.
+function M.cmdr_join_commit(job)
+  return finish(job.a, job.inp, job.res, job.cost)
 end
 
 -- ── PT2_START_WHILE_BUILDING (E4): the hold point check ─────────────────
@@ -749,7 +1198,12 @@ function M.builder_trip_hit(goal, world, info, now, walls, ox, oy, x, opts)
       for i = 1, #(extra or {}) do more[#more + 1] = extra[i] end
     end
     -- this pill's reload at tick t (ticks from now)
+    -- opts.iv[pill key] (C.BASE_SHIELD_V2_SCHED, 2026-12-06): the interval
+    -- measured from the pill's last two fires; it overrides the anger model
+    -- (only with the tank not firing at this pill).
+    local miv = opts.iv and not shot_at and opts.iv[g.p.my * 256 + g.p.mx]
     local function iv_at(t)
+      if miv then return miv end
       if eh then return PS.engine_reload(eh, now + t, x, more) end
       local a = a0
       if shot_at and t >= 1 + hit_flight then
@@ -910,6 +1364,7 @@ local function bsafe_log(goal, now, what, hit, act)
   end
   local tag = what .. "|" .. key
   local field = what == "fire" and "_pt2_bsafe_fire"
+    or what == "fs_fire" and "_pt2_bsafe_fs"   -- PT2_FAST_SETUP_BUILDER_SAFE
     or (what:sub(1, 12) == "shield_wall=" and "_pt2_bsafe_shield" or "_pt2_bsafe_bg")
   local was = goal[field]
   if was == tag then return end
@@ -923,8 +1378,9 @@ end
 -- out on a take wall (M.current_trip) and a pill shell kills him on the rest
 -- of his trip with the tank firing at the target pill (builder_trip_hit,
 -- fire = true). The caller stays in its pre-fire substate and asks again
--- next tick.
-function M.builder_fire_hold(state, goal, world, info, now)
+-- next tick. what: the log name ("fire" if nil; fast setup's run fire
+-- passes "fs_fire", PT2_FAST_SETUP_BUILDER_SAFE).
+function M.builder_fire_hold(state, goal, world, info, now, what)
   if not C.PT2_START_BUILDER_SAFE then return false end
   local legs, home = M.current_trip(state, goal, world, info, now)
   local hit
@@ -934,7 +1390,7 @@ function M.builder_fire_hold(state, goal, world, info, now)
       { legs = legs, home = home, fire = true,
         tx = (info.tankx or 0) / 256.0, ty = (info.tanky or 0) / 256.0 })
   end
-  bsafe_log(goal, now, "fire", hit)
+  bsafe_log(goal, now, what or "fire", hit)
   return hit ~= nil
 end
 
@@ -1117,8 +1573,17 @@ function M.after_scan(a)
   local ok, inp, res = pcall(function()
     local i = M.build_inp(a.state, a.goal, a.info, a.world, a.pill, a.no_builder, a.npb, a.radius, a.now)
     if not i then return nil, nil end
+    sfb_prep(i, a)
     if viz_on then i.keep_all = true end
-    return i, V2.evaluate_group(i)
+    local r = V2.evaluate_group(i)
+    if sfb_no_safe(i, r) then
+      sfb_fallback_log(a, i)
+      i = M.build_inp(a.state, a.goal, a.info, a.world, a.pill, a.no_builder, a.npb, a.radius, a.now)
+      if not i then return nil, nil end
+      if viz_on then i.keep_all = true end
+      r = V2.evaluate_group(i)
+    end
+    return i, r
   end)
   if not ok then
     local msg = tostring(inp)
@@ -1426,6 +1891,7 @@ local function run_part(sp, a)
       if i and BRAIN_DEBUG_MODE and PV.any_on() and (C.PT2_SPLIT_FULL_VIZ or not C.PT2_SLICE_BY_TIME) then
         i.keep_all = true
       end
+      if not sp.sfb_off then sfb_prep(i, a) end
       if i then sp.g, sp.snap = V2.group_begin(i), snap_pills(i) end
       sp.inp, sp.a = i or false, a
       return not i
@@ -1494,7 +1960,10 @@ function M.split_step(sp, a, key)
     -- the plan tick: v1 only (with PT2_V2_FIRST, nothing: v1_later, v1's
     -- scan runs only if v2 has no plan of its own)
     goal._pt2_split = { key = key, t0 = now, target_id = goal.target_id, owner = a.pill.owner,
-                        sscan = a.sscan, v1_later = a.v1_later or nil, n = 0, ms = {}, us = 0, kills = {}, n_kill = 0, work = 0 }
+                        sscan = a.sscan, v1_later = a.v1_later or nil, n = 0, ms = {}, us = 0, kills = {}, n_kill = 0, work = 0,
+                        -- finding 10: a run that fell back to the knob-off evaluate
+                        -- stays so over its drops (cleared with a new plan)
+                        sfb_off = (goal._pt2_sfb_off ~= nil and goal._pt2_sfb_off == goal.target_id) or nil }
     return nil, false
   end
   local tries = C.SHIELD_SCAN_BLACKLIST_TRIES or 2
@@ -1597,6 +2066,17 @@ function M.split_step(sp, a, key)
     if not done then return nil, false end
     sp.done = true
   end
+  -- Review round 4 (finding 10): no safe point with no carried pill: the
+  -- run starts again as with the knob off (sfb_no_safe). It goes on from
+  -- part 0 next tick; its time and drop rules are those of any run.
+  if not sp.sfb_off and sfb_no_safe(sp.inp, sp.g and sp.g.res) then
+    sfb_fallback_log(sp.a, sp.inp)
+    if sp.g then V2.group_abort(sp.g) end
+    goal._pt2_sfb_off = goal.target_id
+    sp.sfb_off = true
+    sp.n, sp.done, sp.g, sp.inp, sp.snap, sp.save, sp.work = 0, nil, nil, nil, nil, nil, 0
+    return nil, false
+  end
   -- PT2_SLICE_BY_TIME: finish is a part of its own. It runs only with its
   -- estimate (est_fin_ms, the running mean of its real us) plus
   -- PT2_SLICE_MIN_FREE_MS free to the "split" deadline; else the run
@@ -1646,6 +2126,7 @@ end
 -- attack.lua: the plan is set (goal._shield_scan), the run is over.
 function M.split_done(goal)
   goal._pt2_split = nil
+  goal._pt2_sfb_off = nil
 end
 
 -- ── HOLD chains ──────────────────────────────────────────────────────────

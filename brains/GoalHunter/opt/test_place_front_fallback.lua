@@ -10,6 +10,8 @@
 --   * step 2: band 8 with no tile, and armour <= 15 with 2 pills for 30 s
 --   * the focused spike reserve holds
 --   * the pick = the old full sort pick; the pick cache and its resets
+--   * C.PLACE_FALLBACK_SPACING: friendly pill spacing in the step 1 pick;
+--     panic steps unchanged
 -- No engine: influence is a stub (x < 150 enemy -30, x >= 150 ours +20), so
 -- the front line is the x = 149 / 150 columns.
 --
@@ -52,6 +54,7 @@ local PLACEABLE = function() return true end
 U.is_placeable     = function(x, y, w) return PLACEABLE(x, y) end
 U.los_coverage     = function() return 0 end
 U.ttype            = function() return 4 end
+U.ttype_peek       = function() return 4 end   -- PLACE_SUPPORT_TERMS reads terrain (all road)
 threat.at          = function() return 0 end
 threat.coverage_at = function() return 0 end
 threat.pill_at     = function() return 0 end
@@ -468,7 +471,10 @@ do
   check("  no PLACE_FALLBACK pick / hold log", logged("^PLACE_FALLBACK t=") == nil
         and logged("^PLACE_FALLBACK_HOLD") == nil, logged("PLACE_FALLBACK"))
   C.FOCUS_SPIKE_ALL_AGGRO, C.FOCUS_SPIKE_ADAPTIVE_SPOT, C.FOCUS_SPIKE_RULE, C.FOCUS_SPIKE_ENABLED = k1, k2, k3, k4
-  -- An active attack_pill goal: the eval returns before the scan.
+  -- An active attack_pill goal: the eval returns before the scan
+  -- (C.STRATEGIC_PLACE_DURING_ATTACK_PILL off, the 2.2.1 rule).
+  local sdap = C.STRATEGIC_PLACE_DURING_ATTACK_PILL
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = false
   st = new_state(30000)
   st.goal = { kind = "attack_pill", mx = 140, my = 128 }
   any = false
@@ -477,6 +483,15 @@ do
     if ev(st) then any = true end
   end
   check("active attack_pill: no row (the scan never runs)", not any)
+  -- Knob on (2026-12-05): with pills aboard the scan runs on attack_pill.
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = true
+  floor(LOW_FLOOR)
+  st = new_state(30000)
+  st.goal = { kind = "attack_pill", mx = 140, my = 128 }
+  local r = ev(st)
+  check("STRATEGIC_PLACE_DURING_ATTACK_PILL on: attack_pill offers a row",
+        r ~= nil and r.goal.kind == "place_pill_strategic", r)
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = sdap
 end
 
 -- ── 7b. held time does not count on the front fail clock ────────────────
@@ -486,6 +501,9 @@ end
 print("7b. held time pauses the clock")
 do
   LOG = {}
+  -- The hold below is the attack_pill early return (knob off).
+  local sdap = C.STRATEGIC_PLACE_DURING_ATTACK_PILL
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = false
   floor(HIGH_FLOOR)
   check("gap constant 100", PF.GAP_TICKS == 100, PF.GAP_TICKS)
   local st = new_state(30000)
@@ -511,6 +529,7 @@ do
   check("gap 100: since unchanged", st._pff.since == 40000, st._pff.since)
   st.tick = 40201; ev(st)
   check("gap 101: since moved by 101", st._pff.since == 40101, st._pff.since)
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = sdap
 end
 
 -- ── 7d. an owed spike plan tile hold pauses the clock ───────────────────
@@ -784,6 +803,273 @@ do
   mx = pc()
   check("  picks again at 25 ticks", n_pick == 11 and mx ~= nil, n_pick)
   PF.pick = real_pick
+end
+
+-- ── 10. C.PLACE_FALLBACK_SPACING ─────────────────────────────────────────
+-- Bug fix 2026-12-05 (Andrew): the step 1 pick placed pills right beside our
+-- own pills ((131,131), (136,129): a pack of 6 around (137,129)). Knob on: a
+-- tile >= the scorer's spacing value (Manhattan) from every live friendly /
+-- allied pill wins over every closer tile; none spaced -> the largest
+-- nearest-pill distance wins. Step 2 panic builds do not change.
+print("10. pick: friendly pill spacing")
+do
+  local NOEX = function() return false end
+  local function pk(w, o)
+    o = o or {}
+    local st = new_state(30500)
+    return PF.pick(st, w, info(), TMX, TMY, TMX, TMY, 12, o.band or 2, NOEX, nil, false)
+  end
+  local function xy(x, y) return tostring(x) .. "," .. tostring(y) end
+  check("default PLACE_FALLBACK_SPACING = true", C.PLACE_FALLBACK_SPACING == true)
+  check("PRESETS.keel PLACE_FALLBACK_SPACING = false", C.PRESETS.keel.PLACE_FALLBACK_SPACING == false)
+  check("PRESETS.mast PLACE_FALLBACK_SPACING = false", C.PRESETS.mast.PLACE_FALLBACK_SPACING == false)
+  check("spacing = STRATEGIC_PLACE_PILL_SPACING (5) off turtle", PF.spacing() == 5, PF.spacing())
+
+  -- A friendly pill at (151,128), next to the old pick (150,128). The
+  -- spaced tiles nearest our tank: (150,124) / (150,132) (Manhattan 5),
+  -- tie on tank distance, the lower row wins.
+  local fp = { [1] = { mx = 151, my = 128, owner = "friendly", health = 15 } }
+  local px, py, pd, ptd, nb, nu, sd, sc = pk(world(fp))
+  check("pill next to the nearest tile: spaced tile (150,124) wins", px == 150 and py == 124, xy(px, py))
+  check("  depth 0, own pill distance 5, class 0", pd == 0 and sd == 5 and sc == 0,
+        tostring(pd) .. " " .. tostring(sd) .. " " .. tostring(sc))
+  -- No own pill: the old pick, class 0, distance none.
+  px, py, pd, ptd, nb, nu, sd, sc = pk(world())
+  check("no own pill: old pick (150,128), class 0", px == 150 and py == 128 and sc == 0 and sd == math.huge,
+        xy(px, py))
+  -- An allied pill counts; a dead one, a carried one and a hostile one do not.
+  px, py = pk(world({ [1] = { mx = 151, my = 128, owner = "allied", health = 15 } }))
+  check("allied pill counts: (150,124)", px == 150 and py == 124, xy(px, py))
+  px, py = pk(world({ [1] = { mx = 151, my = 128, owner = "friendly", health = 0 } }))
+  check("dead friendly pill: (150,128)", px == 150 and py == 128, xy(px, py))
+  px, py = pk(world({ [1] = { mx = 151, my = 128, owner = "friendly", health = 15, in_tank = true } }))
+  check("friendly pill in a tank: (150,128)", px == 150 and py == 128, xy(px, py))
+
+  -- No spaced tile: only x 150..151, y 126..130 placeable, own pills at
+  -- (150,125) and (150,131). Best distance: (151,128) at 4 (depth 1) beats
+  -- the old pick (150,128) at 3 (depth 0).
+  PLACEABLE = function(x, y) return x >= 150 and x <= 151 and y >= 126 and y <= 130 end
+  local dense = world({ [1] = { mx = 150, my = 125, owner = "friendly", health = 15 },
+                        [2] = { mx = 150, my = 131, owner = "friendly", health = 15 } })
+  px, py, pd, ptd, nb, nu, sd, sc = pk(dense)
+  check("no spaced tile: largest distance (151,128) wins", px == 151 and py == 128, xy(px, py))
+  check("  depth 1, distance 4, class 1", pd == 1 and sd == 4 and sc == 1,
+        tostring(pd) .. " " .. tostring(sd) .. " " .. tostring(sc))
+  -- Two tiles at the same largest distance: depth first. Pills at
+  -- (150,125) only: (150,130) and (151,129) are both 5 -> spaced; both
+  -- spaced, depth 0 (150,130) wins over depth 1.
+  px, py = pk(world({ [1] = { mx = 150, my = 125, owner = "friendly", health = 15 } }))
+  check("spaced tiles: depth first (150,130)", px == 150 and py == 130, xy(px, py))
+  -- Knob off: the old pick, six return values.
+  C.PLACE_FALLBACK_SPACING = false
+  local r6 = { pk(dense) }
+  check("knob off, dense pills: old pick (150,128)", r6[1] == 150 and r6[2] == 128, xy(r6[1], r6[2]))
+  check("  no spacing return values", r6[7] == nil and r6[8] == nil)
+  PLACEABLE = function() return true end
+  px, py = pk(world(fp))
+  check("knob off, pill next to (150,128): old pick (150,128)", px == 150 and py == 128, xy(px, py))
+  C.PLACE_FALLBACK_SPACING = true
+
+  -- Turtle mode: the scorer's PILL_PLACE_TURTLE_SPACING (2).
+  C.PILL_PLACE_TURTLE = true
+  px, py = pk(world(fp))
+  check("turtle: spacing 2, (150,127) wins", PF.spacing() == 2 and px == 150 and py == 127, xy(px, py))
+  C.PILL_PLACE_TURTLE = false
+
+  -- The step 1 log line: spacing fields appended at the end (knob on only).
+  LOG = {}
+  local r = fallback_at(world(fp))
+  check("full eval: fallback row at (150,124)", r and r.goal.mx == 150 and r.goal.my == 124,
+        r and xy(r.goal.mx, r.goal.my))
+  check("  log ends own_pill_d=5 spacing=5 class=0",
+        logged("^PLACE_FALLBACK t=30500 step=1 band=2 carry=3 front_fail_ticks=500 pick=%(150,124%) why=closest_to_front depth=0 tank_d=7%.2 band_tiles=%d+ unsafe=0 own_pill_d=5 spacing=5 class=0$") ~= nil,
+        LOG[#LOG])
+  LOG = {}
+  r = fallback_at(world())
+  check("  no own pill: own_pill_d=none", logged("own_pill_d=none spacing=5 class=0$") ~= nil, LOG[#LOG])
+  C.PLACE_FALLBACK_SPACING = false
+  LOG = {}
+  r = fallback_at(world(fp))
+  check("knob off: full eval old pick (150,128)", r and r.goal.mx == 150 and r.goal.my == 128,
+        r and xy(r.goal.mx, r.goal.my))
+  check("  knob off log: no spacing fields",
+        logged("^PLACE_FALLBACK t=30500 step=1 .*unsafe=0$") ~= nil and logged("own_pill_d") == nil, LOG[#LOG])
+  C.PLACE_FALLBACK_SPACING = true
+
+  -- The cache: first pick is the full pick (spacing applied); a new own
+  -- pill beside a cached spaced tile makes it pick again.
+  local real_pick, n_pick = PF.pick, 0
+  PF.pick = function(...) n_pick = n_pick + 1; return real_pick(...) end
+  local st = new_state(30000)
+  st._pff = { carry = 3 }
+  local w = world({ [1] = { mx = 151, my = 128, owner = "friendly", health = 15 } })
+  local function pc()
+    return PF.pick_cached(st, w, info(), TMX, TMY, TMX, TMY, 12, 2, NOEX, nil, false)
+  end
+  local cx, cy, _, _, _, _, csd, csc = pc()
+  check("cache: first call is the spaced pick (150,124)", n_pick == 1 and cx == 150 and cy == 124,
+        xy(cx, cy))
+  st.tick = 30010
+  cx, cy, _, _, _, _, csd, csc = pc()
+  check("  reused, spacing values kept", n_pick == 1 and cx == 150 and cy == 124 and csd == 5 and csc == 0,
+        n_pick .. " " .. tostring(csd))
+  w.pills[2] = { mx = 150, my = 123, owner = "friendly", health = 15 }
+  st.tick = 30020
+  cx, cy = pc()
+  check("  own pill placed beside the cached tile: picks again, new tile spaced",
+        n_pick == 2 and not (cx == 150 and cy == 124), n_pick .. " " .. xy(cx, cy))
+  PF.pick = real_pick
+
+  -- Random inputs: the running best 8 (with the spacing key) = a full sort
+  -- on (class, -distance for class 1, depth, tank distance, row, column);
+  -- knob off with own pills = knob on with those pills removed.
+  local function ref_pick(state, wd, inf, tmx, tmy, sq_r, band)
+    local pills, own = {}, {}
+    for _, p in pairs(wd.pills or {}) do
+      if not p.in_tank and (p.health or 0) > 0 and p.mx then
+        if p.owner == "hostile" or p.owner == "neutral" then pills[#pills + 1] = p
+        elseif p.owner == "friendly" or p.owner == "allied" then own[#own + 1] = p end
+      end
+    end
+    local gap = PF.spacing()
+    local cands = {}
+    for dy = -sq_r, sq_r do
+      for dx = -sq_r, sq_r do
+        local cx2, cy2 = U.mclamp(tmx + dx), U.mclamp(tmy + dy)
+        if U.is_placeable(cx2, cy2, wd) then
+          local d = PF.depth(cx2, cy2, band)
+          if d and not PF.unsafe(cx2, cy2, state.perc.enemy_tanks, pills) then
+            local pd2 = math.huge
+            for _, p in ipairs(own) do pd2 = math.min(pd2, U.mdist(cx2, cy2, p.mx, p.my)) end
+            local c, k = 0, 0
+            if pd2 < gap then c, k = 1, -pd2 end
+            local ex, ey = cx2 - tmx, cy2 - tmy
+            cands[#cands + 1] = { cx2, cy2, d, ex * ex + ey * ey, c, k }
+          end
+        end
+      end
+    end
+    table.sort(cands, function(a, b)
+      if a[5] ~= b[5] then return a[5] < b[5] end
+      if a[6] ~= b[6] then return a[6] < b[6] end
+      if a[3] ~= b[3] then return a[3] < b[3] end
+      if a[4] ~= b[4] then return a[4] < b[4] end
+      if a[2] ~= b[2] then return a[2] < b[2] end
+      return a[1] < b[1]
+    end)
+    for i = 1, math.min(#cands, 8) do
+      local c = cands[i]
+      if builder.place_tile_valid(inf, wd, c[1], c[2]) then return c[1], c[2], c[3] end
+    end
+    return nil
+  end
+  local old_inf, old_valid = cpf.influence_at, builder.place_tile_valid
+  math.randomseed(4242)
+  local runs, same, same_off, class1, picked = 500, 0, 0, 0, 0
+  local first_diff
+  for run = 1, runs do
+    local fx = {}
+    for y = 100, 160 do fx[y] = 146 + math.random(0, 6) end
+    cpf.influence_at = function(x, y) return (x < (fx[y] or 150)) and -30 or 20 end
+    local hole, bad = {}, {}
+    for _ = 1, math.random(0, 120) do hole[math.random(138, 170) * 256 + math.random(110, 146)] = true end
+    local pbad = math.random() * 0.9
+    for x = 130, 175 do
+      for y = 100, 160 do
+        if math.random() < pbad then bad[x * 256 + y] = true end
+      end
+    end
+    PLACEABLE = function(x, y) return not hole[x * 256 + y] end
+    builder.place_tile_valid = function(_, _, x, y) return not bad[x * 256 + y] end
+    local st2 = new_state(30000)
+    for _ = 1, math.random(0, 2) do
+      st2.perc.enemy_tanks[#st2.perc.enemy_tanks + 1] = { mx = math.random(140, 168), my = math.random(112, 144) }
+    end
+    local pl, plh = {}, {}
+    for i = 1, math.random(0, 2) do
+      pl[i] = { mx = math.random(132, 146), my = math.random(112, 144), owner = "hostile", health = 10 }
+      plh[i] = pl[i]
+    end
+    local tx, ty = math.random(150, 162), math.random(118, 138)
+    -- Own pills: none, a few, or a dense pack round the tank (class 1 runs).
+    local np = ({ 0, 4, 12, 40, 90 })[math.random(1, 5)]
+    for _ = 1, np do
+      pl[#pl + 1] = { mx = tx + math.random(-12, 12), my = ty + math.random(-12, 12),
+                      owner = (math.random() < 0.3) and "allied" or "friendly", health = 10 }
+    end
+    local wd = world(pl)
+    local band = 2 * math.random(1, 4)
+    local sr = math.random(10, 13)
+    local a = { PF.pick(st2, wd, info(), tx, ty, tx, ty, sr, band, NOEX, nil, false) }
+    local b = { ref_pick(st2, wd, info(), tx, ty, sr, band) }
+    if a[1] == b[1] and a[2] == b[2] and a[3] == b[3] then same = same + 1
+    elseif not first_diff then
+      first_diff = string.format("run %d new (%s,%s d%s) ref (%s,%s d%s)", run,
+        tostring(a[1]), tostring(a[2]), tostring(a[3]), tostring(b[1]), tostring(b[2]), tostring(b[3]))
+    end
+    if a[1] then picked = picked + 1 end
+    if a[8] == 1 then class1 = class1 + 1 end
+    C.PLACE_FALLBACK_SPACING = false
+    local o = { PF.pick(st2, wd, info(), tx, ty, tx, ty, sr, band, NOEX, nil, false) }
+    C.PLACE_FALLBACK_SPACING = true
+    local n = { PF.pick(st2, world(plh), info(), tx, ty, tx, ty, sr, band, NOEX, nil, false) }
+    local ok = true
+    for i = 1, 6 do if o[i] ~= n[i] then ok = false end end
+    if o[7] ~= nil then ok = false end
+    if ok then same_off = same_off + 1 end
+  end
+  check(string.format("random inputs: spaced pick = full sort with spacing key (%d runs)", runs),
+        same == runs, first_diff or (same .. "/" .. runs))
+  check("  some runs picked a tile, some a class 1 tile", picked > runs / 2 and class1 > 0,
+        picked .. " " .. class1)
+  check("random inputs: knob off ignores own pills (the old pick)", same_off == runs, same_off)
+  cpf.influence_at, builder.place_tile_valid = old_inf, old_valid
+  PLACEABLE = function() return true end
+end
+
+-- ── 10b. step 2 panic builds are unchanged by PLACE_FALLBACK_SPACING ─────
+-- Andrew 2026-12-05: panic builds are exempt. An own pill right beside the
+-- guard spot (160,131): the band-8 panic and the low-armour panic give the
+-- same rows and the same step 2 log lines, knob on and off.
+print("10b. panic steps unchanged by the spacing knob")
+do
+  local fw = function()
+    return world({ [1] = { mx = 160, my = 132, owner = "friendly", health = 15 } })
+  end
+  local function run_panics(on)
+    C.PLACE_FALLBACK_SPACING = on
+    local out = {}
+    LOG = {}
+    floor(HIGH_FLOOR)
+    PLACEABLE = function(x) return x >= 159 end
+    local st = new_state(30000)
+    ev(st, fw())
+    local r = run_to(st, fw(), 31250)
+    out[#out + 1] = r and string.format("%d,%d,%s,%s", r.goal.mx, r.goal.my, tostring(r.cost),
+                                      tostring(r.goal._place_fallback_panic)) or "nil"
+    PLACEABLE = function() return true end
+    local LA = { armour = 15, carry = 2 }
+    st = new_state(30000)
+    ev(st, fw(), LA)
+    local first
+    while st.tick < 31600 do
+      st.tick = st.tick + 50
+      local rr = ev(st, fw(), LA)
+      if rr and rr.goal._place_fallback_panic then
+        first = string.format("%d@%d,%d,%s", st.tick, rr.goal.mx, rr.goal.my, tostring(rr.cost)); break
+      end
+    end
+    out[#out + 1] = first or "nil"
+    for _, s in ipairs(LOG) do
+      if s:find("step=2") or s:find("LOW_ARMOUR_WAIT") then out[#out + 1] = s end
+    end
+    C.PLACE_FALLBACK_SPACING = true
+    return table.concat(out, "\n")
+  end
+  local on, off = run_panics(true), run_panics(false)
+  check("band-8 panic row at the guard spot (160,131), cost 1", on:find("^160,131,1,true\n") ~= nil, on)
+  check("low-armour panic at t=31500 at the guard spot", on:find("\n31500@160,131,1\n") ~= nil, on)
+  check("panic rows and step 2 log lines: knob on = knob off", on == off, on .. "\n--\n" .. off)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

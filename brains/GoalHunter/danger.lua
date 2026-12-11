@@ -1074,6 +1074,7 @@ function EW.begin(world, info, dest_mx, dest_my, N, job)
   EW.home_x, EW.home_y = home_x, home_y
   EW.dmx, EW.dmy, EW.nw, EW.dwell, EW.refuel = dest_mx, dest_my, nw, dwell, refuel
   EW.made, EW.ret_n, EW.home_k, EW.how = false, 0, nil, nil
+  EW.trk_n, EW.trk = nil, nil
   EW.after_tt, EW.after_pill, EW.legacy = nil, false, false
   EW.dest_speed = refuel
   local kind = job and JOB_KIND[job]
@@ -1139,7 +1140,10 @@ function EW.man_at(t)
   if not EW.made and nw >= 1 and t > nw + dwell then
     EW.made = true
     local info = EW.info
-    local hn, trk = M.our_track(EW.world, info)
+    -- The pill shot prediction sets its own track (EW.trk_n / EW.trk): the
+    -- long one, or a steer candidate's. Else the 64-tick nav track.
+    local hn, trk = EW.trk_n, EW.trk
+    if not hn then hn, trk = M.our_track(EW.world, info) end
     EW.how = (hn > 0) and "track" or "still"
     -- The last tick a test asks about is N + 1 (an end of life).
     EW.ret_n, EW.home_k = walk_home(WALK[nw * 2 - 1], WALK[nw * 2], nw + dwell,
@@ -1349,19 +1353,32 @@ function M.reset_track()
   track_memo.tick, track_memo.chain, track_memo.n = nil, false, 0
 end
 
--- M.our_track(world, info) -> n, TRACK
-function M.our_track(world, info)
-  local st = track_state
-  if not st then return 0, TRACK end
-  local now = st.tick or 0
-  local chain = st.pf and st.pf.path_chain
-  local m = track_memo
-  if m.tick == now and m.chain == chain then return m.n, TRACK end
-  m.tick, m.chain, m.n = now, chain, 0
+-- The long track (M.our_track_long): the whole builder trip, for the pill
+-- shot prediction only. Its own table and memo, so M.our_track and its
+-- users see the same 64 ticks as before.
+local TRACK_LONG = {}
+-- The C sim keeps WSIM_TRACK_LONG_MAX ticks (src/bolo/internal/
+-- brain_worldsim.h): the longest trip seen (274) plus the lag shift.
+local TRACK_LONG_MAX = 288
+local long_memo = { tick = nil, chain = false, n = 0, ticks = 0, dmg = 0 }
+
+-- Tests: make M.our_track (and M.our_track_long) give `n` points `pts`
+-- (x1, y1, x2, y2, ...) on state st's tick (st.pf.path_chain must be a
+-- table).
+function M._test_track(st, n, pts)
+  track_state = st
+  for i = 1, 2 * n do TRACK[i] = pts[i]; TRACK_LONG[i] = pts[i] end
+  track_memo.tick, track_memo.chain, track_memo.n = st.tick, st.pf.path_chain, n
+  long_memo.tick, long_memo.chain, long_memo.n = st.tick, st.pf.path_chain, n
+  long_memo.ticks = TRACK_LONG_MAX
+end
+
+-- The sim's path from the nav chain, snapped to the tank (see above): at
+-- most max_wp waypoints. nil when there is no usable chain.
+local function track_path(world, info, chain, max_wp)
   local nwp = chain and math.floor(#chain / 2) or 0
-  if nwp < 1 then return 0, TRACK end
-  if type(rawget(_G, "wsim_our_track")) ~= "function" then return 0, TRACK end
-  if not (world and world.pills) then return 0, TRACK end
+  if nwp < 1 then return nil end
+  if not (world and world.pills) then return nil end
   local tmx = bit.rshift(info.tankx, 8)
   local tmy = bit.rshift(info.tanky, 8)
   local best_i, best_d = nil, math.huge
@@ -1372,14 +1389,30 @@ function M.our_track(world, info)
     if d < best_d then best_d, best_i = d, i end
   end
   local snap = C.BUILDER_POOL_RETURN_PREDICT_ROUTE_SNAP or 2
-  if best_d > snap * snap then return 0, TRACK end
+  if best_d > snap * snap then return nil end
   local first = (best_d == 0) and best_i + 1 or best_i
-  if first > nwp then return 0, TRACK end
+  if first > nwp then return nil end
   local path = {}
-  for i = first, math.min(nwp, first + TRACK_MAX_WP - 1) do
+  for i = first, math.min(nwp, first + max_wp - 1) do
     path[#path + 1] = chain[2 * i - 1]
     path[#path + 1] = chain[2 * i]
   end
+  return path
+end
+
+-- M.our_track(world, info) -> n, TRACK
+function M.our_track(world, info)
+  local st = track_state
+  if not st then return 0, TRACK end
+  local now = st.tick or 0
+  local chain = st.pf and st.pf.path_chain
+  local m = track_memo
+  if m.tick == now and m.chain == chain then return m.n, TRACK end
+  m.tick, m.chain, m.n = now, chain, 0
+  if not (chain and math.floor(#chain / 2) >= 1) then return 0, TRACK end
+  if type(rawget(_G, "wsim_our_track")) ~= "function" then return 0, TRACK end
+  local path = track_path(world, info, chain, TRACK_MAX_WP)
+  if not path then return 0, TRACK end
   wsim.snapshot(world, info, path, nil)
   -- Real speed: a still or slow tank covers far less ground than terrain
   -- speed from tick 1. The snapshot's clear turned it off; turn it off
@@ -1390,6 +1423,59 @@ function M.our_track(world, info)
   local n = wsim.our_track(TRACK_TICKS, TRACK)
   m.n = n or 0
   return m.n, TRACK
+end
+
+-- M.our_track_long(world, info, ticks) -> n, TRACK_LONG: as M.our_track,
+-- over `ticks` ticks (at most TRACK_LONG_MAX): the whole builder trip, for
+-- the pill shot prediction (C.BUILDER_HOLD_UNDER_PILL_FIRE). The sim gets
+-- the whole chain (at most WSIM_MAX_PATH, 256 waypoints, brain_worldsim.h),
+-- not TRACK_MAX_WP: a long trip can drive past 4 squares. One run per tick
+-- and chain; a later call that wants more ticks runs again.
+function M.our_track_long(world, info, ticks)
+  local st = track_state
+  if not st then return 0, TRACK_LONG end
+  if ticks > TRACK_LONG_MAX then ticks = TRACK_LONG_MAX end
+  local now = st.tick or 0
+  local chain = st.pf and st.pf.path_chain
+  local m = long_memo
+  if m.tick == now and m.chain == chain and m.ticks >= ticks then return m.n, TRACK_LONG end
+  m.tick, m.chain, m.n, m.ticks, m.dmg = now, chain, 0, ticks, 0
+  if not (chain and math.floor(#chain / 2) >= 1) then return 0, TRACK_LONG end
+  if type(rawget(_G, "wsim_our_track_long")) ~= "function" then return 0, TRACK_LONG end
+  local path = track_path(world, info, chain, 256)
+  if not path then return 0, TRACK_LONG end
+  wsim.snapshot(world, info, path, nil)
+  wsim.set_real_speed(true, info)
+  local r = wsim.run(ticks)
+  wsim.set_real_speed(false)
+  local n = wsim.our_track_long(ticks, TRACK_LONG)
+  m.n = n or 0
+  m.dmg = (type(r) == "table" and r.damage) or 0
+  return m.n, TRACK_LONG
+end
+
+-- The tank armour the last M.our_track_long run lost to pill fire (the
+-- c-sim's damage model): the planned path's cost for the steer choice.
+function M.our_track_long_damage() return long_memo.dmg or 0 end
+
+-- M.cand_track(world, info, cand, ticks) -> n, trk, damage: the c-sim run
+-- of our tank (real speed and turn: it starts on its heading and speed)
+-- along steer candidate cand.path (x1, y1, ... squares) for `ticks` ticks;
+-- after it, or when it arrives, the tank stands.
+-- The track is kept on the candidate (cand.trk); damage is the armour the
+-- run lost to pill fire.
+function M.cand_track(world, info, cand, ticks)
+  if ticks > TRACK_LONG_MAX then ticks = TRACK_LONG_MAX end
+  cand.trk = cand.trk or {}
+  if type(rawget(_G, "wsim_our_track_long")) ~= "function" then return 0, cand.trk, 0 end
+  wsim.snapshot(world, info, cand.path, nil)
+  wsim.set_real_speed(true, info)
+  wsim.set_real_turn(true, info)   -- the tank turns from its heading
+  local r = wsim.run(ticks)
+  wsim.set_real_turn(false)
+  wsim.set_real_speed(false)
+  local n = wsim.our_track_long(ticks, cand.trk) or 0
+  return n, cand.trk, (type(r) == "table" and r.damage) or 0
 end
 
 -- Does shell `ob`'s straight path over `moves` ticks come within `near` WU
@@ -1406,6 +1492,195 @@ local function shell_path_near(ob, px, py, moves, near)
   end
   local ex, ey = dx - vx * u, dy - vy * u
   return ex * ex + ey * ey <= near * near
+end
+
+-- -------------------------------------------------------------------------
+-- One shell's flight to its end, and the builder test at that end
+-- (lgm_certain_death, M.pill_shot_predict).
+--
+-- cx: the check (world, info, N, KILL2, TANK_HIT2, man_at, nw, dwell,
+-- home_x, home_y, ew, trk_n, nt, rewind_max, dest_mx, dest_my; lag: the
+-- ticks his errand starts after errand tick 0 (M.pill_shot_predict's lag);
+-- quiet: no LGM_HULL_TRACK line; miss: nil, or a table that keeps the
+-- nearest blast that did not catch him). ob: a shell (x, y, angle, life,
+-- owner, idnum) as it stands on errand tick `off` (0 = now). hp: nil = the
+-- float step of its angle (a shell in the air: the snapshot's 8-bit angle);
+-- else { xs, ys, ax, ay }, the engine's 1/256 steps (utilCalcDistanceHP)
+-- and accumulators (shellAdvance1Tick, shells.c). Returns the hit, or nil.
+-- -------------------------------------------------------------------------
+local CD_CX = {}
+
+local function fly_shell(cx, ob, off, hp)
+  local world, info, N = cx.world, cx.info, cx.N
+  local man_at, nw, dwell = cx.man_at, cx.nw, cx.dwell
+  local home_x, home_y = cx.home_x, cx.home_y
+  local ew, trk_n, nt, lag = cx.ew, cx.trk_n, cx.nt, cx.lag or 0
+  local TRACK = cx.trk or TRACK
+  local KILL2, TANK_HIT2 = cx.KILL2, cx.TANK_HIT2
+  local life = ob.life
+  local known_life = type(life) == "number" and life >= 0
+  local moves = (known_life and life <= N) and life or N
+  -- A pill's shell: r = 0 only. A tank's shell: every r = 1 .. r_hi.
+  local r_lo, r_hi = 0, 0
+  if (ob.owner or 255) ~= 255 then r_lo, r_hi = 1, cx.rewind_max end
+  local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
+  local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
+  local sx, sy = ob.x + 0.0, ob.y + 0.0
+  local xs, ys, ax, ay
+  if hp then xs, ys, ax, ay = hp[1], hp[2], hp[3], hp[4] end
+  local src = shell_src(ob)
+  local ended = false
+  -- The builder test for a blast at (ex, ey) on flight tick t (errand tick
+  -- off + t): a kill when any rewind r_lo .. r_hi kills him. lx, ly are his
+  -- place at that r. His own errand clock runs `lag` ticks behind.
+  local function test(t, ex, ey, how)
+    local e = off + t
+    cx.end_x, cx.end_y, cx.end_t = ex, ey, e
+    for r = r_lo, r_hi do
+      local lx, ly = man_at(nw, dwell, e - r - lag, home_x, home_y)
+      if lx and blast_catches(world, lx, ly, ex, ey, KILL2,
+                              how == "pill" or how == "wall"
+                              or how == "terrain",
+                              ew and EW.dest_solid(e - lag, ex, ey)) then
+        local h = { t = e, sx = ex, sy = ey, lx = lx, ly = ly, src = src,
+                 how = how, solid = (how == "wall" or how == "pill"
+                                     or how == "base" or how == "terrain"),
+                 walk_n = nw, home = ew and EW.how or nil,
+                 job = ew and EW.job or nil,
+                 rewind = (r_lo == r_hi) and tostring(r)
+                          or string.format("%d of %d..%d", r, r_lo, r_hi) }
+        if trk_n > 0 and not cx.quiet then
+          -- Our predicted hull point at the end tick, for the log.
+          local k = (e <= trk_n) and e or trk_n
+          h.tracked, h.shell_id = true, ob.idnum
+          h.hull_x, h.hull_y = TRACK[2 * k - 1], TRACK[2 * k]
+          print2(string.format(
+            "LGM_HULL_TRACK t=%s dest=(%d,%d) shell=#%s end=+%dt %s at (%.0f,%.0f) hull=(%d,%d) builder=(%.0f,%.0f) track=%dt",
+            tostring(track_memo.tick), cx.dest_mx, cx.dest_my, tostring(ob.idnum),
+            e, tostring(how), ex, ey, h.hull_x, h.hull_y, lx, ly, trk_n))
+        end
+        return h
+      end
+      local m = cx.miss
+      if lx and m then
+        local dx, dy = lx - ex, ly - ey
+        local d = math.sqrt(dx * dx + dy * dy)
+        if not m.d or d < m.d then
+          m.d, m.e, m.ob, m.off, m.how = d, e, ob, off, how
+        end
+      end
+    end
+    return nil
+  end
+  for t = 1, moves do
+    if xs then
+      -- shellAdvance1Tick: whole world units out of the 1/256 accumulators.
+      ax, ay = ax + xs, ay + ys
+      local mx_, my_ = math.floor(ax / 256), math.floor(ay / 256)
+      ax, ay = ax - mx_ * 256, ay - my_ * 256
+      sx, sy = sx + mx_, sy + my_
+    else
+      sx = sx + vx
+      sy = sy + vy
+    end
+    if sx < 0x100 or sx > 0xFEFF or sy < 0x100 or sy > 0xFEFF then
+      cx.end_x, cx.end_y, cx.end_t = sx, sy, off + t
+      ended = true
+      break
+    end
+    local smx = bit.rshift(math.floor(sx), 8)
+    local smy = bit.rshift(math.floor(sy), 8)
+    local cx_, cy_ = smx * 256 + 128, smy * 256 + 128
+    local e = off + t
+    local hit, how = false, nil
+    -- (1) a live pill on the square.
+    local lst = world and world.pill_at and world.pill_at[smy * 256 + smx]
+    if lst then
+      for i = 1, #lst do
+        local p = lst[i].pill
+        if p and (p.health or 0) > 0 and not p.in_tank then
+          hit, how = true, "pill"
+          break
+        end
+      end
+    end
+    -- With the engine walk: the pill his job puts down or repairs.
+    if not hit and ew and EW.dest_pill(e - lag, smx, smy) then
+      hit, how = true, "pill"
+    end
+    if hit then
+      local h = test(t, cx_, cy_, how)
+      if h then return h end
+      ended = true
+      break
+    end
+    -- (2) any tank but the shooter's. Our tank (i == 0) stands at its
+    -- track point for errand tick e when there is a track.
+    for i = 0, nt - 1 do
+      if TANKS[i * 3 + 3] ~= ob.owner then
+        local tx, ty = TANKS[i * 3 + 1], TANKS[i * 3 + 2]
+        if i == 0 and trk_n > 0 then
+          local k = (e <= trk_n) and e or trk_n
+          tx, ty = TRACK[2 * k - 1], TRACK[2 * k]
+        end
+        local hx = sx - tx
+        local hy = sy - ty
+        if hx * hx + hy * hy < TANK_HIT2 then
+          hit = true
+          how = (i == 0) and "tank" or ("tank_p" .. tostring(TANKS[i * 3 + 3]))
+          break
+        end
+      end
+    end
+    if hit then
+      local h = test(t, sx, sy, how)
+      if h then return h end
+      ended = true
+      break
+    end
+    -- (3) a base that stops it; (4) a wall, or with
+    -- C.BLAST_TERRAIN_SQUARE_HIT a forest or a boat (not on a base
+    -- square).
+    local on_base = world and world.base_at and world.base_at[smy * 256 + smx]
+    if on_base and base_stops_for_sure(world, info, ob, smx, smy) then
+      local h = test(t, cx_, cy_, "base")
+      if h then return h end
+      ended = true
+      break
+    end
+    if not on_base then
+      local tt = U.ttype(smx, smy)
+      -- With the engine walk: the target square as his job leaves it
+      -- (EW.dest_tt; a farmed forest is grass, and a shell flies over).
+      if ew then tt = EW.dest_tt(e - lag, smx, smy, tt) end
+      if tt == C.T_BUILDING or tt == C.T_HALFBUILD then
+        local h = test(t, cx_, cy_, "wall")
+        if h then return h end
+        ended = true
+        break
+      end
+      if (tt == C.T_FOREST or tt == C.T_BOAT) and C.BLAST_TERRAIN_SQUARE_HIT then
+        local h = test(t, cx_, cy_, "terrain")
+        if h then return h end
+        ended = true
+        break
+      end
+    end
+  end
+  -- (5) end of life, one tick after the last move, where it stands.
+  -- With the engine walk, also on the tick of the last move: the
+  -- server's builder check for an end of life (log_BuilderCheck,
+  -- helm100c_g016 frames 893 and 3330) tested him where the brain saw
+  -- him on that tick.
+  if not ended and known_life and life <= N then
+    if ew then
+      local h = test(life, sx, sy, "expiry")
+      if h then return h end
+    end
+    local h = test(life + 1, sx, sy, "expiry")
+    if h then return h end
+  end
+  return nil
 end
 
 -- job (C.BUILDER_CERTAIN_DEATH_ENGINE_WALK): the job he goes to do, a
@@ -1477,148 +1752,15 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my, job)
     end
   end
 
+  local cx = CD_CX
+  cx.world, cx.info, cx.N, cx.KILL2, cx.TANK_HIT2 = world, info, N, KILL2, TANK_HIT2
+  cx.man_at, cx.nw, cx.dwell, cx.home_x, cx.home_y = man_at, nw, dwell, home_x, home_y
+  cx.ew, cx.trk_n, cx.nt, cx.rewind_max = ew, trk_n, nt, rewind_max
+  cx.dest_mx, cx.dest_my, cx.lag, cx.quiet, cx.miss = dest_mx, dest_my, 0, false, nil
   for _, ob in ipairs(objs) do
     if ob.type == OBJECT_SHOT then
-      local life = ob.life
-      local known_life = type(life) == "number" and life >= 0
-      local moves = (known_life and life <= N) and life or N
-      -- A pill's shell: r = 0 only. A tank's shell: every r = 1 .. r_hi.
-      local r_lo, r_hi = 0, 0
-      if (ob.owner or 255) ~= 255 then r_lo, r_hi = 1, rewind_max end
-      local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
-      local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
-      local sx, sy = ob.x + 0.0, ob.y + 0.0
-      local src = shell_src(ob)
-      local ended = false
-      -- The builder test for a blast at (ex, ey) on tick t: a kill when any
-      -- rewind r_lo .. r_hi kills him. lx, ly are his place at that r.
-      local function test(t, ex, ey, how)
-        for r = r_lo, r_hi do
-          local lx, ly = man_at(nw, dwell, t - r, home_x, home_y)
-          if lx and blast_catches(world, lx, ly, ex, ey, KILL2,
-                                  how == "pill" or how == "wall"
-                                  or how == "terrain",
-                                  ew and EW.dest_solid(t, ex, ey)) then
-            local h = { t = t, sx = ex, sy = ey, lx = lx, ly = ly, src = src,
-                     how = how, solid = (how == "wall" or how == "pill"
-                                         or how == "base" or how == "terrain"),
-                     walk_n = nw, home = ew and EW.how or nil,
-                     job = ew and EW.job or nil,
-                     rewind = (r_lo == r_hi) and tostring(r)
-                              or string.format("%d of %d..%d", r, r_lo, r_hi) }
-            if trk_n > 0 then
-              -- Our predicted hull point at the end tick, for the log.
-              local k = (t <= trk_n) and t or trk_n
-              h.tracked, h.shell_id = true, ob.idnum
-              h.hull_x, h.hull_y = TRACK[2 * k - 1], TRACK[2 * k]
-              print2(string.format(
-                "LGM_HULL_TRACK t=%s dest=(%d,%d) shell=#%s end=+%dt %s at (%.0f,%.0f) hull=(%d,%d) builder=(%.0f,%.0f) track=%dt",
-                tostring(track_memo.tick), dest_mx, dest_my, tostring(ob.idnum),
-                t, tostring(how), ex, ey, h.hull_x, h.hull_y, lx, ly, trk_n))
-            end
-            return h
-          end
-        end
-        return nil
-      end
-      for t = 1, moves do
-        sx = sx + vx
-        sy = sy + vy
-        if sx < 0x100 or sx > 0xFEFF or sy < 0x100 or sy > 0xFEFF then
-          ended = true
-          break
-        end
-        local smx = bit.rshift(math.floor(sx), 8)
-        local smy = bit.rshift(math.floor(sy), 8)
-        local cx, cy = smx * 256 + 128, smy * 256 + 128
-        local hit, how = false, nil
-        -- (1) a live pill on the square.
-        local lst = world and world.pill_at and world.pill_at[smy * 256 + smx]
-        if lst then
-          for i = 1, #lst do
-            local p = lst[i].pill
-            if p and (p.health or 0) > 0 and not p.in_tank then
-              hit, how = true, "pill"
-              break
-            end
-          end
-        end
-        -- With the engine walk: the pill his job puts down or repairs.
-        if not hit and ew and EW.dest_pill(t, smx, smy) then
-          hit, how = true, "pill"
-        end
-        if hit then
-          local h = test(t, cx, cy, how)
-          if h then return h end
-          ended = true
-          break
-        end
-        -- (2) any tank but the shooter's. Our tank (i == 0) stands at its
-        -- track point for tick t when there is a track.
-        for i = 0, nt - 1 do
-          if TANKS[i * 3 + 3] ~= ob.owner then
-            local tx, ty = TANKS[i * 3 + 1], TANKS[i * 3 + 2]
-            if i == 0 and trk_n > 0 then
-              local k = (t <= trk_n) and t or trk_n
-              tx, ty = TRACK[2 * k - 1], TRACK[2 * k]
-            end
-            local hx = sx - tx
-            local hy = sy - ty
-            if hx * hx + hy * hy < TANK_HIT2 then
-              hit = true
-              how = (i == 0) and "tank" or ("tank_p" .. tostring(TANKS[i * 3 + 3]))
-              break
-            end
-          end
-        end
-        if hit then
-          local h = test(t, sx, sy, how)
-          if h then return h end
-          ended = true
-          break
-        end
-        -- (3) a base that stops it; (4) a wall, or with
-        -- C.BLAST_TERRAIN_SQUARE_HIT a forest or a boat (not on a base
-        -- square).
-        local on_base = world and world.base_at and world.base_at[smy * 256 + smx]
-        if on_base and base_stops_for_sure(world, info, ob, smx, smy) then
-          local h = test(t, cx, cy, "base")
-          if h then return h end
-          ended = true
-          break
-        end
-        if not on_base then
-          local tt = U.ttype(smx, smy)
-          -- With the engine walk: the target square as his job leaves it
-          -- (EW.dest_tt; a farmed forest is grass, and a shell flies over).
-          if ew then tt = EW.dest_tt(t, smx, smy, tt) end
-          if tt == C.T_BUILDING or tt == C.T_HALFBUILD then
-            local h = test(t, cx, cy, "wall")
-            if h then return h end
-            ended = true
-            break
-          end
-          if (tt == C.T_FOREST or tt == C.T_BOAT) and C.BLAST_TERRAIN_SQUARE_HIT then
-            local h = test(t, cx, cy, "terrain")
-            if h then return h end
-            ended = true
-            break
-          end
-        end
-      end
-      -- (5) end of life, one tick after the last move, where it stands.
-      -- With the engine walk, also on the tick of the last move: the
-      -- server's builder check for an end of life (log_BuilderCheck,
-      -- helm100c_g016 frames 893 and 3330) tested him where the brain saw
-      -- him on that tick.
-      if not ended and known_life and life <= N then
-        if ew then
-          local h = test(life, sx, sy, "expiry")
-          if h then return h end
-        end
-        local h = test(life + 1, sx, sy, "expiry")
-        if h then return h end
-      end
+      local h = fly_shell(cx, ob, 0, nil)
+      if h then return h end
     end
   end
   return nil
@@ -1634,6 +1776,652 @@ function M.log_certain_death(now, site, mx, my, hit)
     tostring(hit.how), tostring(hit.rewind),
     hit.home and (" walk_home=" .. hit.home) or "",
     hit.job and (" job=" .. hit.job) or ""))
+end
+
+-- -------------------------------------------------------------------------
+-- C.BUILDER_HOLD_UNDER_PILL_FIRE (Andrew 2026-12-10, proposal P1, second
+-- form): refuse a send only when a pill shot is predicted to kill the
+-- builder on his trip. M.pill_shot_predict(state, world, info, now,
+-- dest_mx, dest_my, job) -> res or nil (nil: no prediction possible).
+--
+-- THE TRIP is lgm_certain_death's engine errand (EW.begin / EW.man_at):
+-- the walk out (capped at BUILDER_POOL_LGM_STUCK_TICKS steps), the stand
+-- (rules.lgm_build_ticks), the job's change to the target square, and the
+-- engine's walk home to where the tank will be (up to
+-- BUILDER_POOL_LGM_STUCK_TICKS steps). The trip ends on his home tick.
+--
+-- OUR TANK over the trip: M.our_track (the c-sim along the nav path) when
+-- it has one, then still at its last point; else still where it is now
+-- (speed 0). Its speed byte on errand tick e is the world units it moved
+-- per tick over ticks e - 2 .. e, rounded (tankGetSpeed is
+-- (BYTE)tank->speed, tank.c:952; checked on the off run's recording: every
+-- pill shell's bearing within 0.6 brad), and its direction is that move's
+-- bearing (utilCalcAngle).
+--
+-- EACH NON-FRIENDLY LIVE PILL on the ground (what our player sees: its
+-- square, owner, health, and the shells in view) fires as pillsUpdate does
+-- (pillbox.c:740-842), one engine tick at a time:
+--   * reload counts up to the pill's speed (its fire interval); with the
+--     tank in range (utilIsItemInRange, euclidean <= rules.pill_range
+--     2048 from the square's middle, util.c:295-323) a pill that has the
+--     tank in sight (justSeen) fires and reloads from 0; one that has not
+--     sets justSeen and reloads from 0 (no shot); out of range clears
+--     justSeen.
+--   * its speed: the spacing of its shells in view (each one traced back
+--     to its square, aged by quick_repair.shell_lead), else
+--     quick_repair.pill_next_fire's reload (the engine's halving ladder at
+--     its anger). Its phase: pill_next_fire (its youngest shell, or the
+--     tick we heard it fire). The calm speed rise (speed + 1 every
+--     rules.pill_cooldown_ticks, pillbox.c:745-753) is left out: it can
+--     only make the pill fire less, so leaving it out refuses more.
+--   * aim (pillsTargetTank, pillbox.c:1289): speed 0 aims at the tank;
+--     else pillsTargetTankMove (pillbox.c:1355-1449), ported in pill_aim.
+--   * the shell (shellsAddItem, shells.c:232): start_add (5) steps out,
+--     one 1/256 step move on the fire tick, life
+--     shellLifeTicks(pill_fire_length 8.375, shell_life 8, start_add 5) =
+--     63 (shells.c:139), so 62 left after that move.
+-- Each predicted shell then flies through fly_shell, the certain-death
+-- check's own end tests and builder test (lgmBlastCatches). The shells in
+-- the air fly there too.
+--
+-- LAG (info.ping_ms, the round trip; braincore.c:1011): the engine's split
+-- (botLagSplitFrames, bot_manager.c:1104) is total = (ping + 10) / 20
+-- engine ticks, down = total / 2 (the view's age), up = the rest (the
+-- command's trip). Everything is predicted from what the brain sees, so
+-- his errand starts `total` ticks after errand tick 0 (cx.lag). The pill's
+-- phase is known only to within the view's age: each predicted fire tick f
+-- is also tried at f - down .. f + down. ping_ms 0 (a local bot): no shift.
+--
+-- res: { hit = the first kill (fly_shell's h, with .pill, .f), miss = the
+-- nearest blast that missed, shots = the predicted shells (debug), n =
+-- predicted shells, lag, jit, trip = his home tick }.
+-- -------------------------------------------------------------------------
+
+-- pillbox.h:130 MAX_AIM_ITERATE (rules.pill_aim_iterations; the brain is
+-- not sent it).
+local PILL_AIM_ITERATE = 200
+-- tank.h:174 TANK_SUBTRACT.
+local TANK_SUBTRACT = 128
+
+-- util.c utilGet16Dir: the 16-direction bearing for the aim's tank step
+-- (each covers up to base + BRADIAN_ADD8 8).
+local function get16dir(a)
+  local d = 0
+  while d < 256 do
+    if a <= d + 8 then return d % 256 end
+    d = d + 16
+  end
+  return 0
+end
+
+-- util.c utilCalcDistanceHP: the 1/256 step.
+local function eng_step_hp(a, speed)
+  a = a - 64
+  if a < 0 then a = a + 256.0 end
+  local r = (((360.0 / 256.0) * a) / 360.0) * (2.0 * 3.14159)
+  return eng_round(speed * math.cos(r) * 256.0), eng_round(speed * math.sin(r) * 256.0)
+end
+
+-- mapGetSpeed(...) > 0 for the aim's tank step (bolo_map.c:727): a live
+-- pill and a building are 0; on a boat every other square moves.
+local function aim_square_moves(world, mx, my, onboat)
+  local lst = world and world.pill_at and world.pill_at[my * 256 + mx]
+  if lst then
+    for i = 1, #lst do
+      local p = lst[i].pill
+      if p and not p.in_tank then
+        return (p.health or 0) <= 0
+      end
+    end
+  end
+  if world and world.base_at and world.base_at[my * 256 + mx] then return true end
+  if onboat then return true end
+  local tt = U.ttype(mx, my)
+  return not (tt == C.T_BUILDING or tt == C.T_HALFBUILD)
+end
+
+-- pillsTargetTank with pill_aim_mac 0 and pill_massage_range <= 0 (the
+-- default rules): the bearing a pill at (px, py) fires at for a tank at
+-- (tx, ty) with travel angle ang and speed byte spd.
+local function pill_aim(world, px, py, tx, ty, ang, spd, onboat, ss, sa, rad)
+  if spd == 0 then return eng_angle(px, py, tx, ty) end
+  local tax, tay = eng_step(get16dir(ang), spd)
+  local est = eng_angle(px, py, tx, ty)
+  local ret = est
+  local ax_, ay_ = eng_step(est, ss)
+  local shx, shy = px + ax_, py + ay_
+  local count = 1
+  while count < PILL_AIM_ITERATE do
+    local dx, dy = tx - shx, ty - shy
+    if math.abs(dx) < rad and math.abs(dy) < rad and dx * dx + dy * dy < rad * rad then
+      return est
+    end
+    count = count + 1
+    local nx = tx + tax + ((tax >= 0) and TANK_SUBTRACT or -TANK_SUBTRACT)
+    local ny = ty + tay + ((tay >= 0) and TANK_SUBTRACT or -TANK_SUBTRACT)
+    local nbmx, nbmy = bit.rshift(nx, 8), bit.rshift(ny, 8)
+    local bmx, bmy = bit.rshift(tx, 8), bit.rshift(ty, 8)
+    if aim_square_moves(world, bmx, nbmy, onboat) then ty = ty + tay end
+    if aim_square_moves(world, nbmx, bmy, onboat) then tx = tx + tax end
+    est = eng_angle(px, py, tx, ty)
+    ax_, ay_ = eng_step(est, ss)
+    shx, shy = px + (count + sa) * ax_, py + (count + sa) * ay_
+    ret = est
+  end
+  return ret
+end
+M._pill_aim = pill_aim
+
+-- Our tank on errand tick e: x, y, travel angle, speed byte.
+-- trk: the track table (default TRACK, the 64-tick one).
+local function tank_at(info, trk_n, e, trk)
+  if trk_n <= 0 or e < 1 then return info.tankx, info.tanky, 0, 0 end
+  local TRACK = trk or TRACK
+  local k = (e <= trk_n) and e or trk_n
+  local x, y = TRACK[2 * k - 1], TRACK[2 * k]
+  if e > trk_n then return x, y, 0, 0 end
+  -- Over the last two ticks (from tick 0 on ticks 1 and 2): the track's
+  -- integer steps alternate.
+  local px, py, span = info.tankx, info.tanky, k
+  if k > 2 then px, py, span = TRACK[2 * k - 5], TRACK[2 * k - 4], 2 end
+  local dx, dy = x - px, y - py
+  local spd = math.floor(math.sqrt(dx * dx + dy * dy) / span + 0.5)
+  if spd == 0 then return x, y, 0, 0 end
+  return x, y, eng_angle(px, py, x, y), spd
+end
+M._tank_at = tank_at
+
+-- C.BUILDER_HOLD_UNDER_PILL_FIRE: each hostile pill's shots as we see
+-- them, once a tick (init.lua, after M.update). A pill's shell is first in
+-- view QR.shell_lead steps out (shell_start_add plus its fire-tick move),
+-- so a shell of ours to see that near its pill was fired this tick. The
+-- gap between two such shots is the pill's reload then (pillsUpdate:
+-- reload counts up to speed, then it fires). p._pf_last: the last shot
+-- seen; p._pf_gap: the gap before it. A shot that hit something before we
+-- saw it makes one gap twice as long; the next shot puts it right. A gap
+-- over pill_attack_ticks (the slowest a pill reloads) is a pill with no
+-- target for a while, not its reload: the old gap stays.
+function M.note_pill_fire(world, info, now)
+  if not (world and world.pills and info and info.objects) then return end
+  local QR = require("quick_repair")
+  local x = require("live_physics").context(info, M._LPX) or {}
+  M._LPX = x
+  local slow = x.pill_attack_ticks or 100
+  local lead = QR.shell_lead(info)
+  local near = (lead + 0.5) * C.SHELL_SPEED
+  for _, ob in ipairs(info.objects) do
+    if ob.type == OBJECT_SHOT and (ob.owner or 255) == 255 and (ob.info or 0) ~= 0 then
+      for _, p in pairs(world.pills) do
+        if (p.health or 0) > 0 and not p.in_tank and p.mx and p._pf_last ~= now then
+          local ddx, ddy = ob.x - (p.mx * 256 + 128), ob.y - (p.my * 256 + 128)
+          if ddx * ddx + ddy * ddy <= near * near then
+            local k = math.floor(math.sqrt(ddx * ddx + ddy * ddy) / C.SHELL_SPEED + 0.5)
+            local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
+            local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
+            if k <= lead and QR.ticks_to_tile(ob.x + 0.0, ob.y + 0.0, -vx, -vy, p.mx, p.my, lead + 1) then
+              if p._pf_last and now > p._pf_last and now - p._pf_last <= slow then
+                p._pf_gap = now - p._pf_last
+              end
+              p._pf_last = now
+              break
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+-- The fire ticks (errand ticks 1 .. h_end) of pill p, as pillsUpdate.
+local FIRE = {}
+local function pill_fire_ticks(p, info, now, x, h_end, trk_n, range2, trk)
+  local QR = require("quick_repair")
+  local _, reload, last = QR.pill_next_fire(p, info, now, x)
+  local pcx, pcy = p.mx * 256 + 128, p.my * 256 + 128
+  -- The spacing of its shells in view.
+  local lead = QR.shell_lead(info)
+  local seen, ns = {}, 0
+  for _, ob in ipairs(info.objects or {}) do
+    if ob.type == OBJECT_SHOT and (ob.owner or 255) == 255 and (ob.info or 0) ~= 0 then
+      local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
+      local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
+      if QR.ticks_to_tile(ob.x + 0.0, ob.y + 0.0, -vx, -vy, p.mx, p.my,
+                          C.LGM_SHELL_PREDICT_TICKS or 63) then
+        local ddx, ddy = ob.x - pcx, ob.y - pcy
+        local k = math.floor(math.sqrt(ddx * ddx + ddy * ddy) / C.SHELL_SPEED + 0.5)
+        ns = ns + 1
+        seen[ns] = now - math.max(0, k - lead)
+      end
+    end
+  end
+  local R = reload
+  if ns >= 2 then
+    table.sort(seen)
+    local best
+    for i = 2, ns do
+      local d = seen[i] - seen[i - 1]
+      if d > 0 and (not best or d < best) then best = d end
+    end
+    if best then R = best end
+  end
+  -- The gap between its last two shots we saw (M.note_pill_fire).
+  if p._pf_gap and (not R or p._pf_gap < R) then R = p._pf_gap end
+  if not R or R < 1 then R = 1 end
+  if p._pf_last and p._pf_last <= now and (not last or p._pf_last > last) then last = p._pf_last end
+  local nxt = now + 1
+  if last and last + R > nxt then nxt = last + R end
+  local function in_range(e)
+    local tx, ty = tank_at(info, trk_n, e, trk)
+    local dx, dy = tx - pcx, ty - pcy
+    return dx * dx + dy * dy <= range2
+  end
+  local n = 0
+  local js, r
+  if in_range(0) then
+    js = true
+    r = R - (nxt - now)
+    if r < 0 then r = 0 end
+  else
+    js, r = false, R
+  end
+  for e = 1, h_end do
+    if r < R then r = r + 1 end
+    if r >= R then
+      if in_range(e) then
+        if js then n = n + 1; FIRE[n] = e end
+        js, r = true, 0
+      else
+        js = false
+      end
+    end
+  end
+  return n, R
+end
+
+local PRED_CX = {}
+local PRED_MISS = {}
+
+-- cand (C.BUILDER_SEND_STEER_PATHS): nil = our tank on its nav path (the
+-- long c-sim track, M.our_track_long); else a steer candidate (see
+-- M.pill_shot_steer): the tank drives cand.path for cand.ticks ticks
+-- (M.cand_track), starting `lag` ticks late (the command delay), and
+-- stands after that. res.tank_dmg: the armour that c-sim run lost.
+local LAGTRK = {}
+function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, cand)
+  if type(cpf_lgm_walk_path_wu) ~= "function" then return nil end
+  if not (info and info.tankx and world) then return nil end
+  local cus = rawget(_G, "clock_us")
+  local t0 = cus and cus() or nil
+  local LP = require("live_physics")
+  local x = LP.context(info, M._LPX) or {}
+  M._LPX = x
+  local rules = info.rules or {}
+  local ss = (type(rules.shell_speed) == "number" and rules.shell_speed > 0) and rules.shell_speed or 32
+  local sa = (type(rules.shell_start_add) == "number" and rules.shell_start_add >= 0) and rules.shell_start_add or 5
+  local rad = (type(rules.tank_hit_radius) == "number" and rules.tank_hit_radius > 0) and rules.tank_hit_radius or 112
+  local slife = (type(rules.shell_life) == "number" and rules.shell_life > 0) and rules.shell_life or 8
+  local flen = (type(rules.pill_fire_length) == "number" and rules.pill_fire_length > 0) and rules.pill_fire_length or 8.375
+  -- shells.c:139 shellLifeTicks, less the move on its fire tick.
+  local life0 = 1 + math.floor(slife * flen) - sa - 1
+  local range = x.pill_range or 2048
+  local range2 = range * range
+
+  -- The lag (see the header).
+  local ping = tonumber(info.ping_ms) or 0
+  if ping < 0 then ping = 0 end
+  local total = math.floor((ping + 10) / 20)
+  local down = math.floor(total / 2)
+
+  -- The trip.
+  local STUCK = C.BUILDER_POOL_LGM_STUCK_TICKS or 150
+  local nw, home_x, home_y, dwell = EW.begin(world, info, dest_mx, dest_my, STUCK, job)
+  EW.N = nw + dwell + STUCK
+  -- Our tank over the whole trip window (and the lag after it).
+  local need = EW.N + 1 + total
+  local trk_n, trk = M.our_track_long(world, info, need)
+  local tdmg = long_memo.dmg or 0
+  if cand then
+    local cn, ctrk, cdmg = M.cand_track(world, info, cand, math.min(need, cand.ticks))
+    tdmg, cand.n = cdmg, cn
+    if total > 0 then
+      -- The command delay: the nav path for `total` ticks, then the
+      -- candidate's moves from where that leaves the tank.
+      local lx, ly = info.tankx, info.tanky
+      for t = 1, total do
+        if trk_n > 0 then
+          local k = (t <= trk_n) and t or trk_n
+          lx, ly = trk[2 * k - 1], trk[2 * k]
+        end
+        LAGTRK[2 * t - 1], LAGTRK[2 * t] = lx, ly
+      end
+      local ox, oy = lx - info.tankx, ly - info.tanky
+      for t = 1, cn do
+        LAGTRK[2 * (total + t) - 1] = ctrk[2 * t - 1] + ox
+        LAGTRK[2 * (total + t)] = ctrk[2 * t] + oy
+      end
+      trk_n, trk = total + cn, LAGTRK
+    else
+      trk_n, trk = cn, ctrk
+    end
+  end
+  EW.trk_n, EW.trk = trk_n, trk
+  local trip
+  if nw < 1 then
+    trip = dwell
+  else
+    EW.man_at(nw + dwell + 1)
+    trip = nw + dwell + (EW.home_k or (EW.ret_n + 1))
+  end
+  local function man_at(_, _, t)
+    if t > trip then return nil end
+    return EW.man_at(t)
+  end
+
+  local nt = 1
+  TANKS[1], TANKS[2], TANKS[3] = info.tankx, info.tanky, info.player_number
+  for _, ob in ipairs(info.objects or {}) do
+    if ob.type == OBJECT_TANK and ob.x and ob.y then
+      TANKS[nt * 3 + 1], TANKS[nt * 3 + 2], TANKS[nt * 3 + 3] = ob.x, ob.y, ob.idnum
+      nt = nt + 1
+    end
+  end
+  local cx = PRED_CX
+  local KILL = C.LGM_SHELL_KILL_RADIUS_WU or 128
+  cx.world, cx.info, cx.N = world, info, C.LGM_SHELL_PREDICT_TICKS or 63
+  cx.KILL2, cx.TANK_HIT2 = KILL * KILL, (C.TANK_HIT_RADIUS_WU or 112) ^ 2
+  cx.man_at, cx.nw, cx.dwell, cx.home_x, cx.home_y = man_at, nw, dwell, home_x, home_y
+  cx.ew, cx.trk_n, cx.nt, cx.trk = true, trk_n, nt, trk
+  cx.rewind_max = math.max(1, math.floor(C.BUILDER_CERTAIN_DEATH_REWIND_MAX or 1))
+  cx.dest_mx, cx.dest_my, cx.lag, cx.quiet = dest_mx, dest_my, total, true
+  local miss = PRED_MISS
+  miss.d, miss.e, miss.ob, miss.off, miss.how = nil, nil, nil, nil, nil
+  cx.miss = miss
+  local dbg = BRAIN_DEBUG_MODE and {} or nil
+  local res = { lag = total, jit = down, trip = trip, n = 0, shots = dbg,
+                tank_dmg = tdmg, trk_n = trk_n }
+
+  -- The shells in the air.
+  for _, ob in ipairs(info.objects or {}) do
+    if ob.type == OBJECT_SHOT then
+      local h = fly_shell(cx, ob, 0, nil)
+      if dbg then
+        dbg[#dbg + 1] = { x0 = ob.x, y0 = ob.y, x1 = cx.end_x, y1 = cx.end_y,
+                          f = 0, e = cx.end_t, hit = h and true or false }
+      end
+      if h then
+        h.pill, h.f = shell_src(ob), nil
+        res.hit = h
+        break
+      end
+    end
+  end
+
+  -- The pills' coming shots.
+  local h_end = trip + total
+  if not res.hit then
+    local ids = {}
+    for id, p in pairs(world.pills or {}) do
+      if (p.health or 0) > 0 and not p.in_tank and not p.carrier
+         and p.owner ~= "friendly" and p.owner ~= "allied" then
+        ids[#ids + 1] = id
+      end
+    end
+    table.sort(ids, function(a, b) return tostring(a) < tostring(b) end)
+    local tried = {}
+    for _, id in ipairs(ids) do
+      local p = world.pills[id]
+      local nf = pill_fire_ticks(p, info, now, x, h_end, trk_n, range2, trk)
+      local pcx, pcy = p.mx * 256 + 128, p.my * 256 + 128
+      for k in pairs(tried) do tried[k] = nil end
+      for i = 1, nf do
+        for j = -down, down do
+          local f = FIRE[i] + j
+          if f >= 1 and f <= h_end and not tried[f] then
+            tried[f] = true
+            local tx, ty, tang, tspd = tank_at(info, trk_n, f, trk)
+            local a = pill_aim(world, pcx, pcy, tx, ty, tang, tspd,
+                               info.inboat and true or false, ss, sa, rad)
+            local xa, ya = eng_step(a, ss)
+            local xs, ys = eng_step_hp(a, ss)
+            local ox, oy = pcx + sa * xa, pcy + sa * ya
+            -- The move on its fire tick.
+            local mvx, mvy = math.floor(xs / 256), math.floor(ys / 256)
+            local hp = { xs, ys, xs - mvx * 256, ys - mvy * 256 }
+            local ob = { x = ox + mvx, y = oy + mvy, angle = a, life = life0,
+                         owner = 255, idnum = id }
+            res.n = res.n + 1
+            local h = fly_shell(cx, ob, f, hp)
+            if dbg then
+              dbg[#dbg + 1] = { x0 = ob.x, y0 = ob.y, x1 = cx.end_x, y1 = cx.end_y,
+                                f = f, e = cx.end_t, hit = h and true or false, pill = id }
+            end
+            if h then
+              h.pill, h.f = id, f
+              res.hit = h
+              break
+            end
+          end
+        end
+        if res.hit then break end
+      end
+      if res.hit then break end
+    end
+  end
+  if miss.d then
+    res.miss = { d = miss.d, e = miss.e, f = miss.off,
+                 pill = miss.ob and (miss.off and miss.off > 0 and miss.ob.idnum
+                                     or shell_src(miss.ob)) }
+  end
+  cx.miss = nil
+  if t0 then res.us = cus() - t0 end
+  return res
+end
+
+-- -------------------------------------------------------------------------
+-- Steer the tank so the send can go (C.BUILDER_SEND_STEER_PATHS,
+-- C.BUILDER_SEND_STEER_SECONDS; Andrew 2026-12-10)
+-- -------------------------------------------------------------------------
+-- When the prediction says a pill shot kills the builder with our tank on
+-- its nav path, try N other tank paths over the steer window: the tank
+-- drives straight away from the pill, then at 90 degrees to that line
+-- (left, right), then 45 and 135 degrees, then straight at it: each new
+-- one is as far as it can be from the ones before. Each path runs to the
+-- last square the tank can drive on that line within the window at its
+-- square's terrain speed (cworldsim DEFAULT_TERRAIN_SPEED; building, half
+-- building, deep sea and a pill square stop it). Each candidate is the
+-- same simulation: the c-sim drives our tank (real speed) along it, and
+-- the prediction flies every pill shot at the tank on THAT track (seen
+-- reload, engine aim, engine shell moves, kill radius, lag window) against
+-- his trip, whose walk home follows that track. The pick: the candidate
+-- with no predicted hit and the least tank damage in its c-sim run (the
+-- first one on a tie). None: refused.
+local STEER_OFF = { 0, 64, -64, 32, -32, 96, -96, 128 }
+-- Brain ticks a second: the game runs 100 ticks a second and the brain
+-- thinks on every second one.
+local BRAIN_TICKS_PER_SEC = 50
+local STOP_TT = nil
+
+local function steer_candidates(world, info, pill, ticks, n)
+  local out = {}
+  if not pill then return out end
+  local ws = require("cworldsim").DEFAULTS.terrain_speed
+  if not STOP_TT then
+    STOP_TT = { [C.T_BUILDING] = true, [C.T_HALFBUILD] = true, [C.T_DEEPSEA] = true }
+  end
+  local tx, ty = info.tankx, info.tanky
+  local tmx, tmy = bit.rshift(tx, 8), bit.rshift(ty, 8)
+  local spd = ws[U.ttype(tmx, tmy)] or 12
+  local reach = ticks * spd
+  local a0 = eng_angle(pill.mx * 256 + 128, pill.my * 256 + 128, tx, ty)
+  for i = 1, math.min(n, #STEER_OFF) do
+    local a = (a0 + STEER_OFF[i]) % 256
+    -- util.c utilCalcDistance's direction (eng_step) as a unit vector.
+    local r = ((a - 64) % 256) * (2.0 * 3.14159) / 256.0
+    local sx, sy = math.cos(r), math.sin(r)
+    local path, lmx, lmy = {}, tmx, tmy
+    local d = 128
+    while d <= reach do
+      local mx = bit.rshift(math.floor(tx + sx * d), 8)
+      local my = bit.rshift(math.floor(ty + sy * d), 8)
+      if mx < 1 or my < 1 or mx > 254 or my > 254 then break end
+      if mx ~= lmx or my ~= lmy then
+        local tt = U.ttype(mx, my)
+        if STOP_TT[tt] or (ws[tt] or 0) <= 0 then break end
+        local lst = world.pill_at and world.pill_at[my * 256 + mx]
+        if lst and #lst > 0 then break end
+        local k = #path
+        path[k + 1], path[k + 2] = mx, my
+        lmx, lmy = mx, my
+      end
+      d = d + 128
+    end
+    if #path >= 2 then
+      out[#out + 1] = { path = path, ang = a, off = STEER_OFF[i],
+                        mx = path[#path - 1], my = path[#path] }
+    end
+  end
+  return out
+end
+M._steer_candidates = steer_candidates
+
+-- M.pill_shot_steer(state, world, info, now, mx, my, job) -> res: the
+-- prediction on the nav path; on a hit, the steer candidates. res.hit =
+-- refused. res.steer = the candidate to drive (the send goes). res.cands =
+-- every candidate tried (each with .res).
+function M.pill_shot_steer(state, world, info, now, mx, my, job)
+  local res = M.pill_shot_predict(state, world, info, now, mx, my, job)
+  if not (res and res.hit) then return res end
+  local n = math.floor(C.BUILDER_SEND_STEER_PATHS or 0)
+  if n < 1 or info.inboat then return res end
+  local ticks = math.floor((C.BUILDER_SEND_STEER_SECONDS or 5) * BRAIN_TICKS_PER_SEC)
+  -- The pill whose shot kills him; a shell in the air: the nearest live
+  -- hostile pill.
+  local pill = type(res.hit.pill) == "number" and world.pills[res.hit.pill] or nil
+  if not pill then
+    local bd
+    for _, p in pairs(world.pills or {}) do
+      if (p.health or 0) > 0 and not p.in_tank and not p.carrier
+         and p.owner ~= "friendly" and p.owner ~= "allied" then
+        local dx, dy = p.mx * 256 + 128 - info.tankx, p.my * 256 + 128 - info.tanky
+        local dd = dx * dx + dy * dy
+        if not bd or dd < bd then bd, pill = dd, p end
+      end
+    end
+  end
+  local cands = steer_candidates(world, info, pill, ticks, n)
+  local best
+  for _, c in ipairs(cands) do
+    c.ticks = ticks
+    local r = M.pill_shot_predict(state, world, info, now, mx, my, job, c)
+    c.res = r
+    if r and not r.hit and (not best or r.tank_dmg < best.res.tank_dmg) then best = c end
+  end
+  res.cands = cands
+  res.steer_ticks = ticks
+  if best then
+    local r = best.res
+    r.cands, r.steer, r.nav_hit, r.steer_ticks = cands, best, res.hit, ticks
+    res = r
+  end
+  return res
+end
+
+-- The send check (builder.lua send_refused, the builder pool's winner
+-- gate): M.pill_shot_steer, its log, and on a steer the tank's orders:
+-- state._send_steer = { mx, my, until_t, goal } (steering.lua drives to
+-- the candidate's last square until until_t: the steer window or the
+-- trip, whichever is shorter). Returns res; res.hit = refused.
+function M.pill_send_check(state, world, info, now, site, job, mx, my)
+  local cus = rawget(_G, "clock_us")
+  local t0 = cus and cus() or nil
+  local res = M.pill_shot_steer(state, world, info, now, mx, my, job)
+  if res and t0 then res.us_all = cus() - t0 end
+  M.log_pill_shot_pred(state, now, site, job, mx, my, res)
+  if res and res.steer then
+    local c = res.steer
+    local win = math.min(res.steer_ticks or 0, (res.trip or 0) + (res.lag or 0))
+    state._send_steer = { mx = c.mx, my = c.my, until_t = now + win, path = c.path,
+                          goal = { kind = "goto_tile", mx = c.mx, my = c.my,
+                                   _send_steer = true } }
+  end
+  return res
+end
+
+-- One BUILDER_PILL_SHOT_PRED line per refusal (hit) and per send with a
+-- predicted blast that missed him (a close call: the nearest one). The
+-- same site, job, verdict and pill on consecutive ticks prints once.
+-- shot_tick: the brain tick the shell is fired (air = in the air now);
+-- hit_tick: the brain tick it ends; miss_dist: squares from its blast to
+-- him (0.00 for a square hit on his square).
+function M.log_pill_shot_pred(state, now, site, job, mx, my, res)
+  if not res then return end
+  local h, verdict, pill, f, e, d
+  if res.steer then
+    h = res.nav_hit
+    verdict, pill, f, e = "steer", h.pill, h.f, h.t
+    local dx, dy = (h.lx or 0) - (h.sx or 0), (h.ly or 0) - (h.sy or 0)
+    d = math.sqrt(dx * dx + dy * dy) / 256
+    if h.solid then d = 0 end
+  elseif res.hit then
+    h = res.hit
+    verdict, pill, f, e = "refuse", h.pill, h.f, h.t
+    local dx, dy = (h.lx or 0) - (h.sx or 0), (h.ly or 0) - (h.sy or 0)
+    d = math.sqrt(dx * dx + dy * dy) / 256
+    if h.solid then d = 0 end
+  elseif res.miss then
+    verdict, pill, f, e = "close", res.miss.pill, res.miss.f, res.miss.e
+    d = (res.miss.d or 0) / 256
+  else
+    return
+  end
+  local k = string.format("%s|%s|%s|%s", tostring(site), tostring(job), verdict, tostring(pill))
+  state._bpsp = state._bpsp or {}
+  local last = state._bpsp[k]
+  state._bpsp[k] = now
+  if BRAIN_DEBUG_MODE and res.us then
+    print2(string.format("BPSP_US t=%d us=%.1f n=%d cands=%d", now or 0,
+                         res.us_all or res.us, res.n or 0, res.cands and #res.cands or 0))
+  end
+  if last and now - last <= 1 then return end
+  print2(string.format(
+    "BUILDER_PILL_SHOT_PRED t=%d %s site=%s job=%s dest=(%d,%d) pill=#%s shot_tick=%s hit_tick=%d miss_dist=%.2f how=%s lag=%d jit=%d trip=%d shells=%d",
+    now or 0, verdict, tostring(site), tostring(job), mx or -1, my or -1,
+    tostring(pill), (f and f > 0) and tostring(now + f) or "air", (now or 0) + (e or 0),
+    d, tostring(h and h.how or (res.miss and "miss")), res.lag or 0, res.jit or 0,
+    res.trip or 0, res.n or 0))
+  if res.cands then
+    for i, c in ipairs(res.cands) do
+      local r = c.res or {}
+      print2(string.format(
+        "BUILDER_PILL_SHOT_CAND t=%d cand=%d off=%d to=(%d,%d) %s dmg=%d%s",
+        now or 0, i, c.off or 0, c.mx or -1, c.my or -1,
+        r.hit and ("hit pill=#" .. tostring(r.hit.pill) .. " how=" .. tostring(r.hit.how)) or "miss",
+        r.tank_dmg or 0, (res.steer == c) and " chosen" or ""))
+      if BRAIN_DEBUG_MODE and c.trk then
+        local pts = {}
+        for t = 1, (c.n or 0), 4 do
+          pts[#pts + 1] = string.format("%d,%d", c.trk[2 * t - 1] or 0, c.trk[2 * t] or 0)
+        end
+        print2(string.format("BPSP_CAND t=%d i=%d chosen=%d pts=%s", now or 0, i,
+                             (res.steer == c) and 1 or 0, table.concat(pts, ";")))
+      end
+    end
+  end
+  if BRAIN_DEBUG_MODE then
+    for _, s in ipairs(res.shots or {}) do
+      print2(string.format("BPSP_SHELL t=%d dest=(%d,%d) pill=%s f=%d x0=%.0f y0=%.0f x1=%.0f y1=%.0f end=%d hit=%d",
+        now or 0, mx or -1, my or -1, tostring(s.pill or "air"), s.f or 0,
+        s.x0 or 0, s.y0 or 0, s.x1 or 0, s.y1 or 0, (now or 0) + (s.e or 0), s.hit and 1 or 0))
+    end
+    local pts = {}
+    local step = 4
+    for t = 1, res.trip or 0, step do
+      local lx, ly = EW.man_at(t)
+      if lx then pts[#pts + 1] = string.format("%.0f,%.0f", lx, ly) end
+    end
+    print2(string.format("BPSP_TRIP t=%d dest=(%d,%d) lag=%d pts=%s", now or 0,
+                         mx or -1, my or -1, res.lag or 0, table.concat(pts, ";")))
+  end
 end
 
 -- -------------------------------------------------------------------------

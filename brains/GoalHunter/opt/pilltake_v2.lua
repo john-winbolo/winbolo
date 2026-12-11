@@ -74,6 +74,9 @@ function M.knob_inp(C, inp)
   inp = OLD.knob_inp(C, inp)
   -- PT2_PREFER_EXISTING_COVER (E1)
   inp.prefer_existing_cover = C.PT2_PREFER_EXISTING_COVER ~= false
+  -- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): no new blocker beats new
+  -- blockers, outside the travel band too
+  inp.reuse_blockers = C.PT2_REUSE_EXISTING_BLOCKERS ~= false
   -- PT2_AIM_POINTS (E3): 9 = M.AIMS9, else the old 5
   inp.aim_points = C.PT2_AIM_POINTS or 5
   -- PT2_AIM_AVOID_CHAIN_NEIGHBOUR (Nov 24): an aim beside a chain member last
@@ -104,6 +107,10 @@ function M.knob_inp(C, inp)
   -- PT2_MIRROR_SAFE_TIE (Nov 24): S0 nearer the tank, then north, then angle
   -- (inp.tank_wx, inp.tank_wy: build_inp)
   inp.mirror_tie = C.PT2_MIRROR_SAFE_TIE ~= false
+  -- PT2_TIE_TANK_ANGLE (Dec 8): in the band, the point nearer the tank's
+  -- bearing from the pill before the ring radius (M.better). Every take,
+  -- blitz or not (since b61c26ff5; pt2_attack.build_inp does not change it).
+  inp.tie_tank_angle = C.PT2_TIE_TANK_ANGLE ~= false
   -- PT2_CHAINS_ONLY (S10): the runs that only a safe chain can use (a
   -- non-goal A in group_step, the pt2_dbl shadow runs) plan no single take
   inp.chains_only_runs = C.PT2_CHAINS_ONLY ~= false
@@ -262,6 +269,30 @@ M.AIMS9[9] = { 24, 128 }
 --     moves (many ring points share one travel score per square);
 --   * after py, the smaller min(deg, 360 - deg) (the same for a point
 --     and its east-west mirror), and only then the smaller deg.
+-- PT2_TIE_TANK_ANGLE, every take (Andrew 2026-12-08: "All standoff points are
+-- considered, but a scoring should pick the one closest to the tank's
+-- current angle, all things being equal."): opt.tie_tank_angle on, two
+-- points of the same safe and kills, both in the travel band (the
+-- PT2_QUICK_SIDE_FIRST test) and equal on bp_tier, wall_far and aimnb,
+-- rank next by M.tank_off: the point whose bearing from its pill is nearer
+-- the tank's bearing from that pill wins. Before the ring radius
+-- (PT2_FARTHEST_RING), E1, E4, OLD and S0.
+--
+-- M.tank_off(r, tx, ty): degrees (0..180) between r.deg and the bearing of
+-- the tank (tx, ty: world units) from r's pill; nil without a ring point.
+-- The pill centre is the square centre under cx - sin * R, cy + cos * R.
+function M.tank_off(r, tx, ty)
+  local R, g = r.radius, r.deg
+  if not (R and g and r.cx and r.cy) then return nil end
+  local t = math.rad(g)
+  local pcx = math.floor(r.cx - math.sin(t) * R) + 0.5
+  local pcy = math.floor(r.cy + math.cos(t) * R) + 0.5
+  local tb = math.deg(math.atan2(tx / 256 - pcx, -(ty / 256 - pcy))) % 360
+  local d = math.abs(g - tb)
+  if d > 180 then d = 360 - d end
+  return d
+end
+
 function M.qsf_key(r) return (r.safe and 1000 or 0) + (r.kills or 0) end
 
 -- PT2_QUICK_SIDE_FIRST: note each record's score in floor (per key)
@@ -275,11 +306,21 @@ end
 
 function M.better(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
   local keys = a.safe == b.safe and a.kills == b.kills
+  -- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): of the same safe and kills,
+  -- a plan that builds nothing (its cover stands now) wins over a plan
+  -- that builds, before the travel band. An unscored record (no n_built)
+  -- counts as one that builds.
+  if keys and opt and opt.reuse_blockers then
+    local za, zb = a.n_built == 0, b.n_built == 0
+    if za ~= zb then return za end
+  end
+  local inband = false
   if keys and opt and opt.quick_side_first and band and band > 0 then
     local sa, sb = a.score, b.score
     local m = math.min(sa, sb, a.tier_min or sa, b.tier_min or sb)
     if floor and floor < m then m = floor end
     keys = sa <= m + band and sb <= m + band
+    inband = keys
   end
   if keys then
     -- PT2_FAVOR_BLOCKER_PLACE: the lower blocker pill tier, then the
@@ -290,6 +331,12 @@ function M.better(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
     if wa ~= wb then return wa < wb end
     local na, nb = a.aimnb or false, b.aimnb or false
     if na ~= nb then return nb end
+    -- PT2_TIE_TANK_ANGLE: nearer the tank's bearing from the pill
+    if inband and opt.tie_tank_angle and opt.tank_wx and opt.tank_wy then
+      local oa = M.tank_off(a, opt.tank_wx, opt.tank_wy)
+      local ob = M.tank_off(b, opt.tank_wx, opt.tank_wy)
+      if oa and ob and oa ~= ob then return oa < ob end
+    end
     if far then
       local ra, rb = a.radius or 0, b.radius or 0
       if ra ~= rb then return ra > rb end
@@ -336,6 +383,99 @@ function M.better(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
   local da, db = a.deg or 0, b.deg or 0
   if da ~= db then return da < db end
   return (a.radius or 0) > (b.radius or 0)
+end
+
+-- PT2_RANK_DUMP (log only): the same steps as M.better (and OLD.better
+-- inside it), in the same order, but returns (a_wins, key): the name of
+-- the first key that told a and b apart ("tie" when none did). Keep it in
+-- step with M.better and OLD.better; pt2_rankdump checks its answer
+-- against M.better on every line it prints (chk=).
+function M.better_key(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
+  local keys = a.safe == b.safe and a.kills == b.kills
+  if keys and opt and opt.reuse_blockers then
+    local za, zb = a.n_built == 0, b.n_built == 0
+    if za ~= zb then return za, "reuse_blockers" end
+  end
+  local qsf_out, inband = false, false
+  if keys and opt and opt.quick_side_first and band and band > 0 then
+    local sa, sb = a.score, b.score
+    local m = math.min(sa, sb, a.tier_min or sa, b.tier_min or sb)
+    if floor and floor < m then m = floor end
+    keys = sa <= m + band and sb <= m + band
+    qsf_out = not keys
+    inband = keys
+  end
+  if keys then
+    local ta, tb = a.bp_tier or 0, b.bp_tier or 0
+    if ta ~= tb then return ta < tb, "bp_tier" end
+    local wa, wb = a.wall_far or 0, b.wall_far or 0
+    if wa ~= wb then return wa < wb, "wall_far" end
+    local na, nb = a.aimnb or false, b.aimnb or false
+    if na ~= nb then return nb, "aimnb" end
+    if inband and opt.tie_tank_angle and opt.tank_wx and opt.tank_wy then
+      local oa = M.tank_off(a, opt.tank_wx, opt.tank_wy)
+      local ob = M.tank_off(b, opt.tank_wx, opt.tank_wy)
+      if oa and ob and oa ~= ob then return oa < ob, "tank_angle" end
+    end
+    if far then
+      local ra, rb = a.radius or 0, b.radius or 0
+      if ra ~= rb then return ra > rb, "radius" end
+    end
+  end
+  if (pec or swb) and band and band > 0 and a.safe == b.safe and a.kills == b.kills then
+    local sa, sb = a.score, b.score
+    local m = math.min(sa, sb, a.tier_min or sa, b.tier_min or sb)
+    if sa <= m + band and sb <= m + band then
+      if pec then
+        local na, nb = a.n_built or 0, b.n_built or 0
+        if na ~= nb then return na < nb, "n_built" end
+      end
+      if swb then
+        local ga, gb = a.start_now or false, b.start_now or false
+        if ga ~= gb then return ga, "start_now" end
+      end
+    end
+  end
+  -- OLD.better (pilltake_v2_old.lua), both ways
+  if a.safe ~= b.safe then return a.safe, "OLD.safe" end
+  if a.kills ~= b.kills then return a.kills > b.kills, "OLD.kills" end
+  if band and band > 0 then
+    local sa, sb = a.score, b.score
+    local m = math.min(sa, sb, a.tier_min or sa, b.tier_min or sb)
+    local ia, ib = sa <= m + band, sb <= m + band
+    if ia ~= ib then return ia, qsf_out and "OLD.in_band(qsf_out)" or "OLD.in_band" end
+    if not ia and sa ~= sb then return sa < sb, "OLD.score_out_of_band" end
+  end
+  if a.kills >= 2 and (a.depth or 0) ~= (b.depth or 0) then return (a.depth or 0) > (b.depth or 0), "OLD.depth" end
+  if a.blk ~= b.blk then return (a.blk or 0) > (b.blk or 0), "OLD.blk" end
+  if a.kills >= 2 and a.score ~= b.score then return a.score < b.score, "OLD.chain_score" end
+  local c = cap or 8
+  local la, lb = math.min(a.leeway or -1, c), math.min(b.leeway or -1, c)
+  if la ~= lb then return la > lb, "OLD.leeway" end
+  if a.score ~= b.score then return a.score < b.score, "OLD.score" end
+  if no_s0 then return false, "tie" end
+  if opt and opt.mirror_tie and a.px and b.px then
+    local qx, qy = opt.prev_px, opt.prev_py
+    if qx and qy then
+      local pa, pb = a.px == qx and a.py == qy, b.px == qx and b.py == qy
+      if pa ~= pb then return pa, "S0.prev_point" end
+    end
+    local tx, ty = opt.tank_wx, opt.tank_wy
+    if tx and ty then
+      local ax, ay, bx, by = a.px - tx, a.py - ty, b.px - tx, b.py - ty
+      local d2a, d2b = ax * ax + ay * ay, bx * bx + by * by
+      if d2a ~= d2b then return d2a < d2b, "S0.tank_dist" end
+    end
+    if a.py ~= b.py then return a.py < b.py, "S0.py" end
+    local da, db = a.deg or 0, b.deg or 0
+    local ma, mb = math.min(da, 360 - da), math.min(db, 360 - db)
+    if ma ~= mb then return ma < mb, "S0.mirror_deg" end
+  end
+  local da, db = a.deg or 0, b.deg or 0
+  if da ~= db then return da < db, "S0.deg" end
+  local ra, rb = a.radius or 0, b.radius or 0
+  if ra ~= rb then return ra > rb, "S0.radius" end
+  return false, "tie"
 end
 
 local sqrt, floor, sin, cos, rad, abs, min, max =
@@ -2938,13 +3078,32 @@ function M.evaluate_lua(inp)
       end
       if co then kmin_co = kmin_of end
       for _, q in ipairs(co and {} or singles) do q.lb = q.base + kmin_of(q.a_need) * bc end
+      -- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): the points whose A ray
+      -- needs no new blocker go first, and the band does not stop them
+      -- until one of them is a safe plan that builds nothing (m0). That
+      -- plan beats every plan that builds (M.better), so the points that
+      -- need a blocker are then not planned. The old cut stopped the
+      -- covered point at 136 deg (BCB, tick 10645): its travel was out of
+      -- the band of a nearer point that built 3 walls.
+      local reuse = inp.reuse_blockers and not co
       table.sort(singles, function(a, b)
+        if reuse then
+          local za, zb = kmin_of(a.a_need) == 0, kmin_of(b.a_need) == 0
+          if za ~= zb then return za end
+        end
         if a.lb ~= b.lb then return a.lb < b.lb end
         return a.deg < b.deg
       end)
-      local m = nil
+      local m, m0 = nil, nil
       for i, q in ipairs(co and {} or singles) do
-        if m and q.lb > m + band then
+        local cut
+        if reuse then
+          local z = kmin_of(q.a_need) == 0
+          cut = (m0 and (not z or q.lb > m0 + band)) or (not z and m and q.lb > m + band)
+        else
+          cut = m and q.lb > m + band
+        end
+        if cut then
           st.plan_skipped = st.plan_skipped + (#singles - i + 1)
           break
         end
@@ -2974,6 +3133,9 @@ function M.evaluate_lua(inp)
         score_of(ctx, fin)
         scored[#scored + 1] = fin
         if fin.safe and fin.kills == 1 and (not m or fin.score < m) then m = fin.score end
+        if reuse and fin.safe and fin.kills == 1 and fin.n_built == 0 and (not m0 or fin.score < m0) then
+          m0 = fin.score
+        end
         unit()
       end
     elseif lone and band and band > 0 then
@@ -3890,6 +4052,9 @@ local function job_done(job)
   if _G._rs_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").ring_run(job, M) end
   -- PT2_ONE_RING_WALK_SHADOW (log only): every run, 4 rings against the walk
   if _G._ow_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").ow_run(job, M) end
+  -- PT2_RANK_DUMP (log only): every point of the finished plan, and the key
+  -- that decided the pick
+  if _G._rk_dump_on and BRAIN_DEBUG_MODE and not job.inp._dg_copy then require("pt2_rankdump").run(job, M) end
   if job.pc_entry then pc_finish(job)
   else
     -- the job's own cache (not a PT2_V2_CACHE store entry): free the C job's
@@ -4027,6 +4192,170 @@ function M.leeway_at(inp, px, py, extra)
   if not rec then return 0 end
   rec.extra = extra
   return (leeway(ctx, rec, inp.leeway_ring_wu))
+end
+
+-- ── PT2_STANDOFF_FIRST_BLOCKER (Andrew 2026-12-08) ────────────────────────
+-- Blitz takes only: pt2_attack calls this only for a take of 2+ tanks
+-- (inp.blitz2, pt2_attack.is_blitz2); a solo take never gets here.
+-- "The pill drop calculated only AFTER the existing, unmodified 'choose
+-- standoff point' and only THEN can it vary the standoff slightly like max
+-- 2 degrees each side to try to find a block that blocks the pill but
+-- doesn't block our shots."
+-- The caller (pt2_attack) ran the evaluate with no carried pill (no pill
+-- drop, no blocker place keys) and keeps the carried count in
+-- inp.sfb_npb / inp.sfb_carried. Here, for a safe single take on the goal
+-- pill: the chosen point, then the points of its ring at +-1 and +-2
+-- degrees round A (at each step the one nearer the tank first). At each
+-- point, a plan with a pill drop:
+--   A's ray covered now: a square of A's ray (from A out) that passes
+--     slot_ok off the lane of a clear aim (the point's aim first), then
+--     the plan's confirm with the pill there;
+--   else: plan_point with the carried pills (a pill first at each size,
+--     the walls only when the pill is not enough); the plan must hold a pill.
+-- The first point that works is the take's point. None: res stays (the
+-- first point, its plan with no pill).
+-- Returns res (or a copy with the new best) and the log facts
+-- { std_deg, std_cx, std_cy, tb, tried, pick, blk, why }.
+local SFB_OFFS = { 1, 2 }
+local SFB_MAX_DEG = SFB_OFFS[#SFB_OFFS]
+-- Review round 4 (finding 10): the aim nudge (eval_point, nudge = true)
+-- moves the point toward A's centre, so its bearing round A stays the
+-- ring's but for the rounding to a world unit. The guard keeps the point
+-- within SFB_MAX_DEG of the pick (deg0) all the same, with that rounding
+-- (1 wu at the point's distance) as the only slack. pc*: A's centre, p*:
+-- the point, both in world units.
+local function sfb_nudge_ok(pcx, pcy, px, py, deg0)
+  local dx, dy = px - pcx, py - pcy
+  local d = sqrt(dx * dx + dy * dy)
+  if d < 1 then return false end
+  local b = math.deg(bearing(dx, dy)) % 360
+  local off = math.abs(((b - deg0 + 180) % 360) - 180)
+  return off <= SFB_MAX_DEG + math.deg(1 / d) + 1e-9
+end
+M._sfb_nudge_ok = sfb_nudge_ok
+M._SFB_MAX_DEG = SFB_MAX_DEG
+local function sfb_pill(plan)
+  for _, q in ipairs(plan or {}) do if q.kind == "pill" then return q end end
+  return nil
+end
+local function sfb_covered(ctx, rec)
+  local A = ctx.A
+  local i = rec.ri[A]
+  local r = i and rec.rays[i]
+  if not r then return nil, "no_ray" end
+  local aims = clear_aims_of(ctx, rec)
+  local order = { rec.aim_idx }
+  for _, ai in ipairs(aims) do if ai ~= rec.aim_idx then order[#order + 1] = ai end end
+  local sets = {}
+  for n, ai in ipairs(order) do
+    local s = {}
+    for _, q in ipairs(rec.lanes[ai] or {}) do s[q] = true end
+    sets[n] = s
+  end
+  local why = "no_square"
+  local shots = ctx.inp.pill_drop_shots
+  for k = 1, r.n_sq do
+    for n, ai in ipairs(order) do
+      local ok, w = slot_ok(ctx, rec, r, k, sets[n], {})
+      if ok then
+        local f = confirm_plan(ctx, rec, ai, { { sq = r.sq[k], kind = "pill", shots = shots } })
+        if f then return f end
+        why = "confirm"
+      elseif w == "lane" and why == "no_square" then
+        why = "lane"
+      end
+    end
+  end
+  return nil, why
+end
+function M.sfb(inp, res, now)
+  local b = res and res.best
+  local A = inp.A
+  local L = { tried = {}, pick = nil, blk = nil }
+  if not b or not b.safe then L.why = "no_safe"; return res, L end
+  L.std_deg, L.std_cx, L.std_cy = b.deg, b.cx, b.cy
+  local pcx, pcy = A.mx + 0.5, A.my + 0.5
+  local tx, ty = (inp.tank_wx or 0) / 256, (inp.tank_wy or 0) / 256
+  L.tb = math.deg(bearing(tx - pcx, ty - pcy)) % 360
+  if (res.A or A) ~= A then L.why = "retarget"; return res, L end
+  if b.chain_mode or (b.kills or 1) ~= 1 then L.why = "chain"; return res, L end
+  if b.finish then L.why = "finish"; return res, L end
+  if not b.radius or not b.deg then L.why = "no_ring"; return res, L end
+  -- the carried pills back in for this search only
+  local npb0, car0, cache0 = inp.num_pill_blockers, inp.carried_pills, inp._v2_cache
+  inp.num_pill_blockers, inp.carried_pills, inp._v2_cache = inp.sfb_npb or 0, inp.sfb_carried or 0, nil
+  local ok, fin, deg_hit = pcall(function()
+    local ctx = new_ctx(inp, A)
+    local R = b.radius
+    local degs = { b.deg }
+    for _, o in ipairs(SFB_OFFS) do
+      local two = {}
+      for _, s in ipairs({ 1, -1 }) do
+        local d = (b.deg + s * o) % 360
+        local cx, cy = pcx + sin(rad(d)) * R, pcy - cos(rad(d)) * R
+        two[#two + 1] = { d = d, k = (cx - tx) ^ 2 + (cy - ty) ^ 2, s = s }
+      end
+      table.sort(two, function(x, y) if x.k ~= y.k then return x.k < y.k end return x.s > y.s end)
+      for _, t in ipairs(two) do degs[#degs + 1] = t.d end
+    end
+    for _, deg in ipairs(degs) do
+      local cx, cy = pcx + sin(rad(deg)) * R, pcy - cos(rad(deg)) * R
+      local mx, my = floor(cx), floor(cy)
+      local why = nil
+      local f = nil
+      if not (inp.in_map(mx, my) and inp.stay_in(mx, my) and inp.standable(mx, my)) then
+        why = "area"
+      elseif inp.banned and inp.banned(deg) then
+        why = "banned"
+      else
+        local rec, w = eval_point(ctx, floor(cx * 256), floor(cy * 256), nil, nil, true, false)
+        if rec and rec.nudge_wu > 0 and not sfb_nudge_ok(pcx * 256, pcy * 256, rec.px, rec.py, b.deg) then
+          rec, w = nil, "nudge_deg"
+        end
+        if not rec then
+          why = w or "point"
+        else
+          if rec.nudge_wu > 0 then
+            cx, cy = rec.px / 256, rec.py / 256
+            mx, my = floor(cx), floor(cy)
+          end
+          rec.deg, rec.cx, rec.cy, rec.mx, rec.my, rec.radius = deg, cx, cy, mx, my, R
+          rec.base = inp.score_fn(deg, mx, my, cx, cy)
+          rec.omx = floor(cx + sin(rad(deg)) * inp.approach_offset)
+          rec.omy = floor(cy - cos(rad(deg)) * inp.approach_offset)
+          if rec.covered then
+            f, why = sfb_covered(ctx, rec)
+          else
+            f = plan_point(ctx, rec)
+            if not f.covered or not f.plan or #f.plan == 0 then f, why = nil, "no_plan"
+            elseif not sfb_pill(f.plan) then f, why = nil, "walls" end
+          end
+          if f then
+            carry(f, rec)
+            score_of(ctx, f)
+            if not f.safe then f, why = nil, "unsafe" end
+          end
+        end
+      end
+      L.tried[#L.tried + 1] = string.format("%.0f:%s", deg, f and "ok" or tostring(why))
+      if f then
+        if inp.leeway_on then f.leeway, f.leeway_pts = leeway(ctx, f, inp.leeway_ring_wu) end
+        f.hold = OLD.hold_point(ctx, f)
+        if (inp.extra_cover_walls or 0) > 0 then f.extra_cover = extra_cover(ctx, f) end
+        return f, deg
+      end
+    end
+    return nil
+  end)
+  inp.num_pill_blockers, inp.carried_pills, inp._v2_cache = npb0, car0, cache0
+  if not ok then L.why = "error:" .. tostring(fin); return res, L end
+  if not fin then L.why = "none"; return res, L end
+  local q = sfb_pill(fin.plan)
+  L.pick, L.blk, L.why = deg_hit, q and { mx = q.mx, my = q.my }, "ok"
+  local r2 = {}
+  for k, v in pairs(res) do r2[k] = v end
+  r2.best = fin
+  return r2, L
 end
 
 return M

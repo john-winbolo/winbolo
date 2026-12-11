@@ -3616,6 +3616,26 @@ static int l_wsim_set_real_speed(lua_State *L) {
   return 0;
 }
 
+/* wsim_set_real_turn(on [, pct [, rates]]): pct = the tank's turn
+ * modifier (100 = none); rates = a table of 16 turn rates by terrain type
+ * (index 0..15), nil = the classic rates. */
+static int l_wsim_set_real_turn(lua_State *L) {
+  float rates[16];
+  int i, have = 0;
+  WSIM_GET(L);
+  if (lua_istable(L, 3)) {
+    for (i = 0; i < 16; i++) {
+      lua_rawgeti(L, 3, i);
+      rates[i] = (float)luaL_optnumber(L, -1, 0.0);
+      lua_pop(L, 1);
+    }
+    have = 1;
+  }
+  brainWorldSimSetRealTurn(ws, lua_toboolean(L, 1), have ? rates : NULL,
+                           (int)luaL_optinteger(L, 2, 100));
+  return 0;
+}
+
 static int l_wsim_run(lua_State *L) {
   WSimResult r;
   int i;
@@ -3710,17 +3730,13 @@ static int l_wsim_run(lua_State *L) {
   return 1;
 }
 
-/* wsim_our_track(max_ticks [, out]) -> n, out -- our tank's track from the
- * last wsim_run: out[2t-1], out[2t] = its world x, y at the end of sim tick
- * t, for t = 1 .. n (n <= max_ticks, n <= WSIM_TRACK_MAX). `out` is reused
- * when given (no table per call); a new one is made when it is not. Entries
- * past 2n are left as they were. C.LGM_SHELL_HULL_TRACK. */
-static int l_wsim_our_track(lua_State *L) {
-  int32_t wx[WSIM_TRACK_MAX], wy[WSIM_TRACK_MAX];
+/* Push our tank's track from the last wsim_run, at most `cap` ticks: see
+ * wsim_our_track below. */
+static int wsim_push_track(lua_State *L, BrainWorldSim *ws, int cap) {
+  int32_t wx[WSIM_TRACK_LONG_MAX], wy[WSIM_TRACK_LONG_MAX];
   int n, i, max_ticks;
-  WSIM_GET(L);
-  max_ticks = (int)luaL_optinteger(L, 1, WSIM_TRACK_MAX);
-  if (max_ticks > WSIM_TRACK_MAX) max_ticks = WSIM_TRACK_MAX;
+  max_ticks = (int)luaL_optinteger(L, 1, cap);
+  if (max_ticks > cap) max_ticks = cap;
   n = brainWorldSimOurTrack(ws, max_ticks, wx, wy);
   if (lua_istable(L, 2)) {
     lua_pushvalue(L, 2);
@@ -3738,6 +3754,24 @@ static int l_wsim_our_track(lua_State *L) {
   return 2;
 }
 
+/* wsim_our_track(max_ticks [, out]) -> n, out -- our tank's track from the
+ * last wsim_run: out[2t-1], out[2t] = its world x, y at the end of sim tick
+ * t, for t = 1 .. n (n <= max_ticks, n <= WSIM_TRACK_MAX). `out` is reused
+ * when given (no table per call); a new one is made when it is not. Entries
+ * past 2n are left as they were. C.LGM_SHELL_HULL_TRACK. */
+static int l_wsim_our_track(lua_State *L) {
+  WSIM_GET(L);
+  return wsim_push_track(L, ws, WSIM_TRACK_MAX);
+}
+
+/* wsim_our_track_long(max_ticks [, out]) -> n, out -- as wsim_our_track,
+ * up to WSIM_TRACK_LONG_MAX ticks: the whole builder trip, for the pill
+ * shot prediction (C.BUILDER_HOLD_UNDER_PILL_FIRE) only. */
+static int l_wsim_our_track_long(lua_State *L) {
+  WSIM_GET(L);
+  return wsim_push_track(L, ws, WSIM_TRACK_LONG_MAX);
+}
+
 void brainCoreRegisterWorldSim(lua_State *L, BrainWorldSim **wsPtr) {
   static const struct { const char *name; lua_CFunction func; } funcs[] = {
     { "wsim_clear",             l_wsim_clear },
@@ -3752,8 +3786,10 @@ void brainCoreRegisterWorldSim(lua_State *L, BrainWorldSim **wsPtr) {
     { "wsim_set_dwell",         l_wsim_set_dwell },
     { "wsim_set_exit_start",    l_wsim_set_exit_start },
     { "wsim_set_real_speed",    l_wsim_set_real_speed },
+    { "wsim_set_real_turn",     l_wsim_set_real_turn },
     { "wsim_run",               l_wsim_run },
     { "wsim_our_track",         l_wsim_our_track },
+    { "wsim_our_track_long",    l_wsim_our_track_long },
     { NULL, NULL }
   };
   int i;

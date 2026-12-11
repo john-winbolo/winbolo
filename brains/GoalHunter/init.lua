@@ -4355,6 +4355,7 @@ function Brain.think(info)
 
   -- Update shell-trajectory danger map
   danger.update(info, now, state)  -- state: the nav chain for C.LGM_SHELL_HULL_TRACK
+  if C.BUILDER_HOLD_UNDER_PILL_FIRE then danger.note_pill_fire(world, info, now) end
 
   local t2 = clock_us()
   metrics.set("us_danger", t2 - t1)

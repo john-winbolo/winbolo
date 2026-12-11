@@ -17,6 +17,8 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- PT2_DBL_NO_CROSS_INFLUENCE reads the influence map: 0 here (no front)
+_G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 
 if math.atan2 then
   local _atan1, _atan2 = math.atan, math.atan2
@@ -1104,6 +1106,53 @@ do
   _G.OBJECT_SHOT = OS0
   C.PT2_START_BUILDER_SAFE = K
   PC.slot_cover_shots = saved
+end
+
+-- ── PT2_EXIST_LANE: the aim count and the sweep step ────────────────────
+-- Peer review PR #664: the log swept #V2.FIRE_AIMS aims (9 on v2) even with
+-- PT2_AIM_POINTS 5, and every planner bearing (about 2,200 judge calls per
+-- pill). Now inp.aim_points aims (5 when unset) and twice the planner step.
+print("PT2_EXIST_LANE aims and step")
+do
+  local V2m = require("pt2_eval")
+  local calls, max_ai = 0, 0
+  rawset(V2m, "judge", function(_, _, _, _, ai)
+    calls = calls + 1
+    if ai > max_ai then max_ai = ai end
+    return "DEPTH need=2 have=1", nil
+  end)
+  local A = { mx = 100, my = 100, health = 8 }
+  local P = { mx = 100, my = 95, health = 8 }
+  local function inp(aim_points, angle_step)
+    return { A = A, pills = { A, P }, ids = { [A] = 1, [P] = 2 },
+             env = { is_ally = function(p) return p == P end },
+             score_fn = function() return 5 end,
+             radius = 7, radii_offsets = { 0, 1 }, angle_step = angle_step,
+             aim_points = aim_points,
+             in_map = function() return true end, stay_in = function() return true end,
+             standable = function() return true end }
+  end
+  local function run(ap, st)
+    calls, max_ai = 0, 0
+    lines = {}
+    PA._exist_lane_lines(1000, inp(ap, st), nil)
+    return calls, max_ai
+  end
+  local c5, a5 = run(5, 1)
+  check("aim_points 5: aims 1..5", a5 == 5, a5)
+  check("aim_points 5: calls a multiple of 5", c5 > 0 and c5 % 5 == 0, c5)
+  local _, a9 = run(9, 1)
+  check("aim_points 9: aims 1..9", a9 == 9, a9)
+  local cn, an = run(nil, 1)
+  check("aim_points unset (old evaluator): aims 1..5", an == 5 and cn == c5, an)
+  local c_full = run(5, 0.5)     -- step 1 degree: the old sweep's points
+  check("planner step 1: half the judge calls of the old sweep (+-15%)",
+        c_full > 0 and c5 <= 0.6 * c_full and c5 >= 0.4 * c_full, c5 .. "/" .. c_full)
+  run(5, 1)
+  check("one PT2_EXIST_LANE line, format kept",
+        #lines == 1 and lines[1]:find("^PT2_EXIST_LANE t=1000 A=%(100,100%) pill=#2 %(100,95%) hp=8 brg=0.0 dist=5.00 | none rej=DEPTH:%d+ | v2 %-$") ~= nil,
+        lines[1])
+  rawset(V2m, "judge", nil)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

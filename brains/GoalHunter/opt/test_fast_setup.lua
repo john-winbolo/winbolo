@@ -41,6 +41,29 @@ print("knob")
 check("on by default", C.PT2_FAST_SETUP == true, C.PT2_FAST_SETUP)
 check("keel off", C.PRESETS.keel.PT2_FAST_SETUP == false, C.PRESETS.keel.PT2_FAST_SETUP)
 check("mast off", C.PRESETS.mast.PT2_FAST_SETUP == false, C.PRESETS.mast.PT2_FAST_SETUP)
+-- PT2_FAST_SETUP_BLOCKED_REPLAN (2026-12-10, g066 bot1): on in HELM, off
+-- in KEEL and MAST
+check("blocked replan on by default", C.PT2_FAST_SETUP_BLOCKED_REPLAN == true)
+check("blocked replan keel off", C.PRESETS.keel.PT2_FAST_SETUP_BLOCKED_REPLAN == false)
+check("blocked replan mast off", C.PRESETS.mast.PT2_FAST_SETUP_BLOCKED_REPLAN == false)
+do
+  local in_names = false
+  for _, n in ipairs(require("pool_render").C_NAMES or {}) do
+    if n == "PT2_FAST_SETUP_BLOCKED_REPLAN" then in_names = true end
+  end
+  check("blocked replan in pool_render C_NAMES", in_names)
+end
+-- PT2_FAST_SETUP_BODY_FIT (2026-12-10): on in HELM, off in KEEL and MAST
+check("body fit on by default", C.PT2_FAST_SETUP_BODY_FIT == true)
+check("body fit keel off", C.PRESETS.keel.PT2_FAST_SETUP_BODY_FIT == false)
+check("body fit mast off", C.PRESETS.mast.PT2_FAST_SETUP_BODY_FIT == false)
+do
+  local in_names = false
+  for _, n in ipairs(require("pool_render").C_NAMES or {}) do
+    if n == "PT2_FAST_SETUP_BODY_FIT" then in_names = true end
+  end
+  check("body fit in pool_render C_NAMES", in_names)
+end
 
 -- ── dir16 / unit ──────────────────────────────────────────────────────────
 print("dir16")
@@ -231,6 +254,46 @@ do
 end
 
 -- ── live fire test (lag points) ───────────────────────────────────────────
+-- ── body fit (PT2_FAST_SETUP_BODY_FIT) ───────────────────────────────────
+-- The engine's circle-vs-square test (tank.c tankNudgeBuildings), R = 112.
+print("body fit")
+do
+  -- g066 / take_blocked_standoff: our cover pill on square (144,131), the
+  -- standoff F = (37134,33621), 14 wu east of the square's east edge 37120
+  local solid = function(mx, my) return mx == 144 and my == 131 end
+  local ok, bmx, bmy = FS.body_fit(37134, 33621, 112, solid)
+  check("F beside a pill square: no fit", ok == false and bmx == 144 and bmy == 131, bmx)
+  -- the engine pins the tank at x = 37232 (edge + R): there it fits, one
+  -- wu nearer it does not (d2 < R*R)
+  check("edge + R fits", FS.body_fit(37232, 33621, 112, solid) == true)
+  check("edge + R - 1 does not fit", FS.body_fit(37231, 33621, 112, solid) == false)
+  -- a corner: the closest point is the square's corner (37120, 33792)
+  local solid2 = function(mx, my) return mx == 144 and my == 132 end
+  check("corner 79,79 wu away (d 111.7): no fit", FS.body_fit(37199, 33713, 112, solid2) == false)
+  check("corner 80,80 wu away fits", FS.body_fit(37200, 33712, 112, solid2) == true)
+  check("open field fits", FS.body_fit(37134, 33621, 112, function() return false end) == true)
+  -- the plan: F that does not fit is refused first, with the square
+  local env = make_env(10, 10, {}, 2048)
+  local p, why, rec = FS.plan(env, base_inp({ body_fit = function() return false, 7, 9 end }))
+  check("plan: F no fit refused", p == nil and why == "body_fit", why)
+  check("plan: the solid square logged", rec.bf_mx == 7 and rec.bf_my == 9)
+  -- F fits, S does not: the old way, "setup_body_fit"
+  local inp = base_inp()
+  inp.body_fit = function(x, y)
+    if x == inp.fx and y == inp.fy then return true end
+    return false, 1, 2
+  end
+  p, why = FS.plan(env, inp)
+  check("plan: S no fit refused", p == nil and why == "setup_body_fit", why)
+  -- room at F and S: the same plan as with no check
+  local p1 = FS.plan(env, base_inp({ body_fit = function() return true end }))
+  local p0 = FS.plan(env, base_inp())
+  check("plan: room accepted, same plan", p1 and p0 and p1.sx == p0.sx and p1.ang == p0.ang)
+  -- knob off: plan_from_world passes no body_fit; the plan is unchanged
+  -- (the no-check plan above qualifies with F next to anything)
+  check("plan: no check, qualifies", p0 ~= nil)
+end
+
 print("live fire")
 do
   -- A stub env: the shell always crosses the pill square; the obstacle
@@ -323,6 +386,55 @@ do
   local g3 = { mx = 10, my = 10, substate = "in_range_position", approach_fx = 30.5, approach_fy = 31.5 }
   FS.plan_for_goal({}, g3, info, {}, 100, nil)
   check("no S: no undo", g3.substate == "in_range_position" and not g3._fs_off)
+end
+
+-- ── undo: the old approach made again from the standoff now ───────────────
+-- C.PT2_FAST_SETUP_UNDO_FRESH. 20261205_131558_1_shakedown_bcb bot1
+-- t=13612: pill #5 (138,118), standoff F=(35654,32220), S=(35654,32503),
+-- saved old point = the v2 hold point (140.03,133.07), 7 squares south.
+print("undo fresh")
+do
+  check("fresh knob on by default", C.PT2_FAST_SETUP_UNDO_FRESH == true, C.PT2_FAST_SETUP_UNDO_FRESH)
+  check("fresh knob keel off", C.PRESETS.keel.PT2_FAST_SETUP_UNDO_FRESH == false)
+  check("fresh knob mast off", C.PRESETS.mast.PT2_FAST_SETUP_UNDO_FRESH == false)
+  local info = { tankx = 35736, tanky = 32486 }
+  local function mk()
+    return { mx = 138, my = 118, substate = "in_range_position", _approach_start = 5,
+             standoff_fx = 35654 / 256, standoff_fy = 32220 / 256, standoff_mx = 139, standoff_my = 125,
+             approach_fx = 35654 / 256, approach_fy = 32503 / 256, approach_mx = 139, approach_my = 126,
+             _fs_appr = { fx = 140.03, fy = 133.07, mx = 140, my = 133,
+                          sfx = 35654 / 256, sfy = 32503 / 256 } }
+  end
+  local was = C.PT2_FAST_SETUP_UNDO_FRESH
+  -- on: standoff + ATTACK_APPROACH_OFFSET away from the pill centre
+  C.PT2_FAST_SETUP_UNDO_FRESH = true
+  local g = mk()
+  FS.plan_for_goal({}, g, info, {}, 13612, nil)
+  local sfx, sfy = 35654 / 256, 32220 / 256
+  local dx, dy = sfx - 138.5, sfy - 118.5
+  local d = math.sqrt(dx * dx + dy * dy)
+  local ex, ey = sfx + dx / d * C.ATTACK_APPROACH_OFFSET, sfy + dy / d * C.ATTACK_APPROACH_OFFSET
+  check("on: undo ran", g.substate == "approach" and g._fs_off == true, g.substate)
+  check("on: not the stale saved point", not (g.approach_fx == 140.03 and g.approach_fy == 133.07),
+        string.format("(%.2f,%.2f)", g.approach_fx, g.approach_fy))
+  check("on: standoff + offset", near(g.approach_fx, ex, 1e-9) and near(g.approach_fy, ey, 1e-9),
+        string.format("(%.2f,%.2f)", g.approach_fx, g.approach_fy))
+  check("on: square matches", g.approach_mx == math.floor(ex) and g.approach_my == math.floor(ey),
+        tostring(g.approach_mx) .. "," .. tostring(g.approach_my))
+  local td = math.sqrt((g.approach_fx - 35736 / 256) ^ 2 + (g.approach_fy - 32486 / 256) ^ 2)
+  check("on: within 2 squares of the tank (was 6+)", td < 2, td)
+  -- on, no standoff: the saved point (nothing to make it from)
+  local g2 = mk(); g2.standoff_fx, g2.standoff_fy, g2.standoff_mx, g2.standoff_my = nil, nil, nil, nil
+  FS.plan_for_goal({}, g2, info, {}, 13612, nil)
+  check("on, no standoff: saved point", g2.approach_fx == 140.03 and g2.approach_fy == 133.07, g2.approach_fx)
+  -- off: the saved point, as before
+  C.PT2_FAST_SETUP_UNDO_FRESH = false
+  local g3 = mk()
+  FS.plan_for_goal({}, g3, info, {}, 13612, nil)
+  check("off: stale saved point (old rule)", g3.approach_fx == 140.03 and g3.approach_fy == 133.07
+        and g3.approach_mx == 140 and g3.approach_my == 133, g3.approach_fx)
+  check("off: undo ran", g3.substate == "approach" and g3._fs_off == true)
+  C.PT2_FAST_SETUP_UNDO_FRESH = was
 end
 
 -- ── sight length: the arena double takes (Nov 24) ─────────────────────────

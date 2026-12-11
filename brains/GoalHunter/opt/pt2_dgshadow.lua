@@ -789,4 +789,7 @@ function M.played(job, V2)
   _G._dg_think_us = (_G._dg_think_us or 0) + dt
 end
 
+-- PT2_RANK_DUMP (pt2_rankdump, log only) uses the same copy and guards
+M.copy_inp, M.env_keep, M.env_back, M.raw_us = copy_inp, env_keep, env_back, raw_us
+
 return M

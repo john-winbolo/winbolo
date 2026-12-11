@@ -21,6 +21,8 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- PT2_DBL_NO_CROSS_INFLUENCE reads the influence map: 0 here (no front)
+_G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 
 if math.atan2 then
   local _atan1, _atan2 = math.atan, math.atan2
@@ -132,9 +134,10 @@ end
 local INFO = { tankx = 128 * 256, tanky = 134 * 256, armour = 40 }
 local KEY = "k1"
 
+local ARGS_NPB = 0   -- the PT2_STANDOFF_FIRST_BLOCKER section sets 1
 local function args(goal, world, pill, sscan, now, state)
   return { state = state or {}, goal = goal, info = INFO, world = world, pill = pill, sscan = sscan,
-           no_builder = false, npb = 0, radius = C.PPT_STANDOFF or 7.0, now = now }
+           no_builder = false, npb = ARGS_NPB, radius = C.PPT_STANDOFF or 7.0, now = now }
 end
 
 -- Deep equality; functions count as equal (closures are new each run).
@@ -194,11 +197,19 @@ local function run(env)
   return res
 end
 
+-- GOAL_BLITZ: the goals below are a blitz of 2+ tanks (attack.lua sets
+-- _blitz and _pt2_blitz2); "cmdr_alone": _blitz with no second tank yet.
+local GOAL_BLITZ = false
+local function blitz_marks(goal)
+  if GOAL_BLITZ then goal._blitz = true; goal._pt2_blitz2 = (GOAL_BLITZ == true) or nil end
+  return goal
+end
+
 local function new_env(n_group, now)
   local world, pill = make_world(n_group)
   local env = { world = world, pill = pill, now = now or 100, state = {} }
-  env.goal = { scan_spots = spots(), _is_ppt = true, target_id = 1, mx = PMX, my = PMY,
-               _shield_scan_pending = true }
+  env.goal = blitz_marks({ scan_spots = spots(), _is_ppt = true, target_id = 1, mx = PMX, my = PMY,
+               _shield_scan_pending = true })
   env.v1 = v1_scan(world, pill)
   return env
 end
@@ -206,7 +217,7 @@ end
 -- The one-go answer, as after_scan gives it on tick now.
 local function one_go(n_group, now)
   local world, pill = make_world(n_group)
-  local goal = { scan_spots = spots(), _is_ppt = true, target_id = 1, mx = PMX, my = PMY }
+  local goal = blitz_marks({ scan_spots = spots(), _is_ppt = true, target_id = 1, mx = PMX, my = PMY })
   local v1 = v1_scan(world, pill)
   local out = PA.after_scan(args(goal, world, pill, v1, now))
   return out, goal, v1
@@ -925,6 +936,175 @@ do
   C.PT2_SLICE_BY_TIME = false
   C.PT2_EVALUATOR = "old"
   _G.brain = { targetMs = 0 }
+end
+
+-- ── PT2_STANDOFF_FIRST_BLOCKER: no safe point with no carried pill ──────
+-- Review round 4 (finding 10), Andrew 2026-12-08 "Yes it should do it
+-- without the blocker": no safe point in the evaluate with no carried pill
+-- (sfb why=no_safe) = no blocker search, and the take's evaluate runs again
+-- as with the knob off. Stand-ins: the old evaluator with an sfb (counted),
+-- and its evaluate gives no safe point while the carried pill is out.
+-- Blitz takes only (Andrew 2026-12-08): this section's takes are a blitz.
+print("== PT2_STANDOFF_FIRST_BLOCKER: no safe point -> the take as with the knob off")
+do
+  local knob0 = C.PT2_STANDOFF_FIRST_BLOCKER
+  ARGS_NPB = 1
+  GOAL_BLITZ = true
+  local real_eval, real_sfb = V2.evaluate, V2.sfb
+  local n_sfb, calls, no_safe = 0, {}, true
+  V2.sfb = function(inp, res) n_sfb = n_sfb + 1; return res, { tried = {}, why = "stub" } end
+  V2.evaluate = function(inp, ...)
+    local r = real_eval(inp, ...)
+    calls[#calls + 1] = { npb = inp.num_pill_blockers, sfb = inp.sfb_npb ~= nil }
+    if inp.sfb_npb and no_safe and r then r.best = nil end
+    return r
+  end
+  local function reset() calls = {}; n_sfb = 0 end
+  local function all(f) for _, c in ipairs(calls) do if not f(c) then return false end end return #calls > 0 end
+  local function some(f) for _, c in ipairs(calls) do if f(c) then return true end end return false end
+  -- the knob-off references (one go)
+  C.PT2_STANDOFF_FIRST_BLOCKER = false
+  local REF_OFF = one_go(3, 101)
+  reset()
+  local REF_OFF2 = one_go(3, 102)
+  check("knob off: every evaluate with the carried pill, no sfb", all(function(c) return c.npb == 1 and not c.sfb end)
+        and n_sfb == 0, #calls)
+  check("knob off: a v2 take", REF_OFF and REF_OFF.pt2 == true, REF_OFF and REF_OFF.pt2)
+  C.PT2_STANDOFF_FIRST_BLOCKER = true
+  -- one go: the second evaluate with the carried pill gives the knob-off take
+  reset()
+  local out1, g1 = one_go(3, 101)
+  check("one go: first evaluate with no carried pill", calls[1] and calls[1].npb == 0 and calls[1].sfb, nil)
+  check("one go: then the evaluate as with the knob off", some(function(c) return c.npb == 1 and not c.sfb end), #calls)
+  check("one go: no blocker search (sfb not run)", n_sfb == 0, n_sfb)
+  check("one go: the take goes ahead, the knob-off answer", out1 and out1.pt2 == true and deep_eq(out1, REF_OFF), out1)
+  -- split: the run starts again from part 0 with no sfb_prep
+  reset()
+  local env = new_env(3, 100)
+  local res = run(env)
+  local out = env.goal._shield_scan
+  check("split: plan set", res[#res] == "set", table.concat(res, ","))
+  check("split: then the evaluate as with the knob off", some(function(c) return c.npb == 1 and not c.sfb end), #calls)
+  check("split: no blocker search (sfb not run)", n_sfb == 0, n_sfb)
+  local ref = (env.now - 1 == 102) and REF_OFF2 or one_go(3, env.now - 1)
+  check("split: the take goes ahead, the knob-off answer", out and out.pt2 == true and deep_eq(out, ref), env.now)
+  check("split: the fallback mark cleared with the run", env.goal._pt2_sfb_off == nil, env.goal._pt2_sfb_off)
+  -- a safe point with no carried pill: no fallback, the blocker search runs
+  no_safe = false
+  reset()
+  local out2 = one_go(3, 101)
+  check("safe point: no second evaluate", all(function(c) return c.npb == 0 and c.sfb end), #calls)
+  check("safe point: the blocker search ran once", n_sfb == 1, n_sfb)
+  check("safe point: a v2 take", out2 and out2.pt2 == true, nil)
+  reset()
+  local env2 = new_env(3, 100)
+  run(env2)
+  check("split, safe point: no restart, sfb once", all(function(c) return c.npb == 0 and c.sfb end) and n_sfb == 1,
+        n_sfb)
+  V2.evaluate, V2.sfb = real_eval, real_sfb
+  ARGS_NPB = 0
+  GOAL_BLITZ = false
+  C.PT2_STANDOFF_FIRST_BLOCKER = knob0
+end
+
+-- ── Blitz takes only: a solo take with the knobs on = the knobs off ─────
+-- Andrew 2026-12-08: "I had actually meant ONLY for blitz, I did not
+-- intend anything to touch the solo takes v2". A solo take (no _blitz), and
+-- a blitz commander with no second tank yet (_blitz, no _pt2_blitz2), run
+-- as with PT2_STANDOFF_FIRST_BLOCKER and PT2_TIE_TANK_ANGLE off: no
+-- sfb_prep (every evaluate with the carried pill), no sfb, no no_safe
+-- fallback, no PT2_SFB line, the same answer. A blitz of 2+ tanks still
+-- runs sfb.
+print("== blitz takes only: solo take with the knobs on = knobs off")
+do
+  local k_sfb, k_tie, p2 = C.PT2_STANDOFF_FIRST_BLOCKER, C.PT2_TIE_TANK_ANGLE, _G._PRINT2_ENABLED
+  _G._PRINT2_ENABLED = true
+  ARGS_NPB = 1
+  local real_eval, real_sfb = V2.evaluate, V2.sfb
+  local n_sfb, calls = 0, {}
+  V2.sfb = function(inp, res) n_sfb = n_sfb + 1; return res, { tried = {}, why = "stub" } end
+  -- no safe point while the carried pill is out: the no_safe fallback
+  -- would run if sfb_prep ran
+  V2.evaluate = function(inp, ...)
+    local r = real_eval(inp, ...)
+    calls[#calls + 1] = { npb = inp.num_pill_blockers, sfb = inp.sfb_npb ~= nil, carried = inp.carried_pills,
+                          tie = inp.tie_tank_angle, blitz2 = inp.blitz2 }
+    if inp.sfb_npb and r then r.best = nil end
+    return r
+  end
+  local function reset() calls = {}; n_sfb = 0; for i = #lines, 1, -1 do lines[i] = nil end end
+  local function all(f) for _, c in ipairs(calls) do if not f(c) then return false end end return #calls > 0 end
+  local function knob_off_call(c) return c.npb == 1 and not c.sfb and c.carried == INFO.carried_pills and not c.tie end
+  local function no_sfb_line() return find_line("PT2_SFB") == nil end
+  INFO.carried_pills = 1
+  for _, mode in ipairs({ false, "cmdr_alone" }) do
+    local tag = mode and "blitz cmdr alone" or "solo"
+    GOAL_BLITZ = mode
+    C.PT2_STANDOFF_FIRST_BLOCKER, C.PT2_TIE_TANK_ANGLE = false, false
+    reset()
+    local ref1 = one_go(3, 101)
+    local env0 = new_env(3, 100); run(env0)
+    local ref2, ref2_now = env0.goal._shield_scan, env0.now
+    C.PT2_STANDOFF_FIRST_BLOCKER, C.PT2_TIE_TANK_ANGLE = true, true
+    reset()
+    local out1, g1 = one_go(3, 101)
+    check(tag .. ", one go: every evaluate as with the knobs off (carried pill in, no tie)",
+          all(knob_off_call), #calls)
+    check(tag .. ", one go: no sfb, no PT2_SFB, no fallback mark",
+          n_sfb == 0 and no_sfb_line() and g1._pt2_sfb_off == nil, n_sfb)
+    check(tag .. ", one go: the knob-off answer", out1 and out1.pt2 == true and deep_eq(out1, ref1), nil)
+    reset()
+    local env = new_env(3, 100); run(env)
+    check(tag .. ", split: every evaluate as with the knobs off", all(knob_off_call), #calls)
+    check(tag .. ", split: no sfb, no PT2_SFB, no restart", n_sfb == 0 and no_sfb_line() and env.now == ref2_now,
+          env.now)
+    check(tag .. ", split: the knob-off answer", deep_eq(env.goal._shield_scan, ref2), nil)
+  end
+  -- a blitz of 2+ tanks: sfb_prep runs, and the no_safe fallback with it
+  GOAL_BLITZ = true
+  reset()
+  local out3, g3 = one_go(3, 101)
+  check("blitz: first evaluate with no carried pill", calls[1] and calls[1].npb == 0 and calls[1].sfb
+        and calls[1].blitz2 == true, nil)
+  local last = calls[#calls]
+  check("blitz: no safe point -> the no_safe fallback (PT2_SFB why=no_safe)",
+        find_line("PT2_SFB .*why=no_safe") ~= nil and last and last.npb == 1 and not last.sfb, #calls)
+  -- with a safe point the blitz runs the blocker search
+  V2.evaluate = function(inp, ...)
+    local r = real_eval(inp, ...)
+    calls[#calls + 1] = { npb = inp.num_pill_blockers, sfb = inp.sfb_npb ~= nil }
+    return r
+  end
+  reset()
+  one_go(3, 101)
+  check("blitz, safe point: sfb ran once", n_sfb == 1 and calls[1] and calls[1].sfb, n_sfb)
+  -- build_inp: the tie flag only on a blitz (the v2 evaluator's knob_inp:
+  -- the old one has no tie flag)
+  local ev0 = C.PT2_EVALUATOR
+  C.PT2_EVALUATOR = "v2"
+  local world, pill = make_world(0)
+  local function tie_of(goal) return PA.build_inp({}, goal, INFO, world, pill, false, 1, 7.0, 100).tie_tank_angle end
+  check("build_inp: tie on on a solo take", tie_of({}) == true and tie_of({ _blitz = true }) == true
+        and tie_of({ _pt2_blitz2 = true }) == true, nil)
+  check("build_inp: tie on on a 2+ tank blitz", tie_of({ _blitz = true, _pt2_blitz2 = true }) == true, nil)
+  C.PT2_TIE_TANK_ANGLE = false
+  check("build_inp: tie off with the knob off, blitz too", tie_of({ _blitz = true, _pt2_blitz2 = true }) == false, nil)
+  -- a solo take on the v2 evaluator: PT2_TIE_TANK_ANGLE on = off (one go)
+  V2.evaluate, V2.sfb = real_eval, real_sfb
+  C.PT2_STANDOFF_FIRST_BLOCKER = false
+  GOAL_BLITZ = false
+  C.PT2_TIE_TANK_ANGLE = false
+  local okr, ref_v2 = pcall(one_go, 3, 101)
+  C.PT2_TIE_TANK_ANGLE = true
+  local oko, out_v2 = pcall(one_go, 3, 101)
+  check("v2 evaluator, solo, no tied points: PT2_TIE_TANK_ANGLE on = off", okr and oko and ref_v2 and ref_v2.pt2 == true
+        and deep_eq(out_v2, ref_v2), okr and oko and "differ" or tostring(ref_v2))
+  C.PT2_EVALUATOR = ev0
+  INFO.carried_pills = nil
+  V2.evaluate, V2.sfb = real_eval, real_sfb
+  ARGS_NPB = 0
+  GOAL_BLITZ = false
+  C.PT2_STANDOFF_FIRST_BLOCKER, C.PT2_TIE_TANK_ANGLE, _G._PRINT2_ENABLED = k_sfb, k_tie, p2
 end
 
 -- ── knob off: split_get finds nothing, after_scan unchanged ──────────────

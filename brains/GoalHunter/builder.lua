@@ -2287,6 +2287,28 @@ local SEND_SITE_JOB = {
   place_pill = "pill", trail_drop = "pill",  -- a pill on a pill: a repair
 }
 M._SEND_SITE_JOB = SEND_SITE_JOB
+
+-- C.BUILDER_HOLD_UNDER_PILL_FIRE: the sends the hold leaves alone. Each one
+-- exists to work under that fire: a player's own place order (goal
+-- pill_place) and the emergency drop beside our tank (goal._place_forced),
+-- as for the keep-out; the deep-sea pill harvest (sea_mine / sea_boat); the
+-- forced wall-shield slot of a pill take (wall_shield, not a background
+-- wall); the base shield sustain loop (it times each trip against the
+-- pill's shells itself, M.bss_trip_hit).
+local PILL_FIRE_EXEMPT_SITE = {
+  sea_mine = true, sea_boat = true,
+  base_shield_sustain = true, base_shield_sustain_farm = true,
+}
+function M.pill_fire_exempt(state, site)
+  local g = state and state.goal
+  if g and (g.kind == "pill_place" or (site == "place_pill" and g._place_forced)) then
+    return true
+  end
+  if PILL_FIRE_EXEMPT_SITE[site] then return true end
+  if site == "wall_shield" and not (state.builder and state.builder.bg_wall) then return true end
+  return false
+end
+
 local function send_refused(state, world, info, now, site, x, y, job)
   -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): a visible enemy tank
   -- within the keep-out radius of the target or the walk = no send. Asked
@@ -2303,6 +2325,20 @@ local function send_refused(state, world, info, now, site, x, y, job)
                                    site = site,
                                    mode = state.builder and state.builder.mode }
     return true
+  end
+  -- C.BUILDER_HOLD_UNDER_PILL_FIRE: no send when a pill shot (one in the
+  -- air, or one a pill is predicted to fire at the tank) kills him on his
+  -- trip (danger.pill_shot_predict). Otherwise he goes, even under fire.
+  -- C.BUILDER_SEND_STEER_PATHS: first try other tank paths; one with no
+  -- predicted hit sends him and steers the tank (danger.pill_send_check).
+  if C.BUILDER_HOLD_UNDER_PILL_FIRE and not M.pill_fire_exempt(state, site) then
+    local j = job or SEND_SITE_JOB[site]
+    local res = danger.pill_send_check(state, world, info, now, site, j, x, y)
+    if res and res.hit then
+      state._builder_no_dispatch = { tick = now, why = "pill_shot", site = site,
+                                     mode = state.builder and state.builder.mode }
+      return true
+    end
   end
   if not C.BUILDER_SEND_CERTAIN_DEATH_ONLY then return false end
   local hit = danger.lgm_certain_death(world, info, x, y,

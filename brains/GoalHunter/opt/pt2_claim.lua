@@ -293,12 +293,13 @@ function M.chain_partners(state, id)
   return out
 end
 
--- Sender: change-detect, 300-tick heartbeat (the pblk / bwl shape).
+-- Sender: change-detect, ally_state.HS_HEARTBEAT_TICKS (300) heartbeat
+-- (the pblk / bwl shape).
 function M.tx(state, world, now, try_send)
   local pl = M.payload(state, world)
   M.note_chain(state, pl)
   if pl ~= state._last_pch_sent
-     or (pl and (now - (state._last_pch_tick or -100000)) >= 300) then
+     or (pl and (now - (state._last_pch_tick or -100000)) >= ally_state.HS_HEARTBEAT_TICKS) then
     local msg = pl and ("/info pch " .. pl) or (state._last_pch_sent and "/info pch")
     if msg and try_send(msg, 0) then
       state._last_pch_sent = pl

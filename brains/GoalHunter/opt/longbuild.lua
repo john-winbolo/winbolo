@@ -344,6 +344,112 @@ function LB.cell(ctx, cx, cy)
   return 0 - enm, fcov, 0 - seap, fcov - enm - seap
 end
 
+-- ── place support terms (C.PLACE_SUPPORT_TERMS, Andrew 2026-12-05) ─────
+--   dead     -PLACE_DEAD_COVER_W x share of deep sea (C.T_DEEPSEA, all of
+--            it: no free share, no outer-sea mask) in the Euclidean disc
+--            dx*dx + dy*dy <= 64 round the cell (tile centres, 197 tiles).
+--            An off-map tile counts as deep sea (the map edge is sea); an
+--            unknown tile is not sea.
+--   fpocket  -PLACE_FOREST_POCKET_W x share of forest (C.T_FOREST) in the
+--            disc dx*dx + dy*dy <= 9 (29 tiles). Off-map: not forest.
+-- Terrain comes from U.ttype_peek (no change detection; see longbuild's
+-- header). Per-scan context: row prefix sums of deep sea and forest, built
+-- on first use per row and grown to the right as the scan moves along it, so
+-- a tile is read about once per scan and a cell costs 24 row lookups.
+-- (r = 8 and r = 3 are fixed by the approved spec, not PILL_FIRE_RANGE.)
+local function half_widths(r)
+  local hw = {}   -- hw[dy + r + 1] (1-based: array part, not hash)
+  for dy = -r, r do
+    local h = 0
+    while (h + 1) * (h + 1) + dy * dy <= r * r do h = h + 1 end
+    hw[dy + r + 1] = h
+  end
+  return hw
+end
+local HW8, HW3 = half_widths(8), half_widths(3)
+local N8, N3 = 0, 0
+for i = 1, 17 do N8 = N8 + 2 * HW8[i] + 1 end
+for i = 1, 7 do N3 = N3 + 2 * HW3[i] + 1 end
+LB.PLACE_DISC_N8, LB.PLACE_DISC_N3 = N8, N3   -- 197, 29
+
+-- peek(mx, my) = terrain type (default U.ttype_peek; the tests pass their own).
+function LB.place_ctx(peek)
+  return { peek = peek or U.ttype_peek, rows = {}, reads = 0 }
+end
+
+-- Fill row prefix entries for columns x0..x1 (x0 = r.hi + 1 or r.lo).
+local function row_fill(pc, r, y, x0, x1)
+  local peek, DS, FO = pc.peek, C.T_DEEPSEA, C.T_FOREST
+  local d, f = r.d, r.f
+  local cd, cf = d[x0 - 1], f[x0 - 1]
+  for x = x0, x1 do
+    local tt = peek(x, y)
+    if tt == DS then cd = cd + 1 elseif tt == FO then cf = cf + 1 end
+    d[x], f[x] = cd, cf
+  end
+  pc.reads = pc.reads + (x1 - x0 + 1)
+  r.hi = x1
+end
+
+-- Deep-sea and forest counts in row y (in map), columns a..b (in map, a <= b).
+local function row_span(pc, y, a, b)
+  local r = pc.rows[y]
+  if not r or a < r.lo then
+    -- Start 8 columns left of the ask: the same row is asked again with a
+    -- wider half width as the scan moves down (else it rebuilds each time).
+    local hi = r and r.hi or b
+    local lo = a - 8
+    if lo < 0 then lo = 0 end
+    r = { lo = lo, hi = lo - 1, d = { [lo - 1] = 0 }, f = { [lo - 1] = 0 } }
+    pc.rows[y] = r
+    row_fill(pc, r, y, lo, hi)
+  end
+  if b > r.hi then row_fill(pc, r, y, r.hi + 1, b) end
+  return r.d[b] - r.d[a - 1], r.f[b] - r.f[a - 1]
+end
+
+-- Returns dead (<= 0), fpocket (<= 0), deep share (0..1), forest share (0..1).
+function LB.place_terms(pc, cx, cy)
+  local nd, nf = 0, 0
+  local wd = C.PLACE_DEAD_COVER_W or 0
+  local wf = C.PLACE_FOREST_POCKET_W or 0
+  if wd ~= 0 then
+    for dy = -8, 8 do
+      local h, y = HW8[dy + 9], cy + dy
+      local w = 2 * h + 1
+      if y < 0 or y >= MAPW then
+        nd = nd + w
+      else
+        local a, b = cx - h, cx + h
+        if a < 0 then a = 0 end
+        if b > MAPW - 1 then b = MAPW - 1 end
+        if a > b then
+          nd = nd + w
+        else
+          local sd = row_span(pc, y, a, b)
+          nd = nd + sd + (w - (b - a + 1))
+        end
+      end
+    end
+  end
+  if wf ~= 0 then
+    for dy = -3, 3 do
+      local h, y = HW3[dy + 4], cy + dy
+      if y >= 0 and y < MAPW then
+        local a, b = cx - h, cx + h
+        if a < 0 then a = 0 end
+        if b > MAPW - 1 then b = MAPW - 1 end
+        if a <= b then
+          local _, sf = row_span(pc, y, a, b)
+          nf = nf + sf
+        end
+      end
+    end
+  end
+  local sd, sf = nd / N8, nf / N3
+  return 0 - wd * sd, 0 - wf * sf, sd, sf
+end
+
 -- Per-tick hook (perception.update, knob on only).
 function LB.tick(state, enemy_tanks)
   local now = state.tick or 0

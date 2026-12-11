@@ -47,6 +47,12 @@ typedef struct BrainWorldSim BrainWorldSim;
 /* Ticks of our tank's track a run records (C.LGM_SHELL_HULL_TRACK): the
  * longest shell flight, 63 moves and the expiry tick after them. */
 #define WSIM_TRACK_MAX   64
+/* Ticks of the track a run keeps for the builder pill shot prediction
+ * (C.BUILDER_HOLD_UNDER_PILL_FIRE, wsim_our_track_long): the whole builder
+ * trip. The longest trip seen in the p1 arena was 274 brain ticks; 288
+ * adds the lag shift at 250 ms RTT (13 ticks) and one tick. Only that
+ * reader asks for more than WSIM_TRACK_MAX; the run itself is unchanged. */
+#define WSIM_TRACK_LONG_MAX 288
 
 typedef struct {
   uint8_t  mx, my;
@@ -223,6 +229,18 @@ struct BrainWorldSim {
   float         real_decel_rate;       /* WU/tick per tick (0.25) */
   int           real_min_move;         /* WU (6) */
 
+  /* Real turn (brainWorldSimSetRealTurn, the builder send steer only).
+   * 0 (the default, and what a clear restores) is the old model: our tank
+   * moves straight at the next waypoint. On, with real_speed on: our tank
+   * starts on the heading brainWorldSimAddTank gave it and each tick turns
+   * toward the waypoint centre as tank.c tankTurn does with the turn key
+   * held: turn_rate[terrain] bradians a tick, an eighth of it for the first
+   * 6 ticks of a turn to one side. It moves its residual along the 16-way
+   * heading (utilGet16Dir, utilCalcDistance), as tankMoveUnified does.
+   * A waypoint is reached when the tank enters its square. */
+  int           real_turn;
+  float         turn_rate[16];         /* bradians/tick, by terrain type */
+
   /* Cooperative abort flag (SDL_AtomicInt *). Polled at the per-tick
    * checkpoint in brainWorldSimRun. NULL disables polling. void * so
    * this header doesn't pull in SDL3 — the .c file casts on read. */
@@ -230,10 +248,11 @@ struct BrainWorldSim {
 
   /* Our tank's track (C.LGM_SHELL_HULL_TRACK): its world position at the
    * end of each simulated tick, track_wx[t - 1] for tick t, for the first
-   * WSIM_TRACK_MAX ticks of the last run. track_n is how many ticks were
+   * WSIM_TRACK_LONG_MAX ticks of the last run (wsim_our_track gives the
+   * first WSIM_TRACK_MAX). track_n is how many ticks were
    * recorded; a run resets it. Output only: nothing in the run reads it. */
-  int32_t       track_wx[WSIM_TRACK_MAX];
-  int32_t       track_wy[WSIM_TRACK_MAX];
+  int32_t       track_wx[WSIM_TRACK_LONG_MAX];
+  int32_t       track_wy[WSIM_TRACK_LONG_MAX];
   int           track_n;
 };
 
@@ -296,6 +315,10 @@ void brainWorldSimSetExitStart(BrainWorldSim *sim, int exit_start);
 /* Turn the real-speed model on or off for the next run (see the
  * BrainWorldSim real_speed fields). A rate or min move <= 0 takes the
  * classic rule. A clear turns it off. */
+/* rates: 16 turn rates by terrain type, NULL = the classic rates; pct:
+ * the tank's turn modifier (100 = none). */
+void brainWorldSimSetRealTurn(BrainWorldSim *sim, int on, const float *rates,
+                              int pct);
 void brainWorldSimSetRealSpeed(BrainWorldSim *sim, int on, float accel_rate,
                                float decel_rate, int min_move);
 

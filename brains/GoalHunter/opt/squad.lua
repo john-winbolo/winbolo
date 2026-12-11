@@ -574,6 +574,13 @@ function M.reset_blitz_state(state)
   state._blitz_new_call         = nil
   state._blitz_offer_pill       = nil
   state._blitz_pill_reject      = nil
+  -- Review round 4 (finding 19): the quick-spot fallback offer, the
+  -- soldier's wait-for-scan record (an old `since` skipped the wait), the
+  -- commander's pending-arbitration stamps, and the spot re-check clock.
+  state._blitz_offer_fallback   = nil
+  state._blitz_spot_pending     = nil
+  state._blitz_arb_pending      = nil
+  state._bsr_tick               = nil
   -- Blitz-designated suicider is per-take and per-life: a respawn must not come
   -- back still suiciding for a blitz that ended while it was dead. The pending
   -- send queue goes too — those designations were for the previous life's take.
@@ -852,14 +859,29 @@ local _ARB_AIM_Y = { 128, 1, 1, 254, 254 }
 -- aim set shield.AIM_OFFSETS_TILE_FIRE, shell test aim_line_trees, plus the
 -- tapering line margin. Blocked unless one aim point passes both. 0 (KEEL) =
 -- this function's own copy below, unchanged.
-local function blitz_spot_shot_blocked(world, sfx, sfy, pmx, pmy, now, pn, quiet)
+-- own_k (C.BLITZ_BLOCKER_PILL, arena fix 2026-12-08): the packed square of
+-- that soldier's own blocker pill, left out of the LOS margin (as the GO
+-- gate leaves out our own); nil = every blocker counts, as before.
+-- Waste fix 2026-12-08 (arena A take 1, t=334-336): the square is left out
+-- of the shell walk too (skip_key). Only the margin skipped it, so every
+-- aim failed the shell test on the soldier's pending pill and the spot was
+-- rejected with no reject line. The soldier picked its aim with that square
+-- as a block (blitz_blocker.pick_square), so its own aim does not need it.
+-- A shell-only reject with own_k now prints BLITZ_SPOT_SHELL_REJECT.
+local function blitz_spot_shot_blocked(world, sfx, sfy, pmx, pmy, now, pn, quiet, own_k)
   local ox = math.floor(sfx * 256 + 0.5)
   local oy = math.floor(sfy * 256 + 0.5)
   local omx, omy = bit.rshift(ox, 8), bit.rshift(oy, 8)  -- spot tile: boat or land shot
   local margin = C.BLITZ_SPOT_LOS_MARGIN or 0
   if margin > 0 then
+    local ctx = nil
+    if own_k then
+      ctx = SM.new_ctx(world, pmx, pmy)
+      ctx.memo[own_k] = false
+    end
     local idx = SM.clear_aim_margin(ox, oy, pmx, pmy, world, margin,
-      { site = "arb_p" .. tostring(pn), tick = now, spot_fx = sfx, spot_fy = sfy, quiet = quiet })
+      { site = "arb_p" .. tostring(pn), tick = now, spot_fx = sfx, spot_fy = sfy, quiet = quiet, ctx = ctx,
+        skip_key = own_k, log_shell = own_k ~= nil })
     return idx == nil
   end
   -- Clear if ANY aim point (pill center or a corner) has an unobstructed shell
@@ -1129,6 +1151,20 @@ function M.blitz_arbitrate(state, info, now, self_pn)
       -- 2026-09-26: a malformed, off-map or far-away bes counts as no offer
       -- (not answered, so not accepted), so it never reaches the spot test.
       local fx, fy = M.parse_bes(slot.info.bes, state.goal and state.goal.mx, state.goal and state.goal.my)
+      -- C.BLITZ_SPOT_WAIT_FOR_SCAN (Andrew Dec 8 2026, g06): a negotiating
+      -- soldier with no bes is still running its full spot scan. It stays
+      -- in the roster as pending (not answered: neither accepted nor
+      -- rejected) until its spot arrives; log the wait once per stretch.
+      if C.BLITZ_SPOT_WAIT_FOR_SCAN and BRAIN_DEBUG_MODE then
+        state._blitz_arb_pending = state._blitz_arb_pending or {}
+        if slot.info.sqst == "nego" and not slot.info.bes then
+          if not state._blitz_arb_pending[pn] then
+            state._blitz_arb_pending[pn] = now
+          end
+        elseif state._blitz_arb_pending[pn] then
+          state._blitz_arb_pending[pn] = nil
+        end
+      end
       parts[#parts + 1] = { pn = pn, fx = fx, fy = fy,
                             bd = tonumber(slot.info.bd or ""),
                             committed = (slot.info.sub == "blitz_wait") or (slot.info.rdy == "1") }
@@ -1189,9 +1225,16 @@ function M.blitz_arbitrate(state, info, now, self_pn)
   local gmx = state.goal and state.goal.mx
   local gmy = state.goal and state.goal.my
   if gmx then
+    -- C.BLITZ_BLOCKER_PILL (arena fix 2026-12-08, smoke4_C t=3064): a
+    -- soldier's own blocker square (its bbk) sits on its centre line by
+    -- design; it is left out of the margin, or we reject its spot every
+    -- tick while its man builds.
+    local BBK = C.BLITZ_BLOCKER_PILL and require("blitz_blocker")
+    local tpid = state.goal and state.goal.target_id
     for _, p in ipairs(parts) do
       if p.fx and p.pn ~= self_pn and not reject[p.pn]
-         and blitz_spot_shot_blocked(state.world, p.fx, p.fy, gmx, gmy, now, p.pn) then
+         and blitz_spot_shot_blocked(state.world, p.fx, p.fy, gmx, gmy, now, p.pn, nil,
+                                     BBK and BBK.ally_square_key(p.pn, tpid, now) or nil) then
         reject[p.pn] = true
       end
     end
@@ -1949,6 +1992,14 @@ update_body = function(state, info, now, world)
       local call       = state.blitz_calls and state.blitz_calls[acc]
       local accepts_us = false
       local bac        = cslot and cslot.info and cslot.info.bac
+      -- C.BLITZ_CANCEL_CLEARS_ACCEPT (bug found in blitz_safety_S2 Dec 8
+      -- 2026): an accept older than its keep window (HS_KEEP_TICKS.bac) is
+      -- stale. merge_info drops it only when an /info extra arrives, so a
+      -- commander that sends none would keep us committed for ever.
+      if bac and C.BLITZ_CANCEL_CLEARS_ACCEPT then
+        local bt = cslot.hs and cslot.hs.bac
+        if bt and now - bt > ally_state.HS_KEEP_TICKS.bac then bac = nil end
+      end
       if bac then for s in tostring(bac):gmatch("%d+") do if tonumber(s) == self_pn then accepts_us = true break end end end
       local goal_ok = cslot and cslot.info
                       and (cslot.info.goal == "attack_pill" or cslot.info.goal == "capture_pill")

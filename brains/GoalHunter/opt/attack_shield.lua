@@ -2339,4 +2339,26 @@ function M.scan_slice(job, stop_us)
   error(r, 0)
 end
 
+
+-- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07; blitz_blocker.lua): the blocker
+-- slots for one aim, from the same score_aim the shield scan uses. The pill's
+-- return-fire path to our standoff (spot_fx, spot_fy, float tiles), minus our
+-- outgoing lane for aim_offset (wu inside the pill tile), the standoff tile,
+-- squares behind the standoff or too near it, squares nobody can build on,
+-- and squares the man cannot reach from (omx, omy). Returns the potential
+-- (empty, buildable) slots as { {mx, my}, ... } and true when that aim's own
+-- shot is blocked (no slots then).
+function M.blitz_blocker_slots(world, pmx, pmy, spot_fx, spot_fy, omx, omy, aim_offset)
+  local pill_wx = bit.bor(bit.lshift(pmx, 8), 128)
+  local pill_wy = bit.bor(bit.lshift(pmy, 8), 128)
+  local spot_wx = math.floor(spot_fx * 256 + 0.5)
+  local spot_wy = math.floor(spot_fy * 256 + 0.5)
+  local ret = cpf.simulate_shot(pill_wx, pill_wy, spot_wx, spot_wy, cpf.SHOT_PILL, 0)
+  if not ret then return {}, false end
+  local _, blocked, _, pot = score_aim(spot_wx, spot_wy, omx, omy, pmx, pmy,
+    pill_wx, pill_wy, aim_offset, nil, ret, world, false)
+  if blocked then return {}, true end
+  return pot or {}, false
+end
+
 return M

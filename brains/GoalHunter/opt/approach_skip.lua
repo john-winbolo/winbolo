@@ -179,6 +179,13 @@ function M.check(goal, info, world, now, obs_fn, state)
         return false
       end
     end
+    -- A blitz tests the moved spot (Andrew Dec 8 2026, "just test the moved
+    -- spot too"; attack.blitz_moved_spot_unsafe): unsafe = keep the run-up.
+    if goal._blitz and require("attack").blitz_moved_spot_unsafe(state or {}, world, goal,
+         "BLITZ_MOVED_SPOT_UNSAFE", "approach_skip", sfx, sfy, tx / 256, ty / 256) then
+      restore()
+      return false
+    end
     goal.standoff_fx, goal.standoff_fy = tx / 256, ty / 256
     goal.standoff_mx = U.mclamp(floor(goal.standoff_fx))
     goal.standoff_my = U.mclamp(floor(goal.standoff_fy))

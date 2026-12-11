@@ -2746,6 +2746,22 @@ function M.builder_can_repair(state, world, info, p)
   return out
 end
 
+-- C.BUILDER_HOLD_UNDER_PILL_FIRE: the winner gate's pill-shot test for one
+-- row (danger.pill_shot_predict on the row's target and job). A quick
+-- repair row (C.QUICK_REPAIR_ON_TAKE) is exempt. A refused row gets
+-- row.reject "pill_shot(...)"; true. Knob off: false, no work.
+function M.pill_fire_reject(state, world, info, now, row)
+  if not C.BUILDER_HOLD_UNDER_PILL_FIRE or row.quick then return false end
+  local res = danger.pill_send_check(state, world, info, now, "pool:" .. tostring(row.type),
+                                     row.type, row.mx, row.my)
+  if not (res and res.hit) then return false end
+  local h = res.hit
+  row.reject = string.format("pill_shot(pill #%s fired %s ends +%dt %s)", tostring(h.pill),
+                             h.f and ("+" .. h.f .. "t") or "air", h.t or -1, tostring(h.how))
+  row.reject_key = "pill_shot:" .. tostring(h.pill)
+  return true
+end
+
 -- -------------------------------------------------------------------------
 -- update — call once per tick from init.lua, AFTER builder.set_mode and
 -- BEFORE builder.decide. Publishes state._builder_pool (the panel + the rung
@@ -3111,6 +3127,10 @@ function M.update(state, world, info, now)
   -- next candidate, because a different target is a different walk and may be
   -- perfectly clear of the same round.
   local winner = nil
+  -- C.BUILDER_HOLD_UNDER_PILL_FIRE: a row whose trip a predicted pill shot
+  -- hits is rejected (M.pill_fire_reject); a quick repair of a take blocker
+  -- (C.QUICK_REPAIR_ON_TAKE: that send is made for the take, under the
+  -- target pill's fire) is not.
   if can_send then
     for _, row in ipairs(rows) do
       -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): a visible enemy
@@ -3118,7 +3138,8 @@ function M.update(state, world, info, now)
       -- rejects the row (reason enemy_keepout) and the next row is asked.
       if not row.reject
          and not (C.BUILDER_ENEMY_TANK_KEEPOUT
-                  and require("builder_keepout").pool_deny(state, info, now, row)) then
+                  and require("builder_keepout").pool_deny(state, info, now, row))
+         and not M.pill_fire_reject(state, world, info, now, row) then
         -- BUILDER_SEND_CERTAIN_DEATH_ONLY: the improved prediction, run
         -- whatever BUILDER_POOL_SHELL_GATE says. Off: lgm_shell_gate.
         -- A quick row always asks the certain-death prediction (its rule).

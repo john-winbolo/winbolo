@@ -33,6 +33,7 @@ package.loaded["print2"] = setmetatable({ set_tick = function() end },
 _G.print2 = function(s) LOG[#LOG + 1] = s end
 
 local C   = require("constants")
+C.PP_UTIL_PER_PILLS = 0   -- 2026-12-10: this file needs no utility reserve (ceil(total / 8): test_pp_util_per_pills.lua)
 local U   = require("util")
 local PF  = require("pathfinder")
 local SQ  = require("squad")
@@ -91,9 +92,9 @@ end
 
 -- ── 1. knobs ─────────────────────────────────────────────────────────────
 print("1. knobs")
-check("PANIC_BUILD_SPARE_PILL default true", DEFAULT_ON == true, DEFAULT_ON)
-check("PRESETS.keel PANIC_BUILD_SPARE_PILL = false", C.PRESETS.keel.PANIC_BUILD_SPARE_PILL == false)
-check("PRESETS.mast PANIC_BUILD_SPARE_PILL = false", C.PRESETS.mast.PANIC_BUILD_SPARE_PILL == false)
+-- Andrew, 2026-12-07: default off; the rest of this file tests the knob on.
+check("PANIC_BUILD_SPARE_PILL default false", DEFAULT_ON == false, DEFAULT_ON)
+C.PANIC_BUILD_SPARE_PILL = true
 
 -- ── 2. recorded: blitz soldier, util 0 ───────────────────────────────────
 print("2. recorded bot0: blitz soldier in blitz_wait, 1 pill, util 0")
@@ -227,8 +228,19 @@ do
   check("window open: spare drop still goes (place_pill)", b.mode == "place_pill", b.mode)
   check("  no PLACE_BLOCKED", logged("PLACE_BLOCKED") == nil, logged("PLACE_BLOCKED"))
   local st = { tick = 26919 }
+  -- C.STRATEGIC_PLACE_DURING_ATTACK_PILL off: refused at any range (2.2.1).
+  local sdap = C.STRATEGIC_PLACE_DURING_ATTACK_PILL
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = false
   check("window open: an ordinary new pill is still blitz_active",
         B.place_tile_check(st, world(), info(), 140, 126, 26919) == "blitz_active")
+  -- Knob on (2026-12-05): refused only while the tank is in the pill's fire
+  -- range. (139,127) is 9.4 tiles from #4 (144,119); (144,127) is 8.0.
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = true
+  check("window open, knob on, tank 9.4 tiles out: no refusal",
+        B.place_tile_check(st, world(), info(), 140, 126, 26919) == nil)
+  check("window open, knob on, tank 8.0 tiles out: blitz_active",
+        B.place_tile_check(st, world(), info({ tmx = 144 }), 140, 126, 26919) == "blitz_active")
+  C.STRATEGIC_PLACE_DURING_ATTACK_PILL = sdap
   -- Knob off in a window: the old path (no drop, suppressed).
   C.PANIC_BUILD_SPARE_PILL = false
   b = run(soldier_goal())

@@ -71,10 +71,13 @@ function M.push_fixes()
   local d = C.WSIM_DRIVE_WHILE_SLIDING and true or false
   local f = C.WSIM_HIT_FULL_DIST or 0
   local r = C.WSIM_HIT_FAR_FRAC or 0
+  -- WSIM_PILL_COOLDOWN_STEP (2026-12-06): the engine's +1 a cooldown.
+  local cs = C.WSIM_PILL_COOLDOWN_STEP and true or false
   local p = pushed_fixes
-  if p and p[1] == d and p[2] == f and p[3] == r then return end
-  set({ drive_while_sliding = d, hit_full_dist = f, hit_far_frac = r })
-  pushed_fixes = { d, f, r }
+  if p and p[1] == d and p[2] == f and p[3] == r and p[4] == cs then return end
+  set({ drive_while_sliding = d, hit_full_dist = f, hit_far_frac = r,
+        pill_cooldown_step = cs })
+  pushed_fixes = { d, f, r, cs }
 end
 
 --- Forget what was sent (tests; a new sim).
@@ -142,6 +145,43 @@ function M.capture_exit_path(path, smx, smy, pmx, pmy, max_exit, cap)
     added = added + 1
   end
   return out, incoming, added
+end
+
+--- WSIM_PLACE_SEND_POINT: the place sim path, cut at the builder's send
+--- point. Mirrors builder.set_mode (place_pill_strategic, "coverage"
+--- trigger): a square sends when its leash distance to the drop square is
+--- <= max_dist and either <= send_dist or the square itself is covered.
+--- The tank's own square is asked first, then the path in order; the path
+--- ends on the first square that sends. Pure: the caller passes the tests.
+---
+--- @param path      table    flat {x1,y1,x2,y2,...}, after the tank square
+--- @param smx       number   tank square
+--- @param smy       number
+--- @param gmx       number   drop square
+--- @param gmy       number
+--- @param covered   function (mx, my) -> true when a hostile pill covers it
+--- @param ldist     function (x1, y1, x2, y2) -> leash distance
+--- @param send_dist number   PLACE_COVERAGE_SEND_DIST
+--- @param max_dist  number   PLACE_DISPATCH_MAX_DIST
+--- @return table the path (cut, or the same table when no square sends),
+---   number|nil the waypoint it ends on (0 = the tank square, nil = no cut)
+function M.place_send_path(path, smx, smy, gmx, gmy, covered, ldist, send_dist, max_dist)
+  local function sends(x, y)
+    local d = ldist(x, y, gmx, gmy)
+    if d > max_dist then return false end
+    return d <= send_dist or covered(x, y)
+  end
+  if sends(smx, smy) then return { smx, smy }, 0 end
+  local np = math.floor(#(path or {}) / 2)
+  for i = 1, np do
+    if sends(path[2 * i - 1], path[2 * i]) then
+      if i == np then return path, i end
+      local out = {}
+      for k = 1, 2 * i do out[k] = path[k] end
+      return out, i
+    end
+  end
+  return path, nil
 end
 
 --- The goal pool damage cost with an exit leg:
@@ -233,6 +273,19 @@ function M.our_track(max_ticks, out)
   return f(max_ticks or 64, out)
 end
 
+--- The same track, up to the whole builder trip (the C sim keeps
+--- WSIM_TRACK_LONG_MAX, 288, src/bolo/internal/brain_worldsim.h): for the
+--- builder pill shot prediction (C.BUILDER_HOLD_UNDER_PILL_FIRE) only.
+--- An older exe without wsim_our_track_long gives 0.
+--- @param max_ticks number  most ticks wanted
+--- @param out table|nil  reused output table
+--- @return number n, table out
+function M.our_track_long(max_ticks, out)
+  local f = rawget(_G, "wsim_our_track_long")
+  if type(f) ~= "function" then return 0, out or {} end
+  return f(max_ticks, out)
+end
+
 --- Real speed for our tank in the next run (C.LGM_SHELL_HULL_TRACK): it
 --- starts at info.speed and speeds up or slows down at the engine's rates
 --- (tank.c tankAccel + the tankMoveUnified residual move) instead of
@@ -253,6 +306,33 @@ function M.set_real_speed(on, info)
   local acc = (r and r.tank_accel_rate or 0) * pct / 100
   local dec = (r and r.tank_decel_rate or 0) * pct / 100
   set(true, acc, dec, r and r.tank_min_move or 0)
+  return true
+end
+
+-- Real turn (wsim_set_real_turn, the builder send steer): with real speed
+-- on, our tank turns toward each waypoint at the terrain's turn rate (the
+-- live rules, the tank's turn modifier) and moves on its 16-way heading.
+-- false = the old straight model. Returns false without the C function.
+local TURN_RULE = {
+  [C.T_RIVER] = "turn_river", [C.T_SWAMP] = "turn_swamp", [C.T_CRATER] = "turn_crater",
+  [C.T_ROAD] = "turn_road", [C.T_FOREST] = "turn_forest", [C.T_RUBBLE] = "turn_rubble",
+  [C.T_GRASS] = "turn_grass", [C.T_BOAT] = "turn_boat", [C.T_DEEPSEA] = "turn_deep_sea",
+  [C.T_REFBASE] = "turn_refuel_base",
+}
+local turn_rates = {}
+function M.set_real_turn(on, info)
+  local set = rawget(_G, "wsim_set_real_turn")
+  if type(set) ~= "function" then return false end
+  if not on then set(false); return true end
+  local r = info and info.rules
+  local m = info and info.mods
+  local pct = (m and type(m.turn) == "number" and m.turn > 0) and m.turn or 100
+  if r and r.turn_grass then
+    for i = 0, 15 do turn_rates[i] = TURN_RULE[i] and r[TURN_RULE[i]] or 0 end
+    set(true, pct, turn_rates)
+  else
+    set(true, pct)
+  end
   return true
 end
 
