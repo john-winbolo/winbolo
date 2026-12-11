@@ -928,7 +928,9 @@ function M.bsc_park_better(p, q)
   if p.nb ~= q.nb then return p.nb > q.nb end
   return p.ncov > q.ncov
 end
-function M.base_shield_close_plan(state, world, pill, bmx, bmy, pdist)
+-- quiet: no BASE_SHIELD_CLOSE_SKIP line (the C.BASE_SHIELD_PICK_ORDER call
+-- for a far pill, which falls back to the side square).
+function M.base_shield_close_plan(state, world, pill, bmx, bmy, pdist, quiet)
   if not cpf_simulate_shot_with_tanks then return nil end
   local key = ((pill.my * 256 + pill.mx) * 256 + bmy) * 256 + bmx
   local masks = state._bsc_masks
@@ -970,6 +972,10 @@ function M.base_shield_close_plan(state, world, pill, bmx, bmy, pdist)
       mm.map[key] = masks
       mm.n = mm.n + 1
     end
+  end
+  -- C.BASE_SHIELD_PICK_ORDER: the walls and park point in the v2 order.
+  if C.BASE_SHIELD_PICK_ORDER then
+    return M.bsc_order_plan(state, world, pill, bmx, bmy, pdist, masks, key, quiet)
   end
   -- have: wall or forest already there; can: a wall can go there.
   local PC = require("pill_cover")
@@ -1053,6 +1059,17 @@ function M.base_shield_close_plan(state, world, pill, bmx, bmy, pdist)
     end
   end
   if not d1w then
+    M.bsc_skip_log(state, key, bmx, bmy, pill, pdist, best, #masks)
+    return nil
+  end
+  local walls = { { mx = bmx + BSC_DX[d1w], my = bmy + BSC_DY[d1w] } }
+  if d2w then walls[2] = { mx = bmx + BSC_DX[d2w], my = bmy + BSC_DY[d2w] } end
+  return walls
+end
+-- BASE_SHIELD_CLOSE_SKIP, once per pill and pad (open = points still open
+-- with the best walls, of n).
+function M.bsc_skip_log(state, key, bmx, bmy, pill, pdist, best, n)
+  do
     local seen = state._bsc_skip_key == key
     if C.BASE_SHIELD_V2_PLAN then
       local sm = state._bsc_skip_map
@@ -1067,13 +1084,116 @@ function M.base_shield_close_plan(state, world, pill, bmx, bmy, pdist)
       print2(string.format(
         "BASE_SHIELD_CLOSE_SKIP t=%d pad=(%d,%d) pill=(%d,%d) dist=%d anger=%.2f open=%d/%d (no wall next to the pad stops every shell)",
         state.tick or 0, bmx, bmy, pill.mx, pill.my, pdist or -1, pill.anger or 0,
-        best, #masks))
+        best, n))
     end
+  end
+end
+
+-- C.BASE_SHIELD_PICK_ORDER (2026-12-11): the close plan and the far-pill
+-- side wall pick their walls in the base_shield_v2 order. masks and key
+-- come from base_shield_close_plan (the shell to each of the 25 pad points).
+-- Square classes are base_shield_v2.square_class: a wall or half wall
+-- stands (cover now); grass, road and forest can take a new wall (forest
+-- is harvested first, so it ranks lower); swamp, water, boats, bases,
+-- pills and mines take none.
+-- Each wall set (none, one wall, two walls) is ranked by, in order:
+--   1. a park point with all 8 grid neighbours covered (a safe spot);
+--   2. more covered neighbours of the park point (bsc_park_eval);
+--   3. fewer new walls;
+--   4. fewer forest wall squares;
+--   5. shorter builder walk from the pad centre (base_shield_v2.walk_gt,
+--      the engine speeds: road and grass the same, so a side square
+--      beats a diagonal one);
+--   6. more covered pad points;
+--   7. the wall square order (BSC_DX).
+-- (1 to 5 are the v2 plan's order: margin, new wall, forest, walk.)
+-- Two walls only when no set with fewer walls gives a safe spot, or none
+-- covers a point. Every new wall set leaves the tank a way off the pad.
+-- Returns walls ({mx,my} list, build order; maybe empty) and the park
+-- record (builder.lua's shape), or nil (shielded already, or no plan).
+function M.bsc_order_plan(state, world, pill, bmx, bmy, pdist, masks, key, quiet)
+  local have, cand, forest = 0, {}, {}
+  for d = 1, 8 do
+    local sx, sy = bmx + BSC_DX[d], bmy + BSC_DY[d]
+    if not (sx == pill.mx and sy == pill.my) then
+      local c = BSV2.square_class(world, sx, sy)
+      if c == "stand" then
+        have = bit.bor(have, bit.lshift(1, d - 1))
+      elseif c == "can" or c == "forest" then
+        cand[#cand + 1] = d
+        forest[d] = c == "forest"
+      end
+    end
+  end
+  local open0 = bsc_open(masks, have)
+  if open0 == 0 then return nil end   -- already shielded
+  local tcx, tcy = bmx + 0.5, bmy + 0.5
+  local walk = {}
+  local function rank(ds)
+    local w, nf, wk = have, 0, 0
+    for x = 1, #ds do
+      local d = ds[x]
+      w = bit.bor(w, bit.lshift(1, d - 1))
+      if forest[d] then nf = nf + 1 end
+      local t = walk[d]
+      if not t then
+        t = BSV2.walk_gt(tcx, tcy, bmx + BSC_DX[d], bmy + BSC_DY[d]); walk[d] = t
+      end
+      wk = wk + t
+    end
+    local pk = M.bsc_park_eval(masks, w)
+    if not pk then return nil end
+    return { pk.nb == 8 and 0 or 1, 8 - pk.nb, #ds, nf, wk, #masks - pk.ncov,
+             ds[1] or 0, ds[2] or 0 }, pk, w
+  end
+  local function better(t, u)
+    if not u then return true end
+    for x = 1, #t do
+      if t[x] ~= u[x] then return t[x] < u[x] end
+    end
+    return false
+  end
+  local function exit_ok(d1, d2)
+    return M.base_shield_exit_ok(world, bmx, bmy, bmx + BSC_DX[d1], bmy + BSC_DY[d1],
+      d2 and bmx + BSC_DX[d2], d2 and bmy + BSC_DY[d2])
+  end
+  local bt, bpk, bw, bds
+  local function try(ds)
+    local t, pk, w = rank(ds)
+    if t and better(t, bt) then bt, bpk, bw, bds = t, pk, w, ds end
+  end
+  try({})
+  for _, d in ipairs(cand) do
+    if exit_ok(d) then try({ d }) end
+  end
+  if not bt or bt[1] ~= 0 then
+    local st, spk, sw, sds = bt, bpk, bw, bds
+    bt, bpk, bw, bds = nil, nil, nil, nil
+    for a = 1, #cand - 1 do
+      for c = a + 1, #cand do
+        if exit_ok(cand[a], cand[c]) then try({ cand[a], cand[c] }) end
+      end
+    end
+    if st and not (bt and bt[1] == 0) then bt, bpk, bw, bds = st, spk, sw, sds end
+  end
+  if not bt then
+    if not quiet then M.bsc_skip_log(state, key, bmx, bmy, pill, pdist, open0, #masks) end
     return nil
   end
-  local walls = { { mx = bmx + BSC_DX[d1w], my = bmy + BSC_DY[d1w] } }
-  if d2w then walls[2] = { mx = bmx + BSC_DX[d2w], my = bmy + BSC_DY[d2w] } end
-  return walls
+  local walls = {}
+  for x = 1, #bds do
+    walls[x] = { mx = bmx + BSC_DX[bds[x]], my = bmy + BSC_DY[bds[x]] }
+  end
+  local pk = bpk
+  local e = C.REFUEL_PARK_EDGE_MARGIN or 0.15
+  local step = (1 - 2 * e) / 4
+  pk.bmx, pk.bmy, pk.pmx, pk.pmy, pk.wmask = bmx, bmy, pill.mx, pill.my, bw
+  pk.e, pk.step, pk.n = e, step, #masks
+  pk.tx, pk.ty = bmx + e + step * pk.i, bmy + e + step * pk.j
+  pk.wx = math.floor(pk.tx * 256 + 0.5)
+  pk.wy = math.floor(pk.ty * 256 + 0.5)
+  pk.order = true
+  return walls, pk
 end
 
 -- C.BASE_SHIELD_ANY_GOAL (2026-12-06): the base shield for a tank that sits
@@ -1126,12 +1246,20 @@ function M.base_shield_pick(state, tmx, tmy, world)
     BSV2.skip_log(state, tmx, tmy, none)
   end
   local close = C.BASE_SHIELD_CLOSE_PILL and world
+  -- C.BASE_SHIELD_PICK_ORDER: the far-pill rule takes the walls and park
+  -- point of base_shield_close_plan (bsc_order_plan order) too; no plan
+  -- (shielded already, or no wall covers a point), or no engine-exact shell
+  -- walk (base_shield_v2.exact_sim): the side square below.
+  local order = C.BASE_SHIELD_PICK_ORDER and world and BSV2.exact_sim()
   for _, pt in ipairs(pill_threats) do
     if pt.dist >= C.BASE_SHIELD_MIN_DIST and pt.dist < shield_dist then
-      if pt.anger < C.BASE_SHIELD_MAX_ANGER then
+      if pt.anger < C.BASE_SHIELD_MAX_ANGER
+         or (pt.anger > 0.3 and pt.dist >= 4) then
         shield_pill, shield_dist, walls, park = pt.pill, pt.dist, nil, nil
-      elseif pt.anger > 0.3 and pt.dist >= 4 then
-        shield_pill, shield_dist, walls, park = pt.pill, pt.dist, nil, nil
+        if order then
+          local w, pk = M.base_shield_close_plan(state, world, pt.pill, tmx, tmy, pt.dist, true)
+          if w then walls, park = w, pk end
+        end
       elseif close and pt.anger > 0.3 then
         local w, pk = M.base_shield_close_plan(state, world, pt.pill, tmx, tmy, pt.dist)
         if w then shield_pill, shield_dist, walls, park = pt.pill, pt.dist, w, pk end

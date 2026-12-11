@@ -22765,11 +22765,29 @@ local function goal_selection(state, world, info, quiet)
         end
       end
     end
+    -- C.BASE_SHIELD_PICK_ORDER (2026-12-11): with C.BASE_SHIELD_ANY_GOAL
+    -- the builder's base_shield_pick takes this pill each tick, with the
+    -- ranked walls and the park point (a wall set here would win over it).
+    -- Without it, the first ranked wall of base_shield_close_plan; no plan,
+    -- or no new wall: the side square, as before.
+    local order_ws
+    if shield_pill and C.BASE_SHIELD_PICK_ORDER and require("base_shield_v2").exact_sim() then
+      if C.BASE_SHIELD_ANY_GOAL then
+        shield_pill = nil
+      else
+        order_ws = require("builder").base_shield_close_plan(state, world,
+          shield_pill, tmx, tmy, shield_dist, true)
+        -- park only (no park here without BASE_SHIELD_ANY_GOAL): the side square
+        if order_ws and not order_ws[1] then order_ws = nil end
+      end
+    end
     if shield_pill then
       local dx = shield_pill.mx - tmx
       local dy = shield_pill.my - tmy
       local wx, wy
-      if math.abs(dx) >= math.abs(dy) then
+      if order_ws then
+        wx, wy = order_ws[1].mx, order_ws[1].my
+      elseif math.abs(dx) >= math.abs(dy) then
         wx = tmx + (dx > 0 and 1 or -1); wy = tmy
       else
         wx = tmx; wy = tmy + (dy > 0 and 1 or -1)
